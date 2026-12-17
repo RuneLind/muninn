@@ -154,11 +154,12 @@ test("a fag member: the rail's Quiz link opens Kontroll; answer first, then the 
   await expect(page.locator("[data-quiz-verdict]")).toHaveCount(4);
   await page.locator('[data-quiz-verdict="stemmer"]').click();
   await expect(page.locator('[data-quiz-verdict="stemmer"]')).toHaveAttribute("aria-pressed", "true");
-  // The fag-decides question asks for a pick and a comment, no verdict.
+  // The fag-decides question asks for a pick and a comment; its only verdict is «usikker» (D17).
   await goTo(page, 0);
   await expect(page.locator(".wiki-quiz-ask")).toBeVisible();
   await page.locator('[data-quiz-pick="1"]').click();
-  await expect(page.locator("[data-quiz-verdict]")).toHaveCount(0);
+  await expect(page.locator("[data-quiz-verdict]")).toHaveCount(1);
+  await expect(page.locator('[data-quiz-verdict="usikker"]')).toHaveAttribute("aria-pressed", "false");
   await expect(page.locator("[data-quiz-comment]")).toBeVisible();
   // Øv holds the confirmed question and, for a member, the 9 drafts with a key (D14).
   await page.locator('[data-quiz-mode="ov"]').click();
@@ -348,6 +349,46 @@ test("batch 2: a «fag must decide» pick is changed in Kontroll, and the stored
   await page.locator('[data-quiz-pick="1"]').click();
   await expect.poll(pickRow).toEqual([1]);
   await expect(page.locator('[data-quiz-pick="1"]')).toHaveAttribute("aria-pressed", "true");
+});
+
+// P8b (D17): the case before the pick, and «usikker» with no pick.
+test("P8b: a «fag must decide» card shows its case before the pick; «usikker» saves with no pick, comes back, and a pick replaces it", async ({ page }) => {
+  const decideRow = async () =>
+    (await sql!`SELECT verdict, picked_option, revision FROM wiki_quiz_verdicts WHERE wiki = ${WIKI} AND question_id = 'decide' AND author_key <> 'user:other-test'`).map((r) => [r.verdict, r.picked_option, r.revision]);
+  await sql!`DELETE FROM wiki_quiz_verdicts WHERE wiki = ${WIKI} AND question_id = 'decide'`;
+  // Another member's pick is stored: D13 keeps it out of sight until the viewer's own verdict.
+  const member = (await (await fetch(`${FAG_BASE}/api/wiki/quiz?wiki=${WIKI}`)).json()) as { questions: { id: string; hash: string }[] };
+  const hash = member.questions.find((q) => q.id === "decide")!.hash;
+  await sql!`INSERT INTO wiki_quiz_verdicts (wiki, bank_file, question_id, question_hash, verdict, picked_option, comment, author_key, author_user_id, author_nav_ident, author_name)
+    VALUES (${WIKI}, 'harbour.md', 'decide', ${hash}, 'usikker', 2, '', 'user:other-test', 'other-test', 'X900009', 'Other Test')`;
+  await page.goto(`${FAG_BASE}/wiki?wiki=${WIKI}&quiz=1`);
+  await goTo(page, 0);
+  const card = page.locator("#wikiQuizPage .wiki-quiz-card");
+  // Before any pick: the explanation, the Confluence note and the sources, the options still open.
+  await expect(card.locator(".wiki-quiz-explain")).toContainText("Cargo ships always pay the full fee.");
+  await expect(card.locator(".wiki-quiz-cstat")).toContainText("The older page predates the short-stay rule.");
+  await expect(card.locator(".wiki-quiz-src a", { hasText: "Port tariff" })).toBeVisible();
+  await expect(page.locator('[data-quiz-pick][aria-pressed="true"]')).toHaveCount(0);
+  await expect(page.locator("[data-quiz-others]")).toHaveCount(0);
+  // «Usikker» with no pick: stored as usikker, no option.
+  await page.locator('[data-quiz-verdict="usikker"]').click();
+  await expect(page.locator("[data-quiz-save-state]")).toHaveAttribute("data-quiz-save-state", "saved");
+  await expect.poll(decideRow).toEqual([["usikker", null, 1]]);
+  // Now the viewer has a verdict: the other member's pick shows.
+  await expect(page.locator("[data-quiz-others]")).toContainText("No fee");
+  // Back after a reload: «usikker» pressed, no option pressed.
+  await page.reload();
+  await goTo(page, 0);
+  await expect(page.locator('[data-quiz-verdict="usikker"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator('[data-quiz-pick][aria-pressed="true"]')).toHaveCount(0);
+  // A pick replaces it on the same row, and «usikker» lets go of the pick again.
+  await page.locator('[data-quiz-pick="1"]').click();
+  await expect.poll(decideRow).toEqual([["usikker", 1, 2]]);
+  await expect(page.locator('[data-quiz-verdict="usikker"]')).toHaveAttribute("aria-pressed", "false");
+  await page.locator('[data-quiz-verdict="usikker"]').click();
+  await expect.poll(decideRow).toEqual([["usikker", null, 3]]);
+  await expect(page.locator('[data-quiz-pick][aria-pressed="true"]')).toHaveCount(0);
+  await sql!`DELETE FROM wiki_quiz_verdicts WHERE wiki = ${WIKI} AND question_id = 'decide'`;
 });
 
 // Save-protocol follow-ups. K2u/I6: after a network error the pressed verdict

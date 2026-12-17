@@ -469,6 +469,31 @@ describe("POST /api/wiki/quiz/verdict (P2, D6–D8)", () => {
     expect(rows.map((r) => [r.verdict, r.pickedOption])).toEqual([["usikker", 2]]);
   });
 
+  test("P8b (D17): a «fag must decide» question takes «usikker» with no pick; a pick replaces it and it replaces a pick", async () => {
+    const app = appFor({ groups: FAG });
+    const q = await target(app, "decide");
+    const base = { wiki: "rowiki", file: q.file, id: "decide", hash: q.hash };
+    // Neither a pick nor «usikker»: still refused, and a verdict other than usikker with no pick too.
+    expect((await post(app, { ...base, option: null })).body.code).toBe("bad_option");
+    expect((await post(app, { ...base, verdict: "stemmer" })).body.code).toBe("bad_verdict");
+    expect((await post(app, { ...base, verdict: "feil", option: null })).body.code).toBe("bad_verdict");
+    expect(rows).toEqual([]);
+    const unsure = await post(app, { ...base, verdict: "usikker", comment: "depends on the posting" });
+    expect(unsure.status).toBe(200);
+    expect(unsure.body).toMatchObject({ verdict: "usikker", option: null, revision: 1, comment: "depends on the posting" });
+    expect(rows.map((r) => [r.verdict, r.pickedOption])).toEqual([["usikker", null]]);
+    // The same row takes a pick, from the revision the tab saw, and gives it up again.
+    expect((await post(app, { ...base, verdict: "usikker", option: 0, expectedRevision: 1 })).body).toMatchObject({ verdict: "usikker", option: 0, revision: 2 });
+    expect((await post(app, { ...base, verdict: "usikker", option: null, expectedRevision: 2 })).body).toMatchObject({ option: null, revision: 3 });
+    expect(rows.map((r) => [r.verdict, r.pickedOption])).toEqual([["usikker", null]]);
+    // A tab that saw no row is a 409 stale with the stored no-pick row, never an overwrite (#988).
+    const stale = await post(app, { ...base, option: 1 });
+    const current = stale.body.current as { option: unknown; verdict: unknown } | null;
+    expect([stale.status, stale.body.code, current?.option, current?.verdict]).toEqual([409, "stale", null, "usikker"]);
+    // The GET's `mine` carries the no-pick row as it is stored.
+    expect((await target(app, "decide")).mine).toMatchObject({ verdict: "usikker", option: null, revision: 3 });
+  });
+
   test("the hash: a changed question is a 409; the comparison ignores case", async () => {
     const app = appFor({ groups: FAG });
     const q = await target(app, "draft");
@@ -656,6 +681,23 @@ describe("the quiz export and its confirm (P2, D8, D9)", () => {
     expect(exp.confirmRows).toEqual(body.rows);
     // The JSON reply saved as is parses too.
     expect(parseQuizExport(JSON.stringify(body)).wiki).toBe("rowiki");
+  });
+
+  test("P8b (D17): a «fag must decide» row with no pick is exported as usikker and counts for nothing in D9", async () => {
+    const app = appFor({ profile: "nais", groups: FAG, env: { NAIS_APP_NAME: "quiz-app", NAIS_CLUSTER_NAME: "test-gcp" } });
+    const decide = (await memberQuestions(app)).find((q) => q.id === "decide")!;
+    seed({ questionId: "decide", questionHash: decide.hash, navIdent: "C333333", verdict: "usikker", pickedOption: 1 });
+    seed({ questionId: "decide", questionHash: decide.hash, navIdent: "E555555", verdict: "usikker", pickedOption: null, comment: "unsure" });
+    const body = (await (await app.request("/api/wiki/quiz/export?wiki=rowiki")).json()) as { block: string; count: number };
+    // Both rows go out (and are confirmed with the export), but only the pick is counted.
+    expect(body.count).toBe(2);
+    expect(body.block).toContain(`row ${rows[1]!.id} r1: usikker by Person E555555`);
+    const exp = parseQuizExport(body.block);
+    expect(exp.questions[0]!.picks).toEqual([{ option: 1, letter: "B", text: "The short-stay fee", authors: 1 }]);
+    // Only no-pick rows: no picks at all, so quiz-confirm has nothing to count.
+    rows = rows.filter((r) => r.pickedOption === null);
+    const only = parseQuizExport(((await (await app.request("/api/wiki/quiz/export?wiki=rowiki")).json()) as { block: string }).block);
+    expect(only.questions[0]!.picks).toEqual([]);
   });
 
   test("a laptop export says it is not from the pod; an objection stored from an earlier export blocks D8", async () => {

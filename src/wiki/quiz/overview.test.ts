@@ -230,9 +230,15 @@ describe("class check, round 3 on the overview's next: the whole state space aga
   });
 
   test("«fag must decide»: audience first, then picks counted in the next export only; never pageChanged", async () => {
-    type Pick = [ident: string, option: number, exported?: boolean];
+    // P8b (D17): option null is «usikker» with no pick, which counts for nothing.
+    type Pick = [ident: string, option: number | null, exported?: boolean];
     const cases: [audience: "fag" | "utvikler", picks: Pick[], next: string][] = [
       ["fag", [], "no-pick"],
+      ["fag", [["F000001", null]], "no-pick"],
+      ["fag", [["F000001", null], ["F000002", null]], "no-pick"],
+      ["fag", [["F000001", 1], ["F000002", null]], "one-pick"],
+      ["fag", [["F000001", 1], ["F000002", 1], ["U000001", null]], "key-ready"],
+      ["fag", [["F000001", 0], ["F000002", null], ["U000001", 1]], "one-pick"],
       ["fag", [["U000001", 1]], "no-pick"],
       ["fag", [["F000001", 1]], "one-pick"],
       ["fag", [["F000001", 1], ["F000002", 1]], "key-ready"],
@@ -253,6 +259,18 @@ describe("class check, round 3 on the overview's next: the whole state space aga
         const q = buildQuizOverview({ bank, states, rows, groups: GROUPS, storedObjections: new Map(), viewerKey: null }).questions[0]!;
         expect(`${audience} ${JSON.stringify(picks)} → ${q.next} page=${q.pageChanged}`).toBe(`${audience} ${JSON.stringify(picks)} → ${next} page=false`);
       }
+  });
+
+  test("P8b (D17): a person's «usikker» with no pick counts as usikker, not as a pick, and sides with no one", async () => {
+    const hp = hashOf("p", { id: "p", fagDecides: true });
+    const { o } = await overviewOf(
+      [quizBlock({ id: "p", fagDecides: true })],
+      [row("p", hp, "F000001", { verdict: "usikker", pickedOption: null }), row("p", hp, "F000002", { verdict: "usikker", pickedOption: 1 })],
+    );
+    const by = Object.fromEntries(o.people.map((p) => [p.name, [p.judged, p.picks, p.verdicts.usikker]]));
+    expect(by).toEqual({ "P F000001": [1, 0, 1], "P F000002": [1, 1, 0] });
+    const q = o.questions[0]!;
+    expect([q.next, q.disagreement, q.rows.map((r) => r.option).sort()]).toEqual(["one-pick", null, [1, null]]);
   });
 
   test("the view: a page that lost its quote shows its own chip in the table and the attention list, whatever next says; the comments show each row's own groups", async () => {

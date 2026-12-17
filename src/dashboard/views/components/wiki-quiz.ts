@@ -369,6 +369,9 @@ interface QuizWords {
   yourPick: string;
   judgedNoPick: string;
   pickNotHere: string;
+  /** P8b (D17): the lead on a «fag must decide» card in Kontroll, and the line after «usikker» with no pick. */
+  leadFagDecides: string;
+  fagUnsure: string;
   othersJudged: (n: number) => string;
   changedTag: string;
   newTag: (n: number) => string;
@@ -524,6 +527,8 @@ const NO: QuizWords = {
   nextTodo: "Neste ikke-vurderte →",
   yourPick: "ditt svar",
   judgedNoPick: "Du har vurdert dette spørsmålet.",
+  leadFagDecides: "Les saken, og velg det svaret du mener er riktig. Er du usikker, kan du si det.",
+  fagUnsure: "Du har svart «usikker». Et usikkert svar teller ikke når fasiten settes. Velger du et svar senere, erstatter det «usikker».",
   pickNotHere: "Hvilket svar du valgte før fasiten, lagres bare i nettleseren du brukte da.",
   othersJudged: (n) => `${n} har vurdert`,
   changedTag: "endret siden du vurderte",
@@ -685,6 +690,8 @@ const EN: QuizWords = {
   nextTodo: "Next not judged →",
   yourPick: "your answer",
   judgedNoPick: "You have judged this question.",
+  leadFagDecides: "Read the case, then pick the answer you think is right. If you are unsure, you can say so.",
+  fagUnsure: "You answered «unsure». An unsure answer does not count when the key is set. If you pick an answer later, it replaces «unsure».",
   pickNotHere: "Which answer you picked before the key is kept only in the browser you used then.",
   othersJudged: (n) => `${n} judged`,
   changedTag: "changed since you judged",
@@ -914,7 +921,8 @@ function confluenceHtml(q: QuizQuestionView, w: QuizWords): string {
  *  the one saved. */
 function saveLineHtml(q: QuizQuestionView, ui: QuizUi, w: QuizWords): string {
   const key = questionKey(q);
-  const given = q.fagDecides ? ui.picked[key] !== undefined : ui.verdicts[key] !== undefined;
+  // D17: on a «fag must decide» question a pick or an «usikker» is given.
+  const given = ui.verdicts[key] !== undefined || (q.fagDecides && ui.picked[key] !== undefined);
   const save = ui.saves[key];
   const text = !save
     ? w.notSaved
@@ -933,8 +941,11 @@ function verdictHtml(q: QuizQuestionView, ui: QuizUi, w: QuizWords): string {
   const comment = esc(ui.comments[key] ?? "");
   const label = `aria-label="${esc(w.commentLabel(ui.at + 1))}"`;
   if (q.fagDecides) {
+    // D17: «usikker» with no pick; a pick shown takes its place.
+    const unsure = ui.verdicts[key] === "usikker" && ui.picked[key] === undefined;
     return (
       `<div class="wiki-quiz-fb"><h3>${esc(w.fagCommentHead)}</h3>` +
+      `<div class="row"><button type="button" data-quiz-verdict="usikker" aria-pressed="${unsure}">${esc(w.verdictLabels.usikker)}</button></div>` +
       `<textarea data-quiz-comment ${label} placeholder="${esc(w.fagCommentPlaceholder)}">${comment}</textarea>` +
       saveLineHtml(q, ui, w) +
       `</div>`
@@ -1000,22 +1011,36 @@ function cardHtml(q: QuizQuestionView, list: readonly QuizQuestionView[], ui: Qu
   const p = ui.picked[key];
   // P7: a verdict stored on this hash opens the key too, also when this browser does not know the pick.
   const savedOnly = p === undefined && ui.mode === "kontroll" && !q.fagDecides && !!ui.savedKeys[key];
-  const answered = p !== undefined || savedOnly;
   const changeable = q.fagDecides && ui.mode === "kontroll";
+  // P8b (D17): such a card in Kontroll shows its case before the pick, and may hold «usikker» with no pick.
+  const unsure = changeable && p === undefined && ui.verdicts[key] === "usikker";
+  const answered = p !== undefined || savedOnly || unsure;
   const opts = q.options
     .map((o, n) => {
       let cls = "";
       if (answered && !q.fagDecides) cls = o.right ? " right" : n === p ? " wrong" : "";
       if (answered && q.fagDecides && n === p) cls = " right";
-      const note = answered && o.note ? `<span class="note">${esc(o.note)}</span>` : "";
+      const note = (answered || changeable) && o.note ? `<span class="note">${esc(o.note)}</span>` : "";
       const yours = ui.mode === "kontroll" && !q.fagDecides && n === p ? `<span class="wiki-quiz-chip info yours">${esc(w.yourPick)}</span>` : "";
       // A «fag must decide» pick in Kontroll stays changeable (D9): pressed, not locked.
-      const lock = !answered ? "" : changeable ? ` aria-pressed="${n === p}"` : " disabled";
+      const lock = changeable ? ` aria-pressed="${n === p}"` : answered ? " disabled" : "";
       return `<button type="button" class="wiki-quiz-opt${cls}" data-quiz-pick="${n}"${lock}><span class="k">${letter(n)}</span><span>${esc(o.text)}${yours}${note}</span></button>`;
     })
     .join("");
+  const caseHtml = `<div class="wiki-quiz-explain">${paragraphs(q.explanation)}</div>` + confluenceHtml(q, w) + sourcesHtml(q, ui, w);
+  let before = "";
   let after = "";
-  if (answered) {
+  if (changeable) {
+    // P8b (D17): the case first, then the options; after them what is given, «usikker» and the comment.
+    before = caseHtml;
+    const given =
+      p !== undefined
+        ? `<div class="wiki-quiz-verdict neutral" role="status" tabindex="-1">${esc(w.fagThanks)}</div>`
+        : unsure
+          ? `<div class="wiki-quiz-verdict neutral" role="status" tabindex="-1" data-quiz-unsure>${esc(w.fagUnsure)}</div>`
+          : "";
+    after = given + verdictHtml(q, ui, w) + othersHtml(q, ui, w, viewerFag);
+  } else if (answered) {
     const right = q.options.findIndex((o) => o.right);
     const verdict = q.fagDecides
       ? `<div class="wiki-quiz-verdict neutral" role="status" tabindex="-1">${esc(w.fagThanks)}</div>`
@@ -1026,17 +1051,8 @@ function cardHtml(q: QuizQuestionView, list: readonly QuizQuestionView[], ui: Qu
         : `<div class="wiki-quiz-verdict bad" role="status" tabindex="-1">${esc(w.wrongIs(letter(right)))}</div>`;
     after =
       verdict +
-      `<div class="wiki-quiz-explain">${paragraphs(q.explanation)}</div>` +
-      confluenceHtml(q, w) +
-      sourcesHtml(q, ui, w) +
+      caseHtml +
       (ui.mode === "kontroll" ? verdictHtml(q, ui, w) + mirrorHtml(q, ui, w, right) + othersHtml(q, ui, w, viewerFag) : "");
-  } else if (changeable && (ui.comments[key] ?? "") !== (ui.savedComments[key] ?? "")) {
-    // A refused first pick is un-pressed, but text in the box stays in sight: the
-    // next pick sends it, and a save posts only text the user can see (K7).
-    after = verdictHtml(q, ui, w);
-  } else if (changeable && ui.saves[key]) {
-    // A refused first pick is un-pressed (nothing is stored): its save line still says why.
-    after = saveLineHtml(q, ui, w);
   }
   const last = ui.at === list.length - 1;
   return (
@@ -1048,7 +1064,8 @@ function cardHtml(q: QuizQuestionView, list: readonly QuizQuestionView[], ui: Qu
     `<span class="pos">${esc(w.of(ui.at + 1, list.length))}</span></div>` +
     `<h2>${esc(q.question)}</h2>` +
     (q.fagDecides && ui.mode === "kontroll" ? `<div class="wiki-quiz-ask">${esc(w.fagAsk)}</div>` : "") +
-    (answered ? "" : `<p class="lead">${esc(ui.mode === "kontroll" ? w.leadKontroll : w.leadOv)}</p>`) +
+    (changeable ? (answered ? "" : `<p class="lead">${esc(w.leadFagDecides)}</p>`) : answered ? "" : `<p class="lead">${esc(ui.mode === "kontroll" ? w.leadKontroll : w.leadOv)}</p>`) +
+    before +
     `<div class="wiki-quiz-opts">${opts}</div>${after}` +
     `<div class="wiki-quiz-nav"><button type="button" class="ghost" data-quiz-step="-1"${ui.at === 0 ? " disabled" : ""}>${esc(w.prev)}</button>` +
     `<button type="button" data-quiz-step="1">${esc(last ? w.toSummary : w.next)}</button></div></div>`

@@ -95,8 +95,64 @@ describe("quizPaneHtml", () => {
     // Fix round 2: D9 counts when the answers are exported; a pick can change until then.
     expect(html).toContain("Takk. Valget ditt er lagret. Når svarene hentes ut, settes fasiten hvis to fra fag har valgt det samme og ingen fra fag har valgt noe annet. Har fag valgt ulikt da, går spørsmålet til den som eier quizen.");
     expect(html).not.toContain("fagets forslag til fasit");
-    expect(html).not.toContain("data-quiz-verdict");
+    // P8b (D17): its one verdict is «usikker», not pressed while a pick is shown.
+    expect([...html.matchAll(/data-quiz-verdict="(\w+)" aria-pressed="(\w+)"/g)].map((m) => [m[1], m[2]])).toEqual([["usikker", "false"]]);
     expect(html).toContain("data-quiz-comment");
+  });
+
+  test("P8b (D17): a «fag must decide» card in Kontroll shows the explanation, Confluence and sources before the pick", () => {
+    const d = q("f", { fagDecides: true, options: [{ text: "One", right: false }, { text: "Two", right: false, note: "Option note." }], status: "fag-decides", ov: false, kontroll: true });
+    const html = quizPaneHtml({ kind: "body", body: body(["fag"], [d]) }, ui({ mode: "kontroll" }));
+    const card = html.slice(html.indexOf("wiki-quiz-card"));
+    // The case, in reading order before the options: explanation, Confluence's quote and note, the sources.
+    const at = (s: string) => card.indexOf(s);
+    expect([at("First."), at("old text"), at("Older page."), at("https://example.org/t"), at("A ferry pays.")].every((n) => n > 0)).toBe(true);
+    expect(at("A ferry pays.")).toBeLessThan(at('data-quiz-pick="0"'));
+    expect(card).toContain("Option note.");
+    // No option pressed, none locked; «usikker» and the comment box offered, nothing claimed saved.
+    for (const m of card.matchAll(/<button[^>]*data-quiz-pick="\d"[^>]*>/g)) expect(m[0]).not.toMatch(/disabled|aria-pressed="true"/);
+    expect(card).toMatch(/data-quiz-verdict="usikker" aria-pressed="false"/);
+    expect(card).toContain("data-quiz-comment");
+    expect(card).not.toContain("Takk.");
+    expect(card).toContain("Les saken");
+    // The lead that promises a key does not show on a question with none.
+    expect(card).not.toContain("Fasiten kommer etterpå");
+    // Øv is unchanged: the case waits for an answer there.
+    const ov = quizPaneHtml({ kind: "body", body: body(["fag"], [{ ...d, ov: true }]) }, ui({ mode: "ov" }));
+    expect(ov).not.toContain("First.");
+  });
+
+  test("P8b (D17): «usikker» with no pick: pressed, no option pressed, its own status line, the comment savable; a pick shown wins", () => {
+    const d = q("f", { fagDecides: true, options: [{ text: "One", right: false }, { text: "Two", right: false }], status: "fag-decides", ov: false, kontroll: true });
+    const k = questionKey(d);
+    for (const lang of ["no", "en"] as const) {
+      const html = quizPaneHtml({ kind: "body", body: body(["fag"], [d]) }, ui({ lang, mode: "kontroll", verdicts: { [k]: "usikker" }, comments: { [k]: "why" }, saves: { [k]: { state: "saved" } } }));
+      expect(html).toMatch(/data-quiz-verdict="usikker" aria-pressed="true"/);
+      expect(html).not.toContain('aria-pressed="true"><span class="k">');
+      expect(html).toContain(lang === "no" ? "Et usikkert svar teller ikke når fasiten settes" : "An unsure answer does not count when the key is set");
+      expect(html).not.toContain(lang === "no" ? "Valget ditt er lagret" : "Your pick is saved");
+      expect(html).toContain("data-quiz-save>");
+      // The list and the summary say «usikker», never a pick.
+      expect(html).toContain(lang === "no" ? "? Usikker" : "? Unsure");
+    }
+    const both = quizPaneHtml({ kind: "body", body: body(["fag"], [d]) }, ui({ mode: "kontroll", picked: { [k]: 0 }, verdicts: { [k]: "usikker" } }));
+    expect(both).toMatch(/data-quiz-verdict="usikker" aria-pressed="false"/);
+    expect(both).toContain("Valget ditt er lagret");
+    // The summary row: usikker with no pick.
+    const sum = quizPaneHtml({ kind: "body", body: body(["fag"], [d]) }, ui({ mode: "kontroll", at: 1, verdicts: { [k]: "usikker" } }));
+    expect(sum).toMatch(/<td>\? Usikker<\/td>/);
+  });
+
+  test("P8b (D13): a saved «usikker» with no pick shows the others; one pressed but not saved does not", () => {
+    const others = { counts: [{ verdict: "usikker", option: 1, fag: 1, other: 0 }], comments: [] };
+    const d = q("f", { fagDecides: true, options: [{ text: "One", right: false }, { text: "Two", right: false }], status: "fag-decides", ov: false, kontroll: true, others });
+    const k = questionKey(d);
+    const pressed = ui({ mode: "kontroll", verdicts: { [k]: "usikker" } });
+    expect(quizPaneHtml({ kind: "body", body: body(["fag"], [d]) }, pressed)).not.toContain("data-quiz-others");
+    const saved = quizPaneHtml({ kind: "body", body: body(["fag"], [d]) }, { ...pressed, savedKeys: { [k]: true }, savedAnswers: { [k]: { verdict: "usikker" } } });
+    expect(saved).toContain("data-quiz-others");
+    // «Usikker» sides with no one: no disagreement against the other's pick.
+    expect(saved).not.toContain("data-quiz-dis");
   });
 
   test("D12: a member outside fag is told a fag-decides pick and a Kontroll verdict are advice, never that they decide the key", () => {
@@ -390,7 +446,8 @@ describe("D13: what the others said", () => {
       expect(html).toContain("A. One: 1 fag");
       expect(html).toContain(`B. Two: ${other}`);
       expect(html).toContain("(fag, utvikler)");
-      expect(html).not.toContain(lang === "no" ? "? Usikker" : "? Unsure");
+      // A pick is never labelled «usikker» in the others' block (P8b: the card's own button is).
+      expect(html.slice(html.indexOf("data-quiz-others"))).not.toContain(lang === "no" ? "? Usikker" : "? Unsure");
     }
   });
 });
