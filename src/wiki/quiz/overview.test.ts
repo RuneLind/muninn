@@ -156,19 +156,6 @@ describe("fix round 2 batch 1", () => {
     expect(why).toContain("P (ingen gruppe): feil");
     expect(why).toContain("P F000001 (fag): stemmer");
   });
-
-  test("(b) confirmed on its hash but its page no longer holds the quote: page-changed, needing attention, never «bekreftet»", async () => {
-    const base = hashOf("c");
-    const confirmed = quizBlock({ id: "c", confirmedHash: base });
-    const bank = parseBankFile("harbour.md", quizBankFile([confirmed])).questions;
-    const states = await evaluateQuiz(bank, async () => "A page without the quote.");
-    const o = buildQuizOverview({ bank, states, rows: [row("c", bank[0]!.hash, "F000002")], groups: GROUPS, storedObjections: new Map(), viewerKey: null });
-    expect(o.questions[0]!.status).toBe("page-changed");
-    expect(o.questions[0]!.next).toBe("page-changed");
-    const out = await html(o);
-    expect(out).toContain('data-quiz-att="harbour.md#c"');
-    expect(/data-quiz-kpi="confirmed"[^>]*><span class="v">(\d+)/.exec(out)![1]).toBe("0");
-  });
 });
 
 describe("fix round 2 batch 2", () => {
@@ -177,5 +164,138 @@ describe("fix round 2 batch 2", () => {
     const h = parseBankFile("harbour.md", quizBankFile([block])).questions[0]!.hash;
     const { o } = await overviewOf([block], [row("s", h, "F000001")]);
     expect([o.questions[0]!.status, o.questions[0]!.next]).toEqual(["stale", "ready"]);
+  });
+});
+
+describe("class check, round 3 on the overview's next: the whole state space against quiz-confirm's order", () => {
+  type Bank = "none" | "confirmed-current" | "confirmed-stale" | "objection-current" | "objection-stale";
+  type Rows = "none" | "stemmer" | "feil" | "utvikler-feil";
+  const STALE = "0000000000000000";
+
+  /** quiz-confirm's order for an ordinary question (src/wiki/quiz/confirm.ts), written out. */
+  const oracle = (audience: string, bank: Bank, rows: Rows, stored: boolean): string => {
+    if (audience !== "fag") return "unruled";
+    if (rows === "feil" || stored) return "objection";
+    if (bank === "objection-current") return "objection";
+    if (bank === "confirmed-current") return "confirmed";
+    if (rows === "stemmer") return "ready";
+    return "waiting";
+  };
+
+  test("ordinary questions: next is quiz-confirm's outcome, ready matches the export's MEETS D8, and the page is its own flag", async () => {
+    let cases = 0;
+    for (const audience of ["fag", "utvikler"] as const)
+      for (const bankState of ["none", "confirmed-current", "confirmed-stale", "objection-current", "objection-stale"] as Bank[])
+        for (const rowState of ["none", "stemmer", "feil", "utvikler-feil"] as Rows[])
+          for (const stored of [false, true])
+            for (const pageOk of [true, false]) {
+              const plain = hashOf("q", { id: "q", audience });
+              const block = quizBlock({
+                id: "q",
+                audience,
+                ...(bankState === "confirmed-current" ? { confirmedHash: plain } : bankState === "confirmed-stale" ? { confirmedHash: STALE } : {}),
+                ...(bankState === "objection-current" ? { objectionHash: plain } : bankState === "objection-stale" ? { objectionHash: STALE } : {}),
+              });
+              const bank = parseBankFile("harbour.md", quizBankFile([block])).questions;
+              const h = bank[0]!.hash;
+              expect(h).toBe(plain);
+              const rows: WikiQuizVerdict[] = [];
+              if (rowState === "stemmer") rows.push(row("q", h, "F000001", { verdict: "stemmer" }));
+              if (rowState === "feil") rows.push(row("q", h, "F000001", { verdict: "feil" }));
+              if (rowState === "utvikler-feil") rows.push(row("q", h, "U000001", { verdict: "feil" }));
+              if (stored) rows.push(row("q", h, "F000002", { verdict: "bred", exportedAt: 5 }));
+              // The route's stored objections: exported fag feil/bred on the current hash.
+              const storedObjections = new Map(stored ? [[`harbour.md#q@${h}`, { count: 1, verdict: "bred" as const }]] : []);
+              const objected = new Set(stored || rowState === "feil" ? [`harbour.md#q@${h}`] : []);
+              const states = await evaluateQuiz(bank, async () => (pageOk ? QUIZ_FIXTURE_PAGE : "A page without the quote."), objected);
+              const o = buildQuizOverview({ bank, states, rows, groups: GROUPS, storedObjections, viewerKey: null });
+              const q = o.questions[0]!;
+              const label = `${audience}/${bankState}/${rowState}/stored=${stored}/page=${pageOk}`;
+              expect(`${label} → ${q.next}`).toBe(`${label} → ${oracle(audience, bankState, rowState, stored)}`);
+              expect(`${label} page → ${q.pageChanged}`).toBe(`${label} page → ${!pageOk}`);
+              // Parity with the export: ready exactly when it MEETS D8 and the bank is not confirmed on this hash.
+              const exp = buildQuizExport({
+                wiki: "w",
+                exportedAt: 0,
+                instance: { profile: "default", naisAppName: null, naisClusterName: null },
+                rows: rows.filter((r) => r.exportedAt === null).map((r) => ({ ...r, authorName: r.author.name, authorGroups: r.author.navIdent?.startsWith("F") ? ["fag"] : ["utvikler"] })),
+                bank,
+                storedObjections,
+              });
+              const meets = exp.questions[0]?.meetsD8 ?? false;
+              expect(`${label} ready=${q.next === "ready"}`).toBe(`${label} ready=${meets && bankState !== "confirmed-current"}`);
+              cases++;
+            }
+    expect(cases).toBe(160);
+  });
+
+  test("«fag must decide»: audience first, then picks counted in the next export only; never pageChanged", async () => {
+    type Pick = [ident: string, option: number, exported?: boolean];
+    const cases: [audience: "fag" | "utvikler", picks: Pick[], next: string][] = [
+      ["fag", [], "no-pick"],
+      ["fag", [["U000001", 1]], "no-pick"],
+      ["fag", [["F000001", 1]], "one-pick"],
+      ["fag", [["F000001", 1], ["F000002", 1]], "key-ready"],
+      ["fag", [["F000001", 0], ["F000002", 1]], "split"],
+      ["fag", [["F000001", 1, true], ["F000002", 1]], "one-pick"],
+      ["fag", [["F000001", 1, true], ["F000002", 1, true]], "no-pick"],
+      ["fag", [["F000001", 1], ["F000002", 1], ["U000001", 0]], "key-ready"],
+      ["utvikler", [["F000001", 1], ["F000002", 1]], "unruled"],
+      ["utvikler", [["F000001", 0], ["F000002", 1]], "unruled"],
+    ];
+    for (const pageOk of [true, false])
+      for (const [audience, picks, next] of cases) {
+        const block = quizBlock({ id: "p", fagDecides: true, audience });
+        const bank = parseBankFile("harbour.md", quizBankFile([block])).questions;
+        const h = bank[0]!.hash;
+        const rows = picks.map(([ident, option, exported]) => row("p", h, ident, { verdict: "usikker", pickedOption: option, exportedAt: exported ? 5 : null }));
+        const states = await evaluateQuiz(bank, async () => (pageOk ? QUIZ_FIXTURE_PAGE : "No quote."));
+        const q = buildQuizOverview({ bank, states, rows, groups: GROUPS, storedObjections: new Map(), viewerKey: null }).questions[0]!;
+        expect(`${audience} ${JSON.stringify(picks)} → ${q.next} page=${q.pageChanged}`).toBe(`${audience} ${JSON.stringify(picks)} → ${next} page=false`);
+      }
+  });
+
+  test("the view: a page that lost its quote shows its own chip in the table and the attention list, whatever next says; the comments show each row's own groups", async () => {
+    const { quizOverviewHtml } = await import("../../dashboard/views/components/wiki-quiz-overview.ts");
+    const base = hashOf("c");
+    const block = quizBlock({ id: "c", confirmedHash: base });
+    const bank = parseBankFile("harbour.md", quizBankFile([block, quizBlock({ id: "u", audience: "utvikler" })])).questions;
+    const states = await evaluateQuiz(bank, async () => "No quote.");
+    const o = buildQuizOverview({
+      bank,
+      states,
+      rows: [
+        row("c", bank[0]!.hash, "X", { verdict: "stemmer", comment: "fine", updatedAt: 1, author: { userId: "u-P", oid: null, navIdent: null, name: "P" } }),
+        // P's newest row carries a fag ident: the person is fag, this comment's row is not.
+        row("u", bank[1]!.hash, "X", { verdict: "stemmer", updatedAt: 9, author: { userId: "u-P", oid: null, navIdent: "F000002", name: "P" } }),
+      ],
+      groups: GROUPS,
+      storedObjections: new Map(),
+      viewerKey: null,
+    });
+    expect(o.questions.map((q) => [q.id, q.next, q.pageChanged])).toEqual([
+      ["c", "confirmed", true],
+      ["u", "unruled", true],
+    ]);
+    for (const lang of ["no", "en"] as const) {
+      const out = quizOverviewHtml({
+        lang,
+        state: { kind: "body", body: { state: "ok", wiki: "w", total: o.total, questions: o.questions, people: o.people } },
+        kpi: null,
+        open: { "harbour.md#c": true },
+        now: 0,
+      });
+      const want = lang === "no" ? "Siden har ikke sitatet lenger: ute av Øv" : "The page no longer holds the quote: out of Practice";
+      for (const id of ["c", "u"]) {
+        const att = new RegExp(`data-quiz-att="harbour.md#${id}"[\\s\\S]*?</li>`).exec(out)![0];
+        expect(att).toContain(`data-quiz-page-changed>${want}<`);
+        expect(att).not.toMatch(/<span class="wiki-quiz-chip[^"]*"><\/span>/);
+        const tableRow = new RegExp(`data-quiz-ov-row="harbour.md#${id}"[\\s\\S]*?</tr>`).exec(out)![0];
+        expect(tableRow).toContain(`data-quiz-page-changed>${want}<`);
+      }
+      // The comment's author: this row's own groups (none), not the person's.
+      const detail = /data-quiz-ov-detail="harbour.md#c"[\s\S]*?<\/tr>/.exec(out)![0];
+      expect(detail).toMatch(lang === "no" ? /\(ingen gruppe\)/ : /\(no group\)/);
+    }
   });
 });

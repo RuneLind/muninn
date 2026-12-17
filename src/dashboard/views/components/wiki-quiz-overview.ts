@@ -16,7 +16,7 @@ import type { QuestionLanguage } from "../../../format/question-labels.ts";
 import { escHtml as esc } from "./escape.ts";
 
 /** What the next export makes of a question (`src/wiki/quiz/overview.ts`). */
-export type QuizOverviewNext = "objection" | "page-changed" | "ready" | "confirmed" | "waiting" | "split" | "key-ready" | "one-pick" | "no-pick" | "unruled";
+export type QuizOverviewNext = "objection" | "ready" | "confirmed" | "waiting" | "split" | "key-ready" | "one-pick" | "no-pick" | "unruled";
 
 export interface QuizOverviewQuestion {
   file: string;
@@ -29,6 +29,8 @@ export interface QuizOverviewQuestion {
   options: string[];
   status: string;
   next: QuizOverviewNext;
+  /** The page no longer holds the quote: out of Øv, whatever `next` says. */
+  pageChanged: boolean;
   stemmer: number;
   objections: number;
   storedObjections: number;
@@ -92,7 +94,7 @@ export function quizKpiMatches(q: QuizOverviewQuestion, kpi: QuizKpi): boolean {
 }
 
 /** «Trenger oppmerksomhet»: an objection, fag split on a pick, a page that lost its quote, or any disagreement. */
-export const needsAttention = (q: QuizOverviewQuestion) => q.next === "objection" || q.next === "split" || q.next === "page-changed" || q.disagreement !== null;
+export const needsAttention = (q: QuizOverviewQuestion) => q.next === "objection" || q.next === "split" || q.pageChanged || q.disagreement !== null;
 
 interface Words {
   head: string;
@@ -128,6 +130,7 @@ interface Words {
   noGroup: string;
   picked: (letter: string) => string;
   next: Record<QuizOverviewNext, string>;
+  pageChanged: string;
   verdict: Record<string, string>;
   dis: Record<"fag" | "advice", string>;
   legend: { older: string; comment: string; pick: string };
@@ -168,7 +171,6 @@ const NO: Words = {
   picked: (l) => `valgte ${l}`,
   next: {
     objection: "Innsigelse fra fag",
-    "page-changed": "Siden har ikke sitatet lenger",
     ready: "Klar til bekreftelse ved neste eksport",
     confirmed: "Bekreftet",
     waiting: "Ingen «stemmer» fra fag siden siste eksport",
@@ -178,6 +180,7 @@ const NO: Words = {
     "no-pick": "Ingen valg fra fag siden siste eksport",
     unruled: "Hvem som bekrefter, er ikke avgjort",
   },
+  pageChanged: "Siden har ikke sitatet lenger: ute av Øv",
   verdict: { stemmer: "stemmer", feil: "feil", bred: "bare noen saker", usikker: "usikker" },
   dis: { fag: "uenighet i fag", advice: "uenighet (råd)" },
   legend: { older: "tidligere versjon", comment: "med kommentar", pick: "valg (fag må avgjøre)" },
@@ -218,7 +221,6 @@ const EN: Words = {
   picked: (l) => `picked ${l}`,
   next: {
     objection: "Objection from fag",
-    "page-changed": "The page no longer holds the quote",
     ready: "Ready to confirm at the next export",
     confirmed: "Confirmed",
     waiting: "No «stemmer» from fag since the last export",
@@ -228,6 +230,7 @@ const EN: Words = {
     "no-pick": "No pick from fag since the last export",
     unruled: "Who confirms it is not ruled",
   },
+  pageChanged: "The page no longer holds the quote: out of Practice",
   verdict: { stemmer: "holds", feil: "wrong", bred: "some cases only", usikker: "unsure" },
   dis: { fag: "fag disagree", advice: "disagreement (advice)" },
   legend: { older: "earlier version", comment: "with comment", pick: "pick (fag must decide)" },
@@ -239,7 +242,6 @@ const MARK: Record<string, string> = { stemmer: "✓", feil: "✗", bred: "≈",
 
 const NEXT_TONE: Record<QuizOverviewNext, string> = {
   objection: "bad",
-  "page-changed": "warn",
   split: "bad",
   ready: "ok",
   "key-ready": "ok",
@@ -250,6 +252,8 @@ const NEXT_TONE: Record<QuizOverviewNext, string> = {
   unruled: "info",
 };
 const KPI_TONE: Record<QuizKpi, string> = { ready: "ok", objection: "bad", dis: "warn", waiting: "info", confirmed: "" };
+
+const pageChip = (w: Words) => `<span class="wiki-quiz-chip warn" data-quiz-page-changed>${esc(w.pageChanged)}</span>`;
 
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n).trimEnd() + "…" : s);
 
@@ -301,10 +305,13 @@ const openLink = (q: QuizOverviewQuestion, ui: QuizOverviewUi, w: Words) =>
 
 function attentionHtml(qs: readonly QuizOverviewQuestion[], people: readonly QuizOverviewPerson[], ui: QuizOverviewUi, w: Words): string {
   const items = qs.filter(needsAttention).map((q) => {
+    // Every reason it is here, each its own chip.
     const tag =
-      q.next === "objection" || q.next === "split" || q.next === "page-changed"
-        ? `<span class="wiki-quiz-chip ${NEXT_TONE[q.next]}">${esc(w.next[q.next])}</span>`
-        : `<span class="wiki-quiz-chip warn">${esc(w.dis[q.disagreement!])}</span>`;
+      `<span class="tags">` +
+      (q.next === "objection" || q.next === "split" ? `<span class="wiki-quiz-chip bad">${esc(w.next[q.next])}</span>` : "") +
+      (q.pageChanged ? pageChip(w) : "") +
+      (q.disagreement ? `<span class="wiki-quiz-chip warn">${esc(w.dis[q.disagreement])}</span>` : "") +
+      `</span>`;
     // Everyone on the current version, by name.
     const who = q.rows
       .filter((r) => r.current)
@@ -350,7 +357,7 @@ function tableHtml(qs: readonly QuizOverviewQuestion[], people: readonly QuizOve
       const isOpen = !!ui.open[key];
       body +=
         `<tr class="row" data-quiz-ov-row="${esc(key)}" aria-expanded="${isOpen}"><td class="q"><button type="button" class="t" data-quiz-ov-toggle="${esc(key)}">${esc(clip(q.question, 95))}</button>${dis}</td>${cells}` +
-        `<td><span class="wiki-quiz-chip ${NEXT_TONE[q.next]}" data-quiz-next="${q.next}">${esc(w.next[q.next])}</span></td></tr>`;
+        `<td><span class="wiki-quiz-chip ${NEXT_TONE[q.next]}" data-quiz-next="${q.next}">${esc(w.next[q.next])}</span>${q.pageChanged ? " " + pageChip(w) : ""}</td></tr>`;
       if (isOpen) {
         const comments = q.rows
           .filter((r) => r.comment.trim() !== "")
@@ -443,6 +450,7 @@ export function quizOverviewStyles(): string {
     .wiki-quiz-atts, .wiki-quiz-people { list-style: none; margin: 0; padding: 0; }
     .wiki-quiz-atts { display: grid; gap: 8px; }
     .wiki-quiz-att { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; background: var(--bg-surface); border: 1px solid var(--border-secondary); border-radius: 10px; padding: 8px 12px; font-size: 13.5px; }
+    .wiki-quiz-att .tags { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
     .wiki-quiz-att .q { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
     .wiki-quiz-att .t { color: var(--text-primary); }
     .wiki-quiz-att .why { color: var(--text-secondary); font-size: 12.5px; }
