@@ -681,3 +681,39 @@ describe("P7: coming back to Kontroll", () => {
     expect(quizPaneHtml({ kind: "body", body: body(["fag"], [{ ...a, ov: true }]) }, ui({ mode: "ov" }))).not.toContain("data-quiz-welcome");
   });
 });
+
+describe("P7 class check: what a viewer is told their answer does, per group and language", () => {
+  // Every text that tells the viewer what their answer does, for a fag member and for a member
+  // outside fag (whose answers are advice, D12). A fag viewer may be told to change their answer
+  // when fag disagree; a viewer outside fag never is, and is told their answer is advice.
+  const counts = (fd: boolean) =>
+    fd
+      ? [{ verdict: "usikker", option: 0, fag: 1, other: 0 }, { verdict: "usikker", option: 1, fag: 1, other: 0 }]
+      : [{ verdict: "stemmer", option: null, fag: 1, other: 0 }, { verdict: "feil", option: null, fag: 1, other: 0 }];
+  const card = (fd: boolean, groups: string[], lang: "no" | "en") => {
+    const x = q("x", { kontroll: true, ov: false, status: fd ? "fag-decides" : "draft", fagDecides: fd, others: { counts: counts(fd), comments: [] } });
+    const kk = questionKey(x);
+    const html = quizPaneHtml(
+      { kind: "body", body: body(groups, [x]) },
+      ui({ lang, mode: "kontroll", picked: { [kk]: 0 }, verdicts: fd ? {} : { [kk]: "stemmer" }, savedKeys: { [kk]: true } }),
+    ).replaceAll("&#39;", "'");
+    return html.slice(html.indexOf("data-quiz-dis="));
+  };
+  const change = { no: /endre (valget|vurderingen) ditt|endre vurderingen din/, en: /change your (pick|verdict)/ };
+  const advice = { no: "et råd til fag", en: "advice to fag" };
+  for (const lang of ["no", "en"] as const) {
+    for (const fd of [false, true]) {
+      test(`${lang}, ${fd ? "«fag must decide»" : "ordinary"}: fag may change; outside fag is advice and is never told to change`, () => {
+        const fag = card(fd, ["fag"], lang);
+        expect(fag).toContain('data-quiz-dis="fag"');
+        expect(fag).toMatch(change[lang]);
+        for (const groups of [["utvikler"], ["utvikler", "andre"]]) {
+          const other = card(fd, groups, lang);
+          expect(other).toContain('data-quiz-dis="fag"');
+          expect(other).not.toMatch(change[lang]);
+          expect(other).toContain(advice[lang]);
+        }
+      });
+    }
+  }
+});

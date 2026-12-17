@@ -275,7 +275,15 @@ interface QuizWords {
   fagThanks: string;
   fagAsk: string;
   /** D12: the texts that claim a decision, for a Kontroll viewer outside fag, whose verdicts and picks are advice. */
-  advice: { kontrollFoot: string; fagThanks: string; fagAsk: string; decided: (opt: string) => string; groupFagWhy: string };
+  advice: {
+    kontrollFoot: string;
+    fagThanks: string;
+    fagAsk: string;
+    decided: (opt: string) => string;
+    groupFagWhy: string;
+    /** P7: the disagreement lines, never telling a viewer outside fag to change an answer that is advice. */
+    dis: { fag: string; fagDecides: string; advice: string };
+  };
   sources: string;
   forDevs: string;
   restsOn: string;
@@ -390,6 +398,11 @@ const NO: QuizWords = {
     fagAsk: "Dette er ikke et quizspørsmål ennå. Fag må avgjøre hva regelen er, og svaret ditt er et råd til fag.",
     decided: (o) => `ditt råd: ${o}`,
     groupFagWhy: "Ingen fasit ennå. Svaret ditt er et råd til fag.",
+    dis: {
+      fag: "Fag er uenige. Én innsigelse fra fag holder spørsmålet ute av Øv. Vurderingen din er et råd til fag.",
+      fagDecides: "Fag har valgt ulikt. Står det slik når svarene hentes ut, går spørsmålet til den som eier quizen. Valget ditt er et råd til fag.",
+      advice: "Uenighet, men bare som råd: bare fags vurderinger bekrefter eller stopper spørsmålet.",
+    },
   },
   sources: "Kilder",
   forDevs: "For utviklere: hvor i koden",
@@ -545,6 +558,11 @@ const EN: QuizWords = {
     fagAsk: "This is not a quiz question yet. Fag must decide the rule; your answer is advice to fag.",
     decided: (o) => `your advice: ${o}`,
     groupFagWhy: "No key yet. Your answer is advice to fag.",
+    dis: {
+      fag: "Fag disagree. One objection from fag keeps the question out of Practice. Your verdict is advice to fag.",
+      fagDecides: "Fag picked differently. If it stays so when the answers are exported, the question goes to the quiz's owner. Your pick is advice to fag.",
+      advice: "Disagreement, but only as advice: only fag's verdicts confirm or block the question.",
+    },
   },
   sources: "Sources",
   forDevs: "For developers: where in the code",

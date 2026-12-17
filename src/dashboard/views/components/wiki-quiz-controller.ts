@@ -607,7 +607,7 @@ function paint(): void {
     drafts,
     groupOpen,
     filter,
-    since: Object.hasOwn(seen, deps.WIKI()) ? seen[deps.WIKI()]! : null,
+    since: Object.hasOwn(seen, deps.WIKI()) ? (seen[deps.WIKI()] ?? null) : null,
     verdicts,
     comments,
     savedComments: savedComments(),
