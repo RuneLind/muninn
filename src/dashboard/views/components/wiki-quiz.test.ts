@@ -4,7 +4,7 @@
  * answer, and every text escaped.
  */
 import { describe, expect, test } from "bun:test";
-import { questionKey, quizPaneHtml, quizRailLinkHtml, quizWords, type QuizBody, type QuizQuestionView, type QuizUi } from "./wiki-quiz.ts";
+import { questionKey, quizDisagreement, quizPaneHtml, quizRailLinkHtml, quizWords, type QuizBody, type QuizQuestionView, type QuizUi } from "./wiki-quiz.ts";
 import { QUIZ_VERDICT_ERROR_CODES } from "../../../wiki/quiz/verdict-errors.ts";
 import { WIKI_READONLY_BLOCKED_SELECTOR, WIKI_READONLY_EGRESS_SELECTOR } from "./wiki-readonly-client.ts";
 import { WIKI_READ_SLICE_HIDDEN_SELECTOR } from "./wiki-read-slice.ts";
@@ -88,7 +88,9 @@ describe("quizPaneHtml", () => {
     const d = q("f", { fagDecides: true, options: [{ text: "One", right: false }, { text: "Two", right: false }], status: "fag-decides", ov: false, kontroll: true });
     const html = quizPaneHtml({ kind: "body", body: body(["fag"], [d]) }, ui({ mode: "kontroll", picked: { [questionKey(d)]: 1 } }));
     expect(html).toContain("Fag må avgjøre hva regelen er");
-    expect(html).toContain("Svaret ditt er fagets forslag til fasit.");
+    // P7: one fag pick does not set the key; D9 needs two that agree and none that differs.
+    expect(html).toContain("Takk. Valget ditt er lagret. Fasiten skrives når to fra fag har valgt det samme og ingen fra fag har valgt noe annet.");
+    expect(html).not.toContain("fagets forslag til fasit");
     expect(html).not.toContain("data-quiz-verdict");
     expect(html).toContain("data-quiz-comment");
   });
@@ -109,9 +111,9 @@ describe("quizPaneHtml", () => {
       expect(html).not.toContain(lang === "no" ? "avgjør fasiten" : "decides the key");
       expect(html).not.toContain(lang === "no" ? "fagets forslag til fasit" : "fag's proposed key");
     }
-    // A fag member (in utvikler too) keeps the deciding wording.
+    // A fag member (in utvikler too) gets D9's rule, not the advice wording.
     const fag = quizPaneHtml({ kind: "body", body: body(["utvikler", "fag"], [d]) }, ui({ mode: "kontroll", picked }));
-    expect(fag).toContain("svaret ditt er det som avgjør fasiten");
+    expect(fag).toContain("fasiten skrives når to fra fag har valgt det samme");
     expect(fag).not.toContain("et råd til fag");
   });
 
@@ -127,8 +129,8 @@ describe("quizPaneHtml", () => {
       const summary = quizPaneHtml({ kind: "body", body: body(["utvikler"], [d]) }, ui({ lang, mode: "kontroll", at: 1, picked }));
       expect(summary).toContain(lang === "no" ? "ditt råd: Two" : "your advice: Two");
     }
-    // A fag member's summary keeps «avgjort:».
-    expect(quizPaneHtml({ kind: "body", body: body(["fag"], [d]) }, ui({ mode: "kontroll", at: 1, picked }))).toContain("avgjort: Two");
+    // A fag member's summary names the pick, not a decision (P7: D9 decides).
+    expect(quizPaneHtml({ kind: "body", body: body(["fag"], [d]) }, ui({ mode: "kontroll", at: 1, picked }))).toContain("ditt valg: Two");
   });
 
   test("the mode buttons' group and every comment box have an accessible name, in the view's language", () => {
@@ -473,10 +475,10 @@ describe("D14: Kontroll grouped, drafts in Øv", () => {
   });
 
   test("the fag group's why is advice for a member outside fag (D12)", () => {
-    expect(render()).toContain("Ingen fasit ennå. Svaret ditt avgjør regelen.");
+    expect(render()).toContain("Ingen fasit ennå. Valget ditt teller når fag avgjør regelen.");
     const advice = render({}, bank(), ["utvikler"]);
     expect(advice).toContain("Ingen fasit ennå. Svaret ditt er et råd til fag.");
-    expect(advice).not.toContain("Svaret ditt avgjør regelen.");
+    expect(advice).not.toContain("Valget ditt teller når fag avgjør regelen.");
   });
 
   // Øv: a member also gets the drafts with a key.
@@ -534,5 +536,107 @@ describe("D14: Kontroll grouped, drafts in Øv", () => {
     expect(ov({ drafts: false }, ovBank(), [])).toBe(html);
     expect(ov({}, [], [])).toContain('data-quiz-state="empty">Fag har ikke bekreftet noen spørsmål ennå.');
     expect(ov({}, [], [])).not.toContain("data-quiz-drafts");
+  });
+});
+
+describe("P7: coming back to Kontroll", () => {
+  const k = (x: QuizQuestionView) => questionKey(x);
+  const kq = (id: string, over: Partial<QuizQuestionView> = {}) => q(id, { kontroll: true, ov: false, status: "draft", ...over });
+  const render = (qs: QuizQuestionView[], over: Partial<QuizUi> = {}, groups = ["fag"]) =>
+    quizPaneHtml({ kind: "body", body: body(groups, qs) }, ui({ mode: "kontroll", ...over }));
+  const card = (html: string) => html.slice(html.indexOf('<main>'));
+
+  test("a stored verdict opens the key without a pick in this browser: options locked, the key marked, no right/wrong line", () => {
+    const a = kq("a");
+    const html = card(render([a], { verdicts: { [k(a)]: "stemmer" }, savedKeys: { [k(a)]: true } }));
+    expect(html).toContain("data-quiz-judged");
+    expect(html).toContain("Du har vurdert dette spørsmålet.");
+    expect(html).toContain("lagres bare i nettleseren du brukte da");
+    expect(html).toContain('class="wiki-quiz-opt right" data-quiz-pick="1" disabled');
+    expect(html).not.toContain("wiki-quiz-opt wrong");
+    expect(html).not.toContain("Ikke helt");
+    expect(html).toContain('data-quiz-verdict="stemmer" aria-pressed="true"');
+    // Not stored yet: the card still asks for an answer first.
+    expect(card(render([a], { verdicts: { [k(a)]: "stemmer" } }))).not.toContain("data-quiz-verdict=");
+  });
+
+  test("the browser's pick is marked «ditt svar»; a wrong pick then «stemmer» gets the mirror note, nothing else does", () => {
+    const a = kq("a");
+    const wrong = card(render([a], { picked: { [k(a)]: 0 }, verdicts: { [k(a)]: "stemmer" }, savedKeys: { [k(a)]: true } }));
+    expect(wrong).toMatch(/data-quiz-pick="0"[^>]*>.*?ditt svar/);
+    expect(wrong).toContain("data-quiz-mirror");
+    expect(wrong).toContain("Du valgte A før du så fasiten (B)");
+    expect(card(render([a], { picked: { [k(a)]: 1 }, verdicts: { [k(a)]: "stemmer" }, savedKeys: { [k(a)]: true } }))).not.toContain("data-quiz-mirror");
+    expect(card(render([a], { picked: { [k(a)]: 0 }, verdicts: { [k(a)]: "feil" }, savedKeys: { [k(a)]: true } }))).not.toContain("data-quiz-mirror");
+    expect(card(render([a], { picked: { [k(a)]: 0 }, verdicts: { [k(a)]: "stemmer" } }))).not.toContain("data-quiz-mirror");
+    // Øv never says «ditt svar».
+    expect(quizPaneHtml({ kind: "body", body: body([], [q("o")]) }, ui({ picked: { [k(q("o"))]: 0 } }))).not.toContain("ditt svar");
+  });
+
+  test("quizDisagreement: fag against fag, the viewer counted in; advice when only others differ; «usikker» sides with no one", () => {
+    const c = (verdict: string, fag: number, other: number, option: number | null = null) => ({ verdict, option, fag, other });
+    const withCounts = (...counts: ReturnType<typeof c>[]) => kq("a", { others: { counts, comments: [] } });
+    expect(quizDisagreement(withCounts(c("stemmer", 1, 0)), { verdict: "feil" }, true)).toBe("fag");
+    expect(quizDisagreement(withCounts(c("stemmer", 1, 0)), { verdict: "bred" }, false)).toBe("advice");
+    expect(quizDisagreement(withCounts(c("feil", 0, 2)), { verdict: "stemmer" }, true)).toBe("advice");
+    expect(quizDisagreement(withCounts(c("stemmer", 1, 0), c("feil", 1, 0)), null, false)).toBe("fag");
+    expect(quizDisagreement(withCounts(c("usikker", 2, 0)), { verdict: "stemmer" }, true)).toBeNull();
+    expect(quizDisagreement(withCounts(c("stemmer", 2, 1)), { verdict: "stemmer" }, true)).toBeNull();
+    const d = kq("d", { fagDecides: true, others: { counts: [c("usikker", 1, 0, 0)], comments: [] } });
+    expect(quizDisagreement(d, { option: 1 }, true)).toBe("fag");
+    expect(quizDisagreement(d, { option: 0 }, true)).toBeNull();
+    expect(quizDisagreement(d, { option: 1 }, false)).toBe("advice");
+  });
+
+  test("list tags: «N har vurdert» before the viewer's own verdict (D16), never what they said; after it, disagreement and new comments", () => {
+    const others = {
+      counts: [{ verdict: "feil", option: null, fag: 1, other: 1 }],
+      comments: [
+        { name: "Kari", groups: ["fag"], verdict: "feil", option: null, comment: "old", savedAt: 100 },
+        { name: "Ola", groups: [], verdict: "feil", option: null, comment: "new", savedAt: 300 },
+      ],
+    };
+    const a = kq("a", { others });
+    const before = render([a], { since: 200 });
+    expect(before).toContain('data-quiz-tag="count">2 har vurdert');
+    expect(before).not.toContain('data-quiz-tag="dis"');
+    expect(before).not.toContain('data-quiz-tag="new"');
+    const after = render([a], { since: 200, verdicts: { [k(a)]: "stemmer" }, savedKeys: { [k(a)]: true } });
+    expect(after).toContain('data-quiz-tag="dis">uenighet i fag');
+    expect(after).toContain('data-quiz-tag="new">1 ny kommentar');
+    expect(after).not.toContain('data-quiz-tag="count"');
+    // A first visit (no `since`) has nothing new.
+    expect(render([a], { since: null, verdicts: { [k(a)]: "stemmer" }, savedKeys: { [k(a)]: true } })).not.toContain('data-quiz-tag="new"');
+    // The callout under the question says who counts.
+    expect(card(after)).toContain('data-quiz-dis="fag"');
+  });
+
+  test("filters narrow the list, not the walk: «Ikke vurdert» hides a judged row, an empty filter says so, counts on every button", () => {
+    const a = kq("a");
+    const b = kq("b", { mineEarlier: true });
+    const saved = { verdicts: { [k(a)]: "stemmer" as const }, savedKeys: { [k(a)]: true } };
+    const todo = render([a, b], { ...saved, filter: "todo" });
+    expect(todo).not.toContain('data-quiz-go="0"');
+    expect(todo).toContain('data-quiz-go="1"');
+    expect(todo).toContain('data-quiz-filter="todo" aria-pressed="true">Ikke vurdert <span class="n">1</span>');
+    expect(todo).toContain('data-quiz-filter="chg" aria-pressed="false">Endret <span class="n">1</span>');
+    expect(todo).toContain('data-quiz-tag="chg">endret siden du vurderte');
+    expect(render([a, b], { ...saved, filter: "dis" })).toContain("data-quiz-filter-empty");
+    // The card on screen stays, and «Neste» still walks to question 2.
+    expect(render([a, b], { ...saved, filter: "dis" })).toContain('data-quiz-step="1">Neste');
+  });
+
+  test("the welcome line: only for a viewer back with rows from an earlier visit; links to changed questions and a jump to the next unjudged", () => {
+    const a = kq("a", { mine: { verdict: "stemmer", option: null, comment: "", savedAt: 1, revision: 1 } });
+    const b = kq("b", { mineEarlier: true });
+    const html = render([a, b], { verdicts: { [k(a)]: "stemmer" }, savedKeys: { [k(a)]: true } });
+    expect(html).toContain("Velkommen tilbake. Du har vurdert 1 av 2.");
+    expect(html).toContain('data-quiz-filter="chg">1 spørsmål er endret siden du vurderte det');
+    expect(html).toContain("data-quiz-next-todo");
+    // A first visit with a verdict just saved in this tab: no welcome.
+    const fresh = kq("a");
+    expect(render([fresh], { verdicts: { [k(fresh)]: "stemmer" }, savedKeys: { [k(fresh)]: true } })).not.toContain("data-quiz-welcome");
+    // Never in Øv.
+    expect(quizPaneHtml({ kind: "body", body: body(["fag"], [{ ...a, ov: true }]) }, ui({ mode: "ov" }))).not.toContain("data-quiz-welcome");
   });
 });
