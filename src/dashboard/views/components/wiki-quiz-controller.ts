@@ -535,6 +535,7 @@ const FOCUS_ATTRS = [
   "data-quiz-drafts",
   "data-quiz-group",
   "data-quiz-filter",
+  "data-quiz-welcome-filter",
   "data-quiz-next-todo",
 ];
 /** An attribute value inside a `[attr="…"]` selector: a group key is a topic, free text. */
@@ -699,9 +700,10 @@ export function handleQuizClick(target: HTMLElement, e: MouseEvent): boolean {
   // The select and the toggle act on their `input` event (handleQuizInput); their clicks are theirs.
   if (target.closest("[data-quiz-group-by], .wiki-quiz-drafts")) return true;
   // P7: a filter narrows Kontroll's list only; the current question stays.
-  const f = target.closest<HTMLElement>("[data-quiz-filter]");
+  // The welcome line's links have their own attribute, so a repaint puts focus back on the control pressed.
+  const f = target.closest<HTMLElement>("[data-quiz-filter], [data-quiz-welcome-filter]");
   if (f) {
-    const v = f.getAttribute("data-quiz-filter");
+    const v = f.getAttribute("data-quiz-filter") ?? f.getAttribute("data-quiz-welcome-filter");
     if ((QUIZ_FILTERS as readonly (string | null)[]).includes(v)) filter = v as QuizFilter;
     paint();
     return true;

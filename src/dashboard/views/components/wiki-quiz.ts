@@ -648,7 +648,7 @@ const EN: QuizWords = {
   filterEmpty: "No questions in this filter.",
   welcome: (a, b) => `Welcome back. You have judged ${a} of ${b}.`,
   welcomeChanged: (n) => (n === 1 ? "1 question has changed since you judged it" : `${n} questions have changed since you judged them`),
-  welcomeNew: (n) => `${n} questions have new comments since last time`,
+  welcomeNew: (n) => (n === 1 ? "1 question has new comments since last time" : `${n} questions have new comments since last time`),
   welcomeDis: (n) => (n === 1 ? "1 of those you judged has disagreement" : `${n} of those you judged have disagreement`),
   nextTodo: "Next not judged →",
   yourPick: "your answer",
@@ -788,7 +788,8 @@ function groupsHtml(body: OkBody, list: readonly QuizQuestionView[], ui: QuizUi,
       if (rows.length === 0) return "";
       const n = g.questions.filter((q) => isDone(q, ui)).length;
       const pct = Math.round((100 * n) / g.questions.length);
-      const open = ui.groupOpen?.[g.key] ?? (current !== undefined && g.questions.includes(current));
+      // Under a filter every group with a match opens: the filter is how the viewer finds those rows.
+      const open = ui.groupOpen?.[g.key] ?? ((ui.filter ?? "alle") !== "alle" || (current !== undefined && g.questions.includes(current)));
       const name = g.kind === "fag" ? w.groupFag : g.kind === "need" ? (w.needNames[g.label] ?? g.label) : g.label;
       const why = g.kind === "fag" ? w.groupFagWhy : g.kind === "need" ? (w.needWhy[g.label] ?? "") : "";
       const items = rows.map(({ q, n }) => itemHtml(q, n, ui, w, by === "behov" ? "line" : "none", viewerFag)).join("");
@@ -830,7 +831,7 @@ function welcomeHtml(body: OkBody, list: readonly QuizQuestionView[], ui: QuizUi
     ] as const
   )
     .filter(([, n]) => n > 0)
-    .map(([f, n, text]) => `<li><button type="button" class="link" data-quiz-filter="${f}">${esc(text(n))}</button></li>`)
+    .map(([f, n, text]) => `<li><button type="button" class="link" data-quiz-welcome-filter="${f}">${esc(text(n))}</button></li>`)
     .join("");
   const next = done < list.length ? `<button type="button" class="next" data-quiz-next-todo>${esc(w.nextTodo)}</button>` : "";
   return `<div class="wiki-quiz-welcome" data-quiz-welcome><div><strong>${esc(w.welcome(done, list.length))}</strong>${links ? `<ul>${links}</ul>` : ""}</div>${next}</div>`;

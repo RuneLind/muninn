@@ -1757,3 +1757,13 @@ test("P7: a comment saved after this browser's previous visit is new; the visit 
   await reload();
   expect(wrap().querySelector('[data-quiz-tag="new"]')).toBeNull();
 });
+
+test("fix round 1: a filter pressed in the filter bar keeps focus there, though the welcome line links to the same filter", async () => {
+  groups = ["fag"];
+  qs = [{ ...question("q1"), mine: mineRow("stemmer", "", 1) }, { ...question("q2"), mineEarlier: true }];
+  await openQuiz();
+  expect(wrap().querySelector('.wiki-quiz-welcome button')).not.toBeNull();
+  press('.wiki-quiz-filters [data-quiz-filter="chg"]');
+  expect(document.activeElement?.closest(".wiki-quiz-filters")).not.toBeNull();
+  expect(el('.wiki-quiz-filters [data-quiz-filter="chg"]').getAttribute("aria-pressed")).toBe("true");
+});

@@ -626,12 +626,38 @@ describe("P7: coming back to Kontroll", () => {
     expect(render([a, b], { ...saved, filter: "dis" })).toContain('data-quiz-step="1">Neste');
   });
 
+  test("fix round 1: under a filter every group with a match opens, not only the one holding the question on screen", () => {
+    const a = kq("a", { topic: "Alpha" });
+    const b = kq("b", { topic: "Beta", mineEarlier: true });
+    const html = render([a, b], { filter: "chg" });
+    expect(html).toContain('<details class="wiki-quiz-group" open><summary data-quiz-group="topic:Beta">');
+    // Without a filter the rule is D14's: only the current question's group.
+    expect(render([a, b])).toContain('<details class="wiki-quiz-group"><summary data-quiz-group="topic:Beta">');
+  });
+
+  test("fix round 1: the English welcome line says «1 question has new comments», not «1 questions have»", () => {
+    const others = { counts: [{ verdict: "stemmer", option: null, fag: 1, other: 0 }], comments: [{ name: "Kari", groups: ["fag"], verdict: "stemmer", option: null, comment: "x", savedAt: 300 }] };
+    const a = kq("a", { others, mine: { verdict: "stemmer", option: null, comment: "", savedAt: 1, revision: 1 } });
+    const html = render([a, kq("b")], { lang: "en", since: 200, verdicts: { [k(a)]: "stemmer" }, savedKeys: { [k(a)]: true } });
+    expect(html).toContain("1 question has new comments since last time");
+  });
+
+  test("D13 for filters and the welcome line: before the viewer's own verdict, «Uenighet» and «Nytt siden sist» count nothing", () => {
+    const others = { counts: [{ verdict: "feil", option: null, fag: 1, other: 0 }, { verdict: "stemmer", option: null, fag: 1, other: 0 }], comments: [{ name: "Kari", groups: ["fag"], verdict: "feil", option: null, comment: "new", savedAt: 300 }] };
+    const a = kq("a", { others });
+    const html = render([a, kq("b", { mine: { verdict: "stemmer", option: null, comment: "", savedAt: 1, revision: 1 } })], { since: 200 });
+    expect(html).toContain('data-quiz-filter="dis" aria-pressed="false">Uenighet <span class="n">0</span>');
+    expect(html).toContain('data-quiz-filter="new" aria-pressed="false">Nytt siden sist <span class="n">0</span>');
+    expect(html).not.toContain("har uenighet");
+    expect(html).not.toContain("nye kommentarer siden sist");
+  });
+
   test("the welcome line: only for a viewer back with rows from an earlier visit; links to changed questions and a jump to the next unjudged", () => {
     const a = kq("a", { mine: { verdict: "stemmer", option: null, comment: "", savedAt: 1, revision: 1 } });
     const b = kq("b", { mineEarlier: true });
     const html = render([a, b], { verdicts: { [k(a)]: "stemmer" }, savedKeys: { [k(a)]: true } });
     expect(html).toContain("Velkommen tilbake. Du har vurdert 1 av 2.");
-    expect(html).toContain('data-quiz-filter="chg">1 spørsmål er endret siden du vurderte det');
+    expect(html).toContain('data-quiz-welcome-filter="chg">1 spørsmål er endret siden du vurderte det');
     expect(html).toContain("data-quiz-next-todo");
     // A first visit with a verdict just saved in this tab: no welcome.
     const fresh = kq("a");
