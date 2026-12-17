@@ -704,9 +704,13 @@ describe("P7 class check: what a viewer is told their answer does, per group and
   for (const lang of ["no", "en"] as const) {
     for (const fd of [false, true]) {
       test(`${lang}, ${fd ? "«fag must decide»" : "ordinary"}: fag may change; outside fag is advice and is never told to change`, () => {
-        const fag = card(fd, ["fag"], lang);
-        expect(fag).toContain('data-quiz-dis="fag"');
-        expect(fag).toMatch(change[lang]);
+        // A member of fag and another group is fag, whichever comes first.
+        for (const groups of [["fag"], ["utvikler", "fag"]]) {
+          const fag = card(fd, groups, lang);
+          expect(fag).toContain('data-quiz-dis="fag"');
+          expect(fag).toMatch(change[lang]);
+          expect(fag).not.toContain(advice[lang]);
+        }
         for (const groups of [["utvikler"], ["utvikler", "andre"]]) {
           const other = card(fd, groups, lang);
           expect(other).toContain('data-quiz-dis="fag"');
@@ -715,5 +719,18 @@ describe("P7 class check: what a viewer is told their answer does, per group and
         }
       });
     }
+    test(`${lang}: disagreement only from outside fag is advice for every viewer, and tells no one to change`, () => {
+      const x = q("y", { kontroll: true, ov: false, status: "draft", others: { counts: [{ verdict: "feil", option: null, fag: 0, other: 1 }], comments: [] } });
+      const kk = questionKey(x);
+      for (const groups of [["fag"], ["utvikler"]]) {
+        const html = quizPaneHtml(
+          { kind: "body", body: body(groups, [x]) },
+          ui({ lang, mode: "kontroll", picked: { [kk]: 1 }, verdicts: { [kk]: "stemmer" }, savedKeys: { [kk]: true } }),
+        ).replaceAll("&#39;", "'");
+        const tail = html.slice(html.indexOf("data-quiz-dis="));
+        expect(tail).toStartWith('data-quiz-dis="advice"');
+        expect(tail).not.toMatch(change[lang]);
+      }
+    });
   }
 });
