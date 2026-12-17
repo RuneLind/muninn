@@ -893,3 +893,16 @@ describe("P8: P7's follow-up, the disagreement mark reads the stored answer", ()
     expect(html(1, 0)).toContain('data-quiz-dis="fag"');
   });
 });
+
+describe("P8 fix round 1 batch 2", () => {
+  test("finding 6: «Åpne spørsmålet» only for a question Kontroll's list holds", () => {
+    const b = body(["fag"], [q("a", { kontroll: true })]);
+    const ovq = (id: string) => ({ file: "harbour.md", id, hash: "abc", topic: "Harbour", question: `Q ${id}`, audience: "fag", fagDecides: false, options: [], status: "draft", next: "objection" as const, stemmer: 0, objections: 1, storedObjections: 0, bankObjection: false, picks: [], disagreement: null, rows: [] });
+    const html = quizPaneHtml(
+      { kind: "body", body: b },
+      ui({ mode: "kontroll", overview: { lang: "no", state: { kind: "body", body: { state: "ok", wiki: "w", total: 2, questions: [ovq("a"), ovq("new")], people: [] } }, kpi: null, open: { "harbour.md#a": true, "harbour.md#new": true }, now: 0 } }),
+    );
+    expect(html).toContain('data-quiz-open-q="harbour.md#a"');
+    expect(html).not.toContain('data-quiz-open-q="harbour.md#new"');
+  });
+});

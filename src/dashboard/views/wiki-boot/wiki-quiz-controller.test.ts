@@ -1946,3 +1946,36 @@ test("P8 (P7's follow-up): a «fag must decide» pick pressed while its save run
   // Stored A now, against fag's B.
   expect(el("[data-quiz-dis]").getAttribute("data-quiz-dis")).toBe("fag");
 });
+
+test("P8 fix round 1 batch 2, finding 5: an older overview reply for the same wiki never overwrites a newer one", async () => {
+  groups = ["fag"];
+  const first = overviewBody();
+  const second = { ...overviewBody(), questions: overviewBody().questions.slice(0, 1) };
+  let release!: () => void;
+  overviewReply = () => new Promise((r) => (release = () => r({ status: 200, body: first })));
+  await openQuiz();
+  click(el('[data-quiz-mode="oversikt"]'));
+  await settle();
+  const releaseFirst = release;
+  // Leave and come back: a second fetch, answered at once.
+  click(el('[data-quiz-mode="kontroll"]'));
+  overviewReply = () => ({ status: 200, body: second });
+  click(el('[data-quiz-mode="oversikt"]'));
+  await settle();
+  expect(wrap().querySelectorAll("[data-quiz-ov-row]").length).toBe(1);
+  releaseFirst();
+  await settle();
+  expect(wrap().querySelectorAll("[data-quiz-ov-row]").length).toBe(1);
+});
+
+test("P8 fix round 1 batch 2, finding 6: an «open» for a question not in Kontroll's list leaves the overview as it is", async () => {
+  groups = ["fag"];
+  await openQuiz();
+  click(el('[data-quiz-mode="oversikt"]'));
+  await settle();
+  const b = document.createElement("button");
+  b.setAttribute("data-quiz-open-q", "bank/demo.md#gone");
+  el('[data-quiz-ov-state="ok"]').appendChild(b);
+  click(b);
+  expect(el('[data-quiz-mode="oversikt"]').getAttribute("aria-pressed")).toBe("true");
+});

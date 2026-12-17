@@ -92,3 +92,20 @@ describe("fix round 1 batch 1: the overview's status says what the export would"
     }
   });
 });
+
+describe("fix round 1 batch 2", () => {
+  test("finding 4: the disagreement mark reads each row's own ident, as the export's fag count does", async () => {
+    const hw = hashOf("w");
+    const hz = hashOf("z");
+    const rows = [
+      // P's row on w has no ident (no group then); P's newest row elsewhere carries a fag ident.
+      row("w", hw, "X", { verdict: "feil", author: { userId: "u-P", oid: null, navIdent: null, name: "P" }, updatedAt: 1 }),
+      row("z", hz, "X", { author: { userId: "u-P", oid: null, navIdent: "F000002", name: "P" }, updatedAt: 9 }),
+      row("w", hw, "F000001", { verdict: "stemmer" }),
+    ];
+    const { o } = await overviewOf([quizBlock({ id: "w" }), quizBlock({ id: "z" })], rows);
+    const w = o.questions.find((q) => q.id === "w")!;
+    expect([w.next, w.objections]).toEqual(["ready", 0]);
+    expect(w.disagreement).toBe("advice");
+  });
+});

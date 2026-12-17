@@ -779,11 +779,14 @@ export function handleQuizClick(target: HTMLElement, e: MouseEvent): boolean {
   const openQ = target.closest<HTMLElement>("[data-quiz-open-q]");
   if (openQ) {
     const key = openQ.getAttribute("data-quiz-open-q") ?? "";
+    const state = currentState();
+    const n = state.kind === "body" && state.body.state === "ok" ? quizList(state.body, "kontroll", listPrefs()).findIndex((q) => `${q.file}#${q.id}` === key) : -1;
+    // Not in Kontroll's list (the quiz GET predates a bank edit): stay, never open another question.
+    if (n < 0) return true;
     overviewOn = false;
     mode = "kontroll";
     filter = "alle";
-    const n = list().findIndex((q) => `${q.file}#${q.id}` === key);
-    moveTo(Math.max(0, n));
+    moveTo(n);
     paint();
     document.getElementById("articleWrap")?.scrollTo?.(0, 0);
     return true;

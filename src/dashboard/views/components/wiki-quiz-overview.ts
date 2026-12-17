@@ -67,6 +67,8 @@ export interface QuizOverviewUi {
   open: Readonly<Record<string, boolean>>;
   /** Epoch ms, for «sist aktiv»: the caller's clock, so a test can pin it. */
   now: number;
+  /** The {@link overviewKey}s in Kontroll's list: «Åpne spørsmålet» only for those. Absent: every question. */
+  kontrollKeys?: ReadonlySet<string>;
 }
 
 /** A question's key in the overview: file and id, so «Åpne spørsmålet» finds it after an edit too. */
@@ -281,7 +283,11 @@ function kpisHtml(qs: readonly QuizOverviewQuestion[], ui: QuizOverviewUi, w: Wo
   return `<div class="wiki-quiz-kpis">${buttons}</div>${filtered}`;
 }
 
-function attentionHtml(qs: readonly QuizOverviewQuestion[], people: readonly QuizOverviewPerson[], w: Words): string {
+/** «Åpne spørsmålet», for a question Kontroll's list holds (the quiz GET may predate a bank edit). */
+const openLink = (q: QuizOverviewQuestion, ui: QuizOverviewUi, w: Words) =>
+  !ui.kontrollKeys || ui.kontrollKeys.has(overviewKey(q)) ? `<button type="button" class="link" data-quiz-open-q="${esc(overviewKey(q))}">${esc(w.open)}</button>` : "";
+
+function attentionHtml(qs: readonly QuizOverviewQuestion[], people: readonly QuizOverviewPerson[], ui: QuizOverviewUi, w: Words): string {
   const items = qs.filter(needsAttention).map((q) => {
     const tag = q.next === "objection" || q.next === "split" ? `<span class="wiki-quiz-chip bad">${esc(w.next[q.next])}</span>` : `<span class="wiki-quiz-chip warn">${esc(w.dis[q.disagreement!])}</span>`;
     // Everyone on the current version, by name.
@@ -294,7 +300,7 @@ function attentionHtml(qs: readonly QuizOverviewQuestion[], people: readonly Qui
       .join(" · ");
     return (
       `<li class="wiki-quiz-att" data-quiz-att="${esc(overviewKey(q))}">${tag}<span class="q"><span class="t">${esc(clip(q.question, 110))}</span>` +
-      `<span class="why">${esc(who)}</span></span><button type="button" class="link" data-quiz-open-q="${esc(overviewKey(q))}">${esc(w.open)}</button></li>`
+      `<span class="why">${esc(who)}</span></span>${openLink(q, ui, w)}</li>`
     );
   });
   return `<h2 class="wiki-quiz-sec">${esc(w.attentionHead)} <span class="sub">${esc(w.attentionSub)}</span></h2>` + (items.length ? `<ul class="wiki-quiz-atts">${items.join("")}</ul>` : `<p class="wiki-quiz-note">${esc(w.attentionNone)}</p>`);
@@ -345,7 +351,7 @@ function tableHtml(qs: readonly QuizOverviewQuestion[], people: readonly QuizOve
         body +=
           `<tr class="detail" data-quiz-ov-detail="${esc(key)}"><td colspan="${cols}"><strong>${esc(q.question)}</strong>` +
           `<ul class="cm">${comments || `<li class="none">${esc(w.noComments)}</li>`}</ul>` +
-          `<button type="button" class="link" data-quiz-open-q="${esc(key)}">${esc(w.open)}</button></td></tr>`;
+          `${openLink(q, ui, w)}</td></tr>`;
       }
     }
   }
@@ -392,7 +398,7 @@ export function quizOverviewHtml(ui: QuizOverviewUi): string {
   return (
     `<section class="wiki-quiz-ov" data-quiz-ov-state="ok"><p class="wiki-quiz-ov-lead">${esc(w.lead)}</p>` +
     kpisHtml(b.questions, ui, w) +
-    attentionHtml(b.questions, b.people, w) +
+    attentionHtml(b.questions, b.people, ui, w) +
     tableHtml(b.questions, b.people, ui, w) +
     peopleHtml(b.people, b.total, ui, w) +
     `</section>`

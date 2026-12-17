@@ -1121,7 +1121,10 @@ export function quizPaneHtml(state: QuizFetchState, ui: QuizUi): string {
   }
   const skipped = body.skipped && kontrollOffered(body) ? `<p class="wiki-quiz-note warn">${esc(w.skipped(body.skipped))}</p>` : "";
   // P8: the overview, for the viewers Kontroll is for (the route refuses anyone else too).
-  if (ui.overview && kontrollOffered(body)) return shell(tabsHtml(body, ui, w) + skipped + quizOverviewHtml(ui.overview));
+  if (ui.overview && kontrollOffered(body)) {
+    const kontrollKeys = new Set(body.questions.filter((q) => q.kontroll).map((q) => `${q.file}#${q.id}`));
+    return shell(tabsHtml(body, ui, w) + skipped + quizOverviewHtml({ ...ui.overview, kontrollKeys }));
+  }
   const list = quizList(body, ui.mode, ui);
   if (list.length === 0) {
     return shell(

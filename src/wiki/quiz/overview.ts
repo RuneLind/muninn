@@ -220,7 +220,8 @@ export function buildQuizOverview(input: {
       const s = side(q.fagDecides, r.verdict, r.pickedOption);
       if (s === null) continue;
       allSides.add(s);
-      if (authorGroups(r).includes(QUIZ_CONFIRMING_GROUP)) fagSides.add(s);
+      // The row's own ident, as the export's fag count reads it.
+      if (authorGroupsOf(r.author.navIdent, input.groups).includes(QUIZ_CONFIRMING_GROUP)) fagSides.add(s);
     }
     return {
       file: q.file,
