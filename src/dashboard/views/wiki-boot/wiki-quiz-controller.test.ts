@@ -1792,3 +1792,14 @@ test("fix round 1 batch 2: a welcome link sets the filter, the bar shows it pres
   expect(el('.wiki-quiz-filters [data-quiz-filter="chg"]').getAttribute("aria-pressed")).toBe("true");
   expect(document.activeElement?.getAttribute("data-quiz-welcome-filter")).toBe("chg");
 });
+
+test("fix round 2: a wiki named like an Object.prototype member («constructor») still reads its previous visit", async () => {
+  groups = ["fag"];
+  wikiName = "constructor";
+  ctl.setQuizListing(true);
+  localStorage.setItem("muninn.wiki.quizSeen.constructor", "200");
+  const others = { counts: [{ verdict: "feil", option: null, fag: 1, other: 0 }], comments: [{ name: "Kari", groups: ["fag"], verdict: "feil", option: null, comment: "after", savedAt: 300 }] };
+  getReply = (wiki) => ({ state: "ok", wiki, groups, questions: [{ ...question("q1"), others, mine: mineRow("stemmer", "", 1) }, question("q2")] });
+  await openQuiz();
+  expect(wrap().querySelector('[data-quiz-tag="new"]')).not.toBeNull();
+});

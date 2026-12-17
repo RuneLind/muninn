@@ -90,7 +90,8 @@ describe("quizPaneHtml", () => {
     expect(html).toContain("Fag må avgjøre hva regelen er");
     // P7: one fag pick does not set the key; D9 needs two that agree and none that differs.
     // Fix round 1 batch 2: D9 also says what happens when fag differ: the question goes back to the quiz's owner.
-    expect(html).toContain("Takk. Valget ditt er lagret. Fasiten settes når to fra fag har valgt det samme og ingen fra fag har valgt noe annet. Velger fag ulikt, går spørsmålet tilbake til den som eier quizen.");
+    // Fix round 2: D9 counts when the answers are exported; a pick can change until then.
+    expect(html).toContain("Takk. Valget ditt er lagret. Når svarene hentes ut, settes fasiten hvis to fra fag har valgt det samme og ingen fra fag har valgt noe annet. Har fag valgt ulikt da, går spørsmålet til den som eier quizen.");
     expect(html).not.toContain("fagets forslag til fasit");
     expect(html).not.toContain("data-quiz-verdict");
     expect(html).toContain("data-quiz-comment");
@@ -640,8 +641,13 @@ describe("P7: coming back to Kontroll", () => {
     const d = kq("d", { fagDecides: true, options: [{ text: "One", right: false }, { text: "Two", right: false }], status: "fag-decides", others: { counts: [{ verdict: "usikker", option: 0, fag: 1, other: 0 }], comments: [] } });
     const html = render([d], { picked: { [k(d)]: 1 }, savedKeys: { [k(d)]: true } });
     expect(html).toContain('data-quiz-dis="fag"');
-    expect(html).toContain("Fag har valgt ulikt. Da settes ingen fasit ut fra valgene: spørsmålet går tilbake til den som eier quizen, som tar det med fag.");
+    expect(html).toContain("Fag har valgt ulikt. Står det slik når svarene hentes ut, går spørsmålet til den som eier quizen. Overbeviser en begrunnelse deg, kan du endre valget ditt.");
     expect(html).not.toContain("Fasiten skrives først");
+    expect(html).not.toContain("settes ingen fasit");
+    // English, pinned too (fix round 2).
+    const en = render([d], { lang: "en", picked: { [k(d)]: 1 }, savedKeys: { [k(d)]: true } }).replaceAll("&#39;", "'");
+    expect(en).toContain("Fag picked differently. If it stays so when the answers are exported, the question goes to the quiz's owner. If a reason convinces you, you can change your pick.");
+    expect(en).toContain("Thanks. Your pick is saved. When the answers are exported, the key is set if two from fag picked the same and no one from fag picked otherwise. If fag picked differently then, the question goes to the quiz's owner.");
   });
 
   test("fix round 1: the English welcome line says «1 question has new comments», not «1 questions have»", () => {

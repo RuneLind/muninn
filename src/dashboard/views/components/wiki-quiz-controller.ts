@@ -217,7 +217,8 @@ function keepKontrollPick(key: string, n: number): void {
 const SEEN_KEY = (wiki: string) => `muninn.wiki.quizSeen.${wiki}`;
 let seen: Record<string, number | null> = {};
 function markSeen(wiki: string): void {
-  if (wiki in seen) return;
+  // `Object.hasOwn`: a wiki may be named «constructor».
+  if (Object.hasOwn(seen, wiki)) return;
   let since: number | null = null;
   try {
     const v = Number(localStore()?.getItem(SEEN_KEY(wiki)));
@@ -606,7 +607,7 @@ function paint(): void {
     drafts,
     groupOpen,
     filter,
-    since: seen[deps.WIKI()] ?? null,
+    since: Object.hasOwn(seen, deps.WIKI()) ? seen[deps.WIKI()]! : null,
     verdicts,
     comments,
     savedComments: savedComments(),

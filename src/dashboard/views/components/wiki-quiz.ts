@@ -382,7 +382,7 @@ const NO: QuizWords = {
   wrongIs: (l) => `Ikke helt. Riktig svar er ${l}.`,
   pickedRight: "riktig",
   pickedWrong: "feil",
-  fagThanks: "Takk. Valget ditt er lagret. Fasiten settes når to fra fag har valgt det samme og ingen fra fag har valgt noe annet. Velger fag ulikt, går spørsmålet tilbake til den som eier quizen.",
+  fagThanks: "Takk. Valget ditt er lagret. Når svarene hentes ut, settes fasiten hvis to fra fag har valgt det samme og ingen fra fag har valgt noe annet. Har fag valgt ulikt da, går spørsmålet til den som eier quizen.",
   fagAsk: "Dette er ikke et quizspørsmål ennå. Fag må avgjøre hva regelen er: fasiten settes når to fra fag har valgt det samme og ingen fra fag har valgt noe annet.",
   advice: {
     kontrollFoot: "Her tester spørsmålene wikien, ikke deg. Svar først, se fasiten, og si om den stemmer. Vurderingen din er et råd: bare fags vurderinger bekrefter et spørsmål.",
@@ -505,7 +505,7 @@ const NO: QuizWords = {
   disTag: { fag: "uenighet i fag", advice: "uenighet (råd)" },
   dis: {
     fag: "Fag er uenige. Én innsigelse fra fag holder spørsmålet ute av Øv. Les begrunnelsene under, og endre vurderingen din hvis de overbeviser deg.",
-    fagDecides: "Fag har valgt ulikt. Da settes ingen fasit ut fra valgene: spørsmålet går tilbake til den som eier quizen, som tar det med fag.",
+    fagDecides: "Fag har valgt ulikt. Står det slik når svarene hentes ut, går spørsmålet til den som eier quizen. Overbeviser en begrunnelse deg, kan du endre valget ditt.",
     advice: "Uenighet, men bare som råd: bare fags vurderinger bekrefter eller stopper spørsmålet.",
   },
   mirror: (p, k) => `Du valgte ${p} før du så fasiten (${k}), men sa at fasiten stemmer. Kanskje spørsmålet er uklart? Skriv det gjerne i kommentaren.`,
@@ -537,7 +537,7 @@ const EN: QuizWords = {
   wrongIs: (l) => `Not quite. The right answer is ${l}.`,
   pickedRight: "right",
   pickedWrong: "wrong",
-  fagThanks: "Thanks. Your pick is saved. The key is set once two from fag have picked the same and no one from fag has picked otherwise. If fag pick differently, the question goes back to the quiz's owner.",
+  fagThanks: "Thanks. Your pick is saved. When the answers are exported, the key is set if two from fag picked the same and no one from fag picked otherwise. If fag picked differently then, the question goes to the quiz's owner.",
   fagAsk: "This is not a quiz question yet. Fag must decide the rule: the key is set once two from fag have picked the same and no one from fag has picked otherwise.",
   advice: {
     kontrollFoot: "Here the questions test the wiki, not you. Answer first, see the key, and say whether it holds. Your verdict is advice: only fag's verdicts confirm a question.",
@@ -660,7 +660,7 @@ const EN: QuizWords = {
   disTag: { fag: "fag disagree", advice: "disagreement (advice)" },
   dis: {
     fag: "Fag disagree. One objection from fag keeps the question out of Practice. Read the reasons below, and change your verdict if they convince you.",
-    fagDecides: "Fag picked differently. No key is set from the picks: the question goes back to the quiz's owner, who takes it up with fag.",
+    fagDecides: "Fag picked differently. If it stays so when the answers are exported, the question goes to the quiz's owner. If a reason convinces you, you can change your pick.",
     advice: "Disagreement, but only as advice: only fag's verdicts confirm or block the question.",
   },
   mirror: (p, k) => `You picked ${p} before you saw the key (${k}), but said the key holds. Is the question unclear? Say so in the comment.`,
