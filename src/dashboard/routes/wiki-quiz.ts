@@ -31,7 +31,8 @@
  * toward confirmation (D8). The question is found in the bank by
  * file and id, and the POST names the hash it rendered: a question edited since
  * is a 409. An ordinary question takes a verdict and no option (D7); a «fag
- * must decide» question takes an option and stores the verdict `usikker` (D8).
+ * must decide» question takes an option and stores the verdict `usikker` (D8),
+ * or the verdict `usikker` and no option (D17), a row D9 does not count.
  * The comment is optional and goes through the answer scanner
  * (`WIKI_ANSWER_SCANNER`) before it is stored; with no scanner on `nais` a
  * comment is refused (503 `comments_not_stored`) and a POST without one is
@@ -351,14 +352,16 @@ export function registerWikiQuizVerdictRoutes(
     let option: number | null = null;
     if (q.fagDecides) {
       // D8: a pick and an optional comment, no verdict; the row stores `usikker`.
+      // D17: or `usikker` with no pick, which counts for nothing in D9.
       if (b.verdict !== undefined && b.verdict !== null && b.verdict !== "usikker") {
-        return err(c, 400, "bad_verdict", "a «fag must decide» question takes a pick, not a verdict");
+        return err(c, 400, "bad_verdict", "a «fag must decide» question takes a pick or «usikker», not a verdict");
       }
-      if (typeof b.option !== "number" || b.option < 0 || b.option >= q.options.length) {
-        return err(c, 400, "bad_option", `option must be 0–${q.options.length - 1}`);
+      const unsure = b.verdict === "usikker" && (b.option === undefined || b.option === null);
+      if (!unsure && (typeof b.option !== "number" || b.option < 0 || b.option >= q.options.length)) {
+        return err(c, 400, "bad_option", `option must be 0–${q.options.length - 1}, or verdict «usikker» with no option`);
       }
       verdict = "usikker";
-      option = b.option;
+      option = unsure ? null : (b.option as number);
     } else {
       // D7: an ordinary question's row holds no picked option.
       if (b.option !== undefined && b.option !== null) return err(c, 400, "bad_option", "an ordinary question takes a verdict, not an option");

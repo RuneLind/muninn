@@ -178,7 +178,8 @@ export function buildQuizOverview(input: {
     const verdicts = { stemmer: 0, feil: 0, bred: 0, usikker: 0 };
     let picks = 0;
     for (const r of current) {
-      if (bankByKey.get(`${r.bankFile}#${r.questionId}`)!.fagDecides) picks++;
+      // D17: a «fag must decide» row with no pick is an «usikker», not a pick.
+      if (bankByKey.get(`${r.bankFile}#${r.questionId}`)!.fagDecides && r.pickedOption !== null) picks++;
       else if (r.verdict in verdicts) verdicts[r.verdict as keyof typeof verdicts]++;
     }
     return {

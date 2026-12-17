@@ -386,9 +386,10 @@ function withOwnObjections(state: QuizFetchState): QuizFetchState {
   return { kind: "body", body: { ...body, questions } };
 }
 
-/** A stored row's verdict (or pick) as this question takes it; null when it holds none that fits. */
+/** A stored row's verdict (or pick) as this question takes it; null when it holds none that fits.
+ *  P8b (D17): a «fag must decide» row is a pick, or «usikker» with no pick; never both. */
 function rowAnswer(q: QuizQuestionView, row: { verdict?: unknown; option?: unknown }): Answer | null {
-  if (q.fagDecides) return typeof row.option === "number" ? { option: row.option } : null;
+  if (q.fagDecides) return typeof row.option === "number" ? { option: row.option } : row.verdict === "usikker" ? { verdict: "usikker" } : null;
   return (QUIZ_VERDICTS as readonly unknown[]).includes(row.verdict) ? { verdict: row.verdict as QuizVerdict } : null;
 }
 
@@ -423,10 +424,12 @@ function judged(q: QuizQuestionView): boolean {
   return verdicts[key] !== undefined || (q.fagDecides && kontrollPicked[key] !== undefined);
 }
 
-/** This tab's shown verdict (or pick) on question `q`. */
+/** This tab's shown verdict (or pick) on question `q`. A «fag must decide» question shows a
+ *  pick or «usikker», never both: {@link setAnswer} and the clicks keep them apart (D17). */
 function currentAnswer(q: QuizQuestionView): Answer {
   const key = questionKey(q);
-  return q.fagDecides ? { option: kontrollPicked[key] } : { verdict: verdicts[key] };
+  if (!q.fagDecides) return { verdict: verdicts[key] };
+  return kontrollPicked[key] !== undefined ? { option: kontrollPicked[key] } : verdicts[key] === "usikker" ? { verdict: "usikker" } : {};
 }
 
 /** Show `a` as question `q`'s verdict (or pick): none when `a` holds none. */
@@ -435,6 +438,8 @@ function setAnswer(q: QuizQuestionView, a: Answer): void {
   if (q.fagDecides) {
     const { [key]: _drop, ...rest } = kontrollPicked;
     kontrollPicked = a.option === undefined ? rest : { ...rest, [key]: a.option };
+    const { [key]: _was, ...others } = verdicts;
+    verdicts = a.option === undefined && a.verdict === "usikker" ? { ...others, [key]: "usikker" } : others;
   } else {
     const { [key]: _drop, ...rest } = verdicts;
     verdicts = a.verdict === undefined ? rest : { ...rest, [key]: a.verdict };
@@ -503,7 +508,8 @@ async function sendVerdict(intent: SaveIntent, chain: Chain): Promise<void> {
     }
   }
   const payload: Record<string, unknown> = { wiki: intent.wiki, file: q.file, id: q.id, hash: q.hash, expectedRevision: (stored[key] ?? NO_ROW).revision };
-  if (q.fagDecides) payload.option = answer.option;
+  // D17: «usikker» on a «fag must decide» question goes with no option.
+  if (q.fagDecides && answer.option !== undefined) payload.option = answer.option;
   else payload.verdict = answer.verdict;
   saves = { ...saves, [key]: { state: "saving" } };
   paint();
@@ -848,6 +854,11 @@ export function handleQuizClick(target: HTMLElement, e: MouseEvent): boolean {
     else {
       kontrollPicked = { ...kontrollPicked, [questionKey(q)]: n };
       if (!q.fagDecides) keepKontrollPick(questionKey(q), n);
+      // D17: a pick replaces an «usikker» shown on a «fag must decide» question.
+      else {
+        const { [questionKey(q)]: _was, ...rest } = verdicts;
+        verdicts = rest;
+      }
     }
     paint();
     // A «fag must decide» pick in Kontroll is the answer itself: saved at once (D8).
@@ -861,9 +872,14 @@ export function handleQuizClick(target: HTMLElement, e: MouseEvent): boolean {
     // The verdict pressed sends nothing: it is stored, or the latest click of a
     // pending chain; after a network error it sends again (K2u, I6).
     if (q && verdicts[questionKey(q)] === v && !storedUnknown(questionKey(q))) return true;
-    if (q && (QUIZ_VERDICTS as readonly string[]).includes(v)) {
+    // A «fag must decide» question takes «usikker» only, which lets its pick go (D17).
+    if (q && (QUIZ_VERDICTS as readonly string[]).includes(v) && (!q.fagDecides || v === "usikker")) {
       // Saved at once; a stored verdict is changed by giving another, never withdrawn.
       verdicts = { ...verdicts, [questionKey(q)]: v };
+      if (q.fagDecides) {
+        const { [questionKey(q)]: _was, ...rest } = kontrollPicked;
+        kontrollPicked = rest;
+      }
       paint();
       void saveVerdict(q);
     }

@@ -1013,7 +1013,8 @@ test("follow-up K7: a refused first «fag must decide» pick keeps typed text in
   // Scanner down: refused again, the text still in sight; the user empties the box and the pick saves.
   expect([pressedPick(), lineState(), boxText()]).toEqual([null, "error", "a reason"]);
   typeText("");
-  expect(wrap().querySelector("[data-quiz-comment]")).toBeNull();
+  // P8b (D17): the box stays on a «fag must decide» card in Kontroll, empty: what is in sight is what is sent.
+  expect(boxText()).toBe("");
   click(el('[data-quiz-pick="1"]'));
   await settle();
   expect(posts.map((p) => [p.option, p.comment])).toEqual([[0, ""], [1, "a reason"], [1, ""]]);
@@ -2003,4 +2004,133 @@ test("P8 fix round 2 batch 2, (h): a repaint of the quiz on screen (a listing re
   await settle();
   expect(overviewGets).toBe(1);
   expect(wrap().querySelector('[data-quiz-ov-state="ok"]')).not.toBeNull();
+});
+
+// P8b (D17): «usikker» with no pick on a «fag must decide» question. The save
+// protocol's table gains one answer kind on such a question, {verdict: usikker}
+// beside {option}; the two never show together, and every cell above runs on it
+// unchanged: the same chain, revision, Q1a short-cut, 409 adopt and S7 re-send.
+const unsureRow = (revision: number, comment = "") => ({ verdict: "usikker", option: null, comment, savedAt: 1, revision });
+
+test("P8b: «usikker» on a «fag must decide» question posts no option; a pick replaces it, and «usikker» lets the pick go, each at the last revision", async () => {
+  groups = ["fag"];
+  qs = [decide()];
+  postReply = replyQueue(OK(1), OK(2), OK(3));
+  await openQuiz();
+  // The case is there before the pick (D17), and nothing is pressed.
+  expect(el(".wiki-quiz-explain").textContent).toContain("Because.");
+  expect([pressedPick(), pressedVerdict()]).toEqual([null, null]);
+  typeText("depends on the posting");
+  press('[data-quiz-verdict="usikker"]');
+  await settle();
+  expect(focused()).toBe("BUTTON data-quiz-verdict=usikker");
+  expect([pressedPick(), pressedVerdict(), lineState()]).toEqual([null, "usikker", "saved"]);
+  click(el('[data-quiz-pick="1"]'));
+  await settle();
+  expect([pressedPick(), pressedVerdict(), lineState()]).toEqual(["1", null, "saved"]);
+  press('[data-quiz-verdict="usikker"]');
+  await settle();
+  expect([pressedPick(), pressedVerdict()]).toEqual([null, "usikker"]);
+  expect(posts).toEqual([
+    { wiki: WIKI, file: "bank/demo.md", id: "d1", hash: "h-d1", expectedRevision: 0, verdict: "usikker", comment: "depends on the posting" },
+    { wiki: WIKI, file: "bank/demo.md", id: "d1", hash: "h-d1", expectedRevision: 1, option: 1, comment: "depends on the posting" },
+    { wiki: WIKI, file: "bank/demo.md", id: "d1", hash: "h-d1", expectedRevision: 2, verdict: "usikker", comment: "depends on the posting" },
+  ]);
+  // Stored and pressed again: nothing sent (Q1a).
+  press('[data-quiz-verdict="usikker"]');
+  await settle();
+  expect(posts.length).toBe(3);
+});
+
+test("P8b: the GET's no-pick `mine` seeds «usikker», no pick; the quiz opens past it; «Lagre kommentaren» sends usikker with the text", async () => {
+  groups = ["fag"];
+  qs = [{ ...decide(), mine: unsureRow(2, "first") }, question("q2")];
+  await openQuiz();
+  // Judged: the first load opens at the next question not judged.
+  expect(el("[data-quiz-key]").getAttribute("data-quiz-key")).toBe(keyOf(qs[1]!));
+  press('[data-quiz-go="0"]');
+  expect([pressedPick(), pressedVerdict(), lineState(), boxText()]).toEqual([null, "usikker", "saved", "first"]);
+  typeText("second");
+  click(el("[data-quiz-save]"));
+  await settle();
+  expect(posts).toEqual([{ wiki: WIKI, file: "bank/demo.md", id: "d1", hash: "h-d1", expectedRevision: 2, verdict: "usikker", comment: "second" }]);
+  expect(wrap().querySelector("[data-quiz-save]")).toBeNull();
+});
+
+test("P8b: a pick met by a 409 stale holding a no-pick «usikker» adopts it: the pick unpressed, «usikker» pressed, the next save at its revision", async () => {
+  groups = ["fag"];
+  qs = [decide()];
+  postReply = replyQueue({ status: 409, body: { code: "stale", error: "x", current: unsureRow(4, "from tab B") } }, OK(5));
+  await openQuiz();
+  click(el('[data-quiz-pick="0"]'));
+  await settle();
+  expect([pressedPick(), pressedVerdict(), lineState(), boxText()]).toEqual([null, "usikker", "stale", "from tab B"]);
+  click(el('[data-quiz-pick="0"]'));
+  await settle();
+  expect(posts.map((p) => [p.option ?? p.verdict, p.expectedRevision])).toEqual([[0, 0], [0, 4]]);
+  expect([pressedPick(), pressedVerdict()]).toEqual(["0", null]);
+});
+
+test("P8b (S7, I6): «usikker» lost to a network error settles on the stored pick and, pressed again, sends again", async () => {
+  groups = ["fag"];
+  qs = [{ ...decide(), mine: { verdict: "usikker", option: 1, comment: "", savedAt: 1, revision: 1 } }];
+  postReply = replyQueue(FAIL, OK(2));
+  await openQuiz();
+  expect([pressedPick(), pressedVerdict()]).toEqual(["1", null]);
+  press('[data-quiz-verdict="usikker"]');
+  await settle();
+  // Z1: the chain settles on what is known stored, the pick.
+  expect([pressedPick(), pressedVerdict(), lineState()]).toEqual(["1", null, "error"]);
+  press('[data-quiz-verdict="usikker"]');
+  await settle();
+  expect(posts.map((p) => [p.option ?? p.verdict, p.expectedRevision])).toEqual([["usikker", 1], ["usikker", 1]]);
+  expect([pressedPick(), pressedVerdict(), lineState()]).toEqual([null, "usikker", "saved"]);
+  // The pick stored before is pressed again: it is no longer the stored answer, so it sends.
+  click(el('[data-quiz-pick="1"]'));
+  await settle();
+  expect(posts.length).toBe(3);
+});
+
+test("P8b: an ordinary question's verdicts are unchanged: «usikker» there is a verdict with no option, as before", async () => {
+  groups = ["fag"];
+  await openQuiz();
+  answerFirst();
+  press('[data-quiz-verdict="usikker"]');
+  await settle();
+  expect(posts).toEqual([{ wiki: WIKI, file: "bank/demo.md", id: "q1", hash: "h-q1", expectedRevision: 0, verdict: "usikker", comment: "" }]);
+  expect(wrap().querySelectorAll("[data-quiz-verdict]").length).toBe(4);
+});
+
+// Fix round 1 (finding 3): a pick and «usikker» clear each other on every path that shows an
+// answer, or the next press of the other is taken for the one already shown and dropped.
+test("P8b fix round 1: «usikker», a pick still saving, then «usikker» again: the third press is sent", async () => {
+  groups = ["fag"];
+  qs = [decide()];
+  const held = deferred();
+  postReply = replyQueue(OK(1), () => held.reply, OK(3));
+  await openQuiz();
+  press('[data-quiz-verdict="usikker"]');
+  await settle();
+  click(el('[data-quiz-pick="0"]'));
+  await settle();
+  press('[data-quiz-verdict="usikker"]');
+  held.release(OK(2));
+  await settle();
+  expect(posts.map((p) => [p.option ?? p.verdict, p.expectedRevision])).toEqual([["usikker", 0], [0, 1], ["usikker", 2]]);
+  expect([pressedPick(), pressedVerdict(), lineState()]).toEqual([null, "usikker", "saved"]);
+});
+
+test("P8b fix round 1: «usikker» met by a 409 holding another tab's pick adopts the pick; «usikker» pressed again is sent", async () => {
+  groups = ["fag"];
+  qs = [{ ...decide(), mine: { verdict: "usikker", option: 0, comment: "", savedAt: 1, revision: 1 } }];
+  postReply = replyQueue({ status: 409, body: { code: "stale", error: "x", current: { verdict: "usikker", option: 1, comment: "", revision: 2, savedAt: 2 } } }, OK(3));
+  await openQuiz();
+  press('[data-quiz-verdict="usikker"]');
+  await settle();
+  // The adopt goes through setAnswer with «usikker» still shown from the click: the pick replaces it.
+  expect([pressedPick(), pressedVerdict(), lineState()]).toEqual(["1", null, "stale"]);
+  press('[data-quiz-verdict="usikker"]');
+  await settle();
+  expect(posts.map((p) => [p.option ?? p.verdict, p.expectedRevision])).toEqual([["usikker", 1], ["usikker", 2]]);
+  expect([pressedPick(), pressedVerdict(), lineState()]).toEqual([null, "usikker", "saved"]);
 });
