@@ -2100,3 +2100,37 @@ test("P8b: an ordinary question's verdicts are unchanged: «usikker» there is a
   expect(posts).toEqual([{ wiki: WIKI, file: "bank/demo.md", id: "q1", hash: "h-q1", expectedRevision: 0, verdict: "usikker", comment: "" }]);
   expect(wrap().querySelectorAll("[data-quiz-verdict]").length).toBe(4);
 });
+
+// Fix round 1 (finding 3): a pick and «usikker» clear each other on every path that shows an
+// answer, or the next press of the other is taken for the one already shown and dropped.
+test("P8b fix round 1: «usikker», a pick still saving, then «usikker» again: the third press is sent", async () => {
+  groups = ["fag"];
+  qs = [decide()];
+  const held = deferred();
+  postReply = replyQueue(OK(1), () => held.reply, OK(3));
+  await openQuiz();
+  press('[data-quiz-verdict="usikker"]');
+  await settle();
+  click(el('[data-quiz-pick="0"]'));
+  await settle();
+  press('[data-quiz-verdict="usikker"]');
+  held.release(OK(2));
+  await settle();
+  expect(posts.map((p) => [p.option ?? p.verdict, p.expectedRevision])).toEqual([["usikker", 0], [0, 1], ["usikker", 2]]);
+  expect([pressedPick(), pressedVerdict(), lineState()]).toEqual([null, "usikker", "saved"]);
+});
+
+test("P8b fix round 1: «usikker» met by a 409 holding another tab's pick adopts the pick; «usikker» pressed again is sent", async () => {
+  groups = ["fag"];
+  qs = [{ ...decide(), mine: { verdict: "usikker", option: 0, comment: "", savedAt: 1, revision: 1 } }];
+  postReply = replyQueue({ status: 409, body: { code: "stale", error: "x", current: { verdict: "usikker", option: 1, comment: "", revision: 2, savedAt: 2 } } }, OK(3));
+  await openQuiz();
+  press('[data-quiz-verdict="usikker"]');
+  await settle();
+  // The adopt goes through setAnswer with «usikker» still shown from the click: the pick replaces it.
+  expect([pressedPick(), pressedVerdict(), lineState()]).toEqual(["1", null, "stale"]);
+  press('[data-quiz-verdict="usikker"]');
+  await settle();
+  expect(posts.map((p) => [p.option ?? p.verdict, p.expectedRevision])).toEqual([["usikker", 1], ["usikker", 2]]);
+  expect([pressedPick(), pressedVerdict(), lineState()]).toEqual([null, "usikker", "saved"]);
+});

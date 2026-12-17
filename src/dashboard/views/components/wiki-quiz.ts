@@ -293,6 +293,8 @@ interface QuizWords {
     fagAsk: string;
     decided: (opt: string) => string;
     groupFagWhy: string;
+    /** P8b: «usikker» outside fag, where no answer counts toward the key (D12). */
+    fagUnsure: string;
     /** P7: the disagreement lines, never telling a viewer outside fag to change an answer that is advice. */
     dis: { fag: string; fagDecides: string; advice: string };
   };
@@ -412,6 +414,7 @@ const NO: QuizWords = {
     kontrollFoot: "Her tester spørsmålene wikien, ikke deg. Svar først, se fasiten, og si om den stemmer. Vurderingen din er et råd: bare fags vurderinger bekrefter et spørsmål.",
     fagThanks: "Takk. Svaret ditt er et råd til fag.",
     fagAsk: "Dette er ikke et quizspørsmål ennå. Fag må avgjøre hva regelen er, og svaret ditt er et råd til fag.",
+    fagUnsure: "Du har svart «usikker». Svaret ditt er et råd til fag. Velger du et svar senere, erstatter det «usikker».",
     decided: (o) => `ditt råd: ${o}`,
     groupFagWhy: "Ingen fasit ennå. Svaret ditt er et råd til fag.",
     dis: {
@@ -575,6 +578,7 @@ const EN: QuizWords = {
     kontrollFoot: "Here the questions test the wiki, not you. Answer first, see the key, and say whether it holds. Your verdict is advice: only fag's verdicts confirm a question.",
     fagThanks: "Thanks. Your answer is advice to fag.",
     fagAsk: "This is not a quiz question yet. Fag must decide the rule; your answer is advice to fag.",
+    fagUnsure: "You answered «unsure». Your answer is advice to fag. If you pick an answer later, it replaces «unsure».",
     decided: (o) => `your advice: ${o}`,
     groupFagWhy: "No key yet. Your answer is advice to fag.",
     dis: {
