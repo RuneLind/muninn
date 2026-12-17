@@ -906,3 +906,14 @@ describe("P8 fix round 1 batch 2", () => {
     expect(html).not.toContain('data-quiz-open-q="harbour.md#new"');
   });
 });
+
+describe("P8 fix round 1 batch 3", () => {
+  test("finding 8: the route's «loading» (no bank directory yet) shows as loading with a retry, not as a failure", () => {
+    for (const lang of ["no", "en"] as const) {
+      const out = quizOverviewHtml({ lang, state: { kind: "body", body: { state: "loading" } }, kpi: null, open: {}, now: 0 });
+      expect(out).toContain('data-quiz-ov-state="bank-loading"');
+      expect(out).toContain("data-quiz-ov-retry");
+      expect(out).not.toMatch(/Kunne ikke|Could not/);
+    }
+  });
+});

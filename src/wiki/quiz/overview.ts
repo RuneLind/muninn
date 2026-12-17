@@ -7,7 +7,10 @@
  * same rows the export route reads (the unexported ones, plus the `fag`
  * objections stored from earlier exports), so the overview cannot drift from
  * the export. There is no score: an ordinary question's row holds no pick (D7).
- * A person is an index into `people`: no NAV ident leaves the server.
+ * A person is an index into `people`: the reply carries no ident, user id or
+ * oid field. A name is the one stored with the row, which falls back to the
+ * NAV ident, or the oid, when the login token had no name claim
+ * (`src/auth/introspect.ts`).
  */
 import type { WikiQuizVerdict } from "../../db/wiki-quiz-verdicts.ts";
 import { authorKeyOf } from "../../db/wiki-answers.ts";

@@ -97,6 +97,7 @@ interface Words {
   head: string;
   lead: string;
   loading: string;
+  bankLoading: string;
   failed: string;
   retry: string;
   forbidden: string;
@@ -134,6 +135,7 @@ const NO: Words = {
   head: "Oversikt",
   lead: "Status på gjeldende versjon av hvert spørsmål, slik neste eksport vil telle den. Bare fags vurderinger bekrefter eller stopper et spørsmål; de andres er råd.",
   loading: "Henter oversikten …",
+  bankLoading: "Quizen er ikke lastet inn ennå.",
   failed: "Kunne ikke hente oversikten.",
   retry: "Prøv igjen",
   forbidden: "Oversikten er for svargruppene.",
@@ -181,6 +183,7 @@ const EN: Words = {
   head: "Overview",
   lead: "Each question's current version as the next export will count it. Only fag's verdicts confirm or block a question; the others' are advice.",
   loading: "Loading the overview …",
+  bankLoading: "The quiz is not loaded yet.",
   failed: "Could not load the overview.",
   retry: "Try again",
   forbidden: "The overview is for the answer groups.",
@@ -394,6 +397,8 @@ export function quizOverviewHtml(ui: QuizOverviewUi): string {
   if (s.kind === "failed") return s.detail === "HTTP 403" ? `<p class="wiki-quiz-note warn" data-quiz-ov-state="forbidden">${esc(w.forbidden)}</p>` : failed(w.failed);
   const b = s.body;
   if (b.state === "none") return `<p class="wiki-quiz-note" data-quiz-ov-state="none">${esc(w.none)}</p>`;
+  // The bank directory is not there yet (a new pod before the mirror's first poll), as the quiz GET's «loading».
+  if (b.state === "loading") return `<p class="wiki-quiz-note" role="status" data-quiz-ov-state="bank-loading">${esc(w.bankLoading)} <button type="button" data-quiz-ov-retry>${esc(w.retry)}</button></p>`;
   if (b.state !== "ok") return failed(w.failed);
   return (
     `<section class="wiki-quiz-ov" data-quiz-ov-state="ok"><p class="wiki-quiz-ov-lead">${esc(w.lead)}</p>` +

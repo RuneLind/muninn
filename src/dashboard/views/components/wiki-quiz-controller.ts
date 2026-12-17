@@ -692,6 +692,8 @@ export function renderQuiz(): void {
   const entering = !shown();
   open = { view: enterView("quiz") };
   if (entering) enterFocusMode();
+  // P8: back on Oversikt from another view: fetched afresh, as on entering the tab.
+  if (entering && overviewOn) fetchOverview(deps.WIKI());
   const conn = document.getElementById("connBody");
   if (conn) conn.innerHTML = "";
   deps.renderList();

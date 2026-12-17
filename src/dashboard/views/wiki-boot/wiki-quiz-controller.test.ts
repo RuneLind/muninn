@@ -1979,3 +1979,17 @@ test("P8 fix round 1 batch 2, finding 6: an «open» for a question not in Kontr
   click(b);
   expect(el('[data-quiz-mode="oversikt"]').getAttribute("aria-pressed")).toBe("true");
 });
+
+test("P8 fix round 1 batch 3, finding 7: coming back to the quiz on Oversikt fetches the overview afresh", async () => {
+  groups = ["fag"];
+  await openQuiz();
+  click(el('[data-quiz-mode="oversikt"]'));
+  await settle();
+  expect(overviewGets).toBe(1);
+  // Another view takes the pane (a page), then the rail's «Quiz» link opens the quiz again.
+  (await import("../components/wiki-pane-view.ts")).enterView("page");
+  ctl.renderQuiz();
+  await settle();
+  expect(el('[data-quiz-mode="oversikt"]').getAttribute("aria-pressed")).toBe("true");
+  expect(overviewGets).toBe(2);
+});
