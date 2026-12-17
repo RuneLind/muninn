@@ -89,7 +89,8 @@ describe("quizPaneHtml", () => {
     const html = quizPaneHtml({ kind: "body", body: body(["fag"], [d]) }, ui({ mode: "kontroll", picked: { [questionKey(d)]: 1 } }));
     expect(html).toContain("Fag må avgjøre hva regelen er");
     // P7: one fag pick does not set the key; D9 needs two that agree and none that differs.
-    expect(html).toContain("Takk. Valget ditt er lagret. Fasiten skrives når to fra fag har valgt det samme og ingen fra fag har valgt noe annet.");
+    // Fix round 1 batch 2: D9 also says what happens when fag differ: the question goes back to the quiz's owner.
+    expect(html).toContain("Takk. Valget ditt er lagret. Fasiten settes når to fra fag har valgt det samme og ingen fra fag har valgt noe annet. Velger fag ulikt, går spørsmålet tilbake til den som eier quizen.");
     expect(html).not.toContain("fagets forslag til fasit");
     expect(html).not.toContain("data-quiz-verdict");
     expect(html).toContain("data-quiz-comment");
@@ -113,7 +114,7 @@ describe("quizPaneHtml", () => {
     }
     // A fag member (in utvikler too) gets D9's rule, not the advice wording.
     const fag = quizPaneHtml({ kind: "body", body: body(["utvikler", "fag"], [d]) }, ui({ mode: "kontroll", picked }));
-    expect(fag).toContain("fasiten skrives når to fra fag har valgt det samme");
+    expect(fag).toContain("fasiten settes når to fra fag har valgt det samme");
     expect(fag).not.toContain("et råd til fag");
   });
 
@@ -633,6 +634,14 @@ describe("P7: coming back to Kontroll", () => {
     expect(html).toContain('<details class="wiki-quiz-group" open><summary data-quiz-group="topic:Beta">');
     // Without a filter the rule is D14's: only the current question's group.
     expect(render([a, b])).toContain('<details class="wiki-quiz-group"><summary data-quiz-group="topic:Beta">');
+  });
+
+  test("fix round 1 batch 2: fag picking differently is not a wait for agreement: the callout says the question goes back to the quiz's owner (D9)", () => {
+    const d = kq("d", { fagDecides: true, options: [{ text: "One", right: false }, { text: "Two", right: false }], status: "fag-decides", others: { counts: [{ verdict: "usikker", option: 0, fag: 1, other: 0 }], comments: [] } });
+    const html = render([d], { picked: { [k(d)]: 1 }, savedKeys: { [k(d)]: true } });
+    expect(html).toContain('data-quiz-dis="fag"');
+    expect(html).toContain("Fag har valgt ulikt. Da settes ingen fasit ut fra valgene: spørsmålet går tilbake til den som eier quizen, som tar det med fag.");
+    expect(html).not.toContain("Fasiten skrives først");
   });
 
   test("fix round 1: the English welcome line says «1 question has new comments», not «1 questions have»", () => {

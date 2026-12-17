@@ -211,12 +211,13 @@ function keepKontrollPick(key: string, n: number): void {
   }
 }
 
-/** P7: this browser's previous visit to a wiki's quiz, read once per wiki when its GET lands,
- *  and now written as the new one. A comment saved after `since` is «new». */
+/** P7: this browser's previous visit to a wiki's quiz, read once per wiki per page load when
+ *  its GET lands, and now written as the new one. Held per wiki, so a switch to another wiki
+ *  and back keeps the marks. A comment saved after `since` is «new». */
 const SEEN_KEY = (wiki: string) => `muninn.wiki.quizSeen.${wiki}`;
-let seen: { wiki: string; since: number | null } | null = null;
+let seen: Record<string, number | null> = {};
 function markSeen(wiki: string): void {
-  if (seen?.wiki === wiki) return;
+  if (wiki in seen) return;
   let since: number | null = null;
   try {
     const v = Number(localStore()?.getItem(SEEN_KEY(wiki)));
@@ -225,7 +226,7 @@ function markSeen(wiki: string): void {
   } catch {
     /* no «new» marks */
   }
-  seen = { wiki, since };
+  seen = { ...seen, [wiki]: since };
 }
 
 /** P7: Kontroll's list filter. */
@@ -605,7 +606,7 @@ function paint(): void {
     drafts,
     groupOpen,
     filter,
-    since: seen?.wiki === deps.WIKI() ? seen.since : null,
+    since: seen[deps.WIKI()] ?? null,
     verdicts,
     comments,
     savedComments: savedComments(),
@@ -863,5 +864,5 @@ export function resetQuizForTest(): void {
   prefs = null;
   groupOpen = {};
   filter = "alle";
-  seen = null;
+  seen = {};
 }

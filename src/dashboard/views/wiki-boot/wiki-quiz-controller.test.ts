@@ -1767,3 +1767,28 @@ test("fix round 1: a filter pressed in the filter bar keeps focus there, though 
   expect(document.activeElement?.closest(".wiki-quiz-filters")).not.toBeNull();
   expect(el('.wiki-quiz-filters [data-quiz-filter="chg"]').getAttribute("aria-pressed")).toBe("true");
 });
+
+test("fix round 1 batch 2: switching to another wiki and back in the same tab keeps «Nytt siden sist»: one visit per wiki per page load", async () => {
+  groups = ["fag"];
+  localStorage.setItem(SEEN_KEY, "200");
+  const others = { counts: [{ verdict: "feil", option: null, fag: 1, other: 0 }], comments: [{ name: "Kari", groups: ["fag"], verdict: "feil", option: null, comment: "after", savedAt: 300 }] };
+  getReply = (wiki) => ({ state: "ok", wiki, groups, questions: wiki === WIKI ? [{ ...question("q1"), others, mine: mineRow("stemmer", "", 1) }, question("q2")] : [question("q1")] });
+  await openQuiz();
+  expect(wrap().querySelector('[data-quiz-tag="new"]')).not.toBeNull();
+  wikiName = "other";
+  ctl.setQuizListing(true);
+  await openQuiz();
+  wikiName = WIKI;
+  ctl.setQuizListing(true);
+  await openQuiz();
+  expect(wrap().querySelector('[data-quiz-tag="new"]')).not.toBeNull();
+});
+
+test("fix round 1 batch 2: a welcome link sets the filter, the bar shows it pressed, and focus stays on the link", async () => {
+  groups = ["fag"];
+  qs = [{ ...question("q1"), mine: mineRow("stemmer", "", 1) }, { ...question("q2"), mineEarlier: true }];
+  await openQuiz();
+  press('.wiki-quiz-welcome [data-quiz-welcome-filter="chg"]');
+  expect(el('.wiki-quiz-filters [data-quiz-filter="chg"]').getAttribute("aria-pressed")).toBe("true");
+  expect(document.activeElement?.getAttribute("data-quiz-welcome-filter")).toBe("chg");
+});
