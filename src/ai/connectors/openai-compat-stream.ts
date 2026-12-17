@@ -174,22 +174,25 @@ export async function doStreamRequest(
           if (delta?.tool_calls) {
             for (const tc of delta.tool_calls) {
               const idx = tc.index ?? 0;
-              const extraContent = tc.extra_content;
+              // null is treated as absent, so it is never echoed back as a field.
+              const extraContent: unknown = tc.extra_content ?? undefined;
               if (tc.function?.name || tc.id) {
                 const existing = pendingToolCalls.get(idx);
                 pendingToolCalls.set(idx, {
                   id: tc.id ?? existing?.id ?? `call_${idx}`,
                   name: tc.function?.name ?? existing?.name ?? "",
                   arguments: (existing?.arguments ?? "") + (tc.function?.arguments ?? ""),
-                  ...(extraContent !== undefined ? { extraContent } : existing?.extraContent !== undefined ? { extraContent: existing.extraContent } : {}),
+                  ...(existing?.extraContent !== undefined ? { extraContent: existing.extraContent } : {}),
                 });
               } else if (tc.function?.arguments) {
                 const existing = pendingToolCalls.get(idx);
                 if (existing) {
                   existing.arguments += tc.function.arguments;
-                  if (extraContent !== undefined) existing.extraContent = extraContent;
                 }
               }
+              // A later chunk may carry only the call's extra_content.
+              const target = pendingToolCalls.get(idx);
+              if (target && extraContent !== undefined) target.extraContent = extraContent;
             }
           }
 
