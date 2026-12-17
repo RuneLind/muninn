@@ -926,6 +926,10 @@ describe("P8 fix round 2 batch 2", () => {
       const html = quizOverviewHtml({ lang, state: { kind: "body", body: { state: "ok", wiki: "w", total: 1, questions: [ovq("new")], people: [] } }, kpi: null, open: {}, now: 0, kontrollKeys: new Set() });
       expect(html).toContain("data-quiz-not-in-kontroll");
       expect(html).toMatch(lang === "no" ? /last siden på nytt/ : /reload the page/);
+      // A question Kontroll holds gets the link and no note.
+      const held = quizOverviewHtml({ lang, state: { kind: "body", body: { state: "ok", wiki: "w", total: 1, questions: [ovq("a")], people: [] } }, kpi: null, open: {}, now: 0, kontrollKeys: new Set(["harbour.md#a"]) });
+      expect(held).toContain('data-quiz-open-q="harbour.md#a"');
+      expect(held).not.toContain("data-quiz-not-in-kontroll");
     }
   });
 });
