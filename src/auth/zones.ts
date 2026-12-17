@@ -191,6 +191,8 @@ export const WIKI_READ_SLICE_PATHS: readonly string[] = [
   // The fag quiz's bank, filtered for the viewer on the server (plan
   // muninn-fag-quiz, P1). P2's verdict POST is in the method entries.
   "/api/wiki/quiz",
+  // P8: the quiz overview; the handler refuses a viewer in no answer group.
+  "/api/wiki/quiz/overview",
 ];
 
 /**

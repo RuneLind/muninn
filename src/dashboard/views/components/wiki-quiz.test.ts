@@ -4,10 +4,12 @@
  * answer, and every text escaped.
  */
 import { describe, expect, test } from "bun:test";
+import { Window } from "happy-dom";
 import { questionKey, quizDisagreement, quizPaneHtml, quizRailLinkHtml, quizWords, type QuizBody, type QuizQuestionView, type QuizUi } from "./wiki-quiz.ts";
 import { QUIZ_VERDICT_ERROR_CODES } from "../../../wiki/quiz/verdict-errors.ts";
 import { WIKI_READONLY_BLOCKED_SELECTOR, WIKI_READONLY_EGRESS_SELECTOR } from "./wiki-readonly-client.ts";
 import { WIKI_READ_SLICE_HIDDEN_SELECTOR } from "./wiki-read-slice.ts";
+import { needsAttention, quizKpiMatches, quizOverviewHtml, type QuizOverviewPerson, type QuizOverviewQuestion, type QuizOverviewUi } from "./wiki-quiz-overview.ts";
 
 const q = (id: string, over: Partial<QuizQuestionView> = {}): QuizQuestionView => ({
   file: "harbour.md",
@@ -733,4 +735,161 @@ describe("P7 class check: what a viewer is told their answer does, per group and
       }
     });
   }
+});
+
+describe("P8: the overview tab", () => {
+  const person = (name: string, groups: string[], over: Partial<QuizOverviewPerson> = {}): QuizOverviewPerson => ({
+    name,
+    groups,
+    you: false,
+    judged: 0,
+    lastActive: Date.UTC(2026, 11, 10, 9),
+    verdicts: { stemmer: 0, feil: 0, bred: 0, usikker: 0 },
+    picks: 0,
+    ...over,
+  });
+  const PEOPLE = [person("Ada Berg", ["fag"], { you: true, judged: 2, verdicts: { stemmer: 1, feil: 0, bred: 1, usikker: 0 } }), person("Ola <i>Nord", ["fag"]), person("Ola Sør", ["utvikler"], { judged: 1, picks: 1 })];
+  const oq = (id: string, over: Partial<QuizOverviewQuestion> = {}): QuizOverviewQuestion => ({
+    file: "harbour.md",
+    id,
+    hash: "abc",
+    topic: "Harbour",
+    question: `Question ${id} <b>?`,
+    audience: "fag",
+    fagDecides: false,
+    options: [],
+    status: "draft",
+    next: "waiting",
+    stemmer: 0,
+    objections: 0,
+    storedObjections: 0,
+    bankObjection: false,
+    picks: [],
+    disagreement: null,
+    rows: [],
+    ...over,
+  });
+  const QS = [
+    oq("ok", { next: "ready", stemmer: 1, rows: [{ person: 0, verdict: "stemmer", option: null, comment: "", savedAt: 1, current: true }] }),
+    oq("obj", {
+      next: "objection",
+      disagreement: "fag",
+      rows: [
+        { person: 0, verdict: "bred", option: null, comment: "Only <b>some</b>", savedAt: 3, current: true },
+        { person: 1, verdict: "stemmer", option: null, comment: "", savedAt: 2, current: true },
+        { person: 2, verdict: "feil", option: null, comment: "old words", savedAt: 1, current: false },
+      ],
+    }),
+    oq("adv", { next: "waiting", disagreement: "advice", rows: [{ person: 2, verdict: "feil", option: null, comment: "", savedAt: 1, current: true }] }),
+    oq("pick", { topic: "Other", fagDecides: true, options: ["One", "Two"], next: "one-pick", picks: [{ option: 1, authors: 1 }], rows: [{ person: 2, verdict: "usikker", option: 1, comment: "", savedAt: 1, current: true }] }),
+    oq("done", { next: "confirmed", status: "confirmed" }),
+  ];
+  const ovUi = (over: Partial<QuizOverviewUi> = {}): QuizOverviewUi => ({
+    lang: "no",
+    state: { kind: "body", body: { state: "ok", wiki: "w", total: 5, questions: QS, people: PEOPLE } },
+    kpi: null,
+    open: {},
+    now: Date.UTC(2026, 11, 17, 12),
+    ...over,
+  });
+  // A local happy-dom document: no globals installed, so this file stays DOM-free otherwise.
+  const dom = (html: string) => {
+    const d = new Window().document;
+    d.body.innerHTML = `<div>${html}</div>`;
+    return d.body.firstElementChild! as unknown as Element;
+  };
+
+  test("the tab is offered beside Kontroll and Øv to a group member only, pressed when on", () => {
+    const b = body(["fag"], [q("a", { kontroll: true })]);
+    const on = quizPaneHtml({ kind: "body", body: b }, ui({ mode: "kontroll", overview: ovUi() }));
+    expect(on).toContain('data-quiz-mode="oversikt" aria-pressed="true"');
+    expect(on).toContain('data-quiz-mode="kontroll" aria-pressed="false"');
+    expect(on).toContain('data-quiz-ov-state="ok"');
+    expect(quizPaneHtml({ kind: "body", body: b }, ui({ mode: "kontroll" }))).toContain('data-quiz-mode="oversikt" aria-pressed="false"');
+    // No group: no tabs at all, and an overview state left on draws Øv, not the overview.
+    const outside = quizPaneHtml({ kind: "body", body: body([], [q("a")]) }, ui({ overview: ovUi() }));
+    expect(outside).not.toContain("oversikt");
+    expect(outside).not.toContain("data-quiz-ov-state");
+  });
+
+  test("the counts: each KPI's count, and a pressed one filters the table", () => {
+    expect(QS.filter((x) => quizKpiMatches(x, "ready")).map((x) => x.id)).toEqual(["ok"]);
+    expect(QS.filter((x) => quizKpiMatches(x, "objection")).map((x) => x.id)).toEqual(["obj"]);
+    expect(QS.filter((x) => quizKpiMatches(x, "dis")).map((x) => x.id)).toEqual(["obj", "adv"]);
+    expect(QS.filter((x) => quizKpiMatches(x, "waiting")).map((x) => x.id)).toEqual(["adv", "pick"]);
+    expect(QS.filter((x) => quizKpiMatches(x, "confirmed")).map((x) => x.id)).toEqual(["done"]);
+    const all = dom(quizOverviewHtml(ovUi()));
+    expect(Array.from(all.querySelectorAll("[data-quiz-kpi] .v"), (e) => e.textContent)).toEqual(["1", "1", "2", "2", "1"]);
+    expect(all.querySelectorAll("[data-quiz-ov-row]").length).toBe(5);
+    const f = dom(quizOverviewHtml(ovUi({ kpi: "dis" })));
+    expect(Array.from(f.querySelectorAll("[data-quiz-ov-row]"), (e) => e.getAttribute("data-quiz-ov-row"))).toEqual(["harbour.md#obj", "harbour.md#adv"]);
+    expect(f.querySelector('.wiki-quiz-kpis [data-quiz-kpi="dis"]')!.getAttribute("aria-pressed")).toBe("true");
+    expect(f.querySelector(".wiki-quiz-ov-filtered")?.textContent).toContain("med uenighet");
+  });
+
+  test("«Trenger oppmerksomhet»: objections and any disagreement, naming everyone on the current version", () => {
+    expect(QS.filter(needsAttention).map((x) => x.id)).toEqual(["obj", "adv"]);
+    const att = dom(quizOverviewHtml(ovUi())).querySelector('[data-quiz-att="harbour.md#obj"]')!;
+    const why = att.querySelector(".why")!.textContent!;
+    expect(why).toBe("Du (fag): bare noen saker · Ola <i>Nord (fag): stemmer");
+    expect(why).not.toContain("Ola Sør");
+    expect(att.querySelector("[data-quiz-open-q]")!.getAttribute("data-quiz-open-q")).toBe("harbour.md#obj");
+  });
+
+  test("the table: fag-decides first, columns by first name (whole name when shared), an older row marked, a pick by letter", () => {
+    const t = dom(quizOverviewHtml(ovUi()));
+    expect(Array.from(t.querySelectorAll(".wiki-quiz-mx th.p"), (e) => e.firstChild!.textContent)).toEqual(["Du", "Ola <i>Nord", "Ola Sør"]);
+    expect(Array.from(t.querySelectorAll("tr.topic td"), (e) => e.textContent)).toEqual(["Fag må avgjøre", "Harbour"]);
+    const obj = t.querySelector('[data-quiz-ov-row="harbour.md#obj"]')!;
+    const cells = Array.from(obj.querySelectorAll(".cell"), (e) => e.className);
+    expect(cells).toEqual(["cell bred c", "cell stemmer", "cell feil old c"]);
+    expect(t.querySelector('[data-quiz-ov-row="harbour.md#pick"] .cell.pick')!.textContent).toBe("B");
+    expect(obj.querySelector("[data-quiz-next]")!.textContent).toBe("Innsigelse fra fag");
+    // No script got through any text.
+    expect(t.querySelector("b, i")).toBeNull();
+  });
+
+  test("a row opened shows every comment with name, group and version, then «Åpne spørsmålet»", () => {
+    const t = dom(quizOverviewHtml(ovUi({ open: { "harbour.md#obj": true } })));
+    const d = t.querySelector('[data-quiz-ov-detail="harbour.md#obj"]')!;
+    expect(Array.from(d.querySelectorAll(".cm li .who"), (e) => e.textContent)).toEqual(["Du", "Ola Sør"]);
+    expect(d.textContent).toContain("tidligere versjon");
+    expect(d.textContent).toContain("«Only <b>some</b>»");
+    expect(d.querySelector("[data-quiz-open-q]")).not.toBeNull();
+    expect(dom(quizOverviewHtml(ovUi({ open: { "harbour.md#ok": true } }))).querySelector('[data-quiz-ov-detail="harbour.md#ok"]')!.textContent).toContain("Ingen kommentarer.");
+  });
+
+  test("progress per person: judged n of N, last active, verdict counts and picks; no score", () => {
+    const t = dom(quizOverviewHtml(ovUi()));
+    const cards = Array.from(t.querySelectorAll(".wiki-quiz-person"), (e) => Array.from(e.querySelectorAll(".sub"), (s) => s.textContent));
+    expect(cards[0]![0]).toMatch(/^2 av 5 vurdert · sist /);
+    expect(cards[0]![1]).toBe("✓ 1 · ≈ 1");
+    expect(cards[2]![1]).toBe("1 valg");
+    expect(t.querySelector(".wiki-quiz-person .n")!.textContent).toBe("Ada Berg (du)");
+    expect(t.textContent).not.toMatch(/poeng:|score:|\d+ ?%/i);
+  });
+
+  test("loading, failed with retry, refused, no bank; English", () => {
+    expect(quizOverviewHtml(ovUi({ state: { kind: "loading" } }))).toContain('data-quiz-ov-state="loading"');
+    expect(quizOverviewHtml(ovUi({ state: { kind: "failed", detail: "HTTP 500" } }))).toContain("data-quiz-ov-retry");
+    const refused = quizOverviewHtml(ovUi({ state: { kind: "failed", detail: "HTTP 403" } }));
+    expect(refused).toContain('data-quiz-ov-state="forbidden"');
+    expect(refused).not.toContain("data-quiz-ov-retry");
+    expect(quizOverviewHtml(ovUi({ state: { kind: "body", body: { state: "none" } } }))).toContain('data-quiz-ov-state="none"');
+    expect(quizOverviewHtml(ovUi({ state: { kind: "body", body: { state: "error" } } }))).toContain("data-quiz-ov-retry");
+    expect(quizOverviewHtml(ovUi({ lang: "en" }))).toContain("Needs attention");
+  });
+});
+
+describe("P8: P7's follow-up, the disagreement mark reads the stored answer", () => {
+  test("a «fag must decide» pick pressed while its save runs does not move the mark; the stored one does", () => {
+    const d = q("d", { fagDecides: true, kontroll: true, ov: false, status: "fag-decides", others: { counts: [{ verdict: "usikker", option: 1, fag: 1, other: 0 }], comments: [] } });
+    const key = questionKey(d);
+    const html = (pressed: number, storedPick: number) =>
+      quizPaneHtml({ kind: "body", body: body(["fag"], [d]) }, ui({ mode: "kontroll", picked: { [key]: pressed }, savedKeys: { [key]: true }, savedAnswers: { [key]: { option: storedPick } } }));
+    // Stored B agrees with the other fag pick: no mark, whatever is pressed now.
+    expect(html(0, 1)).not.toContain("data-quiz-dis=");
+    // Stored A against fag's B: the mark, though B is pressed.
+    expect(html(1, 0)).toContain('data-quiz-dis="fag"');
+  });
 });

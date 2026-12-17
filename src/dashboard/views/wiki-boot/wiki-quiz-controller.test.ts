@@ -59,6 +59,10 @@ type PostReply = { status: number; body: unknown };
 /** A reply, or a promise of one: a held reply builds a save queued behind it. */
 let postReply: (body: Record<string, unknown>) => PostReply | Promise<PostReply> = () => ({ status: 200, body: { id: "x", revision: 1 } });
 
+/** P8: the overview GET's reply, and how many times it was fetched. */
+let overviewGets = 0;
+let overviewReply: () => PostReply | Promise<PostReply> = () => ({ status: 200, body: { state: "none" } });
+
 const settle = async () => {
   for (let i = 0; i < 10; i++) await new Promise((r) => bunSetTimeout(r, 0));
 };
@@ -114,6 +118,10 @@ beforeAll(async () => {
       posts.push(sent);
       return Promise.resolve(postReply(sent)).then((reply) => new Response(JSON.stringify(reply.body), { status: reply.status, headers: { "Content-Type": "application/json" } }));
     }
+    if (String(input).startsWith("/api/wiki/quiz/overview")) {
+      overviewGets++;
+      return Promise.resolve(overviewReply()).then((reply) => new Response(JSON.stringify(reply.body), { status: reply.status, headers: { "Content-Type": "application/json" } }));
+    }
     if (!String(input).startsWith("/api/wiki/quiz")) return Promise.resolve(new Response("{}", { status: 404 }));
     const wiki = new URL(String(input), "http://localhost").searchParams.get("wiki") ?? "";
     return Promise.resolve(getReply(wiki)).then((body) => new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } }));
@@ -140,6 +148,8 @@ beforeEach(() => {
   qs = QS;
   posts = [];
   postReply = () => ({ status: 200, body: { id: "x", revision: 1 } });
+  overviewGets = 0;
+  overviewReply = () => ({ status: 200, body: overviewBody() });
   wikiName = WIKI;
   getReply = (wiki) => ({ state: "ok", wiki, groups, questions: qs });
   pageHref = () => null;
@@ -1802,4 +1812,137 @@ test("fix round 2: a wiki named like an Object.prototype member («constructor»
   getReply = (wiki) => ({ state: "ok", wiki, groups, questions: [{ ...question("q1"), others, mine: mineRow("stemmer", "", 1) }, question("q2")] });
   await openQuiz();
   expect(wrap().querySelector('[data-quiz-tag="new"]')).not.toBeNull();
+});
+
+// P8: the «Oversikt» tab.
+function overviewBody() {
+  const row = (person: number, verdict: string, comment = "") => ({ person, verdict, option: null, comment, savedAt: 1, current: true });
+  const base = { file: "bank/demo.md", topic: "Demo", audience: "fag", fagDecides: false, options: [], status: "draft", stemmer: 0, objections: 0, storedObjections: 0, bankObjection: false, picks: [] };
+  return {
+    state: "ok",
+    wiki: WIKI,
+    total: 2,
+    questions: [
+      { ...base, id: "q1", hash: "h-q1", question: "Question q1?", next: "ready", stemmer: 1, disagreement: null, rows: [row(0, "stemmer")] },
+      { ...base, id: "q2", hash: "h-q2", question: "Question q2?", next: "objection", objections: 1, disagreement: "fag", rows: [row(0, "stemmer"), row(1, "feil", "Not so")] },
+    ],
+    people: [
+      { name: "Ada Demo", groups: ["fag"], you: true, judged: 2, lastActive: 1, verdicts: { stemmer: 2, feil: 0, bred: 0, usikker: 0 }, picks: 0 },
+      { name: "Bo Demo", groups: ["fag"], you: false, judged: 1, lastActive: 1, verdicts: { stemmer: 0, feil: 1, bred: 0, usikker: 0 }, picks: 0 },
+    ],
+  };
+}
+
+test("P8: a group member's third tab fetches the overview once per entry, not per repaint, and leaves the save state alone", async () => {
+  groups = ["fag"];
+  await openQuiz();
+  press('[data-quiz-mode="oversikt"]');
+  expect(el('[data-quiz-mode="oversikt"]').getAttribute("aria-pressed")).toBe("true");
+  expect(wrap().querySelector('[data-quiz-ov-state="loading"]')).not.toBeNull();
+  await settle();
+  expect(wrap().querySelector('[data-quiz-ov-state="ok"]')).not.toBeNull();
+  expect(el('[data-quiz-mode="kontroll"]').getAttribute("aria-pressed")).toBe("false");
+  expect(focused()).toBe("BUTTON data-quiz-mode=oversikt");
+  expect(overviewGets).toBe(1);
+  // A KPI and a row toggle repaint without a fetch.
+  press('[data-quiz-kpi="objection"]');
+  press('[data-quiz-ov-toggle="bank/demo.md#q2"]');
+  expect(overviewGets).toBe(1);
+  // Back to Kontroll and in again: fetched afresh, so saves made since show.
+  press('[data-quiz-mode="kontroll"]');
+  expect(wrap().querySelector("[data-quiz-ov-state]")).toBeNull();
+  press('[data-quiz-mode="oversikt"]');
+  await settle();
+  expect(overviewGets).toBe(2);
+  expect(posts).toEqual([]);
+});
+
+test("P8: a KPI filters the table and keeps focus; pressed again it clears", async () => {
+  groups = ["fag"];
+  await openQuiz();
+  click(el('[data-quiz-mode="oversikt"]'));
+  await settle();
+  const rows = () => Array.from(wrap().querySelectorAll("[data-quiz-ov-row]"), (e) => e.getAttribute("data-quiz-ov-row"));
+  expect(rows()).toEqual(["bank/demo.md#q1", "bank/demo.md#q2"]);
+  press('.wiki-quiz-kpis [data-quiz-kpi="objection"]');
+  expect(rows()).toEqual(["bank/demo.md#q2"]);
+  expect(focused()).toContain("data-quiz-kpi=objection");
+  press('.wiki-quiz-kpis [data-quiz-kpi="objection"]');
+  expect(rows()).toEqual(["bank/demo.md#q1", "bank/demo.md#q2"]);
+});
+
+test("P8: a row opens its comments; «Åpne spørsmålet» goes to that question, the list unfiltered", async () => {
+  groups = ["fag"];
+  await openQuiz();
+  click(el('.wiki-quiz-filters [data-quiz-filter="todo"]'));
+  click(el('[data-quiz-mode="oversikt"]'));
+  await settle();
+  press('[data-quiz-ov-toggle="bank/demo.md#q2"]');
+  expect(el('[data-quiz-ov-detail="bank/demo.md#q2"]').textContent).toContain("«Not so»");
+  expect(focused()).toBe("BUTTON class=t data-quiz-ov-toggle=bank/demo.md#q2");
+  click(el('[data-quiz-ov-detail="bank/demo.md#q2"] [data-quiz-open-q]'));
+  expect(el('[data-quiz-mode="kontroll"]').getAttribute("aria-pressed")).toBe("true");
+  expect(el("[data-quiz-key]").getAttribute("data-quiz-key")).toBe(keyOf(QS[1]!));
+  expect(el('[data-quiz-filter="alle"]').getAttribute("aria-pressed")).toBe("true");
+});
+
+test("P8: a refused overview says so with no retry; a failed one retries", async () => {
+  groups = ["fag"];
+  overviewReply = () => ({ status: 403, body: { code: "not_in_group" } });
+  await openQuiz();
+  click(el('[data-quiz-mode="oversikt"]'));
+  await settle();
+  expect(wrap().querySelector('[data-quiz-ov-state="forbidden"]')).not.toBeNull();
+  expect(wrap().querySelector("[data-quiz-ov-retry]")).toBeNull();
+  overviewReply = () => ({ status: 500, body: { state: "error" } });
+  click(el('[data-quiz-mode="kontroll"]'));
+  click(el('[data-quiz-mode="oversikt"]'));
+  await settle();
+  expect(wrap().querySelector('[data-quiz-ov-state="failed"]')).not.toBeNull();
+  overviewReply = () => ({ status: 200, body: overviewBody() });
+  click(el("[data-quiz-ov-retry]"));
+  await settle();
+  expect(wrap().querySelector('[data-quiz-ov-state="ok"]')).not.toBeNull();
+});
+
+test("P8: a viewer in no answer group gets no overview tab", async () => {
+  await openQuiz();
+  expect(wrap().querySelector('[data-quiz-mode="oversikt"]')).toBeNull();
+  expect(overviewGets).toBe(0);
+});
+
+test("P8: a reply for the wiki left behind never lands in the new one", async () => {
+  groups = ["fag"];
+  let release!: () => void;
+  overviewReply = () => new Promise((r) => (release = () => r({ status: 200, body: overviewBody() })));
+  await openQuiz();
+  click(el('[data-quiz-mode="oversikt"]'));
+  wikiName = "other";
+  ctl.setQuizListing(true);
+  overviewReply = () => ({ status: 200, body: { ...overviewBody(), questions: [] } });
+  await openQuiz();
+  release();
+  await settle();
+  expect(el('[data-quiz-mode="kontroll"]').getAttribute("aria-pressed")).toBe("true");
+  expect(wrap().querySelector("[data-quiz-ov-state]")).toBeNull();
+});
+
+test("P8 (P7's follow-up): a «fag must decide» pick pressed while its save runs leaves the disagreement mark on the stored pick", async () => {
+  groups = ["fag"];
+  const others = { counts: [{ verdict: "usikker", option: 1, fag: 1, other: 0 }], comments: [] };
+  qs = [{ ...decide(), others, mine: { verdict: "usikker", option: 1, comment: "", savedAt: 1, revision: 1 } }];
+  let release!: () => void;
+  postReply = () => new Promise((r) => (release = () => r({ status: 200, body: { id: "x", revision: 2, verdict: "usikker", option: 0, comment: "" } })));
+  await openQuiz();
+  expect(wrap().querySelector("[data-quiz-dis]")).toBeNull();
+  click(el('[data-quiz-pick="0"]'));
+  await settle();
+  expect(posts.map((p) => p.option)).toEqual([0]);
+  // Pressed A, stored still B (agrees with fag): no mark yet.
+  expect(el('[data-quiz-pick="0"]').getAttribute("aria-pressed")).toBe("true");
+  expect(wrap().querySelector("[data-quiz-dis]")).toBeNull();
+  release();
+  await settle();
+  // Stored A now, against fag's B.
+  expect(el("[data-quiz-dis]").getAttribute("data-quiz-dis")).toBe("fag");
 });

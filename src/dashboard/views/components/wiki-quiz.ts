@@ -13,6 +13,8 @@
  *    verdict is saved as it is given (P2, `POST /api/wiki/quiz/verdict`); on a
  *    «fag must decide» question the pick is what is saved.
  *
+ * P8 adds a third tab for the same viewers, «Oversikt» (`wiki-quiz-overview.ts`).
+ *
  * The verdict controls are deliberately NOT in `WIKI_READONLY_BLOCKED_SELECTOR`:
  * on the pod the fag wiki is a read-only root under the read slice, which
  * hides that whole list, and the verdict route writes a DB row (like an answer
@@ -24,6 +26,7 @@ import type { QuestionLanguage } from "../../../format/question-labels.ts";
 import { escHtml as esc } from "./escape.ts";
 import { quoteDisplayText } from "../../../wiki/quiz/normalise.ts";
 import type { QuizVerdictErrorCode } from "../../../wiki/quiz/verdict-errors.ts";
+import { quizOverviewHtml, quizOverviewStyles, type QuizOverviewUi } from "./wiki-quiz-overview.ts";
 
 export const QUIZ_PARAM = "quiz";
 
@@ -97,6 +100,9 @@ export interface QuizUi {
   /** Keys with a verdict (or pick) stored on this hash: the GET's `mine` or a save in this tab.
    *  D13's «what the others said» shows only then, so it never leads the viewer's own judgement. */
   savedKeys: Readonly<Record<string, boolean>>;
+  /** P8 (P7's follow-up): the stored verdict or pick, by key, for the keys in `savedKeys`. The
+   *  disagreement mark reads it, not the button pressed while a save runs. Absent: the shown one. */
+  savedAnswers?: Readonly<Record<string, { verdict?: string; option?: number }>>;
   saves: Readonly<Record<string, QuizSaveState>>;
   /** A reader link to a wiki page by relPath, or null when the listing has none. */
   pageHref(relPath: string): string | null;
@@ -110,6 +116,8 @@ export interface QuizUi {
   filter?: QuizFilter;
   /** P7: this browser's previous visit to the quiz (ms), or null on the first: a comment saved after it is new. */
   since?: number | null;
+  /** P8: the «Oversikt» tab is on, and what it draws from; absent: Kontroll or Øv as `mode` says. */
+  overview?: QuizOverviewUi;
 }
 
 /** P7: Kontroll's list filters. */
@@ -140,10 +148,12 @@ export function ovDrafts(body: Pick<OkBody, "groups" | "questions">): QuizQuesti
   return body.groups.length > 0 ? body.questions.filter(ovDraft) : [];
 }
 
-/** P7: the viewer's own answer as Kontroll holds it, only when it is stored on this hash. */
+/** P7: the viewer's own answer as stored on this hash, or null when none is. */
 function ownAnswer(q: QuizQuestionView, ui: QuizUi): { verdict?: string; option?: number } | null {
   const key = questionKey(q);
   if (!ui.savedKeys[key]) return null;
+  const saved = ui.savedAnswers?.[key];
+  if (saved) return q.fagDecides ? { option: saved.option } : { verdict: saved.verdict };
   return q.fagDecides ? { option: ui.picked[key] } : { verdict: ui.verdicts[key] };
 }
 
@@ -249,6 +259,8 @@ interface QuizWords {
   title: string;
   /** The accessible name of the Kontroll/Øv mode buttons' group. */
   modes: string;
+  /** P8: the third tab. */
+  overviewTab: string;
   /** The accessible name of question n's comment box (1-based). */
   commentLabel: (n: number) => string;
   ov: string;
@@ -368,6 +380,7 @@ interface QuizWords {
 const NO: QuizWords = {
   title: "Quiz",
   modes: "Quiz-visning",
+  overviewTab: "Oversikt",
   commentLabel: (n) => `Kommentar til spørsmål ${n}`,
   ov: "Øv",
   kontroll: "Kontroller fasiten",
@@ -528,6 +541,7 @@ const EN: QuizWords = {
   ...NO,
   title: "Quiz",
   modes: "Quiz view",
+  overviewTab: "Overview",
   commentLabel: (n) => `Comment on question ${n}`,
   ov: "Practice",
   kontroll: "Check the key",
@@ -731,9 +745,10 @@ const draftsOn = (body: OkBody, ui: QuizUi) => (ui.drafts !== false ? ovDrafts(b
 function tabsHtml(body: OkBody, ui: QuizUi, w: QuizWords): string {
   if (!kontrollOffered(body)) return "";
   const marker = draftsOn(body, ui) ? ` <span class="wiki-quiz-chip info" data-quiz-drafts-marker>${esc(w.draftsMarker)}</span>` : "";
-  const tab = (mode: QuizMode, label: string, extra = "") =>
-    `<button type="button" data-quiz-mode="${mode}" aria-pressed="${ui.mode === mode}">${esc(label)}${extra}</button>`;
-  return `<div class="wiki-quiz-tabs" role="group" aria-label="${esc(w.modes)}">${tab("kontroll", w.kontroll)}${tab("ov", w.ov, marker)}</div>`;
+  const on = ui.overview ? "oversikt" : ui.mode;
+  const tab = (mode: QuizMode | "oversikt", label: string, extra = "") =>
+    `<button type="button" data-quiz-mode="${mode}" aria-pressed="${on === mode}">${esc(label)}${extra}</button>`;
+  return `<div class="wiki-quiz-tabs" role="group" aria-label="${esc(w.modes)}">${tab("kontroll", w.kontroll)}${tab("ov", w.ov, marker)}${tab("oversikt", w.overviewTab)}</div>`;
 }
 
 /** D14: Øv's «Ta med utkast (N)» for a member with drafts to take in; nothing otherwise (D6). */
@@ -1104,8 +1119,10 @@ export function quizPaneHtml(state: QuizFetchState, ui: QuizUi): string {
   if (body.state !== "ok") {
     return shell(`<p class="wiki-quiz-note warn" role="status" data-quiz-state="failed">${esc(w.failed)} <button type="button" data-quiz-retry>${esc(w.retry)}</button></p>`);
   }
-  const list = quizList(body, ui.mode, ui);
   const skipped = body.skipped && kontrollOffered(body) ? `<p class="wiki-quiz-note warn">${esc(w.skipped(body.skipped))}</p>` : "";
+  // P8: the overview, for the viewers Kontroll is for (the route refuses anyone else too).
+  if (ui.overview && kontrollOffered(body)) return shell(tabsHtml(body, ui, w) + skipped + quizOverviewHtml(ui.overview));
+  const list = quizList(body, ui.mode, ui);
   if (list.length === 0) {
     return shell(
       tabsHtml(body, ui, w) +
@@ -1128,7 +1145,7 @@ export function quizPaneHtml(state: QuizFetchState, ui: QuizUi): string {
 
 /** The quiz's CSS, theme tokens only. */
 export function quizStyles(): string {
-  return `
+  return quizOverviewStyles() + `
     .wiki-quiz-rail-link {
       display: flex; align-items: center; gap: 8px; margin: 6px 8px 8px; padding: 7px 10px;
       border: 1px solid var(--border-secondary); border-radius: 8px; background: var(--bg-surface);
