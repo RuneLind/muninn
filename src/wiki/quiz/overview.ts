@@ -22,9 +22,9 @@ export type QuizOverviewNext =
   | "objection"
   /** Ordinary: meets D8, the next export marks it. */
   | "ready"
-  /** Ordinary: confirmed in the bank on its current hash, nothing in the next export changes it. */
+  /** Ordinary: confirmed in the bank on its current hash, no objection: a further `stemmer` changes nothing. */
   | "confirmed"
-  /** Ordinary: no `fag` `stemmer` in the next export. */
+  /** Ordinary: no `fag` `stemmer` in the next export (rows already exported are not counted again). */
   | "waiting"
   /** «Fag must decide»: `fag` members picked different options (D9: sent to Rune). */
   | "split"
@@ -32,9 +32,9 @@ export type QuizOverviewNext =
   | "key-ready"
   /** «Fag must decide»: one `fag` member picked; it needs one more. */
   | "one-pick"
-  /** «Fag must decide»: no `fag` pick yet. */
+  /** «Fag must decide»: no `fag` pick in the next export (rows already exported are not counted again). */
   | "no-pick"
-  /** Audience other than `fag`: who confirms it is not ruled (D3). */
+  /** Audience other than `fag`, «fag must decide» or not: who confirms it is not ruled (D3). */
   | "unruled";
 
 export interface QuizOverviewRow {
@@ -192,23 +192,26 @@ export function buildQuizOverview(input: {
     const bankObjection = q.objection?.hash === q.hash;
     const picks = (e?.picks ?? []).map((p) => ({ option: p.option, authors: p.authors }));
     const status = input.states.get(q)?.status ?? "draft";
-    const next: QuizOverviewNext = q.fagDecides
-      ? picks.length === 0
-        ? "no-pick"
-        : picks.length > 1
-          ? "split"
-          : picks[0]!.authors >= 2
-            ? "key-ready"
-            : "one-pick"
-      : q.audience !== QUIZ_CONFIRMING_GROUP
+    // The export's and quiz-confirm's order: audience first (D3), then the «fag must decide» branch (D9),
+    // then D8, where a question confirmed on its hash stays confirmed (confirm leaves it alone).
+    const next: QuizOverviewNext =
+      q.audience !== QUIZ_CONFIRMING_GROUP
         ? "unruled"
-        : objections > 0 || storedObjections > 0 || bankObjection
-          ? "objection"
-          : e?.meetsD8
-            ? "ready"
-            : status === "confirmed"
+        : q.fagDecides
+          ? picks.length === 0
+            ? "no-pick"
+            : picks.length > 1
+              ? "split"
+              : picks[0]!.authors >= 2
+                ? "key-ready"
+                : "one-pick"
+          : objections > 0 || storedObjections > 0 || bankObjection
+            ? "objection"
+            : q.confirmed?.hash === q.hash
               ? "confirmed"
-              : "waiting";
+              : e?.meetsD8
+                ? "ready"
+                : "waiting";
     const mine = rows.filter((r) => r.bankFile === q.file && r.questionId === q.id);
     const fagSides = new Set<string>();
     const allSides = new Set<string>();

@@ -1,0 +1,94 @@
+/**
+ * The overview's status (plan muninn-fag-quiz, P8): it must say what the
+ * export and `scripts/quiz-confirm.ts` would do. Synthetic bank and idents.
+ */
+import { describe, expect, test } from "bun:test";
+import type { WikiQuizVerdict } from "../../db/wiki-quiz-verdicts.ts";
+import { QUIZ_FIXTURE_PAGE, quizBankFile, quizBlock } from "../../test/quiz-fixture.ts";
+import { parseBankFile } from "./bank.ts";
+import { evaluateQuiz } from "./evaluate.ts";
+import { buildQuizExport, formatQuizExport } from "./export.ts";
+import { buildQuizOverview } from "./overview.ts";
+
+const GROUPS = new Map([
+  ["fag", new Set(["F000001", "F000002"])],
+  ["utvikler", new Set(["U000001"])],
+]);
+const hashOf = (id: string, over: Parameters<typeof quizBlock>[0] = { id }) => parseBankFile("h.md", quizBankFile([quizBlock({ ...over, id })])).questions[0]!.hash;
+
+let n = 0;
+const row = (questionId: string, questionHash: string, ident: string, over: Partial<WikiQuizVerdict> = {}): WikiQuizVerdict => ({
+  id: `00000000-0000-4000-8000-${String(++n).padStart(12, "0")}`,
+  revision: 1,
+  wiki: "w",
+  bankFile: "harbour.md",
+  questionId,
+  questionHash,
+  verdict: "stemmer",
+  pickedOption: null,
+  comment: "",
+  author: { userId: `u-${ident}`, oid: null, navIdent: ident, name: `P ${ident}` },
+  createdAt: 1,
+  updatedAt: 1,
+  exportedAt: null,
+  ...over,
+});
+
+async function overviewOf(blocks: string[], rows: WikiQuizVerdict[]) {
+  const bank = parseBankFile("harbour.md", quizBankFile(blocks)).questions;
+  const page = async () => QUIZ_FIXTURE_PAGE;
+  const states = await evaluateQuiz(bank, page);
+  return { bank, o: buildQuizOverview({ bank, states, rows, groups: GROUPS, storedObjections: new Map(), viewerKey: null }) };
+}
+
+describe("fix round 1 batch 1: the overview's status says what the export would", () => {
+  test("finding 1: a «fag must decide» question for another audience is unruled, as the export says, even with two agreeing fag picks", async () => {
+    const h = hashOf("x", { id: "x", fagDecides: true, audience: "utvikler" });
+    const rows = [row("x", h, "F000001", { verdict: "usikker", pickedOption: 1 }), row("x", h, "F000002", { verdict: "usikker", pickedOption: 1 })];
+    const { bank, o } = await overviewOf([quizBlock({ id: "x", fagDecides: true, audience: "utvikler" })], rows);
+    expect(o.questions[0]!.next).toBe("unruled");
+    // The export's own line for it.
+    const exp = buildQuizExport({
+      wiki: "w",
+      exportedAt: 0,
+      instance: { profile: "default", naisAppName: null, naisClusterName: null },
+      rows: rows.map((r) => ({ ...r, authorName: r.author.name, authorGroups: ["fag"] })),
+      bank,
+      storedObjections: new Map(),
+    });
+    expect(formatQuizExport(exp)).toContain("who confirms utvikler questions is not ruled");
+  });
+
+  test("finding 2: a question confirmed on its hash stays confirmed when one more fag member says stemmer", async () => {
+    const base = hashOf("c");
+    const confirmed = quizBlock({ id: "c", confirmedHash: base });
+    const h = parseBankFile("harbour.md", quizBankFile([confirmed])).questions[0]!.hash;
+    const { o } = await overviewOf([confirmed], [row("c", h, "F000002")]);
+    expect(o.questions[0]!.status).toBe("confirmed");
+    expect(o.questions[0]!.next).toBe("confirmed");
+  });
+
+  test("finding 3: once the rows are exported, the waiting states say so (since the last export), never «no stemmer yet»", async () => {
+    const hd = hashOf("d");
+    const hp = hashOf("p", { id: "p", fagDecides: true });
+    const at = 5;
+    const { o } = await overviewOf(
+      [quizBlock({ id: "d" }), quizBlock({ id: "p", fagDecides: true })],
+      [
+        row("d", hd, "F000001", { exportedAt: at }),
+        row("p", hp, "F000001", { verdict: "usikker", pickedOption: 1, exportedAt: at }),
+        row("p", hp, "F000002", { verdict: "usikker", pickedOption: 1, exportedAt: at }),
+      ],
+    );
+    const [d, p] = o.questions;
+    expect([d!.next, p!.next]).toEqual(["waiting", "no-pick"]);
+    const { quizOverviewHtml } = await import("../../dashboard/views/components/wiki-quiz-overview.ts");
+    const html = (lang: "no" | "en") =>
+      quizOverviewHtml({ lang, state: { kind: "body", body: { state: "ok", wiki: "w", total: 2, questions: o.questions, people: o.people } }, kpi: null, open: {}, now: 0 });
+    for (const lang of ["no", "en"] as const) {
+      const out = html(lang);
+      expect(out).not.toMatch(/fra fag ennå|from fag yet|>Venter på fag<|>Waiting for fag</);
+      expect(out).toMatch(lang === "no" ? /siden siste eksport/ : /since the last export/);
+    }
+  });
+});
