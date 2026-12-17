@@ -20,6 +20,7 @@ import {
   kontrollOffered,
   ovDraft,
   QUIZ_GROUP_BYS,
+  QUIZ_FILTERS,
   QUIZ_PARAM,
   QUIZ_VERDICTS,
   quizGroups,
@@ -30,6 +31,7 @@ import {
   questionKey,
   type QuizBody,
   type QuizFetchState,
+  type QuizFilter,
   type QuizGroupBy,
   type QuizMode,
   type QuizQuestionView,
@@ -182,6 +184,55 @@ function setListPref(next: Partial<{ groupBy: QuizGroupBy; drafts: boolean }>): 
     /* kept in memory for this tab */
   }
 }
+/** P7: an ordinary Kontroll question's pick, kept in this browser only, by question key: D7 keeps
+ *  it off the server. It lets a returning viewer see «ditt svar». Pruned to the bank's current
+ *  keys on every write, so an edited question (new hash) drops its old pick. */
+const KONTROLL_PICKS_KEY = (wiki: string) => `muninn.wiki.quizKontrollPicks.${wiki}`;
+function readKontrollPicks(): Record<string, number> {
+  try {
+    const raw = JSON.parse(localStore()?.getItem(KONTROLL_PICKS_KEY(deps.WIKI())) ?? "null") as unknown;
+    if (!raw || typeof raw !== "object") return {};
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) if (Number.isInteger(v) && (v as number) >= 0) out[k] = v as number;
+    return out;
+  } catch {
+    return {};
+  }
+}
+function keepKontrollPick(key: string, n: number): void {
+  const body = fetched?.state.kind === "body" ? fetched.state.body : null;
+  const live = new Set(body?.state === "ok" ? body.questions.map(questionKey) : [key]);
+  const next: Record<string, number> = {};
+  for (const [k, v] of Object.entries({ ...readKontrollPicks(), [key]: n })) if (live.has(k)) next[k] = v;
+  try {
+    localStore()?.setItem(KONTROLL_PICKS_KEY(deps.WIKI()), JSON.stringify(next));
+  } catch {
+    /* this tab still shows it */
+  }
+}
+
+/** P7: this browser's previous visit to a wiki's quiz, read once per wiki per page load when
+ *  its GET lands, and now written as the new one. Held per wiki, so a switch to another wiki
+ *  and back keeps the marks. A comment saved after `since` is «new». */
+const SEEN_KEY = (wiki: string) => `muninn.wiki.quizSeen.${wiki}`;
+let seen: Record<string, number | null> = {};
+function markSeen(wiki: string): void {
+  // `Object.hasOwn`: a wiki may be named «constructor».
+  if (Object.hasOwn(seen, wiki)) return;
+  let since: number | null = null;
+  try {
+    const v = Number(localStore()?.getItem(SEEN_KEY(wiki)));
+    since = Number.isFinite(v) && v > 0 ? v : null;
+    localStore()?.setItem(SEEN_KEY(wiki), String(Date.now()));
+  } catch {
+    /* no «new» marks */
+  }
+  seen = { ...seen, [wiki]: since };
+}
+
+/** P7: Kontroll's list filter. */
+let filter: QuizFilter = "alle";
+
 /** Kontroll's groups the viewer opened or closed by hand, by group key. The
  *  group the current question moves into is open again (see {@link moveTo}). */
 let groupOpen: Record<string, boolean> = {};
@@ -201,6 +252,7 @@ export function setQuizListing(on: boolean): void {
     chains = {};
     edits = {};
     groupOpen = {};
+    filter = "alle";
     generation++;
   }
   listing = { wiki: deps.WIKI(), on };
@@ -246,8 +298,19 @@ function fetchQuiz(wiki: string): void {
     inFlight = null;
     if (wiki !== deps.WIKI()) return;
     // Seeded only here, after the wiki check: an old wiki's `mine` never lands in this one's state.
-    if (state.kind === "body" && state.body.state === "ok") seedSaved(state.body.questions);
+    const ok = state.kind === "body" && state.body.state === "ok";
+    if (state.kind === "body" && state.body.state === "ok") {
+      seedSaved(state.body.questions);
+      seedKontrollPicks(state.body.questions);
+      markSeen(wiki);
+    }
     fetched = { wiki, state };
+    // P7: a first load in Kontroll opens at the first question the viewer has not judged.
+    if (ok && mode === null && at === 0) {
+      const l = list();
+      const n = l.findIndex((q) => !judged(q));
+      if (n > 0 && modeFor(currentState()) === "kontroll") moveTo(n);
+    }
     paint();
   };
   fetch(deps.withWiki("/api/wiki/quiz"))
@@ -296,6 +359,23 @@ function seedSaved(questions: readonly QuizQuestionView[]): void {
     setAnswer(q, answer);
     if (!saves[key]) saves = { ...saves, [key]: { state: "saved" } };
   }
+}
+
+/** P7: this browser's kept picks for the ordinary Kontroll questions, under what this tab holds. */
+function seedKontrollPicks(questions: readonly QuizQuestionView[]): void {
+  const kept = readKontrollPicks();
+  for (const q of questions) {
+    const key = questionKey(q);
+    const n = kept[key];
+    if (!q.kontroll || q.fagDecides || n === undefined || n >= q.options.length || kontrollPicked[key] !== undefined) continue;
+    kontrollPicked = { ...kontrollPicked, [key]: n };
+  }
+}
+
+/** Judged by the viewer, as the view's «vurdert av deg» counts it. */
+function judged(q: QuizQuestionView): boolean {
+  const key = questionKey(q);
+  return verdicts[key] !== undefined || (q.fagDecides && kontrollPicked[key] !== undefined);
 }
 
 /** This tab's shown verdict (or pick) on question `q`. */
@@ -456,6 +536,9 @@ const FOCUS_ATTRS = [
   "data-quiz-group-by",
   "data-quiz-drafts",
   "data-quiz-group",
+  "data-quiz-filter",
+  "data-quiz-welcome-filter",
+  "data-quiz-next-todo",
 ];
 /** An attribute value inside a `[attr="…"]` selector: a group key is a topic, free text. */
 const attrValue = (v: string) => v.replace(/["\\]/g, "\\$&");
@@ -523,6 +606,8 @@ function paint(): void {
     groupBy,
     drafts,
     groupOpen,
+    filter,
+    since: Object.hasOwn(seen, deps.WIKI()) ? (seen[deps.WIKI()] ?? null) : null,
     verdicts,
     comments,
     savedComments: savedComments(),
@@ -616,6 +701,24 @@ export function handleQuizClick(target: HTMLElement, e: MouseEvent): boolean {
   }
   // The select and the toggle act on their `input` event (handleQuizInput); their clicks are theirs.
   if (target.closest("[data-quiz-group-by], .wiki-quiz-drafts")) return true;
+  // P7: a filter narrows Kontroll's list only; the current question stays.
+  // The welcome line's links have their own attribute, so a repaint puts focus back on the control pressed.
+  const f = target.closest<HTMLElement>("[data-quiz-filter], [data-quiz-welcome-filter]");
+  if (f) {
+    const v = f.getAttribute("data-quiz-filter") ?? f.getAttribute("data-quiz-welcome-filter");
+    if ((QUIZ_FILTERS as readonly (string | null)[]).includes(v)) filter = v as QuizFilter;
+    paint();
+    return true;
+  }
+  if (target.closest("[data-quiz-next-todo]")) {
+    const l = list();
+    const after = l.findIndex((q, i) => i > at && !judged(q));
+    const n = after >= 0 ? after : l.findIndex((q) => !judged(q));
+    if (n >= 0) moveTo(n);
+    paint();
+    document.getElementById("articleWrap")?.scrollTo?.(0, 0);
+    return true;
+  }
   const go = target.closest<HTMLElement>("[data-quiz-go]");
   if (go) {
     moveTo(Number(go.getAttribute("data-quiz-go")) || 0);
@@ -639,7 +742,10 @@ export function handleQuizClick(target: HTMLElement, e: MouseEvent): boolean {
     // after a network error it sends again (K2u, I6).
     if (modeFor(currentState()) === "kontroll" && kontrollPicked[questionKey(q)] === n && !(q.fagDecides && storedUnknown(questionKey(q)))) return true;
     if (modeFor(currentState()) === "ov") setOvPick(scoreFor(q), questionKey(q), n);
-    else kontrollPicked = { ...kontrollPicked, [questionKey(q)]: n };
+    else {
+      kontrollPicked = { ...kontrollPicked, [questionKey(q)]: n };
+      if (!q.fagDecides) keepKontrollPick(questionKey(q), n);
+    }
     paint();
     // A «fag must decide» pick in Kontroll is the answer itself: saved at once (D8).
     if (q.fagDecides && modeFor(currentState()) === "kontroll") void saveVerdict(q);
@@ -758,4 +864,6 @@ export function resetQuizForTest(): void {
   }
   prefs = null;
   groupOpen = {};
+  filter = "alle";
+  seen = {};
 }

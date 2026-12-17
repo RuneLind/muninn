@@ -106,7 +106,15 @@ export interface QuizUi {
   groupBy?: QuizGroupBy;
   drafts?: boolean;
   groupOpen?: Readonly<Record<string, boolean>>;
+  /** P7: Kontroll's list filter (default `alle`). The list only: Forrige/Neste still walk every question. */
+  filter?: QuizFilter;
+  /** P7: this browser's previous visit to the quiz (ms), or null on the first: a comment saved after it is new. */
+  since?: number | null;
 }
+
+/** P7: Kontroll's list filters. */
+export type QuizFilter = "alle" | "todo" | "dis" | "chg" | "new";
+export const QUIZ_FILTERS: readonly QuizFilter[] = ["alle", "todo", "dis", "chg", "new"];
 
 /** Kontroll's grouping (D14): by topic, or by what the question needs. */
 export type QuizGroupBy = "tema" | "behov";
@@ -130,6 +138,67 @@ export function ovDraft(q: QuizQuestionView): boolean {
 /** The drafts this viewer's Øv may take in: a member's only, never a viewer in no group (D6). */
 export function ovDrafts(body: Pick<OkBody, "groups" | "questions">): QuizQuestionView[] {
   return body.groups.length > 0 ? body.questions.filter(ovDraft) : [];
+}
+
+/** P7: the viewer's own answer as Kontroll holds it, only when it is stored on this hash. */
+function ownAnswer(q: QuizQuestionView, ui: QuizUi): { verdict?: string; option?: number } | null {
+  const key = questionKey(q);
+  if (!ui.savedKeys[key]) return null;
+  return q.fagDecides ? { option: ui.picked[key] } : { verdict: ui.verdicts[key] };
+}
+
+/** P7: disagreement on a question's current version, the viewer's own stored answer counted in.
+ *  `fag`: fag members differ (a «stemmer» against a «feil»/«bred», or two picks); `advice`: only
+ *  someone outside fag differs. «Usikker» sides with no one. */
+export type QuizDisagreement = "fag" | "advice" | null;
+export function quizDisagreement(q: QuizQuestionView, own: { verdict?: string; option?: number } | null, viewerFag: boolean): QuizDisagreement {
+  const side = (verdict: string, option: number | null | undefined): string | null =>
+    q.fagDecides ? (typeof option === "number" ? String(option) : null) : verdict === "stemmer" ? "+" : verdict === "feil" || verdict === "bred" ? "-" : null;
+  const fag = new Set<string>();
+  const all = new Set<string>();
+  for (const c of q.others?.counts ?? []) {
+    const s = side(c.verdict, c.option);
+    if (s === null) continue;
+    if (c.fag > 0) fag.add(s);
+    if (c.fag + c.other > 0) all.add(s);
+  }
+  const mine = own ? side(own.verdict ?? "", own.option) : null;
+  if (mine !== null) {
+    all.add(mine);
+    if (viewerFag) fag.add(mine);
+  }
+  return fag.size > 1 ? "fag" : all.size > 1 ? "advice" : null;
+}
+
+/** P7: how many others have a verdict on this version (D16 shows it before the viewer's own). */
+export function quizOthersCount(q: QuizQuestionView): number {
+  return (q.others?.counts ?? []).reduce((n, c) => n + c.fag + c.other, 0);
+}
+
+/** P7: the others' comments saved after the viewer's previous visit. */
+export function quizNewComments(q: QuizQuestionView, since: number | null | undefined): number {
+  return typeof since === "number" ? (q.others?.comments ?? []).filter((c) => c.savedAt > since).length : 0;
+}
+
+/** P7: the viewer judged an earlier version only, and nothing on this one yet. */
+const changedSinceJudged = (q: QuizQuestionView, ui: QuizUi) => q.mineEarlier === true && !ui.savedKeys[questionKey(q)];
+
+/** P7: does a Kontroll question pass the list filter? «Uenighet» and «Nytt siden sist» only on a
+ *  question the viewer has judged: D13 shows nothing of the others' verdicts before that. */
+export function quizFilterMatches(q: QuizQuestionView, ui: QuizUi, viewerFag: boolean): boolean {
+  const saved = !!ui.savedKeys[questionKey(q)];
+  switch (ui.filter ?? "alle") {
+    case "todo":
+      return !isDone(q, ui);
+    case "dis":
+      return saved && quizDisagreement(q, ownAnswer(q, ui), viewerFag) !== null;
+    case "chg":
+      return changedSinceJudged(q, ui);
+    case "new":
+      return saved && quizNewComments(q, ui.since) > 0;
+    default:
+      return true;
+  }
 }
 
 /** «Hva som trengs»: the order of the Confluence statuses after «Fag må avgjøre». */
@@ -206,7 +275,15 @@ interface QuizWords {
   fagThanks: string;
   fagAsk: string;
   /** D12: the texts that claim a decision, for a Kontroll viewer outside fag, whose verdicts and picks are advice. */
-  advice: { kontrollFoot: string; fagThanks: string; fagAsk: string; decided: (opt: string) => string; groupFagWhy: string };
+  advice: {
+    kontrollFoot: string;
+    fagThanks: string;
+    fagAsk: string;
+    decided: (opt: string) => string;
+    groupFagWhy: string;
+    /** P7: the disagreement lines, never telling a viewer outside fag to change an answer that is advice. */
+    dis: { fag: string; fagDecides: string; advice: string };
+  };
   sources: string;
   forDevs: string;
   restsOn: string;
@@ -268,6 +345,24 @@ interface QuizWords {
   draftNote: string;
   summaryDrafts: (n: number) => string;
   ovFootDrafts: string;
+  /** P7: coming back to Kontroll. */
+  filters: string;
+  filterLabels: Record<QuizFilter, string>;
+  filterEmpty: string;
+  welcome: (done: number, total: number) => string;
+  welcomeChanged: (n: number) => string;
+  welcomeNew: (n: number) => string;
+  welcomeDis: (n: number) => string;
+  nextTodo: string;
+  yourPick: string;
+  judgedNoPick: string;
+  pickNotHere: string;
+  othersJudged: (n: number) => string;
+  changedTag: string;
+  newTag: (n: number) => string;
+  disTag: Record<"fag" | "advice", string>;
+  dis: { fag: string; fagDecides: string; advice: string };
+  mirror: (picked: string, key: string) => string;
 }
 
 const NO: QuizWords = {
@@ -295,14 +390,19 @@ const NO: QuizWords = {
   wrongIs: (l) => `Ikke helt. Riktig svar er ${l}.`,
   pickedRight: "riktig",
   pickedWrong: "feil",
-  fagThanks: "Takk. Svaret ditt er fagets forslag til fasit.",
-  fagAsk: "Dette er ikke et quizspørsmål ennå. Fag må avgjøre hva regelen er, og svaret ditt er det som avgjør fasiten.",
+  fagThanks: "Takk. Valget ditt er lagret. Når svarene hentes ut, settes fasiten hvis to fra fag har valgt det samme og ingen fra fag har valgt noe annet. Har fag valgt ulikt da, går spørsmålet til den som eier quizen.",
+  fagAsk: "Dette er ikke et quizspørsmål ennå. Fag må avgjøre hva regelen er: fasiten settes når to fra fag har valgt det samme og ingen fra fag har valgt noe annet.",
   advice: {
     kontrollFoot: "Her tester spørsmålene wikien, ikke deg. Svar først, se fasiten, og si om den stemmer. Vurderingen din er et råd: bare fags vurderinger bekrefter et spørsmål.",
     fagThanks: "Takk. Svaret ditt er et råd til fag.",
     fagAsk: "Dette er ikke et quizspørsmål ennå. Fag må avgjøre hva regelen er, og svaret ditt er et råd til fag.",
     decided: (o) => `ditt råd: ${o}`,
     groupFagWhy: "Ingen fasit ennå. Svaret ditt er et råd til fag.",
+    dis: {
+      fag: "Fag er uenige. Én innsigelse fra fag holder spørsmålet ute av Øv. Vurderingen din er et råd til fag.",
+      fagDecides: "Fag har valgt ulikt. Står det slik når svarene hentes ut, går spørsmålet til den som eier quizen. Valget ditt er et råd til fag.",
+      advice: "Uenighet, men bare som råd: bare fags vurderinger bekrefter eller stopper spørsmålet.",
+    },
   },
   sources: "Kilder",
   forDevs: "For utviklere: hvor i koden",
@@ -359,7 +459,7 @@ const NO: QuizWords = {
   colVerdict: "Vurdering",
   colComment: "Kommentar",
   notJudged: "ikke vurdert",
-  decided: (o) => `avgjort: ${o}`,
+  decided: (o) => `ditt valg: ${o}`,
   skipped: (n) => `${n} spørsmål i banken kunne ikke leses og er utelatt.`,
   status: {
     confirmed: "Bekreftet av fag",
@@ -383,7 +483,7 @@ const NO: QuizWords = {
   groupBy: "Grupper etter",
   groupByLabels: { tema: "Tema", behov: "Hva som trengs" },
   groupFag: "Fag må avgjøre",
-  groupFagWhy: "Ingen fasit ennå. Svaret ditt avgjør regelen.",
+  groupFagWhy: "Ingen fasit ennå. Valget ditt teller når fag avgjør regelen.",
   needNames: {
     utdatert: "Confluence er utdatert",
     "uenig med koden": "Confluence er uenig med koden",
@@ -401,6 +501,27 @@ const NO: QuizWords = {
   draftNote: "Utkast. Fag har ikke sjekket fasiten ennå, så den kan endre seg.",
   summaryDrafts: (n) => `${n} av spørsmålene i runden var utkast: fag har ikke sjekket fasiten ennå.`,
   ovFootDrafts: "Bekreftede spørsmål og utkast fag ikke har sjekket ennå. Resultatet ditt lagres bare i denne nettleseren.",
+  filters: "Vis",
+  filterLabels: { alle: "Alle", todo: "Ikke vurdert", dis: "Uenighet", chg: "Endret", new: "Nytt siden sist" },
+  filterEmpty: "Ingen spørsmål i dette filteret.",
+  welcome: (a, b) => `Velkommen tilbake. Du har vurdert ${a} av ${b}.`,
+  welcomeChanged: (n) => (n === 1 ? "1 spørsmål er endret siden du vurderte det" : `${n} spørsmål er endret siden du vurderte dem`),
+  welcomeNew: (n) => `${n} spørsmål har nye kommentarer siden sist`,
+  welcomeDis: (n) => (n === 1 ? "1 av dem du har vurdert, har uenighet" : `${n} av dem du har vurdert, har uenighet`),
+  nextTodo: "Neste ikke-vurderte →",
+  yourPick: "ditt svar",
+  judgedNoPick: "Du har vurdert dette spørsmålet.",
+  pickNotHere: "Hvilket svar du valgte før fasiten, lagres bare i nettleseren du brukte da.",
+  othersJudged: (n) => `${n} har vurdert`,
+  changedTag: "endret siden du vurderte",
+  newTag: (n) => (n === 1 ? "1 ny kommentar" : `${n} nye kommentarer`),
+  disTag: { fag: "uenighet i fag", advice: "uenighet (råd)" },
+  dis: {
+    fag: "Fag er uenige. Én innsigelse fra fag holder spørsmålet ute av Øv. Les begrunnelsene under, og endre vurderingen din hvis de overbeviser deg.",
+    fagDecides: "Fag har valgt ulikt. Står det slik når svarene hentes ut, går spørsmålet til den som eier quizen. Overbeviser en begrunnelse deg, kan du endre valget ditt.",
+    advice: "Uenighet, men bare som råd: bare fags vurderinger bekrefter eller stopper spørsmålet.",
+  },
+  mirror: (p, k) => `Du valgte ${p} før du så fasiten (${k}), men sa at fasiten stemmer. Kanskje spørsmålet er uklart? Skriv det gjerne i kommentaren.`,
 };
 
 const EN: QuizWords = {
@@ -429,14 +550,19 @@ const EN: QuizWords = {
   wrongIs: (l) => `Not quite. The right answer is ${l}.`,
   pickedRight: "right",
   pickedWrong: "wrong",
-  fagThanks: "Thanks. Your answer is fag's proposed key.",
-  fagAsk: "This is not a quiz question yet. Fag must decide the rule, and your answer is what decides the key.",
+  fagThanks: "Thanks. Your pick is saved. When the answers are exported, the key is set if two from fag picked the same and no one from fag picked otherwise. If fag picked differently then, the question goes to the quiz's owner.",
+  fagAsk: "This is not a quiz question yet. Fag must decide the rule: the key is set once two from fag have picked the same and no one from fag has picked otherwise.",
   advice: {
     kontrollFoot: "Here the questions test the wiki, not you. Answer first, see the key, and say whether it holds. Your verdict is advice: only fag's verdicts confirm a question.",
     fagThanks: "Thanks. Your answer is advice to fag.",
     fagAsk: "This is not a quiz question yet. Fag must decide the rule; your answer is advice to fag.",
     decided: (o) => `your advice: ${o}`,
     groupFagWhy: "No key yet. Your answer is advice to fag.",
+    dis: {
+      fag: "Fag disagree. One objection from fag keeps the question out of Practice. Your verdict is advice to fag.",
+      fagDecides: "Fag picked differently. If it stays so when the answers are exported, the question goes to the quiz's owner. Your pick is advice to fag.",
+      advice: "Disagreement, but only as advice: only fag's verdicts confirm or block the question.",
+    },
   },
   sources: "Sources",
   forDevs: "For developers: where in the code",
@@ -493,7 +619,7 @@ const EN: QuizWords = {
   colVerdict: "Verdict",
   colComment: "Comment",
   notJudged: "not judged",
-  decided: (o) => `decided: ${o}`,
+  decided: (o) => `your pick: ${o}`,
   skipped: (n) => `${n} question(s) in the bank could not be read and are left out.`,
   status: {
     confirmed: "Confirmed by fag",
@@ -517,7 +643,7 @@ const EN: QuizWords = {
   groupBy: "Group by",
   groupByLabels: { tema: "Topic", behov: "What it needs" },
   groupFag: "Fag must decide",
-  groupFagWhy: "No key yet. Your answer decides the rule.",
+  groupFagWhy: "No key yet. Your pick counts when fag decides the rule.",
   needNames: {
     utdatert: "Confluence is outdated",
     "uenig med koden": "Confluence disagrees with the code",
@@ -535,6 +661,27 @@ const EN: QuizWords = {
   draftNote: "Draft. Fag has not checked the key yet, so it may change.",
   summaryDrafts: (n) => `${n} of the questions in this round were drafts: fag has not checked the key yet.`,
   ovFootDrafts: "Confirmed questions and drafts fag has not checked yet. Your score stays in this browser.",
+  filters: "Show",
+  filterLabels: { alle: "All", todo: "Not judged", dis: "Disagreement", chg: "Changed", new: "New since last time" },
+  filterEmpty: "No questions in this filter.",
+  welcome: (a, b) => `Welcome back. You have judged ${a} of ${b}.`,
+  welcomeChanged: (n) => (n === 1 ? "1 question has changed since you judged it" : `${n} questions have changed since you judged them`),
+  welcomeNew: (n) => (n === 1 ? "1 question has new comments since last time" : `${n} questions have new comments since last time`),
+  welcomeDis: (n) => (n === 1 ? "1 of those you judged has disagreement" : `${n} of those you judged have disagreement`),
+  nextTodo: "Next not judged →",
+  yourPick: "your answer",
+  judgedNoPick: "You have judged this question.",
+  pickNotHere: "Which answer you picked before the key is kept only in the browser you used then.",
+  othersJudged: (n) => `${n} judged`,
+  changedTag: "changed since you judged",
+  newTag: (n) => (n === 1 ? "1 new comment" : `${n} new comments`),
+  disTag: { fag: "fag disagree", advice: "disagreement (advice)" },
+  dis: {
+    fag: "Fag disagree. One objection from fag keeps the question out of Practice. Read the reasons below, and change your verdict if they convince you.",
+    fagDecides: "Fag picked differently. If it stays so when the answers are exported, the question goes to the quiz's owner. If a reason convinces you, you can change your pick.",
+    advice: "Disagreement, but only as advice: only fag's verdicts confirm or block the question.",
+  },
+  mirror: (p, k) => `You picked ${p} before you saw the key (${k}), but said the key holds. Is the question unclear? Say so in the comment.`,
 };
 
 export function quizWords(lang: QuestionLanguage): QuizWords {
@@ -602,9 +749,26 @@ function isDone(q: QuizQuestionView, ui: QuizUi): boolean {
   return ui.mode === "kontroll" ? ui.verdicts[key] !== undefined || (q.fagDecides && ui.picked[key] !== undefined) : ui.picked[key] !== undefined;
 }
 
+/** P7: a Kontroll row's tags. What the others said (disagreement, new comments) only once the
+ *  viewer's own verdict is stored (D13); before it, only how many have judged (D16). */
+function kontrollTags(q: QuizQuestionView, ui: QuizUi, w: QuizWords, viewerFag: boolean): string {
+  const out: string[] = [];
+  if (ui.savedKeys[questionKey(q)]) {
+    const dis = quizDisagreement(q, ownAnswer(q, ui), viewerFag);
+    if (dis) out.push(`<span class="wiki-quiz-chip bad" data-quiz-tag="dis">${esc(w.disTag[dis])}</span>`);
+    const n = quizNewComments(q, ui.since);
+    if (n) out.push(`<span class="wiki-quiz-chip info" data-quiz-tag="new">${esc(w.newTag(n))}</span>`);
+  } else {
+    if (changedSinceJudged(q, ui)) out.push(`<span class="wiki-quiz-chip warn" data-quiz-tag="chg">${esc(w.changedTag)}</span>`);
+    const n = quizOthersCount(q);
+    if (n) out.push(`<span class="wiki-quiz-chip" data-quiz-tag="count">${esc(w.othersJudged(n))}</span>`);
+  }
+  return out.length ? " " + out.join(" ") : "";
+}
+
 /** One list row; `n` indexes the mode's whole list. `topic`: the small topic
  *  line (Øv's flat list and «Hva som trengs»; Tema's group name says it). */
-function itemHtml(q: QuizQuestionView, n: number, ui: QuizUi, w: QuizWords, topic: "plain" | "line" | "none"): string {
+function itemHtml(q: QuizQuestionView, n: number, ui: QuizUi, w: QuizWords, topic: "plain" | "line" | "none", viewerFag = false): string {
   const key = questionKey(q);
   const p = ui.picked[key];
   let mark = "";
@@ -615,6 +779,7 @@ function itemHtml(q: QuizQuestionView, n: number, ui: QuizUi, w: QuizWords, topi
   }
   const v = ui.verdicts[key];
   if (ui.mode === "kontroll" && v) mark = `<span class="wiki-quiz-chip">${esc(w.verdictLabels[v])}</span>`;
+  if (ui.mode === "kontroll") mark += kontrollTags(q, ui, w, viewerFag);
   const t = topic === "plain" ? `${esc(q.topic)}${ui.mode === "kontroll" ? " " + statusChip(q, w) : ""} ` : `${topic === "line" ? `<span class="topic">${esc(q.topic)}</span> ` : ""}${statusChip(q, w)} `;
   return (
     `<li><button type="button" data-quiz-go="${n}"${n === ui.at ? ' aria-current="true"' : ""}>` +
@@ -631,17 +796,21 @@ function groupsHtml(body: OkBody, list: readonly QuizQuestionView[], ui: QuizUi,
     `<label class="wiki-quiz-groupby">${esc(w.groupBy)} <select data-quiz-group-by aria-label="${esc(w.groupBy)}">` +
     QUIZ_GROUP_BYS.map((g) => `<option value="${g}"${g === by ? " selected" : ""}>${esc(w.groupByLabels[g])}</option>`).join("") +
     `</select></label>`;
+  const viewerFag = body.groups.includes("fag");
   let offset = 0;
   const groups = quizGroups(body.questions.filter((q) => q.kontroll), by)
     .map((g) => {
       const start = offset;
       offset += g.questions.length;
+      const rows = g.questions.map((q, i) => ({ q, n: start + i })).filter(({ q }) => quizFilterMatches(q, ui, viewerFag));
+      if (rows.length === 0) return "";
       const n = g.questions.filter((q) => isDone(q, ui)).length;
       const pct = Math.round((100 * n) / g.questions.length);
-      const open = ui.groupOpen?.[g.key] ?? (current !== undefined && g.questions.includes(current));
+      // Under a filter every group with a match opens: the filter is how the viewer finds those rows.
+      const open = ui.groupOpen?.[g.key] ?? ((ui.filter ?? "alle") !== "alle" || (current !== undefined && g.questions.includes(current)));
       const name = g.kind === "fag" ? w.groupFag : g.kind === "need" ? (w.needNames[g.label] ?? g.label) : g.label;
       const why = g.kind === "fag" ? w.groupFagWhy : g.kind === "need" ? (w.needWhy[g.label] ?? "") : "";
-      const items = g.questions.map((q, i) => itemHtml(q, start + i, ui, w, by === "behov" ? "line" : "none")).join("");
+      const items = rows.map(({ q, n }) => itemHtml(q, n, ui, w, by === "behov" ? "line" : "none", viewerFag)).join("");
       return (
         `<details class="wiki-quiz-group"${open ? " open" : ""}><summary data-quiz-group="${esc(g.key)}">` +
         `<span class="chev" aria-hidden="true">▸</span><span class="gname">${esc(name)}</span><span class="gcount">${n}/${g.questions.length}</span>` +
@@ -650,7 +819,40 @@ function groupsHtml(body: OkBody, list: readonly QuizQuestionView[], ui: QuizUi,
       );
     })
     .join("");
-  return select + groups;
+  return filtersHtml(body, ui, w) + select + (groups || `<p class="wiki-quiz-note" data-quiz-filter-empty>${esc(w.filterEmpty)}</p>`);
+}
+
+/** P7: Kontroll's filter buttons, each with its count. */
+function filtersHtml(body: OkBody, ui: QuizUi, w: QuizWords): string {
+  const viewerFag = body.groups.includes("fag");
+  const qs = body.questions.filter((q) => q.kontroll);
+  const buttons = QUIZ_FILTERS.map((f) => {
+    const n = qs.filter((q) => quizFilterMatches(q, { ...ui, filter: f }, viewerFag)).length;
+    return `<button type="button" data-quiz-filter="${f}" aria-pressed="${(ui.filter ?? "alle") === f}">${esc(w.filterLabels[f])} <span class="n">${n}</span></button>`;
+  }).join("");
+  return `<div class="wiki-quiz-filters" role="group" aria-label="${esc(w.filters)}">${buttons}</div>`;
+}
+
+/** P7: the line above Kontroll for a viewer who has judged some but not all: how far they are,
+ *  what changed since, and a jump to the next question they have not judged. */
+function welcomeHtml(body: OkBody, list: readonly QuizQuestionView[], ui: QuizUi, w: QuizWords): string {
+  // Only for a viewer back from an earlier visit: rows the GET brought, not saves made on this one.
+  if (ui.mode !== "kontroll" || !list.some((q) => q.mine || q.mineEarlier)) return "";
+  const done = list.filter((q) => isDone(q, ui)).length;
+  const viewerFag = body.groups.includes("fag");
+  const count = (f: QuizFilter) => list.filter((q) => quizFilterMatches(q, { ...ui, filter: f }, viewerFag)).length;
+  const links = (
+    [
+      ["chg", count("chg"), w.welcomeChanged],
+      ["new", count("new"), w.welcomeNew],
+      ["dis", count("dis"), w.welcomeDis],
+    ] as const
+  )
+    .filter(([, n]) => n > 0)
+    .map(([f, n, text]) => `<li><button type="button" class="link" data-quiz-welcome-filter="${f}">${esc(text(n))}</button></li>`)
+    .join("");
+  const next = done < list.length ? `<button type="button" class="next" data-quiz-next-todo>${esc(w.nextTodo)}</button>` : "";
+  return `<div class="wiki-quiz-welcome" data-quiz-welcome><div><strong>${esc(w.welcome(done, list.length))}</strong>${links ? `<ul>${links}</ul>` : ""}</div>${next}</div>`;
 }
 
 function sideHtml(body: OkBody, list: readonly QuizQuestionView[], ui: QuizUi, w: QuizWords): string {
@@ -738,7 +940,7 @@ function verdictHtml(q: QuizQuestionView, ui: QuizUi, w: QuizWords): string {
 
 /** D13: the other members' verdicts on this hash, counted fag and other, and
  *  their comments, newest first. A row with no comment is counted, not listed. */
-function othersHtml(q: QuizQuestionView, ui: QuizUi, w: QuizWords): string {
+function othersHtml(q: QuizQuestionView, ui: QuizUi, w: QuizWords, viewerFag: boolean): string {
   const o = q.others;
   if (!o || !ui.savedKeys[questionKey(q)] || (o.counts.length === 0 && o.comments.length === 0)) return "";
   // A «fag must decide» row is a pick (stored as `usikker`): label it by the option.
@@ -758,18 +960,32 @@ function othersHtml(q: QuizQuestionView, ui: QuizUi, w: QuizWords): string {
         `<span class="v">${esc(what(c.verdict, c.option))}</span><blockquote>«${esc(c.comment)}»</blockquote></li>`,
     )
     .join("");
+  const dis = quizDisagreement(q, ownAnswer(q, ui), viewerFag);
+  const call = dis ? `<p class="wiki-quiz-dis ${dis}" data-quiz-dis="${dis}">${esc(dis === "advice" ? w.dis.advice : q.fagDecides ? w.dis.fagDecides : w.dis.fag)}</p>` : "";
   return (
     `<div class="wiki-quiz-others" data-quiz-others><h3>${esc(w.othersHead)}</h3>` +
+    call +
     `<ul class="counts">${counts}</ul><p class="note">${esc(w.othersNote)}</p>` +
     (comments ? `<ul class="comments">${comments}</ul>` : "") +
     `</div>`
   );
 }
 
-function cardHtml(q: QuizQuestionView, list: readonly QuizQuestionView[], ui: QuizUi, w: QuizWords): string {
+/** P7: the viewer picked a wrong option, then said the key holds: a hint the question may read
+ *  unclearly. From this browser's pick, so only the viewer sees it. */
+function mirrorHtml(q: QuizQuestionView, ui: QuizUi, w: QuizWords, right: number): string {
   const key = questionKey(q);
   const p = ui.picked[key];
-  const answered = p !== undefined;
+  if (q.fagDecides || p === undefined || q.options[p]?.right || ui.verdicts[key] !== "stemmer" || !ui.savedKeys[key]) return "";
+  return `<p class="wiki-quiz-mirror" data-quiz-mirror>${esc(w.mirror(letter(p), letter(right)))}</p>`;
+}
+
+function cardHtml(q: QuizQuestionView, list: readonly QuizQuestionView[], ui: QuizUi, w: QuizWords, viewerFag = false): string {
+  const key = questionKey(q);
+  const p = ui.picked[key];
+  // P7: a verdict stored on this hash opens the key too, also when this browser does not know the pick.
+  const savedOnly = p === undefined && ui.mode === "kontroll" && !q.fagDecides && !!ui.savedKeys[key];
+  const answered = p !== undefined || savedOnly;
   const changeable = q.fagDecides && ui.mode === "kontroll";
   const opts = q.options
     .map((o, n) => {
@@ -777,9 +993,10 @@ function cardHtml(q: QuizQuestionView, list: readonly QuizQuestionView[], ui: Qu
       if (answered && !q.fagDecides) cls = o.right ? " right" : n === p ? " wrong" : "";
       if (answered && q.fagDecides && n === p) cls = " right";
       const note = answered && o.note ? `<span class="note">${esc(o.note)}</span>` : "";
+      const yours = ui.mode === "kontroll" && !q.fagDecides && n === p ? `<span class="wiki-quiz-chip info yours">${esc(w.yourPick)}</span>` : "";
       // A «fag must decide» pick in Kontroll stays changeable (D9): pressed, not locked.
       const lock = !answered ? "" : changeable ? ` aria-pressed="${n === p}"` : " disabled";
-      return `<button type="button" class="wiki-quiz-opt${cls}" data-quiz-pick="${n}"${lock}><span class="k">${letter(n)}</span><span>${esc(o.text)}${note}</span></button>`;
+      return `<button type="button" class="wiki-quiz-opt${cls}" data-quiz-pick="${n}"${lock}><span class="k">${letter(n)}</span><span>${esc(o.text)}${yours}${note}</span></button>`;
     })
     .join("");
   let after = "";
@@ -787,7 +1004,9 @@ function cardHtml(q: QuizQuestionView, list: readonly QuizQuestionView[], ui: Qu
     const right = q.options.findIndex((o) => o.right);
     const verdict = q.fagDecides
       ? `<div class="wiki-quiz-verdict neutral" role="status" tabindex="-1">${esc(w.fagThanks)}</div>`
-      : q.options[p]?.right
+      : p === undefined
+        ? `<div class="wiki-quiz-verdict neutral" role="status" tabindex="-1" data-quiz-judged>${esc(w.judgedNoPick)}</div><p class="muted">${esc(w.pickNotHere)}</p>`
+        : q.options[p]?.right
         ? `<div class="wiki-quiz-verdict ok" role="status" tabindex="-1">${esc(w.right)}</div>`
         : `<div class="wiki-quiz-verdict bad" role="status" tabindex="-1">${esc(w.wrongIs(letter(right)))}</div>`;
     after =
@@ -795,7 +1014,7 @@ function cardHtml(q: QuizQuestionView, list: readonly QuizQuestionView[], ui: Qu
       `<div class="wiki-quiz-explain">${paragraphs(q.explanation)}</div>` +
       confluenceHtml(q, w) +
       sourcesHtml(q, ui, w) +
-      (ui.mode === "kontroll" ? verdictHtml(q, ui, w) + othersHtml(q, ui, w) : "");
+      (ui.mode === "kontroll" ? verdictHtml(q, ui, w) + mirrorHtml(q, ui, w, right) + othersHtml(q, ui, w, viewerFag) : "");
   } else if (changeable && (ui.comments[key] ?? "") !== (ui.savedComments[key] ?? "")) {
     // A refused first pick is un-pressed, but text in the box stays in sight: the
     // next pick sends it, and a save posts only text the user can see (K7).
@@ -897,11 +1116,12 @@ export function quizPaneHtml(state: QuizFetchState, ui: QuizUi): string {
   }
   const at = Math.max(0, Math.min(ui.at, list.length));
   const u = { ...ui, at };
-  const main = at === list.length ? summaryHtml(list, u, w) : cardHtml(list[at]!, list, u, w);
+  const main = at === list.length ? summaryHtml(list, u, w) : cardHtml(list[at]!, list, u, w, body.groups.includes("fag"));
   return shell(
     tabsHtml(body, u, w) +
       draftsToggleHtml(body, u, w) +
       skipped +
+      welcomeHtml(body, list, u, w) +
       `<div class="wiki-quiz-grid" data-quiz-mode-shown="${ui.mode}">${sideHtml(body, list, u, w)}<main>${main}</main></div>`,
   );
 }
@@ -1009,6 +1229,19 @@ export function quizStyles(): string {
     .wiki-quiz-others .comments li { margin: 6px 0; }
     .wiki-quiz-others .who { font-weight: 600; color: var(--text-primary); }
     .wiki-quiz-others .grp, .wiki-quiz-others .v { color: var(--text-secondary); }
+    .wiki-quiz-filters { display: flex; gap: 4px; flex-wrap: wrap; margin: 0 4px 8px; }
+    .wiki-quiz-filters button { border: 1px solid var(--border-secondary); background: var(--bg-surface); border-radius: 99px; padding: 1px 9px; font-size: 12px; }
+    .wiki-quiz-filters button[aria-pressed="true"] { border-color: var(--tone-info); background: var(--tint-info); color: var(--tone-info); }
+    .wiki-quiz-filters .n { color: var(--text-dim); }
+    .wiki-quiz-welcome { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; justify-content: space-between; border: 1px solid var(--tone-info); background: var(--tint-info); border-radius: 12px; padding: 10px 14px; margin: 0 0 14px; font-size: 14px; }
+    .wiki-quiz-welcome ul { margin: 4px 0 0; padding-left: 18px; font-size: 13.5px; }
+    .wiki-quiz-welcome .link { border: 0; background: none; padding: 0; color: var(--tone-info); text-decoration: underline; }
+    .wiki-quiz-welcome .next { border: 1px solid var(--accent); background: var(--accent); color: var(--on-accent); border-radius: 8px; padding: 6px 14px; font-weight: 600; }
+    .wiki-quiz-opt .yours { margin-left: 8px; vertical-align: 1px; }
+    .wiki-quiz-dis { border-radius: 10px; padding: 8px 12px; margin: 6px 0 10px; }
+    .wiki-quiz-dis.fag { background: var(--tint-error); color: var(--text-primary); }
+    .wiki-quiz-dis.advice { background: var(--tint-warning); color: var(--text-primary); }
+    .wiki-quiz-mirror { border: 1px dashed var(--tone-warn); background: var(--tint-warning); border-radius: 10px; padding: 8px 12px; margin: 12px 0 0; font-size: 13.5px; }
     .wiki-quiz-ask { border: 1px dashed var(--tone-warn); background: var(--tint-warning); border-radius: 10px; padding: 10px 14px; margin: 0 0 12px; font-size: 13.5px; }
     .wiki-quiz-nav { display: flex; justify-content: space-between; margin-top: 18px; }
     .wiki-quiz-nav button { border: 1px solid var(--accent); background: var(--accent); color: var(--on-accent); border-radius: 8px; padding: 7px 16px; }

@@ -124,6 +124,14 @@ async function goTo(page: Page, n: number): Promise<void> {
   await li.locator("button").click();
 }
 const focusMode = (page: Page) => page.locator(".wiki-layout.focus-mode");
+/** Answer the question on screen. P7: one this viewer has judged before (the GET's `mine`, or
+ *  a pick kept in this browser) already shows its key with the options locked: nothing to click. */
+async function answerIfOpen(p: Page): Promise<boolean> {
+  const first = p.locator('[data-quiz-pick="0"]');
+  if (!(await first.isEnabled())) return false;
+  await first.click();
+  return true;
+}
 
 test("a fag member: the rail's Quiz link opens Kontroll; answer first, then the key and the verdict buttons", async ({ page }) => {
   await page.goto(`${FAG_BASE}/wiki?wiki=${WIKI}`);
@@ -193,7 +201,9 @@ test("D14: the quiz opens full page; Kontroll is grouped and the grouping persis
   await expect(summaries.locator(".gname")).toHaveText(["Fag must decide", "Harbour", "Tables"]);
   // The first two depend on what earlier tests saved; no test before this one touches Tables.
   await expect(summaries.locator(".gcount")).toHaveText([/^[01]\/1$/, /^[0-2]\/2$/, "0/8"]);
-  await expect(page.locator("#wikiQuizPage details.wiki-quiz-group[open] > summary .gname")).toHaveText(["Fag must decide"]);
+  // P7 opens at the first question this viewer has not judged, which depends on earlier tests:
+  // one group open, the one holding the question on screen.
+  await expect(page.locator("#wikiQuizPage details.wiki-quiz-group[open]")).toHaveCount(1);
   // Esc leaves focus mode, and a repaint (a group opened) does not bring it back.
   await page.locator("body").press("Escape");
   await expect(focusMode(page)).toHaveCount(0);
@@ -279,7 +289,7 @@ test("the page links in the quiz navigate in-app: Kontroll's verdict survives «
   await page.goto(`${FAG_BASE}/wiki?wiki=${WIKI}&quiz=1`);
   await page.evaluate(() => ((window as unknown as { __kept: number }).__kept = 1));
   await goTo(page, 1);
-  await page.locator('[data-quiz-pick="0"]').click();
+  await answerIfOpen(page);
   await page.locator('[data-quiz-verdict="stemmer"]').click();
   await page.locator(".wiki-quiz-src li", { hasText: "Rests on" }).locator("a").click();
   await expect(page).toHaveURL(/relPath=concepts%2FHarbour(%20|\+)fees\.md/);
@@ -304,7 +314,7 @@ test("batch 2: a stale tab's comment save does not replace another tab's newer v
     await p.goto(`${FAG_BASE}/wiki?wiki=${WIKI}&quiz=1`);
     await goTo(p, 2);
     await expect(p.locator(".wiki-quiz-card h2")).toHaveText("Which fee does a cargo ship pay?");
-    await p.locator('[data-quiz-pick="0"]').click();
+    await answerIfOpen(p);
   };
   const draftRow = async () =>
     (await sql!`SELECT verdict, revision FROM wiki_quiz_verdicts WHERE wiki = ${WIKI} AND question_id = 'draft'`).map((r) => [r.verdict, r.revision]);
@@ -349,7 +359,7 @@ test("follow-up K2u: after a lost verdict request, the stored verdict pressed ag
   expect(before).toEqual([["feil", 2]]);
   await page.goto(`${FAG_BASE}/wiki?wiki=${WIKI}&quiz=1`);
   await goTo(page, 2);
-  await page.locator('[data-quiz-pick="0"]').click();
+  await answerIfOpen(page);
   await expect(page.locator('[data-quiz-verdict="feil"]')).toHaveAttribute("aria-pressed", "true");
   const verdictPost = () => page.waitForRequest((r) => r.url().endsWith("/api/wiki/quiz/verdict") && r.method() === "POST");
 
@@ -521,7 +531,8 @@ test("P2: a fag member's feil is saved from the browser, comes back after a relo
   await page.goto(`${FAG_BASE}/wiki?wiki=${WIKI}&quiz=1`);
   await expect(items(page)).toHaveCount(KONTROLL);
   await goTo(page, 1);
-  await page.locator('[data-quiz-pick="0"]').click();
+  // An earlier test may have judged this question already (one database, one user).
+  const picked = await answerIfOpen(page);
   await page.locator("[data-quiz-comment]").fill("Only for ferries under six hours.");
   await page.locator('[data-quiz-verdict="feil"]').click();
   // The preview runs `nais` with no scanner: the comment is refused, the verdict saved alone.
@@ -534,7 +545,9 @@ test("P2: a fag member's feil is saved from the browser, comes back after a relo
 
   await page.reload();
   await goTo(page, 1);
-  await page.locator('[data-quiz-pick="0"]').click();
+  // P7: the stored verdict shows at once, the key with it, the pick from this browser marked.
+  await expect(page.locator('[data-quiz-pick="0"]')).toBeDisabled();
+  await expect(page.locator('[data-quiz-pick="0"] .yours')).toHaveCount(picked ? 1 : 0);
   await expect(page.locator('[data-quiz-verdict="feil"]')).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("[data-quiz-save-state]")).toHaveAttribute("data-quiz-save-state", "saved");
   await expect(page.locator('#wikiQuizPage .wiki-quiz-card [data-quiz-status="objection"]')).toBeVisible();
