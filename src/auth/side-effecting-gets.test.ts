@@ -46,6 +46,8 @@ const READ_ONLY_GETS: ReadonlyMap<string, string> = new Map([
   ["/api/wiki/quiz", "reads the quiz bank and the wiki pages it quotes from disk: no write, outbound call, spawn or model spend"],
   // P2: the admin export, built from the stored verdicts and the bank. It marks nothing (its confirm is a POST).
   ["/api/wiki/quiz/export", "reads the stored verdicts and the bank: no write, outbound call, spawn or model spend"],
+  // P8: the overview reads the same rows as the export, for the answer groups.
+  ["/api/wiki/quiz/overview", "reads the stored verdicts, the bank and the pages it quotes: no write, outbound call, spawn or model spend"],
   ...[
     "/", "/docs", "/traces", "/memsearch", "/logs", "/search", "/search/document/:collection/*",
     "/research", "/mcp-debug", "/serena", "/summaries", "/summaries/prompts", "/summaries/discover", "/youtube",

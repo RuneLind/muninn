@@ -276,6 +276,11 @@ describe("the wiki read slice in the user zone", () => {
     expect(asUser("/api/wiki/quiz/verdict", "POST").allowed).toBe(false);
     expect(asSliceUser("/api/wiki/quiz/export").allowed).toBe(false);
     expect(asSliceUser("/api/wiki/quiz/export/confirm", "POST").allowed).toBe(false);
+    // P8: the overview GET is in the slice (the handler gates the answer groups); default stays admin.
+    expect(wikiRouteTable("read", "nais").some((r) => r.method === "GET" && r.path === "/api/wiki/quiz/overview")).toBe(true);
+    expect(asSliceUser("/api/wiki/quiz/overview")).toEqual({ allowed: true, zone: "user", reason: "wiki read slice" });
+    expect(asSliceUser("/api/wiki/quiz/overview", "POST").allowed).toBe(false);
+    expect(asUser("/api/wiki/quiz/overview").allowed).toBe(false);
     for (const r of wikiRouteTable("read", "nais")) {
       const d = asSliceUser(r.path, r.method);
       expect(`${r.method} ${r.path} → ${d.allowed ? d.zone : d.reason}`).toBe(`${r.method} ${r.path} → user`);

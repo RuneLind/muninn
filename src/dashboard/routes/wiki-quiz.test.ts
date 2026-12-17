@@ -694,3 +694,130 @@ describe("the quiz export and its confirm (P2, D8, D9)", () => {
     expect((await confirm({ wiki: "nobank", rows: next.rows })).status).toBe(404);
   });
 });
+
+describe("GET /api/wiki/quiz/overview (P8, D15)", () => {
+  // The viewer is the owner (auth off), "Kari (A123456)": a fag member.
+  const GROUPS = { fag: ["A123456", "C333333", "E555555"], utvikler: ["D444444"] };
+  type Row = { person: number; verdict: string; option: number | null; comment: string; current: boolean };
+  type Q = { id: string; next: string; status: string; stemmer: number; objections: number; storedObjections: number; picks: { option: number; authors: number }[]; disagreement: string | null; options: string[]; rows: Row[] };
+  type P = { name: string; groups: string[]; you: boolean; judged: number; lastActive: number; verdicts: Record<string, number>; picks: number };
+  type Overview = { state: string; total?: number; questions?: Q[]; people?: P[]; code?: string };
+  const overview = async (app: Hono, wiki = "rowiki") => {
+    const res = await app.request(`/api/wiki/quiz/overview?wiki=${wiki}`);
+    return { status: res.status, body: (await res.json()) as Overview };
+  };
+  const q = (o: Overview, id: string) => o.questions!.find((x) => x.id === id)!;
+
+  test("a viewer in no answer group is refused on the server, and sees no name", async () => {
+    const app = appFor({ groups: { fag: ["C333333"] } });
+    seed({ questionId: "draft", questionHash: "0000000000000000", navIdent: "C333333", verdict: "stemmer", comment: "agreed" });
+    const { status, body } = await overview(app);
+    expect(status).toBe(403);
+    expect(body.code).toBe("not_in_group");
+    expect(JSON.stringify(body)).not.toContain("Person C333333");
+  });
+
+  test("no bank, an unknown wiki", async () => {
+    const app = appFor({ groups: GROUPS, banks: { rowiki: bank } });
+    expect((await overview(app, "nobank")).body.state).toBe("none");
+    expect((await overview(app, "nosuch")).status).toBe(404);
+  });
+
+  test("every row with the author's name and groups, comment or not; older hashes marked; no NAV ident sent", async () => {
+    const app = appFor({ groups: GROUPS });
+    const draft = (await memberQuestions(app)).find((x) => x.id === "draft")!;
+    expect((await post(app, { wiki: "rowiki", file: draft.file, id: "draft", hash: draft.hash, verdict: "stemmer" })).status).toBe(200);
+    seed({ questionId: "draft", questionHash: draft.hash, navIdent: "D444444", verdict: "feil", comment: "", updatedAt: 5000 });
+    seed({ questionId: "draft", questionHash: "0000000000000000", navIdent: "C333333", verdict: "bred", comment: "older words", updatedAt: 4000 });
+    const { status, body } = await overview(app);
+    expect(status).toBe(200);
+    expect(body.total).toBe(4);
+    // fag first, then by name; the viewer is marked.
+    expect(body.people!.map((p) => [p.name, p.groups, p.you])).toEqual([
+      ["Kari", ["fag"], true],
+      ["Person C333333", ["fag"], false],
+      ["Person D444444", ["utvikler"], false],
+    ]);
+    const d = q(body, "draft");
+    const named = d.rows.map((r) => [body.people![r.person]!.name, r.verdict, r.current, r.comment]);
+    expect(named).toContainEqual(["Person D444444", "feil", true, ""]);
+    expect(named).toContainEqual(["Person C333333", "bred", false, "older words"]);
+    expect(named).toContainEqual(["Kari", "stemmer", true, ""]);
+    // The fag stemmer against an utvikler feil: advice; the older bred does not count.
+    expect(d.disagreement).toBe("advice");
+    // Names only: the fixture's names hold the ident, its user ids are `u-<ident>`.
+    for (const field of ["navIdent", "userId", "oid", "u-C333333", "u-D444444"]) expect(JSON.stringify(body)).not.toContain(field);
+  });
+
+  test("the status is the next export's: D8 on unexported rows, an exported objection still blocks, the bank's confirmation stays", async () => {
+    const app = appFor({ groups: GROUPS });
+    const qs = await memberQuestions(app);
+    const draft = qs.find((x) => x.id === "draft")!;
+    const confirmed = qs.find((x) => x.id === "confirmed")!;
+    expect(q((await overview(app)).body, "draft").next).toBe("waiting");
+    expect(q((await overview(app)).body, "confirmed").next).toBe("confirmed");
+    // An utvikler stemmer is advice: still waiting (D8).
+    seed({ questionId: "draft", questionHash: draft.hash, navIdent: "D444444", verdict: "stemmer" });
+    expect(q((await overview(app)).body, "draft").next).toBe("waiting");
+    seed({ questionId: "draft", questionHash: draft.hash, navIdent: "C333333", verdict: "stemmer" });
+    expect(q((await overview(app)).body, "draft")).toMatchObject({ next: "ready", stemmer: 1, objections: 0 });
+    // A stemmer already exported does not count again; an exported fag objection still blocks.
+    rows = rows.map((r) => ({ ...r, exportedAt: Date.now() }));
+    expect(q((await overview(app)).body, "draft").next).toBe("waiting");
+    seed({ questionId: "confirmed", questionHash: confirmed.hash, navIdent: "E555555", verdict: "feil", exportedAt: Date.now() });
+    const after = (await overview(app)).body;
+    expect(q(after, "confirmed")).toMatchObject({ next: "objection", status: "objection", storedObjections: 1, objections: 0 });
+    // The utvikler question: who confirms it is not ruled (D3).
+    expect(q(after, "dev").next).toBe("unruled");
+  });
+
+  test("a «fag must decide» question: D9 per option, fag only; split, one pick, key ready", async () => {
+    const app = appFor({ groups: GROUPS });
+    const decide = (await memberQuestions(app)).find((x) => x.id === "decide")!;
+    const at = (over: Partial<WikiQuizVerdict> & { navIdent: string }) => seed({ questionId: "decide", questionHash: decide.hash, verdict: "usikker", ...over });
+    expect(q((await overview(app)).body, "decide").next).toBe("no-pick");
+    at({ navIdent: "D444444", pickedOption: 0 });
+    expect(q((await overview(app)).body, "decide").next).toBe("no-pick");
+    at({ navIdent: "C333333", pickedOption: 1 });
+    expect(q((await overview(app)).body, "decide")).toMatchObject({ next: "one-pick", picks: [{ option: 1, authors: 1 }], disagreement: "advice" });
+    at({ navIdent: "E555555", pickedOption: 1 });
+    const ready = q((await overview(app)).body, "decide");
+    expect(ready).toMatchObject({ next: "key-ready", picks: [{ option: 1, authors: 2 }] });
+    expect(ready.options.length).toBeGreaterThan(1);
+    at({ navIdent: "A123456", pickedOption: 2, author: { userId: null, oid: null, navIdent: "A123456", name: "Kari (A123456)" } });
+    expect(q((await overview(app)).body, "decide")).toMatchObject({ next: "split", disagreement: "fag" });
+  });
+
+  test("per person: judged on the current hash, verdict counts, picks apart, last active; no score field", async () => {
+    const app = appFor({ groups: GROUPS });
+    const qs = await memberQuestions(app);
+    const hashOf = (id: string) => qs.find((x) => x.id === id)!.hash;
+    seed({ questionId: "draft", questionHash: hashOf("draft"), navIdent: "C333333", verdict: "stemmer", updatedAt: 1000 });
+    seed({ questionId: "confirmed", questionHash: hashOf("confirmed"), navIdent: "C333333", verdict: "bred", updatedAt: 2000 });
+    seed({ questionId: "decide", questionHash: hashOf("decide"), navIdent: "C333333", verdict: "usikker", pickedOption: 0, updatedAt: 3000 });
+    seed({ questionId: "dev", questionHash: "0000000000000000", navIdent: "C333333", verdict: "feil", updatedAt: 9000 });
+    // A row on a question no longer in the bank is left out.
+    seed({ questionId: "gone", questionHash: "1111111111111111", navIdent: "C333333", verdict: "feil", updatedAt: 99999 });
+    const p = (await overview(app)).body.people!.find((x) => x.name === "Person C333333")!;
+    expect(p).toEqual({ name: "Person C333333", groups: ["fag"], you: false, judged: 3, lastActive: 9000, verdicts: { stemmer: 1, feil: 0, bred: 1, usikker: 0 }, picks: 1 });
+  });
+
+  test("nais: in the read slice for role user, and only a read-only root is served", async () => {
+    const app = appFor({ profile: "nais", groups: GROUPS });
+    expect((await overview(app, "rowiki")).status).toBe(200);
+    expect((await overview(app, "rwwiki")).status).toBe(404);
+  });
+
+  test("when the rows cannot be read, the overview fails, never a partial table", async () => {
+    const app = appFor({ groups: GROUPS });
+    const list = memoryStore.list;
+    memoryStore.list = async () => { throw new Error("db down"); };
+    try {
+      const { status, body } = await overview(app);
+      expect(status).toBe(500);
+      expect(body.state).toBe("error");
+    } finally {
+      memoryStore.list = list;
+    }
+  });
+});

@@ -2,6 +2,7 @@
  * The fag quiz's routes (plan muninn-fag-quiz, P1 and P2):
  *
  *   GET  /api/wiki/quiz?wiki=                         (P1; the read slice)
+ *   GET  /api/wiki/quiz/overview?wiki=                (P8; the read slice, answer groups only)
  *   POST /api/wiki/quiz/verdict  {wiki, file, id, hash, verdict?, option?, comment?, expectedRevision?}   (P2; the read slice)
  *   GET  /api/wiki/quiz/export?wiki=                  (P2; admin)
  *   POST /api/wiki/quiz/export/confirm  {wiki, rows: [[id, revision], …]}             (P2; admin)
@@ -40,6 +41,12 @@
  * (`expectedRevision`, absent = 0 = no row yet): a row saved since by another
  * tab is a 409 `stale` with the stored row (`current`), never overwritten.
  *
+ * The overview GET (P8, D15) is for a member of an answer group only (403
+ * `not_in_group` otherwise, as the verdict POST): every stored row with the
+ * author's name and groups, and the status the next export would give each
+ * question (`buildQuizOverview`, which runs the export's own count). It reads
+ * the rows and writes nothing. Its bank answers are the GET's.
+ *
  * Answers of the GET: `{state: "none"}` for a wiki with no bank configured,
  * `{state: "loading"}` while the bank directory does not exist and the wiki
  * has no pages yet (a missing bank once it has is an empty `ok`),
@@ -59,6 +66,7 @@ import { getWikiIndex, resolveWikiRoot } from "../../wiki/store.ts";
 import { evaluateQuiz, QUIZ_CONFIRMING_GROUP, questionsForViewer, quizVerdictKey } from "../../wiki/quiz/evaluate.ts";
 import { buildQuizExport, formatQuizExport, type QuizStoredObjection } from "../../wiki/quiz/export.ts";
 import { quizOthersByQuestion } from "../../wiki/quiz/others.ts";
+import { buildQuizOverview } from "../../wiki/quiz/overview.ts";
 import { quizBankPlacementProblem } from "../../wiki/quiz/placement.ts";
 import { readQuizBank, readRestsOnPage, type BankRead } from "../../wiki/quiz/read.ts";
 import { getWikiRegistry } from "../../wiki/registry-memo.ts";
@@ -83,6 +91,7 @@ import { resolveReadRequest } from "./wiki-read-scope.ts";
 const log = getLog("dashboard", "wiki-quiz");
 
 export const WIKI_QUIZ_PATH = "/api/wiki/quiz";
+export const WIKI_QUIZ_OVERVIEW_PATH = "/api/wiki/quiz/overview";
 export const WIKI_QUIZ_VERDICT_PATH = "/api/wiki/quiz/verdict";
 export const WIKI_QUIZ_EXPORT_PATH = "/api/wiki/quiz/export";
 export const WIKI_QUIZ_EXPORT_CONFIRM_PATH = "/api/wiki/quiz/export/confirm";
@@ -224,6 +233,36 @@ export function registerWikiQuizRoutes(app: Hono, config: Config, store?: WikiQu
     } catch (e) {
       log.error("quiz read failed for {wiki}: {error}", { wiki: entry.name, error: e instanceof Error ? e.message : String(e) });
       return c.json({ state: "error", wiki: entry.name, error: "the quiz could not be read" }, 500);
+    }
+  });
+
+  app.get(WIKI_QUIZ_OVERVIEW_PATH, async (c) => {
+    c.header("Cache-Control", "no-store");
+    const { entry, unknownWiki } = resolveReadRequest(readSliceOnly, c.req.query("wiki"), undefined);
+    if (unknownWiki || !entry) return err(c, 404, "no_wiki", "no wiki configured for that name");
+    const answers = config.wikiAnswers ?? resolveWikiAnswerConfig();
+    const groupMap = answers.groups ?? new Map();
+    // D6, D15: names per person go to the answer groups only, checked on the server.
+    const groups = viewerGroupKeys(authMode(), sessionIdentity(c), answers.owner, groupMap);
+    if (groups.length === 0) return err(c, 403, "not_in_group", "only a member of an answer group sees the overview");
+    try {
+      const found = await bankFor(entry, config);
+      if (found.dir === null) return c.json({ state: "none", wiki: entry.name });
+      if ("misplaced" in found) return c.json({ state: "error", wiki: entry.name, error: found.misplaced });
+      const bank = found.bank;
+      if (bank.state === "loading") return c.json({ state: "loading", wiki: entry.name });
+      if (bank.state === "error") return c.json({ state: "error", wiki: entry.name, error: bank.error });
+      const root = resolveWikiRoot(entry.root);
+      const rows = await activeStore(store).list(entry.name);
+      // As the export route: exported `fag` objections still stored block D8.
+      const storedObjections = fagObjections(rows, groupMap, (r) => r.exportedAt !== null);
+      const states = await evaluateQuiz(bank.questions, (page) => readRestsOnPage(root, page), new Set(fagObjections(rows, groupMap).keys()));
+      const author = answerAuthorFor(c, answers.owner);
+      const overview = buildQuizOverview({ bank: bank.questions, states, rows, groups: groupMap, storedObjections, viewerKey: author ? authorKeyOf(author) : null });
+      return c.json({ state: "ok", wiki: entry.name, groups, ...overview });
+    } catch (e) {
+      log.error("quiz overview failed for {wiki}: {error}", { wiki: entry.name, error: e instanceof Error ? e.message : String(e) });
+      return c.json({ state: "error", wiki: entry.name, error: "the overview could not be read" }, 500);
     }
   });
 }

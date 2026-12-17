@@ -526,6 +526,50 @@ test("D13: another member's row shows in Kontroll with name, group, comment and 
   await expect(page.locator("[data-quiz-others]")).toHaveCount(0);
 });
 
+test("P8: the overview names who said what to a group member, filters, opens comments and leads to Kontroll; a colleague in no group is refused", async ({ page }) => {
+  const member = (await (await fetch(`${FAG_BASE}/api/wiki/quiz?wiki=${WIKI}`)).json()) as { questions: { id: string; hash: string }[] };
+  const dev2 = member.questions.find((q) => q.id === "dev2")!;
+  const row = (userId: string, ident: string, name: string, verdict: string, comment: string) => sql!`
+    INSERT INTO wiki_quiz_verdicts (wiki, bank_file, question_id, question_hash, verdict, comment, author_key, author_user_id, author_nav_ident, author_name)
+    VALUES (${WIKI}, 'harbour.md', 'dev2', ${dev2.hash}, ${verdict}, ${comment}, ${`user:${userId}-p8`}, ${`${userId}-p8`}, ${ident}, ${name})`;
+  // A fag member's feil with a comment, an utvikler member's stemmer with none: disagreement (advice).
+  await row("per-test", "X900001", "Per Test", "feil", "Wrong <i>table</i>");
+  await row("kari-test", "X900002", "Kari Test", "stemmer", "");
+  try {
+    const refused = await fetch(`${NONE_BASE}/api/wiki/quiz/overview?wiki=${WIKI}`);
+    expect(refused.status).toBe(403);
+    expect(await refused.text()).not.toContain("Per Test");
+
+    await page.goto(`${FAG_BASE}/wiki?wiki=${WIKI}&quiz=1`);
+    await page.locator('[data-quiz-mode="oversikt"]').click();
+    const ov = page.locator('[data-quiz-ov-state="ok"]');
+    await expect(ov).toBeVisible();
+    // Everyone on the current version by name, the comment-less row too.
+    const att = page.locator('[data-quiz-att="harbour.md#dev2"]');
+    await expect(att.locator(".why")).toContainText("Per Test (fag): wrong");
+    await expect(att.locator(".why")).toContainText("Kari Test (utvikler): holds");
+    // The disagreement count filters the table to the questions with one.
+    await page.locator('.wiki-quiz-kpis [data-quiz-kpi="dis"]').click();
+    await expect(page.locator('[data-quiz-ov-row="harbour.md#dev2"]')).toBeVisible();
+    await expect(page.locator('[data-quiz-ov-row="harbour.md#confirmed"]')).toHaveCount(0);
+    // A row opens its comments, escaped.
+    await page.locator('[data-quiz-ov-toggle="harbour.md#dev2"]').click();
+    await expect(page.locator('[data-quiz-ov-detail="harbour.md#dev2"] blockquote')).toHaveText("«Wrong <i>table</i>»");
+    await expect(page.locator('.wiki-quiz-person[data-quiz-person="Per Test"] .sub').first()).toContainText(/of 11 judged/);
+    // «Open the question» goes to the question.
+    await page.locator('[data-quiz-ov-detail="harbour.md#dev2"] [data-quiz-open-q]').click();
+    await expect(page.locator('[data-quiz-mode="kontroll"]')).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator(".wiki-quiz-card h2")).toHaveText("Which table holds fee 2?");
+
+    // No tab for a colleague in no group.
+    await page.goto(`${NONE_BASE}/wiki?wiki=${WIKI}&quiz=1`);
+    await expect(page.locator("#wikiQuizPage")).toBeVisible();
+    await expect(page.locator('[data-quiz-mode="oversikt"]')).toHaveCount(0);
+  } finally {
+    await sql!`DELETE FROM wiki_quiz_verdicts WHERE wiki = ${WIKI} AND author_user_id LIKE '%-p8'`;
+  }
+});
+
 // Last: its stored `feil` hides the confirmed question from Øv for the rest of the run.
 test("P2: a fag member's feil is saved from the browser, comes back after a reload, and hides the question from Øv", async ({ page }) => {
   await page.goto(`${FAG_BASE}/wiki?wiki=${WIKI}&quiz=1`);

@@ -5,6 +5,8 @@
  * `?quiz=1` pane, the rail's «Quiz» link, and Øv's score in localStorage (D7).
  * P2: Kontroll's verdicts and «fag must decide» picks are saved as they are
  * given (`POST /api/wiki/quiz/verdict`), and the GET's `mine` seeds them on load.
+ * P8: the «Oversikt» tab fetches `GET /api/wiki/quiz/overview` each time it is
+ * entered; it reads only, and touches none of the save state.
  * The markup is `wiki-quiz.ts`.
  *
  * Importing this module runs nothing. The shell calls {@link initQuiz} at boot
@@ -39,6 +41,7 @@ import {
   type QuizVerdict,
 } from "./wiki-quiz.ts";
 import { QUIZ_VERDICT_ERROR_CODES, type QuizVerdictErrorCode } from "../../../wiki/quiz/verdict-errors.ts";
+import { QUIZ_KPIS, type QuizKpi, type QuizOverviewBody, type QuizOverviewFetch } from "./wiki-quiz-overview.ts";
 
 export interface QuizDeps {
   WIKI(): string;
@@ -233,6 +236,47 @@ function markSeen(wiki: string): void {
 /** P7: Kontroll's list filter. */
 let filter: QuizFilter = "alle";
 
+/** P8: the «Oversikt» tab is on (Kontroll/Øv's `mode` is kept for when it is left);
+ *  its fetch, renewed each time the tab is entered; its count filter and the rows opened. */
+let overviewOn = false;
+let overviewFetched: { wiki: string; state: QuizOverviewFetch } | null = null;
+let overviewGen = 0;
+let kpi: QuizKpi | null = null;
+let ovOpen: Record<string, boolean> = {};
+
+function fetchOverview(wiki: string): void {
+  const gen = ++overviewGen;
+  overviewFetched = { wiki, state: { kind: "loading" } };
+  const settle = (state: QuizOverviewFetch) => {
+    if (gen !== overviewGen || wiki !== deps.WIKI()) return;
+    overviewFetched = { wiki, state };
+    paint();
+  };
+  fetch(deps.withWiki("/api/wiki/quiz/overview"))
+    .then(async (r) => {
+      const body = (await r.json().catch(() => null)) as QuizOverviewBody | null;
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      if (!body || typeof body !== "object" || typeof body.state !== "string") throw new Error("malformed response");
+      if (body.state === "ok" && (!Array.isArray(body.questions) || !Array.isArray(body.people))) throw new Error("malformed response");
+      settle({ kind: "body", body });
+    })
+    .catch((err: Error) => settle({ kind: "failed", detail: err.message }));
+}
+
+function overviewState(): QuizOverviewFetch {
+  const wiki = deps.WIKI();
+  if (overviewFetched?.wiki !== wiki) fetchOverview(wiki);
+  return overviewFetched!.state;
+}
+
+function resetOverview(): void {
+  overviewOn = false;
+  overviewFetched = null;
+  overviewGen++;
+  kpi = null;
+  ovOpen = {};
+}
+
 /** Kontroll's groups the viewer opened or closed by hand, by group key. The
  *  group the current question moves into is open again (see {@link moveTo}). */
 let groupOpen: Record<string, boolean> = {};
@@ -254,6 +298,7 @@ export function setQuizListing(on: boolean): void {
     groupOpen = {};
     filter = "alle";
     generation++;
+    resetOverview();
   }
   listing = { wiki: deps.WIKI(), on };
 }
@@ -539,6 +584,9 @@ const FOCUS_ATTRS = [
   "data-quiz-filter",
   "data-quiz-welcome-filter",
   "data-quiz-next-todo",
+  "data-quiz-kpi",
+  "data-quiz-ov-toggle",
+  "data-quiz-ov-retry",
 ];
 /** An attribute value inside a `[attr="…"]` selector: a group key is a topic, free text. */
 const attrValue = (v: string) => v.replace(/["\\]/g, "\\$&");
@@ -591,6 +639,13 @@ function savedKeys(): Record<string, boolean> {
   return out;
 }
 
+/** The stored answer by key, for the keys {@link savedKeys} gives: the disagreement mark reads it. */
+function savedAnswers(): Record<string, Answer> {
+  const out: Record<string, Answer> = {};
+  for (const [k, s] of Object.entries(stored)) if (s.revision > 0) out[k] = s.answer;
+  return out;
+}
+
 function paint(): void {
   const wrap = document.getElementById("articleWrap");
   if (!wrap || !shown()) return;
@@ -608,10 +663,12 @@ function paint(): void {
     groupOpen,
     filter,
     since: Object.hasOwn(seen, deps.WIKI()) ? (seen[deps.WIKI()] ?? null) : null,
+    ...(overviewOn ? { overview: { lang: railLanguage(), state: overviewState(), kpi, open: ovOpen, now: Date.now() } } : {}),
     verdicts,
     comments,
     savedComments: savedComments(),
     savedKeys: savedKeys(),
+    savedAnswers: savedAnswers(),
     saves,
     pageHref: (rel) => deps.pageHrefIfListed(rel),
   });
@@ -635,6 +692,8 @@ export function renderQuiz(): void {
   const entering = !shown();
   open = { view: enterView("quiz") };
   if (entering) enterFocusMode();
+  // P8: back on Oversikt from another view: fetched afresh, as on entering the tab.
+  if (entering && overviewOn) fetchOverview(deps.WIKI());
   const conn = document.getElementById("connBody");
   if (conn) conn.innerHTML = "";
   deps.renderList();
@@ -685,9 +744,53 @@ export function handleQuizClick(target: HTMLElement, e: MouseEvent): boolean {
   if (!target.closest("#wikiQuizPage")) return false;
   const modeBtn = target.closest<HTMLElement>("[data-quiz-mode]");
   if (modeBtn) {
-    mode = modeBtn.getAttribute("data-quiz-mode") === "kontroll" ? "kontroll" : "ov";
-    at = 0;
+    const m = modeBtn.getAttribute("data-quiz-mode");
+    if (m === "oversikt") {
+      // P8: fresh on each entry, so it shows the saves made in Kontroll since.
+      if (!overviewOn) fetchOverview(deps.WIKI());
+      overviewOn = true;
+    } else {
+      overviewOn = false;
+      mode = m === "kontroll" ? "kontroll" : "ov";
+      at = 0;
+    }
     paint();
+    return true;
+  }
+  // P8: the overview's counts filter its table; a second press (or «Vis alle») clears it.
+  const k = target.closest<HTMLElement>("[data-quiz-kpi]");
+  if (k) {
+    const v = k.getAttribute("data-quiz-kpi");
+    if ((QUIZ_KPIS as readonly (string | null)[]).includes(v)) kpi = kpi === v ? null : (v as QuizKpi);
+    paint();
+    return true;
+  }
+  const row = target.closest<HTMLElement>("[data-quiz-ov-toggle]");
+  if (row) {
+    const key = row.getAttribute("data-quiz-ov-toggle") ?? "";
+    ovOpen = { ...ovOpen, [key]: !ovOpen[key] };
+    paint();
+    return true;
+  }
+  if (target.closest("[data-quiz-ov-retry]")) {
+    fetchOverview(deps.WIKI());
+    paint();
+    return true;
+  }
+  // P8: «Åpne spørsmålet» goes to the question by file and id (its hash may have moved), the list unfiltered.
+  const openQ = target.closest<HTMLElement>("[data-quiz-open-q]");
+  if (openQ) {
+    const key = openQ.getAttribute("data-quiz-open-q") ?? "";
+    const state = currentState();
+    const n = state.kind === "body" && state.body.state === "ok" ? quizList(state.body, "kontroll", listPrefs()).findIndex((q) => `${q.file}#${q.id}` === key) : -1;
+    // Not in Kontroll's list (the quiz GET predates a bank edit): stay, never open another question.
+    if (n < 0) return true;
+    overviewOn = false;
+    mode = "kontroll";
+    filter = "alle";
+    moveTo(n);
+    paint();
+    document.getElementById("articleWrap")?.scrollTo?.(0, 0);
     return true;
   }
   // D14: a group's summary opens or closes it, and the repaint keeps that.
@@ -866,4 +969,5 @@ export function resetQuizForTest(): void {
   groupOpen = {};
   filter = "alle";
   seen = {};
+  resetOverview();
 }
