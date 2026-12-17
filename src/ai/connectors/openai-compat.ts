@@ -24,7 +24,7 @@ const DEFAULT_MAX_TOOL_TURNS = 50;
 type ChatMessage =
   | { role: "system"; content: string }
   | { role: "user"; content: string }
-  | { role: "assistant"; content: string | null; tool_calls?: Array<{ id: string; type: "function"; function: { name: string; arguments: string } }> }
+  | { role: "assistant"; content: string | null; tool_calls?: Array<{ id: string; type: "function"; function: { name: string; arguments: string }; extra_content?: unknown }> }
   | { role: "tool"; tool_call_id: string; content: string };
 
 // ── Main entry point ─────────────────────────────────────────────
@@ -187,6 +187,7 @@ export async function executePrompt(
         id: tc.id,
         type: "function" as const,
         function: { name: tc.name, arguments: tc.arguments },
+        ...(tc.extraContent !== undefined ? { extra_content: tc.extraContent } : {}),
       })),
     });
 

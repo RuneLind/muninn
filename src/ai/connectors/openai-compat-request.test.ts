@@ -46,6 +46,10 @@ let sentToolResult: (string | null)[] = [];
 let pingFunction: { name: string; arguments?: string } = { name: "ping", arguments: "{}" };
 /** The arguments of each request's last assistant tool call, in order (`null` when there is none). */
 let sentCallArgs: (string | null)[] = [];
+/** The `extra_content` the "call-ping" mode puts on its tool call; none when undefined. */
+let pingExtra: unknown = undefined;
+/** Whether each request's last assistant tool call has an `extra_content` key, and its value (`null` when there is no call). */
+let sentCallExtra: ({ has: boolean; value: unknown } | null)[] = [];
 
 function sse(...chunks: unknown[]): Response {
   const body = chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("") + "data: [DONE]\n\n";
@@ -67,9 +71,10 @@ beforeAll(() => {
       sentTools.push("tools" in body);
       sentSystem.push(body.messages?.find((m) => m.role === "system")?.content ?? null);
       sentToolResult.push(body.messages?.findLast((m) => m.role === "tool")?.content ?? null);
-      const call = (body.messages as { tool_calls?: { function: { arguments: string } }[] }[] | undefined)
+      const call = (body.messages as { tool_calls?: { function: { arguments: string }; extra_content?: unknown }[] }[] | undefined)
         ?.findLast((m) => m.tool_calls)?.tool_calls?.[0];
       sentCallArgs.push(call?.function.arguments ?? null);
+      sentCallExtra.push(call ? { has: "extra_content" in call, value: call.extra_content } : null);
       seen.push({
         authorization: req.headers.get("authorization"),
         contentType: req.headers.get("content-type"),
@@ -85,7 +90,7 @@ beforeAll(() => {
         case "call-ping":
           // Ask for `ping` on the user's message, answer once the result is back.
           return body.messages?.at(-1)?.role === "user"
-            ? sse({ choices: [{ delta: { tool_calls: [{ index: 0, id: "c1", type: "function", function: pingFunction }] }, finish_reason: "tool_calls" }] })
+            ? sse({ choices: [{ delta: { tool_calls: [{ index: 0, id: "c1", type: "function", function: pingFunction, ...(pingExtra === undefined ? {} : { extra_content: pingExtra }) }] }, finish_reason: "tool_calls" }] })
             : answer("done");
         case "empty-then-ok":
           return n === 1 ? sse({ model: "served-model", choices: [{ delta: {} }] }) : answer("second try");
@@ -102,8 +107,9 @@ afterAll(async () => {
   await disconnectAll(); // the MCP children the tool cases spawned
 });
 afterEach(() => {
-  seen = []; sentTools = []; sentSystem = []; sentToolResult = []; sentCallArgs = [];
+  seen = []; sentTools = []; sentSystem = []; sentToolResult = []; sentCallArgs = []; sentCallExtra = [];
   pingFunction = { name: "ping", arguments: "{}" };
+  pingExtra = undefined;
 });
 
 function alive(pid: number): boolean {
@@ -393,6 +399,42 @@ describe("executePrompt — a tool call that streams no arguments", () => {
         expect(sentToolResult.slice(n)).toEqual([null, expect.stringContaining("pong")]);
         expect(sentCallArgs.slice(n)).toEqual([null, "{}"]);
       }
+    } finally {
+      if (prevDb === undefined) delete process.env.DATABASE_URL;
+    }
+  }, 20_000);
+});
+
+describe("executePrompt — Gemini's thought signature on a tool call", () => {
+  // Gemini 3 and later on Vertex's OpenAI-compatible endpoint answer 400
+  // "Function call is missing a thought_signature" when the assistant tool call
+  // sent back lacks the `extra_content` the model streamed with it.
+  test("the tool call's extra_content is sent back unchanged, and none is added when the model sent none", async () => {
+    const dir = testTempDirSync(join(tmpdir(), "muninn-oc-signature-"));
+    const mcp = (sub: string) => JSON.stringify(Bun.resolveSync(`@modelcontextprotocol/sdk/${sub}`, import.meta.dir));
+    writeFileSync(join(dir, "server.ts"), [
+      `import { McpServer } from ${mcp("server/mcp.js")};`,
+      `import { StdioServerTransport } from ${mcp("server/stdio.js")};`,
+      `const s = new McpServer({ name: "t", version: "1" });`,
+      `s.tool("ping", async () => ({ content: [{ type: "text", text: "pong" }] }));`,
+      `await s.connect(new StdioServerTransport());`,
+    ].join("\n"));
+    writeFileSync(join(dir, ".mcp.json"), JSON.stringify({
+      mcpServers: { t: { command: process.execPath, args: [join(dir, "server.ts")] } },
+    }));
+    mode = "call-ping";
+    const b = bot({ dir });
+    const prevDb = process.env.DATABASE_URL;
+    process.env.DATABASE_URL ??= "postgresql://x@127.0.0.1:5432/x";
+    try {
+      pingExtra = { google: { thought_signature: "c2lnbmF0dXJl" } };
+      await run(b);
+      expect(sentCallExtra).toEqual([null, { has: true, value: { google: { thought_signature: "c2lnbmF0dXJl" } } }]);
+
+      pingExtra = undefined;
+      const n = sentCallExtra.length;
+      await run(b);
+      expect(sentCallExtra.slice(n)).toEqual([null, { has: false, value: undefined }]);
     } finally {
       if (prevDb === undefined) delete process.env.DATABASE_URL;
     }
