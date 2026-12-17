@@ -973,7 +973,7 @@ function verdictHtml(q: QuizQuestionView, ui: QuizUi, w: QuizWords): string {
 function othersHtml(q: QuizQuestionView, ui: QuizUi, w: QuizWords, viewerFag: boolean): string {
   const o = q.others;
   if (!o || !ui.savedKeys[questionKey(q)] || (o.counts.length === 0 && o.comments.length === 0)) return "";
-  // A «fag must decide» row is a pick (stored as `usikker`): label it by the option.
+  // A «fag must decide» row is a pick (stored as `usikker`), labelled by the option, or «usikker» with no pick (D17).
   const what = (verdict: string, option: number | null) =>
     option !== null ? `${letter(option)}. ${q.options[option]?.text ?? ""}`.trim() : (w.verdictLabels[verdict as QuizVerdict] ?? verdict);
   const counts = o.counts
