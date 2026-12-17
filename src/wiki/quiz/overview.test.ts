@@ -170,3 +170,12 @@ describe("fix round 2 batch 1", () => {
     expect(/data-quiz-kpi="confirmed"[^>]*><span class="v">(\d+)/.exec(out)![1]).toBe("0");
   });
 });
+
+describe("fix round 2 batch 2", () => {
+  test("(c) a stale confirmed: (another hash) with a new fag stemmer is ready: quiz-confirm confirms it on the new hash", async () => {
+    const block = quizBlock({ id: "s", confirmedHash: "0000000000000000" });
+    const h = parseBankFile("harbour.md", quizBankFile([block])).questions[0]!.hash;
+    const { o } = await overviewOf([block], [row("s", h, "F000001")]);
+    expect([o.questions[0]!.status, o.questions[0]!.next]).toEqual(["stale", "ready"]);
+  });
+});

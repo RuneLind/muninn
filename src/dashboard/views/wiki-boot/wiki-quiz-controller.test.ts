@@ -1993,3 +1993,14 @@ test("P8 fix round 1 batch 3, finding 7: coming back to the quiz on Oversikt fet
   expect(el('[data-quiz-mode="oversikt"]').getAttribute("aria-pressed")).toBe("true");
   expect(overviewGets).toBe(2);
 });
+
+test("P8 fix round 2 batch 2, (h): a repaint of the quiz on screen (a listing reload) fetches no overview", async () => {
+  groups = ["fag"];
+  await openQuiz();
+  click(el('[data-quiz-mode="oversikt"]'));
+  await settle();
+  ctl.renderQuiz();
+  await settle();
+  expect(overviewGets).toBe(1);
+  expect(wrap().querySelector('[data-quiz-ov-state="ok"]')).not.toBeNull();
+});

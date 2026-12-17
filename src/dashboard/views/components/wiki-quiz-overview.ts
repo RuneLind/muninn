@@ -115,6 +115,7 @@ interface Words {
   status: string;
   fagDecides: string;
   open: string;
+  notInKontroll: string;
   noComments: string;
   olderVersion: string;
   peopleHead: string;
@@ -153,6 +154,7 @@ const NO: Words = {
   status: "Status",
   fagDecides: "Fag må avgjøre",
   open: "Åpne spørsmålet",
+  notInKontroll: "Nytt i banken: last siden på nytt for å åpne det",
   noComments: "Ingen kommentarer.",
   olderVersion: "tidligere versjon",
   peopleHead: "Fremdrift per person",
@@ -202,6 +204,7 @@ const EN: Words = {
   status: "Status",
   fagDecides: "Fag must decide",
   open: "Open the question",
+  notInKontroll: "New in the bank: reload the page to open it",
   noComments: "No comments.",
   olderVersion: "earlier version",
   peopleHead: "Progress per person",
@@ -292,7 +295,9 @@ function kpisHtml(qs: readonly QuizOverviewQuestion[], ui: QuizOverviewUi, w: Wo
 
 /** «Åpne spørsmålet», for a question Kontroll's list holds (the quiz GET may predate a bank edit). */
 const openLink = (q: QuizOverviewQuestion, ui: QuizOverviewUi, w: Words) =>
-  !ui.kontrollKeys || ui.kontrollKeys.has(overviewKey(q)) ? `<button type="button" class="link" data-quiz-open-q="${esc(overviewKey(q))}">${esc(w.open)}</button>` : "";
+  !ui.kontrollKeys || ui.kontrollKeys.has(overviewKey(q))
+    ? `<button type="button" class="link" data-quiz-open-q="${esc(overviewKey(q))}">${esc(w.open)}</button>`
+    : `<span class="wiki-quiz-ov-note" data-quiz-not-in-kontroll>${esc(w.notInKontroll)}</span>`;
 
 function attentionHtml(qs: readonly QuizOverviewQuestion[], people: readonly QuizOverviewPerson[], ui: QuizOverviewUi, w: Words): string {
   const items = qs.filter(needsAttention).map((q) => {
@@ -430,6 +435,7 @@ export function quizOverviewStyles(): string {
     .wiki-quiz-kpis .kpi.bad .v { color: var(--tone-err); }
     .wiki-quiz-kpis .kpi.warn .v { color: var(--tone-warn); }
     .wiki-quiz-kpis .kpi.info .v { color: var(--tone-info); }
+    .wiki-quiz-ov-note { font-size: 12.5px; color: var(--text-secondary); }
     .wiki-quiz-ov-filtered { font-size: 13px; color: var(--text-secondary); margin: 0 0 8px; }
     .wiki-quiz-ov button.link { border: 0; background: none; padding: 0; color: var(--accent); cursor: pointer; font: inherit; text-decoration: underline; }
     .wiki-quiz-sec { font-size: 16px; color: var(--text-primary); margin: 22px 0 8px; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }

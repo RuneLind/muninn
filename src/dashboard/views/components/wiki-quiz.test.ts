@@ -917,3 +917,14 @@ describe("P8 fix round 1 batch 3", () => {
     }
   });
 });
+
+describe("P8 fix round 2 batch 2", () => {
+  test("(g) where «Åpne spørsmålet» is hidden, a note says why and what to do", () => {
+    const ovq = (id: string) => ({ file: "harbour.md", id, hash: "abc", topic: "Harbour", question: `Q ${id}`, audience: "fag", fagDecides: false, options: [], status: "draft", next: "objection" as const, stemmer: 0, objections: 1, storedObjections: 0, bankObjection: false, picks: [], disagreement: null, rows: [] });
+    for (const lang of ["no", "en"] as const) {
+      const html = quizOverviewHtml({ lang, state: { kind: "body", body: { state: "ok", wiki: "w", total: 1, questions: [ovq("new")], people: [] } }, kpi: null, open: {}, now: 0, kontrollKeys: new Set() });
+      expect(html).toContain("data-quiz-not-in-kontroll");
+      expect(html).toMatch(lang === "no" ? /last siden på nytt/ : /reload the page/);
+    }
+  });
+});
