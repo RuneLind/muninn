@@ -136,9 +136,11 @@ describe("quizPaneHtml", () => {
       expect(html).toContain(lang === "no" ? "? Usikker" : "? Unsure");
     }
     // Fix round 1 (finding 4): the lead that asks for the case is gone once «usikker» is given.
-    const lead = (verdicts: Record<string, "usikker">) =>
-      quizPaneHtml({ kind: "body", body: body(["fag"], [d]) }, ui({ mode: "kontroll", verdicts })).includes("Les saken, og velg");
-    expect([lead({}), lead({ [k]: "usikker" })]).toEqual([true, false]);
+    for (const [lang, text] of [["no", "Les saken, og velg"], ["en", "Read the case, then pick"]] as const) {
+      const lead = (verdicts: Record<string, "usikker">) =>
+        quizPaneHtml({ kind: "body", body: body(["fag"], [d]) }, ui({ lang, mode: "kontroll", verdicts })).includes(text);
+      expect([lang, lead({}), lead({ [k]: "usikker" })]).toEqual([lang, true, false]);
+    }
     // Fix round 1 (finding 1): outside fag the line says the answer is advice (D12), never that a pick would count.
     for (const [lang, advice, fagOnly] of [
       ["no", "Svaret ditt er et råd til fag", "Et usikkert svar teller ikke når fasiten settes"],
