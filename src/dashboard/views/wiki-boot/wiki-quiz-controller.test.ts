@@ -1816,7 +1816,7 @@ test("fix round 2: a wiki named like an Object.prototype member («constructor»
 
 // P8: the «Oversikt» tab.
 function overviewBody() {
-  const row = (person: number, verdict: string, comment = "") => ({ person, verdict, option: null, comment, savedAt: 1, current: true });
+  const row = (person: number, verdict: string, comment = "") => ({ person, verdict, option: null, comment, savedAt: 1, current: true, groups: ["fag"] });
   const base = { file: "bank/demo.md", topic: "Demo", audience: "fag", fagDecides: false, options: [], status: "draft", stemmer: 0, objections: 0, storedObjections: 0, bankObjection: false, picks: [] };
   return {
     state: "ok",

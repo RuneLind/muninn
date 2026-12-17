@@ -109,3 +109,64 @@ describe("fix round 1 batch 2", () => {
     expect(w.disagreement).toBe("advice");
   });
 });
+
+describe("fix round 2 batch 1", () => {
+  const html = async (o: Awaited<ReturnType<typeof overviewOf>>["o"], lang: "no" | "en" = "no") =>
+    (await import("../../dashboard/views/components/wiki-quiz-overview.ts")).quizOverviewHtml({
+      lang,
+      state: { kind: "body", body: { state: "ok", wiki: "w", total: o.total, questions: o.questions, people: o.people } },
+      kpi: null,
+      open: {},
+      now: 0,
+    });
+
+  test("(a) a «fag must decide» count after an export says it is since the last export: one-pick, key-ready and split", async () => {
+    const hp = hashOf("p", { id: "p", fagDecides: true });
+    const pick = (ident: string, option: number, exportedAt: number | null = null) => row("p", hp, ident, { verdict: "usikker", pickedOption: option, exportedAt });
+    const block = [quizBlock({ id: "p", fagDecides: true })];
+    const o0 = (await overviewOf(block, [])).o;
+    const cases: [WikiQuizVerdict[], (typeof o0)["questions"][number]["next"]][] = [
+      [[pick("F000001", 1, 5), pick("F000002", 1)], "one-pick"],
+      [[pick("F000001", 1), pick("F000002", 1)], "key-ready"],
+      [[pick("F000001", 0), pick("F000002", 1)], "split"],
+    ];
+    for (const [rows, next] of cases) {
+      const { o } = await overviewOf(block, rows);
+      expect(o.questions[0]!.next).toBe(next);
+      for (const lang of ["no", "en"] as const) {
+        const chip = /data-quiz-next="[^"]+">([^<]+)</.exec(await html(o, lang))![1]!;
+        expect(chip).toMatch(lang === "no" ? /siden siste eksport|ved neste eksport/ : /since the last export|at the next export/);
+      }
+    }
+  });
+
+  test("(f) the groups beside a row are that row's own, so they agree with the disagreement mark", async () => {
+    const hw = hashOf("w");
+    const hz = hashOf("z");
+    const { o } = await overviewOf(
+      [quizBlock({ id: "w" }), quizBlock({ id: "z" })],
+      [
+        row("w", hw, "X", { verdict: "feil", author: { userId: "u-P", oid: null, navIdent: null, name: "P" }, updatedAt: 1 }),
+        row("z", hz, "X", { author: { userId: "u-P", oid: null, navIdent: "F000002", name: "P" }, updatedAt: 9 }),
+        row("w", hw, "F000001", { verdict: "stemmer" }),
+      ],
+    );
+    expect(o.questions.find((q) => q.id === "w")!.disagreement).toBe("advice");
+    const why = /data-quiz-att="harbour.md#w"[\s\S]*?<span class="why">([^<]*)</.exec(await html(o))![1]!;
+    expect(why).toContain("P (ingen gruppe): feil");
+    expect(why).toContain("P F000001 (fag): stemmer");
+  });
+
+  test("(b) confirmed on its hash but its page no longer holds the quote: page-changed, needing attention, never «bekreftet»", async () => {
+    const base = hashOf("c");
+    const confirmed = quizBlock({ id: "c", confirmedHash: base });
+    const bank = parseBankFile("harbour.md", quizBankFile([confirmed])).questions;
+    const states = await evaluateQuiz(bank, async () => "A page without the quote.");
+    const o = buildQuizOverview({ bank, states, rows: [row("c", bank[0]!.hash, "F000002")], groups: GROUPS, storedObjections: new Map(), viewerKey: null });
+    expect(o.questions[0]!.status).toBe("page-changed");
+    expect(o.questions[0]!.next).toBe("page-changed");
+    const out = await html(o);
+    expect(out).toContain('data-quiz-att="harbour.md#c"');
+    expect(/data-quiz-kpi="confirmed"[^>]*><span class="v">(\d+)/.exec(out)![1]).toBe("0");
+  });
+});

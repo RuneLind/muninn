@@ -25,6 +25,8 @@ export type QuizOverviewNext =
   | "objection"
   /** Ordinary: meets D8, the next export marks it. */
   | "ready"
+  /** Ordinary: its `rests_on` page no longer holds the quote (`evaluateQuiz`): out of Øv, whatever is confirmed. */
+  | "page-changed"
   /** Ordinary: confirmed in the bank on its current hash, no objection: a further `stemmer` changes nothing. */
   | "confirmed"
   /** Ordinary: no `fag` `stemmer` in the next export (rows already exported are not counted again). */
@@ -50,6 +52,8 @@ export interface QuizOverviewRow {
   savedAt: number;
   /** Saved on the question's current hash. */
   current: boolean;
+  /** The author's answer groups by this row's own ident, as the export counts it; sorted. */
+  groups: string[];
 }
 
 export interface QuizOverviewQuestion {
@@ -210,7 +214,9 @@ export function buildQuizOverview(input: {
                 : "one-pick"
           : objections > 0 || storedObjections > 0 || bankObjection
             ? "objection"
-            : q.confirmed?.hash === q.hash
+            : status === "page-changed"
+              ? "page-changed"
+              : q.confirmed?.hash === q.hash
               ? "confirmed"
               : e?.meetsD8
                 ? "ready"
@@ -251,6 +257,7 @@ export function buildQuizOverview(input: {
           comment: r.comment,
           savedAt: r.updatedAt,
           current: r.questionHash === q.hash,
+          groups: [...authorGroupsOf(r.author.navIdent, input.groups)].sort(),
         }))
         .sort((a, b) => b.savedAt - a.savedAt),
     };

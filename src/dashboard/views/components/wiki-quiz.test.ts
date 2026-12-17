@@ -770,18 +770,18 @@ describe("P8: the overview tab", () => {
     ...over,
   });
   const QS = [
-    oq("ok", { next: "ready", stemmer: 1, rows: [{ person: 0, verdict: "stemmer", option: null, comment: "", savedAt: 1, current: true }] }),
+    oq("ok", { next: "ready", stemmer: 1, rows: [{ person: 0, verdict: "stemmer", option: null, comment: "", savedAt: 1, current: true, groups: ["fag"] }] }),
     oq("obj", {
       next: "objection",
       disagreement: "fag",
       rows: [
-        { person: 0, verdict: "bred", option: null, comment: "Only <b>some</b>", savedAt: 3, current: true },
-        { person: 1, verdict: "stemmer", option: null, comment: "", savedAt: 2, current: true },
-        { person: 2, verdict: "feil", option: null, comment: "old words", savedAt: 1, current: false },
+        { person: 0, verdict: "bred", option: null, comment: "Only <b>some</b>", savedAt: 3, current: true, groups: ["fag"] },
+        { person: 1, verdict: "stemmer", option: null, comment: "", savedAt: 2, current: true, groups: ["fag"] },
+        { person: 2, verdict: "feil", option: null, comment: "old words", savedAt: 1, current: false, groups: ["utvikler"] },
       ],
     }),
-    oq("adv", { next: "waiting", disagreement: "advice", rows: [{ person: 2, verdict: "feil", option: null, comment: "", savedAt: 1, current: true }] }),
-    oq("pick", { topic: "Other", fagDecides: true, options: ["One", "Two"], next: "one-pick", picks: [{ option: 1, authors: 1 }], rows: [{ person: 2, verdict: "usikker", option: 1, comment: "", savedAt: 1, current: true }] }),
+    oq("adv", { next: "waiting", disagreement: "advice", rows: [{ person: 2, verdict: "feil", option: null, comment: "", savedAt: 1, current: true, groups: ["utvikler"] }] }),
+    oq("pick", { topic: "Other", fagDecides: true, options: ["One", "Two"], next: "one-pick", picks: [{ option: 1, authors: 1 }], rows: [{ person: 2, verdict: "usikker", option: 1, comment: "", savedAt: 1, current: true, groups: ["utvikler"] }] }),
     oq("done", { next: "confirmed", status: "confirmed" }),
   ];
   const ovUi = (over: Partial<QuizOverviewUi> = {}): QuizOverviewUi => ({

@@ -16,7 +16,7 @@ import type { QuestionLanguage } from "../../../format/question-labels.ts";
 import { escHtml as esc } from "./escape.ts";
 
 /** What the next export makes of a question (`src/wiki/quiz/overview.ts`). */
-export type QuizOverviewNext = "objection" | "ready" | "confirmed" | "waiting" | "split" | "key-ready" | "one-pick" | "no-pick" | "unruled";
+export type QuizOverviewNext = "objection" | "page-changed" | "ready" | "confirmed" | "waiting" | "split" | "key-ready" | "one-pick" | "no-pick" | "unruled";
 
 export interface QuizOverviewQuestion {
   file: string;
@@ -35,7 +35,8 @@ export interface QuizOverviewQuestion {
   bankObjection: boolean;
   picks: { option: number; authors: number }[];
   disagreement: "fag" | "advice" | null;
-  rows: { person: number; verdict: string; option: number | null; comment: string; savedAt: number; current: boolean }[];
+  /** `groups`: the author's groups by this row's own ident (the export's count), not the person's newest. */
+  rows: { person: number; verdict: string; option: number | null; comment: string; savedAt: number; current: boolean; groups: string[] }[];
 }
 
 export interface QuizOverviewPerson {
@@ -90,8 +91,8 @@ export function quizKpiMatches(q: QuizOverviewQuestion, kpi: QuizKpi): boolean {
   }
 }
 
-/** «Trenger oppmerksomhet»: an objection, fag split on a pick, or any disagreement. */
-export const needsAttention = (q: QuizOverviewQuestion) => q.next === "objection" || q.next === "split" || q.disagreement !== null;
+/** «Trenger oppmerksomhet»: an objection, fag split on a pick, a page that lost its quote, or any disagreement. */
+export const needsAttention = (q: QuizOverviewQuestion) => q.next === "objection" || q.next === "split" || q.next === "page-changed" || q.disagreement !== null;
 
 interface Words {
   head: string;
@@ -165,12 +166,13 @@ const NO: Words = {
   picked: (l) => `valgte ${l}`,
   next: {
     objection: "Innsigelse fra fag",
+    "page-changed": "Siden har ikke sitatet lenger",
     ready: "Klar til bekreftelse ved neste eksport",
     confirmed: "Bekreftet",
     waiting: "Ingen «stemmer» fra fag siden siste eksport",
-    split: "Fag har valgt ulikt",
-    "key-ready": "Klar: to fra fag er enige",
-    "one-pick": "Én fra fag har valgt, trenger én til",
+    split: "Fag har valgt ulikt siden siste eksport",
+    "key-ready": "Klar ved neste eksport: to fra fag er enige",
+    "one-pick": "Én fra fag har valgt siden siste eksport; fasiten trenger to i samme eksport",
     "no-pick": "Ingen valg fra fag siden siste eksport",
     unruled: "Hvem som bekrefter, er ikke avgjort",
   },
@@ -213,12 +215,13 @@ const EN: Words = {
   picked: (l) => `picked ${l}`,
   next: {
     objection: "Objection from fag",
+    "page-changed": "The page no longer holds the quote",
     ready: "Ready to confirm at the next export",
     confirmed: "Confirmed",
     waiting: "No «stemmer» from fag since the last export",
-    split: "Fag picked differently",
-    "key-ready": "Ready: two from fag agree",
-    "one-pick": "One from fag picked, needs one more",
+    split: "Fag picked differently since the last export",
+    "key-ready": "Ready at the next export: two from fag agree",
+    "one-pick": "One from fag picked since the last export; the key needs two in one export",
     "no-pick": "No pick from fag since the last export",
     unruled: "Who confirms it is not ruled",
   },
@@ -233,6 +236,7 @@ const MARK: Record<string, string> = { stemmer: "✓", feil: "✗", bred: "≈",
 
 const NEXT_TONE: Record<QuizOverviewNext, string> = {
   objection: "bad",
+  "page-changed": "warn",
   split: "bad",
   ready: "ok",
   "key-ready": "ok",
@@ -292,13 +296,16 @@ const openLink = (q: QuizOverviewQuestion, ui: QuizOverviewUi, w: Words) =>
 
 function attentionHtml(qs: readonly QuizOverviewQuestion[], people: readonly QuizOverviewPerson[], ui: QuizOverviewUi, w: Words): string {
   const items = qs.filter(needsAttention).map((q) => {
-    const tag = q.next === "objection" || q.next === "split" ? `<span class="wiki-quiz-chip bad">${esc(w.next[q.next])}</span>` : `<span class="wiki-quiz-chip warn">${esc(w.dis[q.disagreement!])}</span>`;
+    const tag =
+      q.next === "objection" || q.next === "split" || q.next === "page-changed"
+        ? `<span class="wiki-quiz-chip ${NEXT_TONE[q.next]}">${esc(w.next[q.next])}</span>`
+        : `<span class="wiki-quiz-chip warn">${esc(w.dis[q.disagreement!])}</span>`;
     // Everyone on the current version, by name.
     const who = q.rows
       .filter((r) => r.current)
       .map((r) => {
         const p = people[r.person]!;
-        return `${p.you ? w.you : p.name} (${p.groups.length ? p.groups.join(", ") : w.noGroup}): ${what(r, w)}`;
+        return `${p.you ? w.you : p.name} (${r.groups.length ? r.groups.join(", ") : w.noGroup}): ${what(r, w)}`;
       })
       .join(" · ");
     return (
@@ -345,7 +352,7 @@ function tableHtml(qs: readonly QuizOverviewQuestion[], people: readonly QuizOve
           .map((r) => {
             const p = people[r.person]!;
             return (
-              `<li><span class="who">${esc(p.you ? w.you : p.name)}</span> <span class="grp">(${esc(p.groups.join(", ") || w.noGroup)})</span> · ${esc(what(r, w))}` +
+              `<li><span class="who">${esc(p.you ? w.you : p.name)}</span> <span class="grp">(${esc(r.groups.join(", ") || w.noGroup)})</span> · ${esc(what(r, w))}` +
               (r.current ? "" : ` <span class="wiki-quiz-chip warn">${esc(w.olderVersion)}</span>`) +
               ` <span class="when">· ${esc(when(r.savedAt, ui.now, ui.lang))}</span><blockquote>«${esc(r.comment)}»</blockquote></li>`
             );
