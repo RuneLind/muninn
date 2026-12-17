@@ -831,6 +831,9 @@ describe("P8: the overview tab", () => {
   test("«Trenger oppmerksomhet»: objections and any disagreement, naming everyone on the current version", () => {
     expect(QS.filter(needsAttention).map((x) => x.id)).toEqual(["obj", "adv"]);
     const att = dom(quizOverviewHtml(ovUi())).querySelector('[data-quiz-att="harbour.md#obj"]')!;
+    // Each reason it is listed has its own chip: the objection and the fag disagreement.
+    expect(Array.from(att.querySelectorAll(".tags .wiki-quiz-chip"), (e) => e.textContent)).toEqual(["Innsigelse fra fag", "uenighet i fag"]);
+    expect(Array.from(dom(quizOverviewHtml(ovUi())).querySelectorAll('[data-quiz-att="harbour.md#adv"] .tags .wiki-quiz-chip'), (e) => e.textContent)).toEqual(["uenighet (råd)"]);
     const why = att.querySelector(".why")!.textContent!;
     expect(why).toBe("Du (fag): bare noen saker · Ola <i>Nord (fag): stemmer");
     expect(why).not.toContain("Ola Sør");
