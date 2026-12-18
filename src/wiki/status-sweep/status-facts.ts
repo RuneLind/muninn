@@ -131,7 +131,7 @@ interface FailedLookup {
 
 /** The run's failed lookups, each classified once; null when the result does not record them. Both lists
  *  (`missing`: no older facts entry, `kept`: one) read alike. Kind from the sweep's texts (`getPR`'s «gh pr view failed…»,
- *  `prodState`'s release list or compare); an unrecognised text is «failed to answer». */
+ *  `prodState`'s release list or compare, `lostMergeSha`'s merge commit lookup); an unrecognised text is «failed to answer». */
 function failedLookups(meta: unknown, rowIds: ReadonlySet<string>, pageIds: () => ReadonlySet<string>): FailedLookup[] | null {
   const facts = isObj(meta) ? meta.facts : null;
   if (!isObj(facts) || (!Array.isArray(facts.missing) && !Array.isArray(facts.kept))) return null;
@@ -139,7 +139,7 @@ function failedLookups(meta: unknown, rowIds: ReadonlySet<string>, pageIds: () =
   for (const e of [...(Array.isArray(facts.missing) ? facts.missing : []), ...(Array.isArray(facts.kept) ? facts.kept : [])]) {
     if (!isObj(e) || typeof e.id !== "string" || out.has(e.id)) continue;
     const failure = typeof e.failure === "string" ? e.failure : "no message";
-    const kind: LookupKind = /^(release list for \S+|compare \S+ in \S+) failed$/.test(failure)
+    const kind: LookupKind = /^(release list for \S+|compare \S+ in \S+|merge commit lookup on \S+ in \S+) failed$/.test(failure)
       ? "release"
       : /^gh pr view failed\b[\s\S]*Could not resolve to a (PullRequest|Repository)\b/.test(failure) ? "not-found" : "no-answer";
     out.set(e.id, { id: e.id, failure, kind, inRow: rowIds.has(e.id), onPage: false });

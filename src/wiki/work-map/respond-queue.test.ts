@@ -202,6 +202,8 @@ describe("buildRespondQueue", () => {
       expect(factsOf({ status: [row("plans/a.mdx", [swept({ id: "o/other#4" })])] })).toBeUndefined();
       expect(factsOf({ status: [row("plans/a.mdx", [swept({ id: "o/r#40" })])] })).toBeUndefined();
       expect(factsOf({ status: [row("plans/a.mdx", [swept({ state: "OPEN" })])] })).toBeUndefined();
+      // two rows list it merged: the first one's facts
+      expect(factsOf({ status: [row("plans/x.mdx", [swept({ release: "first.1", releaseDay: "2026-11-20" })]), row("plans/a.mdx", [swept()])] })?.[0]!.text).toBe("In prod: #4 since 20.11 (release first.1)");
       // a row that lists it open does not hide a later row that lists it merged
       expect(factsOf({ status: [row("plans/x.mdx", [swept({ state: "OPEN", inProd: null })]), row("plans/a.mdx", [swept()])] })).toHaveLength(1);
     });
@@ -212,6 +214,8 @@ describe("buildRespondQueue", () => {
       expect(factsOf({ checks: [check("t", 4, "MERGED", "blocked", false, null)] })).toBeUndefined();
       expect(factsOf({ checks: [] })).toBeUndefined();
       expect(factsOf({ checks: null })).toBeUndefined();
+      // no repo on the entry: not even a swept PR whose id reads as the missing repo's
+      expect(factsOf({ checks: [check("t", 4, "MERGED", "blocked", false, null)], status: [row("plans/a.mdx", [swept({ id: "null#4" })])] })).toBeUndefined();
       // GitHub did not answer: rule 2 takes the merge from the sweep on the item's page, and the release with it
       expect(factsOf({ checks: [check("t", 4, null, "blocked", false)] })).toEqual([{ tone: "done", text: "In prod: #4 since 24.11 (release 26.327.1)" }]);
       expect(factsOf({ checks: [check("t", 4, null, "blocked", false)], status: [row("plans/other.mdx", [swept()])] })).toBeUndefined();

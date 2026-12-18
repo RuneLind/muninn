@@ -374,6 +374,10 @@ describe("the facts text's failed lookups, by class", () => {
     { kind: "failed to answer", failure: "the network ate it" },
     { kind: "failed to answer", failure: "gh pr view failed" },
     { kind: "release", failure: "release list for example/app failed" },
+    // sweep.ts `lostMergeSha` (claude-skills #55): the PR was read, its merge commit was not found on the base branch
+    { kind: "release", failure: "merge commit lookup on main in example/app failed" },
+    { kind: "failed to answer", failure: "merge commit lookup on main in example/app failed: HTTP 502" },
+    { kind: "failed to answer", failure: "the merge commit lookup on main in example/app failed" },
   ];
   for (const c of EXTRA) {
     test(`an outside text «${c.failure}» reads as ${c.kind}`, () => {
