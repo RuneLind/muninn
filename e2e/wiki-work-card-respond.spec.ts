@@ -256,6 +256,41 @@ test.describe.serial("the Respond tab", () => {
     await expect(item(page, "need:resume|Resume other")).toHaveCount(0);
   });
 
+  // Fix round 2 batch 1: Overview's ✓ is the same store and the same move, so the same later press.
+  test("a double click on Overview's ✓ marks that item only", async ({ page }) => {
+    await page.goto(`${BASE}/wiki?wiki=${WIKI}`);
+    await expect(card(page).locator(".wiki-wm-need")).toHaveCount(3);
+    await expect(card(page).locator(".wiki-wm-need").nth(1)).toHaveAttribute("data-wm-need", "1");
+    await card(page).locator(".wiki-wm-need").first().getByRole("button", { name: "Mark done" }).dblclick();
+    await expect(card(page).locator(".wiki-wm-need")).toHaveCount(2);
+    await expect(card(page).locator(".wiki-wm-need").first()).toHaveAttribute("data-wm-need", "1");
+    // A single click after it still works.
+    await card(page).locator(".wiki-wm-need").first().getByRole("button", { name: "Mark done" }).click();
+    await expect(card(page).locator(".wiki-wm-need")).toHaveCount(1);
+  });
+
+  // Fix round 2 batch 1: the path round 1's status rule serves, driven through the real tabs.
+  test("a plan closed from the Status tab no longer asks to be closed on its Respond row", async ({ page }) => {
+    await page.route((u) => u.pathname === "/api/wiki/status", async (route) => {
+      const res = await route.fetch();
+      const body = (await res.json()) as { rows: { relPath: string; verdicts: { id: string; label: string; reason: string }[] }[] };
+      for (const r of body.rows) if (r.relPath === "plans/cards.mdx") r.verdicts.push({ id: "close-plan", label: "Close the plan?", reason: "TEST-1 «Ferdig» in Jira, and the plan is in-flight" });
+      return route.fulfill({ response: res, json: body });
+    });
+    // The write is answered here: the spec's wiki keeps its page, and the row's own answer is what the card patches in.
+    await page.route((u) => u.pathname === "/api/wiki/plan-status", (route) => route.fulfill({ json: { ok: true, planStatus: "shipped", statusDate: daysAgo(0), hash: "0".repeat(64) } }));
+    await openRespond(page);
+    const followup = item(page, "need:followup|Answer fag on ⟦plans/cards.mdx⟧");
+    await expect(followup.locator(".wiki-rs-swept")).toHaveText(["Close the plan? TEST-1 «Ferdig» in Jira, and the plan is in-flight"]);
+    await tab(page, "Status").click();
+    const row = card(page).locator('[data-st-row="plans/cards.mdx"]');
+    await row.getByRole("combobox", { name: "Set status" }).selectOption("shipped");
+    await expect(row.locator(".wiki-st-msg")).toContainText("The plan is shipped now");
+    await tab(page, "Respond").click();
+    await expect(followup).toBeVisible();
+    await expect(followup.locator(".wiki-rs-swept")).toHaveCount(0);
+  });
+
   test("Done on an overtaken item takes it off Respond and off Overview's Needs you", async ({ page }) => {
     await openRespond(page);
     await group(page, "overtaken").getByRole("button", { name: "Done" }).click();

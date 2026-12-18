@@ -137,7 +137,9 @@ export function initStartCards(d: StartCardsDeps): void {
   // is remembered across the card's repaints and the start view's rebuilds.
   if (!laneListening && typeof document !== "undefined" && typeof document.addEventListener === "function") {
     laneListening = true;
-    // Rule 2 of `toBatchStep`: a later press of a click sequence that spans a batch step change is swallowed.
+    // Rule 2 of `toBatchStep`: a later press of a click sequence that spans a `batchStepNo` change (a batch step,
+    // or a Done or ✓ that removed its row) is swallowed. A deliberate second click at the same spot within the
+    // system's double-click time is swallowed with it: the browser reports both as one sequence.
     // Registered first, so no other capture listener sees it.
     const swallow = (e: MouseEvent) => {
       if (e.detail <= 1) {
@@ -1415,8 +1417,8 @@ function setWorkTab(tab: WorkTab): void {
 /** Items whose score breakdown is open, by queue key. */
 const respondOpen = new Set<string>();
 let respondBatch: BatchView = { phase: "idle" };
-/** Counts the Respond tab's changes that put another control under the pointer (the batch's steps, a Done that
- *  removes its row); `batchSeqStep` is the count at the current click sequence's first press. */
+/** Counts the card's changes that put another control under the pointer (the batch's steps, a Respond Done or an
+ *  Overview ✓ that removes its row); `batchSeqStep` is the count at the current click sequence's first press. */
 let batchStepNo = 0;
 let batchSeqStep = 0;
 
@@ -2066,6 +2068,8 @@ export function handleWorkCardClick(target: Element): boolean {
     const at = Number(done.getAttribute("data-wm-done"));
     const item = workBody.map.needsYou[at];
     if (item) {
+      // The next item's ✓ is painted where this one was: a later press of this click sequence is swallowed, as for Respond's Done.
+      batchStepNo++;
       writeDoneRaw(writeDone(readDoneRaw(), workBody.map.runAtMs, needKey(item), true));
       paintWorkCard({ doneAt: at });
     }
