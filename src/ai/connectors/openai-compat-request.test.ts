@@ -2,7 +2,7 @@ import { afterAll, beforeAll, afterEach, describe, expect, test } from "bun:test
 import { readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { executePrompt } from "./openai-compat.ts";
+import { executePrompt, toolLimitNotice } from "./openai-compat.ts";
 import { disconnectAll } from "../mcp-tool-caller.ts";
 import type { Config } from "../../config.ts";
 import type { BotConfig } from "../../bots/config.ts";
@@ -32,8 +32,12 @@ let server: ReturnType<typeof Bun.serve>;
 let base: string;
 
 /** Per-request script the current case wants the fake endpoint to follow. */
-type Mode = "ok" | "unauthorized-once" | "unauthorized-always" | "forbidden" | "empty-then-ok" | "call-ping";
+type Mode = "ok" | "unauthorized-once" | "unauthorized-always" | "forbidden" | "empty-then-ok" | "call-ping" | "always-ping";
 let mode: Mode = "ok";
+/** In "always-ping": what the server does with a request that says `tool_choice: "none"`. */
+let onToolChoiceNone: "answer" | "text-and-call" | "reasoning-and-call" | "call" | "empty" = "answer";
+/** Each request's `tool_choice` (`null` when absent) and last message, in order. */
+let sentEnd: { toolChoice: unknown; role: string; content: string }[] = [];
 /** Every request the server saw, in order. */
 let seen: { authorization: string | null; contentType: string | null }[] = [];
 /** Whether each request body carried a `tools` key, in order. */
@@ -67,7 +71,9 @@ beforeAll(() => {
   server = Bun.serve({
     port: 0,
     async fetch(req) {
-      const body = (await req.json()) as { messages?: { role: string; content: string }[] };
+      const body = (await req.json()) as { messages?: { role: string; content: string }[]; tool_choice?: unknown };
+      const last = body.messages!.at(-1)!;
+      sentEnd.push({ toolChoice: body.tool_choice ?? null, role: last.role, content: last.content });
       sentTools.push("tools" in body);
       sentSystem.push(body.messages?.find((m) => m.role === "system")?.content ?? null);
       sentToolResult.push(body.messages?.findLast((m) => m.role === "tool")?.content ?? null);
@@ -92,6 +98,15 @@ beforeAll(() => {
           return body.messages?.at(-1)?.role === "user"
             ? sse({ choices: [{ delta: { tool_calls: [{ index: 0, id: "c1", type: "function", function: pingFunction, ...(pingExtra === undefined ? {} : { extra_content: pingExtra }) }] }, finish_reason: "tool_calls" }] })
             : answer("done");
+        case "always-ping": {
+          const calls = { tool_calls: [{ index: 0, id: `c${n}`, type: "function", function: pingFunction }] };
+          const none = body.tool_choice === "none";
+          if (none && onToolChoiceNone === "answer") return answer("svar");
+          if (none && onToolChoiceNone === "empty") return sse({ choices: [{ delta: {}, finish_reason: "stop" }] });
+          const text = none && onToolChoiceNone === "text-and-call" ? { content: "Jeg slår opp mer." }
+            : none && onToolChoiceNone === "reasoning-and-call" ? { reasoning_content: "I should ping once more" } : {};
+          return sse({ choices: [{ delta: { ...text, ...calls }, finish_reason: "tool_calls" }] });
+        }
         case "empty-then-ok":
           return n === 1 ? sse({ model: "served-model", choices: [{ delta: {} }] }) : answer("second try");
         default:
@@ -107,7 +122,8 @@ afterAll(async () => {
   await disconnectAll(); // the MCP children the tool cases spawned
 });
 afterEach(() => {
-  seen = []; sentTools = []; sentSystem = []; sentToolResult = []; sentCallArgs = []; sentCallExtra = [];
+  onToolChoiceNone = "answer";
+  sentEnd = []; seen = []; sentTools = []; sentSystem = []; sentToolResult = []; sentCallArgs = []; sentCallExtra = [];
   pingFunction = { name: "ping", arguments: "{}" };
   pingExtra = undefined;
 });
@@ -123,6 +139,17 @@ function alive(pid: number): boolean {
 
 /** A distinct bot NAME per case: `loadToolsForBot` caches on it. */
 let botCounter = 0;
+
+/** Run `body` without the 2 s pauses between the connector's empty-response retries. */
+async function withoutRetryPause<T>(body: () => Promise<T>): Promise<T> {
+  const real = globalThis.setTimeout;
+  globalThis.setTimeout = ((fn: () => void, ms?: number) => real(fn, ms === 2000 ? 0 : ms)) as typeof setTimeout;
+  try {
+    return await body();
+  } finally {
+    globalThis.setTimeout = real;
+  }
+}
 function bot(overrides: Partial<BotConfig> = {}): BotConfig {
   return {
     name: `oc-test-${++botCounter}`,
@@ -180,7 +207,7 @@ describe("executePrompt over a real socket — static key path", () => {
   test("the empty-response retry loop still works (the LM Studio path)", async () => {
     mode = "empty-then-ok";
     delete process.env.OPENAI_API_KEY;
-    const { result } = await run(bot());
+    const { result } = await withoutRetryPause(() => run(bot()));
     expect(result.result).toBe("second try");
     expect(seen).toHaveLength(2);
   });
@@ -439,4 +466,88 @@ describe("executePrompt — Gemini's thought signature on a tool call", () => {
       if (prevDb === undefined) delete process.env.DATABASE_URL;
     }
   }, 20_000);
+});
+
+describe("executePrompt — a model that never stops calling tools", () => {
+  const saved = { limit: process.env.OPENAI_COMPAT_MAX_TOOL_TURNS, db: process.env.DATABASE_URL };
+  let dir: string;
+  beforeAll(() => {
+    process.env.DATABASE_URL ??= "postgresql://x@127.0.0.1:5432/x";
+    dir = testTempDirSync(join(tmpdir(), "muninn-oc-limit-"));
+    const mcp = (sub: string) => JSON.stringify(Bun.resolveSync(`@modelcontextprotocol/sdk/${sub}`, import.meta.dir));
+    writeFileSync(join(dir, "server.ts"), [
+      `import { McpServer } from ${mcp("server/mcp.js")};`,
+      `import { StdioServerTransport } from ${mcp("server/stdio.js")};`,
+      `const s = new McpServer({ name: "t", version: "1" });`,
+      `s.tool("ping", async () => ({ content: [{ type: "text", text: "pong" }] }));`,
+      `await s.connect(new StdioServerTransport());`,
+    ].join("\n"));
+    writeFileSync(join(dir, ".mcp.json"), JSON.stringify({
+      mcpServers: { t: { command: process.execPath, args: [join(dir, "server.ts")] } },
+    }));
+  });
+  afterAll(() => {
+    if (saved.limit === undefined) delete process.env.OPENAI_COMPAT_MAX_TOOL_TURNS;
+    else process.env.OPENAI_COMPAT_MAX_TOOL_TURNS = saved.limit;
+    if (saved.db === undefined) delete process.env.DATABASE_URL;
+  });
+  const runWithLimit = (limit: number, b = bot({ dir })) => {
+    mode = "always-ping";
+    process.env.OPENAI_COMPAT_MAX_TOOL_TURNS = String(limit);
+    return run(b);
+  };
+
+  test("is told with 5 requests left, and its last request may not call tools, so the turn ends in an answer", async () => {
+    const { result } = await runWithLimit(7);
+    expect(result.result).toBe("svar");
+    expect(result.numTurns).toBe(7);
+    expect(result.toolCalls).toHaveLength(6);
+    expect(sentEnd.map((e) => e.toolChoice)).toEqual([null, null, null, null, null, null, "none"]);
+    // Its own `user` message: at the end of a tool result, gemini-4-neon still called a tool.
+    expect(sentEnd.map((e) => e.role)).toEqual(["user", "tool", "user", "tool", "tool", "tool", "user"]);
+    expect(sentEnd.map((e) => e.content.includes("[Tool status]"))).toEqual([false, false, true, false, false, false, true]);
+    expect(sentEnd[2]!.content).toBe(toolLimitNotice(5));
+    expect(sentEnd[2]!.content).toContain("You have 4 rounds of tool calls left");
+    expect(sentEnd[6]!.content).toBe(toolLimitNotice(1));
+    expect(sentEnd[6]!.content).toContain("you cannot call more tools");
+    // The tools stay declared: the history holds calls to them.
+    expect(sentTools.every(Boolean)).toBe(true);
+  }, 20_000);
+
+  test("a server that sends calls on the last request anyway: no call runs, and the text beside them is no answer", async () => {
+    for (const shape of ["text-and-call", "reasoning-and-call", "call"] as const) {
+      onToolChoiceNone = shape;
+      const { result } = await runWithLimit(3);
+      expect([shape, result.result]).toEqual([shape, "(Exceeded maximum tool call turns)"]);
+      expect(result.toolCalls).toHaveLength(2);
+      expect(result.numTurns).toBe(3);
+    }
+  }, 20_000);
+
+  test("a bot without tools that still sends calls is told nothing about tool calls left", async () => {
+    const { result } = await runWithLimit(7, bot({ dir, toolsDisabled: true }));
+    expect(result.result).toBe("(Exceeded maximum tool call turns)");
+    expect(sentEnd).toHaveLength(7);
+    expect(sentEnd.some((e) => e.content.includes("[Tool status]"))).toBe(false);
+  }, 20_000);
+
+  test("an empty last response is reported as the limit, not as an empty answer", async () => {
+    onToolChoiceNone = "empty";
+    const { result } = await withoutRetryPause(() => runWithLimit(2));
+    expect(result.result).toBe("(Exceeded maximum tool call turns)");
+  }, 20_000);
+
+  test("a limit of 1 sends the prompt unchanged and no tools may be called", async () => {
+    const { result } = await runWithLimit(1);
+    expect(result.result).toBe("svar");
+    expect(sentEnd).toEqual([{ toolChoice: "none", role: "user", content: "hei" }]);
+  }, 20_000);
+
+  test("a bot without tools sends no tool_choice", async () => {
+    process.env.OPENAI_COMPAT_MAX_TOOL_TURNS = "1";
+    mode = "ok";
+    const { result } = await run(bot());
+    expect(result.result).toBe("hello world");
+    expect(sentEnd[0]!.toolChoice).toBeNull();
+  });
 });

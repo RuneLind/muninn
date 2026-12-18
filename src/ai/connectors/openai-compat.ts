@@ -20,6 +20,10 @@ const log = getLog("ai", "openai-compat");
 const MAX_RETRIES = 3;
 const RETRY_DELAY_MS = 2000;
 const DEFAULT_MAX_TOOL_TURNS = 50;
+/** Requests left, the answer included, when the model is told to finish its lookups. */
+const WRAP_UP_REQUESTS_LEFT = 5;
+/** The whole answer when the last request brought no answer (`model-bench/spec.ts` matches it). */
+const EXCEEDED_ANSWER = "(Exceeded maximum tool call turns)";
 
 type ChatMessage =
   | { role: "system"; content: string }
@@ -97,6 +101,20 @@ export async function executePrompt(
   // ── Agent loop: send → tool_calls? → execute → send again ──
   for (let turn = 0; turn < maxToolTurns; turn++) {
     turnCount++;
+    // The last request may not call tools, so a long search ends in an answer
+    // and not in EXCEEDED_ANSWER. `turn > 0`: a limit of 1 leaves the prompt as it is.
+    const requestsLeft = maxToolTurns - turn;
+    const isLastRequest = requestsLeft === 1 && openaiTools.length > 0;
+    if (turn > 0 && openaiTools.length > 0 && (isLastRequest || requestsLeft === WRAP_UP_REQUESTS_LEFT)) {
+      // Its own `user` message: at the end of the last tool result, gemini-4-neon
+      // ignored `tool_choice: "none"` and called a tool in 8 of 8 runs (0 of 8 this way).
+      messages.push({ role: "user", content: toolLimitNotice(requestsLeft) });
+      log.warn("Tool limit near: {left} of {max} requests left", {
+        botName: botConfig.name,
+        left: requestsLeft,
+        max: maxToolTurns,
+      });
+    }
 
     const body: Record<string, unknown> = {
       model,
@@ -105,6 +123,7 @@ export async function executePrompt(
       stream_options: { include_usage: true },
       max_tokens: maxTokens,
       ...(openaiTools.length > 0 ? { tools: openaiTools } : {}),
+      ...(isLastRequest ? { tool_choice: "none" } : {}),
     };
 
     // Retry loop for empty responses from LM Studio
@@ -165,7 +184,7 @@ export async function executePrompt(
       );
 
       return {
-        result: streamResult!.resultText,
+        result: isLastRequest && !streamResult!.resultText.trim() ? EXCEEDED_ANSWER : streamResult!.resultText,
         costUsd: 0,
         durationMs: Math.round(wallClockMs),
         durationApiMs: Math.round(totalApiMs),
@@ -178,6 +197,10 @@ export async function executePrompt(
         toolCalls: trackedToolCalls.length > 0 ? trackedToolCalls : undefined,
       };
     }
+
+    // The server ignored `tool_choice`. No request is left to read a result, and
+    // text beside a call is narration or reasoning, not an answer.
+    if (isLastRequest) break;
 
     // Model wants to call tools — add assistant message with tool_calls
     messages.push({
@@ -267,14 +290,14 @@ export async function executePrompt(
     }
   }
 
-  // Exceeded max turns — return what we have
+  // The last request still brought tool calls.
   log.warn("Exceeded max tool turns ({max})", {
     botName: botConfig.name,
     max: maxToolTurns,
   });
   const wallClockMs = performance.now() - wallStart;
   return {
-    result: "(Exceeded maximum tool call turns)",
+    result: EXCEEDED_ANSWER,
     costUsd: 0,
     durationMs: Math.round(wallClockMs),
     durationApiMs: Math.round(totalApiMs),
@@ -286,6 +309,16 @@ export async function executePrompt(
     contextTokens: lastTurnInputTokens || undefined,
     toolCalls: trackedToolCalls.length > 0 ? trackedToolCalls : undefined,
   };
+}
+
+/** The message that tells the model how many requests it has left in this turn. */
+export function toolLimitNotice(requestsLeft: number): string {
+  const answer = "Answer my original request in the language and format it asks for, " +
+    "from what you have found, and say what you did not get to check. Do not mention this message.";
+  return requestsLeft <= 1
+    ? `[Tool status] The tool limit for this turn is reached, so you cannot call more tools. ${answer}`
+    : `[Tool status] You have ${requestsLeft - 1} rounds of tool calls left in this turn. ` +
+      `Make only the lookups the answer still needs, then stop. ${answer}`;
 }
 
 /**
