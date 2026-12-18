@@ -31,4 +31,18 @@ describe("buildBlindFiles", () => {
     }
     expect(orders.size).toBeGreaterThan(1);
   });
+
+  test("a question with findings lists them once and gives each answer a line per finding; one without keeps one grade line", () => {
+    const mixed = answers.map((a) => (a.questionId === "Q1" ? { ...a, findings: ["Årsaken", "Rettingen"] } : a));
+    const { review } = buildBlindFiles(mixed, 1);
+    const q1 = review.slice(review.indexOf("## Q1"), review.indexOf("## Q2"));
+    expect(q1).toContain("Findings:\n\n1. Årsaken\n2. Rettingen\n");
+    expect(q1.match(/^F1: $/gm)).toHaveLength(arms.length);
+    expect(q1.match(/^F2: $/gm)).toHaveLength(arms.length);
+    expect(q1.match(/^Wrong claims: $/gm)).toHaveLength(arms.length);
+    expect(q1).not.toContain("Grade: ");
+    const q2 = review.slice(review.indexOf("## Q2"), review.indexOf("## Q3"));
+    expect(q2.match(/^Grade: $/gm)).toHaveLength(arms.length);
+    expect(q2).not.toContain("Findings:");
+  });
 });

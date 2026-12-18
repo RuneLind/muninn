@@ -1,13 +1,16 @@
 /**
  * The blind review file: per question, run 1 of every arm under a letter
  * shuffled per question, and the key that maps letters back to arms in a
- * second file. Rune grades each answer right / partly right / wrong and
- * grounded or not before opening the key.
+ * second file. Rune grades each answer before opening the key: right / partly
+ * right / wrong and grounded or not, or point by point when the question has
+ * findings.
  */
 
 export interface BlindAnswer {
   questionId: string;
   questionText: string;
+  /** The points the answer is graded on; empty for a question graded as a whole. */
+  findings?: string[];
   arm: string;
   answer: string;
   failed: boolean;
@@ -38,22 +41,25 @@ const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
 export function buildBlindFiles(answers: BlindAnswer[], seed: number): { review: string; key: string } {
   const rand = seededRandom(seed);
-  const questions = [...new Map(answers.map((a) => [a.questionId, a.questionText])).entries()];
+  const questions = [...new Map(answers.map((a) => [a.questionId, a])).values()];
   const review: string[] = [
     "# Blind review",
     "",
     "Mark each answer: right / partly right / wrong, and grounded in the pages it cites or not.",
+    "An answer with a line per finding: write hit, partly or missed on each, and the number of wrong claims.",
     "Letters are shuffled per question. Do not open the key file before grading.",
     "",
   ];
   const key: string[] = ["# Key", "", `Shuffle seed: ${seed}`, "", "| Question | Letter | Arm |", "|---|---|---|"];
-  for (const [id, text] of questions) {
+  for (const { questionId: id, questionText: text, findings = [] } of questions) {
     const theirs = shuffle(answers.filter((a) => a.questionId === id), rand);
     if (theirs.length > LETTERS.length) throw new Error(`question ${id}: more arms than letters`);
     review.push(`## ${id}`, "", `> ${text.replace(/\n/g, "\n> ")}`, "");
+    if (findings.length > 0) review.push("Findings:", "", ...findings.map((f, i) => `${i + 1}. ${f}`), "");
+    const grade = findings.length > 0 ? [...findings.map((_, i) => `F${i + 1}: `), "Wrong claims: "] : ["Grade: "];
     theirs.forEach((a, i) => {
       const letter = LETTERS[i]!;
-      review.push(`### ${id} ${letter}`, "", a.failed ? "_(no answer: the run failed)_" : a.answer.trim(), "", "Grade: ", "");
+      review.push(`### ${id} ${letter}`, "", a.failed ? "_(no answer: the run failed)_" : a.answer.trim(), "", ...grade.flatMap((g) => [g, ""]));
       key.push(`| ${id} | ${letter} | ${a.arm} |`);
     });
   }

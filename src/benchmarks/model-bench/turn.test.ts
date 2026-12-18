@@ -1,0 +1,53 @@
+import { describe, expect, test } from "bun:test";
+import { DEFAULT_JIRA_ANALYSIS_PROMPT } from "../../jira/analysis-prompt.ts";
+import { BUG_TEMPLATE } from "../../jira/templates.ts";
+import { buildThreadTurnInstruction, isJiraTurnLine } from "../../jira/thread-draft.ts";
+import type { BenchQuestion } from "./spec.ts";
+import { buildTurn, finishAnswer } from "./turn.ts";
+
+const q = (over: Partial<BenchQuestion>): BenchQuestion =>
+  ({ id: "C1", text: "Tittel: oppdiktet feil", kind: "question", findings: [], runs: 1, dateDependent: false, folder: "main", ...over });
+const draft = q({ kind: "jira-draft", draft: { analysis: "Oppdiktet analyse.", template: "bug", depth: "skisse" } });
+
+describe("buildTurn", () => {
+  test("a question is sent as typed, with no history", () => {
+    expect(buildTurn(q({}), undefined)).toEqual({ text: "Tittel: oppdiktet feil", history: [] });
+  });
+
+  test("an analysis is the pod's research prompt around the text: the default, or the bot's own", () => {
+    const a = q({ kind: "analysis" });
+    expect(buildTurn(a, undefined)).toEqual({
+      text: `<!-- research:jira -->\n${DEFAULT_JIRA_ANALYSIS_PROMPT}\n\n---\n\nTittel: oppdiktet feil`, history: [],
+    });
+    expect(buildTurn(a, { jiraAnalysis: "Egen." }).text).toBe("<!-- research:jira -->\nEgen.\n\n---\n\nTittel: oppdiktet feil");
+  });
+
+  test("a Jira draft is the 🧾 turn after the symptom and the fixed analysis", () => {
+    const turn = buildTurn(draft, undefined);
+    expect(turn.history).toEqual([
+      { role: "user", content: "Tittel: oppdiktet feil" },
+      { role: "assistant", content: "Oppdiktet analyse." },
+    ]);
+    expect(turn.text).toBe("Lag Jira-sak (bug, skisse).");
+    expect(isJiraTurnLine(turn.text)).toBe(true);
+    expect(turn.turnInstruction).toBe(buildThreadTurnInstruction({ instruction: BUG_TEMPLATE, depth: "skisse" }));
+  });
+
+  test("an unknown template is refused with the ones the bot has", () => {
+    const bad = { ...draft, draft: { ...draft.draft!, template: "epic" } };
+    expect(() => buildTurn(bad, undefined)).toThrow(/C1: no Jira template "epic"; the bot has bug, story, task, spike/);
+  });
+});
+
+describe("finishAnswer", () => {
+  test("a draft loses a fence around all of it, and constructs Jira cannot paste are flagged", () => {
+    const { answer, markdownFlags } = finishAnswer(draft, "```markdown\n## Symptom\n\n- [ ] krav\n```\n");
+    expect(answer).toBe("## Symptom\n\n- [ ] krav");
+    expect(markdownFlags!.length).toBeGreaterThan(0);
+    expect(finishAnswer(draft, "## Symptom\n\nTekst.").markdownFlags).toEqual([]);
+  });
+
+  test("other answers are kept as they came, with no flags", () => {
+    expect(finishAnswer(q({ kind: "analysis" }), "```\nx\n```\n")).toEqual({ answer: "```\nx\n```\n" });
+  });
+});

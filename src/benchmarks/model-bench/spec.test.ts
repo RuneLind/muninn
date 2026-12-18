@@ -115,17 +115,17 @@ describe("runFailure", () => {
 
 describe("the input files", () => {
   test("a question file parses with defaults", () => {
-    const qs = parseQuestionFile({ questions: [{ id: "Q1", text: "Hva er en oppdiktet regel?" }, { id: "P3", text: "x", runs: 2, folder: "refused" }] });
+    const qs = parseQuestionFile({ questions: [{ id: "Q1", text: "Hva er en oppdiktet regel?" }, { id: "P3", text: "x", kind: "question", findings: [], runs: 2, folder: "refused" }] });
     expect(qs).toEqual([
-      { id: "Q1", text: "Hva er en oppdiktet regel?", runs: 1, dateDependent: false, folder: "main" },
-      { id: "P3", text: "x", runs: 2, dateDependent: false, folder: "refused" },
+      { id: "Q1", text: "Hva er en oppdiktet regel?", kind: "question", findings: [], runs: 1, dateDependent: false, folder: "main" },
+      { id: "P3", text: "x", kind: "question", findings: [], runs: 2, dateDependent: false, folder: "refused" },
     ]);
   });
 
   test("bad question files are refused", () => {
     expect(() => parseQuestionFile({ questions: [] })).toThrow(/non-empty/);
     expect(() => parseQuestionFile({ questions: [{ id: "Q1", text: "a" }, { id: "Q1", text: "b" }] })).toThrow(/twice/);
-    expect(() => parseQuestionFile({ questions: [{ id: "Q1", text: "a", runs: 0 }] })).toThrow(/runs/);
+    expect(() => parseQuestionFile({ questions: [{ id: "Q1", text: "a", kind: "question", findings: [], runs: 0 }] })).toThrow(/runs/);
     expect(() => parseQuestionFile({ questions: [{ id: "Q1", text: "a", folder: "other" }] })).toThrow(/folder/);
   });
 
@@ -138,7 +138,7 @@ describe("the input files", () => {
 });
 
 describe("runPlan", () => {
-  const q = (id: string, folder: "main" | "refused", runs = 1): BenchQuestion => ({ id, text: id, runs, dateDependent: false, folder });
+  const q = (id: string, folder: "main" | "refused", runs = 1): BenchQuestion => ({ id, text: id, kind: "question", findings: [], runs, dateDependent: false, folder });
 
   test("each bench folder in use gets one unscored warm-up before its scored runs", () => {
     const plan = runPlan([q("Q1", "main", 2), q("P3", "refused")], true);
@@ -148,5 +148,27 @@ describe("runPlan", () => {
   test("no warm-up when turned off, and none for a folder no question uses", () => {
     expect(runPlan([q("Q1", "main")], true).filter((s) => s.warmup)).toHaveLength(1);
     expect(runPlan([q("Q1", "main"), q("P3", "refused")], false).filter((s) => s.warmup)).toHaveLength(0);
+  });
+});
+
+describe("question kinds", () => {
+  const parse = (o: object) => parseQuestionFile({ questions: [{ id: "C1", text: "t", ...o }] });
+  const draft = { analysis: "a", template: "bug", depth: "skisse" };
+
+  test("kind defaults to question; findings and a draft are kept", () => {
+    expect(parse({})[0]).toMatchObject({ kind: "question", findings: [] });
+    expect(parse({})[0]).not.toHaveProperty("draft");
+    expect(parse({ kind: "analysis", findings: ["f1"] })[0]).toMatchObject({ kind: "analysis", findings: ["f1"] });
+    expect(parse({ kind: "jira-draft", draft })[0]).toMatchObject({ kind: "jira-draft", draft });
+  });
+
+  test("an unknown kind, an incomplete draft, a draft on another kind and empty findings are refused", () => {
+    expect(() => parse({ kind: "analyse" })).toThrow(/kind must be/);
+    expect(() => parse({ kind: "jira-draft" })).toThrow(/draft.analysis is missing/);
+    expect(() => parse({ kind: "jira-draft", draft: { ...draft, template: " " } })).toThrow(/draft.template is missing/);
+    expect(() => parse({ kind: "jira-draft", draft: { ...draft, depth: "dyp" } })).toThrow(/draft.depth must be/);
+    expect(() => parse({ kind: "analysis", draft })).toThrow(/draft is only for/);
+    expect(() => parse({ findings: ["f1", " "] })).toThrow(/findings must be/);
+    expect(() => parse({ findings: "f1" })).toThrow(/findings must be/);
   });
 });
