@@ -6,6 +6,8 @@
  * findings.
  */
 
+import type { BenchQuestion } from "./spec.ts";
+
 export interface BlindAnswer {
   questionId: string;
   questionText: string;
@@ -16,6 +18,18 @@ export interface BlindAnswer {
   arm: string;
   answer: string;
   failed: boolean;
+}
+
+/** The blind file's answers: run 1 of every question and arm, with what each model was given. */
+export function blindAnswers(
+  records: ReadonlyArray<{ questionId: string; arm: string; run: number; warmup: boolean; answer: string; failed: boolean }>,
+  questions: readonly BenchQuestion[],
+): BlindAnswer[] {
+  const byId = new Map(questions.map((q) => [q.id, q]));
+  return records.filter((r) => !r.warmup && r.run === 1).map((r) => {
+    const q = byId.get(r.questionId)!;
+    return { questionId: q.id, questionText: q.text, given: q.draft?.analysis, findings: q.findings, arm: r.arm, answer: r.answer, failed: r.failed };
+  });
 }
 
 /** mulberry32: a small seeded generator, so a round's shuffle can be reproduced from its seed. */

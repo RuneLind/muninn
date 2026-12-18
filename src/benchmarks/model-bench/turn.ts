@@ -39,10 +39,10 @@ export function buildTurn(q: BenchQuestion, prompts: BotPrompts | undefined): Be
   return { text: q.text, history: [] };
 }
 
-/** The name the model is told: one for every arm, because an answer may repeat it. */
-export const BENCH_USERNAME = "Saksbehandler";
+/** The name the model is told: one for every arm, because an answer may repeat it, and no role, because a model may build on it. */
+export const BENCH_USERNAME = "Kari Nordmann";
 
-export type SendParams = Omit<ProcessMessageParams, "text" | "username" | "turnInstruction" | "platform" | "skipExtractions" | "threadId"> & { threadId: string };
+export type SendParams = Omit<ProcessMessageParams, "text" | "username" | "userIdentity" | "turnInstruction" | "platform" | "skipExtractions" | "threadId"> & { threadId: string };
 
 /** Saves the turn's history on the thread, then sends the turn. */
 export async function sendTurn(

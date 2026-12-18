@@ -83,6 +83,14 @@ describe("measureRun on the synthetic fixture", () => {
     expect(m.linksNotRead).toBe(1);
   });
 
+  test("a bare link is the same page with punctuation or Jira's link suffix after it", () => {
+    const url = link("begreper/Trekkspillregelen.md");
+    for (const input of [`Se ${url}.`, `Se ${url}, og`, `Se ${url}:`, `[a|${url}|smart-link]`]) {
+      expect(linkedPages(input)).toEqual(["begreper/Trekkspillregelen.md"]);
+      expect(measureRun({ question: input, answer: `[a](${url})`, toolCalls: [], stagingRoot: root }).linksNotRead).toBe(0);
+    }
+  });
+
   test("a run that read nothing, and a link that climbs out of the root", () => {
     const m = measureRun({
       question: "Q",

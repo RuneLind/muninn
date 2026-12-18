@@ -66,12 +66,13 @@ export function pagesInSearchOutput(output: string | undefined): string[] {
 /** Every fag wiki page the answer links to, as relPaths, in order of first appearance. */
 export function linkedPages(answer: string, wiki = FAGWIKI_NAME): string[] {
   const out = new Set<string>();
-  const re = new RegExp(`[?&]wiki=${wiki.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}&(?:amp;)?relPath=([^)\\s>\\]"'&#]+)`, "g");
+  const re = new RegExp(`[?&]wiki=${wiki.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}&(?:amp;)?relPath=([^)\\s>\\]"'&#|]+)`, "g");
   for (const m of answer.matchAll(re)) {
+    const path = m[1]!.replace(/[.,;:!?]+$/, ""); // punctuation after a bare link
     try {
-      out.add(decodeURIComponent(m[1]!));
+      out.add(decodeURIComponent(path));
     } catch {
-      out.add(m[1]!);
+      out.add(path);
     }
   }
   return [...out];

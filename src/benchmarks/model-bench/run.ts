@@ -29,7 +29,7 @@ import { checkBenchFolder, gitState, MAIN_BOT, REFUSED_BOT, refuseInsideRepo, ty
 import { CaptureTracer, SpanCapture, instrumentCopilotClient } from "./capture.ts";
 import { armRows, armTable, measureRun, normaliseToolName, type RunMeasures, type ScoredRun } from "./measures.ts";
 import { billedOutputTokens, startVertexProxy, wasCutOff, type ProxyRecord, type VertexProxy } from "./vertex-proxy.ts";
-import { buildBlindFiles } from "./blind.ts";
+import { blindAnswers, buildBlindFiles } from "./blind.ts";
 import { buildTurn, finishAnswer, sendTurn, BENCH_USERNAME } from "./turn.ts";
 import type { JiraMarkdownFlag } from "../../jira/wire.ts";
 import { runProc } from "../../utils/run-proc.ts";
@@ -200,14 +200,7 @@ export async function runRound(opts: RoundOptions): Promise<{ roundDir: string }
   }));
   writeFileSync(join(roundDir, "report.md"), reportMarkdown(header, armTable(armRows(scored)), records));
 
-  const byId = new Map(questions.map((q) => [q.id, q]));
-  const blind = buildBlindFiles(
-    records.filter((r) => !r.warmup && r.run === 1).map((r) => {
-      const q = byId.get(r.questionId)!;
-      return { questionId: r.questionId, questionText: q.text, given: q.draft?.analysis, findings: q.findings, arm: r.arm, answer: r.answer, failed: r.failed };
-    }),
-    seed,
-  );
+  const blind = buildBlindFiles(blindAnswers(records, questions), seed);
   writeFileSync(join(roundDir, "blind-review.md"), blind.review);
   writeFileSync(join(roundDir, "blind-key.md"), blind.key);
   return { roundDir };

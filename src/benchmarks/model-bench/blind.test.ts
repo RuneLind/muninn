@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { buildBlindFiles, type BlindAnswer } from "./blind.ts";
+import type { BenchQuestion } from "./spec.ts";
+import { blindAnswers, buildBlindFiles, type BlindAnswer } from "./blind.ts";
 
 const arms = ["flash", "pro", "sonnet", "argon"];
 const answers: BlindAnswer[] = ["Q1", "Q2", "Q3"].flatMap((q) =>
@@ -52,5 +53,19 @@ describe("buildBlindFiles", () => {
     expect(review.split("Oppdiktet analyse.")).toHaveLength(2);
     expect(review.indexOf("Oppdiktet analyse.")).toBeLessThan(review.indexOf("### Q1 "));
     expect(review.match(/^Given to every model:$/gm)).toHaveLength(1);
+  });
+});
+
+describe("blindAnswers", () => {
+  test("run 1 only, no warm-up, each with its question's findings and the analysis the model was given", () => {
+    const question = (over: Partial<BenchQuestion>): BenchQuestion =>
+      ({ id: "Q1", text: "t1", kind: "question", findings: [], runs: 2, dateDependent: false, folder: "main", ...over });
+    const questions = [question({}), question({ id: "C1", text: "t2", kind: "jira-draft", findings: ["f"], draft: { analysis: "A", template: "bug", depth: "skisse" } })];
+    const record = (questionId: string, run: number, warmup = false) => ({ questionId, arm: "x", run, warmup, answer: `${questionId}/${run}`, failed: false });
+    const out = blindAnswers([record("Q1", 1, true), record("Q1", 1), record("Q1", 2), record("C1", 1)], questions);
+    expect(out).toEqual([
+      { questionId: "Q1", questionText: "t1", given: undefined, findings: [], arm: "x", answer: "Q1/1", failed: false },
+      { questionId: "C1", questionText: "t2", given: "A", findings: ["f"], arm: "x", answer: "C1/1", failed: false },
+    ]);
   });
 });

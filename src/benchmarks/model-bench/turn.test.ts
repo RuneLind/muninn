@@ -81,4 +81,10 @@ describe("sendTurn", () => {
     expect(await names("modelbench-flash38-C1")).toEqual(await names("modelbench-neon-C1"));
     expect(await names("modelbench-neon-C1")).toEqual([BENCH_USERNAME, BENCH_USERNAME, BENCH_USERNAME]);
   });
+
+  test("a caller cannot send another name: userIdentity is not a parameter", () => {
+    // @ts-expect-error assemblePrompt prefers userIdentity over username
+    const key: keyof SendParams = "userIdentity";
+    expect(key as string).toBe("userIdentity");
+  });
 });
