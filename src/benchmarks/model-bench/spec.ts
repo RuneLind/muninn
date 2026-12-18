@@ -8,7 +8,7 @@
 
 import type { BotConfig } from "../../bots/config.ts";
 import type { McpToolsSurface } from "../../ai/tool-surface.ts";
-import { isJiraDepth, type JiraDepth } from "../../jira/wire.ts";
+import type { JiraDepth } from "../../jira/wire.ts";
 import type { ProxyRecord } from "./vertex-proxy.ts";
 
 /** Which bench bot folder a question runs from: the 120-page copy, or the one whose wiki-sok root is refused (P3). */
@@ -19,12 +19,14 @@ export type BenchFolder = "main" | "refused";
  * analysis prompt around `text`, or as a Jira draft turn (🧾) in a thread where
  * `text` is the user's message and `draft.analysis` the bot's reply.
  */
-export type BenchKind = "question" | "analysis" | "jira-draft";
+export const BENCH_KINDS = ["question", "analysis", "jira-draft"] as const;
+export type BenchKind = (typeof BENCH_KINDS)[number];
 
 export interface BenchDraft {
   analysis: string;
   template: string;
-  depth: JiraDepth;
+  /** Not "full": the pod refuses it without the `code` MCP server, which the bench bots do not have. */
+  depth: Exclude<JiraDepth, "full">;
 }
 
 export interface BenchQuestion {
@@ -94,7 +96,7 @@ function parseDraft(raw: unknown, kind: BenchKind, id: string, file: string): Be
   const d = (raw ?? {}) as Record<string, unknown>;
   if (typeof d.analysis !== "string" || !d.analysis.trim()) fail(file, `${id}: draft.analysis is missing`);
   if (typeof d.template !== "string" || !d.template.trim()) fail(file, `${id}: draft.template is missing`);
-  if (!isJiraDepth(d.depth)) fail(file, `${id}: draft.depth must be "ingen", "skisse" or "full"`);
+  if (d.depth !== "ingen" && d.depth !== "skisse") fail(file, `${id}: draft.depth must be "ingen" or "skisse"`);
   return { analysis: d.analysis, template: d.template.trim(), depth: d.depth };
 }
 

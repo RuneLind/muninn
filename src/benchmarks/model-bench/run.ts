@@ -194,7 +194,7 @@ export async function runRound(opts: RoundOptions): Promise<{ roundDir: string }
   }
 
   const scored: ScoredRun[] = records.filter((r) => !r.warmup).map((r) => ({
-    arm: r.arm, questionId: r.questionId, dateDependent: r.dateDependent, failed: r.failed,
+    arm: r.arm, questionId: r.questionId, kind: r.kind, dateDependent: r.dateDependent, failed: r.failed,
     totalMs: r.totalMs, setupMs: r.setupMs, modelMs: r.modelMs, measures: r.measures, cutOff: r.cutOff,
     inputTokens: r.inputTokens, outputTokens: r.outputTokens, costUsd: r.costUsd,
   }));

@@ -167,6 +167,7 @@ describe("question kinds", () => {
     expect(() => parse({ kind: "jira-draft" })).toThrow(/draft.analysis is missing/);
     expect(() => parse({ kind: "jira-draft", draft: { ...draft, template: " " } })).toThrow(/draft.template is missing/);
     expect(() => parse({ kind: "jira-draft", draft: { ...draft, depth: "dyp" } })).toThrow(/draft.depth must be/);
+    expect(() => parse({ kind: "jira-draft", draft: { ...draft, depth: "full" } })).toThrow(/draft.depth must be/);
     expect(() => parse({ kind: "analysis", draft })).toThrow(/draft is only for/);
     expect(() => parse({ findings: ["f1", " "] })).toThrow(/findings must be/);
     expect(() => parse({ findings: "f1" })).toThrow(/findings must be/);
