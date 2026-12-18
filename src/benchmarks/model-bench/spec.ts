@@ -142,7 +142,7 @@ export function runFailure(args: {
   const bad = args.proxyRecords.find((r) => r.status !== 200 || r.error);
   if (bad) return `a Vertex request failed (${bad.status}): ${bad.error ?? ""}`.trim();
   if (!args.answer.trim()) return "empty answer";
-  // openai-compat's whole answer when its last request, at OPENAI_COMPAT_MAX_TOOL_TURNS, brought no text.
+  // openai-compat's whole answer when its last request, at OPENAI_COMPAT_MAX_TOOL_TURNS, brought no answer.
   if (args.answer.trim() === "(Exceeded maximum tool call turns)") return "the tool loop hit the tool-turn limit";
   if (!reportedModelsMatch(args.arm, args.reportedModels)) {
     return `reported model ${args.reportedModels.length ? args.reportedModels.join(", ") : "(none)"} is not the arm's ${args.arm.model}`;
