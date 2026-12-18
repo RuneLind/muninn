@@ -192,6 +192,14 @@ describe("buildRespondQueue", () => {
       expect(factsOf({ status: [row("plans/a.mdx", [swept({ inProd: false, release: null, releaseDay: null })])] })).toEqual([{ tone: "info", text: "Not in prod: #4 is in no published release yet" }]);
       expect(line({ inProd: null })).toBeUndefined();
       expect(line({ inProd: undefined })).toBeUndefined();
+      // A repo the wiki lists as publishing no release: merged is finished there, and the sweep reads no release for it.
+      const none = { inProd: null, release: null, releaseDay: null };
+      expect(factsOf({ status: [row("plans/a.mdx", [swept({ ...none, noProd: true })])] })).toEqual([{ tone: "done", text: "Merged 09.12: #4, this repo has no release" }]);
+      expect(line({ ...none, noProd: true, mergedDay: null })).toEqual(["Merged: #4, this repo has no release"]);
+      expect(line({ ...none, noProd: false })).toBeUndefined();
+      // A release the sweep did read wins over the flag.
+      expect(line({ noProd: true })).toEqual(["In prod: #4 since 24.11 (release 26.327.1)"]);
+      expect(line({ ...none, inProd: false, noProd: true })).toEqual(["Not in prod: #4 is in no published release yet"]);
       expect(factsOf({ status: [] })).toBeUndefined();
       expect(factsOf({ status: null })).toBeUndefined();
     });

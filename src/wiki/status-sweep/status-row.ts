@@ -21,6 +21,8 @@ export interface StatusPr {
   releaseDay: string | null;
   /** true/false for a merged PR in a repo with releases; null unknown or not applicable. */
   inProd: boolean | null;
+  /** The wiki lists the repo as publishing no release: a merged PR there is finished, and `inProd` stays null. */
+  noProd: boolean;
 }
 
 export interface StatusJira {
@@ -84,6 +86,7 @@ export function sweptPrs(swept: unknown): StatusPr[] {
       release: first,
       releaseDay: firstDay,
       inProd: typeof p.inProd === "boolean" ? p.inProd : null,
+      noProd: p.noProd === true,
     }];
   });
 }

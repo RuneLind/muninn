@@ -93,7 +93,7 @@ export interface RespondStatusRow {
   /** The page's status as the row reads it now; a write from the Status tab changes it before the verdicts are read again. */
   planStatus?: string | null;
   verdicts: readonly { id: string; reason?: string }[];
-  prs: readonly { id: string; state: string; mergedDay: string | null; inProd?: boolean | null; release?: string | null; releaseDay?: string | null }[];
+  prs: readonly { id: string; state: string; mergedDay: string | null; inProd?: boolean | null; release?: string | null; releaseDay?: string | null; noProd?: boolean }[];
 }
 
 /** One line the stored sweep adds to a Needs you row (rule 10). */
@@ -195,6 +195,7 @@ export function buildRespondQueue(input: QueueInput): RespondQueue {
         const since = factDay(p.releaseDay ?? null);
         out.push({ tone: "done", text: `In prod: #${e.pr}${since ? " since " + since : ""}${p.release ? ` (release ${p.release})` : ""}` });
       } else if (p?.inProd === false) out.push({ tone: "info", text: `Not in prod: #${e.pr} is in no published release yet` });
+      else if (p?.noProd === true) out.push({ tone: "done", text: `Merged${factDay(p.mergedDay) ? " " + factDay(p.mergedDay) : ""}: #${e.pr}, this repo has no release` });
     });
     for (const rel of n.pages) {
       const row = rowOf.get(normalizeRelPath(rel));

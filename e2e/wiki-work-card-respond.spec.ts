@@ -101,7 +101,9 @@ test.beforeAll(async () => {
     report: [{
       page: "plans/cards.mdx", title: "Respond cards", plan_status: "in-flight", status_date: daysAgo(10), contentHash: null, drafts: [], code: null, answers: [], stale: { row: null, flags: [] },
       jira: [], untracked: [], flags: [],
-      prs: [{ repo: "example/app", number: 9, state: "MERGED", mergedAt: `${daysAgo(2)}T10:00:00Z`, url: "https://github.com/example/app/pull/9", inProd: true, firstProd: { tag: "26.340.1", publishedAt: `${daysAgo(1)}T09:00:00Z` } }],
+      prs: [{ repo: "example/app", number: 9, state: "MERGED", mergedAt: `${daysAgo(2)}T10:00:00Z`, url: "https://github.com/example/app/pull/9", inProd: true, firstProd: { tag: "26.340.1", publishedAt: `${daysAgo(1)}T09:00:00Z` } },
+        // A repo the wiki lists as publishing no release: the sweep reads none for it. Merged before the status date, so it adds no «Facts moved».
+        { repo: "example/tests", number: 12, state: "MERGED", mergedAt: `${daysAgo(12)}T10:00:00Z`, url: "https://github.com/example/tests/pull/12", inProd: null, firstProd: null, noProd: true }],
     }],
   };
   await writeFile(path.join(home, ".muninn", "status-sweep", `${WIKI}.json`), JSON.stringify(sweep), "utf8");
@@ -215,6 +217,15 @@ test.describe.serial("the Respond tab", () => {
     // Overview says the same of the same item, with the viewer's day: the next one in Oslo.
     await tab(page, "Overview").click();
     await expect(card(page).locator(".wiki-wm-need", { hasText: "Resume other" }).locator(".wiki-wm-ghnote")).toHaveText("GitHub: #7 merged 10.12");
+  });
+
+  test("a ranked Needs you row says its merged PR is finished when the repo has no release", async ({ page }) => {
+    const swept = { kind: "resume", title: "Resume other", pr: 12, state: "MERGED" as const, mergedAt: `${daysAgo(12)}T10:00:00Z`, asksForIt: false, repo: "example/tests" };
+    await page.route((u) => u.pathname === "/api/wiki/work-map/checks", (route) => route.fulfill({ json: { ...CHECKS, needs: [...CHECKS.needs, swept] } }));
+    await openRespond(page);
+    const d = daysAgo(12);
+    await expect(item(page, "need:resume|Resume other").locator(".wiki-rs-swept")).toHaveText(`Merged ${d.slice(8, 10)}.${d.slice(5, 7)}: #12, this repo has no release`);
+    await expect(item(page, "need:resume|Resume other").locator(".wiki-rs-swept")).toHaveClass(/\bdone\b/);
   });
 
   // The stored sweep's release fact for a PR GitHub reports merged, and Done on a ranked row.
