@@ -232,30 +232,54 @@ test.beforeAll(async () => {
   await waitForOwnServer(server, `${BASE}/api/wiki/pages?wiki=${WIKI}`);
 });
 
-/** Stops a spawned process and waits until it has exited: SIGTERM to its group, SIGKILL after `graceMs`. */
-async function stopAndWait(p: ChildProcess | undefined, graceMs = 5_000): Promise<void> {
-  if (!p?.pid || p.exitCode !== null || p.signalCode !== null) return;
-  const exited = new Promise<void>((resolve) => p.once("exit", () => resolve()));
+/** Whether any process of the group `pid` leads is still there. */
+const groupAlive = (pid: number): boolean => {
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Stops a spawned process and waits until its whole process group is gone: SIGTERM to the group, SIGKILL after
+ * `graceMs`, and no wait past twice that. The leader's exit is not enough: a muninn exits about 10 ms after
+ * SIGTERM without waiting for a running agent turn, whose CLI (a child in the same group) writes on for a while.
+ */
+async function stopGroup(p: ChildProcess | undefined, graceMs = 5_000): Promise<void> {
+  const pid = p?.pid;
+  if (!pid) return;
   const signal = (sig: NodeJS.Signals) => {
     try {
-      process.kill(-p.pid!, sig);
+      process.kill(-pid, sig);
     } catch {
-      p.kill(sig);
+      // the group is gone
     }
   };
   signal("SIGTERM");
-  const timer = setTimeout(() => signal("SIGKILL"), graceMs);
-  await exited;
-  clearTimeout(timer);
+  const start = Date.now();
+  let killed = false;
+  while (groupAlive(pid) && Date.now() - start < 2 * graceMs) {
+    if (!killed && Date.now() - start >= graceMs) {
+      signal("SIGKILL");
+      killed = true;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
 }
 
 test.afterAll(async () => {
-  // The servers' agent turns write under `scratch` (the claude config's project folder) until they exit: removing it
-  // while one still runs failed with ENOTEMPTY on CI. So wait for the exits first; the retries cover a grandchild
-  // in its own process group that outlives its server by a moment.
-  await Promise.all([server, roServer, fake].map((p) => stopAndWait(p)));
-  await sql?.end({ timeout: 2 });
-  if (scratch) await rm(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  // An agent turn's CLI writes its project folder under `scratch` (the claude config) until it exits, and the last
+  // test returns while its turn still streams. Removing the folder while that CLI lived failed with ENOTEMPTY on CI,
+  // or left the folder behind when the write came after the removal. So every group is gone before the removal.
+  await Promise.all([server, roServer, fake].map((p) => stopGroup(p)));
+  try {
+    expect([server, roServer, fake].filter((p) => p?.pid && groupAlive(p.pid)).length).toBe(0);
+  } finally {
+    await sql?.end({ timeout: 2 });
+    if (scratch) await rm(scratch, { recursive: true, force: true });
+  }
 });
 
 test.beforeEach(async ({ page }) => {
