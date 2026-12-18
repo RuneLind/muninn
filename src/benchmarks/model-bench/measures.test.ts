@@ -201,6 +201,7 @@ describe("armRows", () => {
     expect(rows.map((r) => [r.arm, r.kind, r.runs, r.medianS])).toEqual([
       ["flash", "analysis", 1, 221], ["flash", "jira-draft", 1, 7], ["neon", "analysis", 1, 10],
     ]);
+    expect(armTable(rows)).toStartWith("| Arm | Kind | Scope | Runs |");
     expect(armTable(rows).split("\n")[2]).toStartWith("| flash | analysis | date-free | 1 |");
   });
 

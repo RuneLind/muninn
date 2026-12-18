@@ -48,11 +48,12 @@ describe("buildBlindFiles", () => {
   });
 
   test("material given with the question is shown once, above the answers", () => {
-    const given = answers.map((a) => (a.questionId === "Q1" ? { ...a, given: "Oppdiktet analyse." } : a));
+    const given = answers.map((a) => (a.questionId === "Q1" ? { ...a, given: "Oppdiktet analyse.\n\n## Årsak" } : a));
     const { review } = buildBlindFiles(given, 1);
     expect(review.split("Oppdiktet analyse.")).toHaveLength(2);
     expect(review.indexOf("Oppdiktet analyse.")).toBeLessThan(review.indexOf("### Q1 "));
     expect(review.match(/^Given to every model:$/gm)).toHaveLength(1);
+    expect(review).toContain("> Oppdiktet analyse.\n> \n> ## Årsak\n");
   });
 });
 

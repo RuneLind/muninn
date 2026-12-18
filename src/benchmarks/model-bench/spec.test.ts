@@ -160,6 +160,7 @@ describe("question kinds", () => {
     expect(parse({})[0]).not.toHaveProperty("draft");
     expect(parse({ kind: "analysis", findings: ["f1"] })[0]).toMatchObject({ kind: "analysis", findings: ["f1"] });
     expect(parse({ kind: "jira-draft", draft })[0]).toMatchObject({ kind: "jira-draft", draft });
+    expect(parse({ kind: "jira-draft", draft: { ...draft, depth: "ingen" } })[0]!.draft!.depth).toBe("ingen");
   });
 
   test("an unknown kind, an incomplete draft, a draft on another kind and empty findings are refused", () => {
