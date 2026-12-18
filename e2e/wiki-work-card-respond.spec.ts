@@ -5,8 +5,9 @@
  * `wiki-inbox-answer.test.ts`, `wiki-respond-tab.test.ts`); what only a real
  * server and page hold: the tab between Overview and Status, one queue built in
  * the browser from the map, the GitHub check, the real decision inbox and the
- * Status list over a stored sweep, a score opening its parts, Done on an
- * overtaken item taking it off Overview too, and «Take the default» answering
+ * Status list over a stored sweep, a score opening its parts, Done on a
+ * Needs you row (overtaken or ranked) taking it off Overview too, the stored
+ * sweep's release line on a row, and «Take the default» answering
  * through the real `POST /api/wiki/answers` with one card refused, said per card.
  *
  * Its own muninn: a temp `HOME` holding the stored sweep result
