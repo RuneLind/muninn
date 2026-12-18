@@ -12,7 +12,7 @@
 
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { processMessage } from "../../core/message-processor.ts";
+import type { processMessage } from "../../core/message-processor.ts";
 import { discoverAllBots, type BotConfig } from "../../bots/config.ts";
 import { loadConfig, type Config } from "../../config.ts";
 import { setupLogging } from "../../logging.ts";
@@ -29,7 +29,9 @@ import { checkBenchFolder, gitState, MAIN_BOT, REFUSED_BOT, refuseInsideRepo, ty
 import { CaptureTracer, SpanCapture, instrumentCopilotClient } from "./capture.ts";
 import { armRows, armTable, measureRun, normaliseToolName, type RunMeasures, type ScoredRun } from "./measures.ts";
 import { billedOutputTokens, startVertexProxy, wasCutOff, type ProxyRecord, type VertexProxy } from "./vertex-proxy.ts";
-import { buildBlindFiles } from "./blind.ts";
+import { blindAnswers, buildBlindFiles } from "./blind.ts";
+import { buildTurn, finishAnswer, sendTurn, BENCH_USERNAME } from "./turn.ts";
+import type { JiraMarkdownFlag } from "../../jira/wire.ts";
 import { runProc } from "../../utils/run-proc.ts";
 
 const MUNINN_ROOT = resolve(import.meta.dir, "../../..");
@@ -56,6 +58,7 @@ export interface RunRecord {
   connector: string;
   model: string;
   questionId: string;
+  kind: BenchQuestion["kind"];
   run: number;
   warmup: boolean;
   folder: string;
@@ -70,6 +73,8 @@ export interface RunRecord {
   setupMs: number;
   modelMs: number;
   measures: RunMeasures | null;
+  /** A Jira draft's constructs that would not paste cleanly into Jira. */
+  markdownFlags?: JiraMarkdownFlag[];
   toolCalls: Array<{ name: string; input?: string; durationMs: number }>;
   cutOff: boolean;
   inputTokens: number;
@@ -108,6 +113,8 @@ export async function runRound(opts: RoundOptions): Promise<{ roundDir: string }
   process.env.MUNINN_BOTS_DIR = join(resolve(opts.benchDir), "bots");
   const mainBot = findBenchBot(MAIN_BOT);
   const refusedBot = findBenchBot(REFUSED_BOT);
+  // An unknown Jira template stops the round here, before any question is sent.
+  for (const q of questions) buildTurn(q, (q.folder === "main" ? mainBot : refusedBot).prompts);
 
   let current: SpanCapture | null = null;
   const copilotArms = arms.filter((a) => a.connector === "copilot-sdk");
@@ -155,7 +162,7 @@ export async function runRound(opts: RoundOptions): Promise<{ roundDir: string }
     copilot,
     vertexBaseUrl: opts.vertexBaseUrl ?? null,
     arms,
-    questions: questions.map(({ id, runs, dateDependent, folder }) => ({ id, runs, dateDependent, folder })),
+    questions: questions.map(({ id, kind, runs, dateDependent, folder }) => ({ id, kind, runs, dateDependent, folder })),
     seed,
   };
   writeFileSync(join(roundDir, "round.json"), `${JSON.stringify(header, null, 2)}\n`);
@@ -187,19 +194,13 @@ export async function runRound(opts: RoundOptions): Promise<{ roundDir: string }
   }
 
   const scored: ScoredRun[] = records.filter((r) => !r.warmup).map((r) => ({
-    arm: r.arm, questionId: r.questionId, dateDependent: r.dateDependent, failed: r.failed,
+    arm: r.arm, questionId: r.questionId, kind: r.kind, dateDependent: r.dateDependent, failed: r.failed,
     totalMs: r.totalMs, setupMs: r.setupMs, modelMs: r.modelMs, measures: r.measures, cutOff: r.cutOff,
     inputTokens: r.inputTokens, outputTokens: r.outputTokens, costUsd: r.costUsd,
   }));
   writeFileSync(join(roundDir, "report.md"), reportMarkdown(header, armTable(armRows(scored)), records));
 
-  const textOf = new Map(questions.map((q) => [q.id, q.text]));
-  const blind = buildBlindFiles(
-    records.filter((r) => !r.warmup && r.run === 1).map((r) => ({
-      questionId: r.questionId, questionText: textOf.get(r.questionId)!, arm: r.arm, answer: r.answer, failed: r.failed,
-    })),
-    seed,
-  );
+  const blind = buildBlindFiles(blindAnswers(records, questions), seed);
   writeFileSync(join(roundDir, "blind-review.md"), blind.review);
   writeFileSync(join(roundDir, "blind-key.md"), blind.key);
   return { roundDir };
@@ -217,9 +218,10 @@ async function runOne(args: {
   const { arm, step, bot, config, capture, proxy } = args;
   const tag = `${arm.id}/${step.q.id}/${step.warmup ? "warmup" : step.run}/${Date.now()}`;
   const userId = `modelbench-${arm.id}-${step.q.id}-${step.warmup ? "w" : step.run}-${Date.now()}`;
-  await ensureUser({ id: userId, username: userId, platform: "web" });
+  await ensureUser({ id: userId, username: BENCH_USERNAME, platform: "web" });
   const thread = await createThread(userId, bot.name, "main");
   const tracer = new CaptureTracer(capture, "model_bench", { botName: bot.name, userId, username: userId, platform: "web" });
+  const turn = buildTurn(step.q, bot.prompts);
   proxy?.setTag(tag);
 
   const said: string[] = [];
@@ -227,11 +229,8 @@ async function runOne(args: {
   const startedAt = new Date().toISOString();
   let result: Awaited<ReturnType<typeof processMessage>>;
   try {
-    result = await processMessage({
-      text: step.q.text,
+    result = await sendTurn(turn, {
       userId,
-      username: userId,
-      platform: "web",
       botConfig: bot,
       config,
       say: async (m) => void said.push(m),
@@ -241,7 +240,6 @@ async function runOne(args: {
         if (u.model && !usageModels.includes(u.model)) usageModels.push(u.model);
       },
       tracer,
-      skipExtractions: true,
     });
     tracer.finish(result ? "ok" : "error");
   } catch (err) {
@@ -252,7 +250,7 @@ async function runOne(args: {
 
   const proxyRecords = proxy ? await proxy.recordsFor(tag) : [];
   const reportedModels = arm.connector === "openai-compat" ? [...new Set(proxyRecords.flatMap((r) => r.models))] : usageModels;
-  const answer = result?.responseText ?? "";
+  const { answer, markdownFlags } = finishAnswer(step.q, result?.responseText ?? "");
   const failure = runFailure({ arm, answered: !!result, answer, sayOutput: said.join("\n"), reportedModels, proxyRecords });
   const { totalMs, setupMs, modelMs } = capture.timings();
 
@@ -266,6 +264,7 @@ async function runOne(args: {
     connector: arm.connector,
     model: arm.model,
     questionId: step.q.id,
+    kind: step.q.kind,
     run: step.run,
     warmup: step.warmup,
     folder: step.q.folder,
@@ -279,7 +278,8 @@ async function runOne(args: {
     totalMs: Math.round(totalMs),
     setupMs: Math.round(setupMs),
     modelMs: Math.round(modelMs),
-    measures: result ? measureRun({ question: step.q.text, answer, toolCalls: capture.toolCalls, stagingRoot: args.stagingRoot }) : null,
+    measures: result ? measureRun({ question: [step.q.text, ...turn.history.map((m) => m.content)].join("\n"), answer, toolCalls: capture.toolCalls, stagingRoot: args.stagingRoot }) : null,
+    ...(markdownFlags ? { markdownFlags } : {}),
     toolCalls: capture.toolCalls.map((t) => ({ name: normaliseToolName(t.name), ...(t.input ? { input: t.input } : {}), durationMs: t.durationMs })),
     cutOff: proxyRecords.some(wasCutOff),
     inputTokens,

@@ -8,14 +8,35 @@
 
 import type { BotConfig } from "../../bots/config.ts";
 import type { McpToolsSurface } from "../../ai/tool-surface.ts";
+import type { JiraDepth } from "../../jira/wire.ts";
 import type { ProxyRecord } from "./vertex-proxy.ts";
 
 /** Which bench bot folder a question runs from: the 120-page copy, or the one whose wiki-sok root is refused (P3). */
 export type BenchFolder = "main" | "refused";
 
+/**
+ * How a question is put to the bot: as typed in chat, as the pod's Jira
+ * analysis prompt around `text`, or as a Jira draft turn (🧾) in a thread where
+ * `text` is the user's message and `draft.analysis` the bot's reply.
+ */
+export const BENCH_KINDS = ["question", "analysis", "jira-draft"] as const;
+export type BenchKind = (typeof BENCH_KINDS)[number];
+
+export interface BenchDraft {
+  analysis: string;
+  template: string;
+  /** Not "full": the pod refuses it without the `code` MCP server, which the bench bots do not have. */
+  depth: Exclude<JiraDepth, "full">;
+}
+
 export interface BenchQuestion {
   id: string;
   text: string;
+  kind: BenchKind;
+  /** Set exactly when `kind` is "jira-draft". */
+  draft?: BenchDraft;
+  /** The points an answer is graded on, listed in the blind review file. */
+  findings: string[];
   runs: number;
   /** The answer depends on today's date (Q10): scored apart, since openai-compat sends no date. */
   dateDependent: boolean;
@@ -55,8 +76,28 @@ export function parseQuestionFile(raw: unknown, file = "question file"): BenchQu
     const folder = o.folder ?? "main";
     if (folder !== "main" && folder !== "refused") fail(file, `${o.id}: folder must be "main" or "refused"`);
     if (o.dateDependent !== undefined && typeof o.dateDependent !== "boolean") fail(file, `${o.id}: dateDependent must be true or false`);
-    return { id: o.id, text: o.text, runs: runs as number, dateDependent: o.dateDependent === true, folder };
+    const kind = o.kind ?? "question";
+    if (kind !== "question" && kind !== "analysis" && kind !== "jira-draft") fail(file, `${o.id}: kind must be "question", "analysis" or "jira-draft"`);
+    const findings = o.findings ?? [];
+    if (!Array.isArray(findings) || findings.some((f) => typeof f !== "string" || !f.trim())) fail(file, `${o.id}: findings must be a list of texts`);
+    const draft = parseDraft(o.draft, kind, o.id, file);
+    return {
+      id: o.id, text: o.text, kind, ...(draft ? { draft } : {}), findings: findings as string[],
+      runs: runs as number, dateDependent: o.dateDependent === true, folder,
+    };
   });
+}
+
+function parseDraft(raw: unknown, kind: BenchKind, id: string, file: string): BenchDraft | undefined {
+  if (kind !== "jira-draft") {
+    if (raw !== undefined) fail(file, `${id}: draft is only for kind "jira-draft"`);
+    return undefined;
+  }
+  const d = (raw ?? {}) as Record<string, unknown>;
+  if (typeof d.analysis !== "string" || !d.analysis.trim()) fail(file, `${id}: draft.analysis is missing`);
+  if (typeof d.template !== "string" || !d.template.trim()) fail(file, `${id}: draft.template is missing`);
+  if (d.depth !== "ingen" && d.depth !== "skisse") fail(file, `${id}: draft.depth must be "ingen" or "skisse"`);
+  return { analysis: d.analysis, template: d.template.trim(), depth: d.depth };
 }
 
 export function parseArmsFile(raw: unknown, file = "arms file"): BenchArm[] {

@@ -4,6 +4,7 @@ import { getLog } from "../../logging.ts";
 import { renderResearchPage } from "../views/research-page.ts";
 import { discoverAllBots, resolveResearchBot, DEFAULT_VARIANT_ID, DEFAULT_VARIANT_LABEL } from "../../bots/config.ts";
 import { streamResearchSSE } from "./research-sse.ts";
+import { jiraAnalysisPrompt, jiraAnalysisTurnText } from "../../jira/analysis-prompt.ts";
 import { resolveProfile } from "../../research/corpus.ts";
 import { parseResearchHistory } from "../../research/history-param.ts";
 import { enrichCitationsWithPages } from "../../wiki/citation-links.ts";
@@ -25,15 +26,6 @@ import { getSummaryFactcheck, type SummaryFactcheck } from "../../db/summary-fac
 import { buildAskFactcheckNote, buildAskFactcheckRider, parseFactcheckParam } from "../../summaries/factcheck-rider.ts";
 
 const log = getLog("dashboard");
-
-const DEFAULT_JIRA_ANALYSIS_PROMPT = `Analyser denne Jira-oppgaven. Bruk verktøyene dine til å søke i kunnskapsbasen etter relevant dokumentasjon og relaterte Jira-saker.
-
-Gi en oppsummering av:
-- Hva oppgaven handler om
-- Relevant dokumentasjon du finner i kunnskapsbasen
-- Relaterte Jira-saker (epic, linked issues, lignende oppgaver)
-- Koblinger til eksisterende arbeid
-- Eventuelle mangler eller uklarheter`;
 
 /** Seams for the route test; production uses the defaults. */
 export interface ResearchRouteDeps {
@@ -390,9 +382,9 @@ export function registerResearchRoutes(
       }
       jiraPrompt = variant.content;
     } else {
-      jiraPrompt = botConfig.prompts?.jiraAnalysis ?? DEFAULT_JIRA_ANALYSIS_PROMPT;
+      jiraPrompt = jiraAnalysisPrompt(botConfig.prompts);
     }
-    const prompt = `<!-- research:jira -->\n${jiraPrompt}\n\n---\n\n${body.text}`;
+    const prompt = jiraAnalysisTurnText(jiraPrompt, body.text);
 
     log.info("Research chat created: {title} | bot={bot} | thread={threadId}", {
       title: threadTitle,

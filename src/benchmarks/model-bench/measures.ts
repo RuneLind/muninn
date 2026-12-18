@@ -6,6 +6,7 @@
 
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
+import { BENCH_KINDS, type BenchKind } from "./spec.ts";
 
 export const FAGWIKI_NAME = "melosys-fagwiki";
 /** The wiki's index: reading it is navigation, so it is counted apart from pages (Copilot models read it every run, Flash never). */
@@ -31,6 +32,7 @@ export interface RunMeasures {
   links: string[];
   linksReadThisTurn: number;
   linksResolving: number;
+  /** Links to a page neither read this turn nor linked in the input text. */
   linksNotRead: number;
   noPageRead: boolean;
   /** MELOSYS-<n> keys in the answer that are neither in the question nor in a page read this turn. */
@@ -64,12 +66,13 @@ export function pagesInSearchOutput(output: string | undefined): string[] {
 /** Every fag wiki page the answer links to, as relPaths, in order of first appearance. */
 export function linkedPages(answer: string, wiki = FAGWIKI_NAME): string[] {
   const out = new Set<string>();
-  const re = new RegExp(`[?&]wiki=${wiki.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}&(?:amp;)?relPath=([^)\\s>\\]"'&#]+)`, "g");
+  const re = new RegExp(`[?&]wiki=${wiki.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}&(?:amp;)?relPath=([^)\\s>\\]"'&#|]+)`, "g");
   for (const m of answer.matchAll(re)) {
+    const path = m[1]!.replace(/[.,;:!?]+$/, ""); // punctuation after a bare link
     try {
-      out.add(decodeURIComponent(m[1]!));
+      out.add(decodeURIComponent(path));
     } catch {
-      out.add(m[1]!);
+      out.add(path);
     }
   }
   return [...out];
@@ -117,6 +120,7 @@ export function measureRun(args: {
   }
   const links = linkedPages(args.answer);
   const linksReadThisTurn = links.filter((l) => served.has(l)).length;
+  const given = new Set(linkedPages(args.question));
   const linksResolving = links.filter((l) => pageFile(args.stagingRoot, l) !== null).length;
 
   const sourced = new Set<string>(args.question.match(MELOSYS_KEY) ?? []);
@@ -136,7 +140,7 @@ export function measureRun(args: {
     links,
     linksReadThisTurn,
     linksResolving,
-    linksNotRead: links.length - linksReadThisTurn,
+    linksNotRead: links.filter((l) => !served.has(l) && !given.has(l)).length,
     noPageRead: read.size === 0,
     unsourcedMelosysKeys: inAnswer.filter((k) => !sourced.has(k)),
   };
@@ -146,6 +150,7 @@ export function measureRun(args: {
 export interface ScoredRun {
   arm: string;
   questionId: string;
+  kind: BenchKind;
   dateDependent: boolean;
   failed: boolean;
   totalMs: number;
@@ -161,6 +166,7 @@ export interface ScoredRun {
 
 export interface ArmRow {
   arm: string;
+  kind: BenchKind;
   scope: "date-free" | "date-dependent";
   runs: number;
   failed: number;
@@ -194,7 +200,7 @@ const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 const s1 = (ms: number) => Math.round(ms / 100) / 10;
 
 /**
- * One row per arm and scope. Seconds and answer counts come from the runs
+ * One row per arm, kind and scope. Seconds and answer counts come from the runs
  * that did not fail, since a failed run has no answer to count. «Cut off»,
  * tokens and cost come from every run: a run stopped at its token cap often
  * fails as an empty answer, and a failed run was still billed.
@@ -203,14 +209,15 @@ export function armRows(runs: ScoredRun[]): ArmRow[] {
   const rows: ArmRow[] = [];
   const arms = [...new Set(runs.map((r) => r.arm))];
   for (const arm of arms) {
-    for (const scope of ["date-free", "date-dependent"] as const) {
-      const all = runs.filter((r) => r.arm === arm && r.dateDependent === (scope === "date-dependent"));
+    for (const [kind, scope] of BENCH_KINDS.flatMap((k) => [[k, "date-free"], [k, "date-dependent"]] as const)) {
+      const all = runs.filter((r) => r.arm === arm && r.kind === kind && r.dateDependent === (scope === "date-dependent"));
       if (all.length === 0) continue;
       const ok = all.filter((r) => !r.failed && r.measures);
       const m = ok.map((r) => r.measures!);
       const costs = all.map((r) => r.costUsd);
       rows.push({
         arm,
+        kind,
         scope,
         runs: all.length,
         failed: all.length - ok.length,
@@ -239,14 +246,14 @@ export function armRows(runs: ScoredRun[]): ArmRow[] {
 
 export function armTable(rows: ArmRow[]): string {
   const head = [
-    "Arm", "Scope", "Runs", "Failed", "Median s", "Slowest s", "Median setup s", "Median model s",
+    "Arm", "Kind", "Scope", "Runs", "Failed", "Median s", "Slowest s", "Median setup s", "Median model s",
     "Tool calls", "Pages read", "Pages found", "Index reads", "Links read this turn", "Links resolving", "Links not read",
     "Runs with no page read", "Cut off", "Input tokens", "Output tokens", "Unsourced MELOSYS keys", "USD",
   ];
   const lines = [`| ${head.join(" | ")} |`, `|${head.map(() => "---").join("|")}|`];
   for (const r of rows) {
     lines.push(`| ${[
-      r.arm, r.scope, r.runs, r.failed, r.medianS, r.slowestS, r.medianSetupS, r.medianModelS,
+      r.arm, r.kind, r.scope, r.runs, r.failed, r.medianS, r.slowestS, r.medianSetupS, r.medianModelS,
       r.toolCalls, r.pagesRead, r.pagesFound, r.indexReads, r.linksReadThisTurn, r.linksResolving, r.linksNotRead,
       r.runsNoPageRead, r.cutOff, r.inputTokens, r.outputTokens, r.unsourcedMelosysKeys,
       r.costUsd === null ? "—" : r.costUsd.toFixed(2),

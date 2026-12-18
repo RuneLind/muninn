@@ -8,6 +8,9 @@
  *   bun scripts/model-bench.ts run --bench <dir> --questions <file> --arms <file> --out <dir>
  *       [--copilot-login <login>] [--vertex-base-url <…/endpoints/openapi>] [--prod-ref <sha>] [--seed <n>] [--no-warmup]
  *
+ * A question is put as typed, or with `"kind": "analysis"` / `"jira-draft"` as
+ * the pod builds those turns (`src/benchmarks/model-bench/turn.ts`).
+ *
  * Every path but the checkout must be outside every git repo: the questions,
  * the pages and the answers stay on this machine. `run` needs a database
  * (`DATABASE_URL`, a throwaway one) and, in the environment, WIKI_MODEL_ROOTS,
