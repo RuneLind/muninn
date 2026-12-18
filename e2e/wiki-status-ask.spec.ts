@@ -232,17 +232,30 @@ test.beforeAll(async () => {
   await waitForOwnServer(server, `${BASE}/api/wiki/pages?wiki=${WIKI}`);
 });
 
-test.afterAll(async () => {
-  for (const p of [server, roServer, fake]) {
-    if (!p?.pid) continue;
+/** Stops a spawned process and waits until it has exited: SIGTERM to its group, SIGKILL after `graceMs`. */
+async function stopAndWait(p: ChildProcess | undefined, graceMs = 5_000): Promise<void> {
+  if (!p?.pid || p.exitCode !== null || p.signalCode !== null) return;
+  const exited = new Promise<void>((resolve) => p.once("exit", () => resolve()));
+  const signal = (sig: NodeJS.Signals) => {
     try {
-      process.kill(-p.pid, "SIGTERM");
+      process.kill(-p.pid!, sig);
     } catch {
-      p.kill("SIGTERM");
+      p.kill(sig);
     }
-  }
+  };
+  signal("SIGTERM");
+  const timer = setTimeout(() => signal("SIGKILL"), graceMs);
+  await exited;
+  clearTimeout(timer);
+}
+
+test.afterAll(async () => {
+  // The servers' agent turns write under `scratch` (the claude config's project folder) until they exit: removing it
+  // while one still runs failed with ENOTEMPTY on CI. So wait for the exits first; the retries cover a grandchild
+  // in its own process group that outlives its server by a moment.
+  await Promise.all([server, roServer, fake].map((p) => stopAndWait(p)));
   await sql?.end({ timeout: 2 });
-  if (scratch) await rm(scratch, { recursive: true, force: true });
+  if (scratch) await rm(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 });
 
 test.beforeEach(async ({ page }) => {
