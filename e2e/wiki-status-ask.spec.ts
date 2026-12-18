@@ -244,8 +244,10 @@ const groupAlive = (pid: number): boolean => {
 
 /**
  * Stops a spawned process and waits until its whole process group is gone: SIGTERM to the group, SIGKILL after
- * `graceMs`, and no wait past twice that. The leader's exit is not enough: a muninn exits about 10 ms after
- * SIGTERM without waiting for a running agent turn, whose CLI (a child in the same group) writes on for a while.
+ * `graceMs`, and no wait past twice that. The leader's exit is not enough: a muninn exits within about 0.1 s of
+ * SIGTERM without waiting for a running agent turn, whose CLI (a child in the same group) writes on after it
+ * (measured 0.3 s to 2.5 s more). `groupAlive` is also the check `afterAll` asserts, so a wrong answer from it
+ * passes both; a Linux container whose PID 1 reaps no orphans would read a zombie group as alive for the full wait.
  */
 async function stopGroup(p: ChildProcess | undefined, graceMs = 5_000): Promise<void> {
   const pid = p?.pid;
