@@ -22,7 +22,7 @@ const RETRY_DELAY_MS = 2000;
 const DEFAULT_MAX_TOOL_TURNS = 50;
 /** Requests left, the answer included, when the model is told to finish its lookups. */
 const WRAP_UP_REQUESTS_LEFT = 5;
-/** The whole answer when the last request still brought no text (`model-bench/spec.ts` matches it). */
+/** The whole answer when the last request brought no answer (`model-bench/spec.ts` matches it). */
 const EXCEEDED_ANSWER = "(Exceeded maximum tool call turns)";
 
 type ChatMessage =
@@ -105,7 +105,9 @@ export async function executePrompt(
     // and not in EXCEEDED_ANSWER. `turn > 0`: a limit of 1 leaves the prompt as it is.
     const requestsLeft = maxToolTurns - turn;
     const isLastRequest = requestsLeft === 1 && openaiTools.length > 0;
-    if (turn > 0 && (isLastRequest || requestsLeft === WRAP_UP_REQUESTS_LEFT)) {
+    if (turn > 0 && openaiTools.length > 0 && (isLastRequest || requestsLeft === WRAP_UP_REQUESTS_LEFT)) {
+      // Its own `user` message: at the end of the last tool result, gemini-4-neon
+      // ignored `tool_choice: "none"` and called a tool in 8 of 8 runs (0 of 8 this way).
       messages.push({ role: "user", content: toolLimitNotice(requestsLeft) });
       log.warn("Tool limit near: {left} of {max} requests left", {
         botName: botConfig.name,
@@ -166,9 +168,8 @@ export async function executePrompt(
       model: reportedModel || undefined,
     });
 
-    // No tool calls → we have the final answer. On the last request a server
-    // that ignored `tool_choice` may send calls beside the text: keep the text.
-    if (streamResult!.toolCalls.length === 0 || (isLastRequest && streamResult!.resultText.trim())) {
+    // No tool calls → we have the final answer
+    if (streamResult!.toolCalls.length === 0) {
       const wallClockMs = performance.now() - wallStart;
       log.info(
         "Completed in {durationMs}ms ({turns} turns, model: {model}, in: {inputTokens}, out: {outputTokens})",
@@ -197,7 +198,8 @@ export async function executePrompt(
       };
     }
 
-    // No request is left to read a result, so do not run the calls.
+    // The server ignored `tool_choice`. No request is left to read a result, and
+    // text beside a call is narration or reasoning, not an answer.
     if (isLastRequest) break;
 
     // Model wants to call tools — add assistant message with tool_calls
@@ -288,7 +290,7 @@ export async function executePrompt(
     }
   }
 
-  // The last request brought tool calls and no text.
+  // The last request still brought tool calls.
   log.warn("Exceeded max tool turns ({max})", {
     botName: botConfig.name,
     max: maxToolTurns,

@@ -35,7 +35,7 @@ let base: string;
 type Mode = "ok" | "unauthorized-once" | "unauthorized-always" | "forbidden" | "empty-then-ok" | "call-ping" | "always-ping";
 let mode: Mode = "ok";
 /** In "always-ping": what the server does with a request that says `tool_choice: "none"`. */
-let onToolChoiceNone: "answer" | "text-and-call" | "call" | "empty" = "answer";
+let onToolChoiceNone: "answer" | "text-and-call" | "reasoning-and-call" | "call" | "empty" = "answer";
 /** Each request's `tool_choice` (`null` when absent) and last message, in order. */
 let sentEnd: { toolChoice: unknown; role: string; content: string }[] = [];
 /** Every request the server saw, in order. */
@@ -103,7 +103,8 @@ beforeAll(() => {
           const none = body.tool_choice === "none";
           if (none && onToolChoiceNone === "answer") return answer("svar");
           if (none && onToolChoiceNone === "empty") return sse({ choices: [{ delta: {}, finish_reason: "stop" }] });
-          const text = none && onToolChoiceNone === "text-and-call" ? { content: "svar" } : {};
+          const text = none && onToolChoiceNone === "text-and-call" ? { content: "Jeg slår opp mer." }
+            : none && onToolChoiceNone === "reasoning-and-call" ? { reasoning_content: "I should ping once more" } : {};
           return sse({ choices: [{ delta: { ...text, ...calls }, finish_reason: "tool_calls" }] });
         }
         case "empty-then-ok":
@@ -138,6 +139,17 @@ function alive(pid: number): boolean {
 
 /** A distinct bot NAME per case: `loadToolsForBot` caches on it. */
 let botCounter = 0;
+
+/** Run `body` without the 2 s pauses between the connector's empty-response retries. */
+async function withoutRetryPause<T>(body: () => Promise<T>): Promise<T> {
+  const real = globalThis.setTimeout;
+  globalThis.setTimeout = ((fn: () => void, ms?: number) => real(fn, ms === 2000 ? 0 : ms)) as typeof setTimeout;
+  try {
+    return await body();
+  } finally {
+    globalThis.setTimeout = real;
+  }
+}
 function bot(overrides: Partial<BotConfig> = {}): BotConfig {
   return {
     name: `oc-test-${++botCounter}`,
@@ -195,7 +207,7 @@ describe("executePrompt over a real socket — static key path", () => {
   test("the empty-response retry loop still works (the LM Studio path)", async () => {
     mode = "empty-then-ok";
     delete process.env.OPENAI_API_KEY;
-    const { result } = await run(bot());
+    const { result } = await withoutRetryPause(() => run(bot()));
     expect(result.result).toBe("second try");
     expect(seen).toHaveLength(2);
   });
@@ -491,7 +503,9 @@ describe("executePrompt — a model that never stops calling tools", () => {
     expect(result.numTurns).toBe(7);
     expect(result.toolCalls).toHaveLength(6);
     expect(sentEnd.map((e) => e.toolChoice)).toEqual([null, null, null, null, null, null, "none"]);
+    // Its own `user` message: at the end of a tool result, gemini-4-neon still called a tool.
     expect(sentEnd.map((e) => e.role)).toEqual(["user", "tool", "user", "tool", "tool", "tool", "user"]);
+    expect(sentEnd.map((e) => e.content.includes("[Tool status]"))).toEqual([false, false, true, false, false, false, true]);
     expect(sentEnd[2]!.content).toBe(toolLimitNotice(5));
     expect(sentEnd[2]!.content).toContain("You have 4 rounds of tool calls left");
     expect(sentEnd[6]!.content).toBe(toolLimitNotice(1));
@@ -500,22 +514,26 @@ describe("executePrompt — a model that never stops calling tools", () => {
     expect(sentTools.every(Boolean)).toBe(true);
   }, 20_000);
 
-  test("a server that sends calls on the last request anyway: the text is the answer, and no call runs", async () => {
-    onToolChoiceNone = "text-and-call";
-    const { result } = await runWithLimit(3);
-    expect(result.result).toBe("svar");
-    expect(result.toolCalls).toHaveLength(2);
+  test("a server that sends calls on the last request anyway: no call runs, and the text beside them is no answer", async () => {
+    for (const shape of ["text-and-call", "reasoning-and-call", "call"] as const) {
+      onToolChoiceNone = shape;
+      const { result } = await runWithLimit(3);
+      expect([shape, result.result]).toEqual([shape, "(Exceeded maximum tool call turns)"]);
+      expect(result.toolCalls).toHaveLength(2);
+      expect(result.numTurns).toBe(3);
+    }
+  }, 20_000);
 
-    onToolChoiceNone = "call";
-    const { result: noText } = await runWithLimit(3);
-    expect(noText.result).toBe("(Exceeded maximum tool call turns)");
-    expect(noText.toolCalls).toHaveLength(2);
-    expect(noText.numTurns).toBe(3);
+  test("a bot without tools that still sends calls is told nothing about tool calls left", async () => {
+    const { result } = await runWithLimit(7, bot({ dir, toolsDisabled: true }));
+    expect(result.result).toBe("(Exceeded maximum tool call turns)");
+    expect(sentEnd).toHaveLength(7);
+    expect(sentEnd.some((e) => e.content.includes("[Tool status]"))).toBe(false);
   }, 20_000);
 
   test("an empty last response is reported as the limit, not as an empty answer", async () => {
     onToolChoiceNone = "empty";
-    const { result } = await runWithLimit(2);
+    const { result } = await withoutRetryPause(() => runWithLimit(2));
     expect(result.result).toBe("(Exceeded maximum tool call turns)");
   }, 20_000);
 
