@@ -100,7 +100,7 @@ test.beforeAll(async () => {
     report: [{
       page: "plans/cards.mdx", title: "Respond cards", plan_status: "in-flight", status_date: daysAgo(10), contentHash: null, drafts: [], code: null, answers: [], stale: { row: null, flags: [] },
       jira: [], untracked: [], flags: [],
-      prs: [{ repo: "example/app", number: 9, state: "MERGED", mergedAt: `${daysAgo(2)}T10:00:00Z`, url: "https://github.com/example/app/pull/9", inProd: null, firstProd: null }],
+      prs: [{ repo: "example/app", number: 9, state: "MERGED", mergedAt: `${daysAgo(2)}T10:00:00Z`, url: "https://github.com/example/app/pull/9", inProd: true, firstProd: { tag: "26.340.1", publishedAt: `${daysAgo(1)}T09:00:00Z` } }],
     }],
   };
   await writeFile(path.join(home, ".muninn", "status-sweep", `${WIKI}.json`), JSON.stringify(sweep), "utf8");
@@ -214,6 +214,24 @@ test.describe.serial("the Respond tab", () => {
     // Overview says the same of the same item, with the viewer's day: the next one in Oslo.
     await tab(page, "Overview").click();
     await expect(card(page).locator(".wiki-wm-need", { hasText: "Resume other" }).locator(".wiki-wm-ghnote")).toHaveText("GitHub: #7 merged 10.12");
+  });
+
+  // The stored sweep's release fact for a PR GitHub reports merged, and Done on a ranked row.
+  test("a ranked Needs you row says its merged PR is in prod, from the stored sweep, and its Done takes it off both tabs", async ({ page }) => {
+    const swept = { kind: "resume", title: "Resume other", pr: 9, state: "MERGED" as const, mergedAt: `${daysAgo(2)}T10:00:00Z`, asksForIt: false, repo: "example/app" };
+    await page.route((u) => u.pathname === "/api/wiki/work-map/checks", (route) => route.fulfill({ json: { ...CHECKS, needs: [...CHECKS.needs, swept] } }));
+    await openRespond(page);
+    const resume = item(page, "need:resume|Resume other");
+    const dm = (d: string) => `${d.slice(8, 10)}.${d.slice(5, 7)}`;
+    await expect(resume.locator(".wiki-rs-swept")).toHaveText(`In prod: #9 since ${dm(daysAgo(1))} (release 26.340.1)`);
+    await expect(resume.locator(".wiki-rs-swept")).toHaveAttribute("title", `From the status sweep of ${daysAgo(0)} 05:00: Status has the row, Sync its age`);
+    // The item is not overtaken: the merge is not its whole ask.
+    await expect(group(page, "overtaken").locator(".wiki-rs-row")).toHaveCount(1);
+    await resume.getByRole("button", { name: "Done" }).click();
+    await expect(item(page, "need:resume|Resume other")).toHaveCount(0);
+    await tab(page, "Overview").click();
+    await expect(card(page).locator(".wiki-wm-need")).toHaveCount(2);
+    await expect(card(page).locator(".wiki-wm-needs")).not.toContainText("Resume other");
   });
 
   test("Done on an overtaken item takes it off Respond and off Overview's Needs you", async ({ page }) => {

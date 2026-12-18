@@ -3102,8 +3102,8 @@ function buildWikiPageCss(): string {
     .wiki-rs-fact { margin-top: 3px; font-size: 12px; color: var(--tone-good); }
     .wiki-rs-action { margin-top: 3px; color: var(--text-primary); overflow-wrap: anywhere; }
     .wiki-rs-action::before { content: "→ "; color: var(--accent-light); }
-    .wiki-rs-ghnote { margin-top: 2px; font-size: 12px; color: var(--tone-info); overflow-wrap: anywhere; }
-    .wiki-rs-ghnote.done { color: var(--tone-good); }
+    .wiki-rs-ghnote, .wiki-rs-swept { margin-top: 2px; font-size: 12px; color: var(--tone-info); overflow-wrap: anywhere; }
+    .wiki-rs-ghnote.done, .wiki-rs-swept.done { color: var(--tone-good); }
     .wiki-rs-ghnote.warn { color: var(--tone-warn); font-weight: 600; }
     .wiki-rs-breakdown { margin-top: 4px; font-size: 12px; color: var(--text-secondary); overflow-wrap: anywhere; }
     /* A long reason wraps inside the card; its points never break. */

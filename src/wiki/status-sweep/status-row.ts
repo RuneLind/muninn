@@ -17,6 +17,8 @@ export interface StatusPr {
   mergedDay: string | null;
   /** The first published release that holds it. */
   release: string | null;
+  /** The day that release was published. */
+  releaseDay: string | null;
   /** true/false for a merged PR in a repo with releases; null unknown or not applicable. */
   inProd: boolean | null;
 }
@@ -72,6 +74,7 @@ export function sweptPrs(swept: unknown): StatusPr[] {
   return swept.prs.filter(isObj).flatMap((p) => {
     if (!str(p.repo) || (typeof p.number !== "number" && typeof p.number !== "string")) return [];
     const first = isObj(p.firstProd) ? str(p.firstProd.tag) : null;
+    const firstDay = isObj(p.firstProd) && first ? day(p.firstProd.publishedAt) : null;
     return [{
       id: `${p.repo}#${p.number}`,
       url: str(p.url),
@@ -79,6 +82,7 @@ export function sweptPrs(swept: unknown): StatusPr[] {
       state: str(p.state) ?? "?",
       mergedDay: day(p.mergedAt),
       release: first,
+      releaseDay: firstDay,
       inProd: typeof p.inProd === "boolean" ? p.inProd : null,
     }];
   });

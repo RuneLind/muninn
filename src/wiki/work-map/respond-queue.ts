@@ -31,6 +31,14 @@
  * 9. Groups: overtaken; cards in the `default` lane in their own group (the
  *    Take the default button); everything else by its score's band. Each group
  *    sorts by score, then title, then key.
+ * 10. What the sweep adds to a Needs you item, in any group, as lines of its
+ *     own: per PR that rule 2 reads as merged and whose entry names its repo,
+ *     the stored sweep's release state for that PR, from the first Status row
+ *     that lists it as merged: in a published release (with the first such
+ *     release and its day, where the sweep has them) or in none; a state the
+ *     sweep does not have adds nothing. Then the «Close the plan?» verdict of
+ *     the first of its pages that has one, naming the page when the item has
+ *     several. These move no score and no group; a card gets neither.
  */
 
 import { inboxBornMs } from "../decision-triage/inbox.ts";
@@ -79,7 +87,13 @@ export interface RespondStatusRow {
   relPath: string;
   title: string;
   verdicts: readonly { id: string; reason?: string }[];
-  prs: readonly { id: string; state: string; mergedDay: string | null }[];
+  prs: readonly { id: string; state: string; mergedDay: string | null; inProd?: boolean | null; release?: string | null; releaseDay?: string | null }[];
+}
+
+/** One line the stored sweep adds to a Needs you row (rule 10). */
+export interface RespondFact {
+  tone: "done" | "info";
+  text: string;
 }
 
 export interface QueueInput {
@@ -114,6 +128,8 @@ export interface RespondItem {
   score: Score;
   /** Rule 3's facts; set only in the overtaken group. */
   overtakenBy?: string[];
+  /** Rule 10's lines; absent when the sweep adds nothing. */
+  sweepFacts?: RespondFact[];
   /** A card's page's «Facts moved» verdict, with its own reason (the PR or Jira change and the day). */
   moved?: string;
 }
@@ -162,6 +178,27 @@ export function buildRespondQueue(input: QueueInput): RespondQueue {
     }
     return null;
   };
+  const sweptPr = new Map<string, RespondStatusRow["prs"][number]>();
+  for (const r of input.status ?? []) for (const p of r.prs) if (p.state === "MERGED" && !sweptPr.has(p.id.toLowerCase())) sweptPr.set(p.id.toLowerCase(), p);
+  // Rule 10.
+  const sweepFacts = (n: RespondNeed, entries: readonly RespondCheck[], prs: readonly Resolved[]): RespondFact[] => {
+    const out: RespondFact[] = [];
+    entries.forEach((e, k) => {
+      const p = prs[k]!.merged && e.repo ? sweptPr.get(`${e.repo}#${e.pr}`.toLowerCase()) : undefined;
+      if (p?.inProd === true) {
+        const since = factDay(p.releaseDay ?? null);
+        out.push({ tone: "done", text: `In prod: #${e.pr}${since ? " since " + since : ""}${p.release ? ` (release ${p.release})` : ""}` });
+      } else if (p?.inProd === false) out.push({ tone: "info", text: `Not in prod: #${e.pr} is in no published release yet` });
+    });
+    for (const rel of n.pages) {
+      const row = rowOf.get(normalizeRelPath(rel));
+      const close = row?.verdicts.find((v) => v.id === "close-plan");
+      if (!close) continue;
+      out.push({ tone: "info", text: `Close the plan?${close.reason ? " " + close.reason : ""}${n.pages.length > 1 ? ` (${row!.title})` : ""}` });
+      break;
+    }
+    return out;
+  };
   const score = (o: { due?: string; waits?: string; moved: string | null; effort: string | null; waited: number | null; click: string | null }): Score =>
     respondScore(
       { due: o.due ?? null, today: input.today, waits: o.waits ?? null, factsMoved: o.moved, effortState: o.effort, waitedDays: o.waited, oneClick: o.click },
@@ -181,7 +218,8 @@ export function buildRespondQueue(input: QueueInput): RespondQueue {
     const entries = (input.checks ?? []).filter((c) => needItemKey(c) === key);
     const prs = resolveChecks(entries, pageRows);
     const effort = (n.effort !== undefined ? effortState.get(n.effort) : undefined) ?? n.pages.map((r) => effortOfPage.get(normalizeRelPath(r))).find((s) => s !== undefined) ?? null;
-    const base = { key: `need:${key}`, need: i, needKey: key, kind: n.kind, title: n.title, pages: [...n.pages] };
+    const facts = sweepFacts(n, entries, prs);
+    const base = { key: `need:${key}`, need: i, needKey: key, kind: n.kind, title: n.title, pages: [...n.pages], ...(facts.length ? { sweepFacts: facts } : {}) };
     if (needStruck(entries)) {
       overtaken.push({ ...base, overtakenBy: prs.map((p) => p.fact), score: score({ due: n.due, waits: n.waits, moved: null, effort, waited: null, click: null }) });
       return;

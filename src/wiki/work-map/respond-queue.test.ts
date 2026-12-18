@@ -173,6 +173,83 @@ describe("buildRespondQueue", () => {
     expect(batch.find((c) => c.id === "D2")!.moved).toBeUndefined();
   });
 
+  describe("rule 10: what the sweep adds to a Needs you item", () => {
+    const need = { kind: "blocked", title: "t", pages: ["plans/a.mdx"] };
+    const swept = (over: Partial<RespondStatusRow["prs"][number]> = {}) => ({ id: "o/r#4", state: "MERGED", mergedDay: "2026-12-09", inProd: true, release: "26.327.1", releaseDay: "2026-11-24", ...over });
+    const factsOf = (over: Partial<QueueInput>) => {
+      const q = buildRespondQueue(input({ needs: [need], checks: [check("t", 4, "MERGED", "blocked", false)], status: [row("plans/a.mdx", [swept()])], ...over }));
+      return [...q.overtaken, ...q.bands.now, ...q.bands.week, ...q.bands.later].find((i) => i.needKey === "blocked|t")!.sweepFacts;
+    };
+
+    test("a merged PR in a published release: the first release and its day", () => {
+      expect(factsOf({})).toEqual([{ tone: "done", text: "In prod: #4 since 24.11 (release 26.327.1)" }]);
+    });
+
+    test("the release or its day missing is left out of the line; a state the sweep lacks adds nothing", () => {
+      const line = (over: Partial<RespondStatusRow["prs"][number]>) => factsOf({ status: [row("plans/a.mdx", [swept(over)])] })?.map((f) => f.text);
+      expect(line({ releaseDay: null })).toEqual(["In prod: #4 (release 26.327.1)"]);
+      expect(line({ release: null, releaseDay: null })).toEqual(["In prod: #4"]);
+      expect(factsOf({ status: [row("plans/a.mdx", [swept({ inProd: false, release: null, releaseDay: null })])] })).toEqual([{ tone: "info", text: "Not in prod: #4 is in no published release yet" }]);
+      expect(line({ inProd: null })).toBeUndefined();
+      expect(line({ inProd: undefined })).toBeUndefined();
+      expect(factsOf({ status: [] })).toBeUndefined();
+      expect(factsOf({ status: null })).toBeUndefined();
+    });
+
+    test("the PR is matched by repo and number in any case, on any Status row, and only where the sweep lists it merged", () => {
+      expect(factsOf({ status: [row("plans/other.mdx", [swept({ id: "O/R#4" })])] })?.[0]!.text).toBe("In prod: #4 since 24.11 (release 26.327.1)");
+      expect(factsOf({ checks: [check("t", 4, "MERGED", "blocked", false, "O/R")] })?.[0]!.text).toBe("In prod: #4 since 24.11 (release 26.327.1)");
+      expect(factsOf({ status: [row("plans/a.mdx", [swept({ id: "o/other#4" })])] })).toBeUndefined();
+      expect(factsOf({ status: [row("plans/a.mdx", [swept({ id: "o/r#40" })])] })).toBeUndefined();
+      expect(factsOf({ status: [row("plans/a.mdx", [swept({ state: "OPEN" })])] })).toBeUndefined();
+      // a row that lists it open does not hide a later row that lists it merged
+      expect(factsOf({ status: [row("plans/x.mdx", [swept({ state: "OPEN", inProd: null })]), row("plans/a.mdx", [swept()])] })).toHaveLength(1);
+    });
+
+    test("a PR GitHub does not report merged gets no line; an entry with no repo neither", () => {
+      expect(factsOf({ checks: [check("t", 4, "OPEN", "blocked", false)] })).toBeUndefined();
+      expect(factsOf({ checks: [check("t", 4, "CLOSED", "blocked", false)] })).toBeUndefined();
+      expect(factsOf({ checks: [check("t", 4, "MERGED", "blocked", false, null)] })).toBeUndefined();
+      expect(factsOf({ checks: [] })).toBeUndefined();
+      expect(factsOf({ checks: null })).toBeUndefined();
+      // GitHub did not answer: rule 2 takes the merge from the sweep on the item's page, and the release with it
+      expect(factsOf({ checks: [check("t", 4, null, "blocked", false)] })).toEqual([{ tone: "done", text: "In prod: #4 since 24.11 (release 26.327.1)" }]);
+      expect(factsOf({ checks: [check("t", 4, null, "blocked", false)], status: [row("plans/other.mdx", [swept()])] })).toBeUndefined();
+    });
+
+    test("each merged PR gets its own line, in the check's order; an overtaken item gets them too", () => {
+      const status = [row("plans/a.mdx", [swept(), swept({ id: "o/r#5", inProd: false, release: null, releaseDay: null })])];
+      const both = [check("t", 5, "MERGED", "blocked"), check("t", 4, "MERGED", "blocked")];
+      const q = buildRespondQueue(input({ needs: [need], checks: both, status }));
+      expect(q.overtaken[0]!.sweepFacts!.map((f) => f.text)).toEqual(["Not in prod: #5 is in no published release yet", "In prod: #4 since 24.11 (release 26.327.1)"]);
+    });
+
+    test("«Close the plan?» on the first of its pages that has it, after the PR lines; the page is named when the item has several", () => {
+      const close = (relPath: string, reason?: string): RespondStatusRow => ({ relPath, title: `T ${relPath}`, verdicts: [{ id: "close-plan", ...(reason ? { reason } : {}) }], prs: relPath === "plans/a.mdx" ? [swept()] : [] });
+      const reason = "TEST-1 «Ferdig» in Jira, and the plan is in-flight";
+      expect(factsOf({ status: [close("plans/a.mdx", reason)] })).toEqual([
+        { tone: "done", text: "In prod: #4 since 24.11 (release 26.327.1)" },
+        { tone: "info", text: `Close the plan? ${reason}` },
+      ]);
+      expect(factsOf({ checks: [], status: [close("plans/a.mdx")] })).toEqual([{ tone: "info", text: "Close the plan?" }]);
+      const two = { ...need, pages: ["plans/b.mdx", "plans/c.mdx", "plans/d.mdx"] };
+      const q = buildRespondQueue(input({ needs: [two], status: [row("plans/b.mdx", [], ["facts-moved"]), close("plans/d.mdx", "later"), close("plans/c.mdx", reason)] }));
+      expect(q.bands.later[0]!.sweepFacts).toEqual([{ tone: "info", text: `Close the plan? ${reason} (T plans/c.mdx)` }]);
+      const pair = buildRespondQueue(input({ needs: [{ ...need, pages: ["plans/b.mdx", "plans/c.mdx"] }], status: [close("plans/c.mdx", reason)] }));
+      expect(pair.bands.later[0]!.sweepFacts![0]!.text).toBe(`Close the plan? ${reason} (T plans/c.mdx)`);
+      // another page's verdict is not the item's
+      expect(factsOf({ checks: [], status: [close("plans/z.mdx", reason)] })).toBeUndefined();
+    });
+
+    test("the lines move no score and no group, and a card gets none", () => {
+      const plain = buildRespondQueue(input({ needs: [need], checks: [check("t", 4, "MERGED", "blocked", false)], status: [] }));
+      const withFacts = buildRespondQueue(input({ needs: [need], checks: [check("t", 4, "MERGED", "blocked", false)], status: [{ ...row("plans/a.mdx", [swept()]), verdicts: [{ id: "close-plan", reason: "r" }] }], cards: [card()] }));
+      expect(withFacts.bands.later.find((i) => i.needKey)!.score).toEqual(plain.bands.later[0]!.score);
+      expect(withFacts.overtaken).toEqual([]);
+      expect([...withFacts.bands.now, ...withFacts.bands.week, ...withFacts.bands.later].find((i) => i.card)!.sweepFacts).toBeUndefined();
+    });
+  });
+
   test("bands follow the score: Now from 55, This week from 35", () => {
     const efforts = [{ id: "e", state: "active", pages: [{ id: "plans/a.mdx" }] }];
     const q = buildRespondQueue(input({

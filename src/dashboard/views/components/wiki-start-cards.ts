@@ -1494,6 +1494,7 @@ function respondHtml(pages: readonly CardPage[], now: number): string {
       hrefFor: pageHref,
       pageTitle: titleOf,
       proseHtml: (s) => proseHtml(s, byKey, pageHref),
+      sweptAt: statusList.body?.sweptAt ?? null,
       missing: { ...missing, status: statusList.body ? null : statusList.failed ? "failed" : "reading" },
       view: { open: respondOpen, batch: respondBatch },
     },
