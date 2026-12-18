@@ -37,6 +37,8 @@ export interface RespondTabInput {
   pageTitle(rel: string): string;
   /** Escaped prose with `⟦relPath⟧` markers as page links (the card's `proseHtml`). */
   proseHtml(text: string): string;
+  /** When the stored sweep ran (`StatusListBody.sweptAt`), for the age of a row's sweep facts. */
+  sweptAt?: string | null;
   /** What the queue could not read, each said above the groups. `stale`: a failed read over an older answer still shown. */
   missing: {
     inbox: "reading" | { failed: string; stale: boolean } | null;
@@ -78,8 +80,12 @@ function rowHtml(it: RespondItem, i: RespondTabInput, band: RespondBand | "overt
           .map((n) => `<div class="wiki-rs-ghnote ${n.tone}">${esc(n.text)}</div>`)
           .join("")
       : "";
+  // The stored sweep's lines (the queue's rule 10), under GitHub's: a stored run, so older than that live check.
+  const sweptTitle = `From the status sweep${i.sweptAt ? " of " + i.sweptAt : ""}: Status has the row, Sync its age`;
+  const swept = (it.sweepFacts ?? []).map((f) => `<div class="wiki-rs-swept ${f.tone}" title="${esc(sweptTitle)}">${esc(f.text)}</div>`).join("");
+  // Every Needs you row: a ranked one whose ask the facts settled without saying so in its words leaves here too.
   const done =
-    band === "overtaken" && it.needKey !== undefined
+    it.needKey !== undefined
       ? `<button type="button" class="wiki-rs-done" data-rs-done="${esc(it.needKey)}" title="Mark done: it leaves this card for this run, as ✓ on Overview does">Done</button>`
       : "";
   const cls = band === "overtaken" || band === "default" ? "" : ` b-${band}`;
@@ -91,6 +97,7 @@ function rowHtml(it: RespondItem, i: RespondTabInput, band: RespondBand | "overt
     ask +
     notes +
     facts +
+    swept +
     breakdown +
     `</div>${done}</li>`
   );

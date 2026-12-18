@@ -47,7 +47,6 @@ describe("respondTabHtml", () => {
     expect(h).toContain('data-rs-group="overtaken"');
     expect(h).toContain("GitHub: #4 merged 09.12");
     expect(h).toContain('data-rs-done="decision|merge #4"');
-    expect(h.match(/data-rs-done=/g)).toHaveLength(1);
     expect(h.indexOf('data-rs-group="overtaken"')).toBeLessThan(h.indexOf('data-rs-group="later"'));
     expect(h).toContain("<i>need 0</i>");
   });
@@ -61,7 +60,7 @@ describe("respondTabHtml", () => {
     const row = (key: string) => new RegExp(`<li class="wiki-rs-row" data-rs-item="${key}">[\\s\\S]*?</li>`).exec(h)![0];
     // The action is the caller's HTML; a note is text, escaped here. Both sit under the kind and page line.
     expect(row("need:decision\\|pick")).toMatch(
-      /<div class="wiki-rs-sub">.*?<\/div><div class="wiki-rs-action"><a href="\/x">Pick<\/a> the rest<\/div><div class="wiki-rs-ghnote info">GitHub: #9 merged 7\.12 &lt;b&gt;<\/div><div class="wiki-rs-ghnote warn">GitHub: #8 closed without merge<\/div><\/div><\/li>$/,
+      /<div class="wiki-rs-sub">.*?<\/div><div class="wiki-rs-action"><a href="\/x">Pick<\/a> the rest<\/div><div class="wiki-rs-ghnote info">GitHub: #9 merged 7\.12 &lt;b&gt;<\/div><div class="wiki-rs-ghnote warn">GitHub: #8 closed without merge<\/div><\/div><button type="button" class="wiki-rs-done" data-rs-done="decision\|pick"[^>]*>Done<\/button><\/li>$/,
     );
     expect(row("need:resume\\|bare")).not.toMatch(/wiki-rs-action|wiki-rs-ghnote/);
     expect(row("card:plans/a.mdx#O1")).not.toMatch(/wiki-rs-action|wiki-rs-ghnote/);
@@ -78,6 +77,32 @@ describe("respondTabHtml", () => {
     );
     expect(h).toContain('<div class="wiki-rs-action">Merge #4.</div><div class="wiki-rs-fact">GitHub: #4 merged 09.12</div>');
     expect(h).not.toContain("wiki-rs-ghnote");
+  });
+
+  test("every Needs you row has a Done keyed on the item, in a band too; a card row has none", () => {
+    const h = html({ needs: [{ kind: "verify", title: "a <b>", pages: [] }, { kind: "followup", title: "b", pages: [] }], cards: [card("O1", { lane: "ask" }), card("O2")] });
+    expect(h.match(/data-rs-done="[^"]*"/g)).toEqual(['data-rs-done="verify|a &lt;b&gt;"', 'data-rs-done="followup|b"']);
+    expect(h).not.toContain('data-rs-group="overtaken"');
+  });
+
+  test("the sweep's lines follow GitHub's on a band row and the merge fact on an overtaken one, each with the sweep's time", () => {
+    const status = [{ relPath: "plans/a.mdx", title: "Plan <A>", verdicts: [{ id: "close-plan", reason: "TEST-1 «Ferdig» in Jira, and the plan is in-flight <b>" }], prs: [{ id: "o/r#4", state: "MERGED", mergedDay: "2026-12-09", inProd: true, release: "26.327.1", releaseDay: "2026-11-24" }] }];
+    const merged = (asksForIt: boolean) => ({ kind: "blocked", title: "wait for #4", pr: 4, state: "MERGED", mergedAt: "2026-12-09T08:00:00Z", asksForIt, repo: "o/r" });
+    const needs = [{ kind: "blocked", title: "wait for #4", pages: ["plans/a.mdx"] }];
+    const row = (h: string) => /<li class="wiki-rs-row" data-rs-item="need:blocked\|wait for #4">[\s\S]*?<\/li>/.exec(h)![0];
+    const T = 'title="From the status sweep of 2026-12-18 04:08: Status has the row, Sync its age"';
+    const lines = `<div class="wiki-rs-swept done" ${T}>In prod: #4 since 24.11 (release 26.327.1)</div><div class="wiki-rs-swept info" ${T}>Close the plan? TEST-1 «Ferdig» in Jira, and the plan is in-flight &lt;b&gt;</div>`;
+    const band = row(html({ needs, checks: [merged(false)], status }, {}, { sweptAt: "2026-12-18 04:08", needNotes: () => [{ tone: "info", text: "GitHub: #4 merged 09.12" }] }));
+    expect(band).toContain(`<div class="wiki-rs-ghnote info">GitHub: #4 merged 09.12</div>${lines}</div><button`);
+    const over = row(html({ needs, checks: [merged(true)], status }, {}, { sweptAt: "2026-12-18 04:08" }));
+    expect(over).toContain(`<div class="wiki-rs-fact">GitHub: #4 merged 09.12</div>${lines}</div><button`);
+    // an open score breakdown comes after the sweep's lines, never between GitHub's and them
+    const opened = row(html({ needs, checks: [merged(false)], status }, { open: new Set(["need:blocked|wait for #4"]) }, { sweptAt: "2026-12-18 04:08" }));
+    expect(opened).toContain(`${lines}<div class="wiki-rs-breakdown">`);
+    // no sweep time in hand: the line still says where it is from
+    expect(row(html({ needs, checks: [merged(false)], status }))).toContain('title="From the status sweep: Status has the row, Sync its age"');
+    // nothing from the sweep: no line
+    expect(row(html({ needs, checks: [merged(false)] }))).not.toContain("wiki-rs-swept");
   });
 
   test("a waits page marker reads as the page's title in the score's parts, as Overview's prose renders it", () => {

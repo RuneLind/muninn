@@ -74,6 +74,8 @@
  * line it reads, then the value).
  */
 
+import { CLOSABLE_PLAN_STATUSES } from "./open-statuses.ts";
+
 export const VERDICT_IDS = ["close-plan", "jira-done", "line-behind", "prod-claim", "jira-behind", "facts-moved", "pr-not-on-page", "quiet"] as const;
 export type VerdictId = (typeof VERDICT_IDS)[number];
 
@@ -134,7 +136,7 @@ const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
 
 export const DONE_STATUSES: ReadonlySet<string> = new Set(["Ferdig", "Lukket", "Produksjonsatt"]);
 /** The statuses Close and Jira task done may fire on (never `proposed`). */
-const CLOSABLE: ReadonlySet<string> = new Set(["in-flight", "blocked", "ready"]);
+const CLOSABLE = CLOSABLE_PLAN_STATUSES;
 /** The Jira row sources that are own keys to muninn; `fallback` and `mention` are not. */
 export const OWN_SOURCES: ReadonlySet<string> = new Set(["owns", "strong"]);
 /** A key the Jira snapshot does not hold. */
