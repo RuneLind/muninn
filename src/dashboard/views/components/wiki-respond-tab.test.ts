@@ -96,6 +96,9 @@ describe("respondTabHtml", () => {
     expect(band).toContain(`<div class="wiki-rs-ghnote info">GitHub: #4 merged 09.12</div>${lines}</div><button`);
     const over = row(html({ needs, checks: [merged(true)], status }, {}, { sweptAt: "2026-12-18 04:08" }));
     expect(over).toContain(`<div class="wiki-rs-fact">GitHub: #4 merged 09.12</div>${lines}</div><button`);
+    // an open score breakdown comes after the sweep's lines, never between GitHub's and them
+    const opened = row(html({ needs, checks: [merged(false)], status }, { open: new Set(["need:blocked|wait for #4"]) }, { sweptAt: "2026-12-18 04:08" }));
+    expect(opened).toContain(`${lines}<div class="wiki-rs-breakdown">`);
     // no sweep time in hand: the line still says where it is from
     expect(row(html({ needs, checks: [merged(false)], status }))).toContain('title="From the status sweep: Status has the row, Sync its age"');
     // nothing from the sweep: no line

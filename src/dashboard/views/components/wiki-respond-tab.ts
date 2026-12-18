@@ -80,7 +80,7 @@ function rowHtml(it: RespondItem, i: RespondTabInput, band: RespondBand | "overt
           .map((n) => `<div class="wiki-rs-ghnote ${n.tone}">${esc(n.text)}</div>`)
           .join("")
       : "";
-  // The stored sweep's lines (the queue's rule 10), under GitHub's: up to a day older than those.
+  // The stored sweep's lines (the queue's rule 10), under GitHub's: a stored run, so older than that live check.
   const sweptTitle = `From the status sweep${i.sweptAt ? " of " + i.sweptAt : ""}: Status has the row, Sync its age`;
   const swept = (it.sweepFacts ?? []).map((f) => `<div class="wiki-rs-swept ${f.tone}" title="${esc(sweptTitle)}">${esc(f.text)}</div>`).join("");
   // Every Needs you row: a ranked one whose ask the facts settled without saying so in its words leaves here too.
