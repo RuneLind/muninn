@@ -8,6 +8,9 @@ interface ParsedToolCall {
   id: string;
   name: string;
   arguments: string;
+  /** Provider data on the call, sent back unchanged with it. Gemini 3 and later put the
+   *  thought signature here and answer 400 when a tool call comes back without it. */
+  extraContent?: unknown;
 }
 
 /**
@@ -93,10 +96,7 @@ export async function doStreamRequest(
   let reasoningEnded = false;
 
   // Track tool calls from the model
-  const pendingToolCalls = new Map<
-    number,
-    { id: string; name: string; arguments: string }
-  >();
+  const pendingToolCalls = new Map<number, ParsedToolCall>();
 
   try {
     while (true) {
@@ -174,12 +174,15 @@ export async function doStreamRequest(
           if (delta?.tool_calls) {
             for (const tc of delta.tool_calls) {
               const idx = tc.index ?? 0;
+              // null is treated as absent, so it is never echoed back as a field.
+              const extraContent: unknown = tc.extra_content ?? undefined;
               if (tc.function?.name || tc.id) {
                 const existing = pendingToolCalls.get(idx);
                 pendingToolCalls.set(idx, {
                   id: tc.id ?? existing?.id ?? `call_${idx}`,
                   name: tc.function?.name ?? existing?.name ?? "",
                   arguments: (existing?.arguments ?? "") + (tc.function?.arguments ?? ""),
+                  ...(existing?.extraContent !== undefined ? { extraContent: existing.extraContent } : {}),
                 });
               } else if (tc.function?.arguments) {
                 const existing = pendingToolCalls.get(idx);
@@ -187,6 +190,9 @@ export async function doStreamRequest(
                   existing.arguments += tc.function.arguments;
                 }
               }
+              // A later chunk may carry only the call's extra_content.
+              const target = pendingToolCalls.get(idx);
+              if (target && extraContent !== undefined) target.extraContent = extraContent;
             }
           }
 
