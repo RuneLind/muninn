@@ -277,8 +277,8 @@ test.describe.serial("the Respond tab", () => {
       for (const r of body.rows) if (r.relPath === "plans/cards.mdx") r.verdicts.push({ id: "close-plan", label: "Close the plan?", reason: "TEST-1 «Ferdig» in Jira, and the plan is in-flight" });
       return route.fulfill({ response: res, json: body });
     });
-    // The write is answered here: the spec's wiki keeps its page, and the row's own answer is what the card patches in.
-    await page.route((u) => u.pathname === "/api/wiki/plan-status", (route) => route.fulfill({ json: { ok: true, planStatus: "shipped", statusDate: daysAgo(0), hash: "0".repeat(64) } }));
+    // The write is answered here, in the real route's 200 shape: the spec's wiki keeps its page, and the row's own answer is what the card patches in.
+    await page.route((u) => u.pathname === "/api/wiki/plan-status", (route) => route.fulfill({ json: { relPath: "plans/cards.mdx", written: true, planStatus: "shipped", statusDate: daysAgo(0), hash: "0".repeat(64) } }));
     await openRespond(page);
     const followup = item(page, "need:followup|Answer fag on ⟦plans/cards.mdx⟧");
     await expect(followup.locator(".wiki-rs-swept")).toHaveText(["Close the plan? TEST-1 «Ferdig» in Jira, and the plan is in-flight"]);

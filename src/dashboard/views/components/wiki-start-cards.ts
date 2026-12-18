@@ -1417,8 +1417,9 @@ function setWorkTab(tab: WorkTab): void {
 /** Items whose score breakdown is open, by queue key. */
 const respondOpen = new Set<string>();
 let respondBatch: BatchView = { phase: "idle" };
-/** Counts the card's changes that put another control under the pointer (the batch's steps, a Respond Done or an
- *  Overview ✓ that removes its row); `batchSeqStep` is the count at the current click sequence's first press. */
+/** Counts three of the card's changes that put another control under the pointer: the batch's steps, a Respond Done
+ *  and an Overview ✓ that removes its row. Not counted yet: a «+N more» that a link replaces. `batchSeqStep` is the
+ *  count at the current click sequence's first press. */
 let batchStepNo = 0;
 let batchSeqStep = 0;
 
