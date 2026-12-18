@@ -237,6 +237,15 @@ describe("buildRespondQueue", () => {
       expect(q.bands.later[0]!.sweepFacts).toEqual([{ tone: "info", text: `Close the plan? ${reason} (T plans/c.mdx)` }]);
       const pair = buildRespondQueue(input({ needs: [{ ...need, pages: ["plans/b.mdx", "plans/c.mdx"] }], status: [close("plans/c.mdx", reason)] }));
       expect(pair.bands.later[0]!.sweepFacts![0]!.text).toBe(`Close the plan? ${reason} (T plans/c.mdx)`);
+      // Fix round 1 batch 1: a plan closed from the Status tab keeps its row and its verdicts until the next read
+      const closed = (planStatus: string | null) => factsOf({ checks: [], status: [{ ...close("plans/a.mdx", reason), planStatus }] })?.map((f) => f.text);
+      expect(["shipped", "superseded", "abandoned", "proposed", "anything else"].map(closed)).toEqual([undefined, undefined, undefined, undefined, undefined]);
+      expect(["in-flight", "blocked", "ready"].map(closed)).toEqual([[`Close the plan? ${reason}`], [`Close the plan? ${reason}`], [`Close the plan? ${reason}`]]);
+      // a status the row does not carry leaves the verdict standing
+      expect(closed(null)).toEqual([`Close the plan? ${reason}`]);
+      // a closed first page does not hide a later page's verdict
+      const later = buildRespondQueue(input({ needs: [{ ...need, pages: ["plans/b.mdx", "plans/c.mdx"] }], status: [{ ...close("plans/b.mdx", "old"), planStatus: "shipped" }, close("plans/c.mdx", reason)] }));
+      expect(later.bands.later[0]!.sweepFacts![0]!.text).toBe(`Close the plan? ${reason} (T plans/c.mdx)`);
       // another page's verdict is not the item's
       expect(factsOf({ checks: [], status: [close("plans/z.mdx", reason)] })).toBeUndefined();
     });

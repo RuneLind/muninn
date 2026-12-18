@@ -234,6 +234,27 @@ test.describe.serial("the Respond tab", () => {
     await expect(card(page).locator(".wiki-wm-needs")).not.toContainText("Resume other");
   });
 
+  // Fix round 1 batch 1: a Done removes its row, so the next row's Done lands under the pointer.
+  test("a double click on a row's Done drops that row only: the second press does not reach the row that moved up", async ({ page }) => {
+    // Two Needs you rows next to each other in one band.
+    await page.route((u) => u.pathname === "/api/wiki/work-map", async (route) => {
+      const res = await route.fetch();
+      const body = (await res.json()) as { map: { needsYou: unknown[] } };
+      body.map.needsYou.push({ title: "Resume more", kind: "resume", why: "", action: "", pages: ["plans/other.mdx"] });
+      await route.fulfill({ response: res, json: body });
+    });
+    await openRespond(page);
+    const rows = group(page, "later").locator(".wiki-rs-row");
+    await expect(rows.nth(1)).toHaveAttribute("data-rs-item", "need:resume|Resume more");
+    await expect(rows.nth(2)).toHaveAttribute("data-rs-item", "need:resume|Resume other");
+    await item(page, "need:resume|Resume more").getByRole("button", { name: "Done" }).dblclick();
+    await expect(item(page, "need:resume|Resume more")).toHaveCount(0);
+    await expect(item(page, "need:resume|Resume other")).toBeVisible();
+    // A single click after it still works.
+    await item(page, "need:resume|Resume other").getByRole("button", { name: "Done" }).click();
+    await expect(item(page, "need:resume|Resume other")).toHaveCount(0);
+  });
+
   test("Done on an overtaken item takes it off Respond and off Overview's Needs you", async ({ page }) => {
     await openRespond(page);
     await group(page, "overtaken").getByRole("button", { name: "Done" }).click();

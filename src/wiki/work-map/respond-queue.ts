@@ -37,12 +37,16 @@
  *     that lists it as merged: in a published release (with the first such
  *     release and its day, where the sweep has them) or in none; a state the
  *     sweep does not have adds nothing. Then the «Close the plan?» verdict of
- *     the first of its pages that has one, naming the page when the item has
- *     several. These move no score and no group; a card gets neither.
+ *     the first of its pages that has one and whose row still reads a status
+ *     the verdict holds for (a write from the Status tab changes the row's
+ *     status and keeps its verdicts until the next read; a row with no status
+ *     counts), naming the page when the item has several. These move no score
+ *     and no group; a card gets neither.
  */
 
 import { inboxBornMs } from "../decision-triage/inbox.ts";
 import { normalizeRelPath } from "../rel-path.ts";
+import { CLOSABLE_PLAN_STATUSES } from "../status-sweep/open-statuses.ts";
 import { needStruck } from "./need-strike.ts";
 import { respondScore, DUE_SCORED, type RespondBand, type Score } from "./respond-score.ts";
 
@@ -86,6 +90,8 @@ export interface RespondCheck {
 export interface RespondStatusRow {
   relPath: string;
   title: string;
+  /** The page's status as the row reads it now; a write from the Status tab changes it before the verdicts are read again. */
+  planStatus?: string | null;
   verdicts: readonly { id: string; reason?: string }[];
   prs: readonly { id: string; state: string; mergedDay: string | null; inProd?: boolean | null; release?: string | null; releaseDay?: string | null }[];
 }
@@ -193,7 +199,7 @@ export function buildRespondQueue(input: QueueInput): RespondQueue {
     for (const rel of n.pages) {
       const row = rowOf.get(normalizeRelPath(rel));
       const close = row?.verdicts.find((v) => v.id === "close-plan");
-      if (!close) continue;
+      if (!close || (typeof row!.planStatus === "string" && !CLOSABLE_PLAN_STATUSES.has(row!.planStatus))) continue;
       out.push({ tone: "info", text: `Close the plan?${close.reason ? " " + close.reason : ""}${n.pages.length > 1 ? ` (${row!.title})` : ""}` });
       break;
     }

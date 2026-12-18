@@ -1415,7 +1415,8 @@ function setWorkTab(tab: WorkTab): void {
 /** Items whose score breakdown is open, by queue key. */
 const respondOpen = new Set<string>();
 let respondBatch: BatchView = { phase: "idle" };
-/** Counts the batch's step changes; `batchSeqStep` is the count at the current click sequence's first press. */
+/** Counts the Respond tab's changes that put another control under the pointer (the batch's steps, a Done that
+ *  removes its row); `batchSeqStep` is the count at the current click sequence's first press. */
 let batchStepNo = 0;
 let batchSeqStep = 0;
 
@@ -1541,7 +1542,9 @@ function handleRespondClick(target: Element): boolean {
     if (!respondOpen.delete(key)) respondOpen.add(key);
     paintWorkCard({ sel: `[data-rs-score="${CSS.escape(key)}"]` });
   } else if (el.hasAttribute("data-rs-done")) {
-    // The same store as Overview's ✓: the item leaves both for this run.
+    // The same store as Overview's ✓: the item leaves both for this run. Its row goes and the next row's Done
+    // moves under the pointer, so a later press of this click sequence is swallowed (`initStartCards`).
+    batchStepNo++;
     writeDoneRaw(writeDone(readDoneRaw(), workBody.map.runAtMs, el.getAttribute("data-rs-done")!, true));
     paintWorkCard({ sel: "#" + workTabId("respond") });
   } else {
