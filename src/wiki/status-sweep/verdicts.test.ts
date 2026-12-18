@@ -213,7 +213,9 @@ describe("the two halves, on a real page text", () => {
 describe("the row around the verdicts", () => {
   test("the facts summary: PRs with merge day and release, own and fallback keys with status and change day", () => {
     const r = row("two-own-keys");
-    expect(sweptPrs(r)).toEqual([{ id: "example/app#11", url: "https://github.com/example/app/pull/11", title: "TEST-101: first part", state: "MERGED", mergedDay: "2026-12-03", release: "26.338.1", releaseDay: "2026-12-04", inProd: true }]);
+    expect(sweptPrs(r)).toEqual([{ id: "example/app#11", url: "https://github.com/example/app/pull/11", title: "TEST-101: first part", state: "MERGED", mergedDay: "2026-12-03", release: "26.338.1", releaseDay: "2026-12-04", inProd: true, noProd: false }]);
+    const flag = (noProd: unknown) => sweptPrs({ prs: [{ repo: "o/r", number: 1, state: "MERGED", inProd: null, noProd }] })[0]!.noProd;
+    expect([flag(true), flag(false), flag(undefined), flag("true"), flag(1)]).toEqual([true, false, false, false, false]);
     // the release's day is read only with its tag, and only from a day
     const pr = (firstProd: unknown) => sweptPrs({ prs: [{ repo: "o/r", number: 1, state: "MERGED", inProd: true, firstProd }] })[0]!;
     expect([pr({ tag: "t1", publishedAt: "2026-12-04T08:00:00Z" }).releaseDay, pr({ tag: "t1", publishedAt: "soon" }).releaseDay, pr({ publishedAt: "2026-12-04T08:00:00Z" }).releaseDay, pr(null).releaseDay]).toEqual(["2026-12-04", null, null, null]);
