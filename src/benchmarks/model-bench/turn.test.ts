@@ -3,7 +3,7 @@ import { DEFAULT_JIRA_ANALYSIS_PROMPT } from "../../jira/analysis-prompt.ts";
 import { BUG_TEMPLATE } from "../../jira/templates.ts";
 import { buildThreadTurnInstruction, isJiraTurnLine } from "../../jira/thread-draft.ts";
 import type { BenchQuestion } from "./spec.ts";
-import { buildTurn, finishAnswer } from "./turn.ts";
+import { BENCH_USERNAME, buildTurn, finishAnswer, sendTurn, type SendParams } from "./turn.ts";
 
 const q = (over: Partial<BenchQuestion>): BenchQuestion =>
   ({ id: "C1", text: "Tittel: oppdiktet feil", kind: "question", findings: [], runs: 1, dateDependent: false, folder: "main", ...over });
@@ -49,5 +49,36 @@ describe("finishAnswer", () => {
 
   test("other answers are kept as they came, with no flags", () => {
     expect(finishAnswer(q({ kind: "analysis" }), "```\nx\n```\n")).toEqual({ answer: "```\nx\n```\n" });
+  });
+});
+
+describe("sendTurn", () => {
+  const send = async (question: BenchQuestion, userId: string) => {
+    const calls: Array<[string, Record<string, unknown>]> = [];
+    await sendTurn(
+      buildTurn(question, undefined),
+      { userId, threadId: "t1", botConfig: { name: "melosys" }, config: {}, say: async () => {}, setStatus: async () => {} } as unknown as SendParams,
+      {
+        saveMessage: async (p) => (calls.push(["save", { ...p }]), "m"),
+        processMessage: async (p) => (calls.push(["send", { ...p }]), undefined),
+      },
+    );
+    return calls;
+  };
+
+  test("a draft saves its history in order, then sends the turn with the template instruction", async () => {
+    const calls = await send(draft, "u1");
+    expect(calls.map(([what, p]) => [what, p.role, p.content ?? p.text, p.threadId])).toEqual([
+      ["save", "user", "Tittel: oppdiktet feil", "t1"],
+      ["save", "assistant", "Oppdiktet analyse.", "t1"],
+      ["send", undefined, "Lag Jira-sak (bug, skisse).", "t1"],
+    ]);
+    expect(calls[2]![1]).toMatchObject({ turnInstruction: buildTurn(draft, undefined).turnInstruction!, skipExtractions: true, platform: "web" });
+  });
+
+  test("the name in the prompt is the same for every arm, so no answer can name its arm", async () => {
+    const names = async (userId: string) => (await send(draft, userId)).map(([, p]) => p.username);
+    expect(await names("modelbench-flash38-C1")).toEqual(await names("modelbench-neon-C1"));
+    expect(await names("modelbench-neon-C1")).toEqual([BENCH_USERNAME, BENCH_USERNAME, BENCH_USERNAME]);
   });
 });

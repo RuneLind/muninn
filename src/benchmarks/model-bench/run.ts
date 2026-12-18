@@ -12,13 +12,12 @@
 
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { processMessage } from "../../core/message-processor.ts";
+import type { processMessage } from "../../core/message-processor.ts";
 import { discoverAllBots, type BotConfig } from "../../bots/config.ts";
 import { loadConfig, type Config } from "../../config.ts";
 import { setupLogging } from "../../logging.ts";
 import { ensureUser } from "../../db/users.ts";
 import { createThread } from "../../db/threads.ts";
-import { saveMessage } from "../../db/messages.ts";
 import { closeDb, initDb } from "../../db/client.ts";
 import { getCopilotClient } from "../../ai/connectors/copilot-sdk.ts";
 import { assertVertexEndpointAllowed, isVertexEndpoint, vertexTokens } from "../../ai/vertex-access.ts";
@@ -31,7 +30,7 @@ import { CaptureTracer, SpanCapture, instrumentCopilotClient } from "./capture.t
 import { armRows, armTable, measureRun, normaliseToolName, type RunMeasures, type ScoredRun } from "./measures.ts";
 import { billedOutputTokens, startVertexProxy, wasCutOff, type ProxyRecord, type VertexProxy } from "./vertex-proxy.ts";
 import { buildBlindFiles } from "./blind.ts";
-import { buildTurn, finishAnswer } from "./turn.ts";
+import { buildTurn, finishAnswer, sendTurn, BENCH_USERNAME } from "./turn.ts";
 import type { JiraMarkdownFlag } from "../../jira/wire.ts";
 import { runProc } from "../../utils/run-proc.ts";
 
@@ -203,9 +202,10 @@ export async function runRound(opts: RoundOptions): Promise<{ roundDir: string }
 
   const byId = new Map(questions.map((q) => [q.id, q]));
   const blind = buildBlindFiles(
-    records.filter((r) => !r.warmup && r.run === 1).map((r) => ({
-      questionId: r.questionId, questionText: byId.get(r.questionId)!.text, findings: byId.get(r.questionId)!.findings, arm: r.arm, answer: r.answer, failed: r.failed,
-    })),
+    records.filter((r) => !r.warmup && r.run === 1).map((r) => {
+      const q = byId.get(r.questionId)!;
+      return { questionId: r.questionId, questionText: q.text, given: q.draft?.analysis, findings: q.findings, arm: r.arm, answer: r.answer, failed: r.failed };
+    }),
     seed,
   );
   writeFileSync(join(roundDir, "blind-review.md"), blind.review);
@@ -225,13 +225,10 @@ async function runOne(args: {
   const { arm, step, bot, config, capture, proxy } = args;
   const tag = `${arm.id}/${step.q.id}/${step.warmup ? "warmup" : step.run}/${Date.now()}`;
   const userId = `modelbench-${arm.id}-${step.q.id}-${step.warmup ? "w" : step.run}-${Date.now()}`;
-  await ensureUser({ id: userId, username: userId, platform: "web" });
+  await ensureUser({ id: userId, username: BENCH_USERNAME, platform: "web" });
   const thread = await createThread(userId, bot.name, "main");
   const tracer = new CaptureTracer(capture, "model_bench", { botName: bot.name, userId, username: userId, platform: "web" });
   const turn = buildTurn(step.q, bot.prompts);
-  for (const m of turn.history) {
-    await saveMessage({ userId, botName: bot.name, username: userId, role: m.role, content: m.content, platform: "web", threadId: thread.id });
-  }
   proxy?.setTag(tag);
 
   const said: string[] = [];
@@ -239,12 +236,8 @@ async function runOne(args: {
   const startedAt = new Date().toISOString();
   let result: Awaited<ReturnType<typeof processMessage>>;
   try {
-    result = await processMessage({
-      text: turn.text,
-      ...(turn.turnInstruction ? { turnInstruction: turn.turnInstruction } : {}),
+    result = await sendTurn(turn, {
       userId,
-      username: userId,
-      platform: "web",
       botConfig: bot,
       config,
       say: async (m) => void said.push(m),
@@ -254,7 +247,6 @@ async function runOne(args: {
         if (u.model && !usageModels.includes(u.model)) usageModels.push(u.model);
       },
       tracer,
-      skipExtractions: true,
     });
     tracer.finish(result ? "ok" : "error");
   } catch (err) {

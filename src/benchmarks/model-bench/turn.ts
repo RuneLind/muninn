@@ -4,6 +4,8 @@
  */
 
 import type { BotPrompts } from "../../bots/config.ts";
+import { processMessage, type ProcessMessageParams } from "../../core/message-processor.ts";
+import { saveMessage } from "../../db/messages.ts";
 import { jiraAnalysisPrompt, jiraAnalysisTurnText } from "../../jira/analysis-prompt.ts";
 import { checkJiraMarkdown } from "../../jira/markdown-check.ts";
 import { stripJiraWrappingFence } from "../../jira/prompt.ts";
@@ -35,6 +37,32 @@ export function buildTurn(q: BenchQuestion, prompts: BotPrompts | undefined): Be
     };
   }
   return { text: q.text, history: [] };
+}
+
+/** The name the model is told: one for every arm, because an answer may repeat it. */
+export const BENCH_USERNAME = "Saksbehandler";
+
+export type SendParams = Omit<ProcessMessageParams, "text" | "username" | "turnInstruction" | "platform" | "skipExtractions" | "threadId"> & { threadId: string };
+
+/** Saves the turn's history on the thread, then sends the turn. */
+export async function sendTurn(
+  turn: BenchTurn,
+  params: SendParams,
+  io = { saveMessage, processMessage },
+): ReturnType<typeof processMessage> {
+  const { userId, threadId, botConfig } = params;
+  const username = BENCH_USERNAME;
+  for (const m of turn.history) {
+    await io.saveMessage({ userId, botName: botConfig.name, username, role: m.role, content: m.content, platform: "web", threadId });
+  }
+  return io.processMessage({
+    ...params,
+    username,
+    text: turn.text,
+    ...(turn.turnInstruction ? { turnInstruction: turn.turnInstruction } : {}),
+    platform: "web",
+    skipExtractions: true,
+  });
 }
 
 /**

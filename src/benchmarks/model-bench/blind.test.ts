@@ -45,4 +45,12 @@ describe("buildBlindFiles", () => {
     expect(q2.match(/^Grade: $/gm)).toHaveLength(arms.length);
     expect(q2).not.toContain("Findings:");
   });
+
+  test("material given with the question is shown once, above the answers", () => {
+    const given = answers.map((a) => (a.questionId === "Q1" ? { ...a, given: "Oppdiktet analyse." } : a));
+    const { review } = buildBlindFiles(given, 1);
+    expect(review.split("Oppdiktet analyse.")).toHaveLength(2);
+    expect(review.indexOf("Oppdiktet analyse.")).toBeLessThan(review.indexOf("### Q1 "));
+    expect(review.match(/^Given to every model:$/gm)).toHaveLength(1);
+  });
 });

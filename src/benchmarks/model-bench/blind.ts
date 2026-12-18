@@ -9,6 +9,8 @@
 export interface BlindAnswer {
   questionId: string;
   questionText: string;
+  /** Material every model got with the question: a draft's analysis. */
+  given?: string;
   /** The points the answer is graded on; empty for a question graded as a whole. */
   findings?: string[];
   arm: string;
@@ -51,10 +53,11 @@ export function buildBlindFiles(answers: BlindAnswer[], seed: number): { review:
     "",
   ];
   const key: string[] = ["# Key", "", `Shuffle seed: ${seed}`, "", "| Question | Letter | Arm |", "|---|---|---|"];
-  for (const { questionId: id, questionText: text, findings = [] } of questions) {
+  for (const { questionId: id, questionText: text, given, findings = [] } of questions) {
     const theirs = shuffle(answers.filter((a) => a.questionId === id), rand);
     if (theirs.length > LETTERS.length) throw new Error(`question ${id}: more arms than letters`);
     review.push(`## ${id}`, "", `> ${text.replace(/\n/g, "\n> ")}`, "");
+    if (given) review.push("Given to every model:", "", `> ${given.replace(/\n/g, "\n> ")}`, "");
     if (findings.length > 0) review.push("Findings:", "", ...findings.map((f, i) => `${i + 1}. ${f}`), "");
     const grade = findings.length > 0 ? [...findings.map((_, i) => `F${i + 1}: `), "Wrong claims: "] : ["Grade: "];
     theirs.forEach((a, i) => {
