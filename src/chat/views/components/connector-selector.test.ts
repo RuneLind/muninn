@@ -308,7 +308,8 @@ async function pageHarness(opts: {
   const threadList = mk();
   const ctx = {
     document: { getElementById: byIdEl, createElement: () => mk() },
-    window: { location: { search: "?bot=jarvis&thread=T1&user=u1&src=wiki" } },
+    window: { location: { search: WIKI_LINK, href: "http://127.0.0.1/chat" + (WIKI_LINK) } },
+    history: { state: null, replaceState: () => {} },
     localStorage: { getItem: () => null, setItem: () => {} },
     chatInput, chatHeader, chatSend, threadList,
     chatMessages: { querySelector: () => null, appendChild: (n: { textContent?: string }) => notices.push(n.textContent ?? "") },
@@ -327,7 +328,7 @@ async function pageHarness(opts: {
     },
   };
   const body =
-    "var document = ctx.document; var window = ctx.window;" +
+    "var document = ctx.document; var window = ctx.window; var history = ctx.history;" +
     "var localStorage = ctx.localStorage; var authedFetch = ctx.fetch;" +
     "var threads = []; var connectors = ctx.connectors; var bots = [];" +
     "var chatInput = ctx.chatInput; var chatMessages = ctx.chatMessages; var chatHeader = ctx.chatHeader;" +
@@ -418,10 +419,33 @@ describe("a wiki thread the thread list leaves out, reached by link (fix round 1
     expect(h.listHtml()).not.toContain("slack:hidden-thread");
   });
 
+  test("a thread of a bot that is not on the page: a chat one gives way to one's own, a wiki one opens as before", async () => {
+    const chat = await pageHarness({ list: [MAIN], byId: { id: "T1", name: "notes", kind: "chat", botName: "gone", userId: "u1" } });
+    await chat.made.handleDeepLink();
+    expect(chat.made.active()).toBe("M1");
+    const wiki = await pageHarness({ list: [MAIN], byId: { ...wikiT1(), botName: "gone" } });
+    await wiki.made.handleDeepLink();
+    expect(wiki.made.active()).toBe("T1");
+    expect(wiki.made.isWikiThread("T1")).toBe(true);
+  });
+
+  test("a pending message for a closed wiki thread is put in its box, not sent", async () => {
+    const h = await pageHarness({ list: [MAIN], byId: wikiT1(5), pending: "Look into this" });
+    await h.made.handleDeepLink();
+    expect(h.sends).toEqual([]);
+    expect(h.input.value).toBe("Look into this");
+  });
+
   test("a pending message is sent into the thread its link names, and never into the one opened because that link named none", async () => {
     const own = await pageHarness({ list: [MAIN, { id: "T1", name: "research", kind: "chat" }], byId: null, pending: "Look into this" });
     await own.made.handleDeepLink();
     expect(own.sends.map((f) => (f.body as { threadId: string }).threadId)).toEqual(["T1"]);
+    // A refused send gives it back above what was typed meanwhile.
+    const refused = await pageHarness({ list: [MAIN, { id: "T1", name: "research", kind: "chat" }], byId: null, pending: "Look into this", sendStatus: 500, sendError: { error: "no", reason: "x" } });
+    refused.input.value = "half a thought";
+    await refused.made.handleDeepLink();
+    expect(refused.input.value).toBe("Look into this\n\nhalf a thought");
+    expect(refused.notices).toEqual(["no"]);
     const gone = await pageHarness({ list: [MAIN], byId: null, pending: "Look into this" });
     await gone.made.handleDeepLink();
     expect(gone.made.active()).toBe("M1");

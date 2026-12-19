@@ -27,9 +27,9 @@ import { EARLIER_EDIT_NOTE, STORED_EDIT_MARKERS } from "../../../wiki/discuss-bo
  */
 export function threadKindScript(): string {
   return `
-  // Every thread pick that changes the thread (selectThread) and every
-  // «Earlier discussions» click takes the next one: a late pick acts only
-  // while it is still the newest.
+  // Who owns the page. A bot or user switch, a thread-list load, a pick that
+  // changes the thread and an «Earlier discussions» click each take the next
+  // one; a step after an await acts only while its own is still the newest.
   var threadPickGen = 0;
   function findThread(threadId) {
     if (!threadId) return null;
@@ -84,7 +84,7 @@ export function threadManagerScript(): string {
   // ── Thread modal functions ──────────────────────────────────────────────
 
   function openThreadModal() {
-    if (!selectedBot || !selectedUserId) return;
+    if (!selectedBot || !selectedUserId || !activeConvId) return;
     threadModalName.value = '';
     threadModalDesc.value = '';
     // Populate connector dropdown
@@ -124,13 +124,15 @@ export function threadManagerScript(): string {
     if (!name) { alert('Thread name is required'); return; }
     var desc = threadModalDesc.value.trim() || undefined;
     var connId = threadModalConnector.value || undefined;
+    var userId = selectedUserId;
+    var botName = selectedBot;
 
     authedFetch('/chat/threads', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        userId: selectedUserId,
-        botName: selectedBot,
+        userId: userId,
+        botName: botName,
         name: name,
         description: desc,
         connectorId: connId,
@@ -141,9 +143,11 @@ export function threadManagerScript(): string {
         return;
       }
       closeThreadModal();
-      if (data.thread) {
-        loadThreads(data.thread.id);
-      }
+      // Created for another bot or user than the page now shows: listed there.
+      if (!data.thread || selectedUserId !== userId || selectedBot !== botName) return;
+      threads = [data.thread].concat(threads.filter(function(t) { return t.id !== data.thread.id; }));
+      renderThreadList();
+      loadThreads(data.thread.id);
     }).catch(function() { alert('Failed to create thread'); });
   }
 
@@ -171,47 +175,92 @@ export function threadManagerScript(): string {
 
   // ── Thread list ─────────────────────────────────────────────────────────
 
-  async function loadThreads(autoSelectThreadId) {
+  // \`threads\` is what is known of the list: a read replaces it, a failed read
+  // leaves it. threadListGen is the load that is reading it.
+  var threadListGen = -1;
+  var threadListFailed = false;
+  var threadListLink = undefined;  // the linked thread a retry still has to open
+  var deletedThreads = {};         // a read sent before the delete still lists it
+
+  // A bot or user switch: nothing of the old pair stays to be picked or sent to.
+  function leaveThreads() {
+    threadListGen = ++threadPickGen;
+    threadListFailed = false;
+    threads = [];
+    activeThreadId = null;
+    activeConvId = null;
+    clearChat();
+    renderThreadList();
+  }
+
+  /** The server's list, or null when it could not be read. */
+  async function readThreads() {
+    try {
+      var res = await authedFetch('/chat/threads/' + encodeURIComponent(selectedUserId) + '/' + encodeURIComponent(selectedBot));
+      if (!res.ok) return null;
+      var data = await res.json();
+      return (data.threads || []).filter(function(t) { return !deletedThreads[t.id]; });
+    } catch { return null; }
+  }
+
+  async function loadThreads(linkedThreadId) {
     if (!selectedUserId || !selectedBot) {
+      threadListGen = -1;
       threadList.innerHTML = '<div class="empty-state">Select a bot</div>';
       return;
     }
+    var gen = threadListGen = ++threadPickGen;
+    threadListFailed = false;
+    if (threads.length === 0) renderThreadList();
 
-    try {
-      var res = await authedFetch('/chat/threads/' + encodeURIComponent(selectedUserId) + '/' + encodeURIComponent(selectedBot));
-      var data = await res.json();
-      threads = data.threads || [];
-    } catch {
-      threads = [];
+    var listed = await readThreads();
+    if (gen !== threadPickGen) return;
+    // No conversation (its request failed): a thread could be opened but not read or sent to.
+    if (!activeConvId) listed = null;
+    if (listed) threads = listed;
+
+    var linked = linkedThreadId && activeConvId ? await lookUpLinkedThread(linkedThreadId) : null;
+    if (linked === 'gone') dropLinkFromUrl(linkedThreadId);
+    if (gen !== threadPickGen) return;
+    var linkNote = linked === 'gone' ? 'The linked conversation is not yours or no longer exists. This is one of your own.' : '';
+    if (linked && linked.botName && linked.botName !== selectedBot) {
+      // A send stores under the selected bot, so the thread opens under its own.
+      if (bots.some(function(b) { return b.name === linked.botName; })) {
+        if (!sessionUser) { try { localStorage.setItem('muninn-chat-user-' + linked.botName, linked.userId); } catch {} }
+        return selectBot(linked.botName, linkedThreadId);
+      }
+      if (linked.kind !== 'wiki') {
+        linkNote = 'The linked conversation belongs to a bot that is not here. This is one of your own.';
+        dropLinkFromUrl(linkedThreadId);
+      }
     }
-    var linkRefused = !!autoSelectThreadId && await lookUpLinkedThread(autoSelectThreadId);
-    if (linkRefused) autoSelectThreadId = undefined;
 
+    threadListGen = -1;
+    threadListFailed = !listed;
+    threadListLink = linkNote ? undefined : linkedThreadId;
     // DB sorts by COALESCE(last_activity, created_at) DESC — most recent
     // activity on top, new threads without messages sort by creation time.
-
-    // Threads should always exist (created during hydration), but handle edge case
-    if (threads.length === 0) {
-      threadList.innerHTML = '<div class="empty-state">No threads</div>';
+    if (threadListLink && (linked || listed)) {
+      if (threadListFailed && !findThread(threadListLink)) threads.push(linked);
+      selectThread(threadListLink); // calls renderThreadList
+    } else if (threads.length === 0) {
+      renderThreadList();
       return;
-    }
-
-    // Auto-select (selectThread calls renderThreadList internally)
-    if (autoSelectThreadId) {
-      selectThread(autoSelectThreadId);
     } else if (!activeThreadId) {
       // Select the most recently active thread (first in the list, already sorted by
       // activity), a chat thread before a wiki page's Discuss thread
       var firstChat = threads.find(function(t) { return t.kind !== 'wiki'; });
-      if (threads.length > 0) {
-        selectThread((firstChat || threads[0]).id);
-      } else {
-        renderThreadList();
-      }
+      selectThread((firstChat || threads[0]).id);
     } else {
       renderThreadList();
     }
-    if (linkRefused) setLinkNotice('The linked conversation is not yours or no longer exists. This is one of your own.');
+    setLinkNotice([linkNote, threadListFailed ? 'The list of threads could not be read, so some may be missing.' : ''].filter(Boolean).join(' '));
+  }
+
+  async function retryThreadList() {
+    var link = threadListLink;
+    await selectBot(selectedBot, link);
+    if (link) await sendPendingMessage(link);
   }
 
   function setLinkNotice(text) {
@@ -221,30 +270,48 @@ export function threadManagerScript(): string {
     el.hidden = !text;
   }
 
+  // A link that opens nothing leaves the address, or every reload repeats the
+  // fallback over what the reader has picked since.
+  function dropLinkFromUrl(threadId) {
+    var url = new URL(window.location.href);
+    if (url.searchParams.get('thread') !== threadId) return;
+    ['bot', 'thread', 'user', 'src'].forEach(function(k) { url.searchParams.delete(k); });
+    history.replaceState(history.state, '', url.pathname + url.search + url.hash);
+  }
+
   // A deep link can name a wiki thread the list leaves out (closed by «Start
   // over»). Looked up by id, it joins \`threads\` so isWikiThread knows it;
   // renderThreadList never lists a closed one. A chat thread the list leaves
   // out (\`slack:\`) stays unknown, as before.
   // Joins only the conversation it was asked for: after a user or bot switch
   // during the fetch, \`threads\` is (or is about to be) the new user's list.
-  // Resolves true when the server answers 404: no such thread, or, for role
-  // user, another user's. An admin and auth off get any thread that exists.
+  // Resolves the thread; 'gone' when the server answers 404 (no such thread,
+  // or, for role user, another user's; an admin and auth off get any thread
+  // that exists); null when the look-up failed in another way.
   async function lookUpLinkedThread(threadId) {
-    if (findThread(threadId)) return false;
+    var known = findThread(threadId);
+    if (known) return known;
     var convId = activeConvId;
     try {
       var res = await authedFetch('/chat/threads/' + encodeURIComponent(threadId));
-      if (!res.ok) return res.status === 404;
+      if (!res.ok) return res.status === 404 ? 'gone' : null;
       var data = await res.json();
-      if (activeConvId !== convId) return false;
-      if (data && data.thread && data.thread.id === threadId && data.thread.kind === 'wiki') threads.push(data.thread);
-    } catch {}
-    return false;
+      if (!data || !data.thread || data.thread.id !== threadId) return null;
+      if (data.thread.kind === 'wiki' && activeConvId === convId) threads.push(data.thread);
+      return data.thread;
+    } catch { return null; }
   }
 
   function renderThreadList() {
     if (threads.length === 0) {
-      threadList.innerHTML = '<div class="empty-state">No threads</div>';
+      if (threadListGen === threadPickGen) {
+        threadList.innerHTML = '<div class="empty-state">Loading\u2026</div>';
+      } else if (threadListFailed) {
+        threadList.innerHTML = '<div class="empty-state" style="color:var(--text-primary)">The threads could not be read.<br><button type="button" class="chat-wiki-btn" id="threadListRetry">Try again</button></div>';
+        document.getElementById('threadListRetry').onclick = retryThreadList;
+      } else {
+        threadList.innerHTML = '<div class="empty-state">No threads</div>';
+      }
       return;
     }
 
@@ -316,18 +383,17 @@ export function threadManagerScript(): string {
         authedFetch('/chat/threads/' + encodeURIComponent(threadId), { method: 'DELETE' })
           .then(function(res) {
             if (!res.ok) throw new Error('Failed to delete');
+            deletedThreads[threadId] = true;
             threads = threads.filter(function(t) { return t.id !== threadId; });
             if (activeThreadId === threadId) {
               var mainThread = threads.find(function(t) { return t.name === 'main'; });
               if (mainThread) { selectThread(mainThread.id); }
               else {
+                activeThreadId = null;
                 clearChat();
                 renderThreadList();
                 // The server adds «main» to a signed-in user's own empty list (chat/routes.ts), unless that insert fails.
-                if (sessionUser && sessionUser.userId === selectedUserId) {
-                  activeThreadId = null;
-                  loadThreads();
-                }
+                if (sessionUser && sessionUser.userId === selectedUserId) loadThreads();
               }
             } else {
               renderThreadList();
@@ -387,6 +453,17 @@ export function threadManagerScript(): string {
 
     // Update inspector
     updateInspector();
+
+    if (unsentMessage && unsentMessage.threadId === threadId) returnUnsent(threadId, unsentMessage.text);
+  }
+
+  // A message its sender consumed but could not deliver goes back to the box of
+  // its own thread: now if that thread is shown, else when it is next opened.
+  var unsentMessage = null;
+  function returnUnsent(threadId, text) {
+    if (activeThreadId !== threadId) { unsentMessage = { threadId: threadId, text: text }; return; }
+    unsentMessage = null;
+    chatInput.value = chatInput.value ? text + '\\n\\n' + chatInput.value : text;
   }
 
   // ── Auto-respond pill (peer threads only) ───────────────────────────────
