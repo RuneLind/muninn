@@ -6,6 +6,8 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { Hono } from "hono";
 import { setupTestDb } from "../test/setup-db.ts";
+import { TEST_DATABASE_URL } from "../test/test-db-url.ts";
+import { openPostgres } from "../../db/postgres-connection.ts";
 import { getDb } from "../db/client.ts";
 import { createThread, getOrCreateSlackThread, switchThread } from "../db/threads.ts";
 import { createChatRoutes } from "./routes.ts";
@@ -50,11 +52,31 @@ describe("the default thread on the first listing", () => {
     expect(await rows()).toEqual([{ user_id: "kari", bot_name: BOT, name: "main", is_active: true }]);
   });
 
-  test("eight listings at once leave one thread, and each answers with it", async () => {
+  // The other visit is held open: its active thread is inserted and not yet
+  // committed, so each listing here has read «no threads» and waits on
+  // idx_threads_active. The commit then fails every one of their inserts. A
+  // held «main» would not: ON CONFLICT on the name absorbs that one.
+  test("listings that lose the race to another visit leave its one thread, and each answers with it", async () => {
+    const LISTINGS = 3; // under the pool's 5, so all of them can wait at once
     const app = appAs("kari");
-    const all = await Promise.all(Array.from({ length: 8 }, () => list(app, "kari")));
-    expect(all).toEqual(Array.from({ length: 8 }, () => ({ status: 200, names: ["main"] })));
-    expect(await rows()).toHaveLength(1);
+    const { sql: other } = openPostgres(TEST_DATABASE_URL, { max: 1, onnotice: () => {} });
+    try {
+      let answers: ReturnType<typeof list>[] = [];
+      await other.begin(async (tx) => {
+        await tx`INSERT INTO threads (user_id, bot_name, name, is_active) VALUES ('kari', ${BOT}, 'ferge', true)`;
+        answers = Array.from({ length: LISTINGS }, () => list(app, "kari"));
+        let waiting = 0;
+        for (const end = Date.now() + 3000; waiting < LISTINGS && Date.now() < end; await Bun.sleep(5)) {
+          const [row] = await tx`SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted AND locktype = 'transactionid' AND transactionid = pg_current_xact_id()::xid`;
+          waiting = row!.n;
+        }
+        expect(waiting).toBe(LISTINGS);
+      });
+      expect(await Promise.all(answers)).toEqual(Array.from({ length: LISTINGS }, () => ({ status: 200, names: ["ferge"] })));
+      expect(await rows()).toEqual([{ user_id: "kari", bot_name: BOT, name: "ferge", is_active: true }]);
+    } finally {
+      await other.end({ timeout: 1 });
+    }
   });
 
   test("a user who has threads but no main gets none, and no thread changes", async () => {
@@ -63,6 +85,14 @@ describe("the default thread on the first listing", () => {
     const before = await rows();
     expect((await list(appAs("kari"), "kari")).names.sort()).toEqual(["ferge", "kai"]);
     expect(await rows()).toEqual(before);
+  });
+
+  // Threads made on the web are inactive, so no index stops a wrong insert here.
+  test("the same when none of their threads is active", async () => {
+    await createThread("kari", BOT, "ferge");
+    await createThread("kari", BOT, "kai");
+    expect((await list(appAs("kari"), "kari")).names.sort()).toEqual(["ferge", "kai"]);
+    expect((await rows()).map((r) => [r.name, r.is_active])).toEqual([["ferge", false], ["kai", false]]);
   });
 
   test("an inactive main is listed and not activated", async () => {

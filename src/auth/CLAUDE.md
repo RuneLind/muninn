@@ -1119,9 +1119,10 @@ operator auditing themselves on their own feed.
 - **On `nais`, every colleague is led into `/chat`.** `GET /` sends role `user`
   to `/wiki` (`servesWikiReadSliceOnly`), and `renderNav` links Wiki, Chat and,
   when a served wiki has a usable bank, Quiz. #683 kept chat unlinked while
-  retention on `messages` was unsettled; it is settled at 90 days, so what
-  colleagues write there must be covered by that sweep. Closing chat on the pod
-  is a zone change (`USER_ZONE_PATHS`), not a nav change.
+  retention on `messages` was unsettled. The sweep is off unless
+  `CHAT_TEXT_RETENTION_DAYS` is set, so a pod that links chat must set it.
+  Closing chat on the pod is a zone change (`USER_ZONE_PATHS`), not a nav
+  change.
 - **A resource guard's owner is a `users.id`, and `local` mode pins ONE.** So on
   an authenticating instance at the DEFAULT `MUNINN_LOCAL_ROLE=user`, the
   operator's own Telegram-owned traces and threads answer 404 to their own web

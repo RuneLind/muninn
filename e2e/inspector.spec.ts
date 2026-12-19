@@ -16,8 +16,8 @@ test.describe("Inspector panel", () => {
     // Click first bot
     await botPills.first().click();
 
-    // Wait for threads to load (no longer showing "Select a bot")
-    await expect(page.locator("#threadList")).not.toContainText("Select a bot", {
+    // Wait for threads to load (no longer showing "Select a bot" or "Loading…")
+    await expect(page.locator("#threadList")).not.toContainText(/Select a bot|Loading/, {
       timeout: 5000,
     });
 
