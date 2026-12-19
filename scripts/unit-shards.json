@@ -108,6 +108,7 @@
       "src/dashboard/health.test.ts",
       "src/dashboard/routes-profile.test.ts",
       "src/dashboard/routes/write-route-json-gate.test.ts",
+      "src/dashboard/routes/json-body-errors.test.ts",
       "src/dashboard/agents-overview.test.ts",
       "src/dashboard/routes/models-routes.test.ts",
       "src/bots/role-override-resolution.test.ts",
@@ -207,6 +208,7 @@
       "src/youtube/discover.test.ts",
       "src/youtube/discover-seeds.test.ts",
       "src/watchers/youtube-discovery.test.ts",
+      "src/watchers/alert-digest.test.ts",
       "src/dashboard/routes/wiki-relpath-routes.test.ts",
       "src/dashboard/routes/wiki-near.test.ts",
       "src/dashboard/routes/wiki-stale-check-routes.test.ts",
@@ -285,6 +287,7 @@
       "src/dashboard/views/wiki-boot/wiki-discuss-status-ask-key.test.ts",
       "src/chat/turn-failure-db.test.ts",
       "src/chat/default-thread-db.test.ts",
+      "src/chat/input-scan-db.test.ts",
       "src/watchers/proactive-telegram-ids.test.ts",
       "src/scheduler/chat-text-guard.test.ts"
     ],

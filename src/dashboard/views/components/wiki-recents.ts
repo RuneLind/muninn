@@ -56,6 +56,7 @@ import {
   effortFoldOf,
   foldedEffortIds,
   type RailEffort,
+  type RailTab,
 } from "./wiki-effort-rail.ts";
 
 /** localStorage key prefixes; the wiki's canonical name (`""` for the default
@@ -80,6 +81,9 @@ export const RELATED_ORDER_KEY_PREFIX = "muninn.wiki.related-order.v1:";
  *  pinned thread is whichever thread holds that page as a focus page — so the
  *  pin survives the thread growing or merging. Absent ⇒ no pin. */
 export const THREAD_PIN_KEY_PREFIX = "muninn.wiki.threadPin.v1:";
+/** The rail tab this reader CHOSE, per wiki (plan `muninn-wiki-rail-tabs`,
+ *  PR 1). Absent ⇒ Efforts, the tab that opens first. */
+export const RAIL_TAB_KEY_PREFIX = "muninn.wiki.railTab.v1:";
 /** A work-thread card's fold key prefix. Never a bare relPath: that spelling is
  *  the page's own attachment-group key, and the card would toggle it too. */
 export const THREAD_FOLD_PREFIX = "thread:";
@@ -162,6 +166,10 @@ export function relatedOrderKey(wiki: string): string {
 
 export function threadPinKey(wiki: string): string {
   return THREAD_PIN_KEY_PREFIX + wiki;
+}
+
+export function railTabKey(wiki: string): string {
+  return RAIL_TAB_KEY_PREFIX + wiki;
 }
 
 /** A work thread's fold key, normalized: `thread:<key relPath>`. */
@@ -815,7 +823,24 @@ export function jumpHeaderLabel(jump: JiraKeyJump): string {
 
 // ── The rail ──────────────────────────────────────────────────────────
 
-export type RailSection = "jump" | "pickup" | "threads" | "activity" | "pinned" | "series" | "all" | "meta";
+export type RailSection =
+  | "jump"
+  | "pickup"
+  | "threads"
+  | "activity"
+  | "pinned"
+  | "series"
+  | "all"
+  | "meta"
+  // The tabs (plan `muninn-wiki-rail-tabs`, PR 1): the Efforts tab's folds,
+  // the Latest tab's rows, and «Not in an effort yet» at the Efforts tab's foot.
+  | "efforts"
+  | "latest"
+  | "unplaced";
+
+/** How many rows the Latest tab draws before «Show more», and how many each
+ *  press adds (plan `muninn-wiki-rail-tabs`, PR 1). */
+export const LATEST_ROWS_STEP = 60;
 
 /**
  * One work-thread card as the rail draws it — decided by `openThreadCards`
@@ -1052,6 +1077,9 @@ export type RailEntry =
     }
   | {
       kind: "row";
+      /** Drawn inside an open sub-effort's fold in the Efforts tab: the
+       *  painter indents it under the parent with the heading (rail tabs PR 1). */
+      inSub?: true;
       section: RailSection;
       page: WikiListing;
       pinned: boolean;
@@ -1113,6 +1141,9 @@ export type RailEntry =
       /** Set on a member row of a series drawn at the foot of an effort fold
        *  (D8): the painter indents it under that series' sub-fold. */
       nested?: true;
+      /** Set on a Latest tab row whose page an effort of the Efforts tab
+       *  holds: the row's chip names it and opens it there (rail tabs PR 1). */
+      effortChip?: RailEffort;
       /**
        * Set on the NEWEST PLAN of a series, wherever that page renders. The
        * painter draws a dot on the series rail (or the row's left edge outside
@@ -1141,6 +1172,9 @@ export type RailEntry =
        * body names it, and `shown` does not.
        */
       kind: "ghost";
+      /** Drawn inside an open sub-effort's fold in the Efforts tab: the
+       *  painter indents it under the parent with the heading (rail tabs PR 1). */
+      inSub?: true;
       section: RailSection;
       page: WikiListing;
       /** Where the page really is: under `Pinned`, or a row in an open
@@ -1229,6 +1263,9 @@ export type RailEntry =
        * page the reader could open; it is a fold control with a roll-up on it.
        */
       kind: "group";
+      /** Drawn inside an open sub-effort's fold in the Efforts tab: the
+       *  painter indents it under the parent with the heading (rail tabs PR 1). */
+      inSub?: true;
       section: RailSection;
       group: RailGroup;
       /** The group's IDENTITY in the fold namespace, normalized — what the row
@@ -1350,6 +1387,9 @@ export type RailEntry =
       forcedOpen?: boolean;
       /** Drawn in the Overview lens: line two is the summary's first sentence (D3). */
       calm?: true;
+      /** A sub-effort drawn right under its parent in the Efforts tab: the
+       *  painter indents its heading (rail tabs PR 1). */
+      sub?: true;
     }
   | {
       /**
@@ -1363,6 +1403,9 @@ export type RailEntry =
        * (`expanded`), so the control a keyboard pressed is still there.
        */
       kind: "more";
+      /** Drawn inside an open sub-effort's fold in the Efforts tab: the
+       *  painter indents it under the parent with the heading (rail tabs PR 1). */
+      inSub?: true;
       section: RailSection;
       foldKey: string;
       toggleKey: string;
@@ -1371,6 +1414,39 @@ export type RailEntry =
       hidden: number;
       effort?: RailEffort;
       expanded?: true;
+    }
+  | {
+      /** The head of a tab's list (rail tabs PR 1): what the tab holds, in
+       *  words (`14 efforts`), with the lens switch and «?» beside it. Not a
+       *  page; `shown` does not count it. */
+      kind: "tab-head";
+      section: RailSection;
+      tab: RailTab;
+      label: string;
+    }
+  | {
+      /** The open page is not in this tab (D15): the line names it and the
+       *  tab that holds it (`tab`), or the page alone when the facets filter
+       *  it out (`tab` null). A click on it goes to that tab. Not a page row. */
+      kind: "elsewhere";
+      section: RailSection;
+      page: WikiListing;
+      tab: RailTab | null;
+    }
+  | {
+      /** A day label between Latest rows under a date sort (Today,
+       *  Yesterday, This week, Earlier this month, then the month). */
+      kind: "day";
+      section: RailSection;
+      label: string;
+    }
+  | {
+      /** The Latest tab's «Show more»: `hidden` rows are not drawn, a press
+       *  draws `step` more. Not a page row. */
+      kind: "latest-more";
+      section: RailSection;
+      hidden: number;
+      step: number;
     };
 
 /** What an Activity row carries onto the rail. */
@@ -1516,13 +1592,42 @@ export interface RailInput {
    * says it cannot close rather than toggling a key nothing on screen reflects.
    */
   expandAll?: boolean;
+  /**
+   * The tab to draw (plan `muninn-wiki-rail-tabs`, PR 1, D13), handed in by
+   * `railInputFor` only in effort mode: a work or themes map, «group by
+   * effort» on, the index loaded. Absent ⇒ today's one list. A query or a
+   * Jira filter draws today's list whatever this says (D14).
+   */
+  tab?: RailTab;
+  /** The Efforts tab's efforts in their order (`orderRailEfforts`): every
+   *  effort with a page in this listing, a sub-effort right after its parent. */
+  effortList?: readonly RailEffort[];
+  /** The pages written after the map's run that no effort holds: «Not in an
+   *  effort yet» at the Efforts tab's foot. */
+  unplaced?: readonly WikiListing[];
+  /** How many Latest rows to draw; absent ⇒ `LATEST_ROWS_STEP`. */
+  latestLimit?: number;
+  /** A page's date under the sort, for the Latest tab's day labels; absent
+   *  (a sort that is not by date) ⇒ no labels. */
+  latestDateMs?: (p: WikiListing) => number;
+  /** The anchored instant the day labels count from. */
+  now?: number;
+  /** The open page as the listing knows it, so the D15 line can name a page
+   *  the facets filter out. */
+  openPage?: WikiListing;
 }
 
 export interface RailModel {
   entries: RailEntry[];
   /** DISTINCT pages among the rows — what the "N / total" count reports. A page
-   *  rendered in both a section and the listing below counts once. */
+   *  rendered in both a section and the listing below counts once. In a tab
+   *  (rail tabs PR 1) it is the distinct pages of the tab's list, drawn or
+   *  behind a closed heading or «Show more». */
   shown: number;
+  /** Set when tabs draw: the tab drawn and each tab's own count (Efforts: its
+   *  headings, Earlier: its series; Latest has none), and whether the first
+   *  tab is a themes map's. */
+  tabs?: { tab: RailTab; efforts: number; earlier: number; themes: boolean };
 }
 
 /**
@@ -1596,6 +1701,25 @@ function resolve(relPaths: string[], pages: WikiListing[], seen: Set<string>): W
     out.push(p);
   }
   return out;
+}
+
+const DAY_MS = 24 * 3600 * 1000;
+const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/** The Latest tab's day label for a page dated `ms` (rail tabs PR 1): Today,
+ *  Yesterday, This week (the last 7 days), Earlier this month (an older day of
+ *  the same calendar month), then the month and year; `Undated` for no date.
+ *  Local days. */
+export function latestDayLabel(ms: number, now: number): string {
+  if (!(ms > 0) || !Number.isFinite(ms)) return "Undated";
+  const start = new Date(now);
+  start.setHours(0, 0, 0, 0);
+  if (ms >= start.getTime()) return "Today";
+  if (ms >= start.getTime() - DAY_MS) return "Yesterday";
+  if (now - ms < 7 * DAY_MS) return "This week";
+  const d = new Date(ms);
+  if (d.getFullYear() === start.getFullYear() && d.getMonth() === start.getMonth()) return "Earlier this month";
+  return `${MONTH_NAMES[d.getMonth()]} ${d.getFullYear()}`;
 }
 
 /**
@@ -1704,6 +1828,9 @@ export function buildRail(input: RailInput): RailModel {
   // "find this", and a hit hidden inside a closed group is a result the reader
   // asked for and cannot see. Groups are for browsing.
   const grouped = railSectionsVisible(filters);
+  // The tabs (plan `muninn-wiki-rail-tabs`, PR 1): only in effort mode, and
+  // never under a query or a Jira filter, which draw today's list (D14).
+  const tab: RailTab | null = grouped && !input.expandAll && input.tab ? input.tab : null;
   const byRel = new Map<string, WikiListing>();
   for (const p of filtered) byRel.set(normalizeRel(p.relPath), p);
   /** parent key → the children of that parent PRESENT in this filtered set. */
@@ -1773,10 +1900,13 @@ export function buildRail(input: RailInput): RailModel {
   // child the map lists is the fold's own row, lifted from under its parent
   // (below); an effort with no Activity page claims nothing.
   // X1: the mode is on only while a fold forms — no fold, no hidden threads.
+  // In a tab every effort of the Efforts tab's list folds, ranked or not.
   const folded =
-    grouped && input.efforts?.size
-      ? (input.effortFolds ?? foldedEffortIds((activity ?? []).filter((r) => byRel.has(normalizeRel(r.page.relPath))), input.efforts))
-      : null;
+    tab && input.efforts?.size
+      ? new Set((input.effortList ?? []).map((e) => e.id))
+      : grouped && input.efforts?.size
+        ? (input.effortFolds ?? foldedEffortIds((activity ?? []).filter((r) => byRel.has(normalizeRel(r.page.relPath))), input.efforts))
+        : null;
   const effortMode = !!folded?.size;
   /** page key → the effort fold that lists it. */
   const effortOf = new Map<string, RailEffort>();
@@ -1862,6 +1992,11 @@ export function buildRail(input: RailInput): RailModel {
    */
   const sectionLifted = new Set<string>();
 
+  /** The Latest tab's chip: the effort of the Efforts tab holding this page. */
+  const chipEffort = (key: string): RailEffort | undefined => {
+    const e = effortOf.get(key);
+    return e && activityEfforts.has(e.id) ? e : undefined;
+  };
   /** Emit one row, claiming the page. A PARENT row takes its unclaimed, unlifted
    *  children with it — under it when the group is open, into the chip's count
    *  when it is closed — so a group is never split across two sections. */
@@ -1895,6 +2030,8 @@ export function buildRail(input: RailInput): RailModel {
       /** The open card is a Sessions-stop card (no Make own thread on its rows). */
       session?: boolean;
       created?: boolean;
+      /** Set only by the Latest tab: the row names its effort in a chip. */
+      chip?: boolean;
     } = {},
   ): void => {
     const key = normalizeRel(page.relPath);
@@ -1937,6 +2074,7 @@ export function buildRail(input: RailInput): RailModel {
       ...(extra.tree ? { tree: extra.tree.draw } : {}),
       ...(extra.calm ? { calm: true as const } : {}),
       ...(extra.nested ? { nested: true as const } : {}),
+      ...(extra.chip && chipEffort(key) ? { effortChip: chipEffort(key)! } : {}),
     });
     if (mine.length && !folded) {
       // A child of a group MEMBER stays inside its own parent's group and
@@ -1946,7 +2084,7 @@ export function buildRail(input: RailInput): RailModel {
       // In an effort fold's tree the child keeps the lines that continue past
       // its row (D4), so a later sibling's guide line is not broken by it.
       const tree = extra.tree ? { draw: attachDraw(extra.tree.draw, extra.tree.kids), kids: false } : undefined;
-      for (const c of mine) emitRow(c, section, { underParent: true, inGroup: extra.inGroup, inEffort: extra.inEffort, ...(tree ? { tree } : {}), ...(extra.calm ? { calm: true } : {}), ...(extra.nested ? { nested: true } : {}) });
+      for (const c of mine) emitRow(c, section, { underParent: true, inGroup: extra.inGroup, inEffort: extra.inEffort, ...(tree ? { tree } : {}), ...(extra.calm ? { calm: true } : {}), ...(extra.nested ? { nested: true } : {}), ...(extra.chip ? { chip: true } : {}) });
     }
   };
 
@@ -2025,7 +2163,7 @@ export function buildRail(input: RailInput): RailModel {
   // A closed card lifts nothing.
   // D14: with effort folds on, Work threads are not drawn and lift nothing;
   // unchecking `group by effort` brings them back.
-  const cards = grouped && !effortMode ? (input.threads ?? []) : [];
+  const cards = grouped && !effortMode && !tab ? (input.threads ?? []) : [];
   /** page key → the open card it renders in. Empty in the effort mode. */
   const threadLifted = new Map<string, RailThreadCard>();
   for (const c of openWorkThreadCards(cards)) {
@@ -2040,7 +2178,8 @@ export function buildRail(input: RailInput): RailModel {
     // one-row-per-page invariant must not depend on the caller's input being
     // duplicate-free.
     const seen = new Set<string>();
-    for (const row of activity ?? []) {
+    // A tab draws no Activity: its effort folds are placed by the list below.
+    for (const row of tab ? [] : (activity ?? [])) {
       const rel = normalizeRel(row.page.relPath);
       if (claimed.has(rel) || seen.has(rel) || threadLifted.has(rel)) continue;
       seen.add(rel);
@@ -2127,6 +2266,19 @@ export function buildRail(input: RailInput): RailModel {
     // its own row with its role, so its parent's group does not take it.
     for (const key of effortOf.keys()) if (parentOf.has(key)) lifted.add(key);
   }
+  // The Efforts tab: every effort of the list with a page here is a fold, in
+  // the list's order; its rows Activity ranked keep their marks (`rowOf`).
+  if (tab && effortMode) {
+    const rowsOf = new Map<string, ActivityRow[]>();
+    for (const row of activity ?? []) {
+      const e = effortOf.get(normalizeRel(row.page.relPath));
+      if (e) rowsOf.set(e.id, [...(rowsOf.get(e.id) ?? []), row]);
+    }
+    const held = new Set([...effortOf.values()].map((e) => e.id));
+    for (const e of input.effortList ?? []) {
+      if (held.has(e.id) && !activityEfforts.has(e.id)) activityEfforts.set(e.id, { effort: e, rows: rowsOf.get(e.id) ?? [] });
+    }
+  }
   // The open child's parent is forced only while the child renders under it:
   // a child an open card or a pin lifted is on screen in that section, so the
   // parent's chip stays the reader's toggle (arch review 2026-10, finding 72).
@@ -2168,6 +2320,8 @@ export function buildRail(input: RailInput): RailModel {
   // rank order), else its newest Activity row (every one of them pinned).
   const effortSlot = new Map<string, string>();
   for (const [id, b] of activityEfforts) {
+    // A tab's fold Activity did not rank has no slot (and needs none).
+    if (!b.rows.length) continue;
     const drawnRows = b.rows.filter((r) => !pinnedKeys.has(normalizeRel(r.page.relPath)));
     const newest = (drawnRows.length ? drawnRows : b.rows).reduce((best, r) => (r.ageMs < best.ageMs ? r : best));
     effortSlot.set(id, normalizeRel(newest.page.relPath));
@@ -2227,7 +2381,9 @@ export function buildRail(input: RailInput): RailModel {
   /** Emit one effort fold: its heading, then (open) its newest rows in lineage
    *  order (D4), «+N more» and its ghosts. The summary is in the heading's ⓘ
    *  popover (D3), not an entry. */
-  const emitEffort = (b: { effort: RailEffort; rows: ActivityRow[] }): void => {
+  /** The section an effort fold draws in: Activity, or the Efforts tab. */
+  const effortSec: RailSection = tab ? "efforts" : "activity";
+  const emitEffort = (b: { effort: RailEffort; rows: ActivityRow[] }, sub = false): void => {
     const { drawn, ghosts, rowOf } = effortDraws.get(b.effort.id)!;
     const foldKey = normalizeFoldKey(effortFoldKey(b.effort.id));
     const defaultsOpen = effortDefaultOpen.has(b.effort.id);
@@ -2239,7 +2395,7 @@ export function buildRail(input: RailInput): RailModel {
     effortEmitted = true;
     entries.push({
       kind: "effort",
-      section: "activity",
+      section: effortSec,
       effort: b.effort,
       foldKey,
       toggleKey: defaultsOpen ? closedFoldKey(foldKey) : foldKey,
@@ -2249,8 +2405,12 @@ export function buildRail(input: RailInput): RailModel {
       folded: !expanded,
       ...(forcedHere ? { forcedOpen: true } : {}),
       ...(calm ? { calm: true as const } : {}),
+      ...(sub ? { sub: true as const } : {}),
     });
     if (!expanded) return;
+    // A sub-effort's open body is indented with its heading: every entry it
+    // draws from here on is marked.
+    const bodyFrom = entries.length;
     const allKey = normalizeFoldKey(effortAllKey(b.effort.id));
     // A Jira filter shows every row (its count promise); so does a pressed «+N more».
     const all = !!input.expandAll || isFoldOpen(open, allKey);
@@ -2267,7 +2427,7 @@ export function buildRail(input: RailInput): RailModel {
     for (const { row: p, spot } of ordered) {
       const key = normalizeRel(p.relPath);
       const r = rowOf.get(key);
-      emitRow(p, "activity", {
+      emitRow(p, effortSec, {
         ...(r ? { activity: railActivityOf(r), newerChildren: r.newerChildren } : {}),
         inEffort: b.effort,
         role: b.effort.roles.get(key),
@@ -2277,7 +2437,7 @@ export function buildRail(input: RailInput): RailModel {
     if (moreShows) {
       entries.push({
         kind: "more",
-        section: "activity",
+        section: effortSec,
         foldKey: allKey,
         toggleKey: allKey,
         hidden,
@@ -2288,8 +2448,9 @@ export function buildRail(input: RailInput): RailModel {
     // D8/D10: a series this fold holds the most of, and at least
     // `SERIES_HOST_MIN_PCT` of, after the rows and «+N more», before the
     // ghosts. `effortSeries` is filled below, before the first fold is emitted.
-    for (const g of effortSeries.get(b.effort.id) ?? []) emitSeries(g, "activity", { inEffort: b.effort });
-    for (const p of ghosts) entries.push({ kind: "ghost", section: "activity", page: p, reason: "pinned" });
+    for (const g of effortSeries.get(b.effort.id) ?? []) emitSeries(g, effortSec, { inEffort: b.effort });
+    for (const p of ghosts) entries.push({ kind: "ghost", section: effortSec, page: p, reason: "pinned" });
+    if (sub) for (const e of entries.slice(bodyFrom)) (e as { inSub?: true }).inSub = true;
   };
   /** The ranked members a CLOSED series row in Activity shows under it — never
    *  one a pin lifted to `Pinned`, which is on screen there already. */
@@ -2391,7 +2552,7 @@ export function buildRail(input: RailInput): RailModel {
   /** series fold key → the folds holding its pages, most first (the census). */
   const seriesElsewhere = new Map<string, { name: string; n: number }[]>();
   if (effortMode && seriesList.length) {
-    const drawOrder = activityItems.flatMap((x) => ("effortId" in x ? [x.effortId] : []));
+    const drawOrder = tab ? [...activityEfforts.keys()] : activityItems.flatMap((x) => ("effortId" in x ? [x.effortId] : []));
     const held = new Map<string, Map<string, number>>();
     for (const [key, e] of effortOf) {
       if (!effortDraws.has(e.id)) continue;
@@ -2535,6 +2696,180 @@ export function buildRail(input: RailInput): RailModel {
     return true;
   };
 
+  // ── «Earlier work» (plan `muninn-wiki-rail-earlier-work`, D2–D5) ──────
+  // The block is ONE shelf: a row saying how many series it holds, closed by
+  // default in Overview and open in All. Open, the open ends come first as
+  // headings, then the finished and parked series one line each, under month
+  // labels in a date sort. Each part keeps the handed-in order. A series is in
+  // the shelf when it draws (a member or a ghost present); a closed shelf
+  // claims no page, and the remainder skips series members either way.
+  const shelfSeries = seriesList.filter((g) => {
+    const foldKey = normalizeFoldKey(g.key);
+    if (activitySeries.has(foldKey) || seriesHost.has(foldKey)) return false;
+    return unlifted(g).length > 0 || (groupMembers.get(foldKey) ?? []).some((m) => sectionLifted.has(normalizeRel(m.relPath)));
+  });
+  /** Emit the shelf: its header (none in a tab, whose head names it) and
+   *  its row, then, open, its series. */
+  const emitShelf = (withHeader: boolean): void => {
+    const personal = !!input.movesPersonal;
+    const dateOf = (g: RailGroup): number => input.seriesDates?.get(normalizeFoldKey(g.key)) ?? g.state?.newestMs ?? 0;
+    const ends = shelfSeries.filter((g) => !!g.state && isSeriesOpenEnd(g.state, personal));
+    const finished = shelfSeries.filter((g) => !ends.includes(g));
+    const foldKey = SECTION_EARLIER_FOLD_KEY;
+    const defaultsOpen = input.lens !== "overview";
+    // Forced open by a Jira filter, or by the open page being in a series the
+    // shelf holds (that series is forced open too, `forcedGroupKey`).
+    const forcedHere = !!input.expandAll || (forcedGroupKey !== null && shelfSeries.some((g) => normalizeFoldKey(g.key) === forcedGroupKey));
+    const stored = groupFoldState(open, foldKey);
+    const expanded = forcedHere || (stored ? stored === "open" : defaultsOpen);
+    if (withHeader) entries.push({ kind: "header", section: "series", label: "Earlier work" });
+    entries.push({
+      kind: "shelf",
+      section: "series",
+      foldKey,
+      toggleKey: defaultsOpen ? closedFoldKey(foldKey) : foldKey,
+      folded: !expanded,
+      ...(forcedHere ? { forcedOpen: true } : {}),
+      series: shelfSeries.length,
+      openEnds: ends.length,
+      dateMs: Math.max(0, ...shelfSeries.map(dateOf)),
+    });
+    if (expanded) {
+      if (ends.length) {
+        entries.push({ kind: "shelf-label", section: "series", level: "sub", label: "Open ends", count: ends.length });
+        for (const g of ends) emitSeries(g, "series", { shelf: { paint: "heading", dateMs: dateOf(g) } });
+      }
+      if (finished.length) {
+        entries.push({ kind: "shelf-label", section: "series", level: "sub", label: "Finished", count: finished.length });
+        let month = "";
+        for (const g of finished) {
+          const ms = dateOf(g);
+          if (input.seriesDates) {
+            // An undated series sorts last and gets its own label, never the
+            // month of the series above it.
+            const m = ms > 0 ? localDay(new Date(ms)).slice(0, 7) : "none";
+            if (m !== month) entries.push({ kind: "shelf-label", section: "series", level: "month", label: m });
+            month = m;
+          }
+          emitSeries(g, "series", { shelf: { paint: "compact", dateMs: ms } });
+        }
+      }
+    }
+  };
+
+  // ── The tabs (plan `muninn-wiki-rail-tabs`, PR 1) ─────────────────────
+  // Effort mode draws one of three lists. Each holds a page once; `shown` is
+  // the distinct pages of the drawn tab's list, drawn or behind a closed
+  // heading, a closed attachment group or «Show more».
+  function emitTab(t: RailTab): RailModel {
+    // The map's kind, not the folds drawn: a facet that hides every theme
+    // still leaves a themes map's first tab «Themes».
+    const themes = [...(input.efforts?.values() ?? [])].some((e) => e.kind === "themes");
+    /** A page and its attachment children drawn under it. */
+    const add = (set: Set<string>, p: WikiListing): void => {
+      const k = normalizeRel(p.relPath);
+      set.add(k);
+      for (const c of childrenOf.get(k) ?? []) if (!lifted.has(normalizeRel(c.relPath))) set.add(normalizeRel(c.relPath));
+    };
+    // «Not in an effort yet»: pages written after the run that no effort, pin
+    // or series at a fold's foot holds; an attachment child stays under its parent.
+    const hostedSeries = new Set(seriesHost.keys());
+    const unplaced = (input.unplaced ?? []).filter((p) => {
+      const k = normalizeRel(p.relPath);
+      if (!byRel.has(k) || effortHeld.has(k) || pinnedKeys.has(k) || parentOf.has(k)) return false;
+      const g = groupOf.get(k);
+      return !(g?.kind === "series" && hostedSeries.has(normalizeFoldKey(g.key)));
+    });
+    const effortsSet = new Set<string>();
+    for (const p of pinned) add(effortsSet, p);
+    for (const d of effortDraws.values()) for (const p of [...d.drawn, ...d.ghosts]) add(effortsSet, p);
+    for (const gs of effortSeries.values()) for (const g of gs) for (const m of groupMembers.get(normalizeFoldKey(g.key)) ?? []) add(effortsSet, m);
+    for (const p of unplaced) add(effortsSet, p);
+    const earlierSet = new Set<string>();
+    for (const g of shelfSeries) for (const m of groupMembers.get(normalizeFoldKey(g.key)) ?? []) add(earlierSet, m);
+    const latestSet = new Set(byRel.keys());
+    const sets: Record<RailTab, Set<string>> = { efforts: effortsSet, latest: latestSet, earlier: earlierSet };
+    const sec: RailSection = t === "efforts" ? "efforts" : t === "latest" ? "latest" : "series";
+    const n = t === "efforts" ? activityEfforts.size : t === "latest" ? latestSet.size : shelfSeries.length;
+    const noun =
+      t === "efforts" ? (themes ? (n === 1 ? "theme" : "themes") : n === 1 ? "effort" : "efforts") : t === "latest" ? (n === 1 ? "page" : "pages") : "series";
+    entries.push({ kind: "tab-head", section: sec, tab: t, label: `${n} ${noun}` });
+    // D15: the tab never switches by itself. The open page outside this tab
+    // gets one line naming it and the tab that holds it (the most specific:
+    // Efforts, then Earlier, then Latest), or the page alone.
+    if (input.openRelPath) {
+      const openKey = normalizeRel(input.openRelPath);
+      const page = byRel.get(openKey) ?? input.openPage;
+      if (page && !sets[t].has(openKey)) {
+        const holder = (["efforts", "earlier", "latest"] as const).find((x) => x !== t && sets[x].has(openKey)) ?? null;
+        entries.push({ kind: "elsewhere", section: sec, page, tab: holder });
+      }
+    }
+    if (t === "efforts") {
+      if (pinned.length) {
+        entries.push({ kind: "header", section: "pinned", label: "Pinned" });
+        for (const p of pinned) emitRow(p, "pinned");
+      }
+      const drawnIds = new Set(activityEfforts.keys());
+      for (const b of activityEfforts.values()) emitEffort(b, !!b.effort.parent && drawnIds.has(b.effort.parent));
+      if (unplaced.length) {
+        entries.push({ kind: "header", section: "unplaced", label: "Not in an effort yet", count: unplaced.length });
+        for (const p of unplaced) if (!claimed.has(normalizeRel(p.relPath))) emitRow(p, "unplaced");
+      }
+    } else if (t === "earlier") {
+      if (shelfSeries.length) emitShelf(false);
+    } else {
+      // Latest: every page the facets let through, in the sort's order, an
+      // attachment child under its parent. Pins and efforts lift nothing here.
+      lifted.clear();
+      if (input.openRelPath) {
+        const openParent = parentOf.get(normalizeRel(input.openRelPath));
+        if (openParent) forced.add(normalizeRel(openParent.relPath));
+      }
+      const top = filtered.filter((p) => !parentOf.has(normalizeRel(p.relPath)));
+      const split = !!metaTail && top.some((p) => !isMetaPage(p));
+      const rest = split ? top.filter((p) => !isMetaPage(p)) : top;
+      const meta = split ? top.filter((p) => isMetaPage(p)) : [];
+      const limit = Math.max(1, input.latestLimit ?? LATEST_ROWS_STEP);
+      const drawn = rest.slice(0, limit);
+      // The open page beyond the cut is drawn too, at the cut: a reader is
+      // never on a page the tab says it holds and does not show.
+      if (input.openRelPath) {
+        const openKey = normalizeRel(input.openRelPath);
+        const holderKey = parentOf.has(openKey) ? normalizeRel(parentOf.get(openKey)!.relPath) : openKey;
+        const at = rest.findIndex((p) => normalizeRel(p.relPath) === holderKey);
+        if (at >= limit) drawn.push(rest[at]!);
+      }
+      let label = "";
+      for (const p of drawn) {
+        if (input.latestDateMs) {
+          const l = latestDayLabel(input.latestDateMs(p), input.now ?? Date.now());
+          if (l !== label) entries.push({ kind: "day", section: "latest", label: l });
+          label = l;
+        }
+        emitRow(p, "latest", { chip: true });
+      }
+      const hidden = rest.length - drawn.length;
+      if (hidden > 0) entries.push({ kind: "latest-more", section: "latest", hidden, step: Math.min(LATEST_ROWS_STEP, hidden) });
+      if (meta.length) {
+        const metaFolded = !isOpen(SECTION_META_FOLD_KEY);
+        entries.push({
+          kind: "header",
+          section: "meta",
+          label: "Bookkeeping",
+          foldKey: SECTION_META_FOLD_KEY,
+          folded: metaFolded,
+          ...(forced.has(SECTION_META_FOLD_KEY) ? { forcedOpen: true } : {}),
+          count: meta.length,
+        });
+        if (!metaFolded) for (const p of meta) emitRow(p, "meta", { chip: true });
+      }
+    }
+    return { entries, shown: sets[t].size, tabs: { tab: t, efforts: activityEfforts.size, earlier: shelfSeries.length, themes } };
+  }
+
+  if (tab) return emitTab(tab);
+
   // ── Pick up (plan `muninn-wiki-pick-up`) ─────────────────────────────
   // Above Work threads. Pointers, not rows: nothing is claimed, so the card
   // below still draws each page and the rail keeps one row per page.
@@ -2663,64 +2998,9 @@ export function buildRail(input: RailInput): RailModel {
   // first appearance in the caller's sorted list). The rail owns no ordering
   // rule of its own; see that function for what each sort mode means here.
   let seriesEmitted = activitySeries.size > 0;
-  // ── «Earlier work» (plan `muninn-wiki-rail-earlier-work`, D2–D5) ──────
-  // The block is ONE shelf: a row saying how many series it holds, closed by
-  // default in Overview and open in All. Open, the open ends come first as
-  // headings, then the finished and parked series one line each, under month
-  // labels in a date sort. Each part keeps the handed-in order. A series is in
-  // the shelf when it draws (a member or a ghost present); a closed shelf
-  // claims no page, and the remainder skips series members either way.
-  const shelfSeries = seriesList.filter((g) => {
-    const foldKey = normalizeFoldKey(g.key);
-    if (activitySeries.has(foldKey) || seriesHost.has(foldKey)) return false;
-    return unlifted(g).length > 0 || (groupMembers.get(foldKey) ?? []).some((m) => sectionLifted.has(normalizeRel(m.relPath)));
-  });
   if (shelfSeries.length) {
     seriesEmitted = true;
-    const personal = !!input.movesPersonal;
-    const dateOf = (g: RailGroup): number => input.seriesDates?.get(normalizeFoldKey(g.key)) ?? g.state?.newestMs ?? 0;
-    const ends = shelfSeries.filter((g) => !!g.state && isSeriesOpenEnd(g.state, personal));
-    const finished = shelfSeries.filter((g) => !ends.includes(g));
-    const foldKey = SECTION_EARLIER_FOLD_KEY;
-    const defaultsOpen = input.lens !== "overview";
-    // Forced open by a Jira filter, or by the open page being in a series the
-    // shelf holds (that series is forced open too, `forcedGroupKey`).
-    const forcedHere = !!input.expandAll || (forcedGroupKey !== null && shelfSeries.some((g) => normalizeFoldKey(g.key) === forcedGroupKey));
-    const stored = groupFoldState(open, foldKey);
-    const expanded = forcedHere || (stored ? stored === "open" : defaultsOpen);
-    entries.push({ kind: "header", section: "series", label: "Earlier work" });
-    entries.push({
-      kind: "shelf",
-      section: "series",
-      foldKey,
-      toggleKey: defaultsOpen ? closedFoldKey(foldKey) : foldKey,
-      folded: !expanded,
-      ...(forcedHere ? { forcedOpen: true } : {}),
-      series: shelfSeries.length,
-      openEnds: ends.length,
-      dateMs: Math.max(0, ...shelfSeries.map(dateOf)),
-    });
-    if (expanded) {
-      if (ends.length) {
-        entries.push({ kind: "shelf-label", section: "series", level: "sub", label: "Open ends", count: ends.length });
-        for (const g of ends) emitSeries(g, "series", { shelf: { paint: "heading", dateMs: dateOf(g) } });
-      }
-      if (finished.length) {
-        entries.push({ kind: "shelf-label", section: "series", level: "sub", label: "Finished", count: finished.length });
-        let month = "";
-        for (const g of finished) {
-          const ms = dateOf(g);
-          if (input.seriesDates) {
-            // An undated series sorts last and gets its own label, never the
-            // month of the series above it.
-            const m = ms > 0 ? localDay(new Date(ms)).slice(0, 7) : "none";
-            if (m !== month) entries.push({ kind: "shelf-label", section: "series", level: "month", label: m });
-            month = m;
-          }
-          emitSeries(g, "series", { shelf: { paint: "compact", dateMs: ms } });
-        }
-      }
-    }
+    emitShelf(true);
   }
 
   const remainder = filtered.filter((p) => {

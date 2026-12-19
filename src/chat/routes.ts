@@ -6,6 +6,7 @@ import type { BotConfig } from "../bots/config.ts";
 import { chatState, roleToSender, type ConversationType } from "./state.ts";
 import { processChatMessage } from "./processor.ts";
 import { failureSentence } from "../ai/failure-text.ts";
+import { refuseTypedText } from "./input-scan.ts";
 import { renderChatPage } from "./views/page.ts";
 import { ensureDefaultThread, listThreads, createThread, deleteThreadById, getThreadById, updateThreadConnector, setThreadAutoRespondPaused } from "../db/threads.ts";
 import { listConnectors, getConnector } from "../db/connectors.ts";
@@ -398,6 +399,8 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     if (body.type === "slack_channel" && !body.channelName) {
       return c.json({ error: "channelName is required for slack_channel type" }, 400);
     }
+    const refused = await refuseTypedText(c, config, { channelName: body.channelName, username: body.username });
+    if (refused) return refused;
 
     // The claimed pair. In an authenticating mode BOTH come from the session:
     // `username` is a second client-supplied identity, and while it never
@@ -488,6 +491,8 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     if (body.connectorId && !isValidUuid(body.connectorId)) {
       return c.json({ error: "Invalid connectorId" }, 400);
     }
+    const refused = await refuseTypedText(c, config, { name: body.name, description: body.description });
+    if (refused) return refused;
     try {
       const thread = await createThread(own.userId, body.botName, body.name, body.description, body.connectorId);
       return c.json({ thread }, 201);
@@ -565,6 +570,8 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     if (typeof body.paused !== "boolean") {
       return c.json({ error: "paused (boolean) is required" }, 400);
     }
+    const refused = await refuseTypedText(c, config, { reason: body.reason });
+    if (refused) return refused;
     try {
       const updated = await setThreadAutoRespondPaused(id, body.paused, body.paused ? body.reason ?? "manual" : null);
       if (!updated) return c.json({ error: "Thread not found" }, 404);
@@ -724,10 +731,13 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       return c.json({ error: "Conversation not found" }, 404);
     }
 
-    const body = await c.req.json<{ text: string; threadId?: string; connector?: string; skipExtractions?: boolean }>();
-    if (!body.text) {
+    const body = await c.req.json<{ text: string; threadId?: string; connector?: string; skipExtractions?: boolean }>().catch(() => null);
+    if (!body?.text) {
       return c.json({ error: "text is required" }, 400);
     }
+    // Before every branch below: a wiki thread, a peer thread, a research stage, the turn.
+    const refused = await refuseTypedText(c, config, { text: body.text });
+    if (refused) return refused;
 
     // ⚠️ This route addresses TWO resources, and guarding only `:id` was the
     // review round's highest finding. `body.threadId` reaches, below and

@@ -399,6 +399,10 @@ export const E2E_PORTS = {
   // Theme map P2: the What you're following card and the rail's theme folds,
   // over a seeded themes map.
   "wiki-theme-card": 3194,
+  // Rail tabs PR 1: Efforts, Latest and Earlier in effort mode, over a seeded
+  // map, a themes map and a no-map wiki with a fake claude-usage for Pick up.
+  "wiki-rail-tabs": 3300,
+  "wiki-rail-tabs/ledger": 3301,
   // Theme map P3: the theme page (`?effort=<id>` on a themes map).
   "wiki-theme-page": 3195,
   // Decision inbox P3a: the Decisions section on the Your work card.
