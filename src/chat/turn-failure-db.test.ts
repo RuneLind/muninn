@@ -17,7 +17,7 @@ import { processChatMessage } from "./processor.ts";
 import { processMessage } from "../core/message-processor.ts";
 import { retryClock } from "../ai/connectors/openai-compat-retry.ts";
 import { FAILURE_SENTENCES } from "../ai/failure-text.ts";
-import { answerStep, startFakeUpstream, textChunk, type FakeUpstream, type UpstreamStep } from "../test/fake-openai-upstream.ts";
+import { answerStep, finishChunk, startFakeUpstream, textChunk, toolCallChunk, type FakeUpstream, type UpstreamStep } from "../test/fake-openai-upstream.ts";
 import type { BotConfig } from "../bots/config.ts";
 import type { Config } from "../config.ts";
 import type { Platform } from "../types.ts";
@@ -94,6 +94,38 @@ describe("a failed turn", () => {
     const { conv, thread, live } = await webTurn("Forklar", [{ chunks: [textChunk("Det er **to** grunner")], end: "cut" }]);
     expect(live[1]).toContain("<strong>to</strong> grunner");
     expect(live[1]).toContain(FAILURE_SENTENCES.interrupted.nb);
+    expect((await listed(conv.id, thread.id))[1]!.text).toBe(live[1]!);
+  });
+
+  test.each(["cut", "done-cut"] as const)("a finished answer is stored and sent on when the connection breaks after it (%s)", async (end) => {
+    const last = end === "cut" ? [finishChunk("stop")] : [];
+    const { thread, live } = await webTurn("Hva er hovedstaden?", [{ chunks: [textChunk("Oslo er hovedstaden."), ...last], end }]);
+    expect(live[1]).toContain("Oslo er hovedstaden.");
+    expect(live[1]).not.toContain("avbrutt");
+    const [, stored] = await getDb()`SELECT source, content FROM messages WHERE thread_id = ${thread.id} ORDER BY created_at`;
+    expect(stored).toMatchObject({ source: null, content: "Oslo er hovedstaden." });
+    await webTurn("Og nest størst?", [answerStep("Bergen")]);
+    expect(upstream.requests[0]!.rawBody).toContain("Oslo er hovedstaden.");
+  });
+
+  test("text that ends without the end the server announced is stored as cut off", async () => {
+    const { thread } = await webTurn("Forklar", [{ chunks: [textChunk("Det er "), finishChunk(null)], end: "clean" }]);
+    const [, stored] = await getDb()`SELECT source, content FROM messages WHERE thread_id = ${thread.id} ORDER BY created_at`;
+    expect(stored).toMatchObject({ source: "failure:interrupted", content: `Det er\n\n${FAILURE_SENTENCES.interrupted.nb}` });
+  });
+
+  test("half a tool call is neither run nor sent back to the model", async () => {
+    const { live } = await webTurn("Slå opp", [{ chunks: [toolCallChunk("lookup", '{"q":')], end: "clean" }, answerStep("Svar")]);
+    expect(live[1]).toContain("Svar");
+    expect(upstream.requests).toHaveLength(2);
+    expect(upstream.requests[1]!.rawBody).toBe(upstream.requests[0]!.rawBody);
+  });
+
+  test("reasoning alone is not kept: only the sentence is stored and shown", async () => {
+    const { conv, thread, live } = await webTurn("Forklar", [{ chunks: [{ choices: [{ delta: { reasoning: "Brukeren spør om" } }] }], end: "cut" }]);
+    const [, stored] = await getDb()`SELECT source, content FROM messages WHERE thread_id = ${thread.id} ORDER BY created_at`;
+    expect(stored).toMatchObject({ source: "failure:interrupted", content: FAILURE_SENTENCES.interrupted.nb });
+    expect(live[1]).toBe(FAILURE_SENTENCES.interrupted.nb);
     expect((await listed(conv.id, thread.id))[1]!.text).toBe(live[1]!);
   });
 

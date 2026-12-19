@@ -7,7 +7,7 @@ import { classifyFailure } from "../failure.ts";
 import type { StreamProgressEvent } from "../stream-parser.ts";
 import type { BotConfig } from "../../bots/config.ts";
 import type { Config } from "../../config.ts";
-import { answerStep, startFakeUpstream, textChunk, toolCallChunk, type FakeUpstream, type UpstreamStep } from "../../test/fake-openai-upstream.ts";
+import { answerStep, finishChunk, startFakeUpstream, textChunk, toolCallChunk, type FakeUpstream, type UpstreamStep } from "../../test/fake-openai-upstream.ts";
 
 /** A real `executePrompt` over a real socket to a scripted model service. The
  *  waits between retries are recorded instead of slept. */
@@ -166,6 +166,104 @@ describe("a stream that breaks", () => {
     expect((r.error as AnswerInterruptedError).partialText).toBe("Hovedstaden");
     expect(r.requests).toBe(1);
   });
+});
+
+describe("how a stream ends", () => {
+  const think = { choices: [{ delta: { reasoning: "Jeg må slå opp" } }] };
+  const ARRIVED = {
+    nothing: [],
+    "reasoning only": [think],
+    text: [textChunk("Det er ")],
+    "half a tool call": [toolCallChunk("lookup", '{"q":')],
+    "a whole tool call": [toolCallChunk("lookup", '{"q":1}')],
+  };
+  type Arrived = keyof typeof ARRIVED;
+  type Mark = "finish_reason stop" | "[DONE]" | "null finish_reason" | "no mark, known to send one" | "no mark";
+  type End = "clean" | "broken";
+  let models = 0;
+
+  /** The turn's outcome in one line. The second request gets a whole answer. */
+  async function outcome(chunks: unknown[], mark: Mark, end: End): Promise<string> {
+    // What a server is known to send is kept per model, so each case has its own.
+    const model = `model-${++models}`;
+    if (mark === "no mark, known to send one") await run([{ chunks: [textChunk("før"), finishChunk("stop")] }], { model });
+    waits = [];
+    const marks = mark === "finish_reason stop" ? [finishChunk("stop")] : mark === "null finish_reason" ? [finishChunk(null)] : [];
+    const done = mark === "[DONE]";
+    const step: UpstreamStep = { chunks: [...chunks, ...marks], end: end === "clean" ? (done ? "done" : "clean") : done ? "done-cut" : "cut" };
+    const later = globalThis.setTimeout;
+    // The wait before an empty answer is asked for again.
+    globalThis.setTimeout = ((fn: () => void, ms?: number) => later(fn, ms === 2_000 ? 0 : ms)) as typeof setTimeout;
+    const r = await run([step, answerStep("Oslo")], { model }).finally(() => void (globalThis.setTimeout = later));
+    if (r.error) return `${classifyFailure(r.error)}: ${JSON.stringify((r.error as AnswerInterruptedError).partialText)}`;
+    if (r.toolStarts) return "the tool runs";
+    if (r.requests === 1) return `answer: ${JSON.stringify(r.result!.result)}`;
+    return waits.length ? "sent again" : "empty, asked again";
+  }
+
+  const ended: Record<Arrived, string> = {
+    nothing: "empty, asked again",
+    "reasoning only": 'answer: "Jeg må slå opp"',
+    text: 'answer: "Det er"',
+    "half a tool call": "the tool runs",
+    "a whole tool call": "the tool runs",
+  };
+  const cut: Record<Arrived, string> = {
+    nothing: "sent again",
+    "reasoning only": 'interrupted: ""',
+    text: 'interrupted: "Det er"',
+    "half a tool call": "sent again",
+    "a whole tool call": "sent again",
+  };
+  const TABLE: [Mark, End, Record<Arrived, string>][] = [
+    ["finish_reason stop", "clean", ended],
+    ["finish_reason stop", "broken", ended],
+    ["[DONE]", "clean", ended],
+    ["[DONE]", "broken", ended],
+    ["null finish_reason", "clean", cut],
+    ["null finish_reason", "broken", cut],
+    ["no mark, known to send one", "clean", cut],
+    ["no mark, known to send one", "broken", cut],
+    ["no mark", "clean", { ...ended, "half a tool call": "sent again" }],
+    ["no mark", "broken", cut],
+  ];
+  const cases = TABLE.flatMap(([mark, end, by]) => (Object.keys(ARRIVED) as Arrived[]).map((arrived) => [mark, end, arrived, by[arrived]] as const));
+  test.each(cases)("%s, %s end, %s: %s", async (mark, end, arrived, expected) => {
+    expect(await outcome(ARRIVED[arrived], mark, end)).toBe(expected);
+  });
+
+  test("a tool call with no arguments is whole, also from a server that sends no mark", async () => {
+    expect(await outcome([toolCallChunk("lookup", "")], "no mark", "clean")).toBe("the tool runs");
+  });
+
+  test("a call half sent beside shown text fails the turn with that text", async () => {
+    expect(await outcome([textChunk("Jeg slår opp."), ...ARRIVED["half a tool call"]], "no mark", "clean")).toBe('interrupted: "Jeg slår opp."');
+  });
+
+  test("reasoning in a closed <think> block is no start of an answer; text after it is", async () => {
+    const closed = textChunk("<think>Jeg må slå opp</think>\n");
+    expect(await outcome([closed], "no mark", "broken")).toBe('interrupted: ""');
+    expect(await outcome([closed, textChunk("Det er ")], "no mark", "broken")).toBe('interrupted: "Det er"');
+    expect(await outcome([think, textChunk("Det er ")], "no mark", "broken")).toBe(`interrupted: ${JSON.stringify("> **Thinking**\n> Jeg må slå opp\n\nDet er")}`);
+  });
+
+  test("a server that never closes a finished stream still gives its answer, at the time limit", async () => {
+    const r = await run([{ chunks: [textChunk("Oslo"), finishChunk("stop")], end: "hang" }], { timeoutMs: 100 });
+    expect(r.result?.result).toBe("Oslo");
+  });
+
+  // Their own failure kinds come later; until then a clean end is an answer and a broken one a cut.
+  test.each([["length", finishChunk("length")], ["content_filter", finishChunk("content_filter")], ["error event", { error: { message: "x" } }]])(
+    "%s: handled as before", async (_name, chunk) => {
+      const text = [textChunk("Det er "), chunk];
+      const half = [...ARRIVED["half a tool call"], chunk];
+      for (const mark of ["[DONE]", "no mark, known to send one"] as const) {
+        expect(await outcome(text, mark, "clean")).toBe('answer: "Det er"');
+        expect(await outcome(half, mark, "clean")).toBe("the tool runs");
+        expect(await outcome(text, mark, "broken")).toBe('interrupted: "Det er"');
+        expect(await outcome(half, mark, "broken")).toBe("sent again");
+      }
+    });
 });
 
 describe("stopping a wait", () => {

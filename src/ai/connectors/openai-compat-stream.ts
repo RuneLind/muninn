@@ -32,6 +32,9 @@ export interface StreamResult {
   apiMs: number;
 }
 
+/** The endpoints and models that have marked the end of a stream since this process started. */
+const marksItsEnd = new Set<string>();
+
 export async function doStreamRequest(
   url: string,
   headers: Record<string, string>,
@@ -114,12 +117,35 @@ export async function doStreamRequest(
   // Track tool calls from the model
   const pendingToolCalls = new Map<number, ParsedToolCall>();
 
+  const endpoint = `${url} ${model}`;
+  let finishReason: string | undefined;
+  let doneSeen = false;
+  let errorSeen = false;
+  /** `finish_reason: null` says "not finished"; a server that sends it, or that
+   *  ended an earlier stream with a mark, will mark the end of this one too. */
+  let markExpected = marksItsEnd.has(endpoint);
+
+  /** Whether the server has sent all it meant to. `unknown`: it gave no sign. */
+  const ending = (): "whole" | "cut" | "unknown" => {
+    // The service stopped the answer itself. No failure kind of its own yet.
+    if (errorSeen || finishReason === "length" || finishReason === "content_filter") return "unknown";
+    if (finishReason || doneSeen) return "whole";
+    return markExpected || [...pendingToolCalls.values()].some((tc) => isHalfSent(tc.arguments)) ? "cut" : "unknown";
+  };
+
   try {
     while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-
-      buffer += decoder.decode(value, { stream: true });
+      let read: Awaited<ReturnType<typeof reader.read>>;
+      try {
+        read = await reader.read();
+      } catch (error) {
+        if (ending() !== "whole") throw error;
+        log.warn("The connection broke after the answer had ended: {error}", { botName: botConfig.name, error: String(error) });
+        break;
+      }
+      const { done, value } = read;
+      // Some servers leave out the blank line after the last event.
+      buffer += done ? "\n\n" : decoder.decode(value, { stream: true });
 
       let boundary: number;
       while ((boundary = buffer.indexOf("\n\n")) !== -1) {
@@ -129,7 +155,10 @@ export async function doStreamRequest(
         for (const line of event.split("\n")) {
           if (!line.startsWith("data: ")) continue;
           const data = line.slice(6);
-          if (data === "[DONE]") continue;
+          if (data === "[DONE]") {
+            doneSeen = true;
+            continue;
+          }
 
           let chunk: any;
           try {
@@ -140,7 +169,12 @@ export async function doStreamRequest(
 
           if (chunk.model) reportedModel = chunk.model;
 
-          const delta = chunk.choices?.[0]?.delta;
+          if (chunk.error) errorSeen = true;
+
+          const choice = chunk.choices?.[0];
+          if (choice?.finish_reason) finishReason = choice.finish_reason;
+          else if (choice?.finish_reason === null) markExpected = true;
+          const delta = choice?.delta;
 
           // Text content — handle <think> blocks from Qwen3
           if (delta?.content) {
@@ -218,16 +252,24 @@ export async function doStreamRequest(
           }
         }
       }
+
+      if (done) {
+        if (ending() === "cut") throw new Error("the stream ended before the answer did");
+        break;
+      }
     }
   } catch (error) {
     const broken = brokenBy(error);
     if (!shown) throw broken;
-    // A `<think>` block cut before its end was never shown.
-    throw new AnswerInterruptedError(composeAnswer(rawText.replace(/<think>(?![\s\S]*<\/think>)[\s\S]*$/, ""), reasoningText), broken);
+    // Reasoning alone is not the start of an answer, so nothing of it is kept.
+    const text = rawText.replace(/<think>[\s\S]*?(?:<\/think>|$)/g, "").trim();
+    throw new AnswerInterruptedError(text && composeAnswer(text, reasoningText), broken);
   } finally {
     reader.releaseLock();
     clearTimeout(timeoutTimer);
   }
+
+  if (finishReason || doneSeen) marksItsEnd.add(endpoint);
 
   const resultText = composeAnswer(rawText, reasoningText);
 
@@ -252,6 +294,18 @@ export async function doStreamRequest(
   );
 
   return { resultText, toolCalls, inputTokens, outputTokens, reportedModel, apiMs };
+}
+
+/** Arguments cut before their end: an object is valid JSON only once it is closed.
+ *  None at all is a call to a tool without parameters. */
+function isHalfSent(args: string): boolean {
+  if (!args.trim()) return false;
+  try {
+    JSON.parse(args);
+    return false;
+  } catch {
+    return true;
+  }
 }
 
 /** The answer as the user reads it: its text, with any reasoning quoted above. */

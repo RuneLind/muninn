@@ -11,9 +11,10 @@ export type UpstreamStep =
   /** A plain HTTP answer, for an error status. `keepAlive` leaves the
    *  connection open for the client's next request, as a real service does. */
   | { status: number; body?: string; headers?: Record<string, string>; keepAlive?: boolean }
-  /** A 200 event stream. `end`: `done` sends `[DONE]` and ends the body, `cut`
-   *  closes the socket with the body unfinished, `hang` leaves it open. */
-  | { chunks: unknown[]; end?: "done" | "cut" | "hang" }
+  /** A 200 event stream. `end`: `done` sends `[DONE]` and ends the body, `clean`
+   *  ends it without, `cut` closes the socket with the body unfinished, `done-cut`
+   *  does so after `[DONE]`, `hang` leaves it open. */
+  | { chunks: unknown[]; end?: "done" | "clean" | "cut" | "done-cut" | "hang" }
   /** The connection is closed with no byte sent. */
   | { drop: true };
 
@@ -36,9 +37,10 @@ export const textChunk = (text: string) => ({ model: "served-model", choices: [{
 export const toolCallChunk = (name: string, args = "{}", id = "c1") => ({
   choices: [{ delta: { tool_calls: [{ index: 0, id, type: "function", function: { name, arguments: args } }] } }],
 });
+export const finishChunk = (finish_reason: string | null) => ({ choices: [{ delta: {}, finish_reason }] });
 /** A whole successful answer. */
 export const answerStep = (text: string): UpstreamStep => ({
-  chunks: [textChunk(text), { choices: [{ delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 7, completion_tokens: 3 } }],
+  chunks: [textChunk(text), { ...finishChunk("stop"), usage: { prompt_tokens: 7, completion_tokens: 3 } }],
 });
 
 interface Conn { buffer: Buffer }
@@ -64,10 +66,11 @@ export function startFakeUpstream(): FakeUpstream {
     const end = step.end ?? "done";
     const events = step.chunks.map((c) => chunk(`data: ${JSON.stringify(c)}\n\n`)).join("");
     socket.write(`HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n${events}`);
-    if (end === "done") {
-      socket.write(`${chunk("data: [DONE]\n\n")}0\r\n\r\n`);
+    if (end.startsWith("done")) socket.write(chunk("data: [DONE]\n\n"));
+    if (end === "done" || end === "clean") {
+      socket.write("0\r\n\r\n");
       socket.end();
-    } else if (end === "cut") {
+    } else if (end !== "hang") {
       // Bun's fetch fails without its headers when the body and the close land
       // together, so the close waits until the client has read the body.
       setTimeout(() => socket.end(), 15);

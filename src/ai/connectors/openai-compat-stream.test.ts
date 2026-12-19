@@ -6,12 +6,13 @@ import type { BotConfig } from "../../bots/config.ts";
  *  streams the chunks each case gives it. */
 let server: ReturnType<typeof Bun.serve>;
 let chunks: unknown[] = [];
+let tail = "data: [DONE]\n\n";
 
 beforeAll(() => {
   server = Bun.serve({
     port: 0,
     fetch() {
-      const body = chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("") + "data: [DONE]\n\n";
+      const body = chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("") + tail;
       return new Response(body, { headers: { "Content-Type": "text/event-stream" } });
     },
   });
@@ -59,4 +60,11 @@ describe("doStreamRequest — extra_content on a tool call", () => {
       { id: "b", name: "g", arguments: "{}" },
     ]);
   });
+});
+
+test("a last event with no blank line after it is read, its text and its end mark", async () => {
+  tail = `data: ${JSON.stringify({ choices: [{ delta: { content: "Oslo" }, finish_reason: "stop" }] })}`;
+  chunks = [{ choices: [{ delta: { content: "Det er " }, finish_reason: null }] }];
+  const r = await doStreamRequest(`http://127.0.0.1:${server.port}/v1/chat/completions`, {}, {}, 10_000, "m", { name: "t" } as BotConfig);
+  expect(r.resultText).toBe("Det er Oslo");
 });
