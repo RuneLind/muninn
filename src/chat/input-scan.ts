@@ -67,7 +67,7 @@ export async function scanTypedText(config: Pick<Config, "wikiAnswers">, fields:
       return {
         status: 422,
         body: {
-          error: `${found.charAt(0).toUpperCase()}${found.slice(1)}. Teksten ble stoppet, og ingenting er lagret eller sendt. ${several ? "Fødselsnumre" : "Et fødselsnummer"} må tas ut av teksten. Tidspunkter, kontonumre og lister med tall kan ved en feil bli lest som fødselsnummer. Er det tilfellet her, kan du fjerne tallene på ${several ? "linjene" : "linjen"} eller skrive dem på en annen måte.`,
+          error: `${found.charAt(0).toUpperCase()}${found.slice(1)}. Teksten ble stoppet, og ingenting er lagret eller sendt. ${several ? "Fødselsnumre, D-numre og H-numre" : "Et fødselsnummer, D-nummer eller H-nummer"} må tas ut av teksten. Tidspunkter, kontonumre og lister med tall kan ved en feil bli lest som et slikt nummer. Er det tilfellet her, kan du fjerne tallene på ${several ? "linjene" : "linjen"} eller skrive dem på en annen måte.`,
           code: "scanner_refused",
           reasons: verdict.reasons,
           ...(verdict.omitted ? { moreReasons: verdict.omitted } : {}),

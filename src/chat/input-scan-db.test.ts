@@ -152,8 +152,8 @@ async function expectNothingKept(before: unknown): Promise<void> {
 
 // A real number comes out, with no condition; only what was misread may be rewritten.
 const WHAT_TO_DO = {
-  line: "Et fødselsnummer må tas ut av teksten. Tidspunkter, kontonumre og lister med tall kan ved en feil bli lest som fødselsnummer. Er det tilfellet her, kan du fjerne tallene på linjen eller skrive dem på en annen måte.",
-  lines: "Fødselsnumre må tas ut av teksten. Tidspunkter, kontonumre og lister med tall kan ved en feil bli lest som fødselsnummer. Er det tilfellet her, kan du fjerne tallene på linjene eller skrive dem på en annen måte.",
+  line: "Et fødselsnummer, D-nummer eller H-nummer må tas ut av teksten. Tidspunkter, kontonumre og lister med tall kan ved en feil bli lest som et slikt nummer. Er det tilfellet her, kan du fjerne tallene på linjen eller skrive dem på en annen måte.",
+  lines: "Fødselsnumre, D-numre og H-numre må tas ut av teksten. Tidspunkter, kontonumre og lister med tall kan ved en feil bli lest som et slikt nummer. Er det tilfellet her, kan du fjerne tallene på linjene eller skrive dem på en annen måte.",
 };
 
 async function expectRefused(res: Response, line: number): Promise<void> {
