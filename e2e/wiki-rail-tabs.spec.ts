@@ -405,6 +405,14 @@ test.describe("Wiki rail: tabs", () => {
     await expect(page.locator("#wikiList [data-rail-tab-go]")).toHaveCount(0);
   });
 
+  test("D15 by keyboard: Enter on the line puts focus on the page's row in the other tab", async ({ page }) => {
+    await open(page, TABS, `&relPath=${encodeURIComponent("archive/ser-1.md")}`);
+    await page.locator("#wikiList [data-rail-tab-go]").focus();
+    await page.keyboard.press("Enter");
+    await expect(tab(page, "earlier")).toHaveAttribute("aria-selected", "true");
+    await expect(pageRow(page, "archive/ser-1.md")).toBeFocused();
+  });
+
   test("D14: a search hides the tabs and draws the flat list", async ({ page }) => {
     await open(page);
     await page.locator("#wikiSearch").fill("plan");
@@ -648,6 +656,61 @@ test.describe("Wiki rail: tabs", () => {
       await expect(chip(page, "all")).toHaveAttribute("aria-pressed", "true");
       await expect(pageRow(page, "plans/pond-fish.md")).toBeVisible();
       await expect(line).toHaveCount(0);
+    });
+
+    test("Enter on that line keeps the keyboard in the list: on the page's row, or on its effort's heading when no row is drawn; a mouse click moves no focus", async ({ page }) => {
+      await writeFile(file(), JSON.stringify(PLACED_LIST), "utf8");
+      const line = page.locator("#wikiList [data-rail-tab-go]");
+      const at = `&relPath=${encodeURIComponent("plans/pond-fish.md")}`;
+      await open(page, PAST, at);
+      await tab(page, "earlier").click();
+      await chip(page, "open").click();
+      await line.focus();
+      await page.keyboard.press("Enter");
+      await expect(chip(page, "all")).toHaveAttribute("aria-pressed", "true");
+      await expect(pageRow(page, "plans/pond-fish.md")).toBeFocused();
+      // Tab goes on from the row, not from the top of the page.
+      await page.keyboard.press("Tab");
+      expect(await page.evaluate(() => !!document.activeElement?.closest("#wikiList"))).toBe(true);
+      await expect(pageRow(page, "plans/pond-fish.md")).not.toHaveAttribute("tabindex");
+      await chip(page, "open").click();
+      await line.click();
+      await expect(pageRow(page, "plans/pond-fish.md")).toBeVisible();
+      expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+      // Pinned: the Earlier tab has the effort, and no row of the page.
+      await page.evaluate(([k, v]) => localStorage.setItem(k!, v!), [`muninn.wiki.pins.v1:${PAST}`, JSON.stringify(["plans/pond-fish.md"])]);
+      await page.reload();
+      await chip(page, "open").click();
+      await line.focus();
+      await page.keyboard.press("Enter");
+      await expect(pageRow(page, "plans/pond-fish.md")).toHaveCount(0);
+      await expect(effortRow(page, "pond").locator(".wiki-effort-fold")).toBeFocused();
+    });
+
+    test("the mark going and coming back at listing refreshes takes the shelf away and back, and puts the chip on All", async ({ page }) => {
+      await page.clock.install();
+      await open(page, PAST);
+      await tab(page, "earlier").click();
+      await expect(shelf(page)).toHaveCount(1);
+      const rewrite = async (list: object) => {
+        await writeFile(file(), JSON.stringify(list), "utf8");
+        await page.clock.fastForward(WIKI_REFETCH_MIN_INTERVAL_MS + 1_000);
+        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      };
+      await rewrite(PLACED_LIST);
+      await expect(shelf(page)).toHaveCount(0);
+      await chip(page, "none").click();
+      await page.locator("#wikiSearch").fill("plan");
+      await expect(tabRow(page)).toBeHidden();
+      await page.locator("#wikiSearch").fill("");
+      await expect(chip(page, "none")).toHaveAttribute("aria-pressed", "true");
+      await rewrite(PAST_LIST);
+      await expect(shelf(page)).toHaveCount(1);
+      await expect(page.locator("#wikiList .wiki-earlier-chips")).toHaveCount(0);
+      await rewrite(PLACED_LIST);
+      await expect(shelf(page)).toHaveCount(0);
+      await expect(chip(page, "all")).toHaveAttribute("aria-pressed", "true");
+      expect(await efforts(page)).toEqual(["pond", "frogs", "ser"]);
     });
 
     test("the chips stay inside the rail at 300 and 260 px, in both themes", async ({ page }) => {

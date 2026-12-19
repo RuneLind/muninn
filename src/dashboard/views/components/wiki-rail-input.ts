@@ -31,6 +31,7 @@ import {
   seriesState,
   railGroups,
   withoutSeriesMembers,
+  type RailGroup,
 } from "./wiki-groups.ts";
 import {
   GROUP_CHILDREN_SHOWN,
@@ -966,14 +967,18 @@ function tabInputFor(wiki: RailWikiFacts, viewer: RailViewer, index: ReadonlyMap
   const filtered = sortPages(filterPages(pool, filters), mode, now);
   const ageOf = (p: WikiListing) => activityAgeMs(p, wiki.activityWeights, now, wiki.workedGate);
   const earlier = wiki.earlier ?? null;
-  const inEntry = (p: WikiListing): boolean => {
+  const entryHolds = (p: WikiListing, of: RailEarlier | null): boolean => {
     const k = normalizeRel(p.relPath);
-    return !!earlier && !p.culled && (earlier.earlier.has(k) || earlier.within.has(k));
+    return !!of && !p.culled && (of.earlier.has(k) || of.within.has(k));
   };
+  const inEntry = (p: WikiListing): boolean => entryHolds(p, earlier);
   const effortList = orderRailEfforts(index, filtered, ageOf, earlier?.within);
   const folds = new Set(effortList.map((e) => e.id));
-  const outsideEfforts = (pages: WikiListing[]): WikiListing[] => pages.filter((p) => !effortFoldOf(p, index, folds) && !inEntry(p));
-  const seriesUnordered = groupSeries(outsideEfforts(filtered), wiki.allPages, now);
+  const seriesOutside = (of: ReadonlyMap<string, RailEffort>, ids: ReadonlySet<string>, held: RailEarlier | null): RailGroup[] =>
+    groupSeries(filtered.filter((p) => !effortFoldOf(p, of, ids) && !entryHolds(p, held)), wiki.allPages, now);
+  const seriesUnordered = seriesOutside(index, folds, earlier);
+  const before = earlier?.beforePlacing;
+  const dotSeries = before && seriesOutside(before.efforts, new Set(orderRailEfforts(before.efforts, filtered, ageOf, before.within).map((e) => e.id)), before);
   const seriesGroups = orderSeriesGroups(seriesUnordered, { sort: mode, now });
   const seriesDates = seriesUnordered.length ? seriesOrderDates(seriesUnordered, { sort: mode, now }) : null;
   const activity = splitLiftedChildren(
@@ -1009,6 +1014,7 @@ function tabInputFor(wiki: RailWikiFacts, viewer: RailViewer, index: ReadonlyMap
     ...(seriesDates ? { seriesDates } : {}),
     tab,
     effortList,
+    ...(dotSeries ? { dotSeries } : {}),
     ...(earlier
       ? {
           earlier: {

@@ -1601,6 +1601,9 @@ export interface RailInput {
    * A query flattens them like everything else.
    */
   seriesGroups?: readonly RailGroup[];
+  /** On a placed list: the series as they were before the placing rule, read
+   *  for the newest-plan dots and for nothing else. */
+  dotSeries?: readonly RailGroup[];
   /**
    * The WORK-THREAD cards (`openThreadCards`, or `openWorkCards` at a grouping
    * stop), in render order, or nothing with no sessions memo (D11). An OPEN
@@ -2032,7 +2035,7 @@ export function buildRail(input: RailInput): RailModel {
   /** The newest plan of each series, keyed on relPath — the rows that earn the
    *  latest dot, wherever they render (a pinned one keeps it under `Pinned`). */
   const latestRels = new Set<string>();
-  for (const g of listedSeries) if (g.latestRel) latestRels.add(normalizeRel(g.latestRel));
+  for (const g of input.dotSeries ?? listedSeries) if (g.latestRel) latestRels.add(normalizeRel(g.latestRel));
 
   const open = input.openFolds ?? [];
   // The open page forces ITS group open — the group it is in when it is a child,

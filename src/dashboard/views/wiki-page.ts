@@ -840,6 +840,7 @@ function buildWikiPageCss(): string {
     }
     .wiki-list-item:hover { background: var(--bg-surface); }
     .wiki-list-item.active { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+    .wiki-list-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
     /* ⌖ Show in list: a brief ring on the row it scrolled to. */
     .wiki-list-item.reveal-flash { animation: wiki-reveal-flash 1.2s ease-out; }
     @keyframes wiki-reveal-flash {

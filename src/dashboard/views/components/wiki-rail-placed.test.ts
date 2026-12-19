@@ -130,10 +130,46 @@ describe("the shelf and a series at an effort's foot", () => {
     expect(m.entries[0]).toMatchObject({ label: "0 earlier efforts" });
   });
 
-  test("a series' newest plan keeps its dot in Latest", () => {
-    const dots = (m: RailModel) => of(m, "row").filter((r) => r.latest).map((r) => r.page.relPath);
-    expect(dots(rail({ tab: "latest" })).length).toBeGreaterThan(0);
-    expect(dots(rail({ tab: "latest" }))).toEqual(dots(rail({ tab: "latest" }, factsOf(PLAIN))));
+  test("the newest-plan dots are those of the list before the rule placed a page, in every tab, though entries hold every series whole", () => {
+    const over: Record<string, Partial<WikiListing>> = {
+      "blogs/moss.md": { series: "heath" },
+      "plans/fern.mdx": { series: "heath" },
+      "plans/shed.mdx": { plan_status: "in-flight" },
+      "plans/rake.mdx": { plan_status: "in-flight", series: "twigs" },
+    };
+    const pages = [
+      // The map's own entries hold all of «heath», and shed all of «twigs»:
+      // neither had a dot, and neither gets one.
+      ...PAGES.map((p) => ({ ...p, ...over[p.relPath] }) as WikiListing),
+      aged("plans/bee.mdx", 70, { series: "bees", plan_status: "in-flight" }),
+      aged("archive/bee-report.md", 69, { series: "bees" }),
+    ];
+    const entries = PLAIN.entries.map((e) => ({ ...e, pages: e.pages.map((p) => ({ ...p, source: "map" as const })) }));
+    const before: EarlierList = { ...PLAIN, entries };
+    const by = (source: "series" | "declared", id: string) => ({ id, role: "report" as const, source });
+    const after: EarlierList = {
+      ...PLACED,
+      entries: [
+        ...entries.map((e) => (e.id === "pond" ? { ...e, pages: [...e.pages, by("declared", "Archive/old-report.md")] } : e)),
+        entry("shed", ["plans/hoe.mdx"]),
+        entry("bees", ["plans/bee.mdx", "archive/bee-report.md"], { series: "bees" }),
+      ],
+    };
+    const openFolds = ["effort:shed", ...["pond", "bees", "moss", "fern"].map((id) => `earlier:${id}`)];
+    const rows = (tab: "efforts" | "latest" | "earlier", list: EarlierList) => of(rail({ tab, openFolds }, factsOf(list, pages)), "row");
+    const dots = (tab: "efforts" | "latest" | "earlier", list: EarlierList) => rows(tab, list).filter((r) => r.latest).map((r) => r.page.relPath).sort();
+    expect(dots("latest", before)).toEqual(["plans/bee.mdx", "plans/pond.mdx", "plans/shed.mdx"]);
+    expect(dots("latest", after)).toEqual(dots("latest", before));
+    expect(dots("efforts", after)).toEqual(["plans/shed.mdx"]);
+    expect(dots("earlier", after)).toEqual(["plans/bee.mdx", "plans/pond.mdx"]);
+    // The dots' series are read for the dots alone.
+    for (const tab of ["efforts", "latest", "earlier"] as const) {
+      const m = rail({ tab, openFolds }, factsOf(after, pages));
+      expect([shelf(m), of(m, "group").length]).toEqual([0, 0]);
+      expect(m.tabs!.earlier).toBe(5);
+      expect(new Set(rels(m)).size).toBe(rels(m).length);
+    }
+    expect(of(rail({}, factsOf(after, pages)), "earlier-chips")[0]!.counts).toEqual({ all: 5, open: 3, finished: 2, none: 2 });
   });
 });
 

@@ -23,7 +23,7 @@ import { workMapDoneSet, type IndexCoverage } from "./wiki-start-cards.ts";
 import { EFFORTS_OFF_TOGGLE_KEY, effortsOn, effortsToggleWords, parseEarlierChip, parseRailTab, type EarlierChip, type RailTab } from "./wiki-effort-rail.ts";
 import { railDayLabelHtml, railEarlierChipsHtml, railEarlierErrorHtml, railEffortChipHtml, railElsewhereHtml, railLatestMoreHtml, railTabHeadHtml, railTabRowHtml } from "./wiki-rail-tabs-view.ts";
 import { helpPopoverOpen, initEffortPopover, syncEffortPopover } from "./wiki-effort-popover.ts";
-import { earlierInHtml, effortHeadingHtml, effortProse, railEffortById, railEffortsThemes, railFoldsDrawn, setRailEarlierEfforts, setRailEfforts, setRailFoldsDrawn, treeGuidesHtml } from "./wiki-effort-heading.ts";
+import { earlierInHtml, effortHeadingHtml, effortProse, railEffortById, railEffortOfPage, railEffortsThemes, railFoldsDrawn, setRailEarlierEfforts, setRailEfforts, setRailFoldsDrawn, treeGuidesHtml } from "./wiki-effort-heading.ts";
 import { chooseRailLens, railLanguage, railLens } from "./wiki-rail-lens.ts";
 import { firstSummarySentence, railHelpHtml, railLensControlsHtml } from "./wiki-rail-lens-view.ts";
 import { effortSeriesHtml, seriesCensusText, shelfLabelHtml, shelfRowHtml, shelfSeriesHtml } from "./wiki-series-shelf.ts";
@@ -96,7 +96,7 @@ import {
 } from "./wiki-work-group-record.ts";
 import type { WorkGroupEvidenceToggles, WorkGroupStop } from "./wiki-work-group-prefs.ts";
 import { wikiToolsFlag } from "./wiki-read-slice.ts";
-import { findPageByName, findPageByRelPath, isActivePage } from "./wiki-nav.ts";
+import { findPageByName, findPageByRelPath, isActivePage, normalizeRel } from "./wiki-nav.ts";
 import {
   connectionTypeOrder,
   displayTitleOf,
@@ -630,7 +630,8 @@ let railTab: RailTab = "efforts";
 let latestLimit = LATEST_ROWS_STEP;
 /** The same for the Earlier tab's «Not in an effort». */
 let noEffortLimit = LATEST_ROWS_STEP;
-/** The Earlier tab's chip (PR 3): All again whenever the tab is left, never stored. */
+/** The Earlier tab's chip (PR 3): All again whenever the tab is left or the list
+ *  is no longer placed, never stored. */
 let earlierChip: EarlierChip = "all";
 /** The tab row last painted, so a repaint that changes nothing keeps its
  *  buttons (and the focus on one). */
@@ -934,6 +935,8 @@ export function renderList(cause: "storage" | "local" = "local"): void {
   const efforts = setRailEfforts(effortsGrouped() && !deps.filters.q.trim() ? railEffortsIndex(now, deps.allPages(), deps.withWiki, renderList) : null);
   const earlier = efforts ? railEarlierNow(deps.allPages()) : null;
   setRailEarlierEfforts(earlier?.earlier ?? null, earlier?.within ?? null);
+  // The chips go with the mark. `efforts` is null under a search: that keeps one.
+  if (efforts && !earlier?.placed) earlierChip = "all";
   const railInput = railInputFor(
     {
       allPages: deps.allPages(),
@@ -1611,7 +1614,6 @@ function jumpToEffort(id: string, tab: RailTab, within: boolean): void {
   if (!id) return;
   showRailTab(tab);
   showEarlierChip("all");
-  const head = () => document.querySelector<HTMLElement>(`#wikiList .wiki-list-group.effort[data-effort="${CSS.escape(id)}"]`);
   const openFold = (group: HTMLElement | null): void => {
     const fold = group?.querySelector<HTMLElement>("[data-fold-key]");
     const key = fold?.getAttribute("data-fold-key");
@@ -1619,10 +1621,17 @@ function jumpToEffort(id: string, tab: RailTab, within: boolean): void {
     openFolds = toggleFolded(deps.WIKI(), key);
     renderList();
   };
-  openFold(head());
+  openFold(effortHeading(id));
   if (within) openFold(document.querySelector<HTMLElement>(`#wikiList [data-earlier-in="${CSS.escape(id)}"]`));
+  focusEffortHeading(id);
+}
+
+const effortHeading = (id: string) => document.querySelector<HTMLElement>(`#wikiList .wiki-list-group.effort[data-effort="${CSS.escape(id)}"]`);
+
+/** An effort's heading at the top of the list, and focused. */
+function focusEffortHeading(id: string): void {
   const listEl = document.getElementById("wikiList");
-  const h = head();
+  const h = effortHeading(id);
   if (!listEl || !h) return;
   listEl.scrollTop += h.getBoundingClientRect().top - listEl.getBoundingClientRect().top;
   h.querySelector<HTMLElement>(".wiki-effort-fold")?.focus({ preventScroll: true });
@@ -1633,13 +1642,13 @@ function jumpToEffort(id: string, tab: RailTab, within: boolean): void {
  * (an Activity row and its listing row); when either is already wholly visible
  * nothing moves, so a row the reader just clicked stays under the pointer.
  * Scrolls `#wikiList` only — `scrollIntoView` would scroll the page as well.
- * Returns false when the rail has no row for the open page.
+ * Returns that row, or null when the rail has none for the open page.
  */
-function revealActiveRow(flash: boolean): boolean {
+function revealActiveRow(flash: boolean): HTMLElement | null {
   const listEl = document.getElementById("wikiList");
-  if (!listEl) return false;
+  if (!listEl) return null;
   const rows = Array.from(listEl.querySelectorAll<HTMLElement>(".wiki-list-item.active"));
-  if (!rows.length) return false;
+  if (!rows.length) return null;
   const box = listEl.getBoundingClientRect();
   let row = rows.find((r) => rowFullyVisible(box, r.getBoundingClientRect()));
   if (!row) {
@@ -1652,7 +1661,21 @@ function revealActiveRow(flash: boolean): boolean {
     void row.offsetWidth; // restart the animation on a repeat click
     row.classList.add("reveal-flash");
   }
-  return true;
+  return row;
+}
+
+/** Focus the open page's row, or its effort's heading when this tab draws no
+ *  row of it (a pin draws it in another). Rows take no focus of their own, and
+ *  a click on one must not start to: the attribute goes when focus does. */
+function focusOpenPage(row: HTMLElement | null): void {
+  if (row) {
+    row.tabIndex = -1;
+    row.addEventListener("blur", () => row.removeAttribute("tabindex"), { once: true });
+    row.focus({ preventScroll: true });
+    return;
+  }
+  const id = railEffortOfPage(normalizeRel(deps.currentRelPath() ?? ""))?.id;
+  if (id) focusEffortHeading(id);
 }
 
 /**
@@ -2079,7 +2102,10 @@ export function registerRail(): void {
       showRailTab(parseRailTab(goBtn.getAttribute("data-rail-tab-go")));
       // The line can name the tab it is in: the chip hides the page's effort.
       showEarlierChip("all");
-      revealActiveRow(true);
+      const row = revealActiveRow(true);
+      // The line is gone. A click a key made (`detail` 0) takes focus along; a
+      // mouse click leaves it, as before.
+      if (e.detail === 0) focusOpenPage(row);
       return;
     }
     const chipBtn = target.closest<HTMLElement>("[data-rail-earlier-chip]");
