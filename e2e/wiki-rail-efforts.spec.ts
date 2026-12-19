@@ -3,11 +3,11 @@
  * D2/D4/D8): Activity folds under the work map's efforts.
  *
  * What only a real page holds (the rule itself is `wiki-effort-rail.test.ts`):
- *  1. Activity shows one fold row per effort with a page in Activity, at its
- *     newest Activity page's slot; up to three of the moving efforts (active,
- *     blocked, proposed) start open, the most recent first; pages in no effort
- *     stay rows.
- *  2. D14: in the mode no Work threads section or label draws (Pick up stays);
+ *  1. The Efforts tab (plan `muninn-wiki-rail-tabs`, PR 1) shows one fold row
+ *     per effort, by last work, a sub-effort under its parent; up to three of
+ *     the moving efforts (active, blocked, proposed) start open, the most
+ *     recent first; pages in no effort are rows of the Latest tab.
+ *  2. D14: in the mode no Work threads section or label draws (and no Pick up);
  *     each fold lists every page of its effort in the listing, the newest
  *     eight shown and «+N more», with role chips; a derived page sits one
  *     level deeper than its source (plan `muninn-wiki-rail-effort-headings`,
@@ -135,9 +135,11 @@ const PAGES: [string, string, number, string | null, string?][] = [
   ["notes/kit-tool-three.md", "Kit tool three", 20 * 24, null],
 ];
 const THREAD_PAGE = "plans/beta-thread.md";
-/** Efforts in Activity order, and which start open: the three newest among
- *  active, blocked and proposed (beta is cooling, delta quiet). */
-const EFFORT_ORDER = ["epsilon", "alpha", "beta", "gamma", "delta", "alpha-ui"];
+/** Efforts in the Efforts tab's order (plan `muninn-wiki-rail-tabs`, PR 1):
+ *  by last work, the sub-effort alpha-ui right under its parent alpha; and
+ *  which start open: the three newest among active, blocked and proposed
+ *  (beta is cooling, delta quiet). */
+const EFFORT_ORDER = ["epsilon", "alpha", "alpha-ui", "beta", "gamma", "delta"];
 const OPEN_DEFAULT = ["epsilon", "alpha", "gamma"];
 const EPS_ONELINE = "Ship ⟦plans/eps-1.md⟧ and then the long tail of every follow-up the effort has collected over a very long time";
 /** Page → the page it was derived from, on the map (D4). */
@@ -300,7 +302,8 @@ async function open(page: Page, wiki = MAP, folds?: string[], threads = wiki !==
   await page.setViewportSize({ width: 1400, height: 900 });
   if (folds) await page.addInitScript(([k, v]) => localStorage.setItem(k as string, v as string), [FOLDS(wiki), JSON.stringify(folds)] as const);
   await page.goto(`${BASE}/wiki?wiki=${wiki}`);
-  await expect(page.locator('.wiki-list-sec[data-section="activity"]')).toHaveCount(1);
+  // The map wiki is in effort mode: the Efforts tab, no Activity (rail tabs PR 1).
+  await expect(page.locator('.wiki-list-sec[data-section="activity"]')).toHaveCount(wiki === MAP ? 0 : 1);
   if (wiki === MAP) await expect(effortRows(page).first()).toBeVisible();
   await expect(page.locator('.wiki-list-sec[data-section="threads"]')).toHaveCount(threads ? 1 : 0);
 }
@@ -319,7 +322,7 @@ async function relPathsOnRail(page: Page): Promise<string[]> {
 }
 
 test.describe("Wiki rail: group by effort", () => {
-  test("Activity folds by effort, three moving efforts open, no Work threads, one row per page across Pick up and Activity", async ({ page }) => {
+  test("the Efforts tab folds by effort, three moving efforts open, no Work threads, no Pick up, one row per page", async ({ page }) => {
     await open(page);
     await expect(effortRows(page)).toHaveCount(EFFORT_ORDER.length);
     expect(await effortRows(page).evaluateAll((els) => els.map((e) => e.getAttribute("data-effort")))).toEqual(EFFORT_ORDER);
@@ -342,22 +345,28 @@ test.describe("Wiki rail: group by effort", () => {
     await expect(pageRow(page, "plans/alpha-two.md")).toHaveClass(/member/);
     await expect(pageRow(page, "plans/delta-one.md")).toHaveCount(0);
     await expect(pageRow(page, "plans/alpha-ui.md")).toHaveCount(0);
-    // A page in no effort stays an ordinary Activity row.
-    await expect(pageRow(page, "notes/plain-one.md")).toHaveAttribute("data-section", "activity");
-    await expect(pageRow(page, "notes/plain-one.md")).not.toHaveClass(/member/);
+    // A page in no effort is no row of the Efforts tab; Latest draws it as an
+    // ordinary row (rail tabs PR 1).
+    await expect(pageRow(page, "notes/plain-one.md")).toHaveCount(0);
     // No Work threads section or label: the card that would claim beta's
-    // thread page draws nowhere, so the (closed) beta fold holds it. Pick up stays.
+    // thread page draws nowhere, so the (closed) beta fold holds it. No Pick
+    // up in effort mode either (rail tabs D13).
     await expect(page.locator("#wikiList .wiki-thread-card")).toHaveCount(0);
     await expect(page.locator("#wikiList [data-work-group-menu]")).toHaveCount(0);
+    await expect(page.locator("#wikiList .wiki-pickup-row")).toHaveCount(0);
     await expect(pageRow(page, THREAD_PAGE)).toHaveCount(0);
     await toggle(page, "beta").click();
-    await expect(pageRow(page, THREAD_PAGE)).toHaveAttribute("data-section", "activity");
+    await expect(pageRow(page, THREAD_PAGE)).toHaveAttribute("data-section", "efforts");
     await expect(pageRow(page, THREAD_PAGE)).toHaveClass(/member/);
-    await expect(page.locator(`#wikiList .wiki-pickup-row[data-pickup="${THREAD_PAGE}"]`)).toHaveCount(1);
-    // One row per page over the whole rail (Pick up rows are pointers).
+    // One row per page over the whole tab.
     const rels = await relPathsOnRail(page);
     expect(rels.length).toBe(new Set(rels).size);
     expect(rels.filter((r) => r === "plans/beta-one.md")).toHaveLength(1);
+    await page.locator('#wikiRailTabs [data-rail-tab="latest"]').click();
+    await expect(pageRow(page, "notes/plain-one.md")).toHaveAttribute("data-section", "latest");
+    await expect(pageRow(page, "notes/plain-one.md")).not.toHaveClass(/member/);
+    const latest = await relPathsOnRail(page);
+    expect(latest.length).toBe(new Set(latest).size);
   });
 
   const pinRepaint = (page: Page) =>
@@ -410,6 +419,12 @@ test.describe("Wiki rail: a series inside its effort («Earlier work» PR 2, D8/
       ).filter(Boolean),
     );
 
+  /** The shelf is the Earlier tab's in effort mode (rail tabs PR 1). */
+  async function earlierTab(page: Page): Promise<void> {
+    await page.locator('#wikiRailTabs [data-rail-tab="earlier"]').click();
+    await expect(page.locator('#wikiRailTabs [data-rail-tab="earlier"]')).toHaveAttribute("aria-selected", "true");
+  }
+
   async function openSer(page: Page, folds?: string[], rel?: string): Promise<void> {
     await page.setViewportSize({ width: 1400, height: 900 });
     if (folds) await page.addInitScript(([k, v]) => localStorage.setItem(k as string, v as string), [FOLDS(SER), JSON.stringify(folds)] as const);
@@ -424,7 +439,11 @@ test.describe("Wiki rail: a series inside its effort («Earlier work» PR 2, D8/
     await expect(sub.locator(".wiki-group-name")).toHaveText("Earlier in the Fag RAG series");
     await expect(sub.locator(".wiki-shelf-count")).toHaveText("3 pages");
     await expect(sub.locator("button.wiki-group-fold")).toHaveAttribute("aria-expanded", "false");
+    // Off the shelf, which is the Earlier tab's in effort mode (rail tabs PR 1).
+    await earlierTab(page);
+    await expect(page.locator("#wikiList .wiki-list-shelf")).toHaveCount(1);
     await expect(shelfSeries(page, "fag")).toHaveCount(0);
+    await page.locator('#wikiRailTabs [data-rail-tab="efforts"]').click();
     // At Prod's foot: after its rows, before the next fold.
     const order = await railOrder(page);
     expect(order.slice(order.indexOf("effort:prod"), order.indexOf("effort:prod") + 5)).toEqual([
@@ -446,6 +465,7 @@ test.describe("Wiki rail: a series inside its effort («Earlier work» PR 2, D8/
   test("D10: a series two folds hold 30% + 20% of stays on the shelf, its line naming both folds, most first", async ({ page }) => {
     await openSer(page);
     await expect(subFold(page, "ship")).toHaveCount(0);
+    await earlierTab(page);
     await expect(shelfSeries(page, "ship")).toHaveCount(1);
     const line = shelfSeries(page, "ship").locator(".wiki-group-sub");
     await expect(line).toHaveText("3 pages in Rev work, 2 in Meth work across every pipeline review round");
