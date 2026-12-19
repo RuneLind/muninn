@@ -421,6 +421,27 @@ If the model call fails (timeout, crash), the watcher returns `[]` — no Telegr
 
 The dashboard "Run" button sets `force_next_run = true` in the DB. The next scheduler tick picks it up through the same `runWatchers` path (with tracing). Forced watchers skip `isScheduledTimeDue` and quiet hours. The flag is cleared by `updateWatcherLastRun()`.
 
+### Alert digests (`alert-route.ts`, `digest-sender.ts`)
+
+Off unless the bot's `config.json` has `alertDigest.slots`. With it on, `alertRoute` sends each visible alert one of three ways:
+
+| Route | Which alerts |
+|---|---|
+| `now` | urgent mail, a dead source inside a watcher (`HEALTH_ALERT_SOURCE`), every alert of a forced run |
+| `now-silent` | an X or Anthropic row with `interval_ms` of 7 days or more, sent whole without sound |
+| `held` | everything else: a row in `held_alerts`, no Telegram message and no `messages` row |
+
+`runWatchers` stores the held alerts before it sends the others. When storing fails, all go out at once in one message. When the at-once send fails, the run fails as before, but its held and silent alerts are recorded as notified, except a content hash that an unsent alert shares. A row with `slackChannels` posts every alert to Slack at once, whatever the Telegram side does.
+
+`runSchedulerTick` asks `hasDigestWork` on every tick of every bot, also without the switch, and calls `sendDueDigests` after the tasks and goals and before the watchers. Per owner:
+
+1. Due are the alerts queued before the latest slot that has passed on the owner's clock (`digest-slots.ts`). So a slot slept through is sent on waking, and two give one digest. With the switch off, everything held is due.
+2. Nothing is sent in the owner's quiet hours.
+3. The rows are claimed, built into one message (`alert-digest.ts`) and sent. It has no sound when an enabled briefing of the same bot is set for the 15 minutes from the slot on that weekday.
+4. After the send the rows are marked sent, then one `messages` row (`watcher:digest`) is stored and linked. A digest of repeats only is marked sent and not sent.
+
+A send without an answer, a 429 and a 5xx give the claim back and do not count; a 429 waits as long as Telegram asks. Any other error counts, and the fifth fails the rows. A claim older than 10 minutes also fails, because its digest may have arrived. Failed rows give their owner one notice (`watcher:health`), with a part per failed digest; it is retried by the same rules, and its state is in the rows (`notice_attempts`, `notice_done_at`; `retry_at` is its reservation). A missing table (42P01) is logged once per process and stops nothing.
+
 ### Wiki-readonly skip (`MUNINN_WIKI_READONLY`)
 
 `runChecker` returns `[]` with one `log.info` for the wiki-DRAFTING types

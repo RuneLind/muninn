@@ -40,6 +40,8 @@ export async function checkNews(watcher: Watcher): Promise<WatcherAlert[]> {
     source: "news",
     sender: item.sourceName,
     subject: item.title,
+    headline: item.title,
+    url: item.link,
     summary: `**${item.sourceName}** — ${item.title}\n${item.link}`,
     urgency: "low" as const,
   }));

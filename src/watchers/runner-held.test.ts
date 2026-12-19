@@ -1,0 +1,253 @@
+/**
+ * `runWatchers` with the digest switch on and off, on the test database with a fake Telegram and
+ * Slack and invented alerts.
+ *
+ * Own `bun test` process: `mock.module` on the checkers.
+ */
+import { beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
+import type { App } from "@slack/bolt";
+import type { Api } from "grammy";
+import type { BotConfig } from "../bots/config.ts";
+import type { Watcher, WatcherAlert, WatcherType } from "../types.ts";
+import { makeWatcher } from "../test/fixtures.ts";
+import { setupTestDb } from "../test/setup-db.ts";
+
+/** What the checker finds: the same on every run, as unread mail is. */
+let found: WatcherAlert[];
+let coveredFrom: Date | null;
+let checkerError: Error | null;
+const check = async () => {
+  if (checkerError) throw checkerError;
+  return found;
+};
+for (const [file, fn] of [["x", "checkX"], ["anthropic", "checkAnthropic"], ["news", "checkNews"], ["wiki-committer", "checkWikiCommitter"]] as const) {
+  const real = await import(`./${file}.ts`);
+  mock.module(`./${file}.ts`, () => ({ ...real, [fn]: check }));
+}
+const email = await import("./email.ts");
+mock.module("./email.ts", () => ({ ...email, checkEmail: async () => ({ alerts: await check(), coveredFrom }) }));
+
+const heldAlerts = await import("../db/held-alerts.ts");
+const { runWatchers, notifiedEntriesFor } = await import("./runner.ts");
+const { HEALTH_ALERT_SOURCE } = await import("./source-health.ts");
+const { getDb } = await import("../db/client.ts");
+const { saveWatcher, getWatcherById } = await import("../db/watchers.ts");
+const { upsertUserSettings } = await import("../db/user-settings.ts");
+const { registerSlackApp } = await import("../slack/registry.ts");
+const { activityLog } = await import("../observability/activity-log.ts");
+
+setupTestDb();
+
+const USER = "4242";
+const ON = { name: "harbourbot", dir: "/nonexistent", persona: "", alertDigest: { slots: ["08:00"] } } as unknown as BotConfig;
+const OFF = { ...ON, alertDigest: undefined } as BotConfig;
+
+let calls: unknown[][];
+let telegramDown: boolean;
+const api = {
+  sendMessage: async (...args: unknown[]) => {
+    if (telegramDown) throw new Error("invented outage");
+    calls.push(args);
+    return { message_id: 700 + calls.length };
+  },
+} as unknown as Api;
+let slack: string[];
+registerSlackApp("harbourbot", { client: { chat: { postMessage: async (m: { text: string }) => (slack.push(m.text), { ts: "1" }) } } } as unknown as App);
+let activity: string[];
+activityLog.subscribe((e) => activity.push(e.text));
+
+beforeEach(() => {
+  [found, calls, slack, activity] = [[], [], [], []];
+  [coveredFrom, checkerError, telegramDown] = [null, null, false];
+});
+
+const mail = (id: string, urgency: WatcherAlert["urgency"] = "low"): WatcherAlert =>
+  ({ id, source: "email", sender: "Harbour office", subject: id, summary: `**Fra:** Harbour ${id} — Berth ${id}`, urgency });
+const deadSource: WatcherAlert = { id: "watcher-health:w:x:never:0", source: HEALTH_ALERT_SOURCE, summary: "⚠️ invented dead source", urgency: "high" };
+
+async function watcher(type: WatcherType, over: Record<string, unknown> = {}): Promise<string> {
+  return saveWatcher({ ...makeWatcher({ userId: USER, botName: "harbourbot", name: "Harbour" }), type, ...over } as Parameters<typeof saveWatcher>[0]);
+}
+async function run(id: string, bot: BotConfig, over: Partial<Watcher> = {}): Promise<Watcher> {
+  await runWatchers(api, bot, undefined, [{ ...(await getWatcherById(id))!, ...over }]);
+  return (await getWatcherById(id))!;
+}
+const queue = async () => (await getDb()`SELECT alert_id FROM held_alerts ORDER BY id`).map((r) => r.alert_id as string);
+const saved = () => getDb()`SELECT content, source, telegram_message_id FROM messages ORDER BY created_at`;
+const WEEK = 7 * 24 * 3_600_000;
+
+describe("switch off", () => {
+  test("today's message, row and recorded ids, word for word", async () => {
+    found = [mail("a1", "high"), mail("a2"), { ...mail("s1"), silent: true, trackingIds: ["t1"] }];
+    const after = await run(await watcher("email"), OFF);
+    const text = "\u{1F4E8} **Harbour**\n \u{1F534} **Fra:** Harbour a1 — Berth a1\n\n **Fra:** Harbour a2 — Berth a2";
+    expect(calls).toEqual([[USER, text.replace(/\*\*(.*?)\*\*/g, "<b>$1</b>"), { parse_mode: "HTML" }]]);
+    expect([...(await saved())]).toEqual([{ content: text, source: "watcher:email", telegram_message_id: "701" }]);
+    expect(after.lastNotifiedIds).toEqual(notifiedEntriesFor("email", found));
+    expect(activity).toEqual(['Watcher "Harbour" sent 2 alert(s)']);
+    expect(await queue()).toEqual([]);
+  });
+
+  test("the weekly digest has sound, and a failed send records nothing", async () => {
+    found = [{ ...mail("w1"), source: "x" }, { ...mail("s1"), silent: true }];
+    const id = await watcher("x", { intervalMs: WEEK });
+    telegramDown = true;
+    expect((await run(id, OFF)).lastNotifiedIds).toEqual([]);
+    telegramDown = false;
+    await run(id, OFF);
+    expect(calls.map((c) => c[2])).toEqual([{ parse_mode: "HTML" }]);
+  });
+});
+
+describe("switch on", () => {
+  test("a held alert is recorded as notified: no message, no row, and not held again", async () => {
+    coveredFrom = new Date("2026-06-10T06:00:00Z");
+    found = [mail("a1"), mail("a2", "medium"), { ...mail("s1"), silent: true, trackingIds: ["t1"] }];
+    const id = await watcher("email");
+    const after = await run(id, ON);
+    expect([calls, [...(await saved())], await queue()]).toEqual([[], [], ["a1", "a2"]]);
+    expect(after.lastNotifiedIds).toEqual(notifiedEntriesFor("email", found));
+    expect(activity).toEqual(['Watcher "Harbour" held 2 alert(s)']);
+    expect((await getDb()`SELECT last_success_at FROM watchers`)[0]!.last_success_at).toEqual(coveredFrom);
+    activity = [];
+    await run(id, ON);
+    expect([await queue(), activity]).toEqual([["a1", "a2"], []]);
+  });
+
+  test("an alert already in the queue counts as held", async () => {
+    found = [mail("a1")];
+    const id = await watcher("email");
+    await heldAlerts.holdAlerts((await getWatcherById(id))!, found);
+    expect((await run(id, ON)).lastNotifiedIds).toContain("a1");
+    expect([calls, await queue()]).toEqual([[], ["a1"]]);
+  });
+
+  test("urgent mail goes at once with sound, the rest of the run is held", async () => {
+    found = [mail("a1"), mail("u1", "high")];
+    const after = await run(await watcher("email"), ON);
+    expect(calls).toEqual([[USER, expect.stringContaining("Berth u1"), { parse_mode: "HTML" }]]);
+    expect(calls[0]![1]).not.toContain("a1");
+    expect((await saved()).map((r) => r.content)).toEqual([expect.not.stringContaining("a1")]);
+    expect(after.lastNotifiedIds).toEqual(notifiedEntriesFor("email", found));
+    expect(await queue()).toEqual(["a1"]);
+  });
+
+  test("the weekly digest is sent whole without sound; with a dead source beside it, with sound", async () => {
+    found = [{ ...mail("w1"), source: "anthropic" }];
+    await run(await watcher("anthropic", { intervalMs: WEEK }), ON);
+    found = [{ ...mail("w2"), source: "anthropic" }, deadSource];
+    await run(await watcher("anthropic", { intervalMs: WEEK, name: "Other" }), ON);
+    expect(calls.map((c) => c[2])).toEqual([{ parse_mode: "HTML", disable_notification: true }, { parse_mode: "HTML" }]);
+    expect(await queue()).toEqual([]);
+  });
+
+  test("Run now sends everything at once", async () => {
+    found = [mail("a1")];
+    await run(await watcher("email"), ON, { forceNextRun: true });
+    expect([calls.length, await queue()]).toEqual([1, []]);
+  });
+
+  test("a watcher that fails says so at once", async () => {
+    checkerError = new Error("invented failure");
+    await run(await watcher("news", { intervalMs: WEEK }), ON); // weekly: escalates on the first failure
+    expect(calls.map((c) => c[1])).toEqual([expect.stringContaining("invented failure")]);
+  });
+
+  test("the urgent send fails: the held mail and the silent ids are recorded, the next run offers only the urgent one", async () => {
+    coveredFrom = new Date("2026-06-10T06:00:00Z");
+    const [held, urgent, silent] = [mail("a1"), mail("u1", "high"), { ...mail("s1"), silent: true, trackingIds: ["t1"] }];
+    found = [held, urgent, silent];
+    const id = await watcher("email");
+    telegramDown = true;
+    const failed = await run(id, ON);
+    expect(failed.lastNotifiedIds).toEqual(notifiedEntriesFor("email", [held, silent]));
+    expect((await getDb()`SELECT last_success_at FROM watchers`)[0]!.last_success_at).toBeNull();
+    telegramDown = false;
+    await run(id, ON);
+    expect(calls.map((c) => c[1])).toEqual([expect.stringMatching(/Berth u1$/)]);
+    expect(await queue()).toEqual(["a1"]);
+  });
+
+  test("the failed urgent mail is offered again also when a held one has the same content hash", async () => {
+    const same = "**Fra:** Harbour — Invented notice";
+    found = [{ ...mail("a1"), summary: same }, { ...mail("u1", "high"), summary: same }];
+    const id = await watcher("email");
+    telegramDown = true;
+    expect((await run(id, ON)).lastNotifiedIds).toEqual(["a1"]);
+    telegramDown = false;
+    await run(id, ON);
+    expect([calls.length, await queue()]).toEqual([1, ["a1"]]);
+  });
+
+  test("an X block beside a dead source whose send fails: one copy of the block, though its id is new on every run", async () => {
+    const id = await watcher("x");
+    for (const [n, down] of [[1, true], [2, false]] as const) {
+      found = [{ id: `x-digest-${n}`, source: "x", summary: "**X** — The Harbour Crane post", urgency: "medium", trackingIds: ["tweet1"] }, deadSource];
+      telegramDown = down;
+      await run(id, ON);
+    }
+    expect([await queue(), calls.length]).toEqual([["x-digest-1"], 1]);
+  });
+
+  describe("the queue cannot take them", () => {
+    const broken = () => spyOn(heldAlerts, "holdAlerts").mockRejectedValue(Object.assign(new Error('relation "held_alerts" does not exist'), { code: "42P01" }));
+    test("all go out at once in one message, as today", async () => {
+      const hold = broken();
+      found = [mail("a1"), mail("u1", "high")];
+      const after = await run(await watcher("email"), ON);
+      hold.mockRestore();
+      expect(calls).toEqual([[USER, expect.stringMatching(/Berth a1[\s\S]*Berth u1/), { parse_mode: "HTML" }]]);
+      expect((await saved()).length).toBe(1);
+      expect(after.lastNotifiedIds).toEqual(notifiedEntriesFor("email", found));
+    });
+    test("and the send fails too: nothing is recorded", async () => {
+      const hold = broken();
+      found = [mail("a1"), { ...mail("s1"), silent: true }];
+      telegramDown = true;
+      const after = await run(await watcher("email"), ON);
+      hold.mockRestore();
+      expect(after.lastNotifiedIds).toEqual([]);
+    });
+  });
+});
+
+describe("Slack", () => {
+  const channels = { config: { slackChannels: ["C0123456789"] } };
+  test("gets the same text with the switch on and off", async () => {
+    found = [mail("a1"), mail("u1", "high"), mail("a2")];
+    await run(await watcher("email", channels), OFF);
+    await run(await watcher("email", channels), ON);
+    found = [mail("a1")];
+    await run(await watcher("email", channels), OFF);
+    await run(await watcher("email", channels), ON);
+    expect(slack.length).toBe(4);
+    expect([slack[1], slack[3]]).toEqual([slack[0], slack[2]]);
+    expect(slack[0]).toMatch(/Berth a1[\s\S]*Berth u1[\s\S]*Berth a2/);
+  });
+  test("a failed urgent send: the held alerts now, the urgent one when it gets out", async () => {
+    found = [mail("a1"), mail("u1", "high")];
+    const id = await watcher("email", channels);
+    telegramDown = true;
+    await run(id, ON);
+    telegramDown = false;
+    await run(id, ON);
+    expect(slack.map((t) => t.match(/Berth \w+/g))).toEqual([["Berth a1"], ["Berth u1"]]);
+  });
+});
+
+describe("the wiki committer in quiet hours", () => {
+  const quiet = async () => {
+    const hour = new Date().getUTCHours();
+    await upsertUserSettings(USER, { quietStart: hour, quietEnd: (hour + 2) % 24, timezone: "UTC" });
+    found = [{ id: "sweep", source: "wiki-committer", summary: "Swept 3 invented files", urgency: "low" }];
+    return watcher("wiki-committer", { config: { slackChannels: ["C0123456789"] } });
+  };
+  test("switch on: its alert is held, with no row", async () => {
+    await run(await quiet(), ON);
+    expect([await queue(), (await saved()).length, calls, slack]).toEqual([["sweep"], 0, [], []]);
+  });
+  test("switch off: a row and no message, as today", async () => {
+    await run(await quiet(), OFF);
+    expect([await queue(), (await saved()).length, calls, slack]).toEqual([[], 1, [], []]);
+  });
+});

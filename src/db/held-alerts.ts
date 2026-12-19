@@ -6,6 +6,7 @@
 import { createHash } from "node:crypto";
 import type { Watcher, WatcherAlert } from "../types.ts";
 import type postgres from "postgres";
+import { assertRetentionWindow, deleteInBatches, type BatchedDeleteOption } from "./batched-delete.ts";
 import { getDb } from "./client.ts";
 
 /** How a sent row was shown: its own line, part of "+N more", or a repeat: the same link is
@@ -221,6 +222,98 @@ export async function listAlertUrlsListedSince(botName: string, userId: string, 
       AND sent_at >= ${new Date(since)}
   `;
   return new Set(rows.map((r) => r.url as string));
+}
+
+/** A failed row as its notice describes it. Rows of one failed digest share `failedAt`. */
+export interface FailedAlert {
+  id: number;
+  watcherType: string;
+  queuedAt: number; // epoch ms
+  failedAt: number; // epoch ms
+  lastError: string | null;
+  /** The send never reported back, so the digest may be on the phone. */
+  unanswered: boolean;
+}
+
+/** One caller's hold on an owner's failed rows while it sends their notice. */
+export interface NoticeReservation {
+  until: number; // epoch ms
+  rows: FailedAlert[];
+}
+
+/** The owners of failed rows whose notice is still to be sent, and not reserved now. */
+export async function listOwnersWithFailedAlerts(botName: string): Promise<string[]> {
+  const sql = getDb();
+  const rows = await sql`SELECT DISTINCT user_id FROM held_alerts WHERE bot_name = ${botName} AND ${noticeDue()} ORDER BY user_id`;
+  return rows.map((r) => r.user_id as string);
+}
+
+/** Take an owner's failed rows for `forMs`, so two ticks never both send the notice. A failed row
+ *  is never claimable, so `retry_at` is free to hold the reservation. */
+export async function reserveFailureNotice(botName: string, userId: string, forMs: number): Promise<NoticeReservation> {
+  const sql = getDb();
+  const rows = await sql`
+    WITH due AS (
+      SELECT id FROM held_alerts WHERE bot_name = ${botName} AND user_id = ${userId} AND ${noticeDue()} ORDER BY id FOR UPDATE
+    )
+    UPDATE held_alerts h SET retry_at = date_trunc('milliseconds', now() + make_interval(secs => ${forMs / 1000}))
+    FROM due WHERE h.id = due.id
+    RETURNING h.*
+  `;
+  return {
+    until: rows[0] ? new Date(rows[0].retry_at).getTime() : 0,
+    rows: rows.map((r) => ({
+      id: Number(r.id),
+      watcherType: r.watcher_type as string,
+      queuedAt: new Date(r.queued_at).getTime(),
+      failedAt: new Date(r.failed_at).getTime(),
+      lastError: r.last_error as string | null,
+      unanswered: r.claimed_at !== null,
+    })),
+  };
+}
+
+/** Store how a reserved notice went. A counted refusal ends it for the rows that now have
+ *  `maxAttempts`. Returns how many rows this call ended. */
+export async function settleFailureNotice(
+  { until, rows }: NoticeReservation,
+  outcome: "sent" | { countAttempt: boolean; maxAttempts: number; retryAt: number | null },
+): Promise<number> {
+  const sql = getDb();
+  const sent = outcome === "sent";
+  const add = !sent && outcome.countAttempt ? 1 : 0;
+  const settled = await sql`
+    WITH mine AS (
+      SELECT id FROM held_alerts
+      WHERE id = ANY(${rows.map((r) => r.id)}::bigint[]) AND notice_done_at IS NULL AND retry_at = ${new Date(until)}
+      ORDER BY id FOR UPDATE
+    )
+    UPDATE held_alerts h SET notice_attempts = h.notice_attempts + ${add},
+      retry_at = ${sent || outcome.retryAt === null ? null : new Date(outcome.retryAt)},
+      notice_done_at = CASE WHEN ${sent} OR (${add} > 0 AND h.notice_attempts + ${add} >= ${sent ? 0 : outcome.maxAttempts}) THEN now() END
+    FROM mine WHERE h.id = mine.id
+    RETURNING h.notice_done_at
+  `;
+  return settled.filter((r) => r.notice_done_at !== null).length;
+}
+
+export const HELD_ALERT_RETENTION_DAYS = 90;
+
+/** Delete sent and failed rows by when they were queued. An open row is still owed to its owner. */
+export async function cleanupOldHeldAlerts(retentionDays: number, opts: BatchedDeleteOption = {}): Promise<number> {
+  assertRetentionWindow("cleanupOldHeldAlerts", retentionDays);
+  return deleteInBatches(opts, (sql, limit) => sql`
+    WITH old AS (
+      SELECT id FROM held_alerts
+      WHERE queued_at < NOW() - make_interval(days => ${retentionDays}) AND (sent_at IS NOT NULL OR failed_at IS NOT NULL)
+      ORDER BY id LIMIT ${limit} FOR UPDATE
+    )
+    DELETE FROM held_alerts h USING old WHERE h.id = old.id
+  `);
+}
+
+function noticeDue() {
+  return getDb()`failed_at IS NOT NULL AND notice_done_at IS NULL AND (retry_at IS NULL OR retry_at <= now())`;
 }
 
 function claimable(before: number) {

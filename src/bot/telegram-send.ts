@@ -10,6 +10,7 @@ const log = getLog("bot", "telegram-send");
  * message throws, since nothing arrived and the caller may retry; a later failure
  * is logged and ends the send without throwing, so a retry never repeats what arrived.
  * Every proactive send (watcher alerts, scheduled tasks, goal reminders) goes through here.
+ * `silent` delivers without sound or vibration.
  * Returns the id of the last message that arrived, the one the chat handler anchors a
  * reaction on too; the caller stores it on the row it saves.
  */
@@ -18,14 +19,16 @@ export async function sendTelegramMarkdown(
   chatId: string,
   markdown: string,
   ctx: { botName: string; name: string },
+  opts: { silent?: boolean } = {},
 ): Promise<number> {
+  const quiet = opts.silent ? { disable_notification: true } : undefined;
   const send = async (html: string): Promise<number> => {
     try {
-      return (await api.sendMessage(chatId, html, { parse_mode: "HTML" })).message_id;
+      return (await api.sendMessage(chatId, html, { parse_mode: "HTML", ...quiet })).message_id;
     } catch (sendErr) {
       if (!(sendErr instanceof Error && sendErr.message.includes("can't parse entities"))) throw sendErr;
       log.warn("Telegram rejected HTML, falling back to plain text", ctx);
-      return (await api.sendMessage(chatId, stripHtml(html))).message_id;
+      return (await (quiet ? api.sendMessage(chatId, stripHtml(html), quiet) : api.sendMessage(chatId, stripHtml(html)))).message_id;
     }
   };
   const chunks = formatTelegramHtmlChunks(markdown);

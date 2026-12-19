@@ -7,6 +7,7 @@ import {
 } from "../db/goals.ts";
 import { getTasksDueNow } from "../db/scheduled-tasks.ts";
 import { runWatchers, getDueWatchers } from "../watchers/runner.ts";
+import { hasDigestWork, sendDueDigests } from "../watchers/digest-sender.ts";
 import { TICK_TIMEOUT_MS } from "../watchers/timeout.ts";
 import { Tracer } from "../tracing/index.ts";
 import { runScheduledTasksFromList } from "./task-executor.ts";
@@ -88,7 +89,8 @@ export async function waitForPendingTicks(timeoutMs: number): Promise<void> {
   }
 }
 
-async function runSchedulerTick(api: Api, config: Config, botConfig: BotConfig): Promise<void> {
+/** Exported for tests. */
+export async function runSchedulerTick(api: Api, config: Config, botConfig: BotConfig): Promise<void> {
   const botName = botConfig.name;
 
   // Check if there's anything to do before creating a trace. Watchers are the
@@ -99,8 +101,9 @@ async function runSchedulerTick(api: Api, config: Config, botConfig: BotConfig):
   const goalReminders = await getGoalsNeedingReminder(24, botName);
   const staleGoals = await getGoalsNeedingCheckin(3, botName);
   const dueWatchers = await getDueWatchers(botName);
+  const digestWork = await hasDigestWork(botConfig);
   const hasWork =
-    dueTasks.length > 0 || goalReminders.length > 0 || staleGoals.length > 0 || dueWatchers.length > 0;
+    dueTasks.length > 0 || goalReminders.length > 0 || staleGoals.length > 0 || dueWatchers.length > 0 || digestWork;
 
   // Only create a trace if something will actually run
   let t: Tracer | undefined;
@@ -131,10 +134,18 @@ async function runSchedulerTick(api: Api, config: Config, botConfig: BotConfig):
       t?.end("goal_checkins", { count: Math.min(staleGoals.length, 1) });
     }
 
-    // 4. Watchers (email, calendar, etc.) — reuse the already-resolved due list
+    // 4. Held watcher alerts whose slot has passed. After the tasks, so a digest without sound
+    //    follows its briefing; before the watchers, whose new alerts belong to the next slot.
+    if (digestWork) {
+      t?.start("alert_digests");
+      await sendDueDigests(api, botConfig);
+      t?.end("alert_digests");
+    }
+
+    // 5. Watchers (email, calendar, etc.) — reuse the already-resolved due list
     await runWatchers(api, botConfig, t?.context, dueWatchers);
 
-    // 5. Interest-profile refresh (fire-and-forget). Keeps the profile that
+    // 6. Interest-profile refresh (fire-and-forget). Keeps the profile that
     //    personalizes the watcher gate prompts in sync with the user's goals +
     //    memories. Gated by a "stale > 7 days" DB predicate so it only spends a
     //    Haiku call about weekly, not every tick.

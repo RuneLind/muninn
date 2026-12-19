@@ -8,14 +8,18 @@ import { saveMessage } from "./messages.ts";
 import { deleteWatcher, saveWatcher } from "./watchers.ts";
 import {
   claimHeldAlerts,
+  cleanupOldHeldAlerts,
   failStaleHeldAlerts,
   holdAlerts,
   linkHeldAlertsToMessage,
   listAlertUrlsListedSince,
   listOwnersWithDueAlerts,
+  listOwnersWithFailedAlerts,
   markHeldAlertsFailed,
   markHeldAlertsSent,
   releaseHeldAlerts,
+  reserveFailureNotice,
+  settleFailureNotice,
   type AlertToHold,
   type ClaimedAlert,
 } from "./held-alerts.ts";
@@ -308,6 +312,17 @@ describe("closing a claim", () => {
     expect((await claim()).map((r) => r.alertId)).toEqual(["open"]);
   });
 
+  test("the stale sweep leaves a row that has failed, claimed or not", async () => {
+    const mine = await oneClaimed();
+    await getDb()`UPDATE held_alerts SET claimed_at = now() - interval '11 minutes'`;
+    expect(await failStaleHeldAlerts(BOT, 10 * MIN)).toBe(1);
+    const before = [...(await rows())];
+    await Bun.sleep(5); // a second sweep would give it a later failed_at, and so a notice of its own
+    expect(await failStaleHeldAlerts(BOT, 10 * MIN)).toBe(0);
+    expect([...(await rows())]).toEqual(before);
+    expect(mine.length).toBe(1);
+  });
+
   // Each write meets a writer that took the same rows in id order and holds the first while it asks for the last.
   const reversed = (c: ClaimedAlert[]) => [...c].reverse();
   const stress: Record<string, (c: ClaimedAlert[]) => Promise<() => Promise<unknown>>> = {
@@ -315,6 +330,15 @@ describe("closing a claim", () => {
     "mark sent": async (c) => () => markHeldAlertsSent(line(reversed(c))),
     "mark failed": async (c) => () => markHeldAlertsFailed(reversed(c), "e"),
     "the stale sweep": async () => () => failStaleHeldAlerts(BOT, -MIN),
+    "the notice's reservation": async () => {
+      await getDb()`UPDATE held_alerts SET failed_at = now()`;
+      return () => reserveFailureNotice(BOT, "u1", MIN);
+    },
+    "the notice's outcome": async () => {
+      await getDb()`UPDATE held_alerts SET failed_at = now()`;
+      const reserved = await reserveFailureNotice(BOT, "u1", MIN);
+      return () => settleFailureNotice({ ...reserved, rows: [...reserved.rows].reverse() }, "sent");
+    },
     link: async (c) => {
       const id = await saveMessage(makeMessage({ botName: BOT }));
       await markHeldAlertsSent(line(c));
@@ -391,4 +415,51 @@ test("listAlertUrlsListedSince: only links shown as a line, for this bot and own
   }
   await getDb()`UPDATE held_alerts SET sent_at = now() - interval '1 day' WHERE alert_id = 'yesterday'`;
   expect([...(await listAlertUrlsListedSince(BOT, "u1", Date.now() - 60 * MIN))]).toEqual([url("line")]);
+});
+
+describe("the failure notice's rows", () => {
+  const failed = async () => {
+    await markHeldAlertsFailed(await oneClaimed(), "invented");
+    return reserveFailureNotice(BOT, "u1", MIN);
+  };
+
+  test("are reserved by one caller, for a while, and only failed ones", async () => {
+    const first = await failed();
+    await holdAlerts(await source({ name: "Open" }), [alert("open")]);
+    expect(first.rows).toEqual([{ id: expect.any(Number), watcherType: "email", queuedAt: expect.any(Number), failedAt: expect.any(Number), lastError: "invented", unanswered: false }]);
+    expect([await reserveFailureNotice(BOT, "u1", MIN), await listOwnersWithFailedAlerts(BOT)]).toEqual([{ until: 0, rows: [] }, []]);
+    await getDb()`UPDATE held_alerts SET retry_at = now() - interval '1 second' WHERE failed_at IS NOT NULL`; // its sender died
+    expect(await listOwnersWithFailedAlerts(BOT)).toEqual(["u1"]);
+    expect((await reserveFailureNotice(BOT, "u1", MIN)).rows).toEqual(first.rows);
+    // The first caller's answer comes after another took over: it decides nothing.
+    expect(await settleFailureNotice(first, "sent")).toBe(0);
+  });
+
+  test("a counted refusal ends the notice at the limit, an uncounted one never does", async () => {
+    let reserved = await failed();
+    const settle = (countAttempt: boolean) => settleFailureNotice(reserved, { countAttempt, maxAttempts: 2, retryAt: null });
+    for (const [counted, ended] of [[false, 0], [true, 0], [false, 0], [true, 1]] as const) {
+      expect(await settle(counted)).toBe(ended);
+      reserved = await reserveFailureNotice(BOT, "u1", MIN);
+    }
+    expect(reserved.rows).toEqual([]);
+    expect((await rows()).map((r) => [r.notice_attempts, r.notice_done_at !== null])).toEqual([[2, true]]);
+  });
+
+  test("a retry time keeps it waiting", async () => {
+    await settleFailureNotice(await failed(), { countAttempt: false, maxAttempts: 5, retryAt: Date.now() + MIN });
+    expect(await listOwnersWithFailedAlerts(BOT)).toEqual([]);
+  });
+});
+
+test("cleanupOldHeldAlerts: sent and failed rows by when they were queued, never an open one", async () => {
+  await holdAlerts(await source(), ["sent", "failed", "open", "claimed", "new"].map((id) => alert(id)));
+  const sql = getDb();
+  await sql`UPDATE held_alerts SET queued_at = now() - interval '91 days' WHERE alert_id <> 'new'`;
+  await sql`UPDATE held_alerts SET sent_at = now(), placement = 'line' WHERE alert_id IN ('sent', 'new')`;
+  await sql`UPDATE held_alerts SET failed_at = now() WHERE alert_id = 'failed'`;
+  await sql`UPDATE held_alerts SET claimed_at = now() WHERE alert_id = 'claimed'`;
+  expect(await cleanupOldHeldAlerts(90, { batchSize: 1 })).toBe(2);
+  expect((await rows()).map((r) => r.alert_id)).toEqual(["open", "claimed", "new"]);
+  await expect(cleanupOldHeldAlerts(0)).rejects.toThrow();
 });

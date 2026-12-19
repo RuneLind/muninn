@@ -443,6 +443,7 @@ describe("checkAnthropic", () => {
     expect(visible[0]!.id).toBe(C1);
     expect(visible[0]!.summary).toContain("ships a real Claude Code feature");
     expect(visible[0]!.urgency).toBe("high"); // 0.9 >= 0.85
+    expect(visible[0]).toMatchObject({ headline: visible[0]!.subject!, url: expect.stringMatching(/^https:/), score: 0.9 });
     expect(silent.length).toBe(1);
     expect(silent[0]!.trackingIds).toContain(C2);
   });

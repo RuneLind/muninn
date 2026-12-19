@@ -50,6 +50,9 @@ const GROUPS: readonly { type: string | null; heading: string; cap: number; bySc
   { type: null, heading: "\u{1F514} **Other**", cap: 4, byScore: false },
 ];
 
+/** The heading a watcher type's alerts get in a digest. */
+export const digestHeading = (watcherType: string) => (GROUPS.find((g) => g.type === watcherType) ?? GROUPS.at(-1)!).heading;
+
 export function buildAlertDigest({ rows, listedUrls, slotAt, timeZone }: DigestInput): AlertDigest {
   const clock = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   const seen = new Set([...listedUrls].map(linkKey));

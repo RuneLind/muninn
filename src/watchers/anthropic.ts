@@ -1517,6 +1517,8 @@ function toPlainAlert(c: Candidate): WatcherAlert {
     source: "anthropic",
     sender: c.sourceLabel,
     subject: c.label,
+    headline: c.label,
+    url: c.url,
     summary: `**${c.sourceLabel}** — ${c.label}\n${c.url}`,
     urgency: "low",
   };
@@ -1532,6 +1534,9 @@ function toGatedAlert(c: Candidate, score: GateScore): WatcherAlert {
     source: "anthropic",
     sender: c.sourceLabel,
     subject: c.label,
+    headline: c.label,
+    url: c.url,
+    score: score.score,
     summary,
     urgency: score.score >= 0.85 ? "high" : score.score >= 0.6 ? "medium" : "low",
   };
