@@ -10,7 +10,8 @@
 //   DOM:     threadList, chatInput, chatSend, chatHeader, chatMessages
 //   Helpers: escapeHtml, escapeAttr, timeAgo
 //   Funcs:   loadThreadMessages, updateInspector, syncConnectorDropdown,
-//            clearChat, scrollToBottom, setChatStatusText
+//            clearChat, scrollToBottom, setChatStatusText, isInputRefusal,
+//            returnRefused, clearInputRefusal
 //
 // Defines for the other scripts (threadKindScript): findThread, isWikiThread,
 // isClosedWikiThread, wikiAnswerForThread. Uses wiki-thread-bar.ts's
@@ -139,7 +140,7 @@ export function threadManagerScript(): string {
       }),
     }).then(function(r) { return r.json(); }).then(function(data) {
       if (data.error) {
-        alert('Failed to create thread: ' + data.error);
+        alert(isInputRefusal(data) ? data.error : 'Failed to create thread: ' + data.error);
         return;
       }
       closeThreadModal();
@@ -409,6 +410,8 @@ export function threadManagerScript(): string {
     // discussions» look-up: a redraw of the thread shown (wikiThreadClosedHere,
     // a read that finds it closed) is no pick (fix round 2, finding 3).
     if (threadId !== activeThreadId) threadPickGen++;
+    // With no thread open (a bot switch under way) it landed since, with its text.
+    if (activeThreadId && threadId !== activeThreadId) clearInputRefusal();
     activeThreadId = threadId;
     setLinkNotice('');
 
@@ -454,15 +457,17 @@ export function threadManagerScript(): string {
     // Update inspector
     updateInspector();
 
-    if (unsentMessage && unsentMessage.threadId === threadId) returnUnsent(threadId, unsentMessage.text);
+    if (unsentMessage && unsentMessage.threadId === threadId) returnUnsent(threadId, unsentMessage.text, unsentMessage.refused);
   }
 
   // A message its sender consumed but could not deliver goes back to the box of
   // its own thread: now if that thread is shown, else when it is next opened.
   var unsentMessage = null;
-  function returnUnsent(threadId, text) {
-    if (activeThreadId !== threadId) { unsentMessage = { threadId: threadId, text: text }; return; }
+  // One the scanner refused ({ send, error }) comes back with its notice.
+  function returnUnsent(threadId, text, refused) {
+    if (activeThreadId !== threadId) { unsentMessage = { threadId: threadId, text: text, refused: refused }; return; }
     unsentMessage = null;
+    if (refused) return returnRefused(refused.send, refused.error);
     chatInput.value = chatInput.value ? text + '\\n\\n' + chatInput.value : text;
   }
 

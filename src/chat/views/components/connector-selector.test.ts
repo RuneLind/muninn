@@ -47,6 +47,9 @@ interface Harness {
   send: (text: string) => Promise<void>;
 }
 
+/** What the send path reads and sets on the message box beside its value. */
+const boxAttributes = { getAttribute: () => null, setAttribute: () => {}, removeAttribute: () => {} };
+
 /** Build a running copy of the page's connector + deep-link code over stubs. */
 async function harness(opts: {
   /** Threads the client has loaded — a deep-linked thread is often NOT among them. */
@@ -73,7 +76,7 @@ async function harness(opts: {
     document: { getElementById: () => el(), createElement: () => el() },
     window: { location: { search: opts.search } },
     localStorage: { getItem: () => null, setItem: () => {} },
-    chatInput: { value: "", style: {} as Record<string, string> },
+    chatInput: { value: "", style: {} as Record<string, string>, ...boxAttributes },
     chatMessages: { querySelector: () => null, appendChild: (n: { textContent?: string }) => notices.push(n.textContent ?? "") },
     threads: opts.threads.map((t) => ({ ...t })),
     connectors: [] as unknown[],
@@ -294,7 +297,7 @@ async function pageHarness(opts: {
       addEventListener: () => {}, innerHTML: "", value: "", textContent: "", style: {} as Record<string, string>,
       hidden: false, disabled: false, placeholder: "Type a message...", dataset: {},
       classList: { add: () => {}, remove: () => {}, toggle: () => {} },
-      appendChild: () => {}, focus: () => {}, setAttribute: () => {}, dispatchEvent: () => {},
+      appendChild: () => {}, focus: () => {}, ...boxAttributes, dispatchEvent: () => {},
       querySelector: (s: string) => (s === ".chat-title" ? title : null), querySelectorAll: () => [],
     };
   };

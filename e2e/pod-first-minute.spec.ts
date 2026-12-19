@@ -269,6 +269,8 @@ test.beforeEach(() => {
   signedIn = PEOPLE.newcomer;
 });
 
+const activeName = (page: Page) => page.locator("#threadList .thread-item.active .thread-item-name");
+
 test("from / to an answer by clicking, for a colleague nobody has seen before", async ({ page }) => {
   expect(await sql!`SELECT 1 FROM users WHERE id = ${PEOPLE.newcomer.userId}`).toHaveLength(0);
 
@@ -470,8 +472,8 @@ test("a message with a number the scanner stops: told why at the box, nothing sh
   await input.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(5, 5));
   await input.press("Enter");
 
-  await expect(refusal).toContainText(`linje 2: ${SCANNED_REASON}`);
-  await expect(refusal).toContainText("Ingenting er lagret eller sendt");
+  await expect(refusal).toContainText(`Linje 2: ${SCANNED_REASON}`);
+  await expect(refusal).toContainText("ingenting er lagret eller sendt");
   await expect(input).toHaveValue(typed);
   await expect(input).toBeFocused();
   expect(await input.evaluate((el: HTMLTextAreaElement) => el.selectionStart)).toBe(5);
@@ -539,9 +541,263 @@ test("a stopped text comes back beside what was typed meanwhile, in another thre
   const research = `<!-- research:jira -->\n${SCANNED_NUMBER}`;
   await page.route("**/chat/pending/*", (r) => r.fulfill({ json: { text: research } }));
   await page.goto(`${SITE}/chat?bot=${BOT}&thread=${await threadId(PEOPLE.typist.userId, "Andre")}`);
-  await expect(refusal).toContainText(`linje 2: ${SCANNED_REASON}`);
+  await expect(refusal).toContainText(`Linje 2: ${SCANNED_REASON}`);
   await expect(input).toHaveValue(research);
   expect(await sql!`SELECT 1 FROM messages WHERE user_id = ${PEOPLE.typist.userId} AND content LIKE ${`%${SCANNED_NUMBER}%`}`).toHaveLength(0);
+});
+
+/** Holds every send; `release(i)` lets the i-th go, and gives the page time to act on its answer. */
+async function holdSends(page: Page) {
+  const held: Route[] = [];
+  await page.route("**/chat/conversations/*/messages", (r) => (r.request().method() === "POST" ? void held.push(r) : r.fallback()));
+  return async (i: number) => {
+    await expect.poll(() => held.length).toBeGreaterThan(i);
+    const done = page.waitForEvent("requestfinished", (q) => q === held[i]!.request());
+    await held[i]!.continue();
+    await done;
+    await page.waitForTimeout(150);
+  };
+}
+
+test("a refusal takes the focus back to the box only from where the send left it", async ({ page }) => {
+  await onlyThreads(page, PEOPLE.typist, ["Notater", "Andre"]);
+  const release = await holdSends(page);
+  await page.goto(`${SITE}/chat`);
+  const input = page.locator("#chatInput");
+  const refusal = page.locator("#chatRefusal");
+  await expect(activeName(page)).toHaveText("Notater");
+  const lines = `${SCANNED_NUMBER}\n2\n3\n4`;
+
+  await input.fill(lines);
+  const typedHeight = await input.evaluate((el) => el.clientHeight);
+  await input.press("Enter");
+  expect(await input.evaluate((el) => el.clientHeight)).toBeLessThan(typedHeight);
+  await page.locator("#newThreadBtn").click();
+  const name = page.locator("#threadModalName");
+  await name.pressSequentially("Om hav");
+  await release(0);
+  await expect(refusal).toBeVisible();
+  await page.keyboard.type("na");
+  await expect(name).toHaveValue("Om havna");
+  await expect(input).toHaveValue(lines);
+  // The box grows with what came back, as it does with what is typed.
+  expect(await input.evaluate((el) => el.clientHeight)).toBe(typedHeight);
+  await page.locator("#threadModalClose").click();
+
+  await page.locator("#chatSend").click();
+  await release(1);
+  await expect(refusal).toBeVisible();
+  await expect(input).toBeFocused();
+
+  await input.press("Enter");
+  await input.evaluate((el) => el.blur());
+  await release(2);
+  await expect(refusal).toBeVisible();
+  await expect(input).toBeFocused();
+
+  // Another thread opened meanwhile: the text is in the box, the focus is not.
+  await input.press("Enter");
+  await page.locator("#threadList .thread-item", { hasText: "Andre" }).click();
+  await release(3);
+  await expect(refusal).toBeVisible();
+  await expect(input).toHaveValue(lines);
+  await expect(input).not.toBeFocused();
+});
+
+test("the notice speaks of the text in the box: an edit, an emptied box, another thread and another bot take it away", async ({ page }) => {
+  await onlyThreads(page, PEOPLE.typist, ["Notater", "Andre"], ["Hos den andre"]);
+  const release = await holdSends(page);
+  await page.goto(`${SITE}/chat`);
+  const input = page.locator("#chatInput");
+  const refusal = page.locator("#chatRefusal");
+  await expect(activeName(page)).toHaveText("Notater");
+  await expect(input).toHaveAttribute("aria-describedby", "chatPrivacyNote");
+  let sent = 0;
+  const refused = async () => {
+    await input.fill(SCANNED_NUMBER);
+    await input.press("Enter");
+    await release(sent++);
+    await expect(page.getByRole("alert").filter({ hasText: SCANNED_REASON })).toBeVisible();
+    await expect(input).toHaveAttribute("aria-describedby", "chatRefusal chatPrivacyNote");
+    await expect(input).toHaveAttribute("aria-invalid", "true");
+  };
+  const gone = async () => {
+    await expect(refusal).toBeHidden();
+    await expect(input).toHaveAttribute("aria-describedby", "chatPrivacyNote");
+    expect(await input.getAttribute("aria-invalid")).toBeNull();
+  };
+  await refused();
+  await input.press("Backspace");
+  await gone();
+  await refused();
+  await input.press("Shift+Enter");
+  await gone();
+  await refused();
+  await input.fill("");
+  await gone();
+  await refused();
+  await page.locator("#threadList .thread-item", { hasText: "Andre" }).click();
+  await gone();
+  await refused();
+  // The thread already open is no switch.
+  await page.locator("#threadList .thread-item.active").click();
+  await expect(refusal).toBeVisible();
+  await pill(page, OTHER_BOT).click();
+  await gone();
+  await expect(activeName(page)).toHaveText("Hos den andre");
+
+  // Landing while the next message is being typed, it is not gone before it is read.
+  await input.fill(SCANNED_NUMBER);
+  await input.press("Enter");
+  await input.pressSequentially("neste");
+  await release(sent++);
+  await page.keyboard.type(" sak");
+  await expect(input).toHaveValue(`${SCANNED_NUMBER}\nneste sak`);
+  await expect(refusal).toBeVisible();
+  await input.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(0, 0));
+  await input.press("Delete");
+  await gone();
+
+  // Landing during a bot switch, it stays with its text.
+  await input.fill(SCANNED_NUMBER);
+  await input.press("Enter");
+  const list = await holdFirst(page, listUrl(PEOPLE.typist, BOT));
+  await pill(page, BOT).click();
+  await list.arrived;
+  await release(sent++);
+  await list.release();
+  await expect(activeName(page)).toHaveText(/Notater|Andre/);
+  await expect(input).toHaveValue(SCANNED_NUMBER);
+  await expect(refusal).toBeVisible();
+});
+
+for (const [how, order] of [["the first", [0, 1, 2, 3]], ["the last", [3, 2, 1, 0]]] as const) {
+  test(`messages refused in flight, ${how} answered first: back in the order they were sent, each named by its line in the box`, async ({ page }) => {
+    await onlyThreads(page, PEOPLE.typist, ["Notater"]);
+    const release = await holdSends(page);
+    await page.goto(`${SITE}/chat`);
+    const input = page.locator("#chatInput");
+    const refusal = page.locator("#chatRefusal");
+    await expect(input).toBeEnabled();
+    const sent = [`\nen ${SCANNED_NUMBER}`, `to\nto ${SCANNED_NUMBER}`, `tre ${SCANNER_THROWS_ON}`, `fire ${SCANNER_THROWS_ON}`];
+    for (const text of sent) {
+      await input.fill(text);
+      await input.press("Enter");
+    }
+    await input.pressSequentially("ny");
+    for (const i of order) await release(i);
+    await expect(input).toHaveValue([...sent, "ny"].join("\n"));
+    await page.keyboard.type("tt");
+    await expect(input).toHaveValue([...sent, "nytt"].join("\n"));
+    await expect(refusal.locator("p")).toHaveText([
+      new RegExp(`^Linje 2: ${SCANNED_REASON.replaceAll("*", "\\*")}\\.`),
+      new RegExp(`^Linje 4: ${SCANNED_REASON.replaceAll("*", "\\*")}\\.`),
+      /kunne ikke kontrolleres/, // once for both
+    ]);
+  });
+}
+
+test("a message refused after an earlier refused one was edited comes after it, and only it is named; with the box emptied since, it comes first", async ({ page }) => {
+  await onlyThreads(page, PEOPLE.typist, ["Notater"]);
+  const release = await holdSends(page);
+  await page.goto(`${SITE}/chat`);
+  const input = page.locator("#chatInput");
+  await expect(input).toBeEnabled();
+  for (const text of [`en ${SCANNED_NUMBER}`, `to ${SCANNED_NUMBER}`]) {
+    await input.fill(text);
+    await input.press("Enter");
+  }
+  await release(0);
+  await input.fill("en uten");
+  await input.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(2, 2));
+  await release(1);
+  await expect(input).toHaveValue(`en uten\nto ${SCANNED_NUMBER}`);
+  expect(await input.evaluate((el: HTMLTextAreaElement) => el.selectionStart)).toBe(2);
+  await expect(page.locator("#chatRefusal p")).toHaveText([/^Linje 2: /]);
+
+  for (const text of [SCANNED_NUMBER, `to ${SCANNED_NUMBER}`]) {
+    await input.fill(text);
+    await input.press("Enter");
+  }
+  await release(2);
+  await input.fill("");
+  await input.pressSequentially("nytt");
+  await release(3);
+  await expect(input).toHaveValue(`to ${SCANNED_NUMBER}\nnytt`);
+  expect(await input.evaluate((el: HTMLTextAreaElement) => el.selectionStart)).toBe(`to ${SCANNED_NUMBER}\nnytt`.length);
+});
+
+test("a queued research message refused after its thread was left waits there with its notice", async ({ page }) => {
+  await onlyThreads(page, PEOPLE.typist, ["Annen", "Research"]);
+  await page.route("**/chat/pending/*", (r) => r.fulfill({ json: { text: `Les ${SCANNED_NUMBER}` } }));
+  const release = await holdSends(page);
+  const input = page.locator("#chatInput");
+  const refusal = page.locator("#chatRefusal");
+  const posted = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/messages"));
+  await page.goto(`${SITE}/chat?bot=${BOT}&thread=${await threadId(PEOPLE.typist.userId, "Research")}`);
+  await posted;
+  await page.locator("#threadList .thread-item", { hasText: "Annen" }).click();
+  await release(0);
+  await expect(input).toHaveValue("");
+  await expect(refusal).toBeHidden();
+  await page.locator("#threadList .thread-item", { hasText: "Research" }).click();
+  await expect(input).toHaveValue(`Les ${SCANNED_NUMBER}`);
+  await expect(refusal).toContainText(SCANNED_REASON);
+});
+
+test("a question /research refuses comes back to its box with the sentence, and no later ask replays it", async ({ page }) => {
+  signedIn = PEOPLE.admin;
+  const asks: URL[] = [];
+  page.on("request", (r) => void (r.url().includes("/api/research/ask") && asks.push(new URL(r.url()))));
+  let hold: Promise<void> | null = null;
+  // A question with no number is answered here: synthesis needs a model and a search server.
+  await page.route("**/api/research/ask?**", async (r) => {
+    await hold;
+    const q = new URL(r.request().url()).searchParams.get("q")!;
+    if (q.includes(SCANNED_NUMBER)) return r.continue();
+    const ev = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+    await r.fulfill({
+      headers: { "content-type": "text/event-stream" },
+      body: ev("sources", { citations: [] }) + (q === "feil" ? ev("app_error", { message: "Noe gikk galt." }) : ev("done", { answer: `Svar på ${q}`, cited: [] })) + ev("end", {}),
+    });
+  });
+  await page.goto(`${SITE}/research`);
+  const input = page.locator("#askInput");
+  const cards = page.locator(".turn-card");
+  const ask = async (q: string) => {
+    await input.fill(q);
+    await input.press("Enter");
+  };
+  await ask("Hva koster kai?");
+  await expect(cards.last()).toContainText("Svar på Hva koster kai?");
+
+  let release = () => {};
+  hold = new Promise((r) => (release = r));
+  const typed = `Saken:\nhun har ${SCANNED_NUMBER}, hva nå?`;
+  await input.fill(typed);
+  await page.locator("#askBtn").click();
+  await input.pressSequentially("neste");
+  release();
+  await expect(cards.last().locator(".answer-status")).toContainText(`Linje 2: ${SCANNED_REASON}`);
+  await expect(input).toHaveValue(`${typed}\nneste`);
+  await expect(page.locator("#askBtn")).toBeEnabled();
+
+  await page.locator("#askBtn").click();
+  await expect(input).toHaveValue(`${typed}\nneste`);
+  await expect(input).toBeFocused();
+  await expect(cards).toHaveCount(2);
+
+  // What is sent next replays the answered question only, and the refused card is gone.
+  await ask("Hva nå?");
+  await expect(cards.last()).toContainText("Svar på Hva nå?");
+  await expect(cards).toHaveCount(2);
+  await expect(page.locator("#turnsWrap")).not.toContainText(SCANNED_NUMBER);
+  expect(JSON.parse(asks.at(-1)!.searchParams.get("history")!).map((t: { q: string }) => t.q)).toEqual(["Hva koster kai?"]);
+
+  // Another failure keeps its card, and the box stays as it is.
+  await ask("feil");
+  await expect(cards.last()).toContainText("Noe gikk galt.");
+  await expect(input).toHaveValue("");
 });
 
 test("a thread name with a stopped number creates no thread, and the dialog keeps the text", async ({ page }) => {
@@ -553,14 +809,14 @@ test("a thread name with a stopped number creates no thread, and the dialog keep
   await page.locator("#newThreadBtn").click();
   await page.locator("#threadModalName").fill(`Om ${SCANNED_NUMBER}`);
   await page.locator("#threadModalSave").click();
-  await expect.poll(() => said).toContain(SCANNED_REASON);
+  await expect.poll(() => said).toMatch(/^Linje 1: /);
+  expect(said).toContain(SCANNED_REASON);
   await expect(page.locator("#threadModalName")).toHaveValue(`Om ${SCANNED_NUMBER}`);
   expect((await threadsOf(PEOPLE.typist.userId)).map((t) => t.name)).toEqual(["main"]);
 });
 
 // ── What the page knows when an answer is late, missing or names another bot ──
 
-const activeName = (page: Page) => page.locator("#threadList .thread-item.active .thread-item-name");
 const names = (page: Page) => page.locator("#threadList .thread-item-name");
 const pill = (page: Page, bot: string) => page.locator(`.bot-pill[data-bot="${bot}"]`);
 const listUrl = (who: Person, bot: string) => `**/chat/threads/${who.userId}/${bot}`;

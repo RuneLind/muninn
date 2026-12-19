@@ -29,7 +29,7 @@ import { activityLog } from "../observability/activity-log.ts";
 
 mock.module("../ai/embeddings.ts", () => ({ warmupEmbeddings: async () => {}, generateEmbedding: async () => null }));
 const { createChatRoutes } = await import("./routes.ts");
-const { boundMarks } = await import("./input-scan.ts");
+const { boundMarks, inputScanBootLine } = await import("./input-scan.ts");
 const { registerJiraRoutes } = await import("../dashboard/routes/jira-routes.ts");
 const { registerResearchRoutes } = await import("../dashboard/routes/research-routes.ts");
 
@@ -44,7 +44,7 @@ let root = "";
 let model: ReturnType<typeof Bun.serve>;
 let modelSaw: string[] = [];
 let discussed: unknown[] = [];
-const asks: { question: string; preflightError?: string | null }[] = [];
+const asks: { question: string; history: unknown[]; preflightError?: string | null; preflightCode?: string }[] = [];
 const prior = { bots: process.env.MUNINN_BOTS_DIR, jira: process.env.JIRA_BOT };
 
 beforeAll(async () => {
@@ -154,8 +154,11 @@ async function expectRefused(res: Response, line: number): Promise<void> {
   const body = (await res.json()) as { code: string; error: string; reasons: string[] };
   expect([res.status, body.code]).toEqual([422, "scanner_refused"]);
   expect(body.reasons).toEqual([`linje ${line}: ${SCANNED_REASON}`]);
-  expect(body.error).toContain(`linje ${line}: ${SCANNED_REASON}`);
-  expect(body.error).toContain("Ingenting er lagret eller sendt");
+  // The line and the kind of number come first, then what to do.
+  expect(body.error).toBe(
+    `Linje ${line}: ${SCANNED_REASON}. Teksten ble stoppet, og ingenting er lagret eller sendt. ` +
+      "Tidspunkter, kontonumre og lister med tall kan bli feiltolket. Ta bort tallene på linjen, eller skriv et ord mellom dem.",
+  );
   expect(body.error).not.toMatch(HIT);
 }
 
@@ -189,6 +192,20 @@ describe("POST /chat/conversations/:id/messages", () => {
     await until(answered);
     expect(modelSaw).toHaveLength(1);
     expect(await getDb()`SELECT content FROM messages WHERE role = 'user'`).toMatchObject([{ content: clean }]);
+  });
+
+  test("with many hits the sentence names the first three lines and says how many more there are", async () => {
+    const conv = await conversation();
+    const said = async (hits: number) => {
+      const res = await send(app(SCANNER_FIXTURE), `/chat/conversations/${conv}/messages`, { text: Array(hits).fill(SCANNED_NUMBER).join("\n") });
+      const body = (await res.json()) as { error: string; reasons: string[] };
+      return [body.error.split(". ")[0], body.reasons.length];
+    };
+    const three = `Linje 1: ${SCANNED_REASON}; linje 2: ${SCANNED_REASON}; linje 3: ${SCANNED_REASON}`;
+    expect(await said(3)).toEqual([three, 3]);
+    expect(await said(4)).toEqual([`${three}; og 1 til`, 4]);
+    // The scanner's own list stops at 20; the rest are counted.
+    expect(await said(40)).toEqual([`${three}; og 37 til`, 20]);
   });
 
   test("a research prompt moves no research stage, and a wiki page's thread starts no turn", async () => {
@@ -285,12 +302,20 @@ describe("the other routes that take typed text", () => {
 
     const ask = (q: string, history?: unknown) => a.request(`/api/research/ask?bot=${BOT}&q=${encodeURIComponent(q)}${history ? `&history=${encodeURIComponent(JSON.stringify(history))}` : ""}`);
     await ask(TYPED);
-    await ask("Og så?", [{ q: TYPED, a: "Svar" }]);
+    await ask("Og så?", [{ q: "Hva koster kai?", a: "Svar" }, { q: TYPED, a: "Svar" }]);
     await ask("Hva nå?");
     // The assistant's own earlier answer, replayed: nothing the user typed or can remove.
     await ask("Og så?", [{ q: "Hva nå?", a: TYPED }]);
-    expect(asks.map((o) => (o.preflightError ?? "").includes(SCANNED_REASON))).toEqual([true, true, false, false]);
+    expect(asks.map((o) => (o.preflightError ?? "").includes(SCANNED_REASON))).toEqual([true, false, false, false]);
+    expect(asks.map((o) => o.preflightCode)).toEqual(["scanner_refused", undefined, undefined, undefined]);
     expect(asks[3]!.question).toBe("Og så?");
+    expect(asks[3]!.history).toHaveLength(1);
+    // An earlier question that is stopped now is not the new one's fault: it is left out, the rest go on.
+    expect(asks[1]!.question).toBe("Og så?");
+    expect(asks[1]!.history).toEqual([{ question: "Hva koster kai?", answer: "Svar" }]);
+    asks.length = 0;
+    await ask("Og så?", [{ q: SCANNER_THROWS_ON, a: "Svar" }]);
+    expect(asks[0]!.preflightCode).toBe("scanner_unavailable");
   });
 });
 
@@ -378,4 +403,12 @@ describe("a text that would hold the process", () => {
     ]) expect(boundMarks(text)).toBe(text);
     expect(boundMarks(`a${MARKS.repeat(40)}b${MARKS}`)).toBe(`a${MARKS.repeat(15)}b${MARKS}`);
   });
+});
+
+test("the boot line warns on nais when nothing scans the chat, and is information otherwise", () => {
+  const boot = (profile: "nais" | "default", scanner: string | null) =>
+    inputScanBootLine({ profile, wikiAnswers: { wikis: new Set(), owner: null, scanner, groups: new Map() } } as unknown as Config);
+  expect(boot("nais", null)).toEqual({ level: "warn", line: expect.stringContaining("not scanned") });
+  expect(boot("default", null)).toEqual({ level: "info", line: expect.stringContaining("not scanned") });
+  expect(boot("nais", SCANNER_FIXTURE)).toEqual({ level: "info", line: expect.stringContaining("is scanned") });
 });

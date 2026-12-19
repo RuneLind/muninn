@@ -50,6 +50,8 @@ export interface InputRefusal {
 const scannerPath = (config: Pick<Config, "wikiAnswers">): string | null => (config.wikiAnswers ?? resolveWikiAnswerConfig()).scanner ?? null;
 
 const NOTHING_KEPT = "Ingenting er lagret eller sendt.";
+/** How many hits the sentence names: a pasted log can have one on every line. */
+const REASONS_NAMED = 3;
 const grouped = (n: number) => String(n).replace(/\B(?=(\d{3})+$)/g, " ");
 
 /**
@@ -84,11 +86,12 @@ export async function scanTypedText(config: Pick<Config, "wikiAnswers">, fields:
       };
     }
     if (verdict.status === "refused") {
-      const found = verdict.reasons.join("; ") + (verdict.omitted ? `; og ${verdict.omitted} til` : "");
+      const more = verdict.reasons.length + (verdict.omitted ?? 0) - REASONS_NAMED;
+      const found = verdict.reasons.slice(0, REASONS_NAMED).join("; ") + (more > 0 ? `; og ${more} til` : "");
       return {
         status: 422,
         body: {
-          error: `Teksten ble stoppet fordi den ser ut til å inneholde et fødselsnummer, D-nummer eller H-nummer (${found}). ${NOTHING_KEPT} Ta bort nummeret og prøv igjen. En liste med tall kan bli feiltolket; skriv i så fall ord mellom tallene.`,
+          error: `${found.charAt(0).toUpperCase()}${found.slice(1)}. Teksten ble stoppet, og ingenting er lagret eller sendt. Tidspunkter, kontonumre og lister med tall kan bli feiltolket. Ta bort tallene på linjen, eller skriv et ord mellom dem.`,
           code: "scanner_refused",
           reasons: verdict.reasons,
           ...(verdict.omitted ? { moreReasons: verdict.omitted } : {}),
@@ -105,9 +108,10 @@ export async function refuseTypedText(c: Context, config: Pick<Config, "wikiAnsw
   return refusal && c.json(refusal.body, refusal.status);
 }
 
-/** The boot log's one line on it. */
-export function inputScanBootLine(config: Pick<Config, "wikiAnswers">): string {
-  return scannerPath(config) === null
-    ? "Chat input is not scanned for national identity numbers: WIKI_ANSWER_SCANNER is not set"
-    : "Chat input is scanned for national identity numbers (WIKI_ANSWER_SCANNER): a hit is refused, and so is every text while the scanner cannot run";
+/** The boot log's one line on it: a warning on `nais`, which colleagues use. */
+export function inputScanBootLine(config: Pick<Config, "profile" | "wikiAnswers">): { level: "info" | "warn"; line: string } {
+  if (scannerPath(config) !== null) {
+    return { level: "info", line: "Chat input is scanned for national identity numbers (WIKI_ANSWER_SCANNER): a hit is refused, and so is every text while the scanner cannot run" };
+  }
+  return { level: config.profile === "nais" ? "warn" : "info", line: "Chat input is not scanned for national identity numbers: WIKI_ANSWER_SCANNER is not set" };
 }

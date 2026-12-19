@@ -737,6 +737,7 @@ const CHAT_SCRIPT = `
     connectorDropdown.value = selectedConnectorId;
     setChatStatusText('');
     setLinkNotice('');
+    clearInputRefusal();
     // Reset streaming state so stale text doesn't leak into next thread
     streamingRawText = '';
     streamingRafPending = false;
@@ -1139,7 +1140,7 @@ const CHAT_SCRIPT = `
   // is sent to that thread wherever the reader has gone since.
   async function sendPendingMessage(threadId) {
     if (!activeConvId || activeThreadId !== threadId) return;
-    var send = { convId: activeConvId, threadId: threadId, wiki: isWikiThread(threadId), pending: true };
+    var send = { convId: activeConvId, threadId: threadId, wiki: isWikiThread(threadId), pending: true, seq: ++sendSeq };
     // Stamp connector from sidebar selection only if the thread has none.
     // Threads created via the Jira plugin already carry the user's chosen
     // connector — overwriting here would silently swap the model.
@@ -1170,8 +1171,9 @@ const CHAT_SCRIPT = `
 
     // The message belongs to the thread it was written in, whatever is open
     // once the stamp below has answered.
-    var send = { text: chatInput.value, caret: chatInput.selectionStart, convId: activeConvId, threadId: activeThreadId, wiki: isWikiThread(activeThreadId) };
-    showInputRefusal('');
+    var send = { text: chatInput.value, caret: chatInput.selectionStart, seq: ++sendSeq, convId: activeConvId, threadId: activeThreadId, wiki: isWikiThread(activeThreadId) };
+    refusedSends = [];
+    showInputRefusal();
     chatInput.value = '';
     chatInput.style.height = 'auto';
 
@@ -1205,16 +1207,9 @@ const CHAT_SCRIPT = `
     if (sendRes && !sendRes.ok) { try { errBody = await sendRes.json(); } catch {} }
     // The scanner stopped the text (input-scan.ts), in any kind of thread:
     // nothing was stored, and the box is the only place the text still is.
-    if (errBody && ['scanner_refused', 'scanner_unavailable', 'text_too_long'].includes(errBody.code)) {
-      if (payload.connector && !pendingConnector) pendingConnector = payload.connector;
-      var since = chatInput.value;
-      chatInput.value = since ? send.text + '\\n' + since : send.text;
-      sizeChatInput();
-      if (activeThreadId === send.threadId) {
-        chatInput.focus();
-        if (!since && !send.pending) chatInput.setSelectionRange(send.caret, send.caret);
-      }
-      showInputRefusal(errBody.error);
+    if (isInputRefusal(errBody)) {
+      if (send.pending) returnUnsent(send.threadId, send.text, { send: send, error: errBody.error });
+      else returnRefused(send, errBody.error);
       return;
     }
     // A wiki page's Discuss thread refuses a send it cannot run (a turn still
@@ -1240,12 +1235,77 @@ const CHAT_SCRIPT = `
     }
   }
 
+  function isInputRefusal(body) {
+    return !!body && ['scanner_refused', 'scanner_unavailable', 'text_too_long'].includes(body.code);
+  }
+
+  // The refused texts in the box, in the order they were sent. Each \`error\` is
+  // a line of the notice, until it has been cleared.
+  var sendSeq = 0;
+  var refusedSends = [];
+  var refusalOverTyping = false;  // the last one landed over text being typed
+  var inputDescribedBy = chatInput.getAttribute('aria-describedby');
+
+  function refusedBlock(sends) {
+    return sends.map(function(r) { return r.text; }).join('\\n');
+  }
+
+  // In front of what was typed since, after what was sent before it. Texts
+  // edited since they came back are one piece, which keeps its place.
+  function returnRefused(send, error) {
+    var value = chatInput.value;
+    var start = chatInput.selectionStart;
+    var block = refusedBlock(refusedSends);
+    if (!value) refusedSends = [];
+    else if (refusedSends.length && value !== block && value.indexOf(block + '\\n') !== 0) {
+      refusedSends = [{ seq: refusedSends[refusedSends.length - 1].seq, text: value, error: null }];
+    }
+    var rest = !refusedSends.length ? (value && '\\n' + value) : value.slice(refusedBlock(refusedSends).length);
+    var before = refusedSends.filter(function(r) { return r.seq < send.seq; });
+    var at = refusedBlock(before).length;
+    refusedSends = before.concat([{ seq: send.seq, text: send.text, error: error }], refusedSends.slice(before.length));
+    refusalOverTyping = !!rest;
+    chatInput.value = refusedBlock(refusedSends) + rest;
+    sizeChatInput();
+    var focused = document.activeElement;
+    if (focused === chatInput || (activeThreadId === send.threadId && (focused === document.body || focused === chatSend))) {
+      chatInput.focus();
+      var caret = start > at || !at ? start + chatInput.value.length - value.length : start;
+      if (!value && !send.pending) caret = send.caret;
+      chatInput.setSelectionRange(caret, caret);
+    }
+    showInputRefusal();
+  }
+
   // At the composer, not in the message list: the text it speaks of is in the
-  // box, which keeps it across thread switches. The next send clears it.
-  function showInputRefusal(message) {
+  // box. A line number is the server's, of the trimmed text; here it is the box's.
+  function showInputRefusal() {
     var el = document.getElementById('chatRefusal');
-    el.textContent = message;
-    el.hidden = !message;
+    var said = [];
+    var above = 0;
+    refusedSends.forEach(function(r) {
+      if (r.error) {
+        var skipped = above + r.text.slice(0, r.text.length - r.text.trimStart().length).split('\\n').length - 1;
+        var line = r.error.replace(/(linje )([0-9]+)(?=:)/gi, function(_, word, n) { return word + (Number(n) + skipped); });
+        if (said.indexOf(line) === -1) said.push(line);
+      }
+      above += r.text.split('\\n').length;
+    });
+    el.textContent = '';
+    said.forEach(function(line) {
+      el.appendChild(document.createElement('p')).textContent = line;
+    });
+    el.hidden = !said.length;
+    var describedBy = [said.length ? 'chatRefusal' : '', inputDescribedBy].filter(Boolean).join(' ');
+    if (describedBy) chatInput.setAttribute('aria-describedby', describedBy);
+    else chatInput.removeAttribute('aria-describedby');
+    if (said.length) chatInput.setAttribute('aria-invalid', 'true');
+    else chatInput.removeAttribute('aria-invalid');
+  }
+
+  function clearInputRefusal() {
+    refusedSends.forEach(function(r) { r.error = null; });
+    showInputRefusal();
   }
 
   function sizeChatInput() {
@@ -1645,7 +1705,12 @@ const CHAT_SCRIPT = `
       sendMessage();
     }
   };
-  chatInput.oninput = sizeChatInput;
+  chatInput.oninput = function() {
+    sizeChatInput();
+    if (!chatInput.value) refusedSends = [];
+    // The next keystroke of a message being typed is no answer to the notice.
+    if (!refusalOverTyping || chatInput.value.indexOf(refusedBlock(refusedSends) + '\\n') !== 0) clearInputRefusal();
+  };
 
   // Init
   async function init() {

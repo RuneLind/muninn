@@ -905,6 +905,8 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       max-height: 30vh;
       overflow-y: auto;
     }
+    .chat-refusal p { margin: 0; }
+    .chat-refusal p + p { margin-top: 6px; }
     .chat-privacy-note {
       padding: 8px 16px;
       border-top: 1px solid var(--border-primary);

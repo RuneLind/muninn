@@ -653,6 +653,7 @@ export async function renderResearchPage(): Promise<string> {
       active = null;
 
       document.getElementById('emptyHint').style.display = 'none';
+      var typed = input.value;
       input.value = '';
 
       var a = startTurnCard(q);
@@ -757,13 +758,22 @@ export async function renderResearchPage(): Promise<string> {
         // 'end' sentinel still follows and closes the stream.
         app_error: function(e) {
           var msg = 'Something went wrong.';
-          try { msg = JSON.parse(e.data).message || msg; } catch {}
+          var refused = false;
+          try { var d = JSON.parse(e.data); msg = d.message || msg; refused = !!d.code; } catch {}
           a.finalized = true;
           cancelStreamRender(a);
           setCardStatus(a, msg, 'error');
           if (!a.buffer) { a.bodyEl.className = 'answer-body'; a.bodyEl.innerHTML = ''; }
-          active = null;
           btn.disabled = false;
+          // The question itself was refused: it goes back to the box to be
+          // edited, and its card stays 'active', so the next ask removes it.
+          if (refused) {
+            a.statusWrap.lang = 'nb';
+            input.value = input.value ? typed + '\\n' + input.value : typed;
+            if (document.activeElement === document.body || document.activeElement === btn) input.focus();
+            return;
+          }
+          active = null;
         },
 
         // Server sends an explicit 'end' sentinel after the stream is done.

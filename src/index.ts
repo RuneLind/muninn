@@ -321,7 +321,8 @@ const answerGroupLines = answerGroupsBootLines(config.wikiAnswers);
 for (const line of answerGroupLines.warnings) log.warn("{line}", { line });
 if (answerGroupLines.info) log.info("{line}", { line: answerGroupLines.info });
 
-log.info("{line}", { line: inputScanBootLine(config) });
+const inputScan = inputScanBootLine(config);
+log[inputScan.level]("{line}", { line: inputScan.line });
 
 // `WIKI_DEFAULT_LENS`: entries the parse dropped, by position.
 for (const line of config.wikiDefaultLens.warnings) log.warn("{line}", { line });

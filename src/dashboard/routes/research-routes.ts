@@ -14,7 +14,8 @@ import { loadMcpConfig } from "../../ai/mcp-tool-caller.ts";
 import { chatState } from "../../chat/state.ts";
 import { loadChatConfig } from "../../chat/chat-config.ts";
 import { setPendingMessage } from "../../chat/pending-messages.ts";
-import { refuseTypedText, scanTypedText } from "../../chat/input-scan.ts";
+import { refuseTypedText, scanTypedText, type InputRefusal } from "../../chat/input-scan.ts";
+import type { ResearchTurn } from "../../research/answer.ts";
 import { createThread, findThreadByName, WikiThreadRefused, type Thread } from "../../db/threads.ts";
 import { birthDevRun } from "../../db/dev-runs.ts";
 import { isValidUuid } from "../routes/route-utils.ts";
@@ -98,8 +99,6 @@ export function registerResearchRoutes(
     const botName = c.req.query("bot")?.trim();
     if (!question) return c.json({ error: "Missing query parameter: q" }, 400);
 
-    const history = parseResearchHistory(c.req.query("history"));
-
     // Corpus profile scopes retrieval to a domain (ai | life). Stateless like
     // history: the page sends profile= on every ask (including follow-ups), so
     // reading it here keeps the whole conversation in-domain. Unknown/missing
@@ -117,8 +116,18 @@ export function registerResearchRoutes(
 
     // Over SSE: the page's EventSource cannot read a 4xx body. Before the log line.
     // What the user typed, earlier questions included; not the answers replayed beside them.
-    const refusal = await scanTypedText(config, Object.fromEntries([question, ...history.map((t) => t.question)].entries()));
-    if (refusal) return deps.stream(c, { question: "", config, botConfig, history: [], collections: [], preflightError: refusal.body.error });
+    const refuse = (r: InputRefusal) =>
+      deps.stream(c, { question: "", config, botConfig, history: [], collections: [], preflightError: r.body.error, preflightCode: r.body.code });
+    const refusal = await scanTypedText(config, { question });
+    if (refusal) return refuse(refusal);
+    // An earlier question that is stopped is left out with its answer: the page
+    // replays it on every ask, and the user has no way to edit it.
+    const history: ResearchTurn[] = [];
+    for (const turn of parseResearchHistory(c.req.query("history"))) {
+      const earlier = await scanTypedText(config, { question: turn.question });
+      if (!earlier) history.push(turn);
+      else if (earlier.status !== 422) return refuse(earlier);
+    }
 
     // A follow-up from a summary's doc panel names that summary; its saved
     // fact check rides into the synthesis prompt. Like `profile`, the page
