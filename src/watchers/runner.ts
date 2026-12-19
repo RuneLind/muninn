@@ -648,6 +648,8 @@ export async function runWatchers(api: Api, botConfig: BotConfig, traceContext?:
         // Format as markdown (stored in DB), convert to platform format for send
         const markdown = formatAlerts(watcher, visibleAlerts);
 
+        // Stays undefined when nothing was sent, so the row carries no Telegram id.
+        let telegramMessageId: number | undefined;
         if (quietHours) {
           // Quiet-hours exempt watcher (wiki-committer): the sweep already ran;
           // suppress the Telegram/Slack ping but still log + persist so the sweep
@@ -655,7 +657,7 @@ export async function runWatchers(api: Api, botConfig: BotConfig, traceContext?:
           log.info("Watcher \"{name}\" ran during quiet hours — user-facing alert send suppressed, sweep logged", { botName: tag, name: watcher.name });
         } else {
           agentStatus.set("sending_telegram", watcher.name);
-          await sendAlertToTelegram(api, watcher.userId, markdown, { botName: tag, name: watcher.name });
+          telegramMessageId = await sendAlertToTelegram(api, watcher.userId, markdown, { botName: tag, name: watcher.name });
 
           // Send to Slack channels if configured (slackBot overrides which bot's Slack connection to use)
           const slackConfig = watcher.config as { slackChannels?: string[]; slackBot?: string };
@@ -675,6 +677,8 @@ export async function runWatchers(api: Api, botConfig: BotConfig, traceContext?:
           source: `watcher:${watcher.type}`,
           platform: "telegram",
           threadId,
+          telegramChatId: watcher.userId,
+          telegramMessageId,
         });
 
         activityLog.push(
