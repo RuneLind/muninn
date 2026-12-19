@@ -29,7 +29,7 @@ export async function mapsFromGit(root: string): Promise<MapHistory> {
   const maps: WorkMap[] = [];
   let skipped = 0;
   for (const sha of log.stdout.split("\n").filter(Boolean)) {
-    const show = await runGit(root, ["show", `${sha}:./${WORK_MAP_FILE}`], { raw: true });
+    const show = await runGit(root, ["show", `${sha}:./${WORK_MAP_FILE}`]);
     const stored = show.code === 0 ? readMapFile(show.stdout) : null;
     if (stored?.kind === "work") maps.push(stored.map);
     else skipped++;

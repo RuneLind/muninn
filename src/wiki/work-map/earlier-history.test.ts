@@ -72,7 +72,7 @@ describe("earlierTable", () => {
     version: 1,
     entries: [
       { id: "old", name: "Old", state: "shipped", oneLine: "", pages: ["a.md", "b.md", "c.md", "gone.md"].map((id) => ({ id, role: "plan", source: "map" })) },
-      { id: "newer", name: "New | er", state: "active", oneLine: "", pages: [{ id: "d.md", role: "plan", source: "map" }] },
+      { id: "zeta", name: "New | er", state: "active", oneLine: "", pages: [{ id: "d.md", role: "plan", source: "map" }] },
       { id: "lost", name: "Lost", state: "active", oneLine: "", pages: [{ id: "gone2.md", role: "plan", source: "map" }] },
       { id: "shed", name: "Shed", state: "active", oneLine: "", pages: [{ id: "e.md", role: "plan", source: "map" }] },
     ],
@@ -90,12 +90,12 @@ describe("earlierTable", () => {
   test("counts the pages the wiki shows, splits by living effort, newest work first", () => {
     const t = earlierTable(list, map(1, { shed: ["rake.md"] }), pages);
     expect(t.earlier).toEqual([
-      { id: "newer", name: "New | er", pages: 1, edges: 0, lastWork: "2026-10-06" },
+      { id: "zeta", name: "New | er", pages: 1, edges: 0, lastWork: "2026-10-06" },
       { id: "old", name: "Old", pages: 2, edges: 1, lastWork: "2026-10-04" },
     ]);
     expect(t.living).toEqual([{ id: "shed", name: "Shed", pages: 1, edges: 0, lastWork: null }]);
     expect(earlierTableText("Earlier efforts", t.earlier).split("\n").slice(0, 5)).toEqual([
-      "## Earlier efforts: 2 efforts, 3 pages, 1 edges", "", "| Id | Name | Pages | Edges drawn | Last work day |", "|---|---|---|---|---|", "| newer | New \\| er | 1 | 0 | 2026-10-06 |",
+      "## Earlier efforts: 2 efforts, 3 pages, 1 edges", "", "| Id | Name | Pages | Edges drawn | Last work day |", "|---|---|---|---|---|", "| zeta | New \\| er | 1 | 0 | 2026-10-06 |",
     ]);
   });
 });
