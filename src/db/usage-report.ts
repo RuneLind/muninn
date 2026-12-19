@@ -1,10 +1,10 @@
 /**
  * The numbers behind `/usage`. Every function says how far back its rows reach
  * (`from`), because a missing row can mean "nothing happened" or "deleted since"
- * and the page must not show the second as a zero. No user id or name leaves
- * this module: how many people is a count, and a thumbs-down carries none.
+ * and the page must not show the second as a zero. No user, thread or message id
+ * and no name leaves this module: how many people is a count, and a thumbs-down
+ * is the one question and answer that were rated.
  */
-import { getDb } from "./client.ts";
 import { withStatementTimeout } from "./statement-timeout.ts";
 import { PROACTIVE_SOURCE_PREFIXES, WIKI_THREAD_SOURCE } from "./messages.ts";
 
@@ -96,16 +96,17 @@ export async function getTurnsPerDay(nowMs: number, days = 14): Promise<TurnsRep
   });
 }
 
+/** Why an answer has no question to show: the bot wrote first, another agent
+ *  asked, or the question is deleted or not certain. */
+export type NoQuestion = "proactive" | "peer" | "unknown";
 export interface ThumbsDownAnswer {
-  messageId: string;
   botName: string;
-  votedAt: number;
-  /** The start of the text, for a first line; null when there is no question to show. */
+  /** The local day, `YYYY-MM-DD`: the exact time would point at one row in the logs. */
+  votedOn: string;
   question: string | null;
   answer: string;
-  /** The bot wrote first (a watcher, task or goal message). */
-  proactive: boolean;
-  hasThread: boolean;
+  /** Null when there is a question. */
+  noQuestion: NoQuestion | null;
 }
 export interface ThumbsDownReport {
   /** Answers with a thumbs-down, the ones past the limit included. */
@@ -116,88 +117,63 @@ export interface ThumbsDownReport {
 const isProactive = (source: unknown): boolean =>
   typeof source === "string" && PROACTIVE_SOURCE_PREFIXES.some((p) => source.startsWith(p));
 
-/** Answers with a thumbs-down, the newest vote first, one row per answer. The
- *  question is the newest one before the answer in its thread. A vote goes with
- *  its message, so a deleted thread or a swept message leaves the list. */
+/** Answers their own asker gave a thumbs-down, the newest vote first, one row per
+ *  answer. A vote goes with its message, so a deleted thread or a swept message
+ *  leaves the list.
+ *
+ *  A chat message does not name the question it answers. It is the newest one in
+ *  the thread from before the answer's connector started, unless an answer in
+ *  between can have taken it: then the question is unknown, never a guess. A
+ *  Discuss answer's question is the one on its turn row. */
 export async function getThumbsDownAnswers(limit = 50): Promise<ThumbsDownReport> {
   return withStatementTimeout(BOUND, async (sql) => {
     const rows = await sql`
       WITH votes AS (
-        SELECT message_id, max(updated_at) AS voted_at, count(*) OVER () AS total
-        FROM message_feedback WHERE value = -1
-        GROUP BY message_id ORDER BY voted_at DESC, message_id LIMIT ${limit}
+        SELECT f.message_id, max(f.updated_at) AS voted_at, count(*) OVER () AS total
+        FROM message_feedback f JOIN messages m ON m.id = f.message_id AND m.user_id = f.user_id AND m.role = 'assistant'
+        WHERE f.value = -1
+        GROUP BY f.message_id ORDER BY voted_at DESC, f.message_id LIMIT ${limit}
       )
-      SELECT m.id, m.bot_name, m.source, m.thread_id IS NOT NULL AS has_thread, v.voted_at, v.total,
-             left(m.content, 2000) AS answer, q.question
+      SELECT m.bot_name, m.source, m.content AS answer, v.total,
+             to_char(v.voted_at AT TIME ZONE ${USAGE_TIME_ZONE}, 'YYYY-MM-DD') AS voted_on,
+             coalesce(chat.role, discuss.role) AS asked_by, coalesce(chat.content, discuss.content) AS question,
+             EXISTS (
+               SELECT 1 FROM messages b
+               WHERE b.thread_id = m.thread_id AND b.role = 'assistant' AND b.source IS NULL AND b.id <> m.id
+                 AND b.created_at > chat.created_at AND b.created_at <= m.created_at
+                 AND b.created_at - coalesce(b.duration_ms, 0) * interval '1 millisecond' >= chat.created_at
+             ) AS taken
       FROM votes v
       JOIN messages m ON m.id = v.message_id
       LEFT JOIN LATERAL (
-        SELECT left(p.content, 2000) AS question
-        FROM messages p
-        WHERE p.thread_id = m.thread_id AND p.created_at <= m.created_at AND p.role IN ('user', 'peer')
+        SELECT p.role, p.content, p.created_at FROM messages p
+        WHERE m.source IS NULL AND p.thread_id = m.thread_id AND p.user_id = m.user_id
+          AND p.role IN ('user', 'peer') AND p.source IS NULL
+          AND p.created_at <= m.created_at - coalesce(m.duration_ms, 0) * interval '1 millisecond'
         ORDER BY p.created_at DESC LIMIT 1
-      ) q ON true
+      ) chat ON true
+      LEFT JOIN LATERAL (
+        SELECT q.role, q.content FROM wiki_discuss_turns w JOIN messages q ON q.id = w.user_message_id
+        WHERE m.source = ${WIKI_THREAD_SOURCE} AND w.thread_id = m.thread_id AND w.assistant_message_id = m.id
+        LIMIT 1
+      ) discuss ON true
       ORDER BY v.voted_at DESC, m.id`;
     return {
       total: Number(rows[0]?.total ?? 0),
       answers: rows.map((r) => {
-        const proactive = isProactive(r.source);
+        const noQuestion: NoQuestion | null = isProactive(r.source) ? "proactive"
+          : r.asked_by === null || r.taken ? "unknown"
+          : r.asked_by === "peer" ? "peer" : null;
         return {
-          messageId: r.id as string,
           botName: r.bot_name as string,
-          votedAt: ms(r.voted_at)!,
-          question: proactive ? null : ((r.question as string | null) ?? null),
+          votedOn: r.voted_on as string,
+          question: noQuestion === null ? (r.question as string) : null,
           answer: r.answer as string,
-          proactive,
-          hasThread: r.has_thread as boolean,
+          noQuestion,
         };
       }),
     };
   });
-}
-
-export interface AnswerThread {
-  threadId: string;
-  botName: string;
-  messages: { id: string; role: string; content: string; createdAt: number }[];
-  /** The thread has messages before or after the ones returned. */
-  earlier: boolean;
-  later: boolean;
-}
-
-/** The thread of an answer with a thumbs-down: what came before it, and the first
- *  replies after it. Null for any other message, so this opens no other thread. */
-export async function getThumbsDownThread(messageId: string, before = 40, after = 10): Promise<AnswerThread | null> {
-  const sql = getDb();
-  const [answer] = await sql`
-    SELECT thread_id, bot_name FROM messages m
-    WHERE id = ${messageId} AND thread_id IS NOT NULL
-      AND EXISTS (SELECT 1 FROM message_feedback f WHERE f.message_id = m.id AND f.value = -1)`;
-  if (!answer) return null;
-  // Compared in SQL: a timestamp read into a Date loses its microseconds.
-  const older = await sql`
-    SELECT id, role, content, created_at FROM messages
-    WHERE thread_id = ${answer.thread_id} AND id <> ${messageId}
-      AND created_at <= (SELECT created_at FROM messages WHERE id = ${messageId})
-    ORDER BY created_at DESC, (role = 'user') ASC, id DESC LIMIT ${before + 1}`;
-  const newer = await sql`
-    SELECT id, role, content, created_at FROM messages
-    WHERE thread_id = ${answer.thread_id}
-      AND created_at > (SELECT created_at FROM messages WHERE id = ${messageId})
-    ORDER BY created_at, id LIMIT ${after + 1}`;
-  const own = await sql`SELECT id, role, content, created_at FROM messages WHERE id = ${messageId}`;
-  return {
-    threadId: answer.thread_id as string,
-    botName: answer.bot_name as string,
-    messages: [...older.slice(0, before).reverse(), ...own, ...newer.slice(0, after)].map((r) => ({
-      id: r.id as string,
-      role: r.role as string,
-      content: r.content as string,
-      createdAt: ms(r.created_at)!,
-    })),
-    earlier: older.length > before,
-    later: newer.length > after,
-  };
 }
 
 export interface ToolOutcome {

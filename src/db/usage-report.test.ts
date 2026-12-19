@@ -6,7 +6,8 @@ import { cleanupOldMessages } from "./chat-text-retention.ts";
 import { createThread, deleteThreadById, getOrCreateWikiThread } from "./threads.ts";
 import { saveActivity } from "./activity.ts";
 import { saveSpan } from "./traces.ts";
-import { getActiveUsersPerWeek, getThumbsDownAnswers, getThumbsDownThread, getToolOutcomes, getTurnsPerDay } from "./usage-report.ts";
+import { finishDiscussTurn, startDiscussTurn, storeDiscussAssistantMessage } from "./wiki-discuss-turns.ts";
+import { getActiveUsersPerWeek, getThumbsDownAnswers, getToolOutcomes, getTurnsPerDay } from "./usage-report.ts";
 import { activityLog } from "../observability/activity-log.ts";
 import { handleProcessError } from "../core/process-error.ts";
 import { attachToolSpans } from "../core/tool-spans.ts";
@@ -155,39 +156,58 @@ describe("turns per day", () => {
 });
 
 describe("answers with a thumbs-down", () => {
-  async function turn(thread: string, minute: number, question: string, answer: string, opts: { user?: string; bot?: string; source?: string } = {}) {
-    const when = (s: number) => new Date(at("2026-12-15T10:00:00Z") + minute * 60_000 + s * 1000);
-    await message(when(0), { ...opts, thread, text: question });
-    return message(when(5), { ...opts, thread, text: answer, role: "assistant" });
+  const T0 = at("2026-12-15T10:00:00Z");
+  const sec = (s: number) => new Date(T0 + s * 1000);
+  /** A question at `s` seconds and its answer 5 s later. Returns the answer's id. */
+  async function turn(thread: string, s: number, question: string, answer: string, user = "u1", bot = "bot1") {
+    await message(sec(s), { user, bot, thread, text: question });
+    return message(sec(s + 5), { user, bot, thread, text: answer, role: "assistant" });
   }
+  /** An answer whose connector ran for `ranS` seconds. */
+  async function slowAnswer(thread: string, s: number, text: string, ranS: number) {
+    const id = await message(sec(s), { thread, text, role: "assistant" });
+    await getDb()`UPDATE messages SET duration_ms = ${ranS * 1000} WHERE id = ${id}`;
+    return id;
+  }
+  const shown = async () => (await getThumbsDownAnswers()).answers.map((x) => [x.answer, x.question, x.noQuestion]);
 
-  test("the newest vote first, with the question of its own turn, and no user in it", async () => {
-    const a = await createThread("user-one", "bot1", "a");
+  test("the newest vote first, with the question of its own turn, and nothing else of the thread", async () => {
+    const a = await createThread("user-one", "bot1", "a person's case");
     const b = await createThread("user-two", "bot2", "b");
-    const first = await turn(a.id, 0, "Q one", "A one", { user: "user-one", bot: "bot1" });
-    const second = await turn(a.id, 10, "Q two", "A two", { user: "user-one", bot: "bot1" });
-    const other = await turn(b.id, 5, "Q other", "A other", { user: "user-two", bot: "bot2" });
-    const liked = await turn(b.id, 20, "Q fine", "A fine", { user: "user-two", bot: "bot2" });
+    const first = await turn(a.id, 0, "Q one", "A one", "user-one");
+    const second = await turn(a.id, 600, "Q two", "A two", "user-one");
+    const other = await turn(b.id, 300, "Q other", "A other", "user-two", "bot2");
+    const liked = await turn(b.id, 1200, "Q fine", "A fine", "user-two", "bot2");
     // Another thread on the same bot asks in between: not this answer's question.
-    const c = await createThread("user-two", "bot1", "c");
-    await message("2026-12-15T10:10:03Z", { user: "user-two", thread: c.id, text: "Q elsewhere" });
+    const c = await createThread("user-one", "bot1", "c");
+    await message(sec(602), { user: "user-one", thread: c.id, text: "Q elsewhere" });
+    await message(sec(603), { user: "user-one", thread: c.id, role: "assistant", text: "A elsewhere" });
+    await message(sec(604), { user: "user-two", thread: a.id, text: "Q by another person" });
     await upsertFeedback({ messageId: first, userId: "user-one", source: "web", value: 1 }); // turned down last, below
     await down(second, "user-one");
     await down(other, "user-two");
     await down(first, "user-one");
     await upsertFeedback({ messageId: liked, userId: "user-two", source: "web", value: 1 });
     const r = await getThumbsDownAnswers();
-    expect(r.answers.map((x) => [x.botName, x.question, x.answer, x.hasThread])).toEqual([
-      ["bot1", "Q one", "A one", true], ["bot2", "Q other", "A other", true], ["bot1", "Q two", "A two", true],
-    ]);
-    expect(r.total).toBe(3);
-    expect(JSON.stringify(r)).not.toMatch(/user-one|user-two/);
+    const votedOn = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Oslo" }).format(new Date());
+    expect(r).toEqual({ total: 3, answers: [
+      { botName: "bot1", votedOn, question: "Q one", answer: "A one", noQuestion: null },
+      { botName: "bot2", votedOn, question: "Q other", answer: "A other", noQuestion: null },
+      { botName: "bot1", votedOn, question: "Q two", answer: "A two", noQuestion: null },
+    ] });
+  });
+
+  test("the day of the vote is the day in Oslo", async () => {
+    const t = await createThread("u1", "bot1", "a");
+    await getDb()`INSERT INTO message_feedback (message_id, user_id, source, value, updated_at)
+      VALUES (${await turn(t.id, 0, "Q", "A")}, 'u1', 'web', -1, '2026-12-15T23:30:00Z')`;
+    expect((await getThumbsDownAnswers()).answers[0]!.votedOn).toBe("2026-12-16");
   });
 
   test("two votes on one answer are one row, and the limit keeps the total", async () => {
     const t = await createThread("u1", "bot1", "a");
     const one = await turn(t.id, 0, "Q1", "A1");
-    const two = await turn(t.id, 1, "Q2", "A2");
+    const two = await turn(t.id, 60, "Q2", "A2");
     await down(one);
     await upsertFeedback({ messageId: one, userId: "u1", source: "telegram_reaction", value: -1, raw: "👎" });
     await down(two);
@@ -196,45 +216,86 @@ describe("answers with a thumbs-down", () => {
     expect([limited.total, limited.answers.map((x) => x.answer)]).toEqual([2, ["A2"]]);
   });
 
-  test("a message the bot sent first shows no question, a Discuss answer shows its own", async () => {
+  test("only the asker's vote on an answer counts: not a bystander's, and not one on a question", async () => {
     const t = await createThread("u1", "bot1", "a");
-    await turn(t.id, 0, "an older question", "its answer");
-    await down(await message("2026-12-15T11:00:00Z", { thread: t.id, role: "assistant", source: "watcher:email", text: "A digest" }));
-    const wiki = await getOrCreateWikiThread("u1", "bot1", "w", "a.md", (suffix) => `w a${suffix}`);
-    await down(await turn(wiki.id, 5, "What is this page?", "A page.", { source: "wiki" }));
-    expect((await getThumbsDownAnswers()).answers.map((x) => [x.answer, x.question, x.proactive])).toEqual([
-      ["A page.", "What is this page?", false], ["A digest", null, true],
-    ]);
+    await down(await turn(t.id, 0, "Q", "A"), "bystander");
+    await down(await message(sec(60), { thread: t.id, text: "my own question" }));
+    expect(await getThumbsDownAnswers()).toEqual({ total: 0, answers: [] });
   });
 
-  test("a deleted thread, a swept message and a vote taken back leave the list; a threadless answer has no thread", async () => {
+  test("a question sent while the bot was still answering is not the answer's question", async () => {
+    const t = await createThread("u1", "bot1", "a");
+    await message(sec(0), { thread: t.id, text: "Q1" });
+    await message(sec(10), { thread: t.id, text: "Q2" });
+    await down(await slowAnswer(t.id, 30, "A1", 29));
+    await down(await slowAnswer(t.id, 50, "A2", 19));
+    expect(await shown()).toEqual([["A2", "Q2", null], ["A1", "Q1", null]]);
+  });
+
+  test("a deleted question is not replaced by the one before it", async () => {
+    const t = await createThread("u1", "bot1", "a");
+    await turn(t.id, 0, "Q1", "A1");
+    const second = await turn(t.id, 60, "Q2", "A2");
+    await down(second);
+    expect(await shown()).toEqual([["A2", "Q2", null]]);
+    await getDb()`DELETE FROM messages WHERE content = 'Q2'`;
+    expect(await shown()).toEqual([["A2", null, "unknown"]]);
+  });
+
+  test("a message the bot sent first shows no question, and is not taken for an earlier answer", async () => {
+    const t = await createThread("u1", "bot1", "a");
+    await turn(t.id, 0, "an older question", "its answer");
+    await down(await message(sec(60), { thread: t.id, role: "assistant", source: "watcher:email", text: "A digest" }));
+    await message(sec(120), { thread: t.id, text: "Q" });
+    await message(sec(121), { thread: t.id, role: "assistant", source: "task:briefing", text: "A briefing" });
+    await message(sec(122), { thread: t.id, source: "task:briefing", text: "The briefing's own prompt" });
+    await down(await message(sec(125), { thread: t.id, role: "assistant", text: "A" }));
+    expect(await shown()).toEqual([["A", "Q", null], ["A digest", null, "proactive"]]);
+  });
+
+  test("an answer to a peer agent shows neither the peer's text nor an older question", async () => {
+    const t = await createThread("u1", "bot1", "peer:x/y");
+    await message(sec(0), { thread: t.id, text: "an older question" });
+    await message(sec(10), { thread: t.id, role: "peer", text: "the peer's text" });
+    await down(await message(sec(15), { thread: t.id, role: "assistant", text: "A" }));
+    expect(await shown()).toEqual([["A", null, "peer"]]);
+  });
+
+  test("a Discuss answer shows its own turn's question, also when it is deleted", async () => {
+    const wiki = await getOrCreateWikiThread("u1", "bot1", "w", "a.md", (suffix) => `w a${suffix}`);
+    const discuss = async (question: string, answer: string) => {
+      const t = await startDiscussTurn({
+        discussionId: wiki.id, threadId: wiki.id, wiki: "w", relPath: "a.md", pageHash: "h", selection: null, question, location: null,
+        botName: "bot1", connector: "claude-cli", model: null, surface: {}, userMessage: { userId: "u1", botName: "bot1", content: question },
+      }, { staleRunningMs: 60_000 });
+      const id = (await storeDiscussAssistantMessage(t.id, answer))!;
+      await finishDiscussTurn(t.id, { endState: "done", answer });
+      return id;
+    };
+    await message(sec(0), { thread: wiki.id, text: "not a Discuss question" });
+    const first = await discuss("What is this page?", "A page.");
+    const second = await discuss("And this?", "Another.");
+    // Dated after both: the turn row decides, not the clock.
+    await getDb()`UPDATE messages SET created_at = now() + interval '1 hour' WHERE id = ${first}`;
+    await down(first);
+    await down(second);
+    expect(await shown()).toEqual([["Another.", "And this?", null], ["A page.", "What is this page?", null]]);
+    await getDb()`DELETE FROM messages WHERE content = 'And this?'`;
+    expect(await shown()).toEqual([["Another.", null, "unknown"], ["A page.", "What is this page?", null]]);
+  });
+
+  test("a deleted thread, a swept message and a vote taken back leave the list; a threadless answer has no question", async () => {
     const gone = await createThread("u1", "bot1", "gone");
     await down(await turn(gone.id, 0, "Q", "deleted"));
     await deleteThreadById(gone.id);
     await down(await message(new Date(Date.now() - 100 * 86_400_000), { role: "assistant", text: "swept" }));
     await cleanupOldMessages(90);
-    const back = await message("2026-12-15T10:00:00Z", { role: "assistant", text: "taken back" });
+    const back = await message(sec(0), { role: "assistant", text: "taken back" });
     await down(back);
     await deleteFeedback(back, "u1", "web");
-    await down(await message("2026-12-15T10:00:00Z", { role: "assistant", text: "threadless" }));
-    expect((await getThumbsDownAnswers()).answers.map((x) => [x.answer, x.hasThread, x.question])).toEqual([["threadless", false, null]]);
-  });
-
-  test("the thread read: bounded on both sides, and only for an answer with a thumbs-down", async () => {
-    const t = await createThread("u1", "bot1", "a");
-    const other = await createThread("u1", "bot1", "b");
-    const ids: string[] = [];
-    for (let i = 0; i < 5; i++) ids.push(await turn(t.id, i, `Q${i}`, `A${i}`));
-    await turn(other.id, 2, "elsewhere", "elsewhere");
-    expect(await getThumbsDownThread(ids[2]!)).toBeNull();
-    await upsertFeedback({ messageId: ids[2]!, userId: "u1", source: "web", value: 1 });
-    expect(await getThumbsDownThread(ids[2]!)).toBeNull();
-    await down(ids[2]!);
-    const cut = (await getThumbsDownThread(ids[2]!, 2, 1))!;
-    expect([cut.messages.map((m) => m.content), cut.earlier, cut.later]).toEqual([["A1", "Q2", "A2", "Q3"], true, true]);
-    const whole = (await getThumbsDownThread(ids[2]!))!;
-    expect([whole.messages.map((m) => m.content).join(" "), whole.earlier, whole.later]).toEqual(["Q0 A0 Q1 A1 Q2 A2 Q3 A3 Q4 A4", false, false]);
-    expect(whole.threadId).toBe(t.id);
+    await message(sec(0), { text: "a threadless question" });
+    await down(await message(sec(1), { role: "assistant", text: "threadless" }));
+    expect(await shown()).toEqual([["threadless", null, "unknown"]]);
   });
 });
 

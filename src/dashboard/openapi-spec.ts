@@ -585,7 +585,7 @@ export const spec = {
         summary: "Usage of the instance",
         description:
           "What the /usage page shows: active users per week (a count, never who), chat turns and failed turns per day, " +
-          "answers with a thumbs-down, and tool calls that failed or returned nothing. Each part carries `from`, the oldest " +
+          "answers with a thumbs-down (the rated question and answer, no id and nothing else of the thread), and tool calls that failed or returned nothing. Each part carries `from`, the oldest " +
           "row it rests on: a period before it is unknown, not zero. A part that could not be read is null and named in `errors`. " +
           "Admin-only on an instance with login, and audited.",
         operationId: "getUsage",

@@ -1,11 +1,9 @@
 import { SHARED_STYLES, renderNav } from "./shared-styles.ts";
-import { markdownContentStyles } from "./components/doc-panel.ts";
 import { pageHeaderHtml, pageHeaderStyles } from "./components/page-header.ts";
 import { escHtml } from "./components/escape.ts";
-import { formatWebHtml } from "../../web/web-format.ts";
-import { USAGE_TIME_ZONE, type AnswerThread, type UsageBucket } from "../../db/usage-report.ts";
+import { USAGE_TIME_ZONE, type NoQuestion, type UsageBucket } from "../../db/usage-report.ts";
 import type { AuthRole } from "../../auth/role.ts";
-import type { UsageReport } from "../usage-report.ts";
+import { firstLine, type UsageReport } from "../usage-report.ts";
 
 /** `/usage`: server-rendered tables and no script of its own. A period with no
  *  rows kept reads «no data», never 0; nobody is named or listed. */
@@ -72,19 +70,29 @@ function turnsSection(r: UsageReport): string {
   return section("turns", "Turns per day", note, body);
 }
 
+const NO_QUESTION: Record<NoQuestion, string> = {
+  proactive: "The bot wrote first; there was no question.",
+  peer: "Another agent asked; its text is not shown.",
+  unknown: "The question is deleted, or cannot be told with certainty.",
+};
+
+/** The first line, with the whole text behind «show all» when there is more. */
+function cutText(text: string): string {
+  const line = firstLine(text);
+  if (line === text.replace(/^#+\s+/, "")) return escHtml(line);
+  return `<details><summary><span class="us-cut">${escHtml(line)}</span></summary><div class="us-full">${escHtml(text)}</div></details>`;
+}
+
 function thumbsSection(r: UsageReport): string {
   const v = r.thumbsDown;
   const more = v && v.total > v.answers.length ? ` The newest ${v.answers.length} of ${v.total.toLocaleString("en-GB")} are shown.` : "";
-  const note = `The newest vote first. A vote is deleted with its message.${more} Who asked is not shown. On a shared instance, opening a thread is logged.`;
+  const note = `The newest vote first. A vote is deleted with its message.${more} An admin sees the one question and answer a person rated, not who asked and not the rest of the conversation. Where users sign in, a visit to this page is logged.`;
   const body = !v ? UNREAD
     : v.answers.length === 0 ? `<p class="us-empty">No thumbs-down on any message that is still kept.</p>`
-    : table(["Voted", "Bot", "Question and answer", "Thread"], v.answers.map((a) => {
-      const question = a.question === null
-        ? `<span class="us-none">${a.proactive ? "the bot wrote first" : "the question is not kept"}</span>`
-        : escHtml(a.question);
-      return `<tr><td class="us-when">${escHtml(when(a.votedAt))}</td><td>${escHtml(a.botName)}</td>` +
-        `<td class="us-qa"><div class="us-q">${question}</div><div class="us-a">${escHtml(a.answer)}</div></td>` +
-        `<td>${a.href ? `<a href="${escHtml(a.href)}">Open</a>` : `<span class="us-none">none</span>`}</td></tr>`;
+    : table(["Voted", "Bot", "Question and answer"], v.answers.map((a) => {
+      const question = a.question === null ? `<span class="us-none">${NO_QUESTION[a.noQuestion ?? "unknown"]}</span>` : cutText(a.question);
+      return `<tr><td class="us-when">${escHtml(shortDay(Date.parse(`${a.votedOn}T12:00:00Z`)))}</td><td>${escHtml(a.botName)}</td>` +
+        `<td class="us-qa"><div class="us-q">${question}</div><div class="us-a">${cutText(a.answer)}</div></td></tr>`;
     }));
   return section("thumbs-down", "Answers with a thumbs-down", note, body);
 }
@@ -107,65 +115,33 @@ function toolsSection(r: UsageReport): string {
 }
 
 export function renderUsagePage(r: UsageReport, role: AuthRole | null): string {
-  return shell("Usage", role, `
-    ${pageHeaderHtml({ title: "Usage", metaHtml: `as of ${escHtml(when(r.generatedAt))}` })}
-    <div class="us-pair">${usersSection(r)}${turnsSection(r)}</div>
-    ${thumbsSection(r)}
-    ${toolsSection(r)}`);
-}
-
-const SENDER: Record<string, string> = { user: "Question", assistant: "Answer", peer: "Peer agent" };
-
-/** The thread around one answer with a thumbs-down, read-only. */
-export function renderUsageThreadPage(t: AnswerThread, messageId: string, role: AuthRole | null): string {
-  const rows = t.messages.map((m) => {
-    const voted = m.id === messageId;
-    const body = m.role === "assistant" ? formatWebHtml(m.content) : `<p class="us-plain">${escHtml(m.content)}</p>`;
-    return `<article class="us-msg us-msg-${m.role === "assistant" ? "bot" : "user"}${voted ? " us-voted" : ""}"${voted ? ` id="voted"` : ""}>
-      <div class="us-msg-head">${SENDER[m.role] ?? "Message"} · ${escHtml(when(m.createdAt))}${voted ? " · 👎" : ""}</div><div class="us-md">${body}</div></article>`;
-  });
-  return shell("Thread", role, `
-    <p class="us-back"><a href="/usage#thumbs-down">← Usage</a></p>
-    ${pageHeaderHtml({ title: "Thread with a thumbs-down", metaHtml: `${escHtml(t.botName)} · read-only · <a href="#voted">go to the answer</a>` })}
-    ${t.earlier ? `<p class="us-sub">Older messages in this thread are not shown.</p>` : ""}
-    ${rows.join("\n")}
-    ${t.later ? `<p class="us-sub">Newer messages in this thread are not shown.</p>` : ""}`);
-}
-
-/** One page for every refusal: an unknown id, an answer without a thumbs-down and a thread that is not the reader's. */
-export function renderUsageThreadMissing(role: AuthRole | null, failed = false): string {
-  return shell("Thread", role, `
-    <p class="us-back"><a href="/usage#thumbs-down">← Usage</a></p>
-    ${pageHeaderHtml({ title: failed ? "The thread could not be read" : "Nothing here" })}
-    <p class="us-sub">${failed ? "The error is in the log." : "The thread is deleted, the vote is taken back, or the link is wrong."}</p>`);
-}
-
-function shell(title: string, role: AuthRole | null, body: string): string {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <title>Muninn - ${title}</title>
+  <title>Muninn - Usage</title>
   <style>
     ${SHARED_STYLES}
     ${pageHeaderStyles()}
-    ${markdownContentStyles(".us-md")}
     ${STYLES}
   </style>
 </head>
 <body>
   ${renderNav("usage", { role })}
-  <main class="us">${body}</main>
+  <main class="us">
+    ${pageHeaderHtml({ title: "Usage", metaHtml: `as of ${escHtml(when(r.generatedAt))}` })}
+    <div class="us-pair">${usersSection(r)}${turnsSection(r)}</div>
+    ${thumbsSection(r)}
+    ${toolsSection(r)}
+  </main>
 </body>
 </html>`;
 }
 
 const STYLES = `
     .us { max-width: 1180px; margin: 0 auto; padding: 22px 28px 56px; color: var(--text-secondary); }
-    .us a { color: var(--accent-light); text-decoration: none; }
-    .us a:hover { text-decoration: underline; }
     .us-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 0 28px; align-items: start; }
     .us-sec { margin-top: 22px; min-width: 0; }
     .us-sec h2 { font-size: 15px; font-weight: 600; color: var(--text-primary); margin: 0; }
@@ -187,17 +163,13 @@ const STYLES = `
     .us-qa { width: 100%; }
     .us-q { color: var(--text-primary); overflow-wrap: anywhere; }
     .us-a { color: var(--text-muted); margin-top: 3px; overflow-wrap: anywhere; }
+    .us-qa summary { cursor: pointer; list-style: none; }
+    .us-qa summary::-webkit-details-marker { display: none; }
+    .us-qa summary::after { content: " show all"; font-size: 12px; color: var(--accent-light); }
+    .us-qa details[open] summary::after { content: "show less"; }
+    .us-qa details[open] .us-cut { display: none; }
+    .us-full { white-space: pre-wrap; }
     .us-tool { overflow-wrap: anywhere; }
     .us-empty { font-size: 13px; color: var(--text-muted); border: 1px dashed var(--border-secondary); border-radius: 10px; padding: 14px 16px; }
     .us-err { color: var(--tone-err); }
-
-    .us-back { font-size: 12.5px; margin-bottom: 10px; }
-    .us-msg { border: 1px solid var(--border-primary); border-radius: 10px; padding: 10px 14px; margin-top: 10px; background: var(--bg-panel); }
-    .us-msg-user { background: var(--bg-surface); }
-    .us-voted { border-color: var(--status-error); scroll-margin-top: 80px; }
-    .us-msg-head { font-size: 11.5px; color: var(--text-muted); margin-bottom: 6px; }
-    .us-md { font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
-    .us-md > :last-child { margin-bottom: 0; }
-    .us-md table { display: block; overflow-x: auto; }
-    .us-plain { white-space: pre-wrap; }
 `;

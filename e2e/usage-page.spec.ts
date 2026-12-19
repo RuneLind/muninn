@@ -3,9 +3,9 @@
  * `MUNINN_AUTH=entra` against a stub Texas.
  *
  * What a route test cannot show: the page is registered on that profile behind
- * the mounted zone middleware; an admin follows a thumbs-down link in a browser
- * to the answer in its thread; and that read lands in `activity_log`, which only
- * `entra` writes. The stub Texas runs in this process under node.
+ * the mounted zone middleware; «show all» opens the rated answer in place, and
+ * nothing leads on to the rest of its thread; and the visit lands in
+ * `activity_log`, which only `entra` writes. The stub Texas runs here under node.
  *
  * Counts are read as "at least", because other specs leave rows in the same
  * database. Placeholder ids only.
@@ -41,6 +41,8 @@ let muninn: ChildProcess | null = null;
 let texas: Server | null = null;
 let sql: ReturnType<typeof postgres>;
 let answerId = "";
+let threadId = "";
+const threadName = `e2e-usage-${randomUUID()}`;
 
 test.describe.configure({ mode: "serial" });
 
@@ -54,7 +56,8 @@ async function cleanUp(): Promise<void> {
 test.beforeAll(async () => {
   sql = postgres(TEST_DB, { max: 2 });
   await cleanUp();
-  const [thread] = await sql`INSERT INTO threads (user_id, bot_name, name) VALUES (${ASKER}, 'testbot', ${`e2e-usage-${randomUUID()}`}) RETURNING id`;
+  const [thread] = await sql`INSERT INTO threads (user_id, bot_name, name) VALUES (${ASKER}, 'testbot', ${threadName}) RETURNING id`;
+  threadId = thread!.id as string;
   const add = async (user: string, role: string, content: string, secondsAgo: number) =>
     (await sql`INSERT INTO messages (user_id, username, bot_name, role, content, platform, thread_id, created_at)
       VALUES (${user}, ${`${user}-name`}, 'testbot', ${role}, ${content}, 'web', ${user === ASKER ? thread!.id : null}, now() - make_interval(secs => ${secondsAgo})) RETURNING id`)[0]!.id as string;
@@ -109,8 +112,8 @@ test.afterAll(async () => {
   await sql.end();
 });
 
-test("a colleague is refused on the page, its data and the thread; nobody signed in gets 401", async () => {
-  for (const p of ["/usage", "/api/usage", `/usage/thumbs-down/${answerId}`]) {
+test("a colleague is refused on the page and its data; nobody signed in gets 401", async () => {
+  for (const p of ["/usage", "/api/usage"]) {
     const refused = await fetch(BASE + p, { headers: as("user-token"), redirect: "manual" });
     expect(`${p} ${refused.status}`).toBe(`${p} 403`);
     expect(await refused.json()).toEqual({ error: "forbidden", reason: "admin-only route" });
@@ -118,7 +121,8 @@ test("a colleague is refused on the page, its data and the thread; nobody signed
   }
 });
 
-test("an admin sees the numbers, follows a thumbs-down to its answer, and the read is logged", async ({ browser }) => {
+test("an admin sees the numbers and the rated question and answer, no way on to the thread, and the visit is logged", async ({ browser }) => {
+  const [{ at: start }] = (await sql`SELECT now() AS at`) as unknown as [{ at: Date }];
   const context = await browser.newContext({ extraHTTPHeaders: as("admin-token"), viewport: { width: 1280, height: 900 } });
   const page = await context.newPage();
   await page.goto(`${BASE}/usage`);
@@ -130,20 +134,26 @@ test("an admin sees the numbers, follows a thumbs-down to its answer, and the re
 
   const row = page.locator("#thumbs-down tbody tr", { hasText: QUESTION });
   await expect(row).toHaveCount(1);
-  await expect(row.locator(".us-a")).toHaveText("It counts **badly**.");
+  await expect(row.locator(".us-q")).toHaveText(QUESTION);
   await expect(row.locator("b")).toHaveCount(0);
-  expect(await page.content()).not.toContain(ASKER);
+  await expect(row.locator("a")).toHaveCount(0);
+  await expect(row.locator(".us-cut")).toHaveText("It counts **badly**.");
+  await expect(row.locator(".us-full")).toBeHidden();
+  await row.locator("summary").click();
+  await expect(row.locator(".us-full")).toBeVisible();
+  await expect(row.locator(".us-full")).toContainText("More of the answer.");
+  await expect(row.locator(".us-cut")).toBeHidden();
 
-  await row.getByRole("link", { name: "Open" }).click();
-  await expect(page).toHaveURL(`${BASE}/usage/thumbs-down/${answerId}#voted`);
-  await expect(page.locator(".us-msg")).toHaveCount(4);
-  await expect(page.locator("#voted strong")).toHaveText("badly");
-  await expect(page.locator(".us-msg").nth(2)).toContainText(QUESTION);
-  expect(await page.content()).not.toContain(ASKER);
+  const json = await (await fetch(`${BASE}/api/usage`, { headers: as("admin-token") })).text();
+  for (const body of [await page.content(), json]) {
+    expect(body).toContain(QUESTION.slice(-36));
+    expect([ASKER, OTHER, answerId, threadId, threadName, "An earlier question"].filter((x) => body.includes(x))).toEqual([]);
+  }
+  expect((await fetch(`${BASE}/usage/thumbs-down/${answerId}`, { headers: as("admin-token") })).status).toBe(404);
 
   await expect.poll(async () =>
-    (await sql`SELECT metadata->>'owner' AS owner, metadata->>'kind' AS kind FROM activity_log
-      WHERE metadata->>'audit' = 'admin-passthrough' AND metadata->>'route' = ${`/usage/thumbs-down/${answerId}`}`).map((r) => ({ ...r })),
-  ).toEqual([{ owner: ASKER, kind: "thread" }]);
+    (await sql`SELECT DISTINCT metadata->>'route' AS route FROM activity_log
+      WHERE metadata->>'audit' = 'admin-collection-read' AND metadata->>'reader' = 'nav-x555551' AND created_at >= ${start} ORDER BY 1`).map((r) => r.route),
+  ).toEqual(["/api/usage", "/usage"]);
   await context.close();
 });

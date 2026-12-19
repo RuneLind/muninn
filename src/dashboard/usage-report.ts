@@ -10,6 +10,7 @@ import {
   getToolOutcomes,
   getTurnsPerDay,
   type ActiveUsersReport,
+  type ThumbsDownReport,
   type ToolOutcomesReport,
   type TurnsReport,
 } from "../db/usage-report.ts";
@@ -18,16 +19,6 @@ import { getLog } from "../logging.ts";
 const log = getLog("dashboard", "usage");
 const LINE_MAX = 160;
 
-export interface ThumbsDownRow {
-  messageId: string;
-  botName: string;
-  votedAt: number;
-  question: string | null;
-  answer: string;
-  proactive: boolean;
-  /** The page that shows the answer in its thread; null when it has none. */
-  href: string | null;
-}
 export interface UsageReport {
   generatedAt: number;
   /** Days a message is kept, or null when nothing deletes it. */
@@ -36,7 +27,7 @@ export interface UsageReport {
   traceDays: number;
   users: ActiveUsersReport | null;
   turns: TurnsReport | null;
-  thumbsDown: { total: number; answers: ThumbsDownRow[] } | null;
+  thumbsDown: ThumbsDownReport | null;
   tools: ToolOutcomesReport | null;
   errors: string[];
 }
@@ -45,15 +36,14 @@ export const USAGE_DEPS = { getActiveUsersPerWeek, getTurnsPerDay, getThumbsDown
 export type UsageDeps = typeof USAGE_DEPS;
 export type UsageConfig = Pick<Config, "chatTextRetention" | "tracingRetentionDays">;
 
-/** The first line with text in it, without a heading mark or an HTML comment. */
+/** A message as its reader saw it: a research question carries a marker in an HTML comment. */
+const visible = (text: string): string => text.replace(/<!--[\s\S]*?-->/g, "").trim();
+
+/** The first line with text in it, without a heading mark. */
 export function firstLine(text: string): string {
-  const line = text.replace(/<!--[\s\S]*?-->/g, "").split("\n").map((l) => l.trim().replace(/^#+\s+/, "")).find((l) => l !== "") ?? "";
+  const line = text.split("\n").map((l) => l.trim().replace(/^#+\s+/, "")).find((l) => l !== "") ?? "";
   const chars = [...line];
   return chars.length > LINE_MAX ? `${chars.slice(0, LINE_MAX).join("").trimEnd()}…` : line;
-}
-
-export function thumbsDownHref(messageId: string): string {
-  return `/usage/thumbs-down/${encodeURIComponent(messageId)}#voted`;
 }
 
 export async function assembleUsageReport(config: UsageConfig, deps: UsageDeps = USAGE_DEPS, nowMs = Date.now()): Promise<UsageReport> {
@@ -80,12 +70,7 @@ export async function assembleUsageReport(config: UsageConfig, deps: UsageDeps =
     turns,
     thumbsDown: votes && {
       total: votes.total,
-      answers: votes.answers.map(({ hasThread, ...a }) => ({
-        ...a,
-        question: a.question === null ? null : firstLine(a.question),
-        answer: firstLine(a.answer),
-        href: hasThread ? thumbsDownHref(a.messageId) : null,
-      })),
+      answers: votes.answers.map((a) => ({ ...a, question: a.question === null ? null : visible(a.question), answer: visible(a.answer) })),
     },
     tools,
     errors,

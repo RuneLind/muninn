@@ -55,7 +55,7 @@ const READ_ONLY_GETS: ReadonlyMap<string, string> = new Map([
     "/research", "/mcp-debug", "/serena", "/summaries", "/summaries/prompts", "/summaries/discover", "/youtube",
     "/x-articles", "/tiktok", "/vimeo", "/graph", "/wiki", "/wiki/issues", "/wiki/gardener",
     "/benchmark", "/benchmark/retrieval", "/benchmark/run-live/:traceId", "/benchmark/runs/:id",
-    "/models", "/indexing", "/agents", "/plans", "/jira", "/usage", "/usage/thumbs-down/:messageId", "/chat",
+    "/models", "/indexing", "/agents", "/plans", "/jira", "/usage", "/chat",
   ].map((p) => [p, PAGE] as const),
   ...[
     "/api/live", "/api/ready", "/favicon.svg", "/favicon.ico", "/theme-lab.js", "/wiki/assets/:file", "/api/dashboard-build-hash",

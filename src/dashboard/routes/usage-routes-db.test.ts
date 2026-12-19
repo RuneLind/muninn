@@ -45,16 +45,29 @@ function appAs(role: AuthRole, userId = "op"): Hono {
 
 const EVIL = `<img src=x onerror=alert(1)> & "quoted"`;
 
-/** One voted-down turn by `owner`. Returns the answer's id. */
-async function votedTurn(owner: string, question: string, answer: string): Promise<{ id: string; threadId: string }> {
-  const thread = await createThread(owner, "bot1", `t-${crypto.randomUUID()}`);
-  const add = async (role: string, content: string, secondsAgo: number) =>
-    (await getDb()`INSERT INTO messages (user_id, username, bot_name, role, content, thread_id, created_at)
-      VALUES (${owner}, ${owner}, 'bot1', ${role}, ${content}, ${thread.id}, now() - make_interval(secs => ${secondsAgo})) RETURNING id`)[0]!.id as string;
-  await add("user", question, 10);
-  const id = await add("assistant", answer, 5);
+const NAME = "Kari Testperson";
+const THREAD_NAME = "Case 4711 for Ola";
+
+/** One voted-down turn by `owner`, between an earlier and a later one in its thread.
+ *  Returns every id and text of the thread but the rated question and answer. */
+async function votedTurn(owner: string, question: string, answer: string): Promise<{ id: string; hidden: string[] }> {
+  const thread = await createThread(owner, "bot1", THREAD_NAME);
+  const ids: string[] = [];
+  const add = async (role: string, content: string, secondsAgo: number) => {
+    const [row] = await getDb()`INSERT INTO messages (user_id, username, bot_name, role, content, thread_id, created_at)
+      VALUES (${owner}, ${NAME}, 'bot1', ${role}, ${content}, ${thread.id}, now() - make_interval(secs => ${secondsAgo})) RETURNING id`;
+    ids.push(row!.id as string);
+    return row!.id as string;
+  };
+  const around = ["earlier question", "earlier answer", "later question", "later answer"];
+  await add("user", around[0]!, 30);
+  await add("assistant", around[1]!, 25);
+  await add("user", question, 20);
+  const id = await add("assistant", answer, 15);
+  await add("user", around[2]!, 10);
+  await add("assistant", around[3]!, 5);
   await upsertFeedback({ messageId: id, userId: owner, source: "web", value: -1 });
-  return { id, threadId: thread.id };
+  return { id, hidden: [owner, NAME, thread.id, THREAD_NAME, ...ids, ...around] };
 }
 
 async function auditRows(want: number): Promise<{ text: string; metadata: Record<string, unknown> }[]> {
@@ -67,72 +80,64 @@ async function auditRows(want: number): Promise<{ text: string; metadata: Record
 }
 
 describe("who may read it", () => {
-  test("role `user` is refused on the page, its data route and a thread page, on the pod's route set", async () => {
-    const { id } = await votedTurn("user-one", "Q", "A");
-    // The owner of the thread too: the operator's page is no back door to one's own chat.
+  test("role `user` is refused on the page and its data route, on the pod's route set", async () => {
+    await votedTurn("user-one", "Q", "A");
+    // The asker too: the operator's page is no back door to one's own chat.
     const app = appAs("user", "user-one");
-    for (const path of ["/usage", "/api/usage", `/usage/thumbs-down/${id}`]) {
+    for (const path of ["/usage", "/api/usage"]) {
       const res = await app.request(path);
       expect(`${path} ${res.status}`).toBe(`${path} 403`);
       expect(await res.json()).toEqual({ error: "forbidden", reason: "admin-only route" });
     }
   });
 
-  test("an admin reads all three, and each read is logged: the thread's row names its owner", async () => {
-    const { id } = await votedTurn("user-one", "Q", "A");
+  test("an admin reads both, and each visit is logged", async () => {
+    await votedTurn("user-one", "Q", "A");
     const app = appAs("admin");
-    for (const path of ["/usage", "/api/usage", `/usage/thumbs-down/${id}`]) {
-      expect(`${path} ${(await app.request(path)).status}`).toBe(`${path} 200`);
-    }
-    const rows = await auditRows(3);
-    expect(rows.map((r) => [r.metadata.audit, r.metadata.route, r.metadata.owner ?? null, r.metadata.kind ?? null]).sort()).toEqual([
-      ["admin-collection-read", "/api/usage", null, null],
-      ["admin-collection-read", "/usage", null, null],
-      ["admin-passthrough", `/usage/thumbs-down/${id}`, "user-one", "thread"],
+    for (const path of ["/usage", "/api/usage"]) expect(`${path} ${(await app.request(path)).status}`).toBe(`${path} 200`);
+    expect((await auditRows(2)).map((r) => [r.metadata.audit, r.metadata.route]).sort()).toEqual([
+      ["admin-collection-read", "/api/usage"], ["admin-collection-read", "/usage"],
     ]);
+  });
+
+  test("no page opens the conversation around a thumbs-down, for an admin either", async () => {
+    const { id } = await votedTurn("user-one", "Q", "A");
+    expect((await appAs("admin").request(`/usage/thumbs-down/${id}`)).status).toBe(404);
   });
 });
 
 describe("the page", () => {
-  test("escapes question and answer, and links each row to its thread without naming anyone", async () => {
-    const { id } = await votedTurn("user-one", EVIL, `${EVIL}\nsecond line`);
-    const html = await (await appAs("admin").request("/usage")).text();
-    expect(html).not.toContain("<img src=x");
-    expect(html).toContain(`<div class="us-q">&lt;img src=x onerror=alert(1)&gt; &amp; &quot;quoted&quot;</div>`);
-    expect(html).toContain(`<div class="us-a">&lt;img src=x onerror=alert(1)&gt; &amp; &quot;quoted&quot;</div>`);
-    expect(html).toContain(`href="/usage/thumbs-down/${id}#voted"`);
-    expect(html).not.toContain("user-one");
+  test("the page and its JSON hold the rated question and answer, and nothing else of the person or the thread", async () => {
+    const { hidden } = await votedTurn("user-one", "the rated question", "the rated answer\nits second line");
+    for (const path of ["/usage", "/api/usage"]) {
+      const body = await (await appAs("admin").request(path)).text();
+      expect(body).toContain("the rated question");
+      expect(body).toContain("its second line");
+      expect(hidden.filter((x) => body.includes(x)).map((x) => `${path}: ${x}`)).toEqual([]);
+    }
   });
 
-  test("the data route carries first lines only, and no user", async () => {
-    const { id } = await votedTurn("user-one", "# Q line\nq more", "A line\na more");
+  test("escapes question and answer, cut and whole", async () => {
+    await votedTurn("user-one", EVIL, `${EVIL}\n${EVIL}`);
+    const html = await (await appAs("admin").request("/usage")).text();
+    const safe = `&lt;img src=x onerror=alert(1)&gt; &amp; &quot;quoted&quot;`;
+    expect(html).not.toContain("<img src=x");
+    expect(html).toContain(`<div class="us-q">${safe}</div>`);
+    expect(html).toContain(`<div class="us-a"><details><summary><span class="us-cut">${safe}</span></summary><div class="us-full">${safe}\n${safe}</div></details></div>`);
+  });
+
+  test("the data route carries the two texts, the bot and the day, and no id", async () => {
+    await votedTurn("user-one", "<!-- research: x -->\n# Q line", "A line\na more");
     const report = (await (await appAs("admin").request("/api/usage")).json()) as UsageReport;
     expect(report.thumbsDown!.answers).toEqual([
-      { messageId: id, botName: "bot1", votedAt: expect.any(Number), question: "Q line", answer: "A line", proactive: false, href: `/usage/thumbs-down/${id}#voted` },
+      { botName: "bot1", votedOn: expect.stringMatching(/^\d{4}-\d\d-\d\d$/) as never, question: "# Q line", answer: "A line\na more", noQuestion: null },
     ]);
     expect(report.users!.weeks.at(-1)!.users).toBe(1);
-    expect(JSON.stringify(report)).not.toContain("user-one");
   });
 
-  test("the thread page escapes both sides and names nobody", async () => {
-    const { id } = await votedTurn("user-one", EVIL, EVIL);
-    const html = await (await appAs("admin").request(`/usage/thumbs-down/${id}`)).text();
-    expect(html).not.toContain("<img src=x");
-    expect(html.split("&lt;img src=x").length - 1).toBe(2);
-    expect(html).not.toContain("user-one");
-  });
-
-  test("an unknown id, a bad id and an answer without a thumbs-down are one 404, and log nothing", async () => {
-    const { id } = await votedTurn("user-one", "Q", "A");
-    await getDb()`DELETE FROM message_feedback`;
-    const bodies = new Set<string>();
-    for (const path of [id, crypto.randomUUID(), "nonsense"]) {
-      const res = await appAs("admin").request(`/usage/thumbs-down/${path}`);
-      expect(res.status).toBe(404);
-      bodies.add(await res.text());
-    }
-    expect(bodies.size).toBe(1);
-    expect(await getDb()`SELECT 1 FROM activity_log`).toHaveLength(0);
+  test("the page says what an admin sees and that the visit is logged", async () => {
+    const html = await (await appAs("admin").request("/usage")).text();
+    expect(html).toContain("An admin sees the one question and answer a person rated, not who asked and not the rest of the conversation. Where users sign in, a visit to this page is logged.");
   });
 
   test("an empty instance says there is nothing kept, and shows no number", async () => {
@@ -185,8 +190,20 @@ describe("what a number may claim", () => {
     expect(html.match(/This part could not be read/g)).toHaveLength(1);
   });
 
-  test("the first line skips blank lines, comments and heading marks, and is cut at 160 characters", () => {
-    expect(firstLine("\n<!-- research: x -->\n\n## Svar på spørsmålet\nmore")).toBe("Svar på spørsmålet");
+  test("an answer with no question to show says why", () => {
+    const row = { botName: "b", votedOn: "2026-12-15", question: null, answer: "A" };
+    const html = renderUsagePage({ ...base, thumbsDown: { total: 3, answers: [
+      { ...row, noQuestion: "proactive" }, { ...row, noQuestion: "peer" }, { ...row, noQuestion: "unknown" },
+    ] } }, null);
+    expect(cells(html, "thumbs-down")).toEqual([
+      "15 Dec|b|The bot wrote first; there was no question.A|",
+      "15 Dec|b|Another agent asked; its text is not shown.A|",
+      "15 Dec|b|The question is deleted, or cannot be told with certainty.A|",
+    ]);
+  });
+
+  test("the first line skips blank lines and heading marks, and is cut at 160 characters", () => {
+    expect(firstLine("\n\n## Svar på spørsmålet\nmore")).toBe("Svar på spørsmålet");
     expect(firstLine("å".repeat(161))).toBe(`${"å".repeat(160)}…`);
     expect(firstLine("å".repeat(160))).toBe("å".repeat(160));
     expect(firstLine(" \n ")).toBe("");
