@@ -381,6 +381,16 @@ describe("isSkipResult", () => {
   test("rejects a real digest", () => {
     expect(isSkipResult("**Top Picks**\n- @karpathy: ...")).toBe(false);
   });
+
+  test("accepts any case, with space and punctuation around it", () => {
+    expect(isSkipResult("\n **`Skip`**. ")).toBe(true);
+  });
+
+  test("a long run of spaces in an answer is read at once", () => {
+    const start = performance.now();
+    expect(isSkipResult("x" + " ".repeat(100_000) + "x")).toBe(false);
+    expect(performance.now() - start).toBeLessThan(250);
+  });
 });
 
 // ── compactTweetText: per-doc fields (drives the capture path) ───────
