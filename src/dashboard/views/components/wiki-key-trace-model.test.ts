@@ -63,6 +63,8 @@ test("a stored timeout reads as its sentence alone", () => {
   const read = (error: string | null) => traceTurnsFromThread([msg("u1", "user", "Q1", row("t1", 1, "timeout", { error }))])[0]!.text;
   expect(read("Svaret tok for lang tid.")).toBe("Svaret tok for lang tid.");
   expect(read(null)).toBe("The turn ran past its time limit and was stopped.");
+  // What a row from before the sentences holds.
+  expect(read("the model call ran past 300000 ms")).toBe("The turn ran past its time limit and was stopped.");
 });
 
 test("the poll's next step: a running turn reads again at the poll interval, an ended one stops (fix round 2 batch 4)", () => {

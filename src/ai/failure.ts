@@ -7,6 +7,7 @@ import {
   ModelConnectionError,
   ModelTimeoutError,
   OpenAiCompatHttpError,
+  loggedErrorBody,
   shortCode,
 } from "./connectors/openai-compat-errors.ts";
 import { resolveServingProfile } from "../config.ts";
@@ -115,11 +116,14 @@ export function describeFailure(error: unknown): Failure {
 
 export const classifyFailure = (error: unknown): FailureKind => describeFailure(error).kind;
 
-/** On the shared instance: the error as its status and reason, since the text a
- *  CLI or an SDK reports can quote the prompt. Its kind is read first. */
+/** On the shared instance: the error as its status and codes, since the text a
+ *  CLI, an SDK or a provider reports can quote the prompt. Its kind is read
+ *  first. A timeout and a missing credential are muninn's own words. */
 export function withoutProviderText(error: unknown, connector: string): unknown {
-  if (resolveServingProfile() !== "nais" || error instanceof ModelTimeoutError) return error;
-  const { status, reason } = error instanceof ModelCallError ? error : {};
-  const codes = [status, reason].map(shortCode).filter(Boolean).join(" ");
-  return new ModelCallError(`${connector} call failed: ${codes || "no status"}`, status, shortCode(reason) || undefined, describeFailure(error));
+  if (resolveServingProfile() !== "nais" || error instanceof ModelTimeoutError || error instanceof GcpCredentialError) return error;
+  const said = (error as { status?: unknown } | null | undefined)?.status;
+  const status = typeof said === "number" ? said : undefined;
+  const reason = error instanceof ModelCallError ? shortCode(error.reason) : "";
+  const codes = [shortCode(status), error instanceof OpenAiCompatHttpError ? loggedErrorBody(error.bodyHead) : reason].filter(Boolean).join(" ");
+  return new ModelCallError(`${connector} call failed: ${codes || "no status"}`, status, reason || undefined, describeFailure(error));
 }

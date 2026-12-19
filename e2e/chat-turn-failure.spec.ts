@@ -37,6 +37,7 @@ let threadId = "";
 /** `ok`: an answer. `busy`: a 429 that asks for too long a wait to retry. `cut`: the connection breaks after some text.
  *  `rounds`: some text and a tool call, then `cut`. */
 let mode: "ok" | "busy" | "cut" | "rounds" = "busy";
+let answer = "The answer itself";
 
 async function clean(): Promise<void> {
   await sql!`DELETE FROM messages WHERE user_id = ${USER}`;
@@ -54,7 +55,7 @@ test.beforeAll(async () => {
     }
     res.writeHead(200, { "Content-Type": "text/event-stream" });
     if (mode === "ok") {
-      res.end(`data: ${JSON.stringify({ choices: [{ delta: { content: "The answer itself" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
+      res.end(`data: ${JSON.stringify({ choices: [{ delta: { content: answer }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
       return;
     }
     if (mode === "rounds") {
@@ -161,13 +162,16 @@ test("a failed turn is no answer: no vote, no review, and nothing of it in a sav
     INSERT INTO threads (user_id, bot_name, name) VALUES (${USER}, ${BOT}, 'research') RETURNING id`;
   const research = "<!-- research:jira -->\n# TEST-1 A task";
   await sql!`INSERT INTO messages (user_id, bot_name, role, content, platform, thread_id, source, created_at) VALUES
-    (${USER}, ${BOT}, 'user', ${research}, 'web', ${thread!.id}, NULL, now() - interval '3 minutes'),
-    (${USER}, ${BOT}, 'assistant', ${busy}, 'web', ${thread!.id}, 'failure:busy', now() - interval '2 minutes'),
+    (${USER}, ${BOT}, 'user', ${research}, 'web', ${thread!.id}, NULL, now() - interval '6 minutes'),
+    (${USER}, ${BOT}, 'assistant', ${busy}, 'web', ${thread!.id}, 'failure:busy', now() - interval '5 minutes'),
+    (${USER}, ${BOT}, 'user', 'What is the weather?', 'web', ${thread!.id}, NULL, now() - interval '4 minutes'),
+    (${USER}, ${BOT}, 'assistant', 'Rain all day', 'web', ${thread!.id}, NULL, now() - interval '3 minutes'),
+    (${USER}, ${BOT}, 'user', ${research}, 'web', ${thread!.id}, NULL, now() - interval '2 minutes'),
     (${USER}, ${BOT}, 'assistant', 'The real analysis', 'web', ${thread!.id}, NULL, now() - interval '1 minute')`;
   await page.goto(`${BASE}/chat?bot=${BOT}&user=${USER}&thread=${thread!.id}`);
   const bubbles = page.locator(".msg-bot");
-  await expect(bubbles).toHaveCount(2);
-  await expect(bubbles.nth(1).locator(".msg-feedback")).toHaveCount(1);
+  await expect(bubbles).toHaveCount(3);
+  await expect(bubbles.nth(2).locator(".msg-feedback")).toHaveCount(1);
   await expect(bubbles.nth(0).locator(".msg-feedback")).toHaveCount(0);
 
   const file = (kind: string) => readFileSync(path.join(botsRoot, BOT, kind, USER, "TEST-1.md"), "utf8");
@@ -178,11 +182,12 @@ test("a failed turn is no answer: no vote, no review, and nothing of it in a sav
   await save;
   expect(file("reports")).toMatch(/## Research Findings\n\nThe real analysis/);
   expect(file("reports")).not.toContain(busy);
+  expect(file("reports")).not.toContain("Rain all day");
 
   // Live: a spec that was never written opens no review gate; one that was does.
   mode = "busy";
   await actions.getByText("Generate Spec").click();
-  await expect(bubbles).toHaveCount(3);
+  await expect(bubbles).toHaveCount(4);
   await expect(bubbles.last()).toContainText(busy);
   await expect(actions.getByText("Generate Spec")).toBeVisible();
   await expect(page.getByText("Approve Spec")).toHaveCount(0);
@@ -193,20 +198,27 @@ test("a failed turn is no answer: no vote, no review, and nothing of it in a sav
   await actions.getByText("Approve Spec").click();
   await save;
 
-  // A later failed try does not replace the spec that was written.
+  // Neither a later failed try nor the answer to the next question replaces the spec that was written.
   mode = "busy";
   await actions.getByText("Generate Spec").click();
-  await expect(bubbles).toHaveCount(5);
+  await expect(bubbles).toHaveCount(6);
   await expect(bubbles.last()).toContainText(busy);
+  mode = "ok";
+  answer = "It is still raining";
+  await page.locator("#chatInput").fill("And the weather now?");
+  await page.locator("#chatInput").press("Enter");
+  await expect(bubbles).toHaveCount(7);
+  await expect(bubbles.last()).toContainText(answer);
   save = saved("specs");
   await actions.getByText("Save Spec").click();
   await save;
   expect(file("specs")).toContain("The answer itself");
-  expect(file("specs")).not.toContain(busy);
+  expect(file("specs")).not.toMatch(/busy right now|still raining/);
 
   // A failed hand-off recommended no agent to confirm.
+  mode = "busy";
   await actions.getByText("Start Building").click();
-  await expect(bubbles).toHaveCount(6);
+  await expect(bubbles).toHaveCount(8);
   await expect(actions.getByText("Start Building")).toBeVisible();
   await expect(page.getByText("Confirm Handoff")).toHaveCount(0);
 });

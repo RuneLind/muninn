@@ -568,6 +568,8 @@ describe("the page's thread read back (Discuss v2 PR 4)", () => {
     const read = (error: string | null) => discussState.turnFromStored(stored({ id: "r1", seq: 1, endState: "timeout", error })).message;
     expect(read("Svaret tok for lang tid.")).toBe("Svaret tok for lang tid.");
     expect(read(null)).toBe("The turn ran past its time limit and was stopped.");
+    // What a row from before the sentences holds.
+    expect(read("the model call ran past 300000 ms")).toBe("The turn ran past its time limit and was stopped.");
   });
 
   test("merge adds the read's turns, keeps the tab's own copy of a turn, and never drops one", () => {

@@ -403,6 +403,12 @@ const STORED_END_WORDS: Record<string, string> = {
   running: "This turn is still running on the server. Reload the page once it has ended to see its answer.",
 };
 
+/** A stored timeout's words: the sentence its row holds, which says it all. An
+ *  older row holds the error's raw text instead. */
+export function storedTimeoutWords(error: string | null): string {
+  return error && !/^the model call ran past \d+ ms$/.test(error) ? error : STORED_END_WORDS.timeout!;
+}
+
 /** A stored turn as the tab shows it: its key is `s:<turn id>`, so a turn this
  *  tab streamed and the same turn read back are one turn. A turn still running
  *  reads as `dropped` (this tab has no stream for it, and sending is left to
@@ -428,8 +434,7 @@ export function turnFromStored(t: StoredDiscussTurn, answerModel?: string | null
   } else {
     view.state = t.endState === "running" ? "dropped" : END_STATES.has(t.endState) ? (t.endState as DiscussTurnState) : "error";
     view.message = STORED_END_WORDS[t.endState] ?? STORED_END_WORDS.error!;
-    // A timeout's stored sentence says it all.
-    if (t.error && t.endState === "timeout") view.message = t.error;
+    if (t.endState === "timeout") view.message = storedTimeoutWords(t.error);
     else if (t.error && t.endState !== "running") view.message += ` ${t.error}`;
   }
   return view;

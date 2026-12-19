@@ -190,7 +190,7 @@ describe("a model service that is busy or down", () => {
   });
 });
 
-test("the kind is read from the whole error body, before the prompt and the rest of it are taken out", async () => {
+test("the kind is read from the whole error body, before it is cut for the log", async () => {
   upstream.script({ status: 400, body: JSON.stringify({ error: { message: `${"x".repeat(5_000)} the prompt is too long for this model` } }) });
   const error = await executePrompt("why do I see «the prompt is too long for this model»", config, bot()).catch((e) => e);
   expect((error as Error).message).not.toContain("too long");
@@ -448,6 +448,12 @@ describe("stopping a wait", () => {
     expect(classifyFailure(r.error)).toBe("busy");
   });
 
+  test("a limit that ends the wait after an empty answer is named in the error", async () => {
+    retryClock.sleep = real.sleep;
+    const r = await run([{ chunks: [finishChunk("stop")] }], { timeoutMs: 60 });
+    expect([r.requests, (r.error as Error).message]).toEqual([1, "OpenAI-compat request timed out after 60ms"]);
+  });
+
   test("no wait is begun after the limit, and none is spoken of", async () => {
     const abort = new AbortController();
     const events: string[] = [];
@@ -569,6 +575,7 @@ describe("what is sent and what is logged", () => {
       const body = (o: unknown) => loggedErrorBody(JSON.stringify(o));
       expect(body({ object: "error", message: "a b", type: "BadRequestError", code: 400 })).toBe("400 BadRequestError");
       expect(body({ error: { code: "x".repeat(65), status: ["Ola"], type: "context_length-exceeded.v1" } })).toBe("context_length-exceeded.v1");
+      expect(body({ error: { code: "Ola Nordmann", status: "NOT FOUND", type: "t" } })).toBe("t");
       expect([body({ error: "a b" }), body("a b"), body(null), body([]), loggedErrorBody("")]).toEqual(["", "", "", "", ""]);
     } finally {
       delete process.env.MUNINN_PROFILE;

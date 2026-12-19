@@ -1,7 +1,7 @@
-import { describe, expect, test } from "bun:test";
-import { classifyFailure } from "./failure.ts";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { classifyFailure, withoutProviderText } from "./failure.ts";
 import { endsWithFailureSentence, failureSentence, FAILURE_SENTENCES, type FailureKind } from "./failure-text.ts";
-import { AnswerInterruptedError, ModelConnectionError, ModelTimeoutError, OpenAiCompatHttpError } from "./connectors/openai-compat-errors.ts";
+import { AnswerInterruptedError, ModelCallError, ModelConnectionError, ModelTimeoutError, OpenAiCompatHttpError } from "./connectors/openai-compat-errors.ts";
 import { GcpCredentialError } from "../gcp/access-token.ts";
 
 const http = (status: number, body = "") => new OpenAiCompatHttpError(status, body);
@@ -137,6 +137,37 @@ describe("classifyFailure", () => {
     ["busy", 429, "The input token count per minute exceeds the quota"],
   ])("openai-compat, %s: %i %s", (kind, status, body) => {
     expect(classifyFailure(http(status, body))).toBe(kind);
+  });
+});
+
+describe("withoutProviderText", () => {
+  const profile = process.env.MUNINN_PROFILE;
+  beforeEach(() => void (process.env.MUNINN_PROFILE = "nais"));
+  afterEach(() => {
+    if (profile === undefined) delete process.env.MUNINN_PROFILE;
+    else process.env.MUNINN_PROFILE = profile;
+  });
+  const body = JSON.stringify({ error: { code: 404, message: "No model for Ola Nordmann", status: "NOT_FOUND" } });
+
+  test.each<[string, unknown, string, number | undefined, string | undefined, FailureKind]>([
+    ["an SDK's error", new ModelCallError("Ola Nordmann", 529, "overloaded"), "x call failed: 529 overloaded", 529, "overloaded", "busy"],
+    ["a reason of several words", new ModelCallError("Ola Nordmann", 400, "Ola Nordmann"), "x call failed: 400", 400, undefined, "other"],
+    ["a provider's HTTP error", http(404, body), "x call failed: 404 404 NOT_FOUND", 404, undefined, "other"],
+    ["its body cut halfway", http(503, body.slice(0, 60)), "x call failed: 503", 503, undefined, "down"],
+    ["an error with a status beside its text", Object.assign(new Error("Ola Nordmann"), { status: 429 }), "x call failed: 429", 429, undefined, "other"],
+    ["a status that is text, a reason on an unknown error", Object.assign(new Error("e"), { status: "Ola", reason: "Ola" }), "x call failed: no status", undefined, undefined, "other"],
+    ["no error at all", undefined, "x call failed: no status", undefined, undefined, "other"],
+  ])("on nais, %s: its status, its codes and its kind", (_, error, message, status, reason, kind) => {
+    const safe = withoutProviderText(error, "x") as ModelCallError;
+    expect([safe.message, safe.status, safe.reason, safe.cause, classifyFailure(safe)]).toEqual([message, status, reason, undefined, kind]);
+  });
+
+  test("muninn's own words stay, and elsewhere every error does", () => {
+    const own = [new ModelTimeoutError(1000), new GcpCredentialError("no credential")];
+    for (const error of own) expect(withoutProviderText(error, "x")).toBe(error);
+    process.env.MUNINN_PROFILE = "default";
+    const theirs = new ModelCallError("Ola Nordmann", 400);
+    expect(withoutProviderText(theirs, "x")).toBe(theirs);
   });
 });
 
