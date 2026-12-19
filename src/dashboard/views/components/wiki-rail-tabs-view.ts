@@ -1,0 +1,83 @@
+/**
+ * The rail's tabs on screen (plan `muninn-wiki-rail-tabs`, PR 1): the tab row
+ * above the list, and the entries only a tab draws (its head, the line for an
+ * open page another tab holds, Latest's day labels, «Show more» and a row's
+ * effort chip). HTML strings only; `renderList` paints them and its listeners
+ * act on the `data-rail-*` attributes.
+ */
+
+import { escHtml as esc } from "./escape.ts";
+import { displayTitleOf } from "./wiki-filter.ts";
+import { RAIL_TABS, railTabLabel, type RailEffort, type RailTab } from "./wiki-effort-rail.ts";
+import type { RailEntry, RailModel } from "./wiki-recents.ts";
+
+/** The tab row: Efforts (Themes on a themes map) and Earlier with their
+ *  counts, Latest with none. `aria-selected` marks the tab drawn. */
+export function railTabRowHtml(tabs: NonNullable<RailModel["tabs"]>): string {
+  const count = (t: RailTab): string =>
+    t === "efforts" ? String(tabs.efforts) : t === "earlier" ? String(tabs.earlier) : "";
+  const btn = (t: RailTab): string => {
+    const n = count(t);
+    const on = t === tabs.tab;
+    return (
+      `<button type="button" role="tab" class="wiki-rail-tab" data-rail-tab="${t}" aria-selected="${on ? "true" : "false"}" tabindex="${on ? "0" : "-1"}">` +
+      `${esc(railTabLabel(t, tabs.themes))}${n ? `<span class="wiki-rail-tab-n">${esc(n)}</span>` : ""}</button>`
+    );
+  };
+  return `<div class="wiki-rail-tabrow" role="tablist" aria-label="Page list">${RAIL_TABS.map(btn).join("")}</div>`;
+}
+
+/** A tab's head: what it holds, «Collapse all» on Efforts while a fold the
+ *  reader can close is open, and the lens switch with its «?» (`lensHtml`). */
+export function railTabHeadHtml(entry: Extract<RailEntry, { kind: "tab-head" }>, collapse: boolean, lensHtml: string): string {
+  return (
+    `<div class="wiki-list-sec wiki-tab-head" data-section="${esc(entry.section)}" data-tab-head="${entry.tab}">` +
+    `<span class="wiki-sec-label">${esc(entry.label)}</span>` +
+    (collapse ? `<button type="button" class="wiki-rail-collapse" data-rail-collapse title="Close every open heading">Collapse all</button>` : "") +
+    lensHtml +
+    `</div>`
+  );
+}
+
+/** D15: the open page is not in this tab. The line names it and the tab
+ *  holding it, a button to that tab; with no tab (the facets hide the page)
+ *  it names the page alone. */
+export function railElsewhereHtml(entry: Extract<RailEntry, { kind: "elsewhere" }>, themes: boolean): string {
+  const title = displayTitleOf(entry.page);
+  if (!entry.tab) {
+    return (
+      `<div class="wiki-rail-elsewhere" data-section="${esc(entry.section)}" title="The filters hide the open page">` +
+      `<span class="wiki-rail-elsewhere-what">Open:</span> <span class="wiki-rail-elsewhere-title">${esc(title)}</span></div>`
+    );
+  }
+  const where = railTabLabel(entry.tab, themes);
+  return (
+    `<button type="button" class="wiki-rail-elsewhere" data-section="${esc(entry.section)}" data-rail-tab-go="${entry.tab}"` +
+    ` title="${esc(`Show ${title} in ${where}`)}">` +
+    `<span class="wiki-rail-elsewhere-what">Open:</span> <span class="wiki-rail-elsewhere-title">${esc(title)}</span>` +
+    `<span class="wiki-rail-elsewhere-go">in ${esc(where)} →</span></button>`
+  );
+}
+
+/** A day label between Latest rows. */
+export function railDayLabelHtml(entry: Extract<RailEntry, { kind: "day" }>): string {
+  return `<div class="wiki-list-day" data-section="${esc(entry.section)}">${esc(entry.label)}</div>`;
+}
+
+/** Latest's «Show more». */
+export function railLatestMoreHtml(entry: Extract<RailEntry, { kind: "latest-more" }>): string {
+  const why = `${entry.hidden} more ${entry.hidden === 1 ? "page" : "pages"} in this list`;
+  return (
+    `<button type="button" class="wiki-list-more wiki-latest-more" data-section="${esc(entry.section)}" data-latest-more` +
+    ` title="${esc(why)}" aria-label="${esc(`Show ${entry.step} more: ${why}`)}">Show ${entry.step} more</button>`
+  );
+}
+
+/** A Latest row's effort chip: names the effort and opens it in the first tab. */
+export function railEffortChipHtml(effort: RailEffort): string {
+  const what = effort.kind === "themes" ? "theme" : "effort";
+  return (
+    `<button type="button" class="wiki-latest-effort" data-rail-effort-jump="${esc(effort.id)}"` +
+    ` title="${esc(`Show this page in its ${what}: ${effort.name}`)}">in ${esc(effort.name)}</button>`
+  );
+}

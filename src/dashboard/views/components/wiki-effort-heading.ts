@@ -123,7 +123,7 @@ function headingHtml(
   const { href } = ctx;
   const infoOpen = effortPopoverOpenId() === effort.id;
   return (
-    `<div class="wiki-list-group effort${entry.folded ? " folded" : ""}" data-section="${esc(entry.section)}" data-group="${esc(entry.foldKey)}" data-effort="${esc(effort.id)}">` +
+    `<div class="wiki-list-group effort${entry.folded ? " folded" : ""}${entry.sub ? " sub" : ""}" data-section="${esc(entry.section)}" data-group="${esc(entry.foldKey)}" data-effort="${esc(effort.id)}">` +
     `<div class="wiki-effort-line">` +
     `<button type="button" class="wiki-effort-toggle wiki-effort-fold${entry.folded ? " folded" : ""}" data-fold-key="${esc(entry.toggleKey)}"` +
     ` aria-expanded="${entry.folded ? "false" : "true"}"${entry.forcedOpen ? " disabled" : ""} title="${esc(toggleTitle)}">` +

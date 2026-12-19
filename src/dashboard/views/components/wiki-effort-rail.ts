@@ -68,6 +68,9 @@ export interface RailEffort {
   state: EffortState | ThemeState;
   /** The map's kind; absent reads as `work`. Picks the default-open states. */
   kind?: WorkSurfaceKind;
+  /** The parent effort's id (a work map's sub-effort); absent on a top-level
+   *  effort and on every theme. The Efforts tab indents it under its parent. */
+  parent?: string;
   /** The map's one-line summary, raw: `⟦relPath⟧` markers and all. The
    *  painter renders it as plain text through the card's `proseText`. */
   oneLine: string;
@@ -273,9 +276,11 @@ export function railEffortIndex(
       "takeaway" in e
         ? { takeaway: e.takeaway ?? "", disagreement: e.disagreement ?? "" }
         : { next: (e as { next?: string }).next ?? "", why: (e as { why?: string }).why ?? "" };
+    const parent = themes ? undefined : (e as { parent?: string }).parent;
     const effort: RailEffort = {
       id: e.id, name: e.name, state: e.state, oneLine: e.oneLine, needs, roles, ...prose, derivedFrom, mapOrder,
       ...(themes ? { kind: "themes" as const } : {}),
+      ...(parent && parent !== e.id ? { parent } : {}),
     };
     e.pages.forEach((p, i) => {
       const key = normalizeRel(p.page.relPath);
@@ -324,4 +329,76 @@ function folderOwner(key: string, listed: ReadonlyMap<string, RailEffort>): stri
     if (hit) return hit;
   }
   return undefined;
+}
+
+// ── The rail's tabs (plan `muninn-wiki-rail-tabs`, PR 1, D2, D13) ─────────
+
+/** The three tabs effort mode draws, in their order on screen. */
+export const RAIL_TABS = ["efforts", "latest", "earlier"] as const;
+export type RailTab = (typeof RAIL_TABS)[number];
+
+/** A stored tab name, or `efforts` (the tab that opens first) for anything else. */
+export function parseRailTab(raw: unknown): RailTab {
+  return (RAIL_TABS as readonly unknown[]).includes(raw) ? (raw as RailTab) : "efforts";
+}
+
+/** A tab's label: the first tab says Themes on a themes map. */
+export function railTabLabel(tab: RailTab, themes: boolean): string {
+  return tab === "efforts" ? (themes ? "Themes" : "Efforts") : tab === "latest" ? "Latest" : "Earlier";
+}
+
+/**
+ * The efforts the Efforts tab lists, in its order (PR 1): every effort of
+ * the index with a page in `pages` (the listing under the facets) that is not
+ * culled, by last work, newest first; a sub-effort right under its parent.
+ * A parent's place is the newest work in it or any effort below it, so a fresh
+ * sub-effort does not sit under a stale parent far down the list. A sub-effort
+ * whose parent lists no page here is a top-level effort. `ageOf` is a page's
+ * age (smaller is newer); a tie keeps map order.
+ */
+export function orderRailEfforts(
+  index: ReadonlyMap<string, RailEffort>,
+  pages: readonly WikiListing[],
+  ageOf: (p: WikiListing) => number,
+): RailEffort[] {
+  const age = new Map<string, number>();
+  const byId = new Map<string, RailEffort>();
+  const mapOrder = new Map<string, number>();
+  for (const e of index.values()) if (!mapOrder.has(e.id)) mapOrder.set(e.id, mapOrder.size);
+  for (const p of pages) {
+    const e = index.get(normalizeRel(p.relPath));
+    if (!e || p.culled) continue;
+    byId.set(e.id, e);
+    age.set(e.id, Math.min(age.get(e.id) ?? Infinity, ageOf(p)));
+  }
+  const kids = new Map<string, RailEffort[]>();
+  const roots: RailEffort[] = [];
+  for (const e of byId.values()) {
+    if (e.parent && e.parent !== e.id && byId.has(e.parent)) kids.set(e.parent, [...(kids.get(e.parent) ?? []), e]);
+    else roots.push(e);
+  }
+  const newest = new Map<string, number>();
+  const seen = new Set<string>();
+  const subtree = (e: RailEffort): number => {
+    if (newest.has(e.id)) return newest.get(e.id)!;
+    if (seen.has(e.id)) return Infinity;
+    seen.add(e.id);
+    const v = Math.min(age.get(e.id) ?? Infinity, ...(kids.get(e.id) ?? []).map(subtree));
+    newest.set(e.id, v);
+    return v;
+  };
+  const order = (list: RailEffort[]) =>
+    [...list].sort((a, b) => subtree(a) - subtree(b) || mapOrder.get(a.id)! - mapOrder.get(b.id)!);
+  const out: RailEffort[] = [];
+  const placed = new Set<string>();
+  const walk = (e: RailEffort): void => {
+    if (placed.has(e.id)) return;
+    placed.add(e.id);
+    out.push(e);
+    for (const k of order(kids.get(e.id) ?? [])) walk(k);
+  };
+  for (const r of order(roots)) walk(r);
+  // A parent cycle reaches no root: each such effort follows, in map order.
+  for (const e of order([...byId.values()])) walk(e);
+  return out;
 }
