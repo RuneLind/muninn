@@ -92,6 +92,12 @@ export async function updateWatcherLastRun(
   `;
 }
 
+/** Record ids in the middle of a run. `last_run_at` and `force_next_run` belong to the run's end. */
+export async function recordNotifiedIds(id: string, notifiedIds: string[]): Promise<void> {
+  const sql = getDb();
+  await sql`UPDATE watchers SET last_notified_ids = ${sql.json(notifiedIds)} WHERE id = ${id}`;
+}
+
 /**
  * Advance the "this checker last covered the window up to here" watermark.
  *

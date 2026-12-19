@@ -50,6 +50,8 @@ const { researchKnowledge } = await import("../ai/research-knowledge.ts");
 const { persistThreadCitations } = await import("../research/thread-citations.ts");
 const { persistResearchCitations } = await import("../db/research-citations.ts");
 const { createThread, getOrCreateWikiThread } = await import("../db/threads.ts");
+const { holdAlerts, markHeldAlertsSent, claimHeldAlerts } = await import("../db/held-alerts.ts");
+const { saveWatcher } = await import("../db/watchers.ts");
 const { saveMemory } = await import("../db/memories.ts");
 const { saveGoal } = await import("../db/goals.ts");
 const { FAILURE_SENTENCES } = await import("../ai/failure-text.ts");
@@ -169,6 +171,9 @@ async function plant(): Promise<void> {
   await saveGoal({ userId: "u1", botName: bot.name, title: QUESTION, description: QUESTION, sourceMessageId: turn.messageId });
   await upsertInterestProfile({ userId: "u1", botName: bot.name, profile: QUESTION, derivedFrom: { goals: 1, memories: 1 } });
   await saveScheduledTask({ userId: "u1", botName: bot.name, title: "t", taskType: "custom", prompt: QUESTION, scheduleHour: 8 });
+  const watcher = { userId: "u1", botName: bot.name, name: "w", type: "email" as const };
+  await holdAlerts({ ...watcher, id: await saveWatcher(watcher) }, [{ id: "a", summary: QUESTION, sender: QUESTION, subject: QUESTION, headline: QUESTION, urgency: "low" }]);
+  await markHeldAlertsSent((await claimHeldAlerts(bot.name, "u1", Date.now() + 60_000)).map((r) => ({ ...r, placement: "line" })));
   const draft = await createJiraDraft({ botName: bot.name, template: "task", depth: "full", notes: QUESTION, extra: QUESTION, source: "thread", threadId: thread.id });
   await finishJiraDraft(draft, { markdown: ANSWER, keyVerdicts: [], markdownFlags: [], messageId: turn.messageId });
 
@@ -190,7 +195,7 @@ async function plant(): Promise<void> {
 
 /** Where the planted text sits before the sweep, besides the `KEPT` rows. */
 const SWEPT = [
-  "activity_log.text", "jira_drafts.extra", "jira_drafts.markdown", "jira_drafts.notes", "messages.content",
+  "activity_log.text", "held_alerts.body", "held_alerts.headline", "held_alerts.sender", "held_alerts.subject", "jira_drafts.extra", "jira_drafts.markdown", "jira_drafts.notes", "messages.content",
   "prompt_snapshots.user_prompt", "research_citations.question", "search_signals.query", "traces.attributes",
 ];
 

@@ -3,6 +3,7 @@ import { cleanupOldTraces } from "../db/traces.ts";
 import { cleanupOldSnapshots } from "../db/prompt-snapshots.ts";
 import { cleanupThreadCitations } from "../db/research-citations.ts";
 import { clearOldSearchQuestions, harvestSearchSignals } from "../db/search-signals.ts";
+import { cleanupOldHeldAlerts, HELD_ALERT_RETENTION_DAYS } from "../db/held-alerts.ts";
 import { cleanupOldStaleVerdicts, STALE_VERDICT_RETENTION_DAYS } from "../db/wiki-stale-verdicts.ts";
 import { cleanupOldJiraDrafts, cleanupOldMessageActivity, cleanupOldMessages } from "../db/chat-text-retention.ts";
 import { forgetTextBefore } from "../db/chat-text-holders.ts";
@@ -42,6 +43,7 @@ export interface RetentionCleanupDeps {
   cleanupOldSnapshots: typeof cleanupOldSnapshots;
   cleanupThreadCitations: typeof cleanupThreadCitations;
   cleanupOldStaleVerdicts: typeof cleanupOldStaleVerdicts;
+  cleanupOldHeldAlerts: typeof cleanupOldHeldAlerts;
   cleanupOldMessages: typeof cleanupOldMessages;
   cleanupOldMessageActivity: typeof cleanupOldMessageActivity;
   cleanupOldJiraDrafts: typeof cleanupOldJiraDrafts;
@@ -54,11 +56,15 @@ const realDeps: RetentionCleanupDeps = {
   cleanupOldSnapshots,
   cleanupThreadCitations,
   cleanupOldStaleVerdicts,
+  cleanupOldHeldAlerts,
   cleanupOldMessages,
   cleanupOldMessageActivity,
   cleanupOldJiraDrafts,
   clearOldSearchQuestions,
 };
+
+/** A held row is a copy of text in `messages`, so it never outlives a shorter chat window. */
+const heldAlertDays = (config: RetentionCleanupConfig) => Math.min(HELD_ALERT_RETENTION_DAYS, config.chatTextRetention.days ?? HELD_ALERT_RETENTION_DAYS);
 
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 /** Rows the committed batches of a failed batched delete removed. */
@@ -113,6 +119,13 @@ export async function runRetentionCleanup(
   } catch (err) {
     log.error("Stale verdict cleanup failed after {count} rows: {error}", { count: deletedBefore(err), error: errText(err) });
   }
+  if (shouldStop()) return;
+  try {
+    const deletedAlerts = await deps.cleanupOldHeldAlerts(heldAlertDays(config), deleteOpts);
+    if (deletedAlerts > 0) log.info("Cleaned up {count} old held alerts", { count: deletedAlerts });
+  } catch (err) {
+    log.error("Held alert cleanup failed after {count} rows: {error}", { count: deletedBefore(err), error: errText(err) });
+  }
   // Chat text goes only on an instance that set a window.
   const chatDays = config.chatTextRetention.days;
   if (chatDays === null) return;
@@ -137,7 +150,7 @@ export function retentionCleanupBootLine(config: RetentionCleanupConfig): string
   return (
     `Retention cleanup on (hourly): traces and thread citations ${config.tracingRetentionDays} day(s), ` +
     `chat prompt snapshots ${config.promptSnapshotsRetentionDays}, capture snapshots ${config.promptSnapshotsCaptureRetentionDays}, ` +
-    `stale verdicts ${STALE_VERDICT_RETENTION_DAYS}, ` +
+    `stale verdicts ${STALE_VERDICT_RETENTION_DAYS}, held alerts ${heldAlertDays(config)}, ` +
     `chat text ${config.chatTextRetention.days ?? "off (kept forever)"}`
   );
 }
