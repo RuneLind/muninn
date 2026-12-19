@@ -1,6 +1,7 @@
 import type { App } from "@slack/bolt";
 import type { WebClient } from "@slack/web-api";
 import { resolveSlackUser } from "./cache.ts";
+import { endsWithFailureSentence } from "../ai/failure-text.ts";
 import { getLog } from "../logging.ts";
 
 const log = getLog("slack", "message-fetcher");
@@ -37,6 +38,7 @@ export async function fetchThreadMessages(app: App, client: WebClient, channel: 
       if (!msg.text) continue;
       if (msg.bot_id && msg.user !== ownBotUserId) continue; // skip other bots, keep ours
       const isOwnBot = msg.user === ownBotUserId;
+      if (isOwnBot && endsWithFailureSentence(msg.text)) continue; // a failed turn is not thread context
       const label = isOwnBot
         ? "assistant"
         : (msg.user ? (await resolveSlackUser(app, msg.user))?.name ?? "unknown" : "unknown");

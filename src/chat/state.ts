@@ -26,6 +26,8 @@ export interface ChatMessage {
   fromPeerId?: string | null;
   /** Model that produced this turn — shown in the message header (bot messages). */
   model?: string | null;
+  /** A failed turn's message: shown, but never part of a model's context. */
+  failure?: boolean;
 }
 
 export function roleToSender(role: string): ChatMessage["sender"] {
@@ -235,7 +237,7 @@ export class ChatState {
    * "the last `.msg-bot`" (which is a different message the moment two turns
    * finish out of order — see `showResponseMeta`).
    */
-  appendBotMessage(conversationId: string, text: string, threadId?: string | null): string {
+  appendBotMessage(conversationId: string, text: string, threadId?: string | null, failure?: boolean): string {
     const id = crypto.randomUUID();
     this.addMessage(conversationId, {
       id,
@@ -243,6 +245,7 @@ export class ChatState {
       sender: "bot",
       text,
       threadId: threadId ?? null,
+      ...(failure ? { failure } : {}),
     });
     return id;
   }
@@ -429,6 +432,7 @@ export class ChatState {
           threadId: m.threadId,
           fromPeerId: m.fromPeerId,
           model: m.model,
+          ...(m.failure ? { failure: true } : {}),
         })),
       };
 

@@ -135,6 +135,13 @@ export interface SendResponseParams {
   };
 }
 
+/** A text as the messages one platform takes: no footer, none when empty. */
+export function formatForPlatform(text: string, platform: Platform): string[] {
+  if (platform.startsWith("telegram")) return formatTelegramHtmlChunks(text);
+  const formatted = platform === "web" ? formatWebHtml(text) : formatSlackMrkdwn(text);
+  return formatted.trim() ? [formatted] : [];
+}
+
 /**
  * Format a response for the target platform and send it via say().
  * Handles Telegram HTML + footer + message splitting, web HTML, and Slack mrkdwn.
@@ -161,11 +168,7 @@ export async function formatAndSend(params: SendResponseParams): Promise<void> {
     }
     if (chunks.length === 0) chunks = [""];
     for (const [i, chunk] of chunks.entries()) await say(i === chunks.length - 1 ? chunk + footer : chunk);
-  } else if (platform === "web") {
-    const html = formatWebHtml(responseText);
-    if (html.trim()) await say(html);
   } else {
-    const mrkdwn = formatSlackMrkdwn(responseText);
-    if (mrkdwn.trim()) await say(mrkdwn);
+    for (const part of formatForPlatform(responseText, platform)) await say(part);
   }
 }

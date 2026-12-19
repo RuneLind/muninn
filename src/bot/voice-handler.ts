@@ -72,7 +72,8 @@ export function createVoiceHandler(config: Config, botConfig: BotConfig) {
       const msg = error instanceof Error ? error.message : String(error);
       t.error(msg);
       activityLog.push("error", `[Voice] Transcription failed: ${msg}`, { userId, username, botName: botConfig.name });
-      await ctx.reply(`Couldn't transcribe voice: ${msg}`);
+      log.error("Voice transcription failed: {error}", { ...props, error: msg });
+      await ctx.reply(config.profile === "nais" ? "Talemeldingen kunne ikke gjøres om til tekst. Prøv igjen, eller skriv meldingen." : "The voice message could not be turned into text. Try again, or type the message.");
       return;
     }
     t.end("stt");

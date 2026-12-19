@@ -13,6 +13,8 @@ import type { Config } from "../config.ts";
 import type { DeclineReason } from "../wiki/ask-chat.ts";
 import type { BotConfig } from "../bots/config.ts";
 import type { StreamProgressCallback } from "../ai/stream-parser.ts";
+import { classifyFailure } from "../ai/failure.ts";
+import { failureSentence } from "../ai/failure-text.ts";
 import { tracedOneShot } from "../core/traced-one-shot.ts";
 import { agentStatus, setConnectorInfo } from "../observability/agent-status.ts";
 import { Tracer } from "../tracing/tracer.ts";
@@ -140,6 +142,7 @@ export async function streamResearchAnswer(
   let usage: { inputTokens?: number; outputTokens?: number; numTurns?: number; costUsd?: number } = {};
   let model: string | undefined;
   let status: "ok" | "error" = "ok";
+  let inModelCall = false;
 
   try {
     await emit({ type: "phase", phase: "searching" });
@@ -220,6 +223,7 @@ export async function streamResearchAnswer(
     // The `claude` synthesis span (start/end + connector/requestedModel/model/
     // tokens + tool child spans) is owned by the shared seam; this orchestration
     // keeps only the trace-root finish (in the finally/catch below).
+    inModelCall = true;
     const claude = await tracedOneShot(tracer, "claude", userPrompt, config, botConfig, {
       // Synthesis answers from the retrieved sources in the prompt; no tools.
       toolSurface: "none",
@@ -227,6 +231,7 @@ export async function streamResearchAnswer(
       onProgress,
       startAttrs: { sources: citations.length, historyTurns: history.length },
     });
+    inModelCall = false;
     usage = {
       inputTokens: claude.inputTokens,
       outputTokens: claude.outputTokens,
@@ -275,7 +280,7 @@ export async function streamResearchAnswer(
       botName: botConfig.name,
       error: message,
     });
-    await emit({ type: "error", message });
+    await emit({ type: "error", message: failureSentence(inModelCall ? classifyFailure(err) : "other", config.profile) });
   } finally {
     // The declined-coverage path returns early without synthesizing, so `usage`
     // is empty there and the trace records retrieval only — which is exactly what

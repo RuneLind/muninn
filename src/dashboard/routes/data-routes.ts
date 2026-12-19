@@ -328,7 +328,7 @@ export function registerDataRoutes(app: Hono): void {
     if (threadId && !botName) {
       return c.json({ error: "bot is required when thread is provided" }, 400);
     }
-    const messages = await getRecentMessages(userId, limit, botName, threadId);
+    const messages = await getRecentMessages(userId, limit, botName, threadId, { includeFailures: true });
     return c.json({ messages });
   });
 

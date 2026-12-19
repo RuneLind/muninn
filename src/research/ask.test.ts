@@ -212,6 +212,7 @@ test("retrieval failure surfaces as a single error event, never throws", async (
   const events = await collect("q");
   const err = events.find((e) => e.type === "error") as Extract<AnswerEvent, { type: "error" }>;
   expect(err).toBeTruthy();
-  expect(err.message).toContain("huginn down");
+  // The sentence, never the error: it names hosts and paths.
+  expect(err.message).toBe("Something went wrong. Try again.");
   expect(events.some((e) => e.type === "done")).toBe(false);
 });

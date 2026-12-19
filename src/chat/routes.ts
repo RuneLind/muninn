@@ -5,6 +5,7 @@ import type { Config } from "../config.ts";
 import type { BotConfig } from "../bots/config.ts";
 import { chatState, roleToSender, type ConversationType } from "./state.ts";
 import { processChatMessage } from "./processor.ts";
+import { failureSentence } from "../ai/failure-text.ts";
 import { renderChatPage } from "./views/page.ts";
 import { listThreads, createThread, deleteThreadById, getThreadById, updateThreadConnector, setThreadAutoRespondPaused } from "../db/threads.ts";
 import { listConnectors, getConnector } from "../db/connectors.ts";
@@ -802,7 +803,8 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
         id: crypto.randomUUID(),
         timestamp: Date.now(),
         sender: "bot",
-        text: `Error: ${err instanceof Error ? err.message : String(err)}`,
+        text: failureSentence("other", config.profile),
+        failure: true,
       });
       chatState.setStatus(id, "");
     });

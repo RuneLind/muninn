@@ -1,3 +1,4 @@
+import { resolveServingProfile } from "../config.ts";
 import { getLog } from "../logging.ts";
 
 const log = getLog("gcp", "access-token");
@@ -48,15 +49,35 @@ const GCLOUD_ASSUMED_TTL_MS = 30 * 60_000;
  *  whatever a credential source claims. */
 const MAX_TOKEN_TTL_MS = 60 * 60_000;
 
-/** The metadata server answers in single-digit ms in a pod; off one it is an
- *  unroutable address that must not delay `gcloud` getting its turn. */
+/** Off a pod the metadata server is an unroutable address that must not delay
+ *  `gcloud` getting its turn. */
 const METADATA_TIMEOUT_MS = 700;
+/** On a pod it is the only source, so it gets longer and one more try. */
+const POD_METADATA_TIMEOUT_MS = 3_000;
+const POD_METADATA_RETRY_DELAY_MS = 250;
 
-async function fetchFromMetadataServer(): Promise<GcpAccessToken | null> {
+/** No credential source answered. The message is for the log: it tells a
+ *  developer how to set one up. A user reads the `login` failure sentence. */
+export class GcpCredentialError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "GcpCredentialError";
+  }
+}
+
+async function fetchFromMetadataServer(onPod: boolean): Promise<GcpAccessToken | null> {
+  const first = await askMetadataServer(onPod ? POD_METADATA_TIMEOUT_MS : METADATA_TIMEOUT_MS);
+  if (first || !onPod) return first;
+  log.warn("The metadata server gave no access token; asking once more");
+  await Bun.sleep(POD_METADATA_RETRY_DELAY_MS);
+  return askMetadataServer(POD_METADATA_TIMEOUT_MS);
+}
+
+async function askMetadataServer(timeoutMs: number): Promise<GcpAccessToken | null> {
   try {
     const res = await fetch(
       "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token",
-      { headers: { "Metadata-Flavor": "Google" }, signal: AbortSignal.timeout(METADATA_TIMEOUT_MS) },
+      { headers: { "Metadata-Flavor": "Google" }, signal: AbortSignal.timeout(timeoutMs) },
     );
     if (!res.ok) return null;
     const body = (await res.json()) as { access_token?: string; expires_in?: number };
@@ -86,7 +107,7 @@ async function fetchFromGcloud(label: string): Promise<GcpAccessToken> {
   } catch {
     // `Bun.spawn` THROWS for a binary that is not on PATH, so without this catch
     // the useful message below is unreachable in the commonest case of all.
-    throw new Error(
+    throw new GcpCredentialError(
       `No ${label} credential: the GCE metadata server is unreachable and \`gcloud\` is not on ` +
       "PATH. Install the Google Cloud SDK and run `gcloud auth application-default login`.",
     );
@@ -94,7 +115,7 @@ async function fetchFromGcloud(label: string): Promise<GcpAccessToken> {
   const token = (await new Response(proc.stdout).text()).trim();
   if ((await proc.exited) !== 0 || !token) {
     const err = (await new Response(proc.stderr).text()).trim();
-    throw new Error(
+    throw new GcpCredentialError(
       `No ${label} credential: the GCE metadata server is unreachable and \`gcloud auth ` +
       `application-default print-access-token\` failed — ${err.slice(0, 300)}`,
     );
@@ -107,7 +128,7 @@ async function fetchFromGcloud(label: string): Promise<GcpAccessToken> {
  *  No key material is read, printed or stored — only the access token itself.
  *  `label` names the caller in the no-credential error. */
 export function createAdcTokenFetcher(label: string): GcpTokenFetcher {
-  return async () => (await fetchFromMetadataServer()) ?? (await fetchFromGcloud(label));
+  return async () => (await fetchFromMetadataServer(resolveServingProfile() === "nais")) ?? (await fetchFromGcloud(label));
 }
 
 /**

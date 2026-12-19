@@ -10,6 +10,7 @@ import { preflightMcpForRequest } from "../mcp-status.ts";
 import { getLog } from "../../logging.ts";
 import { doStreamRequest, type StreamResult } from "./openai-compat-stream.ts";
 import { loadToolsForBot, failedServersNotice, type OpenAITool } from "./openai-compat-tools.ts";
+import { TurnRetry } from "./openai-compat-retry.ts";
 import { createAuthorizer, requestWithRefresh } from "./openai-compat-auth.ts";
 import { optionalEnvInt } from "../../config.ts";
 import { currentActiveTurn } from "../../hivemind/active-turn.ts";
@@ -63,14 +64,16 @@ export async function executePrompt(
   // before every request: a Vertex access token expires inside a long thread.
   const authorizer = createAuthorizer(baseUrl, botConfig.name);
 
-  // Safe to re-send: `doStreamRequest` throws on a non-2xx BEFORE reading the
-  // body, so a refused request has emitted no `text_delta` to replay. It nests
-  // inside the empty-response retry loop below, so the ceiling on requests per
-  // TURN is `MAX_RETRIES + 1` × 2 = 8 — reachable only against a server that
-  // both 401s and returns empty streams, which is neither Vertex nor LM Studio.
-  const requestWithAuth = (body: Record<string, unknown>): Promise<StreamResult> =>
-    requestWithRefresh(authorizer, (headers) =>
-      doStreamRequest(url, headers, body, timeoutMs, model, botConfig, onProgress));
+  // Two retries around one request: a 401 once with a fresh token, and busy,
+  // down or disconnected up to 3 times (`TurnRetry`). Neither can replay text:
+  // a request that has shown any fails as an `AnswerInterruptedError`.
+  const retry = new TurnRetry(botConfig.name);
+  const requestWithAuth = (body: Record<string, unknown>): Promise<StreamResult> => {
+    // One time limit over the request, its retries and the waits between them.
+    const stop = AbortSignal.timeout(timeoutMs);
+    return retry.run(() => requestWithRefresh(authorizer, (headers) =>
+      doStreamRequest(url, headers, body, timeoutMs, model, botConfig, onProgress, stop)), stop);
+  };
 
   // For thinking models (Qwen3 etc.), max_tokens covers both thinking + answer.
   const maxTokens = botConfig.thinkingMaxTokens && botConfig.thinkingMaxTokens > 0

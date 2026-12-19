@@ -1,4 +1,5 @@
 import { test, expect, describe, mock, beforeEach, afterEach } from "bun:test";
+import { FAILURE_SENTENCES } from "../ai/failure-text.ts";
 import { configure, reset, type LogRecord } from "@logtape/logtape";
 
 // Mock all dependencies
@@ -237,7 +238,7 @@ describe("processMessage", () => {
   });
 
   test("returns undefined on Claude error and sends error via say", async () => {
-    mockExecuteClaudePrompt.mockRejectedValueOnce(new Error("Claude timed out"));
+    mockExecuteClaudePrompt.mockRejectedValueOnce(new Error("Claude exited with code 1: /Users/x/stack"));
 
     const result = await processMessage({
       text: "hello",
@@ -252,8 +253,7 @@ describe("processMessage", () => {
     expect(result).toBeUndefined();
     expect(sayMock).toHaveBeenCalledTimes(1);
     const errorMsg = (sayMock.mock.calls[0] as any[])[0] as string;
-    expect(errorMsg).toContain("Something went wrong");
-    expect(errorMsg).toContain("Claude timed out");
+    expect(errorMsg).toBe(FAILURE_SENTENCES.other.en);
   });
 
   // Regression: prompt assembly / user-save run AFTER startRequest. They must

@@ -77,6 +77,7 @@ Each file exports functions for one table. Functions accept typed parameters and
 - Slack threads use name format `slack:{channel}:{threadTs}` (always inactive)
 - Cascade delete: memories -> messages -> thread (done manually, not via FK cascade)
 - Pre-migration messages (`thread_id IS NULL`) visible only in the `main` thread
+- A failed chat turn is a row with `source 'failure:<kind>'` holding the sentence the user was shown (`saveMessage({ failure })`). Lists for people show it; `getRecentMessages` and `countMessagesByRoleInWindow` leave it out unless asked (`includeFailures`). A new reader that feeds a model must leave it out too
 - `kind = 'wiki'` (migration 094): a wiki page's Discuss thread, keyed by `wiki` + `rel_path` (or `trace_key`), one live per user+bot+key (partial unique indexes on `closed_at IS NULL`). `getOrCreateWikiThread` never activates it; `switchThread`, `createThread` (on a name clash) and `updateThreadConnector` throw `WikiThreadRefused`; `deleteThread` by name skips it; the schema refuses one active (`threads_wiki_not_active_check`). Its message rows carry `source 'wiki'`, and one that lost its thread never joins `main`'s history. Lock order with its turns: the thread row first (the delete `FOR UPDATE`, a turn path `FOR KEY SHARE`), then the turn row (`lockThreads` in `wiki-discuss-turns.ts`)
 
 ## Migrations

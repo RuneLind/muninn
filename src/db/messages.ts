@@ -22,7 +22,20 @@ export const PROACTIVE_SOURCE_PREFIXES = ["watcher:", "task:", "goal:"] as const
  */
 export const WIKI_THREAD_SOURCE = "wiki";
 
+/**
+ * The `source` prefix of a failed turn's message: the sentence the user was
+ * shown instead of an answer, with the failure's kind after the colon. Lists
+ * for people show the row; everything that feeds a model or counts answers
+ * leaves it out.
+ */
+export const FAILURE_SOURCE_PREFIX = "failure:";
+
 type SqlClient = ReturnType<typeof getDb>;
+
+/** SQL fragment dropping failed turns' messages. */
+function excludeFailuresFragment(sql: SqlClient) {
+  return sql`AND (source IS NULL OR source NOT LIKE ${FAILURE_SOURCE_PREFIX + "%"})`;
+}
 
 /** SQL fragment keeping only conversation rows (NULL source, or any non-proactive tag). */
 function excludeProactiveFragment(sql: SqlClient) {
@@ -56,6 +69,9 @@ export interface SaveMessageParams {
   /** Anthropic prompt-cache creation tokens (subset of inputTokens) */
   cacheCreationTokens?: number;
   source?: string;
+  /** The kind of failure this message tells of (`src/ai/failure-text.ts`);
+   *  stored as the `source`. See {@link FAILURE_SOURCE_PREFIX}. */
+  failure?: string;
   platform?: Platform;
   threadId?: string;
   /** Trace ID linking to the request's trace spans (tool call history) */
@@ -68,7 +84,7 @@ export async function saveMessage(msg: SaveMessageParams): Promise<string> {
   const sql = getDb();
   const [row] = await sql`
     INSERT INTO messages (user_id, bot_name, username, role, content, cost_usd, duration_ms, model, input_tokens, output_tokens, context_tokens, cache_read_tokens, cache_creation_tokens, source, platform, thread_id, trace_id, from_peer_id)
-    VALUES (${msg.userId}, ${msg.botName}, ${msg.username ?? null}, ${msg.role}, ${msg.content}, ${msg.costUsd ?? null}, ${msg.durationMs ?? null}, ${msg.model ?? null}, ${msg.inputTokens ?? null}, ${msg.outputTokens ?? null}, ${msg.contextTokens ?? null}, ${msg.cacheReadTokens ?? null}, ${msg.cacheCreationTokens ?? null}, ${msg.source ?? null}, ${msg.platform ?? null}, ${msg.threadId ?? null}, ${msg.traceId ?? null}, ${msg.fromPeerId ?? null})
+    VALUES (${msg.userId}, ${msg.botName}, ${msg.username ?? null}, ${msg.role}, ${msg.content}, ${msg.costUsd ?? null}, ${msg.durationMs ?? null}, ${msg.model ?? null}, ${msg.inputTokens ?? null}, ${msg.outputTokens ?? null}, ${msg.contextTokens ?? null}, ${msg.cacheReadTokens ?? null}, ${msg.cacheCreationTokens ?? null}, ${msg.failure ? FAILURE_SOURCE_PREFIX + msg.failure : msg.source ?? null}, ${msg.platform ?? null}, ${msg.threadId ?? null}, ${msg.traceId ?? null}, ${msg.fromPeerId ?? null})
     RETURNING id
   `;
   return row!.id;
@@ -136,7 +152,11 @@ export async function getRecentMessages(
   limit = 20,
   botName?: string,
   threadId?: string,
-  opts?: { excludeProactive?: boolean },
+  opts?: {
+    excludeProactive?: boolean;
+    /** For a list a person reads. Off by default, because the other callers build prompts. */
+    includeFailures?: boolean;
+  },
 ): Promise<ConversationMessage[]> {
   const sql = getDb();
 
@@ -144,6 +164,7 @@ export async function getRecentMessages(
   // window is conversation-only. The prompt-builder passes this; the dashboard
   // messages endpoint does not (it shows proactive rows).
   const proactive = opts?.excludeProactive ? excludeProactiveFragment(sql) : sql``;
+  const failures = opts?.includeFailures ? sql`` : excludeFailuresFragment(sql);
 
   let rows;
   if (threadId) {
@@ -164,6 +185,7 @@ export async function getRecentMessages(
           ))
         )
         ${proactive}
+        ${failures}
       ORDER BY created_at DESC
       LIMIT ${limit}
     `;
@@ -176,6 +198,7 @@ export async function getRecentMessages(
       WHERE user_id = ${userId} AND bot_name = ${botName}
         AND source IS DISTINCT FROM ${WIKI_THREAD_SOURCE}
         ${proactive}
+        ${failures}
       ORDER BY created_at DESC
       LIMIT ${limit}
     `;
@@ -186,6 +209,7 @@ export async function getRecentMessages(
       WHERE user_id = ${userId}
         AND source IS DISTINCT FROM ${WIKI_THREAD_SOURCE}
         ${proactive}
+        ${failures}
       ORDER BY created_at DESC
       LIMIT ${limit}
     `;
@@ -298,7 +322,7 @@ export async function getSimMessages(
   limit = 50,
   threadId?: string,
   allPlatforms?: boolean,
-): Promise<{ id: string; role: string; content: string; createdAt: number; threadId: string | null; traceId: string | null; fromPeerId: string | null; model: string | null }[]> {
+): Promise<{ id: string; role: string; content: string; createdAt: number; threadId: string | null; traceId: string | null; fromPeerId: string | null; model: string | null; failure: boolean }[]> {
   const sql = getDb();
 
   const platformFilter = allPlatforms ? sql`` : sql`AND platform = ${platform}`;
@@ -312,7 +336,7 @@ export async function getSimMessages(
     : sql``;
 
   const rows = await sql`
-    SELECT id, role, content, created_at, thread_id, trace_id, from_peer_id, model
+    SELECT id, role, content, created_at, thread_id, trace_id, from_peer_id, model, source
     FROM messages
     WHERE user_id = ${userId}
       AND bot_name = ${botName}
@@ -323,16 +347,21 @@ export async function getSimMessages(
     LIMIT ${limit}
   `;
   return rows
-    .map((r) => ({
-      id: r.id,
-      role: r.role as string,
-      content: r.content as string,
-      createdAt: new Date(r.created_at).getTime(),
-      threadId: (r.thread_id as string) ?? null,
-      traceId: (r.trace_id as string) ?? null,
-      fromPeerId: (r.from_peer_id as string) ?? null,
-      model: (r.model as string) ?? null,
-    }))
+    .map((r) => {
+      const failure = ((r.source as string | null) ?? "").startsWith(FAILURE_SOURCE_PREFIX);
+      return {
+        id: r.id,
+        role: r.role as string,
+        content: r.content as string,
+        createdAt: new Date(r.created_at).getTime(),
+        threadId: (r.thread_id as string) ?? null,
+        // A failed turn's trace holds the raw error, so no list leads there.
+        traceId: failure ? null : (r.trace_id as string) ?? null,
+        fromPeerId: (r.from_peer_id as string) ?? null,
+        model: (r.model as string) ?? null,
+        failure,
+      };
+    })
     .reverse();
 }
 
@@ -368,6 +397,7 @@ export async function countMessagesByRoleInWindow(
     FROM messages
     WHERE thread_id = ${threadId}
       AND role = ${role}
+      ${excludeFailuresFragment(sql)}
       AND created_at > now() - make_interval(hours => ${hours})
   `;
   return Number(row?.count ?? 0);

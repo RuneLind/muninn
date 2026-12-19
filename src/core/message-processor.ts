@@ -46,8 +46,12 @@ export interface ProcessMessageParams {
   platform: Platform;
   botConfig: BotConfig;
   config: Config;
-  /** Send formatted response to the user */
-  say: (message: string) => Promise<void>;
+  /** Send formatted response to the user. `failure` marks the sentence of a
+   *  failed turn, which a caller that builds model context must leave out. */
+  say: (message: string, opts?: { failure?: boolean }) => Promise<void>;
+  /** The raw error of a failed turn, for a caller that reports to an operator
+   *  (the benchmarks). Never show it to a user. */
+  onError?: (error: unknown) => void;
   /** Show typing/thinking status (Slack setStatus, etc.) */
   setStatus?: (status: string) => Promise<void>;
   /** Post a message to a named channel (Slack cross-channel posting) */
@@ -179,6 +183,11 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
   const previewLevel = config.profile === "nais" ? "debug" : "info";
   log[previewLevel]("Message from {username}: \"{preview}\"", { ...props, preview });
 
+  // Read by the catch below: whether the model call threw, and whether the
+  // answer was stored before something after it did.
+  let inModelCall = false;
+  let answerStored = false;
+
   // The request is now tracked in agent-status. Everything from here — DB save,
   // prompt assembly, connector call — runs inside the try so any failure routes
   // through handleProcessError, which clears the request. Without this, a throw
@@ -224,8 +233,10 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
     // async context, which is how a knowledge search gets filed against the
     // thread that actually made it instead of whichever turn happens to be on
     // top of the per-bot stack. See `hivemind/active-turn.ts`.
+    inModelCall = true;
     const result = await runInActiveTurn(botConfig.name, threadId, () =>
       resolveConnector(botConfig)(userPrompt, config, botConfig, fullSystemPrompt, progressCallback));
+    inModelCall = false;
     const toolCount = result.toolCalls?.length ?? 0;
     t.end("claude", {
       model: result.model,
@@ -265,6 +276,7 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
       threadId,
       traceId: t.traceId,
     });
+    answerStored = true;
     t.end("db_save_response");
 
     // Skip extractions for research/analysis flows (Jira task analysis etc.) —
@@ -374,6 +386,7 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
       })),
     };
   } catch (error) {
+    params.onError?.(error);
     await handleProcessError({
       error,
       tracer: t,
@@ -385,6 +398,10 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
       botName: botConfig.name,
       logProps: props,
       requestId,
+      threadId,
+      profile: config.profile,
+      fromModel: inModelCall,
+      answerStored,
     });
     return undefined;
   } finally {

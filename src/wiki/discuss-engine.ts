@@ -54,6 +54,8 @@ import { resolveServingProfile } from "../config.ts";
 import { getLog } from "../logging.ts";
 import { discoverAllBots, resolveWikiSynthesisBot, wikiSynthesisInputsKey, type BotConfig, type ConnectorType } from "../bots/config.ts";
 import { executeOneShot } from "../ai/one-shot.ts";
+import { classifyFailure } from "../ai/failure.ts";
+import { failureSentence } from "../ai/failure-text.ts";
 import { toolSurfaceBlocker, type ToolSurface } from "../ai/tool-surface.ts";
 import { snapshotRootDir } from "../ai/agent-cwd.ts";
 import { codeSnapshot, leaseSnapshot, wikiSnapshot, wikiSnapshotHolds, type Snapshot } from "../ai/snapshots.ts";
@@ -178,6 +180,15 @@ export class DiscussTurnTimeout extends Error {
   constructor(ms: number) {
     super(`the model call ran past ${ms} ms`);
     this.name = "DiscussTurnTimeout";
+  }
+}
+
+/** A turn stopped for a reason written for the reader, who gets `message` as it
+ *  stands; `detail` is for the log. Any other error is told by its kind only. */
+class DiscussTurnNotice extends Error {
+  constructor(message: string, readonly detail?: string) {
+    super(message);
+    this.name = "DiscussTurnNotice";
   }
 }
 
@@ -1043,6 +1054,7 @@ export function createDiscussEngine(config: Config, deps: DiscussEngineDeps = {}
     let streamed = "";
     const streamedTools: DiscussToolCall[] = [];
     let pastDeadline = false;
+    let inModelCall = false;
     // Text since the last tool call: after the last tool, while none has
     // come, the status says the answer is being written.
     let textSinceTool = true;
@@ -1104,7 +1116,7 @@ export function createDiscussEngine(config: Config, deps: DiscussEngineDeps = {}
           throw err;
         });
         const mismatch = snapshotPageError(copy, p.pageHash);
-        if (mismatch) throw new Error(mismatch);
+        if (mismatch) throw new DiscussTurnNotice(mismatch);
       } else {
         const copilot = p.copilot ?? { tools: COPILOT_DISCUSS_TOOLS };
         reach = { kind: "mcpTools", tools: copilot.tools, ...(copilot.wikiToolsWiki ? { wikiToolsWiki: copilot.wikiToolsWiki } : {}) };
@@ -1117,7 +1129,7 @@ export function createDiscussEngine(config: Config, deps: DiscussEngineDeps = {}
         // Rebuilt every turn, as a page turn's pack is: a follow-up sees the files and PR states as they are now.
         emit("status", { phase: "mentions" });
         const m = await (deps.mentions ?? defaultMentions)({ wiki: p.wiki, root: p.wikiRoot, key: p.traceKey, index: p.index });
-        if (!m.ok) throw new Error(`the key's mentions could not be read (${m.error})`);
+        if (!m.ok) throw new DiscussTurnNotice("the key's mentions could not be read", m.error);
         prompt = renderTraceTurnPrompt({ wiki: p.wiki, mentions: m.body, reach, earlier: history, question: p.body.question });
       } else {
         emit("status", { phase: "card" });
@@ -1156,6 +1168,7 @@ export function createDiscussEngine(config: Config, deps: DiscussEngineDeps = {}
           reject(new DiscussTurnTimeout(timeoutMs));
         }, timeoutMs);
       });
+      inModelCall = true;
       const call = oneShot(prompt, config, p.bot, {
         toolSurface: surface,
         systemPrompt: renderAgentSystemPrompt(p.wiki, rulesForMode(p.rules, p.mode, (msg) => log.warn(msg, { wiki: p.wiki })), p.traceKey ?? undefined),
@@ -1185,6 +1198,7 @@ export function createDiscussEngine(config: Config, deps: DiscussEngineDeps = {}
       } finally {
         clearTimeout(deadlineTimer);
       }
+      inModelCall = false;
       const answer = res.result ?? "";
       const toolCalls: DiscussToolCall[] = (res.toolCalls ?? []).map((tc) => toolCall(tc.name, tc.input));
       // A trace has no page to edit and Apply refuses its turns: an edit block
@@ -1196,15 +1210,20 @@ export function createDiscussEngine(config: Config, deps: DiscussEngineDeps = {}
       log.info("discuss turn on {wiki} {relPath}: done", { wiki: p.wiki, relPath: p.traceKey ?? p.relPath, traceKey: p.traceKey, turnId: turn.id, seq: turn.seq, threadId, mode: p.mode, bot: p.bot.name, connector: p.connector, tools: toolCalls.length, edit: proposedEdit !== null, statusRow: p.body.statusRow === true, ms: durationMs });
       emit("done", { turnId: turn.id, discussionId: threadId, threadId, assistantMessageId, endState: "done", answer, proposedEdit, toolCalls, costUsd: res.costUsd ?? null, durationMs, model: res.model ?? plannedModel(p) });
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const raw = err instanceof Error ? err.message : String(err);
+      const message = err instanceof DiscussTurnNotice && err.detail ? `${raw} (${err.detail})` : raw;
       const endState = err instanceof DiscussTurnTimeout ? "timeout" : "error";
+      // The reader's words, on the stream and, through the row, after a reload.
+      const why = err instanceof DiscussTurnNotice
+        ? raw
+        : failureSentence(endState === "timeout" ? "timeout" : inModelCall ? classifyFailure(err) : "other", config.profile);
       const durationMs = Math.round(performance.now() - t0);
       await store
-        .finish(turn.id, { endState, answer: streamed, error: message, card, toolCalls: streamedTools.slice(), durationMs })
+        .finish(turn.id, { endState, answer: streamed, error: endState === "timeout" ? message : why, card, toolCalls: streamedTools.slice(), durationMs })
         .catch((e) => log.error("discuss turn finish failed: {error}", { error: String(e) }));
-      await storeAnswer(unfinishedMessage(p.traceKey !== null ? streamed : stripProposedEdit(streamed)), endState, { model: plannedModel(p), durationMs });
+      await storeAnswer(unfinishedMessage(p.traceKey !== null ? streamed : stripProposedEdit(streamed), why), endState, { model: plannedModel(p), durationMs });
       log.warn("discuss turn on {wiki} {relPath}: {endState}", { wiki: p.wiki, relPath: p.traceKey ?? p.relPath, traceKey: p.traceKey, turnId: turn.id, threadId, endState, error: message, ms: durationMs });
-      emit("app_error", { type: "error", turnId: turn.id, endState, message: endState === "timeout" ? `The turn ran past ${Math.round(timeoutMs / 60000)} minutes and was stopped.` : `The turn failed: ${message}` });
+      emit("app_error", { type: "error", turnId: turn.id, endState, message: endState === "timeout" ? `The turn ran past ${Math.round(timeoutMs / 60000)} minutes and was stopped.` : `The turn failed. ${why}` });
     } finally {
       for (const release of releases) release();
     }

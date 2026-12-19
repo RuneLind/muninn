@@ -1,6 +1,14 @@
 import type { BotConfig } from "../../bots/config.ts";
 import type { StreamProgressCallback } from "../stream-parser.ts";
 import { getLog } from "../../logging.ts";
+import {
+  AnswerInterruptedError,
+  ModelConnectionError,
+  ModelTimeoutError,
+  OpenAiCompatHttpError,
+  parseRetryAfter,
+  withoutPromptText,
+} from "./openai-compat-errors.ts";
 
 const log = getLog("ai", "openai-compat");
 
@@ -13,21 +21,7 @@ interface ParsedToolCall {
   extraContent?: unknown;
 }
 
-/**
- * An HTTP status the API answered with, carried as a TYPE rather than only
- * inside a message string.
- *
- * The authorizer has to tell an expired credential (401, retry with a fresh
- * token) from an unentitled one (403, do not) — and matching a status out of a
- * formatted English sentence is the kind of check that keeps working until
- * someone rewords the sentence.
- */
-export class OpenAiCompatHttpError extends Error {
-  constructor(readonly status: number, readonly bodyHead: string) {
-    super(`OpenAI-compat API error ${status}: ${bodyHead}`);
-    this.name = "OpenAiCompatHttpError";
-  }
-}
+export { OpenAiCompatHttpError };
 
 export interface StreamResult {
   resultText: string;
@@ -45,9 +39,18 @@ export async function doStreamRequest(
   timeoutMs: number,
   model: string,
   botConfig: BotConfig,
-  onProgress?: StreamProgressCallback,
+  report?: StreamProgressCallback,
+  /** Stops the request early; the caller's time limit over all its retries. */
+  stop?: AbortSignal,
 ): Promise<StreamResult> {
   const apiStart = performance.now();
+  /** Whether anything has been passed on to show: from then on a break is final. */
+  let shown = false;
+  const onProgress: StreamProgressCallback = (event) => {
+    if (!report) return;
+    shown = true;
+    report(event);
+  };
 
   const controller = new AbortController();
   const timeoutTimer = setTimeout(() => {
@@ -58,26 +61,39 @@ export async function doStreamRequest(
     controller.abort();
   }, timeoutMs);
 
+  const signal = stop ? AbortSignal.any([controller.signal, stop]) : controller.signal;
+  const brokenBy = (error: unknown): Error => {
+    if (controller.signal.aborted || stop?.reason?.name === "TimeoutError") return new ModelTimeoutError(timeoutMs);
+    // A TypeError is a request that could not be made (a malformed URL or header), not a lost connection.
+    if (stop?.aborted || error instanceof TypeError) return error instanceof Error ? error : new Error(String(error));
+    return new ModelConnectionError(error);
+  };
+
   let response: Response;
   try {
     response = await fetch(url, {
       method: "POST",
       headers,
       body: JSON.stringify(body),
-      signal: controller.signal,
+      signal,
+      // Bun 1.3.10 sends a request again by itself when a reused connection
+      // breaks, even halfway through the answer, and joins the second answer
+      // to the first. A connection of its own is never sent again.
+      keepalive: false,
     });
   } catch (error) {
     clearTimeout(timeoutTimer);
-    if (controller.signal.aborted) {
-      throw new Error(`OpenAI-compat request timed out after ${timeoutMs}ms`);
-    }
-    throw error;
+    throw brokenBy(error);
   }
 
   if (!response.ok) {
+    const errorBody = await response.text().catch(() => "");
     clearTimeout(timeoutTimer);
-    const errorBody = await response.text();
-    throw new OpenAiCompatHttpError(response.status, errorBody.slice(0, 500));
+    throw new OpenAiCompatHttpError(
+      response.status,
+      withoutPromptText(errorBody, body.messages).slice(0, 500),
+      parseRetryAfter(response.headers.get("retry-after")),
+    );
   }
 
   const reader = response.body!.getReader();
@@ -134,14 +150,14 @@ export async function doStreamRequest(
               if (delta.content.includes("<think>")) {
                 insideThink = true;
                 const before = delta.content.split("<think>")[0];
-                if (before) onProgress?.({ type: "text_delta", text: before });
+                if (before) onProgress({ type: "text_delta", text: before });
               } else {
                 // When visible content arrives after dedicated reasoning, add separator
                 if (reasoningStreamStarted && !reasoningEnded && delta.content.trim()) {
                   reasoningEnded = true;
-                  onProgress?.({ type: "text_delta", text: "\n\n---\n\n" });
+                  onProgress({ type: "text_delta", text: "\n\n---\n\n" });
                 }
-                onProgress?.({ type: "text_delta", text: delta.content });
+                onProgress({ type: "text_delta", text: delta.content });
               }
             }
             if (insideThink && delta.content.includes("</think>")) {
@@ -151,9 +167,9 @@ export async function doStreamRequest(
                 // Separator when transitioning from <think> to visible content after reasoning
                 if (reasoningStreamStarted && !reasoningEnded) {
                   reasoningEnded = true;
-                  onProgress?.({ type: "text_delta", text: "\n\n---\n\n" });
+                  onProgress({ type: "text_delta", text: "\n\n---\n\n" });
                 }
-                onProgress?.({ type: "text_delta", text: after });
+                onProgress({ type: "text_delta", text: after });
               }
             }
           }
@@ -165,9 +181,9 @@ export async function doStreamRequest(
             // Stream thinking text in real-time so user sees the model's thought process
             if (!reasoningStreamStarted) {
               reasoningStreamStarted = true;
-              onProgress?.({ type: "text_delta", text: "*Thinking...*\n\n" });
+              onProgress({ type: "text_delta", text: "*Thinking...*\n\n" });
             }
-            onProgress?.({ type: "text_delta", text: reasoning });
+            onProgress({ type: "text_delta", text: reasoning });
           }
 
           // Tool calls from the model
@@ -203,21 +219,17 @@ export async function doStreamRequest(
         }
       }
     }
+  } catch (error) {
+    const broken = brokenBy(error);
+    if (!shown) throw broken;
+    // A `<think>` block cut before its end was never shown.
+    throw new AnswerInterruptedError(composeAnswer(rawText.replace(/<think>(?![\s\S]*<\/think>)[\s\S]*$/, ""), reasoningText), broken);
   } finally {
     reader.releaseLock();
     clearTimeout(timeoutTimer);
   }
 
-  let resultText = stripThinkBlocks(rawText);
-
-  // Prepend reasoning as a blockquote — works on all platforms (web, Telegram, Slack)
-  if (reasoningText.trim() && resultText.trim()) {
-    const thinkingQuoted = reasoningText.trim().split("\n").join("\n> ");
-    resultText = `> **Thinking**\n> ${thinkingQuoted}\n\n${resultText}`;
-  } else if (reasoningText.trim() && !resultText.trim()) {
-    // Model only produced reasoning, no answer — show the thinking as the response
-    resultText = reasoningText.trim();
-  }
+  const resultText = composeAnswer(rawText, reasoningText);
 
   // A call to a no-parameters tool may stream no arguments at all; "" would
   // fail JSON.parse in the executor and be echoed back to the model as-is.
@@ -240,6 +252,19 @@ export async function doStreamRequest(
   );
 
   return { resultText, toolCalls, inputTokens, outputTokens, reportedModel, apiMs };
+}
+
+/** The answer as the user reads it: its text, with any reasoning quoted above. */
+function composeAnswer(rawText: string, reasoningText: string): string {
+  const resultText = stripThinkBlocks(rawText);
+
+  // Prepend reasoning as a blockquote — works on all platforms (web, Telegram, Slack)
+  if (reasoningText.trim() && resultText.trim()) {
+    const thinkingQuoted = reasoningText.trim().split("\n").join("\n> ");
+    return `> **Thinking**\n> ${thinkingQuoted}\n\n${resultText}`;
+  }
+  // Model only produced reasoning, no answer — show the thinking as the response
+  return resultText.trim() ? resultText : reasoningText.trim();
 }
 
 export function stripThinkBlocks(text: string): string {

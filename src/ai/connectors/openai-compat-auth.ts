@@ -1,6 +1,6 @@
 import { isVertexEndpoint, assertVertexEndpointAllowed, vertexTokens } from "../vertex-access.ts";
 import type { GcpTokenProvider } from "../../gcp/access-token.ts";
-import { OpenAiCompatHttpError } from "./openai-compat-stream.ts";
+import { OpenAiCompatHttpError } from "./openai-compat-errors.ts";
 import { getLog } from "../../logging.ts";
 
 const log = getLog("ai", "openai-compat");

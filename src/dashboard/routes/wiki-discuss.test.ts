@@ -732,7 +732,7 @@ describe("a turn", () => {
     });
     const evs = await frames(await post(snap.app, PASSAGE));
     expect(evs.find((e) => e.event === "app_error")!.data.endState).toBe("error");
-    expect(snap.store.rows[0]).toMatchObject({ endState: "error", error: "snapshot: git ls-files timed out after 10000 ms" });
+    expect(snap.store.rows[0]).toMatchObject({ endState: "error", error: "Something went wrong. Try again." });
     expect(snap.calls.opts).toHaveLength(0);
     const relayed = setup({
       oneShot: async () => {
@@ -742,7 +742,10 @@ describe("a turn", () => {
     const evs2 = await frames(await post(relayed.app, PASSAGE));
     const err = evs2.find((e) => e.event === "app_error")!;
     expect(err.data.endState).toBe("error");
-    expect(err.data.message).toContain("search timed out after 30000ms");
+    // The same words on the stream and, through the row, after a reload; the raw error is in the log.
+    expect(err.data.message).toBe(`The turn failed. ${relayed.store.rows[0]!.error}`);
+    expect(err.data.message).not.toContain("search_knowledge");
+    expect(relayed.store.messages.at(-1)!.content).toBe(`(unfinished)\n\n${relayed.store.rows[0]!.error}`);
     expect(relayed.store.rows[0]!.endState).toBe("error");
   });
   test("a turn that fails after streaming stores the text and the tool calls its reader was shown", async () => {

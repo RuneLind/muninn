@@ -85,6 +85,7 @@ export async function processChatMessage(
   // (avoids double-counting — the current message is already passed as `text`)
   const recentChannelMessages = isSlack && conversation.messages.length > 0
     ? conversation.messages
+        .filter((m) => !m.failure)
         .slice(-15)
         .map((m) => `${m.sender === "user" ? conversation.username : botConfig.name}: ${m.text}`)
     : undefined;
@@ -109,8 +110,8 @@ export async function processChatMessage(
 
   // Status is cleared after processMessage completes (not in say) to avoid
   // flickering during multi-chunk Telegram responses.
-  const say = async (message: string): Promise<void> => {
-    lastClientMessageId = chatState.appendBotMessage(conversationId, message, threadId);
+  const say = async (message: string, opts?: { failure?: boolean }): Promise<void> => {
+    lastClientMessageId = chatState.appendBotMessage(conversationId, message, threadId, opts?.failure);
   };
 
   // Create setStatus callback — updates conversation status
