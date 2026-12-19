@@ -96,6 +96,13 @@ class ActivityLog {
     return [...this.events];
   }
 
+  /** Drop a deleted thread's message events; the delete of its rows is `src/db/threads.ts`'s. */
+  forgetThread(threadId: string): void {
+    this.events = this.events.filter(
+      (e) => !((e.type === "message_in" || e.type === "message_out") && e.metadata?.threadId === threadId),
+    );
+  }
+
   subscribe(fn: Subscriber): () => void {
     this.subscribers.add(fn);
     return () => this.subscribers.delete(fn);

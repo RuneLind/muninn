@@ -14,6 +14,7 @@ Cross-cutting runtime observability singletons. These are imported by **core, sc
 - In-memory ring buffer (max 500 events) + fire-and-forget DB persistence (`saveActivity`)
 - `loadFromDb()` called once after DB init (`src/index.ts`) to hydrate on startup
 - `push(type, message, …)` appends + notifies subscribers; dashboard SSE `GET /api/events` subscribes
+- `forgetThread(threadId)`: drops a deleted thread's `message_in`/`message_out` events, found by `metadata.threadId`; the rows are deleted by `src/db/threads.ts`, which calls it
 - `stats` getter / `computeStats()`: messages today, avg response time, total cost
 - Producers span every platform: `core/message-processor.ts`, `core/response-handler.ts`, `core/process-error.ts`, `scheduler/*`, `watchers/runner.ts`, `bot/*`, `slack/handler.ts`
 

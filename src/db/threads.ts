@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type postgres from "postgres";
 import { getDb } from "./client.ts";
+import { activityLog } from "../observability/activity-log.ts";
 
 // postgres TransactionSql loses call signatures due to Omit — use Sql type instead
 type Sql = postgres.Sql;
@@ -403,9 +404,10 @@ export async function getAllThreadsForBot(botName?: string): Promise<(Thread & {
   }));
 }
 
-/** Cascade-delete a thread's memories → messages → thread row within a tx, then
+/** Cascade-delete a thread's memories → messages → activity copies → thread row within a tx, then
  *  re-activate the "main" thread if the deleted one was active. The FK from
- *  memories → messages has no ON DELETE cascade, so the order matters. The
+ *  memories → messages is ON DELETE SET NULL, so the memories go first or stay
+ *  unlinked. The
  *  caller holds the thread row `FOR UPDATE` (lock order: thread, then a wiki
  *  turn's row — `src/db/wiki-discuss-turns.ts`): a wiki turn storing a message
  *  on it waits, so no message lands after the message delete and loses its
@@ -417,12 +419,18 @@ async function cascadeDeleteThread(
   botName: string,
   wasActive: boolean,
 ): Promise<void> {
-  // Cascade: memories → messages → thread
+  // Cascade: memories → messages → activity copies → thread
   await tx`
     DELETE FROM memories
     WHERE source_message_id IN (SELECT id FROM messages WHERE thread_id = ${threadId})
   `;
   await tx`DELETE FROM messages WHERE thread_id = ${threadId}`;
+  // By the thread id the row carries, never by text. A row written before it
+  // carried one stays until the retention window takes it.
+  await tx`
+    DELETE FROM activity_log
+    WHERE type IN ('message_in', 'message_out') AND metadata->>'threadId' = ${threadId}
+  `;
   await tx`DELETE FROM threads WHERE id = ${threadId}`;
 
   // If deleted thread was active, activate main thread within the same transaction
@@ -446,7 +454,7 @@ export async function deleteThread(userId: string, botName: string, name: string
     return false; // Cannot delete the default thread
   }
 
-  return await sql.begin(async (_tx) => {
+  const deletedId = await sql.begin(async (_tx) => {
     const tx = _tx as unknown as Sql;
 
     // Find the thread. A wiki thread is skipped: `/deltopic` names chat topics only.
@@ -456,12 +464,15 @@ export async function deleteThread(userId: string, botName: string, name: string
       FOR UPDATE
     `;
 
-    if (!target) return false;
+    if (!target) return null;
 
     await cascadeDeleteThread(tx, target.id as string, userId, botName, target.is_active as boolean);
 
-    return true;
+    return target.id as string;
   });
+  if (deletedId === null) return false;
+  activityLog.forgetThread(deletedId);
+  return true;
 }
 
 /** Delete a thread by ID, including its messages and associated memories.
@@ -469,7 +480,7 @@ export async function deleteThread(userId: string, botName: string, name: string
 export async function deleteThreadById(threadId: string): Promise<Thread | null> {
   const sql = getDb();
 
-  return await sql.begin(async (_tx) => {
+  const deleted = await sql.begin(async (_tx) => {
     const tx = _tx as unknown as Sql;
 
     const [target] = await tx`
@@ -485,6 +496,8 @@ export async function deleteThreadById(threadId: string): Promise<Thread | null>
 
     return thread;
   });
+  if (deleted) activityLog.forgetThread(deleted.id);
+  return deleted;
 }
 
 /** The longest thread name `createThread` and `switchThread` accept. */

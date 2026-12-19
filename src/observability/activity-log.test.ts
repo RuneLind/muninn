@@ -46,6 +46,20 @@ function ev(extra: Partial<ActivityEvent>): ActivityEvent {
 // to be order-independent by measuring existing state before asserting.
 
 describe("ActivityLog", () => {
+  test("forgetThread drops that thread's message events from the ring, and nothing else", () => {
+    const of = (threadId?: string) => (threadId ? { metadata: { threadId } } : {});
+    const gone = [activityLog.push("message_in", "t1 in", of("t1")), activityLog.push("message_out", "t1 out", of("t1"))];
+    const kept = [
+      activityLog.push("message_in", "t2 in", of("t2")),
+      activityLog.push("message_in", "no thread"),
+      activityLog.push("system", "t1 system", of("t1")),
+    ];
+    activityLog.forgetThread("t1");
+    const ids = activityLog.getAll().map((e) => e.id);
+    expect(gone.filter((e) => ids.includes(e.id))).toEqual([]);
+    expect(kept.filter((e) => ids.includes(e.id))).toHaveLength(3);
+  });
+
   describe("push()", () => {
     test("adds events and returns them", () => {
       const event = activityLog.push("message_in", "Hello from Alice", {

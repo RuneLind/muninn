@@ -7,6 +7,7 @@
 | `client.ts` | `initDb()` / `getDb()` / `closeDb()` — postgres singleton (max 5 connections). `closeDb({ timeoutSeconds })` terminates connections still busy after that long; shutdown passes 5, and on Postgres 14+ a statement run through `withStatementTimeout` then rolls back within 1 s rather than waiting out its lock (below 14, until its statement timeout). Constructs the client through **`openPostgres`** (`db/postgres-connection.ts`), never `postgres()` directly: on nais the injected URL carries the Cloud SQL TLS material as query parameters, which postgres.js forwards into the startup packet and the server refuses. A unit test walks `src/` and `db/` and fails on any other construction — tests and `db/setup-test-db.ts` are the named exemptions |
 | `messages.ts` | Message CRUD, conversation listing, response metadata, alert messages |
 | `memories.ts` | Memory CRUD, hybrid search (FTS + pgvector RRF), dashboard search, stats |
+| `chat-text-retention.ts` | The three deletes behind `CHAT_TEXT_RETENTION_DAYS` (below) |
 | `threads.ts` | Thread CRUD, switch/activate, Slack thread management, cascade delete |
 | `users.ts` | User upsert (`ensureUser`), lookup, update |
 | `user-identities.ts` | The `entra` → `users.id` link (`resolveNavUser`). Keyed `(provider, tenant, oid)`; provisions `users` + `user_identities` in ONE transaction on first login, refreshes the mutable claims on every later one. ⚠️ The `users` insert is deliberately NOT `ON CONFLICT DO NOTHING` — a re-issued NAVident would otherwise provision a newcomer onto the previous holder's account. `mintNavUserId` throws **`UnmintableClaimsError`**, whose `unmintableClaims === true` property is what `src/auth/introspect.ts` classifies as a `denied` (30 s negative cache) rather than an `unavailable` retry storm — the marker is read STRUCTURALLY, so that module keeps its lazy-`import()`-only edge to `src/db/`; renaming the property is silent |
@@ -75,9 +76,25 @@ Each file exports functions for one table. Functions accept typed parameters and
 - "main" thread is auto-created and cannot be deleted
 - `switchThread()` deactivates current, activates target (transactional)
 - Slack threads use name format `slack:{channel}:{threadTs}` (always inactive)
-- Cascade delete: memories -> messages -> thread (done manually, not via FK cascade)
+- Cascade delete: memories -> messages -> activity copies -> thread (done manually, not via FK cascade). The `message_in`/`message_out` rows of `activity_log` are found by `metadata.threadId`, never by text; a row written before that key existed has none and stays until the retention window takes it. `activityLog.forgetThread` drops the in-memory copies after the commit
 - Pre-migration messages (`thread_id IS NULL`) visible only in the `main` thread
 - `kind = 'wiki'` (migration 094): a wiki page's Discuss thread, keyed by `wiki` + `rel_path` (or `trace_key`), one live per user+bot+key (partial unique indexes on `closed_at IS NULL`). `getOrCreateWikiThread` never activates it; `switchThread`, `createThread` (on a name clash) and `updateThreadConnector` throw `WikiThreadRefused`; `deleteThread` by name skips it; the schema refuses one active (`threads_wiki_not_active_check`). Its message rows carry `source 'wiki'`, and one that lost its thread never joins `main`'s history. Lock order with its turns: the thread row first (the delete `FOR UPDATE`, a turn path `FOR KEY SHARE`), then the turn row (`lockThreads` in `wiki-discuss-turns.ts`)
+
+## Chat-text retention (chat-text-retention.ts)
+
+With `CHAT_TEXT_RETENTION_DAYS` set, the hourly cleanup (`src/scheduler/retention-cleanup.ts`) deletes by `created_at`: every `messages` row, the `message_in`/`message_out` rows of `activity_log`, and `jira_drafts`. Unset deletes nothing. A thread keeps its row and opens empty.
+
+What a deleted message does to the rows that name it. A new reference to `messages` needs an `ON DELETE` action, or it stops the whole batch:
+
+| Reference | Then |
+|---|---|
+| `memories.source_message_id` | SET NULL; the memory stays, and a later delete of its thread no longer finds it |
+| `goals.source_message_id` | SET NULL |
+| `wiki_discuss_turns.user_message_id`, `.assistant_message_id` | SET NULL; the turn keeps its own `question` and `answer` text |
+| `message_feedback.message_id` | CASCADE |
+| `jira_drafts.message_id` (no FK) | may name a deleted message until the draft's own delete |
+
+Not deleted by the window, and able to carry chat text: `wiki_discuss_turns`, and `activity_log` rows of type `error` (a connector error can quote model output), `system` (goal and task titles, a remembered summary) and `slack_channel_post`.
 
 ## Migrations
 
@@ -141,7 +158,7 @@ More on these and the tables not listed above:
 ## Common Pitfalls
 
 1. **sql.unsafe() for vectors**: The `postgres` library can't parameterize `vector` type — must use `sql.unsafe()` with `$N::vector` cast.
-2. **Thread cascade**: No FK cascade on memories -> messages. Manual delete order: memories, messages, thread.
+2. **Thread cascade**: memories -> messages is `ON DELETE SET NULL` (migration 097), so a thread delete removes the memories before the messages; after them, the link is gone and the memory stays.
 3. **Pre-migration messages**: Messages with `thread_id IS NULL` are only included when querying the `main` thread — other threads won't see them.
 4. **Timestamp conversion**: Always use `new Date(row.field).getTime()` — raw row values are strings, not numbers.
 5. **Transaction typing**: `sql.begin()` callback receives `TransactionSql` which loses call signatures — cast to `Sql` type.

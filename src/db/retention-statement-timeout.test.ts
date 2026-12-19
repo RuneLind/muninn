@@ -121,7 +121,7 @@ describe("retention statements against a held table lock", () => {
     const opts = { firstDelayMs: 0, intervalMs: 100, runTimeoutMs: 50 };
     try {
       startRetentionCleanup(
-        { schedulerEnabled: true, tracingRetentionDays: 7, promptSnapshotsRetentionDays: 3, promptSnapshotsCaptureRetentionDays: 90 },
+        { schedulerEnabled: true, tracingRetentionDays: 7, promptSnapshotsRetentionDays: 3, promptSnapshotsCaptureRetentionDays: 90, chatTextRetention: { days: null, refused: null } },
         opts,
       );
       await Bun.sleep(800); // 8 ticks

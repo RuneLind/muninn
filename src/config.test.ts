@@ -1,6 +1,6 @@
 import { test, expect, describe, afterEach } from "bun:test";
 import { configure, reset, type LogRecord } from "@logtape/logtape";
-import { loadConfig, optionalEnvFlag, __resetEnvFlagWarningsForTest, adminIdentsFromEnv, allowedOriginsFromEnv, resolveServingProfile, resolveWikiAnswerRetention, ConfigError, parseAnswerGroups, answerGroupsBootLines, resolveWikiAnswerConfig, resolveMachineName, parsePeers, parseWikiQuizBanks } from "./config.ts";
+import { loadConfig, optionalEnvFlag, __resetEnvFlagWarningsForTest, adminIdentsFromEnv, allowedOriginsFromEnv, resolveServingProfile, resolveWikiAnswerRetention, resolveChatTextRetention, ConfigError, parseAnswerGroups, answerGroupsBootLines, resolveWikiAnswerConfig, resolveMachineName, parsePeers, parseWikiQuizBanks } from "./config.ts";
 
 /**
  * `optionalEnvFlag` is how the instance-profile switches (`MUNINN_WIKI_READONLY`)
@@ -351,6 +351,30 @@ describe("prompt-snapshot retention clamps", () => {
     }
     set("TRACING_RETENTION_DAYS", "3");
     expect(config().tracingRetentionDays).toBe(3);
+  });
+});
+
+/** The chat-text window: unset is off, and no value but a whole number of days
+ *  from 1 up ever becomes a window. */
+describe("resolveChatTextRetention", () => {
+  const E = "CHAT_TEXT_RETENTION_DAYS";
+
+  test("unset or blank is off; a positive whole number is the window", () => {
+    expect(resolveChatTextRetention({})).toEqual({ days: null, refused: null });
+    expect(resolveChatTextRetention({ [E]: " " })).toEqual({ days: null, refused: null });
+    expect(resolveChatTextRetention({ [E]: " 90 " })).toEqual({ days: 90, refused: null });
+  });
+
+  test("0 is off, carried for the boot warning, never a window", () => {
+    expect(resolveChatTextRetention({ [E]: "0" })).toEqual({ days: null, refused: "0" });
+    expect(resolveChatTextRetention({ [E]: "000" })).toEqual({ days: null, refused: "000" });
+  });
+
+  test("a malformed, negative or out-of-range value refuses the boot", () => {
+    for (const v of ["-1", "-90", "ninety", "90d", "1e3", "1.5", "+90", "36501", "99999999999"]) {
+      expect(() => resolveChatTextRetention({ [E]: v }), v).toThrow(ConfigError);
+    }
+    expect(resolveChatTextRetention({ [E]: "36500" }).days).toBe(36500);
   });
 });
 
