@@ -3,7 +3,8 @@
  * The lint checks that read a page's own text, and for the component checks
  * the data files it names (`pageTextFiles`) (`checkPageText`,
  * `src/wiki/lint.ts`: index-truncation, nested-annotation, unrendered-fact-mark,
- * question-block, decision-first-sentence, status-row-long, status-tones,
+ * question-block, question-no-lane, question-no-recommendation, question-no-card,
+ * decision-first-sentence, status-row-long, status-tones,
  * status-tile-long, role-key,
  * case-board-labels, missing-tldr, tldr-no-more, the component checks, ledger-row-state,
  * plan-no-ledger, chain-close-conflict, chart-table, rule-tree, glossary, text-diagram, diagram-svg, steps-focus, system-map,

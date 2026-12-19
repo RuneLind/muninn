@@ -1462,8 +1462,8 @@ Dismiss is durable: `src/gardener/CLAUDE.md`.
   checks 1–5 and 7 in the list below; check 6 splits, with its lint-specific
   facts in the list below and the rule it enforces in `src/web/reference/notes.md`;
   check 6b has a one-line summary below and its rule in `src/web/reference/notes.md`;
-  check 10 (`question-block`) is in the answer cards' **Lint** bullet in
-  `src/web/reference/notes.md`; checks 8, 9 and 11 onward are in the «Lint check N»
+  check 10 (`question-block`) and check 10b (the card shape) are in the answer
+  cards' **Lint** bullets in `src/web/reference/notes.md`; checks 8, 9 and 11 onward are in the «Lint check N»
   sections of `src/wiki/reference/notes.md`, which this command lists:
   `grep -n '^#.*Lint check' src/wiki/reference/notes.md`.
   The engine's first checks:
