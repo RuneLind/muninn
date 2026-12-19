@@ -1,5 +1,7 @@
 import { test, expect, describe, mock } from "bun:test";
 
+const getRecentAlerts = mock(() => Promise.resolve([]));
+
 // Mock all DB dependencies
 mock.module("../db/messages.ts", () => ({
   saveMessage: mock(() => Promise.resolve("msg-1")),
@@ -7,7 +9,7 @@ mock.module("../db/messages.ts", () => ({
     { id: "m1", role: "user", text: "previous question", timestamp: Date.now() - 60000, userId: "u1", username: "Rune" },
     { id: "m2", role: "assistant", text: "previous answer", timestamp: Date.now() - 30000, userId: "u1" },
   ])),
-  getRecentAlerts: mock(() => Promise.resolve([])),
+  getRecentAlerts,
 }));
 
 mock.module("../db/memories.ts", () => ({
@@ -224,5 +226,18 @@ describe("formatAlerts", () => {
     expect(visible.length).toBeLessThanOrEqual(300);
     expect(visible.endsWith("word")).toBe(true);
     expect(visible).not.toContain("wor…");
+  });
+
+  test("a digest row is cut at 2,000 characters in a chat turn and at 300 in a briefing; other rows at 300", async () => {
+    const content = "word ".repeat(1000).trim();
+    const row = (source: string) => ({ id: source, source, content, timestamp: ts });
+    const lengths = (text: string) => text.split("\n").filter((l) => l.startsWith("- [")).map((l) => l.slice(l.indexOf(": ") + 2).length);
+    const briefing = lengths(formatAlerts([row("watcher:digest"), row("watcher:email")]));
+    expect(briefing.every((n) => n > 290 && n <= 301)).toBe(true);
+    getRecentAlerts.mockResolvedValueOnce([row("watcher:digest"), row("watcher:email")] as never);
+    const [digest, other] = lengths((await bp()).userPrompt);
+    expect(digest).toBeGreaterThan(1990);
+    expect(digest).toBeLessThanOrEqual(2001);
+    expect(other).toBeLessThanOrEqual(301);
   });
 });

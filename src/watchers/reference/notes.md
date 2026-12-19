@@ -421,6 +421,29 @@ If the model call fails (timeout, crash), the watcher returns `[]` — no Telegr
 
 The dashboard "Run" button sets `force_next_run = true` in the DB. The next scheduler tick picks it up through the same `runWatchers` path (with tracing). Forced watchers skip `isScheduledTimeDue` and quiet hours. The flag is cleared by `updateWatcherLastRun()`.
 
+### Alert digests (`alert-route.ts`, `digest-sender.ts`)
+
+Off unless the bot's `config.json` has `alertDigest.slots`. With it on, `alertRoute` sends each visible alert one of three ways:
+
+| Route | Which alerts |
+|---|---|
+| `now` | urgent mail, a dead source inside a watcher (`HEALTH_ALERT_SOURCE`), every alert of a forced run |
+| `now-silent` | an X or Anthropic row with `interval_ms` of 7 days or more, sent whole without sound; with sound when a dead-source alert goes out in the same message |
+| `held` | everything else: a row in `held_alerts`, no Telegram message and no `messages` row |
+
+`runWatchers` stores the held alerts before it sends the others. When storing fails, all go out at once in one message. When the at-once send fails, the run fails as before, but its held and silent alerts stay recorded as notified, by id and `trackingIds` only: the model rewords mails, so an unsent one can get a held one's content hash on the next run. Those ids are written right after the hold (`recordNotifiedIds`), before the send, so a run that is cut does not hold or send them again. The exception is an X row with `dedupByTweetId: false`: its block has a new id each run, so its posts are held a second time. A row with `slackChannels` posts its held alerts to Slack right after those ids are written, and the others after their Telegram send, so a mixed run gives two Slack messages. When the at-once send fails, Slack has only the held alerts until the run that delivers the rest. Nothing is posted in quiet hours, except by a forced run.
+
+`runSchedulerTick` asks `hasDigestWork` on every tick of every bot, also without the switch, and calls `sendDueDigests` after the tasks and goals and before the watchers. After a step with work it reads the due watchers again, because a later tick may have run them. Per owner:
+
+1. Due are the alerts queued before the latest slot that has passed on the owner's clock (`digest-slots.ts`). So a slot slept through is sent on waking, and two give one digest. With the switch off, everything held is due.
+2. Nothing is sent in the owner's quiet hours. A step can take minutes, so quiet hours and the slot are read again right before each digest is claimed and before each notice.
+3. The rows are claimed, built into one message (`alert-digest.ts`) and sent. It has no sound when an enabled briefing of the same bot is set for the 15 minutes from the slot on that weekday.
+4. After the send the rows are marked sent, then one `messages` row (`watcher:digest`) is stored and linked. A digest of repeats only is marked sent and not sent.
+
+A send without an answer, a 429 and a 5xx give the claim back and do not count; a 429 waits as long as Telegram asks, counted from its answer. While an open row has that `retry_at` to come, the bot sends its owner no digest and no notice; then one digest takes all that was queued before the latest slot. On a failed row it holds back that owner's notices only, and then one notice covers them all. Each wait is logged with the time it ends. Any other error counts, and the fifth fails the rows. A claim older than 10 minutes also fails, because its digest may have arrived. Failed rows give their owner one notice (`watcher:health`), with a part per failed digest; it is retried by the same rules, and its state is in the rows (`notice_attempts`, `notice_done_at`; `retry_at` is its reservation). A reservation counts as an attempt until an answer that does not count takes it back, so a notice whose sender dies each time ends after five.
+
+When the database is away after a send, the outcome (give back, close and store, settle) waits in memory (`waitingWrites`) and is written at the start of the bot's next digest step. Until then its owner gets nothing new and the bot's old claims are not failed. It is given up after 60 steps that failed (about an hour; half of that when another owner of the bot has work every minute, longer when each try is slow), with an error line; a restart loses it. The 10-minute rule then applies. When one of its queries has had no answer for 60 seconds (`WRITE_ANSWER_MS`), the owner and the sweep go on without it: if the query comes through later, the steps after it still run, and if it fails, the write waits again. A late query on `held_alerts` matches on the claim, or on a notice's reservation, so it changes no row that has moved on. Storing the message is a plain insert, so a digest Telegram has is stored in `messages` even then. A notice Telegram has is not sent again by the same process (`toldRows`). A missing table (42P01) is logged once per process and stops nothing.
+
 ### Wiki-readonly skip (`MUNINN_WIKI_READONLY`)
 
 `runChecker` returns `[]` with one `log.info` for the wiki-DRAFTING types
@@ -486,7 +509,7 @@ Due watchers now run **concurrently**: `runWatchers` fans the due list out throu
 
 ### Concurrent-duplicate guard (`claimChecker`/`releaseChecker`)
 
-The scheduler tick races `runWatchers` against `TICK_TIMEOUT_MS` (10 min) and releases `tickRunning` when the race settles — but an orphaned checker (a 45-min gardener, a wedged MCP subprocess) keeps running past that. Because `force_next_run`/`last_run_at` only change at run **END**, the next tick re-selects the same watcher and would dispatch a **concurrent duplicate** (the seeded 45-min weekly gardener already exceeds the 10-min tick, so this is a live bug). A module-level in-flight set keyed on the watcher id — claimed BEFORE `runChecker` and released in the RAW checker promise's own `.finally` (NOT the timeout-raced one, which would free the slot while an orphan still runs) — skips the duplicate dispatch until the real work settles. **Escape hatch:** a slot older than `2 × computeWatcherTimeoutMs(watcher)` is force-reclaimed with a loud `log.error` (a never-settling checker would otherwise park that watcher until restart); the reclaim mints a fresh token, so the stale checker's late `.finally` (old token) is a no-op and can't free the new dispatch's slot.
+The scheduler tick races `runWatchers` against `TICK_TIMEOUT_MS` (10 min) and releases `tickRunning` when the race settles — but an orphaned checker (a 45-min gardener, a wedged MCP subprocess) keeps running past that. Because `force_next_run`/`last_run_at` only change at run **END**, the next tick re-selects the same watcher and would dispatch a **concurrent duplicate** (the seeded 45-min weekly gardener already exceeds the 10-min tick, so this is a live bug). A module-level in-flight set keyed on the watcher id — claimed BEFORE `runChecker` and released when BOTH the RAW checker promise has settled (NOT the timeout-raced one, which would free the slot while an orphan still runs) and the run has made its last write — skips the duplicate dispatch until then. A run still sending has not recorded its at-once alerts, so a second run would send them again. **Escape hatch:** a slot older than `2 × computeWatcherTimeoutMs(watcher)` is force-reclaimed with a loud `log.error` (a never-settling checker would otherwise park that watcher until restart). Once the checker has settled, the age counts from there and the limit is 10 minutes (`RUN_TAIL_MAX_MS`), because grammY gives up an unanswered call only after 500 s, longer than 2 × the email net. A run that posts to Slack can outlive that limit, because the Slack client retries for 15 to 30 minutes per channel. Such a run can still send twice, and its late last write replaces the ids of the run that took over. A "Run now" pressed while the slot is held is dropped: its dispatch is skipped, and the write at the run's end clears the flag. The reclaim mints a fresh token, so the stale run's late release (old token) is a no-op and can't free the new dispatch's slot.
 
 Caveats of the parallel model:
 - The **phase dial** (`agentStatus.set("running_watcher")` / `set("sending_telegram")`) is a coarse global indicator and races under parallelism — that's expected. The real per-watcher progress lives in the per-`requestId` waterfall. The dial is reset to `idle` **once** after the whole batch settles (not per-watcher), so an early finisher doesn't flip it to idle while siblings still run.
@@ -805,7 +828,7 @@ under **`source:health`**, so there is no migration.
     its bookkeeping when the alert is *built*, long before the runner delivers it. A
     `withWatcherTimeout` rejection or a transient Telegram error after that write swallows
     the alert **and** the record of it, silencing the source for another full window. The
-    runner writes `last_notified_ids` only *after* a successful send, so an undelivered
+    runner writes `last_notified_ids` only *after* a successful send or a hold, so an undelivered
     alert is simply re-emitted next run.
   - **The id (`healthAlertId`) must be stable within an episode and distinct across
     episodes**: `watcher-health:<watcher>:<key>:<lastOkAt|never>:<nagBucket>`. Keying on
@@ -1740,7 +1763,8 @@ losing them (the 2026-07-23 huginn-jarvis incident).
   hour-9 sweeper forever). `wiki-committer` is in the runner's
   `QUIET_HOURS_RUN_EXEMPT` set (`isQuietHoursRunExempt`) — during quiet hours the
   checker RUNS (commits + logs activity) but its Telegram/Slack **alert send is
-  suppressed** (the alert still persists in-thread + activity-logs, so the sweep
+  suppressed** (the alert still persists in-thread, or is held for the next digest
+  with the switch on, + activity-logs, so the sweep
   stays auditable without an overnight ping). Every other watcher type keeps the
   original whole-run quiet-hours skip.
 - **Seed**: `bun scripts/setup-wiki-committer.ts [--apply]` — daily interval

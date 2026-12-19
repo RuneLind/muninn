@@ -476,6 +476,22 @@ describe("bot discovery", () => {
       expect(found!.wikiAutoCommit).toEqual({});
     });
 
+    test.each([
+      [["20:00", "08:00", "13:00", "08:00"], { slots: ["08:00", "13:00", "20:00"] }],
+      [["8:00", "24:00", "13:60", 13, null, "13:00"], { slots: ["13:00"] }],
+      [["morning"], undefined],
+      [[], undefined],
+    ])("alertDigest.slots %j", (slots, kept) => {
+      setupTestBot("_test_alertdigest", { config: { alertDigest: { slots } } });
+      expect(discoverAllBots().find((b) => b.name === "_test_alertdigest")!.alertDigest).toEqual(kept);
+    });
+
+    test.each([["08:00"], [["08:00"]], [true], [null], [{}], [{ slots: "08:00" }]])("alertDigest %j is no switch", (alertDigest) => {
+      setupTestBot("_test_alertdigest_bad", { config: { alertDigest, model: "kept" } });
+      const found = discoverAllBots().find((b) => b.name === "_test_alertdigest_bad")!;
+      expect([found.alertDigest, found.model]).toEqual([undefined, "kept"]);
+    });
+
     test("drops unknown catalogKinds element values but keeps the valid ones", () => {
       setupTestBot("_test_autocommit_unknowncatalog", {
         config: { wikiAutoCommit: { catalogKinds: ["concept", "concpt", "source", "bogus"] } },

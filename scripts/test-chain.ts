@@ -77,6 +77,7 @@ export const PINNED: readonly PinnedLink[] = [
   { args: ["src/dashboard/routes/research-chat-wiki-thread-db.test.ts"], reason: DB_CHAIN },
   { args: ["src/chat/wiki-thread-read-db.test.ts"], reason: DB_CHAIN },
   { args: ["src/chat/default-thread-db.test.ts"], reason: DB_CHAIN },
+  { args: ["src/watchers/digest-sender.test.ts"], reason: "opens the test database through `setupTestDb`; own link in `test:handlers`" },
   { args: ["src/bot/handler.test.ts"], reason: HANDLERS_CHAIN },
   { args: ["src/bot/middleware.test.ts"], reason: HANDLERS_CHAIN },
   {

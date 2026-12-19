@@ -8,7 +8,7 @@ Detail about one checker or one function lives in `src/watchers/reference/notes.
 
 - **Search it this way, never plain:** `rg -n -o '.{0,120}<term>.{0,120}' src/watchers/reference/notes.md`. With the Grep tool: `output_mode: content`, `-o`, the same pattern and that path. Keep the window at 120 chars or less. Lines are long: plain `rg` prints each whole line and plain Grep returns "Omitted long matching line". Do not use `grep -o` here: in a Claude Code shell it returns nothing for this pattern and exits 1, which reads as no note.
 - **Before editing a file:** search its basename and the exported functions you are changing; few hits is not full coverage: `x.ts` gets 3 lines, while its section, `X/Twitter Watcher — Key Lessons`, runs to 75k chars under a heading without the basename. **To look up a topic:** find its heading in the index and search a few plain words of it, never the whole heading.
-- **No hit:** zero hits on a basename means no note under that name, not no rule: `format-alerts.ts`, `config-knobs.ts` and `quiet-hours.ts` have none. Search the file's stem and exported names (`quiet-hours` 9 lines, `isQuietHours` 2, `formatAlerts` 1), then the index (`config-knobs` and `readIntKnob` have no hit either; Config fields holds its knobs), then the neighbouring module's `notes.md`, or its `CLAUDE.md` where it has none; `rg -l <term> src -g '{CLAUDE,notes}.md'` finds which.
+- **No hit:** zero hits on a basename means no note under that name, not no rule: `format-alerts.ts`, `config-knobs.ts` and `quiet-hours.ts` have none. Search the file's stem and exported names (`quiet-hours`, `isQuietHours`, `formatAlerts`), then the index (`config-knobs` has no hit either, and `readIntKnob` one; Config fields holds its knobs), then the neighbouring module's `notes.md`, or its `CLAUDE.md` where it has none; `rg -l <term> src -g '{CLAUDE,notes}.md'` finds which.
 - **Read a hit:** `Read` from the hit's line with a limit of about 30 lines, not the whole section: sections run to 75k chars, and one subsection (`Candidate capture`) to 50k. No line is over about 5,000 chars today (the longest is 2,703); one that grows past it goes through `t=$(mktemp); sed -n '<N>p' src/watchers/reference/notes.md | fold -s -w 2000 > "$t"; echo "$t"` first, with the full path because a bare `notes.md` prints a valid path to an empty file and exits 0, and the printed file takes `Read` with offset and limit or `rg -n -o '.{0,120}<term>.{0,120}' <printed path>`.
 
 **History:** `git log --follow -- src/watchers/reference/notes.md` reaches the old file's commits.
@@ -22,12 +22,14 @@ Detail about one checker or one function lives in `src/watchers/reference/notes.
 - Give a new guard that can repeat indefinitely a counter, a bound or a surface. The skip-forever audit went through every watcher for guards with none, as a defect class; two stand as noted and latent, the `news` checker and the quiet-hours whole-run skip.
 - Adopt health at a seam through the recorder: `openSourceHealth(watcher.id, watcher.name)`, `mark(key, outcome, detail?)`, `return health.finish()`. These checkers early-return, so an escalation built at the bottom of the function never ships. Mark a failure you want surfaced: every non-`ok` outcome extends the streak, and three in a row escalate, unless the caller passes `{ escalateAfter: runEscalateAfter(effectiveCadenceMs(watcher)) }` as `youtube-discovery` does, which shares run health's rule (1 on a daily-or-slower row). On a run that could not judge a source, call `carry(key)`: `finish()` drops any source neither marked nor carried, which is meant for a de-configured one. A dropped record loses its `consecutive` streak and `lastOkAt`, so a streak one run from escalating resets and the alert reads "never succeeded".
 - Health is observability and must never break the path it observes; capture is best-effort too, and a DB error never breaks the alert path.
-- A health alert's builder emits on every run past the threshold, and suppressing the repeats is the runner's id-dedup job. Never commit "we alerted" bookkeeping when the alert is built: the runner writes `last_notified_ids` only after a successful send, so an undelivered alert is simply re-emitted next run.
+- A health alert's builder emits on every run past the threshold, and suppressing the repeats is the runner's id-dedup job. Never commit "we alerted" bookkeeping when the alert is built: the runner writes `last_notified_ids` only after a successful send or a hold, so an undelivered alert is simply re-emitted next run.
 - A health alert's id must be stable within an episode and distinct across episodes.
 - Pass a DB seam as a parameter, not a `mock.module`: a `mock.module` test here invalidates `db/*` for its whole `bun test` process.
 - Keep new durable per-source state in `watcher_snapshots`, as Anthropic Tier-2 does: NOT `lastNotifiedIds` (600-capped, shared with Tier-1) and NOT `config` (the dashboard's `updateWatcher` overwrites the whole blob).
 - The interest profile augments, never narrows: baseline topics always qualify on their own, and the profile only raises relevance. Load it with `loadInterestProfile(watcher.userId, botName)`, keyed on the watcher's own owner and NOT `bot_default_user`, which leaks one user's interests into another's alerts.
 - A numeric knob read through `readIntKnob` (`config-knobs.ts`) with a wrong-typed or out-of-range value is warned about and falls back to its default, and never aborts the run: `captureMaxItems: "1"` runs at 3, `amplificationMinAuthors: "5"` at 3. The direction differs per knob: `captureMaxItems` absent or invalid is ON at 3, never unlimited, while `captureAmplifyMin` (its own reader, `resolveCaptureAmplifyMin`) absent or invalid is OFF, so a typo never grows the gate batch.
+
+- Alert digests: no error after Telegram has the message may release or fail a claim, or the digest is sent twice. Every error before that must release it. `alertRoute` is the only place that decides what is held, and an error from `holdAlerts` means send at once.
 
 ## Traps
 
@@ -66,6 +68,7 @@ Rules and traps about one checker stay in their section of the notes; ` [trap]` 
 - No fallback on model failure
 - Runner (runner.ts)
 - Manual trigger via force_next_run
+- Alert digests (`alert-route.ts`, `digest-sender.ts`) [trap]
 - Wiki-readonly skip (`MUNINN_WIKI_READONLY`) [trap]
 - Time-of-day scheduling [trap]
 - Truthful `/agents` connector + model (`watcherConnectorInfo`) [trap]

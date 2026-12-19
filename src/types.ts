@@ -197,6 +197,10 @@ export interface WatcherAlert {
   urgency: "low" | "medium" | "high";
   sender?: string;
   subject?: string;
+  /** A post of its own also says which one it is: a held alert's line in the digest is built from these. */
+  headline?: string;
+  url?: string;
+  score?: number;
   /** Extra IDs to track in lastNotifiedIds for dedup (e.g. individual tweet IDs in a digest) */
   trackingIds?: string[];
   /** If true, the runner persists trackingIds but skips sending/saving. Used by quiet-mode digests that evaluated tweets but chose not to surface them. */
