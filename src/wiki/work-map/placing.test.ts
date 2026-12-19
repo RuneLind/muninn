@@ -192,6 +192,14 @@ describe("a series joins the effort that holds most of it (D3, D16)", () => {
       expect(winner(two, emptyEarlierList(), declaring("shed"))).toBe("shed");
     });
 
+    test("a page that declares a sub-effort speaks for the effort its count went up to", () => {
+      // kid's one page goes up to pa: 2 to 2, and oth has the newer pages.
+      const m = map(effort("kid", ["a"], { parent: "pa" }), effort("pa", ["b"]), effort("oth", ["c", "d"]));
+      const pages = S.map((p) => (stem(p.relPath) === "a" ? { ...p, effort: "kid" } : p));
+      expect(winner(m, emptyEarlierList(), pages)).toBe("pa");
+      expect(winner(m)).toBe("oth");
+    });
+
     test("then to the one holding the series' newest page by created date, not by last work", () => {
       expect(winner(two)).toBe("shed");
       const worked = S.map((p) => (stem(p.relPath) === "a" ? { ...p, workedMs: RUN - DAY, gitTouchedMs: RUN - DAY } : p));
@@ -458,13 +466,24 @@ describe("the tree from links (D29)", () => {
     expect(edgesOf(night(two, map(), map(), S({})), "s")).toEqual([]);
   });
 
-  test("an edge from a map wins over a link, and a link never closes a cycle with one", () => {
-    // The entry remembers c<a from a map; the link says c<b.
-    const list = listOf([entry("shed", [["x", "map"], ["a", "map"]])], { shed: [["c", "a"]] });
-    expect(tree(S({ c: ["b"] }), list, map(), "shed")).toEqual(["c<a"]);
+  test("a page a map held keeps the map's edge and takes no link, and a link never closes a cycle with a map's edge", () => {
+    // c leaves the map with the edge c<a; its link says b.
+    const left = night(marked(), map(effort("shed", ["a", "b", ["c", "a"]])), map(), S({ c: ["b"], b: ["a"] }));
+    expect(where(left)).toEqual({ shed: ["a:map", "b:map", "c:map"] });
+    expect(edgesOf(left, "shed")).toEqual(["c<a"]);
     // A map said a came from x and x from c, so the link c<a would close a ring.
     const ring = listOf([entry("shed", [["x", "map"], ["a", "map"]])], { shed: [["a", "x"], ["x", "c"]] });
     expect(tree(S({ c: ["a"], b: ["a"] }), ring, map(), "shed")).toEqual(["a<x", "b<a", "x<c"]);
+  });
+
+  test("a page that becomes `series` where a map's edge for it is remembered takes its link at once: a second run changes no byte", () => {
+    // shed remembers c<a from the time a map held c there; c links to b.
+    const list = listOf([entry("shed", [["x", "map"], ["a", "map"]])], { shed: [["c", "a"]] });
+    const index = S({ c: ["b"] });
+    const one = script(list, map(), index).list;
+    expect(edgesOf(one, "shed")).toEqual(["c<b"]);
+    expect(bytes(script(one, map(), index).list)).toBe(bytes(one));
+    expect(bytes(night(one, map(), map(), index))).toBe(bytes(one));
   });
 
   test("a page with a link edge goes to a living effort whose map gives it none: the link edge is gone, and stays gone", () => {
@@ -548,8 +567,8 @@ describe("in the map's write", () => {
     if (copy) writeFileSync(path.join(dir, EARLIER_COPY_FILE), bytes(copy));
     const opts = { wikiDir: dir, commitMessage: "m", commit: null, isReadonly: () => false, isReadonlyRoot: () => false };
     const read = (f: string) => readFileSync(path.join(dir, f), "utf8");
-    const run = (placing?: PlacingIndex) =>
-      writeWorkMapFile({ ...opts, content: "tonight\n", tonight: map(), ...(placing ? { placing: { index: placing, now: NOW } } : {}) });
+    const run = (placing?: PlacingIndex, tonight = map()) =>
+      writeWorkMapFile({ ...opts, content: "tonight\n", tonight, ...(placing ? { placing: { index: placing, now: NOW } } : {}) });
     return { dir, opts, read, run, list: () => parseEarlierList(read(EARLIER_FILE))! };
   }
 
@@ -590,6 +609,36 @@ describe("in the map's write", () => {
       await g.run(index);
       expect(Object.keys(where(g.list()))).toContain("s");
     }
+  });
+
+  test("a night the rule fails: the link edge of a page that leaves its entry goes, that of one that stays does not blink", async () => {
+    const failing = { get pages(): never { throw new Error("boom"); }, outgoing: new Map() } as unknown as PlacingIndex;
+    const S = series("s", "a", "b", "c").map((p) => ({ ...p, links: stem(p.relPath) === "c" ? [plans("b")] : [] }));
+    const before = map(effort("shed", ["a"]));
+    const list = script(emptyEarlierList(), before, indexOf(...S)).list;
+    expect(edgesOf(list, "shed")).toEqual(["c<b"]);
+    const after = async (tonight: WorkMap) => {
+      const g = garden(list);
+      writeFileSync(path.join(g.dir, WORK_MAP_FILE), JSON.stringify(before));
+      expect(await g.run(failing, tonight)).toEqual({ outcome: "written" });
+      return g.list();
+    };
+    const taken = map(effort("shed", ["a", "b", "c"]));
+    const moved = await after(taken);
+    expect(moved.edges).toEqual([]);
+    // shed leaves the map the night after: still no edge a map never gave.
+    expect(night(moved, taken, map(), indexOf(...S)).edges).toEqual([]);
+    const stayed = await after(before);
+    expect(where(stayed)).toEqual({ shed: ["b:series", "c:series"] });
+    expect(edgesOf(stayed, "shed")).toEqual(["c<b"]);
+  });
+
+  test("without the rule, a `map` page that leaves its entry keeps its remembered edge, and a list with no mark keeps every one", () => {
+    const back = map(effort("shed", ["a", "b", "c"]));
+    const held = (source: "map" | "series") => listOf([entry("shed", [["b", source], ["c", source]])], { shed: [["c", "b"]] });
+    expect(edgesOf(nightlyChange(marked(held("map")), map(), back), "shed")).toEqual(["c<b"]);
+    expect(edgesOf(nightlyChange(held("series"), map(), back), "shed")).toEqual(["c<b"]);
+    expect(edgesOf(nightlyChange(marked(held("series")), map(), back), "shed")).toEqual([]);
   });
 
   test("the script's change is decided on the map inside the lock: a page an effort took since the table is skipped", async () => {

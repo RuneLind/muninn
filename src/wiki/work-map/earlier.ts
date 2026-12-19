@@ -182,10 +182,12 @@ export type PlaceEntries = (entries: EarlierEntry[]) => PlacedEntries;
  * 3. the remembered edges take `previous`' and then tonight's
  *    ({@link mergeEdges}); those of an effort neither living nor in an entry go.
  *
- * `place` (a list with the mark only) is the placing rule, between 2 and 3. Its
- * edges are taken out before 3 for every page the stored list has as `series`
- * in an entry, wherever the page is tonight, so a link edge is never taken for
- * a map's once its page has moved. The new ones go in last, as the oldest.
+ * `place` (a list with the mark only) is the placing rule, between 2 and 3. The
+ * remembered edge of every page that is `series` in an entry, before or after it,
+ * is taken out before 3: a link edge is then never taken for a map's once its
+ * page has moved, and a page that becomes `series` takes its link at once. The
+ * links go in last, as the oldest. On a night the rule gave no answer, a list
+ * with the mark loses only the edges of `series` pages that left their entry.
  */
 export function nightlyChange(list: EarlierList, previous: MapEfforts | null, tonight: MapEfforts, place?: PlaceEntries): EarlierList {
   const entries = list.entries.map((e) => ({ ...e, pages: [...e.pages] }));
@@ -215,8 +217,16 @@ export function nightlyChange(list: EarlierList, previous: MapEfforts | null, to
   const placed = place?.(left);
   const kept = (placed?.entries ?? left).filter((e) => e.pages.length > 0);
   const ids = new Set([...tonight.efforts.map((e) => e.id), ...kept.map((e) => e.id)]);
+  const linkedIn = (id: string): Set<string> => {
+    if (!placed && !list.placed) return new Set();
+    const pagesOf = (of: readonly EarlierEntry[]) => of.find((e) => e.id === id)?.pages ?? [];
+    const series = (of: readonly EarlierEntry[]) => pagesOf(of).filter((p) => p.source === "series").map((p) => key(p.id));
+    if (placed) return new Set([...series(list.entries), ...series(kept)]);
+    const still = new Set(pagesOf(kept).map((p) => key(p.id)));
+    return new Set(series(list.entries).filter((k) => !still.has(k)));
+  };
   const edges = [...ids].map((id) => {
-    const linked = new Set(placed ? list.entries.filter((e) => e.id === id).flatMap((e) => e.pages.filter((p) => p.source === "series").map((p) => key(p.id))) : []);
+    const linked = linkedIn(id);
     const remembered = (list.edges.find((x) => x.id === id)?.from ?? []).filter(([page]) => !linked.has(key(page)));
     const fromMaps = mergeEdges(mapEdges(tonight, id), mergeEdges(mapEdges(previous, id), remembered));
     return { id, from: placed ? mergeEdges(fromMaps, placed.links.get(id) ?? []) : fromMaps };

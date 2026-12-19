@@ -228,7 +228,8 @@ async function putEarlierList(
  * The list after tonight. With the mark, the placing rule runs inside the
  * change. It reads keys people write, so it may cost only itself: when it
  * throws, or answers a list the schema refuses, the night keeps the change
- * without it and the pages are placed on a later one.
+ * without it, less the link edges of pages that left their entry, and the pages
+ * are placed on a later one.
  */
 function earlierTonight(opts: WorkMapWriteOptions & { tonight: NonNullable<WorkMapWriteOptions["tonight"]> }, list: EarlierList, previous: WorkMap | null): EarlierList {
   if (list.placed && opts.placing) {

@@ -201,7 +201,8 @@ function placeEntries(step: PlacingStep, before: EarlierEntry[]): PlacedEntries 
     let entry: EarlierEntry | undefined;
     if (counts.size) {
       const { total, rootOf } = rollUp(counts, (id) => (living.has(id) ? living.get(id)!.parent : find(id)?.parent));
-      const declares = new Set(members.map(declaredEffortOf));
+      // A declared sub-effort speaks for the effort its count went up to.
+      const declares = new Set(members.flatMap((p) => declaredEffortOf(p) ?? []).map(rootOf));
       const newest = new Map<string, number>();
       for (const { p, id } of held) newest.set(rootOf(id), Math.max(newest.get(rootOf(id)) ?? -Infinity, createdAt(p)));
       const later = (a: string, b: string) => (newest.get(a) === newest.get(b) ? 0 : newest.get(b)! > newest.get(a)! ? 1 : -1);
