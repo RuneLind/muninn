@@ -147,7 +147,8 @@ export async function getUsersSummary(botName?: string): Promise<UserSummary[]> 
       u.id AS user_id, u.username, u.platform,
       coalesce(ums.message_count, 0)::int AS message_count,
       coalesce(ums.last_msg_at, u.last_seen_at, u.created_at) AS last_active,
-      coalesce(ums.first_msg_at, u.created_at) AS first_seen,
+      -- The user row outlives the chat-text retention sweep; LEAST skips a NULL.
+      least(ums.first_msg_at, u.created_at) AS first_seen,
       coalesce(umem.cnt, 0)::int AS memory_count,
       coalesce(ut.cnt, 0)::int AS thread_count,
       coalesce(ug.cnt, 0)::int AS active_goal_count,
