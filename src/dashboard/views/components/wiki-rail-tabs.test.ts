@@ -288,6 +288,8 @@ describe("the parts", () => {
     expect(latestDayLabel(new Date(2026, 11, 5, 12).getTime(), dec19)).toBe("Earlier this month");
     const dec2 = new Date(2026, 11, 2, 15).getTime();
     expect(latestDayLabel(new Date(2026, 10, 20, 12).getTime(), dec2)).toBe("November 2026");
+    // The same month a year back is that month, not this one.
+    expect(latestDayLabel(new Date(2025, 11, 5, 12).getTime(), dec19)).toBe("December 2025");
   });
 });
 
@@ -302,7 +304,7 @@ test("a themes map: the first tab is Themes, its head counts themes", () => {
   expect(m.entries[0]).toMatchObject({ kind: "tab-head", label: "1 theme" });
 });
 
-test("a themes map with a facet hiding every theme page: still Themes, «0 themes», and the line says Themes", () => {
+test("a themes map with a facet hiding every theme page: still Themes in the tab row and «0 themes» in the head", () => {
   const THEMES = {
     kind: "themes", version: 1, wiki: "j", runAtMs: RUN, model: "m", summary: "", needsYou: [], loose: [], retired: [],
     efforts: [{ id: "t1", name: "T1", oneLine: "", state: "new", domain: "ai", pages: [{ id: "plans/alpha.mdx", role: "source" }], hubs: [], readFirst: [], takeaway: "", disagreement: "", confidence: 1, related: [], weekly: [], trend: { recent: 1, earlier: 0 } }],
@@ -312,6 +314,31 @@ test("a themes map with a facet hiding every theme page: still Themes, «0 theme
   expect(railTabRowHtml(m.tabs!)).toContain(">Themes<");
   const e = rail({ tab: "efforts", filters: { ...INERT, project: "beta" } }, { efforts: railEffortIndex(THEMES, PAGES, NOW) });
   expect(e.entries[0]).toMatchObject({ kind: "tab-head", label: "0 themes" });
+});
+
+test("a themes map with a facet hiding every theme page: the line for a pinned open page in Earlier says «in Themes»", () => {
+  const THEMES = {
+    kind: "themes", version: 1, wiki: "j", runAtMs: RUN, model: "m", summary: "", needsYou: [], loose: [], retired: [],
+    efforts: [{ id: "t1", name: "T1", oneLine: "", state: "new", domain: "ai", pages: [{ id: "plans/alpha.mdx", role: "source" }], hubs: [], readFirst: [], takeaway: "", disagreement: "", confidence: 1, related: [], weekly: [], trend: { recent: 1, earlier: 0 } }],
+  } as unknown as AnyWorkMap;
+  // plans/beta.mdx passes the facet and is pinned, so the Themes tab holds it.
+  const m = rail(
+    { tab: "earlier", pins: ["plans/beta.mdx"], openRelPath: "plans/beta.mdx", filters: { ...INERT, project: "beta" } },
+    { efforts: railEffortIndex(THEMES, PAGES, NOW) },
+  );
+  const line = of(m, "elsewhere");
+  expect(line).toMatchObject([{ tab: "efforts" }]);
+  expect(railElsewhereHtml(line[0]!, m.tabs!.themes)).toContain("in Themes →");
+});
+
+test("X1 with a tab: an index whose only listed page is culled draws today's list, retired pages hidden or shown", () => {
+  const culledPages = PAGES.map((p) => (p.relPath === "plans/alpha.mdx" ? { ...p, culled: true } : p));
+  const only = new Map<string, RailEffort>([["plans/alpha.mdx", INDEX.get("plans/alpha.mdx")!]]);
+  for (const showRetired of [false, true]) {
+    const m = rail({ tab: "efforts", showRetired }, { allPages: culledPages, efforts: only });
+    expect([showRetired, m.tabs]).toEqual([showRetired, undefined]);
+    expect(m).toEqual(rail({ effortsOn: false, showRetired }, { allPages: culledPages, efforts: only }));
+  }
 });
 
 test("X1 with a tab: an index in which no effort has a page in the listing draws today's list, no tabs", () => {
