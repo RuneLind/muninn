@@ -59,7 +59,7 @@ export async function holdAlerts(
       sender: text(a.sender) || null,
       subject: text(a.subject) || null,
       headline: text(a.headline) || null,
-      url: webAddress(text(a.url).trim()),
+      url: webAddress(text(a.url)),
       score: Number.isFinite(a.score) ? (a.score as number) : null,
       urgency: text(a.urgency) || "low",
       body: text(a.summary),
@@ -83,7 +83,8 @@ export async function holdAlerts(
   });
   const added = await sql.begin(async (tx) => {
     // Two holds of the same alerts in different orders would deadlock on the unique key.
-    await tx`SELECT 1 FROM watchers WHERE id = ${watcher.id} FOR UPDATE`;
+    const [found] = await tx`SELECT 1 FROM watchers WHERE id = ${watcher.id} FOR UPDATE`;
+    if (!found) throw new Error(`watcher ${watcher.name} is gone: its alerts cannot be held`);
     return tx`INSERT INTO held_alerts ${tx(rows)} ON CONFLICT (watcher_id, alert_id) DO NOTHING RETURNING alert_id`;
   });
   const held = new Set(added.map((r) => r.alert_id as string));
@@ -98,8 +99,12 @@ const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 /** Postgres refuses a NUL in text, and stores half a surrogate pair as U+FFFD. */
 const text = (v: unknown) => (typeof v === "string" ? v.replaceAll("\0", "").toWellFormed() : "");
 
-/** Checked here, so the digest, its repeats and the links listed that day all mean the same rows. */
-const webAddress = (url: string) => (url.length <= MAX_URL && /^https?:\/\//i.test(url) && URL.canParse(url) ? url : null);
+/** An http(s) address as the parser writes it, or null. Stored that way, so the digest, its
+ *  repeats and the links listed that day all mean the address that was checked. */
+function webAddress(url: string): string | null {
+  const parsed = URL.canParse(url) ? new URL(url) : null;
+  return parsed && /^https?:$/.test(parsed.protocol) && parsed.href.length <= MAX_URL ? parsed.href : null;
+}
 
 /** Nothing else limits the size of a message's source: Telegram counts visible characters only. */
 const MAX_URL = 2000;

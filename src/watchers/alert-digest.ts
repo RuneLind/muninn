@@ -132,6 +132,9 @@ function hostsOnly(text: string): string {
   let at = 0;
   for (let m = address.exec(text); m; m = address.exec(text)) {
     let url = trimUrl(ownPart(m[0]));
+    // A sign joined to the host is not part of it: the parser would make a host name of both.
+    const host = /^https?:\/\/[\p{L}\p{M}\p{N}._~:@%[\]-]*/iu.exec(url)?.[0] ?? "";
+    if (!/^(?:[/?#]|$)/.test(url.slice(host.length))) url = trimUrl(host);
     // In `_see https://a/b_` the last `_` closes the first one.
     if (/(?<!\w)[_~]/.test(text.slice(at, m.index))) url = trimUrl(url.replace(/[_~]+$/, ""));
     if (!URL.canParse(url)) continue;

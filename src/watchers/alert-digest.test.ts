@@ -226,6 +226,9 @@ describe("buildAlertDigest: line text", () => {
     ["See https://example.com—worth reading", "See example.com—worth reading"],
     ["See https://example.com/a…more", "See example.com…more"],
     ["See https://example.com→next", "See example.com→next"],
+    ...[..."–―−·•⇒»"].map((c) => [`See https://example.com${c}next`, `See example.com${c}next`] as const),
+    ["See https://bücher.example:8080?q=1 now", "See xn--bcher-kva.example now"],
+    ["See https://example.com/1939–1945 now", "See example.com now"],
     ["See https://example.com**bold** text", "See example.combold text"],
   ])("text joined to an address stays: %s", (raw, shown) => expect(read(raw)).toBe(shown));
 
@@ -240,6 +243,11 @@ describe("buildAlertDigest: line text", () => {
 
   test("a long address does not cost the text after it", () => {
     expect(read(`Order https://example.com/${"a".repeat(650)} ships tomorrow`)).toBe("Order example.com ships tomorrow");
+    expect(read(`Order https://example.com/${"a".repeat(1900)} ships tomorrow`)).toBe("Order example.com ships tomorrow");
+  });
+
+  test("a text cut only for its cost still ends in dots", () => {
+    expect(read(`${"* ".repeat(290)}berth ${"* ".repeat(20)}`)).toEndWith("…");
   });
 
   test("a long run of punctuation takes no time", () => {

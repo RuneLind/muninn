@@ -105,9 +105,15 @@ describe("holdAlerts", () => {
 
   test("only a web address of sane length is kept as a link", async () => {
     const long = `https://example.com/${"a".repeat(1980)}`; // 2,000 characters
-    const urls = [" https://example.com/a ", "HTTPS://example.com/b", long, `${long}a`, "javascript:alert(1)", "/wiki/gardener", "not a url", "https://", "http://[bad", 4];
+    const urls = [
+      " https://example.com/a ", "HTTPS://Example.com/b", "https://exa\nmple.com/c\td", "http://example.com:8080/e f", long,
+      `${long}a`, "javascript:alert('https://example.com')", "mailto:a@example.com", "/wiki/gardener", "not a url", "https://", "http://[bad", 4,
+    ];
     await holdAlerts(await source(), urls.map((url, k) => alert(`u${k}`, { url: url as string })));
-    expect((await claim()).map((r) => r.url)).toEqual(["https://example.com/a", "HTTPS://example.com/b", long, null, null, null, null, null, null, null]);
+    expect((await claim()).map((r) => r.url)).toEqual([
+      "https://example.com/a", "https://example.com/b", "https://example.com/cd", "http://example.com:8080/e%20f", long,
+      null, null, null, null, null, null, null, null,
+    ]);
   });
 
   test("different alerts under one id, or under none, are a row each, also when the run is offered twice", async () => {
@@ -134,6 +140,23 @@ describe("holdAlerts", () => {
     expect((await holdAlerts(w, [alert("", { id, summary: "Berth moved" })]))[0]!.held).toBe(true);
     expect((await holdAlerts(w, [alert("", { id, summary: "The berth has moved" })]))[0]!.held).toBe(false);
     expect(await rows()).toHaveLength(1);
+  });
+
+  test("two over-long ids with the same start stay apart", async () => {
+    const w = await source();
+    const long = "x".repeat(600);
+    await holdAlerts(w, [alert(`${long}1`)]);
+    expect((await holdAlerts(w, [alert(`${long}2`)]))[0]!.held).toBe(true);
+  });
+
+  test("holds for a watcher that is gone are refused at once, also two of them", async () => {
+    const w = await source();
+    await deleteWatcher(w.id);
+    const run = Array.from({ length: 30 }, (_, k) => alert(`g${k}`));
+    for (let round = 0; round < 10; round++) {
+      const both = await Promise.allSettled([holdAlerts(w, run), holdAlerts(w, [...run].reverse())]);
+      expect(both.map((r) => r.status === "rejected" && String(r.reason.message))).toEqual(Array(2).fill("watcher Harbour mail is gone: its alerts cannot be held"));
+    }
   });
 
   test("a deleted watcher leaves its held alerts", async () => {
@@ -240,7 +263,12 @@ describe("closing a claim", () => {
     expect(await releaseHeldAlerts(await oneClaimed(), { error: "bad \0 byte", countAttempt: false })).toBe(1);
     expect((await rows())[0]!.last_error).toBe("bad  byte");
     expect(await releaseHeldAlerts(await claim(), { error: undefined as unknown as string, countAttempt: false })).toBe(1);
-    expect(await markHeldAlertsFailed(await claim(), "bad \0 byte")).toBe(1);
+    expect(await markHeldAlertsFailed(await claim(), undefined as unknown as string)).toBe(1);
+    expect((await rows())[0]).toMatchObject({ claimed_at: null, last_error: "" });
+  });
+
+  test("a NUL in the error of a failed row is dropped", async () => {
+    expect(await markHeldAlertsFailed(await oneClaimed(), "bad \0 byte")).toBe(1);
     expect((await rows())[0]).toMatchObject({ claimed_at: null, last_error: "bad  byte" });
   });
 
