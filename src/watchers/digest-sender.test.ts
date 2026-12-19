@@ -1,6 +1,6 @@
 /**
  * The digest step on the real test database with a fake Telegram, on invented alerts. The step's
- * clock is in June; the database clock is the real one, so each alert's `queued_at` is set.
+ * clock is in June and `holdAlerts` stamps the real time, so each alert's `queued_at` is set.
  */
 import { configure, reset, type LogRecord } from "@logtape/logtape";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, setSystemTime, spyOn, test } from "bun:test";
@@ -22,6 +22,11 @@ import { TEST_DATABASE_URL } from "../test/test-db-url.ts";
 import { failureNotice, hasDigestWork, sendDueDigests } from "./digest-sender.ts";
 
 setupTestDb();
+
+// The quick tries of a failing write wait up to 100 ms each: ten seconds over this file.
+const sleep = Bun.sleep;
+const noWait = spyOn(Bun, "sleep").mockImplementation(() => sleep(0));
+afterAll(() => noWait.mockRestore());
 
 const USER = "4242";
 const bot = (over: Partial<BotConfig> = {}) =>
@@ -89,7 +94,7 @@ function away(...writes: QueueWrite[]): () => void {
   const spies = (writes.length ? writes : all).map((w) => spyOn(heldAlerts, w).mockRejectedValue(new Error("invented: database away")));
   return () => spies.forEach((s) => s.mockRestore());
 }
-/** Every claim counts as older than ten minutes: the database clock cannot be moved, and a moved
+/** Every claim counts as older than ten minutes: no test moves the database clock this far, and a moved
  *  `claimed_at` would be another claim. */
 function tenMinutesPass(): () => void {
   const sweep = heldAlerts.failStaleHeldAlerts;
@@ -815,7 +820,7 @@ describe("a queue write that fails for a whole tick", () => {
     await tick(june(10, "09:00"));
     back();
     for (const clock of ["09:11", "09:22"]) {
-      await Bun.sleep(5);
+      await sleep(5);
       await tick(june(10, clock));
     }
     expect(sent.map((s) => s.text)).toEqual([expect.stringContaining("not delivered")]);
@@ -917,8 +922,8 @@ test("a notice whose sender dies every time ends after five, with one activity e
     const before = sends;
     let done = false;
     void sendDueDigests(dying, bot(), () => june(10, "09:00") + i * 660_000).then(() => (done = true));
-    for (let n = 0; n < 200 && !done && sends === before; n++) await Bun.sleep(5);
-    await Bun.sleep(5);
+    for (let n = 0; n < 200 && !done && sends === before; n++) await sleep(5);
+    await sleep(5);
   }
   restore();
   expect(sends).toBe(5);
