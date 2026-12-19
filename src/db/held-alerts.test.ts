@@ -12,6 +12,7 @@ import {
   failStaleHeldAlerts,
   holdAlerts,
   linkHeldAlertsToMessage,
+  listHeldAlertIds,
   listAlertUrlsListedSince,
   listOwnersWithDueAlerts,
   listOwnersWithFailedAlerts,
@@ -430,6 +431,15 @@ describe("closing a claim", () => {
     await getDb()`UPDATE held_alerts SET sent_at = now(), placement = 'line'`;
     expect(await linkHeldAlertsToMessage(mine, await saveMessage(makeMessage({ botName: BOT })))).toBe(0);
   });
+});
+
+test("listHeldAlertIds: those asked for that this watcher has held, sent ones too", async () => {
+  const [mine, other] = [await source(), await source({ name: "Other" })];
+  await holdAlerts(mine, [alert("a1"), alert("a2"), alert("a3")]);
+  await holdAlerts(other, [alert("a4")]);
+  await markHeldAlertsSent((await claim()).map((r) => ({ ...r, placement: "more" as const })));
+  expect([...(await listHeldAlertIds(mine.id, ["a1", "a3", "a4", "a5"]))].sort()).toEqual(["a1", "a3"]);
+  expect(await listHeldAlertIds(mine.id, [])).toEqual(new Set());
 });
 
 test("listAlertUrlsListedSince: only links shown as a line, for this bot and owner, since the time", async () => {

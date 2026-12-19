@@ -1550,7 +1550,7 @@ function headlineOf(c: Candidate): string {
 function toItemAlert(c: Candidate, picked: string | null): WatcherAlert {
   const words = (s: string): string[] => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
   const source = words(c.sourceLabel.replace(/^Release notes from /i, "")).filter((w) => w !== "anthropic");
-  const named = candidateKind(c.url) !== "release" || source.every((w) => words(picked ?? "").includes(w));
+  const named = source.every((w) => words(picked ?? "").includes(w));
   const headline = picked && named ? picked : headlineOf(picked ? { ...c, label: picked } : c);
   return {
     ...toPlainAlert(c),

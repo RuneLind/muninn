@@ -95,6 +95,15 @@ export async function holdAlerts(
   return rows.map((r) => ({ alertId: r.alert_id, held: held.delete(r.alert_id) }));
 }
 
+/** Which of these alert ids this watcher has handed over, whatever became of the rows since. */
+export async function listHeldAlertIds(watcherId: string, alertIds: readonly string[]): Promise<Set<string>> {
+  if (alertIds.length === 0) return new Set();
+  const rows = await getDb()`
+    SELECT alert_id FROM held_alerts WHERE watcher_id = ${watcherId} AND alert_id = ANY(${alertIds as string[]}::text[])
+  `;
+  return new Set(rows.map((r) => r.alert_id as string));
+}
+
 /** A longer id is replaced: the unique key is an index, and Postgres refuses an entry over 2,704 bytes. */
 const MAX_ALERT_ID = 500;
 

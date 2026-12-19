@@ -13,6 +13,7 @@ import {
 import { readIntKnob } from "./config-knobs.ts";
 import { isRepackagingShaped, REPACKAGING_SCORE_CAP } from "./repackaging-shape.ts";
 import { upsertCandidate, upsertDestinationCandidate } from "../db/summary-candidates.ts";
+import { listHeldAlertIds } from "../db/held-alerts.ts";
 import { recordAmplifierVote, getAmplifierGroup } from "../db/x-link-amplifiers.ts";
 import { normalizeHandle, getAuthorScore, getAuthorTierThresholds, type AuthorTierThresholds } from "../summaries/author-scores.ts";
 import { openSourceHealth, type SourceHealthRecorder } from "./source-health.ts";
@@ -543,6 +544,9 @@ interface ListedPost {
   score?: number;
 }
 
+/** The alert ids among these that a row in item mode has handed over. Undefined outside item mode. */
+type HandedOver = (alertIds: string[]) => Promise<Set<string>>;
+
 interface FetchResult {
   /** In prompt order. */
   listed: ListedPost[];
@@ -562,7 +566,7 @@ export async function fetchFromCollection(
   config: XWatcherConfig,
   known: Set<string>,
   botName?: string,
-  perItem = false,
+  handedOver?: HandedOver,
 ): Promise<FetchResult | null> {
   const apiUrl = config.apiUrl || DEFAULT_API_URL;
   const collection = config.collection!;
@@ -592,12 +596,11 @@ export async function fetchFromCollection(
 
   // Daily/weekly digests disable this to re-rank the full window on every run
   const dedupByTweetId = config.dedupByTweetId ?? true;
-  const candidateDocs = recentDocs.filter((d) => {
-    const postId = extractTweetId(d.id);
-    // Also on a row that re-ranks its whole window: there `tw:` marks a post seen, this one a post handed over.
-    if (perItem && known.has(X_ITEM_ID_PREFIX + postId)) return false;
-    return !dedupByTweetId || !known.has(`tw:${postId}`);
-  });
+  const unseenDocs = dedupByTweetId ? recentDocs.filter((d) => !known.has(`tw:${extractTweetId(d.id)}`)) : recentDocs;
+  // Also on a row that re-ranks its whole window: there `tw:` marks a post seen, this one a post handed over.
+  const itemId = (d: CollectionDoc) => X_ITEM_ID_PREFIX + extractTweetId(d.id);
+  const gone = await handedOver?.(unseenDocs.map(itemId));
+  const candidateDocs = gone ? unseenDocs.filter((d) => !gone.has(itemId(d))) : unseenDocs;
   // Coverage is the honest measure of how much the score-ordering actually did. A
   // partially-scored window (huginn's scorer running behind its fetcher) leaves the
   // cap mostly alphabetical, so it warns — not just the all-or-nothing zero case.
@@ -756,6 +759,7 @@ async function fetchFromPython(
   config: XWatcherConfig,
   known: Set<string>,
   botName?: string,
+  handedOver?: HandedOver,
 ): Promise<FetchResult | null> {
   const pages = Math.min(config.pages ?? 3, MAX_PAGES);
 
@@ -789,7 +793,9 @@ async function fetchFromPython(
     return null;
   }
 
-  const newTweets = tweets.filter((t) => !known.has(`tw:${t.id}`));
+  const unseen = tweets.filter((t) => !known.has(`tw:${t.id}`));
+  const gone = await handedOver?.(unseen.map((t) => X_ITEM_ID_PREFIX + t.id));
+  const newTweets = gone ? unseen.filter((t) => !gone.has(X_ITEM_ID_PREFIX + t.id)) : unseen;
 
   if (newTweets.length === 0) {
     return { listed: [], trackingIds: [] };
@@ -821,11 +827,12 @@ async function fetchFromPython(
     if (t.tweet_type === "note" || t.tweet_type === "article") line = `[ARTICLE/NOTE] ${line}`;
     if (t.quoted_tweet) line += `\n  > @${t.quoted_tweet.handle}: ${t.quoted_tweet.text}`;
     line += `\n  URL: ${t.url}`;
+    const words = String(t.text ?? ""); // the script's JSON, unchecked
     return {
       id: X_ITEM_ID_PREFIX + t.id,
       trackingId: `tw:${t.id}`,
       text: line,
-      title: candidateTitle({ handle: `@${t.handle}`, firstLine: t.text.trim().split("\n")[0]!, text: t.text }),
+      title: candidateTitle({ handle: `@${t.handle}`, firstLine: words.trim().split("\n")[0]!, text: words }),
       url: t.url,
       // No score: `engagement_score` is on another scale than the collection's.
     };
@@ -1943,6 +1950,22 @@ function toItemAlert({ id, trackingId, text, title, url, score }: ListedPost, pi
   return { id, source: "x", headline, url, score, summary: `**${headline}**\n${text}`, urgency: "low", trackingIds: [trackingId] };
 }
 
+/** `known` is a window of 600 ids that a busy row fills in a day, so the queue is asked too. Only for this
+ *  row: a post another row left in "+N more" can still become a line here. Without the queue, `known` has to do. */
+function handedOverBy(watcher: Watcher, known: Set<string>, botName?: string): HandedOver {
+  return async (alertIds) => {
+    const gone = new Set(alertIds.filter((id) => known.has(id)));
+    try {
+      for (const id of await listHeldAlertIds(watcher.id, alertIds)) gone.add(id);
+    } catch (err) {
+      log.warn("Could not read which posts \"{name}\" has handed over, going by its recorded ids: {error}", {
+        botName, name: watcher.name, error: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return gone;
+  };
+}
+
 /** `perItem`: one alert per picked post instead of one block, see `itemMode`. */
 export async function checkX(watcher: Watcher, botName?: string, telemetry?: HaikuTelemetry, perItem = false): Promise<WatcherAlert[]> {
   const config = watcher.config as XWatcherConfig;
@@ -1964,9 +1987,10 @@ export async function checkX(watcher: Watcher, botName?: string, telemetry?: Hai
     );
   }
 
+  const handedOver = perItem ? handedOverBy(watcher, known, botName) : undefined;
   const data = config.collection
-    ? await fetchFromCollection(config, known, botName, perItem)
-    : await fetchFromPython(config, known, botName);
+    ? await fetchFromCollection(config, known, botName, handedOver)
+    : await fetchFromPython(config, known, botName, handedOver);
 
   if (!data) return []; // fetch error
 

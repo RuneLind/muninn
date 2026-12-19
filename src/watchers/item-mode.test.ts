@@ -57,9 +57,10 @@ const urlOf = (p: Post) => `https://x.com/${p.handle}/status/${p.id}`;
 const promptText = (p: Post) => `@${p.handle}: ${p.text}\n  URL: ${urlOf(p)}`;
 const DOCS = "https://platform.claude.com/docs/en/";
 let docPages: string[];
+let feedTitle: string;
 let feed: { title: string; url: string; body?: string }[];
 const atom = () =>
-  `<feed><title>Release notes from crane-kit</title>${feed
+  `<feed><title>${feedTitle}</title>${feed
     .map((e) => `<entry><title>${e.title}</title><link rel="alternate" href="${e.url}"/><updated>${new Date().toISOString()}</updated>${e.body ? `<content>${e.body}</content>` : ""}</entry>`)
     .join("")}</feed>`;
 const fetched = spyOn(globalThis, "fetch").mockImplementation((async (input: unknown) => {
@@ -88,6 +89,7 @@ beforeEach(() => {
     { title: "v1.2.0", url: "https://github.com/example/crane-kit/releases/tag/v1.2.0", body: "Adds a second hook" },
     { title: "v1.1.0", url: "https://github.com/example/crane-kit/releases/tag/v1.1.0" },
   ];
+  feedTitle = "Release notes from crane-kit";
   docPages = ["old"];
   __resetCheckerGuardForTest();
 });
@@ -116,7 +118,22 @@ const digest = async () => {
   await sendDueDigests(api, OFF);
   return sent.join("\n");
 };
+const recordedHandover = (ids: string[]) => ids.filter((i) => i.startsWith("x-item:"));
 const pick = (...ns: number[]) => JSON.stringify(ns.map((n) => ({ n, headline: `Headline ${n}` })));
+/** `fn` with the legacy fetcher's script answering these posts. */
+async function withFetcher<T>(tweets: Record<string, unknown>[], fn: () => Promise<T>): Promise<T> {
+  const real = Bun.spawn;
+  const spawned = spyOn(Bun, "spawn").mockImplementation(((...args: unknown[]) =>
+    Array.isArray(args[0]) && args[0][0] === "uv"
+      ? { stdout: new Response(JSON.stringify(tweets)).body, stderr: new Response("").body, exited: Promise.resolve(0), kill() {} }
+      : (real as (...a: unknown[]) => unknown)(...args)) as typeof Bun.spawn);
+  try {
+    return await fn();
+  } finally {
+    spawned.mockRestore();
+  }
+}
+const TWEET = { id: "7", author: "a", handle: "mole", text: "Breakwater news\nmore", url: "https://x.com/mole/status/7", likes: 1, engagement_score: 12 };
 /** Neither the queue nor Telegram takes anything. */
 async function runWithBothDown(id: string): Promise<string[]> {
   const hold = spyOn(heldAlerts, "holdAlerts").mockRejectedValue(new Error("invented: no table"));
@@ -177,6 +194,28 @@ Items:
       expect(ids).toEqual([expect.stringMatching(/^anthropic:digest:\d+$/), `an:${DOCS}new.md`, ...feed.map((e) => e.url)]);
     });
   }
+
+  for (const [name, bot, config, over] of cases) {
+    test(`X, ${name}: a post handed over earlier is in the list, and the queue is not asked`, async () => {
+      answer = pick(1);
+      const id = await row("x", X_DAILY);
+      await run(id);
+      expect([await queuedIds(), recordedHandover(await recorded(id))]).toEqual([["x-item:101"], ["x-item:101"]]);
+      await getDb()`UPDATE watchers SET config = ${getDb().json({ ...X_DAILY, ...config } as never)} WHERE id = ${id}`;
+      const asked = spyOn(heldAlerts, "listHeldAlertIds");
+      await run(id, bot, over);
+      const calls = asked.mock.calls.length;
+      asked.mockRestore();
+      expect([prompt.includes("@pier"), calls]).toEqual([true, 0]);
+    });
+  }
+
+  test("a post without text from the legacy fetcher is sent as before", async () => {
+    answer = "**Top Picks**";
+    const ids = await withFetcher([{ ...TWEET, text: null }], async () => run(await row("x", {}), OFF));
+    expect(prompt).toContain("\n\n@mole: null\n  URL: https://x.com/mole/status/7\n\n");
+    expect([sent, ids.at(-1)]).toEqual([["\u{1D54F} <b>Harbour</b>\n <b>Top Picks</b>"], "tw:7"]);
+  });
 
   test("SKIP on a quiet row is still a skip to X's health", async () => {
     answer = "SKIP";
@@ -248,6 +287,41 @@ describe("X posts as items", () => {
     expect(await queuedIds()).toEqual(["x-item:101", "x-item:103"]);
   });
 
+  test("Highlights leaves out a post it only saw", async () => {
+    const id = await row("x", HIGHLIGHTS);
+    answer = pick(1);
+    await run(id);
+    posts.push({ id: "104", handle: "reef", text: "A new reef chart", score: 0.4 });
+    await run(id);
+    expect([prompt.includes("@dock"), prompt.includes("1. @reef"), await queuedIds()]).toEqual([false, true, ["x-item:101", "x-item:104"]]);
+  });
+
+  test.each([["Highlights", HIGHLIGHTS], ["Daily", X_DAILY]])("%s: a post handed over stays out when 600 newer ids have pushed its own out", async (_, config) => {
+    const id = await row("x", config);
+    const [handedOver] = posts;
+    answer = pick(1);
+    await run(id);
+    posts = Array.from({ length: 610 }, (_, i) => ({ id: `${5000 + i}`, handle: "gull", text: `Gull ${i}`, score: 0.5 }));
+    answer = "[]";
+    const ids = await run(id, ON, { config: { ...config, maxDocs: 610 } });
+    expect([ids.length, ids.includes("tw:101"), ids.includes("x-item:101")]).toEqual([599, false, false]);
+    posts = [handedOver!, { id: "104", handle: "reef", text: "A new reef chart", score: 0.4 }];
+    answer = pick(1);
+    await run(id);
+    expect([prompt.includes("@pier"), prompt.includes("1. @reef"), await queuedIds()]).toEqual([false, true, ["x-item:101", "x-item:104"]]);
+  });
+
+  test("the queue cannot be read: the run goes on with the ids it has recorded", async () => {
+    const id = await row("x", X_DAILY);
+    answer = pick(1);
+    await run(id);
+    const read = spyOn(heldAlerts, "listHeldAlertIds").mockRejectedValue(new Error("invented: no table"));
+    await run(id);
+    const calls = read.mock.calls.length;
+    read.mockRestore();
+    expect([calls, prompt.includes("@pier"), await queuedIds()]).toEqual([1, false, ["x-item:101", "x-item:102"]]);
+  });
+
   test("a post listed from Highlights is not listed again from Daily that day", async () => {
     answer = pick(1);
     await run(await row("x", HIGHLIGHTS));
@@ -302,17 +376,14 @@ describe("X posts as items", () => {
   });
 
   test("the legacy fetcher: the same ids, its own title, and no score", async () => {
-    const tweet = { id: "7", author: "a", handle: "mole", text: "Breakwater news\nmore", url: "https://x.com/mole/status/7", likes: 1, engagement_score: 12 };
-    const real = Bun.spawn;
-    const spawned = spyOn(Bun, "spawn").mockImplementation(((...args: unknown[]) =>
-      Array.isArray(args[0]) && args[0][0] === "uv"
-        ? { stdout: new Response(JSON.stringify([tweet])).body, stderr: new Response("").body, exited: Promise.resolve(0), kill() {} }
-        : (real as (...a: unknown[]) => unknown)(...args)) as typeof Bun.spawn);
     answer = '[{"n": 1}]';
-    const ids = await run(await row("x", {}));
-    spawned.mockRestore();
-    expect((await queue()).map((r) => [r.alert_id, r.headline, r.url, r.score])).toEqual([["x-item:7", "@mole: Breakwater news", tweet.url, null]]);
+    const id = await row("x", {});
+    const ids = await withFetcher([TWEET], () => run(id));
+    expect((await queue()).map((r) => [r.alert_id, r.headline, r.url, r.score])).toEqual([["x-item:7", "@mole: Breakwater news", TWEET.url, null]]);
     expect(ids).toEqual(["x-item:7", "tw:7"]);
+    await recordNotifiedIds(id, ["old"]);
+    await withFetcher([TWEET, { ...TWEET, id: "8", handle: "gull" }], () => run(id));
+    expect([prompt.includes("@mole"), await queuedIds()]).toEqual([false, ["x-item:7", "x-item:8"]]);
   });
 });
 
@@ -344,6 +415,13 @@ describe("Anthropic posts as items", () => {
     answer = '[{"n": 1, "headline": "The kit for cranes, Crane 1.2.0, adds a hook"}]';
     await run(await row("anthropic", A_DAILY));
     expect((await queue())[0]!.headline).toBe("The kit for cranes, Crane 1.2.0, adds a hook");
+  });
+
+  test("the word anthropic in a repository's name is not asked for, the rest of the name is", async () => {
+    feedTitle = "Release notes from anthropic-crane-kit";
+    answer = '[{"n": 1, "headline": "Crane Kit 1.2.0 adds a hook"}, {"n": 2, "headline": "Crane 1.1.0 is out"}]';
+    await run(await row("anthropic", A_DAILY));
+    expect((await queue()).map((r) => r.headline)).toEqual(["Crane Kit 1.2.0 adds a hook", "anthropic-crane-kit Crane 1.1.0 is out"]);
   });
 
   test.each([["[]"], ["SKIP"]])("%s records every id and moves the snapshot", async (empty) => {
