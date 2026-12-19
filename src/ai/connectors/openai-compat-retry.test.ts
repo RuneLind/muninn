@@ -1,10 +1,11 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { configure, reset } from "@logtape/logtape";
 import { executePrompt } from "./openai-compat.ts";
 import { createAuthorizer } from "./openai-compat-auth.ts";
 import { loggedErrorBody, parseRetryAfter } from "./openai-compat-errors.ts";
 import { MAX_REQUESTS_PER_ROUND, retryClock, TURN_WAIT_MAX_MS, TurnRetry } from "./openai-compat-retry.ts";
 import { classifyFailure } from "../failure.ts";
+import { vertexTokens } from "../vertex-access.ts";
 import { ShownText } from "../../core/shown-text.ts";
 import { buildProgressCallback } from "../../core/progress-callbacks.ts";
 import { createProgressCallback } from "../../observability/agent-status.ts";
@@ -426,6 +427,80 @@ describe("stopping a wait", () => {
   });
 });
 
+describe("the time limit and the fetch of the access token", () => {
+  const VERTEX = "https://europe-north1-aiplatform.googleapis.com/v1/projects/p/locations/europe-north1/endpoints/openapi";
+  const realFetch = globalThis.fetch;
+  const spawn = spyOn(Bun, "spawn");
+  afterAll(() => spawn.mockRestore());
+  const forget = async () => vertexTokens.invalidate((await vertexTokens.acquire()).generation);
+  /** One entry per call to the metadata server, which answers when the test says. */
+  let asked: ((token: string | null) => void)[] = [];
+  beforeEach(async () => {
+    spawn.mockImplementation(() => { throw new Error("gcloud is not on PATH"); }); // never the real one
+    asked = [];
+    globalThis.fetch = (async (input: string, init?: RequestInit) => {
+      if (input.startsWith(VERTEX)) return realFetch(input.replace(VERTEX, upstream.baseUrl), init);
+      if (!input.includes("metadata.google.internal")) throw new Error(`unexpected ${input}`);
+      const token = await new Promise<string | null>((resolve) => asked.push(resolve));
+      return token ? Response.json({ access_token: token, expires_in: 3600 }) : new Response(null, { status: 500 });
+    }) as typeof fetch;
+    const cleared = forget(); // a token another test file left in the process
+    asked.at(0)?.("old");
+    await cleared;
+    asked = [];
+  });
+  afterEach(async () => {
+    const cleared = forget();
+    asked.at(-1)?.("last");
+    await cleared;
+    globalThis.fetch = realFetch;
+  });
+
+  /** A turn and how long it took. */
+  const turn = async (timeoutMs: number) => {
+    const started = performance.now();
+    const outcome = await executePrompt(PROMPT, config, bot({ baseUrl: VERTEX, timeoutMs })).then((r) => r.result, classifyFailure);
+    return { outcome, ms: performance.now() - started };
+  };
+  const sentWith = () => upstream.requests.map((r) => r.authorization);
+
+  test("ends the wait of the turn that ran out, not the fetch another turn shares, whose token is kept", async () => {
+    upstream.script(answerStep("Oslo"));
+    const late = setTimeout(() => asked[0]!("t1"), 1_200);
+    const [short, long] = await Promise.all([turn(60), turn(10_000)]);
+    clearTimeout(late);
+    expect(short.outcome).toBe("timeout");
+    expect(short.ms).toBeLessThan(900);
+    expect(long.outcome).toBe("Oslo");
+    expect((await turn(10_000)).outcome).toBe("Oslo");
+    expect([asked.length, sentWith()]).toEqual([1, ["Bearer t1", "Bearer t1"]]);
+  });
+
+  test("a token that comes after its only turn ran out serves the next one; a failed fetch is tried anew", async () => {
+    upstream.script(answerStep("Oslo"));
+    for (const token of [null, "t2"]) {
+      expect((await turn(60)).outcome).toBe("timeout");
+      asked.at(-1)!(token);
+      await Bun.sleep(5);
+    }
+    expect((await turn(10_000)).outcome).toBe("Oslo");
+    expect([asked.length, sentWith()]).toEqual([2, ["Bearer t2"]]);
+  });
+
+  test("covers the new token after a 401 too, and what is left of the limit, not a new one", async () => {
+    upstream.script({ status: 401, body: "UNAUTHENTICATED" });
+    const pending = turn(1_000);
+    await Bun.sleep(400);
+    asked[0]!("t1");
+    const late = setTimeout(() => asked[1]?.("t2"), 2_500);
+    const r = await pending;
+    clearTimeout(late);
+    expect(r.outcome).toBe("timeout");
+    expect(r.ms).toBeLessThan(1_350);
+    expect([asked.length, sentWith()]).toEqual([2, ["Bearer t1"]]);
+  });
+});
+
 describe("what is sent and what is logged", () => {
   test("an ordinary turn's request body, byte for byte", async () => {
     await run([answerStep("Oslo")]);
@@ -452,11 +527,24 @@ describe("what is sent and what is logged", () => {
     }
   });
 
+  test.each([
+    ["-5", 4, 1_000],
+    ["0.5", 4, 1_500],
+    ["soon", 4, 1_000],
+    ["5 minutes", 4, 1_000],
+    ["Sat, 19 Dec 1998 12:00:00 GMT", 4, 1_000],
+    ["Sun, 19 Dec 9999 12:00:00 GMT", 1, undefined],
+    ["1e308", 1, undefined],
+    ["9".repeat(400), 1, undefined],
+  ])("Retry-After %p: %i requests, the first wait %p ms", async (value, requests, firstWait) => {
+    const r = await run([{ ...BUSY, headers: { "Retry-After": value } }]);
+    expect([r.requests, waits[0], classifyFailure(r.error)]).toEqual([requests, firstWait, "busy"]);
+  });
+
   test("Retry-After: seconds, a date, or nothing usable", () => {
     expect(parseRetryAfter("3")).toBe(3_000);
     expect(parseRetryAfter("Thu, 01 Jan 1970 00:00:09 GMT", 4_000)).toBe(5_000);
     expect(parseRetryAfter("Thu, 01 Jan 1970 00:00:01 GMT", 4_000)).toBe(0);
-    expect(parseRetryAfter("soon")).toBeUndefined();
-    expect(parseRetryAfter(null)).toBeUndefined();
+    expect([parseRetryAfter("soon"), parseRetryAfter(" "), parseRetryAfter(null)]).toEqual([0, 0, 0]);
   });
 });

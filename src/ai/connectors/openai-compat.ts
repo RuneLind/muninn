@@ -11,7 +11,7 @@ import { getLog } from "../../logging.ts";
 import { doStreamRequest } from "./openai-compat-stream.ts";
 import { loadToolsForBot, failedServersNotice, type OpenAITool } from "./openai-compat-tools.ts";
 import { TurnRetry } from "./openai-compat-retry.ts";
-import { createAuthorizer } from "./openai-compat-auth.ts";
+import { createAuthorizer, withTimeLimit } from "./openai-compat-auth.ts";
 import { optionalEnvInt } from "../../config.ts";
 import { currentActiveTurn } from "../../hivemind/active-turn.ts";
 import { refuseFencedSurface, refuseMcpToolsSurface } from "../tool-surface.ts";
@@ -119,7 +119,7 @@ export async function executePrompt(
     };
 
     const stop = AbortSignal.timeout(timeoutMs);
-    const streamResult = await retry.round(authorizer, (headers, report) =>
+    const streamResult = await retry.round(withTimeLimit(authorizer, stop, timeoutMs), (headers, report) =>
       doStreamRequest(url, headers, body, timeoutMs, model, botConfig, report, stop), stop);
 
     lastTurnInputTokens = streamResult.inputTokens;

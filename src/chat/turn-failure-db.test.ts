@@ -8,6 +8,7 @@ import { rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { configure, reset } from "@logtape/logtape";
+import type { Context } from "grammy";
 import { Hono } from "hono";
 import { testTempDirSync } from "../test/temp-dir.ts";
 import { setupTestDb } from "../test/setup-db.ts";
@@ -20,6 +21,7 @@ import { ChatState, chatState } from "./state.ts";
 import { createChatRoutes } from "./routes.ts";
 import { processChatMessage } from "./processor.ts";
 import { processMessage } from "../core/message-processor.ts";
+import { createMessageHandler } from "../bot/handler.ts";
 import { retryClock } from "../ai/connectors/openai-compat-retry.ts";
 import { FAILURE_SENTENCES } from "../ai/failure-text.ts";
 import { activityLog } from "../observability/activity-log.ts";
@@ -327,6 +329,18 @@ describe("a failed turn", () => {
     expect((await getDb()`SELECT content FROM messages WHERE user_id = ${USER}`).map((r) => r.content)).toEqual(["Hei"]);
   });
 
+  test("on Telegram, a failure before the turn began is told in the same sentence, and logged", async () => {
+    const replies: string[] = [];
+    const ctx = {
+      message: { text: "Hei" }, chat: { id: 1 }, replyWithChatAction: async () => {},
+      from: { id: "x\u0000", first_name: "Kari" }, // no thread can be stored for this id
+      reply: async (t: string) => void replies.push(t),
+    };
+    await createMessageHandler(config, bot)(ctx as unknown as Context);
+    expect(replies).toEqual([FAILURE_SENTENCES.other.nb]);
+    expect(logged.filter((l) => l.includes("Message handling failed") && l.includes("0x00"))).toHaveLength(1);
+  });
+
   test("goes with its thread", async () => {
     const { thread } = await webTurn("Hei", [{ status: 400, body: "nei" }]);
     expect(await getSimMessages(USER, "ivar", "web", 50, thread.id)).toHaveLength(2);
@@ -342,7 +356,7 @@ describe("a failed turn", () => {
       text: "Hei", userId: USER, username: USER, platform: "web", botConfig: bot, config, threadId: thread.id, skipExtractions: true,
       say: async (m) => {
         said.push(m);
-        if (said.length === 1) throw new Error("socket gone at /Users/x");
+        if (said.length === 1) throw new Error("fetch failed"); // from a model call this would be `down`
       },
     });
     expect(said).toHaveLength(2);

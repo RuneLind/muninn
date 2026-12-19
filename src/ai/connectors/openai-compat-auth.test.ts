@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { createAuthorizer } from "./openai-compat-auth.ts";
-import { OpenAiCompatHttpError } from "./openai-compat-stream.ts";
+import { createAuthorizer, withTimeLimit } from "./openai-compat-auth.ts";
+import { ModelTimeoutError, OpenAiCompatHttpError } from "./openai-compat-errors.ts";
 import { VertexTokenProvider, type VertexAccessToken } from "../vertex-access.ts";
 
 const VERTEX_URL = "https://europe-north1-aiplatform.googleapis.com/v1/projects/p/locations/europe-north1/endpoints/openapi";
@@ -119,4 +119,10 @@ describe("vertex authorizer", () => {
     )).toThrow(/global/);
     expect(issued()).toBe(0);
   });
+});
+
+test("a limit that has passed already is an error at once, however long the token takes", async () => {
+  const slow = { headers: () => new Promise<never>(() => {}), refreshAfterFailure: () => false };
+  const failed = await withTimeLimit(slow, AbortSignal.abort(), 50).headers().then(() => null, (e: unknown) => e);
+  expect(failed).toEqual(new ModelTimeoutError(50));
 });

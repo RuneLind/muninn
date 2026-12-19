@@ -756,6 +756,17 @@ describe("a turn", () => {
     expect(relayed.store.messages.at(-1)!.content).toBe(`(unfinished)\n\n${relayed.store.rows[0]!.error}`);
     expect(relayed.store.rows[0]!.endState).toBe("error");
   });
+  test.each(["before", "during", "after"] as const)("the same network error %s the model call: only `during` is told as the model service's failure", async (when) => {
+    const fail = async () => { throw new Error("fetch failed"); };
+    const store = new MemStore();
+    if (when === "after") {
+      const finish = store.finish;
+      store.finish = (id, f) => (f.endState === "done" ? fail() : finish(id, f));
+    }
+    const { app } = setup({ store, ...(when === "before" ? { deps: { wikiSnapshot: fail } } : {}), ...(when === "during" ? { oneShot: fail } : {}) });
+    await frames(await post(app, PASSAGE));
+    expect(store.rows[0]!.error).toBe(when === "during" ? "The model service is not responding right now. Try again in a little while." : "Something went wrong. Try again.");
+  });
   test("a turn that fails after streaming stores the text and the tool calls its reader was shown", async () => {
     const { app, store } = setup({
       deps: { timeoutMs: 50 },

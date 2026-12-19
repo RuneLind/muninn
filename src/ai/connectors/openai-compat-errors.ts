@@ -18,7 +18,7 @@ export class OpenAiCompatHttpError extends Error {
     /** See `loggedErrorBody`: it goes into the message, so into every log. */
     readonly bodyHead: string,
     /** The server's `Retry-After`, in ms. */
-    readonly retryAfterMs?: number,
+    readonly retryAfterMs = 0,
     /** Read from the whole body, of which `bodyHead` is only a part. */
     readonly failure?: Failure,
   ) {
@@ -67,12 +67,10 @@ export class AnswerInterruptedError extends Error {
   }
 }
 
-/** `Retry-After` in ms, from seconds or an HTTP date. */
-export function parseRetryAfter(value: string | null, now: number = Date.now()): number | undefined {
-  if (!value?.trim()) return undefined;
+/** `Retry-After` in ms, from seconds or an HTTP date; 0 for anything else. */
+export function parseRetryAfter(value: string | null, now: number = Date.now()): number {
   const seconds = Number(value);
-  const ms = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(value) - now;
-  return Number.isNaN(ms) ? undefined : Math.max(0, ms);
+  return Math.max(0, (Number.isNaN(seconds) ? Date.parse(value!) - now : seconds * 1000) || 0);
 }
 
 /** A provider's code as one short word, or nothing. */

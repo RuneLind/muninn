@@ -108,7 +108,7 @@ export class TurnRetry {
   async #wait(requests: number, failure: unknown, signal: AbortSignal): Promise<boolean> {
     const backoffMs = BACKOFF_MS[requests - 1];
     if (backoffMs === undefined || signal.aborted) return false;
-    const askedMs = failure instanceof OpenAiCompatHttpError ? failure.retryAfterMs ?? 0 : 0;
+    const askedMs = failure instanceof OpenAiCompatHttpError ? failure.retryAfterMs : 0;
     const waitMs = askedMs + Math.round(backoffMs * (0.5 + retryClock.random() / 2));
     if (this.#waitedMs + waitMs > TURN_WAIT_MAX_MS) return false;
     this.#waitedMs += waitMs;
