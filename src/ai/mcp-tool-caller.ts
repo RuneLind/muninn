@@ -187,6 +187,23 @@ async function openConnection(
   };
 }
 
+/**
+ * A server's tools, read on a connection of its own that the pool never holds.
+ * Takes at most `timeoutMs`; the close, up to 4 s for a child process, is not awaited.
+ */
+export async function listServerTools(
+  botName: string,
+  serverName: string,
+  serverConfig: McpServerConfig,
+  botDir: string,
+  timeoutMs: number,
+): Promise<ToolInfo[]> {
+  const opened = openConnection(botName, serverName, serverConfig, botDir, { connectTimeoutMs: timeoutMs });
+  // Also when the time limit below won: a late connection is closed too.
+  opened.then(({ conn }) => closeQuietly(conn.client), () => {});
+  return (await withTimeout(opened, timeoutMs, "MCP tool list")).conn.tools;
+}
+
 /** Whether a live connection for this bot and server is held. */
 export function isConnected(botName: string, serverName: string): boolean {
   return connections.has(connectionKey(botName, serverName));

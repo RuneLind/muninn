@@ -15,6 +15,8 @@
 import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { askOnce, NoAnswerError } from "../ai/connectors/openai-compat-check.ts";
+import { loadToolsForCheck } from "../ai/connectors/openai-compat-tools.ts";
 import { executeOneShot } from "../ai/one-shot.ts";
 import { callHaikuWithFallback, HaikuCliUnavailableError, resolveBackend, type HaikuBackend } from "../ai/haiku-direct.ts";
 import { resolveVertexHaikuTarget } from "../ai/haiku-vertex.ts";
@@ -40,7 +42,7 @@ const BOOT_DELAY_MS = 20_000;
 const MIRROR_STALE_MS = 15 * 60_000;
 
 const PROMPT = "Reply with the single word OK.";
-/** A ceiling, not the spend: a thinking model answers nothing when its thinking fills a small one. */
+/** The helper call's. A ceiling, not the spend: a thinking model answers nothing when its thinking fills a small one. */
 const MAX_TOKENS = 2048;
 
 export type SelfCheckStatus = "ok" | "failed" | "skipped";
@@ -83,6 +85,8 @@ interface Check {
   timeoutMs: number;
   /** On the item whatever the outcome, a thrown error included. */
   about?: Pick<Outcome, "model" | "bots">;
+  /** What the check did not cover, added to the item's sentence whatever the outcome. */
+  note?: string;
   run: (timeoutMs: number) => Promise<Outcome>;
 }
 
@@ -134,6 +138,7 @@ function httpStatus(err: unknown): number | null {
 
 /** The sentence a client may read: fixed text plus at most an HTTP status and a time. */
 export function failureSentence(kind: SelfCheckKind, err: unknown, timeoutMs: number): string {
+  if (err instanceof NoAnswerError) return err.message;
   if (err instanceof DeadlineError) return `No answer within ${seconds(timeoutMs)}.`;
   const status = httpStatus(err);
   if (status === 401 || status === 403) return `The service refused the credential or the caller (HTTP ${status}).`;
@@ -152,15 +157,28 @@ export function failureSentence(kind: SelfCheckKind, err: unknown, timeoutMs: nu
 /** A model id as configured; a full resource name is cut to its last part, since it names the project. */
 const shownModel = (model: string) => (model.includes("projects/") ? model.split("/").at(-1)! : model);
 
-/** One tool-less turn through the connector, region and credential a chat turn uses. */
+/**
+ * On `openai-compat`, the first request of a chat turn with the bot's persona,
+ * tools and token limit, sent once. The other connectors run their own loop, so
+ * they get one tool-less turn, and the item says so.
+ */
 function chatModelCheck(config: Config, bot: BotConfig): Check {
-  return {
+  const check: Check = {
     kind: "chat-model", name: bot.name, timeoutMs: limits.modelMs, about: { model: shownModel(bot.model ?? config.claudeModel) },
     run: async (timeoutMs) => {
-      const result = await executeOneShot(PROMPT, config, bot, { toolSurface: "none", timeoutMs, thinkingMaxTokens: MAX_TOKENS });
-      return result.result.trim() ? ok("The model answered.") : failed("The model answered with no text.");
+      if (bot.connector !== "openai-compat") {
+        check.note = "Not tested with this connector: the bot's tools and system prompt.";
+        const result = await executeOneShot(PROMPT, config, bot, { toolSurface: "none", timeoutMs });
+        return result.result.trim() ? ok("The model answered.") : failed("The model answered with no text.");
+      }
+      const tools = await loadToolsForCheck(bot, limits.mcpMs);
+      if (!tools) check.note = "Tools were not sent: the bot's .mcp.json cannot be read.";
+      else if (tools.failedServers.length > 0) check.note = `Tools were not sent: ${tools.failedServers.join(", ")} could not be reached.`;
+      const answer = await askOnce(PROMPT, config, bot, bot.persona, tools ?? { openaiTools: [], toolServerMap: new Map(), failedServers: [] }, timeoutMs);
+      return ok(answer === "text" ? "The model answered." : "The model answered with a tool call; no tool was run.");
     },
   };
+  return check;
 }
 
 function helperModelId(backend: HaikuBackend): string | undefined {
@@ -323,6 +341,7 @@ async function runCheck(check: Check, errors: Record<string, string>): Promise<S
     outcome = failed(failureSentence(check.kind, err, check.timeoutMs));
     errors[`${check.kind} ${check.name}`] = fullError(err);
   }
+  if (check.note) outcome.detail += ` ${check.note}`;
   return { kind: check.kind, name: check.name, ...check.about, ...outcome, durationMs: Math.round(performance.now() - start) };
 }
 

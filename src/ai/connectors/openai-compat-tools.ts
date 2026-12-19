@@ -1,9 +1,12 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import type { BotConfig } from "../../bots/config.ts";
 import {
   loadMcpConfig,
   connectToServer,
   disconnectServer,
   isConnected as isServerConnected,
+  listServerTools,
   type McpServerConfig,
   type ToolInfo,
 } from "../mcp-tool-caller.ts";
@@ -140,14 +143,17 @@ export async function loadToolsForBot(botConfig: BotConfig): Promise<LoadedTools
     }
     await pending;
   }
-  const entry = botCache.get(botConfig.name)!;
+  return offeredTools(botCache.get(botConfig.name)!, (name, state) => isUsable(botConfig.name, name, state));
+}
 
+/** The tool list of a request, in `.mcp.json` order. */
+function offeredTools(entry: BotEntry, usable: (serverName: string, state: ServerState | undefined) => boolean): LoadedTools {
   const openaiTools: OpenAITool[] = [];
   const toolServerMap = new Map<string, string>();
   const failedServers: string[] = [];
   for (const name of entry.servers) {
     const state = entry.state.get(name);
-    if (state?.kind !== "loaded" || !isConnected(botConfig.name, name)) {
+    if (state?.kind !== "loaded" || !usable(name, state)) {
       failedServers.push(name);
       continue;
     }
@@ -157,6 +163,35 @@ export async function loadToolsForBot(botConfig: BotConfig): Promise<LoadedTools
     }
   }
   return { openaiTools, toolServerMap, failedServers };
+}
+
+/**
+ * The same list for the self-check, which must leave no trace: a server a turn
+ * has connected gives its held tools, any other is asked on a connection of its
+ * own. Nothing is stored, or a server that is down during a check would be held
+ * failed for the next turns too. Null when `.mcp.json` cannot be read.
+ */
+export async function loadToolsForCheck(botConfig: BotConfig, timeoutMs: number): Promise<LoadedTools | null> {
+  const { name: botName, dir } = botConfig;
+  const cached = botCache.get(botName);
+  const held = (name: string) => isUsable(botName, name, cached?.state.get(name));
+  if (cached?.servers.every(held)) return offeredTools(cached, held);
+  const config = await loadMcpConfig(dir);
+  if (!config && existsSync(join(dir, ".mcp.json"))) return null;
+  const servers = config?.mcpServers ?? {};
+  const entry: BotEntry = { servers: Object.keys(servers), state: new Map() };
+  await Promise.all(entry.servers.map(async (name) => {
+    if (held(name)) {
+      entry.state.set(name, cached!.state.get(name)!);
+      return;
+    }
+    try {
+      entry.state.set(name, { kind: "loaded", tools: await listServerTools(botName, name, servers[name]!, dir, timeoutMs), loadedAt: now() });
+    } catch (e) {
+      log.warn("MCP server {server} gave no tools for the self-check: {error}", { botName, server: name, error: String(e) });
+    }
+  }));
+  return offeredTools(entry, () => true);
 }
 
 /** Make a bot's unusable servers (failed, or loaded with the connection gone)

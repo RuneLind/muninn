@@ -10,10 +10,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { configure, reset, type LogRecord } from "@logtape/logtape";
 import { Hono } from "hono";
+import { executePrompt } from "../ai/connectors/openai-compat.ts";
+import { __testing as toolCache, loadToolsForBot } from "../ai/connectors/openai-compat-tools.ts";
+import { disconnectAll, isConnected } from "../ai/mcp-tool-caller.ts";
 import { vertexTokens } from "../ai/vertex-access.ts";
 import type { AuthRole } from "../auth/role.ts";
 import { resolveAuthConfig } from "../auth/mode.ts";
 import { createZoneMiddleware } from "../auth/zone-middleware.ts";
+import { discoverAllBots } from "../bots/config.ts";
 import type { Config, MuninnProfile } from "../config.ts";
 import { setupTestDb } from "../test/setup-db.ts";
 import { testTempDirSync } from "../test/temp-dir.ts";
@@ -37,27 +41,53 @@ const calls: string[] = [];
 const hung: ReadableStreamDefaultController[] = [];
 const hang = () => new Response(new ReadableStream({ start: (c) => void hung.push(c) }));
 
-/** Answers by model id: `ok-*`, `missing-*` (404), `denied-*` (401), `hang-*`, `empty-*`. */
+type ModelRequest = { model: string; max_tokens?: number; tools?: Array<{ function: { name: string } }>; messages: Array<{ role: string; content: string }>; credential?: string | null };
+/** Every chat request's body and credential, in order. */
+const requests: ModelRequest[] = [];
+const call = (name: string, args: string) => ({ delta: { tool_calls: [{ index: 0, id: "c1", function: { name, arguments: args } }] } });
+/** What a stream holds instead of the answer «OK», by the model id's first word. */
+const STREAMS: Record<string, unknown[]> = {
+  empty: [],
+  reasons: [{ choices: [{ delta: { reasoning_content: "Brukeren vil ha" } }] }, { choices: [{ delta: {}, finish_reason: "length" }] }, { choices: [{ delta: {}, finish_reason: null }], usage: { prompt_tokens: 1 } }],
+  thinks: [{ choices: [{ delta: { content: "<think>Brukeren vil ha" }, finish_reason: "length" }] }],
+  thought: [{ choices: [{ delta: { content: "Hm, ett ord.</think>\n" }, finish_reason: "stop" }] }],
+  answers: [{ choices: [{ delta: { content: "<think>Ett ord.</think>\nOK" }, finish_reason: "stop" }] }],
+  filtered: [{ choices: [{ delta: {}, finish_reason: "content_filter" }] }],
+  errors: [{ error: { message: PROVIDER_TEXT } }],
+  calls: [{ choices: [call("t0", "")] }, { choices: [{ delta: {}, finish_reason: "tool_calls" }] }],
+  half: [{ choices: [call("t0", "{\"a\":")] }],
+  listed: [{ choices: [call("t0", "[1]")] }],
+  unknown: [{ choices: [call("t9", "{}")] }],
+};
+
+/** Answers by model id: `ok-*`, `missing-*` (404), `denied-*` (401), `hang-*`, {@link STREAMS}, and three that refuse a part of the request. */
 async function modelAnswer(req: Request, streaming: boolean): Promise<Response> {
-  const { model } = (await req.json()) as { model: string };
+  const body = (await req.json()) as ModelRequest;
+  const { model } = body;
   calls.push(model);
+  if (streaming) requests.push({ ...body, credential: req.headers.get("authorization") });
   const kind = model.split("/").at(-1)!.split("-")[0];
   if (kind === "missing") return Response.json({ error: { message: PROVIDER_TEXT } }, { status: 404 });
   if (kind === "denied") return Response.json({ error: { message: `bad key ${TOKEN}` } }, { status: 401 });
   if (kind === "hang") return hang();
-  if (kind === "empty") return new Response("data: [DONE]\n\n");
+  const refuses = { limited: (body.max_tokens ?? 0) > 4096, toolless: body.tools !== undefined, systemless: body.messages.some((m) => m.role === "system") };
+  if (refuses[kind as keyof typeof refuses]) return Response.json({ error: { message: PROVIDER_TEXT } }, { status: 400 });
+  const stream = STREAMS[kind!];
+  if (stream) return new Response([...stream.map((c) => JSON.stringify(c)), "[DONE]"].map((d) => `data: ${d}\n\n`).join(""));
   if (!streaming) return Response.json({ model, choices: [{ message: { content: "OK" } }], usage: { prompt_tokens: 1, completion_tokens: 1 } });
   return new Response(`data: ${JSON.stringify({ model, choices: [{ delta: { content: "OK" } }] })}\n\ndata: [DONE]\n\n`);
 }
 
+let mcpUp = true;
 async function mcpAnswer(req: Request, tools: number): Promise<Response> {
+  if (!mcpUp) return new Response("restarting", { status: 503 });
   if (req.method !== "POST") return new Response(null, { status: 405 });
   const msg = (await req.json()) as { id?: number; method: string };
   calls.push(`mcp ${msg.method}`);
   if (msg.id === undefined) return new Response(null, { status: 202 });
   const result = msg.method === "initialize"
     ? { protocolVersion: "2025-03-26", capabilities: { tools: {} }, serverInfo: { name: "stub", version: "1" } }
-    : { tools: Array.from({ length: tools }, (_, i) => ({ name: `t${i}`, inputSchema: { type: "object" } })) };
+    : { tools: Array.from({ length: tools }, (_, i) => ({ name: `t${i}`, inputSchema: { type: "object", additionalProperties: false, properties: { a: { type: "string" } } } })) };
   return Response.json({ jsonrpc: "2.0", id: msg.id, result });
 }
 
@@ -84,7 +114,7 @@ const realFetch = globalThis.fetch;
 
 // ── The instance ─────────────────────────────────────────────────────────────
 
-const ENV = ["MUNINN_BOTS_DIR", "MUNINN_PROFILE", "HAIKU_BACKEND", "HAIKU_VERTEX_MODEL", "VERTEX_PROJECT_ID", "VERTEX_REGION", "OPENAI_API_KEY", "NAIS_APP_IMAGE"] as const;
+const ENV = ["MUNINN_BOTS_DIR", "MUNINN_PROFILE", "HAIKU_BACKEND", "HAIKU_VERTEX_MODEL", "VERTEX_PROJECT_ID", "VERTEX_REGION", "OPENAI_API_KEY", "NAIS_APP_IMAGE", "OPENAI_COMPAT_MAX_TOOL_TURNS"] as const;
 const savedEnv = ENV.map((name) => [name, process.env[name]] as const);
 
 let logs: LogRecord[] = [];
@@ -94,13 +124,13 @@ const logText = (r: LogRecord) => r.message.map(String).join("");
 
 type McpEntry = { type?: string; url?: string; command?: string; args?: string[] };
 
-/** `bots`: name → chat model and MCP servers. One bot folder each. */
-function instance(bots: Record<string, { model: string; mcp?: Record<string, McpEntry> }>, helper = "ok-helper") {
+/** `bots`: name → chat model, MCP servers and other config fields. One bot folder each. */
+function instance(bots: Record<string, { model: string; mcp?: Record<string, McpEntry>; config?: object }>, helper = "ok-helper") {
   const dir = testTempDirSync(path.join(tmpdir(), "muninn-self-check-"));
-  for (const [name, { model, mcp }] of Object.entries(bots)) {
+  for (const [name, { model, mcp, config }] of Object.entries(bots)) {
     mkdirSync(path.join(dir, name));
     writeFileSync(path.join(dir, name, "CLAUDE.md"), "# Bot\n");
-    writeFileSync(path.join(dir, name, "config.json"), JSON.stringify({ connector: "openai-compat", model, baseUrl: `${base}/v1` }));
+    writeFileSync(path.join(dir, name, "config.json"), JSON.stringify({ connector: "openai-compat", model, baseUrl: `${base}/v1`, ...config }));
     if (mcp) writeFileSync(path.join(dir, name, ".mcp.json"), JSON.stringify({ mcpServers: mcp }));
   }
   process.env.MUNINN_BOTS_DIR = dir;
@@ -147,12 +177,16 @@ beforeAll(() => {
 });
 beforeEach(async () => {
   calls.length = 0;
+  requests.length = 0;
+  mcpUp = true;
+  toolCache.reset();
   logs = [];
   process.env.MUNINN_PROFILE = "nais"; // the helper router then has no Claude CLI to fall back to
   process.env.HAIKU_BACKEND = "vertex";
   process.env.VERTEX_PROJECT_ID = PROJECT;
   process.env.VERTEX_REGION = "europe-north1";
   process.env.OPENAI_API_KEY = TOKEN;
+  delete process.env.OPENAI_COMPAT_MAX_TOOL_TURNS;
   process.env.NAIS_APP_IMAGE = `registry.example/${PROJECT}/muninn:2026.12.19-abc1234`;
   __resetSelfCheckForTest({ modelMs: 600, mcpMs: 400 });
   await configure({
@@ -162,6 +196,7 @@ beforeEach(async () => {
   });
 });
 afterEach(async () => {
+  await disconnectAll();
   for (const c of hung.splice(0)) try { c.close(); } catch { /* the client is gone */ }
   await reset();
 });
@@ -209,8 +244,7 @@ describe("GET /api/self-check", () => {
     expect(item("helper-model")).toMatchObject({ status: "failed", model: "google/missing-helper", detail: expect.stringContaining("(HTTP 404)") });
     expect(item("chat-model", "nektet")).toMatchObject({ status: "failed", detail: expect.stringContaining("(HTTP 401)") });
     expect(item("chat-model", "henger")).toMatchObject({ status: "failed", detail: expect.stringMatching(/^No answer/) });
-    // The connector asks an empty answer again every 2 s: only the item's own deadline stops it.
-    expect(item("chat-model", "taus")).toMatchObject({ status: "failed", detail: "No answer within 0.6 s." });
+    expect(item("chat-model", "taus")).toMatchObject({ status: "failed", detail: "The model answered with no text." });
     expect(item("chat-model", "frisk").status).toBe("ok");
     expect(item("chat-model", "frisk").durationMs).toBeLessThan(400);
     expect(item("mcp-server", "borte/nede")).toMatchObject({ status: "failed", detail: "Could not connect to the service." });
@@ -315,6 +349,134 @@ describe("GET /api/self-check", () => {
       expect(res).not.toContain("hemmelig-rot");
     } finally {
       unregister();
+    }
+  });
+});
+
+describe("the chat-model item", () => {
+  const kunnskap = { kunnskap: { type: "http", url: `${base}/mcp` } };
+  const ask = async (model: string, rest: { mcp?: Record<string, McpEntry>; config?: object } = { mcp: kunnskap }) => {
+    __resetSelfCheckForTest({ modelMs: 2_000, mcpMs: 400 });
+    requests.length = 0;
+    instance({ alfa: { model, ...rest } });
+    return (await check()).item("chat-model");
+  };
+
+  test("a token limit the model refuses fails: the bot's own value is sent", async () => {
+    expect(await ask("limited-chat", { config: { thinkingMaxTokens: 65_536 } })).toMatchObject({ status: "failed", detail: "The service answered HTTP 400." });
+    expect(requests.map((r) => r.max_tokens)).toEqual([65_536]);
+    expect((await ask("limited-chat", { config: { thinkingMaxTokens: 1_000 } })).status).toBe("ok");
+  });
+
+  test("a model that refuses the bot's tools, or a system message, fails", async () => {
+    expect(await ask("toolless-chat")).toMatchObject({ status: "failed", detail: "The service answered HTTP 400." });
+    expect(await ask("systemless-chat")).toMatchObject({ status: "failed", detail: "The service answered HTTP 400." });
+    expect(calls).not.toContain("mcp tools/call");
+  });
+
+  test("the request is the first one a turn sends, with the tools loaded or not", async () => {
+    const turn = async () => {
+      const [bot] = discoverAllBots();
+      await executePrompt(requests[0]!.messages.at(-1)!.content, CONFIG, bot!, bot!.persona);
+      return requests[1];
+    };
+    for (const turns of ["1", undefined]) {
+      if (turns) process.env.OPENAI_COMPAT_MAX_TOOL_TURNS = turns; else delete process.env.OPENAI_COMPAT_MAX_TOOL_TURNS;
+      toolCache.reset();
+      expect(await ask("ok-chat")).toMatchObject({ status: "ok", detail: "The model answered." });
+      expect(requests).toHaveLength(1);
+      expect(requests[0]!.tools?.map((t) => t.function.name)).toEqual(["t0", "t1"]);
+      expect(requests[0]!.credential).toBe(`Bearer ${TOKEN}`);
+      expect(requests[0]!).toEqual((await turn())!);
+    }
+  });
+
+  test("a connection a turn holds is used and kept, and none is left behind otherwise", async () => {
+    await ask("ok-chat");
+    expect(requests[0]!.tools).toHaveLength(2);
+    expect(isConnected("alfa", "kunnskap")).toBe(false);
+    await loadToolsForBot(discoverAllBots()[0]!);
+    calls.length = 0;
+    await ask("ok-chat");
+    expect(requests[0]!.tools).toHaveLength(2);
+    expect(isConnected("alfa", "kunnskap")).toBe(true);
+    expect(calls.filter((c) => c === "mcp initialize")).toHaveLength(1); // the mcp-server item's ping
+    // A turn keeps its list while every server is connected, also when `.mcp.json` has changed.
+    calls.length = 0;
+    await ask("ok-chat", { mcp: { ...kunnskap, ny: { type: "http", url: `${base}/mcp` } } });
+    expect(requests[0]!.tools).toHaveLength(2);
+    expect(calls.filter((c) => c === "mcp initialize")).toHaveLength(2);
+  });
+
+  test("with one server connected and one down, only the one that is down is asked again", async () => {
+    const mcp = { ...kunnskap, nede: { type: "http", url: refusedUrl } };
+    await ask("ok-chat", { mcp });
+    await loadToolsForBot(discoverAllBots()[0]!);
+    calls.length = 0;
+    expect((await ask("ok-chat", { mcp })).detail).toBe("The model answered. Tools were not sent: nede could not be reached.");
+    expect(requests[0]!.tools).toHaveLength(2);
+    expect(calls.filter((c) => c === "mcp initialize")).toHaveLength(1); // the mcp-server item's ping
+  });
+
+  test("tool servers that cannot be reached are named, and the next turn tries them again", async () => {
+    mcpUp = false;
+    const mcp = { ...kunnskap, henger: { type: "http", url: `${base}/mcp-hang` }, tom: { type: "http", url: `${base}/mcp-empty` } };
+    const note = "Tools were not sent: kunnskap, henger, tom could not be reached.";
+    expect(await ask("ok-chat", { mcp })).toMatchObject({ status: "ok", detail: `The model answered. ${note}` });
+    expect(await ask("missing-chat", { mcp })).toMatchObject({ status: "failed", detail: expect.stringContaining(`(HTTP 404). ${note}`) });
+    mcpUp = true;
+    expect(await ask("ok-chat", { mcp })).toMatchObject({ status: "ok", detail: "The model answered. Tools were not sent: henger could not be reached." });
+    expect(requests[0]!.tools).toHaveLength(2);
+    mcpUp = false;
+    await ask("ok-chat");
+    mcpUp = true;
+    expect((await loadToolsForBot(discoverAllBots()[0]!)).openaiTools).toHaveLength(2);
+  });
+
+  test("an unreadable .mcp.json is said too", async () => {
+    instance({ alfa: { model: "ok-chat" } });
+    writeFileSync(path.join(process.env.MUNINN_BOTS_DIR!, "alfa", ".mcp.json"), "{ half");
+    expect((await check()).item("chat-model")).toMatchObject({ status: "ok", detail: "The model answered. Tools were not sent: the bot's .mcp.json cannot be read." });
+  });
+
+  for (const [model, status, detail] of [
+    ["answers-chat", "ok", "The model answered."],
+    ["calls-chat", "ok", "The model answered with a tool call; no tool was run."],
+    ["reasons-chat", "failed", "The model stopped at its token limit before it answered."],
+    ["thinks-chat", "failed", "The model stopped at its token limit before it answered."],
+    ["thought-chat", "failed", "The model reasoned and gave no answer."],
+    ["filtered-chat", "failed", "The service's content filter stopped the answer."],
+    ["errors-chat", "failed", "The service sent an error instead of an answer."],
+    ["empty-chat", "failed", "The model answered with no text."],
+    ["half-chat", "failed", "The model called a tool with arguments that cannot be read."],
+    ["listed-chat", "failed", "The model called a tool with arguments that cannot be read."],
+    ["unknown-chat", "failed", "The model called a tool it was not offered."],
+  ] as const) {
+    test(`${model}: ${status}, after one request`, async () => {
+      expect(await ask(model)).toMatchObject({ status, detail });
+      expect(requests).toHaveLength(1);
+      expect(calls).not.toContain("mcp tools/call");
+      if (status === "failed") expect(ownLogs()[0]!.properties.errors).toHaveProperty(["chat-model alfa"]);
+      if (model === "errors-chat") expect(JSON.stringify(ownLogs()[0]!.properties.errors)).toContain(PROVIDER_TEXT);
+    });
+  }
+
+  test("a tool call is no answer where the turn's only request forbids one", async () => {
+    process.env.OPENAI_COMPAT_MAX_TOOL_TURNS = "1";
+    expect(await ask("calls-chat")).toMatchObject({ status: "failed", detail: "The model called a tool where the turn's last request must be an answer." });
+  });
+
+  test("another connector keeps its normal path, and the item says what was not tested", async () => {
+    const bin = testTempDirSync(path.join(tmpdir(), "muninn-self-check-bin-"));
+    writeFileSync(path.join(bin, "claude"), `#!/bin/sh\necho '{"type":"result","result":"OK","usage":{"input_tokens":1,"output_tokens":1}}'\n`, { mode: 0o755 });
+    const savedPath = process.env.PATH;
+    process.env.PATH = `${bin}:${savedPath}`;
+    try {
+      expect(await ask("sonnet", { config: { connector: "claude-cli" } })).toMatchObject({
+        status: "ok", detail: "The model answered. Not tested with this connector: the bot's tools and system prompt.",
+      });
+    } finally {
+      process.env.PATH = savedPath;
     }
   });
 });

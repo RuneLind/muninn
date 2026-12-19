@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { callTool, connectToServer, disconnectAll, disconnectServer, isConnected } from "./mcp-tool-caller.ts";
+import { callTool, connectToServer, disconnectAll, disconnectServer, isConnected, listServerTools } from "./mcp-tool-caller.ts";
 import { testTempDirSync } from "../test/temp-dir.ts";
 
 function alive(pid: number): boolean {
@@ -28,6 +28,33 @@ test("a timed-out connect closes the child it spawned", async () => {
   expect(pid).toBeGreaterThan(0);
   expect(alive(pid)).toBe(false);
 }, 10_000);
+
+test("listServerTools closes its own child, also one that never answers, and the pool never holds it", async () => {
+  const dir = testTempDirSync(join(tmpdir(), "muninn-mcp-caller-"));
+  const mcp = (sub: string) => JSON.stringify(Bun.resolveSync(`@modelcontextprotocol/sdk/${sub}`, import.meta.dir));
+  writeFileSync(join(dir, "server.ts"), [
+    `import { McpServer } from ${mcp("server/mcp.js")};`,
+    `import { StdioServerTransport } from ${mcp("server/stdio.js")};`,
+    `const s = new McpServer({ name: "t", version: "1" });`,
+    `s.tool("ping", async () => ({ content: [{ type: "text", text: "pong" }] }));`,
+    `await s.connect(new StdioServerTransport());`,
+  ].join("\n"));
+  const child = (name: string, command: string) => ({ command: "/bin/sh", args: ["-c", `echo $$ > ${join(dir, name)}; exec ${command}`] });
+  const bot = `caller-test-${crypto.randomUUID()}`;
+
+  const listed = listServerTools(bot, "t", child("good", `'${process.execPath}' '${join(dir, "server.ts")}'`), dir, 8_000);
+  expect((await listed).map((t) => t.name)).toEqual(["ping"]);
+  const start = performance.now();
+  await expect(listServerTools(bot, "t", child("mute", "sleep 30"), dir, 500)).rejects.toThrow(/timed out/);
+  expect(performance.now() - start).toBeLessThan(1_500);
+
+  expect(isConnected(bot, "t")).toBe(false);
+  for (const name of ["good", "mute"]) {
+    const pid = Number(readFileSync(join(dir, name), "utf8").trim());
+    for (let i = 0; i < 600 && alive(pid); i++) await Bun.sleep(10);
+    expect(alive(pid), name).toBe(false);
+  }
+}, 20_000);
 
 test("a connection whose child dies, or that is disconnected, is no longer reported connected", async () => {
   const dir = testTempDirSync(join(tmpdir(), "muninn-mcp-caller-"));
