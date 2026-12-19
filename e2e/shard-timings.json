@@ -17,6 +17,7 @@
     "inspector.spec.ts": 0.4,
     "jira-card.spec.ts": 0,
     "plans-write.spec.ts": 13.2,
+    "pod-first-minute.spec.ts": 24,
     "session-expiry.spec.ts": 20.9,
     "shared-event-stream.spec.ts": 1.9,
     "summaries-delete.spec.ts": 8.1,

@@ -7,7 +7,7 @@ import { chatState, roleToSender, type ConversationType } from "./state.ts";
 import { processChatMessage } from "./processor.ts";
 import { failureSentence } from "../ai/failure-text.ts";
 import { renderChatPage } from "./views/page.ts";
-import { listThreads, createThread, deleteThreadById, getThreadById, updateThreadConnector, setThreadAutoRespondPaused } from "../db/threads.ts";
+import { ensureDefaultThread, listThreads, createThread, deleteThreadById, getThreadById, updateThreadConnector, setThreadAutoRespondPaused } from "../db/threads.ts";
 import { listConnectors, getConnector } from "../db/connectors.ts";
 import { getChatPreferences, setPreferredConnector, getBotDefaultUser, setBotDefaultUser } from "../db/chat-preferences.ts";
 import { getSimMessages, getLastResponseMeta, getMostRecentPeerIdForThread, saveMessage, getMessageById } from "../db/messages.ts";
@@ -40,6 +40,7 @@ import { resolveWikiRequest } from "../wiki/registry.ts";
 import { getWikiIndex } from "../wiki/store.ts";
 import { isModelWikiRoot, isReadonlyWikiRoot } from "../wiki/readonly.ts";
 import { readonlyCandidateRoot } from "../dashboard/routes/wiki-egress.ts";
+import { quizNavHref } from "../dashboard/routes/wiki-quiz.ts";
 
 const log = getLog("chat");
 
@@ -138,7 +139,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
 
   // Serve the chat UI page
   app.get("/", async (c) => {
-    return c.html(await renderChatPage({ role: sessionRole(c), authProvider: sessionIdentity(c)?.provider ?? null }));
+    return c.html(await renderChatPage({ role: sessionRole(c), authProvider: sessionIdentity(c)?.provider ?? null, quizHref: await quizNavHref(config, sessionRole(c)) }));
   });
 
   // Knowledge viewable collections config for index document links
@@ -166,6 +167,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       // (`GET /api/wiki/share/presets`) which resolves the shipped defaults too —
       // this payload never could have served it.
       prompts: stripSharePrompts(b.prompts),
+      welcome: b.welcome ?? null,
       hivemindNamespaceCount: b.hivemind?.enabled ? b.hivemind.namespaces.length : 0,
     }));
     let connectors: Awaited<ReturnType<typeof listConnectors>> = [];
@@ -496,14 +498,29 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
 
   // List threads for a user+bot (excludes slack: threads, and a wiki page's
   // Discuss thread once «Start over» closed it: it lives on in the page's
-  // «Earlier discussions»; the client groups the open ones under «Wiki»)
+  // «Earlier discussions»; the client groups the open ones under «Wiki»).
+  //
+  // A signed-in user with nothing to list gets their «main» thread here, or a
+  // first visit has no thread to type in. Only their own (an admin reading
+  // somebody else's list creates nothing), only for a served bot, and never
+  // with auth off.
   app.get("/threads/:userId/:botName", async (c) => {
     const own = requireOwnUser(c, c.req.param("userId"));
     if (!own.ok) return own.response;
     const userId = own.userId!;
     const botName = c.req.param("botName");
-    const allThreads = await listThreads(userId, botName);
-    const threads = allThreads.filter((t) => !t.name.startsWith("slack:") && !(t.kind === "wiki" && t.closedAt !== undefined));
+    const listed = async () =>
+      (await listThreads(userId, botName)).filter((t) => !t.name.startsWith("slack:") && !(t.kind === "wiki" && t.closedAt !== undefined));
+    let threads = await listed();
+    if (threads.length === 0 && sessionIdentity(c)?.userId === userId && botConfigs.some((b) => b.name === botName)) {
+      try {
+        await ensureDefaultThread(userId, botName);
+      } catch (err) {
+        // Two first visits at once can meet on the one-active-thread index; the other's thread is listed below.
+        log.warn("Default thread for {botName} not created: {error}", { botName, error: err instanceof Error ? err.message : String(err) });
+      }
+      threads = await listed();
+    }
     return c.json({ threads });
   });
 

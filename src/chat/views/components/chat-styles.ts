@@ -751,6 +751,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       text-transform: uppercase;
       color: var(--text-muted);
     }
+    .chat-link-notice { padding: 8px 16px; border-bottom: 1px solid var(--border-primary); background: var(--bg-panel); color: var(--text-primary); font-size: 13px; }
     /* A wiki thread's page bar, Explain chip and Continue (wiki-thread-bar.ts). */
     /* Stacked above .chat-body (its request curtain is z-index 10) so the
        Earlier discussions popover lies over the messages. */
@@ -895,6 +896,16 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       gap: 8px;
       background: var(--bg-panel);
     }
+    .chat-privacy-note {
+      padding: 8px 16px;
+      border-top: 1px solid var(--border-primary);
+      background: var(--bg-panel);
+      color: var(--text-muted);
+      font-size: 12px;
+    }
+    .chat-privacy-note + .chat-input { border-top: none; padding-top: 0; }
+    /* Text as in .msg-body: formatWebHtml separates paragraphs by newlines alone. */
+    .chat-welcome { padding: 24px; font-size: 14px; line-height: 1.6; max-width: 720px; white-space: pre-wrap; word-wrap: break-word; color: var(--chat-assistant-text); }
     .chat-input textarea {
       flex: 1;
       background: var(--bg-surface);

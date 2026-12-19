@@ -1614,31 +1614,65 @@ let currentLinkTexts: readonly string[] | undefined;
 /** `opts.wikiLinkSources` for the call in progress. */
 let currentLinkSources: readonly string[] | undefined;
 
+/** What {@link waitingLaneCards} reads of the page parse: each DecisionLog
+ *  id's state and the ids two `<Question>` blocks share. */
+export interface LaneCardsPage {
+  states: ReadonlyMap<string, QuestionState>;
+  duplicates: ReadonlySet<string>;
+}
+
+/** One `<Question>` with an id, as {@link waitingLaneCards} found it. */
+export interface LaneCardSite {
+  id: string;
+  block: ComponentBlock;
+  /** The `children` of every `<Lane>` the card is written inside, outermost first. */
+  lanes: Block[][];
+  /** Written inside a settled section (`isSettledSection`). */
+  settledSection: boolean;
+  /** How many `<Question>` blocks with this id come before it. */
+  nth: number;
+}
+
+/** The waiting-lane half of D13, with no module state: which live waiting lane
+ *  takes which open `<Question>` card. The reader's pre-pass (`laneCardsFor`)
+ *  and lint's `question-no-lane` both call it, so the check reports what the
+ *  reader draws. */
+export interface WaitingLaneCards {
+  /** Every card with an id that is not duplicated, first block per id, in source order. */
+  questions: Map<string, LaneCardSite>;
+  /** Every `<Question>` with an id, duplicates included, in source order. */
+  cards: LaneCardSite[];
+  /** Every `<NextMoves>` outside a settled section, in source order. */
+  nextMoves: ComponentBlock[];
+  /** The waiting lanes of {@link nextMoves}, each with its block. */
+  waiting: (NextMovesLane & { block: ComponentBlock })[];
+  /** Lane `children` → the cards it takes, in item order. */
+  byLane: Map<Block[], ComponentBlock[]>;
+  /** Question id → the block and lane that took its card, in take order. */
+  taken: Map<string, { block: ComponentBlock; lane: Block[] }>;
+}
+
 /**
  * The pre-pass behind D13: the first waiting lane (in document order) whose
  * open items name a `<Question>` on the page takes that card. A duplicated id
  * stays where it is (its card is read-only), and so does a card written inside
  * a lane that names it. A `<NextMoves>` in a settled section
  * (`isSettledSection`) takes no card: its lanes are history, as in
- * `countedNextMovesLanes`.
- *
- * A decided or closed card goes to no waiting lane: the page's first live
- * `<NextMoves>` with a lane takes it into its render-only «Avklart» lane
- * (settled questions plan, D1, D10) — unless it sits in a settled section or
- * inside a lane, where it stays. A page with no such block gets an empty one,
- * spliced into `blocks`, so deleting a page's last lane does not unfold its
- * decided cards and they leave the same pointer lines.
+ * `countedNextMovesLanes`. Mutates nothing; the lane objects carry their block.
  */
-function laneCardsFor(blocks: Block[], page: QuestionPage): LaneCards {
-  const questions = new Map<string, { block: ComponentBlock; lanes: Block[][]; settledSection: boolean }>();
+export function waitingLaneCards(blocks: Block[], page: LaneCardsPage): WaitingLaneCards {
+  const questions = new Map<string, LaneCardSite>();
+  const cards: LaneCardSite[] = [];
   const nextMoves: ComponentBlock[] = [];
   const walk = (bs: Block[], lanes: Block[][], settled: boolean) => {
     for (const b of bs) {
       if (b.type !== "component") continue;
       if (b.name === "Question") {
         const id = parseQuestionAttrs(b.attrs).id;
-        if (id !== null && !page.duplicates.has(id) && !questions.has(id)) {
-          questions.set(id, { block: b, lanes, settledSection: settled });
+        if (id !== null) {
+          const site = { id, block: b, lanes, settledSection: settled, nth: cards.filter((c) => c.id === id).length };
+          cards.push(site);
+          if (!page.duplicates.has(id) && !questions.has(id)) questions.set(id, site);
         }
       }
       if (b.name === "NextMoves" && !settled) nextMoves.push(b);
@@ -1658,26 +1692,62 @@ function laneCardsFor(blocks: Block[], page: QuestionPage): LaneCards {
   for (const lane of waiting) {
     for (const id of named(lane)) if (questions.get(id)!.lanes.includes(lane.children)) stays.add(id);
   }
-  const out: LaneCards = { byLane: new Map(), moved: new Map(), settled: new Map(), stubs: new Map() };
-  /** Question id → the `<NextMoves>` block whose lane took its card, and that lane. */
-  const takenBy = new Map<string, ComponentBlock>();
-  const takenLane = new Map<string, Block[]>();
-  const take = (id: string, block: ComponentBlock, lane: Block[], list: ComponentBlock[]) => {
-    out.moved.set(id, ""); // the anchor is given below, once every card is taken
-    takenBy.set(id, block);
-    takenLane.set(id, lane);
-    list.push(questions.get(id)!.block);
-  };
+  const byLane = new Map<Block[], ComponentBlock[]>();
+  const taken = new Map<string, { block: ComponentBlock; lane: Block[] }>();
   for (const lane of waiting) {
     for (const item of lane.items) {
       for (const id of namedQuestionIds(item, questions.keys())) {
-        if (stays.has(id) || out.moved.has(id) || isSettled(id)) continue;
-        const list = out.byLane.get(lane.children) ?? [];
-        out.byLane.set(lane.children, list);
-        take(id, lane.block, lane.children, list);
+        if (stays.has(id) || taken.has(id) || isSettled(id)) continue;
+        const list = byLane.get(lane.children) ?? [];
+        byLane.set(lane.children, list);
+        list.push(questions.get(id)!.block);
+        taken.set(id, { block: lane.block, lane: lane.children });
       }
     }
   }
+  return { questions, cards, nextMoves, waiting, byLane, taken };
+}
+
+/** The open `<Question>` cards no live waiting lane holds, in source order:
+ *  not taken by one ({@link waitingLaneCards}) and not written inside one. A
+ *  duplicated id's cards stay where they are written, each judged there. Lint's
+ *  `question-no-lane`; its parity test holds it to the reader's HTML. */
+export function cardsOutsideWaitingLanes(blocks: Block[], page: LaneCardsPage): LaneCardSite[] {
+  const w = waitingLaneCards(blocks, page);
+  const live = new Set(w.waiting.map((l) => l.children));
+  return w.cards.filter(
+    (c) =>
+      (page.states.get(c.id)?.kind ?? "open") === "open" &&
+      !(w.questions.get(c.id) === c && w.taken.has(c.id)) &&
+      !c.lanes.some((l) => live.has(l)),
+  );
+}
+
+/**
+ * The reader's whole D13 pre-pass: {@link waitingLaneCards}, then the settled
+ * cards and the anchors.
+ *
+ * A decided or closed card goes to no waiting lane: the page's first live
+ * `<NextMoves>` with a lane takes it into its render-only «Avklart» lane
+ * (settled questions plan, D1, D10) — unless it sits in a settled section or
+ * inside a lane, where it stays. A page with no such block gets an empty one,
+ * spliced into `blocks`, so deleting a page's last lane does not unfold its
+ * decided cards and they leave the same pointer lines.
+ */
+function laneCardsFor(blocks: Block[], page: QuestionPage): LaneCards {
+  const { questions, nextMoves, byLane, taken } = waitingLaneCards(blocks, page);
+  const isSettled = (id: string) => (page.states.get(id)?.kind ?? "open") !== "open";
+  const out: LaneCards = { byLane, moved: new Map(), settled: new Map(), stubs: new Map() };
+  /** Question id → the `<NextMoves>` block whose lane took its card, and that lane. */
+  const takenBy = new Map<string, ComponentBlock>();
+  const takenLane = new Map<string, Block[]>();
+  const take = (id: string, block: ComponentBlock, lane: Block[], list?: ComponentBlock[]) => {
+    out.moved.set(id, ""); // the anchor is given below, once every card is taken
+    takenBy.set(id, block);
+    takenLane.set(id, lane);
+    list?.push(questions.get(id)!.block);
+  };
+  for (const [id, t] of taken) take(id, t.block, t.lane);
   // A block with no lane renders as plain markdown, so it has no lane list to
   // add the «Avklart» lane to.
   const settledIds = [...questions].filter(([id, q]) => isSettled(id) && !q.settledSection && q.lanes.length === 0).map(([id]) => id);
