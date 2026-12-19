@@ -23,6 +23,8 @@ export interface TimingMetadata {
   outputTokens?: number;
   model?: string;
   numTurns?: number;
+  /** On `message_in` / `message_out`: what a thread delete finds the row by. */
+  threadId?: string;
   /** Extra metadata (e.g. Slack channel name) */
   [key: string]: unknown;
 }

@@ -29,7 +29,7 @@ const { runScheduledTasksFromList } = await import("../scheduler/task-executor.t
 const { runGoalRemindersFromList, runGoalCheckinsFromList } = await import("../scheduler/goal-runner.ts");
 const { createReactionHandler } = await import("../bot/reaction-handler.ts");
 const { getDb } = await import("../db/client.ts");
-const { getMessageByTelegramId } = await import("../db/messages.ts");
+const { getMessageByTelegramId, saveMessage } = await import("../db/messages.ts");
 const { saveWatcher, getWatcherById } = await import("../db/watchers.ts");
 const { saveScheduledTask, getScheduledTaskById } = await import("../db/scheduled-tasks.ts");
 const { saveGoal, getGoalById } = await import("../db/goals.ts");
@@ -114,6 +114,15 @@ describe("a reaction in another bot's chat with the same ids", () => {
     expect(await votes()).toEqual([{ value: 1, bot_name: bot.name }]);
     await react("otherbot");
     expect(await votes()).toEqual([{ value: 1, bot_name: bot.name }]);
+  });
+
+  test("lands on each bot's own row when both have one", async () => {
+    await runWatcher({});
+    await saveMessage({ userId: USER, botName: "otherbot", role: "assistant", content: "An invented reply", telegramChatId: USER, telegramMessageId: 701 });
+    await react(bot.name, "👍");
+    await react("otherbot", "👎");
+    const rows = await getDb()`SELECT m.bot_name, f.value FROM message_feedback f JOIN messages m ON m.id = f.message_id ORDER BY f.value`;
+    expect([...rows].map((r) => ({ ...r }))).toEqual([{ bot_name: "otherbot", value: -1 }, { bot_name: bot.name, value: 1 }]);
   });
 });
 

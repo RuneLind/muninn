@@ -8,6 +8,7 @@ import { configure, reset, type LogRecord } from "@logtape/logtape";
 import {
   RETENTION_CLEANUP_STATEMENT_TIMEOUT_MS,
   RETENTION_CLEANUP_STOP_WAIT_MS,
+  chatTextRetentionWarnings,
   retentionCleanupBootLine,
   runRetentionCleanup,
   startRetentionCleanup,
@@ -26,7 +27,9 @@ const CONFIG = {
   tracingRetentionDays: 7,
   promptSnapshotsRetentionDays: 3,
   promptSnapshotsCaptureRetentionDays: 90,
+  chatTextRetention: { days: null, refused: null },
 };
+const WITH_CHAT = { ...CONFIG, chatTextRetention: { days: 30, refused: null } };
 
 function recordingDeps(overrides: Partial<Record<keyof RetentionCleanupDeps, () => Promise<number>>> = {}) {
   const calls: string[] = [];
@@ -44,6 +47,10 @@ function recordingDeps(overrides: Partial<Record<keyof RetentionCleanupDeps, () 
     cleanupOldSnapshots: make("cleanupOldSnapshots"),
     cleanupThreadCitations: make("cleanupThreadCitations"),
     cleanupOldStaleVerdicts: make("cleanupOldStaleVerdicts"),
+    cleanupOldMessages: make("cleanupOldMessages"),
+    cleanupOldMessageActivity: make("cleanupOldMessageActivity"),
+    cleanupOldJiraDrafts: make("cleanupOldJiraDrafts"),
+    clearOldSearchQuestions: make("clearOldSearchQuestions"),
   } as unknown as RetentionCleanupDeps;
   return { deps, calls, args };
 }
@@ -77,12 +84,16 @@ describe("runRetentionCleanup", () => {
       cleanupOldSnapshots: async (_w, opts) => ((seen.snapshots = opts), 0),
       cleanupThreadCitations: async (_d, opts) => ((seen.citations = opts), 0),
       cleanupOldStaleVerdicts: async (_d, opts) => ((seen.verdicts = opts), 0),
+      cleanupOldMessages: async (_d, opts) => ((seen.messages = opts), 0),
+      cleanupOldMessageActivity: async (_d, opts) => ((seen.activity = opts), 0),
+      cleanupOldJiraDrafts: async (_d, opts) => ((seen.drafts = opts), 0),
+      clearOldSearchQuestions: async (_d, opts) => ((seen.questions = opts), 0),
     };
-    await runRetentionCleanup(CONFIG, deps);
+    await runRetentionCleanup(WITH_CHAT, deps);
     const bound = { statementTimeoutMs: RETENTION_CLEANUP_STATEMENT_TIMEOUT_MS };
     // The deletes also get the stop flag, checked between their batches.
     const withStop = { ...bound, shouldStop: expect.any(Function) };
-    expect(seen).toEqual({ harvest: bound, traces: withStop, snapshots: withStop, citations: withStop, verdicts: withStop });
+    expect(seen).toEqual({ harvest: bound, traces: withStop, snapshots: withStop, citations: withStop, verdicts: withStop, messages: withStop, activity: withStop, drafts: withStop, questions: withStop });
     expect(RETENTION_CLEANUP_STATEMENT_TIMEOUT_MS).toBe(300_000);
   });
 
@@ -155,10 +166,58 @@ describe("runRetentionCleanup", () => {
     for (const l of lines) expect(l.properties).toEqual({ count: 1 });
   });
 
-  test("the boot line names every window", () => {
-    expect(retentionCleanupBootLine(CONFIG)).toBe(
-      "Retention cleanup on (hourly): traces and thread citations 7 day(s), chat prompt snapshots 3, capture snapshots 90, stale verdicts 90",
-    );
+  test("the boot line names every window, and says when chat text is kept", () => {
+    const rest = "Retention cleanup on (hourly): traces and thread citations 7 day(s), chat prompt snapshots 3, capture snapshots 90, stale verdicts 90, ";
+    expect(retentionCleanupBootLine(CONFIG)).toBe(`${rest}chat text off (kept forever)`);
+    expect(retentionCleanupBootLine(WITH_CHAT)).toBe(`${rest}chat text 30`);
+  });
+
+  test("a window that deletes nothing is warned about: 0, or a window on an instance whose cleanup is off", () => {
+    expect(chatTextRetentionWarnings(CONFIG, true)).toEqual([]);
+    expect(chatTextRetentionWarnings(WITH_CHAT, true)).toEqual([]);
+    expect(chatTextRetentionWarnings(CONFIG, false)).toEqual([]);
+    expect(chatTextRetentionWarnings({ ...CONFIG, chatTextRetention: { days: null, refused: "0" } }, true)).toEqual([expect.stringContaining("CHAT_TEXT_RETENTION_DAYS=0")]);
+    expect(chatTextRetentionWarnings(WITH_CHAT, false)).toEqual([expect.stringContaining("SCHEDULER_ENABLED=false")]);
+  });
+
+  test("a trace or chat-snapshot window above the chat-text window is warned about, with both numbers; an equal one is not", () => {
+    const warnings = (over: Partial<typeof CONFIG>, started = true) => chatTextRetentionWarnings({ ...WITH_CHAT, ...over }, started);
+    expect(warnings({ tracingRetentionDays: 30, promptSnapshotsRetentionDays: 30 })).toEqual([]);
+    expect(warnings({ tracingRetentionDays: 31 })).toEqual([expect.stringMatching(/TRACING_RETENTION_DAYS=31 .*CHAT_TEXT_RETENTION_DAYS=30/)]);
+    expect(warnings({ promptSnapshotsRetentionDays: 45 })).toEqual([expect.stringMatching(/PROMPT_SNAPSHOTS_RETENTION_DAYS=45 .*CHAT_TEXT_RETENTION_DAYS=30/)]);
+    expect(warnings({ tracingRetentionDays: 31, promptSnapshotsRetentionDays: 45 })).toHaveLength(2);
+    expect(warnings({ tracingRetentionDays: 31 }, false)).toEqual([expect.stringContaining("SCHEDULER_ENABLED=false")]);
+    expect(chatTextRetentionWarnings({ ...CONFIG, tracingRetentionDays: 9999 }, true)).toEqual([]);
+  });
+
+  test("chat text: every step gets the window, last in the pass; with no window none is called", async () => {
+    const on = recordingDeps();
+    await runRetentionCleanup(WITH_CHAT, on.deps);
+    const steps = ["cleanupOldMessages", "cleanupOldMessageActivity", "cleanupOldJiraDrafts", "clearOldSearchQuestions"];
+    expect(on.calls.slice(-4)).toEqual(steps);
+    expect(steps.map((s) => on.args[s])).toEqual([30, 30, 30, 30]);
+    const off = recordingDeps();
+    await runRetentionCleanup(CONFIG, off.deps);
+    expect(off.calls.filter((c) => steps.includes(c))).toEqual([]);
+  });
+
+  test("a failing message delete is logged with its committed count, and the steps after it still run", async () => {
+    const records = await capture();
+    const { deps, calls } = recordingDeps({
+      cleanupOldMessages: async () => {
+        throw new BatchedDeleteError(5000, new Error("fk boom"));
+      },
+    });
+    await runRetentionCleanup(WITH_CHAT, deps);
+    expect(calls.slice(-3)).toEqual(["cleanupOldMessageActivity", "cleanupOldJiraDrafts", "clearOldSearchQuestions"]);
+    expect(records.some((r) => r.level === "error" && r.properties.error === "fk boom" && r.properties.count === 5000)).toBe(true);
+  });
+
+  test("a stop during the message delete skips the steps after it", async () => {
+    let stopped = false;
+    const { deps, calls } = recordingDeps({ cleanupOldMessages: async () => ((stopped = true), 0) });
+    await runRetentionCleanup(WITH_CHAT, deps, () => stopped);
+    expect(calls.at(-1)).toBe("cleanupOldMessages");
   });
 });
 

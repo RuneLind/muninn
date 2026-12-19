@@ -106,8 +106,9 @@ export async function setTelegramMessageId(
 }
 
 /** Resolve a Telegram reaction target (chat_id, message_id) back to the message of
- *  `botName` it belongs to: in private chats two bots can share both ids. Returns null when the reaction is on an untracked message
- *  (e.g. the user's own message, or a reply we never stamped). */
+ *  `botName` it belongs to: in private chats two bots can share both ids. Returns
+ *  null when the reaction is on an untracked message (e.g. the user's own message,
+ *  or a reply we never stamped). */
 export async function getMessageByTelegramId(
   botName: string,
   chatId: number,
