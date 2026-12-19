@@ -930,3 +930,15 @@ test("a notice whose sender dies every time ends after five, with one activity e
   expect(activity).toEqual([expect.stringMatching(/^error: 1 alert\(s\) were not delivered, and .*notice/)]);
   expect(await hasDigestWork(bot(), () => june(10, "12:00"))).toBe(false);
 });
+
+test("a claim and a notice are given up only after grammY's own request timeout", async () => {
+  await hold(june(10, "07:30"), ["a1"]);
+  await getDb()`UPDATE held_alerts SET failed_at = now(), last_error = 'invented', attempts = 5`;
+  const sweep = spyOn(heldAlerts, "failStaleHeldAlerts");
+  const reserve = spyOn(heldAlerts, "reserveFailureNotice");
+  await tick(june(10, "09:00"));
+  const waits = [sweep.mock.calls[0]![1], reserve.mock.calls[0]![2]];
+  sweep.mockRestore();
+  reserve.mockRestore();
+  for (const ms of waits) expect(ms).toBeGreaterThan(500_000); // `timeoutSeconds`, which nothing here sets
+});

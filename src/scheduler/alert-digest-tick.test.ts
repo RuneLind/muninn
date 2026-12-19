@@ -131,6 +131,17 @@ test("a tick whose only work is a due digest gets a trace, and an idle one does 
   expect(sent.length).toBe(1);
 });
 
+test("a watcher's span counts held alerts with the switch on, and has no such field with it off", async () => {
+  const spans = () => getDb()`SELECT attributes FROM traces WHERE name = 'watcher:news' AND duration_ms IS NOT NULL ORDER BY started_at`;
+  const counts = { type: "news", alertsFound: 1, alertsSilent: 0, modelCalls: 0 };
+  for (const [i, [bot, expected]] of ([[OFF, { ...counts, alertsSent: 1 }], [ON, { ...counts, alertsSent: 0, alertsHeld: 1 }]] as const).entries()) {
+    await saveWatcher(makeWatcher({ userId: USER, botName: "harbourbot", type: "news" }));
+    await runSchedulerTick(api, config, bot);
+    for (let n = 0; n < 100 && (await spans()).length <= i; n++) await Bun.sleep(20);
+    expect((await spans())[i]!.attributes).toEqual(expected);
+  }
+});
+
 describe("the digest step's span", () => {
   const refused = (code: number) =>
     new GrammyError("Call to 'sendMessage' failed!", { ok: false, error_code: code, description: `invented ${code}`, parameters: {} }, "sendMessage", {});

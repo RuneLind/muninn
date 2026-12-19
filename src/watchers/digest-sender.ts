@@ -67,7 +67,7 @@ export interface DigestStepResult {
   error?: string;
 }
 
-/** Whether {@link sendDueDigests} has work now. Two or three small queries on an idle minute. */
+/** Whether {@link sendDueDigests} has work now. Three small queries on an idle minute. */
 export async function hasDigestWork(botConfig: BotConfig, clock: Clock = Date.now): Promise<boolean> {
   return (await dueOwners(botConfig, clock())).length > 0;
 }

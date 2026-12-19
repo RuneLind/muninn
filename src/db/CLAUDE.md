@@ -94,7 +94,7 @@ A transaction that locks rows in more than one of these tables, or several rows 
 
 ## Chat-text retention (chat-text-retention.ts)
 
-With `CHAT_TEXT_RETENTION_DAYS` set, the hourly cleanup (`src/scheduler/retention-cleanup.ts`) deletes by `created_at`: every `messages` row, the `message_in`/`message_out` rows of `activity_log`, and `jira_drafts`. It also sets `search_signals.query` to NULL, by when the search ran (`span_started_at`, else `created_at`); that row stays for its numbers, and because a deleted one would be harvested again while its trace exists. The chat state in memory drops its old messages too. Unset does none of this. A thread keeps its row and opens empty.
+With `CHAT_TEXT_RETENTION_DAYS` set, the hourly cleanup (`src/scheduler/retention-cleanup.ts`) deletes by `created_at`: every `messages` row, the `message_in`/`message_out` rows of `activity_log`, and `jira_drafts`. Sent and failed `held_alerts` rows go by `queued_at`, after this window or 90 days, whichever is shorter. It also sets `search_signals.query` to NULL, by when the search ran (`span_started_at`, else `created_at`); that row stays for its numbers, and because a deleted one would be harvested again while its trace exists. The chat state in memory drops its old messages too. Unset does none of this, apart from the 90 days of `held_alerts`. A thread keeps its row and opens empty.
 
 `src/scheduler/chat-text-guard.test.ts` plants a marker through the real writers and searches every column of every table after a sweep. Its `KEPT` list names each column that may still hold chat text; a new writer of chat text goes into its `plant()`.
 

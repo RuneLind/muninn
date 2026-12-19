@@ -802,7 +802,7 @@ export async function runWatchers(api: Api, botConfig: BotConfig, traceContext?:
       // trace link opens the whole tick — coarser than chat's per-request link,
       // but the only handle in scope here.
       agentStatus.completeRequest(requestId, { traceId: wt?.traceId, ...usageMeta });
-      wt?.finish("ok", { type: watcher.type, alertsFound: alerts.length, alertsSent: atOnce.length, alertsHeld: held.length, alertsSilent: silentAlerts.length, ...usageMeta, ...callMeta, ...(forced && { manualTrigger: true }) });
+      wt?.finish("ok", { type: watcher.type, alertsFound: alerts.length, alertsSent: atOnce.length, ...(digestOn && { alertsHeld: held.length }), alertsSilent: silentAlerts.length, ...usageMeta, ...callMeta, ...(forced && { manualTrigger: true }) });
     } catch (err) {
       if (requestId) agentStatus.clearRequest(requestId);
       // Stamp whatever the run DID spend before it failed. A checker can fail long

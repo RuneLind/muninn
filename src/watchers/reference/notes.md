@@ -431,7 +431,7 @@ Off unless the bot's `config.json` has `alertDigest.slots`. With it on, `alertRo
 | `now-silent` | an X or Anthropic row with `interval_ms` of 7 days or more, sent whole without sound |
 | `held` | everything else: a row in `held_alerts`, no Telegram message and no `messages` row |
 
-`runWatchers` stores the held alerts before it sends the others. When storing fails, all go out at once in one message. When the at-once send fails, the run fails as before, but its held and silent alerts stay recorded as notified, by id and `trackingIds` only: the model rewords mails, so an unsent one can get a held one's content hash on the next run. Those ids are written right after the hold (`recordNotifiedIds`), before the send, so a run that is cut does not hold or send them again. A row with `slackChannels` posts every alert to Slack at once, whatever the Telegram side does.
+`runWatchers` stores the held alerts before it sends the others. When storing fails, all go out at once in one message. When the at-once send fails, the run fails as before, but its held and silent alerts stay recorded as notified, by id and `trackingIds` only: the model rewords mails, so an unsent one can get a held one's content hash on the next run. Those ids are written right after the hold (`recordNotifiedIds`), before the send, so a run that is cut does not hold or send them again. The exception is an X row with `dedupByTweetId: false`: its block has a new id each run, so its posts are held a second time. A row with `slackChannels` posts every alert to Slack at once, whatever the Telegram side does, except in quiet hours.
 
 `runSchedulerTick` asks `hasDigestWork` on every tick of every bot, also without the switch, and calls `sendDueDigests` after the tasks and goals and before the watchers. After a step with work it reads the due watchers again, because a later tick may have run them. Per owner:
 
@@ -828,7 +828,7 @@ under **`source:health`**, so there is no migration.
     its bookkeeping when the alert is *built*, long before the runner delivers it. A
     `withWatcherTimeout` rejection or a transient Telegram error after that write swallows
     the alert **and** the record of it, silencing the source for another full window. The
-    runner writes `last_notified_ids` only *after* a successful send, so an undelivered
+    runner writes `last_notified_ids` only *after* a successful send or a hold, so an undelivered
     alert is simply re-emitted next run.
   - **The id (`healthAlertId`) must be stable within an episode and distinct across
     episodes**: `watcher-health:<watcher>:<key>:<lastOkAt|never>:<nagBucket>`. Keying on
@@ -1763,7 +1763,8 @@ losing them (the 2026-07-23 huginn-jarvis incident).
   hour-9 sweeper forever). `wiki-committer` is in the runner's
   `QUIET_HOURS_RUN_EXEMPT` set (`isQuietHoursRunExempt`) — during quiet hours the
   checker RUNS (commits + logs activity) but its Telegram/Slack **alert send is
-  suppressed** (the alert still persists in-thread + activity-logs, so the sweep
+  suppressed** (the alert still persists in-thread, or is held for the next digest
+  with the switch on, + activity-logs, so the sweep
   stays auditable without an overnight ping). Every other watcher type keeps the
   original whole-run quiet-hours skip.
 - **Seed**: `bun scripts/setup-wiki-committer.ts [--apply]` — daily interval
