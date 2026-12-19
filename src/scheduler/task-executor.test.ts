@@ -135,7 +135,7 @@ const config = { claudeModel: "claude-sonnet-cfg", tracingCaptureToolOutputs: fa
 
 // A fake grammy Api — sendMessage optionally throws.
 let sendThrows = false;
-const api = { sendMessage: mock(async () => { if (sendThrows) throw new Error("telegram boom"); }) } as any;
+const api = { sendMessage: mock(async () => { if (sendThrows) throw new Error("telegram boom"); return { message_id: 1 }; }) } as any;
 
 function makeTask(overrides: Partial<ScheduledTask>): ScheduledTask {
   return {
