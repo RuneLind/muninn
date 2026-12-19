@@ -23,7 +23,10 @@ import type { AuthRole } from "../../auth/role.ts";
 import type { IdentityProvider } from "../../auth/introspect.ts";
 import { wsRetryScript, WS_STALLED_NOTICE_ID, WS_STALLED_NOTICE_TEXT } from "./components/ws-retry.ts";
 
-export async function renderChatPage(opts?: { role?: AuthRole | null; authProvider?: IdentityProvider | null }): Promise<string> {
+/** Above the message box for role `user`. */
+export const CHAT_PRIVACY_NOTE = "Ikke lim inn fødselsnummer eller andre personopplysninger.";
+
+export async function renderChatPage(opts?: { role?: AuthRole | null; authProvider?: IdentityProvider | null; quizHref?: string | null }): Promise<string> {
   const [webFormatScript, helpersScript, inspectorScript, jiraEntryBundle, jiraCardBundle] =
     await Promise.all([
       webFormatClientScript(),
@@ -49,7 +52,7 @@ export async function renderChatPage(opts?: { role?: AuthRole | null; authProvid
   </style>
 </head>
 <body>
-  ${renderNav("chat", { headerLeftExtra: agentStatusHtml() + botSelectorHtml(), role: opts?.role })}
+  ${renderNav("chat", { headerLeftExtra: agentStatusHtml() + botSelectorHtml(), role: opts?.role, quizHref: opts?.quizHref })}
 
   <div class="sim-layout">
     <!-- Left: Threads sidebar -->
@@ -82,14 +85,16 @@ export async function renderChatPage(opts?: { role?: AuthRole | null; authProvid
         <span class="chat-status" id="chatStatus"></span>
       </div>
       <div class="chat-wiki-bar" id="chatWikiBar" hidden></div>
+      <div class="chat-link-notice" id="chatLinkNotice" role="status" hidden></div>
       <div class="chat-body">
         ${requestProgressHtml()}
         <div class="chat-messages" id="chatMessages">
           <div class="empty-state">Select a thread from the sidebar</div>
         </div>
       </div>
+      ${opts?.role === "user" ? `<div class="chat-privacy-note" id="chatPrivacyNote">${CHAT_PRIVACY_NOTE}</div>` : ""}
       <div class="chat-input">
-        <textarea id="chatInput" placeholder="Type a message..." rows="1" disabled></textarea>
+        <textarea id="chatInput" placeholder="Type a message..." rows="1" disabled${opts?.role === "user" ? ` aria-describedby="chatPrivacyNote"` : ""}></textarea>
         <button id="chatSend" disabled>Send</button>
       </div>
     </div>
@@ -529,6 +534,8 @@ const CHAT_SCRIPT = `
 
   async function selectBot(name, autoSelectThreadId) {
     selectedBot = name;
+    leaveThreads();
+    var gen = threadPickGen;
     try { localStorage.setItem('muninn-selected-bot', name); } catch {}
 
     // Set global waterfall suppression flag for this bot
@@ -542,16 +549,17 @@ const CHAT_SCRIPT = `
 
     // Load users for this bot and populate selector
     await loadUsersForBot(name);
+    if (gen === threadPickGen) await openSelection(autoSelectThreadId);
+  }
 
-    // Update connector dropdown (bot default label changes per bot)
+  /** The selected bot and user are set and leaveThreads() has run: their
+   *  connector, conversation and threads, unless a later switch takes over. */
+  async function openSelection(autoSelectThreadId) {
+    var gen = threadPickGen;
     await populateConnectorDropdown();
-
-    // Resolve or create conversation for this user+bot
+    if (gen !== threadPickGen) return;
     await resolveConversation();
-
-    // Clear thread selection, load threads, clear chat
-    activeThreadId = null;
-    clearChat();
+    if (gen !== threadPickGen) return;
     await loadThreads(autoSelectThreadId);
   }
 
@@ -582,6 +590,7 @@ const CHAT_SCRIPT = `
     }
 
     // Fetch users and default user from DB in parallel (allSettled so one failure doesn't kill both)
+    var gen = threadPickGen;
     var merged = [];
     var dbDefaultUserId = null;
     try {
@@ -598,6 +607,7 @@ const CHAT_SCRIPT = `
         dbDefaultUserId = results[1].value.userId || null;
       }
     } catch {}
+    if (gen !== threadPickGen) return;
 
     if (merged.length === 0) {
       container.style.display = 'none';
@@ -673,6 +683,8 @@ const CHAT_SCRIPT = `
     }
     // Create a web conversation if not found
     activeConvId = null;
+    var forBot = selectedBot;
+    var forUser = selectedUserId;
     try {
       var res = await authedFetch('/chat/conversations', {
         method: 'POST',
@@ -682,7 +694,8 @@ const CHAT_SCRIPT = `
       var data = await res.json();
       if (data.conversation) {
         conversations[data.conversation.id] = data.conversation;
-        activeConvId = data.conversation.id;
+        // Not by threadPickGen: the WebSocket snapshot resolves too, while the reader picks threads.
+        if (selectedBot === forBot && selectedUserId === forUser) activeConvId = data.conversation.id;
       }
     } catch {}
   }
@@ -696,17 +709,13 @@ const CHAT_SCRIPT = `
   document.getElementById('userSelector').addEventListener('change', async function(e) {
     var userId = e.target.value;
     var opt = e.target.selectedOptions[0];
+    leaveThreads();
     selectedUserId = userId;
     selectedUsername = opt ? opt.textContent : userId;
     setViewer(userId);
     try { localStorage.setItem('muninn-chat-user-' + selectedBot, userId); } catch {}
     syncDefaultUser(selectedBot, userId);
-    // Re-resolve conversation, threads, and connector preference for new user
-    await resolveConversation();
-    activeThreadId = null;
-    clearChat();
-    await loadThreads();
-    await populateConnectorDropdown();
+    await openSelection();
   });
 
   // ── Thread manager functions (from thread-manager.ts) ──
@@ -726,6 +735,7 @@ const CHAT_SCRIPT = `
     if (arPill) { arPill.hidden = true; arPill.classList.remove('paused'); }
     connectorDropdown.value = selectedConnectorId;
     setChatStatusText('');
+    setLinkNotice('');
     // Reset streaming state so stale text doesn't leak into next thread
     streamingRawText = '';
     streamingRafPending = false;
@@ -1119,23 +1129,29 @@ const CHAT_SCRIPT = `
     // fresh-tab limitation). Nothing global is set, so nothing can be stranded.
     if (params.get('src') === 'wiki' && threadParam) suppressConnectorStamp(threadParam);
 
-    // Check for pending research message (e.g. from Chrome extension)
-    if (threadParam && activeConvId && activeThreadId) {
-      // Stamp connector from sidebar selection only if the thread has none.
-      // Threads created via the Jira plugin already carry the user's chosen
-      // connector — overwriting here would silently swap the model.
-      if (selectedConnectorId) {
-        await stampConnectorOnThread(activeThreadId, selectedConnectorId, true);
-      }
-      try {
-        var pendingRes = await authedFetch('/chat/pending/' + encodeURIComponent(threadParam));
-        var pendingData = await pendingRes.json();
-        if (pendingData.text) {
-          chatInput.value = pendingData.text;
-          await sendMessage();
-        }
-      } catch {}
+    if (threadParam) await sendPendingMessage(threadParam);
+  }
+
+  // A pending research message (e.g. from Chrome extension) goes to the linked
+  // thread only, and only once that thread is open: loadThreads opens another
+  // when the link names none. The server hands it out once, so from there on it
+  // is sent to that thread wherever the reader has gone since.
+  async function sendPendingMessage(threadId) {
+    if (!activeConvId || activeThreadId !== threadId) return;
+    var send = { convId: activeConvId, threadId: threadId, wiki: isWikiThread(threadId), pending: true };
+    // Stamp connector from sidebar selection only if the thread has none.
+    // Threads created via the Jira plugin already carry the user's chosen
+    // connector — overwriting here would silently swap the model.
+    if (selectedConnectorId) {
+      await stampConnectorOnThread(threadId, selectedConnectorId, true);
     }
+    try {
+      var pendingRes = await authedFetch('/chat/pending/' + encodeURIComponent(threadId));
+      send.text = (await pendingRes.json()).text;
+    } catch {}
+    if (!send.text) return;
+    if (isClosedWikiThread(threadId)) returnUnsent(threadId, send.text);
+    else await postMessage(send);
   }
 
   // Send message (optional connector override for routing through a specific AI backend)
@@ -1149,22 +1165,25 @@ const CHAT_SCRIPT = `
     // Dismiss research action buttons when sending any message
     var researchActions = chatMessages.querySelector('.research-actions');
     if (researchActions) researchActions.remove();
+    clearChatTransientError();
+
+    // The message belongs to the thread it was written in, whatever is open
+    // once the stamp below has answered.
+    var send = { text: chatInput.value, convId: activeConvId, threadId: activeThreadId, wiki: isWikiThread(activeThreadId) };
+    chatInput.value = '';
+    chatInput.style.height = 'auto';
 
     // Stamp connector from sidebar selection only if the thread has none.
     // The thread's own connector wins over the sidebar default — explicit
     // overrides go through the dropdown change handler instead.
     if (selectedConnectorId) {
-      await stampConnectorOnThread(activeThreadId, selectedConnectorId, true);
+      await stampConnectorOnThread(send.threadId, selectedConnectorId, true);
     }
+    await postMessage(send);
+  }
 
-    var text = chatInput.value.trim();
-    var typed = chatInput.value;
-    var sentThreadId = activeThreadId;
-    var wikiSend = isWikiThread(activeThreadId);
-    clearChatTransientError();
-    chatInput.value = '';
-    chatInput.style.height = 'auto';
-    var payload = { text: text, threadId: activeThreadId };
+  async function postMessage(send) {
+    var payload = { text: send.text.trim(), threadId: send.threadId };
     if (pendingConnector) {
       payload.connector = pendingConnector;
       pendingConnector = null;
@@ -1174,7 +1193,7 @@ const CHAT_SCRIPT = `
     }
     var sendRes = null;
     try {
-      sendRes = await authedFetch('/chat/conversations/' + activeConvId + '/messages', {
+      sendRes = await authedFetch('/chat/conversations/' + send.convId + '/messages', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -1184,8 +1203,8 @@ const CHAT_SCRIPT = `
     // running, the thread closed, egress, a role): nothing was stored, so the
     // typed text comes back to the box and the refusal shows in the thread.
     // The server also publishes it as a transient_error event, which lands in
-    // the same slot.
-    if (wikiSend && (!sendRes || !sendRes.ok)) {
+    // the same slot. A pending message comes back too: it exists nowhere else.
+    if ((send.wiki || send.pending) && (!sendRes || !sendRes.ok)) {
       var refusal = 'The message was not sent.';
       var refusalReason = null;
       if (sendRes) {
@@ -1197,11 +1216,12 @@ const CHAT_SCRIPT = `
       } else {
         refusal = 'The message was not sent: the server did not answer.';
       }
-      if (activeThreadId === sentThreadId && !chatInput.value) chatInput.value = typed;
+      if (send.pending) returnUnsent(send.threadId, send.text);
+      else if (activeThreadId === send.threadId && !chatInput.value) chatInput.value = send.text;
       // Closed elsewhere (409 \`closed\`): the view turns read-only with the D14
       // note in the bar and the box, in place of the reader pane's wording.
-      if (refusalReason === 'closed') { wikiThreadClosedHere(sentThreadId, null); return; }
-      if (activeThreadId === sentThreadId) showChatTransientError(refusal);
+      if (refusalReason === 'closed') { wikiThreadClosedHere(send.threadId, null); return; }
+      if (activeThreadId === send.threadId) showChatTransientError(refusal);
     }
   }
 
@@ -1312,6 +1332,7 @@ const CHAT_SCRIPT = `
         appendMessage(msgs[i], conv ? conv.type : 'web', false);
       }
       if (isWikiThread(threadId)) applyWikiTurns(threadId, msgs);
+      if (msgs.length === 0) showWelcome(threadId);
       // Phase 5: after replaying history, render the research affordance off
       // dev_run state (not a positional reply counter). Per-message rendering is
       // skipped during replay (isLive=false) so this single fetch+render decides
@@ -1325,13 +1346,28 @@ const CHAT_SCRIPT = `
       // binds to. This is the reload / second-tab / switch-back path — the
       // listing is the authority, not "this tab clicked".
       refreshJiraCards();
-      scrollToBottom();
+      // An empty thread holds at most the welcome text, read from its top.
+      if (msgs.length === 0) chatMessages.scrollTop = 0;
+      else scrollToBottom();
     } catch {
       // A failed read (rejected, a body that is not JSON, a refusal) that is
       // not the view's newest says nothing over what the view now shows.
       if (!readIsCurrent()) return;
       chatMessages.innerHTML = '<div class="empty-state">Failed to load messages</div>';
     }
+  }
+
+  // The bot's welcome.md (src/bots/CLAUDE.md), in a chat thread with no message
+  // yet; appendMessage takes it away. No file: the thread stays blank.
+  function showWelcome(threadId) {
+    var bot = bots.find(function(b) { return b.name === selectedBot; });
+    var thread = findThread(threadId);
+    if (!bot || !bot.welcome || !thread || thread.kind === 'wiki' || thread.name.indexOf('peer:') === 0) return;
+    var el = document.createElement('div');
+    el.className = 'chat-welcome web-content';
+    el.innerHTML = sanitizeHtml(formatWebHtml(bot.welcome), true);
+    enhanceCodeTabs(el); enhanceCodeBlocks(el);
+    chatMessages.appendChild(el);
   }
 
   function typePlatformLabel(type) {
@@ -1399,6 +1435,8 @@ const CHAT_SCRIPT = `
   function appendMessage(msg, convType, isLive) {
     var existing = chatMessages.querySelector('.typing-indicator');
     if (existing && msg.sender === 'bot') existing.remove();
+    var welcome = chatMessages.querySelector('.chat-welcome');
+    if (welcome) welcome.remove();
 
     var isWeb = convType === 'web';
     var isTg = convType.startsWith('telegram');

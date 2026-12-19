@@ -6,6 +6,7 @@ import { droppedRouteGroups, servesWikiReadSliceOnly, type RouteGroup } from "..
 import { LAST_WIKI_KEY } from "./components/wiki-home.ts";
 import { MODAL_SELECTOR, modalOpen, navMenuOpen } from "./components/wiki-panes.ts";
 import type { AuthRole } from "../../auth/role.ts";
+import { escHtml } from "../../utils/escape-html.ts";
 
 /** Dark palette — the default, and the forced value under html[data-theme="dark"]. */
 const DARK_TOKENS = `
@@ -622,6 +623,10 @@ ${paletteTokenStyles()}
 
 /** localStorage key for the header's hidden state, toggled with ⇧M. */
 export const HEADER_HIDDEN_KEY = "muninn-header-hidden";
+/** The same for role `user` on the wiki read slice. Its own key: that role used
+ *  to start hidden and the default stored `1` under {@link HEADER_HIDDEN_KEY},
+ *  which would now hide the links nobody chose to hide. */
+export const HEADER_HIDDEN_USER_KEY = "muninn-header-hidden-user";
 /** The class on `<html>` that hides the header. It also sets `--header-h` to
  *  0, which the pages sized against the header (`calc(100vh - var(--header-h,
  *  …))`) read, so their content takes the freed height. */
@@ -659,6 +664,9 @@ export function renderNav(
     profile?: MuninnProfile;
     /** The viewer's role (`sessionRole(c)`); null or absent is auth off. */
     role?: AuthRole | null;
+    /** Where the fag quiz is (`quizNavHref`), shown to role `user` only; null
+     *  or absent when no served wiki has one. */
+    quizHref?: string | null;
   },
 ): string {
   // Read at CALL time when the caller does not say, like `isWikiReadonly()`:
@@ -666,10 +674,12 @@ export function renderNav(
   // a process-wide flag. Same one parse either way.
   const profile = options?.profile ?? resolveServingProfile();
   const dropped = droppedRouteGroups(profile);
-  // Role `user` gets no links at all: the nav is the operator's map, and the
-  // user zone admits that role to one or two pages it reaches without one
-  // (`/` sends it to its landing page). On the pod that is the whole team.
+  // The nav below is the operator's map, so role `user` gets none of it. Where
+  // the wiki read slice is in the user zone (the pod) that role has its own
+  // links, since `/` lands on the wiki and nothing there leads to the chat. Off
+  // the pod it reaches only /chat and gets no links.
   const linksForRole = options?.role !== "user";
+  const userLinks = !linksForRole && servesWikiReadSliceOnly(profile);
   const shown = (page: NavPage): boolean => {
     if (!linksForRole) return false;
     const group = NAV_PAGE_GROUP[page];
@@ -678,6 +688,9 @@ export function renderNav(
   /** A top-level link, or nothing at all when its group was not registered. */
   const link = (page: NavPage, href: string, label: string): string =>
     shown(page) ? `<a href="${href}" class="nav-link${activePage === page ? " active" : ""}">${label}</a>` : "";
+  // data-user-nav: the reader moves the mark between Wiki and Quiz (`leaveView`).
+  const userLink = (href: string, label: string, active = false): string =>
+    `<a href="${escHtml(href)}" class="nav-link${active ? " active" : ""}" data-user-nav="${label.toLowerCase()}">${label}</a>`;
   const dropItem = (page: NavPage, href: string, label: string): string =>
     shown(page) ? `<a href="${href}" class="nav-dropdown-item${activePage === page ? " active" : ""}">${label}</a>` : "";
   // Pages collapsed under the "Tools ▾" dropdown. The trigger reads as active
@@ -716,7 +729,7 @@ export function renderNav(
   // sits ABOVE the nav markup, so at parse time the link is not in the document
   // yet (measured: 0 rewrites). Emitted only when the link is — a profile that
   // dropped the wiki-read group must render no `href="/wiki"` at all, script included.
-  const wikiNavRewrite = !shown("wiki") ? "" : `
+  const wikiNavRewrite = !shown("wiki") && !userLinks ? "" : `
       document.addEventListener('DOMContentLoaded', function() {
         try {
           var served = typeof window.__WIKI_ROOT__ === 'string' && typeof window.__WIKI_NAME__ === 'string';
@@ -734,12 +747,8 @@ export function renderNav(
   // so a hidden header never flashes. The key needs Shift and is refused while
   // typing, with Ctrl, ⌘ or Alt, on repeat, while the Tools ▾
   // menu is open and while a modal or menu is on screen — the reader's own
-  // single-key rules (`navMenuOpen`, `modalOpen`). On the pod, where the wiki
-  // read slice is role `user`'s surface, that role starts with the header
-  // hidden and its first such load says how to bring it back, once. A choice
-  // made with ⇧M is stored and beats the default, for every role. Off the pod
-  // role `user` reaches only /chat, whose bot selector is in the header.
-  const headerHiddenByDefault = !linksForRole && servesWikiReadSliceOnly(profile);
+  // single-key rules (`navMenuOpen`, `modalOpen`). It starts shown for every
+  // role: the pod's role `user` finds the chat and the quiz through it.
   const navToggle = `
   <style>
     html.${HEADER_HIDDEN_CLASS} { --header-h: 0px; }
@@ -753,13 +762,12 @@ export function renderNav(
   </style>
   <script>
     (function() {
-      var KEY = ${JSON.stringify(HEADER_HIDDEN_KEY)};
+      var KEY = ${JSON.stringify(userLinks ? HEADER_HIDDEN_USER_KEY : HEADER_HIDDEN_KEY)};
       var stored = null;
       try { stored = localStorage.getItem(KEY); } catch (e) {}
-      var byDefault = stored === null && ${headerHiddenByDefault};
-      if (stored === '1' || byDefault) document.documentElement.classList.add(${JSON.stringify(HEADER_HIDDEN_CLASS)});
-      // Hidden is remembered on every page, so say how to undo it: on the press
-      // that hides it, and once on a load hidden by the role's default.
+      if (stored === '1') document.documentElement.classList.add(${JSON.stringify(HEADER_HIDDEN_CLASS)});
+      // Hidden is remembered on every page, so the press that hides it says how
+      // to undo it.
       function showHint() {
         var old = document.querySelector('.${HEADER_HINT_CLASS}');
         if (old) old.remove();
@@ -769,10 +777,6 @@ export function renderNav(
         hint.textContent = ${JSON.stringify(HEADER_HINT_TEXT)};
         document.body.appendChild(hint);
         setTimeout(function() { hint.remove(); }, 3000);
-      }
-      if (byDefault) {
-        showHint();
-        try { localStorage.setItem(KEY, '1'); } catch (e) {}
       }
       if (window.__navToggle) return;
       window.__navToggle = true;
@@ -855,7 +859,11 @@ ${wikiNavRewrite}      // Close the Tools ▾ dropdown on outside-click / Escape
   <header>
     <div class="header-left">
       <h1 title="Press ⇧M (Shift+M) to hide or show the header"><span>M</span>uninn</h1>
-      ${!linksForRole ? "" : `<nav>
+      ${userLinks ? `<nav>
+        ${userLink("/wiki", "Wiki", activePage === "wiki")}
+        ${userLink("/chat", "Chat", activePage === "chat")}
+        ${options?.quizHref ? userLink(options.quizHref, "Quiz") : ""}
+      </nav>` : !linksForRole ? "" : `<nav>
         ${link("dashboard", "/", "Dashboard")}
         ${link("agents", "/agents", "Agents")}
         ${link("traces", "/traces", "Traces")}
