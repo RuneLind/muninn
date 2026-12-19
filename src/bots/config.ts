@@ -160,6 +160,8 @@ export interface BotConfig {
   componentAnswers?: boolean;
   /** Configurable prompts for research flows */
   prompts?: BotPrompts;
+  /** `welcome.md`: markdown the web chat shows in a thread with no message yet. */
+  welcome?: string;
   /**
    * Extra CLI flags appended to the `claude` spawn (between the trailing
    * `--system-prompt` and the `--` separator). Used by the benchmark runner
@@ -604,6 +606,18 @@ export function discoverActiveBots(): BotConfig[] {
   return discoverBotsInternal({ requireTokens: true });
 }
 
+/** `welcome.md`'s text. Absent, blank or unreadable is no welcome, never a bot that fails to load. */
+function loadWelcome(botDir: string, botName: string): string | undefined {
+  const file = join(botDir, "welcome.md");
+  if (!existsSync(file)) return undefined;
+  try {
+    return readFileSync(file, "utf-8").trim() || undefined;
+  } catch (err) {
+    log.warn("Bot \"{name}\" welcome.md not readable: {error}", { name: botName, error: String(err) });
+    return undefined;
+  }
+}
+
 function validateEnumField<T extends string>(
   settings: Record<string, unknown>,
   key: string,
@@ -1023,6 +1037,7 @@ function discoverBotsInternal(opts: { requireTokens: boolean }): BotConfig[] {
       showWaterfall: botSettings.showWaterfall as boolean | undefined,
       componentAnswers: botSettings.componentAnswers as boolean | undefined,
       prompts: loadPromptsFromDir(dir, name),
+      welcome: loadWelcome(dir, name),
       contextWindow: botSettings.contextWindow as number | undefined,
       hivemind: parseHivemindConfig(botSettings.hivemind) ?? undefined,
       mcpStatus: botSettings.mcpStatus as McpStatusConfig | undefined,

@@ -1707,13 +1707,15 @@ export const spec = {
       get: {
         tags: ["Chat"],
         summary: "List user threads",
-        description: "Threads for a user+bot combination (excludes Slack threads).",
+        description:
+          "Threads for a user+bot combination (excludes Slack threads and closed wiki threads). May write: when a signed-in caller's own list for a known bot is empty, their «main» thread is created and returned. With auth off, or for an admin listing another user, nothing is created.",
         operationId: "getChatUserThreads",
         parameters: [
           pathId("userId", "User ID"),
           pathId("botName", "Bot name"),
         ],
         responses: {
+          "403": { ...errorResponse, description: "Another user's id, for role `user`" },
           "200": { description: "OK", content: { "application/json": { schema: { type: "object", properties: { threads: { type: "array", items: { $ref: "#/components/schemas/Thread" } } } } } } },
         },
       },

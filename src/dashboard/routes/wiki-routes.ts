@@ -304,7 +304,7 @@ import { activityLog } from "../../observability/activity-log.ts";
 import { getLog } from "../../logging.ts";
 import { requireOwnUser, sessionIdentity, sessionRole } from "../../auth/guard.ts";
 import { authMode } from "../../auth/policy.ts";
-import { quizBankDirFor, registerWikiQuizRoutes } from "./wiki-quiz.ts";
+import { quizBankDirFor, quizNavHref, registerWikiQuizRoutes } from "./wiki-quiz.ts";
 import { viewerGroupKeys } from "../../format/question.ts";
 
 const log = getLog("dashboard", "wiki");
@@ -1569,6 +1569,7 @@ export function registerWikiReadRoutes(
         findSelf,
         findRows,
         role: sessionRole(c),
+        quizHref: await quizNavHref(config, sessionRole(c)),
       }),
     );
   };

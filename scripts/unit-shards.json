@@ -281,6 +281,7 @@
       "src/dashboard/views/wiki-boot/wiki-sources-boot-line-read.test.ts",
       "src/dashboard/views/wiki-boot/wiki-quiz-controller.test.ts",
       "src/dashboard/views/wiki-boot/wiki-discuss-status-ask-key.test.ts",
+      "src/chat/default-thread-db.test.ts",
       "src/watchers/proactive-telegram-ids.test.ts",
       "src/scheduler/chat-text-guard.test.ts",
       "src/dashboard/self-check.test.ts",

@@ -28,6 +28,7 @@ export function connectorSelectorScript(): string {
   }
 
   async function populateConnectorDropdown() {
+    var gen = threadPickGen;
     var bot = getBotInfo();
     var defaultLabel = 'Bot default';
     if (bot) {
@@ -46,15 +47,18 @@ export function connectorSelectorScript(): string {
 
     // Restore from DB (single source of truth), fall back to localStorage for migration
     selectedConnectorId = '';
+    var preferred = '';
     if (selectedUserId && selectedBot) {
       try {
         var prefRes = await authedFetch('/chat/preferences/' + encodeURIComponent(selectedUserId) + '/' + encodeURIComponent(selectedBot));
         if (prefRes.ok) {
           var prefData = await prefRes.json();
-          if (prefData.connectorId) selectedConnectorId = prefData.connectorId;
+          if (prefData.connectorId) preferred = prefData.connectorId;
         }
       } catch {}
     }
+    if (gen !== threadPickGen) return;  // another bot or user by now: its own call fills this in
+    selectedConnectorId = preferred;
     // Fall back to localStorage if DB has no preference yet, and migrate to DB
     if (!selectedConnectorId) {
       try { selectedConnectorId = localStorage.getItem(connectorStorageKey()) || ''; } catch {}
