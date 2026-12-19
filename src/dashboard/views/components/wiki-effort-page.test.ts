@@ -409,6 +409,9 @@ describe("earlier work on the effort page (rail tabs PR 2)", () => {
     expect(article).toMatch(/Pages that declare it <span class="wiki-ef-count">1</);
     expect(article.toLowerCase()).not.toContain("retired");
     expect(article).not.toContain("no longer in the map");
+    // A series was never in a map, so neither text says its pages were.
+    expect(article).toContain("This effort is not in the work map now.");
+    expect(view(m, "e1", { pages: listing, earlier: list }).article).toContain("Older pages of this effort; the last organize run did not place them.");
     expect(connections).toContain("earlier effort");
   });
 

@@ -49,6 +49,7 @@ import {
   EFFORTS_OPEN_DEFAULT,
   attachDraw,
   EARLIER_KEY_PREFIXES,
+  type EarlierChip,
   earlierFoldKeys,
   earlierInFoldKeys,
   railLineageOrder,
@@ -1470,6 +1471,14 @@ export type RailEntry =
       section: RailSection;
     }
   | {
+      /** The Earlier tab's chips on a placed list (rail tabs PR 3), each with
+       *  what it would list here. Not a page. */
+      kind: "earlier-chips";
+      section: RailSection;
+      on: EarlierChip;
+      counts: Readonly<Record<EarlierChip, number>>;
+    }
+  | {
       /** The head of a tab's list (rail tabs PR 1): what the tab holds, in
        *  words (`14 efforts`), with the lens switch and «?» beside it. Not a
        *  page; `shown` does not count it. */
@@ -1481,7 +1490,8 @@ export type RailEntry =
   | {
       /** The open page is not in this tab (D15): the line names it and the
        *  tab that holds it (`tab`), or the page alone when the facets filter
-       *  it out (`tab` null). A click on it goes to that tab. Not a page row. */
+       *  it out (`tab` null). A click on it goes to that tab. The Earlier tab
+       *  names itself when its chip hides the page's effort. Not a page row. */
       kind: "elsewhere";
       section: RailSection;
       page: WikiListing;
@@ -1591,6 +1601,9 @@ export interface RailInput {
    * A query flattens them like everything else.
    */
   seriesGroups?: readonly RailGroup[];
+  /** On a placed list: the series as they were before the placing rule, read
+   *  for the newest-plan dots and for nothing else. */
+  dotSeries?: readonly RailGroup[];
   /**
    * The WORK-THREAD cards (`openThreadCards`, or `openWorkCards` at a grouping
    * stop), in render order, or nothing with no sessions memo (D11). An OPEN
@@ -1661,6 +1674,18 @@ export interface RailInput {
    *  holds it, and the Earlier tab's efforts in their order. */
   earlier?: { efforts: ReadonlyMap<string, RailEffort>; within: ReadonlyMap<string, RailEffort>; list: readonly RailEffort[] };
   earlierError?: true;
+  /** A placed list (rail tabs PR 3): no shelf and no series at an effort's
+   *  foot in any tab, and the Earlier tab's chips. `list` is the efforts the
+   *  chip `on` keeps, in order; `noEffort` the work pages no effort and no entry
+   *  holds, newest first, with the date their day labels read. Absent ⇒ the
+   *  shelf, whatever else the tab has. */
+  earlierChips?: {
+    on: EarlierChip;
+    openEnds: ReadonlySet<string>;
+    list: readonly RailEffort[];
+    noEffort: readonly WikiListing[];
+    noEffortDateMs: (p: WikiListing) => number;
+  };
   /** The pages written after the map's run that no effort holds: «Not in an
    *  effort yet» at the Efforts tab's foot. */
   unplaced?: readonly WikiListing[];
@@ -1935,7 +1960,10 @@ export function buildRail(input: RailInput): RailModel {
   const groupOf = new Map<string, RailGroup>();
   /** group key → its members PRESENT in this filtered set, in the sort's order. */
   const groupMembers = new Map<string, WikiListing[]>();
-  const seriesList = grouped ? (input.seriesGroups ?? []) : [];
+  const listedSeries = grouped ? (input.seriesGroups ?? []) : [];
+  // On a placed list every series is in an effort: the tabs group by none.
+  const chips = tab ? input.earlierChips : undefined;
+  const seriesList = chips ? [] : listedSeries;
   const registerGroups = (gs: readonly RailGroup[]): void => {
     for (const g of gs) {
       const key = normalizeFoldKey(g.key);
@@ -2007,7 +2035,7 @@ export function buildRail(input: RailInput): RailModel {
   /** The newest plan of each series, keyed on relPath — the rows that earn the
    *  latest dot, wherever they render (a pinned one keeps it under `Pinned`). */
   const latestRels = new Set<string>();
-  for (const g of seriesList) if (g.latestRel) latestRels.add(normalizeRel(g.latestRel));
+  for (const g of input.dotSeries ?? listedSeries) if (g.latestRel) latestRels.add(normalizeRel(g.latestRel));
 
   const open = input.openFolds ?? [];
   // The open page forces ITS group open — the group it is in when it is a child,
@@ -2936,6 +2964,36 @@ export function buildRail(input: RailInput): RailModel {
     }
   };
 
+  /** Rows of Latest, from `rest` in its order: the first `latestLimit` with
+   *  their day labels, then «Show more». Latest's, and the pages in no effort. */
+  function emitDated(rest: readonly WikiListing[], dateOf: ((p: WikiListing) => number) | undefined, chip: boolean): void {
+    if (input.openRelPath) {
+      const openParent = parentOf.get(normalizeRel(input.openRelPath));
+      if (openParent) forced.add(normalizeRel(openParent.relPath));
+    }
+    const limit = Math.max(1, input.latestLimit ?? LATEST_ROWS_STEP);
+    const drawn = rest.slice(0, limit);
+    // The open page beyond the cut is drawn too, at the cut: a reader is
+    // never on a page the tab says it holds and does not show.
+    if (input.openRelPath) {
+      const openKey = normalizeRel(input.openRelPath);
+      const holderKey = parentOf.has(openKey) ? normalizeRel(parentOf.get(openKey)!.relPath) : openKey;
+      const at = rest.findIndex((p) => normalizeRel(p.relPath) === holderKey);
+      if (at >= limit) drawn.push(rest[at]!);
+    }
+    let label = "";
+    for (const p of drawn) {
+      if (dateOf) {
+        const l = latestDayLabel(dateOf(p), input.now ?? Date.now());
+        if (l !== label) entries.push({ kind: "day", section: "latest", label: l });
+        label = l;
+      }
+      emitRow(p, "latest", chip ? { chip: true } : {});
+    }
+    const hidden = rest.length - drawn.length;
+    if (hidden > 0) entries.push({ kind: "latest-more", section: "latest", hidden, step: Math.min(LATEST_ROWS_STEP, hidden) });
+  }
+
   // ── The tabs (plan `muninn-wiki-rail-tabs`, PR 1) ─────────────────────
   // Effort mode draws one of three lists. Each holds a page once; `shown` is
   // the distinct pages of the drawn tab's list, drawn or behind a closed
@@ -2964,29 +3022,54 @@ export function buildRail(input: RailInput): RailModel {
     for (const d of [...effortDraws.values(), ...withinDraws.values()]) for (const p of [...d.drawn, ...d.ghosts]) add(effortsSet, p);
     for (const gs of effortSeries.values()) for (const g of gs) for (const m of groupMembers.get(normalizeFoldKey(g.key)) ?? []) add(effortsSet, m);
     for (const p of unplaced) add(effortsSet, p);
+    const chip: EarlierChip = t === "earlier" ? (chips?.on ?? "all") : "all";
+    // A page in no effort keeps its pinned attachments here: no `Pinned` draws them.
+    if (chip === "none") for (const k of [...lifted]) if (!effortHeld.has(k)) lifted.delete(k);
+    const addFolds = (set: Set<string>, efforts: readonly RailEffort[]): void => {
+      for (const e of efforts) for (const p of [...earlierDraws.get(e.id)!.drawn, ...earlierDraws.get(e.id)!.ghosts]) add(set, p);
+    };
     const earlierSet = new Set<string>();
-    for (const d of earlierDraws.values()) for (const p of [...d.drawn, ...d.ghosts]) add(earlierSet, p);
+    addFolds(earlierSet, earlierFolds);
     for (const g of shelfSeries) for (const m of groupMembers.get(normalizeFoldKey(g.key)) ?? []) add(earlierSet, m);
     const latestSet = new Set(byRel.keys());
     const sets: Record<RailTab, Set<string>> = { efforts: effortsSet, latest: latestSet, earlier: earlierSet };
+    /** The efforts the chip keeps, and the pages this tab lists under it. */
+    const chipFolds = chip === "all" ? earlierFolds : chip === "none" ? [] : chips!.list.filter((e) => earlierDraws.has(e.id));
+    const noEffort = chips?.noEffort ?? [];
+    let listed = sets[t];
+    if (chip !== "all") {
+      listed = new Set();
+      addFolds(listed, chipFolds);
+      if (chip === "none") for (const p of noEffort) add(listed, p);
+    }
     const sec: RailSection = t === "efforts" ? "efforts" : t === "latest" ? "latest" : "series";
     const n = t === "efforts" ? activityEfforts.size : t === "latest" ? latestSet.size : shelfSeries.length;
     const noun =
       t === "efforts" ? (themes ? (n === 1 ? "theme" : "themes") : n === 1 ? "effort" : "efforts") : t === "latest" ? (n === 1 ? "page" : "pages") : "series";
     const past = earlierFolds.length;
     const label =
-      t === "earlier" && past
+      chip === "none"
+        ? `${noEffort.length} ${noEffort.length === 1 ? "page" : "pages"} in no effort`
+        : chip !== "all"
+        ? `${chipFolds.length} ${chip === "finished" ? "finished" : chipFolds.length === 1 ? "open end" : "open ends"}`
+        : t === "earlier" && (past || chips)
         ? [`${past} earlier ${past === 1 ? "effort" : "efforts"}`, ...(n ? [`${n} ${noun}`] : [])].join(" · ")
         : `${n} ${noun}`;
     entries.push({ kind: "tab-head", section: sec, tab: t, label });
+    if (t === "earlier" && chips) {
+      const open = earlierFolds.filter((e) => chips.openEnds.has(e.id)).length;
+      entries.push({ kind: "earlier-chips", section: sec, on: chip, counts: { all: past, open, finished: past - open, none: noEffort.length } });
+    }
     // D15: the tab never switches by itself. The open page outside this tab
     // gets one line naming it and the tab that holds it (the most specific:
     // Efforts, then Earlier, then Latest), or the page alone.
     if (input.openRelPath) {
       const openKey = normalizeRel(input.openRelPath);
       const page = byRel.get(openKey) ?? input.openPage;
-      if (page && !sets[t].has(openKey)) {
-        const holder = (["efforts", "earlier", "latest"] as const).find((x) => x !== t && sets[x].has(openKey)) ?? null;
+      if (page && !listed.has(openKey)) {
+        // Under a chip the tab can hold the page itself: the line clears the chip.
+        const hidden = chip !== "all" && earlierSet.has(openKey);
+        const holder = hidden ? t : ((["efforts", "earlier", "latest"] as const).find((x) => x !== t && sets[x].has(openKey)) ?? null);
         entries.push({ kind: "elsewhere", section: sec, page, tab: holder });
       }
     }
@@ -3003,42 +3086,19 @@ export function buildRail(input: RailInput): RailModel {
       }
     } else if (t === "earlier") {
       if (input.earlierError) entries.push({ kind: "earlier-error", section: "series" });
-      const drawnIds = new Set(earlierFolds.map((e) => e.id));
-      for (const e of earlierFolds) emitEarlierEffort(e, !!e.parent && drawnIds.has(e.parent));
+      const drawnIds = new Set(chipFolds.map((e) => e.id));
+      for (const e of chipFolds) emitEarlierEffort(e, !!e.parent && drawnIds.has(e.parent));
       if (shelfSeries.length) emitShelf(false);
+      if (chip === "none") emitDated(noEffort, chips!.noEffortDateMs, false);
     } else {
       // Latest: every page the facets let through, in the sort's order, an
       // attachment child under its parent. Pins and efforts lift nothing here.
       lifted.clear();
-      if (input.openRelPath) {
-        const openParent = parentOf.get(normalizeRel(input.openRelPath));
-        if (openParent) forced.add(normalizeRel(openParent.relPath));
-      }
       const top = filtered.filter((p) => !parentOf.has(normalizeRel(p.relPath)));
       const split = !!metaTail && top.some((p) => !isMetaPage(p));
       const rest = split ? top.filter((p) => !isMetaPage(p)) : top;
       const meta = split ? top.filter((p) => isMetaPage(p)) : [];
-      const limit = Math.max(1, input.latestLimit ?? LATEST_ROWS_STEP);
-      const drawn = rest.slice(0, limit);
-      // The open page beyond the cut is drawn too, at the cut: a reader is
-      // never on a page the tab says it holds and does not show.
-      if (input.openRelPath) {
-        const openKey = normalizeRel(input.openRelPath);
-        const holderKey = parentOf.has(openKey) ? normalizeRel(parentOf.get(openKey)!.relPath) : openKey;
-        const at = rest.findIndex((p) => normalizeRel(p.relPath) === holderKey);
-        if (at >= limit) drawn.push(rest[at]!);
-      }
-      let label = "";
-      for (const p of drawn) {
-        if (input.latestDateMs) {
-          const l = latestDayLabel(input.latestDateMs(p), input.now ?? Date.now());
-          if (l !== label) entries.push({ kind: "day", section: "latest", label: l });
-          label = l;
-        }
-        emitRow(p, "latest", { chip: true });
-      }
-      const hidden = rest.length - drawn.length;
-      if (hidden > 0) entries.push({ kind: "latest-more", section: "latest", hidden, step: Math.min(LATEST_ROWS_STEP, hidden) });
+      emitDated(rest, input.latestDateMs, true);
       if (meta.length) {
         const metaFolded = !isOpen(SECTION_META_FOLD_KEY);
         entries.push({
@@ -3053,7 +3113,7 @@ export function buildRail(input: RailInput): RailModel {
         if (!metaFolded) for (const p of meta) emitRow(p, "meta", { chip: true });
       }
     }
-    return { entries, shown: sets[t].size, tabs: { tab: t, efforts: activityEfforts.size, earlier: earlierFolds.length + shelfSeries.length, themes } };
+    return { entries, shown: listed.size, tabs: { tab: t, efforts: activityEfforts.size, earlier: earlierFolds.length + shelfSeries.length, themes } };
   }
 
   if (tab) return emitTab(tab);

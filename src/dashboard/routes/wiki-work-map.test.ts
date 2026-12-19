@@ -233,6 +233,9 @@ describe("GET /api/wiki/work-map", () => {
     // A list with no entry is no list to the reader.
     put(".work-map-earlier.json", JSON.stringify({ ...list, entries: [] }));
     expect(await keys()).toEqual(["earlierAt"]);
+    // The mark alone is sent: the rail's shelf goes by it (rail tabs PR 3).
+    put(".work-map-earlier.json", JSON.stringify({ ...list, entries: [], placed: "2026-10-01" }));
+    expect((await get()).earlier).toMatchObject({ placed: "2026-10-01", entries: [] });
 
     put(".work-map-earlier.json", "{");
     expect(await get()).toMatchObject({ map, earlierError: expect.stringContaining(".work-map-earlier.json does not parse") });

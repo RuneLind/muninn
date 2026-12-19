@@ -10,7 +10,7 @@ import { railInputFor, type RailViewer, type RailWikiFacts } from "./wiki-rail-i
 import { buildRail, capFolds, EARLIER_FOLDS_MAX, EFFORT_FOLDS_MAX, FOLDS_MAX, FOLDS_READ_MAX, toggleFold, type RailEntry, type RailModel } from "./wiki-recents.ts";
 import { earlierFoldKeys, earlierInFoldKeys, orderRailEfforts, railEarlierOf, railEffortIndex, type RailEffort } from "./wiki-effort-rail.ts";
 import { DEFAULT_ACTIVITY_WEIGHTS } from "./wiki-activity-rank.ts";
-import { earlierInHtml, effortHeadingHtml, railEffortById, setRailEarlierEfforts, setRailEfforts } from "./wiki-effort-heading.ts";
+import { earlierInHtml, effortHeadingHtml, railEffortById, railEffortOfPage, setRailEarlierEfforts, setRailEfforts } from "./wiki-effort-heading.ts";
 import { effortPopoverHtml } from "./wiki-effort-popover.ts";
 import { railEarlierErrorHtml, railEffortChipHtml } from "./wiki-rail-tabs-view.ts";
 import type { EarlierList } from "../../../wiki/work-map/earlier.ts";
@@ -355,6 +355,16 @@ describe("an effort drawn only for its earlier pages", () => {
     setRailEfforts(null);
     setRailEarlierEfforts(null, null);
     expect(railEffortById("fence")).toBeNull();
+  });
+
+  test("a page's effort is the entry that holds it, before the living effort whose folder it is in", () => {
+    const held: EarlierList = { version: 1, entries: [entry("hen", ["plans/shed/held.md"])], edges: [] };
+    const { earlier, within } = railEarlierOf(MAP, PAGES, NOW, held);
+    setRailEfforts(FACTS.efforts as Map<string, RailEffort>);
+    setRailEarlierEfforts(earlier, within);
+    expect(["plans/shed/held.md", "plans/shed/notes.md", "notes/loose.md"].map((p) => railEffortOfPage(p)?.id)).toEqual(["hen", "shed", undefined]);
+    setRailEfforts(null);
+    setRailEarlierEfforts(null, null);
   });
 
   test("its heading says how many earlier pages it holds", () => {

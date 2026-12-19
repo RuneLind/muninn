@@ -24,11 +24,14 @@ import {
   closedFoldKey,
   groupSeries,
   isMonthGrouping,
+  isSeriesOpenEnd,
   orderPagesForGroups,
   orderSeriesGroups,
   seriesOrderDates,
+  seriesState,
   railGroups,
   withoutSeriesMembers,
+  type RailGroup,
 } from "./wiki-groups.ts";
 import {
   GROUP_CHILDREN_SHOWN,
@@ -66,7 +69,7 @@ import { applyWorkBoundaries, type BoundedThread, type WorkBoundaries } from "./
 import { saveAsSeriesPlan } from "./wiki-work-series.ts";
 import { pageAddedMs } from "./wiki-filter.ts";
 import { findPageByRelPath, normalizeRel } from "./wiki-nav.ts";
-import { effortFoldOf, foldedEffortIds, orderRailEfforts, type RailEarlier, type RailEffort, type RailTab } from "./wiki-effort-rail.ts";
+import { effortFoldOf, foldedEffortIds, orderRailEfforts, type EarlierChip, type RailEarlier, type RailEffort, type RailTab } from "./wiki-effort-rail.ts";
 import { pageNewerThanRun } from "../../../wiki/work-map/ids.ts";
 import { pickUpRows, workAgeSource, workCardAgeMs, type WorkAgeSource } from "./wiki-pick-up.ts";
 import { WORK_WINDOW_MS, workSessionRef, type IndexWork, type WorkThread, type WorkThreadSession } from "../../../wiki/work-focus.ts";
@@ -138,6 +141,8 @@ export interface RailViewer {
   tab?: RailTab;
   /** How many Latest rows to draw (`LATEST_ROWS_STEP` per «Show more»). */
   latestLimit?: number;
+  /** The Earlier tab's chip (rail tabs PR 3); absent ⇒ All. */
+  earlierChip?: EarlierChip;
   /** The Group control's settings (`workGroupPrefsOf`, D1 when nothing is
    *  stored). Absent ⇒ today's Threads cards with no control (the replay's and
    *  the unit tests' default). */
@@ -906,6 +911,45 @@ export function railInputFor(wiki: RailWikiFacts, viewer: RailViewer): RailInput
   };
 }
 
+/** The folders whose pages are work, and not reference: what «Not in an
+ *  effort» lists. */
+const WORK_FOLDERS = ["plans", "archive", "blogs"];
+
+/**
+ * The Earlier tab's chips on a placed list (D30). An earlier effort is an open
+ * end by the shelf's own rule, over all its listed pages whatever the facets
+ * hide. `unheld` is the pages under the facets that no effort and no entry holds.
+ */
+function earlierChipsFor(
+  wiki: RailWikiFacts,
+  viewer: RailViewer,
+  earlier: ReadonlyMap<string, RailEffort>,
+  order: (of: ReadonlyMap<string, RailEffort>) => RailEffort[],
+  unheld: WikiListing[],
+): NonNullable<RailInput["earlierChips"]> {
+  const { mode, now } = viewer;
+  const on = viewer.earlierChip ?? "all";
+  const pagesOf = new Map<string, WikiListing[]>();
+  for (const p of wiki.allPages) {
+    const e = earlier.get(normalizeRel(p.relPath));
+    if (e) pagesOf.set(e.id, [...(pagesOf.get(e.id) ?? []), p]);
+  }
+  const openEnds = new Set([...pagesOf].filter(([, pages]) => isSeriesOpenEnd(seriesState(pages, now), !!viewer.movesPersonal)).map(([id]) => id));
+  const work = unheld.filter((p) => !p.culled && !p.parent && !isMetaPage(p) && WORK_FOLDERS.includes(normalizeRel(p.relPath).split("/")[0]!));
+  // Newest first, as Latest under a date sort; under Title and Most linked by
+  // the worked day.
+  const by = isRecencySort(mode) ? mode : "worked";
+  return {
+    on,
+    openEnds,
+    // Ordered over the kept efforts alone: a sub-effort whose parent the chip
+    // hides takes its own place.
+    list: on === "open" || on === "finished" ? order(new Map([...earlier].filter(([, e]) => openEnds.has(e.id) === (on === "open")))) : [],
+    noEffort: sortPages(work, by, now),
+    noEffortDateMs: (p) => recencyKeyFor(by)(p, now),
+  };
+}
+
 /**
  * `railInputFor` in effort mode with a tab (plan `muninn-wiki-rail-tabs`,
  * PR 1): every effort of the index folds, in `orderRailEfforts`' order; no
@@ -914,7 +958,8 @@ export function railInputFor(wiki: RailWikiFacts, viewer: RailViewer): RailInput
  * effort holds are «Not in an effort yet». Activity is still ranked, for the
  * marks a fold row carries (`buildRail` draws no Activity section in a tab).
  * With an earlier list (PR 2), the pages of its entries leave the series and
- * «Not in an effort yet» as an effort's pages do.
+ * «Not in an effort yet» as an effort's pages do. With a placed one (PR 3) the
+ * tabs draw no series, and the Earlier tab gets its chips (`earlierChips`).
  */
 function tabInputFor(wiki: RailWikiFacts, viewer: RailViewer, index: ReadonlyMap<string, RailEffort>, tab: RailTab): RailInput {
   const { mode, now, filters } = viewer;
@@ -922,14 +967,19 @@ function tabInputFor(wiki: RailWikiFacts, viewer: RailViewer, index: ReadonlyMap
   const filtered = sortPages(filterPages(pool, filters), mode, now);
   const ageOf = (p: WikiListing) => activityAgeMs(p, wiki.activityWeights, now, wiki.workedGate);
   const earlier = wiki.earlier ?? null;
-  const inEntry = (p: WikiListing): boolean => {
+  const entryHolds = (p: WikiListing, of: RailEarlier | null): boolean => {
     const k = normalizeRel(p.relPath);
-    return !!earlier && !p.culled && (earlier.earlier.has(k) || earlier.within.has(k));
+    return !!of && !p.culled && (of.earlier.has(k) || of.within.has(k));
   };
+  const inEntry = (p: WikiListing): boolean => entryHolds(p, earlier);
   const effortList = orderRailEfforts(index, filtered, ageOf, earlier?.within);
   const folds = new Set(effortList.map((e) => e.id));
-  const outsideEfforts = (pages: WikiListing[]): WikiListing[] => pages.filter((p) => !effortFoldOf(p, index, folds) && !inEntry(p));
-  const seriesUnordered = groupSeries(outsideEfforts(filtered), wiki.allPages, now);
+  // A tab folds every effort with a page here, so a page of the index is in a fold.
+  const seriesOutside = (of: ReadonlyMap<string, RailEffort>, held: RailEarlier | null): RailGroup[] =>
+    groupSeries(filtered.filter((p) => p.culled || !(of.has(normalizeRel(p.relPath)) || entryHolds(p, held))), wiki.allPages, now);
+  const seriesUnordered = seriesOutside(index, earlier);
+  const before = earlier?.beforePlacing;
+  const dotSeries = before && seriesOutside(before.efforts, before);
   const seriesGroups = orderSeriesGroups(seriesUnordered, { sort: mode, now });
   const seriesDates = seriesUnordered.length ? seriesOrderDates(seriesUnordered, { sort: mode, now }) : null;
   const activity = splitLiftedChildren(
@@ -941,6 +991,8 @@ function tabInputFor(wiki: RailWikiFacts, viewer: RailViewer, index: ReadonlyMap
     runAt !== null
       ? filtered.filter((p) => !p.culled && !isMetaPage(p) && !index.has(normalizeRel(p.relPath)) && !inEntry(p) && pageNewerThanRun(p, runAt, now))
       : [];
+  // By the day the heading shows, not by Activity's age.
+  const orderEarlier = (of: ReadonlyMap<string, RailEffort>) => orderRailEfforts(of, filtered, (p) => -(of.get(normalizeRel(p.relPath))?.earlier?.lastWorkMs ?? 0));
   const openPage = viewer.openRelPath ? findPageByRelPath(wiki.allPages, viewer.openRelPath) : undefined;
   return {
     filtered,
@@ -963,14 +1015,15 @@ function tabInputFor(wiki: RailWikiFacts, viewer: RailViewer, index: ReadonlyMap
     ...(seriesDates ? { seriesDates } : {}),
     tab,
     effortList,
+    ...(dotSeries ? { dotSeries } : {}),
     ...(earlier
       ? {
           earlier: {
             efforts: earlier.earlier,
             within: earlier.within,
-            // By the day the heading shows, not by Activity's age.
-            list: orderRailEfforts(earlier.earlier, filtered, (p) => -(earlier.earlier.get(normalizeRel(p.relPath))?.earlier?.lastWorkMs ?? 0)),
+            list: orderEarlier(earlier.earlier),
           },
+          ...(earlier.placed ? { earlierChips: earlierChipsFor(wiki, viewer, earlier.earlier, orderEarlier, filtered.filter((p) => !index.has(normalizeRel(p.relPath)) && !inEntry(p))) } : {}),
         }
       : {}),
     ...(wiki.earlierError ? { earlierError: true } : {}),

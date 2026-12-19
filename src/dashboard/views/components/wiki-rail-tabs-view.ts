@@ -8,7 +8,7 @@
 
 import { escHtml as esc } from "./escape.ts";
 import { displayTitleOf } from "./wiki-filter.ts";
-import { RAIL_TABS, railTabLabel, type RailEffort, type RailTab } from "./wiki-effort-rail.ts";
+import { EARLIER_CHIPS, RAIL_TABS, railTabLabel, type EarlierChip, type RailEffort, type RailTab } from "./wiki-effort-rail.ts";
 import type { RailEntry, RailModel } from "./wiki-recents.ts";
 
 /** The tab row: Efforts (Themes on a themes map) and Earlier with their
@@ -37,6 +37,25 @@ export function railTabHeadHtml(entry: Extract<RailEntry, { kind: "tab-head" }>,
     lensHtml +
     `</div>`
   );
+}
+
+const CHIP_LABELS: Readonly<Record<EarlierChip, [label: string, title: string]>> = {
+  all: ["All", "Every earlier effort"],
+  open: ["Open ends", "Earlier efforts with a plan in flight, blocked or proposed, or with something waiting on you"],
+  finished: ["Finished", "Earlier efforts with no open end"],
+  none: ["Not in an effort", "Plans, reports and blogs that no effort holds"],
+};
+
+/** The Earlier tab's chips, each with its count; one is on. */
+export function railEarlierChipsHtml(entry: Extract<RailEntry, { kind: "earlier-chips" }>): string {
+  const chip = (c: EarlierChip): string => {
+    const [label, title] = CHIP_LABELS[c];
+    return (
+      `<button type="button" class="wiki-earlier-chip" data-rail-earlier-chip="${c}" aria-pressed="${c === entry.on ? "true" : "false"}" title="${esc(title)}">` +
+      `${esc(label)}<span class="wiki-rail-tab-n">${entry.counts[c]}</span></button>`
+    );
+  };
+  return `<div class="wiki-earlier-chips" role="group" aria-label="Show in Earlier" data-section="${esc(entry.section)}">${EARLIER_CHIPS.map(chip).join("")}</div>`;
 }
 
 /** D15: the open page is not in this tab. The line names it and the tab

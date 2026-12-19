@@ -23,6 +23,9 @@
  *     this effort» under a living one with its rows inside the rail, each page
  *     drawn once, Latest's chips to both places, and a rewrite of the list
  *     alone on screen after a listing refresh.
+ * 10. PR 3, the same list with the series script's mark: no shelf, the series
+ *     an effort with its tree, and chips that split the earlier efforts, name
+ *     the tab itself when one hides the open page, and fit the rail.
  *
  * One muninn over five temp wikis and one fake `node:http` claude-usage
  * with one session on the no-map wiki, so Pick up is on screen there.
@@ -155,7 +158,7 @@ const PAST_PAGES: [string, string, number][] = [
   ["plans/kite-knots.md", "Kite knots", 61 * 24],
   ["plans/pond.md", "Pond plan", 40 * 24],
   ["plans/pond-fish.md", "Pond fish", 41 * 24],
-  ["plans/pond-reeds.md", "Pond reeds", 42 * 24],
+  ["plans/Pond-reeds.md", "Pond reeds", 42 * 24],
   ["plans/frogs.md", "Frog plan", 45 * 24],
   ["plans/moss.md", "Moss plan", 50 * 24],
   ["archive/ser-1.md", "Series one", 70 * 24],
@@ -178,12 +181,19 @@ const PAST_LIST = {
   entries: [
     pastEntry("kite", "Kite work", ["plans/kite-tail.md", "plans/kite-knots.md"]),
     pastEntry("frogs", "Frog work", ["plans/frogs.md"], { parent: "pond" }),
-    pastEntry("pond", "Pond work", ["plans/pond.md", "plans/pond-fish.md", "plans/pond-reeds.md"]),
+    pastEntry("pond", "Pond work", ["plans/pond.md", "plans/pond-fish.md", "plans/Pond-reeds.md"]),
   ],
   edges: [
     { id: "kite", from: [["plans/kite-knots.md", "plans/kite-tail.md"]] },
-    { id: "pond", from: [["plans/pond-fish.md", "plans/pond.md"], ["plans/pond-reeds.md", "plans/pond-fish.md"]] },
+    { id: "pond", from: [["plans/pond-fish.md", "plans/pond.md"], ["plans/Pond-reeds.md", "plans/pond-fish.md"]] },
   ],
+};
+/** The same list once the series script has run: its mark, and the series an effort. */
+const PLACED_LIST = {
+  ...PAST_LIST,
+  placed: "2026-12-19",
+  entries: [...PAST_LIST.entries, { id: "ser", name: "Old series", state: "shipped", oneLine: "", series: "ser", pages: ["archive/ser-1.md", "archive/ser-2.md"].map((id) => ({ id, role: "report", source: "series" })) }],
+  edges: [...PAST_LIST.edges, { id: "ser", from: [["archive/ser-1.md", "archive/ser-2.md"]] }],
 };
 const PAST_FILE = ".work-map-earlier.json";
 
@@ -259,7 +269,7 @@ test.beforeAll(async () => {
   await writeFile(path.join(roots[BIG]!, ".work-map.json"), bigMapJson(NOW - HOUR / 2), "utf8");
 
   await writeFile(path.join(roots[PAST]!, ".wiki-reader.json"), JSON.stringify(reader), "utf8");
-  for (const [rel, title, hours] of PAST_PAGES) await writePage(roots[PAST]!, rel, title, hours, rel.startsWith("archive/") ? ["series: ser", "series_label: Old series", "plan_status: shipped"] : []);
+  for (const [rel, title, hours] of PAST_PAGES) await writePage(roots[PAST]!, rel, title, hours, rel.startsWith("archive/") ? ["series: ser", "series_label: Old series", "plan_status: shipped"] : rel === "plans/frogs.md" ? ["plan_status: in-flight"] : []);
   // The heading's day is the last git touch here (the fake ledger has no row for this wiki).
   for (const [rel, , hours] of PAST_PAGES) {
     const at = new Date(NOW - hours * HOUR).toISOString();
@@ -395,6 +405,14 @@ test.describe("Wiki rail: tabs", () => {
     await expect(page.locator("#wikiList [data-rail-tab-go]")).toHaveCount(0);
   });
 
+  test("D15 by keyboard: Enter on the line puts focus on the page's row in the other tab", async ({ page }) => {
+    await open(page, TABS, `&relPath=${encodeURIComponent("archive/ser-1.md")}`);
+    await page.locator("#wikiList [data-rail-tab-go]").focus();
+    await page.keyboard.press("Enter");
+    await expect(tab(page, "earlier")).toHaveAttribute("aria-selected", "true");
+    await expect(pageRow(page, "archive/ser-1.md")).toBeFocused();
+  });
+
   test("D14: a search hides the tabs and draws the flat list", async ({ page }) => {
     await open(page);
     await page.locator("#wikiSearch").fill("plan");
@@ -489,7 +507,7 @@ test.describe("Wiki rail: tabs", () => {
     await page.locator('#wikiList [data-rail-lens="all"]').click();
     await effortRow(page, "pond").locator(".wiki-effort-fold").click();
     const level = (rel: string) => pageRow(page, rel).getAttribute("data-tree-level");
-    expect([await level("plans/pond.md"), await level("plans/pond-fish.md"), await level("plans/pond-reeds.md")]).toEqual(["0", "1", "2"]);
+    expect([await level("plans/pond.md"), await level("plans/pond-fish.md"), await level("plans/Pond-reeds.md")]).toEqual(["0", "1", "2"]);
     // Remembered through a reload.
     await page.reload();
     await expect(pageRow(page, "plans/pond-fish.md")).toBeVisible();
@@ -560,6 +578,165 @@ test.describe("Wiki rail: tabs", () => {
     } finally {
       await writeFile(file, JSON.stringify(PAST_LIST), "utf8");
     }
+  });
+
+  test.describe("a placed list", () => {
+    const file = () => path.join(roots[PAST]!, PAST_FILE);
+    const chip = (page: Page, c: string) => page.locator(`#wikiList [data-rail-earlier-chip="${c}"]`);
+    const shelf = (page: Page) => page.locator("#wikiList .wiki-list-shelf");
+    const efforts = (page: Page) => effortRows(page).evaluateAll((els) => els.map((e) => e.getAttribute("data-effort")));
+    test.afterEach(async () => {
+      await writeFile(file(), JSON.stringify(PAST_LIST), "utf8");
+    });
+
+    test("the shelf is there with no mark; with it the series is an effort with its tree, and a page", async ({ page }) => {
+      await open(page, PAST);
+      await tab(page, "earlier").click();
+      await expect(shelf(page)).toHaveCount(1);
+      await expect(page.locator("#wikiList .wiki-earlier-chips")).toHaveCount(0);
+      await writeFile(file(), JSON.stringify(PLACED_LIST), "utf8");
+      await page.reload();
+      await expect(effortRow(page, "ser")).toBeVisible();
+      await expect(shelf(page)).toHaveCount(0);
+      await expect(page.locator("#wikiList .wiki-list-group.series")).toHaveCount(0);
+      await expect(tab(page, "earlier")).toHaveText("Earlier3");
+      await expect(page.locator('#wikiList [data-tab-head="earlier"] .wiki-sec-label')).toHaveText("3 earlier efforts");
+      expect(await efforts(page)).toEqual(["pond", "frogs", "ser"]);
+      await page.locator('#wikiList [data-rail-lens="all"]').click();
+      await effortRow(page, "ser").locator(".wiki-effort-fold").click();
+      await expect(pageRow(page, "archive/ser-1.md")).toHaveAttribute("data-tree-level", "1");
+      await expect(pageRow(page, "archive/ser-2.md")).toHaveAttribute("data-tree-level", "0");
+      await effortRow(page, "ser").hover();
+      await effortRow(page, "ser").locator(".wiki-effort-open").click();
+      await expect(page.locator("#wikiEffortPage h1")).toHaveText("Old series");
+      await expect(page.locator("#wikiEffortPage")).toContainText("not in the work map now");
+    });
+
+    test("the chips split the efforts and list the page in none; the tab's number stays; a jump and leaving the tab set All", async ({ page }) => {
+      await writeFile(file(), JSON.stringify(PLACED_LIST), "utf8");
+      await open(page, PAST);
+      await tab(page, "earlier").click();
+      await expect(page.locator("#wikiList .wiki-earlier-chip")).toHaveText(["All3", "Open ends1", "Finished2", "Not in an effort1"]);
+      await expect(chip(page, "all")).toHaveAttribute("aria-pressed", "true");
+      await expect(page.locator("#wikiCount")).toHaveText(`6 / ${PAST_PAGES.length}`);
+      await chip(page, "open").click();
+      await expect(chip(page, "open")).toHaveAttribute("aria-pressed", "true");
+      await expect(chip(page, "open")).toBeFocused();
+      expect(await efforts(page)).toEqual(["frogs"]);
+      await expect(page.locator("#wikiCount")).toHaveText(`1 / ${PAST_PAGES.length}`);
+      await expect(tab(page, "earlier")).toHaveText("Earlier3");
+      await chip(page, "finished").click();
+      expect(await efforts(page)).toEqual(["pond", "ser"]);
+      await chip(page, "none").click();
+      expect(await efforts(page)).toEqual([]);
+      await expect(page.locator("#wikiList .wiki-list-item")).toHaveCount(1);
+      await expect(pageRow(page, "plans/moss.md")).toBeVisible();
+      await expect(page.locator("#wikiCount")).toHaveText(`1 / ${PAST_PAGES.length}`);
+      // Latest's chip opens the effort, under All.
+      await tab(page, "latest").click();
+      await pageRow(page, "plans/frogs.md").locator("[data-rail-effort-jump]").click();
+      await expect(chip(page, "all")).toHaveAttribute("aria-pressed", "true");
+      await expect(pageRow(page, "plans/frogs.md")).toBeVisible();
+      // Not remembered.
+      await chip(page, "finished").click();
+      await page.reload();
+      await expect(chip(page, "all")).toHaveAttribute("aria-pressed", "true");
+    });
+
+    test("the open page under a chip that hides its effort: the line names this tab, and a click shows it", async ({ page }) => {
+      await writeFile(file(), JSON.stringify(PLACED_LIST), "utf8");
+      await open(page, PAST, `&relPath=${encodeURIComponent("plans/pond-fish.md")}`);
+      await tab(page, "earlier").click();
+      await expect(pageRow(page, "plans/pond-fish.md")).toHaveClass(/\bactive\b/);
+      await chip(page, "open").click();
+      await expect(pageRow(page, "plans/pond-fish.md")).toHaveCount(0);
+      const line = page.locator("#wikiList [data-rail-tab-go]");
+      await expect(line).toContainText("in Earlier →");
+      await line.click();
+      await expect(chip(page, "all")).toHaveAttribute("aria-pressed", "true");
+      await expect(pageRow(page, "plans/pond-fish.md")).toBeVisible();
+      await expect(line).toHaveCount(0);
+    });
+
+    test("Enter on that line keeps the keyboard in the list: on the page's row, or on its effort's heading when no row is drawn; a mouse click moves no focus", async ({ page }) => {
+      await writeFile(file(), JSON.stringify(PLACED_LIST), "utf8");
+      const line = page.locator("#wikiList [data-rail-tab-go]");
+      const at = `&relPath=${encodeURIComponent("plans/pond-fish.md")}`;
+      await open(page, PAST, at);
+      await tab(page, "earlier").click();
+      await chip(page, "open").click();
+      await line.focus();
+      await page.keyboard.press("Enter");
+      await expect(chip(page, "all")).toHaveAttribute("aria-pressed", "true");
+      await expect(pageRow(page, "plans/pond-fish.md")).toBeFocused();
+      // The reader switches window and comes back: the browser then sends the
+      // focused element a blur and keeps it the active one, as this event does.
+      await pageRow(page, "plans/pond-fish.md").evaluate((row) => row.dispatchEvent(new FocusEvent("blur")));
+      await expect(pageRow(page, "plans/pond-fish.md")).toHaveAttribute("tabindex", "-1");
+      await expect(pageRow(page, "plans/pond-fish.md")).toBeFocused();
+      // Tab goes on from the row, not from the top of the page.
+      await page.keyboard.press("Tab");
+      expect(await page.evaluate(() => !!document.activeElement?.closest("#wikiList"))).toBe(true);
+      await expect(pageRow(page, "plans/pond-fish.md")).not.toHaveAttribute("tabindex");
+      await chip(page, "open").click();
+      await line.click();
+      await expect(pageRow(page, "plans/pond-fish.md")).toBeVisible();
+      expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+      // Pinned: the Earlier tab has the effort, and no row of the page. The
+      // effort is looked up by the folded path, and this one has a capital.
+      await page.evaluate(([k, v]) => localStorage.setItem(k!, v!), [`muninn.wiki.pins.v1:${PAST}`, JSON.stringify(["plans/Pond-reeds.md"])]);
+      await page.goto(`${BASE}/wiki?wiki=${PAST}&relPath=${encodeURIComponent("plans/Pond-reeds.md")}`);
+      await chip(page, "open").click();
+      await line.focus();
+      await page.keyboard.press("Enter");
+      await expect(pageRow(page, "plans/Pond-reeds.md")).toHaveCount(0);
+      await expect(effortRow(page, "pond").locator(".wiki-effort-fold")).toBeFocused();
+    });
+
+    test("the mark going and coming back at listing refreshes takes the shelf away and back, and puts the chip on All", async ({ page }) => {
+      await page.clock.install();
+      await open(page, PAST);
+      await tab(page, "earlier").click();
+      await expect(shelf(page)).toHaveCount(1);
+      const rewrite = async (list: object) => {
+        await writeFile(file(), JSON.stringify(list), "utf8");
+        await page.clock.fastForward(WIKI_REFETCH_MIN_INTERVAL_MS + 1_000);
+        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      };
+      await rewrite(PLACED_LIST);
+      await expect(shelf(page)).toHaveCount(0);
+      await chip(page, "none").click();
+      await page.locator("#wikiSearch").fill("plan");
+      await expect(tabRow(page)).toBeHidden();
+      await page.locator("#wikiSearch").fill("");
+      await expect(chip(page, "none")).toHaveAttribute("aria-pressed", "true");
+      await rewrite(PAST_LIST);
+      await expect(shelf(page)).toHaveCount(1);
+      await expect(page.locator("#wikiList .wiki-earlier-chips")).toHaveCount(0);
+      await rewrite(PLACED_LIST);
+      await expect(shelf(page)).toHaveCount(0);
+      await expect(chip(page, "all")).toHaveAttribute("aria-pressed", "true");
+      expect(await efforts(page)).toEqual(["pond", "frogs", "ser"]);
+    });
+
+    test("the chips stay inside the rail at 300 and 260 px, in both themes", async ({ page }) => {
+      await writeFile(file(), JSON.stringify(PLACED_LIST), "utf8");
+      await open(page, PAST);
+      await tab(page, "earlier").click();
+      for (const scheme of ["dark", "light"] as const) {
+        await page.emulateMedia({ colorScheme: scheme });
+        for (const width of [null, 260]) {
+          await page.evaluate(([k, v]) => (v ? localStorage.setItem(k!, v) : localStorage.removeItem(k!)), [RAIL_WIDTH_KEY, width ? String(width) : ""]);
+          await page.reload();
+          await expect(chip(page, "none")).toBeVisible();
+          const over = await page.locator("#wikiList").evaluate((list) => {
+            const right = list.getBoundingClientRect().left + list.clientWidth;
+            return Array.from(list.querySelectorAll<HTMLElement>(".wiki-earlier-chip")).filter((c) => c.getBoundingClientRect().right > right || c.scrollWidth > c.clientWidth).map((c) => c.textContent);
+          });
+          expect(over, `${scheme} ${width ?? 300}px`).toEqual([]);
+        }
+      }
+    });
   });
 
   test("a rewrite of the earlier list alone is on screen after a listing refresh, and a broken one says so", async ({ page }) => {
