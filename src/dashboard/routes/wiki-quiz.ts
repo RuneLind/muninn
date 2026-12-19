@@ -87,7 +87,7 @@ import { servesWikiReadSliceOnly } from "../route-groups.ts";
 import { answerAuthorFor, answerBodyLimit } from "./wiki-answers.ts";
 import { requireJsonRequest } from "./json-request.ts";
 import { isValidUuid } from "./route-utils.ts";
-import { resolveReadRequest } from "./wiki-read-scope.ts";
+import { readScopeRegistry, resolveReadRequest } from "./wiki-read-scope.ts";
 
 const log = getLog("dashboard", "wiki-quiz");
 
@@ -131,6 +131,17 @@ const activeStore = (given?: WikiQuizStore) => given ?? storeOverride ?? default
 export function quizBankDirFor(wikiName: string | undefined, config: Partial<Pick<Config, "wikiQuizBanks">>): string | null {
   if (!wikiName) return null;
   return (config.wikiQuizBanks ?? resolveWikiQuizBanks()).byWiki.get(wikiName.toLowerCase()) ?? null;
+}
+
+/**
+ * The quiz page role `user`'s nav links to: the first wiki the read slice
+ * serves that has a bank, or null. Null too off the read slice, where that role
+ * gets 403 on `/wiki`.
+ */
+export function quizNavHref(config: Partial<Pick<Config, "profile" | "wikiQuizBanks">>): string | null {
+  if (!servesWikiReadSliceOnly(config.profile ?? resolveServingProfile())) return null;
+  const entry = readScopeRegistry(true).find((e) => quizBankDirFor(e.name, config) !== null);
+  return entry ? `/wiki?wiki=${encodeURIComponent(entry.name)}&quiz=1` : null;
 }
 
 const err = (c: Context, status: 400 | 403 | 404 | 409 | 422 | 429 | 500 | 503, code: string, error: string) => c.json({ error, code }, status);

@@ -895,6 +895,15 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       gap: 8px;
       background: var(--bg-panel);
     }
+    .chat-privacy-note {
+      padding: 8px 16px;
+      border-top: 1px solid var(--border-primary);
+      background: var(--bg-panel);
+      color: var(--text-muted);
+      font-size: 12px;
+    }
+    .chat-privacy-note + .chat-input { border-top: none; padding-top: 0; }
+    .chat-welcome { padding: 24px; font-size: 14px; line-height: 1.6; max-width: 720px; }
     .chat-input textarea {
       flex: 1;
       background: var(--bg-surface);

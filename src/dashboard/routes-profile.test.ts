@@ -1,11 +1,14 @@
-import { test, expect, describe } from "bun:test";
+import { afterEach, test, expect, describe } from "bun:test";
 import { Hono } from "hono";
 import type { Config } from "../config.ts";
 import { createDashboardRoutes } from "./routes.ts";
 import { NAIS_DROPPED_ROUTE_GROUPS, servesWikiReadSliceOnly, wikiToolsRegistered } from "./route-groups.ts";
 import { routeRows, wikiRouteTable } from "../test/wiki-route-table.ts";
 import { answerBodyLimit } from "./routes/wiki-answers.ts";
-import { HEADER_HIDDEN_CLASS, HEADER_HIDDEN_KEY, HEADER_HINT_TEXT, renderNav } from "./views/shared-styles.ts";
+import { quizNavHref } from "./routes/wiki-quiz.ts";
+import { __resetWikiRegistryForTest, __setWikiRegistryForTest } from "../wiki/registry-memo.ts";
+import { __setReadonlyWikiRootsForTest } from "../wiki/readonly.ts";
+import { HEADER_HIDDEN_KEY, HEADER_HIDDEN_USER_KEY, renderNav } from "./views/shared-styles.ts";
 
 /**
  * The `nais` serving profile's surface — the routes it drops, and the nav that
@@ -232,5 +235,64 @@ describe("the wiki read slice under nais", () => {
       body: "{}",
     });
     expect(res.status).toBe(400);
+  });
+});
+
+describe("the header's links per role", () => {
+  const QUIZ = "/wiki?wiki=w&quiz=1";
+  const hrefs = (html: string) => [...(html.match(/<nav>[\s\S]*?<\/nav>/)?.[0] ?? "").matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
+
+  test("role user on nais gets Wiki, Chat and, where a served wiki has one, Quiz", () => {
+    expect(hrefs(renderNav("chat", { profile: "nais", role: "user", quizHref: QUIZ }))).toEqual(["/wiki", "/chat", "/wiki?wiki=w&amp;quiz=1"]);
+    expect(hrefs(renderNav("wiki", { profile: "nais", role: "user" }))).toEqual(["/wiki", "/chat"]);
+  });
+
+  test("role user off nais reaches only /chat, so it gets no links", () => {
+    const html = renderNav("chat", { profile: "default", role: "user", quizHref: QUIZ });
+    expect(html).not.toContain("<nav>");
+    expect(html).not.toContain("a.nav-link[href=");
+  });
+
+  test("admin and auth off keep the operator's links and never get the Quiz link", () => {
+    for (const role of ["admin", null] as const) {
+      const out = hrefs(renderNav("chat", { profile: "default", role, quizHref: QUIZ }));
+      expect(out).toContain("/traces");
+      expect(out.some((h) => h?.includes("quiz"))).toBe(false);
+    }
+    expect(renderNav("chat", { profile: "default", role: null })).toBe(renderNav("chat", { profile: "default" }));
+  });
+
+  test("the header starts shown for every role; role user on nais remembers ⇧M under its own key", () => {
+    const keyOf = (o: Parameters<typeof renderNav>[1]) => renderNav("wiki", o).match(/var KEY = "([^"]+)"/)?.[1];
+    expect(keyOf({ profile: "nais", role: "user" })).toBe(HEADER_HIDDEN_USER_KEY);
+    expect(keyOf({ profile: "default", role: "user" })).toBe(HEADER_HIDDEN_KEY);
+    expect(keyOf({ profile: "nais", role: "admin" })).toBe(HEADER_HIDDEN_KEY);
+    expect(keyOf({ profile: "default" })).toBe(HEADER_HIDDEN_KEY);
+  });
+});
+
+describe("quizNavHref", () => {
+  const entry = (name: string) => ({ name, root: `/wikis/${name}`, source: "extra" as const });
+  const banks = { byWiki: new Map([["harbour", "/banks/harbour"]]), warnings: [] };
+  const href = (profile: "nais" | "default") => quizNavHref({ ...CONFIG, profile, wikiQuizBanks: banks } as Config);
+  afterEach(() => {
+    __resetWikiRegistryForTest();
+    __setReadonlyWikiRootsForTest();
+  });
+
+  test("names the first served wiki with a bank", () => {
+    __setWikiRegistryForTest([entry("first"), entry("Harbour")]);
+    __setReadonlyWikiRootsForTest(["/wikis/first", "/wikis/Harbour"]);
+    expect(href("nais")).toBe("/wiki?wiki=Harbour&quiz=1");
+  });
+
+  test("null where the wiki with the bank is not served, where none has one, and off nais", () => {
+    __setWikiRegistryForTest([entry("first"), entry("harbour")]);
+    __setReadonlyWikiRootsForTest(["/wikis/first"]);
+    expect(href("nais")).toBeNull();
+    __setReadonlyWikiRootsForTest(["/wikis/first", "/wikis/harbour"]);
+    expect(href("default")).toBeNull();
+    __setWikiRegistryForTest([entry("first")]);
+    expect(href("nais")).toBeNull();
   });
 });

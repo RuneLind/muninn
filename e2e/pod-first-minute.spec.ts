@@ -1,0 +1,299 @@
+/**
+ * A colleague's first minute on the pod: `MUNINN_PROFILE=nais`,
+ * `MUNINN_AUTH=entra`, role `user`, and no `users` row, identity or thread
+ * before the first request.
+ *
+ * What a unit test cannot see: the path from `/` to an answer by clicking
+ * alone — the landing page's own link into the chat, a message box that takes
+ * text with no thread made by hand, and a turn that runs and comes back.
+ *
+ * Everything outside muninn is an in-process `node:http` stub (Playwright runs
+ * this file under Node): Texas, an OpenAI-compatible model API for the
+ * throwaway `openai-compat` bot, and a proxy that plays the login sidecar. The
+ * browser talks to the proxy, which puts the bearer token on every request and
+ * on the `/chat/ws` upgrade, where Playwright's own header routes cannot reach.
+ *
+ * Two read-only wikis; only the SECOND has a quiz bank, since a new user lands
+ * on the first. Synthetic values only: placeholder UUIDs, `X2000NN` idents.
+ */
+
+import { test, expect, type Page } from "@playwright/test";
+import { spawn, type ChildProcess } from "node:child_process";
+import { createServer, request, type Server } from "node:http";
+import { connect } from "node:net";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import postgres from "postgres";
+import { e2eEnv } from "./e2e-env.ts";
+import { assertPortFree, waitForOwnServer } from "./own-server.ts";
+import { e2ePort } from "./ports.ts";
+import { HEADER_HIDDEN_KEY } from "../src/dashboard/views/shared-styles.ts";
+import { TEST_DATABASE_URL as TEST_DB } from "../src/test/test-db-url.ts";
+import { QUIZ_FIXTURE_PAGE, QUIZ_FIXTURE_PAGE_REL, quizBankFile, quizBlock } from "../src/test/quiz-fixture.ts";
+
+const PORT = e2ePort("pod-first-minute");
+const TEXAS_PORT = e2ePort("pod-first-minute/texas");
+const MODEL_PORT = e2ePort("pod-first-minute/model");
+const PROXY_PORT = e2ePort("pod-first-minute/proxy");
+const BASE = `http://127.0.0.1:${PORT}`;
+const SITE = `http://127.0.0.1:${PROXY_PORT}`;
+const REPO_ROOT = path.resolve(new URL(".", import.meta.url).pathname, "..");
+
+const BOT = "e2e-velkomst-bot";
+const FIRST_WIKI = "e2e-velkomst-en";
+const QUIZ_WIKI = "e2e-velkomst-to";
+const ANSWER = "Svar fra testmodellen.";
+const WELCOME = "## Hei!\n\nSpør meg om **testhavna**.\n\n- Hva koster det å legge til kai?\n\n<script>window.__welcomeRan = true</script>\n";
+const PRIVACY = "Ikke lim inn fødselsnummer eller andre personopplysninger.";
+
+const person = (n: number, name: string) => ({
+  token: `tok-first-${n}`,
+  oid: `00000000-bbbb-4000-8000-00000000000${n}`,
+  NAVident: `X20000${n}`,
+  name,
+  userId: `nav-x20000${n}`,
+});
+const PEOPLE = {
+  newcomer: person(1, "Test Ny"),
+  straightToChat: person(2, "Test Rett"),
+  admin: person(9, "Test Admin"),
+};
+type Person = (typeof PEOPLE)[keyof typeof PEOPLE];
+
+/** Who the login proxy says is signed in. One worker runs this file in order. */
+let signedIn: Person = PEOPLE.newcomer;
+
+const stubs: Server[] = [];
+let muninn: ChildProcess | undefined;
+let sql: postgres.Sql | undefined;
+let base = "";
+
+function listen(srv: Server, port: number): Promise<void> {
+  stubs.push(srv);
+  return new Promise((resolve) => srv.listen(port, "127.0.0.1", () => resolve()));
+}
+
+const startTexas = () =>
+  listen(
+    createServer((req, res) => {
+      let raw = "";
+      req.on("data", (c) => (raw += c));
+      req.on("end", () => {
+        const token = (JSON.parse(raw || "{}") as { token?: string }).token;
+        const who = Object.values(PEOPLE).find((p) => p.token === token);
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify(
+            who
+              ? { active: true, oid: who.oid, NAVident: who.NAVident, name: who.name, exp: Math.floor(Date.now() / 1000) + 3600 }
+              : { active: false },
+          ),
+        );
+      });
+    }),
+    TEXAS_PORT,
+  );
+
+const startModel = () =>
+  listen(
+    createServer((req, res) => {
+      req.resume();
+      req.on("end", () => {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.write(`data: ${JSON.stringify({ model: "stub", choices: [{ delta: { content: ANSWER } }] })}\n\n`);
+        res.write(`data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 10, completion_tokens: 5 } })}\n\n`);
+        res.end("data: [DONE]\n\n");
+      });
+    }),
+    MODEL_PORT,
+  );
+
+/** The login sidecar: the signed-in person's token on every request and upgrade. */
+function startProxy(): Promise<void> {
+  const srv = createServer((req, res) => {
+    const out = request(
+      {
+        host: "127.0.0.1",
+        port: PORT,
+        method: req.method,
+        path: req.url,
+        headers: { ...req.headers, authorization: `Bearer ${signedIn.token}`, "x-forwarded-for": "192.0.2.1" },
+      },
+      (r) => {
+        res.writeHead(r.statusCode ?? 502, r.headers);
+        r.pipe(res);
+      },
+    );
+    out.on("error", () => res.destroy());
+    res.on("close", () => out.destroy());
+    req.pipe(out);
+  });
+  srv.on("upgrade", (req, client, head) => {
+    const up = connect(PORT, "127.0.0.1", () => {
+      const lines = [`${req.method} ${req.url} HTTP/1.1`];
+      for (const [k, v] of Object.entries(req.headers)) lines.push(`${k}: ${String(v)}`);
+      lines.push(`authorization: Bearer ${signedIn.token}`, "x-forwarded-for: 192.0.2.1", "", "");
+      up.write(lines.join("\r\n"));
+      up.write(head);
+      up.pipe(client).pipe(up);
+    });
+    up.on("error", () => client.destroy());
+    client.on("error", () => up.destroy());
+    client.on("close", () => up.destroy());
+  });
+  return listen(srv, PROXY_PORT);
+}
+
+async function clearRows(): Promise<void> {
+  const ids = Object.values(PEOPLE).map((p) => p.userId);
+  await sql!`DELETE FROM messages WHERE user_id = ANY(${ids})`;
+  await sql!`DELETE FROM threads WHERE user_id = ANY(${ids})`;
+  await sql!`DELETE FROM user_identities WHERE user_id = ANY(${ids})`;
+  await sql!`DELETE FROM users WHERE id = ANY(${ids})`;
+}
+
+const threadsOf = (userId: string) =>
+  sql!<{ bot_name: string; name: string; is_active: boolean }[]>`
+    SELECT bot_name, name, is_active FROM threads WHERE user_id = ${userId} ORDER BY name`;
+
+test.beforeAll(async ({}, info) => {
+  info.setTimeout(90_000);
+  for (const p of [PORT, TEXAS_PORT, MODEL_PORT, PROXY_PORT]) await assertPortFree(p);
+  sql = postgres(TEST_DB, { max: 2, onnotice: () => {} });
+  await clearRows();
+  base = await mkdtemp(path.join(tmpdir(), "muninn-e2e-first-minute-"));
+  const firstRoot = path.join(base, "en");
+  const quizRoot = path.join(base, "to");
+  const bank = path.join(base, "quiz");
+  const botDir = path.join(base, "bots", BOT);
+  await mkdir(firstRoot, { recursive: true });
+  await mkdir(path.dirname(path.join(quizRoot, QUIZ_FIXTURE_PAGE_REL)), { recursive: true });
+  await mkdir(bank);
+  await mkdir(botDir, { recursive: true });
+  await writeFile(path.join(firstRoot, "index.md"), "---\ntitle: Forside\n---\n\n# Forside\n\nEn testside.\n", "utf8");
+  await writeFile(path.join(quizRoot, "index.md"), "# Andre wiki\n", "utf8");
+  await writeFile(path.join(quizRoot, QUIZ_FIXTURE_PAGE_REL), QUIZ_FIXTURE_PAGE, "utf8");
+  await writeFile(path.join(bank, "harbour.md"), quizBankFile([quizBlock({ id: "one" })]), "utf8");
+  await writeFile(path.join(botDir, "CLAUDE.md"), "# throwaway e2e bot\n", "utf8");
+  await writeFile(path.join(botDir, "welcome.md"), WELCOME, "utf8");
+  await writeFile(
+    path.join(botDir, "config.json"),
+    JSON.stringify({ connector: "openai-compat", model: "stub", baseUrl: `http://127.0.0.1:${MODEL_PORT}/v1` }),
+    "utf8",
+  );
+  await Promise.all([startTexas(), startModel(), startProxy()]);
+  muninn = spawn("bun", ["run", "src/index.ts"], {
+    cwd: REPO_ROOT,
+    env: {
+      ...process.env,
+      ...e2eEnv(),
+      DATABASE_URL: TEST_DB,
+      DASHBOARD_PORT: String(PORT),
+      DASHBOARD_HOST: "127.0.0.1",
+      SCHEDULER_ENABLED: "false",
+      MUNINN_PROFILE: "nais",
+      MUNINN_AUTH: "entra",
+      NAIS_TOKEN_INTROSPECTION_ENDPOINT: `http://127.0.0.1:${TEXAS_PORT}/introspect`,
+      MUNINN_TENANT: "example-tenant",
+      MUNINN_ADMIN_IDENTS: "X200009",
+      MUNINN_ALLOWED_ORIGINS: SITE,
+      WIKI_EXTRA: `${FIRST_WIKI}=${firstRoot},${QUIZ_WIKI}=${quizRoot}`,
+      WIKI_READONLY_ROOTS: `${firstRoot},${quizRoot}`,
+      WIKI_QUIZ_BANKS: `${QUIZ_WIKI}=${bank}`,
+      MUNINN_BOTS_DIR: path.join(base, "bots"),
+    },
+    stdio: "ignore",
+  });
+  await waitForOwnServer(muninn, `${BASE}/api/live`, 40_000);
+});
+
+test.afterAll(async () => {
+  muninn?.kill("SIGTERM");
+  for (const s of stubs) {
+    s.closeAllConnections();
+    s.close();
+  }
+  if (sql) await clearRows();
+  await sql?.end();
+  if (base) await rm(base, { recursive: true, force: true });
+});
+
+const siteNav = (page: Page) => page.locator("body > header nav");
+
+test.beforeEach(() => {
+  signedIn = PEOPLE.newcomer;
+});
+
+test("from / to an answer by clicking, for a colleague nobody has seen before", async ({ page }) => {
+  expect(await sql!`SELECT 1 FROM users WHERE id = ${PEOPLE.newcomer.userId}`).toHaveLength(0);
+
+  await page.goto(`${SITE}/`);
+  await expect(page).toHaveURL(/\/wiki/);
+  await expect(page.locator("#articleWrap")).toContainText("Knowledge Wiki");
+  await expect(page.locator("#wikiList")).toContainText("Forside");
+  await siteNav(page).getByRole("link", { name: "Chat" }).click({ timeout: 5_000 });
+
+  await expect(page).toHaveURL(/\/chat/);
+  const input = page.locator("#chatInput");
+  await expect(input).toBeEnabled();
+  await input.fill("Hva kan du svare på?");
+  await page.locator("#chatSend").click();
+  await expect(page.locator(".msg-bot .msg-body")).toContainText(ANSWER, { timeout: 20_000 });
+
+  expect(await threadsOf(PEOPLE.newcomer.userId)).toEqual([{ bot_name: BOT, name: "main", is_active: true }]);
+});
+
+test("an empty thread shows the bot's welcome text, sanitized, until the first message; the personal-data line stays", async ({ page }) => {
+  signedIn = PEOPLE.straightToChat;
+  await page.goto(`${SITE}/chat`);
+  const input = page.locator("#chatInput");
+  await expect(input).toBeEnabled();
+  const welcome = page.locator("#chatMessages .chat-welcome");
+  await expect(welcome.locator("h2, h3").first()).toHaveText("Hei!");
+  await expect(welcome.locator("strong")).toHaveText("testhavna");
+  await expect(welcome.locator("li")).toHaveCount(1);
+  await expect(welcome.locator("script")).toHaveCount(0);
+  expect(await page.evaluate(() => "__welcomeRan" in window)).toBe(false);
+  await expect(page.getByText(PRIVACY)).toBeVisible();
+
+  await input.fill("Hei");
+  await input.press("Enter");
+  await expect(page.locator(".msg-bot .msg-body")).toContainText(ANSWER, { timeout: 20_000 });
+  await expect(welcome).toHaveCount(0);
+  await expect(page.getByText(PRIVACY)).toBeVisible();
+  await page.reload();
+  await expect(page.locator(".msg-bot .msg-body")).toContainText(ANSWER);
+  await expect(welcome).toHaveCount(0);
+});
+
+test("the header carries Wiki, Chat and Quiz and nothing of the operator's; Quiz opens the wiki that has one", async ({ page }) => {
+  await page.goto(`${SITE}/wiki`);
+  await expect(siteNav(page).getByRole("link")).toHaveText(["Wiki", "Chat", "Quiz"]);
+  await siteNav(page).getByRole("link", { name: "Quiz" }).click();
+  await expect(page).toHaveURL(new RegExp(`wiki=${QUIZ_WIKI}&quiz=1`));
+  await expect(page.locator("#wikiQuizPage")).toBeVisible();
+  await page.goto(`${SITE}/chat`);
+  await expect(siteNav(page).getByRole("link")).toHaveText(["Wiki", "Chat", "Quiz"]);
+});
+
+test("the hidden state the old default stored does not hide the links; ⇧M still does, and is remembered", async ({ page }) => {
+  await page.goto(`${SITE}/wiki`);
+  await page.evaluate((k) => localStorage.setItem(k, "1"), HEADER_HIDDEN_KEY);
+  await page.reload();
+  await expect(siteNav(page)).toBeVisible();
+  await page.keyboard.press("Shift+M");
+  await expect(page.locator("body > header")).toBeHidden();
+  await page.reload();
+  await expect(page.locator("body > header")).toBeHidden();
+  await page.keyboard.press("Shift+M");
+  await expect(siteNav(page)).toBeVisible();
+});
+
+test("an admin sees the operator's links and no personal-data line", async ({ page }) => {
+  signedIn = PEOPLE.admin;
+  await page.goto(`${SITE}/chat`);
+  await expect(page.locator("#chatInput")).toBeEnabled();
+  await expect(siteNav(page).getByRole("link", { name: "Traces" })).toBeVisible();
+  await expect(page.getByText(PRIVACY)).toHaveCount(0);
+});

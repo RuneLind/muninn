@@ -23,7 +23,10 @@ import type { AuthRole } from "../../auth/role.ts";
 import type { IdentityProvider } from "../../auth/introspect.ts";
 import { wsRetryScript, WS_STALLED_NOTICE_ID, WS_STALLED_NOTICE_TEXT } from "./components/ws-retry.ts";
 
-export async function renderChatPage(opts?: { role?: AuthRole | null; authProvider?: IdentityProvider | null }): Promise<string> {
+/** Above the message box for role `user`. */
+export const CHAT_PRIVACY_NOTE = "Ikke lim inn fødselsnummer eller andre personopplysninger.";
+
+export async function renderChatPage(opts?: { role?: AuthRole | null; authProvider?: IdentityProvider | null; quizHref?: string | null }): Promise<string> {
   const [webFormatScript, helpersScript, inspectorScript, jiraEntryBundle, jiraCardBundle] =
     await Promise.all([
       webFormatClientScript(),
@@ -49,7 +52,7 @@ export async function renderChatPage(opts?: { role?: AuthRole | null; authProvid
   </style>
 </head>
 <body>
-  ${renderNav("chat", { headerLeftExtra: agentStatusHtml() + botSelectorHtml(), role: opts?.role })}
+  ${renderNav("chat", { headerLeftExtra: agentStatusHtml() + botSelectorHtml(), role: opts?.role, quizHref: opts?.quizHref })}
 
   <div class="sim-layout">
     <!-- Left: Threads sidebar -->
@@ -88,8 +91,9 @@ export async function renderChatPage(opts?: { role?: AuthRole | null; authProvid
           <div class="empty-state">Select a thread from the sidebar</div>
         </div>
       </div>
+      ${opts?.role === "user" ? `<div class="chat-privacy-note" id="chatPrivacyNote">${CHAT_PRIVACY_NOTE}</div>` : ""}
       <div class="chat-input">
-        <textarea id="chatInput" placeholder="Type a message..." rows="1" disabled></textarea>
+        <textarea id="chatInput" placeholder="Type a message..." rows="1" disabled${opts?.role === "user" ? ` aria-describedby="chatPrivacyNote"` : ""}></textarea>
         <button id="chatSend" disabled>Send</button>
       </div>
     </div>
@@ -1312,6 +1316,7 @@ const CHAT_SCRIPT = `
         appendMessage(msgs[i], conv ? conv.type : 'web', false);
       }
       if (isWikiThread(threadId)) applyWikiTurns(threadId, msgs);
+      if (msgs.length === 0) showWelcome(threadId);
       // Phase 5: after replaying history, render the research affordance off
       // dev_run state (not a positional reply counter). Per-message rendering is
       // skipped during replay (isLive=false) so this single fetch+render decides
@@ -1332,6 +1337,19 @@ const CHAT_SCRIPT = `
       if (!readIsCurrent()) return;
       chatMessages.innerHTML = '<div class="empty-state">Failed to load messages</div>';
     }
+  }
+
+  // The bot's welcome.md (src/bots/CLAUDE.md), in a chat thread with no message
+  // yet; appendMessage takes it away. No file: the thread stays blank.
+  function showWelcome(threadId) {
+    var bot = bots.find(function(b) { return b.name === selectedBot; });
+    var thread = findThread(threadId);
+    if (!bot || !bot.welcome || !thread || thread.kind === 'wiki' || thread.name.indexOf('peer:') === 0) return;
+    var el = document.createElement('div');
+    el.className = 'chat-welcome web-content';
+    el.innerHTML = sanitizeHtml(formatWebHtml(bot.welcome), true);
+    enhanceCodeTabs(el); enhanceCodeBlocks(el);
+    chatMessages.appendChild(el);
   }
 
   function typePlatformLabel(type) {
@@ -1399,6 +1417,8 @@ const CHAT_SCRIPT = `
   function appendMessage(msg, convType, isLive) {
     var existing = chatMessages.querySelector('.typing-indicator');
     if (existing && msg.sender === 'bot') existing.remove();
+    var welcome = chatMessages.querySelector('.chat-welcome');
+    if (welcome) welcome.remove();
 
     var isWeb = convType === 'web';
     var isTg = convType.startsWith('telegram');
