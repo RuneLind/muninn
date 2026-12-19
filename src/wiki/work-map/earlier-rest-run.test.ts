@@ -290,6 +290,9 @@ test("--run and --apply print no digit of a number in a living effort's name, an
   const [free, ran, applied] = [run(), run("--run", "--answer", answer), run("--apply")];
   for (const text of [free, ran, applied]) expect(text).not.toContain(number);
   for (const text of [ran, applied]) expect(text).toContain("| shed | Case ########### | yes | 1 |");
+  // A saved answer was asked another day, so its counts are not what the model was shown.
+  expect(ran).toContain("In the wiki as it is now, not as the model was shown it: An identity");
+  expect(free).not.toContain("as it is now");
   for (const text of [free, ran]) expect(text).toContain("An identity number kept back the text of 0 pages and of 1 effort, and 0 pages whole.");
 }, 60_000);
 

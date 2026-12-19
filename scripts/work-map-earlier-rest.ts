@@ -132,7 +132,7 @@ async function run(): Promise<void> {
         `# The run over the rest of ${entry.name}`,
         "",
         `${additionsLine(out.additions)}. ${out.costUsd !== undefined ? `It cost $${out.costUsd.toFixed(2)}. ` : ""}The raw answer is in ${out.answerFile}.`,
-        withheldLine(out.input.ask, out.input.leftOut),
+        `${answer ? "In the wiki as it is now, not as the model was shown it: " : ""}${withheldLine(out.input.ask, out.input.leftOut)}`,
         "",
         ...additionTables(out.additions),
         ...leftoverTables(out.left, out.input.leftOut),

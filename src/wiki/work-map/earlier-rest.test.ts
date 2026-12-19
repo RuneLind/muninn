@@ -8,7 +8,7 @@ import { DAY, effort, indexOf, MAP, mapOf, NOW, page, PAGES, previewOf, RUN, typ
 import { EFFORT_RULE, WORK_MAP_SYSTEM_PROMPT } from "./digest.ts";
 import { emptyEarlierList, type EarlierList } from "./earlier.ts";
 import { previewAdditions } from "./earlier-preview.ts";
-import { additionsLine, additionTables, buildRestPrompt, excerptOf, leftoverTables, nothingToAdd, parseRestAnswer, previewFromAnswer, REST_SYSTEM_PROMPT, restPromptChars, selectRest, type ShownIds } from "./earlier-rest.ts";
+import { additionsLine, additionTables, buildRestPrompt, excerptOf, HOLDS_NUMBER, leftoverTables, nothingToAdd, parseRestAnswer, previewFromAnswer, REST_SYSTEM_PROMPT, restPromptChars, selectRest, type ShownIds, withheldLine } from "./earlier-rest.ts";
 import type { WorkMap } from "./schema.ts";
 
 // Every identity number in this file is synthetic: right check digits, and six
@@ -305,21 +305,31 @@ describe("the answer's ids", () => {
     expect(left.unknown).toEqual([]);
   });
 
-  test("a page may name an existing effort by the name the prompt showed, when one effort alone has it; the answer's own names come first", () => {
-    expect(work([], [[A, "The pond"], [B, "the  Pond"], [C, "The shed"]]).where).toEqual({ pond: ["plans/a.md", "plans/b.md"], shed: ["archive/c.md"] });
-    // The label a page gave a living effort is the name the prompt showed.
-    const pages = [...PAGES, page("plans/label.md", { effort: "shed", effortLabel: "Tool house" })];
-    expect(work([], [[A, "Tool house"]], { pages }).where).toEqual({ shed: ["plans/a.md"] });
-    const twice = mapOf([effort("shed", ["plans/shed.md"], { name: "The pond" })]);
-    expect(work([], [[A, "The pond"]], { map: twice }).left.unknown).toEqual([{ page: "plans/a.md", effort: "The pond" }]);
-    // Not shown to the model, so not what it meant.
-    expect(work([], [[A, "The pond"]], { shown: { ...SHOWN, efforts: ["shed"] } }).left.unknown).toHaveLength(1);
-    expect(work([{ id: "pond-two", name: "The pond" }], [[A, "The pond"], [B, "The pond"]]).where).toEqual({ "pond-two": ["plans/a.md", "plans/b.md"] });
-    expect(work([{ id: "shed", name: "The pond" }], [[A, "The pond"]]).where).toEqual({ shed: ["plans/a.md"] });
+  // Every way a page can name an effort, and what each gives. Nothing else is tried.
+  test("the lookup of an effort, way by way", () => {
+    const efforts = [
+      { id: "Moss Garden", name: "Mosses" }, { id: "reed", name: "Reeds" },
+      { id: "shed", name: "Tool house" }, { id: "Pond!", name: "Big pond" },
+      { id: "fern", name: "Twin" }, { id: "ivy", name: "Twin" },
+    ];
+    const table: [way: string, effort: string, gives: string | null][] = [
+      ["an existing id", "shed", "shed"], ["an existing id, spelled another way", "Shed", "shed"],
+      ["a new id as the answer wrote it", "Moss Garden", "moss-garden"], ["what that slugs to", "moss-garden", "moss-garden"], ["another spelling of it", "MOSS garden", "moss-garden"],
+      ["the answer's name for a new effort", "Reeds", "reed"], ["the same in other letters", "REEDS", null],
+      ["the answer's name for an existing effort", "Tool house", "shed"], ["the same for one whose id it spelled another way", "Big pond", "pond"],
+      ["a name two new efforts have", "Twin", "fern"],
+      ["the name the prompt showed for an existing effort", "The shed", null], ["a new effort's id in prose", "the reed work", null], ["an id nobody gave", "nobody", null],
+    ];
+    for (const [way, name, gives] of table) {
+      // Two pages, so a new effort is kept.
+      const { where, left } = work(efforts, [[A, name], [B, name]]);
+      expect([way, where]).toEqual([way, gives === null ? {} : { [gives]: ["plans/a.md", "plans/b.md"] }]);
+      expect([way, left.unknown.map((u) => u.effort)]).toEqual([way, gives === null ? [name, name] : []]);
+    }
   });
 
-  test("an id no slug can be made of, on an effort whose name is an existing id: a page may name it so", () => {
-    expect(work([{ id: "庭", name: "Shed" }], [[A, "庭"]]).where).toEqual({ shed: ["plans/a.md"] });
+  test("a page that names an unknown effort by an existing one's name is listed, and the new effort of that name keeps its pages", () => {
+    expect(work([{ id: "pond-two", name: "The pond" }], [[A, "The pond"], [B, "pond-two"]]).where).toEqual({ "pond-two": ["plans/a.md", "plans/b.md"] });
   });
 
   test("a new effort with one page is dropped and its page is in no effort; an existing one may get a single page", () => {
@@ -401,6 +411,11 @@ test("the tables: what is added, what is skipped, and each page in no effort wit
   expect(skipped.join("\n")).toContain("## Skipped, since their effort is gone: 1 page");
 });
 
+test("the line about what was kept back counts each of its three apart", () => {
+  const prompt = { text: "", shown: SHOWN, pageLines: [], titleOnly: ["a"], withheld: ["a", "b", "c"], withheldEfforts: 2 };
+  expect(withheldLine(prompt, [{ page: "x", reason: HOLDS_NUMBER }, { page: "y", reason: "newer" }])).toBe("An identity number kept back the text of 3 pages and of 2 efforts, and 1 page whole.");
+});
+
 test("why an answer adds nothing: each thing that emptied it, by count, and several at once", () => {
   const reason = (w: ReturnType<typeof work>, list = LIST, map = MAP) => {
     const a = previewAdditions(list, map, w.preview);
@@ -432,8 +447,8 @@ test("no table or line for a person shows the digits of a number in a name, an i
     { id: `sak-${NUMBER}`, name: "x", state: "quiet", oneLine: "", pages: [{ id: "plans/d.md", role: "plan", source: "run" }], from: [] },
     { id: "reed", name: `Reed ${NUMBER}`, state: "quiet", oneLine: "", new: true, pages: [{ id: "plans/e.md", role: "plan", source: "run" }], from: [] },
   ));
-  const left = { none: [], unknown: [{ page: "plans/a.md", effort: `Case ${NUMBER}` }], single: [{ page: "plans/b.md", effort: "Case 000000 00191" }], unanswered: [], strangers: [NUMBER, "page 4"], twins: [{ id: "x", kept: `K ${NUMBER}`, lost: "L 000000-00191" }] };
+  const left = { none: [], unknown: [{ page: "plans/a.md", effort: `Case ${NUMBER}` }], single: [{ page: "plans/b.md", effort: "Case 000000 00191" }], unanswered: [], strangers: [NUMBER, "page 4"], twins: [{ id: `x-${NUMBER}`, kept: `K ${NUMBER}`, lost: "L 000000-00191" }] };
   const text = [...additionTables(a), ...leftoverTables(left, [])].join("\n");
   expect(text.replace(/[^\d\n]/g, "")).not.toContain("191");
-  for (const said of ["| moss | Case **######** ##### | 2 |", "| shed | Case ########### | yes |", "plans/sak-###########.md, plans/2026-c.md |", "| sak-########### | plans/d.md |", "| Reed ########### | plans/e.md |", "answered «Case ###########»", "«Case ###### #####»", "did not have: ###########, page 4.", "«K ###########» got every page that names it, and «L ######-#####» none"]) expect(text).toContain(said);
+  for (const said of ["| moss | Case **######** ##### | 2 |", "| shed | Case ########### | yes |", "plans/sak-###########.md, plans/2026-c.md |", "| sak-########### | plans/d.md |", "| Reed ########### | plans/e.md |", "answered «Case ###########»", "«Case ###### #####»", "did not have: ###########, page 4.", "with the id x-###########: «K ###########» got every page that names it, and «L ######-#####» none"]) expect(text).toContain(said);
 });

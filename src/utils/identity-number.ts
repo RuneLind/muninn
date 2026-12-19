@@ -20,42 +20,66 @@ const GAP = String.raw`(?: ?[.\p{Pd}\u2212] ?| )`;
 /** `ddmmyy ddddd`, the date as `dd.mm.yy` and the last five as `ddd dd`. */
 const WRITTEN = new RegExp(String.raw`(?<!\d)(?=((?:\d{6}|\d\d${GAP}\d\d${GAP}\d\d)${GAP}?\d{3}${GAP}?\d\d)(?!\d))`, "gu");
 
-/** The named references that stand for a space, a dash, a sign a reader does not
- *  see, or a character this file reads. */
+type Choice = readonly [name: string, apply: (text: string) => string];
+const asItStands = (text: string) => text;
+
+/** Named references that are no space: a sign nobody sees, and the signs that
+ *  keep two numbers apart. Any other is read as a space. */
 const NAMED: Readonly<Record<string, string>> = {
-  nbsp: " ", ensp: " ", emsp: " ", thinsp: " ", numsp: " ", puncsp: " ", hairsp: " ", tab: " ", newline: " ",
-  ndash: "-", mdash: "-", minus: "-", hyphen: "-", dash: "-", horbar: "-", shy: "", zwnj: "", zwj: "", zerowidthspace: "", nobreak: "",
-  lowbar: "_", period: ".", ast: "*", bsol: "\\", lt: "<", gt: ">", sup1: "¹", sup2: "²", sup3: "³",
+  shy: "", zwnj: "", zwj: "", sup1: "¹", sup2: "²", sup3: "³", lt: "<", gt: ">", amp: "&", quot: '"', apos: "'",
+  middot: "·", bull: "•", comma: ",", colon: ":", semi: ";", sol: "/", vert: "|", plus: "+", times: "×", equals: "=", hellip: "…",
 };
-const REFERENCE = /&(?:#(\d{1,7})|#x([\da-f]{1,6})|(sup[123]|[a-z]+));?/gi;
 const decoded = (text: string): string =>
-  text.replace(/&amp;/gi, "&").replace(REFERENCE, (whole, dec?: string, hex?: string, name?: string) => {
-    if (name) return NAMED[name.toLowerCase()] ?? whole;
+  text.replace(/&amp;/g, "&").replace(/&(?:#(\d{1,7});?|#x([\da-f]{1,6});?|([a-z][a-z\d]*);)/gi, (_whole, dec?: string, hex?: string, name?: string) => {
+    if (name) return Object.hasOwn(NAMED, name) ? NAMED[name]! : " ";
     const code = dec ? Number(dec) : parseInt(hex!, 16);
     return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : " ";
   });
 
+/** A tag, and what a link has beside its words: its target, or a wikilink's page. */
+const TAGS = /<[a-z/!][^<>]*>|(?<=\])(?:\([^()]*\)|\[[^[\]]*\])|(?<=\[\[)[^[\]|]*\|/gi;
+const SIGNS = /[*_`~\\[\]{}"'“”‘’«»]/g;
+/** Marks on a letter, and digits that are no digit of a number: ², ①. */
+const MARKS = /[\p{M}\p{No}]+/gu;
+
 /**
- * The text as a person reads it: references decoded, marks on and signs between
- * the letters that nobody sees gone, an underscore and any run of white space
- * one space. `sign` is put for each piece of markup and each digit that is no
- * digit of a number (a footnote's ², a circled one), which must go before NFKC
- * makes it one. The marks go first too: NFKC is quadratic on a run of them.
+ * The text is read in each combination of these, and a number in ANY of them
+ * counts, so a reading that joins or parts digits never hides what another
+ * finds. Markup signs always go: no number has one inside it, so a space in
+ * their place keeps what they would have kept. Tags and signs are one choice:
+ * apart, they would only find a number one of them splits inside a group of
+ * digits while the other parts it from a digit beside it.
  */
-const plain = (text: string, sign: "" | " "): string =>
-  text
-    .replace(/\p{No}/gu, sign)
-    .replace(/\p{M}+/gu, "")
-    .normalize("NFKC")
-    .replace(/\p{Cf}/gu, "")
-    .replace(/[*`~\\[\]]/g, sign)
-    .replace(/[\s\p{Cc}_]+/gu, " ");
+const REFERENCES: readonly Choice[] = [["as they stand", asItStands], ["decoded", decoded]];
+const MARKUP: readonly Choice[] = [
+  ["tags kept", (t) => t.replace(SIGNS, " ")],
+  ["a space", (t) => t.replace(TAGS, " ").replace(SIGNS, " ")],
+  ["nothing", (t) => t.replace(TAGS, "").replace(SIGNS, "")],
+];
+const ON_LETTERS: readonly Choice[] = [["as they stand", asItStands], ["a space", (t) => t.replace(MARKS, " ")], ["nothing", (t) => t.replace(MARKS, "")]];
+
+/** NFKC, invisible signs out, any run of white space one space. Letters and long
+ *  runs of marks are cut short first: no letter becomes a digit or a gap, NFKC is
+ *  quadratic on marks, and one Arabic sign becomes 18. */
+const settled = (text: string): string =>
+  text.replace(/(\p{M}{8})\p{M}+/gu, "$1").replace(/\p{L}+/gu, "x").normalize("NFKC").replace(/\p{Cf}/gu, "").replace(/[\s\p{Cc}]+/gu, " ");
+
+/** Every reading of a text, named by its choices. Exported for the tests. */
+export function* identityReadings(text: string): Generator<[name: string, read: string]> {
+  for (const [references, decode] of REFERENCES) {
+    const said = decode(text);
+    for (const [markup, strip] of MARKUP) {
+      const bare = strip(said);
+      for (const [marks, clear] of ON_LETTERS) yield [`references ${references}, markup ${markup}, marks ${marks}`, settled(clear(bare))];
+    }
+  }
+}
 
 export function holdsIdentityNumber(text: string): boolean {
-  const said = decoded(text);
-  // Twice: with markup read as nothing it joins what it splits, and with a tag
-  // kept and a space for a sign, digits it keeps apart stay apart.
-  for (const read of [plain(said.replace(/<[a-z/!][^<>]*>/gi, ""), ""), plain(said, " ")]) {
+  const seen = new Set<string>();
+  for (const [, read] of identityReadings(text)) {
+    if (seen.has(read)) continue;
+    seen.add(read);
     // The lookahead lets candidates overlap: a wrong one never hides the next.
     for (const m of read.matchAll(WRITTEN)) {
       const d = m[1]!.replace(/\D/g, "").split("").map(Number);

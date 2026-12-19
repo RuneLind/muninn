@@ -329,11 +329,8 @@ export function previewFromAnswer(answer: RestAnswer, shown: ShownIds, w: Omit<R
       continue;
     }
     const slug = cutEffortId(slugifyEffortId(raw) || slugifyEffortId(e.name));
-    // Its name says which effort it is; an id that gives no slug is one more spelling.
-    if (known.has(slug)) {
-      spell(spelled, raw, slug);
-      continue;
-    }
+    // With no id of its own the name says which effort it is, and a page's does too.
+    if (known.has(slug)) continue;
     const twins = bySlug.get(slug) ?? [];
     let effort = slug ? twins.find((t) => sameEffortName(t.name, e.name)) : undefined;
     if (!effort) {
@@ -348,15 +345,7 @@ export function previewFromAnswer(answer: RestAnswer, shown: ShownIds, w: Omit<R
     spell(spelled, slug, effort.id);
     spell(spelled, e.name, effort.id);
   }
-  // The name the prompt showed, after every name the answer itself gave, and only
-  // when one effort has it.
-  const labels = effortLabelsOf(w.index.pages);
-  const named = effortsOf(w.map, w.list).filter((e) => known.has(e.id)).map((e) => ({ id: e.id, names: [e.name, labels.get(e.id)?.name ?? e.name] }));
-  const shownAs = (raw: string): string | undefined => {
-    const ids = named.filter((e) => e.names.some((n) => sameEffortName(n, raw))).map((e) => e.id);
-    return ids.length === 1 ? ids[0] : undefined;
-  };
-  const effortOf = (raw: string): string | undefined => existing(raw) ?? written.get(raw) ?? spelled.get(raw) ?? spelled.get(cutEffortId(slugifyEffortId(raw))) ?? shownAs(raw);
+  const effortOf = (raw: string): string | undefined => existing(raw) ?? written.get(raw) ?? spelled.get(raw) ?? spelled.get(cutEffortId(slugifyEffortId(raw)));
 
   // ── Pages ──
   const pagesOf = new Map<string, string[]>();
