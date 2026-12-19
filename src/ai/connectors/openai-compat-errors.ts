@@ -19,7 +19,7 @@ export class OpenAiCompatHttpError extends Error {
     readonly bodyHead: string,
     /** The server's `Retry-After`, in ms. */
     readonly retryAfterMs = 0,
-    /** Read from the whole body, of which `bodyHead` is only a part. */
+    /** Read from the body itself, of which `bodyHead` is only a part. */
     readonly failure?: Failure,
   ) {
     super(`OpenAI-compat API error ${status}: ${bodyHead}`);
@@ -78,16 +78,21 @@ export function shortCode(value: unknown): string {
   return /^[\w.-]{1,64}$/.test(typeof value === "number" ? String(value) : typeof value === "string" ? value : "") ? String(value) : "";
 }
 
+/** The `error` of a JSON error body, or undefined when it is not JSON. */
+export function parsedErrorBody(body: string): any {
+  try {
+    const parsed = JSON.parse(body);
+    const top = Array.isArray(parsed) ? parsed[0] : parsed; // Google sends a list
+    return top?.error ?? top;
+  } catch {
+    return undefined;
+  }
+}
+
 /** What may be logged of an error body. Its text can quote the prompt, so the
  *  shared instance logs its code, status and type only. */
 export function loggedErrorBody(body: string): string {
   if (resolveServingProfile() !== "nais") return body.slice(0, 500);
-  try {
-    const parsed = JSON.parse(body);
-    const top = Array.isArray(parsed) ? parsed[0] : parsed; // Google sends a list
-    const error = top?.error ?? top;
-    return [error?.code, error?.status, error?.type].map(shortCode).filter(Boolean).join(" ");
-  } catch {
-    return "";
-  }
+  const error = parsedErrorBody(body);
+  return [error?.code, error?.status, error?.type].map(shortCode).filter(Boolean).join(" ");
 }

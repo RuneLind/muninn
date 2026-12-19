@@ -178,6 +178,9 @@ describe("handleProcessError", () => {
       "You've hit your limit · resets 25pm",
       "You've hit your limit · resets 3:75pm",
       "You've hit your limit · resets Dec 45, 3pm",
+      "You've hit your limit · resets Dec 0, 3pm",
+      "You have reached your specified API usage limits. You will regain access on 2027-00-01 at 00:00 UTC.",
+      "You have reached your specified API usage limits. You will regain access on 2027-13-01 at 00:00 UTC.",
       "You've hit your limit · resets when projects/secret-project is funded",
       "Credit balance is too low",
     ])("a reset time that is not a plain time is left out: %s", async (text) => {

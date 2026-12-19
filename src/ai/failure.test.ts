@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { classifyFailure, withoutProviderText } from "./failure.ts";
+import { USAGE_LIMIT_ERROR_PREFIXES } from "@anthropic-ai/claude-agent-sdk";
+import { classifyFailure, describeFailure, httpFailure, withoutProviderText } from "./failure.ts";
 import { endsWithFailureSentence, failureSentence, FAILURE_SENTENCES, type FailureKind } from "./failure-text.ts";
 import { AnswerInterruptedError, ModelCallError, ModelConnectionError, ModelTimeoutError, OpenAiCompatHttpError } from "./connectors/openai-compat-errors.ts";
 import { GcpCredentialError } from "../gcp/access-token.ts";
@@ -135,8 +136,103 @@ describe("classifyFailure", () => {
     ["too_long", 400, "This model's maximum context length is 8192 tokens."],
     ["too_long", 400, '{"message":"The decoder prompt (length 9000) is longer than the maximum model length of 8192."}'],
     ["busy", 429, "The input token count per minute exceeds the quota"],
+    // Vertex, then LM Studio.
+    ["too_long", 400, '[{"error":{"code":400,"message":"Unable to submit request because the input token count is 1200000 but model only supports up to 1048576. Reduce the input token count and try again.","status":"INVALID_ARGUMENT"}}]'],
+    ["too_long", 400, '{"error":"Trying to keep the first 9000 tokens when context the overflows. However, the model is loaded with context length of only 4096 tokens, which is not enough. Try to load the model with a larger context length"}'],
+    ["too_long", 400, '{"error":"Cannot truncate prompt with n_keep (4116) >= n_ctx (4096)"}'],
+    ["other", 400, '{"error":{"code":400,"message":"Unable to submit request because it has a maxOutputTokens value of 100000 but the supported range is from 1 (inclusive) to 65537 (exclusive).","status":"INVALID_ARGUMENT"}}'],
+    // One line that names a tool.
+    ["too_long", 400, '{"error":{"code":400,"message":"The input token count (1200000) exceeds the maximum, 900000 of it from mcp__knowledge__search"}}'],
+    ["limit", 429, '{"error":{"message":"You exceeded your current quota (mcp)","code":"insufficient_quota"}}'],
+    ["other", 400, '{"error":{"message":"Invalid schema for mcp__gmail__search"}}'],
+    // Only the message and the codes of a JSON body are read.
+    ["other", 400, '{"error":{"message":"Bad request","input":"prompt is too long"}}'],
+    ["other", 400, '[{"error":{"message":"Bad request","input":"prompt is too long"}}]'],
+    ["other", 400, '{"error":"Bad request","input":"prompt is too long"}'],
+    ["other", 400, '{"message":"Bad request","input":"prompt is too long"}'],
+    ["other", 400, '{"error":{"message":"Bad request","code":"prompt is too long"}}'],
+    ["too_long", 400, '{"message":{"text":"prompt is too long"}}'],
+    ["too_long", 400, '{"message":"Bad request","code":"context_length_exceeded"}'],
+    ["too_long", 400, '{"error":{"message":"Bad request","status":"context_length_exceeded"}}'],
+    ["too_long", 400, `{"error":{"message":"${"x".repeat(9000)}","code":"context_length_exceeded"}}`],
+    ["too_long", 400, `{"error":{"message":"${"x ".repeat(990)}prompt is too long"}}`],
+    ["other", 400, `{"error":{"message":"${"x ".repeat(992)}prompt is too long"}}`],
+    ["too_long", 400, `${"x ".repeat(990)}prompt is too long`],
+    ["other", 400, `${"x ".repeat(992)}prompt is too long`],
+    ["other", 400, '{"detail":[{"msg":"field required"}]}'],
+    ["too_long", 400, '{"detail":"prompt is too long"}'],
+    ["other", 400, "null"],
   ])("openai-compat, %s: %i %s", (kind, status, body) => {
     expect(classifyFailure(http(status, body))).toBe(kind);
+  });
+
+  // What Claude Code 2.1.281 reports with status 429 and the word `rate_limit`.
+  test.each<[FailureKind, string]>([
+    ["limit", "You've hit your limit"],
+    ["limit", "You've reached your Fable limit. /model to switch models."],
+    ["limit", "You're out of usage credits"],
+    ["limit", "Your org is out of usage · add funds to continue"],
+    ["limit", "Your org is out of usage · contact your admin"],
+    ["limit", "Your seat type doesn't include usage credits"],
+    ["limit", "Your seat type doesn't include usage"],
+    ["limit", "Your usage allocation has been disabled by your admin"],
+    ["limit", "Your group's usage limit is set to $0 · ask your admin to raise it"],
+    ["limit", "Fable 5 requires usage credits. /model to switch models."],
+    ["limit", "You're out of extra usage"],
+    ["limit", "Your seat type doesn't include extra usage"],
+    ["limit", "API Error: Usage credits required for 1M context · run /usage-credits to turn them on"],
+    ["limit", "API Error: Request rejected (429) · Extra usage is required for long context requests."],
+    ["limit", "API Error: Request rejected (429) · spend limit reached (daily; resets 2027-01-01 00:00 UTC)"],
+    ["busy", "API Error: Request rejected (429) · this may be a temporary capacity issue."],
+    ["busy", "API Error: Request rejected (429) · This request would exceed your account's rate limit. Please try again later."],
+    ["busy", "API Error: Server is temporarily limiting requests (not your usage limit) · Rate limited"],
+  ])("Claude's 429, %s: %s", (kind, text) => {
+    expect(classifyFailure(new ModelCallError(`Claude error: ${text}`, 429, "rate_limit"))).toBe(kind);
+  });
+
+  // Fails when an SDK upgrade changes the list: give a new prefix a row above.
+  test("the Agent SDK's own list of usage-limit texts is the one above", () => {
+    expect([...USAGE_LIMIT_ERROR_PREFIXES]).toEqual([
+      "You've hit your",
+      "You've reached your",
+      "You're out of usage credits",
+      "Your org is out of usage · add funds to continue",
+      "Your org is out of usage · contact your admin",
+      "Your seat type doesn't include usage credits",
+      "Your seat type doesn't include usage",
+      "Your usage allocation has been disabled by your admin",
+      "Your group's usage limit is set to $0",
+      "Fable 5 requires usage credits",
+      "You're out of extra usage",
+      "Your seat type doesn't include extra usage",
+    ]);
+  });
+
+  // The error words Claude Code and Copilot send where text and status say nothing.
+  test.each<[FailureKind, string, string]>([
+    ["login", "account_on_hold", "Your account is on hold and can't use Claude Code. View details or appeal: https://claude.ai"],
+    ["login", "cloud_credential_error", "API Error: Could not load AWS credentials · No provider. Check or refresh your AWS credentials and try again."],
+    ["login", "authorization", "You may not use this model"],
+    ["down", "server_error", "API Error: No response from API (waited 60s)"],
+    ["busy", "server_error", "API Error: Repeated 529 Overloaded errors. The API is at capacity"],
+    ["other", "unknown", "API Error: No response"],
+  ])("%s, from the word %s: %s", (kind, reason, text) => {
+    expect(classifyFailure(new ModelCallError(text, undefined, reason))).toBe(kind);
+  });
+
+  test("a service that cannot be reached, on a later line of what the CLI wrote", () => {
+    expect(classifyFailure(new Error("Claude exited with code 1: a warning\nAPI Error: Connection refused (ConnectionRefused)"))).toBe("down");
+  });
+
+  test("an MCP name in a text that came with a status", () => {
+    expect(classifyFailure(new ModelCallError("400 prompt is too long: mcp__knowledge__search returned 900000 tokens", 400, "query"))).toBe("too_long");
+  });
+
+  test.each(["you've hit your ", "token count ", "oauth token ", "you\u2019ve reached your "])("400 kB of %j is read in milliseconds", (unit) => {
+    const text = unit.repeat(400_000 / unit.length);
+    const start = performance.now();
+    expect([httpFailure(400, text), httpFailure(400, JSON.stringify({ error: { message: text } })), describeFailure(new Error(text))]).toEqual([{ kind: "other" }, { kind: "other" }, { kind: "other" }]);
+    expect(performance.now() - start).toBeLessThan(1000);
   });
 });
 

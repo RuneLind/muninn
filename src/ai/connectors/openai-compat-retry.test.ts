@@ -190,8 +190,8 @@ describe("a model service that is busy or down", () => {
   });
 });
 
-test("the kind is read from the whole error body, before it is cut for the log", async () => {
-  upstream.script({ status: 400, body: JSON.stringify({ error: { message: `${"x".repeat(5_000)} the prompt is too long for this model` } }) });
+test("the kind is read from more of the error body than the log keeps", async () => {
+  upstream.script({ status: 400, body: JSON.stringify({ error: { message: `${"x".repeat(1_000)} the prompt is too long for this model` } }) });
   const error = await executePrompt("why do I see «the prompt is too long for this model»", config, bot()).catch((e) => e);
   expect((error as Error).message).not.toContain("too long");
   expect(classifyFailure(error)).toBe("too_long");

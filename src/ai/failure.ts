@@ -8,15 +8,17 @@ import {
   ModelTimeoutError,
   OpenAiCompatHttpError,
   loggedErrorBody,
+  parsedErrorBody,
   shortCode,
 } from "./connectors/openai-compat-errors.ts";
 import { resolveServingProfile } from "../config.ts";
 import type { Failure, FailureKind, ResetTime } from "./failure-text.ts";
 
-/** Used up, as opposed to a rate limit that passes by itself. Vertex says
- *  "Quota exceeded" for the latter, so that is not here. */
-const LIMIT_RE = /\byou['’]ve (?:hit|reached) your\b[^.·|]*(?:limit|budget)|\busage limit reached|reached your specified api usage limits|credit balance (?:is )?too low|\bout of (?:extra )?usage\b|usage credits are required|\binsufficient_quota\b|billing_hard_limit|\b(?:no|no remaining) quota\b|\bquota_exceeded\b/i;
-const TOO_LONG_RE = /(?:prompt|input) is too long|maximum context|context_length_exceeded|exceed_context_size|exceeds? (?:the )?(?:available )?context|(?:than the|of only) context|than the maximum model length|token count.*exceeds|context window limit|the context refilled/i;
+/** Used up or turned off, as opposed to a rate limit that passes by itself.
+ *  Vertex says "Quota exceeded" for the latter, so that is not here. Holds the
+ *  Agent SDK's `USAGE_LIMIT_ERROR_PREFIXES`; `.{0,100}` keeps every read linear. */
+const LIMIT_RE = /\byou['’]ve (?:hit|reached) your\b[^.·|]{0,100}(?:limit|budget)|\b(?:usage|spend) limit reached|reached your specified api usage limits|credit balance (?:is )?too low|\bout of (?:extra )?usage\b|usage credits (?:are )?required|requires usage credits|extra usage is required|seat type doesn['’]t include|usage allocation has been disabled|usage limit is set to \$0|\binsufficient_quota\b|billing_hard_limit|\b(?:no|no remaining) quota\b|\bquota_exceeded\b/i;
+const TOO_LONG_RE = /(?:prompt|input) is too long|maximum context|context_length_exceeded|exceed_context_size|exceeds? (?:the )?(?:available )?context|than the context|context length of only|than the maximum model length|token count.{0,100}(?:exceeds|only supports up to)|cannot truncate prompt|context window limit|the context refilled/i;
 const CUT_RE = /mid-response|partial response received/i;
 
 /** Claude's `error` on an assistant message and Copilot's `errorType`. */
@@ -24,7 +26,7 @@ const REASON_KINDS: Readonly<Record<string, FailureKind>> = {
   authentication_failed: "login", oauth_org_not_allowed: "login", account_on_hold: "login", verification_required: "login", cloud_credential_error: "login",
   authentication: "login", authorization: "login",
   billing_error: "limit", quota: "limit",
-  rate_limit: "busy", overloaded: "busy",
+  rate_limit: "busy",
   context_limit: "too_long",
 };
 
@@ -32,14 +34,16 @@ const REASON_KINDS: Readonly<Record<string, FailureKind>> = {
 const TEXT_KINDS: readonly (readonly [RegExp, FailureKind])[] = [
   [/^(?:Claude|Claude Agent SDK|Copilot SDK|OpenAI-compat request) timed out after|^Timeout after \d+ms waiting for session|^(?:API Error: )?Request timed out\b/im, "timeout"],
   [/\boverloaded\b|\brate[ _-]?limit|too many requests|temporarily limiting requests|experiencing high (?:load|demand)/i, "busy"],
-  [/\boauth token\b.*\b(?:expired|revoked)|login expired|please run \/login|\bnot logged in\b|\bnot authenticated\b|failed to authenticate|authentication_(?:failed|error)|invalid api key|disabled api key authentication/i, "login"],
+  [/\boauth token\b.{0,100}\b(?:expired|revoked)|login expired|please run \/login|\bnot logged in\b|\bnot authenticated\b|failed to authenticate|authentication_(?:failed|error)|invalid api key|disabled api key authentication/i, "login"],
   [/unable to connect to api|^API Error: .*(?:connection (?:to the api was lost|refused|reset|error|lost|dropped|closed)|connection was closed|can't reach the api)|^(?:TypeError: )?fetch failed|^(?:connect|read|write|getaddrinfo) E(?:CONNREFUSED|CONNRESET|NOTFOUND|AI_AGAIN|TIMEDOUT|PIPE)\b(?!.*(?:127\.0\.0\.1|localhost|::1))/im, "down"],
 ];
 
 /** The connectors' own words before the model service's. */
 const WRAPPER_RE = /^(?:Claude error|Claude Agent SDK error|Claude Code returned an error result|Claude exited with code \d+): /;
-/** A line about an MCP server says nothing about the model service. */
+/** A line of a CLI's text about an MCP server says nothing about the model service. */
 const MCP_LINE_RE = /^(?!.*\bAPI Error\b).*\bmcp(?:\b|_).*$/gim;
+/** How many characters of an error body are read. */
+const READ_CHARS = 2_000;
 const TEXT_STATUS_RE = /\bAPI Error:? ([45]\d\d)\b|^([45]\d\d) (?=[A-Z{])/m;
 
 function kindOfStatus(status: number): FailureKind {
@@ -50,8 +54,7 @@ function kindOfStatus(status: number): FailureKind {
   return status >= 500 ? "down" : "other";
 }
 
-function kindOfCall(message: string, status?: number, reason?: string): FailureKind {
-  const text = message.replace(WRAPPER_RE, "").replace(MCP_LINE_RE, "");
+function kindOfCall(text: string, status?: number, reason?: string): FailureKind {
   if (LIMIT_RE.test(text)) return "limit";
   if (CUT_RE.test(text)) return "interrupted";
   const inText = text.match(TEXT_STATUS_RE);
@@ -92,15 +95,19 @@ function resetTime(text: string): ResetTime | undefined {
   return time;
 }
 
-function failureOfCall(message: string, status?: number, reason?: string): Failure {
-  const kind = kindOfCall(message, status, reason);
-  const resets = kind === "limit" ? resetTime(message) : undefined;
+function failureOfCall(text: string, status?: number, reason?: string): Failure {
+  const kind = kindOfCall(text, status, reason);
+  const resets = kind === "limit" ? resetTime(text) : undefined;
   return { kind, ...(resets ? { resets } : {}) };
 }
 
-/** For an HTTP error: from the whole body, of which the error keeps only a part. */
+/** For an HTTP error: from the message and the codes of its body, or from the
+ *  head of a body without them. The error itself keeps less than that. */
 export function httpFailure(status: number, body: string): Failure {
-  return failureOfCall(body, status);
+  const error = parsedErrorBody(body);
+  const said = typeof error === "string" ? error : error?.message;
+  const text = typeof said === "string" ? [said.slice(0, READ_CHARS), ...[error.code, error.status, error.type].map(shortCode)].join("\n") : body.slice(0, READ_CHARS);
+  return failureOfCall(text, status);
 }
 
 export function describeFailure(error: unknown): Failure {
@@ -110,8 +117,9 @@ export function describeFailure(error: unknown): Failure {
   if (error instanceof GcpCredentialError) return { kind: "login" };
   if (error instanceof OpenAiCompatHttpError) return error.failure ?? httpFailure(error.status, error.bodyHead);
   if (error instanceof ModelCallError && error.failure) return error.failure;
-  const message = error instanceof Error ? error.message : String(error);
-  return error instanceof ModelCallError ? failureOfCall(message, error.status, error.reason) : failureOfCall(message);
+  const message = (error instanceof Error ? error.message : String(error)).replace(WRAPPER_RE, "");
+  const { status, reason } = error instanceof ModelCallError ? error : {};
+  return failureOfCall(status === undefined ? message.replace(MCP_LINE_RE, "") : message, status, reason);
 }
 
 export const classifyFailure = (error: unknown): FailureKind => describeFailure(error).kind;
