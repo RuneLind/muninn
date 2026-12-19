@@ -7,7 +7,7 @@
  */
 
 import { z } from "zod";
-import { holdsIdentityNumber } from "../../utils/identity-number.ts";
+import { holdsIdentityNumber, maskIdentityNumber } from "../../utils/identity-number.ts";
 import { extractJson } from "../../utils/json-extract.ts";
 import { readerFencedLines } from "../../format/markdown-ast.ts";
 import { displayTitleOf, pageStemOf } from "../core/wiki-filter.ts";
@@ -42,15 +42,26 @@ export interface LeftOutPage {
   reason: string;
 }
 
-/** The work pages no effort holds: those to ask about, and those left out. */
+/** The reason `selectRest` gives for a page an identity number leaves out. */
+export const HOLDS_NUMBER = "its title, path or facts hold an identity number: nothing of it is sent";
+
+/** Judged as it is and as it is cut: a cut can end a longer run of digits at
+ *  eleven, and can split a number that is there. */
+const holdsNumber = (s: string | undefined, max: number) => holdsIdentityNumber(s ?? "") || holdsIdentityNumber(clip(s, max));
+
+/** The work pages no effort holds: those to ask about, and those left out. A
+ *  page cannot be named to the model without its title and path, so a number
+ *  there leaves it out. What is left out is printed, so its digits are hidden. */
 export function selectRest(pages: readonly WikiPageMeta[], held: HeldPages, runAtMs: number, now: number): { ask: WikiPageMeta[]; leftOut: LeftOutPage[] } {
   const ask: WikiPageMeta[] = [];
   const leftOut: LeftOutPage[] = [];
   for (const p of [...pages].sort((a, b) => (key(a.relPath) < key(b.relPath) ? -1 : 1))) {
     if (!isWorkPage(p) || held.has(key(p.relPath))) continue;
     const declared = declaredEffortOf(p);
-    if (pageNewerThanRun(p, runAtMs, now)) leftOut.push({ page: p.relPath, reason: "newer than the map: the nightly run sees it" });
-    else if (declared !== undefined) leftOut.push({ page: p.relPath, reason: `declares the effort ${declared}: the placing rule handles it` });
+    const leave = (reason: string) => leftOut.push({ page: maskIdentityNumber(p.relPath), reason: maskIdentityNumber(reason) });
+    if (pageNewerThanRun(p, runAtMs, now)) leave("newer than the map: the nightly run sees it");
+    else if (declared !== undefined) leave(`declares the effort ${declared}: the placing rule handles it`);
+    else if (holdsNumber(titleOf(p), TITLE_CHARS) || [p.relPath, p.type, p.project, p.plan_status].some((s) => holdsIdentityNumber(s ?? ""))) leave(HOLDS_NUMBER);
     else ask.push(p);
   }
   return { ask, leftOut };
@@ -94,7 +105,7 @@ function markdownText(raw: string): PageText {
  * What a page with neither a description nor a status note says: its H1 when
  * the title does not say it, then the index's `desc`, or its first headings and
  * first paragraph when there is none worth sending. `withheld`: it holds a
- * national identity number, judged before the cut, and none of it is sent.
+ * national identity number, and none of it is sent.
  */
 export function excerptOf(p: WikiPageMeta, raw: string): { text: string; withheld?: true } {
   const said = /\.html?$/i.test(p.relPath) ? htmlText(raw) : markdownText(raw);
@@ -103,7 +114,7 @@ export function excerptOf(p: WikiPageMeta, raw: string): { text: string; withhel
   const h1 = said.h1 && !fold(titleOf(p)).includes(fold(said.h1)) ? [said.h1] : [];
   // A control character (a NUL above all) cannot ride the spawned argv.
   const text = [...h1, ...body].filter(Boolean).join(" · ").replace(/[\u0000-\u001f\u007f]+/g, " ");
-  return holdsIdentityNumber(text) ? { text: "", withheld: true } : { text: clip(text, EXCERPT_CHARS) };
+  return holdsNumber(text, EXCERPT_CHARS) ? { text: "", withheld: true } : { text: clip(text, EXCERPT_CHARS) };
 }
 
 // ── The prompt ────────────────────────────────────────────────────────────
@@ -150,16 +161,21 @@ export interface RestPrompt {
   text: string;
   shown: ShownIds;
   pageLines: string[];
-  /** Pages whose line has no text but the title; `withheld` of them hold an
-   *  identity number. */
+  /** Pages whose line has no text but the title. */
   titleOnly: string[];
+  /** Pages whose description, note or excerpt held an identity number and was
+   *  dropped. */
   withheld: string[];
+  /** How many efforts lost a name, a one line or a title to the same rule, or
+   *  are not shown at all since their id holds one. */
+  withheldEfforts: number;
 }
 
 /** The prompt's size as the limit counts it. */
 export const restPromptChars = (prompt: RestPrompt): number => REST_SYSTEM_PROMPT.length + prompt.text.length;
 
-/** One line per page and one per effort. `read` gives a page's file, or null. */
+/** One line per page and one per effort, none of them with an identity number:
+ *  a text that holds one is dropped whole. `read` gives a page's file, or null. */
 export async function buildRestPrompt(w: RestWiki, ask: readonly WikiPageMeta[], held: HeldPages, read: (relPath: string) => Promise<string | null>): Promise<RestPrompt> {
   const short = new Map(ask.map((p, i) => [key(p.relPath), `p${i + 1}`]));
   const byKey = new Map(w.index.pages.map((p) => [key(p.relPath), p]));
@@ -168,12 +184,15 @@ export async function buildRestPrompt(w: RestWiki, ask: readonly WikiPageMeta[],
   const pageLines: string[] = [];
   for (const p of ask) {
     const k = key(p.relPath);
-    const note = clip(p.status_note, NOTE_CHARS);
-    const desc = clip(p.description, DESCRIPTION_CHARS);
-    const excerpt = note || desc ? null : excerptOf(p, (await read(p.relPath)) ?? "");
-    if (excerpt && !excerpt.text) titleOnly.push(p.relPath);
-    if (excerpt?.withheld) withheld.push(p.relPath);
-    const links = [...new Set((w.index.outgoing.get(k) ?? []).flatMap((to) => (key(to) === k ? [] : (short.get(key(to)) ?? held.get(key(to))?.id ?? []))))];
+    const noteHolds = holdsNumber(p.status_note, NOTE_CHARS);
+    const descHolds = holdsNumber(p.description, DESCRIPTION_CHARS);
+    const note = noteHolds ? "" : clip(p.status_note, NOTE_CHARS);
+    const desc = descHolds ? "" : clip(p.description, DESCRIPTION_CHARS);
+    const excerpt = note || desc || noteHolds || descHolds ? null : excerptOf(p, (await read(p.relPath)) ?? "");
+    if (!note && !desc && !excerpt?.text) titleOnly.push(p.relPath);
+    if (noteHolds || descHolds || excerpt?.withheld) withheld.push(p.relPath);
+    const effortId = (to: string) => { const id = held.get(to)?.id; return id === undefined || holdsIdentityNumber(id) ? [] : id; };
+    const links = [...new Set((w.index.outgoing.get(k) ?? []).flatMap((to) => (key(to) === k ? [] : (short.get(key(to)) ?? effortId(key(to))))))];
     const worked = earlierLastWorkMs([p]);
     pageLines.push(
       [
@@ -194,17 +213,28 @@ export async function buildRestPrompt(w: RestWiki, ask: readonly WikiPageMeta[],
     );
   }
 
-  const plain = (s: string) => clip(s.replace(/⟦([^⟧]+)⟧/g, (_m, rel: string) => { const p = byKey.get(key(rel)); return p ? titleOf(p) : pageStemOf(rel); }), DESCRIPTION_CHARS);
+  const plain = (s: string) => s.replace(/⟦([^⟧]+)⟧/g, (_m, rel: string) => { const p = byKey.get(key(rel)); return p ? titleOf(p) : pageStemOf(rel); });
   const pagesOf = new Map<string, WikiPageMeta[]>();
   for (const p of w.index.pages) {
     const id = held.get(key(p.relPath))?.id;
     if (id !== undefined && !p.culled && !p.parent) pagesOf.set(id, [...(pagesOf.get(id) ?? []), p]);
   }
   const labels = effortLabelsOf(w.index.pages);
-  const efforts = effortsOf(w.map, w.list);
+  const all = effortsOf(w.map, w.list);
+  const efforts = all.filter((e) => !holdsIdentityNumber(e.id));
+  let withheldEfforts = all.length - efforts.length;
   const effortLines = efforts.map((e) => {
-    const titles = (pagesOf.get(e.id) ?? []).sort((a, b) => pageNewestMs(b, w.now) - pageNewestMs(a, w.now)).slice(0, EFFORT_TITLES).map((p) => clip(titleOf(p), TITLE_CHARS));
-    return `${e.id}: ${(e.living && labels.get(e.id)?.name) || e.name}${e.oneLine ? ` — ${plain(e.oneLine)}` : ""} (${e.living ? "living" : "earlier"})${titles.length ? ` | pages: ${titles.join("; ")}` : ""}`;
+    const newest = (pagesOf.get(e.id) ?? []).sort((a, b) => pageNewestMs(b, w.now) - pageNewestMs(a, w.now)).slice(0, EFFORT_TITLES).map(titleOf);
+    const titles = newest.filter((t) => !holdsNumber(t, TITLE_CHARS)).map((t) => clip(t, TITLE_CHARS));
+    const label = (e.living && labels.get(e.id)?.name) || e.name;
+    const name = holdsIdentityNumber(label) ? "" : label;
+    const said = plain(e.oneLine ?? "");
+    const line = clip(said, DESCRIPTION_CHARS);
+    const head = `${e.id}${name && `: ${name}`}`;
+    // Judged beside the head too: the dash between them is one a number is written with.
+    const oneLine = holdsNumber(said, DESCRIPTION_CHARS) || holdsIdentityNumber(`${head} — ${line}`) ? "" : line;
+    if (name !== label || oneLine !== line || titles.length < newest.length) withheldEfforts++;
+    return `${head}${oneLine && ` — ${oneLine}`} (${e.living ? "living" : "earlier"})${titles.length ? ` | pages: ${titles.join("; ")}` : ""}`;
   });
 
   return {
@@ -213,6 +243,7 @@ export async function buildRestPrompt(w: RestWiki, ask: readonly WikiPageMeta[],
     pageLines,
     titleOnly,
     withheld,
+    withheldEfforts,
   };
 }
 
@@ -290,8 +321,13 @@ export function previewFromAnswer(answer: RestAnswer, shown: ShownIds, w: Omit<R
   const bySlug = new Map<string, NewEffort[]>();
   for (const e of answer.efforts) {
     const raw = (e.id ?? "").trim();
-    // Shown to the model, so it means that effort.
-    if (existing(raw) !== undefined) continue;
+    // Shown to the model, so it means that effort, which keeps its own name; a
+    // page may still name it by the one the answer gave.
+    const same = existing(raw);
+    if (same !== undefined) {
+      spell(spelled, e.name, same);
+      continue;
+    }
     const slug = cutEffortId(slugifyEffortId(raw) || slugifyEffortId(e.name));
     if (known.has(slug)) {
       spell(spelled, e.name, slug);
@@ -317,10 +353,11 @@ export function previewFromAnswer(answer: RestAnswer, shown: ShownIds, w: Omit<R
   const pagesOf = new Map<string, string[]>();
   const answered = new Set<string>();
   for (const a of answer.pages) {
-    const short = a.id.trim();
+    // The prompt teaches ⟨p12⟩ for prose, so an answer may write it here too.
+    const short = a.id.trim().replace(/^⟨(.*)⟩$/, "$1").trim().toLowerCase();
     const rel = Object.hasOwn(shown.pages, short) ? shown.pages[short]! : undefined;
     if (rel === undefined) {
-      left.strangers.push(short);
+      left.strangers.push(a.id.trim());
       continue;
     }
     if (answered.has(short)) continue;
@@ -335,7 +372,8 @@ export function previewFromAnswer(answer: RestAnswer, shown: ShownIds, w: Omit<R
 
   // ── Entries ──
   const cite = (s: string) =>
-    oneSpaced(s).replace(/⟨(p\d+)⟩/g, (_m, short: string) => {
+    oneSpaced(s).replace(/⟨(p\d+)⟩/gi, (_m, id: string) => {
+      const short = id.toLowerCase();
       const rel = Object.hasOwn(shown.pages, short) ? shown.pages[short]! : undefined;
       const page = rel === undefined ? undefined : listed.get(key(rel));
       return page ? titleOf(page) : rel === undefined ? short : pageStemOf(rel);
@@ -382,6 +420,17 @@ export function additionsLine(a: PreviewAdditions): string {
   const created = a.efforts.filter((e) => e.isNew).length;
   const gets = a.efforts.length - created;
   return `${plural(created, "new effort")}, ${gets} that ${gets === 1 ? "gets" : "get"} pages, ${plural(a.efforts.reduce((n, e) => n + e.pages.length, 0), "page")} placed`;
+}
+
+/** Why a preview would add nothing. */
+export function nothingToAdd(a: PreviewAdditions): string {
+  const { taken, gone, small } = a.skipped;
+  const why = [
+    taken.length && `an effort holds ${taken.length} of the pages it places already`,
+    gone.length && `the effort of ${plural(gone.reduce((n, g) => n + g.pages.length, 0), "page")} is gone`,
+    small.length && `${plural(small.length, "new effort")} would have one page left`,
+  ].filter(Boolean);
+  return why.join(", ") || "the answer leaves every page in no effort";
 }
 
 /** What the preview would add, and what it skips because the wiki has moved. */

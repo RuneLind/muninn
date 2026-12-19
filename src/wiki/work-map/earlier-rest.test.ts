@@ -11,6 +11,8 @@ import { previewAdditions } from "./earlier-preview.ts";
 import { additionsLine, additionTables, buildRestPrompt, excerptOf, leftoverTables, parseRestAnswer, previewFromAnswer, REST_SYSTEM_PROMPT, restPromptChars, selectRest, type ShownIds } from "./earlier-rest.ts";
 import type { WorkMap } from "./schema.ts";
 
+// Every identity number in this file is synthetic: right check digits, and six
+// first digits that are no date.
 const NUMBER = "00000000191";
 const rels = (pages: readonly { relPath: string }[]) => pages.map((p) => p.relPath);
 
@@ -63,7 +65,26 @@ describe("what a page without a description says", () => {
     const html = (before: number) => excerptOf(page("blogs/x.html", { title: "X" }), `<h1>X</h1><p>${"a".repeat(before)} 000000&#32;00191 end</p>`);
     expect(html(10)).toEqual({ text: "", withheld: true });
     expect(html(292)).toEqual({ text: "", withheld: true });
+    // As it is sent, so after the white space is collapsed, and after the cut: a
+    // longer run of digits the cut ends at eleven reads as one.
+    expect(md("# Case\n\nThe case of 000000  00191 was closed in the spring by the team.")).toEqual({ text: "", withheld: true });
+    expect(md(`# X\n\n${"a".repeat(288)} ${NUMBER}234 end`, { title: "X" })).toEqual({ text: "", withheld: true });
     expect(md(`# Case\n\nThe commit 12345678901 was reverted in the spring by the team.`).withheld).toBeUndefined();
+  });
+});
+
+describe("an identity number in a page's title, path or facts", () => {
+  test("leaves the page out with its own reason, and the table shows no digit of it", () => {
+    const pages = [
+      page(`plans/sak-${NUMBER}.md`, { title: "Case" }), page("plans/b.md", { title: "Case 000000 00191" }), page("plans/c.md", { displayTitle: `${"x".repeat(129)}${NUMBER}22` }),
+      page("plans/d.md", { project: NUMBER as never }), page("plans/e.md"), page(`plans/today-${NUMBER}.md`, { gitDirty: true }), page("plans/says.md", { effort: `sak-${NUMBER}` }),
+    ];
+    const { ask, leftOut } = selectRest(pages, new Map(), RUN, NOW);
+    expect(rels(ask)).toEqual(["plans/e.md"]);
+    const why = "its title, path or facts hold an identity number";
+    expect(leftOut.map((l) => [l.page, l.reason.split(":")[0]])).toEqual([
+      ["plans/b.md", why], ["plans/c.md", why], ["plans/d.md", why], ["plans/sak-###########.md", why], ["plans/says.md", "declares the effort sak-###########"], ["plans/today-###########.md", "newer than the map"],
+    ]);
   });
 });
 
@@ -102,6 +123,70 @@ describe("the prompt", () => {
     const p = await build([page("plans/x.md"), page("plans/y.md"), page("plans/z.md", { description: "Says it." })], MAP, (rel) => (rel === "plans/y.md" ? `# Y\n\nAbout ${NUMBER}.` : null));
     expect([p.titleOnly, p.withheld]).toEqual([["plans/x.md", "plans/y.md"], ["plans/y.md"]]);
     expect(p.text).not.toContain(NUMBER);
+  });
+
+  test("a description or a note with an identity number is dropped and counted, and the file is not read for another text", async () => {
+    const cut = `${"d".repeat(189)}${NUMBER}`;
+    const p = await build([page("plans/x.md", { description: `About ${NUMBER}.`, status_note: "Done." }), page("plans/y.md", { status_note: "Case 000000 \u2013 00191" }), page("plans/z.md", { description: `${cut}2` })], MAP, () => "# Read\n\nRead.");
+    expect(p.pageLines.map((l) => l.split(" | ").slice(5))).toEqual([["note: Done."], [], []]);
+    expect([p.titleOnly, p.withheld]).toEqual([["plans/y.md", "plans/z.md"], ["plans/x.md", "plans/y.md", "plans/z.md"]]);
+  });
+
+  test("an effort line drops the text that holds one, and an effort whose id does is not shown", async () => {
+    const map = mapOf([
+      effort("shed", ["plans/shed.md"], { name: `Case ${NUMBER}`, oneLine: "Stands here." }),
+      effort("barn", ["plans/barn.md"], { name: "The barn", oneLine: `Grew from ⟦plans/sak-${NUMBER}.md⟧.` }),
+      // Neither half is one; the line would join them.
+      effort("gate", [], { name: "Gate 000000", oneLine: "00191 nails." }),
+      // The cut would leave the first half.
+      effort("well", [], { name: "Well", oneLine: `${"w".repeat(194)} 00000000191` }),
+      effort(`sak-${NUMBER}`, ["plans/pond.md"]),
+    ]);
+    const held = new Map([["plans/shed.md", { id: "shed" }], ["plans/rake.md", { id: "shed" }], ["plans/pond.md", { id: `sak-${NUMBER}` }]]);
+    const pages = [...PAGES.slice(0, 4).map((p) => (p.relPath === "plans/rake.md" ? { ...p, title: `Rake ${NUMBER}` } : p)), page("plans/x.md", { description: "Says it.", links: ["plans/pond.md", "plans/shed.md"] })];
+    const p = await buildRestPrompt({ wiki: "garden", map, list: emptyEarlierList(), index: indexOf(pages), now: NOW }, pages.slice(4), held, async () => null);
+    expect(p.text.split("\n").slice(-4)).toEqual(["shed — Stands here. (living) | pages: T shed", "barn: The barn (living)", "gate: Gate 000000 (living)", "well: Well (living)"]);
+    expect(p.pageLines[0]).toContain(" | links=shed | ");
+    expect(p.shown.efforts).toEqual(["shed", "barn", "gate", "well"]);
+    expect(p.withheldEfforts).toBe(5);
+  });
+
+  test("no line of the prompt holds one, wherever the number stands and however it is written", async () => {
+    // Read apart from the production check: every separator and invisible sign out.
+    const bare = (s: string) => s.normalize("NFKC").replace(/[\s.\p{Pd}\p{Cf}\u2212]/gu, "");
+    const numbers = [NUMBER, "00000000272", "00000000353", "00000000434"];
+    const shapes = [[6, "", ""], [6, " ", ""], [6, "  ", ""], [6, " - ", ""], [6, "\u2013", ""], [6, "\u2011", ""], [6, "\u00ad", ""], [6, "\u200b", ""], [2, ".", " "], [2, " ", " "], [2, "-", "-"]] as const;
+    let seed = 7;
+    const below = (n: number) => (seed = (seed * 48_271) % 2_147_483_647) % n;
+    const pick = <T>(xs: readonly T[]): T => xs[below(xs.length)]!;
+    let placed = 0;
+    const text = (clean: string, max: number): string => {
+      if (below(3)) return clean;
+      placed++;
+      const n = pick(numbers);
+      const [first, sep, gap] = pick(shapes);
+      const written = first === 6 ? `${n.slice(0, 6)}${sep}${n.slice(6)}` : `${n.slice(0, 2)}${sep}${n.slice(2, 4)}${sep}${n.slice(4, 6)}${gap}${n.slice(6)}`;
+      // At the front, in the middle, or around the cut.
+      return `${pick(["", "x ", `${"y".repeat(Math.max(0, max - below(24)))} `])}${written}${pick(["", " z", ", z"])}`;
+    };
+    const slug = (clean: string) => (below(3) ? clean : `${clean}-${pick(["", "a-"])}${pick([NUMBER, "000000-00191"])}`);
+    for (let round = 0; round < 400; round++) {
+      const pages = Array.from({ length: 4 }, (_, i) =>
+        page(`plans/${slug(`p${i}`)}.md`, {
+          title: text("Title", 140), ...(below(2) ? { displayTitle: text("Shown", 140) } : {}), ...(below(2) ? { description: text("Says", 200) } : {}), ...(below(2) ? { status_note: text("Note", 180) } : {}),
+          ...(below(4) ? {} : { project: text("garden", 10) as never }), desc: text("Short", 300), links: ["plans/shed.md", "plans/pond.md"],
+        }));
+      const ids = [slug("shed"), slug("pond")];
+      const map = mapOf([effort(ids[0]!, [], { name: text("The shed", 60), oneLine: text("Stands ⟦plans/pond.md⟧.", 200) })]);
+      const list: EarlierList = { ...LIST, edges: [], entries: [{ ...LIST.entries[1]!, id: ids[1]!, name: text("The pond", 60), oneLine: text("Filled.", 200) }] };
+      const heldPages = PAGES.slice(0, 4).map((p, i) => ({ ...p, title: text("Held", 140), ...(i ? {} : { effort: ids[0]!, effortLabel: text("Label", 60) }) }));
+      const held = new Map([["plans/shed.md", { id: ids[0]! }], ["plans/rake.md", { id: ids[0]! }], ["plans/pond.md", { id: ids[1]! }], ["plans/fish.md", { id: ids[1]! }]]);
+      const { ask } = selectRest(pages, held, RUN, NOW);
+      const body = `# ${text("Head", 280)}\n\n## ${text("Why", 100)}\n\n${text("The body says something long enough to be sent.", 290)}\n`;
+      const p = await buildRestPrompt({ wiki: "garden", map, list, index: indexOf([...heldPages, ...pages]), now: NOW }, ask, held, async () => body);
+      for (const line of p.text.split("\n")) expect([round, line, numbers.filter((n) => bare(line).includes(n))]).toEqual([round, line, []]);
+    }
+    expect(placed).toBeGreaterThan(2000);
   });
 
   test("one line per effort: living or earlier, its one line in plain text, and the titles of its 8 newest pages", async () => {
@@ -189,6 +274,19 @@ describe("the answer's ids", () => {
     const { where, left } = work([moss], [[A, "moss"], [B, "moss"], [C, "nobody"], ["p99", "moss"], ["constructor", "moss"], [D, null], [D, "pond"], [E, "shed"], [E, "pond"]]);
     expect(where).toEqual({ moss: ["plans/a.md", "plans/b.md"], shed: ["blogs/e.html"] });
     expect(left).toMatchObject({ none: ["archive/d.md"], unknown: [{ page: "archive/c.md", effort: "nobody" }], unanswered: ["plans/f.md"], strangers: ["p99", "constructor"] });
+  });
+
+  test("a page id in the prose's brackets, or in upper case, is that page; its first answer still counts", () => {
+    const { where, left } = work([moss], [["⟨p4⟩", "moss"], ["P5", "moss"], [" ⟨P6⟩ ", "moss"], ["p4", "pond"], ["⟨p99⟩", "moss"]]);
+    expect(where).toEqual({ moss: ["plans/a.md", "plans/b.md", "plans/f.md"] });
+    expect(left.strangers).toEqual(["⟨p99⟩"]);
+    expect(work([{ ...moss, oneLine: "From ⟨P4⟩; P95 fell." }], [[A, "moss"], [B, "moss"]]).of("moss").oneLine).toBe("From T a; P95 fell.");
+  });
+
+  test("an existing effort answered again with a new name: a page may name it so, and it keeps its own name", () => {
+    const { preview, left } = work([{ id: "pond", name: "The big pond" }, { id: "⟨shed⟩", name: "Tool shed" }], [[A, "The big pond"], [B, "Tool shed"], [C, "pond"]]);
+    expect(preview.entries.map((e) => [e.id, e.name, !!e.new, e.pages.map((p) => p.id)])).toEqual([["shed", "The shed", false, ["plans/b.md"]], ["pond", "The pond", false, ["plans/a.md", "archive/c.md"]]]);
+    expect(left.unknown).toEqual([]);
   });
 
   test("a new effort with one page is dropped and its page is in no effort; an existing one may get a single page", () => {

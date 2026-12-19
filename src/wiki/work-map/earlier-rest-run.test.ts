@@ -209,6 +209,33 @@ describe("a saved answer", () => {
     expect((await applyPreviewFile(g.write)).additions!.efforts).toEqual(out.additions.efforts);
   });
 
+  test("worked through again once it is applied, it adds nothing: no preview is written, the next run is not refused, and the reason is given", async () => {
+    const g = await garden();
+    const first = await setup(g).run();
+    if (!first.ok) throw new Error(first.reason);
+    expect((await applyPreviewFile(g.write)).wrote.outcome).toBe("written");
+    const answer = { file: first.answerFile, saved: parseSavedRest(readFileSync(first.answerFile, "utf8")) };
+    const list = g.file(FILES.list);
+    const again = await setup(g).run({ answer });
+    expect(g.file(FILES.preview)).toBeNull();
+    expect(again).toMatchObject({ ok: true, written: false, nothing: "an effort holds 3 of the pages it places already" });
+    expect(g.file(FILES.list)).toBe(list);
+    expect((await setup(g).run()).ok).toBe(true);
+  });
+
+  test("--replace with an answer that adds nothing takes the old preview away, and says so; an answer that does not parse leaves it", async () => {
+    const g = await garden();
+    await g.preview(fresh("reed", ["plans/a.md", "plans/b.md"]));
+    const old = g.file(FILES.preview);
+    expect((await setup(g, {}, { reply: "Sorry." }).run({ replace: true })).ok).toBe(false);
+    expect(g.file(FILES.preview)).toBe(old);
+    const reply = '{"efforts": [], "pages": [{"id": "p1", "effort": null}]}';
+    const out = await setup(g, {}, { reply }).run({ replace: true });
+    expect(g.file(FILES.preview)).toBeNull();
+    expect(out).toMatchObject({ ok: true, written: false, removed: true, nothing: "the answer leaves every page in no effort" });
+    expect(await setup(g, {}, { reply }).run({ replace: true })).toMatchObject({ ok: true, written: false, removed: false });
+  });
+
   test("one about another wiki, or of another shape, is refused", async () => {
     const g = await garden();
     const saved = { wiki: "field", at: NOW, model: "m", shown: { pages: {}, efforts: [] }, text: "{}" };
@@ -216,6 +243,21 @@ describe("a saved answer", () => {
     for (const bad of ["{}", "[]", JSON.stringify({ ...saved, shown: null })]) expect(() => parseSavedRest(bad)).toThrow("not a saved answer");
   });
 });
+
+test("the script's free mode prints how many texts and pages an identity number keeps back, and no digit of it", async () => {
+  // Synthetic: right check digits, no date.
+  const number = "00000000191";
+  const g = await garden({ pages: [...PAGES, page(`plans/sak-${number}.md`)], map: { ...MAP, runAtMs: Date.now() + 60_000 } });
+  g.put("plans/a.md", `---\ndescription: About ${number}.\n---\n# T a\n`);
+  const r = Bun.spawnSync([process.execPath, "--no-env-file", "scripts/work-map-earlier-rest.ts", "--wiki", g.root], {
+    cwd: path.join(import.meta.dir, "../../.."),
+    env: { PATH: process.env.PATH, HOME: g.root, DATABASE_URL: "postgresql://x:x@127.0.0.1:1/x_test" },
+  });
+  const text = r.stdout.toString() + r.stderr.toString();
+  expect(text).not.toContain(number);
+  expect(text).toContain("An identity number kept back the text of 1 page and of 0 efforts, and 1 page whole.");
+  expect(text).toContain("| plans/sak-###########.md |");
+}, 60_000);
 
 test("the script: the free mode, a saved answer, --apply, a second --apply; and --run outside WORK_MAP_WIKIS", async () => {
   const pages = PAGES.map((p) => ({ ...p, gitDirty: undefined }));

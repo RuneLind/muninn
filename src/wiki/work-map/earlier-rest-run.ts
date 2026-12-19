@@ -18,6 +18,7 @@ import { readEarlierList, readFileState } from "./earlier.ts";
 import { EARLIER_PREVIEW_FILE, previewAdditions, readPreview, serializePreview, type PreviewAdditions } from "./earlier-preview.ts";
 import {
   buildRestPrompt,
+  nothingToAdd,
   parseRestAnswer,
   previewFromAnswer,
   REST_PROMPT_MAX,
@@ -115,7 +116,10 @@ export interface RestRunDeps extends Pick<WorkMapRunDeps, "config" | "registry" 
 }
 
 export type RestRunResult =
-  | { ok: true; additions: PreviewAdditions; left: RestLeftovers; input: RestInput; answerFile: string; costUsd?: number; written: boolean }
+  | { ok: true; additions: PreviewAdditions; left: RestLeftovers; input: RestInput; answerFile: string; costUsd?: number; written: true }
+  /** `nothing`: why it adds nothing, so no preview was written. `removed`: the
+   *  one it was to replace is gone. */
+  | { ok: true; additions: PreviewAdditions; left: RestLeftovers; input: RestInput; answerFile: string; costUsd?: number; written: false; nothing: string; removed: boolean }
   | { ok: false; reason: string; answerFile?: string };
 
 /**
@@ -164,15 +168,18 @@ export async function runRest(wiki: string, deps: RestRunDeps, opts: { replace?:
   const { preview, left } = previewFromAnswer(parsed.answer, saved.shown, input, { runAtMs: saved.at, model: saved.model, ...(saved.costUsd !== undefined ? { costUsd: saved.costUsd } : {}) });
   const additions = previewAdditions(input.list, input.map, preview);
   const done = { ok: true as const, additions, left, input, answerFile, ...(saved.costUsd !== undefined ? { costUsd: saved.costUsd } : {}) };
-  // Nothing to read: a file that says so would only stand in the way of the next run.
-  if (!preview.entries.length) return { ...done, written: false };
+  // A preview that adds nothing would only stand in the way of the next run. The
+  // one `replace` names goes all the same: left there, it would read as this answer.
+  const nothing = !additions.efforts.length;
+  if (nothing && !opts.replace) return { ...done, written: false, nothing: nothingToAdd(additions), removed: false };
   const wrote = await writePreviewFile({
     wikiDir: root,
-    content: serializePreview(preview),
+    content: nothing ? null : serializePreview(preview),
     ...(opts.replace ? { replace: true } : {}),
     ...(deps.isReadonly ? { isReadonly: deps.isReadonly } : {}),
     ...(deps.isReadonlyRoot ? { isReadonlyRoot: deps.isReadonlyRoot } : {}),
   });
-  if (wrote.outcome !== "written") return { ok: false, reason: `the preview was not written${"reason" in wrote ? `: ${wrote.reason}` : ""}`, answerFile };
+  if (nothing && (wrote.outcome === "written" || wrote.outcome === "noop")) return { ...done, written: false, nothing: nothingToAdd(additions), removed: wrote.outcome === "written" };
+  if (wrote.outcome !== "written") return { ok: false, reason: `the preview was not ${nothing ? "taken away" : "written"}${"reason" in wrote ? `: ${wrote.reason}` : ""}`, answerFile };
   return { ...done, written: true };
 }

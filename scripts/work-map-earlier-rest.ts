@@ -12,7 +12,8 @@
  *       ~/.muninn/work-map/rest/, then written as `.work-map-preview.json` in
  *       the wiki, which the rail's Earlier tab shows. `--answer` works through
  *       a saved answer instead, with no model call; `--replace` writes over a
- *       preview that exists.
+ *       preview that exists. An answer that adds nothing writes none, and then
+ *       `--replace` deletes the old one.
  *   … --apply
  *       free: writes the preview into `.work-map-earlier.json` and deletes it.
  *
@@ -32,7 +33,7 @@ import { closeDb, initDb } from "../src/db/client.ts";
 import { sameWikiRoot } from "../src/wiki/readonly.ts";
 import { getWikiRegistry } from "../src/wiki/registry-memo.ts";
 import { EARLIER_PREVIEW_FILE, readPreview } from "../src/wiki/work-map/earlier-preview.ts";
-import { additionsLine, additionTables, leftoverTables, leftOutTable, REST_PROMPT_MAX, restPromptChars } from "../src/wiki/work-map/earlier-rest.ts";
+import { additionsLine, additionTables, HOLDS_NUMBER, leftoverTables, leftOutTable, REST_PROMPT_MAX, restPromptChars } from "../src/wiki/work-map/earlier-rest.ts";
 import { gatherRest, parseSavedRest, REST_TIMEOUT_MS, runRest, type HeldBy, type SavedRest } from "../src/wiki/work-map/earlier-rest-run.ts";
 import { realWarmInputDeps } from "../src/wiki/work-map/inputs.ts";
 import { realWorkMapModel } from "../src/wiki/work-map/run.ts";
@@ -73,13 +74,15 @@ async function showInput(): Promise<void> {
   const gathered = await gatherRest(entry?.name ?? path.basename(root), root, { now: Date.now(), inputs: realWarmInputDeps(), heldBy });
   if (!gathered.ok) fail(gathered.reason);
   const { input } = gathered;
-  const { titleOnly, withheld } = input.ask;
+  const { titleOnly, withheld, withheldEfforts } = input.ask;
+  const whole = input.leftOut.filter((l) => l.reason === HOLDS_NUMBER).length;
   const chars = restPromptChars(input.ask);
   console.log(
     [
       `# The pages in no effort in ${path.basename(root)}`,
       "",
-      `${input.asked} pages to ask about, ${input.leftOut.length} left out. ${titleOnly.length} of the lines hold only a title, ${withheld.length} of them since the page's text holds a national identity number.`,
+      `${input.asked} pages to ask about, ${input.leftOut.length} left out. ${titleOnly.length} of the lines hold only a title.`,
+      `An identity number kept back the text of ${withheld.length} ${withheld.length === 1 ? "page" : "pages"} and of ${withheldEfforts} ${withheldEfforts === 1 ? "effort" : "efforts"}, and ${whole} ${whole === 1 ? "page" : "pages"} whole.`,
       `The prompt is ${chars} characters, the instructions included. --run refuses one over ${REST_PROMPT_MAX}${chars > REST_PROMPT_MAX ? ", so it would refuse this" : ""}.`,
       ...(input.worked ? [] : ["claude-usage gave no worked times, so «newer than the map» reads git alone. --run refuses without them."]),
       ...((await readPreview(root)).kind === "none" ? [] : [`${EARLIER_PREVIEW_FILE} exists: --run refuses while it does, unless --replace is passed.`]),
@@ -126,7 +129,7 @@ async function run(): Promise<void> {
         "",
         ...additionTables(out.additions),
         ...leftoverTables(out.left, out.input.leftOut),
-        out.written ? `${EARLIER_PREVIEW_FILE} is written. Read it in the rail's Earlier tab, then run this with --apply.` : "No effort gets a page, so no preview was written.",
+        out.written ? `${EARLIER_PREVIEW_FILE} is written. Read it in the rail's Earlier tab, then run this with --apply.` : `It adds nothing, since ${out.nothing}. No preview was written${out.removed ? `, and the old ${EARLIER_PREVIEW_FILE} is gone` : ""}.`,
       ].join("\n"),
     );
   } finally {
