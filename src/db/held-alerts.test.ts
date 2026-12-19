@@ -433,12 +433,22 @@ describe("closing a claim", () => {
   });
 });
 
-test("listHeldAlertIds: those asked for that this watcher has held, sent ones too", async () => {
+test("listHeldAlertIds: those asked for that this watcher has held, in every state", async () => {
   const [mine, other] = [await source(), await source({ name: "Other" })];
-  await holdAlerts(mine, [alert("a1"), alert("a2"), alert("a3")]);
-  await holdAlerts(other, [alert("a4")]);
-  await markHeldAlertsSent((await claim()).map((r) => ({ ...r, placement: "more" as const })));
-  expect([...(await listHeldAlertIds(mine.id, ["a1", "a3", "a4", "a5"]))].sort()).toEqual(["a1", "a3"]);
+  await holdAlerts(mine, [alert("sent"), alert("failed")]);
+  const [sent, failed] = await claim();
+  await markHeldAlertsSent([{ ...sent!, placement: "more" }]);
+  await markHeldAlertsFailed([failed!], "invented");
+  await holdAlerts(mine, [alert("claimed")]);
+  await claim();
+  await holdAlerts(mine, [alert("waiting"), alert("not asked for")]);
+  await holdAlerts(other, [alert("another's")]);
+  const asked = ["sent", "failed", "claimed", "waiting", "another's", "unknown"];
+  expect([...(await listHeldAlertIds(mine.id, asked))].sort()).toEqual(["claimed", "failed", "sent", "waiting"]);
+  expect((await rows()).map((r) => [r.alert_id, !!r.sent_at, !!r.failed_at, !!r.claimed_at])).toEqual([
+    ["sent", true, false, expect.any(Boolean)], ["failed", false, true, false], ["claimed", false, false, true],
+    ["waiting", false, false, false], ["not asked for", false, false, false], ["another's", false, false, false],
+  ]);
   expect(await listHeldAlertIds(mine.id, [])).toEqual(new Set());
 });
 

@@ -17,6 +17,8 @@ const PICKS = ["p3: Crane opens", "p1: Pier [B] closes"];
 
 const ITEM = (n: number) => `{"n": ${n}, "headline": "Post ${n}"}`;
 
+const WIDE = 100_000;
+
 let logs: LogRecord[];
 beforeEach(async () => {
   logs = [];
@@ -35,67 +37,91 @@ afterAll(async () => {
 
 describe("pickItems", () => {
   const cases: [string, string, ReturnType<typeof read>][] = [
+    // An array of objects.
     ["a list, in the model's order", LIST, PICKS],
-    ["a fenced list", "```json\n" + LIST + "\n```", PICKS],
-    ["a list after a sentence with brackets", `Post [1] and [Crane](https://example.com) stood out:\n\n${LIST}\nDone.`, PICKS],
-    ["a fenced list after prose", "Here they are:\n```json\n" + LIST + "\n```", PICKS],
-    ["a list in an object", `{"items": ${LIST}}`, PICKS],
-    ["a list in an object with other keys", `{"count": 2, "items": ${LIST}}`, PICKS],
-    ["one bare item", '{"n": 2, "headline": "Crane opens"}', ["p2: Crane opens"]],
-    ["one bare item with no headline", '{"n": 2, "headline": null}', ["p2: null"]],
     ["a number as a string", '[{"n": "2", "headline": "Crane opens"}]', ["p2: Crane opens"]],
     ["a headline over two lines", '[{"n": 2, "headline": " Crane\\n opens "}]', ["p2: Crane opens"]],
     ["no headline, a blank one, one of another type", '[{"n": 1}, {"n": 2, "headline": " "}, {"n": 3, "headline": 7}]', ["p1: null", "p2: null", "p3: null"]],
     ["numbers outside the batch", '[{"n": 0, "headline": "a"}, {"n": 13, "headline": "b"}, {"n": 2.5, "headline": "c"}, {"n": true, "headline": "d"}, {"n": 4, "headline": "e"}]', ["p4: e"]],
     ["the same number twice", '[{"n": 2, "headline": "first"}, {"n": 2, "headline": "second"}]', ["p2: first"]],
     ["seven picks", JSON.stringify([7, 1, 2, 3, 4, 5, 6].map((n) => ({ n, headline: "x" }))), ["p7: x", "p1: x", "p2: x", "p3: x", "p4: x"]],
-
-    ["an empty list", " [ ]\n", []],
-    ["a fenced empty list", "```json\n[]\n```", []],
-    ["an empty list in an object", '{"items": []}', []],
-    ["an empty list in an object with a note", '{"items": [], "note": "nothing new"}', []],
-
-    ["prose", "**Top Picks**\n- Crane opens", "block"],
-    ["prose with a number in brackets", "Crane opens [1]", "block"],
-    ["prose with a link", "- [Crane opens](https://example.com/1)", "block"],
-    ["prose with an open checkbox", "- [ ] Crane opens", "block"],
-    ["one post with a link, and an empty list", "Crane opens https://example.com/1\n[]", "block"],
-    ["two posts and an empty list", "Crane opens\nPier closes\n[]", "block"],
-    ["a list of bare numbers", "[3, 1]", "block"],
-    ["what was skipped, beside an empty list", '[]\nSkipped: [{"n": 1, "reason": "ad"}]', "block"],
-    ["a list that was cut", LIST.slice(0, -5), "block"],
-
-    ["two lists", `[${ITEM(1)}]\n[${ITEM(2)}]`, "block"],
-    ["two fenced lists", `\`\`\`json\n[${ITEM(1)}]\n\`\`\`\n\`\`\`json\n[${ITEM(2)}]\n\`\`\``, "block"],
-    ["a draft, then the final list", `Draft: [${ITEM(1)}]\nFinal answer: [${ITEM(2)}]`, "block"],
-    ["the skipped, then the picked", `Skipped: [${ITEM(1)}]\nPicked: [${ITEM(2)}]`, "block"],
-    ["the skipped and the picked in an object", `{"skipped": [${ITEM(1)}], "items": [${ITEM(2)}]}`, "block"],
-    ["an empty list beside an item in an object", `{"skipped": [], "items": ${ITEM(2)}}`, "block"],
-    ["a list while thinking, then the real one", `<think>maybe [${ITEM(1)}]</think>\n[${ITEM(2)}]`, "block"],
-    ["a list that does not parse, then one that does", `[{"n": 3, "headline": "The "big" crane"}]\n[${ITEM(1)}]`, "block"],
-    ["a list, then one that was cut", `[${ITEM(1)}]\n[{"n": 2, "head`, "block"],
-    ["an item, then a list", `${ITEM(1)}\n[${ITEM(2)}]`, "block"],
-    ["an item with an empty list in it", '{"n": 1, "headline": "Post 1", "tags": []}', "block"],
-    ["a headline beside a list", `{"headline": "Post 1", "items": [${ITEM(2)}]}`, "block"],
-    ["an empty list, then what was skipped", `[]\nSkipped: [${ITEM(1)}]`, "block"],
-    ["what was skipped, then an empty list", `Skipped: [${ITEM(1)}]\n[]`, "block"],
-    ["a list in prose where one item has no headline", `Skipped: [${ITEM(1)}, {"n": 2, "reason": "ad"}]`, "block"],
-    ["a list in prose without numbers", 'Picked: [{"headline": "Crane opens"}]', "block"],
-    ["a post in prose, and an empty list", "Crane opens at Acme today\n[]", "block"],
-    ["a sentence, and a fenced empty list", "Nothing is worth a line.\n\n```json\n[]\n```", "block"],
-
-    ["a blank answer", " \n ", "failed"],
-    ["a blank answer in a fence", "```json\n```", "failed"],
-    ["a blank answer in a fence without a language", "```\n \n```", "failed"],
-    ["a blank answer in a fence of another language", "```text\n```", "failed"],
-    ["a blank answer in a fence on one line", "```json```", "failed"],
-    ["zero-width characters", "\u200B\uFEFF\u2060", "failed"],
-    ["zero-width characters around and in a fence", "\u200B```json\n\u200B\n```", "failed"],
     ["no number in the batch", '[{"n": 99, "headline": "x"}]', "failed"],
     ["items without a number", '[{"headline": "x"}]', "failed"],
+    // Any other array.
+    ["an empty list", " [ ]\n", []],
+    ["a list of bare numbers", "[3, 1]", "block"],
+    ["a list with one bare number", `[${ITEM(1)}, 3]`, "block"],
+    ["a list with a null", `[${ITEM(1)}, null]`, "block"],
+    ["a list in a list", `[[${ITEM(1)}]]`, "block"],
+    // An object.
+    ["a list alone in an object", `{"items": ${LIST}}`, PICKS],
+    ["an empty list alone in an object", '{"items": []}', []],
+    ["bare numbers alone in an object", '{"items": [3, 1]}', "block"],
+    ["an item alone in an object", `{"items": ${ITEM(1)}}`, "block"],
+    ["numbers in text, beside an empty list", '{"items": "1, 3", "skipped": []}', "block"],
+    ["a list beside a count", `{"count": 2, "items": ${LIST}}`, "block"],
+    ["a list before a note", `{"items": ${LIST}, "note": "two of twelve"}`, "block"],
+    ["an empty list beside a note", '{"items": [], "note": "nothing new"}', "block"],
+    ["the skipped and the picked", `{"skipped": [${ITEM(1)}], "items": [${ITEM(2)}]}`, "block"],
+    ["one bare item", ITEM(2), "block"],
+    ["one bare item with an empty list in it", '{"n": 2, "title": "Crane opens", "tags": []}', "block"],
+    ["an empty object", "{}", "block"],
+    // A scalar, and what is not JSON.
+    ["null", "null", "block"],
+    ["a number", "3", "block"],
+    ["a list in a JSON string", JSON.stringify(LIST), "block"],
+    ["a digest in prose", "**Top Picks**\n- [Crane opens](https://example.com/1) [1]", "block"],
+    ["a sentence before a list", `Here they are:\n${LIST}`, "block"],
+    ["a list that was cut", LIST.slice(0, -5), "block"],
+
+    ["a fenced list", "```json\n" + LIST + "\n```", PICKS],
+    ["a fenced empty list", "```json\n[]\n```", []],
+    ["a list in a fence of tildes, with a language after a space", "~~~ JSON\r\n" + LIST + "\r\n~~~\n", PICKS],
+    ["a list in a longer fence", "````\n" + LIST + "\n````", PICKS],
+    ["a list with zero-width characters around it and in its fence", "\u200B```json\n\uFEFF[]\u2060\n```\u200B", []],
+    ["a fence in a fence", "````\n```json\n[]\n```\n````", "block"],
+    ["two fenced lists", `\`\`\`json\n[${ITEM(1)}]\n\`\`\`\n\`\`\`json\n[${ITEM(2)}]\n\`\`\``, "block"],
+    ["a fence that is not closed", "```json\n[]", "block"],
+    ["a fence closed with other marks", "```json\n[]\n~~~", "block"],
+    ["two backticks", "``[]``", "block"],
+    ["a sentence before a fenced empty list", "Nothing is worth a line.\n```json\n[]\n```", "block"],
+    ["a word before fence marks", "Hmm```", "block"],
+    ["a sentence on the fence's first line", "```Crane opens today\n[]\n```", "block"],
+    ["a sentence in a fence", "```\nNothing\n```", "block"],
+
+    ["a blank answer", " \n ", "failed"],
+    ["no answer", "", "failed"],
+    ["zero-width and control characters", "\u200B\uFEFF\u2060\u0000", "failed"],
+    ["an empty fence", "```\n \n```", "failed"],
+    ["an empty fence with a language", "```json\n```", "failed"],
+    ["an empty fence with a language in capitals", "```JSON\n```", "failed"],
+    ["an empty fence with a space before the language", "``` json\n```", "failed"],
+    ["an empty fence with a space after the language", "```json \n```", "failed"],
+    ["an empty fence of tildes", "~~~json\n~~~", "failed"],
+    ["an empty fence on one line", "```json```", "failed"],
+    ["an empty fence that is not closed", "```json\n", "failed"],
+    ["fence marks and nothing else", "``````", "failed"],
+    ["an empty fence with zero-width characters", "\u200B```json\n\u200B\n```", "failed"],
   ];
   test.each(cases)("%s", (_, answer, result) => {
     expect(read(answer)).toEqual(result);
+  });
+
+  test.each([
+    ["spaces in a fence that is not closed", "```" + " ".repeat(WIDE) + "x"],
+    ["spaces in a fence", "```json\n" + " ".repeat(WIDE) + "x\n```"],
+    ["spaces in the middle", "x" + " ".repeat(WIDE) + "x"],
+    ["only spaces", " ".repeat(WIDE)],
+    ["only zero-width characters", "\u200B".repeat(WIDE)],
+    ["backticks", "`".repeat(WIDE) + "x"],
+    ["brackets", "[".repeat(WIDE)],
+    ["list openings", "[{".repeat(WIDE / 2)],
+    ["one long word", "```" + "a".repeat(WIDE)],
+    ["items with no number", `[${"{},".repeat(WIDE / 3)}{}]`],
+  ])("an answer of 100,000 characters is read at once: %s", (_, answer) => {
+    const start = performance.now();
+    read(answer);
+    expect(performance.now() - start).toBeLessThan(250); // a few ms here, and room for a busy CI runner
   });
 
   test("picks after the fifth are logged by number, once", () => {
@@ -105,6 +131,12 @@ describe("pickItems", () => {
     expect(cut()).toEqual([]);
     read(answer(7, 1, 2, 3, 4, 7, 12, 6));
     expect(cut()).toEqual([["Harbour", 2, "12, 6"]]);
+  });
+
+  test("items with a number that fits nothing are one warning, however many", () => {
+    read(`[${ITEM(99)}, ${ITEM(1)}]`);
+    read(`[${"{},".repeat(50)}${ITEM(99)}, ${ITEM(1)}]`);
+    expect(logs.map((l) => [l.level, l.properties.name, l.properties.dropped, l.properties.count])).toEqual([["warning", "Harbour", 1, 12], ["warning", "Harbour", 51, 12]]);
   });
 
   test("two numbers of the same post are one item", () => {

@@ -35,22 +35,25 @@ export interface PickedItem<T> {
  * Throws when it picks nothing that exists: a blank answer, or no number that fits.
  */
 export function pickItems<T extends { id: string }>(answer: string, listed: readonly T[], watcherName: string): PickedItem<T>[] | null {
-  if (!answer.replace(FENCE_OR_INVISIBLE, "")) throw new Error("the model returned a blank answer");
-  const list = readList(answer);
+  const text = unfence(trimInvisible(answer));
+  if (!text) throw new Error("the model returned a blank answer");
+  const list = readList(text);
   if (list === null) {
     log.warn("Watcher \"{name}\": the answer is not a list of items ({length} chars), keeping it as one block", { name: watcherName, length: answer.length });
     return null;
   }
   const picks = new Map<string, PickedItem<T>>();
+  let unlisted = 0;
   for (const { n, headline } of list) {
     const post = listed[itemNumber(n) - 1];
     if (!post) {
-      log.warn("Watcher \"{name}\": dropped an item whose number {n} is not one of the {count} listed", { name: watcherName, n: String(n), count: listed.length });
+      unlisted++;
     } else if (!picks.has(post.id)) {
       const line = typeof headline === "string" ? headline.replace(/\s+/g, " ").trim() : "";
       picks.set(post.id, { post, headline: line || null });
     }
   }
+  if (unlisted > 0) log.warn("Watcher \"{name}\": dropped {dropped} item(s) whose number is not one of the {count} listed", { name: watcherName, dropped: unlisted, count: listed.length });
   if (list.length > 0 && picks.size === 0) throw new Error(`none of the ${list.length} picked numbers is in the list of ${listed.length}`);
   const all = [...picks.values()];
   const cut = all.slice(MAX_DIGEST_ITEMS);
@@ -63,8 +66,25 @@ export function pickItems<T extends { id: string }>(answer: string, listed: read
 
 type Item = Record<string, unknown>;
 
-/** What a blank answer may still hold: fence marks with their language, spaces, zero-width characters. */
-const FENCE_OR_INVISIBLE = /```(?:json|\w*$)?|[\s\p{Cc}\p{Default_Ignorable_Code_Point}]/gmu;
+const INVISIBLE = /[\s\p{Cc}\p{Default_Ignorable_Code_Point}]/u;
+
+/** Like `trim`, also for control and zero-width characters. A regex for the end would be quadratic. */
+function trimInvisible(text: string): string {
+  const chars = [...text];
+  const visible = (c: string) => !INVISIBLE.test(c);
+  return chars.slice(chars.findIndex(visible), chars.findLastIndex(visible) + 1).join("");
+}
+
+/** Without the one code fence around all of `text`, and its language. An empty fence need not be closed. */
+function unfence(text: string): string {
+  const open = /^(`{3,}|~{3,})[^\S\n]*\w*/.exec(text);
+  if (!open) return text;
+  const marks = open[1]!;
+  const rest = text.slice(open[0].length);
+  const closed = rest.endsWith(marks);
+  const inside = trimInvisible(closed ? rest.slice(0, -marks.length) : rest);
+  return closed || !inside ? inside : text;
+}
 
 /** NaN for anything but a whole number, also one written as a string. */
 const itemNumber = (n: unknown) => (typeof n === "number" ? n : typeof n === "string" && /^\s*\d+\s*$/.test(n) ? Number(n) : NaN);
@@ -72,30 +92,16 @@ const isItem = (v: unknown): v is Item => typeof v === "object" && v !== null &&
 const isList = (v: unknown): v is Item[] => Array.isArray(v) && v.every(isItem);
 
 /**
- * The whole answer is a list of items, an object whose only nested value is one, or a bare item.
- * Otherwise a list in prose counts when nothing else in the answer looks like a list, and each item
- * has a number and a headline. Null for the rest: reading too much in silences posts without a
- * trace, a block is seen.
+ * A list is a JSON array of objects, or an object whose only key holds one. Null for everything else,
+ * never a guess: a wrong reading silences posts without a trace, a block is seen.
  */
-function readList(answer: string): Item[] | null {
-  const text = answer.trim();
-  const whole = parse(/^```\w*\s*([\s\S]*?)\s*```$/.exec(text)?.[1] ?? text);
-  if (isList(whole)) return whole;
-  if (isItem(whole)) {
-    const nested = Object.values(whole).filter((v) => typeof v === "object" && v !== null);
-    if (nested.length === 0 && "n" in whole) return [whole];
-    if (nested.length === 1 && isList(nested[0]) && !("headline" in whole)) return nested[0];
-  }
-  // From the first `[{` to the last `]`: with a second list in there it does not parse.
-  const found = parse(/^[^{]*(\[\s*\{[\s\S]*\])[^{\]]*$/.exec(text)?.[1]);
-  const complete = isList(found) && found.every((i) => "n" in i && typeof i.headline === "string");
-  return complete && !/\[\s*\]/.test(text) ? found : null;
-}
-
-function parse(json: string | undefined): unknown {
+function readList(text: string): Item[] | null {
+  let value: unknown;
   try {
-    return json === undefined ? undefined : JSON.parse(json);
+    value = JSON.parse(text);
   } catch {
-    return undefined;
+    return null;
   }
+  const [list, ...others] = isItem(value) ? Object.values(value) : [value];
+  return isList(list) && others.length === 0 ? list : null;
 }

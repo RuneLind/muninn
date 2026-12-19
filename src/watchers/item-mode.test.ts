@@ -341,8 +341,8 @@ describe("X posts as items", () => {
 
   test.each([
     ["no list", "**Top Picks**\n- [ ] [Crane post](https://x.com/pier/status/101) and more [1]"],
-    ["two lists", `Draft: ${pick(1)}\nFinal answer: ${pick(2)}`],
-    ["a post and an empty list", "Crane opens at Acme today\n[]"],
+    ["a list of the skipped after the picked", `Picked: [1, 3]\nSkipped: ${pick(2)}`],
+    ["an empty list with a note", '{"items": [], "note": "nothing new"}'],
   ])("an answer that is %s is held as one block, with every post recorded", async (_, text) => {
     answer = text;
     const ids = await run(await row("x", HIGHLIGHTS));
@@ -384,6 +384,19 @@ describe("X posts as items", () => {
     await recordNotifiedIds(id, ["old"]);
     await withFetcher([TWEET, { ...TWEET, id: "8", handle: "gull" }], () => run(id));
     expect([prompt.includes("@mole"), await queuedIds()]).toEqual([false, ["x-item:7", "x-item:8"]]);
+  });
+
+  test("the legacy fetcher: a post it only saw is left out", async () => {
+    const id = await row("x", {});
+    expect(await withFetcher([TWEET], () => run(id))).toEqual([expect.stringMatching(/^x-silent-/), "tw:7"]);
+    await withFetcher([TWEET, { ...TWEET, id: "8", handle: "gull" }], () => run(id));
+    expect([prompt.includes("@mole"), prompt.includes("1. @gull")]).toEqual([false, true]);
+  });
+
+  test("the legacy fetcher: a post without text has its handle as its headline", async () => {
+    answer = '[{"n": 1}]';
+    await withFetcher([{ ...TWEET, text: null }], async () => run(await row("x", {})));
+    expect((await queue()).map((r) => r.headline)).toEqual(["@mole:"]);
   });
 });
 
@@ -432,7 +445,7 @@ describe("Anthropic posts as items", () => {
     expect([await queuedIds(), await getWatcherSnapshot(id, "tier2:llms")]).toEqual([[], [`${DOCS}old.md`, `${DOCS}new.md`]]);
   });
 
-  test.each([["blank", ""], ["blank in a fence", "```json\n```"], ["only numbers outside the batch", pick(9)]])("an answer that is %s records no id and no snapshot", async (_, bad) => {
+  test.each([["blank", ""], ["blank in a fence", "~~~ JSON\n~~~"], ["only numbers outside the batch", pick(9)]])("an answer that is %s records no id and no snapshot", async (_, bad) => {
     docPages.push("new");
     answer = bad;
     const id = await row("anthropic", A_DAILY);

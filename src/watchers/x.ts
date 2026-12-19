@@ -181,8 +181,7 @@ const OSLO_DATE_FMT = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Oslo"
  * surrounding punctuation so the model doesn't have to be pixel-perfect.
  */
 export function isSkipResult(text: string): boolean {
-  const stripped = text.trim().replace(/^[`*_~"'.\s]+|[`*_~"'.\s]+$/g, "");
-  return stripped.toUpperCase() === "SKIP";
+  return /^[`*_~"'.\s]*SKIP[`*_~"'.\s]*$/i.test(text);
 }
 
 /** Build the set of acceptable date prefixes (YYYY-MM-DD, Europe/Oslo) for a rolling N-day window. */
