@@ -10,10 +10,10 @@ import type { BotConfig } from "../../bots/config.ts";
 import type { ClaudeExecResult } from "../executor.ts";
 import {
   abbreviateInput,
-  claudeTextEvents,
   formatToolDisplayName,
   isReportIntentTool,
   extractIntentText,
+  reportClaudeText,
   type StreamProgressCallback,
 } from "../stream-parser.ts";
 import { hasHaikuDirectAuth } from "../haiku-direct.ts";
@@ -156,7 +156,6 @@ export async function executePrompt(
   const toolCalls: ToolCall[] = [];
   const pendingTools = new Map<string, PendingTool>();
 
-  const textEvents = claudeTextEvents(onProgress);
   let resultText = "";
   /** The SDK's word for the API error it wrote as an assistant message. */
   let errorReason: string | undefined;
@@ -264,7 +263,7 @@ export async function executePrompt(
     }
 
     if (event.type === "stream_event") {
-      textEvents(event);
+      reportClaudeText(event, onProgress);
       return;
     }
 
@@ -288,6 +287,7 @@ export async function executePrompt(
 
       const content = msg.content as BetaContentBlock[] | undefined;
       if (!Array.isArray(content)) return;
+      reportClaudeText(event, onProgress);
 
       let hasToolUse = false;
       for (const block of content) {

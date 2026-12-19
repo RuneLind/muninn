@@ -62,7 +62,7 @@ export async function executePrompt(
   // before every request: a Vertex access token expires inside a long thread.
   const authorizer = createAuthorizer(baseUrl, botConfig.name);
 
-  const retry = new TurnRetry(botConfig.name, onProgress);
+  const retry = new TurnRetry(botConfig.name, timeoutMs, onProgress);
 
   // For thinking models (Qwen3 etc.), max_tokens covers both thinking + answer.
   const maxTokens = botConfig.thinkingMaxTokens && botConfig.thinkingMaxTokens > 0
@@ -119,8 +119,8 @@ export async function executePrompt(
     };
 
     const stop = AbortSignal.timeout(timeoutMs);
-    const streamResult = await retry.round(withTimeLimit(authorizer, stop, timeoutMs), (headers, report) =>
-      doStreamRequest(url, headers, body, timeoutMs, model, botConfig, report, stop), stop);
+    const streamResult = await retry.round(withTimeLimit(authorizer, stop, timeoutMs), (headers) =>
+      doStreamRequest(url, headers, body, timeoutMs, model, botConfig, onProgress, stop), stop);
 
     lastTurnInputTokens = streamResult.inputTokens;
     totalInputTokens += lastTurnInputTokens;

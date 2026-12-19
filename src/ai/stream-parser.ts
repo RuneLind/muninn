@@ -38,8 +38,10 @@ export type StreamProgressEvent =
   | { type: "text" }
   /** `reasoning`: the model's thinking, shown live and no part of the answer. */
   | { type: "text_delta"; text: string; reasoning?: true }
-  /** The last `chars` of text belong to a message that broke off and is sent again from its start. */
-  | { type: "text_resent"; chars: number }
+  /** A new message: text that no `text_whole` or `tool_start` has finished is replaced by what comes. */
+  | { type: "text_restart" }
+  /** This text is finished, and stands for the deltas since the last finished one. */
+  | { type: "text_whole"; text: string }
   | { type: "intent"; text: string }
   /** The turn waits before it asks the model service again. */
   | { type: "waiting"; text: string }
@@ -52,36 +54,23 @@ export type StreamProgressCallback = ((event: StreamProgressEvent) => void) & {
 };
 
 /**
- * Text from Claude's raw stream events, for the CLI and the SDK alike. When a
- * stream breaks halfway, Claude Code may ask again, and the new message repeats
- * the text (measured: 7 times in 40 s). A message that broke never got a
- * `stop_reason`; newer versions also say from which block it was given up. Its
- * text is dropped once the next one starts, so a run that gives up keeps it.
+ * Claude's text, for the CLI and the SDK alike. Claude Code sends each whole
+ * block of a message as an `assistant` event. When a stream breaks it asks again
+ * from the start, or without a stream: then that event is all there is, under a
+ * new message id (CLI 2.1.353). An event with `error` holds an API error's text.
  */
-export function claudeTextEvents(onProgress?: StreamProgressCallback): (event: any) => void {
-  /** Characters of text per content block of the current message. */
-  let blocks: number[] = [];
-  let finished = false;
-  let brokeAtBlock = 0;
-  return ({ event: inner, parent_tool_use_id: subagent, abandoned_blocks: abandoned }) => {
-    if (inner?.type === "content_block_delta" && inner.delta?.type === "text_delta" && typeof inner.delta.text === "string") {
-      const index = inner.index ?? 0;
-      blocks[index] = (blocks[index] ?? 0) + inner.delta.text.length;
-      onProgress?.({ type: "text_delta", text: inner.delta.text });
-    } else if (subagent) {
-      return;
-    } else if (inner?.type === "message_delta") {
-      if (inner.delta?.stop_reason) finished = true;
-    } else if (inner?.type === "message_stop") {
-      brokeAtBlock = abandoned?.from_block_index ?? 0;
-    } else if (inner?.type === "message_start") {
-      const chars = finished ? 0 : blocks.slice(brokeAtBlock).reduce((sum, n) => sum + (n ?? 0), 0);
-      if (chars) onProgress?.({ type: "text_resent", chars });
-      blocks = [];
-      finished = false;
-      brokeAtBlock = 0;
-    }
-  };
+export function reportClaudeText(event: any, onProgress?: StreamProgressCallback): void {
+  const inner = event.event;
+  if (inner?.type === "content_block_delta" && inner.delta?.type === "text_delta" && typeof inner.delta.text === "string") {
+    onProgress?.({ type: "text_delta", text: inner.delta.text });
+  } else if (event.parent_tool_use_id || event.error) {
+    return;
+  } else if (inner?.type === "message_start" || inner?.type === "message_stop") {
+    onProgress?.({ type: "text_restart" });
+  } else if (event.type === "assistant") {
+    const text = event.message.content.map((b: any) => (b.type === "text" ? b.text : "")).join("");
+    if (text) onProgress?.({ type: "text_whole", text });
+  }
 }
 
 interface TimestampedLine {
@@ -134,7 +123,6 @@ export class StreamParser {
   /** Reference timestamp (performance.now()) for computing tool startOffsetMs */
   private refTimestamp: number;
   private onProgress?: StreamProgressCallback;
-  private textEvents: (event: any) => void;
   private botName?: string;
   /** The turn this parser's stream belongs to, captured at construction. */
   private turn: ActiveTurnBinding | null;
@@ -156,7 +144,6 @@ export class StreamParser {
   ) {
     this.refTimestamp = referenceTimestamp;
     this.onProgress = onProgress;
-    this.textEvents = claudeTextEvents(onProgress);
     this.botName = botName;
     // Captured at construction — the parser is built inside the turn's own
     // async chain, while its `feed` calls are driven by a stdout read loop.
@@ -189,7 +176,7 @@ export class StreamParser {
     } else if (type === "result") {
       this.handleResult(event);
     } else if (type === "stream_event") {
-      this.textEvents(event);
+      reportClaudeText(event, this.onProgress);
     }
     // "system" type is ignored
   }
@@ -205,6 +192,7 @@ export class StreamParser {
     if (typeof event.error === "string") this.errorReason = event.error;
     const content = event.message?.content;
     if (!Array.isArray(content)) return;
+    reportClaudeText(event, this.onProgress);
 
     // Extract model from assistant message
     if (event.message?.model) {

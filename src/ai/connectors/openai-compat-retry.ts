@@ -1,7 +1,7 @@
 import { waitingText } from "../failure-text.ts";
 import type { StreamProgressCallback } from "../stream-parser.ts";
 import { requestWithRefresh, type RequestAuthorizer } from "./openai-compat-auth.ts";
-import { AnswerInterruptedError, ModelConnectionError, OpenAiCompatHttpError } from "./openai-compat-errors.ts";
+import { AnswerInterruptedError, ModelConnectionError, ModelTimeoutError, OpenAiCompatHttpError } from "./openai-compat-errors.ts";
 import type { StreamResult } from "./openai-compat-stream.ts";
 import { getLog } from "../../logging.ts";
 
@@ -52,14 +52,19 @@ function retryable(err: unknown, textSeen: boolean): boolean {
 export class TurnRetry {
   #waitedMs = 0;
 
-  constructor(private readonly botName: string, private readonly onProgress?: StreamProgressCallback) {}
+  constructor(
+    private readonly botName: string,
+    private readonly timeoutMs: number,
+    private readonly onProgress?: StreamProgressCallback,
+  ) {}
 
   /** One round: up to `MAX_REQUESTS_PER_ROUND` requests, with one new login among
-   *  them. Ends with the last request's outcome, an empty answer included.
-   *  `signal` is the time limit of the whole round, its waits too. */
+   *  them. Without an answer it ends in its last failure; with nothing but empty
+   *  answers, in the last of them. `signal` is the time limit of the whole round,
+   *  its waits too. */
   async round(
     authorizer: RequestAuthorizer,
-    send: (headers: Record<string, string>, report: StreamProgressCallback) => Promise<StreamResult>,
+    send: (headers: Record<string, string>) => Promise<StreamResult>,
     signal: AbortSignal,
   ): Promise<StreamResult> {
     let requests = 0;
@@ -69,25 +74,14 @@ export class TurnRetry {
       refreshAfterFailure: (err) =>
         !refreshed && requests < MAX_REQUESTS_PER_ROUND && (refreshed = authorizer.refreshAfterFailure(err)),
     };
-    /** Characters of text from this request, and from earlier ones that broke. */
-    let chars = 0;
-    let brokenChars = 0;
-    const report: StreamProgressCallback = (event) => {
-      if (event.type === "text_delta" && !event.reasoning) {
-        if (brokenChars) this.onProgress?.({ type: "text_resent", chars: brokenChars });
-        brokenChars = 0;
-        chars += event.text.length;
-      }
-      this.onProgress?.(event);
-    };
 
+    let failure: unknown;
     for (;;) {
       let empty: StreamResult | undefined;
-      let failure: unknown;
       try {
         const result = await requestWithRefresh(once, (headers) => {
-          requests++;
-          return send(headers, report);
+          if (requests++) this.onProgress?.({ type: "text_restart" });
+          return send(headers);
         });
         if (result.resultText.trim() || result.toolCalls.length > 0) return result;
         empty = result;
@@ -95,12 +89,10 @@ export class TurnRetry {
         if (!retryable(err, !!this.onProgress && !this.onProgress.textUnseen)) throw err;
         failure = err;
       }
-      if (!(await this.#wait(requests, failure, signal))) {
-        if (empty) return empty;
-        throw failure;
-      }
-      brokenChars += chars;
-      chars = 0;
+      if (await this.#wait(requests, empty ? undefined : failure, signal)) continue;
+      if (failure) throw failure;
+      if (signal.aborted) throw new ModelTimeoutError(this.timeoutMs);
+      return empty!;
     }
   }
 

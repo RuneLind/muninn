@@ -241,6 +241,46 @@ describe("a failed turn", () => {
     expect((await listed(conv.id, thread.id))[1]!.text).toBe(live[1]!);
   });
 
+  describe("where nobody sees the half answer", () => {
+    /** One Telegram turn: what the person got, and what is stored. */
+    async function telegramTurn(steps: UpstreamStep[], over: Partial<BotConfig> = {}) {
+      upstream.script(...steps);
+      const thread = await switchThread(USER, "ivar", "tg");
+      const said: string[] = [];
+      await processMessage({
+        text: "Forklar", userId: USER, username: USER, platform: "telegram", botConfig: { ...bot, ...over }, config, threadId: thread.id, skipExtractions: true,
+        say: async (m) => void said.push(m),
+      });
+      return { said, stored: await stored(thread.id), requests: upstream.requests.length };
+    }
+    const failed = (kind: "interrupted" | "busy" | "down" | "timeout", text = "") => {
+      const content = [text, FAILURE_SENTENCES[kind].nb].filter(Boolean).join("\n\n");
+      return { said: [content], stored: [{ source: `failure:${kind}`, content }] };
+    };
+    const half: UpstreamStep = { chunks: [textChunk("Det er to gr")], end: "cut" };
+    const empty: UpstreamStep = { chunks: [finishChunk("stop")] };
+    const toolOnly: UpstreamStep = { chunks: [toolCallChunk("lookup")] };
+    const busy: UpstreamStep = { status: 429, body: PROVIDER_JSON };
+
+    test.each<[string, UpstreamStep[], number, ReturnType<typeof failed>]>([
+      ["half an answer, then empty ones", [half, empty], 4, failed("interrupted", "Det er to gr")],
+      ["503, then empty answers", [{ status: 503 }, empty], 4, failed("down")],
+      ["half an answer, then one that only calls a tool, then 429", [half, toolOnly, busy], 6, failed("busy")],
+      ["a finished round, half an answer, then 429", [round("Første del."), half, busy], 5, failed("busy", "Første del.\n\nDet er to gr")],
+    ])("%s: the person gets the sentence, and the text of the last try", async (_, steps, requests, expected) => {
+      expect(await telegramTurn(steps)).toEqual({ ...expected, requests });
+    });
+
+    test.each<[string, UpstreamStep[], number, ReturnType<typeof failed>]>([
+      ["an empty answer", [empty], 1, failed("timeout")],
+      ["half an answer and an empty one", [half, empty], 2, failed("interrupted", "Det er to gr")],
+    ])("the time limit ends the wait after %s: a sentence, not silence", async (_, steps, requests, expected) => {
+      let wait = 0;
+      retryClock.sleep = (ms, signal) => (++wait < requests ? Promise.resolve() : real.sleep(ms, signal));
+      expect(await telegramTurn(steps, { timeoutMs: 400 })).toEqual({ ...expected, requests });
+    });
+  });
+
   test("a turn that succeeds stores its last round only, with the reasoning quoted", async () => {
     const { thread } = await webTurn("Forklar", [round("Jeg slår opp."), answerStep("Svaret")]);
     expect(await stored(thread.id)).toEqual([{ source: null, content: "Svaret" }]);
@@ -278,6 +318,23 @@ describe("a failed turn", () => {
       const abandoned = { type: "stream_event", event: { type: "message_stop" }, abandoned_blocks: { from_block_index: 0 } };
       const r = await cliTurn([start, delta("Halvt "), abandoned, start, delta("Halvt svar")], "exec sleep 5", 1_500);
       expect(r.stored[0]!.content).toBe(`Halvt svar\n\n${FAILURE_SENTENCES.timeout.nb}`);
+    });
+
+    /** The events of CLI 2.1.353 when a stream breaks and it asks once more without streaming. */
+    test("a message that came whole, without a stream, replaces its own half and no earlier round", async () => {
+      const se = (event: object, over: object = {}) => ({ type: "stream_event", parent_tool_use_id: null, event, ...over });
+      const start = (id: string) => se({ type: "message_start", message: { id } });
+      const broke = se({ type: "message_stop" }, { abandoned_blocks: { from_block_index: 0 } });
+      const whole = (id: string, ...content: object[]) => ({ type: "assistant", parent_tool_use_id: null, message: { id, model: "m", content } });
+      const read = (id: string) => ({ type: "tool_use", id, name: "Read", input: {} });
+      const error = { type: "assistant", parent_tool_use_id: null, error: "server_error", message: { id: "e", model: "<synthetic>", content: [{ type: "text", text: "API Error: Connection lost" }] } };
+      const r = await cliTurn([
+        start("m1"), delta("Første ha"), broke, start("m2"), delta("Første ha"), broke,
+        whole("w1", { type: "text", text: "Første hele." }), whole("w1", read("t1")),
+        start("m3"), delta("Halvt"), broke, whole("w2", read("t2")),
+        start("m4"), delta("Siste ha"), broke, error,
+      ], "exec sleep 5", 1_500);
+      expect(r.stored[0]!.content).toBe(`Første hele.\n\nSiste ha\n\n${FAILURE_SENTENCES.timeout.nb}`);
     });
 
     const reported = { type: "result", is_error: true, api_error_status: 400, result: `API Error: 400 {"error":{"message":"prompt is too long: Forklar"}}` };

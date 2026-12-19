@@ -447,7 +447,7 @@ describe("StreamParser", () => {
 describe("StreamParser progress callbacks", () => {
   test("fires tool_start and tool_end for tool calls", () => {
     const events: StreamProgressEvent[] = [];
-    const onProgress = mock((e: StreamProgressEvent) => events.push(e));
+    const onProgress = mock((e: StreamProgressEvent) => void (e.type !== "text_whole" && events.push(e)));
 
     const t0 = 1000;
     const parser = new StreamParser(t0, onProgress);

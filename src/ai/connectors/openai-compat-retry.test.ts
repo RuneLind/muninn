@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, te
 import { configure, reset } from "@logtape/logtape";
 import { executePrompt } from "./openai-compat.ts";
 import { createAuthorizer } from "./openai-compat-auth.ts";
-import { loggedErrorBody, parseRetryAfter } from "./openai-compat-errors.ts";
+import { loggedErrorBody, OpenAiCompatHttpError, parseRetryAfter } from "./openai-compat-errors.ts";
 import { MAX_REQUESTS_PER_ROUND, retryClock, TURN_WAIT_MAX_MS, TurnRetry } from "./openai-compat-retry.ts";
 import { classifyFailure } from "../failure.ts";
 import { vertexTokens } from "../vertex-access.ts";
@@ -129,6 +129,13 @@ describe("a model service that is busy or down", () => {
     expect(classifyFailure(r.error)).toBe("busy");
   });
 
+  test("the waits of all rounds add up", async () => {
+    const asking: UpstreamStep = { ...BUSY, headers: { "Retry-After": "5" } };
+    const tool: UpstreamStep = { chunks: [toolCallChunk("lookup")] };
+    const r = await run([asking, tool, asking, tool, asking, answerStep("Oslo")]);
+    expect([waits, r.requests, classifyFailure(r.error)]).toEqual([[6_000, 6_000], 5, "busy"]);
+  });
+
   // `empty`: a whole stream with no answer in it.
   const empty: UpstreamStep = { chunks: [finishChunk("stop")] };
   const down: UpstreamStep = { status: 503 };
@@ -136,7 +143,7 @@ describe("a model service that is busy or down", () => {
   test.each<[string, UpstreamStep[], string]>([
     ["empty answers", [empty], "an empty answer"],
     ["an empty answer, then 503", [empty, down], "down"],
-    ["503, then empty answers", [down, down, empty], "an empty answer"],
+    ["503, then empty answers", [down, down, empty], "down"],
     ["empty answers and 429 in turn", [empty, BUSY, empty, BUSY, empty, BUSY], "busy"],
     ["a lost connection, 503, an empty answer, 429", [drop, down, empty, BUSY], "busy"],
   ])("one round never asks more than four times: %s", async (_, steps, end) => {
@@ -152,7 +159,7 @@ describe("a model service that is busy or down", () => {
     const r = await run([asked, empty, empty, empty]);
     expect(waits).toEqual([9_000, 2_000, 4_000]);
     expect(waits.reduce((a, b) => a + b)).toBe(TURN_WAIT_MAX_MS);
-    expect(r.requests).toBe(4);
+    expect([r.requests, classifyFailure(r.error)]).toEqual([4, "busy"]);
     waits = [];
     const over = await run([empty, { ...asked, headers: { "Retry-After": "13" } }, answerStep("Oslo")]);
     expect([over.requests, waits, classifyFailure(over.error)]).toEqual([2, [1_000], "busy"]);
@@ -167,6 +174,12 @@ describe("a model service that is busy or down", () => {
   test("the person is told of a wait longer than two seconds, and of no shorter one", async () => {
     expect((await run([down, down, answerStep("Oslo")])).waiting).toEqual([]);
     expect((await run([down])).waiting).toEqual(["Waiting for the model service..."]);
+    process.env.MUNINN_PROFILE = "nais";
+    try {
+      expect((await run([down])).waiting).toEqual(["Venter på modelltjenesten..."]);
+    } finally {
+      delete process.env.MUNINN_PROFILE;
+    }
   });
 
   test.each([400, 403, 404])("a %i is not retried", async (status) => {
@@ -264,6 +277,14 @@ describe("a stream that breaks after text nobody saw", () => {
     expect(rounds.kept).toBe("Jeg slår opp.\n\nHovedstaden er");
   });
 
+  test("leaves nothing when a later try brings only a tool call, and stays when one brings a blank line or <think>", async () => {
+    const tool: UpstreamStep = { chunks: [toolCallChunk("lookup")] };
+    expect((await run([half, tool, { status: 503 }], {}, unseen)).kept).toBe("");
+    for (const blank of [["\n"], ["<th", "ink>hm"]]) {
+      expect((await run([half, { chunks: blank.map(textChunk), end: "cut" }], {}, unseen)).kept).toBe("Hovedstaden er");
+    }
+  });
+
   test("is not sent again past the time limit", async () => {
     const r = await run([{ chunks: [textChunk("Hovedstaden")], end: "hang" }, answerStep("Oslo")], { timeoutMs: 100 }, unseen);
     expect([r.requests, classifyFailure(r.error), r.kept]).toEqual([1, "timeout", "Hovedstaden"]);
@@ -359,6 +380,15 @@ describe("how a stream ends", () => {
     expect(await outcome([toolCallChunk("lookup", "")], "no mark", "clean")).toBe("the tool runs");
   });
 
+  test("a second call cut halfway, after a whole first one: neither runs", async () => {
+    const second = { choices: [{ delta: { tool_calls: [{ index: 1, id: "c2", type: "function", function: { name: "lookup", arguments: '{"q":' } }] } }] };
+    expect(await outcome([toolCallChunk("lookup", '{"q":1}'), second], "no mark", "clean")).toBe("sent again");
+  });
+
+  test("a call cut halfway whose arguments begin with white space", async () => {
+    expect(await outcome([toolCallChunk("lookup", ' \n{"q":')], "no mark", "clean")).toBe("sent again");
+  });
+
   test("a call half sent beside shown text fails the turn with that text", async () => {
     expect(await outcome([textChunk("Jeg slår opp."), ...ARRIVED["half a tool call"]], "no mark", "clean")).toBe('interrupted: "Jeg slår opp."');
   });
@@ -418,16 +448,27 @@ describe("stopping a wait", () => {
     expect(classifyFailure(r.error)).toBe("busy");
   });
 
+  test("no wait is begun after the limit, and none is spoken of", async () => {
+    const abort = new AbortController();
+    const events: string[] = [];
+    const pending = new TurnRetry("b", 10_000, (e) => void events.push(e.type)).round(createAuthorizer(upstream.baseUrl, "b"), async () => {
+      abort.abort();
+      throw new OpenAiCompatHttpError(503, "", 5_000);
+    }, abort.signal);
+    await expect(pending).rejects.toThrow("503");
+    expect([waits, events]).toEqual([[], []]);
+  });
+
   test("a caller's abort during the wait", async () => {
     retryClock.sleep = real.sleep;
     const abort = new AbortController();
     let sent = 0;
     upstream.script({ status: 503 });
     const { doStreamRequest } = await import("./openai-compat-stream.ts");
-    const pending = new TurnRetry("b").round(createAuthorizer(upstream.baseUrl, "b"), (headers, report) => {
+    const pending = new TurnRetry("b", 10_000).round(createAuthorizer(upstream.baseUrl, "b"), (headers) => {
       sent++;
       if (sent === 1) setTimeout(() => abort.abort(), 20);
-      return doStreamRequest(`${upstream.baseUrl}/chat/completions`, headers, {}, 10_000, "m", bot(), report, abort.signal);
+      return doStreamRequest(`${upstream.baseUrl}/chat/completions`, headers, {}, 10_000, "m", bot(), undefined, abort.signal);
     }, abort.signal);
     await expect(pending).rejects.toThrow("503");
     expect(sent).toBe(1);
