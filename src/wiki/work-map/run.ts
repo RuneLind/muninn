@@ -70,7 +70,7 @@ export const WORK_MAP_SPAWN_ARGS = [
  * `WORK_MAP_EFFORT` names one; no thinking budget at all, not even one
  * inherited from muninn's own env.
  */
-export function workMapBotConfig(opts: { model: string; effort?: WorkMapEffort; dir: string }): BotConfig {
+export function workMapBotConfig(opts: { model: string; effort?: WorkMapEffort; dir: string; timeoutMs?: number }): BotConfig {
   return {
     name: "work-map",
     dir: opts.dir,
@@ -80,7 +80,7 @@ export function workMapBotConfig(opts: { model: string; effort?: WorkMapEffort; 
     connector: "claude-cli",
     model: opts.model,
     toolSurface: "none",
-    timeoutMs: WORK_MAP_TIMEOUT_MS,
+    timeoutMs: opts.timeoutMs ?? WORK_MAP_TIMEOUT_MS,
     spawnArgs: [...WORK_MAP_SPAWN_ARGS],
     spawnEnvOmit: ["MAX_THINKING_TOKENS"],
     ...(opts.effort ? { effort: opts.effort } : {}),
@@ -106,10 +106,11 @@ export interface ModelReply {
 
 /** The real call: one tool-less `runFencedOneShot` under its own trace root
  *  and `/agents` run. `thinkingMaxTokens: null` sends no budget and no effort,
- *  so the CLI runs at its own default unless `WORK_MAP_EFFORT` is set. */
-export function realWorkMapModel(config: Config, seams: Pick<Parameters<typeof runFencedOneShot>[0], "oneShot" | "tracer"> = {}) {
+ *  so the CLI runs at its own default unless `WORK_MAP_EFFORT` is set.
+ *  `timeoutMs` is the call's own limit; the nightly run passes none. */
+export function realWorkMapModel(config: Config, seams: Pick<Parameters<typeof runFencedOneShot>[0], "oneShot" | "tracer"> = {}, timeoutMs: number = WORK_MAP_TIMEOUT_MS) {
   return async (req: ModelRequest): Promise<ModelReply> => {
-    const botConfig = workMapBotConfig({ model: req.model, effort: req.effort, dir: resolveFencedAgentCwd() });
+    const botConfig = workMapBotConfig({ model: req.model, effort: req.effort, dir: resolveFencedAgentCwd(), timeoutMs });
     const result = await runFencedOneShot({
       traceName: "work-map",
       platform: "wiki",
@@ -122,7 +123,7 @@ export function realWorkMapModel(config: Config, seams: Pick<Parameters<typeof r
       systemPrompt: req.systemPrompt,
       config,
       botConfig,
-      timeoutMs: WORK_MAP_TIMEOUT_MS,
+      timeoutMs,
       thinkingMaxTokens: null,
       startAttrs: { wiki: req.wiki, promptChars: req.prompt.length },
       ...seams,

@@ -62,17 +62,34 @@ export interface PlacingReport {
 
 const EFFORT_ID_MAX = 64;
 
+/** The state a new entry gets from its pages, as the shelf reads a series. */
+export const stateOfPages = (pages: readonly WikiPageMeta[], now: number): "shipped" | "quiet" =>
+  seriesState(pages as unknown as WikiListing[], now).kind === "done" ? "shipped" : "quiet";
+
+/** The page `p` grew out of (D29): the first page it links to that `may` accepts
+ *  and that was created before it, a tie going by path. */
+export function olderLinkOf(p: WikiPageMeta, index: PlacingIndex, listed: ReadonlyMap<string, WikiPageMeta>, may: (pageKey: string) => boolean): WikiPageMeta | undefined {
+  const k = key(p.relPath);
+  return (index.outgoing.get(k) ?? []).map((to) => listed.get(key(to))).find((to) => {
+    if (!to) return false;
+    const t = key(to.relPath);
+    return t !== k && may(t) && (createdAt(to) < createdAt(p) || (createdAt(to) === createdAt(p) && t < k));
+  });
+}
+
+/** `base` cut so that it and `suffix` are an id of at most 64 characters. */
+export const cutEffortId = (base: string, suffix = ""): string => base.slice(0, EFFORT_ID_MAX - suffix.length) + suffix;
+
 /** The first free id for a series: its slug, `series-<slug>`, then that with
  *  `-2` on. A key with no Latin letter or digit starts at `series-1`. */
 function freeId(series: string, taken: (id: string) => boolean): string {
   const slug = slugifyEffortId(series);
-  const cut = (base: string, suffix = "") => base.slice(0, EFFORT_ID_MAX - suffix.length) + suffix;
   if (!slug) {
     for (let n = 1; ; n++) if (!taken(`series-${n}`)) return `series-${n}`;
   }
-  for (const id of [cut(slug), cut(`series-${slug}`)]) if (!taken(id)) return id;
+  for (const id of [cutEffortId(slug), cutEffortId(`series-${slug}`)]) if (!taken(id)) return id;
   for (let n = 2; ; n++) {
-    const id = cut(`series-${slug}`, `-${n}`);
+    const id = cutEffortId(`series-${slug}`, `-${n}`);
     if (!taken(id)) return id;
   }
 }
@@ -237,7 +254,7 @@ function placeEntries(step: PlacingStep, before: EarlierEntry[]): PlacedEntries 
         entry = {
           id,
           name: head?.seriesLabel || (head && (displayTitleOf(head) || head.name)) || series,
-          state: seriesState(members as unknown as WikiListing[], now).kind === "done" ? "shipped" : "quiet",
+          state: stateOfPages(members, now),
           oneLine: clip(head?.status_note, NOTE_CHARS) || clip(head?.description, DESCRIPTION_CHARS),
           series,
           pages: [],
@@ -254,12 +271,7 @@ function placeEntries(step: PlacingStep, before: EarlierEntry[]): PlacedEntries 
     // and entry and was created before it.
     const inSeries = new Set(members.map((p) => key(p.relPath)));
     for (const p of free) {
-      const k = key(p.relPath);
-      const source = (index.outgoing.get(k) ?? []).map((to) => listed.get(key(to))).find((to) => {
-        if (!to) return false;
-        const t = key(to.relPath);
-        return t !== k && inSeries.has(t) && at.get(t) === entry && (createdAt(to) < createdAt(p) || (createdAt(to) === createdAt(p) && t < k));
-      });
+      const source = olderLinkOf(p, index, listed, (t) => inSeries.has(t) && at.get(t) === entry);
       if (source) links.set(entry.id, [...(links.get(entry.id) ?? []), [p.relPath, source.relPath]]);
     }
   }
