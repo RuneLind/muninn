@@ -105,10 +105,11 @@ export async function setTelegramMessageId(
   `;
 }
 
-/** Resolve a Telegram reaction target (chat_id, message_id) back to the assistant
- *  message it belongs to. Returns null when the reaction is on an untracked message
+/** Resolve a Telegram reaction target (chat_id, message_id) back to the message of
+ *  `botName` it belongs to: in private chats two bots can share both ids. Returns null when the reaction is on an untracked message
  *  (e.g. the user's own message, or a reply we never stamped). */
 export async function getMessageByTelegramId(
+  botName: string,
   chatId: number,
   telegramMessageId: number,
 ): Promise<MessageOwner | null> {
@@ -116,7 +117,7 @@ export async function getMessageByTelegramId(
   const [row] = await sql`
     SELECT id, user_id, bot_name, platform
     FROM messages
-    WHERE telegram_chat_id = ${chatId} AND telegram_message_id = ${telegramMessageId}
+    WHERE telegram_chat_id = ${chatId} AND telegram_message_id = ${telegramMessageId} AND bot_name = ${botName}
     ORDER BY created_at DESC
     LIMIT 1
   `;

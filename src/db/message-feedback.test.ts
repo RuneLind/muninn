@@ -92,7 +92,7 @@ describe("message-feedback", () => {
     const messageId = await saveMessage(makeMessage({ role: "assistant", botName: "tgbot", platform: "telegram" }));
     await setTelegramMessageId(messageId, 555, 42);
 
-    const owner = await getMessageByTelegramId(555, 42);
+    const owner = await getMessageByTelegramId("tgbot", 555, 42);
     expect(owner).not.toBeNull();
     expect(owner!.id).toBe(messageId);
     expect(owner!.botName).toBe("tgbot");
@@ -100,7 +100,7 @@ describe("message-feedback", () => {
   });
 
   test("getMessageByTelegramId returns null for an untracked (chat, message)", async () => {
-    expect(await getMessageByTelegramId(999, 999)).toBeNull();
+    expect(await getMessageByTelegramId("tgbot", 999, 999)).toBeNull();
   });
 
   test("getMessageById returns owner identity", async () => {

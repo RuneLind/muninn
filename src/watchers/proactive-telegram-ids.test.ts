@@ -82,7 +82,7 @@ describe("a 👍 on a proactive message is stored", () => {
   test.each(senders)("%s", async (source, send) => {
     await send();
     expect(lastId).toBe(701);
-    const owner = await getMessageByTelegramId(CHAT, 701);
+    const owner = await getMessageByTelegramId(bot.name, CHAT, 701);
 
     await createReactionHandler(config, bot)({
       from: { id: CHAT },
@@ -96,6 +96,24 @@ describe("a 👍 on a proactive message is stored", () => {
       message_id: owner!.id, value: 1, raw: "👍", via: "telegram_reaction", source,
       telegram_chat_id: String(CHAT), telegram_message_id: "701",
     }]);
+  });
+});
+
+describe("a reaction in another bot's chat with the same ids", () => {
+  // Private chats: the chat id is the user's id for every bot, and each bot counts its own messages.
+  const react = (botName: string, emoji?: string) => createReactionHandler(config, { ...bot, name: botName })({
+    from: { id: CHAT },
+    messageReaction: { chat: { id: CHAT }, message_id: 701, old_reaction: [], new_reaction: emoji ? [{ type: "emoji", emoji }] : [] },
+  } as unknown as Context);
+  const votes = async () => (await getDb()`SELECT value, bot_name FROM message_feedback`).map((r) => ({ ...r }));
+
+  test("neither changes nor removes this bot's vote", async () => {
+    await runWatcher({});
+    await react(bot.name, "👍");
+    await react("otherbot", "👎");
+    expect(await votes()).toEqual([{ value: 1, bot_name: bot.name }]);
+    await react("otherbot");
+    expect(await votes()).toEqual([{ value: 1, bot_name: bot.name }]);
   });
 });
 
