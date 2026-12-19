@@ -2525,11 +2525,20 @@ function staleDeps(): StaleDeps {
   };
 }
 
+/** Role user's header on the pod marks Quiz on the quiz, else Wiki; no Quiz link, no change. */
+function markUserNav(quiz: boolean): void {
+  const link = (name: string) => document.querySelector(`header a[data-user-nav="${name}"]`);
+  if (!link("quiz")) return;
+  link("quiz")!.classList.toggle("active", quiz);
+  link("wiki")?.classList.toggle("active", !quiz);
+}
+
 /** What leaving the shown view means, run once by every `enterView` (F22). A
  *  page entered by its fetch keeps the shown identity until the response; the
  *  rest set it now, the shown page's hash cleared with its relPath (#829). An
  *  explainer renders its own breadcrumb; the other kinds show no page. */
 function leaveView(kind: PaneViewKind, relPath: string | null): void {
+  markUserNav(kind === "quiz");
   flushReadingPlace(); // the page's place, before its identity is cleared
   hideSelectionMenu();
   abortAgentRuns(); // the Agent pane's plan-card run belongs to the page left

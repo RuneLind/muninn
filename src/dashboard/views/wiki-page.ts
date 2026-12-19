@@ -169,6 +169,8 @@ export async function renderWikiPage(opts?: {
   findRows?: string;
   /** The viewer's role, for the nav (`renderNav`'s `role`). */
   role?: AuthRole | null;
+  /** The nav's Quiz link for role `user` (`quizNavHref`). */
+  quizHref?: string | null;
 }): Promise<string> {
   const assets = await getWikiAssets();
   const wikis = opts?.wikis ?? [];
@@ -232,7 +234,7 @@ export async function renderWikiPage(opts?: {
   <link rel="stylesheet" href="${assets.css.path}">
 </head>
 <body${tools ? "" : ` class="${WIKI_READ_SLICE_CLASS}"`}>
-  ${renderNav("wiki", { role: opts?.role })}
+  ${renderNav("wiki", { role: opts?.role, quizHref: opts?.quizHref })}
   <div class="wiki-layout">
     <div class="wiki-pane" id="wikiRailPane">
       <div class="wiki-browse-head">
