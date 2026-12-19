@@ -6,6 +6,7 @@ import { createBot } from "./bot/index.ts";
 import { createSlackApp } from "./slack/index.ts";
 import { registerSlackApp, getAllSlackApps } from "./slack/registry.ts";
 import { createDashboardRoutes } from "./dashboard/index.ts";
+import { startBootSelfCheck } from "./dashboard/self-check.ts";
 import {
   NAIS_DROPPED_ROUTE_GROUPS,
   droppedRouteGroups,
@@ -76,7 +77,8 @@ try {
   }
   throw err;
 }
-await setupLogging(config.logDir);
+// The pod's console is read by a log platform, so it gets one JSON object per line.
+await setupLogging(config.logDir, { jsonConsole: config.profile === "nais" });
 const log = getLog("core");
 
 // The auth contract, resolved before anything is STARTED — no DB pool, no bot
@@ -631,6 +633,10 @@ for (const botConfig of botConfigs) {
   }
 }
 
+// One self-check after boot (`SELF_CHECK_AT_BOOT`, on for nais): arms a timer
+// and returns, so it delays neither boot nor `/api/ready`.
+const cancelBootSelfCheck = startBootSelfCheck(config);
+
 // Start per-bot schedulers after bots are connected (10s delay for stability)
 // Scheduler uses Telegram API — only start for bots with Telegram tokens
 // This timer is armed on every boot and is the last boot step: a throw in it
@@ -658,6 +664,7 @@ async function shutdown() {
   killLiveProcessGroups();
   stopScheduler();
   stopStaleHandoffSweep();
+  cancelBootSelfCheck();
   stopDiscussTurnSweep();
   const answerRetentionStopped = stopAnswerRetentionSweep();
   const retentionCleanupStopped = stopRetentionCleanup();

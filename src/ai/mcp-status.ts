@@ -148,34 +148,59 @@ interface ProbeOk {
   collectionsError?: string;
 }
 
+/** The transport a probe opens; throws on an entry with no url or command. */
+function probeTransport(entry: RawMcpEntry, botDir: string): Transport {
+  if (entry.type === "http" || entry.type === "sse") {
+    if (!entry.url) throw new Error(`missing url for ${entry.type}`);
+    return new StreamableHTTPClientTransport(new URL(entry.url));
+  }
+  if (!entry.command) throw new Error("missing command");
+  return new StdioClientTransport({
+    command: entry.command,
+    args: entry.args,
+    env: { ...process.env, ...entry.env } as Record<string, string>,
+    cwd: resolveBotCwd(entry.cwd, botDir),
+    stderr: "pipe",
+  });
+}
+
+const probeClient = () => new Client({ name: "muninn-mcp-status", version: "1.0.0" }, { capabilities: {} });
+
+/**
+ * Connect, list tools, close: the self-check's ping (`src/dashboard/self-check.ts`).
+ * Unlike {@link getMcpStatus} it calls no tool, answers per server and throws the
+ * server's own error. The close is not awaited: a stdio one can take up to 4 s.
+ */
+export async function pingMcpServer(entry: RawMcpEntry, botDir: string, timeoutMs: number): Promise<{ toolCount: number }> {
+  const client = probeClient();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`MCP ping timed out after ${timeoutMs}ms`)), timeoutMs);
+  });
+  const ping = (async () => {
+    await client.connect(probeTransport(entry, botDir));
+    return { toolCount: (await client.listTools()).tools.length };
+  })();
+  ping.catch(() => {}); // it rejects again when the close below cuts it off
+  try {
+    return await Promise.race([ping, deadline]);
+  } finally {
+    clearTimeout(timer);
+    client.close().catch(() => {});
+  }
+}
+
 async function probeOne(
   name: string,
   entry: RawMcpEntry,
   botDir: string,
 ): Promise<ProbeOk | { error: string }> {
-  const isRemote = entry.type === "http" || entry.type === "sse";
   let transport: Transport | null = null;
   let client: Client | null = null;
 
   try {
-    if (isRemote) {
-      if (!entry.url) return { error: `missing url for ${entry.type}` };
-      transport = new StreamableHTTPClientTransport(new URL(entry.url));
-    } else {
-      if (!entry.command) return { error: "missing command" };
-      transport = new StdioClientTransport({
-        command: entry.command,
-        args: entry.args,
-        env: { ...process.env, ...entry.env } as Record<string, string>,
-        cwd: resolveBotCwd(entry.cwd, botDir),
-        stderr: "pipe",
-      });
-    }
-
-    client = new Client(
-      { name: "muninn-mcp-status", version: "1.0.0" },
-      { capabilities: {} },
-    );
+    transport = probeTransport(entry, botDir);
+    client = probeClient();
 
     await withTimeout(client.connect(transport), PROBE_TIMEOUT_MS, `connect ${name}`);
     const { tools: rawTools } = await withTimeout(

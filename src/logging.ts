@@ -60,6 +60,57 @@ function consoleSink(record: LogRecord): void {
   }
 }
 
+// ── JSON console sink (the nais profile) ─────────────────────────────────────
+// Not LogTape's `getJsonLinesFormatter`: it throws on a circular field, quotes
+// the strings inside a message, and its `flatten` lets a field named `message`
+// replace the message. Kept in this file: the Docker build runs it alone.
+
+/** The line's own keys; a field with one of these names is written as `field_<name>`. */
+const JSON_LINE_KEYS = new Set(["@timestamp", "level", "category", "message"]);
+
+/** A copy `JSON.stringify` cannot fail on. `parents` is the path to the value, so a shared object is not a loop. */
+function jsonSafe(value: unknown, parents: readonly object[] = []): unknown {
+  if (typeof value === "bigint" || typeof value === "symbol" || typeof value === "function") return String(value);
+  if (typeof value !== "object" || value === null) return value;
+  if (parents.includes(value)) return "[Circular]";
+  const path = [...parents, value];
+  try {
+    if ("toJSON" in value && typeof value.toJSON === "function") return jsonSafe(value.toJSON(), path);
+    if (Array.isArray(value)) return value.map((v) => jsonSafe(v, path));
+    const out: Record<string, unknown> = {};
+    if (value instanceof Error) {
+      // Own but not enumerable, so `Object.entries` below misses them.
+      out.name = value.name;
+      out.message = value.message;
+      out.stack = value.stack;
+      if (value.cause !== undefined) out.cause = jsonSafe(value.cause, path);
+    }
+    for (const [key, v] of Object.entries(value)) out[key] = jsonSafe(v, path);
+    return out;
+  } catch {
+    return "[Unserializable]";
+  }
+}
+
+function jsonConsoleSink(record: LogRecord): void {
+  const obj: Record<string, unknown> = {
+    "@timestamp": new Date(record.timestamp).toISOString(),
+    // The level names nais recommends (doc.nais.io, Logging).
+    level: record.level === "warning" ? "WARN" : record.level.toUpperCase(),
+    category: record.category.slice(record.category[0] === "muninn" ? 1 : 0).join("/") || "root",
+    message: formatMessage(record),
+  };
+  for (const [key, value] of Object.entries(record.properties)) {
+    obj[JSON_LINE_KEYS.has(key) ? `field_${key}` : key] = jsonSafe(value);
+  }
+  // JSON leaves these three line separators unescaped, and some readers split on them.
+  const line = JSON.stringify(obj).replace(/[\u0085\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+  // Never `console.error`: with FORCE_COLOR, Bun 1.3.10 wraps its line in colour
+  // codes, which no JSON reader takes. `console.warn` is stderr too, and plain.
+  if (record.level === "warning" || record.level === "error" || record.level === "fatal") console.warn(line);
+  else console.log(line);
+}
+
 // ── JSONL file sink ──────────────────────────────────────────────────────────
 
 function jsonlFormatter(record: LogRecord): string {
@@ -84,12 +135,13 @@ function jsonlFormatter(record: LogRecord): string {
 
 let configured = false;
 
-export async function setupLogging(logDir: string = "./logs"): Promise<void> {
+/** `jsonConsole`: one JSON object per console line instead of coloured text. */
+export async function setupLogging(logDir: string = "./logs", opts: { jsonConsole?: boolean } = {}): Promise<void> {
   if (configured) return;
   configured = true;
 
   const sinks: Record<string, Sink> = {
-    console: consoleSink,
+    console: opts.jsonConsole ? jsonConsoleSink : consoleSink,
   };
 
   // File sink — skip in test environments or when LOG_DIR is explicitly "none"
