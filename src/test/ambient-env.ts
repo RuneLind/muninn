@@ -185,6 +185,10 @@ const WIKI_ANSWER_FLAGS = [
   "WIKI_ANSWER_UNEXPORTED_DAYS",
 ];
 
+/** `CHAT_TEXT_RETENTION_DAYS`: how long this instance keeps chat text. A
+ *  developer's value would have a spawned server delete rows a spec seeds old. */
+const CHAT_RETENTION_FLAGS = ["CHAT_TEXT_RETENTION_DAYS"];
+
 /** The fag quiz's bank directories (`WIKI_QUIZ_BANKS`): a developer's value
  *  would give a spawned server's wiki a Quiz link and serve a real bank. The
  *  quiz tests and specs set it explicitly. */
@@ -258,6 +262,7 @@ export const AMBIENT_INSTANCE_ENV: readonly string[] = [
   ...FELLES_PUBLISH_FLAGS,
   ...PLAN_CARD_FLAGS,
   ...WIKI_ANSWER_FLAGS,
+  ...CHAT_RETENTION_FLAGS,
   ...WIKI_QUIZ_FLAGS,
   ...WIKI_BUCKET_MIRROR_FLAGS,
   ...WIKI_LENS_FLAGS,

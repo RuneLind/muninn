@@ -310,6 +310,26 @@ export function resolveWikiAnswerRetention(env: Record<string, string | undefine
   return { exportedDays, unexportedDays, refused };
 }
 
+/** `CHAT_TEXT_RETENTION_DAYS`: days to keep chat text; null ⇒ kept forever. */
+export interface ChatTextRetention {
+  days: number | null;
+  /** The raw value when it was 0, turned off instead; the boot warning names it. */
+  refused: string | null;
+}
+
+/** Above this the cutoff is no Postgres timestamp, or none a person meant. */
+const CHAT_TEXT_RETENTION_MAX_DAYS = 36_500;
+
+/** Same rule as the answer windows ({@link retentionDays}), plus a ceiling. */
+export function resolveChatTextRetention(env: Record<string, string | undefined> = process.env): ChatTextRetention {
+  const refused: WikiAnswerRetention["refused"] = [];
+  const days = retentionDays(env, "CHAT_TEXT_RETENTION_DAYS", refused);
+  if (days !== null && days > CHAT_TEXT_RETENTION_MAX_DAYS) {
+    throw new ConfigError(`Environment variable CHAT_TEXT_RETENTION_DAYS must be at most ${CHAT_TEXT_RETENTION_MAX_DAYS} days, got: "${days}"`);
+  }
+  return { days, refused: refused[0]?.value ?? null };
+}
+
 /** Does this wiki take answers? Keyed on the registry NAME. */
 export function wikiTakesAnswers(wikiName: string | undefined, cfg: WikiAnswerConfig): boolean {
   return !!wikiName && cfg.wikis.has(wikiName.toLowerCase());
@@ -1217,6 +1237,8 @@ export function loadConfig() {
     // summary they produced is read months later, and "what was this written
     // from?" is the question `GET /api/summaries/prompt?url=` answers from this row.
     promptSnapshotsCaptureRetentionDays: positiveEnvInt("PROMPT_SNAPSHOTS_CAPTURE_RETENTION_DAYS", 90),
+    // Off unless set: a personal instance keeps its chats.
+    chatTextRetention: resolveChatTextRetention(),
   } as const;
 }
 

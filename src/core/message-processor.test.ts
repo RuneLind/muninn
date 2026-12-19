@@ -51,6 +51,10 @@ const mockExtractMemory = mock();
 const mockExtractGoal = mock();
 const mockExtractSchedule = mock();
 
+mock.module("../db/thread-kind.ts", () => ({
+  getThreadKind: mock(() => Promise.resolve("chat")),
+}));
+
 mock.module("../memory/extractor.ts", () => ({
   extractMemoryAsync: mockExtractMemory,
 }));
@@ -207,6 +211,22 @@ describe("processMessage", () => {
     expect(mockExecuteClaudePrompt).toHaveBeenCalledTimes(1);
     expect(result).toBeDefined();
     expect(result!.traceId).toBe("mock-trace-id");
+  });
+
+  test("both activity rows carry the thread id, the key a thread delete finds them by; none without a thread", async () => {
+    const turn = { text: "hello", userId: "U123", username: "testuser", platform: "web" as const, botConfig, config, say: sayMock };
+    const metadataOf = (type: string) =>
+      (mockActivityPush.mock.calls as unknown as [string, string, { metadata?: Record<string, unknown> }][]).find(([t]) => t === type)![2].metadata;
+
+    // A uuid no thread has: `getThreadKind` is mocked to a chat thread.
+    await processMessage({ ...turn, threadId: "11111111-1111-4111-8111-111111111111" });
+    expect(metadataOf("message_in")).toEqual({ threadId: "11111111-1111-4111-8111-111111111111" });
+    expect(metadataOf("message_out")).toMatchObject({ threadId: "11111111-1111-4111-8111-111111111111", numTurns: expect.any(Number) });
+
+    mockActivityPush.mockClear();
+    await processMessage(turn);
+    expect(metadataOf("message_in")).toBeUndefined();
+    expect("threadId" in metadataOf("message_out")!).toBe(false);
   });
 
   /**

@@ -211,6 +211,17 @@ describe("ChatState", () => {
     });
   });
 
+  test("a deleted thread takes no more messages, whatever the case of the id; other threads do", () => {
+    const conv = state.createConversation({ type: "web", botName: "b", userId: "u", username: "n" });
+    const add = (threadId: string | null) => state.addMessage(conv.id, { id: "m", timestamp: 1, sender: "user", text: "t", threadId });
+    const events: string[] = [];
+    state.forgetThread("aa-1");
+    state.subscribe((e) => events.push(e.type));
+    for (const id of ["aa-1", "AA-1", "bb-2", null]) add(id);
+    expect(conv.messages.map((m) => m.threadId)).toEqual(["bb-2", null]);
+    expect(events).toEqual(["stream_clear", "transient_error", "stream_clear", "transient_error", "message", "message"]);
+  });
+
   describe("subscribe/publish", () => {
     test("subscriber receives events", () => {
       const events: ChatEvent[] = [];

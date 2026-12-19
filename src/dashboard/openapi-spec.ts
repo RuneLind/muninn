@@ -469,7 +469,7 @@ export const spec = {
       delete: {
         tags: ["Threads"],
         summary: "Delete a thread",
-        description: "Deletes a thread and all associated messages, memories, and goals. Cannot delete the 'main' thread.",
+        description: "Deletes a thread, its messages, and the memories still linked to those messages. A memory whose message the chat-text retention (CHAT_TEXT_RETENTION_DAYS) already deleted stays, and so do goals. Cannot delete the 'main' thread.",
         operationId: "deleteThread",
         parameters: [pathId("id", "Thread UUID")],
         responses: {

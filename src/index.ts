@@ -27,7 +27,7 @@ import { inputScanBootLine } from "./chat/input-scan.ts";
 import { startStaleHandoffSweep, stopStaleHandoffSweep } from "./chat/stale-sweep.ts";
 import { startDiscussTurnSweep, stopDiscussTurnSweep } from "./dashboard/routes/wiki-discuss.ts";
 import { answerRetentionBootLines, startAnswerRetentionSweep, stopAnswerRetentionSweep } from "./wiki/answer-retention.ts";
-import { retentionCleanupBootLine, startRetentionCleanup, stopRetentionCleanup } from "./scheduler/retention-cleanup.ts";
+import { chatTextRetentionWarnings, retentionCleanupBootLine, startRetentionCleanup, stopRetentionCleanup } from "./scheduler/retention-cleanup.ts";
 import { startStaleConfirmLoop, stopStaleConfirmLoop } from "./wiki/stale-confirm.ts";
 import { startWorkMapLoop, stopWorkMapLoop } from "./wiki/work-map/loop.ts";
 import { startStatusSweepLoop, stopStatusSweepLoop } from "./wiki/status-sweep/loop.ts";
@@ -348,11 +348,12 @@ if (machineLine) log.warn("{line}", { line: machineLine });
 // `MUNINN_PEERS`: entries the parse dropped, by position, and the one line saying the list goes unused until MUNINN_MACHINE is set.
 for (const line of parsePeers().warnings) log.warn("{line}", { line });
 
-// Trace, prompt-snapshot and thread-citation retention: hourly, process-wide, on
+// Trace, prompt-snapshot, thread-citation and chat-text retention: hourly, process-wide, on
 // every profile — not inside the per-bot scheduler, which needs a Telegram bot.
 if (startRetentionCleanup(config)) {
   log.info("{line}", { line: retentionCleanupBootLine(config) });
 }
+for (const line of chatTextRetentionWarnings(config, config.schedulerEnabled)) log.warn("{line}", { line });
 
 // The Stale check's confirm loop (D16): beside the retention cleanup, on the
 // write owner only — off with SCHEDULER_ENABLED=false, on a readonly instance,
