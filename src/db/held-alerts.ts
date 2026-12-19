@@ -28,7 +28,7 @@ export interface ClaimedAlert extends AlertClaim {
   sender: string | null;
   subject: string | null;
   headline: string | null;
-  url: string | null;
+  url: string | null; // an http(s) address, see webAddress
   score: number | null;
   urgency: string;
   body: string;
@@ -59,7 +59,7 @@ export async function holdAlerts(
       sender: text(a.sender) || null,
       subject: text(a.subject) || null,
       headline: text(a.headline) || null,
-      url: text(a.url).trim() || null,
+      url: webAddress(text(a.url).trim()),
       score: Number.isFinite(a.score) ? (a.score as number) : null,
       urgency: text(a.urgency) || "low",
       body: text(a.summary),
@@ -97,6 +97,12 @@ const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
 /** Postgres refuses a NUL in text, and stores half a surrogate pair as U+FFFD. */
 const text = (v: unknown) => (typeof v === "string" ? v.replaceAll("\0", "").toWellFormed() : "");
+
+/** Checked here, so the digest, its repeats and the links listed that day all mean the same rows. */
+const webAddress = (url: string) => (url.length <= MAX_URL && /^https?:\/\//i.test(url) && URL.canParse(url) ? url : null);
+
+/** Nothing else limits the size of a message's source: Telegram counts visible characters only. */
+const MAX_URL = 2000;
 
 /** The owners with a claimable row queued before `before`; empty means nothing is due. */
 export async function listOwnersWithDueAlerts(botName: string, before: number): Promise<string[]> {

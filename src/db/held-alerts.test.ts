@@ -69,7 +69,7 @@ describe("holdAlerts", () => {
     "a number for an id": alert(17 as never),
     // Not one repeated word: Postgres packs that small enough for an index.
     "a very long id": alert(Array.from({ length: 900 }, (_, k) => Bun.hash(String(k)).toString(36)).join("")),
-    "a NUL in the id and every text": alert("i\0d", { summary: "b\0", sender: "s\0", subject: "t\0", headline: "h\0", url: "u\0", urgency: "h\0igh" as never }),
+    "a NUL in the id and every text": alert("i\0d", { summary: "b\0", sender: "s\0", subject: "t\0", headline: "h\0", url: "https://example.com/\0u", urgency: "h\0igh" as never }),
     "half a surrogate pair": alert("i\ud83d", { summary: "b\ud83d" }),
     "a word for a score": alert("i", { score: "high" as never }),
     "NaN for a score": alert("i", { score: Number.NaN }),
@@ -97,10 +97,17 @@ describe("holdAlerts", () => {
       bad["a NUL in the id and every text"], bad["no urgency and no texts"], alert("s", { score: "0.9" as never, url: " " }), bad["a number for an id"],
     ] as AlertToHold[]);
     const [nul, none, score, number] = await claim();
-    expect(nul).toMatchObject({ alertId: "id", body: "b", sender: "s", subject: "t", headline: "h", url: "u", urgency: "high" });
+    expect(nul).toMatchObject({ alertId: "id", body: "b", sender: "s", subject: "t", headline: "h", url: "https://example.com/u", urgency: "high" });
     expect(none).toMatchObject({ alertId: "i", body: "", sender: null, subject: null, headline: null, url: null, score: null, urgency: "low" });
     expect(score).toMatchObject({ alertId: "s", score: null, url: null, body: "Berth s" });
     expect(number!.alertId).toBe("17");
+  });
+
+  test("only a web address of sane length is kept as a link", async () => {
+    const long = `https://example.com/${"a".repeat(1980)}`; // 2,000 characters
+    const urls = [" https://example.com/a ", "HTTPS://example.com/b", long, `${long}a`, "javascript:alert(1)", "/wiki/gardener", "not a url", "https://", "http://[bad", 4];
+    await holdAlerts(await source(), urls.map((url, k) => alert(`u${k}`, { url: url as string })));
+    expect((await claim()).map((r) => r.url)).toEqual(["https://example.com/a", "HTTPS://example.com/b", long, null, null, null, null, null, null, null]);
   });
 
   test("different alerts under one id, or under none, are a row each, also when the run is offered twice", async () => {

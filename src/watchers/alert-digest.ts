@@ -14,12 +14,12 @@ import { trimUrl, URL_RE } from "../youtube/description-links.ts";
 /** Visible characters in one line, its mark included. */
 const MAX_LINE = 240;
 
-/** How much of one text is read: its addresses shrink to host names, so more than a line. The
- *  cleaning is quadratic on crafted text, and one process serves every bot. */
-const MAX_RAW = 600;
+/** How much of one text is read: its addresses shrink to host names, so more than a line. */
+const MAX_RAW = 2000;
 
-/** A longer address is no link: nothing else limits the size of the message's source. */
-const MAX_URL = 2000;
+/** How much of it is cleaned, once they have: that is quadratic on crafted text, and one process
+ *  serves every bot. */
+const MAX_CLEANED = 600;
 
 export type DigestAlert = AlertClaim &
   Pick<
@@ -54,10 +54,7 @@ export function buildAlertDigest({ rows, listedUrls, slotAt, timeZone }: DigestI
   const clock = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   const seen = new Set([...listedUrls].map(linkKey));
   /** The first copy of a link in group and line order; every later one is a repeat. */
-  const isNew = (row: DigestAlert) => {
-    const url = linkOf(row);
-    return !url || (!seen.has(linkKey(url)) && !!seen.add(linkKey(url)));
-  };
+  const isNew = ({ url }: DigestAlert) => !url || (!seen.has(linkKey(url)) && !!seen.add(linkKey(url)));
   const groups = GROUPS.map((g) => ({ ...g, rows: sortGroup(g, rows).filter(isNew), lines: [] as string[] })).filter((g) => g.rows.length > 0);
   const compose = () =>
     [
@@ -90,10 +87,7 @@ export function buildAlertDigest({ rows, listedUrls, slotAt, timeZone }: DigestI
 /** No score sorts last; finite, so two of them differ by 0 and not NaN. */
 const scoreOf = (r: DigestAlert) => r.score ?? -Number.MAX_VALUE;
 
-/** The row's own address, or "" when it has none that can be a link. */
-const linkOf = ({ url }: DigestAlert) => (url && url.length <= MAX_URL && /^\s*https?:\/\//i.test(url) ? url.trim() : "");
-
-const linkKey = (url: string) => normalizeDestinationUrl(url) ?? url.trim();
+const linkKey = (url: string) => normalizeDestinationUrl(url) ?? url;
 
 function sortGroup(g: (typeof GROUPS)[number], rows: readonly DigestAlert[]): DigestAlert[] {
   const named = (type: string) => GROUPS.some((o) => o.type === type);
@@ -116,17 +110,17 @@ function alertLine(row: DigestAlert, clock: Intl.DateTimeFormat): string {
     text = lineText(raw, MAX_LINE - mark.length);
     if (/[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(text)) break;
   }
-  const url = linkOf(row);
-  return mark + (url ? `[${text}](${linkTarget(url)})` : text);
+  return mark + (row.url ? `[${text}](${linkTarget(row.url)})` : text);
 }
 
 /** A model's or a sender's text as at most `max` characters of one line that renders as written. */
 function lineText(raw: string, max: number): string {
-  const text = plain(hostsOnly(truncateUnits(raw.trim(), MAX_RAW).replace(/[\s\x00-\x1f\x7f-\x9f\uE000\uE001]+/g, " "))
+  const short = hostsOnly(truncateUnits(raw.trim(), MAX_RAW).replace(/[\s\x00-\x1f\x7f-\x9f\uE000\uE001]+/g, " "));
+  const text = plain(truncateUnits(short, MAX_CLEANED)
     .replace(/&(?:amp;)+/g, "&") // else each pass of `plain` takes one off
     .replace(/<([^<>\s@]+@[^<>\s@]+)>/g, "($1)")
     .replace(/[[\]]/g, (c) => (c === "[" ? "(" : ")")));
-  if (text.length <= max && raw.trim().length <= MAX_RAW) return text;
+  if (text.length <= max && short.length <= MAX_CLEANED && raw.trim().length <= MAX_RAW) return text;
   // Read again: `*a*b` is no emphasis, but cut after the second star it is.
   return plain(`${truncateUnits(text, max - 1).trimEnd()}…`);
 }
