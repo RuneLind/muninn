@@ -5,10 +5,11 @@
  * Own `bun test` process: `mock.module` on the connector, Haiku, embeddings and a checker.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, setDefaultTimeout, setSystemTime, spyOn, test } from "bun:test";
-import type { Api } from "grammy";
+import { GrammyError, type Api } from "grammy";
 import postgres from "postgres";
 import type { BotConfig } from "../bots/config.ts";
 import type { Config } from "../config.ts";
+import type { AlertToHold } from "../db/held-alerts.ts";
 import { makeGoal, makeScheduledTask, makeWatcher } from "../test/fixtures.ts";
 import { replaceTestDbPool, setupTestDb } from "../test/setup-db.ts";
 import { TEST_DATABASE_URL } from "../test/test-db-url.ts";
@@ -51,6 +52,7 @@ const { saveScheduledTask, getScheduledTaskById } = await import("../db/schedule
 const watchersDb = await import("../db/watchers.ts");
 const { saveWatcher, getWatcherById } = watchersDb;
 const { saveMessage } = await import("../db/messages.ts");
+const { getRecentTraces, getTraceFilterOptions } = await import("../db/traces.ts");
 
 setupTestDb();
 
@@ -63,8 +65,12 @@ const OFF = { ...ON, alertDigest: undefined } as BotConfig;
 let sent: { text: string; silent: boolean }[];
 /** Set: the next send waits for it. */
 let gate: Promise<void> | null;
+/** What Telegram does with the next sends, in order: an error, or null to accept. */
+let answers: (Error | null)[];
 const api = {
   sendMessage: async (_: string, text: string, opts?: { disable_notification?: boolean }) => {
+    const refusal = answers.shift();
+    if (refusal) throw refusal;
     sent.push({ text, silent: opts?.disable_notification === true });
     const wait = gate;
     gate = null;
@@ -76,17 +82,18 @@ const api = {
 beforeEach(() => {
   sent = [];
   gate = null;
+  answers = [];
   setSystemTime(new Date(SLOT + 30_000)); // JavaScript's clock only; the database keeps the real one
 });
 afterEach(() => {
   setSystemTime();
 });
 
-async function holdOne(): Promise<void> {
+async function holdOne(over: Partial<AlertToHold> = {}): Promise<void> {
   const w = { ...makeWatcher({ userId: USER, botName: "harbourbot", type: "news" }) };
   const id = await saveWatcher(w);
   await getDb()`UPDATE watchers SET enabled = false WHERE id = ${id}`;
-  await heldAlerts.holdAlerts({ ...w, id }, [{ id: "a1", summary: "Berth a1", urgency: "low" }]);
+  await heldAlerts.holdAlerts({ ...w, id }, [{ id: "a1", summary: "Berth a1", urgency: "low", ...over }]);
   await getDb()`UPDATE held_alerts SET queued_at = ${new Date(SLOT - 60_000)}`;
 }
 /** A due briefing, a due goal reminder and a due watcher. */
@@ -122,6 +129,97 @@ test("a tick whose only work is a due digest gets a trace, and an idle one does 
   for (let i = 0; i < 50 && (await ticks()).length < 2; i++) await Bun.sleep(20);
   expect((await ticks()).sort()).toEqual(["alert_digests", "scheduler_tick"]);
   expect(sent.length).toBe(1);
+});
+
+describe("the digest step's span", () => {
+  const refused = (code: number) =>
+    new GrammyError("Call to 'sendMessage' failed!", { ok: false, error_code: code, description: `invented ${code}`, parameters: {} }, "sendMessage", {});
+  /** The steps' spans once `count` of them have ended: spans are written fire-and-forget. */
+  async function spans(count: number): Promise<{ status: string; attributes: unknown }[]> {
+    const ended = () => getDb()`SELECT status, attributes FROM traces WHERE name = 'alert_digests' AND duration_ms IS NOT NULL ORDER BY created_at`;
+    for (let i = 0; i < 100 && (await ended()).length < count; i++) await Bun.sleep(20);
+    return (await ended()).map((r) => ({ status: r.status, attributes: r.attributes }));
+  }
+  const digestTicks = () => getRecentTraces(10, 0, undefined, "alert_digests");
+
+  test("names a digest-only tick, in the list, the name filter and the type filter", async () => {
+    await holdOne();
+    await runSchedulerTick(api, config, ON);
+    await spans(1);
+    await saveWatcher(makeWatcher({ userId: USER, botName: "harbourbot", type: "news" }));
+    await runSchedulerTick(api, config, OFF);
+    const all = await getRecentTraces(10);
+    expect(all.map((t) => t.attributes.workUnits)).toContainEqual(["alert_digests"]);
+    expect(all.length).toBe(2);
+    expect((await digestTicks()).map((t) => [t.name, t.attributes.workUnits])).toEqual([["scheduler_tick", ["alert_digests"]]]);
+    expect((await getTraceFilterOptions()).types).toContain("alert_digests");
+  });
+
+  test("stands beside the watcher of the same tick", async () => {
+    await holdOne();
+    await saveWatcher(makeWatcher({ userId: USER, botName: "harbourbot", type: "news" }));
+    await runSchedulerTick(api, config, ON);
+    await spans(1);
+    expect((await getRecentTraces(10)).map((t) => t.attributes.workUnits)).toEqual([["alert_digests", "watcher:news"]]);
+  });
+
+  test("a digest sent", async () => {
+    await holdOne();
+    await runSchedulerTick(api, config, ON);
+    expect(await spans(1)).toEqual([{ status: "ok", attributes: { digests: 1, notices: 0, failed: 0 } }]);
+  });
+
+  test("a 403: an error with Telegram's text, and the tick itself stays ok", async () => {
+    await holdOne();
+    answers = [refused(403)];
+    await runSchedulerTick(api, config, ON);
+    expect(await spans(1)).toEqual([{ status: "error", attributes: { digests: 0, notices: 0, failed: 1, error: expect.stringContaining("invented 403") } }]);
+    expect((await getDb()`SELECT status FROM traces WHERE name = 'scheduler_tick'`).map((r) => r.status)).toEqual(["ok"]);
+  });
+
+  test("a refused digest and a refused notice count as two, with the last text", async () => {
+    await holdOne({ id: "lost" });
+    await getDb()`UPDATE held_alerts SET failed_at = now(), last_error = 'invented'`;
+    await holdOne();
+    answers = [refused(403), refused(400)];
+    await runSchedulerTick(api, config, ON);
+    expect(await spans(1)).toEqual([{ status: "error", attributes: { digests: 0, notices: 0, failed: 2, error: expect.stringContaining("invented 400") } }]);
+  });
+
+  test("a digest, then a refused notice; the notice that gets through next time", async () => {
+    await holdOne({ id: "lost" });
+    await getDb()`UPDATE held_alerts SET failed_at = now(), last_error = 'invented'`;
+    await holdOne();
+    answers = [null, refused(400)];
+    await runSchedulerTick(api, config, ON);
+    expect(sent.map((s) => s.text)).toEqual([expect.stringContaining("Berth a1")]);
+    const refusedNotice = { status: "error", attributes: { digests: 1, notices: 0, failed: 1, error: expect.stringContaining("invented 400") } };
+    expect(await spans(1)).toEqual([refusedNotice]);
+    await runSchedulerTick(api, config, ON);
+    expect(await spans(2)).toEqual([refusedNotice, { status: "ok", attributes: { digests: 0, notices: 1, failed: 0 } }]);
+  });
+
+  test("only repeats: nothing sent and no error", async () => {
+    const url = "https://example.com/berth";
+    await holdOne({ url });
+    await runSchedulerTick(api, config, ON);
+    await spans(1);
+    await holdOne({ id: "again", url });
+    await runSchedulerTick(api, config, ON);
+    expect((await spans(2))[1]).toEqual({ status: "ok", attributes: { digests: 0, notices: 0, failed: 0 } });
+    expect(sent.length).toBe(1);
+  });
+
+  for (const [what, write] of [["digest", "claimHeldAlerts"], ["notice", "reserveFailureNotice"]] as const) {
+    test(`a ${what} the database does not let go out is a failed one`, async () => {
+      await holdOne();
+      if (what === "notice") await getDb()`UPDATE held_alerts SET failed_at = now(), last_error = 'invented'`;
+      const away = spyOn(heldAlerts, write).mockRejectedValue(new Error("invented: database away"));
+      await runSchedulerTick(api, config, ON);
+      away.mockRestore();
+      expect(await spans(1)).toEqual([{ status: "error", attributes: { digests: 0, notices: 0, failed: 1, error: "invented: database away" } }]);
+    });
+  }
 });
 
 test("a tick that outlives its digest send does not repeat the watchers the next tick ran", async () => {

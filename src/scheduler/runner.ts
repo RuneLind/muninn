@@ -138,8 +138,8 @@ export async function runSchedulerTick(api: Api, config: Config, botConfig: BotC
     //    follows its briefing; before the watchers, whose new alerts belong to the next slot.
     if (digestWork) {
       t?.start("alert_digests");
-      await sendDueDigests(api, botConfig);
-      t?.end("alert_digests");
+      const result = await sendDueDigests(api, botConfig);
+      t?.end("alert_digests", { ...result }, result.failed > 0 ? "error" : "ok");
     }
 
     // 5. Watchers (email, calendar, etc.) — reuse the already-resolved due list, except after a

@@ -2,13 +2,13 @@ import { getDb } from "./client.ts";
 import { assertRetentionWindow, deleteInBatches, type BatchedDeleteOption } from "./batched-delete.ts";
 
 // The work-unit child spans a scheduler tick mints directly under its root
-// (src/scheduler/runner.ts): task:<type>, watcher:<type>, goal_reminders and
-// goal_checkins. Three sites must agree on this set — getRecentTraces' `u`
+// (src/scheduler/runner.ts): task:<type>, watcher:<type>, goal_reminders,
+// goal_checkins and alert_digests. Three sites must agree on this set — getRecentTraces' `u`
 // naming lateral, its name filter, and getTraceFilterOptions' union — so it
 // lives here once and composes in as a postgres.js sql`` fragment. All three
 // sites alias the traces table as `us` so the fragment drops in unchanged.
 const workUnitNamePredicate = (sql: ReturnType<typeof getDb>) =>
-  sql`(us.name LIKE 'watcher:%' OR us.name LIKE 'task:%' OR us.name IN ('goal_reminders', 'goal_checkins'))`;
+  sql`(us.name LIKE 'watcher:%' OR us.name LIKE 'task:%' OR us.name IN ('goal_reminders', 'goal_checkins', 'alert_digests'))`;
 
 export interface SpanRow {
   id: string;
@@ -326,7 +326,7 @@ export async function getRecentTraces(
     -- so the list can't tell an email-watcher tick from a briefing task. Roll up
     -- the names of the tick's work-unit child spans (in start order) so the row
     -- can name what actually ran. The set is workUnitNamePredicate (top of file):
-    -- all four kinds, because a goal-only tick would otherwise stay unnamed, and a
+    -- all five kinds, because a goal-only tick would otherwise stay unnamed, and a
     -- goal+watcher tick would misleadingly rename to just the watcher instead of
     -- taking the multi-unit branch.
     -- Gated on the root actually being a tick, so the "every other root renders

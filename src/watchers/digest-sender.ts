@@ -57,18 +57,36 @@ interface DueOwner {
   notice: boolean;
 }
 
+/** What one step did, for its span. A digest of repeats only counts nowhere: nothing was sent. */
+export interface DigestStepResult {
+  digests: number;
+  notices: number;
+  /** Digests and notices that were due and did not get out. */
+  failed: number;
+  /** The last failure's text. */
+  error?: string;
+}
+
 /** Whether {@link sendDueDigests} has work now. Two or three small queries on an idle minute. */
 export async function hasDigestWork(botConfig: BotConfig, clock: Clock = Date.now): Promise<boolean> {
   return (await dueOwners(botConfig, clock())).length > 0;
 }
 
-export async function sendDueDigests(api: Pick<Api, "sendMessage">, botConfig: BotConfig, clock: Clock = Date.now): Promise<void> {
+export async function sendDueDigests(api: Pick<Api, "sendMessage">, botConfig: BotConfig, clock: Clock = Date.now): Promise<DigestStepResult> {
   const botName = botConfig.name;
+  const result: DigestStepResult = { digests: 0, notices: 0, failed: 0 };
+  const failed = (err: unknown) => countFailure(result, err);
   for (const { userId, digest, notice } of await dueOwners(botConfig, clock())) {
-    if (digest) await guarded(`${botName} digest ${userId}`, () => sendDigest(api, botConfig, userId, clock));
+    if (digest) await guarded(`${botName} digest ${userId}`, () => sendDigest(api, botConfig, userId, clock, result), failed);
     // The digest may have left a write waiting.
-    if (notice && !writesWaiting(botName, userId)) await guarded(`${botName} notice ${userId}`, () => sendFailureNotice(api, botName, userId, clock));
+    if (notice && !writesWaiting(botName, userId)) await guarded(`${botName} notice ${userId}`, () => sendFailureNotice(api, botName, userId, clock, result), failed);
   }
+  return result;
+}
+
+function countFailure(result: DigestStepResult, err: unknown): void {
+  result.failed++;
+  result.error = errText(err);
 }
 
 async function dueOwners(botConfig: BotConfig, now: number): Promise<DueOwner[]> {
@@ -100,7 +118,7 @@ async function dueOwners(botConfig: BotConfig, now: number): Promise<DueOwner[]>
   return due;
 }
 
-async function sendDigest(api: Pick<Api, "sendMessage">, botConfig: BotConfig, userId: string, clock: Clock): Promise<void> {
+async function sendDigest(api: Pick<Api, "sendMessage">, botConfig: BotConfig, userId: string, clock: Clock, result: DigestStepResult): Promise<void> {
   const botName = botConfig.name;
   const slots = digestSlots(botConfig);
   const settings = await ownerSettings(userId);
@@ -127,6 +145,7 @@ async function sendDigest(api: Pick<Api, "sendMessage">, botConfig: BotConfig, u
     }
   } catch (err) {
     logFailure(key, err);
+    countFailure(result, err);
     await giveBack(botName, userId, key, claimed, err, clock());
     return;
   }
@@ -145,6 +164,7 @@ async function sendDigest(api: Pick<Api, "sendMessage">, botConfig: BotConfig, u
     log.info("Digest to {userId} not sent: its {count} alert(s) were all listed earlier today", { botName, userId, count: claimed.length });
     return;
   }
+  result.digests++;
   const markdown = digest.markdown;
   let messageId: string;
   await writeAfterSend(botName, userId, "close and store the sent digest", [
@@ -172,7 +192,7 @@ async function giveBack(botName: string, userId: string, key: string, claimed: C
   ]);
 }
 
-async function sendFailureNotice(api: Pick<Api, "sendMessage">, botName: string, userId: string, clock: Clock): Promise<void> {
+async function sendFailureNotice(api: Pick<Api, "sendMessage">, botName: string, userId: string, clock: Clock, result: DigestStepResult): Promise<void> {
   const settings = await ownerSettings(userId);
   if (inQuietHours(settings, new Date(clock()))) return;
   const reserved = await reserveFailureNotice(botName, userId, SEND_GIVE_UP_MS, MAX_ATTEMPTS);
@@ -190,6 +210,7 @@ async function sendFailureNotice(api: Pick<Api, "sendMessage">, botName: string,
     telegramMessageId = await sendTelegramMarkdown(api, userId, markdown, { botName, name: "failed digest notice" });
   } catch (err) {
     logFailure(key, err);
+    countFailure(result, err);
     const { counts, retryAt } = readSendError(err, clock());
     await writeAfterSend(botName, userId, "settle the refused notice", [async () => {
       const ended = await settleFailureNotice(reserved, { countAttempt: counts, maxAttempts: MAX_ATTEMPTS, retryAt });
@@ -201,6 +222,7 @@ async function sendFailureNotice(api: Pick<Api, "sendMessage">, botName: string,
     return;
   }
   failures.delete(key);
+  result.notices++;
   await writeAfterSend(botName, userId, "settle and store the sent notice", [
     () => settleFailureNotice(reserved, "sent"),
     () => saveProactive(botName, userId, markdown, "watcher:health", telegramMessageId),
@@ -318,11 +340,12 @@ function logFailure(key: string, err: unknown): void {
   if (n % 60 === 1) log.error("Alert digest: {key} failed ({n} in a row): {error}", { key, n, error: errText(err) });
 }
 
-async function guarded(key: string, work: () => Promise<void>): Promise<void> {
+async function guarded(key: string, work: () => Promise<void>, onError?: (err: unknown) => void): Promise<void> {
   try {
     await work();
     failures.delete(key);
   } catch (err) {
+    onError?.(err);
     if ((err as { code?: unknown } | null)?.code !== "42P01") return logFailure(key, err);
     if (!missingTableLogged) log.error("The held_alerts table is missing, so no digest is sent: run bun run db:migrate");
     missingTableLogged = true;
