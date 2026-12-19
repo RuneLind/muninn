@@ -24,6 +24,9 @@ export const WORK_MAP_TOUCH_WINDOW_DAYS = 28;
 /** log.md entries reach back this far. */
 export const WORK_MAP_LOG_WINDOW_DAYS = 15;
 const LOG_ENTRIES_MAX = 120;
+/** Where a page's `status_note` and `description` are cut. */
+export const NOTE_CHARS = 180;
+export const DESCRIPTION_CHARS = 200;
 const THREAD_SESSIONS_MAX = 6;
 
 /** The page fields the digest reads — a `WikiPageMeta` satisfies it. */
@@ -94,7 +97,8 @@ function lastWork(p: DigestPage): number {
   return Math.max(p.workedMs ?? 0, p.gitTouchedMs ?? 0);
 }
 
-const clip = (s: string | undefined, n: number) => (s ?? "").replace(/\s+/g, " ").trim().slice(0, n);
+/** One line of prose, cut. */
+export const clip = (s: string | undefined, n: number) => (s ?? "").replace(/\s+/g, " ").trim().slice(0, n);
 
 /** Session titles: drop pasted blocks and absolute home paths. */
 export function cleanSessionTitle(s: string | undefined): string {
@@ -258,8 +262,8 @@ export function buildWorkMapDigest(input: DigestInput): WorkMapDigest {
       p.supersededBy && idOf(p.supersededBy) && `supersededBy=${idOf(p.supersededBy)}`,
       knownDeclared(p) && `effort=${knownDeclared(p)} (declared, fixed)`,
       p.status_date && `statusDate=${p.status_date}`,
-      p.status_note && `note: ${clip(p.status_note, 180)}`,
-      p.description && `desc: ${clip(p.description, 200)}`,
+      p.status_note && `note: ${clip(p.status_note, NOTE_CHARS)}`,
+      p.description && `desc: ${clip(p.description, DESCRIPTION_CHARS)}`,
       `path=${p.relPath}`,
     ];
     return bits.filter(Boolean).join(" | ");

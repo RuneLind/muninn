@@ -226,6 +226,19 @@ describe("what the run does with each file state (D24)", () => {
   });
 });
 
+describe("a list with the mark", () => {
+  test("the run hands the write its index: a series and a declared page are placed that night, and not without the mark", async () => {
+    const pages: Page[] = [...PAGES, { relPath: "plans/net.mdx", series: "nets", gitTouchedMs: NOW - 70 * DAY }, { relPath: "plans/rod.mdx", effort: "pond", gitTouchedMs: NOW - 70 * DAY }];
+    for (const placed of ["2026-10-01", undefined]) {
+      __resetWorkMapRunsForTest();
+      const g = garden({ [WORK_MAP_FILE]: j(storedMap([storedEffort("shed", ["plans/rake.mdx"])])), [EARLIER_FILE]: serializeEarlierList({ ...POND, ...(placed ? { placed } : {}) }) }, { pages });
+      expect((await g.run()).outcome).toBe("ok");
+      expect(g.list().placed).toBe(placed);
+      expect(g.list().entries.map((e) => [e.id, e.series, e.pages.length])).toEqual(placed ? [["nets", "nets", 1], ["pond", undefined, 3]] : [["pond", undefined, 2]]);
+    }
+  });
+});
+
 describe("a work-kind dry run", () => {
   test("with a map at the root and no --previous: runs, reads the wiki's list, writes nothing in the wiki", async () => {
     const g = garden({ [WORK_MAP_FILE]: "{broken", [EARLIER_FILE]: j(POND) });

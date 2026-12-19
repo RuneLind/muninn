@@ -36,6 +36,9 @@ export const EARLIER_SOURCES = ["map", "declared", "series", "run"] as const;
 
 const earlierSchema = z.object({
   version: z.literal(EARLIER_VERSION),
+  /** The day the series script was applied (PR 3, D26). With it the nightly
+   *  change uses the placing rule and the rail's tabs draw no shelf. */
+  placed: z.string().optional(),
   entries: z.array(
     z.object({
       id: effortId,
@@ -43,6 +46,9 @@ const earlierSchema = z.object({
       parent: effortId.optional(),
       state: z.enum(EFFORT_STATES),
       oneLine: z.string(),
+      /** The series this entry was made for, as `seriesCensusKey` folds it: how
+       *  the placing rule finds it again. */
+      series: z.string().optional(),
       pages: z.array(z.object({ id: z.string(), role: z.enum(PAGE_ROLES), source: z.enum(EARLIER_SOURCES) })),
     }),
   ),
@@ -143,6 +149,30 @@ const heldPages = (groups: readonly { pages: readonly { id: string }[] }[]) => n
 
 const byId = <T extends { id: string }>(a: T, b: T) => (a.id < b.id ? -1 : 1);
 
+/** Did the placing rule put this page in its entry? It takes these out and
+ *  places them again on every run (D31). */
+export const isPlacedPage = (p: EarlierEntry["pages"][number]) => p.source === "declared" || p.source === "series";
+
+/** A list with the mark in its one stored order: entries by id, and in each
+ *  entry the rule's pages by path after the others. Without the mark the
+ *  list is as PR 2 orders it. */
+function inStoredOrder(list: EarlierList): EarlierList {
+  if (!list.placed) return list;
+  const byPath = (a: { id: string }, b: { id: string }) => (key(a.id) < key(b.id) ? -1 : 1);
+  const entries = list.entries.map((e) => ({ ...e, pages: [...e.pages.filter((p) => !isPlacedPage(p)), ...e.pages.filter(isPlacedPage).sort(byPath)] }));
+  return { ...list, entries: entries.sort(byId) };
+}
+
+/** What the placing rule (`placing.ts`) answers: the entries with its pages in
+ *  them, and one link edge per page it placed for its series. */
+export interface PlacedEntries {
+  entries: EarlierEntry[];
+  links: ReadonlyMap<string, readonly EarlierEdge[]>;
+}
+/** The rule as {@link nightlyChange} calls it, after steps 1 and 2. An entry
+ *  those steps emptied is still there, for its fields. */
+export type PlaceEntries = (entries: EarlierEntry[]) => PlacedEntries;
+
 /**
  * The nightly change, from the stored map (`previous`) to tonight's:
  * 1. a page `previous` held and tonight places nowhere goes into that
@@ -151,8 +181,13 @@ const byId = <T extends { id: string }>(a: T, b: T) => (a.id < b.id ? -1 : 1);
  * 2. a page tonight places leaves every entry, and an empty entry goes;
  * 3. the remembered edges take `previous`' and then tonight's
  *    ({@link mergeEdges}); those of an effort neither living nor in an entry go.
+ *
+ * `place` (a list with the mark only) is the placing rule, between 2 and 3. Its
+ * edges are taken out before 3 for every page the stored list has as `series`
+ * in an entry, wherever the page is tonight, so a link edge is never taken for
+ * a map's once its page has moved. The new ones go in last, as the oldest.
  */
-export function nightlyChange(list: EarlierList, previous: MapEfforts | null, tonight: MapEfforts): EarlierList {
+export function nightlyChange(list: EarlierList, previous: MapEfforts | null, tonight: MapEfforts, place?: PlaceEntries): EarlierList {
   const entries = list.entries.map((e) => ({ ...e, pages: [...e.pages] }));
   const living = heldPages(tonight.efforts);
   const held = heldPages(entries);
@@ -176,14 +211,21 @@ export function nightlyChange(list: EarlierList, previous: MapEfforts | null, to
     entry.oneLine = e.oneLine;
     if (e.parent !== undefined) entry.parent = e.parent;
   }
-  const kept = entries.map((e) => ({ ...e, pages: e.pages.filter((p) => !living.has(key(p.id))) })).filter((e) => e.pages.length > 0);
+  const left = entries.map((e) => ({ ...e, pages: e.pages.filter((p) => !living.has(key(p.id))) }));
+  const placed = place?.(left);
+  const kept = (placed?.entries ?? left).filter((e) => e.pages.length > 0);
   const ids = new Set([...tonight.efforts.map((e) => e.id), ...kept.map((e) => e.id)]);
   const edges = [...ids].map((id) => {
-    const remembered = list.edges.find((x) => x.id === id)?.from ?? [];
-    return { id, from: mergeEdges(mapEdges(tonight, id), mergeEdges(mapEdges(previous, id), remembered)) };
+    const linked = new Set(placed ? list.entries.filter((e) => e.id === id).flatMap((e) => e.pages.filter((p) => p.source === "series").map((p) => key(p.id))) : []);
+    const remembered = (list.edges.find((x) => x.id === id)?.from ?? []).filter(([page]) => !linked.has(key(page)));
+    const fromMaps = mergeEdges(mapEdges(tonight, id), mergeEdges(mapEdges(previous, id), remembered));
+    return { id, from: placed ? mergeEdges(fromMaps, placed.links.get(id) ?? []) : fromMaps };
   });
-  return { version: EARLIER_VERSION, entries: kept, edges: edges.filter((e) => e.from.length > 0).sort(byId) };
+  return inStoredOrder({ ...markOf(list), version: EARLIER_VERSION, entries: kept, edges: edges.filter((e) => e.from.length > 0).sort(byId) });
 }
+
+/** The mark, for a change to carry on: only the script sets it. */
+const markOf = (list: EarlierList): Pick<EarlierList, "placed"> => (list.placed === undefined ? {} : { placed: list.placed });
 
 /**
  * A script's change: `add`'s pages go into entries, skipping a page an effort
@@ -204,7 +246,7 @@ export function addToEarlier(list: EarlierList, stored: MapEfforts | null, add: 
   const alive = new Set([...(stored?.efforts ?? []).map((e) => e.id), ...entries.map((e) => e.id)]);
   const edges = new Map(list.edges.map((e) => [e.id, e.from]));
   for (const a of add.edges) if (alive.has(a.id)) edges.set(a.id, mergeEdges(edges.get(a.id) ?? [], a.from));
-  return { version: EARLIER_VERSION, entries, edges: [...edges].map(([id, from]) => ({ id, from })).sort(byId) };
+  return inStoredOrder({ ...markOf(list), version: EARLIER_VERSION, entries, edges: [...edges].map(([id, from]) => ({ id, from })).sort(byId) });
 }
 
 /**
