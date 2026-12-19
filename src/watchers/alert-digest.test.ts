@@ -221,6 +221,32 @@ describe("buildAlertDigest: line text", () => {
     expect(read(`https://example.com/${"a".repeat(5000)} b`)).toBe("example.com…");
   });
 
+  test.each([
+    ["Docs: https://example.com/a—worth reading", "Docs: example.com—worth reading"],
+    ["See https://example.com—worth reading", "See example.com—worth reading"],
+    ["See https://example.com/a…more", "See example.com…more"],
+    ["See https://example.com→next", "See example.com→next"],
+    ["See https://example.com**bold** text", "See example.combold text"],
+  ])("text joined to an address stays: %s", (raw, shown) => expect(read(raw)).toBe(shown));
+
+  test("crafted text in every row does not hold up the process", () => {
+    for (const body of [`&${"amp;".repeat(250)}lt;${"<b>".repeat(330)}`, `&${"amp;".repeat(250)}lt;${"<".repeat(990)}`, `${"</</".repeat(200)}${"b>b>".repeat(200)}`]) {
+      const rows = ["email", "x", "anthropic", "news"].flatMap((watcherType) => Array.from({ length: 8 }, () => row({ watcherType, headline: body, body })));
+      const started = performance.now();
+      digest(rows);
+      expect(performance.now() - started).toBeLessThan(500); // 1,600 ms before the cap, under 100 with it
+    }
+  });
+
+  test("only a web address of sane length is a link", () => {
+    for (const url of ["javascript:alert(1)", "/wiki/gardener", "not a url", `https://example.com/${"a".repeat(100_000)}`]) {
+      const d = digest([post(1, { url }), post(2, { url })]);
+      expect(d.html).not.toContain("<a ");
+      expect(d.markdown!.length).toBeLessThan(200);
+      expect(d.placements).toEqual(["line", "line"]);
+    }
+  });
+
   test("a long run of punctuation takes no time", () => {
     const started = performance.now();
     for (const c of [".", "_", "(", "[", "]", "*_", "`", "<", "@", "~~", "<b>", "</b>", "https://a]"]) read(`see https://example.com/${c.repeat(100_000)}`);
