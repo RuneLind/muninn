@@ -23,6 +23,9 @@
  *     this effort» under a living one with its rows inside the rail, each page
  *     drawn once, Latest's chips to both places, and a rewrite of the list
  *     alone on screen after a listing refresh.
+ * 10. PR 3, the same list with the series script's mark: no shelf, the series
+ *     an effort with its tree, and chips that split the earlier efforts, name
+ *     the tab itself when one hides the open page, and fit the rail.
  *
  * One muninn over five temp wikis and one fake `node:http` claude-usage
  * with one session on the no-map wiki, so Pick up is on screen there.
@@ -185,6 +188,13 @@ const PAST_LIST = {
     { id: "pond", from: [["plans/pond-fish.md", "plans/pond.md"], ["plans/pond-reeds.md", "plans/pond-fish.md"]] },
   ],
 };
+/** The same list once the series script has run: its mark, and the series an effort. */
+const PLACED_LIST = {
+  ...PAST_LIST,
+  placed: "2026-12-19",
+  entries: [...PAST_LIST.entries, { id: "ser", name: "Old series", state: "shipped", oneLine: "", series: "ser", pages: ["archive/ser-1.md", "archive/ser-2.md"].map((id) => ({ id, role: "report", source: "series" })) }],
+  edges: [...PAST_LIST.edges, { id: "ser", from: [["archive/ser-1.md", "archive/ser-2.md"]] }],
+};
 const PAST_FILE = ".work-map-earlier.json";
 
 const roots: Record<string, string> = {};
@@ -259,7 +269,7 @@ test.beforeAll(async () => {
   await writeFile(path.join(roots[BIG]!, ".work-map.json"), bigMapJson(NOW - HOUR / 2), "utf8");
 
   await writeFile(path.join(roots[PAST]!, ".wiki-reader.json"), JSON.stringify(reader), "utf8");
-  for (const [rel, title, hours] of PAST_PAGES) await writePage(roots[PAST]!, rel, title, hours, rel.startsWith("archive/") ? ["series: ser", "series_label: Old series", "plan_status: shipped"] : []);
+  for (const [rel, title, hours] of PAST_PAGES) await writePage(roots[PAST]!, rel, title, hours, rel.startsWith("archive/") ? ["series: ser", "series_label: Old series", "plan_status: shipped"] : rel === "plans/frogs.md" ? ["plan_status: in-flight"] : []);
   // The heading's day is the last git touch here (the fake ledger has no row for this wiki).
   for (const [rel, , hours] of PAST_PAGES) {
     const at = new Date(NOW - hours * HOUR).toISOString();
@@ -560,6 +570,104 @@ test.describe("Wiki rail: tabs", () => {
     } finally {
       await writeFile(file, JSON.stringify(PAST_LIST), "utf8");
     }
+  });
+
+  test.describe("a placed list", () => {
+    const file = () => path.join(roots[PAST]!, PAST_FILE);
+    const chip = (page: Page, c: string) => page.locator(`#wikiList [data-rail-earlier-chip="${c}"]`);
+    const shelf = (page: Page) => page.locator("#wikiList .wiki-list-shelf");
+    const efforts = (page: Page) => effortRows(page).evaluateAll((els) => els.map((e) => e.getAttribute("data-effort")));
+    test.afterEach(async () => {
+      await writeFile(file(), JSON.stringify(PAST_LIST), "utf8");
+    });
+
+    test("the shelf is there with no mark; with it the series is an effort with its tree, and a page", async ({ page }) => {
+      await open(page, PAST);
+      await tab(page, "earlier").click();
+      await expect(shelf(page)).toHaveCount(1);
+      await expect(page.locator("#wikiList .wiki-earlier-chips")).toHaveCount(0);
+      await writeFile(file(), JSON.stringify(PLACED_LIST), "utf8");
+      await page.reload();
+      await expect(effortRow(page, "ser")).toBeVisible();
+      await expect(shelf(page)).toHaveCount(0);
+      await expect(page.locator("#wikiList .wiki-list-group.series")).toHaveCount(0);
+      await expect(tab(page, "earlier")).toHaveText("Earlier3");
+      await expect(page.locator('#wikiList [data-tab-head="earlier"] .wiki-sec-label')).toHaveText("3 earlier efforts");
+      expect(await efforts(page)).toEqual(["pond", "frogs", "ser"]);
+      await page.locator('#wikiList [data-rail-lens="all"]').click();
+      await effortRow(page, "ser").locator(".wiki-effort-fold").click();
+      await expect(pageRow(page, "archive/ser-1.md")).toHaveAttribute("data-tree-level", "1");
+      await expect(pageRow(page, "archive/ser-2.md")).toHaveAttribute("data-tree-level", "0");
+      await effortRow(page, "ser").hover();
+      await effortRow(page, "ser").locator(".wiki-effort-open").click();
+      await expect(page.locator("#wikiEffortPage h1")).toHaveText("Old series");
+      await expect(page.locator("#wikiEffortPage")).toContainText("not in the work map now");
+    });
+
+    test("the chips split the efforts and list the page in none; the tab's number stays; a jump and leaving the tab set All", async ({ page }) => {
+      await writeFile(file(), JSON.stringify(PLACED_LIST), "utf8");
+      await open(page, PAST);
+      await tab(page, "earlier").click();
+      await expect(page.locator("#wikiList .wiki-earlier-chip")).toHaveText(["All3", "Open ends1", "Finished2", "Not in an effort1"]);
+      await expect(chip(page, "all")).toHaveAttribute("aria-pressed", "true");
+      await expect(page.locator("#wikiCount")).toHaveText(`6 / ${PAST_PAGES.length}`);
+      await chip(page, "open").click();
+      await expect(chip(page, "open")).toHaveAttribute("aria-pressed", "true");
+      await expect(chip(page, "open")).toBeFocused();
+      expect(await efforts(page)).toEqual(["frogs"]);
+      await expect(page.locator("#wikiCount")).toHaveText(`1 / ${PAST_PAGES.length}`);
+      await expect(tab(page, "earlier")).toHaveText("Earlier3");
+      await chip(page, "finished").click();
+      expect(await efforts(page)).toEqual(["pond", "ser"]);
+      await chip(page, "none").click();
+      expect(await efforts(page)).toEqual([]);
+      await expect(page.locator("#wikiList .wiki-list-item")).toHaveCount(1);
+      await expect(pageRow(page, "plans/moss.md")).toBeVisible();
+      await expect(page.locator("#wikiCount")).toHaveText(`1 / ${PAST_PAGES.length}`);
+      // Latest's chip opens the effort, under All.
+      await tab(page, "latest").click();
+      await pageRow(page, "plans/frogs.md").locator("[data-rail-effort-jump]").click();
+      await expect(chip(page, "all")).toHaveAttribute("aria-pressed", "true");
+      await expect(pageRow(page, "plans/frogs.md")).toBeVisible();
+      // Not remembered.
+      await chip(page, "finished").click();
+      await page.reload();
+      await expect(chip(page, "all")).toHaveAttribute("aria-pressed", "true");
+    });
+
+    test("the open page under a chip that hides its effort: the line names this tab, and a click shows it", async ({ page }) => {
+      await writeFile(file(), JSON.stringify(PLACED_LIST), "utf8");
+      await open(page, PAST, `&relPath=${encodeURIComponent("plans/pond-fish.md")}`);
+      await tab(page, "earlier").click();
+      await expect(pageRow(page, "plans/pond-fish.md")).toHaveClass(/\bactive\b/);
+      await chip(page, "open").click();
+      await expect(pageRow(page, "plans/pond-fish.md")).toHaveCount(0);
+      const line = page.locator("#wikiList [data-rail-tab-go]");
+      await expect(line).toContainText("in Earlier →");
+      await line.click();
+      await expect(chip(page, "all")).toHaveAttribute("aria-pressed", "true");
+      await expect(pageRow(page, "plans/pond-fish.md")).toBeVisible();
+      await expect(line).toHaveCount(0);
+    });
+
+    test("the chips stay inside the rail at 300 and 260 px, in both themes", async ({ page }) => {
+      await writeFile(file(), JSON.stringify(PLACED_LIST), "utf8");
+      await open(page, PAST);
+      await tab(page, "earlier").click();
+      for (const scheme of ["dark", "light"] as const) {
+        await page.emulateMedia({ colorScheme: scheme });
+        for (const width of [null, 260]) {
+          await page.evaluate(([k, v]) => (v ? localStorage.setItem(k!, v) : localStorage.removeItem(k!)), [RAIL_WIDTH_KEY, width ? String(width) : ""]);
+          await page.reload();
+          await expect(chip(page, "none")).toBeVisible();
+          const over = await page.locator("#wikiList").evaluate((list) => {
+            const right = list.getBoundingClientRect().left + list.clientWidth;
+            return Array.from(list.querySelectorAll<HTMLElement>(".wiki-earlier-chip")).filter((c) => c.getBoundingClientRect().right > right || c.scrollWidth > c.clientWidth).map((c) => c.textContent);
+          });
+          expect(over, `${scheme} ${width ?? 300}px`).toEqual([]);
+        }
+      }
+    });
   });
 
   test("a rewrite of the earlier list alone is on screen after a listing refresh, and a broken one says so", async ({ page }) => {

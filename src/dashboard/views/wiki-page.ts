@@ -743,6 +743,15 @@ function buildWikiPageCss(): string {
     .wiki-list .in-sub { margin-left: 14px; }
     .wiki-list .in-earlier { margin-left: 14px; }
     .wiki-list .in-sub.in-earlier { margin-left: 28px; }
+    /* The Earlier tab's chips on a placed list; they wrap in a narrow rail. */
+    .wiki-earlier-chips { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px 10px 6px; }
+    .wiki-earlier-chip {
+      border: 1px solid var(--border-secondary); border-radius: 999px; background: none; cursor: pointer; white-space: nowrap;
+      font: inherit; font-size: 11.5px; line-height: 16px; padding: 1px 8px; color: var(--text-muted);
+    }
+    .wiki-earlier-chip:hover { color: var(--text-primary); border-color: var(--accent); }
+    .wiki-earlier-chip[aria-pressed="true"] { color: var(--text-primary); font-weight: 600; border-color: var(--accent); }
+    .wiki-earlier-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
     .wiki-rail-earlier-error { padding: 6px 12px; font-size: 12px; color: var(--tone-warn); }
     /* A page row is two lines: line one is type icon · title · ★+age, and the
        META LINE under the title (\`.wiki-list-sub\`) carries the status pill, ✋,

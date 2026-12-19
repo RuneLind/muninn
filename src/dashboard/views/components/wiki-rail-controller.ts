@@ -20,8 +20,8 @@ import { seriesEditable } from "./wiki-readonly-client.ts";
 import { followupFlagHtml, statusPillHtml } from "./wiki-status-pills.ts";
 import { canEditSeriesPage, seriesMenuBtnHtml } from "./wiki-series-menu.ts";
 import { workMapDoneSet, type IndexCoverage } from "./wiki-start-cards.ts";
-import { EFFORTS_OFF_TOGGLE_KEY, effortsOn, effortsToggleWords, parseRailTab, type RailTab } from "./wiki-effort-rail.ts";
-import { railDayLabelHtml, railEarlierErrorHtml, railEffortChipHtml, railElsewhereHtml, railLatestMoreHtml, railTabHeadHtml, railTabRowHtml } from "./wiki-rail-tabs-view.ts";
+import { EFFORTS_OFF_TOGGLE_KEY, effortsOn, effortsToggleWords, parseEarlierChip, parseRailTab, type EarlierChip, type RailTab } from "./wiki-effort-rail.ts";
+import { railDayLabelHtml, railEarlierChipsHtml, railEarlierErrorHtml, railEffortChipHtml, railElsewhereHtml, railLatestMoreHtml, railTabHeadHtml, railTabRowHtml } from "./wiki-rail-tabs-view.ts";
 import { helpPopoverOpen, initEffortPopover, syncEffortPopover } from "./wiki-effort-popover.ts";
 import { earlierInHtml, effortHeadingHtml, effortProse, railEffortById, railEffortsThemes, railFoldsDrawn, setRailEarlierEfforts, setRailEfforts, setRailFoldsDrawn, treeGuidesHtml } from "./wiki-effort-heading.ts";
 import { chooseRailLens, railLanguage, railLens } from "./wiki-rail-lens.ts";
@@ -628,6 +628,10 @@ let railTab: RailTab = "efforts";
 /** How many Latest rows draw; each «Show more» adds `LATEST_ROWS_STEP`. Per
  *  page load, never stored. */
 let latestLimit = LATEST_ROWS_STEP;
+/** The same for the Earlier tab's «Not in an effort». */
+let noEffortLimit = LATEST_ROWS_STEP;
+/** The Earlier tab's chip (PR 3): All again whenever the tab is left, never stored. */
+let earlierChip: EarlierChip = "all";
 /** The tab row last painted, so a repaint that changes nothing keeps its
  *  buttons (and the focus on one). */
 let tabRowPainted = "";
@@ -959,7 +963,8 @@ export function renderList(cause: "storage" | "local" = "local"): void {
       openRelPath: deps.currentRelPath() || undefined,
       threadPin: threadPin.held,
       tab: railTab,
-      latestLimit,
+      latestLimit: railTab === "earlier" ? noEffortLimit : latestLimit,
+      earlierChip,
       workGroup: {
         stop: groupPrefs.stop,
         evidence: groupPrefs.evidence,
@@ -1034,6 +1039,10 @@ export function renderList(cause: "storage" | "local" = "local"): void {
     }
     if (entry.kind === "elsewhere") {
       html += railElsewhereHtml(entry, tabsThemes);
+      return;
+    }
+    if (entry.kind === "earlier-chips") {
+      html += railEarlierChipsHtml(entry);
       return;
     }
     if (entry.kind === "earlier-error") {
@@ -1578,7 +1587,17 @@ export function renderList(cause: "storage" | "local" = "local"): void {
 function showRailTab(tab: RailTab): void {
   if (tab === railTab) return;
   railTab = tab;
+  earlierChip = "all";
   writeRailTab(deps.WIKI(), tab);
+  renderList();
+  const listEl = document.getElementById("wikiList");
+  if (listEl) listEl.scrollTop = 0;
+}
+
+/** Put an Earlier chip on: the list from its top. */
+function showEarlierChip(chip: EarlierChip): void {
+  if (chip === earlierChip) return;
+  earlierChip = chip;
   renderList();
   const listEl = document.getElementById("wikiList");
   if (listEl) listEl.scrollTop = 0;
@@ -1591,6 +1610,7 @@ function showRailTab(tab: RailTab): void {
 function jumpToEffort(id: string, tab: RailTab, within: boolean): void {
   if (!id) return;
   showRailTab(tab);
+  showEarlierChip("all");
   const head = () => document.querySelector<HTMLElement>(`#wikiList .wiki-list-group.effort[data-effort="${CSS.escape(id)}"]`);
   const openFold = (group: HTMLElement | null): void => {
     const fold = group?.querySelector<HTMLElement>("[data-fold-key]");
@@ -1844,6 +1864,7 @@ export function railControlSelector(el: Element | null): string | null {
     "data-rail-tab-go",
     "data-latest-more",
     "data-rail-collapse",
+    "data-rail-earlier-chip",
     // An areas wiki's window chips (by days), «Without me», Retry and cards
     // (by area id): each repaints the rail (plan muninn-fag-wiki-areas, P4).
     "data-area-window",
@@ -2056,7 +2077,15 @@ export function registerRail(): void {
     if (goBtn) {
       e.preventDefault();
       showRailTab(parseRailTab(goBtn.getAttribute("data-rail-tab-go")));
+      // The line can name the tab it is in: the chip hides the page's effort.
+      showEarlierChip("all");
       revealActiveRow(true);
+      return;
+    }
+    const chipBtn = target.closest<HTMLElement>("[data-rail-earlier-chip]");
+    if (chipBtn) {
+      e.preventDefault();
+      showEarlierChip(parseEarlierChip(chipBtn.getAttribute("data-rail-earlier-chip")));
       return;
     }
     if (target.closest("[data-latest-more]")) {
@@ -2064,7 +2093,8 @@ export function registerRail(): void {
       const hadFocus = document.activeElement === target.closest("[data-latest-more]");
       const rows = () => document.querySelectorAll("#wikiList .wiki-list-item[data-section=\"latest\"]").length;
       const before = rows();
-      latestLimit += LATEST_ROWS_STEP;
+      if (railTab === "earlier") noEffortLimit += LATEST_ROWS_STEP;
+      else latestLimit += LATEST_ROWS_STEP;
       renderList();
       // Focus the first row the press drew.
       if (hadFocus) document.querySelectorAll<HTMLElement>("#wikiList .wiki-list-item[data-section=\"latest\"]")[before]?.querySelector<HTMLElement>("button, a")?.focus({ preventScroll: true });
