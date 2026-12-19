@@ -11,36 +11,10 @@ import type { Context } from "hono";
 import { resolveWikiAnswerConfig, type Config } from "../config.ts";
 import { scanAnswerText } from "../wiki/answer-scanner.ts";
 
-/** The most characters the typed fields of one request may hold together when
- *  scanned: about a thousand lines of log. The scan is synchronous, so its
- *  length is what bounds how long the process stands still. */
-export const TYPED_TEXT_MAX = 100_000;
-
-/** As many combining marks in a row as Unicode's Stream-Safe Text Format allows. */
-const MARKS_IN_A_ROW = 30;
-/** U+FF9E and U+FF9F are letters that NFKC turns into marks: the only two. */
-const MARK = String.raw`[\p{M}\uff9e\uff9f]`;
-/** A character reference, which a scanner may decode to a mark or to nothing. */
-const REF = String.raw`&#(?:\d{1,7}|[xX][0-9a-fA-F]{1,6});?|&[A-Za-z][A-Za-z0-9]{1,31};?`;
-const RUN = new RegExp(`(?:${MARK}|${REF}){${MARKS_IN_A_ROW + 1},}`, "gu");
-const UNIT = new RegExp(`${MARK}|${REF}`, "gu");
-const IS_MARK = new RegExp(`^${MARK}$`, "u");
-
-function isMark(unit: string): boolean {
-  const ref = /^&#(?:(\d+)|[xX]([0-9a-fA-F]+))/.exec(unit);
-  if (!ref) return !unit.startsWith("&");
-  const cp = ref[1] ? Number(ref[1]) : parseInt(ref[2]!, 16);
-  return cp <= 0x10ffff && IS_MARK.test(String.fromCodePoint(cp));
-}
-
-/** `text` with every combining mark past the 30th in a run left out. NFKC is
- *  quadratic in such a run: 100 000 marks took 9 s. No language writes one. */
-export function boundMarks(text: string): string {
-  return text.replace(RUN, (run) => {
-    let marks = 0;
-    return run.replace(UNIT, (unit) => (isMark(unit) && ++marks > MARKS_IN_A_ROW ? "" : unit));
-  });
-}
+/** The most UTF-16 units the typed fields of one request may hold together when
+ *  scanned. The scan is synchronous, and NFKC is quadratic in a run of combining
+ *  marks: the slowest mix measured took 0.27 s at 7 000 and 2.2 s at 20 000 (laptop). */
+export const TYPED_TEXT_MAX = 7_000;
 
 export interface InputRefusal {
   status: 400 | 413 | 422 | 503;
@@ -73,12 +47,12 @@ export async function scanTypedText(config: Pick<Config, "wikiAnswers">, fields:
   if (length > TYPED_TEXT_MAX) {
     return {
       status: 413,
-      body: { error: `Teksten er for lang: ${grouped(length)} tegn, og grensen er ${grouped(TYPED_TEXT_MAX)}. ${NOTHING_KEPT} Kort den ned og prøv igjen.`, code: "text_too_long" },
+      body: { error: `Teksten er for lang: ${grouped(length)} tegn. Grensen er ${grouped(TYPED_TEXT_MAX)} tegn, omtrent to fulle sider. ${NOTHING_KEPT} Del teksten opp, og send én del om gangen.`, code: "text_too_long" },
     };
   }
   for (const text of texts) {
     if (text === "") continue;
-    const verdict = await scanAnswerText(scanner, boundMarks(text));
+    const verdict = await scanAnswerText(scanner, text);
     if (verdict.status === "unavailable") {
       return {
         status: 503,

@@ -29,7 +29,7 @@ import { activityLog } from "../observability/activity-log.ts";
 
 mock.module("../ai/embeddings.ts", () => ({ warmupEmbeddings: async () => {}, generateEmbedding: async () => null }));
 const { createChatRoutes } = await import("./routes.ts");
-const { boundMarks, inputScanBootLine } = await import("./input-scan.ts");
+const { inputScanBootLine } = await import("./input-scan.ts");
 const { registerJiraRoutes } = await import("../dashboard/routes/jira-routes.ts");
 const { registerResearchRoutes } = await import("../dashboard/routes/research-routes.ts");
 
@@ -359,49 +359,49 @@ describe("a body the route does not expect", () => {
   }
 });
 
-describe("a text that would hold the process", () => {
-  const MARKS = "\u0301\u0316";
+describe("the text the scanner is given", () => {
   const thread = (a: Hono, description: string) => send(a, "/chat/threads", { botName: BOT, name: `t${crypto.randomUUID().slice(0, 8)}`, description });
 
-  test("the longest text allowed, all combining marks, is scanned at once, and a number after them is found", async () => {
-    const a = app(SCANNER_FIXTURE);
-    // 100 000 characters took 9 s through NFKC unbounded; as character references, 0.4 s.
-    for (const marks of [MARKS.repeat(49_980), "\uff9e\u0301".repeat(49_980), "&#769&#790".repeat(9_980)]) {
-      const started = performance.now();
-      await expectRefused(await thread(a, `a${marks}\n${SCANNED_NUMBER}`), 2);
-      expect(performance.now() - started).toBeLessThan(250);
-    }
-  }, 60_000);
+  test("keeps a number findable behind a long run of marks", async () => {
+    const before = await countRows();
+    // Without its last mark, the reference would take in the number's first digits.
+    const held = `${"\u0301".repeat(30)}&#0065\u0301${SCANNED_NUMBER}`;
+    await expectRefused(await thread(app(SCANNER_FIXTURE), held), 1);
+    await expectNothingKept(before);
+  });
 
-  test("a longer text is 413 with its length, and nothing is kept; the fields of one request share the limit", async () => {
+  test("is the text as typed", async () => {
+    const seen: string[] = [];
+    Object.assign(globalThis, { inputScanSaw: seen });
+    const scanner = join(root, "seen.ts");
+    writeFileSync(scanner, "export const scanAnswer = (text) => (globalThis.inputScanSaw.push(text), []);");
+    const texts = [`a${"\u0301\u0316".repeat(40)}b`, `<${"\u0301".repeat(240)}>`, "\uff9e".repeat(40), "&#769;".repeat(40), " Blåbær\r\n\t".normalize("NFD")];
+    for (const text of texts) expect((await thread(app(scanner), text)).status).toBe(201);
+    expect(seen.filter((t) => !/^t[0-9a-f]{8}$/.test(t))).toEqual(texts);
+  });
+
+  test("may hold 7 000 characters; one more is 413 and nothing is kept, also when two fields hold them", async () => {
     const a = app(SCANNER_FIXTURE, "admin");
     const conv = await conversation();
+    const most = "a".repeat(7_000);
+    expect((await thread(a, most.slice(9))).status).toBe(201); // the name is 9 characters
+    await expectRefused(await thread(a, `${"a".repeat(6_979)}\n${SCANNED_NUMBER}`), 2);
     const before = await countRows();
-    const long = "a".repeat(100_001);
     for (const [path, body] of [
-      [`/chat/conversations/${conv}/messages`, { text: long }],
-      ["/chat/threads", { botName: BOT, name: "Om", description: long }],
-      ["/chat/threads", { botName: BOT, name: "Om", description: long.slice(2) }],
-      ["/chat/conversations", { type: "slack_channel", botName: BOT, channelName: long }],
-      ["/api/research/chat", { bot: BOT, title: "Sak", text: long }],
+      [`/chat/conversations/${conv}/messages`, { text: `${most}a` }],
+      // Counted in UTF-16 units: each of these is two.
+      [`/chat/conversations/${conv}/messages`, { text: "\u{16d67}".repeat(3_501) }],
+      ["/chat/threads", { botName: BOT, name: "Om", description: most.slice(1) }],
+      ["/chat/conversations", { type: "slack_channel", botName: BOT, channelName: `${most}a` }],
+      ["/api/research/chat", { bot: BOT, title: "Sak", text: most }],
     ] as const) {
       const res = await send(a, path, body);
       const answer = (await res.json()) as { code: string; error: string };
       expect([path, res.status, answer.code]).toEqual([path, 413, "text_too_long"]);
-      expect(answer.error).toMatch(/^Teksten er for lang: 100 00[1-4] tegn, og grensen er 100 000\. Ingenting er lagret eller sendt\./);
+      expect(answer.error).toMatch(/^Teksten er for lang: \d{1,2} \d{3} tegn\. Grensen er 7 000 tegn, omtrent to fulle sider\. Ingenting er lagret eller sendt\. Del teksten opp, og send én del om gangen\.$/);
     }
     await expectNothingKept(before);
-    expect((await thread(app(SCANNER_FIXTURE), "a".repeat(99_000))).status).toBe(201);
-    expect((await thread(app(null), long)).status).toBe(201);
-  });
-
-  test("ordinary text reaches the scanner as typed", () => {
-    for (const text of [
-      "Blåbærsyltetøy på skjærgården".normalize("NFD"), "Tiếng Việt: nghiêng ngả".normalize("NFD"), "مُحَمَّدٌ رَسُولُ", "👩🏽‍💻 ok ❤️‍🔥",
-      "e" + "\u0301".repeat(30), "&#1058;&#1077;&#1082;&#1089;&#1090;".repeat(20), "&aring;&oslash;".repeat(40), SCANNED_NUMBER,
-      [...SCANNED_NUMBER].map((d) => `&#${d.charCodeAt(0)};`).join("").repeat(4),
-    ]) expect(boundMarks(text)).toBe(text);
-    expect(boundMarks(`a${MARKS.repeat(40)}b${MARKS}`)).toBe(`a${MARKS.repeat(15)}b${MARKS}`);
+    expect((await thread(app(null), `${most}a`)).status).toBe(201);
   });
 });
 

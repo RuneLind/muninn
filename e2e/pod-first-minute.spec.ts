@@ -495,10 +495,10 @@ test("a message with a number the scanner stops: told why at the box, nothing sh
   await expect(refusal).toContainText("kunne ikke kontrolleres");
   await expect(input).toHaveValue(`Hei ${SCANNER_THROWS_ON}`);
 
-  const long = "a".repeat(100_001);
+  const long = "a".repeat(7_001);
   await input.fill(long);
   await input.press("Enter");
-  await expect(refusal).toContainText("Teksten er for lang: 100 001 tegn");
+  await expect(refusal).toContainText("Teksten er for lang: 7 001 tegn");
   expect((await input.inputValue()) === long).toBe(true);
 
   // A body no route can parse: the running server's own answer, with no token from it.

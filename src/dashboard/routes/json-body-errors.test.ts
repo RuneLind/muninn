@@ -95,6 +95,18 @@ test("the uncaught parse error is a 400 that names no token; a good body is read
   expect(await (await post("/a", `{"a":[1]}`)).json()).toEqual({ a: [1] });
 });
 
+test("a body that stops arriving keeps its own error: it is not called malformed JSON", async () => {
+  const app = new Hono();
+  app.use("*", constantJsonErrors);
+  app.post("/a", async (c) => c.json(await c.req.json()));
+  let seen: unknown;
+  app.onError((err, c) => ((seen = err), c.text("stopped", 413)));
+  const stopped = new Error("over the limit");
+  const body = new ReadableStream({ pull: (ctl) => ctl.error(stopped) });
+  const res = await app.request(new Request("http://x/a", { method: "POST", body }));
+  expect([res.status, seen]).toEqual([413, stopped]);
+});
+
 test("src/index.ts mounts it on the top-level app before the first route", () => {
   const index = readFileSync("src/index.ts", "utf8");
   const at = index.indexOf('app.use("*", constantJsonErrors)');
