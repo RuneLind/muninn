@@ -146,6 +146,14 @@ test("a watcher's span counts held alerts with the switch on, and has no such fi
   }
 });
 
+test("with the switch on, the span of a run that holds nothing says 0", async () => {
+  await saveWatcher({ ...makeWatcher({ userId: USER, botName: "harbourbot" }), type: "email" });
+  await runSchedulerTick(api, config, ON);
+  const span = () => getDb()`SELECT attributes FROM traces WHERE name = 'watcher:email' AND duration_ms IS NOT NULL`;
+  for (let n = 0; n < 100 && (await span()).length === 0; n++) await Bun.sleep(20);
+  expect((await span())[0]!.attributes).toMatchObject({ alertsSent: 1, alertsHeld: 0 });
+});
+
 describe("the digest step's span", () => {
   const refused = (code: number) =>
     new GrammyError("Call to 'sendMessage' failed!", { ok: false, error_code: code, description: `invented ${code}`, parameters: {} }, "sendMessage", {});

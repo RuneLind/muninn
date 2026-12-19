@@ -326,8 +326,14 @@ export async function cleanupOldHeldAlerts(retentionDays: number, opts: BatchedD
   `);
 }
 
+/** A `retry_at` to come on one failed row, a wait or a reservation, holds back the owner's whole notice.
+ *  The row's own is asked for too: after a wait for its lock Postgres reads only the row itself again. */
 function noticeDue() {
-  return getDb()`failed_at IS NOT NULL AND notice_done_at IS NULL AND (retry_at IS NULL OR retry_at <= now()) AND ${ownerNotWaiting()}`;
+  return getDb()`failed_at IS NOT NULL AND notice_done_at IS NULL AND (retry_at IS NULL OR retry_at <= now()) AND ${ownerNotWaiting()} AND NOT EXISTS (
+    SELECT 1 FROM held_alerts n
+    WHERE n.bot_name = held_alerts.bot_name AND n.user_id = held_alerts.user_id
+      AND n.failed_at IS NOT NULL AND n.notice_done_at IS NULL AND n.retry_at > now()
+  )`;
 }
 
 function claimable(before: number) {
@@ -336,7 +342,7 @@ function claimable(before: number) {
 }
 
 /** Telegram's wait is for the chat, not for the rows it refused: one open row with a `retry_at` to
- *  come holds back all the bot has for that owner. On a failed row it is only the notice's own. */
+ *  come holds back all the bot has for that owner. On a failed row it holds back notices only. */
 function ownerNotWaiting() {
   return getDb()`NOT EXISTS (
     SELECT 1 FROM held_alerts w

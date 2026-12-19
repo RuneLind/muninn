@@ -192,8 +192,9 @@ interface InFlightEntry {
   /** Set when the checker settles while its run goes on to send and record. */
   settledAt?: number;
 }
-/** How long the part of a run after its checker may hold the slot: grammY gives up
- *  an unanswered call after 500 s, and only then does the run end by itself. */
+/** How long the part of a run after its checker may hold the slot: longer than the 500 s
+ *  after which grammY gives up an unanswered call. A run that posts to Slack can outlive it:
+ *  that client retries for 15 to 30 minutes per channel. */
 const RUN_TAIL_MAX_MS = TICK_TIMEOUT_MS;
 const checkerInFlight = new Map<string, InFlightEntry>();
 let checkerTokenSeq = 0;
@@ -599,8 +600,8 @@ export async function runWatchers(api: Api, botConfig: BotConfig, traceContext?:
       // the skipped forced dispatch never runs, and the in-flight run's
       // completion clears the flag. Before this guard the same scenario
       // produced a redundant CONCURRENT duplicate instead; the silent drop is
-      // the lesser evil, and it's only reachable for checkers that outlive the
-      // 10-min scheduler tick.
+      // the lesser evil, and it's only reachable for a checker or a send that
+      // outlives the 10-min scheduler tick.
       const timeoutMs = computeWatcherTimeoutMs(watcher);
       const claim = claimChecker(watcher.id, timeoutMs);
       if (!claim) {

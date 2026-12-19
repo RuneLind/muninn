@@ -439,6 +439,28 @@ describe("Slack", () => {
     await heldOnly;
     expect(berths()).toEqual([["Berth a1"], ["Berth u1"], ["Berth a2"]]);
   });
+  test("the post of the held alerts rejects during the urgent send: nothing unhandled, and the run ends as it would", async () => {
+    let broken = 1;
+    registerSlackApp("brokenslack", {
+      get client() {
+        if (broken-- > 0) throw new Error("invented: no Slack client");
+        return { chat: { postMessage } };
+      },
+    } as unknown as App);
+    const unhandled: unknown[] = [];
+    const note = (err: unknown) => unhandled.push(err);
+    process.on("unhandledRejection", note);
+    found = [mail("a1"), mail("u1", "high")];
+    const id = await watcher("email", { config: { slackChannels: ["C0123456789"], slackBot: "brokenslack" } });
+    const { ended } = await runUntilSendHangs(id);
+    await Bun.sleep(20);
+    hanging!();
+    const after = await ended;
+    process.off("unhandledRejection", note);
+    expect([unhandled, broken, berths()]).toEqual([[], -1, [["Berth u1"]]]);
+    expect(after.lastNotifiedIds).toEqual(notifiedEntriesFor("email", found));
+    expect(activity).toEqual(['Watcher "Harbour" held 1 alert(s)', 'Watcher "Harbour" sent 1 alert(s)']);
+  });
   test("a failed urgent send: the held alerts now, the urgent one when it gets out", async () => {
     found = [mail("a1"), mail("u1", "high")];
     const id = await watcher("email", channels);

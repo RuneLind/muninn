@@ -490,6 +490,15 @@ describe("the failure notice's rows", () => {
     expect(await settleFailureNotice(last, "sent")).toBe(1);
   });
 
+  test("a row that fails while another is reserved waits for it", async () => {
+    const first = await failed();
+    await holdAlerts(await source({ name: "Later" }), [alert("later")]);
+    await getDb()`UPDATE held_alerts SET failed_at = now() WHERE alert_id = 'later'`;
+    expect([await listOwnersWithFailedAlerts(BOT), (await reserveFailureNotice(BOT, "u1", MIN, 5)).rows]).toEqual([[], []]);
+    await settleFailureNotice(first, { countAttempt: false, maxAttempts: 5, retryAt: null });
+    expect((await reserveFailureNotice(BOT, "u1", MIN, 5)).rows.length).toBe(2);
+  });
+
   test("a retry time keeps it waiting", async () => {
     await settleFailureNotice(await failed(), { countAttempt: false, maxAttempts: 5, retryAt: Date.now() + MIN });
     expect(await listOwnersWithFailedAlerts(BOT)).toEqual([]);

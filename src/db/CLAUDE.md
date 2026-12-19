@@ -120,7 +120,7 @@ Not deleted by the window, and able to carry chat text. The last column: can an 
 | `scheduled_tasks` | `title`, `prompt`, until the task is removed | no |
 | `interest_profiles.profile` | distilled from goals and memories; overwritten, never deleted | no |
 | `wiki_discuss_turns` | `question`, `answer`, and `selection` (the page text asked about) | no |
-| `held_alerts` | `sender`, `subject`, `headline`, `body`: the watcher alert a digest message is built from. Sent and failed rows go 90 days after they were queued, or after the window when that is shorter; an open row stays until it is sent | no |
+| `held_alerts` | `sender`, `subject`, `headline`, `body`: the watcher alert a digest message is built from. Sent and failed rows go 90 days after they were queued, or after the window when that is shorter; an open row stays until it is sent or fails | no |
 | `threads` | `name`, `description`, as long as the thread | yes |
 | `dev_run_events.text`, `dev_run_handoffs.last_message` | a peer agent's notes | no |
 | `research_citations.question`, no thread | asked on `/research` or a wiki's Ask; never deleted | no |

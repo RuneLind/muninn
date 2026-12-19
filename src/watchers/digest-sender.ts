@@ -147,9 +147,10 @@ async function sendDigest(api: Pick<Api, "sendMessage">, botConfig: BotConfig, u
       telegramMessageId = await sendTelegramMarkdown(api, userId, digest.markdown, { botName, name: "alert digest" }, { silent });
     }
   } catch (err) {
-    logFailure(key, err);
+    const answer = readSendError(err, clock());
+    logFailure(key, err, answer.retryAt);
     countFailure(result, err);
-    await giveBack(botName, userId, key, claimed, err, clock());
+    await giveBack(botName, userId, key, claimed, err, answer);
     return;
   }
   failures.delete(key);
@@ -180,8 +181,7 @@ async function sendDigest(api: Pick<Api, "sendMessage">, botConfig: BotConfig, u
 }
 
 /** Release a claim whose digest did not get out, and fail the rows that have had their last attempt. */
-async function giveBack(botName: string, userId: string, key: string, claimed: ClaimedAlert[], err: unknown, answeredAt: number): Promise<void> {
-  const { counts, retryAt } = readSendError(err, answeredAt);
+async function giveBack(botName: string, userId: string, key: string, claimed: ClaimedAlert[], err: unknown, { counts, retryAt }: SendAnswer): Promise<void> {
   const spent = (r: ClaimedAlert) => counts && r.attempts + 1 >= MAX_ATTEMPTS;
   const error = errText(err);
   const lost = claimed.filter(spent).length;
@@ -218,9 +218,9 @@ async function sendFailureNotice(api: Pick<Api, "sendMessage">, botName: string,
     markdown = failureNotice(untold, settings.timezone);
     telegramMessageId = await sendTelegramMarkdown(api, userId, markdown, { botName, name: "failed digest notice" });
   } catch (err) {
-    logFailure(key, err);
-    countFailure(result, err);
     const { counts, retryAt } = readSendError(err, clock());
+    logFailure(key, err, retryAt);
+    countFailure(result, err);
     await writeAfterSend(botName, userId, "settle the refused notice", [async () => {
       const ended = await settleFailureNotice(reserved, { countAttempt: counts, maxAttempts: MAX_ATTEMPTS, retryAt });
       if (!ended) return;
@@ -264,8 +264,14 @@ export function failureNotice(rows: readonly FailedAlert[], timeZone: string): s
   ].join("\n\n");
 }
 
+interface SendAnswer {
+  counts: boolean;
+  /** Epoch ms, when Telegram asked for a wait. */
+  retryAt: number | null;
+}
+
 /** No answer, 429 and 5xx say nothing about the message, so they are retried without limit. */
-function readSendError(err: unknown, answeredAt: number): { counts: boolean; retryAt: number | null } {
+function readSendError(err: unknown, answeredAt: number): SendAnswer {
   if (err instanceof HttpError) return { counts: false, retryAt: null };
   if (!(err instanceof GrammyError)) return { counts: true, retryAt: null };
   const wait = err.parameters?.retry_after;
@@ -324,7 +330,9 @@ async function tryWrite(botName: string, write: WaitingWrite): Promise<void> {
 /** Four quick tries, since a watcher being deleted can deadlock with a write. A query that never settles
  *  would hold its owner, the sweep and the tick for good, so they go on without it. It cannot be called
  *  back, so nothing is tried beside it: if it comes through, the steps after it run, and if it fails
- *  after all, the write waits again. The queries match on the claim. Never throws. */
+ *  after all, the write waits again. A late one changes no row that has moved on: it matches on the
+ *  claim, or on a notice's reservation. Storing the message is a plain insert and always takes effect.
+ *  Never throws. */
 async function runSteps(botName: string, write: WaitingWrite, goOn: () => void): Promise<void> {
   const waiting = waitingWrites.get(botName)!;
   for (let attempt = 1; write.steps.length > 0; ) {
@@ -366,11 +374,14 @@ async function runSteps(botName: string, write: WaitingWrite, goOn: () => void):
 const failures = new Map<string, number>();
 let missingTableLogged = false;
 
-/** The first failure, then one in 60: a retry comes every minute. */
-function logFailure(key: string, err: unknown): void {
+/** The first failure, then one in 60: a retry comes every minute. A wait Telegram asks for is always
+ *  logged, with its end: no retry comes before that, so no other line would explain the silence. */
+function logFailure(key: string, err: unknown, retryAt: number | null = null): void {
   const n = (failures.get(key) ?? 0) + 1;
   failures.set(key, n);
-  if (n % 60 === 1) log.error("Alert digest: {key} failed ({n} in a row): {error}", { key, n, error: errText(err) });
+  if (retryAt !== null) {
+    log.error("Alert digest: {key} must wait until {until} ({n} in a row): {error}", { key, n, until: new Date(retryAt).toISOString(), error: errText(err) });
+  } else if (n % 60 === 1) log.error("Alert digest: {key} failed ({n} in a row): {error}", { key, n, error: errText(err) });
 }
 
 async function guarded(key: string, work: () => Promise<void>, onError?: (err: unknown) => void): Promise<void> {

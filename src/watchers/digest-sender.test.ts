@@ -215,6 +215,15 @@ describe("when a digest is due", () => {
     expect(sent[1]!.text).toContain("theirs");
   });
 
+  test("the result counts every owner: three digests and two notices, one send refused", async () => {
+    for (const userId of ["11", "12", "13"]) await hold(june(10, "07:30"), [`d${userId}`], { userId });
+    for (const userId of ["14", "15"]) await hold(june(10, "07:30"), [`n${userId}`], { userId });
+    await getDb()`UPDATE held_alerts SET failed_at = now(), last_error = 'invented' WHERE alert_id LIKE 'n%'`;
+    refusals = [refused(403)];
+    expect(await sendDueDigests(api, bot(), () => june(10, "08:00"))).toEqual({ digests: 2, notices: 2, failed: 1, error: expect.stringContaining("invented 403") });
+    expect(sent.map((s) => s.to)).toEqual(["12", "13", "14", "15"]);
+  });
+
   test("two ticks at once send one digest", async () => {
     await hold(june(10, "07:30"), ["a1", "a2"]);
     await Promise.all(Array.from({ length: 5 }, () => sendDueDigests(api, bot(), () => june(10, "08:00"))));
@@ -270,6 +279,20 @@ describe("the sound", () => {
     await briefing({ userId: "77" });
     expect(await silentAt(10, "08:00")).toEqual([false]);
   });
+
+  for (const [name, slot, from, to, silent] of [
+    ["into a slot whose briefing follows: without", "20:00 the day before", "07:59", "08:01", true],
+    ["out of one: with", "08:00", "12:59", "13:02", false],
+  ] as const) {
+    test(`a step that crosses ${name} sound (due since ${slot})`, async () => {
+      await briefing({ userId: "77" });
+      await hold(june(9, "19:30"), ["first"]);
+      await hold(june(9, "19:30"), ["second"], { userId: "77" });
+      slow = [june(10, to)];
+      await tick(june(10, from));
+      expect(sent.map((s) => [s.to, s.silent])).toEqual([[USER, false], ["77", silent]]);
+    });
+  }
 
   // saveScheduledTask refuses such a zone, so only a row changed in the database has one.
   const brokenBriefing = async () => {
@@ -361,7 +384,28 @@ describe("the log", () => {
   const minutes = async (n: number, from: number) => {
     for (let i = 0; i < n; i++) await tick(from + i * 60_000, bot({ name: botName }));
   };
-  const firstRefusal = (what: string, code: number) => expect.stringMatching(new RegExp(`${botName} ${what} ${USER} failed \\(1 in a row\\).*${code}`));
+  const firstRefusal = (what: string, code: number | string) => expect.stringMatching(new RegExp(`${botName} ${what} ${USER} failed \\(1 in a row\\).*${code}`));
+
+  for (const [what, key] of [["digest", "send"], ["notice", "send notice"]] as const) {
+    test(`a wait Telegram asks for on a ${what} is logged with its end each time, also after another failure`, async () => {
+      if (what === "notice") await failedAgo("a1");
+      else await hold(june(10, "07:30"), ["a1"], { botName });
+      const waitUntil = (at: string) => expect.stringMatching(new RegExp(`${botName} ${key} ${USER} .*${new Date(june(10, at) + TEN_YEARS * 1000).toISOString()}.*invented 429`));
+      const waitIsOver = () => getDb()`UPDATE held_alerts SET retry_at = NULL`;
+      refusals = [new HttpError("Network request failed", new Error("reset")), refused(429, TEN_YEARS), refused(429, TEN_YEARS)];
+      await minutes(2, june(10, "09:00"));
+      await waitIsOver();
+      await minutes(1, june(10, "09:10"));
+      expect(logged.splice(0)).toEqual([firstRefusal(key, "Network request"), waitUntil("09:01"), waitUntil("09:10")]);
+      await waitIsOver();
+      await minutes(1, june(10, "09:20")); // it gets through, so the next failure is a first one
+      if (what === "notice") await failedAgo("a2");
+      else await hold(june(10, "12:30"), ["a2"], { botName });
+      refusals = [refused(429, TEN_YEARS)];
+      await minutes(1, june(10, "13:00"));
+      expect(logged).toEqual([waitUntil("13:00")]);
+    });
+  }
 
   test("two digests in a row with five refusals each: the first refusal and the giving up of both", async () => {
     for (const [queued, slot] of [["07:30", "08:00"], ["12:30", "13:00"]] as const) {
@@ -407,6 +451,29 @@ describe("the log", () => {
     refusals = [refused(502)];
     await minutes(1, june(10, "13:00"));
     expect(logged).toEqual([firstRefusal("send", 502), expect.stringContaining("never reported back"), firstRefusal("send", 502)]);
+  });
+
+  test("a digest that gives up one alert and keeps another: the giving up, and then a first refusal", async () => {
+    await hold(june(10, "07:30"), ["old"], { botName });
+    refusals = five().slice(0, 4);
+    await minutes(4, june(10, "12:56"));
+    await hold(june(10, "12:59"), ["young"], { botName });
+    refusals = [refused(403), refused(400)];
+    await minutes(2, june(10, "13:00"));
+    expect(logged).toEqual([firstRefusal("send", 400), expect.stringMatching(/[Gg]iven up.* 1 .*invented 403/), firstRefusal("send", 400)]);
+  });
+
+  test("a sweep of one bot leaves another bot's counters alone", async () => {
+    await hold(june(10, "07:30"), ["a1"], { botName });
+    refusals = [refused(502), refused(502)];
+    await minutes(1, june(10, "08:00"));
+    await hold(june(10, "07:30"), ["b1"], { botName: "sweptbot" });
+    await heldAlerts.claimHeldAlerts("sweptbot", USER, june(10, "08:00"));
+    const back = tenMinutesPass();
+    await hasDigestWork(bot({ name: "sweptbot" }), () => june(10, "08:12"));
+    back();
+    await minutes(1, june(10, "08:13"));
+    expect([refusals, logged]).toEqual([[], [firstRefusal("send", 502), expect.stringContaining("never reported back")]]);
   });
 
   test("a broken briefing, and briefings that cannot be read, are each logged once for repeated digests", async () => {
@@ -524,6 +591,14 @@ describe("the failure notice", () => {
     expect(notices().length).toBe(1);
   });
 
+  test("shows the times of its owner's time zone", async () => {
+    await upsertUserSettings(USER, { timezone: "America/New_York" });
+    await hold(june(10, "05:00"), ["a1"]);
+    await getDb()`UPDATE held_alerts SET failed_at = ${new Date(june(10, "08:05"))}, last_error = 'invented'`;
+    await tick(june(10, "16:00"));
+    expect(sent.map((s) => s.text)).toEqual([expect.stringContaining("held from 9 Jun 23:00 to 10 Jun 02:05")]);
+  });
+
   test("a 502 does not count, and one after another is sent in the end", async () => {
     await failedRow();
     refusals = Array.from({ length: 7 }, () => refused(502));
@@ -618,6 +693,38 @@ describe("a wait Telegram asked for", () => {
     await tick(june(10, "08:00"));
     expect(calls).toBe(1);
     expect((await rows()).map((r) => r.notice_attempts)).toEqual([0, 0]);
+  });
+
+  /** One more alert whose digest was given up. */
+  const failed = async (id: string, over: Parameters<typeof hold>[2] = {}) => {
+    await hold(june(10, "07:30"), [id], over);
+    await getDb()`UPDATE held_alerts SET failed_at = now(), last_error = ${`invented ${id}`} WHERE alert_id = ${id}`;
+  };
+  const told = () => sent.map((s) => [s.to, ...(s.text.match(/invented \w+/g) ?? [])]);
+
+  test("a 429 on a notice: an alert that fails during the wait makes no call, then one notice has both", async () => {
+    await failed("a1");
+    refusals = [refused(429, TEN_YEARS)];
+    await tick(june(10, "09:00"));
+    await failed("a2");
+    const work = [await tick(june(10, "09:01")), await tick(june(10, "09:02"))];
+    expect({ calls, work }).toEqual({ calls: 1, work: [false, false] });
+    await waitIsOver();
+    for (const at of ["09:05", "09:06"]) await tick(june(10, at));
+    expect(told()).toEqual([[USER, "invented a1", "invented a2"]]);
+  });
+
+  test("a 429 on a notice holds back the notices of that owner of that bot only, and no digest", async () => {
+    await failed("a1");
+    refusals = [refused(429, TEN_YEARS)];
+    await tick(june(10, "09:00"));
+    await failed("neighbour", { userId: "77" });
+    await failed("other", { botName: "otherbot" });
+    await hold(june(10, "07:31"), ["open"]);
+    await tick(june(10, "09:01"));
+    await tick(june(10, "09:01"), bot({ name: "otherbot" }));
+    expect(heard().map((h) => h.slice(0, 2))).toEqual([[USER, "Alerts 08:00"], ["77", "not delivered"], [USER, "not delivered"]]);
+    expect(told()).toEqual([[USER], ["77", "invented neighbour"], [USER, "invented other"]]);
   });
 
   test("a notice's reservation does not hold back the next digest", async () => {
@@ -906,12 +1013,60 @@ describe("a queue write that fails for a whole tick", () => {
   test("a write that never works is given up after an hour of ticks, and the sweep takes over", async () => {
     await hold(june(10, "07:30"), ["a1"]);
     refusals = [refused(502)];
-    const sleep = spyOn(Bun, "sleep").mockResolvedValue(undefined);
-    restore.push(() => sleep.mockRestore(), away("releaseHeldAlerts"), tenMinutesPass());
+    restore.push(away("releaseHeldAlerts"), tenMinutesPass());
     for (let i = 0; i < 59; i++) await tick(june(10, "08:00") + i * 60_000);
     expect(sent).toEqual([]);
     for (let i = 59; i < 65; i++) await tick(june(10, "08:00") + i * 60_000);
     expect(sent.map((s) => s.text)).toEqual([expect.stringContaining("may not have arrived")]);
+  });
+});
+
+describe("the close of a digest that fails", () => {
+  const post = (id: string) => alert(id, { headline: `Post ${id}`, url: "https://example.com/p" });
+  let restore: (() => void)[];
+  beforeEach(() => {
+    restore = [];
+  });
+  afterEach(() => {
+    for (const r of restore.reverse()) r();
+  });
+
+  test("for a whole tick, with repeats only: it is closed on the next one, and nothing is sent", async () => {
+    await hold(june(10, "07:30"), [post("first")], { type: "news" });
+    await tick(june(10, "08:00"));
+    await hold(june(10, "12:30"), [post("again")], { type: "news" });
+    const back = away("markHeldAlertsSent");
+    await tick(june(10, "13:00"));
+    back();
+    expect((await rows()).map((r) => r.placement)).toEqual(["line", null]);
+    await tick(june(10, "13:01"));
+    expect((await rows()).map((r) => [r.placement, r.sent_at !== null])).toEqual([["line", true], ["repeat", true]]);
+    expect([calls, (await stored()).length]).toEqual([1, 1]);
+  });
+
+  test("for good: after 60 steps the digest is not stored either, one notice goes out, and then the next digest", async () => {
+    await hold(june(10, "07:30"), ["a1"]);
+    restore.push(away("markHeldAlertsSent"), tenMinutesPass());
+    for (let i = 0; i < 59; i++) await tick(june(10, "08:00") + i * 60_000);
+    expect(heard()).toEqual([[USER, "Alerts 08:00", ["a1"]]]);
+    for (let i = 59; i < 65; i++) await tick(june(10, "08:00") + i * 60_000);
+    expect(sent.slice(1).map((s) => s.text)).toEqual([expect.stringContaining("may not have arrived")]);
+    for (const r of restore.splice(0).reverse()) r();
+    await hold(june(10, "12:30"), ["a2"]);
+    await tick(june(10, "13:00"));
+    expect(heard().slice(2)).toEqual([[USER, "Alerts 13:00", ["a2"]]]);
+    expect((await stored()).map((m) => [m.source, m.content.includes("Berth a1")])).toEqual([["watcher:health", false], ["watcher:digest", false]]);
+  });
+
+  test("after a slow send: the rows keep the time the send ended", async () => {
+    await hold(june(10, "07:30"), ["a1"]);
+    slow = [june(10, "08:08")];
+    const back = away("markHeldAlertsSent");
+    await tick(june(10, "08:00"));
+    back();
+    await tick(june(10, "11:00"));
+    const [age] = await getDb()`SELECT extract(epoch FROM now() - sent_at)::float8 / 60 AS minutes FROM held_alerts`;
+    expect(Math.abs(age!.minutes - 172)).toBeLessThan(1); // 08:08 to 11:00
   });
 });
 
@@ -940,9 +1095,7 @@ describe("a write whose query never settles", () => {
       limits.delete(timer);
       realClear(timer);
     }) as typeof clearTimeout);
-    // Again: an earlier test may have put the real one back.
-    const quick = spyOn(Bun, "sleep").mockImplementation(() => sleep(0));
-    restore = [() => spy.mockRestore(), () => clears.mockRestore(), () => quick.mockRestore()];
+    restore = [() => spy.mockRestore(), () => clears.mockRestore()];
   });
   afterEach(async () => {
     for (const r of restore.reverse()) r();
@@ -1092,6 +1245,32 @@ describe("a write whose query never settles", () => {
     expect(logged).toEqual([expect.stringContaining("not answered"), expect.stringContaining("will try again")]);
   });
 
+  test("an error after the limit: its owner and the sweep wait already while it is tried again", async () => {
+    await hold(june(10, "07:30"), ["a1"], { botName });
+    const asked = Promise.withResolvers<void>();
+    const broken = Promise.withResolvers<never>();
+    const close = spyOn(heldAlerts, "markHeldAlertsSent").mockImplementation(() => (asked.resolve(), broken.promise));
+    restore.push(() => close.mockRestore());
+    const first = mine("08:00");
+    await asked.promise;
+    await limitPasses(first);
+    await hold(june(10, "07:31"), ["a2"], { botName });
+    const pausing = Promise.withResolvers<void>();
+    const pause = Promise.withResolvers<void>();
+    restore.push(() => void noWait.mockImplementation(() => sleep(0)));
+    noWait.mockImplementation(() => (pausing.resolve(), pause.promise));
+    broken.reject(new Error("invented: connection lost"));
+    await pausing.promise;
+    restore.push(tenMinutesPass());
+    await mine("08:02");
+    expect([berths(), (await states()).map((s) => s.slice(0, 3))]).toEqual([["a1"], [["a1", false, false], ["a2", false, false]]]);
+    close.mockRestore();
+    pause.resolve();
+    await sleep(50); // the close, and the steps after it
+    await mine("08:03");
+    expect([berths(), notices(), (await states()).map((s) => s.slice(0, 3))]).toEqual([["a1", "a2"], 0, [["a1", true, false], ["a2", true, false]]]);
+  });
+
   for (const refusal of [null, 502]) {
     test(`tries that each fail within the limit, over a minute in all, wait for the next tick (${refusal ?? "sent"})`, async () => {
       await hold(june(10, "07:30"), ["a1"], { botName });
@@ -1154,6 +1333,10 @@ test("a notice whose sender dies every time ends after five, with one activity e
   expect(sends).toBe(5);
   expect(activity).toEqual([expect.stringMatching(/^error: 1 alert\(s\) were not delivered, and .*notice/)]);
   expect(await hasDigestWork(bot(), () => june(10, "12:00"))).toBe(false);
+});
+
+test("no test above has put the real Bun.sleep back", () => {
+  expect(Bun.sleep).toBe(noWait);
 });
 
 test("a claim and a notice are given up only after grammY's own request timeout", async () => {
