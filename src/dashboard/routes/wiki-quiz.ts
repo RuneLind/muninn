@@ -61,6 +61,7 @@ import type { Context, Hono } from "hono";
 import { resolveServingProfile, resolveWikiAnswerConfig, resolveWikiBucketMirrorConfig, resolveWikiQuizBanks, type Config } from "../../config.ts";
 import { sessionIdentity, sessionRole } from "../../auth/guard.ts";
 import { authMode } from "../../auth/policy.ts";
+import type { AuthRole } from "../../auth/role.ts";
 import { authorGroupsOf, codePointLength, QUESTION_ANSWER_MAX, viewerGroupKeys, type AnswerGroups } from "../../format/question.ts";
 import { getLog } from "../../logging.ts";
 import { getWikiIndex, resolveWikiRoot } from "../../wiki/store.ts";
@@ -135,13 +136,19 @@ export function quizBankDirFor(wikiName: string | undefined, config: Partial<Pic
 
 /**
  * The quiz page role `user`'s nav links to: the first wiki the read slice
- * serves that has a bank, or null. Null too off the read slice, where that role
- * gets 403 on `/wiki`.
+ * serves whose bank the GET would place and read, with a question in it; else
+ * null. Null for every other role, which has no such link, and off the read
+ * slice, where role `user` gets 403 on `/wiki`.
  */
-export function quizNavHref(config: Partial<Pick<Config, "profile" | "wikiQuizBanks">>): string | null {
-  if (!servesWikiReadSliceOnly(config.profile ?? resolveServingProfile())) return null;
-  const entry = readScopeRegistry(true).find((e) => quizBankDirFor(e.name, config) !== null);
-  return entry ? `/wiki?wiki=${encodeURIComponent(entry.name)}&quiz=1` : null;
+export async function quizNavHref(config: BankConfig & Partial<Pick<Config, "profile">>, role: AuthRole | null): Promise<string | null> {
+  if (role !== "user" || !servesWikiReadSliceOnly(config.profile ?? resolveServingProfile())) return null;
+  for (const entry of readScopeRegistry(true)) {
+    const dir = quizBankDirFor(entry.name, config);
+    if (!dir || bankMisplaced(dir, entry, config)) continue;
+    const bank = await readQuizBank(dir);
+    if (bank.state === "ok" && bank.questions.length > 0) return `/wiki?wiki=${encodeURIComponent(entry.name)}&quiz=1`;
+  }
+  return null;
 }
 
 const err = (c: Context, status: 400 | 403 | 404 | 409 | 422 | 429 | 500 | 503, code: string, error: string) => c.json({ error, code }, status);
@@ -154,14 +161,20 @@ const hasUnstorableText = (s: string) => s.includes("\u0000") || !s.isWellFormed
 
 type WikiEntry = NonNullable<ReturnType<typeof resolveReadRequest>["entry"]>;
 
+type BankConfig = Partial<Pick<Config, "wikiQuizBanks" | "wikiBucketMirrors">>;
+
+/** D4, checked per request against the whole registry (memoised until restart) and the mirror roots. */
+function bankMisplaced(dir: string, entry: WikiEntry, config: BankConfig): string | null {
+  const roots = [resolveWikiRoot(entry.root), ...getWikiRegistry().map((e) => resolveWikiRoot(e.root))];
+  const mirrorRoots = (config.wikiBucketMirrors ?? resolveWikiBucketMirrorConfig()).mirrors.map((m) => m.root);
+  return quizBankPlacementProblem(dir, roots, mirrorRoots);
+}
+
 /** The wiki's bank read, with D4's placement check, or why not. */
 async function bankFor(entry: WikiEntry, config: Config): Promise<{ dir: null } | { dir: string; misplaced: string } | { dir: string; bank: BankRead }> {
   const dir = quizBankDirFor(entry.name, config);
   if (!dir) return { dir: null };
-  // D4, checked per request against the whole registry (memoised until restart) and the mirror roots.
-  const roots = [resolveWikiRoot(entry.root), ...getWikiRegistry().map((e) => resolveWikiRoot(e.root))];
-  const mirrorRoots = (config.wikiBucketMirrors ?? resolveWikiBucketMirrorConfig()).mirrors.map((m) => m.root);
-  const misplaced = quizBankPlacementProblem(dir, roots, mirrorRoots);
+  const misplaced = bankMisplaced(dir, entry, config);
   if (misplaced) return { dir, misplaced };
   const root = resolveWikiRoot(entry.root);
   // A missing bank is `loading` only until the wiki has pages (the mirror's first poll).

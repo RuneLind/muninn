@@ -754,6 +754,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     /* A wiki thread's page bar, Explain chip and Continue (wiki-thread-bar.ts). */
     /* Stacked above .chat-body (its request curtain is z-index 10) so the
        Earlier discussions popover lies over the messages. */
+    .chat-link-notice { padding: 8px 16px; border-bottom: 1px solid var(--border-primary); background: var(--bg-panel); color: var(--text-primary); font-size: 13px; }
     .chat-wiki-bar { position: relative; z-index: 11; padding: 6px 16px; border-bottom: 1px solid var(--border-primary); background: var(--bg-panel); font-size: 12px; }
     .chat-wiki-bar[hidden] { display: none; }
     .chat-wiki-bar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }

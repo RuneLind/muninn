@@ -184,7 +184,8 @@ export function threadManagerScript(): string {
     } catch {
       threads = [];
     }
-    if (autoSelectThreadId) await lookUpLinkedThread(autoSelectThreadId);
+    var linkRefused = !!autoSelectThreadId && await lookUpLinkedThread(autoSelectThreadId);
+    if (linkRefused) autoSelectThreadId = undefined;
 
     // DB sorts by COALESCE(last_activity, created_at) DESC — most recent
     // activity on top, new threads without messages sort by creation time.
@@ -210,6 +211,14 @@ export function threadManagerScript(): string {
     } else {
       renderThreadList();
     }
+    if (linkRefused) setLinkNotice('The linked conversation is not yours or no longer exists. This is one of your own.');
+  }
+
+  function setLinkNotice(text) {
+    var el = document.getElementById('chatLinkNotice');
+    if (!el) return;
+    el.textContent = text;
+    el.hidden = !text;
   }
 
   // A deep link can name a wiki thread the list leaves out (closed by «Start
@@ -218,16 +227,19 @@ export function threadManagerScript(): string {
   // out (\`slack:\`) stays unknown, as before.
   // Joins only the conversation it was asked for: after a user or bot switch
   // during the fetch, \`threads\` is (or is about to be) the new user's list.
+  // Resolves true when the server answers 404: no such thread, or, for role
+  // user, another user's. An admin and auth off get any thread that exists.
   async function lookUpLinkedThread(threadId) {
-    if (findThread(threadId)) return;
+    if (findThread(threadId)) return false;
     var convId = activeConvId;
     try {
       var res = await authedFetch('/chat/threads/' + encodeURIComponent(threadId));
-      if (!res.ok) return;
+      if (!res.ok) return res.status === 404;
       var data = await res.json();
-      if (activeConvId !== convId) return;
+      if (activeConvId !== convId) return false;
       if (data && data.thread && data.thread.id === threadId && data.thread.kind === 'wiki') threads.push(data.thread);
     } catch {}
+    return false;
   }
 
   function renderThreadList() {
@@ -311,7 +323,7 @@ export function threadManagerScript(): string {
               else {
                 clearChat();
                 renderThreadList();
-                // A signed-in user's own listing never comes back empty (chat/routes.ts).
+                // The server adds «main» to a signed-in user's own empty list (chat/routes.ts), unless that insert fails.
                 if (sessionUser && sessionUser.userId === selectedUserId) {
                   activeThreadId = null;
                   loadThreads();
@@ -332,6 +344,7 @@ export function threadManagerScript(): string {
     // a read that finds it closed) is no pick (fix round 2, finding 3).
     if (threadId !== activeThreadId) threadPickGen++;
     activeThreadId = threadId;
+    setLinkNotice('');
 
     // Update header
     var threadName = 'main';

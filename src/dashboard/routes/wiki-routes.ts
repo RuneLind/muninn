@@ -1569,7 +1569,7 @@ export function registerWikiReadRoutes(
         findSelf,
         findRows,
         role: sessionRole(c),
-        quizHref: quizNavHref(config),
+        quizHref: await quizNavHref(config, sessionRole(c)),
       }),
     );
   };

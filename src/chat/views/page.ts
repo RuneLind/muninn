@@ -85,6 +85,7 @@ export async function renderChatPage(opts?: { role?: AuthRole | null; authProvid
         <span class="chat-status" id="chatStatus"></span>
       </div>
       <div class="chat-wiki-bar" id="chatWikiBar" hidden></div>
+      <div class="chat-link-notice" id="chatLinkNotice" role="status" hidden></div>
       <div class="chat-body">
         ${requestProgressHtml()}
         <div class="chat-messages" id="chatMessages">
@@ -1123,8 +1124,9 @@ const CHAT_SCRIPT = `
     // fresh-tab limitation). Nothing global is set, so nothing can be stranded.
     if (params.get('src') === 'wiki' && threadParam) suppressConnectorStamp(threadParam);
 
-    // Check for pending research message (e.g. from Chrome extension)
-    if (threadParam && activeConvId && activeThreadId) {
+    // Check for pending research message (e.g. from Chrome extension), for the
+    // linked thread only: loadThreads opens another when the link names none.
+    if (threadParam && activeConvId && activeThreadId === threadParam) {
       // Stamp connector from sidebar selection only if the thread has none.
       // Threads created via the Jira plugin already carry the user's chosen
       // connector — overwriting here would silently swap the model.

@@ -138,7 +138,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
 
   // Serve the chat UI page
   app.get("/", async (c) => {
-    return c.html(await renderChatPage({ role: sessionRole(c), authProvider: sessionIdentity(c)?.provider ?? null, quizHref: quizNavHref(config) }));
+    return c.html(await renderChatPage({ role: sessionRole(c), authProvider: sessionIdentity(c)?.provider ?? null, quizHref: await quizNavHref(config, sessionRole(c)) }));
   });
 
   // Knowledge viewable collections config for index document links

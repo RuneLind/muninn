@@ -807,8 +807,9 @@ and retried once, which re-reads the winner's row.
 **The default thread is NOT created in that transaction.** `ensureDefaultThread`
 opens its own connection and takes no `sql` handle, and at first-login time no bot
 has been chosen anyway. Provisioning is `users` + `user_identities` and nothing
-else; the thread is created by the chat page's first listing
-(`GET /chat/threads/:userId/:botName`, the caller's own only) or the first turn.
+else; the thread is created by the first listing
+(`GET /chat/threads/:userId/:botName`, the caller's own only; the chat page and
+the wiki reader's Explained tab both fetch it) or the first turn.
 
 ### Session expiry, client side (`src/chat/views/components/authed-fetch.ts`)
 
@@ -1115,14 +1116,12 @@ operator auditing themselves on their own feed.
   unfiltered while `/api/traces/:traceId` is owner-guarded, so on a `local`
   instance an admin sees rows whose spans answer empty. The waterfall SAYS so;
   filtering the list is a separate change.
-- **On `nais`, `/chat` is unlinked, not closed.** Since #683, `renderNav`
-  renders no `<nav>` for role `user` (on `/wiki` and `/chat`), and `GET /` sends
-  that role to `/wiki` when the profile serves the wiki read slice
-  (`servesWikiReadSliceOnly`). `/chat` stays in `USER_ZONE_PATHS`, so a typed
-  URL or an old bookmark still reaches a working chat page with no links back.
-  This is deliberate: retention on `messages` is unsettled, so chat is not
-  advertised, and closing it on the pod is a zone change. When chat opens, the
-  follow-up is a role-`user` nav with exactly Wiki and Chat.
+- **On `nais`, every colleague is led into `/chat`.** `GET /` sends role `user`
+  to `/wiki` (`servesWikiReadSliceOnly`), and `renderNav` links Wiki, Chat and,
+  when a served wiki has a usable bank, Quiz. #683 kept chat unlinked while
+  retention on `messages` was unsettled; it is settled at 90 days, so what
+  colleagues write there must be covered by that sweep. Closing chat on the pod
+  is a zone change (`USER_ZONE_PATHS`), not a nav change.
 - **A resource guard's owner is a `users.id`, and `local` mode pins ONE.** So on
   an authenticating instance at the DEFAULT `MUNINN_LOCAL_ROLE=user`, the
   operator's own Telegram-owned traces and threads answer 404 to their own web

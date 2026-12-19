@@ -283,6 +283,7 @@ async function pageHarness(opts: {
   byId: Record<string, unknown> | null;
   sendStatus?: number;
   sendError?: { error: string; reason: string };
+  pending?: string;
 }) {
   const fetchCalls: FetchCall[] = [];
   const notices: string[] = [];
@@ -322,7 +323,7 @@ async function pageHarness(opts: {
       const isSend = method === "POST" && url.indexOf("/messages") > -1;
       const status = isSend ? (opts.sendStatus ?? 202) : 200;
       if (isSend && status >= 400) return { ok: false, status, json: async () => opts.sendError ?? { error: "refused", reason: "x" } };
-      return { ok: true, status, json: async () => (url.indexOf("/chat/pending/") > -1 ? { text: "" } : {}) };
+      return { ok: true, status, json: async () => (url.indexOf("/chat/pending/") > -1 ? { text: opts.pending ?? "" } : {}) };
     },
   };
   const body =
@@ -411,8 +412,20 @@ describe("a wiki thread the thread list leaves out, reached by link (fix round 1
     const h = await pageHarness({ list: [MAIN], byId: hidden });
     await h.made.handleDeepLink();
     expect(h.fetchCalls.some((f) => f.url === "/chat/threads/T1")).toBe(true);
+    expect(h.made.active()).toBe("T1");
     expect(h.made.isWikiThread("T1")).toBe(false);
     expect(h.listHtml()).toContain("main");
     expect(h.listHtml()).not.toContain("slack:hidden-thread");
+  });
+
+  test("a pending message is sent into the thread its link names, and never into the one opened because that link named none", async () => {
+    const own = await pageHarness({ list: [MAIN, { id: "T1", name: "research", kind: "chat" }], byId: null, pending: "Look into this" });
+    await own.made.handleDeepLink();
+    expect(own.sends.map((f) => (f.body as { threadId: string }).threadId)).toEqual(["T1"]);
+    const gone = await pageHarness({ list: [MAIN], byId: null, pending: "Look into this" });
+    await gone.made.handleDeepLink();
+    expect(gone.made.active()).toBe("M1");
+    expect(gone.sends).toEqual([]);
+    expect(gone.patches).toEqual([]);
   });
 });

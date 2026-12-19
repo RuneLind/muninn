@@ -13,8 +13,8 @@
  * browser talks to the proxy, which puts the bearer token on every request and
  * on the `/chat/ws` upgrade, where Playwright's own header routes cannot reach.
  *
- * Two read-only wikis; only the SECOND has a quiz bank, since a new user lands
- * on the first. Synthetic values only: placeholder UUIDs, `X2000NN` idents.
+ * Two read-only wikis; a new user lands on the first. Its quiz bank is missing
+ * on disk, so the Quiz link must be the second's. Synthetic values only: placeholder UUIDs, `X2000NN` idents.
  */
 
 import { test, expect, type Page } from "@playwright/test";
@@ -88,6 +88,7 @@ const PEOPLE = {
   noSession: person(4, "Test Uten"),
   reader: person(5, "Test Leser"),
   scroller: person(6, "Test Rulle"),
+  linker: person(7, "Test Lenke"),
   admin: person(9, "Test Admin"),
 };
 type Person = (typeof PEOPLE)[keyof typeof PEOPLE];
@@ -233,7 +234,7 @@ test.beforeAll(async ({}, info) => {
       MUNINN_ALLOWED_ORIGINS: SITE,
       WIKI_EXTRA: `${FIRST_WIKI}=${firstRoot},${QUIZ_WIKI}=${quizRoot}`,
       WIKI_READONLY_ROOTS: `${firstRoot},${quizRoot}`,
-      WIKI_QUIZ_BANKS: `${QUIZ_WIKI}=${bank}`,
+      WIKI_QUIZ_BANKS: `${FIRST_WIKI}=${path.join(base, "no-bank")},${QUIZ_WIKI}=${bank}`,
       MUNINN_BOTS_DIR: path.join(base, "bots"),
     },
     stdio: "ignore",
@@ -365,6 +366,70 @@ test("with no session user, deleting the last thread lists nothing again and lea
   expect(lists).toBe(before);
 });
 
+/** The thread id of each message read the page makes, newest last. */
+function threadReads(page: Page): string[] {
+  const ids: string[] = [];
+  page.on("request", (r) => {
+    const id = r.method() === "GET" && r.url().includes("/messages?") ? new URL(r.url()).searchParams.get("thread") : null;
+    if (id) ids.push(id);
+  });
+  return ids;
+}
+
+async function threadId(userId: string, name: string): Promise<string> {
+  const [row] = await sql!<{ id: string }[]>`SELECT id FROM threads WHERE user_id = ${userId} AND name = ${name}`;
+  return row!.id;
+}
+
+test("a link to a colleague's conversation, or to none, opens one's own and says so; a message sent there is answered", async ({ page }) => {
+  await onlyThreads(page, PEOPLE.reader, ["Kollegaens"]);
+  await onlyThreads(page, PEOPLE.linker, ["Mine notater"]);
+  const own = await threadId(PEOPLE.linker.userId, "Mine notater");
+  const reads = threadReads(page);
+  const notice = page.locator("#chatLinkNotice");
+  for (const linked of [await threadId(PEOPLE.reader.userId, "Kollegaens"), "00000000-cccc-4000-8000-000000000000"]) {
+    reads.length = 0;
+    await page.goto(`${SITE}/chat?bot=${BOT}&thread=${linked}`);
+    await expect(page.locator("#chatInput")).toBeEnabled();
+    await expect(page.locator("#threadList .thread-item.active .thread-item-name")).toHaveText("Mine notater", { timeout: 5_000 });
+    await expect(page.locator("#chatHeader .chat-title")).toContainText("Mine notater");
+    await expect(notice).toBeVisible();
+    await expect(notice).toHaveText("The linked conversation is not yours or no longer exists. This is one of your own.");
+    expect(reads).toEqual([own]);
+  }
+  await page.locator("#chatInput").fill("Hei");
+  await page.locator("#chatInput").press("Enter");
+  await expect(page.locator(".msg-bot .msg-body")).toContainText(ANSWER, { timeout: 20_000 });
+
+  // It speaks of the link, so the next thread picked takes it away.
+  await sql!`INSERT INTO threads (user_id, bot_name, name, is_active) VALUES (${PEOPLE.linker.userId}, ${BOT}, 'Annen', false)`;
+  await page.reload();
+  await expect(notice).toBeVisible();
+  await page.locator("#threadList .thread-item:not(.active)").first().click();
+  await expect(notice).toBeHidden();
+});
+
+test("a link to one's own thread the list leaves out still opens it, as does an admin's link to another user's thread", async ({ page }) => {
+  await onlyThreads(page, PEOPLE.linker, ["main", "slack:C1:1"]);
+  const reads = threadReads(page);
+  const slack = await threadId(PEOPLE.linker.userId, "slack:C1:1");
+  await page.goto(`${SITE}/chat?bot=${BOT}&thread=${slack}`);
+  await expect(page.locator("#chatInput")).toBeEnabled();
+  await expect.poll(() => reads).toEqual([slack]);
+  await expect(page.locator("#chatLinkNotice")).toBeHidden();
+  await page.locator("#chatInput").fill("Hei");
+  await page.locator("#chatInput").press("Enter");
+  await expect(page.locator(".msg-bot .msg-body")).toContainText(ANSWER, { timeout: 20_000 });
+
+  signedIn = PEOPLE.admin;
+  reads.length = 0;
+  const theirs = await threadId(PEOPLE.linker.userId, "main");
+  await page.goto(`${SITE}/chat?bot=${BOT}&thread=${theirs}`);
+  await expect(page.locator("#chatInput")).toBeEnabled();
+  await expect.poll(() => reads).toEqual([theirs]);
+  await expect(page.locator("#chatLinkNotice")).toBeHidden();
+});
+
 /** Every line of text in `sel`, with its top relative to the first one. */
 const textLines = (page: Page, sel: string) =>
   page.locator(sel).evaluate((root) => {
@@ -439,8 +504,19 @@ test("the header carries Wiki, Chat and Quiz and nothing of the operator's; Quiz
   await siteNav(page).getByRole("link", { name: "Quiz" }).click();
   await expect(page).toHaveURL(new RegExp(`wiki=${QUIZ_WIKI}&quiz=1`));
   await expect(page.locator("#wikiQuizPage")).toBeVisible();
+  const active = siteNav(page).locator("a.active");
+  await expect(active).toHaveText(["Quiz"]);
+  // The reader changes view without a page load: out of the quiz, and back in.
+  await page.locator("#wikiFocusExit").click();
+  await page.locator(`#wikiList [data-relpath="${QUIZ_FIXTURE_PAGE_REL}"]`).first().click();
+  await expect(page.locator("#articleWrap")).toContainText("short-stay fee");
+  await expect(active).toHaveText(["Wiki"]);
+  await page.goBack();
+  await expect(page.locator("#wikiQuizPage")).toBeVisible();
+  await expect(active).toHaveText(["Quiz"]);
   await page.goto(`${SITE}/chat`);
   await expect(siteNav(page).getByRole("link")).toHaveText(["Wiki", "Chat", "Quiz"]);
+  await expect(active).toHaveText(["Chat"]);
 });
 
 test("the hidden state the old default stored does not hide the links; ⇧M still does, and is remembered", async ({ page }) => {

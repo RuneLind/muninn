@@ -688,8 +688,9 @@ export function renderNav(
   /** A top-level link, or nothing at all when its group was not registered. */
   const link = (page: NavPage, href: string, label: string): string =>
     shown(page) ? `<a href="${href}" class="nav-link${activePage === page ? " active" : ""}">${label}</a>` : "";
+  // data-user-nav: the reader moves the mark between Wiki and Quiz (`leaveView`).
   const userLink = (href: string, label: string, active = false): string =>
-    `<a href="${escHtml(href)}" class="nav-link${active ? " active" : ""}">${label}</a>`;
+    `<a href="${escHtml(href)}" class="nav-link${active ? " active" : ""}" data-user-nav="${label.toLowerCase()}">${label}</a>`;
   const dropItem = (page: NavPage, href: string, label: string): string =>
     shown(page) ? `<a href="${href}" class="nav-dropdown-item${activePage === page ? " active" : ""}">${label}</a>` : "";
   // Pages collapsed under the "Tools ▾" dropdown. The trigger reads as active
