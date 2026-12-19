@@ -293,8 +293,9 @@ export type LintCheck = (typeof LINT_CHECKS)[number];
 /** The checks that read a page's own text, its relPath and the reader
  *  config's `roleKeys` (checks 5, 6, 6b, 10, 10b, 11, 12, 13, 15, 16, 17, 18, 19, 20 and 26),
  *  and for check 15 the data files the page names ({@link pageTextFiles}). Check
- *  11's Tldr half reads `plan_status`, which the index parses from the page's
- *  own frontmatter ({@link readPlanStatus}). `lintWiki` runs them per page
+ *  11's Tldr half and check 10b's `question-no-card` read `plan_status`, which
+ *  the index parses from the page's own frontmatter ({@link readPlanStatus}).
+ *  `lintWiki` runs them per page
  *  through {@link checkPageText}, and `scripts/wiki-check.ts` runs the same
  *  function with no index. Not here: `stale-updated` and check 9 (drift):
  *  `stale-updated` and `draft-lane-stale` read the clock, and `checkDrift`

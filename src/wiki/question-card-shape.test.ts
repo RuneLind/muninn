@@ -118,6 +118,19 @@ describe("question-no-lane: parity with the reader", () => {
   });
 });
 
+describe("the reader draws a card written in a later lane that names it in that lane", () => {
+  // The take loop's `stays` guard: an earlier lane naming O1 too does not pull
+  // the card out of the lane it is written in. The parity rows cannot see a
+  // move between two lanes, both being inside a lane.
+  test("the card stays in the second lane, not the first", () => {
+    const named = (who: string, inner: string[] = []) => [`<Lane kind="waiting" who="${who}">`, "", "- **O1** q", "", ...inner, "</Lane>", ""];
+    const html = render(page(null, moves(named("First"), named("Second", card("O1")))));
+    const lanes = html.split('<details class="nm-lane').slice(1);
+    const holders = lanes.filter((l) => l.includes('data-question-id="O1"')).map((l) => /data-who="([^"]*)"/.exec(l)?.[1]);
+    expect(holders).toEqual(["Second"]);
+  });
+});
+
 describe("question-no-recommendation", () => {
   const md = page(null, card("O1"), card("O2", "Which one?"), card("O2", "Which one?"), card("O3", "**Anbefaling:** B, fordi"), card("O4", "Which?\n\n**Recommendation:** a small fix"), card("O5", "Which?\n\n`**Recommendation:** A`"), card("O6", "Which?"), log("- **O6** — q Closed 2026-01-02 (D1)."));
   test("an open card the reader shows no recommendation on, once per id", () => {
