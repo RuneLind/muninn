@@ -5,7 +5,7 @@
  * in; the one import is the reader's own future-date rule.
  */
 
-import { isImplausibleFutureDate } from "../core/wiki-filter.ts";
+import { isImplausibleFutureDate, isMetaStem, pageStemOf } from "../core/wiki-filter.ts";
 import { SERIES_DATE_RANK } from "../core/wiki-groups.ts";
 import { normalizeRel } from "../core/wiki-nav.ts";
 
@@ -87,6 +87,16 @@ export function roleFromFolder(relPath: string): "plan" | "report" | "explainer"
   if (first === "plans") return "plan";
   if (first === "archive") return "report";
   return "reference";
+}
+
+/** The folders whose pages are work, and not reference. */
+const WORK_FOLDERS = ["plans", "archive", "blogs"];
+
+/** Is this a page of work: in a work folder, and no culled page, attachment or
+ *  bookkeeping page? With «no effort holds it» this is what the rail's «Not in
+ *  an effort» lists and what `scripts/work-map-earlier-rest.ts` asks about. */
+export function isWorkPage(p: { relPath: string; culled?: boolean; parent?: string }): boolean {
+  return !p.culled && !p.parent && !isMetaStem(pageStemOf(p.relPath)) && WORK_FOLDERS.includes(normalizeRel(p.relPath).split("/")[0]!);
 }
 
 /** A page's declared effort as the run and the reader read it: the

@@ -21,9 +21,9 @@ import { followupFlagHtml, statusPillHtml } from "./wiki-status-pills.ts";
 import { canEditSeriesPage, seriesMenuBtnHtml } from "./wiki-series-menu.ts";
 import { workMapDoneSet, type IndexCoverage } from "./wiki-start-cards.ts";
 import { EFFORTS_OFF_TOGGLE_KEY, effortsOn, effortsToggleWords, parseEarlierChip, parseRailTab, type EarlierChip, type RailTab } from "./wiki-effort-rail.ts";
-import { railDayLabelHtml, railEarlierChipsHtml, railEarlierErrorHtml, railEffortChipHtml, railElsewhereHtml, railLatestMoreHtml, railTabHeadHtml, railTabRowHtml } from "./wiki-rail-tabs-view.ts";
+import { railDayLabelHtml, railEarlierChipsHtml, railEarlierErrorHtml, railEffortChipHtml, railElsewhereHtml, railLatestMoreHtml, railPreviewLineHtml, railTabHeadHtml, railTabRowHtml } from "./wiki-rail-tabs-view.ts";
 import { helpPopoverOpen, initEffortPopover, syncEffortPopover } from "./wiki-effort-popover.ts";
-import { earlierInHtml, effortHeadingHtml, effortProse, railEffortById, railEffortOfPage, railEffortsThemes, railFoldsDrawn, setRailEarlierEfforts, setRailEfforts, setRailFoldsDrawn, treeGuidesHtml } from "./wiki-effort-heading.ts";
+import { earlierInHtml, effortHeadingHtml, effortProse, previewHeadingHtml, railEffortById, railEffortOfPage, railEffortsThemes, railFoldsDrawn, setRailEarlierEfforts, setRailEfforts, setRailFoldsDrawn, treeGuidesHtml } from "./wiki-effort-heading.ts";
 import { chooseRailLens, railLanguage, railLens } from "./wiki-rail-lens.ts";
 import { firstSummarySentence, railHelpHtml, railLensControlsHtml } from "./wiki-rail-lens-view.ts";
 import { effortSeriesHtml, seriesCensusText, shelfLabelHtml, shelfRowHtml, shelfSeriesHtml } from "./wiki-series-shelf.ts";
@@ -134,7 +134,7 @@ import {
 import { JIRA_TRACKER_ID } from "../../../wiki/trackers/jira-id.ts";
 import { railListHtml } from "./wiki-provenance-view.ts";
 import { cullLabels, cullToggleText, railPool, RETIRED_TOGGLE_KEY, retiredRevealHtml } from "./wiki-cull-view.ts";
-import { currentWorkMap, effortHrefFor, getRailMapFailedAt, getWorkMapCache, railEarlierNow, railEffortsIndex } from "./wiki-work-map-cache.ts";
+import { drawnWorkMap, effortHrefFor, getRailMapFailedAt, getWorkMapCache, railEarlierNow, railEffortsIndex, railPreviewNow } from "./wiki-work-map-cache.ts";
 import { areasRailSectionHtml, areasToggleWords, areasWikiOn, repaintArea } from "./wiki-areas-controller.ts";
 import { quizRailLinkSectionHtml } from "./wiki-quiz-controller.ts";
 import { getCurrentName, getRevealOnRender, getWorkMapRunAt, setRevealOnRender, type WorkFacts } from "./wiki-shell-state.ts";
@@ -631,8 +631,11 @@ let latestLimit = LATEST_ROWS_STEP;
 /** The same for the Earlier tab's «Not in an effort». */
 let noEffortLimit = LATEST_ROWS_STEP;
 /** The Earlier tab's chip (PR 3): All again whenever the tab is left or the list
- *  is no longer placed, never stored. */
+ *  is no longer placed, or the preview it shows is gone; never stored. */
 let earlierChip: EarlierChip = "all";
+/** The preview's headings this tab closed, by effort id. They start open, and
+ *  nothing of a preview is stored. */
+const previewFolded = new Set<string>();
 /** The tab row last painted, so a repaint that changes nothing keeps its
  *  buttons (and the focus on one). */
 let tabRowPainted = "";
@@ -937,6 +940,11 @@ export function renderList(cause: "storage" | "local" = "local"): void {
   setRailEarlierEfforts(earlier?.earlier ?? null, earlier?.within ?? null);
   // The chips go with the mark. `efforts` is null under a search: that keeps one.
   if (efforts && !earlier?.placed) earlierChip = "all";
+  const preview = efforts && earlier?.placed ? railPreviewNow(deps.allPages()) : null;
+  if (efforts && !preview) {
+    previewFolded.clear();
+    if (earlierChip === "preview") earlierChip = "all";
+  }
   const railInput = railInputFor(
     {
       allPages: deps.allPages(),
@@ -946,9 +954,11 @@ export function renderList(cause: "storage" | "local" = "local"): void {
       work: deps.workFacts(),
       efforts,
       earlier,
-      earlierError: !!efforts && !!currentWorkMap()?.body.earlierError,
-      // X1: a failed GET is not retried for this run time, so the rail draws
-      // Work threads instead of waiting for it.
+      earlierError: !!efforts && !!drawnWorkMap()?.body.earlierError,
+      preview,
+      previewError: !!efforts && !!drawnWorkMap()?.body.earlierPreviewError,
+      // X1: no repaint retries a failed GET, so with no body of this run to draw
+      // the rail draws Work threads instead of waiting for it.
       effortMapFailed: getWorkMapRunAt() !== null && getRailMapFailedAt() === getWorkMapRunAt(),
       mapRunAtMs: getWorkMapRunAt(),
     },
@@ -968,6 +978,7 @@ export function renderList(cause: "storage" | "local" = "local"): void {
       tab: railTab,
       latestLimit: railTab === "earlier" ? noEffortLimit : latestLimit,
       earlierChip,
+      previewFolded,
       workGroup: {
         stop: groupPrefs.stop,
         evidence: groupPrefs.evidence,
@@ -1046,6 +1057,18 @@ export function renderList(cause: "storage" | "local" = "local"): void {
     }
     if (entry.kind === "earlier-chips") {
       html += railEarlierChipsHtml(entry);
+      return;
+    }
+    if (entry.kind === "preview-line") {
+      html += railPreviewLineHtml(entry);
+      return;
+    }
+    if (entry.kind === "preview-effort") {
+      html += previewHeadingHtml(entry, {
+        href: effortHrefFor(deps.WIKI(), deps.filters, entry.effort.id),
+        forcedWhy: forcedOpenWhy("group"),
+        oneLine: effortProse(entry.effort.oneLine, deps.allPages()),
+      });
       return;
     }
     if (entry.kind === "earlier-error") {
@@ -1425,7 +1448,7 @@ export function renderList(cause: "storage" | "local" = "local"): void {
       movesFlagHtml(p) +
       (isNew ? `<span class="wiki-new-tag" title="New page">NEW</span>` : "") +
       // The page's role in its effort (D14), on a row inside an open effort fold.
-      (entry.role ? `<span class="wiki-effort-role" title="${esc(`Role in the ${entry.member?.theme ? "theme" : "effort"}: ${entry.role}`)}">${esc(entry.role)}</span>` : "") +
+      (entry.role ? `<span class="wiki-effort-role" title="${esc(`Role in the ${entry.member?.preview ? "previewed effort" : entry.member?.theme ? "theme" : "effort"}: ${entry.role}`)}">${esc(entry.role)}</span>` : "") +
       // The Stale check's two numbers (PR 2b, D26), off the summary route.
       deps.railStaleBadge(p.relPath) +
       // A Latest row's effort (rail tabs PR 1): a chip that opens it in the first tab.
@@ -1896,6 +1919,7 @@ export function railControlSelector(el: Element | null): string | null {
     "data-latest-more",
     "data-rail-collapse",
     "data-rail-earlier-chip",
+    "data-preview-fold",
     // An areas wiki's window chips (by days), «Without me», Retry and cards
     // (by area id): each repaints the rail (plan muninn-fag-wiki-areas, P4).
     "data-area-window",
@@ -2120,6 +2144,14 @@ export function registerRail(): void {
     if (chipBtn) {
       e.preventDefault();
       showEarlierChip(parseEarlierChip(chipBtn.getAttribute("data-rail-earlier-chip")));
+      return;
+    }
+    const previewFold = target.closest<HTMLElement>("[data-preview-fold]");
+    if (previewFold) {
+      e.preventDefault();
+      const id = previewFold.getAttribute("data-preview-fold")!;
+      if (!previewFolded.delete(id)) previewFolded.add(id);
+      renderList();
       return;
     }
     if (target.closest("[data-latest-more]")) {

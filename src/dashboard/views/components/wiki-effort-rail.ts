@@ -7,6 +7,7 @@
 
 import { isThemeMap, joinWorkMap, type AnyWorkMap, type JoinablePage, type JoinedEarlierEffort, type JoinedEffortPage, type JoinedWorkMap } from "../../../wiki/work-map/join.ts";
 import type { EarlierList } from "../../../wiki/work-map/earlier.ts";
+import type { PreviewEffort } from "../../../wiki/work-map/earlier-preview.ts";
 import { declaredEffortOf } from "../../../wiki/work-map/ids.ts";
 import type { WorkSurfaceKind } from "../../../wiki/work-map/kind.ts";
 import type { EffortState } from "../../../wiki/work-map/schema.ts";
@@ -424,6 +425,37 @@ export function railEarlierOf(map: AnyWorkMap, pages: readonly WikiListing[], no
   return out;
 }
 
+/** A preview of the run over the rest as the Earlier tab draws it (plan
+ *  `muninn-wiki-rail-tabs`, PR 4): nothing in it is written yet, so no other
+ *  surface reads it. */
+export interface RailPreview {
+  /** The new efforts, then the efforts that get pages, each with only those
+   *  pages: they are its `roles`. */
+  efforts: readonly { effort: RailEffort; isNew: boolean }[];
+  /** What the preview holds, for the line above the list. */
+  totals: { created: number; gets: number; pages: number };
+}
+
+export function railPreviewOf(sent: readonly PreviewEffort[], pages: readonly WikiListing[]): RailPreview {
+  const listed = new Set(pages.filter((p) => !p.culled).map((p) => normalizeRel(p.relPath)));
+  const created = sent.filter((e) => e.isNew).length;
+  return {
+    efforts: sent.map(({ id, name, oneLine, isNew, pages: gets, from }) => {
+      const here = gets.map((p) => ({ key: normalizeRel(p.id), role: p.role })).filter((p) => listed.has(p.key));
+      return {
+        isNew,
+        effort: {
+          id, name, oneLine, state: "quiet" as const, needs: [],
+          roles: new Map(here.map((p) => [p.key, p.role])),
+          mapOrder: new Map(here.map((p, i) => [p.key, i])),
+          derivedFrom: new Map(from.map(([page, source]) => [normalizeRel(page), normalizeRel(source)])),
+        },
+      };
+    }),
+    totals: { created, gets: sent.length - created, pages: sent.reduce((n, e) => n + e.pages.length, 0) },
+  };
+}
+
 const OWNER_EXTS = [".mdx", ".md", ".html"];
 
 /** The nearest map-listed page whose stem names one of `key`'s folders. */
@@ -450,10 +482,11 @@ export function parseRailTab(raw: unknown): RailTab {
 /** The Earlier tab's chips on a placed list (PR 3, D30), in their order on
  *  screen; one is on at a time. */
 export const EARLIER_CHIPS = ["all", "open", "finished", "none"] as const;
-export type EarlierChip = (typeof EARLIER_CHIPS)[number];
+/** `preview` (PR 4) is drawn after them, and only while there is a preview. */
+export type EarlierChip = (typeof EARLIER_CHIPS)[number] | "preview";
 
 export function parseEarlierChip(raw: unknown): EarlierChip {
-  return (EARLIER_CHIPS as readonly unknown[]).includes(raw) ? (raw as EarlierChip) : "all";
+  return raw === "preview" || (EARLIER_CHIPS as readonly unknown[]).includes(raw) ? (raw as EarlierChip) : "all";
 }
 
 /** A tab's label: the first tab says Themes on a themes map. */

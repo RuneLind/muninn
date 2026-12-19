@@ -10,7 +10,10 @@
  *    instance, the last attempt and its error from the state file. A work map
  *    also carries the earlier list (`earlier`, from `.work-map-earlier.json` or
  *    its copy; left out when it has neither an entry nor the mark) and that file's time (`earlierAt`), or `earlierError` when neither
- *    can be used; the map is served either way. A local read: no model call, no spawn.
+ *    can be used; the map is served either way. Beside a list with the mark, a
+ *    preview of the run over the rest is sent as `earlierPreview` (what it would
+ *    add to this list and map, `previewAdditions`) or `earlierPreviewError`, with
+ *    the file's time (`previewAt`). A local read: no model call, no spawn.
  *  - `POST /api/wiki/work-map/refresh?wiki=[&force=1]` starts a run, or joins
  *    the one in flight, and answers 202 at once — a run can outlast Bun's 255 s
  *    `idleTimeout`, so the card polls the GET. It refuses with 403, before any
@@ -43,7 +46,8 @@ import { workMapRunDepsFor } from "../../wiki/work-map/loop.ts";
 import { startWorkMapRun, storedReader, WIKI_READER_FILE, workMapOrganizable, workMapRunInFlight, type WorkMapRunDeps } from "../../wiki/work-map/run.ts";
 import { jiraBrowseUrlFromReaderText } from "../../wiki/work-map/areas-config.ts";
 import { readEarlierList, type EarlierList } from "../../wiki/work-map/earlier.ts";
-import { earlierTimeOf } from "../../wiki/work-map/listing.ts";
+import { previewAdditions, readPreview } from "../../wiki/work-map/earlier-preview.ts";
+import { earlierTimeOf, previewTimeOf } from "../../wiki/work-map/listing.ts";
 import { readMapFile } from "../../wiki/work-map/map-file.ts";
 import { WORK_SURFACE_KINDS } from "../../wiki/work-map/kind.ts";
 import { parseQuestionTarget } from "../../utils/config-parsers.ts";
@@ -83,7 +87,9 @@ export function registerWikiWorkMapRoutes(
     // Before the map: the run writes the list first, so a list read here is at
     // most older than the map, and the next listing's time then fetches again.
     const earlierAt = await earlierTimeOf(entry.root);
+    const previewAt = await previewTimeOf(entry.root);
     const earlier = await readEarlierList(entry.root, storedReader(deps));
+    const preview = earlier.ok && earlier.list.placed ? await readPreview(entry.root, storedReader(deps)) : null;
     const text = await deps.readText(path.join(entry.root, WORK_MAP_FILE));
     const stored = text === null ? null : readMapFile(text);
     // An areas map is no work map here: the card, rail and effort page read this GET.
@@ -97,6 +103,9 @@ export function registerWikiWorkMapRoutes(
         ? {
             ...(earlierAt !== null ? { earlierAt } : {}),
             ...(!earlier.ok ? { earlierError: earlier.reason } : earlier.list.entries.length || earlier.list.placed ? { earlier: drawnEarlier(earlier.list) } : {}),
+            ...(previewAt !== null ? { previewAt } : {}),
+            ...(earlier.ok && preview?.kind === "ok" ? { earlierPreview: { efforts: previewAdditions(earlier.list, stored.map, preview.preview).efforts } } : {}),
+            ...(preview?.kind === "broken" ? { earlierPreviewError: preview.reason } : {}),
           }
         : {}),
       organizable: org.ok,

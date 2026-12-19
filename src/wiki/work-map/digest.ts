@@ -168,10 +168,14 @@ export function activePages(input: Pick<DigestInput, "pages" | "threads" | "nowM
   return [...keep].sort((a, b) => lastWork(b) - lastWork(a) || a.relPath.localeCompare(b.relPath));
 }
 
+/** What an effort is. The one run over the rest says it in the same words. */
+export const EFFORT_RULE =
+  `An EFFORT is one piece of work the owner would name in conversation ("the activity feed", "dark mode", "årsavregning 2025"). Group by what the work is ABOUT and how pages derive from each other (plan → report → follow-up plan, shared series, links, log entries naming them together), not merely by sharing a session — sessions often touch unrelated pages.`;
+
 export const WORK_MAP_SYSTEM_PROMPT = `You organize a personal engineering wiki's recent activity for its single owner, a developer who runs many parallel AI-agent work sessions and returns to them later. The wiki holds plans (with plan_status: proposed/in-progress/shipped/…), archived reports, explainers, prototypes and reference pages. Your job: turn the activity data into a map the owner trusts.
 
 Rules:
-- An EFFORT is one piece of work the owner would name in conversation ("the activity feed", "dark mode", "årsavregning 2025"). Group by what the work is ABOUT and how pages derive from each other (plan → report → follow-up plan, shared series, links, log entries naming them together), not merely by sharing a session — sessions often touch unrelated pages.
+- ${EFFORT_RULE}
 - Every active page goes to exactly one effort or to "loose". Prefer 6–16 efforts. Small one-page efforts are fine when the page is truly separate. Use parent for sub-efforts.
 - needsYou is ONLY for things that genuinely wait on the owner: an open decision/owner question, a plan marked waits-on-owner, follow-ups open after shipping, in-progress work gone quiet 5+ days, a page that probably drifted because a linked page changed after it. Cite the evidence. No filler; fewer is better; at most 6.
 - needsYou[].due and needsYou[].waits are facts, not judgement: due is the day a deadline the evidence states falls on (YYYY-MM-DD; a relative one like "by Friday" counted from Now), waits is who or what waits on the owner's move as the evidence names it (a person, a team, a review, a release). Omit either when the evidence does not state it; never infer a deadline from urgency.

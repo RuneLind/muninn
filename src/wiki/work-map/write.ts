@@ -27,6 +27,8 @@
  * write that fails puts the old list back and leaves the copy; a crash between
  * the two leaves the old map, and the next run takes the same step again.
  * `writeEarlierFile` is a script's write, of the list alone.
+ * `writePreviewFile` and `applyPreviewFile` write, and apply and delete, the
+ * preview of the run over the rest (`earlier-preview.ts`), under the same lock.
  *
  * **No `log.md` entry**: a nightly line would feed the next digest and What's
  * new. No reindex either: the map is not a page (the index skips dot files).
@@ -52,6 +54,7 @@ import {
   type EarlierRead,
   type FileRead,
 } from "./earlier.ts";
+import { EARLIER_PREVIEW_FILE, previewAdditions, readPreview, withPreview, type PreviewAdditions } from "./earlier-preview.ts";
 import { readMapFile } from "./map-file.ts";
 import { placeNightly, type PlacingIndex } from "./placing.ts";
 import type { WorkMap } from "./schema.ts";
@@ -282,18 +285,63 @@ export async function writeWorkMapFile(opts: WorkMapWriteOptions): Promise<WorkM
  * A script's write: the earlier list alone, the map untouched. `change` gets
  * the stored list and the stored work map as they are inside the lock. A map
  * that is there and is no readable work map refuses the write: the script
- * could not tell which pages an effort holds.
+ * could not tell which pages an effort holds. `finish` runs last, under the
+ * lock, once the list on disk holds the change: written now, or there already.
  */
 export async function writeEarlierFile(
-  opts: WikiFileWriteOptions & { change: (list: EarlierList, stored: WorkMap | null) => EarlierList },
+  opts: WikiFileWriteOptions & { change: (list: EarlierList, stored: WorkMap | null) => EarlierList | Promise<EarlierList>; finish?: () => Promise<void> },
 ): Promise<WorkMapWriteOutcome> {
   return underWriteLock(opts, EARLIER_FILE, async () => {
     const current = await (opts.readFile ?? readFileState)(path.join(opts.wikiDir, WORK_MAP_FILE));
     const map = current.kind === "text" ? readMapFile(current.text) : null;
     if (current.kind !== "missing" && map?.kind !== "work") throw new Error(`${WORK_MAP_FILE} is not a readable work map`);
     const stored = await storedEarlier(opts);
-    const put = await putEarlierList(opts, stored, opts.change(stored.list, map?.kind === "work" ? map.map : null));
+    const put = await putEarlierList(opts, stored, await opts.change(stored.list, map?.kind === "work" ? map.map : null));
     await put.settle();
+    await opts.finish?.();
     return { outcome: { outcome: put.wrote ? "written" : "noop" }, commit: [EARLIER_FILE] };
   });
+}
+
+/** Write the preview, which no git holds: nothing is committed. One that exists
+ *  may have been edited, so only `replace` writes over it. */
+export async function writePreviewFile(opts: Omit<WikiFileWriteOptions, "commitMessage" | "commit"> & { content: string; replace?: boolean }): Promise<WorkMapWriteOutcome> {
+  return underWriteLock({ ...opts, commitMessage: "" }, EARLIER_PREVIEW_FILE, async () => {
+    const abs = path.join(opts.wikiDir, EARLIER_PREVIEW_FILE);
+    if (!opts.replace && (await (opts.readFile ?? readFileState)(abs)).kind !== "missing") throw new Error(`${EARLIER_PREVIEW_FILE} exists already`);
+    await (opts.writeFile ?? atomicWrite)(abs, opts.content);
+    return { outcome: { outcome: "written" }, commit: [] };
+  });
+}
+
+/**
+ * Put the preview into the earlier list and delete it. The preview is read
+ * inside the lock, so an edit made a moment before counts; one that does not
+ * parse, and a list with no mark, refuse the write and leave every file. A
+ * preview that cannot be deleted stays, with the list written: applying it
+ * again adds nothing. `additions` is what was added, `left` that it stayed.
+ */
+export async function applyPreviewFile(opts: WikiFileWriteOptions): Promise<{ wrote: WorkMapWriteOutcome; additions?: PreviewAdditions; left?: string }> {
+  let additions: PreviewAdditions | undefined;
+  let left: string | undefined;
+  const wrote = await writeEarlierFile({
+    ...opts,
+    change: async (list, map) => {
+      if (!map) throw new Error(`there is no ${WORK_MAP_FILE}`);
+      if (!list.placed) throw new Error(`${EARLIER_FILE} has no mark: run scripts/work-map-earlier-series.ts first`);
+      const read = await readPreview(opts.wikiDir, opts.readFile);
+      if (read.kind !== "ok") throw new Error(read.kind === "none" ? `there is no ${EARLIER_PREVIEW_FILE}` : read.reason);
+      additions = previewAdditions(list, map, read.preview);
+      return withPreview(list, map, additions);
+    },
+    finish: async () => {
+      try {
+        await unlink(path.join(opts.wikiDir, EARLIER_PREVIEW_FILE));
+      } catch (err) {
+        left = errMsg(err);
+        log.warn("Earlier work for {root}: the preview was not deleted: {error}", { root: opts.wikiDir, error: left });
+      }
+    },
+  });
+  return { wrote, ...(additions ? { additions } : {}), ...(left !== undefined ? { left } : {}) };
 }

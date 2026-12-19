@@ -34,27 +34,30 @@ const EARLIER_VERSION = 1;
 /** Who placed a page in its entry. */
 export const EARLIER_SOURCES = ["map", "declared", "series", "run"] as const;
 
+/** One effort's entry. The preview of the run over the rest holds its own in
+ *  this shape (`earlier-preview.ts`). */
+export const earlierEntrySchema = z.object({
+  id: effortId,
+  name: z.string(),
+  parent: effortId.optional(),
+  state: z.enum(EFFORT_STATES),
+  oneLine: z.string(),
+  /** The series this entry was made for, as `seriesCensusKey` folds it: how
+   *  the placing rule finds it again. */
+  series: z.string().optional(),
+  pages: z.array(z.object({ id: z.string(), role: z.enum(PAGE_ROLES), source: z.enum(EARLIER_SOURCES) })),
+});
+/** `[page, the page it was derived from]`. */
+export const earlierEdgeSchema = z.tuple([z.string(), z.string()]);
+
 const earlierSchema = z.object({
   version: z.literal(EARLIER_VERSION),
   /** The day the series script was applied (PR 3, D26). With it the nightly
    *  change uses the placing rule and the rail's tabs draw no shelf. */
   placed: z.string().optional(),
-  entries: z.array(
-    z.object({
-      id: effortId,
-      name: z.string(),
-      parent: effortId.optional(),
-      state: z.enum(EFFORT_STATES),
-      oneLine: z.string(),
-      /** The series this entry was made for, as `seriesCensusKey` folds it: how
-       *  the placing rule finds it again. */
-      series: z.string().optional(),
-      pages: z.array(z.object({ id: z.string(), role: z.enum(PAGE_ROLES), source: z.enum(EARLIER_SOURCES) })),
-    }),
-  ),
-  /** Per effort, living ones included: `[page, the page it was derived from]`.
-   *  The only place an edge is kept. */
-  edges: z.array(z.object({ id: effortId, from: z.array(z.tuple([z.string(), z.string()])) })),
+  entries: z.array(earlierEntrySchema),
+  /** Per effort, living ones included. The only place an edge is kept. */
+  edges: z.array(z.object({ id: effortId, from: z.array(earlierEdgeSchema) })),
 });
 
 export type EarlierList = z.infer<typeof earlierSchema>;

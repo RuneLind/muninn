@@ -50,6 +50,7 @@ import {
   attachDraw,
   EARLIER_KEY_PREFIXES,
   type EarlierChip,
+  type RailPreview,
   earlierFoldKeys,
   earlierInFoldKeys,
   railLineageOrder,
@@ -484,8 +485,9 @@ export function pairedByWhy(pairedBy: string, parentTitle: string): string {
 /** A row drawn inside a group's body says which group on hover: the group's
  *  own row carries the label, and a reader scrolled past the top of a long
  *  open group has nothing else to read it from. */
-export function railMemberWhy(member: { label: string; kind: RailGroupKind | "effort"; theme?: true } | undefined): string {
+export function railMemberWhy(member: { label: string; kind: RailGroupKind | "effort"; theme?: true; preview?: "new" | "gets" } | undefined): string {
   if (!member) return "";
+  if (member.preview) return `Preview: ${member.preview === "new" ? `in the new effort ${member.label}` : `the effort ${member.label} would get this page`}. Nothing is written yet`;
   if (member.kind === "month") return `In ${member.label}`;
   if (member.kind === "effort") return `In the ${member.label} ${member.theme ? "theme" : "effort"}`;
   return `In the ${member.label} ${member.kind === "series" ? "series" : "family"}`;
@@ -1140,7 +1142,9 @@ export type RailEntry =
        *  group's body there, exactly as a lifted attachment child loses its
        *  indent. */
       /** `theme` marks an effort fold of a themes map, for the hover's noun. */
-      member?: { label: string; kind: RailGroupKind | "effort"; theme?: true };
+      /** `preview`: the effort is in the preview of the run over the rest, as a
+       *  new one or one that gets pages, so the row is in none yet. */
+      member?: { label: string; kind: RailGroupKind | "effort"; theme?: true; preview?: "new" | "gets" };
       /** Set on a focus row drawn inside an OPEN work-thread card: the card's
        *  name, for the painter's hover and the card's left rule; `session` on
        *  a row of a Sessions-stop card, whose ⋯ holds no Make own thread. */
@@ -1476,7 +1480,26 @@ export type RailEntry =
       kind: "earlier-chips";
       section: RailSection;
       on: EarlierChip;
-      counts: Readonly<Record<EarlierChip, number>>;
+      /** `preview` only while there is one (PR 4). */
+      counts: Readonly<Record<Exclude<EarlierChip, "preview">, number>> & { readonly preview?: number };
+    }
+  | {
+      /** The Earlier tab's line about a preview of the run over the rest (rail
+       *  tabs PR 4): what it holds, or null when its file could not be read. */
+      kind: "preview-line";
+      section: RailSection;
+      totals: RailPreview["totals"] | null;
+    }
+  | {
+      /** An effort of the preview, under its chip: a heading over only the pages
+       *  it would get, `pages` of them here. Open unless the reader closed it. */
+      kind: "preview-effort";
+      section: RailSection;
+      effort: RailEffort;
+      isNew: boolean;
+      pages: number;
+      folded: boolean;
+      forcedOpen?: boolean;
     }
   | {
       /** The head of a tab's list (rail tabs PR 1): what the tab holds, in
@@ -1686,6 +1709,10 @@ export interface RailInput {
     noEffort: readonly WikiListing[];
     noEffortDateMs: (p: WikiListing) => number;
   };
+  /** A preview of the run over the rest (rail tabs PR 4), with the headings the
+   *  reader closed. Drawn only beside `earlierChips`, so on a placed list. */
+  preview?: RailPreview & { folded: ReadonlySet<string> };
+  previewError?: true;
   /** The pages written after the map's run that no effort holds: «Not in an
    *  effort yet» at the Efforts tab's foot. */
   unplaced?: readonly WikiListing[];
@@ -2118,6 +2145,8 @@ export function buildRail(input: RailInput): RailModel {
       inGroup?: RailGroup;
       /** Set only by an open effort fold (P4): the row is drawn in its body. */
       inEffort?: RailEffort;
+      /** Beside `inEffort`: the effort is the preview's, not one that stands. */
+      preview?: "new" | "gets";
       /** The page's role in that effort (D14): the row's role chip. */
       role?: string;
       /** Set only by an open effort fold in the All lens: where the row hangs
@@ -2167,7 +2196,7 @@ export function buildRail(input: RailInput): RailModel {
       ...(extra.inGroup
         ? { member: { label: extra.inGroup.label, kind: extra.inGroup.kind } }
         : extra.inEffort
-          ? { member: { label: extra.inEffort.name, kind: "effort" as const, ...(extra.inEffort.kind === "themes" ? { theme: true as const } : {}) } }
+          ? { member: { label: extra.inEffort.name, kind: "effort" as const, ...(extra.inEffort.kind === "themes" ? { theme: true as const } : {}), ...(extra.preview ? { preview: extra.preview } : {}) } }
           : {}),
       ...(latestRels.has(key) ? { latest: true as const } : {}),
       ...(extra.thread !== undefined ? { thread: { name: extra.thread, ...(extra.session ? { session: true as const } : {}) } } : {}),
@@ -2186,7 +2215,7 @@ export function buildRail(input: RailInput): RailModel {
       // In an effort fold's tree the child keeps the lines that continue past
       // its row (D4), so a later sibling's guide line is not broken by it.
       const tree = extra.tree ? { draw: attachDraw(extra.tree.draw, extra.tree.kids), kids: false } : undefined;
-      for (const c of mine) emitRow(c, section, { underParent: true, inGroup: extra.inGroup, inEffort: extra.inEffort, ...(tree ? { tree } : {}), ...(extra.calm ? { calm: true } : {}), ...(extra.nested ? { nested: true } : {}), ...(extra.chip ? { chip: true } : {}) });
+      for (const c of mine) emitRow(c, section, { underParent: true, inGroup: extra.inGroup, inEffort: extra.inEffort, ...(extra.preview ? { preview: extra.preview } : {}), ...(tree ? { tree } : {}), ...(extra.calm ? { calm: true } : {}), ...(extra.nested ? { nested: true } : {}), ...(extra.chip ? { chip: true } : {}) });
     }
   };
 
@@ -2401,7 +2430,8 @@ export function buildRail(input: RailInput): RailModel {
   const pinnedKeys = new Set(pinned.map((p) => normalizeRel(p.relPath)));
   type EffortDraw = { drawn: WikiListing[]; ghosts: WikiListing[]; rowOf: Map<string, ActivityRow>; ageOf: Map<string, number> };
   const effortDraws = new Map<string, EffortDraw>();
-  const drawOf = (rows: readonly ActivityRow[], id: string, of: ReadonlyMap<string, RailEffort>): EffortDraw => {
+  /** `pins`: a pinned page is a ghost here, its row being under `Pinned`. */
+  const drawOf = (rows: readonly ActivityRow[], id: string, of: ReadonlyMap<string, RailEffort>, pins = true): EffortDraw => {
     const rowOf = new Map(rows.map((r) => [normalizeRel(r.page.relPath), r] as const));
     const ageOf = new Map<string, number>();
     const pages: WikiListing[] = [];
@@ -2415,12 +2445,12 @@ export function buildRail(input: RailInput): RailModel {
       .map((p, i) => ({ p, i, age: ageOf.get(normalizeRel(p.relPath))! }))
       .sort((a, b) => a.age - b.age || a.i - b.i)
       .map((x) => x.p);
-    const isPinnedPage = (p: WikiListing) => pinnedKeys.has(normalizeRel(p.relPath));
+    const isPinnedPage = (p: WikiListing) => pins && pinnedKeys.has(normalizeRel(p.relPath));
     return { drawn: sorted.filter((p) => !isPinnedPage(p)), ghosts: sorted.filter(isPinnedPage), rowOf, ageOf };
   };
   for (const [id, b] of activityEfforts) effortDraws.set(id, drawOf(b.rows, id, effortOf));
   // The same, for an earlier effort and for a living effort's earlier pages.
-  const earlierRows = (of: ReadonlyMap<string, RailEffort>) => (activity ?? []).filter((r) => of.has(normalizeRel(r.page.relPath)));
+  const earlierRows = (of: ReadonlyMap<string, unknown>) => (activity ?? []).filter((r) => of.has(normalizeRel(r.page.relPath)));
   const drawsOf = (of: ReadonlyMap<string, RailEffort>) => {
     const rows = earlierRows(of);
     return new Map([...new Set([...of.values()].map((e) => e.id))].map((id) => [id, drawOf(rows, id, of)] as const));
@@ -2510,19 +2540,21 @@ export function buildRail(input: RailInput): RailModel {
   const effortSec: RailSection = tab ? "efforts" : "activity";
   // D5/D6: Overview is the calm rail — the newest 3 rows, flat, newest first.
   const calm = input.lens === "overview";
-  /** An open fold's rows: the newest ones in lineage order (D4), then «+N more». */
-  const emitFoldRows = (draw: EffortDraw, effort: RailEffort, sec: RailSection, all: string, reveal: string | null): void => {
+  /** An open fold's rows: the newest ones in lineage order (D4), then «+N more».
+   *  `preview`: every row as a tree, in either lens. */
+  const emitFoldRows = (draw: EffortDraw, effort: RailEffort, sec: RailSection, all: string, reveal: string | null, preview?: "new" | "gets"): void => {
     const { drawn, rowOf } = draw;
+    const whole = !!preview;
     const allKey = normalizeFoldKey(all);
     // A Jira filter shows every row (its count promise); so does a pressed «+N more».
-    const every = !!input.expandAll || isFoldOpen(open, allKey);
+    const every = whole || !!input.expandAll || isFoldOpen(open, allKey);
     const cap = EFFORT_ROWS_SHOWN[calm ? "overview" : "all"];
     // D4: choose the rows (the newest `cap` plus the forced row), then order
     // the chosen set by lineage over itself only (All; Overview stays flat).
     const shown = every ? drawn : drawn.filter((p, i) => i < cap || normalizeRel(p.relPath) === reveal);
     const hidden = drawn.length - shown.length;
-    const moreShows = hidden > 0 || (every && !input.expandAll && drawn.length > cap);
-    const ordered = calm
+    const moreShows = hidden > 0 || (every && !whole && !input.expandAll && drawn.length > cap);
+    const ordered = calm && !whole
       ? shown.map((row) => ({ row, spot: null }))
       : railLineageOrder(shown, (x) => normalizeRel(x.relPath), effort, moreShows);
     for (const { row: p, spot } of ordered) {
@@ -2531,6 +2563,7 @@ export function buildRail(input: RailInput): RailModel {
       emitRow(p, sec, {
         ...(r ? { activity: railActivityOf(r), newerChildren: r.newerChildren } : {}),
         inEffort: effort,
+        ...(preview ? { preview } : {}),
         role: effort.roles.get(key),
         ...(spot ? { tree: { draw: treeDraw(spot), kids: spot.kids } } : { calm: true }),
       });
@@ -3024,7 +3057,7 @@ export function buildRail(input: RailInput): RailModel {
     for (const p of unplaced) add(effortsSet, p);
     const chip: EarlierChip = t === "earlier" ? (chips?.on ?? "all") : "all";
     // A page in no effort keeps its pinned attachments here: no `Pinned` draws them.
-    if (chip === "none") for (const k of [...lifted]) if (!effortHeld.has(k)) lifted.delete(k);
+    if (chip === "none" || chip === "preview") for (const k of [...lifted]) if (!effortHeld.has(k)) lifted.delete(k);
     const addFolds = (set: Set<string>, efforts: readonly RailEffort[]): void => {
       for (const e of efforts) for (const p of [...earlierDraws.get(e.id)!.drawn, ...earlierDraws.get(e.id)!.ghosts]) add(set, p);
     };
@@ -3034,13 +3067,23 @@ export function buildRail(input: RailInput): RailModel {
     const latestSet = new Set(byRel.keys());
     const sets: Record<RailTab, Set<string>> = { efforts: effortsSet, latest: latestSet, earlier: earlierSet };
     /** The efforts the chip keeps, and the pages this tab lists under it. */
-    const chipFolds = chip === "all" ? earlierFolds : chip === "none" ? [] : chips!.list.filter((e) => earlierDraws.has(e.id));
+    const chipFolds = chip === "all" ? earlierFolds : chip === "none" || chip === "preview" ? [] : chips!.list.filter((e) => earlierDraws.has(e.id));
     const noEffort = chips?.noEffort ?? [];
+    /** The preview's efforts with a page here; a pin makes no ghost of one, as
+     *  under «Not in an effort», where these pages are too. */
+    const previewed =
+      t === "earlier" && chips && input.preview
+        ? input.preview.efforts.flatMap((e) => {
+            const draw = drawOf(earlierRows(e.effort.roles), e.effort.id, new Map([...e.effort.roles.keys()].map((k) => [k, e.effort])), false);
+            return draw.drawn.length ? [{ ...e, draw }] : [];
+          })
+        : null;
     let listed = sets[t];
     if (chip !== "all") {
       listed = new Set();
       addFolds(listed, chipFolds);
       if (chip === "none") for (const p of noEffort) add(listed, p);
+      if (chip === "preview") for (const e of previewed ?? []) for (const p of e.draw.drawn) add(listed, p);
     }
     const sec: RailSection = t === "efforts" ? "efforts" : t === "latest" ? "latest" : "series";
     const n = t === "efforts" ? activityEfforts.size : t === "latest" ? latestSet.size : shelfSeries.length;
@@ -3050,6 +3093,8 @@ export function buildRail(input: RailInput): RailModel {
     const label =
       chip === "none"
         ? `${noEffort.length} ${noEffort.length === 1 ? "page" : "pages"} in no effort`
+        : chip === "preview"
+        ? `${previewed?.length ?? 0} in the preview`
         : chip !== "all"
         ? `${chipFolds.length} ${chip === "finished" ? "finished" : chipFolds.length === 1 ? "open end" : "open ends"}`
         : t === "earlier" && (past || chips)
@@ -3057,8 +3102,9 @@ export function buildRail(input: RailInput): RailModel {
         : `${n} ${noun}`;
     entries.push({ kind: "tab-head", section: sec, tab: t, label });
     if (t === "earlier" && chips) {
+      if (input.previewError || input.preview) entries.push({ kind: "preview-line", section: sec, totals: input.preview?.totals ?? null });
       const open = earlierFolds.filter((e) => chips.openEnds.has(e.id)).length;
-      entries.push({ kind: "earlier-chips", section: sec, on: chip, counts: { all: past, open, finished: past - open, none: noEffort.length } });
+      entries.push({ kind: "earlier-chips", section: sec, on: chip, counts: { all: past, open, finished: past - open, none: noEffort.length, ...(previewed ? { preview: previewed.length } : {}) } });
     }
     // D15: the tab never switches by itself. The open page outside this tab
     // gets one line naming it and the tab that holds it (the most specific:
@@ -3090,6 +3136,7 @@ export function buildRail(input: RailInput): RailModel {
       for (const e of chipFolds) emitEarlierEffort(e, !!e.parent && drawnIds.has(e.parent));
       if (shelfSeries.length) emitShelf(false);
       if (chip === "none") emitDated(noEffort, chips!.noEffortDateMs, false);
+      if (chip === "preview") for (const e of previewed ?? []) emitPreviewed(e, sec);
     } else {
       // Latest: every page the facets let through, in the sort's order, an
       // attachment child under its parent. Pins and efforts lift nothing here.
@@ -3114,6 +3161,19 @@ export function buildRail(input: RailInput): RailModel {
       }
     }
     return { entries, shown: listed.size, tabs: { tab: t, efforts: activityEfforts.size, earlier: earlierFolds.length + shelfSeries.length, themes } };
+  }
+
+  /** One effort of the preview: its heading, and open, every page it would get
+   *  as a tree. The open page keeps its own heading open. */
+  function emitPreviewed({ effort, isNew, draw }: { effort: RailEffort; isNew: boolean; draw: EffortDraw }, section: RailSection): void {
+    const openKey = input.openRelPath ? normalizeRel(input.openRelPath) : "";
+    const forcedHere = draw.drawn.some((p) => {
+      const k = normalizeRel(p.relPath);
+      return k === openKey || (childrenOf.get(k) ?? []).some((c) => normalizeRel(c.relPath) === openKey);
+    });
+    const folded = !forcedHere && input.preview!.folded.has(effort.id);
+    entries.push({ kind: "preview-effort", section, effort, isNew, pages: draw.drawn.length, folded, ...(forcedHere ? { forcedOpen: true } : {}) });
+    if (!folded) emitFoldRows(draw, effort, section, "", null, isNew ? "new" : "gets");
   }
 
   if (tab) return emitTab(tab);

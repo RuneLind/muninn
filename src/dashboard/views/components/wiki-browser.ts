@@ -326,7 +326,7 @@ import {
   renderEffort,
   type EffortDeps,
 } from "./wiki-effort-controller.ts";
-import { getWorkMap, headCardMap, workMapFetchFor } from "./wiki-work-map-cache.ts";
+import { getWorkMap, headCardMap, retryFailedMap, workMapFetchFor } from "./wiki-work-map-cache.ts";
 import { areaFromUrl, areasOverviewSlotHtml, handleAreasClick, initAreas, pageAreasLineFor, renderArea, repaintArea, setAreasListing, type AreasDeps } from "./wiki-areas-controller.ts";
 import { AREA_PARAM } from "./wiki-areas.ts";
 import { handleQuizClick, handleQuizInput, initQuiz, quizFromUrl, renderQuiz, setQuizListing, type QuizDeps } from "./wiki-quiz-controller.ts";
@@ -2173,7 +2173,8 @@ function setPagesData(data: WikiPagesResponse, boot = false): void {
   workFacts = data.work && typeof data.work === "object" && Array.isArray(data.work.threads) ? data.work : null;
   // An areas map is no work map to the card, rail or effort page (`workSurfaceRunAt`),
   // and an areas wiki has no work surface whatever kind its stored map is.
-  setWorkMapRunAt(workSurfaceRunAt(data.workMap, data.areasWiki === true), typeof data.workMap?.earlierAt === "number" ? data.workMap.earlierAt : null);
+  const timeOf = (v: unknown) => (typeof v === "number" ? v : null);
+  setWorkMapRunAt(workSurfaceRunAt(data.workMap, data.areasWiki === true), timeOf(data.workMap?.earlierAt), timeOf(data.workMap?.previewAt));
   waitsCounted = data.waitsCounted === true;
   workMapThemes = getWorkMapRunAt() !== null && data.workMap?.kind === "themes";
   // An areas wiki (plan muninn-fag-wiki-areas, P4): the rail's Areas section and `?area=`.
@@ -2403,6 +2404,8 @@ function handlePagesResponse(
     onMirror: paintMirrorFromListing,
   });
   if (outcome === "apply") applyPagesResponse({ data, fingerprint });
+  // Also for an unchanged listing, which repaints nothing.
+  if (outcome !== "stale") retryFailedMap(withWiki, renderList);
   // Returned for the ONE caller that must know: a write's own refetch, where
   // `defer`/`empty`/`stale`/`unchanged` all mean the screen still shows the
   // listing from before the write.

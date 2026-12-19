@@ -26,8 +26,12 @@
  * 10. PR 3, the same list with the series script's mark: no shelf, the series
  *     an effort with its tree, and chips that split the earlier efforts, name
  *     the tab itself when one hides the open page, and fit the rail.
+ * 11. PR 4, a placed list with a preview of the run over the rest: written,
+ *     edited and deleted on disk, it comes and goes at listing refreshes; its
+ *     chip lists a new effort with its tree and a living one with the page it
+ *     gets; nothing else in the rail or on the effort page shows it.
  *
- * One muninn over five temp wikis and one fake `node:http` claude-usage
+ * One muninn over six temp wikis and one fake `node:http` claude-usage
  * with one session on the no-map wiki, so Pick up is on screen there.
  * Synthetic names only. No model calls; the only writes are the reader's
  * localStorage.
@@ -67,6 +71,8 @@ const BIG = "e2e-rail-tabs-big";
 const BIG_N = 12;
 /** A map and an earlier list beside it (PR 2). */
 const PAST = "e2e-rail-tabs-past";
+/** A placed list, and pages in no effort for a preview to place (PR 4). */
+const NEXT = "e2e-rail-tabs-next";
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const NOW = Date.now();
@@ -197,6 +203,31 @@ const PLACED_LIST = {
 };
 const PAST_FILE = ".work-map-earlier.json";
 
+/** relPath, title, hours since its last change. */
+const NEXT_PAGES: [string, string, number][] = [
+  ["plans/kite.md", "Kite plan", 1],
+  ["plans/pond.md", "Pond plan", 40 * 24],
+  ["plans/moss.md", "Moss plan", 50 * 24],
+  ["plans/moss-two.md", "Moss two", 49 * 24],
+  ["archive/moss-report.md", "Moss report", 48 * 24],
+  ["archive/kite-report.md", "Kite report", 47 * 24],
+  ["plans/alone.md", "Alone plan", 46 * 24],
+];
+const NEXT_LIST = { version: 1, placed: "2026-12-19", entries: [pastEntry("pond", "Pond work", ["plans/pond.md"])], edges: [] };
+const PREVIEW_FILE = ".work-map-preview.json";
+const previewEntry = (id: string, name: string, pages: string[], extra: Record<string, unknown> = {}) => ({
+  id, name, state: "shipped", oneLine: `About ${name}.`, pages: pages.map((p) => ({ id: p, role: p.startsWith("archive/") ? "report" : "plan", source: "run" })), from: [], ...extra,
+});
+const PREVIEW = {
+  version: 1, runAtMs: NOW, model: "test-model",
+  entries: [
+    previewEntry("kite", "Kite work", ["archive/kite-report.md"]),
+    previewEntry("moss", "Moss garden", ["plans/moss.md", "plans/moss-two.md", "archive/moss-report.md"], {
+      new: true, from: [["plans/moss-two.md", "plans/moss.md"], ["archive/moss-report.md", "plans/moss-two.md"]],
+    }),
+  ],
+};
+
 const roots: Record<string, string> = {};
 let server: ChildProcess | undefined;
 let ledger: Server | undefined;
@@ -244,7 +275,7 @@ async function writePage(root: string, rel: string, title: string, hours: number
 }
 
 test.beforeAll(async () => {
-  for (const name of [TABS, THEMES, NOMAP, BIG, PAST]) {
+  for (const name of [TABS, THEMES, NOMAP, BIG, PAST, NEXT]) {
     roots[name] = await mkdtemp(path.join(tmpdir(), `muninn-e2e-${name}-`));
   }
   const reader = { activity: { agePenalty: 0, hubPenalty: 0, planBoost: 0, rows: 12 } };
@@ -281,6 +312,11 @@ test.beforeAll(async () => {
   await writeFile(path.join(roots[PAST]!, ".work-map.json"), pastMap(NOW - HOUR / 2), "utf8");
   await writeFile(path.join(roots[PAST]!, PAST_FILE), JSON.stringify(PAST_LIST), "utf8");
 
+  await writeFile(path.join(roots[NEXT]!, ".wiki-reader.json"), JSON.stringify(reader), "utf8");
+  for (const [rel, title, hours] of NEXT_PAGES) await writePage(roots[NEXT]!, rel, title, hours);
+  await writeFile(path.join(roots[NEXT]!, ".work-map.json"), pastMap(NOW - HOUR / 2), "utf8");
+  await writeFile(path.join(roots[NEXT]!, PAST_FILE), JSON.stringify(NEXT_LIST), "utf8");
+
   ledger = await startLedger();
   await assertPortFree(PORT);
   server = spawn("bun", ["run", "src/index.ts"], {
@@ -293,7 +329,7 @@ test.beforeAll(async () => {
       SCHEDULER_ENABLED: "false",
       WORK_MAP_WIKIS: "",
       WIKI_DIR: "",
-      WIKI_EXTRA: `${TABS}=${roots[TABS]},${THEMES}=${roots[THEMES]},${NOMAP}=${roots[NOMAP]},${BIG}=${roots[BIG]},${PAST}=${roots[PAST]}`,
+      WIKI_EXTRA: `${TABS}=${roots[TABS]},${THEMES}=${roots[THEMES]},${NOMAP}=${roots[NOMAP]},${BIG}=${roots[BIG]},${PAST}=${roots[PAST]},${NEXT}=${roots[NEXT]}`,
       CLAUDE_USAGE_URL: LEDGER_BASE,
     },
     stdio: "ignore",
@@ -732,6 +768,241 @@ test.describe("Wiki rail: tabs", () => {
           const over = await page.locator("#wikiList").evaluate((list) => {
             const right = list.getBoundingClientRect().left + list.clientWidth;
             return Array.from(list.querySelectorAll<HTMLElement>(".wiki-earlier-chip")).filter((c) => c.getBoundingClientRect().right > right || c.scrollWidth > c.clientWidth).map((c) => c.textContent);
+          });
+          expect(over, `${scheme} ${width ?? 300}px`).toEqual([]);
+        }
+      }
+    });
+  });
+
+  test.describe("a preview of the run over the rest", () => {
+    const file = () => path.join(roots[NEXT]!, PREVIEW_FILE);
+    const chip = (page: Page, c: string) => page.locator(`#wikiList [data-rail-earlier-chip="${c}"]`);
+    const line = (page: Page) => page.locator("#wikiList .wiki-rail-preview-line");
+    const heading = (page: Page, id: string) => page.locator(`#wikiList [data-preview-effort="${id}"]`);
+    const listHtml = (page: Page) => page.locator("#wikiList").innerHTML();
+    const refresh = async (page: Page) => {
+      await page.clock.fastForward(WIKI_REFETCH_MIN_INTERVAL_MS + 1_000);
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    };
+    test.afterEach(async () => {
+      await rm(file(), { force: true });
+    });
+
+    test("written, edited, broken and deleted on disk, it comes and goes at listing refreshes; the other chips and tabs never change", async ({ page }) => {
+      await page.clock.install();
+      await open(page, NEXT);
+      const others = async () => {
+        const out: string[] = [await tabRow(page).innerText()];
+        for (const t of ["efforts", "latest"]) {
+          await tab(page, t).click();
+          await expect(tab(page, t)).toHaveAttribute("aria-selected", "true");
+          out.push(await listHtml(page));
+        }
+        await tab(page, "earlier").click();
+        await chip(page, "none").click();
+        out.push((await pageRow(page, "plans/moss.md").innerHTML()) + (await page.locator("#wikiCount").textContent()));
+        return out;
+      };
+      const before = await others();
+      await expect(page.locator("#wikiList .wiki-earlier-chip")).toHaveText(["All1", "Open ends0", "Finished1", "Not in an effort5"]);
+
+      await writeFile(file(), JSON.stringify(PREVIEW), "utf8");
+      await refresh(page);
+      await expect(line(page)).toHaveText("Preview: 1 new effort, 1 that gets pages, 4 pages placed, nothing written");
+      await expect(page.locator("#wikiList .wiki-earlier-chip")).toHaveText(["All1", "Open ends0", "Finished1", "Not in an effort5", "Preview2"]);
+      expect(await others()).toEqual(before);
+
+      await chip(page, "preview").click();
+      await expect(chip(page, "preview")).toBeFocused();
+      expect(await page.locator("#wikiList [data-preview-effort]").evaluateAll((els) => els.map((e) => e.getAttribute("data-preview-effort")))).toEqual(["moss", "kite"]);
+      await expect(page.locator("#wikiCount")).toHaveText(`4 / ${NEXT_PAGES.length}`);
+      // Open from the start, the tree in both lenses.
+      const level = (rel: string) => pageRow(page, rel).getAttribute("data-tree-level");
+      for (const lens of ["overview", "all"]) {
+        await page.locator(`#wikiList [data-rail-lens="${lens}"]`).click();
+        await expect(page.locator(`#wikiList [data-rail-lens="${lens}"]`)).toHaveAttribute("aria-pressed", "true");
+        expect([await level("plans/moss.md"), await level("plans/moss-two.md"), await level("archive/moss-report.md")]).toEqual(["0", "1", "2"]);
+      }
+      await expect(heading(page, "moss")).toContainText("new");
+      await expect(heading(page, "moss").locator("a")).toHaveCount(0);
+      await expect(heading(page, "kite")).toContainText("gets 1 page");
+      // The hovers say it is the preview.
+      await expect(pageRow(page, "plans/moss.md")).toHaveAttribute("title", /Preview: in the new effort Moss garden\. Nothing is written yet/);
+      await expect(pageRow(page, "archive/kite-report.md")).toHaveAttribute("title", /Preview: the effort Kite work would get this page\. Nothing is written yet/);
+      await expect(pageRow(page, "plans/moss.md").locator(".wiki-effort-role")).toHaveAttribute("title", "Role in the previewed effort: plan");
+      // A heading closes and keeps the focus, and nothing of it is stored.
+      const stored = () => page.evaluate(() => JSON.stringify(localStorage));
+      const was = await stored();
+      await heading(page, "moss").locator("button").click();
+      await expect(pageRow(page, "plans/moss.md")).toHaveCount(0);
+      await expect(heading(page, "moss").locator("button")).toBeFocused();
+      await expect(page.locator("#wikiCount")).toHaveText(`4 / ${NEXT_PAGES.length}`);
+      expect(await stored()).toBe(was);
+
+      // A session renames it: the chip stays on.
+      await writeFile(file(), JSON.stringify(PREVIEW).replace("Moss garden", "Moss in the garden"), "utf8");
+      await refresh(page);
+      await expect(heading(page, "moss")).toContainText("Moss in the garden");
+      await expect(chip(page, "preview")).toHaveAttribute("aria-pressed", "true");
+      await writeFile(file(), "{", "utf8");
+      await refresh(page);
+      await expect(line(page)).toHaveText("The preview of new efforts could not be read, so it is not shown.");
+      await expect(chip(page, "preview")).toHaveCount(0);
+      await expect(chip(page, "all")).toHaveAttribute("aria-pressed", "true");
+      await rm(file());
+      await refresh(page);
+      await expect(line(page)).toHaveCount(0);
+      expect(await others()).toEqual(before);
+    });
+
+    /** Hold every map GET from here on, and watch each change of the rail for a
+     *  moment with no tab. `letThrough` lets the held ones go. */
+    const slowed = async (page: Page) => {
+      const held: (() => void)[] = [];
+      await page.route("**/api/wiki/work-map?*", async (route) => {
+        await new Promise<void>((r) => held.push(r));
+        await route.continue();
+      });
+      await page.evaluate(() => {
+        const w = window as unknown as { tablessPaints: number; railPaints: number };
+        w.tablessPaints = 0;
+        w.railPaints = 0;
+        const row = document.getElementById("wikiRailTabs")!;
+        const list = document.getElementById("wikiList")!;
+        new MutationObserver((ms) => {
+          // One record per `innerHTML` swap, so two paints in one tick count as two.
+          w.railPaints += ms.filter((m) => m.target === list && m.type === "childList").length;
+          if (row.hidden || !row.querySelector("[data-rail-tab]") || !list.querySelector("[data-tab-head]")) w.tablessPaints++;
+        }).observe(row.parentElement!, { subtree: true, childList: true, attributes: true, attributeFilter: ["hidden"] });
+      });
+      return {
+        held,
+        letThrough: () => held.splice(0).forEach((go) => go()),
+        seen: () => page.evaluate(() => { const w = window as unknown as { tablessPaints: number; railPaints: number }; return { tabless: w.tablessPaints, paints: w.railPaints }; }),
+      };
+    };
+
+    test("an edit while a person reads: with a slow GET the tab never goes, and the scroll place and the focused heading stay", async ({ page }) => {
+      await writeFile(file(), JSON.stringify(PREVIEW), "utf8");
+      await page.clock.install();
+      await open(page, NEXT);
+      await page.setViewportSize({ width: 1400, height: 430 });
+      await tab(page, "earlier").click();
+      await chip(page, "preview").click();
+      const list = page.locator("#wikiList");
+      const toggle = heading(page, "kite").locator("button");
+      await toggle.focus();
+      await list.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+      const top = await list.evaluate((el) => el.scrollTop);
+      expect(top).toBeGreaterThan(50);
+      const gate = await slowed(page);
+      const place = async () => [await list.evaluate((el) => el.scrollTop), await toggle.evaluate((el) => el === document.activeElement)];
+
+      await writeFile(file(), JSON.stringify(PREVIEW).replace("Moss garden", "Moss bed"), "utf8");
+      await refresh(page);
+      await expect.poll(() => gate.held.length).toBe(1);
+      await expect.poll(async () => (await gate.seen()).paints).toBe(1);
+      await expect(heading(page, "moss")).toContainText("Moss garden");
+      await expect(chip(page, "preview")).toHaveAttribute("aria-pressed", "true");
+      expect(await place()).toEqual([top, true]);
+      gate.letThrough();
+      await expect(heading(page, "moss")).toContainText("Moss bed");
+      expect(await place()).toEqual([top, true]);
+      // One paint for the listing, one for the map.
+      expect(await gate.seen()).toEqual({ tabless: 0, paints: 2 });
+      expect(gate.held).toHaveLength(0);
+    });
+
+    test("a map GET that fails once is sent again at the next listing refresh, though the listing is the same, and never by a repaint", async ({ page }) => {
+      await writeFile(file(), JSON.stringify(PREVIEW), "utf8");
+      await page.clock.install();
+      await open(page, NEXT);
+      await page.setViewportSize({ width: 1400, height: 430 });
+      await tab(page, "earlier").click();
+      await chip(page, "preview").click();
+      const list = page.locator("#wikiList");
+      const toggle = heading(page, "kite").locator("button");
+      let maps = 0;
+      await page.route("**/api/wiki/work-map?*", (route) => (++maps === 1 ? route.fulfill({ status: 500, body: "{}" }) : route.continue()));
+      let listings = 0;
+      page.on("response", (r) => { if (r.url().includes("/api/wiki/pages")) listings++; });
+      await writeFile(file(), JSON.stringify(PREVIEW).replace("Moss garden", "Moss bed"), "utf8");
+      await refresh(page);
+      await expect.poll(() => maps).toBe(1);
+      // Repaints of the reader's own: the old body, and no GET.
+      for (const c of ["none", "preview"]) await chip(page, c).click();
+      await expect(heading(page, "moss")).toContainText("Moss garden");
+      expect(maps).toBe(1);
+
+      await toggle.focus();
+      await list.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+      const top = await list.evaluate((el) => el.scrollTop);
+      expect(top).toBeGreaterThan(50);
+      await refresh(page);
+      await expect(heading(page, "moss")).toContainText("Moss bed");
+      expect([await list.evaluate((el) => el.scrollTop), await toggle.evaluate((el) => el === document.activeElement)]).toEqual([top, true]);
+      expect([maps, listings]).toEqual([2, 2]);
+      await refresh(page);
+      await expect.poll(() => listings).toBe(3);
+      expect(maps).toBe(2);
+    });
+
+    test("a preview that is written while the Efforts tab is read: the tab never goes and its heading keeps the focus", async ({ page }) => {
+      await page.clock.install();
+      await open(page, NEXT);
+      const toggle = effortRow(page, "kite").locator("[data-fold-key]").first();
+      await toggle.focus();
+      const before = await listHtml(page);
+      const gate = await slowed(page);
+      await writeFile(file(), JSON.stringify(PREVIEW), "utf8");
+      await refresh(page);
+      await expect.poll(() => gate.held.length).toBe(1);
+      await expect.poll(async () => (await gate.seen()).paints).toBe(1);
+      expect(await listHtml(page)).toBe(before);
+      await expect(toggle).toBeFocused();
+      gate.letThrough();
+      await expect.poll(async () => (await gate.seen()).paints).toBe(2);
+      expect(await gate.seen()).toEqual({ tabless: 0, paints: 2 });
+      expect(await listHtml(page)).toBe(before);
+      await expect(toggle).toBeFocused();
+    });
+
+    test("a living effort's heading opens its page, which says nothing of the preview; the open page keeps its heading open", async ({ page }) => {
+      await writeFile(file(), JSON.stringify(PREVIEW), "utf8");
+      await open(page, NEXT, `&relPath=${encodeURIComponent("plans/moss-two.md")}`);
+      await tab(page, "earlier").click();
+      await expect(page.locator("#wikiList [data-rail-tab-go]")).toContainText("in Latest →");
+      await chip(page, "preview").click();
+      await expect(page.locator("#wikiList [data-rail-tab-go]")).toHaveCount(0);
+      await expect(pageRow(page, "plans/moss-two.md")).toHaveClass(/\bactive\b/);
+      await expect(heading(page, "moss").locator("button")).toBeDisabled();
+      await heading(page, "kite").hover();
+      await heading(page, "kite").locator(".wiki-effort-open").click();
+      const article = page.locator("#wikiEffortPage");
+      await expect(article.locator("h1")).toHaveText("Kite work");
+      await expect(article).not.toContainText("Kite report");
+      // Not remembered.
+      await page.reload();
+      await expect(chip(page, "all")).toHaveAttribute("aria-pressed", "true");
+    });
+
+    test("the line, the chips and the headings stay inside the rail at 300 and 260 px, in both themes", async ({ page }) => {
+      await writeFile(file(), JSON.stringify(PREVIEW), "utf8");
+      await open(page, NEXT);
+      await tab(page, "earlier").click();
+      for (const scheme of ["dark", "light"] as const) {
+        await page.emulateMedia({ colorScheme: scheme });
+        for (const width of [null, 260]) {
+          await page.evaluate(([k, v]) => (v ? localStorage.setItem(k!, v) : localStorage.removeItem(k!)), [RAIL_WIDTH_KEY, width ? String(width) : ""]);
+          await page.reload();
+          await chip(page, "preview").click();
+          await expect(heading(page, "moss")).toBeVisible();
+          const over = await page.locator("#wikiList").evaluate((list) => {
+            const right = list.getBoundingClientRect().left + list.clientWidth;
+            return Array.from(list.querySelectorAll<HTMLElement>(".wiki-earlier-chip, .wiki-rail-preview-line, [data-preview-effort], .wiki-list-item"))
+              .filter((c) => c.getBoundingClientRect().right > right + 0.5 || c.scrollWidth > c.clientWidth)
+              .map((c) => c.textContent);
           });
           expect(over, `${scheme} ${width ?? 300}px`).toEqual([]);
         }

@@ -11,9 +11,12 @@ import {
 import { __resetWorkMapRunsForTest, type WorkMapRunDeps } from "../../wiki/work-map/run.ts";
 import type { WorkMapAttempt, WorkMapState } from "../../wiki/work-map/state.ts";
 import { fileStateStore } from "../../wiki/work-map/state.ts";
-import { existsSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { readFileState } from "../../wiki/work-map/earlier.ts";
+import { applyPreviewFile } from "../../wiki/work-map/write.ts";
+import type { PreviewEffort } from "../../wiki/work-map/earlier-preview.ts";
+import { FILES, fresh, garden, gets, type Garden } from "../../test/rest-garden.ts";
 import { testTempDirSync } from "../../test/temp-dir.ts";
 import path from "node:path";
 import { registerWikiAreasRoute, registerWikiWorkMapRoutes, WORK_MAP_REFRESH_COOLDOWN_MS } from "./wiki-work-map.ts";
@@ -209,6 +212,51 @@ describe("GET /api/wiki/work-map", () => {
     const s = setup({ readText: async (p) => (p === "/w/mimir/.work-map.json" ? JSON.stringify(map) : null) }, state);
     const body = await (await s.app.request("/api/wiki/work-map?wiki=mimir")).json();
     expect(body).toEqual({ wiki: "mimir", map, organizable: true, lastAttempt: { at: NOW, outcome: "refused", error: "cold" }, lastSuccessAt: NOW - 5 });
+  });
+
+  test("a preview beside a placed list: what it would add, worked out on the list and map as they are, with its time; what apply then writes is what was sent", async () => {
+    const serve = async (g: Garden) => {
+      const s = setup({ readText: async (p) => (existsSync(p) ? readFileSync(p, "utf8") : null), readStored: readFileState, registry: () => [{ name: "mimir", root: g.root, source: "extra" } as never] });
+      return (await (await s.app.request("/api/wiki/work-map?wiki=mimir")).json()) as Record<string, unknown> & { earlierPreview?: { efforts: PreviewEffort[] } };
+    };
+    const ENTRIES = [fresh("moss", ["plans/a.md", "plans/b.md"], { from: [["plans/b.md", "plans/a.md"]] }), gets("shed", ["archive/c.md", "plans/pond.md"])];
+    const g = await garden();
+    const plain = await serve(g);
+    await g.preview(...ENTRIES);
+    utimesSync(path.join(g.root, FILES.preview), 1_000, 1_000);
+    const { previewAt, earlierPreview, ...rest } = await serve(g);
+    // The list and the rest of the answer are what they were without it.
+    expect(rest).toEqual(plain);
+    expect(previewAt).toBe(1_000_000);
+    expect(earlierPreview!.efforts).toEqual([
+      { id: "moss", name: "moss name", oneLine: "moss line.", isNew: true, pages: [{ id: "plans/a.md", role: "plan" }, { id: "plans/b.md", role: "plan" }], from: [["plans/b.md", "plans/a.md"]] },
+      // pond.md is in an entry: skipped.
+      { id: "shed", name: "The shed", oneLine: "shed stands here.", isNew: false, pages: [{ id: "archive/c.md", role: "plan" }], from: [] },
+    ]);
+    expect((await applyPreviewFile(g.write)).additions!.efforts).toEqual(earlierPreview!.efforts);
+    expect(Object.keys(await serve(g)).filter((k) => /preview/i.test(k))).toEqual([]);
+
+    // Broken by an edit: said, with its time, and the list still served.
+    g.put(FILES.preview, "{");
+    const broken = await serve(g);
+    expect(Object.keys(broken).filter((k) => /preview/i.test(k)).sort()).toEqual(["earlierPreviewError", "previewAt"]);
+    expect(broken.earlierPreviewError).toContain("is not JSON");
+    expect(broken.earlier).toBeDefined();
+
+    // One that cannot be read at all: what is wrong, with no path of this machine.
+    rmSync(path.join(g.root, FILES.preview));
+    mkdirSync(path.join(g.root, FILES.preview));
+    const unread = await serve(g);
+    expect(String(unread.earlierPreviewError)).not.toContain(path.dirname(g.root));
+    expect(unread.earlierPreviewError).toBe(".work-map-preview.json could not be read (EISDIR)");
+
+    // No mark, or no list to add to: no preview.
+    const unreadable = await garden();
+    for (const f of [FILES.list, FILES.copy]) unreadable.put(f, "{");
+    for (const h of [await garden({ placed: false }), unreadable]) {
+      await h.preview(...ENTRIES);
+      expect(Object.keys(await serve(h)).filter((k) => /preview/i.test(k))).toEqual(["previewAt"]);
+    }
   });
 
   test("a work map carries the earlier list and its time; a list that cannot be read is earlierError beside the map", async () => {

@@ -21,6 +21,7 @@ import {
   type JoinedWorkMap,
 } from "../../../wiki/work-map/join.ts";
 import { osloDay } from "../../../wiki/work-map/ids.ts";
+import type { PreviewEffort } from "../../../wiki/work-map/earlier-preview.ts";
 import type { EarlierList } from "../../../wiki/work-map/earlier.ts";
 import type { ThemeMap, ThemeWeek } from "../../../wiki/work-map/theme-schema.ts";
 import { normalizeRelPath } from "../../../wiki/rel-path.ts";
@@ -50,6 +51,11 @@ export interface WorkMapGetBody {
   earlier?: EarlierList;
   earlierAt?: number;
   earlierError?: string;
+  /** What a preview of the run over the rest would add to that list, its file's
+   *  time, and why it could not be read. Only the rail's Earlier tab draws it. */
+  earlierPreview?: { efforts: PreviewEffort[] };
+  previewAt?: number;
+  earlierPreviewError?: string;
   organizable: boolean;
   organizableReason?: string;
   lastAttempt?: WorkMapAttempt;
