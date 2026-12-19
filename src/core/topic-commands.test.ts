@@ -9,6 +9,9 @@ import {
 } from "./topic-commands.ts";
 import { switchThread, listThreads, getOrCreateWikiThread, getThreadById } from "../db/threads.ts";
 import { saveMessage } from "../db/messages.ts";
+import { saveMemory, getRecentMemories } from "../db/memories.ts";
+import { cleanupOldMessages } from "../db/chat-text-retention.ts";
+import { getDb } from "../db/client.ts";
 import { makeMessage } from "../test/fixtures.ts";
 
 setupTestDb();
@@ -105,6 +108,29 @@ describe("core/topic-commands", () => {
 
       const threads = await listThreads("u1", "bot1");
       expect(threads.find((t) => t.name === "work")).toBeUndefined();
+    });
+
+    test("claims only what went: a memory the retention sweep unlinked outlives its topic", async () => {
+      const work = await switchThread("u1", "bot1", "work");
+      for (const [content, age] of [["old", 91], ["new", 1]] as const) {
+        const id = await saveMessage(makeMessage({ userId: "u1", botName: "bot1", content, threadId: work.id }));
+        await saveMemory({ userId: "u1", botName: "bot1", content: `from ${content}`, summary: content, tags: [], sourceMessageId: id });
+        await getDb()`UPDATE messages SET created_at = NOW() - make_interval(days => ${age}) WHERE id = ${id}`;
+      }
+      await cleanupOldMessages(90);
+      const { reply, messages } = mockReply();
+      await handleDelTopicCommand("u1", "bot1", "WORK", reply);
+      expect((await getRecentMemories(10, "bot1")).map((m) => m.content)).toEqual(["from old"]);
+      expect(messages).toEqual(["Deleted topic: *WORK* (its messages, and the memories still linked to them).\nSwitched back to *main*."]);
+    });
+
+    test("says it switched to main only when the deleted topic was the active one", async () => {
+      await switchThread("u1", "bot1", "work");
+      await switchThread("u1", "bot1", "play");
+      const { reply, messages } = mockReply();
+      await handleDelTopicCommand("u1", "bot1", "Work", reply);
+      expect(messages).toEqual(["Deleted topic: *Work* (its messages, and the memories still linked to them)."]);
+      expect((await listThreads("u1", "bot1")).find((t) => t.isActive)?.name).toBe("play");
     });
 
     test("reports not found for non-existent topic", async () => {

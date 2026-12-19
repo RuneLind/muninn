@@ -160,7 +160,10 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
     });
   }
 
-  activityLog.push("message_in", text, { userId, username, botName: botConfig.name });
+  activityLog.push("message_in", text, {
+    userId, username, botName: botConfig.name,
+    ...(threadId ? { metadata: { threadId } } : {}),
+  });
   agentStatus.set("receiving", username, undefined, { userId });
   // `userId` is what scopes both the waterfall and the phase indicator to this
   // turn's owner — a run without it is visible only on the operator surfaces.
@@ -347,6 +350,7 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
         outputTokens: result.outputTokens,
         model: result.model,
         numTurns: result.numTurns,
+        ...(threadId ? { threadId } : {}),
       },
     });
 

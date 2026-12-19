@@ -2,8 +2,10 @@ import type { Config } from "../config.ts";
 import { cleanupOldTraces } from "../db/traces.ts";
 import { cleanupOldSnapshots } from "../db/prompt-snapshots.ts";
 import { cleanupThreadCitations } from "../db/research-citations.ts";
-import { harvestSearchSignals } from "../db/search-signals.ts";
+import { clearOldSearchQuestions, harvestSearchSignals } from "../db/search-signals.ts";
 import { cleanupOldStaleVerdicts, STALE_VERDICT_RETENTION_DAYS } from "../db/wiki-stale-verdicts.ts";
+import { cleanupOldJiraDrafts, cleanupOldMessageActivity, cleanupOldMessages } from "../db/chat-text-retention.ts";
+import { forgetTextBefore } from "../db/chat-text-holders.ts";
 import { BatchedDeleteError } from "../db/batched-delete.ts";
 import { getLog } from "../logging.ts";
 import { createLoop, settleWithin, type LoopHandle } from "../utils/loop.ts";
@@ -27,7 +29,11 @@ export const RETENTION_CLEANUP_STOP_WAIT_MS = 5_000;
 
 export type RetentionCleanupConfig = Pick<
   Config,
-  "schedulerEnabled" | "tracingRetentionDays" | "promptSnapshotsRetentionDays" | "promptSnapshotsCaptureRetentionDays"
+  | "schedulerEnabled"
+  | "tracingRetentionDays"
+  | "promptSnapshotsRetentionDays"
+  | "promptSnapshotsCaptureRetentionDays"
+  | "chatTextRetention"
 >;
 
 export interface RetentionCleanupDeps {
@@ -36,9 +42,23 @@ export interface RetentionCleanupDeps {
   cleanupOldSnapshots: typeof cleanupOldSnapshots;
   cleanupThreadCitations: typeof cleanupThreadCitations;
   cleanupOldStaleVerdicts: typeof cleanupOldStaleVerdicts;
+  cleanupOldMessages: typeof cleanupOldMessages;
+  cleanupOldMessageActivity: typeof cleanupOldMessageActivity;
+  cleanupOldJiraDrafts: typeof cleanupOldJiraDrafts;
+  clearOldSearchQuestions: typeof clearOldSearchQuestions;
 }
 
-const realDeps: RetentionCleanupDeps = { harvestSearchSignals, cleanupOldTraces, cleanupOldSnapshots, cleanupThreadCitations, cleanupOldStaleVerdicts };
+const realDeps: RetentionCleanupDeps = {
+  harvestSearchSignals,
+  cleanupOldTraces,
+  cleanupOldSnapshots,
+  cleanupThreadCitations,
+  cleanupOldStaleVerdicts,
+  cleanupOldMessages,
+  cleanupOldMessageActivity,
+  cleanupOldJiraDrafts,
+  clearOldSearchQuestions,
+};
 
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 /** Rows the committed batches of a failed batched delete removed. */
@@ -93,14 +113,51 @@ export async function runRetentionCleanup(
   } catch (err) {
     log.error("Stale verdict cleanup failed after {count} rows: {error}", { count: deletedBefore(err), error: errText(err) });
   }
+  // Chat text goes only on an instance that set a window.
+  const chatDays = config.chatTextRetention.days;
+  if (chatDays === null) return;
+  forgetTextBefore(Date.now() - chatDays * 86_400_000);
+  for (const [what, cleanup] of [
+    ["messages", deps.cleanupOldMessages],
+    ["message activity rows", deps.cleanupOldMessageActivity],
+    ["Jira drafts", deps.cleanupOldJiraDrafts],
+    ["search questions", deps.clearOldSearchQuestions],
+  ] as const) {
+    if (shouldStop()) return;
+    try {
+      const deleted = await cleanup(chatDays, deleteOpts);
+      if (deleted > 0) log.info("Cleaned up {count} old {what}", { count: deleted, what });
+    } catch (err) {
+      log.error("Cleanup of old {what} failed after {count} rows: {error}", { what, count: deletedBefore(err), error: errText(err) });
+    }
+  }
 }
 
 export function retentionCleanupBootLine(config: RetentionCleanupConfig): string {
   return (
     `Retention cleanup on (hourly): traces and thread citations ${config.tracingRetentionDays} day(s), ` +
     `chat prompt snapshots ${config.promptSnapshotsRetentionDays}, capture snapshots ${config.promptSnapshotsCaptureRetentionDays}, ` +
-    `stale verdicts ${STALE_VERDICT_RETENTION_DAYS}`
+    `stale verdicts ${STALE_VERDICT_RETENTION_DAYS}, ` +
+    `chat text ${config.chatTextRetention.days ?? "off (kept forever)"}`
   );
+}
+
+/** The boot warnings about the chat-text window: set but deleting nothing, or
+ *  shorter than a window whose rows quote chat text. Capture snapshots hold
+ *  summarized documents, not chat, so their window is not compared. */
+export function chatTextRetentionWarnings(config: RetentionCleanupConfig, started: boolean): string[] {
+  const { days, refused } = config.chatTextRetention;
+  if (refused !== null) {
+    return [`CHAT_TEXT_RETENTION_DAYS=${refused} would delete every message, so it is read as off: chat text is kept forever`];
+  }
+  if (days === null) return [];
+  if (!started) return [`CHAT_TEXT_RETENTION_DAYS=${days} deletes nothing: the retention cleanup is off (SCHEDULER_ENABLED=false)`];
+  return ([
+    ["TRACING_RETENTION_DAYS", config.tracingRetentionDays, "traces and thread citations"],
+    ["PROMPT_SNAPSHOTS_RETENTION_DAYS", config.promptSnapshotsRetentionDays, "chat prompt snapshots"],
+  ] as const)
+    .filter(([, window]) => window > days)
+    .map(([name, window, what]) => `${name}=${window} is longer than CHAT_TEXT_RETENTION_DAYS=${days}: ${what} quote chat text and keep it past that window`);
 }
 
 /** The current handle; a stopped one stays here so the next start runs after it. */

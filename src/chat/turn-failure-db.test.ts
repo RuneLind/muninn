@@ -9,6 +9,7 @@ import { setupTestDb } from "../test/setup-db.ts";
 import { getDb } from "../db/client.ts";
 import { deleteThreadById, switchThread } from "../db/threads.ts";
 import { countMessagesByRoleInWindow, getRecentMessages, getSimMessages } from "../db/messages.ts";
+import { cleanupOldMessages } from "../db/chat-text-retention.ts";
 import { registerDataRoutes } from "../dashboard/routes/data-routes.ts";
 import { ChatState, chatState } from "./state.ts";
 import { createChatRoutes } from "./routes.ts";
@@ -119,6 +120,13 @@ describe("a failed turn", () => {
     }
     expect(upstream.requests[0]!.rawBody).toContain("#x");
     expect(upstream.requests[0]!.rawBody).not.toContain(FAILURE_SENTENCES.busy.nb);
+  });
+
+  test("goes by age, like any message", async () => {
+    await webTurn("Hei", [{ status: 400, body: "nei" }]);
+    await getDb()`UPDATE messages SET created_at = now() - interval '91 days' WHERE source = 'failure:other'`;
+    await cleanupOldMessages(90);
+    expect((await getDb()`SELECT content FROM messages WHERE user_id = ${USER}`).map((r) => r.content)).toEqual(["Hei"]);
   });
 
   test("goes with its thread", async () => {

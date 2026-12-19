@@ -805,6 +805,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
         sender: "bot",
         text: failureSentence("other", config.profile),
         failure: true,
+        threadId: body.threadId ?? null,
       });
       chatState.setStatus(id, "");
     });

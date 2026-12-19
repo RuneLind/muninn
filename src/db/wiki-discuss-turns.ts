@@ -219,10 +219,9 @@ export function unfinishedMessage(answer: string, why?: string): string {
 }
 
 /**
- * Lock order, everywhere a thread turn and its thread are both locked: the
- * thread row first, then the turn row. The delete takes the thread `FOR UPDATE`
- * (`src/db/threads.ts`, `cascadeDeleteThread`) before its message delete locks
- * turn rows (their message ids go `SET NULL`); a turn path takes the thread
+ * Lock order (`src/db/CLAUDE.md`, "Lock order"): the thread row, then the turn
+ * rows by id, then the messages. The delete (`src/db/threads.ts`,
+ * `cascadeDeleteThread`) takes the thread `FOR UPDATE`; a turn path takes it
  * `FOR KEY SHARE` before it locks or inserts a turn row or inserts a message.
  * So a message is stored either before the delete, which then deletes it, or
  * not at all (the thread is gone), never after the message delete, where the
@@ -245,9 +244,15 @@ async function closeAbandoned(sql: Sql, staleRunningMs: number, discussionId?: s
   const candidates = await sql`SELECT DISTINCT thread_id FROM wiki_discuss_turns WHERE ${stale} AND thread_id IS NOT NULL`;
   const threads = await lockThreads(sql, candidates.map((r) => r.thread_id as string));
   const rows = await sql`
-    UPDATE wiki_discuss_turns SET end_state = 'abandoned', error = ${ABANDONED_ERROR}, finished_at = now()
-    WHERE ${stale} AND (thread_id IS NULL OR thread_id = ANY(${threads}::uuid[]))
-    RETURNING id, thread_id, answer, assistant_message_id`;
+    WITH due AS (
+      SELECT id FROM wiki_discuss_turns
+      WHERE ${stale} AND (thread_id IS NULL OR thread_id = ANY(${threads}::uuid[]))
+      ORDER BY id
+      FOR NO KEY UPDATE
+    )
+    UPDATE wiki_discuss_turns w SET end_state = 'abandoned', error = ${ABANDONED_ERROR}, finished_at = now()
+    FROM due WHERE w.id = due.id
+    RETURNING w.id, w.thread_id, w.answer, w.assistant_message_id`;
   // A thread turn gets its «(unfinished)» assistant message, so /chat shows
   // the turn ended; a turn that comes back later rewrites that message. It is
   // dated at the turn's last heartbeat, so it reads before the next turn's
