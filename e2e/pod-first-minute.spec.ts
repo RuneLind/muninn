@@ -29,6 +29,7 @@ import { e2eEnv } from "./e2e-env.ts";
 import { assertPortFree, waitForOwnServer } from "./own-server.ts";
 import { e2ePort } from "./ports.ts";
 import { HEADER_HIDDEN_KEY } from "../src/dashboard/views/shared-styles.ts";
+import { THEME_KEY } from "../src/dashboard/views/components/theme.ts";
 import { TEST_DATABASE_URL as TEST_DB } from "../src/test/test-db-url.ts";
 import { QUIZ_FIXTURE_PAGE, QUIZ_FIXTURE_PAGE_REL, quizBankFile, quizBlock } from "../src/test/quiz-fixture.ts";
 
@@ -44,7 +45,33 @@ const BOT = "e2e-velkomst-bot";
 const FIRST_WIKI = "e2e-velkomst-en";
 const QUIZ_WIKI = "e2e-velkomst-to";
 const ANSWER = "Svar fra testmodellen.";
-const WELCOME = "## Hei!\n\nSpør meg om **testhavna**.\n\n- Hva koster det å legge til kai?\n\n<script>window.__welcomeRan = true</script>\n";
+/** A bot owner's 15 lines: what it searches, examples, a data rule, whom to ask. */
+const WELCOME = `## Hei!
+
+Jeg svarer på spørsmål om **testhavna**.
+
+Jeg søker i håndboka og i referatene fra havnemøtene, og hvert svar viser hvilken side det bygger på.
+
+### Prøv for eksempel
+
+- Hva koster det å legge til kai?
+- Hvem har ansvaret for brygge 3?
+- Når ble regelen om nattstøy endret?
+
+### Før du spør
+
+Skriv om saken, ikke om personen.
+
+Sjekk kilden før du bruker svaret videre.
+
+Referatene: https://example.test/havna/${"referat".repeat(17)}
+
+Er noe feil? Si fra i kanalen for testhavna.
+
+<script>window.__welcomeRan = true</script>
+`;
+/** A question with this text is answered with WELCOME. */
+const ASK_WELCOME = "Gjenta velkomsten";
 const PRIVACY = "Ikke lim inn fødselsnummer eller andre personopplysninger.";
 
 const person = (n: number, name: string) => ({
@@ -57,6 +84,10 @@ const person = (n: number, name: string) => ({
 const PEOPLE = {
   newcomer: person(1, "Test Ny"),
   straightToChat: person(2, "Test Rett"),
+  renamer: person(3, "Test Navn"),
+  noSession: person(4, "Test Uten"),
+  reader: person(5, "Test Leser"),
+  scroller: person(6, "Test Rulle"),
   admin: person(9, "Test Admin"),
 };
 type Person = (typeof PEOPLE)[keyof typeof PEOPLE];
@@ -98,10 +129,12 @@ const startTexas = () =>
 const startModel = () =>
   listen(
     createServer((req, res) => {
-      req.resume();
+      let raw = "";
+      req.on("data", (c) => (raw += c));
       req.on("end", () => {
+        const content = raw.includes(ASK_WELCOME) ? WELCOME : ANSWER;
         res.writeHead(200, { "content-type": "text/event-stream" });
-        res.write(`data: ${JSON.stringify({ model: "stub", choices: [{ delta: { content: ANSWER } }] })}\n\n`);
+        res.write(`data: ${JSON.stringify({ model: "stub", choices: [{ delta: { content } }] })}\n\n`);
         res.write(`data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 10, completion_tokens: 5 } })}\n\n`);
         res.end("data: [DONE]\n\n");
       });
@@ -252,7 +285,7 @@ test("an empty thread shows the bot's welcome text, sanitized, until the first m
   const welcome = page.locator("#chatMessages .chat-welcome");
   await expect(welcome.locator("h2, h3").first()).toHaveText("Hei!");
   await expect(welcome.locator("strong")).toHaveText("testhavna");
-  await expect(welcome.locator("li")).toHaveCount(1);
+  await expect(welcome.locator("li")).toHaveCount(3);
   await expect(welcome.locator("script")).toHaveCount(0);
   expect(await page.evaluate(() => "__welcomeRan" in window)).toBe(false);
   await expect(page.getByText(PRIVACY)).toBeVisible();
@@ -265,6 +298,139 @@ test("an empty thread shows the bot's welcome text, sanitized, until the first m
   await page.reload();
   await expect(page.locator(".msg-bot .msg-body")).toContainText(ANSWER);
   await expect(welcome).toHaveCount(0);
+});
+
+/** The user exists (first request made), with these threads only, newest first. */
+async function onlyThreads(page: Page, who: Person, names: string[]): Promise<void> {
+  signedIn = who;
+  await page.request.get(`${SITE}/chat/me`);
+  await sql!`DELETE FROM threads WHERE user_id = ${who.userId}`;
+  for (const [i, name] of names.entries()) {
+    await sql!`INSERT INTO threads (user_id, bot_name, name, is_active, created_at)
+      VALUES (${who.userId}, ${BOT}, ${name}, false, now() - ${i} * interval '1 minute')`;
+  }
+}
+
+async function deleteThread(page: Page, name: string): Promise<void> {
+  const item = page.locator("#threadList .thread-item", { hasText: name });
+  await item.hover();
+  await item.locator(".thread-item-delete").click();
+}
+
+test("deleting the only thread, not named «main», opens a new «main» that takes a message, without a reload", async ({ page }) => {
+  await onlyThreads(page, PEOPLE.renamer, ["Notater"]);
+  page.on("dialog", (d) => void d.accept());
+  await page.goto(`${SITE}/chat`);
+  const active = page.locator("#threadList .thread-item.active .thread-item-name");
+  const input = page.locator("#chatInput");
+  await expect(active).toHaveText("Notater");
+
+  await deleteThread(page, "Notater");
+  await expect(active).toHaveText("main");
+  await expect(page.locator("#threadList .thread-item")).toHaveCount(1);
+  await expect(input).toBeEnabled();
+  await input.fill("Hei igjen");
+  await input.press("Enter");
+  await expect(page.locator(".msg-bot .msg-body")).toContainText(ANSWER, { timeout: 20_000 });
+});
+
+test("deleting the open thread with others left, none named «main», opens the newest of them", async ({ page }) => {
+  await onlyThreads(page, PEOPLE.renamer, ["Notater", "Andre", "Eldst"]);
+  page.on("dialog", (d) => void d.accept());
+  await page.goto(`${SITE}/chat`);
+  const active = page.locator("#threadList .thread-item.active .thread-item-name");
+  await expect(active).toHaveText("Notater");
+  await deleteThread(page, "Notater");
+  await expect(active).toHaveText("Andre");
+  await expect(page.locator("#chatInput")).toBeEnabled();
+});
+
+test("with no session user, deleting the last thread lists nothing again and leaves the box disabled", async ({ page }) => {
+  await onlyThreads(page, PEOPLE.noSession, ["Notater"]);
+  await page.route("**/chat/me", (r) => r.fulfill({ json: { mode: "local" } }));
+  await page.route("**/api/users?*", (r) => r.fulfill({ json: { users: [{ userId: PEOPLE.noSession.userId, username: "Test Uten" }] } }));
+  await page.route("**/chat/bot-preferences/**", (r) => r.fulfill({ json: {} }));
+  page.on("dialog", (d) => void d.accept());
+  let lists = 0;
+  page.on("request", (r) => (lists += r.method() === "GET" && r.url().includes("/chat/threads/") ? 1 : 0));
+  await page.goto(`${SITE}/chat`);
+  await expect(page.locator("#chatInput")).toBeEnabled();
+  const before = lists;
+  expect(before).toBeGreaterThan(0);
+
+  await deleteThread(page, "Notater");
+  await expect(page.locator("#threadList")).toHaveText("No threads");
+  await expect(page.locator("#chatInput")).toBeDisabled();
+  await page.waitForTimeout(300);
+  expect(lists).toBe(before);
+});
+
+/** Every line of text in `sel`, with its top relative to the first one. */
+const textLines = (page: Page, sel: string) =>
+  page.locator(sel).evaluate((root) => {
+    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const out: { text: string; top: number; color: string; size: string }[] = [];
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+      const src = n.textContent ?? "";
+      for (const m of src.matchAll(/[^\n]+/g)) {
+        if (!m[0].trim()) continue;
+        const range = document.createRange();
+        range.setStart(n, m.index);
+        range.setEnd(n, m.index + m[0].length);
+        const cs = getComputedStyle(n.parentElement!);
+        out.push({ text: m[0], top: range.getBoundingClientRect().top, color: cs.color, size: cs.fontSize });
+      }
+    }
+    const first = out[0]!.top;
+    return out.map((l) => ({ ...l, top: Math.round(l.top - first) }));
+  });
+
+test("the welcome is laid out as the same text in an answer, its paragraphs apart", async ({ page }) => {
+  // Plain dark: the one theme where an answer's text colour is not the page's own.
+  await page.addInitScript((k) => localStorage.setItem(k, "dark"), THEME_KEY);
+  await onlyThreads(page, PEOPLE.reader, ["main"]);
+  await page.goto(`${SITE}/chat`);
+  await expect(page.locator(".chat-welcome")).toBeVisible();
+  const welcome = await textLines(page, ".chat-welcome");
+  const top = (start: string) => welcome.find((l) => l.text.startsWith(start))!.top;
+  expect(top("Sjekk kilden") - top("Skriv om saken")).toBeGreaterThan(30);
+  const width = await page.locator(".chat-welcome").evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  });
+
+  await page.locator("#chatInput").fill(ASK_WELCOME);
+  await page.locator("#chatInput").press("Enter");
+  const answer = page.locator(".msg-bot .msg-body");
+  await expect(answer).toContainText("Si fra i kanalen", { timeout: 20_000 });
+  await answer.evaluate((el, w) => (el.style.width = `${w}px`), width);
+  expect(welcome).toEqual(await textLines(page, ".msg-bot .msg-body"));
+});
+
+test("a welcome taller than the pane opens at its top; messages still open at the bottom", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 360 });
+  await onlyThreads(page, PEOPLE.scroller, ["main"]);
+  const pane = page.locator("#chatMessages");
+  const scroll = () => pane.evaluate((el) => ({ top: Math.round(el.scrollTop), end: el.scrollHeight - el.clientHeight }));
+  await page.goto(`${SITE}/chat`);
+  await expect(page.locator(".chat-welcome")).toBeVisible();
+  expect((await scroll()).end).toBeGreaterThan(50);
+  expect((await scroll()).top).toBe(0);
+
+  await page.locator("#chatInput").fill(ASK_WELCOME);
+  await page.locator("#chatInput").press("Enter");
+  await expect(page.locator(".msg-bot .msg-body")).toContainText("Si fra i kanalen", { timeout: 20_000 });
+  await sql!`INSERT INTO threads (user_id, bot_name, name, is_active, created_at)
+    VALUES (${PEOPLE.scroller.userId}, ${BOT}, 'Tom', false, now() - interval '1 hour')`;
+  await page.reload();
+  await expect(page.locator(".msg-bot .msg-body")).toContainText("Si fra i kanalen");
+  await expect.poll(async () => { const s = await scroll(); return s.end - s.top; }).toBeLessThanOrEqual(1);
+  expect((await scroll()).top).toBeGreaterThan(50);
+
+  // From a thread scrolled to its end into an empty one.
+  await page.locator("#threadList .thread-item", { hasText: "Tom" }).click();
+  await expect(page.locator(".chat-welcome")).toBeVisible();
+  expect((await scroll()).top).toBe(0);
 });
 
 test("the header carries Wiki, Chat and Quiz and nothing of the operator's; Quiz opens the wiki that has one", async ({ page }) => {

@@ -903,7 +903,8 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       font-size: 12px;
     }
     .chat-privacy-note + .chat-input { border-top: none; padding-top: 0; }
-    .chat-welcome { padding: 24px; font-size: 14px; line-height: 1.6; max-width: 720px; }
+    /* Text as in .msg-body: formatWebHtml separates paragraphs by newlines alone. */
+    .chat-welcome { padding: 24px; font-size: 14px; line-height: 1.6; max-width: 720px; white-space: pre-wrap; word-wrap: break-word; color: var(--chat-assistant-text); }
     .chat-input textarea {
       flex: 1;
       background: var(--bg-surface);

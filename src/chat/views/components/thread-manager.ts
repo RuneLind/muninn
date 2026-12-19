@@ -6,7 +6,7 @@
 //
 // Relies on IIFE-scoped variables declared elsewhere:
 //   State:   threads, activeThreadId, selectedBot, selectedUserId,
-//            selectedUsername, selectedConnectorId, connectors, activeConvId
+//            sessionUser, selectedUsername, selectedConnectorId, connectors, activeConvId
 //   DOM:     threadList, chatInput, chatSend, chatHeader, chatMessages
 //   Helpers: escapeHtml, escapeAttr, timeAgo
 //   Funcs:   loadThreadMessages, updateInspector, syncConnectorDropdown,
@@ -308,7 +308,15 @@ export function threadManagerScript(): string {
             if (activeThreadId === threadId) {
               var mainThread = threads.find(function(t) { return t.name === 'main'; });
               if (mainThread) { selectThread(mainThread.id); }
-              else { clearChat(); renderThreadList(); }
+              else {
+                clearChat();
+                renderThreadList();
+                // A signed-in user's own listing never comes back empty (chat/routes.ts).
+                if (sessionUser && sessionUser.userId === selectedUserId) {
+                  activeThreadId = null;
+                  loadThreads();
+                }
+              }
             } else {
               renderThreadList();
             }

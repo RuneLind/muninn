@@ -1330,7 +1330,9 @@ const CHAT_SCRIPT = `
       // binds to. This is the reload / second-tab / switch-back path — the
       // listing is the authority, not "this tab clicked".
       refreshJiraCards();
-      scrollToBottom();
+      // An empty thread holds at most the welcome text, read from its top.
+      if (msgs.length === 0) chatMessages.scrollTop = 0;
+      else scrollToBottom();
     } catch {
       // A failed read (rejected, a body that is not JSON, a refusal) that is
       // not the view's newest says nothing over what the view now shows.
