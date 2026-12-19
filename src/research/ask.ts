@@ -13,7 +13,7 @@ import type { Config } from "../config.ts";
 import type { DeclineReason } from "../wiki/ask-chat.ts";
 import type { BotConfig } from "../bots/config.ts";
 import type { StreamProgressCallback } from "../ai/stream-parser.ts";
-import { classifyFailure } from "../ai/failure.ts";
+import { describeFailure } from "../ai/failure.ts";
 import { failureSentence } from "../ai/failure-text.ts";
 import { tracedOneShot } from "../core/traced-one-shot.ts";
 import { agentStatus, setConnectorInfo } from "../observability/agent-status.ts";
@@ -280,7 +280,7 @@ export async function streamResearchAnswer(
       botName: botConfig.name,
       error: message,
     });
-    await emit({ type: "error", message: failureSentence(inModelCall ? classifyFailure(err) : "other", config.profile) });
+    await emit({ type: "error", message: failureSentence(inModelCall ? describeFailure(err) : "other", config.profile) });
   } finally {
     // The declined-coverage path returns early without synthesizing, so `usage`
     // is empty there and the trace records retrieval only — which is exactly what

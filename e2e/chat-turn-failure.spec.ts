@@ -34,8 +34,9 @@ let botsRoot = "";
 let sql: ReturnType<typeof postgres> | undefined;
 let threadId = "";
 
-/** `busy`: a 429 that asks for too long a wait to retry. `cut`: the connection breaks after some text. */
-let mode: "busy" | "cut" = "busy";
+/** `busy`: a 429 that asks for too long a wait to retry. `cut`: the connection breaks after some text.
+ *  `rounds`: some text and a tool call, then `cut`. */
+let mode: "busy" | "cut" | "rounds" = "busy";
 
 async function clean(): Promise<void> {
   await sql!`DELETE FROM messages WHERE user_id = ${USER}`;
@@ -52,6 +53,13 @@ test.beforeAll(async () => {
       return;
     }
     res.writeHead(200, { "Content-Type": "text/event-stream" });
+    if (mode === "rounds") {
+      mode = "cut";
+      const call = { index: 0, id: "c1", type: "function", function: { name: "lookup", arguments: "{}" } };
+      const chunks = [{ delta: { content: "Let me look that up." } }, { delta: { tool_calls: [call] } }, { delta: {}, finish_reason: "tool_calls" }];
+      res.end(chunks.map((c) => `data: ${JSON.stringify({ choices: [c] })}\n\n`).join("") + "data: [DONE]\n\n");
+      return;
+    }
     res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "There are **two** reasons" } }] })}\n\n`);
     setTimeout(() => res.socket?.destroy(), 300);
   });
@@ -101,7 +109,7 @@ test.afterAll(async () => {
 });
 
 /** Sends a question, reads the last bot bubble, reloads and reads it again. */
-async function askAndReload(page: Page, question: string, sentence: string): Promise<void> {
+async function askAndReload(page: Page, question: string, sentence: string, check = async (): Promise<void> => {}): Promise<void> {
   await page.goto(`${BASE}/chat?bot=${BOT}&user=${USER}&thread=${threadId}`);
   await expect(page.locator("#chatInput")).toBeEnabled();
   const before = await page.locator(".msg-bot").count();
@@ -111,11 +119,13 @@ async function askAndReload(page: Page, question: string, sentence: string): Pro
   await expect(last).toContainText(sentence, { timeout: 20_000 });
   await expect(page.locator(".msg-bot")).toHaveCount(before + 1);
   await expect(page.locator("body")).not.toContainText(/secret-project|RESOURCE_EXHAUSTED/);
+  await check();
 
   await page.reload();
   await expect(page.locator(".msg-user").last()).toContainText(question);
   await expect(page.locator(".msg-bot")).toHaveCount(before + 1);
   await expect(page.locator(".msg-bot").last()).toContainText(sentence);
+  await check();
   await expect(page.locator("body")).not.toContainText(/secret-project|RESOURCE_EXHAUSTED/);
 }
 
@@ -128,4 +138,12 @@ test("an answer cut off halfway keeps its text above the sentence, there after a
   mode = "cut";
   await askAndReload(page, "Why is that?", "The answer was cut off before it was finished.");
   await expect(page.locator(".msg-bot").last().locator("strong")).toHaveText("two");
+});
+
+test("text from before a tool call is kept too, once, in the open tab and after a reload", async ({ page }) => {
+  mode = "rounds";
+  await askAndReload(page, "Can you look it up?", "The answer was cut off before it was finished.", async () => {
+    await expect(page.getByText("Let me look that up.")).toHaveCount(1);
+    await expect(page.locator(".msg-bot").last()).toContainText(/Let me look that up\.\s*There are two reasons\s*The answer was cut off/);
+  });
 });

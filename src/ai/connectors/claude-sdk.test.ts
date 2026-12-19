@@ -31,6 +31,8 @@ mock.module("../mcp-status.ts", () => ({
 
 // Now import the connector under test.
 import { executePrompt, assertHaveAuth, resolveThinking } from "./claude-sdk.ts";
+import { classifyFailure } from "../failure.ts";
+import { ShownText } from "../../core/shown-text.ts";
 import type { Config } from "../../config.ts";
 import type { BotConfig } from "../../bots/config.ts";
 import { testTempDirSync } from "../../test/temp-dir.ts";
@@ -366,6 +368,48 @@ describe("claude-sdk executePrompt", () => {
       },
     ];
     await expect(executePrompt("hi", baseConfig, baseBot())).rejects.toThrow(/max turns hit/);
+  });
+
+  test("an API error the SDK reports as a `success` result is a failure with the API's status, never an answer", async () => {
+    const result = (over: object) => ({ type: "result", subtype: "success", is_error: true, result: "API Error: Something", usage: {}, ...over });
+    const failed = async (...events: unknown[]) => {
+      fakeEvents = events;
+      return classifyFailure(await executePrompt("hi", baseConfig, baseBot()).then((r) => `answer: ${r.result}`, (e) => e));
+    };
+    expect(await failed(result({ api_error_status: 529 }))).toBe("busy");
+    expect(await failed({ type: "assistant", error: "billing_error", message: { content: [{ type: "text", text: "Something" }] } }, result({}))).toBe("limit");
+  });
+
+  test("the text shown before a failure is what its events carried", async () => {
+    const delta = (text: string) => ({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text } } });
+    const toolUse = { type: "assistant", message: { content: [{ type: "text", text: "First." }, { type: "tool_use", id: "t", name: "Read", input: {} }] } };
+    fakeEvents = [delta("First."), toolUse, toolUse, delta("Sec"), delta("ond"), { type: "result", subtype: "error_during_execution", is_error: true, errors: ["x"] }];
+    const shown = new ShownText();
+    await executePrompt("hi", baseConfig, baseBot(), undefined, shown.follow(() => {})).catch(() => {});
+    expect(shown.text()).toBe("First.\n\nSecond");
+  });
+
+  test("a message Claude Code abandons and sends again is kept once; one it gives up on is kept", async () => {
+    const ev = (event: object, over: object = {}) => ({ type: "stream_event", parent_tool_use_id: null, event, ...over });
+    const delta = (text: string, index = 0) => ev({ type: "content_block_delta", index, delta: { type: "text_delta", text } });
+    const start = ev({ type: "message_start", message: {} });
+    const stop = ev({ type: "message_stop" });
+    const finish = ev({ type: "message_delta", delta: { stop_reason: "tool_use" } });
+    const abandoned = (from = 0) => ev({ type: "message_stop" }, { abandoned_blocks: { from_block_index: from } });
+    const toolUse = { type: "assistant", message: { content: [{ type: "tool_use", id: "t", name: "Read", input: {} }] } };
+    const kept = async (...events: object[]) => {
+      fakeEvents = [...events, { type: "result", subtype: "error_during_execution", is_error: true, errors: ["x"] }];
+      const shown = new ShownText();
+      await executePrompt("hi", baseConfig, baseBot(), undefined, shown.follow(() => {})).catch(() => {});
+      return shown.text();
+    };
+    expect(await kept(start, delta("Whole. "), finish, stop, start, delta("Half "), delta("an"), stop, start, delta("Half an answer"), abandoned())).toBe("Whole. Half an answer");
+    expect(await kept(start, delta("Block 0. "), delta("Blo", 1), abandoned(1), start, delta("Block 1."))).toBe("Block 0. Block 1.");
+    expect(await kept(start, delta("A."), delta("B", 1), abandoned(1), start, delta(" C"), start, delta(" D."))).toBe("A. D.");
+    // Broken after a tool call, which had started a new part.
+    expect(await kept(start, delta("Keep. "), finish, stop, start, delta("Look"), toolUse, delta("Mo"), abandoned(), start, delta("Look again"))).toBe("Keep.\n\nLook again");
+    // A subagent's message says nothing about the one that broke.
+    expect(await kept(start, delta("Half"), toolUse, { ...start, parent_tool_use_id: "t" })).toBe("Half");
   });
 
   test("throws timeout error when query never returns", async () => {

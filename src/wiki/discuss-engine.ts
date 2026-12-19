@@ -54,7 +54,7 @@ import { resolveServingProfile } from "../config.ts";
 import { getLog } from "../logging.ts";
 import { discoverAllBots, resolveWikiSynthesisBot, wikiSynthesisInputsKey, type BotConfig, type ConnectorType } from "../bots/config.ts";
 import { executeOneShot } from "../ai/one-shot.ts";
-import { classifyFailure } from "../ai/failure.ts";
+import { describeFailure } from "../ai/failure.ts";
 import { failureSentence } from "../ai/failure-text.ts";
 import { toolSurfaceBlocker, type ToolSurface } from "../ai/tool-surface.ts";
 import { snapshotRootDir } from "../ai/agent-cwd.ts";
@@ -1216,7 +1216,7 @@ export function createDiscussEngine(config: Config, deps: DiscussEngineDeps = {}
       // The reader's words, on the stream and, through the row, after a reload.
       const why = err instanceof DiscussTurnNotice
         ? raw
-        : failureSentence(endState === "timeout" ? "timeout" : inModelCall ? classifyFailure(err) : "other", config.profile);
+        : failureSentence(endState === "timeout" ? "timeout" : inModelCall ? describeFailure(err) : "other", config.profile);
       const durationMs = Math.round(performance.now() - t0);
       await store
         .finish(turn.id, { endState, answer: streamed, error: endState === "timeout" ? message : why, card, toolCalls: streamedTools.slice(), durationMs })

@@ -16,6 +16,7 @@ import {
   fencedTools,
   refuseMcpToolsSurface,
 } from "./tool-surface.ts";
+import { ModelTimeoutError } from "./connectors/openai-compat-errors.ts";
 import { getLog } from "../logging.ts";
 
 const log = getLog("ai", "executor");
@@ -147,7 +148,7 @@ export async function executeClaudePrompt(
       () => {
         log.error("Claude process timed out after {timeoutMs}ms — killing PID {pid}", { botName: botConfig.name, timeoutMs, pid: proc.pid });
         proc.kill();
-        reject(new Error(`Claude timed out after ${timeoutMs}ms`));
+        reject(new ModelTimeoutError(timeoutMs, "Claude"));
       },
       timeoutMs,
     );

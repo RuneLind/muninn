@@ -17,6 +17,7 @@ import { recordToolSpan } from "./tool-span.ts";
 import { parseMcpConfig } from "./copilot-mcp.ts";
 import { resolveCopilotModelId } from "./copilot-model-id.ts";
 import { preflightMcpForRequest } from "../mcp-status.ts";
+import { ModelCallError, ModelTimeoutError } from "./openai-compat-errors.ts";
 import { getLog } from "../../logging.ts";
 import { resolve } from "node:path";
 import { discoverSerenaConfigs } from "../../serena/config.ts";
@@ -157,12 +158,18 @@ export async function executePrompt(
   let lastTurnInputTokens = 0;
   let reportedModel = model;
   let turnCount = 0;
+  let sessionError: ModelCallError | undefined;
 
   // Wire up streaming events
   const unsubscribe = session.on((event: SessionEvent) => {
     switch (event.type) {
       case "assistant.message_delta":
         onProgress?.({ type: "text_delta", text: event.data.deltaContent });
+        break;
+
+      // The SDK throws the message alone; the type and the status are only here.
+      case "session.error":
+        sessionError = new ModelCallError(event.data.message, event.data.statusCode, event.data.errorType);
         break;
 
       case "assistant.turn_start":
@@ -291,7 +298,7 @@ export async function executePrompt(
     timeoutTimer = setTimeout(() => {
       log.error("Copilot SDK timed out after {timeoutMs}ms", { botName: botConfig.name, timeoutMs });
       session.abort().catch(() => {});
-      reject(new Error(`Copilot SDK timed out after ${timeoutMs}ms`));
+      reject(new ModelTimeoutError(timeoutMs, "Copilot SDK"));
     }, timeoutMs);
   });
 
@@ -324,7 +331,7 @@ export async function executePrompt(
     };
   } catch (error) {
     clearTimeout(timeoutTimer!);
-    throw error;
+    throw sessionError && error instanceof Error && error.message === sessionError.message ? sessionError : error;
   } finally {
     unsubscribe();
     // Sessions are per-request throwaways — delete permanently (disk state

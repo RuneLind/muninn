@@ -1,4 +1,5 @@
 import { test, expect, describe, mock } from "bun:test";
+import { classifyFailure } from "./failure.ts";
 import { StreamParser, formatToolDisplayName, isReportIntentTool, extractIntentText, type StreamProgressEvent } from "./stream-parser.ts";
 import { truncateOutput, TOOL_OUTPUT_MAX_BYTES } from "./truncate-output.ts";
 
@@ -264,6 +265,19 @@ describe("StreamParser", () => {
     expect(() => {
       parser.parseLine(JSON.stringify(makeResult({ is_error: true, result: "Rate limited" })));
     }).toThrow("Claude error: Rate limited");
+  });
+
+  test("an error result carries the API's status and the CLI's own word for it", () => {
+    const thrown = (assistant: object[], result: object) => {
+      const parser = new StreamParser();
+      try {
+        for (const e of [...assistant, makeResult({ is_error: true, result: "Something", ...result })]) parser.parseLine(JSON.stringify(e));
+      } catch (e) {
+        return classifyFailure(e);
+      }
+    };
+    expect(thrown([], { api_error_status: 529 })).toBe("busy");
+    expect(thrown([{ ...makeAssistant([{ type: "text", text: "Something" }]), error: "authentication_failed" }], {})).toBe("login");
   });
 
   test("throws if no result event received", () => {

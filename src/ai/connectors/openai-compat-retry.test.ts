@@ -1,9 +1,10 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { configure, reset } from "@logtape/logtape";
 import { executePrompt } from "./openai-compat.ts";
-import { parseRetryAfter, withoutPromptText, type AnswerInterruptedError } from "./openai-compat-errors.ts";
+import { parseRetryAfter, withoutPromptText } from "./openai-compat-errors.ts";
 import { retryClock, RETRY_AFTER_MAX_MS, RETRY_TURN_WAIT_MAX_MS, TurnRetry } from "./openai-compat-retry.ts";
 import { classifyFailure } from "../failure.ts";
+import { ShownText } from "../../core/shown-text.ts";
 import type { StreamProgressEvent } from "../stream-parser.ts";
 import type { BotConfig } from "../../bots/config.ts";
 import type { Config } from "../../config.ts";
@@ -44,7 +45,8 @@ const bot = (over: Partial<BotConfig> = {}) =>
 async function run(steps: UpstreamStep[], over: Partial<BotConfig> = {}) {
   upstream.script(...steps);
   const events: StreamProgressEvent[] = [];
-  const out = await executePrompt(PROMPT, config, bot(over), "Du er en bot.", (e) => void events.push(e)).then(
+  const kept = new ShownText();
+  const out = await executePrompt(PROMPT, config, bot(over), "Du er en bot.", kept.follow((e) => void events.push(e))).then(
     (result) => ({ result, error: undefined }),
     (error: unknown) => ({ result: undefined, error }),
   );
@@ -53,6 +55,8 @@ async function run(steps: UpstreamStep[], over: Partial<BotConfig> = {}) {
     shown: events.flatMap((e) => (e.type === "text_delta" ? [e.text] : [])),
     toolStarts: events.filter((e) => e.type === "tool_start").length,
     requests: upstream.requests.length,
+    /** What the turn keeps of the answer when it fails. */
+    kept: kept.text(),
   };
 }
 
@@ -120,12 +124,19 @@ describe("a model service that is busy or down", () => {
   });
 });
 
+test("the kind is read from the whole error body, before the prompt and the rest of it are taken out", async () => {
+  upstream.script({ status: 400, body: JSON.stringify({ error: { message: `${"x".repeat(5_000)} the prompt is too long for this model` } }) });
+  const error = await executePrompt("why do I see «the prompt is too long for this model»", config, bot()).catch((e) => e);
+  expect((error as Error).message).not.toContain("too long");
+  expect(classifyFailure(error)).toBe("too_long");
+});
+
 describe("a stream that breaks", () => {
-  test("after half the text: no retry, and the error carries what was shown", async () => {
+  test("after half the text: no retry, and what was shown is kept", async () => {
     const r = await run([{ chunks: [textChunk("Hovedstaden "), textChunk("er")], end: "cut" }, answerStep("Oslo")]);
     expect(r.requests).toBe(1);
     expect(r.shown.join("")).toBe("Hovedstaden er");
-    expect((r.error as AnswerInterruptedError).partialText).toBe("Hovedstaden er");
+    expect(r.kept).toBe("Hovedstaden er");
     expect(classifyFailure(r.error)).toBe("interrupted");
     expect((r.error as Error).message).not.toContain("Hovedstaden");
   });
@@ -157,13 +168,20 @@ describe("a stream that breaks", () => {
 
   test("a hidden <think> block cut before its end is not in the kept text", async () => {
     const r = await run([{ chunks: [textChunk("Vent. "), textChunk("<think>hemmelig")], end: "cut" }]);
-    expect((r.error as AnswerInterruptedError).partialText).toBe("Vent.");
+    expect(r.kept).toBe("Vent.");
+  });
+
+  test("a <think> tag that arrives in two pieces hides its reasoning too, and text about the tag is kept", async () => {
+    const split = await run([{ chunks: [textChunk("<th"), textChunk("ink>hemmelig</th"), textChunk("ink>Vent.")], end: "cut" }]);
+    expect(split.kept).toBe("Vent.");
+    const about = await run([{ chunks: [textChunk("Merket <"), textChunk("think> er")], end: "cut" }]);
+    expect(about.kept).toBe("Merket <think> er");
   });
 
   test("a stream that hangs after text ends as a timeout that keeps the text", async () => {
     const r = await run([{ chunks: [textChunk("Hovedstaden")], end: "hang" }], { timeoutMs: 100 });
     expect(classifyFailure(r.error)).toBe("timeout");
-    expect((r.error as AnswerInterruptedError).partialText).toBe("Hovedstaden");
+    expect(r.kept).toBe("Hovedstaden");
     expect(r.requests).toBe(1);
   });
 });
@@ -195,7 +213,7 @@ describe("how a stream ends", () => {
     // The wait before an empty answer is asked for again.
     globalThis.setTimeout = ((fn: () => void, ms?: number) => later(fn, ms === 2_000 ? 0 : ms)) as typeof setTimeout;
     const r = await run([step, answerStep("Oslo")], { model }).finally(() => void (globalThis.setTimeout = later));
-    if (r.error) return `${classifyFailure(r.error)}: ${JSON.stringify((r.error as AnswerInterruptedError).partialText)}`;
+    if (r.error) return `${classifyFailure(r.error)}: ${JSON.stringify(r.kept)}`;
     if (r.toolStarts) return "the tool runs";
     if (r.requests === 1) return `answer: ${JSON.stringify(r.result!.result)}`;
     return waits.length ? "sent again" : "empty, asked again";
@@ -244,7 +262,7 @@ describe("how a stream ends", () => {
     const closed = textChunk("<think>Jeg må slå opp</think>\n");
     expect(await outcome([closed], "no mark", "broken")).toBe('interrupted: ""');
     expect(await outcome([closed, textChunk("Det er ")], "no mark", "broken")).toBe('interrupted: "Det er"');
-    expect(await outcome([think, textChunk("Det er ")], "no mark", "broken")).toBe(`interrupted: ${JSON.stringify("> **Thinking**\n> Jeg må slå opp\n\nDet er")}`);
+    expect(await outcome([think, textChunk("Det er ")], "no mark", "broken")).toBe('interrupted: "Det er"');
   });
 
   test("a server that never closes a finished stream still gives its answer, at the time limit", async () => {

@@ -4,7 +4,11 @@
  * next turn sends to the model.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
+import { rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Hono } from "hono";
+import { testTempDirSync } from "../test/temp-dir.ts";
 import { setupTestDb } from "../test/setup-db.ts";
 import { getDb } from "../db/client.ts";
 import { deleteThreadById, switchThread } from "../db/threads.ts";
@@ -129,6 +133,65 @@ describe("a failed turn", () => {
     expect((await listed(conv.id, thread.id))[1]!.text).toBe(live[1]!);
   });
 
+  const stored = async (threadId: string) =>
+    (await getDb()`SELECT source, content FROM messages WHERE thread_id = ${threadId} AND role = 'assistant' ORDER BY created_at`).map((r) => ({ ...r }));
+  /** A model round: reasoning, then text, then a tool call. */
+  const round = (text: string): UpstreamStep => ({ chunks: [{ choices: [{ delta: { reasoning: "Jeg må tenke" } }] }, textChunk(text), toolCallChunk("lookup")] });
+
+  test.each<[string, string, UpstreamStep, string]>([
+    ["cut off in its last round", "interrupted", { chunks: [{ choices: [{ delta: { reasoning: "Og mer" } }] }, textChunk("Andre del")], end: "cut" }, "Første del av svaret.\n\nMidten.\n\nAndre del\n\n"],
+    ["refused in its last round", "busy", { status: 429, body: PROVIDER_JSON }, "Første del av svaret.\n\nMidten.\n\n"],
+  ])("a turn %s keeps the text of every round, without reasoning or tool lines", async (_, kind, last, kept) => {
+    const { conv, thread, live } = await webTurn("Forklar", [round("Første del av svaret."), round("Midten."), last]);
+    expect(await stored(thread.id)).toEqual([{ source: `failure:${kind}`, content: `${kept}${FAILURE_SENTENCES[kind as "busy"].nb}` }]);
+    expect(live).toHaveLength(2);
+    expect((await listed(conv.id, thread.id))[1]!.text).toBe(live[1]!);
+  });
+
+  test("a turn that succeeds stores its last round only, with the reasoning quoted", async () => {
+    const { thread } = await webTurn("Forklar", [round("Jeg slår opp."), answerStep("Svaret")]);
+    expect(await stored(thread.id)).toEqual([{ source: null, content: "Svaret" }]);
+  });
+
+  describe("on claude-cli", () => {
+    const delta = (text: string) => ({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text } } });
+    const toolUse = { type: "assistant", message: { model: "m", content: [{ type: "text", text: "Første del." }, { type: "tool_use", id: "t1", name: "Read", input: {} }] } };
+    const path = process.env.PATH;
+    afterEach(() => void (process.env.PATH = path));
+
+    /** One web turn with a `claude` that prints `lines` and then runs `after`. */
+    async function cliTurn(lines: object[], after: string, timeoutMs: number) {
+      const dir = testTempDirSync(join(tmpdir(), "fake-claude-"));
+      writeFileSync(join(dir, "out.ndjson"), lines.map((l) => `${JSON.stringify(l)}\n`).join(""));
+      writeFileSync(join(dir, "claude"), `#!/bin/sh\ncat '${dir}/out.ndjson'\n${after}\n`, { mode: 0o755 });
+      process.env.PATH = `${dir}:${path}`;
+      const thread = await switchThread(USER, "ivar", "cli");
+      const conv = await chatState.findOrCreateBotConversation({ botName: "ivar", userId: USER });
+      conv.messages = [];
+      await processChatMessage(conv.id, "Forklar", { ...bot, dir, connector: "claude-cli", timeoutMs }, config, thread.id, undefined, undefined, true);
+      rmSync(dir, { recursive: true, force: true });
+      return { live: conv.messages.map((m) => m.text), stored: await stored(thread.id) };
+    }
+
+    test("a turn that runs out of time keeps the text shown", async () => {
+      const r = await cliTurn([delta("Første "), delta("del."), toolUse, delta("Andre **del**")], "exec sleep 5", 1_500);
+      expect(r.stored).toEqual([{ source: "failure:timeout", content: `Første del.\n\nAndre **del**\n\n${FAILURE_SENTENCES.timeout.nb}` }]);
+      expect(r.live[1]).toContain("<strong>del</strong>");
+    });
+
+    test("a message sent again after a break is kept once", async () => {
+      const start = { type: "stream_event", event: { type: "message_start", message: {} } };
+      const abandoned = { type: "stream_event", event: { type: "message_stop" }, abandoned_blocks: { from_block_index: 0 } };
+      const r = await cliTurn([start, delta("Halvt "), abandoned, start, delta("Halvt svar")], "exec sleep 5", 1_500);
+      expect(r.stored[0]!.content).toBe(`Halvt svar\n\n${FAILURE_SENTENCES.timeout.nb}`);
+    });
+
+    test("a turn that hits the usage limit keeps the text, and the sentence has the reset time", async () => {
+      const r = await cliTurn([delta("Første del."), toolUse, { type: "result", is_error: true, api_error_status: 429, result: "You've hit your limit · resets 3pm (Europe/Oslo)" }], "exit 1", 10_000);
+      expect(r.stored).toEqual([{ source: "failure:limit", content: "Første del.\n\nBruksgrensen for modelltjenesten er nådd. Den nullstilles kl. 15.00. Det hjelper ikke å prøve igjen før den nullstilles eller heves." }]);
+    });
+  });
+
   test("never reaches the next turn's prompt, the history reads or the autorespond count", async () => {
     const { thread } = await webTurn("Første spørsmål", [{ chunks: [textChunk("Halvt svar")], end: "cut" }]);
     await webTurn("Andre spørsmål", [answerStep("Helt svar")]);
@@ -179,7 +242,8 @@ describe("a failed turn", () => {
         if (said.length === 1) throw new Error("socket gone at /Users/x");
       },
     });
-    expect(said[1]).toContain(FAILURE_SENTENCES.other.nb);
+    expect(said).toHaveLength(2);
+    expect(said[1]).toBe(FAILURE_SENTENCES.other.nb);
     expect((await getSimMessages(USER, "ivar", "web", 50, thread.id)).map((m) => m.content)).toEqual(["Hei", "Svaret"]);
   });
 

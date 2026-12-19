@@ -1,6 +1,7 @@
 import type { BotConfig } from "../../bots/config.ts";
 import type { StreamProgressCallback } from "../stream-parser.ts";
 import { getLog } from "../../logging.ts";
+import { httpFailure } from "../failure.ts";
 import {
   AnswerInterruptedError,
   ModelConnectionError,
@@ -96,6 +97,7 @@ export async function doStreamRequest(
       response.status,
       withoutPromptText(errorBody, body.messages).slice(0, 500),
       parseRetryAfter(response.headers.get("retry-after")),
+      httpFailure(response.status, errorBody),
     );
   }
 
@@ -189,7 +191,7 @@ export async function doStreamRequest(
                 // When visible content arrives after dedicated reasoning, add separator
                 if (reasoningStreamStarted && !reasoningEnded && delta.content.trim()) {
                   reasoningEnded = true;
-                  onProgress({ type: "text_delta", text: "\n\n---\n\n" });
+                  onProgress({ type: "text_delta", text: "\n\n---\n\n", reasoning: true });
                 }
                 onProgress({ type: "text_delta", text: delta.content });
               }
@@ -201,7 +203,7 @@ export async function doStreamRequest(
                 // Separator when transitioning from <think> to visible content after reasoning
                 if (reasoningStreamStarted && !reasoningEnded) {
                   reasoningEnded = true;
-                  onProgress({ type: "text_delta", text: "\n\n---\n\n" });
+                  onProgress({ type: "text_delta", text: "\n\n---\n\n", reasoning: true });
                 }
                 onProgress({ type: "text_delta", text: after });
               }
@@ -215,9 +217,9 @@ export async function doStreamRequest(
             // Stream thinking text in real-time so user sees the model's thought process
             if (!reasoningStreamStarted) {
               reasoningStreamStarted = true;
-              onProgress({ type: "text_delta", text: "*Thinking...*\n\n" });
+              onProgress({ type: "text_delta", text: "*Thinking...*\n\n", reasoning: true });
             }
-            onProgress({ type: "text_delta", text: reasoning });
+            onProgress({ type: "text_delta", text: reasoning, reasoning: true });
           }
 
           // Tool calls from the model
@@ -261,9 +263,7 @@ export async function doStreamRequest(
   } catch (error) {
     const broken = brokenBy(error);
     if (!shown) throw broken;
-    // Reasoning alone is not the start of an answer, so nothing of it is kept.
-    const text = rawText.replace(/<think>[\s\S]*?(?:<\/think>|$)/g, "").trim();
-    throw new AnswerInterruptedError(text && composeAnswer(text, reasoningText), broken);
+    throw new AnswerInterruptedError(rawText.length + reasoningText.length, broken);
   } finally {
     reader.releaseLock();
     clearTimeout(timeoutTimer);

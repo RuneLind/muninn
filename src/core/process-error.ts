@@ -3,9 +3,8 @@ import type { Platform } from "../types.ts";
 import { activityLog } from "../observability/activity-log.ts";
 import { agentStatus } from "../observability/agent-status.ts";
 import { saveMessage } from "../db/messages.ts";
-import { classifyFailure } from "../ai/failure.ts";
-import { failureSentence } from "../ai/failure-text.ts";
-import { AnswerInterruptedError } from "../ai/connectors/openai-compat-errors.ts";
+import { describeFailure } from "../ai/failure.ts";
+import { failureSentence, type Failure } from "../ai/failure-text.ts";
 import type { MuninnProfile } from "../config.ts";
 import { getLog } from "../logging.ts";
 import { extractChannelPosts, formatForPlatform } from "./response-handler.ts";
@@ -33,6 +32,8 @@ export interface ProcessErrorParams {
   fromModel: boolean;
   /** The answer is already stored (the failure came after it), so none is added. */
   answerStored: boolean;
+  /** What the turn had shown of its answer (`ShownText`). */
+  shownText: string;
 }
 
 /**
@@ -59,7 +60,8 @@ export async function handleProcessError(params: ProcessErrorParams): Promise<vo
   const elapsed = Math.round(tracer.totalMs());
   const lastPhase = lastCompletedPhase(s);
 
-  const kind = params.fromModel ? classifyFailure(error) : "other";
+  const failure: Failure = params.fromModel ? describeFailure(error) : { kind: "other" };
+  const { kind } = failure;
 
   // The error is a property, never part of the template: the braces of a JSON
   // error body would be read as placeholders.
@@ -73,9 +75,10 @@ export async function handleProcessError(params: ProcessErrorParams): Promise<vo
   });
   activityLog.push("error", errorMessage, { userId, username, botName });
 
-  // A channel post in a cut-off answer is not sent, so it is not shown as text either.
-  const partial = error instanceof AnswerInterruptedError ? extractChannelPosts(error.partialText).cleanText : "";
-  const content = [partial, failureSentence(kind, profile)].filter(Boolean).join("\n\n");
+  // A channel post in a cut-off answer is not sent, so it is not shown as text
+  // either. A stored answer has its own row and may have been sent already.
+  const partial = params.answerStored ? "" : extractChannelPosts(params.shownText).cleanText;
+  const content = [partial, failureSentence(failure, profile)].filter(Boolean).join("\n\n");
   if (!params.answerStored) {
     // Refused when the thread was deleted during the turn (its foreign key), which is right.
     await saveMessage({ userId, botName, username, role: "assistant", content, platform, threadId, traceId: tracer.traceId, failure: kind }).catch((err) => {

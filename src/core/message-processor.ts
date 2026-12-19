@@ -18,6 +18,7 @@ import { assemblePrompt } from "./prompt-assembly.ts";
 import { attachToolSpans } from "./tool-spans.ts";
 import { logRequestTiming } from "./timing-log.ts";
 import { handleProcessError } from "./process-error.ts";
+import { ShownText } from "./shown-text.ts";
 import { pushActiveTurn, popActiveTurn, runInActiveTurn } from "../hivemind/active-turn.ts";
 
 // Re-export extractChannelPosts so existing consumers don't break
@@ -190,6 +191,7 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
   // answer was stored before something after it did.
   let inModelCall = false;
   let answerStored = false;
+  const shownText = new ShownText();
 
   // The request is now tracked in agent-status. Everything from here — DB save,
   // prompt assembly, connector call — runs inside the try so any failure routes
@@ -227,10 +229,10 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
     const effectiveTimeout = botConfig.timeoutMs ?? config.claudeTimeoutMs;
     log.info("Calling {connector} (model: {model}, timeout: {timeout}ms)...", { ...props, connector: connectorLabel, model: effectiveModel, timeout: effectiveTimeout });
     t.start("claude", { connector: connectorType, requestedModel: effectiveModel });
-    const progressCallback = buildProgressCallback(
+    const progressCallback = shownText.follow(buildProgressCallback(
       { onTextDelta, onIntent, onToolStatus, onToolEnd, onUsageProgress, setStatus },
       requestId,
-    );
+    ));
     // The connector call runs BOUND to this turn. Everything downstream of it —
     // the shared tool-result tail, the claude-cli stream parser — inherits the
     // async context, which is how a knowledge search gets filed against the
@@ -406,6 +408,7 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
       profile: config.profile,
       fromModel: inModelCall,
       answerStored,
+      shownText: shownText.text(),
     });
     return undefined;
   } finally {

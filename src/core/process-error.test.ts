@@ -45,6 +45,7 @@ function callParams(over: Partial<Parameters<typeof handleProcessError>[0]> = {}
     logProps: baseProps,
     fromModel: true,
     answerStored: false,
+    shownText: "",
     ...over,
   };
 }
@@ -143,7 +144,7 @@ describe("handleProcessError", () => {
 
     test("an error from outside the model call is never blamed on the model service", async () => {
       const say = mock(async (_: string) => {});
-      const error = new Error("password authentication failed for user \"muninn\"");
+      const error = new Error("Not logged in · Please run /login");
       await handleProcessError(callParams({ error, say, fromModel: false }));
       await handleProcessError(callParams({ error, say, fromModel: true }));
       expect(say.mock.calls.map(([m]) => m)).toEqual([FAILURE_SENTENCES.other.en, FAILURE_SENTENCES.login.en]);
@@ -151,9 +152,38 @@ describe("handleProcessError", () => {
 
     test("a half-written channel post in the kept text is not shown as an answer", async () => {
       const say = mock(async (_: string) => {});
-      const error = new AnswerInterruptedError('Poster nå.\n<slack-post channel="#x">\nHalv', new Error("closed"));
-      await handleProcessError(callParams({ error, say }));
+      const error = new AnswerInterruptedError(1, new Error("closed"));
+      await handleProcessError(callParams({ error, say, shownText: 'Poster nå.\n<slack-post channel="#x">\nHalv' }));
       expect(say.mock.calls[0]![0]).toBe(`Poster nå.\n\n${FAILURE_SENTENCES.interrupted.en}`);
+    });
+
+    test.each([
+      ["You've hit your limit · resets 3pm (Europe/Oslo)", "It resets at 3pm.", "Den nullstilles kl. 15.00."],
+      ["You've hit your session limit · resets 4:50am (Europe/Oslo)", "It resets at 4:50am.", "Den nullstilles kl. 04.50."],
+      ["You've hit your weekly limit · resets 12am (Etc/UTC)", "It resets at 12am UTC.", "Den nullstilles kl. 00.00 UTC."],
+      ["You've hit your weekly limit · resets Dec 20, 12pm (Europe/Oslo)", "It resets December 20 at 12pm.", "Den nullstilles 20. desember kl. 12.00."],
+      ["You've hit your monthly limit · resets Jan 2, 2027, 3:30pm (Europe/Oslo)", "It resets January 2, 2027 at 3:30pm.", "Den nullstilles 2. januar 2027 kl. 15.30."],
+      ["API Error: 400 You have reached your specified API usage limits. You will regain access on 2027-01-01 at 00:00 UTC.", "It resets January 1, 2027 at 12am UTC.", "Den nullstilles 1. januar 2027 kl. 00.00 UTC."],
+    ])("a used-up limit says when it resets: %s", async (text, en, nb) => {
+      const say = mock(async (_: string) => {});
+      for (const profile of ["default", "nais"] as const) await handleProcessError(callParams({ error: new Error(`Claude error: ${text}`), say, profile }));
+      expect(say.mock.calls.map(([m]) => m)).toEqual([
+        `The usage limit for the model service has been reached. ${en} Trying again before it resets or is raised will not help.`,
+        `Bruksgrensen for modelltjenesten er nådd. ${nb} Det hjelper ikke å prøve igjen før den nullstilles eller heves.`,
+      ]);
+    });
+
+    test.each([
+      "You've hit your limit · resets 3pm-ish for alice@example.test",
+      "You've hit your limit · resets 25pm",
+      "You've hit your limit · resets 3:75pm",
+      "You've hit your limit · resets Dec 45, 3pm",
+      "You've hit your limit · resets when projects/secret-project is funded",
+      "Credit balance is too low",
+    ])("a reset time that is not a plain time is left out: %s", async (text) => {
+      const say = mock(async (_: string) => {});
+      await handleProcessError(callParams({ error: new Error(`Claude error: ${text}`), say }));
+      expect(say.mock.calls[0]![0]).toBe("The usage limit for the model service has been reached. Trying again before it resets or is raised will not help.");
     });
 
     test("the sentence is sent even when it cannot be stored", async () => {

@@ -1,10 +1,20 @@
 /**
  * What a user reads when a turn fails: one sentence per kind, and nothing from
- * the provider. `classifyFailure` (`failure.ts`) picks the kind from an error.
+ * the provider. `describeFailure` (`failure.ts`) picks the kind from an error.
  */
 import { resolveServingProfile, type MuninnProfile } from "../config.ts";
 
+/** Ends every sentence about a used-up limit, with or without its reset time. */
+const LIMIT_END = {
+  nb: "Det hjelper ikke å prøve igjen før den nullstilles eller heves.",
+  en: "Trying again before it resets or is raised will not help.",
+};
+
 export const FAILURE_SENTENCES = {
+  limit: {
+    nb: `Bruksgrensen for modelltjenesten er nådd. ${LIMIT_END.nb}`,
+    en: `The usage limit for the model service has been reached. ${LIMIT_END.en}`,
+  },
   busy: {
     nb: "Modelltjenesten har for mye å gjøre akkurat nå. Vent et minutt og prøv igjen.",
     en: "The model service is busy right now. Wait a minute and try again.",
@@ -37,12 +47,49 @@ export const FAILURE_SENTENCES = {
 
 export type FailureKind = keyof typeof FAILURE_SENTENCES;
 
-/** Bokmål on the shared (`nais`) instance, English elsewhere. */
-export function failureSentence(kind: FailureKind, profile: MuninnProfile = resolveServingProfile()): string {
-  return FAILURE_SENTENCES[kind][profile === "nais" ? "nb" : "en"];
+/** When a used-up limit resets, on the clock of the machine that said it, or in UTC. */
+export interface ResetTime {
+  year?: number;
+  /** 0-11. Set together with `day`. */
+  month?: number;
+  day?: number;
+  hour: number;
+  minute: number;
+  utc: boolean;
 }
 
-const ALL_SENTENCES: readonly string[] = Object.values(FAILURE_SENTENCES).flatMap((s) => [s.nb, s.en]);
+export interface Failure {
+  kind: FailureKind;
+  /** Only for `limit`, when the service said it. */
+  resets?: ResetTime;
+}
+
+const MONTH_NAMES = {
+  nb: ["januar", "februar", "mars", "april", "mai", "juni", "juli", "august", "september", "oktober", "november", "desember"],
+  en: ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"],
+};
+
+function resetSentence(t: ResetTime, lang: "nb" | "en"): string {
+  const month = t.month === undefined ? undefined : MONTH_NAMES[lang][t.month];
+  const utc = t.utc ? " UTC" : "";
+  const minute = String(t.minute).padStart(2, "0");
+  if (lang === "nb") {
+    const date = month ? `${t.day}. ${month} ${t.year ? `${t.year} ` : ""}` : "";
+    return `Den nullstilles ${date}kl. ${String(t.hour).padStart(2, "0")}.${minute}${utc}.`;
+  }
+  const date = month ? `${month} ${t.day}${t.year ? `, ${t.year}` : ""} ` : "";
+  return `It resets ${date}at ${t.hour % 12 || 12}${t.minute ? `:${minute}` : ""}${t.hour < 12 ? "am" : "pm"}${utc}.`;
+}
+
+/** Bokmål on the shared (`nais`) instance, English elsewhere. */
+export function failureSentence(failure: FailureKind | Failure, profile: MuninnProfile = resolveServingProfile()): string {
+  const { kind, resets } = typeof failure === "string" ? { kind: failure, resets: undefined } : failure;
+  const lang = profile === "nais" ? "nb" : "en";
+  const sentence = FAILURE_SENTENCES[kind][lang];
+  return resets ? sentence.replace(LIMIT_END[lang], `${resetSentence(resets, lang)} ${LIMIT_END[lang]}`) : sentence;
+}
+
+const ALL_SENTENCES: readonly string[] = [...Object.values(FAILURE_SENTENCES), LIMIT_END].flatMap((s) => [s.nb, s.en]);
 
 /** Does this message end with a failure sentence? For history read back from a
  *  platform (a Slack thread), where no stored mark follows the text. */

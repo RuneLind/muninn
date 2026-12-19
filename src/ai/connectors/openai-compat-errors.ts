@@ -1,5 +1,6 @@
-/** The ways an OpenAI-compatible request fails, as types: the retry, the
- *  authorizer and the user's sentence each decide on the class, never on text. */
+/** The ways a model call fails, as types: the retry, the authorizer and the
+ *  user's sentence decide on the class and the status before any text. */
+import type { Failure } from "../failure-text.ts";
 
 /**
  * An HTTP status the API answered with, carried as a TYPE rather than only
@@ -16,9 +17,25 @@ export class OpenAiCompatHttpError extends Error {
     readonly bodyHead: string,
     /** The server's `Retry-After`, in ms. */
     readonly retryAfterMs?: number,
+    /** Read from the whole body, of which `bodyHead` is only a part. */
+    readonly failure?: Failure,
   ) {
     super(`OpenAI-compat API error ${status}: ${bodyHead}`);
     this.name = "OpenAiCompatHttpError";
+  }
+}
+
+/** An error the Claude CLI or an SDK reported, with what it said beside the text. */
+export class ModelCallError extends Error {
+  constructor(
+    message: string,
+    /** The API's HTTP status. */
+    readonly status?: number,
+    /** Claude's `error` word or Copilot's `errorType`. */
+    readonly reason?: string,
+  ) {
+    super(message);
+    this.name = "ModelCallError";
   }
 }
 
@@ -31,17 +48,17 @@ export class ModelConnectionError extends Error {
 }
 
 export class ModelTimeoutError extends Error {
-  constructor(timeoutMs: number) {
-    super(`OpenAI-compat request timed out after ${timeoutMs}ms`);
+  constructor(timeoutMs: number, who = "OpenAI-compat request") {
+    super(`${who} timed out after ${timeoutMs}ms`);
     this.name = "ModelTimeoutError";
   }
 }
 
-/** The stream ended early after some of it had been shown. `partialText` is kept
- *  for the user and stays out of `message`, which is logged. */
+/** The stream ended early after some of it had been shown. The text itself is
+ *  kept by `ShownText` (`src/core/shown-text.ts`), not here: this is logged. */
 export class AnswerInterruptedError extends Error {
-  constructor(readonly partialText: string, cause: Error) {
-    super(`The answer stopped after ${partialText.length} characters: ${cause.message}`, { cause });
+  constructor(shownChars: number, cause: Error) {
+    super(`The answer stopped after ${shownChars} characters: ${cause.message}`, { cause });
     this.name = "AnswerInterruptedError";
   }
 }
