@@ -101,8 +101,9 @@ export interface RailWikiFacts {
   /** Work map P4: page key → its effort (`railEffortIndex`), or null/absent on
    *  a wiki with no map (or before the map has loaded). */
   efforts?: ReadonlyMap<string, RailEffort> | null;
-  /** X1: the map GET for this run time failed, so `efforts` will not arrive and
-   *  `group by effort` draws Work threads instead of waiting for it. */
+  /** X1: the map GET for this run time failed. With no `efforts` (no earlier
+   *  body of the run to draw) `group by effort` then draws Work threads instead
+   *  of waiting for it. */
   effortMapFailed?: boolean;
   /** The map's run time: a page newer than it that no effort holds is «Not
    *  in an effort yet» in the Efforts tab (rail tabs PR 1). */

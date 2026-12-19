@@ -326,7 +326,7 @@ import {
   renderEffort,
   type EffortDeps,
 } from "./wiki-effort-controller.ts";
-import { getWorkMap, headCardMap, workMapFetchFor } from "./wiki-work-map-cache.ts";
+import { getWorkMap, headCardMap, retryFailedMap, workMapFetchFor } from "./wiki-work-map-cache.ts";
 import { areaFromUrl, areasOverviewSlotHtml, handleAreasClick, initAreas, pageAreasLineFor, renderArea, repaintArea, setAreasListing, type AreasDeps } from "./wiki-areas-controller.ts";
 import { AREA_PARAM } from "./wiki-areas.ts";
 import { handleQuizClick, handleQuizInput, initQuiz, quizFromUrl, renderQuiz, setQuizListing, type QuizDeps } from "./wiki-quiz-controller.ts";
@@ -2404,6 +2404,8 @@ function handlePagesResponse(
     onMirror: paintMirrorFromListing,
   });
   if (outcome === "apply") applyPagesResponse({ data, fingerprint });
+  // Also for an unchanged listing, which repaints nothing.
+  if (outcome !== "stale") retryFailedMap(withWiki, renderList);
   // Returned for the ONE caller that must know: a write's own refetch, where
   // `defer`/`empty`/`stale`/`unchanged` all mean the screen still shows the
   // listing from before the write.

@@ -914,6 +914,40 @@ test.describe("Wiki rail: tabs", () => {
       expect(gate.held).toHaveLength(0);
     });
 
+    test("a map GET that fails once is sent again at the next listing refresh, though the listing is the same, and never by a repaint", async ({ page }) => {
+      await writeFile(file(), JSON.stringify(PREVIEW), "utf8");
+      await page.clock.install();
+      await open(page, NEXT);
+      await page.setViewportSize({ width: 1400, height: 430 });
+      await tab(page, "earlier").click();
+      await chip(page, "preview").click();
+      const list = page.locator("#wikiList");
+      const toggle = heading(page, "kite").locator("button");
+      let maps = 0;
+      await page.route("**/api/wiki/work-map?*", (route) => (++maps === 1 ? route.fulfill({ status: 500, body: "{}" }) : route.continue()));
+      let listings = 0;
+      page.on("response", (r) => { if (r.url().includes("/api/wiki/pages")) listings++; });
+      await writeFile(file(), JSON.stringify(PREVIEW).replace("Moss garden", "Moss bed"), "utf8");
+      await refresh(page);
+      await expect.poll(() => maps).toBe(1);
+      // Repaints of the reader's own: the old body, and no GET.
+      for (const c of ["none", "preview"]) await chip(page, c).click();
+      await expect(heading(page, "moss")).toContainText("Moss garden");
+      expect(maps).toBe(1);
+
+      await toggle.focus();
+      await list.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+      const top = await list.evaluate((el) => el.scrollTop);
+      expect(top).toBeGreaterThan(50);
+      await refresh(page);
+      await expect(heading(page, "moss")).toContainText("Moss bed");
+      expect([await list.evaluate((el) => el.scrollTop), await toggle.evaluate((el) => el === document.activeElement)]).toEqual([top, true]);
+      expect([maps, listings]).toEqual([2, 2]);
+      await refresh(page);
+      await expect.poll(() => listings).toBe(3);
+      expect(maps).toBe(2);
+    });
+
     test("a preview that is written while the Efforts tab is read: the tab never goes and its heading keeps the focus", async ({ page }) => {
       await page.clock.install();
       await open(page, NEXT);

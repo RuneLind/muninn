@@ -29,8 +29,8 @@ let workMapCache: CachedMap | null = null;
 /** The map GET in flight and the run time it was started for: a repaint while
  *  it runs (a facet change, an adopt) waits on it instead of sending another. */
 let effortMapFetch: (MapTimes & { done: Promise<WorkMapGet> }) | null = null;
-/** The run time whose map GET failed for the rail, so a repaint does not
- *  re-fetch on every render; a new run time (or a reload) tries again. */
+/** The times whose map GET failed for the rail, so a repaint does not re-fetch
+ *  on every render; moved times, a reload or {@link retryFailedMap} try again. */
 let railMapFailed: MapTimes | null = null;
 /** The run time the rail is waiting on a map GET for (one listener per GET). */
 let railMapPending: MapTimes | null = null;
@@ -128,6 +128,31 @@ export function adoptIfNewer(body: WorkMapGetBody): boolean {
   return true;
 }
 
+/** Send (or join) the rail's GET for `times`, one listener per GET. It repaints
+ *  when it lands or fails, unless the listing has left those times. */
+function fetchForRail(times: MapTimes, withWiki: (url: string) => string, repaint: () => void): void {
+  if (sameTimes(railMapPending, times)) return;
+  railMapPending = times;
+  const settle = () => {
+    if (railMapPending === times) railMapPending = null;
+  };
+  workMapFetchFor(times.runAt, withWiki)
+    .then((r) => {
+      settle();
+      if (!isCurrent(times)) return;
+      // X1: a failed GET repaints too. With no body of this run to draw, the rail
+      // then stops waiting and draws Work threads; else it keeps that body.
+      if (!r.ok || !r.body?.map) railMapFailed = times;
+      repaint();
+    })
+    .catch(() => {
+      settle();
+      if (!isCurrent(times)) return;
+      railMapFailed = times;
+      repaint();
+    });
+}
+
 /**
  * The rail's effort index (P4), or null: no map on this wiki, or none of this
  * run loaded (the GET starts here and `repaint` runs when it lands, so Activity
@@ -144,27 +169,7 @@ export function railEffortsIndex(
 ): Map<string, RailEffort> | null {
   const runAt = getWorkMapRunAt();
   if (runAt === null) return null;
-  const times = timesAt(runAt);
-  if (!currentWorkMap() && getRailMapFailedAt() !== runAt && !sameTimes(railMapPending, times)) {
-    railMapPending = times;
-    const settle = () => {
-      if (railMapPending === times) railMapPending = null;
-    };
-    workMapFetchFor(runAt, withWiki)
-      .then((r) => {
-        settle();
-        if (!isCurrent(times)) return;
-        // X1: a failed GET repaints too, so the rail stops waiting and draws Work threads.
-        if (!r.ok || !r.body?.map) railMapFailed = times;
-        repaint();
-      })
-      .catch(() => {
-        settle();
-        if (!isCurrent(times)) return;
-        railMapFailed = times;
-        repaint();
-      });
-  }
+  if (!currentWorkMap() && getRailMapFailedAt() !== runAt) fetchForRail(timesAt(runAt), withWiki, repaint);
   const body = drawnWorkMap()?.body;
   if (!body) return null;
   if (railEffortMemo?.body !== body || railEffortMemo.pages !== pages) {
@@ -177,6 +182,18 @@ export function railEffortsIndex(
     };
   }
   return railEffortMemo.index;
+}
+
+/** For each listing response: when the rail draws a body whose newer one failed
+ *  to load, ask once more, or draw the newer one if another reader of the cache
+ *  has loaded it since. No repaint calls this, so a GET that keeps failing is
+ *  sent once per refresh. With no body of this run the failure stands. */
+export function retryFailedMap(withWiki: (url: string) => string, repaint: () => void): void {
+  const runAt = getWorkMapRunAt();
+  if (runAt === null || getRailMapFailedAt() !== runAt || !drawnWorkMap()) return;
+  railMapFailed = null;
+  if (currentWorkMap()) repaint();
+  else fetchForRail(timesAt(runAt), withWiki, repaint);
 }
 
 /** What the tabs draw of the earlier list, beside the index the last

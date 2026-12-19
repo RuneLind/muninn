@@ -957,8 +957,8 @@ export function renderList(cause: "storage" | "local" = "local"): void {
       earlierError: !!efforts && !!drawnWorkMap()?.body.earlierError,
       preview,
       previewError: !!efforts && !!drawnWorkMap()?.body.earlierPreviewError,
-      // X1: a failed GET is not retried for this run time, so the rail draws
-      // Work threads instead of waiting for it.
+      // X1: no repaint retries a failed GET, so with no body of this run to draw
+      // the rail draws Work threads instead of waiting for it.
       effortMapFailed: getWorkMapRunAt() !== null && getRailMapFailedAt() === getWorkMapRunAt(),
       mapRunAtMs: getWorkMapRunAt(),
     },
