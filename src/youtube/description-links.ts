@@ -235,7 +235,7 @@ export function isRepoUrl(url: URL): boolean {
 
 // --- URL extraction --------------------------------------------------------
 
-const URL_RE = /https?:\/\/[^\s<>"'`]+/g;
+export const URL_RE = /https?:\/\/[^\s<>"'`]+/g;
 const TRAILING_PUNCT = new Set([".", ",", ";", ":", "!", "?", "'", '"', "”", "’", "»", "*", "。", "，", "、", "！", "？", "：", "；"]);
 /** Closers stripped only when unbalanced, with their openers. */
 const CLOSERS: Record<string, string> = { ")": "(", "]": "[", "）": "（", "」": "「", "』": "『", "】": "【", "〉": "〈", "》": "《" };

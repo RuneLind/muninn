@@ -15,6 +15,7 @@
 | `goals.ts` | Goal CRUD with status tracking |
 | `scheduled-tasks.ts` | Scheduled task CRUD (cron + interval styles) |
 | `watchers.ts` | Watcher CRUD with dedup tracking (`lastNotifiedIds`) |
+| `held-alerts.ts` | The digest queue: hold, claim, release, mark sent or failed, link to the stored digest, links already listed, owners with rows due. Hold never fails for what a model wrote in an alert. Every write after a claim matches on `(id, claimed_at)` and an open row, so a late answer changes nothing a later tick closed, and locks its rows in id order first; `claimed_at` is the database clock in whole ms, because it travels through TypeScript as epoch ms |
 | `activity.ts` | Activity log persistence. ⚠️ `metadata` goes in via **`sql.json(...)`**, never `JSON.stringify(...)` — the string form is encoded a SECOND time on its way into the jsonb column, so every row held a JSON *string* scalar and every `metadata->>'key'` read matched nothing (`getActivityForJob`'s `watcherId`, and the `metadata->>'audit'` key `src/auth/audit.ts` documents as the way to find an admin-audit row). Migration **074** repairs the historical rows in place — row by row with a per-row exception handler, so one payload whose inner text is not valid JSON cannot abort the migration for every instance carrying it |
 | `traces.ts` | Trace span storage, waterfall queries, tool usage stats |
 | `connectors.ts` | Named AI connector configurations (DB-persisted) |
@@ -106,6 +107,7 @@ What a deleted message does to the rows that name it. A new reference to `messag
 | `memories.source_message_id` | SET NULL; the memory stays, text included. A later delete of its thread no longer finds it, and nothing else in the product deletes it |
 | `goals.source_message_id` | SET NULL |
 | `wiki_discuss_turns.user_message_id`, `.assistant_message_id` | SET NULL; the turn keeps its own `question` and `answer` text |
+| `held_alerts.message_id` | SET NULL; the row keeps its own text |
 | `message_feedback.message_id` | CASCADE |
 | `jira_drafts.message_id` (no FK) | may name a deleted message until the draft's own delete |
 
@@ -118,6 +120,7 @@ Not deleted by the window, and able to carry chat text. The last column: can an 
 | `scheduled_tasks` | `title`, `prompt`, until the task is removed | no |
 | `interest_profiles.profile` | distilled from goals and memories; overwritten, never deleted | no |
 | `wiki_discuss_turns` | `question`, `answer`, and `selection` (the page text asked about) | no |
+| `held_alerts` | `sender`, `subject`, `headline`, `body`: the watcher alert a digest message is built from; never deleted | no |
 | `threads` | `name`, `description`, as long as the thread | yes |
 | `dev_run_events.text`, `dev_run_handoffs.last_message` | a peer agent's notes | no |
 | `research_citations.question`, no thread | asked on `/research` or a wiki's Ask; never deleted | no |
@@ -185,6 +188,7 @@ Test files are co-located: `messages.test.ts`, `memories.test.ts`, `threads.test
 | `goals` | user_id, bot_name, title, status, deadline | Active goal tracking |
 | `scheduled_tasks` | user_id, bot_name, schedule_hour/minute/days/interval_ms | Cron or interval scheduling |
 | `watchers` | user_id, bot_name, interval_ms, last_notified_ids | Background monitors with dedup |
+| `held_alerts` | bot_name, user_id, watcher_id, alert_id, claimed_at, sent_at, failed_at, placement | Watcher alerts waiting for a digest (migration 099), unique on (watcher_id, alert_id). Nothing writes it yet |
 | `traces` | id, parent_id, name, attributes (JSONB) | Span hierarchy for request tracing |
 | `connectors` | id, name, connector_type, model, base_url, effort | Named AI connector configurations, unique on (type, model, base_url, effort) with NULLs as `''`. The boot seed (`ensureCopilotConnector`) and `scripts/seed-connectors.ts` insert only `WHERE NOT EXISTS` a row with the same type, model and base_url at ANY effort, so a user's effort on a seeded row does not grow a NULL-effort twin; a user can still create effort variants. `effort` (migration 084) overrides the bot's on a thread pinned to the connector; `thinking_max_tokens` is ignored on adaptive-thinking models |
 
