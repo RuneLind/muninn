@@ -53,7 +53,7 @@ AiConnector = (prompt, config, botConfig, systemPrompt?, onProgress?) => Promise
 
 The retry sequence itself is `requestWithRefresh` in that file, not a closure inside the connector, so there is exactly ONE implementation: the connector calls it and so does `scripts/smoke-vertex.ts --probe=refresh`. A probe with its own copy would stay green with the shipped retry broken.
 
-Supporting files: `copilot-mcp.ts` (MCP config → Copilot shape), `claude-sdk-mcp.ts` (MCP config → Agent SDK shape — strips per-server `cwd` since the SDK has no field for it), `openai-compat-tools.ts` (MCP tool execution), `openai-compat-stream.ts` (streaming response handling; `ending()` decides whether a stream that stopped had sent its whole answer), `openai-compat-errors.ts` (the typed failures), `tool-span.ts` (`recordToolSpan` — the shared tool-completion tail).
+Supporting files: `copilot-mcp.ts` (MCP config → Copilot shape), `claude-sdk-mcp.ts` (MCP config → Agent SDK shape — strips per-server `cwd` since the SDK has no field for it), `openai-compat-tools.ts` (MCP tool execution), `openai-compat-stream.ts` (streaming response handling), `openai-compat-errors.ts` (the typed failures), `tool-span.ts` (`recordToolSpan` — the shared tool-completion tail).
 
 **What a failed call tells the user:** one sentence per kind (`failure-text.ts`; bokmål on `nais`), picked by `classifyFailure` (`failure.ts`). Never put an error's text in a message, a stored row or a stream; it goes to the log and the trace, and `withoutPromptText` takes quotes of the prompt out first. A new way to fail gets a type in `openai-compat-errors.ts` and a line in `classifyFailure`.
 
