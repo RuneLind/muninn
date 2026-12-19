@@ -94,6 +94,25 @@ describe("bot discovery", () => {
     });
   });
 
+  describe("welcome.md", () => {
+    const welcomeOf = (name: string) => discoverAllBots().find((b) => b.name === name)!.welcome;
+
+    test("is read when it has text, and absent or blank is no welcome", () => {
+      const dir = setupTestBot("_test_welcome");
+      expect(welcomeOf("_test_welcome")).toBeUndefined();
+      writeFileSync(join(dir, "welcome.md"), "  \n");
+      expect(welcomeOf("_test_welcome")).toBeUndefined();
+      writeFileSync(join(dir, "welcome.md"), "\n## Hei\n\nSpør i vei.\n");
+      expect(welcomeOf("_test_welcome")).toBe("## Hei\n\nSpør i vei.");
+    });
+
+    test("one that cannot be read leaves the bot discovered without it", () => {
+      const dir = setupTestBot("_test_welcome");
+      mkdirSync(join(dir, "welcome.md"));
+      expect(welcomeOf("_test_welcome")).toBeUndefined();
+    });
+  });
+
   // ── discoverActiveBots ───────────────────────────────────────────────
 
   describe("discoverActiveBots", () => {

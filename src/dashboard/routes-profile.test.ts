@@ -1,11 +1,20 @@
-import { test, expect, describe } from "bun:test";
+import { afterEach, test, expect, describe } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { Hono } from "hono";
 import type { Config } from "../config.ts";
 import { createDashboardRoutes } from "./routes.ts";
 import { NAIS_DROPPED_ROUTE_GROUPS, servesWikiReadSliceOnly, wikiToolsRegistered } from "./route-groups.ts";
+import { quizBankFile, quizBlock } from "../test/quiz-fixture.ts";
+import { testTempDirSync } from "../test/temp-dir.ts";
 import { routeRows, wikiRouteTable } from "../test/wiki-route-table.ts";
 import { answerBodyLimit } from "./routes/wiki-answers.ts";
-import { HEADER_HIDDEN_CLASS, HEADER_HIDDEN_KEY, HEADER_HINT_TEXT, renderNav } from "./views/shared-styles.ts";
+import { quizNavHref } from "./routes/wiki-quiz.ts";
+import { __resetWikiRegistryForTest, __setWikiRegistryForTest } from "../wiki/registry-memo.ts";
+import { __setReadonlyWikiRootsForTest } from "../wiki/readonly.ts";
+import { LAST_WIKI_KEY } from "./views/components/wiki-home.ts";
+import { HEADER_HIDDEN_CLASS, HEADER_HIDDEN_KEY, HEADER_HIDDEN_USER_KEY, renderNav } from "./views/shared-styles.ts";
 
 /**
  * The `nais` serving profile's surface — the routes it drops, and the nav that
@@ -232,5 +241,131 @@ describe("the wiki read slice under nais", () => {
       body: "{}",
     });
     expect(res.status).toBe(400);
+  });
+});
+
+describe("the header's links per role", () => {
+  const QUIZ = "/wiki?wiki=w&quiz=1";
+  const hrefs = (html: string) => [...(html.match(/<nav>[\s\S]*?<\/nav>/)?.[0] ?? "").matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
+
+  test("role user on nais gets Wiki, Chat and, where a served wiki has one, Quiz", () => {
+    expect(hrefs(renderNav("chat", { profile: "nais", role: "user", quizHref: QUIZ }))).toEqual(["/wiki", "/chat", "/wiki?wiki=w&amp;quiz=1"]);
+    expect(hrefs(renderNav("wiki", { profile: "nais", role: "user" }))).toEqual(["/wiki", "/chat"]);
+  });
+
+  test("role user off nais reaches only /chat, so it gets no links", () => {
+    const html = renderNav("chat", { profile: "default", role: "user", quizHref: QUIZ });
+    expect(html).not.toContain("<nav>");
+    expect(html).not.toContain("a.nav-link[href=");
+  });
+
+  test("admin and auth off keep the operator's links and never get the Quiz link", () => {
+    for (const role of ["admin", null] as const) {
+      const out = hrefs(renderNav("chat", { profile: "default", role, quizHref: QUIZ }));
+      expect(out).toContain("/traces");
+      expect(out.some((h) => h?.includes("quiz"))).toBe(false);
+    }
+    expect(renderNav("chat", { profile: "default", role: null })).toBe(renderNav("chat", { profile: "default" }));
+  });
+
+  /** Run the header's own scripts as a page load would, on a fake document:
+   *  whether the header ends up hidden, and where the Wiki link points. */
+  const load = (options: Parameters<typeof renderNav>[1], stored: Record<string, string> = {}) => {
+    const html = renderNav("chat", options);
+    const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]!).filter((s) => /__navToggle|__fullscreenNav/.test(s));
+    expect(scripts).toHaveLength(2);
+    const classes = new Set<string>();
+    const ready: (() => void)[] = [];
+    let wikiHref: string | undefined = hrefs(html).find((h) => h === "/wiki");
+    const document = {
+      documentElement: { classList: { add: (name: string) => classes.add(name) } },
+      addEventListener: (type: string, fn: () => void) => { if (type === "DOMContentLoaded") ready.push(fn); },
+      querySelectorAll: (selector: string) =>
+        selector === 'a.nav-link[href="/wiki"]' && wikiHref ? [{ setAttribute: (_: string, value: string) => { wikiHref = value; } }] : [],
+    };
+    const storage = { getItem: (key: string) => stored[key] ?? null };
+    new Function("window", "document", "localStorage", "sessionStorage", scripts.join("\n"))({}, document, storage, { getItem: () => null });
+    for (const fn of ready) fn();
+    return { hidden: classes.has(HEADER_HIDDEN_CLASS), wikiHref };
+  };
+
+  test("the header starts shown for every role and profile, and a stored ⇧M hides it, under role user's own key on nais", () => {
+    for (const profile of ["nais", "default"] as const) {
+      for (const role of ["user", "admin", null] as const) {
+        const onSlice = profile === "nais" && role === "user";
+        const own = onSlice ? HEADER_HIDDEN_USER_KEY : HEADER_HIDDEN_KEY;
+        const other = onSlice ? HEADER_HIDDEN_KEY : HEADER_HIDDEN_USER_KEY;
+        const hidden = (stored?: Record<string, string>) => load({ profile, role }, stored).hidden;
+        expect({ profile, role, first: hidden(), shown: hidden({ [own]: "0" }), hid: hidden({ [own]: "1" }), otherKey: hidden({ [other]: "1" }) })
+          .toEqual({ profile, role, first: false, shown: false, hid: true, otherKey: false });
+      }
+    }
+  });
+
+  test("the Wiki link leads back to the wiki last opened, for role user on nais too", () => {
+    for (const role of ["user", "admin"] as const) {
+      expect(load({ profile: "nais", role }, { [LAST_WIKI_KEY]: "Harbour notes" }).wikiHref).toBe("/wiki?wiki=Harbour%20notes");
+      expect(load({ profile: "nais", role }).wikiHref).toBe("/wiki");
+    }
+  });
+});
+
+describe("quizNavHref", () => {
+  const base = testTempDirSync(path.join(tmpdir(), "muninn-quiz-nav-"));
+  const root = (name: string) => path.join(base, name);
+  const entry = (name: string) => ({ name, root: root(name), source: "extra" as const });
+  /** A bank directory holding `text`, or an empty one. */
+  const bank = (name: string, text?: string, parent = base) => {
+    const dir = path.join(parent, name);
+    mkdirSync(dir, { recursive: true });
+    if (text !== undefined) writeFileSync(path.join(dir, "bank.md"), text);
+    return dir;
+  };
+  const good = bank("bank-good", quizBankFile([quizBlock({ id: "one" })]));
+  const href = (names: string[], banks: Record<string, string>, opts: { profile?: "nais" | "default"; role?: "admin" | null; served?: string[]; mirrors?: string[] } = {}) => {
+    for (const n of names) mkdirSync(root(n), { recursive: true });
+    __setWikiRegistryForTest(names.map(entry));
+    __setReadonlyWikiRootsForTest((opts.served ?? names).map(root));
+    return quizNavHref({
+      ...CONFIG,
+      profile: opts.profile ?? "nais",
+      wikiQuizBanks: { byWiki: new Map(Object.entries(banks)), warnings: [] },
+      wikiBucketMirrors: { mirrors: (opts.mirrors ?? []).map((m) => ({ root: root(m) })) },
+    } as unknown as Config, opts.role === undefined ? "user" : opts.role);
+  };
+  afterEach(() => {
+    __resetWikiRegistryForTest();
+    __setReadonlyWikiRootsForTest();
+  });
+
+  test("names the first served wiki with a bank", async () => {
+    expect(await href(["first", "Harbour"], { harbour: good })).toBe("/wiki?wiki=Harbour&quiz=1");
+  });
+
+  test("null where the wiki with the bank is not served, where none has one, off nais, and for a role with no such link", async () => {
+    expect(await href(["first", "harbour"], { harbour: good }, { served: ["first"] })).toBeNull();
+    expect(await href(["first", "harbour"], { harbour: good }, { profile: "default" })).toBeNull();
+    expect(await href(["first"], { harbour: good })).toBeNull();
+    expect(await href(["harbour"], { harbour: good }, { role: "admin" })).toBeNull();
+    expect(await href(["harbour"], { harbour: good }, { role: null })).toBeNull();
+  });
+
+  const broken: [string, () => string][] = [
+    ["missing", () => path.join(base, "bank-nowhere")],
+    ["inside a wiki root", () => bank("bank", quizBankFile([quizBlock({ id: "one" })]), root("second"))],
+    ["not a directory", () => path.join(good, "bank.md")],
+    ["without a question that can be read", () => bank("bank-bad", "# Bank\n\n```quiz\nid: one\n```\n")],
+  ];
+  for (const [why, dir] of broken) {
+    test(`a bank that is ${why} gives no link, and does not hide the next wiki's`, async () => {
+      expect(await href(["first", "second"], { first: dir() })).toBeNull();
+      expect(await href(["first", "second"], { first: dir(), second: good })).toBe("/wiki?wiki=second&quiz=1");
+    });
+  }
+
+  test("the pod's bank, in a dot-folder of its wiki's mirror root, counts", async () => {
+    const dir = bank(".quiz", quizBankFile([quizBlock({ id: "one" })]), root("mirrored"));
+    expect(await href(["mirrored"], { mirrored: dir }, { mirrors: ["mirrored"] })).toBe("/wiki?wiki=mirrored&quiz=1");
+    expect(await href(["mirrored"], { mirrored: dir })).toBeNull();
   });
 });
