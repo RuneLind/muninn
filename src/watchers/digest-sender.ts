@@ -45,8 +45,11 @@ const log = getLog("watchers", "digest");
 const SEND_GIVE_UP_MS = 10 * 60_000;
 /** Refusals by Telegram, or errors of our own, before a digest or a notice is given up. */
 const MAX_ATTEMPTS = 5;
-/** Digest steps that may try a waiting write again: about an hour, then it is given up. */
+/** Digest steps that may try a failing write again: about an hour, or half of that when another owner
+ *  of the bot has work every minute. Then it is given up. */
 const MAX_WRITE_ROUNDS = 60;
+/** How long one try of a write may go without an answer. It normally takes milliseconds. */
+const WRITE_ANSWER_MS = 60_000;
 
 /** Epoch ms. Tests pass their own. */
 type Clock = () => number;
@@ -199,14 +202,20 @@ async function sendFailureNotice(api: Pick<Api, "sendMessage">, botName: string,
   const key = `${botName} send notice ${userId}`;
   if (reserved.ended > 0) {
     log.error("Notice to {userId} given up: about {count} alert(s), its send never reported back", { botName, userId, count: reserved.ended });
+    countFailure(result, "the send of a failure notice never reported back");
     failures.delete(key);
     pushActivity("error", `${reserved.ended} alert(s) were not delivered, and the notice about them was never confirmed`, botName, userId);
   }
   if (reserved.rows.length === 0) return;
+  const settleSent = async () => {
+    if ((await settleFailureNotice(reserved, "sent")) > 0) for (const r of reserved.rows) toldRows.delete(r.id);
+  };
+  const untold = reserved.rows.filter((r) => !toldRows.has(r.id));
+  if (untold.length === 0) return writeAfterSend(botName, userId, "settle the sent notice", [settleSent]);
   let markdown: string;
   let telegramMessageId: number;
   try {
-    markdown = failureNotice(reserved.rows, settings.timezone);
+    markdown = failureNotice(untold, settings.timezone);
     telegramMessageId = await sendTelegramMarkdown(api, userId, markdown, { botName, name: "failed digest notice" });
   } catch (err) {
     logFailure(key, err);
@@ -222,13 +231,18 @@ async function sendFailureNotice(api: Pick<Api, "sendMessage">, botName: string,
     return;
   }
   failures.delete(key);
+  for (const r of untold) toldRows.add(r.id);
   result.notices++;
   await writeAfterSend(botName, userId, "settle and store the sent notice", [
-    () => settleFailureNotice(reserved, "sent"),
+    settleSent,
     () => saveProactive(botName, userId, markdown, "watcher:health", telegramMessageId),
   ]);
-  pushActivity("error", `${reserved.rows.length} alert(s) were not delivered: notice sent`, botName, userId);
+  pushActivity("error", `${untold.length} alert(s) were not delivered: notice sent`, botName, userId);
 }
+
+/** Failed rows whose notice Telegram has and that are not settled yet: when that write is given up, the
+ *  next notice leaves them out. In memory, so a restart can repeat a notice. */
+const toldRows = new Set<number>();
 
 /** One line per failed digest: its rows share `failedAt`. */
 export function failureNotice(rows: readonly FailedAlert[], timeZone: string): string {
@@ -299,11 +313,27 @@ async function writeAfterSend(botName: string, userId: string, what: string, ste
   await tryWrite(botName, write);
 }
 
-/** Four quick tries, since a watcher being deleted can deadlock with a write. Never throws. */
+/** One try of a write, with a limit on the wait. A query that never settles would otherwise hold its
+ *  owner, the sweep and this tick for good. It cannot be called back, so the write is given up and not
+ *  tried beside it: coming through late it finds its claim, or finds nothing to change. Never throws. */
 async function tryWrite(botName: string, write: WaitingWrite): Promise<void> {
   if (write.busy) return; // an overlapping tick has it
   write.busy = true;
   write.rounds++;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<"no answer">((resolve) => (timer = setTimeout(() => resolve("no answer"), WRITE_ANSWER_MS)));
+  const outcome = await Promise.race([runSteps(botName, write), limit]);
+  clearTimeout(timer);
+  if (outcome !== "no answer") return;
+  waitingWrites.get(botName)!.delete(write);
+  log.error("Could not {what}, given up: the database has not answered for {seconds} s", {
+    botName, userId: write.userId, what: write.what, seconds: WRITE_ANSWER_MS / 1000,
+  });
+}
+
+/** Four quick tries, since a watcher being deleted can deadlock with a write. Never throws. */
+async function runSteps(botName: string, write: WaitingWrite): Promise<void> {
+  const waiting = waitingWrites.get(botName)!;
   for (let attempt = 1; write.steps.length > 0; ) {
     try {
       await write.steps[0]!();
@@ -313,6 +343,7 @@ async function tryWrite(botName: string, write: WaitingWrite): Promise<void> {
         await Bun.sleep(50 * attempt++);
         continue;
       }
+      if (!waiting.has(write)) return; // given up meanwhile, and logged
       const { userId, what, rounds } = write;
       // An error that never ends, such as a missing column, must not stop the owner's digests for good.
       const givenUp = rounds >= MAX_WRITE_ROUNDS;
@@ -326,7 +357,7 @@ async function tryWrite(botName: string, write: WaitingWrite): Promise<void> {
       return;
     }
   }
-  waitingWrites.get(botName)!.delete(write);
+  waiting.delete(write);
 }
 
 /** Consecutive failures by what failed. In memory: a restart logs the next one again. */

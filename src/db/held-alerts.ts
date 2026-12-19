@@ -122,8 +122,9 @@ export async function listOwnersWithDueAlerts(botName: string, before: number): 
   return rows.map((r) => r.user_id as string);
 }
 
-/** Take every claimable row queued before `before`, oldest first. A second caller waits
- *  for the row lock, then sees `claimed_at` set and leaves the row. */
+/** Take every claimable row queued before `before`, oldest first. A row another session has locked is
+ *  left for the next call, here and in the two other queries that take rows: waiting for a lock that
+ *  stays would stop the bot, and each tick would leave one more pooled connection waiting. */
 export async function claimHeldAlerts(botName: string, userId: string, before: number): Promise<ClaimedAlert[]> {
   const sql = getDb();
   // The database clock, never the caller's slot time: a row claimed twice for one slot gets two claims.
@@ -131,7 +132,7 @@ export async function claimHeldAlerts(botName: string, userId: string, before: n
     WITH due AS (
       SELECT id FROM held_alerts
       WHERE bot_name = ${botName} AND user_id = ${userId} AND ${claimable(before)}
-      ORDER BY id FOR UPDATE
+      ORDER BY id FOR UPDATE SKIP LOCKED
     ), claimed AS (
       UPDATE held_alerts h SET claimed_at = date_trunc('milliseconds', now())
       FROM due WHERE h.id = due.id
@@ -208,7 +209,7 @@ export async function failStaleHeldAlerts(botName: string, maxAgeMs: number): Pr
       SELECT id FROM held_alerts
       WHERE bot_name = ${botName} AND claimed_at < now() - make_interval(secs => ${maxAgeMs / 1000})
         AND sent_at IS NULL AND failed_at IS NULL
-      ORDER BY id FOR UPDATE
+      ORDER BY id FOR UPDATE SKIP LOCKED
     )
     UPDATE held_alerts h SET failed_at = date_trunc('milliseconds', now()),
       last_error = 'claimed, but the send never reported back'
@@ -262,7 +263,7 @@ export async function reserveFailureNotice(botName: string, userId: string, forM
   const sql = getDb();
   const taken = await sql`
     WITH due AS (
-      SELECT id FROM held_alerts WHERE bot_name = ${botName} AND user_id = ${userId} AND ${noticeDue()} ORDER BY id FOR UPDATE
+      SELECT id FROM held_alerts WHERE bot_name = ${botName} AND user_id = ${userId} AND ${noticeDue()} ORDER BY id FOR UPDATE SKIP LOCKED
     )
     UPDATE held_alerts h SET notice_attempts = LEAST(h.notice_attempts + 1, ${maxAttempts}),
       notice_done_at = CASE WHEN h.notice_attempts >= ${maxAttempts} THEN now() END,
@@ -286,7 +287,8 @@ export async function reserveFailureNotice(botName: string, userId: string, forM
 }
 
 /** Store how a reserved notice went. An attempt that does not count is taken back; one that does
- *  ends the notice for the rows that now have `maxAttempts`. Returns how many rows this call ended. */
+ *  ends the notice for the rows that now have `maxAttempts`. Returns how many rows this call ended. Such
+ *  a row keeps its `retry_at`, so a call repeated because its answer was lost returns the same count. */
 export async function settleFailureNotice(
   { until, rows }: NoticeReservation,
   outcome: "sent" | { countAttempt: boolean; maxAttempts: number; retryAt: number | null },
@@ -294,15 +296,16 @@ export async function settleFailureNotice(
   const sql = getDb();
   const sent = outcome === "sent";
   const counted = !sent && outcome.countAttempt;
+  const refusedForGood = sql`(${counted} AND h.notice_attempts >= ${sent ? 0 : outcome.maxAttempts})`;
   const settled = await sql`
     WITH mine AS (
       SELECT id FROM held_alerts
-      WHERE id = ANY(${rows.map((r) => r.id)}::bigint[]) AND notice_done_at IS NULL AND retry_at = ${new Date(until)}
+      WHERE id = ANY(${rows.map((r) => r.id)}::bigint[]) AND retry_at = ${new Date(until)}
       ORDER BY id FOR UPDATE
     )
     UPDATE held_alerts h SET notice_attempts = h.notice_attempts - ${counted ? 0 : 1},
-      retry_at = ${sent || outcome.retryAt === null ? null : new Date(outcome.retryAt)},
-      notice_done_at = CASE WHEN ${sent} OR (${counted} AND h.notice_attempts >= ${sent ? 0 : outcome.maxAttempts}) THEN now() END
+      retry_at = CASE WHEN ${refusedForGood} THEN h.retry_at ELSE ${sent || outcome.retryAt === null ? null : new Date(outcome.retryAt)} END,
+      notice_done_at = CASE WHEN ${sent} OR ${refusedForGood} THEN now() END
     FROM mine WHERE h.id = mine.id
     RETURNING h.notice_done_at
   `;

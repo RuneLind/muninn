@@ -107,6 +107,14 @@ function shortReservations(): () => void {
   const spy = spyOn(heldAlerts, "reserveFailureNotice").mockImplementation((botName, userId, _, ...rest) => reserve(botName, userId, 1, ...rest));
   return () => spy.mockRestore();
 }
+/** Collect the step's warnings and errors, until `reset()`. */
+function logInto(lines: string[]): Promise<void> {
+  const sink = (r: LogRecord) => void lines.push(r.message.map(String).join(""));
+  return configure({
+    reset: true, sinks: { sink },
+    loggers: [{ category: ["muninn", "watchers", "digest"], sinks: ["sink"], lowestLevel: "warning" }, { category: ["logtape", "meta"], sinks: [], lowestLevel: "error" }],
+  });
+}
 const rows = () => getDb()`SELECT * FROM held_alerts ORDER BY id`;
 const stored = () => getDb()`SELECT * FROM messages ORDER BY created_at`;
 const states = async () => (await rows()).map((r) => [r.alert_id, r.sent_at !== null, r.failed_at !== null, r.claimed_at !== null, r.attempts]);
@@ -342,11 +350,7 @@ describe("the log", () => {
   beforeEach(async () => {
     logged = [];
     botName = `logbot${Number(botName.slice(6)) + 1}`;
-    const sink = (r: LogRecord) => void logged.push(r.message.map(String).join(""));
-    await configure({
-      reset: true, sinks: { sink },
-      loggers: [{ category: ["muninn", "watchers", "digest"], sinks: ["sink"], lowestLevel: "warning" }, { category: ["logtape", "meta"], sinks: [], lowestLevel: "error" }],
-    });
+    await logInto(logged);
   });
   afterEach(() => reset());
   const five = () => [400, 400, 400, 400, 403].map((code) => refused(code));
@@ -909,6 +913,216 @@ describe("a queue write that fails for a whole tick", () => {
     for (let i = 59; i < 65; i++) await tick(june(10, "08:00") + i * 60_000);
     expect(sent.map((s) => s.text)).toEqual([expect.stringContaining("may not have arrived")]);
   });
+});
+
+describe("a write whose query never settles", () => {
+  // A bot for each test: a write that still hangs holds back its bot in the next test too.
+  let botName = "hangbot0";
+  let logged: string[];
+  let restore: (() => void)[];
+  /** The waits of a minute or so that the step has started; the pool's own are shorter or 30 minutes. */
+  let limits: (() => void)[];
+  beforeEach(async () => {
+    botName = `hangbot${Number(botName.slice(7)) + 1}`;
+    logged = [];
+    limits = [];
+    await logInto(logged);
+    const real = globalThis.setTimeout;
+    const spy = spyOn(globalThis, "setTimeout").mockImplementation(((fn: (...a: unknown[]) => void, ms?: number, ...args: unknown[]) => {
+      if (ms && ms >= 30_000 && ms <= 900_000) limits.push(() => fn(...args));
+      return real(fn, ms, ...args);
+    }) as typeof setTimeout);
+    // Again: an earlier test may have put the real one back.
+    const quick = spyOn(Bun, "sleep").mockImplementation(() => sleep(0));
+    restore = [() => spy.mockRestore(), () => quick.mockRestore()];
+  });
+  afterEach(async () => {
+    for (const r of restore.reverse()) r();
+    await reset();
+  });
+  /** Without the limit the step would stay here for good. */
+  const limitPasses = async (step: Promise<unknown>) => {
+    for (const passes of limits.splice(0)) passes();
+    await Promise.race([step, sleep(200)]);
+  };
+  /** The next call of `name` hangs until `comes()` lets it through to the database, late. */
+  function hang(module: object, name: string) {
+    const real = (module as Record<string, (...a: unknown[]) => Promise<unknown>>)[name]!;
+    const asked = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const answer = Promise.withResolvers<unknown>();
+    const spy = spyOn(module as Record<string, (...a: unknown[]) => Promise<unknown>>, name).mockImplementationOnce(async (...args) => {
+      asked.resolve();
+      await gate.promise;
+      const value = await real(...args);
+      answer.resolve(value);
+      return value;
+    });
+    restore.push(() => spy.mockRestore());
+    const comes = async () => {
+      gate.resolve();
+      const value = await answer.promise;
+      await sleep(50); // and the steps after it
+      return value;
+    };
+    return { asked: asked.promise, comes };
+  }
+  const mine = (at: string) => tick(june(10, at), bot({ name: botName }));
+  const berths = () => sent.flatMap((s) => [...s.text.matchAll(/Berth (\w+)/g)].map((m) => m[1]));
+  const notices = () => sent.filter((s) => s.text.includes("not delivered")).length;
+  const givenUp = () => logged.filter((l) => /^Could not .*given up/.test(l));
+  /** While the write hangs: new alerts for its owner, another owner and another bot, and a tick of both bots. */
+  const meanwhile = async () => {
+    await hold(june(10, "07:31"), ["a2"], { botName });
+    await hold(june(10, "07:31"), ["b1"], { userId: "77", botName });
+    await hold(june(10, "07:31"), ["c1"], { botName: "otherbot" });
+    await mine("08:01");
+    await tick(june(10, "08:01"), bot({ name: "otherbot" }));
+  };
+
+  for (const [name, module, write, before, late] of [
+    // [what, where, which call, Berth a1 sent, what the late call returns]
+    ["closing the rows", heldAlerts, "markHeldAlertsSent", ["a1"], 0],
+    ["releasing a refused digest", heldAlerts, "releaseHeldAlerts", [], 0],
+    ["storing the message", messages, "saveMessage", ["a1"], expect.any(String)],
+  ] as const) {
+    test(`${name}: others go on, the owner's next digest goes out after the limit, and the late write harms nothing`, async () => {
+      await hold(june(10, "07:30"), ["a1"], { botName });
+      if (write === "releaseHeldAlerts") refusals = [refused(502)];
+      const hung = hang(module, write);
+      const first = mine("08:00");
+      await hung.asked;
+      await meanwhile();
+      expect([berths(), givenUp()]).toEqual([[...before, "b1", "c1"], []]);
+
+      await limitPasses(first);
+      await mine("08:02");
+      expect(berths()).toEqual([...before, "b1", "c1", "a2"]);
+      expect(givenUp()).toEqual([expect.stringContaining("not answered")]);
+
+      // The sweep runs again: a claim that was never closed fails, with one notice, and is not sent again.
+      restore.push(tenMinutesPass());
+      for (const clock of ["08:12", "08:13"]) await mine(clock);
+      const lost = write !== "saveMessage";
+      expect([berths().length, notices()]).toEqual([before.length + 3, lost ? 1 : 0]);
+      const settled = await states();
+      expect(settled[0]!.slice(1, 3)).toEqual([!lost, lost]);
+
+      expect(await hung.comes()).toEqual(late);
+      for (const clock of ["08:14", "08:15"]) await mine(clock);
+      expect([await states(), berths().length, notices()]).toEqual([settled, before.length + 3, lost ? 1 : 0]);
+      // The digest that arrived is stored once, if late; a refused one never is.
+      expect((await stored()).filter((m) => m.content.includes("Berth a1")).length).toBe(before.length);
+      if (!lost) expect((await rows())[0]!.message_id).not.toBeNull();
+      expect(givenUp().length).toBe(1);
+    });
+  }
+
+  for (const [name, refusal] of [["a notice that went out", null], ["a refused notice", 400]] as const) {
+    test(`settling ${name}: the same, and Telegram gets one notice`, async () => {
+      await hold(june(10, "07:30"), ["a1"], { botName });
+      await getDb()`UPDATE held_alerts SET failed_at = now(), last_error = 'invented', attempts = 5`;
+      if (refusal) refusals = [refused(refusal)];
+      restore.push(shortReservations());
+      const hung = hang(heldAlerts, "settleFailureNotice");
+      const first = mine("08:00");
+      await hung.asked;
+      await meanwhile();
+      expect([berths(), notices(), givenUp()]).toEqual([["b1", "c1"], refusal ? 0 : 1, []]);
+
+      await limitPasses(first);
+      await sleep(5); // the reservation has run out
+      await mine("08:02");
+      expect(berths()).toEqual(["b1", "c1", "a2"]);
+      expect(givenUp()).toEqual([expect.stringContaining("not answered")]);
+      expect(notices()).toBe(1);
+      const [settled] = await rows();
+      expect(settled!.notice_done_at).not.toBeNull();
+
+      expect(await hung.comes()).toBe(0);
+      await mine("08:03");
+      expect([(await rows())[0], notices(), activity.filter((a) => a.startsWith("error:"))]).toEqual([settled, 1, ["error: 1 alert(s) were not delivered: notice sent"]]);
+    });
+  }
+
+  test("a notice that went out but was never settled is left out of the next one", async () => {
+    await hold(june(10, "07:30"), ["a1"], { botName });
+    await getDb()`UPDATE held_alerts SET failed_at = now(), last_error = 'invented a1'`;
+    restore.push(shortReservations());
+    const hung = hang(heldAlerts, "settleFailureNotice");
+    const first = mine("09:00");
+    await hung.asked;
+    await hold(june(10, "07:31"), ["a2", "a3"], { botName });
+    await getDb()`UPDATE held_alerts SET failed_at = now(), last_error = 'invented a2' WHERE alert_id IN ('a2', 'a3')`;
+    await limitPasses(first);
+    await sleep(5);
+    await mine("09:01");
+    expect(sent.map((s) => [...(s.text.match(/invented a\d/g) ?? [])])).toEqual([["invented a1"], ["invented a2"]]);
+    expect((await rows()).map((r) => r.notice_done_at !== null)).toEqual([true, true, true]);
+    expect(activity.filter((a) => a.startsWith("error:"))).toEqual([1, 2].map((n) => `error: ${n} alert(s) were not delivered: notice sent`));
+  });
+
+  test("a write that fails after it was given up is not logged as one to be tried again", async () => {
+    await hold(june(10, "07:30"), ["a1"], { botName });
+    const asked = Promise.withResolvers<void>();
+    const broken = Promise.withResolvers<never>();
+    const close = spyOn(heldAlerts, "markHeldAlertsSent").mockImplementation(() => (asked.resolve(), broken.promise));
+    restore.push(() => close.mockRestore());
+    const first = mine("08:00");
+    await asked.promise;
+    await limitPasses(first);
+    broken.reject(new Error("invented: connection lost"));
+    for (let i = 0; i < 100 && close.mock.calls.length < 4; i++) await sleep(5);
+    await sleep(10);
+    expect(close).toHaveBeenCalledTimes(4);
+    expect(logged).toEqual([expect.stringContaining("given up: the database has not answered")]);
+  });
+
+  test("a row that stays locked in the database: the bot goes on, and the digest is closed when the lock goes", async () => {
+    await hold(june(10, "07:30"), ["a1"], { botName });
+    const lock = { held: Promise.withResolvers<void>(), free: Promise.withResolvers<void>() };
+    let holder!: Promise<unknown>;
+    const locking = {
+      sendMessage: async () => {
+        holder = getDb().begin(async (tx) => {
+          await tx`SELECT 1 FROM held_alerts WHERE alert_id = 'a1' FOR UPDATE`;
+          lock.held.resolve();
+          await lock.free.promise;
+        });
+        await lock.held.promise;
+        return { message_id: 900 };
+      },
+    } as unknown as Api;
+    const first = sendDueDigests(locking, bot({ name: botName }), () => june(10, "08:00"));
+    for (let i = 0; i < 100 && !holder; i++) await sleep(5);
+    await sleep(30); // the close now waits for the row
+    await hold(june(10, "07:31"), ["a2"], { botName });
+    await limitPasses(first);
+    restore.push(tenMinutesPass());
+    await Promise.race([mine("08:12"), sleep(500)]);
+    const during = berths();
+    lock.free.resolve();
+    await holder;
+    for (let i = 0; i < 100 && (await stored()).length < 2; i++) await sleep(10);
+    await mine("08:13");
+    expect(during).toEqual(["a2"]);
+    expect([(await states()).map((s) => s.slice(0, 3)), notices()]).toEqual([[["a1", true, false], ["a2", true, false]], 0]);
+  });
+});
+
+test("a notice ended by a refusal whose answer is lost has its one activity entry", async () => {
+  await hold(june(10, "07:30"), ["a1"]);
+  await getDb()`UPDATE held_alerts SET failed_at = now(), last_error = 'invented', notice_attempts = 4`;
+  refusals = [refused(403)];
+  const real = heldAlerts.settleFailureNotice;
+  const settle = spyOn(heldAlerts, "settleFailureNotice").mockImplementationOnce(async (...args) => {
+    await real(...args);
+    throw new Error("invented: the answer was lost");
+  });
+  for (const clock of ["09:00", "09:01"]) await tick(june(10, clock));
+  settle.mockRestore();
+  expect((await rows())[0]!.notice_done_at).not.toBeNull();
+  expect(activity).toEqual([expect.stringMatching(/^error: 1 alert\(s\) were not delivered, and the notice about them was refused: .*403/)]);
 });
 
 test("a notice whose sender dies every time ends after five, with one activity entry", async () => {

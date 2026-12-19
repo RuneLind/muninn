@@ -496,6 +496,29 @@ describe("the failure notice's rows", () => {
   });
 });
 
+describe("a row another session keeps locked is left for the next caller", () => {
+  const takers: Record<string, { state: string; take: () => Promise<number> }> = {
+    claim: { state: "claimed_at = NULL", take: async () => (await claim()).length },
+    "the stale sweep": { state: "claimed_at = now()", take: () => failStaleHeldAlerts(BOT, -MIN) },
+    "the notice's reservation": { state: "failed_at = now()", take: async () => (await reserveFailureNotice(BOT, "u1", MIN, 5)).rows.length },
+  };
+  for (const [name, { state, take }] of Object.entries(takers)) {
+    test(name, async () => {
+      await holdAlerts(await source(), ["locked", "free"].map((id) => alert(id)));
+      await getDb().unsafe(`UPDATE held_alerts SET ${state}`);
+      let pending!: Promise<number>;
+      const during = await getDb().begin(async (tx) => {
+        await tx`SELECT 1 FROM held_alerts WHERE alert_id = 'locked' FOR UPDATE`;
+        pending = take();
+        return Promise.race([pending, Bun.sleep(300).then(() => "waits for the lock")]);
+      });
+      await pending;
+      expect(during).toBe(1);
+      expect(await take()).toBe(1);
+    });
+  }
+});
+
 test("cleanupOldHeldAlerts: sent and failed rows by when they were queued, never an open one", async () => {
   await holdAlerts(await source(), ["sent", "failed", "open", "claimed", "new"].map((id) => alert(id)));
   const sql = getDb();

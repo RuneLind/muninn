@@ -225,6 +225,14 @@ describe("the digest step's span", () => {
     expect(sent.length).toBe(1);
   });
 
+  test("a notice given up because its send never reported back is a failed one", async () => {
+    await holdOne();
+    await getDb()`UPDATE held_alerts SET failed_at = now(), last_error = 'invented', notice_attempts = 5`;
+    await runSchedulerTick(api, config, ON);
+    expect(await spans(1)).toEqual([{ status: "error", attributes: { digests: 0, notices: 0, failed: 1, error: expect.stringContaining("never reported back") } }]);
+    expect(sent).toEqual([]);
+  });
+
   for (const [what, write] of [["digest", "claimHeldAlerts"], ["notice", "reserveFailureNotice"]] as const) {
     test(`a ${what} the database does not let go out is a failed one`, async () => {
       await holdOne();
