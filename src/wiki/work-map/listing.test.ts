@@ -74,6 +74,21 @@ describe("workMapRunAt", () => {
     expect(await workMapListingField(root)).toEqual({});
   });
 
+  test("a work map's field carries the earlier list's time, moved by a write of that list alone; its copy answers when the list is gone", async () => {
+    root = await testTempDir("muninn-wm-listing-");
+    const put = async (name: string, text: string, at: number) => {
+      await writeFile(path.join(root, name), text);
+      await utimes(path.join(root, name), at, at);
+    };
+    await put(".work-map.json", mapText(5151), 5);
+    await put(".work-map-earlier.copy.json", "{}", 8);
+    expect(await workMapListingField(root)).toEqual({ workMap: { runAt: 5151, earlierAt: 8000 } });
+    await put(".work-map-earlier.json", "{}", 7);
+    expect(await workMapListingField(root)).toEqual({ workMap: { runAt: 5151, earlierAt: 7000 } });
+    await put(".work-map-earlier.json", "{ }", 9);
+    expect(await workMapListingField(root)).toEqual({ workMap: { runAt: 5151, earlierAt: 9000 } });
+  });
+
   test("a themes map advertises its runAt; a work map still parses unchanged", async () => {
     root = await testTempDir("muninn-wm-listing-");
     const file = path.join(root, ".work-map.json");
@@ -92,9 +107,11 @@ describe("workMapRunAt", () => {
       loose: [],
     };
     await writeFile(file, JSON.stringify(themes));
+    await writeFile(path.join(root, ".work-map-earlier.json"), "{}");
     // Fix round 2 batch 1: a themes map names its kind, so the rail's words
     // need no map GET; a work map's field stays `{runAt}` exactly.
     expect(await workMapListingField(root)).toEqual({ workMap: { runAt: 4242, kind: "themes" } });
+    await rm(path.join(root, ".work-map-earlier.json"));
     await writeFile(file, JSON.stringify({ ...themes, kind: "other" }));
     await utimes(file, 9, 9);
     expect(await workMapRunAt(root)).toBeNull();

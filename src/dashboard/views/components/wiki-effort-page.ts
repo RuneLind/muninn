@@ -9,8 +9,9 @@
  * holds reads as its file stem.
  */
 
-import { joinWorkMap, type JoinedEffort, type JoinedEffortPage, type JoinedWorkMap } from "../../../wiki/work-map/join.ts";
+import { joinWorkMap, type JoinedEarlierEffort, type JoinedEffort, type JoinedEffortPage, type JoinedWorkMap } from "../../../wiki/work-map/join.ts";
 import { declaredEffortOf, EFFORT_ID_RE, osloDay, slugifyEffortId } from "../../../wiki/work-map/ids.ts";
+import type { EarlierList } from "../../../wiki/work-map/earlier.ts";
 import type { WorkMap, WorkMapDaily, WorkMapRetired } from "../../../wiki/work-map/schema.ts";
 import { normalizeRelPath } from "../../../wiki/rel-path.ts";
 import { escHtml as esc } from "./escape.ts";
@@ -37,6 +38,8 @@ export interface EffortPageListing extends CardPage {
 
 export interface EffortViewInput<P extends EffortPageListing> {
   map: WorkMap;
+  /** The wiki's earlier list (rail tabs PR 2), when it has one. */
+  earlier?: EarlierList | null;
   pages: readonly P[];
   id: string;
   /** The wiki's display name for the first crumb. */
@@ -67,23 +70,39 @@ export function canonicalEffortParam(raw: string | null): string | null {
 
 /** What an id names in a joined map of either kind (`E` its efforts or themes, `R` its retired entries). */
 export type LookupOf<E, R> = { kind: "found"; effort: E } | { kind: "retired"; retired: R } | { kind: "dropped"; matches: E[] };
-export type EffortLookup<P> = LookupOf<JoinedEffort<P>, WorkMapRetired>;
+/** …and, on a work map with an earlier list, an effort that left the map. */
+type WithEarlier<L, X> = L | { kind: "earlier"; earlier: X };
+export type EffortLookup<P> = WithEarlier<LookupOf<JoinedEffort<P>, WorkMapRetired>, JoinedEarlierEffort<P>>;
+
+type NamedEffort = { id: string; name: string; aliases?: readonly string[] };
 
 /**
  * Find `id` in the joined map. A missing id is `dropped`; the stored map keeps
  * no record of a dropped effort's pages, so it is matched to a current effort
  * only when one of that effort's aliases, or its name, slugifies to the id.
+ * An earlier effort is asked before `retired`: both can name it, and only the
+ * entry knows its pages and its last line.
  */
-export function lookupEffort<E extends { id: string; name: string; aliases?: readonly string[] }, R extends { id: string }>(
-  map: { efforts: readonly E[]; retired?: readonly R[] },
+export function lookupEffort<E extends NamedEffort, R extends { id: string }>(map: { efforts: readonly E[]; retired?: readonly R[]; earlier?: undefined }, id: string): LookupOf<E, R>;
+export function lookupEffort<E extends NamedEffort, R extends { id: string }, X extends { id: string }>(
+  map: { efforts: readonly E[]; retired?: readonly R[]; earlier?: readonly X[] },
   id: string,
-): LookupOf<E, R> {
-  const retired = (rid: string) => map.retired?.find((r) => r.id === rid);
+): WithEarlier<LookupOf<E, R>, X>;
+export function lookupEffort<E extends NamedEffort, R extends { id: string }, X extends { id: string }>(
+  map: { efforts: readonly E[]; retired?: readonly R[]; earlier?: readonly X[] },
+  id: string,
+): WithEarlier<LookupOf<E, R>, X> {
+  const left = (rid: string): { kind: "earlier"; earlier: X } | { kind: "retired"; retired: R } | null => {
+    const earlier = map.earlier?.find((e) => e.id === rid);
+    if (earlier) return { kind: "earlier", earlier };
+    const retired = map.retired?.find((r) => r.id === rid);
+    return retired ? { kind: "retired", retired } : null;
+  };
   // An exact id wins: the schema accepts ids the slug changes (`a--b`).
   const exact = map.efforts.find((e) => e.id === id);
   if (exact) return { kind: "found", effort: exact };
-  const retiredExact = retired(id);
-  if (retiredExact) return { kind: "retired", retired: retiredExact };
+  const leftExact = left(id);
+  if (leftExact) return leftExact;
   // Otherwise `id` is compared as its slug; one that is no valid effort id
   // (empty slug, too long) is dropped with no match, so an empty name slug
   // never matches.
@@ -91,9 +110,9 @@ export function lookupEffort<E extends { id: string; name: string; aliases?: rea
   if (!EFFORT_ID_RE.test(key)) return { kind: "dropped", matches: [] };
   const effort = map.efforts.find((e) => e.id === key);
   if (effort) return { kind: "found", effort };
-  // A retired id (P6) answers before the dropped fallback.
-  const retiredSlug = retired(key);
-  if (retiredSlug) return { kind: "retired", retired: retiredSlug };
+  // An earlier or a retired id (P6) answers before the dropped fallback.
+  const leftSlug = left(key);
+  if (leftSlug) return leftSlug;
   const matches = map.efforts.filter((e) => slugifyEffortId(e.name) === key || (e.aliases ?? []).some((a) => slugifyEffortId(a) === key));
   return { kind: "dropped", matches };
 }
@@ -317,11 +336,12 @@ function activeLabel(days: number | null): string {
 /** The effort page, or the «no longer in the map» page for an id the map
  *  does not hold. */
 export function effortView<P extends EffortPageListing>(input: EffortViewInput<P>): EffortView {
-  const joined = joinWorkMap(input.map, input.pages, input.now);
+  const joined = joinWorkMap(input.map, input.pages, input.now, input.earlier);
   const byKey = new Map<string, CardPage>(input.pages.map((p) => [normalizeRelPath(p.relPath), p]));
   const prose = (s: string) => proseHtml(s, byKey, input.hrefFor);
   const found = lookupEffort(joined, input.id);
   if (found.kind === "dropped") return droppedView(input, found.matches);
+  if (found.kind === "earlier") return earlierView(input, found.earlier, prose);
   if (found.kind === "retired") return retiredView(input, found.retired);
   const e = found.effort;
   const efforts = joined.efforts;
@@ -362,6 +382,9 @@ export function effortView<P extends EffortPageListing>(input: EffortViewInput<P
     needsHtml(joined, input.map, e.id, input.done ?? new Set(), prose) +
     subEffortsHtml(e, efforts, input.effortHref) +
     pagesHtml(e, input, gone) +
+    (e.earlierPages?.length
+      ? pageTreeHtml(e.earlierPages, input, "Earlier in this effort", "Pages this effort held once; the last organize run did not place them.")
+      : "") +
     movedHtml(e, joined, input, byKey) +
     activityStripHtml(e.daily, input.map.runAtMs, input.map.coverage.sessionsSinceMs) +
     (e.why ? `<section class="wiki-ef-section"><h2 class="wiki-ef-h">Why together</h2><p class="wiki-ef-why">${prose(e.why)}</p></section>` : "") +
@@ -500,14 +523,21 @@ export function emptyPagesNote(moved: number, gone: number): string {
 }
 
 function pagesHtml<P extends EffortPageListing>(e: JoinedEffort<P>, input: EffortViewInput<P>, gone: number): string {
-  const rows = lineageOrder(e.pages);
-  if (!rows.length) {
+  if (!e.pages.length) {
     const note = emptyPagesNote(e.movedOut.length, gone);
     return `<section class="wiki-ef-section"><h2 class="wiki-ef-h">Pages</h2><div class="wiki-ef-note">${esc(note)}</div></section>`;
   }
-  const titleOf = new Map(e.pages.map((p) => [normalizeRelPath(p.id), pageTitle(p.page)]));
+  return pageTreeHtml(e.pages, input, "Pages");
+}
+
+/** A section listing `pages` in lineage order, indented as a tree. */
+function pageTreeHtml<P extends EffortPageListing>(pages: readonly JoinedEffortPage<P>[], input: EffortViewInput<P>, heading: string, note = ""): string {
+  const rows = lineageOrder(pages);
+  const titleOf = new Map(pages.map((p) => [normalizeRelPath(p.id), pageTitle(p.page)]));
   return (
-    `<section class="wiki-ef-section"><h2 class="wiki-ef-h">Pages <span class="wiki-ef-count">${rows.length}</span></h2><ol class="wiki-ef-pages">` +
+    `<section class="wiki-ef-section"><h2 class="wiki-ef-h">${esc(heading)} <span class="wiki-ef-count">${rows.length}</span></h2>` +
+    (note ? `<div class="wiki-ef-note">${esc(note)}</div>` : "") +
+    `<ol class="wiki-ef-pages">` +
     rows
       .map(({ page, depth }) => {
         const from = page.derivedFrom !== undefined && depth > 0 ? titleOf.get(normalizeRelPath(page.derivedFrom)) : undefined;
@@ -589,17 +619,13 @@ function droppedView<P extends EffortPageListing>(input: EffortViewInput<P>, mat
   };
 }
 
-/**
- * A retired effort (P6): its name, its last-active date and the live
- * listing's pages that declare it. The map stores no pages for it, so the
- * listing is the only page list there is.
- */
-function retiredView<P extends EffortPageListing>(input: EffortViewInput<P>, r: WorkMapRetired): EffortView {
+/** The listing's pages that declare effort `id`, minus those in `held`, as a
+ *  flat section; "" when there are none. */
+function declaringHtml<P extends EffortPageListing>(input: EffortViewInput<P>, id: string, held: ReadonlySet<string> = new Set()): string {
   const declaring = input.pages
-    .filter((p) => declaredEffortOf(p) === r.id)
+    .filter((p) => declaredEffortOf(p) === id && !held.has(normalizeRelPath(p.relPath)))
     .sort((a, b) => pageTitle(a).localeCompare(pageTitle(b)));
-  const last = r.lastActive > 0 ? osloDay(r.lastActive) : null;
-  const pages = declaring.length
+  return declaring.length
     ? `<section class="wiki-ef-section"><h2 class="wiki-ef-h">Pages that declare it <span class="wiki-ef-count">${declaring.length}</span></h2><ol class="wiki-ef-pages">` +
       declaring
         .map(
@@ -611,7 +637,46 @@ function retiredView<P extends EffortPageListing>(input: EffortViewInput<P>, r: 
         )
         .join("") +
       "</ol></section>"
-    : '<section class="wiki-ef-section"><h2 class="wiki-ef-h">Pages that declare it</h2><div class="wiki-ef-note">No page in the wiki declares it any more.</div></section>';
+    : "";
+}
+
+/**
+ * An effort that left the map (rail tabs PR 2): its name, «earlier» with the
+ * day of its last work, its last one line, the pages it held as a tree, and
+ * any page that declares it and is in no entry.
+ */
+function earlierView<P extends EffortPageListing>(input: EffortViewInput<P>, e: JoinedEarlierEffort<P>, prose: (s: string) => string): EffortView {
+  const held = new Set((input.earlier?.entries ?? []).flatMap((x) => x.pages.map((p) => normalizeRelPath(p.id))));
+  const article =
+    `<div class="wiki-effort wiki-effort-earlier" id="wikiEffortPage" data-effort="${esc(e.id)}">` +
+    '<div class="wiki-article-head">' +
+    crumbsHtml(input, ['<span class="wiki-ef-crumb-theme">Earlier</span>']) +
+    `<h1>${esc(e.name)}</h1>` +
+    `<div class="wiki-meta-row wiki-ef-metarow">${stateHtml("earlier")}` +
+    `<span class="wiki-ef-meta">${esc(plural(e.pages.length, "page"))}</span>` +
+    `<span class="wiki-ef-meta" data-effort-last-active>${esc(e.lastWorkMs > 0 ? `last worked on ${osloDay(e.lastWorkMs)}` : "no recorded activity")}</span></div>` +
+    "</div>" +
+    (e.oneLine ? `<section class="wiki-ef-tldr"><div class="wiki-ef-tldr-label">In short</div><p class="wiki-ef-oneline">${prose(e.oneLine)}</p></section>` : "") +
+    pageTreeHtml(e.pages, input, "Pages") +
+    declaringHtml(input, e.id, held) +
+    '<div class="wiki-ef-foot">This effort left the work map; its name and pages are as the map last held them. It comes back when one of its pages is worked on as part of it.</div>' +
+    "</div>";
+  return {
+    article: withFocusKeys(article, "a"),
+    connections: '<div class="wiki-ef-conn-empty">An earlier effort has no connections in the map.</div>',
+  };
+}
+
+/**
+ * A retired effort (P6): its name, its last-active date and the live
+ * listing's pages that declare it. The map stores no pages for it, so the
+ * listing is the only page list there is.
+ */
+function retiredView<P extends EffortPageListing>(input: EffortViewInput<P>, r: WorkMapRetired): EffortView {
+  const last = r.lastActive > 0 ? osloDay(r.lastActive) : null;
+  const pages =
+    declaringHtml(input, r.id) ||
+    '<section class="wiki-ef-section"><h2 class="wiki-ef-h">Pages that declare it</h2><div class="wiki-ef-note">No page in the wiki declares it any more.</div></section>';
   const article =
     `<div class="wiki-effort wiki-effort-retired" id="wikiEffortPage" data-effort="${esc(r.id)}">` +
     '<div class="wiki-article-head">' +

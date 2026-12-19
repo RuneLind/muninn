@@ -134,6 +134,14 @@ export function pageNewerThanRun(p: DatedPage, runAtMs: number, now: number = Da
   return p.gitDirty === true || pageNewestMs(p, Math.max(now, runAtMs)) > runAtMs;
 }
 
+/** The day of last work of an earlier effort, as an instant: the newest worked
+ *  time among its listed pages, or their newest git touch when none was worked
+ *  on (plan `muninn-wiki-rail-tabs`, D23); 0 when neither. */
+export function earlierLastWorkMs(pages: readonly { workedMs?: number; gitTouchedMs?: number }[]): number {
+  const newest = (ms: (number | undefined)[]) => Math.max(0, ...ms.filter((v): v is number => typeof v === "number" && Number.isFinite(v)));
+  return newest(pages.map((p) => p.workedMs)) || newest(pages.map((p) => p.gitTouchedMs));
+}
+
 // ── The effort's head page (plan muninn-wiki-effort-names, P2) ─────────────
 // An authored effort name lives on one page that declares the effort, in
 // `effort_label:` (and the turned-down proposal in `effort_label_declined:`).

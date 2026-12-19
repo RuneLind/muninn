@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { declarationKey, joinWorkMap, type JoinablePage, type JoinedWorkMap } from "./join.ts";
 import { WORK_MAP_VERSION, type WorkMap } from "./schema.ts";
+import type { EarlierList } from "./earlier.ts";
 import { readMapFile } from "./map-file.ts";
 import { effortLabelsOf } from "./ids.ts";
 import { fixtureTheme, fixtureThemeMap, fixtureThemePages, THEME_RUN_AT } from "../../test/theme-map-fixture.ts";
@@ -304,5 +305,44 @@ describe("the authored name (effort-names P2)", () => {
     expect(declares.size).toBeGreaterThan(0);
     const j = joinWorkMap(fixtureThemeMap(), pages);
     expect(j.efforts.map((t) => t.name)).toEqual(fixtureThemeMap().efforts.map((t) => t.name));
+  });
+});
+
+describe("joinWorkMap with the earlier list", () => {
+  const page = (relPath: string, over: Partial<JoinablePage> = {}): JoinablePage => ({ relPath, ...over });
+  const map: WorkMap = { ...mapCiting("x", ["plans/live.mdx"]), runAtMs: 1_000 };
+  const entry = (id: string, pages: string[], over: object = {}) => ({ id, name: id, state: "quiet" as const, oneLine: "", pages: pages.map((p) => ({ id: p, role: "report" as const, source: "map" as const })), ...over });
+  const list: EarlierList = {
+    version: 1,
+    entries: [
+      entry("e", ["plans/live.mdx", "Plans/Past.mdx", "plans/past-2.mdx"]),
+      entry("old", ["plans/past.mdx", "plans/a.mdx", "plans/b.mdx", "plans/gone.mdx", "plans/joins.mdx"], { parent: "e", oneLine: "After ⟦plans/gone.mdx⟧, ⟦plans/a.mdx⟧." }),
+      entry("nothing", ["plans/gone.mdx"]),
+    ],
+    edges: [
+      { id: "e", from: [["plans/past-2.mdx", "plans/past.mdx"]] },
+      { id: "old", from: [["plans/b.mdx", "plans/a.mdx"], ["plans/a.mdx", "plans/gone.mdx"]] },
+    ],
+  };
+  const pages = [page("plans/live.mdx"), page("plans/past.mdx"), page("plans/past-2.mdx"), page("plans/a.mdx", { workedMs: 50, gitTouchedMs: 900 }), page("plans/b.mdx", { workedMs: 70 }), page("plans/joins.mdx", { effort: "e", gitTouchedMs: 2_000 })];
+  const j = joinWorkMap(map, pages, 3_000, list);
+
+  test("a living effort's pages stay its own; its entry is beside them, each page claimed once", () => {
+    expect(j.efforts.map((e) => [e.id, e.pages.map((p) => p.id), e.earlierPages?.map((p) => [p.id, p.role, p.derivedFrom])])).toEqual([
+      ["e", ["plans/joins.mdx", "plans/live.mdx"], [["plans/past.mdx", "report", undefined], ["plans/past-2.mdx", "report", "plans/past.mdx"]]],
+    ]);
+  });
+
+  test("an effort that left is in `earlier`, never in `efforts`: listed pages, edges inside the entry, its last day, its line", () => {
+    expect(j.earlier).toEqual([
+      { id: "old", name: "old", parent: "e", state: "quiet", oneLine: "After gone, ⟦plans/a.mdx⟧.", lastWorkMs: 70, pages: [{ id: "plans/a.mdx", role: "report", page: pages[3]! }, { id: "plans/b.mdx", role: "report", derivedFrom: "plans/a.mdx", page: pages[4]! }] },
+    ]);
+  });
+
+  test("with no list, and on a themes map, the join is what it was", () => {
+    expect(joinWorkMap(map, pages, 3_000, null)).toEqual(joinWorkMap(map, pages, 3_000));
+    expect("earlier" in joinWorkMap(map, pages, 3_000)).toBe(false);
+    const themes = fixtureThemeMap({ efforts: [fixtureTheme("e")] });
+    expect(joinWorkMap(themes, pages, 3_000, list)).toEqual(joinWorkMap(themes, pages, 3_000));
   });
 });

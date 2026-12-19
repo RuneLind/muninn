@@ -22,17 +22,38 @@
  *   - the write itself is a temp file in the root plus a rename, so a reader
  *     never sees a half-written map.
  *
+ * A `work` run also writes the earlier list (`earlier.ts`) here, as one unit
+ * with the map: the list first, the map second, the list's copy last. A map
+ * write that fails puts the old list back and leaves the copy; a crash between
+ * the two leaves the old map, and the next run takes the same step again.
+ * `writeEarlierFile` is a script's write, of the list alone.
+ *
  * **No `log.md` entry**: a nightly line would feed the next digest and What's
  * new. No reindex either: the map is not a page (the index skips dot files).
  */
 
-import { rename, unlink, writeFile } from "node:fs/promises";
+import { copyFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { getLog } from "../../logging.ts";
 import { commitWikiChange, runGit, type CommitWikiResult } from "../commit.ts";
-import { takeWikiWriteLock, WORK_MAP_TMP_PREFIX } from "../lockfile.ts";
+import { takeWikiWriteLock, WORK_MAP_EARLIER_TMP_PREFIX, WORK_MAP_TMP_PREFIX } from "../lockfile.ts";
 import { runWikiWriteExclusive } from "../queue.ts";
 import { isReadonlyWikiRoot, isWikiReadonly, WIKI_READONLY_REASON, wikiReadonlyRootReason } from "../readonly.ts";
+import {
+  EARLIER_COPY_FILE,
+  EARLIER_FILE,
+  emptyEarlierList,
+  nightlyChange,
+  readEarlierList,
+  readFileState,
+  serializeEarlierList,
+  UNREADABLE_MAP_FILE,
+  type EarlierList,
+  type EarlierRead,
+  type FileRead,
+} from "./earlier.ts";
+import { readMapFile } from "./map-file.ts";
+import type { WorkMap } from "./schema.ts";
 
 const log = getLog("wiki", "work-map");
 
@@ -47,9 +68,8 @@ export type WorkMapWriteOutcome =
   | { outcome: "locked"; reason: string }
   | { outcome: "error"; reason: string };
 
-export interface WorkMapWriteOptions {
+interface WikiFileWriteOptions {
   wikiDir: string;
-  content: string;
   commitMessage: string;
   /** Called inside the section, right before the write, and again before the
    *  commit tail; false skips what follows (the loop's stop hook fired). */
@@ -57,31 +77,31 @@ export interface WorkMapWriteOptions {
   isReadonly?: () => boolean;
   isReadonlyRoot?: (root: string) => boolean;
   lockWaitMs?: number;
-  readFile?: (absPath: string) => Promise<string | null>;
-  writeFile?: (absPath: string, content: string) => Promise<void>;
-  /** Does the wiki's git ignore the map? Default: `git check-ignore`. */
-  isIgnored?: (wikiDir: string) => Promise<boolean>;
+  /** Every read in the section; only a file that is not there is `missing`. */
+  readFile?: (absPath: string) => Promise<FileRead>;
+  writeFile?: (absPath: string, content: string | Uint8Array) => Promise<void>;
+  /** Does the wiki's git ignore this file? Default: `git check-ignore`. */
+  isIgnored?: (wikiDir: string, file: string) => Promise<boolean>;
   /** The commit tail; `null` commits nothing (tests). */
   commit?: ((wikiDir: string, paths: string[], message: string) => Promise<CommitWikiResult>) | null;
 }
 
-async function defaultRead(absPath: string): Promise<string | null> {
-  try {
-    return await Bun.file(absPath).text();
-  } catch {
-    return null;
-  }
+export interface WorkMapWriteOptions extends WikiFileWriteOptions {
+  content: string;
+  /** A `work` run's map, parsed: the earlier list takes its nightly change
+   *  with this write. Absent for a themes or an areas run. */
+  tonight?: Pick<WorkMap, "efforts">;
 }
 
-/** The temp file beside the map: a dot file, so the index never lists it, and a
- *  write artifact (`isWikiWriteArtifact`), so a crash's leftover is never committed. */
-export function workMapTmpPath(wikiDir: string): string {
-  return path.join(wikiDir, `${WORK_MAP_TMP_PREFIX}${process.pid}.${crypto.randomUUID()}.tmp`);
+/** The temp file beside the file it replaces: a dot file, so the index never lists
+ *  it, and a write artifact (`isWikiWriteArtifact`), so a crash's leftover is never committed. */
+export function workMapTmpPath(wikiDir: string, prefix = WORK_MAP_TMP_PREFIX): string {
+  return path.join(wikiDir, `${prefix}${process.pid}.${crypto.randomUUID()}.tmp`);
 }
 
-/** Write the temp file, then rename it over the map. */
-async function atomicWrite(absPath: string, content: string): Promise<void> {
-  const tmp = workMapTmpPath(path.dirname(absPath));
+/** Write the temp file, then rename it over `absPath`. */
+async function atomicWrite(absPath: string, content: string | Uint8Array): Promise<void> {
+  const tmp = workMapTmpPath(path.dirname(absPath), path.basename(absPath) === WORK_MAP_FILE ? WORK_MAP_TMP_PREFIX : WORK_MAP_EARLIER_TMP_PREFIX);
   try {
     await writeFile(tmp, content);
     await rename(tmp, absPath);
@@ -91,16 +111,16 @@ async function atomicWrite(absPath: string, content: string): Promise<void> {
   }
 }
 
-/** `git check-ignore` exits 0 only for an ignored, UNTRACKED path: a tracked map
+/** `git check-ignore` exits 0 only for an ignored, UNTRACKED path: a tracked file
  *  still commits whatever `.gitignore` says, and so does a wiki outside git. */
-async function mapIsIgnored(wikiDir: string): Promise<boolean> {
-  return (await runGit(wikiDir, ["check-ignore", "-q", "--", WORK_MAP_FILE])).code === 0;
+async function fileIsIgnored(wikiDir: string, file: string): Promise<boolean> {
+  return (await runGit(wikiDir, ["check-ignore", "-q", "--", file])).code === 0;
 }
 
 const errMsg = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
-/** Write the map. Never throws for a recoverable condition. */
-export async function writeWorkMapFile(opts: WorkMapWriteOptions): Promise<WorkMapWriteOutcome> {
+/** The readonly refusals, before anything is opened; null when the write may go on. */
+function refusal(opts: WikiFileWriteOptions): { outcome: "forbidden"; reason: string } | null {
   if ((opts.isReadonly ?? isWikiReadonly)()) {
     log.warn("Work map write refused — instance is wiki-readonly: {root}", { root: opts.wikiDir });
     return { outcome: "forbidden", reason: WIKI_READONLY_REASON };
@@ -109,18 +129,23 @@ export async function writeWorkMapFile(opts: WorkMapWriteOptions): Promise<WorkM
     log.warn("Work map write refused — wiki root is registered read-only: {root}", { root: opts.wikiDir });
     return { outcome: "forbidden", reason: wikiReadonlyRootReason(opts.wikiDir) };
   }
-  const abs = path.join(opts.wikiDir, WORK_MAP_FILE);
-  const section = await runWikiWriteExclusive(opts.wikiDir, async (): Promise<WorkMapWriteOutcome> => {
+  return null;
+}
+
+type Section = { outcome: WorkMapWriteOutcome; commit: string[] };
+
+/** The queue, then the file lock, around `body`, and the commit tail outside both. */
+async function underWriteLock(opts: WikiFileWriteOptions, what: string, body: () => Promise<Section>): Promise<WorkMapWriteOutcome> {
+  const refused = refusal(opts);
+  if (refused) return refused;
+  const { outcome: section, commit: files } = await runWikiWriteExclusive(opts.wikiDir, async (): Promise<Section> => {
     const lock = await takeWikiWriteLock(opts.wikiDir, { waitMs: opts.lockWaitMs, op: "work-map" });
-    if (!lock.ok) return { outcome: "locked", reason: lock.reason };
+    if (!lock.ok) return { outcome: { outcome: "locked", reason: lock.reason }, commit: [] };
     try {
-      if (opts.proceed && !opts.proceed()) return { outcome: "noop" };
-      const current = await (opts.readFile ?? defaultRead)(abs);
-      if (current === opts.content) return { outcome: "noop" };
-      await (opts.writeFile ?? atomicWrite)(abs, opts.content);
-      return { outcome: "written" };
+      if (opts.proceed && !opts.proceed()) return { outcome: { outcome: "noop" }, commit: [] };
+      return await body();
     } catch (err) {
-      return { outcome: "error", reason: `writing ${WORK_MAP_FILE} failed: ${errMsg(err)}` };
+      return { outcome: { outcome: "error", reason: `writing ${what} failed: ${errMsg(err)}` }, commit: [] };
     } finally {
       lock.lock?.release();
     }
@@ -133,13 +158,118 @@ export async function writeWorkMapFile(opts: WorkMapWriteOptions): Promise<WorkM
     return section;
   }
   try {
-    if (await (opts.isIgnored ?? mapIsIgnored)(opts.wikiDir)) {
-      log.info("Work map for {root} written; commit skipped — git ignores {file}", { root: opts.wikiDir, file: WORK_MAP_FILE });
-      return section;
+    const paths: string[] = [];
+    for (const file of files) {
+      if (!(await (opts.isIgnored ?? fileIsIgnored)(opts.wikiDir, file))) paths.push(file);
+      else log.info("Work map for {root} written; commit skipped — git ignores {file}", { root: opts.wikiDir, file });
     }
-    return { outcome: "written", commit: await commit(opts.wikiDir, [WORK_MAP_FILE], opts.commitMessage) };
+    if (!paths.length) return section;
+    return { outcome: "written", commit: await commit(opts.wikiDir, paths, opts.commitMessage) };
   } catch (err) {
     log.warn("Work map commit failed for {root}: {error}", { root: opts.wikiDir, error: errMsg(err) });
     return section;
   }
+}
+
+type EarlierStored = Extract<EarlierRead, { ok: true }>;
+
+/** The stored list, inside the lock. A list taken from its copy is logged. */
+async function storedEarlier(opts: WikiFileWriteOptions): Promise<EarlierStored> {
+  const read = await readEarlierList(opts.wikiDir, opts.readFile);
+  if (!read.ok) throw new Error(read.reason);
+  if (read.fromCopy) log.warn("Earlier work for {root}: {why}; its copy is used", { root: opts.wikiDir, why: read.fromCopy });
+  return read;
+}
+
+/**
+ * The one write of the earlier list. A write that changes nothing is skipped,
+ * measured against the bytes of the file itself, so a list taken from the copy
+ * is always written back. A wiki with no list and nothing to keep gets no file.
+ *
+ * `undo` puts the old list back (removes it when there was none); `settle`
+ * writes the copy, so it is called last, once everything beside it has landed.
+ */
+async function putEarlierList(
+  opts: WikiFileWriteOptions,
+  stored: EarlierStored,
+  next: EarlierList,
+): Promise<{ wrote: boolean; onDisk: boolean; undo: () => Promise<void>; settle: () => Promise<void> }> {
+  const write = opts.writeFile ?? atomicWrite;
+  const abs = path.join(opts.wikiDir, EARLIER_FILE);
+  const bytes = serializeEarlierList(next);
+  const { file, copy } = stored;
+  const none = file.kind === "missing" && copy.kind === "missing" && bytes === serializeEarlierList(emptyEarlierList());
+  const wrote = !none && !(file.kind === "text" && file.text === bytes);
+  if (wrote) await write(abs, bytes);
+  return {
+    wrote,
+    onDisk: !none,
+    undo: async () => {
+      if (!wrote) return;
+      if (file.kind === "missing") await unlink(abs);
+      // A file that could not be read has no old bytes: the list it was read as.
+      else await write(abs, file.kind === "text" ? (file.bytes ?? file.text) : serializeEarlierList(stored.list));
+    },
+    settle: async () => {
+      if (none || (copy.kind === "text" && copy.text === bytes)) return;
+      try {
+        await write(path.join(opts.wikiDir, EARLIER_COPY_FILE), bytes);
+      } catch (err) {
+        log.warn("Earlier work for {root}: the copy was not written: {error}", { root: opts.wikiDir, error: errMsg(err) });
+      }
+    },
+  };
+}
+
+/** Write the map. Never throws for a recoverable condition. */
+export async function writeWorkMapFile(opts: WorkMapWriteOptions): Promise<WorkMapWriteOutcome> {
+  const abs = path.join(opts.wikiDir, WORK_MAP_FILE);
+  return underWriteLock(opts, WORK_MAP_FILE, async () => {
+    const current = await (opts.readFile ?? readFileState)(abs);
+    let earlier: Awaited<ReturnType<typeof putEarlierList>> | undefined;
+    if (opts.tonight) {
+      if (current.kind === "error") throw new Error(`the stored map could not be read (${current.reason})`);
+      const stored = await storedEarlier(opts);
+      const previous = current.kind === "text" ? readMapFile(current.text) : null;
+      if (current.kind === "text" && !previous) {
+        await copyFile(abs, path.join(opts.wikiDir, UNREADABLE_MAP_FILE));
+        log.warn("The work map of {root} did not parse; its bytes are kept in {file}", { root: opts.wikiDir, file: UNREADABLE_MAP_FILE });
+      }
+      earlier = await putEarlierList(opts, stored, nightlyChange(stored.list, previous?.kind === "work" ? previous.map : null, opts.tonight));
+    }
+    const same = current.kind === "text" && current.text === opts.content;
+    if (!same) {
+      try {
+        await (opts.writeFile ?? atomicWrite)(abs, opts.content);
+      } catch (err) {
+        await earlier?.undo().catch((e) => {
+          throw new Error(`${errMsg(err)}, and ${EARLIER_FILE} was not put back: ${errMsg(e)}`);
+        });
+        throw err;
+      }
+    }
+    await earlier?.settle();
+    const files = [WORK_MAP_FILE, ...(earlier?.onDisk ? [EARLIER_FILE] : [])];
+    return { outcome: { outcome: same && !earlier?.wrote ? "noop" : "written" }, commit: files };
+  });
+}
+
+/**
+ * A script's write: the earlier list alone, the map untouched. `change` gets
+ * the stored list and the stored work map as they are inside the lock. A map
+ * that is there and is no readable work map refuses the write: the script
+ * could not tell which pages an effort holds.
+ */
+export async function writeEarlierFile(
+  opts: WikiFileWriteOptions & { change: (list: EarlierList, stored: WorkMap | null) => EarlierList },
+): Promise<WorkMapWriteOutcome> {
+  return underWriteLock(opts, EARLIER_FILE, async () => {
+    const current = await (opts.readFile ?? readFileState)(path.join(opts.wikiDir, WORK_MAP_FILE));
+    const map = current.kind === "text" ? readMapFile(current.text) : null;
+    if (current.kind !== "missing" && map?.kind !== "work") throw new Error(`${WORK_MAP_FILE} is not a readable work map`);
+    const stored = await storedEarlier(opts);
+    const put = await putEarlierList(opts, stored, opts.change(stored.list, map?.kind === "work" ? map.map : null));
+    await put.settle();
+    return { outcome: { outcome: put.wrote ? "written" : "noop" }, commit: [EARLIER_FILE] };
+  });
 }

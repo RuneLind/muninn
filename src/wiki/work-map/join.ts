@@ -9,6 +9,7 @@ import path from "node:path";
 import { normalizeRelPath } from "../rel-path.ts";
 import {
   declaredEffortOf,
+  earlierLastWorkMs,
   effortHead,
   pageNewerThanRun,
   pageNewestMs,
@@ -17,6 +18,7 @@ import {
   type DatedPage,
   type EffortHeadPage,
 } from "./ids.ts";
+import type { EarlierEntry, EarlierList } from "./earlier.ts";
 import type { WorkMap, WorkMapEffort } from "./schema.ts";
 import type { ThemeMap, ThemeMapTheme } from "./theme-schema.ts";
 
@@ -45,7 +47,20 @@ type JoinedOf<E extends { pages: { role: PageRole }[] }, P> = Omit<E, "pages"> &
   movedOut: { id: string; to: string }[];
 };
 
-export type JoinedEffort<P> = JoinedOf<WorkMapEffort, P>;
+export type JoinedEffort<P> = JoinedOf<WorkMapEffort, P> & {
+  /** Its «Earlier in this effort» pages (plan `muninn-wiki-rail-tabs`, D21);
+   *  absent when it has none or no earlier list was handed in. */
+  earlierPages?: JoinedEffortPage<P>[];
+};
+
+/** An effort that left the map, joined to the listing: never among the map's
+ *  `efforts`, which every surface draws as living. */
+export interface JoinedEarlierEffort<P> extends Pick<EarlierEntry, "id" | "name" | "parent" | "state" | "oneLine"> {
+  /** At least one: an entry with no listed page is not joined (D23). */
+  pages: JoinedEffortPage<P>[];
+  /** {@link earlierLastWorkMs} of its pages. */
+  lastWorkMs: number;
+}
 /** A theme joined: the theme fields (`takeaway`, `hubs`, `weekly`, …) kept. */
 export type JoinedTheme<P> = JoinedOf<ThemeMapTheme, P>;
 
@@ -55,7 +70,10 @@ type JoinedMapOf<M extends AnyWorkMap, E, P> = Omit<M, "efforts" | "loose" | "ne
   loose: P[];
 };
 
-export type JoinedWorkMap<P> = JoinedMapOf<WorkMap, JoinedEffort<P>, P>;
+export type JoinedWorkMap<P> = JoinedMapOf<WorkMap, JoinedEffort<P>, P> & {
+  /** The earlier efforts, in the list's order; absent without a list. */
+  earlier?: JoinedEarlierEffort<P>[];
+};
 export type JoinedThemeMap<P> = JoinedMapOf<ThemeMap, JoinedTheme<P>, P>;
 export type JoinedAnyMap<P> = JoinedWorkMap<P> | JoinedThemeMap<P>;
 
@@ -89,11 +107,17 @@ export type JoinablePage = { relPath: string; effort?: string; plan_status?: str
  * its prose fields `takeaway` and `disagreement` get the marker rewrite, and
  * every other theme field rides through. A page declaring a theme joins it as
  * a `source`.
+ *
+ * `earlier` (a work map only) is the earlier list: a page a living effort holds
+ * after all of the above stays there, and any other listed page of an entry is
+ * that entry's. An entry of a living effort becomes its `earlierPages`, every
+ * other one an effort in the result's own `earlier` field. An edge is kept when
+ * both of its pages are in the same entry and listed.
  */
-export function joinWorkMap<P extends JoinablePage>(map: WorkMap, pages: readonly P[], now?: number): JoinedWorkMap<P>;
-export function joinWorkMap<P extends JoinablePage>(map: ThemeMap, pages: readonly P[], now?: number): JoinedThemeMap<P>;
-export function joinWorkMap<P extends JoinablePage>(map: AnyWorkMap, pages: readonly P[], now?: number): JoinedAnyMap<P>;
-export function joinWorkMap<P extends JoinablePage>(anyMap: AnyWorkMap, pages: readonly P[], now: number = Date.now()): JoinedAnyMap<P> {
+export function joinWorkMap<P extends JoinablePage>(map: WorkMap, pages: readonly P[], now?: number, earlier?: EarlierList | null): JoinedWorkMap<P>;
+export function joinWorkMap<P extends JoinablePage>(map: ThemeMap, pages: readonly P[], now?: number, earlier?: EarlierList | null): JoinedThemeMap<P>;
+export function joinWorkMap<P extends JoinablePage>(map: AnyWorkMap, pages: readonly P[], now?: number, earlier?: EarlierList | null): JoinedAnyMap<P>;
+export function joinWorkMap<P extends JoinablePage>(anyMap: AnyWorkMap, pages: readonly P[], now: number = Date.now(), earlier?: EarlierList | null): JoinedAnyMap<P> {
   // One code path for both kinds; the work branch reads exactly what it read
   // before, so a work map joins byte-identically.
   const themes = isThemeMap(anyMap);
@@ -163,6 +187,34 @@ export function joinWorkMap<P extends JoinablePage>(anyMap: AnyWorkMap, pages: r
     target.pages = [...list, ...target.pages];
   }
 
+  let earlierEfforts: JoinedEarlierEffort<P>[] | undefined;
+  if (work && earlier) {
+    earlierEfforts = [];
+    const taken = new Set(efforts.flatMap((e) => e.pages.map((p) => normalizeRelPath(p.id))));
+    for (const entry of earlier.entries) {
+      const held = entry.pages.flatMap((pg) => {
+        const page = find(pg.id);
+        const key = page && normalizeRelPath(page.relPath);
+        if (!page || taken.has(key!)) return [];
+        taken.add(key!);
+        return [{ id: page.relPath, role: pg.role, page }];
+      });
+      if (!held.length) continue;
+      const here = new Map(held.map((p) => [normalizeRelPath(p.id), p.id]));
+      const from = new Map((earlier.edges.find((e) => e.id === entry.id)?.from ?? []).map(([page, source]) => [normalizeRelPath(page), here.get(normalizeRelPath(source))]));
+      const joined: JoinedEffortPage<P>[] = held.map((p) => {
+        const source = from.get(normalizeRelPath(p.id));
+        return source === undefined ? p : { ...p, derivedFrom: source };
+      });
+      const home = byId.get(entry.id);
+      if (home) home.earlierPages = [...(home.earlierPages ?? []), ...joined];
+      else {
+        const { id, name, parent, state } = entry;
+        earlierEfforts.push({ id, name, ...(parent !== undefined ? { parent } : {}), state, oneLine: text(entry.oneLine), pages: joined, lastWorkMs: earlierLastWorkMs(joined.map((p) => p.page)) });
+      }
+    }
+  }
+
   return {
     ...map,
     summary: text(map.summary),
@@ -176,6 +228,7 @@ export function joinWorkMap<P extends JoinablePage>(anyMap: AnyWorkMap, pages: r
       pages: n.pages.map(find).filter((p): p is P => !!p).map((p) => p.relPath),
     })),
     loose,
+    ...(earlierEfforts ? { earlier: earlierEfforts } : {}),
   } as JoinedAnyMap<P>;
 }
 

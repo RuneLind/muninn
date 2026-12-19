@@ -40,8 +40,18 @@ export function getWorkMapRunAt(): number | null {
   return workMapRunAt;
 }
 
-export function setWorkMapRunAt(runAt: number | null): void {
+/** The earlier list's time beside it (`workMap.earlierAt`), or null without a
+ *  list: the map cache keys on both, since a script writes the list alone. */
+let workMapEarlierAt: number | null = null;
+
+export function getWorkMapEarlierAt(): number | null {
+  return workMapEarlierAt;
+}
+
+/** Both times at once: a run time never keeps another answer's earlier time. */
+export function setWorkMapRunAt(runAt: number | null, earlierAt: number | null = null): void {
   workMapRunAt = runAt;
+  workMapEarlierAt = earlierAt;
 }
 
 /** The work threads off the last listing (`work`), or null. The value is the

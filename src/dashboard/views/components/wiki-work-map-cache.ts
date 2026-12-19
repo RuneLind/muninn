@@ -1,40 +1,54 @@
 /**
  * The one work-map cache the Your work card, the rail and the effort page
- * share, keyed on the listing's run time, and the rail's effort index (P4)
- * built from it. DOM-free, and it imports neither the rail nor the effort
- * controller: the rail reads it directly instead of through `RailDeps`, and
+ * share, keyed on the listing's run time and the earlier list's time (either
+ * one moving fetches again), and the rail's effort index (P4) built from it.
+ * DOM-free, and it imports neither the rail nor the effort controller: the rail reads it directly instead of through `RailDeps`, and
  * a repaint arrives as a callback (mimir plan muninn-wiki-browser-split,
  * follow-up). This module is the cache's only writer.
  */
 import type { WorkMapGetBody } from "./wiki-work-card.ts";
 import type { AnyWorkMap } from "../../../wiki/work-map/join.ts";
-import { railEffortIndex, type RailEffort } from "./wiki-effort-rail.ts";
+import { railEarlierOf, railEffortIndex, type RailEarlier, type RailEffort } from "./wiki-effort-rail.ts";
 import { effortUrl } from "./wiki-effort-page.ts";
 import { urlWithJira, urlWithProject, type WikiFilters, type WikiListing } from "./wiki-filter.ts";
-import { getWorkMapRunAt, setWorkMapRunAt } from "./wiki-shell-state.ts";
+import { getWorkMapEarlierAt, getWorkMapRunAt, setWorkMapRunAt } from "./wiki-shell-state.ts";
 
 export type WorkMapGet = { ok: boolean; status: number; body: WorkMapGetBody | null };
-type CachedMap = { runAt: number; body: WorkMapGetBody & { map: AnyWorkMap } };
+/** A map's identity: its run and its earlier list's file time. */
+type MapTimes = { runAt: number; earlierAt: number | null };
+type CachedMap = MapTimes & { body: WorkMapGetBody & { map: AnyWorkMap } };
 
-/** The cached map, keyed on the run time it was fetched for. */
+/** The times the listing holds now, for the run `runAt`. */
+const timesAt = (runAt: number): MapTimes => ({ runAt, earlierAt: getWorkMapEarlierAt() });
+const sameTimes = (a: MapTimes | null, b: MapTimes | null) => a !== null && b !== null && a.runAt === b.runAt && a.earlierAt === b.earlierAt;
+/** Does the listing still hold these times? */
+const isCurrent = (t: MapTimes) => getWorkMapRunAt() === t.runAt && getWorkMapEarlierAt() === t.earlierAt;
+
+/** The cached map, keyed on the times it was fetched for. */
 let workMapCache: CachedMap | null = null;
 /** The map GET in flight and the run time it was started for: a repaint while
  *  it runs (a facet change, an adopt) waits on it instead of sending another. */
-let effortMapFetch: { runAt: number; done: Promise<WorkMapGet> } | null = null;
+let effortMapFetch: (MapTimes & { done: Promise<WorkMapGet> }) | null = null;
 /** The run time whose map GET failed for the rail, so a repaint does not
  *  re-fetch on every render; a new run time (or a reload) tries again. */
-let railMapFailedAt: number | null = null;
+let railMapFailed: MapTimes | null = null;
 /** The run time the rail is waiting on a map GET for (one listener per GET). */
-let railMapPending: number | null = null;
+let railMapPending: MapTimes | null = null;
 /** The last effort index the rail built, and what it was built from. */
-let railEffortMemo: { map: AnyWorkMap; pages: WikiListing[]; index: Map<string, RailEffort> } | null = null;
+let railEffortMemo: { body: CachedMap["body"]; pages: WikiListing[]; index: Map<string, RailEffort>; earlier: RailEarlier | null } | null = null;
 
 export function getWorkMapCache(): CachedMap | null {
   return workMapCache;
 }
 
+/** The cached map when it is the one the listing holds now, or null. */
+export function currentWorkMap(): CachedMap | null {
+  return workMapCache && isCurrent(workMapCache) ? workMapCache : null;
+}
+
+/** The run time whose GET failed, while the listing still holds its times. */
 export function getRailMapFailedAt(): number | null {
-  return railMapFailedAt;
+  return railMapFailed && isCurrent(railMapFailed) ? railMapFailed.runAt : null;
 }
 
 export function getWorkMap(withWiki: (url: string) => string): Promise<WorkMapGet> {
@@ -45,16 +59,18 @@ export function getWorkMap(withWiki: (url: string) => string): Promise<WorkMapGe
   }));
 }
 
-/** The map for one run time: the cache, else the GET in flight, else a new
- *  GET whose map lands in the cache. A failed GET is not cached. */
+/** The map for one run time and the earlier time the listing holds with it:
+ *  the cache, else the GET in flight, else a new GET whose map lands in the
+ *  cache. A failed GET is not cached. */
 export function workMapFetchFor(runAt: number, withWiki: (url: string) => string): Promise<WorkMapGet> {
-  if (workMapCache?.runAt === runAt) return Promise.resolve({ ok: true, status: 200, body: workMapCache.body });
-  if (effortMapFetch?.runAt !== runAt) {
+  const times = timesAt(runAt);
+  if (sameTimes(workMapCache, times)) return Promise.resolve({ ok: true, status: 200, body: workMapCache!.body });
+  if (!sameTimes(effortMapFetch, times)) {
     const done = getWorkMap(withWiki).then((r) => {
-      if (r.ok && r.body?.map && getWorkMapRunAt() === runAt) workMapCache = { runAt, body: r.body as CachedMap["body"] };
+      if (r.ok && r.body?.map && isCurrent(times)) workMapCache = { ...times, body: r.body as CachedMap["body"] };
       return r;
     });
-    const entry = { runAt, done };
+    const entry = { ...times, done };
     effortMapFetch = entry;
     const clear = () => {
       if (effortMapFetch === entry) effortMapFetch = null;
@@ -67,10 +83,11 @@ export function workMapFetchFor(runAt: number, withWiki: (url: string) => string
 /** The work map for `runAt` for the article's effort card (D11 in mimir
  *  `plans/muninn-wiki-page-header-more`): the same GET as the rail's
  *  (`workMapFetchFor`), and a failure is the rail's failure too
- *  (`railMapFailedAt`), so neither asks again for this run. Null when it fails. */
+ *  (`railMapFailed`), so neither asks again for this run. Null when it fails. */
 export function effortMapFor(runAt: number, withWiki: (url: string) => string): Promise<AnyWorkMap | null> {
+  const times = timesAt(runAt);
   const failed = (): null => {
-    if (getWorkMapRunAt() === runAt) railMapFailedAt = runAt;
+    if (isCurrent(times)) railMapFailed = times;
     return null;
   };
   return workMapFetchFor(runAt, withWiki).then((r) => (r.ok && r.body?.map ? r.body.map : failed()), failed);
@@ -83,18 +100,21 @@ export function effortMapFor(runAt: number, withWiki: (url: string) => string): 
 export function headCardMap(withWiki: (url: string) => string, landed: () => void): AnyWorkMap | null {
   const runAt = getWorkMapRunAt();
   if (runAt === null) return null;
-  if (workMapCache?.runAt === runAt) return workMapCache.body.map;
-  if (railMapFailedAt !== runAt) void effortMapFor(runAt, withWiki).then((m) => m && landed());
+  const cached = currentWorkMap();
+  if (cached) return cached.body.map;
+  if (getRailMapFailedAt() !== runAt) void effortMapFor(runAt, withWiki).then((m) => m && landed());
   return null;
 }
 
-/** A map newer than the listing's run becomes the run time and the cache;
- *  `false` (nothing changed) for an older or same run, or no listing run yet. */
+/** A map newer than the listing's run becomes the run time and the cache, with
+ *  the earlier time its own GET carried; `false` (nothing changed) for an
+ *  older or same run, or no listing run yet. */
 export function adoptIfNewer(body: WorkMapGetBody): boolean {
   const runAt = getWorkMapRunAt();
   if (!body.map || runAt === null || body.map.runAtMs <= runAt) return false;
-  setWorkMapRunAt(body.map.runAtMs);
-  workMapCache = { runAt: body.map.runAtMs, body: body as CachedMap["body"] };
+  const earlierAt = body.earlierAt ?? null;
+  setWorkMapRunAt(body.map.runAtMs, earlierAt);
+  workMapCache = { runAt: body.map.runAtMs, earlierAt, body: body as CachedMap["body"] };
   return true;
 }
 
@@ -112,34 +132,46 @@ export function railEffortsIndex(
 ): Map<string, RailEffort> | null {
   const runAt = getWorkMapRunAt();
   if (runAt === null) return null;
-  const map = workMapCache?.runAt === runAt ? workMapCache.body.map : null;
-  if (!map) {
-    if (railMapFailedAt !== runAt && railMapPending !== runAt) {
-      railMapPending = runAt;
+  const times = timesAt(runAt);
+  const body = currentWorkMap()?.body;
+  if (!body) {
+    if (getRailMapFailedAt() !== runAt && !sameTimes(railMapPending, times)) {
+      railMapPending = times;
       const settle = () => {
-        if (railMapPending === runAt) railMapPending = null;
+        if (railMapPending === times) railMapPending = null;
       };
       workMapFetchFor(runAt, withWiki)
         .then((r) => {
           settle();
-          if (getWorkMapRunAt() !== runAt) return;
+          if (!isCurrent(times)) return;
           // X1: a failed GET repaints too, so the rail stops waiting and draws Work threads.
-          if (!r.ok || !r.body?.map) railMapFailedAt = runAt;
+          if (!r.ok || !r.body?.map) railMapFailed = times;
           repaint();
         })
         .catch(() => {
           settle();
-          if (getWorkMapRunAt() !== runAt) return;
-          railMapFailedAt = runAt;
+          if (!isCurrent(times)) return;
+          railMapFailed = times;
           repaint();
         });
     }
     return null;
   }
-  if (railEffortMemo?.map !== map || railEffortMemo.pages !== pages) {
-    railEffortMemo = { map, pages, index: railEffortIndex(map, pages, now, { folders: true }) };
+  if (railEffortMemo?.body !== body || railEffortMemo.pages !== pages) {
+    railEffortMemo = {
+      body,
+      pages,
+      index: railEffortIndex(body.map, pages, now, { folders: true }),
+      earlier: body.earlier ? railEarlierOf(body.map, pages, now, body.earlier) : null,
+    };
   }
   return railEffortMemo.index;
+}
+
+/** What the tabs draw of the earlier list, beside the index the last
+ *  {@link railEffortsIndex} call returned for `pages`; null without a list. */
+export function railEarlierNow(pages: WikiListing[]): RailEarlier | null {
+  return railEffortMemo?.pages === pages && railEffortMemo.body === currentWorkMap()?.body ? railEffortMemo.earlier : null;
 }
 
 /** An effort's reader URL, carrying the facets an article URL carries. */

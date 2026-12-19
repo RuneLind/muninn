@@ -73,11 +73,18 @@ export function railLatestMoreHtml(entry: Extract<RailEntry, { kind: "latest-mor
   );
 }
 
-/** A Latest row's effort chip: names the effort and opens it in the first tab. */
-export function railEffortChipHtml(effort: RailEffort): string {
+/** The Earlier tab's first line when the wiki's earlier list could not be read. */
+export function railEarlierErrorHtml(entry: Extract<RailEntry, { kind: "earlier-error" }>): string {
+  return `<div class="wiki-rail-earlier-error" role="status" data-section="${esc(entry.section)}">The list of earlier efforts could not be read, so none are shown here.</div>`;
+}
+
+/** A Latest row's effort chip: names the effort and opens it in the tab that
+ *  draws it; `within` says the page is under «Earlier in this effort» there. */
+export function railEffortChipHtml(effort: RailEffort, within = false): string {
   const what = effort.kind === "themes" ? "theme" : "effort";
   return (
     `<button type="button" class="wiki-latest-effort" data-rail-effort-jump="${esc(effort.id)}"` +
+    (effort.earlier ? ` data-jump-tab="earlier"` : within ? " data-jump-within" : "") +
     ` title="${esc(`Show this page in its ${what}: ${effort.name}`)}">in ${esc(effort.name)}</button>`
   );
 }
