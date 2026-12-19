@@ -32,7 +32,7 @@ jobs:
   typecheck:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: ${{ env.BUN_VERSION }}
@@ -98,7 +98,7 @@ jobs:
   audit:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: ${{ env.BUN_VERSION }}
@@ -146,7 +146,7 @@ jobs:
       DATABASE_URL: postgresql://muninn:muninn@127.0.0.1:5435/muninn_test
       LOG_DIR: none
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # `src/wiki/git-dates.test.ts` asserts against THIS REPO'S OWN history —
           # that `store.ts` carries a non-sweep touch date. `checkout`'s default
@@ -171,7 +171,7 @@ jobs:
       # which exist because `mock.module` leaks across a whole `bun test`
       # process (see CLAUDE.md, Testing).
       - run: bun scripts/test-chain.ts run --shard ${{ matrix.shard }}/${{ strategy.job-total }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
           name: unit-junit-${{ matrix.shard }}
@@ -197,7 +197,7 @@ jobs:
     if: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - uses: oven-sh/setup-bun@v2
@@ -228,12 +228,12 @@ jobs:
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: ${{ env.BUN_VERSION }}
       - run: bun install --frozen-lockfile
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: unit-junit-*
           path: junit
@@ -266,7 +266,7 @@ jobs:
       DATABASE_URL: postgresql://muninn:muninn@127.0.0.1:5435/muninn_test
       LOG_DIR: none
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - uses: oven-sh/setup-bun@v2
@@ -276,7 +276,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - run: bun run db:setup:test
       - run: bun scripts/test-chain.ts refresh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
           name: unit-timings
@@ -293,7 +293,7 @@ jobs:
     # path, so a hung mirror must not hold a PR open for six hours.
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # `docker build` on the runner image is BuildKit, the same engine the
       # `COPY bot[s]` glob behaviour was measured on. `--progress=plain` so the
       # build's own RUN output survives into build.log.
@@ -431,7 +431,7 @@ jobs:
       # overwrite all but one of the reports.
       PLAYWRIGHT_BLOB_OUTPUT_NAME: report-${{ matrix.shard }}.zip
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: ${{ env.BUN_VERSION }}
@@ -446,7 +446,7 @@ jobs:
       # The browser download is cached on the Playwright version; the system
       # libraries chromium needs are apt packages and are installed every time.
       # Only chromium: `playwright.config.ts` defines one project.
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
           key: ms-playwright-chromium-${{ runner.os }}-${{ steps.playwright.outputs.version }}
@@ -468,7 +468,7 @@ jobs:
           echo "runner cores: $(nproc)"
           bun scripts/e2e-shards.ts plan ${{ matrix.shard }} ${{ strategy.job-total }} shard.txt
       - run: bunx playwright test --test-list shard.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
           name: blob-report-${{ matrix.shard }}
@@ -476,7 +476,7 @@ jobs:
           retention-days: 7
           # "Re-run failed jobs" uploads under the same name again.
           overwrite: true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: playwright-failures-${{ matrix.shard }}
@@ -505,12 +505,12 @@ jobs:
     env:
       CI: "true"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: ${{ env.BUN_VERSION }}
       - run: bun install --frozen-lockfile
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: blob-report-*
           path: all-blob-reports
@@ -524,7 +524,7 @@ jobs:
         run: |
           bunx playwright test --list --reporter=json > e2e-list.json
           bun scripts/e2e-shards.ts check e2e-list.json e2e-results.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
           name: e2e-report
