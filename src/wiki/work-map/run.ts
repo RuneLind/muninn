@@ -26,10 +26,11 @@ import { isReadonlyWikiRoot, isWikiReadonly } from "../readonly.ts";
 import { buildWorkMapDigest, WORK_MAP_SYSTEM_PROMPT, WORK_MAP_TOUCH_WINDOW_DAYS } from "./digest.ts";
 import { gatherWarmInputs, type WarmInputDeps } from "./inputs.ts";
 import { declaredEffortOf, effortLabelsOf } from "./ids.ts";
-import { normalizeWorkMapAnswer } from "./normalize.ts";
+import { normalizeWorkMapAnswer, slugifyEffortId } from "./normalize.ts";
+import { readEarlierList, restoreOneLines, UNREADABLE_MAP_FILE, withEarlierIds, type FileRead } from "./earlier.ts";
 import { WORK_MAP_VERSION, workMapAnswerSchema, type WorkMap, type WorkMapAnswer } from "./schema.ts";
 import { workMapKindFromReaderText } from "./kind.ts";
-import { previousMapOf } from "./map-file.ts";
+import { previousMapOf, readMapFile } from "./map-file.ts";
 import type { ThemeMap } from "./theme-schema.ts";
 import { buildThemeMap } from "./theme-run.ts";
 import type { AreasMap } from "./areas-schema.ts";
@@ -158,6 +159,9 @@ export interface WorkMapRunDeps {
   /** Whether a file exists, to tell an unreadable `.wiki-reader.json` from an
    *  absent one; without it, an unreadable file reads as absent. */
   exists?: (absPath: string) => Promise<boolean>;
+  /** A stored file with «missing» told apart from «could not be read» (the
+   *  map and the earlier list); absent, {@link storedReader} derives it. */
+  readStored?: (absPath: string) => Promise<FileRead>;
   /** A directory's entry names (the `areas` run); default `readdir`. */
   listDir?: (absPath: string) => Promise<string[]>;
   model: (req: ModelRequest) => Promise<ModelReply>;
@@ -168,6 +172,18 @@ export interface WorkMapRunDeps {
   /** The GitHub check's seam (`GET /api/wiki/work-map/checks`); absent, the
    *  check is off and nothing spawns `gh`. */
   ghCheck?: GhCheckDeps;
+}
+
+/** `deps.readStored`, or the same answer from `readText` and `exists`. */
+export function storedReader(deps: Pick<WorkMapRunDeps, "readStored" | "readText" | "exists">): (absPath: string) => Promise<FileRead> {
+  return (
+    deps.readStored ??
+    (async (abs) => {
+      const text = await deps.readText(abs);
+      if (text !== null) return { kind: "text", text };
+      return (await deps.exists?.(abs)) ? { kind: "error", reason: "could not be read" } : { kind: "missing" };
+    })
+  );
 }
 
 export type Organizable = { ok: true; entry: WikiRegistryEntry } | { ok: false; reason: string };
@@ -338,7 +354,18 @@ async function buildWorkKindMap(
   const index = warm.index;
   const work = index.work!;
 
-  const previous = previousMapOf(await deps.readText(path.join(entry.root, WORK_MAP_FILE)), "work");
+  // What the earlier list needs is settled before the model is paid (D24); the
+  // write reads both files again inside its lock.
+  const readStored = storedReader(deps);
+  const earlier = await readEarlierList(entry.root, readStored);
+  if (!earlier.ok) return { result: await refuse(`the earlier work could not be read: ${earlier.reason}`) };
+  if (earlier.fromCopy) log.warn("Work map run for {wiki}: {why}; its copy is used", { wiki: entry.name, why: earlier.fromCopy });
+  const storedMap = await readStored(path.join(entry.root, WORK_MAP_FILE));
+  if (storedMap.kind === "error") return { result: await refuse(`${WORK_MAP_FILE} exists but could not be read`) };
+  const storedText = storedMap.kind === "text" ? storedMap.text : null;
+  const previous = previousMapOf(storedText, "work");
+  // The ids the model may bring back (D18, D22); in memory only.
+  const known = withEarlierIds(previous, earlier.list, index.pages);
   const logText = await deps.readText(path.join(entry.root, "log.md"));
   // Effort-names P2: each declared effort's authored name, from the full index.
   const labels = effortLabelsOf(index.pages);
@@ -354,7 +381,7 @@ async function buildWorkKindMap(
     ...(index.gitMetadataFilter ? { metadataFilter: index.gitMetadataFilter } : {}),
     logText,
     resolveLink: (t) => index.resolve(t)?.relPath,
-    previous,
+    previous: known,
     labels,
   });
 
@@ -362,6 +389,9 @@ async function buildWorkKindMap(
   const filter = index.gitMetadataFilter;
   const filterWarning = metadataFilterWarning(filter);
   if (filterWarning) warnings.push(filterWarning);
+  if (storedText !== null && !readMapFile(storedText)) {
+    warnings.push(`The stored map did not parse, so the efforts it held were not kept as earlier work; its bytes are in ${UNREADABLE_MAP_FILE}.`);
+  }
   const prevActive = previous?.coverage.activePages;
   if (prevActive && digest.active.length < prevActive * WORK_MAP_DROP_WARN_RATIO) {
     warnings.push(`Active pages fell from ${prevActive} to ${digest.active.length} since the previous run.`);
@@ -390,7 +420,7 @@ async function buildWorkKindMap(
         const slug = declaredEffortOf(p);
         return slug === undefined ? [] : [[p.relPath, slug] as const];
       })),
-      previous,
+      previous: known,
       lastWorkMs: (rel) => Math.max(byRel.get(rel)?.gitTouchedMs ?? 0, byRel.get(rel)?.workedMs ?? 0),
       labels,
     },
@@ -418,10 +448,12 @@ async function buildWorkKindMap(
       warnings,
     },
     ...normalized,
+    efforts: restoreOneLines(normalized.efforts, new Set(answer.efforts.map((e) => slugifyEffortId(e.id))), known, earlier.list),
     usage: usageOf(reply),
   };
   return {
     map,
+    tonight: map,
     commitMessage: `work-map: organize ${entry.name} (${map.efforts.length} efforts)`,
     logDone: () =>
       log.info("Work map for {wiki}: {efforts} effort(s), {needs} needs-you, {pages} active page(s)", {
@@ -447,6 +479,7 @@ async function writeMap(
     wikiDir: entry.root,
     content: `${JSON.stringify(map, null, 1)}\n`,
     commitMessage: built.commitMessage,
+    ...(built.tonight ? { tonight: built.tonight } : {}),
     proceed: () => !signal?.aborted,
     ...(deps.isReadonly ? { isReadonly: deps.isReadonly } : {}),
     ...(deps.isReadonlyRoot ? { isReadonlyRoot: deps.isReadonlyRoot } : {}),

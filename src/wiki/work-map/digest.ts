@@ -64,7 +64,10 @@ export interface DigestInput {
   logText: string | null;
   /** Resolve a `[[wikilink]]` target to a relPath (`WikiIndex.resolve`). */
   resolveLink: (target: string) => string | undefined;
-  previous: WorkMap | null;
+  /** The previous map's efforts and the ids from before it: its `retired` list
+   *  with the earlier ids added (`withEarlierIds`). No `runAtMs` when there
+   *  is no previous map, and then `efforts` is empty. */
+  previous: (Pick<WorkMap, "efforts" | "retired"> & { runAtMs?: number }) | null;
   /** Effort id → its live authored name (effort-names P2, `effortLabelsOf`):
    *  the previous-effort line shows it marked `(authored)`, with any declined
    *  proposal. */
@@ -173,7 +176,7 @@ Rules:
 - An effort marked (authored) in the previous map has a name the owner chose: keep it in name. Never propose a name the line shows as declined: «…».
 - A page marked effort=<id> (declared, fixed) has declared its effort in its own frontmatter: put it in that effort, and keep that effort's id. Pages that declare nothing are yours to group; a declared page's effort may hold them too.
 - series= and supersededBy= are hints, not rules: a series can be a topic bucket that spans several efforts.
-- Retired efforts are listed by id and name: when tonight's work continues one, reuse its id rather than minting a new one.
+- Efforts from before that are not in the previous map are listed by id and name: when tonight's work continues one, reuse its id rather than minting a new one.
 - Write names and prose in the language the wiki's titles use (Norwegian for a Norwegian wiki). Be concrete; never invent dates, statuses or numbers.
 
 Page ids: pages are given short ids (p1, p2, …). In the id fields — efforts[].pages[].id, efforts[].pages[].derivedFrom, needsYou[].pages and loose — write the bare id exactly as given ("p12"). In prose fields (summary, oneLine, why, next, title, action, waits, related[].why, proposedWhy) cite a page ONLY as ⟨p12⟩, with those angle brackets; never write a bare page id in prose.
@@ -326,11 +329,11 @@ export function buildWorkMapDigest(input: DigestInput): WorkMapDigest {
   ];
   if (prevLines.length) {
     sections.push(
-      `\n## The previous map (${new Date(input.previous!.runAtMs).toISOString().slice(0, 10)}) — keep an id while its pages overlap\n${prevLines.join("\n")}`,
+      `\n## The previous map (${new Date(input.previous!.runAtMs ?? 0).toISOString().slice(0, 10)}) — keep an id while its pages overlap\n${prevLines.join("\n")}`,
     );
   }
   if (retiredLines.length) {
-    sections.push(`\n## Retired efforts — declared by some page, with no active pages; reuse an id when its work returns\n${retiredLines.join("\n")}`);
+    sections.push(`\n## Efforts from before that are not in the previous map; reuse an id when tonight's work continues one\n${retiredLines.join("\n")}`);
   }
   return { text: sections.join("\n"), ids, rel, active: active.map((p) => p.relPath), threads: input.threads.length, logEntries: log.length, logEntriesInWindow: inWindow.length };
 }
