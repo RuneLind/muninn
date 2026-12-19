@@ -42,6 +42,7 @@ graph TB
 | YouTube | `/youtube` | Submit videos for summarization, track live progress, browse article library |
 | Research | `/research` | Browse knowledge collections by category, view documents |
 | Search | `/search` | Full-text search across all knowledge collections |
+| Usage | `/usage` | For the operator of a shared instance: active users per week (a count, never who), turns and failed turns per day, answers with a thumbs-down, tool calls that failed or returned nothing |
 | Logs | `/logs` | Browse daily JSONL log files with filtering |
 | API Docs | `/docs` | Scalar UI rendering the auto-generated OpenAPI spec |
 

@@ -1082,7 +1082,8 @@ somebody else's data, alongside the LogTape lines that already existed:
   /api/jira/drafts?thread=`, `GET /api/traces/:id`), so an operator watching a
   colleague's thread would otherwise write one row per poll tick.
 - **Collection read** — one of the eight unfiltered collection paths (seven
-  collections; `memories` has two, `/api/memories` and `/api/memories/by-user`).
+  collections; `memories` has two, `/api/memories` and `/api/memories/by-user`),
+  or the usage page and its JSON (`/usage`, `/api/usage`).
   The row names reader and ROUTE, and is deduped per (reader, route) per 5
   minutes, because `/api/traces` is polled every 15 s by every open `/traces`
   tab. Hooked in ONE

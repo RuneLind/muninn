@@ -83,6 +83,7 @@
 /serena | admin-zone |
 /summaries | admin-zone |
 /traces | admin-zone |
+/usage | admin-zone |
 /wiki | admin-zone |    # on default; under nais it is a read-slice path (zones.ts WIKI_READ_SLICE_PATHS), user zone
 
 ## path suffixes, from `'/a/' + id + '/b'` concatenation

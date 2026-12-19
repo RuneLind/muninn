@@ -630,7 +630,7 @@ export const HEADER_HIDDEN_CLASS = "header-hidden";
 export const HEADER_HINT_CLASS = "header-hint";
 export const HEADER_HINT_TEXT = "Header hidden — press ⇧M to show it";
 
-type NavPage = "dashboard" | "traces" | "search" | "research" | "logs" | "mcp-debug" | "chat" | "summaries" | "serena" | "wiki" | "graph" | "plans" | "benchmark" | "models" | "indexing" | "agents" | "jira";
+type NavPage = "dashboard" | "traces" | "search" | "research" | "logs" | "mcp-debug" | "chat" | "summaries" | "serena" | "wiki" | "graph" | "plans" | "benchmark" | "models" | "indexing" | "agents" | "jira" | "usage";
 
 /**
  * Which route GROUP each nav destination belongs to — the whole reason the nav
@@ -647,7 +647,7 @@ const NAV_PAGE_GROUP: Record<NavPage, RouteGroup | null> = {
   agents: "agents", traces: "traces", research: "research", search: "search",
   summaries: "summaries", wiki: "wiki-read", graph: "graph", plans: "plans",
   jira: "jira", logs: "logs", "mcp-debug": "tools", serena: "tools",
-  benchmark: "benchmark", models: "models", indexing: "indexing",
+  benchmark: "benchmark", models: "models", indexing: "indexing", usage: "usage",
 };
 
 /** Shared header HTML with nav links */
@@ -689,7 +689,7 @@ export function renderNav(
   // a place you look one up afterwards, reached from a chat card or a link in
   // someone's notes, not a surface you watch. (The composer it replaced was in
   // the dropdown for the same reason.)
-  const toolsPages = ["logs", "mcp-debug", "serena", "benchmark", "models", "indexing", "jira"] as const;
+  const toolsPages = ["logs", "mcp-debug", "serena", "benchmark", "models", "indexing", "jira", "usage"] as const;
   const toolsActive = (toolsPages as readonly string[]).includes(activePage);
   // The dropdown itself goes when it would be empty — a profile that dropped
   // every tool would otherwise render a "Tools ▾" trigger opening onto nothing.
@@ -701,6 +701,7 @@ export function renderNav(
     dropItem("benchmark", "/benchmark", "Benchmark"),
     dropItem("models", "/models", "Models"),
     dropItem("indexing", "/indexing", "Indexing"),
+    dropItem("usage", "/usage", "Usage"),
   ].filter((item) => item !== "");
   // The "Wiki" link goes to the wiki ON SCREEN when this is the reader AND it
   // serves one — `__WIKI_ROOT__` is a string, never "" (both injected by the
