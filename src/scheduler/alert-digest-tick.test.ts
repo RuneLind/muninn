@@ -38,10 +38,14 @@ mock.module("../watchers/email.ts", () => ({
   checkEmail: async () => ({ alerts: [{ id: "u1", source: "email", summary: "Invented urgent mail", urgency: "high" }], coveredFrom: null }),
 }));
 const x = await import("../watchers/x.ts");
+let xDeadSource = false; // an alert that goes at once, beside the block that is held
 let xRuns = 0; // a block's id is made from the clock, so it is new on every run
 mock.module("../watchers/x.ts", () => ({
   ...x,
-  checkX: async () => [{ id: `x-digest-${++xRuns}`, source: "x", summary: "Invented block", urgency: "medium", trackingIds: ["post1"] }],
+  checkX: async () => [
+    { id: `x-digest-${++xRuns}`, source: "x", summary: "Invented block", urgency: "medium", trackingIds: ["post1"] },
+    ...(xDeadSource ? [{ id: "dead", source: "watcher-health", summary: "Invented dead source", urgency: "high" }] : []),
+  ],
 }));
 
 const { runSchedulerTick } = await import("./runner.ts");
@@ -248,6 +252,30 @@ test("a tick that outlives its digest send does not repeat the watchers the next
   const blocks = (await getDb()`SELECT alert_id FROM held_alerts WHERE watcher_type = 'x'`).length;
   expect({ urgentSends, blocks }).toEqual({ urgentSends: 1, blocks: 1 });
 });
+
+for (const [type, atOnce] of [["email", "Invented urgent mail"], ["x", "Invented dead source"]] as const) {
+  test(`nor one whose send is still under way in the next tick (${type})`, async () => {
+    await holdOne();
+    await saveWatcher({ ...makeWatcher({ userId: USER, botName: "harbourbot" }), type });
+    xDeadSource = true;
+    const tickUntilItHangs = async (nth: number) => {
+      let answer!: () => void;
+      gate = new Promise((resolve) => (answer = resolve));
+      const ended = runSchedulerTick(api, config, ON);
+      for (let i = 0; i < 200 && sent.length < nth; i++) await Bun.sleep(10);
+      return { answer, ended };
+    };
+    const first = await tickUntilItHangs(1);
+    const second = await tickUntilItHangs(2);
+    first.answer();
+    await first.ended;
+    second.answer();
+    await second.ended;
+    xDeadSource = false;
+    expect(sent.map((s) => s.text)).toEqual([expect.stringContaining("Berth a1"), expect.stringContaining(atOnce)]);
+    expect((await getDb()`SELECT alert_id FROM held_alerts WHERE watcher_type = 'x'`).length).toBe(type === "x" ? 1 : 0);
+  });
+}
 
 test("the due watchers are read a second time only after a digest step with work", async () => {
   const reads = spyOn(watchersDb, "getWatchersDueNow");

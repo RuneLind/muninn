@@ -4,7 +4,7 @@
  *
  * Own `bun test` process: `mock.module` on the checkers.
  */
-import { beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, setSystemTime, spyOn, test } from "bun:test";
 import type { App } from "@slack/bolt";
 import type { Api } from "grammy";
 import type { BotConfig } from "../bots/config.ts";
@@ -16,7 +16,14 @@ import { setupTestDb } from "../test/setup-db.ts";
 let found: WatcherAlert[];
 let coveredFrom: Date | null;
 let checkerError: Error | null;
+let checks = 0;
+/** Set: the next check waits for it. */
+let checkerGate: Promise<void> | null = null;
 const check = async () => {
+  checks++;
+  const wait = checkerGate;
+  checkerGate = null;
+  await wait;
   if (checkerError) throw checkerError;
   return found;
 };
@@ -33,8 +40,14 @@ mock.module("./x.ts", () => ({
 const email = await import("./email.ts");
 mock.module("./email.ts", () => ({ ...email, checkEmail: async () => ({ alerts: await check(), coveredFrom }) }));
 
+const timeout = await import("./timeout.ts");
+const realNet = timeout.computeWatcherTimeoutMs;
+/** A checker's time limit, when a test cannot wait for the real one. */
+let netMs: number | null = null;
+mock.module("./timeout.ts", () => ({ ...timeout, computeWatcherTimeoutMs: (w: Watcher) => netMs ?? realNet(w) }));
+
 const heldAlerts = await import("../db/held-alerts.ts");
-const { runWatchers, notifiedEntriesFor } = await import("./runner.ts");
+const { runWatchers, notifiedEntriesFor, __resetCheckerGuardForTest } = await import("./runner.ts");
 const { sendDueDigests } = await import("./digest-sender.ts");
 const { HEALTH_ALERT_SOURCE } = await import("./source-health.ts");
 const { getDb } = await import("../db/client.ts");
@@ -64,14 +77,28 @@ const api = {
   },
 } as unknown as Api;
 let slack: string[];
-registerSlackApp("harbourbot", { client: { chat: { postMessage: async (m: { text: string }) => (slack.push(m.text), { ts: "1" }) } } } as unknown as App);
+/** Set: the next post waits for it. */
+let slackGate: Promise<void> | null;
+const postMessage = async (m: { text: string }) => {
+  const wait = slackGate;
+  slackGate = null;
+  await wait;
+  slack.push(m.text);
+  return { ts: "1" };
+};
+registerSlackApp("harbourbot", { client: { chat: { postMessage } } } as unknown as App);
 let activity: string[];
 activityLog.subscribe((e) => activity.push(e.text));
 
 beforeEach(() => {
   [found, calls, slack, activity] = [[], [], [], []];
   [coveredFrom, checkerError, telegramDown] = [null, null, false];
-  [telegramHangs, hanging] = [false, null];
+  [telegramHangs, hanging, slackGate] = [false, null, null];
+  [checks, checkerGate, netMs] = [0, null, null];
+  __resetCheckerGuardForTest();
+});
+afterEach(() => {
+  setSystemTime();
 });
 
 const mail = (id: string, urgency: WatcherAlert["urgency"] = "low"): WatcherAlert =>
@@ -108,6 +135,16 @@ describe("switch off", () => {
     expect(after.lastNotifiedIds).toEqual(notifiedEntriesFor("email", found));
     expect(activity).toEqual(['Watcher "Harbour" sent 2 alert(s)']);
     expect(await queue()).toEqual([]);
+  });
+
+  test("a mixed run with a Slack channel: one Telegram message, then one Slack message with the same alerts, and one row", async () => {
+    found = [mail("a1"), mail("u1", "high"), mail("a2")];
+    const after = await run(await watcher("email", { config: { slackChannels: ["C0123456789"] } }), OFF);
+    const text = "\u{1F4E8} **Harbour**\n **Fra:** Harbour a1 — Berth a1\n\n \u{1F534} **Fra:** Harbour u1 — Berth u1\n\n **Fra:** Harbour a2 — Berth a2";
+    expect(calls).toEqual([[USER, text.replace(/\*\*(.*?)\*\*/g, "<b>$1</b>"), { parse_mode: "HTML" }]]);
+    expect(slack).toEqual([text.replace(/\*\*(.*?)\*\*/g, "*$1*")]);
+    expect((await saved()).map((r) => r.content)).toEqual([text]);
+    expect(after.lastNotifiedIds).toEqual(notifiedEntriesFor("email", found));
   });
 
   test("the weekly digest has sound, and a failed send records nothing", async () => {
@@ -239,6 +276,15 @@ describe("switch on", () => {
     expect(after.lastRunAt).toBeGreaterThan(lastRun.getTime());
   });
 
+  test("a full row keeps its newest 600 ids when the held ones are recorded before the send", async () => {
+    found = [mail("a1"), mail("u1", "high")];
+    const id = await watcher("email");
+    const old = Array.from({ length: 600 }, (_, i) => `old${i}`);
+    await watchersDb.recordNotifiedIds(id, old);
+    await runUntilSendHangs(id);
+    expect((await getWatcherById(id))!.lastNotifiedIds).toEqual([...old.slice(1), "a1"]);
+  });
+
   test("recording the held ids fails: the run goes on and records them at its end", async () => {
     const record = spyOn(watchersDb, "recordNotifiedIds").mockRejectedValue(new Error("invented"));
     found = [mail("a1"), mail("u1", "high")];
@@ -253,6 +299,7 @@ describe("switch on", () => {
     found = [mail("a1"), mail("u1", "high")];
     const id = await watcher("email");
     await runUntilSendHangs(id); // and it never ends, as after a kill
+    __resetCheckerGuardForTest();
     found = [mail("a1", "high")];
     await run(id, ON);
     await sendDueDigests(api, OFF); // switch off: everything held is due
@@ -291,18 +338,106 @@ describe("switch on", () => {
   });
 });
 
+describe("a run that has not ended", () => {
+  test("blocks a second one, so that the older run's last write drops no id", async () => {
+    found = [mail("a1"), mail("u1", "high")];
+    const id = await watcher("email");
+    const { ended } = await runUntilSendHangs(id);
+    const before = (await getWatcherById(id))!;
+    found = [mail("b1"), mail("u1", "high")];
+    const skipped = await run(id, ON);
+    hanging!();
+    const recorded = (await ended).lastNotifiedIds;
+    expect((await queue()).filter((a) => !recorded.includes(a))).toEqual([]);
+    expect(skipped).toEqual(before);
+    expect((await run(id, ON)).lastNotifiedIds).toContain("b1"); // the slot is free again
+    expect([await queue(), calls.length]).toEqual([["a1", "b1"], 1]);
+  });
+
+  test("blocks for ten minutes from its check, and no longer", async () => {
+    const start = Date.now();
+    let checked!: () => void;
+    checkerGate = new Promise((resolve) => (checked = resolve));
+    found = [mail("u1", "high")];
+    const id = await watcher("email");
+    const first = runUntilSendHangs(id);
+    while (checks === 0) await Bun.sleep(5);
+    setSystemTime(new Date(start + 2 * 60_000)); // the check took two minutes
+    checked();
+    await first;
+    const checksAt = async (minutes: number) => {
+      setSystemTime(new Date(start + minutes * 60_000));
+      await run(id, ON);
+      return checks;
+    };
+    expect([await checksAt(11.5), await checksAt(12.5)]).toEqual([1, 2]);
+  });
+
+  test("a check that outlives its time limit still blocks after its run has failed, up to twice the limit", async () => {
+    const id = await watcher("email");
+    let settle!: () => void;
+    checkerGate = new Promise((resolve) => (settle = resolve));
+    netMs = 20;
+    await run(id, ON);
+    netMs = 60_000;
+    await run(id, ON);
+    expect(checks).toBe(1);
+    const other = await watcher("email", { name: "Other" });
+    checkerGate = new Promise(() => {});
+    netMs = 20;
+    await run(other, ON);
+    await Bun.sleep(45);
+    await run(other, ON);
+    expect(checks).toBe(3);
+    settle();
+    await Bun.sleep(0);
+    await run(id, ON);
+    expect(checks).toBe(4);
+  });
+});
+
 describe("Slack", () => {
   const channels = { config: { slackChannels: ["C0123456789"] } };
-  test("gets the same text with the switch on and off", async () => {
+  const berths = () => slack.map((t) => t.match(/Berth \w+/g));
+  test("gets the held alerts as it would with the switch off, and the at-once ones in their own message", async () => {
+    found = [mail("a1"), mail("a2")];
+    await run(await watcher("email", channels), OFF);
+    await run(await watcher("email", channels), ON);
+    expect(slack).toEqual([slack[0]!, slack[0]!]);
+    slack = [];
     found = [mail("a1"), mail("u1", "high"), mail("a2")];
-    await run(await watcher("email", channels), OFF);
     await run(await watcher("email", channels), ON);
-    found = [mail("a1")];
-    await run(await watcher("email", channels), OFF);
-    await run(await watcher("email", channels), ON);
-    expect(slack.length).toBe(4);
-    expect([slack[1], slack[3]]).toEqual([slack[0], slack[2]]);
-    expect(slack[0]).toMatch(/Berth a1[\s\S]*Berth u1[\s\S]*Berth a2/);
+    expect(berths()).toEqual([["Berth a1", "Berth a2"], ["Berth u1"]]);
+  });
+  test("a run cut during the urgent send: the held alerts are there already, and each alert comes once", async () => {
+    found = [mail("a1"), mail("u1", "high")];
+    const id = await watcher("email", channels);
+    await runUntilSendHangs(id);
+    expect(berths()).toEqual([["Berth a1"]]);
+    __resetCheckerGuardForTest(); // a restart
+    await run(id, ON);
+    expect(berths()).toEqual([["Berth a1"], ["Berth u1"]]);
+  });
+  test("a slow Slack does not hold back the urgent mail; the messages keep their order, and the run waits for them", async () => {
+    let answer!: () => void;
+    const slowSlack = () => (slackGate = new Promise((resolve) => (answer = resolve)));
+    const id = await watcher("email", channels);
+    slowSlack();
+    found = [mail("a1"), mail("u1", "high")];
+    const mixed = run(id, ON);
+    for (let i = 0; i < 100 && calls.length === 0; i++) await Bun.sleep(10);
+    expect(calls.length).toBe(1);
+    await Bun.sleep(30);
+    expect(berths()).toEqual([]);
+    answer();
+    await mixed;
+    slowSlack();
+    found = [mail("a2")];
+    const heldOnly = run(id, ON);
+    expect(await Promise.race([heldOnly, Bun.sleep(100).then(() => "waits")])).toBe("waits");
+    answer();
+    await heldOnly;
+    expect(berths()).toEqual([["Berth a1"], ["Berth u1"], ["Berth a2"]]);
   });
   test("a failed urgent send: the held alerts now, the urgent one when it gets out", async () => {
     found = [mail("a1"), mail("u1", "high")];
@@ -311,7 +446,7 @@ describe("Slack", () => {
     await run(id, ON);
     telegramDown = false;
     await run(id, ON);
-    expect(slack.map((t) => t.match(/Berth \w+/g))).toEqual([["Berth a1"], ["Berth u1"]]);
+    expect(berths()).toEqual([["Berth a1"], ["Berth u1"]]);
   });
 });
 
