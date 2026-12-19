@@ -385,12 +385,13 @@ export async function deliverFailureAlerts(
 
   const markdown = formatAlerts(watcher, fresh);
   const html = formatTelegramHtml(markdown);
+  let telegramMessageId: number;
   try {
-    await api.sendMessage(watcher.userId, html, { parse_mode: "HTML" });
+    ({ message_id: telegramMessageId } = await api.sendMessage(watcher.userId, html, { parse_mode: "HTML" }));
   } catch (sendErr) {
     if (sendErr instanceof Error && sendErr.message.includes("can't parse entities")) {
       log.warn("Telegram rejected HTML, falling back to plain text", { botName: tag, name: watcher.name });
-      await api.sendMessage(watcher.userId, stripHtml(html));
+      ({ message_id: telegramMessageId } = await api.sendMessage(watcher.userId, stripHtml(html)));
     } else {
       throw sendErr;
     }
@@ -412,6 +413,8 @@ export async function deliverFailureAlerts(
       source: "watcher:health",
       platform: "telegram",
       threadId,
+      telegramChatId: watcher.userId,
+      telegramMessageId,
     });
   } catch (saveErr) {
     // The user has ALREADY been told at this point, so a failed save must not
