@@ -22,6 +22,7 @@ import { disconnectAll as disconnectAllMcp } from "./ai/mcp-tool-caller.ts";
 import { serenaManager } from "./serena/manager.ts";
 import { hivemindManager } from "./hivemind/manager.ts";
 import { researchMcpServer } from "./research/mcp-server.ts";
+import { inputScanBootLine } from "./chat/input-scan.ts";
 import { startStaleHandoffSweep, stopStaleHandoffSweep } from "./chat/stale-sweep.ts";
 import { startDiscussTurnSweep, stopDiscussTurnSweep } from "./dashboard/routes/wiki-discuss.ts";
 import { answerRetentionBootLines, startAnswerRetentionSweep, stopAnswerRetentionSweep } from "./wiki/answer-retention.ts";
@@ -318,6 +319,8 @@ if (startAnswerRetentionSweep(config.wikiAnswerRetention)) {
 const answerGroupLines = answerGroupsBootLines(config.wikiAnswers);
 for (const line of answerGroupLines.warnings) log.warn("{line}", { line });
 if (answerGroupLines.info) log.info("{line}", { line: answerGroupLines.info });
+
+log.info("{line}", { line: inputScanBootLine(config) });
 
 // `WIKI_DEFAULT_LENS`: entries the parse dropped, by position.
 for (const line of config.wikiDefaultLens.warnings) log.warn("{line}", { line });

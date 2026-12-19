@@ -43,6 +43,25 @@ const errorResponse = {
   content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } },
 };
 
+/** A typed text the scanner stopped (`src/chat/input-scan.ts`); both only when `WIKI_ANSWER_SCANNER` is set. */
+const inputRefusals = {
+  "422": {
+    description: "The text holds a national identity number: nothing was stored or sent. `error` is a Norwegian sentence; `reasons` name the line and kind, the number masked",
+    content: {
+      "application/json": {
+        schema: {
+          type: "object",
+          properties: { error: { type: "string" }, code: { type: "string", enum: ["scanner_refused"] }, reasons: { type: "array", items: { type: "string" } }, moreReasons: { type: "integer" } },
+        },
+      },
+    },
+  },
+  "503": {
+    description: "The scanner could not run (`code` is `scanner_unavailable`): nothing was stored or sent",
+    content: { "application/json": { schema: { type: "object", properties: { error: { type: "string" }, code: { type: "string" } } } } },
+  },
+};
+
 // ---------------------------------------------------------------------------
 // Spec
 // ---------------------------------------------------------------------------
@@ -832,6 +851,7 @@ export const spec = {
           },
         },
         responses: {
+          ...inputRefusals,
           "200": { description: "OK", content: { "application/json": { schema: { type: "object", properties: { threadId: { type: "string" }, conversationId: { type: "string" }, chatUrl: { type: "string" } } } } } },
           "400": { description: "Missing userId or user not found", content: { "application/json": { schema: { type: "object", properties: { error: { type: "string" }, needsUser: { type: "boolean" }, users: { type: "array", items: { type: "object", properties: { id: { type: "string" }, name: { type: "string" } } } } } } } } },
           "409": { description: "Thread already exists (`threadExists`, with its id), or the name is a wiki page's Discuss thread (`nameTaken` with an `error`, no id)", content: { "application/json": { schema: { type: "object", properties: { threadExists: { type: "boolean" }, existingThreadId: { type: "string" }, nameTaken: { type: "boolean" }, error: { type: "string" }, existingThreadName: { type: "string" }, userId: { type: "string" }, botName: { type: "string" } } } } } },
@@ -1543,6 +1563,7 @@ export const spec = {
           },
         },
         responses: {
+          ...inputRefusals,
           "201": { description: "Created", content: { "application/json": { schema: { type: "object", properties: { conversation: { $ref: "#/components/schemas/Conversation" } } } } } },
           "400": errorResponse,
           "404": errorResponse,
@@ -1615,6 +1636,7 @@ export const spec = {
         },
         responses: {
           "202": { description: "Accepted — processing asynchronously" },
+          ...inputRefusals,
           "400": errorResponse,
           "404": errorResponse,
         },
@@ -1644,6 +1666,7 @@ export const spec = {
           },
         },
         responses: {
+          ...inputRefusals,
           "201": { description: "Created", content: { "application/json": { schema: { type: "object", properties: { thread: { $ref: "#/components/schemas/Thread" } } } } } },
           "400": errorResponse,
           "404": errorResponse,

@@ -92,6 +92,7 @@ export async function renderChatPage(opts?: { role?: AuthRole | null; authProvid
           <div class="empty-state">Select a thread from the sidebar</div>
         </div>
       </div>
+      <div class="chat-refusal" id="chatRefusal" role="alert" lang="nb" hidden></div>
       ${opts?.role === "user" ? `<div class="chat-privacy-note" id="chatPrivacyNote">${CHAT_PRIVACY_NOTE}</div>` : ""}
       <div class="chat-input">
         <textarea id="chatInput" placeholder="Type a message..." rows="1" disabled${opts?.role === "user" ? ` aria-describedby="chatPrivacyNote"` : ""}></textarea>
@@ -1165,9 +1166,11 @@ const CHAT_SCRIPT = `
 
     var text = chatInput.value.trim();
     var typed = chatInput.value;
+    var caret = chatInput.selectionStart;
     var sentThreadId = activeThreadId;
     var wikiSend = isWikiThread(activeThreadId);
     clearChatTransientError();
+    showInputRefusal('');
     chatInput.value = '';
     chatInput.style.height = 'auto';
     var payload = { text: text, threadId: activeThreadId };
@@ -1186,6 +1189,22 @@ const CHAT_SCRIPT = `
         body: JSON.stringify(payload),
       });
     } catch {}
+    var errBody = null;
+    if (sendRes && !sendRes.ok) { try { errBody = await sendRes.json(); } catch {} }
+    // The scanner stopped the text (input-scan.ts), in any kind of thread:
+    // nothing was stored, and the box is the only place the text still is.
+    if (errBody && (errBody.code === 'scanner_refused' || errBody.code === 'scanner_unavailable')) {
+      if (payload.connector && !pendingConnector) pendingConnector = payload.connector;
+      var since = chatInput.value;
+      chatInput.value = since ? typed + '\\n' + since : typed;
+      sizeChatInput();
+      if (activeThreadId === sentThreadId) {
+        chatInput.focus();
+        if (!since) chatInput.setSelectionRange(caret, caret);
+      }
+      showInputRefusal(errBody.error);
+      return;
+    }
     // A wiki page's Discuss thread refuses a send it cannot run (a turn still
     // running, the thread closed, egress, a role): nothing was stored, so the
     // typed text comes back to the box and the refusal shows in the thread.
@@ -1195,11 +1214,8 @@ const CHAT_SCRIPT = `
       var refusal = 'The message was not sent.';
       var refusalReason = null;
       if (sendRes) {
-        try {
-          var errBody = await sendRes.json();
-          if (errBody && typeof errBody.error === 'string') refusal = errBody.error;
-          if (errBody && typeof errBody.reason === 'string') refusalReason = errBody.reason;
-        } catch {}
+        if (errBody && typeof errBody.error === 'string') refusal = errBody.error;
+        if (errBody && typeof errBody.reason === 'string') refusalReason = errBody.reason;
       } else {
         refusal = 'The message was not sent: the server did not answer.';
       }
@@ -1209,6 +1225,19 @@ const CHAT_SCRIPT = `
       if (refusalReason === 'closed') { wikiThreadClosedHere(sentThreadId, null); return; }
       if (activeThreadId === sentThreadId) showChatTransientError(refusal);
     }
+  }
+
+  // At the composer, not in the message list: the text it speaks of is in the
+  // box, which keeps it across thread switches. The next send clears it.
+  function showInputRefusal(message) {
+    var el = document.getElementById('chatRefusal');
+    el.textContent = message;
+    el.hidden = !message;
+  }
+
+  function sizeChatInput() {
+    chatInput.style.height = 'auto';
+    chatInput.style.height = Math.min(chatInput.scrollHeight, 120) + 'px';
   }
 
   // The one notice a refused send (or a turn that failed) leaves in the active
@@ -1603,10 +1632,7 @@ const CHAT_SCRIPT = `
       sendMessage();
     }
   };
-  chatInput.oninput = function() {
-    chatInput.style.height = 'auto';
-    chatInput.style.height = Math.min(chatInput.scrollHeight, 120) + 'px';
-  };
+  chatInput.oninput = sizeChatInput;
 
   // Init
   async function init() {

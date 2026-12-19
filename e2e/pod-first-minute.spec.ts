@@ -30,6 +30,7 @@ import { assertPortFree, waitForOwnServer } from "./own-server.ts";
 import { e2ePort } from "./ports.ts";
 import { HEADER_HIDDEN_KEY } from "../src/dashboard/views/shared-styles.ts";
 import { THEME_KEY } from "../src/dashboard/views/components/theme.ts";
+import { SCANNED_NUMBER, SCANNED_REASON, SCANNER_FIXTURE, SCANNER_THROWS_ON } from "../src/test/input-scanner-fixture.ts";
 import { TEST_DATABASE_URL as TEST_DB } from "../src/test/test-db-url.ts";
 import { QUIZ_FIXTURE_PAGE, QUIZ_FIXTURE_PAGE_REL, quizBankFile, quizBlock } from "../src/test/quiz-fixture.ts";
 
@@ -89,6 +90,7 @@ const PEOPLE = {
   reader: person(5, "Test Leser"),
   scroller: person(6, "Test Rulle"),
   linker: person(7, "Test Lenke"),
+  typist: person(8, "Test Nummer"),
   admin: person(9, "Test Admin"),
 };
 type Person = (typeof PEOPLE)[keyof typeof PEOPLE];
@@ -97,6 +99,8 @@ type Person = (typeof PEOPLE)[keyof typeof PEOPLE];
 let signedIn: Person = PEOPLE.newcomer;
 
 const stubs: Server[] = [];
+/** Every request body the model was sent. */
+const modelSaw: string[] = [];
 let muninn: ChildProcess | undefined;
 let sql: postgres.Sql | undefined;
 let base = "";
@@ -133,6 +137,7 @@ const startModel = () =>
       let raw = "";
       req.on("data", (c) => (raw += c));
       req.on("end", () => {
+        modelSaw.push(raw);
         const content = raw.includes(ASK_WELCOME) ? WELCOME : ANSWER;
         res.writeHead(200, { "content-type": "text/event-stream" });
         res.write(`data: ${JSON.stringify({ model: "stub", choices: [{ delta: { content } }] })}\n\n`);
@@ -234,6 +239,7 @@ test.beforeAll(async ({}, info) => {
       MUNINN_ALLOWED_ORIGINS: SITE,
       WIKI_EXTRA: `${FIRST_WIKI}=${firstRoot},${QUIZ_WIKI}=${quizRoot}`,
       WIKI_READONLY_ROOTS: `${firstRoot},${quizRoot}`,
+      WIKI_ANSWER_SCANNER: SCANNER_FIXTURE,
       WIKI_QUIZ_BANKS: `${FIRST_WIKI}=${path.join(base, "no-bank")},${QUIZ_WIKI}=${bank}`,
       MUNINN_BOTS_DIR: path.join(base, "bots"),
     },
@@ -428,6 +434,95 @@ test("a link to one's own thread the list leaves out still opens it, as does an 
   await expect(page.locator("#chatInput")).toBeEnabled();
   await expect.poll(() => reads).toEqual([theirs]);
   await expect(page.locator("#chatLinkNotice")).toBeHidden();
+});
+
+test("a message with a number the scanner stops: told why at the box, nothing shown or stored, and the text is there to edit and send", async ({ page }) => {
+  await onlyThreads(page, PEOPLE.typist, ["main"]);
+  const printed: string[] = [];
+  page.on("console", (m) => printed.push(m.text()));
+  await page.goto(`${SITE}/chat`);
+  const input = page.locator("#chatInput");
+  const refusal = page.locator("#chatRefusal");
+  await expect(input).toBeEnabled();
+  await expect(refusal).toBeHidden();
+  const typed = `  Saken:\nhun har ${SCANNED_NUMBER}, hva nå?`;
+  await input.fill(typed);
+  await input.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(5, 5));
+  await input.press("Enter");
+
+  await expect(refusal).toContainText(`linje 2: ${SCANNED_REASON}`);
+  await expect(refusal).toContainText("Ingenting er lagret eller sendt");
+  await expect(input).toHaveValue(typed);
+  await expect(input).toBeFocused();
+  expect(await input.evaluate((el: HTMLTextAreaElement) => el.selectionStart)).toBe(5);
+  await expect(page.locator("#chatMessages .msg-body")).toHaveCount(0);
+  await expect(page.locator(".chat-welcome")).toBeVisible();
+  expect(await sql!`SELECT 1 FROM messages WHERE user_id = ${PEOPLE.typist.userId}`).toHaveLength(0);
+
+  await input.fill("Saken:\nhva nå?");
+  await input.press("Enter");
+  await expect(page.locator(".msg-bot .msg-body")).toContainText(ANSWER, { timeout: 20_000 });
+  await expect(refusal).toBeHidden();
+  await expect(input).toHaveValue("");
+  expect(modelSaw.filter((b) => b.includes(SCANNED_NUMBER))).toEqual([]);
+  expect(printed.filter((t) => t.includes(SCANNED_NUMBER))).toEqual([]);
+
+  // A scanner that fails stops every text, with its own words.
+  await input.fill(`Hei ${SCANNER_THROWS_ON}`);
+  await input.press("Enter");
+  await expect(refusal).toContainText("kunne ikke kontrolleres");
+  await expect(input).toHaveValue(`Hei ${SCANNER_THROWS_ON}`);
+});
+
+test("a stopped text comes back beside what was typed meanwhile, in another thread too, and from a wiki page's thread or a queued research message", async ({ page }) => {
+  await onlyThreads(page, PEOPLE.typist, ["Notater", "Andre"]);
+  await sql!`INSERT INTO threads (user_id, bot_name, name, is_active, kind, wiki, rel_path, created_at)
+    VALUES (${PEOPLE.typist.userId}, ${BOT}, 'wiki: forside', false, 'wiki', ${FIRST_WIKI}, 'index.md', now() - interval '1 hour')`;
+  await page.goto(`${SITE}/chat`);
+  const input = page.locator("#chatInput");
+  const refusal = page.locator("#chatRefusal");
+  const active = page.locator("#threadList .thread-item.active .thread-item-name");
+  await expect(active).toHaveText("Notater");
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  await page.route("**/chat/conversations/*/messages", async (r) => (await held, r.continue()));
+  await input.fill(SCANNED_NUMBER);
+  await input.press("Enter");
+  await page.locator("#threadList .thread-item", { hasText: "Andre" }).click();
+  await expect(active).toHaveText("Andre");
+  await input.pressSequentially("nytt");
+  release();
+  await expect(input).toHaveValue(`${SCANNED_NUMBER}\nnytt`);
+  await expect(refusal).toContainText(SCANNED_REASON);
+
+  await page.locator("#threadList .thread-item", { hasText: "forside" }).click();
+  await expect(input).toBeEnabled();
+  await input.fill(SCANNED_NUMBER);
+  await input.press("Enter");
+  await expect(input).toHaveValue(SCANNED_NUMBER);
+  await expect(refusal).toContainText(SCANNED_REASON);
+  await expect(page.locator("#chatTransientError")).toHaveCount(0);
+
+  const research = `<!-- research:jira -->\n${SCANNED_NUMBER}`;
+  await page.route("**/chat/pending/*", (r) => r.fulfill({ json: { text: research } }));
+  await page.goto(`${SITE}/chat?bot=${BOT}&thread=${await threadId(PEOPLE.typist.userId, "Andre")}`);
+  await expect(refusal).toContainText(`linje 2: ${SCANNED_REASON}`);
+  await expect(input).toHaveValue(research);
+  expect(await sql!`SELECT 1 FROM messages WHERE user_id = ${PEOPLE.typist.userId} AND content LIKE ${`%${SCANNED_NUMBER}%`}`).toHaveLength(0);
+});
+
+test("a thread name with a stopped number creates no thread, and the dialog keeps the text", async ({ page }) => {
+  await onlyThreads(page, PEOPLE.typist, ["main"]);
+  await page.goto(`${SITE}/chat`);
+  await expect(page.locator("#chatInput")).toBeEnabled();
+  let said = "";
+  page.on("dialog", (d) => ((said = d.message()), void d.accept()));
+  await page.locator("#newThreadBtn").click();
+  await page.locator("#threadModalName").fill(`Om ${SCANNED_NUMBER}`);
+  await page.locator("#threadModalSave").click();
+  await expect.poll(() => said).toContain(SCANNED_REASON);
+  await expect(page.locator("#threadModalName")).toHaveValue(`Om ${SCANNED_NUMBER}`);
+  expect((await threadsOf(PEOPLE.typist.userId)).map((t) => t.name)).toEqual(["main"]);
 });
 
 /** Every line of text in `sel`, with its top relative to the first one. */

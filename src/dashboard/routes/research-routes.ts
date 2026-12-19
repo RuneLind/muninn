@@ -14,6 +14,7 @@ import { loadMcpConfig } from "../../ai/mcp-tool-caller.ts";
 import { chatState } from "../../chat/state.ts";
 import { loadChatConfig } from "../../chat/chat-config.ts";
 import { setPendingMessage } from "../../chat/pending-messages.ts";
+import { refuseTypedText, scanTypedText } from "../../chat/input-scan.ts";
 import { createThread, findThreadByName, WikiThreadRefused, type Thread } from "../../db/threads.ts";
 import { birthDevRun } from "../../db/dev-runs.ts";
 import { isValidUuid } from "../routes/route-utils.ts";
@@ -113,6 +114,10 @@ export function registerResearchRoutes(
     const requested = botName ? allBots.find((b) => b.name === botName) : undefined;
     const botConfig = requested ?? resolveResearchBot(allBots);
     if (!botConfig) return c.json({ error: "No bots configured" }, 500);
+
+    // Over SSE: the page's EventSource cannot read a 4xx body. Before the log line.
+    const refusal = await scanTypedText(config, question, ...history.flatMap((t) => [t.question, t.answer]));
+    if (refusal) return deps.stream(c, { question: "", config, botConfig, history: [], collections: [], preflightError: refusal.body.error });
 
     // A follow-up from a summary's doc panel names that summary; its saved
     // fact check rides into the synthesis prompt. Like `profile`, the page
@@ -244,6 +249,8 @@ export function registerResearchRoutes(
     if (!body.text) {
       return c.json({ error: "Missing required field: text" }, 400);
     }
+    const refused = await refuseTypedText(c, config, body.title, body.text, body.description);
+    if (refused) return refused;
 
     const rawTitle = body.title || body.text.slice(0, 80) + (body.text.length > 80 ? "..." : "");
     // Thread names max 50 chars — truncate with ellipsis
