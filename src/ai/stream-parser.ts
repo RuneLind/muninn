@@ -1,4 +1,5 @@
 import type { ClaudeResult, ToolCall } from "../types.ts";
+import { ModelCallError } from "./connectors/openai-compat-errors.ts";
 import { truncateOutput } from "./truncate-output.ts";
 import { recoverOversizedClaudeCliToolResult } from "./huginn-trace.ts";
 import { processMcpToolResult, fetchHuginnTrace } from "./huginn-trace-pointer.ts";
@@ -32,14 +33,49 @@ import { currentActiveTurn, type ActiveTurnBinding } from "../hivemind/active-tu
  * tools are in flight at once — routine for parallel WebFetch calls.
  */
 export type StreamProgressEvent =
-  | { type: "tool_start"; id: string; name: string; displayName: string; input?: string }
+  /** `subagent`: from an agent working beside the answer, whose text it does not touch. */
+  | { type: "tool_start"; id: string; name: string; displayName: string; input?: string; subagent?: true }
   | { type: "tool_end"; id: string; name: string; displayName: string; outputSize?: number }
   | { type: "text" }
-  | { type: "text_delta"; text: string }
+  /** `reasoning`: the model's thinking, shown live and no part of the answer. */
+  | { type: "text_delta"; text: string; reasoning?: true; subagent?: true }
+  /** A new message: text that no `text_whole` or `tool_start` has finished is replaced by what comes. */
+  | { type: "text_restart" }
+  /** This text is finished, and stands for the deltas since the last finished one. */
+  | { type: "text_whole"; text: string }
   | { type: "intent"; text: string }
+  /** The turn waits before it asks the model service again. */
+  | { type: "waiting"; text: string }
   | { type: "usage_progress"; inputTokens: number; outputTokens: number; model?: string; turn?: number };
 
-export type StreamProgressCallback = (event: StreamProgressEvent) => void;
+export type StreamProgressCallback = ((event: StreamProgressEvent) => void) & {
+  /** Set by a reader that puts no `text_delta` in front of a person, so an answer
+   *  that breaks halfway can be asked for again. Unset: the text was seen. */
+  textUnseen?: boolean;
+};
+
+/**
+ * Claude's text, for the CLI and the SDK alike. Claude Code sends each whole
+ * block of a message as an `assistant` event. When a stream breaks it asks again
+ * from the start, or without a stream: then that event is all there is, under a
+ * new message id (CLI 2.1.353). An event with `error` holds an API error's text.
+ */
+export function reportClaudeText(event: any, onProgress?: StreamProgressCallback): void {
+  const inner = event.event;
+  if (inner?.type === "content_block_delta" && inner.delta?.type === "text_delta" && typeof inner.delta.text === "string") {
+    onProgress?.({ type: "text_delta", text: inner.delta.text, ...ofSubagent(event) });
+  } else if (event.parent_tool_use_id || event.error) {
+    return;
+  } else if (inner?.type === "message_start" || inner?.type === "message_stop") {
+    onProgress?.({ type: "text_restart" });
+  } else if (event.type === "assistant") {
+    const text = event.message.content.map((b: any) => (b.type === "text" ? b.text : "")).join("");
+    if (text) onProgress?.({ type: "text_whole", text });
+  }
+}
+
+/** The mark a progress event carries when its Claude message is a subagent's. */
+export const ofSubagent = (event: any): { subagent?: true } => (event.parent_tool_use_id ? { subagent: true } : {});
 
 interface TimestampedLine {
   line: string;
@@ -86,6 +122,8 @@ export class StreamParser {
   private toolCalls: ToolCall[] = [];
   private pendingTools: PendingToolCall[] = [];
   private hasResult = false;
+  /** The CLI's word for the API error it wrote as an assistant message. */
+  private errorReason?: string;
   /** Reference timestamp (performance.now()) for computing tool startOffsetMs */
   private refTimestamp: number;
   private onProgress?: StreamProgressCallback;
@@ -142,7 +180,7 @@ export class StreamParser {
     } else if (type === "result") {
       this.handleResult(event);
     } else if (type === "stream_event") {
-      this.handleStreamEvent(event);
+      reportClaudeText(event, this.onProgress);
     }
     // "system" type is ignored
   }
@@ -155,8 +193,10 @@ export class StreamParser {
   }
 
   private handleAssistant(event: any, timestamp: number): void {
+    if (typeof event.error === "string") this.errorReason = event.error;
     const content = event.message?.content;
     if (!Array.isArray(content)) return;
+    reportClaudeText(event, this.onProgress);
 
     // Extract model from assistant message
     if (event.message?.model) {
@@ -202,7 +242,7 @@ export class StreamParser {
           const intentText = extractIntentText(block.input);
           if (intentText) this.onProgress?.({ type: "intent", text: intentText });
         }
-        this.onProgress?.({ type: "tool_start", id: block.id, name: block.name, displayName, input: abbreviateInput(block.input) });
+        this.onProgress?.({ type: "tool_start", id: block.id, name: block.name, displayName, input: abbreviateInput(block.input), ...ofSubagent(event) });
       }
     }
 
@@ -316,7 +356,7 @@ export class StreamParser {
       this.resultText = event.result;
     }
     if (event.is_error) {
-      throw new Error(`Claude error: ${event.result ?? "unknown error"}`);
+      throw new ModelCallError(`Claude error: ${event.result ?? "unknown error"}`, event.api_error_status ?? undefined, this.errorReason);
     }
 
     this.costUsd = event.total_cost_usd ?? event.cost_usd ?? 0;
@@ -340,15 +380,6 @@ export class StreamParser {
     }
 
     this.drainPendingTools(performance.now());
-  }
-
-  private handleStreamEvent(event: any): void {
-    const inner = event.event;
-    if (!inner) return;
-    // content_block_delta with text_delta = streaming text token
-    if (inner.type === "content_block_delta" && inner.delta?.type === "text_delta" && typeof inner.delta.text === "string") {
-      this.onProgress?.({ type: "text_delta", text: inner.delta.text });
-    }
   }
 
   /** Get the parsed result. Throws if no result event was received. */

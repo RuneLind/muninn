@@ -707,15 +707,16 @@ export function researchCardScript(): string {
     var data = await res.json();
     var msgs = data.messages || [];
 
-    // The domain spec is the bot message right after the specDomain prompt.
+    // The domain spec is the answer right after the specDomain prompt. A failed
+    // try and the next question both end the wait, so the spec before it stays.
     var domainSpec = '';
     var awaitingReply = false;
     for (var i = 0; i < msgs.length; i++) {
       var m = msgs[i];
-      if (m.sender === 'user' && m.text.indexOf('<!-- prompt:specDomain -->') === 0) {
-        awaitingReply = true;
-      } else if (awaitingReply && m.sender === 'bot') {
-        domainSpec = m.text;
+      if (m.sender === 'user') {
+        awaitingReply = m.text.indexOf('<!-- prompt:specDomain -->') === 0;
+      } else if (m.sender === 'bot') {
+        if (awaitingReply && !m.failure) domainSpec = m.text;
         awaitingReply = false;
       }
     }
@@ -784,24 +785,27 @@ export function researchCardScript(): string {
     var data = await res.json();
     var msgs = data.messages || [];
 
-    // Separate into jira content, analysis response, investigation response, deep analysis response
+    // Each section is the answer right after its own prompt, as in saveDomainSpec.
     var jiraContent = '';
     var analysisResponse = '';
     var investigationResponse = '';
     var deepAnalysisResponse = '';
-    var botReplyCount = 0;
-    var foundResearch = false;
+    var awaiting = '';
     for (var i = 0; i < msgs.length; i++) {
       var m = msgs[i];
       if (m.sender === 'user' && m.text.indexOf(RESEARCH_MARKER) === 0) {
-        foundResearch = true;
+        awaiting = 'analysis';
         var parsed = parseResearchContent(m.text);
         jiraContent = parsed.content;
-      } else if (foundResearch && m.sender === 'bot') {
-        botReplyCount++;
-        if (botReplyCount === 1) analysisResponse = m.text;
-        else if (botReplyCount === 2) investigationResponse = m.text;
-        else if (botReplyCount === 3) deepAnalysisResponse = m.text;
+      } else if (m.sender === 'user') {
+        var step = m.text.match(/^<!-- prompt:(investigate|deepAnalysis) -->/);
+        awaiting = step ? step[1] : '';
+      } else if (m.sender === 'bot') {
+        if (m.failure) awaiting = '';
+        if (awaiting === 'analysis') analysisResponse = m.text;
+        else if (awaiting === 'investigate') investigationResponse = m.text;
+        else if (awaiting === 'deepAnalysis') deepAnalysisResponse = m.text;
+        awaiting = '';
       }
     }
 

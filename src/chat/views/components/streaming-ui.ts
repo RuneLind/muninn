@@ -308,6 +308,8 @@ export function streamingUiScript(): string {
   // again clears it. Capture-only — no analytics UI consumes it yet.
   function attachFeedbackControls(botDiv, messageId) {
     if (!botDiv || !messageId) return;
+    // A failed turn is no answer (appendMessage marks it): nothing to rate or draft from.
+    if (botDiv.dataset && botDiv.dataset.failure) return;
     // The DB message id, stamped on the NODE — the only messageId → DOM lookup
     // in the page. attachJiraCard resolves its bubble through it, and cannot do
     // that work from in here: this function early-returns the moment a feedback

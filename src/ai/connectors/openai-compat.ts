@@ -8,17 +8,16 @@ import { recordToolSpan } from "./tool-span.ts";
 import { callTool } from "../mcp-tool-caller.ts";
 import { preflightMcpForRequest } from "../mcp-status.ts";
 import { getLog } from "../../logging.ts";
-import { doStreamRequest, type StreamResult } from "./openai-compat-stream.ts";
+import { doStreamRequest } from "./openai-compat-stream.ts";
 import { loadToolsForBot, failedServersNotice, type OpenAITool } from "./openai-compat-tools.ts";
-import { createAuthorizer, requestWithRefresh } from "./openai-compat-auth.ts";
+import { TurnRetry } from "./openai-compat-retry.ts";
+import { createAuthorizer, withTimeLimit } from "./openai-compat-auth.ts";
 import { optionalEnvInt } from "../../config.ts";
 import { currentActiveTurn } from "../../hivemind/active-turn.ts";
 import { refuseFencedSurface, refuseMcpToolsSurface } from "../tool-surface.ts";
 
 const log = getLog("ai", "openai-compat");
 
-const MAX_RETRIES = 3;
-const RETRY_DELAY_MS = 2000;
 const DEFAULT_MAX_TOOL_TURNS = 50;
 /** Requests left, the answer included, when the model is told to finish its lookups. */
 const WRAP_UP_REQUESTS_LEFT = 5;
@@ -63,14 +62,7 @@ export async function executePrompt(
   // before every request: a Vertex access token expires inside a long thread.
   const authorizer = createAuthorizer(baseUrl, botConfig.name);
 
-  // Safe to re-send: `doStreamRequest` throws on a non-2xx BEFORE reading the
-  // body, so a refused request has emitted no `text_delta` to replay. It nests
-  // inside the empty-response retry loop below, so the ceiling on requests per
-  // TURN is `MAX_RETRIES + 1` × 2 = 8 — reachable only against a server that
-  // both 401s and returns empty streams, which is neither Vertex nor LM Studio.
-  const requestWithAuth = (body: Record<string, unknown>): Promise<StreamResult> =>
-    requestWithRefresh(authorizer, (headers) =>
-      doStreamRequest(url, headers, body, timeoutMs, model, botConfig, onProgress));
+  const retry = new TurnRetry(botConfig.name, timeoutMs, onProgress);
 
   // For thinking models (Qwen3 etc.), max_tokens covers both thinking + answer.
   const maxTokens = botConfig.thinkingMaxTokens && botConfig.thinkingMaxTokens > 0
@@ -126,40 +118,16 @@ export async function executePrompt(
       ...(isLastRequest ? { tool_choice: "none" } : {}),
     };
 
-    // Retry loop for empty responses from LM Studio
-    let streamResult: StreamResult | null = null;
-    for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
-      streamResult = await requestWithAuth(body);
+    const stop = AbortSignal.timeout(timeoutMs);
+    const streamResult = await retry.round(withTimeLimit(authorizer, stop, timeoutMs), (headers) =>
+      doStreamRequest(url, headers, body, timeoutMs, model, botConfig, onProgress, stop), stop);
 
-      const hasContent = streamResult.resultText.trim() || streamResult.toolCalls.length > 0;
-      if (hasContent || attempt === MAX_RETRIES) {
-        if (attempt > 0 && hasContent) {
-          log.info("Succeeded on attempt {attempt}", {
-            botName: botConfig.name,
-            attempt: attempt + 1,
-          });
-        }
-        break;
-      }
-
-      log.warn(
-        "Empty response from server (attempt {attempt}/{max}, retrying in {delay}ms)",
-        {
-          botName: botConfig.name,
-          attempt: attempt + 1,
-          max: MAX_RETRIES + 1,
-          delay: RETRY_DELAY_MS,
-        },
-      );
-      await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));
-    }
-
-    lastTurnInputTokens = streamResult!.inputTokens;
+    lastTurnInputTokens = streamResult.inputTokens;
     totalInputTokens += lastTurnInputTokens;
-    totalOutputTokens += streamResult!.outputTokens;
-    totalApiMs += streamResult!.apiMs;
-    if (streamResult!.reportedModel !== model) {
-      reportedModel = streamResult!.reportedModel;
+    totalOutputTokens += streamResult.outputTokens;
+    totalApiMs += streamResult.apiMs;
+    if (streamResult.reportedModel !== model) {
+      reportedModel = streamResult.reportedModel;
     }
     onProgress?.({
       type: "usage_progress",
@@ -169,7 +137,7 @@ export async function executePrompt(
     });
 
     // No tool calls → we have the final answer
-    if (streamResult!.toolCalls.length === 0) {
+    if (streamResult.toolCalls.length === 0) {
       const wallClockMs = performance.now() - wallStart;
       log.info(
         "Completed in {durationMs}ms ({turns} turns, model: {model}, in: {inputTokens}, out: {outputTokens})",
@@ -184,7 +152,7 @@ export async function executePrompt(
       );
 
       return {
-        result: isLastRequest && !streamResult!.resultText.trim() ? EXCEEDED_ANSWER : streamResult!.resultText,
+        result: isLastRequest && !streamResult.resultText.trim() ? EXCEEDED_ANSWER : streamResult.resultText,
         costUsd: 0,
         durationMs: Math.round(wallClockMs),
         durationApiMs: Math.round(totalApiMs),
@@ -205,8 +173,8 @@ export async function executePrompt(
     // Model wants to call tools — add assistant message with tool_calls
     messages.push({
       role: "assistant",
-      content: streamResult!.resultText || null,
-      tool_calls: streamResult!.toolCalls.map((tc) => ({
+      content: streamResult.resultText || null,
+      tool_calls: streamResult.toolCalls.map((tc) => ({
         id: tc.id,
         type: "function" as const,
         function: { name: tc.name, arguments: tc.arguments },
@@ -215,7 +183,7 @@ export async function executePrompt(
     });
 
     // Execute each tool call against MCP servers
-    for (const tc of streamResult!.toolCalls) {
+    for (const tc of streamResult.toolCalls) {
       const toolStart = performance.now();
       const displayName = formatToolDisplayName(tc.name);
       // Align input abbreviation with the SDK connectors: parse the model's raw

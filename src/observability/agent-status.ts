@@ -610,7 +610,7 @@ export function setConnectorInfo(requestId: string, botConfig: { connector?: str
  * was removed rather than left inert.
  */
 export function createProgressCallback(requestId: string, phase: AgentPhase): StreamProgressCallback {
-  return (event) => {
+  const report: StreamProgressCallback = (event) => {
     if (event.type === "tool_start") {
       // setForRequest, not set: the phase indicator is per-user now and the run
       // is the only thing here that knows whose turn this is (`username` is a
@@ -630,4 +630,5 @@ export function createProgressCallback(requestId: string, phase: AgentPhase): St
       });
     }
   };
+  return Object.assign(report, { textUnseen: true });
 }

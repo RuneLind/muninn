@@ -31,6 +31,8 @@ mock.module("../mcp-status.ts", () => ({
 
 // Now import the connector under test.
 import { executePrompt, assertHaveAuth, resolveThinking } from "./claude-sdk.ts";
+import { classifyFailure } from "../failure.ts";
+import { ShownText } from "../../core/shown-text.ts";
 import type { Config } from "../../config.ts";
 import type { BotConfig } from "../../bots/config.ts";
 import { testTempDirSync } from "../../test/temp-dir.ts";
@@ -366,6 +368,72 @@ describe("claude-sdk executePrompt", () => {
       },
     ];
     await expect(executePrompt("hi", baseConfig, baseBot())).rejects.toThrow(/max turns hit/);
+  });
+
+  test("an API error the SDK reports as a `success` result is a failure with the API's status, never an answer", async () => {
+    const result = (over: object) => ({ type: "result", subtype: "success", is_error: true, result: "API Error: Something", usage: {}, ...over });
+    const failed = async (...events: unknown[]) => {
+      fakeEvents = events;
+      return classifyFailure(await executePrompt("hi", baseConfig, baseBot()).then((r) => `answer: ${r.result}`, (e) => e));
+    };
+    expect(await failed(result({ api_error_status: 529 }))).toBe("busy");
+    expect(await failed({ type: "assistant", error: "billing_error", message: { content: [{ type: "text", text: "Something" }] } }, result({}))).toBe("limit");
+  });
+
+  test("the text shown before a failure is what its events carried", async () => {
+    const delta = (text: string) => ({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text } } });
+    const toolUse = { type: "assistant", message: { content: [{ type: "text", text: "First." }, { type: "tool_use", id: "t", name: "Read", input: {} }] } };
+    const secondTool = { type: "assistant", message: { content: toolUse.message.content.slice(1) } };
+    fakeEvents = [delta("First."), toolUse, secondTool, delta("Sec"), delta("ond"), { type: "result", subtype: "error_during_execution", is_error: true, errors: ["x"] }];
+    const shown = new ShownText();
+    await executePrompt("hi", baseConfig, baseBot(), undefined, shown.follow(() => {})).catch(() => {});
+    expect(shown.text()).toBe("First.\n\nSecond");
+  });
+
+  test("a message Claude Code asks for again, or gets without a stream, is kept once; one it gives up on is kept", async () => {
+    const ev = (event: object, over: object = {}) => ({ type: "stream_event", parent_tool_use_id: null, event, ...over });
+    const delta = (text: string, index = 0) => ev({ type: "content_block_delta", index, delta: { type: "text_delta", text } });
+    const start = ev({ type: "message_start", message: {} });
+    const broke = ev({ type: "message_stop" });
+    /** Claude Code sends one for each content block that is whole. */
+    const whole = (block: object, over: object = {}) => ({ type: "assistant", parent_tool_use_id: null, message: { content: [block] }, ...over });
+    const text = (t: string) => whole({ type: "text", text: t });
+    const tool = whole({ type: "tool_use", id: "t", name: "Read", input: {} });
+    const thinking = whole({ type: "thinking", thinking: "Hm" });
+    const kept = async (...events: object[]) => {
+      fakeEvents = [...events, { type: "result", subtype: "error_during_execution", is_error: true, errors: ["x"] }];
+      const shown = new ShownText();
+      await executePrompt("hi", baseConfig, baseBot(), undefined, shown.follow(() => {})).catch(() => {});
+      return shown.text();
+    };
+    expect(await kept(start, delta("One."), text("One."), start, delta("Half "), delta("an"), broke, start, delta("Half an answer"), broke)).toBe("One.\n\nHalf an answer");
+    // A block that was whole before the break stays; Claude goes on from there.
+    expect(await kept(start, delta("Block 0. "), text("Block 0. "), delta("Blo", 1), broke, start, delta("Block 1."))).toBe("Block 0.\n\nBlock 1.");
+    expect(await kept(start, delta("Block 0. "), text("Block 0. "), delta("Block 1.", 1))).toBe("Block 0. Block 1.");
+    // Without a stream: the whole text for the half one, and the round before it stays.
+    expect(await kept(start, delta("On"), broke, text("One."), tool, start, delta("Two"), broke, tool, start, delta("Thr"))).toBe("One.\n\nThr");
+    expect(await kept(start, text("One."), delta("Tw", 1), broke, text("Two."))).toBe("One.\n\nTwo.");
+    expect(await kept(start, delta("Half"), broke, start, thinking)).toBe("Half");
+    expect(await kept(start, delta("Half"), broke, tool)).toBe("");
+    // Also when nothing says that the first one ended.
+    expect(await kept(start, delta("Half"), start, delta("Half an"))).toBe("Half an");
+    // Neither the sentence of an API error nor a subagent's message is the answer's text.
+    for (const over of [{ error: "server_error" }, { parent_tool_use_id: "t" }]) {
+      expect(await kept(start, delta("Half"), broke, whole({ type: "text", text: "Other" }, over))).toBe("Half");
+    }
+    // A subagent works beside the answer: whatever it sends leaves the answer's text alone.
+    for (const beside of [tool, text("Other"), delta("Other"), start, broke]) {
+      const sub = { ...beside, parent_tool_use_id: "t" };
+      expect(await kept(start, delta("Half"), sub, delta("way"))).toBe("Halfway");
+      expect(await kept(start, delta("Half"), sub, delta("way"), text("Halfway"))).toBe("Halfway");
+      expect(await kept(start, delta("Half"), sub, broke, start, delta("Half a"))).toBe("Half a");
+      expect(await kept(start, delta("Half"), broke, sub, start)).toBe("Half");
+    }
+    // The live view still shows its tool calls.
+    const live: string[] = [];
+    fakeEvents = [{ ...tool, parent_tool_use_id: "t" }, { type: "result", subtype: "success", result: "ok" }];
+    await executePrompt("hi", baseConfig, baseBot(), undefined, new ShownText().follow((e) => live.push(e.type)));
+    expect(live).toContain("tool_start");
   });
 
   test("throws timeout error when query never returns", async () => {

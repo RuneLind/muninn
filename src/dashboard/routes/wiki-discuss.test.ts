@@ -227,7 +227,7 @@ function copyTree(from: string, to: string): Promise<void> {
   return run;
 }
 
-function setup(opts: { connector?: BotConfig["connector"]; oneShot?: typeof executeOneShot; store?: MemStore; threads?: MemThreads; deps?: Partial<DiscussRouteDeps>; role?: "user" | "admin" } = {}) {
+function setup(opts: { connector?: BotConfig["connector"]; oneShot?: typeof executeOneShot; store?: MemStore; threads?: MemThreads; deps?: Partial<DiscussRouteDeps>; role?: "user" | "admin"; profile?: "default" | "nais" } = {}) {
   const calls: Calls = { prompts: [], opts: [], bots: [], codeSnaps: [], wikiSnaps: [], planCards: 0, blocked: [] };
   const store = opts.store ?? new MemStore();
   const threads = opts.threads ?? new MemThreads();
@@ -242,7 +242,7 @@ function setup(opts: { connector?: BotConfig["connector"]; oneShot?: typeof exec
       o.onProgress?.({ type: "text_delta", text: "The summer route " });
       return { result: "The summer route stops at Example Island.\n\nRead: alpha/src/route.ts\nNot checked: nothing else", costUsd: 0.01, toolCalls: [{ id: "t1", name: "Read", displayName: "Read", durationMs: 1, startOffsetMs: 0, input: '{"file_path":"x"}' }] } as never;
     });
-  registerWikiDiscussRoute(app, { profile: "default", dashboardPort: 4321, claudeModel: "fallback-model", decisionTriageRepoRoots: null } as unknown as Config, {
+  registerWikiDiscussRoute(app, { profile: opts.profile ?? "default", dashboardPort: 4321, claudeModel: "fallback-model", decisionTriageRepoRoots: null } as unknown as Config, {
     store,
     threads,
     chatUsers: async () => [{ id: "kari", name: "Kari" }],
@@ -707,8 +707,12 @@ describe("a turn", () => {
     // The finished turns gave their slots back.
     expect((await post(app, { wiki: "agent", relPath: "notes/harbour.md", question: "After?" })).status).toBe(200);
   });
-  test("a model call past the route's deadline is stored as timeout and reported in the stream, whatever the connector does", async () => {
+  test.each([
+    ["default", "The answer took too long and was stopped. Try again, perhaps with a smaller question."],
+    ["nais", "Svaret tok for lang tid og ble stoppet. Prøv igjen, gjerne med et mindre spørsmål."],
+  ] as const)("a model call past the route's deadline is stored as timeout and reported in the stream, whatever the connector does (profile %s)", async (profile, sentence) => {
     const { app, store } = setup({
+      profile,
       deps: { timeoutMs: 50 },
       oneShot: async () => {
         await Bun.sleep(400);
@@ -721,6 +725,10 @@ describe("a turn", () => {
     expect(store.rows[0]!.endState).toBe("timeout");
     expect(store.rows[0]!.answer).toBe("");
     expect(evs.at(-1)!.event).toBe("end");
+    // The same sentence on the stream, in the row and in the thread's message.
+    expect(err.data.message).toBe(sentence);
+    expect(store.rows[0]!.error).toBe(sentence);
+    expect(store.messages.at(-1)!.content).toBe(`(unfinished)\n\n${sentence}`);
   });
   test("an error whose message says «timed out after» is an error, not a timeout: a snapshot's git call, a relayed tool timeout", async () => {
     const snap = setup({
@@ -732,7 +740,7 @@ describe("a turn", () => {
     });
     const evs = await frames(await post(snap.app, PASSAGE));
     expect(evs.find((e) => e.event === "app_error")!.data.endState).toBe("error");
-    expect(snap.store.rows[0]).toMatchObject({ endState: "error", error: "snapshot: git ls-files timed out after 10000 ms" });
+    expect(snap.store.rows[0]).toMatchObject({ endState: "error", error: "Something went wrong. Try again." });
     expect(snap.calls.opts).toHaveLength(0);
     const relayed = setup({
       oneShot: async () => {
@@ -742,8 +750,22 @@ describe("a turn", () => {
     const evs2 = await frames(await post(relayed.app, PASSAGE));
     const err = evs2.find((e) => e.event === "app_error")!;
     expect(err.data.endState).toBe("error");
-    expect(err.data.message).toContain("search timed out after 30000ms");
+    // The same words on the stream and, through the row, after a reload; the raw error is in the log.
+    expect(err.data.message).toBe(`The turn failed. ${relayed.store.rows[0]!.error}`);
+    expect(err.data.message).not.toContain("search_knowledge");
+    expect(relayed.store.messages.at(-1)!.content).toBe(`(unfinished)\n\n${relayed.store.rows[0]!.error}`);
     expect(relayed.store.rows[0]!.endState).toBe("error");
+  });
+  test.each(["before", "during", "after"] as const)("the same network error %s the model call: only `during` is told as the model service's failure", async (when) => {
+    const fail = async () => { throw new Error("fetch failed"); };
+    const store = new MemStore();
+    if (when === "after") {
+      const finish = store.finish;
+      store.finish = (id, f) => (f.endState === "done" ? fail() : finish(id, f));
+    }
+    const { app } = setup({ store, ...(when === "before" ? { deps: { wikiSnapshot: fail } } : {}), ...(when === "during" ? { oneShot: fail } : {}) });
+    await frames(await post(app, PASSAGE));
+    expect(store.rows[0]!.error).toBe(when === "during" ? "The model service is not responding right now. Try again in a little while." : "Something went wrong. Try again.");
   });
   test("a turn that fails after streaming stores the text and the tool calls its reader was shown", async () => {
     const { app, store } = setup({

@@ -5,6 +5,7 @@ import type { Config } from "../config.ts";
 import type { BotConfig } from "../bots/config.ts";
 import { chatState, roleToSender, type ConversationType } from "./state.ts";
 import { processChatMessage } from "./processor.ts";
+import { failureSentence } from "../ai/failure-text.ts";
 import { refuseTypedText } from "./input-scan.ts";
 import { renderChatPage } from "./views/page.ts";
 import { ensureDefaultThread, listThreads, createThread, deleteThreadById, getThreadById, updateThreadConnector, setThreadAutoRespondPaused } from "../db/threads.ts";
@@ -638,6 +639,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       traceId: m.traceId,
       fromPeerId: m.fromPeerId,
       model: m.model,
+      ...(m.failure ? { failure: true } : {}),
     }));
     const wiki = threadId ? await wikiThreadRead(threadId, conversation.userId, conversation.botName, msgs, discussEngine()) : null;
     if (!wiki) return c.json({ messages });
@@ -829,7 +831,8 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
         id: crypto.randomUUID(),
         timestamp: Date.now(),
         sender: "bot",
-        text: `Error: ${err instanceof Error ? err.message : String(err)}`,
+        text: failureSentence("other", config.profile),
+        failure: true,
         threadId: body.threadId ?? null,
       });
       chatState.setStatus(id, "");

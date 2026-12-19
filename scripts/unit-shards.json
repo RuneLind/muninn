@@ -29,6 +29,7 @@
       "src/bot/telegram-format.test.ts",
       "src/bot/topic-commands.test.ts",
       "src/slack/slack-format.test.ts",
+      "src/slack/message-fetcher.test.ts",
       "src/ai/agent-cwd.test.ts",
       "src/ai/snapshots.test.ts",
       "src/ai/one-shot-carrier.test.ts",
@@ -42,6 +43,8 @@
       "src/ai/connectors/openai-compat-auth.test.ts",
       "src/ai/connectors/openai-compat-tools.test.ts",
       "src/ai/connectors/openai-compat-stream.test.ts",
+      "src/ai/connectors/openai-compat-retry.test.ts",
+      "src/ai/failure.test.ts",
       "src/ai/mcp-tool-caller.test.ts",
       "src/ai/connectors/tool-span.test.ts",
       "src/core/tool-spans.test.ts",
@@ -282,10 +285,12 @@
       "src/dashboard/views/wiki-boot/wiki-sources-boot-line-read.test.ts",
       "src/dashboard/views/wiki-boot/wiki-quiz-controller.test.ts",
       "src/dashboard/views/wiki-boot/wiki-discuss-status-ask-key.test.ts",
+      "src/chat/turn-failure-db.test.ts",
       "src/chat/default-thread-db.test.ts",
       "src/chat/input-scan-db.test.ts",
       "src/watchers/proactive-telegram-ids.test.ts",
-      "src/scheduler/chat-text-guard.test.ts"
+      "src/scheduler/chat-text-guard.test.ts",
+      "src/ai/haiku-provider-text-db.test.ts"
     ],
     [
       "unit-3",

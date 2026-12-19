@@ -213,9 +213,9 @@ export async function closeAbandonedDiscussTurns(staleRunningMs: number, discuss
 /** The words a thread's assistant message ends with when its turn did not end done. */
 export const UNFINISHED_MARK = "(unfinished)";
 
-/** A thread turn's assistant message text when the turn did not end done. */
-export function unfinishedMessage(answer: string): string {
-  return answer.trim() ? `${answer.trimEnd()}\n\n${UNFINISHED_MARK}` : UNFINISHED_MARK;
+/** A thread turn's assistant message text when the turn did not end done; `why` is a sentence for the reader. */
+export function unfinishedMessage(answer: string, why?: string): string {
+  return [answer.trimEnd(), UNFINISHED_MARK, why].filter((part) => part?.trim()).join("\n\n");
 }
 
 /**

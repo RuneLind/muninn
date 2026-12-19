@@ -96,9 +96,8 @@ export async function runWikiThreadTurnFromChat(opts: {
   const started = await opts.engine.start({ role: opts.role, threadUser: thread.userId, mirror: opts.mirror ?? chatWikiMirror(), body, sentFrom: "chat" });
   if (started.refused) return refused(started);
   started
-    .run((event, data) => {
-      if (event === "app_error") chatState.publishTransientError(opts.conversationId, String((data as { message?: unknown }).message ?? "the turn failed"), thread.id);
-    })
+    // A failed turn's message, with the reason in it, reaches /chat through the mirror.
+    .run(() => {})
     .catch((err) => log.error("wiki thread turn from /chat failed: {error}", { error: err instanceof Error ? err.message : String(err), threadId: thread.id }));
   return { started: true, turnId: started.turnId };
 }
