@@ -74,10 +74,15 @@ export async function handleDelTopicCommand(
     return;
   }
 
+  const wasActive = (await getActiveThread(userId, botName))?.name === arg.toLowerCase().trim();
   const deleted = await deleteThread(userId, botName, arg);
   if (deleted) {
     log.info("User {userId} deleted topic \"{topic}\"", { userId, topic: arg });
-    await reply(`Deleted topic: *${arg}* (messages and memories removed).\nSwitched back to *main*.`);
+    // "still linked": the retention sweep unlinks a memory, which then stays.
+    await reply(
+      `Deleted topic: *${arg}* (its messages, and the memories still linked to them).` +
+      (wasActive ? "\nSwitched back to *main*." : ""),
+    );
   } else {
     await reply(`Topic not found: \`${arg}\``);
   }

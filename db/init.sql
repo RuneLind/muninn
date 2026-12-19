@@ -201,7 +201,7 @@ CREATE TABLE memories (
   tags TEXT[] NOT NULL DEFAULT '{}',
   search_vector TSVECTOR,
   embedding vector(384),
-  source_message_id UUID REFERENCES messages(id),
+  source_message_id UUID REFERENCES messages(id) ON DELETE SET NULL,
   scope TEXT NOT NULL DEFAULT 'personal' CHECK (scope IN ('personal', 'shared')),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -212,6 +212,8 @@ CREATE INDEX idx_memories_bot_user ON memories(bot_name, user_id, created_at DES
 CREATE INDEX idx_memories_embedding ON memories USING hnsw (embedding vector_cosine_ops);
 CREATE INDEX idx_memories_bot_shared ON memories(bot_name, created_at DESC)
   WHERE scope = 'shared';
+-- Serves the FK to messages: a deleted message looks up the memories naming it (migration 098).
+CREATE INDEX idx_memories_source_message ON memories (source_message_id) WHERE source_message_id IS NOT NULL;
 
 -- Trigger to auto-update search_vector on insert/update
 CREATE OR REPLACE FUNCTION memories_search_vector_update() RETURNS trigger AS $$

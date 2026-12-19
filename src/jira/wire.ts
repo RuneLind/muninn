@@ -84,8 +84,8 @@ export const JIRA_POLL_MAX_MS = 13 * 60_000;
  * How many rows one archive listing may carry (`GET /api/jira/archive`, and the
  * `/jira` page built on it).
  *
- * `jira_drafts` has no retention by design (migration 070) and every 🧾 click
- * mints a row, so the table only grows. The default is a screenful of recent
+ * `jira_drafts` is kept unless `CHAT_TEXT_RETENTION_DAYS` is set, and every 🧾
+ * click mints a row, so the table can only grow. The default is a screenful of recent
  * work; the ceiling is what stops a hand-written `?limit=100000` turning a page
  * render into a full-table read plus a per-row `jsonb_array_elements` pass.
  */

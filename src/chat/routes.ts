@@ -820,6 +820,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
         timestamp: Date.now(),
         sender: "bot",
         text: `Error: ${err instanceof Error ? err.message : String(err)}`,
+        threadId: body.threadId ?? null,
       });
       chatState.setStatus(id, "");
     });

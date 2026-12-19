@@ -20,6 +20,7 @@
  */
 
 import { getDb } from "./client.ts";
+import { assertRetentionWindow, deleteInBatches, type BatchedDeleteOption } from "./batched-delete.ts";
 import { withStatementTimeout, type StatementTimeoutOption } from "./statement-timeout.ts";
 
 /**
@@ -70,6 +71,25 @@ export async function harvestSearchSignals(opts: StatementTimeoutOption = {}): P
     ON CONFLICT (span_id) DO NOTHING
   `);
   return result.count;
+}
+
+/**
+ * Clear the question of every search older than the chat-text window
+ * (`CHAT_TEXT_RETENTION_DAYS`). The row stays: its numbers are the ledger, and a
+ * deleted row would be harvested again while its trace still exists. Aged by the
+ * search, since a late harvest stamps `created_at` later. Returns the rows cleared.
+ */
+export async function clearOldSearchQuestions(retentionDays: number, opts: BatchedDeleteOption = {}): Promise<number> {
+  assertRetentionWindow("clearOldSearchQuestions", retentionDays);
+  return deleteInBatches(opts, (sql, limit) => sql`
+    UPDATE search_signals SET query = NULL WHERE id IN (
+      SELECT id FROM search_signals
+      WHERE query IS NOT NULL
+        AND COALESCE(span_started_at, created_at) < NOW() - make_interval(days => ${retentionDays})
+      ORDER BY COALESCE(span_started_at, created_at)
+      LIMIT ${limit}
+    )
+  `);
 }
 
 export interface SearchSignalRow {
