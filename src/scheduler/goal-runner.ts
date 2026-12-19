@@ -63,11 +63,12 @@ export async function runGoalRemindersFromList(api: Api, config: Config, botConf
       usage = reminderUsage;
       agentStatus.set("sending_telegram", goal.title);
       agentStatus.updatePhase(requestId, "sending_telegram");
-      await sendTelegramMarkdown(api, goal.userId, markdown, { botName: tag, name: `Goal reminder: ${goal.title}` });
+      const telegramMessageId = await sendTelegramMarkdown(api, goal.userId, markdown, { botName: tag, name: `Goal reminder: ${goal.title}` });
       const threadId = await getActiveThreadId(goal.userId, tag);
       await saveMessage({
         userId: goal.userId, botName: tag, role: "assistant", content: markdown,
         source: "goal:reminder", platform: "telegram", threadId,
+        telegramChatId: goal.userId, telegramMessageId,
       });
       agentStatus.completeRequest(requestId, { traceId: tracer.traceId });
       agentStatus.set("idle");
@@ -114,11 +115,12 @@ export async function runGoalCheckinsFromList(api: Api, config: Config, botConfi
       usage = checkinUsage;
       agentStatus.set("sending_telegram", goal.title);
       agentStatus.updatePhase(requestId, "sending_telegram");
-      await sendTelegramMarkdown(api, goal.userId, markdown, { botName: tag, name: `Goal check-in: ${goal.title}` });
+      const telegramMessageId = await sendTelegramMarkdown(api, goal.userId, markdown, { botName: tag, name: `Goal check-in: ${goal.title}` });
       const ciThreadId = await getActiveThreadId(goal.userId, tag);
       await saveMessage({
         userId: goal.userId, botName: tag, role: "assistant", content: markdown,
         source: "goal:checkin", platform: "telegram", threadId: ciThreadId,
+        telegramChatId: goal.userId, telegramMessageId,
       });
       agentStatus.completeRequest(requestId, { traceId: tracer.traceId });
       agentStatus.set("idle");

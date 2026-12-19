@@ -86,6 +86,7 @@ function fakeApi(behavior: "ok" | "parse-error" | "hard-error" = "ok") {
         if (html && behavior === "parse-error") throw new Error("Bad Request: can't parse entities");
         if (html && behavior === "hard-error") throw new Error("Forbidden: bot was blocked by the user");
         sent.push({ text, html });
+        return { message_id: 100 + sent.length };
       },
     } as never,
   };
@@ -298,6 +299,7 @@ describe("deliverFailureAlerts", () => {
     expect(res.ids).toEqual([alert().id]);
     expect(sent).toHaveLength(1);
     expect(sent[0]!.html).toBe(false);
+    expect(savedMessages[0]).toMatchObject({ telegramChatId: "u1", telegramMessageId: 101 });
   });
 
   test("a send that fails outright throws, so nothing is recorded and it retries next run", async () => {

@@ -48,11 +48,12 @@ export async function runScheduledTasksFromList(api: Api, config: Config, botCon
       spent = meta;
       agentStatus.set("sending_telegram", task.title);
       agentStatus.updatePhase(requestId, "sending_telegram");
-      await sendTelegramMarkdown(api, task.userId, markdown, { botName: tag, name: task.title });
+      const telegramMessageId = await sendTelegramMarkdown(api, task.userId, markdown, { botName: tag, name: task.title });
       const threadId = await getActiveThreadId(task.userId, tag);
       await saveMessage({
         userId: task.userId, botName: tag, role: "assistant", content: markdown,
         source: `task:${task.taskType}`, platform: "telegram", threadId,
+        telegramChatId: task.userId, telegramMessageId,
       });
       await updateTaskLastRun(task);
       // traceId gives the ring-sourced Recent card its trace click-through,
