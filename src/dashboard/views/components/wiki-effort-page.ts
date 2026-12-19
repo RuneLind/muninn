@@ -383,7 +383,7 @@ export function effortView<P extends EffortPageListing>(input: EffortViewInput<P
     subEffortsHtml(e, efforts, input.effortHref) +
     pagesHtml(e, input, gone) +
     (e.earlierPages?.length
-      ? pageTreeHtml(e.earlierPages, input, "Earlier in this effort", "Pages this effort held once; the last organize run did not place them.")
+      ? pageTreeHtml(e.earlierPages, input, "Earlier in this effort", "Older pages of this effort; the last organize run did not place them.")
       : "") +
     movedHtml(e, joined, input, byKey) +
     activityStripHtml(e.daily, input.map.runAtMs, input.map.coverage.sessionsSinceMs) +
@@ -641,7 +641,8 @@ function declaringHtml<P extends EffortPageListing>(input: EffortViewInput<P>, i
 }
 
 /**
- * An effort that left the map (rail tabs PR 2): its name, «earlier» with the
+ * An effort that left the map, or a series that never was in it (rail tabs
+ * PR 2, PR 3): its name, «earlier» with the
  * day of its last work, its last one line, the pages it held as a tree, and
  * any page that declares it and is in no entry.
  */
@@ -659,7 +660,7 @@ function earlierView<P extends EffortPageListing>(input: EffortViewInput<P>, e: 
     (e.oneLine ? `<section class="wiki-ef-tldr"><div class="wiki-ef-tldr-label">In short</div><p class="wiki-ef-oneline">${prose(e.oneLine)}</p></section>` : "") +
     pageTreeHtml(e.pages, input, "Pages") +
     declaringHtml(input, e.id, held) +
-    '<div class="wiki-ef-foot">This effort left the work map; its name and pages are as the map last held them. It comes back when one of its pages is worked on as part of it.</div>' +
+    '<div class="wiki-ef-foot">This effort is not in the work map now. It comes back when one of its pages is worked on as part of it.</div>' +
     "</div>";
   return {
     article: withFocusKeys(article, "a"),

@@ -53,6 +53,7 @@ import {
   type FileRead,
 } from "./earlier.ts";
 import { readMapFile } from "./map-file.ts";
+import { placeNightly, type PlacingIndex } from "./placing.ts";
 import type { WorkMap } from "./schema.ts";
 
 const log = getLog("wiki", "work-map");
@@ -90,7 +91,9 @@ export interface WorkMapWriteOptions extends WikiFileWriteOptions {
   content: string;
   /** A `work` run's map, parsed: the earlier list takes its nightly change
    *  with this write. Absent for a themes or an areas run. */
-  tonight?: Pick<WorkMap, "efforts">;
+  tonight?: Pick<WorkMap, "efforts" | "retired">;
+  /** The index the run read, for the placing rule (a list with the mark). */
+  placing?: { index: PlacingIndex; now: number };
 }
 
 /** The temp file beside the file it replaces: a dot file, so the index never lists
@@ -221,13 +224,34 @@ async function putEarlierList(
   };
 }
 
+/**
+ * The list after tonight. With the mark, the placing rule runs inside the
+ * change. It reads keys people write, so it may cost only itself: when it
+ * throws, or answers a list the schema refuses, the night keeps the change
+ * without it, less the link edges of pages that left their entry, and the pages
+ * are placed on a later one.
+ */
+function earlierTonight(opts: WorkMapWriteOptions & { tonight: NonNullable<WorkMapWriteOptions["tonight"]> }, list: EarlierList, previous: WorkMap | null): EarlierList {
+  if (list.placed && opts.placing) {
+    try {
+      const placed = placeNightly(list, previous, opts.tonight, opts.placing.index, opts.placing.now);
+      serializeEarlierList(placed);
+      return placed;
+    } catch (err) {
+      log.warn("Earlier work for {root}: the series were not placed tonight: {error}", { root: opts.wikiDir, error: errMsg(err) });
+    }
+  }
+  return nightlyChange(list, previous, opts.tonight);
+}
+
 /** Write the map. Never throws for a recoverable condition. */
 export async function writeWorkMapFile(opts: WorkMapWriteOptions): Promise<WorkMapWriteOutcome> {
   const abs = path.join(opts.wikiDir, WORK_MAP_FILE);
   return underWriteLock(opts, WORK_MAP_FILE, async () => {
     const current = await (opts.readFile ?? readFileState)(abs);
     let earlier: Awaited<ReturnType<typeof putEarlierList>> | undefined;
-    if (opts.tonight) {
+    const { tonight } = opts;
+    if (tonight) {
       if (current.kind === "error") throw new Error(`the stored map could not be read (${current.reason})`);
       const stored = await storedEarlier(opts);
       const previous = current.kind === "text" ? readMapFile(current.text) : null;
@@ -235,7 +259,7 @@ export async function writeWorkMapFile(opts: WorkMapWriteOptions): Promise<WorkM
         await copyFile(abs, path.join(opts.wikiDir, UNREADABLE_MAP_FILE));
         log.warn("The work map of {root} did not parse; its bytes are kept in {file}", { root: opts.wikiDir, file: UNREADABLE_MAP_FILE });
       }
-      earlier = await putEarlierList(opts, stored, nightlyChange(stored.list, previous?.kind === "work" ? previous.map : null, opts.tonight));
+      earlier = await putEarlierList(opts, stored, earlierTonight({ ...opts, tonight }, stored.list, previous?.kind === "work" ? previous.map : null));
     }
     const same = current.kind === "text" && current.text === opts.content;
     if (!same) {

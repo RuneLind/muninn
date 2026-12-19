@@ -52,6 +52,13 @@ export function railEffortsThemes(): boolean {
   return false;
 }
 
+/** The effort that holds this page as the last paint drew it: an entry before
+ *  the map's index, whose folder pages an entry can hold. */
+export function railEffortOfPage(key: string): RailEffort | null {
+  for (const index of [...railEarlierEfforts, railEfforts]) if (index?.has(key)) return index.get(key)!;
+  return null;
+}
+
 /** The effort with this id as the last paint drew it, or null. */
 export function railEffortById(id: string): RailEffort | null {
   for (const index of [railEfforts, ...railEarlierEfforts]) for (const e of index?.values() ?? []) if (e.id === id) return e;

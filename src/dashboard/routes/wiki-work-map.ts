@@ -9,7 +9,7 @@
  *    `organizable` (this instance runs the loop for this wiki) and, on that
  *    instance, the last attempt and its error from the state file. A work map
  *    also carries the earlier list (`earlier`, from `.work-map-earlier.json` or
- *    its copy) and that file's time (`earlierAt`), or `earlierError` when neither
+ *    its copy; left out when it has neither an entry nor the mark) and that file's time (`earlierAt`), or `earlierError` when neither
  *    can be used; the map is served either way. A local read: no model call, no spawn.
  *  - `POST /api/wiki/work-map/refresh?wiki=[&force=1]` starts a run, or joins
  *    the one in flight, and answers 202 at once — a run can outlast Bun's 255 s
@@ -96,7 +96,7 @@ export function registerWikiWorkMapRoutes(
       ...(stored?.kind === "work"
         ? {
             ...(earlierAt !== null ? { earlierAt } : {}),
-            ...(!earlier.ok ? { earlierError: earlier.reason } : earlier.list.entries.length ? { earlier: drawnEarlier(earlier.list) } : {}),
+            ...(!earlier.ok ? { earlierError: earlier.reason } : earlier.list.entries.length || earlier.list.placed ? { earlier: drawnEarlier(earlier.list) } : {}),
           }
         : {}),
       organizable: org.ok,

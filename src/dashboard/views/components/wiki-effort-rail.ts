@@ -359,13 +359,30 @@ export interface RailEarlier {
   /** Page key → the living effort whose «Earlier in this effort» holds it,
    *  with the sub-fold's own roles and tree. */
   within: Map<string, RailEffort>;
+  /** The list has the series script's mark: every series is in an effort, so
+   *  the tabs draw no shelf (PR 3, D26). */
+  placed?: true;
+  /** With the mark: the same three without the pages the placing rule put in an
+   *  entry. Only the series' newest-plan dots read it, so the rule moves none. */
+  beforePlacing?: RailEarlier;
+}
+
+/** A placed list without the placing rule's pages (`isPlacedPage`, which a
+ *  browser bundle cannot import: its file reads the disk) and without the mark. */
+function beforePlacing({ placed: _, ...list }: EarlierList): EarlierList {
+  return { ...list, entries: list.entries.map((e) => ({ ...e, pages: e.pages.filter((p) => p.source !== "series" && p.source !== "declared") })) };
 }
 
 /** {@link RailEarlier} of a work map and its earlier list. A page is claimed by
  *  the first of: a living effort, an entry, the folder of a page one of those
  *  two holds. */
 export function railEarlierOf(map: AnyWorkMap, pages: readonly WikiListing[], now: number, list: EarlierList): RailEarlier {
-  const out: RailEarlier = { efforts: railEffortIndex(map, pages, now), earlier: new Map(), within: new Map() };
+  const out: RailEarlier = {
+    efforts: railEffortIndex(map, pages, now),
+    earlier: new Map(),
+    within: new Map(),
+    ...(list.placed ? { placed: true as const, beforePlacing: railEarlierOf(map, pages, now, beforePlacing(list)) } : {}),
+  };
   const joined = joinWorkMap(map, pages, now, list) as JoinedWorkMap<WikiListing>;
   const fold = (into: Map<string, RailEffort>, base: Omit<RailEffort, "roles" | "derivedFrom" | "mapOrder">, held: readonly JoinedEffortPage<WikiListing>[]) => {
     const roles = new Map<string, string>();
@@ -425,6 +442,15 @@ export type RailTab = (typeof RAIL_TABS)[number];
 /** A stored tab name, or `efforts` (the tab that opens first) for anything else. */
 export function parseRailTab(raw: unknown): RailTab {
   return (RAIL_TABS as readonly unknown[]).includes(raw) ? (raw as RailTab) : "efforts";
+}
+
+/** The Earlier tab's chips on a placed list (PR 3, D30), in their order on
+ *  screen; one is on at a time. */
+export const EARLIER_CHIPS = ["all", "open", "finished", "none"] as const;
+export type EarlierChip = (typeof EARLIER_CHIPS)[number];
+
+export function parseEarlierChip(raw: unknown): EarlierChip {
+  return (EARLIER_CHIPS as readonly unknown[]).includes(raw) ? (raw as EarlierChip) : "all";
 }
 
 /** A tab's label: the first tab says Themes on a themes map. */

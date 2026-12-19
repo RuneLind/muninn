@@ -454,6 +454,7 @@ async function buildWorkKindMap(
   return {
     map,
     tonight: map,
+    placing: { index, now: runStart },
     commitMessage: `work-map: organize ${entry.name} (${map.efforts.length} efforts)`,
     logDone: () =>
       log.info("Work map for {wiki}: {efforts} effort(s), {needs} needs-you, {pages} active page(s)", {
@@ -480,6 +481,7 @@ async function writeMap(
     content: `${JSON.stringify(map, null, 1)}\n`,
     commitMessage: built.commitMessage,
     ...(built.tonight ? { tonight: built.tonight } : {}),
+    ...(built.placing ? { placing: built.placing } : {}),
     proceed: () => !signal?.aborted,
     ...(deps.isReadonly ? { isReadonly: deps.isReadonly } : {}),
     ...(deps.isReadonlyRoot ? { isReadonlyRoot: deps.isReadonlyRoot } : {}),

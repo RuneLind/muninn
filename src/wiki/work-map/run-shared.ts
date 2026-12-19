@@ -12,6 +12,7 @@ import type { ModelReply, RunOutcomes, WorkMapRunDeps, WorkMapRunResult } from "
 import type { WorkMap } from "./schema.ts";
 import type { ThemeMap } from "./theme-schema.ts";
 import type { AreasMap } from "./areas-schema.ts";
+import type { WorkMapWriteOptions } from "./write.ts";
 
 /** What a kind's builder hands the shared write tail. */
 export interface BuiltMap {
@@ -20,6 +21,8 @@ export interface BuiltMap {
   /** The work kind's map again: its write carries the earlier list's nightly
    *  change (`writeWorkMapFile`). A themes or an areas run sets none. */
   tonight?: WorkMap;
+  /** The index the run was built from and its clock, for the placing rule. */
+  placing?: WorkMapWriteOptions["placing"];
   logDone: () => void;
   /** Built with no model call (the areas kind): a write that does not land
    *  records `refused`, so it never counts toward the model-failure gate. */
