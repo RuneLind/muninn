@@ -25,7 +25,7 @@ import { researchMcpServer } from "./research/mcp-server.ts";
 import { startStaleHandoffSweep, stopStaleHandoffSweep } from "./chat/stale-sweep.ts";
 import { startDiscussTurnSweep, stopDiscussTurnSweep } from "./dashboard/routes/wiki-discuss.ts";
 import { answerRetentionBootLines, startAnswerRetentionSweep, stopAnswerRetentionSweep } from "./wiki/answer-retention.ts";
-import { chatTextRetentionWarning, retentionCleanupBootLine, startRetentionCleanup, stopRetentionCleanup } from "./scheduler/retention-cleanup.ts";
+import { chatTextRetentionWarnings, retentionCleanupBootLine, startRetentionCleanup, stopRetentionCleanup } from "./scheduler/retention-cleanup.ts";
 import { startStaleConfirmLoop, stopStaleConfirmLoop } from "./wiki/stale-confirm.ts";
 import { startWorkMapLoop, stopWorkMapLoop } from "./wiki/work-map/loop.ts";
 import { startStatusSweepLoop, stopStatusSweepLoop } from "./wiki/status-sweep/loop.ts";
@@ -348,8 +348,7 @@ for (const line of parsePeers().warnings) log.warn("{line}", { line });
 if (startRetentionCleanup(config)) {
   log.info("{line}", { line: retentionCleanupBootLine(config) });
 }
-const chatRetentionWarning = chatTextRetentionWarning(config, config.schedulerEnabled);
-if (chatRetentionWarning) log.warn("{line}", { line: chatRetentionWarning });
+for (const line of chatTextRetentionWarnings(config, config.schedulerEnabled)) log.warn("{line}", { line });
 
 // The Stale check's confirm loop (D16): beside the retention cleanup, on the
 // write owner only — off with SCHEDULER_ENABLED=false, on a readonly instance,

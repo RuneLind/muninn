@@ -99,9 +99,24 @@ What a deleted message does to the rows that name it. A new reference to `messag
 | `message_feedback.message_id` | CASCADE |
 | `jira_drafts.message_id` (no FK) | may name a deleted message until the draft's own delete |
 
-Not deleted by the window, and able to carry chat text: `wiki_discuss_turns`, and `activity_log` rows of type `error` (a connector error can quote model output), `system` (goal and task titles, a remembered summary) and `slack_channel_post`. Also `research_citations.question` on rows with no thread (a question asked on `/research` or a wiki's Ask, kept for good), and `dev_run_events.text` and `dev_run_handoffs.last_message` (a peer agent's notes).
+Not deleted by the window, and able to carry chat text. The last column: can an ordinary `entra` user (role `user`, where extraction is forced off) produce it?
 
-`traces`, `prompt_snapshots` and a chat's `research_citations` rows go by their own windows (`TRACING_RETENTION_DAYS`, `PROMPT_SNAPSHOTS_RETENTION_DAYS`), so a value above this one keeps chat text longer than it.
+| Where | What | `entra` user |
+|---|---|---|
+| `memories` | `content` is the exchange word for word, `summary` distils it; the extractor writes both unasked | no |
+| `goals` | `title`, `description`; a closed goal keeps its row, nothing deletes one | no |
+| `scheduled_tasks` | `title`, `prompt`, until the task is removed | no |
+| `interest_profiles.profile` | distilled from goals and memories; overwritten, never deleted | no |
+| `wiki_discuss_turns` | `question`, `answer`, and `selection` (the page text asked about) | no |
+| `threads` | `name`, `description`, as long as the thread | yes |
+| `dev_run_events.text`, `dev_run_handoffs.last_message` | a peer agent's notes | no |
+| `research_citations.question`, no thread | asked on `/research` or a wiki's Ask; never deleted | no |
+| `activity_log`, type `error` | a connector error can quote model output | yes |
+| `activity_log`, type `system` | goal and task titles, a remembered summary | no |
+| `activity_log`, type `slack_channel_post` | the posted message; needs a Slack-type conversation, which the chat API lets any user open | yes |
+| the activity feed in memory | its last 500 events, message copies included, until a restart | yes |
+
+`traces`, `prompt_snapshots` and a chat's `research_citations` rows go by their own windows (`TRACING_RETENTION_DAYS`, `PROMPT_SNAPSHOTS_RETENTION_DAYS`). One above this window keeps chat text longer, and the boot warns. The windows also add up: a prompt snapshot quotes the thread's history, so one made on day 89 holds a day-0 message until its own window ends. With 90 and 3 days, text can live 93 days. The same goes for a trace that repeats older text, and for a Jira draft written from an old thread, which gets a whole new chat-text window.
 
 ## Migrations
 

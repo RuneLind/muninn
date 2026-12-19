@@ -15,6 +15,7 @@ import { deleteInBatches } from "./batched-delete.ts";
 import { cleanupOldTraces } from "./traces.ts";
 import { cleanupOldSnapshots } from "./prompt-snapshots.ts";
 import { cleanupThreadCitations } from "./research-citations.ts";
+import { cleanupOldJiraDrafts, cleanupOldMessageActivity, cleanupOldMessages } from "./chat-text-retention.ts";
 import { clearOldSearchQuestions, harvestSearchSignals } from "./search-signals.ts";
 import { startRetentionCleanup, stopRetentionCleanup } from "../scheduler/retention-cleanup.ts";
 
@@ -77,6 +78,9 @@ const CASES: Array<[string, string, () => Promise<number>]> = [
   ["cleanupThreadCitations", "research_citations", () => cleanupThreadCitations(7, OPT)],
   ["harvestSearchSignals", "search_signals", () => harvestSearchSignals(OPT)],
   ["clearOldSearchQuestions", "search_signals", () => clearOldSearchQuestions(90, OPT)],
+  ["cleanupOldMessages", "messages", () => cleanupOldMessages(7, OPT)],
+  ["cleanupOldMessageActivity", "activity_log", () => cleanupOldMessageActivity(7, OPT)],
+  ["cleanupOldJiraDrafts", "jira_drafts", () => cleanupOldJiraDrafts(7, OPT)],
 ];
 
 describe("retention statements against a held table lock", () => {
@@ -144,12 +148,13 @@ describe("retention statements against a held table lock", () => {
 // own statement and its own commit, so a timed-out batch keeps the earlier ones.
 
 const OLD_DAYS = 30;
+type BacklogTable = "traces" | "prompt_snapshots" | "research_citations" | "messages" | "activity_log" | "jira_drafts";
 
 /** `n` rows older than every window, then one fresh row. Inserted oldest first, or
  *  with `youngestFirst` newest-old first, so heap order and age order differ.
  *  Returns the old ids in AGE order either way. */
 async function seedBacklog(
-  table: "traces" | "prompt_snapshots" | "research_citations",
+  table: BacklogTable,
   n: number,
   { youngestFirst = false } = {},
 ): Promise<string[]> {
@@ -167,6 +172,14 @@ async function seedBacklog(
       [row] = await sql`
         INSERT INTO prompt_snapshots (trace_id, system_prompt, user_prompt, created_at)
         VALUES (gen_random_uuid(), 's', 'u', ${age}) RETURNING id`;
+    } else if (table === "messages") {
+      [row] = await sql`INSERT INTO messages (user_id, role, content, created_at) VALUES ('u', 'user', 'm', ${age}) RETURNING id`;
+    } else if (table === "activity_log") {
+      [row] = await sql`INSERT INTO activity_log (type, text, created_at) VALUES ('message_in', 'm', ${age}) RETURNING id`;
+    } else if (table === "jira_drafts") {
+      [row] = await sql`
+        INSERT INTO jira_drafts (bot_name, template, depth, notes, created_at)
+        VALUES ('b', 'task', 'full', 'n', ${age}) RETURNING id`;
     } else {
       [row] = await sql`
         INSERT INTO research_citations (doc_id, collection, cited, thread_id, created_at)
@@ -205,10 +218,13 @@ async function holdRowLock(table: string, id: string): Promise<{ release: () => 
 }
 
 type BatchOpts = { statementTimeoutMs?: number; batchSize?: number; maxBatches?: number; shouldStop?: () => boolean };
-const DELETES: Array<[string, "traces" | "prompt_snapshots" | "research_citations", (o: BatchOpts) => Promise<number>]> = [
+const DELETES: Array<[string, BacklogTable, (o: BatchOpts) => Promise<number>]> = [
   ["cleanupOldTraces", "traces", (o) => cleanupOldTraces(7, o as never)],
   ["cleanupOldSnapshots", "prompt_snapshots", (o) => cleanupOldSnapshots({ chatDays: 3, captureDays: 3 }, o as never)],
   ["cleanupThreadCitations", "research_citations", (o) => cleanupThreadCitations(7, o as never)],
+  ["cleanupOldMessages", "messages", (o) => cleanupOldMessages(7, o as never)],
+  ["cleanupOldMessageActivity", "activity_log", (o) => cleanupOldMessageActivity(7, o as never)],
+  ["cleanupOldJiraDrafts", "jira_drafts", (o) => cleanupOldJiraDrafts(7, o as never)],
 ];
 
 describe("retention deletes run in batches", () => {

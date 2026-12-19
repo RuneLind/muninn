@@ -1,6 +1,7 @@
 import { test, expect, describe, afterEach } from "bun:test";
 import { configure, reset, type LogRecord } from "@logtape/logtape";
 import { loadConfig, optionalEnvFlag, __resetEnvFlagWarningsForTest, adminIdentsFromEnv, allowedOriginsFromEnv, resolveServingProfile, resolveWikiAnswerRetention, resolveChatTextRetention, ConfigError, parseAnswerGroups, answerGroupsBootLines, resolveWikiAnswerConfig, resolveMachineName, parsePeers, parseWikiQuizBanks } from "./config.ts";
+import { AMBIENT_INSTANCE_ENV } from "./test/ambient-env.ts";
 
 /**
  * `optionalEnvFlag` is how the instance-profile switches (`MUNINN_WIKI_READONLY`)
@@ -375,6 +376,20 @@ describe("resolveChatTextRetention", () => {
       expect(() => resolveChatTextRetention({ [E]: v }), v).toThrow(ConfigError);
     }
     expect(resolveChatTextRetention({ [E]: "36500" }).days).toBe(36500);
+  });
+
+  test("loadConfig carries the variable's window, and no suite inherits a developer's value", () => {
+    const prev = { db: process.env.DATABASE_URL, days: process.env[E] };
+    process.env.DATABASE_URL ??= "postgresql://x@127.0.0.1:5432/x";
+    process.env[E] = "45";
+    try {
+      expect(loadConfig().chatTextRetention).toEqual({ days: 45, refused: null });
+    } finally {
+      if (prev.days === undefined) delete process.env[E];
+      else process.env[E] = prev.days;
+      if (prev.db === undefined) delete process.env.DATABASE_URL;
+    }
+    expect(AMBIENT_INSTANCE_ENV).toContain(E);
   });
 });
 

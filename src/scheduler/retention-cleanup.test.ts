@@ -8,7 +8,7 @@ import { configure, reset, type LogRecord } from "@logtape/logtape";
 import {
   RETENTION_CLEANUP_STATEMENT_TIMEOUT_MS,
   RETENTION_CLEANUP_STOP_WAIT_MS,
-  chatTextRetentionWarning,
+  chatTextRetentionWarnings,
   retentionCleanupBootLine,
   runRetentionCleanup,
   startRetentionCleanup,
@@ -173,11 +173,30 @@ describe("runRetentionCleanup", () => {
   });
 
   test("a window that deletes nothing is warned about: 0, or a window on an instance whose cleanup is off", () => {
-    expect(chatTextRetentionWarning(CONFIG, true)).toBeNull();
-    expect(chatTextRetentionWarning(WITH_CHAT, true)).toBeNull();
-    expect(chatTextRetentionWarning(CONFIG, false)).toBeNull();
-    expect(chatTextRetentionWarning({ ...CONFIG, chatTextRetention: { days: null, refused: "0" } }, true)).toContain("CHAT_TEXT_RETENTION_DAYS=0");
-    expect(chatTextRetentionWarning(WITH_CHAT, false)).toContain("SCHEDULER_ENABLED=false");
+    expect(chatTextRetentionWarnings(CONFIG, true)).toEqual([]);
+    expect(chatTextRetentionWarnings(WITH_CHAT, true)).toEqual([]);
+    expect(chatTextRetentionWarnings(CONFIG, false)).toEqual([]);
+    expect(chatTextRetentionWarnings({ ...CONFIG, chatTextRetention: { days: null, refused: "0" } }, true)).toEqual([expect.stringContaining("CHAT_TEXT_RETENTION_DAYS=0")]);
+    expect(chatTextRetentionWarnings(WITH_CHAT, false)).toEqual([expect.stringContaining("SCHEDULER_ENABLED=false")]);
+  });
+
+  test("a trace or chat-snapshot window above the chat-text window is warned about, with both numbers; an equal one is not", () => {
+    const warnings = (over: Partial<typeof CONFIG>, started = true) => chatTextRetentionWarnings({ ...WITH_CHAT, ...over }, started);
+    expect(warnings({ tracingRetentionDays: 30, promptSnapshotsRetentionDays: 30 })).toEqual([]);
+    expect(warnings({ tracingRetentionDays: 31 })).toEqual([expect.stringMatching(/TRACING_RETENTION_DAYS=31 .*CHAT_TEXT_RETENTION_DAYS=30/)]);
+    expect(warnings({ promptSnapshotsRetentionDays: 45 })).toEqual([expect.stringMatching(/PROMPT_SNAPSHOTS_RETENTION_DAYS=45 .*CHAT_TEXT_RETENTION_DAYS=30/)]);
+    expect(warnings({ tracingRetentionDays: 31, promptSnapshotsRetentionDays: 45 })).toHaveLength(2);
+    expect(warnings({ tracingRetentionDays: 31 }, false)).toEqual([expect.stringContaining("SCHEDULER_ENABLED=false")]);
+    expect(chatTextRetentionWarnings({ ...CONFIG, tracingRetentionDays: 9999 }, true)).toEqual([]);
+  });
+
+  test("index.ts starts the cleanup, logs its boot line and logs each warning once, after setupLogging", async () => {
+    const src = await Bun.file(new URL("../index.ts", import.meta.url)).text();
+    const start = src.search(/^if \(startRetentionCleanup\(config\)\) \{\n  log\.info\("\{line\}", \{ line: retentionCleanupBootLine\(config\) \}\);\n\}$/m);
+    const warn = src.search(/^for \(const line of chatTextRetentionWarnings\(config, config\.schedulerEnabled\)\) log\.warn\("\{line\}", \{ line \}\);$/m);
+    expect(start).toBeGreaterThan(src.indexOf("await setupLogging("));
+    expect(warn).toBeGreaterThan(start);
+    expect(src.split("chatTextRetentionWarnings(").length - 1).toBe(1);
   });
 
   test("chat text: every step gets the window, last in the pass; with no window none is called", async () => {

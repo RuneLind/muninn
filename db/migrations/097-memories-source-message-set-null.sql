@@ -4,9 +4,9 @@
 -- the link, as `goals.source_message_id` does.
 --
 -- NOT VALID: the swap takes exclusive locks on `memories` and `messages`, so it
--- scans nothing. 098 validates in its own transaction. A lock not granted in 5 s
--- fails the migration instead of queueing the running app's queries behind it;
--- the next start tries again.
+-- scans nothing. 098 validates in its own transaction. While one of these locks
+-- waits, the running app's queries on that table queue behind it: for up to 5 s
+-- per lock, then the migration fails and the next start tries again.
 SET LOCAL lock_timeout = '5s';
 ALTER TABLE memories
   DROP CONSTRAINT IF EXISTS memories_source_message_id_fkey,

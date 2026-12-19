@@ -52,6 +52,7 @@ const { persistResearchCitations } = await import("../db/research-citations.ts")
 const { createThread, getOrCreateWikiThread } = await import("../db/threads.ts");
 const { saveMemory } = await import("../db/memories.ts");
 const { saveGoal } = await import("../db/goals.ts");
+const { upsertInterestProfile } = await import("../db/interest-profiles.ts");
 const { saveScheduledTask } = await import("../db/scheduled-tasks.ts");
 const { createJiraDraft, finishJiraDraft } = await import("../db/jira-drafts.ts");
 const { finishDiscussTurn, startDiscussTurn, storeDiscussAssistantMessage } = await import("../db/wiki-discuss-turns.ts");
@@ -84,8 +85,10 @@ const KEPT: { column: string; rows?: string; why: string }[] = [
   { column: "activity_log.text", rows: "type = 'error'", why: "a connector error can quote model output; open, listed in src/db/CLAUDE.md" },
   { column: "dev_run_events.text", why: "a peer agent's progress note on a dev run; open, listed in src/db/CLAUDE.md" },
   { column: "dev_run_handoffs.last_message", why: "a peer agent's last report on a dev run; as dev_run_events" },
-  { column: "goals.title", why: "a goal lives until the user closes it" },
-  { column: "memories.content", why: "what the bot was asked to remember" },
+  { column: "goals.description", why: "as goals.title" },
+  { column: "goals.title", why: "the goal detector writes it; nothing deletes a goal, a closed one only changes status" },
+  { column: "interest_profiles.profile", why: "distilled from the user's goals and memories; overwritten, never deleted" },
+  { column: "memories.content", why: "the extractor stores the exchange word for word, unasked; nothing deletes it once the sweep has unlinked it" },
   { column: "memories.search_vector", why: "the search index of memories.content" },
   { column: "memories.summary", why: "as memories.content" },
   { column: "research_citations.question", rows: "thread_id IS NULL", why: "a question asked on /research or a wiki's Ask, not in a chat; open, listed in src/db/CLAUDE.md" },
@@ -94,6 +97,7 @@ const KEPT: { column: string; rows?: string; why: string }[] = [
   { column: "threads.name", why: "the thread itself stays listed, under the name it was given" },
   { column: "wiki_discuss_turns.answer", why: "as wiki_discuss_turns.question" },
   { column: "wiki_discuss_turns.question", why: "the Discuss ledger; open, listed in src/db/CLAUDE.md" },
+  { column: "wiki_discuss_turns.selection", why: "the page text the question is about; as wiki_discuss_turns.question" },
 ];
 
 /** Every column of every table, from the schema, so a new table is searched too. */
@@ -161,14 +165,15 @@ async function plant(): Promise<void> {
   await processChatMessage(conv.id, "again", bot, config, thread.id, undefined, undefined, true);
 
   await saveMemory({ userId: "u1", botName: bot.name, content: QUESTION, summary: QUESTION, tags: [], sourceMessageId: turn.messageId });
-  await saveGoal({ userId: "u1", botName: bot.name, title: QUESTION, sourceMessageId: turn.messageId });
+  await saveGoal({ userId: "u1", botName: bot.name, title: QUESTION, description: QUESTION, sourceMessageId: turn.messageId });
+  await upsertInterestProfile({ userId: "u1", botName: bot.name, profile: QUESTION, derivedFrom: { goals: 1, memories: 1 } });
   await saveScheduledTask({ userId: "u1", botName: bot.name, title: "t", taskType: "custom", prompt: QUESTION, scheduleHour: 8 });
   const draft = await createJiraDraft({ botName: bot.name, template: "task", depth: "full", notes: QUESTION, extra: QUESTION, source: "thread", threadId: thread.id });
   await finishJiraDraft(draft, { markdown: ANSWER, keyVerdicts: [], markdownFlags: [], messageId: turn.messageId });
 
   const wiki = await getOrCreateWikiThread("u1", bot.name, "w", "p.md", (suffix) => `page${suffix}`);
   const discuss = await startDiscussTurn({
-    discussionId: wiki.id, threadId: wiki.id, wiki: "w", relPath: "p.md", pageHash: null, selection: null, question: QUESTION, location: null,
+    discussionId: wiki.id, threadId: wiki.id, wiki: "w", relPath: "p.md", pageHash: null, selection: QUESTION, question: QUESTION, location: null,
     botName: bot.name, connector: "x", model: null, surface: {},
     userMessage: { userId: "u1", botName: bot.name, username: "alice", content: QUESTION },
   }, { staleRunningMs: 60_000 });

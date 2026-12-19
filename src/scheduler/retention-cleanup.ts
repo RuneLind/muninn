@@ -142,16 +142,22 @@ export function retentionCleanupBootLine(config: RetentionCleanupConfig): string
   );
 }
 
-/** The boot warning when chat text is kept although the variable was set, else null. */
-export function chatTextRetentionWarning(config: RetentionCleanupConfig, started: boolean): string | null {
+/** The boot warnings about the chat-text window: set but deleting nothing, or
+ *  shorter than a window whose rows quote chat text. Capture snapshots hold
+ *  summarized documents, not chat, so their window is not compared. */
+export function chatTextRetentionWarnings(config: RetentionCleanupConfig, started: boolean): string[] {
   const { days, refused } = config.chatTextRetention;
   if (refused !== null) {
-    return `CHAT_TEXT_RETENTION_DAYS=${refused} would delete every message, so it is read as off: chat text is kept forever`;
+    return [`CHAT_TEXT_RETENTION_DAYS=${refused} would delete every message, so it is read as off: chat text is kept forever`];
   }
-  if (days !== null && !started) {
-    return `CHAT_TEXT_RETENTION_DAYS=${days} deletes nothing: the retention cleanup is off (SCHEDULER_ENABLED=false)`;
-  }
-  return null;
+  if (days === null) return [];
+  if (!started) return [`CHAT_TEXT_RETENTION_DAYS=${days} deletes nothing: the retention cleanup is off (SCHEDULER_ENABLED=false)`];
+  return ([
+    ["TRACING_RETENTION_DAYS", config.tracingRetentionDays, "traces and thread citations"],
+    ["PROMPT_SNAPSHOTS_RETENTION_DAYS", config.promptSnapshotsRetentionDays, "chat prompt snapshots"],
+  ] as const)
+    .filter(([, window]) => window > days)
+    .map(([name, window, what]) => `${name}=${window} is longer than CHAT_TEXT_RETENTION_DAYS=${days}: ${what} quote chat text and keep it past that window`);
 }
 
 /** The current handle; a stopped one stays here so the next start runs after it. */

@@ -13,7 +13,7 @@ import { saveMemory } from "./memories.ts";
 import { saveMessage } from "./messages.ts";
 import { activityLog } from "../observability/activity-log.ts";
 import { chatState } from "../chat/state.ts";
-import { cleanupOldMessageActivity, cleanupOldMessages } from "./chat-text-retention.ts";
+import { cleanupOldJiraDrafts, cleanupOldMessageActivity, cleanupOldMessages } from "./chat-text-retention.ts";
 import { deleteThread, deleteThreadById, listThreads, switchThread } from "./threads.ts";
 
 setupTestDb();
@@ -93,6 +93,16 @@ describe("chat-text retention", () => {
       "new error", "new message_in", "new message_out", "new slack_channel_post", "new system",
       "old error", "old slack_channel_post", "old system",
     ]);
+  });
+
+  test("a window under 1 day is refused and deletes nothing", async () => {
+    await message("m", 5);
+    await activity("message_in", "a", 5);
+    await draft("d", 5);
+    for (const del of [cleanupOldMessages, cleanupOldMessageActivity, cleanupOldJiraDrafts]) {
+      await expect(del(0), del.name).rejects.toThrow(`${del.name}: retention must be at least 1 day`);
+    }
+    expect([await texts("messages"), await texts("activity_log"), await texts("jira_drafts")]).toEqual([["m"], ["a"], ["d"]]);
   });
 
   test("jira_drafts age out by created_at, also when they were saved or updated today", async () => {

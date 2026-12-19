@@ -1,7 +1,8 @@
 /**
- * The in-memory copies of chat text, so a delete of the rows can clear them. The
- * chat state (`src/chat/state.ts`) sits in a layer `src/db/` and the scheduler
- * may not import, so it registers itself here when its module loads.
+ * The chat state's in-memory messages, so a delete of the rows can clear them.
+ * `src/chat/state.ts` sits in a layer `src/db/` and the scheduler may not
+ * import, so it registers itself here when its module loads. The activity feed
+ * does not: a thread delete clears it directly, the sweep leaves it.
  */
 export interface ChatTextHolder {
   /** Drop a deleted thread's messages. `threadId` is the database's lower-case id. */
