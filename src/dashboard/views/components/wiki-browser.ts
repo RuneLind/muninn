@@ -2906,6 +2906,9 @@ export function boot(): { dispose(): void } {
     // `[data-relpath]` row, both belong to the list's own listener, and a click on
     // either means "show me what is folded here", never "open this page".
     if (target.closest && target.closest("[data-fold-key]")) return;
+    // And a Latest row's effort chip (rail tabs PR 1): it opens the effort in
+    // the Efforts tab, never the row's page.
+    if (target.closest && target.closest("[data-rail-effort-jump]")) return;
     // Same rule again for the series editor: its `⋯` opener sits inside a
     // `[data-relpath]` row (the rail's and the Related-work panel's), and its
     // popover is appended to `document.body`, so without this skip a click on
