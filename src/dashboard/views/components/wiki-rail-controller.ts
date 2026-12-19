@@ -986,7 +986,7 @@ export function renderList(cause: "storage" | "local" = "local"): void {
   // The Needs-you items ✓ on the card for the cached run: an effort fold's ✋
   // leaves them out, as the effort page does.
   const effortDone: ReadonlySet<string> = getWorkMapCache() ? workMapDoneSet(getWorkMapCache()!.body.map.runAtMs) : new Set();
-  rail.entries.forEach((entry: RailEntry) => {
+  const paintEntry = (entry: RailEntry): void => {
     // A WORK-THREAD card's header and its `touched:` line (`wiki-thread-view.ts`).
     if (entry.kind === "thread") {
       html += threadCardHeaderHtml(entry.card, entry.folded, now, movesPersonal(), entry.pages);
@@ -1480,6 +1480,13 @@ export function renderList(cause: "storage" | "local" = "local"): void {
       `</div>` +
       sub +
       `</div>`;
+  };
+  rail.entries.forEach((entry: RailEntry) => {
+    const at = html.length;
+    paintEntry(entry);
+    // An open sub-effort's body (rail tabs PR 1): its root element gets
+    // `in-sub`, which indents it with the sub-effort's heading.
+    if ("inSub" in entry && entry.inSub) html = html.slice(0, at) + html.slice(at).replace('class="', 'class="in-sub ');
   });
   // Scroll restore lives HERE, not at the refresh call site (the `renderBacklog`
   // precedent): every deferred-apply path ends in its caller's own renderList, so

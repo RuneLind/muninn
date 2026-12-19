@@ -52,6 +52,9 @@ const REPO_ROOT = path.resolve(import.meta.dirname, "..");
 const TABS = "e2e-rail-tabs";
 const THEMES = "e2e-rail-tabs-themes";
 const NOMAP = "e2e-rail-tabs-nomap";
+/** Two-digit tab counts, as on a real wiki: 12 efforts and 12 series. */
+const BIG = "e2e-rail-tabs-big";
+const BIG_N = 12;
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const NOW = Date.now();
@@ -119,6 +122,18 @@ const NOMAP_PAGES: [string, string, number][] = [
   ["notes/plain.md", "Plain page", 2],
 ];
 
+function bigMapJson(runAtMs: number): string {
+  return JSON.stringify({
+    version: 1, wiki: BIG, runAtMs, model: "test-model",
+    coverage: { sessionsSinceMs: runAtMs - 8 * DAY, sessionsAsOfMs: runAtMs, touchWindowDays: 28, activePages: BIG_N, threads: 0, logEntries: 0, digestChars: 1, warnings: [] },
+    summary: "", themes: [], needsYou: [], loose: [],
+    efforts: Array.from({ length: BIG_N }, (_, i) => ({
+      id: `big-${i}`, name: `Big work ${i}`, aliases: [], oneLine: "", state: "active", pages: [{ id: `plans/big-${i}.md`, role: "plan" }],
+      why: "", confidence: 0.9, next: "", related: [], daily: [],
+    })),
+  });
+}
+
 const roots: Record<string, string> = {};
 let server: ChildProcess | undefined;
 let ledger: Server | undefined;
@@ -166,7 +181,7 @@ async function writePage(root: string, rel: string, title: string, hours: number
 }
 
 test.beforeAll(async () => {
-  for (const name of [TABS, THEMES, NOMAP]) {
+  for (const name of [TABS, THEMES, NOMAP, BIG]) {
     roots[name] = await mkdtemp(path.join(tmpdir(), `muninn-e2e-${name}-`));
   }
   const reader = { activity: { agePenalty: 0, hubPenalty: 0, planBoost: 0, rows: 12 } };
@@ -183,6 +198,13 @@ test.beforeAll(async () => {
   await writeFile(path.join(roots[NOMAP]!, ".wiki-reader.json"), JSON.stringify(reader), "utf8");
   for (const [rel, title, hours] of NOMAP_PAGES) await writePage(roots[NOMAP]!, rel, title, hours);
 
+  await writeFile(path.join(roots[BIG]!, ".wiki-reader.json"), JSON.stringify(reader), "utf8");
+  for (let i = 0; i < BIG_N; i++) {
+    await writePage(roots[BIG]!, `plans/big-${i}.md`, `Big plan ${i}`, 1 + i);
+    for (const j of [1, 2]) await writePage(roots[BIG]!, `archive/ser-${i}-${j}.md`, `Series ${i} page ${j}`, 30 * 24 + i, [`series: ser${i}`, "plan_status: shipped"]);
+  }
+  await writeFile(path.join(roots[BIG]!, ".work-map.json"), bigMapJson(NOW - HOUR / 2), "utf8");
+
   ledger = await startLedger();
   await assertPortFree(PORT);
   server = spawn("bun", ["run", "src/index.ts"], {
@@ -195,7 +217,7 @@ test.beforeAll(async () => {
       SCHEDULER_ENABLED: "false",
       WORK_MAP_WIKIS: "",
       WIKI_DIR: "",
-      WIKI_EXTRA: `${TABS}=${roots[TABS]},${THEMES}=${roots[THEMES]},${NOMAP}=${roots[NOMAP]}`,
+      WIKI_EXTRA: `${TABS}=${roots[TABS]},${THEMES}=${roots[THEMES]},${NOMAP}=${roots[NOMAP]},${BIG}=${roots[BIG]}`,
       CLAUDE_USAGE_URL: LEDGER_BASE,
     },
     stdio: "ignore",
@@ -318,8 +340,30 @@ test.describe("Wiki rail: tabs", () => {
     await expect(tabRow(page)).toBeVisible();
   });
 
-  test("the tab row fits on one row at the 300 px default and the 260 px minimum, in both themes", async ({ page }) => {
+  test("everything an open sub-effort draws sits one step under its parent, at 300 and 260 px, in both lenses", async ({ page }) => {
     await open(page);
+    for (const width of [null, 260]) {
+      await page.evaluate(([k, v]) => (v ? localStorage.setItem(k!, v) : localStorage.removeItem(k!)), [RAIL_WIDTH_KEY, width ? String(width) : ""]);
+      await page.reload();
+      for (const lens of ["all", "overview"] as const) {
+        await page.locator(`#wikiList [data-rail-lens="${lens}"]`).click();
+        await expect(page.locator(`#wikiList [data-rail-lens="${lens}"]`)).toHaveAttribute("aria-pressed", "true");
+        const where = `${width ?? 300}px ${lens}`;
+        await expect(effortRow(page, "alpha-sub").locator(".wiki-effort-fold")).toHaveAttribute("aria-expanded", "true");
+        const parentRow = (await pageRow(page, "plans/alpha.md").boundingBox())!;
+        const subRow = (await pageRow(page, "plans/sub.md").boundingBox())!;
+        const parentHead = (await effortRow(page, "alpha").boundingBox())!;
+        const subHead = (await effortRow(page, "alpha-sub").boundingBox())!;
+        expect(subHead.x, `${where}: heading`).toBeGreaterThan(parentHead.x);
+        expect(subRow.x, `${where}: a sub-effort's row starts right of its parent's row`).toBeGreaterThan(parentRow.x);
+        expect(subRow.x + subRow.width, `${where}: inside the rail`).toBeLessThanOrEqual(parentRow.x + parentRow.width + 0.5);
+      }
+    }
+  });
+
+  test("the tab row fits on one row at the 300 px default and the 260 px minimum, in both themes, with two-digit counts", async ({ page }) => {
+    await open(page, BIG);
+    await expect(page.locator("#wikiRailTabs [data-rail-tab]")).toHaveText([`Efforts${BIG_N}`, "Latest", `Earlier${BIG_N}`]);
     for (const scheme of ["dark", "light"] as const) {
       await page.emulateMedia({ colorScheme: scheme });
       for (const width of [null, 260]) {
@@ -329,8 +373,12 @@ test.describe("Wiki rail: tabs", () => {
         const geo = await page.locator("#wikiRailTabs").evaluate((el) => {
           const tabs = Array.from(el.querySelectorAll<HTMLElement>("[data-rail-tab]")).map((t) => t.getBoundingClientRect());
           const box = el.getBoundingClientRect();
-          return { tops: tabs.map((t) => Math.round(t.top)), right: Math.max(...tabs.map((t) => t.right)), boxRight: box.right, rail: document.getElementById("wikiRailPane")!.getBoundingClientRect().width };
+          // A label clipped inside a shrunken button would still pass the box
+          // checks: each tab's content must fit its own box too.
+          const clipped = Array.from(el.querySelectorAll<HTMLElement>("[data-rail-tab]")).filter((t) => t.scrollWidth > t.clientWidth).map((t) => `${t.textContent} ${t.scrollWidth}>${t.clientWidth}`);
+          return { tops: tabs.map((t) => Math.round(t.top)), right: Math.max(...tabs.map((t) => t.right)), boxRight: box.right, rail: document.getElementById("wikiRailPane")!.getBoundingClientRect().width, clipped };
         });
+        expect(geo.clipped, `${scheme} ${width ?? 300}px: no label overflows its tab`).toEqual([]);
         expect(Math.round(geo.rail), `${scheme} rail`).toBe(width ?? 300);
         expect(new Set(geo.tops).size, `${scheme} ${width ?? 300}px: one row`).toBe(1);
         expect(geo.right, `${scheme} ${width ?? 300}px: inside the rail`).toBeLessThanOrEqual(geo.boxRight);

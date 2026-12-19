@@ -324,3 +324,64 @@ test("X1 with a tab: an index in which no effort has a page in the listing draws
   expect(f.tabs).toMatchObject({ tab: "efforts", efforts: 0 });
   expect(f.entries[0]).toMatchObject({ kind: "tab-head", label: "0 efforts" });
 });
+
+// ── An attachment child and a series hosted at an effort's foot (fix round 1) ─
+describe("attachments and a hosted series in the tabs", () => {
+  const fresh = (relPath: string, hours: number, over: Partial<WikiListing> = {}) =>
+    page({ relPath, gitCreatedMs: NOW - hours * 3_600_000, gitTouchedMs: NOW - hours * 3_600_000, ...over });
+  const PAGES2: WikiListing[] = [
+    aged("plans/gamma.mdx", 3, { type: "plan" }),
+    aged("plans/gamma-proto.html", 3.5, { type: "explainer", parent: "plans/gamma.mdx", pairedBy: "suffix" }),
+    aged("plans/delta.mdx", 4, { type: "plan", series: "host", seriesLabel: "Host work" }),
+    aged("plans/delta-2.mdx", 5, { type: "plan", series: "host" }),
+    fresh("notes/host-fresh.md", 5, { series: "host" }),
+    fresh("notes/fresh.md", 2),
+    fresh("notes/fresh-proto.html", 2, { type: "explainer", parent: "notes/fresh.md", pairedBy: "suffix" }),
+    aged("notes/old.md", 60),
+  ];
+  const MAP2 = {
+    ...(MAP as object),
+    efforts: [effort("gamma", "active", ["plans/gamma.mdx", "plans/gamma-proto.html"]), effort("delta", "active", ["plans/delta.mdx", "plans/delta-2.mdx"])],
+  } as unknown as AnyWorkMap;
+  const facts2: Partial<RailWikiFacts> = { allPages: PAGES2, efforts: railEffortIndex(MAP2, PAGES2, NOW, { folders: true }) };
+
+  test("the series two of whose three pages delta holds is drawn at delta's foot", () => {
+    const m = rail({ tab: "efforts" }, facts2);
+    expect(of(m, "group").filter((g) => g.inEffort).map((g) => `${g.inEffort!.id}:${g.foldKey}`)).toEqual(["delta:series:host"]);
+  });
+
+  test("«Not in an effort yet» leaves out a fresh member of a series hosted at an effort's foot", () => {
+    const m = rail({ tab: "efforts" }, facts2);
+    expect(rels(m, "unplaced")).not.toContain("notes/host-fresh.md");
+    expect(rels(m).filter((r) => r === "notes/host-fresh.md").length).toBeLessThanOrEqual(1);
+  });
+
+  test("«Not in an effort yet» leaves out an attachment child: it folds under its parent's row", () => {
+    const m = rail({ tab: "efforts" }, facts2);
+    expect(rels(m, "unplaced")).not.toContain("notes/fresh-proto.html");
+    const parent = of(m, "row").find((r) => r.page.relPath === "notes/fresh.md")!;
+    expect(parent.children?.map((c) => c.relPath)).toEqual(["notes/fresh-proto.html"]);
+  });
+
+  test("Latest draws an attachment child an effort lists under its parent, once", () => {
+    const closed = rail({ tab: "latest" }, facts2);
+    const gamma = of(closed, "row").find((r) => r.page.relPath === "plans/gamma.mdx")!;
+    expect(gamma.children?.map((c) => c.relPath)).toEqual(["plans/gamma-proto.html"]);
+    const opened = rail({ tab: "latest", openFolds: ["plans/gamma.mdx"] }, facts2);
+    expect(rels(opened, "latest").filter((r) => r === "plans/gamma-proto.html")).toEqual(["plans/gamma-proto.html"]);
+  });
+});
+
+test("an open sub-effort's body is marked for the indent, its parent's is not", () => {
+  const m = rail({ tab: "efforts", pins: ["plans/sub.mdx"], openFolds: ["effort:alpha-sub"] });
+  const at = m.entries.findIndex((e) => e.kind === "effort" && e.effort.id === "alpha-sub");
+  const next = m.entries.findIndex((e, i) => i > at && e.kind === "effort");
+  const body = m.entries.slice(at + 1, next);
+  expect(body.map((e) => e.kind)).toEqual(["ghost"]);
+  expect(body.every((e) => "inSub" in e && e.inSub)).toBe(true);
+  const parentAt = m.entries.findIndex((e) => e.kind === "effort" && e.effort.id === "alpha");
+  expect(m.entries.slice(parentAt + 1, at).some((e) => "inSub" in e && e.inSub)).toBe(false);
+  const open = rail({ tab: "efforts" });
+  const a2 = open.entries.findIndex((e) => e.kind === "effort" && e.effort.id === "alpha-sub");
+  expect(open.entries[a2 + 1]).toMatchObject({ kind: "row", inSub: true });
+});

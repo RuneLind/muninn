@@ -736,6 +736,9 @@ function buildWikiPageCss(): string {
     .wiki-latest-effort:hover { color: var(--accent-light); border-color: var(--accent); }
     /* A sub-effort's heading sits under its parent's, one step in. */
     .wiki-list-group.effort.sub { margin-left: 14px; }
+    /* …and so is everything its open fold draws: rows, «+N more», ghosts and
+       a hosted series, so its rows never read as the parent's. */
+    .wiki-list .in-sub { margin-left: 14px; }
     /* A page row is two lines: line one is type icon · title · ★+age, and the
        META LINE under the title (\`.wiki-list-sub\`) carries the status pill, ✋,
        ⚑, the group chip and NEW. The title gets line one's width less the age,

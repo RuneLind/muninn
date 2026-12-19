@@ -1077,6 +1077,9 @@ export type RailEntry =
     }
   | {
       kind: "row";
+      /** Drawn inside an open sub-effort's fold in the Efforts tab: the
+       *  painter indents it under the parent with the heading (rail tabs PR 1). */
+      inSub?: true;
       section: RailSection;
       page: WikiListing;
       pinned: boolean;
@@ -1169,6 +1172,9 @@ export type RailEntry =
        * body names it, and `shown` does not.
        */
       kind: "ghost";
+      /** Drawn inside an open sub-effort's fold in the Efforts tab: the
+       *  painter indents it under the parent with the heading (rail tabs PR 1). */
+      inSub?: true;
       section: RailSection;
       page: WikiListing;
       /** Where the page really is: under `Pinned`, or a row in an open
@@ -1257,6 +1263,9 @@ export type RailEntry =
        * page the reader could open; it is a fold control with a roll-up on it.
        */
       kind: "group";
+      /** Drawn inside an open sub-effort's fold in the Efforts tab: the
+       *  painter indents it under the parent with the heading (rail tabs PR 1). */
+      inSub?: true;
       section: RailSection;
       group: RailGroup;
       /** The group's IDENTITY in the fold namespace, normalized — what the row
@@ -1394,6 +1403,9 @@ export type RailEntry =
        * (`expanded`), so the control a keyboard pressed is still there.
        */
       kind: "more";
+      /** Drawn inside an open sub-effort's fold in the Efforts tab: the
+       *  painter indents it under the parent with the heading (rail tabs PR 1). */
+      inSub?: true;
       section: RailSection;
       foldKey: string;
       toggleKey: string;
@@ -2396,6 +2408,9 @@ export function buildRail(input: RailInput): RailModel {
       ...(sub ? { sub: true as const } : {}),
     });
     if (!expanded) return;
+    // A sub-effort's open body is indented with its heading: every entry it
+    // draws from here on is marked.
+    const bodyFrom = entries.length;
     const allKey = normalizeFoldKey(effortAllKey(b.effort.id));
     // A Jira filter shows every row (its count promise); so does a pressed «+N more».
     const all = !!input.expandAll || isFoldOpen(open, allKey);
@@ -2435,6 +2450,7 @@ export function buildRail(input: RailInput): RailModel {
     // ghosts. `effortSeries` is filled below, before the first fold is emitted.
     for (const g of effortSeries.get(b.effort.id) ?? []) emitSeries(g, effortSec, { inEffort: b.effort });
     for (const p of ghosts) entries.push({ kind: "ghost", section: effortSec, page: p, reason: "pinned" });
+    if (sub) for (const e of entries.slice(bodyFrom)) (e as { inSub?: true }).inSub = true;
   };
   /** The ranked members a CLOSED series row in Activity shows under it — never
    *  one a pin lifted to `Pinned`, which is on screen there already. */
