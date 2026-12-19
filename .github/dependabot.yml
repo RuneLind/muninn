@@ -27,12 +27,20 @@ updates:
       time: "07:00"
       timezone: Europe/Oslo
     open-pull-requests-limit: 3
+    # Majors are left out: several wait today, and ungrouped ones would fill
+    # the limit above and stop the routine updates. Find them with `bun outdated`.
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    # A dependency joins the first group it matches. CI green is not enough for
+    # the first two groups.
     groups:
-      # Kept apart: no CI job calls a real model, so these need a real turn on
-      # each connector before merge. The rest can merge on CI.
+      # No CI job calls a real model: run a real turn on each connector.
       ai-sdks:
         patterns: ["@anthropic-ai/*", "@github/copilot-sdk"]
-        update-types: [minor, patch]
+      # Vimeo capture needs `bunx playwright install chromium` on each machine,
+      # and no test opens a real Vimeo page (src/vimeo/CLAUDE.md).
+      playwright:
+        patterns: ["@playwright/test", "playwright-core"]
       minor-patch:
         patterns: ["*"]
-        update-types: [minor, patch]
