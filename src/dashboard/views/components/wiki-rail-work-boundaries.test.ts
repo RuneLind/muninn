@@ -513,6 +513,14 @@ describe("railInputFor in `group by effort` (work map D14)", () => {
     }
   });
 
+  test("X1 with a rail tab handed in (rail tabs PR 1): an index no listed page is in draws today's list, Work threads and Pick up included", () => {
+    const off = JSON.stringify(buildRail(railInputFor(facts(), { ...viewer, effortsOn: false })).entries);
+    const input = railInputFor({ ...facts(), efforts: new Map([["plans/unlisted.md", e1]]) }, { ...viewer, effortsOn: true, tab: "efforts" });
+    expect(input.tab).toBeUndefined();
+    expect(input.threads?.length ?? 0).toBeGreaterThan(0);
+    expect(JSON.stringify(buildRail(input).entries)).toBe(off);
+  });
+
   test("X2: with retired pages shown, a culled page of a folded effort stays out of the fold and keeps its series", () => {
     const fx = fixture();
     fx.pages[3] = { ...fx.pages[3]!, culled: true }; // plans/a.md: e1, series alpha
