@@ -15,6 +15,9 @@ import {
   type TurnsReport,
 } from "../db/usage-report.ts";
 import { getLog } from "../logging.ts";
+import { EXPLAIN_QUESTION, STATUS_ASK_QUESTION } from "../wiki/discuss-bounds.ts";
+import { TRACE_SUMMARY_QUESTION } from "./views/components/wiki-key-trace-model.ts";
+import { FOLLOW_QUESTION, PAGE_PUT_QUESTION, PUT_QUESTION } from "./views/components/wiki-selection-menu-model.ts";
 
 const log = getLog("dashboard", "usage");
 const LINE_MAX = 160;
@@ -36,7 +39,10 @@ export const USAGE_DEPS = { getActiveUsersPerWeek, getTurnsPerDay, getThumbsDown
 export type UsageDeps = typeof USAGE_DEPS;
 export type UsageConfig = Pick<Config, "chatTextRetention" | "tracingRetentionDays">;
 
-/** A message as its reader saw it: a research question carries a marker in an HTML comment. */
+/** The questions a Discuss button sends or fills in: the turn row holds them as its question. */
+const BUTTON_QUESTIONS = new Set([EXPLAIN_QUESTION, FOLLOW_QUESTION, PUT_QUESTION, PAGE_PUT_QUESTION, STATUS_ASK_QUESTION, TRACE_SUMMARY_QUESTION]);
+
+/** A message as its reader saw it, without HTML comments. */
 const visible = (text: string): string => text.replace(/<!--[\s\S]*?-->/g, "").trim();
 
 /** The first line with text in it, without a heading mark. */
@@ -70,7 +76,11 @@ export async function assembleUsageReport(config: UsageConfig, deps: UsageDeps =
     turns,
     thumbsDown: votes && {
       total: votes.total,
-      answers: votes.answers.map((a) => ({ ...a, question: a.question === null ? null : visible(a.question), answer: visible(a.answer) })),
+      answers: votes.answers.map((a) => ({
+        ...a,
+        answer: visible(a.answer),
+        ...(a.question === null ? {} : BUTTON_QUESTIONS.has(a.question) ? { question: null, noQuestion: "composed" as const } : { question: visible(a.question) }),
+      })),
     },
     tools,
     errors,

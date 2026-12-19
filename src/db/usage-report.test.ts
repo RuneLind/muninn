@@ -20,12 +20,13 @@ beforeAll(async () => {
   await activityLog.loadFromDb(); // `push` writes nothing before this
 });
 
+const osloDay = (ms: number) => new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Oslo" }).format(ms);
 const at = (iso: string) => new Date(iso).getTime();
 
-async function message(createdAt: string | Date, m: { user?: string; bot?: string; role?: string; source?: string | null; thread?: string | null; text?: string } = {}): Promise<string> {
+async function message(createdAt: string | Date, m: { user?: string; bot?: string; role?: string; source?: string | null; thread?: string | null; text?: string; typed?: boolean | null } = {}): Promise<string> {
   const [row] = await getDb()`
-    INSERT INTO messages (user_id, bot_name, role, content, source, thread_id, created_at)
-    VALUES (${m.user ?? "u1"}, ${m.bot ?? "bot1"}, ${m.role ?? "user"}, ${m.text ?? "x"}, ${m.source ?? null}, ${m.thread ?? null}, ${createdAt})
+    INSERT INTO messages (user_id, bot_name, role, content, source, thread_id, created_at, typed)
+    VALUES (${m.user ?? "u1"}, ${m.bot ?? "bot1"}, ${m.role ?? "user"}, ${m.text ?? "x"}, ${m.source ?? null}, ${m.thread ?? null}, ${createdAt}, ${m.typed === undefined ? true : m.typed})
     RETURNING id`;
   return row!.id as string;
 }
@@ -40,7 +41,7 @@ describe("active users per week", () => {
     await message("2026-12-15T10:00:00Z", { user: "u2", bot: "bot2" });
     const r = await getActiveUsersPerWeek(at("2026-12-16T12:00:00Z"), 3);
     expect(r.weeks.map((w) => [w.day, w.users])).toEqual([["2026-11-30", 0], ["2026-12-07", 2], ["2026-12-14", 1]]);
-    expect(r.from).toBe(at("2026-12-08T10:00:00Z"));
+    expect(r.from).toBe("2026-12-08");
     expect(JSON.stringify(r)).not.toContain("u1");
   });
 
@@ -80,7 +81,7 @@ describe("active users per week", () => {
     const kept = now - 20 * day;
     await message(new Date(kept));
     await cleanupOldMessages(90);
-    expect((await getActiveUsersPerWeek(now)).from).toBe(kept);
+    expect((await getActiveUsersPerWeek(now)).from).toBe(osloDay(kept));
     await cleanupOldMessages(10);
     expect((await getActiveUsersPerWeek(now)).from).toBeNull();
   });
@@ -137,10 +138,10 @@ describe("turns per day", () => {
     await failure("2026-12-15T09:00:00Z", { text: "bot1 Slack app failed", userId: null });
     await failure("2026-12-15T09:00:00Z", { text: "[Voice] Transcription failed" });
     await failure("2026-12-15T09:00:00Z", { type: "message_in", text: "a question" });
-    await failure("2026-12-10T09:00:00Z", { type: "system" });
+    await failure("2026-12-10T23:30:00Z", { type: "system" }); // the 11th in Oslo
     const r = await getTurnsPerDay(now, 2);
     expect(r.days.map((d) => d.failed)).toEqual([1, 0]);
-    expect(r.failedFrom).toBe(at("2026-12-10T09:00:00Z"));
+    expect(r.failedFrom).toBe("2026-12-11");
     expect(r.from).toBeNull();
   });
 
@@ -189,7 +190,7 @@ describe("answers with a thumbs-down", () => {
     await down(first, "user-one");
     await upsertFeedback({ messageId: liked, userId: "user-two", source: "web", value: 1 });
     const r = await getThumbsDownAnswers();
-    const votedOn = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Oslo" }).format(new Date());
+    const votedOn = osloDay(Date.now());
     expect(r).toEqual({ total: 3, answers: [
       { botName: "bot1", votedOn, question: "Q one", answer: "A one", noQuestion: null },
       { botName: "bot2", votedOn, question: "Q other", answer: "A other", noQuestion: null },
@@ -351,7 +352,7 @@ describe("tool outcomes", () => {
     await saveSpan({ id: crypto.randomUUID(), traceId: crypto.randomUUID(), parentId: crypto.randomUUID(), name: "claude", kind: "span", startedAt: new Date(), attributes: {} });
     const r = await getToolOutcomes(Date.now());
     expect(r.tools.map((t) => t.tool)).toEqual(["broken", "busy"]);
-    expect(r.from).toBeGreaterThan(Date.now() - 60_000);
+    expect(r.from).toBe(osloDay(Date.now()));
     const limited = await getToolOutcomes(Date.now(), 7, 1);
     expect([limited.total, limited.tools.length]).toEqual([2, 1]);
   });

@@ -155,7 +155,10 @@ CREATE TABLE messages (
   -- unique within a chat, so chat_id is stored alongside.
   telegram_chat_id BIGINT,
   telegram_message_id BIGINT,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  -- A user row the person typed (true) or the product composed (false); NULL
+  -- when nothing says so (migration 100).
+  typed BOOLEAN
 );
 
 CREATE INDEX idx_messages_user_created ON messages(user_id, created_at DESC);

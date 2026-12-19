@@ -2,11 +2,12 @@
  * The numbers behind `/usage`. Every function says how far back its rows reach
  * (`from`), because a missing row can mean "nothing happened" or "deleted since"
  * and the page must not show the second as a zero. No user, thread or message id
- * and no name leaves this module: how many people is a count, and a thumbs-down
- * is the one question and answer that were rated.
+ * and no name leaves this module: how many people is a count, a thumbs-down is
+ * the question the person typed and the rated answer, and `from` is a day, since
+ * the oldest row is one person's message.
  */
 import { withStatementTimeout } from "./statement-timeout.ts";
-import { PROACTIVE_SOURCE_PREFIXES, WIKI_THREAD_SOURCE } from "./messages.ts";
+import { PROACTIVE_SOURCE_PREFIXES, WIKI_THREAD_SOURCE, isMarkedPrompt } from "./messages.ts";
 
 /** Weeks start on Monday and days at midnight in this zone. */
 export const USAGE_TIME_ZONE = "Europe/Oslo";
@@ -19,23 +20,23 @@ export interface UsageBucket {
   endsAt: number;
 }
 export interface ActiveUsersReport {
-  /** The oldest message kept, or null with none. */
-  from: number | null;
+  /** The local day of the oldest message kept, `YYYY-MM-DD`, or null with none. */
+  from: string | null;
   weeks: (UsageBucket & { users: number })[];
 }
 export interface TurnsReport {
-  /** The oldest message kept; turns before it are unknown. */
-  from: number | null;
-  /** The oldest activity row. Error rows have no retention, so this is often older. */
-  failedFrom: number | null;
+  /** The day of the oldest message kept; turns before it are unknown. */
+  from: string | null;
+  /** The day of the oldest activity row. Error rows have no retention, so this is often older. */
+  failedFrom: string | null;
   days: (UsageBucket & { turns: number; failed: number })[];
 }
 
-const ms = (v: unknown): number | null => (v == null ? null : new Date(v as string).getTime());
+const ms = (v: unknown): number => new Date(v as string).getTime();
 const bucket = (r: Record<string, unknown>): UsageBucket => ({
   day: r.day as string,
-  startsAt: ms(r.starts_at)!,
-  endsAt: ms(r.ends_at)!,
+  startsAt: ms(r.starts_at),
+  endsAt: ms(r.ends_at),
 });
 
 /** Distinct users who wrote at least one message, per week, oldest first. A wiki
@@ -56,8 +57,8 @@ export async function getActiveUsersPerWeek(nowMs: number, weeks = 8): Promise<A
       )
       SELECT to_char(w, 'YYYY-MM-DD') AS day, starts_at, ends_at, coalesce(users, 0) AS users
       FROM weeks LEFT JOIN used USING (w) ORDER BY w`;
-    const [first] = await sql`SELECT min(created_at) AS at FROM messages`;
-    return { from: ms(first!.at), weeks: rows.map((r) => ({ ...bucket(r), users: Number(r.users) })) };
+    const [first] = await sql`SELECT to_char(min(created_at) AT TIME ZONE ${USAGE_TIME_ZONE}, 'YYYY-MM-DD') AS day FROM messages`;
+    return { from: first!.day as string | null, weeks: rows.map((r) => ({ ...bucket(r), users: Number(r.users) })) };
   });
 }
 
@@ -87,18 +88,20 @@ export async function getTurnsPerDay(nowMs: number, days = 14): Promise<TurnsRep
       SELECT to_char(d, 'YYYY-MM-DD') AS day, starts_at, ends_at, coalesce(turns, 0) AS turns, coalesce(failed, 0) AS failed
       FROM days LEFT JOIN asked USING (d) LEFT JOIN failures USING (d) ORDER BY d`;
     const [first] = await sql`
-      SELECT (SELECT min(created_at) FROM messages) AS at, (SELECT min(created_at) FROM activity_log) AS failed_at`;
+      SELECT to_char((SELECT min(created_at) FROM messages) AT TIME ZONE ${USAGE_TIME_ZONE}, 'YYYY-MM-DD') AS day,
+             to_char((SELECT min(created_at) FROM activity_log) AT TIME ZONE ${USAGE_TIME_ZONE}, 'YYYY-MM-DD') AS failed_day`;
     return {
-      from: ms(first!.at),
-      failedFrom: ms(first!.failed_at),
+      from: first!.day as string | null,
+      failedFrom: first!.failed_day as string | null,
       days: rows.map((r) => ({ ...bucket(r), turns: Number(r.turns), failed: Number(r.failed) })),
     };
   });
 }
 
 /** Why an answer has no question to show: the bot wrote first, another agent
- *  asked, or the question is deleted or not certain. */
-export type NoQuestion = "proactive" | "peer" | "unknown";
+ *  asked, the product composed the text, or the question is deleted, not certain
+ *  or not known to be the person's own words. */
+export type NoQuestion = "proactive" | "peer" | "composed" | "unknown";
 export interface ThumbsDownAnswer {
   botName: string;
   /** The local day, `YYYY-MM-DD`: the exact time would point at one row in the logs. */
@@ -123,8 +126,9 @@ const isProactive = (source: unknown): boolean =>
  *
  *  A chat message does not name the question it answers. It is the newest one in
  *  the thread from before the answer's connector started, unless an answer in
- *  between can have taken it: then the question is unknown, never a guess. A
- *  Discuss answer's question is the one on its turn row. */
+ *  between can have taken it: then the question is unknown, never a guess. It is
+ *  shown only when its row says the person typed it. A Discuss answer's question
+ *  is the bare one on its turn row, without the selected text its message quotes. */
 export async function getThumbsDownAnswers(limit = 50): Promise<ThumbsDownReport> {
   return withStatementTimeout(BOUND, async (sql) => {
     const rows = await sql`
@@ -136,7 +140,8 @@ export async function getThumbsDownAnswers(limit = 50): Promise<ThumbsDownReport
       )
       SELECT m.bot_name, m.source, m.content AS answer, v.total,
              to_char(v.voted_at AT TIME ZONE ${USAGE_TIME_ZONE}, 'YYYY-MM-DD') AS voted_on,
-             coalesce(chat.role, discuss.role) AS asked_by, coalesce(chat.content, discuss.content) AS question,
+             coalesce(chat.role, discuss.role) AS asked_by, coalesce(chat.content, discuss.question) AS question,
+             coalesce(chat.typed, discuss.typed) AS typed,
              EXISTS (
                SELECT 1 FROM messages b
                WHERE b.thread_id = m.thread_id AND b.role = 'assistant' AND b.source IS NULL AND b.id <> m.id
@@ -146,14 +151,14 @@ export async function getThumbsDownAnswers(limit = 50): Promise<ThumbsDownReport
       FROM votes v
       JOIN messages m ON m.id = v.message_id
       LEFT JOIN LATERAL (
-        SELECT p.role, p.content, p.created_at FROM messages p
+        SELECT p.role, p.content, p.typed, p.created_at FROM messages p
         WHERE m.source IS NULL AND p.thread_id = m.thread_id AND p.user_id = m.user_id
           AND p.role IN ('user', 'peer') AND p.source IS NULL
           AND p.created_at <= m.created_at - coalesce(m.duration_ms, 0) * interval '1 millisecond'
         ORDER BY p.created_at DESC LIMIT 1
       ) chat ON true
       LEFT JOIN LATERAL (
-        SELECT q.role, q.content FROM wiki_discuss_turns w JOIN messages q ON q.id = w.user_message_id
+        SELECT q.role, w.question, q.typed FROM wiki_discuss_turns w JOIN messages q ON q.id = w.user_message_id
         WHERE m.source = ${WIKI_THREAD_SOURCE} AND w.thread_id = m.thread_id AND w.assistant_message_id = m.id
         LIMIT 1
       ) discuss ON true
@@ -163,7 +168,9 @@ export async function getThumbsDownAnswers(limit = 50): Promise<ThumbsDownReport
       answers: rows.map((r) => {
         const noQuestion: NoQuestion | null = isProactive(r.source) ? "proactive"
           : r.asked_by === null || r.taken ? "unknown"
-          : r.asked_by === "peer" ? "peer" : null;
+          : r.asked_by === "peer" ? "peer"
+          : r.typed === false || isMarkedPrompt(r.question as string) ? "composed"
+          : r.typed === true || r.source === WIKI_THREAD_SOURCE ? null : "unknown";
         return {
           botName: r.bot_name as string,
           votedOn: r.voted_on as string,
@@ -185,8 +192,8 @@ export interface ToolOutcome {
   unknown: number;
 }
 export interface ToolOutcomesReport {
-  /** The oldest span in the window, or null when no trace is kept. */
-  from: number | null;
+  /** The day of the oldest span in the window, or null when no trace is kept. */
+  from: string | null;
   /** Tools called in the window, the ones past the limit included. */
   total: number;
   tools: ToolOutcome[];
@@ -222,9 +229,9 @@ export async function getToolOutcomes(nowMs: number, days = 7, limit = 50): Prom
       FROM judged GROUP BY name
       ORDER BY count(*) FILTER (WHERE outcome IN ('failed', 'empty')) DESC, count(*) DESC, name
       LIMIT ${limit}`;
-    const [first] = await sql`SELECT min(created_at) AS at FROM traces WHERE created_at >= ${since}`;
+    const [first] = await sql`SELECT to_char(min(created_at) AT TIME ZONE ${USAGE_TIME_ZONE}, 'YYYY-MM-DD') AS day FROM traces WHERE created_at >= ${since}`;
     return {
-      from: ms(first!.at),
+      from: first!.day as string | null,
       total: Number(rows[0]?.total ?? 0),
       tools: rows.map((r) => ({
         tool: r.name as string,

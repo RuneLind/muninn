@@ -26,10 +26,14 @@ const count = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString(
 const NO_DATA = `<span class="us-none">no data</span>`;
 const UNREAD = `<p class="us-empty us-err">This part could not be read. The error is in the log.</p>`;
 
-/** A bucket's number, or «no data» when every row it could rest on is older than what is kept. */
-function cell(n: number, b: UsageBucket, from: number | null, flag = ""): string {
-  if (from === null || from >= b.endsAt) return NO_DATA;
-  const partial = from > b.startsAt ? ` <span class="us-note">since ${escHtml(when(from))}</span>` : "";
+/** Noon on a `YYYY-MM-DD`, which is that day in any zone near Oslo's. */
+const noon = (day: string) => Date.parse(`${day}T12:00:00Z`);
+
+/** A bucket's number, or «no data» when every row it could rest on is older than what is kept.
+ *  `from` is a day only: its time is when one person wrote. */
+function cell(n: number, b: UsageBucket, from: string | null, flag = ""): string {
+  if (from === null || noon(from) >= b.endsAt) return NO_DATA;
+  const partial = noon(from) > b.startsAt ? ` <span class="us-note">since ${escHtml(shortDay(noon(from)))}</span>` : "";
   return `<span class="us-num${flag}">${n.toLocaleString("en-GB")}</span>${partial}`;
 }
 
@@ -43,9 +47,9 @@ const table = (head: string[], rows: string[]) =>
   `<div class="us-scroll"><table class="us-table"><thead><tr>${head.map((h) => `<th scope="col">${h}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
 
 /** How far back the messages reach, as a sentence. */
-function messagesKept(r: UsageReport, from: number | null): string {
+function messagesKept(r: UsageReport, from: string | null): string {
   const window = r.messageDays === null ? "Messages are kept until somebody deletes them" : `Messages are deleted after ${count(r.messageDays, "day")}`;
-  return from === null ? `${window}.` : `${window}; the oldest one here is from ${escHtml(fullDay(from))}.`;
+  return from === null ? `${window}.` : `${window}; the oldest one here is from ${escHtml(fullDay(noon(from)))}.`;
 }
 
 function usersSection(r: UsageReport): string {
@@ -73,6 +77,7 @@ function turnsSection(r: UsageReport): string {
 const NO_QUESTION: Record<NoQuestion, string> = {
   proactive: "The bot wrote first; there was no question.",
   peer: "Another agent asked; its text is not shown.",
+  composed: "The product wrote this text; it is not shown.",
   unknown: "The question is deleted, or cannot be told with certainty.",
 };
 
@@ -86,12 +91,12 @@ function cutText(text: string): string {
 function thumbsSection(r: UsageReport): string {
   const v = r.thumbsDown;
   const more = v && v.total > v.answers.length ? ` The newest ${v.answers.length} of ${v.total.toLocaleString("en-GB")} are shown.` : "";
-  const note = `The newest vote first. A vote is deleted with its message.${more} An admin sees the one question and answer a person rated, not who asked and not the rest of the conversation. Where users sign in, a visit to this page is logged.`;
+  const note = `The newest vote first. A vote is deleted with its message.${more} An admin sees the question a person typed and the answer they rated, not who asked and not the rest of the conversation. Where users sign in, a visit to this page is logged.`;
   const body = !v ? UNREAD
     : v.answers.length === 0 ? `<p class="us-empty">No thumbs-down on any message that is still kept.</p>`
     : table(["Voted", "Bot", "Question and answer"], v.answers.map((a) => {
       const question = a.question === null ? `<span class="us-none">${NO_QUESTION[a.noQuestion ?? "unknown"]}</span>` : cutText(a.question);
-      return `<tr><td class="us-when">${escHtml(shortDay(Date.parse(`${a.votedOn}T12:00:00Z`)))}</td><td>${escHtml(a.botName)}</td>` +
+      return `<tr><td class="us-when">${escHtml(shortDay(noon(a.votedOn)))}</td><td>${escHtml(a.botName)}</td>` +
         `<td class="us-qa"><div class="us-q">${question}</div><div class="us-a">${cutText(a.answer)}</div></td></tr>`;
     }));
   return section("thumbs-down", "Answers with a thumbs-down", note, body);
@@ -99,7 +104,7 @@ function thumbsSection(r: UsageReport): string {
 
 function toolsSection(r: UsageReport): string {
   const t = r.tools;
-  const reach = t?.from ? ` The oldest call here is from ${escHtml(when(t.from))}.` : "";
+  const reach = t?.from ? ` The oldest call here is from ${escHtml(shortDay(noon(t.from)))}.` : "";
   const more = t && t.total > t.tools.length ? ` The ${t.tools.length} tools with most failed or empty calls are shown, of ${t.total}.` : "";
   const note = `The last ${count(Math.min(7, r.traceDays), "day")}, in chat and in background jobs. Judged by the stored result: a tool that reports an error in plain words counts as answered.${reach}${more}`;
   const num = (n: number, cls = "") => `<td><span class="us-num${n > 0 ? cls : ""}">${n.toLocaleString("en-GB")}</span></td>`;

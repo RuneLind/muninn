@@ -1138,7 +1138,7 @@ const CHAT_SCRIPT = `
   // is sent to that thread wherever the reader has gone since.
   async function sendPendingMessage(threadId) {
     if (!activeConvId || activeThreadId !== threadId) return;
-    var send = { convId: activeConvId, threadId: threadId, wiki: isWikiThread(threadId), pending: true };
+    var send = { convId: activeConvId, threadId: threadId, wiki: isWikiThread(threadId), pending: true, typed: false };
     // Stamp connector from sidebar selection only if the thread has none.
     // Threads created via the Jira plugin already carry the user's chosen
     // connector — overwriting here would silently swap the model.
@@ -1156,6 +1156,9 @@ const CHAT_SCRIPT = `
 
   // Send message (optional connector override for routing through a specific AI backend)
   var pendingConnector = null;
+  // The box holds a composed text that came back unsent (returnUnsent): what is
+  // sent from it is not the person's own, until the box has been sent.
+  var boxNotTyped = false;
   async function sendMessage() {
     if (!activeConvId || !activeThreadId || !chatInput.value.trim()) return;
     // A closed wiki thread is read-only (selectThread disables the box): a
@@ -1169,7 +1172,8 @@ const CHAT_SCRIPT = `
 
     // The message belongs to the thread it was written in, whatever is open
     // once the stamp below has answered.
-    var send = { text: chatInput.value, convId: activeConvId, threadId: activeThreadId, wiki: isWikiThread(activeThreadId) };
+    var send = { text: chatInput.value, convId: activeConvId, threadId: activeThreadId, wiki: isWikiThread(activeThreadId), typed: !boxNotTyped };
+    boxNotTyped = false;
     chatInput.value = '';
     chatInput.style.height = 'auto';
 
@@ -1183,7 +1187,7 @@ const CHAT_SCRIPT = `
   }
 
   async function postMessage(send) {
-    var payload = { text: send.text.trim(), threadId: send.threadId };
+    var payload = { text: send.text.trim(), threadId: send.threadId, typed: send.typed };
     if (pendingConnector) {
       payload.connector = pendingConnector;
       pendingConnector = null;
@@ -1217,7 +1221,7 @@ const CHAT_SCRIPT = `
         refusal = 'The message was not sent: the server did not answer.';
       }
       if (send.pending) returnUnsent(send.threadId, send.text);
-      else if (activeThreadId === send.threadId && !chatInput.value) chatInput.value = send.text;
+      else if (activeThreadId === send.threadId && !chatInput.value) { chatInput.value = send.text; boxNotTyped = !send.typed; }
       // Closed elsewhere (409 \`closed\`): the view turns read-only with the D14
       // note in the bar and the box, in place of the reader pane's wording.
       if (refusalReason === 'closed') { wikiThreadClosedHere(send.threadId, null); return; }

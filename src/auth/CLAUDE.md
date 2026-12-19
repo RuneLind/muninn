@@ -561,7 +561,9 @@ a DELETED thread orphans its drafts into the NULL-owner class.
 **A route that already read the row uses the verdict, not the guard.**
 `decideResourceAccess` over an owner in hand (`ownsJiraDraft`, `ownsResourceRow`)
 is the same decision without a second query — `POST /api/tasks/:id/trigger`,
-`POST /chat/feedback` and the Jira draft routes all take that shape.
+`POST /chat/feedback` and the Jira draft routes all take that shape. The vote adds
+one rule of its own: with logins only the message's own person casts it, so the
+admin passthrough does not apply (the vote puts the answer on `/usage`).
 
 `filterToOwner(c, rows, ownerOf)` is the third shape, for a COLLECTION route
 that cannot be gated at all. `GET /chat/conversations` is the one that matters:

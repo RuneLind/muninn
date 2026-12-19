@@ -59,6 +59,7 @@ export function createSlackMessageHandler(config: Config, botConfig: BotConfig) 
       channelContext,
       recentChannelMessages,
       threadId,
+      typed: true,
     });
   };
 }

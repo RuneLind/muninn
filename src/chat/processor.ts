@@ -28,6 +28,8 @@ export interface ChatTurnOptions {
    * been talking to, with the whole conversation as its context.
    */
   turnInstruction?: string;
+  /** Did the person type the text (see `SaveMessageParams.typed`). */
+  typed?: boolean;
 }
 
 /**
@@ -187,6 +189,7 @@ export async function processChatMessage(
       onToolEnd,
       onUsageProgress,
       skipExtractions,
+      typed: opts?.typed,
       ...(opts?.turnInstruction ? { turnInstruction: opts.turnInstruction } : {}),
     });
 

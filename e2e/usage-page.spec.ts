@@ -59,8 +59,8 @@ test.beforeAll(async () => {
   const [thread] = await sql`INSERT INTO threads (user_id, bot_name, name) VALUES (${ASKER}, 'testbot', ${threadName}) RETURNING id`;
   threadId = thread!.id as string;
   const add = async (user: string, role: string, content: string, secondsAgo: number) =>
-    (await sql`INSERT INTO messages (user_id, username, bot_name, role, content, platform, thread_id, created_at)
-      VALUES (${user}, ${`${user}-name`}, 'testbot', ${role}, ${content}, 'web', ${user === ASKER ? thread!.id : null}, now() - make_interval(secs => ${secondsAgo})) RETURNING id`)[0]!.id as string;
+    (await sql`INSERT INTO messages (user_id, username, bot_name, role, content, typed, platform, thread_id, created_at)
+      VALUES (${user}, ${`${user}-name`}, 'testbot', ${role}, ${content}, ${role === "user" ? true : null}, 'web', ${user === ASKER ? thread!.id : null}, now() - make_interval(secs => ${secondsAgo})) RETURNING id`)[0]!.id as string;
   await add(ASKER, "user", "An earlier question in the thread", 40);
   await add(ASKER, "assistant", "An earlier answer", 35);
   await add(ASKER, "user", QUESTION, 30);

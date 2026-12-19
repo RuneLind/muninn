@@ -83,6 +83,8 @@ export function createMessageHandler(config: Config, botConfig: BotConfig) {
         say,
         threadId,
         onToolStatus,
+        // A forwarded or inline-bot message is somebody else's text.
+        typed: ctx.message?.forward_origin || ctx.message?.via_bot ? undefined : true,
       });
       // Anchor the assistant DB row to the sent Telegram message so a later
       // 👍/👎 reaction can be attributed to it (see reaction-handler.ts).
