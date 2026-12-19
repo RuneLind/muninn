@@ -61,11 +61,13 @@ export async function scanTypedText(config: Pick<Config, "wikiAnswers">, fields:
     }
     if (verdict.status === "refused") {
       const more = verdict.reasons.length + (verdict.omitted ?? 0) - REASONS_NAMED;
+      // Two hits on one line are still one line to look at.
+      const several = new Set(verdict.reasons.map((r) => r.split(":")[0])).size > 1;
       const found = verdict.reasons.slice(0, REASONS_NAMED).join("; ") + (more > 0 ? `; og ${more} til` : "");
       return {
         status: 422,
         body: {
-          error: `${found.charAt(0).toUpperCase()}${found.slice(1)}. Teksten ble stoppet, og ingenting er lagret eller sendt. Tidspunkter, kontonumre og lister med tall kan bli feiltolket. Ta bort tallene på linjen, eller skriv et ord mellom dem.`,
+          error: `${found.charAt(0).toUpperCase()}${found.slice(1)}. Teksten ble stoppet, og ingenting er lagret eller sendt. ${several ? "Fødselsnumre" : "Et fødselsnummer"} må tas ut av teksten. Tidspunkter, kontonumre og lister med tall kan ved en feil bli lest som fødselsnummer. Er det tilfellet her, kan du fjerne tallene på ${several ? "linjene" : "linjen"} eller skrive dem på en annen måte.`,
           code: "scanner_refused",
           reasons: verdict.reasons,
           ...(verdict.omitted ? { moreReasons: verdict.omitted } : {}),

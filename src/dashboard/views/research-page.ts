@@ -653,7 +653,6 @@ export async function renderResearchPage(): Promise<string> {
       active = null;
 
       document.getElementById('emptyHint').style.display = 'none';
-      var typed = input.value;
       input.value = '';
 
       var a = startTurnCard(q);
@@ -765,11 +764,12 @@ export async function renderResearchPage(): Promise<string> {
           setCardStatus(a, msg, 'error');
           if (!a.buffer) { a.bodyEl.className = 'answer-body'; a.bodyEl.innerHTML = ''; }
           btn.disabled = false;
-          // The question itself was refused: it goes back to the box to be
-          // edited, and its card stays 'active', so the next ask removes it.
+          // The question itself was refused: it goes back to the box as it was
+          // sent, trimmed, so the line it names is the box's. Its card stays
+          // 'active', so the next ask removes it.
           if (refused) {
             a.statusWrap.lang = 'nb';
-            input.value = input.value ? typed + '\\n' + input.value : typed;
+            input.value = input.value ? q + '\\n' + input.value : q;
             if (document.activeElement === document.body || document.activeElement === btn) input.focus();
             return;
           }

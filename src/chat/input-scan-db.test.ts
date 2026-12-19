@@ -150,15 +150,18 @@ async function expectNothingKept(before: unknown): Promise<void> {
   expect(discussed).toEqual([]);
 }
 
+// A real number comes out, with no condition; only what was misread may be rewritten.
+const WHAT_TO_DO = {
+  line: "Et fødselsnummer må tas ut av teksten. Tidspunkter, kontonumre og lister med tall kan ved en feil bli lest som fødselsnummer. Er det tilfellet her, kan du fjerne tallene på linjen eller skrive dem på en annen måte.",
+  lines: "Fødselsnumre må tas ut av teksten. Tidspunkter, kontonumre og lister med tall kan ved en feil bli lest som fødselsnummer. Er det tilfellet her, kan du fjerne tallene på linjene eller skrive dem på en annen måte.",
+};
+
 async function expectRefused(res: Response, line: number): Promise<void> {
   const body = (await res.json()) as { code: string; error: string; reasons: string[] };
   expect([res.status, body.code]).toEqual([422, "scanner_refused"]);
   expect(body.reasons).toEqual([`linje ${line}: ${SCANNED_REASON}`]);
   // The line and the kind of number come first, then what to do.
-  expect(body.error).toBe(
-    `Linje ${line}: ${SCANNED_REASON}. Teksten ble stoppet, og ingenting er lagret eller sendt. ` +
-      "Tidspunkter, kontonumre og lister med tall kan bli feiltolket. Ta bort tallene på linjen, eller skriv et ord mellom dem.",
-  );
+  expect(body.error).toBe(`Linje ${line}: ${SCANNED_REASON}. Teksten ble stoppet, og ingenting er lagret eller sendt. ${WHAT_TO_DO.line}`);
   expect(body.error).not.toMatch(HIT);
 }
 
@@ -196,16 +199,25 @@ describe("POST /chat/conversations/:id/messages", () => {
 
   test("with many hits the sentence names the first three lines and says how many more there are", async () => {
     const conv = await conversation();
+    const stopped = ". Teksten ble stoppet, og ingenting er lagret eller sendt. ";
     const said = async (hits: number) => {
       const res = await send(app(SCANNER_FIXTURE), `/chat/conversations/${conv}/messages`, { text: Array(hits).fill(SCANNED_NUMBER).join("\n") });
       const body = (await res.json()) as { error: string; reasons: string[] };
-      return [body.error.split(". ")[0], body.reasons.length];
+      return [...body.error.split(stopped), body.reasons.length];
     };
     const three = `Linje 1: ${SCANNED_REASON}; linje 2: ${SCANNED_REASON}; linje 3: ${SCANNED_REASON}`;
-    expect(await said(3)).toEqual([three, 3]);
-    expect(await said(4)).toEqual([`${three}; og 1 til`, 4]);
+    expect(await said(1)).toEqual([`Linje 1: ${SCANNED_REASON}`, WHAT_TO_DO.line, 1]);
+    expect(await said(3)).toEqual([three, WHAT_TO_DO.lines, 3]);
+    expect(await said(4)).toEqual([`${three}; og 1 til`, WHAT_TO_DO.lines, 4]);
     // The scanner's own list stops at 20; the rest are counted.
-    expect(await said(40)).toEqual([`${three}; og 37 til`, 20]);
+    expect(await said(40)).toEqual([`${three}; og 37 til`, WHAT_TO_DO.lines, 20]);
+  });
+
+  test("two hits on one line speak of that one line", async () => {
+    const twice = join(root, "twice.mjs");
+    writeFileSync(twice, `export const scanAnswer = () => [{ reason: "linje 1: a" }, { reason: "linje 1: b" }];`);
+    const res = await send(app(twice), `/chat/conversations/${await conversation()}/messages`, { text: "x" });
+    expect(((await res.json()) as { error: string }).error).toEndWith(`sendt. ${WHAT_TO_DO.line}`);
   });
 
   test("a research prompt moves no research stage, and a wiki page's thread starts no turn", async () => {

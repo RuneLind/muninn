@@ -32,7 +32,8 @@ async function deepLinkBlockSource(): Promise<string> {
   if (start === -1 || end === -1 || end <= start) {
     throw new Error("chat page markers moved — update this extraction");
   }
-  return src.slice(start, end);
+  // The page is a template literal, so its source holds each backslash twice.
+  return src.slice(start, end).replaceAll("\\\\", "\\");
 }
 
 interface FetchCall { url: string; method: string; body: unknown }
@@ -48,7 +49,7 @@ interface Harness {
 }
 
 /** What the send path reads and sets on the message box beside its value. */
-const boxAttributes = { getAttribute: () => null, setAttribute: () => {}, removeAttribute: () => {} };
+const boxAttributes = { getAttribute: () => null, setAttribute: () => {}, removeAttribute: () => {}, focus: () => {}, setSelectionRange: () => {} };
 
 /** Build a running copy of the page's connector + deep-link code over stubs. */
 async function harness(opts: {
@@ -297,7 +298,7 @@ async function pageHarness(opts: {
       addEventListener: () => {}, innerHTML: "", value: "", textContent: "", style: {} as Record<string, string>,
       hidden: false, disabled: false, placeholder: "Type a message...", dataset: {},
       classList: { add: () => {}, remove: () => {}, toggle: () => {} },
-      appendChild: () => {}, focus: () => {}, ...boxAttributes, dispatchEvent: () => {},
+      appendChild: () => {}, ...boxAttributes, dispatchEvent: () => {},
       querySelector: (s: string) => (s === ".chat-title" ? title : null), querySelectorAll: () => [],
     };
   };
@@ -447,7 +448,7 @@ describe("a wiki thread the thread list leaves out, reached by link (fix round 1
     const refused = await pageHarness({ list: [MAIN, { id: "T1", name: "research", kind: "chat" }], byId: null, pending: "Look into this", sendStatus: 500, sendError: { error: "no", reason: "x" } });
     refused.input.value = "half a thought";
     await refused.made.handleDeepLink();
-    expect(refused.input.value).toBe("Look into this\n\nhalf a thought");
+    expect(refused.input.value).toBe("Look into this\nhalf a thought");
     expect(refused.notices).toEqual(["no"]);
     const gone = await pageHarness({ list: [MAIN], byId: null, pending: "Look into this" });
     await gone.made.handleDeepLink();

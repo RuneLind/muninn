@@ -33,8 +33,9 @@ export type ScanOutcome =
 
 type ScanFn = (text: string) => unknown;
 
-/** How long one scan may take. A scanner is a regex pass over 8000
- *  characters; past this it is hung, and the POST must not hang with it. */
+/** How long one scan may take. A scanner is a regex pass over a text its caller
+ *  bounds (an answer 8 000 characters, chat 20 000); past this it is hung, and
+ *  the POST must not hang with it. */
 export const ANSWER_SCAN_TIMEOUT_MS = 5_000;
 /** The most reasons a refusal carries, and the longest one (code points): a
  *  scanner's output becomes a response body and a line in the card. */
@@ -113,8 +114,9 @@ export interface ScanOptions {
  * Scan one answer body with the module at `modulePath`. A blank or relative
  * path is `unavailable`; deciding whether an unset scanner is acceptable is
  * the caller's (see {@link scannerRequired}). A scan that has not settled
- * within the timeout is `unavailable` too; a SYNCHRONOUS infinite loop in the
- * scanner blocks the event loop and cannot be bounded from inside the process;
+ * within the timeout is `unavailable` too, and so is one whose SYNCHRONOUS part
+ * alone took longer: that is seen only once it returns. A synchronous infinite
+ * loop blocks the event loop and cannot be bounded from inside the process, so
  * the caller bounds the text (chat: `TYPED_TEXT_MAX`).
  */
 export async function scanAnswerText(modulePath: string, text: string, opts: ScanOptions = {}): Promise<ScanOutcome> {

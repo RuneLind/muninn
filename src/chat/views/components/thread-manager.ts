@@ -11,7 +11,7 @@
 //   Helpers: escapeHtml, escapeAttr, timeAgo
 //   Funcs:   loadThreadMessages, updateInspector, syncConnectorDropdown,
 //            clearChat, scrollToBottom, setChatStatusText, isInputRefusal,
-//            returnRefused, clearInputRefusal
+//            returnToBox, clearInputRefusal
 //
 // Defines for the other scripts (threadKindScript): findThread, isWikiThread,
 // isClosedWikiThread, wikiAnswerForThread. Uses wiki-thread-bar.ts's
@@ -457,18 +457,16 @@ export function threadManagerScript(): string {
     // Update inspector
     updateInspector();
 
-    if (unsentMessage && unsentMessage.threadId === threadId) returnUnsent(threadId, unsentMessage.text, unsentMessage.refused);
+    if (unsentMessage && unsentMessage.threadId === threadId) returnUnsent(unsentMessage);
   }
 
   // A message its sender consumed but could not deliver goes back to the box of
   // its own thread: now if that thread is shown, else when it is next opened.
   var unsentMessage = null;
-  // One the scanner refused ({ send, error }) comes back with its notice.
-  function returnUnsent(threadId, text, refused) {
-    if (activeThreadId !== threadId) { unsentMessage = { threadId: threadId, text: text, refused: refused }; return; }
+  function returnUnsent(send) {
+    if (activeThreadId !== send.threadId) { unsentMessage = send; return; }
     unsentMessage = null;
-    if (refused) return returnRefused(refused.send, refused.error);
-    chatInput.value = chatInput.value ? text + '\\n\\n' + chatInput.value : text;
+    returnToBox(send);
   }
 
   // ── Auto-respond pill (peer threads only) ───────────────────────────────
