@@ -398,7 +398,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     if (body.type === "slack_channel" && !body.channelName) {
       return c.json({ error: "channelName is required for slack_channel type" }, 400);
     }
-    const refused = await refuseTypedText(c, config, body.channelName);
+    const refused = await refuseTypedText(c, config, { channelName: body.channelName, username: body.username });
     if (refused) return refused;
 
     // The claimed pair. In an authenticating mode BOTH come from the session:
@@ -490,7 +490,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     if (body.connectorId && !isValidUuid(body.connectorId)) {
       return c.json({ error: "Invalid connectorId" }, 400);
     }
-    const refused = await refuseTypedText(c, config, body.name, body.description);
+    const refused = await refuseTypedText(c, config, { name: body.name, description: body.description });
     if (refused) return refused;
     try {
       const thread = await createThread(own.userId, body.botName, body.name, body.description, body.connectorId);
@@ -569,7 +569,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     if (typeof body.paused !== "boolean") {
       return c.json({ error: "paused (boolean) is required" }, 400);
     }
-    const refused = await refuseTypedText(c, config, body.reason);
+    const refused = await refuseTypedText(c, config, { reason: body.reason });
     if (refused) return refused;
     try {
       const updated = await setThreadAutoRespondPaused(id, body.paused, body.paused ? body.reason ?? "manual" : null);
@@ -730,14 +730,12 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       return c.json({ error: "Conversation not found" }, 404);
     }
 
-    // Caught here: an uncaught parse error is printed, and it can quote the body.
     const body = await c.req.json<{ text: string; threadId?: string; connector?: string; skipExtractions?: boolean }>().catch(() => null);
     if (!body?.text) {
       return c.json({ error: "text is required" }, 400);
     }
-    if (typeof body.text !== "string") return c.json({ error: "text must be a string" }, 400);
     // Before every branch below: a wiki thread, a peer thread, a research stage, the turn.
-    const refused = await refuseTypedText(c, config, body.text);
+    const refused = await refuseTypedText(c, config, { text: body.text });
     if (refused) return refused;
 
     // ⚠️ This route addresses TWO resources, and guarding only `:id` was the

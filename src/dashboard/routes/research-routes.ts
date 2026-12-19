@@ -116,7 +116,8 @@ export function registerResearchRoutes(
     if (!botConfig) return c.json({ error: "No bots configured" }, 500);
 
     // Over SSE: the page's EventSource cannot read a 4xx body. Before the log line.
-    const refusal = await scanTypedText(config, question, ...history.flatMap((t) => [t.question, t.answer]));
+    // What the user typed, earlier questions included; not the answers replayed beside them.
+    const refusal = await scanTypedText(config, Object.fromEntries([question, ...history.map((t) => t.question)].entries()));
     if (refusal) return deps.stream(c, { question: "", config, botConfig, history: [], collections: [], preflightError: refusal.body.error });
 
     // A follow-up from a summary's doc panel names that summary; its saved
@@ -249,7 +250,7 @@ export function registerResearchRoutes(
     if (!body.text) {
       return c.json({ error: "Missing required field: text" }, 400);
     }
-    const refused = await refuseTypedText(c, config, body.title, body.text, body.description);
+    const refused = await refuseTypedText(c, config, { title: body.title, text: body.text, description: body.description });
     if (refused) return refused;
 
     const rawTitle = body.title || body.text.slice(0, 80) + (body.text.length > 80 ? "..." : "");

@@ -472,6 +472,19 @@ test("a message with a number the scanner stops: told why at the box, nothing sh
   await input.press("Enter");
   await expect(refusal).toContainText("kunne ikke kontrolleres");
   await expect(input).toHaveValue(`Hei ${SCANNER_THROWS_ON}`);
+
+  const long = "a".repeat(100_001);
+  await input.fill(long);
+  await input.press("Enter");
+  await expect(refusal).toContainText("Teksten er for lang: 100 001 tegn");
+  expect((await input.inputValue()) === long).toBe(true);
+
+  // A body no route can parse: the running server's own answer, with no token from it.
+  const bad = await page.evaluate(async (n) => {
+    const r = await fetch("/chat/threads", { method: "POST", headers: { "Content-Type": "application/json" }, body: `{"name": x${n}}` });
+    return [r.status, await r.json()];
+  }, SCANNED_NUMBER);
+  expect(bad).toEqual([400, { error: "The request body is not valid JSON.", code: "bad_json" }]);
 });
 
 test("a stopped text comes back beside what was typed meanwhile, in another thread too, and from a wiki page's thread or a queued research message", async ({ page }) => {

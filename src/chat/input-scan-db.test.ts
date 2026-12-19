@@ -29,6 +29,7 @@ import { activityLog } from "../observability/activity-log.ts";
 
 mock.module("../ai/embeddings.ts", () => ({ warmupEmbeddings: async () => {}, generateEmbedding: async () => null }));
 const { createChatRoutes } = await import("./routes.ts");
+const { boundMarks } = await import("./input-scan.ts");
 const { registerJiraRoutes } = await import("../dashboard/routes/jira-routes.ts");
 const { registerResearchRoutes } = await import("../dashboard/routes/research-routes.ts");
 
@@ -251,6 +252,7 @@ describe("the other routes that take typed text", () => {
     await expectRefused(await send(a, "/chat/threads", { botName: BOT, name: `Om ${SCANNED_NUMBER}` }), 1);
     await expectRefused(await send(a, "/chat/threads", { botName: BOT, name: "Om", description: TYPED }), 2);
     await expectRefused(await send(a, "/chat/conversations", { type: "slack_channel", botName: BOT, channelName: SCANNED_NUMBER }), 1);
+    await expectRefused(await send(a, "/chat/conversations", { type: "web", botName: BOT, username: `Kari ${SCANNED_NUMBER}` }), 1);
     await expectRefused(await send(a, `/chat/threads/${thread.id}/auto-respond`, { paused: true, reason: SCANNED_NUMBER }, "PATCH"), 1);
     expect(chatState.getConversations()).toHaveLength(open);
     await expectNothingKept(before);
@@ -285,6 +287,95 @@ describe("the other routes that take typed text", () => {
     await ask(TYPED);
     await ask("Og så?", [{ q: TYPED, a: "Svar" }]);
     await ask("Hva nå?");
-    expect(asks.map((o) => (o.preflightError ?? "").includes(SCANNED_REASON))).toEqual([true, true, false]);
+    // The assistant's own earlier answer, replayed: nothing the user typed or can remove.
+    await ask("Og så?", [{ q: "Hva nå?", a: TYPED }]);
+    expect(asks.map((o) => (o.preflightError ?? "").includes(SCANNED_REASON))).toEqual([true, true, false, false]);
+    expect(asks[3]!.question).toBe("Og så?");
+  });
+});
+
+/** Tab and comma: JSON escapes the one and writes the other between list items, so the number is whole only in the value. */
+const NOT_STRINGS = [["000000\t12345"], ["000000", "12345"], { a: "000000\t12345" }, 5, true];
+
+describe("a body the route does not expect", () => {
+  for (const scanner of [SCANNER_FIXTURE, null]) {
+    test(`a typed field that is no string is 400 and stored nowhere (${scanner ? "scanner set" : "no scanner"})`, async () => {
+      const a = app(scanner, "admin");
+      const thread = await createThread(USER, BOT, "main");
+      const conv = await conversation();
+      const before = await countRows();
+      const open = chatState.getConversations().length;
+      const wrong: string[] = [];
+      for (const v of NOT_STRINGS) {
+        for (const [field, path, body, method] of [
+          ["text", `/chat/conversations/${conv}/messages`, {}, "POST"],
+          ["name", "/chat/threads", { botName: BOT }, "POST"],
+          ["description", "/chat/threads", { botName: BOT, name: "Om" }, "POST"],
+          ["channelName", "/chat/conversations", { type: "slack_channel", botName: BOT }, "POST"],
+          ["username", "/chat/conversations", { type: "slack_dm", botName: BOT }, "POST"],
+          ["reason", `/chat/threads/${thread.id}/auto-respond`, { paused: true }, "PATCH"],
+          ["title", "/api/research/chat", { bot: BOT, text: "Les" }, "POST"],
+          ["text", "/api/research/chat", { bot: BOT }, "POST"],
+          ["description", "/api/research/chat", { bot: BOT, text: "Les" }, "POST"],
+          ["extra", "/api/jira/draft/from-thread", { threadId: thread.id, template: "bug", depth: "skisse" }, "POST"],
+        ] as const) {
+          const res = await send(a, path, { ...body, [field]: v }, method);
+          if (res.status !== 400) wrong.push(`${path} ${field}=${JSON.stringify(v)} → ${res.status}`);
+        }
+      }
+      expect(wrong).toEqual([]);
+      expect(chatState.getConversations()).toHaveLength(open);
+      await expectNothingKept(before);
+      // Absent, null and empty are what the page sends for nothing typed.
+      for (const description of [undefined, null, ""]) {
+        expect((await send(a, "/chat/threads", { botName: BOT, name: `Om ${String(description)}`, description })).status).toBe(201);
+      }
+    });
+  }
+});
+
+describe("a text that would hold the process", () => {
+  const MARKS = "\u0301\u0316";
+  const thread = (a: Hono, description: string) => send(a, "/chat/threads", { botName: BOT, name: `t${crypto.randomUUID().slice(0, 8)}`, description });
+
+  test("the longest text allowed, all combining marks, is scanned at once, and a number after them is found", async () => {
+    const a = app(SCANNER_FIXTURE);
+    // 100 000 characters took 9 s through NFKC unbounded; as character references, 0.4 s.
+    for (const marks of [MARKS.repeat(49_980), "\uff9e\u0301".repeat(49_980), "&#769&#790".repeat(9_980)]) {
+      const started = performance.now();
+      await expectRefused(await thread(a, `a${marks}\n${SCANNED_NUMBER}`), 2);
+      expect(performance.now() - started).toBeLessThan(250);
+    }
+  }, 60_000);
+
+  test("a longer text is 413 with its length, and nothing is kept; the fields of one request share the limit", async () => {
+    const a = app(SCANNER_FIXTURE, "admin");
+    const conv = await conversation();
+    const before = await countRows();
+    const long = "a".repeat(100_001);
+    for (const [path, body] of [
+      [`/chat/conversations/${conv}/messages`, { text: long }],
+      ["/chat/threads", { botName: BOT, name: "Om", description: long }],
+      ["/chat/threads", { botName: BOT, name: "Om", description: long.slice(2) }],
+      ["/chat/conversations", { type: "slack_channel", botName: BOT, channelName: long }],
+      ["/api/research/chat", { bot: BOT, title: "Sak", text: long }],
+    ] as const) {
+      const res = await send(a, path, body);
+      const answer = (await res.json()) as { code: string; error: string };
+      expect([path, res.status, answer.code]).toEqual([path, 413, "text_too_long"]);
+      expect(answer.error).toMatch(/^Teksten er for lang: 100 00[1-4] tegn, og grensen er 100 000\. Ingenting er lagret eller sendt\./);
+    }
+    await expectNothingKept(before);
+    expect((await thread(app(SCANNER_FIXTURE), "a".repeat(99_000))).status).toBe(201);
+    expect((await thread(app(null), long)).status).toBe(201);
+  });
+
+  test("ordinary text reaches the scanner as typed", () => {
+    for (const text of [
+      "Blåbærsyltetøy på skjærgården".normalize("NFD"), "Tiếng Việt: nghiêng ngả".normalize("NFD"), "مُحَمَّدٌ رَسُولُ", "👩🏽‍💻 ok ❤️‍🔥",
+      "e" + "\u0301".repeat(30), "&#1058;&#1077;&#1082;&#1089;&#1090;".repeat(20), "&aring;&oslash;".repeat(40), SCANNED_NUMBER,
+      [...SCANNED_NUMBER].map((d) => `&#${d.charCodeAt(0)};`).join("").repeat(4),
+    ]) expect(boundMarks(text)).toBe(text);
+    expect(boundMarks(`a${MARKS.repeat(40)}b${MARKS}`)).toBe(`a${MARKS.repeat(15)}b${MARKS}`);
   });
 });

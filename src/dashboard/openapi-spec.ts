@@ -43,8 +43,12 @@ const errorResponse = {
   content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } },
 };
 
-/** A typed text the scanner stopped (`src/chat/input-scan.ts`); both only when `WIKI_ANSWER_SCANNER` is set. */
+/** A typed text the scanner stopped (`src/chat/input-scan.ts`); all only when `WIKI_ANSWER_SCANNER` is set. */
 const inputRefusals = {
+  "413": {
+    description: "The typed fields hold more than 100 000 characters together (`code` is `text_too_long`): nothing was stored or sent",
+    content: { "application/json": { schema: { type: "object", properties: { error: { type: "string" }, code: { type: "string" } } } } },
+  },
   "422": {
     description: "The text holds a national identity number: nothing was stored or sent. `error` is a Norwegian sentence; `reasons` name the line and kind, the number masked",
     content: {

@@ -452,7 +452,7 @@ export function registerJiraRoutes(app: Hono, config: Config): void {
 
       // The steer as typed, then the one line it is stored as: joined lines can
       // make a number no typed line holds.
-      const refused = await refuseTypedText(c, config, body.extra, threadDraftTurnText(body.template, body.depth, body.extra));
+      const refused = await refuseTypedText(c, config, { extra: body.extra, line: threadDraftTurnText(body.template, body.depth, body.extra) });
       if (refused) return refused;
 
       // The `Full` pre-flight. Every 🧾 click — first draft and re-run alike —

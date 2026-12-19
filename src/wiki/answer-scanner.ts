@@ -114,7 +114,8 @@ export interface ScanOptions {
  * path is `unavailable`; deciding whether an unset scanner is acceptable is
  * the caller's (see {@link scannerRequired}). A scan that has not settled
  * within the timeout is `unavailable` too; a SYNCHRONOUS infinite loop in the
- * scanner blocks the event loop and cannot be bounded from inside the process.
+ * scanner blocks the event loop and cannot be bounded from inside the process;
+ * the caller bounds the text (chat: `TYPED_TEXT_MAX` and `boundMarks`).
  */
 export async function scanAnswerText(modulePath: string, text: string, opts: ScanOptions = {}): Promise<ScanOutcome> {
   const now = opts.now ?? Date.now;
@@ -134,6 +135,7 @@ export async function scanAnswerText(modulePath: string, text: string, opts: Sca
   let result: unknown;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timedOut = Symbol("timeout");
+  const started = performance.now();
   try {
     result = await Promise.race([
       Promise.resolve().then(() => scan(text)),
@@ -147,7 +149,8 @@ export async function scanAnswerText(modulePath: string, text: string, opts: Sca
   } finally {
     clearTimeout(timer);
   }
-  if (result === timedOut) {
+  // A synchronous scan holds the timer back, so its overrun shows only in the elapsed time.
+  if (result === timedOut || performance.now() - started > timeoutMs) {
     logLimited("timeout", modulePath, now(), { timeoutMs });
     return { status: "unavailable", error: "the answer scanner did not answer in time" };
   }

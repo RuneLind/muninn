@@ -1193,7 +1193,7 @@ const CHAT_SCRIPT = `
     if (sendRes && !sendRes.ok) { try { errBody = await sendRes.json(); } catch {} }
     // The scanner stopped the text (input-scan.ts), in any kind of thread:
     // nothing was stored, and the box is the only place the text still is.
-    if (errBody && (errBody.code === 'scanner_refused' || errBody.code === 'scanner_unavailable')) {
+    if (errBody && ['scanner_refused', 'scanner_unavailable', 'text_too_long'].includes(errBody.code)) {
       if (payload.connector && !pendingConnector) pendingConnector = payload.connector;
       var since = chatInput.value;
       chatInput.value = since ? typed + '\\n' + since : typed;
