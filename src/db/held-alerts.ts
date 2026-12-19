@@ -156,13 +156,14 @@ export async function releaseHeldAlerts(
   return res.count;
 }
 
-/** Close the rows a digest covered, each with its placement. */
-export async function markHeldAlertsSent(rows: readonly (AlertClaim & { placement: AlertPlacement })[]): Promise<number> {
+/** Close the rows a digest covered, each with its placement. `agoMs` is how long ago it was sent:
+ *  a link counts as listed on the day of the send, not of a late write. */
+export async function markHeldAlertsSent(rows: readonly (AlertClaim & { placement: AlertPlacement })[], agoMs = 0): Promise<number> {
   if (rows.length === 0) return 0;
   const sql = getDb();
   const res = await sql`
     WITH mine AS (${ownedRows(rows, sql`h.sent_at IS NULL`, rows.map((r) => r.placement))})
-    UPDATE held_alerts h SET sent_at = now(), placement = mine.placement
+    UPDATE held_alerts h SET sent_at = now() - make_interval(secs => ${agoMs / 1000}), placement = mine.placement
     FROM mine WHERE h.id = mine.id
   `;
   return res.count;
@@ -239,6 +240,8 @@ export interface FailedAlert {
 export interface NoticeReservation {
   until: number; // epoch ms
   rows: FailedAlert[];
+  /** How many other rows this call ended: their notice has had its last attempt. */
+  ended: number;
 }
 
 /** The owners of failed rows whose notice is still to be sent, and not reserved now. */
@@ -249,18 +252,24 @@ export async function listOwnersWithFailedAlerts(botName: string): Promise<strin
 }
 
 /** Take an owner's failed rows for `forMs`, so two ticks never both send the notice. A failed row
- *  is never claimable, so `retry_at` is free to hold the reservation. */
-export async function reserveFailureNotice(botName: string, userId: string, forMs: number): Promise<NoticeReservation> {
+ *  is never claimable, so `retry_at` is free to hold the reservation. It counts as an attempt until
+ *  {@link settleFailureNotice} says otherwise, so a sender that dies each time cannot repeat the
+ *  notice for ever: a row that already has `maxAttempts` is ended here instead. */
+export async function reserveFailureNotice(botName: string, userId: string, forMs: number, maxAttempts: number): Promise<NoticeReservation> {
   const sql = getDb();
-  const rows = await sql`
+  const taken = await sql`
     WITH due AS (
       SELECT id FROM held_alerts WHERE bot_name = ${botName} AND user_id = ${userId} AND ${noticeDue()} ORDER BY id FOR UPDATE
     )
-    UPDATE held_alerts h SET retry_at = date_trunc('milliseconds', now() + make_interval(secs => ${forMs / 1000}))
+    UPDATE held_alerts h SET notice_attempts = LEAST(h.notice_attempts + 1, ${maxAttempts}),
+      notice_done_at = CASE WHEN h.notice_attempts >= ${maxAttempts} THEN now() END,
+      retry_at = date_trunc('milliseconds', now() + make_interval(secs => ${forMs / 1000}))
     FROM due WHERE h.id = due.id
     RETURNING h.*
   `;
+  const rows = taken.filter((r) => r.notice_done_at === null);
   return {
+    ended: taken.length - rows.length,
     until: rows[0] ? new Date(rows[0].retry_at).getTime() : 0,
     rows: rows.map((r) => ({
       id: Number(r.id),
@@ -273,24 +282,24 @@ export async function reserveFailureNotice(botName: string, userId: string, forM
   };
 }
 
-/** Store how a reserved notice went. A counted refusal ends it for the rows that now have
- *  `maxAttempts`. Returns how many rows this call ended. */
+/** Store how a reserved notice went. An attempt that does not count is taken back; one that does
+ *  ends the notice for the rows that now have `maxAttempts`. Returns how many rows this call ended. */
 export async function settleFailureNotice(
   { until, rows }: NoticeReservation,
   outcome: "sent" | { countAttempt: boolean; maxAttempts: number; retryAt: number | null },
 ): Promise<number> {
   const sql = getDb();
   const sent = outcome === "sent";
-  const add = !sent && outcome.countAttempt ? 1 : 0;
+  const counted = !sent && outcome.countAttempt;
   const settled = await sql`
     WITH mine AS (
       SELECT id FROM held_alerts
       WHERE id = ANY(${rows.map((r) => r.id)}::bigint[]) AND notice_done_at IS NULL AND retry_at = ${new Date(until)}
       ORDER BY id FOR UPDATE
     )
-    UPDATE held_alerts h SET notice_attempts = h.notice_attempts + ${add},
+    UPDATE held_alerts h SET notice_attempts = h.notice_attempts - ${counted ? 0 : 1},
       retry_at = ${sent || outcome.retryAt === null ? null : new Date(outcome.retryAt)},
-      notice_done_at = CASE WHEN ${sent} OR (${add} > 0 AND h.notice_attempts + ${add} >= ${sent ? 0 : outcome.maxAttempts}) THEN now() END
+      notice_done_at = CASE WHEN ${sent} OR (${counted} AND h.notice_attempts >= ${sent ? 0 : outcome.maxAttempts}) THEN now() END
     FROM mine WHERE h.id = mine.id
     RETURNING h.notice_done_at
   `;

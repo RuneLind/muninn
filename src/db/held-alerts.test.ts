@@ -332,11 +332,11 @@ describe("closing a claim", () => {
     "the stale sweep": async () => () => failStaleHeldAlerts(BOT, -MIN),
     "the notice's reservation": async () => {
       await getDb()`UPDATE held_alerts SET failed_at = now()`;
-      return () => reserveFailureNotice(BOT, "u1", MIN);
+      return () => reserveFailureNotice(BOT, "u1", MIN, 5);
     },
     "the notice's outcome": async () => {
       await getDb()`UPDATE held_alerts SET failed_at = now()`;
-      const reserved = await reserveFailureNotice(BOT, "u1", MIN);
+      const reserved = await reserveFailureNotice(BOT, "u1", MIN, 5);
       return () => settleFailureNotice({ ...reserved, rows: [...reserved.rows].reverse() }, "sent");
     },
     link: async (c) => {
@@ -420,17 +420,17 @@ test("listAlertUrlsListedSince: only links shown as a line, for this bot and own
 describe("the failure notice's rows", () => {
   const failed = async () => {
     await markHeldAlertsFailed(await oneClaimed(), "invented");
-    return reserveFailureNotice(BOT, "u1", MIN);
+    return reserveFailureNotice(BOT, "u1", MIN, 5);
   };
 
   test("are reserved by one caller, for a while, and only failed ones", async () => {
     const first = await failed();
     await holdAlerts(await source({ name: "Open" }), [alert("open")]);
     expect(first.rows).toEqual([{ id: expect.any(Number), watcherType: "email", queuedAt: expect.any(Number), failedAt: expect.any(Number), lastError: "invented", unanswered: false }]);
-    expect([await reserveFailureNotice(BOT, "u1", MIN), await listOwnersWithFailedAlerts(BOT)]).toEqual([{ until: 0, rows: [] }, []]);
+    expect([await reserveFailureNotice(BOT, "u1", MIN, 5), await listOwnersWithFailedAlerts(BOT)]).toEqual([{ until: 0, rows: [], ended: 0 }, []]);
     await getDb()`UPDATE held_alerts SET retry_at = now() - interval '1 second' WHERE failed_at IS NOT NULL`; // its sender died
     expect(await listOwnersWithFailedAlerts(BOT)).toEqual(["u1"]);
-    expect((await reserveFailureNotice(BOT, "u1", MIN)).rows).toEqual(first.rows);
+    expect((await reserveFailureNotice(BOT, "u1", MIN, 5)).rows).toEqual(first.rows);
     // The first caller's answer comes after another took over: it decides nothing.
     expect(await settleFailureNotice(first, "sent")).toBe(0);
   });
@@ -440,10 +440,26 @@ describe("the failure notice's rows", () => {
     const settle = (countAttempt: boolean) => settleFailureNotice(reserved, { countAttempt, maxAttempts: 2, retryAt: null });
     for (const [counted, ended] of [[false, 0], [true, 0], [false, 0], [true, 1]] as const) {
       expect(await settle(counted)).toBe(ended);
-      reserved = await reserveFailureNotice(BOT, "u1", MIN);
+      reserved = await reserveFailureNotice(BOT, "u1", MIN, 5);
     }
     expect(reserved.rows).toEqual([]);
     expect((await rows()).map((r) => [r.notice_attempts, r.notice_done_at !== null])).toEqual([[2, true]]);
+  });
+
+  test("a reservation that runs out counts; the fifth that does ends the notice, for those rows only", async () => {
+    const ranOut = () => getDb()`UPDATE held_alerts SET retry_at = now() - interval '1 second'`;
+    await failed();
+    for (let i = 2; i <= 5; i++) {
+      await ranOut();
+      expect((await reserveFailureNotice(BOT, "u1", MIN, 5)).rows.length).toBe(1);
+    }
+    await ranOut();
+    await holdAlerts(await source({ name: "Later" }), [alert("later")]);
+    await getDb()`UPDATE held_alerts SET failed_at = now() WHERE alert_id = 'later'`;
+    const last = await reserveFailureNotice(BOT, "u1", MIN, 5);
+    expect([last.ended, last.rows.length]).toEqual([1, 1]);
+    expect((await rows()).map((r) => [r.alert_id, r.notice_attempts, r.notice_done_at !== null])).toEqual([["a1", 5, true], ["later", 1, false]]);
+    expect(await settleFailureNotice(last, "sent")).toBe(1);
   });
 
   test("a retry time keeps it waiting", async () => {

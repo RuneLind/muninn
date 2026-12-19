@@ -4,7 +4,8 @@
  * switch was removed still go out. It never throws.
  *
  * Until Telegram has the message every error gives the claim back; from then on none does, so a
- * digest is never sent twice.
+ * digest is never sent twice. A write that fails after a send waits in memory for the next tick,
+ * see {@link writeAfterSend}.
  */
 import { GrammyError, HttpError, type Api } from "grammy";
 import { sendTelegramMarkdown } from "../bot/telegram-send.ts";
@@ -41,6 +42,8 @@ const log = getLog("watchers", "digest");
 const SEND_GIVE_UP_MS = 10 * 60_000;
 /** Refusals by Telegram, or errors of our own, before a digest or a notice is given up. */
 const MAX_ATTEMPTS = 5;
+/** Digest steps that may try a waiting write again: about an hour, then it is given up. */
+const MAX_WRITE_ROUNDS = 60;
 
 interface DueOwner {
   userId: string;
@@ -56,22 +59,27 @@ export async function hasDigestWork(botConfig: BotConfig, now = Date.now()): Pro
 }
 
 export async function sendDueDigests(api: Pick<Api, "sendMessage">, botConfig: BotConfig, now = Date.now()): Promise<void> {
+  const botName = botConfig.name;
   for (const owner of await dueOwners(botConfig, now)) {
-    if (owner.digest) await guarded(`${botConfig.name} digest ${owner.userId}`, () => sendDigest(api, botConfig.name, owner, owner.digest!, now));
-    if (owner.notice) await guarded(`${botConfig.name} notice ${owner.userId}`, () => sendFailureNotice(api, botConfig.name, owner, now));
+    if (owner.digest) await guarded(`${botName} digest ${owner.userId}`, () => sendDigest(api, botName, owner, owner.digest!, now));
+    // The digest may have left a write waiting.
+    if (owner.notice && !writesWaiting(botName, owner.userId)) await guarded(`${botName} notice ${owner.userId}`, () => sendFailureNotice(api, botName, owner, now));
   }
 }
 
 async function dueOwners(botConfig: BotConfig, now: number): Promise<DueOwner[]> {
   const botName = botConfig.name;
   const due: DueOwner[] = [];
+  for (const write of [...(waitingWrites.get(botName) ?? [])]) await tryWrite(botName, write);
   await guarded(`${botName} queue`, async () => {
-    const stale = await failStaleHeldAlerts(botName, SEND_GIVE_UP_MS);
+    // The sweep would report a digest as lost whose outcome is known here.
+    const stale = writesWaiting(botName) ? 0 : await failStaleHeldAlerts(botName, SEND_GIVE_UP_MS);
     if (stale > 0) log.error("{count} held alert(s) failed: their digest never reported back", { botName, count: stale });
     const queued = await listOwnersWithDueAlerts(botName, now);
     const failed = await listOwnersWithFailedAlerts(botName);
     const slots = digestSlots(botConfig);
     for (const userId of new Set([...queued, ...failed])) {
+      if (writesWaiting(botName, userId)) continue;
       await guarded(`${botName} due ${userId}`, async () => {
         const settings = await getUserSettings(userId);
         const timeZone = knownTimeZone(settings.timezone);
@@ -110,37 +118,51 @@ async function sendDigest(
     }
   } catch (err) {
     logFailure(key, err);
-    await giveBack(claimed, err, now);
+    await giveBack(botName, userId, claimed, err, now);
     return;
   }
   failures.delete(key);
 
+  const sentAt = Date.now();
   // First, and alone: until the rows are closed, the stale sweep would report this digest as lost.
-  const closed = await writeWithRetry("close the sent alerts", () => markHeldAlertsSent(digest.placed));
-  if (closed !== null && closed < claimed.length) {
-    log.warn("Digest to {userId}: {closed} of {count} alert(s) closed", { botName, userId, closed, count: claimed.length });
-  }
+  const close = async () => {
+    const closed = await markHeldAlertsSent(digest.placed, Date.now() - sentAt);
+    if (closed < claimed.length) {
+      log.warn("Digest to {userId}: {closed} of {count} alert(s) closed", { botName, userId, closed, count: claimed.length });
+    }
+  };
   if (digest.markdown === null) {
+    await writeAfterSend(botName, userId, "close the repeated alerts", [close]);
     log.info("Digest to {userId} not sent: its {count} alert(s) were all listed earlier today", { botName, userId, count: claimed.length });
     return;
   }
-  await saveProactive(botName, userId, digest.markdown, "watcher:digest", telegramMessageId!, (id) => linkHeldAlertsToMessage(claimed, id));
+  const markdown = digest.markdown;
+  let messageId: string;
+  await writeAfterSend(botName, userId, "close and store the sent digest", [
+    close,
+    async () => (messageId = await saveProactive(botName, userId, markdown, "watcher:digest", telegramMessageId!)),
+    () => linkHeldAlertsToMessage(claimed, messageId),
+  ]);
   pushActivity("system", `Alert digest sent: ${claimed.length} alert(s)`, botName, userId);
   log.info("Digest of {count} alert(s) sent to user {userId}", { botName, userId, count: claimed.length, silent });
 }
 
 /** Release a claim whose digest did not get out, and fail the rows that have had their last attempt. */
-async function giveBack(claimed: ClaimedAlert[], err: unknown, now: number): Promise<void> {
+async function giveBack(botName: string, userId: string, claimed: ClaimedAlert[], err: unknown, now: number): Promise<void> {
   const { counts, retryAt } = readSendError(err, now);
   const spent = (r: ClaimedAlert) => counts && r.attempts + 1 >= MAX_ATTEMPTS;
   const error = errText(err);
-  await writeWithRetry("fail the alerts", () => markHeldAlertsFailed(claimed.filter(spent), error));
-  await writeWithRetry("release the alerts", () =>
-    releaseHeldAlerts(claimed.filter((r) => !spent(r)), { error, countAttempt: counts, retryAt }));
+  await writeAfterSend(botName, userId, "give back the unsent alerts", [
+    () => markHeldAlertsFailed(claimed.filter(spent), error),
+    () => releaseHeldAlerts(claimed.filter((r) => !spent(r)), { error, countAttempt: counts, retryAt }),
+  ]);
 }
 
 async function sendFailureNotice(api: Pick<Api, "sendMessage">, botName: string, { userId, timeZone }: DueOwner, now: number): Promise<void> {
-  const reserved = await reserveFailureNotice(botName, userId, SEND_GIVE_UP_MS);
+  const reserved = await reserveFailureNotice(botName, userId, SEND_GIVE_UP_MS, MAX_ATTEMPTS);
+  if (reserved.ended > 0) {
+    pushActivity("error", `${reserved.ended} alert(s) were not delivered, and the notice about them was never confirmed`, botName, userId);
+  }
   if (reserved.rows.length === 0) return;
   const key = `${botName} send notice ${userId}`;
   let markdown: string;
@@ -151,14 +173,17 @@ async function sendFailureNotice(api: Pick<Api, "sendMessage">, botName: string,
   } catch (err) {
     logFailure(key, err);
     const { counts, retryAt } = readSendError(err, now);
-    const ended = await writeWithRetry("settle the notice", () =>
-      settleFailureNotice(reserved, { countAttempt: counts, maxAttempts: MAX_ATTEMPTS, retryAt }));
-    if (ended) pushActivity("error", `${ended} alert(s) were not delivered, and the notice about them was refused: ${errText(err)}`, botName, userId);
+    await writeAfterSend(botName, userId, "settle the refused notice", [async () => {
+      const ended = await settleFailureNotice(reserved, { countAttempt: counts, maxAttempts: MAX_ATTEMPTS, retryAt });
+      if (ended) pushActivity("error", `${ended} alert(s) were not delivered, and the notice about them was refused: ${errText(err)}`, botName, userId);
+    }]);
     return;
   }
   failures.delete(key);
-  await writeWithRetry("settle the notice", () => settleFailureNotice(reserved, "sent"));
-  await saveProactive(botName, userId, markdown, "watcher:health", telegramMessageId);
+  await writeAfterSend(botName, userId, "settle and store the sent notice", [
+    () => settleFailureNotice(reserved, "sent"),
+    () => saveProactive(botName, userId, markdown, "watcher:health", telegramMessageId),
+  ]);
   pushActivity("error", `${reserved.rows.length} alert(s) were not delivered: notice sent`, botName, userId);
 }
 
@@ -190,19 +215,11 @@ function readSendError(err: unknown, now: number): { counts: boolean; retryAt: n
   return { counts: err.error_code !== 429 && err.error_code < 500, retryAt: wait ? now + wait * 1000 : null };
 }
 
-/** The message is on the phone by now, so a failed save is logged and nothing more. */
-async function saveProactive(
-  botName: string, userId: string, content: string, source: string, telegramMessageId: number, then?: (id: string) => Promise<unknown>,
-): Promise<void> {
-  try {
-    const threadId = await getActiveThreadId(userId, botName);
-    const id = await saveMessage({
-      userId, botName, role: "assistant", content, source, platform: "telegram", threadId, telegramChatId: userId, telegramMessageId,
-    });
-    await then?.(id);
-  } catch (err) {
-    log.error("Could not store the sent {source} message: {error}", { botName, userId, source, error: errText(err) });
-  }
+async function saveProactive(botName: string, userId: string, content: string, source: string, telegramMessageId: number): Promise<string> {
+  const threadId = await getActiveThreadId(userId, botName);
+  return saveMessage({
+    userId, botName, role: "assistant", content, source, platform: "telegram", threadId, telegramChatId: userId, telegramMessageId,
+  });
 }
 
 function pushActivity(type: "system" | "error", text: string, botName: string, userId: string): void {
@@ -213,21 +230,60 @@ function pushActivity(type: "system" | "error", text: string, botName: string, u
   }
 }
 
-/** A queue write after a send, tried again at once: a watcher being deleted can deadlock with it.
- *  Null when every try failed; the stale sweep then reports the rows. */
-async function writeWithRetry(what: string, write: () => Promise<number>): Promise<number | null> {
-  for (let attempt = 1; ; attempt++) {
+/** What this process knows about a send and has not written yet. */
+interface WaitingWrite {
+  userId: string;
+  what: string;
+  /** Run in order; a finished step is removed, so none runs twice. */
+  steps: (() => Promise<unknown>)[];
+  rounds: number;
+  busy: boolean;
+}
+
+/** By bot. In memory: after a restart the stale sweep reports the rows instead. */
+const waitingWrites = new Map<string, Set<WaitingWrite>>();
+
+/** Whether the bot, or one of its owners, has a write waiting, also one being tried right now. */
+function writesWaiting(botName: string, userId?: string): boolean {
+  return [...(waitingWrites.get(botName) ?? [])].some((w) => userId === undefined || w.userId === userId);
+}
+
+/** Write down how a send went. If the database is away, the write waits for the bot's next digest
+ *  step; until it is done the owner gets nothing new and the bot's claims are not swept. */
+async function writeAfterSend(botName: string, userId: string, what: string, steps: WaitingWrite["steps"]): Promise<void> {
+  const write: WaitingWrite = { userId, what, steps, rounds: 0, busy: false };
+  waitingWrites.set(botName, (waitingWrites.get(botName) ?? new Set()).add(write));
+  await tryWrite(botName, write);
+}
+
+/** Four quick tries, since a watcher being deleted can deadlock with a write. Never throws. */
+async function tryWrite(botName: string, write: WaitingWrite): Promise<void> {
+  if (write.busy) return; // an overlapping tick has it
+  write.busy = true;
+  write.rounds++;
+  for (let attempt = 1; write.steps.length > 0; ) {
     try {
-      return await write();
+      await write.steps[0]!();
+      write.steps.shift();
     } catch (err) {
       if (attempt < 4) {
-        await Bun.sleep(50 * attempt);
+        await Bun.sleep(50 * attempt++);
         continue;
       }
-      log.error("Could not {what}: {error}", { what, error: errText(err) });
-      return null;
+      const { userId, what, rounds } = write;
+      // An error that never ends, such as a missing column, must not stop the owner's digests for good.
+      const givenUp = rounds >= MAX_WRITE_ROUNDS;
+      if (rounds === 1 || givenUp) {
+        log.error("Could not {what}, {next}: {error}", {
+          botName, userId, what, next: givenUp ? "given up" : "will try again on the next tick", error: errText(err),
+        });
+      }
+      if (givenUp) break;
+      write.busy = false;
+      return;
     }
   }
+  waitingWrites.get(botName)!.delete(write);
 }
 
 /** Consecutive failures by what failed. In memory: a restart logs the next one again. */

@@ -440,7 +440,9 @@ Off unless the bot's `config.json` has `alertDigest.slots`. With it on, `alertRo
 3. The rows are claimed, built into one message (`alert-digest.ts`) and sent. It has no sound when an enabled briefing of the same bot is set for the 15 minutes from the slot on that weekday.
 4. After the send the rows are marked sent, then one `messages` row (`watcher:digest`) is stored and linked. A digest of repeats only is marked sent and not sent.
 
-A send without an answer, a 429 and a 5xx give the claim back and do not count; a 429 waits as long as Telegram asks. Any other error counts, and the fifth fails the rows. A claim older than 10 minutes also fails, because its digest may have arrived. Failed rows give their owner one notice (`watcher:health`), with a part per failed digest; it is retried by the same rules, and its state is in the rows (`notice_attempts`, `notice_done_at`; `retry_at` is its reservation). A missing table (42P01) is logged once per process and stops nothing.
+A send without an answer, a 429 and a 5xx give the claim back and do not count; a 429 waits as long as Telegram asks. Any other error counts, and the fifth fails the rows. A claim older than 10 minutes also fails, because its digest may have arrived. Failed rows give their owner one notice (`watcher:health`), with a part per failed digest; it is retried by the same rules, and its state is in the rows (`notice_attempts`, `notice_done_at`; `retry_at` is its reservation). A reservation counts as an attempt until an answer that does not count takes it back, so a notice whose sender dies each time ends after five.
+
+When the database is away after a send, the outcome (give back, close and store, settle) waits in memory (`waitingWrites`) and is written at the start of the bot's next digest step. Until then its owner gets nothing new and the bot's old claims are not failed. It is given up after 60 steps, and a restart loses it; the 10-minute rule then applies. A missing table (42P01) is logged once per process and stops nothing.
 
 ### Wiki-readonly skip (`MUNINN_WIKI_READONLY`)
 
