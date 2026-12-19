@@ -1,0 +1,271 @@
+/**
+ * The run over the rest without the run (`earlier-rest.ts`): which pages it
+ * asks about, what the model is shown of each, and each rule the answer is
+ * held to. Pages and efforts are invented.
+ */
+import { describe, expect, test } from "bun:test";
+import { DAY, effort, indexOf, MAP, mapOf, NOW, page, PAGES, previewOf, RUN, type Page } from "../../test/rest-garden.ts";
+import { EFFORT_RULE, WORK_MAP_SYSTEM_PROMPT } from "./digest.ts";
+import { emptyEarlierList, type EarlierList } from "./earlier.ts";
+import { previewAdditions } from "./earlier-preview.ts";
+import { additionsLine, additionTables, buildRestPrompt, excerptOf, leftoverTables, parseRestAnswer, previewFromAnswer, REST_SYSTEM_PROMPT, restPromptChars, selectRest, type ShownIds } from "./earlier-rest.ts";
+import type { WorkMap } from "./schema.ts";
+
+const NUMBER = "00000000191";
+const rels = (pages: readonly { relPath: string }[]) => pages.map((p) => p.relPath);
+
+describe("selectRest", () => {
+  test("work pages nothing holds, by path; a newer and a declaring one are left out with the reason", () => {
+    const pages = [
+      page("plans/z.md"), page("Archive/b.md"), page("blogs/held.md"), page("projects/guide.md"), page("plans/index.md"), page("plans/gone.md", { culled: true }),
+      page("plans/z-figure.html", { parent: "plans/z.md" }), page("plans/today.md", { gitTouchedMs: RUN + 1 }), page("plans/edited.md", { gitDirty: true }),
+      page("plans/says.md", { effort: "nobody-knows" }), page("plans/says-today.md", { effort: "nobody-knows", gitDirty: true }), page("plans/bad-key.md", { effort: "Not An Id" }),
+    ];
+    const { ask, leftOut } = selectRest(pages, new Map([["blogs/held.md", { id: "shed" }]]), RUN, NOW);
+    expect(rels(ask)).toEqual(["Archive/b.md", "plans/bad-key.md", "plans/z.md"]);
+    expect(leftOut.map((l) => [l.page, l.reason.split(":")[0]])).toEqual([
+      ["plans/edited.md", "newer than the map"], ["plans/says-today.md", "newer than the map"], ["plans/says.md", "declares the effort nobody-knows"], ["plans/today.md", "newer than the map"],
+    ]);
+  });
+});
+
+describe("what a page without a description says", () => {
+  const md = (raw: string, over: Partial<Page> = {}) => excerptOf(page("plans/x.md", over), raw);
+  const LONG = "The pond was dug by hand, and the water came a week later.";
+
+  test("its H1 when the title does not say it, then the index's desc", () => {
+    expect(md(`---\ntitle: x\n---\n# Digging **the** pond\n\n${LONG}\n`, { title: "x", desc: LONG }).text).toBe(`Digging the pond · ${LONG}`);
+    expect(md(`# Digging the pond\n\n${LONG}\n`, { title: "2026: Digging the pond!", desc: LONG }).text).toBe(LONG);
+  });
+
+  test("a desc that is only a date, or none: the first headings and the first paragraph that says something", () => {
+    const raw = `# X\n\n2026-10-01\n\n## Why\n\n- a bullet\n\n\`\`\`sh\n# no heading\n\`\`\`\n\nThe pond was dug by hand,\nand the [[water|clear water]] came a week later.\n\n## How\n### Then\n## Four\n## Five\n`;
+    const said = "Why · How · Then · Four · The pond was dug by hand, and the clear water came a week later.";
+    expect(md(raw, { title: "X", desc: "2026-10-01" }).text).toBe(said);
+    expect(md(raw, { title: "X", desc: undefined }).text).toBe(said);
+    expect(md("# X\n\n2026-10-01\n", { title: "X", desc: "2026-10-01" }).text).toBe("2026-10-01");
+    expect(md("", { title: "X" })).toEqual({ text: "" });
+  });
+
+  test("at most 300 characters, on one line, with no control character", () => {
+    expect(md(`# H\u0000one\n\n${"word ".repeat(200)}`).text).toHaveLength(300);
+    expect(md(`# H\u0000one\r\n\r\nA\tb`).text).toBe("H one · A b");
+  });
+
+  test("an .html page: script, style, nav and header are dropped, then h1, h2 and the first p", () => {
+    const html = `<html><head><title>t</title><style>p { color: red }</style></head><body><nav><h2>Menu</h2><p>Home</p></nav><HEADER><h1>Site</h1></HEADER>
+      <script>document.write("<h1>Script</h1>")</script><!-- <h2>Old</h2> --><h1 class="a">The <em>pond</em></h1><h2>Why &amp; how</h2><pre>x</pre><path d="M0"/><p class="lead">It was dug by hand in the spring,\n and filled in the fall.</p><p>Second.</p></body></html>`;
+    expect(excerptOf(page("blogs/x.html", { title: "X" }), html).text).toBe("The pond · Why & how · It was dug by hand in the spring, and filled in the fall.");
+  });
+
+  test("one that holds an identity number is left out whole, also when the cut would have split the number", () => {
+    expect(md(`# Case\n\nThe case of ${NUMBER} was closed in the spring by the team.`)).toEqual({ text: "", withheld: true });
+    const html = (before: number) => excerptOf(page("blogs/x.html", { title: "X" }), `<h1>X</h1><p>${"a".repeat(before)} 000000&#32;00191 end</p>`);
+    expect(html(10)).toEqual({ text: "", withheld: true });
+    expect(html(292)).toEqual({ text: "", withheld: true });
+    expect(md(`# Case\n\nThe commit 12345678901 was reverted in the spring by the team.`).withheld).toBeUndefined();
+  });
+});
+
+const LIST: EarlierList = {
+  version: 1, placed: "2026-10-01",
+  entries: [
+    { id: "shed", name: "The shed", state: "active", oneLine: "", pages: [{ id: "plans/rake.md", role: "plan", source: "map" }] },
+    { id: "pond", name: "The pond", state: "quiet", oneLine: "Grew from ⟦plans/shed.md⟧.", pages: [{ id: "plans/pond.md", role: "plan", source: "map" }, { id: "plans/fish.md", role: "report", source: "map" }] },
+  ],
+  edges: [{ id: "pond", from: [["plans/fish.md", "plans/pond.md"]] }],
+};
+const HELD = new Map([["plans/shed.md", { id: "shed" }], ["plans/rake.md", { id: "shed" }], ["plans/pond.md", { id: "pond" }], ["plans/fish.md", { id: "pond" }]]);
+
+describe("the prompt", () => {
+  const build = (pages: Page[], map: WorkMap = MAP, read: (rel: string) => string | null = () => null) => {
+    const all = [...PAGES.slice(0, 4), ...pages];
+    return buildRestPrompt({ wiki: "garden", map, list: LIST, index: indexOf(all), now: NOW }, pages, HELD, async (rel) => read(rel));
+  };
+
+  test("one line per page: the facts with days for dates, links as page and effort ids, and what the page says", async () => {
+    const one = page("plans/one.md", {
+      title: "One", displayTitle: "plans/One", project: "garden" as never, plan_status: "shipped", gitCreatedMs: Date.UTC(2026, 4, 1, 12), workedMs: Date.UTC(2026, 4, 3, 12), gitTouchedMs: RUN - DAY,
+      description: `  About\none. ${"x".repeat(300)}`, status_note: "Done.", links: ["archive/two.md", "plans/fish.md", "plans/shed.md", "plans/rake.md", "plans/one.md", "plans/nowhere.md"],
+    });
+    const two = page("archive/two.md", { title: "two", type: "archive" as never, gitCreatedMs: undefined, gitTouchedMs: undefined });
+    const p = await build([one, two], MAP, (rel) => (rel === "archive/two.md" ? "# Second thoughts\n\nShort." : null));
+    expect(p.pageLines).toEqual([
+      `p1 "plans/One" | plan | proj=garden | status=shipped | created=2026-05-01 | worked=2026-05-03 | path=plans/one.md | links=p2,pond,shed | desc: ${`About one. ${"x".repeat(300)}`.slice(0, 200)} | note: Done.`,
+      `p2 "two" | archive | path=archive/two.md | excerpt: Second thoughts · Short.`,
+    ]);
+    expect(p.shown).toEqual({ pages: { p1: "plans/one.md", p2: "archive/two.md" }, efforts: ["shed", "pond"] });
+    expect(p.titleOnly).toEqual([]);
+  });
+
+  test("lines that hold only a title are counted, and so are the withheld among them", async () => {
+    const p = await build([page("plans/x.md"), page("plans/y.md"), page("plans/z.md", { description: "Says it." })], MAP, (rel) => (rel === "plans/y.md" ? `# Y\n\nAbout ${NUMBER}.` : null));
+    expect([p.titleOnly, p.withheld]).toEqual([["plans/x.md", "plans/y.md"], ["plans/y.md"]]);
+    expect(p.text).not.toContain(NUMBER);
+  });
+
+  test("one line per effort: living or earlier, its one line in plain text, and the titles of its 8 newest pages", async () => {
+    const many = Array.from({ length: 10 }, (_, i) => page(`plans/s${i}.md`, { gitTouchedMs: RUN - (50 - i) * DAY }));
+    const held = new Map([...HELD, ...many.map((p) => [p.relPath, { id: "shed" }] as const)]);
+    const label = page("plans/label.md", { effort: "shed", effortLabel: "Shed, renamed" });
+    const p = await buildRestPrompt({ wiki: "garden", map: MAP, list: LIST, index: indexOf([...PAGES.slice(0, 4), ...many, label]), now: NOW }, [], held, async () => null);
+    const lines = p.text.split("\n");
+    expect(lines).toContain(`shed: Shed, renamed — shed stands here. (living) | pages: ${[9, 8, 7, 6, 5, 4, 3, 2].map((i) => `T s${i}`).join("; ")}`);
+    expect(lines).toContain("pond: The pond — Grew from T shed. (earlier) | pages: T pond; T fish");
+    expect(lines.filter((l) => l.startsWith("shed: "))).toHaveLength(1);
+  });
+
+  test("the instructions use the nightly run's own words for an effort, and count in the size", async () => {
+    expect(WORK_MAP_SYSTEM_PROMPT).toContain(`- ${EFFORT_RULE}\n`);
+    expect(REST_SYSTEM_PROMPT).toContain(`- ${EFFORT_RULE}\n`);
+    const p = await build([page("plans/x.md")]);
+    expect(restPromptChars(p)).toBe(REST_SYSTEM_PROMPT.length + p.text.length);
+  });
+});
+
+// ── The answer ────────────────────────────────────────────────────────────
+
+const ASKED = ["archive/c.md", "archive/d.md", "blogs/e.html", "plans/a.md", "plans/b.md", "plans/f.md"];
+const SHOWN: ShownIds = { pages: Object.fromEntries(ASKED.map((p, i) => [`p${i + 1}`, p])), efforts: ["shed", "pond"] };
+const [C, D, E, A, B, F] = ["p1", "p2", "p3", "p4", "p5", "p6"];
+
+type Efforts = { id?: unknown; name?: unknown; oneLine?: unknown }[];
+function work(efforts: Efforts, pages: [unknown, unknown][], over: { map?: WorkMap; pages?: readonly Page[]; shown?: ShownIds; list?: EarlierList } = {}) {
+  const parsed = parseRestAnswer(JSON.stringify({ efforts, pages: pages.map(([id, e]) => ({ id, effort: e })) }));
+  if (!parsed.ok) throw new Error(parsed.reason);
+  const { preview, left } = previewFromAnswer(parsed.answer, over.shown ?? SHOWN, { map: over.map ?? MAP, list: over.list ?? LIST, index: indexOf(over.pages ?? PAGES), now: NOW }, { runAtMs: NOW, model: "m" });
+  return { preview, left, where: Object.fromEntries(preview.entries.map((e) => [e.id, e.pages.map((p) => p.id)])), of: (id: string) => preview.entries.find((e) => e.id === id)! };
+}
+const moss = { id: "moss", name: "Moss", oneLine: "Grew." };
+
+describe("the answer's ids", () => {
+  test("a new effort of two pages, and pages for a living and an earlier one; every page has the source run and its folder's role", () => {
+    const { preview, of, left } = work([moss], [[A, "moss"], [B, "moss"], [C, "shed"], [D, "pond"], [E, "pond"], [F, null]]);
+    expect(of("moss")).toEqual({
+      id: "moss", name: "Moss", state: "shipped", oneLine: "Grew.", new: true,
+      pages: [{ id: "plans/a.md", role: "plan", source: "run" }, { id: "plans/b.md", role: "plan", source: "run" }], from: [["plans/b.md", "plans/a.md"]],
+    });
+    expect(preview.entries.map((e) => [e.id, e.name, !!e.new, e.pages.map((p) => [p.id, p.role])])).toEqual([
+      ["moss", "Moss", true, [["plans/a.md", "plan"], ["plans/b.md", "plan"]]],
+      ["shed", "The shed", false, [["archive/c.md", "report"]]],
+      ["pond", "The pond", false, [["archive/d.md", "report"], ["blogs/e.html", "explainer"]]],
+    ]);
+    expect(left).toEqual({ none: ["plans/f.md"], unknown: [], single: [], unanswered: [], strangers: [], twins: [] });
+  });
+
+  test("an id is slugged and cut to 64 characters, and a page may name it as written or slugged", () => {
+    const long = "k".repeat(80);
+    const { where } = work([{ id: "Moss Garden_Æ", name: "M" }, { id: long, name: "K" }], [[A, "Moss Garden_Æ"], [B, "moss-garden-ae"], [C, long], [D, "k".repeat(64)]]);
+    expect(where).toEqual({ "moss-garden-ae": ["plans/a.md", "plans/b.md"], ["k".repeat(64)]: ["archive/c.md", "archive/d.md"] });
+  });
+
+  test("an empty id is made from the name, else it is effort-1 and on; its pages name it by its name", () => {
+    const { where } = work([{ id: " ", name: "Moss garden" }, { name: "庭" }, { id: null, name: "池" }], [[A, "Moss garden"], [B, "moss-garden"], [C, "庭"], [D, "庭"], [E, "池"], [F, "池"]]);
+    expect(where).toEqual({ "moss-garden": ["plans/a.md", "plans/b.md"], "effort-1": ["archive/c.md", "archive/d.md"], "effort-2": ["blogs/e.html", "plans/f.md"] });
+  });
+
+  test("two new efforts with one id: one when the name is the same, else the second gets a suffix", () => {
+    expect(work([moss, { ...moss, name: " moss " }], [[A, "moss"], [B, "moss"]]).where).toEqual({ moss: ["plans/a.md", "plans/b.md"] });
+    // Written apart, so each page says which it means.
+    const apart = work([{ id: "Moss", name: "Big moss" }, { id: "moss", name: "Small moss" }], [[A, "Moss"], [B, "Moss"], [C, "moss"], [D, "moss"]]);
+    expect(apart.preview.entries.map((e) => [e.id, e.name, e.pages.length])).toEqual([["moss", "Big moss", 2], ["moss-2", "Small moss", 2]]);
+    // Written alike: the pages cannot be told apart, and the report says so.
+    const alike = work([moss, { ...moss, name: "Other" }], [[A, "moss"], [B, "moss"]]);
+    expect(alike.preview.entries.map((e) => [e.id, e.name])).toEqual([["moss", "Moss"]]);
+    expect(alike.left.twins).toEqual([{ id: "moss", kept: "Moss", lost: "Other" }]);
+    expect(leftoverTables(alike.left, []).join("\n")).toContain("«Moss» got every page that names it, and «Other» none");
+  });
+
+  test("a new id an effort has means that effort; one only the retired list or a page's key has gets a suffix", () => {
+    expect(work([{ id: "Pond", name: "Another pond" }, { id: "", name: "Shed" }], [[A, "Pond"], [B, "pond"], [C, "Shed"]]).preview.entries.map((e) => [e.id, e.name, !!e.new, e.pages.length])).toEqual([["shed", "The shed", false, 1], ["pond", "The pond", false, 2]]);
+    // An id the slug rule would change is still the one that was shown.
+    expect(work([{ id: "a--b", name: "Twice" }], [[A, "a--b"], [B, "a--b"]], { shown: { ...SHOWN, efforts: ["a--b"] } }).preview.entries.map((e) => [e.id, !!e.new])).toEqual([["a--b", false]]);
+    const pages = [...PAGES, page("plans/says.md", { effort: "well" })];
+    const { where } = work([{ id: "moat", name: "Moat" }, { id: "well", name: "Well" }, { id: "moat-2", name: "Moat two" }], [[A, "moat"], [B, "moat"], [C, "well"], [D, "well"], [E, "moat-2"], [F, "moat-2"]], { pages });
+    expect(where).toEqual({ "moat-2": ["plans/a.md", "plans/b.md"], "well-2": ["archive/c.md", "archive/d.md"], "moat-2-2": ["blogs/e.html", "plans/f.md"] });
+  });
+
+  test("an unknown effort id counts as none, an unknown page id is ignored, and a page answered twice keeps its first answer", () => {
+    const { where, left } = work([moss], [[A, "moss"], [B, "moss"], [C, "nobody"], ["p99", "moss"], ["constructor", "moss"], [D, null], [D, "pond"], [E, "shed"], [E, "pond"]]);
+    expect(where).toEqual({ moss: ["plans/a.md", "plans/b.md"], shed: ["blogs/e.html"] });
+    expect(left).toMatchObject({ none: ["archive/d.md"], unknown: [{ page: "archive/c.md", effort: "nobody" }], unanswered: ["plans/f.md"], strangers: ["p99", "constructor"] });
+  });
+
+  test("a new effort with one page is dropped and its page is in no effort; an existing one may get a single page", () => {
+    const { where, left } = work([moss, { id: "reed", name: "Reeds at ⟨p5⟩" }], [[A, "moss"], [B, "reed"], [C, "pond"]]);
+    expect(where).toEqual({ pond: ["archive/c.md"] });
+    expect(left.single).toEqual([{ page: "plans/a.md", effort: "Moss" }, { page: "plans/b.md", effort: "Reeds at T b" }]);
+  });
+
+  test("odd members are dropped alone; an answer with no pages rejects", () => {
+    expect(work([moss, { id: "x", name: "" }, { id: "y" }, 3 as never], [[A, "moss"], [B, "moss"], [7, "moss"], [C, "x"]]).where).toEqual({ moss: ["plans/a.md", "plans/b.md"] });
+    for (const bad of ["no json", "{}", '{"pages": []}', '{"pages": {"p1": null}}', '{"pages": [1]}', '{"efforts": [{"id": "moss", "name": "Mo'])
+      expect([bad, parseRestAnswer(bad).ok]).toEqual([bad, false]);
+    expect(parseRestAnswer('```json\n{"pages": [{"id": "p1"}]}\n```').ok).toBe(true);
+  });
+});
+
+describe("what the answer says of a new effort", () => {
+  test("only ⟨p4⟩ becomes the page's title: a bare p4 or p95 is a word, and a title is never read again", () => {
+    const pages = PAGES.map((p) => (p.relPath === "plans/a.md" ? { ...p, title: "Cost $& of ⟨p5⟩" } : p));
+    const { of } = work([{ id: "moss", name: "From ⟨p4⟩", oneLine: "The p95 and p4 fell;\n see ⟨p4⟩ and ⟨p99⟩." }], [[A, "moss"], [B, "moss"]], { pages });
+    expect(of("moss")).toMatchObject({ name: "From Cost $& of ⟨p5⟩", oneLine: "The p95 and p4 fell; see Cost $& of ⟨p5⟩ and p99." });
+  });
+
+  test("its state is read off its pages, as a series' state is", () => {
+    const state = (plan_status: string) => work([moss], [[A, "moss"], [B, "moss"]], { pages: PAGES.map((p) => (p.relPath === "plans/a.md" ? ({ ...p, plan_status } as Page) : p)) }).of("moss").state;
+    expect([state("shipped"), state("in-flight"), state("blocked")]).toEqual(["shipped", "quiet", "quiet"]);
+  });
+});
+
+describe("the tree (D29)", () => {
+  const edges = (id: string, w: ReturnType<typeof work>) => w.of(id).from;
+
+  test("the first page it links to that is in the entry, had or gets, and is older; never a page of the living map", () => {
+    // c links to shed.md, in the map, and then to rake.md, in shed's entry.
+    expect(edges("shed", work([], [[C, "shed"]]))).toEqual([["archive/c.md", "plans/rake.md"]]);
+    // d links to fish first.
+    expect(edges("pond", work([], [[D, "pond"]]))).toEqual([["archive/d.md", "plans/fish.md"]]);
+    // A link to a page of another entry gives none.
+    expect(edges("pond", work([], [[C, "pond"]]))).toEqual([]);
+    const noEntry: EarlierList = { ...LIST, entries: LIST.entries.slice(1) };
+    expect(edges("shed", work([], [[C, "shed"]], { list: noEntry }))).toEqual([]);
+  });
+
+  test("a link to a newer page gives no edge; two pages that link to each other get one", () => {
+    const at = (rel: string, over: Partial<Page>) => PAGES.map((p) => (p.relPath === rel ? { ...p, ...over } : p));
+    expect(edges("moss", work([moss], [[A, "moss"], [B, "moss"]], { pages: at("plans/a.md", { gitCreatedMs: RUN - DAY }) }))).toEqual([]);
+    expect(edges("moss", work([moss], [[A, "moss"], [B, "moss"]], { pages: at("plans/a.md", { links: ["plans/b.md"] }) }))).toEqual([["plans/b.md", "plans/a.md"]]);
+  });
+});
+
+describe("a replay on a later day", () => {
+  test("the saved ids decide what an answer means, though the map, the list and the pages have moved", () => {
+    // Since then: pond is gone from the list, «moss» is a living effort, and the
+    // pages have other places in the list of pages.
+    const map = mapOf([effort("shed", ["plans/shed.md"]), effort("moss", ["plans/new.md"])]);
+    const list: EarlierList = { ...emptyEarlierList(), placed: "2026-10-01" };
+    const pages = [page("archive/0-new.md"), ...PAGES.filter((p) => p.relPath !== "plans/b.md")];
+    const { preview, where } = work([moss], [[A, "moss"], [B, "moss"], [F, "moss"], [D, "pond"], [C, "shed"]], { map, list, pages });
+    expect(where).toEqual({ moss: ["plans/a.md", "plans/b.md", "plans/f.md"], shed: ["archive/c.md"], pond: ["archive/d.md"] });
+    // What has moved is the function's to settle.
+    const a = previewAdditions(list, map, preview);
+    expect(a.efforts.map((e) => [e.id, e.isNew, e.pages.length])).toEqual([["moss-2", true, 3], ["shed", false, 1]]);
+    expect(a.skipped.gone).toEqual([{ id: "pond", pages: ["archive/d.md"] }]);
+  });
+});
+
+test("the tables: what is added, what is skipped, and each page in no effort with its reason", () => {
+  const w = work([moss, { id: "reed", name: "Reed" }], [[A, "moss"], [B, "moss"], [C, "shed"], [D, null], [E, "reed"]]);
+  const a = previewAdditions(LIST, MAP, w.preview);
+  expect(additionsLine(a)).toBe("1 new effort, 1 that gets pages, 3 pages placed");
+  expect(additionTables(a).join("\n")).toContain("| moss | Moss | 2 | 1 | Grew. | plans/a.md, plans/b.md |");
+  expect(additionTables(a).join("\n")).toContain("| shed | The shed | yes | 1 | 1 | archive/c.md |");
+  const left = leftoverTables(w.left, [{ page: "plans/n.md", reason: "newer" }]).join("\n");
+  expect(left).toContain("## Pages the answer puts in no effort: 3 (1 answered none, 1 in a new effort of one page, 1 not answered)");
+  expect(left).toContain("| blogs/e.html | the only page of the new effort «Reed» |");
+  expect(left).toContain("| plans/f.md | not answered |");
+  expect(left).toContain("| plans/n.md | newer |");
+  const skipped = additionTables(previewAdditions(LIST, MAP, previewOf(...w.preview.entries.map((e) => (e.id === "shed" ? { ...e, id: "gone" } : e)))));
+  expect(skipped.join("\n")).toContain("## Skipped, since their effort is gone: 1 page");
+});

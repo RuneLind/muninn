@@ -7,11 +7,13 @@
  * The client uses it to pick the Your work card over What's new without a
  * second serial fetch. A work map's field also carries `earlierAt`, the earlier
  * list's time ({@link earlierTimeOf}), so a script's write of that list alone
- * makes the client fetch the map again.
+ * makes the client fetch the map again, and `previewAt`, the time of a preview
+ * of the run over the rest, so writing, editing and deleting it does too.
  */
 
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
+import { EARLIER_PREVIEW_FILE } from "./earlier-preview.ts";
 import { EARLIER_COPY_FILE, EARLIER_FILE } from "./earlier.ts";
 import { readMapFile } from "./map-file.ts";
 import { WORK_MAP_FILE } from "./write.ts";
@@ -58,8 +60,13 @@ export async function workMapRunAt(root: string): Promise<number | null> {
 /** The earlier list's time: its file's mtime, else its copy's (the copy is the
  *  list when the file is gone), else null. A stat, not a stored stamp: a stamp
  *  would make every write a change. */
-export async function earlierTimeOf(root: string): Promise<number | null> {
-  for (const file of [EARLIER_FILE, EARLIER_COPY_FILE]) {
+export const earlierTimeOf = (root: string): Promise<number | null> => firstTimeOf(root, [EARLIER_FILE, EARLIER_COPY_FILE]);
+
+/** The preview's time, or null without one. */
+export const previewTimeOf = (root: string): Promise<number | null> => firstTimeOf(root, [EARLIER_PREVIEW_FILE]);
+
+async function firstTimeOf(root: string, files: readonly string[]): Promise<number | null> {
+  for (const file of files) {
     try {
       return (await stat(path.join(root, file))).mtimeMs;
     } catch {
@@ -70,13 +77,14 @@ export async function earlierTimeOf(root: string): Promise<number | null> {
 }
 
 /** The listing field: present only when the wiki has a map. */
-export async function workMapListingField(root: string | undefined): Promise<{ workMap?: { runAt: number; kind?: string; earlierAt?: number } }> {
+export async function workMapListingField(root: string | undefined): Promise<{ workMap?: { runAt: number; kind?: string; earlierAt?: number; previewAt?: number } }> {
   if (!root) return {};
   const { runAt, kind } = await readEntry(root);
   if (runAt === null) return {};
   if (kind) return { workMap: { runAt, kind } };
   const earlierAt = await earlierTimeOf(root);
-  return { workMap: { runAt, ...(earlierAt !== null ? { earlierAt } : {}) } };
+  const previewAt = await previewTimeOf(root);
+  return { workMap: { runAt, ...(earlierAt !== null ? { earlierAt } : {}), ...(previewAt !== null ? { previewAt } : {}) } };
 }
 
 /** The read slice's listing field (P6a): the marker for an `areas` map only,

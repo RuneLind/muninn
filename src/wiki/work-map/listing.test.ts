@@ -89,6 +89,22 @@ describe("workMapRunAt", () => {
     expect(await workMapListingField(root)).toEqual({ workMap: { runAt: 5151, earlierAt: 9000 } });
   });
 
+  test("a preview's time is a field of its own: written, edited and deleted, also when the list is the newer file", async () => {
+    root = await testTempDir("muninn-wm-listing-");
+    const put = async (name: string, at: number) => {
+      await writeFile(path.join(root, name), "{}");
+      await utimes(path.join(root, name), at, at);
+    };
+    await writeFile(path.join(root, ".work-map.json"), mapText(5151));
+    await put(".work-map-earlier.json", 9);
+    for (const at of [3, 4]) {
+      await put(".work-map-preview.json", at);
+      expect(await workMapListingField(root)).toEqual({ workMap: { runAt: 5151, earlierAt: 9000, previewAt: at * 1000 } });
+    }
+    await rm(path.join(root, ".work-map-preview.json"));
+    expect(await workMapListingField(root)).toEqual({ workMap: { runAt: 5151, earlierAt: 9000 } });
+  });
+
   test("a themes map advertises its runAt; a work map still parses unchanged", async () => {
     root = await testTempDir("muninn-wm-listing-");
     const file = path.join(root, ".work-map.json");
