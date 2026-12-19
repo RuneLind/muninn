@@ -5,7 +5,10 @@ import { saveMessage } from "./messages.ts";
 import { saveMemory } from "./memories.ts";
 import { saveGoal, updateGoalStatus } from "./goals.ts";
 import { saveScheduledTask } from "./scheduled-tasks.ts";
-import { getDashboardStats } from "./stats.ts";
+import { getDashboardStats, getUsersSummary } from "./stats.ts";
+import { getDb } from "./client.ts";
+import { cleanupOldMessages } from "./chat-text-retention.ts";
+import { switchThread } from "./threads.ts";
 
 setupTestDb();
 
@@ -97,5 +100,31 @@ describe("stats", () => {
 
     const stats = await getDashboardStats("bot1");
     expect(stats.totalMessages).toBe(1);
+  });
+
+  test("first seen survives the retention sweep, and is never later than the first message or the user row", async () => {
+    const sql = getDb();
+    // [user, user row's age, message ages]
+    for (const [id, rowAge, ages] of [
+      ["row-first", 400, [365, 5]],
+      ["message-first", 30, [60]],
+      ["all-swept", 400, [365]],
+      ["silent", 20, []],
+    ] as const) {
+      await sql`INSERT INTO users (id, username, created_at) VALUES (${id}, ${id}, NOW() - make_interval(days => ${rowAge}))`;
+      await switchThread(id, "bot1", "main");
+      for (const age of ages) {
+        await sql`
+          INSERT INTO messages (user_id, bot_name, role, content, created_at)
+          VALUES (${id}, 'bot1', 'user', 'x', NOW() - make_interval(days => ${age}))`;
+      }
+    }
+    const firstSeenDays = async (bot?: string) =>
+      Object.fromEntries((await getUsersSummary(bot)).map((u) => [u.userId, Math.round((Date.now() - u.firstSeen) / 86_400_000)]));
+    const expected = { "row-first": 400, "message-first": 60, "all-swept": 400, silent: 20 };
+    const before = await firstSeenDays();
+    await cleanupOldMessages(90);
+    expect({ before, after: await firstSeenDays(), afterForBot: await firstSeenDays("bot1") })
+      .toEqual({ before: expected, after: expected, afterForBot: expected });
   });
 });

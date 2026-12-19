@@ -414,9 +414,10 @@ function forgetDeletedThread(threadId: string): void {
 /** Cascade-delete a thread's memories → messages → activity copies → thread row within a tx, then
  *  re-activate the "main" thread if the deleted one was active. The FK from
  *  memories → messages is ON DELETE SET NULL, so the memories go first or stay
- *  unlinked. The
- *  caller holds the thread row `FOR UPDATE` (lock order: thread, then a wiki
- *  turn's row — `src/db/wiki-discuss-turns.ts`): a wiki turn storing a message
+ *  unlinked. The message rows are locked before either, oldest first, which is
+ *  the retention sweep's order (`src/db/chat-text-retention.ts`): without that
+ *  the two deadlock. The caller holds the thread row `FOR UPDATE` (lock order:
+ *  thread, then a wiki turn's row — `src/db/wiki-discuss-turns.ts`): a wiki turn storing a message
  *  on it waits, so no message lands after the message delete and loses its
  *  thread to the row's `ON DELETE SET NULL`. `threadId` is the id the row
  *  returned, never the caller's: `activity_log` holds it as text. */
@@ -427,6 +428,12 @@ async function cascadeDeleteThread(
   botName: string,
   wasActive: boolean,
 ): Promise<void> {
+  // Counted, so the ids stay in the database.
+  await tx`
+    SELECT count(*) FROM (
+      SELECT 1 FROM messages WHERE thread_id = ${threadId} ORDER BY created_at, id FOR UPDATE
+    ) locked
+  `;
   // Cascade: memories → messages → activity copies → thread
   await tx`
     DELETE FROM memories
@@ -436,8 +443,13 @@ async function cascadeDeleteThread(
   // By the thread id the row carries (in the case the web client sent it), never
   // by text. A row written before it carried one stays until the retention window takes it.
   await tx`
-    DELETE FROM activity_log
-    WHERE type IN ('message_in', 'message_out') AND lower(metadata->>'threadId') = ${threadId}
+    WITH old AS (
+      SELECT id FROM activity_log
+      WHERE type IN ('message_in', 'message_out') AND lower(metadata->>'threadId') = ${threadId}
+      ORDER BY created_at, id
+      FOR UPDATE
+    )
+    DELETE FROM activity_log a USING old WHERE a.id = old.id
   `;
   await tx`DELETE FROM threads WHERE id = ${threadId}`;
 

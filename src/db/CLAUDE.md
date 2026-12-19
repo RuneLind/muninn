@@ -77,7 +77,7 @@ Each file exports functions for one table. Functions accept typed parameters and
 - "main" thread is auto-created and cannot be deleted
 - `switchThread()` deactivates current, activates target (transactional)
 - Slack threads use name format `slack:{channel}:{threadTs}` (always inactive)
-- Cascade delete: memories -> messages -> activity copies -> thread (done manually, not via FK cascade). The `message_in`/`message_out` rows of `activity_log` are found by `metadata.threadId`, never by text; a row written before that key existed has none and stays until the retention window takes it. After the commit, `forgetDeletedThread` drops the in-memory copies: the activity feed and the chat state. Compare with the id the row returned, and `lower()` the stored one: the web chat stores the id as the client sent it
+- Cascade delete: memories -> messages -> activity copies -> thread (done manually, not via FK cascade). Lock order, shared with the chat-text retention sweep: the message rows first, by `created_at, id`, then their memories; activity rows in the same order. Another delete of several messages takes them the same way, or it deadlocks with these two. The `message_in`/`message_out` rows of `activity_log` are found by `metadata.threadId`, never by text; a row written before that key existed has none and stays until the retention window takes it. After the commit, `forgetDeletedThread` drops the in-memory copies: the activity feed and the chat state. Compare with the id the row returned, and `lower()` the stored one: the web chat stores the id as the client sent it
 - Pre-migration messages (`thread_id IS NULL`) visible only in the `main` thread
 - `kind = 'wiki'` (migration 094): a wiki page's Discuss thread, keyed by `wiki` + `rel_path` (or `trace_key`), one live per user+bot+key (partial unique indexes on `closed_at IS NULL`). `getOrCreateWikiThread` never activates it; `switchThread`, `createThread` (on a name clash) and `updateThreadConnector` throw `WikiThreadRefused`; `deleteThread` by name skips it; the schema refuses one active (`threads_wiki_not_active_check`). Its message rows carry `source 'wiki'`, and one that lost its thread never joins `main`'s history. Lock order with its turns: the thread row first (the delete `FOR UPDATE`, a turn path `FOR KEY SHARE`), then the turn row (`lockThreads` in `wiki-discuss-turns.ts`)
 
@@ -87,11 +87,13 @@ With `CHAT_TEXT_RETENTION_DAYS` set, the hourly cleanup (`src/scheduler/retentio
 
 `src/scheduler/chat-text-guard.test.ts` plants a marker through the real writers and searches every column of every table after a sweep. Its `KEPT` list names each column that may still hold chat text; a new writer of chat text goes into its `plant()`.
 
+With the window set, what is counted from `messages` covers the window only: message and token totals, and all of `stats-slack.ts` (a user with no message left drops out, and a memory whose message went is not counted). `getUsersSummary` takes `first_seen` from the user row when that is older.
+
 What a deleted message does to the rows that name it. A new reference to `messages` needs an `ON DELETE` action, or it stops the whole batch:
 
 | Reference | Then |
 |---|---|
-| `memories.source_message_id` | SET NULL; the memory stays, and a later delete of its thread no longer finds it |
+| `memories.source_message_id` | SET NULL; the memory stays, text included. A later delete of its thread no longer finds it, and nothing else in the product deletes it |
 | `goals.source_message_id` | SET NULL |
 | `wiki_discuss_turns.user_message_id`, `.assistant_message_id` | SET NULL; the turn keeps its own `question` and `answer` text |
 | `message_feedback.message_id` | CASCADE |

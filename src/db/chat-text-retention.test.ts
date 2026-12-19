@@ -13,6 +13,7 @@ import { saveMemory } from "./memories.ts";
 import { saveMessage } from "./messages.ts";
 import { activityLog } from "../observability/activity-log.ts";
 import { chatState } from "../chat/state.ts";
+import { cleanupOldMessageActivity, cleanupOldMessages } from "./chat-text-retention.ts";
 import { deleteThread, deleteThreadById, listThreads, switchThread } from "./threads.ts";
 
 setupTestDb();
@@ -224,5 +225,85 @@ describe("deleting a thread removes its copies in activity_log and in memory", (
       ].sort());
       expect(chatState.getConversation(conv.id)!.messages.map((m) => m.threadId)).toEqual([play.id, null]);
     });
+  }
+});
+
+describe("a thread delete and the sweep at the same time", () => {
+  /** Wait until `n` backends of this database wait on a lock. */
+  async function lockWaiters(n: number): Promise<void> {
+    for (let i = 0; i < 300; i++) {
+      const [row] = await getDb()`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+      if ((row!.n as number) >= n) return;
+      await Bun.sleep(10);
+    }
+    throw new Error(`fewer than ${n} backends waited on a lock`);
+  }
+
+  // Three rows of one thread, in insert order (what an unordered delete follows),
+  // each with its age in days and the last digit of its id.
+  // A third transaction holds "gate" until both sides wait, so each side stops
+  // holding whatever it locked before its next row.
+  const layouts = [
+    { name: "the gate is newer than the window", rows: [["b", 91, 3], ["gate", 1, 2], ["a", 92, 1]] },
+    { name: "the gate is between two old rows", rows: [["b", 91, 3], ["a", 93, 1], ["gate", 92, 2]] },
+    { name: "all three have the same age", rows: [["b", 91, 3], ["gate", 91, 2], ["a", 91, 1]] },
+    { name: "the same age, the gate inserted last", rows: [["b", 91, 3], ["a", 91, 1], ["gate", 91, 2]] },
+    { name: "the same age, inserted the other way", rows: [["a", 91, 1], ["gate", 91, 2], ["b", 91, 3]] },
+    // Enough other rows, with statistics, that a delete joins by a scan of the table.
+    { name: "a filled table", rows: [["b", 91, 3], ["a", 93, 1], ["gate", 92, 2]], filler: true },
+  ] as const;
+
+  for (const table of ["messages", "activity_log"] as const) {
+    for (const layout of layouts) {
+      test(`${table}, ${layout.name}: both finish, and nothing of the thread is left`, async () => {
+        const work = await switchThread("u1", "bot1", "work");
+        const now = Date.now();
+        const rowId = (digit: number) => `00000000-0000-4000-8000-00000000000${digit}`;
+        for (const [text, age, digit] of layout.rows) {
+          const id = rowId(digit);
+          const at = new Date(now - age * 86_400_000);
+          if (table === "messages") {
+            await getDb()`
+              INSERT INTO messages (id, user_id, bot_name, role, content, thread_id, created_at)
+              VALUES (${id}, 'u1', 'bot1', 'user', ${text}, ${work.id}, ${at})`;
+            await saveMemory({ userId: "u1", botName: "bot1", content: `from ${text}`, summary: text, tags: [], sourceMessageId: id });
+          } else {
+            await getDb()`
+              INSERT INTO activity_log (id, type, user_id, bot_name, text, metadata, created_at)
+              VALUES (${id}, 'message_in', 'u1', 'bot1', ${text}, ${getDb().json({ threadId: work.id })}, ${at})`;
+          }
+        }
+        if ("filler" in layout) {
+          const sql = getDb();
+          const ages = sql`NOW() - make_interval(days => CASE WHEN g % 4 = 0 THEN 95 ELSE 1 END) FROM generate_series(1, 4000) g`;
+          if (table === "messages") await sql`INSERT INTO messages (user_id, bot_name, role, content, created_at) SELECT 'u2', 'bot1', 'user', 'filler', ${ages}`;
+          else await sql`INSERT INTO activity_log (type, user_id, bot_name, text, created_at) SELECT 'message_in', 'u2', 'bot1', 'filler', ${ages}`;
+          await sql`ANALYZE ${sql(table)}`;
+        }
+
+        const locked = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+        const holder = getDb().begin(async (tx) => {
+          await tx`SELECT 1 FROM ${tx(table)} WHERE id = ${rowId(2)} FOR UPDATE`;
+          locked.resolve();
+          await release.promise;
+        });
+        await locked.promise;
+        const settle = (p: Promise<unknown>) => p.then(() => "done", (e: unknown) => String(e));
+        const del = settle(deleteThreadById(work.id));
+        const sweep = lockWaiters(1).then(() => settle(table === "messages" ? cleanupOldMessages(WINDOW) : cleanupOldMessageActivity(WINDOW)));
+        try {
+          await lockWaiters(2);
+        } finally {
+          release.resolve();
+        }
+        await holder;
+
+        expect([await del, await sweep]).toEqual(["done", "done"]);
+        expect((await texts(table)).filter((t) => t !== "filler")).toEqual([]);
+        expect((await getDb()`SELECT content FROM memories`).map((r) => r.content)).toEqual([]);
+        expect((await listThreads("u1", "bot1")).map((t) => t.name)).not.toContain("work");
+      });
+    }
   }
 });
