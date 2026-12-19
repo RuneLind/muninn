@@ -304,16 +304,12 @@ export async function writeEarlierFile(
 }
 
 /** Write the preview, which no git holds: nothing is committed. One that exists
- *  may have been edited, so only `replace` writes over it, or takes it away
- *  when `content` is null (`noop` when there is none). */
-export async function writePreviewFile(opts: Omit<WikiFileWriteOptions, "commitMessage" | "commit"> & { content: string | null; replace?: boolean }): Promise<WorkMapWriteOutcome> {
+ *  may have been edited, so only `replace` writes over it. */
+export async function writePreviewFile(opts: Omit<WikiFileWriteOptions, "commitMessage" | "commit"> & { content: string; replace?: boolean }): Promise<WorkMapWriteOutcome> {
   return underWriteLock({ ...opts, commitMessage: "" }, EARLIER_PREVIEW_FILE, async () => {
     const abs = path.join(opts.wikiDir, EARLIER_PREVIEW_FILE);
     if (!opts.replace && (await (opts.readFile ?? readFileState)(abs)).kind !== "missing") throw new Error(`${EARLIER_PREVIEW_FILE} exists already`);
-    if (opts.content === null) {
-      if ((await (opts.readFile ?? readFileState)(abs)).kind === "missing") return { outcome: { outcome: "noop" }, commit: [] };
-      await unlink(abs);
-    } else await (opts.writeFile ?? atomicWrite)(abs, opts.content);
+    await (opts.writeFile ?? atomicWrite)(abs, opts.content);
     return { outcome: { outcome: "written" }, commit: [] };
   });
 }

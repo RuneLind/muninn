@@ -117,9 +117,9 @@ export interface RestRunDeps extends Pick<WorkMapRunDeps, "config" | "registry" 
 
 export type RestRunResult =
   | { ok: true; additions: PreviewAdditions; left: RestLeftovers; input: RestInput; answerFile: string; costUsd?: number; written: true }
-  /** `nothing`: why it adds nothing, so no preview was written. `removed`: the
-   *  one it was to replace is gone. */
-  | { ok: true; additions: PreviewAdditions; left: RestLeftovers; input: RestInput; answerFile: string; costUsd?: number; written: false; nothing: string; removed: boolean }
+  /** `nothing`: what emptied it, so no preview was written. `kept`: the one
+   *  that was there still is, with the time of its run when it can be read. */
+  | { ok: true; additions: PreviewAdditions; left: RestLeftovers; input: RestInput; answerFile: string; costUsd?: number; written: false; nothing: string; kept?: { runAtMs?: number } }
   | { ok: false; reason: string; answerFile?: string };
 
 /**
@@ -168,18 +168,21 @@ export async function runRest(wiki: string, deps: RestRunDeps, opts: { replace?:
   const { preview, left } = previewFromAnswer(parsed.answer, saved.shown, input, { runAtMs: saved.at, model: saved.model, ...(saved.costUsd !== undefined ? { costUsd: saved.costUsd } : {}) });
   const additions = previewAdditions(input.list, input.map, preview);
   const done = { ok: true as const, additions, left, input, answerFile, ...(saved.costUsd !== undefined ? { costUsd: saved.costUsd } : {}) };
-  // A preview that adds nothing would only stand in the way of the next run. The
-  // one `replace` names goes all the same: left there, it would read as this answer.
-  const nothing = !additions.efforts.length;
-  if (nothing && !opts.replace) return { ...done, written: false, nothing: nothingToAdd(additions), removed: false };
+  // A preview that adds nothing would only stand in the way of the next run. One
+  // that is there stays: it may hold a person's edits, and no git has it, so only
+  // a new one replaces it.
+  if (!additions.efforts.length) {
+    const there = await readPreview(root);
+    const kept = there.kind === "none" ? {} : { kept: there.kind === "ok" ? { runAtMs: there.preview.runAtMs } : {} };
+    return { ...done, written: false, nothing: nothingToAdd(additions, left), ...kept };
+  }
   const wrote = await writePreviewFile({
     wikiDir: root,
-    content: nothing ? null : serializePreview(preview),
+    content: serializePreview(preview),
     ...(opts.replace ? { replace: true } : {}),
     ...(deps.isReadonly ? { isReadonly: deps.isReadonly } : {}),
     ...(deps.isReadonlyRoot ? { isReadonlyRoot: deps.isReadonlyRoot } : {}),
   });
-  if (nothing && (wrote.outcome === "written" || wrote.outcome === "noop")) return { ...done, written: false, nothing: nothingToAdd(additions), removed: wrote.outcome === "written" };
-  if (wrote.outcome !== "written") return { ok: false, reason: `the preview was not ${nothing ? "taken away" : "written"}${"reason" in wrote ? `: ${wrote.reason}` : ""}`, answerFile };
+  if (wrote.outcome !== "written") return { ok: false, reason: `the preview was not written${"reason" in wrote ? `: ${wrote.reason}` : ""}`, answerFile };
   return { ...done, written: true };
 }

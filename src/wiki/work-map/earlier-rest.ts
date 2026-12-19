@@ -329,8 +329,9 @@ export function previewFromAnswer(answer: RestAnswer, shown: ShownIds, w: Omit<R
       continue;
     }
     const slug = cutEffortId(slugifyEffortId(raw) || slugifyEffortId(e.name));
+    // Its name says which effort it is; an id that gives no slug is one more spelling.
     if (known.has(slug)) {
-      spell(spelled, e.name, slug);
+      spell(spelled, raw, slug);
       continue;
     }
     const twins = bySlug.get(slug) ?? [];
@@ -347,7 +348,15 @@ export function previewFromAnswer(answer: RestAnswer, shown: ShownIds, w: Omit<R
     spell(spelled, slug, effort.id);
     spell(spelled, e.name, effort.id);
   }
-  const effortOf = (raw: string): string | undefined => existing(raw) ?? written.get(raw) ?? spelled.get(raw) ?? spelled.get(cutEffortId(slugifyEffortId(raw)));
+  // The name the prompt showed, after every name the answer itself gave, and only
+  // when one effort has it.
+  const labels = effortLabelsOf(w.index.pages);
+  const named = effortsOf(w.map, w.list).filter((e) => known.has(e.id)).map((e) => ({ id: e.id, names: [e.name, labels.get(e.id)?.name ?? e.name] }));
+  const shownAs = (raw: string): string | undefined => {
+    const ids = named.filter((e) => e.names.some((n) => sameEffortName(n, raw))).map((e) => e.id);
+    return ids.length === 1 ? ids[0] : undefined;
+  };
+  const effortOf = (raw: string): string | undefined => existing(raw) ?? written.get(raw) ?? spelled.get(raw) ?? spelled.get(cutEffortId(slugifyEffortId(raw))) ?? shownAs(raw);
 
   // ── Pages ──
   const pagesOf = new Map<string, string[]>();
@@ -410,7 +419,9 @@ export function previewFromAnswer(answer: RestAnswer, shown: ShownIds, w: Omit<R
 
 // ── What a person reads ───────────────────────────────────────────────────
 
-const cell = (s: string) => s.replace(/\|/g, "\\|").replace(/\s+/g, " ").trim() || "–";
+const masked = maskIdentityNumber;
+/** Every cell hides the digits of a number: a name comes from the map or the answer. */
+const cell = (s: string) => masked(s).replace(/\|/g, "\\|").replace(/\s+/g, " ").trim() || "–";
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 const table = (head: string[], rows: string[][]) => [`| ${head.join(" | ")} |`, `|${head.map(() => "---").join("|")}|`, ...rows.map((r) => `| ${r.map(cell).join(" | ")} |`)];
 const section = (title: string, head: string[], rows: string[][]) => (rows.length ? [`## ${title}`, "", ...table(head, rows), ""] : []);
@@ -422,28 +433,40 @@ export function additionsLine(a: PreviewAdditions): string {
   return `${plural(created, "new effort")}, ${gets} that ${gets === 1 ? "gets" : "get"} pages, ${plural(a.efforts.reduce((n, e) => n + e.pages.length, 0), "page")} placed`;
 }
 
-/** Why a preview would add nothing. */
-export function nothingToAdd(a: PreviewAdditions): string {
-  const { taken, gone, small } = a.skipped;
-  const why = [
-    taken.length && `an effort holds ${taken.length} of the pages it places already`,
-    gone.length && `the effort of ${plural(gone.reduce((n, g) => n + g.pages.length, 0), "page")} is gone`,
-    small.length && `${plural(small.length, "new effort")} would have one page left`,
-  ].filter(Boolean);
-  return why.join(", ") || "the answer leaves every page in no effort";
+/** What emptied an answer that adds nothing, by count. */
+export function nothingToAdd(a: PreviewAdditions, left: RestLeftovers): string {
+  const of = (n: number, one: string, rest: string) => (n ? [`${plural(n, one)} ${rest}`] : []);
+  const strangers = left.strangers.length;
+  return [
+    ...of(a.skipped.taken.length, "page", "an effort holds already"),
+    ...of(left.none.length, "page", "answered none"),
+    ...of(strangers, "page id", `that ${strangers === 1 ? "was" : "were"} not asked about`),
+    ...of(left.unknown.length, "page", "given an effort that does not exist"),
+    ...of(a.skipped.gone.reduce((n, g) => n + g.pages.length, 0), "page", "whose effort is gone"),
+    ...of(left.single.length + a.skipped.small.length, "new effort", "with one page"),
+    ...of(left.unanswered.length, "page", "not answered"),
+  ].join(", ");
+}
+
+/** What an identity number kept out of the prompt, by count. */
+export function withheldLine(prompt: RestPrompt, leftOut: readonly LeftOutPage[]): string {
+  const whole = leftOut.filter((l) => l.reason === HOLDS_NUMBER).length;
+  return `An identity number kept back the text of ${plural(prompt.withheld.length, "page")} and of ${plural(prompt.withheldEfforts, "effort")}, and ${plural(whole, "page")} whole.`;
 }
 
 /** What the preview would add, and what it skips because the wiki has moved. */
 export function additionTables(a: PreviewAdditions): string[] {
-  const pages = (e: PreviewAdditions["efforts"][number]) => e.pages.map((p) => p.id).join(", ");
+  // Page by page, so one masked path hides no digit of the next.
+  const list = (pages: readonly string[]) => pages.map(masked).join(", ");
+  const pages = (e: PreviewAdditions["efforts"][number]) => list(e.pages.map((p) => p.id));
   const of = (isNew: boolean) => a.efforts.filter((e) => e.isNew === isNew);
   const { taken, gone, small } = a.skipped;
   return [
     ...section(`New efforts: ${of(true).length}`, ["Id", "Name", "Pages", "Edges", "One line", "Which"], of(true).map((e) => [e.id, e.name, String(e.pages.length), String(e.from.length), e.oneLine, pages(e)])),
     ...section(`Efforts that get pages: ${of(false).length}`, ["Id", "Name", "In the map", "Gets", "Edges", "Which"], of(false).map((e) => [e.id, e.name, a.living.has(e.id) ? "yes" : "no, earlier", String(e.pages.length), String(e.from.length), pages(e)])),
     ...section(`Skipped, since an effort holds the page now: ${taken.length}`, ["Page"], taken.map((p) => [p])),
-    ...section(`Skipped, since their effort is gone: ${plural(gone.reduce((n, g) => n + g.pages.length, 0), "page")}`, ["Effort", "Pages"], gone.map((g) => [g.id, g.pages.join(", ")])),
-    ...section(`New efforts with one page left, dropped: ${small.length}`, ["Effort", "Page"], small.map((s) => [s.name, s.pages.join(", ")])),
+    ...section(`Skipped, since their effort is gone: ${plural(gone.reduce((n, g) => n + g.pages.length, 0), "page")}`, ["Effort", "Pages"], gone.map((g) => [g.id, list(g.pages)])),
+    ...section(`New efforts with one page left, dropped: ${small.length}`, ["Effort", "Page"], small.map((s) => [s.name, list(s.pages)])),
   ];
 }
 
@@ -461,8 +484,8 @@ export function leftoverTables(left: RestLeftovers, leftOut: readonly LeftOutPag
       ["Page", "Why"],
       rows,
     ),
-    ...(left.strangers.length ? [`Page ids in the answer that the input did not have: ${left.strangers.join(", ")}.`, ""] : []),
-    ...left.twins.map((t) => `Two new efforts were answered with the id ${t.id}: «${t.kept}» got every page that names it, and «${t.lost}» none.\n`),
+    ...(left.strangers.length ? [`Page ids in the answer that the input did not have: ${left.strangers.map(masked).join(", ")}.`, ""] : []),
+    ...left.twins.map((t) => `Two new efforts were answered with the id ${masked(t.id)}: «${masked(t.kept)}» got every page that names it, and «${masked(t.lost)}» none.\n`),
     ...leftOutTable(leftOut),
   ];
 }

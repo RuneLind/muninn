@@ -218,22 +218,36 @@ describe("a saved answer", () => {
     const list = g.file(FILES.list);
     const again = await setup(g).run({ answer });
     expect(g.file(FILES.preview)).toBeNull();
-    expect(again).toMatchObject({ ok: true, written: false, nothing: "an effort holds 3 of the pages it places already" });
+    expect(again).toMatchObject({ ok: true, written: false, nothing: "3 pages an effort holds already, 1 page answered none, 2 pages not answered" });
     expect(g.file(FILES.list)).toBe(list);
     expect((await setup(g).run()).ok).toBe(true);
   });
 
-  test("--replace with an answer that adds nothing takes the old preview away, and says so; an answer that does not parse leaves it", async () => {
+  test("a preview is replaced by a new one alone: whatever empties the answer, the old one stays, an edited or a broken one too", async () => {
     const g = await garden();
-    await g.preview(fresh("reed", ["plans/a.md", "plans/b.md"]));
+    await g.preview(fresh("reed", ["plans/a.md", "plans/b.md"], { name: "Named by hand" }));
     const old = g.file(FILES.preview);
+    const pages = (id: string, effort: string | null) => JSON.stringify({ efforts: [], pages: [{ id, effort }] });
+    for (const [reply, nothing] of [
+      [pages("page 4", "shed"), "1 page id that was not asked about, 6 pages not answered"],
+      [pages("p1", "nobody"), "1 page given an effort that does not exist, 5 pages not answered"],
+      [pages("p1", null), "1 page answered none, 5 pages not answered"],
+    ] as const) {
+      const out = await setup(g, {}, { reply }).run({ replace: true });
+      expect(g.file(FILES.preview)).toBe(old);
+      expect(out).toMatchObject({ ok: true, written: false, nothing, kept: { runAtMs: NOW } });
+    }
     expect((await setup(g, {}, { reply: "Sorry." }).run({ replace: true })).ok).toBe(false);
     expect(g.file(FILES.preview)).toBe(old);
-    const reply = '{"efforts": [], "pages": [{"id": "p1", "effort": null}]}';
-    const out = await setup(g, {}, { reply }).run({ replace: true });
-    expect(g.file(FILES.preview)).toBeNull();
-    expect(out).toMatchObject({ ok: true, written: false, removed: true, nothing: "the answer leaves every page in no effort" });
-    expect(await setup(g, {}, { reply }).run({ replace: true })).toMatchObject({ ok: true, written: false, removed: false });
+    g.put(FILES.preview, "{ edited");
+    const broken = await setup(g, {}, { reply: pages("p1", null) }).run({ replace: true });
+    expect(g.file(FILES.preview)).toBe("{ edited");
+    expect(broken).toMatchObject({ kept: {} });
+    expect((broken as { kept: object }).kept).not.toHaveProperty("runAtMs");
+    expect((await setup(g).run({ replace: true })) as object).toMatchObject({ written: true });
+    expect(g.file(FILES.preview)).toContain('"moss"');
+    const none = await setup(await garden(), {}, { reply: pages("p1", null) }).run({ replace: true });
+    expect(none).not.toHaveProperty("kept");
   });
 
   test("one about another wiki, or of another shape, is refused", async () => {
@@ -257,6 +271,26 @@ test("the script's free mode prints how many texts and pages an identity number 
   expect(text).not.toContain(number);
   expect(text).toContain("An identity number kept back the text of 1 page and of 0 efforts, and 1 page whole.");
   expect(text).toContain("| plans/sak-###########.md |");
+}, 60_000);
+
+test("--run and --apply print no digit of a number in a living effort's name, and --run the same counts as the free mode", async () => {
+  // Synthetic: right check digits, no date.
+  const number = "00000000191";
+  const map = mapOf([effort("shed", ["plans/shed.md"], { name: `Case ${number}`, oneLine: "Stands." })], { runAtMs: Date.now() + 60_000 });
+  const g = await garden({ map });
+  const answer = path.join(g.root, "answer.txt");
+  writeFileSync(answer, JSON.stringify({ wiki: "garden", at: NOW, model: "m", shown: { pages: { p1: "archive/c.md" }, efforts: ["shed"] }, text: '{"pages": [{"id": "p1", "effort": "shed"}]}' }));
+  const run = (...args: string[]) => {
+    const r = Bun.spawnSync([process.execPath, "--no-env-file", "scripts/work-map-earlier-rest.ts", "--wiki", "garden", ...args], {
+      cwd: path.join(import.meta.dir, "../../.."),
+      env: { PATH: process.env.PATH, HOME: g.root, DATABASE_URL: "postgresql://x:x@127.0.0.1:1/x_test", WIKI_EXTRA: `garden=${g.root}`, WORK_MAP_WIKIS: "garden" },
+    });
+    return r.stdout.toString() + r.stderr.toString();
+  };
+  const [free, ran, applied] = [run(), run("--run", "--answer", answer), run("--apply")];
+  for (const text of [free, ran, applied]) expect(text).not.toContain(number);
+  for (const text of [ran, applied]) expect(text).toContain("| shed | Case ########### | yes | 1 |");
+  for (const text of [free, ran]) expect(text).toContain("An identity number kept back the text of 0 pages and of 1 effort, and 0 pages whole.");
 }, 60_000);
 
 test("the script: the free mode, a saved answer, --apply, a second --apply; and --run outside WORK_MAP_WIKIS", async () => {
@@ -289,6 +323,17 @@ test("the script: the free mode, a saved answer, --apply, a second --apply; and 
   expect([ran.code, g.file(FILES.preview) !== null, g.file(FILES.list)]).toEqual([0, true, before]);
   expect(ran.text).toContain("1 new effort, 1 that gets pages, 3 pages placed. It cost $1.50.");
   expect(run("garden", "--run", "--answer", answer).text).toContain("exists and may have been edited");
+
+  expect(ran.text).toContain("An identity number kept back the text of 0 pages and of 0 efforts, and 0 pages whole.");
+  // An edited preview outlives an answer that adds nothing, and the output says what --apply would write.
+  const edited = g.file(FILES.preview)!.replace('"Moss"', '"Moss by hand"');
+  g.put(FILES.preview, edited);
+  const empty = path.join(home, "empty.json");
+  writeFileSync(empty, JSON.stringify({ wiki: "garden", at: NOW + 1, model: "m", shown, text: '{"pages": [{"id": "page 4", "effort": "shed"}]}' }));
+  const kept = run("garden", "--run", "--replace", "--answer", empty);
+  expect([kept.code, g.file(FILES.preview)]).toEqual([0, edited]);
+  expect(kept.text).toContain("It adds nothing: 1 page id that was not asked about, 4 pages not answered. No preview was written.");
+  expect(kept.text).toContain(".work-map-preview.json is still there, from the run of 2026-10-20 12:00 UTC: --apply would write that one.");
 
   const applied = run("", "--apply");
   expect([applied.code, g.file(FILES.preview)]).toEqual([0, null]);
