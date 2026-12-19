@@ -2689,7 +2689,6 @@ export function registerWikiGardenerRoutes(
         collection,
         id,
         outcome: result.outcome,
-        ...(title ? { title } : {}),
       });
       // Same status contract as `source-draft-run` (its single-doc sibling): a failed
       // draft is a 500, so a caller reading `res.ok` can't record it as a success.

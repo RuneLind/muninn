@@ -1,0 +1,58 @@
+import type { Config } from "../../config.ts";
+import type { BotConfig } from "../../bots/config.ts";
+import { buildInitialMessages, requestBody, requestSettings } from "./openai-compat.ts";
+import { doStreamRequest, type StreamResult } from "./openai-compat-stream.ts";
+import type { LoadedTools } from "./openai-compat-tools.ts";
+
+/** The model replied, but with nothing a turn could use. `message` is fixed text; `cause` says what came instead. */
+export class NoAnswerError extends Error {}
+
+/**
+ * The first request of a chat turn, sent once: no retry, no second request, no
+ * tool run. Resolves to what the answer was; rejects with the request's own
+ * error, or with a {@link NoAnswerError}.
+ */
+export async function askOnce(
+  prompt: string,
+  config: Config,
+  botConfig: BotConfig,
+  systemPrompt: string,
+  tools: LoadedTools,
+  timeoutMs: number,
+): Promise<"text" | "tool-call"> {
+  const settings = requestSettings(config, botConfig);
+  const { openaiTools, toolServerMap, failedServers } = tools;
+  const mustAnswer = settings.maxToolTurns === 1 && openaiTools.length > 0;
+  const body = requestBody(settings, buildInitialMessages(prompt, systemPrompt, failedServers), openaiTools, mustAnswer);
+  const result = await doStreamRequest(settings.url, await settings.authorizer.headers(), body, timeoutMs, settings.model, botConfig);
+
+  const problem = result.toolCalls.length > 0 ? callProblem(result, toolServerMap, mustAnswer) : textProblem(result);
+  if (problem) {
+    const { stopReason, streamError, toolCalls, resultText } = result;
+    throw new NoAnswerError(problem, { cause: JSON.stringify({ stopReason, streamError, toolCalls, text: resultText.slice(0, 200) }) });
+  }
+  return result.toolCalls.length > 0 ? "tool-call" : "text";
+}
+
+function callProblem({ toolCalls }: StreamResult, offered: Map<string, string>, mustAnswer: boolean): string | null {
+  if (mustAnswer) return "The model called a tool where the turn's last request must be an answer.";
+  if (toolCalls.some((tc) => !offered.has(tc.name))) return "The model called a tool it was not offered.";
+  return toolCalls.every((tc) => isJsonObject(tc.arguments)) ? null : "The model called a tool with arguments that cannot be read.";
+}
+
+function textProblem({ answerText, resultText, stopReason, streamError }: StreamResult): string | null {
+  if (answerText) return null;
+  if (streamError) return "The service sent an error instead of an answer.";
+  if (stopReason === "length") return "The model stopped at its token limit before it answered.";
+  if (stopReason === "content_filter") return "The service's content filter stopped the answer.";
+  return resultText.trim() ? "The model reasoned and gave no answer." : "The model answered with no text.";
+}
+
+function isJsonObject(text: string): boolean {
+  try {
+    const value: unknown = JSON.parse(text);
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+  } catch {
+    return false;
+  }
+}

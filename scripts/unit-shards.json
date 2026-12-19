@@ -43,6 +43,7 @@
       "src/ai/connectors/openai-compat-tools.test.ts",
       "src/ai/connectors/openai-compat-stream.test.ts",
       "src/ai/mcp-tool-caller.test.ts",
+      "src/ai/mcp-short-lived.test.ts",
       "src/ai/connectors/tool-span.test.ts",
       "src/core/tool-spans.test.ts",
       "src/core/fenced-one-shot.test.ts",
@@ -164,6 +165,7 @@
       "src/plans/",
       "src/scheduler/retention-cleanup.test.ts",
       "src/config-vertex.test.ts",
+      "src/logging.test.ts",
       "src/ai/knowledge-api-client.test.ts",
       "src/core/topic-commands.test.ts",
       "src/chat/views/components/",
@@ -283,7 +285,9 @@
       "src/dashboard/views/wiki-boot/wiki-discuss-status-ask-key.test.ts",
       "src/chat/default-thread-db.test.ts",
       "src/watchers/proactive-telegram-ids.test.ts",
-      "src/scheduler/chat-text-guard.test.ts"
+      "src/scheduler/chat-text-guard.test.ts",
+      "src/dashboard/self-check.test.ts",
+      "src/dashboard/routes/wiki-remember-log.test.ts"
     ],
     [
       "unit-3",

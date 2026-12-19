@@ -46,6 +46,11 @@ export function registerBucketMirrorStatus(source: BucketMirrorStatusSource): ()
   };
 }
 
+/** Every registered mirror, for the self-check. `root` is a path: never send it to a client. */
+export function bucketMirrorStatuses(): { root: string; status: BucketMirrorStatus }[] {
+  return [...sources].map((s) => ({ root: s.root, status: s.status() }));
+}
+
 /** The status of the mirror whose root is `root`, or undefined when no mirror
  *  feeds it (every wiki on a laptop). */
 export function bucketMirrorStatusFor(root: string | undefined): BucketMirrorStatus | undefined {

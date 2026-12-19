@@ -71,6 +71,8 @@ export function e2eEnv(): Record<string, string> {
   // developer's own muninn already holds (D43, the #670 follow-up).
   // `WORK_MAP_GH_CHECK: "off"`: blank means on, and no spec server may spawn
   // `gh` on the machine's login; the specs stub the checks GET.
+  // `SELF_CHECK_AT_BOOT: "0"`: blank means on under `MUNINN_PROFILE=nais`, and no
+  // spec server may call a model or start an MCP server on its own.
   // `DECISION_TRIAGE_DIR`: blank means `~/.muninn/decision-triage`, the developer's
   // real log; a dir nothing writes reads as no log. A spec seeding one sets its own.
   // `WIKI_FIND_LOG_DIR`: blank means `~/.muninn/wiki-find`, where a spec's palette
@@ -80,6 +82,7 @@ export function e2eEnv(): Record<string, string> {
     ...blankInstanceProfile(),
     RESEARCH_MCP_PORT: "0",
     WORK_MAP_GH_CHECK: "off",
+    SELF_CHECK_AT_BOOT: "0",
     DECISION_TRIAGE_DIR: path.join(tmpdir(), "muninn-e2e-no-triage-log"),
     WIKI_FIND_LOG_DIR: path.join(tmpdir(), "muninn-e2e-find-log"),
   };

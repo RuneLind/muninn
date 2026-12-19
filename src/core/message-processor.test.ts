@@ -1,5 +1,6 @@
-import { test, expect, describe, mock, beforeEach, afterEach } from "bun:test";
+import { test, expect, describe, mock, beforeEach, afterEach, spyOn } from "bun:test";
 import { configure, reset, type LogRecord } from "@logtape/logtape";
+import { setupLogging } from "../logging.ts";
 
 // Mock all dependencies
 const mockExecuteClaudePrompt = mock(() => Promise.resolve({
@@ -543,4 +544,33 @@ describe("the inbound message preview log line", () => {
     // observable at info, it just says nothing about what was said.
     expect(records.some((r) => r.level === "info")).toBe(true);
   });
+});
+
+/**
+ * The JSON console a nais pod writes, over whole turns: every structured field is
+ * printed there, and a turn's fields hold the person's name from the login.
+ */
+test("a turn on the JSON console names the user id, never the person", async () => {
+  const out: string[] = [];
+  const spies = (["log", "warn"] as const).map((m) => spyOn(console, m).mockImplementation((line: string) => void out.push(line)));
+  try {
+    await setupLogging("none", { jsonConsole: true }); // configures once per process: the only use in this file
+    const turn = {
+      text: "hei", userId: "u-1", username: "Kari Testperson", userIdentity: { name: "Kari Testperson", displayName: "Kari Testperson" },
+      platform: "slack_assistant" as const, botConfig, config: { ...config, profile: "nais" }, say: mock(() => Promise.resolve()),
+    };
+    const reply = { costUsd: 0, durationMs: 1, durationApiMs: 1, numTurns: 1, model: "m", inputTokens: 1, outputTokens: 1, wallClockMs: 1, startupMs: 1 };
+    mockExecuteClaudePrompt.mockResolvedValueOnce({ ...reply, result: 'ok <slack-post channel="#a">post</slack-post>' });
+    await processMessage({ ...turn, postToChannel: () => Promise.reject(new Error("closed")) });
+    mockExecuteClaudePrompt.mockRejectedValueOnce(new Error("model down"));
+    await processMessage(turn);
+  } finally {
+    for (const s of spies) s.mockRestore();
+    await reset();
+  }
+  const rows = out.map((l) => JSON.parse(l) as { message: string; userId?: string });
+  for (const start of ["Prompt built", "Calling", "Claude responded", "extractChannelPosts", "Posting to channel", "Failed to post", "Request timing breakdown", "Request failed"]) {
+    expect(rows.find((r) => r.message.startsWith(start))).toMatchObject({ userId: "u-1" });
+  }
+  expect(out.filter((l) => l.includes("Testperson"))).toEqual([]);
 });

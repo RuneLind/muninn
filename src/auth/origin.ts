@@ -150,6 +150,9 @@ export const SIDE_EFFECTING_GETS: readonly string[] = [
   // request. The route also requires its own header, which a cross-origin page
   // cannot send without a preflight; this entry is the instance-wide rule.
   "/api/wiki/felles-status",
+  // Spends a model call per bot plus the helper model's, and pings every MCP
+  // server (`src/dashboard/self-check.ts`). Operators curl it: passes.
+  "/api/self-check",
   // Search, similarity and embedding amplifiers: each GET carries caller text
   // or a collection to a huginn search or graph computation, or to a local
   // embedding plus a pgvector query. Exact paths; the pages fetch them

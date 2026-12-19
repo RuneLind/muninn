@@ -208,6 +208,14 @@ function installGroupHooks(): void {
   }
 }
 
+/** For a group leader spawned elsewhere (`detached`): the exit kills its group
+ *  as it does {@link runProc}'s, until the returned function is called. */
+export function trackProcessGroup(pgid: number): () => void {
+  installGroupHooks();
+  liveGroups.add(pgid);
+  return () => void liveGroups.delete(pgid);
+}
+
 /**
  * Spawn a process, draining stdout AND stderr concurrently with exit (awaiting
  * `exited` first can deadlock if the pipe buffer fills — same fix as stt.ts),
@@ -246,13 +254,10 @@ export async function runProc(
     }
   };
   let exited = false;
-  if (opts.processGroup) {
-    installGroupHooks();
-    liveGroups.add(proc.pid);
-  }
+  const untrack = opts.processGroup ? trackProcessGroup(proc.pid) : undefined;
   void proc.exited.then(() => {
     exited = true;
-    liveGroups.delete(proc.pid);
+    untrack?.();
   });
   // Wrapped: a throw here would leave runProc before the timeout is armed, and
   // the child with no bound.

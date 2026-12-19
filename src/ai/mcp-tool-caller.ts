@@ -5,6 +5,7 @@ import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { join } from "node:path";
 import { resolveBotCwd } from "./mcp-config-utils.ts";
+import { mcpTarget, withMcpServer } from "./mcp-short-lived.ts";
 import { getLog } from "../logging.ts";
 
 const log = getLog("ai", "mcp");
@@ -37,6 +38,9 @@ export interface ToolInfo {
   description?: string;
   inputSchema: Record<string, unknown>;
 }
+
+const toToolInfo = (t: Awaited<ReturnType<Client["listTools"]>>["tools"][number]): ToolInfo =>
+  ({ name: t.name, description: t.description, inputSchema: t.inputSchema as Record<string, unknown> });
 
 const CONNECT_TIMEOUT_MS = 30_000;
 const CALL_TIMEOUT_MS = 120_000;
@@ -169,11 +173,7 @@ async function openConnection(
     }
     throw e;
   }
-  const tools: ToolInfo[] = rawTools.map((t) => ({
-    name: t.name,
-    description: t.description,
-    inputSchema: t.inputSchema as Record<string, unknown>,
-  }));
+  const tools = rawTools.map(toToolInfo);
 
   log.info("Connected to {server} — {count} tools available", {
     botName,
@@ -185,6 +185,12 @@ async function openConnection(
     conn: { client, transport, tools, serverName, botName, config: serverConfig, botDir },
     serverVersion: client.getServerVersion(),
   };
+}
+
+/** A server's tools, read on a connection of its own that the pool never holds, as `openai-compat` reaches it. */
+export async function listServerTools(serverConfig: McpServerConfig, botDir: string, timeoutMs: number): Promise<ToolInfo[]> {
+  return withMcpServer(mcpTarget(serverConfig, botDir, "openai-compat"), timeoutMs, async (client) =>
+    (await client.listTools()).tools.map(toToolInfo));
 }
 
 /** Whether a live connection for this bot and server is held. */

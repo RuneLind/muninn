@@ -181,6 +181,58 @@ export const spec = {
       },
     },
 
+    "/api/self-check": {
+      get: {
+        tags: ["Core"],
+        summary: "Check what this instance depends on",
+        description:
+          "Admin only. Makes one small call to each bot's chat model and to the helper model, pings each bot's MCP servers, and reads the wiki mirrors' age and the applied migrations. " +
+          "Concurrent requests share one run and a finished result is reused for a minute. Always 200: read `ok`. No error text: that is in the log.",
+        operationId: "getSelfCheck",
+        responses: {
+          "200": {
+            description: "The result",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["ok", "startedAt", "finishedAt", "durationMs", "ref", "items"],
+                  properties: {
+                    ok: { type: "boolean", description: "No item failed; a skipped item does not count against it" },
+                    startedAt: { type: "integer", description: "Epoch ms" },
+                    finishedAt: { type: "integer", description: "Epoch ms" },
+                    durationMs: { type: "integer" },
+                    ref: { type: ["string", "null"], description: "The image tag or commit this process runs" },
+                    items: {
+                      type: "array",
+                      items: {
+                        type: "object",
+                        required: ["kind", "name", "status", "detail", "durationMs"],
+                        properties: {
+                          kind: { type: "string", enum: ["bots", "chat-model", "helper-model", "mcp-server", "wiki-mirror", "migrations", "ref"] },
+                          name: { type: "string" },
+                          status: { type: "string", enum: ["ok", "failed", "skipped"] },
+                          detail: { type: "string", description: "One short sentence" },
+                          durationMs: { type: "integer" },
+                          model: { type: "string" },
+                          bots: { type: "array", items: { type: "string" }, description: "The bots a helper-model item covers" },
+                          lastSuccessAt: { type: ["integer", "null"], description: "A mirror's last complete poll, epoch ms" },
+                          ageMs: { type: ["integer", "null"] },
+                          applied: { type: ["string", "null"], description: "The newest applied migration" },
+                          shipped: { type: ["string", "null"], description: "The newest migration in the image" },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          "403": errorResponse,
+        },
+      },
+    },
+
     "/api/stats": {
       get: {
         tags: ["Core"],

@@ -31,6 +31,11 @@ export class OpenAiCompatHttpError extends Error {
 
 export interface StreamResult {
   resultText: string;
+  /** The text without any reasoning: empty when the model only reasoned. */
+  answerText: string;
+  stopReason?: string;
+  /** An error the service put in the stream after answering 200. */
+  streamError?: string;
   toolCalls: ParsedToolCall[];
   inputTokens: number;
   outputTokens: number;
@@ -86,6 +91,8 @@ export async function doStreamRequest(
   let rawText = "";
   let inputTokens = 0;
   let outputTokens = 0;
+  let stopReason: string | undefined;
+  let streamError: string | undefined;
   let reportedModel = model;
 
   // Track <think> blocks (Qwen3 thinking tokens in content)
@@ -196,6 +203,8 @@ export async function doStreamRequest(
             }
           }
 
+          stopReason = chunk.choices?.[0]?.finish_reason ?? stopReason;
+          if (chunk.error) streamError = JSON.stringify(chunk.error).slice(0, 500);
           if (chunk.usage) {
             inputTokens = chunk.usage.prompt_tokens ?? 0;
             outputTokens = chunk.usage.completion_tokens ?? 0;
@@ -239,7 +248,12 @@ export async function doStreamRequest(
     },
   );
 
-  return { resultText, toolCalls, inputTokens, outputTokens, reportedModel, apiMs };
+  return { resultText, answerText: withoutReasoning(rawText), stopReason, streamError, toolCalls, inputTokens, outputTokens, reportedModel, apiMs };
+}
+
+/** Drops `<think>` blocks, one the model never closed, and one opened in the server's prompt template, so that only its end is in the text. */
+function withoutReasoning(text: string): string {
+  return text.replace(/<think>[\s\S]*?(?:<\/think>|$)/g, "").replace(/^[\s\S]*<\/think>/, "").trim();
 }
 
 export function stripThinkBlocks(text: string): string {

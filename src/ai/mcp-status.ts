@@ -4,8 +4,9 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
-import type { BotConfig } from "../bots/config.ts";
-import { resolveBotCwd } from "./mcp-config-utils.ts";
+import type { BotConfig, ConnectorType } from "../bots/config.ts";
+import { resolveBotCwd, type RawMcpServerEntry } from "./mcp-config-utils.ts";
+import { mcpTarget, withMcpServer } from "./mcp-short-lived.ts";
 import { getLog } from "../logging.ts";
 
 const log = getLog("ai", "mcp-status");
@@ -148,34 +149,68 @@ interface ProbeOk {
   collectionsError?: string;
 }
 
+/** The transport a probe opens; throws on an entry with no url or command. */
+function probeTransport(entry: RawMcpEntry, botDir: string): Transport {
+  if (entry.type === "http" || entry.type === "sse") {
+    if (!entry.url) throw new Error(`missing url for ${entry.type}`);
+    return new StreamableHTTPClientTransport(new URL(entry.url));
+  }
+  if (!entry.command) throw new Error("missing command");
+  return new StdioClientTransport({
+    command: entry.command,
+    args: entry.args,
+    env: { ...process.env, ...entry.env } as Record<string, string>,
+    cwd: resolveBotCwd(entry.cwd, botDir),
+    stderr: "pipe",
+  });
+}
+
+const probeClient = () => new Client({ name: "muninn-mcp-status", version: "1.0.0" }, { capabilities: {} });
+
+/**
+ * The self-check's ping (`src/dashboard/self-check.ts`): reach one server as the
+ * bot's connector does, list its tools and, where it has `list_collections`, ask
+ * for them, which shows whether the service behind it answers. Throws the
+ * server's own error. `timeoutMs` covers the connect and the tool list; the
+ * collections then get the panel's limit.
+ */
+export async function pingMcpServer(
+  entry: RawMcpServerEntry, botDir: string, timeoutMs: number, connector?: ConnectorType, collectionsMs = CALL_TIMEOUT_MS,
+): Promise<{ tools: string[]; collectionsError?: string }> {
+  return withMcpServer(mcpTarget(entry, botDir, connector), timeoutMs, async (client, limit) => {
+    const { tools } = await client.listTools();
+    limit(collectionsMs);
+    const { collectionsError } = await readCollections(client, tools).catch((e) => ({ collectionsError: String(e) }));
+    return { tools: tools.map((t) => t.name), collectionsError };
+  });
+}
+
+/** The server's collections, or why its answer holds none; neither without a tool that lists them. Throws when the call fails. */
+async function readCollections(
+  client: Client, tools: readonly McpToolInfo[],
+): Promise<{ collections?: McpCollectionInfo[]; collectionsError?: string }> {
+  const tool = tools.find((t) => t.name === "list_collections" || t.name.endsWith("__list_collections"));
+  if (!tool) return {};
+  const result = await client.callTool({ name: tool.name, arguments: {} });
+  const r = result as { isError?: boolean; content?: Array<{ type?: string; text?: string }> };
+  const summary = extractTextSummary(r?.content);
+  if (r?.isError) return { collectionsError: summary || "Tool reported an error" };
+  const collections = parseCollectionsResult(result);
+  if (collections && collections.length > 0) return { collections };
+  return { collections, collectionsError: summary ? `Could not parse collections from response: ${summary}` : "Empty response from list_collections" };
+}
+
 async function probeOne(
   name: string,
   entry: RawMcpEntry,
   botDir: string,
 ): Promise<ProbeOk | { error: string }> {
-  const isRemote = entry.type === "http" || entry.type === "sse";
   let transport: Transport | null = null;
   let client: Client | null = null;
 
   try {
-    if (isRemote) {
-      if (!entry.url) return { error: `missing url for ${entry.type}` };
-      transport = new StreamableHTTPClientTransport(new URL(entry.url));
-    } else {
-      if (!entry.command) return { error: "missing command" };
-      transport = new StdioClientTransport({
-        command: entry.command,
-        args: entry.args,
-        env: { ...process.env, ...entry.env } as Record<string, string>,
-        cwd: resolveBotCwd(entry.cwd, botDir),
-        stderr: "pipe",
-      });
-    }
-
-    client = new Client(
-      { name: "muninn-mcp-status", version: "1.0.0" },
-      { capabilities: {} },
-    );
+    transport = probeTransport(entry, botDir);
+    client = probeClient();
 
     await withTimeout(client.connect(transport), PROBE_TIMEOUT_MS, `connect ${name}`);
     const { tools: rawTools } = await withTimeout(
@@ -193,35 +228,14 @@ async function probeOne(
     // enumerate its collections is usually broken for retrieval.
     let collections: McpCollectionInfo[] | undefined;
     let collectionsError: string | undefined;
-    const listCollectionsTool = tools.find(
-      (t) => t.name === "list_collections" || t.name.endsWith("__list_collections"),
-    );
-    if (listCollectionsTool) {
-      try {
-        const result = await withTimeout(
-          client.callTool({ name: listCollectionsTool.name, arguments: {} }),
-          CALL_TIMEOUT_MS,
-          `list_collections ${name}`,
-        );
-        const r = result as { isError?: boolean; content?: Array<{ type?: string; text?: string }> };
-        if (r?.isError) {
-          collectionsError = extractTextSummary(r.content) || "Tool reported an error";
-        } else {
-          collections = parseCollectionsResult(result);
-          if (!collections || collections.length === 0) {
-            const summary = extractTextSummary(r?.content);
-            collectionsError = summary
-              ? `Could not parse collections from response: ${summary}`
-              : "Empty response from list_collections";
-          }
-        }
-      } catch (e) {
-        collectionsError = e instanceof Error ? e.message : String(e);
-        log.warn("list_collections failed for {server}: {error}", {
-          server: name,
-          error: collectionsError,
-        });
-      }
+    try {
+      ({ collections, collectionsError } = await withTimeout(readCollections(client, tools), CALL_TIMEOUT_MS, `list_collections ${name}`));
+    } catch (e) {
+      collectionsError = e instanceof Error ? e.message : String(e);
+      log.warn("list_collections failed for {server}: {error}", {
+        server: name,
+        error: collectionsError,
+      });
     }
 
     return { tools, collections, collectionsError };
