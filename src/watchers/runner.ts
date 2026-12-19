@@ -1,7 +1,7 @@
 import type { Api } from "grammy";
 import type { BotConfig } from "../bots/config.ts";
 import type { Watcher, WatcherAlert, WatcherType } from "../types.ts";
-import { getWatchersDueNow, updateWatcherLastRun, markWatcherSuccess } from "../db/watchers.ts";
+import { getWatchersDueNow, updateWatcherLastRun, markWatcherSuccess, recordNotifiedIds } from "../db/watchers.ts";
 import { isQuietHours } from "./quiet-hours.ts";
 import { computeWatcherTimeoutMs } from "./timeout.ts";
 import { checkEmail, type WatcherCheckResult } from "./email.ts";
@@ -363,6 +363,11 @@ export function notifiedEntriesFor(watcherType: WatcherType, alerts: WatcherAler
   });
 }
 
+/** {@link notifiedEntriesFor} without the content hashes. */
+function notifiedIdsOnly(alerts: WatcherAlert[]): string[] {
+  return alerts.flatMap((a) => [a.id, ...(a.trackingIds ?? [])]);
+}
+
 /** Extract proper nouns: ALL-CAPS words, mid-sentence capitalized words, long numbers */
 export function extractProperNouns(text: string): string[] {
   const words = text.split(/[\s,;:—–\-\(\)\/]+/).filter((w) => w.length > 1);
@@ -668,9 +673,18 @@ export async function runWatchers(api: Api, botConfig: BotConfig, traceContext?:
       }
       const atOnce = visibleAlerts.filter((a) => !held.includes(a));
       if (held.length > 0) {
-        // Two mails from one sender can share a content hash: never record one that is still to be sent.
-        const unsent = new Set(notifiedEntriesFor(watcher.type, atOnce));
-        heldEntries = notifiedEntriesFor(watcher.type, [...held, ...silentAlerts]).filter((e) => !unsent.has(e));
+        // No content hash: the model rewords a mail between runs, so an unsent one can get a held one's.
+        const unsent = new Set(notifiedIdsOnly(atOnce));
+        heldEntries = notifiedIdsOnly([...held, ...silentAlerts]).filter((e) => !unsent.has(e));
+        // Now, not at the run's end: the send below can take minutes, and the run after one cut
+        // there would queue or send the same alerts again.
+        try {
+          await recordNotifiedIds(watcher.id, [...watcher.lastNotifiedIds, ...heldEntries].slice(-MAX_NOTIFIED_IDS));
+        } catch (recordErr) {
+          log.error("Watcher \"{name}\" could not record its held alerts before the send: {error}", {
+            botName: tag, name: watcher.name, error: recordErr instanceof Error ? recordErr.message : String(recordErr),
+          });
+        }
         activityLog.push(
           "system",
           `Watcher "${watcher.name}" held ${held.length} alert(s)`,

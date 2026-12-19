@@ -142,8 +142,9 @@ export async function runSchedulerTick(api: Api, config: Config, botConfig: BotC
       t?.end("alert_digests");
     }
 
-    // 5. Watchers (email, calendar, etc.) — reuse the already-resolved due list
-    await runWatchers(api, botConfig, t?.context, dueWatchers);
+    // 5. Watchers (email, calendar, etc.) — reuse the already-resolved due list, except after a
+    //    digest step: it can take minutes, and a later tick may have run those watchers meanwhile.
+    await runWatchers(api, botConfig, t?.context, digestWork ? await getDueWatchers(botName) : dueWatchers);
 
     // 6. Interest-profile refresh (fire-and-forget). Keeps the profile that
     //    personalizes the watcher gate prompts in sync with the user's goals +

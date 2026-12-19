@@ -431,9 +431,9 @@ Off unless the bot's `config.json` has `alertDigest.slots`. With it on, `alertRo
 | `now-silent` | an X or Anthropic row with `interval_ms` of 7 days or more, sent whole without sound |
 | `held` | everything else: a row in `held_alerts`, no Telegram message and no `messages` row |
 
-`runWatchers` stores the held alerts before it sends the others. When storing fails, all go out at once in one message. When the at-once send fails, the run fails as before, but its held and silent alerts are recorded as notified, except a content hash that an unsent alert shares. A row with `slackChannels` posts every alert to Slack at once, whatever the Telegram side does.
+`runWatchers` stores the held alerts before it sends the others. When storing fails, all go out at once in one message. When the at-once send fails, the run fails as before, but its held and silent alerts stay recorded as notified, by id and `trackingIds` only: the model rewords mails, so an unsent one can get a held one's content hash on the next run. Those ids are written right after the hold (`recordNotifiedIds`), before the send, so a run that is cut does not hold or send them again. A row with `slackChannels` posts every alert to Slack at once, whatever the Telegram side does.
 
-`runSchedulerTick` asks `hasDigestWork` on every tick of every bot, also without the switch, and calls `sendDueDigests` after the tasks and goals and before the watchers. Per owner:
+`runSchedulerTick` asks `hasDigestWork` on every tick of every bot, also without the switch, and calls `sendDueDigests` after the tasks and goals and before the watchers. After a step with work it reads the due watchers again, because a later tick may have run them. Per owner:
 
 1. Due are the alerts queued before the latest slot that has passed on the owner's clock (`digest-slots.ts`). So a slot slept through is sent on waking, and two give one digest. With the switch off, everything held is due.
 2. Nothing is sent in the owner's quiet hours.

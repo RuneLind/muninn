@@ -20,18 +20,26 @@ const check = async () => {
   if (checkerError) throw checkerError;
   return found;
 };
-for (const [file, fn] of [["x", "checkX"], ["anthropic", "checkAnthropic"], ["news", "checkNews"], ["wiki-committer", "checkWikiCommitter"]] as const) {
+for (const [file, fn] of [["anthropic", "checkAnthropic"], ["news", "checkNews"], ["wiki-committer", "checkWikiCommitter"]] as const) {
   const real = await import(`./${file}.ts`);
   mock.module(`./${file}.ts`, () => ({ ...real, [fn]: check }));
 }
+// As the real one by default: a post the row has recorded is not offered again.
+const x = await import("./x.ts");
+mock.module("./x.ts", () => ({
+  ...x,
+  checkX: async (w: Watcher) => (await check()).filter((a) => !a.trackingIds?.some((id) => w.lastNotifiedIds.includes(id))),
+}));
 const email = await import("./email.ts");
 mock.module("./email.ts", () => ({ ...email, checkEmail: async () => ({ alerts: await check(), coveredFrom }) }));
 
 const heldAlerts = await import("../db/held-alerts.ts");
 const { runWatchers, notifiedEntriesFor } = await import("./runner.ts");
+const { sendDueDigests } = await import("./digest-sender.ts");
 const { HEALTH_ALERT_SOURCE } = await import("./source-health.ts");
 const { getDb } = await import("../db/client.ts");
-const { saveWatcher, getWatcherById } = await import("../db/watchers.ts");
+const watchersDb = await import("../db/watchers.ts");
+const { saveWatcher, getWatcherById } = watchersDb;
 const { upsertUserSettings } = await import("../db/user-settings.ts");
 const { registerSlackApp } = await import("../slack/registry.ts");
 const { activityLog } = await import("../observability/activity-log.ts");
@@ -44,10 +52,14 @@ const OFF = { ...ON, alertDigest: undefined } as BotConfig;
 
 let calls: unknown[][];
 let telegramDown: boolean;
+/** While true a send reaches Telegram and never gets an answer. */
+let telegramHangs: boolean;
+let hanging: (() => void) | null;
 const api = {
   sendMessage: async (...args: unknown[]) => {
     if (telegramDown) throw new Error("invented outage");
     calls.push(args);
+    if (telegramHangs) await new Promise<void>((answer) => (hanging = answer));
     return { message_id: 700 + calls.length };
   },
 } as unknown as Api;
@@ -59,6 +71,7 @@ activityLog.subscribe((e) => activity.push(e.text));
 beforeEach(() => {
   [found, calls, slack, activity] = [[], [], [], []];
   [coveredFrom, checkerError, telegramDown] = [null, null, false];
+  [telegramHangs, hanging] = [false, null];
 });
 
 const mail = (id: string, urgency: WatcherAlert["urgency"] = "low"): WatcherAlert =>
@@ -71,6 +84,15 @@ async function watcher(type: WatcherType, over: Record<string, unknown> = {}): P
 async function run(id: string, bot: BotConfig, over: Partial<Watcher> = {}): Promise<Watcher> {
   await runWatchers(api, bot, undefined, [{ ...(await getWatcherById(id))!, ...over }]);
   return (await getWatcherById(id))!;
+}
+/** Start a run and return while its at-once send hangs; `ended` settles only after {@link hanging}. */
+async function runUntilSendHangs(id: string, over: Partial<Watcher> = {}): Promise<{ ended: Promise<Watcher> }> {
+  telegramHangs = true;
+  const ended = run(id, ON, over);
+  for (let i = 0; i < 200 && !hanging; i++) await Bun.sleep(10);
+  expect(hanging).not.toBeNull();
+  telegramHangs = false;
+  return { ended };
 }
 const queue = async () => (await getDb()`SELECT alert_id FROM held_alerts ORDER BY id`).map((r) => r.alert_id as string);
 const saved = () => getDb()`SELECT content, source, telegram_message_id FROM messages ORDER BY created_at`;
@@ -160,7 +182,7 @@ describe("switch on", () => {
     const id = await watcher("email");
     telegramDown = true;
     const failed = await run(id, ON);
-    expect(failed.lastNotifiedIds).toEqual(notifiedEntriesFor("email", [held, silent]));
+    expect(failed.lastNotifiedIds).toEqual(["a1", "s1", "t1"]);
     expect((await getDb()`SELECT last_success_at FROM watchers`)[0]!.last_success_at).toBeNull();
     telegramDown = false;
     await run(id, ON);
@@ -179,10 +201,68 @@ describe("switch on", () => {
     expect([calls.length, await queue()]).toEqual([1, ["a1"]]);
   });
 
+  test("the failed urgent mail is offered again also when the next run words it as the held one was", async () => {
+    const worded = "**Fra:** Harbour — Notice from Invented Pier";
+    found = [{ ...mail("a1"), summary: worded }, { ...mail("u1", "high"), summary: "**Fra:** Harbour — Notice about Crane Seven" }];
+    const id = await watcher("email");
+    telegramDown = true;
+    await run(id, ON);
+    telegramDown = false;
+    found = [mail("a1"), { ...mail("u1", "high"), summary: worded }];
+    await run(id, ON);
+    expect(calls.map((c) => c[1])).toEqual([expect.stringContaining("Invented Pier")]);
+    expect(await queue()).toEqual(["a1"]);
+  });
+
+  test("an id the held and the failed urgent alert share is not recorded", async () => {
+    found = [{ ...mail("a1"), trackingIds: ["u1"] }, mail("u1", "high")];
+    const id = await watcher("email");
+    telegramDown = true;
+    expect((await run(id, ON)).lastNotifiedIds).not.toContain("u1");
+    telegramDown = false;
+    await run(id, ON);
+    expect(calls.map((c) => c[1])).toEqual([expect.stringContaining("Berth u1")]);
+  });
+
+  test("the held ids are recorded before the at-once send has an answer, and nothing else on the row", async () => {
+    found = [mail("a1"), mail("u1", "high"), { ...mail("s1"), silent: true, trackingIds: ["t1"] }];
+    const id = await watcher("email");
+    const lastRun = new Date("2026-06-09T06:00:00Z");
+    await getDb()`UPDATE watchers SET last_run_at = ${lastRun}, last_notified_ids = '["old"]', force_next_run = true`;
+    const { ended } = await runUntilSendHangs(id, { forceNextRun: false }); // "Run now" pressed after the tick read the row
+    const during = (await getWatcherById(id))!;
+    expect(during.lastNotifiedIds).toEqual(["old", "a1", "s1", "t1"]);
+    expect([during.lastRunAt, during.forceNextRun]).toEqual([lastRun.getTime(), true]);
+    hanging!();
+    const after = await ended;
+    expect(after.lastNotifiedIds).toEqual(["old", ...notifiedEntriesFor("email", found)]);
+    expect(after.lastRunAt).toBeGreaterThan(lastRun.getTime());
+  });
+
+  test("recording the held ids fails: the run goes on and records them at its end", async () => {
+    const record = spyOn(watchersDb, "recordNotifiedIds").mockRejectedValue(new Error("invented"));
+    found = [mail("a1"), mail("u1", "high")];
+    const after = await run(await watcher("email"), ON);
+    const tries = record.mock.calls.length;
+    record.mockRestore();
+    expect([tries, calls.length, await queue()]).toEqual([1, 1, ["a1"]]);
+    expect(after.lastNotifiedIds).toEqual(notifiedEntriesFor("email", found));
+  });
+
+  test("a mail held by a run that was cut, then scored high: it reaches the phone once", async () => {
+    found = [mail("a1"), mail("u1", "high")];
+    const id = await watcher("email");
+    await runUntilSendHangs(id); // and it never ends, as after a kill
+    found = [mail("a1", "high")];
+    await run(id, ON);
+    await sendDueDigests(api, OFF); // switch off: everything held is due
+    expect(calls.map((c) => String(c[1])).filter((text) => text.includes("a1")).length).toBe(1);
+  });
+
   test("an X block beside a dead source whose send fails: one copy of the block, though its id is new on every run", async () => {
     const id = await watcher("x");
     for (const [n, down] of [[1, true], [2, false]] as const) {
-      found = [{ id: `x-digest-${n}`, source: "x", summary: "**X** — The Harbour Crane post", urgency: "medium", trackingIds: ["tweet1"] }, deadSource];
+      found = [{ id: `x-digest-${n}`, source: "x", summary: `**X** — The Harbour Crane post, wording ${n}00`, urgency: "medium", trackingIds: ["tweet1"] }, deadSource];
       telegramDown = down;
       await run(id, ON);
     }

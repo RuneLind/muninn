@@ -31,13 +31,25 @@ mock.module("../watchers/news.ts", () => ({
   ...news,
   checkNews: async () => [{ id: "n1", source: "news", summary: "Invented news", urgency: "low" }],
 }));
+const email = await import("../watchers/email.ts");
+mock.module("../watchers/email.ts", () => ({
+  ...email,
+  checkEmail: async () => ({ alerts: [{ id: "u1", source: "email", summary: "Invented urgent mail", urgency: "high" }], coveredFrom: null }),
+}));
+const x = await import("../watchers/x.ts");
+let xRuns = 0; // a block's id is made from the clock, so it is new on every run
+mock.module("../watchers/x.ts", () => ({
+  ...x,
+  checkX: async () => [{ id: `x-digest-${++xRuns}`, source: "x", summary: "Invented block", urgency: "medium", trackingIds: ["post1"] }],
+}));
 
 const { runSchedulerTick } = await import("./runner.ts");
 const { closeDb, getDb, initDb } = await import("../db/client.ts");
 const heldAlerts = await import("../db/held-alerts.ts");
 const { saveGoal } = await import("../db/goals.ts");
 const { saveScheduledTask, getScheduledTaskById } = await import("../db/scheduled-tasks.ts");
-const { saveWatcher, getWatcherById } = await import("../db/watchers.ts");
+const watchersDb = await import("../db/watchers.ts");
+const { saveWatcher, getWatcherById } = watchersDb;
 const { saveMessage } = await import("../db/messages.ts");
 
 setupTestDb();
@@ -49,15 +61,21 @@ const ON = { name: "harbourbot", dir: "/nonexistent", persona: "", alertDigest: 
 const OFF = { ...ON, alertDigest: undefined } as BotConfig;
 
 let sent: { text: string; silent: boolean }[];
+/** Set: the next send waits for it. */
+let gate: Promise<void> | null;
 const api = {
   sendMessage: async (_: string, text: string, opts?: { disable_notification?: boolean }) => {
     sent.push({ text, silent: opts?.disable_notification === true });
+    const wait = gate;
+    gate = null;
+    await wait;
     return { message_id: 700 + sent.length };
   },
 } as unknown as Api;
 
 beforeEach(() => {
   sent = [];
+  gate = null;
   setSystemTime(new Date(SLOT + 30_000)); // JavaScript's clock only; the database keeps the real one
 });
 afterEach(() => {
@@ -104,6 +122,34 @@ test("a tick whose only work is a due digest gets a trace, and an idle one does 
   for (let i = 0; i < 50 && (await ticks()).length < 2; i++) await Bun.sleep(20);
   expect((await ticks()).sort()).toEqual(["alert_digests", "scheduler_tick"]);
   expect(sent.length).toBe(1);
+});
+
+test("a tick that outlives its digest send does not repeat the watchers the next tick ran", async () => {
+  await holdOne();
+  for (const type of ["email", "x"] as const) await saveWatcher({ ...makeWatcher({ userId: USER, botName: "harbourbot" }), type });
+  let answer!: () => void;
+  gate = new Promise((resolve) => (answer = resolve));
+  const first = runSchedulerTick(api, config, ON);
+  for (let i = 0; i < 200 && sent.length === 0; i++) await Bun.sleep(10);
+  expect(sent.map((s) => s.text)).toEqual([expect.stringContaining("Berth a1")]);
+  await runSchedulerTick(api, config, ON);
+  answer();
+  await first;
+  const urgentSends = sent.filter((s) => s.text.includes("Invented urgent mail")).length;
+  const blocks = (await getDb()`SELECT alert_id FROM held_alerts WHERE watcher_type = 'x'`).length;
+  expect({ urgentSends, blocks }).toEqual({ urgentSends: 1, blocks: 1 });
+});
+
+test("the due watchers are read a second time only after a digest step with work", async () => {
+  const reads = spyOn(watchersDb, "getWatchersDueNow");
+  await dueWork();
+  await runSchedulerTick(api, config, ON);
+  const without = reads.mock.calls.length;
+  await holdOne();
+  await runSchedulerTick(api, config, ON);
+  const withWork = reads.mock.calls.length - without;
+  reads.mockRestore();
+  expect({ without, withWork }).toEqual({ without: 1, withWork: 2 });
 });
 
 test("a database error in the step stops nothing else", async () => {
