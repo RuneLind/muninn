@@ -166,7 +166,9 @@ const pastMap = (runAtMs: number) =>
     version: 1, wiki: PAST, runAtMs, model: "test-model",
     coverage: { sessionsSinceMs: runAtMs - 8 * DAY, sessionsAsOfMs: runAtMs, touchWindowDays: 28, activePages: 1, threads: 0, logEntries: 0, digestChars: 1, warnings: [] },
     summary: "", themes: [], needsYou: [], loose: [],
-    efforts: [{ id: "kite", name: "Kite work", aliases: [], oneLine: "Flying.", state: "active", pages: [{ id: "plans/kite.md", role: "plan" }], why: "", confidence: 0.9, next: "", related: [], daily: [] }],
+    efforts: [{ id: "kite", name: "Kite work", aliases: [], oneLine: "Flying.", state: "active", pages: [{ id: "plans/kite.md", role: "plan" }], why: "", confidence: 0.9, next: "", related: [], daily: [] },
+      // Its page is not in the wiki: no heading, until an entry gives it earlier pages.
+      { id: "tent", name: "Tent work", aliases: [], oneLine: "Folded up.", state: "quiet", pages: [{ id: "plans/tent.md", role: "plan" }], why: "", confidence: 0.9, next: "", related: [], daily: [] }],
   });
 const pastEntry = (id: string, name: string, pages: string[], extra: Record<string, unknown> = {}) => ({
   id, name, state: "shipped", oneLine: `About ${name}.`, pages: pages.map((p, i) => ({ id: p, role: i ? "report" : "plan", source: "map" })), ...extra,
@@ -544,6 +546,20 @@ test.describe("Wiki rail: tabs", () => {
     await pageRow(page, "plans/kite-tail.md").locator("[data-rail-effort-jump]").click();
     await expect(tab(page, "efforts")).toHaveAttribute("aria-selected", "true");
     await expect(pageRow(page, "plans/kite-tail.md")).toBeVisible();
+  });
+
+  test("an effort drawn only for its earlier pages: ⓘ opens its summary, and the heading says what it holds", async ({ page }) => {
+    const file = path.join(roots[PAST]!, PAST_FILE);
+    try {
+      await writeFile(file, JSON.stringify({ ...PAST_LIST, entries: [...PAST_LIST.entries, pastEntry("tent", "Tent work", ["plans/moss.md"])] }), "utf8");
+      await open(page, PAST);
+      await page.locator('#wikiList [data-rail-lens="all"]').click();
+      await effortRow(page, "tent").locator(".wiki-effort-info").click();
+      await expect(page.locator("#wikiEffortPop")).toContainText("Folded up.");
+      await expect(effortRow(page, "tent").locator(".wiki-effort-meta")).toContainText("1 earlier page");
+    } finally {
+      await writeFile(file, JSON.stringify(PAST_LIST), "utf8");
+    }
   });
 
   test("a rewrite of the earlier list alone is on screen after a listing refresh, and a broken one says so", async ({ page }) => {

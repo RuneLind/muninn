@@ -929,7 +929,7 @@ export function renderList(cause: "storage" | "local" = "local"): void {
   // flattens every group).
   const efforts = setRailEfforts(effortsGrouped() && !deps.filters.q.trim() ? railEffortsIndex(now, deps.allPages(), deps.withWiki, renderList) : null);
   const earlier = efforts ? railEarlierNow(deps.allPages()) : null;
-  setRailEarlierEfforts(earlier?.earlier ?? null);
+  setRailEarlierEfforts(earlier?.earlier ?? null, earlier?.within ?? null);
   const railInput = railInputFor(
     {
       allPages: deps.allPages(),

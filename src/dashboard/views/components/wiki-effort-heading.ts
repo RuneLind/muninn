@@ -18,8 +18,8 @@ import type { WikiListing } from "./wiki-filter.ts";
 /** The effort index the last paint folded Activity by. */
 let railEfforts: Map<string, RailEffort> | null = null;
 
-/** The earlier efforts that paint drew beside it (rail tabs PR 2). */
-let railEarlierEfforts: ReadonlyMap<string, RailEffort> | null = null;
+/** What that paint drew of the earlier list beside it (rail tabs PR 2). */
+let railEarlierEfforts: readonly (ReadonlyMap<string, RailEffort> | null)[] = [];
 
 /** Record the index a paint folds by (null: no folds). Returns it. */
 export function setRailEfforts(index: Map<string, RailEffort> | null): Map<string, RailEffort> | null {
@@ -27,8 +27,10 @@ export function setRailEfforts(index: Map<string, RailEffort> | null): Map<strin
   return index;
 }
 
-export function setRailEarlierEfforts(index: ReadonlyMap<string, RailEffort> | null): void {
-  railEarlierEfforts = index;
+/** `earlier`: the efforts that left the map. `within`: the living efforts with
+ *  earlier pages, one of which can be drawn with no page in the main index. */
+export function setRailEarlierEfforts(earlier: ReadonlyMap<string, RailEffort> | null, within: ReadonlyMap<string, RailEffort> | null): void {
+  railEarlierEfforts = [earlier, within];
 }
 
 /** Whether the last paint drew an effort fold: the ACTIVITY heading's lens
@@ -52,7 +54,7 @@ export function railEffortsThemes(): boolean {
 
 /** The effort with this id as the last paint drew it, or null. */
 export function railEffortById(id: string): RailEffort | null {
-  for (const index of [railEfforts, railEarlierEfforts]) for (const e of index?.values() ?? []) if (e.id === id) return e;
+  for (const index of [railEfforts, ...railEarlierEfforts]) for (const e of index?.values() ?? []) if (e.id === id) return e;
   return null;
 }
 
@@ -85,7 +87,10 @@ export function effortHeadingHtml(
   const moves = effortNeedsOpen(effort, done);
   // An earlier effort says its day in its state, so the age cell stays empty.
   const age = effort.earlier ? "" : formatRailAge(now - entry.ageMs, now);
-  const n = members.length;
+  // Drawn only for the pages under «Earlier in this effort»: those are what the
+  // count and the age are about.
+  const past = entry.earlierOnly;
+  const n = past ?? members.length;
   // A themes map names its words as the card does: a theme, Worth a look.
   const theme = effort.kind === "themes";
   const what = theme ? "theme" : "effort";
@@ -93,7 +98,8 @@ export function effortHeadingHtml(
     entry.forcedOpen ? ctx.forcedWhy : "Open or close",
     effort.name,
     ...(moves > 0 ? [`✋ ${moves} in ${theme ? "Worth a look" : "Needs you"}`] : []),
-    ...(age ? [`${entry.members.length ? "newest page" : "newest pinned page"} drawn here ${age === "now" ? "just now" : age + " ago"}`] : []),
+    ...(age && past ? [`newest earlier page ${age === "now" ? "just now" : /^\d{4}-/.test(age) ? `on ${age}` : `${age} ago`}`] : []),
+    ...(age && !past ? [`${entry.members.length ? "newest page" : "newest pinned page"} drawn here ${age === "now" ? "just now" : age + " ago"}`] : []),
   ];
   const toggleTitle = `${why[0]}: ${why.slice(1).join(" · ")}`;
   const sep = '<span class="wiki-rollup-sep"> ·</span>';
@@ -106,7 +112,7 @@ export function effortHeadingHtml(
   }
   const parts = [
     effortStateHtml(effort, "wiki-rollup-part "),
-    `<span class="wiki-rollup-part">${n} page${n === 1 ? "" : "s"}</span>`,
+    `<span class="wiki-rollup-part">${n} ${past ? "earlier " : ""}page${n === 1 ? "" : "s"}</span>`,
     ...roll.parts.map(
       (p) => `<span class="wiki-rollup-part${p.word === "shipped" || p.word === "in-flight" ? " s-" + p.word : ""}">${p.n} ${esc(p.word)}</span>`,
     ),

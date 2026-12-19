@@ -10,7 +10,7 @@ import { railInputFor, type RailViewer, type RailWikiFacts } from "./wiki-rail-i
 import { buildRail, capFolds, EARLIER_FOLDS_MAX, EFFORT_FOLDS_MAX, FOLDS_MAX, FOLDS_READ_MAX, toggleFold, type RailEntry, type RailModel } from "./wiki-recents.ts";
 import { earlierFoldKeys, earlierInFoldKeys, orderRailEfforts, railEarlierOf, railEffortIndex, type RailEffort } from "./wiki-effort-rail.ts";
 import { DEFAULT_ACTIVITY_WEIGHTS } from "./wiki-activity-rank.ts";
-import { earlierInHtml, effortHeadingHtml } from "./wiki-effort-heading.ts";
+import { earlierInHtml, effortHeadingHtml, railEffortById, setRailEarlierEfforts, setRailEfforts } from "./wiki-effort-heading.ts";
 import { effortPopoverHtml } from "./wiki-effort-popover.ts";
 import { railEarlierErrorHtml, railEffortChipHtml } from "./wiki-rail-tabs-view.ts";
 import type { EarlierList } from "../../../wiki/work-map/earlier.ts";
@@ -332,6 +332,64 @@ describe("what is easy to lose", () => {
     // Nor does it date its parent: the fence's row keeps its own signal.
     const fence = (pp: WikiListing[]) => of(rail({ tab: "efforts", openFolds: open }, facts(pp)), "row").find((r) => r.page.relPath === "plans/fence.mdx")!.activity;
     expect(fence(change({ "plans/late.mdx": { parent: "plans/fence.mdx" } }))).toEqual(fence(PAGES));
+  });
+});
+
+describe("an effort drawn only for its earlier pages", () => {
+  // fence's own page is gone from the wiki; its entry holds two that are not.
+  const pages = PAGES.filter((p) => p.relPath !== "plans/fence.mdx");
+  const list: EarlierList = { version: 1, entries: [entry("fence", ["plans/moss.mdx", "archive/water-a.md"]), LIST.entries[1]!], edges: [] };
+  const facts: Partial<RailWikiFacts> = { allPages: pages, efforts: railEffortIndex(MAP, pages, NOW, { folders: true }), earlier: railEarlierOf(MAP, pages, NOW, list) };
+  const heading = (m: RailModel, id: string, summary?: string) => effortHeadingHtml(head(m, id), NOW, new Set(), { href: "/x", forcedWhy: "", summary });
+  const title = (html: string) => /title="(Open or close[^"]*)"/.exec(html)![1];
+  const text = (html: string) => /<small[^>]*>(.*)<\/small>/.exec(html)![1]!.replace(/<[^>]+>/g, "");
+
+  test("every heading both tabs draw answers its ⓘ", () => {
+    // As `renderList` sets them.
+    setRailEfforts(facts.efforts as Map<string, RailEffort>);
+    setRailEarlierEfforts(facts.earlier!.earlier, facts.earlier!.within);
+    const ids = (["efforts", "earlier"] as const).flatMap((tab) => of(rail({ tab }, facts), "effort").map((e) => e.effort.id));
+    expect(ids).toEqual(["shed", "fence", "pond"]);
+    expect(ids.map((id) => railEffortById(id)?.id)).toEqual(ids);
+    expect(railEffortById("fence")!.name).toBe("FENCE");
+    setRailEfforts(null);
+    setRailEarlierEfforts(null, null);
+    expect(railEffortById("fence")).toBeNull();
+  });
+
+  test("its heading says how many earlier pages it holds", () => {
+    const html = heading(rail({ tab: "efforts" }, facts), "fence");
+    expect(text(html)).toStartWith("active · 2 earlier pages");
+    expect(text(html)).not.toContain("0 pages");
+    const one = rail({ tab: "efforts", filters: { ...INERT, folder: "plans" } }, facts);
+    expect(text(heading(one, "fence"))).toStartWith("active · 1 earlier page");
+    expect(text(heading(one, "fence"))).not.toContain("1 earlier pages");
+  });
+
+  test("its age is the newest earlier page's, by name: a relative age, or past 99 days the day", () => {
+    const m = rail({ tab: "efforts" }, facts);
+    expect(title(heading(m, "fence"))).toBe("Open or close: FENCE · newest earlier page 95d ago");
+    const old = rail({ tab: "efforts", filters: { ...INERT, folder: "archive" } }, facts);
+    expect(title(heading(old, "fence"))).toBe("Open or close: FENCE · newest earlier page on 2026-09-08");
+    const pinned = rail({ tab: "efforts", pins: ["plans/moss.mdx", "archive/water-a.md"] }, facts);
+    expect(title(heading(pinned, "fence"))).toBe("Open or close: FENCE · newest earlier page 95d ago");
+  });
+
+  test("the same when a facet hides its own pages, and when its earlier pages are pinned", () => {
+    const typed = PAGES.map((p) => (p.relPath === "plans/rake.mdx" ? { ...p, type: "report" } : p));
+    const m = rail({ tab: "efforts", filters: { ...INERT, type: "report" } }, { allPages: typed, efforts: railEffortIndex(MAP, typed, NOW, { folders: true }), earlier: railEarlierOf(MAP, typed, NOW, LIST) });
+    expect(text(heading(m, "shed"))).toStartWith("active · 1 earlier page");
+    const pinned = rail({ tab: "efforts", pins: ["plans/moss.mdx", "archive/water-a.md"] }, facts);
+    expect(text(heading(pinned, "fence"))).toStartWith("active · 2 earlier pages");
+  });
+
+  test("an effort with pages of its own, or only pinned ones, reads as before", () => {
+    const own = heading(rail({ tab: "efforts" }), "shed");
+    expect(text(own)).toStartWith("active · 2 pages");
+    expect(title(own)).toBe("Open or close: SHED · newest page drawn here 1d ago");
+    const ghosts = heading(rail({ tab: "efforts", pins: ["plans/shed.mdx", "plans/shed/notes.md"] }), "shed");
+    expect(text(ghosts)).toStartWith("active · 2 pages");
+    expect(title(ghosts)).toBe("Open or close: SHED · newest pinned page drawn here 1d ago");
   });
 });
 

@@ -1407,7 +1407,11 @@ export type RailEntry =
        *  ghost rows here when the fold is open (the series rule). Absent
        *  (never `[]`) when none. */
       ghosts?: WikiListing[];
-      /** The newest member's age; a ghost-only fold's newest ghost. */
+      /** How many pages «Earlier in this effort» holds, set only when they are
+       *  all this fold has here: no member and no ghost (rail tabs PR 2). */
+      earlierOnly?: number;
+      /** The newest member's age; a ghost-only fold's newest ghost; with
+       *  `earlierOnly`, the newest earlier page's. */
       ageMs: number;
       folded: boolean;
       /** Open because the reader is on a page inside it (or a Jira filter). */
@@ -2522,6 +2526,7 @@ export function buildRail(input: RailInput): RailModel {
   const emitEffort = (b: { effort: RailEffort; rows: ActivityRow[] }, sub = false): void => {
     const draw = effortDraws.get(b.effort.id)!;
     const { drawn, ghosts } = draw;
+    const within = withinDraws.get(b.effort.id);
     const foldKey = normalizeFoldKey(effortFoldKey(b.effort.id));
     const defaultsOpen = effortDefaultOpen.has(b.effort.id);
     const forcedHere = !!input.expandAll || forcedEffortId === b.effort.id;
@@ -2536,6 +2541,7 @@ export function buildRail(input: RailInput): RailModel {
       toggleKey: defaultsOpen ? closedFoldKey(foldKey) : foldKey,
       members: drawn,
       ...(ghosts.length ? { ghosts } : {}),
+      ...(within && !drawn.length && !ghosts.length ? { earlierOnly: within.drawn.length + within.ghosts.length } : {}),
       ageMs: effortAge(b.effort.id),
       folded: !expanded,
       ...(forcedHere ? { forcedOpen: true } : {}),
@@ -2551,7 +2557,6 @@ export function buildRail(input: RailInput): RailModel {
     // `SERIES_HOST_MIN_PCT` of, after the rows and «+N more», before the
     // ghosts. `effortSeries` is filled below, before the first fold is emitted.
     for (const g of effortSeries.get(b.effort.id) ?? []) emitSeries(g, effortSec, { inEffort: b.effort });
-    const within = withinDraws.get(b.effort.id);
     if (within) emitEarlierIn(b.effort, within);
     emitGhosts(ghosts, effortSec);
     if (sub) for (const e of entries.slice(bodyFrom)) (e as { inSub?: true }).inSub = true;
