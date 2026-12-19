@@ -23,7 +23,7 @@
  * remainder, superseded) is `closed`; everything else is `open`.
  */
 import type { AuthMode } from "../auth/mode.ts";
-import { readerFencedLines, stripFactWrappers, type Block, type ListBlock, type ListChild } from "./markdown-ast.ts";
+import { listItemLines, readerFencedLines, stripFactWrappers, type Block, type ListBlock, type ListChild } from "./markdown-ast.ts";
 import { parseLogItem } from "./genre-lists.ts";
 import { maskLineCodeSpans } from "./code-spans.ts";
 import { isCalendarDay, isDayFirstDate } from "./calendar-day.ts";
@@ -390,16 +390,32 @@ export function decisionLogEntries(blocks: Block[]): DecisionLogEntry[] {
     if (b.name !== "DecisionLog") return;
     for (const child of b.children) {
       if (child.type !== "ul" && child.type !== "ol") continue;
+      const lines = listItemLines(child);
       child.items.forEach((item, k) => {
         const p = parseLogItem(item);
         if (!p.id) return;
         const nested: string[] = [];
         nestedProse(child.nested?.[k], nested);
-        out.push({ id: p.id, itemText: p.text, text: [p.text, ...nested].join("\n\n"), dim: p.dim });
+        const entry: DecisionLogEntry = { id: p.id, itemText: p.text, text: [p.text, ...nested].join("\n\n"), dim: p.dim };
+        const line = lines?.[k]?.[0];
+        if (line !== undefined) ENTRY_LINES.set(entry, line);
+        out.push(entry);
       });
     }
   });
   return out;
+}
+
+/** Each entry's item line: the 0-based line, in the text `parseBlocks` was
+ *  given, the item starts on (`listItemLines`). A side table, not a field, as
+ *  the AST's own line tables are, so every caller that compares entries is
+ *  untouched. */
+const ENTRY_LINES = new WeakMap<DecisionLogEntry, number>();
+
+/** The 0-based source line {@link decisionLogEntries} read `entry` from, or
+ *  undefined when its list was not made by `parseBlocks`. */
+export function decisionLogEntryLine(entry: DecisionLogEntry): number | undefined {
+  return ENTRY_LINES.get(entry);
 }
 
 // ── The closing rule (D6) ───────────────────────────────────────────────────

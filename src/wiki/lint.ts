@@ -58,8 +58,8 @@
  * 10b. question-no-lane / question-no-recommendation / question-no-card — the
  *                      card shape: an open `<Question>` no live waiting lane
  *                      holds (`cardsOutsideWaitingLanes`, the reader's own
- *                      D13 pre-pass), an open card `parseRecommendation`
- *                      reads no recommendation in, and, on a `proposed` or
+ *                      D13 pre-pass), an open card decision triage shows
+ *                      no recommendation for (`cardRecommendation`), and, on a `proposed` or
  *                      `in-flight` plan, an open `O`/`S` DecisionLog item
  *                      with no card. Rules: `checkCardShape`.
  * 11. decision-first-sentence / status-row-long — the top of a report page:
@@ -239,12 +239,14 @@ import {
   parseQuestionAttrs,
   parseQuestionPage,
   parseQuestionsTo,
-  parseRecommendation,
+  decisionLogEntryLine,
   QUESTION_ID_RE,
+  type DecisionLogEntry,
   type QuestionPage,
   type QuestionState,
 } from "../format/question.ts";
 import { unclosedCards, type UnclosedCard } from "../format/question-unclosed.ts";
+import { cardRecommendation, triageQuestionPage } from "./card-recommendation.ts";
 import { normalizeRoleKey } from "../format/lane-roles.ts";
 import { CASE_STATUSES, parseCaseLabels } from "../format/case-board.ts";
 import type { Block } from "../format/markdown-ast.ts";
@@ -831,10 +833,11 @@ const CARD_PLAN_STATUSES: ReadonlySet<string> = new Set(["proposed", "in-flight"
 
 /**
  * Check 10b — the card shape: an open `<Question>` no live waiting lane holds
- * (`question-no-lane`, the reader's own D13 pre-pass), an open card whose body
- * gives no recommendation the reader can read (`question-no-recommendation`,
- * `parseRecommendation`), and, on a `proposed` or `in-flight` plan, an open
- * `O`/`S` DecisionLog item with no card of its id (`question-no-card`). "Open"
+ * (`question-no-lane`, the reader's own D13 pre-pass), an open card decision
+ * triage shows no recommendation for (`question-no-recommendation`,
+ * `cardRecommendation` over triage's unparked parse), and, on a `proposed` or
+ * `in-flight` plan, an open `O`/`S` DecisionLog item with no card of its id
+ * (`question-no-card`, its line the one the parser read the entry from). "Open"
  * is the state the card and check 10 read (`parseQuestionPage`), over the page
  * as the reader parses it (links parked), one parse for all three findings.
  */
@@ -849,12 +852,18 @@ function checkCardShape(page: PageTextRef, rawContent: string): LintFinding[] {
   // so line numbers hold and a tag's id reads as the parse reads it.
   const rawLines = rawContent.split("\n");
   const bodyLines = body.split("\n");
-  const lines = [...rawLines.slice(0, rawLines.length - bodyLines.length), ...bodyLines];
+  const frontLines = rawLines.length - bodyLines.length;
+  const lines = [...rawLines.slice(0, frontLines), ...bodyLines];
   const findings: LintFinding[] = [];
   // A message quotes an id or a choice as written: each parked link put back.
   const unpark = (text: string) => text.replace(/\x00WIKIPAGELINK(\d+)\x00/g, (m, i: string) => links[Number(i)] ?? m);
   const push = (check: LintCheck, message: string, line?: number) =>
     findings.push({ check, relPath: page.relPath, message: unpark(message), ...(line ? { line } : {}) });
+  // A log entry's line: where the parser read it, in the body, moved past the frontmatter.
+  const entryLine = (e: DecisionLogEntry) => {
+    const at = decisionLogEntryLine(e);
+    return at === undefined ? undefined : frontLines + at + 1;
+  };
   const isOpen = (id: string) => (parsed.states.get(id)?.kind ?? "open") === "open";
   // Each card's line: the Nth card of an id on the Nth tag line carrying it.
   const blockLines = questionLines(parsed.questions, questionTagLines(lines));
@@ -874,11 +883,17 @@ function checkCardShape(page: PageTextRef, rawContent: string): LintFinding[] {
         linesById.get(site.id)?.[site.nth],
       );
     }
+    // Which cards are open is the reader's (the parked parse); whether one
+    // shows a recommendation is triage's, which reads the page unparked, so a
+    // choice and a recommendation written as the same link still match.
+    let triage: QuestionPage | undefined;
     const seen = new Set<string>();
     for (const q of parsed.questions) {
       if (q.id === null || seen.has(q.id)) continue;
       seen.add(q.id);
-      if (!isOpen(q.id) || parseRecommendation(q.body, q.choices) !== null) continue;
+      if (!isOpen(q.id)) continue;
+      triage ??= triageQuestionPage(rawContent).page;
+      if (cardRecommendation(triage, unpark(q.id)) !== null) continue;
       const why = q.choices.length
         ? `no **Recommendation:** or **Anbefaling:** in its body opens with one of its choices (${q.choices.join(", ")})`
         : "it has no choices=, so no recommendation can name one";
@@ -896,29 +911,11 @@ function checkCardShape(page: PageTextRef, rawContent: string): LintFinding[] {
       push(
         "question-no-card",
         `open question ${e.id} in the DecisionLog has no <Question id="${e.id}"> card, so it cannot be answered on the page; add one, or close the item`,
-        logItemLine(lines, e.id),
+        entryLine(e),
       );
     }
   }
   return findings;
-}
-
-/** The line of the first list item outside code, between a `<DecisionLog>`
- *  open tag and its close, that opens with `**id**`: a lane item above the log
- *  naming the same id is not the log item. */
-function logItemLine(lines: readonly string[], id: string): number | undefined {
-  const fenced = fencedLineMask(lines);
-  const esc = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const re = new RegExp(`^\\s*(?:[-*+]|\\d+[.)])\\s+(?:~~)?\\*\\*${esc}\\*\\*`);
-  let inLog = false;
-  for (let i = frontmatterEndLine(lines); i < lines.length; i++) {
-    if (fenced[i]) continue;
-    const t = lines[i]!.trim();
-    if (!inLog && /^<DecisionLog(?:[\s>]|$)/.test(t) && !t.endsWith("/>")) inLog = !t.includes("</DecisionLog>");
-    else if (inLog && t.includes("</DecisionLog>")) inLog = false;
-    else if (inLog && re.test(lines[i]!)) return i + 1;
-  }
-  return undefined;
 }
 
 /** Hours in `FUTURE_DATE_SKEW_MS`, for the finding message (48). */

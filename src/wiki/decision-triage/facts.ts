@@ -9,16 +9,14 @@
  */
 
 import type { WikiAnswerVersion } from "../../db/wiki-answers.ts";
-import { parseBlocks, type Block } from "../../format/markdown-ast.ts";
+import type { Block } from "../../format/markdown-ast.ts";
 import { pageLedgers } from "../../format/pr-ledger.ts";
 import { unclosedCards, type UnclosedCard } from "../../format/question-unclosed.ts";
 import {
   formatQuestionTarget,
   isAskedAuthor,
   namedQuestionIds,
-  parseQuestionPage,
   parseQuestionsTo,
-  parseRecommendation,
   QUESTION_NOT_SURE,
   resolveQuestionTargets,
   type ParsedQuestion,
@@ -26,7 +24,8 @@ import {
 } from "../../format/question.ts";
 import { sha256 } from "../../utils/date-hash.ts";
 import { extractNextMoves, waitOwnerFrom, type PageNextMoves, type WaitOwner } from "../next-moves.ts";
-import { splitFrontmatter, WIKILINK_WITH_LABEL_RE } from "../page-text.ts";
+import { WIKILINK_WITH_LABEL_RE } from "../page-text.ts";
+import { cardRecommendation, triageQuestionPage } from "../card-recommendation.ts";
 import { normalizeRelPath } from "../rel-path.ts";
 import { extractMarkdownLinks, extractWikilinks, parseFrontmatter, readPlanStatus, resolveMarkdownTargets, wikiPageStem, type WikiIndex } from "../store.ts";
 import { cardTokens, cutLine, failureOf, type GitResult, type GitRun, type ResolvedRepo } from "./git.ts";
@@ -192,8 +191,7 @@ export interface PageRead {
 
 export function readPageText(relPath: string, text: string): PageRead {
   const fm = parseFrontmatter(text);
-  const blocks = parseBlocks(splitFrontmatter(text).body);
-  const page = parseQuestionPage(blocks);
+  const { blocks, page } = triageQuestionPage(text);
   const status = readPlanStatus(fm) ?? null;
   const reposRaw = fm.repos;
   const repos = (Array.isArray(reposRaw) ? reposRaw : typeof reposRaw === "string" && reposRaw.trim() ? [reposRaw] : []).map((r) => r.trim()).filter(Boolean);
@@ -447,7 +445,7 @@ export async function gatherCardFacts(ref: CardRef, read: PageRead, view: WikiVi
   const q = read.page.questions.find((x) => x.id === ref.id);
   if (!q) throw new Error(`no card ${ref.id} on the page`);
   const questionHash = sha256(q.hashInput);
-  const recommendation = parseRecommendation(q.body, q.choices);
+  const recommendation = cardRecommendation(read.page, ref.id);
   const owner = waitOwnerFrom({ owner: ctx.owner, ...(ctx.groups ? { groups: ctx.groups } : {}) });
   const { to } = resolveQuestionTargets(q.to, parseQuestionsTo(read.fm.questions_to), ctx.owner);
   const added = await addedCommit(view, read, q, ctx.git);

@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { cardsNoLaneTakes, checkPageText, type LintFinding, type PageTextRef } from "./lint.ts";
 import { questionRenderOptionsFor, renderWikiHtml } from "./render.ts";
+import { readPageText } from "./decision-triage/facts.ts";
+import { decisionLogEntries, parseRecommendation } from "../format/question.ts";
+import { parseBlocks } from "../format/markdown-ast.ts";
+import { stripFrontmatter } from "./store.ts";
 
 // Check 10b, the card shape. The parity half holds `question-no-lane` to the
 // reader: for every synthetic page below, the open cards the check says no
@@ -203,4 +207,70 @@ describe("check 10b reads one parse, the reader's (links parked)", () => {
       expect(f!.message).not.toContain("\x00");
     }
   });
+});
+
+describe("question-no-recommendation: parity with decision triage", () => {
+  // Triage's own path from page text to a card's recommendation, as
+  // `gatherCardFacts` takes it: `readPageText`, the first card of the id,
+  // `parseRecommendation` over its body and choices.
+  const triageRecommendation = (md: string, id: string): string | null => {
+    const q = readPageText("plans/a.mdx", md).page.questions.find((x) => x.id === id);
+    return q ? parseRecommendation(q.body, q.choices) : null;
+  };
+  /** The ids of the cards the reader draws open. */
+  const drawnOpen = (md: string): string[] =>
+    [...render(md).matchAll(/<section\s[^>]*class="[^"]*\bq-open\b[^"]*"[^>]*>/g)].map((m) => /data-question-id="([^"]*)"/.exec(m[0])![1]!);
+  const linkCard = (id: string, recommendation: string) => [`<Question id="${id}" choices="[[x|A]]|B">`, "", "Which one?", "", `**Recommendation:** ${recommendation}`, "", "</Question>", ""];
+  const close = "see [[x|Closed 2026-01-02 (D1)]]";
+  const CASES: Record<string, string> = {
+    "a plain card with a recommendation": page(null, card("O1"), log("- **O1** — q")),
+    "a plain card with none": page(null, card("O1", "Which one?"), log("- **O1** — q")),
+    "a choice and its recommendation as the same wiki link": page(null, linkCard("O1", "[[x|A]]"), log("- **O1** — q")),
+    "a choice as a link, the recommendation as its plain label": page(null, linkCard("O1", "A"), log("- **O1** — q")),
+    "a recommendation in Norwegian": page(null, card("O1", "Hvilken?\n\n**Anbefaling:** B, fordi"), log("- **O1** — q")),
+    "a recommendation that names no choice": page(null, card("O1", "Which one?\n\n**Recommendation:** C"), log("- **O1** — q")),
+    "a close inside a link label in the DecisionLog": page("proposed", card("O1", "Which one?"), log(`- **O1** — q ${close}`, `- **O3** — q ${close}`)),
+    "a card whose id holds a link": page(null, ['<Question id="[[x|O1]]" choices="A|B">', "", "**Recommendation:** A", "", "</Question>", ""], ['<Question id="[[x|O2]]" choices="A|B">', "", "Which?", "", "</Question>", ""], log()),
+  };
+  for (const [name, md] of Object.entries(CASES)) {
+    test(name, () => {
+      const open = drawnOpen(md);
+      expect(open.length).toBeGreaterThan(0);
+      const lint = findings(md, "question-no-recommendation", "proposed").map((f) => /id="([^"]+)"/.exec(f.message)![1]);
+      expect(lint).toEqual(open.filter((id) => triageRecommendation(md, id) === null));
+    });
+  }
+  test("the cases cover both answers", () => {
+    const answers = Object.values(CASES).map((md) => findings(md, "question-no-recommendation").length > 0);
+    expect(answers).toContain(true);
+    expect(answers).toContain(false);
+    expect(findings(CASES["a choice and its recommendation as the same wiki link"]!, "question-no-recommendation")).toEqual([]);
+  });
+});
+
+describe("question-no-card's line is the line of the entry the parser picked", () => {
+  // Frontmatter and a wiki link above the log: the parse runs on the body with
+  // links parked, the line is reported against the raw page.
+  const open = (...parts: string[][]) => page("proposed", ["See [[plans/other|the other plan]] first.", ""], ...parts);
+  const PAGES_2: Record<string, string> = {
+    "a one-line log above a multi-line one": open(["<DecisionLog>- **O2** — first</DecisionLog>", ""], log("- **O2** — second")),
+    "a Fold inside the log above the real item": open(["<DecisionLog>", "", "- **D1** — A decision.", "", "<Fold summary=\"Older\">", "", "- **O2** — folded", "", "</Fold>", "", "- **O2** — real", "", "</DecisionLog>", ""]),
+    "an item the parser reads no id in above the real item": open(log("- **O2**x weird", "- **O2** — real")),
+    "a sub-item above the real top-level item": open(["<DecisionLog>", "", "- **D1** — A decision.", "  - **O2** — nested", "- **O2** — real", "", "</DecisionLog>", ""]),
+    "a lane item above the log": open(moves(lane("waiting", ["- **O2** pick a library"])), log("- **O2** — real")),
+    "a log item in a code fence above the real log": open(["```", "<DecisionLog>", "- **O2** — fenced", "</DecisionLog>", "```", ""], log("- **O2** — real")),
+    "two logs": open(log("- **O1** — other"), log("- **O2** — real")),
+    "a log inside Historic": open(["<Historic since=\"2026-01-01\">", "", ...log("- **O2** — real"), "</Historic>", ""]),
+  };
+  for (const [name, md] of Object.entries(PAGES_2)) {
+    test(name, () => {
+      const first = decisionLogEntries(parseBlocks(stripFrontmatter(md))).find((e) => e.id === "O2")!;
+      const f = findings(md, "question-no-card", "proposed").filter((x) => x.message.includes(" O2 "));
+      expect(f).toHaveLength(1);
+      expect(f[0]!.line).toBeDefined();
+      const at = md.split("\n")[f[0]!.line! - 1]!;
+      expect(at).toContain("**O2**");
+      expect(at).toContain(first.itemText);
+    });
+  }
 });
