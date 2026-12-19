@@ -124,7 +124,7 @@ export async function buildPrompt(opts: BuildPromptOptions): Promise<PromptBuild
   if (relevantMemories.length > 0) contextParts.push(formatMemories(relevantMemories));
   if (activeGoals.length > 0) contextParts.push(formatGoals(activeGoals));
   if (scheduledTasks.length > 0) contextParts.push(formatScheduledTasks(scheduledTasks));
-  if (recentAlerts.length > 0) contextParts.push(formatAlerts(recentAlerts));
+  if (recentAlerts.length > 0) contextParts.push(formatAlerts(recentAlerts, DIGEST_CONTENT_MAX));
 
   // Placed last so it sits closest to the user turn, where instruction-following
   // is best.
@@ -241,17 +241,20 @@ export function formatScheduledTasks(tasks: ScheduledTask[]): string {
 
 /** Max chars of a single alert's content injected into the prompt. */
 const ALERT_CONTENT_MAX = 300;
+/** The same for a `watcher:digest` row in a chat turn: one row holds a third of a day's alerts. */
+const DIGEST_CONTENT_MAX = 2000;
 
 /** Truncate at a word boundary within the cap and append an ellipsis. */
-function truncateAlertContent(content: string): string {
-  if (content.length <= ALERT_CONTENT_MAX) return content;
-  const slice = content.slice(0, ALERT_CONTENT_MAX);
+function truncateAlertContent(content: string, max: number): string {
+  if (content.length <= max) return content;
+  const slice = content.slice(0, max);
   const lastSpace = slice.lastIndexOf(" ");
   const cut = lastSpace > 0 ? slice.slice(0, lastSpace) : slice;
   return `${cut.trimEnd()}…`;
 }
 
-export function formatAlerts(alerts: AlertMessage[]): string {
+/** `digestMax` is the cut of a digest row; the briefing leaves it at every alert's. */
+export function formatAlerts(alerts: AlertMessage[], digestMax = ALERT_CONTENT_MAX): string {
   const items = alerts
     .map((a) => {
       const time = new Date(a.timestamp).toLocaleTimeString("en-US", {
@@ -261,7 +264,7 @@ export function formatAlerts(alerts: AlertMessage[]): string {
         timeZone: "Europe/Oslo",
       });
       const type = a.source.replace(/^(watcher|task|goal):/, "");
-      return `- [${time}] ${type}: ${truncateAlertContent(a.content)}`;
+      return `- [${time}] ${type}: ${truncateAlertContent(a.content, a.source === "watcher:digest" ? digestMax : ALERT_CONTENT_MAX)}`;
     })
     .join("\n");
   return `Recent proactive messages sent to user (last 24h):\n${items}`;

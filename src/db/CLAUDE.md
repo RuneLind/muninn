@@ -94,7 +94,7 @@ A transaction that locks rows in more than one of these tables, or several rows 
 
 ## Chat-text retention (chat-text-retention.ts)
 
-With `CHAT_TEXT_RETENTION_DAYS` set, the hourly cleanup (`src/scheduler/retention-cleanup.ts`) deletes by `created_at`: every `messages` row, the `message_in`/`message_out` rows of `activity_log`, and `jira_drafts`. It also sets `search_signals.query` to NULL, by when the search ran (`span_started_at`, else `created_at`); that row stays for its numbers, and because a deleted one would be harvested again while its trace exists. The chat state in memory drops its old messages too. Unset does none of this. A thread keeps its row and opens empty.
+With `CHAT_TEXT_RETENTION_DAYS` set, the hourly cleanup (`src/scheduler/retention-cleanup.ts`) deletes by `created_at`: every `messages` row, the `message_in`/`message_out` rows of `activity_log`, and `jira_drafts`. Sent and failed `held_alerts` rows go by `queued_at`, after this window or 90 days, whichever is shorter. It also sets `search_signals.query` to NULL, by when the search ran (`span_started_at`, else `created_at`); that row stays for its numbers, and because a deleted one would be harvested again while its trace exists. The chat state in memory drops its old messages too. Unset does none of this, apart from the 90 days of `held_alerts`. A thread keeps its row and opens empty.
 
 `src/scheduler/chat-text-guard.test.ts` plants a marker through the real writers and searches every column of every table after a sweep. Its `KEPT` list names each column that may still hold chat text; a new writer of chat text goes into its `plant()`.
 
@@ -120,7 +120,7 @@ Not deleted by the window, and able to carry chat text. The last column: can an 
 | `scheduled_tasks` | `title`, `prompt`, until the task is removed | no |
 | `interest_profiles.profile` | distilled from goals and memories; overwritten, never deleted | no |
 | `wiki_discuss_turns` | `question`, `answer`, and `selection` (the page text asked about) | no |
-| `held_alerts` | `sender`, `subject`, `headline`, `body`: the watcher alert a digest message is built from; never deleted | no |
+| `held_alerts` | `sender`, `subject`, `headline`, `body`: the watcher alert a digest message is built from. Sent and failed rows go 90 days after they were queued, or after the window when that is shorter; an open row stays until it is sent or fails | no |
 | `threads` | `name`, `description`, as long as the thread | yes |
 | `dev_run_events.text`, `dev_run_handoffs.last_message` | a peer agent's notes | no |
 | `research_citations.question`, no thread | asked on `/research` or a wiki's Ask; never deleted | no |
@@ -188,7 +188,7 @@ Test files are co-located: `messages.test.ts`, `memories.test.ts`, `threads.test
 | `goals` | user_id, bot_name, title, status, deadline | Active goal tracking |
 | `scheduled_tasks` | user_id, bot_name, schedule_hour/minute/days/interval_ms | Cron or interval scheduling |
 | `watchers` | user_id, bot_name, interval_ms, last_notified_ids | Background monitors with dedup |
-| `held_alerts` | bot_name, user_id, watcher_id, alert_id, claimed_at, sent_at, failed_at, placement | Watcher alerts waiting for a digest (migration 099), unique on (watcher_id, alert_id). Nothing writes it yet |
+| `held_alerts` | bot_name, user_id, watcher_id, alert_id, claimed_at, sent_at, failed_at, placement | Watcher alerts waiting for a digest (migration 099), unique on (watcher_id, alert_id). Written by `runWatchers`, sent by `src/watchers/digest-sender.ts` |
 | `traces` | id, parent_id, name, attributes (JSONB) | Span hierarchy for request tracing |
 | `connectors` | id, name, connector_type, model, base_url, effort | Named AI connector configurations, unique on (type, model, base_url, effort) with NULLs as `''`. The boot seed (`ensureCopilotConnector`) and `scripts/seed-connectors.ts` insert only `WHERE NOT EXISTS` a row with the same type, model and base_url at ANY effort, so a user's effort on a seeded row does not grow a NULL-effort twin; a user can still create effort variants. `effort` (migration 084) overrides the bot's on a thread pinned to the connector; `thinking_max_tokens` is ignored on adaptive-thinking models |
 

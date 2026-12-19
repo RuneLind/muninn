@@ -222,6 +222,8 @@ export interface BotConfig {
   /** Auto-commit config for programmatic wiki writes (per-bot config.json
    *  `wikiAutoCommit` block). See `src/wiki/commit.ts`. */
   wikiAutoCommit?: WikiAutoCommitConfig;
+  /** Hold watcher alerts and send them as one digest per slot; absent sends each at once. */
+  alertDigest?: AlertDigestConfig;
 }
 
 /** Per-bot auto-commit config for programmatic wiki writes (gardener apply,
@@ -232,6 +234,11 @@ export interface BotConfig {
 export interface WikiAutoCommitConfig {
   push?: boolean;
   catalogKinds?: string[];
+}
+
+/** `slots` are "HH:MM" in each owner's time zone, sorted and distinct, never empty after discovery. */
+export interface AlertDigestConfig {
+  slots: string[];
 }
 
 export interface PromptVariant {
@@ -746,6 +753,28 @@ function validateWikiAutoCommitConfig(settings: Record<string, unknown>, botName
   }
 }
 
+/** Validate the `alertDigest` block: bad times are dropped, and with none left the key
+ *  goes, so a typo sends alerts at once instead of holding them for no slot. */
+function validateAlertDigestConfig(settings: Record<string, unknown>, botName: string): void {
+  const value = settings.alertDigest;
+  if (value === undefined) return;
+  const raw = (value as { slots?: unknown } | null)?.slots;
+  const listed: unknown[] = Array.isArray(raw) ? raw : [];
+  const slots = listed.filter((s): s is string => typeof s === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(s));
+  if (slots.length < listed.length) {
+    log.warn('Bot "{name}" config.json field "alertDigest.slots" has invalid time(s) {bad}, dropping them (write "HH:MM")', {
+      name: botName,
+      bad: listed.filter((s) => !slots.includes(s as string)).map((s) => JSON.stringify(s)).join(", "),
+    });
+  }
+  if (slots.length === 0) {
+    log.warn('Bot "{name}" config.json field "alertDigest" has no valid slot: digests are off and alerts go out at once', { name: botName });
+    delete settings.alertDigest;
+    return;
+  }
+  settings.alertDigest = { slots: [...new Set(slots)].sort() };
+}
+
 /**
  * The directory bot discovery walks — the checkout's `bots/` unless
  * `MUNINN_BOTS_DIR` names another one.
@@ -947,7 +976,7 @@ function discoverBotsInternal(opts: { requireTokens: boolean }): BotConfig[] {
       try {
         botSettings = JSON.parse(readFileSync(configJsonPath, "utf-8"));
         // Warn about unknown keys to catch typos
-        const knownKeys = new Set(["connector", "haikuBackend", "model", "thinkingMaxTokens", "effort", "timeoutMs", "restrictedTools", "channelListening", "serena", "baseUrl", "showWaterfall", "componentAnswers", "contextWindow", "hivemind", "mcpStatus", "wikiDir", "wikiCollections", "wikiSynthesisBot", "gardener", "wikiAutoCommit"]);
+        const knownKeys = new Set(["connector", "haikuBackend", "model", "thinkingMaxTokens", "effort", "timeoutMs", "restrictedTools", "channelListening", "serena", "baseUrl", "showWaterfall", "componentAnswers", "contextWindow", "hivemind", "mcpStatus", "wikiDir", "wikiCollections", "wikiSynthesisBot", "gardener", "wikiAutoCommit", "alertDigest"]);
         const unknownKeys = Object.keys(botSettings).filter((k) => !knownKeys.has(k));
         if (unknownKeys.length > 0) {
           const hint = unknownKeys.includes("prompts")
@@ -970,6 +999,7 @@ function discoverBotsInternal(opts: { requireTokens: boolean }): BotConfig[] {
         validateScalarField(botSettings, "componentAnswers", "boolean", name);
         validateGardenerConfig(botSettings, name);
         validateWikiAutoCommitConfig(botSettings, name);
+        validateAlertDigestConfig(botSettings, name);
       } catch (e) {
         log.warn("Failed to parse {path}: {error}", { path: configJsonPath, error: String(e) });
       }
@@ -1045,6 +1075,7 @@ function discoverBotsInternal(opts: { requireTokens: boolean }): BotConfig[] {
       defaultKnowledgeCollections,
       gardener: botSettings.gardener as GardenerConfig | undefined,
       wikiAutoCommit: botSettings.wikiAutoCommit as WikiAutoCommitConfig | undefined,
+      alertDigest: botSettings.alertDigest as AlertDigestConfig | undefined,
     });
 
     const configParts: string[] = [];

@@ -1511,12 +1511,23 @@ async function runDigest(
 
 // --- Alert builders ---
 
+/** A release title is often only a version, so its line in a digest names the source too. GitHub
+ *  titles the feed "Release notes from <repo>". */
+function headlineOf(c: Candidate): string {
+  if (candidateKind(c.url) !== "release") return c.label;
+  const source = c.sourceLabel.replace(/^Release notes from /i, "");
+  const words = (s: string) => ` ${s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
+  return words(c.label).includes(words(source)) ? c.label : `${source} ${c.label}`;
+}
+
 function toPlainAlert(c: Candidate): WatcherAlert {
   return {
     id: c.id,
     source: "anthropic",
     sender: c.sourceLabel,
     subject: c.label,
+    headline: headlineOf(c),
+    url: c.url,
     summary: `**${c.sourceLabel}** — ${c.label}\n${c.url}`,
     urgency: "low",
   };
@@ -1532,6 +1543,9 @@ function toGatedAlert(c: Candidate, score: GateScore): WatcherAlert {
     source: "anthropic",
     sender: c.sourceLabel,
     subject: c.label,
+    headline: headlineOf(c),
+    url: c.url,
+    score: score.score,
     summary,
     urgency: score.score >= 0.85 ? "high" : score.score >= 0.6 ? "medium" : "low",
   };

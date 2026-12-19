@@ -47,6 +47,7 @@ function recordingDeps(overrides: Partial<Record<keyof RetentionCleanupDeps, () 
     cleanupOldSnapshots: make("cleanupOldSnapshots"),
     cleanupThreadCitations: make("cleanupThreadCitations"),
     cleanupOldStaleVerdicts: make("cleanupOldStaleVerdicts"),
+    cleanupOldHeldAlerts: make("cleanupOldHeldAlerts"),
     cleanupOldMessages: make("cleanupOldMessages"),
     cleanupOldMessageActivity: make("cleanupOldMessageActivity"),
     cleanupOldJiraDrafts: make("cleanupOldJiraDrafts"),
@@ -69,7 +70,7 @@ describe("runRetentionCleanup", () => {
   test("harvests before the trace delete, then snapshots and citations, with the configured windows", async () => {
     const { deps, calls, args } = recordingDeps();
     await runRetentionCleanup(CONFIG, deps);
-    expect(calls).toEqual(["harvestSearchSignals", "cleanupOldTraces", "cleanupOldSnapshots", "cleanupThreadCitations", "cleanupOldStaleVerdicts"]);
+    expect(calls).toEqual(["harvestSearchSignals", "cleanupOldTraces", "cleanupOldSnapshots", "cleanupThreadCitations", "cleanupOldStaleVerdicts", "cleanupOldHeldAlerts"]);
     expect(args.cleanupOldTraces).toBe(7);
     expect(args.cleanupOldSnapshots).toEqual({ chatDays: 3, captureDays: 90 });
     expect(args.cleanupThreadCitations).toBe(7);
@@ -84,6 +85,7 @@ describe("runRetentionCleanup", () => {
       cleanupOldSnapshots: async (_w, opts) => ((seen.snapshots = opts), 0),
       cleanupThreadCitations: async (_d, opts) => ((seen.citations = opts), 0),
       cleanupOldStaleVerdicts: async (_d, opts) => ((seen.verdicts = opts), 0),
+      cleanupOldHeldAlerts: async (_d, opts) => ((seen.held = opts), 0),
       cleanupOldMessages: async (_d, opts) => ((seen.messages = opts), 0),
       cleanupOldMessageActivity: async (_d, opts) => ((seen.activity = opts), 0),
       cleanupOldJiraDrafts: async (_d, opts) => ((seen.drafts = opts), 0),
@@ -93,7 +95,7 @@ describe("runRetentionCleanup", () => {
     const bound = { statementTimeoutMs: RETENTION_CLEANUP_STATEMENT_TIMEOUT_MS };
     // The deletes also get the stop flag, checked between their batches.
     const withStop = { ...bound, shouldStop: expect.any(Function) };
-    expect(seen).toEqual({ harvest: bound, traces: withStop, snapshots: withStop, citations: withStop, verdicts: withStop, messages: withStop, activity: withStop, drafts: withStop, questions: withStop });
+    expect(seen).toEqual({ harvest: bound, traces: withStop, snapshots: withStop, citations: withStop, verdicts: withStop, held: withStop, messages: withStop, activity: withStop, drafts: withStop, questions: withStop });
     expect(RETENTION_CLEANUP_STATEMENT_TIMEOUT_MS).toBe(300_000);
   });
 
@@ -105,7 +107,7 @@ describe("runRetentionCleanup", () => {
       },
     });
     await runRetentionCleanup(CONFIG, deps);
-    expect(calls).toEqual(["harvestSearchSignals", "cleanupOldTraces", "cleanupOldSnapshots", "cleanupThreadCitations", "cleanupOldStaleVerdicts"]);
+    expect(calls).toEqual(["harvestSearchSignals", "cleanupOldTraces", "cleanupOldSnapshots", "cleanupThreadCitations", "cleanupOldStaleVerdicts", "cleanupOldHeldAlerts"]);
     expect(records.some((r) => r.level === "error" && r.properties.error === "harvest boom")).toBe(true);
   });
 
@@ -127,7 +129,7 @@ describe("runRetentionCleanup", () => {
       },
     });
     await runRetentionCleanup(CONFIG, deps);
-    expect(calls).toEqual(["harvestSearchSignals", "cleanupOldTraces", "cleanupOldSnapshots", "cleanupThreadCitations", "cleanupOldStaleVerdicts"]);
+    expect(calls).toEqual(["harvestSearchSignals", "cleanupOldTraces", "cleanupOldSnapshots", "cleanupThreadCitations", "cleanupOldStaleVerdicts", "cleanupOldHeldAlerts"]);
   });
 
   test("a snapshot-delete failure is logged and still runs the citation delete", async () => {
@@ -138,7 +140,7 @@ describe("runRetentionCleanup", () => {
       },
     });
     await runRetentionCleanup(CONFIG, deps);
-    expect(calls).toEqual(["harvestSearchSignals", "cleanupOldTraces", "cleanupOldSnapshots", "cleanupThreadCitations", "cleanupOldStaleVerdicts"]);
+    expect(calls).toEqual(["harvestSearchSignals", "cleanupOldTraces", "cleanupOldSnapshots", "cleanupThreadCitations", "cleanupOldStaleVerdicts", "cleanupOldHeldAlerts"]);
     expect(records.some((r) => r.level === "error" && r.properties.error === "snapshot boom")).toBe(true);
   });
 
@@ -162,14 +164,14 @@ describe("runRetentionCleanup", () => {
     const { deps } = recordingDeps();
     await runRetentionCleanup(CONFIG, deps);
     const lines = records.filter((r) => r.category.includes("retention"));
-    expect(lines.length).toBe(5);
+    expect(lines.length).toBe(6);
     for (const l of lines) expect(l.properties).toEqual({ count: 1 });
   });
 
   test("the boot line names every window, and says when chat text is kept", () => {
     const rest = "Retention cleanup on (hourly): traces and thread citations 7 day(s), chat prompt snapshots 3, capture snapshots 90, stale verdicts 90, ";
-    expect(retentionCleanupBootLine(CONFIG)).toBe(`${rest}chat text off (kept forever)`);
-    expect(retentionCleanupBootLine(WITH_CHAT)).toBe(`${rest}chat text 30`);
+    expect(retentionCleanupBootLine(CONFIG)).toBe(`${rest}held alerts 90, chat text off (kept forever)`);
+    expect(retentionCleanupBootLine(WITH_CHAT)).toBe(`${rest}held alerts 30, chat text 30`);
   });
 
   test("a window that deletes nothing is warned about: 0, or a window on an instance whose cleanup is off", () => {
@@ -199,6 +201,14 @@ describe("runRetentionCleanup", () => {
     const off = recordingDeps();
     await runRetentionCleanup(CONFIG, off.deps);
     expect(off.calls.filter((c) => steps.includes(c))).toEqual([]);
+  });
+
+  test("held alerts go after 90 days, sooner with a shorter chat-text window, never later", async () => {
+    for (const [days, window] of [[null, 90], [30, 30], [365, 90]] as const) {
+      const { deps, args } = recordingDeps();
+      await runRetentionCleanup({ ...CONFIG, chatTextRetention: { days, refused: null } }, deps);
+      expect(args.cleanupOldHeldAlerts).toBe(window);
+    }
   });
 
   test("a failing message delete is logged with its committed count, and the steps after it still run", async () => {
@@ -418,7 +428,7 @@ describe("startRetentionCleanup", () => {
     const second = recordingDeps();
     startRetentionCleanup(CONFIG, { deps: second.deps, firstDelayMs: 0, intervalMs: 60_000 });
     await Bun.sleep(30);
-    expect(second.calls).toEqual(["harvestSearchSignals", "cleanupOldTraces", "cleanupOldSnapshots", "cleanupThreadCitations", "cleanupOldStaleVerdicts"]);
+    expect(second.calls).toEqual(["harvestSearchSignals", "cleanupOldTraces", "cleanupOldSnapshots", "cleanupThreadCitations", "cleanupOldStaleVerdicts", "cleanupOldHeldAlerts"]);
   });
 
   test("the stop waits at most a few seconds for a run in flight", () => {

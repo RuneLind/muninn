@@ -121,6 +121,12 @@ describe("buildBriefingPrompt", () => {
     expect(meta.alertsCount).toBe(1);
   });
 
+  test("cuts a digest row as short as any other alert", async () => {
+    mockGetRecentAlerts.mockResolvedValueOnce([{ source: "watcher:digest", content: "berth ".repeat(400), timestamp: Date.now() }]);
+    const { systemPrompt } = await buildBriefingPrompt(baseTask, persona, "jarvis");
+    expect(systemPrompt.match(/berth/g)!.length).toBe(50); // 300 characters
+  });
+
   test("handles DB errors gracefully", async () => {
     mockSearchMemoriesHybrid.mockRejectedValueOnce(new Error("DB down"));
     mockGetActiveGoals.mockRejectedValueOnce(new Error("DB down"));

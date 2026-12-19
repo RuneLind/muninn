@@ -6,6 +6,7 @@
 import { createHash } from "node:crypto";
 import type { Watcher, WatcherAlert } from "../types.ts";
 import type postgres from "postgres";
+import { assertRetentionWindow, deleteInBatches, type BatchedDeleteOption } from "./batched-delete.ts";
 import { getDb } from "./client.ts";
 
 /** How a sent row was shown: its own line, part of "+N more", or a repeat: the same link is
@@ -85,7 +86,10 @@ export async function holdAlerts(
     // Two holds of the same alerts in different orders would deadlock on the unique key.
     const [found] = await tx`SELECT 1 FROM watchers WHERE id = ${watcher.id} FOR UPDATE`;
     if (!found) throw new Error(`watcher ${watcher.name} is gone: its alerts cannot be held`);
-    return tx`INSERT INTO held_alerts ${tx(rows)} ON CONFLICT (watcher_id, alert_id) DO NOTHING RETURNING alert_id`;
+    // This process's clock, which the digest slots are read from, never the database's: a few seconds
+    // between them would move an alert across a slot. Read after the wait for the lock.
+    const queued = rows.map((r) => ({ ...r, queued_at: new Date() }));
+    return tx`INSERT INTO held_alerts ${tx(queued)} ON CONFLICT (watcher_id, alert_id) DO NOTHING RETURNING alert_id`;
   });
   const held = new Set(added.map((r) => r.alert_id as string));
   return rows.map((r) => ({ alertId: r.alert_id, held: held.delete(r.alert_id) }));
@@ -119,7 +123,7 @@ export async function listOwnersWithDueAlerts(botName: string, before: number): 
 }
 
 /** Take every claimable row queued before `before`, oldest first. A second caller waits
- *  for the row lock, then sees `claimed_at` set and leaves the row. */
+ *  for the row lock, then sees `claimed_at` set and leaves the row: one of them gets the whole digest. */
 export async function claimHeldAlerts(botName: string, userId: string, before: number): Promise<ClaimedAlert[]> {
   const sql = getDb();
   // The database clock, never the caller's slot time: a row claimed twice for one slot gets two claims.
@@ -155,13 +159,14 @@ export async function releaseHeldAlerts(
   return res.count;
 }
 
-/** Close the rows a digest covered, each with its placement. */
-export async function markHeldAlertsSent(rows: readonly (AlertClaim & { placement: AlertPlacement })[]): Promise<number> {
+/** Close the rows a digest covered, each with its placement. `agoMs` is how long ago it was sent:
+ *  a link counts as listed on the day of the send, not of a late write. */
+export async function markHeldAlertsSent(rows: readonly (AlertClaim & { placement: AlertPlacement })[], agoMs = 0): Promise<number> {
   if (rows.length === 0) return 0;
   const sql = getDb();
   const res = await sql`
     WITH mine AS (${ownedRows(rows, sql`h.sent_at IS NULL`, rows.map((r) => r.placement))})
-    UPDATE held_alerts h SET sent_at = now(), placement = mine.placement
+    UPDATE held_alerts h SET sent_at = now() - make_interval(secs => ${agoMs / 1000}), placement = mine.placement
     FROM mine WHERE h.id = mine.id
   `;
   return res.count;
@@ -223,9 +228,127 @@ export async function listAlertUrlsListedSince(botName: string, userId: string, 
   return new Set(rows.map((r) => r.url as string));
 }
 
+/** A failed row as its notice describes it. Rows of one failed digest share `failedAt`. */
+export interface FailedAlert {
+  id: number;
+  watcherType: string;
+  queuedAt: number; // epoch ms
+  failedAt: number; // epoch ms
+  lastError: string | null;
+  /** The send never reported back, so the digest may be on the phone. */
+  unanswered: boolean;
+}
+
+/** One caller's hold on an owner's failed rows while it sends their notice. */
+export interface NoticeReservation {
+  until: number; // epoch ms
+  rows: FailedAlert[];
+  /** How many other rows this call ended: their notice has had its last attempt. */
+  ended: number;
+}
+
+/** The owners of failed rows whose notice is still to be sent, and not reserved now. */
+export async function listOwnersWithFailedAlerts(botName: string): Promise<string[]> {
+  const sql = getDb();
+  const rows = await sql`SELECT DISTINCT user_id FROM held_alerts WHERE bot_name = ${botName} AND ${noticeDue()} ORDER BY user_id`;
+  return rows.map((r) => r.user_id as string);
+}
+
+/** Take an owner's failed rows for `forMs`, so two ticks never both send the notice. A failed row
+ *  is never claimable, so `retry_at` is free to hold the reservation. It counts as an attempt until
+ *  {@link settleFailureNotice} says otherwise, so a sender that dies each time cannot repeat the
+ *  notice for ever: a row that already has `maxAttempts` is ended here instead. */
+export async function reserveFailureNotice(botName: string, userId: string, forMs: number, maxAttempts: number): Promise<NoticeReservation> {
+  const sql = getDb();
+  const taken = await sql`
+    WITH due AS (
+      SELECT id FROM held_alerts WHERE bot_name = ${botName} AND user_id = ${userId} AND ${noticeDue()} ORDER BY id FOR UPDATE
+    )
+    UPDATE held_alerts h SET notice_attempts = LEAST(h.notice_attempts + 1, ${maxAttempts}),
+      notice_done_at = CASE WHEN h.notice_attempts >= ${maxAttempts} THEN now() END,
+      retry_at = date_trunc('milliseconds', now() + make_interval(secs => ${forMs / 1000}))
+    FROM due WHERE h.id = due.id
+    RETURNING h.*
+  `;
+  const rows = taken.filter((r) => r.notice_done_at === null);
+  return {
+    ended: taken.length - rows.length,
+    until: rows[0] ? new Date(rows[0].retry_at).getTime() : 0,
+    rows: rows.map((r) => ({
+      id: Number(r.id),
+      watcherType: r.watcher_type as string,
+      queuedAt: new Date(r.queued_at).getTime(),
+      failedAt: new Date(r.failed_at).getTime(),
+      lastError: r.last_error as string | null,
+      unanswered: r.claimed_at !== null,
+    })),
+  };
+}
+
+/** Store how a reserved notice went. An attempt that does not count is taken back; one that does
+ *  ends the notice for the rows that now have `maxAttempts`. Returns how many rows this call ended. Such
+ *  a row keeps its `retry_at`, so a call repeated because its answer was lost returns the same count. */
+export async function settleFailureNotice(
+  { until, rows }: NoticeReservation,
+  outcome: "sent" | { countAttempt: boolean; maxAttempts: number; retryAt: number | null },
+): Promise<number> {
+  const sql = getDb();
+  const sent = outcome === "sent";
+  const counted = !sent && outcome.countAttempt;
+  const refusedForGood = sql`(${counted} AND h.notice_attempts >= ${sent ? 0 : outcome.maxAttempts})`;
+  const settled = await sql`
+    WITH mine AS (
+      SELECT id FROM held_alerts
+      WHERE id = ANY(${rows.map((r) => r.id)}::bigint[]) AND retry_at = ${new Date(until)}
+      ORDER BY id FOR UPDATE
+    )
+    UPDATE held_alerts h SET notice_attempts = h.notice_attempts - ${counted ? 0 : 1},
+      retry_at = CASE WHEN ${refusedForGood} THEN h.retry_at ELSE ${sent || outcome.retryAt === null ? null : new Date(outcome.retryAt)} END,
+      notice_done_at = CASE WHEN ${sent} OR ${refusedForGood} THEN now() END
+    FROM mine WHERE h.id = mine.id
+    RETURNING h.notice_done_at
+  `;
+  return settled.filter((r) => r.notice_done_at !== null).length;
+}
+
+export const HELD_ALERT_RETENTION_DAYS = 90;
+
+/** Delete sent and failed rows by when they were queued. An open row is still owed to its owner. */
+export async function cleanupOldHeldAlerts(retentionDays: number, opts: BatchedDeleteOption = {}): Promise<number> {
+  assertRetentionWindow("cleanupOldHeldAlerts", retentionDays);
+  return deleteInBatches(opts, (sql, limit) => sql`
+    WITH old AS (
+      SELECT id FROM held_alerts
+      WHERE queued_at < NOW() - make_interval(days => ${retentionDays}) AND (sent_at IS NOT NULL OR failed_at IS NOT NULL)
+      ORDER BY id LIMIT ${limit} FOR UPDATE
+    )
+    DELETE FROM held_alerts h USING old WHERE h.id = old.id
+  `);
+}
+
+/** A `retry_at` to come on one failed row, a wait or a reservation, holds back the owner's whole notice.
+ *  The row's own is asked for too: after a wait for its lock Postgres reads only the row itself again. */
+function noticeDue() {
+  return getDb()`failed_at IS NOT NULL AND notice_done_at IS NULL AND (retry_at IS NULL OR retry_at <= now()) AND ${ownerNotWaiting()} AND NOT EXISTS (
+    SELECT 1 FROM held_alerts n
+    WHERE n.bot_name = held_alerts.bot_name AND n.user_id = held_alerts.user_id
+      AND n.failed_at IS NOT NULL AND n.notice_done_at IS NULL AND n.retry_at > now()
+  )`;
+}
+
 function claimable(before: number) {
   return getDb()`queued_at < ${new Date(before)} AND claimed_at IS NULL AND sent_at IS NULL AND failed_at IS NULL
-    AND (retry_at IS NULL OR retry_at <= now())`;
+    AND (retry_at IS NULL OR retry_at <= now()) AND ${ownerNotWaiting()}`;
+}
+
+/** Telegram's wait is for the chat, not for the rows it refused: one open row with a `retry_at` to
+ *  come holds back all the bot has for that owner. On a failed row it holds back notices only. */
+function ownerNotWaiting() {
+  return getDb()`NOT EXISTS (
+    SELECT 1 FROM held_alerts w
+    WHERE w.bot_name = held_alerts.bot_name AND w.user_id = held_alerts.user_id
+      AND w.sent_at IS NULL AND w.failed_at IS NULL AND w.retry_at > now()
+  )`;
 }
 
 /** The rows (`h`) still under the caller's own claim, not failed meanwhile and in `state`, locked in

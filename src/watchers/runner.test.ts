@@ -14,6 +14,7 @@ import {
   computeWatcherTimeoutMs,
   withWatcherTimeout,
   claimChecker,
+  markCheckerSettled,
   releaseChecker,
   __resetCheckerGuardForTest,
   watcherConnectorInfo,
@@ -364,6 +365,13 @@ describe("checker in-flight guard", () => {
     // Releasing with the reclaim's token frees it.
     releaseChecker("w1", forced.token);
     expect(claimChecker("w1", TIMEOUT, 2 * TIMEOUT + 3)).not.toBeNull();
+  });
+
+  test("a stale orphan that settles late does not give the reclaimed slot the run's longer bound", () => {
+    const first = claimChecker("w1", TIMEOUT, 0)!;
+    claimChecker("w1", TIMEOUT, 2 * TIMEOUT);
+    markCheckerSettled("w1", first.token, 2 * TIMEOUT + 1);
+    expect(claimChecker("w1", TIMEOUT, 4 * TIMEOUT)).toMatchObject({ forced: true });
   });
 
   test("different watcher ids don't block each other", () => {
