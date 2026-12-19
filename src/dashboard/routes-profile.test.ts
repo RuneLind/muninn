@@ -13,7 +13,8 @@ import { answerBodyLimit } from "./routes/wiki-answers.ts";
 import { quizNavHref } from "./routes/wiki-quiz.ts";
 import { __resetWikiRegistryForTest, __setWikiRegistryForTest } from "../wiki/registry-memo.ts";
 import { __setReadonlyWikiRootsForTest } from "../wiki/readonly.ts";
-import { HEADER_HIDDEN_KEY, HEADER_HIDDEN_USER_KEY, renderNav } from "./views/shared-styles.ts";
+import { LAST_WIKI_KEY } from "./views/components/wiki-home.ts";
+import { HEADER_HIDDEN_CLASS, HEADER_HIDDEN_KEY, HEADER_HIDDEN_USER_KEY, renderNav } from "./views/shared-styles.ts";
 
 /**
  * The `nais` serving profile's surface — the routes it drops, and the nav that
@@ -267,12 +268,45 @@ describe("the header's links per role", () => {
     expect(renderNav("chat", { profile: "default", role: null })).toBe(renderNav("chat", { profile: "default" }));
   });
 
-  test("the header starts shown for every role; role user on nais remembers ⇧M under its own key", () => {
-    const keyOf = (o: Parameters<typeof renderNav>[1]) => renderNav("wiki", o).match(/var KEY = "([^"]+)"/)?.[1];
-    expect(keyOf({ profile: "nais", role: "user" })).toBe(HEADER_HIDDEN_USER_KEY);
-    expect(keyOf({ profile: "default", role: "user" })).toBe(HEADER_HIDDEN_KEY);
-    expect(keyOf({ profile: "nais", role: "admin" })).toBe(HEADER_HIDDEN_KEY);
-    expect(keyOf({ profile: "default" })).toBe(HEADER_HIDDEN_KEY);
+  /** Run the header's own scripts as a page load would, on a fake document:
+   *  whether the header ends up hidden, and where the Wiki link points. */
+  const load = (options: Parameters<typeof renderNav>[1], stored: Record<string, string> = {}): { hidden: boolean; wikiHref?: string } => {
+    const html = renderNav("chat", options);
+    const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]!).filter((s) => /__navToggle|__fullscreenNav/.test(s));
+    expect(scripts).toHaveLength(2);
+    const classes = new Set<string>();
+    const ready: (() => void)[] = [];
+    let wikiHref = hrefs(html).find((h) => h === "/wiki");
+    const document = {
+      documentElement: { classList: { add: (name: string) => classes.add(name) } },
+      addEventListener: (type: string, fn: () => void) => { if (type === "DOMContentLoaded") ready.push(fn); },
+      querySelectorAll: (selector: string) =>
+        selector === 'a.nav-link[href="/wiki"]' && wikiHref ? [{ setAttribute: (_: string, value: string) => { wikiHref = value; } }] : [],
+    };
+    const storage = { getItem: (key: string) => stored[key] ?? null };
+    new Function("window", "document", "localStorage", "sessionStorage", scripts.join("\n"))({}, document, storage, { getItem: () => null });
+    for (const fn of ready) fn();
+    return { hidden: classes.has(HEADER_HIDDEN_CLASS), wikiHref };
+  };
+
+  test("the header starts shown for every role and profile, and a stored ⇧M hides it, under role user's own key on nais", () => {
+    for (const profile of ["nais", "default"] as const) {
+      for (const role of ["user", "admin", null] as const) {
+        const onSlice = profile === "nais" && role === "user";
+        const own = onSlice ? HEADER_HIDDEN_USER_KEY : HEADER_HIDDEN_KEY;
+        const other = onSlice ? HEADER_HIDDEN_KEY : HEADER_HIDDEN_USER_KEY;
+        const hidden = (stored?: Record<string, string>) => load({ profile, role }, stored).hidden;
+        expect({ profile, role, first: hidden(), shown: hidden({ [own]: "0" }), hid: hidden({ [own]: "1" }), otherKey: hidden({ [other]: "1" }) })
+          .toEqual({ profile, role, first: false, shown: false, hid: true, otherKey: false });
+      }
+    }
+  });
+
+  test("the Wiki link leads back to the wiki last opened, for role user on nais too", () => {
+    for (const role of ["user", "admin"] as const) {
+      expect(load({ profile: "nais", role }, { [LAST_WIKI_KEY]: "Harbour notes" }).wikiHref).toBe("/wiki?wiki=Harbour%20notes");
+      expect(load({ profile: "nais", role }).wikiHref).toBe("/wiki");
+    }
   });
 });
 
