@@ -1,4 +1,5 @@
 import { test, expect, describe, beforeEach, afterEach, spyOn } from "bun:test";
+import { configure, reset, type LogRecord } from "@logtape/logtape";
 import { Tracer } from "../../tracing/tracer.ts";
 import type { BotConfig } from "../../bots/config.ts";
 import { chmod, rm } from "node:fs/promises";
@@ -1810,6 +1811,24 @@ describe("POST /api/wiki/gardener/source-draft-doc — pre-I/O guards", () => {
     expect(res.status).toBe(409);
     release();
     await held;
+  });
+
+  test("the outcome line carries the document id, not the typed title", async () => {
+    const records: LogRecord[] = [];
+    await configure({
+      sinks: { capture: (r: LogRecord) => records.push(r) },
+      loggers: [{ category: ["muninn"], sinks: ["capture"], lowestLevel: "info" }],
+      reset: true,
+    });
+    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async () => new Response("down", { status: 503 })) as unknown as typeof fetch);
+    try {
+      await post({ collection: "x-articles", id: "a.md", title: "A typed title" });
+    } finally {
+      fetchSpy.mockRestore();
+      await reset();
+    }
+    const hit = records.find((r) => String(r.rawMessage).startsWith("Source-draft one doc for"));
+    expect(hit?.properties).toEqual({ bot: "draftbot", collection: "x-articles", id: "a.md", outcome: expect.any(String) });
   });
 });
 

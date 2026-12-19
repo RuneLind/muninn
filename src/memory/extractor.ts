@@ -78,7 +78,7 @@ export function extractMemoryAsync(input: ExtractionInput, _config: Config, trac
 
       const embedding = await generateEmbedding(result.summary);
       if (!embedding) {
-        log.warn("Embedding generation returned null for memory — saving without embedding (will not appear in semantic search)", { botName: input.botName, summary: result.summary });
+        log.warn("Embedding generation returned null for memory — saving without embedding (will not appear in semantic search)", { botName: input.botName });
       }
 
       await saveMemory({

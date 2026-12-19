@@ -283,7 +283,8 @@
       "src/dashboard/views/wiki-boot/wiki-discuss-status-ask-key.test.ts",
       "src/watchers/proactive-telegram-ids.test.ts",
       "src/scheduler/chat-text-guard.test.ts",
-      "src/dashboard/self-check.test.ts"
+      "src/dashboard/self-check.test.ts",
+      "src/dashboard/routes/wiki-remember-log.test.ts"
     ],
     [
       "unit-3",

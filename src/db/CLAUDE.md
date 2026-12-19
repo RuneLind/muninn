@@ -127,7 +127,7 @@ Not deleted by the window, and able to carry chat text. The last column: can an 
 | the activity feed in memory | its last 500 events, message copies included, until a restart | yes |
 | Claude Code's session transcripts, `~/.claude/projects/` on the host | the whole prompt and answer. Written by every turn on `claude-sdk` or `claude-cli`, and by every Haiku call on the `cli` backend, the default for every connector but `copilot-sdk`. Nothing in muninn deletes them; Claude Code's own `cleanupPeriodDays` does | on such an instance |
 | `bots/<name>/reports/<userId>/` and `specs/<userId>/` | an analysis or a spec saved from the chat (`POST /chat/reports/…`, `/chat/specs/…`) | yes |
-| the log: `LOG_DIR` files (7 days) and stdout | a failed turn's error text; the first 80 to 100 characters of a channel post and of a message (the chat pipeline's own line, `src/core/message-processor.ts`, is off on the `nais` profile); thread, goal and task titles; on `nais`, where stdout is JSON with every structured field, also a memory's summary when its embedding failed | yes |
+| the log: `LOG_DIR` files (7 days) and stdout | a failed turn's error text; the first 80 to 100 characters of a channel post and of a message (the chat pipeline's own line, `src/core/message-processor.ts`, is off on the `nais` profile); thread, goal and task titles. On `nais` stdout is JSON with every structured field except a person's name or address (`PERSON_FIELD`, `src/logging.ts`) | yes |
 
 `openai-compat` writes no transcript itself. `copilot-sdk` deletes its session after each turn; a failed delete is logged and leaves it on disk.
 
