@@ -21,7 +21,9 @@ import { executeOneShot } from "../ai/one-shot.ts";
 import { callHaikuWithFallback, HaikuCliUnavailableError, resolveBackend, type HaikuBackend } from "../ai/haiku-direct.ts";
 import { resolveVertexHaikuTarget } from "../ai/haiku-vertex.ts";
 import { loadMcpConfig } from "../ai/mcp-tool-caller.ts";
+import { fetchKnowledgeApi } from "../ai/knowledge-api-client.ts";
 import { pingMcpServer } from "../ai/mcp-status.ts";
+import { __resetMcpShortLivedForTest, stopMcpShortLived } from "../ai/mcp-short-lived.ts";
 import { discoverAllBots, type BotConfig } from "../bots/config.ts";
 import { resolveServingProfile, type Config } from "../config.ts";
 import { getDb } from "../db/client.ts";
@@ -93,20 +95,25 @@ interface Check {
 interface Limits {
   modelMs: number;
   mcpMs: number;
+  /** After a server has listed its tools: what the service behind it gets to answer, as in the dashboard's status panel. */
+  collectionsMs: number;
   localMs: number;
   reuseMs: number;
 }
-const DEFAULT_LIMITS: Limits = { modelMs: 30_000, mcpMs: 10_000, localMs: 5_000, reuseMs: SELF_CHECK_REUSE_MS };
+const DEFAULT_LIMITS: Limits = { modelMs: 30_000, mcpMs: 10_000, collectionsMs: 15_000, localMs: 5_000, reuseMs: SELF_CHECK_REUSE_MS };
 let limits = DEFAULT_LIMITS;
 
 let running: Promise<SelfCheckResult> | null = null;
 let last: SelfCheckResult | null = null;
+let stopping = false;
 
 /** Test-only: shorter limits (null restores them), and no running or kept result. */
 export function __resetSelfCheckForTest(override: Partial<Limits> | null = null): void {
   limits = { ...DEFAULT_LIMITS, ...override };
   running = null;
   last = null;
+  stopping = false;
+  __resetMcpShortLivedForTest();
 }
 
 const seconds = (ms: number) => `${Math.round(ms / 100) / 10} s`;
@@ -115,6 +122,8 @@ const failed = (detail: string, rest: Partial<Outcome> = {}): Outcome => ({ stat
 const skipped = (detail: string, rest: Partial<Outcome> = {}): Outcome => ({ status: "skipped", detail, ...rest });
 
 class DeadlineError extends Error {}
+/** The server answers and what it depends on does not. The message is the item's sentence, the cause what the log gets. */
+class ServiceBehindError extends Error {}
 
 /** The error and its causes, outermost first. */
 function causeChain(err: unknown): unknown[] {
@@ -138,7 +147,7 @@ function httpStatus(err: unknown): number | null {
 
 /** The sentence a client may read: fixed text plus at most an HTTP status and a time. */
 export function failureSentence(kind: SelfCheckKind, err: unknown, timeoutMs: number): string {
-  if (err instanceof NoAnswerError) return err.message;
+  if (err instanceof NoAnswerError || err instanceof ServiceBehindError) return err.message;
   if (err instanceof DeadlineError) return `No answer within ${seconds(timeoutMs)}.`;
   const status = httpStatus(err);
   if (status === 401 || status === 403) return `The service refused the credential or the caller (HTTP ${status}).`;
@@ -212,17 +221,25 @@ function helperModelChecks(bots: readonly BotConfig[]): Check[] {
   }));
 }
 
-async function mcpChecks(bot: BotConfig): Promise<Check[]> {
+async function mcpChecks(config: Config, bot: BotConfig): Promise<Check[]> {
   const check = (name: string, run: Check["run"]): Check =>
-    ({ kind: "mcp-server", name: `${bot.name}/${name}`, timeoutMs: limits.mcpMs, run });
+    ({ kind: "mcp-server", name: `${bot.name}/${name}`, timeoutMs: limits.mcpMs + limits.collectionsMs, run });
   if (!existsSync(join(bot.dir, ".mcp.json"))) return [check("-", async () => skipped("The bot has no MCP servers."))];
-  const config = await loadMcpConfig(bot.dir);
-  if (!config) return [check("-", async () => failed("The bot's .mcp.json cannot be read."))];
-  const servers = Object.entries(config.mcpServers ?? {});
+  const mcpConfig = await loadMcpConfig(bot.dir);
+  if (!mcpConfig) return [check("-", async () => failed("The bot's .mcp.json cannot be read."))];
+  const servers = Object.entries(mcpConfig.mcpServers ?? {});
   if (servers.length === 0) return [check("-", async () => skipped("The bot has no MCP servers."))];
-  return servers.map(([name, entry]) => check(name, async (timeoutMs) => {
-    const { toolCount } = await pingMcpServer(entry, bot.dir, timeoutMs);
-    return toolCount > 0 ? ok(`Connected; ${toolCount} tools.`) : failed("Connected, but the server lists no tools.");
+  return servers.map(([name, entry]) => check(name, async () => {
+    const { tools, collectionsError } = await pingMcpServer(entry, bot.dir, limits.mcpMs, bot.connector, limits.collectionsMs);
+    if (tools.length === 0) return failed("Connected, but the server lists no tools.");
+    if (collectionsError) throw new ServiceBehindError("Connected, but the server cannot list its collections.", { cause: collectionsError });
+    // Muninn's own research server has no `list_collections`: ask the service it searches.
+    if (tools.includes("research_knowledge")) {
+      await fetchKnowledgeApi(config.knowledgeApiUrl, "/api/collections", { timeoutMs: limits.collectionsMs }).catch((cause) => {
+        throw new ServiceBehindError("Connected, but the knowledge service behind it does not answer.", { cause });
+      });
+    }
+    return ok(`Connected; ${tools.length} tools.`);
   }));
 }
 
@@ -309,7 +326,7 @@ async function buildChecks(config: Config): Promise<Check[]> {
     ...(botsCheck ? [botsCheck] : []),
     ...bots.map((bot) => chatModelCheck(config, bot)),
     ...helperModelChecks(bots),
-    ...(await Promise.all(bots.map(mcpChecks))).flat(),
+    ...(await Promise.all(bots.map((bot) => mcpChecks(config, bot)))).flat(),
     ...mirrorChecks(config),
     { kind: "migrations", name: "database", timeoutMs: limits.localMs, run: checkMigrations },
   ];
@@ -365,7 +382,7 @@ async function run(config: Config, trigger: SelfCheckTrigger): Promise<SelfCheck
     ok: items.every((i) => i.status !== "failed"),
     startedAt, finishedAt: Date.now(), durationMs: Math.round(performance.now() - start), ref, items,
   };
-  logResult(result, trigger, errors);
+  if (!stopping) logResult(result, trigger, errors); // what a shutdown cut off is no failure to report
   return result;
 }
 
@@ -386,6 +403,7 @@ function logResult(result: SelfCheckResult, trigger: SelfCheckTrigger, errors: R
 
 /** Run the check, join the run in progress, or reuse a result younger than {@link SELF_CHECK_REUSE_MS}. */
 export function selfCheck(config: Config, trigger: SelfCheckTrigger = "request"): Promise<SelfCheckResult> {
+  if (stopping) return Promise.reject(new Error("muninn is shutting down"));
   if (running) return running;
   if (last && Date.now() - last.finishedAt < limits.reuseMs) return Promise.resolve(last);
   const current = run(config, trigger).then((result) => {
@@ -396,6 +414,12 @@ export function selfCheck(config: Config, trigger: SelfCheckTrigger = "request")
   });
   running = current;
   return current;
+}
+
+/** For shutdown: no new run, and the MCP connections of a running one end. Resolves when they are closed. */
+export function stopSelfCheck(): Promise<void> {
+  stopping = true;
+  return stopMcpShortLived();
 }
 
 // ── After boot ───────────────────────────────────────────────────────────────

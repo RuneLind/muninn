@@ -43,6 +43,7 @@
       "src/ai/connectors/openai-compat-tools.test.ts",
       "src/ai/connectors/openai-compat-stream.test.ts",
       "src/ai/mcp-tool-caller.test.ts",
+      "src/ai/mcp-short-lived.test.ts",
       "src/ai/connectors/tool-span.test.ts",
       "src/core/tool-spans.test.ts",
       "src/core/fenced-one-shot.test.ts",

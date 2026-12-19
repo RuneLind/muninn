@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { callTool, connectToServer, disconnectAll, disconnectServer, isConnected, listServerTools } from "./mcp-tool-caller.ts";
+import { callTool, connectToServer, disconnectAll, disconnectServer, isConnected } from "./mcp-tool-caller.ts";
 import { testTempDirSync } from "../test/temp-dir.ts";
 
 function alive(pid: number): boolean {
@@ -15,46 +15,19 @@ function alive(pid: number): boolean {
 }
 
 test("a timed-out connect closes the child it spawned", async () => {
-  // A child that never answers `initialize`, and records its pid.
+  // A child that never answers `initialize`, ends with its stdin, and records its pid.
   const dir = testTempDirSync(join(tmpdir(), "muninn-mcp-caller-"));
   const pidFile = join(dir, "pid");
-  const config = { command: "/bin/sh", args: ["-c", `echo $$ > ${pidFile}; exec sleep 30`] };
+  const config = { command: "/bin/sh", args: ["-c", `echo $$ > ${pidFile}; exec cat >/dev/null`] };
 
   await expect(
-    connectToServer(`caller-test-${crypto.randomUUID()}`, "mute", config, dir, { connectTimeoutMs: 500 }),
+    connectToServer(`caller-test-${crypto.randomUUID()}`, "mute", config, dir, { connectTimeoutMs: 300 }),
   ).rejects.toThrow(/MCP connect timed out/);
 
   const pid = Number(readFileSync(pidFile, "utf8").trim());
   expect(pid).toBeGreaterThan(0);
   expect(alive(pid)).toBe(false);
 }, 10_000);
-
-test("listServerTools closes its own child, also one that never answers, and the pool never holds it", async () => {
-  const dir = testTempDirSync(join(tmpdir(), "muninn-mcp-caller-"));
-  const mcp = (sub: string) => JSON.stringify(Bun.resolveSync(`@modelcontextprotocol/sdk/${sub}`, import.meta.dir));
-  writeFileSync(join(dir, "server.ts"), [
-    `import { McpServer } from ${mcp("server/mcp.js")};`,
-    `import { StdioServerTransport } from ${mcp("server/stdio.js")};`,
-    `const s = new McpServer({ name: "t", version: "1" });`,
-    `s.tool("ping", async () => ({ content: [{ type: "text", text: "pong" }] }));`,
-    `await s.connect(new StdioServerTransport());`,
-  ].join("\n"));
-  const child = (name: string, command: string) => ({ command: "/bin/sh", args: ["-c", `echo $$ > ${join(dir, name)}; exec ${command}`] });
-  const bot = `caller-test-${crypto.randomUUID()}`;
-
-  const listed = listServerTools(bot, "t", child("good", `'${process.execPath}' '${join(dir, "server.ts")}'`), dir, 8_000);
-  expect((await listed).map((t) => t.name)).toEqual(["ping"]);
-  const start = performance.now();
-  await expect(listServerTools(bot, "t", child("mute", "sleep 30"), dir, 500)).rejects.toThrow(/timed out/);
-  expect(performance.now() - start).toBeLessThan(1_500);
-
-  expect(isConnected(bot, "t")).toBe(false);
-  for (const name of ["good", "mute"]) {
-    const pid = Number(readFileSync(join(dir, name), "utf8").trim());
-    for (let i = 0; i < 600 && alive(pid); i++) await Bun.sleep(10);
-    expect(alive(pid), name).toBe(false);
-  }
-}, 20_000);
 
 test("a connection whose child dies, or that is disconnected, is no longer reported connected", async () => {
   const dir = testTempDirSync(join(tmpdir(), "muninn-mcp-caller-"));
@@ -118,16 +91,17 @@ test("an older connection closing does not remove a newer one under the same key
 }, 15_000);
 
 test("a connect while the same key's disconnect is still closing spawns a fresh child", async () => {
-  // A child that keeps running after stdin EOF, so `close()` waits out its 2 s + 2 s kill timers.
+  // A child that outlives stdin EOF until its `release` file exists, so the close lasts as long as the test says.
   const dir = testTempDirSync(join(tmpdir(), "muninn-mcp-caller-"));
+  const release = join(dir, "release");
   const pidFile = join(dir, "pids");
   const mcp = (sub: string) => JSON.stringify(Bun.resolveSync(`@modelcontextprotocol/sdk/${sub}`, import.meta.dir));
   writeFileSync(join(dir, "server.ts"), [
-    `import { appendFileSync } from "node:fs";`,
+    `import { appendFileSync, existsSync } from "node:fs";`,
     `import { McpServer } from ${mcp("server/mcp.js")};`,
     `import { StdioServerTransport } from ${mcp("server/stdio.js")};`,
     `appendFileSync(${JSON.stringify(pidFile)}, process.pid + "\\n");`,
-    `setInterval(() => {}, 1000);`,
+    `setInterval(() => existsSync(${JSON.stringify(release)} + process.pid) && process.exit(), 20);`,
     `const s = new McpServer({ name: "t", version: "1" });`,
     `s.tool("pid", async () => ({ content: [{ type: "text", text: String(process.pid) }] }));`,
     `await s.connect(new StdioServerTransport());`,
@@ -144,10 +118,12 @@ test("a connect while the same key's disconnect is still closing spawns a fresh 
   await connectToServer(bot, "t", config, dir);
   expect(pids()).toHaveLength(2);
   expect(await pidOf()).toBe(pids()[1]!);
+  writeFileSync(release + pids()[0], "");
   await closing;
   // The old client's close does not remove the new entry.
   expect(isConnected(bot, "t")).toBe(true);
   expect(await pidOf()).toBe(pids()[1]!);
+  writeFileSync(release + pids()[1], "");
   await disconnectServer(bot, "t");
 }, 20_000);
 
@@ -415,25 +391,29 @@ test("a call that loses a connection this module did not replace is not retried"
 }, 10_000);
 
 test("a reconnect started while disconnectAll is closing a slow child does not survive it", async () => {
-  // A stdio child that outlives stdin EOF, so its close waits 2 s for SIGTERM. The
-  // http server's reconnect takes 3 s: before the fix it stored its connection after
+  // The stdio child outlives stdin EOF until `release` exists, 300 ms in. The http
+  // server's reconnect takes 800 ms: before the fix it stored its connection after
   // disconnectAll had closed the http key.
   const dir = testTempDirSync(join(tmpdir(), "muninn-mcp-caller-"));
+  const release = join(dir, "release");
   const mcp = (sub: string) => JSON.stringify(Bun.resolveSync(`@modelcontextprotocol/sdk/${sub}`, import.meta.dir));
   writeFileSync(join(dir, "server.ts"), [
+    `import { existsSync } from "node:fs";`,
     `import { McpServer } from ${mcp("server/mcp.js")};`,
     `import { StdioServerTransport } from ${mcp("server/stdio.js")};`,
-    `setInterval(() => {}, 1000);`,
+    `setInterval(() => existsSync(${JSON.stringify(release)}) && process.exit(), 20);`,
     `const s = new McpServer({ name: "slow", version: "1" });`,
     `s.tool("ping", async () => ({ content: [{ type: "text", text: "pong" }] }));`,
     `await s.connect(new StdioServerTransport());`,
   ].join("\n"));
   const bot = `caller-test-${crypto.randomUUID()}`;
   await connectToServer(bot, "slow", { command: process.execPath, args: [join(dir, "server.ts")] }, dir);
-  const second = await connectThenRestart(bot, { unknownStatus: 404, initDelayMs: 3_000 });
+  const second = await connectThenRestart(bot, { unknownStatus: 404, initDelayMs: 800 });
   try {
     const all = disconnectAll();
     const call = Promise.allSettled([callTool(bot, "t", "ping", {})]);
+    await Bun.sleep(300);
+    writeFileSync(release, "");
     await all;
     expect(isConnected(bot, "t")).toBe(false);
     await call;

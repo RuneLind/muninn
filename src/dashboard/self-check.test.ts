@@ -24,7 +24,7 @@ import { testTempDirSync } from "../test/temp-dir.ts";
 import { registerBucketMirrorStatus, type BucketMirrorStatus } from "../wiki/bucket-mirror-status.ts";
 import { createDashboardRoutes } from "./index.ts";
 import {
-  __resetSelfCheckForTest, failureSentence, imageTag, migrationOutcome, mirrorOutcome, selfCheckAtBoot, startBootSelfCheck,
+  __resetSelfCheckForTest, failureSentence, imageTag, migrationOutcome, mirrorOutcome, selfCheckAtBoot, startBootSelfCheck, stopSelfCheck,
   type SelfCheckItem, type SelfCheckResult,
 } from "./self-check.ts";
 
@@ -78,13 +78,22 @@ async function modelAnswer(req: Request, streaming: boolean): Promise<Response> 
   return new Response(`data: ${JSON.stringify({ model, choices: [{ delta: { content: "OK" } }] })}\n\ndata: [DONE]\n\n`);
 }
 
+/** What the knowledge service says when its server asks for the collections. */
+let knowledge: "up" | "slow" | "down" | "hangs" = "up";
 let mcpUp = true;
-async function mcpAnswer(req: Request, tools: number): Promise<Response> {
+async function mcpAnswer(req: Request, tools: number, named?: string): Promise<Response> {
   if (!mcpUp) return new Response("restarting", { status: 503 });
   if (req.method !== "POST") return new Response(null, { status: 405 });
   const msg = (await req.json()) as { id?: number; method: string };
   calls.push(`mcp ${msg.method}`);
   if (msg.id === undefined) return new Response(null, { status: 202 });
+  if (msg.method === "tools/call") {
+    if (knowledge === "hangs") return hang();
+    if (knowledge === "slow") await Bun.sleep(500);
+    const text = `- wiki: ${knowledge === "down" ? PROVIDER_TEXT : "10 documents"}`;
+    return Response.json({ jsonrpc: "2.0", id: msg.id, result: { isError: knowledge === "down", content: [{ type: "text", text }] } });
+  }
+  if (named && msg.method === "tools/list") return Response.json({ jsonrpc: "2.0", id: msg.id, result: { tools: [{ name: named, inputSchema: { type: "object" } }] } });
   const result = msg.method === "initialize"
     ? { protocolVersion: "2025-03-26", capabilities: { tools: {} }, serverInfo: { name: "stub", version: "1" } }
     : { tools: Array.from({ length: tools }, (_, i) => ({ name: `t${i}`, inputSchema: { type: "object", additionalProperties: false, properties: { a: { type: "string" } } } })) };
@@ -98,7 +107,11 @@ const server = Bun.serve({
     if (p === "/v1/chat/completions") return modelAnswer(req, true);
     if (p === "/helper") return modelAnswer(req, false);
     if (p === "/mcp") return mcpAnswer(req, 2);
+    if (p === "/mcp-knowledge") return mcpAnswer(req, 1, "list_collections");
+    if (p === "/mcp-research") return mcpAnswer(req, 1, "research_knowledge");
+    if (p === "/api/collections") return knowledge === "up" || knowledge === "slow" ? Response.json([]) : knowledge === "hangs" ? hang() : new Response("down", { status: 503 });
     if (p === "/mcp-empty") return mcpAnswer(req, 0);
+    if (p === "/mcp-keyed") return req.headers.get("x-key") === "riktig" ? mcpAnswer(req, 1) : new Response("no", { status: 401 });
     if (p === "/mcp-denied") return new Response(`no ${TOKEN}`, { status: 403 });
     if (p === "/mcp-hang") return hang();
     return new Response(null, { status: 404 });
@@ -122,7 +135,7 @@ let logs: LogRecord[] = [];
 const ownLogs = () => logs.filter((r) => r.category.at(-1) === "self-check");
 const logText = (r: LogRecord) => r.message.map(String).join("");
 
-type McpEntry = { type?: string; url?: string; command?: string; args?: string[] };
+type McpEntry = { type?: string; url?: string; command?: string; args?: string[]; headers?: Record<string, string> };
 
 /** `bots`: name → chat model, MCP servers and other config fields. One bot folder each. */
 function instance(bots: Record<string, { model: string; mcp?: Record<string, McpEntry>; config?: object }>, helper = "ok-helper") {
@@ -137,7 +150,7 @@ function instance(bots: Record<string, { model: string; mcp?: Record<string, Mcp
   process.env.HAIKU_VERTEX_MODEL = `google/${helper}`;
 }
 
-const CONFIG = { dashboardPort: 3010, claudeModel: "sonnet", claudeTimeoutMs: 60_000, profile: "nais" } as Config;
+const CONFIG = { dashboardPort: 3010, claudeModel: "sonnet", claudeTimeoutMs: 60_000, profile: "nais", knowledgeApiUrl: base } as Config;
 
 function app(role: AuthRole | null = null, profile: MuninnProfile = "nais"): Hono {
   const outer = new Hono();
@@ -179,6 +192,7 @@ beforeEach(async () => {
   calls.length = 0;
   requests.length = 0;
   mcpUp = true;
+  knowledge = "up";
   toolCache.reset();
   logs = [];
   process.env.MUNINN_PROFILE = "nais"; // the helper router then has no Claude CLI to fall back to
@@ -350,6 +364,68 @@ describe("GET /api/self-check", () => {
     } finally {
       unregister();
     }
+  });
+});
+
+describe("the mcp-server item", () => {
+  const items = async (names: string[], collectionsMs = 300) => {
+    __resetSelfCheckForTest({ modelMs: 600, mcpMs: 400, collectionsMs });
+    instance({ alfa: { model: "ok-chat", mcp: Object.fromEntries(names.map((n) => [n, { type: "http", url: `${base}/mcp-${n}` }])) } });
+    const { item, text } = await check();
+    return { text, of: names.map((n) => { const { status, detail } = item("mcp-server", `alfa/${n}`); return { status, detail }; }) };
+  };
+
+  test("a server whose knowledge service is down fails, with the reason in the log only", async () => {
+    const both = ["knowledge", "research"];
+    expect((await items(both)).of).toEqual(Array(2).fill({ status: "ok", detail: "Connected; 1 tools." }));
+    knowledge = "slow"; // slower than the server's own limit, within the collections'
+    expect((await items(["knowledge"], 2_000)).of).toMatchObject([{ status: "ok" }]);
+    knowledge = "down";
+    const down = await items(both);
+    expect(down.of).toEqual([
+      { status: "failed", detail: "Connected, but the server cannot list its collections." },
+      { status: "failed", detail: "Connected, but the knowledge service behind it does not answer." },
+    ]);
+    expect(down.text).not.toContain("leverandøren");
+    const errors = ownLogs().at(-1)!.properties.errors as Record<string, string>;
+    expect(errors["mcp-server alfa/knowledge"]).toContain("leverandøren");
+    expect(errors["mcp-server alfa/research"]).toContain("API returned 503");
+    knowledge = "hangs";
+    const start = performance.now();
+    expect((await items(both)).of).toMatchObject([{ status: "failed", detail: expect.stringMatching(/^No answer/) }, { status: "failed" }]);
+    expect(performance.now() - start).toBeLessThan(700);
+  });
+
+  test("the bot's own connector decides how a server is reached", async () => {
+    const bin = testTempDirSync(path.join(tmpdir(), "muninn-self-check-bin-"));
+    writeFileSync(path.join(bin, "claude"), `#!/bin/sh\necho '{"type":"result","result":"OK"}'\n`, { mode: 0o755 });
+    const savedPath = process.env.PATH;
+    process.env.PATH = `${bin}:${savedPath}`;
+    try {
+      const mcp = { nokkel: { type: "http", url: `${base}/mcp-keyed`, headers: { "x-key": "riktig" } } };
+      instance({ alfa: { model: "sonnet", mcp, config: { connector: "claude-cli" } }, beta: { model: "ok-chat", mcp } });
+      const { item } = await check();
+      expect(item("mcp-server", "alfa/nokkel").status).toBe("ok");
+      expect(item("mcp-server", "beta/nokkel")).toMatchObject({ status: "failed", detail: expect.stringContaining("(HTTP 401)") });
+    } finally {
+      process.env.PATH = savedPath;
+    }
+  });
+
+  test("a stop ends a running check without an error line, and refuses a new one", async () => {
+    __resetSelfCheckForTest({ modelMs: 600, mcpMs: 5_000 });
+    instance({ alfa: { model: "ok-chat", mcp: { henger: { type: "http", url: `${base}/mcp-hang` } } } });
+    const running = check();
+    for (let i = 0; i < 100 && hung.length === 0; i++) await Bun.sleep(10);
+    const start = performance.now();
+    const stopped = stopSelfCheck();
+    expect((await running).item("mcp-server", "alfa/henger").status).toBe("failed");
+    expect(performance.now() - start).toBeLessThan(1_000);
+    await stopped;
+    expect(ownLogs()).toEqual([]);
+    calls.length = 0;
+    expect((await app().request("/api/self-check")).status).toBe(500);
+    expect(calls).toEqual([]);
   });
 });
 
@@ -563,6 +639,9 @@ describe("src/index.ts wiring", () => {
     expect(text).toMatch(/^await setupLogging\(config\.logDir, \{ jsonConsole: config\.profile === "nais" \}\);$/m);
     const start = text.search(/^const cancelBootSelfCheck = startBootSelfCheck\(config\);$/m);
     expect(start).toBeGreaterThan(text.indexOf("= Bun.serve<"));
-    expect(text.indexOf("cancelBootSelfCheck();", text.indexOf("async function shutdown()"))).toBeGreaterThan(-1);
+    const shutdown = text.slice(text.indexOf("async function shutdown()"));
+    expect(shutdown).toContain("cancelBootSelfCheck();");
+    // Awaited before the research server, which holds sessions of a check, stops.
+    expect(shutdown).toMatch(/killLiveProcessGroups\(\);\n  const selfCheckStopped = stopSelfCheck\(\);[\s\S]*await selfCheckStopped;[\s\S]*researchMcpServer\.stop\(\)/);
   });
 });

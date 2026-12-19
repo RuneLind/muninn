@@ -5,6 +5,7 @@ import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { join } from "node:path";
 import { resolveBotCwd } from "./mcp-config-utils.ts";
+import { mcpTarget, withMcpServer } from "./mcp-short-lived.ts";
 import { getLog } from "../logging.ts";
 
 const log = getLog("ai", "mcp");
@@ -37,6 +38,9 @@ export interface ToolInfo {
   description?: string;
   inputSchema: Record<string, unknown>;
 }
+
+const toToolInfo = (t: Awaited<ReturnType<Client["listTools"]>>["tools"][number]): ToolInfo =>
+  ({ name: t.name, description: t.description, inputSchema: t.inputSchema as Record<string, unknown> });
 
 const CONNECT_TIMEOUT_MS = 30_000;
 const CALL_TIMEOUT_MS = 120_000;
@@ -169,11 +173,7 @@ async function openConnection(
     }
     throw e;
   }
-  const tools: ToolInfo[] = rawTools.map((t) => ({
-    name: t.name,
-    description: t.description,
-    inputSchema: t.inputSchema as Record<string, unknown>,
-  }));
+  const tools = rawTools.map(toToolInfo);
 
   log.info("Connected to {server} — {count} tools available", {
     botName,
@@ -187,21 +187,10 @@ async function openConnection(
   };
 }
 
-/**
- * A server's tools, read on a connection of its own that the pool never holds.
- * Takes at most `timeoutMs`; the close, up to 4 s for a child process, is not awaited.
- */
-export async function listServerTools(
-  botName: string,
-  serverName: string,
-  serverConfig: McpServerConfig,
-  botDir: string,
-  timeoutMs: number,
-): Promise<ToolInfo[]> {
-  const opened = openConnection(botName, serverName, serverConfig, botDir, { connectTimeoutMs: timeoutMs });
-  // Also when the time limit below won: a late connection is closed too.
-  opened.then(({ conn }) => closeQuietly(conn.client), () => {});
-  return (await withTimeout(opened, timeoutMs, "MCP tool list")).conn.tools;
+/** A server's tools, read on a connection of its own that the pool never holds, as `openai-compat` reaches it. */
+export async function listServerTools(serverConfig: McpServerConfig, botDir: string, timeoutMs: number): Promise<ToolInfo[]> {
+  return withMcpServer(mcpTarget(serverConfig, botDir, "openai-compat"), timeoutMs, async (client) =>
+    (await client.listTools()).tools.map(toToolInfo));
 }
 
 /** Whether a live connection for this bot and server is held. */

@@ -4,8 +4,9 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
-import type { BotConfig } from "../bots/config.ts";
-import { resolveBotCwd } from "./mcp-config-utils.ts";
+import type { BotConfig, ConnectorType } from "../bots/config.ts";
+import { resolveBotCwd, type RawMcpServerEntry } from "./mcp-config-utils.ts";
+import { mcpTarget, withMcpServer } from "./mcp-short-lived.ts";
 import { getLog } from "../logging.ts";
 
 const log = getLog("ai", "mcp-status");
@@ -167,27 +168,36 @@ function probeTransport(entry: RawMcpEntry, botDir: string): Transport {
 const probeClient = () => new Client({ name: "muninn-mcp-status", version: "1.0.0" }, { capabilities: {} });
 
 /**
- * Connect, list tools, close: the self-check's ping (`src/dashboard/self-check.ts`).
- * Unlike {@link getMcpStatus} it calls no tool, answers per server and throws the
- * server's own error. The close is not awaited: a stdio one can take up to 4 s.
+ * The self-check's ping (`src/dashboard/self-check.ts`): reach one server as the
+ * bot's connector does, list its tools and, where it has `list_collections`, ask
+ * for them, which shows whether the service behind it answers. Throws the
+ * server's own error. `timeoutMs` covers the connect and the tool list; the
+ * collections then get the panel's limit.
  */
-export async function pingMcpServer(entry: RawMcpEntry, botDir: string, timeoutMs: number): Promise<{ toolCount: number }> {
-  const client = probeClient();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`MCP ping timed out after ${timeoutMs}ms`)), timeoutMs);
+export async function pingMcpServer(
+  entry: RawMcpServerEntry, botDir: string, timeoutMs: number, connector?: ConnectorType, collectionsMs = CALL_TIMEOUT_MS,
+): Promise<{ tools: string[]; collectionsError?: string }> {
+  return withMcpServer(mcpTarget(entry, botDir, connector), timeoutMs, async (client, limit) => {
+    const { tools } = await client.listTools();
+    limit(collectionsMs);
+    const { collectionsError } = await readCollections(client, tools).catch((e) => ({ collectionsError: String(e) }));
+    return { tools: tools.map((t) => t.name), collectionsError };
   });
-  const ping = (async () => {
-    await client.connect(probeTransport(entry, botDir));
-    return { toolCount: (await client.listTools()).tools.length };
-  })();
-  ping.catch(() => {}); // it rejects again when the close below cuts it off
-  try {
-    return await Promise.race([ping, deadline]);
-  } finally {
-    clearTimeout(timer);
-    client.close().catch(() => {});
-  }
+}
+
+/** The server's collections, or why its answer holds none; neither without a tool that lists them. Throws when the call fails. */
+async function readCollections(
+  client: Client, tools: readonly McpToolInfo[],
+): Promise<{ collections?: McpCollectionInfo[]; collectionsError?: string }> {
+  const tool = tools.find((t) => t.name === "list_collections" || t.name.endsWith("__list_collections"));
+  if (!tool) return {};
+  const result = await client.callTool({ name: tool.name, arguments: {} });
+  const r = result as { isError?: boolean; content?: Array<{ type?: string; text?: string }> };
+  const summary = extractTextSummary(r?.content);
+  if (r?.isError) return { collectionsError: summary || "Tool reported an error" };
+  const collections = parseCollectionsResult(result);
+  if (collections && collections.length > 0) return { collections };
+  return { collections, collectionsError: summary ? `Could not parse collections from response: ${summary}` : "Empty response from list_collections" };
 }
 
 async function probeOne(
@@ -218,35 +228,14 @@ async function probeOne(
     // enumerate its collections is usually broken for retrieval.
     let collections: McpCollectionInfo[] | undefined;
     let collectionsError: string | undefined;
-    const listCollectionsTool = tools.find(
-      (t) => t.name === "list_collections" || t.name.endsWith("__list_collections"),
-    );
-    if (listCollectionsTool) {
-      try {
-        const result = await withTimeout(
-          client.callTool({ name: listCollectionsTool.name, arguments: {} }),
-          CALL_TIMEOUT_MS,
-          `list_collections ${name}`,
-        );
-        const r = result as { isError?: boolean; content?: Array<{ type?: string; text?: string }> };
-        if (r?.isError) {
-          collectionsError = extractTextSummary(r.content) || "Tool reported an error";
-        } else {
-          collections = parseCollectionsResult(result);
-          if (!collections || collections.length === 0) {
-            const summary = extractTextSummary(r?.content);
-            collectionsError = summary
-              ? `Could not parse collections from response: ${summary}`
-              : "Empty response from list_collections";
-          }
-        }
-      } catch (e) {
-        collectionsError = e instanceof Error ? e.message : String(e);
-        log.warn("list_collections failed for {server}: {error}", {
-          server: name,
-          error: collectionsError,
-        });
-      }
+    try {
+      ({ collections, collectionsError } = await withTimeout(readCollections(client, tools), CALL_TIMEOUT_MS, `list_collections ${name}`));
+    } catch (e) {
+      collectionsError = e instanceof Error ? e.message : String(e);
+      log.warn("list_collections failed for {server}: {error}", {
+        server: name,
+        error: collectionsError,
+      });
     }
 
     return { tools, collections, collectionsError };

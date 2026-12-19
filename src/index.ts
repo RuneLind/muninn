@@ -6,7 +6,7 @@ import { createBot } from "./bot/index.ts";
 import { createSlackApp } from "./slack/index.ts";
 import { registerSlackApp, getAllSlackApps } from "./slack/registry.ts";
 import { createDashboardRoutes } from "./dashboard/index.ts";
-import { startBootSelfCheck } from "./dashboard/self-check.ts";
+import { startBootSelfCheck, stopSelfCheck } from "./dashboard/self-check.ts";
 import {
   NAIS_DROPPED_ROUTE_GROUPS,
   droppedRouteGroups,
@@ -662,6 +662,7 @@ async function shutdown() {
   // Media children run in their own process groups, out of reach of the
   // terminal's Ctrl-C: kill them first, before the waits below.
   killLiveProcessGroups();
+  const selfCheckStopped = stopSelfCheck();
   stopScheduler();
   stopStaleHandoffSweep();
   cancelBootSelfCheck();
@@ -682,6 +683,7 @@ async function shutdown() {
   await staleConfirmStopped;
   await workMapStopped;
   await statusSweepStopped;
+  await selfCheckStopped;
 
   for (const bot of telegramBotMap.values()) {
     bot.stop();

@@ -186,7 +186,7 @@ export async function loadToolsForCheck(botConfig: BotConfig, timeoutMs: number)
       return;
     }
     try {
-      entry.state.set(name, { kind: "loaded", tools: await listServerTools(botName, name, servers[name]!, dir, timeoutMs), loadedAt: now() });
+      entry.state.set(name, { kind: "loaded", tools: await listServerTools(servers[name]!, dir, timeoutMs), loadedAt: now() });
     } catch (e) {
       log.warn("MCP server {server} gave no tools for the self-check: {error}", { botName, server: name, error: String(e) });
     }
