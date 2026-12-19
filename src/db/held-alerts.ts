@@ -1,0 +1,251 @@
+/**
+ * The queue of watcher alerts waiting for a digest (`held_alerts`, migration 099).
+ * A row is held, claimed by one tick, then sent, failed or released. Every write
+ * after the claim names the claim it belongs to, see {@link ownedRows}.
+ */
+import { createHash } from "node:crypto";
+import type { Watcher, WatcherAlert } from "../types.ts";
+import type postgres from "postgres";
+import { getDb } from "./client.ts";
+
+/** How a sent row was shown: its own line, part of "+N more", or a repeat: the same link is
+ *  another row of the digest, or was a line earlier that day. */
+export type AlertPlacement = "line" | "more" | "repeat";
+
+/** A row and the claim its caller took on it. */
+export interface AlertClaim {
+  id: number;
+  claimedAt: number; // epoch ms
+}
+
+export interface ClaimedAlert extends AlertClaim {
+  botName: string;
+  userId: string;
+  watcherId: string | null;
+  watcherType: string;
+  watcherName: string;
+  alertId: string;
+  sender: string | null;
+  subject: string | null;
+  headline: string | null;
+  url: string | null;
+  score: number | null;
+  urgency: string;
+  body: string;
+  queuedAt: number; // epoch ms
+  attempts: number;
+}
+
+/** What a watcher hands over; a post of its own also has a headline, a link and a score. */
+export type AlertToHold = Pick<WatcherAlert, "id" | "summary" | "urgency" | "sender" | "subject"> & {
+  headline?: string | null;
+  url?: string | null;
+  score?: number | null;
+};
+
+/** Hold one run's alerts in one statement, and say for each one, in the order given, whether it
+ *  was held now or was there already. A mail alert is JSON from a model that nothing has checked,
+ *  so every field may be missing or of another type: that costs the field, never the batch. */
+export async function holdAlerts(
+  watcher: Pick<Watcher, "id" | "botName" | "userId" | "type" | "name">,
+  alerts: readonly AlertToHold[],
+): Promise<{ alertId: string; held: boolean }[]> {
+  if (alerts.length === 0) return [];
+  const sql = getDb();
+  const hashById = new Map<string, string>();
+  const rows = alerts.map((alert) => {
+    const a: Partial<Record<keyof AlertToHold, unknown>> = alert ?? {};
+    const content = {
+      sender: text(a.sender) || null,
+      subject: text(a.subject) || null,
+      headline: text(a.headline) || null,
+      url: text(a.url).trim() || null,
+      score: Number.isFinite(a.score) ? (a.score as number) : null,
+      urgency: text(a.urgency) || "low",
+      body: text(a.summary),
+    };
+    const hash = createHash("sha256").update(JSON.stringify([a.id, content])).digest("hex");
+    const own = text(a.id);
+    let alertId = own.trim() !== "" && own.length <= MAX_ALERT_ID ? own : `sha256:${hash}`;
+    // Another alert of this run under the same id keeps its own row.
+    const first = hashById.get(alertId);
+    if (first === undefined) hashById.set(alertId, hash);
+    else if (first !== hash) alertId += `#${hash}`;
+    return {
+      bot_name: watcher.botName,
+      user_id: watcher.userId,
+      watcher_id: watcher.id,
+      watcher_type: watcher.type,
+      watcher_name: watcher.name,
+      alert_id: alertId,
+      ...content,
+    };
+  });
+  const added = await sql`
+    INSERT INTO held_alerts ${sql(rows)} ON CONFLICT (watcher_id, alert_id) DO NOTHING RETURNING alert_id
+  `;
+  const held = new Set(added.map((r) => r.alert_id as string));
+  return rows.map((r) => ({ alertId: r.alert_id, held: held.delete(r.alert_id) }));
+}
+
+/** A longer id is replaced: the unique key is an index, and Postgres refuses an entry over 2,704 bytes. */
+const MAX_ALERT_ID = 500;
+
+/** Postgres refuses a NUL in text, and stores half a surrogate pair as U+FFFD. */
+const text = (v: unknown) => (typeof v === "string" ? v.replaceAll("\0", "").toWellFormed() : "");
+
+/** The owners with a claimable row queued before `before`; empty means nothing is due. */
+export async function listOwnersWithDueAlerts(botName: string, before: number): Promise<string[]> {
+  const sql = getDb();
+  const rows = await sql`
+    SELECT DISTINCT user_id FROM held_alerts WHERE bot_name = ${botName} AND ${claimable(before)} ORDER BY user_id
+  `;
+  return rows.map((r) => r.user_id as string);
+}
+
+/** Take every claimable row queued before `before`, oldest first. A second caller waits
+ *  for the row lock, then sees `claimed_at` set and leaves the row. */
+export async function claimHeldAlerts(botName: string, userId: string, before: number): Promise<ClaimedAlert[]> {
+  const sql = getDb();
+  // The database clock, never the caller's slot time: a row claimed twice for one slot gets two claims.
+  const rows = await sql`
+    WITH due AS (
+      SELECT id FROM held_alerts
+      WHERE bot_name = ${botName} AND user_id = ${userId} AND ${claimable(before)}
+      ORDER BY id FOR UPDATE
+    ), claimed AS (
+      UPDATE held_alerts h SET claimed_at = date_trunc('milliseconds', now())
+      FROM due WHERE h.id = due.id
+      RETURNING h.*
+    )
+    SELECT * FROM claimed ORDER BY queued_at, id
+  `;
+  return rows.map(rowToClaimed);
+}
+
+/** Give a claim back after a failed send. `attempts` grows only when `countAttempt` is set. */
+export async function releaseHeldAlerts(
+  claims: readonly AlertClaim[],
+  opts: { error: string; countAttempt: boolean; retryAt?: number | null },
+): Promise<number> {
+  if (claims.length === 0) return 0;
+  const sql = getDb();
+  const res = await sql`
+    WITH mine AS (${ownedRows(claims, sql`h.sent_at IS NULL`)})
+    UPDATE held_alerts h SET claimed_at = NULL, last_error = ${opts.error},
+      retry_at = ${opts.retryAt == null ? null : new Date(opts.retryAt)},
+      attempts = h.attempts + ${opts.countAttempt ? 1 : 0}
+    FROM mine WHERE h.id = mine.id
+  `;
+  return res.count;
+}
+
+/** Close the rows a digest covered, each with its placement. */
+export async function markHeldAlertsSent(rows: readonly (AlertClaim & { placement: AlertPlacement })[]): Promise<number> {
+  if (rows.length === 0) return 0;
+  const sql = getDb();
+  const res = await sql`
+    WITH mine AS (${ownedRows(rows, sql`h.sent_at IS NULL`, rows.map((r) => r.placement))})
+    UPDATE held_alerts h SET sent_at = now(), placement = mine.placement
+    FROM mine WHERE h.id = mine.id
+  `;
+  return res.count;
+}
+
+/** Point sent rows at the stored digest message. Call it after {@link markHeldAlertsSent}. */
+export async function linkHeldAlertsToMessage(claims: readonly AlertClaim[], messageId: string): Promise<number> {
+  if (claims.length === 0) return 0;
+  const sql = getDb();
+  const res = await sql`
+    WITH mine AS (${ownedRows(claims, sql`h.sent_at IS NOT NULL AND h.message_id IS NULL`)})
+    UPDATE held_alerts h SET message_id = ${messageId}
+    FROM mine WHERE h.id = mine.id
+  `;
+  return res.count;
+}
+
+/** Give up on rows the caller still holds after a refused send, which counts as their last
+ *  attempt. No claim stays on them: one on a failed row means a send that never reported back. */
+export async function markHeldAlertsFailed(claims: readonly AlertClaim[], error: string): Promise<number> {
+  if (claims.length === 0) return 0;
+  const sql = getDb();
+  const res = await sql`
+    WITH mine AS (${ownedRows(claims, sql`h.sent_at IS NULL`)})
+    UPDATE held_alerts h SET failed_at = date_trunc('milliseconds', now()), claimed_at = NULL,
+      attempts = h.attempts + 1, last_error = ${error}
+    FROM mine WHERE h.id = mine.id
+  `;
+  return res.count;
+}
+
+/** Give up on rows claimed over `maxAgeMs` ago, by the database clock, whose send never reported
+ *  back. They keep their claim and are not released: the digest may have reached the phone, and a
+ *  second one would repeat it. */
+export async function failStaleHeldAlerts(botName: string, maxAgeMs: number): Promise<number> {
+  const sql = getDb();
+  const res = await sql`
+    WITH stale AS (
+      SELECT id FROM held_alerts
+      WHERE bot_name = ${botName} AND claimed_at < now() - make_interval(secs => ${maxAgeMs / 1000})
+        AND sent_at IS NULL AND failed_at IS NULL
+      ORDER BY id FOR UPDATE
+    )
+    UPDATE held_alerts h SET failed_at = date_trunc('milliseconds', now()),
+      last_error = 'claimed, but the send never reported back'
+    FROM stale WHERE h.id = stale.id
+  `;
+  return res.count;
+}
+
+/** The links shown as a line of their own in a digest sent at or after `since`. */
+export async function listAlertUrlsListedSince(botName: string, userId: string, since: number): Promise<Set<string>> {
+  const sql = getDb();
+  const rows = await sql`
+    SELECT DISTINCT url FROM held_alerts
+    WHERE bot_name = ${botName} AND user_id = ${userId} AND placement = 'line' AND url IS NOT NULL
+      AND sent_at >= ${new Date(since)}
+  `;
+  return new Set(rows.map((r) => r.url as string));
+}
+
+function claimable(before: number) {
+  return getDb()`queued_at < ${new Date(before)} AND claimed_at IS NULL AND sent_at IS NULL AND failed_at IS NULL
+    AND (retry_at IS NULL OR retry_at <= now())`;
+}
+
+/** The rows (`h`) still under the caller's own claim, not failed meanwhile and in `state`, locked in
+ *  id order: two writers that lock in different orders deadlock, and a digest that reached the phone
+ *  would then look failed. `placement` is set when `placements` are passed. */
+function ownedRows(claims: readonly AlertClaim[], state: postgres.PendingQuery<postgres.Row[]>, placements: readonly AlertPlacement[] = []) {
+  const ids = claims.map((c) => c.id);
+  const at = claims.map((c) => new Date(c.claimedAt).toISOString());
+  return getDb()`
+    SELECT h.id, c.placement FROM held_alerts h
+    JOIN unnest(${ids}::bigint[], ${at}::text[], ${placements as AlertPlacement[]}::text[]) AS c(id, claimed_at, placement)
+      ON h.id = c.id AND h.claimed_at = c.claimed_at::timestamptz
+    WHERE h.failed_at IS NULL AND ${state}
+    ORDER BY h.id FOR UPDATE OF h`;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function rowToClaimed(r: any): ClaimedAlert {
+  return {
+    id: Number(r.id),
+    claimedAt: new Date(r.claimed_at).getTime(),
+    botName: r.bot_name,
+    userId: r.user_id,
+    watcherId: r.watcher_id,
+    watcherType: r.watcher_type,
+    watcherName: r.watcher_name,
+    alertId: r.alert_id,
+    sender: r.sender,
+    subject: r.subject,
+    headline: r.headline,
+    url: r.url,
+    score: r.score,
+    urgency: r.urgency,
+    body: r.body,
+    queuedAt: new Date(r.queued_at).getTime(),
+    attempts: r.attempts,
+  };
+}
