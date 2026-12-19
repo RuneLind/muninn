@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { configure, reset } from "@logtape/logtape";
 import { executePrompt } from "./openai-compat.ts";
-import { parseRetryAfter, withoutPromptText } from "./openai-compat-errors.ts";
+import { loggedErrorBody, parseRetryAfter } from "./openai-compat-errors.ts";
 import { retryClock, RETRY_AFTER_MAX_MS, RETRY_TURN_WAIT_MAX_MS, TurnRetry } from "./openai-compat-retry.ts";
 import { classifyFailure } from "../failure.ts";
 import { ShownText } from "../../core/shown-text.ts";
@@ -319,20 +319,21 @@ describe("what is sent and what is logged", () => {
     );
   });
 
-  test("each retry is logged with the provider's error, and an error that quotes the prompt is logged without it", async () => {
-    const quoting = { error: { message: `Cannot handle "${PROMPT}" at index 1` } };
-    const r = await run([BUSY, { status: 503, body: JSON.stringify(quoting) }]);
-    const all = logged.join("\n") + (r.error as Error).message;
-    expect(all).toContain("RESOURCE_EXHAUSTED");
-    expect(all).toContain("Cannot handle");
-    expect(all).not.toContain("hovedstaden");
+  test("each retry is logged with the provider's error", async () => {
+    await run([BUSY, answerStep("Oslo")]);
+    expect(logged.join("\n")).toContain("Resource exhausted");
   });
 
-  test("the error message drops what it quotes from the prompt, escaped or cut, and keeps the rest", () => {
-    const messages = [{ role: "user", content: 'Første linje "sitat"\nandre linje som er lang' }, { role: "user", content: "kort" }];
-    expect(withoutPromptText('bad: "linje \\"sitat\\"\\nandre linje" (kort)', messages)).toBe('bad: "[prompt text]" ([prompt text])');
-    expect(withoutPromptText("Resource exhausted", messages)).toBe("Resource exhausted");
-    expect(withoutPromptText("x", undefined)).toBe("x");
+  test("on nais an error body is logged as its short codes, whatever holds them", () => {
+    process.env.MUNINN_PROFILE = "nais";
+    try {
+      const body = (o: unknown) => loggedErrorBody(JSON.stringify(o));
+      expect(body({ object: "error", message: "a b", type: "BadRequestError", code: 400 })).toBe("400 BadRequestError");
+      expect(body({ error: { code: "x".repeat(65), status: ["Ola"], type: "context_length-exceeded.v1" } })).toBe("context_length-exceeded.v1");
+      expect([body({ error: "a b" }), body("a b"), body(null), body([]), loggedErrorBody("")]).toEqual(["", "", "", "", ""]);
+    } finally {
+      delete process.env.MUNINN_PROFILE;
+    }
   });
 
   test("Retry-After: seconds, a date, or nothing usable", () => {

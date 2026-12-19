@@ -714,7 +714,7 @@ export function researchCardScript(): string {
       var m = msgs[i];
       if (m.sender === 'user' && m.text.indexOf('<!-- prompt:specDomain -->') === 0) {
         awaitingReply = true;
-      } else if (awaitingReply && m.sender === 'bot') {
+      } else if (awaitingReply && m.sender === 'bot' && !m.failure) {
         domainSpec = m.text;
         awaitingReply = false;
       }
@@ -797,7 +797,7 @@ export function researchCardScript(): string {
         foundResearch = true;
         var parsed = parseResearchContent(m.text);
         jiraContent = parsed.content;
-      } else if (foundResearch && m.sender === 'bot') {
+      } else if (foundResearch && m.sender === 'bot' && !m.failure) {
         botReplyCount++;
         if (botReplyCount === 1) analysisResponse = m.text;
         else if (botReplyCount === 2) investigationResponse = m.text;

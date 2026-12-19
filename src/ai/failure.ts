@@ -7,7 +7,9 @@ import {
   ModelConnectionError,
   ModelTimeoutError,
   OpenAiCompatHttpError,
+  shortCode,
 } from "./connectors/openai-compat-errors.ts";
+import { resolveServingProfile } from "../config.ts";
 import type { Failure, FailureKind, ResetTime } from "./failure-text.ts";
 
 /** Used up, as opposed to a rate limit that passes by itself. Vertex says
@@ -95,7 +97,7 @@ function failureOfCall(message: string, status?: number, reason?: string): Failu
   return { kind, ...(resets ? { resets } : {}) };
 }
 
-/** For an HTTP error: from the whole body, before the prompt is taken out of it. */
+/** For an HTTP error: from the whole body, of which the error keeps only a part. */
 export function httpFailure(status: number, body: string): Failure {
   return failureOfCall(body, status);
 }
@@ -106,8 +108,18 @@ export function describeFailure(error: unknown): Failure {
   if (error instanceof ModelConnectionError) return { kind: "down" };
   if (error instanceof GcpCredentialError) return { kind: "login" };
   if (error instanceof OpenAiCompatHttpError) return error.failure ?? httpFailure(error.status, error.bodyHead);
+  if (error instanceof ModelCallError && error.failure) return error.failure;
   const message = error instanceof Error ? error.message : String(error);
   return error instanceof ModelCallError ? failureOfCall(message, error.status, error.reason) : failureOfCall(message);
 }
 
 export const classifyFailure = (error: unknown): FailureKind => describeFailure(error).kind;
+
+/** On the shared instance: the error as its status and reason, since the text a
+ *  CLI or an SDK reports can quote the prompt. Its kind is read first. */
+export function withoutProviderText(error: unknown, connector: string): unknown {
+  if (resolveServingProfile() !== "nais" || error instanceof ModelTimeoutError) return error;
+  const { status, reason } = error instanceof ModelCallError ? error : {};
+  const codes = [status, reason].map(shortCode).filter(Boolean).join(" ");
+  return new ModelCallError(`${connector} call failed: ${codes || "no status"}`, status, shortCode(reason) || undefined, describeFailure(error));
+}

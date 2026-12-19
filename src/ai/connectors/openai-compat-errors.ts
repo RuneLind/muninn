@@ -1,5 +1,6 @@
 /** The ways a model call fails, as types: the retry, the authorizer and the
  *  user's sentence decide on the class and the status before any text. */
+import { resolveServingProfile } from "../../config.ts";
 import type { Failure } from "../failure-text.ts";
 
 /**
@@ -14,6 +15,7 @@ import type { Failure } from "../failure-text.ts";
 export class OpenAiCompatHttpError extends Error {
   constructor(
     readonly status: number,
+    /** See `loggedErrorBody`: it goes into the message, so into every log. */
     readonly bodyHead: string,
     /** The server's `Retry-After`, in ms. */
     readonly retryAfterMs?: number,
@@ -33,6 +35,8 @@ export class ModelCallError extends Error {
     readonly status?: number,
     /** Claude's `error` word or Copilot's `errorType`. */
     readonly reason?: string,
+    /** Read from a text that `message` no longer holds. */
+    readonly failure?: Failure,
   ) {
     super(message);
     this.name = "ModelCallError";
@@ -71,36 +75,21 @@ export function parseRetryAfter(value: string | null, now: number = Date.now()):
   return Number.isNaN(ms) ? undefined : Math.max(0, ms);
 }
 
-/** Shortest run shared with the prompt that counts as a quote of it. */
-const QUOTE_MIN = 16;
-/** How much of an error body is searched; the message keeps its first 500 characters. */
-const ERROR_BODY_MAX = 4000;
+/** A provider's code as one short word, or nothing. */
+export function shortCode(value: unknown): string {
+  return /^[\w.-]{1,64}$/.test(typeof value === "number" ? String(value) : typeof value === "string" ? value : "") ? String(value) : "";
+}
 
-/**
- * An error body with the parts it quotes from the request's messages taken out,
- * since the message ends up in the log and the trace. A shorter message is
- * matched whole, so a one-line question is caught too.
- */
-export function withoutPromptText(errorBody: string, messages: unknown): string {
-  const body = errorBody.slice(0, ERROR_BODY_MAX);
-  const texts = (Array.isArray(messages) ? messages : [])
-    .map((m: { content?: unknown }) => m?.content)
-    .filter((c): c is string => typeof c === "string" && c.trim().length >= 4)
-    // The body is JSON, so it quotes a line break or a quote mark escaped.
-    .flatMap((c) => [c, JSON.stringify(c).slice(1, -1)]);
-  let out = "";
-  for (let i = 0; i < body.length;) {
-    let quoted = 0;
-    for (const text of texts) {
-      let n = Math.min(QUOTE_MIN, text.length);
-      if (!text.includes(body.slice(i, i + n)) || i + n > body.length) continue;
-      while (i + n < body.length && text.includes(body.slice(i, i + n + 1))) n++;
-      quoted = Math.max(quoted, n);
-    }
-    if (quoted > 0) {
-      out += "[prompt text]";
-      i += quoted;
-    } else out += body[i++];
+/** What may be logged of an error body. Its text can quote the prompt, so the
+ *  shared instance logs its code, status and type only. */
+export function loggedErrorBody(body: string): string {
+  if (resolveServingProfile() !== "nais") return body.slice(0, 500);
+  try {
+    const parsed = JSON.parse(body);
+    const top = Array.isArray(parsed) ? parsed[0] : parsed; // Google sends a list
+    const error = top?.error ?? top;
+    return [error?.code, error?.status, error?.type].map(shortCode).filter(Boolean).join(" ");
+  } catch {
+    return "";
   }
-  return out;
 }

@@ -227,7 +227,7 @@ function copyTree(from: string, to: string): Promise<void> {
   return run;
 }
 
-function setup(opts: { connector?: BotConfig["connector"]; oneShot?: typeof executeOneShot; store?: MemStore; threads?: MemThreads; deps?: Partial<DiscussRouteDeps>; role?: "user" | "admin" } = {}) {
+function setup(opts: { connector?: BotConfig["connector"]; oneShot?: typeof executeOneShot; store?: MemStore; threads?: MemThreads; deps?: Partial<DiscussRouteDeps>; role?: "user" | "admin"; profile?: "default" | "nais" } = {}) {
   const calls: Calls = { prompts: [], opts: [], bots: [], codeSnaps: [], wikiSnaps: [], planCards: 0, blocked: [] };
   const store = opts.store ?? new MemStore();
   const threads = opts.threads ?? new MemThreads();
@@ -242,7 +242,7 @@ function setup(opts: { connector?: BotConfig["connector"]; oneShot?: typeof exec
       o.onProgress?.({ type: "text_delta", text: "The summer route " });
       return { result: "The summer route stops at Example Island.\n\nRead: alpha/src/route.ts\nNot checked: nothing else", costUsd: 0.01, toolCalls: [{ id: "t1", name: "Read", displayName: "Read", durationMs: 1, startOffsetMs: 0, input: '{"file_path":"x"}' }] } as never;
     });
-  registerWikiDiscussRoute(app, { profile: "default", dashboardPort: 4321, claudeModel: "fallback-model", decisionTriageRepoRoots: null } as unknown as Config, {
+  registerWikiDiscussRoute(app, { profile: opts.profile ?? "default", dashboardPort: 4321, claudeModel: "fallback-model", decisionTriageRepoRoots: null } as unknown as Config, {
     store,
     threads,
     chatUsers: async () => [{ id: "kari", name: "Kari" }],
@@ -707,8 +707,12 @@ describe("a turn", () => {
     // The finished turns gave their slots back.
     expect((await post(app, { wiki: "agent", relPath: "notes/harbour.md", question: "After?" })).status).toBe(200);
   });
-  test("a model call past the route's deadline is stored as timeout and reported in the stream, whatever the connector does", async () => {
+  test.each([
+    ["default", "The answer took too long and was stopped. Try again, perhaps with a smaller question."],
+    ["nais", "Svaret tok for lang tid og ble stoppet. Prøv igjen, gjerne med et mindre spørsmål."],
+  ] as const)("a model call past the route's deadline is stored as timeout and reported in the stream, whatever the connector does (profile %s)", async (profile, sentence) => {
     const { app, store } = setup({
+      profile,
       deps: { timeoutMs: 50 },
       oneShot: async () => {
         await Bun.sleep(400);
@@ -721,6 +725,10 @@ describe("a turn", () => {
     expect(store.rows[0]!.endState).toBe("timeout");
     expect(store.rows[0]!.answer).toBe("");
     expect(evs.at(-1)!.event).toBe("end");
+    // The same sentence on the stream, in the row and in the thread's message.
+    expect(err.data.message).toBe(sentence);
+    expect(store.rows[0]!.error).toBe(sentence);
+    expect(store.messages.at(-1)!.content).toBe(`(unfinished)\n\n${sentence}`);
   });
   test("an error whose message says «timed out after» is an error, not a timeout: a snapshot's git call, a relayed tool timeout", async () => {
     const snap = setup({

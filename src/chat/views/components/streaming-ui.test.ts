@@ -154,6 +154,16 @@ describe("attachFeedbackControls", () => {
     expect(JSON.parse(h.requests[0]!.init!.body!)).toEqual({ messageId: "m-1", value: 1 });
   });
 
+  test("a failed turn's bubble gets no row and no message id, so no Jira control and no draft card", () => {
+    const h = harness([{ clientId: "c-1" }]);
+    const bubble = h.bubbles[0]!;
+    bubble.dataset.failure = "1";
+    h.attachFeedbackControls(bubble, "m-1");
+    expect(bubble.children).toHaveLength(0);
+    expect(bubble.dataset.messageId).toBeUndefined();
+    expect(h.jiraControls).toHaveLength(0);
+  });
+
   test("never re-points a bubble already bound to a DIFFERENT message", () => {
     // The stamp used to happen BEFORE the `.msg-feedback` idempotency return, so
     // a second call — a positional fallback that picked the wrong bubble —

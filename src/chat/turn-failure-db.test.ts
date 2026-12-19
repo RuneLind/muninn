@@ -7,6 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, tes
 import { rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { configure, reset } from "@logtape/logtape";
 import { Hono } from "hono";
 import { testTempDirSync } from "../test/temp-dir.ts";
 import { setupTestDb } from "../test/setup-db.ts";
@@ -21,6 +22,7 @@ import { processChatMessage } from "./processor.ts";
 import { processMessage } from "../core/message-processor.ts";
 import { retryClock } from "../ai/connectors/openai-compat-retry.ts";
 import { FAILURE_SENTENCES } from "../ai/failure-text.ts";
+import { activityLog } from "../observability/activity-log.ts";
 import { answerStep, finishChunk, startFakeUpstream, textChunk, toolCallChunk, type FakeUpstream, type UpstreamStep } from "../test/fake-openai-upstream.ts";
 import type { BotConfig } from "../bots/config.ts";
 import type { Config } from "../config.ts";
@@ -40,13 +42,29 @@ const PROVIDER_JSON = JSON.stringify({ error: { code: 429, message: "Quota excee
 
 let upstream: FakeUpstream;
 let bot: BotConfig;
-beforeAll(() => {
+/** Every log line of the test, as the file sink gets it. */
+let logged: string[] = [];
+beforeAll(async () => {
+  await configure({
+    sinks: { memory: (r) => void logged.push(JSON.stringify([r.message, r.properties])) },
+    loggers: [{ category: "muninn", sinks: ["memory"], lowestLevel: "info" }, { category: ["logtape", "meta"], sinks: [] }],
+  });
   upstream = startFakeUpstream();
   bot = { name: "ivar", dir: "/nonexistent", persona: "Du er Ivar.", telegramAllowedUserIds: [], slackAllowedUserIds: [], connector: "openai-compat", baseUrl: upstream.baseUrl, model: "m", toolsDisabled: true } as BotConfig;
 });
-afterAll(() => upstream.stop());
+afterAll(async () => {
+  upstream.stop();
+  await reset();
+});
+const profile = process.env.MUNINN_PROFILE;
 beforeEach(() => {
+  logged = [];
+  process.env.MUNINN_PROFILE = "nais";
   retryClock.sleep = async () => {};
+});
+afterAll(() => {
+  if (profile === undefined) delete process.env.MUNINN_PROFILE;
+  else process.env.MUNINN_PROFILE = profile;
 });
 afterEach(() => void Object.assign(retryClock, real));
 
@@ -64,7 +82,7 @@ const listed = async (convId: string, threadId: string) => {
   const app = new Hono();
   app.route("/chat", createChatRoutes([bot], config, {}));
   const res = await app.request(`/chat/conversations/${convId}/messages?thread=${threadId}`);
-  return ((await res.json()) as { messages: { sender: string; text: string; traceId: string | null }[] }).messages;
+  return ((await res.json()) as { messages: { id: string; sender: string; text: string; traceId: string | null; failure?: boolean }[] }).messages;
 };
 
 describe("a failed turn", () => {
@@ -92,6 +110,78 @@ describe("a failed turn", () => {
     expect(stored[1]).toMatchObject({ role: "assistant", source: "failure:busy", content: sentence, platform: "web" });
     expect(stored[1]!.trace_id).not.toBeNull();
     expect(JSON.stringify([live, after, messages, stored])).not.toMatch(/secret-project|RESOURCE_EXHAUSTED|Quota/);
+  });
+
+  test("is no answer: the list says so, and a vote on it is refused", async () => {
+    const { conv, thread } = await webTurn("Hva er status?", [{ status: 429, body: PROVIDER_JSON }]);
+    await webTurn("Og nå?", [answerStep("Alt er bra")]);
+    const bots = (await listed(conv.id, thread.id)).filter((m) => m.sender === "bot");
+    expect(bots.map((m) => m.failure)).toEqual([true, undefined]);
+
+    const app = new Hono();
+    app.route("/chat", createChatRoutes([bot], config, {}));
+    const vote = (messageId: string, value: number | null) =>
+      app.request("/chat/feedback", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ messageId, value }) });
+    const unknown = await vote(crypto.randomUUID(), 1);
+    for (const value of [1, -1, null]) {
+      const res = await vote(bots[0]!.id, value);
+      expect([res.status, await res.text()]).toEqual([unknown.status, await unknown.clone().text()]);
+    }
+    expect(unknown.status).toBe(404);
+    expect((await vote(bots[1]!.id, 1)).status).toBe(200);
+    expect((await getDb()`SELECT message_id FROM message_feedback`).map((r) => r.message_id)).toEqual([bots[1]!.id]);
+  });
+
+  describe("an error that quotes the prompt", () => {
+    const QUESTION = 'Hva med "saken" til\nOla Nordmann i Ålesund?';
+    const inJson = (message: string) => JSON.stringify({ error: { code: 400, message, status: "INVALID_ARGUMENT", type: `bad request: ${QUESTION}` } });
+    const escaped = [...QUESTION].map((c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`).join("");
+    /** Every place the failure was written: log, activity, trace, stored row. */
+    const written = async (threadId: string) => {
+      const [row] = await getDb()`SELECT content, source, trace_id FROM messages WHERE thread_id = ${threadId} AND role = 'assistant'`;
+      let spans: { name: string; attributes: { error?: string } }[] = [];
+      for (let i = 0; i < 50 && !spans.some((s) => s.attributes?.error); i++) {
+        if (i) await Bun.sleep(20);
+        spans = await getDb()`SELECT name, attributes FROM traces WHERE trace_id = ${row!.trace_id}`;
+      }
+      const errorLines = logged.filter((l) => /Request failed|Model request failed/.test(l)).map((l) => (JSON.parse(l) as [unknown, { error: string }])[1].error);
+      return {
+        log: errorLines,
+        activity: activityLog.getRecent(1).map((e) => [e.type, e.text]),
+        trace: spans.map((s) => s.attributes?.error).filter(Boolean),
+        stored: { source: row!.source as string, content: row!.content as string },
+        all: [...logged, JSON.stringify([activityLog.getRecent(1), spans, row])].join("\n"),
+      };
+    };
+
+    test.each([
+      ["plain", `Cannot handle ${QUESTION}`, ""],
+      ["JSON-escaped", inJson(`Cannot handle ${QUESTION}`), "400 INVALID_ARGUMENT"],
+      ["\\u escapes", inJson("X").replace("X", escaped), "400 INVALID_ARGUMENT"],
+      ["tool-call arguments, in Google's list form", `[${inJson(JSON.stringify({ arguments: JSON.stringify({ q: QUESTION }) }))}]`, "400 INVALID_ARGUMENT"],
+      ["cut in the middle", inJson(`Cannot handle ${QUESTION}`).slice(0, 70), ""],
+    ])("%s: only the status and the short codes are written on nais", async (_, body, codes) => {
+      const { thread } = await webTurn(QUESTION, [{ status: 400, body }]);
+      const error = `OpenAI-compat API error 400: ${codes}`;
+      const w = await written(thread.id);
+      expect(w).toMatchObject({ log: [error], activity: [["error", error]], trace: [error], stored: { source: "failure:other", content: FAILURE_SENTENCES.other.nb } });
+      expect(w.all).not.toMatch(/Nordmann|lesund|\\u00|Cannot handle|bad request/);
+    });
+
+    test("a retry's log line too", async () => {
+      const { thread } = await webTurn(QUESTION, [{ status: 503, body: inJson(QUESTION) }]);
+      const w = await written(thread.id);
+      expect(w.log).toEqual(Array(4).fill("OpenAI-compat API error 503: 400 INVALID_ARGUMENT"));
+      expect(w.all).not.toMatch(/Nordmann|\\u00/);
+    });
+
+    test("elsewhere the error is logged as it came, its first 500 characters", async () => {
+      process.env.MUNINN_PROFILE = "default";
+      const body = inJson(`Cannot handle ${QUESTION} ${"x".repeat(600)}`);
+      const { thread } = await webTurn(QUESTION, [{ status: 400, body }]);
+      const error = `OpenAI-compat API error 400: ${body.slice(0, 500)}`;
+      expect(await written(thread.id)).toMatchObject({ log: [error], activity: [["error", error]], trace: [error] });
+    });
   });
 
   test("a cut-off answer keeps its text above the sentence, live and after a reload", async () => {
@@ -177,6 +267,7 @@ describe("a failed turn", () => {
       const r = await cliTurn([delta("Første "), delta("del."), toolUse, delta("Andre **del**")], "exec sleep 5", 1_500);
       expect(r.stored).toEqual([{ source: "failure:timeout", content: `Første del.\n\nAndre **del**\n\n${FAILURE_SENTENCES.timeout.nb}` }]);
       expect(r.live[1]).toContain("<strong>del</strong>");
+      expect(activityLog.getRecent(1)[0]!.text).toBe("Claude timed out after 1500ms");
     });
 
     test("a message sent again after a break is kept once", async () => {
@@ -184,6 +275,18 @@ describe("a failed turn", () => {
       const abandoned = { type: "stream_event", event: { type: "message_stop" }, abandoned_blocks: { from_block_index: 0 } };
       const r = await cliTurn([start, delta("Halvt "), abandoned, start, delta("Halvt svar")], "exec sleep 5", 1_500);
       expect(r.stored[0]!.content).toBe(`Halvt svar\n\n${FAILURE_SENTENCES.timeout.nb}`);
+    });
+
+    const reported = { type: "result", is_error: true, api_error_status: 400, result: `API Error: 400 {"error":{"message":"prompt is too long: Forklar"}}` };
+    test.each([
+      ["nais", "a reported error", [{ type: "assistant", error: "invalid_request", message: { content: [] } }, reported], "exit 1", "claude-cli call failed: 400 invalid_request"],
+      ["nais", "what it wrote before it died", [], "echo 'prompt is too long: Forklar' >&2; exit 1", "claude-cli call failed: no status"],
+      ["default", "a reported error", [reported], "exit 1", `Claude error: ${reported.result}`],
+    ])("on %s, %s is logged without the prompt on nais and as it came elsewhere, and its kind is kept", async (profile, _, lines, after, error) => {
+      process.env.MUNINN_PROFILE = profile;
+      const r = await cliTurn(lines, after, 10_000);
+      expect(r.stored).toEqual([{ source: "failure:too_long", content: FAILURE_SENTENCES.too_long.nb }]);
+      expect(activityLog.getRecent(1)[0]!.text).toBe(error);
     });
 
     test("a turn that hits the usage limit keeps the text, and the sentence has the reset time", async () => {

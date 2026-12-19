@@ -639,6 +639,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       traceId: m.traceId,
       fromPeerId: m.fromPeerId,
       model: m.model,
+      ...(m.failure ? { failure: true } : {}),
     }));
     const wiki = threadId ? await wikiThreadRead(threadId, conversation.userId, conversation.botName, msgs, discussEngine()) : null;
     if (!wiki) return c.json({ messages });

@@ -564,6 +564,12 @@ const pair = (t: discussState.StoredDiscussTurn): discussState.StoredThreadMessa
 
 describe("the page's thread read back (Discuss v2 PR 4)", () => {
 
+  test("a stored timeout reads as its sentence alone", () => {
+    const read = (error: string | null) => discussState.turnFromStored(stored({ id: "r1", seq: 1, endState: "timeout", error })).message;
+    expect(read("Svaret tok for lang tid.")).toBe("Svaret tok for lang tid.");
+    expect(read(null)).toBe("The turn ran past its time limit and was stopped.");
+  });
+
   test("merge adds the read's turns, keeps the tab's own copy of a turn, and never drops one", () => {
     const own = newTurn("t1", "q1", null);
     applyDiscussFrame(own, "turn", { turnId: "r1", seq: 1, discussionId: "th-1" });

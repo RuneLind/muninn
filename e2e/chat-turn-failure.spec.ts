@@ -12,7 +12,7 @@
  */
 import { test, expect, type Page } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -34,9 +34,9 @@ let botsRoot = "";
 let sql: ReturnType<typeof postgres> | undefined;
 let threadId = "";
 
-/** `busy`: a 429 that asks for too long a wait to retry. `cut`: the connection breaks after some text.
+/** `ok`: an answer. `busy`: a 429 that asks for too long a wait to retry. `cut`: the connection breaks after some text.
  *  `rounds`: some text and a tool call, then `cut`. */
-let mode: "busy" | "cut" | "rounds" = "busy";
+let mode: "ok" | "busy" | "cut" | "rounds" = "busy";
 
 async function clean(): Promise<void> {
   await sql!`DELETE FROM messages WHERE user_id = ${USER}`;
@@ -53,6 +53,10 @@ test.beforeAll(async () => {
       return;
     }
     res.writeHead(200, { "Content-Type": "text/event-stream" });
+    if (mode === "ok") {
+      res.end(`data: ${JSON.stringify({ choices: [{ delta: { content: "The answer itself" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
+      return;
+    }
     if (mode === "rounds") {
       mode = "cut";
       const call = { index: 0, id: "c1", type: "function", function: { name: "lookup", arguments: "{}" } };
@@ -72,6 +76,9 @@ test.beforeAll(async () => {
     path.join(botsRoot, BOT, "config.json"),
     JSON.stringify({ connector: "openai-compat", model: "m", baseUrl: `http://127.0.0.1:${(model.address() as AddressInfo).port}/v1` }),
   );
+
+  mkdirSync(path.join(botsRoot, BOT, "prompts"));
+  writeFileSync(path.join(botsRoot, BOT, "prompts", "specDomain.md"), "Draft the domain spec");
 
   sql = postgres(TEST_DB, { max: 2 });
   await clean();
@@ -146,4 +153,60 @@ test("text from before a tool call is kept too, once, in the open tab and after 
     await expect(page.getByText("Let me look that up.")).toHaveCount(1);
     await expect(page.locator(".msg-bot").last()).toContainText(/Let me look that up\.\s*There are two reasons\s*The answer was cut off/);
   });
+});
+
+test("a failed turn is no answer: no vote, no review, and nothing of it in a saved report or spec", async ({ page }) => {
+  const busy = "The model service is busy right now.";
+  const [thread] = await sql!<{ id: string }[]>`
+    INSERT INTO threads (user_id, bot_name, name) VALUES (${USER}, ${BOT}, 'research') RETURNING id`;
+  const research = "<!-- research:jira -->\n# TEST-1 A task";
+  await sql!`INSERT INTO messages (user_id, bot_name, role, content, platform, thread_id, source, created_at) VALUES
+    (${USER}, ${BOT}, 'user', ${research}, 'web', ${thread!.id}, NULL, now() - interval '3 minutes'),
+    (${USER}, ${BOT}, 'assistant', ${busy}, 'web', ${thread!.id}, 'failure:busy', now() - interval '2 minutes'),
+    (${USER}, ${BOT}, 'assistant', 'The real analysis', 'web', ${thread!.id}, NULL, now() - interval '1 minute')`;
+  await page.goto(`${BASE}/chat?bot=${BOT}&user=${USER}&thread=${thread!.id}`);
+  const bubbles = page.locator(".msg-bot");
+  await expect(bubbles).toHaveCount(2);
+  await expect(bubbles.nth(1).locator(".msg-feedback")).toHaveCount(1);
+  await expect(bubbles.nth(0).locator(".msg-feedback")).toHaveCount(0);
+
+  const file = (kind: string) => readFileSync(path.join(botsRoot, BOT, kind, USER, "TEST-1.md"), "utf8");
+  const saved = (kind: string) => page.waitForResponse((r) => r.request().method() === "POST" && r.url().includes(`/chat/${kind}/`) && r.ok());
+  const actions = page.locator(".research-actions");
+  let save = saved("reports");
+  await actions.getByText("Create Workplan").click();
+  await save;
+  expect(file("reports")).toMatch(/## Research Findings\n\nThe real analysis/);
+  expect(file("reports")).not.toContain(busy);
+
+  // Live: a spec that was never written opens no review gate; one that was does.
+  mode = "busy";
+  await actions.getByText("Generate Spec").click();
+  await expect(bubbles).toHaveCount(3);
+  await expect(bubbles.last()).toContainText(busy);
+  await expect(actions.getByText("Generate Spec")).toBeVisible();
+  await expect(page.getByText("Approve Spec")).toHaveCount(0);
+  mode = "ok";
+  await actions.getByText("Generate Spec").click();
+  await expect(actions.getByText("Approve Spec")).toBeVisible();
+  save = saved("specs");
+  await actions.getByText("Approve Spec").click();
+  await save;
+
+  // A later failed try does not replace the spec that was written.
+  mode = "busy";
+  await actions.getByText("Generate Spec").click();
+  await expect(bubbles).toHaveCount(5);
+  await expect(bubbles.last()).toContainText(busy);
+  save = saved("specs");
+  await actions.getByText("Save Spec").click();
+  await save;
+  expect(file("specs")).toContain("The answer itself");
+  expect(file("specs")).not.toContain(busy);
+
+  // A failed hand-off recommended no agent to confirm.
+  await actions.getByText("Start Building").click();
+  await expect(bubbles).toHaveCount(6);
+  await expect(actions.getByText("Start Building")).toBeVisible();
+  await expect(page.getByText("Confirm Handoff")).toHaveCount(0);
 });

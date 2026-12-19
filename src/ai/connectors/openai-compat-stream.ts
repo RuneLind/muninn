@@ -4,11 +4,11 @@ import { getLog } from "../../logging.ts";
 import { httpFailure } from "../failure.ts";
 import {
   AnswerInterruptedError,
+  loggedErrorBody,
   ModelConnectionError,
   ModelTimeoutError,
   OpenAiCompatHttpError,
   parseRetryAfter,
-  withoutPromptText,
 } from "./openai-compat-errors.ts";
 
 const log = getLog("ai", "openai-compat");
@@ -95,7 +95,7 @@ export async function doStreamRequest(
     clearTimeout(timeoutTimer);
     throw new OpenAiCompatHttpError(
       response.status,
-      withoutPromptText(errorBody, body.messages).slice(0, 500),
+      loggedErrorBody(errorBody),
       parseRetryAfter(response.headers.get("retry-after")),
       httpFailure(response.status, errorBody),
     );

@@ -143,13 +143,15 @@ export async function getMessageByTelegramId(
 }
 
 /** Look up a message by its DB id — the web feedback route derives (user_id,
- *  bot_name, platform) from the message row rather than trusting the client. */
+ *  bot_name, platform) from the message row rather than trusting the client.
+ *  A failed turn's message is none to it: nobody can rate it. */
 export async function getMessageById(messageId: string): Promise<MessageOwner | null> {
   const sql = getDb();
   const [row] = await sql`
     SELECT id, user_id, bot_name, platform
     FROM messages
     WHERE id = ${messageId}
+      ${excludeFailuresFragment(sql)}
     LIMIT 1
   `;
   if (!row) return null;

@@ -428,7 +428,9 @@ export function turnFromStored(t: StoredDiscussTurn, answerModel?: string | null
   } else {
     view.state = t.endState === "running" ? "dropped" : END_STATES.has(t.endState) ? (t.endState as DiscussTurnState) : "error";
     view.message = STORED_END_WORDS[t.endState] ?? STORED_END_WORDS.error!;
-    if (t.error && t.endState !== "running") view.message += ` ${t.error}`;
+    // A timeout's stored sentence says it all.
+    if (t.error && t.endState === "timeout") view.message = t.error;
+    else if (t.error && t.endState !== "running") view.message += ` ${t.error}`;
   }
   return view;
 }

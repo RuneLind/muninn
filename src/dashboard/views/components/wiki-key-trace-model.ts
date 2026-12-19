@@ -231,7 +231,8 @@ export function traceTurnsFromThread(messages: TraceThreadMessage[]): TraceTurnV
         return { question: t.question, text: a?.role === "assistant" ? a.content : t.answer, state: "done", turnId: t.id };
       }
       const words = TRACE_END_WORDS[t.endState] ?? "The turn failed.";
-      return { question: t.question, text: t.error ? `${words} ${t.error}` : words, state: "error", turnId: t.id };
+      // A timeout's stored sentence says it all.
+      return { question: t.question, text: !t.error ? words : t.endState === "timeout" ? t.error : `${words} ${t.error}`, state: "error", turnId: t.id };
     });
 }
 

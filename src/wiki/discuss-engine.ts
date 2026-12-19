@@ -1219,11 +1219,11 @@ export function createDiscussEngine(config: Config, deps: DiscussEngineDeps = {}
         : failureSentence(endState === "timeout" ? "timeout" : inModelCall ? describeFailure(err) : "other", config.profile);
       const durationMs = Math.round(performance.now() - t0);
       await store
-        .finish(turn.id, { endState, answer: streamed, error: endState === "timeout" ? message : why, card, toolCalls: streamedTools.slice(), durationMs })
+        .finish(turn.id, { endState, answer: streamed, error: why, card, toolCalls: streamedTools.slice(), durationMs })
         .catch((e) => log.error("discuss turn finish failed: {error}", { error: String(e) }));
       await storeAnswer(unfinishedMessage(p.traceKey !== null ? streamed : stripProposedEdit(streamed), why), endState, { model: plannedModel(p), durationMs });
       log.warn("discuss turn on {wiki} {relPath}: {endState}", { wiki: p.wiki, relPath: p.traceKey ?? p.relPath, traceKey: p.traceKey, turnId: turn.id, threadId, endState, error: message, ms: durationMs });
-      emit("app_error", { type: "error", turnId: turn.id, endState, message: endState === "timeout" ? `The turn ran past ${Math.round(timeoutMs / 60000)} minutes and was stopped.` : `The turn failed. ${why}` });
+      emit("app_error", { type: "error", turnId: turn.id, endState, message: endState === "timeout" ? why : `The turn failed. ${why}` });
     } finally {
       for (const release of releases) release();
     }
