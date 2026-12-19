@@ -174,9 +174,12 @@ function placeEntries(step: PlacingStep, before: EarlierEntry[]): PlacedEntries 
   const declaredIds = new Set(index.pages.map(declaredEffortOf));
   // An entry a muninn without this rule wrote has lost its series key: one
   // whose pages are all `series`, and that is no effort of a map, is taken over.
+  // Such a muninn drops the list's mark in the same write, so only a list with no
+  // mark is searched. With it, an entry can look the same because its last `map`
+  // page left on a night the rule gave no answer, and it is another effort's.
   const inMaps = new Set([...(step.previous?.efforts ?? []), ...tonight.efforts].map((e) => e.id));
   const orphans = new Map(
-    stored.entries
+    (stored.placed ? [] : stored.entries)
       .filter((e) => e.series === undefined && e.pages.length > 0 && e.pages.every((p) => p.source === "series") && !inMaps.has(e.id))
       .map((e) => [e.id, new Set(e.pages.map((p) => key(p.id)))]),
   );

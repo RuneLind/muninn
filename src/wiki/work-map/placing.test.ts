@@ -476,7 +476,7 @@ describe("the tree from links (D29)", () => {
     expect(tree(S({ c: ["a"], b: ["a"] }), ring, map(), "shed")).toEqual(["a<x", "b<a", "x<c"]);
   });
 
-  test("a page that becomes `series` where a map's edge for it is remembered takes its link at once: a second run changes no byte", () => {
+  test("a page that becomes `series` loses the map's edge remembered for it at once: a second run changes no byte", () => {
     // shed remembers c<a from the time a map held c there; c links to b.
     const list = listOf([entry("shed", [["x", "map"], ["a", "map"]])], { shed: [["c", "a"]] });
     const index = S({ c: ["b"] });
@@ -639,6 +639,47 @@ describe("in the map's write", () => {
     expect(edgesOf(nightlyChange(marked(held("map")), map(), back), "shed")).toEqual(["c<b"]);
     expect(edgesOf(nightlyChange(held("series"), map(), back), "shed")).toEqual(["c<b"]);
     expect(edgesOf(nightlyChange(marked(held("series")), map(), back), "shed")).toEqual([]);
+  });
+
+  // a links to b. A map said d<a and b<c, and tonight's says c<d: the link
+  // a<b would close a ring, so it is the one that goes.
+  const RING = listOf([entry("shed", [["b", "map"], ["a", "series"]])], { shed: [["a", "b"], ["b", "c"], ["d", "a"]] });
+  const ringMap = (...c: PageSpec[]) => map(effort("shed", ["d", ...c]));
+
+  test("a night the rule fails: the link of a page that stays never pushes out a map's edge", () => {
+    const index = indexOf(page(plans("b"), { series: "s", gitCreatedMs: RUN - 200 * DAY }), page(plans("a"), { series: "s", links: [plans("b")] }), page(plans("c")), page(plans("d")));
+    const tonight = ringMap(["c", "d"]);
+    const good = night(marked(RING), ringMap("c"), tonight, index);
+    expect(edgesOf(good, "shed")).toEqual(["b<c", "c<d", "d<a"]);
+    const failed = nightlyChange(marked(RING), ringMap("c"), tonight);
+    expect(edgesOf(failed, "shed")).toEqual(["b<c", "c<d", "d<a"]);
+    expect(bytes(night(failed, tonight, tonight, index))).toBe(bytes(night(good, tonight, tonight, index)));
+    // With no mark the change is PR 2's: what it remembers has one rank.
+    expect(edgesOf(nightlyChange(RING, ringMap("c"), tonight), "shed")).toEqual(["a<b", "b<c", "c<d"]);
+  });
+
+  test("only the edge of a `series` page in this same entry is taken for a link: a map's edge stays in another effort, and on a declared page", () => {
+    const index = indexOf(...series("s", "a", "b"), page(plans("q"), { effort: "shed" }), page(plans("x")));
+    const list = marked(listOf([entry("pier", [["a", "map"], ["b", "series"]]), entry("shed", [["x", "map"], ["q", "declared"]])], { shed: [["b", "x"], ["q", "x"]] }));
+    for (const out of [night(list, map(), map(), index), nightlyChange(list, map(), map())]) {
+      expect(where(out)).toEqual(where(list));
+      expect(edgesOf(out, "shed")).toEqual(["b<x", "q<x"]);
+    }
+  });
+
+  test("a night the rule fails does not make an entry look like one a muninn without the rule wrote", () => {
+    // shed holds a, which goes to a living effort, and b, which its series put there.
+    const list = marked(listOf([entry("shed", [["a", "map"], ["b", "series"]])]));
+    const index = indexOf(page(plans("a")), page(plans("b"), { series: "pond" }));
+    const tonight = map(effort("live", ["a"]));
+    const failed = nightlyChange(list, map(), tonight);
+    expect(where(failed)).toEqual({ shed: ["b:series"] });
+    const healed = night(failed, tonight, tonight, index);
+    expect(healed.entries).toMatchObject([{ id: "pond", name: "T b", series: "pond" }]);
+    expect(bytes(healed)).toBe(bytes(night(list, map(), tonight, index)));
+    // With no mark it is one, and the script takes it over.
+    const { placed: _mark, ...rolledBack } = failed;
+    expect(script(rolledBack, tonight, index).list.entries).toMatchObject([{ id: "shed", name: "shed name", series: "pond" }]);
   });
 
   test("the script's change is decided on the map inside the lock: a page an effort took since the table is skipped", async () => {
