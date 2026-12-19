@@ -12,6 +12,7 @@ import { saveActivity } from "./activity.ts";
 import { saveMemory } from "./memories.ts";
 import { saveMessage } from "./messages.ts";
 import { activityLog } from "../observability/activity-log.ts";
+import { chatState } from "../chat/state.ts";
 import { deleteThread, deleteThreadById, listThreads, switchThread } from "./threads.ts";
 
 setupTestDb();
@@ -122,18 +123,60 @@ describe("chat-text retention", () => {
     expect((await sql`SELECT 1 FROM message_feedback`).length).toBe(0);
   });
 
+  /** A `search` span, which the cleanup harvests into `search_signals` before it deletes the traces. */
+  const searchSpan = (question: string, ageDays: number) => getDb()`
+    INSERT INTO traces (trace_id, name, started_at, created_at, attributes)
+    VALUES (gen_random_uuid(), 'search', NOW() - make_interval(days => ${ageDays}), NOW() - make_interval(days => ${ageDays}),
+            ${getDb().json({ subQuestion: question, resultCount: 3, bestScore: 0.5, lowConfidence: true })})`;
+  const signals = async () =>
+    (await getDb()`SELECT query, result_count, best_score, low_confidence FROM search_signals ORDER BY span_started_at NULLS FIRST`).map((r) => ({ ...r }));
+
+  test("search_signals: the question goes by the search's age, not the harvest's; the row and its numbers stay", async () => {
+    await searchSpan("old question", 91); // harvested today
+    await searchSpan("new question", 89);
+    await getDb()`INSERT INTO search_signals (span_id, query, created_at) VALUES (gen_random_uuid(), 'no search time', NOW() - interval '91 days')`;
+
+    // Traces kept longer than chat text: the second pass finds the spans again.
+    const keepTraces = { ...config(WINDOW), tracingRetentionDays: 365 };
+    for (const pass of ["first", "second"]) {
+      await runRetentionCleanup(keepTraces);
+      expect(await signals(), `${pass} pass`).toEqual([
+        { query: null, result_count: 0, best_score: null, low_confidence: false },
+        { query: null, result_count: 3, best_score: 0.5, low_confidence: true },
+        { query: "new question", result_count: 3, best_score: 0.5, low_confidence: true },
+      ]);
+    }
+  });
+
+  /** One web conversation in memory: a message of each age. */
+  async function inMemory(userId: string, ages: number[]) {
+    const conv = await chatState.findOrCreateBotConversation({ userId, botName: "bot1" });
+    for (const days of ages) {
+      chatState.addMessage(conv.id, { id: crypto.randomUUID(), timestamp: Date.now() - days * 86_400_000, sender: "user", text: `${days} days` });
+    }
+    return () => chatState.getConversation(conv.id)!.messages.map((m) => m.text);
+  }
+
+  test("the chat state in memory drops messages older than the window", async () => {
+    const held = await inMemory("sweep", [91, 89, 0]);
+    await runRetentionCleanup(config(WINDOW));
+    expect(held()).toEqual(["89 days", "0 days"]);
+  });
+
   test("with no window set nothing is deleted, however old", async () => {
     await message("ancient", 4000);
     await activity("message_in", "ancient in", 4000);
     await draft("ancient draft", 4000);
+    await searchSpan("ancient question", 4000);
+    const held = await inMemory("no-window", [4000]);
     await runRetentionCleanup(config(null));
-    expect([await texts("messages"), await texts("activity_log"), await texts("jira_drafts")]).toEqual([
-      ["ancient"], ["ancient in"], ["ancient draft"],
+    expect([await texts("messages"), await texts("activity_log"), await texts("jira_drafts"), (await signals()).map((s) => s.query), held()]).toEqual([
+      ["ancient"], ["ancient in"], ["ancient draft"], ["ancient question"], ["4000 days"],
     ]);
   });
 });
 
-describe("deleting a thread removes its activity_log copies", () => {
+describe("deleting a thread removes its copies in activity_log and in memory", () => {
   async function seed() {
     const work = await switchThread("u1", "bot1", "work");
     const play = await switchThread("u1", "bot1", "play");
@@ -142,6 +185,8 @@ describe("deleting a thread removes its activity_log copies", () => {
       await saveActivity({ type: "message_in", userId: "u1", botName: "bot1", text: "same text", metadata: { threadId: t.id } });
       await saveActivity({ type: "message_out", userId: "u1", botName: "bot1", text: `answer in ${t.name}`, metadata: { totalMs: 5, threadId: t.id } });
     }
+    // A web client may send the id in upper case, and the row keeps it so.
+    await saveActivity({ type: "message_in", userId: "u1", botName: "bot1", text: "upper", metadata: { threadId: work.id.toUpperCase() } });
     await saveActivity({ type: "system", userId: "u1", botName: "bot1", text: "system row", metadata: { threadId: work.id } });
     // Written before the thread id was: no key, so no thread delete touches it.
     await saveActivity({ type: "message_in", userId: "u1", botName: "bot1", text: "same text" });
@@ -154,9 +199,14 @@ describe("deleting a thread removes its activity_log copies", () => {
   for (const [how, del] of [
     ["by name", (t: { id: string }) => deleteThread("u1", "bot1", "work").then(() => t)],
     ["by id", (t: { id: string }) => deleteThreadById(t.id)],
+    ["by id in upper case", (t: { id: string }) => deleteThreadById(t.id.toUpperCase())],
   ] as const) {
     test(how, async () => {
       const { work, play } = await seed();
+      const conv = await chatState.findOrCreateBotConversation({ userId: how, botName: "bot1" });
+      for (const threadId of [work.id, work.id.toUpperCase(), play.id, null]) {
+        chatState.addMessage(conv.id, { id: crypto.randomUUID(), timestamp: Date.now(), sender: "user", text: "same text", threadId });
+      }
       // The dashboard's feed reads the in-memory ring, not the table. Spied, not
       // pushed: a push in a shared process may also insert a row.
       const forget = spyOn(activityLog, "forgetThread");
@@ -172,6 +222,7 @@ describe("deleting a thread removes its activity_log copies", () => {
         `message_out|answer in play|${play.id}`,
         `system|system row|${work.id}`,
       ].sort());
+      expect(chatState.getConversation(conv.id)!.messages.map((m) => m.threadId)).toEqual([play.id, null]);
     });
   }
 });

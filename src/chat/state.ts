@@ -1,3 +1,4 @@
+import { registerChatTextHolder } from "../db/chat-text-holders.ts";
 import { getSimConversations, getSimMessages } from "../db/messages.ts";
 import { formatWebHtml } from "../web/web-format.ts";
 import type { McpServerStatus } from "../ai/mcp-status.ts";
@@ -171,6 +172,21 @@ export class ChatState {
 
   deleteConversation(id: string): boolean {
     return this.conversations.delete(id);
+  }
+
+  /** Drop a deleted thread's messages (`ChatTextHolder`). A message keeps the
+   *  thread id as the web client sent it, so its case can differ. */
+  forgetThread(threadId: string): void {
+    this.dropMessages((m) => m.threadId?.toLowerCase() === threadId);
+  }
+
+  /** Drop messages older than the chat-text window (`ChatTextHolder`). */
+  forgetBefore(cutoffMs: number): void {
+    this.dropMessages((m) => m.timestamp < cutoffMs);
+  }
+
+  private dropMessages(gone: (m: ChatMessage) => boolean): void {
+    for (const conv of this.conversations.values()) conv.messages = conv.messages.filter((m) => !gone(m));
   }
 
   /** Clear all conversations and state */
@@ -519,3 +535,4 @@ function platformToConversationType(platform: string): ConversationType | null {
 
 /** Singleton chat state */
 export const chatState = new ChatState();
+registerChatTextHolder(chatState);

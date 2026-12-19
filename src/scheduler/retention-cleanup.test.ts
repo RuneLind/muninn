@@ -50,6 +50,7 @@ function recordingDeps(overrides: Partial<Record<keyof RetentionCleanupDeps, () 
     cleanupOldMessages: make("cleanupOldMessages"),
     cleanupOldMessageActivity: make("cleanupOldMessageActivity"),
     cleanupOldJiraDrafts: make("cleanupOldJiraDrafts"),
+    clearOldSearchQuestions: make("clearOldSearchQuestions"),
   } as unknown as RetentionCleanupDeps;
   return { deps, calls, args };
 }
@@ -86,12 +87,13 @@ describe("runRetentionCleanup", () => {
       cleanupOldMessages: async (_d, opts) => ((seen.messages = opts), 0),
       cleanupOldMessageActivity: async (_d, opts) => ((seen.activity = opts), 0),
       cleanupOldJiraDrafts: async (_d, opts) => ((seen.drafts = opts), 0),
+      clearOldSearchQuestions: async (_d, opts) => ((seen.questions = opts), 0),
     };
     await runRetentionCleanup(WITH_CHAT, deps);
     const bound = { statementTimeoutMs: RETENTION_CLEANUP_STATEMENT_TIMEOUT_MS };
     // The deletes also get the stop flag, checked between their batches.
     const withStop = { ...bound, shouldStop: expect.any(Function) };
-    expect(seen).toEqual({ harvest: bound, traces: withStop, snapshots: withStop, citations: withStop, verdicts: withStop, messages: withStop, activity: withStop, drafts: withStop });
+    expect(seen).toEqual({ harvest: bound, traces: withStop, snapshots: withStop, citations: withStop, verdicts: withStop, messages: withStop, activity: withStop, drafts: withStop, questions: withStop });
     expect(RETENTION_CLEANUP_STATEMENT_TIMEOUT_MS).toBe(300_000);
   });
 
@@ -178,17 +180,18 @@ describe("runRetentionCleanup", () => {
     expect(chatTextRetentionWarning(WITH_CHAT, false)).toContain("SCHEDULER_ENABLED=false");
   });
 
-  test("chat text: all three deletes get the window, last in the pass; with no window none is called", async () => {
+  test("chat text: every step gets the window, last in the pass; with no window none is called", async () => {
     const on = recordingDeps();
     await runRetentionCleanup(WITH_CHAT, on.deps);
-    expect(on.calls.slice(-3)).toEqual(["cleanupOldMessages", "cleanupOldMessageActivity", "cleanupOldJiraDrafts"]);
-    expect([on.args.cleanupOldMessages, on.args.cleanupOldMessageActivity, on.args.cleanupOldJiraDrafts]).toEqual([30, 30, 30]);
+    const steps = ["cleanupOldMessages", "cleanupOldMessageActivity", "cleanupOldJiraDrafts", "clearOldSearchQuestions"];
+    expect(on.calls.slice(-4)).toEqual(steps);
+    expect(steps.map((s) => on.args[s])).toEqual([30, 30, 30, 30]);
     const off = recordingDeps();
     await runRetentionCleanup(CONFIG, off.deps);
-    expect(off.calls.filter((c) => /Message|Jira/.test(c))).toEqual([]);
+    expect(off.calls.filter((c) => steps.includes(c))).toEqual([]);
   });
 
-  test("a failing message delete is logged with its committed count, and the activity and draft deletes still run", async () => {
+  test("a failing message delete is logged with its committed count, and the steps after it still run", async () => {
     const records = await capture();
     const { deps, calls } = recordingDeps({
       cleanupOldMessages: async () => {
@@ -196,11 +199,11 @@ describe("runRetentionCleanup", () => {
       },
     });
     await runRetentionCleanup(WITH_CHAT, deps);
-    expect(calls.slice(-2)).toEqual(["cleanupOldMessageActivity", "cleanupOldJiraDrafts"]);
+    expect(calls.slice(-3)).toEqual(["cleanupOldMessageActivity", "cleanupOldJiraDrafts", "clearOldSearchQuestions"]);
     expect(records.some((r) => r.level === "error" && r.properties.error === "fk boom" && r.properties.count === 5000)).toBe(true);
   });
 
-  test("a stop during the message delete skips the activity and draft deletes", async () => {
+  test("a stop during the message delete skips the steps after it", async () => {
     let stopped = false;
     const { deps, calls } = recordingDeps({ cleanupOldMessages: async () => ((stopped = true), 0) });
     await runRetentionCleanup(WITH_CHAT, deps, () => stopped);

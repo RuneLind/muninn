@@ -15,7 +15,7 @@ import { deleteInBatches } from "./batched-delete.ts";
 import { cleanupOldTraces } from "./traces.ts";
 import { cleanupOldSnapshots } from "./prompt-snapshots.ts";
 import { cleanupThreadCitations } from "./research-citations.ts";
-import { harvestSearchSignals } from "./search-signals.ts";
+import { clearOldSearchQuestions, harvestSearchSignals } from "./search-signals.ts";
 import { startRetentionCleanup, stopRetentionCleanup } from "../scheduler/retention-cleanup.ts";
 
 setupTestDb();
@@ -76,6 +76,7 @@ const CASES: Array<[string, string, () => Promise<number>]> = [
   ["cleanupOldSnapshots", "prompt_snapshots", () => cleanupOldSnapshots({ chatDays: 3, captureDays: 90 }, OPT)],
   ["cleanupThreadCitations", "research_citations", () => cleanupThreadCitations(7, OPT)],
   ["harvestSearchSignals", "search_signals", () => harvestSearchSignals(OPT)],
+  ["clearOldSearchQuestions", "search_signals", () => clearOldSearchQuestions(90, OPT)],
 ];
 
 describe("retention statements against a held table lock", () => {

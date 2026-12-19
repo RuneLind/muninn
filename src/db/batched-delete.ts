@@ -36,7 +36,8 @@ export class BatchedDeleteError extends Error {
 }
 
 /**
- * Run `batch` (a DELETE of at most `limit` rows) until it deletes fewer than
+ * Run `batch` (a DELETE of at most `limit` rows, or an UPDATE that takes its rows
+ * out of its own WHERE) until it deletes fewer than
  * `limit`, the batch cap is reached or `shouldStop` says so. Each batch is its
  * own statement and transaction under the statement timeout, so a backlog too
  * large for one timeout still converges: a batch that fails keeps the batches

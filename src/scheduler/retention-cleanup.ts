@@ -2,9 +2,10 @@ import type { Config } from "../config.ts";
 import { cleanupOldTraces } from "../db/traces.ts";
 import { cleanupOldSnapshots } from "../db/prompt-snapshots.ts";
 import { cleanupThreadCitations } from "../db/research-citations.ts";
-import { harvestSearchSignals } from "../db/search-signals.ts";
+import { clearOldSearchQuestions, harvestSearchSignals } from "../db/search-signals.ts";
 import { cleanupOldStaleVerdicts, STALE_VERDICT_RETENTION_DAYS } from "../db/wiki-stale-verdicts.ts";
 import { cleanupOldJiraDrafts, cleanupOldMessageActivity, cleanupOldMessages } from "../db/chat-text-retention.ts";
+import { forgetTextBefore } from "../db/chat-text-holders.ts";
 import { BatchedDeleteError } from "../db/batched-delete.ts";
 import { getLog } from "../logging.ts";
 import { createLoop, settleWithin, type LoopHandle } from "../utils/loop.ts";
@@ -44,6 +45,7 @@ export interface RetentionCleanupDeps {
   cleanupOldMessages: typeof cleanupOldMessages;
   cleanupOldMessageActivity: typeof cleanupOldMessageActivity;
   cleanupOldJiraDrafts: typeof cleanupOldJiraDrafts;
+  clearOldSearchQuestions: typeof clearOldSearchQuestions;
 }
 
 const realDeps: RetentionCleanupDeps = {
@@ -55,6 +57,7 @@ const realDeps: RetentionCleanupDeps = {
   cleanupOldMessages,
   cleanupOldMessageActivity,
   cleanupOldJiraDrafts,
+  clearOldSearchQuestions,
 };
 
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
@@ -113,10 +116,12 @@ export async function runRetentionCleanup(
   // Chat text goes only on an instance that set a window.
   const chatDays = config.chatTextRetention.days;
   if (chatDays === null) return;
+  forgetTextBefore(Date.now() - chatDays * 86_400_000);
   for (const [what, cleanup] of [
     ["messages", deps.cleanupOldMessages],
     ["message activity rows", deps.cleanupOldMessageActivity],
     ["Jira drafts", deps.cleanupOldJiraDrafts],
+    ["search questions", deps.clearOldSearchQuestions],
   ] as const) {
     if (shouldStop()) return;
     try {

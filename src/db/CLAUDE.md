@@ -8,6 +8,7 @@
 | `messages.ts` | Message CRUD, conversation listing, response metadata, alert messages |
 | `memories.ts` | Memory CRUD, hybrid search (FTS + pgvector RRF), dashboard search, stats |
 | `chat-text-retention.ts` | The three deletes behind `CHAT_TEXT_RETENTION_DAYS` (below) |
+| `chat-text-holders.ts` | Registry of the in-memory copies of chat text. `src/chat/state.ts` registers itself, since this layer may not import it; a thread delete and the retention sweep clear what is registered |
 | `threads.ts` | Thread CRUD, switch/activate, Slack thread management, cascade delete |
 | `users.ts` | User upsert (`ensureUser`), lookup, update |
 | `user-identities.ts` | The `entra` → `users.id` link (`resolveNavUser`). Keyed `(provider, tenant, oid)`; provisions `users` + `user_identities` in ONE transaction on first login, refreshes the mutable claims on every later one. ⚠️ The `users` insert is deliberately NOT `ON CONFLICT DO NOTHING` — a re-issued NAVident would otherwise provision a newcomer onto the previous holder's account. `mintNavUserId` throws **`UnmintableClaimsError`**, whose `unmintableClaims === true` property is what `src/auth/introspect.ts` classifies as a `denied` (30 s negative cache) rather than an `unavailable` retry storm — the marker is read STRUCTURALLY, so that module keeps its lazy-`import()`-only edge to `src/db/`; renaming the property is silent |
@@ -76,13 +77,15 @@ Each file exports functions for one table. Functions accept typed parameters and
 - "main" thread is auto-created and cannot be deleted
 - `switchThread()` deactivates current, activates target (transactional)
 - Slack threads use name format `slack:{channel}:{threadTs}` (always inactive)
-- Cascade delete: memories -> messages -> activity copies -> thread (done manually, not via FK cascade). The `message_in`/`message_out` rows of `activity_log` are found by `metadata.threadId`, never by text; a row written before that key existed has none and stays until the retention window takes it. `activityLog.forgetThread` drops the in-memory copies after the commit
+- Cascade delete: memories -> messages -> activity copies -> thread (done manually, not via FK cascade). The `message_in`/`message_out` rows of `activity_log` are found by `metadata.threadId`, never by text; a row written before that key existed has none and stays until the retention window takes it. After the commit, `forgetDeletedThread` drops the in-memory copies: the activity feed and the chat state. Compare with the id the row returned, and `lower()` the stored one: the web chat stores the id as the client sent it
 - Pre-migration messages (`thread_id IS NULL`) visible only in the `main` thread
 - `kind = 'wiki'` (migration 094): a wiki page's Discuss thread, keyed by `wiki` + `rel_path` (or `trace_key`), one live per user+bot+key (partial unique indexes on `closed_at IS NULL`). `getOrCreateWikiThread` never activates it; `switchThread`, `createThread` (on a name clash) and `updateThreadConnector` throw `WikiThreadRefused`; `deleteThread` by name skips it; the schema refuses one active (`threads_wiki_not_active_check`). Its message rows carry `source 'wiki'`, and one that lost its thread never joins `main`'s history. Lock order with its turns: the thread row first (the delete `FOR UPDATE`, a turn path `FOR KEY SHARE`), then the turn row (`lockThreads` in `wiki-discuss-turns.ts`)
 
 ## Chat-text retention (chat-text-retention.ts)
 
-With `CHAT_TEXT_RETENTION_DAYS` set, the hourly cleanup (`src/scheduler/retention-cleanup.ts`) deletes by `created_at`: every `messages` row, the `message_in`/`message_out` rows of `activity_log`, and `jira_drafts`. Unset deletes nothing. A thread keeps its row and opens empty.
+With `CHAT_TEXT_RETENTION_DAYS` set, the hourly cleanup (`src/scheduler/retention-cleanup.ts`) deletes by `created_at`: every `messages` row, the `message_in`/`message_out` rows of `activity_log`, and `jira_drafts`. It also sets `search_signals.query` to NULL, by when the search ran (`span_started_at`, else `created_at`); that row stays for its numbers, and because a deleted one would be harvested again while its trace exists. The chat state in memory drops its old messages too. Unset does none of this. A thread keeps its row and opens empty.
+
+`src/scheduler/chat-text-guard.test.ts` plants a marker through the real writers and searches every column of every table after a sweep. Its `KEPT` list names each column that may still hold chat text; a new writer of chat text goes into its `plant()`.
 
 What a deleted message does to the rows that name it. A new reference to `messages` needs an `ON DELETE` action, or it stops the whole batch:
 
@@ -94,7 +97,9 @@ What a deleted message does to the rows that name it. A new reference to `messag
 | `message_feedback.message_id` | CASCADE |
 | `jira_drafts.message_id` (no FK) | may name a deleted message until the draft's own delete |
 
-Not deleted by the window, and able to carry chat text: `wiki_discuss_turns`, and `activity_log` rows of type `error` (a connector error can quote model output), `system` (goal and task titles, a remembered summary) and `slack_channel_post`.
+Not deleted by the window, and able to carry chat text: `wiki_discuss_turns`, and `activity_log` rows of type `error` (a connector error can quote model output), `system` (goal and task titles, a remembered summary) and `slack_channel_post`. Also `research_citations.question` on rows with no thread (a question asked on `/research` or a wiki's Ask, kept for good), and `dev_run_events.text` and `dev_run_handoffs.last_message` (a peer agent's notes).
+
+`traces`, `prompt_snapshots` and a chat's `research_citations` rows go by their own windows (`TRACING_RETENTION_DAYS`, `PROMPT_SNAPSHOTS_RETENTION_DAYS`), so a value above this one keeps chat text longer than it.
 
 ## Migrations
 

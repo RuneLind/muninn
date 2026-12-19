@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type postgres from "postgres";
 import { getDb } from "./client.ts";
+import { forgetThreadText } from "./chat-text-holders.ts";
 import { activityLog } from "../observability/activity-log.ts";
 
 // postgres TransactionSql loses call signatures due to Omit — use Sql type instead
@@ -404,6 +405,12 @@ export async function getAllThreadsForBot(botName?: string): Promise<(Thread & {
   }));
 }
 
+/** Clear the in-memory copies of a deleted thread's text, once the delete is committed. */
+function forgetDeletedThread(threadId: string): void {
+  activityLog.forgetThread(threadId);
+  forgetThreadText(threadId);
+}
+
 /** Cascade-delete a thread's memories → messages → activity copies → thread row within a tx, then
  *  re-activate the "main" thread if the deleted one was active. The FK from
  *  memories → messages is ON DELETE SET NULL, so the memories go first or stay
@@ -411,7 +418,8 @@ export async function getAllThreadsForBot(botName?: string): Promise<(Thread & {
  *  caller holds the thread row `FOR UPDATE` (lock order: thread, then a wiki
  *  turn's row — `src/db/wiki-discuss-turns.ts`): a wiki turn storing a message
  *  on it waits, so no message lands after the message delete and loses its
- *  thread to the row's `ON DELETE SET NULL`. */
+ *  thread to the row's `ON DELETE SET NULL`. `threadId` is the id the row
+ *  returned, never the caller's: `activity_log` holds it as text. */
 async function cascadeDeleteThread(
   tx: Sql,
   threadId: string,
@@ -425,11 +433,11 @@ async function cascadeDeleteThread(
     WHERE source_message_id IN (SELECT id FROM messages WHERE thread_id = ${threadId})
   `;
   await tx`DELETE FROM messages WHERE thread_id = ${threadId}`;
-  // By the thread id the row carries, never by text. A row written before it
-  // carried one stays until the retention window takes it.
+  // By the thread id the row carries (in the case the web client sent it), never
+  // by text. A row written before it carried one stays until the retention window takes it.
   await tx`
     DELETE FROM activity_log
-    WHERE type IN ('message_in', 'message_out') AND metadata->>'threadId' = ${threadId}
+    WHERE type IN ('message_in', 'message_out') AND lower(metadata->>'threadId') = ${threadId}
   `;
   await tx`DELETE FROM threads WHERE id = ${threadId}`;
 
@@ -471,7 +479,7 @@ export async function deleteThread(userId: string, botName: string, name: string
     return target.id as string;
   });
   if (deletedId === null) return false;
-  activityLog.forgetThread(deletedId);
+  forgetDeletedThread(deletedId);
   return true;
 }
 
@@ -492,11 +500,11 @@ export async function deleteThreadById(threadId: string): Promise<Thread | null>
 
     const thread = rowToThread(target);
 
-    await cascadeDeleteThread(tx, threadId, thread.userId, thread.botName, target.is_active as boolean);
+    await cascadeDeleteThread(tx, thread.id, thread.userId, thread.botName, target.is_active as boolean);
 
     return thread;
   });
-  if (deleted) activityLog.forgetThread(deleted.id);
+  if (deleted) forgetDeletedThread(deleted.id);
   return deleted;
 }
 

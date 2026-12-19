@@ -48,7 +48,7 @@ function ev(extra: Partial<ActivityEvent>): ActivityEvent {
 describe("ActivityLog", () => {
   test("forgetThread drops that thread's message events from the ring, and nothing else", () => {
     const of = (threadId?: string) => (threadId ? { metadata: { threadId } } : {});
-    const gone = [activityLog.push("message_in", "t1 in", of("t1")), activityLog.push("message_out", "t1 out", of("t1"))];
+    const gone = [activityLog.push("message_in", "t1 in", of("t1")), activityLog.push("message_out", "t1 out", of("T1"))];
     const kept = [
       activityLog.push("message_in", "t2 in", of("t2")),
       activityLog.push("message_in", "no thread"),

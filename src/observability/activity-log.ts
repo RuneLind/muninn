@@ -96,10 +96,11 @@ class ActivityLog {
     return [...this.events];
   }
 
-  /** Drop a deleted thread's message events; the delete of its rows is `src/db/threads.ts`'s. */
+  /** Drop a deleted thread's message events; the delete of its rows is `src/db/threads.ts`'s.
+   *  `threadId` is the database's lower-case id; an event keeps the case the client sent. */
   forgetThread(threadId: string): void {
     this.events = this.events.filter(
-      (e) => !((e.type === "message_in" || e.type === "message_out") && e.metadata?.threadId === threadId),
+      (e) => !((e.type === "message_in" || e.type === "message_out") && e.metadata?.threadId?.toLowerCase() === threadId),
     );
   }
 

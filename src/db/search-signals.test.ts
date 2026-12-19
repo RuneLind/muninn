@@ -1,7 +1,9 @@
 import { test, expect, describe } from "bun:test";
+import { getDb } from "./client.ts";
 import { setupTestDb } from "../test/setup-db.ts";
 import { saveSpan } from "./traces.ts";
 import {
+  clearOldSearchQuestions,
   harvestSearchSignals,
   getSearchSignalBySpanId,
   getTopLowConfidenceQueries,
@@ -197,6 +199,18 @@ describe("search-signals", () => {
     expect(inserted).toBe(0);
     expect(await getSearchSignalBySpanId(notResearch.id)).toBeNull();
     expect(await getSearchSignalBySpanId(otherName.id)).toBeNull();
+  });
+
+  test("clearOldSearchQuestions clears oldest first in batches, stops on the flag, and refuses a 0-day window", async () => {
+    for (const age of [93, 95, 94]) {
+      await getDb()`INSERT INTO search_signals (span_id, query, span_started_at) VALUES (gen_random_uuid(), ${`q${age}`}, NOW() - make_interval(days => ${age}))`;
+    }
+    const left = async () => (await getDb()`SELECT query FROM search_signals WHERE query IS NOT NULL ORDER BY query`).map((r) => r.query);
+    expect(await clearOldSearchQuestions(90, { shouldStop: () => true })).toBe(0);
+    expect(await clearOldSearchQuestions(90, { batchSize: 2, maxBatches: 1 })).toBe(2);
+    expect(await left()).toEqual(["q93"]);
+    expect(await clearOldSearchQuestions(90, { batchSize: 2 })).toBe(1);
+    await expect(clearOldSearchQuestions(0)).rejects.toThrow("at least 1 day");
   });
 
   test("getTopLowConfidenceQueries ranks recurring weak/no-hit queries", async () => {
