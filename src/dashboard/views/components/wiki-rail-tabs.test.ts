@@ -279,6 +279,16 @@ describe("the parts", () => {
     expect(latestDayLabel(new Date(2026, 9, 1).getTime(), now)).toBe("October 2026");
     expect(latestDayLabel(0, now)).toBe("Undated");
   });
+
+  test("latestDayLabel: «Earlier this month» is this calendar month only; last month's days all read its name", () => {
+    const dec19 = new Date(2026, 11, 19, 15).getTime();
+    expect(latestDayLabel(new Date(2026, 10, 25, 12).getTime(), dec19)).toBe("November 2026");
+    expect(latestDayLabel(new Date(2026, 10, 19, 12).getTime(), dec19)).toBe("November 2026");
+    expect(latestDayLabel(new Date(2026, 10, 10, 12).getTime(), dec19)).toBe("November 2026");
+    expect(latestDayLabel(new Date(2026, 11, 5, 12).getTime(), dec19)).toBe("Earlier this month");
+    const dec2 = new Date(2026, 11, 2, 15).getTime();
+    expect(latestDayLabel(new Date(2026, 10, 20, 12).getTime(), dec2)).toBe("November 2026");
+  });
 });
 
 // A themes map's first tab says Themes.
@@ -290,4 +300,27 @@ test("a themes map: the first tab is Themes, its head counts themes", () => {
   const m = rail({ tab: "efforts" as RailTab }, { efforts: railEffortIndex(THEMES, PAGES, NOW) });
   expect(m.tabs?.themes).toBe(true);
   expect(m.entries[0]).toMatchObject({ kind: "tab-head", label: "1 theme" });
+});
+
+test("a themes map with a facet hiding every theme page: still Themes, «0 themes», and the line says Themes", () => {
+  const THEMES = {
+    kind: "themes", version: 1, wiki: "j", runAtMs: RUN, model: "m", summary: "", needsYou: [], loose: [], retired: [],
+    efforts: [{ id: "t1", name: "T1", oneLine: "", state: "new", domain: "ai", pages: [{ id: "plans/alpha.mdx", role: "source" }], hubs: [], readFirst: [], takeaway: "", disagreement: "", confidence: 1, related: [], weekly: [], trend: { recent: 1, earlier: 0 } }],
+  } as unknown as AnyWorkMap;
+  const m = rail({ tab: "latest", openRelPath: "plans/alpha.mdx", filters: { ...INERT, project: "beta" } }, { efforts: railEffortIndex(THEMES, PAGES, NOW) });
+  expect(m.tabs).toMatchObject({ tab: "latest", efforts: 0, themes: true });
+  expect(railTabRowHtml(m.tabs!)).toContain(">Themes<");
+  const e = rail({ tab: "efforts", filters: { ...INERT, project: "beta" } }, { efforts: railEffortIndex(THEMES, PAGES, NOW) });
+  expect(e.entries[0]).toMatchObject({ kind: "tab-head", label: "0 themes" });
+});
+
+test("X1 with a tab: an index in which no effort has a page in the listing draws today's list, no tabs", () => {
+  const unlisted = new Map<string, RailEffort>([["plans/unlisted.md", INDEX.get("plans/alpha.mdx")!]]);
+  const m = rail({ tab: "efforts" }, { efforts: unlisted });
+  expect(m.tabs).toBeUndefined();
+  expect(m).toEqual(rail({ effortsOn: false }));
+  // A facet that hides every effort page keeps the tabs: «0 efforts».
+  const f = rail({ tab: "efforts", filters: { ...INERT, tag: "nothing-has-this" } });
+  expect(f.tabs).toMatchObject({ tab: "efforts", efforts: 0 });
+  expect(f.entries[0]).toMatchObject({ kind: "tab-head", label: "0 efforts" });
 });

@@ -783,7 +783,11 @@ export function railInputFor(wiki: RailWikiFacts, viewer: RailViewer): RailInput
   // the index loaded, no query and no Jira filter. Every effort folds there,
   // so series and families see none of their pages. Bookkeeping pages are never
   // «Not in an effort yet»: they sit at the foot of Latest (D9).
-  const tab = effortIndex && viewer.tab && !filters.jira ? viewer.tab : null;
+  // X1 holds here too: an index in which no effort has a live page in the
+  // listing (before the facets) draws today's list, threads and Pick up
+  // included. A facet that hides every effort page keeps the tabs.
+  const indexLive = !!effortIndex && wiki.allPages.some((p) => !p.culled && effortIndex.has(normalizeRel(p.relPath)));
+  const tab = indexLive && viewer.tab && !filters.jira ? viewer.tab : null;
   if (tab) return tabInputFor(wiki, viewer, effortIndex!, tab);
   // Activity is ranked BEFORE the groups in this mode: an effort with a page
   // in Activity becomes a fold that claims every page of the effort, so those

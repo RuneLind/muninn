@@ -1695,8 +1695,9 @@ const DAY_MS = 24 * 3600 * 1000;
 const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 /** The Latest tab's day label for a page dated `ms` (rail tabs PR 1): Today,
- *  Yesterday, This week (the last 7 days), Earlier this month (the last 30),
- *  then the month and year; `Undated` for no date. Local days. */
+ *  Yesterday, This week (the last 7 days), Earlier this month (an older day of
+ *  the same calendar month), then the month and year; `Undated` for no date.
+ *  Local days. */
 export function latestDayLabel(ms: number, now: number): string {
   if (!(ms > 0) || !Number.isFinite(ms)) return "Undated";
   const start = new Date(now);
@@ -1704,8 +1705,8 @@ export function latestDayLabel(ms: number, now: number): string {
   if (ms >= start.getTime()) return "Today";
   if (ms >= start.getTime() - DAY_MS) return "Yesterday";
   if (now - ms < 7 * DAY_MS) return "This week";
-  if (now - ms < 30 * DAY_MS) return "Earlier this month";
   const d = new Date(ms);
+  if (d.getFullYear() === start.getFullYear() && d.getMonth() === start.getMonth()) return "Earlier this month";
   return `${MONTH_NAMES[d.getMonth()]} ${d.getFullYear()}`;
 }
 
@@ -2745,7 +2746,9 @@ export function buildRail(input: RailInput): RailModel {
   // the distinct pages of the drawn tab's list, drawn or behind a closed
   // heading, a closed attachment group or «Show more».
   function emitTab(t: RailTab): RailModel {
-    const themes = [...activityEfforts.values()].some((b) => b.effort.kind === "themes");
+    // The map's kind, not the folds drawn: a facet that hides every theme
+    // still leaves a themes map's first tab «Themes».
+    const themes = [...(input.efforts?.values() ?? [])].some((e) => e.kind === "themes");
     /** A page and its attachment children drawn under it. */
     const add = (set: Set<string>, p: WikiListing): void => {
       const k = normalizeRel(p.relPath);
