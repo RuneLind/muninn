@@ -66,7 +66,7 @@ import { applyWorkBoundaries, type BoundedThread, type WorkBoundaries } from "./
 import { saveAsSeriesPlan } from "./wiki-work-series.ts";
 import { pageAddedMs } from "./wiki-filter.ts";
 import { findPageByRelPath, normalizeRel } from "./wiki-nav.ts";
-import { effortFoldOf, foldedEffortIds, orderRailEfforts, type RailEffort, type RailTab } from "./wiki-effort-rail.ts";
+import { effortFoldOf, foldedEffortIds, orderRailEfforts, type RailEarlier, type RailEffort, type RailTab } from "./wiki-effort-rail.ts";
 import { pageNewerThanRun } from "../../../wiki/work-map/ids.ts";
 import { pickUpRows, workAgeSource, workCardAgeMs, type WorkAgeSource } from "./wiki-pick-up.ts";
 import { WORK_WINDOW_MS, workSessionRef, type IndexWork, type WorkThread, type WorkThreadSession } from "../../../wiki/work-focus.ts";
@@ -104,6 +104,11 @@ export interface RailWikiFacts {
   /** The map's run time: a page newer than it that no effort holds is «Not
    *  in an effort yet» in the Efforts tab (rail tabs PR 1). */
   mapRunAtMs?: number | null;
+  /** The earlier list as the tabs draw it (`railEarlierOf`, rail tabs PR 2);
+   *  absent without a list. No rail outside the tabs reads it. */
+  earlier?: RailEarlier | null;
+  /** The earlier list could not be read: the Earlier tab says so. */
+  earlierError?: boolean;
 }
 
 /** What this viewer has chosen. */
@@ -788,7 +793,7 @@ export function railInputFor(wiki: RailWikiFacts, viewer: RailViewer): RailInput
   // included. A facet that hides every effort page keeps the tabs.
   const indexLive = !!effortIndex && wiki.allPages.some((p) => !p.culled && effortIndex.has(normalizeRel(p.relPath)));
   const tab = indexLive && viewer.tab && !filters.jira ? viewer.tab : null;
-  if (tab) return tabInputFor(wiki, viewer, effortIndex!, tab);
+  if (tab) return tabInputFor(wiki, viewer, wiki.earlier?.efforts ?? effortIndex!, tab);
   // Activity is ranked BEFORE the groups in this mode: an effort with a page
   // in Activity becomes a fold that claims every page of the effort, so those
   // pages leave the series and family input (`buildRail` skips them too). The
@@ -908,26 +913,33 @@ export function railInputFor(wiki: RailWikiFacts, viewer: RailViewer): RailInput
  * form the Earlier tab's shelf; the pages newer than the map's run that no
  * effort holds are «Not in an effort yet». Activity is still ranked, for the
  * marks a fold row carries (`buildRail` draws no Activity section in a tab).
+ * With an earlier list (PR 2), the pages of its entries leave the series and
+ * «Not in an effort yet» as an effort's pages do.
  */
 function tabInputFor(wiki: RailWikiFacts, viewer: RailViewer, index: ReadonlyMap<string, RailEffort>, tab: RailTab): RailInput {
   const { mode, now, filters } = viewer;
   const pool = railPool(wiki.allPages, viewer.showRetired, filters.q);
   const filtered = sortPages(filterPages(pool, filters), mode, now);
   const ageOf = (p: WikiListing) => activityAgeMs(p, wiki.activityWeights, now, wiki.workedGate);
-  const effortList = orderRailEfforts(index, filtered, ageOf);
+  const earlier = wiki.earlier ?? null;
+  const inEntry = (p: WikiListing): boolean => {
+    const k = normalizeRel(p.relPath);
+    return !!earlier && !p.culled && (earlier.earlier.has(k) || earlier.within.has(k));
+  };
+  const effortList = orderRailEfforts(index, filtered, ageOf, earlier?.within);
   const folds = new Set(effortList.map((e) => e.id));
-  const outsideEfforts = (pages: WikiListing[]): WikiListing[] => pages.filter((p) => !effortFoldOf(p, index, folds));
+  const outsideEfforts = (pages: WikiListing[]): WikiListing[] => pages.filter((p) => !effortFoldOf(p, index, folds) && !inEntry(p));
   const seriesUnordered = groupSeries(outsideEfforts(filtered), wiki.allPages, now);
   const seriesGroups = orderSeriesGroups(seriesUnordered, { sort: mode, now });
   const seriesDates = seriesUnordered.length ? seriesOrderDates(seriesUnordered, { sort: mode, now }) : null;
   const activity = splitLiftedChildren(
     rankActivity(filtered, wiki.activityWeights, now, wiki.workedGate),
-    (c) => !c.culled && index.has(normalizeRel(c.relPath)),
+    (c) => !c.culled && (index.has(normalizeRel(c.relPath)) || inEntry(c)),
   );
   const runAt = wiki.mapRunAtMs ?? null;
   const unplaced =
     runAt !== null
-      ? filtered.filter((p) => !p.culled && !isMetaPage(p) && !index.has(normalizeRel(p.relPath)) && pageNewerThanRun(p, runAt, now))
+      ? filtered.filter((p) => !p.culled && !isMetaPage(p) && !index.has(normalizeRel(p.relPath)) && !inEntry(p) && pageNewerThanRun(p, runAt, now))
       : [];
   const openPage = viewer.openRelPath ? findPageByRelPath(wiki.allPages, viewer.openRelPath) : undefined;
   return {
@@ -951,6 +963,17 @@ function tabInputFor(wiki: RailWikiFacts, viewer: RailViewer, index: ReadonlyMap
     ...(seriesDates ? { seriesDates } : {}),
     tab,
     effortList,
+    ...(earlier
+      ? {
+          earlier: {
+            efforts: earlier.earlier,
+            within: earlier.within,
+            // By the day the heading shows, not by Activity's age.
+            list: orderRailEfforts(earlier.earlier, filtered, (p) => -(earlier.earlier.get(normalizeRel(p.relPath))?.earlier?.lastWorkMs ?? 0)),
+          },
+        }
+      : {}),
+    ...(wiki.earlierError ? { earlierError: true } : {}),
     unplaced,
     ...(viewer.latestLimit ? { latestLimit: viewer.latestLimit } : {}),
     ...(isRecencySort(mode) ? { latestDateMs: (p: WikiListing) => recencyKeyFor(mode)(p, now) } : {}),

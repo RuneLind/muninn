@@ -741,6 +741,9 @@ function buildWikiPageCss(): string {
     /* …and so is everything its open fold draws: rows, «+N more», ghosts and
        a hosted series, so its rows never read as the parent's. */
     .wiki-list .in-sub { margin-left: 14px; }
+    .wiki-list .in-earlier { margin-left: 14px; }
+    .wiki-list .in-sub.in-earlier { margin-left: 28px; }
+    .wiki-rail-earlier-error { padding: 6px 12px; font-size: 12px; color: var(--tone-warn); }
     /* A page row is two lines: line one is type icon · title · ★+age, and the
        META LINE under the title (\`.wiki-list-sub\`) carries the status pill, ✋,
        ⚑, the group chip and NEW. The title gets line one's width less the age,
@@ -1190,7 +1193,7 @@ function buildWikiPageCss(): string {
     .wiki-effort-state { color: var(--text-secondary); }
     .wiki-effort-state.st-active, .wiki-effort-state.st-rising { color: var(--accent-light); }
     .wiki-effort-state.st-cooling, .wiki-effort-state.st-new { color: var(--tone-info); }
-    .wiki-effort-state.st-quiet, .wiki-effort-state.st-fading { color: var(--text-muted); }
+    .wiki-effort-state.st-quiet, .wiki-effort-state.st-fading, .wiki-effort-state.st-earlier { color: var(--text-muted); }
     .wiki-effort-state.st-proposed, .wiki-effort-state.st-steady { color: var(--text-secondary); }
     .wiki-effort-state.st-blocked { color: var(--tone-err); }
     .wiki-effort-state.st-shipped { color: var(--tone-good); }
@@ -1331,6 +1334,13 @@ function buildWikiPageCss(): string {
     .wiki-list-item.member.nested, .wiki-list-ghost.nested { padding-left: 32px; }
     .wiki-list-item.member.nested.child { padding-left: 46px; }
     .wiki-list-item.member.nested.child::before { left: 36px; }
+    /* «Earlier in this effort» (rail tabs PR 2): the same sub-fold row, with no
+       series rail; open, its tree hangs under its own chevron. */
+    .wiki-list-group.earlier-in { position: relative; }
+    .wiki-list-group.earlier-in .wiki-group-fold { align-items: center; gap: 6px; padding: 3px 10px 3px 26px; }
+    .wiki-list-group.earlier-in .wiki-group-label { font-weight: 400; color: var(--text-secondary); }
+    .wiki-list-group.earlier-in .wiki-effort-chev { flex-basis: 16px; width: 16px; height: 16px; }
+    .wiki-earlier-in-fold[aria-expanded="true"] .wiki-effort-chev { transform: rotate(90deg); }
     /* The latest dot centred on the moved rail (16 px + 1 − 4). */
     .wiki-list-item.latest.wiki-series-cont.nested:not(.child)::before { left: 13px; }
     /* The fold's own ghosts follow the series: its rail ends at its last row. */

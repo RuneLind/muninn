@@ -16,6 +16,7 @@
  */
 
 import { escHtml as esc } from "./escape.ts";
+import { osloDay } from "../../../wiki/work-map/ids.ts";
 import type { RailEffort } from "./wiki-effort-rail.ts";
 
 export interface EffortPopoverDeps {
@@ -70,6 +71,15 @@ function content(id: string): { html: string; label: string } | null {
   return effort ? { html: effortPopoverHtml(effort, deps.hrefFor(effort.id), deps.prose), label: `Summary: ${effort.name}` } : null;
 }
 
+/** An effort's state word as the rail shows it, on its heading and here: an
+ *  effort that left the map reads «earlier» and the day of its last work. */
+export function effortStateHtml(effort: Pick<RailEffort, "state" | "earlier">, cls = ""): string {
+  const [tone, text] = effort.earlier
+    ? ["earlier", `earlier${effort.earlier.lastWorkMs > 0 ? ` · ${osloDay(effort.earlier.lastWorkMs)}` : ""}`]
+    : [effort.state, effort.state];
+  return `<span class="${cls}wiki-effort-state st-${esc(tone)}">${esc(text)}</span>`;
+}
+
 /** The popover's inside, plain text throughout. */
 export function effortPopoverHtml(effort: RailEffort, href: string, prose: (raw: string) => string): string {
   const theme = effort.kind === "themes";
@@ -79,7 +89,7 @@ export function effortPopoverHtml(effort: RailEffort, href: string, prose: (raw:
   };
   return (
     `<div class="wiki-effort-pop-head"><span class="wiki-effort-pop-name">${esc(effort.name)}</span>` +
-    ` <span class="wiki-effort-state st-${esc(effort.state)}">${esc(effort.state)}</span></div>` +
+    ` ${effortStateHtml(effort)}</div>` +
     (theme
       ? para("wiki-effort-pop-line", "", effort.takeaway || effort.oneLine) + para("wiki-effort-pop-more", "Disagreement", effort.disagreement)
       : para("wiki-effort-pop-line", "", effort.oneLine) + para("wiki-effort-pop-more", "Next", effort.next) + para("wiki-effort-pop-more", "Why together", effort.why)) +

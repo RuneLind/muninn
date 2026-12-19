@@ -9,7 +9,7 @@ import { escHtml as esc } from "./escape.ts";
 import { proseText, type CardPage } from "./wiki-work-card.ts";
 import { normalizeRelPath } from "../../../wiki/rel-path.ts";
 import { effortNeedsOpen, type RailEffort, type RailTreeDraw } from "./wiki-effort-rail.ts";
-import { effortPopoverOpenId } from "./wiki-effort-popover.ts";
+import { effortPopoverOpenId, effortStateHtml } from "./wiki-effort-popover.ts";
 import { groupRollup } from "./wiki-groups.ts";
 import { formatRailAge } from "./wiki-activity-rank.ts";
 import type { RailEntry } from "./wiki-recents.ts";
@@ -18,10 +18,17 @@ import type { WikiListing } from "./wiki-filter.ts";
 /** The effort index the last paint folded Activity by. */
 let railEfforts: Map<string, RailEffort> | null = null;
 
+/** The earlier efforts that paint drew beside it (rail tabs PR 2). */
+let railEarlierEfforts: ReadonlyMap<string, RailEffort> | null = null;
+
 /** Record the index a paint folds by (null: no folds). Returns it. */
 export function setRailEfforts(index: Map<string, RailEffort> | null): Map<string, RailEffort> | null {
   railEfforts = index;
   return index;
+}
+
+export function setRailEarlierEfforts(index: ReadonlyMap<string, RailEffort> | null): void {
+  railEarlierEfforts = index;
 }
 
 /** Whether the last paint drew an effort fold: the ACTIVITY heading's lens
@@ -45,7 +52,7 @@ export function railEffortsThemes(): boolean {
 
 /** The effort with this id as the last paint drew it, or null. */
 export function railEffortById(id: string): RailEffort | null {
-  for (const e of railEfforts?.values() ?? []) if (e.id === id) return e;
+  for (const index of [railEfforts, railEarlierEfforts]) for (const e of index?.values() ?? []) if (e.id === id) return e;
   return null;
 }
 
@@ -76,7 +83,8 @@ export function effortHeadingHtml(
   const members = [...entry.members, ...(entry.ghosts ?? [])];
   const roll = groupRollup("series", members);
   const moves = effortNeedsOpen(effort, done);
-  const age = formatRailAge(now - entry.ageMs, now);
+  // An earlier effort says its day in its state, so the age cell stays empty.
+  const age = effort.earlier ? "" : formatRailAge(now - entry.ageMs, now);
   const n = members.length;
   // A themes map names its words as the card does: a theme, Worth a look.
   const theme = effort.kind === "themes";
@@ -92,12 +100,12 @@ export function effortHeadingHtml(
   // Line two: in Overview (`summary` given, D3) the state and the summary's
   // first sentence on one clamped line; in All the page count and roll-up.
   if (ctx.summary !== undefined) {
-    const stateWord = `<span class="wiki-effort-state st-${esc(effort.state)}">${esc(effort.state)}</span>`;
+    const stateWord = effortStateHtml(effort);
     const line = ctx.summary ? `${stateWord}<span class="wiki-rollup-sep"> · </span>${esc(ctx.summary)}` : stateWord;
     return headingHtml(entry, ctx, toggleTitle, `<small class="wiki-group-rollup wiki-effort-meta wiki-effort-calm" title="${esc(ctx.summary)}">${line}</small>`, moves, age, what);
   }
   const parts = [
-    `<span class="wiki-rollup-part wiki-effort-state st-${esc(effort.state)}">${esc(effort.state)}</span>`,
+    effortStateHtml(effort, "wiki-rollup-part "),
     `<span class="wiki-rollup-part">${n} page${n === 1 ? "" : "s"}</span>`,
     ...roll.parts.map(
       (p) => `<span class="wiki-rollup-part${p.word === "shipped" || p.word === "in-flight" ? " s-" + p.word : ""}">${p.n} ${esc(p.word)}</span>`,
@@ -137,6 +145,24 @@ function headingHtml(
     metaHtml +
     `<a class="wiki-effort-open" href="${esc(href)}" data-effort-link="${esc(effort.id)}" aria-label="${esc(`Open the ${what} page: ${effort.name}`)}" title="${esc(`Open the ${what} page: ${effort.name}`)}">Open →</a>` +
     `</div>`
+  );
+}
+
+/** «Earlier in this effort» at a living effort's foot (rail tabs PR 2, D21):
+ *  a fold of its own with its page count, in the markup of the series fold
+ *  beside it (`effortSeriesHtml`) but no series. */
+export function earlierInHtml(entry: Extract<RailEntry, { kind: "earlier-in" }>, forcedWhy: string): string {
+  const n = entry.members.length + (entry.ghosts?.length ?? 0);
+  const pages = `${n} page${n === 1 ? "" : "s"}`;
+  const title = `${entry.forcedOpen ? `Open: ${forcedWhy}` : `${entry.folded ? "Show" : "Hide"} the earlier pages of ${entry.effort.name}`} · ${pages}`;
+  return (
+    `<div class="wiki-list-group earlier-in${entry.folded ? " folded" : ""}" data-section="${esc(entry.section)}" data-group="${esc(entry.foldKey)}" data-earlier-in="${esc(entry.effort.id)}">` +
+    `<button type="button" class="wiki-group-fold wiki-earlier-in-fold${entry.folded ? " folded" : ""}" data-fold-key="${esc(entry.toggleKey)}"` +
+    ` aria-expanded="${entry.folded ? "false" : "true"}"${entry.forcedOpen ? " disabled" : ""} title="${esc(title)}">` +
+    `<span class="wiki-effort-chev">${EFFORT_CHEVRON_SVG}</span>` +
+    `<span class="wiki-group-label"><span class="wiki-group-name">Earlier in this effort</span></span>` +
+    `<span class="wiki-shelf-count">${pages}</span>` +
+    `</button></div>`
   );
 }
 
