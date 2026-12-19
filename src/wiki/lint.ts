@@ -241,6 +241,7 @@ import {
   parseQuestionsTo,
   parseRecommendation,
   QUESTION_ID_RE,
+  type QuestionPage,
   type QuestionState,
 } from "../format/question.ts";
 import { unclosedCards, type UnclosedCard } from "../format/question-unclosed.ts";
@@ -797,13 +798,20 @@ function checkQuestions(page: PageRef, rawContent: string): LintFinding[] {
   return findings;
 }
 
-/** The page as the reader parses it for D13: frontmatter dropped and every
- *  `[[…]]` parked as the reader's sentinel (`renderWikiHtml`), so an id
- *  written inside a link names no card, as on the drawn page. */
-function readerQuestionBlocks(rawContent: string): Block[] {
-  const parked = parkLinksThenCodeSpans(stripFrontmatter(rawContent), (i) => `\x00WIKIPAGELINK${i}\x00`, null).text;
-  return parseBlocks(parked);
+/** The page body as the reader parses it for D13: frontmatter dropped and
+ *  every `[[…]]` parked as the reader's sentinel (`renderWikiHtml`), so an id
+ *  or a close written inside a link names nothing, as on the drawn page. */
+function readerQuestionBody(rawContent: string): { text: string; links: string[] } {
+  return parkLinksThenCodeSpans(stripFrontmatter(rawContent), (i) => `\x00WIKIPAGELINK${i}\x00`, null);
 }
+
+/** {@link cardsNoLaneTakes} over a parse already made. */
+function laneSites(blocks: Block[], parsed: QuestionPage): LaneCardSite[] {
+  return cardsOutsideWaitingLanes(blocks, { states: parsed.states, duplicates: duplicateIds(parsed) });
+}
+
+const duplicateIds = (parsed: QuestionPage): Set<string> =>
+  new Set(parsed.questions.filter((q) => q.duplicate && q.id !== null).map((q) => q.id!));
 
 /**
  * The open `<Question>` cards the reader draws outside every live waiting
@@ -813,10 +821,8 @@ function readerQuestionBlocks(rawContent: string): Block[] {
  */
 export function cardsNoLaneTakes(rawContent: string): LaneCardSite[] {
   if (!rawContent.includes("<Question")) return [];
-  const blocks = readerQuestionBlocks(rawContent);
-  const parsed = parseQuestionPage(blocks);
-  const duplicates = new Set(parsed.questions.filter((q) => q.duplicate && q.id !== null).map((q) => q.id!));
-  return cardsOutsideWaitingLanes(blocks, { states: parsed.states, duplicates });
+  const blocks = parseBlocks(readerQuestionBody(rawContent).text);
+  return laneSites(blocks, parseQuestionPage(blocks));
 }
 
 /** The plan statuses whose open questions should each have a card. */
@@ -828,17 +834,26 @@ const CARD_PLAN_STATUSES: ReadonlySet<string> = new Set(["proposed", "in-flight"
  * gives no recommendation the reader can read (`question-no-recommendation`,
  * `parseRecommendation`), and, on a `proposed` or `in-flight` plan, an open
  * `O`/`S` DecisionLog item with no card of its id (`question-no-card`). "Open"
- * is the state the card and check 10 read (`parseQuestionPage`).
+ * is the state the card and check 10 read (`parseQuestionPage`), over the page
+ * as the reader parses it (links parked), one parse for all three findings.
  */
 function checkCardShape(page: PageTextRef, rawContent: string): LintFinding[] {
   const hasCard = rawContent.includes("<Question");
   const wantsCards = page.plan_status !== undefined && CARD_PLAN_STATUSES.has(page.plan_status) && rawContent.includes("<DecisionLog");
   if (!hasCard && !wantsCards) return [];
-  const parsed = parseQuestionPage(parseBlocks(stripFrontmatter(rawContent)));
-  const lines = rawContent.split("\n");
+  const { text: body, links } = readerQuestionBody(rawContent);
+  const blocks = parseBlocks(body);
+  const parsed = parseQuestionPage(blocks);
+  // The raw frontmatter lines, then the parked body: a link never spans a line,
+  // so line numbers hold and a tag's id reads as the parse reads it.
+  const rawLines = rawContent.split("\n");
+  const bodyLines = body.split("\n");
+  const lines = [...rawLines.slice(0, rawLines.length - bodyLines.length), ...bodyLines];
   const findings: LintFinding[] = [];
+  // A message quotes an id or a choice as written: each parked link put back.
+  const unpark = (text: string) => text.replace(/\x00WIKIPAGELINK(\d+)\x00/g, (m, i: string) => links[Number(i)] ?? m);
   const push = (check: LintCheck, message: string, line?: number) =>
-    findings.push({ check, relPath: page.relPath, message, ...(line ? { line } : {}) });
+    findings.push({ check, relPath: page.relPath, message: unpark(message), ...(line ? { line } : {}) });
   const isOpen = (id: string) => (parsed.states.get(id)?.kind ?? "open") === "open";
   // Each card's line: the Nth card of an id on the Nth tag line carrying it.
   const blockLines = questionLines(parsed.questions, questionTagLines(lines));
@@ -848,10 +863,13 @@ function checkCardShape(page: PageTextRef, rawContent: string): LintFinding[] {
   });
 
   if (hasCard) {
-    for (const site of cardsNoLaneTakes(rawContent)) {
+    const duplicates = duplicateIds(parsed);
+    for (const site of laneSites(blocks, parsed)) {
       push(
         "question-no-lane",
-        `open <Question id="${site.id}"> is in no waiting lane: no open item of a live <Lane kind="waiting"> names ${site.id}, so the card shows where it is written; name it in one (- **${site.id}** …)`,
+        duplicates.has(site.id)
+          ? `open <Question id="${site.id}"> is in no waiting lane: the id is on more than one card, and the reader leaves each copy where it is written; remove or rename this copy`
+          : `open <Question id="${site.id}"> is in no waiting lane: no open item of a live <Lane kind="waiting"> names ${site.id}, so the card shows where it is written; name it in one (- **${site.id}** …)`,
         linesById.get(site.id)?.[site.nth],
       );
     }
@@ -884,12 +902,21 @@ function checkCardShape(page: PageTextRef, rawContent: string): LintFinding[] {
   return findings;
 }
 
-/** The line of the first list item outside code that opens with `**id**`. */
+/** The line of the first list item outside code, between a `<DecisionLog>`
+ *  open tag and its close, that opens with `**id**`: a lane item above the log
+ *  naming the same id is not the log item. */
 function logItemLine(lines: readonly string[], id: string): number | undefined {
   const fenced = fencedLineMask(lines);
   const esc = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const re = new RegExp(`^\\s*(?:[-*+]|\\d+[.)])\\s+(?:~~)?\\*\\*${esc}\\*\\*`);
-  for (let i = frontmatterEndLine(lines); i < lines.length; i++) if (!fenced[i] && re.test(lines[i]!)) return i + 1;
+  let inLog = false;
+  for (let i = frontmatterEndLine(lines); i < lines.length; i++) {
+    if (fenced[i]) continue;
+    const t = lines[i]!.trim();
+    if (!inLog && /^<DecisionLog(?:[\s>]|$)/.test(t) && !t.endsWith("/>")) inLog = !t.includes("</DecisionLog>");
+    else if (inLog && t.includes("</DecisionLog>")) inLog = false;
+    else if (inLog && re.test(lines[i]!)) return i + 1;
+  }
   return undefined;
 }
 

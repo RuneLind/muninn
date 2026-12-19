@@ -146,4 +146,48 @@ describe("question-no-card", () => {
   test("no other status and no status is checked", () => {
     for (const status of [undefined, "ready", "shipped", "blocked"]) expect(findings(md, "question-no-card", status)).toEqual([]);
   });
+  test("the line is the DecisionLog item's, not a lane item above it naming the id", () => {
+    const named = page("proposed", moves(lane("waiting", ["- **O2** pick a library"])), log("- **O2** — Which library?"));
+    const f = findings(named, "question-no-card", "proposed");
+    expect(f).toHaveLength(1);
+    expect(named.split("\n")[f[0]!.line! - 1]).toBe("- **O2** — Which library?");
+  });
+});
+
+describe("a duplicated id's question-no-lane message", () => {
+  test("says the id is on more than one card and to remove or rename the copy", () => {
+    const f = findings(PAGES["a duplicated id stays where it is written"]!, "question-no-lane");
+    expect(f).toHaveLength(1);
+    expect(f[0]!.message).toContain("more than one card");
+    expect(f[0]!.message).toContain("remove or rename");
+    expect(f[0]!.message).not.toContain("name it in one");
+  });
+  test("a card with a unique id keeps the lane advice", () => {
+    expect(findings(PAGES["a card no lane names"]!, "question-no-lane")[0]!.message).toContain("name it in one");
+  });
+});
+
+describe("check 10b reads one parse, the reader's (links parked)", () => {
+  const close = "see [[x|Closed 2026-01-02 (D1)]]";
+  const md = page("proposed", card("O1", "Which one?"), log(`- **O1** — q ${close}`, `- **O3** — q ${close}`));
+  test("a close written inside a link label closes nothing in any of the three findings", () => {
+    const ids = (check: LintFinding["check"]) => findings(md, check, "proposed").map((f) => /\b([OS]\d+)\b/.exec(f.message)![1]);
+    expect(ids("question-no-lane")).toEqual(["O1"]);
+    expect(ids("question-no-recommendation")).toEqual(["O1"]);
+    expect(ids("question-no-card")).toEqual(["O3"]);
+  });
+  test("a card whose id holds a link still gets its line", () => {
+    const linked = page(null, ['<Question id="[[x|O1]]" choices="A|B">', "", "Which?", "", "</Question>", ""], log());
+    const f = findings(linked, "question-no-lane");
+    expect(f).toHaveLength(1);
+    expect(linked.split("\n")[f[0]!.line! - 1]).toBe('<Question id="[[x|O1]]" choices="A|B">');
+  });
+  test("a card whose id holds a link is named as written, not by the parked placeholder", () => {
+    const linked = page(null, ['<Question id="[[x|O1]]" choices="A|B">', "", "Which?", "", "</Question>", ""], log());
+    for (const check of ["question-no-lane", "question-no-recommendation"] as const) {
+      const [f] = findings(linked, check);
+      expect(f!.message).toContain('<Question id="[[x|O1]]">');
+      expect(f!.message).not.toContain("\x00");
+    }
+  });
 });
