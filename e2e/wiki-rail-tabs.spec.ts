@@ -827,6 +827,10 @@ test.describe("Wiki rail: tabs", () => {
       await expect(heading(page, "moss")).toContainText("new");
       await expect(heading(page, "moss").locator("a")).toHaveCount(0);
       await expect(heading(page, "kite")).toContainText("gets 1 page");
+      // The hovers say it is the preview.
+      await expect(pageRow(page, "plans/moss.md")).toHaveAttribute("title", /Preview: in the new effort Moss garden\. Nothing is written yet/);
+      await expect(pageRow(page, "archive/kite-report.md")).toHaveAttribute("title", /Preview: the effort Kite work would get this page\. Nothing is written yet/);
+      await expect(pageRow(page, "plans/moss.md").locator(".wiki-effort-role")).toHaveAttribute("title", "Role in the previewed effort: plan");
       // A heading closes and keeps the focus, and nothing of it is stored.
       const stored = () => page.evaluate(() => JSON.stringify(localStorage));
       const was = await stored();
@@ -850,6 +854,84 @@ test.describe("Wiki rail: tabs", () => {
       await refresh(page);
       await expect(line(page)).toHaveCount(0);
       expect(await others()).toEqual(before);
+    });
+
+    /** Hold every map GET from here on, and watch each change of the rail for a
+     *  moment with no tab. `letThrough` lets the held ones go. */
+    const slowed = async (page: Page) => {
+      const held: (() => void)[] = [];
+      await page.route("**/api/wiki/work-map?*", async (route) => {
+        await new Promise<void>((r) => held.push(r));
+        await route.continue();
+      });
+      await page.evaluate(() => {
+        const w = window as unknown as { tablessPaints: number; railPaints: number };
+        w.tablessPaints = 0;
+        w.railPaints = 0;
+        const row = document.getElementById("wikiRailTabs")!;
+        const list = document.getElementById("wikiList")!;
+        new MutationObserver((ms) => {
+          // One record per `innerHTML` swap, so two paints in one tick count as two.
+          w.railPaints += ms.filter((m) => m.target === list && m.type === "childList").length;
+          if (row.hidden || !row.querySelector("[data-rail-tab]") || !list.querySelector("[data-tab-head]")) w.tablessPaints++;
+        }).observe(row.parentElement!, { subtree: true, childList: true, attributes: true, attributeFilter: ["hidden"] });
+      });
+      return {
+        held,
+        letThrough: () => held.splice(0).forEach((go) => go()),
+        seen: () => page.evaluate(() => { const w = window as unknown as { tablessPaints: number; railPaints: number }; return { tabless: w.tablessPaints, paints: w.railPaints }; }),
+      };
+    };
+
+    test("an edit while a person reads: with a slow GET the tab never goes, and the scroll place and the focused heading stay", async ({ page }) => {
+      await writeFile(file(), JSON.stringify(PREVIEW), "utf8");
+      await page.clock.install();
+      await open(page, NEXT);
+      await page.setViewportSize({ width: 1400, height: 430 });
+      await tab(page, "earlier").click();
+      await chip(page, "preview").click();
+      const list = page.locator("#wikiList");
+      const toggle = heading(page, "kite").locator("button");
+      await toggle.focus();
+      await list.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+      const top = await list.evaluate((el) => el.scrollTop);
+      expect(top).toBeGreaterThan(50);
+      const gate = await slowed(page);
+      const place = async () => [await list.evaluate((el) => el.scrollTop), await toggle.evaluate((el) => el === document.activeElement)];
+
+      await writeFile(file(), JSON.stringify(PREVIEW).replace("Moss garden", "Moss bed"), "utf8");
+      await refresh(page);
+      await expect.poll(() => gate.held.length).toBe(1);
+      await expect.poll(async () => (await gate.seen()).paints).toBe(1);
+      await expect(heading(page, "moss")).toContainText("Moss garden");
+      await expect(chip(page, "preview")).toHaveAttribute("aria-pressed", "true");
+      expect(await place()).toEqual([top, true]);
+      gate.letThrough();
+      await expect(heading(page, "moss")).toContainText("Moss bed");
+      expect(await place()).toEqual([top, true]);
+      // One paint for the listing, one for the map.
+      expect(await gate.seen()).toEqual({ tabless: 0, paints: 2 });
+      expect(gate.held).toHaveLength(0);
+    });
+
+    test("a preview that is written while the Efforts tab is read: the tab never goes and its heading keeps the focus", async ({ page }) => {
+      await page.clock.install();
+      await open(page, NEXT);
+      const toggle = effortRow(page, "kite").locator("[data-fold-key]").first();
+      await toggle.focus();
+      const before = await listHtml(page);
+      const gate = await slowed(page);
+      await writeFile(file(), JSON.stringify(PREVIEW), "utf8");
+      await refresh(page);
+      await expect.poll(() => gate.held.length).toBe(1);
+      await expect.poll(async () => (await gate.seen()).paints).toBe(1);
+      expect(await listHtml(page)).toBe(before);
+      await expect(toggle).toBeFocused();
+      gate.letThrough();
+      await expect.poll(async () => (await gate.seen()).paints).toBe(2);
+      expect(await gate.seen()).toEqual({ tabless: 0, paints: 2 });
+      expect(await listHtml(page)).toBe(before);
+      await expect(toggle).toBeFocused();
     });
 
     test("a living effort's heading opens its page, which says nothing of the preview; the open page keeps its heading open", async ({ page }) => {

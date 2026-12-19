@@ -11,7 +11,7 @@ import {
 import { __resetWorkMapRunsForTest, type WorkMapRunDeps } from "../../wiki/work-map/run.ts";
 import type { WorkMapAttempt, WorkMapState } from "../../wiki/work-map/state.ts";
 import { fileStateStore } from "../../wiki/work-map/state.ts";
-import { existsSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { readFileState } from "../../wiki/work-map/earlier.ts";
 import { applyPreviewFile } from "../../wiki/work-map/write.ts";
@@ -242,6 +242,13 @@ describe("GET /api/wiki/work-map", () => {
     expect(Object.keys(broken).filter((k) => /preview/i.test(k)).sort()).toEqual(["earlierPreviewError", "previewAt"]);
     expect(broken.earlierPreviewError).toContain("is not JSON");
     expect(broken.earlier).toBeDefined();
+
+    // One that cannot be read at all: what is wrong, with no path of this machine.
+    rmSync(path.join(g.root, FILES.preview));
+    mkdirSync(path.join(g.root, FILES.preview));
+    const unread = await serve(g);
+    expect(String(unread.earlierPreviewError)).not.toContain(path.dirname(g.root));
+    expect(unread.earlierPreviewError).toBe(".work-map-preview.json could not be read (EISDIR)");
 
     // No mark, or no list to add to: no preview.
     const unreadable = await garden();

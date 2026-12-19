@@ -46,6 +46,15 @@ export function currentWorkMap(): CachedMap | null {
   return workMapCache && isCurrent(workMapCache) ? workMapCache : null;
 }
 
+/** The map the rail draws: the current one, or while its GET runs (or after it
+ *  failed) the last one of the same run, whose earlier list or preview is then
+ *  a step behind. Dropping it would take the tabs, the scroll place and the
+ *  focus from a reader each time a session edits the preview. The module lives
+ *  as long as the page, and another wiki is another page. */
+export function drawnWorkMap(): CachedMap | null {
+  return workMapCache?.runAt === getWorkMapRunAt() ? workMapCache : null;
+}
+
 /** The run time whose GET failed, while the listing still holds its times. */
 export function getRailMapFailedAt(): number | null {
   return railMapFailed && isCurrent(railMapFailed) ? railMapFailed.runAt : null;
@@ -93,14 +102,14 @@ export function effortMapFor(runAt: number, withWiki: (url: string) => string): 
   return workMapFetchFor(runAt, withWiki).then((r) => (r.ok && r.body?.map ? r.body.map : failed()), failed);
 }
 
-/** The head card's map: the cached map for the listing's run now, or null.
+/** The head card's map: the cached map of the listing's run, or null.
  *  On null it starts (or joins) that run's GET unless the run failed, and
  *  calls `landed` when a map arrives; the caller re-asks, so a run that moved
  *  meanwhile is fetched in its turn (PR 942 fix round 1). */
 export function headCardMap(withWiki: (url: string) => string, landed: () => void): AnyWorkMap | null {
   const runAt = getWorkMapRunAt();
   if (runAt === null) return null;
-  const cached = currentWorkMap();
+  const cached = drawnWorkMap();
   if (cached) return cached.body.map;
   if (getRailMapFailedAt() !== runAt) void effortMapFor(runAt, withWiki).then((m) => m && landed());
   return null;
@@ -120,10 +129,12 @@ export function adoptIfNewer(body: WorkMapGetBody): boolean {
 }
 
 /**
- * The rail's effort index (P4), or null: no map on this wiki, the map not
- * loaded yet (the GET starts here and `repaint` runs when it lands, so
- * Activity draws plain until then), or a failed GET. `pages` is compared by
- * identity for the memo, so pass the listing array itself, not a copy.
+ * The rail's effort index (P4), or null: no map on this wiki, or none of this
+ * run loaded (the GET starts here and `repaint` runs when it lands, so Activity
+ * draws plain until then) or its GET failed. When only the earlier list or the
+ * preview moved, the GET starts the same way and {@link drawnWorkMap} is drawn.
+ * `pages` is compared by identity for the memo, so pass the listing array
+ * itself, not a copy.
  */
 export function railEffortsIndex(
   now: number,
@@ -134,30 +145,28 @@ export function railEffortsIndex(
   const runAt = getWorkMapRunAt();
   if (runAt === null) return null;
   const times = timesAt(runAt);
-  const body = currentWorkMap()?.body;
-  if (!body) {
-    if (getRailMapFailedAt() !== runAt && !sameTimes(railMapPending, times)) {
-      railMapPending = times;
-      const settle = () => {
-        if (railMapPending === times) railMapPending = null;
-      };
-      workMapFetchFor(runAt, withWiki)
-        .then((r) => {
-          settle();
-          if (!isCurrent(times)) return;
-          // X1: a failed GET repaints too, so the rail stops waiting and draws Work threads.
-          if (!r.ok || !r.body?.map) railMapFailed = times;
-          repaint();
-        })
-        .catch(() => {
-          settle();
-          if (!isCurrent(times)) return;
-          railMapFailed = times;
-          repaint();
-        });
-    }
-    return null;
+  if (!currentWorkMap() && getRailMapFailedAt() !== runAt && !sameTimes(railMapPending, times)) {
+    railMapPending = times;
+    const settle = () => {
+      if (railMapPending === times) railMapPending = null;
+    };
+    workMapFetchFor(runAt, withWiki)
+      .then((r) => {
+        settle();
+        if (!isCurrent(times)) return;
+        // X1: a failed GET repaints too, so the rail stops waiting and draws Work threads.
+        if (!r.ok || !r.body?.map) railMapFailed = times;
+        repaint();
+      })
+      .catch(() => {
+        settle();
+        if (!isCurrent(times)) return;
+        railMapFailed = times;
+        repaint();
+      });
   }
+  const body = drawnWorkMap()?.body;
+  if (!body) return null;
   if (railEffortMemo?.body !== body || railEffortMemo.pages !== pages) {
     railEffortMemo = {
       body,
@@ -173,12 +182,12 @@ export function railEffortsIndex(
 /** What the tabs draw of the earlier list, beside the index the last
  *  {@link railEffortsIndex} call returned for `pages`; null without a list. */
 export function railEarlierNow(pages: WikiListing[]): RailEarlier | null {
-  return railEffortMemo?.pages === pages && railEffortMemo.body === currentWorkMap()?.body ? railEffortMemo.earlier : null;
+  return railEffortMemo?.pages === pages && railEffortMemo.body === drawnWorkMap()?.body ? railEffortMemo.earlier : null;
 }
 
 /** The preview beside that list; null without one. */
 export function railPreviewNow(pages: WikiListing[]): RailPreview | null {
-  return railEffortMemo?.pages === pages && railEffortMemo.body === currentWorkMap()?.body ? railEffortMemo.preview : null;
+  return railEffortMemo?.pages === pages && railEffortMemo.body === drawnWorkMap()?.body ? railEffortMemo.preview : null;
 }
 
 /** An effort's reader URL, carrying the facets an article URL carries. */

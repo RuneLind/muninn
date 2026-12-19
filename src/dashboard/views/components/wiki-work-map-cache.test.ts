@@ -222,8 +222,9 @@ describe("wiki-work-map-cache", () => {
     expect(gets).toHaveLength(1);
     body = { map: mapAt(1000), earlierAt: 6 };
     setWorkMapRunAt(1000, 6);
-    expect(ask()).toBeNull();
-    expect(railEarlierNow(TWO_PAGES)).toBeNull();
+    // The last list stays drawn until the new one is here.
+    expect(ask()).not.toBeNull();
+    expect([...railEarlierNow(TWO_PAGES)!.earlier.keys()]).toEqual(["plans/b.mdx"]);
     await settle();
     await settle();
     expect(ask()).not.toBeNull();
@@ -255,6 +256,95 @@ describe("wiki-work-map-cache", () => {
     railEffortsIndex(1, TWO_PAGES, withWiki, () => {});
     expect(railPreviewNow(TWO_PAGES)?.totals).toEqual({ created: 1, gets: 0, pages: 1 });
     expect(gets).toHaveLength(4);
+  });
+
+  describe("while the GET for a moved preview time runs", () => {
+    const body = (runAt: number, id: string) => ({ map: mapAt(runAt), earlierAt: 5, earlier: earlier("plans/none.mdx"), earlierPreview: { efforts: [{ id, name: id, oneLine: "", isNew: true, pages: [{ id: "plans/b.mdx", role: "plan" }], from: [] }] } });
+    const drawn = () => railPreviewNow(TWO_PAGES)?.efforts.map((e) => e.effort.id) ?? null;
+    /** The wiki at `runAt` with a preview `one` on screen, and every GET after it held. */
+    async function onScreen(runAt: number) {
+      const held: ((r: Response) => void)[] = [];
+      let repaints = 0;
+      serve(() => Response.json(body(runAt, "one")));
+      setWorkMapRunAt(runAt, 5, 1);
+      const ask = (pages = TWO_PAGES) => railEffortsIndex(1, pages, withWiki, () => repaints++);
+      ask();
+      await settle();
+      await settle();
+      expect([ask() !== null, drawn()]).toEqual([true, ["one"]]);
+      repaints = 0;
+      gets = [];
+      globalThis.fetch = ((input: unknown) => (gets.push(String(input)), new Promise<Response>((r) => held.push(r)))) as unknown as typeof fetch;
+      const answer = async (i: number, r: Response) => (held[i]!(r), await settle(), await settle());
+      return { ask, answer, repaints: () => repaints };
+    }
+
+    test("the last body of the run stays drawn, over the listing as it is now; then one repaint from the new one", async () => {
+      const s = await onScreen(2000);
+      setWorkMapRunAt(2000, 5, 2);
+      expect(s.ask()).not.toBeNull();
+      expect(drawn()).toEqual(["one"]);
+      expect(s.ask([...TWO_PAGES, { relPath: "plans/a/c.mdx", name: "c", title: "C", type: "plan" } as unknown as WikiListing])!.get("plans/a/c.mdx")?.id).toBe("a");
+      s.ask();
+      expect([gets.length, s.repaints()]).toEqual([1, 0]);
+      await s.answer(0, Response.json(body(2000, "two")));
+      expect(s.repaints()).toBe(1);
+      expect([s.ask() !== null, drawn(), gets.length]).toEqual([true, ["two"], 1]);
+    });
+
+    test("a second edit: the first answer is dropped unpainted, the second is drawn, two GETs in all", async () => {
+      const s = await onScreen(2100);
+      setWorkMapRunAt(2100, 5, 2);
+      s.ask();
+      setWorkMapRunAt(2100, 5, 3);
+      s.ask();
+      await s.answer(0, Response.json(body(2100, "two")));
+      s.ask();
+      expect([drawn(), gets.length, s.repaints()]).toEqual([["one"], 2, 0]);
+      await s.answer(1, Response.json(body(2100, "three")));
+      s.ask();
+      expect([drawn(), gets.length, s.repaints()]).toEqual([["three"], 2, 1]);
+    });
+
+    test("a GET that fails leaves the last body drawn and is not sent again until a time moves", async () => {
+      for (const [runAt, fail] of [[2200, () => new Response("{}", { status: 500 })], [2250, () => Response.json({ map: null })]] as const) {
+        const s = await onScreen(runAt);
+        setWorkMapRunAt(runAt, 5, 2);
+        s.ask();
+        await s.answer(0, fail());
+        expect(s.ask()).not.toBeNull();
+        s.ask();
+        expect([drawn(), gets.length, s.repaints()]).toEqual([["one"], 1, 1]);
+        setWorkMapRunAt(runAt, 5, 3);
+        s.ask();
+        expect(gets).toHaveLength(2);
+        await s.answer(1, Response.json(body(runAt, "three")));
+        s.ask();
+        expect(drawn()).toEqual(["three"]);
+      }
+    });
+
+    test("a moved run draws nothing of the old one, and a map from the card's ↻ wins over a GET still out", async () => {
+      const s = await onScreen(2300);
+      setWorkMapRunAt(2301, 5, 1);
+      expect(s.ask()).toBeNull();
+      expect([drawn(), railEarlierNow(TWO_PAGES)]).toEqual([null, null]);
+      expect(adoptIfNewer({ ...body(2302, "adopted"), previewAt: 4 } as unknown as WorkMapGetBody)).toBe(true);
+      s.ask();
+      await s.answer(0, Response.json(body(2301, "late")));
+      s.ask();
+      expect([drawn(), gets.length, s.repaints()]).toEqual([["adopted"], 1, 0]);
+    });
+
+    test("the head card keeps its map of that run, and the effort page gets the new body", async () => {
+      const s = await onScreen(2400);
+      setWorkMapRunAt(2400, 5, 2);
+      expect(headCardMap(withWiki, () => {})?.runAtMs).toBe(2400);
+      const page = workMapFetchFor(2400, withWiki);
+      expect(gets).toHaveLength(1);
+      await s.answer(0, Response.json(body(2400, "two")));
+      expect((await page).body).toMatchObject({ earlierPreview: { efforts: [{ id: "two" }] } });
+    });
   });
 
   test("a failed GET latches for those two times: the earlier time moving tries again", async () => {

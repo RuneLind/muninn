@@ -49,7 +49,11 @@ export type PreviewRead = { kind: "none" } | { kind: "ok"; preview: EarlierPrevi
 export async function readPreview(root: string, read: (absPath: string) => Promise<FileRead> = readFileState): Promise<PreviewRead> {
   const file = await read(path.join(root, EARLIER_PREVIEW_FILE));
   if (file.kind === "missing") return { kind: "none" };
-  if (file.kind === "error") return { kind: "broken", reason: `${EARLIER_PREVIEW_FILE} could not be read (${file.reason})` };
+  if (file.kind === "error") {
+    // The error's own text can hold the file's absolute path, and the GET sends this.
+    const code = /^[A-Z][A-Z0-9_]+(?=:)/.exec(file.reason)?.[0];
+    return { kind: "broken", reason: `${EARLIER_PREVIEW_FILE} could not be read${code ? ` (${code})` : ""}` };
+  }
   let raw: unknown;
   try {
     raw = JSON.parse(file.text);

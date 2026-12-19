@@ -15,7 +15,7 @@ import { parseEarlierChip, railEarlierOf, railEffortIndex, railPreviewOf, type E
 import type { WikiFilters, WikiListing } from "./wiki-filter.ts";
 import { railInputFor, type RailViewer, type RailWikiFacts } from "./wiki-rail-input.ts";
 import { railEarlierChipsHtml, railPreviewLineHtml } from "./wiki-rail-tabs-view.ts";
-import { buildRail, type RailEntry, type RailModel } from "./wiki-recents.ts";
+import { buildRail, railMemberWhy, type RailEntry, type RailModel } from "./wiki-recents.ts";
 
 const NOW = RUN + 1;
 const LIST = (await garden()).list();
@@ -138,6 +138,14 @@ describe("nothing else shows a trace of it", () => {
   });
 });
 
+test("a page retired between the run and the read is not drawn and not counted", () => {
+  const pages = ALL.map((p) => (["plans/a.md", "archive/c.md"].includes(p.relPath) ? { ...p, culled: true as const } : p));
+  // «Show retired» is on, so only the preview's own filter can leave it out.
+  const m = chip("preview", { showRetired: true }, factsOf({ preview: railPreviewOf(SENT, listing(pages)) }, pages));
+  expect(heads(m)).toEqual([["moss", true, 2], ["heap", true, 10], ["pond", false, 1]]);
+  expect(rels(m)).not.toContain("plans/a.md");
+});
+
 describe("under the chip", () => {
   test("the new efforts, then the ones that get pages, a living one too, all open, each with only the pages it gets", () => {
     const m = chip("preview");
@@ -157,6 +165,14 @@ describe("under the chip", () => {
       expect(rels(m).filter((r) => r.startsWith("archive/m"))).toHaveLength(10);
       expect(of(m, "more")).toEqual([]);
     }
+  });
+
+  test("a row's hover says it is the preview, for a new effort and for one that gets pages, an attachment too", () => {
+    // The open attachment opens its parent's row.
+    const why = (rel: string) => railMemberWhy(of(chip("preview", { openRelPath: "archive/c-figure.html" }), "row").find((r) => r.page.relPath === rel)!.member);
+    expect(why("plans/a.md")).toBe("Preview: in the new effort moss name. Nothing is written yet");
+    for (const rel of ["archive/c.md", "archive/c-figure.html"]) expect(why(rel)).toBe("Preview: the effort The shed would get this page. Nothing is written yet");
+    expect(railMemberWhy({ label: "Shed", kind: "effort" })).toBe("In the Shed effort");
   });
 
   test("`shown` counts its pages with their attachments, in a closed heading too", () => {

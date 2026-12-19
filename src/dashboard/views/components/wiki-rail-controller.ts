@@ -134,7 +134,7 @@ import {
 import { JIRA_TRACKER_ID } from "../../../wiki/trackers/jira-id.ts";
 import { railListHtml } from "./wiki-provenance-view.ts";
 import { cullLabels, cullToggleText, railPool, RETIRED_TOGGLE_KEY, retiredRevealHtml } from "./wiki-cull-view.ts";
-import { currentWorkMap, effortHrefFor, getRailMapFailedAt, getWorkMapCache, railEarlierNow, railEffortsIndex, railPreviewNow } from "./wiki-work-map-cache.ts";
+import { drawnWorkMap, effortHrefFor, getRailMapFailedAt, getWorkMapCache, railEarlierNow, railEffortsIndex, railPreviewNow } from "./wiki-work-map-cache.ts";
 import { areasRailSectionHtml, areasToggleWords, areasWikiOn, repaintArea } from "./wiki-areas-controller.ts";
 import { quizRailLinkSectionHtml } from "./wiki-quiz-controller.ts";
 import { getCurrentName, getRevealOnRender, getWorkMapRunAt, setRevealOnRender, type WorkFacts } from "./wiki-shell-state.ts";
@@ -954,9 +954,9 @@ export function renderList(cause: "storage" | "local" = "local"): void {
       work: deps.workFacts(),
       efforts,
       earlier,
-      earlierError: !!efforts && !!currentWorkMap()?.body.earlierError,
+      earlierError: !!efforts && !!drawnWorkMap()?.body.earlierError,
       preview,
-      previewError: !!efforts && !!currentWorkMap()?.body.earlierPreviewError,
+      previewError: !!efforts && !!drawnWorkMap()?.body.earlierPreviewError,
       // X1: a failed GET is not retried for this run time, so the rail draws
       // Work threads instead of waiting for it.
       effortMapFailed: getWorkMapRunAt() !== null && getRailMapFailedAt() === getWorkMapRunAt(),
@@ -1448,7 +1448,7 @@ export function renderList(cause: "storage" | "local" = "local"): void {
       movesFlagHtml(p) +
       (isNew ? `<span class="wiki-new-tag" title="New page">NEW</span>` : "") +
       // The page's role in its effort (D14), on a row inside an open effort fold.
-      (entry.role ? `<span class="wiki-effort-role" title="${esc(`Role in the ${entry.member?.theme ? "theme" : "effort"}: ${entry.role}`)}">${esc(entry.role)}</span>` : "") +
+      (entry.role ? `<span class="wiki-effort-role" title="${esc(`Role in the ${entry.member?.preview ? "previewed effort" : entry.member?.theme ? "theme" : "effort"}: ${entry.role}`)}">${esc(entry.role)}</span>` : "") +
       // The Stale check's two numbers (PR 2b, D26), off the summary route.
       deps.railStaleBadge(p.relPath) +
       // A Latest row's effort (rail tabs PR 1): a chip that opens it in the first tab.

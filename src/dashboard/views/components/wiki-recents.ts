@@ -485,8 +485,9 @@ export function pairedByWhy(pairedBy: string, parentTitle: string): string {
 /** A row drawn inside a group's body says which group on hover: the group's
  *  own row carries the label, and a reader scrolled past the top of a long
  *  open group has nothing else to read it from. */
-export function railMemberWhy(member: { label: string; kind: RailGroupKind | "effort"; theme?: true } | undefined): string {
+export function railMemberWhy(member: { label: string; kind: RailGroupKind | "effort"; theme?: true; preview?: "new" | "gets" } | undefined): string {
   if (!member) return "";
+  if (member.preview) return `Preview: ${member.preview === "new" ? `in the new effort ${member.label}` : `the effort ${member.label} would get this page`}. Nothing is written yet`;
   if (member.kind === "month") return `In ${member.label}`;
   if (member.kind === "effort") return `In the ${member.label} ${member.theme ? "theme" : "effort"}`;
   return `In the ${member.label} ${member.kind === "series" ? "series" : "family"}`;
@@ -1141,7 +1142,9 @@ export type RailEntry =
        *  group's body there, exactly as a lifted attachment child loses its
        *  indent. */
       /** `theme` marks an effort fold of a themes map, for the hover's noun. */
-      member?: { label: string; kind: RailGroupKind | "effort"; theme?: true };
+      /** `preview`: the effort is in the preview of the run over the rest, as a
+       *  new one or one that gets pages, so the row is in none yet. */
+      member?: { label: string; kind: RailGroupKind | "effort"; theme?: true; preview?: "new" | "gets" };
       /** Set on a focus row drawn inside an OPEN work-thread card: the card's
        *  name, for the painter's hover and the card's left rule; `session` on
        *  a row of a Sessions-stop card, whose ⋯ holds no Make own thread. */
@@ -2142,6 +2145,8 @@ export function buildRail(input: RailInput): RailModel {
       inGroup?: RailGroup;
       /** Set only by an open effort fold (P4): the row is drawn in its body. */
       inEffort?: RailEffort;
+      /** Beside `inEffort`: the effort is the preview's, not one that stands. */
+      preview?: "new" | "gets";
       /** The page's role in that effort (D14): the row's role chip. */
       role?: string;
       /** Set only by an open effort fold in the All lens: where the row hangs
@@ -2191,7 +2196,7 @@ export function buildRail(input: RailInput): RailModel {
       ...(extra.inGroup
         ? { member: { label: extra.inGroup.label, kind: extra.inGroup.kind } }
         : extra.inEffort
-          ? { member: { label: extra.inEffort.name, kind: "effort" as const, ...(extra.inEffort.kind === "themes" ? { theme: true as const } : {}) } }
+          ? { member: { label: extra.inEffort.name, kind: "effort" as const, ...(extra.inEffort.kind === "themes" ? { theme: true as const } : {}), ...(extra.preview ? { preview: extra.preview } : {}) } }
           : {}),
       ...(latestRels.has(key) ? { latest: true as const } : {}),
       ...(extra.thread !== undefined ? { thread: { name: extra.thread, ...(extra.session ? { session: true as const } : {}) } } : {}),
@@ -2210,7 +2215,7 @@ export function buildRail(input: RailInput): RailModel {
       // In an effort fold's tree the child keeps the lines that continue past
       // its row (D4), so a later sibling's guide line is not broken by it.
       const tree = extra.tree ? { draw: attachDraw(extra.tree.draw, extra.tree.kids), kids: false } : undefined;
-      for (const c of mine) emitRow(c, section, { underParent: true, inGroup: extra.inGroup, inEffort: extra.inEffort, ...(tree ? { tree } : {}), ...(extra.calm ? { calm: true } : {}), ...(extra.nested ? { nested: true } : {}), ...(extra.chip ? { chip: true } : {}) });
+      for (const c of mine) emitRow(c, section, { underParent: true, inGroup: extra.inGroup, inEffort: extra.inEffort, ...(extra.preview ? { preview: extra.preview } : {}), ...(tree ? { tree } : {}), ...(extra.calm ? { calm: true } : {}), ...(extra.nested ? { nested: true } : {}), ...(extra.chip ? { chip: true } : {}) });
     }
   };
 
@@ -2536,9 +2541,10 @@ export function buildRail(input: RailInput): RailModel {
   // D5/D6: Overview is the calm rail — the newest 3 rows, flat, newest first.
   const calm = input.lens === "overview";
   /** An open fold's rows: the newest ones in lineage order (D4), then «+N more».
-   *  `whole` (the preview): every row as a tree, in either lens. */
-  const emitFoldRows = (draw: EffortDraw, effort: RailEffort, sec: RailSection, all: string, reveal: string | null, whole = false): void => {
+   *  `preview`: every row as a tree, in either lens. */
+  const emitFoldRows = (draw: EffortDraw, effort: RailEffort, sec: RailSection, all: string, reveal: string | null, preview?: "new" | "gets"): void => {
     const { drawn, rowOf } = draw;
+    const whole = !!preview;
     const allKey = normalizeFoldKey(all);
     // A Jira filter shows every row (its count promise); so does a pressed «+N more».
     const every = whole || !!input.expandAll || isFoldOpen(open, allKey);
@@ -2557,6 +2563,7 @@ export function buildRail(input: RailInput): RailModel {
       emitRow(p, sec, {
         ...(r ? { activity: railActivityOf(r), newerChildren: r.newerChildren } : {}),
         inEffort: effort,
+        ...(preview ? { preview } : {}),
         role: effort.roles.get(key),
         ...(spot ? { tree: { draw: treeDraw(spot), kids: spot.kids } } : { calm: true }),
       });
@@ -3166,7 +3173,7 @@ export function buildRail(input: RailInput): RailModel {
     });
     const folded = !forcedHere && input.preview!.folded.has(effort.id);
     entries.push({ kind: "preview-effort", section, effort, isNew, pages: draw.drawn.length, folded, ...(forcedHere ? { forcedOpen: true } : {}) });
-    if (!folded) emitFoldRows(draw, effort, section, "", null, true);
+    if (!folded) emitFoldRows(draw, effort, section, "", null, isNew ? "new" : "gets");
   }
 
   if (tab) return emitTab(tab);

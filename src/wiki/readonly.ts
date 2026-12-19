@@ -16,8 +16,9 @@
  *   - `applyWikiProposal` (gardener approve)
  *   - `writePlanQueue` (`src/plans/write.ts` — `plans/queue.yaml`, which
  *     `writeWikiPage`'s `.md`/`.mdx` path confinement correctly cannot carry)
- *   - `writeWorkMapFile` and `writeEarlierFile` (`src/wiki/work-map/write.ts` —
- *     `.work-map.json` and `.work-map-earlier.json`, the same reason)
+ *   - `writeWorkMapFile`, `writeEarlierFile`, `writePreviewFile` and
+ *     `applyPreviewFile` (`src/wiki/work-map/write.ts` — `.work-map.json`,
+ *     `.work-map-earlier.json` and `.work-map-preview.json`, the same reason)
  *
  * The `wiki-committer` watcher also calls `commitWikiChange` (it commits stray
  * dirty files and writes no page content) and stays unguarded too.
