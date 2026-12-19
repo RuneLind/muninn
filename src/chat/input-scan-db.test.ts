@@ -380,17 +380,17 @@ describe("the text the scanner is given", () => {
     expect(seen.filter((t) => !/^t[0-9a-f]{8}$/.test(t))).toEqual(texts);
   });
 
-  test("may hold 7 000 characters; one more is 413 and nothing is kept, also when two fields hold them", async () => {
+  test("may hold 20 000 characters; one more is 413 and nothing is kept, also when two fields hold them", async () => {
     const a = app(SCANNER_FIXTURE, "admin");
     const conv = await conversation();
-    const most = "a".repeat(7_000);
+    const most = "a".repeat(20_000);
     expect((await thread(a, most.slice(9))).status).toBe(201); // the name is 9 characters
-    await expectRefused(await thread(a, `${"a".repeat(6_979)}\n${SCANNED_NUMBER}`), 2);
+    await expectRefused(await thread(a, `${"a".repeat(19_979)}\n${SCANNED_NUMBER}`), 2);
     const before = await countRows();
     for (const [path, body] of [
       [`/chat/conversations/${conv}/messages`, { text: `${most}a` }],
       // Counted in UTF-16 units: each of these is two.
-      [`/chat/conversations/${conv}/messages`, { text: "\u{16d67}".repeat(3_501) }],
+      [`/chat/conversations/${conv}/messages`, { text: "\u{16d67}".repeat(10_001) }],
       ["/chat/threads", { botName: BOT, name: "Om", description: most.slice(1) }],
       ["/chat/conversations", { type: "slack_channel", botName: BOT, channelName: `${most}a` }],
       ["/api/research/chat", { bot: BOT, title: "Sak", text: most }],
@@ -398,7 +398,7 @@ describe("the text the scanner is given", () => {
       const res = await send(a, path, body);
       const answer = (await res.json()) as { code: string; error: string };
       expect([path, res.status, answer.code]).toEqual([path, 413, "text_too_long"]);
-      expect(answer.error).toMatch(/^Teksten er for lang: \d{1,2} \d{3} tegn\. Grensen er 7 000 tegn, omtrent to fulle sider\. Ingenting er lagret eller sendt\. Del teksten opp, og send én del om gangen\.$/);
+      expect(answer.error).toMatch(/^Teksten er for lang: \d{1,2} \d{3} tegn\. Grensen er 20 000 tegn, omtrent seks fulle sider\. Ingenting er lagret eller sendt\. Del teksten opp, og send én del om gangen\.$/);
     }
     await expectNothingKept(before);
     expect((await thread(app(null), `${most}a`)).status).toBe(201);

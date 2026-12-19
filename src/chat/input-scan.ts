@@ -12,9 +12,9 @@ import { resolveWikiAnswerConfig, type Config } from "../config.ts";
 import { scanAnswerText } from "../wiki/answer-scanner.ts";
 
 /** The most UTF-16 units the typed fields of one request may hold together when
- *  scanned. The scan is synchronous, and NFKC is quadratic in a run of combining
- *  marks: the slowest mix measured took 0.27 s at 7 000 and 2.2 s at 20 000 (laptop). */
-export const TYPED_TEXT_MAX = 7_000;
+ *  scanned. The scan is synchronous: log lines of this length take 1.5 ms, the slowest
+ *  made-up run of combining marks 2.2 s, and NFKC is quadratic in such a run (laptop). */
+export const TYPED_TEXT_MAX = 20_000;
 
 export interface InputRefusal {
   status: 400 | 413 | 422 | 503;
@@ -47,7 +47,7 @@ export async function scanTypedText(config: Pick<Config, "wikiAnswers">, fields:
   if (length > TYPED_TEXT_MAX) {
     return {
       status: 413,
-      body: { error: `Teksten er for lang: ${grouped(length)} tegn. Grensen er ${grouped(TYPED_TEXT_MAX)} tegn, omtrent to fulle sider. ${NOTHING_KEPT} Del teksten opp, og send én del om gangen.`, code: "text_too_long" },
+      body: { error: `Teksten er for lang: ${grouped(length)} tegn. Grensen er ${grouped(TYPED_TEXT_MAX)} tegn, omtrent seks fulle sider. ${NOTHING_KEPT} Del teksten opp, og send én del om gangen.`, code: "text_too_long" },
     };
   }
   for (const text of texts) {

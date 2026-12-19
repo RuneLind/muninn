@@ -46,7 +46,7 @@ const errorResponse = {
 /** A typed text the scanner stopped (`src/chat/input-scan.ts`); all only when `WIKI_ANSWER_SCANNER` is set. */
 const inputRefusals = {
   "413": {
-    description: "The typed fields hold more than 7 000 characters together (`code` is `text_too_long`): nothing was stored or sent",
+    description: "The typed fields hold more than 20 000 characters together (`code` is `text_too_long`): nothing was stored or sent",
     content: { "application/json": { schema: { type: "object", properties: { error: { type: "string" }, code: { type: "string" } } } } },
   },
   "422": {
