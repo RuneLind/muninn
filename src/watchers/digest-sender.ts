@@ -6,6 +6,8 @@
  * Until Telegram has the message every error gives the claim back; from then on none does, so a
  * digest is never sent twice. A write that fails after a send waits in memory for the next tick,
  * see {@link writeAfterSend}.
+ *
+ * A step can take minutes, so the time is read again before each send and after each refusal.
  */
 import { GrammyError, HttpError, type Api } from "grammy";
 import { sendTelegramMarkdown } from "../bot/telegram-send.ts";
@@ -31,6 +33,7 @@ import { getActiveThreadId } from "../db/threads.ts";
 import { getUserSettings } from "../db/user-settings.ts";
 import { getLog } from "../logging.ts";
 import { activityLog } from "../observability/activity-log.ts";
+import type { UserSettings } from "../types.ts";
 import { buildAlertDigest, digestHeading, type AlertDigest } from "./alert-digest.ts";
 import { digestSlots } from "./alert-route.ts";
 import { briefingFollows, latestSlot, startOfLocalDay } from "./digest-slots.ts";
@@ -45,25 +48,26 @@ const MAX_ATTEMPTS = 5;
 /** Digest steps that may try a waiting write again: about an hour, then it is given up. */
 const MAX_WRITE_ROUNDS = 60;
 
+/** Epoch ms. Tests pass their own. */
+type Clock = () => number;
+
 interface DueOwner {
   userId: string;
-  timeZone: string;
-  /** Null: nothing to send but a notice. `slotAt` is null with the switch off. */
-  digest: { before: number; slotAt: number | null } | null;
+  digest: boolean;
   notice: boolean;
 }
 
 /** Whether {@link sendDueDigests} has work now. Two or three small queries on an idle minute. */
-export async function hasDigestWork(botConfig: BotConfig, now = Date.now()): Promise<boolean> {
-  return (await dueOwners(botConfig, now)).length > 0;
+export async function hasDigestWork(botConfig: BotConfig, clock: Clock = Date.now): Promise<boolean> {
+  return (await dueOwners(botConfig, clock())).length > 0;
 }
 
-export async function sendDueDigests(api: Pick<Api, "sendMessage">, botConfig: BotConfig, now = Date.now()): Promise<void> {
+export async function sendDueDigests(api: Pick<Api, "sendMessage">, botConfig: BotConfig, clock: Clock = Date.now): Promise<void> {
   const botName = botConfig.name;
-  for (const owner of await dueOwners(botConfig, now)) {
-    if (owner.digest) await guarded(`${botName} digest ${owner.userId}`, () => sendDigest(api, botName, owner, owner.digest!, now));
+  for (const { userId, digest, notice } of await dueOwners(botConfig, clock())) {
+    if (digest) await guarded(`${botName} digest ${userId}`, () => sendDigest(api, botConfig, userId, clock));
     // The digest may have left a write waiting.
-    if (owner.notice && !writesWaiting(botName, owner.userId)) await guarded(`${botName} notice ${owner.userId}`, () => sendFailureNotice(api, botName, owner, now));
+    if (notice && !writesWaiting(botName, userId)) await guarded(`${botName} notice ${userId}`, () => sendFailureNotice(api, botName, userId, clock));
   }
 }
 
@@ -81,30 +85,30 @@ async function dueOwners(botConfig: BotConfig, now: number): Promise<DueOwner[]>
     for (const userId of new Set([...queued, ...failed])) {
       if (writesWaiting(botName, userId)) continue;
       await guarded(`${botName} due ${userId}`, async () => {
-        const settings = await getUserSettings(userId);
-        const timeZone = knownTimeZone(settings.timezone);
-        if (inQuietHours({ ...settings, timezone: timeZone }, new Date(now))) return;
-        const slotAt = slots && latestSlot(slots, timeZone, now);
-        const before = slotAt ?? now;
-        const hasDigest = queued.includes(userId) && (slotAt === null || (await listOwnersWithDueAlerts(botName, before)).includes(userId));
+        const settings = await ownerSettings(userId);
+        if (inQuietHours(settings, new Date(now))) return;
+        const digest = queued.includes(userId) && (!slots || (await listOwnersWithDueAlerts(botName, latestSlot(slots, settings.timezone, now))).includes(userId));
         const notice = failed.includes(userId);
-        if (hasDigest || notice) due.push({ userId, timeZone, digest: hasDigest ? { before, slotAt } : null, notice });
+        if (digest || notice) due.push({ userId, digest, notice });
       });
     }
   });
   return due;
 }
 
-async function sendDigest(
-  api: Pick<Api, "sendMessage">,
-  botName: string,
-  { userId, timeZone }: DueOwner,
-  { before, slotAt }: { before: number; slotAt: number | null },
-  now: number,
-): Promise<void> {
+async function sendDigest(api: Pick<Api, "sendMessage">, botConfig: BotConfig, userId: string, clock: Clock): Promise<void> {
+  const botName = botConfig.name;
+  const slots = digestSlots(botConfig);
+  const settings = await ownerSettings(userId);
+  const timeZone = settings.timezone;
+  const tasks = slots ? await getScheduledTasksForUser(userId, botName) : [];
+  // After the reads and right before the claim: an earlier send may have passed a slot or run into quiet hours.
+  const now = clock();
+  if (inQuietHours(settings, new Date(now))) return;
+  const slotAt = slots && latestSlot(slots, timeZone, now);
   // The briefing's own buzz covers both.
-  const silent = slotAt !== null && (await getScheduledTasksForUser(userId, botName)).some((t) => briefingFollows(slotAt, t));
-  const claimed = await claimHeldAlerts(botName, userId, before);
+  const silent = slotAt !== null && tasks.some((t) => briefingFollows(slotAt, t));
+  const claimed = await claimHeldAlerts(botName, userId, slotAt ?? now);
   if (claimed.length === 0) return;
 
   let digest: AlertDigest;
@@ -118,15 +122,15 @@ async function sendDigest(
     }
   } catch (err) {
     logFailure(key, err);
-    await giveBack(botName, userId, claimed, err, now);
+    await giveBack(botName, userId, claimed, err, clock());
     return;
   }
   failures.delete(key);
 
-  const sentAt = Date.now();
+  const sentAt = clock();
   // First, and alone: until the rows are closed, the stale sweep would report this digest as lost.
   const close = async () => {
-    const closed = await markHeldAlertsSent(digest.placed, Date.now() - sentAt);
+    const closed = await markHeldAlertsSent(digest.placed, clock() - sentAt);
     if (closed < claimed.length) {
       log.warn("Digest to {userId}: {closed} of {count} alert(s) closed", { botName, userId, closed, count: claimed.length });
     }
@@ -148,8 +152,8 @@ async function sendDigest(
 }
 
 /** Release a claim whose digest did not get out, and fail the rows that have had their last attempt. */
-async function giveBack(botName: string, userId: string, claimed: ClaimedAlert[], err: unknown, now: number): Promise<void> {
-  const { counts, retryAt } = readSendError(err, now);
+async function giveBack(botName: string, userId: string, claimed: ClaimedAlert[], err: unknown, answeredAt: number): Promise<void> {
+  const { counts, retryAt } = readSendError(err, answeredAt);
   const spent = (r: ClaimedAlert) => counts && r.attempts + 1 >= MAX_ATTEMPTS;
   const error = errText(err);
   await writeAfterSend(botName, userId, "give back the unsent alerts", [
@@ -158,7 +162,9 @@ async function giveBack(botName: string, userId: string, claimed: ClaimedAlert[]
   ]);
 }
 
-async function sendFailureNotice(api: Pick<Api, "sendMessage">, botName: string, { userId, timeZone }: DueOwner, now: number): Promise<void> {
+async function sendFailureNotice(api: Pick<Api, "sendMessage">, botName: string, userId: string, clock: Clock): Promise<void> {
+  const settings = await ownerSettings(userId);
+  if (inQuietHours(settings, new Date(clock()))) return;
   const reserved = await reserveFailureNotice(botName, userId, SEND_GIVE_UP_MS, MAX_ATTEMPTS);
   if (reserved.ended > 0) {
     pushActivity("error", `${reserved.ended} alert(s) were not delivered, and the notice about them was never confirmed`, botName, userId);
@@ -168,11 +174,11 @@ async function sendFailureNotice(api: Pick<Api, "sendMessage">, botName: string,
   let markdown: string;
   let telegramMessageId: number;
   try {
-    markdown = failureNotice(reserved.rows, timeZone);
+    markdown = failureNotice(reserved.rows, settings.timezone);
     telegramMessageId = await sendTelegramMarkdown(api, userId, markdown, { botName, name: "failed digest notice" });
   } catch (err) {
     logFailure(key, err);
-    const { counts, retryAt } = readSendError(err, now);
+    const { counts, retryAt } = readSendError(err, clock());
     await writeAfterSend(botName, userId, "settle the refused notice", [async () => {
       const ended = await settleFailureNotice(reserved, { countAttempt: counts, maxAttempts: MAX_ATTEMPTS, retryAt });
       if (ended) pushActivity("error", `${ended} alert(s) were not delivered, and the notice about them was refused: ${errText(err)}`, botName, userId);
@@ -208,11 +214,11 @@ export function failureNotice(rows: readonly FailedAlert[], timeZone: string): s
 }
 
 /** No answer, 429 and 5xx say nothing about the message, so they are retried without limit. */
-function readSendError(err: unknown, now: number): { counts: boolean; retryAt: number | null } {
+function readSendError(err: unknown, answeredAt: number): { counts: boolean; retryAt: number | null } {
   if (err instanceof HttpError) return { counts: false, retryAt: null };
   if (!(err instanceof GrammyError)) return { counts: true, retryAt: null };
   const wait = err.parameters?.retry_after;
-  return { counts: err.error_code !== 429 && err.error_code < 500, retryAt: wait ? now + wait * 1000 : null };
+  return { counts: err.error_code !== 429 && err.error_code < 500, retryAt: wait ? answeredAt + wait * 1000 : null };
 }
 
 async function saveProactive(botName: string, userId: string, content: string, source: string, telegramMessageId: number): Promise<string> {
@@ -306,6 +312,11 @@ async function guarded(key: string, work: () => Promise<void>): Promise<void> {
     if (!missingTableLogged) log.error("The held_alerts table is missing, so no digest is sent: run bun run db:migrate");
     missingTableLogged = true;
   }
+}
+
+async function ownerSettings(userId: string): Promise<UserSettings> {
+  const settings = await getUserSettings(userId);
+  return { ...settings, timezone: knownTimeZone(settings.timezone) };
 }
 
 /** A zone the runtime does not know must not keep alerts in the queue for good. */

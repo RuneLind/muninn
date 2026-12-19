@@ -322,12 +322,22 @@ export async function cleanupOldHeldAlerts(retentionDays: number, opts: BatchedD
 }
 
 function noticeDue() {
-  return getDb()`failed_at IS NOT NULL AND notice_done_at IS NULL AND (retry_at IS NULL OR retry_at <= now())`;
+  return getDb()`failed_at IS NOT NULL AND notice_done_at IS NULL AND (retry_at IS NULL OR retry_at <= now()) AND ${ownerNotWaiting()}`;
 }
 
 function claimable(before: number) {
   return getDb()`queued_at < ${new Date(before)} AND claimed_at IS NULL AND sent_at IS NULL AND failed_at IS NULL
-    AND (retry_at IS NULL OR retry_at <= now())`;
+    AND (retry_at IS NULL OR retry_at <= now()) AND ${ownerNotWaiting()}`;
+}
+
+/** Telegram's wait is for the chat, not for the rows it refused: one open row with a `retry_at` to
+ *  come holds back all the bot has for that owner. On a failed row it is only the notice's own. */
+function ownerNotWaiting() {
+  return getDb()`NOT EXISTS (
+    SELECT 1 FROM held_alerts w
+    WHERE w.bot_name = held_alerts.bot_name AND w.user_id = held_alerts.user_id
+      AND w.sent_at IS NULL AND w.failed_at IS NULL AND w.retry_at > now()
+  )`;
 }
 
 /** The rows (`h`) still under the caller's own claim, not failed meanwhile and in `state`, locked in

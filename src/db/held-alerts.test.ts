@@ -190,16 +190,15 @@ describe("claimHeldAlerts", () => {
     expect([both.length, new Set(both).size]).toEqual([30, 30]);
   });
 
-  test("takes only this bot and owner's rows queued before the time, and none closed, claimed or waiting for a retry", async () => {
+  test("takes only this bot and owner's rows queued before the time, and none closed or claimed", async () => {
     const w = await source();
-    await holdAlerts(w, ["open", "sent", "failed", "claimed", "waiting", "retry", "late"].map((id) => alert(id)));
+    await holdAlerts(w, ["open", "sent", "failed", "claimed", "retry", "late"].map((id) => alert(id)));
     await holdAlerts(await source({ userId: "u2" }), [alert("u2")]);
     await holdAlerts(await source({ botName: "otherbot" }), [alert("b2")]);
     const sql = getDb();
     await sql`UPDATE held_alerts SET sent_at = now(), placement = 'line' WHERE alert_id = 'sent'`;
     await sql`UPDATE held_alerts SET failed_at = now() WHERE alert_id = 'failed'`;
     await sql`UPDATE held_alerts SET claimed_at = now() WHERE alert_id = 'claimed'`;
-    await sql`UPDATE held_alerts SET retry_at = now() + interval '1 minute' WHERE alert_id = 'waiting'`;
     await sql`UPDATE held_alerts SET retry_at = now() - interval '1 second' WHERE alert_id = 'retry'`;
     await sql`UPDATE held_alerts SET queued_at = now() + interval '1 hour' WHERE alert_id = 'late'`;
     expect(await listOwnersWithDueAlerts(BOT, soon())).toEqual(["u1", "u2"]);
@@ -207,6 +206,21 @@ describe("claimHeldAlerts", () => {
     expect(await listOwnersWithDueAlerts(BOT, soon())).toEqual(["u2"]);
     expect(await listOwnersWithDueAlerts("quietbot", soon())).toEqual([]);
     expect(await claim()).toEqual([]);
+  });
+
+  test("an open row that waits for a retry holds back its owner's other rows and notice, at this bot only", async () => {
+    const w = await source();
+    await holdAlerts(w, [alert("waiting"), alert("open"), alert("failed")]);
+    await holdAlerts(await source({ userId: "u2" }), [alert("u2")]);
+    await holdAlerts(await source({ botName: "otherbot" }), [alert("b2")]);
+    await getDb()`UPDATE held_alerts SET retry_at = now() + interval '1 minute' WHERE alert_id = 'waiting'`;
+    await getDb()`UPDATE held_alerts SET failed_at = now() WHERE alert_id = 'failed'`;
+    expect([await listOwnersWithDueAlerts(BOT, soon()), await claim()]).toEqual([["u2"], []]);
+    expect([await listOwnersWithFailedAlerts(BOT), (await reserveFailureNotice(BOT, "u1", MIN, 5)).rows]).toEqual([[], []]);
+    expect(await listOwnersWithDueAlerts("otherbot", soon())).toEqual(["u1"]);
+    await getDb()`UPDATE held_alerts SET retry_at = now() WHERE alert_id = 'waiting'`;
+    expect((await claim()).map((r) => r.alertId)).toEqual(["waiting", "open"]);
+    expect(await listOwnersWithFailedAlerts(BOT)).toEqual(["u1"]);
   });
 });
 
