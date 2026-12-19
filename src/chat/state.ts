@@ -89,6 +89,9 @@ export const MAX_CONVERSATIONS = 50;
 export class ChatState {
   private conversations = new Map<string, ChatConversation>();
   private subscribers = new Set<EventSubscriber>();
+  /** Ids of threads deleted since the start, lower case: a turn still running
+   *  on one answers afterwards. An id is never reused. */
+  private deletedThreads = new Set<string>();
 
   subscribe(fn: EventSubscriber): () => void {
     this.subscribers.add(fn);
@@ -174,9 +177,11 @@ export class ChatState {
     return this.conversations.delete(id);
   }
 
-  /** Drop a deleted thread's messages (`ChatTextHolder`). A message keeps the
-   *  thread id as the web client sent it, so its case can differ. */
+  /** Drop a deleted thread's messages, and refuse later ones in `addMessage`
+   *  (`ChatTextHolder`). A message keeps the thread id as the web client sent
+   *  it, so its case can differ. */
   forgetThread(threadId: string): void {
+    this.deletedThreads.add(threadId);
     this.dropMessages((m) => m.threadId?.toLowerCase() === threadId);
   }
 
@@ -224,6 +229,12 @@ export class ChatState {
   addMessage(conversationId: string, message: ChatMessage): void {
     const conversation = this.conversations.get(conversationId);
     if (!conversation) return;
+    if (message.threadId && this.deletedThreads.has(message.threadId.toLowerCase())) {
+      // Neither kept nor sent: an open tab on the thread gets this notice instead.
+      this.publishStreamClear(conversationId, message.threadId);
+      this.publishTransientError(conversationId, "This thread was deleted, so the message was not kept.", message.threadId);
+      return;
+    }
     // The 0→1 transition is what puts a conversation UNDER the cap, and it is the
     // only moment worth re-checking: creating a shell cannot breach a cap counted
     // in message arrays (a new shell holds none), and web conversations stop being

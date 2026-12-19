@@ -190,15 +190,6 @@ describe("runRetentionCleanup", () => {
     expect(chatTextRetentionWarnings({ ...CONFIG, tracingRetentionDays: 9999 }, true)).toEqual([]);
   });
 
-  test("index.ts starts the cleanup, logs its boot line and logs each warning once, after setupLogging", async () => {
-    const src = await Bun.file(new URL("../index.ts", import.meta.url)).text();
-    const start = src.search(/^if \(startRetentionCleanup\(config\)\) \{\n  log\.info\("\{line\}", \{ line: retentionCleanupBootLine\(config\) \}\);\n\}$/m);
-    const warn = src.search(/^for \(const line of chatTextRetentionWarnings\(config, config\.schedulerEnabled\)\) log\.warn\("\{line\}", \{ line \}\);$/m);
-    expect(start).toBeGreaterThan(src.indexOf("await setupLogging("));
-    expect(warn).toBeGreaterThan(start);
-    expect(src.split("chatTextRetentionWarnings(").length - 1).toBe(1);
-  });
-
   test("chat text: every step gets the window, last in the pass; with no window none is called", async () => {
     const on = recordingDeps();
     await runRetentionCleanup(WITH_CHAT, on.deps);

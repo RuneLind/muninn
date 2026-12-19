@@ -9,7 +9,7 @@
  * Own `bun test` link: `mock.module` replaces the model (connector, Haiku,
  * embeddings); the database, tracer, prompt builder and chat state are real.
  */
-import { afterAll, beforeAll, expect, mock, test } from "bun:test";
+import { afterAll, beforeAll, expect, mock, spyOn, test } from "bun:test";
 import type { BotConfig } from "../bots/config.ts";
 import type { Config } from "../config.ts";
 import type { RetentionCleanupConfig } from "./retention-cleanup.ts";
@@ -237,4 +237,65 @@ test("DELETE /chat/threads/:id, the id in upper case: the thread's text is gone 
 
   expect({ served: await served(), activity: await activity() }).toEqual({ served: [stays.id, stays.id], activity: [stays.id, stays.id] });
   expect(activityLog.getAll().filter((e) => e.userId === "u2").map((e) => e.metadata?.threadId)).toEqual([stays.id, stays.id]);
+});
+
+test("a chat turn still running when its thread is deleted adds nothing to the chat state, and the tab is told why", async () => {
+  const app = new Hono().route("/chat", createChatRoutes([bot], config));
+  const conv = await chatState.findOrCreateBotConversation({ botName: bot.name, userId: "u3", username: "carol" });
+  const thread = await createThread("u3", bot.name, "going");
+  const asked = Promise.withResolvers<void>();
+  const go = Promise.withResolvers<void>();
+  connector = async () => {
+    asked.resolve();
+    await go.promise;
+    return researchingTurn();
+  };
+  const seen: string[] = [];
+  const turnOver = Promise.withResolvers<void>();
+  const unsubscribe = chatState.subscribe((e) => {
+    if (e.type === "message") seen.push(`message ${e.message.sender}: ${e.message.text}`);
+    if (e.type === "transient_error") seen.push(`notice on ${e.threadId === thread.id ? "the thread" : e.threadId}: ${e.message}`);
+    if (e.type === "status" && e.status === "") turnOver.resolve();
+  });
+  const send = (text: string) => app.request(`/chat/conversations/${conv.id}/messages`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text, threadId: thread.id, skipExtractions: true }),
+  });
+  try {
+    expect((await send("hello")).status).toBe(202);
+    await asked.promise;
+    expect((await app.request(`/chat/threads/${thread.id}`, { method: "DELETE" })).status).toBe(200);
+    go.resolve();
+    await turnOver.promise;
+    expect(chatState.getConversation(conv.id)!.messages).toEqual([]);
+    expect(seen).toEqual(["message user: hello", "notice on the thread: This thread was deleted, so the message was not kept."]);
+  } finally {
+    go.resolve();
+    unsubscribe();
+  }
+});
+
+test("the bubble of a turn that failed outside the pipeline goes with its thread", async () => {
+  const app = new Hono().route("/chat", createChatRoutes([bot], config));
+  const conv = await chatState.findOrCreateBotConversation({ botName: bot.name, userId: "u4", username: "dan" });
+  const thread = await createThread("u4", bot.name, "failing");
+  connector = researchingTurn;
+  const meta = spyOn(chatState, "publishResponseMeta").mockImplementation(() => {
+    throw new Error("broke");
+  });
+  const bubbles = () => chatState.getConversation(conv.id)!.messages.filter((m) => m.text === "Error: broke").map((m) => m.threadId);
+  try {
+    await app.request(`/chat/conversations/${conv.id}/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "hello", threadId: thread.id, skipExtractions: true }),
+    });
+    await until("the error bubble", async () => bubbles().length === 1);
+  } finally {
+    meta.mockRestore();
+  }
+  expect(bubbles()).toEqual([thread.id]);
+  await app.request(`/chat/threads/${thread.id}`, { method: "DELETE" });
+  expect(chatState.getConversation(conv.id)!.messages).toEqual([]);
 });

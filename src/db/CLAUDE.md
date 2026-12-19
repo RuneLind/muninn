@@ -77,9 +77,19 @@ Each file exports functions for one table. Functions accept typed parameters and
 - "main" thread is auto-created and cannot be deleted
 - `switchThread()` deactivates current, activates target (transactional)
 - Slack threads use name format `slack:{channel}:{threadTs}` (always inactive)
-- Cascade delete: memories -> messages -> activity copies -> thread (done manually, not via FK cascade). Lock order, shared with the chat-text retention sweep: the message rows first, by `created_at, id`, then their memories; activity rows in the same order. Another delete of several messages takes them the same way, or it deadlocks with these two. The `message_in`/`message_out` rows of `activity_log` are found by `metadata.threadId`, never by text; a row written before that key existed has none and stays until the retention window takes it. After the commit, `forgetDeletedThread` drops the in-memory copies: the activity feed and the chat state. Compare with the id the row returned, and `lower()` the stored one: the web chat stores the id as the client sent it
+- Cascade delete: memories -> messages -> activity copies -> thread (done manually, not via FK cascade). The `message_in`/`message_out` rows of `activity_log` are found by `metadata.threadId`, never by text; a row written before that key existed has none and stays until the retention window takes it. After the commit, `forgetDeletedThread` drops the in-memory copies: the activity feed and the chat state, which also refuses a message that arrives later for that thread (`ChatState.addMessage`, the one way into it after boot). Compare with the id the row returned, and `lower()` the stored one: the web chat stores the id as the client sent it
 - Pre-migration messages (`thread_id IS NULL`) visible only in the `main` thread
-- `kind = 'wiki'` (migration 094): a wiki page's Discuss thread, keyed by `wiki` + `rel_path` (or `trace_key`), one live per user+bot+key (partial unique indexes on `closed_at IS NULL`). `getOrCreateWikiThread` never activates it; `switchThread`, `createThread` (on a name clash) and `updateThreadConnector` throw `WikiThreadRefused`; `deleteThread` by name skips it; the schema refuses one active (`threads_wiki_not_active_check`). Its message rows carry `source 'wiki'`, and one that lost its thread never joins `main`'s history. Lock order with its turns: the thread row first (the delete `FOR UPDATE`, a turn path `FOR KEY SHARE`), then the turn row (`lockThreads` in `wiki-discuss-turns.ts`)
+- `kind = 'wiki'` (migration 094): a wiki page's Discuss thread, keyed by `wiki` + `rel_path` (or `trace_key`), one live per user+bot+key (partial unique indexes on `closed_at IS NULL`). `getOrCreateWikiThread` never activates it; `switchThread`, `createThread` (on a name clash) and `updateThreadConnector` throw `WikiThreadRefused`; `deleteThread` by name skips it; the schema refuses one active (`threads_wiki_not_active_check`). Its message rows carry `source 'wiki'`, and one that lost its thread never joins `main`'s history. A turn path locks the thread `FOR KEY SHARE` first (`lockThreads` in `wiki-discuss-turns.ts`)
+
+### Lock order
+
+A transaction that locks rows in more than one of these tables, or several rows of one, takes them in this order, or it can deadlock with the thread delete, the chat-text sweep or a Discuss turn write:
+
+1. `threads`. The sweep never locks one: a second update of a turn in one transaction re-checks the turn's `thread_id` and would, so it clears both message links in one update.
+2. `wiki_discuss_turns`, by `id`.
+3. `messages`, by `created_at, id`.
+4. What names a message: `memories`, `goals`, `message_feedback`. Only under its message's lock, so their own order does not matter.
+5. `activity_log`, by `created_at, id`.
 
 ## Chat-text retention (chat-text-retention.ts)
 
@@ -115,8 +125,13 @@ Not deleted by the window, and able to carry chat text. The last column: can an 
 | `activity_log`, type `system` | goal and task titles, a remembered summary | no |
 | `activity_log`, type `slack_channel_post` | the posted message; needs a Slack-type conversation, which the chat API lets any user open | yes |
 | the activity feed in memory | its last 500 events, message copies included, until a restart | yes |
+| Claude Code's session transcripts, `~/.claude/projects/` on the host | the whole prompt and answer. Written by every turn on `claude-sdk` or `claude-cli`, and by every Haiku call on the `cli` backend, the default for every connector but `copilot-sdk`. Nothing in muninn deletes them; Claude Code's own `cleanupPeriodDays` does | on such an instance |
+| `bots/<name>/reports/<userId>/` and `specs/<userId>/` | an analysis or a spec saved from the chat (`POST /chat/reports/…`, `/chat/specs/…`) | yes |
+| the log: `LOG_DIR` files (7 days) and stdout | a failed turn's error text; the first 80 to 100 characters of a channel post and of a message (the chat pipeline's own line, `src/core/message-processor.ts`, is off on the `nais` profile); thread, goal and task titles | yes |
 
-`traces`, `prompt_snapshots` and a chat's `research_citations` rows go by their own windows (`TRACING_RETENTION_DAYS`, `PROMPT_SNAPSHOTS_RETENTION_DAYS`). One above this window keeps chat text longer, and the boot warns. The windows also add up: a prompt snapshot quotes the thread's history, so one made on day 89 holds a day-0 message until its own window ends. With 90 and 3 days, text can live 93 days. The same goes for a trace that repeats older text, and for a Jira draft written from an old thread, which gets a whole new chat-text window.
+`openai-compat` writes no transcript itself. `copilot-sdk` deletes its session after each turn; a failed delete is logged and leaves it on disk.
+
+`traces`, `prompt_snapshots` and a chat's `research_citations` rows go by their own windows (`TRACING_RETENTION_DAYS`, `PROMPT_SNAPSHOTS_RETENTION_DAYS`). One above this window keeps chat text longer, and the boot warns. The windows also add up: a prompt snapshot quotes the thread's history, so one made on day 89 holds a day-0 message until its own window ends. With 90 and 3 days, text can live 93 days in the database. The same goes for a trace that repeats older text, and for a Jira draft written from an old thread, which gets a whole new chat-text window.
 
 ## Migrations
 

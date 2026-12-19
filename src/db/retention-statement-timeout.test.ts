@@ -228,6 +228,17 @@ const DELETES: Array<[string, BacklogTable, (o: BatchOpts) => Promise<number>]> 
 ];
 
 describe("retention deletes run in batches", () => {
+  for (const opts of [{}, OPT]) {
+    test(`a batch's statements share one transaction (${JSON.stringify(opts)})`, async () => {
+      const ids: string[] = [];
+      await deleteInBatches(opts, async (sql) => {
+        for (let i = 0; i < 2; i++) ids.push((await sql`SELECT pg_current_xact_id()::text AS id`)[0]!.id as string);
+        return { count: 0 };
+      });
+      expect(ids[0]).toBe(ids[1]!);
+    });
+  }
+
   for (const [fn, table, del] of DELETES) {
     test(`${fn}: a backlog larger than one batch is deleted across batches, and the fresh row stays`, async () => {
       await seedBacklog(table, 5);

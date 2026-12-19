@@ -1,4 +1,5 @@
 import type { Sql } from "postgres";
+import { getDb } from "./client.ts";
 import { withStatementTimeout, type StatementTimeoutOption } from "./statement-timeout.ts";
 
 /** Rows per DELETE statement. Measured 2026-10-08 on a local test DB, 250k
@@ -39,7 +40,7 @@ export class BatchedDeleteError extends Error {
  * Run `batch` (a DELETE of at most `limit` rows, or an UPDATE that takes its rows
  * out of its own WHERE) until it deletes fewer than
  * `limit`, the batch cap is reached or `shouldStop` says so. Each batch is its
- * own statement and transaction under the statement timeout, so a backlog too
+ * own transaction, each of its statements under the statement timeout, so a backlog too
  * large for one timeout still converges: a batch that fails keeps the batches
  * before it. Returns the total deleted.
  */
@@ -58,7 +59,10 @@ export async function deleteInBatches(
     if (opts.shouldStop?.()) break;
     let count: number;
     try {
-      ({ count } = await withStatementTimeout(opts, (sql) => batch(sql, limit)));
+      const run = (sql: Sql) => batch(sql, limit);
+      ({ count } = opts.statementTimeoutMs == null
+        ? await getDb().begin((tx) => run(tx as unknown as Sql))
+        : await withStatementTimeout(opts, run));
     } catch (err) {
       throw new BatchedDeleteError(deleted, err);
     }

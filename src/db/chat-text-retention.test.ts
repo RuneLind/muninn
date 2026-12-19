@@ -14,7 +14,8 @@ import { saveMessage } from "./messages.ts";
 import { activityLog } from "../observability/activity-log.ts";
 import { chatState } from "../chat/state.ts";
 import { cleanupOldJiraDrafts, cleanupOldMessageActivity, cleanupOldMessages } from "./chat-text-retention.ts";
-import { deleteThread, deleteThreadById, listThreads, switchThread } from "./threads.ts";
+import { deleteThread, deleteThreadById, getOrCreateWikiThread, listThreads, switchThread } from "./threads.ts";
+import { closeAbandonedDiscussTurns, storeDiscussAssistantMessage } from "./wiki-discuss-turns.ts";
 
 setupTestDb();
 
@@ -249,6 +250,8 @@ describe("a thread delete and the sweep at the same time", () => {
     throw new Error(`fewer than ${n} backends waited on a lock`);
   }
 
+  const settled = (p: Promise<unknown>) => p.then(() => "done", (e: unknown) => String(e));
+
   // Three rows of one thread, in insert order (what an unordered delete follows),
   // each with its age in days and the last digit of its id.
   // A third transaction holds "gate" until both sides wait, so each side stops
@@ -259,6 +262,7 @@ describe("a thread delete and the sweep at the same time", () => {
     { name: "all three have the same age", rows: [["b", 91, 3], ["gate", 91, 2], ["a", 91, 1]] },
     { name: "the same age, the gate inserted last", rows: [["b", 91, 3], ["a", 91, 1], ["gate", 91, 2]] },
     { name: "the same age, inserted the other way", rows: [["a", 91, 1], ["gate", 91, 2], ["b", 91, 3]] },
+    { name: "the ids run against the age", rows: [["b", 91, 1], ["gate", 92, 2], ["a", 93, 3]] },
     // Enough other rows, with statistics, that a delete joins by a scan of the table.
     { name: "a filled table", rows: [["b", 91, 3], ["a", 93, 1], ["gate", 92, 2]], filler: true },
   ] as const;
@@ -299,9 +303,8 @@ describe("a thread delete and the sweep at the same time", () => {
           await release.promise;
         });
         await locked.promise;
-        const settle = (p: Promise<unknown>) => p.then(() => "done", (e: unknown) => String(e));
-        const del = settle(deleteThreadById(work.id));
-        const sweep = lockWaiters(1).then(() => settle(table === "messages" ? cleanupOldMessages(WINDOW) : cleanupOldMessageActivity(WINDOW)));
+        const del = settled(deleteThreadById(work.id));
+        const sweep = lockWaiters(1).then(() => settled(table === "messages" ? cleanupOldMessages(WINDOW) : cleanupOldMessageActivity(WINDOW)));
         try {
           await lockWaiters(2);
         } finally {
@@ -316,4 +319,128 @@ describe("a thread delete and the sweep at the same time", () => {
       });
     }
   }
+
+  /** Hold one row until `queue` (each started once the one before it waits) all wait, then let go. */
+  async function behindGate(table: "messages" | "activity_log" | "memories" | "wiki_discuss_turns", id: string, queue: (() => Promise<unknown>)[]): Promise<string[]> {
+    const locked = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const holder = getDb().begin(async (tx) => {
+      await tx`SELECT 1 FROM ${tx(table)} WHERE id = ${id} FOR UPDATE`;
+      locked.resolve();
+      await release.promise;
+    });
+    await locked.promise;
+    const runs: Promise<string>[] = [];
+    try {
+      for (const [i, start] of queue.entries()) {
+        runs.push(settled(start()));
+        await lockWaiters(i + 1);
+      }
+    } finally {
+      release.resolve();
+    }
+    await holder;
+    return Promise.all(runs);
+  }
+
+  /** A wiki thread and its turns, inserted in the order given, each with a
+   *  question and an answer 91 days old. A turn's id ends in its digit. */
+  async function wikiThread(page: string, digits: number[], endState = "done") {
+    const thread = await getOrCreateWikiThread("u1", "bot1", "w", page, (suffix) => `${page}${suffix}`);
+    const turns: string[] = [];
+    for (const digit of digits) {
+      const question = await message(`question ${digit}`, 91, { threadId: thread.id, source: "wiki" });
+      const answer = await message(`answer ${digit}`, 91, { threadId: thread.id, source: "wiki", role: "assistant" });
+      const id = `00000000-0000-4000-8000-00000000010${digit}`;
+      await getDb()`
+        INSERT INTO wiki_discuss_turns (id, discussion_id, thread_id, seq, wiki, rel_path, question, bot_name, connector, end_state, user_message_id, assistant_message_id, heartbeat_at)
+        VALUES (${id}, ${thread.id}, ${thread.id}, ${digit}, 'w', ${page}, 'q', 'bot1', 'x', ${endState}, ${question}, ${answer}, NOW() - interval '91 days')`;
+      turns.push(id);
+    }
+    return { thread, turns };
+  }
+  const links = async () =>
+    (await getDb()`SELECT user_message_id AS u, assistant_message_id AS a FROM wiki_discuss_turns`).map((r) => [r.u, r.a]);
+
+  for (const first of ["the sweep", "the delete"] as const) {
+    test(`a wiki thread's delete, ${first} first at its turn: both finish`, async () => {
+      const { thread, turns } = await wikiThread("p.md", [1]);
+      const sweep = () => cleanupOldMessages(WINDOW);
+      const del = () => deleteThreadById(thread.id);
+      expect(await behindGate("wiki_discuss_turns", turns[0]!, first === "the sweep" ? [sweep, del] : [del, sweep])).toEqual(["done", "done"]);
+      expect([await texts("messages"), await links()]).toEqual([[], []]);
+    });
+  }
+
+  test("a wiki thread's delete against a sweep that holds its turn and waits for its messages", async () => {
+    const { thread, turns } = await wikiThread("p.md", [1]);
+    const [answer] = await getDb()`SELECT assistant_message_id AS id FROM wiki_discuss_turns WHERE id = ${turns[0]!}`;
+    expect(await behindGate("messages", answer!.id as string, [() => deleteThreadById(thread.id), () => cleanupOldMessages(WINDOW)])).toEqual(["done", "done"]);
+    expect([await texts("messages"), await links()]).toEqual([[], []]);
+  });
+
+  test("a wiki thread's delete takes its turns in the sweep's order", async () => {
+    const { thread, turns } = await wikiThread("p.md", [3, 2, 1]);
+    expect(await behindGate("wiki_discuss_turns", turns[1]!, [() => deleteThreadById(thread.id), () => cleanupOldMessages(WINDOW)])).toEqual(["done", "done"]);
+    expect([await texts("messages"), await links()]).toEqual([[], []]);
+  });
+
+  test("a late answer rewriting an old one, and the sweep: both finish", async () => {
+    const { turns } = await wikiThread("p.md", [1]);
+    expect(await behindGate("wiki_discuss_turns", turns[0]!, [
+      () => storeDiscussAssistantMessage(turns[0]!, "late"),
+      () => cleanupOldMessages(WINDOW),
+    ])).toEqual(["done", "done"]);
+    expect([await texts("messages"), await links()]).toEqual([[], [[null, null]]]);
+  });
+
+  test("closing abandoned turns locks them in the sweep's order", async () => {
+    const { turns } = await wikiThread("p.md", [3, 2, 1], "running");
+    expect(await behindGate("wiki_discuss_turns", turns[1]!, [
+      () => closeAbandonedDiscussTurns(60_000),
+      () => cleanupOldMessages(WINDOW),
+    ])).toEqual(["done", "done"]);
+    expect(await links()).toEqual([[null, null], [null, null], [null, null]]);
+  });
+
+  for (const table of ["messages", "activity_log"] as const) {
+    test(`two sweeps of ${table} at once (an old and a new pod): both finish`, async () => {
+      for (const [text, age] of [["a", 93], ["gate", 92], ["b", 91]] as const) {
+        await (table === "messages" ? message(text, age) : activity("message_in", text, age));
+      }
+      const [gate] = await getDb()`SELECT id FROM ${getDb()(table)} ORDER BY created_at OFFSET 1 LIMIT 1`;
+      const sweep = () => (table === "messages" ? cleanupOldMessages : cleanupOldMessageActivity)(WINDOW);
+      expect(await behindGate(table, gate!.id as string, [sweep, sweep])).toEqual(["done", "done"]);
+      expect(await texts(table)).toEqual([]);
+    });
+  }
+
+  for (const kept of ["question 1", "answer 1"]) {
+    test(`a turn whose ${kept} is newer than the window keeps that link`, async () => {
+      await wikiThread("p.md", [1]);
+      const [row] = await getDb()`UPDATE messages SET created_at = NOW() WHERE content = ${kept} RETURNING id`;
+      await cleanupOldMessages(WINDOW);
+      expect(await links()).toEqual([kept === "question 1" ? [row!.id, null] : [null, row!.id]]);
+    });
+
+    test(`a wiki thread's delete while the sweep takes all but its ${kept}: both finish`, async () => {
+      const { thread, turns } = await wikiThread("p.md", [1]);
+      await getDb()`UPDATE messages SET created_at = NOW() WHERE content = ${kept}`;
+      expect(await behindGate("wiki_discuss_turns", turns[0]!, [() => deleteThreadById(thread.id), () => cleanupOldMessages(WINDOW)])).toEqual(["done", "done"]);
+      expect([await texts("messages"), await links()]).toEqual([[], []]);
+    });
+  }
+
+  test("a memory stored while its thread is being deleted is refused, not left behind", async () => {
+    const work = await switchThread("u1", "bot1", "work");
+    const id = await message("remembered", 1, { threadId: work.id });
+    const remember = (summary: string) => saveMemory({ userId: "u1", botName: "bot1", content: "c", summary, tags: [], sourceMessageId: id });
+    await remember("first");
+    const [first] = await getDb()`SELECT id FROM memories`;
+    // The delete waits on the first memory, its message rows already locked.
+    const [del, late] = await behindGate("memories", first!.id as string, [() => deleteThreadById(work.id), () => remember("late")]);
+    expect(del).toBe("done");
+    expect(late).toContain("memories_source_message_id_fkey");
+    expect((await getDb()`SELECT summary FROM memories`).map((r) => r.summary)).toEqual([]);
+  });
 });
