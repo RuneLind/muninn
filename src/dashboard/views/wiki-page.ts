@@ -329,6 +329,10 @@ export async function renderWikiPage(opts?: {
           </div>
         </details>
       </div>
+      <!-- The rail's tabs (plan muninn-wiki-rail-tabs, PR 1): painted by
+           renderList in effort mode only, above the list so the scrollbar
+           measures the tab's list alone. -->
+      <div class="wiki-rail-tabs" id="wikiRailTabs" hidden></div>
       <div class="wiki-list" id="wikiList"></div>
       <div class="wiki-coverage-foot" id="wikiCoverageFoot" style="display:none"></div>
       <div class="wiki-rail-resizer" id="wikiRailResizer" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the page list" title="Drag or use ← → to resize · double-click or Home to reset"></div>
@@ -689,6 +693,49 @@ function buildWikiPageCss(): string {
     .wiki-cov-link:hover { color: var(--accent-light); }
 
     .wiki-list { flex: 1; overflow-y: auto; padding: 6px; }
+    /* The rail's tabs (plan muninn-wiki-rail-tabs, PR 1): one row of three
+       tabs above the list, its own row above the head's Overview | All. It
+       must fit on one row at the 260px minimum rail (the spec measures it). */
+    .wiki-rail-tabs { flex: 0 0 auto; padding: 4px 8px 0; border-bottom: 1px solid var(--border-primary); }
+    .wiki-rail-tabs[hidden] { display: none; }
+    .wiki-rail-tabrow { display: flex; flex-wrap: nowrap; gap: 2px; }
+    .wiki-rail-tab {
+      flex: 0 1 auto; min-width: 0; white-space: nowrap; border: 0; background: none; cursor: pointer;
+      padding: 5px 9px 6px; font: inherit; font-size: 13px; color: var(--text-muted);
+      border-bottom: 2px solid transparent; margin-bottom: -1px;
+    }
+    .wiki-rail-tab:hover { color: var(--text-primary); }
+    .wiki-rail-tab[aria-selected="true"] { color: var(--text-primary); font-weight: 600; border-bottom-color: var(--accent); }
+    .wiki-rail-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+    .wiki-rail-tab-n { margin-left: 4px; font-weight: 400; font-size: 11.5px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+    /* A tab's head: what it holds, «Collapse all», then the lens switch. */
+    .wiki-list-sec.wiki-tab-head { flex-wrap: wrap; row-gap: 4px; }
+    .wiki-rail-collapse {
+      border: 0; background: none; padding: 0; cursor: pointer; font: inherit; font-size: 11px;
+      text-transform: none; letter-spacing: 0; color: var(--accent-light);
+    }
+    .wiki-rail-collapse:hover { text-decoration: underline; }
+    /* D15: the open page is in another tab. */
+    .wiki-rail-elsewhere {
+      display: flex; flex-wrap: wrap; gap: 2px 6px; align-items: baseline; width: 100%; box-sizing: border-box;
+      margin: 2px 0 4px; padding: 5px 10px; border: 1px dashed var(--border-secondary); border-radius: 6px;
+      background: none; font: inherit; font-size: 12px; text-align: left; color: var(--text-secondary);
+    }
+    button.wiki-rail-elsewhere { cursor: pointer; }
+    button.wiki-rail-elsewhere:hover { border-color: var(--accent); }
+    .wiki-rail-elsewhere-what { color: var(--text-muted); }
+    .wiki-rail-elsewhere-title { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+    .wiki-rail-elsewhere-go { margin-left: auto; color: var(--accent-light); white-space: nowrap; }
+    /* Latest's day labels and a row's effort chip. */
+    .wiki-list-day { padding: 9px 10px 2px; font-size: 11px; color: var(--text-muted); font-weight: 600; }
+    .wiki-latest-effort {
+      flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      border: 1px solid var(--border-secondary); border-radius: 5px; background: none; cursor: pointer;
+      font: inherit; font-size: 10.5px; line-height: 15px; padding: 0 5px; color: var(--text-muted);
+    }
+    .wiki-latest-effort:hover { color: var(--accent-light); border-color: var(--accent); }
+    /* A sub-effort's heading sits under its parent's, one step in. */
+    .wiki-list-group.effort.sub { margin-left: 14px; }
     /* A page row is two lines: line one is type icon · title · ★+age, and the
        META LINE under the title (\`.wiki-list-sub\`) carries the status pill, ✋,
        ⚑, the group chip and NEW. The title gets line one's width less the age,

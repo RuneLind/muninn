@@ -1,0 +1,293 @@
+/**
+ * The rail's tabs (plan `muninn-wiki-rail-tabs`, PR 1): in effort mode
+ * `buildRail` draws one of three lists (Efforts, Latest, Earlier); outside it,
+ * and under a query or a Jira filter (D14), exactly today's list. One fixture
+ * wiki with a work map, through `railInputFor` and `railEffortIndex` as the
+ * reader assembles it.
+ */
+
+import { describe, expect, test } from "bun:test";
+import { railInputFor, type RailViewer, type RailWikiFacts } from "./wiki-rail-input.ts";
+import { buildRail, latestDayLabel, LATEST_ROWS_STEP, type RailEntry, type RailModel } from "./wiki-recents.ts";
+import { orderRailEfforts, parseRailTab, railEffortIndex, railTabLabel, type RailEffort, type RailTab } from "./wiki-effort-rail.ts";
+import { DEFAULT_ACTIVITY_WEIGHTS } from "./wiki-activity-rank.ts";
+import { railElsewhereHtml, railTabRowHtml } from "./wiki-rail-tabs-view.ts";
+import type { AnyWorkMap } from "../../../wiki/work-map/join.ts";
+import type { WikiFilters, WikiListing } from "./wiki-filter.ts";
+
+const NOW = Date.UTC(2026, 11, 19, 12, 0);
+const DAY = 86_400_000;
+const RUN = NOW - 12 * 3_600_000;
+
+function page(over: Partial<WikiListing> & { relPath: string }): WikiListing {
+  return {
+    name: over.relPath.slice(over.relPath.lastIndexOf("/") + 1).replace(/\.[^.]+$/, ""),
+    title: over.relPath,
+    type: "note",
+    domain: "ai",
+    tags: [],
+    aliases: [],
+    linkCount: 0,
+    backlinkCount: 0,
+    ...over,
+  } as WikiListing;
+}
+const aged = (relPath: string, days: number, over: Partial<WikiListing> = {}) =>
+  page({ relPath, gitCreatedMs: NOW - 400 * DAY, gitTouchedMs: NOW - days * DAY, ...over });
+
+const INERT: WikiFilters = { q: "", domain: "", folder: "", type: "", tag: "", status: "", followups: "", waiting: "", project: "", jira: "" };
+
+const FILLER = Array.from({ length: 65 }, (_, i) => aged(`notes/filler-${String(i).padStart(2, "0")}.md`, 50 + i));
+const PAGES: WikiListing[] = [
+  aged("plans/alpha.mdx", 1, { type: "plan" }),
+  aged("plans/alpha-notes.md", 10),
+  aged("plans/sub.mdx", 2, { type: "plan" }),
+  aged("plans/gamma.mdx", 3, { type: "plan" }),
+  aged("plans/delta.mdx", 5, { type: "plan" }),
+  aged("plans/eps.mdx", 6, { type: "plan" }),
+  aged("plans/beta.mdx", 40, { type: "plan", project: "beta" }),
+  aged("archive/old-1.mdx", 45, { series: "old", seriesLabel: "Old work", plan_status: "shipped" }),
+  aged("archive/old-2.mdx", 46, { series: "old", plan_status: "shipped" }),
+  page({ relPath: "notes/fresh.md", gitCreatedMs: NOW - 2 * 3_600_000, gitTouchedMs: NOW - 2 * 3_600_000 }),
+  aged("log.md", 0.1),
+  aged("index.md", 0.2),
+  ...FILLER,
+];
+
+const effort = (id: string, state: string, pages: string[], parent?: string) => ({
+  id, name: id.toUpperCase(), aliases: [], oneLine: "", state, pages: pages.map((p) => ({ id: p, role: "plan" })),
+  why: "", confidence: 1, next: "", related: [], daily: [], ...(parent ? { parent } : {}),
+});
+const MAP = {
+  version: 1, wiki: "w", runAtMs: RUN, model: "m",
+  coverage: { sessionsSinceMs: 0, sessionsAsOfMs: 0, touchWindowDays: 28, activePages: 0, threads: 0, logEntries: 0, digestChars: 0, warnings: [] },
+  summary: "", needsYou: [], themes: [], loose: [],
+  efforts: [
+    effort("beta", "quiet", ["plans/beta.mdx"]),
+    effort("alpha", "active", ["plans/alpha.mdx", "plans/alpha-notes.md"]),
+    effort("alpha-sub", "active", ["plans/sub.mdx"], "alpha"),
+    effort("gamma", "active", ["plans/gamma.mdx"]),
+    effort("delta", "active", ["plans/delta.mdx"]),
+    effort("eps", "blocked", ["plans/eps.mdx"]),
+  ],
+} as unknown as AnyWorkMap;
+
+const INDEX = railEffortIndex(MAP, PAGES, NOW, { folders: true });
+const FACTS: RailWikiFacts = {
+  allPages: PAGES,
+  projects: { beta: 1 },
+  activityWeights: DEFAULT_ACTIVITY_WEIGHTS,
+  workedGate: null,
+  work: null,
+  efforts: INDEX,
+  mapRunAtMs: RUN,
+};
+const VIEWER: RailViewer = {
+  mode: "updated",
+  now: NOW,
+  filters: INERT,
+  showRetired: false,
+  familiesOn: false,
+  effortsOn: true,
+  pins: [],
+  openFolds: [],
+};
+
+const rail = (over: Partial<RailViewer> = {}, facts: Partial<RailWikiFacts> = {}): RailModel =>
+  buildRail(railInputFor({ ...FACTS, ...facts }, { ...VIEWER, ...over, filters: { ...INERT, ...(over.filters ?? {}) } }));
+const of = <K extends RailEntry["kind"]>(m: RailModel, kind: K) => m.entries.filter((e): e is Extract<RailEntry, { kind: K }> => e.kind === kind);
+const rels = (m: RailModel, section?: string) => of(m, "row").filter((e) => !section || e.section === section).map((e) => e.page.relPath);
+
+describe("the Efforts tab", () => {
+  const m = rail({ tab: "efforts" });
+  const heads = of(m, "effort");
+
+  test("lists every effort with a page, not only those Activity ranks, newest work first", () => {
+    expect(heads.map((e) => e.effort.id)).toEqual(["alpha", "alpha-sub", "gamma", "delta", "eps", "beta"]);
+    expect(m.tabs).toEqual({ tab: "efforts", efforts: 6, earlier: 1, themes: false });
+  });
+
+  test("a sub-effort sits right under its parent, marked for the indent", () => {
+    expect(heads.find((e) => e.effort.id === "alpha-sub")?.sub).toBe(true);
+    expect(heads.filter((e) => e.sub).length).toBe(1);
+    expect(heads[1]!.effort.parent).toBe("alpha");
+  });
+
+  test("the first three moving efforts start open; a stored close keeps one closed", () => {
+    expect(heads.filter((e) => !e.folded).map((e) => e.effort.id)).toEqual(["alpha", "alpha-sub", "gamma"]);
+    const closed = of(rail({ tab: "efforts", openFolds: ["closed:effort:gamma"] }), "effort");
+    expect(closed.filter((e) => !e.folded).map((e) => e.effort.id)).toEqual(["alpha", "alpha-sub"]);
+  });
+
+  test("no Pick up, no Activity, no Other pages: the head, the folds and «Not in an effort yet»", () => {
+    expect(m.entries[0]).toMatchObject({ kind: "tab-head", tab: "efforts", label: "6 efforts" });
+    expect(of(m, "pickup")).toEqual([]);
+    expect(of(m, "header").map((h) => h.label)).toEqual(["Not in an effort yet"]);
+    expect(rels(m, "unplaced")).toEqual(["notes/fresh.md"]);
+  });
+
+  test("the count is every page of the list, a closed heading's included", () => {
+    // 7 effort pages + the fresh page; the closed delta, eps and beta folds draw no row.
+    expect(m.shown).toBe(8);
+    expect(rels(m).length).toBeLessThan(8);
+  });
+
+  test("pinned rows head the list; the pinned page is a ghost in its open fold", () => {
+    const p = rail({ tab: "efforts", pins: ["plans/alpha-notes.md", "notes/filler-00.md"] });
+    expect(p.entries[1]).toMatchObject({ kind: "header", label: "Pinned" });
+    expect(rels(p, "pinned")).toEqual(["plans/alpha-notes.md", "notes/filler-00.md"]);
+    expect(of(p, "ghost").map((g) => g.page.relPath)).toEqual(["plans/alpha-notes.md"]);
+    expect(p.shown).toBe(9);
+  });
+
+  test("facets narrow it: an effort with no page left is hidden", () => {
+    const f = rail({ tab: "efforts", filters: { ...INERT, project: "beta" } });
+    expect(of(f, "effort").map((e) => e.effort.id)).toEqual(["beta"]);
+    expect(f.tabs?.efforts).toBe(1);
+  });
+
+  test("the open page in a closed fold forces it open, and no pointer line is drawn", () => {
+    const o = rail({ tab: "efforts", openRelPath: "plans/beta.mdx" });
+    expect(of(o, "effort").find((e) => e.effort.id === "beta")).toMatchObject({ folded: false, forcedOpen: true });
+    expect(of(o, "elsewhere")).toEqual([]);
+  });
+});
+
+describe("the Latest tab", () => {
+  const m = rail({ tab: "latest" });
+
+  test("every page in the sort's order, 60 rows and then «Show more», Bookkeeping at the foot", () => {
+    const rows = rels(m, "latest");
+    expect(rows.length).toBe(LATEST_ROWS_STEP);
+    expect(rows.slice(0, 4)).toEqual(["notes/fresh.md", "plans/alpha.mdx", "plans/sub.mdx", "plans/gamma.mdx"]);
+    expect(of(m, "latest-more")).toEqual([{ kind: "latest-more", section: "latest", hidden: 15, step: 15 }]);
+    expect(of(m, "header")).toMatchObject([{ label: "Bookkeeping", section: "meta", count: 2, folded: true }]);
+    expect(m.shown).toBe(PAGES.length);
+    expect(rels(rail({ tab: "latest", latestLimit: 120 }), "latest").length).toBe(75);
+  });
+
+  test("day labels under a date sort, none under Title", () => {
+    expect(of(m, "day").map((d) => d.label).slice(0, 3)).toEqual(["Today", "Yesterday", "This week"]);
+    expect(of(rail({ tab: "latest", mode: "title" }), "day")).toEqual([]);
+  });
+
+  test("a row names its effort in a chip; a page in no effort has none", () => {
+    const rows = of(m, "row");
+    expect(rows.find((r) => r.page.relPath === "plans/sub.mdx")?.effortChip?.id).toBe("alpha-sub");
+    expect(rows.find((r) => r.page.relPath === "notes/fresh.md")?.effortChip).toBeUndefined();
+  });
+
+  test("the open page beyond the cut is drawn too", () => {
+    const o = rail({ tab: "latest", openRelPath: "notes/filler-64.md" });
+    expect(rels(o, "latest")).toContain("notes/filler-64.md");
+    expect(of(o, "elsewhere")).toEqual([]);
+  });
+});
+
+describe("the Earlier tab", () => {
+  test("today's shelf by its own rules, without its own header; the count is its pages", () => {
+    const m = rail({ tab: "earlier", openFolds: ["section:earlier-work"] });
+    expect(m.entries[0]).toMatchObject({ kind: "tab-head", label: "1 series" });
+    expect(of(m, "shelf")).toMatchObject([{ series: 1, folded: false }]);
+    expect(of(m, "header")).toEqual([]);
+    expect(m.shown).toBe(2);
+  });
+});
+
+describe("the open page in another tab (D15)", () => {
+  test("names the tab that holds it, the most specific first", () => {
+    const fromLatest = rail({ tab: "latest", openRelPath: "plans/gamma.mdx" });
+    expect(of(fromLatest, "elsewhere")).toEqual([]);
+    const fromEfforts = rail({ tab: "efforts", openRelPath: "archive/old-1.mdx" });
+    expect(of(fromEfforts, "elsewhere")).toMatchObject([{ tab: "earlier" }]);
+    const fromEarlier = rail({ tab: "earlier", openRelPath: "plans/gamma.mdx" });
+    expect(of(fromEarlier, "elsewhere")).toMatchObject([{ tab: "efforts" }]);
+    const filler = rail({ tab: "efforts", openRelPath: "notes/filler-03.md" });
+    expect(of(filler, "elsewhere")).toMatchObject([{ tab: "latest" }]);
+  });
+
+  test("names the page alone when the facets filter it out", () => {
+    const m = rail({ tab: "efforts", openRelPath: "plans/gamma.mdx", filters: { ...INERT, project: "beta" } });
+    const line = of(m, "elsewhere");
+    expect(line).toMatchObject([{ tab: null }]);
+    expect(line[0]!.page.relPath).toBe("plans/gamma.mdx");
+    expect(railElsewhereHtml(line[0]!, false)).not.toContain("data-rail-tab-go");
+  });
+});
+
+describe("where the tabs are not drawn", () => {
+  test("a query draws today's flat list (D14)", () => {
+    const tabbed = rail({ tab: "efforts", filters: { ...INERT, q: "alpha" } });
+    const plain = rail({ filters: { ...INERT, q: "alpha" } });
+    expect(tabbed).toEqual(plain);
+    expect(tabbed.tabs).toBeUndefined();
+  });
+
+  test("a Jira filter draws today's list with every fold open (D14)", () => {
+    const tabbed = rail({ tab: "latest", filters: { ...INERT, jira: "MELO-1" } });
+    expect(tabbed).toEqual(rail({ filters: { ...INERT, jira: "MELO-1" } }));
+    expect(tabbed.tabs).toBeUndefined();
+  });
+
+  test("buildRail itself draws no tab under a query or with every fold forced open", () => {
+    const input = railInputFor(FACTS, { ...VIEWER, tab: "efforts" });
+    expect(buildRail(input).tabs).toBeDefined();
+    expect(buildRail({ ...input, expandAll: true }).tabs).toBeUndefined();
+    expect(buildRail({ ...input, filters: { ...INERT, q: "alpha" } }).tabs).toBeUndefined();
+  });
+
+  test("«group by effort» off, no map, or the map not loaded: byte-for-byte today's rail", () => {
+    for (const tab of ["efforts", "latest", "earlier"] as const) {
+      expect(rail({ tab, effortsOn: false })).toEqual(rail({ effortsOn: false }));
+      expect(rail({ tab }, { efforts: null })).toEqual(rail({}, { efforts: null }));
+    }
+    expect(of(rail({ effortsOn: false }), "tab-head")).toEqual([]);
+  });
+
+  test("effort mode with no tab handed in is today's folded Activity", () => {
+    const today = rail({});
+    expect(today.tabs).toBeUndefined();
+    expect(of(today, "header").some((h) => h.label === "Activity")).toBe(true);
+  });
+});
+
+describe("the parts", () => {
+  test("orderRailEfforts: a parent takes its newest sub-effort's place; a culled page counts for nothing", () => {
+    const e = (id: string, parent?: string): RailEffort => ({ id, name: id, state: "active", oneLine: "", needs: [], roles: new Map(), ...(parent ? { parent } : {}) });
+    const p = e("p"), k = e("k", "p"), q = e("q"), orphan = e("o", "gone");
+    const idx = new Map<string, RailEffort>([["a.md", p], ["b.md", k], ["c.md", q], ["d.md", orphan], ["e.md", q]]);
+    const age: Record<string, number> = { "a.md": 50, "b.md": 1, "c.md": 10, "d.md": 5, "e.md": 0 };
+    const pages = Object.keys(age).map((r) => page({ relPath: r, ...(r === "e.md" ? { culled: true } : {}) }));
+    expect(orderRailEfforts(idx, pages, (x) => age[x.relPath]!).map((x) => x.id)).toEqual(["p", "k", "o", "q"]);
+  });
+
+  test("parseRailTab, the labels and the tab row", () => {
+    expect(parseRailTab("latest")).toBe("latest");
+    expect(parseRailTab("nope")).toBe("efforts");
+    expect(railTabLabel("efforts", true)).toBe("Themes");
+    const row = railTabRowHtml({ tab: "latest", efforts: 14, earlier: 3, themes: false });
+    expect(row).toContain('data-rail-tab="latest" aria-selected="true"');
+    expect(row.match(/wiki-rail-tab-n/g)?.length).toBe(2);
+  });
+
+  test("latestDayLabel", () => {
+    const now = new Date(2026, 11, 19, 15).getTime();
+    expect(latestDayLabel(new Date(2026, 11, 19, 1).getTime(), now)).toBe("Today");
+    expect(latestDayLabel(new Date(2026, 11, 18, 23).getTime(), now)).toBe("Yesterday");
+    expect(latestDayLabel(new Date(2026, 11, 15).getTime(), now)).toBe("This week");
+    expect(latestDayLabel(new Date(2026, 11, 1).getTime(), now)).toBe("Earlier this month");
+    expect(latestDayLabel(new Date(2026, 9, 1).getTime(), now)).toBe("October 2026");
+    expect(latestDayLabel(0, now)).toBe("Undated");
+  });
+});
+
+// A themes map's first tab says Themes.
+test("a themes map: the first tab is Themes, its head counts themes", () => {
+  const THEMES = {
+    kind: "themes", version: 1, wiki: "j", runAtMs: RUN, model: "m", summary: "", needsYou: [], loose: [], retired: [],
+    efforts: [{ id: "t1", name: "T1", oneLine: "", state: "new", domain: "ai", pages: [{ id: "plans/alpha.mdx", role: "source" }], hubs: [], readFirst: [], takeaway: "", disagreement: "", confidence: 1, related: [], weekly: [], trend: { recent: 1, earlier: 0 } }],
+  } as unknown as AnyWorkMap;
+  const m = rail({ tab: "efforts" as RailTab }, { efforts: railEffortIndex(THEMES, PAGES, NOW) });
+  expect(m.tabs?.themes).toBe(true);
+  expect(m.entries[0]).toMatchObject({ kind: "tab-head", label: "1 theme" });
+});

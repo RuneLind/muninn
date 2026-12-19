@@ -12,7 +12,9 @@ import { activityAgeMs, pageWorkTerm, rankActivity, splitLiftedChildren, type Ac
 import {
   displayTitleOf,
   filterPages,
+  isMetaPage,
   isRecencySort,
+  recencyKeyFor,
   sortPages,
   type WikiFilters,
   type WikiListing,
@@ -63,8 +65,9 @@ import { WORK_GROUP_KEPT_APART_MAX, WORK_GROUP_STOPS, type WorkGroupEvidenceTogg
 import { applyWorkBoundaries, type BoundedThread, type WorkBoundaries } from "./wiki-work-boundaries.ts";
 import { saveAsSeriesPlan } from "./wiki-work-series.ts";
 import { pageAddedMs } from "./wiki-filter.ts";
-import { normalizeRel } from "./wiki-nav.ts";
-import { effortFoldOf, foldedEffortIds, type RailEffort } from "./wiki-effort-rail.ts";
+import { findPageByRelPath, normalizeRel } from "./wiki-nav.ts";
+import { effortFoldOf, foldedEffortIds, orderRailEfforts, type RailEffort, type RailTab } from "./wiki-effort-rail.ts";
+import { pageNewerThanRun } from "../../../wiki/work-map/ids.ts";
 import { pickUpRows, workAgeSource, workCardAgeMs, type WorkAgeSource } from "./wiki-pick-up.ts";
 import { WORK_WINDOW_MS, workSessionRef, type IndexWork, type WorkThread, type WorkThreadSession } from "../../../wiki/work-focus.ts";
 import {
@@ -98,6 +101,9 @@ export interface RailWikiFacts {
   /** X1: the map GET for this run time failed, so `efforts` will not arrive and
    *  `group by effort` draws Work threads instead of waiting for it. */
   effortMapFailed?: boolean;
+  /** The map's run time: a page newer than it that no effort holds is «Not
+   *  in an effort yet» in the Efforts tab (rail tabs PR 1). */
+  mapRunAtMs?: number | null;
 }
 
 /** What this viewer has chosen. */
@@ -122,6 +128,11 @@ export interface RailViewer {
   openRelPath?: string;
   /** The reader's pinned work-thread page (D7), or null. */
   threadPin?: string | null;
+  /** The rail tab the reader chose on this wiki (plan `muninn-wiki-rail-tabs`,
+   *  PR 1). Drawn only in effort mode; absent ⇒ today's one list. */
+  tab?: RailTab;
+  /** How many Latest rows to draw (`LATEST_ROWS_STEP` per «Show more»). */
+  latestLimit?: number;
   /** The Group control's settings (`workGroupPrefsOf`, D1 when nothing is
    *  stored). Absent ⇒ today's Threads cards with no control (the replay's and
    *  the unit tests' default). */
@@ -768,6 +779,12 @@ export function railInputFor(wiki: RailWikiFacts, viewer: RailViewer): RailInput
   // box off.
   const effortMode = !!viewer.effortsOn && railSectionsVisible(filters);
   const effortIndex = effortMode && wiki.efforts?.size ? wiki.efforts : null;
+  // The tabs (plan `muninn-wiki-rail-tabs`, PR 1, D13, D14): effort mode with
+  // the index loaded, no query and no Jira filter. Every effort folds there,
+  // so series and families see none of their pages. Bookkeeping pages are never
+  // «Not in an effort yet»: they sit at the foot of Latest (D9).
+  const tab = effortIndex && viewer.tab && !filters.jira ? viewer.tab : null;
+  if (tab) return tabInputFor(wiki, viewer, effortIndex!, tab);
   // Activity is ranked BEFORE the groups in this mode: an effort with a page
   // in Activity becomes a fold that claims every page of the effort, so those
   // pages leave the series and family input (`buildRail` skips them too). The
@@ -877,5 +894,63 @@ export function railInputFor(wiki: RailWikiFacts, viewer: RailViewer): RailInput
     ...(viewer.lens ? { lens: viewer.lens } : {}),
     ...(viewer.movesPersonal ? { movesPersonal: true } : {}),
     ...(seriesDates ? { seriesDates } : {}),
+  };
+}
+
+/**
+ * `railInputFor` in effort mode with a tab (plan `muninn-wiki-rail-tabs`,
+ * PR 1): every effort of the index folds, in `orderRailEfforts`' order; no
+ * Work threads, no Pick up, no families or months; the series that remain
+ * form the Earlier tab's shelf; the pages newer than the map's run that no
+ * effort holds are «Not in an effort yet». Activity is still ranked, for the
+ * marks a fold row carries (`buildRail` draws no Activity section in a tab).
+ */
+function tabInputFor(wiki: RailWikiFacts, viewer: RailViewer, index: ReadonlyMap<string, RailEffort>, tab: RailTab): RailInput {
+  const { mode, now, filters } = viewer;
+  const pool = railPool(wiki.allPages, viewer.showRetired, filters.q);
+  const filtered = sortPages(filterPages(pool, filters), mode, now);
+  const ageOf = (p: WikiListing) => activityAgeMs(p, wiki.activityWeights, now, wiki.workedGate);
+  const effortList = orderRailEfforts(index, filtered, ageOf);
+  const folds = new Set(effortList.map((e) => e.id));
+  const outsideEfforts = (pages: WikiListing[]): WikiListing[] => pages.filter((p) => !effortFoldOf(p, index, folds));
+  const seriesUnordered = groupSeries(outsideEfforts(filtered), wiki.allPages, now);
+  const seriesGroups = orderSeriesGroups(seriesUnordered, { sort: mode, now });
+  const seriesDates = seriesUnordered.length ? seriesOrderDates(seriesUnordered, { sort: mode, now }) : null;
+  const activity = splitLiftedChildren(
+    rankActivity(filtered, wiki.activityWeights, now, wiki.workedGate),
+    (c) => !c.culled && index.has(normalizeRel(c.relPath)),
+  );
+  const runAt = wiki.mapRunAtMs ?? null;
+  const unplaced =
+    runAt !== null
+      ? filtered.filter((p) => !p.culled && !isMetaPage(p) && !index.has(normalizeRel(p.relPath)) && pageNewerThanRun(p, runAt, now))
+      : [];
+  const openPage = viewer.openRelPath ? findPageByRelPath(wiki.allPages, viewer.openRelPath) : undefined;
+  return {
+    filtered,
+    facetOnly: filtered,
+    filters,
+    pins: viewer.pins,
+    metaTail: isRecencySort(mode),
+    activity,
+    efforts: index,
+    effortFolds: folds,
+    pageAgeMs: ageOf,
+    ...(wiki.workedGate?.open ? { workTerm: (p: WikiListing) => pageWorkTerm(p, now) } : {}),
+    groups: [],
+    seriesGroups,
+    openFolds: viewer.openFolds,
+    openRelPath: viewer.openRelPath,
+    expandAll: false,
+    ...(viewer.lens ? { lens: viewer.lens } : {}),
+    ...(viewer.movesPersonal ? { movesPersonal: true } : {}),
+    ...(seriesDates ? { seriesDates } : {}),
+    tab,
+    effortList,
+    unplaced,
+    ...(viewer.latestLimit ? { latestLimit: viewer.latestLimit } : {}),
+    ...(isRecencySort(mode) ? { latestDateMs: (p: WikiListing) => recencyKeyFor(mode)(p, now) } : {}),
+    now,
+    ...(openPage ? { openPage } : {}),
   };
 }
