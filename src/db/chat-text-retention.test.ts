@@ -3,7 +3,7 @@
  * `CHAT_TEXT_RETENTION_DAYS`, and a thread delete takes its activity copies.
  * Driven through `runRetentionCleanup` and the thread deletes on a real database.
  */
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { setupTestDb } from "../test/setup-db.ts";
 import { makeMessage } from "../test/fixtures.ts";
 import { runRetentionCleanup, type RetentionCleanupConfig } from "../scheduler/retention-cleanup.ts";
@@ -157,12 +157,15 @@ describe("deleting a thread removes its activity_log copies", () => {
   ] as const) {
     test(how, async () => {
       const { work, play } = await seed();
-      const copy = activityLog.push("message_in", "in the ring", { metadata: { threadId: work.id } });
-      const other = activityLog.push("message_in", "in the ring", { metadata: { threadId: play.id } });
-      await del(work);
-      // The dashboard's feed reads the ring, not the table.
-      const ring = activityLog.getAll().map((e) => e.id);
-      expect([ring.includes(copy.id), ring.includes(other.id)]).toEqual([false, true]);
+      // The dashboard's feed reads the in-memory ring, not the table. Spied, not
+      // pushed: a push in a shared process may also insert a row.
+      const forget = spyOn(activityLog, "forgetThread");
+      try {
+        await del(work);
+        expect(forget.mock.calls).toEqual([[work.id]]);
+      } finally {
+        forget.mockRestore();
+      }
       expect(await rows()).toEqual([
         `message_in|same text|${play.id}`,
         "message_in|same text|none",
