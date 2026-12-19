@@ -7,7 +7,7 @@
  * watcher (report-only) and the `/api/wiki/linter-findings` route both call
  * `lintWiki`.
  *
- * Fifty-one check keys, each finding `{ check, relPath, message, detail?, line?, severity?, fix? }`:
+ * Fifty-six check keys, each finding `{ check, relPath, message, detail?, line?, severity?, fix? }`:
  *  1. broken-link    — [[wikilink]] / relative .md link that resolves to no page.
  *  2. orphan         — a page with no inbound links (reserved files discounted as
  *                      both subjects and sole-linkers).
@@ -55,6 +55,13 @@
  *                      or a `questions_to:` written as a block list, which
  *                      `parseFrontmatter` does not read. Rules:
  *                      `src/format/question.ts`.
+ * 10b. question-no-lane / question-no-recommendation / question-no-card — the
+ *                      card shape: an open `<Question>` no live waiting lane
+ *                      holds (`cardsOutsideWaitingLanes`, the reader's own
+ *                      D13 pre-pass), an open card decision triage shows
+ *                      no recommendation for (`cardRecommendation`), and, on a `proposed` or
+ *                      `in-flight` plan, an open `O`/`S` DecisionLog item
+ *                      with no card. Rules: `checkCardShape`.
  * 11. decision-first-sentence / status-row-long — the top of a report page:
  *                      a DecisionLog item whose first sentence (what the
  *                      Overview lens shows) runs over 160 chars, and a
@@ -93,7 +100,7 @@
  *                      that reads as no tag; a `<PageChain>` body that is not
  *                      a list of page links. Not culled. Rules:
  *                      `lint-components.ts`. `scripts/wiki-check.ts` runs it with checks
- *                      5, 6, 6b, 10, 11, 12, 13, 16, 17 and 18 (`checkPageText`).
+ *                      5, 6, 6b, 10, 10b, 11, 12, 13, 16, 17 and 18 (`checkPageText`).
  * 16. ledger-row-state / chain-close-conflict / plan-no-ledger — what the decision views
  *                      cannot draw: a PR ledger row whose state no rule reads
  *                      (the strip shows `unknown`), and a decision's «Lukker
@@ -201,7 +208,7 @@ import {
   stripLineCodeSpans,
 } from "./core/wiki-integrate.ts";
 import { maskLineCodeSpans } from "../format/code-spans.ts";
-import { stripLineCodeSpansKeepingLinks } from "./park-links.ts";
+import { parkLinksThenCodeSpans, stripLineCodeSpansKeepingLinks } from "./park-links.ts";
 import { checkSeries, SERIES_LINT_CHECKS, type LintFix } from "./lint-series.ts";
 import { checkDrift, driftContext, DRIFT_LINT_CHECKS } from "./lint-drift.ts";
 import { checkReportTop, checkTldr, REPORT_TOP_LINT_CHECKS } from "./lint-report-top.ts";
@@ -232,13 +239,18 @@ import {
   parseQuestionAttrs,
   parseQuestionPage,
   parseQuestionsTo,
+  decisionLogEntryLine,
+  QUESTION_ID_RE,
+  type DecisionLogEntry,
+  type QuestionPage,
   type QuestionState,
 } from "../format/question.ts";
 import { unclosedCards, type UnclosedCard } from "../format/question-unclosed.ts";
+import { cardRecommendation, triageQuestionPage } from "./card-recommendation.ts";
 import { normalizeRoleKey } from "../format/lane-roles.ts";
 import { CASE_STATUSES, parseCaseLabels } from "../format/case-board.ts";
 import type { Block } from "../format/markdown-ast.ts";
-import { formatWebHtml } from "../web/web-format.ts";
+import { cardsOutsideWaitingLanes, formatWebHtml, type LaneCardSite } from "../web/web-format.ts";
 
 export const LINT_CHECKS = [
   "broken-link",
@@ -250,6 +262,9 @@ export const LINT_CHECKS = [
   "unrendered-fact-mark",
   "stem-collision",
   "question-block",
+  "question-no-lane",
+  "question-no-recommendation",
+  "question-no-card",
   "role-key",
   "case-board-labels",
   "effort-unknown",
@@ -278,10 +293,11 @@ export const LINT_CHECKS = [
 export type LintCheck = (typeof LINT_CHECKS)[number];
 
 /** The checks that read a page's own text, its relPath and the reader
- *  config's `roleKeys` (checks 5, 6, 6b, 10, 11, 12, 13, 15, 16, 17, 18, 19, 20 and 26),
+ *  config's `roleKeys` (checks 5, 6, 6b, 10, 10b, 11, 12, 13, 15, 16, 17, 18, 19, 20 and 26),
  *  and for check 15 the data files the page names ({@link pageTextFiles}). Check
- *  11's Tldr half reads `plan_status`, which the index parses from the page's
- *  own frontmatter ({@link readPlanStatus}). `lintWiki` runs them per page
+ *  11's Tldr half and check 10b's `question-no-card` read `plan_status`, which
+ *  the index parses from the page's own frontmatter ({@link readPlanStatus}).
+ *  `lintWiki` runs them per page
  *  through {@link checkPageText}, and `scripts/wiki-check.ts` runs the same
  *  function with no index. Not here: `stale-updated` and check 9 (drift):
  *  `stale-updated` and `draft-lane-stale` read the clock, and `checkDrift`
@@ -293,6 +309,9 @@ export const PAGE_TEXT_LINT_CHECKS = [
   "nested-annotation",
   "unrendered-fact-mark",
   "question-block",
+  "question-no-lane",
+  "question-no-recommendation",
+  "question-no-card",
   "decision-first-sentence",
   "status-row-long",
   "status-tones",
@@ -782,6 +801,123 @@ function checkQuestions(page: PageRef, rawContent: string): LintFinding[] {
   return findings;
 }
 
+/** The page body as the reader parses it for D13: frontmatter dropped and
+ *  every `[[…]]` parked as the reader's sentinel (`renderWikiHtml`), so an id
+ *  or a close written inside a link names nothing, as on the drawn page. */
+function readerQuestionBody(rawContent: string): { text: string; links: string[] } {
+  return parkLinksThenCodeSpans(stripFrontmatter(rawContent), (i) => `\x00WIKIPAGELINK${i}\x00`, null);
+}
+
+/** {@link cardsNoLaneTakes} over a parse already made. */
+function laneSites(blocks: Block[], parsed: QuestionPage): LaneCardSite[] {
+  return cardsOutsideWaitingLanes(blocks, { states: parsed.states, duplicates: duplicateIds(parsed) });
+}
+
+const duplicateIds = (parsed: QuestionPage): Set<string> =>
+  new Set(parsed.questions.filter((q) => q.duplicate && q.id !== null).map((q) => q.id!));
+
+/**
+ * The open `<Question>` cards the reader draws outside every live waiting
+ * lane, in source order: `cardsOutsideWaitingLanes` (`web-format.ts`), the
+ * function the reader's own pre-pass calls, over the page as the reader parses
+ * it. Check 10b's `question-no-lane`; its parity test holds it to the HTML.
+ */
+export function cardsNoLaneTakes(rawContent: string): LaneCardSite[] {
+  if (!rawContent.includes("<Question")) return [];
+  const blocks = parseBlocks(readerQuestionBody(rawContent).text);
+  return laneSites(blocks, parseQuestionPage(blocks));
+}
+
+/** The plan statuses whose open questions should each have a card. */
+const CARD_PLAN_STATUSES: ReadonlySet<string> = new Set(["proposed", "in-flight"]);
+
+/**
+ * Check 10b — the card shape: an open `<Question>` no live waiting lane holds
+ * (`question-no-lane`, the reader's own D13 pre-pass), an open card decision
+ * triage shows no recommendation for (`question-no-recommendation`,
+ * `cardRecommendation` over triage's unparked parse), and, on a `proposed` or
+ * `in-flight` plan, an open `O`/`S` DecisionLog item with no card of its id
+ * (`question-no-card`, its line the one the parser read the entry from). "Open"
+ * is the state the card and check 10 read (`parseQuestionPage`), over the page
+ * as the reader parses it (links parked), one parse for all three findings.
+ */
+function checkCardShape(page: PageTextRef, rawContent: string): LintFinding[] {
+  const hasCard = rawContent.includes("<Question");
+  const wantsCards = page.plan_status !== undefined && CARD_PLAN_STATUSES.has(page.plan_status) && rawContent.includes("<DecisionLog");
+  if (!hasCard && !wantsCards) return [];
+  const { text: body, links } = readerQuestionBody(rawContent);
+  const blocks = parseBlocks(body);
+  const parsed = parseQuestionPage(blocks);
+  // The raw frontmatter lines, then the parked body: a link never spans a line,
+  // so line numbers hold and a tag's id reads as the parse reads it.
+  const rawLines = rawContent.split("\n");
+  const bodyLines = body.split("\n");
+  const frontLines = rawLines.length - bodyLines.length;
+  const lines = [...rawLines.slice(0, frontLines), ...bodyLines];
+  const findings: LintFinding[] = [];
+  // A message quotes an id or a choice as written: each parked link put back.
+  const unpark = (text: string) => text.replace(/\x00WIKIPAGELINK(\d+)\x00/g, (m, i: string) => links[Number(i)] ?? m);
+  const push = (check: LintCheck, message: string, line?: number) =>
+    findings.push({ check, relPath: page.relPath, message: unpark(message), ...(line ? { line } : {}) });
+  // A log entry's line: where the parser read it, in the body, moved past the frontmatter.
+  const entryLine = (e: DecisionLogEntry) => {
+    const at = decisionLogEntryLine(e);
+    return at === undefined ? undefined : frontLines + at + 1;
+  };
+  const isOpen = (id: string) => (parsed.states.get(id)?.kind ?? "open") === "open";
+  // Each card's line: the Nth card of an id on the Nth tag line carrying it.
+  const blockLines = questionLines(parsed.questions, questionTagLines(lines));
+  const linesById = new Map<string, (number | undefined)[]>();
+  parsed.questions.forEach((q, k) => {
+    if (q.id !== null) linesById.set(q.id, [...(linesById.get(q.id) ?? []), blockLines[k]]);
+  });
+
+  if (hasCard) {
+    const duplicates = duplicateIds(parsed);
+    for (const site of laneSites(blocks, parsed)) {
+      push(
+        "question-no-lane",
+        duplicates.has(site.id)
+          ? `open <Question id="${site.id}"> is in no waiting lane: the id is on more than one card, and the reader leaves each copy where it is written; remove or rename this copy`
+          : `open <Question id="${site.id}"> is in no waiting lane: no open item of a live <Lane kind="waiting"> names ${site.id}, so the card shows where it is written; name it in one (- **${site.id}** …)`,
+        linesById.get(site.id)?.[site.nth],
+      );
+    }
+    // Which cards are open is the reader's (the parked parse); whether one
+    // shows a recommendation is triage's, which reads the page unparked, so a
+    // choice and a recommendation written as the same link still match.
+    let triage: QuestionPage | undefined;
+    const seen = new Set<string>();
+    for (const q of parsed.questions) {
+      if (q.id === null || seen.has(q.id)) continue;
+      seen.add(q.id);
+      if (!isOpen(q.id)) continue;
+      triage ??= triageQuestionPage(rawContent).page;
+      if (cardRecommendation(triage, unpark(q.id)) !== null) continue;
+      const why = q.choices.length
+        ? `no **Recommendation:** or **Anbefaling:** in its body opens with one of its choices (${q.choices.join(", ")})`
+        : "it has no choices=, so no recommendation can name one";
+      push("question-no-recommendation", `open <Question id="${q.id}"> shows no recommendation: ${why}`, linesById.get(q.id)?.[0]);
+    }
+  }
+
+  if (wantsCards) {
+    const cards = new Set(parsed.questions.map((q) => q.id).filter((id): id is string => id !== null));
+    const seen = new Set<string>();
+    for (const e of parsed.entries) {
+      if (seen.has(e.id)) continue;
+      seen.add(e.id);
+      if (!QUESTION_ID_RE.test(e.id) || cards.has(e.id) || !isOpen(e.id)) continue;
+      push(
+        "question-no-card",
+        `open question ${e.id} in the DecisionLog has no <Question id="${e.id}"> card, so it cannot be answered on the page; add one, or close the item`,
+        entryLine(e),
+      );
+    }
+  }
+  return findings;
+}
+
 /** Hours in `FUTURE_DATE_SKEW_MS`, for the finding message (48). */
 const FUTURE_SKEW_HOURS = Math.round(FUTURE_DATE_SKEW_MS / (60 * 60 * 1000));
 
@@ -1174,7 +1310,8 @@ function checkCaseBoardLabels(page: PageRef, rawContent: string): LintFinding[] 
  * [[links]] like any page. Check 10 runs on every page (a card's state is the
  * page's own business), 12 on a page with a role lane or a role-shaped
  * question target, 13 on a page with a labelled CaseBoard, 11's first half on a
- * page with a DecisionLog or StatusRows, 15 on an `.mdx` page that is not
+ * page with a DecisionLog or StatusRows, 10b on a page with a `<Question>` or
+ * (its `question-no-card` half) a `proposed`/`in-flight` plan with a DecisionLog, 15 on an `.mdx` page that is not
  * culled, 11's Tldr half on an `.mdx` page that is a live report page or a
  * reference page and is not reserved or culled, 20 on a page outside
  * `archive/` and `plans/` that is not reserved or culled, and 26 on an `.mdx`
@@ -1191,6 +1328,7 @@ export function checkPageText(
     ...checkNestedAnnotation(page, content),
     ...checkUnrenderedFactMarks(page, content),
     ...checkQuestions(page, content),
+    ...checkCardShape(page, content),
     ...checkRoleKeys(page, content, roleKeys),
     ...checkCaseBoardLabels(page, content),
     ...checkReportTop(page, content),

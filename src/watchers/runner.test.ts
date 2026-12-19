@@ -634,7 +634,7 @@ describe("sendAlertToTelegram", () => {
         const err = fail(calls.length + 1, opts);
         calls.push({ text, opts });
         if (err) throw err;
-        return {};
+        return { message_id: 100 + calls.length };
       },
     };
     return { api: api as never, calls };
@@ -643,7 +643,8 @@ describe("sendAlertToTelegram", () => {
   test("sends every chunk, in order, as HTML", async () => {
     const { sendAlertToTelegram } = await import("./runner.ts");
     const { api, calls } = fakeApi(() => undefined);
-    await sendAlertToTelegram(api, "u1", md, ctx);
+    const id = await sendAlertToTelegram(api, "u1", md, ctx);
+    expect(id).toBe(100 + calls.length); // the last part's id
     expect(calls.length).toBeGreaterThan(2); // so the stop-after-failure case has a third to skip
     expect(calls.every((c) => (c.opts as { parse_mode?: string })?.parse_mode === "HTML")).toBe(true);
     expect(calls[0]!.text).toContain("item 0:");
@@ -653,7 +654,7 @@ describe("sendAlertToTelegram", () => {
   test("a failure after the first message stops the send without throwing, so a retry never repeats what arrived", async () => {
     const { sendAlertToTelegram } = await import("./runner.ts");
     const { api, calls } = fakeApi((n) => (n === 2 ? new Error("Call to 'sendMessage' failed! (429: Too Many Requests: retry after 3)") : undefined));
-    await sendAlertToTelegram(api, "u1", md, ctx);
+    expect(await sendAlertToTelegram(api, "u1", md, ctx)).toBe(101); // the part that arrived
     expect(calls.length).toBe(2);
   });
 
@@ -672,5 +673,12 @@ describe("sendAlertToTelegram", () => {
     expect(calls[1]!.opts).toBeUndefined();
     expect(calls[1]!.text).toContain("item 0:");
     expect(calls.length).toBeGreaterThan(2);
+  });
+
+  test("returns the id of a one-part message, also when it went out as plain text", async () => {
+    const { sendAlertToTelegram } = await import("./runner.ts");
+    expect(await sendAlertToTelegram(fakeApi(() => undefined).api, "u1", "**short**", ctx)).toBe(101);
+    const rejected = fakeApi((_, opts) => (opts ? new Error("Bad Request: can't parse entities") : undefined));
+    expect(await sendAlertToTelegram(rejected.api, "u1", "**short**", ctx)).toBe(102);
   });
 });

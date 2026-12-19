@@ -62,13 +62,20 @@ export interface SaveMessageParams {
   traceId?: string;
   /** Hivemind broker peer ID — only set for role='peer' inbound messages. */
   fromPeerId?: string;
+  /** Where a proactive message was sent, so a reaction on it resolves to this row.
+   *  Stored only as a pair of integers: a bad id must not fail the save of a
+   *  delivered message, because its run would then send it again. */
+  telegramChatId?: string;
+  telegramMessageId?: number;
 }
 
 export async function saveMessage(msg: SaveMessageParams): Promise<string> {
   const sql = getDb();
+  const chatId = msg.telegramChatId ? Number(msg.telegramChatId) : NaN;
+  const sent = Number.isSafeInteger(chatId) && Number.isSafeInteger(msg.telegramMessageId);
   const [row] = await sql`
-    INSERT INTO messages (user_id, bot_name, username, role, content, cost_usd, duration_ms, model, input_tokens, output_tokens, context_tokens, cache_read_tokens, cache_creation_tokens, source, platform, thread_id, trace_id, from_peer_id)
-    VALUES (${msg.userId}, ${msg.botName}, ${msg.username ?? null}, ${msg.role}, ${msg.content}, ${msg.costUsd ?? null}, ${msg.durationMs ?? null}, ${msg.model ?? null}, ${msg.inputTokens ?? null}, ${msg.outputTokens ?? null}, ${msg.contextTokens ?? null}, ${msg.cacheReadTokens ?? null}, ${msg.cacheCreationTokens ?? null}, ${msg.source ?? null}, ${msg.platform ?? null}, ${msg.threadId ?? null}, ${msg.traceId ?? null}, ${msg.fromPeerId ?? null})
+    INSERT INTO messages (user_id, bot_name, username, role, content, cost_usd, duration_ms, model, input_tokens, output_tokens, context_tokens, cache_read_tokens, cache_creation_tokens, source, platform, thread_id, trace_id, from_peer_id, telegram_chat_id, telegram_message_id)
+    VALUES (${msg.userId}, ${msg.botName}, ${msg.username ?? null}, ${msg.role}, ${msg.content}, ${msg.costUsd ?? null}, ${msg.durationMs ?? null}, ${msg.model ?? null}, ${msg.inputTokens ?? null}, ${msg.outputTokens ?? null}, ${msg.contextTokens ?? null}, ${msg.cacheReadTokens ?? null}, ${msg.cacheCreationTokens ?? null}, ${msg.source ?? null}, ${msg.platform ?? null}, ${msg.threadId ?? null}, ${msg.traceId ?? null}, ${msg.fromPeerId ?? null}, ${sent ? chatId : null}, ${sent ? msg.telegramMessageId! : null})
     RETURNING id
   `;
   return row!.id;
@@ -98,10 +105,12 @@ export async function setTelegramMessageId(
   `;
 }
 
-/** Resolve a Telegram reaction target (chat_id, message_id) back to the assistant
- *  message it belongs to. Returns null when the reaction is on an untracked message
- *  (e.g. the user's own message, or a reply we never stamped). */
+/** Resolve a Telegram reaction target (chat_id, message_id) back to the message of
+ *  `botName` it belongs to: in private chats two bots can share both ids. Returns
+ *  null when the reaction is on an untracked message (e.g. the user's own message,
+ *  or a reply we never stamped). */
 export async function getMessageByTelegramId(
+  botName: string,
   chatId: number,
   telegramMessageId: number,
 ): Promise<MessageOwner | null> {
@@ -109,7 +118,7 @@ export async function getMessageByTelegramId(
   const [row] = await sql`
     SELECT id, user_id, bot_name, platform
     FROM messages
-    WHERE telegram_chat_id = ${chatId} AND telegram_message_id = ${telegramMessageId}
+    WHERE telegram_chat_id = ${chatId} AND telegram_message_id = ${telegramMessageId} AND bot_name = ${botName}
     ORDER BY created_at DESC
     LIMIT 1
   `;
