@@ -974,11 +974,12 @@ function tabInputFor(wiki: RailWikiFacts, viewer: RailViewer, index: ReadonlyMap
   const inEntry = (p: WikiListing): boolean => entryHolds(p, earlier);
   const effortList = orderRailEfforts(index, filtered, ageOf, earlier?.within);
   const folds = new Set(effortList.map((e) => e.id));
-  const seriesOutside = (of: ReadonlyMap<string, RailEffort>, ids: ReadonlySet<string>, held: RailEarlier | null): RailGroup[] =>
-    groupSeries(filtered.filter((p) => !effortFoldOf(p, of, ids) && !entryHolds(p, held)), wiki.allPages, now);
-  const seriesUnordered = seriesOutside(index, folds, earlier);
+  // A tab folds every effort with a page here, so a page of the index is in a fold.
+  const seriesOutside = (of: ReadonlyMap<string, RailEffort>, held: RailEarlier | null): RailGroup[] =>
+    groupSeries(filtered.filter((p) => p.culled || !(of.has(normalizeRel(p.relPath)) || entryHolds(p, held))), wiki.allPages, now);
+  const seriesUnordered = seriesOutside(index, earlier);
   const before = earlier?.beforePlacing;
-  const dotSeries = before && seriesOutside(before.efforts, new Set(orderRailEfforts(before.efforts, filtered, ageOf, before.within).map((e) => e.id)), before);
+  const dotSeries = before && seriesOutside(before.efforts, before);
   const seriesGroups = orderSeriesGroups(seriesUnordered, { sort: mode, now });
   const seriesDates = seriesUnordered.length ? seriesOrderDates(seriesUnordered, { sort: mode, now }) : null;
   const activity = splitLiftedChildren(

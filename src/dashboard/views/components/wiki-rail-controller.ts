@@ -1666,11 +1666,18 @@ function revealActiveRow(flash: boolean): HTMLElement | null {
 
 /** Focus the open page's row, or its effort's heading when this tab draws no
  *  row of it (a pin draws it in another). Rows take no focus of their own, and
- *  a click on one must not start to: the attribute goes when focus does. */
+ *  a click on one must not start to: the attribute goes when focus does. A
+ *  window that loses focus sends a blur too, with the row still the active
+ *  element: the attribute stays then, or the row would lose its focus. */
 function focusOpenPage(row: HTMLElement | null): void {
   if (row) {
     row.tabIndex = -1;
-    row.addEventListener("blur", () => row.removeAttribute("tabindex"), { once: true });
+    const left = (): void => {
+      if (document.activeElement === row) return;
+      row.removeEventListener("blur", left);
+      row.removeAttribute("tabindex");
+    };
+    row.addEventListener("blur", left);
     row.focus({ preventScroll: true });
     return;
   }
@@ -1689,7 +1696,8 @@ function focusOpenPage(row: HTMLElement | null): void {
  * renders (`data-pickup` is a rail control `renderList` restores), then moves
  * to the drawing card's fold, the header control a later render restores
  * (`railControlSelector`); the scroll keeps that header and the row in view
- * when both fit. Page rows get no `tabindex`.
+ * when both fit. A page row has a `tabindex` only while it is the open page's
+ * and holds focus (`focusOpenPage`).
  */
 function jumpToPickUp(rel: string): void {
   const page = findPageByRelPath(deps.allPages(), rel);

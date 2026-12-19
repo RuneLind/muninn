@@ -363,7 +363,10 @@ export interface RailEarlier {
    *  the tabs draw no shelf (PR 3, D26). */
   placed?: true;
   /** With the mark: the same three without the pages the placing rule put in an
-   *  entry. Only the series' newest-plan dots read it, so the rule moves none. */
+   *  entry. Only the series' newest-plan dots read it, so placing a series
+   *  moves none. A `map` page a person's `effort:` key moved reads as in no
+   *  entry, since the list does not say where it was: its series can get a dot
+   *  it did not have. */
   beforePlacing?: RailEarlier;
 }
 

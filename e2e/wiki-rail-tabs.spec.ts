@@ -158,7 +158,7 @@ const PAST_PAGES: [string, string, number][] = [
   ["plans/kite-knots.md", "Kite knots", 61 * 24],
   ["plans/pond.md", "Pond plan", 40 * 24],
   ["plans/pond-fish.md", "Pond fish", 41 * 24],
-  ["plans/pond-reeds.md", "Pond reeds", 42 * 24],
+  ["plans/Pond-reeds.md", "Pond reeds", 42 * 24],
   ["plans/frogs.md", "Frog plan", 45 * 24],
   ["plans/moss.md", "Moss plan", 50 * 24],
   ["archive/ser-1.md", "Series one", 70 * 24],
@@ -181,11 +181,11 @@ const PAST_LIST = {
   entries: [
     pastEntry("kite", "Kite work", ["plans/kite-tail.md", "plans/kite-knots.md"]),
     pastEntry("frogs", "Frog work", ["plans/frogs.md"], { parent: "pond" }),
-    pastEntry("pond", "Pond work", ["plans/pond.md", "plans/pond-fish.md", "plans/pond-reeds.md"]),
+    pastEntry("pond", "Pond work", ["plans/pond.md", "plans/pond-fish.md", "plans/Pond-reeds.md"]),
   ],
   edges: [
     { id: "kite", from: [["plans/kite-knots.md", "plans/kite-tail.md"]] },
-    { id: "pond", from: [["plans/pond-fish.md", "plans/pond.md"], ["plans/pond-reeds.md", "plans/pond-fish.md"]] },
+    { id: "pond", from: [["plans/pond-fish.md", "plans/pond.md"], ["plans/Pond-reeds.md", "plans/pond-fish.md"]] },
   ],
 };
 /** The same list once the series script has run: its mark, and the series an effort. */
@@ -507,7 +507,7 @@ test.describe("Wiki rail: tabs", () => {
     await page.locator('#wikiList [data-rail-lens="all"]').click();
     await effortRow(page, "pond").locator(".wiki-effort-fold").click();
     const level = (rel: string) => pageRow(page, rel).getAttribute("data-tree-level");
-    expect([await level("plans/pond.md"), await level("plans/pond-fish.md"), await level("plans/pond-reeds.md")]).toEqual(["0", "1", "2"]);
+    expect([await level("plans/pond.md"), await level("plans/pond-fish.md"), await level("plans/Pond-reeds.md")]).toEqual(["0", "1", "2"]);
     // Remembered through a reload.
     await page.reload();
     await expect(pageRow(page, "plans/pond-fish.md")).toBeVisible();
@@ -669,6 +669,11 @@ test.describe("Wiki rail: tabs", () => {
       await page.keyboard.press("Enter");
       await expect(chip(page, "all")).toHaveAttribute("aria-pressed", "true");
       await expect(pageRow(page, "plans/pond-fish.md")).toBeFocused();
+      // The reader switches window and comes back: the browser then sends the
+      // focused element a blur and keeps it the active one, as this event does.
+      await pageRow(page, "plans/pond-fish.md").evaluate((row) => row.dispatchEvent(new FocusEvent("blur")));
+      await expect(pageRow(page, "plans/pond-fish.md")).toHaveAttribute("tabindex", "-1");
+      await expect(pageRow(page, "plans/pond-fish.md")).toBeFocused();
       // Tab goes on from the row, not from the top of the page.
       await page.keyboard.press("Tab");
       expect(await page.evaluate(() => !!document.activeElement?.closest("#wikiList"))).toBe(true);
@@ -677,13 +682,14 @@ test.describe("Wiki rail: tabs", () => {
       await line.click();
       await expect(pageRow(page, "plans/pond-fish.md")).toBeVisible();
       expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
-      // Pinned: the Earlier tab has the effort, and no row of the page.
-      await page.evaluate(([k, v]) => localStorage.setItem(k!, v!), [`muninn.wiki.pins.v1:${PAST}`, JSON.stringify(["plans/pond-fish.md"])]);
-      await page.reload();
+      // Pinned: the Earlier tab has the effort, and no row of the page. The
+      // effort is looked up by the folded path, and this one has a capital.
+      await page.evaluate(([k, v]) => localStorage.setItem(k!, v!), [`muninn.wiki.pins.v1:${PAST}`, JSON.stringify(["plans/Pond-reeds.md"])]);
+      await page.goto(`${BASE}/wiki?wiki=${PAST}&relPath=${encodeURIComponent("plans/Pond-reeds.md")}`);
       await chip(page, "open").click();
       await line.focus();
       await page.keyboard.press("Enter");
-      await expect(pageRow(page, "plans/pond-fish.md")).toHaveCount(0);
+      await expect(pageRow(page, "plans/Pond-reeds.md")).toHaveCount(0);
       await expect(effortRow(page, "pond").locator(".wiki-effort-fold")).toBeFocused();
     });
 

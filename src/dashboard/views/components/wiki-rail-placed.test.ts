@@ -130,6 +130,12 @@ describe("the shelf and a series at an effort's foot", () => {
     expect(m.entries[0]).toMatchObject({ label: "0 earlier efforts" });
   });
 
+  test("with no mark, a retired page of a living effort stays in its series, not in the effort's fold", () => {
+    const pages = PAGES.map((p) => (p.relPath === "plans/rake.mdx" ? { ...p, series: "rakes", culled: true } : p));
+    const m = rail({ showRetired: true, openFolds: ["series:rakes"] }, factsOf(PLAIN, pages));
+    expect(of(m, "group").map((g) => g.group.label)).toContain("rakes");
+  });
+
   test("the newest-plan dots are those of the list before the rule placed a page, in every tab, though entries hold every series whole", () => {
     const over: Record<string, Partial<WikiListing>> = {
       "blogs/moss.md": { series: "heath" },
@@ -143,6 +149,10 @@ describe("the shelf and a series at an effort's foot", () => {
       ...PAGES.map((p) => ({ ...p, ...over[p.relPath] }) as WikiListing),
       aged("plans/bee.mdx", 70, { series: "bees", plan_status: "in-flight" }),
       aged("archive/bee-report.md", 69, { series: "bees" }),
+      // In the living shed's folder, so shed's before the rule gave the series an
+      // entry: no dot then, and none now.
+      aged("plans/shed/x.md", 55, { series: "yard" }),
+      aged("plans/shed/y.md", 54, { series: "yard", plan_status: "in-flight" }),
     ];
     const entries = PLAIN.entries.map((e) => ({ ...e, pages: e.pages.map((p) => ({ ...p, source: "map" as const })) }));
     const before: EarlierList = { ...PLAIN, entries };
@@ -153,9 +163,10 @@ describe("the shelf and a series at an effort's foot", () => {
         ...entries.map((e) => (e.id === "pond" ? { ...e, pages: [...e.pages, by("declared", "Archive/old-report.md")] } : e)),
         entry("shed", ["plans/hoe.mdx"]),
         entry("bees", ["plans/bee.mdx", "archive/bee-report.md"], { series: "bees" }),
+        entry("yard", ["plans/shed/x.md", "plans/shed/y.md"], { series: "yard" }),
       ],
     };
-    const openFolds = ["effort:shed", ...["pond", "bees", "moss", "fern"].map((id) => `earlier:${id}`)];
+    const openFolds = ["effort:shed", ...["pond", "bees", "moss", "fern", "yard"].map((id) => `earlier:${id}`)];
     const rows = (tab: "efforts" | "latest" | "earlier", list: EarlierList) => of(rail({ tab, openFolds }, factsOf(list, pages)), "row");
     const dots = (tab: "efforts" | "latest" | "earlier", list: EarlierList) => rows(tab, list).filter((r) => r.latest).map((r) => r.page.relPath).sort();
     expect(dots("latest", before)).toEqual(["plans/bee.mdx", "plans/pond.mdx", "plans/shed.mdx"]);
@@ -166,10 +177,10 @@ describe("the shelf and a series at an effort's foot", () => {
     for (const tab of ["efforts", "latest", "earlier"] as const) {
       const m = rail({ tab, openFolds }, factsOf(after, pages));
       expect([shelf(m), of(m, "group").length]).toEqual([0, 0]);
-      expect(m.tabs!.earlier).toBe(5);
+      expect(m.tabs!.earlier).toBe(6);
       expect(new Set(rels(m)).size).toBe(rels(m).length);
     }
-    expect(of(rail({}, factsOf(after, pages)), "earlier-chips")[0]!.counts).toEqual({ all: 5, open: 3, finished: 2, none: 2 });
+    expect(of(rail({}, factsOf(after, pages)), "earlier-chips")[0]!.counts).toEqual({ all: 6, open: 4, finished: 2, none: 2 });
   });
 });
 
