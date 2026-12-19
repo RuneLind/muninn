@@ -78,7 +78,11 @@ async function dueOwners(botConfig: BotConfig, now: number): Promise<DueOwner[]>
   await guarded(`${botName} queue`, async () => {
     // The sweep would report a digest as lost whose outcome is known here.
     const stale = writesWaiting(botName) ? 0 : await failStaleHeldAlerts(botName, SEND_GIVE_UP_MS);
-    if (stale > 0) log.error("{count} held alert(s) failed: their digest never reported back", { botName, count: stale });
+    if (stale > 0) {
+      log.error("{count} held alert(s) failed: their digest never reported back", { botName, count: stale });
+      // The sweep does not say whose they were.
+      for (const key of failures.keys()) if (key.startsWith(`${botName} send `)) failures.delete(key);
+    }
     const queued = await listOwnersWithDueAlerts(botName, now);
     const failed = await listOwnersWithFailedAlerts(botName);
     const slots = digestSlots(botConfig);
@@ -101,13 +105,14 @@ async function sendDigest(api: Pick<Api, "sendMessage">, botConfig: BotConfig, u
   const slots = digestSlots(botConfig);
   const settings = await ownerSettings(userId);
   const timeZone = settings.timezone;
-  const tasks = slots ? await getScheduledTasksForUser(userId, botName) : [];
+  const tasks = slots ? await orLogged(`${botName} briefings ${userId}`, [], () => getScheduledTasksForUser(userId, botName)) : [];
   // After the reads and right before the claim: an earlier send may have passed a slot or run into quiet hours.
   const now = clock();
   if (inQuietHours(settings, new Date(now))) return;
   const slotAt = slots && latestSlot(slots, timeZone, now);
   // The briefing's own buzz covers both.
-  const silent = slotAt !== null && tasks.some((t) => briefingFollows(slotAt, t));
+  const follows = await Promise.all(tasks.map((t) => orLogged(`${botName} briefing ${t.id}`, false, () => slotAt !== null && briefingFollows(slotAt, t))));
+  const silent = follows.includes(true);
   const claimed = await claimHeldAlerts(botName, userId, slotAt ?? now);
   if (claimed.length === 0) return;
 
@@ -122,7 +127,7 @@ async function sendDigest(api: Pick<Api, "sendMessage">, botConfig: BotConfig, u
     }
   } catch (err) {
     logFailure(key, err);
-    await giveBack(botName, userId, claimed, err, clock());
+    await giveBack(botName, userId, key, claimed, err, clock());
     return;
   }
   failures.delete(key);
@@ -152,10 +157,15 @@ async function sendDigest(api: Pick<Api, "sendMessage">, botConfig: BotConfig, u
 }
 
 /** Release a claim whose digest did not get out, and fail the rows that have had their last attempt. */
-async function giveBack(botName: string, userId: string, claimed: ClaimedAlert[], err: unknown, answeredAt: number): Promise<void> {
+async function giveBack(botName: string, userId: string, key: string, claimed: ClaimedAlert[], err: unknown, answeredAt: number): Promise<void> {
   const { counts, retryAt } = readSendError(err, answeredAt);
   const spent = (r: ClaimedAlert) => counts && r.attempts + 1 >= MAX_ATTEMPTS;
   const error = errText(err);
+  const lost = claimed.filter(spent).length;
+  if (lost > 0) {
+    log.error("Digest to {userId} given up: {count} alert(s) failed, last error: {error}", { botName, userId, count: lost, error });
+    failures.delete(key); // the next digest's first failure is logged
+  }
   await writeAfterSend(botName, userId, "give back the unsent alerts", [
     () => markHeldAlertsFailed(claimed.filter(spent), error),
     () => releaseHeldAlerts(claimed.filter((r) => !spent(r)), { error, countAttempt: counts, retryAt }),
@@ -166,11 +176,13 @@ async function sendFailureNotice(api: Pick<Api, "sendMessage">, botName: string,
   const settings = await ownerSettings(userId);
   if (inQuietHours(settings, new Date(clock()))) return;
   const reserved = await reserveFailureNotice(botName, userId, SEND_GIVE_UP_MS, MAX_ATTEMPTS);
+  const key = `${botName} send notice ${userId}`;
   if (reserved.ended > 0) {
+    log.error("Notice to {userId} given up: about {count} alert(s), its send never reported back", { botName, userId, count: reserved.ended });
+    failures.delete(key);
     pushActivity("error", `${reserved.ended} alert(s) were not delivered, and the notice about them was never confirmed`, botName, userId);
   }
   if (reserved.rows.length === 0) return;
-  const key = `${botName} send notice ${userId}`;
   let markdown: string;
   let telegramMessageId: number;
   try {
@@ -181,7 +193,10 @@ async function sendFailureNotice(api: Pick<Api, "sendMessage">, botName: string,
     const { counts, retryAt } = readSendError(err, clock());
     await writeAfterSend(botName, userId, "settle the refused notice", [async () => {
       const ended = await settleFailureNotice(reserved, { countAttempt: counts, maxAttempts: MAX_ATTEMPTS, retryAt });
-      if (ended) pushActivity("error", `${ended} alert(s) were not delivered, and the notice about them was refused: ${errText(err)}`, botName, userId);
+      if (!ended) return;
+      log.error("Notice to {userId} given up: about {count} alert(s), last error: {error}", { botName, userId, count: ended, error: errText(err) });
+      failures.delete(key);
+      pushActivity("error", `${ended} alert(s) were not delivered, and the notice about them was refused: ${errText(err)}`, botName, userId);
     }]);
     return;
   }
@@ -311,6 +326,18 @@ async function guarded(key: string, work: () => Promise<void>): Promise<void> {
     if ((err as { code?: unknown } | null)?.code !== "42P01") return logFailure(key, err);
     if (!missingTableLogged) log.error("The held_alerts table is missing, so no digest is sent: run bun run db:migrate");
     missingTableLogged = true;
+  }
+}
+
+/** For what only decides the sound: an error is logged and costs the silence, never the digest. */
+async function orLogged<T>(key: string, fallback: T, read: () => T | Promise<T>): Promise<T> {
+  try {
+    const value = await read();
+    failures.delete(key);
+    return value;
+  } catch (err) {
+    logFailure(key, err);
+    return fallback;
   }
 }
 

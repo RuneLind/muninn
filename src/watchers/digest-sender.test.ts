@@ -2,12 +2,14 @@
  * The digest step on the real test database with a fake Telegram, on invented alerts. The step's
  * clock is in June; the database clock is the real one, so each alert's `queued_at` is set.
  */
-import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { configure, reset, type LogRecord } from "@logtape/logtape";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, setSystemTime, spyOn, test } from "bun:test";
 import { GrammyError, HttpError, type Api } from "grammy";
 import type { BotConfig } from "../bots/config.ts";
+import type { Config } from "../config.ts";
 import * as heldAlerts from "../db/held-alerts.ts";
 import type { AlertToHold } from "../db/held-alerts.ts";
-import { getDb } from "../db/client.ts";
+import { closeDb, getDb, initDb } from "../db/client.ts";
 import * as messages from "../db/messages.ts";
 import * as scheduledTasks from "../db/scheduled-tasks.ts";
 import { saveScheduledTask } from "../db/scheduled-tasks.ts";
@@ -15,7 +17,8 @@ import { upsertUserSettings } from "../db/user-settings.ts";
 import { deleteWatcher, saveWatcher } from "../db/watchers.ts";
 import { activityLog } from "../observability/activity-log.ts";
 import { makeScheduledTask, makeWatcher } from "../test/fixtures.ts";
-import { setupTestDb } from "../test/setup-db.ts";
+import { replaceTestDbPool, setupTestDb } from "../test/setup-db.ts";
+import { TEST_DATABASE_URL } from "../test/test-db-url.ts";
 import { failureNotice, hasDigestWork, sendDueDigests } from "./digest-sender.ts";
 
 setupTestDb();
@@ -62,12 +65,13 @@ beforeEach(() => {
 afterAll(activityLog.subscribe((e) => activity.push(`${e.type}: ${e.text}`)));
 
 const alert = (id: string, over: Partial<AlertToHold> = {}): AlertToHold => ({ id, summary: `Berth ${id}`, urgency: "low", ...over });
-async function hold(queuedAt: number, ids: (string | AlertToHold)[], over: Parameters<typeof makeWatcher>[0] = {}): Promise<string> {
+/** Without `queuedAt` the rows keep the time `holdAlerts` gave them. */
+async function hold(queuedAt: number | null, ids: (string | AlertToHold)[], over: Parameters<typeof makeWatcher>[0] = {}): Promise<string> {
   const w = { ...makeWatcher({ userId: USER, botName: "harbourbot", name: "Harbour mail", ...over }) };
   const id = await saveWatcher(w);
   const alerts = ids.map((a) => (typeof a === "string" ? alert(a) : a));
   await heldAlerts.holdAlerts({ ...w, id }, alerts);
-  await getDb()`UPDATE held_alerts SET queued_at = ${new Date(queuedAt)} WHERE watcher_id = ${id}`;
+  if (queuedAt !== null) await getDb()`UPDATE held_alerts SET queued_at = ${new Date(queuedAt)} WHERE watcher_id = ${id}`;
   return id;
 }
 /** One scheduler tick's use of the step. */
@@ -252,6 +256,169 @@ describe("the sound", () => {
     await briefing({ botName: "otherbot" });
     await briefing({ userId: "77" });
     expect(await silentAt(10, "08:00")).toEqual([false]);
+  });
+
+  // saveScheduledTask refuses such a zone, so only a row changed in the database has one.
+  const brokenBriefing = async () => {
+    await briefing();
+    await getDb()`UPDATE scheduled_tasks SET timezone = 'Nowhere/Harbour'`;
+  };
+  test("a briefing with an unknown time zone: the digest goes out, with sound", async () => {
+    await brokenBriefing();
+    expect(await silentAt(10, "08:00")).toEqual([false]);
+  });
+  test("a broken briefing does not hide a good one after it", async () => {
+    await brokenBriefing();
+    await briefing({ scheduleMinute: 5 });
+    expect(await silentAt(10, "08:00")).toEqual([true]);
+  });
+  test("the briefings cannot be read: the digest goes out, with sound", async () => {
+    await briefing();
+    const read = spyOn(scheduledTasks, "getScheduledTasksForUser").mockRejectedValue(new Error("invented"));
+    const silent = await silentAt(10, "08:00");
+    read.mockRestore();
+    expect(silent).toEqual([false]);
+  });
+});
+
+describe("a database clock that is not this process's", () => {
+  /** The database's clock stands at `skew` seconds from this process's, which stands at `at`. */
+  const clocks = async (at: number, skew: number) => {
+    setSystemTime(new Date(at));
+    const there = new Date(at + skew * 1000).toISOString();
+    await getDb().unsafe(`CREATE OR REPLACE FUNCTION skewed.now() RETURNS timestamptz LANGUAGE sql STABLE AS $$ SELECT timestamptz '${there}' $$`);
+  };
+  beforeAll(async () => {
+    await getDb().unsafe("CREATE SCHEMA IF NOT EXISTS skewed");
+    await clocks(june(10, "07:00"), 0);
+    // The default is bound to the function, not to its name; every other now() follows the search path.
+    await getDb().unsafe("ALTER TABLE held_alerts ALTER COLUMN queued_at SET DEFAULT skewed.now()");
+    await closeDb();
+    const url = new URL(TEST_DATABASE_URL);
+    url.searchParams.set("search_path", "skewed, pg_catalog, public");
+    url.searchParams.set("client_min_messages", "warning");
+    initDb({ databaseUrl: url.href } as Config);
+  });
+  afterEach(() => void setSystemTime());
+  afterAll(async () => {
+    setSystemTime();
+    await replaceTestDbPool();
+    await getDb().unsafe("ALTER TABLE held_alerts ALTER COLUMN queued_at SET DEFAULT pg_catalog.now()");
+    await getDb().unsafe("DROP SCHEMA skewed CASCADE");
+  });
+
+  test("3 s behind: an alert held just after the slot's digest waits for the next slot", async () => {
+    await hold(june(10, "07:30"), ["early"]);
+    await clocks(june(10, "08:00"), -3);
+    await tick(Date.now());
+    await clocks(june(10, "08:00") + 1000, -3);
+    await hold(null, ["late"]);
+    await clocks(june(10, "08:01"), -3);
+    await tick(Date.now());
+    expect(heard()).toEqual([[USER, "Alerts 08:00", ["early"]]]);
+    await clocks(june(10, "13:00"), -3);
+    await tick(Date.now());
+    expect(heard().slice(1)).toEqual([[USER, "Alerts 13:00", ["late"]]]);
+  });
+
+  test("3 s ahead: an alert held just before the slot is in its digest", async () => {
+    await clocks(june(10, "08:00") - 1000, 3);
+    await hold(null, ["just in time"]);
+    await clocks(june(10, "08:00"), 3);
+    await tick(Date.now());
+    expect(sent.map((s) => s.text)).toEqual([expect.stringMatching(/Alerts 08:00[\s\S]*Berth just in time/)]);
+  });
+});
+
+describe("the log", () => {
+  let logged: string[];
+  // A bot for each test: the counters outlive one.
+  let botName = "logbot0";
+  beforeEach(async () => {
+    logged = [];
+    botName = `logbot${Number(botName.slice(6)) + 1}`;
+    const sink = (r: LogRecord) => void logged.push(r.message.map(String).join(""));
+    await configure({
+      reset: true, sinks: { sink },
+      loggers: [{ category: ["muninn", "watchers", "digest"], sinks: ["sink"], lowestLevel: "warning" }, { category: ["logtape", "meta"], sinks: [], lowestLevel: "error" }],
+    });
+  });
+  afterEach(() => reset());
+  const five = () => [400, 400, 400, 400, 403].map((code) => refused(code));
+  const failedAgo = async (id: string) => {
+    await hold(june(10, "07:30"), [id], { botName });
+    await getDb()`UPDATE held_alerts SET failed_at = now(), last_error = 'invented' WHERE alert_id = ${id}`;
+  };
+  const minutes = async (n: number, from: number) => {
+    for (let i = 0; i < n; i++) await tick(from + i * 60_000, bot({ name: botName }));
+  };
+  const firstRefusal = (what: string, code: number) => expect.stringMatching(new RegExp(`${botName} ${what} ${USER} failed \\(1 in a row\\).*${code}`));
+
+  test("two digests in a row with five refusals each: the first refusal and the giving up of both", async () => {
+    for (const [queued, slot] of [["07:30", "08:00"], ["12:30", "13:00"]] as const) {
+      await hold(june(10, queued), ["a1", "a2"], { botName });
+      refusals = five();
+      await minutes(6, june(10, slot)); // the sixth sends the notice
+    }
+    const each = [firstRefusal("send", 400), expect.stringMatching(/[Gg]iven up.* 2 .*invented 403/)];
+    expect(logged).toEqual([...each, ...each]);
+  });
+
+  test("two notices in a row with five refusals each: the same", async () => {
+    for (const [k, id] of ["a1", "a2"].entries()) {
+      await failedAgo(id);
+      refusals = five();
+      await minutes(5, june(10, "09:00") + k * 600_000);
+    }
+    const each = [firstRefusal("send notice", 400), expect.stringMatching(/[Gg]iven up.* 1 .*invented 403/)];
+    expect(logged).toEqual([...each, ...each]);
+  });
+
+  test("a notice that ended without an answer, and the next one's first refusal", async () => {
+    await failedAgo("a1");
+    refusals = [refused(502)];
+    await minutes(1, june(10, "09:00"));
+    await getDb()`UPDATE held_alerts SET notice_attempts = 5`;
+    await minutes(1, june(10, "09:01"));
+    await failedAgo("a2");
+    refusals = [refused(502)];
+    await minutes(1, june(10, "09:02"));
+    expect(logged).toEqual([firstRefusal("send notice", 502), expect.stringMatching(/[Gg]iven up.* 1 /), firstRefusal("send notice", 502)]);
+  });
+
+  test("a digest the sweep gives up, and the next one's first refusal", async () => {
+    await hold(june(10, "07:30"), ["a1"], { botName });
+    refusals = [refused(502)];
+    await minutes(1, june(10, "08:00"));
+    await heldAlerts.claimHeldAlerts(botName, USER, june(10, "08:00")); // and its sender died
+    const back = tenMinutesPass();
+    await minutes(1, june(10, "08:12"));
+    back();
+    await hold(june(10, "12:30"), ["a2"], { botName });
+    refusals = [refused(502)];
+    await minutes(1, june(10, "13:00"));
+    expect(logged).toEqual([firstRefusal("send", 502), expect.stringContaining("never reported back"), firstRefusal("send", 502)]);
+  });
+
+  test("a broken briefing, and briefings that cannot be read, are each logged once for repeated digests", async () => {
+    await saveScheduledTask(makeScheduledTask({ userId: USER, botName, taskType: "briefing" }));
+    await getDb()`UPDATE scheduled_tasks SET timezone = 'Nowhere/Harbour'`;
+    await hold(june(10, "07:30"), ["a1"], { botName });
+    refusals = [refused(502)];
+    await minutes(2, june(10, "08:00"));
+    expect(logged.splice(0)).toEqual([expect.stringMatching(/logbot\d+ briefing .*\(1 in a row\).*Nowhere/), firstRefusal("send", 502)]);
+    const unread = expect.stringMatching(/logbot\d+ briefings .*\(1 in a row\).*invented: no briefings/);
+    for (const day of [10, 11]) {
+      const read = spyOn(scheduledTasks, "getScheduledTasksForUser").mockRejectedValue(new Error("invented: no briefings"));
+      await hold(june(day, "12:30"), [`noon${day}`], { botName });
+      refusals = [refused(502)];
+      await minutes(2, june(day, "13:00"));
+      read.mockRestore();
+      expect(logged.splice(0)).toEqual([unread, firstRefusal("send", 502)]);
+      await hold(june(day, "19:30"), [`evening${day}`], { botName }); // read again, so the next failure is a first one
+      await minutes(1, june(day, "20:00"));
+    }
+    expect(sent.length).toBe(5);
   });
 });
 

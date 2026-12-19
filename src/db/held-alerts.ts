@@ -86,7 +86,10 @@ export async function holdAlerts(
     // Two holds of the same alerts in different orders would deadlock on the unique key.
     const [found] = await tx`SELECT 1 FROM watchers WHERE id = ${watcher.id} FOR UPDATE`;
     if (!found) throw new Error(`watcher ${watcher.name} is gone: its alerts cannot be held`);
-    return tx`INSERT INTO held_alerts ${tx(rows)} ON CONFLICT (watcher_id, alert_id) DO NOTHING RETURNING alert_id`;
+    // This process's clock, which the digest slots are read from, never the database's: a few seconds
+    // between them would move an alert across a slot. Read after the wait for the lock.
+    const queued = rows.map((r) => ({ ...r, queued_at: new Date() }));
+    return tx`INSERT INTO held_alerts ${tx(queued)} ON CONFLICT (watcher_id, alert_id) DO NOTHING RETURNING alert_id`;
   });
   const held = new Set(added.map((r) => r.alert_id as string));
   return rows.map((r) => ({ alertId: r.alert_id, held: held.delete(r.alert_id) }));

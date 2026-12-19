@@ -64,6 +64,20 @@ describe("holdAlerts", () => {
     expect(Math.abs(claimed[0]!.queuedAt - Date.now())).toBeLessThan(MIN);
   });
 
+  test("an alert that waits for its watcher's row is queued when it gets it: a slot passed meanwhile does not get a second digest", async () => {
+    const w = await source();
+    let held!: Promise<unknown>;
+    let released = 0;
+    await getDb().begin(async (tx) => {
+      await tx`SELECT 1 FROM watchers WHERE id = ${w.id} FOR UPDATE`;
+      held = holdAlerts(w, [alert("a1")]);
+      await Bun.sleep(150);
+      released = Date.now();
+    });
+    await held;
+    expect((await claim())[0]!.queuedAt).toBeGreaterThanOrEqual(released);
+  });
+
   // What a model may write where an alert belongs, beside a good one in the same call.
   const bad: Record<string, unknown> = {
     "no id": { summary: "x", urgency: "low" },
