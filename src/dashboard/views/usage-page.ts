@@ -10,9 +10,14 @@ import type { UsageReport } from "../usage-report.ts";
 /** `/usage`: server-rendered tables and no script of its own. A period with no
  *  rows kept reads «no data», never 0; nobody is named or listed. */
 
+/** Joined here from the parts: ICU versions put different commas and words between them. */
 const fmt = (opts: Intl.DateTimeFormatOptions) => {
   const f = new Intl.DateTimeFormat("en-GB", { timeZone: USAGE_TIME_ZONE, ...opts });
-  return (at: number) => f.format(at);
+  return (at: number) => {
+    const p = Object.fromEntries(f.formatToParts(at).map((x) => [x.type, x.value]));
+    const date = [p.weekday, p.day, p.month, p.year].filter(Boolean).join(" ");
+    return p.hour ? `${date} ${p.hour}:${p.minute}` : date;
+  };
 };
 const shortDay = fmt({ day: "numeric", month: "short" });
 const weekday = fmt({ weekday: "short", day: "numeric", month: "short" });

@@ -162,7 +162,7 @@ describe("what a number may claim", () => {
     expect(cells(html, "turns")).toEqual([
       "Tue 15 Dec so far|7|1|",
       "Mon 14 Dec|0|0|",
-      "Sun 13 Dec|3 since 13 Dec at 10:00|0|",
+      "Sun 13 Dec|3 since 13 Dec 10:00|0|",
       "Sat 12 Dec|no data|4|",
     ]);
   });
