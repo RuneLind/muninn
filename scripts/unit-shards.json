@@ -105,6 +105,7 @@
       "src/dashboard/health.test.ts",
       "src/dashboard/routes-profile.test.ts",
       "src/dashboard/routes/write-route-json-gate.test.ts",
+      "src/dashboard/routes/json-body-errors.test.ts",
       "src/dashboard/agents-overview.test.ts",
       "src/dashboard/routes/models-routes.test.ts",
       "src/bots/role-override-resolution.test.ts",
@@ -282,6 +283,7 @@
       "src/dashboard/views/wiki-boot/wiki-quiz-controller.test.ts",
       "src/dashboard/views/wiki-boot/wiki-discuss-status-ask-key.test.ts",
       "src/chat/default-thread-db.test.ts",
+      "src/chat/input-scan-db.test.ts",
       "src/watchers/proactive-telegram-ids.test.ts",
       "src/scheduler/chat-text-guard.test.ts"
     ],

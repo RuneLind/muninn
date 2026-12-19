@@ -36,4 +36,6 @@ for (const name of Object.keys(process.env)) {
 
 // Remove the temp dirs `src/test/temp-dir.ts` handed out, once the run ends.
 // An `afterAll` in a preload is scoped to the whole `bun test` run.
-afterAll(removeTestTempDirs);
+// The time limit is its own: 228 dirs took 2.8 s on a laptop and 5.0 s on a CI
+// runner, and bun fails a run whose hook passes the default 5 s.
+afterAll(removeTestTempDirs, 60_000);

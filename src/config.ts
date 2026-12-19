@@ -138,8 +138,9 @@ export interface WikiAnswerConfig {
    *  Null ⇒ a write under auth off is refused. */
   owner: string | null;
   /** `WIKI_ANSWER_SCANNER`, trimmed: the module that scans an answer body
-   *  before it is stored (`src/wiki/answer-scanner.ts`). Null/absent ⇒ unset:
-   *  `nais` then refuses every answer with a body, `default` stores unscanned. */
+   *  before it is stored (`src/wiki/answer-scanner.ts`), and text typed in chat
+   *  (`src/chat/input-scan.ts`). Null/absent ⇒ unset: `nais` then refuses every
+   *  answer with a body, `default` stores unscanned; chat is never scanned. */
   scanner?: string | null;
   /** `WIKI_ANSWER_GROUPS`: named groups a `<Question>` can be asked of. Absent
    *  or empty ⇒ no groups, and a target named `fag` is a person. */

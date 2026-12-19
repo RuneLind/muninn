@@ -896,6 +896,17 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       gap: 8px;
       background: var(--bg-panel);
     }
+    .chat-refusal {
+      padding: 8px 16px;
+      border-top: 1px solid color-mix(in srgb, var(--status-error, #e5534b) 45%, transparent);
+      background: color-mix(in srgb, var(--status-error, #e5534b) 10%, transparent);
+      color: var(--text-primary);
+      font-size: 13px;
+      max-height: 30vh;
+      overflow-y: auto;
+    }
+    .chat-refusal p { margin: 0; }
+    .chat-refusal p + p { margin-top: 6px; }
     .chat-privacy-note {
       padding: 8px 16px;
       border-top: 1px solid var(--border-primary);

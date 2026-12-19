@@ -32,6 +32,9 @@ export interface ResearchSseOptions {
   /** Route-computed preflight error (unknown wiki, no collection, …). When set,
    *  the helper emits it as an `app_error` and skips retrieval/synthesis. */
   preflightError?: string | null;
+  /** Rides on that `app_error` as `code`. `/research` sends one only for a
+   *  question it refused, and the page then puts the question back. */
+  preflightCode?: string;
   /** Optional final-render hook. When set, after the terminal `done` event the
    *  helper renders the final answer markdown to HTML (via this fn, using the
    *  enriched citations seen on the `sources` event) and emits it as a trailing
@@ -70,12 +73,12 @@ export function streamResearchSSE(c: Context, opts: ResearchSseOptions): Respons
     }, 30_000);
     stream.onAbort(() => { alive = false; clearInterval(heartbeat); });
 
-    const appError = (message: string) =>
-      stream.writeSSE({ event: "app_error", data: JSON.stringify({ type: "error", message }) });
+    const appError = (message: string, code?: string) =>
+      stream.writeSSE({ event: "app_error", data: JSON.stringify({ type: "error", message, code }) });
 
     try {
       if (opts.preflightError) {
-        await appError(opts.preflightError);
+        await appError(opts.preflightError, opts.preflightCode);
       } else if (!opts.botConfig) {
         await appError("No bots configured to synthesize an answer.");
       } else {

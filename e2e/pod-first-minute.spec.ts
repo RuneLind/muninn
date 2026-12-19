@@ -30,6 +30,7 @@ import { assertPortFree, waitForOwnServer } from "./own-server.ts";
 import { e2ePort } from "./ports.ts";
 import { HEADER_HIDDEN_KEY } from "../src/dashboard/views/shared-styles.ts";
 import { THEME_KEY } from "../src/dashboard/views/components/theme.ts";
+import { SCANNED_NUMBER, SCANNED_REASON, SCANNER_FIXTURE, SCANNER_THROWS_ON } from "../src/test/input-scanner-fixture.ts";
 import { TEST_DATABASE_URL as TEST_DB } from "../src/test/test-db-url.ts";
 import { QUIZ_FIXTURE_PAGE, QUIZ_FIXTURE_PAGE_REL, quizBankFile, quizBlock } from "../src/test/quiz-fixture.ts";
 
@@ -92,6 +93,7 @@ const PEOPLE = {
   scroller: person(6, "Test Rulle"),
   linker: person(7, "Test Lenke"),
   mover: person(8, "Test Flytt"),
+  typist: person(0, "Test Nummer"),
   admin: person(9, "Test Admin"),
 };
 type Person = (typeof PEOPLE)[keyof typeof PEOPLE];
@@ -100,6 +102,8 @@ type Person = (typeof PEOPLE)[keyof typeof PEOPLE];
 let signedIn: Person = PEOPLE.newcomer;
 
 const stubs: Server[] = [];
+/** Every request body the model was sent. */
+const modelSaw: string[] = [];
 let muninn: ChildProcess | undefined;
 let sql: postgres.Sql | undefined;
 let base = "";
@@ -136,6 +140,7 @@ const startModel = () =>
       let raw = "";
       req.on("data", (c) => (raw += c));
       req.on("end", () => {
+        modelSaw.push(raw);
         const content = raw.includes(ASK_WELCOME) ? WELCOME : ANSWER;
         res.writeHead(200, { "content-type": "text/event-stream" });
         res.write(`data: ${JSON.stringify({ model: "stub", choices: [{ delta: { content } }] })}\n\n`);
@@ -238,6 +243,7 @@ test.beforeAll(async ({}, info) => {
       MUNINN_ALLOWED_ORIGINS: SITE,
       WIKI_EXTRA: `${FIRST_WIKI}=${firstRoot},${QUIZ_WIKI}=${quizRoot}`,
       WIKI_READONLY_ROOTS: `${firstRoot},${quizRoot}`,
+      WIKI_ANSWER_SCANNER: SCANNER_FIXTURE,
       WIKI_QUIZ_BANKS: `${FIRST_WIKI}=${path.join(base, "no-bank")},${QUIZ_WIKI}=${bank}`,
       MUNINN_BOTS_DIR: path.join(base, "bots"),
     },
@@ -262,6 +268,8 @@ const siteNav = (page: Page) => page.locator("body > header nav");
 test.beforeEach(() => {
   signedIn = PEOPLE.newcomer;
 });
+
+const activeName = (page: Page) => page.locator("#threadList .thread-item.active .thread-item-name");
 
 test("from / to an answer by clicking, for a colleague nobody has seen before", async ({ page }) => {
   expect(await sql!`SELECT 1 FROM users WHERE id = ${PEOPLE.newcomer.userId}`).toHaveLength(0);
@@ -450,9 +458,499 @@ test("a link to one's own thread the list leaves out still opens it, as does an 
   await expect(page.locator("#chatLinkNotice")).toBeHidden();
 });
 
+test("a message with a number the scanner stops: told why at the box, nothing shown or stored, and the text is there to edit and send", async ({ page }) => {
+  await onlyThreads(page, PEOPLE.typist, ["main"]);
+  const printed: string[] = [];
+  page.on("console", (m) => printed.push(m.text()));
+  await page.goto(`${SITE}/chat`);
+  const input = page.locator("#chatInput");
+  const refusal = page.locator("#chatRefusal");
+  await expect(input).toBeEnabled();
+  await expect(refusal).toBeHidden();
+  const typed = `  Saken:\nhun har ${SCANNED_NUMBER}, hva nå?`;
+  await input.fill(typed);
+  await input.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(5, 5));
+  await input.press("Enter");
+
+  await expect(refusal).toContainText(`Linje 2: ${SCANNED_REASON}`);
+  await expect(refusal).toContainText("ingenting er lagret eller sendt");
+  await expect(input).toHaveValue(typed);
+  await expect(input).toBeFocused();
+  expect(await input.evaluate((el: HTMLTextAreaElement) => el.selectionStart)).toBe(5);
+  await expect(page.locator("#chatMessages .msg-body")).toHaveCount(0);
+  await expect(page.locator(".chat-welcome")).toBeVisible();
+  expect(await sql!`SELECT 1 FROM messages WHERE user_id = ${PEOPLE.typist.userId}`).toHaveLength(0);
+
+  await input.fill("Saken:\nhva nå?");
+  await input.press("Enter");
+  await expect(page.locator(".msg-bot .msg-body")).toContainText(ANSWER, { timeout: 20_000 });
+  await expect(refusal).toBeHidden();
+  await expect(input).toHaveValue("");
+  expect(modelSaw.filter((b) => b.includes(SCANNED_NUMBER))).toEqual([]);
+  expect(printed.filter((t) => t.includes(SCANNED_NUMBER))).toEqual([]);
+
+  // A scanner that fails stops every text, with its own words.
+  await input.fill(`Hei ${SCANNER_THROWS_ON}`);
+  await input.press("Enter");
+  await expect(refusal).toContainText("kunne ikke kontrolleres");
+  await expect(input).toHaveValue(`Hei ${SCANNER_THROWS_ON}`);
+
+  const long = "a".repeat(20_001);
+  await input.fill(long);
+  await input.press("Enter");
+  await expect(refusal).toContainText("Teksten er for lang: 20 001 tegn");
+  expect((await input.inputValue()) === long).toBe(true);
+
+  // A body no route can parse: the running server's own answer, with no token from it.
+  const bad = await page.evaluate(async (n) => {
+    const r = await fetch("/chat/threads", { method: "POST", headers: { "Content-Type": "application/json" }, body: `{"name": x${n}}` });
+    return [r.status, await r.json()];
+  }, SCANNED_NUMBER);
+  expect(bad).toEqual([400, { error: "The request body is not valid JSON.", code: "bad_json" }]);
+});
+
+test("a stopped text comes back beside what was typed meanwhile, in another thread too, and from a wiki page's thread or a queued research message", async ({ page }) => {
+  await onlyThreads(page, PEOPLE.typist, ["Notater", "Andre"]);
+  await sql!`INSERT INTO threads (user_id, bot_name, name, is_active, kind, wiki, rel_path, created_at)
+    VALUES (${PEOPLE.typist.userId}, ${BOT}, 'wiki: forside', false, 'wiki', ${FIRST_WIKI}, 'index.md', now() - interval '1 hour')`;
+  await page.goto(`${SITE}/chat`);
+  const input = page.locator("#chatInput");
+  const refusal = page.locator("#chatRefusal");
+  const active = page.locator("#threadList .thread-item.active .thread-item-name");
+  await expect(active).toHaveText("Notater");
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  await page.route("**/chat/conversations/*/messages", async (r) => (await held, r.continue()));
+  await input.fill(SCANNED_NUMBER);
+  await input.press("Enter");
+  await page.locator("#threadList .thread-item", { hasText: "Andre" }).click();
+  await expect(active).toHaveText("Andre");
+  await input.pressSequentially("nytt");
+  release();
+  await expect(input).toHaveValue(`${SCANNED_NUMBER}\nnytt`);
+  await expect(refusal).toContainText(SCANNED_REASON);
+
+  await page.locator("#threadList .thread-item", { hasText: "forside" }).click();
+  await expect(input).toBeEnabled();
+  await input.fill(SCANNED_NUMBER);
+  await input.press("Enter");
+  await expect(input).toHaveValue(SCANNED_NUMBER);
+  await expect(refusal).toContainText(SCANNED_REASON);
+  await expect(page.locator("#chatTransientError")).toHaveCount(0);
+
+  const research = `<!-- research:jira -->\n${SCANNED_NUMBER}`;
+  await page.route("**/chat/pending/*", (r) => r.fulfill({ json: { text: research } }));
+  await page.goto(`${SITE}/chat?bot=${BOT}&thread=${await threadId(PEOPLE.typist.userId, "Andre")}`);
+  await expect(refusal).toContainText(`Linje 2: ${SCANNED_REASON}`);
+  await expect(input).toHaveValue(research);
+  expect(await sql!`SELECT 1 FROM messages WHERE user_id = ${PEOPLE.typist.userId} AND content LIKE ${`%${SCANNED_NUMBER}%`}`).toHaveLength(0);
+});
+
+/** Holds every send; `release(i)` lets the i-th go, or answers it, and gives the page time to act on that. */
+async function holdSends(page: Page) {
+  const held: Route[] = [];
+  await page.route("**/chat/conversations/*/messages", (r) => (r.request().method() === "POST" ? void held.push(r) : r.fallback()));
+  return async (i: number, answer: (r: Route) => Promise<void> = (r) => r.continue()) => {
+    await expect.poll(() => held.length).toBeGreaterThan(i);
+    const done = page.waitForEvent("requestfinished", (q) => q === held[i]!.request());
+    await answer(held[i]!);
+    await done;
+    await page.waitForTimeout(150);
+  };
+}
+
+test("a refusal takes the focus back to the box only from where the send left it", async ({ page }) => {
+  await onlyThreads(page, PEOPLE.typist, ["Notater", "Andre"]);
+  const release = await holdSends(page);
+  await page.goto(`${SITE}/chat`);
+  const input = page.locator("#chatInput");
+  const refusal = page.locator("#chatRefusal");
+  await expect(activeName(page)).toHaveText("Notater");
+  const lines = `${SCANNED_NUMBER}\n2\n3\n4`;
+
+  await input.fill(lines);
+  const typedHeight = await input.evaluate((el) => el.clientHeight);
+  await input.press("Enter");
+  expect(await input.evaluate((el) => el.clientHeight)).toBeLessThan(typedHeight);
+  await page.locator("#newThreadBtn").click();
+  const name = page.locator("#threadModalName");
+  await name.pressSequentially("Om hav");
+  await release(0);
+  await expect(refusal).toBeVisible();
+  await page.keyboard.type("na");
+  await expect(name).toHaveValue("Om havna");
+  await expect(input).toHaveValue(lines);
+  // The box grows with what came back, as it does with what is typed.
+  expect(await input.evaluate((el) => el.clientHeight)).toBe(typedHeight);
+  await page.locator("#threadModalClose").click();
+
+  await page.locator("#chatSend").click();
+  await release(1);
+  await expect(refusal).toBeVisible();
+  await expect(input).toBeFocused();
+
+  await input.press("Enter");
+  await input.evaluate((el) => el.blur());
+  await release(2);
+  await expect(refusal).toBeVisible();
+  await expect(input).toBeFocused();
+
+  // Another thread opened meanwhile: the text is in the box, the focus is not.
+  await input.press("Enter");
+  await page.locator("#threadList .thread-item", { hasText: "Andre" }).click();
+  await release(3);
+  await expect(refusal).toBeVisible();
+  await expect(input).toHaveValue(lines);
+  await expect(input).not.toBeFocused();
+});
+
+test("the notice speaks of the text in the box: an edit, an emptied box, another thread and another bot take it away", async ({ page }) => {
+  await onlyThreads(page, PEOPLE.typist, ["Notater", "Andre"], ["Hos den andre"]);
+  const release = await holdSends(page);
+  await page.goto(`${SITE}/chat`);
+  const input = page.locator("#chatInput");
+  const refusal = page.locator("#chatRefusal");
+  await expect(activeName(page)).toHaveText("Notater");
+  await expect(input).toHaveAttribute("aria-describedby", "chatPrivacyNote");
+  let sent = 0;
+  const refused = async () => {
+    await input.fill(SCANNED_NUMBER);
+    await input.press("Enter");
+    await release(sent++);
+    await expect(page.getByRole("alert").filter({ hasText: SCANNED_REASON })).toBeVisible();
+    await expect(input).toHaveAttribute("aria-describedby", "chatRefusal chatPrivacyNote");
+    await expect(input).toHaveAttribute("aria-invalid", "true");
+  };
+  const gone = async () => {
+    await expect(refusal).toBeHidden();
+    await expect(input).toHaveAttribute("aria-describedby", "chatPrivacyNote");
+    expect(await input.getAttribute("aria-invalid")).toBeNull();
+  };
+  await refused();
+  await input.press("Backspace");
+  await gone();
+  await refused();
+  await input.press("Shift+Enter");
+  await gone();
+  await refused();
+  await input.press("Enter"); // sent again as it is
+  await gone();
+  await release(sent++);
+  await expect(refusal).toBeVisible();
+  await input.fill("");
+  await gone();
+  await refused();
+  await page.locator("#threadList .thread-item", { hasText: "Andre" }).click();
+  await gone();
+  await refused();
+  // The thread already open is no switch.
+  await page.locator("#threadList .thread-item.active").click();
+  await expect(refusal).toBeVisible();
+  await pill(page, OTHER_BOT).click();
+  await gone();
+  await expect(activeName(page)).toHaveText("Hos den andre");
+
+  // Landing while the next message is being typed, it is not gone before it is read.
+  await input.fill(SCANNED_NUMBER);
+  await input.press("Enter");
+  await input.pressSequentially("neste");
+  await release(sent++);
+  await page.keyboard.type(" sak");
+  await expect(input).toHaveValue(`${SCANNED_NUMBER}\nneste sak`);
+  await expect(refusal).toBeVisible();
+  await input.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(0, 0));
+  await input.press("Delete");
+  await gone();
+
+  // Landing during a bot switch, it stays with its text.
+  await input.fill(SCANNED_NUMBER);
+  await input.press("Enter");
+  const list = await holdFirst(page, listUrl(PEOPLE.typist, BOT));
+  await pill(page, BOT).click();
+  await list.arrived;
+  await release(sent++);
+  await list.release();
+  await expect(activeName(page)).toHaveText(/Notater|Andre/);
+  await expect(input).toHaveValue(SCANNED_NUMBER);
+  await expect(refusal).toBeVisible();
+});
+
+for (const [how, order] of [["the first", [0, 1, 2, 3]], ["the last", [3, 2, 1, 0]]] as const) {
+  test(`messages refused in flight, ${how} answered first: back in the order they were sent, each named by its line in the box`, async ({ page }) => {
+    await onlyThreads(page, PEOPLE.typist, ["Notater"]);
+    const release = await holdSends(page);
+    await page.goto(`${SITE}/chat`);
+    const input = page.locator("#chatInput");
+    const refusal = page.locator("#chatRefusal");
+    await expect(input).toBeEnabled();
+    const sent = [`\nen ${SCANNED_NUMBER}`, `to\nto ${SCANNED_NUMBER}\nog ${SCANNED_NUMBER}`, `tre ${SCANNER_THROWS_ON}`, `fire ${SCANNER_THROWS_ON}`];
+    for (const text of sent) {
+      await input.fill(text);
+      await input.press("Enter");
+    }
+    await input.pressSequentially("ny");
+    for (const i of order) await release(i);
+    await expect(input).toHaveValue([...sent, "ny"].join("\n"));
+    await page.keyboard.type("tt");
+    await expect(input).toHaveValue([...sent, "nytt"].join("\n"));
+    await expect(refusal.locator("p")).toHaveText([
+      new RegExp(`^Linje 2: ${SCANNED_REASON.replaceAll("*", "\\*")}\\.`),
+      new RegExp(`^Linje 4: ${SCANNED_REASON.replaceAll("*", "\\*")}; linje 5: ${SCANNED_REASON.replaceAll("*", "\\*")}\\.`),
+      /kunne ikke kontrolleres/, // once for both
+    ]);
+  });
+}
+
+test("a message refused after an earlier refused one was edited comes after it, and only it is named; with the box emptied since, it comes first", async ({ page }) => {
+  await onlyThreads(page, PEOPLE.typist, ["Notater"]);
+  const release = await holdSends(page);
+  await page.goto(`${SITE}/chat`);
+  const input = page.locator("#chatInput");
+  await expect(input).toBeEnabled();
+  for (const text of [`en ${SCANNED_NUMBER}`, `to ${SCANNED_NUMBER}`]) {
+    await input.fill(text);
+    await input.press("Enter");
+  }
+  await release(0);
+  await input.fill("en uten");
+  await input.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(2, 2));
+  await release(1);
+  await expect(input).toHaveValue(`en uten\nto ${SCANNED_NUMBER}`);
+  expect(await input.evaluate((el: HTMLTextAreaElement) => el.selectionStart)).toBe(2);
+  await expect(page.locator("#chatRefusal p")).toHaveText([/^Linje 2: /]);
+
+  for (const text of [SCANNED_NUMBER, `to ${SCANNED_NUMBER}`]) {
+    await input.fill(text);
+    await input.press("Enter");
+  }
+  await release(2);
+  await input.fill("");
+  await input.pressSequentially("nytt");
+  await release(3);
+  await expect(input).toHaveValue(`to ${SCANNED_NUMBER}\nnytt`);
+  expect(await input.evaluate((el: HTMLTextAreaElement) => el.selectionStart)).toBe(`to ${SCANNED_NUMBER}\nnytt`.length);
+});
+
+test("texts edited since they came back are one piece, where the last of them was sent; a cursor where a text lands stays in front of it", async ({ page }) => {
+  await onlyThreads(page, PEOPLE.typist, ["Notater"]);
+  const release = await holdSends(page);
+  await page.goto(`${SITE}/chat`);
+  const input = page.locator("#chatInput");
+  const caret = () => input.evaluate((el: HTMLTextAreaElement) => el.selectionStart);
+  await expect(input).toBeEnabled();
+  const send = async (...texts: string[]) => {
+    for (const text of texts) {
+      await input.fill(text);
+      await input.press("Enter");
+    }
+  };
+  await send(`en ${SCANNED_NUMBER}`, `to ${SCANNED_NUMBER}`, `tre ${SCANNED_NUMBER}`);
+  await release(0);
+  await release(2);
+  await input.fill("en og tre uten");
+  await release(1);
+  await expect(input).toHaveValue(`to ${SCANNED_NUMBER}\nen og tre uten`);
+  await expect(page.locator("#chatRefusal p")).toHaveText([/^Linje 1: /]);
+
+  await send(`en ${SCANNED_NUMBER}`, `to ${SCANNED_NUMBER}`);
+  await release(3);
+  await input.fill("en uten");
+  expect(await caret()).toBe("en uten".length);
+  await release(4);
+  await expect(input).toHaveValue(`en uten\nto ${SCANNED_NUMBER}`);
+  expect(await caret()).toBe("en uten".length);
+});
+
+const BUSY = "the discussion's last turn is still running";
+const busy = (r: Route) => r.fulfill({ status: 409, json: { error: BUSY, reason: "busy" } });
+
+/** The wiki page's thread open, beside «Notater»; returns a function that opens one of them. */
+async function onWikiThread(page: Page) {
+  await onlyThreads(page, PEOPLE.typist, ["Notater"]);
+  await sql!`INSERT INTO threads (user_id, bot_name, name, is_active, kind, wiki, rel_path, created_at)
+    VALUES (${PEOPLE.typist.userId}, ${BOT}, 'wiki: forside', false, 'wiki', ${FIRST_WIKI}, 'index.md', now() - interval '1 hour')`;
+  await page.goto(`${SITE}/chat`);
+  await expect(activeName(page)).toHaveText("Notater");
+  const open = async (name: string) => {
+    await page.locator("#threadList .thread-item", { hasText: name }).click();
+    await expect(page.locator("#threadList .thread-item.active")).toContainText(name);
+    await expect(page.locator("#chatInput")).toBeEnabled();
+  };
+  await open("forside");
+  return open;
+}
+
+test("messages a wiki page's thread refuses for another reason come back in front of what was typed since, in the order they were sent", async ({ page }) => {
+  const release = await holdSends(page);
+  await onWikiThread(page);
+  const input = page.locator("#chatInput");
+  for (const text of ["første", "andre", `tredje ${SCANNED_NUMBER}`]) {
+    await input.fill(text);
+    await input.press("Enter");
+  }
+  await input.pressSequentially("ny");
+  await release(2);
+  await release(1, busy);
+  await release(0, busy);
+  await expect(input).toHaveValue(`første\nandre\ntredje ${SCANNED_NUMBER}\nny`);
+  await expect(page.locator("#chatRefusal p")).toHaveText([/^Linje 3: /]);
+  await expect(page.locator("#chatTransientError")).toHaveText(BUSY);
+  await expect(input).toBeFocused();
+});
+
+test("a message a wiki page's thread refuses after another was opened comes back to the box on screen, with the reason at the box", async ({ page }) => {
+  const release = await holdSends(page);
+  const open = await onWikiThread(page);
+  const input = page.locator("#chatInput");
+  const notice = page.locator("#chatRefusal p");
+  await input.fill("første");
+  await input.press("Enter");
+  await open("Notater");
+  await input.pressSequentially("her");
+  await release(0, busy);
+  await expect(input).toHaveValue("første\nher");
+  await expect(notice).toHaveText([`The message was not sent: ${BUSY}.`]);
+  await expect(notice).toHaveAttribute("lang", "en");
+  await expect(page.locator("#chatTransientError")).toHaveCount(0);
+
+  await open("forside");
+  await input.fill("andre");
+  await input.press("Enter");
+  await open("Notater");
+  await release(1, (r) => r.fulfill({ status: 409, json: { error: "that discussion was closed (Start over); ask without it to start a new one", reason: "closed" } }));
+  await expect(input).toHaveValue("andre");
+  await expect(notice).toHaveText(["The message was not sent: its thread is closed."]);
+});
+
+/** A queued research message with Windows line endings held in flight, then one typed and sent, then «ny» typed. */
+async function queuedThenTyped(page: Page) {
+  await onlyThreads(page, PEOPLE.typist, ["Research"]);
+  await page.route("**/chat/pending/*", (r) => r.fulfill({ json: { text: `Les\r\n${SCANNED_NUMBER}\r\ndette` } }));
+  const release = await holdSends(page);
+  const input = page.locator("#chatInput");
+  const posted = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/messages"));
+  await page.goto(`${SITE}/chat?bot=${BOT}&thread=${await threadId(PEOPLE.typist.userId, "Research")}`);
+  await posted;
+  await input.fill(`to ${SCANNED_NUMBER}`);
+  await input.press("Enter");
+  await input.pressSequentially("ny");
+  return { release, both: `Les\n${SCANNED_NUMBER}\ndette\nto ${SCANNED_NUMBER}\nny` };
+}
+
+test("a queued research message with Windows line endings keeps its notice past the next keystroke and the next notice", async ({ page }) => {
+  const { release, both } = await queuedThenTyped(page);
+  const notice = page.locator("#chatRefusal p");
+  await release(0);
+  await page.keyboard.type("t");
+  await page.waitForTimeout(100);
+  await expect(notice).toHaveText([/^Linje 2: /]);
+  await release(1);
+  await expect(page.locator("#chatInput")).toHaveValue(`${both}t`);
+  await expect(notice).toHaveText([/^Linje 2: /, /^Linje 4: /]);
+});
+
+test("a queued research message the server could not take comes back above a refused one and moves the line its notice names", async ({ page }) => {
+  const { release, both } = await queuedThenTyped(page);
+  const notice = page.locator("#chatRefusal p");
+  await release(1);
+  await expect(notice).toHaveText([/^Linje 1: /]);
+  await release(0, (r) => r.fulfill({ status: 500, json: { error: "x" } }));
+  await expect(notice).toHaveText([/^Linje 4: /]);
+  await expect(page.locator("#chatInput")).toHaveValue(both);
+});
+
+test("a queued research message refused after its thread was left waits there with its notice", async ({ page }) => {
+  await onlyThreads(page, PEOPLE.typist, ["Annen", "Research"]);
+  await page.route("**/chat/pending/*", (r) => r.fulfill({ json: { text: `Les ${SCANNED_NUMBER}` } }));
+  const release = await holdSends(page);
+  const input = page.locator("#chatInput");
+  const refusal = page.locator("#chatRefusal");
+  const posted = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/messages"));
+  await page.goto(`${SITE}/chat?bot=${BOT}&thread=${await threadId(PEOPLE.typist.userId, "Research")}`);
+  await posted;
+  await page.locator("#threadList .thread-item", { hasText: "Annen" }).click();
+  await release(0);
+  await expect(input).toHaveValue("");
+  await expect(refusal).toBeHidden();
+  await page.locator("#threadList .thread-item", { hasText: "Research" }).click();
+  await expect(input).toHaveValue(`Les ${SCANNED_NUMBER}`);
+  await expect(refusal).toContainText(SCANNED_REASON);
+});
+
+test("a question /research refuses comes back to its box with the sentence, and no later ask replays it", async ({ page }) => {
+  signedIn = PEOPLE.admin;
+  const asks: URL[] = [];
+  page.on("request", (r) => void (r.url().includes("/api/research/ask") && asks.push(new URL(r.url()))));
+  let hold: Promise<void> | null = null;
+  // A question with no number is answered here: synthesis needs a model and a search server.
+  await page.route("**/api/research/ask?**", async (r) => {
+    await hold;
+    const q = new URL(r.request().url()).searchParams.get("q")!;
+    if (q.includes(SCANNED_NUMBER)) return r.continue();
+    const ev = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+    await r.fulfill({
+      headers: { "content-type": "text/event-stream" },
+      body: ev("sources", { citations: [] }) + (q === "feil" ? ev("app_error", { message: "Noe gikk galt." }) : ev("done", { answer: `Svar på ${q}`, cited: [] })) + ev("end", {}),
+    });
+  });
+  await page.goto(`${SITE}/research`);
+  const input = page.locator("#askInput");
+  const cards = page.locator(".turn-card");
+  const ask = async (q: string) => {
+    await input.fill(q);
+    await input.press("Enter");
+  };
+  await ask("Hva koster kai?");
+  await expect(cards.last()).toContainText("Svar på Hva koster kai?");
+
+  let release = () => {};
+  hold = new Promise((r) => (release = r));
+  // The server names lines of the trimmed question, so the box gets that one back.
+  const typed = `Saken:\nhun har ${SCANNED_NUMBER}, hva nå?`;
+  await input.fill(`\n ${typed} `);
+  await page.locator("#askBtn").click();
+  await input.pressSequentially("neste");
+  release();
+  await expect(cards.last().locator(".answer-status")).toContainText(`Linje 2: ${SCANNED_REASON}`);
+  await expect(cards.last().locator("[lang=nb]")).toContainText(SCANNED_REASON);
+  await expect(input).toHaveValue(`${typed}\nneste`);
+  await expect(page.locator("#askBtn")).toBeEnabled();
+
+  await page.locator("#askBtn").click();
+  await expect(input).toHaveValue(`${typed}\nneste`);
+  await expect(input).toBeFocused();
+  await expect(cards).toHaveCount(2);
+
+  // What is sent next replays the answered question only, and the refused card is gone.
+  await ask("Hva nå?");
+  await expect(cards.last()).toContainText("Svar på Hva nå?");
+  await expect(cards).toHaveCount(2);
+  await expect(page.locator("#turnsWrap")).not.toContainText(SCANNED_NUMBER);
+  expect(JSON.parse(asks.at(-1)!.searchParams.get("history")!).map((t: { q: string }) => t.q)).toEqual(["Hva koster kai?"]);
+
+  // Another failure keeps its card, and the box stays as it is.
+  await ask("feil");
+  await expect(cards.last()).toContainText("Noe gikk galt.");
+  await expect(input).toHaveValue("");
+});
+
+test("a thread name with a stopped number creates no thread, and the dialog keeps the text", async ({ page }) => {
+  await onlyThreads(page, PEOPLE.typist, ["main"]);
+  await page.goto(`${SITE}/chat`);
+  await expect(page.locator("#chatInput")).toBeEnabled();
+  let said = "";
+  page.on("dialog", (d) => ((said = d.message()), void d.accept()));
+  await page.locator("#newThreadBtn").click();
+  await page.locator("#threadModalName").fill(`Om ${SCANNED_NUMBER}`);
+  await page.locator("#threadModalSave").click();
+  await expect.poll(() => said).toMatch(/^Linje 1: /);
+  expect(said).toContain(SCANNED_REASON);
+  await expect(page.locator("#threadModalName")).toHaveValue(`Om ${SCANNED_NUMBER}`);
+  expect((await threadsOf(PEOPLE.typist.userId)).map((t) => t.name)).toEqual(["main"]);
+});
+
 // ── What the page knows when an answer is late, missing or names another bot ──
 
-const activeName = (page: Page) => page.locator("#threadList .thread-item.active .thread-item-name");
 const names = (page: Page) => page.locator("#threadList .thread-item-name");
 const pill = (page: Page, bot: string) => page.locator(`.bot-pill[data-bot="${bot}"]`);
 const listUrl = (who: Person, bot: string) => `**/chat/threads/${who.userId}/${bot}`;

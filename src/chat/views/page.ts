@@ -92,6 +92,7 @@ export async function renderChatPage(opts?: { role?: AuthRole | null; authProvid
           <div class="empty-state">Select a thread from the sidebar</div>
         </div>
       </div>
+      <div class="chat-refusal" id="chatRefusal" role="alert" hidden></div>
       ${opts?.role === "user" ? `<div class="chat-privacy-note" id="chatPrivacyNote">${CHAT_PRIVACY_NOTE}</div>` : ""}
       <div class="chat-input">
         <textarea id="chatInput" placeholder="Type a message..." rows="1" disabled${opts?.role === "user" ? ` aria-describedby="chatPrivacyNote"` : ""}></textarea>
@@ -736,6 +737,7 @@ const CHAT_SCRIPT = `
     connectorDropdown.value = selectedConnectorId;
     setChatStatusText('');
     setLinkNotice('');
+    clearInputRefusal();
     // Reset streaming state so stale text doesn't leak into next thread
     streamingRawText = '';
     streamingRafPending = false;
@@ -1138,7 +1140,7 @@ const CHAT_SCRIPT = `
   // is sent to that thread wherever the reader has gone since.
   async function sendPendingMessage(threadId) {
     if (!activeConvId || activeThreadId !== threadId) return;
-    var send = { convId: activeConvId, threadId: threadId, wiki: isWikiThread(threadId), pending: true };
+    var send = { convId: activeConvId, threadId: threadId, wiki: isWikiThread(threadId), pending: true, seq: ++sendSeq };
     // Stamp connector from sidebar selection only if the thread has none.
     // Threads created via the Jira plugin already carry the user's chosen
     // connector — overwriting here would silently swap the model.
@@ -1147,10 +1149,11 @@ const CHAT_SCRIPT = `
     }
     try {
       var pendingRes = await authedFetch('/chat/pending/' + encodeURIComponent(threadId));
-      send.text = (await pendingRes.json()).text;
+      // As a text box gives line endings back, or the text never matches the box.
+      send.text = (await pendingRes.json()).text.replace(/\\r\\n?/g, '\\n');
     } catch {}
     if (!send.text) return;
-    if (isClosedWikiThread(threadId)) returnUnsent(threadId, send.text);
+    if (isClosedWikiThread(threadId)) returnUnsent(send);
     else await postMessage(send);
   }
 
@@ -1169,7 +1172,9 @@ const CHAT_SCRIPT = `
 
     // The message belongs to the thread it was written in, whatever is open
     // once the stamp below has answered.
-    var send = { text: chatInput.value, convId: activeConvId, threadId: activeThreadId, wiki: isWikiThread(activeThreadId) };
+    var send = { text: chatInput.value, caret: chatInput.selectionStart, seq: ++sendSeq, convId: activeConvId, threadId: activeThreadId, wiki: isWikiThread(activeThreadId) };
+    refusedSends = [];
+    showInputRefusal();
     chatInput.value = '';
     chatInput.style.height = 'auto';
 
@@ -1199,30 +1204,123 @@ const CHAT_SCRIPT = `
         body: JSON.stringify(payload),
       });
     } catch {}
+    var errBody = null;
+    if (sendRes && !sendRes.ok) { try { errBody = await sendRes.json(); } catch {} }
+    // The scanner stopped the text (input-scan.ts), in any kind of thread:
+    // nothing was stored, and the box is the only place the text still is.
+    if (isInputRefusal(errBody)) {
+      send.error = errBody.error;
+      if (send.pending) returnUnsent(send);
+      else returnToBox(send);
+      return;
+    }
     // A wiki page's Discuss thread refuses a send it cannot run (a turn still
     // running, the thread closed, egress, a role): nothing was stored, so the
-    // typed text comes back to the box and the refusal shows in the thread.
-    // The server also publishes it as a transient_error event, which lands in
-    // the same slot. A pending message comes back too: it exists nowhere else.
+    // text comes back to the box and the refusal shows in the thread, or at the
+    // box when the thread is not the one on screen. The server also publishes it
+    // as a transient_error event, which lands in the thread's slot. A pending
+    // message comes back too: it exists nowhere else.
     if ((send.wiki || send.pending) && (!sendRes || !sendRes.ok)) {
       var refusal = 'The message was not sent.';
       var refusalReason = null;
       if (sendRes) {
-        try {
-          var errBody = await sendRes.json();
-          if (errBody && typeof errBody.error === 'string') refusal = errBody.error;
-          if (errBody && typeof errBody.reason === 'string') refusalReason = errBody.reason;
-        } catch {}
+        if (errBody && typeof errBody.error === 'string') refusal = errBody.error;
+        if (errBody && typeof errBody.reason === 'string') refusalReason = errBody.reason;
       } else {
         refusal = 'The message was not sent: the server did not answer.';
       }
-      if (send.pending) returnUnsent(send.threadId, send.text);
-      else if (activeThreadId === send.threadId && !chatInput.value) chatInput.value = send.text;
+      if (activeThreadId !== send.threadId) {
+        var why = refusalReason === 'closed' ? 'its thread is closed' : errBody && errBody.error;
+        send.error = why ? 'The message was not sent: ' + why + '.' : refusal;
+        send.errorLang = 'en';
+      }
+      if (send.pending) returnUnsent(send);
+      else returnToBox(send);
       // Closed elsewhere (409 \`closed\`): the view turns read-only with the D14
       // note in the bar and the box, in place of the reader pane's wording.
       if (refusalReason === 'closed') { wikiThreadClosedHere(send.threadId, null); return; }
       if (activeThreadId === send.threadId) showChatTransientError(refusal);
     }
+  }
+
+  function isInputRefusal(body) {
+    return !!body && ['scanner_refused', 'scanner_unavailable', 'text_too_long'].includes(body.code);
+  }
+
+  // The sends back in the box, in the order they were sent. Each \`error\` is
+  // a line of the notice, until it has been cleared; one without has none.
+  var sendSeq = 0;
+  var refusedSends = [];
+  var refusalOverTyping = false;  // the last one landed over text being typed
+  var inputDescribedBy = chatInput.getAttribute('aria-describedby');
+
+  function refusedBlock(sends) {
+    return sends.map(function(r) { return r.text; }).join('\\n');
+  }
+
+  // In front of what was typed since, after what was sent before it. Texts
+  // edited since they came back are one piece, which keeps its place.
+  function returnToBox(send) {
+    var value = chatInput.value;
+    var start = chatInput.selectionStart;
+    var block = refusedBlock(refusedSends);
+    if (!value) refusedSends = [];
+    else if (refusedSends.length && value !== block && value.indexOf(block + '\\n') !== 0) {
+      refusedSends = [{ seq: refusedSends[refusedSends.length - 1].seq, text: value }];
+    }
+    var rest = !refusedSends.length ? (value && '\\n' + value) : value.slice(refusedBlock(refusedSends).length);
+    var before = refusedSends.filter(function(r) { return r.seq < send.seq; });
+    var at = refusedBlock(before).length;
+    refusedSends = before.concat([send], refusedSends.slice(before.length));
+    refusalOverTyping = !!rest;
+    chatInput.value = refusedBlock(refusedSends) + rest;
+    sizeChatInput();
+    var focused = document.activeElement;
+    if (focused === chatInput || (activeThreadId === send.threadId && (focused === document.body || focused === chatSend))) {
+      chatInput.focus();
+      var caret = start > at || !at ? start + chatInput.value.length - value.length : start;
+      if (!value && !send.pending) caret = send.caret;
+      chatInput.setSelectionRange(caret, caret);
+    }
+    showInputRefusal();
+  }
+
+  // At the composer, not in the message list: the text it speaks of is in the
+  // box. A line number is the server's, of the trimmed text; here it is the box's.
+  function showInputRefusal() {
+    var el = document.getElementById('chatRefusal');
+    var said = [];
+    var above = 0;
+    refusedSends.forEach(function(r) {
+      if (r.error) {
+        var skipped = above + r.text.slice(0, r.text.length - r.text.trimStart().length).split('\\n').length - 1;
+        var line = r.error.replace(/(linje )([0-9]+)(?=:)/gi, function(_, word, n) { return word + (Number(n) + skipped); });
+        if (!said.some(function(s) { return s.line === line; })) said.push({ line: line, lang: r.errorLang || 'nb' });
+      }
+      above += r.text.split('\\n').length;
+    });
+    el.textContent = '';
+    said.forEach(function(s) {
+      var p = el.appendChild(document.createElement('p'));
+      p.lang = s.lang;
+      p.textContent = s.line;
+    });
+    el.hidden = !said.length;
+    var describedBy = [said.length ? 'chatRefusal' : '', inputDescribedBy].filter(Boolean).join(' ');
+    if (describedBy) chatInput.setAttribute('aria-describedby', describedBy);
+    else chatInput.removeAttribute('aria-describedby');
+    if (said.length) chatInput.setAttribute('aria-invalid', 'true');
+    else chatInput.removeAttribute('aria-invalid');
+  }
+
+  function clearInputRefusal() {
+    refusedSends.forEach(function(r) { r.error = null; });
+    showInputRefusal();
+  }
+
+  function sizeChatInput() {
+    chatInput.style.height = 'auto';
+    chatInput.style.height = Math.min(chatInput.scrollHeight, 120) + 'px';
   }
 
   // The one notice a refused send (or a turn that failed) leaves in the active
@@ -1618,8 +1716,10 @@ const CHAT_SCRIPT = `
     }
   };
   chatInput.oninput = function() {
-    chatInput.style.height = 'auto';
-    chatInput.style.height = Math.min(chatInput.scrollHeight, 120) + 'px';
+    sizeChatInput();
+    if (!chatInput.value) refusedSends = [];
+    // The next keystroke of a message being typed is no answer to the notice.
+    if (!refusalOverTyping || chatInput.value.indexOf(refusedBlock(refusedSends) + '\\n') !== 0) clearInputRefusal();
   };
 
   // Init
