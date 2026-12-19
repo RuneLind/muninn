@@ -65,7 +65,7 @@ export interface DiscussTurnStart {
   threadId?: string | null;
   /** The thread's user message, stored in the insert's transaction (a
    *  refused insert stores nothing). Needs `threadId`. */
-  userMessage?: { userId: string; botName: string; username?: string | null; content: string } | null;
+  userMessage?: { userId: string; botName: string; username?: string | null; content: string; typed?: boolean } | null;
   selection: string | null;
   question: string;
   location: unknown;
@@ -352,8 +352,8 @@ export async function startDiscussTurn(input: DiscussTurnStart, opts: { staleRun
       const um = input.userMessage;
       if (um && input.threadId) {
         const [msg] = await tx`
-          INSERT INTO messages (user_id, bot_name, username, role, content, source, platform, thread_id)
-          VALUES (${um.userId}, ${um.botName}, ${um.username ?? null}, 'user', ${um.content}, 'wiki', 'web', ${input.threadId})
+          INSERT INTO messages (user_id, bot_name, username, role, content, source, platform, thread_id, typed)
+          VALUES (${um.userId}, ${um.botName}, ${um.username ?? null}, 'user', ${um.content}, 'wiki', 'web', ${input.threadId}, ${um.typed ?? null})
           RETURNING id`;
         userMessageId = msg!.id as string;
         await tx`UPDATE wiki_discuss_turns SET user_message_id = ${userMessageId} WHERE id = ${inserted.id as string}`;

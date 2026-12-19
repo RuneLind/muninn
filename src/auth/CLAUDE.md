@@ -561,7 +561,9 @@ a DELETED thread orphans its drafts into the NULL-owner class.
 **A route that already read the row uses the verdict, not the guard.**
 `decideResourceAccess` over an owner in hand (`ownsJiraDraft`, `ownsResourceRow`)
 is the same decision without a second query — `POST /api/tasks/:id/trigger`,
-`POST /chat/feedback` and the Jira draft routes all take that shape.
+`POST /chat/feedback` and the Jira draft routes all take that shape. The vote adds
+one rule of its own: with logins only the message's own person casts it, so the
+admin passthrough does not apply (the vote puts the answer on `/usage`).
 
 `filterToOwner(c, rows, ownerOf)` is the third shape, for a COLLECTION route
 that cannot be gated at all. `GET /chat/conversations` is the one that matters:
@@ -1083,7 +1085,8 @@ somebody else's data, alongside the LogTape lines that already existed:
   /api/jira/drafts?thread=`, `GET /api/traces/:id`), so an operator watching a
   colleague's thread would otherwise write one row per poll tick.
 - **Collection read** — one of the eight unfiltered collection paths (seven
-  collections; `memories` has two, `/api/memories` and `/api/memories/by-user`).
+  collections; `memories` has two, `/api/memories` and `/api/memories/by-user`),
+  or the usage page and its JSON (`/usage`, `/api/usage`).
   The row names reader and ROUTE, and is deduped per (reader, route) per 5
   minutes, because `/api/traces` is polled every 15 s by every open `/traces`
   tab. Hooked in ONE

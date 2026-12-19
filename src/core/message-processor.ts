@@ -77,6 +77,8 @@ export interface ProcessMessageParams {
    *  guarantee the triggering message is already persisted (under any role) so
    *  that prompt-builder's history dedup still finds it. */
   skipUserSave?: boolean;
+  /** Stored on the user row: did the person type `text` (see `SaveMessageParams.typed`). */
+  typed?: boolean;
   /** When true, skip async memory/goal/schedule extraction pipelines. Used by
    *  the web chat "Skip extractions" testing toggle to avoid polluting personal
    *  memory/goals/schedules during dev iteration. */
@@ -191,7 +193,7 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
     // Save user message to DB (skipped for autorespond — caller has already saved as role='peer')
     if (!params.skipUserSave) {
       t.start("db_save_user");
-      await saveMessage({ userId, botName: botConfig.name, username, role: "user", content: text, platform, threadId });
+      await saveMessage({ userId, botName: botConfig.name, username, role: "user", content: text, platform, threadId, typed: params.typed });
       t.end("db_save_user");
     }
 

@@ -463,6 +463,7 @@ export function threadManagerScript(): string {
   function returnUnsent(threadId, text) {
     if (activeThreadId !== threadId) { unsentMessage = { threadId: threadId, text: text }; return; }
     unsentMessage = null;
+    boxNotTyped = true;
     chatInput.value = chatInput.value ? text + '\\n\\n' + chatInput.value : text;
   }
 

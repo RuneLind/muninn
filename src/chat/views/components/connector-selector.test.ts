@@ -453,3 +453,41 @@ describe("a wiki thread the thread list leaves out, reached by link (fix round 1
     expect(gone.patches).toEqual([]);
   });
 });
+
+describe("a send says whether its person typed it", () => {
+  const typedOf = (sends: FetchCall[]) => sends.map((f) => (f.body as { text: string; typed?: boolean })).map((b) => [b.text, b.typed]);
+  const T1 = { id: "T1", name: "research", kind: "chat" };
+
+  test("a pending text is not typed; what the box holds after it is", async () => {
+    const h = await pageHarness({ list: [T1], byId: null, pending: "A composed prompt" });
+    await h.made.handleDeepLink();
+    h.input.value = "my own question";
+    await h.made.sendMessage();
+    expect(typedOf(h.sends)).toEqual([["A composed prompt", false], ["my own question", true]]);
+  });
+
+  test("a composed text given back to the box is not typed, edited or not; the next send is", async () => {
+    const h = await pageHarness({ list: [T1], byId: null, pending: "A composed prompt", sendStatus: 500 });
+    await h.made.handleDeepLink();
+    h.input.value += " and my words";
+    await h.made.sendMessage();
+    h.input.value = "my own question";
+    await h.made.sendMessage();
+    expect(typedOf(h.sends).slice(1)).toEqual([["A composed prompt and my words", false], ["my own question", true]]);
+  });
+
+  test("a wiki thread that refuses a send gives the text back as what it was", async () => {
+    const wiki = { id: "T1", name: "wiki: a", kind: "wiki", botName: "jarvis", userId: "u1", wiki: "w", relPath: "a.md" };
+    const h = await pageHarness({ list: [wiki], byId: wiki, pending: "A composed prompt", sendStatus: 409 });
+    await h.made.handleDeepLink();
+    await h.made.sendMessage();
+    await h.made.sendMessage();
+    expect(typedOf(h.sends).map((x) => x[1])).toEqual([false, false, false]);
+    const own = await pageHarness({ list: [wiki], byId: wiki, sendStatus: 409 });
+    await own.made.handleDeepLink();
+    own.input.value = "my own question";
+    await own.made.sendMessage();
+    await own.made.sendMessage();
+    expect(typedOf(own.sends)).toEqual([["my own question", true], ["my own question", true]]);
+  });
+});

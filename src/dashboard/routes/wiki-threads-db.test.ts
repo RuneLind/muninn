@@ -217,7 +217,7 @@ test("a pane turn, then a /chat turn on the same thread: pinned bot, fenced surf
   const res = await app.request(`/chat/conversations/${conv.id}/messages`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ text: "And on Sundays?", threadId, connector: "copilot-sdk" }),
+    body: JSON.stringify({ text: "And on Sundays?", threadId, connector: "copilot-sdk", typed: false }),
   });
   expect(res.status).toBe(202);
   const rows = await settled(threadId, 2);
@@ -248,6 +248,8 @@ test("a pane turn, then a /chat turn on the same thread: pinned bot, fenced surf
   expect(msgs.map((m) => m.id)).toEqual(rows.flatMap((r) => [r.userMessageId, r.assistantMessageId]));
   expect(msgs[0]!.content).toBe("> The harbour opens at six.\n\nWhen does the harbour open?");
   expect(msgs[2]!.content).toBe("And on Sundays?");
+  // What /chat said of its box is stored; the reader's pane says nothing.
+  expect((await getDb()`SELECT typed FROM messages WHERE thread_id = ${threadId} AND role = 'user' ORDER BY created_at`).map((r) => r.typed)).toEqual([null, false]);
   // No pack in a stored message.
   for (const m of msgs) {
     expect(m.content).not.toContain("## The page");

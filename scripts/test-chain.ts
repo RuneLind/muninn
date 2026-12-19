@@ -66,6 +66,7 @@ export const PINNED: readonly PinnedLink[] = [
   { args: ["src/dashboard/routes/summaries-transcript-check-db.test.ts"], reason: DB_CHAIN },
   { args: ["src/dashboard/routes/summary-save-delete-race-db.test.ts"], reason: DB_CHAIN },
   { args: ["src/dashboard/routes/wiki-answers-db.test.ts"], reason: DB_CHAIN },
+  { args: ["src/dashboard/routes/usage-routes-db.test.ts"], reason: DB_CHAIN },
   { args: ["src/dashboard/routes/wiki-answers-export-db.test.ts"], reason: DB_CHAIN },
   { args: ["src/dashboard/routes/wiki-decision-inbox-db.test.ts"], reason: DB_CHAIN },
   { args: ["src/dashboard/routes/wiki-decision-close-db.test.ts"], reason: DB_CHAIN },

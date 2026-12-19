@@ -51,6 +51,9 @@ export const E2E_PORTS = {
   // (an in-process Bun.serve in the spec, not a muninn).
   "entra-identity": 3034,
   "entra-identity/texas": 3035,
+  // `/usage` on the pod's profile in MUNINN_AUTH=entra, so a visit writes the audit row, plus its stub Texas.
+  "usage-page": 3460,
+  "usage-page/texas": 3461,
   "wiki-code-highlight": 3036,
   // JIRA_BOT is pinned to the tracked bot so the Jira draft card renders at all —
   // a per-PROCESS setting, so this spec cannot share the config's 3011 server.

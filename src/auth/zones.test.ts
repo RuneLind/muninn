@@ -133,14 +133,16 @@ describe("the health paths", () => {
 });
 
 describe("isAuditedCollectionRead", () => {
-  test("all seven collections, eight path entries — by-user is a separate registration", () => {
-    expect(AUDITED_COLLECTION_PATHS).toHaveLength(8);
+  test("the seven collections (eight paths, by-user is its own registration), and the usage page with its JSON", () => {
+    expect(AUDITED_COLLECTION_PATHS).toHaveLength(10);
     for (const path of AUDITED_COLLECTION_PATHS) {
       expect(isAuditedCollectionRead("GET", path), path).toBe(true);
       expect(isAuditedCollectionRead("HEAD", path), path).toBe(true);
     }
     expect(AUDITED_COLLECTION_PATHS).toContain("/api/memories");
     expect(AUDITED_COLLECTION_PATHS).toContain("/api/memories/by-user");
+    expect(AUDITED_COLLECTION_PATHS).toContain("/usage");
+    expect(AUDITED_COLLECTION_PATHS).toContain("/api/usage");
   });
 
   test("exact paths only — a prefix would swallow the owner-guarded siblings", () => {

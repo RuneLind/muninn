@@ -246,6 +246,9 @@ export const AUDITED_COLLECTION_PATHS: readonly string[] = [
   "/api/memories/by-user",
   "/api/threads",
   "/api/users",
+  // The operator's usage page and its JSON: the questions and answers people gave a thumbs-down.
+  "/usage",
+  "/api/usage",
 ];
 
 /** `:name` matches one non-empty segment; everything else is compared verbatim. */

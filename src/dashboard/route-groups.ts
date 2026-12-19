@@ -18,7 +18,7 @@ export const ROUTE_GROUPS = [
   "data", "traces", "memsearch", "logs", "search", "research", "tools",
   "summaries", "anthropic", "article", "youtube", "x-article", "tiktok",
   "vimeo", "sse", "graph", "wiki-read", "wiki", "wiki-answers", "wiki-gardener", "benchmark", "models",
-  "indexing", "agents", "sync", "claude-usage", "plans", "jira",
+  "indexing", "agents", "sync", "claude-usage", "plans", "jira", "usage",
 ] as const;
 
 /** The name of a `register*` call, minus the ceremony. */
@@ -81,7 +81,7 @@ export type RouteGroup = (typeof ROUTE_GROUPS)[number];
  * POST is in the user zone under `nais`; the export and confirm stay admin.
  *
  * Everything else STAYS, deliberately: `data`, `traces`, `memsearch`, `sse`,
- * `models`, `agents`, `indexing` and `jira` are DB- or huginn-bound and are the
+ * `models`, `agents`, `indexing`, `jira` and `usage` are DB- or huginn-bound and are the
  * operator surface the zone model already closes to a role `user`; `search`,
  * `research` and `graph` are huginn HTTP clients; `tools` discovers Serena
  * instances from the bots' `.mcp.json` project paths and reports an EMPTY list

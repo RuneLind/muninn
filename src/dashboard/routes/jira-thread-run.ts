@@ -363,7 +363,7 @@ const defaultThreadTurnRunner: JiraThreadTurnRunner = async (input) => {
     undefined,
     threadConnector ?? undefined,
     true,
-    { turnInstruction: input.turnInstruction },
+    { turnInstruction: input.turnInstruction, typed: false },
   );
   if (!result) return null;
   return {

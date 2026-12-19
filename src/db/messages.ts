@@ -22,6 +22,10 @@ export const PROACTIVE_SOURCE_PREFIXES = ["watcher:", "task:", "goal:"] as const
  */
 export const WIKI_THREAD_SOURCE = "wiki";
 
+/** The markers the product puts first in a prompt it composed: the Jira research
+ *  turn and the research buttons (`research-card.ts`). */
+export const isMarkedPrompt = (text: string): boolean => /^\s*<!-- (?:research|prompt):/.test(text);
+
 type SqlClient = ReturnType<typeof getDb>;
 
 /** SQL fragment keeping only conversation rows (NULL source, or any non-proactive tag). */
@@ -67,6 +71,10 @@ export interface SaveMessageParams {
    *  delivered message, because its run would then send it again. */
   telegramChatId?: string;
   telegramMessageId?: number;
+  /** A user row: true when `content` is what the person typed, false when the
+   *  product composed it. Left out when the caller cannot know; `/usage` then
+   *  shows no question. */
+  typed?: boolean;
 }
 
 export async function saveMessage(msg: SaveMessageParams): Promise<string> {
@@ -74,8 +82,8 @@ export async function saveMessage(msg: SaveMessageParams): Promise<string> {
   const chatId = msg.telegramChatId ? Number(msg.telegramChatId) : NaN;
   const sent = Number.isSafeInteger(chatId) && Number.isSafeInteger(msg.telegramMessageId);
   const [row] = await sql`
-    INSERT INTO messages (user_id, bot_name, username, role, content, cost_usd, duration_ms, model, input_tokens, output_tokens, context_tokens, cache_read_tokens, cache_creation_tokens, source, platform, thread_id, trace_id, from_peer_id, telegram_chat_id, telegram_message_id)
-    VALUES (${msg.userId}, ${msg.botName}, ${msg.username ?? null}, ${msg.role}, ${msg.content}, ${msg.costUsd ?? null}, ${msg.durationMs ?? null}, ${msg.model ?? null}, ${msg.inputTokens ?? null}, ${msg.outputTokens ?? null}, ${msg.contextTokens ?? null}, ${msg.cacheReadTokens ?? null}, ${msg.cacheCreationTokens ?? null}, ${msg.source ?? null}, ${msg.platform ?? null}, ${msg.threadId ?? null}, ${msg.traceId ?? null}, ${msg.fromPeerId ?? null}, ${sent ? chatId : null}, ${sent ? msg.telegramMessageId! : null})
+    INSERT INTO messages (user_id, bot_name, username, role, content, cost_usd, duration_ms, model, input_tokens, output_tokens, context_tokens, cache_read_tokens, cache_creation_tokens, source, platform, thread_id, trace_id, from_peer_id, telegram_chat_id, telegram_message_id, typed)
+    VALUES (${msg.userId}, ${msg.botName}, ${msg.username ?? null}, ${msg.role}, ${msg.content}, ${msg.costUsd ?? null}, ${msg.durationMs ?? null}, ${msg.model ?? null}, ${msg.inputTokens ?? null}, ${msg.outputTokens ?? null}, ${msg.contextTokens ?? null}, ${msg.cacheReadTokens ?? null}, ${msg.cacheCreationTokens ?? null}, ${msg.source ?? null}, ${msg.platform ?? null}, ${msg.threadId ?? null}, ${msg.traceId ?? null}, ${msg.fromPeerId ?? null}, ${sent ? chatId : null}, ${sent ? msg.telegramMessageId! : null}, ${msg.typed ?? null})
     RETURNING id
   `;
   return row!.id;

@@ -9,7 +9,7 @@ import { renderChatPage } from "./views/page.ts";
 import { ensureDefaultThread, listThreads, createThread, deleteThreadById, getThreadById, updateThreadConnector, setThreadAutoRespondPaused } from "../db/threads.ts";
 import { listConnectors, getConnector } from "../db/connectors.ts";
 import { getChatPreferences, setPreferredConnector, getBotDefaultUser, setBotDefaultUser } from "../db/chat-preferences.ts";
-import { getSimMessages, getLastResponseMeta, getMostRecentPeerIdForThread, saveMessage, getMessageById } from "../db/messages.ts";
+import { getSimMessages, getLastResponseMeta, getMostRecentPeerIdForThread, saveMessage, getMessageById, isMarkedPrompt } from "../db/messages.ts";
 import { upsertFeedback, deleteFeedback } from "../db/message-feedback.ts";
 import { hivemindManager } from "../hivemind/manager.ts";
 import { parsePeerThreadName } from "../hivemind/router.ts";
@@ -661,10 +661,15 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     // The resource guard runs on the SAME row the route already reads, so the
     // lookup is not repeated: `requireOwnedResource` would re-read `messages`
     // for an answer that is in hand. The verdict is the shared one.
+    // A vote counts as the asker's own and puts the answer on `/usage`, so with
+    // logins an admin casts none for a colleague: `decideResourceAccess` lets one
+    // through. The pinned local user is an instance's one person.
+    const voter = sessionIdentity(c)?.userId ?? null;
     if (
       !owner ||
+      (voter !== null && pinnedLocalUserId() === null && owner.userId !== voter) ||
       !decideResourceAccess({
-        sessionUserId: sessionIdentity(c)?.userId ?? null,
+        sessionUserId: voter,
         role: sessionRole(c),
         owner: { found: true, userId: owner.userId },
         nullOwnerAllowed: pinnedLocalUserId() !== null,
@@ -723,10 +728,14 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       return c.json({ error: "Conversation not found" }, 404);
     }
 
-    const body = await c.req.json<{ text: string; threadId?: string; connector?: string; skipExtractions?: boolean }>();
+    const body = await c.req.json<{ text: string; threadId?: string; connector?: string; skipExtractions?: boolean; typed?: boolean }>();
     if (!body.text) {
       return c.json({ error: "text is required" }, 400);
     }
+
+    // /chat says whether its person typed the text. A research button sends
+    // through the same box, so its marker overrules that.
+    const typed = isMarkedPrompt(body.text) ? false : typeof body.typed === "boolean" ? body.typed : undefined;
 
     // ⚠️ This route addresses TWO resources, and guarding only `:id` was the
     // review round's highest finding. `body.threadId` reaches, below and
@@ -749,7 +758,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       const thread = await getThreadById(body.threadId);
       if (thread?.kind === "wiki") {
         if (thread.botName !== conversation.botName) return c.json({ error: "Conversation not found" }, 404);
-        const r = await runWikiThreadTurnFromChat({ engine: discussEngine(), conversationId: id, thread, text: body.text, role: sessionRole(c) ?? "admin" });
+        const r = await runWikiThreadTurnFromChat({ engine: discussEngine(), conversationId: id, thread, text: body.text, typed, role: sessionRole(c) ?? "admin" });
         if ("refused" in r) return c.json(r.body, r.status);
         return c.json({ status: "processing", turnId: r.turnId }, 202);
       }
@@ -812,7 +821,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     // write distilled facts about them as a side effect of ordinary use. Inert
     // for a `local` identity and with auth off.
     const skipExtractions = skipExtractionsFor(c, body.skipExtractions);
-    processChatMessage(id, body.text, bot, config, body.threadId, connectorOverride, threadConnector ?? undefined, skipExtractions).catch((err) => {
+    processChatMessage(id, body.text, bot, config, body.threadId, connectorOverride, threadConnector ?? undefined, skipExtractions, { typed }).catch((err) => {
       log.error("Error processing message: {error}", { error: err instanceof Error ? err.message : String(err) });
       // Add error message to conversation
       chatState.addMessage(id, {
