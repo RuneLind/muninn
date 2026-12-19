@@ -2427,8 +2427,10 @@ export function buildRail(input: RailInput): RailModel {
   const effortAge = (id: string): number => {
     const own = effortDraws.get(id)!;
     // An effort whose own pages are all gone is as old as its earlier ones.
-    const d = own.drawn.length || own.ghosts.length ? own : (withinDraws.get(id) ?? own);
-    const pages = d.drawn.length ? d.drawn : d.ghosts;
+    const past = own.drawn.length || own.ghosts.length ? undefined : withinDraws.get(id);
+    const d = past ?? own;
+    // The heading counts the pinned earlier pages too, so its age reads them.
+    const pages = past ? [...past.drawn, ...past.ghosts] : own.drawn.length ? own.drawn : own.ghosts;
     const ages = pages.map((p) => d.ageOf.get(normalizeRel(p.relPath))!).filter(Number.isFinite);
     return ages.length ? Math.min(...ages) : Math.min(...activityEfforts.get(id)!.rows.map((r) => r.ageMs));
   };

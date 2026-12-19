@@ -375,6 +375,16 @@ describe("an effort drawn only for its earlier pages", () => {
     expect(title(heading(pinned, "fence"))).toBe("Open or close: FENCE · newest earlier page 95d ago");
   });
 
+  test("its age is the newest earlier page's when only that one is pinned", () => {
+    const m = rail({ tab: "efforts", pins: ["plans/moss.mdx"] }, facts);
+    expect(title(heading(m, "fence"))).toBe("Open or close: FENCE · newest earlier page 95d ago");
+  });
+
+  test("an earlier page touched this minute is «just now»", () => {
+    const entry = { ...head(rail({ tab: "efforts" }, facts), "fence"), ageMs: 0 };
+    expect(title(effortHeadingHtml(entry, NOW, new Set(), { href: "/x", forcedWhy: "" }))).toBe("Open or close: FENCE · newest earlier page just now");
+  });
+
   test("the same when a facet hides its own pages, and when its earlier pages are pinned", () => {
     const typed = PAGES.map((p) => (p.relPath === "plans/rake.mdx" ? { ...p, type: "report" } : p));
     const m = rail({ tab: "efforts", filters: { ...INERT, type: "report" } }, { allPages: typed, efforts: railEffortIndex(MAP, typed, NOW, { folders: true }), earlier: railEarlierOf(MAP, typed, NOW, LIST) });
