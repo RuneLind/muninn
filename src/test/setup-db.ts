@@ -19,6 +19,7 @@ const ALL_TABLES = [
   "youtube_discover_hits",
   "youtube_discover_runs",
   "x_link_amplifiers",
+  "held_alerts",
   "watchers",
   "scheduled_tasks",
   "goals",
