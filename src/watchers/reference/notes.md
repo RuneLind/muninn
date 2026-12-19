@@ -438,8 +438,8 @@ Off unless the bot's `config.json` has `alertDigest.slots`. With it on, `alertRo
 
 - Ids: `x-item:<post id>` for X, the candidate's own id for Anthropic. A picked post's `tw:` id rides on its own alert and the rest on one silent alert, so a post neither queued nor sent is offered again. A picked Anthropic doc or blog post is not: its snapshot has moved by then.
 - A row with `dedupByTweetId: false` leaves out posts with an `x-item:` id in `lastNotifiedIds`. Its `tw:` ids filter nothing, so a post seen and not picked stays a candidate.
-- An empty list, or `SKIP`, records the batch and counts as `ok` for `x:digest`. A blank answer, or one whose numbers are all outside the list, is a failure: nothing is held or recorded. Any other answer that is not a list is held as one block, with the ids of today's digest alert.
-- `[]` inside prose is read as an empty list only on a line of its own beside one line without a link or a bracket: an empty list silences the batch for good, a block costs one dull line.
+- An empty list, or `SKIP`, records the batch and counts as `ok` for `x:digest`. A blank answer (also an empty fence, or only zero-width characters), or one whose numbers are all outside the list, is a failure: nothing is held or recorded. Picks after the fifth are dropped with a warning that names their numbers. Any other answer that is not a list is held as one block, with the ids of today's digest alert.
+- A list is the whole answer (a fence around it is removed), an object whose only nested value is a list of items, or one bare item. A list inside prose counts only when nothing else in the answer looks like a list and each item has a number and a headline; so two lists, or `[]` beside prose, are a block. A wrong reading silences posts without a trace, a block costs one dull line.
 
 `runSchedulerTick` asks `hasDigestWork` on every tick of every bot, also without the switch, and calls `sendDueDigests` after the tasks and goals and before the watchers. After a step with work it reads the due watchers again, because a later tick may have run them. Per owner:
 

@@ -35,7 +35,7 @@ export interface PickedItem<T> {
  * Throws when it picks nothing that exists: a blank answer, or no number that fits.
  */
 export function pickItems<T extends { id: string }>(answer: string, listed: readonly T[], watcherName: string): PickedItem<T>[] | null {
-  if (!answer.trim()) throw new Error("the model returned a blank answer");
+  if (!answer.replace(FENCE_OR_INVISIBLE, "")) throw new Error("the model returned a blank answer");
   const list = readList(answer);
   if (list === null) {
     log.warn("Watcher \"{name}\": the answer is not a list of items ({length} chars), keeping it as one block", { name: watcherName, length: answer.length });
@@ -52,10 +52,19 @@ export function pickItems<T extends { id: string }>(answer: string, listed: read
     }
   }
   if (list.length > 0 && picks.size === 0) throw new Error(`none of the ${list.length} picked numbers is in the list of ${listed.length}`);
-  return [...picks.values()].slice(0, MAX_DIGEST_ITEMS);
+  const all = [...picks.values()];
+  const cut = all.slice(MAX_DIGEST_ITEMS);
+  if (cut.length > 0) {
+    const numbers = cut.map((p) => listed.indexOf(p.post) + 1).join(", ");
+    log.warn("Watcher \"{name}\": dropped {dropped} pick(s) over the limit of {max}: {numbers}", { name: watcherName, dropped: cut.length, max: MAX_DIGEST_ITEMS, numbers });
+  }
+  return all.slice(0, MAX_DIGEST_ITEMS);
 }
 
 type Item = Record<string, unknown>;
+
+/** What a blank answer may still hold: fence marks with their language, spaces, zero-width characters. */
+const FENCE_OR_INVISIBLE = /```(?:json|\w*$)?|[\s\p{Cc}\p{Default_Ignorable_Code_Point}]/gmu;
 
 /** NaN for anything but a whole number, also one written as a string. */
 const itemNumber = (n: unknown) => (typeof n === "number" ? n : typeof n === "string" && /^\s*\d+\s*$/.test(n) ? Number(n) : NaN);
@@ -63,51 +72,30 @@ const isItem = (v: unknown): v is Item => typeof v === "object" && v !== null &&
 const isList = (v: unknown): v is Item[] => Array.isArray(v) && v.every(isItem);
 
 /**
- * Not `extractJson`: that takes the first brackets that parse, and in prose `- [ ]` would be an
- * empty list, which silences the batch for good.
+ * The whole answer is a list of items, an object whose only nested value is one, or a bare item.
+ * Otherwise a list in prose counts when nothing else in the answer looks like a list, and each item
+ * has a number and a headline. Null for the rest: reading too much in silences posts without a
+ * trace, a block is seen.
  */
 function readList(answer: string): Item[] | null {
   const text = answer.trim();
   const whole = parse(/^```\w*\s*([\s\S]*?)\s*```$/.exec(text)?.[1] ?? text);
   if (isList(whole)) return whole;
   if (isItem(whole)) {
-    if ("n" in whole) return [whole];
-    const values = Object.values(whole); // {"items": […]}
-    if (values.length === 1 && isList(values[0])) return values[0];
+    const nested = Object.values(whole).filter((v) => typeof v === "object" && v !== null);
+    if (nested.length === 0 && "n" in whole) return [whole];
+    if (nested.length === 1 && isList(nested[0]) && !("headline" in whole)) return nested[0];
   }
-  // In prose only a list that holds an item with a headline counts.
-  for (let at = text.indexOf("["); at !== -1; at = text.indexOf("[", at + 1)) {
-    const found = parse(balanced(text, at));
-    if (!Array.isArray(found)) continue;
-    const items = found.filter(isItem);
-    if (items.some((i) => "n" in i && typeof i.headline === "string")) return items;
-  }
-  // And an empty one only on a line of its own beside one other line that names no post.
-  const lines = text.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("```"));
-  const rest = lines.filter((l) => !/^\[\s*\]$/.test(l));
-  return lines.length === 2 && rest.length === 1 && !/\[|https?:/i.test(rest[0]!) ? [] : null;
+  // From the first `[{` to the last `]`: with a second list in there it does not parse.
+  const found = parse(/^[^{]*(\[\s*\{[\s\S]*\])[^{\]]*$/.exec(text)?.[1]);
+  const complete = isList(found) && found.every((i) => "n" in i && typeof i.headline === "string");
+  return complete && !/\[\s*\]/.test(text) ? found : null;
 }
 
-function parse(json: string | null): unknown {
+function parse(json: string | undefined): unknown {
   try {
-    return json === null ? undefined : JSON.parse(json);
+    return json === undefined ? undefined : JSON.parse(json);
   } catch {
     return undefined;
   }
-}
-
-/** The bracketed text that opens at `start`, or null when it never closes. */
-function balanced(text: string, start: number): string | null {
-  let depth = 0;
-  let inString = false;
-  for (let i = start; i < text.length; i++) {
-    const c = text[i];
-    if (inString) {
-      if (c === "\\") i++;
-      else if (c === '"') inString = false;
-    } else if (c === '"') inString = true;
-    else if (c === "[") depth++;
-    else if (c === "]" && --depth === 0) return text.slice(start, i + 1);
-  }
-  return null;
 }

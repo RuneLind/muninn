@@ -265,8 +265,12 @@ describe("X posts as items", () => {
     expect([sent, await queuedIds()]).toEqual([[], []]);
   });
 
-  test("an answer that is no list is held as one block, with every post recorded", async () => {
-    answer = "**Top Picks**\n- [ ] [Crane post](https://x.com/pier/status/101) and more [1]";
+  test.each([
+    ["no list", "**Top Picks**\n- [ ] [Crane post](https://x.com/pier/status/101) and more [1]"],
+    ["two lists", `Draft: ${pick(1)}\nFinal answer: ${pick(2)}`],
+    ["a post and an empty list", "Crane opens at Acme today\n[]"],
+  ])("an answer that is %s is held as one block, with every post recorded", async (_, text) => {
+    answer = text;
     const ids = await run(await row("x", HIGHLIGHTS));
     expect((await queue()).map((r) => [r.alert_id, r.body, r.headline, r.url])).toEqual([[expect.stringMatching(/^x-digest-\d+$/), answer, null, null]]);
     expect(ids).toEqual(expect.arrayContaining(["tw:101", "tw:102", "tw:103"]));
@@ -350,7 +354,7 @@ describe("Anthropic posts as items", () => {
     expect([await queuedIds(), await getWatcherSnapshot(id, "tier2:llms")]).toEqual([[], [`${DOCS}old.md`, `${DOCS}new.md`]]);
   });
 
-  test.each([["blank", ""], ["only numbers outside the batch", pick(9)]])("an answer that is %s records no id and no snapshot", async (_, bad) => {
+  test.each([["blank", ""], ["blank in a fence", "```json\n```"], ["only numbers outside the batch", pick(9)]])("an answer that is %s records no id and no snapshot", async (_, bad) => {
     docPages.push("new");
     answer = bad;
     const id = await row("anthropic", A_DAILY);
