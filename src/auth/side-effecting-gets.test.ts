@@ -40,6 +40,8 @@ const READ_ONLY_GETS: ReadonlyMap<string, string> = new Map([
   // Living facts PR 4: the cross-page id hover renders ONE page off disk (its
   // own sibling files) and reads the asked ids off it.
   ["/api/wiki/ref", "renders one page from disk and reads its id targets: no outbound call, spawn, search or model spend"],
+  // Its one write is idempotent and the caller's own: an empty list gets their «main» thread, as opening /chat does.
+  ["/chat/threads/:userId/:botName", "lists threads from the DB and may insert the caller's own «main» thread: no outbound call, spawn or model spend"],
   // Discuss v2 PR 3: the page's wiki thread, its messages and old one-shot turns, read from the DB.
   ["/api/wiki/discuss/thread", "reads the page's wiki thread and turns from the DB: no write, outbound call, spawn or model spend"],
   // The fag quiz (plan muninn-fag-quiz, P1): the bank and the pages it rests on, from disk.
@@ -82,7 +84,7 @@ const READ_ONLY_GETS: ReadonlyMap<string, string> = new Map([
     "/api/jira/templates", "/api/jira/draft/:id", "/api/jira/drafts",
     "/chat/knowledge-config", "/chat/bots", "/chat/me", "/chat/preferences/:userId/:botName",
     "/chat/bot-preferences/:botName/default-user", "/chat/conversations",
-    "/chat/conversations/:id", "/chat/threads/:userId/:botName", "/chat/threads/:id",
+    "/chat/conversations/:id", "/chat/threads/:id",
     "/chat/conversations/:id/messages", "/chat/context-usage/:userId/:botName",
     "/chat/tool-usage/:userId/:botName", "/chat/reports/:botName/:userId/:issueKey",
     "/chat/specs/:botName/:userId/:issueKey", "/chat/dev-run/by-thread/:threadId",

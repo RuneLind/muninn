@@ -534,9 +534,11 @@ for (const scheme of ["light", "dark"] as const) {
     await expect(page.locator("#articleWrap")).toContainText("Blåbærsyltetøy på brødskiva");
     await expect(page.locator("#articleWrap svg").first()).toBeVisible({ timeout: 20_000 });
     await expect(page.locator("#articleWrap svg").first()).toContainText("Søknad mottatt");
-    // Role `user` starts with the header hidden, and it carries no nav.
+    // Role `user`'s header: its own two links (no quiz bank here) and nothing
+    // of the operator's. ⇧M hides it, as the reading below wants the height.
+    await expect(page.locator("header nav a")).toHaveText(["Wiki", "Chat"]);
+    await page.keyboard.press("Shift+M");
     await expect(page.locator("body > header")).toBeHidden();
-    await expect(page.locator("header nav")).toHaveCount(0);
     // The rail's own read surface is there…
     await expect(page.locator(".wiki-conn-tab.active")).toHaveText("Connections");
     // …and the Ask tab, which reaches /api/wiki/ask, is not.
