@@ -160,9 +160,10 @@ export function nightlyChange(list: EarlierList, previous: MapEfforts | null, to
     if (seen.has(e.id)) continue;
     seen.add(e.id);
     let entry = entries.find((x) => x.id === e.id);
+    // Pages tonight places are taken out of every entry below.
     for (const p of e.pages) {
       const k = key(p.id);
-      if (living.has(k) || held.has(k)) continue;
+      if (held.has(k)) continue;
       held.add(k);
       if (!entry) entries.push((entry = { id: e.id, name: e.name, state: e.state, oneLine: e.oneLine, pages: [] }));
       entry.pages.push({ id: p.id, role: p.role, source: "map" });

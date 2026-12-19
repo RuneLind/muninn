@@ -139,6 +139,16 @@ describe("nightlyChange", () => {
 });
 
 describe("mergeEdges", () => {
+  test("a page that hangs elsewhere now: tonight's edge over the previous map's, that one over the memory, the same bytes every order", () => {
+    const at = (n: number, from: string) => map(n, effort("pond", ["a.md", "b.md", "c.md", ["z.md", from], ["d.md", "a.md"]]));
+    const one = nightlyChange(emptyEarlierList(), null, at(1, "a.md"));
+    expect(edgesOf(nightlyChange(one, at(2, "b.md"), at(3, "c.md")), "pond")).toContainEqual(["z.md", "c.md"]);
+    // Tonight drops the edge: the previous map's stays, not the older one.
+    const gone = nightlyChange(one, at(2, "b.md"), map(3, effort("pond", ["z.md", "a.md"])));
+    expect(edgesOf(gone, "pond")).toEqual([["d.md", "a.md"], ["z.md", "b.md"]]);
+    expect(mergeEdges([["z.md", "a.md"]], [["d.md", "a.md"]])).toEqual(mergeEdges([["d.md", "a.md"]], [["z.md", "a.md"]]));
+  });
+
   test("a cycle over three pages loses one older edge, never the newer", () => {
     const merged = mergeEdges([["a.md", "b.md"]], [["b.md", "c.md"], ["c.md", "a.md"]]);
     expect(merged).toEqual([["a.md", "b.md"], ["b.md", "c.md"]]);
@@ -359,6 +369,25 @@ describe("writeWorkMapFile with the earlier list", () => {
     await night(root, THREE, { commit, isIgnored: async (_d, file) => file === EARLIER_FILE });
     await night(root, ONE, { commit, isIgnored: async () => true });
     expect(commits).toEqual([[WORK_MAP_FILE, EARLIER_FILE], [WORK_MAP_FILE]]);
+  });
+});
+
+describe("writeWorkMapFile's outcome", () => {
+  test("the same map with a list that moved is `written`, so the list is committed; nothing moved is `noop`", async () => {
+    const root = testTempDirSync(path.join(tmpdir(), "earlier-same-"));
+    const m = map(1, effort("pond", ["a.md", ["b.md", "a.md"]]));
+    const commits: string[][] = [];
+    const write = () =>
+      writeWorkMapFile({
+        wikiDir: root, content: JSON.stringify(m), commitMessage: "m", tonight: m, isReadonly: () => false, isReadonlyRoot: () => false, isIgnored: async () => false,
+        commit: async (_d, paths) => (commits.push(paths), { committed: true }) as never,
+      });
+    expect((await write()).outcome).toBe("written");
+    expect((await write()).outcome).toBe("noop");
+    rmSync(path.join(root, EARLIER_FILE));
+    rmSync(path.join(root, EARLIER_COPY_FILE));
+    expect((await write()).outcome).toBe("written");
+    expect(commits).toEqual([[WORK_MAP_FILE, EARLIER_FILE], [WORK_MAP_FILE, EARLIER_FILE]]);
   });
 });
 

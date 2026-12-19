@@ -153,6 +153,16 @@ describe("an earlier effort comes back", () => {
   });
 });
 
+describe("a living effort with an entry", () => {
+  test("the model leaves it out and a page declares it: its line is the previous map's, not its entry's older one", async () => {
+    const pages = PAGES.map((p) => (p.relPath === "plans/rake.mdx" ? { ...p, effort: "shed" } : p));
+    const list: EarlierList = { ...POND, entries: [{ ...POND.entries[0]!, id: "shed", oneLine: "Older line." }], edges: [] };
+    const g = garden({ [WORK_MAP_FILE]: j(storedMap([storedEffort("shed", ["plans/rake.mdx"])])), [EARLIER_FILE]: j(list) }, { pages, reply: answer() });
+    expect((await g.run()).outcome).toBe("ok");
+    expect(g.map().efforts.find((e) => e.id === "shed")!.oneLine).toBe("shed line");
+  });
+});
+
 describe("what the run does with each file state (D24)", () => {
   const PREV = j(storedMap([storedEffort("barn", ["plans/pond.mdx"])]));
 

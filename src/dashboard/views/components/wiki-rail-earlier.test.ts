@@ -8,7 +8,7 @@
 import { describe, expect, test } from "bun:test";
 import { railInputFor, type RailViewer, type RailWikiFacts } from "./wiki-rail-input.ts";
 import { buildRail, capFolds, EARLIER_FOLDS_MAX, EFFORT_FOLDS_MAX, FOLDS_MAX, FOLDS_READ_MAX, toggleFold, type RailEntry, type RailModel } from "./wiki-recents.ts";
-import { earlierFoldKeys, earlierInFoldKeys, railEarlierOf, railEffortIndex } from "./wiki-effort-rail.ts";
+import { earlierFoldKeys, earlierInFoldKeys, orderRailEfforts, railEarlierOf, railEffortIndex, type RailEffort } from "./wiki-effort-rail.ts";
 import { DEFAULT_ACTIVITY_WEIGHTS } from "./wiki-activity-rank.ts";
 import { earlierInHtml, effortHeadingHtml } from "./wiki-effort-heading.ts";
 import { effortPopoverHtml } from "./wiki-effort-popover.ts";
@@ -254,6 +254,84 @@ describe("«Earlier in this effort»", () => {
     const all = [...rels(rail({ tab: "efforts", openFolds: open })), ...rels(rail({ openFolds: open }))];
     expect(new Set(all).size).toBe(all.length);
     expect(all.length).toBe(PAGES.length - 1); // the retired page is in neither
+  });
+});
+
+describe("what is easy to lose", () => {
+  const facts = (pages: WikiListing[], list: EarlierList = LIST): Partial<RailWikiFacts> => ({ allPages: pages, efforts: railEffortIndex(MAP, pages, NOW, { folders: true }), earlier: railEarlierOf(MAP, pages, NOW, list) });
+  const change = (over: Record<string, Partial<WikiListing>>) => PAGES.map((p) => ({ ...p, ...over[p.relPath] }));
+
+  test("the order is by the day shown: a lint stamp on an old page does not lift its effort", () => {
+    const pages = change({ "plans/moss.mdx": { workedMs: NOW - 94 * DAY, gitTouchedMs: NOW - DAY } });
+    expect(of(rail({}, facts(pages)), "effort").map((e) => e.effort.id)).toEqual(["pond", "fish", "moss"]);
+  });
+
+  test("a living effort's place is its own work's: a fresh page in its entry does not lift it", () => {
+    const effort = (id: string) => ({ id, name: id }) as unknown as RailEffort;
+    const [x, z, y] = [effort("x"), effort("z"), effort("y")];
+    const pages = [aged("x.md", 10), aged("z.md", 5), aged("x-old.md", 1), aged("y-old.md", 7)];
+    const order = orderRailEfforts(new Map([["x.md", x], ["z.md", z]]), pages, (p) => NOW - p.gitTouchedMs!, new Map([["x-old.md", effort("x")], ["y-old.md", y]]));
+    expect(order.map((e) => e.id)).toEqual(["z", "y", "x"]);
+    expect(order[2]).toBe(x);
+  });
+
+  test("the Efforts tab counts the pages under a closed «Earlier in this effort»", () => {
+    // shed 2 and its 5 earlier pages, fence, and the loose note.
+    expect(rail({ tab: "efforts" }).shown).toBe(9);
+    expect(rail({ tab: "efforts" }, none).shown).toBe(6);
+  });
+
+  test("a folder page hangs under the page its folder is named after, in an earlier effort too", () => {
+    const tree = (m: RailModel, rel: string) => of(m, "row").find((r) => r.page.relPath === rel)!.tree!.level;
+    expect(tree(rail({ openFolds: ["earlier:pond", "earlier-all:pond"] }), "plans/pond/log.md")).toBe(1);
+    expect(tree(rail({ tab: "efforts" }), "plans/shed/notes.md")).toBe(1);
+  });
+
+  test("Overview marks an earlier heading calm, as it does a living one", () => {
+    expect(head(rail({ lens: "overview" }), "pond").calm).toBe(true);
+    expect(head(rail(), "pond").calm).toBeUndefined();
+  });
+
+  test("a pinned page of «Earlier in this effort» is a ghost there", () => {
+    const m = rail({ tab: "efforts", pins: ["plans/rake.mdx"], openFolds: ["earlier-in:shed"] });
+    expect(of(m, "ghost").map((g) => [g.page.relPath, g.inEarlier])).toEqual([["plans/rake.mdx", true]]);
+    expect(of(m, "earlier-in")[0]!.ghosts!.map((p) => p.relPath)).toEqual(["plans/rake.mdx"]);
+  });
+
+  test("the open page of a living effort is drawn past the cut", () => {
+    const map = { ...MAP, efforts: [living("pond", ["plans/pond.mdx", ...Array.from({ length: 9 }, (_, i) => `plans/pond-${i}.md`)])] } as unknown as AnyWorkMap;
+    const m = rail({ tab: "efforts", openRelPath: "plans/pond-8.md" }, { efforts: railEffortIndex(map, PAGES, NOW, { folders: true }), earlier: null });
+    expect(rels(m)).toContain("plans/pond-8.md");
+    expect(rels(m)).not.toContain("plans/pond-7.md");
+  });
+
+  test("«Show retired»: a retired page an entry holds is in no effort, and stays in its series", () => {
+    const pages = change({ "archive/pond-0.md": { culled: true } });
+    const m = rail({ showRetired: true, openFolds: ["earlier:pond", "earlier-all:pond", "section:earlier-work", "series:water"] }, facts(pages));
+    expect(head(m, "pond").members.map((p) => p.relPath)).not.toContain("archive/pond-0.md");
+    expect(of(m, "group")[0]!.members.map((p) => p.relPath)).toEqual(["archive/pond-0.md", "archive/water-a.md", "archive/water-b.md"]);
+  });
+
+  test("the series' line names the earlier holders also when a facet leaves no living effort", () => {
+    const pages = PAGES.map((p) => (p.series ? { ...p, project: "bog" } : p)).map((p) => (p.relPath === "archive/water-shed.md" ? { ...p, project: undefined } : p)) as WikiListing[];
+    const m = rail({ filters: { ...INERT, project: "bog" }, openFolds: ["section:earlier-work"] }, { ...facts(pages), projects: { bog: 4 } });
+    expect(of(m, "effort").map((e) => e.effort.id)).toEqual(["pond"]);
+    expect(of(m, "group")[0]!.census?.elsewhere).toEqual([{ name: "pond work", n: 2 }]);
+  });
+
+  test("an attachment an entry holds is its own row there, not under its parent", () => {
+    const pages = change({ "plans/pond-0.md": { parent: "plans/fence.mdx" }, "plans/rake-report.md": { parent: "plans/fence.mdx" } });
+    // `plans/fence.mdx`: the attachments of that page, opened.
+    const open = ["effort:fence", "earlier-in:shed", "earlier:pond", "earlier-all:pond", "plans/fence.mdx"];
+    const efforts = rail({ tab: "efforts", openFolds: open }, facts(pages));
+    expect(of(efforts, "row").filter((r) => r.inEarlier).map((r) => r.page.relPath)).toContain("plans/rake-report.md");
+    const past = rail({ openFolds: open }, facts(pages));
+    expect(rels(past).filter((r) => r === "plans/pond-0.md")).toHaveLength(1);
+    const all = [...rels(efforts), ...rels(past)];
+    expect(new Set(all).size).toBe(all.length);
+    // Nor does it date its parent: the fence's row keeps its own signal.
+    const fence = (pp: WikiListing[]) => of(rail({ tab: "efforts", openFolds: open }, facts(pp)), "row").find((r) => r.page.relPath === "plans/fence.mdx")!.activity;
+    expect(fence(change({ "plans/late.mdx": { parent: "plans/fence.mdx" } }))).toEqual(fence(PAGES));
   });
 });
 

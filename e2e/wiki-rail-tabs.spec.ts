@@ -18,8 +18,13 @@
  *     minimum rail, in both themes.
  *  7. A themes map: the first tab says Themes.
  *  8. A wiki with no map: today's rail, Pick up included, no tab row.
+ *  9. PR 2, a wiki with an earlier list: the Earlier tab's headings with their
+ *     state, day and tree, a heading's link to the effort page, «Earlier in
+ *     this effort» under a living one with its rows inside the rail, each page
+ *     drawn once, Latest's chips to both places, and a rewrite of the list
+ *     alone on screen after a listing refresh.
  *
- * One muninn over three temp wikis and one fake `node:http` claude-usage
+ * One muninn over five temp wikis and one fake `node:http` claude-usage
  * with one session on the no-map wiki, so Pick up is on screen there.
  * Synthetic names only. No model calls; the only writes are the reader's
  * localStorage.
@@ -28,7 +33,7 @@
  */
 
 import { test, expect, type Page } from "@playwright/test";
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createServer, type Server } from "node:http";
 import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -37,6 +42,8 @@ import { e2eEnv } from "./e2e-env.ts";
 import { e2ePort } from "./ports.ts";
 import { assertPortFree, waitForOwnServer } from "./own-server.ts";
 import { stubBootLine } from "./wiki-work-card-fixture.ts";
+import { WIKI_REFETCH_MIN_INTERVAL_MS } from "../src/dashboard/views/components/wiki-refresh.ts";
+import { osloDay } from "../src/wiki/work-map/ids.ts";
 import { RAIL_WIDTH_KEY } from "../src/dashboard/views/components/wiki-rail-width.ts";
 
 test.beforeEach(async ({ page }) => {
@@ -55,6 +62,8 @@ const NOMAP = "e2e-rail-tabs-nomap";
 /** Two-digit tab counts, as on a real wiki: 12 efforts and 12 series. */
 const BIG = "e2e-rail-tabs-big";
 const BIG_N = 12;
+/** A map and an earlier list beside it (PR 2). */
+const PAST = "e2e-rail-tabs-past";
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const NOW = Date.now();
@@ -139,6 +148,43 @@ function bigMapJson(runAtMs: number): string {
   });
 }
 
+/** relPath, title, hours since its last change. */
+const PAST_PAGES: [string, string, number][] = [
+  ["plans/kite.md", "Kite plan", 1],
+  ["plans/kite-tail.md", "Kite tail", 60 * 24],
+  ["plans/kite-knots.md", "Kite knots", 61 * 24],
+  ["plans/pond.md", "Pond plan", 40 * 24],
+  ["plans/pond-fish.md", "Pond fish", 41 * 24],
+  ["plans/pond-reeds.md", "Pond reeds", 42 * 24],
+  ["plans/frogs.md", "Frog plan", 45 * 24],
+  ["plans/moss.md", "Moss plan", 50 * 24],
+  ["archive/ser-1.md", "Series one", 70 * 24],
+  ["archive/ser-2.md", "Series two", 71 * 24],
+];
+const pastMap = (runAtMs: number) =>
+  JSON.stringify({
+    version: 1, wiki: PAST, runAtMs, model: "test-model",
+    coverage: { sessionsSinceMs: runAtMs - 8 * DAY, sessionsAsOfMs: runAtMs, touchWindowDays: 28, activePages: 1, threads: 0, logEntries: 0, digestChars: 1, warnings: [] },
+    summary: "", themes: [], needsYou: [], loose: [],
+    efforts: [{ id: "kite", name: "Kite work", aliases: [], oneLine: "Flying.", state: "active", pages: [{ id: "plans/kite.md", role: "plan" }], why: "", confidence: 0.9, next: "", related: [], daily: [] }],
+  });
+const pastEntry = (id: string, name: string, pages: string[], extra: Record<string, unknown> = {}) => ({
+  id, name, state: "shipped", oneLine: `About ${name}.`, pages: pages.map((p, i) => ({ id: p, role: i ? "report" : "plan", source: "map" })), ...extra,
+});
+const PAST_LIST = {
+  version: 1,
+  entries: [
+    pastEntry("kite", "Kite work", ["plans/kite-tail.md", "plans/kite-knots.md"]),
+    pastEntry("frogs", "Frog work", ["plans/frogs.md"], { parent: "pond" }),
+    pastEntry("pond", "Pond work", ["plans/pond.md", "plans/pond-fish.md", "plans/pond-reeds.md"]),
+  ],
+  edges: [
+    { id: "kite", from: [["plans/kite-knots.md", "plans/kite-tail.md"]] },
+    { id: "pond", from: [["plans/pond-fish.md", "plans/pond.md"], ["plans/pond-reeds.md", "plans/pond-fish.md"]] },
+  ],
+};
+const PAST_FILE = ".work-map-earlier.json";
+
 const roots: Record<string, string> = {};
 let server: ChildProcess | undefined;
 let ledger: Server | undefined;
@@ -186,7 +232,7 @@ async function writePage(root: string, rel: string, title: string, hours: number
 }
 
 test.beforeAll(async () => {
-  for (const name of [TABS, THEMES, NOMAP, BIG]) {
+  for (const name of [TABS, THEMES, NOMAP, BIG, PAST]) {
     roots[name] = await mkdtemp(path.join(tmpdir(), `muninn-e2e-${name}-`));
   }
   const reader = { activity: { agePenalty: 0, hubPenalty: 0, planBoost: 0, rows: 12 } };
@@ -210,6 +256,19 @@ test.beforeAll(async () => {
   }
   await writeFile(path.join(roots[BIG]!, ".work-map.json"), bigMapJson(NOW - HOUR / 2), "utf8");
 
+  await writeFile(path.join(roots[PAST]!, ".wiki-reader.json"), JSON.stringify(reader), "utf8");
+  for (const [rel, title, hours] of PAST_PAGES) await writePage(roots[PAST]!, rel, title, hours, rel.startsWith("archive/") ? ["series: ser", "series_label: Old series", "plan_status: shipped"] : []);
+  // The heading's day is the last git touch here (the fake ledger has no row for this wiki).
+  for (const [rel, , hours] of PAST_PAGES) {
+    const at = new Date(NOW - hours * HOUR).toISOString();
+    const git = (...args: string[]) => spawnSync("git", ["-C", roots[PAST]!, "-c", "user.name=e2e", "-c", "user.email=e2e@example.com", ...args], { env: { ...process.env, GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at } });
+    if (rel === PAST_PAGES[0]![0]) git("init", "-q");
+    git("add", rel);
+    git("commit", "-q", "-m", `write ${rel}`);
+  }
+  await writeFile(path.join(roots[PAST]!, ".work-map.json"), pastMap(NOW - HOUR / 2), "utf8");
+  await writeFile(path.join(roots[PAST]!, PAST_FILE), JSON.stringify(PAST_LIST), "utf8");
+
   ledger = await startLedger();
   await assertPortFree(PORT);
   server = spawn("bun", ["run", "src/index.ts"], {
@@ -222,7 +281,7 @@ test.beforeAll(async () => {
       SCHEDULER_ENABLED: "false",
       WORK_MAP_WIKIS: "",
       WIKI_DIR: "",
-      WIKI_EXTRA: `${TABS}=${roots[TABS]},${THEMES}=${roots[THEMES]},${NOMAP}=${roots[NOMAP]},${BIG}=${roots[BIG]}`,
+      WIKI_EXTRA: `${TABS}=${roots[TABS]},${THEMES}=${roots[THEMES]},${NOMAP}=${roots[NOMAP]},${BIG}=${roots[BIG]},${PAST}=${roots[PAST]}`,
       CLAUDE_USAGE_URL: LEDGER_BASE,
     },
     stdio: "ignore",
@@ -409,5 +468,106 @@ test.describe("Wiki rail: tabs", () => {
     await expect(page.locator("#wikiList .wiki-pickup-row")).not.toHaveCount(0);
     await expect(page.locator('#wikiList .wiki-list-sec[data-section="activity"]')).toHaveCount(1);
     await expect(page.locator("#wikiList [data-tab-head]")).toHaveCount(0);
+  });
+
+  test("earlier efforts: headings with «earlier» and a day, the tree, the link to the effort page", async ({ page }) => {
+    await open(page, PAST);
+    await tab(page, "earlier").click();
+    await expect(tab(page, "earlier")).toHaveText("Earlier3");
+    await expect(page.locator('#wikiList [data-tab-head="earlier"] .wiki-sec-label')).toHaveText("2 earlier efforts · 1 series");
+    // Newest last work first, the sub-effort under its parent, all closed, the shelf below.
+    expect(await effortRows(page).evaluateAll((els) => els.map((e) => [e.getAttribute("data-effort"), e.classList.contains("sub"), e.classList.contains("folded")]))).toEqual([["pond", false, true], ["frogs", true, true]]);
+    expect((await page.locator("#wikiList .wiki-list-shelf").boundingBox())!.y).toBeGreaterThan((await effortRow(page, "frogs").boundingBox())!.y);
+    const state = `earlier · ${osloDay(NOW - 40 * DAY)}`;
+    await expect(effortRow(page, "pond").locator(".wiki-effort-state")).toContainText(state);
+    await effortRow(page, "pond").locator(".wiki-effort-info").click();
+    await expect(page.locator("#wikiEffortPop .wiki-effort-state")).toHaveText(state);
+    await page.keyboard.press("Escape");
+    // Open in All: the tree.
+    await page.locator('#wikiList [data-rail-lens="all"]').click();
+    await effortRow(page, "pond").locator(".wiki-effort-fold").click();
+    const level = (rel: string) => pageRow(page, rel).getAttribute("data-tree-level");
+    expect([await level("plans/pond.md"), await level("plans/pond-fish.md"), await level("plans/pond-reeds.md")]).toEqual(["0", "1", "2"]);
+    // Remembered through a reload.
+    await page.reload();
+    await expect(pageRow(page, "plans/pond-fish.md")).toBeVisible();
+    // The link opens the effort, not «no longer in the map».
+    await effortRow(page, "pond").hover();
+    await effortRow(page, "pond").locator(".wiki-effort-open").click();
+    const article = page.locator("#wikiEffortPage");
+    await expect(article.locator("h1")).toHaveText("Pond work");
+    await expect(article).toContainText("About Pond work.");
+    await expect(article.locator("[data-effort-last-active]")).toHaveText(`last worked on ${osloDay(NOW - 40 * DAY)}`);
+    expect(await article.locator(".wiki-ef-page").evaluateAll((els) => els.map((e) => e.getAttribute("data-depth")))).toEqual(["0", "1", "2"]);
+    await expect(article).not.toContainText("no longer in the map");
+  });
+
+  test("«Earlier in this effort»: a closed fold under the living effort, its rows one step in and inside the rail; each page is drawn once", async ({ page }) => {
+    await open(page, PAST);
+    await page.locator('#wikiList [data-rail-lens="all"]').click();
+    expect(await effortRows(page).evaluateAll((els) => els.map((e) => e.getAttribute("data-effort")))).toEqual(["kite"]);
+    const sub = page.locator('#wikiList [data-earlier-in="kite"]');
+    await expect(sub).toContainText("Earlier in this effort");
+    await expect(sub).toContainText("2 pages");
+    await expect(pageRow(page, "plans/kite-tail.md")).toHaveCount(0);
+    await sub.locator("button").click();
+    await expect(pageRow(page, "plans/kite-knots.md")).toHaveAttribute("data-tree-level", "1");
+    for (const width of [null, 260]) {
+      await page.evaluate(([k, v]) => (v ? localStorage.setItem(k!, v) : localStorage.removeItem(k!)), [RAIL_WIDTH_KEY, width ? String(width) : ""]);
+      await page.reload();
+      // Drawn only once the map and the list have loaded: the boot paint before it is replaced.
+      await expect(pageRow(page, "plans/kite-tail.md")).toHaveAttribute("data-tree-level", "0");
+      const own = (await pageRow(page, "plans/kite.md").boundingBox())!;
+      const past = (await pageRow(page, "plans/kite-tail.md").boundingBox())!;
+      expect(past.x, `${width ?? 300}px`).toBeGreaterThan(own.x);
+      expect(past.x + past.width, `${width ?? 300}px: inside the rail`).toBeLessThanOrEqual(own.x + own.width + 0.5);
+    }
+    // Every fold of both tabs open: no page is drawn twice, and only moss, in nothing, is missing.
+    await page.evaluate(([k]) => localStorage.setItem(k!, JSON.stringify(["earlier-in:kite", "earlier:pond", "earlier:frogs", "section:earlier-work", "series:ser"])), [`muninn.wiki.folds.v1:${PAST}`]);
+    await page.reload();
+    const drawn = () => page.locator("#wikiList .wiki-list-item").evaluateAll((els) => els.map((e) => e.getAttribute("data-relpath")!));
+    await expect(pageRow(page, "plans/kite-tail.md")).toBeVisible();
+    const efforts = await drawn();
+    await tab(page, "earlier").click();
+    await expect(pageRow(page, "plans/frogs.md")).toBeVisible();
+    const all = [...efforts, ...(await drawn())].sort();
+    expect(all).toEqual(PAST_PAGES.map(([rel]) => rel).filter((r) => r !== "plans/moss.md").sort());
+  });
+
+  test("a Latest chip opens the effort where it is drawn: an earlier one in Earlier, an earlier page under its living effort", async ({ page }) => {
+    await open(page, PAST);
+    await tab(page, "latest").click();
+    await pageRow(page, "plans/pond-fish.md").locator("[data-rail-effort-jump]").click();
+    await expect(tab(page, "earlier")).toHaveAttribute("aria-selected", "true");
+    await expect(pageRow(page, "plans/pond-fish.md")).toBeVisible();
+    await tab(page, "latest").click();
+    await pageRow(page, "plans/kite-tail.md").locator("[data-rail-effort-jump]").click();
+    await expect(tab(page, "efforts")).toHaveAttribute("aria-selected", "true");
+    await expect(pageRow(page, "plans/kite-tail.md")).toBeVisible();
+  });
+
+  test("a rewrite of the earlier list alone is on screen after a listing refresh, and a broken one says so", async ({ page }) => {
+    await page.clock.install();
+    await open(page, PAST);
+    await tab(page, "earlier").click();
+    await expect(effortRows(page)).toHaveCount(2);
+    const refresh = async () => {
+      await page.clock.fastForward(WIKI_REFETCH_MIN_INTERVAL_MS + 1_000);
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    };
+    const file = path.join(roots[PAST]!, PAST_FILE);
+    try {
+      await writeFile(file, JSON.stringify({ ...PAST_LIST, entries: [...PAST_LIST.entries, pastEntry("moss", "Moss work", ["plans/moss.md"])] }), "utf8");
+      await refresh();
+      await expect(effortRow(page, "moss")).toBeVisible();
+      await expect(page.locator('#wikiList [data-tab-head="earlier"] .wiki-sec-label')).toHaveText("3 earlier efforts · 1 series");
+      await writeFile(file, "{", "utf8");
+      await refresh();
+      await expect(page.locator("#wikiList .wiki-rail-earlier-error")).toBeVisible();
+      await expect(effortRows(page)).toHaveCount(0);
+      await expect(page.locator("#wikiList .wiki-list-shelf")).toHaveCount(1);
+    } finally {
+      await writeFile(file, JSON.stringify(PAST_LIST), "utf8");
+    }
   });
 });
