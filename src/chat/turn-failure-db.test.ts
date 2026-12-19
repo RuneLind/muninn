@@ -337,6 +337,17 @@ describe("a failed turn", () => {
       expect(r.stored[0]!.content).toBe(`Første hele.\n\nSiste ha\n\n${FAILURE_SENTENCES.timeout.nb}`);
     });
 
+    const begins = { type: "stream_event", event: { type: "message_start", message: {} } };
+    const subagentTool = { type: "assistant", parent_tool_use_id: "a", message: { model: "m", content: [{ type: "tool_use", id: "s", name: "Read", input: {} }] } };
+    const whole = { type: "assistant", message: { model: "m", content: [{ type: "text", text: "Svaret er fire." }] } };
+    test.each([
+      ["its whole block", [delta("er fire."), whole], "Svaret er fire."],
+      ["a break and a new try", [delta("er"), begins, delta("Svaret er fi")], "Svaret er fi"],
+    ])("a subagent's tool call beside the answer, before %s, keeps the answer once", async (_, then, kept) => {
+      const r = await cliTurn([begins, delta("Svaret "), subagentTool, ...then], "exec sleep 5", 1_000);
+      expect(r.stored[0]!.content).toBe(`${kept}\n\n${FAILURE_SENTENCES.timeout.nb}`);
+    });
+
     const reported = { type: "result", is_error: true, api_error_status: 400, result: `API Error: 400 {"error":{"message":"prompt is too long: Forklar"}}` };
     test.each([
       ["nais", "a reported error", [{ type: "assistant", error: "invalid_request", message: { content: [] } }, reported], "exit 1", "claude-cli call failed: 400 invalid_request"],

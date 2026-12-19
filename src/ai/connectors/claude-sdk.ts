@@ -13,6 +13,7 @@ import {
   formatToolDisplayName,
   isReportIntentTool,
   extractIntentText,
+  ofSubagent,
   reportClaudeText,
   type StreamProgressCallback,
 } from "../stream-parser.ts";
@@ -305,7 +306,7 @@ export async function executePrompt(
             const intentText = extractIntentText(t.input);
             if (intentText) onProgress?.({ type: "intent", text: intentText });
           }
-          onProgress?.({ type: "tool_start", id: t.id, name: t.name, displayName, input });
+          onProgress?.({ type: "tool_start", id: t.id, name: t.name, displayName, input, ...ofSubagent(event) });
         }
       }
 

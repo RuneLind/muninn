@@ -33,11 +33,12 @@ import { currentActiveTurn, type ActiveTurnBinding } from "../hivemind/active-tu
  * tools are in flight at once — routine for parallel WebFetch calls.
  */
 export type StreamProgressEvent =
-  | { type: "tool_start"; id: string; name: string; displayName: string; input?: string }
+  /** `subagent`: from an agent working beside the answer, whose text it does not touch. */
+  | { type: "tool_start"; id: string; name: string; displayName: string; input?: string; subagent?: true }
   | { type: "tool_end"; id: string; name: string; displayName: string; outputSize?: number }
   | { type: "text" }
   /** `reasoning`: the model's thinking, shown live and no part of the answer. */
-  | { type: "text_delta"; text: string; reasoning?: true }
+  | { type: "text_delta"; text: string; reasoning?: true; subagent?: true }
   /** A new message: text that no `text_whole` or `tool_start` has finished is replaced by what comes. */
   | { type: "text_restart" }
   /** This text is finished, and stands for the deltas since the last finished one. */
@@ -62,7 +63,7 @@ export type StreamProgressCallback = ((event: StreamProgressEvent) => void) & {
 export function reportClaudeText(event: any, onProgress?: StreamProgressCallback): void {
   const inner = event.event;
   if (inner?.type === "content_block_delta" && inner.delta?.type === "text_delta" && typeof inner.delta.text === "string") {
-    onProgress?.({ type: "text_delta", text: inner.delta.text });
+    onProgress?.({ type: "text_delta", text: inner.delta.text, ...ofSubagent(event) });
   } else if (event.parent_tool_use_id || event.error) {
     return;
   } else if (inner?.type === "message_start" || inner?.type === "message_stop") {
@@ -72,6 +73,9 @@ export function reportClaudeText(event: any, onProgress?: StreamProgressCallback
     if (text) onProgress?.({ type: "text_whole", text });
   }
 }
+
+/** The mark a progress event carries when its Claude message is a subagent's. */
+export const ofSubagent = (event: any): { subagent?: true } => (event.parent_tool_use_id ? { subagent: true } : {});
 
 interface TimestampedLine {
   line: string;
@@ -238,7 +242,7 @@ export class StreamParser {
           const intentText = extractIntentText(block.input);
           if (intentText) this.onProgress?.({ type: "intent", text: intentText });
         }
-        this.onProgress?.({ type: "tool_start", id: block.id, name: block.name, displayName, input: abbreviateInput(block.input) });
+        this.onProgress?.({ type: "tool_start", id: block.id, name: block.name, displayName, input: abbreviateInput(block.input), ...ofSubagent(event) });
       }
     }
 

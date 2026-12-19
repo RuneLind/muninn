@@ -8,7 +8,7 @@ const visible = (text: string): string => text.replace(LEADING_THINK_RE, "").tri
  * The text a failed turn keeps: that of every finished round, and that of the
  * last try with any text in the round that failed. A try another one replaced
  * leaves nothing. Every connector's progress events pass here. No reasoning,
- * tool lines or intents. A turn that succeeds stores its last round only, which
+ * tool lines, intents or subagents. A turn that succeeds stores its last round only, which
  * is the connector's result.
  */
 export class ShownText {
@@ -21,6 +21,7 @@ export class ShownText {
   /** Reads the events on their way to `next`. */
   follow(next: StreamProgressCallback): StreamProgressCallback {
     const reader: StreamProgressCallback = (event) => {
+      if ("subagent" in event) return next(event);
       if (event.type === "text_delta" && !event.reasoning) this.#now += event.text;
       else if (event.type === "text_whole") this.#finish(event.text);
       else if (event.type === "tool_start") this.#finish(this.#now, true);

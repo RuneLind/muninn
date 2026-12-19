@@ -421,7 +421,19 @@ describe("claude-sdk executePrompt", () => {
     for (const over of [{ error: "server_error" }, { parent_tool_use_id: "t" }]) {
       expect(await kept(start, delta("Half"), broke, whole({ type: "text", text: "Other" }, over))).toBe("Half");
     }
-    expect(await kept(start, delta("Half"), { ...start, parent_tool_use_id: "t" }, delta("way"))).toBe("Halfway");
+    // A subagent works beside the answer: whatever it sends leaves the answer's text alone.
+    for (const beside of [tool, text("Other"), delta("Other"), start, broke]) {
+      const sub = { ...beside, parent_tool_use_id: "t" };
+      expect(await kept(start, delta("Half"), sub, delta("way"))).toBe("Halfway");
+      expect(await kept(start, delta("Half"), sub, delta("way"), text("Halfway"))).toBe("Halfway");
+      expect(await kept(start, delta("Half"), sub, broke, start, delta("Half a"))).toBe("Half a");
+      expect(await kept(start, delta("Half"), broke, sub, start)).toBe("Half");
+    }
+    // The live view still shows its tool calls.
+    const live: string[] = [];
+    fakeEvents = [{ ...tool, parent_tool_use_id: "t" }, { type: "result", subtype: "success", result: "ok" }];
+    await executePrompt("hi", baseConfig, baseBot(), undefined, new ShownText().follow((e) => live.push(e.type)));
+    expect(live).toContain("tool_start");
   });
 
   test("throws timeout error when query never returns", async () => {
