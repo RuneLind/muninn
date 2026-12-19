@@ -21,6 +21,7 @@ import {
   type JoinedWorkMap,
 } from "../../../wiki/work-map/join.ts";
 import { osloDay } from "../../../wiki/work-map/ids.ts";
+import type { EarlierList } from "../../../wiki/work-map/earlier.ts";
 import type { ThemeMap, ThemeWeek } from "../../../wiki/work-map/theme-schema.ts";
 import { normalizeRelPath } from "../../../wiki/rel-path.ts";
 import { closedWithoutShipping } from "../../../plans/board-client-pure.ts";
@@ -45,6 +46,10 @@ export interface WorkMapGetBody {
   /** Either kind: a themes map carries `kind: "themes"`. */
   map: AnyWorkMap | null;
   mapError?: string;
+  /** A work map's earlier list, its file's time, and why it could not be read. */
+  earlier?: EarlierList;
+  earlierAt?: number;
+  earlierError?: string;
   organizable: boolean;
   organizableReason?: string;
   lastAttempt?: WorkMapAttempt;

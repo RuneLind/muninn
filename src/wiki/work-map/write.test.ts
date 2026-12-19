@@ -49,7 +49,7 @@ describe("writeWorkMapFile", () => {
 
   test("refuses on a readonly instance and on a readonly root before opening anything", async () => {
     let opened = 0;
-    const base = { wikiDir: "/nowhere", content: "{}", commitMessage: "m", commit: null, readFile: async () => (opened++, null) };
+    const base = { wikiDir: "/nowhere", content: "{}", commitMessage: "m", commit: null, readFile: async () => (opened++, { kind: "missing" as const }) };
     expect(await writeWorkMapFile({ ...base, isReadonly: () => true })).toEqual({ outcome: "forbidden", reason: WIKI_READONLY_REASON });
     const root = await writeWorkMapFile({ ...base, isReadonly: () => false, isReadonlyRoot: () => true });
     expect(root.outcome).toBe("forbidden");

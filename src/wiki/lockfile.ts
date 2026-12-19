@@ -80,6 +80,10 @@ export const WIKI_STAMP_TMP_PREFIX = ".wiki-stamp.";
  *  `.work-map.json`; a crash between write and rename leaves it. */
 export const WORK_MAP_TMP_PREFIX = ".work-map.json.";
 
+/** The same writer's temp file for the earlier list and its copy
+ *  (`.work-map-earlier.json`, `.work-map-earlier.copy.json`). */
+export const WORK_MAP_EARLIER_TMP_PREFIX = ".work-map-earlier.";
+
 /**
  * Is this basename one of the transient files the wiki writers leave in a wiki
  * (the lockfile and the stamper's and work map's temp files)?
@@ -103,7 +107,8 @@ export function isWikiWriteArtifact(basename: string): boolean {
   return (
     basename === WIKI_LOCK_BASENAME ||
     (basename.startsWith(WIKI_STAMP_TMP_PREFIX) && basename.endsWith(".tmp")) ||
-    (basename.startsWith(WORK_MAP_TMP_PREFIX) && basename.endsWith(".tmp"))
+    (basename.startsWith(WORK_MAP_TMP_PREFIX) && basename.endsWith(".tmp")) ||
+    (basename.startsWith(WORK_MAP_EARLIER_TMP_PREFIX) && basename.endsWith(".tmp"))
   );
 }
 

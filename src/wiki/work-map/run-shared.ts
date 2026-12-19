@@ -17,6 +17,9 @@ import type { AreasMap } from "./areas-schema.ts";
 export interface BuiltMap {
   map: WorkMap | ThemeMap | AreasMap;
   commitMessage: string;
+  /** The work kind's map again: its write carries the earlier list's nightly
+   *  change (`writeWorkMapFile`). A themes or an areas run sets none. */
+  tonight?: WorkMap;
   logDone: () => void;
   /** Built with no model call (the areas kind): a write that does not land
    *  records `refused`, so it never counts toward the model-failure gate. */

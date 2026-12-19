@@ -29,6 +29,7 @@ import { triageLoopDepsFor, tryHoldTriagePass, type TriageLoopDeps } from "../de
 import { isReadonlyWikiRoot, isWikiReadonly } from "../readonly.ts";
 import { getWikiRegistry } from "../registry-memo.ts";
 import type { WikiRegistryEntry } from "../registry.ts";
+import { readFileState } from "./earlier.ts";
 import { realGhCheckDeps } from "./gh-check.ts";
 import { realWarmInputDeps } from "./inputs.ts";
 import {
@@ -168,6 +169,7 @@ export function realWorkMapRunDeps(config: Config): WorkMapRunDeps {
       }
     },
     exists: (abs) => Bun.file(abs).exists(),
+    readStored: readFileState,
     model: realWorkMapModel(config),
     state,
     ghCheck: realGhCheckDeps(),

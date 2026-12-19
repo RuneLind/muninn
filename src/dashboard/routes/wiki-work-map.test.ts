@@ -11,7 +11,9 @@ import {
 import { __resetWorkMapRunsForTest, type WorkMapRunDeps } from "../../wiki/work-map/run.ts";
 import type { WorkMapAttempt, WorkMapState } from "../../wiki/work-map/state.ts";
 import { fileStateStore } from "../../wiki/work-map/state.ts";
-import { writeFileSync } from "node:fs";
+import { existsSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { readFileState } from "../../wiki/work-map/earlier.ts";
 import { testTempDirSync } from "../../test/temp-dir.ts";
 import path from "node:path";
 import { registerWikiAreasRoute, registerWikiWorkMapRoutes, WORK_MAP_REFRESH_COOLDOWN_MS } from "./wiki-work-map.ts";
@@ -207,6 +209,40 @@ describe("GET /api/wiki/work-map", () => {
     const s = setup({ readText: async (p) => (p === "/w/mimir/.work-map.json" ? JSON.stringify(map) : null) }, state);
     const body = await (await s.app.request("/api/wiki/work-map?wiki=mimir")).json();
     expect(body).toEqual({ wiki: "mimir", map, organizable: true, lastAttempt: { at: NOW, outcome: "refused", error: "cold" }, lastSuccessAt: NOW - 5 });
+  });
+
+  test("a work map carries the earlier list and its time; a list that cannot be read is earlierError beside the map", async () => {
+    const root = testTempDirSync(path.join(tmpdir(), "work-map-route-"));
+    const map = { version: 1, wiki: "mimir", runAtMs: NOW, model: "m", coverage: { sessionsSinceMs: 0, sessionsAsOfMs: 0, touchWindowDays: 28, activePages: 0, threads: 0, logEntries: 0, digestChars: 0, warnings: [] }, summary: "s", needsYou: [], themes: [], efforts: [], loose: [] };
+    const put = (name: string, text: string) => writeFileSync(path.join(root, name), text);
+    const get = async () => {
+      const s = setup({ readText: async (p) => (existsSync(p) ? readFileSync(p, "utf8") : null), readStored: readFileState, registry: () => [{ name: "mimir", root, source: "extra" } as never] });
+      return (await (await s.app.request("/api/wiki/work-map?wiki=mimir")).json()) as Record<string, unknown>;
+    };
+    const keys = async () => Object.keys(await get()).filter((k) => k.startsWith("earlier"));
+    put(".work-map.json", JSON.stringify(map));
+    expect(await keys()).toEqual([]);
+
+    const entries = [{ id: "pond", name: "Pond", state: "quiet", oneLine: "", pages: [{ id: "a.md", role: "plan", source: "map" }] }];
+    const list = { version: 1, entries, edges: [{ id: "living", from: [["b.md", "c.md"]] }, { id: "pond", from: [["a.md", "b.md"]] }] };
+    put(".work-map-earlier.json", JSON.stringify(list));
+    utimesSync(path.join(root, ".work-map-earlier.json"), 1_000, 1_000);
+    // Only an entry's own edges travel; the run's memory for living efforts stays home.
+    expect(await get()).toMatchObject({ map, earlierAt: 1_000_000, earlier: { version: 1, entries, edges: [list.edges[1]] } });
+
+    // A list with no entry is no list to the reader.
+    put(".work-map-earlier.json", JSON.stringify({ ...list, entries: [] }));
+    expect(await keys()).toEqual(["earlierAt"]);
+
+    put(".work-map-earlier.json", "{");
+    expect(await get()).toMatchObject({ map, earlierError: expect.stringContaining(".work-map-earlier.json does not parse") });
+    put(".work-map-earlier.copy.json", JSON.stringify(list));
+    expect(await keys()).toEqual(["earlierAt", "earlier"]);
+
+    // A themes map answers none of it.
+    put(".work-map.json", JSON.stringify({ version: 1, kind: "themes", wiki: "mimir", runAtMs: NOW, model: "m", coverage: { activeSources: 0, hubs: 0, driftHubs: 0, placed: 0, digestChars: 0, windowDays: 28, warnings: [] }, summary: "", needsYou: [], themes: [], efforts: [], retired: [], loose: [] }));
+    expect((await get()).map).not.toBeNull();
+    expect(await keys()).toEqual([]);
   });
 
   test("serves a themes map whole, never mapError; a themes map with a work shape is mapError", async () => {

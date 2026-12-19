@@ -87,8 +87,9 @@ export interface WikiPagesResponse {
   /** The work map's run time (`.work-map.json`), present only when the wiki has
    *  one: the start view then shows the Your work card instead of What's new.
    *  `kind` on a themes or areas map only (a string, so a later kind parses);
-   *  the work surfaces read it through `workSurfaceRunAt`, an areas map as none. */
-  workMap?: { runAt: number; kind?: string };
+   *  the work surfaces read it through `workSurfaceRunAt`, an areas map as none.
+   *  `earlierAt`: the time of a work map's earlier list, absent without one. */
+  workMap?: { runAt: number; kind?: string; earlierAt?: number };
   /** The wiki's `.wiki-reader.json` declares `workMap: {"kind": "areas"}` (plan
    *  `muninn-fag-wiki-areas`, P4): the rail draws its Areas section, with or
    *  without a map yet. Absent on the read slice. */

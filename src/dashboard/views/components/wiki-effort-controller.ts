@@ -15,7 +15,7 @@ import { focusKeySelector } from "./wiki-focus-key.ts";
 import { themeView } from "./wiki-theme-page.ts";
 import type { WorkMapGetBody } from "./wiki-work-card.ts";
 import { isThemeMap, type AnyWorkMap } from "../../../wiki/work-map/join.ts";
-import { adoptIfNewer, effortHrefFor as cacheEffortHref, getWorkMapCache, workMapFetchFor } from "./wiki-work-map-cache.ts";
+import { adoptIfNewer, currentWorkMap, effortHrefFor as cacheEffortHref, workMapFetchFor } from "./wiki-work-map-cache.ts";
 import type { WikiFilters, WikiListing } from "./wiki-filter.ts";
 import { workMapDoneSet } from "./wiki-start-cards.ts";
 import { statusPillHtml } from "./wiki-status-pills.ts";
@@ -140,7 +140,7 @@ function paintEffort(id: string, background: boolean): void {
   // status panes say theme.
   const head = () => ({ wiki: deps.WIKI(), startHref: deps.currentStartUrl(), id, themes: deps.workMapThemes() });
   const noMapConn = `<div class="wiki-ef-conn-empty">No ${deps.workMapThemes() ? "theme" : "work"} map.</div>`;
-  const paint = (map: AnyWorkMap) => {
+  const paint = ({ map, earlier }: WorkMapGetBody & { map: AnyWorkMap }) => {
     // A themes map draws the theme page (theme map P3) on the reader's clock,
     // so the run's week reads as running only while it has not ended.
     if (isThemeMap(map)) {
@@ -160,6 +160,7 @@ function paintEffort(id: string, background: boolean): void {
     }
     const view = effortView({
       map,
+      earlier,
       pages: deps.allPages(),
       id,
       wiki: deps.WIKI(),
@@ -177,9 +178,9 @@ function paintEffort(id: string, background: boolean): void {
     writeEffortPanes(wrap, effortStatusHtml(head(), "no-map"), noMapConn, background);
     return;
   }
-  const cached = getWorkMapCache();
-  if (cached?.runAt === runAt) {
-    paint(cached.body.map);
+  const cached = currentWorkMap();
+  if (cached) {
+    paint(cached.body);
     return;
   }
   if (!background) writeEffortPanes(wrap, effortStatusHtml(head(), "loading"), '<div class="wiki-ef-conn-empty">Loading…</div>', false);
@@ -193,7 +194,7 @@ function paintEffort(id: string, background: boolean): void {
         writeEffortPanes(wrap, effortStatusHtml(head(), "no-map"), noMapConn, background);
         return;
       }
-      paint(body.map);
+      paint({ ...body, map: body.map });
     })
     .catch((err: Error) => {
       if (!current()) return;

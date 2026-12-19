@@ -7,8 +7,10 @@
  *  - `GET /api/wiki/work-map?wiki=` reads `.work-map.json` (a work or themes
  *    map; an `areas` map answers `map: null`, as no work map) and adds
  *    `organizable` (this instance runs the loop for this wiki) and, on that
- *    instance, the last attempt and its error from the state file. A local
- *    read: no model call, no spawn.
+ *    instance, the last attempt and its error from the state file. A work map
+ *    also carries the earlier list (`earlier`, from `.work-map-earlier.json` or
+ *    its copy) and that file's time (`earlierAt`), or `earlierError` when neither
+ *    can be used; the map is served either way. A local read: no model call, no spawn.
  *  - `POST /api/wiki/work-map/refresh?wiki=[&force=1]` starts a run, or joins
  *    the one in flight, and answers 202 at once — a run can outlast Bun's 255 s
  *    `idleTimeout`, so the card polls the GET. It refuses with 403, before any
@@ -38,8 +40,10 @@ import { getWikiRegistry } from "../../wiki/registry-memo.ts";
 import { resolveWikiRequest } from "../../wiki/registry.ts";
 import { checkWorkMapPrs, disabledChecksBody } from "../../wiki/work-map/gh-check.ts";
 import { workMapRunDepsFor } from "../../wiki/work-map/loop.ts";
-import { startWorkMapRun, WIKI_READER_FILE, workMapOrganizable, workMapRunInFlight, type WorkMapRunDeps } from "../../wiki/work-map/run.ts";
+import { startWorkMapRun, storedReader, WIKI_READER_FILE, workMapOrganizable, workMapRunInFlight, type WorkMapRunDeps } from "../../wiki/work-map/run.ts";
 import { jiraBrowseUrlFromReaderText } from "../../wiki/work-map/areas-config.ts";
+import { readEarlierList, type EarlierList } from "../../wiki/work-map/earlier.ts";
+import { earlierTimeOf } from "../../wiki/work-map/listing.ts";
 import { readMapFile } from "../../wiki/work-map/map-file.ts";
 import { WORK_SURFACE_KINDS } from "../../wiki/work-map/kind.ts";
 import { parseQuestionTarget } from "../../utils/config-parsers.ts";
@@ -59,6 +63,13 @@ function resolve(c: Context, deps: WorkMapRunDeps) {
   return entry;
 }
 
+/** The list without the edges of an effort that has no entry: the run keeps
+ *  them, and nothing draws them. */
+function drawnEarlier(list: EarlierList): EarlierList {
+  const ids = new Set(list.entries.map((e) => e.id));
+  return { ...list, edges: list.edges.filter((e) => ids.has(e.id)) };
+}
+
 export function registerWikiWorkMapRoutes(
   app: Hono,
   config: Config,
@@ -69,6 +80,10 @@ export function registerWikiWorkMapRoutes(
     if (!c.req.query("wiki")?.trim()) return c.json({ error: "wiki is required" }, 400);
     const entry = resolve(c, deps);
     if (!entry) return c.json({ error: "no wiki configured for that name" }, 404);
+    // Before the map: the run writes the list first, so a list read here is at
+    // most older than the map, and the next listing's time then fetches again.
+    const earlierAt = await earlierTimeOf(entry.root);
+    const earlier = await readEarlierList(entry.root, storedReader(deps));
     const text = await deps.readText(path.join(entry.root, WORK_MAP_FILE));
     const stored = text === null ? null : readMapFile(text);
     // An areas map is no work map here: the card, rail and effort page read this GET.
@@ -78,6 +93,12 @@ export function registerWikiWorkMapRoutes(
       wiki: entry.name,
       map,
       ...(text !== null && stored === null ? { mapError: `${WORK_MAP_FILE} could not be read as a work map` } : {}),
+      ...(stored?.kind === "work"
+        ? {
+            ...(earlierAt !== null ? { earlierAt } : {}),
+            ...(!earlier.ok ? { earlierError: earlier.reason } : earlier.list.entries.length ? { earlier: drawnEarlier(earlier.list) } : {}),
+          }
+        : {}),
       organizable: org.ok,
     };
     if (!org.ok) body.organizableReason = org.reason;

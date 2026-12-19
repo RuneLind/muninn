@@ -21,9 +21,9 @@ import { followupFlagHtml, statusPillHtml } from "./wiki-status-pills.ts";
 import { canEditSeriesPage, seriesMenuBtnHtml } from "./wiki-series-menu.ts";
 import { workMapDoneSet, type IndexCoverage } from "./wiki-start-cards.ts";
 import { EFFORTS_OFF_TOGGLE_KEY, effortsOn, effortsToggleWords, parseRailTab, type RailTab } from "./wiki-effort-rail.ts";
-import { railDayLabelHtml, railEffortChipHtml, railElsewhereHtml, railLatestMoreHtml, railTabHeadHtml, railTabRowHtml } from "./wiki-rail-tabs-view.ts";
+import { railDayLabelHtml, railEarlierErrorHtml, railEffortChipHtml, railElsewhereHtml, railLatestMoreHtml, railTabHeadHtml, railTabRowHtml } from "./wiki-rail-tabs-view.ts";
 import { helpPopoverOpen, initEffortPopover, syncEffortPopover } from "./wiki-effort-popover.ts";
-import { effortHeadingHtml, effortProse, railEffortById, railEffortsThemes, railFoldsDrawn, setRailEfforts, setRailFoldsDrawn, treeGuidesHtml } from "./wiki-effort-heading.ts";
+import { earlierInHtml, effortHeadingHtml, effortProse, railEffortById, railEffortsThemes, railFoldsDrawn, setRailEarlierEfforts, setRailEfforts, setRailFoldsDrawn, treeGuidesHtml } from "./wiki-effort-heading.ts";
 import { chooseRailLens, railLanguage, railLens } from "./wiki-rail-lens.ts";
 import { firstSummarySentence, railHelpHtml, railLensControlsHtml } from "./wiki-rail-lens-view.ts";
 import { effortSeriesHtml, seriesCensusText, shelfLabelHtml, shelfRowHtml, shelfSeriesHtml } from "./wiki-series-shelf.ts";
@@ -134,7 +134,7 @@ import {
 import { JIRA_TRACKER_ID } from "../../../wiki/trackers/jira-id.ts";
 import { railListHtml } from "./wiki-provenance-view.ts";
 import { cullLabels, cullToggleText, railPool, RETIRED_TOGGLE_KEY, retiredRevealHtml } from "./wiki-cull-view.ts";
-import { effortHrefFor, getRailMapFailedAt, getWorkMapCache, railEffortsIndex } from "./wiki-work-map-cache.ts";
+import { currentWorkMap, effortHrefFor, getRailMapFailedAt, getWorkMapCache, railEarlierNow, railEffortsIndex } from "./wiki-work-map-cache.ts";
 import { areasRailSectionHtml, areasToggleWords, areasWikiOn, repaintArea } from "./wiki-areas-controller.ts";
 import { quizRailLinkSectionHtml } from "./wiki-quiz-controller.ts";
 import { getCurrentName, getRevealOnRender, getWorkMapRunAt, setRevealOnRender, type WorkFacts } from "./wiki-shell-state.ts";
@@ -925,6 +925,11 @@ export function renderList(cause: "storage" | "local" = "local"): void {
   workBounds = bounds;
   // The input assembly is `railInputFor` (`wiki-rail-input.ts`), shared with the
   // work replay.
+  // Built only when it can be used: the mode on, and no query (a search
+  // flattens every group).
+  const efforts = setRailEfforts(effortsGrouped() && !deps.filters.q.trim() ? railEffortsIndex(now, deps.allPages(), deps.withWiki, renderList) : null);
+  const earlier = efforts ? railEarlierNow(deps.allPages()) : null;
+  setRailEarlierEfforts(earlier?.earlier ?? null, earlier?.within ?? null);
   const railInput = railInputFor(
     {
       allPages: deps.allPages(),
@@ -932,9 +937,9 @@ export function renderList(cause: "storage" | "local" = "local"): void {
       activityWeights: deps.activityWeights(),
       workedGate: deps.workedGate(),
       work: deps.workFacts(),
-      // Built only when it can be used: the mode on, and no query (a search
-      // flattens every group).
-      efforts: setRailEfforts(effortsGrouped() && !deps.filters.q.trim() ? railEffortsIndex(now, deps.allPages(), deps.withWiki, renderList) : null),
+      efforts,
+      earlier,
+      earlierError: !!efforts && !!currentWorkMap()?.body.earlierError,
       // X1: a failed GET is not retried for this run time, so the rail draws
       // Work threads instead of waiting for it.
       effortMapFailed: getWorkMapRunAt() !== null && getRailMapFailedAt() === getWorkMapRunAt(),
@@ -1031,6 +1036,10 @@ export function renderList(cause: "storage" | "local" = "local"): void {
       html += railElsewhereHtml(entry, tabsThemes);
       return;
     }
+    if (entry.kind === "earlier-error") {
+      html += railEarlierErrorHtml(entry);
+      return;
+    }
     if (entry.kind === "day") {
       html += railDayLabelHtml(entry);
       return;
@@ -1101,6 +1110,10 @@ export function renderList(cause: "storage" | "local" = "local"): void {
     }
     if (entry.kind === "shelf-label") {
       html += shelfLabelHtml(entry);
+      return;
+    }
+    if (entry.kind === "earlier-in") {
+      html += earlierInHtml(entry, forcedOpenWhy("group"));
       return;
     }
     if (entry.kind === "group" && entry.inEffort) {
@@ -1404,7 +1417,7 @@ export function renderList(cause: "storage" | "local" = "local"): void {
       // The Stale check's two numbers (PR 2b, D26), off the summary route.
       deps.railStaleBadge(p.relPath) +
       // A Latest row's effort (rail tabs PR 1): a chip that opens it in the first tab.
-      (entry.effortChip ? railEffortChipHtml(entry.effortChip) : "") +
+      (entry.effortChip ? railEffortChipHtml(entry.effortChip, entry.effortChipEarlier) : "") +
       chipSlot;
     const sub = subItems ? `<div class="wiki-list-sub">${subItems}</div>` : "";
     html +=
@@ -1487,6 +1500,8 @@ export function renderList(cause: "storage" | "local" = "local"): void {
     // An open sub-effort's body (rail tabs PR 1): its root element gets
     // `in-sub`, which indents it with the sub-effort's heading.
     if ("inSub" in entry && entry.inSub) html = html.slice(0, at) + html.slice(at).replace('class="', 'class="in-sub ');
+    // …and what «Earlier in this effort» draws one step further (PR 2).
+    if ("inEarlier" in entry && entry.inEarlier) html = html.slice(0, at) + html.slice(at).replace('class="', 'class="in-earlier ');
   });
   // Scroll restore lives HERE, not at the refresh call site (the `renderBacklog`
   // precedent): every deferred-apply path ends in its caller's own renderList, so
@@ -1569,21 +1584,23 @@ function showRailTab(tab: RailTab): void {
   if (listEl) listEl.scrollTop = 0;
 }
 
-/** A Latest row's effort chip: the Efforts tab, that effort's fold opened
+/** A Latest row's effort chip: the tab that draws the effort, its fold opened
  *  (the reader's own stored key, as a click on its heading writes it), its
- *  heading at the top of the list and focused. */
-function jumpToEffort(id: string): void {
+ *  heading at the top of the list and focused. `within`: the page is under
+ *  that effort's «Earlier in this effort», which opens too. */
+function jumpToEffort(id: string, tab: RailTab, within: boolean): void {
   if (!id) return;
-  showRailTab("efforts");
+  showRailTab(tab);
   const head = () => document.querySelector<HTMLElement>(`#wikiList .wiki-list-group.effort[data-effort="${CSS.escape(id)}"]`);
-  const fold = head()?.querySelector<HTMLElement>(".wiki-effort-fold");
-  if (fold && head()!.classList.contains("folded") && !fold.hasAttribute("disabled")) {
-    const key = fold.getAttribute("data-fold-key");
-    if (key) {
-      openFolds = toggleFolded(deps.WIKI(), key);
-      renderList();
-    }
-  }
+  const openFold = (group: HTMLElement | null): void => {
+    const fold = group?.querySelector<HTMLElement>("[data-fold-key]");
+    const key = fold?.getAttribute("data-fold-key");
+    if (!key || !group!.classList.contains("folded") || fold!.hasAttribute("disabled")) return;
+    openFolds = toggleFolded(deps.WIKI(), key);
+    renderList();
+  };
+  openFold(head());
+  if (within) openFold(document.querySelector<HTMLElement>(`#wikiList [data-earlier-in="${CSS.escape(id)}"]`));
   const listEl = document.getElementById("wikiList");
   const h = head();
   if (!listEl || !h) return;
@@ -2066,7 +2083,7 @@ export function registerRail(): void {
     const effortJump = target.closest<HTMLElement>("[data-rail-effort-jump]");
     if (effortJump) {
       e.preventDefault();
-      jumpToEffort(effortJump.getAttribute("data-rail-effort-jump") ?? "");
+      jumpToEffort(effortJump.getAttribute("data-rail-effort-jump") ?? "", effortJump.dataset.jumpTab === "earlier" ? "earlier" : "efforts", effortJump.hasAttribute("data-jump-within"));
       return;
     }
     // A Pick up row (plan `muninn-wiki-pick-up`): reveal its page in the card

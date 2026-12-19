@@ -7,8 +7,8 @@
  * so it passes alone (`-t`) as well as in order.
  */
 import { afterAll, describe, expect, test } from "bun:test";
-import { adoptIfNewer, effortHrefFor, getRailMapFailedAt, getWorkMapCache, headCardMap, railEffortsIndex, workMapFetchFor } from "./wiki-work-map-cache.ts";
-import { getWorkMapRunAt, setWorkMapRunAt } from "./wiki-shell-state.ts";
+import { adoptIfNewer, effortHrefFor, getRailMapFailedAt, getWorkMapCache, headCardMap, railEarlierNow, railEffortsIndex, workMapFetchFor } from "./wiki-work-map-cache.ts";
+import { getWorkMapEarlierAt, getWorkMapRunAt, setWorkMapRunAt } from "./wiki-shell-state.ts";
 import type { WikiFilters, WikiListing } from "./wiki-filter.ts";
 import type { WorkMapGetBody } from "./wiki-work-card.ts";
 
@@ -203,5 +203,59 @@ describe("wiki-work-map-cache", () => {
     expect(getRailMapFailedAt()).toBe(920);
     expect(headCardMap(withWiki, () => {})).toBeNull();
     expect(gets).toHaveLength(1);
+  });
+
+  const earlier = (page: string) => ({ version: 1, entries: [{ id: "old", name: "Old", state: "quiet", oneLine: "", pages: [{ id: page, role: "plan", source: "map" }] }], edges: [] });
+  const TWO_PAGES = [...PAGES, { relPath: "plans/b.mdx", name: "b", title: "B", type: "plan" }] as unknown as WikiListing[];
+
+  test("the earlier list's time moving alone fetches again and redraws from the new list", async () => {
+    let body: object = { map: mapAt(1000), earlierAt: 5, earlier: earlier("plans/b.mdx") };
+    serve(() => Response.json(body));
+    let repaints = 0;
+    const ask = () => railEffortsIndex(1, TWO_PAGES, withWiki, () => repaints++);
+    setWorkMapRunAt(1000, 5);
+    expect(ask()).toBeNull();
+    await settle();
+    await settle();
+    expect(ask()).not.toBeNull();
+    expect([...railEarlierNow(TWO_PAGES)!.earlier.keys()]).toEqual(["plans/b.mdx"]);
+    expect(gets).toHaveLength(1);
+    body = { map: mapAt(1000), earlierAt: 6 };
+    setWorkMapRunAt(1000, 6);
+    expect(ask()).toBeNull();
+    expect(railEarlierNow(TWO_PAGES)).toBeNull();
+    await settle();
+    await settle();
+    expect(ask()).not.toBeNull();
+    expect(railEarlierNow(TWO_PAGES)).toBeNull();
+    expect([gets.length, repaints]).toEqual([2, 2]);
+  });
+
+  test("a failed GET latches for those two times: the earlier time moving tries again", async () => {
+    serve(() => new Response("{}", { status: 500 }));
+    setWorkMapRunAt(1100, 5);
+    railEffortsIndex(1, PAGES, withWiki, () => {});
+    await settle();
+    await settle();
+    expect(getRailMapFailedAt()).toBe(1100);
+    setWorkMapRunAt(1100, 6);
+    expect(getRailMapFailedAt()).toBeNull();
+    railEffortsIndex(1, PAGES, withWiki, () => {});
+    expect(gets).toHaveLength(2);
+    await settle();
+    await settle();
+  });
+
+  test("a map adopted from the card's ↻ brings its own earlier time and list, with no second GET", () => {
+    serve(() => new Response("{}", { status: 500 }));
+    setWorkMapRunAt(1200, 5);
+    expect(adoptIfNewer({ map: mapAt(1300), earlierAt: 9, earlier: earlier("plans/b.mdx") } as unknown as WorkMapGetBody)).toBe(true);
+    expect([getWorkMapRunAt(), getWorkMapEarlierAt()]).toEqual([1300, 9]);
+    expect(railEffortsIndex(1, TWO_PAGES, withWiki, () => {})).not.toBeNull();
+    expect(railEarlierNow(TWO_PAGES)!.earlier.get("plans/b.mdx")?.id).toBe("old");
+    expect(gets).toEqual([]);
+    // One with no list clears the time it replaces.
+    expect(adoptIfNewer({ map: mapAt(1400) } as WorkMapGetBody)).toBe(true);
+    expect(getWorkMapEarlierAt()).toBeNull();
   });
 });
