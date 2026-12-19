@@ -3087,7 +3087,7 @@ export function buildRail(input: RailInput): RailModel {
       chip === "none"
         ? `${noEffort.length} ${noEffort.length === 1 ? "page" : "pages"} in no effort`
         : chip === "preview"
-        ? `${previewed?.length ?? 0} ${previewed?.length === 1 ? "effort" : "efforts"} in the preview`
+        ? `${previewed?.length ?? 0} in the preview`
         : chip !== "all"
         ? `${chipFolds.length} ${chip === "finished" ? "finished" : chipFolds.length === 1 ? "open end" : "open ends"}`
         : t === "earlier" && (past || chips)

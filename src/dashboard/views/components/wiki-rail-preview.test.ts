@@ -144,7 +144,7 @@ describe("under the chip", () => {
     expect(heads(m)).toEqual([["moss", true, 3], ["heap", true, 10], ["shed", false, 1], ["pond", false, 1]]);
     expect(of(m, "preview-effort").every((e) => !e.folded)).toBe(true);
     expect(rels(m).filter((r) => /fish|pond|rake|shed/.test(r))).toEqual([]);
-    expect(m.entries[0]).toMatchObject({ label: "4 efforts in the preview" });
+    expect(m.entries[0]).toMatchObject({ label: "4 in the preview" });
   });
 
   test("a tree in both lenses, with no cut: more than 8 pages under one heading", () => {
