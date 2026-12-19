@@ -265,6 +265,7 @@ The collection path must send **compact one-liners** (`compactTweetText`), not f
 
 ### Dedup
 
+- In item mode (see Alert digests) a picked post is `x-item:{tweetId}`, with no content hash
 - Tweet IDs tracked as `tw:{tweetId}` in `lastNotifiedIds` (shared rolling window, max 600)
 - `trackingIds` on `WatcherAlert` — runner persists these alongside the alert ID
 - The alert ID `x-digest-{timestamp}` is always unique (never deduped by ID), but individual tweet IDs in `trackingIds` prevent re-processing
@@ -431,7 +432,14 @@ Off unless the bot's `config.json` has `alertDigest.slots`. With it on, `alertRo
 | `now-silent` | an X or Anthropic row with `interval_ms` of 7 days or more, sent whole without sound; with sound when a dead-source alert goes out in the same message |
 | `held` | everything else: a row in `held_alerts`, no Telegram message and no `messages` row |
 
-`runWatchers` stores the held alerts before it sends the others. When storing fails, all go out at once in one message. When the at-once send fails, the run fails as before, but its held and silent alerts stay recorded as notified, by id and `trackingIds` only: the model rewords mails, so an unsent one can get a held one's content hash on the next run. Those ids are written right after the hold (`recordNotifiedIds`), before the send, so a run that is cut does not hold or send them again. The exception is an X row with `dedupByTweetId: false`: its block has a new id each run, so its posts are held a second time. A row with `slackChannels` posts its held alerts to Slack right after those ids are written, and the others after their Telegram send, so a mixed run gives two Slack messages. When the at-once send fails, Slack has only the held alerts until the run that delivers the rest. Nothing is posted in quiet hours, except by a forced run.
+`runWatchers` stores the held alerts before it sends the others. When storing fails, all go out at once in one message. When the at-once send fails, the run fails as before, but its held and silent alerts stay recorded as notified, by id and `trackingIds` only: the model rewords mails, so an unsent one can get a held one's content hash on the next run. Those ids are written right after the hold (`recordNotifiedIds`), before the send, so a run that is cut does not hold or send them again. The exception is an X row with `dedupByTweetId: false` whose answer is held as one block: the block has a new id each run, so its posts are held a second time. A row with `slackChannels` posts its held alerts to Slack right after those ids are written, and the others after their Telegram send, so a mixed run gives two Slack messages. When the at-once send fails, Slack has only the held alerts until the run that delivers the rest. Nothing is posted in quiet hours, except by a forced run.
+
+**Item mode** (`itemMode` in `alert-route.ts`, `digest-items.ts`): an X row and the daily Anthropic digest then hand over each post they pick as an alert of its own, so it gets its own line. Not in a forced run, on a weekly row or on a row with `slackChannels`; Anthropic Highlights already did. `DEFAULT_X_ITEM_PROMPT` / `DEFAULT_ANTHROPIC_ITEM_PROMPT` replace the row's own `config.prompt`. The model answers with at most 5 `{n, headline}`; code looks `n` up in the list the prompt showed (`FetchResult.listed`, for X after amplification and the `topN` slice) and supplies the link and the X score.
+
+- Ids: `x-item:<post id>` for X, the candidate's own id for Anthropic. A picked post's `tw:` id rides on its own alert and the rest on one silent alert, so a post neither queued nor sent is offered again. A picked Anthropic doc or blog post is not: its snapshot has moved by then.
+- A row with `dedupByTweetId: false` leaves out posts with an `x-item:` id in `lastNotifiedIds`. Its `tw:` ids filter nothing, so a post seen and not picked stays a candidate.
+- An empty list, or `SKIP`, records the batch and counts as `ok` for `x:digest`. A blank answer, or one whose numbers are all outside the list, is a failure: nothing is held or recorded. Any other answer that is not a list is held as one block, with the ids of today's digest alert.
+- `[]` inside prose is read as an empty list only on a line of its own beside one line without a link or a bracket: an empty list silences the batch for good, a block costs one dull line.
 
 `runSchedulerTick` asks `hasDigestWork` on every tick of every bot, also without the switch, and calls `sendDueDigests` after the tasks and goals and before the watchers. After a step with work it reads the due watchers again, because a later tick may have run them. Per owner:
 

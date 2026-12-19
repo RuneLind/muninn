@@ -16,7 +16,8 @@ import { checkYouTubeDiscovery } from "./youtube-discovery.ts";
 import { shouldSkipWikiDraftingRun } from "./wiki-drafting.ts";
 import { markRunHealth, handleWatcherFailure } from "./run-health.ts";
 import { HEALTH_ALERT_SOURCE } from "./source-health.ts";
-import { alertRoute, digestSlots } from "./alert-route.ts";
+import { alertRoute, digestSlots, itemMode } from "./alert-route.ts";
+import { X_ITEM_ID_PREFIX } from "./digest-items.ts";
 import { holdAlerts } from "../db/held-alerts.ts";
 // Moved to a leaf module so `run-health.ts` can format an escalation without
 // importing this file (and with it every checker). Re-exported: `runner.ts` has
@@ -320,6 +321,9 @@ export function contentHash(alert: WatcherAlert): string | null {
  * hash adds nothing but the false drop. The type list is deliberately NOT extended with
  * `x`: `x-digest-${Date.now()}` is per-run unique, so content-hash is the only thing
  * catching a re-summarised identical digest there.
+ *
+ * An X post handed over as its own alert (`x-item:<post id>`) skips the hash too: its id is a
+ * complete key, also when another post names the same people.
  */
 export function dedupContentHash(
   watcherType: WatcherType,
@@ -331,7 +335,8 @@ export function dedupContentHash(
     watcherType === "wiki-linter" ||
     watcherType === "wiki-committer" ||
     watcherType === "consolidation-gardener";
-  if (skipForType || alert.source === HEALTH_ALERT_SOURCE) return null;
+  const isXItem = watcherType === "x" && alert.id.startsWith(X_ITEM_ID_PREFIX);
+  if (skipForType || isXItem || alert.source === HEALTH_ALERT_SOURCE) return null;
   return contentHash(alert);
 }
 
@@ -1014,9 +1019,9 @@ async function dispatchChecker(
     case "news":
       return await checkers.checkNews(watcher);
     case "x":
-      return await checkers.checkX(watcher, botName, telemetry);
+      return await checkers.checkX(watcher, botName, telemetry, itemMode(watcher, botConfig));
     case "anthropic":
-      return await checkers.checkAnthropic(watcher, telemetry);
+      return await checkers.checkAnthropic(watcher, telemetry, itemMode(watcher, botConfig));
     case "wiki-gardener":
       // The gardener needs the full BotConfig (wikiDir, connector, gardener block)
       // for executeOneShot — passed through instead of re-running bot discovery.

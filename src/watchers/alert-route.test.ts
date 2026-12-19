@@ -1,7 +1,7 @@
 /** The route of each alert and the slot times: pure, on invented values. */
 import { describe, expect, spyOn, test } from "bun:test";
 import type { ScheduledTask, Watcher, WatcherAlert, WatcherType } from "../types.ts";
-import { alertRoute, digestSlots, type AlertRoute } from "./alert-route.ts";
+import { alertRoute, digestSlots, itemMode, type AlertRoute } from "./alert-route.ts";
 import { briefingFollows, latestSlot, startOfLocalDay } from "./digest-slots.ts";
 import { checkNews } from "./news.ts";
 import { HEALTH_ALERT_SOURCE } from "./source-health.ts";
@@ -34,6 +34,26 @@ describe("alertRoute", () => {
 
   test("the switch is off without a key and with an empty slot list", () => {
     expect([digestSlots({}), digestSlots({ alertDigest: { slots: [] } }), digestSlots({ alertDigest: { slots: ["08:00"] } })]).toEqual([null, null, ["08:00"]]);
+  });
+});
+
+describe("itemMode", () => {
+  const daily = { intervalMs: 24 * HOUR };
+  const cases: [string, Partial<Watcher>, boolean][] = [
+    ["an X row", { type: "x", intervalMs: 2 * HOUR }, true],
+    ["a daily Anthropic digest", { type: "anthropic", ...daily, config: { digest: true } }, true],
+    ["Anthropic Highlights, the gate path", { type: "anthropic", ...daily, config: { gate: true } }, false],
+    ["a weekly X digest", { type: "x", intervalMs: WEEK }, false],
+    ["a weekly Anthropic digest", { type: "anthropic", intervalMs: WEEK, config: { digest: true } }, false],
+    ["Run now", { type: "x", ...daily, forceNextRun: true }, false],
+    ["a Slack mirror", { type: "x", ...daily, config: { slackChannels: ["C0123456789"] } }, false],
+    ["an empty Slack list", { type: "x", ...daily, config: { slackChannels: [] } }, true],
+    ["mail", { type: "email", ...daily, config: { digest: true } }, false],
+  ];
+  test.each(cases)("%s", (_, over, items) => {
+    const watcher = { config: {}, forceNextRun: false, ...over } as Watcher;
+    expect(itemMode(watcher, { alertDigest: { slots: ["08:00"] } })).toBe(items);
+    expect(itemMode(watcher, {})).toBe(false);
   });
 });
 
