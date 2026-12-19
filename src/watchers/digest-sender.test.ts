@@ -920,29 +920,41 @@ describe("a write whose query never settles", () => {
   let botName = "hangbot0";
   let logged: string[];
   let restore: (() => void)[];
-  /** The waits of a minute or so that the step has started; the pool's own are shorter or 30 minutes. */
-  let limits: (() => void)[];
+  /** The step's running timers of a minute or so, on a clock of their own; the pool's are shorter or 30 minutes. */
+  let limits: Map<unknown, { due: number; fire: () => void }>;
+  let elapsed: number;
   beforeEach(async () => {
     botName = `hangbot${Number(botName.slice(7)) + 1}`;
     logged = [];
-    limits = [];
+    limits = new Map();
+    elapsed = 0;
     await logInto(logged);
     const real = globalThis.setTimeout;
     const spy = spyOn(globalThis, "setTimeout").mockImplementation(((fn: (...a: unknown[]) => void, ms?: number, ...args: unknown[]) => {
-      if (ms && ms >= 30_000 && ms <= 900_000) limits.push(() => fn(...args));
-      return real(fn, ms, ...args);
+      const timer = real(fn, ms, ...args);
+      if (ms && ms >= 30_000 && ms <= 900_000) limits.set(timer, { due: elapsed + ms, fire: () => fn(...args) });
+      return timer;
     }) as typeof setTimeout);
+    const realClear = globalThis.clearTimeout;
+    const clears = spyOn(globalThis, "clearTimeout").mockImplementation(((timer: Parameters<typeof clearTimeout>[0]) => {
+      limits.delete(timer);
+      realClear(timer);
+    }) as typeof clearTimeout);
     // Again: an earlier test may have put the real one back.
     const quick = spyOn(Bun, "sleep").mockImplementation(() => sleep(0));
-    restore = [() => spy.mockRestore(), () => quick.mockRestore()];
+    restore = [() => spy.mockRestore(), () => clears.mockRestore(), () => quick.mockRestore()];
   });
   afterEach(async () => {
     for (const r of restore.reverse()) r();
     await reset();
   });
+  const pass = (ms: number) => {
+    elapsed += ms;
+    for (const [timer, { due, fire }] of [...limits]) if (due <= elapsed && limits.delete(timer)) fire();
+  };
   /** Without the limit the step would stay here for good. */
   const limitPasses = async (step: Promise<unknown>) => {
-    for (const passes of limits.splice(0)) passes();
+    pass(60_000);
     await Promise.race([step, sleep(200)]);
   };
   /** The next call of `name` hangs until `comes()` lets it through to the database, late. */
@@ -970,7 +982,7 @@ describe("a write whose query never settles", () => {
   const mine = (at: string) => tick(june(10, at), bot({ name: botName }));
   const berths = () => sent.flatMap((s) => [...s.text.matchAll(/Berth (\w+)/g)].map((m) => m[1]));
   const notices = () => sent.filter((s) => s.text.includes("not delivered")).length;
-  const givenUp = () => logged.filter((l) => /^Could not .*given up/.test(l));
+  const unanswered = () => logged.filter((l) => /^Could not .*not answered/.test(l));
   /** While the write hangs: new alerts for its owner, another owner and another bot, and a tick of both bots. */
   const meanwhile = async () => {
     await hold(june(10, "07:31"), ["a2"], { botName });
@@ -993,12 +1005,12 @@ describe("a write whose query never settles", () => {
       const first = mine("08:00");
       await hung.asked;
       await meanwhile();
-      expect([berths(), givenUp()]).toEqual([[...before, "b1", "c1"], []]);
+      expect([berths(), unanswered()]).toEqual([[...before, "b1", "c1"], []]);
 
       await limitPasses(first);
       await mine("08:02");
       expect(berths()).toEqual([...before, "b1", "c1", "a2"]);
-      expect(givenUp()).toEqual([expect.stringContaining("not answered")]);
+      expect(unanswered()).toEqual([expect.stringContaining("not answered")]);
 
       // The sweep runs again: a claim that was never closed fails, with one notice, and is not sent again.
       restore.push(tenMinutesPass());
@@ -1014,7 +1026,7 @@ describe("a write whose query never settles", () => {
       // The digest that arrived is stored once, if late; a refused one never is.
       expect((await stored()).filter((m) => m.content.includes("Berth a1")).length).toBe(before.length);
       if (!lost) expect((await rows())[0]!.message_id).not.toBeNull();
-      expect(givenUp().length).toBe(1);
+      expect(unanswered().length).toBe(1);
     });
   }
 
@@ -1028,13 +1040,13 @@ describe("a write whose query never settles", () => {
       const first = mine("08:00");
       await hung.asked;
       await meanwhile();
-      expect([berths(), notices(), givenUp()]).toEqual([["b1", "c1"], refusal ? 0 : 1, []]);
+      expect([berths(), notices(), unanswered()]).toEqual([["b1", "c1"], refusal ? 0 : 1, []]);
 
       await limitPasses(first);
       await sleep(5); // the reservation has run out
       await mine("08:02");
       expect(berths()).toEqual(["b1", "c1", "a2"]);
-      expect(givenUp()).toEqual([expect.stringContaining("not answered")]);
+      expect(unanswered()).toEqual([expect.stringContaining("not answered")]);
       expect(notices()).toBe(1);
       const [settled] = await rows();
       expect(settled!.notice_done_at).not.toBeNull();
@@ -1062,7 +1074,7 @@ describe("a write whose query never settles", () => {
     expect(activity.filter((a) => a.startsWith("error:"))).toEqual([1, 2].map((n) => `error: ${n} alert(s) were not delivered: notice sent`));
   });
 
-  test("a write that fails after it was given up is not logged as one to be tried again", async () => {
+  test("an error after the limit: the write is tried again, and the digest is closed", async () => {
     await hold(june(10, "07:30"), ["a1"], { botName });
     const asked = Promise.withResolvers<void>();
     const broken = Promise.withResolvers<never>();
@@ -1074,39 +1086,38 @@ describe("a write whose query never settles", () => {
     broken.reject(new Error("invented: connection lost"));
     for (let i = 0; i < 100 && close.mock.calls.length < 4; i++) await sleep(5);
     await sleep(10);
-    expect(close).toHaveBeenCalledTimes(4);
-    expect(logged).toEqual([expect.stringContaining("given up: the database has not answered")]);
+    close.mockRestore();
+    for (const clock of ["08:01", "08:02"]) await mine(clock);
+    expect([berths(), notices(), (await states()).map((s) => s.slice(0, 3)), (await stored()).length]).toEqual([["a1"], 0, [["a1", true, false]], 1]);
+    expect(logged).toEqual([expect.stringContaining("not answered"), expect.stringContaining("will try again")]);
   });
 
-  test("a row that stays locked in the database: the bot goes on, and the digest is closed when the lock goes", async () => {
+  for (const refusal of [null, 502]) {
+    test(`tries that each fail within the limit, over a minute in all, wait for the next tick (${refusal ?? "sent"})`, async () => {
+      await hold(june(10, "07:30"), ["a1"], { botName });
+      if (refusal) refusals = [refused(refusal)];
+      const away = spyOn(heldAlerts, refusal ? "releaseHeldAlerts" : "markHeldAlertsSent").mockImplementation(async () => {
+        pass(25_000);
+        await sleep(0);
+        throw new Error("invented: connect timeout");
+      });
+      restore.push(() => away.mockRestore());
+      await mine("08:00");
+      await sleep(10);
+      expect([away.mock.calls.length, limits.size, logged.filter((l) => l.startsWith("Could not"))]).toEqual([4, 0, [expect.stringContaining("will try again")]]);
+      away.mockRestore();
+      restore.push(tenMinutesPass());
+      for (const clock of ["08:12", "08:13"]) await mine(clock);
+      expect([berths(), notices(), (await states()).map((s) => s.slice(0, 3))]).toEqual([["a1"], 0, [["a1", true, false]]]);
+    });
+  }
+
+  test("a write that is answered leaves no timer behind", async () => {
     await hold(june(10, "07:30"), ["a1"], { botName });
-    const lock = { held: Promise.withResolvers<void>(), free: Promise.withResolvers<void>() };
-    let holder!: Promise<unknown>;
-    const locking = {
-      sendMessage: async () => {
-        holder = getDb().begin(async (tx) => {
-          await tx`SELECT 1 FROM held_alerts WHERE alert_id = 'a1' FOR UPDATE`;
-          lock.held.resolve();
-          await lock.free.promise;
-        });
-        await lock.held.promise;
-        return { message_id: 900 };
-      },
-    } as unknown as Api;
-    const first = sendDueDigests(locking, bot({ name: botName }), () => june(10, "08:00"));
-    for (let i = 0; i < 100 && !holder; i++) await sleep(5);
-    await sleep(30); // the close now waits for the row
-    await hold(june(10, "07:31"), ["a2"], { botName });
-    await limitPasses(first);
-    restore.push(tenMinutesPass());
-    await Promise.race([mine("08:12"), sleep(500)]);
-    const during = berths();
-    lock.free.resolve();
-    await holder;
-    for (let i = 0; i < 100 && (await stored()).length < 2; i++) await sleep(10);
-    await mine("08:13");
-    expect(during).toEqual(["a2"]);
-    expect([(await states()).map((s) => s.slice(0, 3)), notices()]).toEqual([[["a1", true, false], ["a2", true, false]], 0]);
+    const timers = spyOn(globalThis, "setTimeout");
+    restore.push(() => timers.mockRestore());
+    await mine("08:00");
+    expect([timers.mock.calls.filter(([, ms]) => ms === 60_000).length, limits.size]).toEqual([3, 0]); // close, store, link
   });
 });
 

@@ -496,26 +496,18 @@ describe("the failure notice's rows", () => {
   });
 });
 
-describe("a row another session keeps locked is left for the next caller", () => {
-  const takers: Record<string, { state: string; take: () => Promise<number> }> = {
-    claim: { state: "claimed_at = NULL", take: async () => (await claim()).length },
-    "the stale sweep": { state: "claimed_at = now()", take: () => failStaleHeldAlerts(BOT, -MIN) },
-    "the notice's reservation": { state: "failed_at = now()", take: async () => (await reserveFailureNotice(BOT, "u1", MIN, 5)).rows.length },
-  };
-  for (const [name, { state, take }] of Object.entries(takers)) {
-    test(name, async () => {
-      await holdAlerts(await source(), ["locked", "free"].map((id) => alert(id)));
+test("two callers at once: one takes every row, in the claim, the stale sweep and the notice's reservation", async () => {
+  const takers: [string, () => Promise<number>][] = [
+    ["claimed_at = NULL, failed_at = NULL", async () => (await claim()).length],
+    ["claimed_at = now(), failed_at = NULL", () => failStaleHeldAlerts(BOT, -MIN)],
+    ["claimed_at = NULL, failed_at = now(), retry_at = NULL", async () => (await reserveFailureNotice(BOT, "u1", MIN, 99)).rows.length],
+  ];
+  await holdAlerts(await source(), Array.from({ length: 12 }, (_, k) => alert(`s${k}`)));
+  for (const [state, take] of takers) {
+    for (let round = 0; round < 25; round++) {
       await getDb().unsafe(`UPDATE held_alerts SET ${state}`);
-      let pending!: Promise<number>;
-      const during = await getDb().begin(async (tx) => {
-        await tx`SELECT 1 FROM held_alerts WHERE alert_id = 'locked' FOR UPDATE`;
-        pending = take();
-        return Promise.race([pending, Bun.sleep(300).then(() => "waits for the lock")]);
-      });
-      await pending;
-      expect(during).toBe(1);
-      expect(await take()).toBe(1);
-    });
+      expect((await Promise.all([take(), take()])).sort((a, b) => a - b)).toEqual([0, 12]);
+    }
   }
 });
 

@@ -122,9 +122,8 @@ export async function listOwnersWithDueAlerts(botName: string, before: number): 
   return rows.map((r) => r.user_id as string);
 }
 
-/** Take every claimable row queued before `before`, oldest first. A row another session has locked is
- *  left for the next call, here and in the two other queries that take rows: waiting for a lock that
- *  stays would stop the bot, and each tick would leave one more pooled connection waiting. */
+/** Take every claimable row queued before `before`, oldest first. A second caller waits
+ *  for the row lock, then sees `claimed_at` set and leaves the row: one of them gets the whole digest. */
 export async function claimHeldAlerts(botName: string, userId: string, before: number): Promise<ClaimedAlert[]> {
   const sql = getDb();
   // The database clock, never the caller's slot time: a row claimed twice for one slot gets two claims.
@@ -132,7 +131,7 @@ export async function claimHeldAlerts(botName: string, userId: string, before: n
     WITH due AS (
       SELECT id FROM held_alerts
       WHERE bot_name = ${botName} AND user_id = ${userId} AND ${claimable(before)}
-      ORDER BY id FOR UPDATE SKIP LOCKED
+      ORDER BY id FOR UPDATE
     ), claimed AS (
       UPDATE held_alerts h SET claimed_at = date_trunc('milliseconds', now())
       FROM due WHERE h.id = due.id
@@ -209,7 +208,7 @@ export async function failStaleHeldAlerts(botName: string, maxAgeMs: number): Pr
       SELECT id FROM held_alerts
       WHERE bot_name = ${botName} AND claimed_at < now() - make_interval(secs => ${maxAgeMs / 1000})
         AND sent_at IS NULL AND failed_at IS NULL
-      ORDER BY id FOR UPDATE SKIP LOCKED
+      ORDER BY id FOR UPDATE
     )
     UPDATE held_alerts h SET failed_at = date_trunc('milliseconds', now()),
       last_error = 'claimed, but the send never reported back'
@@ -263,7 +262,7 @@ export async function reserveFailureNotice(botName: string, userId: string, forM
   const sql = getDb();
   const taken = await sql`
     WITH due AS (
-      SELECT id FROM held_alerts WHERE bot_name = ${botName} AND user_id = ${userId} AND ${noticeDue()} ORDER BY id FOR UPDATE SKIP LOCKED
+      SELECT id FROM held_alerts WHERE bot_name = ${botName} AND user_id = ${userId} AND ${noticeDue()} ORDER BY id FOR UPDATE
     )
     UPDATE held_alerts h SET notice_attempts = LEAST(h.notice_attempts + 1, ${maxAttempts}),
       notice_done_at = CASE WHEN h.notice_attempts >= ${maxAttempts} THEN now() END,
