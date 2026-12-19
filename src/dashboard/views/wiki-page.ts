@@ -753,6 +753,10 @@ function buildWikiPageCss(): string {
     .wiki-earlier-chip[aria-pressed="true"] { color: var(--text-primary); font-weight: 600; border-color: var(--accent); }
     .wiki-earlier-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
     .wiki-rail-earlier-error { padding: 6px 12px; font-size: 12px; color: var(--tone-warn); }
+    /* A preview of the run over the rest: its line, and «new» on a heading. */
+    .wiki-rail-preview-line { padding: 2px 12px 6px; font-size: 12px; line-height: 1.4; color: var(--text-secondary); }
+    .wiki-rail-preview-line.broken { color: var(--tone-warn); }
+    .wiki-preview-new { color: var(--tone-good); }
     /* A page row is two lines: line one is type icon · title · ★+age, and the
        META LINE under the title (\`.wiki-list-sub\`) carries the status pill, ✋,
        ⚑, the group chip and NEW. The title gets line one's width less the age,

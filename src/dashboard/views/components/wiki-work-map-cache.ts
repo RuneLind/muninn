@@ -1,28 +1,28 @@
 /**
  * The one work-map cache the Your work card, the rail and the effort page
- * share, keyed on the listing's run time and the earlier list's time (either
- * one moving fetches again), and the rail's effort index (P4) built from it.
+ * share, keyed on the listing's run time, the earlier list's time and a
+ * preview's (any one moving fetches again), and the rail's effort index (P4) built from it.
  * DOM-free, and it imports neither the rail nor the effort controller: the rail reads it directly instead of through `RailDeps`, and
  * a repaint arrives as a callback (mimir plan muninn-wiki-browser-split,
  * follow-up). This module is the cache's only writer.
  */
 import type { WorkMapGetBody } from "./wiki-work-card.ts";
 import type { AnyWorkMap } from "../../../wiki/work-map/join.ts";
-import { railEarlierOf, railEffortIndex, type RailEarlier, type RailEffort } from "./wiki-effort-rail.ts";
+import { railEarlierOf, railEffortIndex, railPreviewOf, type RailEarlier, type RailEffort, type RailPreview } from "./wiki-effort-rail.ts";
 import { effortUrl } from "./wiki-effort-page.ts";
 import { urlWithJira, urlWithProject, type WikiFilters, type WikiListing } from "./wiki-filter.ts";
-import { getWorkMapEarlierAt, getWorkMapRunAt, setWorkMapRunAt } from "./wiki-shell-state.ts";
+import { getWorkMapEarlierAt, getWorkMapPreviewAt, getWorkMapRunAt, setWorkMapRunAt } from "./wiki-shell-state.ts";
 
 export type WorkMapGet = { ok: boolean; status: number; body: WorkMapGetBody | null };
-/** A map's identity: its run and its earlier list's file time. */
-type MapTimes = { runAt: number; earlierAt: number | null };
+/** A map's identity: its run, its earlier list's file time and a preview's. */
+type MapTimes = { runAt: number; earlierAt: number | null; previewAt: number | null };
 type CachedMap = MapTimes & { body: WorkMapGetBody & { map: AnyWorkMap } };
 
 /** The times the listing holds now, for the run `runAt`. */
-const timesAt = (runAt: number): MapTimes => ({ runAt, earlierAt: getWorkMapEarlierAt() });
-const sameTimes = (a: MapTimes | null, b: MapTimes | null) => a !== null && b !== null && a.runAt === b.runAt && a.earlierAt === b.earlierAt;
+const timesAt = (runAt: number): MapTimes => ({ runAt, earlierAt: getWorkMapEarlierAt(), previewAt: getWorkMapPreviewAt() });
+const sameTimes = (a: MapTimes | null, b: MapTimes | null) => a !== null && b !== null && a.runAt === b.runAt && a.earlierAt === b.earlierAt && a.previewAt === b.previewAt;
 /** Does the listing still hold these times? */
-const isCurrent = (t: MapTimes) => getWorkMapRunAt() === t.runAt && getWorkMapEarlierAt() === t.earlierAt;
+const isCurrent = (t: MapTimes) => sameTimes(t, timesAt(getWorkMapRunAt()!));
 
 /** The cached map, keyed on the times it was fetched for. */
 let workMapCache: CachedMap | null = null;
@@ -35,7 +35,7 @@ let railMapFailed: MapTimes | null = null;
 /** The run time the rail is waiting on a map GET for (one listener per GET). */
 let railMapPending: MapTimes | null = null;
 /** The last effort index the rail built, and what it was built from. */
-let railEffortMemo: { body: CachedMap["body"]; pages: WikiListing[]; index: Map<string, RailEffort>; earlier: RailEarlier | null } | null = null;
+let railEffortMemo: { body: CachedMap["body"]; pages: WikiListing[]; index: Map<string, RailEffort>; earlier: RailEarlier | null; preview: RailPreview | null } | null = null;
 
 export function getWorkMapCache(): CachedMap | null {
   return workMapCache;
@@ -107,14 +107,15 @@ export function headCardMap(withWiki: (url: string) => string, landed: () => voi
 }
 
 /** A map newer than the listing's run becomes the run time and the cache, with
- *  the earlier time its own GET carried; `false` (nothing changed) for an
+ *  the other times its own GET carried; `false` (nothing changed) for an
  *  older or same run, or no listing run yet. */
 export function adoptIfNewer(body: WorkMapGetBody): boolean {
   const runAt = getWorkMapRunAt();
   if (!body.map || runAt === null || body.map.runAtMs <= runAt) return false;
   const earlierAt = body.earlierAt ?? null;
-  setWorkMapRunAt(body.map.runAtMs, earlierAt);
-  workMapCache = { runAt: body.map.runAtMs, earlierAt, body: body as CachedMap["body"] };
+  const previewAt = body.previewAt ?? null;
+  setWorkMapRunAt(body.map.runAtMs, earlierAt, previewAt);
+  workMapCache = { runAt: body.map.runAtMs, earlierAt, previewAt, body: body as CachedMap["body"] };
   return true;
 }
 
@@ -163,6 +164,7 @@ export function railEffortsIndex(
       pages,
       index: railEffortIndex(body.map, pages, now, { folders: true }),
       earlier: body.earlier ? railEarlierOf(body.map, pages, now, body.earlier) : null,
+      preview: body.earlierPreview ? railPreviewOf(body.earlierPreview.efforts, pages) : null,
     };
   }
   return railEffortMemo.index;
@@ -172,6 +174,11 @@ export function railEffortsIndex(
  *  {@link railEffortsIndex} call returned for `pages`; null without a list. */
 export function railEarlierNow(pages: WikiListing[]): RailEarlier | null {
   return railEffortMemo?.pages === pages && railEffortMemo.body === currentWorkMap()?.body ? railEffortMemo.earlier : null;
+}
+
+/** The preview beside that list; null without one. */
+export function railPreviewNow(pages: WikiListing[]): RailPreview | null {
+  return railEffortMemo?.pages === pages && railEffortMemo.body === currentWorkMap()?.body ? railEffortMemo.preview : null;
 }
 
 /** An effort's reader URL, carrying the facets an article URL carries. */

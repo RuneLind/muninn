@@ -40,6 +40,7 @@ export function railTabHeadHtml(entry: Extract<RailEntry, { kind: "tab-head" }>,
 }
 
 const CHIP_LABELS: Readonly<Record<EarlierChip, [label: string, title: string]>> = {
+  preview: ["Preview", "What the run over the pages in no effort would add. Nothing is written yet"],
   all: ["All", "Every earlier effort"],
   open: ["Open ends", "Earlier efforts with a plan in flight, blocked or proposed, or with something waiting on you"],
   finished: ["Finished", "Earlier efforts with no open end"],
@@ -52,10 +53,22 @@ export function railEarlierChipsHtml(entry: Extract<RailEntry, { kind: "earlier-
     const [label, title] = CHIP_LABELS[c];
     return (
       `<button type="button" class="wiki-earlier-chip" data-rail-earlier-chip="${c}" aria-pressed="${c === entry.on ? "true" : "false"}" title="${esc(title)}">` +
-      `${esc(label)}<span class="wiki-rail-tab-n">${entry.counts[c]}</span></button>`
+      `${esc(label)}<span class="wiki-rail-tab-n">${entry.counts[c] ?? 0}</span></button>`
     );
   };
-  return `<div class="wiki-earlier-chips" role="group" aria-label="Show in Earlier" data-section="${esc(entry.section)}">${EARLIER_CHIPS.map(chip).join("")}</div>`;
+  const shown: readonly EarlierChip[] = entry.counts.preview === undefined ? EARLIER_CHIPS : [...EARLIER_CHIPS, "preview"];
+  return `<div class="wiki-earlier-chips" role="group" aria-label="Show in Earlier" data-section="${esc(entry.section)}">${shown.map(chip).join("")}</div>`;
+}
+
+/** The line about a preview of the run over the rest (PR 4): what it would
+ *  add, or that its file could not be read. */
+export function railPreviewLineHtml(entry: Extract<RailEntry, { kind: "preview-line" }>): string {
+  const t = entry.totals;
+  const n = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
+  const text = t
+    ? `Preview: ${n(t.created, "new effort")}, ${t.gets} that ${t.gets === 1 ? "gets" : "get"} pages, ${n(t.pages, "page")} placed, nothing written`
+    : "The preview of new efforts could not be read, so it is not shown.";
+  return `<div class="wiki-rail-preview-line${t ? "" : " broken"}"${t ? "" : ' role="status"'} data-section="${esc(entry.section)}">${esc(text)}</div>`;
 }
 
 /** D15: the open page is not in this tab. The line names it and the tab

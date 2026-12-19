@@ -69,8 +69,8 @@ import { applyWorkBoundaries, type BoundedThread, type WorkBoundaries } from "./
 import { saveAsSeriesPlan } from "./wiki-work-series.ts";
 import { pageAddedMs } from "./wiki-filter.ts";
 import { findPageByRelPath, normalizeRel } from "./wiki-nav.ts";
-import { effortFoldOf, foldedEffortIds, orderRailEfforts, type EarlierChip, type RailEarlier, type RailEffort, type RailTab } from "./wiki-effort-rail.ts";
-import { pageNewerThanRun } from "../../../wiki/work-map/ids.ts";
+import { effortFoldOf, foldedEffortIds, orderRailEfforts, type EarlierChip, type RailEarlier, type RailEffort, type RailPreview, type RailTab } from "./wiki-effort-rail.ts";
+import { isWorkPage, pageNewerThanRun } from "../../../wiki/work-map/ids.ts";
 import { pickUpRows, workAgeSource, workCardAgeMs, type WorkAgeSource } from "./wiki-pick-up.ts";
 import { WORK_WINDOW_MS, workSessionRef, type IndexWork, type WorkThread, type WorkThreadSession } from "../../../wiki/work-focus.ts";
 import {
@@ -112,6 +112,10 @@ export interface RailWikiFacts {
   earlier?: RailEarlier | null;
   /** The earlier list could not be read: the Earlier tab says so. */
   earlierError?: boolean;
+  /** A preview of the run over the rest (rail tabs PR 4), or that its file could
+   *  not be read. Only the Earlier tab on a placed list draws it. */
+  preview?: RailPreview | null;
+  previewError?: boolean;
 }
 
 /** What this viewer has chosen. */
@@ -143,6 +147,8 @@ export interface RailViewer {
   latestLimit?: number;
   /** The Earlier tab's chip (rail tabs PR 3); absent ⇒ All. */
   earlierChip?: EarlierChip;
+  /** The preview's headings the reader closed, by effort id: never stored. */
+  previewFolded?: ReadonlySet<string>;
   /** The Group control's settings (`workGroupPrefsOf`, D1 when nothing is
    *  stored). Absent ⇒ today's Threads cards with no control (the replay's and
    *  the unit tests' default). */
@@ -911,10 +917,6 @@ export function railInputFor(wiki: RailWikiFacts, viewer: RailViewer): RailInput
   };
 }
 
-/** The folders whose pages are work, and not reference: what «Not in an
- *  effort» lists. */
-const WORK_FOLDERS = ["plans", "archive", "blogs"];
-
 /**
  * The Earlier tab's chips on a placed list (D30). An earlier effort is an open
  * end by the shelf's own rule, over all its listed pages whatever the facets
@@ -928,14 +930,15 @@ function earlierChipsFor(
   unheld: WikiListing[],
 ): NonNullable<RailInput["earlierChips"]> {
   const { mode, now } = viewer;
-  const on = viewer.earlierChip ?? "all";
+  // A chip left on from before the preview went hides nothing.
+  const on = viewer.earlierChip === "preview" && !wiki.preview ? "all" : (viewer.earlierChip ?? "all");
   const pagesOf = new Map<string, WikiListing[]>();
   for (const p of wiki.allPages) {
     const e = earlier.get(normalizeRel(p.relPath));
     if (e) pagesOf.set(e.id, [...(pagesOf.get(e.id) ?? []), p]);
   }
   const openEnds = new Set([...pagesOf].filter(([, pages]) => isSeriesOpenEnd(seriesState(pages, now), !!viewer.movesPersonal)).map(([id]) => id));
-  const work = unheld.filter((p) => !p.culled && !p.parent && !isMetaPage(p) && WORK_FOLDERS.includes(normalizeRel(p.relPath).split("/")[0]!));
+  const work = unheld.filter(isWorkPage);
   // Newest first, as Latest under a date sort; under Title and Most linked by
   // the worked day.
   const by = isRecencySort(mode) ? mode : "worked";
@@ -1023,6 +1026,8 @@ function tabInputFor(wiki: RailWikiFacts, viewer: RailViewer, index: ReadonlyMap
             within: earlier.within,
             list: orderEarlier(earlier.earlier),
           },
+          ...(wiki.preview ? { preview: { ...wiki.preview, folded: viewer.previewFolded ?? new Set<string>() } } : {}),
+          ...(wiki.previewError ? { previewError: true as const } : {}),
           ...(earlier.placed ? { earlierChips: earlierChipsFor(wiki, viewer, earlier.earlier, orderEarlier, filtered.filter((p) => !index.has(normalizeRel(p.relPath)) && !inEntry(p))) } : {}),
         }
       : {}),

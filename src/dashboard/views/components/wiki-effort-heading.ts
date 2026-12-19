@@ -179,6 +179,26 @@ export function earlierInHtml(entry: Extract<RailEntry, { kind: "earlier-in" }>,
   );
 }
 
+/** One effort of the preview of the run over the rest (rail tabs PR 4): a new
+ *  one says so and has no page to open yet; an existing one says what it gets
+ *  and links to its page. `oneLine` is plain text. */
+export function previewHeadingHtml(entry: Extract<RailEntry, { kind: "preview-effort" }>, ctx: { href: string; forcedWhy: string; oneLine: string }): string {
+  const { effort, isNew } = entry;
+  const pages = `${entry.pages} page${entry.pages === 1 ? "" : "s"}`;
+  return (
+    `<div class="wiki-list-group effort preview${entry.folded ? " folded" : ""}" data-section="${esc(entry.section)}" data-preview-effort="${esc(effort.id)}">` +
+    `<div class="wiki-effort-line">` +
+    `<button type="button" class="wiki-effort-toggle${entry.folded ? " folded" : ""}" data-preview-fold="${esc(effort.id)}"` +
+    ` aria-expanded="${entry.folded ? "false" : "true"}"${entry.forcedOpen ? " disabled" : ""} title="${esc(`${entry.forcedOpen ? ctx.forcedWhy : "Open or close"}: ${effort.name}`)}">` +
+    `<span class="wiki-effort-chev">${EFFORT_CHEVRON_SVG}</span><span class="wiki-effort-name">${esc(effort.name)}</span></button>` +
+    (isNew ? `<span class="wiki-effort-right"><span class="wiki-preview-new">new</span></span>` : "") +
+    `</div>` +
+    `<small class="wiki-group-rollup wiki-effort-meta">${isNew ? pages : `gets ${pages}`}${ctx.oneLine ? `<span class="wiki-rollup-sep"> · </span>${esc(ctx.oneLine)}` : ""}</small>` +
+    (isNew ? "" : `<a class="wiki-effort-open" href="${esc(ctx.href)}" data-effort-link="${esc(effort.id)}" aria-label="${esc(`Open the effort page: ${effort.name}`)}">Open →</a>`) +
+    `</div>`
+  );
+}
+
 /** The guide lines left of one row of an open fold's tree (D4): a vertical
  *  line at each level that continues past the row, then the row's elbow (├
  *  or └) at its own level. Positioned by CSS from `--tl`. */

@@ -48,10 +48,19 @@ export function getWorkMapEarlierAt(): number | null {
   return workMapEarlierAt;
 }
 
-/** Both times at once: a run time never keeps another answer's earlier time. */
-export function setWorkMapRunAt(runAt: number | null, earlierAt: number | null = null): void {
+/** The time of a preview of the run over the rest (`workMap.previewAt`), or
+ *  null without one: the third key, since a script or an edit moves it alone. */
+let workMapPreviewAt: number | null = null;
+
+export function getWorkMapPreviewAt(): number | null {
+  return workMapPreviewAt;
+}
+
+/** All the times at once: a run time never keeps another answer's other two. */
+export function setWorkMapRunAt(runAt: number | null, earlierAt: number | null = null, previewAt: number | null = null): void {
   workMapRunAt = runAt;
   workMapEarlierAt = earlierAt;
+  workMapPreviewAt = previewAt;
 }
 
 /** The work threads off the last listing (`work`), or null. The value is the

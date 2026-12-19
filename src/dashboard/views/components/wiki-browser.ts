@@ -2173,7 +2173,8 @@ function setPagesData(data: WikiPagesResponse, boot = false): void {
   workFacts = data.work && typeof data.work === "object" && Array.isArray(data.work.threads) ? data.work : null;
   // An areas map is no work map to the card, rail or effort page (`workSurfaceRunAt`),
   // and an areas wiki has no work surface whatever kind its stored map is.
-  setWorkMapRunAt(workSurfaceRunAt(data.workMap, data.areasWiki === true), typeof data.workMap?.earlierAt === "number" ? data.workMap.earlierAt : null);
+  const timeOf = (v: unknown) => (typeof v === "number" ? v : null);
+  setWorkMapRunAt(workSurfaceRunAt(data.workMap, data.areasWiki === true), timeOf(data.workMap?.earlierAt), timeOf(data.workMap?.previewAt));
   waitsCounted = data.waitsCounted === true;
   workMapThemes = getWorkMapRunAt() !== null && data.workMap?.kind === "themes";
   // An areas wiki (plan muninn-fag-wiki-areas, P4): the rail's Areas section and `?area=`.

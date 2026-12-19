@@ -7,8 +7,8 @@
  * so it passes alone (`-t`) as well as in order.
  */
 import { afterAll, describe, expect, test } from "bun:test";
-import { adoptIfNewer, effortHrefFor, getRailMapFailedAt, getWorkMapCache, headCardMap, railEarlierNow, railEffortsIndex, workMapFetchFor } from "./wiki-work-map-cache.ts";
-import { getWorkMapEarlierAt, getWorkMapRunAt, setWorkMapRunAt } from "./wiki-shell-state.ts";
+import { adoptIfNewer, effortHrefFor, getRailMapFailedAt, getWorkMapCache, headCardMap, railEarlierNow, railEffortsIndex, railPreviewNow, workMapFetchFor } from "./wiki-work-map-cache.ts";
+import { getWorkMapEarlierAt, getWorkMapPreviewAt, getWorkMapRunAt, setWorkMapRunAt } from "./wiki-shell-state.ts";
 import type { WikiFilters, WikiListing } from "./wiki-filter.ts";
 import type { WorkMapGetBody } from "./wiki-work-card.ts";
 
@@ -229,6 +229,32 @@ describe("wiki-work-map-cache", () => {
     expect(ask()).not.toBeNull();
     expect(railEarlierNow(TWO_PAGES)).toBeNull();
     expect([gets.length, repaints]).toEqual([2, 2]);
+  });
+
+  test("a preview's time moving alone fetches again: it comes, and it goes", async () => {
+    const sent = [{ id: "moss", name: "Moss", oneLine: "", isNew: true, pages: [{ id: "plans/b.mdx", role: "plan" }], from: [] }];
+    let body: object = { map: mapAt(1050), earlierAt: 5, earlier: earlier("plans/none.mdx") };
+    serve(() => Response.json(body));
+    const at = async (previewAt: number | null, next: object) => {
+      body = next;
+      setWorkMapRunAt(1050, 5, previewAt);
+      railEffortsIndex(1, TWO_PAGES, withWiki, () => {});
+      await settle();
+      await settle();
+      expect(railEffortsIndex(1, TWO_PAGES, withWiki, () => {})).not.toBeNull();
+      return railPreviewNow(TWO_PAGES)?.efforts.map((e) => [e.effort.id, e.isNew, [...e.effort.roles.keys()]]) ?? null;
+    };
+    expect(await at(null, body)).toBeNull();
+    expect(await at(7, { ...body, previewAt: 7, earlierPreview: { efforts: sent } })).toEqual([["moss", true, ["plans/b.mdx"]]]);
+    expect(await at(8, { ...body, previewAt: 8, earlierPreview: { efforts: [{ ...sent[0], id: "reed" }] } })).toEqual([["reed", true, ["plans/b.mdx"]]]);
+    expect(await at(null, { map: mapAt(1050), earlierAt: 5, earlier: earlier("plans/none.mdx") })).toBeNull();
+    expect(gets).toHaveLength(4);
+    // The same for a map the card's ↻ brought.
+    expect(adoptIfNewer({ map: mapAt(1060), earlierAt: 5, previewAt: 9, earlierPreview: { efforts: sent } } as unknown as WorkMapGetBody)).toBe(true);
+    expect(getWorkMapPreviewAt()).toBe(9);
+    railEffortsIndex(1, TWO_PAGES, withWiki, () => {});
+    expect(railPreviewNow(TWO_PAGES)?.totals).toEqual({ created: 1, gets: 0, pages: 1 });
+    expect(gets).toHaveLength(4);
   });
 
   test("a failed GET latches for those two times: the earlier time moving tries again", async () => {
