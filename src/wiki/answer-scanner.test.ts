@@ -75,6 +75,22 @@ describe("answer cards PR 5 fix round 1: the scanner's own bounds and logging", 
     expect(Date.now() - started).toBeLessThan(2000);
   }, 3000);
 
+  test("a synchronous scan that overran the timeout is unavailable, not clean", async () => {
+    const file = await write("slow.ts", "export function scanAnswer() { const end = performance.now() + 60; while (performance.now() < end); return []; }");
+    expect((await scanAnswerText(file, "text", { timeoutMs: 20 })).status).toBe("unavailable");
+    expect((await scanAnswerText(file, "text", { timeoutMs: 2000 })).status).toBe("clean");
+  });
+
+  test("a scan is not charged for the others that wait beside it", async () => {
+    const file = await write(
+      "queue.ts",
+      "export function scanAnswer(t) { const end = performance.now() + (t === 'slow' ? 60 : 0); while (performance.now() < end); return []; }",
+    );
+    await scanAnswerText(file, "warm");
+    const all = await Promise.all(["slow", "slow", "slow", "slow", "Hei"].map((t) => scanAnswerText(file, t, { timeoutMs: 150 })));
+    expect(all.map((o) => o.status)).toEqual(Array(5).fill("clean"));
+  });
+
   test("the reasons are capped in count and in length, with the rest counted", async () => {
     const file = await write(
       "many.ts",

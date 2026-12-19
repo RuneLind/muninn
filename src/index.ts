@@ -6,6 +6,7 @@ import { createBot } from "./bot/index.ts";
 import { createSlackApp } from "./slack/index.ts";
 import { registerSlackApp, getAllSlackApps } from "./slack/registry.ts";
 import { createDashboardRoutes } from "./dashboard/index.ts";
+import { constantJsonErrors } from "./dashboard/routes/json-request.ts";
 import {
   NAIS_DROPPED_ROUTE_GROUPS,
   droppedRouteGroups,
@@ -22,6 +23,7 @@ import { disconnectAll as disconnectAllMcp } from "./ai/mcp-tool-caller.ts";
 import { serenaManager } from "./serena/manager.ts";
 import { hivemindManager } from "./hivemind/manager.ts";
 import { researchMcpServer } from "./research/mcp-server.ts";
+import { inputScanBootLine } from "./chat/input-scan.ts";
 import { startStaleHandoffSweep, stopStaleHandoffSweep } from "./chat/stale-sweep.ts";
 import { startDiscussTurnSweep, stopDiscussTurnSweep } from "./dashboard/routes/wiki-discuss.ts";
 import { answerRetentionBootLines, startAnswerRetentionSweep, stopAnswerRetentionSweep } from "./wiki/answer-retention.ts";
@@ -319,6 +321,9 @@ const answerGroupLines = answerGroupsBootLines(config.wikiAnswers);
 for (const line of answerGroupLines.warnings) log.warn("{line}", { line });
 if (answerGroupLines.info) log.info("{line}", { line: answerGroupLines.info });
 
+const inputScan = inputScanBootLine(config);
+log[inputScan.level]("{line}", { line: inputScan.line });
+
 // `WIKI_DEFAULT_LENS`: entries the parse dropped, by position.
 for (const line of config.wikiDefaultLens.warnings) log.warn("{line}", { line });
 // `WIKI_QUIZ_BANKS`: entries the parse dropped, by position.
@@ -408,6 +413,8 @@ try {
 // Build the combined Hono app
 const dashboard = createDashboardRoutes(config);
 const app = new Hono();
+// Before everything: no handler may print or log a parse error that quotes the body.
+app.use("*", constantJsonErrors);
 // Registered BEFORE any route: Hono matches handlers in registration order, so
 // a `use` added after `route` would never run for those routes. With auth off
 // only the origin guard runs, in its `off` shape (`src/auth/origin.ts`).

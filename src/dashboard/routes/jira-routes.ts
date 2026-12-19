@@ -84,7 +84,8 @@ import {
   JIRA_THREAD_FLIGHT_MESSAGE,
 } from "./jira-flight.ts";
 import { runJiraThreadDraft, type JiraThreadTurnRunner } from "./jira-thread-run.ts";
-import { threadSeedLine } from "../../jira/thread-draft.ts";
+import { threadDraftTurnText, threadSeedLine } from "../../jira/thread-draft.ts";
+import { refuseTypedText } from "../../chat/input-scan.ts";
 import { getLog } from "../../logging.ts";
 import { requireOwnedResource, decideResourceAccess, ownerScope } from "../../auth/resource-guard.ts";
 import { sessionIdentity, sessionRole } from "../../auth/guard.ts";
@@ -448,6 +449,11 @@ export function registerJiraRoutes(app: Hono, config: Config): void {
           400,
         );
       }
+
+      // The steer as typed, then the one line it is stored as: joined lines can
+      // make a number no typed line holds.
+      const refused = await refuseTypedText(c, config, { extra: body.extra, line: threadDraftTurnText(body.template, body.depth, body.extra) });
+      if (refused) return refused;
 
       // The `Full` pre-flight. Every 🧾 click — first draft and re-run alike —
       // arrives here, so this is the ONE place it can be checked: without it a

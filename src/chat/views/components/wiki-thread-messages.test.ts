@@ -255,7 +255,7 @@ async function raceHarness(threads: Record<string, unknown>[], opts: { realSelec
     "function avatarColor(){ return '#000'; } function formatTime(){ return ''; } function timeAgo(){ return ''; }" +
     "function escapeHtml(s){ return String(s); } function escapeAttr(s){ return String(s); }" +
     "function scrollToBottom(){} function attachFeedbackControls(){} function loadToolCallsFromTrace(){}" +
-    "function closeJiraEntry(){} function resetJiraCards(){} function refreshJiraCards(){}" +
+    "function closeJiraEntry(){} function resetJiraCards(){} function refreshJiraCards(){} function clearInputRefusal(){}" +
     "function fetchDevRun(){} function renderRunAffordance(){} function updateInspector(){} function syncConnectorDropdown(){}" +
     "var conversations = { c1: { type: 'web', messages: [] }, c2: { type: 'web', messages: [] } }; var activeConvId = 'c1'; var navigator = {};" +
     "var authedFetch = ctx.authedFetch;" +
