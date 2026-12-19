@@ -15,10 +15,14 @@ import { rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { testTempDirSync } from "../../test/temp-dir.ts";
+import { classifyFailure } from "../failure.ts";
+import { ShownText } from "../../core/shown-text.ts";
 
 const sessions: Array<Record<string, unknown>> = [];
 const deleted: string[] = [];
 const sent: string[] = [];
+/** A `session.error` the runtime reports, then throws the message of, as the SDK does. */
+let sessionError: { message: string; errorType: string; statusCode?: number } | undefined;
 /** What the fake runtime reports as the session's tools; by default, what `availableTools` allowed. */
 let reportTools: ((opts: Record<string, unknown>) => Array<{ name: string }> | null) | undefined;
 
@@ -33,10 +37,27 @@ mock.module("@github/copilot-sdk", () => ({
       sessions.push(opts);
       const id = `s${sessions.length}`;
       const allowed = ((opts.availableTools as string[] | undefined) ?? []).map((t) => ({ name: t.replace(/^mcp:/, "") }));
+      const handlers: ((e: unknown) => void)[] = [];
       return {
         sessionId: id,
-        on: () => () => {},
-        sendAndWait: async () => { sent.push(id); return { data: { content: "ok" } }; },
+        on: (handler: (e: unknown) => void) => { handlers.push(handler); return () => {}; },
+        sendAndWait: async () => {
+          sent.push(id);
+          if (sessionError) {
+            const events = [
+              { type: "assistant.message_delta", data: { deltaContent: "First." } },
+              { type: "tool.execution_start", data: { toolName: "view", toolCallId: "t", arguments: {} } },
+              { type: "assistant.message_delta", data: { deltaContent: "Sec" } },
+              { type: "tool.execution_start", agentId: "sub", data: { toolName: "view", toolCallId: "u", arguments: {} } },
+              { type: "assistant.message_delta", agentId: "sub", data: { deltaContent: "Subagent notes" } },
+              { type: "assistant.message_delta", data: { deltaContent: "ond" } },
+              { type: "session.error", data: sessionError },
+            ];
+            for (const e of events) for (const h of handlers) h(e);
+            throw new Error(sessionError.message);
+          }
+          return { data: { content: "ok" } };
+        },
         abort: async () => {},
         disconnect: async () => {},
         rpc: { tools: {
@@ -77,6 +98,7 @@ beforeEach(() => {
   deleted.length = 0;
   sent.length = 0;
   reportTools = undefined;
+  sessionError = undefined;
 });
 
 const copilotBot = () => driveBot(botDir, { connector: "copilot-sdk", model: "claude-sonnet-4.5" });
@@ -109,6 +131,20 @@ describe("copilot-sdk session options, driven from runCaptureOneShot", () => {
     ).rejects.toThrow(/copilot-sdk: the \{ web \} tool surface is not supported/);
     expect(sessions).toHaveLength(0);
   });
+});
+
+test.each([
+  ["limit", { errorType: "quota" }],
+  ["login", { errorType: "authentication" }],
+  ["busy", { errorType: "query", statusCode: 429 }],
+  ["too_long", { errorType: "context_limit", statusCode: 400 }],
+] as const)("a session error keeps the runtime's type and status: %s", async (kind, data) => {
+  sessionError = { message: "Execution failed", ...data };
+  const shown = new ShownText();
+  const error = await executePrompt("p", driveConfig, copilotBot(), undefined, shown.follow(() => {})).catch((e) => e);
+  expect(shown.text()).toBe("First.\n\nSecond");
+  expect((error as Error).message).toBe("Execution failed");
+  expect(classifyFailure(error)).toBe(kind);
 });
 
 describe("copilot-sdk { mcpTools }: an allow list of tool names", () => {

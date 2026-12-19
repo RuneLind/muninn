@@ -1603,6 +1603,7 @@ const CHAT_SCRIPT = `
       // arrives on the meta event); on replay it is the row id itself, which no
       // meta ever names — harmless, and it keeps one rule for both paths.
       if (msg.id) div.dataset.clientId = msg.id;
+      if (msg.failure) div.dataset.failure = '1';
       body.className = 'msg-body' + platformClass;
       // A closed wiki thread's edit marker points to an Apply that is gone (threadKindScript).
       var botText = wikiAnswerForThread(msg.threadId || activeThreadId, msg.text, isWeb);
@@ -1669,6 +1670,8 @@ const CHAT_SCRIPT = `
     // Otherwise re-fetch the dev_run and render off run state (live run card if
     // handoffs exist, else the phase-appropriate research actions).
     if (isResearchThread && msg.sender === 'bot' && isLive) {
+      // A failed turn holds no recommendation and no spec, so neither gate opens.
+      if (msg.failure) { pendingHandoffRoles = []; awaitingSpecReview = false; }
       if (pendingHandoffRoles.length) {
         var handoffRoles = pendingHandoffRoles;
         pendingHandoffRoles = [];

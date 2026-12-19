@@ -2,6 +2,7 @@ import type { Config } from "../config.ts";
 import type { BotConfig, ConnectorType } from "../bots/config.ts";
 import type { ClaudeExecResult } from "./executor.ts";
 import type { StreamProgressCallback } from "./stream-parser.ts";
+import { withoutProviderText } from "./failure.ts";
 
 /**
  * A connector executes a prompt against an AI backend and returns a result.
@@ -39,6 +40,13 @@ const connectorLoaders: Record<ConnectorType, () => Promise<AiConnector>> = {
 /** Resolve the AI connector function for a given bot config. */
 export function resolveConnector(botConfig: BotConfig): AiConnector {
   const type = botConfig.connector ?? "claude-cli";
+  const connector = loadConnector(type);
+  // openai-compat writes its own errors, with no provider text (`loggedErrorBody`).
+  if (type === "openai-compat") return connector;
+  return (...args) => connector(...args).catch((err) => { throw withoutProviderText(err, type); });
+}
+
+function loadConnector(type: ConnectorType): AiConnector {
   // Return cached connector if already loaded
   if (type === "claude-cli") return claudeCli;
   const cached = lazyConnectors[type];

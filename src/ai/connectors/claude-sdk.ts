@@ -13,6 +13,8 @@ import {
   formatToolDisplayName,
   isReportIntentTool,
   extractIntentText,
+  ofSubagent,
+  reportClaudeText,
   type StreamProgressCallback,
 } from "../stream-parser.ts";
 import { hasHaikuDirectAuth } from "../haiku-direct.ts";
@@ -20,6 +22,7 @@ import type { ToolCall } from "../../types.ts";
 import { recordToolSpan } from "./tool-span.ts";
 import { parseMcpConfig } from "./claude-sdk-mcp.ts";
 import { preflightMcpForRequest } from "../mcp-status.ts";
+import { ModelCallError, ModelTimeoutError } from "./openai-compat-errors.ts";
 import { getLog } from "../../logging.ts";
 import { currentActiveTurn } from "../../hivemind/active-turn.ts";
 import { resolveFencedAgentCwd } from "../agent-cwd.ts";
@@ -155,6 +158,8 @@ export async function executePrompt(
   const pendingTools = new Map<string, PendingTool>();
 
   let resultText = "";
+  /** The SDK's word for the API error it wrote as an assistant message. */
+  let errorReason: string | undefined;
   let totalInputTokens = 0;
   let totalOutputTokens = 0;
   let totalCacheReadTokens = 0;
@@ -228,7 +233,7 @@ export async function executePrompt(
   } catch (err) {
     clearTimeout(timeoutTimer);
     if (timedOut) {
-      throw new Error(`Claude Agent SDK timed out after ${timeoutMs}ms`);
+      throw new ModelTimeoutError(timeoutMs, "Claude Agent SDK");
     }
     throw err;
   }
@@ -259,21 +264,12 @@ export async function executePrompt(
     }
 
     if (event.type === "stream_event") {
-      // Per-token streaming from `includePartialMessages: true`. Mirrors the
-      // Claude CLI's `content_block_delta` path in stream-parser.ts so the web
-      // chat sees text as the model emits it.
-      const inner = event.event;
-      if (
-        inner?.type === "content_block_delta" &&
-        inner.delta?.type === "text_delta" &&
-        typeof inner.delta.text === "string"
-      ) {
-        onProgress?.({ type: "text_delta", text: inner.delta.text });
-      }
+      reportClaudeText(event, onProgress);
       return;
     }
 
     if (event.type === "assistant") {
+      if (event.error) errorReason = event.error;
       const msg = event.message;
       if (msg.model) reportedModel = msg.model;
       const usage = msg.usage;
@@ -292,6 +288,7 @@ export async function executePrompt(
 
       const content = msg.content as BetaContentBlock[] | undefined;
       if (!Array.isArray(content)) return;
+      reportClaudeText(event, onProgress);
 
       let hasToolUse = false;
       for (const block of content) {
@@ -309,7 +306,7 @@ export async function executePrompt(
             const intentText = extractIntentText(t.input);
             if (intentText) onProgress?.({ type: "intent", text: intentText });
           }
-          onProgress?.({ type: "tool_start", id: t.id, name: t.name, displayName, input });
+          onProgress?.({ type: "tool_start", id: t.id, name: t.name, displayName, input, ...ofSubagent(event) });
         }
       }
 
@@ -352,13 +349,17 @@ export async function executePrompt(
 
     if (event.type === "result") {
       if (event.subtype === "success") {
+        // An API error ends a run with this subtype too; its text is no answer.
+        if (event.is_error) {
+          throw new ModelCallError(`Claude Agent SDK error: ${event.result}`, event.api_error_status ?? undefined, errorReason);
+        }
         if (typeof event.result === "string") resultText = event.result;
       } else {
         // SDKResultError exposes `errors: string[]` — join for a single
         // throwable message, fall back to the subtype tag if empty.
         const errs = event.errors;
         const msg = errs && errs.length > 0 ? errs.join("; ") : event.subtype;
-        throw new Error(`Claude Agent SDK error: ${msg}`);
+        throw new ModelCallError(`Claude Agent SDK error: ${msg}`, undefined, errorReason);
       }
       numTurns = event.num_turns ?? numTurns;
       durationMs = event.duration_ms ?? 0;

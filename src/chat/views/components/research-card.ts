@@ -707,7 +707,9 @@ export function researchCardScript(): string {
     var data = await res.json();
     var msgs = data.messages || [];
 
-    // The domain spec is the bot message right after the specDomain prompt.
+    // The domain spec is the first answer after the specDomain prompt. A failed
+    // try ends the wait, so the spec before it stays. A question typed meanwhile
+    // does not: the spec may still be on its way.
     var domainSpec = '';
     var awaitingReply = false;
     for (var i = 0; i < msgs.length; i++) {
@@ -715,7 +717,7 @@ export function researchCardScript(): string {
       if (m.sender === 'user' && m.text.indexOf('<!-- prompt:specDomain -->') === 0) {
         awaitingReply = true;
       } else if (awaitingReply && m.sender === 'bot') {
-        domainSpec = m.text;
+        if (!m.failure) domainSpec = m.text;
         awaitingReply = false;
       }
     }
@@ -797,7 +799,7 @@ export function researchCardScript(): string {
         foundResearch = true;
         var parsed = parseResearchContent(m.text);
         jiraContent = parsed.content;
-      } else if (foundResearch && m.sender === 'bot') {
+      } else if (foundResearch && m.sender === 'bot' && !m.failure) {
         botReplyCount++;
         if (botReplyCount === 1) analysisResponse = m.text;
         else if (botReplyCount === 2) investigationResponse = m.text;

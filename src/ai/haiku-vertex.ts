@@ -1,7 +1,7 @@
 import { getLog } from "../logging.ts";
 import { HAIKU_DEFAULT_MAX_TOKENS, HAIKU_TIMEOUT_MS, trackUsage, type HaikuResult, type SpawnHaikuOptions } from "../scheduler/executor.ts";
 import { createAuthorizer, requestWithRefresh } from "./connectors/openai-compat-auth.ts";
-import { OpenAiCompatHttpError } from "./connectors/openai-compat-stream.ts";
+import { ModelCallError, OpenAiCompatHttpError } from "./connectors/openai-compat-errors.ts";
 import { VERTEX_GLOBAL_HOST } from "../config.ts";
 import type { GcpTokenProvider } from "../gcp/access-token.ts";
 
@@ -165,6 +165,9 @@ export interface VertexHaikuDeps {
   provider?: GcpTokenProvider;
 }
 
+/** What a failed connection is called: Bun's `code`, else the name (a timeout's `code` is a number). */
+const connectionCode = (err: Error): string => (typeof (err as { code?: unknown }).code === "string" ? (err as unknown as { code: string }).code : err.name);
+
 /**
  * One tool-less Haiku-tier call against Vertex.
  *
@@ -226,9 +229,10 @@ export async function callHaikuViaVertex(
     } catch (err) {
       // `AbortSignal.timeout` rejects with a DOMException whose message names
       // neither the budget nor the backend — say both, since this is the shape
-      // an operator sees when Vertex is slow or unreachable.
+      // an operator sees when Vertex is slow or unreachable. On `nais` only the
+      // last argument is logged: Bun's code, such as ConnectionRefused, or the name.
       const message = err instanceof Error ? err.message : String(err);
-      throw new Error(`Vertex Haiku request failed after ${timeoutMs}ms: ${message}`);
+      throw new ModelCallError(`Vertex Haiku request failed after ${timeoutMs}ms: ${message}`, undefined, err instanceof Error ? connectionCode(err) : undefined);
     }
     if (!res.ok) {
       throw new OpenAiCompatHttpError(res.status, (await res.text()).slice(0, 500));
@@ -267,10 +271,12 @@ export async function callHaikuViaVertex(
     // back, and a truncation that burns the whole budget is exactly the row an
     // operator needs to see.
     trackUsage(source, reportedModel, inputTokens, outputTokens, botName, opts.tracer?.traceId);
-    throw new Error(
+    throw new ModelCallError(
       `Vertex returned no text (finish_reason: ${choice?.finish_reason ?? "none"}, model: ${reportedModel}, ` +
       `max_tokens: ${effectiveMaxTokens}). On a thinking model the reasoning tokens come out of the same ` +
       `budget — raise maxTokens or set HAIKU_VERTEX_MODEL to a model that does not think.`,
+      undefined,
+      choice?.finish_reason ?? "no_text",
     );
   }
 

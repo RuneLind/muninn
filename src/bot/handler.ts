@@ -2,6 +2,7 @@ import type { Context } from "grammy";
 import type { Config } from "../config.ts";
 import type { BotConfig } from "../bots/config.ts";
 import type { UserIdentity } from "../types.ts";
+import { failureSentence } from "../ai/failure-text.ts";
 import { processMessage } from "../core/message-processor.ts";
 import { stripHtml } from "./telegram-format.ts";
 import { getActiveThreadId } from "../db/threads.ts";
@@ -97,8 +98,8 @@ export function createMessageHandler(config: Config, botConfig: BotConfig) {
     } catch (error) {
       // processMessage handles its own errors and calls say() with the error message,
       // but if say() itself fails (e.g. Telegram API down), we need a last-resort fallback
-      const msg = error instanceof Error ? error.message : String(error);
-      await ctx.reply(`Something went wrong: ${msg}`).catch(() => {});
+      log.error("Message handling failed: {error}", { botName: botConfig.name, error: error instanceof Error ? error.message : String(error) });
+      await ctx.reply(failureSentence("other", config.profile)).catch(() => {});
     } finally {
       clearInterval(typingInterval);
       // Wait for any pending status edits before deleting

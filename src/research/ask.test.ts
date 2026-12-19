@@ -18,6 +18,7 @@ let mockLowConfidence = false;
 let researchThrows: string | null = null;
 let lastResearchOpts: Record<string, unknown> | null = null;
 
+let claudeThrows: string | null = null;
 let claudeAnswer = "";
 let lastUserPrompt = "";
 let lastSystemPrompt = "";
@@ -59,6 +60,7 @@ mock.module("../ai/one-shot.ts", () => ({
     lastUserPrompt = prompt;
     lastSystemPrompt = opts?.systemPrompt ?? "";
     lastToolSurface = opts?.toolSurface;
+    if (claudeThrows) throw new Error(claudeThrows);
     opts?.onProgress?.({ type: "text_delta", text: claudeAnswer });
     return { result: claudeAnswer, model: "claude-answer-test", outputTokens: 30, inputTokens: 12, wallClockMs: 4 };
   },
@@ -108,6 +110,7 @@ beforeEach(() => {
   mockLowConfidence = false;
   mockSubSearchError = null;
   researchThrows = null;
+  claudeThrows = null;
   lastResearchOpts = null;
   claudeAnswer = "Claude Code is an agentic CLI [1]. It supports MCP servers [2].";
   lastUserPrompt = "";
@@ -212,6 +215,24 @@ test("retrieval failure surfaces as a single error event, never throws", async (
   const events = await collect("q");
   const err = events.find((e) => e.type === "error") as Extract<AnswerEvent, { type: "error" }>;
   expect(err).toBeTruthy();
-  expect(err.message).toContain("huginn down");
+  // The sentence, never the error: it names hosts and paths.
+  expect(err.message).toBe("Something went wrong. Try again.");
   expect(events.some((e) => e.type === "done")).toBe(false);
+});
+
+test("only a failed model call is told as the model service's failure", async () => {
+  const NETWORK = "fetch failed"; // `down` when it comes from the model call
+  const message = (events: AnswerEvent[]) => events.flatMap((e) => (e.type === "error" ? [e.message] : []));
+  claudeThrows = NETWORK;
+  expect(message(await collect("q"))).toEqual(["The model service is not responding right now. Try again in a little while."]);
+  claudeThrows = null;
+  researchThrows = NETWORK;
+  expect(message(await collect("q"))).toEqual(["Something went wrong. Try again."]);
+  researchThrows = null;
+  const events: AnswerEvent[] = [];
+  await streamResearchAnswer({ question: "q", config, botConfig: bot, tracer: fakeTracer().tracer }, (e) => {
+    if (e.type === "done") throw new Error(NETWORK);
+    events.push(e);
+  });
+  expect(message(events)).toEqual(["Something went wrong. Try again."]);
 });

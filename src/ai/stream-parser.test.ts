@@ -1,4 +1,5 @@
 import { test, expect, describe, mock } from "bun:test";
+import { classifyFailure } from "./failure.ts";
 import { StreamParser, formatToolDisplayName, isReportIntentTool, extractIntentText, type StreamProgressEvent } from "./stream-parser.ts";
 import { truncateOutput, TOOL_OUTPUT_MAX_BYTES } from "./truncate-output.ts";
 
@@ -266,6 +267,19 @@ describe("StreamParser", () => {
     }).toThrow("Claude error: Rate limited");
   });
 
+  test("an error result carries the API's status and the CLI's own word for it", () => {
+    const thrown = (assistant: object[], result: object) => {
+      const parser = new StreamParser();
+      try {
+        for (const e of [...assistant, makeResult({ is_error: true, result: "Something", ...result })]) parser.parseLine(JSON.stringify(e));
+      } catch (e) {
+        return classifyFailure(e);
+      }
+    };
+    expect(thrown([], { api_error_status: 529 })).toBe("busy");
+    expect(thrown([{ ...makeAssistant([{ type: "text", text: "Something" }]), error: "authentication_failed" }], {})).toBe("login");
+  });
+
   test("throws if no result event received", () => {
     const parser = new StreamParser();
     parser.parseLine(JSON.stringify(systemEvent));
@@ -433,7 +447,7 @@ describe("StreamParser", () => {
 describe("StreamParser progress callbacks", () => {
   test("fires tool_start and tool_end for tool calls", () => {
     const events: StreamProgressEvent[] = [];
-    const onProgress = mock((e: StreamProgressEvent) => events.push(e));
+    const onProgress = mock((e: StreamProgressEvent) => void (e.type !== "text_whole" && events.push(e)));
 
     const t0 = 1000;
     const parser = new StreamParser(t0, onProgress);

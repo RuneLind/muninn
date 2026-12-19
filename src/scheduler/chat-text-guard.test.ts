@@ -54,6 +54,7 @@ const { holdAlerts, markHeldAlertsSent, claimHeldAlerts } = await import("../db/
 const { saveWatcher } = await import("../db/watchers.ts");
 const { saveMemory } = await import("../db/memories.ts");
 const { saveGoal } = await import("../db/goals.ts");
+const { FAILURE_SENTENCES } = await import("../ai/failure-text.ts");
 const { upsertInterestProfile } = await import("../db/interest-profiles.ts");
 const { saveScheduledTask } = await import("../db/scheduled-tasks.ts");
 const { createJiraDraft, finishJiraDraft } = await import("../db/jira-drafts.ts");
@@ -289,7 +290,7 @@ test("the bubble of a turn that failed outside the pipeline goes with its thread
   const meta = spyOn(chatState, "publishResponseMeta").mockImplementation(() => {
     throw new Error("broke");
   });
-  const bubbles = () => chatState.getConversation(conv.id)!.messages.filter((m) => m.text === "Error: broke").map((m) => m.threadId);
+  const bubbles = () => chatState.getConversation(conv.id)!.messages.filter((m) => m.failure).map((m) => [m.threadId, m.text]);
   try {
     await app.request(`/chat/conversations/${conv.id}/messages`, {
       method: "POST",
@@ -300,7 +301,7 @@ test("the bubble of a turn that failed outside the pipeline goes with its thread
   } finally {
     meta.mockRestore();
   }
-  expect(bubbles()).toEqual([thread.id]);
+  expect(bubbles()).toEqual([[thread.id, FAILURE_SENTENCES.other.en]]);
   await app.request(`/chat/threads/${thread.id}`, { method: "DELETE" });
   expect(chatState.getConversation(conv.id)!.messages).toEqual([]);
 });

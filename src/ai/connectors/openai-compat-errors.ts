@@ -1,0 +1,98 @@
+/** The ways a model call fails, as types: the retry, the authorizer and the
+ *  user's sentence decide on the class and the status before any text. */
+import { resolveServingProfile } from "../../config.ts";
+import type { Failure } from "../failure-text.ts";
+
+/**
+ * An HTTP status the API answered with, carried as a TYPE rather than only
+ * inside a message string.
+ *
+ * The authorizer has to tell an expired credential (401, retry with a fresh
+ * token) from an unentitled one (403, do not) — and matching a status out of a
+ * formatted English sentence is the kind of check that keeps working until
+ * someone rewords the sentence.
+ */
+export class OpenAiCompatHttpError extends Error {
+  constructor(
+    readonly status: number,
+    /** See `loggedErrorBody`: it goes into the message, so into every log. */
+    readonly bodyHead: string,
+    /** The server's `Retry-After`, in ms. */
+    readonly retryAfterMs = 0,
+    /** Read from the body itself, of which `bodyHead` is only a part. */
+    readonly failure?: Failure,
+  ) {
+    super(`OpenAI-compat API error ${status}: ${bodyHead}`);
+    this.name = "OpenAiCompatHttpError";
+  }
+}
+
+/** An error the Claude CLI or an SDK reported, with what it said beside the text. */
+export class ModelCallError extends Error {
+  constructor(
+    message: string,
+    /** The API's HTTP status. */
+    readonly status?: number,
+    /** Claude's `error` word or Copilot's `errorType`. */
+    readonly reason?: string,
+    /** Read from a text that `message` no longer holds. */
+    readonly failure?: Failure,
+  ) {
+    super(message);
+    this.name = "ModelCallError";
+  }
+}
+
+/** No answer arrived: the connection was refused, reset or closed. */
+export class ModelConnectionError extends Error {
+  constructor(cause: unknown) {
+    super(`OpenAI-compat connection failed: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
+    this.name = "ModelConnectionError";
+  }
+}
+
+export class ModelTimeoutError extends Error {
+  constructor(timeoutMs: number, who = "OpenAI-compat request") {
+    super(`${who} timed out after ${timeoutMs}ms`);
+    this.name = "ModelTimeoutError";
+  }
+}
+
+/** The stream ended early after some of its text had arrived. The text itself is
+ *  kept by `ShownText` (`src/core/shown-text.ts`), not here: this is logged. */
+export class AnswerInterruptedError extends Error {
+  constructor(shownChars: number, cause: Error) {
+    super(`The answer stopped after ${shownChars} characters: ${cause.message}`, { cause });
+    this.name = "AnswerInterruptedError";
+  }
+}
+
+/** `Retry-After` in ms, from seconds or an HTTP date; 0 for anything else. */
+export function parseRetryAfter(value: string | null, now: number = Date.now()): number {
+  const seconds = Number(value);
+  return Math.max(0, (Number.isNaN(seconds) ? Date.parse(value!) - now : seconds * 1000) || 0);
+}
+
+/** A provider's code as one short word, or nothing. */
+export function shortCode(value: unknown): string {
+  return /^[\w.-]{1,64}$/.test(typeof value === "number" ? String(value) : typeof value === "string" ? value : "") ? String(value) : "";
+}
+
+/** The `error` of a JSON error body, or undefined when it is not JSON. */
+export function parsedErrorBody(body: string): any {
+  try {
+    const parsed = JSON.parse(body);
+    const top = Array.isArray(parsed) ? parsed[0] : parsed; // Google sends a list
+    return top?.error ?? top;
+  } catch {
+    return undefined;
+  }
+}
+
+/** What may be logged of an error body. Its text can quote the prompt, so the
+ *  shared instance logs its code, status and type only. */
+export function loggedErrorBody(body: string): string {
+  if (resolveServingProfile() !== "nais") return body.slice(0, 500);
+  const error = parsedErrorBody(body);
+  return [error?.code, error?.status, error?.type].map(shortCode).filter(Boolean).join(" ");
+}
