@@ -204,10 +204,11 @@ describe("a failed turn", () => {
     expect(upstream.requests[0]!.rawBody).toContain("Oslo er hovedstaden.");
   });
 
-  test("text that ends without the end the server announced is stored as cut off", async () => {
-    const { thread } = await webTurn("Forklar", [{ chunks: [textChunk("Det er "), finishChunk(null)], end: "clean" }]);
-    const [, stored] = await getDb()`SELECT source, content FROM messages WHERE thread_id = ${thread.id} ORDER BY created_at`;
-    expect(stored).toMatchObject({ source: "failure:interrupted", content: `Det er\n\n${FAILURE_SENTENCES.interrupted.nb}` });
+  test("an answer from a server that marks no end is an answer, also after one that did", async () => {
+    await webTurn("Hva er hovedstaden?", [answerStep("Oslo")]);
+    const { thread } = await webTurn("Og nest størst?", [{ chunks: [textChunk("Bergen")], end: "clean" }]);
+    const rows = await getDb()`SELECT source, content FROM messages WHERE thread_id = ${thread.id} AND role = 'assistant' ORDER BY created_at`;
+    expect(rows.map((r) => [r.source, r.content])).toEqual([[null, "Oslo"], [null, "Bergen"]]);
   });
 
   test("half a tool call is neither run nor sent back to the model", async () => {
