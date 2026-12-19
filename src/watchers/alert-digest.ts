@@ -102,7 +102,7 @@ function sortGroup(g: (typeof GROUPS)[number], rows: readonly DigestAlert[]): Di
 /** One row as one line. The mark also keeps the block parser from reading the text as a heading or a list. */
 function alertLine(row: DigestAlert, clock: Intl.DateTimeFormat): string {
   const mark = row.urgency === "high" ? "\u{1F534} " : row.urgency === "medium" ? "\u{1F7E1} " : "• ";
-  // An X or Anthropic body is one block about many posts, so it is never the line.
+  // An X or Anthropic body can be one block about many posts, so it is never the line.
   const isBlock = row.watcherType === "x" || row.watcherType === "anthropic";
   const texts =
     row.watcherType === "email"

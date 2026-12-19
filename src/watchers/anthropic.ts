@@ -210,9 +210,9 @@ export interface AtomEntry {
   feedTitle: string;
   /**
    * Truncated plain-text body slice from the entry's `<content>`/`<summary>`, when
-   * the feed carried one (GitHub commit messages / release notes live there). Feeds
-   * the quality gate so it scores off content, not just the title. Absent → the gate
-   * sees title-only (today's behavior). See {@link MAX_EXCERPT_CHARS}.
+   * the feed carried one (GitHub commit messages / release notes live there). Shown to
+   * the quality gate and in the digest's item mode, so they judge content, not just the
+   * title. Absent → title-only. See {@link MAX_EXCERPT_CHARS}.
    */
   excerpt?: string;
 }
@@ -288,9 +288,10 @@ interface Candidate {
   label: string;
   url: string;
   /**
-   * Truncated body slice fed to the gate alongside the title (Alert depth, §10).
-   * Tier-1 carries it for free from the Atom `<content>`; Tier-2 docs are enriched
-   * by a small `.md` fetch (see {@link enrichDocExcerpts}). Absent → title-only.
+   * Truncated body slice shown to the gate and in the digest's item mode alongside the
+   * title (Alert depth, §10). Tier-1 carries it for free from the Atom `<content>`; on the
+   * gate path Tier-2 docs are enriched by a small `.md` fetch (see {@link enrichDocExcerpts}).
+   * Absent → title-only.
    */
   excerpt?: string;
 }
@@ -619,8 +620,8 @@ export async function checkAnthropic(watcher: Watcher, telemetry?: HaikuTelemetr
   // Alert depth (§10): enrich the gate's view with a body slice so it scores off
   // content, not just titles. Tier-1 excerpts are already on the candidates (free,
   // from the Atom parse); this only fetches the Tier-2 doc `.md` bodies. Best-effort
-  // — a miss leaves a candidate title-only. Gate path only (the digest stays
-  // title-only), so it never runs on the Daily/Weekly rows.
+  // — a miss leaves a candidate title-only. Gate path only: the Daily/Weekly rows
+  // never fetch a body, so a doc is title-only there, also in item mode.
   await enrichDocExcerpts(candidates);
 
   // Gate the candidates. On failure DON'T advance snapshots, so the additions
@@ -1443,7 +1444,8 @@ async function maybeAutoPromote(
 // --- Digest mode (Phase 4) ---
 
 /**
- * Roll a window's candidates into ONE digest message (the Daily/Weekly rows). Caps the
+ * Roll a window's candidates into ONE digest message (the Daily/Weekly rows), or with
+ * `perItem` into one alert per picked item and one silent alert with the ids of the rest. Caps the
  * Tier-1 (feed) portion at DIGEST_MAX_TIER1 but NEVER truncates Tier-2 additions: their
  * dedup is the per-source snapshot, which `persistTier2` advances to the full fresh set
  * unconditionally, so an un-surfaced Tier-2 addition would be lost forever — whereas a
@@ -1451,13 +1453,10 @@ async function maybeAutoPromote(
  * `trackingIds` are the digested set's ids only (all Tier-2 + the capped Tier-1), so the
  * dropped Tier-1 tail isn't marked seen.
  *
- * With `perItem` the answer is a list of picks, each an alert of its own; the ids of the rest go
- * on one silent alert.
- *
  * THROWS on a model error or empty output (the caller then skips persistTier2, so the
  * whole window re-surfaces and retries the next *scheduled* run — the digest rows' widened
  * lookbackDays keeps a failed run's oldest Tier-1 inside the fetch cutoff until then).
- * Returns a single alert on success, or a silent alert on a quiet-mode SKIP; the caller
+ * Without `perItem`: a single alert on success, or a silent alert on a quiet-mode SKIP. The caller
  * advances the Tier-2 snapshots only after a clean return (forward progress).
  */
 async function runDigest(
