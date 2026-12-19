@@ -41,9 +41,15 @@ export type StreamProgressEvent =
   /** The last `chars` of text belong to a message that broke off and is sent again from its start. */
   | { type: "text_resent"; chars: number }
   | { type: "intent"; text: string }
+  /** The turn waits before it asks the model service again. */
+  | { type: "waiting"; text: string }
   | { type: "usage_progress"; inputTokens: number; outputTokens: number; model?: string; turn?: number };
 
-export type StreamProgressCallback = (event: StreamProgressEvent) => void;
+export type StreamProgressCallback = ((event: StreamProgressEvent) => void) & {
+  /** Set by a reader that puts no `text_delta` in front of a person, so an answer
+   *  that breaks halfway can be asked for again. Unset: the text was seen. */
+  textUnseen?: boolean;
+};
 
 /**
  * Text from Claude's raw stream events, for the CLI and the SDK alike. When a

@@ -3,6 +3,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { executePrompt, toolLimitNotice } from "./openai-compat.ts";
+import { retryClock } from "./openai-compat-retry.ts";
+import { answerStep, finishChunk, startFakeUpstream, type UpstreamStep } from "../../test/fake-openai-upstream.ts";
 import { disconnectAll } from "../mcp-tool-caller.ts";
 import type { Config } from "../../config.ts";
 import type { BotConfig } from "../../bots/config.ts";
@@ -140,14 +142,16 @@ function alive(pid: number): boolean {
 /** A distinct bot NAME per case: `loadToolsForBot` caches on it. */
 let botCounter = 0;
 
-/** Run `body` without the 2 s pauses between the connector's empty-response retries. */
+/** Run `body` without the pauses between the connector's requests; they go into `waits`. */
+let waits: number[] = [];
 async function withoutRetryPause<T>(body: () => Promise<T>): Promise<T> {
-  const real = globalThis.setTimeout;
-  globalThis.setTimeout = ((fn: () => void, ms?: number) => real(fn, ms === 2000 ? 0 : ms)) as typeof setTimeout;
+  const real = { ...retryClock };
+  waits = [];
+  Object.assign(retryClock, { random: () => 1, sleep: async (ms: number) => void waits.push(ms) });
   try {
     return await body();
   } finally {
-    globalThis.setTimeout = real;
+    Object.assign(retryClock, real);
   }
 }
 function bot(overrides: Partial<BotConfig> = {}): BotConfig {
@@ -227,7 +231,7 @@ describe("executePrompt over a real socket — Vertex credential path", () => {
    * gcloud nor a metadata server. Each answer carries a new token, which is also
    * what makes "the retry used a fresh credential" checkable.
    */
-  function withVertexHost<T>(body: () => Promise<T>): Promise<T> {
+  function withVertexHost<T>(body: () => Promise<T>, to: () => string = () => base): Promise<T> {
     const realFetch = globalThis.fetch;
     const vertexBase =
       "https://europe-north1-aiplatform.googleapis.com/v1/projects/p/locations/europe-north1/endpoints/openapi";
@@ -237,7 +241,7 @@ describe("executePrompt over a real socket — Vertex credential path", () => {
         return Promise.resolve(Response.json({ access_token: `metadata-token-${++minted}`, expires_in: 3600 }));
       }
       if (url.startsWith("https://europe-north1-aiplatform.googleapis.com")) {
-        return realFetch(url.replace(vertexBase, base), init);
+        return realFetch(url.replace(vertexBase, to()), init);
       }
       return realFetch(input as RequestInfo, init);
     }) as typeof fetch;
@@ -268,6 +272,28 @@ describe("executePrompt over a real socket — Vertex credential path", () => {
     mode = "unauthorized-always";
     await expect(withVertexHost(() => run(vertexBot()))).rejects.toThrow(/401/);
     expect(seen).toHaveLength(2);
+  });
+
+  const expired: UpstreamStep = { status: 401 };
+  const down: UpstreamStep = { status: 503 };
+  const empty: UpstreamStep = { chunks: [finishChunk("stop")] };
+  test.each<[string, UpstreamStep[], string, number, number[]]>([
+    ["401, 503, 401: refreshed once", [expired, down, expired], "401", 3, [2_000]],
+    ["401, then 503 for ever", [expired, down], "503", 4, [2_000, 4_000]],
+    ["401, then empty answers", [expired, empty], "", 4, [2_000, 4_000]],
+    ["401 and 503 in turn", [expired, down, expired, down, expired, down], "401", 3, [2_000]],
+    ["empty, 401, empty, an answer", [empty, expired, empty, answerStep("Oslo")], "Oslo", 4, [1_000, 4_000]],
+    ["503 three times, then 401: the limit is reached", [down, down, down, expired], "401", 4, [1_000, 2_000, 4_000]],
+  ])("in one round, %s", async (_, steps, end, requests, waited) => {
+    const upstream = startFakeUpstream();
+    try {
+      upstream.script(...steps);
+      const outcome = await withoutRetryPause(() => withVertexHost(() => run(vertexBot()), () => upstream.baseUrl))
+        .then((r) => r.result.result, (e: Error) => e.message);
+      expect([end ? outcome.includes(end) : outcome === "", upstream.requests.length, waits]).toEqual([true, requests, waited]);
+    } finally {
+      upstream.stop();
+    }
   });
 
   test("a 403 is not retried", async () => {

@@ -1,11 +1,14 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { configure, reset } from "@logtape/logtape";
 import { executePrompt } from "./openai-compat.ts";
+import { createAuthorizer } from "./openai-compat-auth.ts";
 import { loggedErrorBody, parseRetryAfter } from "./openai-compat-errors.ts";
-import { retryClock, RETRY_AFTER_MAX_MS, RETRY_TURN_WAIT_MAX_MS, TurnRetry } from "./openai-compat-retry.ts";
+import { MAX_REQUESTS_PER_ROUND, retryClock, TURN_WAIT_MAX_MS, TurnRetry } from "./openai-compat-retry.ts";
 import { classifyFailure } from "../failure.ts";
 import { ShownText } from "../../core/shown-text.ts";
-import type { StreamProgressEvent } from "../stream-parser.ts";
+import { buildProgressCallback } from "../../core/progress-callbacks.ts";
+import { createProgressCallback } from "../../observability/agent-status.ts";
+import type { StreamProgressCallback, StreamProgressEvent } from "../stream-parser.ts";
 import type { BotConfig } from "../../bots/config.ts";
 import type { Config } from "../../config.ts";
 import { answerStep, finishChunk, startFakeUpstream, textChunk, toolCallChunk, type FakeUpstream, type UpstreamStep } from "../../test/fake-openai-upstream.ts";
@@ -42,17 +45,19 @@ afterEach(() => void Object.assign(retryClock, real));
 const bot = (over: Partial<BotConfig> = {}) =>
   ({ name: "retry-bot", dir: "/nonexistent", baseUrl: upstream.baseUrl, model: "m", toolsDisabled: true, ...over }) as BotConfig;
 
-async function run(steps: UpstreamStep[], over: Partial<BotConfig> = {}) {
+async function run(steps: UpstreamStep[], over: Partial<BotConfig> = {}, reader: Pick<StreamProgressCallback, "textUnseen"> = {}) {
   upstream.script(...steps);
   const events: StreamProgressEvent[] = [];
   const kept = new ShownText();
-  const out = await executePrompt(PROMPT, config, bot(over), "Du er en bot.", kept.follow((e) => void events.push(e))).then(
+  const onProgress: StreamProgressCallback = Object.assign((e: StreamProgressEvent) => void events.push(e), reader);
+  const out = await executePrompt(PROMPT, config, bot(over), "Du er en bot.", kept.follow(onProgress)).then(
     (result) => ({ result, error: undefined }),
     (error: unknown) => ({ result: undefined, error }),
   );
   return {
     ...out,
     shown: events.flatMap((e) => (e.type === "text_delta" ? [e.text] : [])),
+    waiting: events.flatMap((e) => (e.type === "waiting" ? [e.text] : [])),
     toolStarts: events.filter((e) => e.type === "tool_start").length,
     requests: upstream.requests.length,
     /** What the turn keeps of the answer when it fails. */
@@ -72,13 +77,20 @@ describe("a model service that is busy or down", () => {
     expect(upstream.requests[1]!.rawBody).toBe(upstream.requests[0]!.rawBody);
   });
 
-  test("429 with Retry-After waits that long; a longer one than the bound is not waited for", async () => {
-    const asked = await run([{ ...BUSY, headers: { "Retry-After": "5" } }, answerStep("Oslo")]);
-    expect(asked.result?.result).toBe("Oslo");
-    expect(waits).toEqual([5_000]);
+  test("Retry-After: 50 turns told the same wait come back after it, spread out", async () => {
+    let turn = 0;
+    retryClock.random = () => turn / 50;
+    for (; turn < 50; turn++) {
+      const r = await run([{ ...BUSY, headers: { "Retry-After": "2" } }, answerStep("Oslo")]);
+      expect(r.result?.result).toBe("Oslo");
+    }
+    expect(Math.min(...waits)).toBeGreaterThanOrEqual(2_000);
+    expect(new Set(waits).size).toBe(50);
+    expect(Math.max(...waits) - Math.min(...waits)).toBeGreaterThanOrEqual(450);
+  });
 
-    waits = [];
-    const tooLong = await run([{ ...BUSY, headers: { "Retry-After": String(RETRY_AFTER_MAX_MS / 1000 + 1) } }, answerStep("Oslo")]);
+  test("a Retry-After longer than the turn may wait is not waited for", async () => {
+    const tooLong = await run([{ ...BUSY, headers: { "Retry-After": String(TURN_WAIT_MAX_MS / 1000) } }, answerStep("Oslo")]);
     expect(classifyFailure(tooLong.error)).toBe("busy");
     expect(tooLong.requests).toBe(1);
     expect(waits).toEqual([]);
@@ -110,10 +122,50 @@ describe("a model service that is busy or down", () => {
   test("the turn's waits share one budget across its requests", async () => {
     const asking = (s: number): UpstreamStep => ({ ...BUSY, headers: { "Retry-After": String(s) } });
     const r = await run([asking(9), { chunks: [toolCallChunk("lookup")] }, asking(9), answerStep("Oslo")]);
-    expect(RETRY_TURN_WAIT_MAX_MS).toBeLessThan(18_000);
-    expect(waits).toEqual([9_000]);
+    expect(TURN_WAIT_MAX_MS).toBeLessThan(18_000);
+    expect(waits).toEqual([10_000]);
     expect(r.requests).toBe(3);
     expect(classifyFailure(r.error)).toBe("busy");
+  });
+
+  // `empty`: a whole stream with no answer in it.
+  const empty: UpstreamStep = { chunks: [finishChunk("stop")] };
+  const down: UpstreamStep = { status: 503 };
+  const drop: UpstreamStep = { drop: true };
+  test.each<[string, UpstreamStep[], string]>([
+    ["empty answers", [empty], "an empty answer"],
+    ["an empty answer, then 503", [empty, down], "down"],
+    ["503, then empty answers", [down, down, empty], "an empty answer"],
+    ["empty answers and 429 in turn", [empty, BUSY, empty, BUSY, empty, BUSY], "busy"],
+    ["a lost connection, 503, an empty answer, 429", [drop, down, empty, BUSY], "busy"],
+  ])("one round never asks more than four times: %s", async (_, steps, end) => {
+    const r = await run(steps);
+    expect(r.requests).toBe(4);
+    expect(MAX_REQUESTS_PER_ROUND).toBe(4);
+    expect(waits).toEqual([1_000, 2_000, 4_000]);
+    expect(r.error ? classifyFailure(r.error) : `an empty answer${r.result!.result}`).toBe(end);
+  });
+
+  test("the wait for an empty answer takes from the same budget", async () => {
+    const asked: UpstreamStep = { ...BUSY, headers: { "Retry-After": "8" } };
+    const r = await run([asked, empty, empty, empty]);
+    expect(waits).toEqual([9_000, 2_000, 4_000]);
+    expect(waits.reduce((a, b) => a + b)).toBe(TURN_WAIT_MAX_MS);
+    expect(r.requests).toBe(4);
+    waits = [];
+    const over = await run([empty, { ...asked, headers: { "Retry-After": "13" } }, answerStep("Oslo")]);
+    expect([over.requests, waits, classifyFailure(over.error)]).toEqual([2, [1_000], "busy"]);
+  });
+
+  test("the rounds of one turn are counted apart", async () => {
+    const r = await run([down, down, down, { chunks: [toolCallChunk("lookup")] }, down, down, answerStep("Oslo")]);
+    expect(r.result?.result).toBe("Oslo");
+    expect(r.requests).toBe(7);
+  });
+
+  test("the person is told of a wait longer than two seconds, and of no shorter one", async () => {
+    expect((await run([down, down, answerStep("Oslo")])).waiting).toEqual([]);
+    expect((await run([down])).waiting).toEqual(["Waiting for the model service..."]);
   });
 
   test.each([400, 403, 404])("a %i is not retried", async (status) => {
@@ -186,6 +238,65 @@ describe("a stream that breaks", () => {
   });
 });
 
+describe("a stream that breaks after text nobody saw", () => {
+  const half: UpstreamStep = { chunks: [textChunk("Hovedstaden "), textChunk("er")], end: "cut" };
+  const unseen = { textUnseen: true } as const;
+
+  test("is sent again, and the answer is whole", async () => {
+    const r = await run([half, answerStep("Oslo")], {}, unseen);
+    expect(r.result?.result).toBe("Oslo");
+    expect(r.requests).toBe(2);
+    expect(r.kept).toBe("Oslo");
+  });
+
+  test("ends as a cut-off answer with the last try's text, once", async () => {
+    const r = await run([half], {}, unseen);
+    expect(r.requests).toBe(4);
+    expect(classifyFailure(r.error)).toBe("interrupted");
+    expect(r.kept).toBe("Hovedstaden er");
+  });
+
+  const withReasoning: UpstreamStep = { chunks: [{ choices: [{ delta: { reasoning: "Jeg må slå opp i det store leksikonet" } }] }, textChunk("Hoved")], end: "cut" };
+  test("keeps the text when no later try brings any, and drops only the broken round's", async () => {
+    expect((await run([half, { status: 503 }], {}, unseen)).kept).toBe("Hovedstaden er");
+    const rounds = await run([{ chunks: [textChunk("Jeg slår opp."), toolCallChunk("lookup")] }, withReasoning, { status: 503 }, half], {}, unseen);
+    expect(rounds.kept).toBe("Jeg slår opp.\n\nHovedstaden er");
+  });
+
+  test("is not sent again past the time limit", async () => {
+    const r = await run([{ chunks: [textChunk("Hovedstaden")], end: "hang" }, answerStep("Oslo")], { timeoutMs: 100 }, unseen);
+    expect([r.requests, classifyFailure(r.error), r.kept]).toEqual([1, "timeout", "Hovedstaden"]);
+  });
+
+  test("who sees the text: only a turn with a live view does", async () => {
+    const noop = () => {};
+    const readers: [string, StreamProgressCallback | undefined, number][] = [
+      ["no callback", undefined, 2],
+      ["a scheduled task", createProgressCallback("none", "running_task"), 2],
+      ["nothing but the dashboard", buildProgressCallback({}, "none"), 2],
+      ["Telegram", buildProgressCallback({ onToolStatus: noop }, "none"), 2],
+      ["Slack", buildProgressCallback({ setStatus: async () => {} }, "none"), 2],
+      ["the web chat", buildProgressCallback({ onTextDelta: noop, setStatus: async () => {} }, "none"), 1],
+      ["any other callback", noop, 1],
+    ];
+    for (const [who, onProgress, requests] of readers) {
+      for (const callback of onProgress ? [onProgress, new ShownText().follow(onProgress)] : [undefined]) {
+        upstream.script(half, answerStep("Oslo"));
+        await executePrompt(PROMPT, config, bot(), undefined, callback).catch(() => {});
+        expect([who, upstream.requests.length]).toEqual([who, requests]);
+      }
+    }
+  });
+});
+
+test("the status line says the turn waits, until the answer starts", async () => {
+  const statuses: string[] = [];
+  const report = buildProgressCallback({ setStatus: async (s) => void statuses.push(s) }, "none");
+  upstream.script({ ...BUSY, headers: { "Retry-After": "3" } }, answerStep("Oslo"));
+  await executePrompt(PROMPT, config, bot(), undefined, report);
+  expect(statuses).toEqual(["Waiting for the model service...", "Writing response..."]);
+});
+
 describe("how a stream ends", () => {
   const think = { choices: [{ delta: { reasoning: "Jeg må slå opp" } }] };
   const ARRIVED = {
@@ -209,18 +320,15 @@ describe("how a stream ends", () => {
     const marks = mark === "finish_reason stop" ? [finishChunk("stop")] : mark === "null finish_reason" ? [finishChunk(null)] : [];
     const done = mark === "[DONE]";
     const step: UpstreamStep = { chunks: [...chunks, ...marks], end: end === "clean" ? (done ? "done" : "clean") : done ? "done-cut" : "cut" };
-    const later = globalThis.setTimeout;
-    // The wait before an empty answer is asked for again.
-    globalThis.setTimeout = ((fn: () => void, ms?: number) => later(fn, ms === 2_000 ? 0 : ms)) as typeof setTimeout;
-    const r = await run([step, answerStep("Oslo")], { model }).finally(() => void (globalThis.setTimeout = later));
+    const r = await run([step, answerStep("Oslo")], { model });
     if (r.error) return `${classifyFailure(r.error)}: ${JSON.stringify(r.kept)}`;
     if (r.toolStarts) return "the tool runs";
     if (r.requests === 1) return `answer: ${JSON.stringify(r.result!.result)}`;
-    return waits.length ? "sent again" : "empty, asked again";
+    return "sent again";
   }
 
   const ended: Record<Arrived, string> = {
-    nothing: "empty, asked again",
+    nothing: "sent again",
     "reasoning only": 'answer: "Jeg må slå opp"',
     text: 'answer: "Det er"',
     "half a tool call": "the tool runs",
@@ -228,7 +336,7 @@ describe("how a stream ends", () => {
   };
   const cut: Record<Arrived, string> = {
     nothing: "sent again",
-    "reasoning only": 'interrupted: ""',
+    "reasoning only": "sent again",
     text: 'interrupted: "Det er"',
     "half a tool call": "sent again",
     "a whole tool call": "sent again",
@@ -260,7 +368,7 @@ describe("how a stream ends", () => {
 
   test("reasoning in a closed <think> block is no start of an answer; text after it is", async () => {
     const closed = textChunk("<think>Jeg må slå opp</think>\n");
-    expect(await outcome([closed], "no mark", "broken")).toBe('interrupted: ""');
+    expect(await outcome([closed], "no mark", "broken")).toBe("sent again");
     expect(await outcome([closed, textChunk("Det er ")], "no mark", "broken")).toBe('interrupted: "Det er"');
     expect(await outcome([think, textChunk("Det er ")], "no mark", "broken")).toBe('interrupted: "Det er"');
   });
@@ -285,6 +393,14 @@ describe("how a stream ends", () => {
 });
 
 describe("stopping a wait", () => {
+  test("one time limit covers all the requests of a round", async () => {
+    retryClock.sleep = (_, signal) => real.sleep(120, signal);
+    const started = performance.now();
+    const r = await run([{ chunks: [finishChunk("stop")] }, { chunks: [], end: "hang" }], { timeoutMs: 150 });
+    expect(performance.now() - started).toBeLessThan(240);
+    expect([r.requests, classifyFailure(r.error)]).toEqual([2, "timeout"]);
+  });
+
   test("the request's time limit ends a wait at once, and nothing more is sent", async () => {
     retryClock.sleep = real.sleep;
     const started = performance.now();
@@ -300,10 +416,10 @@ describe("stopping a wait", () => {
     let sent = 0;
     upstream.script({ status: 503 });
     const { doStreamRequest } = await import("./openai-compat-stream.ts");
-    const pending = new TurnRetry("b").run(() => {
+    const pending = new TurnRetry("b").round(createAuthorizer(upstream.baseUrl, "b"), (headers, report) => {
       sent++;
       if (sent === 1) setTimeout(() => abort.abort(), 20);
-      return doStreamRequest(`${upstream.baseUrl}/chat/completions`, {}, {}, 10_000, "m", bot(), undefined, abort.signal);
+      return doStreamRequest(`${upstream.baseUrl}/chat/completions`, headers, {}, 10_000, "m", bot(), report, abort.signal);
     }, abort.signal);
     await expect(pending).rejects.toThrow("503");
     expect(sent).toBe(1);

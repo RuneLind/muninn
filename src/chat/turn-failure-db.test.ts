@@ -218,8 +218,8 @@ describe("a failed turn", () => {
   test("reasoning alone is not kept: only the sentence is stored and shown", async () => {
     const { conv, thread, live } = await webTurn("Forklar", [{ chunks: [{ choices: [{ delta: { reasoning: "Brukeren spør om" } }] }], end: "cut" }]);
     const [, stored] = await getDb()`SELECT source, content FROM messages WHERE thread_id = ${thread.id} ORDER BY created_at`;
-    expect(stored).toMatchObject({ source: "failure:interrupted", content: FAILURE_SENTENCES.interrupted.nb });
-    expect(live[1]).toBe(FAILURE_SENTENCES.interrupted.nb);
+    expect(stored).toMatchObject({ source: "failure:down", content: FAILURE_SENTENCES.down.nb });
+    expect(live[1]).toBe(FAILURE_SENTENCES.down.nb);
     expect((await listed(conv.id, thread.id))[1]!.text).toBe(live[1]!);
   });
 
@@ -348,6 +348,16 @@ describe("a failed turn", () => {
     expect(said).toHaveLength(2);
     expect(said[1]).toBe(FAILURE_SENTENCES.other.nb);
     expect((await getSimMessages(USER, "ivar", "web", 50, thread.id)).map((m) => m.content)).toEqual(["Hei", "Svaret"]);
+  });
+
+  test.each<Platform>(["telegram", "slack_dm"])("%s: an answer cut halfway is asked for again, since nobody saw the half", async (platform) => {
+    upstream.script({ chunks: [textChunk("Det er **to** gr")], end: "cut" }, answerStep("Det er **to** grunner"));
+    const said: string[] = [];
+    await processMessage({
+      text: "Hei", userId: USER, username: USER, platform, botConfig: bot, config, skipExtractions: true, say: async (m) => void said.push(m), setStatus: async () => {},
+    });
+    expect(upstream.requests).toHaveLength(2);
+    expect(said.map((s) => s.split("\n")[0])).toEqual([`Det er ${platform === "telegram" ? "<b>to</b>" : "*to*"} grunner`]);
   });
 
   test.each<Platform>(["telegram", "slack_dm"])("%s: the kept text in the platform's format, then the sentence, and no provider text", async (platform) => {

@@ -14,12 +14,13 @@ export class ShownText {
 
   /** Reads the events on their way to `next`. */
   follow(next: StreamProgressCallback): StreamProgressCallback {
-    return (event) => {
+    const reader: StreamProgressCallback = (event) => {
       if (event.type === "text_delta" && !event.reasoning) this.#parts[this.#parts.length - 1] += event.text;
       else if (event.type === "tool_start") this.#parts.push("");
       else if (event.type === "text_resent") this.#drop(event.chars);
       next(event);
     };
+    return Object.assign(reader, { textUnseen: next.textUnseen });
   }
 
   /** A tool call inside the broken message may have started a new part. */

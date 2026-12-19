@@ -89,6 +89,11 @@ export function failureSentence(failure: FailureKind | Failure, profile: MuninnP
   return resets ? sentence.replace(LIMIT_END[lang], `${resetSentence(resets, lang)} ${LIMIT_END[lang]}`) : sentence;
 }
 
+/** The status line while a turn waits before it asks the model service again. */
+export function waitingText(profile: MuninnProfile = resolveServingProfile()): string {
+  return profile === "nais" ? "Venter på modelltjenesten..." : "Waiting for the model service...";
+}
+
 const ALL_SENTENCES: readonly string[] = [...Object.values(FAILURE_SENTENCES), LIMIT_END].flatMap((s) => [s.nb, s.en]);
 
 /** Does this message end with a failure sentence? For history read back from a

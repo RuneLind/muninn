@@ -58,7 +58,7 @@ export class ModelTimeoutError extends Error {
   }
 }
 
-/** The stream ended early after some of it had been shown. The text itself is
+/** The stream ended early after some of its text had arrived. The text itself is
  *  kept by `ShownText` (`src/core/shown-text.ts`), not here: this is logged. */
 export class AnswerInterruptedError extends Error {
   constructor(shownChars: number, cause: Error) {

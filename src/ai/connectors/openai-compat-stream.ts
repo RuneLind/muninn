@@ -48,12 +48,11 @@ export async function doStreamRequest(
   stop?: AbortSignal,
 ): Promise<StreamResult> {
   const apiStart = performance.now();
-  /** Whether anything has been passed on to show: from then on a break is final. */
-  let shown = false;
+  /** Whether any of the answer's own text has arrived. */
+  let hasText = false;
   const onProgress: StreamProgressCallback = (event) => {
-    if (!report) return;
-    shown = true;
-    report(event);
+    if (event.type === "text_delta" && !event.reasoning && event.text.trim()) hasText = true;
+    report?.(event);
   };
 
   const controller = new AbortController();
@@ -262,7 +261,7 @@ export async function doStreamRequest(
     }
   } catch (error) {
     const broken = brokenBy(error);
-    if (!shown) throw broken;
+    if (!hasText) throw broken;
     throw new AnswerInterruptedError(rawText.length + reasoningText.length, broken);
   } finally {
     reader.releaseLock();
