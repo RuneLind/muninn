@@ -270,13 +270,13 @@ describe("the header's links per role", () => {
 
   /** Run the header's own scripts as a page load would, on a fake document:
    *  whether the header ends up hidden, and where the Wiki link points. */
-  const load = (options: Parameters<typeof renderNav>[1], stored: Record<string, string> = {}): { hidden: boolean; wikiHref?: string } => {
+  const load = (options: Parameters<typeof renderNav>[1], stored: Record<string, string> = {}) => {
     const html = renderNav("chat", options);
     const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]!).filter((s) => /__navToggle|__fullscreenNav/.test(s));
     expect(scripts).toHaveLength(2);
     const classes = new Set<string>();
     const ready: (() => void)[] = [];
-    let wikiHref = hrefs(html).find((h) => h === "/wiki");
+    let wikiHref: string | undefined = hrefs(html).find((h) => h === "/wiki");
     const document = {
       documentElement: { classList: { add: (name: string) => classes.add(name) } },
       addEventListener: (type: string, fn: () => void) => { if (type === "DOMContentLoaded") ready.push(fn); },
