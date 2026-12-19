@@ -165,6 +165,9 @@ export interface VertexHaikuDeps {
   provider?: GcpTokenProvider;
 }
 
+/** What a failed connection is called: Bun's `code`, else the name (a timeout's `code` is a number). */
+const connectionCode = (err: Error): string => (typeof (err as { code?: unknown }).code === "string" ? (err as unknown as { code: string }).code : err.name);
+
 /**
  * One tool-less Haiku-tier call against Vertex.
  *
@@ -226,9 +229,10 @@ export async function callHaikuViaVertex(
     } catch (err) {
       // `AbortSignal.timeout` rejects with a DOMException whose message names
       // neither the budget nor the backend — say both, since this is the shape
-      // an operator sees when Vertex is slow or unreachable.
+      // an operator sees when Vertex is slow or unreachable. On `nais` only the
+      // last argument is logged: Bun's code, such as ConnectionRefused, or the name.
       const message = err instanceof Error ? err.message : String(err);
-      throw new ModelCallError(`Vertex Haiku request failed after ${timeoutMs}ms: ${message}`, undefined, err instanceof Error ? err.name : undefined);
+      throw new ModelCallError(`Vertex Haiku request failed after ${timeoutMs}ms: ${message}`, undefined, err instanceof Error ? connectionCode(err) : undefined);
     }
     if (!res.ok) {
       throw new OpenAiCompatHttpError(res.status, (await res.text()).slice(0, 500));

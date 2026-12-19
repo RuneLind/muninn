@@ -11,7 +11,7 @@ import type { Config } from "../../config.ts";
 import type { BotConfig } from "../../bots/config.ts";
 import type { ClaudeExecResult } from "../executor.ts";
 import type { StreamProgressCallback } from "../stream-parser.ts";
-import { abbreviateInput, formatToolDisplayName, isReportIntentTool, extractIntentText } from "../stream-parser.ts";
+import { abbreviateInput, formatToolDisplayName, isReportIntentTool, extractIntentText, ofSubagent } from "../stream-parser.ts";
 import type { ToolCall } from "../../types.ts";
 import { recordToolSpan } from "./tool-span.ts";
 import { parseMcpConfig } from "./copilot-mcp.ts";
@@ -164,7 +164,7 @@ export async function executePrompt(
   const unsubscribe = session.on((event: SessionEvent) => {
     switch (event.type) {
       case "assistant.message_delta":
-        onProgress?.({ type: "text_delta", text: event.data.deltaContent });
+        onProgress?.({ type: "text_delta", text: event.data.deltaContent, ...ofSubagent(event) });
         break;
 
       // The SDK throws the message alone; the type and the status are only here.
@@ -191,7 +191,7 @@ export async function executePrompt(
         const startMs = performance.now();
         const input = abbreviateInput(event.data.arguments);
         pendingTools.set(event.data.toolCallId, { name, startMs, input });
-        onProgress?.({ type: "tool_start", id: event.data.toolCallId, name, displayName, input });
+        onProgress?.({ type: "tool_start", id: event.data.toolCallId, name, displayName, input, ...ofSubagent(event) });
         break;
       }
 

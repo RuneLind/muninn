@@ -161,6 +161,8 @@ describe("what still tells the operator why, on nais", () => {
     expect(await failure()).toBe("vertex call failed: no_text");
     vertexAnswer = () => { throw new DOMException(QUOTE, "TimeoutError"); };
     expect(await failure()).toBe("vertex call failed: TimeoutError");
+    vertexAnswer = () => { throw Object.assign(new Error(QUOTE), { code: "ConnectionRefused" }); };
+    expect(await failure()).toBe("vertex call failed: ConnectionRefused");
   });
 
   test("a backend that passed its share of the deadline", async () => {

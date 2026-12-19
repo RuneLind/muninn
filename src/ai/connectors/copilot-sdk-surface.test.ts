@@ -47,7 +47,10 @@ mock.module("@github/copilot-sdk", () => ({
             const events = [
               { type: "assistant.message_delta", data: { deltaContent: "First." } },
               { type: "tool.execution_start", data: { toolName: "view", toolCallId: "t", arguments: {} } },
-              { type: "assistant.message_delta", data: { deltaContent: "Second" } },
+              { type: "assistant.message_delta", data: { deltaContent: "Sec" } },
+              { type: "tool.execution_start", agentId: "sub", data: { toolName: "view", toolCallId: "u", arguments: {} } },
+              { type: "assistant.message_delta", agentId: "sub", data: { deltaContent: "Subagent notes" } },
+              { type: "assistant.message_delta", data: { deltaContent: "ond" } },
               { type: "session.error", data: sessionError },
             ];
             for (const e of events) for (const h of handlers) h(e);

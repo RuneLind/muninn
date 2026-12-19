@@ -74,8 +74,8 @@ export function reportClaudeText(event: any, onProgress?: StreamProgressCallback
   }
 }
 
-/** The mark a progress event carries when its Claude message is a subagent's. */
-export const ofSubagent = (event: any): { subagent?: true } => (event.parent_tool_use_id ? { subagent: true } : {});
+/** The mark a progress event carries when a subagent sent it; Claude and Copilot each name the sender. */
+export const ofSubagent = (event: any): { subagent?: true } => (event.parent_tool_use_id || event.agentId ? { subagent: true } : {});
 
 interface TimestampedLine {
   line: string;

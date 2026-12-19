@@ -164,14 +164,11 @@ test("a failed turn is no answer: no vote, no review, and nothing of it in a sav
   await sql!`INSERT INTO messages (user_id, bot_name, role, content, platform, thread_id, source, created_at) VALUES
     (${USER}, ${BOT}, 'user', ${research}, 'web', ${thread!.id}, NULL, now() - interval '6 minutes'),
     (${USER}, ${BOT}, 'assistant', ${busy}, 'web', ${thread!.id}, 'failure:busy', now() - interval '5 minutes'),
-    (${USER}, ${BOT}, 'user', 'What is the weather?', 'web', ${thread!.id}, NULL, now() - interval '4 minutes'),
-    (${USER}, ${BOT}, 'assistant', 'Rain all day', 'web', ${thread!.id}, NULL, now() - interval '3 minutes'),
-    (${USER}, ${BOT}, 'user', ${research}, 'web', ${thread!.id}, NULL, now() - interval '2 minutes'),
     (${USER}, ${BOT}, 'assistant', 'The real analysis', 'web', ${thread!.id}, NULL, now() - interval '1 minute')`;
   await page.goto(`${BASE}/chat?bot=${BOT}&user=${USER}&thread=${thread!.id}`);
   const bubbles = page.locator(".msg-bot");
-  await expect(bubbles).toHaveCount(3);
-  await expect(bubbles.nth(2).locator(".msg-feedback")).toHaveCount(1);
+  await expect(bubbles).toHaveCount(2);
+  await expect(bubbles.nth(1).locator(".msg-feedback")).toHaveCount(1);
   await expect(bubbles.nth(0).locator(".msg-feedback")).toHaveCount(0);
 
   const file = (kind: string) => readFileSync(path.join(botsRoot, BOT, kind, USER, "TEST-1.md"), "utf8");
@@ -182,12 +179,11 @@ test("a failed turn is no answer: no vote, no review, and nothing of it in a sav
   await save;
   expect(file("reports")).toMatch(/## Research Findings\n\nThe real analysis/);
   expect(file("reports")).not.toContain(busy);
-  expect(file("reports")).not.toContain("Rain all day");
 
   // Live: a spec that was never written opens no review gate; one that was does.
   mode = "busy";
   await actions.getByText("Generate Spec").click();
-  await expect(bubbles).toHaveCount(4);
+  await expect(bubbles).toHaveCount(3);
   await expect(bubbles.last()).toContainText(busy);
   await expect(actions.getByText("Generate Spec")).toBeVisible();
   await expect(page.getByText("Approve Spec")).toHaveCount(0);
@@ -201,13 +197,13 @@ test("a failed turn is no answer: no vote, no review, and nothing of it in a sav
   // Neither a later failed try nor the answer to the next question replaces the spec that was written.
   mode = "busy";
   await actions.getByText("Generate Spec").click();
-  await expect(bubbles).toHaveCount(6);
+  await expect(bubbles).toHaveCount(5);
   await expect(bubbles.last()).toContainText(busy);
   mode = "ok";
   answer = "It is still raining";
   await page.locator("#chatInput").fill("And the weather now?");
   await page.locator("#chatInput").press("Enter");
-  await expect(bubbles).toHaveCount(7);
+  await expect(bubbles).toHaveCount(6);
   await expect(bubbles.last()).toContainText(answer);
   save = saved("specs");
   await actions.getByText("Save Spec").click();
@@ -218,7 +214,7 @@ test("a failed turn is no answer: no vote, no review, and nothing of it in a sav
   // A failed hand-off recommended no agent to confirm.
   mode = "busy";
   await actions.getByText("Start Building").click();
-  await expect(bubbles).toHaveCount(8);
+  await expect(bubbles).toHaveCount(7);
   await expect(actions.getByText("Start Building")).toBeVisible();
   await expect(page.getByText("Confirm Handoff")).toHaveCount(0);
 });

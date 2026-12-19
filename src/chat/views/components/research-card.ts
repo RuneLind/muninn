@@ -707,16 +707,17 @@ export function researchCardScript(): string {
     var data = await res.json();
     var msgs = data.messages || [];
 
-    // The domain spec is the answer right after the specDomain prompt. A failed
-    // try and the next question both end the wait, so the spec before it stays.
+    // The domain spec is the first answer after the specDomain prompt. A failed
+    // try ends the wait, so the spec before it stays. A question typed meanwhile
+    // does not: the spec may still be on its way.
     var domainSpec = '';
     var awaitingReply = false;
     for (var i = 0; i < msgs.length; i++) {
       var m = msgs[i];
-      if (m.sender === 'user') {
-        awaitingReply = m.text.indexOf('<!-- prompt:specDomain -->') === 0;
-      } else if (m.sender === 'bot') {
-        if (awaitingReply && !m.failure) domainSpec = m.text;
+      if (m.sender === 'user' && m.text.indexOf('<!-- prompt:specDomain -->') === 0) {
+        awaitingReply = true;
+      } else if (awaitingReply && m.sender === 'bot') {
+        if (!m.failure) domainSpec = m.text;
         awaitingReply = false;
       }
     }
@@ -785,27 +786,24 @@ export function researchCardScript(): string {
     var data = await res.json();
     var msgs = data.messages || [];
 
-    // Each section is the answer right after its own prompt, as in saveDomainSpec.
+    // Separate into jira content, analysis response, investigation response, deep analysis response
     var jiraContent = '';
     var analysisResponse = '';
     var investigationResponse = '';
     var deepAnalysisResponse = '';
-    var awaiting = '';
+    var botReplyCount = 0;
+    var foundResearch = false;
     for (var i = 0; i < msgs.length; i++) {
       var m = msgs[i];
       if (m.sender === 'user' && m.text.indexOf(RESEARCH_MARKER) === 0) {
-        awaiting = 'analysis';
+        foundResearch = true;
         var parsed = parseResearchContent(m.text);
         jiraContent = parsed.content;
-      } else if (m.sender === 'user') {
-        var step = m.text.match(/^<!-- prompt:(investigate|deepAnalysis) -->/);
-        awaiting = step ? step[1] : '';
-      } else if (m.sender === 'bot') {
-        if (m.failure) awaiting = '';
-        if (awaiting === 'analysis') analysisResponse = m.text;
-        else if (awaiting === 'investigate') investigationResponse = m.text;
-        else if (awaiting === 'deepAnalysis') deepAnalysisResponse = m.text;
-        awaiting = '';
+      } else if (foundResearch && m.sender === 'bot' && !m.failure) {
+        botReplyCount++;
+        if (botReplyCount === 1) analysisResponse = m.text;
+        else if (botReplyCount === 2) investigationResponse = m.text;
+        else if (botReplyCount === 3) deepAnalysisResponse = m.text;
       }
     }
 

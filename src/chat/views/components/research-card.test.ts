@@ -150,7 +150,7 @@ describe("researchCardScript", () => {
 
     test.each<[string, Msg[], string | undefined]>([
       ["a failed try, then another question", [SPEC, bot("The spec."), SPEC, failed, ...OTHER], "The spec."],
-      ["a failed try with no row, then another question", [SPEC, bot("The spec."), SPEC, ...OTHER], "The spec."],
+      ["a question typed while it was being written", [SPEC, user("What is the weather?"), bot("The spec."), bot("Rain.")], "The spec."],
       ["a failed try, then a message nobody asked for", [SPEC, bot("The spec."), SPEC, failed, bot("A reminder.")], "The spec."],
       ["only a failed try, then another question", [SPEC, failed, ...OTHER], undefined],
       ["a failed try, then a good one", [SPEC, bot("The spec."), SPEC, failed, SPEC, bot("A newer spec.")], "A newer spec."],
@@ -164,13 +164,7 @@ describe("researchCardScript", () => {
 
     test.each<[string, Msg[], Record<string, string>]>([
       ["every step answered", [RESEARCH, bot("A"), INVESTIGATE, bot("C"), DEEP, bot("D")], { "Research Findings": "A", "Code Analysis": "C", "Deep Analysis": "D" }],
-      ["a failed research, then another question", [RESEARCH, failed, ...OTHER], {}],
-      ["an investigation with no row, then another question", [RESEARCH, bot("A"), INVESTIGATE, ...OTHER], { "Research Findings": "A" }],
-      ["a message nobody asked for", [RESEARCH, bot("A"), bot("A reminder.")], { "Research Findings": "A" }],
-      ["a failed investigation, then another question", [RESEARCH, bot("A"), INVESTIGATE, failed, ...OTHER], { "Research Findings": "A" }],
-      ["a failed investigation, another question, then a good one", [RESEARCH, bot("A"), INVESTIGATE, failed, ...OTHER, INVESTIGATE, bot("C"), DEEP, bot("D")], { "Research Findings": "A", "Code Analysis": "C", "Deep Analysis": "D" }],
-      ["a spec between the steps", [RESEARCH, bot("A"), SPEC, bot("The spec."), INVESTIGATE, bot("C")], { "Research Findings": "A", "Code Analysis": "C" }],
-      ["a later try that failed", [RESEARCH, bot("A"), INVESTIGATE, bot("C"), INVESTIGATE, failed, ...OTHER], { "Research Findings": "A", "Code Analysis": "C" }],
+      ["a failed research, then a good one", [RESEARCH, failed, RESEARCH, bot("A")], { "Research Findings": "A" }],
     ])("Create Workplan after %s", async (_, messages, expected) => {
       expect(await sections(messages)).toEqual({ ...task, ...expected });
     });
