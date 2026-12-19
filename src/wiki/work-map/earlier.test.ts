@@ -5,7 +5,7 @@
  * each failure leaves behind. Pages and efforts are invented.
  */
 import { describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { testTempDirSync } from "../../test/temp-dir.ts";
@@ -135,6 +135,56 @@ describe("nightlyChange", () => {
     const list = nightlyChange(emptyEarlierList(), one, map(2));
     expect(ids(list)).toEqual({ pond: ["a.md"] });
     expect(list.entries[0]!.name).toBe("POND");
+  });
+});
+
+describe("serializeEarlierList", () => {
+  const mill = (n: number, ...pages: PageSpec[]) => map(n, effort("mill", pages, { parent: "pond" }), effort("pond", ["pond.md"]));
+
+  test("a fresh entry with a parent: its bytes survive a parse", () => {
+    const bytes = serializeEarlierList(nightlyChange(emptyEarlierList(), mill(1, "a.md", ["b.md", "a.md"]), mill(2, "a.md")));
+    expect(bytes).toContain('"parent": "pond"');
+    expect(serializeEarlierList(parseEarlierList(bytes)!)).toBe(bytes);
+  });
+
+  test("the order every object was built in is not in the bytes, at any depth", () => {
+    const list = nightlyChange(emptyEarlierList(), mill(1, "a.md", ["b.md", "a.md"]), mill(2, "a.md"));
+    const turned = (v: unknown): unknown =>
+      Array.isArray(v) ? v.map(turned) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).reverse().map(([k, x]) => [k, turned(x)])) : v;
+    for (const part of ["entries", "edges"] as const) {
+      expect(serializeEarlierList({ ...list, [part]: turned(list[part]) } as EarlierList)).toBe(serializeEarlierList(list));
+    }
+    const page = (l: EarlierList) => ({ ...l, entries: l.entries.map((e) => ({ ...e, pages: turned(e.pages) as typeof e.pages })) });
+    expect(serializeEarlierList(page(list))).toBe(serializeEarlierList(list));
+    expect(serializeEarlierList(turned(list) as EarlierList)).toBe(serializeEarlierList(list));
+  });
+
+  test("a night written twice is `written` then `noop`, and the file is not touched", async () => {
+    const root = testTempDirSync(path.join(tmpdir(), "earlier-twice-"));
+    const night = (m: WorkMap) =>
+      writeWorkMapFile({ wikiDir: root, content: JSON.stringify(m), commitMessage: "m", tonight: m, isReadonly: () => false, isReadonlyRoot: () => false, commit: null });
+    const file = path.join(root, EARLIER_FILE);
+    await night(mill(1, "a.md", "b.md"));
+    expect((await night(mill(2, "a.md"))).outcome).toBe("written");
+    const bytes = readFileSync(file, "utf8");
+    utimesSync(file, 1_000, 1_000);
+    expect((await night(mill(2, "a.md"))).outcome).toBe("noop");
+    expect(readFileSync(file, "utf8")).toBe(bytes);
+    expect(statSync(file).mtimeMs).toBe(1_000_000);
+  });
+
+  test("a script's entry with a parent, applied twice, is `written` then `noop`", async () => {
+    const root = testTempDirSync(path.join(tmpdir(), "earlier-apply-"));
+    writeFileSync(path.join(root, WORK_MAP_FILE), JSON.stringify(mill(1, "a.md")));
+    const add = script("mill", ["b.md"], [["b.md", "a.md"]]);
+    const { pages, ...rest } = add.entries[0]!;
+    const apply = () =>
+      writeEarlierFile({
+        wikiDir: root, commitMessage: "m", isReadonly: () => false, isReadonlyRoot: () => false, commit: null,
+        change: (list, stored) => addToEarlier(list, stored, { ...add, entries: [{ pages, ...rest, parent: "pond" }] }),
+      });
+    expect((await apply()).outcome).toBe("written");
+    expect((await apply()).outcome).toBe("noop");
   });
 });
 

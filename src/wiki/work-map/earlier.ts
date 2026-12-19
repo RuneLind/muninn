@@ -57,9 +57,11 @@ export type EarlierEdge = EarlierList["edges"][number]["from"][number];
 
 export const emptyEarlierList = (): EarlierList => ({ version: EARLIER_VERSION, entries: [], edges: [] });
 
-/** The stored form; two equal lists serialize to equal bytes. */
+/** The stored form; two equal lists serialize to equal bytes. The schema's
+ *  parse gives every object its key order, whatever order a change built it in:
+ *  the bytes decide whether a write changes anything. */
 export function serializeEarlierList(list: EarlierList): string {
-  return `${JSON.stringify(list, null, 1)}\n`;
+  return `${JSON.stringify(earlierSchema.parse(list), null, 1)}\n`;
 }
 
 /** Parse stored text; null on any mismatch. */
