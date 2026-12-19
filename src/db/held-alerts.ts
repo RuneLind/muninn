@@ -43,7 +43,7 @@ export type AlertToHold = Pick<WatcherAlert, "id" | "summary" | "urgency" | "sen
   score?: number | null;
 };
 
-/** Hold one run's alerts in one statement, and say for each one, in the order given, whether it
+/** Hold one run's alerts in one transaction, and say for each one, in the order given, whether it
  *  was held now or was there already. A mail alert is JSON from a model that nothing has checked,
  *  so every field may be missing or of another type: that costs the field, never the batch. */
 export async function holdAlerts(
@@ -64,9 +64,9 @@ export async function holdAlerts(
       urgency: text(a.urgency) || "low",
       body: text(a.summary),
     };
-    const hash = createHash("sha256").update(JSON.stringify([a.id, content])).digest("hex");
-    const own = text(a.id);
-    let alertId = own.trim() !== "" && own.length <= MAX_ALERT_ID ? own : `sha256:${hash}`;
+    const hash = sha256(JSON.stringify([a.id, content]));
+    const own = typeof a.id === "number" ? String(a.id) : text(a.id);
+    let alertId = own.trim() === "" ? `sha256:${hash}` : own.length <= MAX_ALERT_ID ? own : `sha256:${sha256(own)}`;
     // Another alert of this run under the same id keeps its own row.
     const first = hashById.get(alertId);
     if (first === undefined) hashById.set(alertId, hash);
@@ -81,15 +81,19 @@ export async function holdAlerts(
       ...content,
     };
   });
-  const added = await sql`
-    INSERT INTO held_alerts ${sql(rows)} ON CONFLICT (watcher_id, alert_id) DO NOTHING RETURNING alert_id
-  `;
+  const added = await sql.begin(async (tx) => {
+    // Two holds of the same alerts in different orders would deadlock on the unique key.
+    await tx`SELECT 1 FROM watchers WHERE id = ${watcher.id} FOR UPDATE`;
+    return tx`INSERT INTO held_alerts ${tx(rows)} ON CONFLICT (watcher_id, alert_id) DO NOTHING RETURNING alert_id`;
+  });
   const held = new Set(added.map((r) => r.alert_id as string));
   return rows.map((r) => ({ alertId: r.alert_id, held: held.delete(r.alert_id) }));
 }
 
 /** A longer id is replaced: the unique key is an index, and Postgres refuses an entry over 2,704 bytes. */
 const MAX_ALERT_ID = 500;
+
+const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
 /** Postgres refuses a NUL in text, and stores half a surrogate pair as U+FFFD. */
 const text = (v: unknown) => (typeof v === "string" ? v.replaceAll("\0", "").toWellFormed() : "");
@@ -132,7 +136,7 @@ export async function releaseHeldAlerts(
   const sql = getDb();
   const res = await sql`
     WITH mine AS (${ownedRows(claims, sql`h.sent_at IS NULL`)})
-    UPDATE held_alerts h SET claimed_at = NULL, last_error = ${opts.error},
+    UPDATE held_alerts h SET claimed_at = NULL, last_error = ${text(opts.error)},
       retry_at = ${opts.retryAt == null ? null : new Date(opts.retryAt)},
       attempts = h.attempts + ${opts.countAttempt ? 1 : 0}
     FROM mine WHERE h.id = mine.id
@@ -172,7 +176,7 @@ export async function markHeldAlertsFailed(claims: readonly AlertClaim[], error:
   const res = await sql`
     WITH mine AS (${ownedRows(claims, sql`h.sent_at IS NULL`)})
     UPDATE held_alerts h SET failed_at = date_trunc('milliseconds', now()), claimed_at = NULL,
-      attempts = h.attempts + 1, last_error = ${error}
+      attempts = h.attempts + 1, last_error = ${text(error)}
     FROM mine WHERE h.id = mine.id
   `;
   return res.count;

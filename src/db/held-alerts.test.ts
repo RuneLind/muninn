@@ -100,7 +100,7 @@ describe("holdAlerts", () => {
     expect(nul).toMatchObject({ alertId: "id", body: "b", sender: "s", subject: "t", headline: "h", url: "u", urgency: "high" });
     expect(none).toMatchObject({ alertId: "i", body: "", sender: null, subject: null, headline: null, url: null, score: null, urgency: "low" });
     expect(score).toMatchObject({ alertId: "s", score: null, url: null, body: "Berth s" });
-    expect(number!.alertId).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(number!.alertId).toBe("17");
   });
 
   test("different alerts under one id, or under none, are a row each, also when the run is offered twice", async () => {
@@ -111,6 +111,22 @@ describe("holdAlerts", () => {
     expect(first[2]!.alertId).toBe("a");
     expect(await holdAlerts(w, run)).toEqual(first.map((r) => ({ ...r, held: false })));
     expect((await claim()).map((r) => r.body)).toEqual(["one", "two", "three", "four"]);
+  });
+
+  test("two holds of the same alerts at once, in opposite orders, both succeed", async () => {
+    const w = await source();
+    for (let round = 0; round < 20; round++) {
+      const run = Array.from({ length: 30 }, (_, k) => alert(`r${round}-${k}`));
+      const [one, two] = await Promise.all([holdAlerts(w, run), holdAlerts(w, [...run].reverse())]);
+      expect([...one, ...two].filter((r) => r.held)).toHaveLength(run.length);
+    }
+  });
+
+  test.each([["a number", 17 as unknown as string], ["an over-long id", "x".repeat(501)]])("%s is one row also when the text was reworded", async (_, id) => {
+    const w = await source();
+    expect((await holdAlerts(w, [alert("", { id, summary: "Berth moved" })]))[0]!.held).toBe(true);
+    expect((await holdAlerts(w, [alert("", { id, summary: "The berth has moved" })]))[0]!.held).toBe(false);
+    expect(await rows()).toHaveLength(1);
   });
 
   test("a deleted watcher leaves its held alerts", async () => {
@@ -211,6 +227,14 @@ describe("closing a claim", () => {
     const [r] = await rows();
     expect([r!.claimed_at, r!.last_error, r!.attempts, r!.retry_at.getTime()]).toEqual([null, "refused", 1, retryAt]);
     expect(await claim()).toEqual([]);
+  });
+
+  test("an error text Postgres refuses, or none, still frees and fails the rows", async () => {
+    expect(await releaseHeldAlerts(await oneClaimed(), { error: "bad \0 byte", countAttempt: false })).toBe(1);
+    expect((await rows())[0]!.last_error).toBe("bad  byte");
+    expect(await releaseHeldAlerts(await claim(), { error: undefined as unknown as string, countAttempt: false })).toBe(1);
+    expect(await markHeldAlertsFailed(await claim(), "bad \0 byte")).toBe(1);
+    expect((await rows())[0]).toMatchObject({ claimed_at: null, last_error: "bad  byte" });
   });
 
   test("mark sent stores each row's placement; the link is separate and may never come", async () => {
