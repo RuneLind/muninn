@@ -167,8 +167,22 @@ describe("the Latest tab", () => {
   });
 
   test("day labels under a date sort, none under Title", () => {
-    expect(of(m, "day").map((d) => d.label).slice(0, 3)).toEqual(["Today", "Yesterday", "This week"]);
-    expect(of(rail({ tab: "latest", mode: "title" }), "day")).toEqual([]);
+    // Dates from local-time constructors around a local `now`, so the labels
+    // hold in every time zone the suite runs in.
+    const now = new Date(2026, 11, 19, 15).getTime();
+    const at = (y: number, mo: number, d: number, h: number) => new Date(y, mo, d, h).getTime();
+    const local = [
+      page({ relPath: "plans/today.md", gitCreatedMs: at(2026, 0, 1, 12), gitTouchedMs: at(2026, 11, 19, 9) }),
+      page({ relPath: "plans/yesterday.md", gitCreatedMs: at(2026, 0, 1, 12), gitTouchedMs: at(2026, 11, 18, 12) }),
+      page({ relPath: "plans/week.md", gitCreatedMs: at(2026, 0, 1, 12), gitTouchedMs: at(2026, 11, 15, 12) }),
+      page({ relPath: "plans/month.md", gitCreatedMs: at(2026, 0, 1, 12), gitTouchedMs: at(2026, 11, 3, 12) }),
+      page({ relPath: "plans/nov.md", gitCreatedMs: at(2026, 0, 1, 12), gitTouchedMs: at(2026, 10, 20, 12) }),
+    ];
+    const map = { ...(MAP as object), runAtMs: now - 3_600_000, efforts: [effort("today", "active", ["plans/today.md"])] } as unknown as AnyWorkMap;
+    const facts = { allPages: local, efforts: railEffortIndex(map, local, now, { folders: true }), mapRunAtMs: now - 3_600_000 };
+    const dated = rail({ tab: "latest", now }, facts);
+    expect(of(dated, "day").map((d) => d.label)).toEqual(["Today", "Yesterday", "This week", "Earlier this month", "November 2026"]);
+    expect(of(rail({ tab: "latest", mode: "title", now }, facts), "day")).toEqual([]);
   });
 
   test("a row names its effort in a chip; a page in no effort has none", () => {
@@ -380,7 +394,9 @@ describe("attachments and a hosted series in the tabs", () => {
   test("«Not in an effort yet» leaves out a fresh member of a series hosted at an effort's foot", () => {
     const m = rail({ tab: "efforts" }, facts2);
     expect(rels(m, "unplaced")).not.toContain("notes/host-fresh.md");
-    expect(rels(m).filter((r) => r === "notes/host-fresh.md").length).toBeLessThanOrEqual(1);
+    // Drawn exactly once, in the hosted series at delta's foot, once that fold is open.
+    const open = rail({ tab: "efforts", openFolds: ["series:host"] }, facts2);
+    expect(rels(open).filter((r) => r === "notes/host-fresh.md")).toEqual(["notes/host-fresh.md"]);
   });
 
   test("«Not in an effort yet» leaves out an attachment child: it folds under its parent's row", () => {
@@ -411,4 +427,24 @@ test("an open sub-effort's body is marked for the indent, its parent's is not", 
   const open = rail({ tab: "efforts" });
   const a2 = open.entries.findIndex((e) => e.kind === "effort" && e.effort.id === "alpha-sub");
   expect(open.entries[a2 + 1]).toMatchObject({ kind: "row", inSub: true });
+});
+
+test("an open sub-effort's «+N more», hosted series fold and that fold's rows are marked too", () => {
+  // Sub-effort s: ten pages (the All lens shows eight, then «+2 more»), two
+  // of them in series hs, whose third page is in no effort: s holds 2 of 3,
+  // so hs is drawn at s's foot.
+  const sPages = Array.from({ length: 10 }, (_, i) => aged(`plans/s-${i}.md`, 2 + i, i < 2 ? { series: "hs", seriesLabel: "HS work" } : {}));
+  const pages = [aged("plans/p.md", 1), ...sPages, aged("archive/hs-out.md", 30, { series: "hs" })];
+  const map = {
+    ...(MAP as object),
+    efforts: [effort("p", "active", ["plans/p.md"]), effort("s", "active", sPages.map((x) => x.relPath), "p")],
+  } as unknown as AnyWorkMap;
+  const m = rail({ tab: "efforts", openFolds: ["effort:s", "series:hs"] }, { allPages: pages, efforts: railEffortIndex(map, pages, NOW, { folders: true }) });
+  const at = m.entries.findIndex((e) => e.kind === "effort" && e.effort.id === "s");
+  const body = m.entries.slice(at + 1);
+  expect(of({ entries: body, shown: 0 }, "more")).toMatchObject([{ hidden: 2, inSub: true }]);
+  expect(of({ entries: body, shown: 0 }, "group")).toMatchObject([{ foldKey: "series:hs", inSub: true }]);
+  const member = of({ entries: body, shown: 0 }, "row").find((r) => r.page.relPath === "archive/hs-out.md");
+  expect(member).toMatchObject({ inSub: true, member: { kind: "series" } });
+  expect(body.every((e) => "inSub" in e && e.inSub)).toBe(true);
 });

@@ -65,6 +65,11 @@ const PAGES: [string, string, number, string | null, string | null][] = [
   ["plans/alpha.md", "Alpha plan", 1, "alpha", null],
   ["plans/alpha-two.md", "Alpha two", 30, "alpha", null],
   ["plans/sub.md", "Sub plan", 2, "alpha-sub", null],
+  // Eight older steps of the sub-effort, so its open fold ends in «+N more»;
+  // two are in series hs, whose third page is in no effort, so the series is
+  // drawn at the sub-effort's foot (it holds 2 of 3).
+  ...Array.from({ length: 8 }, (_, i): [string, string, number, string, string | null] => [`plans/sub-step-${i + 1}.md`, `Sub step ${i + 1}`, (10 + i) * 24, "alpha-sub", i < 2 ? "hs" : null]),
+  ["archive/hs-out.md", "HS outside", 50 * 24, null, "hs"],
   ["plans/gamma.md", "Gamma plan", 3, "gamma", null],
   ["plans/delta.md", "Delta plan", 5, "delta", null],
   // Quiet and old: Activity never ranks it, so today's rail drew no heading for it (F1).
@@ -268,12 +273,12 @@ test.describe("Wiki rail: tabs", () => {
     await expect(page.locator('#wikiList .wiki-list-sec[data-section="pickup"], #wikiList .wiki-pickup')).toHaveCount(0);
     await expect(page.locator('#wikiList .wiki-list-sec[data-section="activity"], #wikiList .wiki-list-sec[data-section="all"]')).toHaveCount(0);
     // The count is the tab's pages, the closed folds' included, over the listing.
-    await expect(page.locator("#wikiCount")).toHaveText(`6 / ${PAGES.length}`);
+    await expect(page.locator("#wikiCount")).toHaveText(`15 / ${PAGES.length}`);
     // «Collapse all» closes every open fold.
     await page.locator("#wikiList [data-rail-collapse]").click();
     await expect(page.locator("#wikiList .wiki-list-group.effort:not(.folded)")).toHaveCount(0);
     await expect(page.locator("#wikiList [data-rail-collapse]")).toHaveCount(0);
-    await expect(page.locator("#wikiCount")).toHaveText(`6 / ${PAGES.length}`);
+    await expect(page.locator("#wikiCount")).toHaveText(`15 / ${PAGES.length}`);
   });
 
   test("Latest lists every page with day labels and effort chips; a chip opens its effort; Earlier holds the shelf", async ({ page }) => {
@@ -357,6 +362,11 @@ test.describe("Wiki rail: tabs", () => {
         expect(subHead.x, `${where}: heading`).toBeGreaterThan(parentHead.x);
         expect(subRow.x, `${where}: a sub-effort's row starts right of its parent's row`).toBeGreaterThan(parentRow.x);
         expect(subRow.x + subRow.width, `${where}: inside the rail`).toBeLessThanOrEqual(parentRow.x + parentRow.width + 0.5);
+        // Its «+N more» and the series drawn at its foot sit one step in too.
+        const more = (await page.locator("#wikiList .wiki-list-more.wiki-effort-more").boundingBox())!;
+        const series = (await page.locator('#wikiList .wiki-list-group.series.in-effort[data-group="series:hs"]').boundingBox())!;
+        expect(more.x, `${where}: «+N more»`).toBeGreaterThan(parentRow.x);
+        expect(series.x, `${where}: the hosted series fold`).toBeGreaterThan(parentRow.x);
       }
     }
   });
