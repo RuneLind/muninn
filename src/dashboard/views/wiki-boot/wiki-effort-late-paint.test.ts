@@ -5,8 +5,10 @@
  * `GET /api/wiki/efforts`, a file with no activity, confidence, theme or
  * organize time. A body from that route is never painted as a full map, and a
  * slim GET whose listing times are gone paints nothing over what the newer
- * listing painted. The same sequence without the flag (the laptop) is pinned
- * as it was. Synthetic wiki, efforts and pages only.
+ * listing painted. When that leaves the panes on loading, the newer GET ends
+ * it: its body, or the error with Retry when it fails (fix round 2). The same
+ * sequences without the flag (the laptop) are pinned as they were. Synthetic
+ * wiki, efforts and pages only.
  *
  * Own process: it installs happy-dom's globals and mocks the rail controller
  * (`renderList`, which needs the shell's ports), so it is alone in its
@@ -32,7 +34,7 @@ const NOW = Date.UTC(2026, 11, 20, 12, 0);
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
 
 /** Each map GET, held until the test answers it. */
-const gets: { url: string; answer: (r: Response) => void }[] = [];
+const gets: { url: string; answer: (r: Response) => void; drop: () => void }[] = [];
 const settle = async () => {
   for (let i = 0; i < 10; i++) await new Promise((r) => bunSetTimeout(r, 0));
 };
@@ -44,6 +46,9 @@ const MADE_UP = ["confidence", "No theme", "in no theme", "Related efforts", "Ac
 const NO_MAP = "This wiki has no work map, so it has no effort pages.";
 
 let body: unknown;
+let moved: unknown;
+const fail = () => new Response("boom", { status: 500 });
+const status = () => wrap().querySelector("#wikiEffortPage")?.getAttribute("data-effort-status") ?? null;
 const deps: EffortDeps = {
   WIKI: () => "demo-pod",
   allPages: () => [{ relPath: "plans/harbour.mdx", name: "harbour", title: "Harbour", type: "plan", mtimeMs: NOW - 3_600_000 }] as never,
@@ -67,7 +72,7 @@ beforeAll(async () => {
   }
   globalThis.fetch = ((input: RequestInfo | URL) => {
     const url = String(input);
-    return new Promise<Response>((resolve) => gets.push({ url, answer: resolve }));
+    return new Promise<Response>((resolve, reject) => gets.push({ url, answer: resolve, drop: () => reject(new TypeError("network down")) }));
   }) as typeof fetch;
   const rail = await import("../components/wiki-rail-controller.ts");
   mock.module("../components/wiki-rail-controller.ts", () => ({ ...rail, renderList: () => {} }));
@@ -79,6 +84,15 @@ beforeAll(async () => {
     efforts: [{ id: "harbour", name: "Harbour work", state: "active", pages: [{ id: "plans/harbour.mdx", role: "plan" }] }],
     earlier: { entries: [], edges: [] },
   }, NOW - 3_600_000);
+  // The file after a publish at the same run: another name, so a test can tell
+  // the old GET's body from the newer one's.
+  moved = effortsGetBody("demo-pod", {
+    version: 1,
+    runAtMs: RUN,
+    placed: "2026-12-10",
+    efforts: [{ id: "harbour", name: "Harbour moved", state: "active", pages: [{ id: "plans/harbour.mdx", role: "plan" }] }],
+    earlier: { entries: [], edges: [] },
+  }, NOW - 1_800_000);
   state = await import("../components/wiki-shell-state.ts");
   ctl = await import("../components/wiki-effort-controller.ts");
   ctl.initEffort(deps);
@@ -157,4 +171,137 @@ test("laptop, the same sequence without the flag: the late body paints as it did
   expect(wrap().textContent).not.toContain(NO_MAP);
   expect(wrap().querySelector("h1")?.textContent).toContain("Harbour work");
   expect(pane()).toContain("From the work map organized");
+});
+
+/** Open the effort page with its map GET in flight; then a publish moves only
+ *  the file's time at the same run (the pod's usual change) and the listing
+ *  repaints the page, which sends a second GET in the background. */
+function publishWhileLoading(slim: boolean, runAt: number): void {
+  state.setWorkMapRunAt(runAt, 7, null, slim);
+  ctl.renderEffort("harbour");
+  expect(status()).toBe("loading");
+  state.setWorkMapRunAt(runAt, 8, null, slim);
+  ctl.refreshEffortFromListing();
+  expect(gets).toHaveLength(2);
+}
+const hasRetry = () => wrap().querySelector("#wikiEffortRetry") !== null;
+
+test("slim, only the file's time moves: the old GET's body is not painted, the newer GET's is", async () => {
+  publishWhileLoading(true, RUN + 50);
+  gets[0]!.answer(json(body));
+  await settle();
+  expect(pane()).not.toContain("Harbour work");
+  expect(status()).toBe("loading");
+  gets[1]!.answer(json(moved));
+  await settle();
+  expect(wrap().querySelector("h1")?.textContent).toContain("Harbour moved");
+  expect(status()).toBeNull();
+});
+
+test("slim, only the file's time moves: the old GET lands, the newer one fails, the page shows the error with Retry", async () => {
+  publishWhileLoading(true, RUN + 51);
+  gets[0]!.answer(json(body));
+  await settle();
+  gets[1]!.answer(fail());
+  await settle();
+  expect(status()).toBe("error");
+  expect(hasRetry()).toBe(true);
+  expect(pane()).not.toContain("Loading");
+  expect(pane()).not.toContain("Harbour work");
+});
+
+test("slim: the newer GET fails before the old one lands: the error stays and the old body is not painted", async () => {
+  publishWhileLoading(true, RUN + 52);
+  gets[1]!.answer(fail());
+  await settle();
+  expect(status()).toBe("error");
+  gets[0]!.answer(json(body));
+  await settle();
+  expect(status()).toBe("error");
+  expect(hasRetry()).toBe(true);
+  expect(pane()).not.toContain("Harbour work");
+});
+
+test("slim: both GETs fail: the error with Retry", async () => {
+  publishWhileLoading(true, RUN + 53);
+  gets[0]!.answer(fail());
+  await settle();
+  expect(status()).toBe("loading");
+  gets[1]!.answer(fail());
+  await settle();
+  expect(status()).toBe("error");
+  expect(hasRetry()).toBe(true);
+});
+
+test("slim: the old GET fails, the newer one lands: the newer body", async () => {
+  publishWhileLoading(true, RUN + 54);
+  gets[0]!.answer(fail());
+  await settle();
+  gets[1]!.answer(json(moved));
+  await settle();
+  expect(wrap().querySelector("h1")?.textContent).toContain("Harbour moved");
+});
+
+test("slim: a body on screen when the newer GET starts stays when that GET fails", async () => {
+  state.setWorkMapRunAt(RUN + 55, 7, null, true);
+  ctl.renderEffort("harbour");
+  gets[0]!.answer(json(body));
+  await settle();
+  state.setWorkMapRunAt(RUN + 55, 8, null, true);
+  ctl.refreshEffortFromListing();
+  expect(gets).toHaveLength(2);
+  gets[1]!.answer(fail());
+  await settle();
+  expect(wrap().querySelector("h1")?.textContent).toContain("Harbour work");
+  expect(status()).toBeNull();
+});
+
+for (const [how, end] of [
+  ["answers 500", (x: (typeof gets)[number]) => x.answer(fail())],
+  // A fetch that rejects (no network) skips `then` and reaches the catch.
+  ["has no network", (x: (typeof gets)[number]) => x.drop()],
+] as const) {
+  test(`slim: a GET that ${how} after the marker cleared paints no error over «no work map»`, async () => {
+    state.setWorkMapRunAt(RUN + (how === "has no network" ? 58 : 56), 7, null, true);
+    ctl.renderEffort("harbour");
+    state.setWorkMapRunAt(null);
+    ctl.refreshEffortFromListing();
+    expect(status()).toBe("no-map");
+    end(gets[0]!);
+    await settle();
+    expect(status()).toBe("no-map");
+    expect(wrap().textContent).toContain(NO_MAP);
+  });
+}
+
+test("slim: the newer GET has no network after the old one landed: the error with Retry", async () => {
+  publishWhileLoading(true, RUN + 59);
+  gets[0]!.answer(json(body));
+  await settle();
+  gets[1]!.drop();
+  await settle();
+  expect(status()).toBe("error");
+  expect(hasRetry()).toBe(true);
+  expect(pane()).not.toContain("Harbour work");
+});
+
+test("laptop, the same publish without the flag: the newer GET fails first, the page stays loading until the old GET paints", async () => {
+  publishWhileLoading(false, RUN + 60);
+  gets[1]!.answer(fail());
+  await settle();
+  expect(status()).toBe("loading");
+  gets[0]!.answer(json(body));
+  await settle();
+  expect(wrap().querySelector("h1")?.textContent).toContain("Harbour work");
+});
+
+test("laptop, the same publish without the flag: the old GET's body paints and stays when the newer GET fails", async () => {
+  publishWhileLoading(false, RUN + 57);
+  gets[0]!.answer(json(body));
+  await settle();
+  expect(wrap().querySelector("h1")?.textContent).toContain("Harbour work");
+  gets[1]!.answer(fail());
+  await settle();
+  expect(wrap().querySelector("h1")?.textContent).toContain("Harbour work");
+  expect(status()).toBeNull();
 });
