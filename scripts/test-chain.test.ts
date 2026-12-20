@@ -127,6 +127,7 @@ describe("the live chain", () => {
       "src/dashboard/views/wiki-boot/wiki-discuss-thread-actions.test.ts",
       "src/dashboard/views/wiki-boot/wiki-discuss-thread-race.test.ts",
       "src/dashboard/views/wiki-boot/wiki-discuss-who.test.ts",
+      "src/dashboard/views/wiki-boot/wiki-effort-late-paint.test.ts",
       "src/dashboard/views/wiki-boot/wiki-explained-others.test.ts",
       "src/dashboard/views/wiki-boot/wiki-key-trace-poll.test.ts",
       "src/dashboard/views/wiki-boot/wiki-page-marks.test.ts",
@@ -142,7 +143,9 @@ describe("the live chain", () => {
     const { links } = generate(t, readTable());
     for (const boot of boots) {
       const running = links.filter((l) => expandLink(l.args, t.allTestFiles).includes(boot));
-      expect(running.map((l) => `${l.kind}:${l.args.join(",")}`)).toEqual([`own:${boot}`]);
+      // A boot that also calls mock.module is alone as a mock link.
+      const kind = t.mockFiles.includes(boot) ? "mock" : "own";
+      expect(running.map((l) => `${l.kind}:${l.args.join(",")}`)).toEqual([`${kind}:${boot}`]);
     }
   });
 

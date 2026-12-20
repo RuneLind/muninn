@@ -63,6 +63,12 @@ export function getRailMapFailedAt(): number | null {
   return railMapFailed && isCurrent(railMapFailed) ? railMapFailed.runAt : null;
 }
 
+/** A check that the listing still holds the times it holds now. */
+export function workMapTimesHeld(): () => boolean {
+  const times = timesAt(getWorkMapRunAt()!);
+  return () => isCurrent(times);
+}
+
 /** The map GET: the work-map route, or on a slim marker the read slice's
  *  `GET /api/wiki/efforts`, which answers in the same shape. */
 export function getWorkMap(withWiki: (url: string) => string): Promise<WorkMapGet> {
@@ -116,7 +122,9 @@ export function headCardMap(withWiki: (url: string) => string, landed: () => voi
   const runAt = getWorkMapRunAt();
   if (runAt === null) return null;
   const cached = drawnWorkMap();
-  if (cached) return cached.body.map;
+  // A slim file's pages move with its time at the same run (a publish filters
+  // it anew), so there the earlier time is part of the map, as the run is on the laptop.
+  if (cached && !(cached.slim && cached.earlierAt !== getWorkMapEarlierAt())) return cached.body.map;
   if (getRailMapFailedAt() !== runAt) void effortMapFor(runAt, withWiki).then((m) => m && landed());
   return null;
 }

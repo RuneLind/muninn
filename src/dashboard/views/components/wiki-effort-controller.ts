@@ -15,7 +15,7 @@ import { focusKeySelector } from "./wiki-focus-key.ts";
 import { themeView } from "./wiki-theme-page.ts";
 import type { WorkMapGetBody } from "./wiki-work-card.ts";
 import { isThemeMap, type AnyWorkMap } from "../../../wiki/work-map/join.ts";
-import { adoptIfNewer, currentWorkMap, effortHrefFor as cacheEffortHref, workMapFetchFor } from "./wiki-work-map-cache.ts";
+import { adoptIfNewer, currentWorkMap, effortHrefFor as cacheEffortHref, workMapFetchFor, workMapTimesHeld } from "./wiki-work-map-cache.ts";
 import type { WikiFilters, WikiListing } from "./wiki-filter.ts";
 import { workMapDoneSet } from "./wiki-start-cards.ts";
 import { statusPillHtml } from "./wiki-status-pills.ts";
@@ -140,7 +140,8 @@ function paintEffort(id: string, background: boolean): void {
   // status panes say theme.
   const head = () => ({ wiki: deps.WIKI(), startHref: deps.currentStartUrl(), id, themes: deps.workMapThemes() });
   const noMapConn = `<div class="wiki-ef-conn-empty">No ${deps.workMapThemes() ? "theme" : "work"} map.</div>`;
-  const paint = ({ map, earlier }: WorkMapGetBody & { map: AnyWorkMap }) => {
+  // `slim`: the flag of the GET the body came from, never the flag when it lands.
+  const paint = ({ map, earlier }: WorkMapGetBody & { map: AnyWorkMap }, slim: boolean) => {
     // A themes map draws the theme page (theme map P3) on the reader's clock,
     // so the run's week reads as running only while it has not ended.
     if (isThemeMap(map)) {
@@ -170,7 +171,7 @@ function paintEffort(id: string, background: boolean): void {
       pill: statusPillHtml,
       done: workMapDoneSet(map.runAtMs),
       now: Date.now(),
-      slim: getWorkMapSlim(),
+      slim,
     });
     writeEffortPanes(wrap, view.article, view.connections, background);
   };
@@ -181,11 +182,15 @@ function paintEffort(id: string, background: boolean): void {
   }
   const cached = currentWorkMap();
   if (cached) {
-    paint(cached.body);
+    paint(cached.body, cached.slim);
     return;
   }
   if (!background) writeEffortPanes(wrap, effortStatusHtml(head(), "loading"), '<div class="wiki-ef-conn-empty">Loading…</div>', false);
-  const current = () => viewIsLive(view);
+  // A slim GET whose listing times are gone paints nothing: the newer listing
+  // painted its own state. The laptop's GET keeps the view check alone.
+  const slim = getWorkMapSlim();
+  const held = workMapTimesHeld();
+  const current = () => viewIsLive(view) && (!(slim || getWorkMapSlim()) || held());
   workMapFetchFor(runAt, deps.withWiki)
     .then((r) => {
       const body = r.body;
@@ -195,7 +200,7 @@ function paintEffort(id: string, background: boolean): void {
         writeEffortPanes(wrap, effortStatusHtml(head(), "no-map"), noMapConn, background);
         return;
       }
-      paint({ ...body, map: body.map });
+      paint({ ...body, map: body.map }, slim);
     })
     .catch((err: Error) => {
       if (!current()) return;

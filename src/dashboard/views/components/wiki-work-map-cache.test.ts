@@ -472,6 +472,48 @@ describe("the slim marker (rail tabs slice 5)", () => {
     expect(gets).toEqual(["/api/wiki/efforts?wiki=w", "/api/wiki/work-map?wiki=w"]);
   });
 
+  // PR 1030 fix round 1: a publish filters the file anew, so the efforts' pages
+  // change while the run time stays and only `earlierAt` (the file's time) moves.
+  const withPage = (runAt: number, page: string) => {
+    const m = mapAt(runAt) as unknown as { efforts: { pages: { id: string }[] }[] };
+    m.efforts[0]!.pages = [{ id: page, role: "plan" } as never];
+    return m as unknown as NonNullable<WorkMapGetBody["map"]>;
+  };
+  /** The head card at `earlierAt` 7, then at 8 with the same run; what it returns at 8. */
+  async function headCardAcrossPublish(runAt: number, slim: boolean) {
+    let map = withPage(runAt, "plans/a.mdx");
+    serve(() => Response.json({ map, earlierAt: 7 }));
+    setWorkMapRunAt(runAt, 7, null, slim);
+    let landed = 0;
+    expect(headCardMap(withWiki, () => landed++)).toBeNull();
+    await settle();
+    await settle();
+    const before = headCardMap(withWiki, () => landed++);
+    expect(before?.efforts[0]?.pages.map((p) => p.id)).toEqual(["plans/a.mdx"]);
+    map = withPage(runAt, "plans/b.mdx");
+    setWorkMapRunAt(runAt, 8, null, slim);
+    const after = headCardMap(withWiki, () => landed++);
+    const getsAtSwitch = gets.length;
+    await settle();
+    await settle();
+    return { before, after, getsAtSwitch, landed, later: headCardMap(withWiki, () => landed++) };
+  }
+
+  test("slim: a head card never draws the body of the file's earlier time; it waits for the new GET, then draws it", async () => {
+    const r = await headCardAcrossPublish(7000, true);
+    expect(r.after).toBeNull();
+    expect(r.getsAtSwitch).toBe(2);
+    expect(r.landed).toBe(2);
+    expect(r.later?.efforts[0]?.pages.map((p) => p.id)).toEqual(["plans/b.mdx"]);
+  });
+
+  test("laptop, the same sequence without the flag: the head card keeps the run's body, a step behind, and sends no GET", async () => {
+    const r = await headCardAcrossPublish(7100, false);
+    expect(r.after).toBe(r.before);
+    expect(r.getsAtSwitch).toBe(1);
+    expect(r.landed).toBe(1);
+  });
+
   test("the flag survives adoptIfNewer, and every call that sets the times at once sets it", () => {
     setWorkMapRunAt(6000, 8, null, true);
     expect(adoptIfNewer({ map: mapAt(6100), earlierAt: 9 } as WorkMapGetBody)).toBe(true);
