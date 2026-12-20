@@ -192,7 +192,10 @@ function paintEffort(id: string, background: boolean): void {
   // On a slim map a GET whose listing times moved writes nothing: every move
   // of the times repaints this page (`refreshEffortFromListing`, `adoptWorkMap`),
   // which painted no-map or a cached map, or sent or joined the GET for the new
-  // times. That GET ends the loading state, its failure included (the catch).
+  // times. That GET ends the loading state, its failure included (the catch),
+  // with one row left: when the listing turns from slim to a full map and the
+  // full GET then fails, the page stays on loading (a server leaving read-slice
+  // mode under an open page; a follow-up).
   // The laptop's GET keeps the view check alone.
   const slim = getWorkMapSlim();
   const slimNow = () => slim || getWorkMapSlim();
