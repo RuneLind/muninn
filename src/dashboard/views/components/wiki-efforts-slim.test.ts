@@ -18,11 +18,11 @@
 
 import { describe, expect, test } from "bun:test";
 import { effortsGetBody, parseEffortsFile, type EffortsFile } from "../../../wiki/work-map/efforts-file.ts";
-import { SLIM_NEVER, slimNeverIn, slimNeverInHtml, visibleText } from "../../../test/slim-texts.ts";
+import { SLIM_NEVER, slimNeverIn, slimNeverInHtml, visibleText, withoutEarlierDay } from "../../../test/slim-texts.ts";
 import { osloDay } from "../../../wiki/work-map/ids.ts";
 import { DEFAULT_ACTIVITY_WEIGHTS } from "./wiki-activity-rank.ts";
 import { effortConnStatusHtml, effortStatusHtml, effortView } from "./wiki-effort-page.ts";
-import { effortPopoverHtml } from "./wiki-effort-popover.ts";
+import { effortPopoverHtml, effortPopoverLabel } from "./wiki-effort-popover.ts";
 import { railLensControlsHtml } from "./wiki-rail-lens-view.ts";
 import { railDayLabelHtml, railEarlierChipsHtml, railEarlierErrorHtml, railElsewhereHtml, railLatestMoreHtml, railPreviewLineHtml, railTabHeadHtml, railTabRowHtml } from "./wiki-rail-tabs-view.ts";
 import { earlierInHtml, effortHeadingHtml } from "./wiki-effort-heading.ts";
@@ -31,6 +31,7 @@ import type { WikiFilters, WikiListing } from "./wiki-filter.ts";
 import { headCardHtml, type HeadCardInput } from "./wiki-head-card.ts";
 import { railInputFor, type RailViewer, type RailWikiFacts } from "./wiki-rail-input.ts";
 import { buildRail, type RailEntry, type RailModel } from "./wiki-recents.ts";
+import { LINKS_NOT_ASKED, type ProvenancePayload } from "../../../wiki/provenance.ts";
 
 const RUN = Date.UTC(2026, 11, 18, 5, 0);
 const NOW = Date.UTC(2026, 11, 20, 12, 0);
@@ -255,7 +256,7 @@ describe("the effort page on a slim map", () => {
     const view = effortView(effortInput("pier", true));
     expect(view.article).toContain("<h1>Pier work</h1>");
     expect(view.article).toContain("last worked on 2026-03-02");
-    expect(madeUp(view.article + view.connections)).toEqual([]);
+    expect(madeUp(withoutEarlierDay(view.article + view.connections, "2026-03-02"))).toEqual([]);
   });
 
   // harbour holds an earlier page; lighthouse's page now names harbour in its
@@ -279,7 +280,7 @@ describe("the effort page on a slim map", () => {
     expect(lighthouse.article).toContain("These pages name another effort in their own <code>effort:</code>.");
     expect(lighthouse.article).toContain("Every page of this effort moved to another effort.");
     for (const v of [harbour, lighthouse, effortView(effortInput("harbour", true)), effortView(effortInput("pier", true))]) {
-      expect(madeUp(v.article + v.connections)).toEqual([]);
+      expect(madeUp(withoutEarlierDay(v.article + v.connections, v === harbour || v === lighthouse ? undefined : "2026-03-02"))).toEqual([]);
     }
   });
 
@@ -336,30 +337,51 @@ describe("the guard: every view a slim marker draws says nothing the file cannot
   });
   const body = effortsGetBody("pod", file, NOW - 3_600_000);
   // Uploaded 22 hours ago, so an age would print; skiff's page names harbour in its own `effort:`.
+  // A series across an effort and no effort: the effort card's series part, and
+  // on the loose page the series card with «continue at» and «Live part».
+  const SERIES: Record<string, Partial<WikiListing>> = {
+    "plans/harbour.mdx": { series: "harbour-line", seriesLabel: "Harbour line", plan_status: "active" },
+    "plans/loose.mdx": { series: "harbour-line", plan_status: "proposed" },
+    "plans/dock.mdx": { series: "harbour-line", plan_status: "proposed" },
+  };
   const pages = [
     ...PAGES,
     pod("plans/skiff.mdx", { effort: "harbour" } as Partial<WikiListing>),
     pod("plans/dock.mdx"),
     pod("archive/harbour-old.mdx"),
     pod("archive/jetty.mdx", { plan_status: "proposed" }),
-  ].map((p) => ({ ...p, mtimeMs: NOW - 22 * 3_600_000 }));
+  ].map((p) => ({ ...p, ...SERIES[p.relPath], mtimeMs: NOW - 22 * 3_600_000 }));
   const facts: RailWikiFacts = {
     ...FACTS, allPages: pages, efforts: railEffortIndex(body.map, pages, NOW, { folders: true }), mapRunAtMs: body.map.runAtMs,
     earlier: railEarlierOf(body.map, pages, NOW, body.earlier), slim: true,
   };
   const ids = [...body.map.efforts.map((e) => e.id), ...body.earlier.entries.map((e) => e.id), "held-back"];
+  const living = new Set(body.map.efforts.map((e) => e.id));
+  const lastWorkOf = (id: string) => body.earlier.entries.find((e) => e.id === id)?.lastWork;
+  // A priced cost, so the head card's cost line renders.
+  const COST: ProvenancePayload = {
+    sessions: [], ghosts: [], handoffs: [], stampable: false, links: LINKS_NOT_ASKED, jira: [], prs: [], merges: [],
+    totalCost: 3, costedSessions: 2,
+    ledger: { asked: true, reachable: true, partial: false, configured: true },
+    mergesLedger: { asked: false, reachable: false, partial: false, truncated: false },
+  };
+  COST.sessions = ["a", "b"].map((id) => ({
+    ref: `claude-code:${id}`, provider: "claude-code", id, title: null, host: null, first: null, last: null, cost: 1.5,
+    messages: null, model: null, delegatedCost: null, missing: false, unresolved: false, invalid: false,
+  }) as ProvenancePayload["sessions"][number]);
 
   /** Every view, labelled, as the reader's HTML. */
   const views = (): [string, string][] => {
     const out: [string, string][] = [];
     for (const id of ids) {
       const v = effortView({ ...effortInput(id, true), map: body.map, earlier: body.earlier, pages });
-      out.push([`effort page ${id}`, v.article + v.connections]);
+      // An earlier effort's page may print its own day, the file's `lastWork`: that one span only.
+      out.push([`effort page ${id}`, living.has(id) ? v.article + v.connections : withoutEarlierDay(v.article + v.connections, lastWorkOf(id))]);
     }
     for (const page of pages) {
       for (const lang of ["en", "no"] as const) {
         for (const lens of ["overview", "all", null] as const) {
-          out.push([`head card ${page.relPath} ${lang} ${lens}`, headCardHtml({ ...headInput(true), pages, page, lang, lens })]);
+          out.push([`head card ${page.relPath} ${lang} ${lens}`, headCardHtml({ ...headInput(true), map: body.map, cost: COST, pages, page, lang, lens })]);
         }
       }
     }
@@ -372,6 +394,7 @@ describe("the guard: every view a slim marker draws says nothing the file cannot
           }));
           const at = `rail ${tab} ${earlierChip} ${lens}`;
           if (m.tabs) out.push([`${at} tab row`, railTabRowHtml(m.tabs)]);
+          for (const lang of ["en", "no"] as const) out.push([`${at} lens controls ${lang}`, railLensControlsHtml(lens, lang, false)]);
           for (const e of m.entries) {
             const html =
               e.kind === "tab-head" ? railTabHeadHtml(e, true, railLensControlsHtml(lens, "en", false))
@@ -384,7 +407,7 @@ describe("the guard: every view a slim marker draws says nothing the file cannot
               : e.kind === "earlier-in" ? earlierInHtml(e, "")
               : e.kind === "effort"
                 ? effortHeadingHtml(e, NOW, new Set(), { href: "/x", forcedWhy: "", slim: true, ...(lens === "overview" ? { summary: "" } : {}) }) +
-                  effortPopoverHtml(e.effort, "/x", (s) => s)
+                  `<div role="dialog" aria-label="${effortPopoverLabel(e.effort)}">${effortPopoverHtml(e.effort, "/x", (s) => s)}</div>`
                 : null;
             if (html !== null) out.push([`${at} ${e.kind} ${"effort" in e ? (e.effort?.id ?? "") : ""}`, html]);
           }
@@ -406,10 +429,26 @@ describe("the guard: every view a slim marker draws says nothing the file cannot
     expect(text("effort page lighthouse")).toContain('data-effort-link="harbour"');
     expect(text("effort page skiff")).toContain("Moved to another effort");
     expect(text("effort page dock")).toContain("no longer in the wiki");
-    expect(text("effort page pier")).toContain("last worked on 2026-03-02");
+    // The pier's own day is taken out before reading; everything else is read.
+    expect(text("effort page pier")).toContain("<h1>Pier work</h1>");
+    expect(text("effort page pier")).not.toContain("last worked on");
     expect(text("effort page jetty")).toContain("<h1>Jetty work</h1>");
     expect(text("effort page held-back")).toContain("not among the published efforts");
     expect(text("head card plans/harbour.mdx no")).toContain("ARBEIDET");
+    // Every living effort's card, the blocked sub-sub-effort whose second page is gone included.
+    for (const id of ["harbour", "lighthouse", "dock"]) expect(text("head card")).toContain(`data-effort="${id}"`);
+    expect(text("head card plans/dock.mdx en")).toContain("effort-blocked");
+    // The series: the effort card's part with «continue at», the series card with «Live part».
+    for (const lang of ["en", "no"]) expect(text(`head card plans/harbour.mdx ${lang}`)).toContain("wiki-hc-series");
+    expect(text("head card plans/harbour.mdx en")).toContain("continue at");
+    expect(text("head card plans/loose.mdx en")).toContain("not part of an effort");
+    expect(text("head card plans/loose.mdx en")).toContain("Live part:");
+    expect(text("head card plans/loose.mdx no")).toContain("Levende del:");
+    // The cost line, in both languages.
+    expect(text("head card plans/harbour.mdx en")).toContain("wiki-hc-cost-text");
+    expect(text("head card plans/harbour.mdx no")).toContain("økter skrev siden");
+    expect(all.some(([l]) => l.endsWith("lens controls no"))).toBe(true);
+    expect(text("rail efforts all all effort harbour")).toContain('aria-label="Summary: Harbour work"');
     expect(text("status loading")).toContain("Loading the published efforts");
     const kinds = new Set(all.map(([l]) => l.split(" ").slice(4, 5)[0]));
     for (const kind of ["tab-head", "earlier-chips", "effort", "earlier-in", "elsewhere", "day"]) expect(kinds).toContain(kind);
@@ -417,9 +456,51 @@ describe("the guard: every view a slim marker draws says nothing the file cannot
     expect(body.map.retired).toBeUndefined();
   });
 
+  // OPEN, not decided in this guard: each is a text the slim file does not
+  // hold, but the pod does, so whether a slim view may print it is a design
+  // question. Only the named span, only the named pattern; anything else in it is read.
+  const OPEN: { view: RegExp; span: RegExp; pattern: RegExp; why: string }[] = [
+    {
+      view: /^head card /, span: /<span class="wiki-hc-cost">.*?<\/span><\/span>/, pattern: SLIM_NEVER[3]!,
+      why: "the cost line names the sessions that wrote the page, from the provenance ledger",
+    },
+    {
+      view: /^rail latest |^rail earlier none /, span: /^[\s\S]*$/, pattern: SLIM_NEVER[13]!,
+      why: "the Latest tab's day label says «Today»/«Yesterday» from the listing's upload day",
+    },
+  ];
+  /** What `html` prints from SLIM_NEVER, an OPEN case's pattern left out inside its span only. */
+  const found = (label: string, html: string): string[] => {
+    const open = OPEN.filter((o) => o.view.test(label));
+    let rest = html;
+    const inSpans: string[] = [];
+    for (const o of open) {
+      rest = rest.replace(o.span, (span) => {
+        inSpans.push(...slimNeverInHtml(span).filter((re) => re !== String(o.pattern)));
+        return "";
+      });
+    }
+    return [...slimNeverInHtml(rest), ...inSpans];
+  };
+
   test("no view prints a text from SLIM_NEVER", () => {
-    const found = views().flatMap(([label, html]) => slimNeverInHtml(html).map((re) => `${label}: ${re}`));
-    expect(found).toEqual([]);
+    const hits = views().flatMap(([label, html]) => found(label, html).map((re) => `${label}: ${re}`));
+    expect(hits).toEqual([]);
+  });
+
+  test("an OPEN case lets only its own pattern through, inside its span", () => {
+    const cost = (text: string) => `<span class="wiki-hc-cost"><span class="wiki-hc-cost-text">${text}</span></span>`;
+    expect(found("head card x", cost("$3.00 · 2 of 2 sessions priced"))).toEqual([]);
+    expect(found("head card x", cost("$3.00 · 2 sessions from the work map"))).toEqual([String(SLIM_NEVER[0])]);
+    expect(found("head card x", `${cost("$3.00")}<p>2 sessions</p>`)).toEqual([String(SLIM_NEVER[3])]);
+    expect(found("effort page x", cost("$3.00 · 2 sessions"))).toEqual([String(SLIM_NEVER[3])]);
+  });
+
+  test("each OPEN case is still printed, so the list holds no dead exception", () => {
+    for (const o of OPEN) {
+      const hit = views().filter(([label, html]) => o.view.test(label) && (html.match(o.span) ?? []).some((span) => o.pattern.test(visibleText(span))));
+      expect(hit.length).toBeGreaterThan(0);
+    }
   });
 
   // A sparkline or an activity strip can say it all with a tooltip-less mark.
@@ -427,6 +508,44 @@ describe("the guard: every view a slim marker draws says nothing the file cannot
     const drawn = views().flatMap(([label, html]) => ["wiki-ef-strip", "wiki-hc-spark"].filter((c) => html.includes(c)).map((c) => `${label}: ${c}`));
     expect(drawn).toEqual([]);
   });
+});
+
+describe("«last worked on» is read everywhere but the earlier page's own day", () => {
+  const SAID = "<p>Last worked on 2026-12-19.</p>";
+
+  test("a living effort's page and a head card printing it are caught", () => {
+    const living = effortView(effortInput("harbour", true));
+    expect(slimNeverInHtml(living.connections + SAID)).not.toEqual([]);
+    expect(slimNeverInHtml(headCardHtml(headInput(true)) + SAID)).not.toEqual([]);
+  });
+
+  test("an earlier effort's page with the entry's own `lastWork` passes", () => {
+    const pier = effortView(effortInput("pier", true));
+    expect(pier.article).toContain("last worked on 2026-03-02");
+    expect(slimNeverInHtml(withoutEarlierDay(pier.article + pier.connections, "2026-03-02"))).toEqual([]);
+    // The same span in Norwegian words is taken out alike.
+    const no = pier.article.replace("last worked on 2026-03-02", "sist jobbet 2026-03-02");
+    expect(slimNeverInHtml(withoutEarlierDay(no, "2026-03-02"))).toEqual([]);
+    expect(slimNeverInHtml(withoutEarlierDay(no, "2026-03-03"))).not.toEqual([]);
+  });
+
+  test("an earlier effort's page printing another day than the entry's `lastWork` is caught", () => {
+    const pier = effortView(effortInput("pier", true));
+    expect(slimNeverInHtml(withoutEarlierDay(pier.article, "2026-03-03"))).not.toEqual([]);
+    expect(slimNeverInHtml(withoutEarlierDay(pier.article, undefined))).not.toEqual([]);
+    // The same words anywhere else on the page stay read.
+    expect(slimNeverInHtml(withoutEarlierDay(pier.article + SAID.replace("2026-12-19", "2026-03-02"), "2026-03-02"))).not.toEqual([]);
+    // Only the page's one span: a second with the same words is read.
+    const twice = pier.article + '<span class="wiki-ef-meta" data-effort-last-active>last worked on 2026-03-02</span>';
+    expect(slimNeverInHtml(withoutEarlierDay(twice, "2026-03-02"))).not.toEqual([]);
+  });
+});
+
+describe("the reader's own age words are caught in both languages", () => {
+  // `relativeDayWords`, `statusAgeWords` (src/format/quiet-header.ts) and the chips' `ageText`.
+  for (const t of ["Sist aktiv for 3 dager siden", "Oppdatert i går", "i dag", "fra i dag", "Blokkert i 81 dager", "Updated yesterday", "today"]) {
+    test(t, () => expect(slimNeverIn(t)).not.toEqual([]));
+  }
 });
 
 describe("SLIM_NEVER matches what it names, Norwegian words included", () => {
@@ -440,10 +559,12 @@ describe("SLIM_NEVER matches what it names, Norwegian words included", () => {
     [5, ["No theme"], []],
     [6, ["Related efforts (0)"], []],
     [7, ["Your work card"], []],
-    [8, ["worked on it", "jobbet"], ["last worked on 2026-03-02"]],
+    [8, ["worked on it", "jobbet", "Last worked on 2026-12-19", "last worked 2026-12-19", "sist jobbet 19.12"], ["networked", "working"]],
     [9, ["Activity, last 28 days", "Aktivitet, siste 28 dager", "no activity", "active today", "active 3 d ago"], []],
     [10, ["3 d ago", "just now", "22h", "newest page"], ["2026-03-02", "4 pages"]],
     [11, ["0 commits", "0 økter", "0 days", "(0)"], ["0 pages"]],
+    [12, ["i dag", "Oppdatert i går", "Sist aktiv for 3 dager siden", "Blokkert i 81 dager", "fra i dag", "I DAG"], ["fri dag", "i dagene", "på siden", "4 dager", "i 2026"]],
+    [13, ["today", "Updated yesterday", "for 81 days", "since today"], ["todays", "4 days"]],
   ];
 
   test("every pattern has samples", () => {

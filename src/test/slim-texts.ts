@@ -20,15 +20,31 @@ export const SLIM_NEVER: readonly RegExp[] = [
   /\btheme/i,
   /Related efforts/i,
   /Your work/i,
-  // «last worked on <day>» is the file's own `lastWork`.
-  /(?<!last )worked on|jobbet/i,
+  // Forbidden everywhere: the earlier page's own day is taken out first ({@link withoutEarlierDay}).
+  /\bworked\b|jobbet/i,
   /Activity, last|Aktivitet, siste|recorded activity|\bno activity\b|ingen aktivitet|active (today|yesterday|\d+ d ago)/i,
   // Ages: «3 d ago», «just now», the rail's compact «22h», «newest page drawn here».
   /\bago\b|just now|\b\d+(m|h|d|w|mo|y)\b|newest (earlier |pinned )?page/i,
   // A zero stated as a fact about work. «0 pages» is the listing's own count
   // (every page moved, or none in no effort), which the pod does hold.
   /\b0 (commits?|sessions?|økt(er)?|days?|active days?)\b|\(0\)/i,
+  // The Norwegian ages `relativeDayWords`, `statusAgeWords` and `ageText` print:
+  // «i dag», «i går», «for 3 dager siden», «i 81 dager».
+  /(?<!\p{L})(i (dag|går)|for \d+ \p{L}+ siden|i \d+ dag(er)?)(?!\p{L})/iu,
+  // Their English «today», «yesterday», «for 81 days» («3 days ago» is above).
+  /\b(today|yesterday)\b|\bfor \d+ days?\b/i,
 ];
+
+/** `html` without the earlier effort page's own day: its one
+ *  `data-effort-last-active` span, taken out only when it says «last worked
+ *  on <lastWork>» (or «sist jobbet <lastWork>») with the entry's own day.
+ *  Every other «worked» stays and is read. */
+export function withoutEarlierDay(html: string, lastWork: string | undefined): string {
+  if (!lastWork) return html;
+  return html.replace(/<span\b[^>]*\bdata-effort-last-active\b[^>]*>([^<]*)<\/span>/, (span, text: string) =>
+    text === `last worked on ${lastWork}` || text === `sist jobbet ${lastWork}` ? "" : span,
+  );
+}
 
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'", "#x27": "'", nbsp: " " };
 

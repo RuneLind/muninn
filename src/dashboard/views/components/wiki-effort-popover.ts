@@ -68,8 +68,11 @@ function content(id: string): { html: string; label: string } | null {
   if (!deps) return null;
   if (id === HELP_POP_ID) return deps.help();
   const effort = deps.effortOf(id);
-  return effort ? { html: effortPopoverHtml(effort, deps.hrefFor(effort.id), deps.prose), label: `Summary: ${effort.name}` } : null;
+  return effort ? { html: effortPopoverHtml(effort, deps.hrefFor(effort.id), deps.prose), label: effortPopoverLabel(effort) } : null;
 }
+
+/** The effort popover's dialog label, a spoken name the slim guard reads. */
+export const effortPopoverLabel = (effort: Pick<RailEffort, "name">): string => `Summary: ${effort.name}`;
 
 /** An effort's state word as the rail shows it, on its heading and here: an
  *  effort that left the map reads «earlier» and the day of its last work. */

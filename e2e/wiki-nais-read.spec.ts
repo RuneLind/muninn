@@ -62,7 +62,7 @@ import postgres from "postgres";
 import { e2eEnv } from "./e2e-env.ts";
 import { e2ePort } from "./ports.ts";
 import { TEST_DATABASE_URL as TEST_DB } from "../src/test/test-db-url.ts";
-import { SLIM_NEVER } from "../src/test/slim-texts.ts";
+import { SLIM_NEVER, slimNeverInHtml, withoutEarlierDay } from "../src/test/slim-texts.ts";
 import { FIND_EVERY_DEBOUNCE_MS } from "../src/dashboard/views/components/wiki-find-palette.ts";
 import {
   COUNT_PILL_CLASS, HISTORIC_PILL_CLASS,
@@ -873,8 +873,9 @@ test("slice 5: a slim effort file draws the three tabs, the tree, the head card 
   await expect(page.locator("#wikiEffortPage h1")).toHaveText("Bryggearbeid");
   await expect(page.locator("#wikiEffortPage")).toContainText("last worked on 2026-03-02");
   await expect(page.locator('#wikiEffortPage .wiki-ef-page[data-depth="1"]')).toContainText("Bryggerapport");
-  const earlierText = `${await page.locator("#wikiEffortPage").textContent()} ${await page.locator("#connBody").textContent()}`;
-  expect(MADE_UP.filter((re) => re.test(earlierText)).map(String)).toEqual([]);
+  // Its own day, the file's `lastWork`, is the one «last worked on» it may print.
+  const earlierHtml = `${await page.locator("#wikiEffortPage").innerHTML()} ${await page.locator("#connBody").innerHTML()}`;
+  expect(slimNeverInHtml(withoutEarlierDay(earlierHtml, "2026-03-02"))).toEqual([]);
 
   expect(effortGets.length).toBeGreaterThan(0);
   expect(effortGets.every((st) => st === 200)).toBe(true);
