@@ -153,6 +153,12 @@ const EFFORTS_FILE = {
         id: "pier", name: "Bryggearbeid", state: "shipped", lastWork: "2026-03-02",
         pages: [{ id: "archive/pier-b.mdx", role: "report", source: "map" }, { id: "archive/pier.mdx", role: "plan", source: "map" }],
       },
+      {
+        // Every plan proposed, last worked long before the upload: only the
+        // file's day, through the listing's slim flag, makes it parked (finished).
+        id: "jetty", name: "Kaiarbeid", state: "quiet", lastWork: "2026-03-01",
+        pages: [{ id: "plans/jetty.mdx", role: "plan", source: "map" }],
+      },
     ],
     edges: [{ id: "pier", from: [["archive/pier-b.mdx", "archive/pier.mdx"]] }],
   },
@@ -164,7 +170,10 @@ const EFFORTS_PAGES: Record<string, string> = {
   "archive/pier.mdx": "Bryggeplan",
   "archive/pier-b.mdx": "Bryggerapport",
   "plans/loose.mdx": "Løs plan",
+  "plans/jetty.mdx": "Kaiplan",
 };
+/** Frontmatter beyond the title, by page. */
+const EFFORTS_FM: Record<string, string> = { "plans/jetty.mdx": "plan_status: proposed\n" };
 /** What the head card and the effort page must never print on a slim map. */
 const MADE_UP = [/commit/i, /økt/i, /session/i, /confidence/i, /No theme/, /in no theme/, /Related efforts/, /organized/, /Arbeidskart fra/, /Work map from/, /active \d+ d ago|active today|active yesterday/];
 /** An effort heading's age, in its cell or its toggle's title. */
@@ -387,7 +396,7 @@ test.beforeAll(async ({}, info) => {
   await mkdir(path.join(effortsRoot, "plans"), { recursive: true });
   await mkdir(path.join(effortsRoot, "archive"), { recursive: true });
   for (const [rel, title] of Object.entries(EFFORTS_PAGES)) {
-    await writeFile(path.join(effortsRoot, rel), `---\ntitle: ${title}\n---\n\n# ${title}\n\nEn side.\n`, "utf8");
+    await writeFile(path.join(effortsRoot, rel), `---\ntitle: ${title}\n${EFFORTS_FM[rel] ?? ""}---\n\n# ${title}\n\nEn side.\n`, "utf8");
   }
   await writeFile(path.join(effortsRoot, ".efforts.json"), JSON.stringify(EFFORTS_FILE), "utf8");
   await writeFile(path.join(effortsRoot, ".work-map.json"), JSON.stringify({ ...WORK_MAP, wiki: EFFORTS_WIKI }), "utf8");
@@ -832,6 +841,9 @@ test("slice 5: a slim effort file draws the three tabs, the tree, the head card 
   await expect(page.locator("#wikiList")).toContainText("Bryggearbeid");
   await expect(page.locator(HEADING_AGE)).toHaveCount(0);
   await expect(page.locator("[data-rail-earlier-chip]").first()).toBeVisible();
+  // The proposed jetty is dated by its file day, not its upload time: finished, no open end.
+  await expect(page.locator('[data-rail-earlier-chip="open"] .wiki-rail-tab-n')).toHaveText("0");
+  await expect(page.locator('[data-rail-earlier-chip="finished"] .wiki-rail-tab-n')).toHaveText("2");
   await page.locator('[data-rail-earlier-chip="none"]').click();
   await expect(page.locator('#wikiList .wiki-list-item[data-relpath="plans/loose.mdx"]')).toBeVisible();
   expect(await unexpectedControls(page)).toEqual([]);
@@ -1000,7 +1012,7 @@ test.describe("zone rows under nais — role `user`", () => {
     expect(body.organizable).toBe(false);
     expect(body.map.efforts.map((e) => e.id)).toEqual(["harbour", "lighthouse"]);
     expect(body.map.efforts.every((e) => e.oneLine === "" && e.confidence === 0 && e.daily.length === 0)).toBe(true);
-    expect(body.earlier.entries).toMatchObject([{ id: "pier", lastWork: "2026-03-02" }]);
+    expect(body.earlier.entries).toMatchObject([{ id: "pier", lastWork: "2026-03-02" }, { id: "jetty", lastWork: "2026-03-01" }]);
     expect(got.text).not.toContain("WORK-MAP-MARKER");
     // The areas wiki's marker wins and its efforts GET serves no map; the writable wiki is not served.
     expect(((await probe(BASE, `/api/wiki/efforts?wiki=${AREAS_WIKI}`)).body as { map: unknown }).map).toBeNull();

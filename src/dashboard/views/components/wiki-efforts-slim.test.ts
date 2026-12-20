@@ -6,8 +6,10 @@
  * open-or-finished state is dated by its file day and no effort heading prints
  * an age; the head card and the effort page, on the flag, leave out every text
  * that would state activity, confidence, a theme, a related effort or an
- * organize run, and the same body without the flag shows that each of those
- * texts would otherwise be there.
+ * organize run (the effort page rendered for a living effort, an earlier one,
+ * one with «Earlier in this effort» pages and one with moved pages), and the
+ * same body without the flag shows that each of those texts would otherwise
+ * be there.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -108,11 +110,11 @@ describe("the Earlier tab's chips on a slim map date an earlier effort by its fi
   // Every plan of the entry is proposed, uploaded an hour ago: only its
   // `lastWork` can tell a parked effort from an open one.
   const JETTY = [pod("plans/jetty.mdx", { plan_status: "proposed" }), pod("plans/jetty-b.mdx", { plan_status: "proposed" })];
-  const factsWith = (lastWork: string, slim: boolean): RailWikiFacts => {
+  const factsWith = (lastWork: string | undefined, slim: boolean): RailWikiFacts => {
     const body = effortsGetBody("pod", {
       ...FILE,
       earlier: {
-        entries: [{ id: "jetty", name: "Jetty work", state: "quiet", lastWork, pages: [{ id: "plans/jetty.mdx", role: "plan", source: "map" }, { id: "plans/jetty-b.mdx", role: "plan", source: "map" }] }],
+        entries: [{ id: "jetty", name: "Jetty work", state: "quiet", ...(lastWork ? { lastWork } : {}), pages: [{ id: "plans/jetty.mdx", role: "plan", source: "map" }, { id: "plans/jetty-b.mdx", role: "plan", source: "map" }] }],
         edges: [],
       },
     }, NOW - 3_600_000);
@@ -130,6 +132,10 @@ describe("the Earlier tab's chips on a slim map date an earlier effort by its fi
 
   test("last worked recently: proposed, so an open end", () => {
     expect(chips(factsWith("2026-12-01", true))).toMatchObject({ all: 1, open: 1, finished: 0 });
+  });
+
+  test("no `lastWork` in the file: parked, so finished, never an open end from an upload time", () => {
+    expect(chips(factsWith(undefined, true))).toMatchObject({ all: 1, open: 0, finished: 1 });
   });
 
   test("without the slim flag the listing's times decide, as on the laptop", () => {
@@ -186,8 +192,9 @@ describe("effort headings on a slim map print no age", () => {
 });
 
 /** Every text the head card or the effort page would print as fact from an
- *  empty field. `organi[sz]e` is any statement about an organize run. */
-const MADE_UP = [/commit/i, /session/i, /confidence/i, /No theme/, /in no theme/, /Related efforts/, /organi[sz]e/i, /Work map from/, /active \d+ d ago|active today|active yesterday/, /wiki-ef-strip/, /wiki-hc-spark/, /last worked/];
+ *  empty field. `organi[sz]e` and «the run» are any statement about an
+ *  organize run. */
+const MADE_UP = [/commit/i, /session/i, /confidence/i, /No theme/, /in no theme/, /Related efforts/, /organi[sz]e/i, /\bthe (last |nightly )?run\b/i, /Work map from/, /active \d+ d ago|active today|active yesterday/, /wiki-ef-strip/, /wiki-hc-spark/, /last worked/];
 const madeUp = (html: string) => MADE_UP.filter((re) => re.test(html)).map(String);
 
 const headInput = (slim: boolean): HeadCardInput => ({
@@ -231,6 +238,38 @@ describe("the effort page on a slim map", () => {
     expect(view.article).toContain("<h1>Pier work</h1>");
     expect(view.article).toContain("last worked on 2026-03-02");
     expect(madeUp(view.article.replace("last worked on 2026-03-02", ""))).toEqual([]);
+  });
+
+  // harbour holds an earlier page; lighthouse's page now names harbour in its
+  // own `effort:`, so lighthouse shows it as moved.
+  const withEarlierAndMoved = () => {
+    const body = effortsGetBody("pod", {
+      ...FILE,
+      earlier: { ...FILE.earlier, entries: [...FILE.earlier.entries, { id: "harbour", name: "Harbour work", state: "active", lastWork: "2026-02-01", pages: [{ id: "archive/harbour-old.mdx", role: "plan", source: "map" }] }] },
+    }, NOW - 3_600_000);
+    const pages = [...PAGES.filter((p) => p.relPath !== "plans/lighthouse.mdx"), pod("plans/lighthouse.mdx", { effort: "harbour" } as Partial<WikiListing>), pod("archive/harbour-old.mdx")];
+    return (id: string, slim: boolean) => effortView({ ...effortInput(id, slim), map: body.map, earlier: body.earlier, pages });
+  };
+
+  test("every kind of effort states no organize run: living, earlier, with earlier pages, with moved pages", () => {
+    const view = withEarlierAndMoved();
+    const harbour = view("harbour", true);
+    expect(harbour.article).toContain("Earlier in this effort");
+    expect(harbour.article).toContain("Older pages of this effort.");
+    const lighthouse = view("lighthouse", true);
+    expect(lighthouse.article).toContain("Moved to another effort");
+    expect(lighthouse.article).toContain("These pages name another effort in their own <code>effort:</code>.");
+    expect(lighthouse.article).toContain("Every page of this effort moved to another effort.");
+    for (const v of [harbour, lighthouse, effortView(effortInput("harbour", true)), effortView(effortInput("pier", true))]) {
+      expect(madeUp((v.article + v.connections).replace("last worked on 2026-03-02", ""))).toEqual([]);
+    }
+  });
+
+  test("the same efforts without the flag keep the laptop's texts word for word", () => {
+    const view = withEarlierAndMoved();
+    expect(view("harbour", false).article).toContain("Older pages of this effort; the last organize run did not place them.");
+    expect(view("lighthouse", false).article).toContain("These pages name another effort in their own <code>effort:</code> since the last organize run.");
+    expect(view("lighthouse", false).article).toContain("Every page of this effort moved to another effort since the run.");
   });
 
   test("an id the file does not hold: no «Your work card» on the read slice", () => {

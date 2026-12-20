@@ -390,7 +390,8 @@ export function effortView<P extends EffortPageListing>(input: EffortViewInput<P
     subEffortsHtml(e, efforts, input.effortHref) +
     pagesHtml(e, input, gone) +
     (e.earlierPages?.length
-      ? pageTreeHtml(e.earlierPages, input, "Earlier in this effort", "Older pages of this effort; the last organize run did not place them.")
+      ? // A slim map names no organize run: the pod has none.
+        pageTreeHtml(e.earlierPages, input, "Earlier in this effort", input.slim ? "Older pages of this effort." : "Older pages of this effort; the last organize run did not place them.")
       : "") +
     movedHtml(e, joined, input, byKey) +
     (input.slim ? "" : activityStripHtml(e.daily, input.map.runAtMs, input.map.coverage.sessionsSinceMs)) +
@@ -520,23 +521,24 @@ function movedHtml<P extends EffortPageListing>(e: JoinedEffort<P>, joined: Join
   });
   return (
     `<section class="wiki-ef-section"><h2 class="wiki-ef-h">Moved to another effort <span class="wiki-ef-count">${rows.length}</span></h2>` +
-    '<div class="wiki-ef-note">These pages name another effort in their own <code>effort:</code> since the last organize run.</div>' +
+    `<div class="wiki-ef-note">These pages name another effort in their own <code>effort:</code>${input.slim ? "" : " since the last organize run"}.</div>` +
     `<ol class="wiki-ef-pages">${rows.join("")}</ol></section>`
   );
 }
 
 /** The Pages section's note when the effort shows no page: true for every
- *  mix of moved and gone map pages, including an effort the run gave none. */
-export function emptyPagesNote(moved: number, gone: number): string {
+ *  mix of moved and gone map pages, including an effort the run gave none.
+ *  `slim`: no run to name (the pod has none). */
+export function emptyPagesNote(moved: number, gone: number, slim = false): string {
   if (moved > 0 && gone > 0) return `None of this effort’s pages are here now: ${moved} moved to another effort, ${gone} no longer in the wiki.`;
-  if (moved > 0) return "Every page of this effort moved to another effort since the run.";
+  if (moved > 0) return `Every page of this effort moved to another effort${slim ? "" : " since the run"}.`;
   if (gone > 0) return "None of this effort’s pages are in the wiki any more.";
   return "This effort has no pages.";
 }
 
 function pagesHtml<P extends EffortPageListing>(e: JoinedEffort<P>, input: EffortViewInput<P>, gone: number): string {
   if (!e.pages.length) {
-    const note = emptyPagesNote(e.movedOut.length, gone);
+    const note = emptyPagesNote(e.movedOut.length, gone, input.slim);
     return `<section class="wiki-ef-section"><h2 class="wiki-ef-h">Pages</h2><div class="wiki-ef-note">${esc(note)}</div></section>`;
   }
   return pageTreeHtml(e.pages, input, "Pages");
