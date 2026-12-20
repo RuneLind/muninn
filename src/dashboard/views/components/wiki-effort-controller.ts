@@ -93,6 +93,9 @@ export function openEffort(id: string): void {
 let effortShown: { article: string; conn: string } | null = null;
 /** The panes show the loading state a navigation wrote, and nothing since. */
 let effortLoadingShown = false;
+/** Whether the GET of the navigation that wrote the loading state may still
+ *  paint: when it may not, the newest GET ends the loading state. */
+let effortLoadingOwner: () => boolean = () => false;
 
 /** Write the effort page's two panes. A navigation paints and scrolls to the
  *  top. A background re-join (`background`) skips the write when the markup is
@@ -141,7 +144,7 @@ function paintEffort(id: string, background: boolean): void {
   // set while it was in flight.
   // The listing's map kind is known before the map loads, so a themes wiki's
   // status panes say theme.
-  const head = () => ({ wiki: deps.WIKI(), startHref: deps.currentStartUrl(), id, themes: deps.workMapThemes() });
+  const head = () => ({ wiki: deps.WIKI(), startHref: deps.currentStartUrl(), id, themes: deps.workMapThemes(), slim: getWorkMapSlim() });
   const noMapConn = `<div class="wiki-ef-conn-empty">No ${deps.workMapThemes() ? "theme" : "work"} map.</div>`;
   // `slim`: the flag of the GET the body came from, never the flag when it lands.
   const paint = ({ map, earlier }: WorkMapGetBody & { map: AnyWorkMap }, slim: boolean) => {
@@ -188,19 +191,20 @@ function paintEffort(id: string, background: boolean): void {
     paint(cached.body, cached.slim);
     return;
   }
-  if (!background) writeEffortPanes(wrap, effortStatusHtml(head(), "loading"), '<div class="wiki-ef-conn-empty">Loading…</div>', false, true);
   // On a slim map a GET whose listing times moved writes nothing: every move
   // of the times repaints this page (`refreshEffortFromListing`, `adoptWorkMap`),
   // which painted no-map or a cached map, or sent or joined the GET for the new
-  // times. That GET ends the loading state, its failure included (the catch),
-  // with one row left: when the listing turns from slim to a full map and the
-  // full GET then fails, the page stays on loading (a server leaving read-slice
-  // mode under an open page; a follow-up).
-  // The laptop's GET keeps the view check alone.
+  // times. While the loading state shows, that GET ends it, its failure
+  // included, whichever way the marker turned (the catch).
+  // The laptop's GET keeps the view check alone, so it ends its own loading state.
   const slim = getWorkMapSlim();
   const slimNow = () => slim || getWorkMapSlim();
   const held = workMapTimesHeld();
   const current = () => viewIsLive(view) && (!slimNow() || held());
+  if (!background) {
+    writeEffortPanes(wrap, effortStatusHtml(head(), "loading"), '<div class="wiki-ef-conn-empty">Loading…</div>', false, true);
+    effortLoadingOwner = current;
+  }
   workMapFetchFor(runAt, deps.withWiki)
     .then((r) => {
       const body = r.body;
@@ -215,10 +219,10 @@ function paintEffort(id: string, background: boolean): void {
     .catch((err: Error) => {
       if (!current()) return;
       // A background re-join that fails keeps the effort being read; the next
-      // adopt or a navigation tries again. On a slim map, when the panes still
-      // say loading (the navigation's GET was dropped, or has not landed), it
-      // shows the error with Retry, as a failed first load does.
-      if (background && !(slimNow() && effortLoadingShown)) return;
+      // adopt or a navigation tries again. When the panes still say loading and
+      // the navigation's GET can no longer paint, it shows the error with Retry,
+      // as a failed first load does.
+      if (background && !(effortLoadingShown && !effortLoadingOwner())) return;
       writeEffortPanes(wrap, effortStatusHtml(head(), "error", err.message), noMapConn, false);
     });
 }

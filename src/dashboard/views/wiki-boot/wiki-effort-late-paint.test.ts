@@ -17,6 +17,7 @@
 import { afterAll, beforeAll, beforeEach, expect, mock, test } from "bun:test";
 import { GlobalWindow } from "happy-dom";
 import type { EffortDeps } from "../components/wiki-effort-controller.ts";
+import { slimNeverIn } from "../../../test/slim-texts.ts";
 
 type Ctl = typeof import("../components/wiki-effort-controller.ts");
 type State = typeof import("../components/wiki-shell-state.ts");
@@ -305,3 +306,63 @@ test("laptop, the same publish without the flag: the old GET's body paints and s
   expect(wrap().querySelector("h1")?.textContent).toContain("Harbour work");
   expect(status()).toBeNull();
 });
+
+// ── Who ends the loading state (the follow-up from PR 1030) ───────────
+/** The navigation's GET is in flight with the marker `from`; the listing turns
+ *  to `to` at another run and the page repaints, sending the newer GET. */
+function flipWhileLoading(from: boolean, to: boolean, runAt: number): void {
+  state.setWorkMapRunAt(runAt, from ? 7 : null, null, from);
+  ctl.renderEffort("harbour");
+  expect(status()).toBe("loading");
+  // The loading pane names no work map on a slim marker.
+  if (from) expect(slimNeverIn(pane())).toEqual([]);
+  state.setWorkMapRunAt(runAt + 1, to ? 7 : null, null, to);
+  ctl.refreshEffortFromListing();
+  const route = (slim: boolean) => (slim ? "/api/wiki/efforts?wiki=demo-pod" : "/api/wiki/work-map?wiki=demo-pod");
+  expect(gets.map((x) => x.url)).toEqual([route(from), route(to)]);
+}
+
+test("slim → full: the full GET fails and the old slim GET was dropped: the error with Retry, not loading", async () => {
+  flipWhileLoading(true, false, RUN + 100);
+  gets[0]!.answer(json(body));
+  await settle();
+  gets[1]!.answer(fail());
+  await settle();
+  expect(status()).toBe("error");
+  expect(hasRetry()).toBe(true);
+  expect(pane()).not.toContain("Loading");
+});
+
+type End = "ok" | "fail" | "drop";
+const endWith = (x: (typeof gets)[number], how: End) => (how === "ok" ? x.answer(json(body)) : how === "fail" ? x.answer(fail()) : x.drop());
+
+/** Every flip of the marker and every same-kind move of the times, each
+ *  outcome of the newer GET and of the older one, in both orders. */
+let flipRun = RUN + 200;
+for (const [from, to] of [[true, false], [false, true], [true, true], [false, false]] as const) {
+  for (const newer of ["ok", "fail", "drop"] as const) {
+    for (const older of ["ok", "fail", "drop"] as const) {
+      for (const order of ["older first", "newer first"] as const) {
+        const name = `${from ? "slim" : "full"} → ${to ? "slim" : "full"}: newer GET ${newer}, older GET ${older}, ${order}`;
+        test(`no path stays on loading: ${name}`, async () => {
+          flipRun += 10;
+          flipWhileLoading(from, to, flipRun);
+          const steps: [number, End][] = order === "older first" ? [[0, older], [1, newer]] : [[1, newer], [0, older]];
+          for (const [i, how] of steps) {
+            endWith(gets[i]!, how);
+            await settle();
+          }
+          expect(status()).not.toBe("loading");
+          expect(pane()).not.toContain("Loading");
+          // An older GET is the newest's only on the laptop, where it is never
+          // dropped; anywhere a slim marker is involved the newer GET decides.
+          if (from || to) {
+            if (newer === "ok") expect(wrap().querySelector("h1")?.textContent).toContain("Harbour work");
+            else expect(status()).toBe("error");
+          }
+          if (to && newer === "ok") expect(slimNeverIn(pane())).toEqual([]);
+        });
+      }
+    }
+  }
+}

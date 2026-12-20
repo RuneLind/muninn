@@ -674,16 +674,21 @@ function earlierView<P extends EffortPageListing>(input: EffortViewInput<P>, e: 
     `<h1>${esc(e.name)}</h1>` +
     `<div class="wiki-meta-row wiki-ef-metarow">${stateHtml("earlier")}` +
     `<span class="wiki-ef-meta">${esc(plural(e.pages.length, "page"))}</span>` +
-    `<span class="wiki-ef-meta" data-effort-last-active>${esc(e.lastWorkMs > 0 ? `last worked on ${osloDay(e.lastWorkMs)}` : "no recorded activity")}</span></div>` +
+    // A slim file without `lastWork` says nothing of activity, so the page doesn't either.
+    (e.lastWorkMs > 0 || !input.slim
+      ? `<span class="wiki-ef-meta" data-effort-last-active>${esc(e.lastWorkMs > 0 ? `last worked on ${osloDay(e.lastWorkMs)}` : "no recorded activity")}</span>`
+      : "") +
+    "</div>" +
     "</div>" +
     (e.oneLine ? `<section class="wiki-ef-tldr"><div class="wiki-ef-tldr-label">In short</div><p class="wiki-ef-oneline">${prose(e.oneLine)}</p></section>` : "") +
     pageTreeHtml(e.pages, input, "Pages") +
     declaringHtml(input, e.id, held) +
-    '<div class="wiki-ef-foot">This effort is not in the work map now. It comes back when one of its pages is worked on as part of it.</div>' +
+    // The pod has no work map for the effort to come back to.
+    (input.slim ? "" : '<div class="wiki-ef-foot">This effort is not in the work map now. It comes back when one of its pages is worked on as part of it.</div>') +
     "</div>";
   return {
     article: withFocusKeys(article, "a"),
-    connections: '<div class="wiki-ef-conn-empty">An earlier effort has no connections in the map.</div>',
+    connections: input.slim ? SLIM_CONNECTIONS : '<div class="wiki-ef-conn-empty">An earlier effort has no connections in the map.</div>',
   };
 }
 
@@ -716,13 +721,14 @@ function retiredView<P extends EffortPageListing>(input: EffortViewInput<P>, r: 
 }
 
 /** The pane while the map loads, and when the wiki has none. `themes`: the
- *  listing says the wiki's map is a themes map, so the pane says theme. */
+ *  listing says the wiki's map is a themes map, so the pane says theme.
+ *  `slim`: the listing's marker is the pod's effort file, which is no work map. */
 export function effortStatusHtml(
-  input: { wiki: string; startHref: string; id: string; themes?: boolean },
+  input: { wiki: string; startHref: string; id: string; themes?: boolean; slim?: boolean },
   kind: "loading" | "no-map" | "error",
   detail = "",
 ): string {
-  const map = input.themes ? "theme map" : "work map";
+  const map = input.themes ? "theme map" : input.slim ? "published efforts" : "work map";
   const text =
     kind === "loading"
       ? `Loading the ${map}…`
