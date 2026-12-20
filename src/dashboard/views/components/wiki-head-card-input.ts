@@ -21,6 +21,7 @@ import { normalizeRel } from "./wiki-nav.ts";
 import { viewIsLive, viewToken } from "./wiki-pane-view.ts";
 import { railLanguage } from "./wiki-rail-lens.ts";
 import { seriesEditBtnHtml } from "./wiki-series-menu.ts";
+import { getWorkMapSlim } from "./wiki-shell-state.ts";
 import { workMapDoneSet } from "./wiki-start-cards.ts";
 
 /** The last provenance answer for the open page, or null (none, a failed load). */
@@ -58,6 +59,7 @@ export function headCardInput({ editable, ...s }: HeadCardShell): HeadCardInput 
     lang,
     cost: heldHeadCost(s.page.relPath),
     fold: storedHeadFold(),
+    slim: getWorkMapSlim(),
     // The lens on screen, for a repaint. A new page's head is built while the
     // page before is on screen: `wireAbout` and `applyHeaderLens` set its line
     // right in the same task (D3).

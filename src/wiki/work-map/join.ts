@@ -11,6 +11,7 @@ import {
   declaredEffortOf,
   earlierLastWorkMs,
   effortHead,
+  lastWorkDayMs,
   pageNewerThanRun,
   pageNewestMs,
   roleFromFolder,
@@ -53,12 +54,18 @@ export type JoinedEffort<P> = JoinedOf<WorkMapEffort, P> & {
   earlierPages?: JoinedEffortPage<P>[];
 };
 
+/** The earlier list as the join takes it: an entry may carry `lastWork`, the
+ *  day `.efforts.json` gives it (rail tabs slice 5, D37). The stored earlier
+ *  file holds no day (D23), so this is not `earlierEntrySchema`. */
+export type JoinableEarlierList = Omit<EarlierList, "entries"> & { entries: (EarlierEntry & { lastWork?: string })[] };
+
 /** An effort that left the map, joined to the listing: never among the map's
  *  `efforts`, which every surface draws as living. */
 export interface JoinedEarlierEffort<P> extends Pick<EarlierEntry, "id" | "name" | "parent" | "state" | "oneLine"> {
   /** At least one: an entry with no listed page is not joined (D23). */
   pages: JoinedEffortPage<P>[];
-  /** {@link earlierLastWorkMs} of its pages. */
+  /** {@link earlierLastWorkMs} of its pages; when that is 0 (the pod's
+   *  listing has no git or worked time), the entry's `lastWork` day. */
   lastWorkMs: number;
 }
 /** A theme joined: the theme fields (`takeaway`, `hubs`, `weekly`, …) kept. */
@@ -112,12 +119,13 @@ export type JoinablePage = { relPath: string; effort?: string; plan_status?: str
  * after all of the above stays there, and any other listed page of an entry is
  * that entry's. An entry of a living effort becomes its `earlierPages`, every
  * other one an effort in the result's own `earlier` field. An edge is kept when
- * both of its pages are in the same entry and listed.
+ * both of its pages are in the same entry and listed. An earlier effort whose
+ * pages carry no worked or git time takes its entry's `lastWork` day.
  */
-export function joinWorkMap<P extends JoinablePage>(map: WorkMap, pages: readonly P[], now?: number, earlier?: EarlierList | null): JoinedWorkMap<P>;
-export function joinWorkMap<P extends JoinablePage>(map: ThemeMap, pages: readonly P[], now?: number, earlier?: EarlierList | null): JoinedThemeMap<P>;
-export function joinWorkMap<P extends JoinablePage>(map: AnyWorkMap, pages: readonly P[], now?: number, earlier?: EarlierList | null): JoinedAnyMap<P>;
-export function joinWorkMap<P extends JoinablePage>(anyMap: AnyWorkMap, pages: readonly P[], now: number = Date.now(), earlier?: EarlierList | null): JoinedAnyMap<P> {
+export function joinWorkMap<P extends JoinablePage>(map: WorkMap, pages: readonly P[], now?: number, earlier?: JoinableEarlierList | null): JoinedWorkMap<P>;
+export function joinWorkMap<P extends JoinablePage>(map: ThemeMap, pages: readonly P[], now?: number, earlier?: JoinableEarlierList | null): JoinedThemeMap<P>;
+export function joinWorkMap<P extends JoinablePage>(map: AnyWorkMap, pages: readonly P[], now?: number, earlier?: JoinableEarlierList | null): JoinedAnyMap<P>;
+export function joinWorkMap<P extends JoinablePage>(anyMap: AnyWorkMap, pages: readonly P[], now: number = Date.now(), earlier?: JoinableEarlierList | null): JoinedAnyMap<P> {
   // One code path for both kinds; the work branch reads exactly what it read
   // before, so a work map joins byte-identically.
   const themes = isThemeMap(anyMap);
@@ -210,7 +218,7 @@ export function joinWorkMap<P extends JoinablePage>(anyMap: AnyWorkMap, pages: r
       if (home) home.earlierPages = [...(home.earlierPages ?? []), ...joined];
       else {
         const { id, name, parent, state } = entry;
-        earlierEfforts.push({ id, name, ...(parent !== undefined ? { parent } : {}), state, oneLine: text(entry.oneLine), pages: joined, lastWorkMs: earlierLastWorkMs(joined.map((p) => p.page)) });
+        earlierEfforts.push({ id, name, ...(parent !== undefined ? { parent } : {}), state, oneLine: text(entry.oneLine), pages: joined, lastWorkMs: earlierLastWorkMs(joined.map((p) => p.page)) || lastWorkDayMs(entry.lastWork) });
       }
     }
   }

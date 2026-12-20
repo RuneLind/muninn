@@ -29,6 +29,8 @@
  * `writeEarlierFile` is a script's write, of the list alone.
  * `writePreviewFile` and `applyPreviewFile` write, and apply and delete, the
  * preview of the run over the rest (`earlier-preview.ts`), under the same lock.
+ * `writeEffortsFile` writes the pod's slim effort file (`efforts-file.ts`)
+ * from the map and the list on disk, and commits nothing: the file is derived.
  *
  * **No `log.md` entry**: a nightly line would feed the next digest and What's
  * new. No reindex either: the map is not a page (the index skips dot files).
@@ -38,7 +40,7 @@ import { copyFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { getLog } from "../../logging.ts";
 import { commitWikiChange, runGit, type CommitWikiResult } from "../commit.ts";
-import { takeWikiWriteLock, WORK_MAP_EARLIER_TMP_PREFIX, WORK_MAP_TMP_PREFIX } from "../lockfile.ts";
+import { EFFORTS_TMP_PREFIX, takeWikiWriteLock, WORK_MAP_EARLIER_TMP_PREFIX, WORK_MAP_TMP_PREFIX } from "../lockfile.ts";
 import { runWikiWriteExclusive } from "../queue.ts";
 import { isReadonlyWikiRoot, isWikiReadonly, WIKI_READONLY_REASON, wikiReadonlyRootReason } from "../readonly.ts";
 import {
@@ -54,6 +56,7 @@ import {
   type EarlierRead,
   type FileRead,
 } from "./earlier.ts";
+import { buildEffortsFile, EFFORTS_FILE, parseEffortsFile, serializeEffortsFile, type EffortsListingPage } from "./efforts-file.ts";
 import { EARLIER_PREVIEW_FILE, previewAdditions, readPreview, withPreview, type PreviewAdditions } from "./earlier-preview.ts";
 import { readMapFile } from "./map-file.ts";
 import { placeNightly, type PlacingIndex } from "./placing.ts";
@@ -105,9 +108,12 @@ export function workMapTmpPath(wikiDir: string, prefix = WORK_MAP_TMP_PREFIX): s
   return path.join(wikiDir, `${prefix}${process.pid}.${crypto.randomUUID()}.tmp`);
 }
 
+/** The temp-file prefix for each file this module writes. */
+const tmpPrefixOf = (base: string) => (base === WORK_MAP_FILE ? WORK_MAP_TMP_PREFIX : base === EFFORTS_FILE ? EFFORTS_TMP_PREFIX : WORK_MAP_EARLIER_TMP_PREFIX);
+
 /** Write the temp file, then rename it over `absPath`. */
 async function atomicWrite(absPath: string, content: string | Uint8Array): Promise<void> {
-  const tmp = workMapTmpPath(path.dirname(absPath), path.basename(absPath) === WORK_MAP_FILE ? WORK_MAP_TMP_PREFIX : WORK_MAP_EARLIER_TMP_PREFIX);
+  const tmp = workMapTmpPath(path.dirname(absPath), tmpPrefixOf(path.basename(absPath)));
   try {
     await writeFile(tmp, content);
     await rename(tmp, absPath);
@@ -344,4 +350,51 @@ export async function applyPreviewFile(opts: WikiFileWriteOptions): Promise<{ wr
     },
   });
   return { wrote, ...(additions ? { additions } : {}), ...(left !== undefined ? { left } : {}) };
+}
+
+export type EffortsWriteOutcome = WorkMapWriteOutcome | { outcome: "removed" };
+
+/**
+ * Write `.efforts.json` from the map and the earlier list as they are on disk
+ * inside the lock, with `pages` (the listing) for the days; `worked` says the
+ * listing carries worked times. Only a work map whose list has the mark gets
+ * the file: with no map, another kind of map or a list with no mark, a file
+ * that is there is removed. A map or a list that cannot be read leaves the
+ * file as it is. Unchanged bytes are not written again. Nothing is committed:
+ * the file is derived, and both wikis' `.gitignore` name it. Never throws; a
+ * failure is logged and the next write puts it right.
+ */
+export async function writeEffortsFile(
+  opts: Omit<WikiFileWriteOptions, "commitMessage" | "commit" | "isIgnored"> & { pages: readonly EffortsListingPage[]; worked: boolean },
+): Promise<EffortsWriteOutcome> {
+  let removed = false;
+  const read = opts.readFile ?? readFileState;
+  const abs = path.join(opts.wikiDir, EFFORTS_FILE);
+  const lockOpts: WikiFileWriteOptions = { ...opts, commitMessage: "", commit: null };
+  const out = await underWriteLock(lockOpts, EFFORTS_FILE, async () => {
+    const current = await read(abs);
+    const remove = async (): Promise<Section> => {
+      if (current.kind === "missing") return { outcome: { outcome: "noop" }, commit: [] };
+      await unlink(abs);
+      removed = true;
+      return { outcome: { outcome: "written" }, commit: [] };
+    };
+    const mapRead = await read(path.join(opts.wikiDir, WORK_MAP_FILE));
+    if (mapRead.kind === "error") throw new Error(`${WORK_MAP_FILE} could not be read (${mapRead.reason})`);
+    if (mapRead.kind === "missing") return remove();
+    const stored = readMapFile(mapRead.text);
+    if (!stored) throw new Error(`${WORK_MAP_FILE} does not parse`);
+    if (stored.kind !== "work") return remove();
+    const list = await storedEarlier(lockOpts);
+    if (!list.list.placed) return remove();
+    const previous = current.kind === "text" ? parseEffortsFile(current.text) : null;
+    const bytes = serializeEffortsFile(buildEffortsFile(stored.map, list.list, opts.pages, { worked: opts.worked, previous }));
+    if (current.kind === "text" && current.text === bytes) return { outcome: { outcome: "noop" }, commit: [] };
+    await (opts.writeFile ?? atomicWrite)(abs, bytes);
+    return { outcome: { outcome: "written" }, commit: [] };
+  });
+  if (out.outcome === "forbidden" || out.outcome === "locked" || out.outcome === "error") {
+    log.warn("The effort file of {root} was not written: {reason}", { root: opts.wikiDir, reason: out.reason });
+  }
+  return removed && out.outcome === "written" ? { outcome: "removed" } : out;
 }

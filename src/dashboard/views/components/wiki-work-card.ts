@@ -19,6 +19,7 @@ import {
   type JoinedTheme,
   type JoinedThemeMap,
   type JoinedWorkMap,
+  type JoinableEarlierList,
 } from "../../../wiki/work-map/join.ts";
 import { osloDay } from "../../../wiki/work-map/ids.ts";
 import type { PreviewEffort } from "../../../wiki/work-map/earlier-preview.ts";
@@ -47,8 +48,9 @@ export interface WorkMapGetBody {
   /** Either kind: a themes map carries `kind: "themes"`. */
   map: AnyWorkMap | null;
   mapError?: string;
-  /** A work map's earlier list, its file's time, and why it could not be read. */
-  earlier?: EarlierList;
+  /** A work map's earlier list, its file's time, and why it could not be read.
+   *  From `GET /api/wiki/efforts` an entry carries its `lastWork` day. */
+  earlier?: JoinableEarlierList;
   earlierAt?: number;
   earlierError?: string;
   /** What a preview of the run over the rest would add to that list, its file's

@@ -66,12 +66,12 @@ import { readWikiAgentRules } from "../../wiki/discuss-agent.ts";
 import { egressRefusal, readonlyCandidateRoot } from "./wiki-egress.ts";
 import { agentLensFor, planCardConfigFromEnv } from "../../wiki/plan-card.ts";
 import { fellesPublishPayloadField } from "../../wiki/felles-publish.ts";
-import { areasListingField, workMapListingField } from "../../wiki/work-map/listing.ts";
+import { effortsListingField, workMapListingField } from "../../wiki/work-map/listing.ts";
 import { areasPageLine } from "../../wiki/work-map/page-line.ts";
 import { registerWikiSeriesRoutes } from "./wiki-series-routes.ts";
 import { registerWikiGraphRoute } from "./wiki-graph.ts";
 import { registerWikiBoardRoute } from "./wiki-board.ts";
-import { registerWikiAreasRoute, registerWikiWorkMapRoutes } from "./wiki-work-map.ts";
+import { registerWikiAreasRoute, registerWikiEffortsRoute, registerWikiWorkMapRoutes } from "./wiki-work-map.ts";
 import { registerWikiStatusSweepRoutes } from "./wiki-status-sweep.ts";
 import { registerWikiSourcesRoutes } from "./wiki-sources.ts";
 import { registerWikiPlanStatusRoutes } from "./wiki-plan-status.ts";
@@ -1462,6 +1462,9 @@ export function registerWikiReadRoutes(
   // The areas map (plan muninn-fag-wiki-areas, P6a): a local file read, the
   // owner's «Without me» name left out under the slice.
   registerWikiAreasRoute(app, config, readSliceOnly);
+  // The pod's slim effort file (plan muninn-wiki-rail-tabs, slice 5), in the
+  // work-map GET's shape: the rail, head card and effort page read it.
+  registerWikiEffortsRoute(app, config, readSliceOnly);
 
   // The HTTP `?refresh=1` bound. Under the read slice every team member reaches
   // the listing, and a rescan is a full index build on the event loop; there
@@ -1708,10 +1711,11 @@ export function registerWikiReadRoutes(
       // `{runAt}` only when the wiki has a readable `.work-map.json`, so the
       // start view picks the Your work card over What's new without a second
       // fetch. Absent without a registry entry (the `WIKI_DIR` override): the
-      // GET is keyed by wiki name, like ⇪ Felles above. On the read slice only
-      // an areas map is marked (P6a: the slice serves `GET /api/wiki/areas`
-      // and no work-map route), its kind read from the map itself.
-      ...(!entry ? {} : readSliceOnly ? await areasListingField(resolveWikiRoot(entry.root)) : await workMapListingField(resolveWikiRoot(entry.root))),
+      // GET is keyed by wiki name, like ⇪ Felles above. On the read slice an
+      // areas map is marked (P6a: the slice serves `GET /api/wiki/areas` and no
+      // work-map route), its kind read from the map itself; else a parsing
+      // `.efforts.json` is, `slim: true` (rail tabs slice 5: `GET /api/wiki/efforts`).
+      ...(!entry ? {} : readSliceOnly ? await effortsListingField(resolveWikiRoot(entry.root)) : await workMapListingField(resolveWikiRoot(entry.root))),
       // An areas wiki (plan muninn-fag-wiki-areas, P4): the rail draws its
       // Areas section before the first areas run, so it can say there is no
       // map yet or that the map could not be read. Off the read slice: the

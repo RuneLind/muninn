@@ -13,6 +13,7 @@ import type { WorkMap } from "./schema.ts";
 import type { ThemeMap } from "./theme-schema.ts";
 import type { AreasMap } from "./areas-schema.ts";
 import type { WorkMapWriteOptions } from "./write.ts";
+import type { EffortsListingPage } from "./efforts-file.ts";
 
 /** What a kind's builder hands the shared write tail. */
 export interface BuiltMap {
@@ -23,6 +24,10 @@ export interface BuiltMap {
   tonight?: WorkMap;
   /** The index the run was built from and its clock, for the placing rule. */
   placing?: WorkMapWriteOptions["placing"];
+  /** The work kind's listing, with worked times, for the days of the pod's
+   *  effort file (`writeEffortsFile`). A themes or an areas run sets none, and
+   *  its write removes that file. */
+  effortsPages?: readonly EffortsListingPage[];
   logDone: () => void;
   /** Built with no model call (the areas kind): a write that does not land
    *  records `refused`, so it never counts toward the model-failure gate. */

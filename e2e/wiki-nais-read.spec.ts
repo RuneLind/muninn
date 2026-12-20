@@ -36,6 +36,14 @@
  * rail and pane, `GET /api/wiki/areas` is a read-slice path with no «Without
  * me» field, and the first wiki's work map is neither marked nor served.
  *
+ * A fifth, read-only wiki carries the slim effort file (`.efforts.json`, plan
+ * muninn-wiki-rail-tabs slice 5) beside a work-kind `.work-map.json`, as a
+ * root the publisher filled: the listing's `slim` marker turns the rail's
+ * three tabs on, `GET /api/wiki/efforts` is the map they and the head card and
+ * effort page read, none of them prints made-up activity or confidence, and
+ * none of the Your work card's three work-map requests is sent. The first wiki
+ * has no such file and keeps today's rail.
+ *
  * The browser drives 127.0.0.1, which takes the loopback bypass: the pinned
  * identity at role `user` with no credential — exactly the role under test.
  * The zone rows go through a forwarding header plus the token instead, as a
@@ -124,6 +132,52 @@ const WORK_MAP = {
   coverage: { sessionsSinceMs: 0, sessionsAsOfMs: 0, touchWindowDays: 14, activePages: 0, threads: 0, logEntries: 0, digestChars: 0, warnings: [] },
   summary: "WORK-MAP-MARKER", needsYou: [], themes: [], efforts: [], retired: [], loose: [],
 };
+// Rail tabs slice 5: a read-only wiki with the slim effort file. Every name is invented.
+const EFFORTS_WIKI = "felles-innsats-e2e";
+const EFFORTS_RUN = Date.UTC(2026, 11, 18, 5, 0, 0);
+const EFFORTS_FILE = {
+  version: 1,
+  runAtMs: EFFORTS_RUN,
+  placed: "2026-12-10",
+  efforts: [
+    {
+      // harbour-c's edge crossed the unpublished harbour-b; the publisher moved it to harbour.
+      id: "harbour", name: "Havnearbeid", state: "active",
+      pages: [{ id: "plans/harbour-c.mdx", role: "report", derivedFrom: "plans/harbour.mdx" }, { id: "plans/harbour.mdx", role: "plan" }],
+    },
+    { id: "lighthouse", name: "Fyrlykt", state: "quiet", parent: "harbour", pages: [{ id: "plans/lighthouse.mdx", role: "plan" }] },
+  ],
+  earlier: {
+    entries: [
+      {
+        id: "pier", name: "Bryggearbeid", state: "shipped", lastWork: "2026-03-02",
+        pages: [{ id: "archive/pier-b.mdx", role: "report", source: "map" }, { id: "archive/pier.mdx", role: "plan", source: "map" }],
+      },
+      {
+        // Every plan proposed, last worked long before the upload: only the
+        // file's day, through the listing's slim flag, makes it parked (finished).
+        id: "jetty", name: "Kaiarbeid", state: "quiet", lastWork: "2026-03-01",
+        pages: [{ id: "plans/jetty.mdx", role: "plan", source: "map" }],
+      },
+    ],
+    edges: [{ id: "pier", from: [["archive/pier-b.mdx", "archive/pier.mdx"]] }],
+  },
+};
+const EFFORTS_PAGES: Record<string, string> = {
+  "plans/harbour.mdx": "Havneplan",
+  "plans/harbour-c.mdx": "Havnerapport",
+  "plans/lighthouse.mdx": "Fyrplan",
+  "archive/pier.mdx": "Bryggeplan",
+  "archive/pier-b.mdx": "Bryggerapport",
+  "plans/loose.mdx": "Løs plan",
+  "plans/jetty.mdx": "Kaiplan",
+};
+/** Frontmatter beyond the title, by page. */
+const EFFORTS_FM: Record<string, string> = { "plans/jetty.mdx": "plan_status: proposed\n" };
+/** What the head card and the effort page must never print on a slim map. */
+const MADE_UP = [/commit/i, /økt/i, /session/i, /confidence/i, /No theme/, /in no theme/, /Related efforts/, /organized/, /Arbeidskart fra/, /Work map from/, /active \d+ d ago|active today|active yesterday/];
+/** An effort heading's age, in its cell or its toggle's title. */
+const HEADING_AGE = '#wikiList .wiki-effort-age, #wikiList .wiki-effort-toggle[title*=" ago"], #wikiList .wiki-effort-toggle[title*="just now"]';
 const SCANNER_MARKER = "SYNTHETIC-SECRET-0000";
 const SCANNER_STUB = `export function scanAnswer(t) { return t.includes("${SCANNER_MARKER}") ? [{ reason: "stub marker" }] : []; }\n`;
 
@@ -260,6 +314,7 @@ let writableRoot = "";
 let botsDir = "";
 let answersRoot = "";
 let areasRoot = "";
+let effortsRoot = "";
 let sql: ReturnType<typeof postgres> | null = null;
 
 function boot(port: number, role: "user" | "admin"): void {
@@ -282,8 +337,8 @@ function boot(port: number, role: "user" | "admin"): void {
         MUNINN_ALLOWED_ORIGINS: base,
         // The writable wiki FIRST: a bare request would default to it if the
         // read slice served every registered wiki.
-        WIKI_EXTRA: `${WRITABLE}=${writableRoot},${WIKI}=${root},${ANSWERS_WIKI}=${answersRoot},${AREAS_WIKI}=${areasRoot}`,
-        WIKI_READONLY_ROOTS: `${root},${answersRoot},${areasRoot}`,
+        WIKI_EXTRA: `${WRITABLE}=${writableRoot},${WIKI}=${root},${ANSWERS_WIKI}=${answersRoot},${AREAS_WIKI}=${areasRoot},${EFFORTS_WIKI}=${effortsRoot}`,
+        WIKI_READONLY_ROOTS: `${root},${answersRoot},${areasRoot},${effortsRoot}`,
         WIKI_ANSWER_WIKIS: ANSWERS_WIKI,
         WIKI_ANSWER_SCANNER: path.join(answersRoot, ".scanner", "stub.mjs"),
         DATABASE_URL: TEST_DB,
@@ -336,6 +391,15 @@ test.beforeAll(async ({}, info) => {
   await mkdir(path.join(areasRoot, "sider"), { recursive: true });
   await writeFile(path.join(areasRoot, "sider/en.md"), "---\ntitle: Side en\n---\n\n# Side en\n\nEn fagside.\n", "utf8");
   await writeFile(path.join(areasRoot, ".work-map.json"), JSON.stringify(AREAS_MAP), "utf8");
+  // The slim effort file beside a work-kind map the read slice never reads.
+  effortsRoot = await mkdtemp(path.join(tmpdir(), "muninn-e2e-nais-efforts-"));
+  await mkdir(path.join(effortsRoot, "plans"), { recursive: true });
+  await mkdir(path.join(effortsRoot, "archive"), { recursive: true });
+  for (const [rel, title] of Object.entries(EFFORTS_PAGES)) {
+    await writeFile(path.join(effortsRoot, rel), `---\ntitle: ${title}\n${EFFORTS_FM[rel] ?? ""}---\n\n# ${title}\n\nEn side.\n`, "utf8");
+  }
+  await writeFile(path.join(effortsRoot, ".efforts.json"), JSON.stringify(EFFORTS_FILE), "utf8");
+  await writeFile(path.join(effortsRoot, ".work-map.json"), JSON.stringify({ ...WORK_MAP, wiki: EFFORTS_WIKI }), "utf8");
   answersRoot = await mkdtemp(path.join(tmpdir(), "muninn-e2e-nais-answers-"));
   await mkdir(path.join(answersRoot, "plans"), { recursive: true });
   await writeFile(path.join(answersRoot, ANSWERS_REL), ANSWERS_PAGE, "utf8");
@@ -358,6 +422,7 @@ test.afterAll(async () => {
   if (botsDir) await rm(botsDir, { recursive: true, force: true });
   if (answersRoot) await rm(answersRoot, { recursive: true, force: true });
   if (areasRoot) await rm(areasRoot, { recursive: true, force: true });
+  if (effortsRoot) await rm(effortsRoot, { recursive: true, force: true });
   if (sql) await sql`DELETE FROM wiki_answers WHERE wiki = ${ANSWERS_WIKI}`;
   await sql?.end();
 });
@@ -474,6 +539,31 @@ const READER_CONTROLS = [
   "[data-area-window]",
   "a.wiki-ef-plink",
   "details[data-area-epic] > summary",
+  // The rail's three tabs on a slim effort file (rail tabs slice 5): the tab
+  // strip, «Collapse all», the rail lens and its help, an effort heading's fold, ⓘ (a client-side
+  // popover) and «Open →» (the effort page), «Earlier in this effort»'s fold,
+  // the Earlier tab's chips, Latest's jump to an effort and «show more», and
+  // «elsewhere»'s link to another tab. Each reads the cached map or the
+  // listing, or writes localStorage; none sends a request. The effort page's
+  // breadcrumb and links into it.
+  "[data-rail-tab]",
+  "[data-rail-collapse]",
+  // Effort mode's rail lens switch (localStorage) and its «?» help (a client-side popover).
+  "[data-rail-lens]",
+  "[data-rail-help]",
+  ".wiki-effort-fold",
+  "[data-effort-info]",
+  "a.wiki-effort-open",
+  ".wiki-earlier-in-fold",
+  "[data-rail-earlier-chip]",
+  "[data-rail-effort-jump]",
+  "[data-latest-more]",
+  "[data-rail-tab-go]",
+  "a.wiki-ef-crumb",
+  "a.wiki-ef-elink",
+  "[data-effort-link]",
+  "[data-series-go]",
+  ".wiki-hc-line",
 ];
 
 /** Every visible interactive element inside the reader that is on no allowlist
@@ -509,6 +599,7 @@ async function apiLinksOutsideSlice(page: Page): Promise<string[]> {
       "/api/wiki/html",
       "/api/wiki/graph",
       "/api/wiki/areas",
+      "/api/wiki/efforts",
     ];
     return Array.from(document.querySelectorAll<HTMLElement>("a[href], iframe[src], form[action]"))
       .map((el) => el.getAttribute("href") ?? el.getAttribute("src") ?? el.getAttribute("action") ?? "")
@@ -711,6 +802,102 @@ test("P6a: an areas wiki with no reader config shows Areas from the listing's ma
   expect(seen.errors).toEqual([]);
 });
 
+test("slice 5: a slim effort file draws the three tabs, the tree, the head card and the effort page, with nothing made up", async ({ page }) => {
+  const seen = watch(page);
+  const workMapRequests: string[] = [];
+  const effortGets: number[] = [];
+  page.on("request", (req) => {
+    const p = new URL(req.url()).pathname;
+    if (p.startsWith("/api/wiki/work-map")) workMapRequests.push(p);
+  });
+  page.on("response", (res) => {
+    if (new URL(res.url()).pathname === "/api/wiki/efforts") effortGets.push(res.status());
+  });
+  await page.goto(`${BASE}/wiki?wiki=${EFFORTS_WIKI}&relPath=${encodeURIComponent("plans/harbour-c.mdx")}`);
+  // The tabs, from the listing's slim marker.
+  await expect(page.locator("[data-rail-tab]")).toHaveCount(3);
+  await expect(page.locator('[data-rail-tab="efforts"]')).toHaveAttribute("aria-selected", "true");
+  const efforts = page.locator("#wikiList [data-effort-info]");
+  await expect(efforts).toHaveCount(2);
+  await expect(page.locator('#wikiList [data-effort-info="harbour"]')).toBeVisible();
+  await expect(page.locator('#wikiList [data-effort-info="lighthouse"]')).toBeVisible();
+  // No effort heading carries an age: a page's time here is its upload time.
+  await expect(page.locator(HEADING_AGE)).toHaveCount(0);
+  // The tree: harbour-c hangs under harbour, its edge moved past the unpublished page.
+  await expect(page.locator('#wikiList .wiki-list-item[data-relpath="plans/harbour-c.mdx"]')).toHaveAttribute("data-tree-level", "1");
+  await expect(page.locator('#wikiList .wiki-list-item[data-relpath="plans/harbour.mdx"]')).toHaveAttribute("data-tree-level", "0");
+  // The head card on the article: the effort's name and the pages, no activity, no run time.
+  const card = page.locator(".wiki-effort-card");
+  await expect(card).toContainText("Havnearbeid");
+  await expect(card.locator('[data-series-go="plans/harbour.mdx"]')).toBeVisible();
+  const cardText = (await card.textContent()) ?? "";
+  expect(MADE_UP.filter((re) => re.test(cardText)).map(String)).toEqual([]);
+  await expect(card.locator(".wiki-hc-spark, .wiki-ef-strip")).toHaveCount(0);
+  expect(await unexpectedControls(page)).toEqual([]);
+
+  // The Earlier tab: the earlier effort with its day, the loose page in no effort.
+  await page.locator('[data-rail-tab="earlier"]').click();
+  await expect(page.locator('#wikiList [data-effort-info="pier"]')).toBeVisible();
+  await expect(page.locator("#wikiList")).toContainText("Bryggearbeid");
+  await expect(page.locator(HEADING_AGE)).toHaveCount(0);
+  await expect(page.locator("[data-rail-earlier-chip]").first()).toBeVisible();
+  // The proposed jetty is dated by its file day, not its upload time: finished, no open end.
+  await expect(page.locator('[data-rail-earlier-chip="open"] .wiki-rail-tab-n')).toHaveText("0");
+  await expect(page.locator('[data-rail-earlier-chip="finished"] .wiki-rail-tab-n')).toHaveText("2");
+  await page.locator('[data-rail-earlier-chip="none"]').click();
+  await expect(page.locator('#wikiList .wiki-list-item[data-relpath="plans/loose.mdx"]')).toBeVisible();
+  expect(await unexpectedControls(page)).toEqual([]);
+  await page.locator('[data-rail-earlier-chip="all"]').click();
+  await page.locator('[data-rail-tab="latest"]').click();
+  await expect(page.locator('[data-rail-tab="latest"]')).toHaveAttribute("aria-selected", "true");
+  // «Not in an effort yet» is never drawn: the mirror gives no git times.
+  await expect(page.locator("#wikiList")).not.toContainText("Not in an effort yet");
+  expect(await unexpectedControls(page)).toEqual([]);
+
+  // The effort page, from the heading's link.
+  await page.locator('[data-rail-tab="efforts"]').click();
+  // «Open →» shows on hover or focus: reach it as a keyboard reader does.
+  await page.locator('#wikiList a.wiki-effort-open[data-effort-link="harbour"]').focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#wikiEffortPage h1")).toHaveText("Havnearbeid");
+  await expect(page.locator("#wikiEffortPage .wiki-ef-page")).toHaveCount(2);
+  await expect(page.locator('#wikiEffortPage .wiki-ef-page[data-depth="1"]')).toContainText("Havnerapport");
+  const effortText = `${await page.locator("#wikiEffortPage").textContent()} ${await page.locator("#connBody").textContent()}`;
+  expect(MADE_UP.filter((re) => re.test(effortText)).map(String)).toEqual([]);
+  await expect(page.locator("#wikiEffortPage .wiki-ef-strip")).toHaveCount(0);
+  expect(await unexpectedControls(page)).toEqual([]);
+  // The earlier effort's page: «earlier» and the file's day.
+  await page.goto(`${BASE}/wiki?wiki=${EFFORTS_WIKI}&effort=pier`);
+  await expect(page.locator("#wikiEffortPage h1")).toHaveText("Bryggearbeid");
+  await expect(page.locator("#wikiEffortPage")).toContainText("last worked on 2026-03-02");
+  await expect(page.locator('#wikiEffortPage .wiki-ef-page[data-depth="1"]')).toContainText("Bryggerapport");
+
+  expect(effortGets.length).toBeGreaterThan(0);
+  expect(effortGets.every((st) => st === 200)).toBe(true);
+  // The Your work card's three requests (/api/wiki/work-map, /checks, /refresh) are never sent.
+  expect(workMapRequests).toEqual([]);
+  expect(await apiLinksOutsideSlice(page)).toEqual([]);
+  expect(seen.failed).toEqual([]);
+  expect(seen.errors).toEqual([]);
+});
+
+test("slice 5: a wiki with no effort file keeps today's rail — no tabs, no efforts GET", async ({ page }) => {
+  const seen = watch(page);
+  const effortGets: string[] = [];
+  page.on("request", (req) => {
+    const p = new URL(req.url()).pathname;
+    if (p === "/api/wiki/efforts" || p.startsWith("/api/wiki/work-map")) effortGets.push(p);
+  });
+  await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(PAGE_REL)}`);
+  await expect(page.locator(`#wikiList .wiki-list-item[data-relpath="${PAGE_REL}"]`)).toBeVisible();
+  await page.waitForTimeout(1_000);
+  await expect(page.locator("[data-rail-tab]")).toHaveCount(0);
+  await expect(page.locator(".wiki-effort-card")).toHaveCount(0);
+  expect(effortGets).toEqual([]);
+  expect(seen.failed).toEqual([]);
+  expect(seen.errors).toEqual([]);
+});
+
 // ---- the zone rows, both roles, through the proxy path -------------------
 
 /** A forwarding header takes a request out of the loopback bypass, so the
@@ -731,6 +918,7 @@ const READS = [
   `/api/wiki/html?${Q}&relPath=plans/testside.html`,
   `/api/wiki/graph?${Q}&scope=wiki&level=1&depth=0`,
   `/api/wiki/areas?wiki=${AREAS_WIKI}`,
+  `/api/wiki/efforts?wiki=${EFFORTS_WIKI}`,
 ];
 const TOOL_GETS = [`/api/wiki/explain?${Q}`, `/api/wiki/ask?${Q}`, `/api/wiki/factcheck?${Q}`, `/api/wiki/similar?${Q}`];
 const TOOL_POSTS = [
@@ -812,6 +1000,24 @@ test.describe("zone rows under nais — role `user`", () => {
       expect(`${p} → ${r.status}`).toBe(`${p} → 403`);
     }
     expect((await probe(BASE, `/api/wiki/areas?wiki=${AREAS_WIKI}`, "POST")).status).toBe(403);
+  });
+
+  test("slice 5: the slim marker and GET /api/wiki/efforts in the work-map GET's shape; a work map beside it is never served", async () => {
+    const listing = (await probe(BASE, `/api/wiki/pages?wiki=${EFFORTS_WIKI}`)).body as { workMap?: Record<string, unknown> };
+    expect(listing.workMap).toMatchObject({ runAt: EFFORTS_RUN, slim: true });
+    expect(typeof listing.workMap!.earlierAt).toBe("number");
+    const got = await probe(BASE, `/api/wiki/efforts?wiki=${EFFORTS_WIKI}`);
+    expect(got.status).toBe(200);
+    const body = got.body as { map: { efforts: { id: string; oneLine: string; confidence: number; daily: unknown[] }[]; needsYou: unknown[] }; earlier: { entries: { id: string; lastWork?: string }[] }; organizable: boolean };
+    expect(body.organizable).toBe(false);
+    expect(body.map.efforts.map((e) => e.id)).toEqual(["harbour", "lighthouse"]);
+    expect(body.map.efforts.every((e) => e.oneLine === "" && e.confidence === 0 && e.daily.length === 0)).toBe(true);
+    expect(body.earlier.entries).toMatchObject([{ id: "pier", lastWork: "2026-03-02" }, { id: "jetty", lastWork: "2026-03-01" }]);
+    expect(got.text).not.toContain("WORK-MAP-MARKER");
+    // The areas wiki's marker wins and its efforts GET serves no map; the writable wiki is not served.
+    expect(((await probe(BASE, `/api/wiki/efforts?wiki=${AREAS_WIKI}`)).body as { map: unknown }).map).toBeNull();
+    expect((await probe(BASE, `/api/wiki/efforts?wiki=${WRITABLE}`)).status).toBe(404);
+    expect((await probe(BASE, `/api/wiki/efforts?wiki=${EFFORTS_WIKI}`, "POST")).status).toBe(403);
   });
 
   test("the writable wiki is not served, and the picker does not list it", async () => {

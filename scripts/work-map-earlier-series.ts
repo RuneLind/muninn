@@ -13,6 +13,8 @@
  * also rename one a nightly run made. `--apply` writes through
  * `writeEarlierFile`, as `scripts/work-map-earlier-history.ts` does, and the
  * first one refuses while that script would still add a page to the list.
+ * After it the pod's effort file (`.efforts.json`) is written
+ * (`writeEffortsFile`): the mark is what makes it exist.
  */
 
 import { statSync } from "node:fs";
@@ -26,6 +28,7 @@ import { realWarmInputDeps, WORK_MAP_INPUT_TIMEOUT_MS } from "../src/wiki/work-m
 import { readMapFile } from "../src/wiki/work-map/map-file.ts";
 import { placeByScript } from "../src/wiki/work-map/placing.ts";
 import type { WorkMap } from "../src/wiki/work-map/schema.ts";
+import { writeEffortsForScript } from "../src/wiki/work-map/efforts-script.ts";
 import { WORK_MAP_FILE, writeEarlierFile } from "../src/wiki/work-map/write.ts";
 
 function fail(message: string): never {
@@ -104,4 +107,6 @@ if (!values.apply) {
   });
   console.log("reason" in out ? `${out.outcome}: ${out.reason}` : out.outcome === "noop" ? "Nothing to change." : "Written.");
   if ("reason" in out) process.exitCode = 1;
+  // The pod's effort file follows the list (D35): written once the series are placed.
+  else console.log(await writeEffortsForScript(root, { pages: index.pages, worked }));
 }

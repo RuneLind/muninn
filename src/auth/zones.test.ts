@@ -265,6 +265,11 @@ describe("the wiki read slice in the user zone", () => {
     expect(wikiRouteTable("read", "nais").some((r) => r.method === "GET" && r.path === "/api/wiki/areas")).toBe(true);
     expect(asSliceUser("/api/wiki/areas")).toEqual({ allowed: true, zone: "user", reason: "wiki read slice" });
     expect(asUser("/api/wiki/areas").allowed).toBe(false);
+    // The slim effort file (rail tabs slice 5): in the read group and the slice; default stays admin.
+    expect(wikiRouteTable("read", "nais").some((r) => r.method === "GET" && r.path === "/api/wiki/efforts")).toBe(true);
+    expect(asSliceUser("/api/wiki/efforts")).toEqual({ allowed: true, zone: "user", reason: "wiki read slice" });
+    expect(asSliceUser("/api/wiki/efforts", "POST").allowed).toBe(false);
+    expect(asUser("/api/wiki/efforts").allowed).toBe(false);
     // The fag quiz's GET (plan muninn-fag-quiz, P1): in the slice, GET only; default stays admin.
     expect(wikiRouteTable("read", "nais").some((r) => r.method === "GET" && r.path === "/api/wiki/quiz")).toBe(true);
     expect(asSliceUser("/api/wiki/quiz")).toEqual({ allowed: true, zone: "user", reason: "wiki read slice" });
@@ -304,6 +309,7 @@ describe("the wiki read slice in the user zone", () => {
       expect(routes.some((r) => r.path === must), must).toBe(true);
     }
     expect(routes.some((r) => r.path === "/api/wiki/areas")).toBe(false);
+    expect(routes.some((r) => r.path === "/api/wiki/efforts")).toBe(false);
     for (const r of routes) {
       for (const d of [asUser(r.path, r.method), asSliceUser(r.path, r.method)]) {
         expect(`${r.method} ${r.path} → ${d.allowed ? "allowed" : d.reason}`).toBe(`${r.method} ${r.path} → default deny`);

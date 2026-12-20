@@ -221,8 +221,12 @@ const SERIES_OPEN_STATUSES: readonly string[] = ["in-flight", "blocked", "parked
  * proposed or ready, and parked when the newest of those was last worked on
  * more than {@link SERIES_PARKED_DAYS} days before `now`; else done. Pure:
  * order-independent, one clock passed in.
+ *
+ * `lastWorkMs`: the day «parked» is dated by in place of the members' own
+ * times, for a listing whose times are a mirror's upload times (an earlier
+ * entry's `lastWork` in the pod's slim effort file; 0 when it has none).
  */
-export function seriesState(members: readonly WikiListing[], now: number): SeriesState {
+export function seriesState(members: readonly WikiListing[], now: number, lastWorkMs?: number): SeriesState {
   const sorted = [...members].sort((a, b) => byWorkedDateDesc(a, b, now));
   const has = (...s: string[]) => sorted.some((m) => !!m.plan_status && s.includes(m.plan_status));
   const proposedPlans = sorted.filter((m) => m.plan_status === "proposed" || m.plan_status === "ready");
@@ -230,7 +234,7 @@ export function seriesState(members: readonly WikiListing[], now: number): Serie
   if (has("in-flight")) kind = "in-flight";
   else if (has("blocked", "parked")) kind = "blocked";
   else if (proposedPlans.length) {
-    const newest = workedDateSignal(proposedPlans[0]!, now).ms;
+    const newest = lastWorkMs ?? workedDateSignal(proposedPlans[0]!, now).ms;
     kind = now - newest > SERIES_PARKED_DAYS * 86_400_000 ? "parked" : "proposed";
   }
   const head =

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { rename, rm, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { __resetWorkMapListingCacheForTest, workMapListingField, workMapRunAt } from "./listing.ts";
+import { __resetWorkMapListingCacheForTest, effortsListingField, workMapListingField, workMapRunAt } from "./listing.ts";
 import { WORK_MAP_VERSION } from "./schema.ts";
 import { testTempDir } from "../../test/temp-dir.ts";
 
@@ -135,5 +135,41 @@ describe("workMapRunAt", () => {
     await utimes(file, 11, 11);
     expect(await workMapRunAt(root)).toBe(5151);
     expect(await workMapListingField(root)).toEqual({ workMap: { runAt: 5151 } });
+  });
+});
+
+describe("effortsListingField (the read slice, rail tabs slice 5)", () => {
+  const efforts = (runAtMs: number) =>
+    JSON.stringify({ version: 1, runAtMs, placed: "2026-01-02", efforts: [{ id: "a", name: "A", state: "active", pages: [{ id: "plans/a.mdx", role: "plan" }] }], earlier: { entries: [], edges: [] } });
+  const AREAS = {
+    version: 1, kind: "areas", runAtMs: 77, windows: { logDays: 45, jiraDays: 60 }, workWiki: { name: "w", runAtMs: 1 },
+    snapshotAt: "2026-01-01T06:00:00Z", areas: [], wholeWiki: [], unplaced: [], pageJira: {}, warnings: [],
+  };
+
+  test("a file that parses is the slim marker, its runAt and its mtime, beside a work map the slice does not read", async () => {
+    root = await testTempDir("muninn-wm-efforts-");
+    await writeFile(path.join(root, ".work-map.json"), mapText(1000));
+    const file = path.join(root, ".efforts.json");
+    await writeFile(file, efforts(3000));
+    await utimes(file, 20, 20);
+    expect(await effortsListingField(root)).toEqual({ workMap: { runAt: 3000, earlierAt: 20_000, slim: true } });
+    // A new upload moves the mtime, and the marker with it.
+    await writeFile(file, efforts(3000));
+    await utimes(file, 30, 30);
+    expect(await effortsListingField(root)).toEqual({ workMap: { runAt: 3000, earlierAt: 30_000, slim: true } });
+  });
+
+  test("an areas map wins; no file, or one that does not parse, is no marker", async () => {
+    root = await testTempDir("muninn-wm-efforts-");
+    expect(await effortsListingField(root)).toEqual({});
+    expect(await effortsListingField(undefined)).toEqual({});
+    const file = path.join(root, ".efforts.json");
+    await writeFile(file, JSON.stringify({ ...JSON.parse(efforts(5)), extra: 1 }));
+    expect(await effortsListingField(root)).toEqual({});
+    await writeFile(file, efforts(5));
+    await utimes(file, 40, 40);
+    expect(await effortsListingField(root)).toEqual({ workMap: { runAt: 5, earlierAt: 40_000, slim: true } });
+    await writeFile(path.join(root, ".work-map.json"), JSON.stringify(AREAS));
+    expect(await effortsListingField(root)).toEqual({ workMap: { runAt: 77, kind: "areas" } });
   });
 });

@@ -11,16 +11,18 @@ import type { AnyWorkMap } from "../../../wiki/work-map/join.ts";
 import { railEarlierOf, railEffortIndex, railPreviewOf, type RailEarlier, type RailEffort, type RailPreview } from "./wiki-effort-rail.ts";
 import { effortUrl } from "./wiki-effort-page.ts";
 import { urlWithJira, urlWithProject, type WikiFilters, type WikiListing } from "./wiki-filter.ts";
-import { getWorkMapEarlierAt, getWorkMapPreviewAt, getWorkMapRunAt, setWorkMapRunAt } from "./wiki-shell-state.ts";
+import { getWorkMapEarlierAt, getWorkMapPreviewAt, getWorkMapRunAt, getWorkMapSlim, setWorkMapRunAt } from "./wiki-shell-state.ts";
 
 export type WorkMapGet = { ok: boolean; status: number; body: WorkMapGetBody | null };
-/** A map's identity: its run, its earlier list's file time and a preview's. */
-type MapTimes = { runAt: number; earlierAt: number | null; previewAt: number | null };
+/** A map's identity: its run, its earlier list's file time and a preview's,
+ *  and whether it is the slim effort file's (another GET, another body). */
+type MapTimes = { runAt: number; earlierAt: number | null; previewAt: number | null; slim: boolean };
 type CachedMap = MapTimes & { body: WorkMapGetBody & { map: AnyWorkMap } };
 
 /** The times the listing holds now, for the run `runAt`. */
-const timesAt = (runAt: number): MapTimes => ({ runAt, earlierAt: getWorkMapEarlierAt(), previewAt: getWorkMapPreviewAt() });
-const sameTimes = (a: MapTimes | null, b: MapTimes | null) => a !== null && b !== null && a.runAt === b.runAt && a.earlierAt === b.earlierAt && a.previewAt === b.previewAt;
+const timesAt = (runAt: number): MapTimes => ({ runAt, earlierAt: getWorkMapEarlierAt(), previewAt: getWorkMapPreviewAt(), slim: getWorkMapSlim() });
+const sameTimes = (a: MapTimes | null, b: MapTimes | null) =>
+  a !== null && b !== null && a.runAt === b.runAt && a.earlierAt === b.earlierAt && a.previewAt === b.previewAt && a.slim === b.slim;
 /** Does the listing still hold these times? */
 const isCurrent = (t: MapTimes) => sameTimes(t, timesAt(getWorkMapRunAt()!));
 
@@ -52,7 +54,8 @@ export function currentWorkMap(): CachedMap | null {
  *  focus from a reader each time a session edits the preview. The module lives
  *  as long as the page, and another wiki is another page. */
 export function drawnWorkMap(): CachedMap | null {
-  return workMapCache?.runAt === getWorkMapRunAt() ? workMapCache : null;
+  // Never the other GET's body: a slim body has no prose to stand in for a full one.
+  return workMapCache?.runAt === getWorkMapRunAt() && workMapCache.slim === getWorkMapSlim() ? workMapCache : null;
 }
 
 /** The run time whose GET failed, while the listing still holds its times. */
@@ -60,8 +63,16 @@ export function getRailMapFailedAt(): number | null {
   return railMapFailed && isCurrent(railMapFailed) ? railMapFailed.runAt : null;
 }
 
+/** A check that the listing still holds the times it holds now. */
+export function workMapTimesHeld(): () => boolean {
+  const times = timesAt(getWorkMapRunAt()!);
+  return () => isCurrent(times);
+}
+
+/** The map GET: the work-map route, or on a slim marker the read slice's
+ *  `GET /api/wiki/efforts`, which answers in the same shape. */
 export function getWorkMap(withWiki: (url: string) => string): Promise<WorkMapGet> {
-  return fetch(withWiki("/api/wiki/work-map")).then(async (r) => ({
+  return fetch(withWiki(getWorkMapSlim() ? "/api/wiki/efforts" : "/api/wiki/work-map")).then(async (r) => ({
     ok: r.ok,
     status: r.status,
     body: (await r.json().catch(() => null)) as WorkMapGetBody | null,
@@ -111,7 +122,9 @@ export function headCardMap(withWiki: (url: string) => string, landed: () => voi
   const runAt = getWorkMapRunAt();
   if (runAt === null) return null;
   const cached = drawnWorkMap();
-  if (cached) return cached.body.map;
+  // A slim file's pages move with its time at the same run (a publish filters
+  // it anew), so there the earlier time is part of the map, as the run is on the laptop.
+  if (cached && !(cached.slim && cached.earlierAt !== getWorkMapEarlierAt())) return cached.body.map;
   if (getRailMapFailedAt() !== runAt) void effortMapFor(runAt, withWiki).then((m) => m && landed());
   return null;
 }
@@ -124,8 +137,10 @@ export function adoptIfNewer(body: WorkMapGetBody): boolean {
   if (!body.map || runAt === null || body.map.runAtMs <= runAt) return false;
   const earlierAt = body.earlierAt ?? null;
   const previewAt = body.previewAt ?? null;
-  setWorkMapRunAt(body.map.runAtMs, earlierAt, previewAt);
-  workMapCache = { runAt: body.map.runAtMs, earlierAt, previewAt, body: body as CachedMap["body"] };
+  // The body came from the GET the current flag chose, so the flag stays.
+  const slim = getWorkMapSlim();
+  setWorkMapRunAt(body.map.runAtMs, earlierAt, previewAt, slim);
+  workMapCache = { runAt: body.map.runAtMs, earlierAt, previewAt, slim, body: body as CachedMap["body"] };
   return true;
 }
 
