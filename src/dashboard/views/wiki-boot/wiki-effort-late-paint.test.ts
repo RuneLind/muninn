@@ -47,6 +47,9 @@ const panesHtml = () => wrap().innerHTML + " " + document.getElementById("connBo
 /** Every text a slim body must never print (the brief's list). */
 const MADE_UP = ["confidence", "No theme", "in no theme", "Related efforts", "Activity, last 28 days", "From the work map organized"];
 const NO_MAP = "This wiki has no work map, so it has no effort pages.";
+/** False after a slim GET failed or found an unreadable file: the marker exists
+ *  only when the file parses, so efforts are published. */
+const SAYS_NONE_PUBLISHED = /no published efforts|ingen publiserte/i;
 
 let body: unknown;
 let moved: unknown;
@@ -188,6 +191,12 @@ function publishWhileLoading(slim: boolean, runAt: number): void {
   expect(gets).toHaveLength(2);
 }
 const hasRetry = () => wrap().querySelector("#wikiEffortRetry") !== null;
+/** The slim error state: Retry, and neither pane claims no efforts are published. */
+const expectSlimError = () => {
+  expect(status()).toBe("error");
+  expect(hasRetry()).toBe(true);
+  expect(pane()).not.toMatch(SAYS_NONE_PUBLISHED);
+};
 
 test("slim, only the file's time moves: the old GET's body is not painted, the newer GET's is", async () => {
   publishWhileLoading(true, RUN + 50);
@@ -207,8 +216,7 @@ test("slim, only the file's time moves: the old GET lands, the newer one fails, 
   await settle();
   gets[1]!.answer(fail());
   await settle();
-  expect(status()).toBe("error");
-  expect(hasRetry()).toBe(true);
+  expectSlimError();
   expect(pane()).not.toContain("Loading");
   expect(pane()).not.toContain("Harbour work");
 });
@@ -220,8 +228,7 @@ test("slim: the newer GET fails before the old one lands: the error stays and th
   expect(status()).toBe("error");
   gets[0]!.answer(json(body));
   await settle();
-  expect(status()).toBe("error");
-  expect(hasRetry()).toBe(true);
+  expectSlimError();
   expect(pane()).not.toContain("Harbour work");
 });
 
@@ -232,8 +239,7 @@ test("slim: both GETs fail: the error with Retry", async () => {
   expect(status()).toBe("loading");
   gets[1]!.answer(fail());
   await settle();
-  expect(status()).toBe("error");
-  expect(hasRetry()).toBe(true);
+  expectSlimError();
 });
 
 test("slim: the old GET fails, the newer one lands: the newer body", async () => {
@@ -283,8 +289,7 @@ test("slim: the newer GET has no network after the old one landed: the error wit
   await settle();
   gets[1]!.drop();
   await settle();
-  expect(status()).toBe("error");
-  expect(hasRetry()).toBe(true);
+  expectSlimError();
   expect(pane()).not.toContain("Harbour work");
 });
 
@@ -364,6 +369,7 @@ for (const [from, to] of [[true, false], [false, true], [true, true], [false, fa
           }
           // Every end state on a slim marker, the error with Retry included.
           if (to) expect(slimNeverInHtml(panesHtml())).toEqual([]);
+          if (to && newer !== "ok") expectSlimError();
         });
       }
     }
@@ -372,13 +378,25 @@ for (const [from, to] of [[true, false], [false, true], [true, true], [false, fa
 
 // The efforts route answers `map: null` when the file went between the
 // listing and the GET, with `mapError` when it does not parse.
-for (const [name, answer] of [["no file", { map: null }], ["an unreadable file", { map: null, mapError: ".efforts.json could not be read" }]] as const) {
-  test(`slim, the GET finds ${name}: both panes say no-map without a work map`, async () => {
-    state.setWorkMapRunAt(RUN + 900, 7, null, true);
-    ctl.renderEffort("harbour");
-    gets[0]!.answer(json(answer));
-    await settle();
-    expect(status()).toBe("no-map");
-    expect(slimNeverInHtml(panesHtml())).toEqual([]);
-  });
-}
+test("slim, the GET finds no file: both panes say no efforts are published, which is then true", async () => {
+  state.setWorkMapRunAt(RUN + 900, 7, null, true);
+  ctl.renderEffort("harbour");
+  gets[0]!.answer(json({ map: null }));
+  await settle();
+  expect(status()).toBe("no-map");
+  expect(wrap().textContent).toContain("This wiki has no published efforts, so it has no effort pages.");
+  expect(document.getElementById("connBody")!.textContent).toContain("No published efforts.");
+  expect(slimNeverInHtml(panesHtml())).toEqual([]);
+});
+
+test("slim, the GET finds an unreadable file: the efforts can't be read here, and neither pane says none are published", async () => {
+  state.setWorkMapRunAt(RUN + 901, 7, null, true);
+  ctl.renderEffort("harbour");
+  gets[0]!.answer(json({ map: null, mapError: ".efforts.json could not be read" }));
+  await settle();
+  expect(status()).toBe("unreadable");
+  expect(wrap().textContent).toContain("The published efforts can’t be read here.");
+  expect(pane()).not.toMatch(SAYS_NONE_PUBLISHED);
+  expect(pane()).not.toContain(".efforts.json");
+  expect(slimNeverInHtml(panesHtml())).toEqual([]);
+});

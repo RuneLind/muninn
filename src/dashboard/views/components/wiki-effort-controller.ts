@@ -10,7 +10,7 @@
  * {@link initEffort} beside `initRail`. This module never imports the shell:
  * what it reads and calls there arrives through {@link EffortDeps}.
  */
-import { EFFORT_PARAM, canonicalEffortParam, effortConnStatusHtml, effortStatusHtml, effortView } from "./wiki-effort-page.ts";
+import { EFFORT_PARAM, canonicalEffortParam, effortConnStatusHtml, effortStatusHtml, effortView, type EffortStatusKind } from "./wiki-effort-page.ts";
 import { focusKeySelector } from "./wiki-focus-key.ts";
 import { themeView } from "./wiki-theme-page.ts";
 import type { WorkMapGetBody } from "./wiki-work-card.ts";
@@ -146,7 +146,7 @@ function paintEffort(id: string, background: boolean): void {
   // status panes say theme.
   const head = () => ({ wiki: deps.WIKI(), startHref: deps.currentStartUrl(), id, themes: deps.workMapThemes(), slim: getWorkMapSlim() });
   const themes = deps.workMapThemes();
-  const conn = (kind: "loading" | "no-map" | "error") => effortConnStatusHtml({ themes, slim: getWorkMapSlim() }, kind);
+  const conn = (kind: EffortStatusKind) => effortConnStatusHtml({ themes, slim: getWorkMapSlim() }, kind);
   // `slim`: the flag of the GET the body came from, never the flag when it lands.
   const paint = ({ map, earlier }: WorkMapGetBody & { map: AnyWorkMap }, slim: boolean) => {
     // A themes map draws the theme page (theme map P3) on the reader's clock,
@@ -212,7 +212,9 @@ function paintEffort(id: string, background: boolean): void {
       if (!current()) return;
       if (!r.ok || !body || typeof body !== "object") throw new Error(r.ok ? "malformed response" : `HTTP ${r.status}`);
       if (!body.map) {
-        writeEffortPanes(wrap, effortStatusHtml(head(), "no-map"), conn("no-map"), background);
+        // The efforts route's `mapError`: the file is there, this pod cannot read it.
+        const kind = slim && body.mapError ? "unreadable" : "no-map";
+        writeEffortPanes(wrap, effortStatusHtml(head(), kind), conn(kind), background);
         return;
       }
       paint({ ...body, map: body.map }, slim);

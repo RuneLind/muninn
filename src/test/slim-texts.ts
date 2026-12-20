@@ -15,7 +15,10 @@ export const SLIM_NEVER: readonly RegExp[] = [
   /organi[sz]/i,
   /\b(the|a|last|later|next|nightly|organize) run\b|nightly/i,
   // `\b` is ASCII-only, so a Norwegian word is bounded by `\p{L}` lookarounds.
-  /\bcommits?\b|\bsessions?\b|(?<!\p{L})økt(er)?(?!\p{L})/iu,
+  // «økt» in every form and compound («økten», «øktreferanse», «arbeidsøkter»),
+  // but not «søkt», «besøkt» or the verb's «økte»: a compound prefix is named,
+  // since «arbeidsøkt» and «forsøkt» both have an «s» before «økt».
+  /\bcommits?\b|\bsessions?\b|(?<!\p{L})(agent|arbeids|kode|chat|claude|samtale|jobb)?økt(?!e(?!\p{L}))/iu,
   /confidence/i,
   /\btheme/i,
   /Related efforts/i,

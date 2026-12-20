@@ -414,7 +414,7 @@ describe("the guard: every view a slim marker draws says nothing the file cannot
         }
       }
     }
-    for (const kind of ["loading", "no-map", "error"] as const) {
+    for (const kind of ["loading", "no-map", "error", "unreadable"] as const) {
       out.push([`status ${kind}`, effortStatusHtml({ wiki: "pod", startHref: "/wiki", id: "harbour", slim: true }, kind, kind === "error" ? "HTTP 500" : "")]);
       out.push([`status connections ${kind}`, effortConnStatusHtml({ slim: true }, kind)]);
     }
@@ -465,7 +465,7 @@ describe("the guard: every view a slim marker draws says nothing the file cannot
       why: "the cost line names the sessions that wrote the page, from the provenance ledger",
     },
     {
-      view: /^rail latest |^rail earlier none /, span: /^[\s\S]*$/, pattern: SLIM_NEVER[13]!,
+      view: /^rail latest |^rail earlier none /, span: /<div class="wiki-list-day"[^>]*>[^<]*<\/div>/g, pattern: SLIM_NEVER[13]!,
       why: "the Latest tab's day label says «Today»/«Yesterday» from the listing's upload day",
     },
   ];
@@ -494,6 +494,33 @@ describe("the guard: every view a slim marker draws says nothing the file cannot
     expect(found("head card x", cost("$3.00 · 2 sessions from the work map"))).toEqual([String(SLIM_NEVER[0])]);
     expect(found("head card x", `${cost("$3.00")}<p>2 sessions</p>`)).toEqual([String(SLIM_NEVER[3])]);
     expect(found("effort page x", cost("$3.00 · 2 sessions"))).toEqual([String(SLIM_NEVER[3])]);
+  });
+
+  test("the day labels' OPEN case covers the day label only: an age anywhere else in those views is read", () => {
+    const day = '<div class="wiki-list-day" data-section="latest">Today</div>';
+    expect(found("rail latest all overview day ", day)).toEqual([]);
+    expect(found("rail latest all overview tab-head ", '<div class="wiki-rail-tab-head">Latest · updated today</div>' + day)).toEqual([String(SLIM_NEVER[13])]);
+    expect(found("rail earlier none all effort harbour", `${day}<a class="wiki-ef-heading">Harbour work · blocked for 81 days, updated today</a>`)).toEqual([String(SLIM_NEVER[13])]);
+  });
+
+  // True in one state only, so not in SLIM_NEVER: the marker exists only when
+  // the file parses, so after a failed or unreadable GET efforts ARE published.
+  const SAYS_NONE_PUBLISHED = /no published efforts|ingen publiserte/i;
+  const FAILED_STATE = /^status (connections )?(error|unreadable)$/;
+
+  test("a failed or unreadable GET never says the wiki has no published efforts", () => {
+    const failed = views().filter(([label]) => FAILED_STATE.test(label));
+    expect(failed.map(([label]) => label).sort()).toEqual(["status connections error", "status connections unreadable", "status error", "status unreadable"]);
+    expect(failed.filter(([, html]) => SAYS_NONE_PUBLISHED.test(visibleText(html))).map(([label]) => label)).toEqual([]);
+    const text = (label: string) => visibleText(views().find(([l]) => l === label)![1]);
+    expect(text("status unreadable")).toContain("The published efforts can’t be read here.");
+    expect(text("status error")).toContain("Couldn’t load the published efforts: HTTP 500");
+  });
+
+  test("with no file at all (`map: null`, no `mapError`) both panes still say none are published", () => {
+    const text = (label: string) => visibleText(views().find(([l]) => l === label)![1]);
+    expect(text("status no-map")).toContain("This wiki has no published efforts, so it has no effort pages.");
+    expect(text("status connections no-map")).toContain("No published efforts.");
   });
 
   test("each OPEN case is still printed, so the list holds no dead exception", () => {
@@ -554,7 +581,10 @@ describe("SLIM_NEVER matches what it names, Norwegian words included", () => {
     [0, ["the work map", "Work-map from", "arbeidskart", "from the map"], ["a mapping"]],
     [1, ["organized", "Organiser"], []],
     [2, ["the last run", "nightly"], ["running"]],
-    [3, ["3 sessions", "2 commits", "1 session", "3 økter", "ØKTER", "økt", "Økt 4"], ["tøkt", "øktene", "committee"]],
+    [3, [
+      "3 sessions", "2 commits", "1 session", "3 økter", "ØKTER", "økt", "Økt 4",
+      "økten", "økta", "øktene", "de 3 øktene", "øktreferanse", "arbeidsøkter", "kodeøkt", "3 ØKTER", "en agentøkt", "ikke en økt-id",
+    ], ["tøkt", "committee", "søkt", "forsøkt", "besøkt", "undersøkt", "oppsøkt", "ansøkt", "kostnadene økte"]],
     [4, ["confidence 0%"], []],
     [5, ["No theme"], []],
     [6, ["Related efforts (0)"], []],

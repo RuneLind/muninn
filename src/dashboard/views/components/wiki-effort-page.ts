@@ -722,10 +722,11 @@ function retiredView<P extends EffortPageListing>(input: EffortViewInput<P>, r: 
 
 /** The pane while the map loads, and when the wiki has none. `themes`: the
  *  listing says the wiki's map is a themes map, so the pane says theme.
- *  `slim`: the listing's marker is the pod's effort file, which is no work map. */
+ *  `slim`: the listing's marker is the pod's effort file, which is no work map.
+ *  `unreadable`: the slim GET's `mapError`, a file this pod cannot parse. */
 export function effortStatusHtml(
   input: { wiki: string; startHref: string; id: string; themes?: boolean; slim?: boolean },
-  kind: "loading" | "no-map" | "error",
+  kind: EffortStatusKind,
   detail = "",
 ): string {
   const map = input.themes ? "theme map" : input.slim ? "published efforts" : "work map";
@@ -738,22 +739,29 @@ export function effortStatusHtml(
           : input.slim
             ? "This wiki has no published efforts, so it has no effort pages."
             : "This wiki has no work map, so it has no effort pages."
-        : `Couldn’t load the ${map}${detail ? `: ${detail}` : "."}`;
+        : kind === "unreadable"
+          ? `The ${map} can’t be read here.`
+          : `Couldn’t load the ${map}${detail ? `: ${detail}` : "."}`;
   return withFocusKeys(
     `<div class="wiki-effort wiki-effort-status" id="wikiEffortPage" data-effort="${esc(input.id)}" data-effort-status="${kind}">` +
     '<div class="wiki-article-head">' +
     crumbsHtml(input, [`<span class="wiki-ef-crumb-theme">${esc(input.id)}</span>`], input.themes ? "Themes" : undefined) +
     `<h1>${esc(input.id)}</h1></div>` +
-    `<p class="wiki-ef-status${kind === "error" ? " warn" : ""}" role="status">${esc(text)}</p>` +
+    `<p class="wiki-ef-status${kind === "error" || kind === "unreadable" ? " warn" : ""}" role="status">${esc(text)}</p>` +
     (kind === "error" ? '<button type="button" class="wiki-ef-retry" id="wikiEffortRetry">Retry</button>' : "") +
     "</div>",
     "a",
   );
 }
 
-/** The Connections pane beside {@link effortStatusHtml}. */
-export function effortConnStatusHtml(input: { themes?: boolean; slim?: boolean }, kind: "loading" | "no-map" | "error"): string {
+export type EffortStatusKind = "loading" | "no-map" | "error" | "unreadable";
+
+/** The Connections pane beside {@link effortStatusHtml}. On a slim marker a
+ *  failed or unreadable GET says nothing on whether efforts exist: the marker
+ *  exists only when the file parses, so they do. */
+export function effortConnStatusHtml(input: { themes?: boolean; slim?: boolean }, kind: EffortStatusKind): string {
   if (kind === "loading") return '<div class="wiki-ef-conn-empty">Loading…</div>';
+  if (input.slim && !input.themes && kind !== "no-map") return '<div class="wiki-ef-conn-empty">Connections unavailable.</div>';
   const none = input.themes ? "theme map" : input.slim ? "published efforts" : "work map";
   return `<div class="wiki-ef-conn-empty">No ${none}.</div>`;
 }
