@@ -85,7 +85,7 @@ export function effortHeadingHtml(
   entry: Extract<RailEntry, { kind: "effort" }>,
   now: number,
   done: ReadonlySet<string>,
-  ctx: { href: string; forcedWhy: string; summary?: string },
+  ctx: { href: string; forcedWhy: string; summary?: string; slim?: boolean },
 ): string {
   const { effort } = entry;
   // A pinned page is still the effort's: the roll-up counts its ghost too.
@@ -93,7 +93,9 @@ export function effortHeadingHtml(
   const roll = groupRollup("series", members);
   const moves = effortNeedsOpen(effort, done);
   // An earlier effort says its day in its state, so the age cell stays empty.
-  const age = effort.earlier ? "" : formatRailAge(now - entry.ageMs, now);
+  // On a slim map (the pod) a page's time is its upload time, not when the
+  // work was done: no age at all.
+  const age = effort.earlier || ctx.slim ? "" : formatRailAge(now - entry.ageMs, now);
   // Drawn only for the pages under «Earlier in this effort»: those are what the
   // count and the age are about.
   const past = entry.earlierOnly;

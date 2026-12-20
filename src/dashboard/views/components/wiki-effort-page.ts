@@ -619,7 +619,11 @@ function droppedView<P extends EffortPageListing>(input: EffortViewInput<P>, mat
     crumbsHtml(input, [`<span class="wiki-ef-crumb-theme">${esc(input.id)}</span>`]) +
     `<h1>${esc(input.id)}</h1>` +
     "</div>" +
-    '<p class="wiki-ef-gone">This effort is no longer in the map. A later organize run dropped or renamed it.</p>' +
+    // On the read slice an unknown id is usually one with no published page,
+    // or a link from a laptop: no organize run is the reason there.
+    (input.slim
+      ? '<p class="wiki-ef-gone">This effort is not among the published efforts.</p>'
+      : '<p class="wiki-ef-gone">This effort is no longer in the map. A later organize run dropped or renamed it.</p>') +
     (matches.length
       ? `<p class="wiki-ef-gone-match">It may continue as ${matches.map((m) => effortLinkHtml(m, input.effortHref)).join(", ")}.</p>`
       : "") +
@@ -628,7 +632,7 @@ function droppedView<P extends EffortPageListing>(input: EffortViewInput<P>, mat
     "</div>";
   return {
     article: withFocusKeys(article, "a"),
-    connections: '<div class="wiki-ef-conn-empty">This effort is no longer in the map.</div>',
+    connections: `<div class="wiki-ef-conn-empty">${input.slim ? "This effort is not among the published efforts." : "This effort is no longer in the map."}</div>`,
   };
 }
 

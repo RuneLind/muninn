@@ -117,6 +117,10 @@ export interface RailWikiFacts {
    *  not be read. Only the Earlier tab on a placed list draws it. */
   preview?: RailPreview | null;
   previewError?: boolean;
+  /** The map is the pod's slim effort file (rail tabs slice 5): the listing's
+   *  page times are upload times, so an earlier effort is dated by its entry's
+   *  `lastWork` day alone. */
+  slim?: boolean;
 }
 
 /** What this viewer has chosen. */
@@ -934,11 +938,15 @@ function earlierChipsFor(
   // A chip left on from before the preview went hides nothing.
   const on = viewer.earlierChip === "preview" && !wiki.preview ? "all" : (viewer.earlierChip ?? "all");
   const pagesOf = new Map<string, WikiListing[]>();
+  const lastWorkOf = new Map<string, number>();
   for (const p of wiki.allPages) {
     const e = earlier.get(normalizeRel(p.relPath));
     if (e) pagesOf.set(e.id, [...(pagesOf.get(e.id) ?? []), p]);
+    if (e) lastWorkOf.set(e.id, e.earlier?.lastWorkMs ?? 0);
   }
-  const openEnds = new Set([...pagesOf].filter(([, pages]) => isSeriesOpenEnd(seriesState(pages, now), !!viewer.movesPersonal)).map(([id]) => id));
+  // On a slim map the page times are upload times: the entry's day dates it.
+  const stateOf = (id: string, pages: WikiListing[]) => (wiki.slim ? seriesState(pages, now, lastWorkOf.get(id) ?? 0) : seriesState(pages, now));
+  const openEnds = new Set([...pagesOf].filter(([id, pages]) => isSeriesOpenEnd(stateOf(id, pages), !!viewer.movesPersonal)).map(([id]) => id));
   const work = unheld.filter(isWorkPage);
   // Newest first, as Latest under a date sort; under Title and Most linked by
   // the worked day.

@@ -2,10 +2,12 @@
  * The pod's slim effort file drawn by the reader (plan `muninn-wiki-rail-tabs`,
  * slice 5): the body `GET /api/wiki/efforts` builds (`effortsGetBody`), joined
  * with a pod listing that has upload times and no git or worked time. The rail
- * draws it with no change of its own; the head card and the effort page, on
- * the slim flag, leave out every text that would state activity, confidence,
- * a theme, a related effort or when the map was organized, and the same body
- * without the flag shows that each of those texts would otherwise be there.
+ * draws it as on the laptop except that, on the slim flag, an earlier effort's
+ * open-or-finished state is dated by its file day and no effort heading prints
+ * an age; the head card and the effort page, on the flag, leave out every text
+ * that would state activity, confidence, a theme, a related effort or an
+ * organize run, and the same body without the flag shows that each of those
+ * texts would otherwise be there.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -13,6 +15,7 @@ import { effortsGetBody, type EffortsFile } from "../../../wiki/work-map/efforts
 import { osloDay } from "../../../wiki/work-map/ids.ts";
 import { DEFAULT_ACTIVITY_WEIGHTS } from "./wiki-activity-rank.ts";
 import { effortView } from "./wiki-effort-page.ts";
+import { earlierInHtml, effortHeadingHtml } from "./wiki-effort-heading.ts";
 import { railEarlierOf, railEffortIndex } from "./wiki-effort-rail.ts";
 import type { WikiFilters, WikiListing } from "./wiki-filter.ts";
 import { headCardHtml, type HeadCardInput } from "./wiki-head-card.ts";
@@ -72,7 +75,7 @@ const VIEWER: RailViewer = { mode: "updated", now: NOW, filters: INERT, showReti
 const rail = (over: Partial<RailViewer> = {}): RailModel => buildRail(railInputFor(FACTS, { ...VIEWER, ...over }));
 const of = <K extends RailEntry["kind"]>(m: RailModel, kind: K) => m.entries.filter((e): e is Extract<RailEntry, { kind: K }> => e.kind === kind);
 
-describe("the rail on a slim map, unchanged", () => {
+describe("the rail on a slim map, as on the laptop", () => {
   test("the Efforts tab lists both living efforts, the sub-effort under its parent, with the tree", () => {
     const m = rail({ openFolds: ["effort:harbour"] });
     expect(of(m, "effort").map((e) => [e.effort.id, !!e.sub])).toEqual([["harbour", false], ["lighthouse", true]]);
@@ -101,8 +104,90 @@ describe("the rail on a slim map, unchanged", () => {
   });
 });
 
-/** Every text the head card or the effort page would print as fact from an empty field. */
-const MADE_UP = [/commit/i, /session/i, /confidence/i, /No theme/, /in no theme/, /Related efforts/, /organized/, /Work map from/, /active \d+ d ago|active today|active yesterday/, /wiki-ef-strip/, /wiki-hc-spark/, /last worked/];
+describe("the Earlier tab's chips on a slim map date an earlier effort by its file day", () => {
+  // Every plan of the entry is proposed, uploaded an hour ago: only its
+  // `lastWork` can tell a parked effort from an open one.
+  const JETTY = [pod("plans/jetty.mdx", { plan_status: "proposed" }), pod("plans/jetty-b.mdx", { plan_status: "proposed" })];
+  const factsWith = (lastWork: string, slim: boolean): RailWikiFacts => {
+    const body = effortsGetBody("pod", {
+      ...FILE,
+      earlier: {
+        entries: [{ id: "jetty", name: "Jetty work", state: "quiet", lastWork, pages: [{ id: "plans/jetty.mdx", role: "plan", source: "map" }, { id: "plans/jetty-b.mdx", role: "plan", source: "map" }] }],
+        edges: [],
+      },
+    }, NOW - 3_600_000);
+    const pages = [...PAGES, ...JETTY];
+    return {
+      ...FACTS, allPages: pages, efforts: railEffortIndex(body.map, pages, NOW, { folders: true }), mapRunAtMs: body.map.runAtMs,
+      earlier: railEarlierOf(body.map, pages, NOW, body.earlier), ...(slim ? { slim: true } : {}),
+    };
+  };
+  const chips = (f: RailWikiFacts) => of(buildRail(railInputFor(f, { ...VIEWER, tab: "earlier" })), "earlier-chips")[0]!.counts;
+
+  test("last worked more than 60 days back: parked, so finished", () => {
+    expect(chips(factsWith("2026-09-01", true))).toMatchObject({ all: 1, open: 0, finished: 1 });
+  });
+
+  test("last worked recently: proposed, so an open end", () => {
+    expect(chips(factsWith("2026-12-01", true))).toMatchObject({ all: 1, open: 1, finished: 0 });
+  });
+
+  test("without the slim flag the listing's times decide, as on the laptop", () => {
+    expect(chips(factsWith("2026-09-01", false))).toMatchObject({ all: 1, open: 1, finished: 0 });
+  });
+});
+
+describe("effort headings on a slim map print no age", () => {
+  // harbour also holds an earlier page, so its open fold draws «Earlier in this effort».
+  const body = effortsGetBody("pod", {
+    ...FILE,
+    earlier: { ...FILE.earlier, entries: [...FILE.earlier.entries, { id: "harbour", name: "Harbour work", state: "active", lastWork: "2026-02-01", pages: [{ id: "archive/harbour-old.mdx", role: "plan", source: "map" }] }] },
+  }, NOW - 3_600_000);
+  // Uploaded 22 hours ago: an age a heading would print as «22h».
+  const pages = [...PAGES, pod("archive/harbour-old.mdx")].map((p) => ({ ...p, mtimeMs: NOW - 22 * 3_600_000 }));
+  const facts: RailWikiFacts = {
+    ...FACTS, allPages: pages, efforts: railEffortIndex(body.map, pages, NOW, { folders: true }),
+    earlier: railEarlierOf(body.map, pages, NOW, body.earlier), slim: true,
+  };
+  const headings = (slim: boolean): string[] =>
+    (["efforts", "earlier", "latest"] as const).flatMap((tab) =>
+      buildRail(railInputFor(facts, { ...VIEWER, tab, openFolds: ["effort:harbour", "earlier:pier", "within:harbour"] })).entries.flatMap((e) =>
+        e.kind === "effort"
+          ? [effortHeadingHtml(e, NOW, new Set(), { href: "/x", forcedWhy: "", ...(slim ? { slim: true } : {}) }), effortHeadingHtml(e, NOW, new Set(), { href: "/x", forcedWhy: "", summary: "", ...(slim ? { slim: true } : {}) })]
+          : e.kind === "earlier-in"
+            ? [earlierInHtml(e, "")]
+            : [],
+      ),
+    );
+  const AGE = [/wiki-effort-age/, /\b22h\b/, /\bago\b/, /just now/, /newest (earlier |pinned )?page/];
+  const ages = (html: string) => AGE.filter((re) => re.test(html)).map(String);
+
+  test("the Efforts tab's effort and sub-effort, «Earlier in this effort» and the Earlier tab's effort, in both lenses", () => {
+    const html = headings(true);
+    expect(html.filter((h) => h.includes('data-effort="harbour"')).length).toBeGreaterThan(0);
+    expect(html.filter((h) => h.includes('data-effort="lighthouse"')).length).toBeGreaterThan(0);
+    expect(html.filter((h) => h.includes('data-effort="pier"')).length).toBeGreaterThan(0);
+    expect(html.some((h) => h.includes("data-earlier-in"))).toBe(true);
+    expect(html.flatMap(ages)).toEqual([]);
+    // The earlier effort keeps the day its file holds.
+    expect(html.find((h) => h.includes('data-effort="pier"'))).toContain("2026-03-02");
+  });
+
+  test("the same headings without the flag print the upload age, so the flag is what leaves it out", () => {
+    expect(headings(false).flatMap(ages)).toEqual(expect.arrayContaining(["/wiki-effort-age/", "/\\b22h\\b/"]));
+  });
+
+  test("the head card and the effort page print no age from an upload time", () => {
+    const card = headCardHtml({ ...headInput(true), pages, page: pages[1]! });
+    expect(ages(card)).toEqual([]);
+    const view = effortView({ ...effortInput("harbour", true), map: body.map, earlier: body.earlier, pages });
+    expect(ages(view.article + view.connections)).toEqual([]);
+  });
+});
+
+/** Every text the head card or the effort page would print as fact from an
+ *  empty field. `organi[sz]e` is any statement about an organize run. */
+const MADE_UP = [/commit/i, /session/i, /confidence/i, /No theme/, /in no theme/, /Related efforts/, /organi[sz]e/i, /Work map from/, /active \d+ d ago|active today|active yesterday/, /wiki-ef-strip/, /wiki-hc-spark/, /last worked/];
 const madeUp = (html: string) => MADE_UP.filter((re) => re.test(html)).map(String);
 
 const headInput = (slim: boolean): HeadCardInput => ({
@@ -138,7 +223,7 @@ describe("the effort page on a slim map", () => {
     expect(madeUp(view.article)).toEqual([]);
     expect(madeUp(view.connections)).toEqual([]);
     const full = effortView(effortInput("harbour", false));
-    expect(madeUp(full.article + full.connections)).toEqual(expect.arrayContaining(["/confidence/i", "/No theme/", "/in no theme/", "/Related efforts/", "/organized/", "/wiki-ef-strip/"]));
+    expect(madeUp(full.article + full.connections)).toEqual(expect.arrayContaining(["/confidence/i", "/No theme/", "/in no theme/", "/Related efforts/", "/organi[sz]e/i", "/wiki-ef-strip/"]));
   });
 
   test("an earlier effort: «earlier» and the file's day", () => {
@@ -152,5 +237,18 @@ describe("the effort page on a slim map", () => {
     const view = effortView(effortInput("held-back", true));
     expect(view.article).not.toContain("Your work card");
     expect(effortView(effortInput("held-back", false)).article).toContain("Your work card");
+  });
+
+  test("an id the file does not hold: only that it is not published, and the way back; no organize run", () => {
+    const view = effortView(effortInput("held-back", true));
+    expect(view.article).toContain("This effort is not among the published efforts.");
+    expect(view.article).toContain('>Back to the overview</a>');
+    expect(madeUp(view.article + view.connections)).toEqual([]);
+    expect(view.connections).not.toContain("no longer in the map");
+    // The laptop's text, word for word.
+    const full = effortView(effortInput("held-back", false));
+    expect(full.article).toContain("This effort is no longer in the map. A later organize run dropped or renamed it.");
+    expect(full.connections).toContain("This effort is no longer in the map.");
+    expect(madeUp(full.article)).toContain("/organi[sz]e/i");
   });
 });

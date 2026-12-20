@@ -167,6 +167,8 @@ const EFFORTS_PAGES: Record<string, string> = {
 };
 /** What the head card and the effort page must never print on a slim map. */
 const MADE_UP = [/commit/i, /økt/i, /session/i, /confidence/i, /No theme/, /in no theme/, /Related efforts/, /organized/, /Arbeidskart fra/, /Work map from/, /active \d+ d ago|active today|active yesterday/];
+/** An effort heading's age, in its cell or its toggle's title. */
+const HEADING_AGE = '#wikiList .wiki-effort-age, #wikiList .wiki-effort-toggle[title*=" ago"], #wikiList .wiki-effort-toggle[title*="just now"]';
 const SCANNER_MARKER = "SYNTHETIC-SECRET-0000";
 const SCANNER_STUB = `export function scanAnswer(t) { return t.includes("${SCANNER_MARKER}") ? [{ reason: "stub marker" }] : []; }\n`;
 
@@ -810,6 +812,8 @@ test("slice 5: a slim effort file draws the three tabs, the tree, the head card 
   await expect(efforts).toHaveCount(2);
   await expect(page.locator('#wikiList [data-effort-info="harbour"]')).toBeVisible();
   await expect(page.locator('#wikiList [data-effort-info="lighthouse"]')).toBeVisible();
+  // No effort heading carries an age: a page's time here is its upload time.
+  await expect(page.locator(HEADING_AGE)).toHaveCount(0);
   // The tree: harbour-c hangs under harbour, its edge moved past the unpublished page.
   await expect(page.locator('#wikiList .wiki-list-item[data-relpath="plans/harbour-c.mdx"]')).toHaveAttribute("data-tree-level", "1");
   await expect(page.locator('#wikiList .wiki-list-item[data-relpath="plans/harbour.mdx"]')).toHaveAttribute("data-tree-level", "0");
@@ -826,6 +830,7 @@ test("slice 5: a slim effort file draws the three tabs, the tree, the head card 
   await page.locator('[data-rail-tab="earlier"]').click();
   await expect(page.locator('#wikiList [data-effort-info="pier"]')).toBeVisible();
   await expect(page.locator("#wikiList")).toContainText("Bryggearbeid");
+  await expect(page.locator(HEADING_AGE)).toHaveCount(0);
   await expect(page.locator("[data-rail-earlier-chip]").first()).toBeVisible();
   await page.locator('[data-rail-earlier-chip="none"]').click();
   await expect(page.locator('#wikiList .wiki-list-item[data-relpath="plans/loose.mdx"]')).toBeVisible();

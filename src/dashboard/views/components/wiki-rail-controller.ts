@@ -137,7 +137,7 @@ import { cullLabels, cullToggleText, railPool, RETIRED_TOGGLE_KEY, retiredReveal
 import { drawnWorkMap, effortHrefFor, getRailMapFailedAt, getWorkMapCache, railEarlierNow, railEffortsIndex, railPreviewNow } from "./wiki-work-map-cache.ts";
 import { areasRailSectionHtml, areasToggleWords, areasWikiOn, repaintArea } from "./wiki-areas-controller.ts";
 import { quizRailLinkSectionHtml } from "./wiki-quiz-controller.ts";
-import { getCurrentName, getRevealOnRender, getWorkMapRunAt, setRevealOnRender, type WorkFacts } from "./wiki-shell-state.ts";
+import { getCurrentName, getRevealOnRender, getWorkMapRunAt, getWorkMapSlim, setRevealOnRender, type WorkFacts } from "./wiki-shell-state.ts";
 
 /** What the rail reads and calls on the shell, read live through a function so a
  *  value the shell reassigns is never a stale copy. A member marked `relayed:` is
@@ -961,6 +961,7 @@ export function renderList(cause: "storage" | "local" = "local"): void {
       // the rail draws Work threads instead of waiting for it.
       effortMapFailed: getWorkMapRunAt() !== null && getRailMapFailedAt() === getWorkMapRunAt(),
       mapRunAtMs: getWorkMapRunAt(),
+      slim: getWorkMapSlim(),
     },
     {
       mode,
@@ -1244,6 +1245,7 @@ export function renderList(cause: "storage" | "local" = "local"): void {
       html += effortHeadingHtml(entry, now, effortDone, {
         href: effortHrefFor(deps.WIKI(), deps.filters, entry.effort.id),
         forcedWhy: forcedOpenWhy("group"),
+        ...(getWorkMapSlim() ? { slim: true } : {}),
         ...(entry.calm ? { summary: firstSummarySentence(effortProse(entry.effort.takeaway || entry.effort.oneLine, deps.allPages())) } : {}),
       });
       return;
