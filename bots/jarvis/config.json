@@ -15,5 +15,8 @@
   },
   "gardener": {
     "maxProposalsPerRun": 8
+  },
+  "alertDigest": {
+    "slots": ["08:00", "13:00", "20:00"]
   }
 }
