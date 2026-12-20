@@ -278,3 +278,23 @@ describe("fellesFjernVerdict reads the script's --fjern lines", () => {
     expect(felles.fellesFjernVerdict(r, targets)).toBe(want as felles.FellesFjernVerdict);
   });
 });
+
+// Rail tabs slice 5: after its deletes, `--fjern` reports the effort file on
+// lines of its own, outside «Oppsummering: …», that never start «Feil: sletting
+// av », and a failure there changes no exit code. The verdict reads none of them.
+describe("fellesFjernVerdict and the effort file's own lines", () => {
+  const EFFORT_LINES = {
+    out: "Effortfila: .efforts.json oppdatert uten de slettede sidene.\n",
+    err: "Feil: effortfila ble ikke lastet opp, og den nevner fortsatt siden. --synk retter det.\n",
+  };
+  const withLines = (r: { exitCode: number; stdout: string; stderr: string }) => ({ ...r, stdout: r.stdout + EFFORT_LINES.out, stderr: r.stderr + EFFORT_LINES.err });
+  test.each([
+    ["deleted", run([PAGE], [PAGE]), 1],
+    ["missing", run([PAGE], []), 1],
+    ["missing", run(DATA, DATA.slice(0, 2)), 3],
+    ["failed", run([PAGE], [PAGE], () => GCLOUD_LOGGED_OUT), 1],
+  ] as const)("%s is unchanged by the lines", (want, r, targets) => {
+    expect(felles.fellesFjernVerdict(r, targets)).toBe(want);
+    expect(felles.fellesFjernVerdict(withLines(r), targets)).toBe(want);
+  });
+});

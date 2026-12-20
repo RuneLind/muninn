@@ -8,7 +8,7 @@
  */
 import { afterAll, describe, expect, test } from "bun:test";
 import { adoptIfNewer, effortHrefFor, getRailMapFailedAt, getWorkMapCache, headCardMap, railEarlierNow, railEffortsIndex, railPreviewNow, retryFailedMap, workMapFetchFor } from "./wiki-work-map-cache.ts";
-import { getWorkMapEarlierAt, getWorkMapPreviewAt, getWorkMapRunAt, setWorkMapRunAt } from "./wiki-shell-state.ts";
+import { getWorkMapEarlierAt, getWorkMapPreviewAt, getWorkMapRunAt, getWorkMapSlim, setWorkMapRunAt } from "./wiki-shell-state.ts";
 import type { WikiFilters, WikiListing } from "./wiki-filter.ts";
 import type { WorkMapGetBody } from "./wiki-work-card.ts";
 
@@ -451,5 +451,39 @@ describe("wiki-work-map-cache", () => {
     // One with no list clears the time it replaces.
     expect(adoptIfNewer({ map: mapAt(1400) } as WorkMapGetBody)).toBe(true);
     expect(getWorkMapEarlierAt()).toBeNull();
+  });
+});
+
+describe("the slim marker (rail tabs slice 5)", () => {
+  test("a slim listing fetches GET /api/wiki/efforts; a full one the work-map GET; the flag keys the cache", async () => {
+    serve(() => new Response(JSON.stringify({ map: mapAt(5000) }), { status: 200 }));
+    setWorkMapRunAt(5000, 7, null, true);
+    expect(getWorkMapSlim()).toBe(true);
+    railEffortsIndex(1, PAGES, withWiki, () => {});
+    await settle();
+    await settle();
+    expect(gets).toEqual(["/api/wiki/efforts?wiki=w"]);
+    expect(railEffortsIndex(1, PAGES, withWiki, () => {})?.get("plans/a.mdx")?.id).toBe("a");
+    // The same times without the flag are another map: fetched again, from the work-map GET.
+    setWorkMapRunAt(5000, 7, null, false);
+    expect(railEffortsIndex(1, PAGES, withWiki, () => {})).toBeNull();
+    await settle();
+    await settle();
+    expect(gets).toEqual(["/api/wiki/efforts?wiki=w", "/api/wiki/work-map?wiki=w"]);
+  });
+
+  test("the flag survives adoptIfNewer, and every call that sets the times at once sets it", () => {
+    setWorkMapRunAt(6000, 8, null, true);
+    expect(adoptIfNewer({ map: mapAt(6100), earlierAt: 9 } as WorkMapGetBody)).toBe(true);
+    expect([getWorkMapRunAt(), getWorkMapEarlierAt(), getWorkMapSlim()]).toEqual([6100, 9, true]);
+    expect(getWorkMapCache()?.slim).toBe(true);
+    // A listing refetch that brings the marker again keeps it; one without it clears it.
+    setWorkMapRunAt(6100, 9, null, true);
+    expect(getWorkMapSlim()).toBe(true);
+    setWorkMapRunAt(6100, 9);
+    expect(getWorkMapSlim()).toBe(false);
+    // No run: never slim.
+    setWorkMapRunAt(null, null, null, true);
+    expect(getWorkMapSlim()).toBe(false);
   });
 });

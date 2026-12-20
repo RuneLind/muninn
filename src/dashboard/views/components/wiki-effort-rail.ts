@@ -5,7 +5,7 @@
  * Activity rows by it; this module owns no layout.
  */
 
-import { isThemeMap, joinWorkMap, type AnyWorkMap, type JoinablePage, type JoinedEarlierEffort, type JoinedEffortPage, type JoinedWorkMap } from "../../../wiki/work-map/join.ts";
+import { isThemeMap, joinWorkMap, type AnyWorkMap, type JoinableEarlierList, type JoinablePage, type JoinedEarlierEffort, type JoinedEffortPage, type JoinedWorkMap } from "../../../wiki/work-map/join.ts";
 import type { EarlierList } from "../../../wiki/work-map/earlier.ts";
 import type { PreviewEffort } from "../../../wiki/work-map/earlier-preview.ts";
 import { declaredEffortOf } from "../../../wiki/work-map/ids.ts";
@@ -373,14 +373,14 @@ export interface RailEarlier {
 
 /** A placed list without the placing rule's pages (`isPlacedPage`, which a
  *  browser bundle cannot import: its file reads the disk) and without the mark. */
-function beforePlacing({ placed: _, ...list }: EarlierList): EarlierList {
+function beforePlacing({ placed: _, ...list }: JoinableEarlierList): JoinableEarlierList {
   return { ...list, entries: list.entries.map((e) => ({ ...e, pages: e.pages.filter((p) => p.source !== "series" && p.source !== "declared") })) };
 }
 
 /** {@link RailEarlier} of a work map and its earlier list. A page is claimed by
  *  the first of: a living effort, an entry, the folder of a page one of those
  *  two holds. */
-export function railEarlierOf(map: AnyWorkMap, pages: readonly WikiListing[], now: number, list: EarlierList): RailEarlier {
+export function railEarlierOf(map: AnyWorkMap, pages: readonly WikiListing[], now: number, list: JoinableEarlierList): RailEarlier {
   const out: RailEarlier = {
     efforts: railEffortIndex(map, pages, now),
     earlier: new Map(),

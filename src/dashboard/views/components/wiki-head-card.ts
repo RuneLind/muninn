@@ -81,6 +81,9 @@ export interface HeadCardInput {
   fold: HeadFold;
   /** The lens on screen, or null before one is applied (All's state then). */
   lens: Lens | null;
+  /** The map is the pod's slim effort file (rail tabs slice 5): it holds no
+   *  activity and no run time worth a line, so the card draws neither. */
+  slim?: boolean;
 }
 
 /** Whether the effort card is open, per lens group: Overview, and All (Agent
@@ -339,12 +342,17 @@ function effortCardHtml(i: HeadCardInput, map: AnyWorkMap, id: string, series: S
   const seriesPart = series
     ? `<div class="wiki-hc-series"><span class="wiki-hc-label">${esc(w.series)} ${esc(series.label)}</span>${seriesBarHtml(series, open, i.lang)}${continueHtml(series, i.lang)}</div>`
     : "";
-  const foot =
-    `<div class="wiki-hc-foot">` +
-    // Its own span, so Overview hides it with its separator (D2).
-    (series && i.editHtml ? `<span class="${FOOT_EDIT_CLASS}">${i.editHtml}${sep}</span>` : "") +
-    `<span>${esc(w.workMapFrom)} ${esc(runTimeLabel(map.runAtMs, i.lang))}</span>` +
-    `</div>`;
+  // On a slim map the run time is no organize run's: the foot keeps «edit series» only.
+  const edit = series && i.editHtml ? `<span class="${FOOT_EDIT_CLASS}">${i.editHtml}${i.slim ? "" : sep}</span>` : "";
+  const foot = i.slim
+    ? edit
+      ? `<div class="wiki-hc-foot">${edit}</div>`
+      : ""
+    : `<div class="wiki-hc-foot">` +
+      // Its own span, so Overview hides it with its separator (D2).
+      edit +
+      `<span>${esc(w.workMapFrom)} ${esc(runTimeLabel(map.runAtMs, i.lang))}</span>` +
+      `</div>`;
   const bodyId = `wikiHcBody-${id}`;
   const shown = i.lens === "overview" ? i.fold.overview : i.fold.all;
   return (
@@ -356,7 +364,7 @@ function effortCardHtml(i: HeadCardInput, map: AnyWorkMap, id: string, series: S
     (needs.length ? `<div class="wiki-hc-needs"><span class="wiki-hc-label">✋ ${esc(w.needsYou)}</span><ul>${needs.join("")}</ul></div>` : "") +
     (raw.next ? `<p class="wiki-hc-next"><span class="wiki-hc-label">${esc(w.next)}</span> ${prose(raw.next)}</p>` : "") +
     `<ul class="wiki-hc-tree">${tree}</ul>` +
-    activityStripHtml(raw.daily, map.runAtMs, sessionsSince, "div", i.lang) +
+    (i.slim ? "" : activityStripHtml(raw.daily, map.runAtMs, sessionsSince, "div", i.lang)) +
     seriesPart +
     foot +
     `</div></div>`
@@ -371,7 +379,9 @@ const foldWord = (open: boolean) => (open ? "open" : "folded");
  * with session days marked, the commits and sessions over those days, the
  * open Needs-you count, and the page's session cost. Each count names its
  * scope: the needs are the effort's, the cost the sessions that wrote this
- * page. The cost sits in its own span, which Overview hides.
+ * page. The cost sits in its own span, which Overview hides. On a slim map
+ * (`i.slim`) the day, the sparkline and the commits and sessions are left
+ * out: the pod's file holds no activity, and zeros would read as fact.
  */
 function effortLineHtml(
   i: HeadCardInput,
@@ -384,9 +394,14 @@ function effortLineHtml(
   bodyId: string,
 ): string {
   const w = HEAD_CARD_WORDS[i.lang];
-  const worked = lastWorkedDay(raw.daily);
+  const worked = i.slim ? null : lastWorkedDay(raw.daily);
   const totals = stripTotals(raw.daily, runAtMs, sessionsSince);
   const spark = totals.days.map((d) => `<i class="lvl-${d.level}${d.session ? " sess" : ""}"></i>`).join("");
+  const activity = i.slim
+    ? ""
+    : sep +
+      `<span class="wiki-hc-spark" title="${esc(w.spark)}">${spark}</span>` +
+      `<span class="wiki-hc-meta">${esc(countOf(totals.commits, w.commit))} · ${esc(countOf(totals.sessions, w.session))}</span>`;
   const cost = i.cost ? headCostText(i.cost, i.lang) : null;
   return (
     `<button type="button" class="${LINE_CLASS}" aria-expanded="${shown}" aria-controls="${esc(bodyId)}" aria-label="${esc(`${w.effort}: ${raw.name}`)}">` +
@@ -397,9 +412,7 @@ function effortLineHtml(
     (worked ? sep + `<span class="wiki-hc-meta">${esc(w.lastWorked)} ${esc(cardDay(worked, i.lang))}</span>` : "") +
     sep +
     `<span class="wiki-hc-meta">${esc(countOf(pages, w.page))}</span>` +
-    sep +
-    `<span class="wiki-hc-spark" title="${esc(w.spark)}">${spark}</span>` +
-    `<span class="wiki-hc-meta">${esc(countOf(totals.commits, w.commit))} · ${esc(countOf(totals.sessions, w.session))}</span>` +
+    activity +
     (needs ? sep + `<span class="wiki-hc-need">✋ ${needs} ${esc(w.inEffort)}</span>` : "") +
     (cost ? `<span class="${COST_CLASS}">${sep}<span class="wiki-hc-cost-text" title="${esc(cost.title)}">${esc(cost.text)}</span></span>` : "") +
     `<span class="wiki-hc-caret" aria-hidden="true"><span class="wiki-hc-caret-open">${esc(w.hide)} ▴</span><span class="wiki-hc-caret-shut">${esc(w.show)} ▾</span></span>` +

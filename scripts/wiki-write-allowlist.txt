@@ -17,4 +17,4 @@ src/wiki/step-checks/probes.ts 2
 src/wiki/work-map/dry-run.ts 4
 src/wiki/work-map/earlier-rest-run.ts 2
 src/wiki/work-map/state.ts 3
-src/wiki/work-map/write.ts 6
+src/wiki/work-map/write.ts 7

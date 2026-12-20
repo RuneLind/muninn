@@ -11,6 +11,8 @@
  * wiki's write lock and the commit tail of the nightly write. What the list
  * already holds wins over history, so a second run adds nothing. Apply it only
  * once the running muninn keeps the list itself, or the nights between are lost.
+ * After it the pod's effort file (`.efforts.json`) is written, or removed while
+ * the list has no mark (`writeEffortsFile`).
  *
  * The last-work days use claude-usage's worked times when `CLAUDE_USAGE_URL`
  * is set, else git alone (said in the output).
@@ -24,6 +26,7 @@ import { addToEarlier, readEarlierList, readFileState } from "../src/wiki/work-m
 import { earlierFromHistory, earlierTable, earlierTableText, mapsFromGit } from "../src/wiki/work-map/earlier-history.ts";
 import { realWarmInputDeps, WORK_MAP_INPUT_TIMEOUT_MS } from "../src/wiki/work-map/inputs.ts";
 import { readMapFile } from "../src/wiki/work-map/map-file.ts";
+import { writeEffortsForScript } from "../src/wiki/work-map/efforts-script.ts";
 import { WORK_MAP_FILE, writeEarlierFile } from "../src/wiki/work-map/write.ts";
 
 function fail(message: string): never {
@@ -85,4 +88,6 @@ if (!values.apply) {
   });
   console.log("reason" in out ? `${out.outcome}: ${out.reason}` : out.outcome === "noop" ? "Nothing to add." : "Written.");
   if ("reason" in out) process.exitCode = 1;
+  // The pod's effort file follows the list (D35): written once the series are placed.
+  else console.log(await writeEffortsForScript(root, { pages: index.pages, worked }));
 }

@@ -152,6 +152,15 @@ export function earlierLastWorkMs(pages: readonly { workedMs?: number; gitTouche
   return newest(pages.map((p) => p.workedMs)) || newest(pages.map((p) => p.gitTouchedMs));
 }
 
+/** An earlier entry's `lastWork` day (`.efforts.json`) as an instant on that
+ *  day: noon UTC, which is the same day in Oslo all year, so `osloDay` reads
+ *  it back unchanged. 0 for none or for a value that is no calendar day. */
+export function lastWorkDayMs(day: string | undefined): number {
+  if (day === undefined || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return 0;
+  const ms = Date.parse(day + "T12:00:00Z");
+  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === day ? ms : 0;
+}
+
 // ── The effort's head page (plan muninn-wiki-effort-names, P2) ─────────────
 // An authored effort name lives on one page that declares the effort, in
 // `effort_label:` (and the turned-down proposal in `effort_label_declined:`).

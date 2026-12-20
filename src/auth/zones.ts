@@ -163,8 +163,9 @@ export const USER_ZONE_PATHS: readonly string[] = [
  * listing, one page, its provenance block, another page's Related work (the
  * reader's second hop), explainer HTML, graph mode, a page's decision
  * chain as lineage lines, another page's cross-page id targets
- * (`/api/wiki/ref`, the hover and link of `D9 i [[page]]`) and an areas
- * wiki's map (`/api/wiki/areas`, without the owner's «Without me» name).
+ * (`/api/wiki/ref`, the hover and link of `D9 i [[page]]`), an areas
+ * wiki's map (`/api/wiki/areas`, without the owner's «Without me» name) and
+ * the slim effort file (`/api/wiki/efforts`).
  *
  * In the user zone ONLY when the caller says the read slice is the served wiki
  * surface (`ZoneDecisionInput.wikiReadSlice`, from `servesWikiReadSliceOnly` —
@@ -188,6 +189,9 @@ export const WIKI_READ_SLICE_PATHS: readonly string[] = [
   "/api/wiki/html",
   "/api/wiki/graph",
   "/api/wiki/areas",
+  // The pod's slim effort file in the work-map GET's shape (plan
+  // muninn-wiki-rail-tabs, slice 5): without it a colleague's rail has no efforts.
+  "/api/wiki/efforts",
   // The fag quiz's bank, filtered for the viewer on the server (plan
   // muninn-fag-quiz, P1). P2's verdict POST is in the method entries.
   "/api/wiki/quiz",

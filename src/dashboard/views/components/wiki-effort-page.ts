@@ -9,7 +9,7 @@
  * holds reads as its file stem.
  */
 
-import { joinWorkMap, type JoinedEarlierEffort, type JoinedEffort, type JoinedEffortPage, type JoinedWorkMap } from "../../../wiki/work-map/join.ts";
+import { joinWorkMap, type JoinableEarlierList, type JoinedEarlierEffort, type JoinedEffort, type JoinedEffortPage, type JoinedWorkMap } from "../../../wiki/work-map/join.ts";
 import { declaredEffortOf, EFFORT_ID_RE, osloDay, slugifyEffortId } from "../../../wiki/work-map/ids.ts";
 import type { EarlierList } from "../../../wiki/work-map/earlier.ts";
 import type { WorkMap, WorkMapDaily, WorkMapRetired } from "../../../wiki/work-map/schema.ts";
@@ -39,7 +39,7 @@ export interface EffortPageListing extends CardPage {
 export interface EffortViewInput<P extends EffortPageListing> {
   map: WorkMap;
   /** The wiki's earlier list (rail tabs PR 2), when it has one. */
-  earlier?: EarlierList | null;
+  earlier?: JoinableEarlierList | null;
   pages: readonly P[];
   id: string;
   /** The wiki's display name for the first crumb. */
@@ -53,6 +53,11 @@ export interface EffortViewInput<P extends EffortPageListing> {
   /** Needs-you keys marked done on the card for this run. */
   done?: ReadonlySet<string>;
   now: number;
+  /** The map is the pod's slim effort file (rail tabs slice 5): no theme, no
+   *  confidence, no activity, no related efforts and no organize run to name,
+   *  so the page draws none of them, only the name, the state, the day of an
+   *  earlier effort and the pages. */
+  slim?: boolean;
 }
 
 /**
@@ -349,7 +354,7 @@ export function effortView<P extends EffortPageListing>(input: EffortViewInput<P
   const parent = isNestedEffort(e, efforts) ? efforts.find((x) => x.id === e.parent) : undefined;
   const themes = joined.themes.filter((t) => t.efforts.includes(e.id));
   const tail: string[] = [];
-  tail.push(themes[0] ? `<span class="wiki-ef-crumb-theme">${esc(themes[0].name)}</span>` : '<span class="wiki-ef-crumb-theme">No theme</span>');
+  if (!input.slim) tail.push(themes[0] ? `<span class="wiki-ef-crumb-theme">${esc(themes[0].name)}</span>` : '<span class="wiki-ef-crumb-theme">No theme</span>');
   if (parent) tail.push(effortLinkHtml(parent, input.effortHref, "wiki-ef-crumb"));
 
   // «No longer in the wiki» counts map pages the listing lacks; a page that
@@ -358,9 +363,11 @@ export function effortView<P extends EffortPageListing>(input: EffortViewInput<P
   const gone = (stored?.pages ?? []).filter((p) => !byKey.has(normalizeRelPath(p.id))).length;
   const meta: string[] = [stateHtml(e.state)];
   meta.push(`<span class="wiki-ef-meta">${esc(plural(e.pages.length, "page"))}${gone > 0 ? esc(` (${gone} no longer in the wiki)`) : ""}</span>`);
-  meta.push(`<span class="wiki-ef-meta" title="How sure the organize run was that these pages are one piece of work">confidence ${esc(confidenceLabel(e.confidence))}</span>`);
-  const active = activeLabel(lastActiveDays(e, input.now));
-  if (active) meta.push(`<span class="wiki-ef-meta">${esc(active)}</span>`);
+  if (!input.slim) {
+    meta.push(`<span class="wiki-ef-meta" title="How sure the organize run was that these pages are one piece of work">confidence ${esc(confidenceLabel(e.confidence))}</span>`);
+    const active = activeLabel(lastActiveDays(e, input.now));
+    if (active) meta.push(`<span class="wiki-ef-meta">${esc(active)}</span>`);
+  }
 
   const inShort =
     e.oneLine || e.next
@@ -386,13 +393,18 @@ export function effortView<P extends EffortPageListing>(input: EffortViewInput<P
       ? pageTreeHtml(e.earlierPages, input, "Earlier in this effort", "Older pages of this effort; the last organize run did not place them.")
       : "") +
     movedHtml(e, joined, input, byKey) +
-    activityStripHtml(e.daily, input.map.runAtMs, input.map.coverage.sessionsSinceMs) +
+    (input.slim ? "" : activityStripHtml(e.daily, input.map.runAtMs, input.map.coverage.sessionsSinceMs)) +
     (e.why ? `<section class="wiki-ef-section"><h2 class="wiki-ef-h">Why together</h2><p class="wiki-ef-why">${prose(e.why)}</p></section>` : "") +
-    `<div class="wiki-ef-foot">From the work map organized ${esc(new Date(input.map.runAtMs).toLocaleString())}.</div>` +
+    (input.slim ? "" : `<div class="wiki-ef-foot">From the work map organized ${esc(new Date(input.map.runAtMs).toLocaleString())}.</div>`) +
     "</div>";
 
-  return { article: withFocusKeys(article, "a"), connections: withFocusKeys(connectionsHtml(e, joined, themes, input, prose), "c") };
+  const connections = input.slim ? SLIM_CONNECTIONS : connectionsHtml(e, joined, themes, input, prose);
+  return { article: withFocusKeys(article, "a"), connections: withFocusKeys(connections, "c") };
 }
+
+/** The Connections pane on a slim map: the file carries no related efforts
+ *  and no themes, so «None» and «in no theme» would be made up. */
+const SLIM_CONNECTIONS = '<div class="wiki-ef-conn-empty">The published efforts carry no connections.</div>';
 
 /** Why the two buttons are off: P1 of plan `muninn-wiki-effort-names` shows
  *  the run's proposal read-only; P2 makes Rename and Keep write. */
@@ -611,7 +623,8 @@ function droppedView<P extends EffortPageListing>(input: EffortViewInput<P>, mat
     (matches.length
       ? `<p class="wiki-ef-gone-match">It may continue as ${matches.map((m) => effortLinkHtml(m, input.effortHref)).join(", ")}.</p>`
       : "") +
-    `<p class="wiki-ef-gone-home"><a class="wiki-ef-crumb" href="${esc(input.startHref)}" data-effort-home>See every effort on the Your work card</a></p>` +
+    // The read slice has no Your work card to send the reader to.
+    `<p class="wiki-ef-gone-home"><a class="wiki-ef-crumb" href="${esc(input.startHref)}" data-effort-home>${input.slim ? "Back to the overview" : "See every effort on the Your work card"}</a></p>` +
     "</div>";
   return {
     article: withFocusKeys(article, "a"),
@@ -688,7 +701,7 @@ function retiredView<P extends EffortPageListing>(input: EffortViewInput<P>, r: 
     "</div>" +
     '<p class="wiki-ef-gone">This effort is retired: pages declare it, but none of them has been active lately. It comes back when one of them is.</p>' +
     pages +
-    `<div class="wiki-ef-foot">From the work map organized ${esc(new Date(input.map.runAtMs).toLocaleString())}.</div>` +
+    (input.slim ? "" : `<div class="wiki-ef-foot">From the work map organized ${esc(new Date(input.map.runAtMs).toLocaleString())}.</div>`) +
     "</div>";
   return {
     article: withFocusKeys(article, "a"),

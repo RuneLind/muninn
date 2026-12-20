@@ -71,6 +71,7 @@ const goodAnswer = JSON.stringify({
 function deps(over: Partial<WorkMapRunDeps> = {}) {
   const models: ModelRequest[] = [];
   const writes: WorkMapWriteOptions[] = [];
+  const efforts: Parameters<NonNullable<WorkMapRunDeps["writeEfforts"]>>[0][] = [];
   const state = memStore();
   const d: WorkMapRunDeps = {
     config: { workMapWikis: ["mimir"], workMapModel: "claude-opus-5-5", schedulerEnabled: true, profile: "default" },
@@ -88,10 +89,14 @@ function deps(over: Partial<WorkMapRunDeps> = {}) {
       writes.push(opts);
       return { outcome: "written" };
     },
+    writeEfforts: async (opts) => {
+      efforts.push(opts);
+      return { outcome: "noop" };
+    },
     state,
     ...over,
   };
-  return { d, models, writes, state };
+  return { d, models, writes, efforts, state };
 }
 
 describe("workMapOrganizable", () => {
@@ -130,6 +135,17 @@ describe("startWorkMapRun", () => {
     expect(map.coverage).toMatchObject({ activePages: 2, threads: 0, metadataFilter: { degraded: false }, warnings: [] });
     expect(map.usage?.costUsd).toBe(0.5);
     expect(state.attempts.map((a) => a.outcome)).toEqual(["ok"]);
+  });
+
+  test("the pod's effort file follows a written map, with the run's listing and its worked times; a map not written writes none", async () => {
+    const { d, efforts } = deps();
+    expect((await startWorkMapRun("mimir", d).promise).outcome).toBe("ok");
+    expect(efforts).toHaveLength(1);
+    expect(efforts[0]).toMatchObject({ wikiDir: "/wiki/mimir", worked: true });
+    expect(efforts[0]!.pages).toBe(fakeIndex.pages);
+    const locked = deps({ write: async () => ({ outcome: "locked", reason: "held" }) });
+    await startWorkMapRun("mimir", locked.d).promise;
+    expect(locked.efforts).toEqual([]);
   });
 
   test("daily sessions dedupe one session across an effort's pages by the evidence's session id", async () => {

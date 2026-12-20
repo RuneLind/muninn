@@ -1,0 +1,4444 @@
+{
+ "$comment": [
+  "The shape of .efforts.json, pinned across muninn and the publisher (navikt/melosys-muninn scripts/publiser-felles-wiki.ts), as the data-file rule is.",
+  "muninn tests its schema against the parse cases and that every built file here parses (src/wiki/work-map/efforts-file.test.ts); it runs none of the publisher's seven steps.",
+  "The publisher keeps a copy of this file and tests its parse, its seven steps and its check against it. The expected outputs were written by hand from the plan's steps and are first proven there: a correction goes back into this file in the same sitting.",
+  "parse: a file (or text) and whether step 1 parses it. built: the inputs of steps 2 to 6 (the local file, the bucket's page set after the run, the bucket's copy, whether the file was named, the object names the scanner flags) and the built file, or null for no upload; a kind 'fjern' case has the bucket's copy and the deleted pages, and null means the file is deleted. check: a built file handed straight to step 6, and the rule that refuses it (null: none).",
+  "Every path, name and id here is invented. Outputs keep the input's order: a step takes out or rewrites, it never sorts.",
+  "group 'o2-step-3' holds the cases of step 3 (D39, open question O2): drop that group whole if O2 is answered B.",
+  "check rules, and refusedBy names the first of them, in this order, that the file breaks: page-in-set (every page id is in the bucket's page set), reference-in-file (every parent and every edges record names an effort or an entry in the file), group-has-page (every effort and every entry has a page), edge-in-group (every derivedFrom and both sides of every pair name a page of the same effort or entry), known-to-bucket (a run that did not name the file: every effort and entry has its id in the bucket's copy, with the name step 3 gives it)."
+ ],
+ "version": 1,
+ "parse": [
+  {
+   "name": "the base file",
+   "file": {
+    "version": 1,
+    "runAtMs": 1767225600000,
+    "placed": "2026-01-02",
+    "efforts": [
+     {
+      "id": "alpha",
+      "name": "Alpha work",
+      "state": "active",
+      "pages": [
+       {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+       {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+       {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+       {"id":"plans/alpha.mdx","role":"plan"}
+      ]
+     },
+     {
+      "id": "beta",
+      "name": "Beta work",
+      "state": "quiet",
+      "parent": "alpha",
+      "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+     }
+    ],
+    "earlier": {
+     "entries": [
+      {
+       "id": "gamma",
+       "name": "Gamma work",
+       "state": "shipped",
+       "parent": "alpha",
+       "lastWork": "2025-11-20",
+       "pages": [
+        {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+        {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+        {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+       ]
+      }
+     ],
+     "edges": [
+      {
+       "id": "gamma",
+       "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+      }
+     ]
+    }
+   },
+   "parses": true
+  },
+  {
+   "name": "an unknown key at the top level",
+   "file": {
+    "version": 1,
+    "runAtMs": 1767225600000,
+    "placed": "2026-01-02",
+    "efforts": [
+     {
+      "id": "alpha",
+      "name": "Alpha work",
+      "state": "active",
+      "pages": [
+       {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+       {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+       {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+       {"id":"plans/alpha.mdx","role":"plan"}
+      ]
+     },
+     {
+      "id": "beta",
+      "name": "Beta work",
+      "state": "quiet",
+      "parent": "alpha",
+      "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+     }
+    ],
+    "earlier": {
+     "entries": [
+      {
+       "id": "gamma",
+       "name": "Gamma work",
+       "state": "shipped",
+       "parent": "alpha",
+       "lastWork": "2025-11-20",
+       "pages": [
+        {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+        {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+        {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+       ]
+      }
+     ],
+     "edges": [
+      {
+       "id": "gamma",
+       "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+      }
+     ]
+    },
+    "note": "x"
+   },
+   "parses": false
+  },
+  {
+   "name": "an unknown key inside an effort's page",
+   "file": {
+    "version": 1,
+    "runAtMs": 1767225600000,
+    "placed": "2026-01-02",
+    "efforts": [
+     {
+      "id": "alpha",
+      "name": "Alpha work",
+      "state": "active",
+      "pages": [
+       {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx","title":"x"},
+       {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+       {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+       {"id":"plans/alpha.mdx","role":"plan"}
+      ]
+     },
+     {
+      "id": "beta",
+      "name": "Beta work",
+      "state": "quiet",
+      "parent": "alpha",
+      "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+     }
+    ],
+    "earlier": {
+     "entries": [
+      {
+       "id": "gamma",
+       "name": "Gamma work",
+       "state": "shipped",
+       "parent": "alpha",
+       "lastWork": "2025-11-20",
+       "pages": [
+        {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+        {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+        {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+       ]
+      }
+     ],
+     "edges": [
+      {
+       "id": "gamma",
+       "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+      }
+     ]
+    }
+   },
+   "parses": false
+  },
+  {
+   "name": "an unknown key inside an entry's page",
+   "file": {
+    "version": 1,
+    "runAtMs": 1767225600000,
+    "placed": "2026-01-02",
+    "efforts": [
+     {
+      "id": "alpha",
+      "name": "Alpha work",
+      "state": "active",
+      "pages": [
+       {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+       {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+       {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+       {"id":"plans/alpha.mdx","role":"plan"}
+      ]
+     },
+     {
+      "id": "beta",
+      "name": "Beta work",
+      "state": "quiet",
+      "parent": "alpha",
+      "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+     }
+    ],
+    "earlier": {
+     "entries": [
+      {
+       "id": "gamma",
+       "name": "Gamma work",
+       "state": "shipped",
+       "parent": "alpha",
+       "lastWork": "2025-11-20",
+       "pages": [
+        {"id":"archive/gamma-r.mdx","role":"report","source":"map","derivedFrom":"archive/gamma.mdx"},
+        {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+        {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+       ]
+      }
+     ],
+     "edges": [
+      {
+       "id": "gamma",
+       "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+      }
+     ]
+    }
+   },
+   "parses": false
+  },
+  {
+   "name": "prose on an effort (oneLine) is an unknown key",
+   "file": {
+    "version": 1,
+    "runAtMs": 1767225600000,
+    "placed": "2026-01-02",
+    "efforts": [
+     {
+      "id": "alpha",
+      "name": "Alpha work",
+      "state": "active",
+      "pages": [
+       {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+       {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+       {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+       {"id":"plans/alpha.mdx","role":"plan"}
+      ],
+      "oneLine": "x"
+     },
+     {
+      "id": "beta",
+      "name": "Beta work",
+      "state": "quiet",
+      "parent": "alpha",
+      "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+     }
+    ],
+    "earlier": {
+     "entries": [
+      {
+       "id": "gamma",
+       "name": "Gamma work",
+       "state": "shipped",
+       "parent": "alpha",
+       "lastWork": "2025-11-20",
+       "pages": [
+        {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+        {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+        {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+       ]
+      }
+     ],
+     "edges": [
+      {
+       "id": "gamma",
+       "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+      }
+     ]
+    }
+   },
+   "parses": false
+  },
+  {
+   "name": "an entry's series key is an unknown key",
+   "file": {
+    "version": 1,
+    "runAtMs": 1767225600000,
+    "placed": "2026-01-02",
+    "efforts": [
+     {
+      "id": "alpha",
+      "name": "Alpha work",
+      "state": "active",
+      "pages": [
+       {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+       {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+       {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+       {"id":"plans/alpha.mdx","role":"plan"}
+      ]
+     },
+     {
+      "id": "beta",
+      "name": "Beta work",
+      "state": "quiet",
+      "parent": "alpha",
+      "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+     }
+    ],
+    "earlier": {
+     "entries": [
+      {
+       "id": "gamma",
+       "name": "Gamma work",
+       "state": "shipped",
+       "parent": "alpha",
+       "lastWork": "2025-11-20",
+       "pages": [
+        {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+        {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+        {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+       ],
+       "series": "gamma"
+      }
+     ],
+     "edges": [
+      {
+       "id": "gamma",
+       "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+      }
+     ]
+    }
+   },
+   "parses": false
+  },
+  {
+   "name": "an unknown key inside an edges record",
+   "file": {
+    "version": 1,
+    "runAtMs": 1767225600000,
+    "placed": "2026-01-02",
+    "efforts": [
+     {
+      "id": "alpha",
+      "name": "Alpha work",
+      "state": "active",
+      "pages": [
+       {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+       {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+       {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+       {"id":"plans/alpha.mdx","role":"plan"}
+      ]
+     },
+     {
+      "id": "beta",
+      "name": "Beta work",
+      "state": "quiet",
+      "parent": "alpha",
+      "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+     }
+    ],
+    "earlier": {
+     "entries": [
+      {
+       "id": "gamma",
+       "name": "Gamma work",
+       "state": "shipped",
+       "parent": "alpha",
+       "lastWork": "2025-11-20",
+       "pages": [
+        {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+        {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+        {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+       ]
+      }
+     ],
+     "edges": [
+      {
+       "id": "gamma",
+       "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]],
+       "note": "x"
+      }
+     ]
+    }
+   },
+   "parses": false
+  },
+  {
+   "name": "an effort id that is no effort id",
+   "file": {
+    "version": 1,
+    "runAtMs": 1767225600000,
+    "placed": "2026-01-02",
+    "efforts": [
+     {
+      "id": "Alpha",
+      "name": "Alpha work",
+      "state": "active",
+      "pages": [
+       {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+       {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+       {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+       {"id":"plans/alpha.mdx","role":"plan"}
+      ]
+     },
+     {
+      "id": "beta",
+      "name": "Beta work",
+      "state": "quiet",
+      "parent": "alpha",
+      "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+     }
+    ],
+    "earlier": {
+     "entries": [
+      {
+       "id": "gamma",
+       "name": "Gamma work",
+       "state": "shipped",
+       "parent": "alpha",
+       "lastWork": "2025-11-20",
+       "pages": [
+        {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+        {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+        {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+       ]
+      }
+     ],
+     "edges": [
+      {
+       "id": "gamma",
+       "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+      }
+     ]
+    }
+   },
+   "parses": false
+  },
+  {
+   "name": "a parent that is no effort id",
+   "file": {
+    "version": 1,
+    "runAtMs": 1767225600000,
+    "placed": "2026-01-02",
+    "efforts": [
+     {
+      "id": "alpha",
+      "name": "Alpha work",
+      "state": "active",
+      "pages": [
+       {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+       {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+       {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+       {"id":"plans/alpha.mdx","role":"plan"}
+      ]
+     },
+     {
+      "id": "beta",
+      "name": "Beta work",
+      "state": "quiet",
+      "parent": "-alpha",
+      "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+     }
+    ],
+    "earlier": {
+     "entries": [
+      {
+       "id": "gamma",
+       "name": "Gamma work",
+       "state": "shipped",
+       "parent": "alpha",
+       "lastWork": "2025-11-20",
+       "pages": [
+        {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+        {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+        {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+       ]
+      }
+     ],
+     "edges": [
+      {
+       "id": "gamma",
+       "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+      }
+     ]
+    }
+   },
+   "parses": false
+  },
+  {
+   "name": "an edges id that is no effort id",
+   "file": {
+    "version": 1,
+    "runAtMs": 1767225600000,
+    "placed": "2026-01-02",
+    "efforts": [
+     {
+      "id": "alpha",
+      "name": "Alpha work",
+      "state": "active",
+      "pages": [
+       {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+       {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+       {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+       {"id":"plans/alpha.mdx","role":"plan"}
+      ]
+     },
+     {
+      "id": "beta",
+      "name": "Beta work",
+      "state": "quiet",
+      "parent": "alpha",
+      "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+     }
+    ],
+    "earlier": {
+     "entries": [
+      {
+       "id": "gamma",
+       "name": "Gamma work",
+       "state": "shipped",
+       "parent": "alpha",
+       "lastWork": "2025-11-20",
+       "pages": [
+        {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+        {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+        {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+       ]
+      }
+     ],
+     "edges": [
+      {
+       "id": "Gamma work",
+       "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+      }
+     ]
+    }
+   },
+   "parses": false
+  },
+  {
+   "name": "a lastWork that is no calendar day",
+   "file": {
+    "version": 1,
+    "runAtMs": 1767225600000,
+    "placed": "2026-01-02",
+    "efforts": [
+     {
+      "id": "alpha",
+      "name": "Alpha work",
+      "state": "active",
+      "pages": [
+       {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+       {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+       {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+       {"id":"plans/alpha.mdx","role":"plan"}
+      ]
+     },
+     {
+      "id": "beta",
+      "name": "Beta work",
+      "state": "quiet",
+      "parent": "alpha",
+      "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+     }
+    ],
+    "earlier": {
+     "entries": [
+      {
+       "id": "gamma",
+       "name": "Gamma work",
+       "state": "shipped",
+       "parent": "alpha",
+       "lastWork": "2025-02-30",
+       "pages": [
+        {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+        {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+        {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+       ]
+      }
+     ],
+     "edges": [
+      {
+       "id": "gamma",
+       "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+      }
+     ]
+    }
+   },
+   "parses": false
+  },
+  {
+   "name": "a lastWork with a time",
+   "file": {
+    "version": 1,
+    "runAtMs": 1767225600000,
+    "placed": "2026-01-02",
+    "efforts": [
+     {
+      "id": "alpha",
+      "name": "Alpha work",
+      "state": "active",
+      "pages": [
+       {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+       {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+       {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+       {"id":"plans/alpha.mdx","role":"plan"}
+      ]
+     },
+     {
+      "id": "beta",
+      "name": "Beta work",
+      "state": "quiet",
+      "parent": "alpha",
+      "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+     }
+    ],
+    "earlier": {
+     "entries": [
+      {
+       "id": "gamma",
+       "name": "Gamma work",
+       "state": "shipped",
+       "parent": "alpha",
+       "lastWork": "2025-11-20T10:00:00Z",
+       "pages": [
+        {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+        {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+        {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+       ]
+      }
+     ],
+     "edges": [
+      {
+       "id": "gamma",
+       "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+      }
+     ]
+    }
+   },
+   "parses": false
+  },
+  {
+   "name": "a placed that is no calendar day",
+   "file": {
+    "version": 1,
+    "runAtMs": 1767225600000,
+    "placed": "2026-1-2",
+    "efforts": [
+     {
+      "id": "alpha",
+      "name": "Alpha work",
+      "state": "active",
+      "pages": [
+       {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+       {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+       {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+       {"id":"plans/alpha.mdx","role":"plan"}
+      ]
+     },
+     {
+      "id": "beta",
+      "name": "Beta work",
+      "state": "quiet",
+      "parent": "alpha",
+      "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+     }
+    ],
+    "earlier": {
+     "entries": [
+      {
+       "id": "gamma",
+       "name": "Gamma work",
+       "state": "shipped",
+       "parent": "alpha",
+       "lastWork": "2025-11-20",
+       "pages": [
+        {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+        {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+        {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+       ]
+      }
+     ],
+     "edges": [
+      {
+       "id": "gamma",
+       "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+      }
+     ]
+    }
+   },
+   "parses": false
+  },
+  {
+   "name": "no placed",
+   "file": {
+    "version": 1,
+    "runAtMs": 1767225600000,
+    "efforts": [
+     {
+      "id": "alpha",
+      "name": "Alpha work",
+      "state": "active",
+      "pages": [
+       {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+       {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+       {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+       {"id":"plans/alpha.mdx","role":"plan"}
+      ]
+     },
+     {
+      "id": "beta",
+      "name": "Beta work",
+      "state": "quiet",
+      "parent": "alpha",
+      "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+     }
+    ],
+    "earlier": {
+     "entries": [
+      {
+       "id": "gamma",
+       "name": "Gamma work",
+       "state": "shipped",
+       "parent": "alpha",
+       "lastWork": "2025-11-20",
+       "pages": [
+        {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+        {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+        {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+       ]
+      }
+     ],
+     "edges": [
+      {
+       "id": "gamma",
+       "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+      }
+     ]
+    }
+   },
+   "parses": false
+  },
+  {
+   "name": "a runAtMs that is no number",
+   "file": {
+    "version": 1,
+    "runAtMs": "1767225600000",
+    "placed": "2026-01-02",
+    "efforts": [
+     {
+      "id": "alpha",
+      "name": "Alpha work",
+      "state": "active",
+      "pages": [
+       {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+       {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+       {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+       {"id":"plans/alpha.mdx","role":"plan"}
+      ]
+     },
+     {
+      "id": "beta",
+      "name": "Beta work",
+      "state": "quiet",
+      "parent": "alpha",
+      "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+     }
+    ],
+    "earlier": {
+     "entries": [
+      {
+       "id": "gamma",
+       "name": "Gamma work",
+       "state": "shipped",
+       "parent": "alpha",
+       "lastWork": "2025-11-20",
+       "pages": [
+        {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+        {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+        {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+       ]
+      }
+     ],
+     "edges": [
+      {
+       "id": "gamma",
+       "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+      }
+     ]
+    }
+   },
+   "parses": false
+  },
+  {
+   "name": "another version",
+   "file": {
+    "version": 2,
+    "runAtMs": 1767225600000,
+    "placed": "2026-01-02",
+    "efforts": [
+     {
+      "id": "alpha",
+      "name": "Alpha work",
+      "state": "active",
+      "pages": [
+       {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+       {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+       {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+       {"id":"plans/alpha.mdx","role":"plan"}
+      ]
+     },
+     {
+      "id": "beta",
+      "name": "Beta work",
+      "state": "quiet",
+      "parent": "alpha",
+      "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+     }
+    ],
+    "earlier": {
+     "entries": [
+      {
+       "id": "gamma",
+       "name": "Gamma work",
+       "state": "shipped",
+       "parent": "alpha",
+       "lastWork": "2025-11-20",
+       "pages": [
+        {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+        {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+        {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+       ]
+      }
+     ],
+     "edges": [
+      {
+       "id": "gamma",
+       "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+      }
+     ]
+    }
+   },
+   "parses": false
+  },
+  {
+   "name": "a state outside EFFORT_STATES",
+   "file": {
+    "version": 1,
+    "runAtMs": 1767225600000,
+    "placed": "2026-01-02",
+    "efforts": [
+     {
+      "id": "alpha",
+      "name": "Alpha work",
+      "state": "done",
+      "pages": [
+       {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+       {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+       {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+       {"id":"plans/alpha.mdx","role":"plan"}
+      ]
+     },
+     {
+      "id": "beta",
+      "name": "Beta work",
+      "state": "quiet",
+      "parent": "alpha",
+      "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+     }
+    ],
+    "earlier": {
+     "entries": [
+      {
+       "id": "gamma",
+       "name": "Gamma work",
+       "state": "shipped",
+       "parent": "alpha",
+       "lastWork": "2025-11-20",
+       "pages": [
+        {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+        {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+        {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+       ]
+      }
+     ],
+     "edges": [
+      {
+       "id": "gamma",
+       "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+      }
+     ]
+    }
+   },
+   "parses": false
+  },
+  {
+   "name": "a role outside PAGE_ROLES",
+   "file": {
+    "version": 1,
+    "runAtMs": 1767225600000,
+    "placed": "2026-01-02",
+    "efforts": [
+     {
+      "id": "alpha",
+      "name": "Alpha work",
+      "state": "active",
+      "pages": [
+       {"id":"plans/alpha-b.mdx","role":"notes","derivedFrom":"plans/alpha.mdx"},
+       {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+       {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+       {"id":"plans/alpha.mdx","role":"plan"}
+      ]
+     },
+     {
+      "id": "beta",
+      "name": "Beta work",
+      "state": "quiet",
+      "parent": "alpha",
+      "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+     }
+    ],
+    "earlier": {
+     "entries": [
+      {
+       "id": "gamma",
+       "name": "Gamma work",
+       "state": "shipped",
+       "parent": "alpha",
+       "lastWork": "2025-11-20",
+       "pages": [
+        {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+        {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+        {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+       ]
+      }
+     ],
+     "edges": [
+      {
+       "id": "gamma",
+       "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+      }
+     ]
+    }
+   },
+   "parses": false
+  },
+  {
+   "name": "a source outside EARLIER_SOURCES",
+   "file": {
+    "version": 1,
+    "runAtMs": 1767225600000,
+    "placed": "2026-01-02",
+    "efforts": [
+     {
+      "id": "alpha",
+      "name": "Alpha work",
+      "state": "active",
+      "pages": [
+       {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+       {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+       {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+       {"id":"plans/alpha.mdx","role":"plan"}
+      ]
+     },
+     {
+      "id": "beta",
+      "name": "Beta work",
+      "state": "quiet",
+      "parent": "alpha",
+      "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+     }
+    ],
+    "earlier": {
+     "entries": [
+      {
+       "id": "gamma",
+       "name": "Gamma work",
+       "state": "shipped",
+       "parent": "alpha",
+       "lastWork": "2025-11-20",
+       "pages": [
+        {"id":"archive/gamma-r.mdx","role":"report","source":"manual"},
+        {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+        {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+       ]
+      }
+     ],
+     "edges": [
+      {
+       "id": "gamma",
+       "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+      }
+     ]
+    }
+   },
+   "parses": false
+  },
+  {
+   "name": "a pair with three members",
+   "file": {
+    "version": 1,
+    "runAtMs": 1767225600000,
+    "placed": "2026-01-02",
+    "efforts": [
+     {
+      "id": "alpha",
+      "name": "Alpha work",
+      "state": "active",
+      "pages": [
+       {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+       {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+       {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+       {"id":"plans/alpha.mdx","role":"plan"}
+      ]
+     },
+     {
+      "id": "beta",
+      "name": "Beta work",
+      "state": "quiet",
+      "parent": "alpha",
+      "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+     }
+    ],
+    "earlier": {
+     "entries": [
+      {
+       "id": "gamma",
+       "name": "Gamma work",
+       "state": "shipped",
+       "parent": "alpha",
+       "lastWork": "2025-11-20",
+       "pages": [
+        {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+        {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+        {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+       ]
+      }
+     ],
+     "edges": [
+      {
+       "id": "gamma",
+       "from": [["archive/gamma-r.mdx","archive/gamma.mdx","x"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+      }
+     ]
+    }
+   },
+   "parses": false
+  },
+  {
+   "name": "an entry with a parent",
+   "file": {
+    "version": 1,
+    "runAtMs": 1767225600000,
+    "placed": "2026-01-02",
+    "efforts": [
+     {
+      "id": "alpha",
+      "name": "Alpha work",
+      "state": "active",
+      "pages": [
+       {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+       {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+       {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+       {"id":"plans/alpha.mdx","role":"plan"}
+      ]
+     },
+     {
+      "id": "beta",
+      "name": "Beta work",
+      "state": "quiet",
+      "parent": "alpha",
+      "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+     }
+    ],
+    "earlier": {
+     "entries": [
+      {
+       "id": "gamma",
+       "name": "Gamma work",
+       "state": "shipped",
+       "parent": "alpha",
+       "lastWork": "2025-11-20",
+       "pages": [
+        {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+        {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+        {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+       ]
+      }
+     ],
+     "edges": [
+      {
+       "id": "gamma",
+       "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+      }
+     ]
+    }
+   },
+   "parses": true
+  },
+  {
+   "name": "an entry with no lastWork",
+   "file": {
+    "version": 1,
+    "runAtMs": 1767225600000,
+    "placed": "2026-01-02",
+    "efforts": [
+     {
+      "id": "alpha",
+      "name": "Alpha work",
+      "state": "active",
+      "pages": [
+       {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+       {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+       {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+       {"id":"plans/alpha.mdx","role":"plan"}
+      ]
+     },
+     {
+      "id": "beta",
+      "name": "Beta work",
+      "state": "quiet",
+      "parent": "alpha",
+      "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+     }
+    ],
+    "earlier": {
+     "entries": [
+      {
+       "id": "gamma",
+       "name": "Gamma work",
+       "state": "shipped",
+       "parent": "alpha",
+       "pages": [
+        {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+        {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+        {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+       ]
+      }
+     ],
+     "edges": [
+      {
+       "id": "gamma",
+       "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+      }
+     ]
+    }
+   },
+   "parses": true
+  },
+  {
+   "name": "an effort with no page parses (the publisher's step 5 drops it)",
+   "file": {
+    "version": 1,
+    "runAtMs": 1767225600000,
+    "placed": "2026-01-02",
+    "efforts": [
+     {
+      "id": "alpha",
+      "name": "Alpha work",
+      "state": "active",
+      "pages": [
+       {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+       {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+       {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+       {"id":"plans/alpha.mdx","role":"plan"}
+      ]
+     },
+     {
+      "id": "beta",
+      "name": "Beta work",
+      "state": "quiet",
+      "parent": "alpha",
+      "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+     },
+     {"id":"zeta","name":"Zeta","state":"proposed","pages":[]}
+    ],
+    "earlier": {
+     "entries": [
+      {
+       "id": "gamma",
+       "name": "Gamma work",
+       "state": "shipped",
+       "parent": "alpha",
+       "lastWork": "2025-11-20",
+       "pages": [
+        {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+        {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+        {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+       ]
+      }
+     ],
+     "edges": [
+      {
+       "id": "gamma",
+       "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+      }
+     ]
+    }
+   },
+   "parses": true
+  },
+  {"name":"text that is no JSON","text":"{\"version\": 1,","parses":false}
+ ],
+ "built": [
+  {
+   "name": "every page published: the file is the local file",
+   "group": "core",
+   "input": {
+    "local": {
+     "version": 1,
+     "runAtMs": 1767225600000,
+     "placed": "2026-01-02",
+     "efforts": [
+      {
+       "id": "alpha",
+       "name": "Alpha work",
+       "state": "active",
+       "pages": [
+        {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+        {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+        {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+        {"id":"plans/alpha.mdx","role":"plan"}
+       ]
+      },
+      {
+       "id": "beta",
+       "name": "Beta work",
+       "state": "quiet",
+       "parent": "alpha",
+       "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+      }
+     ],
+     "earlier": {
+      "entries": [
+       {
+        "id": "gamma",
+        "name": "Gamma work",
+        "state": "shipped",
+        "parent": "alpha",
+        "lastWork": "2025-11-20",
+        "pages": [
+         {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+         {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+         {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+        ]
+       }
+      ],
+      "edges": [
+       {
+        "id": "gamma",
+        "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+       }
+      ]
+     }
+    },
+    "pageSet": [
+     "plans/alpha-b.mdx",
+     "plans/alpha-c.mdx",
+     "plans/alpha-d.mdx",
+     "plans/alpha.mdx",
+     "plans/beta.mdx",
+     "archive/gamma-r.mdx",
+     "archive/gamma-x.mdx",
+     "archive/gamma.mdx"
+    ],
+    "bucketCopy": null,
+    "named": true
+   },
+   "output": {
+    "version": 1,
+    "runAtMs": 1767225600000,
+    "placed": "2026-01-02",
+    "efforts": [
+     {
+      "id": "alpha",
+      "name": "Alpha work",
+      "state": "active",
+      "pages": [
+       {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+       {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+       {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+       {"id":"plans/alpha.mdx","role":"plan"}
+      ]
+     },
+     {
+      "id": "beta",
+      "name": "Beta work",
+      "state": "quiet",
+      "parent": "alpha",
+      "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+     }
+    ],
+    "earlier": {
+     "entries": [
+      {
+       "id": "gamma",
+       "name": "Gamma work",
+       "state": "shipped",
+       "parent": "alpha",
+       "lastWork": "2025-11-20",
+       "pages": [
+        {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+        {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+        {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+       ]
+      }
+     ],
+     "edges": [
+      {
+       "id": "gamma",
+       "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "a tree edge that crosses two unpublished pages moves to the nearest published page above them",
+   "group": "core",
+   "input": {
+    "local": {
+     "version": 1,
+     "runAtMs": 1767225600000,
+     "placed": "2026-01-02",
+     "efforts": [
+      {
+       "id": "alpha",
+       "name": "Alpha work",
+       "state": "active",
+       "pages": [
+        {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+        {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+        {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+        {"id":"plans/alpha.mdx","role":"plan"}
+       ]
+      },
+      {
+       "id": "beta",
+       "name": "Beta work",
+       "state": "quiet",
+       "parent": "alpha",
+       "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+      }
+     ],
+     "earlier": {
+      "entries": [
+       {
+        "id": "gamma",
+        "name": "Gamma work",
+        "state": "shipped",
+        "parent": "alpha",
+        "lastWork": "2025-11-20",
+        "pages": [
+         {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+         {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+         {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+        ]
+       }
+      ],
+      "edges": [
+       {
+        "id": "gamma",
+        "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+       }
+      ]
+     }
+    },
+    "pageSet": [
+     "plans/alpha-d.mdx",
+     "plans/alpha.mdx",
+     "plans/beta.mdx",
+     "archive/gamma-r.mdx",
+     "archive/gamma-x.mdx",
+     "archive/gamma.mdx"
+    ],
+    "bucketCopy": null,
+    "named": true
+   },
+   "output": {
+    "version": 1,
+    "runAtMs": 1767225600000,
+    "placed": "2026-01-02",
+    "efforts": [
+     {
+      "id": "alpha",
+      "name": "Alpha work",
+      "state": "active",
+      "pages": [
+       {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha.mdx"},
+       {"id":"plans/alpha.mdx","role":"plan"}
+      ]
+     },
+     {
+      "id": "beta",
+      "name": "Beta work",
+      "state": "quiet",
+      "parent": "alpha",
+      "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+     }
+    ],
+    "earlier": {
+     "entries": [
+      {
+       "id": "gamma",
+       "name": "Gamma work",
+       "state": "shipped",
+       "parent": "alpha",
+       "lastWork": "2025-11-20",
+       "pages": [
+        {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+        {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+        {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+       ]
+      }
+     ],
+     "edges": [
+      {
+       "id": "gamma",
+       "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "a pair whose page is unpublished is dropped, and the pair whose source it was moves up to its source",
+   "group": "core",
+   "input": {
+    "local": {
+     "version": 1,
+     "runAtMs": 1767225600000,
+     "placed": "2026-01-02",
+     "efforts": [
+      {
+       "id": "alpha",
+       "name": "Alpha work",
+       "state": "active",
+       "pages": [
+        {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+        {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+        {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+        {"id":"plans/alpha.mdx","role":"plan"}
+       ]
+      },
+      {
+       "id": "beta",
+       "name": "Beta work",
+       "state": "quiet",
+       "parent": "alpha",
+       "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+      }
+     ],
+     "earlier": {
+      "entries": [
+       {
+        "id": "gamma",
+        "name": "Gamma work",
+        "state": "shipped",
+        "parent": "alpha",
+        "lastWork": "2025-11-20",
+        "pages": [
+         {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+         {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+         {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+        ]
+       }
+      ],
+      "edges": [
+       {
+        "id": "gamma",
+        "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+       }
+      ]
+     }
+    },
+    "pageSet": [
+     "plans/alpha-b.mdx",
+     "plans/alpha-c.mdx",
+     "plans/alpha-d.mdx",
+     "plans/alpha.mdx",
+     "plans/beta.mdx",
+     "archive/gamma-x.mdx",
+     "archive/gamma.mdx"
+    ],
+    "bucketCopy": null,
+    "named": true
+   },
+   "output": {
+    "version": 1,
+    "runAtMs": 1767225600000,
+    "placed": "2026-01-02",
+    "efforts": [
+     {
+      "id": "alpha",
+      "name": "Alpha work",
+      "state": "active",
+      "pages": [
+       {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+       {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+       {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+       {"id":"plans/alpha.mdx","role":"plan"}
+      ]
+     },
+     {
+      "id": "beta",
+      "name": "Beta work",
+      "state": "quiet",
+      "parent": "alpha",
+      "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+     }
+    ],
+    "earlier": {
+     "entries": [
+      {
+       "id": "gamma",
+       "name": "Gamma work",
+       "state": "shipped",
+       "parent": "alpha",
+       "lastWork": "2025-11-20",
+       "pages": [
+        {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+        {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+       ]
+      }
+     ],
+     "edges": [{"id":"gamma","from":[["archive/gamma-x.mdx","archive/gamma.mdx"]]}]
+    }
+   }
+  },
+  {
+   "name": "a pair whose page sits in another effort is dropped",
+   "group": "core",
+   "input": {
+    "local": {
+     "version": 1,
+     "runAtMs": 1767225600000,
+     "placed": "2026-01-02",
+     "efforts": [
+      {
+       "id": "alpha",
+       "name": "Alpha work",
+       "state": "active",
+       "pages": [
+        {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+        {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+        {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+        {"id":"plans/alpha.mdx","role":"plan"}
+       ]
+      },
+      {
+       "id": "beta",
+       "name": "Beta work",
+       "state": "quiet",
+       "parent": "alpha",
+       "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+      }
+     ],
+     "earlier": {
+      "entries": [
+       {
+        "id": "gamma",
+        "name": "Gamma work",
+        "state": "shipped",
+        "parent": "alpha",
+        "lastWork": "2025-11-20",
+        "pages": [
+         {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+         {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+         {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+        ]
+       }
+      ],
+      "edges": [
+       {
+        "id": "gamma",
+        "from": [
+         ["archive/gamma-r.mdx","archive/gamma.mdx"],
+         ["archive/gamma-x.mdx","archive/gamma-r.mdx"],
+         ["plans/beta.mdx","archive/gamma.mdx"]
+        ]
+       }
+      ]
+     }
+    },
+    "pageSet": [
+     "plans/alpha-b.mdx",
+     "plans/alpha-c.mdx",
+     "plans/alpha-d.mdx",
+     "plans/alpha.mdx",
+     "plans/beta.mdx",
+     "archive/gamma-r.mdx",
+     "archive/gamma-x.mdx",
+     "archive/gamma.mdx"
+    ],
+    "bucketCopy": null,
+    "named": true
+   },
+   "output": {
+    "version": 1,
+    "runAtMs": 1767225600000,
+    "placed": "2026-01-02",
+    "efforts": [
+     {
+      "id": "alpha",
+      "name": "Alpha work",
+      "state": "active",
+      "pages": [
+       {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+       {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+       {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+       {"id":"plans/alpha.mdx","role":"plan"}
+      ]
+     },
+     {
+      "id": "beta",
+      "name": "Beta work",
+      "state": "quiet",
+      "parent": "alpha",
+      "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+     }
+    ],
+    "earlier": {
+     "entries": [
+      {
+       "id": "gamma",
+       "name": "Gamma work",
+       "state": "shipped",
+       "parent": "alpha",
+       "lastWork": "2025-11-20",
+       "pages": [
+        {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+        {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+        {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+       ]
+      }
+     ],
+     "edges": [
+      {
+       "id": "gamma",
+       "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "a derivedFrom that names a page of another effort is dropped: the effort has no page above it",
+   "group": "core",
+   "input": {
+    "local": {
+     "version": 1,
+     "runAtMs": 1767225600000,
+     "placed": "2026-01-02",
+     "efforts": [
+      {
+       "id": "alpha",
+       "name": "Alpha work",
+       "state": "active",
+       "pages": [
+        {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+        {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+        {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/beta.mdx"},
+        {"id":"plans/alpha.mdx","role":"plan"}
+       ]
+      },
+      {
+       "id": "beta",
+       "name": "Beta work",
+       "state": "quiet",
+       "parent": "alpha",
+       "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+      }
+     ],
+     "earlier": {
+      "entries": [
+       {
+        "id": "gamma",
+        "name": "Gamma work",
+        "state": "shipped",
+        "parent": "alpha",
+        "lastWork": "2025-11-20",
+        "pages": [
+         {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+         {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+         {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+        ]
+       }
+      ],
+      "edges": [
+       {
+        "id": "gamma",
+        "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+       }
+      ]
+     }
+    },
+    "pageSet": [
+     "plans/alpha-b.mdx",
+     "plans/alpha-c.mdx",
+     "plans/alpha-d.mdx",
+     "plans/alpha.mdx",
+     "plans/beta.mdx",
+     "archive/gamma-r.mdx",
+     "archive/gamma-x.mdx",
+     "archive/gamma.mdx"
+    ],
+    "bucketCopy": null,
+    "named": true
+   },
+   "output": {
+    "version": 1,
+    "runAtMs": 1767225600000,
+    "placed": "2026-01-02",
+    "efforts": [
+     {
+      "id": "alpha",
+      "name": "Alpha work",
+      "state": "active",
+      "pages": [
+       {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+       {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+       {"id":"plans/alpha-d.mdx","role":"followup"},
+       {"id":"plans/alpha.mdx","role":"plan"}
+      ]
+     },
+     {
+      "id": "beta",
+      "name": "Beta work",
+      "state": "quiet",
+      "parent": "alpha",
+      "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+     }
+    ],
+    "earlier": {
+     "entries": [
+      {
+       "id": "gamma",
+       "name": "Gamma work",
+       "state": "shipped",
+       "parent": "alpha",
+       "lastWork": "2025-11-20",
+       "pages": [
+        {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+        {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+        {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+       ]
+      }
+     ],
+     "edges": [
+      {
+       "id": "gamma",
+       "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "a walk upward stops at the first published page of the same effort, even where the edges cycle",
+   "group": "core",
+   "input": {
+    "local": {
+     "version": 1,
+     "runAtMs": 1767225600000,
+     "placed": "2026-01-02",
+     "efforts": [
+      {
+       "id": "alpha",
+       "name": "Alpha work",
+       "state": "active",
+       "pages": [
+        {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha-d.mdx"},
+        {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+        {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+        {"id":"plans/alpha.mdx","role":"plan"}
+       ]
+      },
+      {
+       "id": "beta",
+       "name": "Beta work",
+       "state": "quiet",
+       "parent": "alpha",
+       "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+      }
+     ],
+     "earlier": {
+      "entries": [
+       {
+        "id": "gamma",
+        "name": "Gamma work",
+        "state": "shipped",
+        "parent": "alpha",
+        "lastWork": "2025-11-20",
+        "pages": [
+         {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+         {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+         {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+        ]
+       }
+      ],
+      "edges": [
+       {
+        "id": "gamma",
+        "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+       }
+      ]
+     }
+    },
+    "pageSet": [
+     "plans/alpha-b.mdx",
+     "plans/alpha-d.mdx",
+     "plans/alpha.mdx",
+     "plans/beta.mdx",
+     "archive/gamma-r.mdx",
+     "archive/gamma-x.mdx",
+     "archive/gamma.mdx"
+    ],
+    "bucketCopy": null,
+    "named": true
+   },
+   "output": {
+    "version": 1,
+    "runAtMs": 1767225600000,
+    "placed": "2026-01-02",
+    "efforts": [
+     {
+      "id": "alpha",
+      "name": "Alpha work",
+      "state": "active",
+      "pages": [
+       {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha-d.mdx"},
+       {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-b.mdx"},
+       {"id":"plans/alpha.mdx","role":"plan"}
+      ]
+     },
+     {
+      "id": "beta",
+      "name": "Beta work",
+      "state": "quiet",
+      "parent": "alpha",
+      "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+     }
+    ],
+    "earlier": {
+     "entries": [
+      {
+       "id": "gamma",
+       "name": "Gamma work",
+       "state": "shipped",
+       "parent": "alpha",
+       "lastWork": "2025-11-20",
+       "pages": [
+        {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+        {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+        {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+       ]
+      }
+     ],
+     "edges": [
+      {
+       "id": "gamma",
+       "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "a walk that meets a page a second time before a published one drops the edge",
+   "group": "core",
+   "input": {
+    "local": {
+     "version": 1,
+     "runAtMs": 1767225600000,
+     "placed": "2026-01-02",
+     "efforts": [
+      {
+       "id": "alpha",
+       "name": "Alpha work",
+       "state": "active",
+       "pages": [
+        {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha-c.mdx"},
+        {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+        {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+        {"id":"plans/alpha.mdx","role":"plan"}
+       ]
+      },
+      {
+       "id": "beta",
+       "name": "Beta work",
+       "state": "quiet",
+       "parent": "alpha",
+       "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+      }
+     ],
+     "earlier": {
+      "entries": [
+       {
+        "id": "gamma",
+        "name": "Gamma work",
+        "state": "shipped",
+        "parent": "alpha",
+        "lastWork": "2025-11-20",
+        "pages": [
+         {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+         {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+         {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+        ]
+       }
+      ],
+      "edges": [
+       {
+        "id": "gamma",
+        "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+       }
+      ]
+     }
+    },
+    "pageSet": [
+     "plans/alpha-d.mdx",
+     "plans/alpha.mdx",
+     "plans/beta.mdx",
+     "archive/gamma-r.mdx",
+     "archive/gamma-x.mdx",
+     "archive/gamma.mdx"
+    ],
+    "bucketCopy": null,
+    "named": true
+   },
+   "output": {
+    "version": 1,
+    "runAtMs": 1767225600000,
+    "placed": "2026-01-02",
+    "efforts": [
+     {
+      "id": "alpha",
+      "name": "Alpha work",
+      "state": "active",
+      "pages": [{"id":"plans/alpha-d.mdx","role":"followup"},{"id":"plans/alpha.mdx","role":"plan"}]
+     },
+     {
+      "id": "beta",
+      "name": "Beta work",
+      "state": "quiet",
+      "parent": "alpha",
+      "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+     }
+    ],
+    "earlier": {
+     "entries": [
+      {
+       "id": "gamma",
+       "name": "Gamma work",
+       "state": "shipped",
+       "parent": "alpha",
+       "lastWork": "2025-11-20",
+       "pages": [
+        {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+        {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+        {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+       ]
+      }
+     ],
+     "edges": [
+      {
+       "id": "gamma",
+       "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "an effort with no published page goes, and the parent of an effort and of an entry that named it",
+   "group": "core",
+   "input": {
+    "local": {
+     "version": 1,
+     "runAtMs": 1767225600000,
+     "placed": "2026-01-02",
+     "efforts": [
+      {
+       "id": "alpha",
+       "name": "Alpha work",
+       "state": "active",
+       "pages": [
+        {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+        {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+        {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+        {"id":"plans/alpha.mdx","role":"plan"}
+       ]
+      },
+      {
+       "id": "beta",
+       "name": "Beta work",
+       "state": "quiet",
+       "parent": "alpha",
+       "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+      }
+     ],
+     "earlier": {
+      "entries": [
+       {
+        "id": "gamma",
+        "name": "Gamma work",
+        "state": "shipped",
+        "parent": "alpha",
+        "lastWork": "2025-11-20",
+        "pages": [
+         {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+         {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+         {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+        ]
+       }
+      ],
+      "edges": [
+       {
+        "id": "gamma",
+        "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+       }
+      ]
+     }
+    },
+    "pageSet": ["plans/beta.mdx","archive/gamma-r.mdx","archive/gamma-x.mdx","archive/gamma.mdx"],
+    "bucketCopy": null,
+    "named": true
+   },
+   "output": {
+    "version": 1,
+    "runAtMs": 1767225600000,
+    "placed": "2026-01-02",
+    "efforts": [{"id":"beta","name":"Beta work","state":"quiet","pages":[{"id":"plans/beta.mdx","role":"plan"}]}],
+    "earlier": {
+     "entries": [
+      {
+       "id": "gamma",
+       "name": "Gamma work",
+       "state": "shipped",
+       "lastWork": "2025-11-20",
+       "pages": [
+        {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+        {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+        {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+       ]
+      }
+     ],
+     "edges": [
+      {
+       "id": "gamma",
+       "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "a living effort with no published page goes while its entry with one stays: an earlier effort on the pod",
+   "group": "core",
+   "input": {
+    "local": {
+     "version": 1,
+     "runAtMs": 1767225600000,
+     "placed": "2026-01-02",
+     "efforts": [
+      {
+       "id": "alpha",
+       "name": "Alpha work",
+       "state": "active",
+       "pages": [
+        {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+        {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+        {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+        {"id":"plans/alpha.mdx","role":"plan"}
+       ]
+      },
+      {
+       "id": "beta",
+       "name": "Beta work",
+       "state": "quiet",
+       "parent": "alpha",
+       "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+      },
+      {"id":"delta","name":"Delta work","state":"cooling","pages":[{"id":"plans/delta.mdx","role":"plan"}]}
+     ],
+     "earlier": {
+      "entries": [
+       {
+        "id": "delta",
+        "name": "Delta work",
+        "state": "cooling",
+        "lastWork": "2025-10-01",
+        "pages": [{"id":"archive/delta-old.mdx","role":"report","source":"map"}]
+       },
+       {
+        "id": "gamma",
+        "name": "Gamma work",
+        "state": "shipped",
+        "parent": "alpha",
+        "lastWork": "2025-11-20",
+        "pages": [
+         {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+         {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+         {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+        ]
+       }
+      ],
+      "edges": [
+       {
+        "id": "gamma",
+        "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+       }
+      ]
+     }
+    },
+    "pageSet": [
+     "plans/alpha-b.mdx",
+     "plans/alpha-c.mdx",
+     "plans/alpha-d.mdx",
+     "plans/alpha.mdx",
+     "plans/beta.mdx",
+     "archive/gamma-r.mdx",
+     "archive/gamma-x.mdx",
+     "archive/gamma.mdx",
+     "archive/delta-old.mdx"
+    ],
+    "bucketCopy": null,
+    "named": true
+   },
+   "output": {
+    "version": 1,
+    "runAtMs": 1767225600000,
+    "placed": "2026-01-02",
+    "efforts": [
+     {
+      "id": "alpha",
+      "name": "Alpha work",
+      "state": "active",
+      "pages": [
+       {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+       {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+       {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+       {"id":"plans/alpha.mdx","role":"plan"}
+      ]
+     },
+     {
+      "id": "beta",
+      "name": "Beta work",
+      "state": "quiet",
+      "parent": "alpha",
+      "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+     }
+    ],
+    "earlier": {
+     "entries": [
+      {
+       "id": "delta",
+       "name": "Delta work",
+       "state": "cooling",
+       "lastWork": "2025-10-01",
+       "pages": [{"id":"archive/delta-old.mdx","role":"report","source":"map"}]
+      },
+      {
+       "id": "gamma",
+       "name": "Gamma work",
+       "state": "shipped",
+       "parent": "alpha",
+       "lastWork": "2025-11-20",
+       "pages": [
+        {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+        {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+        {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+       ]
+      }
+     ],
+     "edges": [
+      {
+       "id": "gamma",
+       "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "an edges record left with no pair goes",
+   "group": "core",
+   "input": {
+    "local": {
+     "version": 1,
+     "runAtMs": 1767225600000,
+     "placed": "2026-01-02",
+     "efforts": [
+      {
+       "id": "alpha",
+       "name": "Alpha work",
+       "state": "active",
+       "pages": [
+        {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+        {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+        {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+        {"id":"plans/alpha.mdx","role":"plan"}
+       ]
+      },
+      {
+       "id": "beta",
+       "name": "Beta work",
+       "state": "quiet",
+       "parent": "alpha",
+       "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+      }
+     ],
+     "earlier": {
+      "entries": [
+       {
+        "id": "gamma",
+        "name": "Gamma work",
+        "state": "shipped",
+        "parent": "alpha",
+        "lastWork": "2025-11-20",
+        "pages": [
+         {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+         {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+         {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+        ]
+       }
+      ],
+      "edges": [
+       {
+        "id": "gamma",
+        "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+       }
+      ]
+     }
+    },
+    "pageSet": [
+     "plans/alpha-b.mdx",
+     "plans/alpha-c.mdx",
+     "plans/alpha-d.mdx",
+     "plans/alpha.mdx",
+     "plans/beta.mdx",
+     "archive/gamma.mdx"
+    ],
+    "bucketCopy": null,
+    "named": true
+   },
+   "output": {
+    "version": 1,
+    "runAtMs": 1767225600000,
+    "placed": "2026-01-02",
+    "efforts": [
+     {
+      "id": "alpha",
+      "name": "Alpha work",
+      "state": "active",
+      "pages": [
+       {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+       {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+       {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+       {"id":"plans/alpha.mdx","role":"plan"}
+      ]
+     },
+     {
+      "id": "beta",
+      "name": "Beta work",
+      "state": "quiet",
+      "parent": "alpha",
+      "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+     }
+    ],
+    "earlier": {
+     "entries": [
+      {
+       "id": "gamma",
+       "name": "Gamma work",
+       "state": "shipped",
+       "parent": "alpha",
+       "lastWork": "2025-11-20",
+       "pages": [{"id":"archive/gamma.mdx","role":"plan","source":"map"}]
+      }
+     ],
+     "edges": []
+    }
+   }
+  },
+  {
+   "name": "a page whose own object name has a scanner finding is not kept, though it is in the bucket (--tillat-ident)",
+   "group": "core",
+   "input": {
+    "local": {
+     "version": 1,
+     "runAtMs": 1767225600000,
+     "placed": "2026-01-02",
+     "efforts": [
+      {
+       "id": "alpha",
+       "name": "Alpha work",
+       "state": "active",
+       "pages": [
+        {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+        {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+        {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+        {"id":"plans/alpha.mdx","role":"plan"}
+       ]
+      },
+      {
+       "id": "beta",
+       "name": "Beta work",
+       "state": "quiet",
+       "parent": "alpha",
+       "pages": [
+        {"id":"plans/beta.mdx","role":"plan"},
+        {"id":"plans/beta-Z999999-notat.mdx","role":"report","derivedFrom":"plans/beta.mdx"}
+       ]
+      }
+     ],
+     "earlier": {
+      "entries": [
+       {
+        "id": "gamma",
+        "name": "Gamma work",
+        "state": "shipped",
+        "parent": "alpha",
+        "lastWork": "2025-11-20",
+        "pages": [
+         {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+         {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+         {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+        ]
+       }
+      ],
+      "edges": [
+       {
+        "id": "gamma",
+        "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+       }
+      ]
+     }
+    },
+    "pageSet": [
+     "plans/alpha-b.mdx",
+     "plans/alpha-c.mdx",
+     "plans/alpha-d.mdx",
+     "plans/alpha.mdx",
+     "plans/beta.mdx",
+     "archive/gamma-r.mdx",
+     "archive/gamma-x.mdx",
+     "archive/gamma.mdx",
+     "plans/beta-Z999999-notat.mdx"
+    ],
+    "scannerFindings": ["plans/beta-Z999999-notat.mdx"],
+    "bucketCopy": null,
+    "named": true
+   },
+   "output": {
+    "version": 1,
+    "runAtMs": 1767225600000,
+    "placed": "2026-01-02",
+    "efforts": [
+     {
+      "id": "alpha",
+      "name": "Alpha work",
+      "state": "active",
+      "pages": [
+       {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+       {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+       {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+       {"id":"plans/alpha.mdx","role":"plan"}
+      ]
+     },
+     {
+      "id": "beta",
+      "name": "Beta work",
+      "state": "quiet",
+      "parent": "alpha",
+      "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+     }
+    ],
+    "earlier": {
+     "entries": [
+      {
+       "id": "gamma",
+       "name": "Gamma work",
+       "state": "shipped",
+       "parent": "alpha",
+       "lastWork": "2025-11-20",
+       "pages": [
+        {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+        {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+        {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+       ]
+      }
+     ],
+     "edges": [
+      {
+       "id": "gamma",
+       "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "paths are compared in NFC and written as the bucket names the object",
+   "group": "core",
+   "input": {
+    "local": {
+     "version": 1,
+     "runAtMs": 1767225600000,
+     "placed": "2026-01-02",
+     "efforts": [
+      {
+       "id": "alpha",
+       "name": "Alpha work",
+       "state": "active",
+       "pages": [
+        {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+        {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+        {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+        {"id":"plans/alpha.mdx","role":"plan"}
+       ]
+      },
+      {
+       "id": "beta",
+       "name": "Beta work",
+       "state": "quiet",
+       "parent": "alpha",
+       "pages": [
+        {"id":"plans/beta.mdx","role":"plan"},
+        {"id":"plans/blåbær.mdx","role":"report","derivedFrom":"plans/beta.mdx"}
+       ]
+      }
+     ],
+     "earlier": {
+      "entries": [
+       {
+        "id": "gamma",
+        "name": "Gamma work",
+        "state": "shipped",
+        "parent": "alpha",
+        "lastWork": "2025-11-20",
+        "pages": [
+         {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+         {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+         {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+        ]
+       }
+      ],
+      "edges": [
+       {
+        "id": "gamma",
+        "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+       }
+      ]
+     }
+    },
+    "pageSet": [
+     "plans/alpha-b.mdx",
+     "plans/alpha-c.mdx",
+     "plans/alpha-d.mdx",
+     "plans/alpha.mdx",
+     "plans/beta.mdx",
+     "archive/gamma-r.mdx",
+     "archive/gamma-x.mdx",
+     "archive/gamma.mdx",
+     "plans/blåbær.mdx"
+    ],
+    "bucketCopy": null,
+    "named": true
+   },
+   "output": {
+    "version": 1,
+    "runAtMs": 1767225600000,
+    "placed": "2026-01-02",
+    "efforts": [
+     {
+      "id": "alpha",
+      "name": "Alpha work",
+      "state": "active",
+      "pages": [
+       {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+       {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+       {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+       {"id":"plans/alpha.mdx","role":"plan"}
+      ]
+     },
+     {
+      "id": "beta",
+      "name": "Beta work",
+      "state": "quiet",
+      "parent": "alpha",
+      "pages": [
+       {"id":"plans/beta.mdx","role":"plan"},
+       {"id":"plans/blåbær.mdx","role":"report","derivedFrom":"plans/beta.mdx"}
+      ]
+     }
+    ],
+    "earlier": {
+     "entries": [
+      {
+       "id": "gamma",
+       "name": "Gamma work",
+       "state": "shipped",
+       "parent": "alpha",
+       "lastWork": "2025-11-20",
+       "pages": [
+        {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+        {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+        {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+       ]
+      }
+     ],
+     "edges": [
+      {
+       "id": "gamma",
+       "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "--fjern of one page: its page goes and the edge below it moves up",
+   "group": "core",
+   "kind": "fjern",
+   "input": {
+    "bucketCopy": {
+     "version": 1,
+     "runAtMs": 1767225600000,
+     "placed": "2026-01-02",
+     "efforts": [
+      {
+       "id": "alpha",
+       "name": "Alpha work",
+       "state": "active",
+       "pages": [
+        {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+        {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+        {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+        {"id":"plans/alpha.mdx","role":"plan"}
+       ]
+      },
+      {
+       "id": "beta",
+       "name": "Beta work",
+       "state": "quiet",
+       "parent": "alpha",
+       "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+      }
+     ],
+     "earlier": {
+      "entries": [
+       {
+        "id": "gamma",
+        "name": "Gamma work",
+        "state": "shipped",
+        "parent": "alpha",
+        "lastWork": "2025-11-20",
+        "pages": [
+         {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+         {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+         {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+        ]
+       }
+      ],
+      "edges": [
+       {
+        "id": "gamma",
+        "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+       }
+      ]
+     }
+    },
+    "deleted": ["plans/alpha-c.mdx"]
+   },
+   "output": {
+    "version": 1,
+    "runAtMs": 1767225600000,
+    "placed": "2026-01-02",
+    "efforts": [
+     {
+      "id": "alpha",
+      "name": "Alpha work",
+      "state": "active",
+      "pages": [
+       {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+       {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-b.mdx"},
+       {"id":"plans/alpha.mdx","role":"plan"}
+      ]
+     },
+     {
+      "id": "beta",
+      "name": "Beta work",
+      "state": "quiet",
+      "parent": "alpha",
+      "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+     }
+    ],
+    "earlier": {
+     "entries": [
+      {
+       "id": "gamma",
+       "name": "Gamma work",
+       "state": "shipped",
+       "parent": "alpha",
+       "lastWork": "2025-11-20",
+       "pages": [
+        {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+        {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+        {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+       ]
+      }
+     ],
+     "edges": [
+      {
+       "id": "gamma",
+       "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "--fjern of every page in the file: the file is deleted",
+   "group": "core",
+   "kind": "fjern",
+   "input": {
+    "bucketCopy": {
+     "version": 1,
+     "runAtMs": 1767225600000,
+     "placed": "2026-01-02",
+     "efforts": [
+      {
+       "id": "alpha",
+       "name": "Alpha work",
+       "state": "active",
+       "pages": [
+        {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+        {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+        {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+        {"id":"plans/alpha.mdx","role":"plan"}
+       ]
+      },
+      {
+       "id": "beta",
+       "name": "Beta work",
+       "state": "quiet",
+       "parent": "alpha",
+       "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+      }
+     ],
+     "earlier": {
+      "entries": [
+       {
+        "id": "gamma",
+        "name": "Gamma work",
+        "state": "shipped",
+        "parent": "alpha",
+        "lastWork": "2025-11-20",
+        "pages": [
+         {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+         {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+         {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+        ]
+       }
+      ],
+      "edges": [
+       {
+        "id": "gamma",
+        "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+       }
+      ]
+     }
+    },
+    "deleted": [
+     "plans/alpha-b.mdx",
+     "plans/alpha-c.mdx",
+     "plans/alpha-d.mdx",
+     "plans/alpha.mdx",
+     "plans/beta.mdx",
+     "archive/gamma-r.mdx",
+     "archive/gamma-x.mdx",
+     "archive/gamma.mdx"
+    ]
+   },
+   "output": null
+  },
+  {
+   "name": "--fjern of a page the file does not name: the file is unchanged, so nothing is uploaded",
+   "group": "core",
+   "kind": "fjern",
+   "input": {
+    "bucketCopy": {
+     "version": 1,
+     "runAtMs": 1767225600000,
+     "placed": "2026-01-02",
+     "efforts": [
+      {
+       "id": "alpha",
+       "name": "Alpha work",
+       "state": "active",
+       "pages": [
+        {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+        {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+        {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+        {"id":"plans/alpha.mdx","role":"plan"}
+       ]
+      },
+      {
+       "id": "beta",
+       "name": "Beta work",
+       "state": "quiet",
+       "parent": "alpha",
+       "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+      }
+     ],
+     "earlier": {
+      "entries": [
+       {
+        "id": "gamma",
+        "name": "Gamma work",
+        "state": "shipped",
+        "parent": "alpha",
+        "lastWork": "2025-11-20",
+        "pages": [
+         {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+         {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+         {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+        ]
+       }
+      ],
+      "edges": [
+       {
+        "id": "gamma",
+        "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+       }
+      ]
+     }
+    },
+    "deleted": ["plans/other.mdx"]
+   },
+   "output": {
+    "version": 1,
+    "runAtMs": 1767225600000,
+    "placed": "2026-01-02",
+    "efforts": [
+     {
+      "id": "alpha",
+      "name": "Alpha work",
+      "state": "active",
+      "pages": [
+       {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+       {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+       {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+       {"id":"plans/alpha.mdx","role":"plan"}
+      ]
+     },
+     {
+      "id": "beta",
+      "name": "Beta work",
+      "state": "quiet",
+      "parent": "alpha",
+      "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+     }
+    ],
+    "earlier": {
+     "entries": [
+      {
+       "id": "gamma",
+       "name": "Gamma work",
+       "state": "shipped",
+       "parent": "alpha",
+       "lastWork": "2025-11-20",
+       "pages": [
+        {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+        {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+        {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+       ]
+      }
+     ],
+     "edges": [
+      {
+       "id": "gamma",
+       "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "an effort the bucket's copy lacks is held back in a run that did not name the file",
+   "group": "o2-step-3",
+   "input": {
+    "local": {
+     "version": 1,
+     "runAtMs": 1767225600000,
+     "placed": "2026-01-02",
+     "efforts": [
+      {
+       "id": "alpha",
+       "name": "Alpha work",
+       "state": "active",
+       "pages": [
+        {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+        {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+        {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+        {"id":"plans/alpha.mdx","role":"plan"}
+       ]
+      },
+      {
+       "id": "beta",
+       "name": "Beta work",
+       "state": "quiet",
+       "parent": "alpha",
+       "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+      },
+      {
+       "id": "epsilon",
+       "name": "Epsilon work",
+       "state": "active",
+       "pages": [{"id":"plans/epsilon.mdx","role":"plan"}]
+      }
+     ],
+     "earlier": {
+      "entries": [
+       {
+        "id": "gamma",
+        "name": "Gamma work",
+        "state": "shipped",
+        "parent": "alpha",
+        "lastWork": "2025-11-20",
+        "pages": [
+         {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+         {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+         {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+        ]
+       }
+      ],
+      "edges": [
+       {
+        "id": "gamma",
+        "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+       }
+      ]
+     }
+    },
+    "pageSet": [
+     "plans/alpha-b.mdx",
+     "plans/alpha-c.mdx",
+     "plans/alpha-d.mdx",
+     "plans/alpha.mdx",
+     "plans/beta.mdx",
+     "archive/gamma-r.mdx",
+     "archive/gamma-x.mdx",
+     "archive/gamma.mdx",
+     "plans/epsilon.mdx"
+    ],
+    "bucketCopy": {
+     "version": 1,
+     "runAtMs": 1767225600000,
+     "placed": "2026-01-02",
+     "efforts": [
+      {
+       "id": "alpha",
+       "name": "Alpha work",
+       "state": "active",
+       "pages": [
+        {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+        {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+        {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+        {"id":"plans/alpha.mdx","role":"plan"}
+       ]
+      },
+      {
+       "id": "beta",
+       "name": "Beta work",
+       "state": "quiet",
+       "parent": "alpha",
+       "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+      }
+     ],
+     "earlier": {
+      "entries": [
+       {
+        "id": "gamma",
+        "name": "Gamma work",
+        "state": "shipped",
+        "parent": "alpha",
+        "lastWork": "2025-11-20",
+        "pages": [
+         {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+         {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+         {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+        ]
+       }
+      ],
+      "edges": [
+       {
+        "id": "gamma",
+        "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+       }
+      ]
+     }
+    },
+    "named": false
+   },
+   "output": {
+    "version": 1,
+    "runAtMs": 1767225600000,
+    "placed": "2026-01-02",
+    "efforts": [
+     {
+      "id": "alpha",
+      "name": "Alpha work",
+      "state": "active",
+      "pages": [
+       {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+       {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+       {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+       {"id":"plans/alpha.mdx","role":"plan"}
+      ]
+     },
+     {
+      "id": "beta",
+      "name": "Beta work",
+      "state": "quiet",
+      "parent": "alpha",
+      "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+     }
+    ],
+    "earlier": {
+     "entries": [
+      {
+       "id": "gamma",
+       "name": "Gamma work",
+       "state": "shipped",
+       "parent": "alpha",
+       "lastWork": "2025-11-20",
+       "pages": [
+        {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+        {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+        {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+       ]
+      }
+     ],
+     "edges": [
+      {
+       "id": "gamma",
+       "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "a new effort goes up when the file is named (step 3 is skipped)",
+   "group": "core",
+   "input": {
+    "local": {
+     "version": 1,
+     "runAtMs": 1767225600000,
+     "placed": "2026-01-02",
+     "efforts": [
+      {
+       "id": "alpha",
+       "name": "Alpha work",
+       "state": "active",
+       "pages": [
+        {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+        {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+        {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+        {"id":"plans/alpha.mdx","role":"plan"}
+       ]
+      },
+      {
+       "id": "beta",
+       "name": "Beta work",
+       "state": "quiet",
+       "parent": "alpha",
+       "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+      },
+      {
+       "id": "epsilon",
+       "name": "Epsilon work",
+       "state": "active",
+       "pages": [{"id":"plans/epsilon.mdx","role":"plan"}]
+      }
+     ],
+     "earlier": {
+      "entries": [
+       {
+        "id": "gamma",
+        "name": "Gamma work",
+        "state": "shipped",
+        "parent": "alpha",
+        "lastWork": "2025-11-20",
+        "pages": [
+         {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+         {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+         {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+        ]
+       }
+      ],
+      "edges": [
+       {
+        "id": "gamma",
+        "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+       }
+      ]
+     }
+    },
+    "pageSet": [
+     "plans/alpha-b.mdx",
+     "plans/alpha-c.mdx",
+     "plans/alpha-d.mdx",
+     "plans/alpha.mdx",
+     "plans/beta.mdx",
+     "archive/gamma-r.mdx",
+     "archive/gamma-x.mdx",
+     "archive/gamma.mdx",
+     "plans/epsilon.mdx"
+    ],
+    "bucketCopy": {
+     "version": 1,
+     "runAtMs": 1767225600000,
+     "placed": "2026-01-02",
+     "efforts": [
+      {
+       "id": "alpha",
+       "name": "Alpha work",
+       "state": "active",
+       "pages": [
+        {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+        {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+        {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+        {"id":"plans/alpha.mdx","role":"plan"}
+       ]
+      },
+      {
+       "id": "beta",
+       "name": "Beta work",
+       "state": "quiet",
+       "parent": "alpha",
+       "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+      }
+     ],
+     "earlier": {
+      "entries": [
+       {
+        "id": "gamma",
+        "name": "Gamma work",
+        "state": "shipped",
+        "parent": "alpha",
+        "lastWork": "2025-11-20",
+        "pages": [
+         {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+         {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+         {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+        ]
+       }
+      ],
+      "edges": [
+       {
+        "id": "gamma",
+        "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+       }
+      ]
+     }
+    },
+    "named": true
+   },
+   "output": {
+    "version": 1,
+    "runAtMs": 1767225600000,
+    "placed": "2026-01-02",
+    "efforts": [
+     {
+      "id": "alpha",
+      "name": "Alpha work",
+      "state": "active",
+      "pages": [
+       {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+       {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+       {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+       {"id":"plans/alpha.mdx","role":"plan"}
+      ]
+     },
+     {
+      "id": "beta",
+      "name": "Beta work",
+      "state": "quiet",
+      "parent": "alpha",
+      "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+     },
+     {
+      "id": "epsilon",
+      "name": "Epsilon work",
+      "state": "active",
+      "pages": [{"id":"plans/epsilon.mdx","role":"plan"}]
+     }
+    ],
+    "earlier": {
+     "entries": [
+      {
+       "id": "gamma",
+       "name": "Gamma work",
+       "state": "shipped",
+       "parent": "alpha",
+       "lastWork": "2025-11-20",
+       "pages": [
+        {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+        {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+        {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+       ]
+      }
+     ],
+     "edges": [
+      {
+       "id": "gamma",
+       "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "an effort whose name differs keeps the name the bucket's copy has",
+   "group": "o2-step-3",
+   "input": {
+    "local": {
+     "version": 1,
+     "runAtMs": 1767225600000,
+     "placed": "2026-01-02",
+     "efforts": [
+      {
+       "id": "alpha",
+       "name": "Alpha work, renamed",
+       "state": "active",
+       "pages": [
+        {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+        {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+        {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+        {"id":"plans/alpha.mdx","role":"plan"}
+       ]
+      },
+      {
+       "id": "beta",
+       "name": "Beta work",
+       "state": "quiet",
+       "parent": "alpha",
+       "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+      }
+     ],
+     "earlier": {
+      "entries": [
+       {
+        "id": "gamma",
+        "name": "Gamma work",
+        "state": "shipped",
+        "parent": "alpha",
+        "lastWork": "2025-11-20",
+        "pages": [
+         {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+         {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+         {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+        ]
+       }
+      ],
+      "edges": [
+       {
+        "id": "gamma",
+        "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+       }
+      ]
+     }
+    },
+    "pageSet": [
+     "plans/alpha-b.mdx",
+     "plans/alpha-c.mdx",
+     "plans/alpha-d.mdx",
+     "plans/alpha.mdx",
+     "plans/beta.mdx",
+     "archive/gamma-r.mdx",
+     "archive/gamma-x.mdx",
+     "archive/gamma.mdx"
+    ],
+    "bucketCopy": {
+     "version": 1,
+     "runAtMs": 1767225600000,
+     "placed": "2026-01-02",
+     "efforts": [
+      {
+       "id": "alpha",
+       "name": "Alpha work",
+       "state": "active",
+       "pages": [
+        {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+        {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+        {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+        {"id":"plans/alpha.mdx","role":"plan"}
+       ]
+      },
+      {
+       "id": "beta",
+       "name": "Beta work",
+       "state": "quiet",
+       "parent": "alpha",
+       "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+      }
+     ],
+     "earlier": {
+      "entries": [
+       {
+        "id": "gamma",
+        "name": "Gamma work",
+        "state": "shipped",
+        "parent": "alpha",
+        "lastWork": "2025-11-20",
+        "pages": [
+         {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+         {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+         {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+        ]
+       }
+      ],
+      "edges": [
+       {
+        "id": "gamma",
+        "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+       }
+      ]
+     }
+    },
+    "named": false
+   },
+   "output": {
+    "version": 1,
+    "runAtMs": 1767225600000,
+    "placed": "2026-01-02",
+    "efforts": [
+     {
+      "id": "alpha",
+      "name": "Alpha work",
+      "state": "active",
+      "pages": [
+       {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+       {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+       {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+       {"id":"plans/alpha.mdx","role":"plan"}
+      ]
+     },
+     {
+      "id": "beta",
+      "name": "Beta work",
+      "state": "quiet",
+      "parent": "alpha",
+      "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+     }
+    ],
+    "earlier": {
+     "entries": [
+      {
+       "id": "gamma",
+       "name": "Gamma work",
+       "state": "shipped",
+       "parent": "alpha",
+       "lastWork": "2025-11-20",
+       "pages": [
+        {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+        {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+        {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+       ]
+      }
+     ],
+     "edges": [
+      {
+       "id": "gamma",
+       "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "an effort that left the map and came back as an entry is not new, and keeps the copy's effort's name",
+   "group": "o2-step-3",
+   "input": {
+    "local": {
+     "version": 1,
+     "runAtMs": 1767225600000,
+     "placed": "2026-01-02",
+     "efforts": [
+      {
+       "id": "alpha",
+       "name": "Alpha work",
+       "state": "active",
+       "pages": [
+        {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+        {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+        {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+        {"id":"plans/alpha.mdx","role":"plan"}
+       ]
+      }
+     ],
+     "earlier": {
+      "entries": [
+       {
+        "id": "beta",
+        "name": "Beta work, earlier",
+        "state": "quiet",
+        "parent": "alpha",
+        "lastWork": "2025-12-01",
+        "pages": [{"id":"plans/beta.mdx","role":"plan","source":"map"}]
+       },
+       {
+        "id": "gamma",
+        "name": "Gamma work",
+        "state": "shipped",
+        "parent": "alpha",
+        "lastWork": "2025-11-20",
+        "pages": [
+         {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+         {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+         {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+        ]
+       }
+      ],
+      "edges": [
+       {
+        "id": "gamma",
+        "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+       }
+      ]
+     }
+    },
+    "pageSet": [
+     "plans/alpha-b.mdx",
+     "plans/alpha-c.mdx",
+     "plans/alpha-d.mdx",
+     "plans/alpha.mdx",
+     "plans/beta.mdx",
+     "archive/gamma-r.mdx",
+     "archive/gamma-x.mdx",
+     "archive/gamma.mdx"
+    ],
+    "bucketCopy": {
+     "version": 1,
+     "runAtMs": 1767225600000,
+     "placed": "2026-01-02",
+     "efforts": [
+      {
+       "id": "alpha",
+       "name": "Alpha work",
+       "state": "active",
+       "pages": [
+        {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+        {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+        {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+        {"id":"plans/alpha.mdx","role":"plan"}
+       ]
+      },
+      {
+       "id": "beta",
+       "name": "Beta work",
+       "state": "quiet",
+       "parent": "alpha",
+       "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+      }
+     ],
+     "earlier": {
+      "entries": [
+       {
+        "id": "gamma",
+        "name": "Gamma work",
+        "state": "shipped",
+        "parent": "alpha",
+        "lastWork": "2025-11-20",
+        "pages": [
+         {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+         {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+         {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+        ]
+       }
+      ],
+      "edges": [
+       {
+        "id": "gamma",
+        "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+       }
+      ]
+     }
+    },
+    "named": false
+   },
+   "output": {
+    "version": 1,
+    "runAtMs": 1767225600000,
+    "placed": "2026-01-02",
+    "efforts": [
+     {
+      "id": "alpha",
+      "name": "Alpha work",
+      "state": "active",
+      "pages": [
+       {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+       {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+       {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+       {"id":"plans/alpha.mdx","role":"plan"}
+      ]
+     }
+    ],
+    "earlier": {
+     "entries": [
+      {
+       "id": "beta",
+       "name": "Beta work",
+       "state": "quiet",
+       "parent": "alpha",
+       "lastWork": "2025-12-01",
+       "pages": [{"id":"plans/beta.mdx","role":"plan","source":"map"}]
+      },
+      {
+       "id": "gamma",
+       "name": "Gamma work",
+       "state": "shipped",
+       "parent": "alpha",
+       "lastWork": "2025-11-20",
+       "pages": [
+        {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+        {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+        {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+       ]
+      }
+     ],
+     "edges": [
+      {
+       "id": "gamma",
+       "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "an effort the copy lost (no published page for a while) is new again; the parents naming it go",
+   "group": "o2-step-3",
+   "input": {
+    "local": {
+     "version": 1,
+     "runAtMs": 1767225600000,
+     "placed": "2026-01-02",
+     "efforts": [
+      {
+       "id": "alpha",
+       "name": "Alpha work",
+       "state": "active",
+       "pages": [
+        {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+        {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+        {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+        {"id":"plans/alpha.mdx","role":"plan"}
+       ]
+      },
+      {
+       "id": "beta",
+       "name": "Beta work",
+       "state": "quiet",
+       "parent": "alpha",
+       "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+      }
+     ],
+     "earlier": {
+      "entries": [
+       {
+        "id": "gamma",
+        "name": "Gamma work",
+        "state": "shipped",
+        "parent": "alpha",
+        "lastWork": "2025-11-20",
+        "pages": [
+         {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+         {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+         {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+        ]
+       }
+      ],
+      "edges": [
+       {
+        "id": "gamma",
+        "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+       }
+      ]
+     }
+    },
+    "pageSet": [
+     "plans/alpha-b.mdx",
+     "plans/alpha-c.mdx",
+     "plans/alpha-d.mdx",
+     "plans/alpha.mdx",
+     "plans/beta.mdx",
+     "archive/gamma-r.mdx",
+     "archive/gamma-x.mdx",
+     "archive/gamma.mdx"
+    ],
+    "bucketCopy": {
+     "version": 1,
+     "runAtMs": 1767225600000,
+     "placed": "2026-01-02",
+     "efforts": [{"id":"beta","name":"Beta work","state":"quiet","pages":[{"id":"plans/beta.mdx","role":"plan"}]}],
+     "earlier": {
+      "entries": [
+       {
+        "id": "gamma",
+        "name": "Gamma work",
+        "state": "shipped",
+        "lastWork": "2025-11-20",
+        "pages": [
+         {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+         {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+         {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+        ]
+       }
+      ],
+      "edges": [
+       {
+        "id": "gamma",
+        "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+       }
+      ]
+     }
+    },
+    "named": false
+   },
+   "output": {
+    "version": 1,
+    "runAtMs": 1767225600000,
+    "placed": "2026-01-02",
+    "efforts": [{"id":"beta","name":"Beta work","state":"quiet","pages":[{"id":"plans/beta.mdx","role":"plan"}]}],
+    "earlier": {
+     "entries": [
+      {
+       "id": "gamma",
+       "name": "Gamma work",
+       "state": "shipped",
+       "lastWork": "2025-11-20",
+       "pages": [
+        {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+        {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+        {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+       ]
+      }
+     ],
+     "edges": [
+      {
+       "id": "gamma",
+       "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "a bucket copy that does not parse: a run that did not name the file uploads none",
+   "group": "o2-step-3",
+   "input": {
+    "local": {
+     "version": 1,
+     "runAtMs": 1767225600000,
+     "placed": "2026-01-02",
+     "efforts": [
+      {
+       "id": "alpha",
+       "name": "Alpha work",
+       "state": "active",
+       "pages": [
+        {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+        {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+        {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+        {"id":"plans/alpha.mdx","role":"plan"}
+       ]
+      },
+      {
+       "id": "beta",
+       "name": "Beta work",
+       "state": "quiet",
+       "parent": "alpha",
+       "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+      }
+     ],
+     "earlier": {
+      "entries": [
+       {
+        "id": "gamma",
+        "name": "Gamma work",
+        "state": "shipped",
+        "parent": "alpha",
+        "lastWork": "2025-11-20",
+        "pages": [
+         {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+         {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+         {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+        ]
+       }
+      ],
+      "edges": [
+       {
+        "id": "gamma",
+        "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+       }
+      ]
+     }
+    },
+    "pageSet": [
+     "plans/alpha-b.mdx",
+     "plans/alpha-c.mdx",
+     "plans/alpha-d.mdx",
+     "plans/alpha.mdx",
+     "plans/beta.mdx",
+     "archive/gamma-r.mdx",
+     "archive/gamma-x.mdx",
+     "archive/gamma.mdx"
+    ],
+    "bucketCopyText": "{\"version\": 1,",
+    "named": false
+   },
+   "output": null
+  }
+ ],
+ "check": [
+  {
+   "name": "a file that keeps every rule",
+   "group": "core",
+   "input": {
+    "file": {
+     "version": 1,
+     "runAtMs": 1767225600000,
+     "placed": "2026-01-02",
+     "efforts": [
+      {
+       "id": "alpha",
+       "name": "Alpha work",
+       "state": "active",
+       "pages": [
+        {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+        {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+        {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+        {"id":"plans/alpha.mdx","role":"plan"}
+       ]
+      },
+      {
+       "id": "beta",
+       "name": "Beta work",
+       "state": "quiet",
+       "parent": "alpha",
+       "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+      }
+     ],
+     "earlier": {
+      "entries": [
+       {
+        "id": "gamma",
+        "name": "Gamma work",
+        "state": "shipped",
+        "parent": "alpha",
+        "lastWork": "2025-11-20",
+        "pages": [
+         {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+         {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+         {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+        ]
+       }
+      ],
+      "edges": [
+       {
+        "id": "gamma",
+        "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+       }
+      ]
+     }
+    },
+    "pageSet": [
+     "plans/alpha-b.mdx",
+     "plans/alpha-c.mdx",
+     "plans/alpha-d.mdx",
+     "plans/alpha.mdx",
+     "plans/beta.mdx",
+     "archive/gamma-r.mdx",
+     "archive/gamma-x.mdx",
+     "archive/gamma.mdx"
+    ],
+    "bucketCopy": null,
+    "named": true
+   },
+   "refusedBy": null
+  },
+  {
+   "name": "a page id outside the bucket's page set",
+   "group": "core",
+   "input": {
+    "file": {
+     "version": 1,
+     "runAtMs": 1767225600000,
+     "placed": "2026-01-02",
+     "efforts": [
+      {
+       "id": "alpha",
+       "name": "Alpha work",
+       "state": "active",
+       "pages": [
+        {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+        {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+        {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+        {"id":"plans/alpha.mdx","role":"plan"}
+       ]
+      },
+      {
+       "id": "beta",
+       "name": "Beta work",
+       "state": "quiet",
+       "parent": "alpha",
+       "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+      }
+     ],
+     "earlier": {
+      "entries": [
+       {
+        "id": "gamma",
+        "name": "Gamma work",
+        "state": "shipped",
+        "parent": "alpha",
+        "lastWork": "2025-11-20",
+        "pages": [
+         {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+         {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+         {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+        ]
+       }
+      ],
+      "edges": [
+       {
+        "id": "gamma",
+        "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+       }
+      ]
+     }
+    },
+    "pageSet": [
+     "plans/alpha-b.mdx",
+     "plans/alpha-c.mdx",
+     "plans/alpha-d.mdx",
+     "plans/alpha.mdx",
+     "archive/gamma-r.mdx",
+     "archive/gamma-x.mdx",
+     "archive/gamma.mdx"
+    ],
+    "bucketCopy": null,
+    "named": true
+   },
+   "refusedBy": "page-in-set"
+  },
+  {
+   "name": "a derivedFrom naming a page of another effort",
+   "group": "core",
+   "input": {
+    "file": {
+     "version": 1,
+     "runAtMs": 1767225600000,
+     "placed": "2026-01-02",
+     "efforts": [
+      {
+       "id": "alpha",
+       "name": "Alpha work",
+       "state": "active",
+       "pages": [
+        {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+        {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+        {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/beta.mdx"},
+        {"id":"plans/alpha.mdx","role":"plan"}
+       ]
+      },
+      {
+       "id": "beta",
+       "name": "Beta work",
+       "state": "quiet",
+       "parent": "alpha",
+       "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+      }
+     ],
+     "earlier": {
+      "entries": [
+       {
+        "id": "gamma",
+        "name": "Gamma work",
+        "state": "shipped",
+        "parent": "alpha",
+        "lastWork": "2025-11-20",
+        "pages": [
+         {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+         {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+         {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+        ]
+       }
+      ],
+      "edges": [
+       {
+        "id": "gamma",
+        "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+       }
+      ]
+     }
+    },
+    "pageSet": [
+     "plans/alpha-b.mdx",
+     "plans/alpha-c.mdx",
+     "plans/alpha-d.mdx",
+     "plans/alpha.mdx",
+     "plans/beta.mdx",
+     "archive/gamma-r.mdx",
+     "archive/gamma-x.mdx",
+     "archive/gamma.mdx"
+    ],
+    "bucketCopy": null,
+    "named": true
+   },
+   "refusedBy": "edge-in-group"
+  },
+  {
+   "name": "a pair whose source is no page of its entry",
+   "group": "core",
+   "input": {
+    "file": {
+     "version": 1,
+     "runAtMs": 1767225600000,
+     "placed": "2026-01-02",
+     "efforts": [
+      {
+       "id": "alpha",
+       "name": "Alpha work",
+       "state": "active",
+       "pages": [
+        {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+        {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+        {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+        {"id":"plans/alpha.mdx","role":"plan"}
+       ]
+      },
+      {
+       "id": "beta",
+       "name": "Beta work",
+       "state": "quiet",
+       "parent": "alpha",
+       "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+      }
+     ],
+     "earlier": {
+      "entries": [
+       {
+        "id": "gamma",
+        "name": "Gamma work",
+        "state": "shipped",
+        "parent": "alpha",
+        "lastWork": "2025-11-20",
+        "pages": [
+         {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+         {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+         {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+        ]
+       }
+      ],
+      "edges": [
+       {
+        "id": "gamma",
+        "from": [["archive/gamma-r.mdx","plans/alpha.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+       }
+      ]
+     }
+    },
+    "pageSet": [
+     "plans/alpha-b.mdx",
+     "plans/alpha-c.mdx",
+     "plans/alpha-d.mdx",
+     "plans/alpha.mdx",
+     "plans/beta.mdx",
+     "archive/gamma-r.mdx",
+     "archive/gamma-x.mdx",
+     "archive/gamma.mdx"
+    ],
+    "bucketCopy": null,
+    "named": true
+   },
+   "refusedBy": "edge-in-group"
+  },
+  {
+   "name": "a pair whose page is no page of its entry",
+   "group": "core",
+   "input": {
+    "file": {
+     "version": 1,
+     "runAtMs": 1767225600000,
+     "placed": "2026-01-02",
+     "efforts": [
+      {
+       "id": "alpha",
+       "name": "Alpha work",
+       "state": "active",
+       "pages": [
+        {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+        {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+        {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+        {"id":"plans/alpha.mdx","role":"plan"}
+       ]
+      },
+      {
+       "id": "beta",
+       "name": "Beta work",
+       "state": "quiet",
+       "parent": "alpha",
+       "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+      }
+     ],
+     "earlier": {
+      "entries": [
+       {
+        "id": "gamma",
+        "name": "Gamma work",
+        "state": "shipped",
+        "parent": "alpha",
+        "lastWork": "2025-11-20",
+        "pages": [
+         {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+         {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+         {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+        ]
+       }
+      ],
+      "edges": [
+       {
+        "id": "gamma",
+        "from": [["plans/alpha.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+       }
+      ]
+     }
+    },
+    "pageSet": [
+     "plans/alpha-b.mdx",
+     "plans/alpha-c.mdx",
+     "plans/alpha-d.mdx",
+     "plans/alpha.mdx",
+     "plans/beta.mdx",
+     "archive/gamma-r.mdx",
+     "archive/gamma-x.mdx",
+     "archive/gamma.mdx"
+    ],
+    "bucketCopy": null,
+    "named": true
+   },
+   "refusedBy": "edge-in-group"
+  },
+  {
+   "name": "a parent that names no effort and no entry in the file",
+   "group": "core",
+   "input": {
+    "file": {
+     "version": 1,
+     "runAtMs": 1767225600000,
+     "placed": "2026-01-02",
+     "efforts": [
+      {
+       "id": "alpha",
+       "name": "Alpha work",
+       "state": "active",
+       "pages": [
+        {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+        {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+        {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+        {"id":"plans/alpha.mdx","role":"plan"}
+       ]
+      },
+      {
+       "id": "beta",
+       "name": "Beta work",
+       "state": "quiet",
+       "parent": "omega",
+       "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+      }
+     ],
+     "earlier": {
+      "entries": [
+       {
+        "id": "gamma",
+        "name": "Gamma work",
+        "state": "shipped",
+        "parent": "alpha",
+        "lastWork": "2025-11-20",
+        "pages": [
+         {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+         {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+         {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+        ]
+       }
+      ],
+      "edges": [
+       {
+        "id": "gamma",
+        "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+       }
+      ]
+     }
+    },
+    "pageSet": [
+     "plans/alpha-b.mdx",
+     "plans/alpha-c.mdx",
+     "plans/alpha-d.mdx",
+     "plans/alpha.mdx",
+     "plans/beta.mdx",
+     "archive/gamma-r.mdx",
+     "archive/gamma-x.mdx",
+     "archive/gamma.mdx"
+    ],
+    "bucketCopy": null,
+    "named": true
+   },
+   "refusedBy": "reference-in-file"
+  },
+  {
+   "name": "an edges record whose id is no entry in the file",
+   "group": "core",
+   "input": {
+    "file": {
+     "version": 1,
+     "runAtMs": 1767225600000,
+     "placed": "2026-01-02",
+     "efforts": [
+      {
+       "id": "alpha",
+       "name": "Alpha work",
+       "state": "active",
+       "pages": [
+        {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+        {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+        {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+        {"id":"plans/alpha.mdx","role":"plan"}
+       ]
+      },
+      {
+       "id": "beta",
+       "name": "Beta work",
+       "state": "quiet",
+       "parent": "alpha",
+       "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+      }
+     ],
+     "earlier": {
+      "entries": [
+       {
+        "id": "gamma",
+        "name": "Gamma work",
+        "state": "shipped",
+        "parent": "alpha",
+        "lastWork": "2025-11-20",
+        "pages": [
+         {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+         {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+         {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+        ]
+       }
+      ],
+      "edges": [
+       {
+        "id": "gamma",
+        "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+       },
+       {"id":"omega","from":[["plans/alpha-b.mdx","plans/alpha.mdx"]]}
+      ]
+     }
+    },
+    "pageSet": [
+     "plans/alpha-b.mdx",
+     "plans/alpha-c.mdx",
+     "plans/alpha-d.mdx",
+     "plans/alpha.mdx",
+     "plans/beta.mdx",
+     "archive/gamma-r.mdx",
+     "archive/gamma-x.mdx",
+     "archive/gamma.mdx"
+    ],
+    "bucketCopy": null,
+    "named": true
+   },
+   "refusedBy": "reference-in-file"
+  },
+  {
+   "name": "an effort with no page",
+   "group": "core",
+   "input": {
+    "file": {
+     "version": 1,
+     "runAtMs": 1767225600000,
+     "placed": "2026-01-02",
+     "efforts": [
+      {
+       "id": "alpha",
+       "name": "Alpha work",
+       "state": "active",
+       "pages": [
+        {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+        {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+        {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+        {"id":"plans/alpha.mdx","role":"plan"}
+       ]
+      },
+      {
+       "id": "beta",
+       "name": "Beta work",
+       "state": "quiet",
+       "parent": "alpha",
+       "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+      },
+      {"id":"zeta","name":"Zeta","state":"proposed","pages":[]}
+     ],
+     "earlier": {
+      "entries": [
+       {
+        "id": "gamma",
+        "name": "Gamma work",
+        "state": "shipped",
+        "parent": "alpha",
+        "lastWork": "2025-11-20",
+        "pages": [
+         {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+         {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+         {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+        ]
+       }
+      ],
+      "edges": [
+       {
+        "id": "gamma",
+        "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+       }
+      ]
+     }
+    },
+    "pageSet": [
+     "plans/alpha-b.mdx",
+     "plans/alpha-c.mdx",
+     "plans/alpha-d.mdx",
+     "plans/alpha.mdx",
+     "plans/beta.mdx",
+     "archive/gamma-r.mdx",
+     "archive/gamma-x.mdx",
+     "archive/gamma.mdx"
+    ],
+    "bucketCopy": null,
+    "named": true
+   },
+   "refusedBy": "group-has-page"
+  },
+  {
+   "name": "an entry with no page",
+   "group": "core",
+   "input": {
+    "file": {
+     "version": 1,
+     "runAtMs": 1767225600000,
+     "placed": "2026-01-02",
+     "efforts": [
+      {
+       "id": "alpha",
+       "name": "Alpha work",
+       "state": "active",
+       "pages": [
+        {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+        {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+        {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+        {"id":"plans/alpha.mdx","role":"plan"}
+       ]
+      },
+      {
+       "id": "beta",
+       "name": "Beta work",
+       "state": "quiet",
+       "parent": "alpha",
+       "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+      }
+     ],
+     "earlier": {
+      "entries": [
+       {
+        "id": "gamma",
+        "name": "Gamma work",
+        "state": "shipped",
+        "parent": "alpha",
+        "lastWork": "2025-11-20",
+        "pages": [
+         {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+         {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+         {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+        ]
+       },
+       {"id":"eta","name":"Eta","state":"quiet","pages":[]}
+      ],
+      "edges": [
+       {
+        "id": "gamma",
+        "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+       }
+      ]
+     }
+    },
+    "pageSet": [
+     "plans/alpha-b.mdx",
+     "plans/alpha-c.mdx",
+     "plans/alpha-d.mdx",
+     "plans/alpha.mdx",
+     "plans/beta.mdx",
+     "archive/gamma-r.mdx",
+     "archive/gamma-x.mdx",
+     "archive/gamma.mdx"
+    ],
+    "bucketCopy": null,
+    "named": true
+   },
+   "refusedBy": "group-has-page"
+  },
+  {
+   "name": "an effort whose id the bucket's copy lacks, in a run that did not name the file",
+   "group": "o2-step-3",
+   "input": {
+    "file": {
+     "version": 1,
+     "runAtMs": 1767225600000,
+     "placed": "2026-01-02",
+     "efforts": [
+      {
+       "id": "alpha",
+       "name": "Alpha work",
+       "state": "active",
+       "pages": [
+        {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+        {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+        {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+        {"id":"plans/alpha.mdx","role":"plan"}
+       ]
+      },
+      {
+       "id": "beta",
+       "name": "Beta work",
+       "state": "quiet",
+       "parent": "alpha",
+       "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+      },
+      {
+       "id": "epsilon",
+       "name": "Epsilon work",
+       "state": "active",
+       "pages": [{"id":"plans/epsilon.mdx","role":"plan"}]
+      }
+     ],
+     "earlier": {
+      "entries": [
+       {
+        "id": "gamma",
+        "name": "Gamma work",
+        "state": "shipped",
+        "parent": "alpha",
+        "lastWork": "2025-11-20",
+        "pages": [
+         {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+         {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+         {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+        ]
+       }
+      ],
+      "edges": [
+       {
+        "id": "gamma",
+        "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+       }
+      ]
+     }
+    },
+    "pageSet": [
+     "plans/alpha-b.mdx",
+     "plans/alpha-c.mdx",
+     "plans/alpha-d.mdx",
+     "plans/alpha.mdx",
+     "plans/beta.mdx",
+     "archive/gamma-r.mdx",
+     "archive/gamma-x.mdx",
+     "archive/gamma.mdx",
+     "plans/epsilon.mdx"
+    ],
+    "bucketCopy": {
+     "version": 1,
+     "runAtMs": 1767225600000,
+     "placed": "2026-01-02",
+     "efforts": [
+      {
+       "id": "alpha",
+       "name": "Alpha work",
+       "state": "active",
+       "pages": [
+        {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+        {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+        {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+        {"id":"plans/alpha.mdx","role":"plan"}
+       ]
+      },
+      {
+       "id": "beta",
+       "name": "Beta work",
+       "state": "quiet",
+       "parent": "alpha",
+       "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+      }
+     ],
+     "earlier": {
+      "entries": [
+       {
+        "id": "gamma",
+        "name": "Gamma work",
+        "state": "shipped",
+        "parent": "alpha",
+        "lastWork": "2025-11-20",
+        "pages": [
+         {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+         {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+         {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+        ]
+       }
+      ],
+      "edges": [
+       {
+        "id": "gamma",
+        "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+       }
+      ]
+     }
+    },
+    "named": false
+   },
+   "refusedBy": "known-to-bucket"
+  },
+  {
+   "name": "an effort with another name than the bucket's copy gives it, in a run that did not name the file",
+   "group": "o2-step-3",
+   "input": {
+    "file": {
+     "version": 1,
+     "runAtMs": 1767225600000,
+     "placed": "2026-01-02",
+     "efforts": [
+      {
+       "id": "alpha",
+       "name": "Alpha work, renamed",
+       "state": "active",
+       "pages": [
+        {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+        {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+        {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+        {"id":"plans/alpha.mdx","role":"plan"}
+       ]
+      },
+      {
+       "id": "beta",
+       "name": "Beta work",
+       "state": "quiet",
+       "parent": "alpha",
+       "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+      }
+     ],
+     "earlier": {
+      "entries": [
+       {
+        "id": "gamma",
+        "name": "Gamma work",
+        "state": "shipped",
+        "parent": "alpha",
+        "lastWork": "2025-11-20",
+        "pages": [
+         {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+         {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+         {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+        ]
+       }
+      ],
+      "edges": [
+       {
+        "id": "gamma",
+        "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+       }
+      ]
+     }
+    },
+    "pageSet": [
+     "plans/alpha-b.mdx",
+     "plans/alpha-c.mdx",
+     "plans/alpha-d.mdx",
+     "plans/alpha.mdx",
+     "plans/beta.mdx",
+     "archive/gamma-r.mdx",
+     "archive/gamma-x.mdx",
+     "archive/gamma.mdx"
+    ],
+    "bucketCopy": {
+     "version": 1,
+     "runAtMs": 1767225600000,
+     "placed": "2026-01-02",
+     "efforts": [
+      {
+       "id": "alpha",
+       "name": "Alpha work",
+       "state": "active",
+       "pages": [
+        {"id":"plans/alpha-b.mdx","role":"report","derivedFrom":"plans/alpha.mdx"},
+        {"id":"plans/alpha-c.mdx","role":"report","derivedFrom":"plans/alpha-b.mdx"},
+        {"id":"plans/alpha-d.mdx","role":"followup","derivedFrom":"plans/alpha-c.mdx"},
+        {"id":"plans/alpha.mdx","role":"plan"}
+       ]
+      },
+      {
+       "id": "beta",
+       "name": "Beta work",
+       "state": "quiet",
+       "parent": "alpha",
+       "pages": [{"id":"plans/beta.mdx","role":"plan"}]
+      }
+     ],
+     "earlier": {
+      "entries": [
+       {
+        "id": "gamma",
+        "name": "Gamma work",
+        "state": "shipped",
+        "parent": "alpha",
+        "lastWork": "2025-11-20",
+        "pages": [
+         {"id":"archive/gamma-r.mdx","role":"report","source":"map"},
+         {"id":"archive/gamma-x.mdx","role":"report","source":"series"},
+         {"id":"archive/gamma.mdx","role":"plan","source":"map"}
+        ]
+       }
+      ],
+      "edges": [
+       {
+        "id": "gamma",
+        "from": [["archive/gamma-r.mdx","archive/gamma.mdx"],["archive/gamma-x.mdx","archive/gamma-r.mdx"]]
+       }
+      ]
+     }
+    },
+    "named": false
+   },
+   "refusedBy": "known-to-bucket"
+  }
+ ]
+}

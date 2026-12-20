@@ -56,11 +56,24 @@ export function getWorkMapPreviewAt(): number | null {
   return workMapPreviewAt;
 }
 
-/** All the times at once: a run time never keeps another answer's other two. */
-export function setWorkMapRunAt(runAt: number | null, earlierAt: number | null = null, previewAt: number | null = null): void {
+/** The listing's `workMap.slim` (rail tabs slice 5): the marker is the read
+ *  slice's `.efforts.json`, so the map is fetched from `GET /api/wiki/efforts`
+ *  and holds no prose, activity or confidence to draw. */
+let workMapSlim = false;
+
+export function getWorkMapSlim(): boolean {
+  return workMapSlim;
+}
+
+/** All the times at once: a run time never keeps another answer's other two.
+ *  `slim` goes with them: the listing passes its own marker's, and
+ *  `adoptIfNewer` passes the current flag, since it adopts a body of the same
+ *  GET the flag chose. A call that leaves it out sets a full map. */
+export function setWorkMapRunAt(runAt: number | null, earlierAt: number | null = null, previewAt: number | null = null, slim = false): void {
   workMapRunAt = runAt;
   workMapEarlierAt = earlierAt;
   workMapPreviewAt = previewAt;
+  workMapSlim = runAt !== null && slim;
 }
 
 /** The work threads off the last listing (`work`), or null. The value is the

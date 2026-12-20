@@ -51,11 +51,12 @@ export const MAX_OBJECTS = 2000;
 const MAX_LIST_PAGE_BYTES = 8 * 1024 * 1024;
 /** Cap on an error body read for the log line. */
 const MAX_ERROR_BODY_BYTES = 64 * 1024;
-/** The hidden files admitted at the root: the reader config, and the areas map
- *  the pod's reader serves (plan muninn-fag-wiki-areas, P6a). Both take the page
+/** The hidden files admitted at the root: the reader config, the areas map
+ *  the pod's reader serves (plan muninn-fag-wiki-areas, P6a) and the slim effort
+ *  file (plan muninn-wiki-rail-tabs, slice 5). All take the page
  *  byte cap (`.json` is no data extension). The only other hidden path admitted
  *  is the quiz bank below. */
-const ROOT_HIDDEN_FILES: ReadonlySet<string> = new Set([".wiki-reader.json", ".work-map.json"]);
+const ROOT_HIDDEN_FILES: ReadonlySet<string> = new Set([".wiki-reader.json", ".work-map.json", ".efforts.json"]);
 /** The one hidden directory admitted, and only at the root: the quiz bank
  *  (plan muninn-fag-quiz, P4). It holds `<name>.md` files one level deep, at the
  *  page byte cap; the wiki scan skips dot folders, so the bank is never a page. */

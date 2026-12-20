@@ -15,6 +15,7 @@ import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { EARLIER_PREVIEW_FILE } from "./earlier-preview.ts";
 import { EARLIER_COPY_FILE, EARLIER_FILE } from "./earlier.ts";
+import { EFFORTS_FILE, parseEffortsFile } from "./efforts-file.ts";
 import { readMapFile } from "./map-file.ts";
 import { WORK_MAP_FILE } from "./write.ts";
 
@@ -94,6 +95,55 @@ export async function areasListingField(root: string | undefined): Promise<{ wor
   return field.workMap?.kind === "areas" ? { workMap: { runAt: field.workMap.runAt, kind: "areas" } } : {};
 }
 
+/** The effort file's `runAtMs` and its mtime, cached on its stat as the map
+ *  is; null when the root has none or it does not parse. */
+const effortsCache = new Map<string, StatKey & { runAt: number | null }>();
+
+async function readEffortsEntry(root: string): Promise<{ runAt: number; at: number } | null> {
+  const file = path.join(root, EFFORTS_FILE);
+  let st;
+  try {
+    st = await stat(file);
+  } catch {
+    effortsCache.delete(file);
+    return null;
+  }
+  const hit = effortsCache.get(file);
+  const same = hit && hit.mtimeMs === st.mtimeMs && hit.ctimeMs === st.ctimeMs && hit.size === st.size && hit.ino === st.ino;
+  let runAt = same ? hit.runAt : null;
+  if (!same) {
+    try {
+      runAt = parseEffortsFile(await readFile(file, "utf8"))?.runAtMs ?? null;
+    } catch {
+      runAt = null;
+    }
+    effortsCache.set(file, { mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, size: st.size, ino: st.ino, runAt });
+  }
+  return runAt === null ? null : { runAt, at: st.mtimeMs };
+}
+
+/** The effort file's time: its mtime, or null without one. The pod's mirror
+ *  gives it the upload's time, so each upload fetches again. */
+export const effortsTimeOf = (root: string): Promise<number | null> => firstTimeOf(root, [EFFORTS_FILE]);
+
+/**
+ * The read slice's listing field (plan `muninn-wiki-rail-tabs`, slice 5): an
+ * areas map's marker ({@link areasListingField}) wins; else, on a root with a
+ * `.efforts.json` that parses, `{runAt, earlierAt, slim: true}` with the file's
+ * `runAtMs` and mtime, whatever other kind of `.work-map.json` the root holds
+ * (the read slice reads no work map). A file that does not parse gives no
+ * marker, so the rail stays as it was.
+ */
+export async function effortsListingField(
+  root: string | undefined,
+): Promise<{ workMap?: { runAt: number; kind: "areas" } | { runAt: number; earlierAt: number; slim: true } }> {
+  const areas = await areasListingField(root);
+  if (areas.workMap || !root) return areas;
+  const entry = await readEffortsEntry(root);
+  return entry ? { workMap: { runAt: entry.runAt, earlierAt: entry.at, slim: true } } : {};
+}
+
 export function __resetWorkMapListingCacheForTest(): void {
   cache.clear();
+  effortsCache.clear();
 }

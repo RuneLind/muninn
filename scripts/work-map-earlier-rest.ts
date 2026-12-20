@@ -15,7 +15,8 @@
  *       preview that exists. An answer that adds nothing writes none, and one
  *       that is there stays.
  *   … --apply
- *       free: writes the preview into `.work-map-earlier.json` and deletes it.
+ *       free: writes the preview into `.work-map-earlier.json` and deletes it,
+ *       then writes the pod's effort file (`.efforts.json`, `writeEffortsFile`).
  *
  * All three need the mark the series script sets
  * (`scripts/work-map-earlier-series.ts --apply`). `--run` needs this checkout's
@@ -37,6 +38,7 @@ import { additionsLine, additionTables, leftoverTables, leftOutTable, REST_PROMP
 import { gatherRest, parseSavedRest, REST_TIMEOUT_MS, runRest, type HeldBy, type SavedRest } from "../src/wiki/work-map/earlier-rest-run.ts";
 import { realWarmInputDeps } from "../src/wiki/work-map/inputs.ts";
 import { realWorkMapModel } from "../src/wiki/work-map/run.ts";
+import { writeEffortsForScript } from "../src/wiki/work-map/efforts-script.ts";
 import { applyPreviewFile } from "../src/wiki/work-map/write.ts";
 
 function fail(message: string): never {
@@ -154,6 +156,8 @@ async function apply(): Promise<void> {
   if (additions) console.log([`${additionsLine(additions)}.`, "", ...additionTables(additions)].join("\n"));
   console.log(wrote.outcome === "written" ? "Written." : "The list holds it all already.");
   console.log(left === undefined ? `${EARLIER_PREVIEW_FILE} is gone.` : `${EARLIER_PREVIEW_FILE} could not be taken away (${left}). Take it away by hand.`);
+  // The pod's effort file follows the list (D35).
+  console.log(await writeEffortsForScript(root));
 }
 
 await (values.apply ? apply() : values.run ? run() : showInput());

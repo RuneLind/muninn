@@ -19,7 +19,7 @@ import type { PreviewEffort } from "../../wiki/work-map/earlier-preview.ts";
 import { FILES, fresh, garden, gets, type Garden } from "../../test/rest-garden.ts";
 import { testTempDirSync } from "../../test/temp-dir.ts";
 import path from "node:path";
-import { registerWikiAreasRoute, registerWikiWorkMapRoutes, WORK_MAP_REFRESH_COOLDOWN_MS } from "./wiki-work-map.ts";
+import { registerWikiAreasRoute, registerWikiEffortsRoute, registerWikiWorkMapRoutes, WORK_MAP_REFRESH_COOLDOWN_MS } from "./wiki-work-map.ts";
 
 const NOW = 1_800_000_000_000;
 
@@ -347,5 +347,67 @@ describe("GET /api/wiki/areas", () => {
     // A readable map of another kind is no areas map, and no error either.
     const work = { version: 1, wiki: "mimir", runAtMs: NOW, model: "m", coverage: { sessionsSinceMs: 0, sessionsAsOfMs: 0, touchWindowDays: 14, activePages: 0, threads: 0, logEntries: 0, digestChars: 0, warnings: [] }, summary: "", needsYou: [], themes: [], efforts: [], retired: [], loose: [] };
     expect(await body(JSON.stringify(work))).toEqual({ map: null, withoutMe: null, jiraBrowseUrl: null });
+  });
+});
+
+describe("GET /api/wiki/efforts (rail tabs slice 5)", () => {
+  const FILE = {
+    version: 1, runAtMs: NOW, placed: "2026-01-02",
+    efforts: [{ id: "alpha", name: "Alpha", state: "active", pages: [{ id: "plans/a.mdx", role: "plan" }, { id: "plans/b.mdx", role: "report", derivedFrom: "plans/a.mdx" }] }],
+    earlier: {
+      entries: [{ id: "gamma", name: "Gamma", state: "shipped", parent: "alpha", lastWork: "2025-11-20", pages: [{ id: "archive/g.mdx", role: "plan", source: "map" }] }],
+      edges: [],
+    },
+  };
+  const AREAS = {
+    version: 1, kind: "areas", runAtMs: 1, windows: { logDays: 45, jiraDays: 60 }, workWiki: { name: "w", runAtMs: 1 },
+    snapshotAt: "2026-01-01T06:00:00Z", areas: [], wholeWiki: [], unplaced: [], pageJira: {}, warnings: [],
+  };
+  const app = (files: Record<string, string>, readSliceOnly = false, isReadonlyRoot = () => true) => {
+    const a = new Hono();
+    registerWikiEffortsRoute(a, {} as Config, readSliceOnly, () => ({ ...setupDeps(files), isReadonlyRoot }));
+    return a;
+  };
+  const setupDeps = (files: Record<string, string>): WorkMapRunDeps => ({
+    config: { workMapWikis: [], workMapModel: "m", schedulerEnabled: false, profile: "nais" },
+    now: () => NOW,
+    registry: () => [{ name: "notes", root: "/w/notes", source: "extra" } as never],
+    inputs: { urlConfigured: false, ledger: async () => ({ ok: false, reason: "x" }), sessions: async () => ({ memo: null, timedOut: false }), rebuildIndex: async () => null },
+    readText: async (p) => files[p] ?? null,
+    model: async () => ({ text: "{}" }),
+    state: { read: async () => null, record: async () => ({ wiki: "notes", attempts: [] }) },
+  });
+  const get = async (a: Hono, q = "wiki=notes") => {
+    const res = await a.request(`/api/wiki/efforts?${q}`);
+    return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+  };
+
+  test("answers in the work-map GET's shape: no prose, no activity, lastWork on the entry, organizable false", async () => {
+    const { status, body } = await get(app({ "/w/notes/.efforts.json": JSON.stringify(FILE), "/w/notes/.work-map.json": "{ a work map the slice never reads" }));
+    expect(status).toBe(200);
+    expect(body.organizable).toBe(false);
+    const map = body.map as { runAtMs: number; efforts: Record<string, unknown>[]; needsYou: unknown[]; themes: unknown[]; summary: string };
+    expect(map.runAtMs).toBe(NOW);
+    expect(map.needsYou).toEqual([]);
+    expect(map.themes).toEqual([]);
+    expect(map.summary).toBe("");
+    expect(map.efforts).toEqual([
+      { id: "alpha", name: "Alpha", state: "active", pages: FILE.efforts[0]!.pages, aliases: [], oneLine: "", why: "", confidence: 0, next: "", related: [], daily: [] },
+    ]);
+    expect(body.earlier).toEqual({ version: 1, placed: "2026-01-02", entries: [{ ...FILE.earlier.entries[0], oneLine: "" }], edges: [] });
+  });
+
+  test("no file is map: null; one that does not parse is mapError; an areas map answers map: null", async () => {
+    expect((await get(app({}))).body).toEqual({ wiki: "notes", map: null, organizable: false });
+    expect((await get(app({ "/w/notes/.efforts.json": JSON.stringify({ ...FILE, version: 2 }) }))).body).toEqual({ wiki: "notes", map: null, mapError: ".efforts.json could not be read", organizable: false });
+    expect((await get(app({ "/w/notes/.efforts.json": JSON.stringify(FILE), "/w/notes/.work-map.json": JSON.stringify(AREAS) }))).body).toEqual({ wiki: "notes", map: null, organizable: false });
+  });
+
+  test("400 without a wiki, 404 for an unknown one, and on the read slice for a root that is not read-only", async () => {
+    const files = { "/w/notes/.efforts.json": JSON.stringify(FILE) };
+    expect((await get(app(files), "")).status).toBe(400);
+    expect((await get(app(files), "wiki=nope")).status).toBe(404);
+    expect((await get(app(files, true, () => false))).status).toBe(404);
+    expect((await get(app(files, true, () => true))).status).toBe(200);
   });
 });

@@ -37,7 +37,7 @@ import type { AreasMap } from "./areas-schema.ts";
 import { buildAreasKindMap } from "./areas-run.ts";
 import type { GhCheckDeps } from "./gh-check.ts";
 import type { WorkMapStateStore } from "./state.ts";
-import { WORK_MAP_FILE, writeWorkMapFile, type WorkMapWriteOptions, type WorkMapWriteOutcome } from "./write.ts";
+import { WORK_MAP_FILE, writeEffortsFile, writeWorkMapFile, type WorkMapWriteOptions, type WorkMapWriteOutcome } from "./write.ts";
 import path from "node:path";
 
 const log = getLog("wiki", "work-map");
@@ -167,6 +167,8 @@ export interface WorkMapRunDeps {
   listDir?: (absPath: string) => Promise<string[]>;
   model: (req: ModelRequest) => Promise<ModelReply>;
   write?: (opts: WorkMapWriteOptions) => Promise<WorkMapWriteOutcome>;
+  /** The pod's effort file, written after the map (`writeEffortsFile`). */
+  writeEfforts?: typeof writeEffortsFile;
   /** The commit tail handed to the write seam; `null` commits nothing. */
   commit?: WorkMapWriteOptions["commit"];
   state: WorkMapStateStore;
@@ -456,6 +458,8 @@ async function buildWorkKindMap(
     map,
     tonight: map,
     placing: { index, now: runStart },
+    // The work kind gathers claude-usage's worked times (`gatherWarmInputs`).
+    effortsPages: index.pages,
     commitMessage: `work-map: organize ${entry.name} (${map.efforts.length} efforts)`,
     logDone: () =>
       log.info("Work map for {wiki}: {efforts} effort(s), {needs} needs-you, {pages} active page(s)", {
@@ -501,6 +505,23 @@ async function writeMap(
   }
   await record("ok");
   built.logDone();
+  // The pod's effort file follows the map; it logs its own failure and stops nothing.
+  if (!signal?.aborted) {
+    const efforts = (deps.writeEfforts ?? writeEffortsFile)({
+      wikiDir: entry.root,
+      pages: built.effortsPages ?? [],
+      worked: built.effortsPages !== undefined,
+      proceed: () => !signal?.aborted,
+      ...(deps.isReadonly ? { isReadonly: deps.isReadonly } : {}),
+      ...(deps.isReadonlyRoot ? { isReadonlyRoot: deps.isReadonlyRoot } : {}),
+    });
+    pendingWrites.add(efforts);
+    try {
+      await efforts;
+    } finally {
+      pendingWrites.delete(efforts);
+    }
+  }
   return { outcome: "ok", map, written: wrote.outcome === "written" };
 }
 

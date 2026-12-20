@@ -71,4 +71,13 @@ describe("parseFellesStatus", () => {
   ])("refuses %s", (_label, out) => {
     expect(parseFellesStatus(out).ok).toBe(false);
   });
+
+  // Rail tabs slice 5: the publisher reports `.efforts.json` under a key of its
+  // own, not as a row in `sider`; the status reads the pages as before.
+  test("a status with the effort file's own key reads its pages unchanged", () => {
+    const plain = parseFellesStatus(status());
+    const withKey = parseFellesStatus(status({ effortfil: { tilstand: "endret", ventendeNavn: 2 } }));
+    expect(withKey).toEqual(plain);
+    expect(withKey.ok && withKey.status.pages.map((p) => p.relPath)).toEqual(["plans/a.mdx"]);
+  });
 });

@@ -21,7 +21,7 @@ import { workMapDoneSet } from "./wiki-start-cards.ts";
 import { statusPillHtml } from "./wiki-status-pills.ts";
 import { closeRailPanel } from "./wiki-pane-toggle.ts";
 import { renderList } from "./wiki-rail-controller.ts";
-import { getWorkMapRunAt } from "./wiki-shell-state.ts";
+import { getWorkMapRunAt, getWorkMapSlim } from "./wiki-shell-state.ts";
 import { enterView, viewIsLive } from "./wiki-pane-view.ts";
 
 /** What the effort page reads and calls on the shell, read live. */
@@ -170,6 +170,7 @@ function paintEffort(id: string, background: boolean): void {
       pill: statusPillHtml,
       done: workMapDoneSet(map.runAtMs),
       now: Date.now(),
+      slim: getWorkMapSlim(),
     });
     writeEffortPanes(wrap, view.article, view.connections, background);
   };
