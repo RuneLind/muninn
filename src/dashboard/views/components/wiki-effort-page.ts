@@ -735,7 +735,9 @@ export function effortStatusHtml(
       : kind === "no-map"
         ? input.themes
           ? "This wiki has no theme map, so it has no theme pages."
-          : "This wiki has no work map, so it has no effort pages."
+          : input.slim
+            ? "This wiki has no published efforts, so it has no effort pages."
+            : "This wiki has no work map, so it has no effort pages."
         : `Couldn’t load the ${map}${detail ? `: ${detail}` : "."}`;
   return withFocusKeys(
     `<div class="wiki-effort wiki-effort-status" id="wikiEffortPage" data-effort="${esc(input.id)}" data-effort-status="${kind}">` +
@@ -747,6 +749,13 @@ export function effortStatusHtml(
     "</div>",
     "a",
   );
+}
+
+/** The Connections pane beside {@link effortStatusHtml}. */
+export function effortConnStatusHtml(input: { themes?: boolean; slim?: boolean }, kind: "loading" | "no-map" | "error"): string {
+  if (kind === "loading") return '<div class="wiki-ef-conn-empty">Loading…</div>';
+  const none = input.themes ? "theme map" : input.slim ? "published efforts" : "work map";
+  return `<div class="wiki-ef-conn-empty">No ${none}.</div>`;
 }
 
 /** `/wiki?wiki=<w>&effort=<id>`, carrying the wiki only; `effortHrefFor` in

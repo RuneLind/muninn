@@ -18,10 +18,10 @@
 
 import { describe, expect, test } from "bun:test";
 import { effortsGetBody, parseEffortsFile, type EffortsFile } from "../../../wiki/work-map/efforts-file.ts";
-import { slimNeverInHtml, visibleText } from "../../../test/slim-texts.ts";
+import { SLIM_NEVER, slimNeverIn, slimNeverInHtml, visibleText } from "../../../test/slim-texts.ts";
 import { osloDay } from "../../../wiki/work-map/ids.ts";
 import { DEFAULT_ACTIVITY_WEIGHTS } from "./wiki-activity-rank.ts";
-import { effortStatusHtml, effortView } from "./wiki-effort-page.ts";
+import { effortConnStatusHtml, effortStatusHtml, effortView } from "./wiki-effort-page.ts";
 import { effortPopoverHtml } from "./wiki-effort-popover.ts";
 import { railLensControlsHtml } from "./wiki-rail-lens-view.ts";
 import { railDayLabelHtml, railEarlierChipsHtml, railEarlierErrorHtml, railElsewhereHtml, railLatestMoreHtml, railPreviewLineHtml, railTabHeadHtml, railTabRowHtml } from "./wiki-rail-tabs-view.ts";
@@ -391,8 +391,9 @@ describe("the guard: every view a slim marker draws says nothing the file cannot
         }
       }
     }
-    for (const kind of ["loading", "error"] as const) {
+    for (const kind of ["loading", "no-map", "error"] as const) {
       out.push([`status ${kind}`, effortStatusHtml({ wiki: "pod", startHref: "/wiki", id: "harbour", slim: true }, kind, kind === "error" ? "HTTP 500" : "")]);
+      out.push([`status connections ${kind}`, effortConnStatusHtml({ slim: true }, kind)]);
     }
     return out;
   };
@@ -420,4 +421,41 @@ describe("the guard: every view a slim marker draws says nothing the file cannot
     const found = views().flatMap(([label, html]) => slimNeverInHtml(html).map((re) => `${label}: ${re}`));
     expect(found).toEqual([]);
   });
+
+  // A sparkline or an activity strip can say it all with a tooltip-less mark.
+  test("no view draws the activity strip or the sparkline", () => {
+    const drawn = views().flatMap(([label, html]) => ["wiki-ef-strip", "wiki-hc-spark"].filter((c) => html.includes(c)).map((c) => `${label}: ${c}`));
+    expect(drawn).toEqual([]);
+  });
+});
+
+describe("SLIM_NEVER matches what it names, Norwegian words included", () => {
+  // [pattern index, must match, must not match]
+  const samples: [number, string[], string[]][] = [
+    [0, ["the work map", "Work-map from", "arbeidskart", "from the map"], ["a mapping"]],
+    [1, ["organized", "Organiser"], []],
+    [2, ["the last run", "nightly"], ["running"]],
+    [3, ["3 sessions", "2 commits", "1 session", "3 økter", "ØKTER", "økt", "Økt 4"], ["tøkt", "øktene", "committee"]],
+    [4, ["confidence 0%"], []],
+    [5, ["No theme"], []],
+    [6, ["Related efforts (0)"], []],
+    [7, ["Your work card"], []],
+    [8, ["worked on it", "jobbet"], ["last worked on 2026-03-02"]],
+    [9, ["Activity, last 28 days", "Aktivitet, siste 28 dager", "no activity", "active today", "active 3 d ago"], []],
+    [10, ["3 d ago", "just now", "22h", "newest page"], ["2026-03-02", "4 pages"]],
+    [11, ["0 commits", "0 økter", "0 days", "(0)"], ["0 pages"]],
+  ];
+
+  test("every pattern has samples", () => {
+    expect(samples.map(([i]) => i)).toEqual(SLIM_NEVER.map((_, i) => i));
+  });
+
+  for (const [i, hit, miss] of samples) {
+    test(`${SLIM_NEVER[i]}`, () => {
+      const re = SLIM_NEVER[i]!;
+      expect(hit.filter((t) => !re.test(t))).toEqual([]);
+      expect(miss.filter((t) => re.test(t))).toEqual([]);
+      for (const t of hit) expect(slimNeverIn(t)).toContain(String(re));
+    });
+  }
 });

@@ -17,7 +17,7 @@
 import { afterAll, beforeAll, beforeEach, expect, mock, test } from "bun:test";
 import { GlobalWindow } from "happy-dom";
 import type { EffortDeps } from "../components/wiki-effort-controller.ts";
-import { slimNeverIn } from "../../../test/slim-texts.ts";
+import { slimNeverInHtml } from "../../../test/slim-texts.ts";
 
 type Ctl = typeof import("../components/wiki-effort-controller.ts");
 type State = typeof import("../components/wiki-shell-state.ts");
@@ -42,6 +42,8 @@ const settle = async () => {
 
 const wrap = () => document.getElementById("articleWrap")!;
 const pane = () => wrap().textContent + " " + document.getElementById("connBody")!.textContent;
+/** Both panes as HTML, for the slim guard (it reads tooltips and spoken names too). */
+const panesHtml = () => wrap().innerHTML + " " + document.getElementById("connBody")!.innerHTML;
 /** Every text a slim body must never print (the brief's list). */
 const MADE_UP = ["confidence", "No theme", "in no theme", "Related efforts", "Activity, last 28 days", "From the work map organized"];
 const NO_MAP = "This wiki has no work map, so it has no effort pages.";
@@ -314,8 +316,8 @@ function flipWhileLoading(from: boolean, to: boolean, runAt: number): void {
   state.setWorkMapRunAt(runAt, from ? 7 : null, null, from);
   ctl.renderEffort("harbour");
   expect(status()).toBe("loading");
-  // The loading pane names no work map on a slim marker.
-  if (from) expect(slimNeverIn(pane())).toEqual([]);
+  // The loading panes name no work map on a slim marker.
+  if (from) expect(slimNeverInHtml(panesHtml())).toEqual([]);
   state.setWorkMapRunAt(runAt + 1, to ? 7 : null, null, to);
   ctl.refreshEffortFromListing();
   const route = (slim: boolean) => (slim ? "/api/wiki/efforts?wiki=demo-pod" : "/api/wiki/work-map?wiki=demo-pod");
@@ -360,9 +362,23 @@ for (const [from, to] of [[true, false], [false, true], [true, true], [false, fa
             if (newer === "ok") expect(wrap().querySelector("h1")?.textContent).toContain("Harbour work");
             else expect(status()).toBe("error");
           }
-          if (to && newer === "ok") expect(slimNeverIn(pane())).toEqual([]);
+          // Every end state on a slim marker, the error with Retry included.
+          if (to) expect(slimNeverInHtml(panesHtml())).toEqual([]);
         });
       }
     }
   }
+}
+
+// The efforts route answers `map: null` when the file went between the
+// listing and the GET, with `mapError` when it does not parse.
+for (const [name, answer] of [["no file", { map: null }], ["an unreadable file", { map: null, mapError: ".efforts.json could not be read" }]] as const) {
+  test(`slim, the GET finds ${name}: both panes say no-map without a work map`, async () => {
+    state.setWorkMapRunAt(RUN + 900, 7, null, true);
+    ctl.renderEffort("harbour");
+    gets[0]!.answer(json(answer));
+    await settle();
+    expect(status()).toBe("no-map");
+    expect(slimNeverInHtml(panesHtml())).toEqual([]);
+  });
 }

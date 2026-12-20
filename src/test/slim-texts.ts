@@ -14,7 +14,8 @@ export const SLIM_NEVER: readonly RegExp[] = [
   /work[- ]?map|arbeidskart|\bthe map\b/i,
   /organi[sz]/i,
   /\b(the|a|last|later|next|nightly|organize) run\b|nightly/i,
-  /\bcommits?\b|\bsessions?\b|\bøkt(er)?\b/i,
+  // `\b` is ASCII-only, so a Norwegian word is bounded by `\p{L}` lookarounds.
+  /\bcommits?\b|\bsessions?\b|(?<!\p{L})økt(er)?(?!\p{L})/iu,
   /confidence/i,
   /\btheme/i,
   /Related efforts/i,

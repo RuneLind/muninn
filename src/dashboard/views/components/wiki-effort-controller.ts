@@ -10,7 +10,7 @@
  * {@link initEffort} beside `initRail`. This module never imports the shell:
  * what it reads and calls there arrives through {@link EffortDeps}.
  */
-import { EFFORT_PARAM, canonicalEffortParam, effortStatusHtml, effortView } from "./wiki-effort-page.ts";
+import { EFFORT_PARAM, canonicalEffortParam, effortConnStatusHtml, effortStatusHtml, effortView } from "./wiki-effort-page.ts";
 import { focusKeySelector } from "./wiki-focus-key.ts";
 import { themeView } from "./wiki-theme-page.ts";
 import type { WorkMapGetBody } from "./wiki-work-card.ts";
@@ -145,7 +145,8 @@ function paintEffort(id: string, background: boolean): void {
   // The listing's map kind is known before the map loads, so a themes wiki's
   // status panes say theme.
   const head = () => ({ wiki: deps.WIKI(), startHref: deps.currentStartUrl(), id, themes: deps.workMapThemes(), slim: getWorkMapSlim() });
-  const noMapConn = `<div class="wiki-ef-conn-empty">No ${deps.workMapThemes() ? "theme" : "work"} map.</div>`;
+  const themes = deps.workMapThemes();
+  const conn = (kind: "loading" | "no-map" | "error") => effortConnStatusHtml({ themes, slim: getWorkMapSlim() }, kind);
   // `slim`: the flag of the GET the body came from, never the flag when it lands.
   const paint = ({ map, earlier }: WorkMapGetBody & { map: AnyWorkMap }, slim: boolean) => {
     // A themes map draws the theme page (theme map P3) on the reader's clock,
@@ -183,7 +184,7 @@ function paintEffort(id: string, background: boolean): void {
   };
   const runAt = getWorkMapRunAt();
   if (runAt === null) {
-    writeEffortPanes(wrap, effortStatusHtml(head(), "no-map"), noMapConn, background);
+    writeEffortPanes(wrap, effortStatusHtml(head(), "no-map"), conn("no-map"), background);
     return;
   }
   const cached = currentWorkMap();
@@ -202,7 +203,7 @@ function paintEffort(id: string, background: boolean): void {
   const held = workMapTimesHeld();
   const current = () => viewIsLive(view) && (!slimNow() || held());
   if (!background) {
-    writeEffortPanes(wrap, effortStatusHtml(head(), "loading"), '<div class="wiki-ef-conn-empty">Loading…</div>', false, true);
+    writeEffortPanes(wrap, effortStatusHtml(head(), "loading"), conn("loading"), false, true);
     effortLoadingOwner = current;
   }
   workMapFetchFor(runAt, deps.withWiki)
@@ -211,7 +212,7 @@ function paintEffort(id: string, background: boolean): void {
       if (!current()) return;
       if (!r.ok || !body || typeof body !== "object") throw new Error(r.ok ? "malformed response" : `HTTP ${r.status}`);
       if (!body.map) {
-        writeEffortPanes(wrap, effortStatusHtml(head(), "no-map"), noMapConn, background);
+        writeEffortPanes(wrap, effortStatusHtml(head(), "no-map"), conn("no-map"), background);
         return;
       }
       paint({ ...body, map: body.map }, slim);
@@ -223,7 +224,7 @@ function paintEffort(id: string, background: boolean): void {
       // the navigation's GET can no longer paint, it shows the error with Retry,
       // as a failed first load does.
       if (background && !(effortLoadingShown && !effortLoadingOwner())) return;
-      writeEffortPanes(wrap, effortStatusHtml(head(), "error", err.message), noMapConn, false);
+      writeEffortPanes(wrap, effortStatusHtml(head(), "error", err.message), conn("error"), false);
     });
 }
 
