@@ -62,6 +62,7 @@ import postgres from "postgres";
 import { e2eEnv } from "./e2e-env.ts";
 import { e2ePort } from "./ports.ts";
 import { TEST_DATABASE_URL as TEST_DB } from "../src/test/test-db-url.ts";
+import { SLIM_NEVER, slimNeverInHtml, withoutEarlierDay } from "../src/test/slim-texts.ts";
 import { FIND_EVERY_DEBOUNCE_MS } from "../src/dashboard/views/components/wiki-find-palette.ts";
 import {
   COUNT_PILL_CLASS, HISTORIC_PILL_CLASS,
@@ -174,8 +175,9 @@ const EFFORTS_PAGES: Record<string, string> = {
 };
 /** Frontmatter beyond the title, by page. */
 const EFFORTS_FM: Record<string, string> = { "plans/jetty.mdx": "plan_status: proposed\n" };
-/** What the head card and the effort page must never print on a slim map. */
-const MADE_UP = [/commit/i, /økt/i, /session/i, /confidence/i, /No theme/, /in no theme/, /Related efforts/, /organized/, /Arbeidskart fra/, /Work map from/, /active \d+ d ago|active today|active yesterday/];
+/** What the head card and the effort page must never print on a slim map:
+ *  the unit guard's own list. */
+const MADE_UP = SLIM_NEVER;
 /** An effort heading's age, in its cell or its toggle's title. */
 const HEADING_AGE = '#wikiList .wiki-effort-age, #wikiList .wiki-effort-toggle[title*=" ago"], #wikiList .wiki-effort-toggle[title*="just now"]';
 const SCANNER_MARKER = "SYNTHETIC-SECRET-0000";
@@ -871,6 +873,9 @@ test("slice 5: a slim effort file draws the three tabs, the tree, the head card 
   await expect(page.locator("#wikiEffortPage h1")).toHaveText("Bryggearbeid");
   await expect(page.locator("#wikiEffortPage")).toContainText("last worked on 2026-03-02");
   await expect(page.locator('#wikiEffortPage .wiki-ef-page[data-depth="1"]')).toContainText("Bryggerapport");
+  // Its own day, the file's `lastWork`, is the one «last worked on» it may print.
+  const earlierHtml = `${await page.locator("#wikiEffortPage").innerHTML()} ${await page.locator("#connBody").innerHTML()}`;
+  expect(slimNeverInHtml(withoutEarlierDay(earlierHtml, "2026-03-02"))).toEqual([]);
 
   expect(effortGets.length).toBeGreaterThan(0);
   expect(effortGets.every((st) => st === 200)).toBe(true);
