@@ -12,7 +12,7 @@ import { readFile, rm, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { testTempDir } from "../../test/temp-dir.ts";
 import { isWikiWriteArtifact } from "../lockfile.ts";
-import { EARLIER_FILE, serializeEarlierList, type EarlierList } from "./earlier.ts";
+import { EARLIER_COPY_FILE, EARLIER_FILE, readFileState, serializeEarlierList, type EarlierList } from "./earlier.ts";
 import { buildEffortsFile, EFFORTS_FILE, effortsGetBody, parseEffortsFile, serializeEffortsFile } from "./efforts-file.ts";
 import { osloDay } from "./ids.ts";
 import { joinWorkMap } from "./join.ts";
@@ -169,6 +169,22 @@ describe("buildEffortsFile", () => {
     const shuffled: EarlierList = { ...LIST, entries: [...LIST.entries].reverse().map((e) => ({ ...e, pages: [...e.pages].reverse() })), edges: [...LIST.edges].reverse() };
     const map = { ...MAP, efforts: [MAP.efforts[1]!, MAP.efforts[0]!, MAP.efforts[2]!].map((e) => ({ ...e, pages: [...e.pages].reverse() })) };
     expect(serializeEffortsFile(buildEffortsFile(map, shuffled, [...PAGES].reverse(), { worked: true, previous: null }))).toBe(a);
+    // Several edges records, each with several pairs, in two arrival orders.
+    const entry = (id: string): EarlierList["entries"][number] => ({
+      id, name: id, state: "shipped", oneLine: "",
+      pages: ["a", "b", "c", "d"].map((p) => ({ id: `archive/${id}-${p}.mdx`, role: "report" as const, source: "map" as const })),
+    });
+    const pairs = (id: string): [string, string][] => ["b", "c", "d"].map((p) => [`archive/${id}-${p}.mdx`, `archive/${id}-a.mdx`]);
+    const many: EarlierList = { ...LIST, entries: ["eta", "theta", "zeta"].map(entry), edges: ["eta", "theta", "zeta"].map((id) => ({ id, from: pairs(id) })) };
+    const manyMixed: EarlierList = {
+      ...many,
+      edges: [many.edges[2]!, many.edges[0]!, many.edges[1]!].map((r, i) => ({ ...r, from: i === 1 ? [r.from[1]!, r.from[2]!, r.from[0]!] : [...r.from].reverse() })),
+    };
+    const sorted = buildEffortsFile(MAP, many, PAGES, { worked: true, previous: null });
+    expect(sorted.earlier.edges.map((r) => [r.id, r.from.map(([page]) => page.slice(-6))])).toEqual(
+      ["eta", "theta", "zeta"].map((id) => [id, ["-b.mdx", "-c.mdx", "-d.mdx"]]),
+    );
+    expect(serializeEffortsFile(buildEffortsFile(MAP, manyMixed, PAGES, { worked: true, previous: null }))).toBe(serializeEffortsFile(sorted));
   });
 });
 
@@ -246,6 +262,25 @@ describe("writeEffortsFile", () => {
     expect(await write()).toEqual({ outcome: "removed" });
     await writeFile(path.join(root, WORK_MAP_FILE), "{ not json");
     await writeFile(effortsPath(), "kept");
+    expect((await write()).outcome).toBe("error");
+    expect(await readFile(effortsPath(), "utf8")).toBe("kept");
+  });
+
+  test("a map that cannot be read (not one that does not parse) keeps the file as it is", async () => {
+    await wiki(LIST);
+    await writeFile(effortsPath(), "kept");
+    const unreadableMap = async (abs: string) =>
+      abs.endsWith(WORK_MAP_FILE) ? { kind: "error" as const, reason: "EACCES: permission denied" } : readFileState(abs);
+    const out = await writeEffortsFile({ wikiDir: root, pages: PAGES, worked: true, ...OPEN, readFile: unreadableMap });
+    expect(out.outcome).toBe("error");
+    expect(await readFile(effortsPath(), "utf8")).toBe("kept");
+  });
+
+  test("an earlier list that does not parse, with no copy, keeps the file as it is", async () => {
+    await wiki(null);
+    await writeFile(path.join(root, EARLIER_FILE), "{ not json");
+    await writeFile(effortsPath(), "kept");
+    expect(existsSync(path.join(root, EARLIER_COPY_FILE))).toBe(false);
     expect((await write()).outcome).toBe("error");
     expect(await readFile(effortsPath(), "utf8")).toBe("kept");
   });

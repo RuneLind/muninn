@@ -148,6 +148,56 @@ describe("startWorkMapRun", () => {
     expect(locked.efforts).toEqual([]);
   });
 
+  test("the stop hook fired during the map write: the map is recorded, no effort write starts", async () => {
+    const { d, writes, efforts, state } = deps({
+      write: async (opts) => {
+        writes.push(opts);
+        abortWorkMapRuns();
+        return { outcome: "written" };
+      },
+    });
+    expect((await startWorkMapRun("mimir", d).promise).outcome).toBe("ok");
+    expect(writes).toHaveLength(1);
+    expect(state.attempts.map((a) => a.outcome)).toEqual(["ok"]);
+    expect(efforts).toEqual([]);
+  });
+
+  test("the effort write's proceed hook follows the run's stop signal", async () => {
+    const { d, efforts } = deps();
+    const caller = new AbortController();
+    expect((await startWorkMapRun("mimir", d, caller.signal).promise).outcome).toBe("ok");
+    const proceed = efforts[0]!.proceed!;
+    expect(proceed()).toBe(true);
+    caller.abort();
+    expect(proceed()).toBe(false);
+  });
+
+  test("the stop hook hands back an effort write in flight, and it settles only when the write does", async () => {
+    let entered!: () => void;
+    const inside = new Promise<void>((r) => (entered = r));
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const { d } = deps({
+      writeEfforts: async () => {
+        entered();
+        await gate;
+        return { outcome: "written" };
+      },
+    });
+    const run = startWorkMapRun("mimir", d);
+    await inside;
+    const pending = abortWorkMapRuns();
+    expect(pending).toHaveLength(1);
+    let settled = false;
+    const all = Promise.all(pending).then(() => (settled = true));
+    await Bun.sleep(5);
+    expect(settled).toBe(false);
+    release();
+    await all;
+    expect(settled).toBe(true);
+    expect((await run.promise).outcome).toBe("ok");
+  });
+
   test("daily sessions dedupe one session across an effort's pages by the evidence's session id", async () => {
     const t = NOW - 2 * DAY;
     const withWork = pages.map((p, i) => ({ ...p, work: { sinceMs: NOW - 8 * DAY, state: "F", events: [[t + i * 60_000, 2, "focus"]] } }));
