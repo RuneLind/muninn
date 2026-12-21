@@ -280,12 +280,20 @@ describe("fellesFjernVerdict reads the script's --fjern lines", () => {
 });
 
 // Rail tabs slice 5: after its deletes, `--fjern` reports the effort file on
-// lines of its own, outside «Oppsummering: …», that never start «Feil: sletting
-// av », and a failure there changes no exit code. The verdict reads none of them.
+// lines of its own, outside «Oppsummering: …», that start «Innsatsfila: » and
+// never «Feil: sletting av », and a failure there changes no exit code. The
+// verdict reads none of them. The two lines are the publisher's own
+// (`innsatsfilEtterFjern` in navikt/melosys-muninn's publiser-felles-wiki.ts):
+// the upload on stdout, a listing that failed on stderr.
 describe("fellesFjernVerdict and the effort file's own lines", () => {
+  const BUCKET = "eksempel-wiki-bucket";
   const EFFORT_LINES = {
-    out: "Effortfila: .efforts.json oppdatert uten de slettede sidene.\n",
-    err: "Feil: effortfila ble ikke lastet opp, og den nevner fortsatt siden. --synk retter det.\n",
+    out: `Innsatsfila: gs://${BUCKET}/.efforts.json er lastet opp uten de slettede sidene.\n`,
+    err:
+      `Innsatsfila: bøtta kunne ikke listes (gcloud storage objects list feilet (exit 1): ERROR: falsk feil), ` +
+      `så det er ikke sjekket om en .efforts.json der fortsatt nevner de slettede sidene. Har bøtta en: ` +
+      `Kjør --synk fra wiki-roten; den skriver selv om innsatsfila ble lastet opp eller hvorfor ikke. ` +
+      `Avviser den fila, er neste forsøk en opplasting ved navn: bun scripts/publiser-felles-wiki.ts --bucket ${BUCKET} -- <wiki-rot> .efforts.json\n`,
   };
   const withLines = (r: { exitCode: number; stdout: string; stderr: string }) => ({ ...r, stdout: r.stdout + EFFORT_LINES.out, stderr: r.stderr + EFFORT_LINES.err });
   test.each([
