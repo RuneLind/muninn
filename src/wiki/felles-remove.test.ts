@@ -282,9 +282,10 @@ describe("fellesFjernVerdict reads the script's --fjern lines", () => {
 // Rail tabs slice 5: after its deletes, `--fjern` reports the effort file on
 // lines of its own, outside «Oppsummering: …», that start «Innsatsfila: » and
 // never «Feil: sletting av », and a failure there changes no exit code. The
-// verdict reads none of them. The two lines are the publisher's own
-// (`innsatsfilEtterFjern` in navikt/melosys-muninn's publiser-felles-wiki.ts):
-// the upload on stdout, a listing that failed on stderr.
+// verdict reads none of them. The two lines have the publisher's form
+// (`innsatsfilEtterFjern` in navikt/melosys-muninn's publiser-felles-wiki.ts,
+// as of its commit 6741f65): the upload on stdout, a listing that failed on
+// stderr.
 describe("fellesFjernVerdict and the effort file's own lines", () => {
   const BUCKET = "eksempel-wiki-bucket";
   const EFFORT_LINES = {
@@ -292,8 +293,9 @@ describe("fellesFjernVerdict and the effort file's own lines", () => {
     err:
       `Innsatsfila: bøtta kunne ikke listes (gcloud storage objects list feilet (exit 1): ERROR: falsk feil), ` +
       `så det er ikke sjekket om en .efforts.json der fortsatt nevner de slettede sidene. Har bøtta en: ` +
-      `Kjør --synk fra wiki-roten; den skriver selv om innsatsfila ble lastet opp eller hvorfor ikke. ` +
-      `Avviser den fila, er neste forsøk en opplasting ved navn: bun scripts/publiser-felles-wiki.ts --bucket ${BUCKET} -- <wiki-rot> .efforts.json\n`,
+      `Neste steg er en synk fra wiki-roten denne bøtta er publisert fra, som selv skriver om innsatsfila ble lastet opp eller hvorfor ikke: ` +
+      `bun scripts/publiser-felles-wiki.ts --synk --bucket ${BUCKET} -- /sti/til/wiki-roten — avviser den fila, er neste forsøk en opplasting ved navn: ` +
+      `bun scripts/publiser-felles-wiki.ts --bucket ${BUCKET} -- /sti/til/wiki-roten .efforts.json\n`,
   };
   const withLines = (r: { exitCode: number; stdout: string; stderr: string }) => ({ ...r, stdout: r.stdout + EFFORT_LINES.out, stderr: r.stderr + EFFORT_LINES.err });
   test.each([

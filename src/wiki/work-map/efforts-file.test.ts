@@ -47,8 +47,9 @@ function refusedAt(text: string): string[] {
 const count = <T>(xs: T[], f: (x: T) => unknown) => xs.filter(f).length;
 
 describe("efforts-file.cases.json", () => {
-  // Exact counts and sets: the next change to the file's shape fails here and
-  // is read before the loops below run over it.
+  // Exact counts, sets and key order, on purpose: a new copy from the publisher
+  // fails here until someone has read the new cases. Then re-count and update
+  // these numbers, the title, and the 87 and the 2 further down.
   test("holds 29 parse, 36 built and 11 check cases, in the groups, kinds and rules it names", () => {
     expect(Object.keys(CASES)).toEqual(["$comment", "version", "parse", "built", "check"]);
     expect(CASES.version).toBe(1);
@@ -82,7 +83,8 @@ describe("efforts-file.cases.json", () => {
     test(`parse: ${c.name} → ${c.parses ? "parses" : `refused at ${JSON.stringify(c.refusedAt)}`}`, () => {
       const text = c.text ?? JSON.stringify(c.file);
       expect(parses(text)).toBe(c.parses);
-      expect(refusedAt(text)).toEqual(c.parses ? [] : [c.refusedAt!]);
+      // The set of paths: two issues at one path are still one refusal there.
+      expect([...new Set(refusedAt(text))]).toEqual(c.parses ? [] : [c.refusedAt!]);
     });
   }
 
