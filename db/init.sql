@@ -814,6 +814,7 @@ CREATE TABLE wiki_proposals (
   group_key     TEXT,                    -- lint fixes: the id the rows of ONE finding share (NULL = single-row proposal) (migration 077)
   lint_meta     JSONB,                   -- lint fixes: {seededBy, findingRelPath} — the seeder and the page the finding was filed against (migration 078)
   stale_meta    JSONB,                   -- Stale check fixes: {changed, edits, supersedes} (migration 086)
+  auto_meta     JSONB,                   -- added with no click: {addedAt, hashes} (migration 101)
   status        TEXT NOT NULL DEFAULT 'draft',  -- draft|approved|applied|rejected|stale|error
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
   resolved_at   TIMESTAMPTZ

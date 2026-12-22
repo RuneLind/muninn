@@ -108,6 +108,9 @@ export interface ApprovalDeps {
   claim: (id: string) => Promise<WikiProposal | null>;
   getBots: () => BotConfig[];
   readFactcheckMark: (collection: string, docId: string) => Promise<FactcheckMark | null>;
+  /** `saveAutoPageHash` and `addAutoPageHash`: what undo reads later. */
+  saveOwnPageHash: (id: string, hash: string) => Promise<boolean>;
+  addLinkedPageHash: (scope: string, relPath: string, before: string, after: string) => Promise<void>;
 }
 
 /** Refused before the claim: no row and no page was changed. */
@@ -330,6 +333,11 @@ export async function runApproval(
       applyDeps = applyDepsFor(bot.wikiDir, bot.wikiAutoCommit?.push ?? true, bot.wikiAutoCommit?.catalogKinds);
     }
 
+    const scope = claimed.wikiName ?? claimed.botName;
+    applyDeps.pageHashes = {
+      own: (hash) => deps.saveOwnPageHash(id, hash),
+      linked: (relPath, before, after) => deps.addLinkedPageHash(scope, relPath, before, after),
+    };
     const applied = await applyWikiProposal(claimed, applyDeps, { onCommit: (r) => (commit = r) });
     return { claimed: true, commit, ...applied };
   } catch (err) {

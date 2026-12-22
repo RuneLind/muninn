@@ -1,0 +1,12 @@
+-- `wiki_proposals.auto_meta`: what a page added with no click carries
+-- (mimir plan muninn-gardener-auto-apply, PR 2a).
+--
+--   {"addedAt": 1766400000000, "hashes": ["<sha256>", …]}
+--
+--   * `addedAt`: epoch ms of the claim that skipped the review. Its presence is
+--     the mark; no code sets it yet (PR 3 does).
+--   * `hashes`: every version of the page muninn itself wrote. Undo (PR 2b)
+--     deletes the page only while its content is one of them.
+--
+-- NULL on every other row. ⚠️ Mirrored in db/init.sql, or schema-drift.test.ts reds.
+ALTER TABLE wiki_proposals ADD COLUMN IF NOT EXISTS auto_meta JSONB;

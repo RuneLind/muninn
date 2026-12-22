@@ -11,6 +11,8 @@
  *    CAS, so a stale tab or a failed listing cannot approve a draft built
  *    without the current check.
  *
+ * And, over the same setup, that an approve keeps the page hashes undo reads.
+ *
  * Its own `bun test` link in the `test` and `test:db` chains.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
@@ -18,6 +20,7 @@ import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Hono } from "hono";
+import { getDb } from "../../db/client.ts";
 import { setupTestDb } from "../../test/setup-db.ts";
 import { testTempDir } from "../../test/temp-dir.ts";
 import { getWikiProposalById, insertWikiProposal, type WikiProposal } from "../../db/wiki-proposals.ts";
@@ -187,4 +190,30 @@ describe("POST /api/wiki/proposals/:id/approve — the fact-check lock on the se
     await app().request(`/api/wiki/proposals/${p.id}/approve`, JSON_POST);
     expect(claimed).toEqual([p.id]);
   });
+});
+
+test("approving a page that links from one added with no click keeps that one's hashes right", async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response("{}")) as unknown as typeof fetch; // the apply's reindex
+  try {
+    const sql = getDb();
+    const shelf = "sources/Shelf Page.mdx";
+    const before = "---\ntitle: Shelf Page\n---\n\n# Shelf Page\n";
+    await Bun.write(path.join(root, shelf), before);
+    const added = (await insertWikiProposal({ botName: BOT, topicKey: "shelf", kind: "source", mode: "create", targetPath: shelf, draft: before, sourceDocs: [], status: "applied" }))!;
+    await sql`UPDATE wiki_proposals SET auto_meta = ${sql.json({ addedAt: 1, hashes: [sha256(before)] })} WHERE id = ${added.id}`;
+    const p = await seedSourceDraft();
+    await sql`UPDATE wiki_proposals SET related_pages = ${sql.json([{ title: "Shelf Page" }])} WHERE id = ${p.id}`;
+
+    const a = new Hono();
+    registerWikiGardenerRoutes(a, DEFAULT_BACKLOG_ROUTE_DEPS);
+    const res = await a.request(`/api/wiki/proposals/${p.id}/approve`, JSON_POST);
+    expect(res.status).toBe(200);
+    const after = await Bun.file(path.join(root, shelf)).text();
+    expect(after).toContain("- [[Fixture Talk]]");
+    expect((await getWikiProposalById(added.id))!.autoMeta!.hashes).toEqual([sha256(before), sha256(after)]);
+    expect((await getWikiProposalById(p.id))!.autoMeta).toBeNull();
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });

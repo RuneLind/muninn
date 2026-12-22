@@ -43,7 +43,9 @@ import {
   type WikiProposal,
   type WikiProposalKind,
   type WikiProposalMode,
+  addAutoPageHash,
   deleteSourceProposalsForDoc,
+  saveAutoPageHash,
   listWikiProposalsByGroup,
   approveWikiProposalGroup,
   rejectWikiProposalGroup,
@@ -2652,6 +2654,8 @@ export function registerWikiGardenerRoutes(
       claim: (rowId) => backlogDeps.approveProposal(rowId),
       getBots,
       readFactcheckMark: (collection, docId) => factcheckMarkReads.one(collection, docId),
+      saveOwnPageHash: saveAutoPageHash,
+      addLinkedPageHash: addAutoPageHash,
     });
     if (!result.claimed) {
       switch (result.outcome) {

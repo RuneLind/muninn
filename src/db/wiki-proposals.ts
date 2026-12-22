@@ -83,6 +83,14 @@ export interface StaleCheckMeta {
   edits: StaleFixEdit[];
   supersedes?: string | null;
 }
+
+/** Rows added with no click only (`auto_meta`, migration 101). `addedAt` (epoch
+ *  ms) is the mark; `hashes` is the sha256 of every version of the page muninn
+ *  itself wrote. */
+export interface AutoMeta {
+  addedAt: number;
+  hashes: string[];
+}
 export type WikiProposalMode = "create" | "update";
 export type WikiProposalStatus =
   | "draft"
@@ -116,6 +124,8 @@ export interface WikiProposal {
   lintMeta: LintMeta | null;
   /** `stale-check` rows only; NULL (or absent) on every other kind. */
   staleMeta?: StaleCheckMeta | null;
+  /** NULL (or absent) unless the page was added with no click. */
+  autoMeta?: AutoMeta | null;
   kind: WikiProposalKind;
   mode: WikiProposalMode;
   targetPath: string;
@@ -1077,6 +1087,49 @@ export async function supersedeStaleCheckGroup(params: {
   });
 }
 
+/**
+ * Record the content muninn is about to write as the page of a row added with no
+ * click. Call it BEFORE the write: a stop in between then leaves a hash with no
+ * page, never a page no undo will touch. False when the row is not a marked,
+ * claimed one, so the caller must not write.
+ */
+export async function saveAutoPageHash(id: string, hash: string): Promise<boolean> {
+  const sql = getDb();
+  const rows = await sql`
+    UPDATE wiki_proposals
+    SET auto_meta = jsonb_set(auto_meta, '{hashes}',
+      (COALESCE(auto_meta->'hashes', '[]'::jsonb) - ${hash}::text) || to_jsonb(${hash}::text))
+    WHERE id = ${id} AND status = 'approved' AND auto_meta ? 'addedAt'
+    RETURNING id
+  `;
+  return rows.length > 0;
+}
+
+/**
+ * Muninn is about to change `relPath` itself, from the content hashed `before` to
+ * `after`. When that page was added with no click and still held a version
+ * muninn wrote, `after` becomes one too; a page someone has edited matches no
+ * hash and is left alone. `approved` counts: a page gets a link while its own
+ * apply is still committing.
+ */
+export async function addAutoPageHash(scope: string, relPath: string, before: string, after: string): Promise<void> {
+  const sql = getDb();
+  await sql`
+    UPDATE wiki_proposals
+    SET auto_meta = jsonb_set(auto_meta, '{hashes}',
+      ((auto_meta->'hashes') - ${after}::text) || to_jsonb(${after}::text))
+    WHERE COALESCE(wiki_name, bot_name) = ${scope} AND target_path = ${relPath}
+      AND status IN ('approved', 'applied')
+      AND auto_meta ? 'addedAt' AND auto_meta->'hashes' ? ${before}
+  `;
+}
+
+function mapAutoMeta(raw: any): AutoMeta | null {
+  if (typeof raw?.addedAt !== "number") return null;
+  const hashes = Array.isArray(raw.hashes) ? raw.hashes.filter((h: unknown): h is string => typeof h === "string") : [];
+  return { addedAt: raw.addedAt, hashes };
+}
+
 function mapRow(r: Record<string, any>): WikiProposal {
   return {
     id: r.id,
@@ -1086,6 +1139,7 @@ function mapRow(r: Record<string, any>): WikiProposal {
     groupKey: r.group_key ?? null,
     lintMeta: (r.lint_meta ?? null) as LintMeta | null,
     staleMeta: r.stale_meta && typeof r.stale_meta.changed === "string" && Array.isArray(r.stale_meta.edits) ? (r.stale_meta as StaleCheckMeta) : null,
+    autoMeta: mapAutoMeta(r.auto_meta),
     kind: r.kind as WikiProposalKind,
     mode: r.mode as WikiProposalMode,
     targetPath: r.target_path,

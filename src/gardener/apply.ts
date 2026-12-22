@@ -141,6 +141,16 @@ export interface ApplyDeps {
    * and never committed. Absent ⇒ no check (tests without git).
    */
   hasUncommittedChanges?: (relPath: string) => Promise<boolean | null>;
+  /** Where the apply records what muninn wrote, for pages added with no click. */
+  pageHashes?: PageHashes;
+}
+
+/** Both are called BEFORE the write they describe (`src/db/wiki-proposals.ts`). */
+export interface PageHashes {
+  /** The row's own page. False or a throw means the page must not be written. */
+  own: (hash: string) => Promise<boolean>;
+  /** Another page the wire stage links from. */
+  linked: (relPath: string, before: string, after: string) => Promise<void>;
 }
 
 /**
@@ -829,7 +839,7 @@ interface ApplyInnerOptions {
 /** What the pre-write checks decided for one row (`checkBeforeWrite`). */
 type PreWrite =
   | { step: "refuse"; outcome: ApplyOutcome }
-  | { step: "noop"; absTarget: string }
+  | { step: "noop"; absTarget: string; finalContent: string }
   | { step: "write"; absTarget: string; finalContent: string };
 
 /** What `containForWrite` makes of a draft: the bytes the apply writes, and
@@ -1013,7 +1023,7 @@ async function checkBeforeWrite(
         path: proposal.targetPath,
       });
     }
-    return { step: "noop", absTarget };
+    return { step: "noop", absTarget, finalContent };
   }
 
   // 2b'. A Stale check row: every drafted edit is placed again on the live
@@ -1098,7 +1108,15 @@ async function applyInner(
 
   const pre = await checkBeforeWrite(proposal, deps, index, { log: true });
   if (pre.step === "refuse") return pre.outcome;
-  const { absTarget } = pre;
+  const { absTarget, finalContent } = pre;
+
+  // A page added with no click gets its hash first, on a re-run too: undo
+  // deletes only content it finds there, so a page with no hash could never be
+  // taken out again.
+  if (proposal.autoMeta) {
+    const refused = await recordOwnPage(deps, sha256(finalContent));
+    if (refused) return { outcome: "error", reason: refused };
+  }
 
   // 2a. The target already IS the draft — see `checkBeforeWrite`.
   if (pre.step === "noop") {
@@ -1118,7 +1136,6 @@ async function applyInner(
     deferCommit(() => commitApply(proposal, deps, modified), commitPaths(proposal, modified));
     return { outcome: "applied", writtenPath: proposal.targetPath, noop: true };
   }
-  const { finalContent } = pre;
 
   // 3. Write the draft.
   try {
@@ -1169,6 +1186,16 @@ async function applyInner(
   deferCommit(() => commitApply(proposal, deps, modified), commitPaths(proposal, modified));
 
   return { outcome: "applied", writtenPath: proposal.targetPath };
+}
+
+/** Why the page must not be written, or null once its hash is saved. */
+async function recordOwnPage(deps: ApplyDeps, hash: string): Promise<string | null> {
+  try {
+    if (await deps.pageHashes?.own(hash)) return null;
+    return "the page's hash could not be recorded: the row is no longer claimed";
+  } catch (err) {
+    return `the page's hash could not be recorded: ${errMsg(err)}`;
+  }
 }
 
 /**
@@ -1263,6 +1290,12 @@ async function runWireStage(
       if (content === null) continue;
       const edited = buildSeeAlsoEdit(content, title);
       if (edited === null) continue; // already linked / nothing to do
+      try {
+        await deps.pageHashes?.linked(relPath, sha256(content), sha256(edited));
+      } catch (err) {
+        // The link still goes in; undo then reads the page as edited and refuses.
+        log.warn("Wiki-gardener wire: page hash not updated for {relPath}: {error}", { relPath, error: errMsg(err) });
+      }
       await deps.writeFile(abs, edited);
       modified.add(relPath);
       log.info("Wiki-gardener wire: added See-also [[{title}]] to {relPath}", { title, relPath });

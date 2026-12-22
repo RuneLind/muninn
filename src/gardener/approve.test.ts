@@ -5,6 +5,7 @@ import path from "node:path";
 import type { BotConfig } from "../bots/config.ts";
 import type { WikiProposal } from "../db/wiki-proposals.ts";
 import { testTempDir } from "../test/temp-dir.ts";
+import { sha256 } from "../utils/date-hash.ts";
 import { __resetForTest as __resetCommitQueueForTest, commitWikiChange, runGit } from "../wiki/commit.ts";
 import { __resetWikiWriteQueueForTest } from "../wiki/queue.ts";
 import { __setReadonlyWikiRootsForTest } from "../wiki/readonly.ts";
@@ -17,6 +18,8 @@ const SHA = "a".repeat(64);
 
 let root = "";
 let claims: string[] = [];
+/** Every page-hash call, in order. */
+let hashes: string[][] = [];
 /** Every URL the apply fetched: a real apply asks huginn to reindex. */
 let fetched: string[] = [];
 const realFetch = globalThis.fetch;
@@ -53,6 +56,8 @@ function deps(over: Partial<ApprovalDeps> = {}): ApprovalDeps {
     },
     getBots: () => [{ name: BOT, wikiDir: root, wikiAutoCommit: { push: false } } as BotConfig],
     readFactcheckMark: async () => null,
+    saveOwnPageHash: async (id, hash) => (hashes.push(["own", id, hash]), true),
+    addLinkedPageHash: async (...args) => void hashes.push(["linked", ...args]),
     ...over,
   };
 }
@@ -61,6 +66,7 @@ const pageExists = (rel: string) => Bun.file(path.join(root, rel)).exists();
 
 beforeEach(async () => {
   claims = [];
+  hashes = [];
   fetched = [];
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     fetched.push(String(input instanceof Request ? input.url : input));
@@ -159,13 +165,25 @@ describe("runApproval", () => {
 
   test("a row keyed by wiki name writes to that wiki and reindexes its own collections", async () => {
     __setWikiRegistryForTest([{ name: "notes", root, source: "extra", collections: ["notes-a"] }]);
-    const keyed = row({ wikiName: "notes", status: "approved" });
+    await Bun.write(path.join(root, "concepts/Host.md"), "---\ntitle: Host\n---\n\n# Host\n");
+    const keyed = row({ wikiName: "notes", status: "approved", relatedPages: [{ title: "Host" }] });
     const getBots = () => [];
     expect(await runApproval(keyed, deps({ getBots }))).toMatchObject({ claimed: true, outcome: "applied" });
     expect(await pageExists("sources/New Page.mdx")).toBe(true);
     expect(fetched.map((u) => new URL(u).pathname)).toEqual(["/api/collections/notes-a/update"]);
+    expect(hashes.map((h) => h.slice(0, 3))).toEqual([["linked", "notes", "concepts/Host.md"]]);
     __setWikiRegistryForTest([]);
     expect(await runApproval(keyed, deps({ getBots }))).toMatchObject({ claimed: true, outcome: "no-target" });
+  });
+
+  test("the page hashes go out under the row's own id and its wiki", async () => {
+    await Bun.write(path.join(root, "concepts/Host.md"), "---\ntitle: Host\n---\n\n# Host\n");
+    const marked = row({ status: "approved", autoMeta: { addedAt: 1, hashes: [] }, relatedPages: [{ title: "Host" }] });
+    expect(await runApproval(marked, deps())).toMatchObject({ outcome: "applied" });
+    expect(hashes.map((h) => h.slice(0, 3))).toEqual([
+      ["own", marked.id, sha256(DRAFT)],
+      ["linked", BOT, "concepts/Host.md"],
+    ]);
   });
 
   test("a lost claim and a settled row are refused and write nothing", async () => {
