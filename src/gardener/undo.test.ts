@@ -407,7 +407,28 @@ describe("a refusal writes nothing", () => {
   test("a target path outside the wiki", async () => {
     await add(A);
     patch(A, { targetPath: "../outside.md" });
-    await expect(undoAutoAdd(A, deps())).rejects.toThrow("refusing to remove");
+    await refused("by-hand");
+  });
+
+  test("a page that taking the link out would damage", async () => {
+    await add(A);
+    const host = (frontmatter: string) => `---\ntitle: Host\n${frontmatter}\n---\n\nText.\n`;
+    for (const fm of ['up: [[Page A: Part 2|Page A: two]]', 'sources:\n  - "[[Page A]]"\n  # a note\n  - "[[Other]]"']) {
+      await write(HOST, host(fm).replace("Page A: Part 2", "Page A"));
+      await commitAll();
+      expect(await refused("by-hand")).toMatchObject({ pages: [HOST], reason: expect.stringContaining("damage") });
+    }
+    // Not UTF-8: writing it back would replace the byte.
+    await Bun.write(abs(HOST), Buffer.concat([Buffer.from("# Host\n\n[[Page A]] "), Buffer.from([0xf8]), Buffer.from("\n")]));
+    await commitAll();
+    const bytes = await Bun.file(abs(HOST)).bytes();
+    await refused("by-hand");
+    expect(await Bun.file(abs(HOST)).bytes()).toEqual(bytes);
+    // A page that was unreadable to a strict parser before is not held against undo.
+    await write(HOST, host("up: a: b\nsources: [\"[[Page A]]\"]"));
+    await commitAll();
+    expect((await undoAutoAdd(A, deps())).outcome).toBe("undone");
+    expect(await read(HOST)).toBe(host("up: a: b\nsources: []"));
   });
 });
 

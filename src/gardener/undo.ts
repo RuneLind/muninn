@@ -14,6 +14,7 @@ import { getLog } from "../logging.ts";
 import { sha256, todayOslo } from "../utils/date-hash.ts";
 import { committedPageWithHash, type CommitWikiResult } from "../wiki/commit.ts";
 import { runWikiWriteExclusive } from "../wiki/queue.ts";
+import { splitFrontmatter } from "../wiki/page-text.ts";
 import { isReadonlyWikiRoot, isWikiReadonly, wikiReadonlyRootReason } from "../wiki/readonly.ts";
 import { postCollectionUpdate } from "../wiki/reindex.ts";
 import { normalizeRelPath } from "../wiki/rel-path.ts";
@@ -121,7 +122,7 @@ async function undoInner(id: string, deps: UndoDeps): Promise<Section> {
   const target = row.targetPath;
   // The path comes from the database and ends in a delete.
   if (!isPathConfined({ targetPath: target, wikiDir, domain: "ai", kind: row.kind, existingRelPath: target })) {
-    throw new Error(`refusing to remove ${target}`);
+    return byHand("The saved path is not a page in this wiki");
   }
 
   /** The saved pages that still are what undo wrote. */
@@ -234,6 +235,7 @@ async function planEdits(row: WikiProposal, deps: UndoDeps, gone?: AutoUndo): Pr
   const edits: Edit[] = [];
   const sharedOn: string[] = [];
   const leftOn: string[] = [];
+  const damagedOn: string[] = [];
   for (const rel of new Set([INDEX_FILE, ...linking, ...hidden, ...Object.keys(gone?.pages ?? {})])) {
     if (rel === target || rel === LOG_FILE) continue;
     const before = await deps.apply.readFile(path.join(deps.apply.wikiDir, rel));
@@ -245,11 +247,28 @@ async function planEdits(row: WikiProposal, deps: UndoDeps, gone?: AutoUndo): Pr
     const after = removeLinksTo(before, { relPath: rel, target, resolve });
     if (shared) sharedOn.push(rel);
     if (linksTo(after, { relPath: rel, target, resolve })) leftOn.push(rel);
-    if (after !== before) edits.push({ rel, before, after });
+    if (after === before) continue;
+    if (wouldDamage(before, after)) damagedOn.push(rel);
+    edits.push({ rel, before, after });
   }
   if (sharedOn.length > 0) return byHand(`Links in ${names(sharedOn)} would lead to another page with the same name`, sharedOn);
   if (leftOn.length > 0) return byHand(`A link in ${names(leftOn)} could not be removed`, leftOn);
+  if (damagedOn.length > 0) return byHand(`Taking the link out would damage ${names(damagedOn)}`, damagedOn);
   return edits;
+}
+
+/** Bytes that are not UTF-8 would be written back as U+FFFD, and frontmatter a
+ *  strict YAML parser could read must stay readable to it. */
+function wouldDamage(before: string, after: string): boolean {
+  const readable = (text: string) => {
+    try {
+      Bun.YAML.parse(splitFrontmatter(text).frontmatter ?? "");
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  return before.includes("\uFFFD") || (readable(before) && !readable(after));
 }
 
 /**

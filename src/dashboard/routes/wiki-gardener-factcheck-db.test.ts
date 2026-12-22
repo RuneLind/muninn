@@ -289,6 +289,9 @@ describe("POST /api/wiki/proposals/:id/undo", () => {
     await Bun.write(path.join(root, PAGE), "mine");
     expect(await undo(id)).toMatchObject({ status: 409, body: { outcome: "edited" } });
     expect(await Bun.file(path.join(root, PAGE)).text()).toBe("mine");
+    // Nothing a retry would change is a 500.
+    await getDb()`UPDATE wiki_proposals SET target_path = '../outside.md' WHERE id = ${id}`;
+    expect(await undo(id)).toMatchObject({ status: 409, body: { outcome: "by-hand", error: expect.stringContaining("by hand") } });
   });
 
   test("a read-only wiki, a body that is not JSON, an unknown id", async () => {
