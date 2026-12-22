@@ -365,11 +365,12 @@ export async function countDraftWikiProposalsByWiki(wikiName: string): Promise<n
  * CAS the given proposal `draft → approved`. Mirrors the dev_runs claim pattern:
  * the `WHERE … AND status = 'draft'` predicate makes concurrent approvers race
  * cleanly — exactly one wins the row, the loser gets `null` (surfaced as 409).
+ * What auto-add wrote on the draft goes: from here it is a person's.
  */
 export async function approveWikiProposal(id: string): Promise<WikiProposal | null> {
   const sql = getDb();
   const [row] = await sql`
-    UPDATE wiki_proposals SET status = 'approved'
+    UPDATE wiki_proposals SET status = 'approved', auto_meta = NULL
     WHERE id = ${id} AND status = 'draft'
     RETURNING *
   `;
@@ -1192,15 +1193,17 @@ export async function releaseAutoAdd(id: string, addedAt: number, reason: string
  * click. Call it BEFORE the write: a stop in between then leaves a hash with no
  * page, never a page no undo will touch. False when the row is not a marked,
  * claimed `create`, so the caller must not write: an update's page existed
- * before muninn, and undo must never delete it.
+ * before muninn, and undo must never delete it. With `addedAt`, false too when
+ * another run has taken the claim over.
  */
-export async function saveAutoPageHash(id: string, hash: string): Promise<boolean> {
+export async function saveAutoPageHash(id: string, hash: string, addedAt?: number): Promise<boolean> {
   const sql = getDb();
   const rows = await sql`
     UPDATE wiki_proposals
     SET auto_meta = jsonb_set(auto_meta, '{hashes}',
       (COALESCE(auto_meta->'hashes', '[]'::jsonb) - ${hash}::text) || to_jsonb(${hash}::text))
     WHERE id = ${id} AND status = 'approved' AND mode = 'create' AND auto_meta ? 'addedAt'
+      ${addedAt === undefined ? sql`` : sql`AND (auto_meta->>'addedAt')::numeric = ${addedAt}`}
     RETURNING id
   `;
   return rows.length > 0;

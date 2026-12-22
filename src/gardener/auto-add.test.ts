@@ -267,6 +267,31 @@ describe("a hold keeps the draft in the queue, with a reason", () => {
     expect(await snapshot()).toEqual(files);
   });
 
+  test.each([
+    ["https://x.com/karpathy/status/2001234567890123456", "https://x.com/karpathy/status/2001234567890123456?s=20"],
+    ["https://x.com/karpathy/status/2001234567890123456", "https://x.com/i/status/2001234567890123456"],
+    ["https://x.com/karpathy/article/2001234567890123456", "https://twitter.com/i/article/2001234567890123456"],
+    ["https://www.youtube.com/watch?v=abcdefghijk", "https://youtu.be/abcdefghijk?t=5"],
+    ["https://blog.example.com/p", "https://blog.example.com/p?utm_source=x"],
+    ["https://www.Example.com/p/", "http://example.com/p#part"],
+  ])("a page that was undone waits when %s comes back as %s", async (first, again) => {
+    draft(A, { sourceDocs: [{ ...doc, docId: "ai/Page A.md", url: first }] });
+    expect(await autoAddCaptured(bot(), A, deps())).toMatchObject({ outcome: "added" });
+    expect(await undo(A)).toMatchObject({ outcome: "undone" });
+    draft(B, { sourceDocs: [{ ...doc, docId: "health/Page B.md", url: again }] });
+    await autoAddCaptured(bot(), B, deps());
+    expectHeld(B, /earlier draft from the same source/);
+  });
+
+  test("two videos and two articles on one site are not one source", async () => {
+    earlier({ sourceDocs: [{ ...doc, docId: "1", url: "https://www.youtube.com/watch?v=abcdefghijk" }] });
+    draft("sources/Other article.mdx", { status: "applied", sourceDocs: [{ ...doc, docId: "2", url: "https://blog.example.com/a" }] });
+    draft(A, { sourceDocs: [{ ...doc, url: "https://www.youtube.com/watch?v=abcdefghijK" }] });
+    draft(B, { sourceDocs: [{ ...doc, docId: "3", url: "https://blog.example.com/b" }] });
+    expect(await autoAddCaptured(bot(), A, deps())).toMatchObject({ outcome: "added" });
+    expect(await autoAddCaptured(bot(), B, deps())).toMatchObject({ outcome: "added" });
+  });
+
   test("two documents with no URL are not one source, and a synthesis over the document is no earlier draft", async () => {
     earlier({ sourceDocs: [{ ...doc, docId: "ai/Else.md", url: "" }] });
     draft("concepts/Topic.md", { kind: "concept", sourceDocs: [doc] });
@@ -320,6 +345,13 @@ describe("an apply that refuses gives the draft back, with a reason", () => {
     await autoAddCaptured(bot(), A, deps({}, { saveOwnPageHash: async () => { throw new Error("db down"); } }));
     expectHeld(A, /hash could not be recorded: db down/);
     expect(await dirty()).toBe("");
+  });
+
+  test("the page's hash is saved for this claim, not for one another run has taken over", async () => {
+    draft(A);
+    const saved: unknown[] = [];
+    await autoAddCaptured(bot(), A, deps({}, { saveOwnPageHash: async (...args) => (saved.push(args), false) }));
+    expect(saved).toEqual([[A, sha256(get(A).draft), clock]]);
   });
 
   test("a row another run settled first is not reported as added by this one", async () => {

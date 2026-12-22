@@ -36,6 +36,7 @@ import {
   revertWikiProposalToDraft,
   saveAutoPageHash,
   addAutoPageHash,
+  approveWikiProposal,
   claimAutoAdd,
   holdAutoAdd,
   listOtherRowsForAutoAdd,
@@ -1110,6 +1111,23 @@ describe("auto-add: the claim, the hold and the way back", () => {
     expect(await releaseAutoAdd(click, 1, "why", 9)).toBe(false);
     const applied = await seed("applied", { addedAt: 1, hashes: ["h"] });
     expect(await releaseAutoAdd(applied, 1, "why", 9)).toBe(false);
+  });
+
+  test("a run whose claim was taken over saves no hash, and so writes no page", async () => {
+    const id = await seed("approved", { addedAt: 100, hashes: [] });
+    const { botName } = await get(id);
+    await takeStrandedAutoAdd(botName, 1_800_000_000_123, 500);
+    expect(await saveAutoPageHash(id, "late", 100)).toBe(false);
+    expect(await saveAutoPageHash(id, "h", 1_800_000_000_123)).toBe(true);
+    expect((await get(id)).autoMeta!.hashes).toEqual(["h"]);
+  });
+
+  test("a person's Approve drops the mark an earlier auto-add left on the draft", async () => {
+    const id = await seed("draft");
+    await claimAutoAdd(id, 100);
+    await revertWikiProposalToDraft(id);
+    expect(await approveWikiProposal(id)).toMatchObject({ status: "approved", autoMeta: null, autoHeld: null });
+    expect(await takeStrandedAutoAdd((await get(id)).botName, 1_800_000_000_123, 500)).toBeNull();
   });
 
   test("only a row this bot's auto-add claimed long enough ago is taken over, once, with its hashes", async () => {

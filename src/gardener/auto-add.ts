@@ -24,7 +24,7 @@ import {
   type WikiProposal,
 } from "../db/wiki-proposals.ts";
 import { getLog } from "../logging.ts";
-import { normalizeUrl } from "../wiki/ingest-backlog.ts";
+import { docIdFromUrl, normalizeUrl } from "../wiki/ingest-backlog.ts";
 import { getWikiIndex, wikiPageStem, type WikiIndex } from "../wiki/store.ts";
 import { draftTitle } from "./apply.ts";
 import { readFileOrNull, runApproval, type ApprovalDeps } from "./approve.ts";
@@ -45,7 +45,9 @@ export interface AutoAddDeps {
   hold: (id: string, reason: string, at: number) => Promise<boolean>;
   release: (id: string, addedAt: number, reason: string, at: number) => Promise<boolean>;
   markApplied: (id: string) => Promise<WikiProposal | null>;
-  approval: Pick<ApprovalDeps, "readFactcheckMark" | "saveOwnPageHash" | "addLinkedPageHash">;
+  approval: Pick<ApprovalDeps, "readFactcheckMark" | "addLinkedPageHash"> & {
+    saveOwnPageHash: (id: string, hash: string, addedAt: number) => Promise<boolean>;
+  };
 }
 
 export const DEFAULT_AUTO_ADD_DEPS: AutoAddDeps = {
@@ -89,15 +91,18 @@ async function addDraft(bot: BotConfig, id: string, deps: AutoAddDeps): Promise<
   if (reason) return hold(row, reason, deps);
 
   const addedAt = deps.now();
-  const result = await runApproval(row, {
-    ...deps.approval,
-    getBots: () => [bot],
-    claim: (rowId) => deps.claim(rowId, addedAt),
-  });
+  const result = await runApproval(row, approvalDeps(bot, addedAt, deps, (rowId) => deps.claim(rowId, addedAt)));
   // A lost claim too: `hold` changes only a draft, so it leaves what the other did.
   if (!result.claimed) return hold(row, result.reason, deps);
   return settle(row, addedAt, result, deps);
 }
+
+const approvalDeps = (bot: BotConfig, addedAt: number, deps: AutoAddDeps, claim: ApprovalDeps["claim"]): ApprovalDeps => ({
+  ...deps.approval,
+  saveOwnPageHash: (id, hash) => deps.approval.saveOwnPageHash(id, hash, addedAt),
+  getBots: () => [bot],
+  claim,
+});
 
 /**
  * Finish the rows an earlier run claimed and never settled. A row with no saved
@@ -119,16 +124,16 @@ async function finishStranded(bot: BotConfig, deps: AutoAddDeps): Promise<void> 
       const reason = `Muninn stopped while it added the page, and ${row.targetPath} is not there now. It was never written, or someone has moved or deleted it. Approve writes it again`;
       await release(row, addedAt, reason, deps);
     } else {
-      await settle(row, addedAt, await finish(bot, row, deps), deps);
+      await settle(row, addedAt, await finish(bot, row, addedAt, deps), deps);
     }
   }
 }
 
 /** Apply a half-done row again. An apply that was ahead in the write queue can
  *  have put a «See also» line on the page, with a hash this row was read before. */
-async function finish(bot: BotConfig, row: WikiProposal, deps: AutoAddDeps): Promise<Attempt> {
+async function finish(bot: BotConfig, row: WikiProposal, addedAt: number, deps: AutoAddDeps): Promise<Attempt> {
   for (let current = row; ; ) {
-    const result = await runApproval(current, { ...deps.approval, getBots: () => [bot], claim: async () => null });
+    const result = await runApproval(current, approvalDeps(bot, addedAt, deps, async () => null));
     if (result.outcome !== "stale") return result;
     const fresh = await deps.getRow(row.id);
     if (!fresh?.autoMeta || fresh.autoMeta.hashes.join() === current.autoMeta?.hashes.join()) return result;
@@ -171,10 +176,10 @@ async function holdReason(bot: BotConfig, row: WikiProposal, deps: AutoAddDeps):
   }
 
   const others = await deps.otherRows(row.botName, row.id);
-  const url = isHttpUrl(doc.url) ? normalizeUrl(doc.url) : null;
+  const source = sourceKey(doc.url);
   const sameSource = (o: OtherProposalRow) =>
     o.kind === "source" &&
-    o.sourceDocs.some((d) => (d.collection === doc.collection && d.docId === doc.docId) || (url !== null && isHttpUrl(d.url) && normalizeUrl(d.url) === url));
+    o.sourceDocs.some((d) => (d.collection === doc.collection && d.docId === doc.docId) || (source !== null && sourceKey(d.url) === source));
   const earlier = others.find(sameSource);
   if (earlier) return `There is an earlier draft from the same source (${earlier.targetPath}, ${earlier.status})`;
   const isLive = (o: OtherProposalRow) => o.status === "draft" || o.status === "approved";
@@ -195,6 +200,24 @@ async function holdReason(bot: BotConfig, row: WikiProposal, deps: AutoAddDeps):
   const names = new Set([title, wikiPageStem(row.targetPath)].map(nameKey));
   const holder = index.pages.find((p) => [p.name, p.title, ...p.aliases].some((n) => names.has(nameKey(n))));
   return holder ? `${holder.relPath} already uses the name of this page` : null;
+}
+
+/**
+ * What two captures of one source share. The post or video id when the URL has
+ * one, else host and path: a query says where the link was shared. Pages that
+ * differ only in their query then count as one source and wait for a review,
+ * which is the safe mistake.
+ */
+function sourceKey(url: string): string | null {
+  if (!isHttpUrl(url)) return null;
+  const id = docIdFromUrl(url) ?? url.match(/\/article\/(\d{15,20})/)?.[1];
+  if (id) return id;
+  try {
+    const { hostname, pathname } = new URL(url);
+    return hostname.replace(/^www\./, "") + pathname.replace(/\/+$/, "");
+  } catch {
+    return normalizeUrl(url);
+  }
 }
 
 const nameKey = (name: string) => name.normalize("NFC").toLowerCase();
