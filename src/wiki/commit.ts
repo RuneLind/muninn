@@ -20,8 +20,8 @@
  *    foreign pre-staged index entry is ever swept into a wiki-attributed commit.
  *  - This helper NEVER runs a destructive git verb. The only git subcommands it
  *    ever spawns are `rev-parse`, `symbolic-ref`, `branch`, `remote`, `status`,
- *    `diff`, `add -- <paths>`, `commit -- <paths>`, and `push`. No clean/checkout/
- *    restore/stash/reset, ever.
+ *    `diff`, `log`, `show`, `cat-file`, `add -- <paths>`, `commit -- <paths>`, and
+ *    `push`. No clean/checkout/restore/stash/reset, ever.
  *  - Commit only on the repo's DEFAULT branch — a feature-branch checkout is left
  *    for the later sweeper to pick up.
  *  - The COMMIT is awaited (local + fast — after this resolves the tree is clean).
@@ -479,7 +479,11 @@ async function commitInner(
         path: del,
       });
     }
+    // A page removed before its first commit is in the index at most, and the
+    // line above took it out of there: as a pathspec it would fail the commit.
+    if ((await git(top, ["cat-file", "-e", `HEAD:${del}`])).code !== 0) repoRel.splice(repoRel.indexOf(del), 1);
   }
+  if (repoRel.length === 0) return { committed: false, reason: "nothing-to-commit" };
 
   // Nothing staged for OUR paths (unchanged since the last commit) → skip quietly.
   // Scope the diff to the pathspec so a foreign pre-staged index entry can't make
