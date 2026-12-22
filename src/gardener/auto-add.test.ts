@@ -18,7 +18,7 @@
  * | any, page then removed | no page                      | back to the queue       |
  */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdir, rename, rm, unlink } from "node:fs/promises";
+import { mkdir, rename, rm, unlink, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { BotConfig } from "../bots/config.ts";
@@ -28,6 +28,8 @@ import { sha256 } from "../utils/date-hash.ts";
 import { __resetForTest as __resetCommitQueueForTest, runGit } from "../wiki/commit.ts";
 import { __resetWikiWriteQueueForTest, runWikiWriteExclusive } from "../wiki/queue.ts";
 import { __setReadonlyWikiRootsForTest, __setWikiReadonlyForTest } from "../wiki/readonly.ts";
+import { takeWikiWriteLock, WIKI_LOCK_BASENAME } from "../wiki/lockfile.ts";
+import { runProc } from "../utils/run-proc.ts";
 import { __resetWikiCacheForTest, getWikiIndex } from "../wiki/store.ts";
 import { applyDepsFor } from "./approve.ts";
 import { autoAddCaptured, STRANDED_AFTER_MS, type AutoAddDeps } from "./auto-add.ts";
@@ -386,6 +388,7 @@ describe("a run that was stopped", () => {
     __resetWikiWriteQueueForTest(); // the process is gone, and its queue with it
     __resetCommitQueueForTest();
     __resetWikiCacheForTest();
+    if (await exists(WIKI_LOCK_BASENAME)) await utimes(abs(WIKI_LOCK_BASENAME), 0, 0); // it was left long ago
     expect(get(A).status).toBe("approved");
   }
   const later = () => void (clock += STRANDED_AFTER_MS + 1);
@@ -542,9 +545,85 @@ describe("a run that was stopped", () => {
     expect(await exists("sources/Clicked.mdx")).toBe(false);
   });
 
+  test("the log entry of an earlier page with the same title, undone since, does not count as this one's", async () => {
+    draft(A);
+    await autoAddCaptured(bot(), A, deps());
+    expect(await undo(A)).toMatchObject({ outcome: "undone" });
+    rows.clear();
+    await stopAt("log.md");
+    later();
+    await autoAddCaptured(bot(), null, deps());
+    expect(get(A).status).toBe("applied");
+    expect(await logged("Page A")).toBe(2);
+  });
+
   test("a failure to finish the old page does not stop the new one", async () => {
     draft(B);
     const takeStranded = async () => { throw new Error("db down"); };
     expect(await autoAddCaptured(bot(), B, deps({ takeStranded }))).toEqual({ outcome: "added", path: B });
   });
+});
+
+describe("another process works on the same wiki", () => {
+  test("an add and an undo wait for the wiki's lock file", async () => {
+    draft(A);
+    for (const run of [() => autoAddCaptured(bot(), A, deps()), () => undo(A)]) {
+      const lock = await takeWikiWriteLock(root, { op: "test" });
+      if (!lock.ok) throw new Error(lock.reason);
+      const before = await exists(A);
+      const running = run();
+      await Bun.sleep(300);
+      expect(await exists(A)).toBe(before);
+      lock.lock!.release();
+      await running;
+      expect(await exists(A)).toBe(!before);
+    }
+  });
+
+  test.each([".git/index.lock", ".git/refs/heads/main.lock"])("a commit waits for the other's git to give up %s", async (gitLock) => {
+    draft(A);
+    await write(gitLock, "");
+    const adding = autoAddCaptured(bot(), A, deps());
+    while (!(await read("log.md")).includes("Page A")) await Bun.sleep(20);
+    await Bun.sleep(400);
+    await unlink(abs(gitLock));
+    expect(await adding).toMatchObject({ outcome: "added" });
+    expect(await dirty()).toBe("");
+  });
+
+  test("two processes adding at once lose no log entry, catalog line, link or commit", async () => {
+    const script = path.join(root, "..", `${path.basename(root)}-add.ts`);
+    await Bun.write(script, `
+      globalThis.fetch = async () => new Response("{}");
+      const { autoAddCaptured } = await import(${JSON.stringify(path.join(import.meta.dir, "auto-add.ts"))});
+      const [root, name] = process.argv.slice(2);
+      const bot = { name: "autobot", wikiDir: root, wikiAutoCommit: { push: false, catalogKinds: ["source"] }, gardener: { autoApply: { collections: ["${YT}"] } } };
+      for (let i = 1; i <= 5; i++) {
+        const title = name + " " + i;
+        let row = { id: title, botName: "autobot", wikiName: null, topicKey: title, kind: "source", mode: "create", status: "draft", targetPath: "sources/" + title + ".mdx",
+          draft: "---\\ntype: source\\ntitle: " + title + "\\n---\\n\\n# " + title + "\\n\\nBody.\\n", baseHash: null, relatedPages: [{ title: "Host" }],
+          sourceDocs: [{ collection: "${YT}", docId: title, title, url: "https://example.com/" + encodeURIComponent(title) }] };
+        const r = await autoAddCaptured(bot, title, {
+          now: Date.now, getRow: async () => row, otherRows: async () => [], takeStranded: async () => null, hold: async () => true, release: async () => true,
+          claim: async (_id, addedAt) => (row = { ...row, status: "approved", autoMeta: { addedAt, hashes: [] } }),
+          markApplied: async () => row,
+          approval: { readFactcheckMark: async () => null, saveOwnPageHash: async () => true, addLinkedPageHash: async () => {} },
+        });
+        if (r.outcome !== "added") { console.error(JSON.stringify(r)); process.exit(1); }
+      }
+    `);
+    try {
+      const run = (name: string) => runProc(["bun", "--no-env-file", script, root, name], 60_000, "auto-add test", { processGroup: true });
+      const done = await Promise.all([run("Left"), run("Right")]);
+      expect(done.map((r) => [r.exitCode, r.stderr])).toEqual([[0, ""], [0, ""]]);
+    } finally {
+      await unlink(script);
+    }
+    const titles = ["Left", "Right"].flatMap((n) => [1, 2, 3, 4, 5].map((i) => `${n} ${i}`));
+    const [index, host] = [await read("index.md"), await read(HOST)];
+    expect(titles.filter((t) => !index.includes(`- [[${t}]]`))).toEqual([]);
+    expect(titles.filter((t) => !host.includes(`- [[${t}]]`))).toEqual([]);
+    expect(await Promise.all(titles.map(logged))).toEqual(titles.map(() => 1));
+    expect(await dirty()).toBe("");
+  }, 70_000);
 });

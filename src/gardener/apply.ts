@@ -34,7 +34,7 @@ import { buildIndexEntry, buildSeeAlsoEdit, insertIndexLine, selectWirablePages 
 import { parseFrontmatter, wikiPageStem } from "../wiki/store.ts";
 import { findStemTwin, stemCollisionMessage } from "./source-drafter.ts";
 import { stripFrontmatter } from "../wiki/render.ts";
-import { runWikiWriteExclusive } from "../wiki/queue.ts";
+import { runWikiWriteExclusive, runWikiWriteLocked } from "../wiki/queue.ts";
 import { committedPageWithHash, type CommitWikiResult } from "../wiki/commit.ts";
 import {
   isReadonlyWikiRoot,
@@ -408,7 +408,7 @@ export async function applyWikiProposal(
 
   // A holder, not a `let` — TS narrows a closure-assigned local to `null`.
   const tail: { commit?: () => Promise<CommitWikiResult | undefined> } = {};
-  const outcome = await runWikiWriteExclusive(deps.wikiDir, () =>
+  const outcome = await runWikiWriteLocked(deps.wikiDir, "gardener-apply", () =>
     applyInner(proposal, deps, (commit) => {
       tail.commit = commit;
     }),
@@ -1202,6 +1202,9 @@ async function applyInner(
   return { outcome: "applied", writtenPath: proposal.targetPath };
 }
 
+/** The second line of an undo's log entry. */
+export const undoLogLine = (targetPath: string) => `- via wiki-gardener, removed ${targetPath}`;
+
 function logEntryFor(proposal: WikiProposal, now: number): string {
   const how = proposal.autoMeta ? ", added without review" : "";
   return `## [${todayOslo(now)}] ${proposal.mode} | ${draftTitle(proposal)}\n- via ${logWriterFor(proposal)}${how}, ${proposal.sourceDocs.length} sources`;
@@ -1225,13 +1228,15 @@ async function linkedByStoppedRun(proposal: WikiProposal, deps: ApplyDeps): Prom
 }
 
 /** The log entry of a page a stopped run wrote, unless it is there. The date is
- *  left out of the comparison: that run may have been yesterday's. */
+ *  left out of the comparison: that run may have been yesterday's. Entries are
+ *  newest first, so one below an undo of this path is an earlier page's. */
 async function logOnce(proposal: WikiProposal, deps: ApplyDeps): Promise<void> {
   const logPath = path.join(deps.wikiDir, WIKI_LOG_FILE);
   const entry = logEntryFor(proposal, deps.now());
   const undated = entry.slice(entry.indexOf("]"));
   try {
-    if (!`${await deps.readFile(logPath)}\n`.includes(`${undated}\n`)) await appendWikiLogEntry(logPath, entry, deps);
+    const sinceUndo = `${await deps.readFile(logPath)}\n`.split(`\n${undoLogLine(proposal.targetPath)}\n`)[0]!;
+    if (!sinceUndo.includes(`${undated}\n`)) await appendWikiLogEntry(logPath, entry, deps);
   } catch (err) {
     log.warn("Wiki-gardener apply: log.md update failed for {path}: {error}", { path: proposal.targetPath, error: errMsg(err) });
   }

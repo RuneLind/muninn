@@ -365,6 +365,21 @@ describe("deleteSourceProposalsForDoc", () => {
     expect(remaining.sort()).toEqual([applied.id, concept.id, stays.id].sort());
   });
 
+  test("a page auto-add was stopped in the middle of keeps its row, so it can still be finished", async () => {
+    const bot = `delsrc-half-${Date.now()}`;
+    const mk = async (topicKey: string, autoMeta: object | null) => {
+      const row = (await insertWikiProposal(makeProposal({ botName: bot, topicKey, kind: "source", status: "approved", targetPath: `sources/${topicKey}.mdx`, sourceDocs: [doc] })))!;
+      if (autoMeta) await getDb()`UPDATE wiki_proposals SET auto_meta = ${getDb().json(autoMeta as any)} WHERE id = ${row.id}`;
+      return row.id;
+    };
+    const written = await mk("half", { addedAt: 1, hashes: ["h"] });
+    const claimed = await mk("claimed", { addedAt: 1, hashes: [] });
+    const clicked = await mk("clicked", null);
+    const res = await deleteSourceProposalsForDoc(bot, doc.collection, doc.docId);
+    expect(res.kept).toEqual([{ id: written, targetPath: "sources/half.mdx", status: "approved" }]);
+    expect(res.deleted.map((r) => r.id).sort()).toEqual([claimed, clicked].sort());
+  });
+
   test("another bot's proposals for the same doc survive, and are not reported", async () => {
     const sql = getDb();
     const stamp = Date.now();

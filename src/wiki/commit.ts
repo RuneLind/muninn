@@ -391,6 +391,15 @@ export async function commitWikiChange(
   }
 }
 
+/** Another process's git holds a lock for well under a second. Wait up to 5 s. */
+async function gitWhenFree(top: string, args: string[]) {
+  for (let left = 20; ; left--) {
+    const r = await git(top, args);
+    if (r.code === 0 || left === 0 || !/index\.lock|cannot lock ref/.test(r.stderr)) return r;
+    await Bun.sleep(250);
+  }
+}
+
 /**
  * Stage + commit the given wiki-relative paths on the default branch. Returns
  * `{ committed: true }` when a commit landed (so the caller can decide whether to
@@ -460,7 +469,7 @@ async function commitInner(
   // abort the batch — the recurring-every-sweep bug this guards.
   const toAdd = repoRel.filter((r) => !repoRelDeletions.includes(r));
   if (toAdd.length > 0) {
-    const added = await git(top, ["add", "--", ...toAdd]);
+    const added = await gitWhenFree(top, ["add", "--", ...toAdd]);
     if (added.code !== 0) {
       log.warn("Wiki commit: git add failed in {top}: {error}", { top, error: added.stderr });
       return { committed: false, reason: "error" };
@@ -472,7 +481,7 @@ async function commitInner(
   // (in HEAD, gone from the worktree, never `git rm`'d) stages here exactly as
   // before, keeping that path byte-identical.
   for (const del of repoRelDeletions) {
-    const addDel = await git(top, ["add", "--", del]);
+    const addDel = await gitWhenFree(top, ["add", "--", del]);
     if (addDel.code !== 0) {
       log.debug("Wiki commit: '{path}' already staged as a deletion in {top} (tolerated)", {
         top,
@@ -498,7 +507,7 @@ async function commitInner(
   // of those paths (they were just `git add`ed, so new files are known to git).
   const bodyArgs =
     opts.bodyLines && opts.bodyLines.length > 0 ? ["-m", opts.bodyLines.join("\n")] : [];
-  const committed = await git(top, ["commit", "-m", message, ...bodyArgs, "--", ...repoRel]);
+  const committed = await gitWhenFree(top, ["commit", "-m", message, ...bodyArgs, "--", ...repoRel]);
   if (committed.code !== 0) {
     log.warn("Wiki commit: git commit failed in {top}: {error}", { top, error: committed.stderr });
     return { committed: false, reason: "error" };

@@ -13,13 +13,13 @@ import type { AutoUndo, WikiProposal } from "../db/wiki-proposals.ts";
 import { getLog } from "../logging.ts";
 import { sha256, todayOslo } from "../utils/date-hash.ts";
 import { committedPageWithHash, type CommitWikiResult } from "../wiki/commit.ts";
-import { runWikiWriteExclusive } from "../wiki/queue.ts";
+import { runWikiWriteLocked } from "../wiki/queue.ts";
 import { splitFrontmatter } from "../wiki/page-text.ts";
 import { isReadonlyWikiRoot, isWikiReadonly, wikiReadonlyRootReason } from "../wiki/readonly.ts";
 import { postCollectionUpdate } from "../wiki/reindex.ts";
 import { normalizeRelPath } from "../wiki/rel-path.ts";
 import { getWikiIndex, type WikiIndex } from "../wiki/store.ts";
-import { appendWikiLogEntry, draftTitle, reindexCollectionFor, type ApplyDeps } from "./apply.ts";
+import { appendWikiLogEntry, draftTitle, reindexCollectionFor, undoLogLine, type ApplyDeps } from "./apply.ts";
 import { isPathConfined } from "./draft.ts";
 import { linksTo, removeLinksTo } from "./unlink.ts";
 
@@ -88,7 +88,7 @@ export async function undoAutoAdd(id: string, deps: UndoDeps): Promise<UndoOutco
   const sleep = deps.sleep ?? ((ms) => Bun.sleep(ms));
   let result: Section;
   for (let i = 1; ; i++) {
-    result = await runWikiWriteExclusive(wikiDir, () => undoInner(id, deps));
+    result = await runWikiWriteLocked(wikiDir, "gardener-undo", () => undoInner(id, deps));
     if (result.outcome !== "busy" || i === BUSY_TRIES) break;
     // Outside the section: the commit it waits for can need the write queue.
     await sleep(BUSY_WAIT_MS);
@@ -146,7 +146,7 @@ async function undoInner(id: string, deps: UndoDeps): Promise<Section> {
   const busy = await uncommitted(edits, deps);
   if (busy.length > 0) return refuse(busyOutcome(busy));
 
-  const logEntry = auto.undo?.logEntry ?? `## [${todayOslo(now())}] undo | ${draftTitle(row)}\n- via wiki-gardener, removed ${target}`;
+  const logEntry = auto.undo?.logEntry ?? `## [${todayOslo(now())}] undo | ${draftTitle(row)}\n${undoLogLine(target)}`;
   // Whole lines: `X.md` starts `X.mdx`.
   const logEntries = async () => `${await readFile(abs(LOG_FILE))}\n`.split(`${logEntry}\n`).length - 1;
   const undo: AutoUndo = {

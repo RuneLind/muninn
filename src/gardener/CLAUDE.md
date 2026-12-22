@@ -624,6 +624,8 @@ pre-existing pairs a human kept.
 1. The section must span read→CAS→write→log.md — a queue entered after the CAS can't close the race.
 2. The **commit tail must run outside it** — `commitWikiChange` dispatches its push without awaiting it, and the push is bounded only by `GIT_NETWORK_TIMEOUT_MS` (60s, added with the repo-sync loop), so one unreachable origin would park every other writer on that wiki for up to a minute.
 
+A single-row apply and undo also hold the wiki's lock file (`runWikiWriteLocked`), against a second muninn process; a group apply holds the queue only.
+
 Cataloging policy (`catalogKinds`) and commit/push behavior: see `src/wiki/CLAUDE.md` (`wikiAutoCommit`); code in `src/wiki/commit.ts` + `catalogPage`/`buildIndexEntry` in `wire.ts`.
 
 ### The queue does not bind external editors — and the 2026-08-16 "clobber" never happened
