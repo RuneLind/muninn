@@ -5,7 +5,10 @@ import path from "node:path";
 import type { BotConfig } from "../bots/config.ts";
 import type { WikiProposal } from "../db/wiki-proposals.ts";
 import { testTempDir } from "../test/temp-dir.ts";
+import { __resetForTest as __resetCommitQueueForTest, commitWikiChange, runGit } from "../wiki/commit.ts";
 import { __resetWikiWriteQueueForTest } from "../wiki/queue.ts";
+import { __setReadonlyWikiRootsForTest } from "../wiki/readonly.ts";
+import { __resetWikiRegistryForTest, __setWikiRegistryForTest } from "../wiki/registry-memo.ts";
 import { runApproval, type ApprovalDeps } from "./approve.ts";
 
 const BOT = "approvebot";
@@ -71,8 +74,34 @@ beforeEach(async () => {
 afterEach(async () => {
   globalThis.fetch = realFetch;
   __resetWikiWriteQueueForTest();
+  __resetCommitQueueForTest();
+  __setReadonlyWikiRootsForTest();
+  __resetWikiRegistryForTest();
   await rm(root, { recursive: true, force: true });
 });
+
+/** Makes the wiki a git checkout with an upstream; returns a reader of the upstream's log. */
+async function gitWithUpstream(): Promise<() => Promise<string>> {
+  const upstream = path.join(root, ".upstream.git");
+  const git = async (...args: string[]) => {
+    const result = await runGit(root, args);
+    if (result.code !== 0) throw new Error(`git ${args[0]}: ${result.stderr}`);
+    return result.stdout.trim();
+  };
+  await git("init", "-q", "-b", "main");
+  await git("config", "user.email", "a@b.c");
+  await git("config", "user.name", "Fixture");
+  await git("add", "index.md", "log.md");
+  await git("commit", "-q", "-m", "init");
+  await git("init", "-q", "--bare", "-b", "main", upstream);
+  await git("remote", "add", "origin", upstream);
+  await git("push", "-q", "-u", "origin", "main");
+  return () => git("--git-dir", upstream, "log", "--format=%s", "main");
+}
+
+/** Resolves once any push the apply dispatched has settled: it shares the commit queue. */
+const pushesSettled = () =>
+  new Promise<void>((resolve) => void commitWikiChange(root, ["log.md"], "none", { push: false, onPushSettled: resolve }));
 
 describe("runApproval", () => {
   test("applies a clean draft and hands the row back claimed", async () => {
@@ -105,6 +134,38 @@ describe("runApproval", () => {
     const result = await runApproval(row(), deps({ readFactcheckMark }));
     expect(result).toMatchObject({ claimed: false, outcome: "factcheck-unavailable" });
     expect(claims).toEqual([]);
+  });
+
+  test("a read-only wiki is refused before the claim", async () => {
+    __setReadonlyWikiRootsForTest([root]);
+    const result = await runApproval(row(), deps());
+    expect(result).toMatchObject({ claimed: false, outcome: "readonly" });
+    expect(claims).toEqual([]);
+    expect(await pageExists("sources/New Page.mdx")).toBe(false);
+  });
+
+  test("the result carries the commit, and the bot's push setting is followed", async () => {
+    const upstreamLog = await gitWithUpstream();
+    expect(await runApproval(row(), deps())).toMatchObject({ outcome: "applied", commit: { committed: true } });
+    await pushesSettled();
+    expect(await upstreamLog()).toBe("init");
+
+    const second = row({ status: "approved", targetPath: "sources/Second.mdx", draft: DRAFT.replaceAll("New Page", "Second") });
+    const getBots = () => [{ name: BOT, wikiDir: root } as BotConfig];
+    expect(await runApproval(second, deps({ getBots }))).toMatchObject({ outcome: "applied", commit: { committed: true } });
+    await pushesSettled();
+    expect((await upstreamLog()).split("\n")).toHaveLength(3);
+  });
+
+  test("a row keyed by wiki name writes to that wiki and reindexes its own collections", async () => {
+    __setWikiRegistryForTest([{ name: "notes", root, source: "extra", collections: ["notes-a"] }]);
+    const keyed = row({ wikiName: "notes", status: "approved" });
+    const getBots = () => [];
+    expect(await runApproval(keyed, deps({ getBots }))).toMatchObject({ claimed: true, outcome: "applied" });
+    expect(await pageExists("sources/New Page.mdx")).toBe(true);
+    expect(fetched.map((u) => new URL(u).pathname)).toEqual(["/api/collections/notes-a/update"]);
+    __setWikiRegistryForTest([]);
+    expect(await runApproval(keyed, deps({ getBots }))).toMatchObject({ claimed: true, outcome: "no-target" });
   });
 
   test("a lost claim and a settled row are refused and write nothing", async () => {
