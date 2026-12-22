@@ -111,7 +111,7 @@ export interface ApplyDeps {
    * commit seam. Wired to `commitWikiChange` at the route; never throws. A
    * `void` result (a test fake) means "not reported" and reaches no caller.
    */
-  commit?: (paths: string[], message: string) => Promise<CommitWikiResult | void>;
+  commit?: (paths: string[], message: string, deletions?: string[]) => Promise<CommitWikiResult | void>;
   /**
    * Per-wiki cataloging policy — which page kinds get an index.md catalog line
    * (`buildIndexEntry`). Absent ⇒ the default `["concept"]` (today's behavior).

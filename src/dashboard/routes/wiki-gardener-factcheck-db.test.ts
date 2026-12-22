@@ -11,7 +11,8 @@
  *    CAS, so a stale tab or a failed listing cannot approve a draft built
  *    without the current check.
  *
- * And, over the same setup, that an approve keeps the page hashes undo reads.
+ * And, over the same setup, that an approve keeps the page hashes undo reads,
+ * and the undo route itself.
  *
  * Its own `bun test` link in the `test` and `test:db` chains.
  */
@@ -23,7 +24,8 @@ import { Hono } from "hono";
 import { getDb } from "../../db/client.ts";
 import { setupTestDb } from "../../test/setup-db.ts";
 import { testTempDir } from "../../test/temp-dir.ts";
-import { getWikiProposalById, insertWikiProposal, type WikiProposal } from "../../db/wiki-proposals.ts";
+import { getLiveTopicKeys, getWikiProposalById, insertWikiProposal, type WikiProposal } from "../../db/wiki-proposals.ts";
+import { getSourceDraftAttempts, recordSourceDraftAttempt } from "../../db/source-draft-attempts.ts";
 import { upsertSummaryFactcheck } from "../../db/summary-factchecks.ts";
 import { __resetWikiRegistryForTest, __setWikiRegistryForTest } from "../../wiki/registry-memo.ts";
 import { __resetWikiCacheForTest } from "../../wiki/store.ts";
@@ -232,5 +234,70 @@ describe("page hashes through the real route", () => {
     await approve(row.id);
     const written = await Bun.file(path.join(root, page)).text();
     expect((await getWikiProposalById(row.id))!.autoMeta).toEqual({ addedAt: 1, hashes: [sha256(written)] });
+  });
+});
+
+describe("POST /api/wiki/proposals/:id/undo", () => {
+  const realFetch = globalThis.fetch;
+  beforeAll(() => {
+    globalThis.fetch = (async () => new Response("{}")) as unknown as typeof fetch; // the reindex
+  });
+  afterAll(() => {
+    globalThis.fetch = realFetch;
+  });
+  afterEach(() => __setReadonlyWikiRootsForTest());
+
+  const undo = async (id: string, init: RequestInit = JSON_POST) => {
+    const a = new Hono();
+    registerWikiGardenerRoutes(a, DEFAULT_BACKLOG_ROUTE_DEPS);
+    const res = await a.request(`/api/wiki/proposals/${id}/undo`, init);
+    return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+  };
+  const PAGE = "sources/Added Page.mdx";
+  const LINKING = "concepts/Linking.md";
+  /** An applied row with its page, and a page that links to it. */
+  async function added(marked = true): Promise<string> {
+    const text = "---\ntitle: Added Page\n---\n\n# Added Page\n";
+    await Bun.write(path.join(root, PAGE), text);
+    await Bun.write(path.join(root, LINKING), "---\ntitle: Linking\n---\n\nOn [[Added Page]].\n");
+    const row = (await insertWikiProposal({ botName: BOT, topicKey: "added", kind: "source", mode: "create", targetPath: PAGE, draft: text, sourceDocs: [{ collection: COLLECTION, docId: DOC, title: "x", url: null as never }], status: "applied" }))!;
+    const sql = getDb();
+    if (marked) await sql`UPDATE wiki_proposals SET auto_meta = ${sql.json({ addedAt: Date.now(), hashes: [sha256(text)] })} WHERE id = ${row.id}`;
+    return row.id;
+  }
+
+  test("undoes, and the document can be drafted again", async () => {
+    const id = await added();
+    await recordSourceDraftAttempt({ botName: BOT, collection: COLLECTION, docId: DOC, outcome: "drafted", degraded: false, reason: null, title: null, collidingPath: null, trigger: "capture", proposalId: id });
+    expect((await getSourceDraftAttempts(BOT)).size).toBe(1);
+
+    expect(await undo(id)).toEqual({ status: 200, body: { outcome: "undone", pages: [LINKING], commitReason: "not-a-repo", uncommitted: false } });
+    expect(await Bun.file(path.join(root, PAGE)).exists()).toBe(false);
+    expect(await Bun.file(path.join(root, LINKING)).text()).toContain("On **Added Page**.");
+    expect(await getWikiProposalById(id)).toMatchObject({ status: "rejected", autoMeta: { undo: { pages: { [LINKING]: expect.any(String) } } } });
+    expect((await getSourceDraftAttempts(BOT)).size).toBe(0);
+    expect(await getLiveTopicKeys(BOT)).not.toContain("added");
+
+    expect(await undo(id)).toEqual({ status: 200, body: { outcome: "already-undone" } });
+  });
+
+  test("a page approved by hand, or changed since, answers 409 with the reason", async () => {
+    const byHand = await undo(await added(false));
+    expect(byHand).toMatchObject({ status: 409, body: { outcome: "not-auto", error: expect.stringContaining("without a review") } });
+    await getDb()`DELETE FROM wiki_proposals`;
+    const id = await added();
+    await Bun.write(path.join(root, PAGE), "mine");
+    expect(await undo(id)).toMatchObject({ status: 409, body: { outcome: "edited" } });
+    expect(await Bun.file(path.join(root, PAGE)).text()).toBe("mine");
+  });
+
+  test("a read-only wiki, a body that is not JSON, an unknown id", async () => {
+    const id = await added();
+    expect((await undo(id, { method: "POST" })).status).toBe(415);
+    expect((await undo("nope")).status).toBe(404);
+    expect((await undo("11111111-1111-1111-1111-111111111111")).status).toBe(404);
+    __setReadonlyWikiRootsForTest([root]);
+    expect(await undo(id)).toMatchObject({ status: 403, body: { readonly: true } });
+    expect(await Bun.file(path.join(root, PAGE)).exists()).toBe(true);
   });
 });

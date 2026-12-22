@@ -22,7 +22,8 @@ import { fetchKnowledgeApi, KnowledgeApiError } from "../../ai/knowledge-api-cli
 import { lineDiff, trimDiffContext, type DiffLine } from "../../gardener/diff.ts";
 import { proposalCategory, type ProposalCategory } from "../../gardener/category.ts";
 import { draftTitle, isMechanicalKind, listingDrift, type ApplyDeps } from "../../gardener/apply.ts";
-import { applyDepsFor, factcheckLockApplies, readFileOrNull, runApproval } from "../../gardener/approve.ts";
+import { applyDepsFor, applyDepsForRow, factcheckLockApplies, readFileOrNull, runApproval } from "../../gardener/approve.ts";
+import { undoAutoAdd } from "../../gardener/undo.ts";
 import {
   commitFailureFields,
   committedPageWithHash,
@@ -45,7 +46,9 @@ import {
   type WikiProposalMode,
   addAutoPageHash,
   deleteSourceProposalsForDoc,
+  finishAutoUndo,
   saveAutoPageHash,
+  saveAutoUndo,
   listWikiProposalsByGroup,
   approveWikiProposalGroup,
   rejectWikiProposalGroup,
@@ -141,7 +144,7 @@ import { markAgentRunFailed } from "../../db/traces.ts";
 import { Tracer } from "../../tracing/index.ts";
 import { finishAgentRunTrace } from "../../tracing/agent-run-trace.ts";
 import { getLog } from "../../logging.ts";
-import { readonlyRefusal as sharedReadonlyRefusal } from "./route-utils.ts";
+import { isValidUuid, readonlyRefusal as sharedReadonlyRefusal } from "./route-utils.ts";
 import { requireJsonRequest } from "./json-request.ts";
 import {
   getSummaryFactcheckMark,
@@ -2783,6 +2786,48 @@ export function registerWikiGardenerRoutes(
     // cleanup must never turn a successful reject into a failure.
     await deleteSourceDraftAttemptForProposal(id);
     return c.json({ outcome: "rejected" });
+  });
+
+  // Undo → take a page that was added with no click out of the wiki again
+  // (`undoAutoAdd`). Safe to repeat: a stopped undo goes on from where it was.
+  app.post("/api/wiki/proposals/:id/undo", async (c) => {
+    const refused = readonlyRefusal(c);
+    if (refused) return refused;
+    const notJson = requireJsonRequest(c);
+    if (notJson) return notJson;
+    const id = c.req.param("id");
+    try {
+      const existing = isValidUuid(id) ? await backlogDeps.getProposalById(id) : null;
+      if (!existing) return c.json({ error: "proposal not found" }, 404);
+      const target = applyDepsForRow(existing, getBots);
+      if (!("deps" in target)) return c.json({ error: target.reason }, 400);
+      const result = await undoAutoAdd(id, {
+        apply: target.deps,
+        getRow: backlogDeps.getProposalById,
+        saveUndo: saveAutoUndo,
+        finishUndo: finishAutoUndo,
+        addLinkedPageHash: addAutoPageHash,
+      });
+      switch (result.outcome) {
+        case "undone":
+        case "already-undone":
+          // The document is back in the backlog, as after Reject. Again on a
+          // second click, since the first can have stopped before this.
+          await deleteSourceDraftAttemptForProposal(id);
+          invalidateIngestBacklogCache(existing.botName);
+          invalidateSummariesStatsCache();
+          if (result.outcome === "already-undone") return c.json({ outcome: "already-undone" });
+          return c.json({ outcome: "undone", pages: result.pages, ...commitFailureFields(result.commit) });
+        case "readonly":
+          log.info("Undo refused for {id}: {reason}", { id, reason: result.reason });
+          return c.json({ error: result.reason, readonly: true }, 403);
+        default:
+          return c.json({ ...result, error: result.reason }, 409);
+      }
+    } catch (err) {
+      log.error("Undo failed for proposal {id}: {error}", { id, error: err instanceof Error ? err.message : String(err) });
+      return c.json({ error: "The undo did not finish. Try again" }, 500);
+    }
   });
 
   // Redraft → re-run the source drafter for a live create-mode draft and replace

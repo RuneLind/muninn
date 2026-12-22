@@ -36,6 +36,8 @@ import {
   revertWikiProposalToDraft,
   saveAutoPageHash,
   addAutoPageHash,
+  finishAutoUndo,
+  saveAutoUndo,
   markWikiProposalApplied,
   markWikiProposalStale,
   markWikiProposalError,
@@ -373,6 +375,21 @@ describe("deleteSourceProposalsForDoc", () => {
     expect(res.kept).toEqual([]);
     const left = (await sql`SELECT id FROM wiki_proposals WHERE bot_name = ${botB}`).map((r) => r.id as string);
     expect(left.sort()).toEqual([bDraft.id, bApplied.id].sort());
+  });
+
+  test("an undone page's row stays, and is in neither list", async () => {
+    const bot = `delsrc-undone-${Date.now()}`;
+    const mk = (topicKey: string) =>
+      insertWikiProposal(makeProposal({ botName: bot, topicKey, kind: "source", targetPath: `sources/${topicKey}.mdx`, sourceDocs: [doc], status: "applied" }));
+    const sql = getDb();
+    const undone = (await mk("undone"))!;
+    await sql`UPDATE wiki_proposals SET auto_meta = ${sql.json({ addedAt: 1, hashes: [] })} WHERE id = ${undone.id}`;
+    await saveAutoUndo(undone.id, { logEntry: "x", pages: {} });
+    // A started undo is still an applied page.
+    expect((await deleteSourceProposalsForDoc(bot, doc.collection, doc.docId)).kept.map((r) => r.id)).toEqual([undone.id]);
+    await finishAutoUndo(undone.id, 2);
+    expect(await deleteSourceProposalsForDoc(bot, doc.collection, doc.docId)).toEqual({ deleted: [], kept: [] });
+    expect((await getWikiProposalById(undone.id))!.status).toBe("rejected");
   });
 
   test("a doc with no proposals is a no-op with empty lists", async () => {
@@ -1065,6 +1082,25 @@ describe("page hashes of a row added with no click", () => {
     for (const id of [unmarked, draft, noTime]) expect(await saveAutoPageHash(id, "h1")).toBe(false);
     expect((await getWikiProposalById(unmarked))!.autoMeta).toBeNull();
     expect(await hashesOf(draft)).toEqual([]);
+  });
+
+  test("undo: saved and finished on an applied, marked row only, and finished once", async () => {
+    const undo = { logEntry: "## x\n- y", pages: { "concepts/A.md": "h9" } };
+    const id = await seed("applied", { addedAt: 5, hashes: ["h1"] });
+    expect(await finishAutoUndo(id, 8)).toBe(false);
+    expect(await saveAutoUndo(id, undo)).toBe(true);
+    expect((await getWikiProposalById(id))!.autoMeta).toEqual({ addedAt: 5, hashes: ["h1"], undo });
+    expect(await finishAutoUndo(id, 1_800_000_000_123)).toBe(true);
+    const row = (await getWikiProposalById(id))!;
+    expect(row).toMatchObject({ status: "rejected", autoMeta: { undo: { ...undo, finishedAt: 1_800_000_000_123 } } });
+    expect(row.resolvedAt).not.toBeNull();
+    expect(await finishAutoUndo(id, 9)).toBe(false);
+    expect(await saveAutoUndo(id, undo)).toBe(false);
+
+    const unmarked = await seed("applied", null, { topicKey: "auto-2" });
+    const claimed = await seed("approved", { addedAt: 5, undo }, { topicKey: "auto-3" });
+    for (const other of [unmarked, claimed]) expect(await saveAutoUndo(other, undo)).toBe(false);
+    expect(await finishAutoUndo(claimed, 9)).toBe(false);
   });
 
   test("own page: refused on an update, whose page existed before muninn", async () => {

@@ -5,6 +5,7 @@
 src/dashboard/routes/wiki-discuss-apply.ts 1
 src/gardener/approve.ts 1
 src/gardener/lint-proposals.ts 1
+src/gardener/undo.ts 1
 src/plans/write.ts 2
 src/wiki/bucket-mirror.ts 15
 src/wiki/decision-triage/log.ts 2

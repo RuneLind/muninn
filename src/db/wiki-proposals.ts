@@ -92,6 +92,17 @@ export interface StaleCheckMeta {
 export interface AutoMeta {
   addedAt: number;
   hashes: string[];
+  undo?: AutoUndo;
+}
+
+/** How far an undo has come (`src/gardener/undo.ts`). Saved before its first
+ *  write, so a second run finishes what a stopped one began. */
+export interface AutoUndo {
+  finishedAt?: number;
+  /** The exact `log.md` entry, date included. */
+  logEntry: string;
+  /** Each page undo takes a link out of → sha256 of what it writes there. */
+  pages: Record<string, string>;
 }
 export type WikiProposalMode = "create" | "update";
 export type WikiProposalStatus =
@@ -1127,10 +1138,37 @@ export async function addAutoPageHash(scope: string, relPath: string, before: st
   `;
 }
 
+/** Save an undo's state. False when the row is no longer a page added with no
+ *  click that is still up, so nothing may be written. */
+export async function saveAutoUndo(id: string, undo: AutoUndo): Promise<boolean> {
+  const sql = getDb();
+  const rows = await sql`
+    UPDATE wiki_proposals SET auto_meta = jsonb_set(auto_meta, '{undo}', ${sql.json(undo as any)})
+    WHERE id = ${id} AND status = 'applied' AND auto_meta ? 'addedAt'
+    RETURNING id
+  `;
+  return rows.length > 0;
+}
+
+/** The end of an undo: `applied → rejected`, marked undone in the same
+ *  statement. False when another run finished it first. */
+export async function finishAutoUndo(id: string, finishedAt: number): Promise<boolean> {
+  const sql = getDb();
+  const rows = await sql`
+    UPDATE wiki_proposals
+    SET status = 'rejected', resolved_at = now(),
+      auto_meta = jsonb_set(auto_meta, '{undo,finishedAt}', to_jsonb(${finishedAt}::bigint))
+    WHERE id = ${id} AND status = 'applied' AND auto_meta ? 'undo'
+    RETURNING id
+  `;
+  return rows.length > 0;
+}
+
 function mapAutoMeta(raw: any): AutoMeta | null {
   if (typeof raw?.addedAt !== "number") return null;
   const hashes = Array.isArray(raw.hashes) ? raw.hashes.filter((h: unknown): h is string => typeof h === "string") : [];
-  return { addedAt: raw.addedAt, hashes };
+  const undo = raw.undo as AutoUndo | undefined;
+  return { addedAt: raw.addedAt, hashes, ...(undo ? { undo } : {}) };
 }
 
 function mapRow(r: Record<string, any>): WikiProposal {
@@ -1192,6 +1230,9 @@ export interface DeletedSourceProposal {
  * provenance of a wiki page that still exists on disk, and deleting the row would only
  * turn that page's source into an unexplained gap in the coverage view.
  *
+ * An UNDONE row stays too, in neither list: a page Rune took out again must wait for
+ * a review when the same video is captured once more, and this row is what says so.
+ *
  * Matched through `source_docs @> [{collection, docId}]` — array containment, so a
  * row naming the doc under a DIFFERENT collection does not match (probed: two
  * elements `{A,X}`,`{B,Y}` do not contain `{A,Y}`). `kind = 'source'` only: a weekly
@@ -1216,6 +1257,7 @@ export async function deleteSourceProposalsForDoc(
   const deleted = await sql`
     DELETE FROM wiki_proposals
     WHERE bot_name = ${botName} AND status <> 'applied' AND ${sourceProposalsForDoc(collection, docId)}
+      AND (auto_meta->'undo'->'finishedAt') IS NULL
     RETURNING id, target_path, status
   `;
   return { deleted: deleted.map(toRow), kept: kept.map(toRow) };

@@ -98,9 +98,38 @@ export function applyDepsFor(
       await getWikiIndex({ root: wikiDir, refresh: true });
     },
     reindex: triggerReindex,
-    commit: (paths, message) => commitWikiChange(wikiDir, paths, message, { push }),
+    commit: (paths, message, deletions) => commitWikiChange(wikiDir, paths, message, { push, deletions }),
     hasUncommittedChanges: (relPath) => pageHasUncommittedChanges(wikiDir, relPath),
   };
+}
+
+/**
+ * The seams for the wiki a row belongs to, or why it has none. A wiki-keyed
+ * (consolidation) row takes its root and reindex collections from the WIKI
+ * REGISTRY entry, since the drafting bot's `wikiDir` is a different wiki; a
+ * bot-keyed row takes its bot's config.
+ */
+export function applyDepsForRow(
+  row: Pick<WikiProposal, "id" | "botName" | "wikiName">,
+  getBots: () => BotConfig[],
+): { deps: ApplyDeps } | { reason: string } {
+  if (row.wikiName) {
+    const wikiEntry = findWiki(getWikiRegistry(), row.wikiName);
+    if (!wikiEntry) {
+      log.error("Wiki-gardener: wiki {wiki} is not registered, no target for proposal {id}", { wiki: row.wikiName, id: row.id });
+      return { reason: `wiki "${row.wikiName}" is not registered` };
+    }
+    // Standalone wikis carry no per-wiki commit config → commit defaults (push on
+    // upstream); reindex over the entry's own collections (empty ⇒ no reindex,
+    // NOT the jarvis wiki/wiki-life default).
+    return { deps: applyDepsFor(wikiEntry.root, true, undefined, wikiEntry.collections ?? []) };
+  }
+  const bot = getBots().find((b) => b.name === row.botName);
+  if (!bot || !bot.wikiDir) {
+    log.error("Wiki-gardener: bot {bot} has no wikiDir, no target for proposal {id}", { bot: row.botName, id: row.id });
+    return { reason: "bot has no wikiDir configured" };
+  }
+  return { deps: applyDepsFor(bot.wikiDir, bot.wikiAutoCommit?.push ?? true, bot.wikiAutoCommit?.catalogKinds) };
 }
 
 export interface ApprovalDeps {
@@ -304,34 +333,9 @@ export async function runApproval(
   // rejection here would hide from the caller that it has a row to settle.
   let commit: CommitWikiResult | undefined;
   try {
-    // Resolve the apply target. Wiki-keyed (consolidation) rows resolve their
-    // root + reindex collections from the WIKI REGISTRY entry — the drafting bot's
-    // `wikiDir` is a different wiki. Legacy bot-keyed rows keep the bot-config path.
-    let applyDeps: ApplyDeps;
-    if (claimed.wikiName) {
-      const wikiEntry = findWiki(getWikiRegistry(), claimed.wikiName);
-      if (!wikiEntry) {
-        log.error("Wiki-gardener approve: wiki {wiki} is not registered — cannot apply proposal {id}", {
-          wiki: claimed.wikiName,
-          id,
-        });
-        return { claimed: true, outcome: "no-target", reason: `wiki "${claimed.wikiName}" is not registered` };
-      }
-      // Standalone wikis carry no per-wiki commit config → commit defaults (push on
-      // upstream); reindex over the entry's own collections (empty ⇒ no reindex,
-      // NOT the jarvis wiki/wiki-life default).
-      applyDeps = applyDepsFor(wikiEntry.root, true, undefined, wikiEntry.collections ?? []);
-    } else {
-      const bot = deps.getBots().find((b) => b.name === claimed.botName);
-      if (!bot || !bot.wikiDir) {
-        log.error("Wiki-gardener approve: bot {bot} has no wikiDir — cannot apply proposal {id}", {
-          bot: claimed.botName,
-          id,
-        });
-        return { claimed: true, outcome: "no-target", reason: "bot has no wikiDir configured" };
-      }
-      applyDeps = applyDepsFor(bot.wikiDir, bot.wikiAutoCommit?.push ?? true, bot.wikiAutoCommit?.catalogKinds);
-    }
+    const target = applyDepsForRow(claimed, deps.getBots);
+    if (!("deps" in target)) return { claimed: true, outcome: "no-target", reason: target.reason };
+    const applyDeps = target.deps;
 
     const scope = claimed.wikiName ?? claimed.botName;
     applyDeps.pageHashes = {

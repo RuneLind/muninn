@@ -25,7 +25,7 @@ const NO_BODY = new Set([
   "POST /api/wiki/gardener/backlog-run", "POST /api/wiki/gardener/backlog-reset", "POST /api/wiki/gardener/backlog-cancel",
   "POST /api/wiki/gardener/backlog-recover", "POST /api/wiki/gardener/backlog-dismiss", "POST /api/wiki/gardener/backlog-docs-dismiss-reset",
   "POST /api/wiki/gardener/source-draft-run", "POST /api/wiki/gardener/source-draft-backlog",
-  "POST /api/wiki/proposals/:id/approve", "POST /api/wiki/proposals/:id/reject", "POST /api/wiki/proposals/:id/redraft",
+  "POST /api/wiki/proposals/:id/approve", "POST /api/wiki/proposals/:id/reject", "POST /api/wiki/proposals/:id/redraft", "POST /api/wiki/proposals/:id/undo",
   "POST /api/wiki/lint-proposals", "POST /api/wiki/proposals/group/:groupKey/approve", "POST /api/wiki/proposals/group/:groupKey/reject",
   "POST /api/benchmark/cells/live/:traceId/kill", "POST /api/sync/run", "POST /api/jira/draft/:id/save", "POST /chat/mcp-status/:botName/refresh",
 ]);
