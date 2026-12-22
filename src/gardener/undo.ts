@@ -132,7 +132,7 @@ async function undoInner(id: string, deps: UndoDeps): Promise<Section> {
 
   const page = await readFile(abs(target));
   const absent = page === null && (await isAbsent(abs(target)));
-  if (!absent && auto.undo?.removing) await deps.saveUndo(id, { ...auto.undo, removing: undefined });
+  if (page !== null && auto.undo?.removing) await deps.saveUndo(id, { ...auto.undo, removing: undefined });
   if (page === null && !absent) throw new Error(`${target} could not be read`);
   if (absent && !auto.undo?.removing) return refuse({ outcome: "gone", reason: "The page has already been removed by hand" });
   if (page !== null && !auto.hashes.includes(sha256(page))) {
@@ -225,9 +225,10 @@ async function planEdits(row: WikiProposal, deps: UndoDeps): Promise<Edit[] | Re
   if (!index) throw new Error("the wiki could not be read");
   // A page this one hides is not in the index, so its names are not known.
   if (index.shadowed?.some((p) => p.shadowedBy === target)) return byHand("The page hides another page with the same file name");
+  // Another page has the path but for its case, or the disk spells it differently.
+  if (index.resolveRelPath(target)?.relPath !== target) return byHand("The wiki does not list the page under its own path");
   // The apply links to the page by its title, so that link must be one undo takes
-  // out whole. Not when another page has the name, when the index has the file
-  // under another spelling, or when the title holds `]` or `#`.
+  // out whole. Not when another page has the name, or the title holds `]` or `#`.
   const byTitle = { relPath: INDEX_FILE, target, resolve: (name: string) => index.resolve(name)?.relPath };
   if (removeLinksTo(`[[${draftTitle(row)}]]`, byTitle) !== `**${draftTitle(row)}**`) {
     return byHand("A link with the page's title does not lead to it");

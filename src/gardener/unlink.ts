@@ -10,8 +10,9 @@
  *  - Anywhere else the link is running text and becomes bold, or plain text
  *    where it already is bold. Code is left alone.
  *
- * What an apply's wire stage added (`wire.ts`) is removed exactly, so the
- * result equals the text from before it.
+ * What an apply's wire stage added (`wire.ts`) is removed, and the text is what
+ * it was before. Not to the byte where the See also section was empty, the file
+ * ended without one newline, or the section nests its list or holds a fence.
  */
 import { maskLineCodeSpans } from "../format/code-spans.ts";
 import { frontmatterBodyLine } from "../format/frontmatter-fence.ts";
@@ -119,8 +120,8 @@ function goesOnBelow(lines: string[], i: number): boolean {
  *  The whole table is in `unlink.test.ts`, «which lines go whole». */
 function goesWhole(lines: string[], i: number, rest: string, isEntry: boolean, isIndex: boolean): boolean {
   if (isIndex && MUNINN_CATALOG_LINE.test(lines[i]!)) return true;
-  // What is below muninn's line was there before it. In a See also section that
-  // is never a deeper list item: the line went in after the last one.
+  // What is below muninn's line was there before it. A deeper list item right
+  // below is read as a person's: `wire.ts` puts its line after the last `-` item.
   if (MUNINN_LINE.test(lines[i]!)) {
     const next = lines[i + 1] ?? "";
     return !(LIST_MARKER.test(next) && indent(next) > 0);

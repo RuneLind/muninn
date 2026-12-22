@@ -421,6 +421,16 @@ describe("a refusal writes nothing", () => {
     expect(await exists(nfd)).toBe(true);
   });
 
+  test("a page whose path, but for its case, is another page's", async () => {
+    await add(A);
+    // Only a case-sensitive disk holds both, so the index says it here.
+    const freshIndex = async () => {
+      const index = (await getWikiIndex({ root, refresh: true }))!;
+      return { ...index, resolveRelPath: (p: string) => index.resolveRelPath(p === A ? "sources/Other.mdx" : p) };
+    };
+    await refused("by-hand", { freshIndex });
+  });
+
   test("a link it cannot take out, or a title no link can spell", async () => {
     await add(A);
     await write("concepts/Wrapped.md", "# W\n\nSee [the long\ntalk](../sources/Page%20A.mdx).\n");
@@ -668,6 +678,18 @@ describe("a second run finishes a stopped one", () => {
         expect(await logEntries(A)).toBe(2);
         expect(await dirty()).toBe("");
       });
+
+  test("after the page is deleted, then a run that cannot read its folder", async () => {
+    await add(A);
+    await expect(undoAutoAdd(A, deps({ removeFile: async (p) => (await unlink(p), stop()) }))).rejects.toThrow("stopped");
+    await rename(abs("sources"), abs("away"));
+    await write("sources", "not a folder");
+    await expect(undoAutoAdd(A, deps())).rejects.toThrow("could not be read");
+    await unlink(abs("sources"));
+    await rename(abs("away"), abs("sources"));
+    expect((await undoAutoAdd(A, deps())).outcome).toBe("undone");
+    expect(await logEntries(A)).toBe(1);
+  });
 
   // It stopped with the page about to go. A run that sees the page forgets that.
   test.each(["edited", "by-hand", "busy"])("a refusal in between (%s), then the page is removed by hand", async (outcome) => {

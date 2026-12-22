@@ -187,6 +187,11 @@ describe("which lines go whole", () => {
 });
 
 describe("what an apply added is removed exactly", () => {
+  test("in a file with CRLF line ends", () => {
+    expect(clean("- [[A]]\r\n- [[Gone Page]] — on [[B]]\r\n- [[Z]]\r\n", "index.md")).toBe("- [[A]]\r\n- [[Z]]\r\n");
+    expect(clean("## See also\r\n- [[A]]\r\n- [[Gone Page]]\r\n  a note\r\n")).toBe("## See also\r\n- [[A]]\r\n  a note\r\n");
+  });
+
   test.each(["# H\n\ntext\n", "# H\n\n## See also\n- [[A]]\n", "# H\n\n## See also\n\n- [[A]]\n\n## Sources\nx\n", "# H\n\n## See also\n- [[A]]", "# H\n\n## See also\n- [[A]] — a line\n  that goes on\n"])("%j", (before) => {
     const linked = buildSeeAlsoEdit(before, "Gone Page")!;
     expect(linked).toContain("[[Gone Page]]");
