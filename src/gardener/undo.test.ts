@@ -363,6 +363,23 @@ describe("a refusal writes nothing", () => {
     await commitAll();
     await add(A);
     expect(await refused("by-hand")).toMatchObject({ pages: ["concepts/Human.md"], reason: expect.stringContaining("another page") });
+    // The other page can have the name as its title, or as its file name.
+    await write("concepts/Older.md", "---\ntitle: Page A\n---\n\nText.\n");
+    await commitAll();
+    expect(await refused("by-hand")).toMatchObject({ pages: ["concepts/Human.md"] });
+    await unlink(abs("concepts/Older.md"));
+    await write("talks/Page A.mdx", "---\ntitle: Older\n---\n\nText.\n");
+    await commitAll();
+    expect(await refused("by-hand")).toMatchObject({ pages: ["concepts/Human.md"] });
+    await unlink(abs("talks/Page A.mdx"));
+    // Or be a page that this one hides, which comes back with names of its own.
+    await write("blogs/Page A.html", "<title>Older</title>");
+    await commitAll();
+    expect(await refused("by-hand")).toMatchObject({ reason: expect.stringContaining("hides another page") });
+    await unlink(abs("blogs/Page A.html"));
+    // One that another page hides is no matter.
+    await write("concepts/Twin.md", "# Twin\n");
+    await write("blogs/Twin.html", "<title>Twin</title>");
     // A link that names the page itself is not in doubt.
     await write("concepts/Human.md", "# Human\n\nRead [[sources/Page A]] first.\n");
     await commitAll();
@@ -401,9 +418,23 @@ describe("a refusal writes nothing", () => {
     expect(await refused("by-hand")).toMatchObject({ pages: ["concepts/Wrapped.md"] });
     await git("rm", "-q", "concepts/Wrapped.md");
     await commitAll();
-    patch(A, { draft: page("C# Tips") });
-    expect((await undoAutoAdd(A, deps())).outcome).toBe("by-hand");
-    expect(await exists(A)).toBe(true);
+    for (const [i, title] of ["C# Tips", "A|B", "A [b", "A] b", "A\\B"].entries()) {
+      const rel = `sources/odd-${i}.mdx`;
+      await add(rel, { draft: page(title) }, ["Host"]); // with muninn's own link to it
+      expect([title, (await undoAutoAdd(rel, deps())).outcome]).toEqual([title, "by-hand"]);
+      expect(await exists(rel)).toBe(true);
+    }
+  });
+
+  test("a page whose title already names an older page", async () => {
+    await write("concepts/Older.md", "---\ntitle: Older\naliases: [Page A]\n---\n\nText.\n");
+    await commitAll();
+    const rel = "sources/page-a-talk.mdx";
+    await add(rel, { draft: page("Page A") }, ["Host"]);
+    // Muninn's own line on Host leads to the older page.
+    expect(await read(HOST)).toContain("- [[Page A]]");
+    expect((await undoAutoAdd(rel, deps())).outcome).toBe("by-hand");
+    expect(await exists(rel)).toBe(true);
   });
 
   test("the row changed while undo ran", async () => {

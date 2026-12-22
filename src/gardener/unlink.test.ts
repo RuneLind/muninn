@@ -142,7 +142,7 @@ test("in the root index, a line of several pages keeps the others; text below a 
   expect(clean("- [[A]] — a\n- [[Gone Page]] — a\n  more\n", "index.md")).toBe("- [[A]] — a\n  more\n");
   expect(clean("- [[Gone Page]] (a) and [[B]] — both\n", "index.md")).toBe("- **Gone Page** (a) and [[B]] — both\n");
   // Muninn's catalog line cites other pages in its own words.
-  for (const words of ["— on [[B]], [[C]]", "– on [[B]], [[C]]", "- on [[B]], [[C]]"])
+  for (const words of ["— on [[B]], [[C]]", "(2026-12) — on [[B]] + [[C]]", "– on [[B]], [[C]]", "- on [[B]], [[C]]"])
     expect(clean(`- [[A]]\n- [[Gone Page]] ${words}\n`, "index.md")).toBe("- [[A]]\n");
 });
 

@@ -19,6 +19,7 @@ import { isReadonlyWikiRoot, isWikiReadonly, wikiReadonlyRootReason } from "../w
 import { postCollectionUpdate } from "../wiki/reindex.ts";
 import { normalizeRelPath } from "../wiki/rel-path.ts";
 import { getWikiIndex, type WikiIndex } from "../wiki/store.ts";
+import { extractWikilinks } from "../wiki/wikilinks.ts";
 import { appendWikiLogEntry, draftTitle, reindexCollectionFor, type ApplyDeps } from "./apply.ts";
 import { isPathConfined } from "./draft.ts";
 import { linksTo, removeLinksTo } from "./unlink.ts";
@@ -218,8 +219,13 @@ async function planEdits(row: WikiProposal, deps: UndoDeps, gone?: AutoUndo): Pr
   if (!index) throw new Error("the wiki could not be read");
   // Another page took the name, or the file is spelled differently on disk.
   if (!gone && index.resolveRelPath(target)?.relPath !== target) return byHand("The wiki does not list the page under its own path");
-  // The apply links to the page by its title, and these end a link's name.
-  if (/[[\]|#]/.test(draftTitle(row))) return byHand("The page's title has a character that breaks links to it");
+  // A page this one hides is not in the index, so its names are not known.
+  if (index.shadowed?.some((p) => p.shadowedBy === target)) return byHand("The page hides another page with the same file name");
+  // The apply links to the page by its title. That link must read as this page.
+  const titleLinks = extractWikilinks(`[[${draftTitle(row)}]]`);
+  if (!gone && (titleLinks.length !== 1 || index.resolve(titleLinks[0]!)?.relPath !== target)) {
+    return byHand("A link with the page's title does not lead to it");
+  }
 
   /** Names another page answers to once this one is gone. */
   const others = new Set(index.pages.flatMap((p) => (p.relPath === target ? [] : [p.name, p.title, ...p.aliases].map((n) => n.toLowerCase()))));

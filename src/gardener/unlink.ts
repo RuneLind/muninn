@@ -47,8 +47,8 @@ const SEPARATOR = /^(?:\s*[,;·/+&]\s*(?:(?:and|og)\s+)?|\s+(?:and|og)\s+)$/i;
 /** After a line's only entry: nothing, or words about it. */
 const NOTHING = /^\s*\.?\s*$/;
 const DESCRIPTION = /^\s*(?:[—–(:]|-\s)/;
-/** The words of a line in the root index. */
-const CATALOG_WORDS = /^\s*[—–-]\s/;
+/** The words of a line in the root index: `— a talk`, `(2026) — a talk`. */
+const CATALOG_WORDS = /^\s*(?:\([^)]*\)\s*)?[—–-]\s/;
 
 function linksOn(line: string, o: UnlinkOptions): Link[] {
   // A link that starts inside a code span is code; code in a link's label is not.
