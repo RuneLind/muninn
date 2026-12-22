@@ -1037,12 +1037,12 @@ async function checkBeforeWrite(
     }
   }
 
-  // 2c. Stem collision, re-checked INSIDE the write queue. The approve route
+  // 2c. Stem collision, re-checked INSIDE the write queue. `runApproval`
   //     refuses this before its draft→approved CAS, but that guard sits OUTSIDE
   //     this queue and each gate card only disables its OWN buttons — so two
   //     colliding proposals approved together both pass it, and the second write
   //     lands the twin the first one's refusal was for. Measured. This is also
-  //     what covers the one case the route guard deliberately skips: an `approved`
+  //     what covers the one case that guard deliberately skips: an `approved`
   //     crash-recovery re-run whose twin appeared inside the crash window.
   //
   //     `index` is the same object steps 1a/1c/1d use and is fetched in-queue.
@@ -1051,15 +1051,15 @@ async function checkBeforeWrite(
   //     and step 2a's re-run branch) before releasing the queue, so the second of
   //     two concurrent approves reads a cache the first one refreshed after writing.
   //     NB `caches.set` is last-writer-wins with no scannedAt monotonicity, so a
-  //     `refresh: true` build that STARTED before that refresh (the route's own
+  //     `refresh: true` build that STARTED before that refresh (`runApproval`'s
   //     pre-CAS guard runs one per approve, outside the queue) and finishes after
   //     it can clobber the fresh entry with a pre-write snapshot — a latent,
   //     unreproduced inversion needing I/O contention; accepted as residual.
   //     A null index (outage) degrades to no check, like every other index-dependent
   //     step here. Residual, accepted: if a twin lands OFF-PATH (a pull, a hand edit)
   //     inside the TTL window and this apply is an `approved` re-run — the one case
-  //     the route's own `refresh: true` guard skips — this check reads a warm cache
-  //     and misses it. The route guard covers every `draft` approve.
+  //     the pre-CAS `refresh: true` guard skips — this check reads a warm cache
+  //     and misses it. That guard covers every `draft` approve.
   //
   //     The outcome is the `collision` variant, NOT `error`: nothing was written and
   //     the remedy is the reviewer's, so the route CASes the row back to `draft` and

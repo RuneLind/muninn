@@ -135,7 +135,10 @@ export type ApprovalRefusal = {
  *    resolve) and `threw` (possibly after the page was written) → `error`.
  *
  * A caller with nobody watching may put any row but an `applied` one back to
- * `draft` instead: a re-run finds a page that already landed and settles it.
+ * `draft` for a human, but must not retry it on its own. If the page had landed,
+ * the next approval settles the row only while the page still equals the draft
+ * after link containment and no check refuses it first; otherwise the row is
+ * refused or comes back `stale`, every time.
  */
 export type ApprovalAttempt = { claimed: true; commit?: CommitWikiResult } & (
   | ApplyOutcome
