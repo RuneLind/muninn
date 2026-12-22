@@ -43,6 +43,7 @@ import { docDateMs } from "./harvest.ts";
 import { todayOslo } from "../utils/date-hash.ts";
 import { DRAFT_TIMEOUT_MS } from "./backlog.ts";
 import { runDrafterOneShot } from "./drafter-oneshot.ts";
+import { autoAddCaptured, type AutoAddOutcome } from "./auto-add.ts";
 import {
   draftSourcePage,
   type SourceDraftInput,
@@ -604,7 +605,10 @@ export async function draftOneBacklogDoc(
  * it) while spending a real model call, which is exactly the drafting-route
  * rationale: a non-owner must not build a gate backlog it can never apply.
  *
- * Both seams are injectable so the guard is unit-testable without a DB or a model
+ * A new draft is then offered to {@link autoAddCaptured}, which does nothing
+ * unless the bot's `gardener.autoApply` lists the collection.
+ *
+ * The seams are injectable so the guard is unit-testable without a DB or a model
  * call; the defaults are the production wiring.
  */
 export function triggerSourceDraftFromCapture(
@@ -613,6 +617,8 @@ export function triggerSourceDraftFromCapture(
   opts: {
     isReadonly?: () => boolean;
     run?: (bot: BotConfig, wikiDir: string, input: SourceDraftInput) => Promise<SourceDraftOutcome>;
+    /** Adds the draft to the wiki when the bot's `gardener.autoApply` says so. */
+    autoAdd?: (bot: BotConfig, proposalId: string) => Promise<AutoAddOutcome>;
   } = {},
 ): void {
   if (!botConfig.wikiDir) return;
@@ -635,7 +641,7 @@ export function triggerSourceDraftFromCapture(
   }
   const wikiDir = botConfig.wikiDir;
   void (opts.run ?? runSourceDraftForInput)(botConfig, wikiDir, input)
-    .then((outcome) => {
+    .then(async (outcome) => {
       // A capture that produced nothing usable must not read like a capture that was
       // deliberately passed over: `error` and `degraded` skips are work thrown away —
       // the doc silently stays in the gardener's "new" bucket with no proposal row and
@@ -652,6 +658,11 @@ export function triggerSourceDraftFromCapture(
       };
       if (failed) log.warn(message, props);
       else log.info(message, props);
+      if (outcome.outcome !== "drafted") return;
+      const added = await (opts.autoAdd ?? autoAddCaptured)(botConfig, outcome.proposalId);
+      if (added.outcome === "held") {
+        log.info("Draft for {collection}/{id} waits for a review: {reason}", { collection: input.collection, id: input.docId, reason: added.reason });
+      }
     })
     .catch((err) => {
       log.warn("Source drafter auto-trigger threw for {collection}/{id}: {error}", {

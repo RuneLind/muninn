@@ -194,6 +194,7 @@ export function commitMessageFor(proposal: WikiProposal): string {
   if (proposal.kind === "lint") return `[lint] fix: ${proposal.targetPath}`;
   if (proposal.kind === "stale-check") return `[stale-check] fix: ${proposal.targetPath}`;
   const writer = proposal.kind === "source" ? "source-drafter" : "gardener";
+  if (proposal.autoMeta) return `[${writer}] add without review: ${proposal.targetPath}`;
   const verb = proposal.kind === "source" ? "draft" : "apply";
   return `[${writer}] ${verb}: ${proposal.targetPath}`;
 }
@@ -1014,6 +1015,13 @@ async function checkBeforeWrite(
   const { finalContent } = contained;
   const current = await deps.readFile(absTarget);
 
+  // 2a for a page added with no click: any content muninn recorded is its own,
+  // so a «See also» line added since, or a link that no longer resolves, does not
+  // make a half-done page look like someone else's.
+  if (current !== null && proposal.autoMeta?.hashes.includes(sha256(current))) {
+    return { step: "noop", absTarget, finalContent: current };
+  }
+
   // 2a and 2b — see `judgeAgainstDisk`.
   const judged = judgeAgainstDisk(proposal, finalContent, current);
   if (judged.step === "refuse") return judged;
@@ -1130,6 +1138,13 @@ async function applyInner(
       log.warn("Wiki-gardener apply: cache refresh failed: {error}", { error: errMsg(err) });
     }
     reindexUnion(deps, proposal.targetPath, modified);
+    // Nobody is there to see what a stopped run left out, so this one also logs
+    // the page and commits what the first one edited. Unchanged files stage nothing.
+    if (proposal.autoMeta) {
+      await logOnce(proposal, deps);
+      modified.add("index.md");
+      for (const { page } of selectWirablePages(proposal.relatedPages, index, proposal.targetPath)) modified.add(page.relPath);
+    }
     // Commit is the last step, and runs OUTSIDE the write section (see
     // `applyWikiProposal`) — a re-run that changed nothing on disk stages an
     // empty diff and the helper skips the commit quietly.
@@ -1153,8 +1168,7 @@ async function applyInner(
   //    single-row route keeps this degrade: its re-run is a no-op (2a) that
   //    logs nothing, so a row left live here would never be logged either.
   if (!opts.skipLog) try {
-    const entry = `## [${todayOslo(deps.now())}] ${proposal.mode} | ${draftTitle(proposal)}\n- via ${logWriterFor(proposal)}, ${proposal.sourceDocs.length} sources`;
-    await appendWikiLogEntry(path.join(deps.wikiDir, WIKI_LOG_FILE), entry, deps);
+    await appendWikiLogEntry(path.join(deps.wikiDir, WIKI_LOG_FILE), logEntryFor(proposal, deps.now()), deps);
   } catch (err) {
     log.warn("Wiki-gardener apply: log.md update failed for {path}: {error}", {
       path: proposal.targetPath,
@@ -1186,6 +1200,24 @@ async function applyInner(
   deferCommit(() => commitApply(proposal, deps, modified), commitPaths(proposal, modified));
 
   return { outcome: "applied", writtenPath: proposal.targetPath };
+}
+
+function logEntryFor(proposal: WikiProposal, now: number): string {
+  const how = proposal.autoMeta ? ", added without review" : "";
+  return `## [${todayOslo(now)}] ${proposal.mode} | ${draftTitle(proposal)}\n- via ${logWriterFor(proposal)}${how}, ${proposal.sourceDocs.length} sources`;
+}
+
+/** The log entry of a page a stopped run wrote, unless it is there. The date is
+ *  left out of the comparison: that run may have been yesterday's. */
+async function logOnce(proposal: WikiProposal, deps: ApplyDeps): Promise<void> {
+  const logPath = path.join(deps.wikiDir, WIKI_LOG_FILE);
+  const entry = logEntryFor(proposal, deps.now());
+  const undated = entry.slice(entry.indexOf("]"));
+  try {
+    if (!`${await deps.readFile(logPath)}\n`.includes(`${undated}\n`)) await appendWikiLogEntry(logPath, entry, deps);
+  } catch (err) {
+    log.warn("Wiki-gardener apply: log.md update failed for {path}: {error}", { path: proposal.targetPath, error: errMsg(err) });
+  }
 }
 
 /** Why the page must not be written, or null once its hash is saved. */

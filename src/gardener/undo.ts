@@ -206,6 +206,11 @@ async function undoInner(id: string, deps: UndoDeps): Promise<Section> {
   return { outcome: "removed", target, pages, changed };
 }
 
+/** Does undo take a link with this title out whole? Auto-add asks before it adds. */
+export function titleLinkGoes(title: string, target: string, resolve: (name: string) => string | undefined): boolean {
+  return removeLinksTo(`[[${title}]]`, { relPath: INDEX_FILE, target, resolve }) === `**${title}**`;
+}
+
 interface Edit {
   rel: string;
   before: string;
@@ -230,8 +235,7 @@ async function planEdits(row: WikiProposal, deps: UndoDeps): Promise<Edit[] | Re
   if (index.resolveRelPath(target)?.relPath !== target) return byHand("The wiki does not list the page under its own path");
   // The apply links to the page by its title, so that link must be one undo takes
   // out whole. Not when another page has the name, or the title holds `]` or `#`.
-  const byTitle = { relPath: INDEX_FILE, target, resolve: (name: string) => index.resolve(name)?.relPath };
-  if (removeLinksTo(`[[${draftTitle(row)}]]`, byTitle) !== `**${draftTitle(row)}**`) {
+  if (!titleLinkGoes(draftTitle(row), target, (name) => index.resolve(name)?.relPath)) {
     return byHand("A link with the page's title does not lead to it");
   }
 

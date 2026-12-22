@@ -606,3 +606,25 @@ describe("triggerSourceDraftFromCapture — the readonly guard", () => {
     expect(spy.calls).toEqual(["vid00000001"]);
   });
 });
+
+describe("triggerSourceDraftFromCapture — what follows a draft", () => {
+  const bot = { name: "jarvis", wikiDir: "/tmp/wiki" } as unknown as BotConfig;
+  const input = { collection: "youtube-summaries", docId: "v", url: "https://youtu.be/v", body: "A summary." } as unknown as SourceDraftInput;
+  const trigger = async (outcome: object, autoAdd: (bot: BotConfig, id: string) => Promise<{ outcome: "off" }>) => {
+    triggerSourceDraftFromCapture(bot, input, { isReadonly: () => false, run: async () => outcome as SourceDraftOutcome, autoAdd });
+    await Bun.sleep(1);
+  };
+
+  test("a new draft is offered to auto-add, and no other outcome is", async () => {
+    const offered: unknown[] = [];
+    const autoAdd = async (b: BotConfig, id: string) => (offered.push([b.name, id]), { outcome: "off" as const });
+    for (const outcome of ["covered", "skipped", "error"]) await trigger({ outcome, reason: "r" }, autoAdd);
+    expect(offered).toEqual([]);
+    await trigger({ outcome: "drafted", proposalId: "p1", targetPath: "sources/V.mdx", title: "V" }, autoAdd);
+    expect(offered).toEqual([["jarvis", "p1"]]);
+  });
+
+  test("auto-add that throws is caught, so the capture goes on", async () => {
+    await trigger({ outcome: "drafted", proposalId: "p1", targetPath: "sources/V.mdx", title: "V" }, async () => { throw new Error("db down"); });
+  });
+});

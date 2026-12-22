@@ -1,0 +1,190 @@
+/**
+ * Add a just-captured source page to the wiki with no click (plan
+ * `muninn-gardener-auto-apply`, PR 3). Off unless the bot's `gardener.autoApply`
+ * lists the capture's collection.
+ *
+ * A draft that is not added stays in the review queue, or goes back to it, with
+ * the reason in `auto_meta.held`. It never ends as `stale` or `error`. A row a
+ * restart left half done is finished by the next capture; nothing runs at boot.
+ */
+import path from "node:path";
+import type { BotConfig } from "../bots/config.ts";
+import { getSummaryFactcheckMark } from "../db/summary-factchecks.ts";
+import {
+  addAutoPageHash,
+  claimAutoAdd,
+  getWikiProposalById,
+  holdAutoAdd,
+  listOtherRowsForAutoAdd,
+  markWikiProposalApplied,
+  releaseAutoAdd,
+  saveAutoPageHash,
+  takeStrandedAutoAdd,
+  type OtherProposalRow,
+  type WikiProposal,
+} from "../db/wiki-proposals.ts";
+import { getLog } from "../logging.ts";
+import { normalizeUrl } from "../wiki/ingest-backlog.ts";
+import { getWikiIndex, wikiPageStem, type WikiIndex } from "../wiki/store.ts";
+import { draftTitle } from "./apply.ts";
+import { readFileOrNull, runApproval, type ApprovalDeps } from "./approve.ts";
+import { isHttpUrl } from "./draft.ts";
+import { titleLinkGoes } from "./undo.ts";
+
+const log = getLog("gardener", "auto-add");
+
+/** A claim older than this was left by a restart: an apply takes seconds. */
+export const STRANDED_AFTER_MS = 10 * 60 * 1000;
+
+export interface AutoAddDeps {
+  now: () => number;
+  getRow: (id: string) => Promise<WikiProposal | null>;
+  otherRows: (botName: string, id: string) => Promise<OtherProposalRow[]>;
+  claim: (id: string, addedAt: number) => Promise<WikiProposal | null>;
+  takeStranded: (botName: string, now: number, before: number) => Promise<WikiProposal | null>;
+  hold: (id: string, reason: string, at: number) => Promise<boolean>;
+  release: (id: string, addedAt: number, reason: string, at: number) => Promise<boolean>;
+  markApplied: (id: string) => Promise<WikiProposal | null>;
+  approval: Pick<ApprovalDeps, "readFactcheckMark" | "saveOwnPageHash" | "addLinkedPageHash">;
+}
+
+export const DEFAULT_AUTO_ADD_DEPS: AutoAddDeps = {
+  now: () => Date.now(),
+  getRow: getWikiProposalById,
+  otherRows: listOtherRowsForAutoAdd,
+  claim: claimAutoAdd,
+  takeStranded: takeStrandedAutoAdd,
+  hold: holdAutoAdd,
+  release: releaseAutoAdd,
+  markApplied: (id) => markWikiProposalApplied(id),
+  approval: { readFactcheckMark: getSummaryFactcheckMark, saveOwnPageHash: saveAutoPageHash, addLinkedPageHash: addAutoPageHash },
+};
+
+export type AutoAddOutcome =
+  | { outcome: "off" }
+  | { outcome: "added"; path: string }
+  /** The draft waits in the queue, with this reason on it. */
+  | { outcome: "held"; reason: string }
+  /** Someone else settled or claimed the row first, so nothing was changed. */
+  | { outcome: "taken" };
+
+/** Add the draft a capture just made, after finishing what a restart left. */
+export async function autoAddCaptured(bot: BotConfig, id: string, deps: AutoAddDeps = DEFAULT_AUTO_ADD_DEPS): Promise<AutoAddOutcome> {
+  if (!bot.wikiDir || !bot.gardener?.autoApply) return { outcome: "off" };
+  // First, so that the new page's «See also» line cannot change a half-done page.
+  try {
+    await finishStranded(bot, deps);
+  } catch (err) {
+    log.warn("Could not finish a page an earlier run left half done: {error}", { botName: bot.name, error: errMsg(err) });
+  }
+  return addDraft(bot, id, deps);
+}
+
+async function addDraft(bot: BotConfig, id: string, deps: AutoAddDeps): Promise<AutoAddOutcome> {
+  const row = await deps.getRow(id);
+  if (!row || row.status !== "draft") return { outcome: "taken" };
+  const reason = await holdReason(bot, row, deps);
+  if (reason) return hold(row, reason, deps);
+
+  const addedAt = deps.now();
+  const result = await runApproval(row, {
+    ...deps.approval,
+    getBots: () => [bot],
+    claim: (rowId) => deps.claim(rowId, addedAt),
+  });
+  // A lost claim too: `hold` changes only a draft, so it leaves what the other did.
+  if (!result.claimed) return hold(row, result.reason, deps);
+  return settle(row, addedAt, result, deps);
+}
+
+/**
+ * Finish the rows an earlier run claimed and never settled. A row with no saved
+ * hash wrote no page, so it goes through every check again as a new draft. With
+ * a hash, a page that is there is muninn's or was changed since, which the apply
+ * tells apart. A page that is not there was never written, or someone moved or
+ * deleted it: which one cannot be known, so only a person's click writes it.
+ */
+async function finishStranded(bot: BotConfig, deps: AutoAddDeps): Promise<void> {
+  for (;;) {
+    const now = deps.now();
+    const row = await deps.takeStranded(bot.name, now, now - STRANDED_AFTER_MS);
+    if (!row?.autoMeta) return;
+    const { addedAt, hashes } = row.autoMeta;
+    log.info("Finishing {path}, which an earlier run left half done", { botName: bot.name, path: row.targetPath });
+    if (hashes.length === 0) {
+      if (await deps.release(row.id, addedAt, "Muninn stopped before it added the page", deps.now())) await addDraft(bot, row.id, deps);
+    } else if ((await readFileOrNull(path.join(bot.wikiDir!, row.targetPath))) === null) {
+      const reason = `Muninn stopped while it added the page, and ${row.targetPath} is not there now. It was never written, or someone has moved or deleted it. Approve writes it again`;
+      await release(row, addedAt, reason, deps);
+    } else {
+      await settle(row, addedAt, await runApproval(row, { ...deps.approval, getBots: () => [bot], claim: async () => null }), deps);
+    }
+  }
+}
+
+type Attempt = Awaited<ReturnType<typeof runApproval>>;
+
+async function settle(row: WikiProposal, addedAt: number, result: Attempt, deps: AutoAddDeps): Promise<AutoAddOutcome> {
+  if (result.outcome !== "applied") {
+    const reason = result.outcome === "stale" ? `Another page stands at ${row.targetPath}, or this one was changed before muninn had finished` : result.reason;
+    return release(row, addedAt, reason, deps);
+  }
+  const commit = result.claimed ? result.commit : undefined;
+  if (commit && !commit.committed && commit.reason !== "nothing-to-commit") {
+    log.warn("Added {path} without a review, but it is not committed: {reason}", { botName: row.botName, path: row.targetPath, reason: commit.reason });
+  }
+  if (!(await deps.markApplied(row.id))) return { outcome: "taken" };
+  log.info("Added {path} without a review", { botName: row.botName, id: row.id, path: row.targetPath });
+  return { outcome: "added", path: row.targetPath };
+}
+
+async function hold(row: WikiProposal, reason: string, deps: AutoAddDeps): Promise<AutoAddOutcome> {
+  return (await deps.hold(row.id, reason, deps.now())) ? { outcome: "held", reason } : { outcome: "taken" };
+}
+
+async function release(row: WikiProposal, addedAt: number, reason: string, deps: AutoAddDeps): Promise<AutoAddOutcome> {
+  return (await deps.release(row.id, addedAt, reason, deps.now())) ? { outcome: "held", reason } : { outcome: "taken" };
+}
+
+/** Why this draft waits for a person, before the checks Approve runs. */
+async function holdReason(bot: BotConfig, row: WikiProposal, deps: AutoAddDeps): Promise<string | null> {
+  const doc = row.sourceDocs[0];
+  if (row.kind !== "source" || row.mode !== "create" || !row.targetPath.startsWith("sources/")) {
+    return "Only new pages under sources/ are added without a review";
+  }
+  if (!doc || !bot.gardener!.autoApply!.collections.includes(doc.collection)) {
+    return `Captures from ${doc?.collection ?? "an unknown source"} are not added without a review`;
+  }
+
+  const others = await deps.otherRows(row.botName, row.id);
+  const url = isHttpUrl(doc.url) ? normalizeUrl(doc.url) : null;
+  const sameSource = (o: OtherProposalRow) =>
+    o.kind === "source" &&
+    o.sourceDocs.some((d) => (d.collection === doc.collection && d.docId === doc.docId) || (url !== null && isHttpUrl(d.url) && normalizeUrl(d.url) === url));
+  const earlier = others.find(sameSource);
+  if (earlier) return `There is an earlier draft from the same source (${earlier.targetPath}, ${earlier.status})`;
+  const isLive = (o: OtherProposalRow) => o.status === "draft" || o.status === "approved";
+  if (others.some((o) => isLive(o) && o.targetPath.toLowerCase() === row.targetPath.toLowerCase())) {
+    return "Another draft for the same page is waiting";
+  }
+
+  // What follows are pages undo would refuse to take out again.
+  const title = draftTitle(row);
+  if (!titleLinkGoes(title, row.targetPath, () => row.targetPath)) return "A link to a page with this title could not be undone";
+  let index: WikiIndex | null = null;
+  try {
+    index = await getWikiIndex({ root: bot.wikiDir!, refresh: true });
+  } catch (err) {
+    log.warn("Wiki index build failed: {error}", { botName: bot.name, error: errMsg(err) });
+  }
+  if (!index) return "The wiki could not be read";
+  const names = new Set([title, wikiPageStem(row.targetPath)].map(nameKey));
+  const holder = index.pages.find((p) => [p.name, p.title, ...p.aliases].some((n) => names.has(nameKey(n))));
+  return holder ? `${holder.relPath} already uses the name of this page` : null;
+}
+
+const nameKey = (name: string) => name.normalize("NFC").toLowerCase();
+
+function errMsg(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
