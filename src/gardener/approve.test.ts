@@ -132,6 +132,17 @@ describe("runApproval", () => {
     expect(await runApproval(row(), deps())).toMatchObject({ claimed: true, outcome: "stale" });
   });
 
+  test("a throw while resolving the target after the claim comes back claimed, not as a rejection", async () => {
+    let calls = 0;
+    const getBots = () => {
+      if (++calls > 1) throw new Error("bots folder unreadable");
+      return deps().getBots();
+    };
+    const result = await runApproval(row(), deps({ getBots }));
+    expect(claims).toHaveLength(1);
+    expect(result).toMatchObject({ claimed: true, outcome: "threw", reason: "bots folder unreadable" });
+  });
+
   test("a failed page write and a throw both come back claimed, with their message", async () => {
     // A row the apply cannot read makes it throw instead of answering.
     const broken = row({ draft: undefined });

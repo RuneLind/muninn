@@ -5,7 +5,9 @@
  *
  * It never sets a final status. `claimed: false` means nothing was touched and
  * the row is as it was; `claimed: true` means the row is `approved` now and the
- * caller must settle it.
+ * caller must settle it as {@link ApprovalAttempt} says. It rejects only when a
+ * step up to and including the claim threw: read the row again before acting on
+ * it, since a claim that failed in transit may have landed.
  */
 import { fetchKnowledgeApi } from "../ai/knowledge-api-client.ts";
 import type { BotConfig } from "../bots/config.ts";
@@ -88,7 +90,7 @@ export function applyDepsFor(
     // whole index a second time (measured warm 2026-08-30: 245 ms on the 1,148-page
     // jarvis wiki) INSIDE the shared per-wiki write queue, on every approve, which
     // is the one thing that queue's docblock says not to grow — and mutation-proven
-    // inert: the suite is green in both directions. The route's own pre-CAS guard
+    // inert: the suite is green in both directions. `runApproval`'s pre-CAS guard
     // keeps its explicit `refresh: true`; that one IS the guard, and it runs outside
     // the queue.
     getWikiIndex: () => getWikiIndex({ root: wikiDir }),
@@ -121,9 +123,20 @@ export type ApprovalRefusal = {
   reason: string;
 };
 
-/** The row is `approved` and the caller settles it. `no-target`: the row names a
- *  wiki or bot this process cannot resolve. `threw`: the apply threw, possibly
- *  after the page was written. */
+/**
+ * The row is `approved` and the caller settles it. How the approve route does:
+ *
+ *  - `applied` → `applied`; `stale` → `stale`.
+ *  - `collision` → back to `draft`: nothing was written and a human renames one
+ *    of the two pages. Never a terminal status.
+ *  - `forbidden` → left `approved`: this instance or wiki is read-only, and the
+ *    instance that owns the wiki re-runs the row. Never a terminal status.
+ *  - `error`, `no-target` (the row names a wiki or bot this process cannot
+ *    resolve) and `threw` (possibly after the page was written) → `error`.
+ *
+ * A caller with nobody watching may put any row but an `applied` one back to
+ * `draft` instead: a re-run finds a page that already landed and settles it.
+ */
 export type ApprovalAttempt = { claimed: true; commit?: CommitWikiResult } & (
   | ApplyOutcome
   | { outcome: "no-target" | "threw"; reason: string }
@@ -198,8 +211,8 @@ export async function runApproval(
   //    `sync/run.ts`).
   if (existing.status === "draft" && existing.mode === "create") {
     if (!targetRoot) {
-      // The row names a wiki/bot this process can't resolve. The apply block below
-      // reports that properly (and flips the row to `error`); logged here because
+      // The row names a wiki/bot this process can't resolve. The target lookup below
+      // answers `no-target` for it after the claim; logged here because
       // otherwise the guard is silently skipped and nothing says so.
       log.warn(
         "Wiki-gardener approve: no wiki root for proposal {id} (wiki={wiki}) — stem-collision check skipped",
@@ -212,7 +225,7 @@ export async function runApproval(
         if (!index) {
           // Consistent with every other index-dependent step here (the apply's own
           // body-link containment skips on a null index): degrade, don't refuse.
-          // Logged because a silently disabled guard is the failure this PR is about.
+          // Logged because a silently disabled guard is how a page once vanished.
           log.warn(
             "Wiki-gardener approve: wiki index unavailable for {root} — stem-collision check skipped for proposal {id}",
             { root: targetRoot, id },
@@ -220,8 +233,8 @@ export async function runApproval(
         }
       } catch (err) {
         // `getWikiIndex` degrades a missing directory to null but does NOT catch a
-        // `buildWikiIndex` throw, and this guard sits above the route's own
-        // try/catch — so an unreadable wiki turned an approve into a Hono 500 with
+        // `buildWikiIndex` throw, and this guard sits above the
+        // try below — so an unreadable wiki turned an approve into a Hono 500 with
         // the row still a draft and no explanation. Skip-with-warn, like the null.
         log.warn(
           "Wiki-gardener approve: wiki index build failed for {root} ({error}) — stem-collision check skipped for proposal {id}",
@@ -242,7 +255,7 @@ export async function runApproval(
 
   // The fact-check lock, on the server. The gate disables Approve on a draft
   // built without its doc's current check, but a stale tab (check saved after
-  // the listing loaded) or a direct POST never sees that button, so the route
+  // the listing loaded) or a direct POST never sees that button, so this
   // re-derives the same flag here, before the CAS, from `proposalFactcheckFlag`.
   // A missing table means no checks exist; any other read failure refuses,
   // since an unknown lock is not an open one.
@@ -287,37 +300,39 @@ export async function runApproval(
     return { claimed: false, outcome: "not-reviewable", reason: "proposal is not reviewable" };
   }
 
-  // Resolve the apply target. Wiki-keyed (consolidation) rows resolve their
-  // root + reindex collections from the WIKI REGISTRY entry — the drafting bot's
-  // `wikiDir` is a different wiki. Legacy bot-keyed rows keep the bot-config path.
-  let applyDeps: ApplyDeps;
-  if (claimed.wikiName) {
-    const wikiEntry = findWiki(getWikiRegistry(), claimed.wikiName);
-    if (!wikiEntry) {
-      log.error("Wiki-gardener approve: wiki {wiki} is not registered — cannot apply proposal {id}", {
-        wiki: claimed.wikiName,
-        id,
-      });
-      return { claimed: true, outcome: "no-target", reason: `wiki "${claimed.wikiName}" is not registered` };
-    }
-    // Standalone wikis carry no per-wiki commit config → commit defaults (push on
-    // upstream); reindex over the entry's own collections (empty ⇒ no reindex,
-    // NOT the jarvis wiki/wiki-life default).
-    applyDeps = applyDepsFor(wikiEntry.root, true, undefined, wikiEntry.collections ?? []);
-  } else {
-    const bot = deps.getBots().find((b) => b.name === claimed.botName);
-    if (!bot || !bot.wikiDir) {
-      log.error("Wiki-gardener approve: bot {bot} has no wikiDir — cannot apply proposal {id}", {
-        bot: claimed.botName,
-        id,
-      });
-      return { claimed: true, outcome: "no-target", reason: "bot has no wikiDir configured" };
-    }
-    applyDeps = applyDepsFor(bot.wikiDir, bot.wikiAutoCommit?.push ?? true, bot.wikiAutoCommit?.catalogKinds);
-  }
-
+  // Everything after the claim is inside the try: the row is `approved` now, so a
+  // rejection here would hide from the caller that it has a row to settle.
   let commit: CommitWikiResult | undefined;
   try {
+    // Resolve the apply target. Wiki-keyed (consolidation) rows resolve their
+    // root + reindex collections from the WIKI REGISTRY entry — the drafting bot's
+    // `wikiDir` is a different wiki. Legacy bot-keyed rows keep the bot-config path.
+    let applyDeps: ApplyDeps;
+    if (claimed.wikiName) {
+      const wikiEntry = findWiki(getWikiRegistry(), claimed.wikiName);
+      if (!wikiEntry) {
+        log.error("Wiki-gardener approve: wiki {wiki} is not registered — cannot apply proposal {id}", {
+          wiki: claimed.wikiName,
+          id,
+        });
+        return { claimed: true, outcome: "no-target", reason: `wiki "${claimed.wikiName}" is not registered` };
+      }
+      // Standalone wikis carry no per-wiki commit config → commit defaults (push on
+      // upstream); reindex over the entry's own collections (empty ⇒ no reindex,
+      // NOT the jarvis wiki/wiki-life default).
+      applyDeps = applyDepsFor(wikiEntry.root, true, undefined, wikiEntry.collections ?? []);
+    } else {
+      const bot = deps.getBots().find((b) => b.name === claimed.botName);
+      if (!bot || !bot.wikiDir) {
+        log.error("Wiki-gardener approve: bot {bot} has no wikiDir — cannot apply proposal {id}", {
+          bot: claimed.botName,
+          id,
+        });
+        return { claimed: true, outcome: "no-target", reason: "bot has no wikiDir configured" };
+      }
+      applyDeps = applyDepsFor(bot.wikiDir, bot.wikiAutoCommit?.push ?? true, bot.wikiAutoCommit?.catalogKinds);
+    }
+
     const applied = await applyWikiProposal(claimed, applyDeps, { onCommit: (r) => (commit = r) });
     return { claimed: true, commit, ...applied };
   } catch (err) {
