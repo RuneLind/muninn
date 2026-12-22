@@ -69,7 +69,7 @@ export type ApplyOutcome =
    * the two pages, then approve) belongs to the reviewer.
    *
    * **This variant is why the guard's original "no new `ApplyOutcome`" constraint
-   * no longer binds.** That constraint was written for the ROUTE's pre-CAS guard,
+   * no longer binds.** That constraint was written for the pre-CAS guard,
    * where the row is still a `draft` and refusing costs nothing; its stated
    * rationale was that a refusal reaching the apply stage arrives with the row
    * already `approved`, and any new variant would strand it in `approved` with no

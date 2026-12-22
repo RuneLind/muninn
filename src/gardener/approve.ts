@@ -133,12 +133,6 @@ export type ApprovalRefusal = {
  *    instance that owns the wiki re-runs the row. Never a terminal status.
  *  - `error`, `no-target` (the row names a wiki or bot this process cannot
  *    resolve) and `threw` (possibly after the page was written) → `error`.
- *
- * A caller with nobody watching may put any row but an `applied` one back to
- * `draft` for a human, but must not retry it on its own. If the page had landed,
- * the next approval settles the row only while the page still equals the draft
- * after link containment and no check refuses it first; otherwise the row is
- * refused or comes back `stale`, every time.
  */
 export type ApprovalAttempt = { claimed: true; commit?: CommitWikiResult } & (
   | ApplyOutcome
