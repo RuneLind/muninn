@@ -512,7 +512,7 @@ function pathKey(relPath: string): string {
 /**
  * The existing page a write to `targetPath` under `stem` must not stand beside —
  * or null. The ONE stem-twin resolver: `findCollidingPage` (the drafter and its
- * title-override pre-flight), the approve route's create-mode guard and
+ * title-override pre-flight), `runApproval`'s create-mode guard and
  * `applyWikiProposal`'s in-queue re-check all call it, so no two writers can
  * disagree about what a twin is.
  *

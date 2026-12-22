@@ -4,6 +4,8 @@ Three drafting pipelines (and two mechanical fix kinds, lint and Stale check) fe
 
 The gate's write verbs — `proposals/:id/{approve,reject}`, `proposals/group/:groupKey/{approve,reject}`, `lint-proposals`, the four backlog prune verbs, the five backlog run verbs (`backlog-{run,reset,cancel,recover,dismiss}`) and `source-draft-{run,backlog,doc}` — answer **415** to anything that is not `application/json` (`dashboard/routes/json-request.ts`), so a bodyless client sends `{}`. A `text/plain` or bodyless POST is a CORS *simple* request; the gate is defence in depth beside the origin guard (`src/auth/origin.ts`), which refuses a cross-site page in every mode. `dashboard/routes/write-route-json-gate.test.ts` walks every write route `createDashboardRoutes` registers and requires that 415 unless the route is on its reasoned allowlist, so a new write route starts red there.
 
+**One approve path.** `runApproval` (`approve.ts`) holds a single row's checks (read-only wiki, stem collision, fact-check lock), the draft→approved claim and the apply. It sets no final status: `claimed: false` changed nothing, `claimed: true` leaves the row `approved` for the caller to settle by the list on `ApprovalAttempt`. New code that applies a row calls this, never `applyWikiProposal`. The caller refuses a grouped row and a read-only instance first.
+
 **Batch review (2026-11-11).** The gate files every ungrouped draft into one of three sections (`sectionOf`, `wiki-gardener-batch.ts`): "AI and tech" (outside `life/`), "Life" (`life/`, no film/TV tag) and "Entertainment — films and TV" (`category` on the listing, `proposalCategory` in `category.ts`: a `life/` target AND a film/TV tag in frontmatter `tags:`, inline, comma or block list; `documentary` and a plain `streaming` are not on the list). A wiki with no `life/` row in any status (`hasLifeDomain`) has one section, "Drafts", and no section chips. The chip row (All sections · AI · Life · Entertainment) shows one section alone; each chip counts the drafts the status and kind filters let through. Each button names its section and what it takes ("Approve 20 of 22 AI drafts"; Entertainment adds Reject all); a batch acts on one section only (client `runBatch`). A batch has no route of its own: it posts the per-card `approve`/`reject` route one card at a time, so every guard above still runs, and each approve still commits and reindexes on its own. The rules, each from a review finding:
 
 - **Planned at the click, narrowed never widened.** The batch takes the cards on screen; a fresh listing read first only drops ids (settled elsewhere, now `drifted` or locked, gone), never adds one the reviewer did not see, and never replaces local rows (`narrowBatch`).
@@ -68,7 +70,7 @@ A summary fact-check is saved in `summary_factchecks`, keyed `(collection, doc_i
 
 Update mode (the backfill reviser) does no lookup, adds no rider and appends nothing.
 
-**The gate** (`proposalFactcheckFlag`, on the `/api/wiki/proposals` payload as `factcheck`) looks only at live create-mode `source` rows from a doc whose check found at least one ❌ or ⚠️ (`listSummaryFactcheckMarks` counts in JS, so one malformed `claims` value costs its own row only). A ✅/❓-only check flags nothing. **A draft whose recorded `factcheckSha256` is absent or differs from the saved answer's** is flagged "Drafted without the current fact-check" — a timestamp cannot catch a check saved during the drafter's model call, and a re-check that saved the same answer does not re-lock. The lock is `redraftRefusal`'s own predicate, so a card Redraft would refuse is never locked. A locked card disables Approve and offers **Redraft**; Reject still works. A live create-mode row from such a doc whose draft carries neither the block nor a `Fact check` heading gets a note, and that note never blocks Approve. **The approve route enforces the lock too** (architecture review 2026-10, finding 31): it re-derives `proposalFactcheckFlag` from a fresh single-doc read before the draft→approved CAS and answers 409 `{factcheck: true}`, so a stale tab cannot approve past it. **A failed marks read is visible, not silent:** the listing still answers 200 but adds `factcheckUnavailable: true` and `factcheckUnknown: true` on each card the lock applies to, which the gate renders as a locked Approve with a note; approve answers 503 on the same failure. A missing `summary_factchecks` table (migration 079 not run) still means no checks, never unknown. Both fields are absent on a healthy read.
+**The gate** (`proposalFactcheckFlag`, on the `/api/wiki/proposals` payload as `factcheck`) looks only at live create-mode `source` rows from a doc whose check found at least one ❌ or ⚠️ (`listSummaryFactcheckMarks` counts in JS, so one malformed `claims` value costs its own row only). A ✅/❓-only check flags nothing. **A draft whose recorded `factcheckSha256` is absent or differs from the saved answer's** is flagged "Drafted without the current fact-check" — a timestamp cannot catch a check saved during the drafter's model call, and a re-check that saved the same answer does not re-lock. The lock is `redraftRefusal`'s own predicate, so a card Redraft would refuse is never locked. A locked card disables Approve and offers **Redraft**; Reject still works. A live create-mode row from such a doc whose draft carries neither the block nor a `Fact check` heading gets a note, and that note never blocks Approve. **`runApproval` enforces the lock too** (architecture review 2026-10, finding 31): it re-derives `proposalFactcheckFlag` from a fresh single-doc read before the draft→approved CAS and refuses (the route's 409 `{factcheck: true}`), so a stale tab cannot approve past it. **A failed marks read is visible, not silent:** the listing still answers 200 but adds `factcheckUnavailable: true` and `factcheckUnknown: true` on each card the lock applies to, which the gate renders as a locked Approve with a note; approve answers 503 on the same failure. A missing `summary_factchecks` table (migration 079 not run) still means no checks, never unknown. Both fields are absent on a healthy read.
 
 **Redraft** (`POST /api/wiki/proposals/:id/redraft`, `application/json`, both read-only refusals and the gardener-disabled 400, under the per-bot `runExclusive`) re-reads the doc through `fetchSummaryDoc` and runs `draftSourcePage` with the old draft's title as the title override and the doc's own title (from its id) as the source title. A doc with no public URL drafts URL-less, as its capture did. Its two live checks skip ONLY the replaced row (`getLiveTopicKeys`/`getLiveSourceDocUrls` take an `excludeId`); the check for the URL already in the wiki, and the checks against every other live proposal, still apply. The persist is ONE transaction (`replaceDraftProposal`), because the partial unique index refuses a second live row: CAS the old row `draft → stale`, insert the new row, upsert the attempt row to point at it (`trigger_source = redraft`). The old row's `resolved_at` is the new row's `created_at` (one `now()`), which is how the listing marks it `replacedBy` (`redraftReplacements`) and the card says "Replaced by a redraft" instead of "Target changed". Its outcomes, exhaustive:
 
@@ -509,7 +511,7 @@ drafted first as `sources/<Stem>.mdx`, an approved ENTITY proposal then landed
 path-EXACT (`current !== null` ⇒ `stale: "target path already exists"`). So the guard
 lives in TWO places, and both are load-bearing.
 
-**On the APPROVE ROUTE, pre-CAS** — where a human can act on the refusal. Four
+**In `runApproval`, pre-CAS** — where a human can act on the refusal. Four
 clauses:
 
 - **`status === "draft"` ONLY.** The gate renders Approve/Reject on that status and
@@ -534,7 +536,7 @@ clauses:
   edit) while the cache is warm. An approve is human-paced; every comparable write
   seam already refreshes (`page-write.ts`, `sync/run.ts`). A null index degrades to
   a skipped check with a warn — and so does a THROWING `buildWikiIndex`, which
-  otherwise escaped past the route's own try/catch as a Hono 500 on a row that
+  otherwise escaped as a Hono 500 on a row that
   stayed a draft with no explanation. An unresolvable wiki root logs the skip too.
 
 Refusal shape: `409 {error, collision: true}` — the `{error, readonly}` convention,
@@ -543,12 +545,12 @@ marker; the blocking page's path and title also rode as fields and nothing read
 them, the same reason this file dropped `outcome: "forbidden"`.
 
 **Inside `applyWikiProposal`'s write queue, before the create-mode write** — because
-the route guard sits OUTSIDE that queue and each gate card only disables its OWN
+the pre-CAS guard sits OUTSIDE that queue and each gate card only disables its OWN
 buttons, so two colliding proposals approved together both pass it and the second
 write lands the twin. It reuses the same predicate over the in-queue index and
-returns the `collision` `ApplyOutcome` carrying the route's own refusal sentence
+returns the `collision` `ApplyOutcome` carrying that guard's own refusal sentence
 (`stemCollisionMessage`, one spelling for both paths). This is also what covers the
-one case the route guard deliberately skips: an `approved` crash-recovery re-run
+one case the pre-CAS guard deliberately skips: an `approved` crash-recovery re-run
 whose twin appeared inside the crash window.
 
 Two rules on that half, both corrected after review:
@@ -573,10 +575,10 @@ Two rules on that half, both corrected after review:
   on every approve — the one thing that queue's docblock says not to grow. Residual,
   accepted and stated in the code: a twin landing OFF-PATH (a pull, a hand edit)
   inside the TTL window is missed by this check on an `approved` re-run, the one path
-  the route's own refreshing guard does not cover.
+  the refreshing pre-CAS guard does not cover.
 
 **`findStemTwin` (`source-drafter.ts`) is the ONE stem-twin resolver** — the drafter's
-`findCollidingPage`, its title-override pre-flight, the approve route and the apply
+`findCollidingPage`, its title-override pre-flight, `runApproval` and the apply
 re-check all call it. A twin BLOCKS on exactly two conditions:
 
 1. **It would SHADOW, or be shadowed by, the new page** — same stem, DIFFERENT

@@ -2,7 +2,7 @@ import type { Context, Hono } from "hono";
 import path from "node:path";
 import { renderWikiGardenerPage } from "../views/wiki-gardener-page.ts";
 import { renderWikiHtml, stripFrontmatter } from "../../wiki/render.ts";
-import { getWikiIndex, wikiPageStem, type WikiIndex } from "../../wiki/store.ts";
+import { getWikiIndex } from "../../wiki/store.ts";
 import { scanUnresolvedBodyLinks } from "../../gardener/draft.ts";
 import { buildIndexEntry, catalogPage, selectWirablePages } from "../../gardener/wire.ts";
 import type { WiringPreview } from "../views/components/wiki-gardener-wiring.ts";
@@ -21,12 +21,11 @@ import { discoverAllBots, type BotConfig } from "../../bots/config.ts";
 import { fetchKnowledgeApi, KnowledgeApiError } from "../../ai/knowledge-api-client.ts";
 import { lineDiff, trimDiffContext, type DiffLine } from "../../gardener/diff.ts";
 import { proposalCategory, type ProposalCategory } from "../../gardener/category.ts";
-import { applyWikiProposal, draftTitle, isMechanicalKind, listingDrift, type ApplyDeps } from "../../gardener/apply.ts";
+import { draftTitle, isMechanicalKind, listingDrift, type ApplyDeps } from "../../gardener/apply.ts";
+import { applyDepsFor, factcheckLockApplies, readFileOrNull, runApproval } from "../../gardener/approve.ts";
 import {
   commitFailureFields,
-  commitWikiChange,
   committedPageWithHash,
-  pageHasUncommittedChanges,
   type CommitWikiResult,
 } from "../../wiki/commit.ts";
 import {
@@ -121,7 +120,6 @@ import {
   draftOneBacklogDoc,
   defaultSourceBacklogDeps,
 } from "../../gardener/source-drafter-run.ts";
-import { findStemTwin, stemCollisionMessage } from "../../gardener/source-drafter.ts";
 import {
   getWikiGardenerWatcher,
   getWatcherSnapshot,
@@ -153,7 +151,6 @@ import {
   proposalFactcheckFlag,
   type FactcheckMark,
   type ProposalFactcheckFlag,
-  type RedraftableProposal,
 } from "../../gardener/factcheck-carry.ts";
 import {
   redraftRefusal,
@@ -346,82 +343,6 @@ async function loadFactcheckMarks(): Promise<{ marks: Map<string, FactcheckMark>
     });
     return { marks: new Map(), unavailable: true };
   }
-}
-
-/** A card the fact-check lock can apply to: a draft `redraftRefusal` accepts. */
-function factcheckLockApplies(p: RedraftableProposal): boolean {
-  return p.kind === "source" && p.mode === "create" && redraftRefusal(p) === null;
-}
-
-async function readFileOrNull(absPath: string): Promise<string | null> {
-  try {
-    return await Bun.file(absPath).text();
-  } catch {
-    return null;
-  }
-}
-
-/** Real huginn reindex seam — best-effort POST, never throws (swallowed for apply). */
-async function triggerReindex(collection: string): Promise<void> {
-  try {
-    await fetchKnowledgeApi(
-      KNOWLEDGE_API_URL,
-      `/api/collections/${encodeURIComponent(collection)}/update`,
-      { method: "POST", timeoutMs: 10_000 },
-    );
-    log.info("Wiki-gardener: triggered reindex of collection {collection}", { collection });
-  } catch (err) {
-    log.warn("Wiki-gardener: reindex trigger failed for {collection}: {error}", {
-      collection,
-      error: err instanceof Error ? err.message : String(err),
-    });
-  }
-}
-
-/** Build the filesystem/index/reindex/commit seams the apply step needs for a
- *  wiki root. `push` defaults to true (per-bot `wikiAutoCommit.push` opt-out); the
- *  commit helper still skips the push when the repo has no remote/upstream.
- *  `catalogKinds` is the wiki's per-kind index-cataloging policy (default
- *  `["concept"]` when the bot doesn't set `wikiAutoCommit.catalogKinds`).
- *  `reindexCollections` overrides the default life/wiki mapping — passed for
- *  wiki-keyed (standalone-wiki) applies so the reindex hits the wiki registry
- *  entry's own collections instead of jarvis's hardcoded `wiki`/`wiki-life`. */
-function applyDepsFor(
-  wikiDir: string,
-  push: boolean,
-  catalogKinds?: string[],
-  reindexCollections?: string[],
-): ApplyDeps {
-  return {
-    wikiDir,
-    catalogKinds,
-    ...(reindexCollections ? { reindexCollections } : {}),
-    now: () => Date.now(),
-    readFile: readFileOrNull,
-    // Bun.write creates parent directories itself.
-    writeFile: async (absPath, content) => {
-      await Bun.write(absPath, content);
-    },
-    // Deliberately NOT `refresh: true`, and the freshness the in-queue checks need
-    // comes from somewhere else: every write path in `applyInner` awaits
-    // `refreshIndex()` below (step 5, and step 2a's re-run branch) BEFORE releasing
-    // the write queue, so the second of two concurrent approves already reads a
-    // cache the first one refreshed after writing — which is the exact window the
-    // in-queue collision re-check exists for. A refresh here would rebuild the
-    // whole index a second time (measured warm 2026-08-30: 245 ms on the 1,148-page
-    // jarvis wiki) INSIDE the shared per-wiki write queue, on every approve, which
-    // is the one thing that queue's docblock says not to grow — and mutation-proven
-    // inert: the suite is green in both directions. The route's own pre-CAS guard
-    // keeps its explicit `refresh: true`; that one IS the guard, and it runs outside
-    // the queue.
-    getWikiIndex: () => getWikiIndex({ root: wikiDir }),
-    refreshIndex: async () => {
-      await getWikiIndex({ root: wikiDir, refresh: true });
-    },
-    reindex: triggerReindex,
-    commit: (paths, message) => commitWikiChange(wikiDir, paths, message, { push }),
-    hasUncommittedChanges: (relPath) => pageHasUncommittedChanges(wikiDir, relPath),
-  };
 }
 
 /** Flip the terminal status via CAS; a null result means the row's state changed
@@ -2725,196 +2646,45 @@ export function registerWikiGardenerRoutes(
     const grouped = groupMemberRefusal(c, existing);
     if (grouped) return grouped;
 
-    // …and the same refusal for the PER-WIKI guard, for the same reason and in
-    // the same place. `applyWikiProposal` re-checks the root, but it is reached
-    // only AFTER the draft→approved CAS below: measured, an approve on a
-    // read-only wiki returned 403 with the row left in `approved`, where the
-    // gate offers no verb at all (reject 409s "not reviewable"). The row was
-    // stuck forever on a refusal that changed nothing.
-    //
-    // So the root lookup is hoisted out of the apply-target resolution further
-    // down — the CHEAP half of it: a missing wiki/bot still falls through to
-    // that block's own error handling (which flips the row to `error`, and must
-    // therefore keep running after the claim).
-    const targetRoot = existing.wikiName
-      ? findWiki(getWikiRegistry(), existing.wikiName)?.root
-      : getBots().find((b) => b.name === existing.botName)?.wikiDir;
-    if (targetRoot && isReadonlyWikiRoot(targetRoot)) {
-      log.info("Read-only wiki refused approve of proposal {id} (wiki={wiki})", {
-        id,
-        wiki: existing.wikiName ?? existing.botName,
-      });
-      return c.json({ error: wikiReadonlyRootReason(targetRoot), readonly: true }, 403);
-    }
-
-    // …and the stem-collision guard, in the same place and for the same reason.
-    //
-    // `applyWikiProposal`'s only create-mode guard is path-EXACT (`current !== null`
-    // ⇒ "target path already exists"), so an approved entity/concept proposal landed
-    // on a stem an existing source page already owned — measured 2026-08-29:
-    // `sources/<Stem>.mdx` was drafted first, `entities/<Stem>.md` applied second,
-    // and the store's same-stem precedence (`.md` > `.mdx`) then DROPPED the source
-    // page from the index entirely. There is no model at apply time to rename with,
-    // so the answer is a refusal the reviewer acts on, not a new terminal state.
-    // (The in-queue re-check DOES use a dedicated `collision` outcome — see
-    // `apply.ts` — the route reverts the row to `draft` on it, so the original
-    // "no new variant" rationale, a stranded `approved` row, no longer applies.)
-    //
-    // Three scoping clauses, each load-bearing:
-    //
-    //  · **`draft` ONLY.** The gate renders Approve/Reject on `status === "draft"`
-    //    and nothing else, so a 409 here on any other status is a refusal with no
-    //    verb behind it: an `approved` crash-recovery row (whose whole purpose is
-    //    to be re-runnable) would 409 forever, and a terminal `error`/`rejected`/
-    //    `stale` row would be told about a collision instead of the truth, which is
-    //    that it is not reviewable. Those two statuses fall through to the branch
-    //    below that says exactly that. The `approved`-re-run residual — a twin that
-    //    appeared inside the crash window — is covered by the re-check INSIDE
-    //    `applyWikiProposal`'s write queue, which is also the TOCTOU close for two
-    //    concurrent approves this pre-CAS guard cannot see.
-    //  · **CREATE mode only.** In update mode the proposal's own page IS at the
-    //    target and is the point of the write; a twin standing elsewhere is a
-    //    pre-existing collision the write did not create.
-    //  · **`refresh: true`.** This index is the whole guard, and the store's cache
-    //    is a 5-minute TTL — measured, the exact historical incident reproduces
-    //    with the guard installed if a page lands through a non-refreshing path
-    //    while the cache is warm. An approve is human-paced and a build is cheap
-    //    (measured warm 2026-08-30: jarvis 245 ms / 1,148 pages, mimir 129 ms / 477);
-    //    every comparable write seam already refreshes (`page-write.ts`,
-    //    `sync/run.ts`).
-    if (existing.status === "draft" && existing.mode === "create") {
-      if (!targetRoot) {
-        // The row names a wiki/bot this process can't resolve. The apply block below
-        // reports that properly (and flips the row to `error`); logged here because
-        // otherwise the guard is silently skipped and nothing says so.
-        log.warn(
-          "Wiki-gardener approve: no wiki root for proposal {id} (wiki={wiki}) — stem-collision check skipped",
-          { id, wiki: existing.wikiName ?? existing.botName },
-        );
-      } else {
-        let index: WikiIndex | null = null;
-        try {
-          index = await getWikiIndex({ root: targetRoot, refresh: true });
-          if (!index) {
-            // Consistent with every other index-dependent step here (the apply's own
-            // body-link containment skips on a null index): degrade, don't refuse.
-            // Logged because a silently disabled guard is the failure this PR is about.
-            log.warn(
-              "Wiki-gardener approve: wiki index unavailable for {root} — stem-collision check skipped for proposal {id}",
-              { root: targetRoot, id },
-            );
-          }
-        } catch (err) {
-          // `getWikiIndex` degrades a missing directory to null but does NOT catch a
-          // `buildWikiIndex` throw, and this guard sits above the route's own
-          // try/catch — so an unreadable wiki turned an approve into a Hono 500 with
-          // the row still a draft and no explanation. Skip-with-warn, like the null.
-          log.warn(
-            "Wiki-gardener approve: wiki index build failed for {root} ({error}) — stem-collision check skipped for proposal {id}",
-            { root: targetRoot, id, error: err instanceof Error ? err.message : String(err) },
-          );
-        }
-        const stem = wikiPageStem(existing.targetPath);
-        const blocking = index ? findStemTwin(index, stem, existing.targetPath) : null;
-        if (blocking) {
-          log.info(
-            "Wiki-gardener approve refused for {id}: stem \"{stem}\" is already owned by {blocking}",
-            { id, stem, blocking: blocking.relPath },
-          );
+    // The checks, the claim and the apply (`runApproval`); the row's final status
+    // and the HTTP answer are this route's.
+    const result = await runApproval(existing, {
+      claim: (rowId) => backlogDeps.approveProposal(rowId),
+      getBots,
+      readFactcheckMark: (collection, docId) => factcheckMarkReads.one(collection, docId),
+    });
+    if (!result.claimed) {
+      switch (result.outcome) {
+        case "readonly":
+          return c.json({ error: result.reason, readonly: true }, 403);
+        case "collision":
           // The gate renders `data.error` verbatim, so the machine-readable part
           // rides beside it rather than in it (the `{error, readonly}` shape).
           // `collision: true` is the whole marker: the blocking page's path and
           // title were also shipped as fields and nothing read them — the same file
           // dropped `outcome: "forbidden"` for exactly that reason.
-          return c.json({ error: stemCollisionMessage(blocking, stem), collision: true }, 409);
-        }
+          return c.json({ error: result.reason, collision: true }, 409);
+        case "factcheck-unavailable":
+          return c.json({ error: result.reason, factcheckUnavailable: true }, 503);
+        case "factcheck-needs-redraft":
+          return c.json({ error: result.reason, factcheck: true }, 409);
+        case "lost-claim":
+        case "not-reviewable":
+          return c.json({ error: result.reason, status: existing.status }, 409);
       }
     }
+    // The commit's result, when the apply attempted one: the answers below carry
+    // it in Done's shape when it did not land (`commitFailureFields`).
+    const { commit } = result;
 
-    // The fact-check lock, on the server. The gate disables Approve on a draft
-    // built without its doc's current check, but a stale tab (check saved after
-    // the listing loaded) or a direct POST never sees that button, so the route
-    // re-derives the same flag here, before the CAS, from `proposalFactcheckFlag`.
-    // A missing table means no checks exist; any other read failure refuses,
-    // since an unknown lock is not an open one.
-    if (existing.status === "draft" && factcheckLockApplies(existing)) {
-      const doc = existing.sourceDocs[0]!;
-      let mark: FactcheckMark | null;
-      try {
-        mark = await factcheckMarkReads.one(doc.collection, doc.docId);
-      } catch (err) {
-        if (!isMissingTableError(err)) {
-          log.warn("Wiki-gardener approve: fact-check read failed for proposal {id}: {error}", {
-            id,
-            error: err instanceof Error ? err.message : String(err),
-          });
-          return c.json(
-            { error: "Could not read the source's fact-check — try again", factcheckUnavailable: true },
-            503,
-          );
-        }
-        mark = null;
-      }
-      if (proposalFactcheckFlag(existing, mark ?? undefined)?.needsRedraft) {
-        return c.json({ error: "Drafted without the current fact-check — redraft it first", factcheck: true }, 409);
-      }
-    }
-
-    let claimed: WikiProposal | null = null;
-    if (existing.status === "draft") {
-      claimed = await backlogDeps.approveProposal(id);
-      if (!claimed) {
-        return c.json({ error: "proposal is no longer a draft", status: existing.status }, 409);
-      }
-    } else if (existing.status === "approved") {
-      claimed = existing;
-      log.info("Wiki-gardener: re-running apply for stuck approved proposal {id}", { id });
-    } else {
-      return c.json({ error: "proposal is not reviewable", status: existing.status }, 409);
-    }
-
-    // Resolve the apply target. Wiki-keyed (consolidation) rows resolve their
-    // root + reindex collections from the WIKI REGISTRY entry — the drafting bot's
-    // `wikiDir` is a different wiki. Legacy bot-keyed rows keep the bot-config path.
-    let deps: ApplyDeps;
-    if (claimed.wikiName) {
-      const wikiEntry = findWiki(getWikiRegistry(), claimed.wikiName);
-      if (!wikiEntry) {
-        await finishProposal(id, markWikiProposalError, "error");
-        log.error("Wiki-gardener approve: wiki {wiki} is not registered — cannot apply proposal {id}", {
-          wiki: claimed.wikiName,
-          id,
-        });
-        return c.json({ outcome: "error", error: `wiki "${claimed.wikiName}" is not registered` }, 500);
-      }
-      // Standalone wikis carry no per-wiki commit config → commit defaults (push on
-      // upstream); reindex over the entry's own collections (empty ⇒ no reindex,
-      // NOT the jarvis wiki/wiki-life default).
-      deps = applyDepsFor(wikiEntry.root, true, undefined, wikiEntry.collections ?? []);
-    } else {
-      const bot = getBots().find((b) => b.name === claimed.botName);
-      if (!bot || !bot.wikiDir) {
-        await finishProposal(id, markWikiProposalError, "error");
-        log.error("Wiki-gardener approve: bot {bot} has no wikiDir — cannot apply proposal {id}", {
-          bot: claimed.botName,
-          id,
-        });
-        return c.json({ outcome: "error", error: "bot has no wikiDir configured" }, 500);
-      }
-      deps = applyDepsFor(bot.wikiDir, bot.wikiAutoCommit?.push ?? true, bot.wikiAutoCommit?.catalogKinds);
-    }
-
-    let result;
-    // The commit's result, when the apply attempted one: every answer below
-    // carries it in Done's shape when it did not land (`commitFailureFields`).
-    let commit: CommitWikiResult | undefined;
-    try {
-      result = await applyWikiProposal(claimed, deps, { onCommit: (r) => (commit = r) });
-    } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err);
+    if (result.outcome === "no-target") {
       await finishProposal(id, markWikiProposalError, "error");
-      log.error("Wiki-gardener apply threw for {id}: {error}", { id, error: reason });
-      return c.json({ outcome: "error", error: reason, ...commitFailureFields(commit) }, 500);
+      return c.json({ outcome: "error", error: result.reason }, 500);
+    }
+    if (result.outcome === "threw") {
+      await finishProposal(id, markWikiProposalError, "error");
+      log.error("Wiki-gardener apply threw for {id}: {error}", { id, error: result.reason });
+      return c.json({ outcome: "error", error: result.reason, ...commitFailureFields(commit) }, 500);
     }
 
     if (result.outcome === "applied") {
