@@ -37,7 +37,9 @@ describe("running text", () => {
 describe("a See also line", () => {
   test.each([
     ["- [[Gone Page]]", ""],
-    ["- [[Gone Page]] — the talk, see [[B]]", ""],
+    ["- [[Gone Page]].", ""],
+    ["- [[Gone Page]] - the talk", ""],
+    ["- [[Gone Page]] – the talk", ""],
     ["- [[Gone Page]] (the talk)", ""],
     ["- [[Gone Page]]: the talk", ""],
     ["- [[Gone Page]], [[B]], [[C]]", "- [[B]], [[C]]"],
@@ -47,7 +49,12 @@ describe("a See also line", () => {
     ["- [[Gone Page]] / [[B]]", "- [[B]]"],
     ["- [[A]] + [[Gone Page]] — why", "- [[A]] — why"],
     ["- [[A]] — builds on [[Gone Page]]", "- [[A]] — builds on **Gone Page**"],
-    // Another page follows as an entry of its own: only this link goes.
+    // Words with another link in them stay, whatever stands between the two.
+    ["- [[Gone Page]] — the talk, see [[B]]", "- **Gone Page** — the talk, see [[B]]"],
+    ["- [[Gone Page]] (2024) [[B]] (2025)", "- **Gone Page** (2024) [[B]] (2025)"],
+    ["- [[Gone Page]] (a) and [[B]] (b)", "- **Gone Page** (a) and [[B]] (b)"],
+    ["- [[Gone Page]] (a) | *[[B]]* (b)", "- **Gone Page** (a) | *[[B]]* (b)"],
+    ["- [[Gone Page]] (a), ![[B]]", "- **Gone Page** (a), ![[B]]"],
     ["- [[Gone Page]] (2024), [[B]] (2025)", "- **Gone Page** (2024), [[B]] (2025)"],
     ["- [[Gone Page]] — talk; [[B]] — also", "- **Gone Page** — talk; [[B]] — also"],
     ["- [[Gone Page]]: a · and [[B]]: b", "- **Gone Page**: a · and [[B]]: b"],
@@ -63,7 +70,9 @@ describe("a See also line", () => {
 
   test("the inline form, in both languages", () => {
     expect(clean("a\n**See also:** [[A]], [[Gone Page]]\nb")).toBe("a\n**See also:** [[A]]\nb");
-    expect(clean("a\nSe også: [[Gone Page]]\nb")).toBe("a\nb");
+    expect(clean("a\nSe også: [[Gone Page]]\n\nb")).toBe("a\n\nb");
+    expect(clean("a\n- See also: [[Gone Page]]\n- b")).toBe("a\n- b");
+    expect(clean("a\nSee also: [[Gone Page]]")).toBe("a");
     expect(clean("See also [[Gone Page]] and [[B]].")).toBe("See also [[B]].");
     expect(clean("See also [[Gone Page]] for the numbers.")).toBe("See also **Gone Page** for the numbers.");
   });
@@ -71,20 +80,23 @@ describe("a See also line", () => {
   test("a sentence that opens with See also keeps its words", () => {
     expect(clean("See also [[Gone Page]] — but the 40% there is wrong; we measured 12%.")).toBe("See also **Gone Page** — but the 40% there is wrong; we measured 12%.");
     expect(clean("See also: [[Gone Page]] (the talk\nfrom June), and our own numbers.")).toBe("See also: **Gone Page** (the talk\nfrom June), and our own numbers.");
+    expect(clean("See also: [[Gone Page]]\nfor the numbers.\n")).toBe("See also: **Gone Page**\nfor the numbers.\n");
+    expect(clean("- See also: [[Gone Page]]\n  for the numbers.\n")).toBe("- See also: **Gone Page**\n  for the numbers.\n");
     expect(clean("- See also: [[Gone Page]] — which we corrected.")).toBe("- See also: **Gone Page** — which we corrected.");
     expect(clean("- See also: [[Gone Page]] (talk), [[B]] (paper).")).toBe("- See also: **Gone Page** (talk), [[B]] (paper).");
   });
 
   test("an entry with more lines under it keeps its place, so they do not move to the one above", () => {
     expect(seeAlso("- [[A]]\n- [[Gone Page]] — talk\n  my note\n  - [[B]]")).toBe("- [[A]]\n- **Gone Page** — talk\n  my note\n  - [[B]]");
-    expect(seeAlso("- [[A]]\n- [[Gone Page]]\n\n  my note")).toBe("- [[A]]\n- **Gone Page**\n\n  my note");
+    expect(seeAlso("- [[A]]\n- [[Gone Page]] — talk\n\n  my note")).toBe("- [[A]]\n- **Gone Page** — talk\n\n  my note");
+    // The bare line is what muninn adds, so what is below it was there before.
+    expect(seeAlso("- [[A]] — why\n- [[Gone Page]]\n  that goes on")).toBe("- [[A]] — why\n  that goes on");
     expect(seeAlso("- [[A]]\n- [[Gone Page]] — talk\nthat goes on")).toBe("- [[A]]\n- **Gone Page** — talk\nthat goes on");
     expect(seeAlso("- [[A]]\n  - [[Gone Page]]\n- [[B]]")).toBe("- [[A]]\n- [[B]]");
     // A sibling, a heading or an empty line below is not more of it.
     expect(seeAlso("- [[A]]\n  - [[Gone Page]]\n  - [[B]]")).toBe("- [[A]]\n  - [[B]]");
     expect(clean("## See also\n- [[A]]\n- [[Gone Page]] — talk\n## Sources\n")).toBe("## See also\n- [[A]]\n## Sources\n");
     expect(clean("## See also\n- [[A]]\n- [[Gone Page]] — talk\n\nText.\n")).toBe("## See also\n- [[A]]\n\nText.\n");
-    expect(clean("- [[Gone Page]] — a\n  - [[B]] — b\n", "index.md")).toBe("- **Gone Page** — a\n  - [[B]] — b\n");
   });
 
   test("a section left empty goes, at the end and between others; one that was empty before stays", () => {
@@ -127,11 +139,15 @@ describe("the root index", () => {
 
 test("in the root index, a line of several pages keeps the others; text below a catalog line is not part of it", () => {
   expect(clean("- [[Gone Page]] (a), [[B]] (b)\n", "index.md")).toBe("- **Gone Page** (a), [[B]] (b)\n");
-  expect(clean("- [[Gone Page]] — a\nText.\n", "index.md")).toBe("Text.\n");
+  expect(clean("- [[A]] — a\n- [[Gone Page]] — a\n  more\n", "index.md")).toBe("- [[A]] — a\n  more\n");
+  expect(clean("- [[Gone Page]] (a) and [[B]] — both\n", "index.md")).toBe("- **Gone Page** (a) and [[B]] — both\n");
+  // Muninn's catalog line cites other pages in its own words.
+  for (const words of ["— on [[B]], [[C]]", "– on [[B]], [[C]]", "- on [[B]], [[C]]"])
+    expect(clean(`- [[A]]\n- [[Gone Page]] ${words}\n`, "index.md")).toBe("- [[A]]\n");
 });
 
 describe("what an apply added is removed exactly", () => {
-  test.each(["# H\n\ntext\n", "# H\n\n## See also\n- [[A]]\n", "# H\n\n## See also\n\n- [[A]]\n\n## Sources\nx\n", "# H\n\n## See also\n- [[A]]"])("%j", (before) => {
+  test.each(["# H\n\ntext\n", "# H\n\n## See also\n- [[A]]\n", "# H\n\n## See also\n\n- [[A]]\n\n## Sources\nx\n", "# H\n\n## See also\n- [[A]]", "# H\n\n## See also\n- [[A]] — a line\n  that goes on\n"])("%j", (before) => {
     const linked = buildSeeAlsoEdit(before, "Gone Page")!;
     expect(linked).toContain("[[Gone Page]]");
     expect(clean(linked)).toBe(before);

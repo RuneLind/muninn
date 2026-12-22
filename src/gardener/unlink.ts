@@ -5,8 +5,8 @@
  *  - An entry in a frontmatter list (`sources:`) is removed.
  *  - In a `See also` line, and in a list line of the root `index.md`, the page is
  *    an entry: the line goes, or only this link when the line lists more pages.
- *    A `## See also` section left empty goes too. Where the line could hold
- *    more than the entry, it is read as running text.
+ *    A `## See also` section left empty goes too. Which lines go whole:
+ *    `goesWhole`; any other is read as running text.
  *  - Anywhere else the link is running text and becomes bold, or plain text
  *    where it already is bold. Code is left alone.
  *
@@ -47,8 +47,8 @@ const SEPARATOR = /^(?:\s*[,;·/+&]\s*(?:(?:and|og)\s+)?|\s+(?:and|og)\s+)$/i;
 /** After a line's only entry: nothing, or words about it. */
 const NOTHING = /^\s*\.?\s*$/;
 const DESCRIPTION = /^\s*(?:[—–(:]|-\s)/;
-/** Among those words: another entry, `(2024), [[Other]] (2025)`. */
-const NEXT_ENTRY = /[,;·/+&]\s*(?:(?:and|og)\s+)?(?:\*\*)?\[/i;
+/** The words of a line in the root index. */
+const CATALOG_WORDS = /^\s*[—–-]\s/;
 
 function linksOn(line: string, o: UnlinkOptions): Link[] {
   // A link that starts inside a code span is code; code in a link's label is not.
@@ -105,13 +105,22 @@ function dropEntry(line: string, lead: number, o: UnlinkOptions, isWhole: (rest:
 
 const indent = (line: string) => line.length - line.trimStart().length;
 
-/** Does the list item on line `i` go on below it, in text or in nested items? */
-function hasMoreBelow(lines: string[], i: number, described: boolean): boolean {
+/** Can line `i` go on below it? Yes for deeper text, after an empty line too, and
+ *  for anything right below but a list item or a heading. */
+function goesOnBelow(lines: string[], i: number): boolean {
   const next = lines.slice(i + 1).find((l) => l.trim());
-  if (next !== undefined && indent(next) > indent(lines[i]!)) return true;
-  // Text at the margin right below continues a described item (a wrapped line).
-  const below = lines[i + 1] ?? "";
-  return described && below.trim() !== "" && !LIST_MARKER.test(below) && !/^\s*(?:#{1,6}\s|```|---)/.test(below);
+  if (next === undefined) return false;
+  return indent(next) > indent(lines[i]!) || (next === lines[i + 1] && !LIST_MARKER.test(next) && !/^#{1,6}\s/.test(next));
+}
+
+/** May line `i`, whose only entries are the page, go with the `rest` after them? */
+function goesWhole(lines: string[], i: number, rest: string, line: { isEntry: boolean; isCatalog: boolean }): boolean {
+  // The two lines muninn adds. What is below one was there before it.
+  if (line.isEntry && NOTHING.test(rest)) return true;
+  if (line.isCatalog && CATALOG_WORDS.test(rest)) return true;
+  // One a person wrote: only when nothing else can be lost with it.
+  if (goesOnBelow(lines, i)) return false;
+  return NOTHING.test(rest) || (line.isEntry && DESCRIPTION.test(rest) && !rest.includes("["));
 }
 
 /** A frontmatter line without its entries for the page. Null when the line goes. */
@@ -205,15 +214,8 @@ export function removeLinksTo(content: string, o: UnlinkOptions): string {
     const seeAlso = line.match(SEE_ALSO_LEAD)?.[0].length;
     const item = line.match(LIST_MARKER)?.[0].length;
     const lead = seeAlso ?? (section !== -1 || isIndex ? (item ?? (section !== -1 ? 0 : -1)) : -1);
-    const isWhole = (rest: string) => {
-      const described = DESCRIPTION.test(rest);
-      if (item !== undefined && hasMoreBelow(lines, i, described && !isIndex)) return false;
-      if (NOTHING.test(rest)) return true;
-      // Words go with a list entry only. On the page's own catalog line they are
-      // about this page, whatever they link to.
-      return described && item !== undefined && seeAlso === undefined && (!NEXT_ENTRY.test(rest) || (isIndex && /^\s*[—–-]/.test(rest)));
-    };
-    const kept = lead === -1 ? toText(line, o) : dropEntry(line, lead, o, isWhole);
+    const isEntry = item !== undefined && seeAlso === undefined;
+    const kept = lead === -1 ? toText(line, o) : dropEntry(line, lead, o, (rest) => goesWhole(lines, i, rest, { isEntry, isCatalog: isEntry && isIndex }));
     if (kept === null) lost = true;
     else out.push(kept);
   });
