@@ -58,7 +58,7 @@ export type UndoOutcome =
 
 type Section =
   | Exclude<UndoOutcome, { outcome: "undone" }>
-  | { outcome: "removed" | "kept"; pages: string[]; changed: string[] };
+  | { outcome: "removed" | "kept"; target: string; pages: string[]; changed: string[] };
 
 /** Why this row cannot be undone, before the wiki is read. Null when it can. */
 export function undoRefusal(row: WikiProposal, now: number): Exclude<UndoOutcome, { outcome: "undone" }> | null {
@@ -92,8 +92,7 @@ export async function undoAutoAdd(id: string, deps: UndoDeps): Promise<UndoOutco
   }
   if (!("changed" in result)) return result;
 
-  const row = await deps.getRow(id);
-  const target = row!.targetPath;
+  const { target } = result;
   const removed = result.outcome === "removed";
   const commit = await deps.apply.commit?.(
     [...(removed ? [target] : []), LOG_FILE, ...result.changed],
@@ -125,6 +124,16 @@ async function undoInner(id: string, deps: UndoDeps): Promise<Section> {
     throw new Error(`refusing to remove ${target}`);
   }
 
+  /** The saved pages that still are what undo wrote. */
+  const cleaned = async (undo?: AutoUndo): Promise<string[]> => {
+    const same: string[] = [];
+    for (const [rel, hash] of Object.entries(undo?.pages ?? {})) {
+      const text = await readFile(abs(rel));
+      if (text !== null && sha256(text) === hash) same.push(rel);
+    }
+    return same;
+  };
+
   const page = await readFile(abs(target));
   const absent = page === null && (await isAbsent(abs(target)));
   if (page === null && !absent) throw new Error(`${target} could not be read`);
@@ -133,11 +142,11 @@ async function undoInner(id: string, deps: UndoDeps): Promise<Section> {
     return { outcome: "edited", reason: "The page has been changed since it was added. Remove it by hand" };
   }
 
-  const plan = page === null ? [] : await planEdits(row, deps);
+  const plan = await planEdits(row, deps, page === null ? auto.undo : undefined);
   if (!Array.isArray(plan)) return plan;
   const edits = plan;
   const busy = await uncommitted(edits, deps);
-  if (busy.length > 0) return busyOutcome(busy);
+  if (busy.length > 0) return busyOutcome(busy, await cleaned(auto.undo));
 
   const undo: AutoUndo = {
     logEntry: auto.undo?.logEntry ?? `## [${todayOslo(now())}] undo | ${draftTitle(row)}\n- via wiki-gardener, removed ${target}`,
@@ -145,8 +154,11 @@ async function undoInner(id: string, deps: UndoDeps): Promise<Section> {
   };
   if (!(await deps.saveUndo(id, undo))) return { outcome: "not-auto", reason: "The proposal changed while undo ran" };
 
+  // All of them before the first write, and each again right before its own.
+  const moved = async (e: Edit) => (await readFile(abs(e.rel))) !== e.before;
+  for (const e of edits) if (await moved(e)) return busyOutcome([e.rel], await cleaned(undo));
   for (const e of edits) {
-    if ((await readFile(abs(e.rel))) !== e.before) return busyOutcome([e.rel]);
+    if (await moved(e)) return busyOutcome([e.rel], await cleaned(undo));
     try {
       await deps.addLinkedPageHash(row.wikiName ?? row.botName, e.rel, sha256(e.before), sha256(e.after));
     } catch (err) {
@@ -157,15 +169,11 @@ async function undoInner(id: string, deps: UndoDeps): Promise<Section> {
   }
 
   // What the commit takes: a page someone has edited since is left to them.
-  const changed: string[] = [];
-  for (const [rel, hash] of Object.entries(undo.pages)) {
-    const now = await readFile(abs(rel));
-    if (now !== null && sha256(now) === hash) changed.push(rel);
-  }
+  const changed = await cleaned(undo);
   const pages = Object.keys(undo.pages).filter((p) => p !== INDEX_FILE);
 
   if (page !== null) {
-    if ((await readFile(abs(target))) !== page) return { outcome: "kept", pages, changed };
+    if ((await readFile(abs(target))) !== page) return { outcome: "kept", target, pages, changed };
     await (deps.removeFile ?? unlink)(abs(target));
   }
 
@@ -184,7 +192,7 @@ async function undoInner(id: string, deps: UndoDeps): Promise<Section> {
   // Before the commit: the daily sweep picks up a forgotten change, nothing
   // picks up a forgotten row.
   if (!(await deps.finishUndo(id, now()))) return { outcome: "already-undone" };
-  return { outcome: "removed", pages, changed };
+  return { outcome: "removed", target, pages, changed };
 }
 
 interface Edit {
@@ -199,21 +207,25 @@ const names = (pages: string[]) => (pages.length > 3 ? `${pages.slice(0, 3).join
 const byHand = (reason: string, pages: string[] = []) => ({ outcome: "by-hand" as const, reason: `${reason}. Remove it by hand`, pages });
 
 /** Every page that links to the row's page, with its text before and after, or
- *  why undo cannot know that it found and cleaned every link. */
-async function planEdits(row: WikiProposal, deps: UndoDeps): Promise<Edit[] | ReturnType<typeof byHand>> {
+ *  why undo cannot know that it found and cleaned every link. `gone` is the
+ *  saved state when the page itself is no longer there: the index has no links
+ *  to it then, so the saved pages are read by the page's own names. */
+async function planEdits(row: WikiProposal, deps: UndoDeps, gone?: AutoUndo): Promise<Edit[] | ReturnType<typeof byHand>> {
   const target = row.targetPath;
   const index = await (deps.freshIndex ?? (() => getWikiIndex({ root: deps.apply.wikiDir, refresh: true })))();
   if (!index) throw new Error("the wiki could not be read");
   // Another page took the name, or the file is spelled differently on disk.
-  if (index.resolveRelPath(target)?.relPath !== target) return byHand("The wiki does not list the page under its own path");
+  if (!gone && index.resolveRelPath(target)?.relPath !== target) return byHand("The wiki does not list the page under its own path");
   // The apply links to the page by its title, and these end a link's name.
   if (/[[\]|#]/.test(draftTitle(row))) return byHand("The page's title has a character that breaks links to it");
 
   /** Names another page answers to once this one is gone. */
   const others = new Set(index.pages.flatMap((p) => (p.relPath === target ? [] : [p.name, p.title, ...p.aliases].map((n) => n.toLowerCase()))));
+  const pathName = target.replace(/\.mdx?$/, "");
+  const own = new Set(gone ? [pathName, path.basename(pathName), draftTitle(row)].map((n) => n.toLowerCase()) : []);
   let shared = false;
   const resolve = (name: string) => {
-    const hit = index.resolve(name)?.relPath;
+    const hit = index.resolve(name)?.relPath ?? (own.has(name.toLowerCase()) ? target : undefined);
     if (hit === target && others.has(name.toLowerCase())) shared = true;
     return hit;
   };
@@ -222,11 +234,11 @@ async function planEdits(row: WikiProposal, deps: UndoDeps): Promise<Edit[] | Re
   const edits: Edit[] = [];
   const sharedOn: string[] = [];
   const leftOn: string[] = [];
-  for (const rel of new Set([INDEX_FILE, ...linking, ...hidden])) {
+  for (const rel of new Set([INDEX_FILE, ...linking, ...hidden, ...Object.keys(gone?.pages ?? {})])) {
     if (rel === target || rel === LOG_FILE) continue;
     const before = await deps.apply.readFile(path.join(deps.apply.wikiDir, rel));
     if (before === null) {
-      if (rel === INDEX_FILE) continue; // a wiki need not have one
+      if (await isAbsent(path.join(deps.apply.wikiDir, rel))) continue; // no index.md, or a saved page since removed
       throw new Error(`${rel} could not be read`);
     }
     shared = false;
@@ -257,8 +269,10 @@ async function uncommitted(edits: Edit[], deps: UndoDeps): Promise<string[]> {
   return checked.filter((r): r is string => r !== null);
 }
 
-function busyOutcome(pages: string[]): Section {
-  return { outcome: "busy", pages, reason: `Uncommitted changes in ${names(pages)}. Commit them and try again` };
+/** `done` are the pages undo has already taken a link out of. */
+function busyOutcome(pages: string[], done: string[]): Section {
+  const half = done.length === 0 ? "" : `. The links are already removed from ${names(done)}`;
+  return { outcome: "busy", pages, reason: `Uncommitted changes in ${names(pages)}${half}. Commit them and try again` };
 }
 
 async function isAbsent(absPath: string): Promise<boolean> {

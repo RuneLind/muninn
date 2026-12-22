@@ -193,6 +193,17 @@ describe("a plain undo", () => {
     expect(sleeps).toBe(0);
   });
 
+  test("the row is not read again once the undo is done", async () => {
+    await add(A);
+    let done = false;
+    const r = await undoAutoAdd(A, deps({
+      getRow: async (id) => (done ? Promise.reject(new Error("db")) : deps().getRow(id)),
+      finishUndo: async (id, at) => (done = await deps().finishUndo(id, at)),
+    }));
+    expect(r).toMatchObject({ outcome: "undone", commit: { committed: true } });
+    expect(reindexed).toEqual(["wiki"]);
+  });
+
   test("two at once: one undoes, the other says it is done", async () => {
     await add(A, {}, ["Host"]);
     const both = await Promise.all([undoAutoAdd(A, deps()), undoAutoAdd(A, deps())]);
@@ -351,6 +362,11 @@ describe("a refusal writes nothing", () => {
     await write("concepts/Page A.md", "# Page A\n\nMine.\n");
     await commitAll();
     await refused("by-hand");
+    // Nor when an undo has started: the page is still there to be judged.
+    const auto = rows.get(A)!.autoMeta!;
+    patch(A, { autoMeta: { ...auto, undo: { logEntry: "x", pages: {} } } });
+    await refused("by-hand");
+    patch(A, { autoMeta: auto });
     await unlink(abs("concepts/Page A.md"));
     // Renamed by case only: a case-insensitive disk still finds it.
     await rename(abs(A), abs("sources/page a.mdx"));
@@ -395,6 +411,15 @@ describe("a refusal writes nothing", () => {
   });
 });
 
+test.each([A, HOST])("%s cannot be read: undo fails and removes nothing", async (unreadable) => {
+  await add(A, {}, ["Host"]);
+  const { readFile } = applyDepsFor(root, false);
+  const before = await snapshot();
+  await expect(undoAutoAdd(A, deps({}, { readFile: async (p) => (p === abs(unreadable) ? null : readFile(p)) }))).rejects.toThrow("could not be read");
+  expect(await snapshot()).toEqual(before);
+  expect(rows.get(A)!.status).toBe("applied");
+});
+
 describe("a hand edit while undo runs", () => {
   test("on the page itself: it is kept, and undo says so", async () => {
     await add(A, {}, ["Host"]);
@@ -419,6 +444,35 @@ describe("a hand edit while undo runs", () => {
     expect(r.outcome).toBe("busy");
     expect(await read(HOST)).toBe(theirs);
     expect(await exists(A)).toBe(true);
+  });
+});
+
+describe("a linking page that changes while others are cleaned", () => {
+  const AAA = "concepts/Aaa.md";
+  const theirs = async () => void (await write(HOST, (await read(HOST)) + "theirs\n"));
+  beforeEach(async () => {
+    await write(AAA, "# Aaa\n\nOn [[Page A]].\n");
+    await commitAll();
+    await add(A, {}, ["Host"]);
+  });
+
+  test("before the first write: nothing is written", async () => {
+    const before = await read(AAA);
+    const r = await undoAutoAdd(A, deps({ saveUndo: async (id, undo) => (await theirs(), deps().saveUndo(id, undo)) }));
+    expect(r).toMatchObject({ outcome: "busy", pages: [HOST] });
+    expect(await read(AAA)).toBe(before);
+    expect(r).toMatchObject({ reason: `Uncommitted changes in ${HOST}. Commit them and try again` });
+  });
+
+  test("after it: the answer says so, and another run finishes", async () => {
+    let n = 0;
+    const r = await undoAutoAdd(A, deps({ addLinkedPageHash: async () => void (n++ === 0 && (await theirs())) }));
+    expect(r).toMatchObject({ outcome: "busy", pages: [HOST], reason: `Uncommitted changes in ${HOST}. The links are already removed from ${AAA}. Commit them and try again` });
+    expect(await read(AAA)).toContain("**Page A**");
+    expect(await exists(A)).toBe(true);
+    await git("commit", "-q", "-m", "theirs", HOST);
+    expect((await undoAutoAdd(A, deps())).outcome).toBe("undone");
+    expect(await dirty()).toBe("");
   });
 });
 
@@ -466,6 +520,24 @@ describe("a second run finishes a stopped one", () => {
     await expect(undoAutoAdd(A, deps({}, { commit: stop }))).rejects.toThrow("stopped");
     expect(rows.get(A)!.status).toBe("rejected");
     expect((await undoAutoAdd(A, deps())).outcome).toBe("already-undone");
+  });
+
+  test("when the page was removed by hand in between: its saved links still go", async () => {
+    const before = await snapshot();
+    await write("concepts/Paths.md", "# Paths\n\n[[sources/Page A]], [a](../sources/Page%20A.mdx), [[The Title]].\n");
+    await write("concepts/Gone.md", "# Gone\n\n[[Page A]]\n");
+    await commitAll();
+    await add(A, { draft: page("The Title") });
+    await write(HOST, (await read(HOST)) + "\n## See also\n- [[Page A]]\n");
+    await commitAll();
+    await expect(undoAutoAdd(A, deps({ saveUndo: async (id, u) => (await deps().saveUndo(id, u), stop()) }))).rejects.toThrow("stopped");
+    await unlink(abs(A));
+    await unlink(abs("concepts/Gone.md"));
+    await commitAll();
+    expect((await undoAutoAdd(A, deps())).outcome).toBe("undone");
+    expect(await read("concepts/Paths.md")).toBe("# Paths\n\n**sources/Page A**, **a**, **The Title**.\n");
+    await unlink(abs("concepts/Paths.md"));
+    expect(await snapshot()).toEqual(before);
   });
 
   test("with a new page that links to it, and a hand edit on a page it had cleaned", async () => {
