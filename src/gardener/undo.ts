@@ -225,7 +225,8 @@ async function planEdits(row: WikiProposal, deps: UndoDeps): Promise<Edit[] | Re
   if (!index) throw new Error("the wiki could not be read");
   // A page this one hides is not in the index, so its names are not known.
   if (index.shadowed?.some((p) => p.shadowedBy === target)) return byHand("The page hides another page with the same file name");
-  // Another page has the path but for its case, or the disk spells it differently.
+  // The disk spells the path differently, or a page whose path differs only in
+  // case comes first in the index. One that comes after is not seen.
   if (index.resolveRelPath(target)?.relPath !== target) return byHand("The wiki does not list the page under its own path");
   // The apply links to the page by its title, so that link must be one undo takes
   // out whole. Not when another page has the name, or the title holds `]` or `#`.

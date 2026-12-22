@@ -423,10 +423,12 @@ describe("a refusal writes nothing", () => {
 
   test("a page whose path, but for its case, is another page's", async () => {
     await add(A);
-    // Only a case-sensitive disk holds both, so the index says it here.
+    // Only a case-sensitive disk holds both, so the index says it here: the other
+    // page comes first, and this page's title still leads to it.
     const freshIndex = async () => {
       const index = (await getWikiIndex({ root, refresh: true }))!;
-      return { ...index, resolveRelPath: (p: string) => index.resolveRelPath(p === A ? "sources/Other.mdx" : p) };
+      const twin = { ...index.resolveRelPath(A)!, relPath: "sources/page a.mdx" };
+      return { ...index, resolveRelPath: (p: string) => (p === A ? twin : index.resolveRelPath(p)) };
     };
     await refused("by-hand", { freshIndex });
   });

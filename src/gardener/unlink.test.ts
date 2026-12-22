@@ -149,7 +149,7 @@ describe("which lines go whole", () => {
   const BELOW = ["", "\nText.", "- [[Z]]", "  - [[B]]", "  a note", "a note", "## Sources", "\n  a note"];
   const PERSON = "11100010"; // only when nothing can go on below
   const SHAPES: [host: string, line: string, asText: string, goes: string][] = [
-    // Muninn's own line. In a See also section it never lands above a nested item.
+    // Muninn's own line. Above a nested item it is read as a person's.
     ["See also", "- [[Gone Page]]", "- **Gone Page**", "11101111"],
     ["See also", "* [[Gone Page]]", "* **Gone Page**", PERSON],
     ["See also", "  - [[Gone Page]]", "  - **Gone Page**", "11110011"],

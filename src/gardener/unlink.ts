@@ -11,8 +11,8 @@
  *    where it already is bold. Code is left alone.
  *
  * What an apply's wire stage added (`wire.ts`) is removed, and the text is what
- * it was before. Not to the byte where the See also section was empty, the file
- * ended without one newline, or the section nests its list or holds a fence.
+ * it was before. Not to the byte where the See also section was empty, nests its
+ * list or holds a fence, or where a page without one did not end in text and `\n`.
  */
 import { maskLineCodeSpans } from "../format/code-spans.ts";
 import { frontmatterBodyLine } from "../format/frontmatter-fence.ts";
