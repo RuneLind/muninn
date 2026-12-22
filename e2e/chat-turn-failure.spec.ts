@@ -118,9 +118,14 @@ test.afterAll(async () => {
 
 /** Sends a question, reads the last bot bubble, reloads and reads it again. */
 async function askAndReload(page: Page, question: string, sentence: string, check = async (): Promise<void> => {}): Promise<void> {
+  // The input opens before the thread's messages are read, so the count waits for that read and is the database's.
+  const history = page.waitForResponse((r) => /\/chat\/conversations\/[^/]+\/messages\?/.test(r.url()) && r.url().includes(threadId) && r.ok());
   await page.goto(`${BASE}/chat?bot=${BOT}&user=${USER}&thread=${threadId}`);
   await expect(page.locator("#chatInput")).toBeEnabled();
-  const before = await page.locator(".msg-bot").count();
+  await history;
+  const [row] = await sql!<{ n: number }[]>`SELECT count(*)::int AS n FROM messages WHERE thread_id = ${threadId} AND role = 'assistant'`;
+  const before = row!.n;
+  await expect(page.locator(".msg-bot")).toHaveCount(before);
   await page.locator("#chatInput").fill(question);
   await page.locator("#chatInput").press("Enter");
   const last = page.locator(".msg-bot").last();

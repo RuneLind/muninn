@@ -40,7 +40,7 @@
     "test:e2e:ui": "bunx playwright test --ui"
   },
   "devDependencies": {
-    "@playwright/test": "1.58.2",
+    "@playwright/test": "1.66.1",
     "@types/bun": "latest",
     "happy-dom": "21.0.4"
   },
@@ -48,9 +48,9 @@
     "typescript": "^5"
   },
   "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": "^0.3.281",
-    "@anthropic-ai/sdk": "^0.96.0",
-    "@github/copilot-sdk": "^1.0.13",
+    "@anthropic-ai/claude-agent-sdk": "^0.3.352",
+    "@anthropic-ai/sdk": "^0.137.0",
+    "@github/copilot-sdk": "^1.0.34",
     "@huggingface/transformers": "^3.8.1",
     "@logtape/file": "^2.4.3",
     "@logtape/logtape": "^2.4.3",
@@ -60,7 +60,7 @@
     "grammy": "^1.48.0",
     "hono": "^4.13.27",
     "marked": "15.0.12",
-    "playwright-core": "1.58.2",
+    "playwright-core": "1.66.1",
     "postgres": "^3.4.11",
     "yaml": "^2.9.1"
   },

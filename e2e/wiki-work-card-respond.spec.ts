@@ -673,6 +673,8 @@ test.describe("«Take the default»: every step change × every input", () => {
         if (step === "done") {
           release();
           await expect(batch).toContainText(SUMMARY);
+          // The inbox reload repaints the card and moves Close: measure it after that, as «close» does above.
+          await expect(group(page, "default").locator(".wiki-rs-row")).toHaveCount(1);
           // The summary's Close is the next step's control: the later presses land on it.
           second = await center(page, "#wikiRsBatchClose");
         } else if (mouse) {
