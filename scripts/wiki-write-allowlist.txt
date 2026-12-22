@@ -3,7 +3,7 @@
 # a write under a wiki root runs inside runWikiWriteExclusive (src/wiki/queue.ts); any other target says what it is.
 # A listed site was reviewed, not verified to be queued.
 src/dashboard/routes/wiki-discuss-apply.ts 1
-src/dashboard/routes/wiki-gardener-routes.ts 1
+src/gardener/approve.ts 1
 src/gardener/lint-proposals.ts 1
 src/plans/write.ts 2
 src/wiki/bucket-mirror.ts 15
