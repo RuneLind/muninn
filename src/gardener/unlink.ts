@@ -80,7 +80,7 @@ function toText(line: string, o: UnlinkOptions, plain = false): string {
     if (!l.hit) continue;
     const before = maskLineCodeSpans(line.slice(0, l.start));
     const inBold = plain || /^#{1,6}\s/.test(line) || (before.split("**").length - 1) % 2 === 1;
-    out += line.slice(from, l.start) + (inBold ? l.text : `**${l.text}**`);
+    out += line.slice(from, l.start) + (inBold || l.text.includes("**") ? l.text : `**${l.text}**`);
     from = l.end;
   }
   return out + line.slice(from);

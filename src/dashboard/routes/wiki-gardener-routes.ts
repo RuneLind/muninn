@@ -2822,7 +2822,7 @@ export function registerWikiGardenerRoutes(
           log.info("Undo refused for {id}: {reason}", { id, reason: result.reason });
           return c.json({ error: result.reason, readonly: true }, 403);
         default:
-          return c.json({ ...result, error: result.reason }, 409);
+          return c.json({ outcome: result.outcome, error: result.reason, ...("pages" in result ? { pages: result.pages } : {}), ...("commit" in result ? commitFailureFields(result.commit) : {}) }, 409);
       }
     } catch (err) {
       log.error("Undo failed for proposal {id}: {error}", { id, error: err instanceof Error ? err.message : String(err) });

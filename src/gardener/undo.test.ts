@@ -233,6 +233,18 @@ describe("a plain undo", () => {
     expect(await dirty()).toBe("");
   });
 
+  test("a page whose path starts like another's gets its own log entry", async () => {
+    await add(A);
+    await undoAutoAdd(A, deps());
+    const md = "sources/Page A.md";
+    await add(md);
+    await undoAutoAdd(md, deps());
+    expect((await read("log.md")).split("\n").filter((l) => l.startsWith("- via wiki-gardener, removed"))).toEqual([
+      `- via wiki-gardener, removed ${md}`,
+      `- via wiki-gardener, removed ${A}`,
+    ]);
+  });
+
   test("right after another page's Approve", async () => {
     await add(A, {}, ["Host"]);
     const [, r] = await Promise.all([add(B, { autoMeta: null }, ["Host"]), undoAutoAdd(A, deps({ sleep: (ms) => Bun.sleep(ms / 10) }))]);
@@ -447,7 +459,8 @@ describe("a hand edit while undo runs", () => {
     const r = await undoAutoAdd(A, deps({
       addLinkedPageHash: async () => void (await write(A, "mine\n")),
     }));
-    expect(r.outcome).toBe("edited");
+    // The cleaned links are committed, and the answer says how that went.
+    expect(r).toMatchObject({ outcome: "edited", commit: { committed: true } });
     expect(await read(A)).toBe("mine\n");
     expect(rows.get(A)!.status).toBe("applied");
     expect(await logEntries(A)).toBe(0);

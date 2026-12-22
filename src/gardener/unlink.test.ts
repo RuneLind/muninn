@@ -17,6 +17,7 @@ describe("running text", () => {
     ["By [[gone alias#Part two]].", "By **gone alias**."],
     ["**See [[Gone Page]] now** and [[Gone Page]].", "**See Gone Page now** and **Gone Page**."],
     ["**[[Gone Page]]**", "**Gone Page**"],
+    ["[**the talk**](../sources/Gone%20Page.mdx), [[Gone Page|the **big** talk]]", "**the talk**, the **big** talk"],
     ["### On [[Gone Page]]", "### On Gone Page"],
     ["| [[Gone Page\\|talk]] | x |", "| **talk** | x |"],
     ["- [[Gone Page]] opened the week", "- **Gone Page** opened the week"],

@@ -51,7 +51,7 @@ export type UndoOutcome =
   /** `pages` are the ones a link was taken out of. */
   | { outcome: "undone"; pages: string[]; commit?: CommitWikiResult }
   | { outcome: "already-undone" }
-  | { outcome: "readonly" | "not-auto" | "too-old" | "gone" | "edited"; reason: string }
+  | { outcome: "readonly" | "not-auto" | "too-old" | "gone" | "edited"; reason: string; commit?: CommitWikiResult }
   /** What undo would leave behind is not certain, so a person does it. */
   | { outcome: "by-hand"; reason: string; pages: string[] }
   /** Someone's uncommitted changes would go into undo's commit. */
@@ -103,7 +103,7 @@ export async function undoAutoAdd(id: string, deps: UndoDeps): Promise<UndoOutco
   const collections = deps.apply.reindexCollections ?? [target, ...result.changed].map(reindexCollectionFor);
   for (const c of new Set(collections)) (deps.reindex ?? reindexWithRetry)(c);
   if (!removed) {
-    return { outcome: "edited", reason: "The page was changed while undo ran, so it was kept. Links to it were already removed" };
+    return { outcome: "edited", reason: "The page was changed while undo ran, so it was kept. Links to it were already removed", ...(commit ? { commit } : {}) };
   }
   log.info("Undid {path}: links removed from {count} page(s)", { path: target, count: result.pages.length });
   return { outcome: "undone", pages: result.pages, ...(commit ? { commit } : {}) };
@@ -179,7 +179,8 @@ async function undoInner(id: string, deps: UndoDeps): Promise<Section> {
   }
 
   try {
-    if (!(await readFile(abs(LOG_FILE)))?.includes(undo.logEntry)) {
+    // Whole lines: `X.md` starts `X.mdx`.
+    if (!`${await readFile(abs(LOG_FILE))}\n`.includes(`${undo.logEntry}\n`)) {
       await appendWikiLogEntry(abs(LOG_FILE), undo.logEntry, deps.apply);
     }
   } catch (err) {
@@ -257,8 +258,9 @@ async function planEdits(row: WikiProposal, deps: UndoDeps, gone?: AutoUndo): Pr
   return edits;
 }
 
-/** Bytes that are not UTF-8 would be written back as U+FFFD, and frontmatter a
- *  strict YAML parser could read must stay readable to it. */
+/** Bytes that are not UTF-8 are read as U+FFFD and would be written back so.
+ *  Frontmatter that `Bun.YAML` could read must stay readable to it; what that
+ *  parser gets wrong passes. */
 function wouldDamage(before: string, after: string): boolean {
   const readable = (text: string) => {
     try {
