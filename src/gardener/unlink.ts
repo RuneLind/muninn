@@ -18,7 +18,7 @@ import { frontmatterBodyLine } from "../format/frontmatter-fence.ts";
 import { readerFencedLines } from "../format/markdown-ast.ts";
 import { normalizeRelPath } from "../wiki/rel-path.ts";
 import { extractMarkdownLinks, resolveMarkdownTargets } from "../wiki/store.ts";
-import { wikilinkTarget } from "../wiki/wikilinks.ts";
+import { extractWikilinks, wikilinkTarget } from "../wiki/wikilinks.ts";
 
 export interface UnlinkOptions {
   /** The page being edited, wiki-relative. */
@@ -151,6 +151,20 @@ function splitItems(body: string): string[] {
   }
   items.push(body.slice(from));
   return items;
+}
+
+/** Does the text still link to the page, outside code? Read the way the wiki's
+ *  index reads links, over whole paragraphs, so a form missed above shows. */
+export function linksTo(content: string, o: UnlinkOptions): boolean {
+  const fenced = readerFencedLines(content);
+  const text = content
+    .split("\n")
+    .map((l, i) => (fenced[i] ? "" : maskLineCodeSpans(l)))
+    .join("\n");
+  return (
+    extractWikilinks(text).some((name) => o.resolve(name) === o.target) ||
+    resolveMarkdownTargets(o.relPath, extractMarkdownLinks(text)).includes(normalizeRelPath(o.target))
+  );
 }
 
 /** The page's text with no link to `target` left, or the same text when it had none. */

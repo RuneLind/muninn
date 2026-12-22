@@ -20,7 +20,7 @@ import { normalizeRelPath } from "../wiki/rel-path.ts";
 import { getWikiIndex, type WikiIndex } from "../wiki/store.ts";
 import { appendWikiLogEntry, draftTitle, reindexCollectionFor, type ApplyDeps } from "./apply.ts";
 import { isPathConfined } from "./draft.ts";
-import { removeLinksTo } from "./unlink.ts";
+import { linksTo, removeLinksTo } from "./unlink.ts";
 
 const log = getLog("gardener", "undo");
 
@@ -51,6 +51,8 @@ export type UndoOutcome =
   | { outcome: "undone"; pages: string[]; commit?: CommitWikiResult }
   | { outcome: "already-undone" }
   | { outcome: "readonly" | "not-auto" | "too-old" | "gone" | "edited"; reason: string }
+  /** What undo would leave behind is not certain, so a person does it. */
+  | { outcome: "by-hand"; reason: string; pages: string[] }
   /** Someone's uncommitted changes would go into undo's commit. */
   | { outcome: "busy"; reason: string; pages: string[] };
 
@@ -131,7 +133,9 @@ async function undoInner(id: string, deps: UndoDeps): Promise<Section> {
     return { outcome: "edited", reason: "The page has been changed since it was added. Remove it by hand" };
   }
 
-  const edits = page === null ? [] : await planEdits(target, deps);
+  const plan = page === null ? [] : await planEdits(row, deps);
+  if (!Array.isArray(plan)) return plan;
+  const edits = plan;
   const busy = await uncommitted(edits, deps);
   if (busy.length > 0) return busyOutcome(busy);
 
@@ -189,23 +193,50 @@ interface Edit {
   after: string;
 }
 
-/** Every page that links to `target`, with its text before and after. */
-async function planEdits(target: string, deps: UndoDeps): Promise<Edit[]> {
+/** For a sentence; the answer's `pages` has them all. */
+const names = (pages: string[]) => (pages.length > 3 ? `${pages.slice(0, 3).join(", ")} and ${pages.length - 3} more` : pages.join(", "));
+
+const byHand = (reason: string, pages: string[] = []) => ({ outcome: "by-hand" as const, reason: `${reason}. Remove it by hand`, pages });
+
+/** Every page that links to the row's page, with its text before and after, or
+ *  why undo cannot know that it found and cleaned every link. */
+async function planEdits(row: WikiProposal, deps: UndoDeps): Promise<Edit[] | ReturnType<typeof byHand>> {
+  const target = row.targetPath;
   const index = await (deps.freshIndex ?? (() => getWikiIndex({ root: deps.apply.wikiDir, refresh: true })))();
   if (!index) throw new Error("the wiki could not be read");
-  const resolve = (name: string) => index.resolve(name)?.relPath;
+  // Another page took the name, or the file is spelled differently on disk.
+  if (index.resolveRelPath(target)?.relPath !== target) return byHand("The wiki does not list the page under its own path");
+  // The apply links to the page by its title, and these end a link's name.
+  if (/[[\]|#]/.test(draftTitle(row))) return byHand("The page's title has a character that breaks links to it");
+
+  /** Names another page answers to once this one is gone. */
+  const others = new Set(index.pages.flatMap((p) => (p.relPath === target ? [] : [p.name, p.title, ...p.aliases].map((n) => n.toLowerCase()))));
+  let shared = false;
+  const resolve = (name: string) => {
+    const hit = index.resolve(name)?.relPath;
+    if (hit === target && others.has(name.toLowerCase())) shared = true;
+    return hit;
+  };
+  const hidden = (index.shadowed ?? []).map((p) => p.relPath).filter((p) => /\.mdx?$/.test(p));
   const linking = (index.backlinks.get(normalizeRelPath(target)) ?? []).map((key) => index.resolveRelPath(key)?.relPath ?? key);
   const edits: Edit[] = [];
-  for (const rel of new Set([INDEX_FILE, ...linking])) {
+  const sharedOn: string[] = [];
+  const leftOn: string[] = [];
+  for (const rel of new Set([INDEX_FILE, ...linking, ...hidden])) {
     if (rel === target || rel === LOG_FILE) continue;
     const before = await deps.apply.readFile(path.join(deps.apply.wikiDir, rel));
     if (before === null) {
       if (rel === INDEX_FILE) continue; // a wiki need not have one
       throw new Error(`${rel} could not be read`);
     }
+    shared = false;
     const after = removeLinksTo(before, { relPath: rel, target, resolve });
+    if (shared) sharedOn.push(rel);
+    if (linksTo(after, { relPath: rel, target, resolve })) leftOn.push(rel);
     if (after !== before) edits.push({ rel, before, after });
   }
+  if (sharedOn.length > 0) return byHand(`Links in ${names(sharedOn)} would lead to another page with the same name`, sharedOn);
+  if (leftOn.length > 0) return byHand(`A link in ${names(leftOn)} could not be removed`, leftOn);
   return edits;
 }
 
@@ -227,7 +258,7 @@ async function uncommitted(edits: Edit[], deps: UndoDeps): Promise<string[]> {
 }
 
 function busyOutcome(pages: string[]): Section {
-  return { outcome: "busy", pages, reason: `Uncommitted changes in ${pages.join(", ")}. Commit them and try again` };
+  return { outcome: "busy", pages, reason: `Uncommitted changes in ${names(pages)}. Commit them and try again` };
 }
 
 async function isAbsent(absPath: string): Promise<boolean> {

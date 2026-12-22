@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { removeLinksTo } from "./unlink.ts";
+import { linksTo, removeLinksTo } from "./unlink.ts";
 import { buildSeeAlsoEdit, insertIndexLine } from "./wire.ts";
 
 const TARGET = "sources/Gone Page.mdx";
@@ -108,6 +108,12 @@ describe("a list in the frontmatter", () => {
     ['sources:\n  - "[[Gone Page]]"\n  - "[[B]]"', 'sources:\n  - "[[B]]"'],
     ['summary: "From [[Gone Page]]"', 'summary: "From Gone Page"'],
   ])("%s", (before, after) => expect(fm(before)).toBe(after));
+});
+
+test("linksTo sees every link outside code, a wrapped one too", () => {
+  const has = (text: string) => linksTo(text, { relPath: "concepts/Host.md", target: TARGET, resolve });
+  for (const t of ["x [[Gone Page]]", "x [[gone alias#p|y]]", "x [a\nb](../sources/Gone%20Page.mdx)"]) expect(has(t)).toBe(true);
+  for (const t of ["[[Other]]", "`[[Gone Page]]`", "```\n[[Gone Page]]\n```\n", "```\n[a](../sources/Gone%20Page.mdx)\n```"]) expect(has(t)).toBe(false);
 });
 
 describe("the root index", () => {

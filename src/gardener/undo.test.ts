@@ -3,7 +3,7 @@
  * SQL that keeps them, which `src/db/wiki-proposals.test.ts` runs for real.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { rm, unlink } from "node:fs/promises";
+import { rename, rm, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { BotConfig } from "../bots/config.ts";
@@ -174,6 +174,17 @@ describe("a plain undo", () => {
     expect(await read("concepts/Code.md")).toContain("`[[Page A]]`");
   });
 
+  test("a page the reader hides behind a same-named one is cleaned too", async () => {
+    await add(A);
+    await write("concepts/Twin.md", "# Twin\n");
+    await write("sources/Twin.mdx", "# Twin\n\nOn [[Page A]].\n");
+    await write("blogs/Twin.html", "<p>[[Page A]]</p>\n");
+    await commitAll();
+    expect(await undoAutoAdd(A, deps())).toMatchObject({ outcome: "undone", pages: ["sources/Twin.mdx"] });
+    expect(await read("sources/Twin.mdx")).toContain("On **Page A**.");
+    expect(await read("blogs/Twin.html")).toContain("[[Page A]]");
+  });
+
   test("someone's uncommitted edit in index.md does not hold it back", async () => {
     await add(A);
     await write("index.md", (await read("index.md")) + "- [[Page A]] — a talk\n- [[Mine]]\n");
@@ -309,7 +320,7 @@ describe("a refusal writes nothing", () => {
     await add(A, {}, ["Host"]);
     await write(HOST, (await read(HOST)).replace("Text.", "Half a sent"));
     const r = await refused("busy");
-    expect(r).toMatchObject({ pages: [HOST] });
+    expect(r).toMatchObject({ pages: [HOST], reason: `Uncommitted changes in ${HOST}. Commit them and try again` });
     expect(sleeps).toBeGreaterThan(2);
   });
 
@@ -319,6 +330,51 @@ describe("a refusal writes nothing", () => {
     const r = await undoAutoAdd(A, deps({ sleep: async () => void (++sleeps === 2 && (await commitAll())) }));
     expect(r.outcome).toBe("undone");
     expect(await read(HOST)).toContain("New text.");
+  });
+
+  test("a link that would go back to another page once this one is gone", async () => {
+    await write("concepts/Older.md", "---\ntitle: Older\naliases: [Page A]\n---\n\nText.\n");
+    await write("concepts/Human.md", "# Human\n\nRead [[Page A]] first.\n");
+    await write("concepts/Zed.md", "# Zed\n\nOn [[sources/Page A]].\n");
+    await commitAll();
+    await add(A);
+    expect(await refused("by-hand")).toMatchObject({ pages: ["concepts/Human.md"], reason: expect.stringContaining("another page") });
+    // A link that names the page itself is not in doubt.
+    await write("concepts/Human.md", "# Human\n\nRead [[sources/Page A]] first.\n");
+    await commitAll();
+    expect((await undoAutoAdd(A, deps())).outcome).toBe("undone");
+  });
+
+  test("a page the wiki lists under another path", async () => {
+    // Same stem, and `.md` wins: `[[Page A]]` now names a person's page.
+    await add(A, {}, ["Host"]);
+    await write("concepts/Page A.md", "# Page A\n\nMine.\n");
+    await commitAll();
+    await refused("by-hand");
+    await unlink(abs("concepts/Page A.md"));
+    // Renamed by case only: a case-insensitive disk still finds it.
+    await rename(abs(A), abs("sources/page a.mdx"));
+    expect(["by-hand", "gone"]).toContain((await undoAutoAdd(A, deps())).outcome);
+    await rename(abs("sources/page a.mdx"), abs(A));
+    // The row's path in one Unicode form, the file's in the other.
+    const nfd = "sources/Bl\u0061\u030A.mdx";
+    await write(nfd, await read(A));
+    await unlink(abs(A));
+    patch(A, { targetPath: nfd.normalize("NFC") });
+    expect((await undoAutoAdd(A, deps())).outcome).toBe("by-hand");
+    expect(await exists(nfd)).toBe(true);
+  });
+
+  test("a link it cannot take out, or a title no link can spell", async () => {
+    await add(A);
+    await write("concepts/Wrapped.md", "# W\n\nSee [the long\ntalk](../sources/Page%20A.mdx).\n");
+    await commitAll();
+    expect(await refused("by-hand")).toMatchObject({ pages: ["concepts/Wrapped.md"] });
+    await git("rm", "-q", "concepts/Wrapped.md");
+    await commitAll();
+    patch(A, { draft: page("C# Tips") });
+    expect((await undoAutoAdd(A, deps())).outcome).toBe("by-hand");
+    expect(await exists(A)).toBe(true);
   });
 
   test("the row changed while undo ran", async () => {
