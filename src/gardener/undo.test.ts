@@ -330,7 +330,7 @@ describe("a refusal writes nothing", () => {
     const old = { addedAt: Date.now() - UNDO_WINDOW_MS - DAY, hashes: rows.get(A)!.autoMeta!.hashes };
     patch(A, { autoMeta: old });
     await refused("too-old");
-    patch(A, { autoMeta: { ...old, undo: { logEntry: "## [2026-01-02] undo | Page A\n- x", pages: {} } } });
+    patch(A, { autoMeta: { ...old, undo: { logEntry: "## [2026-01-02] undo | Page A\n- x", logEntriesBefore: 0, pages: {} } } });
     expect((await undoAutoAdd(A, deps())).outcome).toBe("undone");
   });
 
@@ -403,7 +403,7 @@ describe("a refusal writes nothing", () => {
     await refused("by-hand");
     // Nor when an undo has started: the page is still there to be judged.
     const auto = rows.get(A)!.autoMeta!;
-    patch(A, { autoMeta: { ...auto, undo: { logEntry: "x", pages: {} } } });
+    patch(A, { autoMeta: { ...auto, undo: { logEntry: "x", logEntriesBefore: 0, pages: {} } } });
     await refused("by-hand");
     patch(A, { autoMeta: auto });
     await unlink(abs("concepts/Page A.md"));
@@ -428,9 +428,9 @@ describe("a refusal writes nothing", () => {
     expect(await refused("by-hand")).toMatchObject({ pages: ["concepts/Wrapped.md"] });
     await git("rm", "-q", "concepts/Wrapped.md");
     await commitAll();
-    for (const [i, title] of ["C# Tips", "A|B", "A [b", "A] b", "A\\B"].entries()) {
+    for (const [i, title] of ["C# Tips", "A|B", "A [b", "A] b", "D]] b", "E]] [[F", "A\\B"].entries()) {
       const rel = `sources/odd-${i}.mdx`;
-      await add(rel, { draft: page(title) }, ["Host"]); // with muninn's own link to it
+      await add(rel, { draft: page(title).replace("title:", `aliases: [${title[0]}${i}, ${title.split("]]")[0]}]\ntitle:`) }, ["Host"]); // with muninn's own link to it
       expect([title, (await undoAutoAdd(rel, deps())).outcome]).toEqual([title, "by-hand"]);
       expect(await exists(rel)).toBe(true);
     }
@@ -554,6 +554,16 @@ describe("a linking page that changes while others are cleaned", () => {
     expect(r).toMatchObject({ reason: `Uncommitted changes in ${HOST}. Commit them and try again${BEGUN}` });
   });
 
+  test("on the last try, after a link was removed: the answer says so", async () => {
+    let tries = 0;
+    const r = await undoAutoAdd(A, deps(
+      { addLinkedPageHash: async (_s, rel) => void (rel === AAA && (await theirs())) },
+      { hasUncommittedChanges: async (rel) => (rel === HOST && ++tries < 6 ? null : false) },
+    ));
+    expect(r).toMatchObject({ outcome: "busy", pages: [HOST], reason: expect.stringContaining(BEGUN) });
+    expect(await read(AAA)).toContain("**Page A**");
+  });
+
   test("on the last try, the first to save its state: the answer says so", async () => {
     let tries = 0;
     const r = await undoAutoAdd(A, deps(
@@ -616,7 +626,7 @@ describe("a second run finishes a stopped one", () => {
     ["after one page is cleaned", () => {
       let n = 0;
       const { writeFile } = applyDepsFor(root, false);
-      return deps({}, { writeFile: async (p, c) => (n++ ? stop() : writeFile(p, c)) });
+      return deps({}, { writeFile: async (p, c) => (!p.endsWith("log.md") && n++ ? stop() : writeFile(p, c)) });
     }],
     ["before the page is deleted", () => deps({ removeFile: stop })],
     ["after the page is deleted", () => deps({ removeFile: async (p) => (await unlink(p), stop()) })],
@@ -636,6 +646,40 @@ describe("a second run finishes a stopped one", () => {
     expect(await snapshot()).toEqual(before);
     expect(await logEntries(A)).toBe(1);
     expect(await dirty()).toBe("");
+  });
+
+  // Twice in a row, on a day the same page was undone once already.
+  const again = points.filter(([name]) => name !== "before the state is saved");
+  for (const [first, stopFirst] of again)
+    for (const [second, stopSecond] of again)
+      test(`${first}, then ${second}`, async () => {
+        const before = await snapshot();
+        await add(A);
+        await undoAutoAdd(A, deps());
+        await add(A, {}, ["Host"]);
+        await write("index.md", (await read("index.md")) + "- [[Page A]] — a talk\n");
+        await commitAll();
+        await expect(undoAutoAdd(A, stopFirst())).rejects.toThrow("stopped");
+        // The second can get past its point, when that part was already done.
+        const r = await undoAutoAdd(A, stopSecond()).catch((e: Error) => e.message);
+        if (typeof r === "string") expect([r, (await undoAutoAdd(A, deps())).outcome]).toEqual(["stopped", "undone"]);
+        else expect(r.outcome).toBe("undone");
+        expect(await snapshot()).toEqual(before);
+        expect(await logEntries(A)).toBe(2);
+        expect(await dirty()).toBe("");
+      });
+
+  // It stopped with the page about to go. A run that sees the page forgets that.
+  test.each(["edited", "by-hand", "busy"])("a refusal in between (%s), then the page is removed by hand", async (outcome) => {
+    await add(A, {}, ["Host"]);
+    await expect(undoAutoAdd(A, deps({ removeFile: stop }))).rejects.toThrow("stopped");
+    await commitAll();
+    if (outcome === "edited") await write(A, "mine\n");
+    if (outcome === "by-hand") await write("concepts/New.md", "See [the\ntalk](../sources/Page%20A.mdx).\n");
+    if (outcome === "busy") await write("concepts/New.md", "On [[Page A]].\n");
+    expect((await undoAutoAdd(A, deps())).outcome).toBe(outcome as "busy");
+    await unlink(abs(A));
+    expect((await undoAutoAdd(A, deps())).outcome).toBe("gone");
   });
 
   test("when its entry is the last line of a log.md with no final newline", async () => {

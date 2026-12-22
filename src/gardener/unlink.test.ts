@@ -141,9 +141,49 @@ test("in the root index, a line of several pages keeps the others; text below a 
   expect(clean("- [[Gone Page]] (a), [[B]] (b)\n", "index.md")).toBe("- **Gone Page** (a), [[B]] (b)\n");
   expect(clean("- [[A]] — a\n- [[Gone Page]] — a\n  more\n", "index.md")).toBe("- [[A]] — a\n  more\n");
   expect(clean("- [[Gone Page]] (a) and [[B]] — both\n", "index.md")).toBe("- **Gone Page** (a) and [[B]] — both\n");
-  // Muninn's catalog line cites other pages in its own words.
-  for (const words of ["— on [[B]], [[C]]", "(2026-12) — on [[B]] + [[C]]", "– on [[B]], [[C]]", "- on [[B]], [[C]]"])
-    expect(clean(`- [[A]]\n- [[Gone Page]] ${words}\n`, "index.md")).toBe("- [[A]]\n");
+});
+
+/** Every shape of a line that opens with the page, against what can stand right
+ *  below it: 1 = the whole line goes, 0 = it stays and the link becomes bold. */
+describe("which lines go whole", () => {
+  const BELOW = ["", "\nText.", "- [[Z]]", "  - [[B]]", "  a note", "a note", "## Sources", "\n  a note"];
+  const PERSON = "11100010"; // only when nothing can go on below
+  const SHAPES: [host: string, line: string, asText: string, goes: string][] = [
+    // Muninn's own line. In a See also section it never lands above a nested item.
+    ["See also", "- [[Gone Page]]", "- **Gone Page**", "11101111"],
+    ["See also", "* [[Gone Page]]", "* **Gone Page**", PERSON],
+    ["See also", "  - [[Gone Page]]", "  - **Gone Page**", "11110011"],
+    ["See also", "- [[Gone Page|talk]]", "- **talk**", PERSON],
+    ["See also", "- [[Gone Page]].", "- **Gone Page**.", PERSON],
+    ["See also", "- [talk](../sources/Gone%20Page.mdx)", "- **talk**", PERSON],
+    ["See also", "- [[Gone Page]], [[Gone alias]]", "- **Gone Page**, **Gone alias**", PERSON],
+    ["See also", "- [[Gone Page]] — the talk", "- **Gone Page** — the talk", PERSON],
+    ["See also", "- [[Gone Page]] (2026) — the talk", "- **Gone Page** (2026) — the talk", PERSON],
+    ["See also", "- [[Gone Page]] — see [[B]]", "- **Gone Page** — see [[B]]", "00000000"],
+    ["See also", "- [[Gone Page]] (a), https://x.test (b)", "- **Gone Page** (a), https://x.test (b)", "00000000"],
+    ["See also", "- [[Gone Page]] covers the week", "- **Gone Page** covers the week", "00000000"],
+    ["See also", "[[Gone Page]]", "**Gone Page**", PERSON],
+    ["See also", "[[Gone Page]] — the talk", "**Gone Page** — the talk", "00000000"],
+    ["text", "See also: [[Gone Page]]", "See also: **Gone Page**", PERSON],
+    ["text", "- See also: [[Gone Page]]", "- See also: **Gone Page**", PERSON],
+    ["text", "- See also: [[Gone Page]] — the talk", "- See also: **Gone Page** — the talk", "00000000"],
+    ["text", "- [[Gone Page]]", "- **Gone Page**", "00000000"],
+    // Muninn's catalog line, whose words can cite any page.
+    ["index", "- [[Gone Page]]", "- **Gone Page**", "11111111"],
+    ["index", "- [[Gone Page]] — on [[B]], [[C]]", "- **Gone Page** — on [[B]], [[C]]", "11111111"],
+    // Muninn writes a long dash and no parenthesis, so these are a person's.
+    ["index", "- [[Gone Page]] – the talk", "- **Gone Page** – the talk", PERSON],
+    ["index", "- [[Gone Page]] (2026) — the talk", "- **Gone Page** (2026) — the talk", PERSON],
+    ["index", "- [[Gone Page]] (with [[B]]) — both", "- **Gone Page** (with [[B]]) — both", "00000000"],
+    ["index", "- [[Gone Page|talk]] — on [[B]]", "- **talk** — on [[B]]", "00000000"],
+    ["index", "* [[Gone Page]] — on [[B]]", "* **Gone Page** — on [[B]]", "00000000"],
+    ["index", "See also: [[Gone Page]] — the talk", "See also: **Gone Page** — the talk", "00000000"],
+  ];
+  test.each(SHAPES)("%s: %s", (host, line, asText, goes) => {
+    const head = host === "See also" ? "# H\n\n## See also\n- [[A]]" : "# H\n\n- [[A]]";
+    const got = BELOW.map((below) => clean(`${head}\n${line}\n${below}\n`, host === "index" ? "index.md" : undefined));
+    expect(got).toEqual(BELOW.map((below, i) => `${head}\n${goes[i] === "1" ? "" : `${asText}\n`}${below}\n`));
+  });
 });
 
 describe("what an apply added is removed exactly", () => {

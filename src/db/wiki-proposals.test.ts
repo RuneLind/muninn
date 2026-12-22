@@ -384,7 +384,7 @@ describe("deleteSourceProposalsForDoc", () => {
     const sql = getDb();
     const undone = (await mk("undone"))!;
     await sql`UPDATE wiki_proposals SET auto_meta = ${sql.json({ addedAt: 1, hashes: [] })} WHERE id = ${undone.id}`;
-    await saveAutoUndo(undone.id, { logEntry: "x", pages: {} });
+    await saveAutoUndo(undone.id, { logEntry: "x", logEntriesBefore: 0, pages: {} });
     // A started undo is still an applied page.
     expect((await deleteSourceProposalsForDoc(bot, doc.collection, doc.docId)).kept.map((r) => r.id)).toEqual([undone.id]);
     await finishAutoUndo(undone.id, 2);
@@ -1085,7 +1085,7 @@ describe("page hashes of a row added with no click", () => {
   });
 
   test("undo: saved and finished on an applied, marked row only, and finished once", async () => {
-    const undo = { logEntry: "## x\n- y", pages: { "concepts/A.md": "h9" } };
+    const undo = { logEntry: "## x\n- y", logEntriesBefore: 0, pages: { "concepts/A.md": "h9" } };
     const id = await seed("applied", { addedAt: 5, hashes: ["h1"] });
     expect(await finishAutoUndo(id, 8)).toBe(false);
     expect(await saveAutoUndo(id, undo)).toBe(true);

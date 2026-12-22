@@ -47,8 +47,10 @@ const SEPARATOR = /^(?:\s*[,;·/+&]\s*(?:(?:and|og)\s+)?|\s+(?:and|og)\s+)$/i;
 /** After a line's only entry: nothing, or words about it. */
 const NOTHING = /^\s*\.?\s*$/;
 const DESCRIPTION = /^\s*(?:[—–(:]|-\s)/;
-/** The words of a line in the root index: `— a talk`, `(2026) — a talk`. */
-const CATALOG_WORDS = /^\s*(?:\([^)]*\)\s*)?[—–-]\s/;
+/** The lines muninn adds (`wire.ts`): `- [[Title]]`, and in the root index also
+ *  `- [[Title]] — words`. */
+const MUNINN_LINE = /^- \[\[[^[\]|]+\]\]\r?$/;
+const MUNINN_CATALOG_LINE = /^- \[\[[^[\]|]+\]\](?: — .*)?\r?$/;
 
 function linksOn(line: string, o: UnlinkOptions): Link[] {
   // A link that starts inside a code span is code; code in a link's label is not.
@@ -113,14 +115,19 @@ function goesOnBelow(lines: string[], i: number): boolean {
   return indent(next) > indent(lines[i]!) || (next === lines[i + 1] && !LIST_MARKER.test(next) && !/^#{1,6}\s/.test(next));
 }
 
-/** May line `i`, whose only entries are the page, go with the `rest` after them? */
-function goesWhole(lines: string[], i: number, rest: string, line: { isEntry: boolean; isCatalog: boolean }): boolean {
-  // The two lines muninn adds. What is below one was there before it.
-  if (line.isEntry && NOTHING.test(rest)) return true;
-  if (line.isCatalog && CATALOG_WORDS.test(rest)) return true;
-  // One a person wrote: only when nothing else can be lost with it.
+/** May line `i`, whose only entries are the page, go with the `rest` after them?
+ *  The whole table is in `unlink.test.ts`, «which lines go whole». */
+function goesWhole(lines: string[], i: number, rest: string, isEntry: boolean, isIndex: boolean): boolean {
+  if (isIndex && MUNINN_CATALOG_LINE.test(lines[i]!)) return true;
+  // What is below muninn's line was there before it. In a See also section that
+  // is never a deeper list item: the line went in after the last one.
+  if (MUNINN_LINE.test(lines[i]!)) {
+    const next = lines[i + 1] ?? "";
+    return !(LIST_MARKER.test(next) && indent(next) > 0);
+  }
+  // A person's line: not when it goes on below, or its words hold another link.
   if (goesOnBelow(lines, i)) return false;
-  return NOTHING.test(rest) || (line.isEntry && DESCRIPTION.test(rest) && !rest.includes("["));
+  return NOTHING.test(rest) || (isEntry && DESCRIPTION.test(rest) && !/\[|:\/\//.test(rest));
 }
 
 /** A frontmatter line without its entries for the page. Null when the line goes. */
@@ -215,7 +222,7 @@ export function removeLinksTo(content: string, o: UnlinkOptions): string {
     const item = line.match(LIST_MARKER)?.[0].length;
     const lead = seeAlso ?? (section !== -1 || isIndex ? (item ?? (section !== -1 ? 0 : -1)) : -1);
     const isEntry = item !== undefined && seeAlso === undefined;
-    const kept = lead === -1 ? toText(line, o) : dropEntry(line, lead, o, (rest) => goesWhole(lines, i, rest, { isEntry, isCatalog: isEntry && isIndex }));
+    const kept = lead === -1 ? toText(line, o) : dropEntry(line, lead, o, (rest) => goesWhole(lines, i, rest, isEntry, isIndex));
     if (kept === null) lost = true;
     else out.push(kept);
   });

@@ -19,7 +19,6 @@ import { isReadonlyWikiRoot, isWikiReadonly, wikiReadonlyRootReason } from "../w
 import { postCollectionUpdate } from "../wiki/reindex.ts";
 import { normalizeRelPath } from "../wiki/rel-path.ts";
 import { getWikiIndex, type WikiIndex } from "../wiki/store.ts";
-import { extractWikilinks } from "../wiki/wikilinks.ts";
 import { appendWikiLogEntry, draftTitle, reindexCollectionFor, type ApplyDeps } from "./apply.ts";
 import { isPathConfined } from "./draft.ts";
 import { linksTo, removeLinksTo } from "./unlink.ts";
@@ -133,21 +132,27 @@ async function undoInner(id: string, deps: UndoDeps): Promise<Section> {
 
   const page = await readFile(abs(target));
   const absent = page === null && (await isAbsent(abs(target)));
+  if (!absent && auto.undo?.removing) await deps.saveUndo(id, { ...auto.undo, removing: undefined });
   if (page === null && !absent) throw new Error(`${target} could not be read`);
   if (absent && !auto.undo?.removing) return refuse({ outcome: "gone", reason: "The page has already been removed by hand" });
   if (page !== null && !auto.hashes.includes(sha256(page))) {
     return refuse({ outcome: "edited", reason: "The page has been changed since it was added. Remove it by hand" });
   }
 
-  // Once undo has begun to remove the page, every link to it was gone.
+  // With the page gone the links went before it: the log entry and the row are left.
   const plan = page === null ? [] : await planEdits(row, deps);
   if (!Array.isArray(plan)) return refuse(plan);
   const edits = plan;
   const busy = await uncommitted(edits, deps);
   if (busy.length > 0) return refuse(busyOutcome(busy));
 
+  const logEntry = auto.undo?.logEntry ?? `## [${todayOslo(now())}] undo | ${draftTitle(row)}\n- via wiki-gardener, removed ${target}`;
+  // Whole lines: `X.md` starts `X.mdx`.
+  const logEntries = async () => `${await readFile(abs(LOG_FILE))}\n`.split(`${logEntry}\n`).length - 1;
   const undo: AutoUndo = {
-    logEntry: auto.undo?.logEntry ?? `## [${todayOslo(now())}] undo | ${draftTitle(row)}\n- via wiki-gardener, removed ${target}`,
+    logEntry,
+    logEntriesBefore: auto.undo?.logEntriesBefore ?? (await logEntries()),
+    ...(page === null ? { removing: true } : {}),
     pages: { ...auto.undo?.pages, ...Object.fromEntries(edits.map((e) => [e.rel, sha256(e.after)])) },
   };
   if (!(await deps.saveUndo(id, undo))) return { outcome: "not-auto", reason: "The proposal changed while undo ran" };
@@ -186,10 +191,7 @@ async function undoInner(id: string, deps: UndoDeps): Promise<Section> {
   }
 
   try {
-    // Only a stopped run can have written it. Whole lines: `X.md` starts `X.mdx`.
-    if (!auto.undo || !`${await readFile(abs(LOG_FILE))}\n`.includes(`${undo.logEntry}\n`)) {
-      await appendWikiLogEntry(abs(LOG_FILE), undo.logEntry, deps.apply);
-    }
+    if ((await logEntries()) <= undo.logEntriesBefore) await appendWikiLogEntry(abs(LOG_FILE), logEntry, deps.apply);
   } catch (err) {
     log.warn("log.md update failed after removing {path}: {error}", { path: target, error: errMsg(err) });
   }
@@ -221,13 +223,13 @@ async function planEdits(row: WikiProposal, deps: UndoDeps): Promise<Edit[] | Re
   const target = row.targetPath;
   const index = await (deps.freshIndex ?? (() => getWikiIndex({ root: deps.apply.wikiDir, refresh: true })))();
   if (!index) throw new Error("the wiki could not be read");
-  // Another page took the name, or the file is spelled differently on disk.
-  if (index.resolveRelPath(target)?.relPath !== target) return byHand("The wiki does not list the page under its own path");
   // A page this one hides is not in the index, so its names are not known.
   if (index.shadowed?.some((p) => p.shadowedBy === target)) return byHand("The page hides another page with the same file name");
-  // The apply links to the page by its title. That link must read as this page.
-  const titleLinks = extractWikilinks(`[[${draftTitle(row)}]]`);
-  if (titleLinks.length !== 1 || index.resolve(titleLinks[0]!)?.relPath !== target) {
+  // The apply links to the page by its title, so that link must be one undo takes
+  // out whole. Not when another page has the name, when the index has the file
+  // under another spelling, or when the title holds `]` or `#`.
+  const byTitle = { relPath: INDEX_FILE, target, resolve: (name: string) => index.resolve(name)?.relPath };
+  if (removeLinksTo(`[[${draftTitle(row)}]]`, byTitle) !== `**${draftTitle(row)}**`) {
     return byHand("A link with the page's title does not lead to it");
   }
 

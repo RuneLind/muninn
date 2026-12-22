@@ -99,12 +99,14 @@ export interface AutoMeta {
  *  write, so a second run finishes what a stopped one began. */
 export interface AutoUndo {
   finishedAt?: number;
-  /** The exact `log.md` entry, date included. */
+  /** The exact `log.md` entry, date included, and how many of it stood there
+   *  before: an earlier undo the same day can have written the same words. */
   logEntry: string;
+  logEntriesBefore: number;
   /** Each page undo takes a link out of → sha256 of what it writes there. */
   pages: Record<string, string>;
-  /** The links are gone and the page is next. Only then is a missing page one
-   *  that undo removed. */
+  /** Saved just before the page is deleted, and taken away by a run that sees the
+   *  page. So a missing page is one undo removed only while this is set. */
   removing?: boolean;
 }
 export type WikiProposalMode = "create" | "update";
