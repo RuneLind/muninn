@@ -194,6 +194,9 @@ export async function executePrompt(
     // emits the completed `assistant` message at the end of each turn, so the
     // user waits for the whole response before seeing anything.
     includePartialMessages: true,
+    // Without a title the SDK (from 0.3.352 at the latest) sends the prompt in
+    // a second model request, only to name a session nobody opens.
+    title: `muninn ${botConfig.name}`,
     ...(systemPrompt
       ? { systemPrompt }
       : { systemPrompt: { type: "preset", preset: "claude_code" } }),
