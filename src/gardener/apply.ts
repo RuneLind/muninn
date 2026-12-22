@@ -35,7 +35,7 @@ import { parseFrontmatter, wikiPageStem } from "../wiki/store.ts";
 import { findStemTwin, stemCollisionMessage } from "./source-drafter.ts";
 import { stripFrontmatter } from "../wiki/render.ts";
 import { runWikiWriteExclusive } from "../wiki/queue.ts";
-import type { CommitWikiResult } from "../wiki/commit.ts";
+import { committedPageWithHash, type CommitWikiResult } from "../wiki/commit.ts";
 import {
   isReadonlyWikiRoot,
   isWikiReadonly,
@@ -45,6 +45,7 @@ import {
 import { sha256, todayOslo } from "../utils/date-hash.ts";
 import { lintFindingPathOf, lintSeederOf } from "./lint-markers.ts";
 import { applyStaleEdits } from "../wiki/stale-fix.ts";
+import { removeLinksTo } from "./unlink.ts";
 import { getLog } from "../logging.ts";
 
 const log = getLog("gardener", "apply");
@@ -1139,11 +1140,10 @@ async function applyInner(
     }
     reindexUnion(deps, proposal.targetPath, modified);
     // Nobody is there to see what a stopped run left out, so this one also logs
-    // the page and commits what the first one edited. Unchanged files stage nothing.
+    // the page and commits what the first one edited.
     if (proposal.autoMeta) {
       await logOnce(proposal, deps);
-      modified.add("index.md");
-      for (const { page } of selectWirablePages(proposal.relatedPages, index, proposal.targetPath)) modified.add(page.relPath);
+      for (const rel of await linkedByStoppedRun(proposal, deps)) modified.add(rel);
     }
     // Commit is the last step, and runs OUTSIDE the write section (see
     // `applyWikiProposal`) — a re-run that changed nothing on disk stages an
@@ -1205,6 +1205,23 @@ async function applyInner(
 function logEntryFor(proposal: WikiProposal, now: number): string {
   const how = proposal.autoMeta ? ", added without review" : "";
   return `## [${todayOslo(now)}] ${proposal.mode} | ${draftTitle(proposal)}\n- via ${logWriterFor(proposal)}${how}, ${proposal.sourceDocs.length} sources`;
+}
+
+/** The pages whose only uncommitted change is the link to this row's page. One
+ *  that also has someone's edits is left to them, link and all. */
+async function linkedByStoppedRun(proposal: WikiProposal, deps: ApplyDeps): Promise<string[]> {
+  const index = await deps.getWikiIndex();
+  if (!index) return [];
+  const target = proposal.targetPath;
+  const related = selectWirablePages(proposal.relatedPages, index, target).map(({ page }) => page.relPath);
+  const out: string[] = [];
+  for (const rel of ["index.md", ...related]) {
+    const text = await deps.readFile(path.join(deps.wikiDir, rel));
+    if (text === null) continue;
+    const without = removeLinksTo(text, { relPath: rel, target, resolve: (name) => index.resolve(name)?.relPath });
+    if ((await committedPageWithHash(deps.wikiDir, rel, sha256(without), 0)) !== null) out.push(rel);
+  }
+  return out;
 }
 
 /** The log entry of a page a stopped run wrote, unless it is there. The date is

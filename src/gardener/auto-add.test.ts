@@ -24,8 +24,9 @@ import path from "node:path";
 import type { BotConfig } from "../bots/config.ts";
 import type { WikiProposal, WikiProposalStatus } from "../db/wiki-proposals.ts";
 import { testTempDir } from "../test/temp-dir.ts";
+import { sha256 } from "../utils/date-hash.ts";
 import { __resetForTest as __resetCommitQueueForTest, runGit } from "../wiki/commit.ts";
-import { __resetWikiWriteQueueForTest } from "../wiki/queue.ts";
+import { __resetWikiWriteQueueForTest, runWikiWriteExclusive } from "../wiki/queue.ts";
 import { __setReadonlyWikiRootsForTest, __setWikiReadonlyForTest } from "../wiki/readonly.ts";
 import { __resetWikiCacheForTest, getWikiIndex } from "../wiki/store.ts";
 import { applyDepsFor } from "./approve.ts";
@@ -428,6 +429,51 @@ describe("a run that was stopped", () => {
     await captureB();
     expectHeld(A, /this one was changed before muninn had finished/);
     expect(await read(A)).toContain("My note.");
+  });
+
+  test("a capture that made no draft finishes it too", async () => {
+    await stopAt("log.md");
+    later();
+    expect(await autoAddCaptured(bot(), null, deps())).toEqual({ outcome: "off" });
+    expect(get(A).status).toBe("applied");
+    expect(await logged("Page A")).toBe(1);
+    expect(await dirty()).toBe("");
+  });
+
+  test("a «See also» line another apply adds while this one waits its turn is still muninn's", async () => {
+    await stopAt("log.md");
+    later();
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let waiting!: () => void;
+    const taken = new Promise<void>((r) => (waiting = r));
+    const { takeStranded } = deps();
+    const other = runWikiWriteExclusive(root, async () => {
+      await held;
+      const before = await read(A);
+      const after = `${before}\n## See also\n\n- [[Other]]\n`;
+      await addLinkedPageHash("autobot", A, sha256(before), sha256(after));
+      await write(A, after);
+    });
+    const finishing = autoAddCaptured(bot(), null, deps({ takeStranded: async (...a) => { const row = await takeStranded(...a); waiting(); return row; } }));
+    await taken;
+    await Bun.sleep(20); // it is in the queue behind the other one
+    release();
+    await Promise.all([other, finishing]);
+    expect(get(A).status).toBe("applied");
+    expect(await read(A)).toContain("- [[Other]]");
+  });
+
+  test.each([["before the commit", true], ["after the commit", false]])("a person's uncommitted edits are left to them: stopped %s", async (_name, uncommit) => {
+    await stopAt("row");
+    if (uncommit) await git("reset", "-q", "HEAD~1");
+    await write("index.md", `${await read("index.md")}\nHalf a thought\n`);
+    await write(HOST, `${await read(HOST)}\nHalf a thought\n`);
+    later();
+    await autoAddCaptured(bot(), null, deps());
+    expect(get(A).status).toBe("applied");
+    expect((await dirty()).split("\n").map((l) => l.trim().replace(/^M +/, "")).sort()).toEqual([HOST, "index.md"]);
+    expect(await git("show", "HEAD:index.md")).not.toContain("Half a thought");
   });
 
   test("a page another apply added a «See also» line to is still muninn's", async () => {

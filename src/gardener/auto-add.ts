@@ -61,6 +61,7 @@ export const DEFAULT_AUTO_ADD_DEPS: AutoAddDeps = {
 };
 
 export type AutoAddOutcome =
+  /** The switch is off, or the capture made no draft. */
   | { outcome: "off" }
   | { outcome: "added"; path: string }
   /** The draft waits in the queue, with this reason on it. */
@@ -68,8 +69,9 @@ export type AutoAddOutcome =
   /** Someone else settled or claimed the row first, so nothing was changed. */
   | { outcome: "taken" };
 
-/** Add the draft a capture just made, after finishing what a restart left. */
-export async function autoAddCaptured(bot: BotConfig, id: string, deps: AutoAddDeps = DEFAULT_AUTO_ADD_DEPS): Promise<AutoAddOutcome> {
+/** After a capture: finish what a restart left, then add the draft the capture
+ *  made. `id` is null when it made none. */
+export async function autoAddCaptured(bot: BotConfig, id: string | null, deps: AutoAddDeps = DEFAULT_AUTO_ADD_DEPS): Promise<AutoAddOutcome> {
   if (!bot.wikiDir || !bot.gardener?.autoApply) return { outcome: "off" };
   // First, so that the new page's «See also» line cannot change a half-done page.
   try {
@@ -77,7 +79,7 @@ export async function autoAddCaptured(bot: BotConfig, id: string, deps: AutoAddD
   } catch (err) {
     log.warn("Could not finish a page an earlier run left half done: {error}", { botName: bot.name, error: errMsg(err) });
   }
-  return addDraft(bot, id, deps);
+  return id === null ? { outcome: "off" } : addDraft(bot, id, deps);
 }
 
 async function addDraft(bot: BotConfig, id: string, deps: AutoAddDeps): Promise<AutoAddOutcome> {
@@ -117,8 +119,20 @@ async function finishStranded(bot: BotConfig, deps: AutoAddDeps): Promise<void> 
       const reason = `Muninn stopped while it added the page, and ${row.targetPath} is not there now. It was never written, or someone has moved or deleted it. Approve writes it again`;
       await release(row, addedAt, reason, deps);
     } else {
-      await settle(row, addedAt, await runApproval(row, { ...deps.approval, getBots: () => [bot], claim: async () => null }), deps);
+      await settle(row, addedAt, await finish(bot, row, deps), deps);
     }
+  }
+}
+
+/** Apply a half-done row again. An apply that was ahead in the write queue can
+ *  have put a «See also» line on the page, with a hash this row was read before. */
+async function finish(bot: BotConfig, row: WikiProposal, deps: AutoAddDeps): Promise<Attempt> {
+  for (let current = row; ; ) {
+    const result = await runApproval(current, { ...deps.approval, getBots: () => [bot], claim: async () => null });
+    if (result.outcome !== "stale") return result;
+    const fresh = await deps.getRow(row.id);
+    if (!fresh?.autoMeta || fresh.autoMeta.hashes.join() === current.autoMeta?.hashes.join()) return result;
+    current = fresh;
   }
 }
 
