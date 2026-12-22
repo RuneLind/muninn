@@ -85,8 +85,9 @@ export interface StaleCheckMeta {
 }
 
 /** Rows added with no click only (`auto_meta`, migration 101). `addedAt` (epoch
- *  ms) is the mark; `hashes` is the sha256 of every version of the page muninn
- *  itself wrote. */
+ *  ms) is the mark; `hashes` is the sha256 of the page as it was created and
+ *  after each `## See also` line an apply added. Any other change, an approved
+ *  update included, adds none, so undo reads the page as edited. */
 export interface AutoMeta {
   addedAt: number;
   hashes: string[];
@@ -1091,7 +1092,8 @@ export async function supersedeStaleCheckGroup(params: {
  * Record the content muninn is about to write as the page of a row added with no
  * click. Call it BEFORE the write: a stop in between then leaves a hash with no
  * page, never a page no undo will touch. False when the row is not a marked,
- * claimed one, so the caller must not write.
+ * claimed `create`, so the caller must not write: an update's page existed
+ * before muninn, and undo must never delete it.
  */
 export async function saveAutoPageHash(id: string, hash: string): Promise<boolean> {
   const sql = getDb();
@@ -1099,7 +1101,7 @@ export async function saveAutoPageHash(id: string, hash: string): Promise<boolea
     UPDATE wiki_proposals
     SET auto_meta = jsonb_set(auto_meta, '{hashes}',
       (COALESCE(auto_meta->'hashes', '[]'::jsonb) - ${hash}::text) || to_jsonb(${hash}::text))
-    WHERE id = ${id} AND status = 'approved' AND auto_meta ? 'addedAt'
+    WHERE id = ${id} AND status = 'approved' AND mode = 'create' AND auto_meta ? 'addedAt'
     RETURNING id
   `;
   return rows.length > 0;

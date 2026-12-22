@@ -1192,7 +1192,7 @@ async function applyInner(
 async function recordOwnPage(deps: ApplyDeps, hash: string): Promise<string | null> {
   try {
     if (await deps.pageHashes?.own(hash)) return null;
-    return "the page's hash could not be recorded: the row is no longer claimed";
+    return "the page's hash could not be recorded: the row is no longer claimed, or is not a new page";
   } catch (err) {
     return `the page's hash could not be recorded: ${errMsg(err)}`;
   }

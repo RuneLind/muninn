@@ -1065,6 +1065,12 @@ describe("page hashes of a row added with no click", () => {
     expect(await hashesOf(draft)).toEqual([]);
   });
 
+  test("own page: refused on an update, whose page existed before muninn", async () => {
+    const id = await seed("approved", { addedAt: 5 }, { mode: "update", baseHash: "h0" });
+    expect(await saveAutoPageHash(id, "h1")).toBe(false);
+    expect(await hashesOf(id)).toEqual([]);
+  });
+
   test("linked page: a new hash joins only when the page still held a version muninn wrote", async () => {
     for (const status of ["approved", "applied"] as const) {
       const id = await seed(status, { addedAt: 5, hashes: ["h1"] }, { topicKey: `auto-${status}`, targetPath: `sources/${status}.mdx` });
