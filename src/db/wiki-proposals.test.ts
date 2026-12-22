@@ -51,6 +51,7 @@ import {
   listStaleCheckRowsByChanged,
   supersedeStaleCheckGroup,
   type InsertWikiProposalParams,
+  type WikiProposalStatus,
 } from "./wiki-proposals.ts";
 
 setupTestDb();
@@ -1041,7 +1042,7 @@ describe("the lint self-heal retires a stranded group (F35)", () => {
 
 describe("page hashes of a row added with no click", () => {
   const PAGE = "sources/Fixture.mdx";
-  async function seed(status: "draft" | "approved" | "applied", autoMeta: object | null, over: Partial<InsertWikiProposalParams> = {}) {
+  async function seed(status: WikiProposalStatus, autoMeta: object | null, over: Partial<InsertWikiProposalParams> = {}) {
     const row = (await insertWikiProposal(makeProposal({ topicKey: "auto", kind: "source", targetPath: PAGE, status, ...over })))!;
     const sql = getDb();
     if (autoMeta) await sql`UPDATE wiki_proposals SET auto_meta = ${sql.json(autoMeta as any)} WHERE id = ${row.id}`;
@@ -1060,7 +1061,8 @@ describe("page hashes of a row added with no click", () => {
   test("own page: refused on a row with no mark or no claim", async () => {
     const unmarked = await seed("approved", null);
     const draft = await seed("draft", { addedAt: 5 }, { topicKey: "auto-2" });
-    expect([await saveAutoPageHash(unmarked, "h1"), await saveAutoPageHash(draft, "h1")]).toEqual([false, false]);
+    const noTime = await seed("approved", { hashes: [] }, { topicKey: "auto-3" });
+    for (const id of [unmarked, draft, noTime]) expect(await saveAutoPageHash(id, "h1")).toBe(false);
     expect((await getWikiProposalById(unmarked))!.autoMeta).toBeNull();
     expect(await hashesOf(draft)).toEqual([]);
   });
@@ -1071,14 +1073,32 @@ describe("page hashes of a row added with no click", () => {
     expect(await hashesOf(id)).toEqual([]);
   });
 
-  test("linked page: a new hash joins only when the page still held a version muninn wrote", async () => {
+  test("linked page: a new hash joins only when the page still matched a recorded one", async () => {
     for (const status of ["approved", "applied"] as const) {
       const id = await seed(status, { addedAt: 5, hashes: ["h1"] }, { topicKey: `auto-${status}`, targetPath: `sources/${status}.mdx` });
       await addAutoPageHash("jarvis", `sources/${status}.mdx`, "edited by hand", "h3");
       expect(await hashesOf(id)).toEqual(["h1"]);
       await addAutoPageHash("jarvis", `sources/${status}.mdx`, "h1", "h2");
       expect(await hashesOf(id)).toEqual(["h1", "h2"]);
+      await addAutoPageHash("jarvis", `sources/${status}.mdx`, "h2", "h1");
+      expect(await hashesOf(id)).toEqual(["h2", "h1"]);
     }
+  });
+
+  test("linked page: a settled row that is not on the shelf is left alone", async () => {
+    for (const status of ["draft", "rejected", "stale", "error"] as const) {
+      const id = await seed(status, { addedAt: 5, hashes: ["h1"] }, { topicKey: `auto-${status}` });
+      await addAutoPageHash("jarvis", PAGE, "h1", "h2");
+      expect(await hashesOf(id)).toEqual(["h1"]);
+    }
+  });
+
+  test("linked page: a row keyed by wiki name is found under that name, not its bot's", async () => {
+    const id = await seed("applied", { addedAt: 5, hashes: ["h1"] }, { wikiName: "notes" });
+    await addAutoPageHash("jarvis", PAGE, "h1", "h2");
+    expect(await hashesOf(id)).toEqual(["h1"]);
+    await addAutoPageHash("notes", PAGE, "h1", "h2");
+    expect(await hashesOf(id)).toEqual(["h1", "h2"]);
   });
 
   test("linked page: another page, another wiki and an unmarked row are left alone", async () => {

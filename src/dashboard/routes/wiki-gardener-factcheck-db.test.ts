@@ -192,10 +192,21 @@ describe("POST /api/wiki/proposals/:id/approve — the fact-check lock on the se
   });
 });
 
-test("approving a page that links from one added with no click keeps that one's hashes right", async () => {
+describe("page hashes through the real route", () => {
   const realFetch = globalThis.fetch;
-  globalThis.fetch = (async () => new Response("{}")) as unknown as typeof fetch; // the apply's reindex
-  try {
+  beforeAll(() => {
+    globalThis.fetch = (async () => new Response("{}")) as unknown as typeof fetch; // the apply's reindex
+  });
+  afterAll(() => {
+    globalThis.fetch = realFetch;
+  });
+  const approve = async (id: string) => {
+    const a = new Hono();
+    registerWikiGardenerRoutes(a, DEFAULT_BACKLOG_ROUTE_DEPS);
+    expect((await a.request(`/api/wiki/proposals/${id}/approve`, JSON_POST)).status).toBe(200);
+  };
+
+  test("a page that links from one added with no click keeps that one's hashes right", async () => {
     const sql = getDb();
     const shelf = "sources/Shelf Page.mdx";
     const before = "---\ntitle: Shelf Page\n---\n\n# Shelf Page\n";
@@ -205,15 +216,21 @@ test("approving a page that links from one added with no click keeps that one's 
     const p = await seedSourceDraft();
     await sql`UPDATE wiki_proposals SET related_pages = ${sql.json([{ title: "Shelf Page" }])} WHERE id = ${p.id}`;
 
-    const a = new Hono();
-    registerWikiGardenerRoutes(a, DEFAULT_BACKLOG_ROUTE_DEPS);
-    const res = await a.request(`/api/wiki/proposals/${p.id}/approve`, JSON_POST);
-    expect(res.status).toBe(200);
+    await approve(p.id);
     const after = await Bun.file(path.join(root, shelf)).text();
     expect(after).toContain("- [[Fixture Talk]]");
     expect((await getWikiProposalById(added.id))!.autoMeta!.hashes).toEqual([sha256(before), sha256(after)]);
     expect((await getWikiProposalById(p.id))!.autoMeta).toBeNull();
-  } finally {
-    globalThis.fetch = realFetch;
-  }
+  });
+
+  test("a marked row stores the hash of the page it wrote", async () => {
+    const sql = getDb();
+    const page = "sources/Marked Page.mdx";
+    const draft = "---\ntitle: Marked Page\n---\n\n# Marked Page\n";
+    const row = (await insertWikiProposal({ botName: BOT, topicKey: "marked", kind: "source", mode: "create", targetPath: page, draft, sourceDocs: [], status: "approved" }))!;
+    await sql`UPDATE wiki_proposals SET auto_meta = ${sql.json({ addedAt: 1 })} WHERE id = ${row.id}`;
+    await approve(row.id);
+    const written = await Bun.file(path.join(root, page)).text();
+    expect((await getWikiProposalById(row.id))!.autoMeta).toEqual({ addedAt: 1, hashes: [sha256(written)] });
+  });
 });

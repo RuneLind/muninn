@@ -86,8 +86,9 @@ export interface StaleCheckMeta {
 
 /** Rows added with no click only (`auto_meta`, migration 101). `addedAt` (epoch
  *  ms) is the mark; `hashes` is the sha256 of the page as it was created and
- *  after each `## See also` line an apply added. Any other change, an approved
- *  update included, adds none, so undo reads the page as edited. */
+ *  after each `## See also` line an apply added while the page still matched one
+ *  of them. Any other change, an approved update included, adds none, so undo
+ *  reads the page as edited. */
 export interface AutoMeta {
   addedAt: number;
   hashes: string[];
@@ -1109,9 +1110,9 @@ export async function saveAutoPageHash(id: string, hash: string): Promise<boolea
 
 /**
  * Muninn is about to change `relPath` itself, from the content hashed `before` to
- * `after`. When that page was added with no click and still held a version
- * muninn wrote, `after` becomes one too; a page someone has edited matches no
- * hash and is left alone. `approved` counts: a page gets a link while its own
+ * `after`. When that page was added with no click and `before` is one of its
+ * recorded hashes, `after` is recorded too; a page changed any other way
+ * matches none and is left alone. `approved` counts: a page gets a link while its own
  * apply is still committing.
  */
 export async function addAutoPageHash(scope: string, relPath: string, before: string, after: string): Promise<void> {
