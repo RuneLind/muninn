@@ -294,6 +294,28 @@ describe("POST /api/wiki/proposals/:id/undo", () => {
     expect(await undo(id)).toMatchObject({ status: 409, body: { outcome: "by-hand", error: expect.stringContaining("by hand") } });
   });
 
+  test("a 409 names the pages, and how the commit went when the page was kept", async () => {
+    const wrapped = await added();
+    await Bun.write(path.join(root, LINKING), "---\ntitle: Linking\n---\n\nOn [the\npage](../sources/Added%20Page.mdx).\n");
+    expect(await undo(wrapped)).toMatchObject({ status: 409, body: { outcome: "by-hand", pages: [LINKING] } });
+
+    await getDb()`DELETE FROM wiki_proposals`;
+    const id = await added();
+    const write = Bun.write;
+    // Someone saves the page just after undo cleaned the one that links to it.
+    Bun.write = (async (file: string, data: string) => {
+      const n = await write(file, data);
+      if (file.endsWith(LINKING)) await write(path.join(root, PAGE), "mine");
+      return n;
+    }) as typeof Bun.write;
+    try {
+      expect(await undo(id)).toMatchObject({ status: 409, body: { outcome: "edited", commitReason: "not-a-repo", uncommitted: false } });
+    } finally {
+      Bun.write = write;
+    }
+    expect(await Bun.file(path.join(root, PAGE)).text()).toBe("mine");
+  });
+
   test("a read-only wiki, a body that is not JSON, an unknown id", async () => {
     const id = await added();
     expect((await undo(id, { method: "POST" })).status).toBe(415);

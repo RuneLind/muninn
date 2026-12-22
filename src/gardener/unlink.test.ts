@@ -102,6 +102,7 @@ describe("a list in the frontmatter", () => {
     ['sources: ["[[A]]", "[[Gone Page]]", "https://x.test/a,b"]', 'sources: ["[[A]]", "https://x.test/a,b"]'],
     ['sources: ["[[A, B]]", "[[Gone Page]]"]', 'sources: ["[[A, B]]"]'],
     ['sources: ["[[A]]", "[[Gone, Page]]"]', 'sources: ["[[A]]"]'],
+    ['notes: ["x \\", [[Gone Page]], y", "[[Gone Page]]"]', 'notes: ["x \\", Gone Page, y"]'],
     ['sources: ["[[Gone Page]]"]', "sources: []"],
     ["sources: [[[A]], [[Gone Page]]]", "sources: [[[A]]]"],
     ['sources:\n  - "[[A]]"\n  - "[[Gone Page]]"', 'sources:\n  - "[[A]]"'],

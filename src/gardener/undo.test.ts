@@ -2,7 +2,7 @@
  * Undo on a temporary git wiki. The rows are in memory with the rules of the
  * SQL that keeps them, which `src/db/wiki-proposals.test.ts` runs for real.
  */
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { rename, rm, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -12,7 +12,7 @@ import { testTempDir } from "../test/temp-dir.ts";
 import { sha256 } from "../utils/date-hash.ts";
 import { __resetForTest as __resetCommitQueueForTest, runGit } from "../wiki/commit.ts";
 import { __resetWikiWriteQueueForTest } from "../wiki/queue.ts";
-import { __setReadonlyWikiRootsForTest } from "../wiki/readonly.ts";
+import { __setReadonlyWikiRootsForTest, __setWikiReadonlyForTest } from "../wiki/readonly.ts";
 import { __resetWikiCacheForTest, getWikiIndex } from "../wiki/store.ts";
 import { applyDepsFor, runApproval, type ApprovalDeps } from "./approve.ts";
 import { undoAutoAdd, UNDO_WINDOW_MS, type UndoDeps, type UndoOutcome } from "./undo.ts";
@@ -136,6 +136,7 @@ beforeEach(async () => {
 afterEach(async () => {
   globalThis.fetch = realFetch;
   __setReadonlyWikiRootsForTest();
+  __setWikiReadonlyForTest();
   __resetWikiCacheForTest();
   __resetCommitQueueForTest();
   __resetWikiWriteQueueForTest();
@@ -408,11 +409,22 @@ describe("a refusal writes nothing", () => {
   test("the row changed while undo ran", async () => {
     await add(A, {}, ["Host"]);
     await refused("not-auto", { saveUndo: async () => false });
+    await refused("gone", { getRow: async () => null });
+  });
+
+  test("a page whose git state cannot be read counts as someone's edit", async () => {
+    await add(A, {}, ["Host"]);
+    const before = await snapshot();
+    expect(await undoAutoAdd(A, deps({}, { hasUncommittedChanges: async () => null }))).toMatchObject({ outcome: "busy", pages: [HOST] });
+    expect(await snapshot()).toEqual(before);
   });
 
   test("a read-only wiki", async () => {
     await add(A);
     __setReadonlyWikiRootsForTest([root]);
+    await refused("readonly");
+    __setReadonlyWikiRootsForTest();
+    __setWikiReadonlyForTest(true);
     await refused("readonly");
   });
 
@@ -541,6 +553,15 @@ describe("a second run finishes a stopped one", () => {
     expect(await dirty()).toBe("");
   });
 
+  test("when its entry is the last line of a log.md with no final newline", async () => {
+    await add(A);
+    await expect(undoAutoAdd(A, deps({ finishUndo: stop }))).rejects.toThrow("stopped");
+    const [entry] = (await read("log.md")).match(/## \[[^\n]*undo[^\n]*\n[^\n]*/)!;
+    await write("log.md", `# Log\n\n${entry}`);
+    expect((await undoAutoAdd(A, deps())).outcome).toBe("undone");
+    expect(await logEntries(A)).toBe(1);
+  });
+
   test("on another day: still one log entry, with the first day's date", async () => {
     await add(A);
     await expect(undoAutoAdd(A, deps({ finishUndo: stop }))).rejects.toThrow("stopped");
@@ -590,6 +611,32 @@ describe("a second run finishes a stopped one", () => {
     expect(await read(HOST)).toContain("Mine.");
     expect((await dirty()).trim()).toBe(`M ${HOST}`);
   });
+});
+
+test("a row someone else finished first is not reported as undone here", async () => {
+  await add(A);
+  expect(await undoAutoAdd(A, deps({ finishUndo: async () => false }))).toEqual({ outcome: "already-undone" });
+});
+
+test("a collection that is being indexed is asked again once", async () => {
+  await add(A);
+  const asked: string[] = [];
+  globalThis.fetch = (async (url: string | URL) => (asked.push(String(url)), new Response("{}", { status: 409 }))) as unknown as typeof fetch;
+  const later: (() => void)[] = [];
+  const timer = spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms: number) => {
+    if (ms === 60_000) later.push(fn);
+    return { unref() {} };
+  }) as unknown as typeof setTimeout);
+  try {
+    expect((await undoAutoAdd(A, deps({ reindex: undefined }))).outcome).toBe("undone");
+    await Bun.sleep(50);
+    expect([asked.length, later.length]).toEqual([1, 1]);
+    later[0]!();
+    await Bun.sleep(50);
+    expect([asked.length, later.length]).toEqual([2, 1]);
+  } finally {
+    timer.mockRestore();
+  }
 });
 
 test("an unreadable log.md does not stop it, and is not overwritten", async () => {

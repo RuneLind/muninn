@@ -20,8 +20,8 @@
  *    foreign pre-staged index entry is ever swept into a wiki-attributed commit.
  *  - This helper NEVER runs a destructive git verb. The only git subcommands it
  *    ever spawns are `rev-parse`, `symbolic-ref`, `branch`, `remote`, `status`,
- *    `diff`, `add -- <paths>`, `commit -- <paths>`, and `push`. No clean/checkout/
- *    restore/stash/reset, ever.
+ *    `diff`, `log`, `show`, `cat-file`, `add -- <paths>`, `commit -- <paths>`, and
+ *    `push`. No clean/checkout/restore/stash/reset, ever.
  *  - Commit only on the repo's DEFAULT branch — a feature-branch checkout is left
  *    for the later sweeper to pick up.
  *  - The COMMIT is awaited (local + fast — after this resolves the tree is clean).

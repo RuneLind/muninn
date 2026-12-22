@@ -357,6 +357,17 @@ describe("commitWikiChange", () => {
     const status = await git(repo, ["show", "--name-status", "--format=", "HEAD"]);
     expect(status.out).toMatch(/D\s+data\/wiki\/concepts\/Doomed\.md/);
   });
+
+  test("a page removed before its first commit commits nothing, not even what someone else has staged", async () => {
+    const { repo, wikiDir } = await makeRepo(base);
+    await writeFile(path.join(wikiDir, "concepts", "New.md"), "# New\n");
+    await writeFile(path.join(wikiDir, "concepts", "Theirs.md"), "# Theirs\n");
+    await git(repo, ["add", "data/wiki/concepts/New.md", "data/wiki/concepts/Theirs.md"]);
+    await rm(path.join(wikiDir, "concepts", "New.md"));
+    const result = await commitWikiChange(wikiDir, ["concepts/New.md"], "x", { push: false, deletions: ["concepts/New.md"] });
+    expect(result).toEqual({ committed: false, reason: "nothing-to-commit" });
+    expect((await git(repo, ["status", "--porcelain"])).out).toBe("A  data/wiki/concepts/Theirs.md");
+  });
 });
 
 /**
