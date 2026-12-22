@@ -35,6 +35,8 @@ const INDEX_FILE = "index.md";
 const BUSY_TRIES = 6;
 const BUSY_WAIT_MS = 1_000;
 const REINDEX_RETRY_MS = 60_000;
+/** Ends a refusal's reason once the undo's state is saved. */
+const BEGUN = ". An undo has already begun, so some links to the page may be gone";
 
 export interface UndoDeps {
   apply: Pick<ApplyDeps, "wikiDir" | "now" | "readFile" | "writeFile" | "refreshIndex" | "commit" | "hasUncommittedChanges" | "reindexCollections">;
@@ -104,7 +106,7 @@ export async function undoAutoAdd(id: string, deps: UndoDeps): Promise<UndoOutco
   const collections = deps.apply.reindexCollections ?? [target, ...result.changed].map(reindexCollectionFor);
   for (const c of new Set(collections)) (deps.reindex ?? reindexWithRetry)(c);
   if (!removed) {
-    return { outcome: "edited", reason: "The page was changed while undo ran, so it was kept. Links to it were already removed", ...(commit ? { commit } : {}) };
+    return { outcome: "edited", reason: `The page was changed while undo ran, so it was kept${BEGUN}`, ...(commit ? { commit } : {}) };
   }
   log.info("Undid {path}: links removed from {count} page(s)", { path: target, count: result.pages.length });
   return { outcome: "undone", pages: result.pages, ...(commit ? { commit } : {}) };
@@ -126,42 +128,36 @@ async function undoInner(id: string, deps: UndoDeps): Promise<Section> {
     return byHand("The saved path is not a page in this wiki");
   }
 
-  /** The saved pages that still are what undo wrote. */
-  const cleaned = async (undo?: AutoUndo): Promise<string[]> => {
-    const same: string[] = [];
-    for (const [rel, hash] of Object.entries(undo?.pages ?? {})) {
-      const text = await readFile(abs(rel));
-      if (text !== null && sha256(text) === hash) same.push(rel);
-    }
-    return same;
-  };
+  let begun = auto.undo !== undefined;
+  const refuse = (r: Extract<Section, { reason: string }>): Section => (begun ? { ...r, reason: r.reason + BEGUN } : r);
 
   const page = await readFile(abs(target));
   const absent = page === null && (await isAbsent(abs(target)));
   if (page === null && !absent) throw new Error(`${target} could not be read`);
-  if (absent && !auto.undo?.removing) return { outcome: "gone", reason: "The page has already been removed by hand" };
+  if (absent && !auto.undo?.removing) return refuse({ outcome: "gone", reason: "The page has already been removed by hand" });
   if (page !== null && !auto.hashes.includes(sha256(page))) {
-    return { outcome: "edited", reason: "The page has been changed since it was added. Remove it by hand" };
+    return refuse({ outcome: "edited", reason: "The page has been changed since it was added. Remove it by hand" });
   }
 
   // Once undo has begun to remove the page, every link to it was gone.
   const plan = page === null ? [] : await planEdits(row, deps);
-  if (!Array.isArray(plan)) return plan;
+  if (!Array.isArray(plan)) return refuse(plan);
   const edits = plan;
   const busy = await uncommitted(edits, deps);
-  if (busy.length > 0) return busyOutcome(busy, await cleaned(auto.undo));
+  if (busy.length > 0) return refuse(busyOutcome(busy));
 
   const undo: AutoUndo = {
     logEntry: auto.undo?.logEntry ?? `## [${todayOslo(now())}] undo | ${draftTitle(row)}\n- via wiki-gardener, removed ${target}`,
     pages: { ...auto.undo?.pages, ...Object.fromEntries(edits.map((e) => [e.rel, sha256(e.after)])) },
   };
   if (!(await deps.saveUndo(id, undo))) return { outcome: "not-auto", reason: "The proposal changed while undo ran" };
+  begun = true;
 
   // All of them before the first write, and each again right before its own.
   const moved = async (e: Edit) => (await readFile(abs(e.rel))) !== e.before;
-  for (const e of edits) if (await moved(e)) return busyOutcome([e.rel], await cleaned(undo));
+  for (const e of edits) if (await moved(e)) return refuse(busyOutcome([e.rel]));
   for (const e of edits) {
-    if (await moved(e)) return busyOutcome([e.rel], await cleaned(undo));
+    if (await moved(e)) return refuse(busyOutcome([e.rel]));
     try {
       await deps.addLinkedPageHash(row.wikiName ?? row.botName, e.rel, sha256(e.before), sha256(e.after));
     } catch (err) {
@@ -172,7 +168,11 @@ async function undoInner(id: string, deps: UndoDeps): Promise<Section> {
   }
 
   // What the commit takes: a page someone has edited since is left to them.
-  const changed = await cleaned(undo);
+  const changed: string[] = [];
+  for (const [rel, hash] of Object.entries(undo.pages)) {
+    const text = await readFile(abs(rel));
+    if (text !== null && sha256(text) === hash) changed.push(rel);
+  }
   const pages = Object.keys(undo.pages).filter((p) => p !== INDEX_FILE);
 
   if (page !== null) {
@@ -186,8 +186,8 @@ async function undoInner(id: string, deps: UndoDeps): Promise<Section> {
   }
 
   try {
-    // Whole lines: `X.md` starts `X.mdx`.
-    if (!`${await readFile(abs(LOG_FILE))}\n`.includes(`${undo.logEntry}\n`)) {
+    // Only a stopped run can have written it. Whole lines: `X.md` starts `X.mdx`.
+    if (!auto.undo || !`${await readFile(abs(LOG_FILE))}\n`.includes(`${undo.logEntry}\n`)) {
       await appendWikiLogEntry(abs(LOG_FILE), undo.logEntry, deps.apply);
     }
   } catch (err) {
@@ -298,11 +298,7 @@ async function uncommitted(edits: Edit[], deps: UndoDeps): Promise<string[]> {
   return checked.filter((r): r is string => r !== null);
 }
 
-/** `done` are the pages undo has already taken a link out of. */
-function busyOutcome(pages: string[], done: string[]): Section {
-  const half = done.length === 0 ? "" : `. The links are already removed from ${names(done)}`;
-  return { outcome: "busy", pages, reason: `Uncommitted changes in ${names(pages)}${half}. Commit them and try again` };
-}
+const busyOutcome = (pages: string[]) => ({ outcome: "busy" as const, pages, reason: `Uncommitted changes in ${names(pages)}. Commit them and try again` });
 
 async function isAbsent(absPath: string): Promise<boolean> {
   try {

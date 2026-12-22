@@ -22,6 +22,7 @@ const A = "sources/Page A.mdx";
 const B = "sources/Page B.mdx";
 const HOST = "concepts/Host.md";
 const DAY = 24 * 60 * 60 * 1000;
+const BEGUN = ". An undo has already begun, so some links to the page may be gone";
 
 let root = "";
 let rows: Map<string, WikiProposal>;
@@ -246,6 +247,14 @@ describe("a plain undo", () => {
     ]);
   });
 
+  test("the same page added and undone twice in a day is logged twice", async () => {
+    for (let i = 0; i < 2; i++) {
+      await add(A);
+      expect((await undoAutoAdd(A, deps())).outcome).toBe("undone");
+    }
+    expect(await logEntries(A)).toBe(2);
+  });
+
   test("right after another page's Approve", async () => {
     await add(A, {}, ["Host"]);
     const [, r] = await Promise.all([add(B, { autoMeta: null }, ["Host"]), undoAutoAdd(A, deps({ sleep: (ms) => Bun.sleep(ms / 10) }))]);
@@ -407,7 +416,8 @@ describe("a refusal writes nothing", () => {
     await write(nfd, await read(A));
     await unlink(abs(A));
     patch(A, { targetPath: nfd.normalize("NFC") });
-    expect((await undoAutoAdd(A, deps())).outcome).toBe("by-hand");
+    // Linux does not find it under that name at all.
+    expect(["by-hand", "gone"]).toContain((await undoAutoAdd(A, deps())).outcome);
     expect(await exists(nfd)).toBe(true);
   });
 
@@ -504,6 +514,7 @@ describe("a hand edit while undo runs", () => {
     }));
     // The cleaned links are committed, and the answer says how that went.
     expect(r).toMatchObject({ outcome: "edited", commit: { committed: true } });
+    expect(r).toMatchObject({ reason: expect.stringContaining(BEGUN) });
     // Undo is no longer about to remove it: gone later means a person did that.
     expect(rows.get(A)!.autoMeta!.undo!.removing).toBeUndefined();
     expect(await read(A)).toBe("mine\n");
@@ -540,19 +551,60 @@ describe("a linking page that changes while others are cleaned", () => {
     const r = await undoAutoAdd(A, deps({ saveUndo: async (id, undo) => (await theirs(), deps().saveUndo(id, undo)) }));
     expect(r).toMatchObject({ outcome: "busy", pages: [HOST] });
     expect(await read(AAA)).toBe(before);
-    expect(r).toMatchObject({ reason: `Uncommitted changes in ${HOST}. Commit them and try again` });
+    expect(r).toMatchObject({ reason: `Uncommitted changes in ${HOST}. Commit them and try again${BEGUN}` });
+  });
+
+  test("on the last try, the first to save its state: the answer says so", async () => {
+    let tries = 0;
+    const r = await undoAutoAdd(A, deps(
+      { saveUndo: async (id, undo) => (await theirs(), deps().saveUndo(id, undo)) },
+      { hasUncommittedChanges: async (rel) => (rel === HOST && ++tries < 6 ? null : false) },
+    ));
+    expect(tries).toBe(6);
+    expect(r).toMatchObject({ outcome: "busy", reason: expect.stringContaining(BEGUN) });
   });
 
   test("after it: the answer says so, and another run finishes", async () => {
     let n = 0;
     const r = await undoAutoAdd(A, deps({ addLinkedPageHash: async () => void (n++ === 0 && (await theirs())) }));
-    expect(r).toMatchObject({ outcome: "busy", pages: [HOST], reason: `Uncommitted changes in ${HOST}. The links are already removed from ${AAA}. Commit them and try again` });
+    expect(r).toMatchObject({ outcome: "busy", pages: [HOST], reason: `Uncommitted changes in ${HOST}. Commit them and try again${BEGUN}` });
     expect(await read(AAA)).toContain("**Page A**");
     expect(await exists(A)).toBe(true);
+    // Also once someone has edited the page it did clean.
+    await write(AAA, (await read(AAA)) + "Mine.\n");
+    expect(await undoAutoAdd(A, deps())).toMatchObject({ outcome: "busy", reason: expect.stringContaining(BEGUN) });
+    await git("commit", "-q", "-m", "mine", AAA);
     await git("commit", "-q", "-m", "theirs", HOST);
     expect((await undoAutoAdd(A, deps())).outcome).toBe("undone");
     expect(await dirty()).toBe("");
   });
+});
+
+test("every refusal after links were removed says so, and none before", async () => {
+  const reason = async () => ((await undoAutoAdd(A, deps())) as { reason?: string }).reason;
+  await add(A, {}, ["Host"]);
+  const text = await read(A);
+  const refusals = async () => {
+    const out: (string | undefined)[] = [];
+    await write(A, "mine\n");
+    out.push(await reason()); // edited
+    await write(A, text);
+    await write("concepts/Wrapped.md", "See [the\ntalk](../sources/Page%20A.mdx).\n");
+    out.push(await reason()); // by-hand
+    await unlink(abs("concepts/Wrapped.md"));
+    await write("concepts/Theirs.md", "On [[Page A]].\n");
+    out.push(await reason()); // busy
+    await unlink(abs("concepts/Theirs.md"));
+    await rename(abs(A), abs("elsewhere"));
+    out.push(await reason()); // gone
+    await rename(abs("elsewhere"), abs(A));
+    return out;
+  };
+  const before = await refusals();
+  for (const r of before) expect(r).toEqual(expect.not.stringContaining(BEGUN));
+  // Host is cleaned, then it stops.
+  await expect(undoAutoAdd(A, deps({ saveUndo: async (id, u) => (u.removing ? Promise.reject(new Error("stopped")) : deps().saveUndo(id, u)) }))).rejects.toThrow("stopped");
+  expect(await refusals()).toEqual(before.map((r) => r + BEGUN));
 });
 
 describe("a second run finishes a stopped one", () => {
