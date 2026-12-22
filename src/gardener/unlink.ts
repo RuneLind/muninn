@@ -5,7 +5,8 @@
  *  - An entry in a frontmatter list (`sources:`) is removed.
  *  - In a `See also` line, and in a list line of the root `index.md`, the page is
  *    an entry: the line goes, or only this link when the line lists more pages.
- *    A `## See also` section left empty goes too.
+ *    A `## See also` section left empty goes too. Where the line could hold
+ *    more than the entry, it is read as running text.
  *  - Anywhere else the link is running text and becomes bold, or plain text
  *    where it already is bold. Code is left alone.
  *
@@ -44,7 +45,10 @@ const SEE_ALSO_LEAD = /^\s*(?:[-*+]\s+)?(?:\*\*|\*|_)?(?:see also|se også)\s*:?
 /** Between two entries of one line: `, `, ` · `, ` / `, ` + `, ` and `, `, and `. */
 const SEPARATOR = /^(?:\s*[,;·/+&]\s*(?:(?:and|og)\s+)?|\s+(?:and|og)\s+)$/i;
 /** After a line's only entry: nothing, or words about it. */
-const DESCRIPTION = /^\s*(?:\.?\s*$|[—–(:]|-\s)/;
+const NOTHING = /^\s*\.?\s*$/;
+const DESCRIPTION = /^\s*(?:[—–(:]|-\s)/;
+/** Among those words: another entry, `(2024), [[Other]] (2025)`. */
+const NEXT_ENTRY = /[,;·/+&]\s*(?:(?:and|og)\s+)?(?:\*\*)?\[/i;
 
 function linksOn(line: string, o: UnlinkOptions): Link[] {
   // A link that starts inside a code span is code; code in a link's label is not.
@@ -82,8 +86,9 @@ function toText(line: string, o: UnlinkOptions, plain = false): string {
   return out + line.slice(from);
 }
 
-/** A line whose links are entries. Null when the whole line goes. */
-function dropEntry(line: string, lead: number, o: UnlinkOptions): string | null {
+/** A line whose links are entries. Null when the whole line goes: `isWhole` says
+ *  if what follows its only entry may go with it. */
+function dropEntry(line: string, lead: number, o: UnlinkOptions, isWhole: (rest: string) => boolean): string | null {
   const links = linksOn(line, o);
   if (links[0]?.start !== lead) return toText(line, o);
   // The run of entries the line opens with.
@@ -92,10 +97,21 @@ function dropEntry(line: string, lead: number, o: UnlinkOptions): string | null 
   const run = links.slice(0, last + 1);
   const rest = line.slice(run[last]!.end);
   const kept = run.filter((l) => !l.hit);
-  if (kept.length === 0) return DESCRIPTION.test(rest) ? null : toText(line, o);
+  if (kept.length === 0) return isWhole(rest) ? null : toText(line, o);
   // Each kept entry keeps the separator in front of it, except the first.
   const entries = kept.map((l, i) => (i === 0 ? "" : line.slice(run[run.indexOf(l) - 1]!.end, l.start)) + line.slice(l.start, l.end));
   return toText(line.slice(0, lead) + entries.join("") + rest, o);
+}
+
+const indent = (line: string) => line.length - line.trimStart().length;
+
+/** Does the list item on line `i` go on below it, in text or in nested items? */
+function hasMoreBelow(lines: string[], i: number, described: boolean): boolean {
+  const next = lines.slice(i + 1).find((l) => l.trim());
+  if (next !== undefined && indent(next) > indent(lines[i]!)) return true;
+  // Text at the margin right below continues a described item (a wrapped line).
+  const below = lines[i + 1] ?? "";
+  return described && below.trim() !== "" && !LIST_MARKER.test(below) && !/^\s*(?:#{1,6}\s|```|---)/.test(below);
 }
 
 /** A frontmatter line without its entries for the page. Null when the line goes. */
@@ -172,9 +188,18 @@ export function removeLinksTo(content: string, o: UnlinkOptions): string {
       if (SEE_ALSO_HEADING.test(line.trimEnd())) section = out.length;
     }
     if (!linksOn(line, o).some((l) => l.hit)) return void out.push(line);
-    const lead =
-      line.match(SEE_ALSO_LEAD)?.[0].length ?? (section !== -1 || isIndex ? (line.match(LIST_MARKER)?.[0].length ?? (section !== -1 ? 0 : -1)) : -1);
-    const kept = lead === -1 ? toText(line, o) : dropEntry(line, lead, o);
+    const seeAlso = line.match(SEE_ALSO_LEAD)?.[0].length;
+    const item = line.match(LIST_MARKER)?.[0].length;
+    const lead = seeAlso ?? (section !== -1 || isIndex ? (item ?? (section !== -1 ? 0 : -1)) : -1);
+    const isWhole = (rest: string) => {
+      const described = DESCRIPTION.test(rest);
+      if (item !== undefined && hasMoreBelow(lines, i, described && !isIndex)) return false;
+      if (NOTHING.test(rest)) return true;
+      // Words go with a list entry only. On the page's own catalog line they are
+      // about this page, whatever they link to.
+      return described && item !== undefined && seeAlso === undefined && (!NEXT_ENTRY.test(rest) || (isIndex && /^\s*[—–-]/.test(rest)));
+    };
+    const kept = lead === -1 ? toText(line, o) : dropEntry(line, lead, o, isWhole);
     if (kept === null) lost = true;
     else out.push(kept);
   });

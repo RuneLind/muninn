@@ -46,6 +46,14 @@ describe("a See also line", () => {
     ["- [[Gone Page]] / [[B]]", "- [[B]]"],
     ["- [[A]] + [[Gone Page]] — why", "- [[A]] — why"],
     ["- [[A]] — builds on [[Gone Page]]", "- [[A]] — builds on **Gone Page**"],
+    // Another page follows as an entry of its own: only this link goes.
+    ["- [[Gone Page]] (2024), [[B]] (2025)", "- **Gone Page** (2024), [[B]] (2025)"],
+    ["- [[Gone Page]] — talk; [[B]] — also", "- **Gone Page** — talk; [[B]] — also"],
+    ["- [[Gone Page]]: a · and [[B]]: b", "- **Gone Page**: a · and [[B]]: b"],
+    ["- [[Gone Page]] (talk), [b](../concepts/B.md)", "- **Gone Page** (talk), [b](../concepts/B.md)"],
+    ["- [[Gone Page]] (talk), **[[B]]** (paper)", "- **Gone Page** (talk), **[[B]]** (paper)"],
+    // Not a list line, so words after the link are a sentence.
+    ["[[Gone Page]] — the talk", "**Gone Page** — the talk"],
     ["- [[Gone Page]] covers [[B]]", "- **Gone Page** covers [[B]]"],
     ["[[A]] · [[Gone Page]]", "[[A]]"],
     ["- see [[Gone Page]]", "- see **Gone Page**"],
@@ -57,6 +65,25 @@ describe("a See also line", () => {
     expect(clean("a\nSe også: [[Gone Page]]\nb")).toBe("a\nb");
     expect(clean("See also [[Gone Page]] and [[B]].")).toBe("See also [[B]].");
     expect(clean("See also [[Gone Page]] for the numbers.")).toBe("See also **Gone Page** for the numbers.");
+  });
+
+  test("a sentence that opens with See also keeps its words", () => {
+    expect(clean("See also [[Gone Page]] — but the 40% there is wrong; we measured 12%.")).toBe("See also **Gone Page** — but the 40% there is wrong; we measured 12%.");
+    expect(clean("See also: [[Gone Page]] (the talk\nfrom June), and our own numbers.")).toBe("See also: **Gone Page** (the talk\nfrom June), and our own numbers.");
+    expect(clean("- See also: [[Gone Page]] — which we corrected.")).toBe("- See also: **Gone Page** — which we corrected.");
+    expect(clean("- See also: [[Gone Page]] (talk), [[B]] (paper).")).toBe("- See also: **Gone Page** (talk), [[B]] (paper).");
+  });
+
+  test("an entry with more lines under it keeps its place, so they do not move to the one above", () => {
+    expect(seeAlso("- [[A]]\n- [[Gone Page]] — talk\n  my note\n  - [[B]]")).toBe("- [[A]]\n- **Gone Page** — talk\n  my note\n  - [[B]]");
+    expect(seeAlso("- [[A]]\n- [[Gone Page]]\n\n  my note")).toBe("- [[A]]\n- **Gone Page**\n\n  my note");
+    expect(seeAlso("- [[A]]\n- [[Gone Page]] — talk\nthat goes on")).toBe("- [[A]]\n- **Gone Page** — talk\nthat goes on");
+    expect(seeAlso("- [[A]]\n  - [[Gone Page]]\n- [[B]]")).toBe("- [[A]]\n- [[B]]");
+    // A sibling, a heading or an empty line below is not more of it.
+    expect(seeAlso("- [[A]]\n  - [[Gone Page]]\n  - [[B]]")).toBe("- [[A]]\n  - [[B]]");
+    expect(clean("## See also\n- [[A]]\n- [[Gone Page]] — talk\n## Sources\n")).toBe("## See also\n- [[A]]\n## Sources\n");
+    expect(clean("## See also\n- [[A]]\n- [[Gone Page]] — talk\n\nText.\n")).toBe("## See also\n- [[A]]\n\nText.\n");
+    expect(clean("- [[Gone Page]] — a\n  - [[B]] — b\n", "index.md")).toBe("- **Gone Page** — a\n  - [[B]] — b\n");
   });
 
   test("a section left empty goes, at the end and between others; one that was empty before stays", () => {
@@ -85,9 +112,14 @@ describe("a list in the frontmatter", () => {
 
 describe("the root index", () => {
   test("its own line goes; a mention on another page's line becomes text", () => {
-    const text = "# Index\n\n## Sources\n- [[A]] — cites [[Gone Page]] and [[B]]\n- [[Gone Page]] — a talk by [[B]]\n- [[C]]\n";
+    const text = "# Index\n\n## Sources\n- [[A]] — cites [[Gone Page]] and [[B]]\n- [[Gone Page]] — a talk by [[A]], [[B]]\n- [[C]]\n";
     expect(clean(text, "index.md")).toBe("# Index\n\n## Sources\n- [[A]] — cites **Gone Page** and [[B]]\n- [[C]]\n");
   });
+});
+
+test("in the root index, a line of several pages keeps the others; text below a catalog line is not part of it", () => {
+  expect(clean("- [[Gone Page]] (a), [[B]] (b)\n", "index.md")).toBe("- **Gone Page** (a), [[B]] (b)\n");
+  expect(clean("- [[Gone Page]] — a\nText.\n", "index.md")).toBe("Text.\n");
 });
 
 describe("what an apply added is removed exactly", () => {
