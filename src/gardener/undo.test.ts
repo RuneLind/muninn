@@ -237,7 +237,7 @@ describe("a plain undo", () => {
     await add(A);
     await undoAutoAdd(A, deps());
     const md = "sources/Page A.md";
-    await add(md);
+    await add(md, { draft: rows.get(A)!.draft }); // the same title, so only the path tells them apart
     await undoAutoAdd(md, deps());
     expect((await read("log.md")).split("\n").filter((l) => l.startsWith("- via wiki-gardener, removed"))).toEqual([
       `- via wiki-gardener, removed ${md}`,
