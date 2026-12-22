@@ -11,6 +11,8 @@
  *    CAS, so a stale tab or a failed listing cannot approve a draft built
  *    without the current check.
  *
+ * And, over the same setup, that an approve keeps the page hashes undo reads.
+ *
  * Its own `bun test` link in the `test` and `test:db` chains.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
@@ -18,6 +20,7 @@ import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Hono } from "hono";
+import { getDb } from "../../db/client.ts";
 import { setupTestDb } from "../../test/setup-db.ts";
 import { testTempDir } from "../../test/temp-dir.ts";
 import { getWikiProposalById, insertWikiProposal, type WikiProposal } from "../../db/wiki-proposals.ts";
@@ -186,5 +189,48 @@ describe("POST /api/wiki/proposals/:id/approve — the fact-check lock on the se
     __setFactcheckMarkReadsForTest({ one: missingTable });
     await app().request(`/api/wiki/proposals/${p.id}/approve`, JSON_POST);
     expect(claimed).toEqual([p.id]);
+  });
+});
+
+describe("page hashes through the real route", () => {
+  const realFetch = globalThis.fetch;
+  beforeAll(() => {
+    globalThis.fetch = (async () => new Response("{}")) as unknown as typeof fetch; // the apply's reindex
+  });
+  afterAll(() => {
+    globalThis.fetch = realFetch;
+  });
+  const approve = async (id: string) => {
+    const a = new Hono();
+    registerWikiGardenerRoutes(a, DEFAULT_BACKLOG_ROUTE_DEPS);
+    expect((await a.request(`/api/wiki/proposals/${id}/approve`, JSON_POST)).status).toBe(200);
+  };
+
+  test("a page that links from one added with no click keeps that one's hashes right", async () => {
+    const sql = getDb();
+    const shelf = "sources/Shelf Page.mdx";
+    const before = "---\ntitle: Shelf Page\n---\n\n# Shelf Page\n";
+    await Bun.write(path.join(root, shelf), before);
+    const added = (await insertWikiProposal({ botName: BOT, topicKey: "shelf", kind: "source", mode: "create", targetPath: shelf, draft: before, sourceDocs: [], status: "applied" }))!;
+    await sql`UPDATE wiki_proposals SET auto_meta = ${sql.json({ addedAt: 1, hashes: [sha256(before)] })} WHERE id = ${added.id}`;
+    const p = await seedSourceDraft();
+    await sql`UPDATE wiki_proposals SET related_pages = ${sql.json([{ title: "Shelf Page" }])} WHERE id = ${p.id}`;
+
+    await approve(p.id);
+    const after = await Bun.file(path.join(root, shelf)).text();
+    expect(after).toContain("- [[Fixture Talk]]");
+    expect((await getWikiProposalById(added.id))!.autoMeta!.hashes).toEqual([sha256(before), sha256(after)]);
+    expect((await getWikiProposalById(p.id))!.autoMeta).toBeNull();
+  });
+
+  test("a marked row stores the hash of the page it wrote", async () => {
+    const sql = getDb();
+    const page = "sources/Marked Page.mdx";
+    const draft = "---\ntitle: Marked Page\n---\n\n# Marked Page\n";
+    const row = (await insertWikiProposal({ botName: BOT, topicKey: "marked", kind: "source", mode: "create", targetPath: page, draft, sourceDocs: [], status: "approved" }))!;
+    await sql`UPDATE wiki_proposals SET auto_meta = ${sql.json({ addedAt: 1 })} WHERE id = ${row.id}`;
+    await approve(row.id);
+    const written = await Bun.file(path.join(root, page)).text();
+    expect((await getWikiProposalById(row.id))!.autoMeta).toEqual({ addedAt: 1, hashes: [sha256(written)] });
   });
 });

@@ -15,6 +15,7 @@ import {
   updateBaseDrift,
   settleWrittenGroupRows,
   type ApplyDeps,
+  type PageHashes,
 } from "./apply.ts";
 import { commitWikiChange, __resetForTest as resetCommitQueue, type CommitWikiResult } from "../wiki/commit.ts";
 import { runWikiWriteExclusive, __resetWikiWriteQueueForTest } from "../wiki/queue.ts";
@@ -550,6 +551,72 @@ describe("applyWikiProposal", () => {
 
     const rag = await readFile(path.join(wikiDir, "concepts/RAG.md"), "utf8");
     expect(rag).toContain("- [[Context Compaction]]");
+  });
+
+  describe("page hashes, for undo", () => {
+    const RAG = "concepts/RAG.md";
+    const onDisk = (rel: string) => readFile(path.join(wikiDir, rel), "utf8").catch(() => null);
+    const marked = (over: Partial<WikiProposal> = {}) =>
+      makeProposal({ autoMeta: { addedAt: 1, hashes: [] }, relatedPages: [{ title: "RAG", relPath: RAG }], ...over });
+    /** Records each call with what the page held at that moment. */
+    function recorder(own: () => Promise<boolean> = async () => true) {
+      const calls: { rel: string; before?: string; after: string; disk: string | null }[] = [];
+      const pageHashes: PageHashes = {
+        own: async (after) => {
+          calls.push({ rel: TARGET, after, disk: await onDisk(TARGET) });
+          return own();
+        },
+        linked: async (rel, before, after) => void calls.push({ rel, before, after, disk: await onDisk(rel) }),
+      };
+      return { calls, pageHashes };
+    }
+    const TARGET = makeProposal().targetPath;
+
+    test("each hash is saved before its page is written, and is the hash of what lands", async () => {
+      await seedRelated(RAG, "RAG");
+      const ragBefore = (await onDisk(RAG))!;
+      const { calls, pageHashes } = recorder();
+      expect((await applyWikiProposal(marked(), deps({ pageHashes }))).outcome).toBe("applied");
+      expect(calls).toEqual([
+        { rel: TARGET, after: sha256((await onDisk(TARGET))!), disk: null },
+        { rel: RAG, before: sha256(ragBefore), after: sha256((await onDisk(RAG))!), disk: ragBefore },
+      ]);
+      expect(await onDisk(RAG)).not.toBe(ragBefore);
+    });
+
+    test("nothing is written when the page's own hash cannot be saved", async () => {
+      await seedRelated(RAG, "RAG");
+      const ragBefore = await onDisk(RAG);
+      const failures: (PageHashes | undefined)[] = [
+        undefined,
+        recorder(async () => false).pageHashes,
+        recorder(async () => {
+          throw new Error("db down");
+        }).pageHashes,
+      ];
+      for (const pageHashes of failures) {
+        const res = await applyWikiProposal(marked(), deps({ pageHashes }));
+        expect(res).toMatchObject({ outcome: "error", reason: expect.stringContaining("hash could not be recorded") });
+        expect([await onDisk(TARGET), await onDisk(RAG), await onDisk("log.md")]).toEqual([null, ragBefore, null]);
+      }
+    });
+
+    test("a re-run over a page already written saves its hash again", async () => {
+      await applyWikiProposal(marked(), deps(recorder()));
+      const { calls, pageHashes } = recorder();
+      expect(await applyWikiProposal(marked(), deps({ pageHashes }))).toMatchObject({ outcome: "applied", noop: true });
+      expect(calls.map((c) => [c.rel, c.after])).toEqual([[TARGET, sha256((await onDisk(TARGET))!)]]);
+    });
+
+    test("a row with no mark records only the page it links from, and a failure there does not stop the link", async () => {
+      await seedRelated(RAG, "RAG");
+      const pageHashes: PageHashes = {
+        own: () => Promise.reject(new Error("not for an unmarked row")),
+        linked: () => Promise.reject(new Error("db down")),
+      };
+      expect((await applyWikiProposal(marked({ autoMeta: null }), deps({ pageHashes }))).outcome).toBe("applied");
+      expect(await onDisk(RAG)).toContain("- [[Context Compaction]]");
+    });
   });
 
   test("second approve is idempotent — no duplicate index line or See also", async () => {
