@@ -139,12 +139,13 @@ async function undoInner(id: string, deps: UndoDeps): Promise<Section> {
   const page = await readFile(abs(target));
   const absent = page === null && (await isAbsent(abs(target)));
   if (page === null && !absent) throw new Error(`${target} could not be read`);
-  if (absent && !auto.undo) return { outcome: "gone", reason: "The page has already been removed by hand" };
+  if (absent && !auto.undo?.removing) return { outcome: "gone", reason: "The page has already been removed by hand" };
   if (page !== null && !auto.hashes.includes(sha256(page))) {
     return { outcome: "edited", reason: "The page has been changed since it was added. Remove it by hand" };
   }
 
-  const plan = await planEdits(row, deps, page === null ? auto.undo : undefined);
+  // Once undo has begun to remove the page, every link to it was gone.
+  const plan = page === null ? [] : await planEdits(row, deps);
   if (!Array.isArray(plan)) return plan;
   const edits = plan;
   const busy = await uncommitted(edits, deps);
@@ -175,7 +176,12 @@ async function undoInner(id: string, deps: UndoDeps): Promise<Section> {
   const pages = Object.keys(undo.pages).filter((p) => p !== INDEX_FILE);
 
   if (page !== null) {
-    if ((await readFile(abs(target))) !== page) return { outcome: "kept", target, pages, changed };
+    // Tells a page undo removed from one a person did. Before the last look at it.
+    if (!(await deps.saveUndo(id, { ...undo, removing: true }))) throw new Error("the proposal changed while undo ran");
+    if ((await readFile(abs(target))) !== page) {
+      await deps.saveUndo(id, undo);
+      return { outcome: "kept", target, pages, changed };
+    }
     await (deps.removeFile ?? unlink)(abs(target));
   }
 
@@ -210,30 +216,26 @@ const names = (pages: string[]) => (pages.length > 3 ? `${pages.slice(0, 3).join
 const byHand = (reason: string, pages: string[] = []) => ({ outcome: "by-hand" as const, reason: `${reason}. Remove it by hand`, pages });
 
 /** Every page that links to the row's page, with its text before and after, or
- *  why undo cannot know that it found and cleaned every link. `gone` is the
- *  saved state when the page itself is no longer there: the index has no links
- *  to it then, so the saved pages are read by the page's own names. */
-async function planEdits(row: WikiProposal, deps: UndoDeps, gone?: AutoUndo): Promise<Edit[] | ReturnType<typeof byHand>> {
+ *  why undo cannot know that it found and cleaned every link. */
+async function planEdits(row: WikiProposal, deps: UndoDeps): Promise<Edit[] | ReturnType<typeof byHand>> {
   const target = row.targetPath;
   const index = await (deps.freshIndex ?? (() => getWikiIndex({ root: deps.apply.wikiDir, refresh: true })))();
   if (!index) throw new Error("the wiki could not be read");
   // Another page took the name, or the file is spelled differently on disk.
-  if (!gone && index.resolveRelPath(target)?.relPath !== target) return byHand("The wiki does not list the page under its own path");
+  if (index.resolveRelPath(target)?.relPath !== target) return byHand("The wiki does not list the page under its own path");
   // A page this one hides is not in the index, so its names are not known.
   if (index.shadowed?.some((p) => p.shadowedBy === target)) return byHand("The page hides another page with the same file name");
   // The apply links to the page by its title. That link must read as this page.
   const titleLinks = extractWikilinks(`[[${draftTitle(row)}]]`);
-  if (!gone && (titleLinks.length !== 1 || index.resolve(titleLinks[0]!)?.relPath !== target)) {
+  if (titleLinks.length !== 1 || index.resolve(titleLinks[0]!)?.relPath !== target) {
     return byHand("A link with the page's title does not lead to it");
   }
 
   /** Names another page answers to once this one is gone. */
   const others = new Set(index.pages.flatMap((p) => (p.relPath === target ? [] : [p.name, p.title, ...p.aliases].map((n) => n.toLowerCase()))));
-  const pathName = target.replace(/\.mdx?$/, "");
-  const own = new Set(gone ? [pathName, path.basename(pathName), draftTitle(row)].map((n) => n.toLowerCase()) : []);
   let shared = false;
   const resolve = (name: string) => {
-    const hit = index.resolve(name)?.relPath ?? (own.has(name.toLowerCase()) ? target : undefined);
+    const hit = index.resolve(name)?.relPath;
     if (hit === target && others.has(name.toLowerCase())) shared = true;
     return hit;
   };
@@ -243,11 +245,11 @@ async function planEdits(row: WikiProposal, deps: UndoDeps, gone?: AutoUndo): Pr
   const sharedOn: string[] = [];
   const leftOn: string[] = [];
   const damagedOn: string[] = [];
-  for (const rel of new Set([INDEX_FILE, ...linking, ...hidden, ...Object.keys(gone?.pages ?? {})])) {
+  for (const rel of new Set([INDEX_FILE, ...linking, ...hidden])) {
     if (rel === target || rel === LOG_FILE) continue;
     const before = await deps.apply.readFile(path.join(deps.apply.wikiDir, rel));
     if (before === null) {
-      if (await isAbsent(path.join(deps.apply.wikiDir, rel))) continue; // no index.md, or a saved page since removed
+      if (await isAbsent(path.join(deps.apply.wikiDir, rel))) continue; // a wiki need not have an index.md
       throw new Error(`${rel} could not be read`);
     }
     shared = false;

@@ -504,6 +504,8 @@ describe("a hand edit while undo runs", () => {
     }));
     // The cleaned links are committed, and the answer says how that went.
     expect(r).toMatchObject({ outcome: "edited", commit: { committed: true } });
+    // Undo is no longer about to remove it: gone later means a person did that.
+    expect(rows.get(A)!.autoMeta!.undo!.removing).toBeUndefined();
     expect(await read(A)).toBe("mine\n");
     expect(rows.get(A)!.status).toBe("applied");
     expect(await logEntries(A)).toBe(0);
@@ -608,22 +610,48 @@ describe("a second run finishes a stopped one", () => {
     expect((await undoAutoAdd(A, deps())).outcome).toBe("already-undone");
   });
 
-  test("when the page was removed by hand in between: its saved links still go", async () => {
+  test.each(["removed", "moved", "replaced by one with its name"])("not when a person has %s the page in between", async (what) => {
+    await write("concepts/By alias.md", "# B\n\n[[Short]] and [[sources/Page A.mdx]].\n");
+    await commitAll();
+    await add(A, { draft: page("Page A").replace("title:", "aliases: [Short]\ntitle:") }, ["Host"]);
+    // It stops with the state saved and no link removed yet.
+    await expect(undoAutoAdd(A, deps({ addLinkedPageHash }, { writeFile: stop }))).rejects.toThrow("stopped");
+    expect(rows.get(A)!.autoMeta!.undo).toBeDefined();
+    if (what === "moved") await rename(abs(A), abs("concepts/Page A.mdx"));
+    else await unlink(abs(A));
+    if (what.startsWith("replaced")) await write("concepts/Page A.md", "# Page A\n\nMine.\n");
+    await commitAll();
     const before = await snapshot();
-    await write("concepts/Paths.md", "# Paths\n\n[[sources/Page A]], [a](../sources/Page%20A.mdx), [[The Title]].\n");
-    await write("concepts/Gone.md", "# Gone\n\n[[Page A]]\n");
-    await commitAll();
-    await add(A, { draft: page("The Title") });
-    await write(HOST, (await read(HOST)) + "\n## See also\n- [[Page A]]\n");
-    await commitAll();
-    await expect(undoAutoAdd(A, deps({ saveUndo: async (id, u) => (await deps().saveUndo(id, u), stop()) }))).rejects.toThrow("stopped");
-    await unlink(abs(A));
-    await unlink(abs("concepts/Gone.md"));
-    await commitAll();
-    expect((await undoAutoAdd(A, deps())).outcome).toBe("undone");
-    expect(await read("concepts/Paths.md")).toBe("# Paths\n\n**sources/Page A**, **a**, **The Title**.\n");
-    await unlink(abs("concepts/Paths.md"));
+    expect((await undoAutoAdd(A, deps())).outcome).toBe("gone");
     expect(await snapshot()).toEqual(before);
+    expect(rows.get(A)!.status).toBe("applied");
+  });
+
+  test("when it stopped right after the page was removed: nothing is left to look for", async () => {
+    const before = await snapshot();
+    await add(A, {}, ["Host"]);
+    await expect(undoAutoAdd(A, deps({ removeFile: async (p) => (await unlink(p), stop()) }))).rejects.toThrow("stopped");
+    expect(await undoAutoAdd(A, deps({ freshIndex: () => Promise.reject(new Error("not read")) }))).toMatchObject({ outcome: "undone", pages: [HOST], commit: { committed: true } });
+    expect(await snapshot()).toEqual(before);
+    expect(await dirty()).toBe("");
+  });
+
+  test("not when a second run found the page still there, stopped too, and a person then removed it", async () => {
+    await add(A);
+    await expect(undoAutoAdd(A, deps({ removeFile: stop }))).rejects.toThrow("stopped");
+    expect(rows.get(A)!.autoMeta!.undo!.removing).toBe(true);
+    await write("concepts/New.md", "# New\n\nOn [[Page A]].\n");
+    await commitAll();
+    await expect(undoAutoAdd(A, deps({}, { writeFile: stop }))).rejects.toThrow("stopped");
+    await unlink(abs(A));
+    expect((await undoAutoAdd(A, deps())).outcome).toBe("gone");
+  });
+
+  test("not when the row changed just before the page would go", async () => {
+    await add(A);
+    let n = 0;
+    await expect(undoAutoAdd(A, deps({ saveUndo: async (id, u) => n++ === 0 && (await deps().saveUndo(id, u)) }))).rejects.toThrow("changed");
+    expect(await exists(A)).toBe(true);
   });
 
   test("with a new page that links to it, and a hand edit on a page it had cleaned", async () => {

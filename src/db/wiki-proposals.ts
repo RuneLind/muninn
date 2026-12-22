@@ -103,6 +103,9 @@ export interface AutoUndo {
   logEntry: string;
   /** Each page undo takes a link out of → sha256 of what it writes there. */
   pages: Record<string, string>;
+  /** The links are gone and the page is next. Only then is a missing page one
+   *  that undo removed. */
+  removing?: boolean;
 }
 export type WikiProposalMode = "create" | "update";
 export type WikiProposalStatus =
