@@ -4685,21 +4685,17 @@ lock is a hard `deferred` carrying `sectionSkipped`, which withholds the sweeper
 evidence stamp — an ordinary `deferred` means "the commit path ran and the loop
 chose to wait", and this one means nothing ran at all.
 
-`applyWikiProposal` and `writePlanQueue` route through `runWikiWriteExclusive`
-but NOT through `writeWikiPage`, so they take the in-process queue and **not** the
-file lock. Stated rather than fixed, with the justification corrected:
+`applyWikiProposal` and undo take both, through `runWikiWriteLocked`. After 15 s
+of a busy lock they write anyway, with a warning: their outcomes have no `locked`
+variant, and mapping the wait onto `error` would flip the row to a TERMINAL state.
+The writers that take the in-process queue and **not** the file lock:
 
 - `writePlanQueue` is genuinely SAFE — it writes `plans/queue.yaml`, which is not
   a page and carries no frontmatter, so the stamper will never touch it.
-- `applyWikiProposal` is NOT. Its update mode rewrites an EXISTING page, which is
-  exactly what the stamper appends to; the earlier claim that "the stamper only
-  ever appends frontmatter to a page that already exists" describes the race
-  rather than excluding it. The decision to leave it unlocked still stands,
-  because its outcome union has no `locked` variant and mapping a 2 s contention
-  onto `error` flips the proposal row to a TERMINAL state — a worse failure than
-  the narrow race. **The residual is a lost apply or a lost stamp** on a page
-  being applied and stamped in the same instant. Adding the lock means adding the
-  variant and its route mapping first.
+- A group apply (lint, Stale check) and a group Dismiss's settle are NOT: a group
+  rewrites EXISTING pages, which is exactly what the stamper appends to. **The
+  residual is a lost edit or a lost stamp** on a page being applied and stamped in
+  the same instant.
 
 **A read-only INSTANCE does not hold this lock at all** — on the mini
 (`MUNINN_WIKI_READONLY=1`) `writeWikiPage` refuses at its `forbidden` guard,

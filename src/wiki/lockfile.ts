@@ -139,7 +139,8 @@ export interface WikiLockOwner {
   host: string;
   /** What this holder is doing, as the holder spells it: `page-write:<log kind>`
    *  (`page-write.ts`), `sync-local-section` (`sync/run.ts`), `work-map`,
-   *  `gardener-apply` or `gardener-undo`. Written for an
+   *  `gardener-apply`, `gardener-undo` or `stale-handoff-ff`
+   *  (`scripts/wiki-stale-handoff.ts`). Written for an
    *  operator reading the file, so it names the SECTION being held, not the one
    *  git command inside it that the lock exists for. */
   op: string;

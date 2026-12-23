@@ -1,10 +1,10 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { rm, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { testTempDir } from "../test/temp-dir.ts";
-import { takeWikiWriteLock, WIKI_LOCK_BASENAME } from "./lockfile.ts";
+import { takeWikiWriteLock, WIKI_LOCK_BASENAME, WIKI_LOCK_STALE_MS } from "./lockfile.ts";
 import { __resetWikiWriteQueueForTest, runWikiWriteExclusive, runWikiWriteLocked } from "./queue.ts";
 
 let root = "";
@@ -33,17 +33,38 @@ test("the lock file is taken inside the queue, not while waiting for it", async 
   expect(await second).toBe(true);
 });
 
-test("a lock others keep busy for longer than an abandoned one lives is passed by", async () => {
+/** A clock that only moves while `takeWikiWriteLock` sleeps. */
+async function onFakeClock(run: () => Promise<void>, whileAsleep: (now: Date) => Promise<void> = async () => {}) {
+  let now = Date.now();
+  const clock = spyOn(Date, "now").mockImplementation(() => now);
+  const sleep = spyOn(Bun, "sleep").mockImplementation((async (ms: number) => {
+    now += ms;
+    await whileAsleep(new Date(now));
+  }) as typeof Bun.sleep);
+  try {
+    await run();
+  } finally {
+    clock.mockRestore();
+    sleep.mockRestore();
+  }
+}
+
+test("a lock others keep busy is waited for past the age of an abandoned one, then passed by", async () => {
   const lock = await takeWikiWriteLock(root, { op: "other" });
   if (!lock.ok) throw new Error(lock.reason);
-  // Others take turns: the file is never old enough to be taken over.
-  const fresh = setInterval(() => void utimes(path.join(root, WIKI_LOCK_BASENAME), new Date(), new Date()), 1_000);
-  const start = Date.now();
-  try {
-    expect(await runWikiWriteLocked(root, "test", async () => "ran")).toBe("ran");
-  } finally {
-    clearInterval(fresh);
-  }
-  expect(Date.now() - start).toBeGreaterThan(10_000);
+  const file = path.join(root, WIKI_LOCK_BASENAME);
+  await onFakeClock(async () => {
+    const start = Date.now();
+    expect(await runWikiWriteLocked(root, "test", async () => Date.now() - start)).toBeGreaterThan(WIKI_LOCK_STALE_MS);
+  }, (now) => utimes(file, now, now)); // others take turns, so it never looks abandoned
   expect(held()).toBe(true); // theirs
-}, 30_000);
+});
+
+test("an abandoned lock is taken over, not passed by", async () => {
+  await Bun.write(path.join(root, WIKI_LOCK_BASENAME), "");
+  await onFakeClock(async () => {
+    const owner = () => Bun.file(path.join(root, WIKI_LOCK_BASENAME)).json();
+    expect(await runWikiWriteLocked(root, "test", owner)).toMatchObject({ op: "test" });
+  });
+  expect(held()).toBe(false);
+});

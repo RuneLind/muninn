@@ -1,4 +1,4 @@
-import { test, expect, describe, beforeEach, afterEach } from "bun:test";
+import { test, expect, describe, beforeEach, afterEach, spyOn } from "bun:test";
 import { rm, mkdir, writeFile, chmod, stat, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -380,11 +380,30 @@ test("a lock left in .git holds a commit up once, not once per removed page", as
   await git(repo, ["commit", "-q", "-m", "pages"]);
   for (const p of pages) await rm(path.join(wikiDir, p));
   await writeFile(path.join(repo, ".git/index.lock"), "");
-  const start = Date.now();
+  const sleep = spyOn(Bun, "sleep").mockResolvedValue(undefined);
   await commitWikiChange(wikiDir, pages, "gone", { push: false, deletions: pages });
-  expect(Date.now() - start).toBeLessThan(8_000);
+  const waits = sleep.mock.calls.length;
+  sleep.mockRestore();
+  expect(waits).toBe(20);
   await rm(base, { recursive: true, force: true });
-}, 30_000);
+});
+
+test("the wait for another git counts tries, so slow work of our own does not use it up", async () => {
+  const base = await testTempDir(path.join(tmpdir(), "commit-slow-"));
+  const { repo, wikiDir } = await makeRepo(base);
+  await writeFile(path.join(wikiDir, "concepts/Slow.md"), "x\n");
+  const lock = path.join(repo, ".git/index.lock");
+  await writeFile(lock, "");
+  let now = Date.now();
+  const clock = spyOn(Date, "now").mockImplementation(() => (now += 60_000));
+  let waits = 0;
+  const sleep = spyOn(Bun, "sleep").mockImplementation((async () => { if (++waits === 3) await rm(lock); }) as typeof Bun.sleep);
+  const result = await commitWikiChange(wikiDir, ["concepts/Slow.md"], "slow", { push: false });
+  clock.mockRestore();
+  sleep.mockRestore();
+  expect(result).toMatchObject({ committed: true });
+  await rm(base, { recursive: true, force: true });
+});
 
 test("committedPage reads a wiki in a subfolder of its repo, as of the last commit", async () => {
   const base = await testTempDir(path.join(tmpdir(), "commit-page-"));
