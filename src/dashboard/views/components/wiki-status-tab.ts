@@ -124,12 +124,12 @@ function rowHtml(r: StatusRow, view: StatusView, sweptAt: string | null, hrefFor
   );
 }
 
-/** The newest sweep failed: said beside «swept <date>», which is an older one's. */
+/** The newest finished sweep failed: said beside «swept <date>», which is an older one's. */
 function failedSweepHtml(body: StatusListBody): string {
   const f = body.lastFailure;
   if (!f) return "";
   const what = f.slept ? `did not finish: the machine slept through it` : `failed: ${f.error}${/[.!?]$/.test(f.error) ? "" : "."}`;
-  const text = `The newest sweep, ${f.startedAt}, ${what}${f.slept ? "." : ""}${body.sweptAt ? " The rows below are from the last good sweep." : ""}`;
+  const text = `The sweep of ${f.startedAt} ${what}${f.slept ? "." : ""}${body.sweptAt ? " The rows below are from the last good sweep." : ""}`;
   return `<div class="wiki-st-stale" role="status">${esc(text)}</div>`;
 }
 

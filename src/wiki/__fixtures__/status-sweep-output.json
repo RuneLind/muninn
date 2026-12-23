@@ -11,10 +11,10 @@
     "jiraDir": "/jira",
     "releases": {
       "example/app": "prod 26.338.1 (published 2026-12-04)",
-      "example/tool": "prod 1.0.0 (published 2026-11-01) · newest draft 2.0.0",
-      "example/lib": "no published release (prod state unknown)"
+      "example/lib": "no published release (prod state unknown)",
+      "example/tool": "prod 1.0.0 (published 2026-11-01) · newest draft 2.0.0"
     },
-    "pages": 14,
+    "pages": 15,
     "staleLimits": {
       "callMs": 8000,
       "totalMs": 20000
@@ -41,6 +41,10 @@
       "warnings": [
         "example/lib has no published release among the newest 41 and is not in prGrammar.noProd: its merged PRs read «?» for prod"
       ]
+    },
+    "prLookups": {
+      "made": 13,
+      "answered": 9
     },
     "facts": {
       "file": "/wiki/.wiki-facts.json",
@@ -105,6 +109,7 @@
         }
       ],
       "prs": [],
+      "failedLookups": [],
       "untracked": [],
       "drafts": [],
       "code": null,
@@ -176,6 +181,7 @@
           "assumed": false
         }
       ],
+      "failedLookups": [],
       "untracked": [
         {
           "repo": "example/app",
@@ -256,6 +262,7 @@
       "contentHash": "267c635ed967159bc6f16caa4a97c19c6d8f536e9ff77cd0ec00feaf5070864f",
       "jira": [],
       "prs": [],
+      "failedLookups": [],
       "untracked": [],
       "drafts": [],
       "code": null,
@@ -345,6 +352,7 @@
         }
       ],
       "prs": [],
+      "failedLookups": [],
       "untracked": [],
       "drafts": [],
       "code": null,
@@ -417,6 +425,7 @@
           "assumed": false
         }
       ],
+      "failedLookups": [],
       "untracked": [],
       "drafts": [],
       "code": null,
@@ -491,6 +500,7 @@
           "assumed": false
         }
       ],
+      "failedLookups": [],
       "untracked": [],
       "drafts": [],
       "code": null,
@@ -569,6 +579,7 @@
         }
       ],
       "prs": [],
+      "failedLookups": [],
       "untracked": [],
       "drafts": [],
       "code": null,
@@ -624,6 +635,7 @@
           "assumed": false
         }
       ],
+      "failedLookups": [],
       "untracked": [],
       "drafts": [],
       "code": null,
@@ -674,6 +686,7 @@
         }
       ],
       "prs": [],
+      "failedLookups": [],
       "untracked": [],
       "drafts": [],
       "code": null,
@@ -716,6 +729,7 @@
         }
       ],
       "prs": [],
+      "failedLookups": [],
       "untracked": [],
       "drafts": [],
       "code": {
@@ -762,6 +776,7 @@
         }
       ],
       "prs": [],
+      "failedLookups": [],
       "untracked": [],
       "drafts": [],
       "code": {
@@ -829,6 +844,7 @@
         }
       ],
       "prs": [],
+      "failedLookups": [],
       "untracked": [],
       "drafts": [
         {
@@ -887,6 +903,7 @@
         }
       ],
       "prs": [],
+      "failedLookups": [],
       "untracked": [],
       "drafts": [],
       "code": null,
@@ -905,6 +922,35 @@
           "says": null
         }
       ]
+    },
+    {
+      "page": "plans/bare-lookup-fails.mdx",
+      "title": "Bare lookup fails",
+      "plan_status": "in-flight",
+      "status_date": "2026-12-01",
+      "status_note": "app #22 er i prod",
+      "contentHash": "d89a1051800c8e5d2b6cdbf8117189fa02c1eee8afde62e1082ce68175a8ee15",
+      "jira": [],
+      "prs": [],
+      "failedLookups": [
+        {
+          "id": "example/app#121",
+          "failure": "gh pr view failed: fake gh: example/app#121 failed"
+        },
+        {
+          "id": "example/app#22",
+          "failure": "gh pr view failed: fake gh: example/app#22 failed"
+        }
+      ],
+      "untracked": [],
+      "drafts": [],
+      "code": null,
+      "answers": [],
+      "stale": {
+        "row": null,
+        "flags": []
+      },
+      "flags": []
     },
     {
       "page": "plans/lookups-fail.mdx",
@@ -985,6 +1031,20 @@
           "noRelease": false,
           "noProd": false,
           "assumed": false
+        }
+      ],
+      "failedLookups": [
+        {
+          "id": "example/app#16",
+          "failure": "gh pr view failed: fake gh: example/app#16 failed"
+        },
+        {
+          "id": "example/app#18",
+          "failure": "gh pr view failed: fake gh: example/app#18 failed"
+        },
+        {
+          "id": "example/app#19",
+          "failure": "compare sha1900000...26.338.1 in example/app failed"
         }
       ],
       "untracked": [],

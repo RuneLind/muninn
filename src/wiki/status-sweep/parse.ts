@@ -8,8 +8,8 @@
  * untracked PRs went unchecked. So is a run with a PR lookup GitHub failed to
  * answer (`lookup-failures.ts`); a ref that resolves to no PR, which every run
  * has, is an answer and does not count. A run where two or more lookups failed
- * and GitHub answered none is a failure: it knows nothing new, and keeping it
- * would replace the last good result.
+ * and GitHub answered about no PR (`meta.prLookups`, the script's own count) is
+ * a failure: it knows nothing new, and keeping it would replace the last good result.
  *
  * Output cut at runProc's cap (it ends with `RUN_PROC_TRUNCATED_MARKER`) is a
  * failure that says so, not «no JSON».
@@ -71,8 +71,14 @@ function lookupFailuresError(output: SweepOutput): { error: string | null; outag
   const n = unanswered.length;
   if (n === 0) return { error: null, outage: false };
   const first = `first ${unanswered[0]!.id}: ${firstLine(unanswered[0]!.failure) ?? "no message"}`;
+  // The script's own count (`meta.prLookups`); an older script has none, and its rows then show only part of what GitHub answered.
+  const counts = output.meta.prLookups;
+  const answeredNone =
+    isObject(counts) && typeof counts.answered === "number"
+      ? counts.answered === 0
+      : n === all.length && output.report.every((r) => [r.prs, r.untracked].every((l) => !Array.isArray(l) || l.length === 0));
   // One dead lookup alone never fails a run, also on a wiki whose pages name no other PR.
-  const outage = n > 1 && n === all.length && output.report.every((r) => !Array.isArray(r.prs) || r.prs.length === 0);
+  const outage = n > 1 && answeredNone;
   return { error: outage ? `GitHub answered none of the ${n} PR lookups, ${first}` : `${n} PR lookup${n === 1 ? "" : "s"} failed to answer, ${first}`, outage };
 }
 

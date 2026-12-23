@@ -16,6 +16,7 @@ import { nothingBehind } from "./nothing-behind.ts";
 import { contentHash } from "./page-hash.ts";
 import { __resetStatusSweepRunsForTest, startStatusSweepRun, type StatusSweepDeps } from "./run.ts";
 import { fileStatusSweepStore } from "./state.ts";
+import type { StatusSweepAttempt } from "./state.ts";
 import { lastFailureOf } from "./status-row.ts";
 import { statusFactsText } from "./status-facts.ts";
 
@@ -181,6 +182,20 @@ describe("a sweep with failed GitHub lookups", () => {
     expect(good.body.lastFailure).toBeUndefined();
     expect(down.body.lastFailure).toMatchObject({ slept: false, error: expect.stringContaining("GitHub answered none") });
     expect(lastFailureOf({ wiki: "w", attempts: [{ startedAt: NOW, finishedAt: NOW + 1, outcome: "failed", slept: true, pages: 1 }] })).toEqual({ startedAt: "2026-12-20 09:00", error: "no message", slept: true });
+  });
+
+  test("the newest finished sweep's failure stays on the tab past an aborted start, and a success or partial run after it hides it", async () => {
+    const at = (n: number, a: Partial<StatusSweepAttempt>): StatusSweepAttempt => ({ startedAt: NOW + n * 60_000, finishedAt: NOW + n * 60_000 + 1, outcome: "aborted", pages: 1, ...a });
+    const failed = at(0, { outcome: "failed", error: "boom" });
+    const shown = { startedAt: "2026-12-20 09:00", error: "boom", slept: false };
+    // A start in flight, or killed with no end, has no `finishedAt`; one a later run ended has.
+    const started = at(40, { finishedAt: undefined });
+    const ended = at(20, { error: "left running by an earlier boot; its process group was killed" });
+    const of = (...attempts: StatusSweepAttempt[]) => lastFailureOf({ wiki: "w", attempts });
+    expect(of(started, failed)).toEqual(shown);
+    expect(of(started, ended, failed)).toEqual(shown);
+    for (const outcome of ["success", "partial"] as const) expect([outcome, of(started, at(10, { outcome }), failed)]).toEqual([outcome, undefined]);
+    expect(of(started)).toBeUndefined();
   });
 
   test("the Discuss facts name the bare PR whose lookup failed, and do not say nothing is behind", async () => {

@@ -72,7 +72,7 @@ export interface StatusListBody {
   lineBehindOn: boolean;
   /** `meta.checkedAt` of the stored sweep ("YYYY-MM-DD HH:MM"), or null when there is none. */
   sweptAt: string | null;
-  /** The newest run, when it failed: the rows are then from an older one. */
+  /** The newest finished run, when it failed: the rows are then from an older one. */
   lastFailure?: StatusRunFailure;
   rows: StatusRow[];
 }
@@ -147,9 +147,10 @@ export function jiraCommentText(title: string, prs: readonly StatusPr[], jira: r
   return blocks.length ? `${title}\n\n${blocks.join("\n\n")}` : null;
 }
 
-/** The newest run's failure, or undefined when it did not fail (a run in flight included). */
+/** The newest finished run's failure, or undefined when it did not fail. An `aborted` attempt, which a run in
+ *  flight is too, says nothing about the rows and is skipped; the Sync tab reports it. */
 export function lastFailureOf(state: StatusSweepState | null): StatusRunFailure | undefined {
-  const a = state?.attempts[0];
+  const a = state?.attempts.find((x) => x.outcome !== "aborted");
   if (a?.outcome !== "failed") return undefined;
   return { startedAt: new Date(a.startedAt).toISOString().slice(0, 16).replace("T", " "), error: a.error ?? "no message", slept: a.slept === true };
 }

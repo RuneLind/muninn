@@ -3,7 +3,7 @@
  * in the `wiki` tool group, so `MUNINN_PROFILE=nais` drops both routes.
  *
  *  - `GET /api/wiki/status?wiki=` — `{ wiki, jiraOn, prodClaimOn, lineBehindOn, sweptAt, lastFailure?, rows }`
- *    (`StatusListBody`; `lastFailure`: the newest sweep, when it failed): one row per open plan by the index (`proposed`, `ready`,
+ *    (`StatusListBody`; `lastFailure`: the newest finished sweep, when it failed): one row per open plan by the index (`proposed`, `ready`,
  *    `in-flight`, `blocked`; `.md`/`.mdx`), each with its swept facts, its
  *    current half read from the page file now, its verdicts (`verdicts.ts`), the
  *    whole-file hash a write from the row sends, and the Copy Jira comment. File

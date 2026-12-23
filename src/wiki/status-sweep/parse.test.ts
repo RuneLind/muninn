@@ -16,6 +16,7 @@ import { firstLine, readSweepEnding, SWEEP_JSON_VERSION } from "./parse.ts";
 const clean = {
   ...fixture,
   meta: { ...fixture.meta, facts: { ...fixture.meta.facts, kept: [], missing: [], searchFailures: {} }, stale: { error: "muninn not reachable" } },
+  report: fixture.report.map((r) => ({ ...r, failedLookups: [] })),
 };
 const text = JSON.stringify(clean);
 
@@ -58,6 +59,25 @@ describe("readSweepEnding", () => {
     expect(readSweepEnding(facts({ searchFailures: { "TEST-9": "boom" } }), "", 1)).toMatchObject({ outcome: "partial", searchError: "1 PR search failed, first TEST-9: boom" });
     const missing = facts({ missing: [{ id: "o/r#1", failure: "gh pr view failed: GraphQL: Could not resolve to a PullRequest with the number of 1. (repository.pullRequest)" }], searchFailures: {} });
     expect(readSweepEnding(missing, "", 0)).toMatchObject({ outcome: "success", searchError: null, lookupError: null });
+  });
+
+  describe("two dead PR lookups are an outage only when GitHub answered about no PR", () => {
+    const dead = [1, 2].map((n) => ({ id: `o/r#${n}`, failure: "gh pr view failed: HTTP 502" }));
+    const { prLookups: _, ...oldMeta } = clean.meta;
+    const run = (meta: object, row: object = {}) =>
+      readSweepEnding(JSON.stringify({ ...clean, meta: { ...oldMeta, ...meta }, report: [{ page: "plans/a.mdx", prs: [], untracked: [], failedLookups: dead, ...row }] }), "", 0);
+    const none = "GitHub answered none of the 2 PR lookups, first o/r#1: gh pr view failed: HTTP 502";
+
+    test("by the script's own count, which holds answers no row shows", () => {
+      expect(run({ prLookups: { made: 3, answered: 1 } })).toMatchObject({ outcome: "partial", lookupError: "2 PR lookups failed to answer, first o/r#1: gh pr view failed: HTTP 502" });
+      expect(run({ prLookups: { made: 2, answered: 0 } })).toEqual({ outcome: "failed", error: none });
+    });
+
+    test("without that count, by the rows: a PR in `prs[]` or `untracked[]` is an answer", () => {
+      for (const bad of [{}, { prLookups: null }, { prLookups: { made: 2 } }]) expect(run(bad)).toEqual({ outcome: "failed", error: none });
+      expect(run({}, { untracked: [{ repo: "o/r", number: 3 }] }).outcome).toBe("partial");
+      expect(run({}, { prs: [{ repo: "o/r", number: 3 }] }).outcome).toBe("partial");
+    });
   });
 
   test("a PR that was read but whose release lookup failed is no failed PR lookup", () => {

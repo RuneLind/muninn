@@ -41,6 +41,7 @@ async function stub(dir: string, code: number, go?: string): Promise<string> {
 f.meta.facts.searchFailures = {};
 f.meta.facts.kept = [];
 f.meta.facts.missing = [];
+for (const r of f.report) r.failedLookups = [];
 f.meta.stale = { error: "muninn not reachable" };
 process.stdout.write(JSON.stringify(f));
 process.exit(${code});

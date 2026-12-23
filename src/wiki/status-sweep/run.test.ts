@@ -40,6 +40,7 @@ const HOUR = 60 * 60_000;
 const clean = {
   ...fixture,
   meta: { ...fixture.meta, facts: { ...fixture.meta.facts, kept: [], missing: [], searchFailures: {} }, stale: { error: "muninn not reachable" } },
+  report: fixture.report.map((r) => ({ ...r, failedLookups: [] })),
 };
 const OUT = JSON.stringify(clean);
 /** This process, as its start records name it. */
