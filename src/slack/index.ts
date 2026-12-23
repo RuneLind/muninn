@@ -11,7 +11,8 @@ import { getLog } from "../logging.ts";
 
 const log = getLog("bot", "slack");
 
-export async function createSlackApp(config: Config, botConfig: BotConfig): Promise<App> {
+/** `slackApiUrl` is for tests: another server than Slack's. */
+export async function createSlackApp(config: Config, botConfig: BotConfig, slackApiUrl?: string): Promise<App> {
   const bn = botConfig.name;
 
   const { trackThread, isTrackedThread } = createThreadTracker();
@@ -20,7 +21,12 @@ export async function createSlackApp(config: Config, botConfig: BotConfig): Prom
     token: botConfig.slackBotToken!,
     appToken: botConfig.slackAppToken!,
     socketMode: true,
+    deferInitialization: true,
+    ...(slackApiUrl ? { clientOptions: { slackApiUrl } } : {}),
   });
+  // Asks Slack who the bot is, and throws when the account is refused. Without it Bolt asks in its constructor, where
+  // nobody hears the refusal, and the socket connects all the same.
+  await app.init();
 
   const handleMessage = createSlackMessageHandler(config, botConfig);
 

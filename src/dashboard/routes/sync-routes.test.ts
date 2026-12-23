@@ -18,6 +18,7 @@ import { SYNC_QUIET_MS } from "../../sync/decide.ts";
 import { __resetForTest } from "../../wiki/commit.ts";
 import { __resetWikiWriteQueueForTest } from "../../wiki/queue.ts";
 import type { Config } from "../../config.ts";
+import { activityLog } from "../../observability/activity-log.ts";
 import type { WikiRegistryEntry } from "../../wiki/registry.ts";
 import { testTempDir } from "../../test/temp-dir.ts";
 
@@ -117,6 +118,26 @@ describe("sync routes", () => {
     __resetSyncReposForTest();
     expect((await (await app(wikis).request("/api/sync/status")).json()).unsynced).toEqual([]);
   });
+
+  test("a tick is an activity row when it did something or a repo's state changed, not every time", async () => {
+    const repo = await fixture();
+    process.env.SYNC_REPOS = `tide-notes=${repo}:plain`;
+    const rows = () => activityLog.getAll().filter((e) => e.text.startsWith("Repo sync: tide-notes")).length;
+    const tick = async () => {
+      expect((await app().request("/api/sync/run", { method: "POST" })).status).toBe(200);
+      return rows();
+    };
+    expect([await tick(), await tick()]).toEqual([0, 0]);
+    const other = path.join(base, "other");
+    await git(base, ["clone", "-q", path.join(base, "remote.git"), other]);
+    await git(other, ["-c", "user.email=b@b.c", "-c", "user.name=B", "commit", "-q", "--allow-empty", "-m", "elsewhere"]);
+    await git(other, ["push", "-q"]);
+    expect([await tick(), await tick()]).toEqual([1, 1]); // pulled, then nothing to do
+    await git(repo, ["checkout", "-q", "-b", "side"]);
+    expect([await tick(), await tick()]).toEqual([2, 2]); // paused, and still paused
+    await git(repo, ["checkout", "-q", "main"]);
+    expect([await tick(), await tick()]).toEqual([3, 3]); // well again
+  }, 30_000);
 
   test("a git that hangs in an uncovered wiki never parks the card poll or the tick", async () => {
     const repo = await fixture();

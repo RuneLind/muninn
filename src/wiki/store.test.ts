@@ -1216,6 +1216,7 @@ describe("buildWikiIndex", () => {
       expect(index.pages.some((p) => p.relPath === "blogs/Collide.html")).toBe(false);
       // resolve() points only at the .md winner.
       expect(index.resolve("collide")!.relPath).toBe("concepts/Collide.md");
+      await buildWikiIndex(root); // the same two losers: said already
     } finally {
       await reset();
     }
@@ -2003,9 +2004,11 @@ describe("buildWikiIndex — plan status fields", () => {
     let index: Awaited<ReturnType<typeof buildWikiIndex>>;
     try {
       index = await buildWikiIndex(root);
+      await buildWikiIndex(root);
     } finally {
       await reset();
     }
+    expect(records.filter((r) => r.level === "warning" && r.rawMessage.includes("plan-status"))).toHaveLength(1); // two builds
 
     for (const name of ["Feb 31", "Month 13", "All Nines", "Zeroes", "Day Zero", "Fake Leap"]) {
       expect(index.resolve(name)!.status_date).toBeUndefined();

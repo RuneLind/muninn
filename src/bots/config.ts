@@ -1,6 +1,7 @@
 import { readdirSync, existsSync, readFileSync, statSync, type Dirent } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { getLog } from "../logging.ts";
+import { changed } from "../utils/log-on-change.ts";
 import { parseHivemindConfig, type HivemindBotConfig } from "../hivemind/config.ts";
 import type { McpStatusConfig } from "../ai/mcp-status.ts";
 import type { HaikuBackend } from "../ai/haiku-direct.ts";
@@ -1088,16 +1089,18 @@ function discoverBotsInternal(opts: { requireTokens: boolean }): BotConfig[] {
     if (botSettings.baseUrl) configParts.push(`baseUrl: ${botSettings.baseUrl}`);
     const channelListening = botSettings.channelListening as ChannelListeningConfig | undefined;
 
-    log.info(
-      "Discovered bot \"{name}\" (platforms: {platforms}, " +
-        `telegram users: ${telegramAllowedUserIds.length}, slack users: ${slackAllowedUserIds.length}, ` +
-        `MCP: ${hasMcp ? "yes" : "no"}, ` +
-        `settings: ${hasSettings ? "yes" : "no"}, ` +
-        `config.json: ${hasConfigJson ? `yes (${configParts.join(", ") || "empty"})` : "no"}, ` +
-        `channelListening: ${channelListening?.enabled ? "yes" : "no"}, ` +
-        `dir: ${dir})`,
-      { botName: name, name, platforms: platforms.join("+") },
-    );
+    const found = `telegram users: ${telegramAllowedUserIds.length}, slack users: ${slackAllowedUserIds.length}, ` +
+      `MCP: ${hasMcp ? "yes" : "no"}, ` +
+      `settings: ${hasSettings ? "yes" : "no"}, ` +
+      `config.json: ${hasConfigJson ? `yes (${configParts.join(", ") || "empty"})` : "no"}, ` +
+      `channelListening: ${channelListening?.enabled ? "yes" : "no"}, ` +
+      `dir: ${dir}`;
+    // Bots are read again on many requests: one line per bot, and another when what it says changes.
+    if (changed(`bot:${dir}`, `${platforms.join("+")} ${found}`)) {
+      log.info(`Discovered bot "{name}" (platforms: {platforms}, ${found})`, {
+        botName: name, name, platforms: platforms.join("+"),
+      });
+    }
   }
 
   return bots;

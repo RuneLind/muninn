@@ -811,7 +811,7 @@ export async function assembleModelsOverview(
     }
     pipeline.push({
       job: `Watcher: ${w.name} · ${w.botName}`,
-      backend: "Claude CLI (Gmail MCP)",
+      backend: w.type === "email" ? "Claude CLI (Gmail MCP)" : "Claude CLI",
       model: {
         value: configModel ?? HAIKU_DEFAULT_MODEL,
         origin: configModel ? "config" : "default",

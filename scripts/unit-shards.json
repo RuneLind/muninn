@@ -29,6 +29,7 @@
       "src/bot/telegram-format.test.ts",
       "src/bot/topic-commands.test.ts",
       "src/slack/slack-format.test.ts",
+      "src/slack/connect.test.ts",
       "src/slack/message-fetcher.test.ts",
       "src/ai/agent-cwd.test.ts",
       "src/ai/snapshots.test.ts",

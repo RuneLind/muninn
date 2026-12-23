@@ -56,6 +56,29 @@ describe("resolveBotsDir", () => {
   });
 });
 
+test("a bot is logged when it is found and when its settings change, not on every read", async () => {
+  const root = tempBotsRoot("tidebot");
+  process.env.MUNINN_BOTS_DIR = root;
+  const lines: string[] = [];
+  await configure({
+    sinks: { capture: (r: LogRecord) => { if (r.rawMessage.toString().startsWith("Discovered bot")) lines.push(r.rawMessage.toString()); } },
+    loggers: [{ category: ["muninn"], sinks: ["capture"], lowestLevel: "debug" }],
+    reset: true,
+  });
+  try {
+    discoverAllBots();
+    discoverAllBots();
+    expect(lines).toHaveLength(1);
+    writeFileSync(join(root, "tidebot", "config.json"), JSON.stringify({ model: "invented-model" }));
+    discoverAllBots();
+    discoverAllBots();
+    expect(lines).toHaveLength(2);
+    expect(lines[1]).toContain("model: invented-model");
+  } finally {
+    await reset();
+  }
+});
+
 describe("resolveBotsDir REFUSES a value that would empty the roster", () => {
   /**
    * Both refusals fall back to the checkout's own `bots/`. Honouring either is a
