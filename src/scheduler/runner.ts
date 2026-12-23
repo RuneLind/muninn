@@ -14,11 +14,14 @@ import { runScheduledTasksFromList } from "./task-executor.ts";
 import { runGoalRemindersFromList, runGoalCheckinsFromList } from "./goal-runner.ts";
 import { maybeRefreshInterestProfile } from "./profile-refresh.ts";
 import { getLog } from "../logging.ts";
+import { watchSleep } from "../utils/slept.ts";
 
 const log = getLog("scheduler");
 
 const intervals = new Map<string, ReturnType<typeof setInterval>>();
 const tickRunning = new Map<string, boolean>();
+/** Per bot: how long the machine has slept since the bot's last tick started. */
+const sleptSinceTick = new Map<string, () => number | undefined>();
 // TICK_TIMEOUT_MS lives in ../watchers/timeout.ts — checkers derive completion budgets
 // from `min(watcher net, tick)` and importing it from here would close an import cycle.
 
@@ -92,6 +95,11 @@ export async function waitForPendingTicks(timeoutMs: number): Promise<void> {
 /** Exported for tests. */
 export async function runSchedulerTick(api: Api, config: Config, botConfig: BotConfig): Promise<void> {
   const botName = botConfig.name;
+  // Every tick starts a new count, an idle one too: the network is back a minute after a wake.
+  // The first tick has only its own count, from here on.
+  const sleptSinceThis = watchSleep();
+  const sleptSinceLast = sleptSinceTick.get(botName) ?? sleptSinceThis;
+  sleptSinceTick.set(botName, sleptSinceThis);
 
   // Check if there's anything to do before creating a trace. Watchers are the
   // most failure-prone component, so fold due-watcher presence into hasWork too —
@@ -108,7 +116,10 @@ export async function runSchedulerTick(api: Api, config: Config, botConfig: BotC
   // Only create a trace if something will actually run
   let t: Tracer | undefined;
   if (hasWork) {
-    t = new Tracer("scheduler_tick", { botName, platform: "scheduler" });
+    const sleptBeforeMs = sleptSinceLast(); // read here, so a sleep during the queries above is in it
+    t = new Tracer("scheduler_tick", {
+      botName, platform: "scheduler", attributes: sleptBeforeMs === undefined ? undefined : { sleptBeforeMs },
+    });
   }
 
   try {

@@ -190,7 +190,7 @@ Test files are co-located: `messages.test.ts`, `memories.test.ts`, `threads.test
 | `scheduled_tasks` | user_id, bot_name, schedule_hour/minute/days/interval_ms | Cron or interval scheduling |
 | `watchers` | user_id, bot_name, interval_ms, last_notified_ids | Background monitors with dedup |
 | `held_alerts` | bot_name, user_id, watcher_id, alert_id, claimed_at, sent_at, failed_at, placement | Watcher alerts waiting for a digest (migration 099), unique on (watcher_id, alert_id). Written by `runWatchers`, sent by `src/watchers/digest-sender.ts` |
-| `traces` | id, parent_id, name, attributes (JSONB) | Span hierarchy for request tracing |
+| `traces` | id, parent_id, name, attributes (JSONB) | Span hierarchy for request tracing. `sleptMs` in `attributes`: the machine slept that long while the span was open, which `duration_ms` leaves out. `sleptBeforeMs`: it slept before the span opened, since the bot's tick before (on a `scheduler_tick`; its first tick counts from its own start) or since its run began (on a step the tracer opened). Rows from before 2026-12-23 have neither |
 | `connectors` | id, name, connector_type, model, base_url, effort | Named AI connector configurations, unique on (type, model, base_url, effort) with NULLs as `''`. The boot seed (`ensureCopilotConnector`) and `scripts/seed-connectors.ts` insert only `WHERE NOT EXISTS` a row with the same type, model and base_url at ANY effort, so a user's effort on a seeded row does not grow a NULL-effort twin; a user can still create effort variants. `effort` (migration 084) overrides the bot's on a thread pinned to the connector; `thinking_max_tokens` is ignored on adaptive-thinking models |
 
 More on these and the tables not listed above:
