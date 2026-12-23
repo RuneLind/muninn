@@ -197,6 +197,7 @@
       "e2e/own-server.test.ts",
       "scripts/wiki-stale-handoff.test.ts",
       "db/postgres-connection.test.ts",
+      "src/tracing/run-outcome.test.ts",
       "src/utils/",
       "src/ai/tool-surface.test.ts",
       "src/ai/mcp-status.test.ts",

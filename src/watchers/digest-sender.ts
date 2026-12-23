@@ -66,7 +66,7 @@ export interface DigestStepResult {
   notices: number;
   /** Digests and notices that were due and did not get out. */
   failed: number;
-  /** The last failure's text. */
+  /** The failures' texts, one a line and each once: a later one must not hide an earlier. */
   error?: string;
 }
 
@@ -89,7 +89,8 @@ export async function sendDueDigests(api: Pick<Api, "sendMessage">, botConfig: B
 
 function countFailure(result: DigestStepResult, err: unknown): void {
   result.failed++;
-  result.error = errText(err);
+  const text = errText(err);
+  if (!result.error?.includes(text)) result.error = result.error ? `${result.error}\n${text}` : text;
 }
 
 async function dueOwners(botConfig: BotConfig, now: number): Promise<DueOwner[]> {

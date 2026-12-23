@@ -1,5 +1,6 @@
 import { getDb } from "./client.ts";
 import { assertRetentionWindow, deleteInBatches, type BatchedDeleteOption } from "./batched-delete.ts";
+import { runFailure, type FailedSpan, type RunFailure } from "../tracing/run-outcome.ts";
 
 // The work-unit child spans a scheduler tick mints directly under its root
 // (src/scheduler/runner.ts): task:<type>, watcher:<type>, goal_reminders,
@@ -9,6 +10,21 @@ import { assertRetentionWindow, deleteInBatches, type BatchedDeleteOption } from
 // sites alias the traces table as `us` so the fragment drops in unchanged.
 const workUnitNamePredicate = (sql: ReturnType<typeof getDb>) =>
   sql`(us.name LIKE 'watcher:%' OR us.name LIKE 'task:%' OR us.name IN ('goal_reminders', 'goal_checkins', 'alert_digests'))`;
+
+// A run is the root `t`; it counts as failed when any of its spans ended in an error. The /traces
+// number and its list of failed runs both use these two, so they cannot disagree.
+const failedInLastDay = (sql: ReturnType<typeof getDb>) =>
+  sql`(t.started_at > NOW() - INTERVAL '24 hours'
+       AND EXISTS (SELECT 1 FROM traces fe WHERE fe.trace_id = t.trace_id AND fe.status = 'error'))`;
+const failedSpans = (sql: ReturnType<typeof getDb>) => sql`(
+  SELECT jsonb_agg(jsonb_build_object(
+           'id', fs.id, 'parentId', fs.parent_id, 'name', fs.name,
+           'error', fs.attributes->>'error',
+           'sleptMs', fs.attributes->'sleptMs', 'sleptBeforeMs', fs.attributes->'sleptBeforeMs') ORDER BY fs.started_at, fs.name)
+  FROM traces fs WHERE fs.trace_id = t.trace_id AND fs.status = 'error') AS failed_spans`;
+
+const failureOf = (failed: FailedSpan[] | null, rootAttributes: unknown): RunFailure | null =>
+  runFailure(failed ?? [], (rootAttributes as { sleptBeforeMs?: unknown } | null)?.sleptBeforeMs);
 
 export interface SpanRow {
   id: string;
@@ -25,6 +41,8 @@ export interface SpanRow {
   durationMs: number | null;
   attributes: Record<string, unknown>;
   createdAt: number; // epoch ms
+  /** Only on a run in the list: what failed in it, itself or a step. */
+  failure?: RunFailure | null;
 }
 
 interface SaveSpanParams {
@@ -194,6 +212,8 @@ export async function getRecentTraces(
   offset = 0,
   botName?: string,
   name?: string,
+  /** Only the runs {@link getTraceStats} counts as failed: the last 24 hours. */
+  failedOnly = false,
 ): Promise<SpanRow[]> {
   const sql = getDb();
   const rows = await sql`
@@ -214,7 +234,8 @@ export async function getRecentTraces(
            q.quiet_skips,
            m.model_errors,
            m.model_calls,
-           u.work_units
+           u.work_units,
+           ${failedSpans(sql)}
     FROM traces t
     LEFT JOIN LATERAL (
       SELECT
@@ -358,16 +379,20 @@ export async function getRecentTraces(
             AND ${workUnitNamePredicate(sql)}
         )
       ))
+      AND ${failedOnly ? failedInLastDay(sql) : sql`TRUE`}
     ORDER BY t.started_at DESC
     LIMIT ${limit} OFFSET ${offset}
   `;
-  return rows.map(mapRow);
+  return rows.map((r) => ({ ...mapRow(r), failure: failureOf(r.failed_spans, r.attributes) }));
 }
 
 export interface TraceStats {
   totalTraces: number;
   avgDurationMs: number;
+  /** Runs that failed, or had a step that did. */
   errorCount: number;
+  /** How many of them only failed because the machine slept. */
+  sleptCount: number;
   byName: Record<string, { count: number; avgMs: number }>;
 }
 
@@ -375,12 +400,19 @@ export async function getTraceStats(botName?: string): Promise<TraceStats> {
   const sql = getDb();
 
   const [totals] = await sql`
-    SELECT COUNT(*) as total, AVG(duration_ms) as avg_ms,
-           COUNT(*) FILTER (WHERE status = 'error') as errors
+    SELECT COUNT(*) as total, AVG(duration_ms) as avg_ms
     FROM traces
     WHERE parent_id IS NULL
       AND (${botName ?? null}::text IS NULL OR bot_name = ${botName ?? null})
       AND started_at > NOW() - INTERVAL '24 hours'
+  `;
+
+  const failed = await sql`
+    SELECT t.attributes, ${failedSpans(sql)}
+    FROM traces t
+    WHERE t.parent_id IS NULL
+      AND (${botName ?? null}::text IS NULL OR t.bot_name = ${botName ?? null})
+      AND ${failedInLastDay(sql)}
   `;
 
   const byNameRows = await sql`
@@ -400,7 +432,8 @@ export async function getTraceStats(botName?: string): Promise<TraceStats> {
   return {
     totalTraces: Number(totals?.total ?? 0),
     avgDurationMs: Math.round(Number(totals?.avg_ms ?? 0)),
-    errorCount: Number(totals?.errors ?? 0),
+    errorCount: failed.length,
+    sleptCount: failed.filter((r) => failureOf(r.failed_spans, r.attributes)?.kind === "slept").length,
     byName,
   };
 }
