@@ -6,6 +6,7 @@
       "scripts/e2e-shards.test.ts",
       "scripts/preview-role.test.ts",
       "scripts/quiz-lint.test.ts",
+      "scripts/wiki-writing-count.test.ts",
       "scripts/quiz-confirm.test.ts",
       "src/test/mock-isolation.test.ts",
       "src/test/count-tests.test.ts",
@@ -61,6 +62,7 @@
       "src/chat/thread-connector.test.ts",
       "src/dashboard/routes/route-utils.test.ts",
       "src/dashboard/routes/wiki-stale-row-open.test.ts",
+      "src/dashboard/routes/wiki-decision-inbox-table.test.ts",
       "src/dashboard/routes/url-gate.test.ts",
       "src/dashboard/routes/tiktok-url.test.ts",
       "src/dashboard/routes/graph-wikilink.test.ts",
@@ -301,7 +303,8 @@
       "src/watchers/digest-sender.test.ts",
       "src/watchers/runner-held.test.ts",
       "src/watchers/item-mode.test.ts",
-      "src/dashboard/views/wiki-boot/wiki-effort-late-paint.test.ts"
+      "src/dashboard/views/wiki-boot/wiki-effort-late-paint.test.ts",
+      "src/dashboard/views/wiki-boot/wiki-question-picture.test.ts"
     ],
     [
       "unit-3",
