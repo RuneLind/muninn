@@ -712,9 +712,15 @@ export const INDEX_LOCK_STALE_MS = 3 * 60 * 1000;
  *  path whether or not it exists — the question is answered by `stat`, never by
  *  the exit code. */
 export async function gitPath(top: string, name: string): Promise<string | null> {
-  const r = await git(top, ["rev-parse", "--git-path", name]);
-  if (r.code !== 0 || !r.stdout) return null;
-  return path.isAbsolute(r.stdout) ? r.stdout : path.join(top, r.stdout);
+  return (await gitPaths(top, [name]))[0] ?? null;
+}
+
+/** {@link gitPath} for several names, in their order, with one git process: the
+ *  tree check runs before every wiki write. Empty when git fails. */
+async function gitPaths(top: string, names: readonly string[]): Promise<string[]> {
+  const r = await git(top, ["rev-parse", ...names.flatMap((n) => ["--git-path", n])]);
+  if (r.code !== 0 || !r.stdout) return [];
+  return r.stdout.split("\n").map((p) => (path.isAbsolute(p) ? p : path.join(top, p)));
 }
 
 export type Preflight =
@@ -772,13 +778,14 @@ const IN_PROGRESS_REMEDY: Record<(typeof IN_PROGRESS_GIT_ENTRIES)[number], strin
  * these states acts on the whole repo, whatever paths it stages.
  */
 export async function preflight(top: string, now: number): Promise<Preflight> {
-  for (const name of IN_PROGRESS_GIT_ENTRIES) {
-    const p = await gitPath(top, name);
+  const paths = await gitPaths(top, [...IN_PROGRESS_GIT_ENTRIES, "index.lock"]);
+  for (const [i, name] of IN_PROGRESS_GIT_ENTRIES.entries()) {
+    const p = paths[i];
     if (p && (await pathExists(p))) {
       return { kind: "blocked", reason: `a git operation is in progress (${name}) — ${IN_PROGRESS_REMEDY[name]}` };
     }
   }
-  const lock = await gitPath(top, "index.lock");
+  const lock = paths[IN_PROGRESS_GIT_ENTRIES.length];
   if (lock && (await pathExists(lock))) {
     let ageMs = 0;
     try {
