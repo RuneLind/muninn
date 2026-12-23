@@ -287,6 +287,80 @@ test("answered in another tab: a click counts only once that answer is on screen
   await sql!`DELETE FROM wiki_answers WHERE wiki = ${WIKI} AND question_id = 'O3'`;
 });
 
+/** The viewer's answer to O3 as another tab saves it: new, or the next version. */
+async function elsewhere(page: Page, body: string, edit?: { answerId: string; version: number }) {
+  const res = await page.request.post(`${BASE}/api/wiki/answers`, {
+    data: { wiki: WIKI, relPath: REL, questionId: "O3", choice: "A", body, ...(edit ? { answerId: edit.answerId, baseVersion: edit.version } : {}) },
+  });
+  expect(res.ok()).toBe(true);
+  return (await res.json()) as { answerId: string; version: number };
+}
+const versionsOfO3 = async () =>
+  (await sql!`SELECT version, choice, body FROM wiki_answers WHERE wiki = ${WIKI} AND question_id = 'O3' ORDER BY version`).map((r) => ({ ...r }));
+
+test("answered in another tab, and the answers do not load: Load again brings the answer, and the typed text is its edit", async ({ page }) => {
+  await sql!`DELETE FROM wiki_answers WHERE wiki = ${WIKI} AND question_id = 'O3'`;
+  await open(page);
+  const c = cardOf(page, "O3");
+  await pick(c, "B").click();
+  await c.locator("textarea.q-text").fill("before the frost");
+  await elsewhere(page, "in June");
+  await page.route("**/api/wiki/answers?**", (route) => route.abort(), { times: 1 });
+  await c.locator(".q-save").click();
+  await expect(c.locator(".q-retry")).toBeVisible();
+  await expectMarked(c, "B", "Your choice");
+  await c.locator(".q-retry").click();
+  await expect(c.locator("form.q-composer-edit")).toBeVisible();
+  await expect(c.locator(".q-answers")).toContainText("in June");
+  await expect(c.locator("textarea.q-text")).toHaveValue("before the frost");
+  await expect(c.locator(".q-msg")).toContainText("You already answered this question");
+  await expectMarked(c, "B", "Your choice");
+  await c.locator(".q-save").click();
+  await expectMarked(c, "B", "Your answer");
+  await expect(c.locator(".q-msg")).toHaveCount(0);
+  expect(await versionsOfO3()).toEqual([{ version: 1, choice: "A", body: "in June" }, { version: 2, choice: "B", body: "before the frost" }]);
+  await sql!`DELETE FROM wiki_answers WHERE wiki = ${WIKI} AND question_id = 'O3'`;
+});
+
+test("answered and changed in another tab: the version on screen is not the one a refused save names", async ({ page }) => {
+  await deleteRows();
+  await open(page);
+  const c = cardOf(page, "O3");
+  await pick(c, "B").click();
+  await c.locator("textarea.q-text").fill("before the frost");
+  const first = await elsewhere(page, "in June");
+  // O3's save waits on the way out while a save of O2 loads the answers.
+  let send!: () => void;
+  const sent = new Promise<void>((r) => (send = r));
+  await page.route("**/api/wiki/answers", async (route) => {
+    if (route.request().postDataJSON()?.questionId === "O3") await sent;
+    await route.continue();
+  });
+  await c.locator(".q-save").click();
+  await pick(cardOf(page, "O2"), "A").click();
+  await cardOf(page, "O2").locator(".q-save").click();
+  await expect(c.locator(".q-answers")).toContainText("in June");
+  await elsewhere(page, "in July", first);
+  let load!: () => void;
+  const loaded = new Promise<void>((r) => (load = r));
+  await page.route("**/api/wiki/answers?**", async (route) => { await loaded; await route.continue(); });
+  const refused = page.waitForResponse((r) => r.request().method() === "POST" && r.status() === 409);
+  const reload = page.waitForRequest((r) => r.method() === "GET" && r.url().includes("/api/wiki/answers?"));
+  send();
+  await refused;
+  await reload;
+  await expectMarked(c, "B", "Your choice");
+  await expect(c.locator(".q-save")).toBeDisabled();
+  await expect(c.locator(".q-save")).toHaveText("Saving …");
+  load();
+  await expect(c.locator(".q-answers")).toContainText("in July");
+  await expect(c.locator("textarea.q-text")).toHaveValue("before the frost");
+  await c.locator(".q-save").click();
+  await expectMarked(c, "B", "Your answer");
+  expect((await versionsOfO3()).map((v) => v.body)).toEqual(["in June", "in July", "before the frost"]);
+  await deleteRows();
+});
+
 test("the keyboard picks a box and keeps focus on it", async ({ page }) => {
   await open(page);
   const c = cardOf(page, "O3");
@@ -319,6 +393,24 @@ test("dragging over words in a box selects them and picks nothing; the next clic
   expect((await selected(page)).length).toBeGreaterThan(5);
   await expectMarked(c, null);
   await page.mouse.click(r.x + 40, y);
+  await expectMarked(c, "A", "Your choice");
+});
+
+test("a drag that ends outside the card is forgotten: a scripted click there picks", async ({ page }) => {
+  await open(page, WIKI, ".qt-live", REL_PIPES);
+  const c = cardOf(page, "O1");
+  const words = box(c, "A").locator(".qt-val").last();
+  await words.scrollIntoViewIfNeeded();
+  const r = (await words.boundingBox())!;
+  const under = (await c.boundingBox())!;
+  await page.mouse.move(r.x + 2, r.y + 8);
+  await page.mouse.down();
+  await page.mouse.move(r.x + 80, r.y + 8, { steps: 6 });
+  await page.mouse.move(under.x - 20, r.y + 8, { steps: 6 });
+  await page.mouse.up();
+  expect((await selected(page)).length).toBeGreaterThan(0);
+  await expectMarked(c, null);
+  await words.evaluate((el) => (el as HTMLElement).click());
   await expectMarked(c, "A", "Your choice");
 });
 

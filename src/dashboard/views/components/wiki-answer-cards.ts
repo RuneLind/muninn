@@ -102,10 +102,12 @@ interface CardUi {
   choice: string | null;
   body: string;
   sending: boolean;
-  /** The viewer's live answer a refused save named, not in the list yet: the
-   *  form stays as off as while the save was out, and the next load makes the
-   *  draft an edit of it ({@link adoptDraft}), or gives the form back. */
-  adopting: EditBase | null;
+  /** The viewer's live answer a refused save named, not on screen yet at that
+   *  version. The load that lists it makes the draft its edit
+   *  ({@link adoptDraft}), however many loads fail before it. While `waiting`
+   *  the form stays as off as while the save was out; a failed load gives it
+   *  back ({@link giveFormsBack}). `editing` is null meanwhile. */
+  adopting: (EditBase & { waiting: boolean }) | null;
   message: { text: string; kind: "error" | "warn"; retry?: boolean } | null;
   /** A 409 asked for the newer version: move `editing` onto it on the next load. */
   rebaseOnLoad: boolean;
@@ -268,7 +270,7 @@ async function loadAnswers(ctx: CardsCtx): Promise<LoadResult> {
   for (const ui of ctx.cards) {
     if (ui.message?.retry) ui.message = null;
     if (ui.rebaseOnLoad) rebaseEdit(ctx, ui);
-    if (ui.adopting) adoptDraft(ui, ui.adopting);
+    if (ui.adopting) adoptDraft(ctx, ui, ui.adopting);
     paint(ctx, ui);
   }
   notify(ctx);
@@ -284,21 +286,33 @@ function rebaseEdit(ctx: CardsCtx, ui: CardUi): void {
   ui.message = { text: ui.L.composer.conflict, kind: "warn" };
 }
 
-/** The draft becomes an edit of the viewer's live answer, text and choice kept. */
-function adoptDraft(ui: CardUi, existing: EditBase): void {
+/** The draft becomes an edit of the viewer's live answer, text and choice kept,
+ *  based on the version now on screen; a new answer's when that one is gone. */
+function adoptDraft(ctx: CardsCtx, ui: CardUi, named: EditBase): void {
   ui.adopting = null;
-  ui.editing = existing;
+  const listed = ctx.answers.find((a) => a.answerId === named.answerId);
+  if (!listed || listed.redacted) return carryDraft(ui, named.answerId);
+  ui.editing = { answerId: listed.answerId, version: listed.version };
   ui.carried = false;
   ui.carriedFrom = null;
   ui.message = { text: ui.L.composer.alreadyAnswered, kind: "warn" };
 }
 
-/** The load a refused save waited for brought no list: its draft is a new
- *  answer's again, with a Retry. */
+/** The answer the draft was an edit of is gone: it moves to the new-answer composer. */
+function carryDraft(ui: CardUi, from: string): void {
+  ui.editing = null;
+  ui.rebaseOnLoad = false;
+  ui.carried = true;
+  ui.carriedFrom = from;
+  ui.message = { text: ui.L.composer.editGone, kind: "warn" };
+}
+
+/** The load a refused save waited for brought no list: the form can be changed
+ *  again, with a Retry, and its draft is still owed to the answer named. */
 function giveFormsBack(ctx: CardsCtx): void {
   for (const ui of ctx.cards) {
-    if (!ui.adopting) continue;
-    ui.adopting = null;
+    if (!ui.adopting?.waiting) continue;
+    ui.adopting.waiting = false;
     ui.message = { text: `${ui.L.composer.alreadyAnswered} ${ui.L.composer.loadFailed}`, kind: "warn", retry: true };
     paint(ctx, ui, true);
   }
@@ -378,12 +392,16 @@ function restoreFocus(section: HTMLElement, mark: FocusMark | null): void {
 }
 
 /** The form cannot be changed: a save is out, or waits for the list after it. */
-const formBusy = (ui: CardUi) => ui.sending || ui.adopting !== null;
+const formBusy = (ui: CardUi) => ui.sending || ui.adopting?.waiting === true;
 
-/** The card shows its form: an edit, a carried draft, or a viewer with no
- *  answer yet, on an open card. */
+/** The form holds a draft whatever the list says: it stays, and no Edit is
+ *  offered, since one would put a saved text over it. */
+const holdsDraft = (ui: CardUi) => ui.editing !== null || ui.carried || ui.adopting !== null;
+
+/** The card shows its form: a draft it holds, or a viewer with no answer yet,
+ *  on an open card. */
 const formShown = (ui: CardUi, answers: readonly AnswerWire[]) =>
-  ui.server === "open" && (ui.editing !== null || ui.carried || !answers.some((a) => a.mine));
+  ui.server === "open" && (holdsDraft(ui) || !answers.some((a) => a.mine));
 
 /** Which answer the picture marks, in which words, and whether a click on a
  *  box changes the form: the form while it is shown, else the viewer's newest
@@ -460,11 +478,7 @@ function paint(ctx: CardsCtx, ui: CardUi, force = false): void {
   // never mid-save — the list is what says the answer is gone.
   const editingNow = ui.editing;
   if (editingNow && ctx.loaded && !ui.sending && !answers.some((a) => a.answerId === editingNow.answerId)) {
-    ui.editing = null;
-    ui.rebaseOnLoad = false;
-    ui.carried = true;
-    ui.carriedFrom = editingNow.answerId;
-    ui.message = { text: ui.L.composer.editGone, kind: "warn" };
+    carryDraft(ui, editingNow.answerId);
   }
   const key = JSON.stringify([answers, ui.editing, ui.sending, ui.message, ui.server, ui.redact]);
   if (!force && key === ui.paintedKey) return syncPicture(ctx, ui);
@@ -506,7 +520,7 @@ function renderCard(ui: CardUi, answers: AnswerWire[]): void {
   const items = answers
     .map(
       (a) =>
-        answerItemHtml(a, L, ui.lang, open && a.mine && !a.redacted && ui.editing === null && !ui.carried && !redactingNow(ui, a.answerId), ui.openLogs.has(a.answerId), {
+        answerItemHtml(a, L, ui.lang, open && a.mine && !a.redacted && !holdsDraft(ui) && !redactingNow(ui, a.answerId), ui.openLogs.has(a.answerId), {
           // Not beside its own open editor: one control per answer at a time.
           can: ui.canRedact && ui.editing?.answerId !== a.answerId,
           confirming: ui.redact?.answerId === a.answerId,
@@ -674,7 +688,22 @@ function wireCard(ctx: CardsCtx, ui: CardUi): void {
   );
   // Where the mouse went down for the next click; none behind a scripted click.
   let press: MouseEvent | null = null;
-  section.addEventListener("mousedown", (e) => { press = e; });
+  // A press ends anywhere on the page, or as a drag or a menu, which send no
+  // mouseup. Only one that ends in the card gets its click here, right after:
+  // that one is forgotten later, the rest at once (Chromium holds timers back
+  // after a mouseup).
+  const PRESS_ENDS = ["mouseup", "dragend", "contextmenu"];
+  const pressEnded = (e: Event) => {
+    const ended = press;
+    const forget = () => { if (press === ended) press = null; };
+    if (e.type === "mouseup" && section.contains(e.target as Node)) setTimeout(forget);
+    else forget();
+    for (const type of PRESS_ENDS) document.removeEventListener(type, pressEnded, true);
+  };
+  section.addEventListener("mousedown", (e) => {
+    press = e;
+    for (const type of PRESS_ENDS) document.addEventListener(type, pressEnded, true);
+  });
   section.addEventListener("click", (e) => {
     const dragged = press !== null && Math.hypot(e.clientX - press.clientX, e.clientY - press.clientY) > DRAG_PX;
     press = null;
@@ -757,6 +786,7 @@ function wireCard(ctx: CardsCtx, ui: CardUi): void {
 
 function resetDraft(ui: CardUi): void {
   ui.editing = null;
+  ui.adopting = null;
   ui.carried = false;
   ui.carriedFrom = null;
   ui.choice = null;
@@ -795,7 +825,7 @@ async function save(ctx: CardsCtx, ui: CardUi): Promise<void> {
   } catch {
     status = 0;
   }
-  // Every branch below repaints the card, or leaves the form off (`adopting`).
+  // Every branch below repaints the card.
   ui.sending = false;
   const { L } = ui;
   if (status >= 200 && status < 300) {
@@ -805,6 +835,8 @@ async function save(ctx: CardsCtx, ui: CardUi): Promise<void> {
       notify(ctx);
     }
     resetDraft(ui);
+    // A load that landed while the save was out may have left a line about the draft.
+    ui.message = null;
     const moveFocus = focusIsHereOrNowhere(ui);
     paint(ctx, ui, true);
     if (moveFocus) focusEdit(ui, saved?.answerId ?? base?.answerId ?? null);
@@ -816,15 +848,15 @@ async function save(ctx: CardsCtx, ui: CardUi): Promise<void> {
   } else if (!base && alreadyAnsweredOf(status, data)) {
     // The viewer already has a live answer to this question (another tab, or a
     // carried draft beside one): the draft becomes an edit of it, text and
-    // choice kept, based on the version the server named — so saving again is
-    // a deliberate replace, and a newer version since is a version_conflict.
-    // Until the list holds that answer there is nothing to show it as an edit
-    // of, so the form stays off: a click must not replace an answer unseen.
+    // choice kept, based on the version on screen, so saving again is a
+    // deliberate replace, and a newer version since is a version_conflict.
+    // While the list lacks that answer, or holds an older version of it, the
+    // form stays off: a save must not replace a text nobody has seen.
     const existing = alreadyAnsweredOf(status, data)!;
-    if (ctx.answers.some((a) => a.answerId === existing.answerId)) {
-      adoptDraft(ui, existing);
-      paint(ctx, ui, true);
-    } else ui.adopting = existing;
+    ui.editing = null;
+    ui.adopting = { ...existing, waiting: true };
+    if (ctx.answers.some((a) => a.answerId === existing.answerId && a.version >= existing.version)) adoptDraft(ctx, ui, existing);
+    paint(ctx, ui, true);
     await loadAnswers(ctx);
   } else if (isVersionConflict(status, data)) {
     // Keep the reader's text; show the newer answer above it on the next load

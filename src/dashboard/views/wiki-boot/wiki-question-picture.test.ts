@@ -6,10 +6,11 @@
  *
  * Own process: it installs happy-dom's globals.
  */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { GlobalWindow } from "happy-dom";
 import { questionRenderOptionsFor, renderWikiHtml } from "../../../wiki/render.ts";
 import type { AnswerWire } from "../components/wiki-answer-card-model.ts";
+import { questionLabels } from "../../../format/question-labels.ts";
 import { enhanceAnswerCards } from "../components/wiki-answer-cards.ts";
 
 const g = globalThis as unknown as Record<string, unknown>;
@@ -67,7 +68,8 @@ const savedAs = (over: Partial<AnswerWire> = {}) => {
   const { answerId, questionId, version, authorName, choice, body, createdAt, exported, redacted } = answer(over);
   return { answerId, questionId, version, authorName, choice, body, createdAt, exported, redacted, mine: true };
 };
-const alreadyAnswered = () => Response.json({ code: "already_answered", error: "x", answerId: "a1", version: 1 }, { status: 409 });
+const alreadyAnswered = (answerId: unknown = "a1", version = 1) =>
+  Response.json({ code: "already_answered", error: "x", answerId, version }, { status: 409 });
 
 interface Stub {
   /** The next answer lists, the last one kept; a status fails the load, a
@@ -87,9 +89,13 @@ async function mount(stub: Stub, opts: { closed?: boolean; answerable?: boolean;
   document.body.innerHTML = `<div id="wrap"><div class="wiki-article">${html}</div></div>`;
   const root = document.getElementById("wrap")!;
   const calls: string[] = [];
+  const posts: Record<string, unknown>[] = [];
   const fetchFn = (async (url: string, init?: RequestInit) => {
     calls.push(`${init?.method ?? "GET"} ${url.split("?")[0]}`);
-    if (init?.method === "POST") return stub.post!();
+    if (init?.method === "POST") {
+      posts.push(JSON.parse(String(init.body)));
+      return stub.post!();
+    }
     const next = await (stub.gets.length > 1 ? stub.gets.shift()! : stub.gets[0]!);
     if (typeof next === "number") return new Response("no", { status: next });
     return Response.json(next === "off" ? { answerable: false } : { answerable: true, answers: next });
@@ -98,7 +104,7 @@ async function mount(stub: Stub, opts: { closed?: boolean; answerable?: boolean;
   const $ = <T extends HTMLElement>(sel: string) => root.querySelector<T>(sel)!;
   const box = (letter: string) => $(`.qt-answer[data-qt-choice="${letter}"]`);
   return {
-    $, box, calls, handle, stub,
+    $, box, calls, posts, handle, stub,
     pick: (letter: string) => box(letter).querySelector<HTMLButtonElement>(".qt-pick")!,
     radio: (value: string) => $<HTMLInputElement>(`form.q-composer input[value="${value}"]`),
     /** `A Your choice live`: the marked box, its words, and if a click counts. */
@@ -173,6 +179,32 @@ describe("open, and the viewer has not answered: the picture is the form", () =>
     press(val("A"), 10, 60);
     val("A").click();
     expect(c.shows()).toBe("A Your choice live");
+    // Nor is one after a press that ended without a click in the card.
+    const ended: string[] = [];
+    // Only a mouseup in the card can have a click still to come: it takes a moment.
+    for (const [end, on] of [["mouseup", document.body], ["dragend", val("A")], ["contextmenu", val("A")], ["mouseup", c.$(".q-text")]] as const) {
+      c.pick("B").click();
+      val("A").dispatchEvent(new MouseEvent("mousedown", { bubbles: true, clientX: 10, clientY: 10, detail: 1 }));
+      on.dispatchEvent(new MouseEvent(end, { bubbles: true, clientX: 300, clientY: 10 }));
+      if (on === c.$(".q-text")) await settle();
+      val("A").click();
+      ended.push(`${end}: ${c.shows()}`);
+    }
+    expect(ended).toEqual(["mouseup", "dragend", "contextmenu", "mouseup"].map((end) => `${end}: A Your choice live`));
+    // The press's own click comes after its mouseup, and still knows the press.
+    c.pick("B").click();
+    val("A").dispatchEvent(new MouseEvent("mousedown", { bubbles: true, clientX: 10, clientY: 10, detail: 1 }));
+    val("A").dispatchEvent(new MouseEvent("mouseup", { bubbles: true, clientX: 60, clientY: 10, detail: 1 }));
+    val("A").dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 60, clientY: 10, detail: 1 }));
+    expect(c.shows()).toBe("B Your choice live");
+    // A press right after another one ended is not forgotten with it.
+    val("A").dispatchEvent(new MouseEvent("mousedown", { bubbles: true, clientX: 10, clientY: 10, detail: 1 }));
+    val("A").dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    val("A").dispatchEvent(new MouseEvent("mousedown", { bubbles: true, clientX: 10, clientY: 10, detail: 1 }));
+    await settle();
+    val("A").dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 60, clientY: 10, detail: 1 }));
+    expect(c.shows()).toBe("B Your choice live");
+    val("A").click();
     // Moved, but nothing in this box is selected.
     press(val("B"), 10, 60);
     expect(c.shows()).toBe("B Your choice live");
@@ -184,6 +216,19 @@ describe("open, and the viewer has not answered: the picture is the form", () =>
     press(c.pick("B"), 10, 60);
     expect(c.shows()).toBe("B Your choice live");
     document.getSelection()!.removeAllRanges();
+  });
+  test("a press leaves nothing listening on the page once it has ended", async () => {
+    const c = await mount({ gets: [[]] });
+    await settle();
+    const added = spyOn(document, "addEventListener");
+    const removed = spyOn(document, "removeEventListener");
+    c.box("A").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    document.body.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    expect(added.mock.calls.length).toBeGreaterThan(0);
+    // An earlier test's unfinished press may be ended here too.
+    expect(removed.mock.calls).toEqual(expect.arrayContaining(added.mock.calls));
+    added.mockRestore();
+    removed.mockRestore();
   });
   test("a click on an explained term, or on its explanation, picks nothing", async () => {
     const c = await mount({ gets: [[]] }, { extra: "\n<Glossary>\n\n- **Red:** a warm colour\n\n</Glossary>\n" });
@@ -297,7 +342,7 @@ describe("open, and the viewer has answered: the saved answer, and the form unde
   test("already answered in another tab: nothing moves until the reload, then the draft is an edit", async () => {
     let load!: (l: Loaded) => void;
     const theirs = answer({ answerId: "a9", mine: false });
-    const c = await mount({ gets: [[theirs], new Promise<Loaded>((r) => (load = r))], post: alreadyAnswered }, { canExport: true });
+    const c = await mount({ gets: [[theirs], new Promise<Loaded>((r) => (load = r))], post: () => alreadyAnswered() }, { canExport: true });
     await settle();
     c.pick("B").click();
     submit(c);
@@ -332,7 +377,7 @@ describe("open, and the viewer has answered: the saved answer, and the form unde
   });
   test("already answered, and the reload fails: the draft is the form again", async () => {
     for (const failed of [500, "off"] as const) {
-      const c = await mount({ gets: [[], failed], post: alreadyAnswered });
+      const c = await mount({ gets: [[], failed], post: () => alreadyAnswered() });
       await settle();
       c.pick("B").click();
       submit(c);
@@ -347,7 +392,7 @@ describe("open, and the viewer has answered: the saved answer, and the form unde
     for (const [last, id] of [[500, null], [[answer()], "a1"]] as const) {
       let load!: (l: Loaded) => void;
       let newer!: (l: Loaded) => void;
-      const c = await mount({ gets: [[], new Promise<Loaded>((r) => (load = r)), new Promise<Loaded>((r) => (newer = r))], post: alreadyAnswered });
+      const c = await mount({ gets: [[], new Promise<Loaded>((r) => (load = r)), new Promise<Loaded>((r) => (newer = r))], post: () => alreadyAnswered() });
       await settle();
       c.pick("B").click();
       submit(c);
@@ -377,6 +422,235 @@ describe("open, and the viewer has answered: the saved answer, and the form unde
     expect(post).toBe(2);
     expect(c.shows()).toBe("B Your choice live");
     expect(c.$("form.q-composer").getAttribute("data-answer-id")).toBe("a2");
+  });
+
+  describe("already answered: the draft waits for the answer it is about to replace, and is never lost", () => {
+    type Card = Awaited<ReturnType<typeof mount>>;
+    const L = questionLabels("en").composer;
+    const TEXT = "blue, by the gate";
+    const mine2 = (version: number, over: Partial<AnswerWire> = {}) => answer({ answerId: "a2", version, versionCount: version, body: `text ${version}`, createdAt: 2, ...over });
+    const type = (c: Card) => {
+      const t = c.$<HTMLTextAreaElement>("textarea.q-text");
+      t.value = TEXT;
+      t.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    /** Box and radio B, the typed words, the form (`edit a2`, `new`), Save, the line under the card. */
+    const view = (c: Card) => {
+      const form = c.$("form.q-composer");
+      if (!form) return `no form, ${c.shows()}`;
+      expect(c.$<HTMLTextAreaElement>("textarea.q-text").value).toBe(TEXT);
+      expect(c.radio("B").checked).toBe(true);
+      const id = form.getAttribute("data-answer-id");
+      const save = c.$<HTMLButtonElement>(".q-save");
+      expect(c.shows()).toBe(save.disabled ? "B Your choice" : "B Your choice live");
+      // Edit would put the saved text over the draft.
+      expect(c.$(".q-edit") === null).toBe(true);
+      return `${id ? `edit ${id}` : "new"}, ${save.textContent}`;
+    };
+    const line = (c: Card) => [c.$(".q-msg")?.firstChild?.textContent?.trim() ?? null, c.$(".q-retry") !== null];
+    const ADOPTED = [L.alreadyAnswered, false];
+    const FAILED = [`${L.alreadyAnswered} ${L.loadFailed}`, true];
+    const base = (c: Card) => {
+      const p = c.posts.at(-1)!;
+      expect([p.choice, p.body]).toEqual(["B", TEXT]);
+      return p.answerId === undefined ? "new" : `${p.answerId} v${p.baseVersion}`;
+    };
+    /** Press Save and say what the POST was based on. */
+    const saveBase = async (c: Card) => {
+      const n = c.posts.length;
+      submit(c);
+      await settle();
+      expect(c.posts).toHaveLength(n + 1);
+      return base(c);
+    };
+    const fresh = async (...gets: Stub["gets"]) => {
+      const c = await mount({ gets: [[], ...gets], post: () => alreadyAnswered("a2", 2) });
+      await settle();
+      c.pick("B").click();
+      type(c);
+      expect(await saveBase(c)).toBe("new");
+      return c;
+    };
+    /** A draft carried from the gone a1, on a card that lists the viewer's a2 v1. */
+    const beside = async (...gets: Stub["gets"]) => {
+      const c = await mount({ gets: [[answer(), mine2(1)], [mine2(1)], ...gets], post: () => Response.json({ code: "unknown_answer", error: "x" }, { status: 404 }) });
+      await settle();
+      c.$(".q-edit").click();
+      c.pick("B").click();
+      type(c);
+      expect(await saveBase(c)).toBe("a1 v1");
+      expect(view(c)).toBe("new, Save answer");
+      c.stub.post = () => alreadyAnswered("a2", 2);
+      expect(await saveBase(c)).toBe("new");
+      return c;
+    };
+    const held = () => {
+      let load!: (l: Loaded) => void;
+      return { list: new Promise<Loaded>((r) => (load = r)), load: async (l: Loaded) => (load(l), await settle()) };
+    };
+
+    test("listed at an older version: off until the reload, then an edit of what it lists", async () => {
+      for (const [listed, want] of [[2, "a2 v2"], [3, "a2 v3"]] as const) {
+        const h = held();
+        const c = await beside(h.list);
+        expect(view(c)).toBe("new, Saving …");
+        submit(c);
+        c.pick("A").click();
+        await settle();
+        expect([view(c), c.posts.length]).toEqual(["new, Saving …", 2]);
+        await h.load([mine2(listed)]);
+        expect([view(c), line(c)]).toEqual(["edit a2, Save change", ADOPTED]);
+        expect(await saveBase(c)).toBe(want);
+      }
+    });
+    test("listed at an older version, and the reload fails: a new answer's form until a load lists the newer one", async () => {
+      const c = await beside(500, [mine2(2)]);
+      expect([view(c), line(c)]).toEqual(["new, Save answer", FAILED]);
+      c.$(".q-retry").click();
+      await settle();
+      expect([view(c), line(c)]).toEqual(["edit a2, Save change", ADOPTED]);
+      expect(await saveBase(c)).toBe("a2 v2");
+    });
+    test("listed at the version named, or a newer one: an edit of what is on screen at once", async () => {
+      for (const listed of [2, 3]) {
+        const h = held();
+        const c = await fresh([], h.list);
+        // The list arrives while the next save is out.
+        let release!: (r: Response) => void;
+        c.stub.post = () => new Promise<Response>((r) => (release = r));
+        c.stub.gets = [[mine2(listed)], h.list];
+        submit(c);
+        await c.handle!.refresh();
+        release(alreadyAnswered("a2", 2));
+        await settle();
+        expect([view(c), line(c)]).toEqual(["edit a2, Save change", ADOPTED]);
+        c.stub.post = () => new Response("{}", { status: 500 });
+        expect(await saveBase(c)).toBe(`a2 v${listed}`);
+      }
+    });
+    test("listed older while the save was out: the form stays, off, and no Edit is offered", async () => {
+      const h = held();
+      let release!: (r: Response) => void;
+      const c = await mount({ gets: [[], [mine2(1)], h.list], post: () => new Promise<Response>((r) => (release = r)) });
+      await settle();
+      c.pick("B").click();
+      type(c);
+      submit(c);
+      await c.handle!.refresh();
+      release(alreadyAnswered("a2", 2));
+      await settle();
+      expect(view(c)).toBe("new, Saving …");
+      await h.load(500);
+      expect([view(c), line(c)]).toEqual(["new, Save answer", FAILED]);
+      c.stub.gets = [[mine2(2)]];
+      await c.handle!.refresh();
+      expect([view(c), line(c)]).toEqual(["edit a2, Save change", ADOPTED]);
+    });
+
+    test("the reload fails or is refused, the Retry too; the load that brings the answer makes the draft its edit", async () => {
+      for (const failed of [500, "off"] as const) {
+        for (const by of ["retry", "refresh"] as const) {
+          const c = await fresh(failed, failed, [mine2(2)]);
+          expect([view(c), line(c)]).toEqual(["new, Save answer", FAILED]);
+          c.$(".q-retry").click();
+          await settle();
+          expect([view(c), line(c)]).toEqual(["new, Save answer", FAILED]);
+          if (by === "retry") c.$(".q-retry").click();
+          else void c.handle!.refresh();
+          await settle();
+          expect([view(c), line(c)]).toEqual(["edit a2, Save change", ADOPTED]);
+          expect(await saveBase(c)).toBe("a2 v2");
+        }
+      }
+    });
+    test("saved again before that load: refused again, it waits again; stored, nothing is owed any more", async () => {
+      const h = held();
+      const c = await fresh(500, h.list);
+      expect(await saveBase(c)).toBe("new");
+      expect(view(c)).toBe("new, Saving …");
+      await h.load(500);
+      expect([view(c), line(c)]).toEqual(["new, Save answer", FAILED]);
+      // The other answer went meanwhile, so this one is stored.
+      const stored = { answerId: "a3", choice: "B", body: TEXT };
+      c.stub.post = () => Response.json(savedAs(stored), { status: 201 });
+      c.stub.gets = [[answer(stored)]];
+      expect(await saveBase(c)).toBe("new");
+      await c.handle!.refresh();
+      expect(c.$("form.q-composer") === null).toBe(true);
+      expect([c.shows(), line(c)]).toEqual(["B Your answer", [null, false]]);
+    });
+    test("the answer arrives while the next save is out: kept when that save fails, no line left when it is stored", async () => {
+      for (const stored of [false, true]) {
+        const c = await fresh(500, [mine2(2)]);
+        let release!: (r: Response) => void;
+        c.stub.post = () => new Promise<Response>((r) => (release = r));
+        submit(c);
+        await c.handle!.refresh();
+        release(stored ? Response.json(savedAs({ answerId: "a3", choice: "B", body: TEXT }), { status: 201 }) : new Response("{}", { status: 500 }));
+        await settle();
+        if (stored) expect([c.$("form.q-composer") === null, line(c)]).toEqual([true, [null, false]]);
+        else {
+          expect(view(c)).toBe("edit a2, Save change");
+          expect(await saveBase(c)).toBe("a2 v2");
+        }
+      }
+    });
+    test("the answer arrives while the next save is out, and that save names a newer version: it waits for that one", async () => {
+      const h = held();
+      const c = await fresh(500, [mine2(2)], h.list);
+      let release!: (r: Response) => void;
+      c.stub.post = () => new Promise<Response>((r) => (release = r));
+      submit(c);
+      await c.handle!.refresh();
+      release(alreadyAnswered("a2", 3));
+      await settle();
+      expect(view(c)).toBe("new, Saving …");
+      await h.load([mine2(3)]);
+      expect([view(c), line(c)]).toEqual(["edit a2, Save change", ADOPTED]);
+      c.stub.post = () => new Response("{}", { status: 500 });
+      expect(await saveBase(c)).toBe("a2 v3");
+    });
+    test("a load that fails after the form came back leaves the card's line alone", async () => {
+      const c = await fresh(500);
+      c.stub.post = () => Response.json({ code: "store_failed", error: "answer not saved" }, { status: 500 });
+      expect(await saveBase(c)).toBe("new");
+      const before = line(c);
+      expect(before).toEqual([expect.stringContaining("answer not saved"), false]);
+      await c.handle!.refresh();
+      expect(line(c)).toEqual(before);
+    });
+    test("Cancel drops the draft: a later load makes no edit", async () => {
+      const c = await beside(500, [mine2(2)]);
+      c.$(".q-cancel").click();
+      await c.handle!.refresh();
+      expect(c.$("form.q-composer") === null).toBe(true);
+      expect(c.shows()).toBe("A Your answer");
+    });
+    test("the answer is gone or redacted when the load comes: the draft is a new answer's", async () => {
+      for (const list of [[], [mine2(2, { redacted: true, choice: null, body: "" })]]) {
+        for (const gets of [[list], [500, list]] as Loaded[][]) {
+          const c = await fresh(...gets);
+          if (gets.length > 1) {
+            c.$(".q-retry").click();
+            await settle();
+          }
+          expect([view(c), line(c)]).toEqual(["new, Save answer", [L.editGone, false]]);
+          expect(await saveBase(c)).toBe("new");
+        }
+      }
+    });
+    test("an older load that fails or is refused late ends no wait: the newest one does", async () => {
+      for (const late of [500, "off"] as const) {
+        const first = held();
+        const newer = held();
+        const c = await fresh(first.list, newer.list);
+        void c.handle!.refresh();
+        await first.load(late);
+        expect([view(c), line(c)]).toEqual(["new, Saving …", [null, false]]);
+        await newer.load([mine2(2)]);
+        expect([view(c), line(c)]).toEqual(["edit a2, Save change", ADOPTED]);
+      }
+    });
   });
   test("an admin's redact takes the mark away", async () => {
     const c = await mount({ gets: [[answer()], [answer({ choice: null, redacted: true })]], post: () => Response.json({}) }, { canExport: true });
