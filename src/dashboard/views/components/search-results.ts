@@ -1,6 +1,7 @@
 /** Search page — result list with score bars, chunk expansion, and empty states */
 
 import { plainFactcheckText } from "../../../summaries/factcheck-callout.ts";
+import { searchRowFacts, searchRowTitle } from "./search-result-view.ts";
 
 export function searchResultsStyles(): string {
   return `
@@ -87,6 +88,11 @@ export function searchResultsStyles(): string {
       color: var(--text-secondary);
       margin-bottom: 4px;
     }
+    .result-facts {
+      color: var(--text-dim);
+      font-size: 12px;
+      margin-bottom: 4px;
+    }
     .result-links {
       display: flex;
       gap: 12px;
@@ -168,6 +174,7 @@ export function searchResultsStyles(): string {
       overflow: hidden;
     }
     .chunk-score-fill {
+      background: var(--accent);
       height: 100%;
       border-radius: 2px;
     }
@@ -257,6 +264,8 @@ export function searchResultsScript(): string {
     let searchResults = [];
     // A summary's written-back fact-check block is indexed too.
     var plainFactcheckText = ${plainFactcheckText.toString()};
+    var searchRowTitle = ${searchRowTitle.toString()};
+    var searchRowFacts = ${searchRowFacts.toString()};
 
     function highlightQuery(text, query) {
       if (!query || !text) return esc(text);
@@ -299,29 +308,14 @@ export function searchResultsScript(): string {
         '<div class="result-chunks">' + chunksHtml + '</div>';
     }
 
-    function renderResults(results, query) {
-      // Relevance: 0-1 scale, higher = better. Find min/max for relative bar width.
-      const scores = results.map(r => r.relevance).filter(s => s != null);
-
-      const minScore = Math.min(...scores);
-      const maxScore = Math.max(...scores);
-      const scoreRange = maxScore - minScore || 1;
-
+    // Without reranking, huginn's relevance is only the row's position in the list, so no score is shown.
+    function renderResults(results, query, scored) {
       const el = document.getElementById('results');
       el.innerHTML = results.map((r, i) => {
         const chunks = r.matchedChunks || [];
-        const bestScore = r.relevance != null ? r.relevance : null;
-
-        // Relative bar: higher relevance = wider bar
-        let barPct = 0;
-        let barClass = 'score-low';
-        if (bestScore !== null && scores.length > 1) {
-          barPct = Math.round(((bestScore - minScore) / scoreRange) * 100);
-          barClass = barPct >= 70 ? 'score-high' : barPct >= 40 ? 'score-medium' : 'score-low';
-        } else if (bestScore !== null) {
-          barPct = 100;
-          barClass = 'score-high';
-        }
+        const bestScore = scored && r.relevance != null ? r.relevance : null;
+        const barPct = Math.round((bestScore || 0) * 100);
+        const barClass = r.confidenceBand === 'high' ? 'score-high' : r.confidenceBand === 'medium' ? 'score-medium' : 'score-low';
 
         let bestChunkPreview = '';
         if (chunks.length > 0) {
@@ -339,20 +333,15 @@ export function searchResultsScript(): string {
         '</div>';
 
         const chunksHtml = chunks.map((c, ci) => {
-          let chunkBarPct = 0;
-          if (scores.length > 1) {
-            chunkBarPct = Math.round(((c.relevance - minScore) / scoreRange) * 100);
-          } else {
-            chunkBarPct = 100;
-          }
-          const chunkBarClass = chunkBarPct >= 70 ? 'score-high' : chunkBarPct >= 40 ? 'score-medium' : 'score-low';
           const headingBadge = c.heading
             ? '<span class="chunk-heading" title="' + esc(c.heading) + '">' + esc(c.heading) + '</span>'
             : '';
           return '<div class="chunk-card">' +
             '<div class="chunk-header">' +
-              '<span class="chunk-score">' + (c.relevance != null ? c.relevance.toFixed(3) : '—') + '</span>' +
-              '<div class="chunk-score-bar"><div class="chunk-score-fill ' + chunkBarClass + '" style="width:' + chunkBarPct + '%"></div></div>' +
+              (scored && c.relevance != null
+                ? '<span class="chunk-score">' + c.relevance.toFixed(3) + '</span>' +
+                  '<div class="chunk-score-bar"><div class="chunk-score-fill" style="width:' + Math.round(c.relevance * 100) + '%"></div></div>'
+                : '') +
               headingBadge +
               '<span class="chunk-label">chunk ' + (ci + 1) + '</span>' +
             '</div>' +
@@ -360,6 +349,7 @@ export function searchResultsScript(): string {
           '</div>';
         }).join('');
 
+        const facts = searchRowFacts(r);
         return '<div class="result-card" data-index="' + i + '">' +
           '<div class="result-header">' +
             (bestScore !== null
@@ -370,7 +360,8 @@ export function searchResultsScript(): string {
               '<span class="badge badge-collection">' + esc(r.collection) + '</span>' +
             '</div>' +
           '</div>' +
-          '<div class="result-title">' + esc(r.title || 'Untitled') + '</div>' +
+          '<div class="result-title">' + esc(searchRowTitle(r)) + '</div>' +
+          (facts.length > 0 ? '<div class="result-facts">' + facts.map(f => esc(f)).join(' · ') + '</div>' : '') +
           linksHtml +
           '<div class="result-summary">' + bestChunkPreview + '</div>' +
           (chunks.length > 0

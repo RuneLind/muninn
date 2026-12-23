@@ -57,8 +57,9 @@ export async function renderSearchPage(): Promise<string> {
     });
 
     // Init
-    checkApiHealth().then(ok => {
-      if (ok) loadCollections();
+    checkApiHealth().then(async ok => {
+      if (ok) await loadCollections();
+      if (location.search) searchFromAddress();
     });
   </script>
 </body>
