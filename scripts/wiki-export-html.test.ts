@@ -5,18 +5,26 @@
  * `wiki-export-html.browser.test.ts` (run by hand).
  */
 import { describe, expect, test } from "bun:test";
+import { rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { Window } from "happy-dom";
+import { answerItemHtml, type AnswerWire } from "../src/dashboard/views/components/wiki-answer-card-model.ts";
 import { articleHeadHtml } from "../src/dashboard/views/components/wiki-browser.ts";
 import { headDatesHtml } from "../src/dashboard/views/components/wiki-head-dates.ts";
+import { initAreas } from "../src/dashboard/views/components/wiki-areas-controller.ts";
 import { twinsHtml } from "../src/dashboard/views/components/wiki-quiet-header.ts";
-import type { WikiListing } from "../src/wiki/core/wiki-filter.ts";
+import type { WikiFilters, WikiListing } from "../src/wiki/core/wiki-filter.ts";
 import { linkCrossWikiPaths } from "../src/wiki/cross-wiki.ts";
 import { paintPageChains } from "../src/dashboard/views/components/wiki-page-chain.ts";
 import { lensCss } from "../src/dashboard/views/components/wiki-lens.ts";
 import { componentBlockCss, decisionViewsCss, pageChainCss } from "../src/format/component-styles.ts";
+import { questionLabels } from "../src/format/question-labels.ts";
+import { testTempDir } from "../src/test/temp-dir.ts";
 import { formatWebHtml } from "../src/web/web-format.ts";
 import { questionRenderOptionsFor, renderWikiHtml } from "../src/wiki/render.ts";
 import type { WikiPageMeta } from "../src/wiki/store.ts";
+import { AREAS_MAP_VERSION, type AreasMap } from "../src/wiki/work-map/areas-schema.ts";
+import { areasPageLine } from "../src/wiki/work-map/page-line.ts";
 import * as lib from "./wiki-export-html-lib.ts";
 import { buildStandaloneHtml, cleanExport, linkFate, selfCheck, sheetSources, type SheetLike } from "./wiki-export-html-lib.ts";
 
@@ -118,6 +126,80 @@ describe("cleanExport: reader chrome", () => {
     const { articleHtml } = cleanExport({ ...captured(), articleHtml: `<div class="wiki-article lens-all"><p>passage${mark} after</p></div>` });
     expect(articleHtml).not.toContain("explained");
     expect(articleHtml).toContain("passage after");
+  });
+});
+
+/** The head of a page on an areas wiki: a made-up map file through the reader's `areasPageLine` and `articleHeadHtml`. */
+async function areasHead(): Promise<string> {
+  const PAGE = "concepts/Invoice.md";
+  const map: AreasMap = {
+    version: AREAS_MAP_VERSION,
+    kind: "areas",
+    runAtMs: 2_000,
+    windows: { logDays: 45, jiraDays: 60 },
+    workWiki: { name: "work-wiki", runAtMs: 1_000 },
+    snapshotAt: null,
+    areas: [
+      {
+        id: "billing", name: "Billing", pages: [PAGE],
+        efforts: [{ id: "invoices", name: "Invoice rework", oneLine: "", state: "active", pages: [{ relPath: PAGE, via: ["sister"] }] }],
+        epics: [], issues: [], people: [], log: [],
+      },
+    ],
+    wholeWiki: [],
+    pageJira: { [PAGE]: [{ key: "DEMO-1", summary: "Made-up task", status: "Open", assignee: "Bo Byte" }] },
+    warnings: [],
+  };
+  const root = await testTempDir("muninn-export-areas-");
+  try {
+    await writeFile(join(root, ".work-map.json"), JSON.stringify(map));
+    const areas = await areasPageLine(root, PAGE);
+    initAreas({
+      WIKI: () => "demo", allPages: () => [], filters: {} as WikiFilters, withWiki: (u) => u, pageUrlByRelPath: (rel) => `/wiki?relPath=${rel}`,
+      currentStartUrl: () => "/wiki", applyPendingPages: () => {}, renderList: () => {}, registeredWikis: () => ["demo", "work-wiki"], goToStart: () => {},
+    });
+    const listing = { name: "Invoice", title: "T", type: "plan", plan_status: "in-flight", tags: [], aliases: [], relPath: PAGE, linkCount: 0, backlinkCount: 0 } as unknown as WikiListing;
+    return articleHeadHtml(listing, false, "no", undefined, areas ?? undefined);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+/** An open card with one answer, saved twice, as the reader's `renderCard` puts it there. */
+function answeredCard(): string {
+  const version = { authorName: "Bo Byte", choice: null, createdAt: 0, exported: false, redacted: false };
+  const answer: AnswerWire = {
+    ...version, version: 2, body: "The current text.", answerId: "a1", questionId: "O3", versionCount: 2, firstCreatedAt: 0, mine: true,
+    earlier: [{ ...version, version: 1, body: "The first draft." }],
+  };
+  const card = formatWebHtml('<Question id="O3">\n\nWhich one?\n\n</Question>', { reader: true, question: { questionsTo: [], language: "en", answerable: true } });
+  const item = answerItemHtml(answer, questionLabels("en"), "en", true);
+  return card.replace(/<\/section>/, `<div class="q-answers">${item}</div></section>`);
+}
+
+describe("cleanExport: reader-only lists", () => {
+  test("drops the areas line and its work list; the status line and «Om siden» stay", async () => {
+    const reader = await areasHead();
+    for (const part of ["data-page-areas", "data-page-work-list", "Invoice rework", "Made-up task", "Bo Byte"]) expect(reader).toContain(part);
+    const { headHtml } = cleanExport({ ...captured(), headHtml: reader });
+    const out = docOf(headHtml);
+    expect(out.querySelectorAll(".wiki-sl-areas, [data-page-areas]")).toHaveLength(0);
+    expect(out.querySelectorAll(".wiki-sl-work-list, [data-page-work-list]")).toHaveLength(0);
+    for (const text of ["Invoice rework", "DEMO-1", "Made-up task", "Bo Byte"]) expect(headHtml).not.toContain(text);
+    expect(out.querySelector(".wiki-status-line [data-plan-status]")).not.toBeNull();
+    expect(out.querySelector(".wiki-status-line > .wiki-about-btn")).not.toBeNull();
+    expect(out.querySelector("#wikiAboutPage")).not.toBeNull();
+  });
+
+  test("drops an answer's earlier versions; the current answer stays", () => {
+    const reader = answeredCard();
+    expect(reader).toContain("The first draft.");
+    const { articleHtml } = cleanExport({ ...captured(), articleHtml: `<div class="wiki-article lens-all">${reader}</div>` });
+    expect(articleHtml).not.toContain("q-log");
+    expect(articleHtml).not.toContain("The first draft.");
+    const answer = docOf(articleHtml).querySelector("section.question .q-answer");
+    expect(answer?.querySelector(".q-author")?.textContent).toBe("Bo Byte");
+    expect(answer?.querySelector(".q-answer-body")?.textContent).toBe("The current text.");
   });
 });
 
@@ -354,6 +436,14 @@ describe("selfCheck", () => {
     const origin = "https://muninn.team.example";
     expect(check(docOf(`<a href="${origin}/%77iki?wiki=mimir">a</a><img src="${origin}/plans/x.png">`), origin)).toHaveLength(2);
     expect(check(docOf('<a href="https://reader.team.example/wiki?wiki=mimir&amp;relPath=x.md">b</a>'), origin)).toEqual([]);
+  });
+
+  test("reports each reader-only list the cleanup missed, and passes a cleaned one", async () => {
+    const reader = `${await areasHead()}<div class="wiki-article">${answeredCard()}</div>`;
+    const listed = (html: string) => check(docOf(html)).filter((p) => p.includes("(reader-only: "));
+    expect(listed(reader)).toEqual(["<span> (reader-only: [data-page-areas])", "<div> (reader-only: [data-page-work-list])", "<div> (reader-only: .q-log-item)"]);
+    const cleaned = cleanExport({ ...captured(), headHtml: await areasHead(), articleHtml: `<div class="wiki-article">${answeredCard()}</div>` });
+    expect(check(docOf(cleaned.headHtml + cleaned.articleHtml))).toEqual([]);
   });
 
   // Elements and attributes that load, navigate or run something, none of which the

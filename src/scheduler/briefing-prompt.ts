@@ -5,6 +5,7 @@ import { getActiveGoals } from "../db/goals.ts";
 import { getScheduledTasksForUser } from "../db/scheduled-tasks.ts";
 import { getRecentAlerts } from "../db/messages.ts";
 import {
+  formatContextBlock,
   formatMemories,
   formatGoals,
   formatScheduledTasks,
@@ -69,26 +70,15 @@ export async function buildBriefingPrompt(
     "Formater svaret med standard markdown (**bold**, *italic*, lister). Hold det konsist men informativt.",
   ];
 
-  if (memories.length > 0) {
-    systemParts.push(formatMemories(memories));
-  }
+  // The fetched rows go in the user turn's `<context>` block, as in a chat turn.
+  const contextParts: string[] = [];
+  if (memories.length > 0) contextParts.push(formatMemories(memories));
+  if (goals.length > 0) contextParts.push(formatGoals(goals));
+  if (scheduledTasks.length > 0) contextParts.push(formatScheduledTasks(scheduledTasks));
+  if (alerts.length > 0) contextParts.push(formatAlerts(alerts));
 
-  if (goals.length > 0) {
-    systemParts.push(formatGoals(goals));
-  }
-
-  if (scheduledTasks.length > 0) {
-    systemParts.push(formatScheduledTasks(scheduledTasks));
-  }
-
-  if (alerts.length > 0) {
-    systemParts.push(formatAlerts(alerts));
-  }
-
-  // Build user prompt
-  const userPrompt = task.prompt
-    ? task.prompt
-    : `Generate my ${timeOfDay} briefing.`;
+  const request = task.prompt ? task.prompt : `Generate my ${timeOfDay} briefing.`;
+  const userPrompt = contextParts.length > 0 ? `${formatContextBlock(contextParts)}\n\n${request}` : request;
 
   const buildMs = performance.now() - t0;
 

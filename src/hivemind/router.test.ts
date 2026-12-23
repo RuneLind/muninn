@@ -466,8 +466,10 @@ describe("HivemindRouter autorespond (Phase 3)", () => {
     const chat = new ChatState();
     const sent = { calls: [] as { to: string; text: string }[], result: true };
     let processCalls = 0;
+    let skipExtractions: boolean | undefined;
     const stubProcess: StubProcessMessage = async (params) => {
       processCalls++;
+      skipExtractions = params.skipExtractions;
       // Simulate processMessage saving the assistant turn so the loop guard
       // sees it on subsequent runs.
       await saveMessage({
@@ -488,6 +490,7 @@ describe("HivemindRouter autorespond (Phase 3)", () => {
     await router.pendingAutorespond;
 
     expect(processCalls).toBe(1);
+    expect(skipExtractions).toBe(true); // a peer's words are not the owner's
     expect(sent.calls).toHaveLength(1);
     expect(sent.calls[0]!.to).toBe("auto-peer-1");
     expect(sent.calls[0]!.text).toBe("ack: index rebuild started");
@@ -768,9 +771,9 @@ describe("HivemindRouter auto-advance (Phase 6a — auto-fire orchestrate)", () 
   /** A processMessage stub that records its calls (the real bot would call
    *  delegate_task here; we just assert the turn was fired with the right prompt). */
   function makeStubProcess() {
-    const calls: Array<{ text: string; threadId?: string; skipUserSave?: boolean }> = [];
+    const calls: Array<{ text: string; threadId?: string; skipUserSave?: boolean; skipExtractions?: boolean }> = [];
     const fn: typeof ProcessMessageFn = async (params) => {
-      calls.push({ text: params.text, threadId: params.threadId, skipUserSave: params.skipUserSave });
+      calls.push({ text: params.text, threadId: params.threadId, skipUserSave: params.skipUserSave, skipExtractions: params.skipExtractions });
       return {
         responseText: "delegated orchestrate to the e2e agent",
         traceId: "t", durationMs: 1, inputTokens: 1, outputTokens: 1,
@@ -817,6 +820,7 @@ describe("HivemindRouter auto-advance (Phase 6a — auto-fire orchestrate)", () 
     expect(stub.calls[0]!.text).toContain("delegate_task");
     expect(stub.calls[0]!.text.toLowerCase()).toContain("orchestrate");
     expect(stub.calls[0]!.skipUserSave).toBe(true);
+    expect(stub.calls[0]!.skipExtractions).toBe(true);
     // The CAS claim moved the run past the gate.
     expect((await getDevRunById(run.id))!.status).toBe("verifying");
   });
@@ -934,10 +938,10 @@ describe("HivemindRouter auto-re-engage (Phase 6b — re-engage build on red)", 
   /** A processMessage stub that records its calls (the real bot would call
    *  delegate_task(role:"build") here). */
   function makeStubProcess() {
-    const calls: Array<{ text: string; threadId?: string; skipUserSave?: boolean; traceId?: string }> = [];
+    const calls: Array<{ text: string; threadId?: string; skipUserSave?: boolean; skipExtractions?: boolean; traceId?: string }> = [];
     const fn: typeof ProcessMessageFn = async (params) => {
       calls.push({
-        text: params.text, threadId: params.threadId, skipUserSave: params.skipUserSave,
+        text: params.text, threadId: params.threadId, skipUserSave: params.skipUserSave, skipExtractions: params.skipExtractions,
         traceId: params.tracer?.traceId,
       });
       return {
@@ -989,6 +993,7 @@ describe("HivemindRouter auto-re-engage (Phase 6b — re-engage build on red)", 
     expect(stub.calls[0]!.text).toContain(CI_URL); // failure context fed in
     expect(stub.calls[0]!.text).toContain("buildpeer"); // re-engage the same peer
     expect(stub.calls[0]!.skipUserSave).toBe(true);
+    expect(stub.calls[0]!.skipExtractions).toBe(true);
 
     const after = (await getDevRunById(run.id))!;
     expect(after.status).toBe("building"); // re-opened off red

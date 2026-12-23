@@ -6,6 +6,7 @@ import type { TraceContext } from "../tracing/index.ts";
 import type { ConnectorType } from "../bots/config.ts";
 import type { HaikuBackend } from "../ai/haiku-direct.ts";
 import { getLog } from "../logging.ts";
+import { neutralizePromptFence } from "../utils/prompt-fence.ts";
 
 const log = getLog("goals");
 
@@ -183,7 +184,7 @@ Worth detecting as NEW: explicit goals ("I need to finish X by Y"), commitments 
 NOT worth detecting: questions, requests for help, vague wishes, things the assistant is doing.
 
 Worth detecting as COMPLETED: user says a goal is done, finished, completed, shipped, or accomplished.
-${activeGoals ? `\nCurrently active goals:\n${activeGoals}\n` : "\nNo active goals.\n"}
+${activeGoals ? `\nCurrently active goals:\n${neutralizePromptFence(activeGoals)}\n` : "\nNo active goals.\n"}
 Respond with ONLY valid JSON (no markdown fences):
 {"action": "none"}
 or
@@ -194,10 +195,10 @@ or
 If there's a deadline, use ISO 8601${today ? `, resolving relative dates ("by Friday", "next week") against today's date, ${today} (Europe/Oslo)` : ""}. If no clear deadline, omit it.
 
 User said: """
-${userMessage}
+${neutralizePromptFence(userMessage)}
 """
 
 Assistant replied: """
-${assistantResponse}
+${neutralizePromptFence(assistantResponse)}
 """`;
 }

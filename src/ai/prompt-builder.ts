@@ -10,6 +10,7 @@ import type { RestrictedTools } from "../bots/config.ts";
 import { getRestrictedToolsForUser, buildToolRestrictionPrompt } from "./tool-restrictions.ts";
 import type { ConversationMessage, Goal, Memory, ScheduledTask, UserIdentity } from "../types.ts";
 import { COMPONENT_VOCABULARY_RULES } from "../research/answer.ts";
+import { neutralizeChatBlockTags, toPromptLine } from "../utils/prompt-fence.ts";
 
 export interface PromptBuildResult {
   systemPrompt: string;
@@ -44,6 +45,8 @@ export interface BuildPromptOptions {
    *  block so the bot may emit Callout/Verdict/etc. in chat. Caller sets this
    *  from `botConfig.componentAnswers`. */
   componentAnswersEnabled?: boolean;
+  /** Recent messages of the Slack channel or thread, for the `<context>` block. */
+  recentChannelMessages?: string[];
   /**
    * A system-prompt block that applies to THIS TURN ONLY.
    *
@@ -61,7 +64,7 @@ export const RESEARCH_KNOWLEDGE_NUDGE =
   "For multi-part or comparison questions (e.g. \"how does X differ from Y\", \"what triggers Z and W\"), prefer `research_knowledge` — it decomposes the question and searches each part. For simple single-topic lookups, use `search_knowledge`.";
 
 export async function buildPrompt(opts: BuildPromptOptions): Promise<PromptBuildResult> {
-  const { userId, currentMessage, persona, botName, restrictedTools, userIdentity, threadId, researchKnowledgeAvailable, componentAnswersEnabled, turnInstruction } = opts;
+  const { userId, currentMessage, persona, botName, restrictedTools, userIdentity, threadId, researchKnowledgeAvailable, componentAnswersEnabled, recentChannelMessages, turnInstruction } = opts;
   const t0 = performance.now();
   let dbHistoryMs = 0;
   let embeddingMs = 0;
@@ -108,9 +111,9 @@ export async function buildPrompt(opts: BuildPromptOptions): Promise<PromptBuild
 
   if (userIdentity) {
     const identity = typeof userIdentity === "string" ? { name: userIdentity } : userIdentity;
-    const lines = [`You are currently talking to: ${identity.name}`];
-    if (identity.displayName) lines.push(`- Display name: ${identity.displayName}`);
-    if (identity.title) lines.push(`- Title: ${identity.title}`);
+    const lines = [`You are currently talking to: ${toPromptLine(identity.name)}`];
+    if (identity.displayName) lines.push(`- Display name: ${toPromptLine(identity.displayName)}`);
+    if (identity.title) lines.push(`- Title: ${toPromptLine(identity.title)}`);
     systemParts.push(lines.join("\n"));
   }
 
@@ -125,6 +128,9 @@ export async function buildPrompt(opts: BuildPromptOptions): Promise<PromptBuild
   if (activeGoals.length > 0) contextParts.push(formatGoals(activeGoals));
   if (scheduledTasks.length > 0) contextParts.push(formatScheduledTasks(scheduledTasks));
   if (recentAlerts.length > 0) contextParts.push(formatAlerts(recentAlerts, DIGEST_CONTENT_MAX));
+  if (recentChannelMessages?.length) {
+    contextParts.push(`Recent messages in the channel/thread (for context):\n${recentChannelMessages.join("\n")}`);
+  }
 
   // Placed last so it sits closest to the user turn, where instruction-following
   // is best.
@@ -161,7 +167,7 @@ export async function buildPrompt(opts: BuildPromptOptions): Promise<PromptBuild
   // Tagged so the user's own words follow a clear boundary; the /traces prompt
   // modal splits the user turn on these tags too.
   if (contextParts.length > 0) {
-    userParts.push(`<context>\n${contextParts.join("\n\n")}\n</context>`);
+    userParts.push(formatContextBlock(contextParts));
   }
 
   userParts.push(currentMessage);
@@ -182,6 +188,11 @@ export async function buildPrompt(opts: BuildPromptOptions): Promise<PromptBuild
       goalDetails: activeGoals.map((g) => ({ id: g.id, title: g.title })),
     },
   };
+}
+
+/** The `<context>` block of a turn. Every row comes from elsewhere, so none may end the block. */
+export function formatContextBlock(parts: string[]): string {
+  return `<context>\n${neutralizeChatBlockTags(parts.join("\n\n"))}\n</context>`;
 }
 
 export function formatMemories(memories: Memory[]): string {
@@ -274,7 +285,7 @@ function formatConversationHistory(messages: ConversationMessage[]): string {
   const items = messages
     .map((m) => {
       const label = m.role === "user" && m.username ? `user/${m.username}` : m.role;
-      return `[${label}] ${m.text}`;
+      return neutralizeChatBlockTags(`[${label}] ${m.text}`);
     })
     .join("\n\n");
   return `<conversation_history>\n${items}\n</conversation_history>`;
