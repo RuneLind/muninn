@@ -75,10 +75,12 @@ export function searchFormStyles(): string {
 }
 
 export function searchFormHtml(): string {
+  // autocomplete="off": else Back puts an unsent draft over the address's search, and so does a reload in a browser that
+  // keeps form values. Back still brings one when the browser kept the whole page (its back-forward cache).
   return `
   <div class="search-area">
     <div class="search-input-row">
-      <input type="text" class="search-input" id="searchInput" placeholder="Search knowledge base... (vector similarity)" autofocus>
+      <input type="text" autocomplete="off" class="search-input" id="searchInput" placeholder="Search knowledge base... (vector similarity)" autofocus>
       <button class="search-btn" id="searchBtn" onclick="doSearch()">Search</button>
     </div>
   </div>
@@ -86,13 +88,13 @@ export function searchFormHtml(): string {
   <div class="filters">
     <div class="filter-group">
       <span class="filter-label">Collection:</span>
-      <select id="filterCollection">
+      <select id="filterCollection" autocomplete="off">
         <option value="">All collections</option>
       </select>
     </div>
     <div class="filter-group">
       <span class="filter-label">Results:</span>
-      <select id="filterLimit">
+      <select id="filterLimit" autocomplete="off">
         <option value="10" selected>10</option>
         <option value="25">25</option>
         <option value="50">50</option>
@@ -104,35 +106,113 @@ export function searchFormHtml(): string {
 
 export function searchFormScript(): string {
   return `
-    let apiAvailable = false;
+    let apiDown = false; // until the health check answers, a search is tried
 
     async function checkApiHealth() {
       try {
         const res = await fetch('/api/search/health');
         if (!res.ok) throw new Error('not ok');
-        apiAvailable = true;
+        apiDown = false;
         document.getElementById('errorBanner').classList.remove('visible');
-        document.getElementById('searchBtn').disabled = false;
-        return true;
+        showButton();
       } catch {
-        apiAvailable = false;
+        apiDown = true;
         document.getElementById('errorBanner').classList.add('visible');
-        document.getElementById('searchBtn').disabled = true;
-        return false;
+        showButton();
       }
     }
 
-    async function doSearch() {
-      const query = document.getElementById('searchInput').value.trim();
-      if (!query || !apiAvailable) return;
+    // The search lives in the address bar, so it survives a reload, a bookmark and Back.
+    // The form is a draft of the next one.
+    function addressSearch() {
+      const params = new URLSearchParams(location.search);
+      const limit = params.get('limit') || '';
+      return {
+        query: (params.get('q') || '').replace(/[\\r\\n]+/g, ' ').trim(), // a text field holds no line break
+        collection: params.get('collection') || '',
+        limit: ['25', '50'].includes(limit) ? limit : '10',
+      };
+    }
 
+    function formSearch() {
+      return {
+        query: document.getElementById('searchInput').value.trim(),
+        collection: document.getElementById('filterCollection').value,
+        limit: document.getElementById('filterLimit').value,
+      };
+    }
+
+    // One text per search, however an address happens to spell it.
+    function searchAddress(s) {
+      const params = new URLSearchParams({ q: s.query });
+      if (s.collection) params.set('collection', s.collection);
+      if (s.limit !== '10') params.set('limit', s.limit);
+      return '?' + params;
+    }
+
+    let running = null; // the newest search's AbortController; an older search changes nothing on the page
+
+    function showButton() {
       const btn = document.getElementById('searchBtn');
+      btn.disabled = apiDown || running !== null;
+      btn.textContent = running ? 'Searching...' : 'Search';
+    }
+
+    function startRun(next) {
+      if (running) running.abort();
+      running = next;
+      showButton();
+    }
+
+    // A value the list does not offer gets an option, so the search is the one the address names.
+    function selectValue(select, value) {
+      if (![...select.options].some(o => o.value === value)) select.add(new Option(value, value));
+      select.value = value;
+    }
+
+    const emptyResultsHtml = document.getElementById('results').innerHTML;
+
+    let shownAddress = searchAddress(addressSearch());
+
+    function searchFromAddress() {
+      const wanted = addressSearch();
+      shownAddress = searchAddress(wanted);
+      document.getElementById('searchInput').value = wanted.query;
+      selectValue(document.getElementById('filterCollection'), wanted.collection);
+      document.getElementById('filterLimit').value = wanted.limit;
+      updateStats(wanted.collection);
+      if (wanted.query) return runSearch(wanted);
+      startRun(null);
+      document.getElementById('results').innerHTML = emptyResultsHtml;
+      document.getElementById('resultCount').textContent = '';
+      document.getElementById('searchTiming').textContent = '';
+    }
+
+    // A # link fires popstate too, with the search unchanged.
+    window.addEventListener('popstate', () => {
+      if (searchAddress(addressSearch()) === shownAddress) return;
+      closeDocPanel(); // it belongs to the search the reader leaves
+      searchFromAddress();
+    });
+
+    function doSearch() {
+      const wanted = formSearch();
+      if (!wanted.query || apiDown) return;
+      const address = searchAddress(wanted);
+      if (address !== searchAddress(addressSearch())) history.pushState(null, '', address);
+      shownAddress = address;
+      closeDocPanel(); // it would hide the results
+      return runSearch(wanted);
+    }
+
+    async function runSearch({ query, collection, limit }) {
+      const run = new AbortController();
+      startRun(run);
+
       const resultsEl = document.getElementById('results');
       const countEl = document.getElementById('resultCount');
       const timingEl = document.getElementById('searchTiming');
 
-      btn.disabled = true;
-      btn.textContent = 'Searching...';
       resultsEl.innerHTML = '<div class="loading"><span class="spinner"></span>Searching knowledge base...</div>';
       countEl.textContent = '';
       timingEl.textContent = '';
@@ -140,14 +220,12 @@ export function searchFormScript(): string {
       const startTime = performance.now();
 
       try {
-        const params = new URLSearchParams();
-        params.set('q', query);
-        params.set('limit', document.getElementById('filterLimit').value);
-        const collection = document.getElementById('filterCollection').value;
+        const params = new URLSearchParams({ q: query, limit });
         if (collection) params.append('collection', collection);
 
-        const res = await fetch('/api/search/search?' + params);
+        const res = await fetch('/api/search/search?' + params, { signal: run.signal });
         const data = await res.json();
+        if (run !== running) return;
 
         if (!res.ok) {
           throw new Error(data.error || 'Search failed');
@@ -165,13 +243,15 @@ export function searchFormScript(): string {
         }
 
         countEl.textContent = searchResults.length + ' result' + (searchResults.length !== 1 ? 's' : '');
-        renderResults(searchResults, query);
+        // When huginn searched again in other words, it does not say whether those rows were reranked.
+        const scored = data.reranked !== false && !(data.corrective && data.corrective.rescueFired);
+        renderResults(searchResults, query, scored);
       } catch (err) {
+        if (run !== running) return;
         resultsEl.innerHTML = '<div class="empty">Search failed: ' + esc(err.message) + '</div>';
         countEl.textContent = '';
       } finally {
-        btn.disabled = false;
-        btn.textContent = 'Search';
+        if (run === running) startRun(null);
       }
     }
 

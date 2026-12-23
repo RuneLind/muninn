@@ -33,46 +33,35 @@ export function searchStatsHtml(): string {
 
 export function searchStatsScript(): string {
   return `
-    let allCollections = [];
+    let allCollections = null; // until the list has loaded
 
-    function updateStats(selectedName) {
-      const colLabel = document.getElementById('statCollectionsLabel');
+    function showStats(label, first, docs, chunks, embeddings) {
+      const text = (n) => n === null ? '-' : n.toLocaleString();
       const colValue = document.getElementById('statCollections');
-      if (!selectedName) {
-        // All collections — show totals
-        let totalDocs = 0, totalChunks = 0, totalEmbeddings = 0;
-        allCollections.forEach(c => {
-          totalDocs += c.document_count || 0;
-          totalChunks += c.chunk_count || 0;
-          totalEmbeddings += c.embedding_count || 0;
-        });
-        colLabel.textContent = 'Collections';
-        colValue.textContent = allCollections.length;
-        colValue.title = '';
-        colValue.classList.remove('text-value');
-        document.getElementById('statDocuments').textContent = totalDocs.toLocaleString();
-        document.getElementById('statChunks').textContent = totalChunks.toLocaleString();
-        document.getElementById('statEmbeddings').textContent = totalEmbeddings.toLocaleString();
-      } else {
-        const c = allCollections.find(x => x.name === selectedName);
-        if (!c) return;
-        // Show updated time in place of collection count
-        if (c.updatedTime) {
-          const d = new Date(c.updatedTime);
-          const relative = formatRelativeTime(d);
-          colLabel.textContent = 'Updated';
-          colValue.textContent = relative;
-          colValue.title = d.toLocaleString();
-          colValue.classList.add('text-value');
-        } else {
-          colLabel.textContent = 'Collection';
-          colValue.textContent = '1';
-          colValue.title = '';
-          colValue.classList.remove('text-value');
-        }
-        document.getElementById('statDocuments').textContent = (c.document_count || 0).toLocaleString();
-        document.getElementById('statChunks').textContent = (c.chunk_count || 0).toLocaleString();
-        document.getElementById('statEmbeddings').textContent = (c.embedding_count || 0).toLocaleString();
+      document.getElementById('statCollectionsLabel').textContent = label;
+      colValue.textContent = text(first);
+      colValue.title = '';
+      colValue.classList.remove('text-value');
+      document.getElementById('statDocuments').textContent = text(docs);
+      document.getElementById('statChunks').textContent = text(chunks);
+      document.getElementById('statEmbeddings').textContent = text(embeddings);
+    }
+
+    /** The numbers of one collection, or of all: dashes until the list has loaded and for a collection it does not have, 0 for a number it leaves out. */
+    function updateStats(selectedName) {
+      const label = selectedName ? 'Collection' : 'Collections';
+      const shown = allCollections && allCollections.filter(c => !selectedName || c.name === selectedName);
+      if (!shown || (selectedName && shown.length === 0)) return showStats(label, null, null, null, null);
+      const sum = (field) => shown.reduce((n, c) => n + (c[field] || 0), 0);
+      showStats(label, shown.length, sum('document_count'), sum('chunk_count'), sum('embedding_count'));
+      // One collection shows when it was updated in place of the count.
+      if (selectedName && shown[0].updatedTime) {
+        const d = new Date(shown[0].updatedTime);
+        const colValue = document.getElementById('statCollections');
+        document.getElementById('statCollectionsLabel').textContent = 'Updated';
+        colValue.textContent = formatRelativeTime(d);
+        colValue.title = d.toLocaleString();
+        colValue.classList.add('text-value');
       }
     }
 
@@ -96,22 +85,19 @@ export function searchStatsScript(): string {
         const data = await res.json();
         allCollections = data.collections || [];
 
-        updateStats('');
-
-        // Populate dropdown
+        // The address may have put a collection in the dropdown already: it gets its label, and stays selected.
         const select = document.getElementById('filterCollection');
         allCollections.forEach(c => {
-          const opt = document.createElement('option');
-          opt.value = c.name;
+          const opt = [...select.options].find(o => o.value === c.name) || new Option('', c.name);
           opt.textContent = c.name + ' (' + (c.document_count || 0) + ' docs)';
           select.appendChild(opt);
         });
-
-        // Update stats when collection changes
-        select.addEventListener('change', () => updateStats(select.value));
+        updateStats(select.value);
       } catch (e) {
         console.error('Failed to load collections', e);
       }
     }
+
+    document.getElementById('filterCollection').addEventListener('change', (e) => updateStats(e.target.value));
   `;
 }
