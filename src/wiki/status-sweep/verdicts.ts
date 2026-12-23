@@ -70,10 +70,17 @@
  * less (or in the future) → no. 5. Another verdict unknown → unknown, naming
  * it. 6. Else yes. Off and no do not hold it back.
  *
+ * Rule U, a failed PR lookup (`lookup-failures.ts`; a PR GitHub does not know is an answer, not a
+ * failure). It turns only a «no» into unknown, naming the PR, where that PR could have made it a
+ * yes: «Facts moved» always; «Jira is behind» with an own key not done; «A line is behind» where it
+ * is on; «Prod claim to check» where it is on and the swept note names the PR, also when only its
+ * release lookup failed. So Quiet is never yes on such a row, nor does it read «nothing behind».
+ *
  * Rule D, the current `status_date` (`statusDayOfPage`, `status-day.ts`: which
  * line it reads, then the value).
  */
 
+import { lookupKind, notCheckedPrs, rowLookupFailures } from "./lookup-failures.ts";
 import { CLOSABLE_PLAN_STATUSES } from "./open-statuses.ts";
 
 export const VERDICT_IDS = ["close-plan", "jira-done", "line-behind", "prod-claim", "jira-behind", "facts-moved", "pr-not-on-page", "quiet"] as const;
@@ -122,6 +129,8 @@ export interface RowVerdicts {
   verdicts: Verdict[];
   /** Verdicts a missing or unknown swept field kept from deciding. */
   unknown: Verdict[];
+  /** PRs (`owner/repo#n`) whose lookup failed in the sweep: the row is not checked against them. */
+  notChecked: string[];
   /** The content hash differs from the swept one: page-text verdicts are hidden. */
   pageChanged: boolean;
   /** The status note differs from the swept one, on a wiki with the prod claim on: that verdict is hidden. */
@@ -380,9 +389,30 @@ function quiet(cur: CurrentHalf, ctx: VerdictContext, others: ReadonlyMap<Verdic
   return { kind: "yes", reason: `in-flight, status_date ${cur.statusDate} is ${age} days old, and nothing else moved` };
 }
 
+const failedWords = (ids: readonly string[]) => {
+  const shown = ids.slice(0, 3).map(shortPrId).join(", ") + (ids.length > 3 ? ` and ${ids.length - 3} more` : "");
+  return ids.length === 1 ? `the lookup of ${shown} failed, so its state is not known` : `the lookups of ${shown} failed, so their state is not known`;
+};
+
+/** Rule U, for a verdict that decided «no» (so it is on): the unknown a failed lookup makes of it, or null. */
+function uncheckedNo(id: VerdictId, swept: Obj, notChecked: readonly string[]): Decision | null {
+  if (id === "prod-claim") {
+    const note = str(swept.status_note) ?? "";
+    const claimed = rowLookupFailures(swept).filter((f) => lookupKind(f.failure) !== "not-found" && new RegExp(`(?:#|/pull/)${f.id.split("#").pop()}(?!\\d)`).test(note));
+    if (!claimed.length) return null;
+    return { kind: "unknown", reason: `the status note names ${claimed.map((f) => shortPrId(f.id)).join(", ")}, whose lookup failed` };
+  }
+  if (!notChecked.length) return null;
+  const could =
+    id === "facts-moved" ||
+    id === "line-behind" ||
+    (id === "jira-behind" && ownRows(jiraRows(swept) ?? []).some((r) => !DONE_STATUSES.has(r.status ?? "")));
+  return could ? { kind: "unknown", reason: failedWords(notChecked) } : null;
+}
+
 /** One row's verdicts. `swept` is the stored sweep result's row for the page, or null when the page was not swept. */
 export function planVerdicts(swept: unknown, cur: CurrentHalf, ctx: VerdictContext): RowVerdicts {
-  if (!isObj(swept)) return { swept: false, verdicts: [], unknown: [], pageChanged: false, noteChanged: false };
+  if (!isObj(swept)) return { swept: false, verdicts: [], unknown: [], notChecked: [], pageChanged: false, noteChanged: false };
   const verdicts: Verdict[] = [];
   const unknown: Verdict[] = [];
   const take = (id: VerdictId, d: Decision) => {
@@ -390,7 +420,12 @@ export function planVerdicts(swept: unknown, cur: CurrentHalf, ctx: VerdictConte
     else if (d.kind === "unknown") unknown.push({ id, label: VERDICT_LABELS[id], reason: d.reason });
   };
   const others = new Map<VerdictId, Decision>();
-  for (const id of VERDICT_IDS) if (id !== "quiet") others.set(id, VERDICT_TABLE[id]({ swept, cur, ctx }));
+  const notChecked = notCheckedPrs(swept);
+  for (const id of VERDICT_IDS) {
+    if (id === "quiet") continue;
+    const d = VERDICT_TABLE[id]({ swept, cur, ctx });
+    others.set(id, (d.kind === "no" ? uncheckedNo(id, swept, notChecked) : null) ?? d);
+  }
   for (const [id, d] of others) take(id, d);
   take("quiet", quiet(cur, ctx, others));
   const before = str(swept.status_note);
@@ -398,6 +433,7 @@ export function planVerdicts(swept: unknown, cur: CurrentHalf, ctx: VerdictConte
     swept: true,
     verdicts,
     unknown,
+    notChecked,
     pageChanged: pageChanged(swept, cur) === true,
     // Only the prod claim reads the note, so a changed note is news only where that verdict is on.
     noteChanged: ctx.prodClaimOn && before !== null && (cur.statusNote ?? "") !== before,

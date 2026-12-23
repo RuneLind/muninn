@@ -2,8 +2,8 @@
  * The Your work card's Status tab (mimir plan `muninn-wiki-status-loop`, PR 3),
  * in the `wiki` tool group, so `MUNINN_PROFILE=nais` drops both routes.
  *
- *  - `GET /api/wiki/status?wiki=` — `{ wiki, jiraOn, prodClaimOn, lineBehindOn, sweptAt, rows }`
- *    (`StatusListBody`): one row per open plan by the index (`proposed`, `ready`,
+ *  - `GET /api/wiki/status?wiki=` — `{ wiki, jiraOn, prodClaimOn, lineBehindOn, sweptAt, lastFailure?, rows }`
+ *    (`StatusListBody`; `lastFailure`: the newest sweep, when it failed): one row per open plan by the index (`proposed`, `ready`,
  *    `in-flight`, `blocked`; `.md`/`.mdx`), each with its swept facts, its
  *    current half read from the page file now, its verdicts (`verdicts.ts`), the
  *    whole-file hash a write from the row sends, and the Copy Jira comment. File
@@ -47,8 +47,9 @@ import { getWikiRegistry } from "../../wiki/registry-memo.ts";
 import { resolveWikiRequest, type WikiRegistryEntry } from "../../wiki/registry.ts";
 import { seriesCommitterWarning, seriesSelfCommitBlocker, seriesUncommittedReason } from "../../wiki/series-committer.ts";
 import { statusSweepDepsFor } from "../../wiki/status-sweep/loop.ts";
-import { currentHalfOf, isStatusListPlan, wikiHasJira } from "../../wiki/status-sweep/status-facts.ts";
-import { sortStatusRows, statusRow, sweptAtOf, sweptRowFor, type StatusListBody } from "../../wiki/status-sweep/status-row.ts";
+import { currentHalfOf, isStatusListPlan, wikiHasJira, withFailedLookups } from "../../wiki/status-sweep/status-facts.ts";
+import type { StatusSweepState } from "../../wiki/status-sweep/state.ts";
+import { lastFailureOf, sortStatusRows, statusRow, sweptAtOf, sweptRowFor, type StatusListBody } from "../../wiki/status-sweep/status-row.ts";
 import { getWikiIndex, parseFrontmatter, readPlanStatus, type WikiIndex } from "../../wiki/store.ts";
 import { statusDayOfPage } from "../../wiki/status-sweep/status-day.ts";
 import { sweptWikiDirs } from "../../watchers/wiki-committer.ts";
@@ -78,6 +79,8 @@ export interface PlanStatusDeps {
   index: (root: string) => Promise<WikiIndex | null>;
   /** The stored sweep result for a wiki (`~/.muninn/status-sweep/<wiki>.json`), or null. */
   sweepResult: (wiki: string) => Promise<unknown>;
+  /** The sweep's attempts for a wiki, newest first, or null. */
+  sweepState: (wiki: string) => Promise<StatusSweepState | null>;
   /** `STATUS_PROD_CLAIM_WIKIS`. */
   prodClaimWikis: () => readonly string[];
   /** `STATUS_LINE_BEHIND_WIKIS`. */
@@ -106,6 +109,7 @@ export function realPlanStatusDeps(config: Config): PlanStatusDeps {
     registry: getWikiRegistry,
     index: (root) => getWikiIndex({ root }),
     sweepResult: (wiki) => statusSweepDepsFor(config).store.readResult(wiki),
+    sweepState: (wiki) => statusSweepDepsFor(config).store.read(wiki),
     prodClaimWikis: () => config.statusProdClaimWikis,
     lineBehindWikis: () => config.statusLineBehindWikis,
     readFile: io.readFile,
@@ -143,6 +147,7 @@ export async function statusListFor(entry: WikiRegistryEntry, deps: PlanStatusDe
   const index = await deps.index(entry.root);
   if (!index) return null;
   const result = await deps.sweepResult(entry.name);
+  const lastFailure = lastFailureOf(await deps.sweepState(entry.name));
   const jiraOn = wikiHasJira(index);
   const named = (list: readonly string[]) => list.some((w) => w.toLowerCase() === entry.name.toLowerCase());
   const prodClaimOn = named(deps.prodClaimWikis());
@@ -152,10 +157,10 @@ export async function statusListFor(entry: WikiRegistryEntry, deps: PlanStatusDe
   const rows = await Promise.all(
     pages.map(async (p) => {
       const text = await deps.readFile(path.join(entry.root, p.relPath));
-      return statusRow({ relPath: p.relPath, title: p.title }, currentHalfOf(text), sweptRowFor(result, p.relPath), ctx);
+      return statusRow({ relPath: p.relPath, title: p.title }, currentHalfOf(text), withFailedLookups(result, sweptRowFor(result, p.relPath), text, index.readerConfig?.prGrammar ?? null), ctx);
     }),
   );
-  return { wiki: entry.name, jiraOn, prodClaimOn, lineBehindOn, sweptAt: sweptAtOf(result), rows: sortStatusRows(rows) };
+  return { wiki: entry.name, jiraOn, prodClaimOn, lineBehindOn, sweptAt: sweptAtOf(result), ...(lastFailure ? { lastFailure } : {}), rows: sortStatusRows(rows) };
 }
 
 export function registerWikiPlanStatusRoutes(app: Hono, config: Config, depsFor: () => PlanStatusDeps = () => realPlanStatusDeps(config)): void {

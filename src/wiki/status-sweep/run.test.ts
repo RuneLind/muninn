@@ -35,11 +35,11 @@ import { fileStatusSweepStore, type StatusSweepAttempt, type StatusSweepState } 
 const NOW = 1_800_000_000_000;
 const HOUR = 60 * 60_000;
 /** The contract fixture pins every field, so its own run has a failed search
- *  (partial here) and a reachable muninn; the cases below start from a plain
+ *  and failed PR lookups (partial here), and a reachable muninn; the cases below start from a plain
  *  success with muninn unreachable. */
 const clean = {
   ...fixture,
-  meta: { ...fixture.meta, facts: { ...fixture.meta.facts, searchFailures: {} }, stale: { error: "muninn not reachable" } },
+  meta: { ...fixture.meta, facts: { ...fixture.meta.facts, kept: [], missing: [], searchFailures: {} }, stale: { error: "muninn not reachable" } },
 };
 const OUT = JSON.stringify(clean);
 /** This process, as its start records name it. */
@@ -72,6 +72,8 @@ function setup(over: Partial<StatusSweepDeps> = {}, answer: () => Promise<ProcRe
   const deps: StatusSweepDeps = {
     config: { bin: "/s/sweep.ts", wikis: ["mimir", "kode"], profile: "default", schedulerEnabled: true, hour: 5, port: 3010, host: undefined, jiraDir: null },
     now: () => clock,
+    // Always awake enough here; the two-minute wait is `loop-sleep.test.ts`'s.
+    awakeFor: () => Infinity,
     registry: () => registry,
     isReadonly: () => false,
     isReadonlyRoot: (root) => root === "/w/locked",

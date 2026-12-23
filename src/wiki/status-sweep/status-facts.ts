@@ -17,6 +17,7 @@ import { OPEN_PLAN_STATUSES } from "./open-statuses.ts";
 import { contentHash, decodedStatusNote } from "./page-hash.ts";
 import { searchFailuresError, SWEEP_JSON_VERSION } from "./parse.ts";
 import { statusDayOfPage } from "./status-day.ts";
+import { lookupKind, notCheckedPrs, onePerPr, rowLookupFailures, runLookupFailures, type LookupFailure, type LookupKind } from "./lookup-failures.ts";
 import { nothingBehind } from "./nothing-behind.ts";
 import { jiraSnapshotOf, statusRow, sweptAtOf, sweptRowFor, type StatusRow } from "./status-row.ts";
 import type { CurrentHalf, VerdictContext } from "./verdicts.ts";
@@ -116,12 +117,7 @@ function searchFailedKeys(swept: Obj): string[] {
   return flags.flatMap((f) => (isObj(f) && f.kind === "search-failed" && typeof f.key === "string" ? [clean(f.key, 40)] : []));
 }
 
-/** A failed lookup's kind: the PR or repo does not resolve on GitHub, the PR lookup failed to answer, or the PR was read and its release lookup failed. */
-type LookupKind = "not-found" | "no-answer" | "release";
-
-interface FailedLookup {
-  id: string;
-  failure: string;
+interface FailedLookup extends LookupFailure {
   kind: LookupKind;
   /** This page's row holds the PR (with a state). */
   inRow: boolean;
@@ -129,38 +125,40 @@ interface FailedLookup {
   onPage: boolean;
 }
 
-/** The run's failed lookups, each classified once; null when the result does not record them. Both lists
- *  (`missing`: no older facts entry, `kept`: one) read alike. Kind from the sweep's texts (`getPR`'s «gh pr view failed…»,
- *  `prodState`'s release list or compare, `lostMergeSha`'s merge commit lookup); an unrecognised text is «failed to answer». */
-function failedLookups(meta: unknown, rowIds: ReadonlySet<string>, pageIds: () => ReadonlySet<string>): FailedLookup[] | null {
-  const facts = isObj(meta) ? meta.facts : null;
-  if (!isObj(facts) || (!Array.isArray(facts.missing) && !Array.isArray(facts.kept))) return null;
-  const out = new Map<string, FailedLookup>();
-  for (const e of [...(Array.isArray(facts.missing) ? facts.missing : []), ...(Array.isArray(facts.kept) ? facts.kept : [])]) {
-    if (!isObj(e) || typeof e.id !== "string" || out.has(e.id)) continue;
-    const failure = typeof e.failure === "string" ? e.failure : "no message";
-    const kind: LookupKind = /^(release list for \S+|compare \S+ in \S+|merge commit lookup on \S+ in \S+) failed$/.test(failure)
-      ? "release"
-      : /^gh pr view failed\b[\s\S]*Could not resolve to a (PullRequest|Repository)\b/.test(failure) ? "not-found" : "no-answer";
-    out.set(e.id, { id: e.id, failure, kind, inRow: rowIds.has(e.id), onPage: false });
-  }
-  if (out.size) {
-    const named = pageIds();
-    for (const f of out.values()) f.onPage = named.has(f.id);
-  }
-  return [...out.values()];
+/** The run's failed lookups, each classified once, plus this row's own unanswered ones (a bare `#n` is only there);
+ *  null when the result records neither. */
+function failedLookups(meta: unknown, swept: Obj, rowIds: ReadonlySet<string>, pageIds: () => ReadonlySet<string>): FailedLookup[] | null {
+  const run = runLookupFailures(meta);
+  const unanswered = new Set(notCheckedPrs(swept));
+  if (!run && !Array.isArray(swept.failedLookups)) return null;
+  const all = onePerPr([...(run ?? []), ...rowLookupFailures(swept).filter((f) => unanswered.has(f.id))]);
+  if (!all.length) return [];
+  const named = pageIds();
+  return all.map((f) => ({ ...f, kind: lookupKind(f.failure), inRow: rowIds.has(f.id), onPage: named.has(f.id) || unanswered.has(f.id) }));
 }
 
 /** The PRs the page names, as the sweep reads them (`prRefs`, mirrored by `prMentions`): its body's
- *  forms but a bare `#n` (a failed one is not known to be the page's), plus frontmatter `prs:`. */
-function pagePrIds(text: string, grammar: PrGrammar | null): Set<string> {
+ *  forms, plus frontmatter `prs:`; a bare `#n`, not known to be the page's, only with `bare`. */
+function pagePrIds(text: string, grammar: PrGrammar | null, bare = false): Set<string> {
   const fm = parseFrontmatter(text) ?? {};
-  const ids = new Set(prMentions(stripFrontmatter(text), grammar, pageHomeRepo(fm)).filter((m) => m.form !== "bare").map((m) => m.id));
+  const ids = new Set(prMentions(stripFrontmatter(text), grammar, pageHomeRepo(fm)).filter((m) => bare || m.form !== "bare").map((m) => m.id));
   for (const p of [fm.prs ?? []].flat()) {
     const m = /^([\w.-]+\/[\w.-]+)#(\d+)$/.exec(String(p).trim());
     if (m) ids.add(`${m[1]}#${+m[2]!}`);
   }
   return ids;
+}
+
+/**
+ * The swept row with its failed lookups. A script that keeps none on the row gives only the run's
+ * list, so those are matched to the PRs the page names now, a bare `#n` included.
+ */
+export function withFailedLookups(result: unknown, swept: Obj | null, text: string | null, grammar: PrGrammar | null): Obj | null {
+  if (!swept || Array.isArray(swept.failedLookups) || text === null) return swept;
+  const run = runLookupFailures(isObj(result) ? result.meta : null)?.filter((f) => lookupKind(f.failure) !== "not-found");
+  if (!run?.length) return swept;
+  const ids = pagePrIds(text, grammar, true);
+  return { ...swept, failedLookups: run.filter((f) => ids.has(f.id)) };
 }
 
 /** «n <noun>s…, first id: failure» over one kind of the run's failed lookups. */
@@ -291,14 +289,14 @@ export function statusFactsText(input: StatusFactsInput): string {
     return boundStatusFacts(out.join("\n"));
   }
   const sweptAt = sweptAtOf(input.result);
-  const swept = sweptRowFor(input.result, input.relPath);
+  const swept = withFailedLookups(input.result, sweptRowFor(input.result, input.relPath), input.text, input.prGrammar ?? null);
   if (!swept) {
     out.push(`The stored sweep (as of ${sweptAtText(sweptAt)}) has no row for this page: it is not swept yet, so there are no PR, Jira or verdict facts.`);
     return boundStatusFacts(out.join("\n"));
   }
   const row = statusRow({ relPath: input.relPath, title: input.title }, cur, swept, input.ctx);
   const meta = (input.result as Obj).meta;
-  const lookups = failedLookups(meta, new Set(row.prs.map((p) => p.id)), () => pagePrIds(input.text, input.prGrammar ?? null));
+  const lookups = failedLookups(meta, sweptRowFor(input.result, input.relPath) ?? {}, new Set(row.prs.map((p) => p.id)), () => pagePrIds(input.text, input.prGrammar ?? null));
   const gaps = { searches: isObj(meta) ? searchFailuresError(meta) : null, lookups };
   out.push(...rowText(row, sweptAt, jiraSnapshotOf(input.result), gaps, searchFailedKeys(swept)));
   return boundStatusFacts(out.join("\n"));

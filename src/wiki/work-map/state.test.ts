@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { chmodSync } from "node:fs";
+import { chmodSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { testTempDirSync } from "../../test/temp-dir.ts";
@@ -19,6 +19,25 @@ describe("fileStateStore", () => {
     const st = await store.read("mimir");
     expect(st?.attempts.filter((a) => a.outcome === "failed")).toHaveLength(2);
     expect(workMapDue(st, MORNING + 2 * HOUR, 5)).toEqual({ due: false, why: "failed twice after the model call today" });
+  });
+
+  test("neither do runs the machine slept through: they are no failure to the gate, and two real ones stay behind them", async () => {
+    const dir = testTempDirSync(path.join(tmpdir(), "work-map-state-"));
+    const store = fileStateStore(dir);
+    await store.record("w", { at: MORNING, outcome: "failed", error: "bad answer" });
+    await store.record("w", { at: MORNING + 1, outcome: "failed", error: "bad answer" });
+    for (let i = 2; i <= 13; i++) await store.record("w", { at: MORNING + i * 60_000, outcome: "failed", slept: true });
+    const st = await fileStateStore(dir).read("w");
+    expect(st?.attempts[0]).toEqual({ at: MORNING + 13 * 60_000, outcome: "failed", slept: true });
+    expect(workMapDue(st, MORNING + 2 * HOUR, 5).due).toBe(false);
+  });
+
+  test("a state file written before `slept` still reads, and its failures count", async () => {
+    const dir = testTempDirSync(path.join(tmpdir(), "work-map-state-"));
+    writeFileSync(path.join(dir, "w.json"), JSON.stringify({ wiki: "w", lastSuccessAt: 5, attempts: [{ at: MORNING + 1, outcome: "failed", error: "x" }, { at: MORNING, outcome: "failed" }] }));
+    const st = await fileStateStore(dir).read("w");
+    expect(st?.attempts).toHaveLength(2);
+    expect(workMapDue(st, MORNING + HOUR, 5).due).toBe(false);
   });
 
   test("the list stays bounded and newest first", async () => {

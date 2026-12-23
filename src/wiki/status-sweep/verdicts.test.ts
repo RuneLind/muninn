@@ -32,6 +32,40 @@ test("the table covers every verdict but Quiet, which is decided last from the o
   expect(Object.keys(VERDICT_TABLE)).toEqual(VERDICT_IDS.filter((id) => id !== "quiet"));
 });
 
+describe("rule U: a failed PR lookup leaves no «no» it could have changed", () => {
+  const TLS = "gh pr view failed: net/http: TLS handshake timeout";
+  const failed = (r: Row, id: string, failure = TLS): Row => ({ ...r, failedLookups: [{ id, failure }] });
+
+  test("Jira is behind turns unknown only with an own key not done", () => {
+    const r = row("escaped-note"); // one own key, «Under utvikling», no PR
+    expect(unknownIds(r)).toEqual([]);
+    expect(unknownIds(failed(r, "example/app#50"))).toEqual(["line-behind", "jira-behind", "facts-moved"]);
+    jiraRow(r, "TEST-601").status = "Ferdig";
+    expect(unknownIds(failed(r, "example/app#50"))).toEqual(["line-behind", "facts-moved"]);
+  });
+
+  test("a verdict that is off stays off, and one that fired stays", () => {
+    const r = failed(row("line-says"), "example/app#50");
+    expect(ids(r)).toContain("line-behind");
+    expect(unknownIds(r, asSwept(r), { ...KODE, lineBehindOn: false })).not.toContain("line-behind");
+  });
+
+  test("Prod claim turns unknown when the note names the PR, also when only its release lookup failed", () => {
+    const r = { ...row("escaped-note"), status_note: "app #50 er i prod" };
+    const cur = asSwept(r);
+    for (const failure of [TLS, "release list for example/app failed"]) expect(unknownIds(failed(r, "example/app#50", failure), cur)).toContain("prod-claim");
+    expect(unknownIds(failed(r, "example/app#5"), cur)).not.toContain("prod-claim");
+    expect(unknownIds(failed(r, "example/app#50"), cur, { ...KODE, prodClaimOn: false })).not.toContain("prod-claim");
+  });
+
+  test("a PR GitHub does not know and a failed release lookup are no «not checked»", () => {
+    for (const failure of ["gh pr view failed: GraphQL: Could not resolve to a PullRequest with the number of 50.", "compare abc...1.0 in example/app failed"]) {
+      const v = planVerdicts(failed(row("escaped-note"), "example/app#50", failure), asSwept(row("escaped-note")), KODE);
+      expect([v.notChecked, v.unknown]).toEqual([[], []]);
+    }
+  });
+});
+
 describe("one test per table row", () => {
   test("Close the plan?: every own key done, the plan in-flight", () => {
     const r = row("two-own-keys");
@@ -160,7 +194,7 @@ describe("the plan's explicit cases", () => {
   });
   test("a plan with no swept row is «not swept yet»: no verdict, Quiet included", () => {
     const cur: CurrentHalf = { planStatus: "in-flight", statusDate: "2026-01-01", statusNote: null, contentHash: "x" };
-    expect(planVerdicts(null, cur, KODE)).toEqual({ swept: false, verdicts: [], unknown: [], pageChanged: false, noteChanged: false });
+    expect(planVerdicts(null, cur, KODE)).toEqual({ swept: false, verdicts: [], unknown: [], notChecked: [], pageChanged: false, noteChanged: false });
   });
   test("on a wiki with no Jira project the Jira verdicts are off and Facts moved counts merges only", () => {
     const r = row("two-own-keys");

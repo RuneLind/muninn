@@ -71,6 +71,7 @@ const advance = async (ms: number) => {
 };
 const loop = (triage: typeof deps, names: string[]) => startWorkMapLoop({ schedulerEnabled: true, workMapWikis: names, workMapHour: 5, profile: "default" }, { deps: {
   now: () => fakeNow,
+  awakeFor: () => Infinity, readText: async () => null,
   setTimer: (fn, ms) => { const t = { at: fakeNow + ms, fn, id: ++timerId }; timers.push(t); return t.id; },
   clearTimer: (h) => { const i = timers.findIndex((t) => t.id === h); if (i >= 0) timers.splice(i, 1); },
   readState: async (wiki) => ({ wiki, lastSuccessAt: fakeNow, attempts: [] }),

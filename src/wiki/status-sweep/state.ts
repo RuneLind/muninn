@@ -35,6 +35,9 @@ const attemptSchema = z.object({
   finishedAt: z.number().optional(),
   outcome: z.enum(["success", "partial", "failed", "aborted"]),
   error: z.string().optional(),
+  /** On a `failed` run: its timeout fired after the machine slept through most of
+   *  the limit, so it does not count towards the day's two tries. */
+  slept: z.literal(true).optional(),
   /** `meta.stale.error`: the sweep could not read muninn's Stale check. */
   staleError: z.string().optional(),
   /** Open plan pages the run was given. */
@@ -60,8 +63,21 @@ const stateSchema = z.object({
 export type StatusSweepAttempt = z.infer<typeof attemptSchema>;
 export type StatusSweepState = z.infer<typeof stateSchema>;
 
-/** Attempts kept per wiki. The due rule counts at most two failed or aborted starts a day. */
+/** Attempts kept per wiki, for a glance. */
 const ATTEMPTS_KEPT = 10;
+/** The due rule counts at most two failed or aborted starts a day (`WORK_MAP_MODEL_FAILURES_PER_DAY`):
+ *  that many are kept past `ATTEMPTS_KEPT`, so slept runs cannot evict them and reopen the gate. */
+const COUNTED_KEPT = 2;
+
+/** A success or a partial run: the wiki is done for the day. */
+export const sweepSucceeded = (a: Pick<StatusSweepAttempt, "outcome">): boolean => a.outcome === "success" || a.outcome === "partial";
+
+function keptAttempts(attempts: StatusSweepAttempt[]): StatusSweepAttempt[] {
+  const counted = (a: StatusSweepAttempt) => !sweepSucceeded(a) && !a.slept;
+  const kept = attempts.slice(0, ATTEMPTS_KEPT);
+  const missing = Math.max(0, COUNTED_KEPT - kept.filter(counted).length);
+  return [...kept, ...attempts.slice(ATTEMPTS_KEPT).filter(counted).slice(0, missing)];
+}
 
 export interface StatusSweepStore {
   read(wiki: string): Promise<StatusSweepState | null>;
@@ -129,12 +145,12 @@ export function fileStatusSweepStore(dir: string = STATUS_SWEEP_STATE_DIR): Stat
       const run = (chains.get(key) ?? Promise.resolve()).then(async () => {
         const prev = (await read(wiki)) ?? { wiki, attempts: [] };
         if (attempt.finishedAt === undefined && prev.attempts.some((a) => a.startedAt === attempt.startedAt && a.finishedAt !== undefined)) return prev;
-        const ok = attempt.outcome === "success" || attempt.outcome === "partial";
+        const ok = sweepSucceeded(attempt);
         const older = prev.attempts.filter((a) => a.startedAt !== attempt.startedAt);
         const next: StatusSweepState = {
           wiki,
           ...(ok ? { lastSuccessAt: attempt.startedAt } : prev.lastSuccessAt !== undefined ? { lastSuccessAt: prev.lastSuccessAt } : {}),
-          attempts: [attempt, ...older].slice(0, ATTEMPTS_KEPT),
+          attempts: keptAttempts([attempt, ...older]),
         };
         memory.set(key, { state: next, dirty: true });
         await mkdir(dir, { recursive: true });

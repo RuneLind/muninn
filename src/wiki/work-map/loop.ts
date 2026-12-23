@@ -12,10 +12,18 @@
  * wake (the tailnet may still be down) retries after 5 minutes, up to three
  * times, before falling back to hourly.
  *
+ * No check starts until the machine has been awake for two minutes
+ * (`AWAKE_BEFORE_RUN_MS`): macOS wakes for seconds at a time at night, and a run
+ * started there times out at the next wake. The check waits for a later tick,
+ * and nothing is recorded. A process just started counts from its start. The
+ * wait holds the loop only: a run by hand starts at once.
+ *
  * A check runs a wiki that is past `WORK_MAP_HOUR` (Europe/Oslo) and has no
  * successful run in the last 20 h. A refusal costs nothing and retries on the
  * next check; a run that failed after the model call retries once, then waits
- * for the next day's hour.
+ * for the next day's hour. A timeout the machine slept through is no such
+ * failure (`countsAsTry`). An areas wiki also runs when its work wiki has a newer
+ * map than the one its own was built from (`areasMapBehind`; no model call).
  *
  * The decision triage's nightly pass is started by the same tick and awaited by
  * nothing in it: its own in-flight guard (shared with Run now), hourly check, state and failure count, so
@@ -25,10 +33,12 @@
 
 import type { Config } from "../../config.ts";
 import { getLog } from "../../logging.ts";
+import { awakeWaitMs, watchAwake } from "../../utils/slept.ts";
 import { triageLoopDepsFor, tryHoldTriagePass, type TriageLoopDeps } from "../decision-triage/loop-deps.ts";
 import { isReadonlyWikiRoot, isWikiReadonly } from "../readonly.ts";
 import { getWikiRegistry } from "../registry-memo.ts";
 import type { WikiRegistryEntry } from "../registry.ts";
+import { areasMapBehind } from "./areas-run.ts";
 import { readFileState } from "./earlier.ts";
 import { realGhCheckDeps } from "./gh-check.ts";
 import { realWarmInputDeps } from "./inputs.ts";
@@ -40,7 +50,7 @@ import {
   type WorkMapRunDeps,
   type WorkMapRunResult,
 } from "./run.ts";
-import { fileStateStore, WORK_MAP_MODEL_FAILURES_PER_DAY, type WorkMapState } from "./state.ts";
+import { countsAsTry, fileStateStore, WORK_MAP_MODEL_FAILURES_PER_DAY, type WorkMapState } from "./state.ts";
 
 const log = getLog("wiki", "work-map");
 
@@ -98,7 +108,7 @@ export function workMapDue(state: WorkMapState | null, nowMs: number, hour: numb
   const last = state?.lastSuccessAt;
   if (last !== undefined && nowMs - last < WORK_MAP_FRESH_MS) return { due: false, why: "a success in the last 20 h" };
   const since = Math.max(boundary, last ?? -Infinity);
-  const modelFailures = (state?.attempts ?? []).filter((a) => a.outcome === "failed" && a.at >= since).length;
+  const modelFailures = (state?.attempts ?? []).filter((a) => countsAsTry(a) && a.at >= since).length;
   if (modelFailures >= WORK_MAP_MODEL_FAILURES_PER_DAY) return { due: false, why: "failed twice after the model call today" };
   return { due: true, why: "due" };
 }
@@ -137,6 +147,10 @@ export interface WorkMapLoopDeps {
   now: () => number;
   setTimer: (fn: () => void, ms: number) => unknown;
   clearTimer: (handle: unknown) => void;
+  /** How long the machine has been awake, ms (`watchAwake`); default one started with the loop. */
+  awakeFor?: () => number;
+  /** A file's text, or null: `areasMapBehind`'s reads; default the real files. */
+  readText?: (abs: string) => Promise<string | null>;
   readState: (wiki: string) => Promise<WorkMapState | null>;
   run: (wiki: string, signal: AbortSignal) => Promise<WorkMapRunResult>;
   registry: () => readonly WikiRegistryEntry[];
@@ -145,6 +159,14 @@ export interface WorkMapLoopDeps {
   /** The decision triage's half of a check; absent, it stays off. */
   triage?: TriageLoopDeps;
 }
+
+const readTextOrNull = async (abs: string): Promise<string | null> => {
+  try {
+    return await Bun.file(abs).text();
+  } catch {
+    return null;
+  }
+};
 
 /** The run deps a real instance uses, from its config. */
 export function realWorkMapRunDeps(config: Config): WorkMapRunDeps {
@@ -161,13 +183,7 @@ export function realWorkMapRunDeps(config: Config): WorkMapRunDeps {
     now: Date.now,
     registry: getWikiRegistry,
     inputs: realWarmInputDeps(),
-    readText: async (abs) => {
-      try {
-        return await Bun.file(abs).text();
-      } catch {
-        return null;
-      }
-    },
+    readText: readTextOrNull,
     exists: (abs) => Bun.file(abs).exists(),
     readStored: readFileState,
     model: realWorkMapModel(config),
@@ -253,6 +269,13 @@ export function startWorkMapLoop(
   let wakeRetriesLeft = 0;
   let nextWakeRetryAt: number | null = null;
   let pendingWake = false;
+  const awakeFor = deps.awakeFor ?? watchAwake();
+  /** Awake long enough for a run? Asked at every tick, so a sleep is seen at the first one after it. */
+  const awakeEnough = () => awakeWaitMs(awakeFor()) === 0;
+  const areasBehind = (wiki: string): Promise<boolean> => {
+    const entry = deps.registry().find((e) => e.name.toLowerCase() === wiki.toLowerCase());
+    return entry ? areasMapBehind(entry.root, deps.registry(), deps.readText ?? readTextOrNull) : Promise.resolve(false);
+  };
 
   const schedule = () => {
     if (!live()) return;
@@ -311,7 +334,12 @@ export function startWorkMapLoop(
     for (const wiki of wikis) {
       if (!live()) return;
       const due = workMapDue(await deps.readState(wiki), deps.now(), hour);
-      if (!due.due) continue;
+      if (!due.due && !(await areasBehind(wiki))) continue;
+      // The machine may have slept during the wiki before: the rest waits for a tick awake enough.
+      if (!awakeEnough()) {
+        pendingWake = true;
+        return;
+      }
       const res = await deps.run(wiki, ac.signal);
       if (res.outcome === "refused") refused = true;
     }
@@ -330,6 +358,10 @@ export function startWorkMapLoop(
     const woke = pendingWake || (lastTick !== null && now - lastTick > WORK_MAP_WAKE_GAP_MS);
     lastTick = now;
     pendingWake = false;
+    if (!awakeEnough()) {
+      pendingWake = woke;
+      return schedule();
+    }
     startTriage();
     if (checking) {
       pendingWake = woke;

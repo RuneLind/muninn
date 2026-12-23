@@ -5,8 +5,11 @@
  * failed, and anything else (exit 2, no JSON, another `version`) is a failure.
  * A run whose `meta.facts.searchFailures` names a key is partial too, whatever
  * its exit: those keys' PR searches failed (a rate limit, seen live), so their
- * untracked PRs went unchecked. `meta.facts.missing` does not count: it lists
- * refs that resolve to no PR, which every run has.
+ * untracked PRs went unchecked. So is a run with a PR lookup GitHub failed to
+ * answer (`lookup-failures.ts`); a ref that resolves to no PR, which every run
+ * has, is an answer and does not count. A run where two or more lookups failed
+ * and GitHub answered none is a failure: it knows nothing new, and keeping it
+ * would replace the last good result.
  *
  * Output cut at runProc's cap (it ends with `RUN_PROC_TRUNCATED_MARKER`) is a
  * failure that says so, not «no JSON».
@@ -17,6 +20,7 @@
  * kept, not refused.
  */
 
+import { lookupKind, onePerPr, rowLookupFailures, runLookupFailures } from "./lookup-failures.ts";
 import { RUN_PROC_MAX_OUTPUT_BYTES, RUN_PROC_TRUNCATED_MARKER } from "../../utils/run-proc.ts";
 
 /** The `version` this reader understands. */
@@ -29,7 +33,7 @@ export interface SweepOutput {
 }
 
 export type SweepEnding =
-  | { outcome: "success" | "partial"; output: SweepOutput; staleError: string | null; factsError: string | null; searchError: string | null }
+  | { outcome: "success" | "partial"; output: SweepOutput; staleError: string | null; factsError: string | null; searchError: string | null; lookupError: string | null }
   | { outcome: "failed"; error: string };
 
 /** The first non-blank line of `text`, trimmed, or null. */
@@ -60,6 +64,18 @@ export function searchFailuresError(meta: Record<string, unknown>): string | nul
   return `${n} PR search${n === 1 ? "" : "es"} failed, first ${first[0]}: ${firstLine(String(first[1])) ?? "no message"}`;
 }
 
+/** The PR lookups that failed to answer, as one error; `outage` when GitHub answered no lookup at all. */
+function lookupFailuresError(output: SweepOutput): { error: string | null; outage: boolean } {
+  const all = onePerPr([...output.report.flatMap(rowLookupFailures), ...(runLookupFailures(output.meta) ?? [])]);
+  const unanswered = all.filter((f) => lookupKind(f.failure) === "no-answer");
+  const n = unanswered.length;
+  if (n === 0) return { error: null, outage: false };
+  const first = `first ${unanswered[0]!.id}: ${firstLine(unanswered[0]!.failure) ?? "no message"}`;
+  // One dead lookup alone never fails a run, also on a wiki whose pages name no other PR.
+  const outage = n > 1 && n === all.length && output.report.every((r) => !Array.isArray(r.prs) || r.prs.length === 0);
+  return { error: outage ? `GitHub answered none of the ${n} PR lookups, ${first}` : `${n} PR lookup${n === 1 ? "" : "s"} failed to answer, ${first}`, outage };
+}
+
 /** Read one sweep's output; stdout is parsed whatever the exit code. */
 export function readSweepEnding(stdout: string, stderr: string, exitCode: number): SweepEnding {
   const why = (what: string) => {
@@ -87,11 +103,14 @@ export function readSweepEnding(stdout: string, stderr: string, exitCode: number
   const output = parsed as unknown as SweepOutput;
   const factsError = nestedError(output.meta, "facts");
   const searchError = searchFailuresError(output.meta);
+  const lookups = lookupFailuresError(output);
+  if (lookups.outage) return { outcome: "failed", error: lookups.error! };
   return {
-    outcome: exitCode === 0 && !searchError ? "success" : "partial",
+    outcome: exitCode === 0 && !searchError && !lookups.error ? "success" : "partial",
     output,
     staleError: nestedError(output.meta, "stale"),
     factsError: exitCode === 1 ? (factsError ?? "the facts write failed (exit 1)") : factsError,
     searchError,
+    lookupError: lookups.error,
   };
 }

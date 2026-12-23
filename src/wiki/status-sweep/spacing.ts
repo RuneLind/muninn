@@ -62,7 +62,7 @@
 
 import { workMapDue } from "../work-map/loop.ts";
 import type { WorkMapState } from "../work-map/state.ts";
-import type { StatusSweepAttempt, StatusSweepState } from "./state.ts";
+import { sweepSucceeded, type StatusSweepAttempt, type StatusSweepState } from "./state.ts";
 
 /** One run's wall clock. Measured 2026-12-12, read-only over every open plan:
  *  mimir 72 pages in 98 s, melosys-kode-wiki 53 in 165 s. */
@@ -122,7 +122,8 @@ function remaining(interval: number, t: number, now: number, seen: Map<number, n
  * of the last start (a future start: of first seeing it); otherwise the work
  * map's due rule, with a success or partial run `ok` and a failed or aborted
  * one `failed`: an aborted start spent its GitHub calls as a failure does, so
- * both share the two-a-day cap.
+ * both share the two-a-day cap. A timeout the machine slept through keeps its
+ * `slept` mark, which leaves it out of the cap; the spacing holds after it too.
  */
 export function statusSweepDue(
   state: StatusSweepState | null,
@@ -137,7 +138,7 @@ export function statusSweepDue(
   const asWorkMap: WorkMapState | null = state && {
     wiki: state.wiki,
     ...(state.lastSuccessAt !== undefined ? { lastSuccessAt: state.lastSuccessAt } : {}),
-    attempts: state.attempts.map((a) => ({ at: a.startedAt, outcome: a.outcome === "success" || a.outcome === "partial" ? ("ok" as const) : ("failed" as const) })),
+    attempts: state.attempts.map((a) => ({ at: a.startedAt, outcome: sweepSucceeded(a) ? ("ok" as const) : ("failed" as const), ...(a.slept ? { slept: a.slept } : {}) })),
   };
   return workMapDue(asWorkMap, nowMs, hour);
 }

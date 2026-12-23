@@ -9,18 +9,27 @@
  * turn and runs the due ones one after another: `statusSweepDue` (no start of
  * any outcome in the last 30 min, then the work map's `workMapDue`: past
  * `WORK_MAP_HOUR` Europe/Oslo, no success in the last 20 h, fewer than two
- * failed or aborted starts since the day's hour). A run in flight elsewhere,
- * in this boot for another wiki or in another process, ends the tick.
+ * failed or aborted starts since the day's hour; a timeout the machine slept
+ * through is no failure here). A run in flight elsewhere, in this boot for
+ * another wiki or in another process, ends the tick.
+ *
+ * A due run waits inside its tick until the machine has been awake for two
+ * minutes (`AWAKE_BEFORE_RUN_MS`), however many short wakes that takes: a tick
+ * comes every 10 minutes, so refusing until the next one could miss a short
+ * morning. The wait records nothing. A process just started counts from its
+ * start. Run now does not go through the loop and never waits.
  */
 
 import { statSync } from "node:fs";
 import type { Config } from "../../config.ts";
 import { getLog } from "../../logging.ts";
 import { createLoop, type LoopHandle } from "../../utils/loop.ts";
+import { awakeWaitMs, watchAwake } from "../../utils/slept.ts";
 import { isReadonlyWikiRoot, isWikiReadonly } from "../readonly.ts";
 import { getWikiRegistry } from "../registry-memo.ts";
 import { getWikiIndex } from "../store.ts";
 import {
+  abortableSleep,
   abortStatusSweepRuns,
   armStatusSweepRuns,
   decideStatusSweepRequest,
@@ -113,6 +122,16 @@ export function startStatusSweepLoop(
   if (wikis.length === 0) return [];
 
   armStatusSweepRuns();
+  const awakeFor = deps.awakeFor ?? watchAwake();
+  /** Resolves once the machine has been awake long enough for a run, or at the stop; true when it had to wait. */
+  const awakeEnough = async (signal: AbortSignal): Promise<boolean> => {
+    let waited = false;
+    for (let left = awakeWaitMs(awakeFor()); left > 0 && !signal.aborted; left = awakeWaitMs(awakeFor())) {
+      waited = true;
+      await (deps.sleep ?? abortableSleep)(left, signal);
+    }
+    return waited;
+  };
   const previous = handle;
   handle = createLoop({
     name: "Status run",
@@ -128,8 +147,14 @@ export function startStatusSweepLoop(
         // recorded; the next boot's first tick comes 2 min later. Whichever run
         // of this process first reaches its spawn check (a due wiki here, or a
         // Run now) kills that child before its own starts (`spacing.ts`, row 7).
-        const d = await decideStatusSweepRequest({ kind: "tick", wiki }, deps);
+        let d = await decideStatusSweepRequest({ kind: "tick", wiki }, deps);
         if (d.verdict === "not-due") continue;
+        // A Run now may have started or ended during the wait: ask again.
+        if (await awakeEnough(signal)) {
+          if (signal.aborted) return;
+          d = await decideStatusSweepRequest({ kind: "tick", wiki }, deps);
+          if (d.verdict === "not-due") continue;
+        }
         // A run in flight for another wiki, here or in another process: the next tick tries again.
         if (d.verdict === "busy" || d.verdict === "cooldown") return;
         const started = startStatusSweepRun(wiki, deps, signal);

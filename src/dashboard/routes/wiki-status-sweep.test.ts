@@ -39,6 +39,8 @@ async function stub(dir: string, code: number, go?: string): Promise<string> {
     bin,
     `${go ? `while (!(await Bun.file(${JSON.stringify(go)}).exists())) await Bun.sleep(10);\n` : ""}const f = JSON.parse(await Bun.file(${JSON.stringify(FIXTURE)}).text());
 f.meta.facts.searchFailures = {};
+f.meta.facts.kept = [];
+f.meta.facts.missing = [];
 f.meta.stale = { error: "muninn not reachable" };
 process.stdout.write(JSON.stringify(f));
 process.exit(${code});

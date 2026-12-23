@@ -11,11 +11,11 @@ import { RUN_PROC_TRUNCATED_MARKER } from "../../utils/run-proc.ts";
 import { firstLine, readSweepEnding, SWEEP_JSON_VERSION } from "./parse.ts";
 
 /** The contract fixture pins every field, so its own run has a failed search
- *  (partial here) and a reachable muninn; the cases below start from a plain
+ *  and failed PR lookups (partial here), and a reachable muninn; the cases below start from a plain
  *  success with muninn unreachable. */
 const clean = {
   ...fixture,
-  meta: { ...fixture.meta, facts: { ...fixture.meta.facts, searchFailures: {} }, stale: { error: "muninn not reachable" } },
+  meta: { ...fixture.meta, facts: { ...fixture.meta.facts, kept: [], missing: [], searchFailures: {} }, stale: { error: "muninn not reachable" } },
 };
 const text = JSON.stringify(clean);
 
@@ -56,8 +56,13 @@ describe("readSweepEnding", () => {
       searchError: "2 PR searches failed, first TEST-101: GraphQL: API rate limit already exceeded for user ID 1.",
     });
     expect(readSweepEnding(facts({ searchFailures: { "TEST-9": "boom" } }), "", 1)).toMatchObject({ outcome: "partial", searchError: "1 PR search failed, first TEST-9: boom" });
-    const missing = facts({ missing: [{ id: "o/r#1", failure: "no such PR" }], searchFailures: {} });
-    expect(readSweepEnding(missing, "", 0)).toMatchObject({ outcome: "success", searchError: null });
+    const missing = facts({ missing: [{ id: "o/r#1", failure: "gh pr view failed: GraphQL: Could not resolve to a PullRequest with the number of 1. (repository.pullRequest)" }], searchFailures: {} });
+    expect(readSweepEnding(missing, "", 0)).toMatchObject({ outcome: "success", searchError: null, lookupError: null });
+  });
+
+  test("a PR that was read but whose release lookup failed is no failed PR lookup", () => {
+    const release = JSON.stringify({ ...clean, meta: { ...clean.meta, facts: { ...clean.meta.facts, missing: [{ id: "o/r#1", failure: "release list for o/r failed" }] } } });
+    expect(readSweepEnding(release, "", 0)).toMatchObject({ outcome: "success", lookupError: null });
   });
 
   test("no JSON is a failure with the first stderr line", () => {

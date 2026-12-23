@@ -77,6 +77,10 @@ function chipsHtml(r: StatusRow, open: boolean, sweptAt: string | null): string 
   if (!r.swept) return `<span class="wiki-st-chip none">not swept yet</span>`;
   const chips = r.verdicts.map((v) => `<span class="wiki-st-chip v-${esc(v.id)}">${esc(v.label)}</span>`);
   if (r.unknown.length) chips.push(`<span class="wiki-st-chip unknown">unknown: ${esc(r.unknown.map((v) => v.label).join(", "))}</span>`);
+  if (r.notChecked.length) {
+    const more = r.notChecked.length > 3 ? ` +${r.notChecked.length - 3} more` : "";
+    chips.push(`<span class="wiki-st-chip unknown" title="GitHub did not answer when the sweep looked these up">not checked: ${esc(r.notChecked.slice(0, 3).map(shortId).join(", "))}${more}</span>`);
+  }
   if (r.pageChanged) chips.push(`<span class="wiki-st-chip none">page changed since the sweep${hhmm(sweptAt) ? ` at ${esc(hhmm(sweptAt)!)}` : ""}</span>`);
   else if (r.noteChanged) chips.push(`<span class="wiki-st-chip none">status note changed since the sweep</span>`);
   if (nothingBehind(r)) chips.push(`<span class="wiki-st-chip none">nothing behind</span>`);
@@ -117,6 +121,15 @@ function rowHtml(r: StatusRow, view: StatusView, sweptAt: string | null, hrefFor
   );
 }
 
+/** The newest sweep failed: said beside «swept <date>», which is an older one's. */
+function failedSweepHtml(body: StatusListBody): string {
+  const f = body.lastFailure;
+  if (!f) return "";
+  const what = f.slept ? `did not finish: the machine slept through it` : `failed: ${f.error}${/[.!?]$/.test(f.error) ? "" : "."}`;
+  const text = `The newest sweep, ${f.startedAt}, ${what}${f.slept ? "." : ""}${body.sweptAt ? " The rows below are from the last good sweep." : ""}`;
+  return `<div class="wiki-st-stale" role="status">${esc(text)}</div>`;
+}
+
 /** The Status tab's panel. */
 export function statusTabHtml(body: StatusListBody | null, view: StatusView, failed: boolean, hrefFor: (rel: string) => string): string {
   const head = `<div class="wiki-wn-head"><span class="wiki-wn-title">Status</span>${body?.sweptAt ? `<span class="wiki-wm-age">swept ${esc(body.sweptAt)}</span>` : ""}<button type="button" class="wiki-wn-refresh" id="wikiStatusReload" title="Read the pages again">↻</button></div>`;
@@ -125,9 +138,10 @@ export function statusTabHtml(body: StatusListBody | null, view: StatusView, fai
   if (!body) return head + `<div class="wiki-wm-empty">${stale ? "Couldn’t read the plans’ status." : "Reading the plans’ status…"}</div>`;
   // A failed re-read leaves rows the server may no longer match: writes wait for a good read.
   const notice = stale ? '<div class="wiki-st-stale" role="status">Couldn’t read the plans’ status again: the rows below are from the last read. ↻ reads them again.</div>' : "";
-  if (!body.rows.length) return head + notice + '<div class="wiki-wm-empty">No open plan on this wiki.</div>';
+  const top = head + notice + failedSweepHtml(body);
+  if (!body.rows.length) return top + '<div class="wiki-wm-empty">No open plan on this wiki.</div>';
   const intro = `<p class="wiki-src-intro">Every open plan against the last status sweep${body.jiraOn ? ", GitHub and the Jira snapshot" : " and GitHub"}. You make every change: Still right sets today's status_date, Set status the plan_status.</p>`;
-  return head + notice + intro + `<ul class="wiki-st-list">${body.rows.map((r) => rowHtml(r, view, body.sweptAt, hrefFor, failed)).join("")}</ul>`;
+  return top + intro + `<ul class="wiki-st-list">${body.rows.map((r) => rowHtml(r, view, body.sweptAt, hrefFor, failed)).join("")}</ul>`;
 }
 
 /** The words for a write's answer. */

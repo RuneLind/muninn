@@ -368,6 +368,9 @@ function harness(opts: { outcomes?: WorkMapRunResult["outcome"][]; state?: () =>
       const i = timers.findIndex((t) => t.id === h);
       if (i >= 0) timers.splice(i, 1);
     },
+    // Always awake enough here; the two-minute wait is `loop-sleep.test.ts`'s.
+    awakeFor: () => Infinity,
+    readText: async () => null,
     readState: async () => opts.state?.() ?? null,
     run: async (wiki) => {
       runs.push({ wiki, at: now });

@@ -3,6 +3,7 @@ import { readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { testTempDir } from "../../test/temp-dir.ts";
+import { statusSweepDue } from "./spacing.ts";
 import { fileStatusSweepStore, statusSweepFiles, type StatusSweepAttempt } from "./state.ts";
 
 const attempt = (startedAt: number, outcome: StatusSweepAttempt["outcome"], extra: Partial<StatusSweepAttempt> = {}): StatusSweepAttempt => ({
@@ -49,6 +50,20 @@ test("a state file that does not parse reads as none; attempts are capped at 10"
   for (let i = 0; i < 12; i++) await store.record("w", attempt(i, "failed"), undefined);
   const s = JSON.parse(await readFile(statusSweepFiles(dir, "w").state, "utf8")) as { attempts: unknown[] };
   expect(s.attempts.length).toBe(10);
+});
+
+test("runs the machine slept through do not evict the day's real failures; the mark is stored; an older file still reads", async () => {
+  const dir = await testTempDir(path.join(tmpdir(), "status-sweep-state-"));
+  const at = Date.parse("2026-10-20T03:00:00Z"); // 05:00 Oslo
+  const MIN = 60_000;
+  await writeFile(statusSweepFiles(dir, "w").state, JSON.stringify({ wiki: "w", attempts: [{ startedAt: at + 1, finishedAt: at + 2, outcome: "failed", pages: 3 }] }));
+  const store = fileStatusSweepStore(dir);
+  await store.record("w", { startedAt: at + 30 * MIN, outcome: "aborted", pages: 3 }, undefined);
+  for (let i = 2; i <= 14; i++) await store.record("w", attempt(at + i * 30 * MIN, "failed", { slept: true }), undefined);
+  const s = await fileStatusSweepStore(dir).read("w");
+  expect(s?.attempts[0]?.slept).toBe(true);
+  expect(s?.attempts.filter((a) => !a.slept).map((a) => a.startedAt)).toEqual([at + 30 * MIN, at + 1]);
+  expect(statusSweepDue(s, at + 16 * 30 * MIN, 5).due).toBe(false);
 });
 
 test("an unwritable directory still answers from memory", async () => {
