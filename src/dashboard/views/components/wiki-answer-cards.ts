@@ -425,15 +425,20 @@ function syncPicture(ctx: CardsCtx, ui: CardUi): void {
   if (hint) hint.hidden = !live;
 }
 
+/** A press that moved further than this, in CSS px, was a drag and not a click. */
+const DRAG_PX = 4;
+
 /** The answer a click means: the box under it, unless the click was on a link
- *  or another control in the box, or ended a text selection there. */
-function clickedBox(target: HTMLElement): string | null {
+ *  or another control in the box (an explained term is one: a tap shows its
+ *  definition), or `dragged` a text selection there. A selection alone says
+ *  nothing: an older one is still there when Chromium fires `click`. */
+function clickedBox(target: HTMLElement, dragged: boolean): string | null {
   const box = target.closest<HTMLElement>(".qt-answer");
   if (!box) return null;
-  const control = target.closest("a, button, summary, input, [data-fact]");
+  const control = target.closest("a, button, summary, input, [data-fact], .gl-mark");
   if (control && box.contains(control) && !control.classList.contains("qt-pick")) return null;
-  const sel = control ? null : box.ownerDocument.getSelection();
-  if (sel && !sel.isCollapsed && sel.containsNode(box, true)) return null;
+  const sel = dragged && !control ? box.ownerDocument.getSelection() : null;
+  if (sel && !sel.isCollapsed && sel.getRangeAt(0).intersectsNode(box)) return null;
   return box.getAttribute("data-qt-choice");
 }
 
@@ -667,8 +672,13 @@ function wireCard(ctx: CardsCtx, ui: CardUi): void {
     },
     true,
   );
+  // Where the mouse went down for the next click; none behind a scripted click.
+  let press: MouseEvent | null = null;
+  section.addEventListener("mousedown", (e) => { press = e; });
   section.addEventListener("click", (e) => {
-    const choice = clickedBox(e.target as HTMLElement);
+    const dragged = press !== null && Math.hypot(e.clientX - press.clientX, e.clientY - press.clientY) > DRAG_PX;
+    press = null;
+    const choice = clickedBox(e.target as HTMLElement, dragged);
     if (choice !== null) {
       if (!answerPicture(ctx, ui).live) return;
       ui.choice = choice;

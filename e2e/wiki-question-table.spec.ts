@@ -32,6 +32,7 @@ const WIKI = "e2e-question-table";
 const WIKI_NO = "e2e-question-table-no";
 const WIKI_RO = "e2e-question-table-ro";
 const REL = "plans/garden.mdx";
+const REL_PIPES = "plans/pipes.mdx";
 
 const card = (id: string, extra = "") => `<Question id="${id}" choices="A|B">
 
@@ -89,6 +90,34 @@ ${card("O3")}
 </Question>
 `;
 
+/** Longer cells to select in, and a word the page explains. */
+const PAGE_PIPES = `---
+title: Pipes
+type: plan
+---
+
+## Joining the pipes
+
+<Question id="O1" choices="A|B">
+
+**How do we join the two pipes?**
+
+| What | Before | A | B |
+|---|---|---|---|
+| The joint by the wall | loose and dripping | uses the flange from the shed | is glued for good |
+| Work | none | an hour with a spanner | an afternoon of drying |
+
+</Question>
+
+The flange has four holes.
+
+<Glossary>
+
+- **flange:** the flat rim at the end of a pipe
+
+</Glossary>
+`;
+
 /** Norwegian, prose after the list of answers, no recommendation. */
 const PAGE_NO = `---
 title: Hageplan
@@ -127,6 +156,7 @@ test.beforeAll(async ({}, info) => {
     await mkdir(path.join(base, dir, "plans"), { recursive: true });
     await writeFile(path.join(base, dir, REL), page, "utf8");
   }
+  await writeFile(path.join(base, "a", REL_PIPES), PAGE_PIPES, "utf8");
   await writeFile(path.join(base, "no", ".wiki-reader.json"), JSON.stringify({ language: "no" }), "utf8");
   server = spawn("bun", ["run", "src/index.ts"], {
     cwd: REPO_ROOT,
@@ -166,8 +196,8 @@ const cardOf = (page: Page, id: string) => page.locator(`section.question[data-q
 const box = (c: Locator, letter: string) => c.locator(`.qt-answer[data-qt-choice="${letter}"]`);
 const pick = (c: Locator, letter: string) => box(c, letter).locator("button.qt-pick");
 
-async function open(page: Page, wiki = WIKI, ready = ".qt-live"): Promise<void> {
-  await page.goto(`${BASE}/wiki?wiki=${wiki}&relPath=${encodeURIComponent(REL)}&lens=all`);
+async function open(page: Page, wiki = WIKI, ready = ".qt-live", rel = REL): Promise<void> {
+  await page.goto(`${BASE}/wiki?wiki=${wiki}&relPath=${encodeURIComponent(rel)}&lens=all`);
   await expect(page.locator(`.wiki-article ${ready}`).first()).toBeVisible();
 }
 
@@ -271,6 +301,74 @@ test("the keyboard picks a box and keeps focus on it", async ({ page }) => {
   await expectMarked(c, "A", "Your choice");
   await expect(c.locator('input[type=radio][value="A"]')).toBeChecked();
   await expect(c.getByRole("button", { name: "A: Leave them outside", pressed: true })).toBeVisible();
+});
+
+const selected = (page: Page) => page.evaluate(() => getSelection()!.toString());
+
+test("dragging over words in a box selects them and picks nothing; the next click there picks", async ({ page }) => {
+  await open(page, WIKI, ".qt-live", REL_PIPES);
+  const c = cardOf(page, "O1");
+  const words = box(c, "A").locator(".qt-val").last();
+  await words.scrollIntoViewIfNeeded();
+  const r = (await words.boundingBox())!;
+  const y = r.y + 8;
+  await page.mouse.move(r.x + 2, y);
+  await page.mouse.down();
+  await page.mouse.move(r.x + 80, y, { steps: 6 });
+  await page.mouse.up();
+  expect((await selected(page)).length).toBeGreaterThan(5);
+  await expectMarked(c, null);
+  await page.mouse.click(r.x + 40, y);
+  await expectMarked(c, "A", "Your choice");
+});
+
+test("a click picks with the whole page selected", async ({ page }) => {
+  await open(page, WIKI, ".qt-live", REL_PIPES);
+  const c = cardOf(page, "O1");
+  await page.keyboard.press("ControlOrMeta+a");
+  expect(await selected(page)).toContain("an afternoon of drying");
+  await box(c, "B").locator(".qt-val").last().click();
+  await expectMarked(c, "B", "Your choice");
+  await page.keyboard.press("ControlOrMeta+a");
+  await pick(c, "A").click();
+  await expectMarked(c, "A", "Your choice");
+});
+
+test("an explained word is marked in its box, by hover and by keyboard, and picks nothing", async ({ page }) => {
+  await open(page, WIKI, ".qt-live", REL_PIPES);
+  const c = cardOf(page, "O1");
+  const term = page.locator(".wiki-article .gl-term");
+  await expect(term).toHaveCount(1);
+  const tip = box(c, "A").locator(".gl-tip");
+  await expect(tip).toBeHidden();
+  await term.hover();
+  await expect(tip).toBeVisible();
+  await expect(tip).toContainText("the flat rim at the end of a pipe");
+  // The definition lies on top of the boxes beside it.
+  const onTop = await tip.evaluate((t) => {
+    const r = t.getBoundingClientRect();
+    return [r.left + 4, r.right - 4].every((x) => t.contains(document.elementFromPoint(x, r.top + r.height / 2)));
+  });
+  expect(onTop).toBe(true);
+  await term.click();
+  await expectMarked(c, null);
+  await page.mouse.move(0, 0);
+  await pick(c, "A").focus();
+  await expect(tip).toBeHidden();
+  await page.keyboard.press("Tab");
+  await expect(term).toBeFocused();
+  await expect(tip).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expectMarked(c, null);
+  // The table view, and print, show the word with no mark.
+  await c.getByRole("button", { name: "Table", exact: true }).click();
+  await expect(c.locator(".vc-table table")).toContainText("uses the flange from the shed");
+  await expect(c.locator(".vc-table .gl-mark")).toHaveCount(0);
+  await expect(term).toBeHidden();
+  await c.getByRole("button", { name: "Side by side" }).click();
+  await page.emulateMedia({ media: "print" });
+  await expect(c.locator(".vc-table table")).toBeVisible();
+  await expect(tip).toBeHidden();
 });
 
 test("boxes stand side by side with level rows, and wrap in a narrow window", async ({ page }) => {

@@ -60,8 +60,10 @@ export function hasOverlongRow(table: TableBlock): boolean {
 
 /**
  * The first table directly in the card whose headings hold every answer, each
- * in its own column, and what it is. Null with no choices, no such table, or a
- * row in it with more cells than headings: that table stays as written.
+ * in its own column, and what it is. Null with no choices or no such table, and
+ * when that table has a row with more cells than headings, an answer's heading
+ * twice or two columns for the state before: it stays as written, and no later
+ * table steps in.
  */
 export function readQuestionTable(children: readonly Block[], choices: readonly string[], text: CellText): QuestionTable | null {
   if (choices.length === 0) return null;
@@ -69,7 +71,11 @@ export function readQuestionTable(children: readonly Block[], choices: readonly 
     const columns = answerColumns(table, choices, text);
     if (columns.includes(-1) || new Set(columns).size < columns.length) continue;
     if (hasOverlongRow(table)) return null;
-    const before = table.headers.findIndex((h, i) => !columns.includes(i) && BEFORE_HEADERS.has(plain(text(h)).toLowerCase()));
+    const heads = table.headers.map((h) => plain(text(h)));
+    if (columns.some((c) => heads.lastIndexOf(heads[c]!) !== c)) return null;
+    const befores = heads.flatMap((h, i) => (!columns.includes(i) && BEFORE_HEADERS.has(h.toLowerCase()) ? [i] : []));
+    if (befores.length > 1) return null;
+    const before = befores[0] ?? -1;
     const what = columns.includes(0) || before === 0 ? -1 : 0;
     return {
       kind: isPackage(table, columns, what, text) ? "package" : "compare",

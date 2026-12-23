@@ -47,6 +47,14 @@ describe("the four checks about a card's table", () => {
     const linked = card("| What | [[some-page|A]] | B |\n|---|---|---|\n| Door | red | blue |").replace('"A|B"', '"[[A]]|B|C"');
     expect(run(linked).map((f) => f.message).join("\n")).toContain("but none for C,");
   });
+  test("an answer's heading twice, or two columns for the state before: no picture, and nothing false said", () => {
+    for (const head of ["What | A | A | B", "What | Before | Today | A | B"]) {
+      const n = head.split("|").length;
+      const body = card(`| ${head} |\n|${"---|".repeat(n)}\n| ${Array(n).fill("x").join(" | ")} |`, LIST);
+      expect(writtenCards(body)[0]!.hasTable).toBe(false);
+      expect(run(body)).toEqual([]);
+    }
+  });
   test("a closed card needs no table; a card without choices is told so", () => {
     const log = "\n<DecisionLog>\n\n- **D1** — Done.\n- **O1** — Paint? Closed 2026-10-08 (D1).\n\n</DecisionLog>\n";
     expect(checks(card(LIST) + log)).toEqual([]);

@@ -25,7 +25,7 @@
  *   element, reader-only text (a NextMoves title row and its count line
  *   among it), or an element with a `SKIP_CLASSES` class: the `<Glossary>`
  *   block itself, a fact-check mark, an unresolved link, a callout title, a
- *   Tldr label, a chart's table (`section.vc`, visually hidden in chart
+ *   Tldr label, a chart (`section.vc`, its table visually hidden in chart
  *   mode), a `<Query>` result, a CaseBoard's count strip and pills, and the
  *   labels and notes the renderer writes around a component's body (a
  *   Query's warning, meta and unavailable lines; a Question card's label,
@@ -34,6 +34,10 @@
  *   fallback; a Historic stamp; a CaseBoard's `blockNote` lines; a Diagram's
  *   text form and its unavailable line); a word inside a bare URL is not
  *   marked either;
+ * - a question card's answers side by side (`section.vc.qt`) are the one
+ *   picture read: its boxes (`MARKED_CLASSES`) take marks though they are
+ *   reader-only, and its own labels and the table under it, hidden until its
+ *   button is pressed, never do;
  * - attributes are never read or written, and the text a mark wraps is the
  *   source's own bytes.
  */
@@ -56,7 +60,12 @@ const SKIP_CLASSES = new Set([
   // its other chrome is reader-only or an svg (diagram-block.test.ts pins the
   // set). A Steps' status line, which no test pins here.
   "dgm-text", "dgm-unavailable", "stp-unavailable",
+  // A question card's answers side by side: the table as written, and the labels in the picture.
+  "vc-table", "qt-tag", "qt-changed", "qt-hint",
 ]);
+/** Read for marks although `SKIP_CLASSES` or the reader-only rule covers the
+ *  element: a question card's picture is where the reader sees its cells. */
+const MARKED_CLASSES = new Set(["qt", "qt-plot"]);
 const INLINE_TAGS = new Set(["strong", "em", "b", "i", "s", "del", "ins", "u", "mark", "span", "sup", "sub", "small"]);
 const VOID_TAGS = new Set(["br", "hr", "img", "input", "wbr", "meta", "link", "col", "source", "area", "base", "embed", "track", "param"]);
 const SECTION_TAGS = new Set(["h2", "h3"]);
@@ -255,10 +264,11 @@ function joinsWords(tag: string, name: string): boolean {
 function skips(tag: string, name: string): boolean {
   if (SKIP_TAGS.has(name)) return true;
   if (tag.length === name.length + 2) return false;
+  const classes = /\sclass="([^"]*)"/.exec(tag)?.[1]?.split(/\s+/) ?? [];
+  if (classes.some((c) => MARKED_CLASSES.has(c))) return false;
   if (READER_ONLY_RE.test(tag)) return true;
   if (/\srole="heading"/.test(tag)) return true;
-  const cls = /\sclass="([^"]*)"/.exec(tag)?.[1];
-  return cls !== undefined && cls.split(/\s+/).some((c) => SKIP_CLASSES.has(c));
+  return classes.some((c) => SKIP_CLASSES.has(c));
 }
 
 

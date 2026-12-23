@@ -1,11 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { formatTelegramHtml } from "../bot/telegram-format.ts";
+import { DISCUSS_TEXT_SKIP } from "../dashboard/views/components/wiki-discuss-text.ts";
 import { PEEK_QUESTION_TABLE_CHROME, PEEK_STRIP_SELECTOR, peekParts } from "../dashboard/views/components/wiki-ref-links.ts";
 import { formatSlackMrkdwn } from "../slack/slack-format.ts";
 import { formatWebHtml } from "../web/web-format.ts";
 import { questionRenderOptionsFor, renderWikiHtml } from "../wiki/render.ts";
 import { QUESTION_TABLE_CHROME_CLASSES } from "./question-table-view.ts";
+import { READER_ONLY_ATTR } from "./reader-lens.ts";
 
 // Invented cards only.
 
@@ -138,6 +140,10 @@ describe("a card stays as it was", () => {
   test("two answers the page shows alike share a column, so neither gets a box", () => {
     plain(card(TABLE, "x", "A|B|**B**"));
   });
+  test("an answer's heading twice, or two columns for the state before", () => {
+    plain(card("| What | A | A | B |\n|---|---|---|---|\n| Door | x | y | z |"));
+    plain(card("| What | Before | Today | A | B |\n|---|---|---|---|---|\n| Door | x | y | z | w |"));
+  });
   test("in chat, and on a render without the reader's views", () => {
     expect(formatWebHtml(card())).not.toContain("qt-");
     expect(formatWebHtml(card())).toContain("<table>");
@@ -151,6 +157,63 @@ describe("a card stays as it was", () => {
     expect(slack).toMatch(/The door.*Before.*red.*B.*blue/);
     // Slack drops a cell with no heading, as the writer's check says.
     expect(formatSlackMrkdwn(card(`${HEAD}\n| Door | red | red | blue | green |`))).not.toContain("green");
+  });
+});
+
+describe("a glossary term", () => {
+  const WORDS =
+    "<Glossary>\n\n- **flange:** the flat rim of a pipe\n- **Changed:** not as it was\n- **Recommended:** what we would do\n- **Table:** rows and columns\n- **Side by side:** next to each other\n- **Heading:** the first column's name\n- **Leads to:** ends in\n- **Press save:** keep it\n\n</Glossary>\n";
+  const HEADS = "| Heading | Before | A | B |\n|---|---|---|---|";
+  const FLANGE = `${HEADS}\n| Pipe | glue | uses the flange | a flange and glue |`;
+  const PLAIN = `${HEADS}\n| Pipe | glue | glue | tape |`;
+  /** Each mark as `key in place`, in page order. */
+  const marks = (html: string) =>
+    [...doc(html).querySelectorAll(".gl-term")].map((m) => {
+      const box = m.closest(".qt-box");
+      const where = box ? (box.getAttribute("data-qt-choice") ?? "plain box") : m.closest(".vc-table") ? "table" : m.closest(".vc") ? "chart or label" : m.closest(".q-body") ? "card" : "page";
+      return `${m.getAttribute("data-gl-key")} in ${where}`;
+    });
+  test("the first use is marked in its box, never in the table under it, and later prose has none", () => {
+    const html = reader(`## Pipes\n\n${card(FLANGE)}\nThe flange again.\n\n${WORDS}`);
+    expect(marks(html)).toEqual(["flange in A"]);
+    expect(html.match(/id="gl-tip-/g)).toHaveLength(1);
+    // The box's text, the definition aside, is what it was.
+    const d = doc(html);
+    d.querySelectorAll(".gl-tip").forEach((t) => t.remove());
+    expect(d.querySelector('[data-qt-choice="A"] .qt-val')!.textContent).toBe("uses the flange");
+  });
+  test("a use before the card takes the mark; one in the state before is marked there", () => {
+    expect(marks(reader(`## Pipes\n\nA flange first.\n\n${card(FLANGE)}\n${WORDS}`))).toEqual(["flange in page"]);
+    expect(marks(reader(`${card(`${HEADS}\n| Pipe | a flange | glue | tape |`)}\n${WORDS}`))).toEqual(["flange in plain box"]);
+  });
+  test("a word only the hidden table prints, or only the picture's own labels, takes no mark", () => {
+    // «Heading» heads the first column, which no box shows: the prose after it gets the mark.
+    expect(marks(reader(`${card(PLAIN)}\nA heading, a table, side by side, changed and recommended. It leads to a press: press save.\n\n${WORDS}`))).toEqual([
+      "heading in page", "table in page", "side by side in page", "changed in page", "recommended in page", "leads to in page", "press save in page",
+    ]);
+    expect(marks(reader(`${card(PLAIN)}\n${WORDS}`))).toEqual([]);
+  });
+  test("a term in an answer's name is no mark inside the button", () => {
+    const html = reader(`${card(FLANGE).replace("Keep it", "Keep the flange")}\n${WORDS}`);
+    expect(doc(html).querySelectorAll("button .gl-mark")).toHaveLength(0);
+    expect(marks(html)).toEqual(["flange in A"]);
+  });
+  test("a chart takes none, as before, and neither does a card in chat", () => {
+    const chart = `<Chart kind="bars" value="Length">\n\n| Part | Length |\n|---|---|\n| flange | 4 |\n| pipe | 9 |\n\n</Chart>\n`;
+    const html = reader(`${chart}\nThe flange.\n\n${WORDS}`);
+    expect(html).toContain('class="vc-plot"');
+    expect(marks(html)).toEqual(["flange in page"]);
+    expect(formatWebHtml(`${card(FLANGE)}\n${WORDS}`)).not.toContain("gl-");
+  });
+  test("Discuss, Explain and a preview read the card without the mark", () => {
+    const d = doc(reader(`## Pipes\n\n${card(FLANGE)}\n${WORDS}`));
+    const holder = d.createElement("div");
+    holder.append(...(peekParts(d.querySelector(":is(h1, h2, h3, h4, h5)")!).body as Element[]));
+    expect(holder.querySelector("table")!.textContent).toContain("uses the flange");
+    expect(holder.innerHTML).not.toContain("gl-");
+    const mark = d.querySelector(".gl-mark")!;
+    expect(mark.closest(`[${READER_ONLY_ATTR}]`)).not.toBeNull();
+    expect(mark.closest(DISCUSS_TEXT_SKIP)).not.toBeNull();
   });
 });
 

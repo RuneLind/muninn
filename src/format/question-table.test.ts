@@ -38,6 +38,25 @@ describe("which table is the answers'", () => {
   });
 });
 
+describe("headings written twice", () => {
+  const good = table("| What | A | B |", "| Door | x | y |");
+  test("an answer's heading twice: none, and no later table steps in", () => {
+    expect(read(table("| What | A | A | B |", "| Door | x | y | z |"))).toBeNull();
+    expect(read(table("| What | A | B | **B** |", "| Door | x | y | z |"))).toBeNull();
+    expect(read(`${table("| What | A | A | B |", "| Door | x | y | z |")}\n\ntext\n\n${good}`)).toBeNull();
+  });
+  test("two columns for the state before: none, in any place or spelling", () => {
+    expect(read(table("| What | Before | Today | A | B |", "| 1 | 2 | 3 | 4 | 5 |"))).toBeNull();
+    expect(read(table("| What | Before | A | B | before |", "| 1 | 2 | 3 | 4 | 5 |"))).toBeNull();
+    expect(read(table("| Today | Before | A | B |", "| 1 | 2 | 3 | 4 |"))).toBeNull();
+    expect(read(`${table("| What | Before | Today | A | B |", "| 1 | 2 | 3 | 4 | 5 |")}\n\ntext\n\n${good}`)).toBeNull();
+  });
+  test("an answer named like the state before is no second one, and other headings may repeat", () => {
+    expect(read(table("| What | Before | Today | After |", "| 1 | 2 | 3 | 4 |"), ["Today", "After"])).toMatchObject({ before: 1 });
+    expect(read(table("| What | A | B | Note | Note |", "| 1 | 2 | 3 | 4 | 5 |"))?.kind).toBe("compare");
+  });
+});
+
 describe("package or compare", () => {
   const kind = (head: string, ...rows: string[]) => read(table(head, ...rows))?.kind;
   const H = "| Part | Price | A | B |";

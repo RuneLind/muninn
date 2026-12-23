@@ -80,8 +80,8 @@ const settle = async () => {
   for (let k = 0; k < 8; k++) await new Promise((r) => setTimeout(r, 0));
 };
 
-async function mount(stub: Stub, opts: { closed?: boolean; answerable?: boolean; canExport?: boolean } = {}) {
-  const md = page(opts.closed);
+async function mount(stub: Stub, opts: { closed?: boolean; answerable?: boolean; canExport?: boolean; extra?: string } = {}) {
+  const md = page(opts.closed) + (opts.extra ?? "");
   const answerable = opts.answerable ?? true;
   const html = renderWikiHtml(md, () => undefined, { wiki: "fixture", question: questionRenderOptionsFor(md, null, answerable, null), views: true });
   document.body.innerHTML = `<div id="wrap"><div class="wiki-article">${html}</div></div>`;
@@ -146,6 +146,52 @@ describe("open, and the viewer has not answered: the picture is the form", () =>
     const c = await mount({ gets: [[]] });
     await settle();
     c.box("B").querySelector<HTMLElement>("a")!.click();
+    expect(c.shows()).toBe("none live");
+  });
+  test("a press that dragged a selection in the box is no pick; a plain click is, whatever is selected", async () => {
+    const c = await mount({ gets: [[]] });
+    await settle();
+    const val = (letter: string) => c.box(letter).querySelector<HTMLElement>(".qt-val")!;
+    const press = (el: HTMLElement, from: number, to: number, down = 10) => {
+      el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, clientX: from, clientY: down, detail: 1 }));
+      el.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: to, clientY: 10, detail: 1 }));
+    };
+    const select = (el: HTMLElement) => document.getSelection()!.selectAllChildren(el);
+    select(val("A"));
+    press(val("A"), 10, 60);
+    press(val("A"), 10, 10, 40);
+    expect(c.shows()).toBe("none live");
+    // The words are still selected when the next click arrives.
+    press(val("A"), 60, 60);
+    expect(c.shows()).toBe("A Your choice live");
+    // A hand that shakes a little is still a click.
+    select(val("B"));
+    press(val("B"), 30, 32);
+    expect(c.shows()).toBe("B Your choice live");
+    // A click with no press behind it (a script, a screen reader) is no drag.
+    select(val("A"));
+    press(val("A"), 10, 60);
+    val("A").click();
+    expect(c.shows()).toBe("A Your choice live");
+    // Moved, but nothing in this box is selected.
+    press(val("B"), 10, 60);
+    expect(c.shows()).toBe("B Your choice live");
+    document.getSelection()!.collapse(val("A"), 0);
+    press(val("A"), 10, 60);
+    expect(c.shows()).toBe("A Your choice live");
+    // The box's own button always picks.
+    select(val("B"));
+    press(c.pick("B"), 10, 60);
+    expect(c.shows()).toBe("B Your choice live");
+    document.getSelection()!.removeAllRanges();
+  });
+  test("a click on an explained term, or on its explanation, picks nothing", async () => {
+    const c = await mount({ gets: [[]] }, { extra: "\n<Glossary>\n\n- **Red:** a warm colour\n\n</Glossary>\n" });
+    await settle();
+    // The first «red» is in the state before; the same mark in an answer's box:
+    c.box("A").querySelector(".qt-val")!.append(c.$(".qt-box .gl-mark"));
+    c.box("A").querySelector<HTMLElement>(".gl-term")!.click();
+    c.box("A").querySelector<HTMLElement>(".gl-tip")!.click();
     expect(c.shows()).toBe("none live");
   });
   test("focus stays on the box through a pick and a reload that repaints the card", async () => {
