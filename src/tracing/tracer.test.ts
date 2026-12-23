@@ -68,6 +68,15 @@ describe("Tracer", () => {
       expect(root.startedAt).toBeInstanceOf(Date);
     });
 
+    test("a trace opened after the fact starts when the work did, and counts that time", async () => {
+      const startedAt = Date.now() - 5000;
+      const t = new Tracer("late", { startedAt });
+      expect((saveSpanCalls[0]!.startedAt as Date).getTime()).toBe(startedAt);
+      t.finish("error");
+      await Bun.sleep(1);
+      expect(updateSpanCalls[0]!.params.durationMs).toBeGreaterThanOrEqual(5000);
+    });
+
     test("uses provided traceId for child tracers", () => {
       const parentTraceId = "parent-trace-123";
       const tracer = new Tracer("child-task", {

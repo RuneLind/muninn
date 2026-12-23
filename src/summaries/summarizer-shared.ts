@@ -149,10 +149,11 @@ export interface CaptureOneShotOptions {
  * ONCE, so a two-pass caller that has to build its own root cannot build a
  * differently-shaped one than {@link runCaptureOneShot} would have.
  */
-export function createCaptureTracer(source: string, botConfig: BotConfig): Tracer {
+export function createCaptureTracer(source: string, botConfig: BotConfig, startedAt?: number): Tracer {
   return new Tracer(captureTraceName(source), {
     botName: botConfig.name,
     platform: "capture",
+    startedAt,
   });
 }
 
@@ -176,12 +177,14 @@ export function traceFailedCapture(opts: {
   title: string;
   url: string;
   error: string;
+  /** When the step that failed began, epoch ms. */
+  startedAt: number;
   config: Config;
   botConfig: BotConfig;
   attachRun: CaptureOneShotOptions["attachRun"];
 }): void {
-  const { source, jobId, title, url, error, config, botConfig, attachRun } = opts;
-  const tracer = createCaptureTracer(source, botConfig);
+  const { source, jobId, title, url, error, startedAt, config, botConfig, attachRun } = opts;
+  const tracer = createCaptureTracer(source, botConfig, startedAt);
   const run = attachRun(jobId, {
     botName: botConfig.name,
     ...(config.tracingEnabled ? { traceId: tracer.traceId } : {}),

@@ -526,8 +526,9 @@ export async function summarizeVideo(
      * and the rider stay and only the slides go away.
      */
     let timestamped = false;
+    const transcriptStartedAt = Date.now();
     const failTranscript = (error: string): void => {
-      traceFailedCapture({ source: "youtube", jobId, title, url: videoUrl, error, config, botConfig, attachRun });
+      traceFailedCapture({ source: "youtube", jobId, title, url: videoUrl, error, startedAt: transcriptStartedAt, config, botConfig, attachRun });
       failJob(jobId, error);
     };
     try {
