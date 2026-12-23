@@ -11,6 +11,7 @@ import {
   CAPTURE_SUMMARIZE_TIMEOUT_FLOOR_MS,
   CAPTURE_THINKING_MAX_TOKENS,
   createCaptureTracer,
+  traceFailedCapture,
   ingestSummary,
   runCaptureOneShot,
 } from "../summaries/summarizer-shared.ts";
@@ -96,6 +97,16 @@ import {
 } from "./state.ts";
 
 const log = getLog("youtube", "summarizer");
+
+const MAX_ERROR_DETAIL_CHARS = 300;
+
+/** The sentence huginn sends with a refusal (`{"detail": "…"}`), or null. */
+async function huginnErrorDetail(res: Response): Promise<string | null> {
+  const body = (await res.json().catch(() => null)) as { detail?: unknown } | null;
+  const detail = typeof body?.detail === "string" ? body.detail.trim() : "";
+  if (!detail) return null;
+  return detail.length > MAX_ERROR_DETAIL_CHARS ? `${detail.slice(0, MAX_ERROR_DETAIL_CHARS - 1)}…` : detail;
+}
 
 /**
  * ONE yt-dlp download and one ffmpeg pass at a time, process-wide.
@@ -515,13 +526,18 @@ export async function summarizeVideo(
      * and the rider stay and only the slides go away.
      */
     let timestamped = false;
+    const transcriptStartedAt = Date.now();
+    const failTranscript = (error: string): void => {
+      traceFailedCapture({ source: "youtube", jobId, title, url: videoUrl, error, startedAt: transcriptStartedAt, config, botConfig, attachRun });
+      failJob(jobId, error);
+    };
     try {
       const res = await fetch(transcriptUrl(config.knowledgeApiUrl, videoId, framesOutcome === "on"), {
         signal: controller.signal,
       });
-      clearTimeout(timeout);
       if (!res.ok) {
-        failJob(jobId, `Transcript API returned ${res.status}`);
+        const reason = await huginnErrorDetail(res);
+        failTranscript(`Transcript API returned ${res.status}${reason ? `: ${reason}` : ""}`);
         return;
       }
       const data = await res.json() as { transcript?: string; timestamps?: boolean };
@@ -532,14 +548,15 @@ export async function summarizeVideo(
       transcriptText = (data.transcript ?? "").trim();
       timestamped = data.timestamps === true;
       if (!transcriptText) {
-        failJob(jobId, "Empty transcript returned");
+        failTranscript("Empty transcript returned");
         return;
       }
     } catch (err) {
-      clearTimeout(timeout);
       const msg = err instanceof Error ? err.message : String(err);
-      failJob(jobId, `Failed to fetch transcript: ${msg}`);
+      failTranscript(`Failed to fetch transcript: ${msg}`);
       return;
+    } finally {
+      clearTimeout(timeout);
     }
 
     log.info("Fetched transcript for {videoId}, {length} chars (windowed: {timestamped})", {

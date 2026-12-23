@@ -13,7 +13,7 @@ import type { AutoUndo, WikiProposal } from "../db/wiki-proposals.ts";
 import { getLog } from "../logging.ts";
 import { sha256, todayOslo } from "../utils/date-hash.ts";
 import { committedPageWithHash, type CommitWikiResult } from "../wiki/commit.ts";
-import { runWikiWriteExclusive } from "../wiki/queue.ts";
+import { runWikiWriteLocked } from "../wiki/queue.ts";
 import { splitFrontmatter } from "../wiki/page-text.ts";
 import { isReadonlyWikiRoot, isWikiReadonly, wikiReadonlyRootReason } from "../wiki/readonly.ts";
 import { postCollectionUpdate } from "../wiki/reindex.ts";
@@ -88,7 +88,7 @@ export async function undoAutoAdd(id: string, deps: UndoDeps): Promise<UndoOutco
   const sleep = deps.sleep ?? ((ms) => Bun.sleep(ms));
   let result: Section;
   for (let i = 1; ; i++) {
-    result = await runWikiWriteExclusive(wikiDir, () => undoInner(id, deps));
+    result = await runWikiWriteLocked(wikiDir, "gardener-undo", () => undoInner(id, deps));
     if (result.outcome !== "busy" || i === BUSY_TRIES) break;
     // Outside the section: the commit it waits for can need the write queue.
     await sleep(BUSY_WAIT_MS);
@@ -206,6 +206,11 @@ async function undoInner(id: string, deps: UndoDeps): Promise<Section> {
   return { outcome: "removed", target, pages, changed };
 }
 
+/** Does undo take a link with this title out whole? Auto-add asks before it adds. */
+export function titleLinkGoes(title: string, target: string, resolve: (name: string) => string | undefined): boolean {
+  return removeLinksTo(`[[${title}]]`, { relPath: INDEX_FILE, target, resolve }) === `**${title}**`;
+}
+
 interface Edit {
   rel: string;
   before: string;
@@ -230,8 +235,7 @@ async function planEdits(row: WikiProposal, deps: UndoDeps): Promise<Edit[] | Re
   if (index.resolveRelPath(target)?.relPath !== target) return byHand("The wiki does not list the page under its own path");
   // The apply links to the page by its title, so that link must be one undo takes
   // out whole. Not when another page has the name, or the title holds `]` or `#`.
-  const byTitle = { relPath: INDEX_FILE, target, resolve: (name: string) => index.resolve(name)?.relPath };
-  if (removeLinksTo(`[[${draftTitle(row)}]]`, byTitle) !== `**${draftTitle(row)}**`) {
+  if (!titleLinkGoes(draftTitle(row), target, (name) => index.resolve(name)?.relPath)) {
     return byHand("A link with the page's title does not lead to it");
   }
 

@@ -1,10 +1,11 @@
-import { test, expect, describe, beforeEach, afterEach } from "bun:test";
+import { test, expect, describe, beforeEach, afterEach, spyOn } from "bun:test";
 import { rm, mkdir, writeFile, chmod, stat, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
   commitFailureFields,
   commitWikiChange,
+  committedPage,
   listDirtyEntries,
   listWikiSubtreeDirty,
   gitToplevel,
@@ -368,6 +369,52 @@ describe("commitWikiChange", () => {
     expect(result).toEqual({ committed: false, reason: "nothing-to-commit" });
     expect((await git(repo, ["status", "--porcelain"])).out).toBe("A  data/wiki/concepts/Theirs.md");
   });
+});
+
+test("a lock left in .git holds a commit up once, not once per removed page", async () => {
+  const base = await testTempDir(path.join(tmpdir(), "commit-lock-"));
+  const { repo, wikiDir } = await makeRepo(base);
+  const pages = ["a", "b", "c"].map((n) => `concepts/${n}.md`);
+  for (const p of pages) await writeFile(path.join(wikiDir, p), "x\n");
+  await git(repo, ["add", "-A"]);
+  await git(repo, ["commit", "-q", "-m", "pages"]);
+  for (const p of pages) await rm(path.join(wikiDir, p));
+  await writeFile(path.join(repo, ".git/index.lock"), "");
+  const sleep = spyOn(Bun, "sleep").mockResolvedValue(undefined);
+  await commitWikiChange(wikiDir, pages, "gone", { push: false, deletions: pages });
+  const waits = sleep.mock.calls.length;
+  sleep.mockRestore();
+  expect(waits).toBe(20);
+  await rm(base, { recursive: true, force: true });
+});
+
+test("the wait for another git counts tries, so slow work of our own does not use it up", async () => {
+  const base = await testTempDir(path.join(tmpdir(), "commit-slow-"));
+  const { repo, wikiDir } = await makeRepo(base);
+  await writeFile(path.join(wikiDir, "concepts/Slow.md"), "x\n");
+  const lock = path.join(repo, ".git/index.lock");
+  await writeFile(lock, "");
+  let now = Date.now();
+  const clock = spyOn(Date, "now").mockImplementation(() => (now += 60_000));
+  let waits = 0;
+  const sleep = spyOn(Bun, "sleep").mockImplementation((async () => { if (++waits === 3) await rm(lock); }) as typeof Bun.sleep);
+  const result = await commitWikiChange(wikiDir, ["concepts/Slow.md"], "slow", { push: false });
+  clock.mockRestore();
+  sleep.mockRestore();
+  expect(result).toMatchObject({ committed: true });
+  await rm(base, { recursive: true, force: true });
+});
+
+test("committedPage reads a wiki in a subfolder of its repo, as of the last commit", async () => {
+  const base = await testTempDir(path.join(tmpdir(), "commit-page-"));
+  const { repo, wikiDir } = await makeRepo(base);
+  await writeFile(path.join(wikiDir, "concepts/På tur.md"), "one\r\n");
+  await git(repo, ["add", "-A"]);
+  await git(repo, ["commit", "-q", "-m", "page"]);
+  await writeFile(path.join(wikiDir, "concepts/På tur.md"), "two\n");
+  expect(await committedPage(wikiDir, "concepts/På tur.md")).toBe("one\r\n");
+  expect(await committedPage(wikiDir, "concepts/None.md")).toBeNull();
+  await rm(base, { recursive: true, force: true });
 });
 
 /**

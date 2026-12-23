@@ -149,10 +149,11 @@ export interface CaptureOneShotOptions {
  * ONCE, so a two-pass caller that has to build its own root cannot build a
  * differently-shaped one than {@link runCaptureOneShot} would have.
  */
-export function createCaptureTracer(source: string, botConfig: BotConfig): Tracer {
+export function createCaptureTracer(source: string, botConfig: BotConfig, startedAt?: number): Tracer {
   return new Tracer(captureTraceName(source), {
     botName: botConfig.name,
     platform: "capture",
+    startedAt,
   });
 }
 
@@ -163,6 +164,32 @@ export function createCaptureTracer(source: string, botConfig: BotConfig): Trace
  */
 export function captureTraceName(source: string): string {
   return `capture:${source}`;
+}
+
+/**
+ * Leave a failed trace for a capture that stopped before its model call. That call
+ * is what opens a capture's trace, so without this the failure lives only in the
+ * job store, for an hour. Call it before `failJob`, which settles the job's run.
+ */
+export function traceFailedCapture(opts: {
+  source: string;
+  jobId: string;
+  title: string;
+  url: string;
+  error: string;
+  /** When the step that failed began, epoch ms. */
+  startedAt: number;
+  config: Config;
+  botConfig: BotConfig;
+  attachRun: CaptureOneShotOptions["attachRun"];
+}): void {
+  const { source, jobId, title, url, error, startedAt, config, botConfig, attachRun } = opts;
+  const tracer = createCaptureTracer(source, botConfig, startedAt);
+  const run = attachRun(jobId, {
+    botName: botConfig.name,
+    ...(config.tracingEnabled ? { traceId: tracer.traceId } : {}),
+  });
+  finishAgentRunTrace(tracer, run, "error", { source, title, url, error });
 }
 
 /**

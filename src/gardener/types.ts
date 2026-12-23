@@ -16,6 +16,9 @@ export interface GardenerConfig {
   minClusterSize?: number;
   lookbackDays?: number;
   maxProposalsPerRun?: number;
+  /** Captures from these collections are added to the wiki with no click
+   *  (`auto-add.ts`). Absent means off. */
+  autoApply?: { collections: string[] };
 }
 
 export const GARDENER_DEFAULTS = {
