@@ -112,25 +112,56 @@ export function searchFormScript(): string {
         if (!res.ok) throw new Error('not ok');
         apiAvailable = true;
         document.getElementById('errorBanner').classList.remove('visible');
-        document.getElementById('searchBtn').disabled = false;
+        showButton();
         return true;
       } catch {
         apiAvailable = false;
         document.getElementById('errorBanner').classList.add('visible');
-        document.getElementById('searchBtn').disabled = true;
+        showButton();
         return false;
       }
     }
 
     // The search lives in the address bar, so it survives a reload, a bookmark and Back.
-    function searchAddress() {
-      const params = new URLSearchParams();
-      params.set('q', document.getElementById('searchInput').value.trim());
-      const collection = document.getElementById('filterCollection').value;
-      if (collection) params.set('collection', collection);
-      const limit = document.getElementById('filterLimit').value;
-      if (limit !== '10') params.set('limit', limit);
+    // The form is a draft of the next one.
+    function addressSearch() {
+      const params = new URLSearchParams(location.search);
+      const limit = params.get('limit') || '';
+      return {
+        query: (params.get('q') || '').trim(),
+        collection: params.get('collection') || '',
+        limit: ['25', '50'].includes(limit) ? limit : '10',
+      };
+    }
+
+    function formSearch() {
+      return {
+        query: document.getElementById('searchInput').value.trim(),
+        collection: document.getElementById('filterCollection').value,
+        limit: document.getElementById('filterLimit').value,
+      };
+    }
+
+    // One text per search, however an address happens to spell it.
+    function searchAddress(s) {
+      const params = new URLSearchParams({ q: s.query });
+      if (s.collection) params.set('collection', s.collection);
+      if (s.limit !== '10') params.set('limit', s.limit);
       return '?' + params;
+    }
+
+    let running = null; // the newest search's AbortController; an older search changes nothing on the page
+
+    function showButton() {
+      const btn = document.getElementById('searchBtn');
+      btn.disabled = !apiAvailable || running !== null;
+      btn.textContent = running ? 'Searching...' : 'Search';
+    }
+
+    function startRun(next) {
+      if (running) running.abort();
+      running = next;
+      showButton();
     }
 
     // A value the list does not offer gets an option, so the search is the one the address names.
@@ -141,38 +172,45 @@ export function searchFormScript(): string {
 
     const emptyResultsHtml = document.getElementById('results').innerHTML;
 
+    let shownAddress = searchAddress(addressSearch());
+
     function searchFromAddress() {
-      const params = new URLSearchParams(location.search);
-      const query = params.get('q') || '';
-      const collection = params.get('collection') || '';
-      document.getElementById('searchInput').value = query;
-      selectValue(document.getElementById('filterCollection'), collection);
-      const limit = params.get('limit') || '';
-      document.getElementById('filterLimit').value = ['25', '50'].includes(limit) ? limit : '10';
-      updateStats(collection);
-      if (query.trim()) return doSearch(true);
-      searchRun++;
+      const wanted = addressSearch();
+      shownAddress = searchAddress(wanted);
+      document.getElementById('searchInput').value = wanted.query;
+      selectValue(document.getElementById('filterCollection'), wanted.collection);
+      document.getElementById('filterLimit').value = wanted.limit;
+      updateStats(wanted.collection);
+      if (wanted.query) return runSearch(wanted);
+      startRun(null);
       document.getElementById('results').innerHTML = emptyResultsHtml;
       document.getElementById('resultCount').textContent = '';
       document.getElementById('searchTiming').textContent = '';
     }
-    window.addEventListener('popstate', searchFromAddress);
 
-    let searchRun = 0; // an answer that arrives after a newer search began is dropped
+    // A # link fires popstate too, with the search unchanged.
+    window.addEventListener('popstate', () => {
+      if (searchAddress(addressSearch()) !== shownAddress) searchFromAddress();
+    });
 
-    async function doSearch(fromAddress) {
-      const query = document.getElementById('searchInput').value.trim();
-      if (!query || !apiAvailable) return;
-      const run = ++searchRun;
-      if (!fromAddress && searchAddress() !== location.search) history.pushState(null, '', searchAddress());
+    function doSearch() {
+      const wanted = formSearch();
+      if (!wanted.query || !apiAvailable) return;
+      const address = searchAddress(wanted);
+      if (address !== searchAddress(addressSearch())) history.pushState(null, '', address);
+      shownAddress = address;
+      return runSearch(wanted);
+    }
 
-      const btn = document.getElementById('searchBtn');
+    async function runSearch({ query, collection, limit }) {
+      if (!apiAvailable) return;
+      const run = new AbortController();
+      startRun(run);
+
       const resultsEl = document.getElementById('results');
       const countEl = document.getElementById('resultCount');
       const timingEl = document.getElementById('searchTiming');
 
-      btn.disabled = true;
-      btn.textContent = 'Searching...';
       resultsEl.innerHTML = '<div class="loading"><span class="spinner"></span>Searching knowledge base...</div>';
       countEl.textContent = '';
       timingEl.textContent = '';
@@ -180,15 +218,12 @@ export function searchFormScript(): string {
       const startTime = performance.now();
 
       try {
-        const params = new URLSearchParams();
-        params.set('q', query);
-        params.set('limit', document.getElementById('filterLimit').value);
-        const collection = document.getElementById('filterCollection').value;
+        const params = new URLSearchParams({ q: query, limit });
         if (collection) params.append('collection', collection);
 
-        const res = await fetch('/api/search/search?' + params);
+        const res = await fetch('/api/search/search?' + params, { signal: run.signal });
         const data = await res.json();
-        if (run !== searchRun) return;
+        if (run !== running) return;
 
         if (!res.ok) {
           throw new Error(data.error || 'Search failed');
@@ -208,12 +243,11 @@ export function searchFormScript(): string {
         countEl.textContent = searchResults.length + ' result' + (searchResults.length !== 1 ? 's' : '');
         renderResults(searchResults, query, data.reranked !== false);
       } catch (err) {
-        if (run !== searchRun) return;
+        if (run !== running) return;
         resultsEl.innerHTML = '<div class="empty">Search failed: ' + esc(err.message) + '</div>';
         countEl.textContent = '';
       } finally {
-        btn.disabled = false;
-        btn.textContent = 'Search';
+        if (run === running) startRun(null);
       }
     }
 

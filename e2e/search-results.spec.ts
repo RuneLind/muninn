@@ -82,3 +82,84 @@ test("a search survives a reload, and Back returns to the one before", async ({ 
   await expect(page.locator("#searchInput")).toHaveValue("");
   expect(await page.locator("#results").innerText()).toBe(empty);
 });
+
+/** Holds every search whose words are in `held` until the returned function answers it. */
+async function holdSearches(page: Page, held: string[]): Promise<(query: string) => void> {
+  const waiting = new Map<string, () => void>();
+  await page.route("**/api/search/search?*", async (r) => {
+    const query = new URL(r.request().url()).searchParams.get("q") ?? "";
+    if (held.includes(query)) await new Promise<void>((done) => waiting.set(query, done));
+    await r.fulfill({ json: { results: [{ title: `${query}.md`, collection: "alpha", relevance: 0.5, matchedChunks: [] }], reranked: true } }).catch(() => {});
+  });
+  return (query) => waiting.get(query)?.();
+}
+
+async function search(page: Page, query: string): Promise<void> {
+  await page.fill("#searchInput", query);
+  await page.press("#searchInput", "Enter");
+}
+
+test("Back during a search frees the button", async ({ page }) => {
+  await stubHuginn(page, { reranked: true });
+  await holdSearches(page, ["older"]);
+  const button = page.locator("#searchBtn");
+  await page.goto("/search");
+  await search(page, "older");
+  await expect(button).toBeDisabled();
+  await page.goBack();
+  await expect(page.locator("#searchInput")).toHaveValue("");
+  await expect(button).toBeEnabled();
+  await expect(button).toHaveText("Search");
+});
+
+test("an older search neither frees the button nor shows its answer while a newer one runs", async ({ page }) => {
+  await stubHuginn(page, { reranked: true });
+  const answer = await holdSearches(page, ["older", "newer"]);
+  const button = page.locator("#searchBtn");
+  await page.goto("/search");
+  await search(page, "older");
+  await search(page, "newer");
+  await expect(page).toHaveURL(/q=newer$/);
+  answer("older");
+  // Long enough for the older answer to reach the page.
+  await page.waitForTimeout(300);
+  await expect(button).toBeDisabled();
+  await expect(page.locator("#results")).toHaveText("Searching knowledge base...");
+  answer("newer");
+  await expect(page.locator(".result-title")).toHaveText("newer");
+  await expect(button).toBeEnabled();
+});
+
+test("a # link neither searches again nor clears what the reader typed", async ({ page }) => {
+  const asked = await stubHuginn(page, { reranked: true });
+  await page.goto("/search?q=tide");
+  await expect(page.locator(".result-card")).toHaveCount(2);
+  await page.fill("#searchInput", "half typed");
+  await page.evaluate(() => { location.hash = "section"; });
+  await expect(page).toHaveURL(/#section$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/\?q=tide$/);
+  await page.waitForTimeout(200);
+  await expect(page.locator("#searchInput")).toHaveValue("half typed");
+  expect(asked).toHaveLength(1);
+});
+
+test("a # link on a page with no search keeps what the reader typed", async ({ page }) => {
+  await stubHuginn(page, { reranked: true });
+  await page.goto("/search");
+  await page.fill("#searchInput", "half typed");
+  await page.evaluate(() => { location.hash = "section"; });
+  await expect(page).toHaveURL(/#section$/);
+  await page.waitForTimeout(200);
+  await expect(page.locator("#searchInput")).toHaveValue("half typed");
+});
+
+test("the same search in another encoding adds no history entry", async ({ page }) => {
+  const asked = await stubHuginn(page, { reranked: true });
+  await page.goto("/search?limit=10&q=tide%20time");
+  await expect(page.locator(".result-card")).toHaveCount(2);
+  const entries = await page.evaluate(() => history.length);
+  await page.press("#searchInput", "Enter");
+  await expect.poll(() => asked.length).toBe(2);
+  expect(await page.evaluate(() => history.length)).toBe(entries);
+});
