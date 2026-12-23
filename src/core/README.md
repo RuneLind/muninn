@@ -40,7 +40,7 @@ Goals, commitments, and deadlines are detected from conversations. Active goals 
 
 ### Scheduled Tasks
 
-Recurring task requests are detected from conversation (e.g. "remind me every morning at 8 to review my goals"). Only the user's own message is read, never the bot's answer, so a bare "yes, do that" saves nothing and the bot asks for the schedule in one message. The bot tells the user in chat when a schedule is saved or changed; that line is not stored in the history. Three task types:
+Recurring task requests are detected from conversation (e.g. "remind me every morning at 8 to review my goals"). Three task types:
 - **reminder** — Simple recurring messages
 - **briefing** — AI-generated summaries with goals and context
 - **custom** — Arbitrary prompts run through Claude Haiku

@@ -61,8 +61,6 @@ export async function handleDirectMessage(
 
   // If no response was sent, clean up the thinking message
   if (thinkingTs) {
-    const ts = thinkingTs;
-    thinkingTs = undefined; // a later line is its own message
-    try { await client.chat.delete({ channel, ts }); } catch { /* ignore */ }
+    try { await client.chat.delete({ channel, ts: thinkingTs }); } catch { /* ignore */ }
   }
 }

@@ -10,7 +10,6 @@ import type { RestrictedTools } from "../bots/config.ts";
 import { getRestrictedToolsForUser, buildToolRestrictionPrompt } from "./tool-restrictions.ts";
 import type { ConversationMessage, Goal, Memory, ScheduledTask, UserIdentity } from "../types.ts";
 import { COMPONENT_VOCABULARY_RULES } from "../research/answer.ts";
-import { describeSchedule } from "../scheduler/schedule-notice.ts";
 import { neutralizeChatBlockTags, toPromptLine } from "../utils/prompt-fence.ts";
 
 export interface PromptBuildResult {
@@ -231,7 +230,23 @@ export function formatGoals(goals: Goal[]): string {
 }
 
 export function formatScheduledTasks(tasks: ScheduledTask[]): string {
-  const items = tasks.map((t) => `- ${t.title} (${t.taskType}, ${describeSchedule(t)})`).join("\n");
+  const items = tasks
+    .map((t) => {
+      const time = `${String(t.scheduleHour).padStart(2, "0")}:${String(t.scheduleMinute).padStart(2, "0")}`;
+      let schedule: string;
+      if (t.scheduleIntervalMs) {
+        const hours = t.scheduleIntervalMs / 3_600_000;
+        schedule = hours >= 1 ? `every ${hours}h` : `every ${t.scheduleIntervalMs / 60_000}min`;
+      } else if (t.scheduleDays && t.scheduleDays.length > 0 && t.scheduleDays.length < 7) {
+        const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+        const days = t.scheduleDays.map((d) => dayNames[d]).join(", ");
+        schedule = `${days} at ${time}`;
+      } else {
+        schedule = `daily at ${time}`;
+      }
+      return `- ${t.title} (${t.taskType}, ${schedule})`;
+    })
+    .join("\n");
   return `User's scheduled tasks:\n${items}`;
 }
 

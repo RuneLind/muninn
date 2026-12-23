@@ -18,8 +18,6 @@ export interface ExtractionParams {
   connector?: ConnectorType;
   /** Per-bot override from `BotConfig.haikuBackend`. */
   haikuBackend?: HaikuBackend;
-  /** Sends the user a line in chat after the turn, for an extractor whose result the user must know of. */
-  notify?: (text: string) => Promise<void>;
 }
 
 /**
@@ -31,7 +29,7 @@ export function runExtractionPipelines(
   config: Config,
   traceCtx: TraceContext,
 ): void {
-  const { userId, botName, userMessage, assistantResponse, sourceMessageId, platform, connector, haikuBackend, notify } = params;
+  const { userId, botName, userMessage, assistantResponse, sourceMessageId, platform, connector, haikuBackend } = params;
 
   extractMemoryAsync(
     { userId, botName, userMessage, assistantResponse, sourceMessageId, connector, haikuBackend },
@@ -44,7 +42,7 @@ export function runExtractionPipelines(
     traceCtx,
   );
   extractScheduleAsync(
-    { userId, botName, userMessage, assistantResponse, platform, connector, haikuBackend, notify },
+    { userId, botName, userMessage, assistantResponse, platform, connector, haikuBackend },
     config,
     traceCtx,
   );
