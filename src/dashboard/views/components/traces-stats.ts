@@ -35,15 +35,18 @@ export function tracesStatsHtml(): string {
 
 export function tracesStatsScript(): string {
   return `
-    let statsAsked = 0;
+    let statsAsked = 0, statsShown = 0, statsQuery = ''; // as in loadTraces
     async function loadStats() {
       const ask = ++statsAsked;
       try {
         const bot = selectedBot;
         const params = bot ? '?bot=' + bot : '';
+        statsQuery = params;
         const res = await fetch('/api/trace-stats' + params);
+        if (!res.ok) throw new Error('HTTP ' + res.status);
         const stats = await res.json();
-        if (ask !== statsAsked) return; // as in loadTraces
+        if (params !== statsQuery || ask < statsShown) return;
+        statsShown = ask;
         document.getElementById('statTotal').textContent = stats.totalTraces;
         document.getElementById('statAvg').textContent = fmtDuration(stats.avgDurationMs);
         document.getElementById('statErrors').textContent = stats.errorCount;

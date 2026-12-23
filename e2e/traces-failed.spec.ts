@@ -163,3 +163,66 @@ test("an answer that comes late does not replace a newer list or number", async 
   await expect(rows).toHaveCount(4);
   await expect(page.locator("#statErrors")).toHaveText("4");
 });
+
+test("an answer on its way is still shown when the next request fails", async ({ page }) => {
+  let release = () => {};
+  const released = new Promise<void>((r) => (release = r));
+  const failed = [/\/api\/traces\?/, /\/api\/trace-stats/].map((url) => {
+    let calls = 0;
+    return new Promise<void>((done) => {
+      void page.route(url, async (route) => {
+        if (++calls === 1) return released.then(() => route.continue());
+        await route.fulfill({ status: 500, json: { error: "invented" } });
+        done();
+      });
+    });
+  });
+  await open(page);
+  await page.uncheck("#autoRefresh");
+  await page.evaluate("loadTraces(); loadStats(); 0");
+  await Promise.all(failed);
+  release();
+  await expect(page.locator("#traceList tr[data-trace]")).toHaveCount(6);
+  await expect(page.locator("#statErrors")).toHaveText("4");
+
+  // One that fails later leaves both as they are.
+  await page.evaluate("Promise.all([loadTraces(), loadStats()])");
+  await expect(page.locator("#traceList tr[data-trace]")).toHaveCount(6);
+  await expect(page.locator("#statErrors")).toHaveText("4");
+});
+
+// The first request is held and answered last, with something else than what is on the page.
+for (const { name, url, first, then, newer, late } of [
+  { name: "a late list for the same question", url: /\/api\/traces\?/, first: "loadTraces()", then: "loadTraces()", newer: "ok", late: { traces: [] } },
+  { name: "a late list for another question", url: /\/api\/traces\?/, first: "loadTraces()", then: "document.getElementById('filterFailed').click()", newer: "fails", late: { traces: [] } },
+  { name: "a late number for another bot", url: /\/api\/trace-stats/, first: "loadStats()", then: "selectedBot = 'other'; loadStats()", newer: "fails", late: { totalTraces: 0, errorCount: 99, byName: {} } },
+]) {
+  test(`${name} is not shown, when the newer request ${newer === "ok" ? "was answered" : "failed"}`, async ({ page }) => {
+    await open(page);
+    await page.uncheck("#autoRefresh");
+    const rows = page.locator("#traceList tr[data-trace]");
+    await expect(rows).toHaveCount(6);
+    await expect(page.locator("#statErrors")).toHaveText("4");
+    let release = () => {};
+    const released = new Promise<void>((r) => (release = r));
+    let done = () => {};
+    const answered = new Promise<void>((r) => (done = r));
+    let calls = 0;
+    await page.route(url, async (route) => {
+      if (++calls > 1) return newer === "ok" ? route.continue() : route.fulfill({ status: 500, json: { error: "invented" } });
+      await released;
+      await route.fulfill({ json: late });
+      done();
+    });
+    await page.evaluate(`${first}; 0`);
+    const second = page.waitForResponse(url);
+    await page.evaluate(`${then}; 0`);
+    await second;
+    await page.evaluate("new Promise((r) => setTimeout(r, 100))");
+    release();
+    await answered;
+    await page.evaluate("new Promise((r) => setTimeout(r, 100))");
+    await expect(rows).toHaveCount(6);
+    await expect(page.locator("#statErrors")).toHaveText("4");
+  });
+}

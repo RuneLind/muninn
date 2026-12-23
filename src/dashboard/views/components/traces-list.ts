@@ -94,8 +94,9 @@ export function tracesListScript(): string {
       return fmtTokens(input) + ' / ' + fmtTokens(output);
     }
 
-    // An answer that a newer request has overtaken is dropped.
-    let tracesAsked = 0;
+    // Requests can overlap. An answer is shown when it is to the question the page asks now, and no
+    // newer answer is on the page; so a newer request that fails does not cost an older answer.
+    let tracesAsked = 0, tracesShown = 0, tracesQuery = '';
     async function loadTraces() {
       const ask = ++tracesAsked;
       try {
@@ -108,9 +109,12 @@ export function tracesListScript(): string {
         if (bot) params.set('bot', bot);
         if (document.getElementById('filterFailed').checked) params.set('failed', '1');
 
-        const res = await fetch('/api/traces?' + params);
+        const query = tracesQuery = params.toString();
+        const res = await fetch('/api/traces?' + query);
+        if (!res.ok) throw new Error('HTTP ' + res.status);
         const { traces } = await res.json();
-        if (ask !== tracesAsked) return;
+        if (query !== tracesQuery || ask < tracesShown) return;
+        tracesShown = ask;
         renderTraceList(traces);
         document.getElementById('pageInfo').textContent = 'Page ' + (currentPage + 1);
         document.getElementById('prevBtn').disabled = currentPage === 0;
