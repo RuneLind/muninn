@@ -550,6 +550,8 @@ interface FetchResult {
   /** In prompt order. */
   listed: ListedPost[];
   trackingIds: string[];
+  /** Why the source delivered nothing, when that is not simply "every post was seen before". */
+  noInput?: { outcome: "skipped" | "error"; detail: string };
   /** Highest rankScore among fetched tweets, used by checkX's minScore gate. Undefined when nothing was fetched. */
   topScore?: number;
   /**
@@ -612,7 +614,9 @@ export async function fetchFromCollection(
 
   if (newDocs.length === 0) {
     log.info("No new recent tweets ({recent} recent, all seen)", { botName, recent: recentDocs.length });
-    return { listed: [], trackingIds: [] };
+    if (recentDocs.length > 0) return { listed: [], trackingIds: [] };
+    const detail = `none of the ${docs.length} posts in ${collection} is from the last ${windowDays} day(s)`;
+    return { listed: [], trackingIds: [], noInput: { outcome: "skipped", detail } };
   }
 
   // Fetch full content for new documents (cap to avoid huge prompts)
@@ -725,7 +729,10 @@ export async function fetchFromCollection(
   // exactly as it did — a collapsed amplifier is still a real, fetched tweet the run
   // considered. Known + accepted; likewise on Highlights (`dedupByTweetId: true`) a collapsed
   // amplifier is marked seen without having been shown, since `trackingIds` rides `compacted`.
-  return { listed, trackingIds, topScore: compacted[0]?.rankScore, docs: tweetDocs };
+  const noInput = compacted.length === 0
+    ? { outcome: "error" as const, detail: `none of the ${toFetch.length} new posts could be loaded` }
+    : undefined;
+  return { listed, trackingIds, topScore: compacted[0]?.rankScore, docs: tweetDocs, noInput };
 }
 
 // --- Legacy path (spawns huginn Python fetcher directly) ---
@@ -790,6 +797,10 @@ async function fetchFromPython(
   } catch (err) {
     log.error("Failed to run X fetcher: {error}", { botName, error: err instanceof Error ? err.message : String(err) });
     return null;
+  }
+
+  if (tweets.length === 0) {
+    return { listed: [], trackingIds: [], noInput: { outcome: "skipped", detail: "the X fetcher returned no posts" } };
   }
 
   const unseen = tweets.filter((t) => !known.has(`tw:${t.id}`));
@@ -1991,7 +2002,14 @@ export async function checkX(watcher: Watcher, botName?: string, telemetry?: Hai
     ? await fetchFromCollection(config, known, botName, handedOver)
     : await fetchFromPython(config, known, botName, handedOver);
 
-  if (!data) return []; // fetch error
+  const health = await openSourceHealth(watcher.id, watcher.name);
+  if (!data) {
+    // Counted like every other failure: a feed that cannot be read must not leave the chip green.
+    health.mark(SRC_DIGEST, "error", "the posts could not be fetched");
+    health.carry(SRC_CAPTURE);
+    health.carry(SRC_AUTHOR_SCORES);
+    return health.finish();
+  }
 
   // Load the bot user's interest profile ONCE per run (not per candidate). Null
   // when the bot has no default user / no profile / on any error, in which case
@@ -2008,8 +2026,6 @@ export async function checkX(watcher: Watcher, botName?: string, telemetry?: Hai
   // and get the digest killed. Collection path only; best-effort — captureXCandidates
   // swallows its own errors and this catch is the last-resort boundary, so the promise
   // never rejects and the alert path is never broken.
-  const health = await openSourceHealth(watcher.id, watcher.name);
-
   const captureRuns = !!(config.captureCandidates && data.docs && data.docs.length > 0);
   if (!captureRuns) {
     // CARRY, never drop. `finish()` deletes any source it wasn't told about, so a run
@@ -2082,7 +2098,8 @@ async function runAlertPath(
 
   if (data.listed.length === 0) {
     log.info("No new tweets to digest", { botName });
-    health?.mark(SRC_DIGEST, "ok");
+    if (data.noInput) health?.mark(SRC_DIGEST, data.noInput.outcome, data.noInput.detail);
+    else health?.mark(SRC_DIGEST, "ok");
     return [];
   }
 

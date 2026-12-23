@@ -8,6 +8,7 @@ import { afterAll, beforeEach, describe, expect, mock, spyOn, test } from "bun:t
 import type { Api } from "grammy";
 import type { BotConfig } from "../bots/config.ts";
 import type { Watcher, WatcherType } from "../types.ts";
+import type { SourceHealthMap } from "./source-health.ts";
 import { makeWatcher } from "../test/fixtures.ts";
 import { setupTestDb } from "../test/setup-db.ts";
 
@@ -31,6 +32,8 @@ const { DEFAULT_ANTHROPIC_DAILY_PROMPT, DEFAULT_ANTHROPIC_ITEM_PROMPT } = await 
 const { withInterestProfile } = await import("../profile/inject.ts");
 const { getDb } = await import("../db/client.ts");
 const { saveWatcher, getWatcherById, recordNotifiedIds, setWatcherSnapshot, getWatcherSnapshot } = await import("../db/watchers.ts");
+
+const { SOURCE_HEALTH_KEY } = await import("./source-health.ts");
 
 setupTestDb();
 
@@ -57,6 +60,8 @@ const urlOf = (p: Post) => `https://x.com/${p.handle}/status/${p.id}`;
 const promptText = (p: Post) => `@${p.handle}: ${p.text}\n  URL: ${urlOf(p)}`;
 const DOCS = "https://platform.claude.com/docs/en/";
 let docPages: string[];
+/** What huginn answers instead of its listing or a post, when set. */
+let huginn: { listing?: () => Response; post?: () => Response };
 let feedTitle: string;
 let feed: { title: string; url: string; body?: string }[];
 const atom = () =>
@@ -65,6 +70,8 @@ const atom = () =>
     .join("")}</feed>`;
 const fetched = spyOn(globalThis, "fetch").mockImplementation((async (input: unknown) => {
   const url = String(input);
+  if (huginn.listing && url.includes("/api/collection/")) return huginn.listing();
+  if (huginn.post && url.includes("/api/document/")) return huginn.post();
   if (url.includes("/api/collection/")) return Response.json({ documents: posts.map((p) => ({ id: `${TODAY}_${p.handle}_${p.id}.md`, url: urlOf(p), combined_score: p.score })) });
   if (url.includes("/api/document/")) {
     const p = posts.find((q) => url.endsWith(`_${q.id}.md`))!;
@@ -89,6 +96,7 @@ beforeEach(() => {
     { title: "v1.2.0", url: "https://github.com/example/crane-kit/releases/tag/v1.2.0", body: "Adds a second hook" },
     { title: "v1.1.0", url: "https://github.com/example/crane-kit/releases/tag/v1.1.0" },
   ];
+  huginn = {};
   feedTitle = "Release notes from crane-kit";
   docPages = ["old"];
   __resetCheckerGuardForTest();
@@ -223,6 +231,58 @@ Items:
     const id = await row("x", { ...X_DAILY, quietMode: true });
     for (let i = 0; i < 3; i++) await run(id, OFF);
     expect(sent).toEqual([expect.stringContaining("x:digest")]);
+  });
+});
+
+describe("an X feed that delivers nothing is a problem, not a quiet day", () => {
+  const down = () => new Response("invented", { status: 503 });
+  const health = async (id: string) => (await getWatcherSnapshot(id, SOURCE_HEALTH_KEY)) as SourceHealthMap;
+  const oldPost = () => Response.json({ documents: [{ id: "2020-01-01_pier_9.md", url: "https://x.com/pier/status/9" }] });
+
+  test.each([
+    ["no post in the window", { listing: oldPost }, "skipped", "none of the 1 posts in x-feed is from the last 2 day(s)"],
+    ["an empty collection", { listing: () => Response.json({ documents: [] }) }, "skipped", "none of the 0 posts in x-feed is from the last 2 day(s)"],
+    ["a failed listing", { listing: down }, "error", "the posts could not be fetched"],
+    ["every post failing to load", { post: down }, "error", "none of the 3 new posts could be loaded"],
+  ] as const)("%s: the chip is not ok, and the third run in a row is one alert", async (_, answers, outcome, detail) => {
+    huginn = answers;
+    const id = await row("x", HIGHLIGHTS);
+    for (let i = 1; i <= 2; i++) {
+      await run(id);
+      expect([sent, (await health(id))["x:digest"]]).toEqual([[], expect.objectContaining({ outcome, detail, consecutive: i })]);
+    }
+    await run(id);
+    await run(id);
+    expect(sent).toEqual([expect.stringContaining("x:digest")]);
+    expect(sent[0]).toContain(detail);
+    huginn = {};
+    await run(id);
+    expect((await health(id))["x:digest"]).toMatchObject({ outcome: "ok", consecutive: 0 });
+  });
+
+  test("the legacy fetcher answering no posts, or failing, counts the same way", async () => {
+    const id = await row("x", {});
+    await withFetcher([], () => run(id, OFF));
+    expect((await health(id))["x:digest"]).toMatchObject({ outcome: "skipped", detail: "the X fetcher returned no posts" });
+    await withFetcher(undefined as never, () => run(id, OFF));
+    expect((await health(id))["x:digest"]).toMatchObject({ outcome: "error", consecutive: 2 });
+  });
+
+  test("a window whose posts were all seen before stays ok", async () => {
+    const id = await row("x", HIGHLIGHTS);
+    await run(id);
+    prompt = "";
+    await run(id);
+    expect([prompt, (await health(id))["x:digest"]]).toEqual(["", expect.objectContaining({ outcome: "ok" })]);
+  });
+
+  test("a failed fetch keeps the other sources' records", async () => {
+    const id = await row("x", HIGHLIGHTS);
+    const capture = { outcome: "error", at: 1, consecutive: 2, lastOkAt: 1 };
+    await setWatcherSnapshot(id, SOURCE_HEALTH_KEY, { "x:capture-gate": capture, "x:author-scores": capture });
+    huginn = { listing: down };
+    await run(id);
+    expect(await health(id)).toMatchObject({ "x:capture-gate": capture, "x:author-scores": capture });
   });
 });
 
