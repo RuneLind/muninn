@@ -140,6 +140,7 @@ export interface ApprovalDeps {
   /** `saveAutoPageHash` and `addAutoPageHash`: what undo reads later. */
   saveOwnPageHash: (id: string, hash: string) => Promise<boolean>;
   addLinkedPageHash: (scope: string, relPath: string, before: string, after: string) => Promise<void>;
+  onlyIfPageExists?: ApplyDeps["onlyIfPageExists"];
 }
 
 /** Refused before the claim: no row and no page was changed. */
@@ -335,7 +336,7 @@ export async function runApproval(
   try {
     const target = applyDepsForRow(claimed, deps.getBots);
     if (!("deps" in target)) return { claimed: true, outcome: "no-target", reason: target.reason };
-    const applyDeps = target.deps;
+    const applyDeps = { ...target.deps, onlyIfPageExists: deps.onlyIfPageExists };
 
     const scope = claimed.wikiName ?? claimed.botName;
     applyDeps.pageHashes = {

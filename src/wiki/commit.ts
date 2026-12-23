@@ -391,6 +391,17 @@ export async function commitWikiChange(
   }
 }
 
+/** Run git again while another process holds its lock, which is for well under a
+ *  second. `waits` is what the commit's git calls have left between them, 250 ms
+ *  each: a lock nobody will remove must not hold it up once per removed page. */
+async function gitWhenFree(top: string, args: string[], waits: { left: number }) {
+  for (;; waits.left--) {
+    const r = await git(top, args);
+    if (r.code === 0 || waits.left <= 0 || !/index\.lock|cannot lock ref/.test(r.stderr)) return r;
+    await Bun.sleep(250);
+  }
+}
+
 /**
  * Stage + commit the given wiki-relative paths on the default branch. Returns
  * `{ committed: true }` when a commit landed (so the caller can decide whether to
@@ -455,12 +466,14 @@ async function commitInner(
     return { committed: false, reason: "nothing-to-commit" };
   }
 
+  const waits = { left: 20 };
+
   // Stage the present paths in ONE batch. A deletion is never in this set (see
   // above), so a staged rename/deletion in the wiki can't fail the pathspec and
   // abort the batch — the recurring-every-sweep bug this guards.
   const toAdd = repoRel.filter((r) => !repoRelDeletions.includes(r));
   if (toAdd.length > 0) {
-    const added = await git(top, ["add", "--", ...toAdd]);
+    const added = await gitWhenFree(top, ["add", "--", ...toAdd], waits);
     if (added.code !== 0) {
       log.warn("Wiki commit: git add failed in {top}: {error}", { top, error: added.stderr });
       return { committed: false, reason: "error" };
@@ -472,7 +485,7 @@ async function commitInner(
   // (in HEAD, gone from the worktree, never `git rm`'d) stages here exactly as
   // before, keeping that path byte-identical.
   for (const del of repoRelDeletions) {
-    const addDel = await git(top, ["add", "--", del]);
+    const addDel = await gitWhenFree(top, ["add", "--", del], waits);
     if (addDel.code !== 0) {
       log.debug("Wiki commit: '{path}' already staged as a deletion in {top} (tolerated)", {
         top,
@@ -498,7 +511,7 @@ async function commitInner(
   // of those paths (they were just `git add`ed, so new files are known to git).
   const bodyArgs =
     opts.bodyLines && opts.bodyLines.length > 0 ? ["-m", opts.bodyLines.join("\n")] : [];
-  const committed = await git(top, ["commit", "-m", message, ...bodyArgs, "--", ...repoRel]);
+  const committed = await gitWhenFree(top, ["commit", "-m", message, ...bodyArgs, "--", ...repoRel], waits);
   if (committed.code !== 0) {
     log.warn("Wiki commit: git commit failed in {top}: {error}", { top, error: committed.stderr });
     return { committed: false, reason: "error" };
@@ -781,6 +794,16 @@ export async function committedPageWithHash(wikiDir: string, relPath: string, sh
     if (shown.code === 0 && sha256(shown.stdout) === sha256Hex) return shown.stdout;
   }
   return null;
+}
+
+/** A page's text in the last commit, or null when it has none there. */
+export async function committedPage(wikiDir: string, relPath: string): Promise<string | null> {
+  const top = await gitToplevel(wikiDir);
+  if (!top) return null;
+  const canonicalWiki = await realpath(wikiDir).catch(() => wikiDir);
+  const inRepo = path.relative(top, path.join(canonicalWiki, relPath)).split(path.sep).join("/");
+  const shown = await git(top, ["show", `HEAD:${inRepo}`], { raw: true });
+  return shown.code === 0 ? shown.stdout : null;
 }
 
 /** The dirty-state snapshot of a wiki's repo for the `/wiki` Index-card badge. */

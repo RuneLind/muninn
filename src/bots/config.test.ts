@@ -464,6 +464,22 @@ describe("bot discovery", () => {
       expect(found!.wikiDir).toBe(resolve(dir, "../../../huginn/huginn-jarvis/data/wiki"));
     });
 
+    test.each([
+      [{ collections: ["youtube-summaries", "x-articles"] }, { collections: ["youtube-summaries", "x-articles"] }],
+      [{ collections: ["youtube-summary", "x-articles", 7] }, { collections: ["x-articles"] }],
+      [{ collections: ["youtube-summary"] }, undefined],
+      [{ collections: [] }, undefined],
+      [{ collections: "youtube-summaries" }, undefined],
+      [{}, undefined],
+      [["youtube-summaries"], undefined],
+      [true, undefined],
+      [null, undefined],
+    ])("gardener.autoApply %j becomes %j, and the block's other keys stay", (autoApply, expected) => {
+      setupTestBot("_test_autoapply", { config: { gardener: { lookbackDays: 3, autoApply } } });
+      const found = discoverAllBots().find((b) => b.name === "_test_autoapply");
+      expect(found!.gardener).toEqual({ lookbackDays: 3, ...(expected ? { autoApply: expected } : {}) });
+    });
+
     test("drops a mistyped wikiAutoCommit.push but keeps the block", () => {
       setupTestBot("_test_autocommit_badpush", {
         config: { wikiAutoCommit: { push: "true" } },

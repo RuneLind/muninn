@@ -199,6 +199,16 @@ describe("runApproval", () => {
     expect(await pageExists("sources/New Page.mdx")).toBe(false);
   });
 
+  test("a second run of a row a person approved adds no log entry", async () => {
+    await runApproval(row(), deps());
+    const log = await Bun.file(path.join(root, "log.md")).text();
+    expect(await runApproval(row({ status: "approved" }), deps())).toMatchObject({ outcome: "applied", noop: true });
+    await Bun.write(path.join(root, "log.md"), "# Log\n");
+    await runApproval(row({ status: "approved" }), deps());
+    expect(log).toContain("create | New Page");
+    expect(await Bun.file(path.join(root, "log.md")).text()).toBe("# Log\n");
+  });
+
   test("an approved row is applied again without a second claim", async () => {
     const result = await runApproval(row({ status: "approved" }), deps());
     expect(result).toMatchObject({ claimed: true, outcome: "applied" });
