@@ -103,6 +103,7 @@ const {
   DEFAULT_EMAIL_PROMPT,
   checkEmail,
   gmailLiveness,
+  countMailsFound,
   gmailToolPrefixes,
   emailRetryBudgetMs,
   emailAttemptTimeoutMs,
@@ -449,6 +450,44 @@ describe("checkEmail coverage reporting", () => {
     spawnScript = [{ toolCalls: errText, result: "[]" }, { toolCalls: errText, result: "[]" }];
     await expect(checkEmail(baseWatcher(), botDirWithGmail, "jarvis")).rejects.toThrow(/no successful Gmail search_emails call/);
     expect(spawnOpts).toHaveLength(2);
+  });
+
+  // The Gmail server's own text for two mails, and what the CLI writes when a search finds none.
+  const TWO_MAILS =
+    "ID: 19a1\nSubject: Invented berth\nFrom: Harbour <h@example.com>\nDate: Tue, 9 Jun 2026\n\n" +
+    "ID: 19a2\nSubject: ID: not a mail\nFrom: Quay <q@example.com>\nDate: Tue, 9 Jun 2026\n";
+  const NO_MAILS = "(mcp__gmail__search_emails completed with no output)";
+
+  test("the check returns how many mails its searches found, each mail once", async () => {
+    const search = (output?: string, more = {}) => ({ name: "mcp__gmail__search_emails", output, ...more });
+    const cases: [ReturnType<typeof search>[], number | null][] = [
+      [[search(TWO_MAILS)], 2],
+      [[search(NO_MAILS)], 0],
+      [[search("")], 0],
+      [[search(TWO_MAILS), search("ID: 19a2\nSubject: again\n\nID: 19a3\nSubject: new\n")], 3],
+      [[search(TWO_MAILS), search(NO_MAILS)], 2],
+      [[search(TWO_MAILS), search(GMAIL_ERROR_TEXT), search("ID: 9", { isError: true })], 2],
+      // Not countable: no text, a text cut at the cap, or one of another shape.
+      [[search(undefined)], null],
+      [[search(JSON.stringify({ _truncated: true, _originalBytes: 20_000, head: TWO_MAILS }))], null],
+      [[search(TWO_MAILS), search("Found 12 messages")], null],
+    ];
+    for (const [toolCalls, expected] of cases) {
+      spawnScript = [{ toolCalls, result: "[]" }];
+      expect((await checkEmail(baseWatcher(), botDirWithGmail, "jarvis")).mailsFound).toBe(expected);
+    }
+  });
+
+  test("the count also comes from an answer that cannot be read, and never from other tools", async () => {
+    spawnScript = [{ toolCalls: [{ name: "mcp__gmail__search_emails", output: TWO_MAILS }], result: "nothing urgent" }];
+    expect((await checkEmail(baseWatcher(), botDirWithGmail, "jarvis")).mailsFound).toBe(2);
+    expect(countMailsFound([{ name: "mcp__gmail__read_email", output: TWO_MAILS }], botDirWithGmail)).toBeNull();
+    expect(countMailsFound(undefined, botDirWithGmail)).toBeNull();
+  });
+
+  test("the parser hands the count the text as Gmail wrote it", async () => {
+    expect(countMailsFound(await parsedSearch([{ type: "text", text: TWO_MAILS }]), botDirWithGmail)).toBe(2);
+    expect(countMailsFound(await parsedSearch(NO_MAILS), botDirWithGmail)).toBe(0);
   });
 
   test("gmailLiveness: only the bot's Gmail server key and the exact search tool name count", () => {

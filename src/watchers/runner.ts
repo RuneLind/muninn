@@ -563,6 +563,7 @@ export async function runWatchers(api: Api, botConfig: BotConfig, traceContext?:
         userId: watcher.userId,
         traceId: traceContext.traceId,
         parentId: traceContext.parentId,
+        attributes: { watcherName: watcher.name },
       });
     }
 
@@ -669,7 +670,7 @@ export async function runWatchers(api: Api, botConfig: BotConfig, traceContext?:
       // the return value rather than handed in as a mutable out-param, so that
       // dropping it anywhere in the chain is a compile error rather than a
       // silently inert feature.
-      const { alerts, coveredFrom } = await withWatcherTimeout(
+      const { alerts, coveredFrom, mailsFound } = await withWatcherTimeout(
         raw,
         watcher.name,
         timeoutMs,
@@ -840,7 +841,7 @@ export async function runWatchers(api: Api, botConfig: BotConfig, traceContext?:
       // trace link opens the whole tick — coarser than chat's per-request link,
       // but the only handle in scope here.
       agentStatus.completeRequest(requestId, { traceId: wt?.traceId, ...usageMeta });
-      wt?.finish("ok", { type: watcher.type, alertsFound: alerts.length, alertsSent: atOnce.length, ...(digestOn && { alertsHeld: held.length }), alertsSilent: silentAlerts.length, ...usageMeta, ...callMeta, ...(forced && { manualTrigger: true }) });
+      wt?.finish("ok", { type: watcher.type, alertsFound: alerts.length, alertsSent: atOnce.length, ...(digestOn && { alertsHeld: held.length }), alertsSilent: silentAlerts.length, ...(mailsFound !== null && { mailsFound }), ...usageMeta, ...callMeta, ...(forced && { manualTrigger: true }) });
     } catch (err) {
       if (requestId) agentStatus.clearRequest(requestId);
       // Stamp whatever the run DID spend before it failed. A checker can fail long
@@ -989,9 +990,9 @@ export async function runChecker(
       name: watcher.name,
       reason: WIKI_READONLY_REASON,
     });
-    return { alerts: [], coveredFrom: null };
+    return { alerts: [], coveredFrom: null, mailsFound: null };
   }
-  // Email is the ONLY type that reports coverage, so it is dispatched here rather
+  // Email is the ONLY type that reports coverage and a mail count, so it is dispatched here rather
   // than in `dispatchChecker` (whose contract is "alerts only"). Extracting that
   // switch is what deleted this branch once: the refactor dropped `case "email"`,
   // every tick returned `[]` through the `default:` warn, and NOTHING caught it —
@@ -1003,7 +1004,7 @@ export async function runChecker(
   if (watcher.type === "email") {
     return await checkers.checkEmail(watcher, botConfig.dir, botName, telemetry);
   }
-  return { alerts: await dispatchChecker(watcher, botConfig, botName, telemetry, checkers), coveredFrom: null };
+  return { alerts: await dispatchChecker(watcher, botConfig, botName, telemetry, checkers), coveredFrom: null, mailsFound: null };
 }
 
 /** The per-type dispatch for every checker that reports alerts only. `email` is

@@ -1,4 +1,4 @@
-import { test, expect, describe, beforeEach, mock } from "bun:test";
+import { test, expect, describe, beforeEach, afterEach, mock, setSystemTime } from "bun:test";
 
 // Track all calls to saveSpan and updateSpan
 const saveSpanCalls: Array<Record<string, unknown>> = [];
@@ -105,6 +105,66 @@ describe("Tracer", () => {
       expect(root.username).toBe("alice");
       expect(root.platform).toBe("telegram");
     });
+  });
+
+  describe("sleep", () => {
+    // Moves `Date.now()` and leaves `performance.now()`, as a sleeping Mac does.
+    const sleepFor = (ms: number) => setSystemTime(new Date(Date.now() + ms));
+    const attrs = () => updateSpanCalls.map((c) => c.params.attributes);
+    afterEach(() => { setSystemTime(); });
+
+    test("the root and an open step say how long the machine slept, beside their own attributes", async () => {
+      const t = new Tracer("run");
+      t.start("step");
+      sleepFor(600_000);
+      t.end("step", { count: 1 });
+      t.finish("ok", { type: "email" });
+      await flushWrites();
+      const about = expect.closeTo(600_000, -3);
+      expect(attrs()).toEqual([{ count: 1, sleptMs: about }, { type: "email", sleptMs: about }]);
+      for (const c of updateSpanCalls) expect(c.params.durationMs).toBeLessThan(5_000);
+    });
+
+    test("a run that failed says it too", async () => {
+      const t = new Tracer("run");
+      sleepFor(600_000);
+      t.error("timed out");
+      await flushWrites();
+      expect(attrs()).toEqual([{ error: "timed out", sleptMs: expect.any(Number) }]);
+    });
+
+    test("a step that opened after the sleep says nothing", async () => {
+      const t = new Tracer("run");
+      sleepFor(600_000);
+      t.start("step");
+      t.end("step");
+      await flushWrites();
+      expect(attrs()).toEqual([undefined]);
+    });
+
+    test("no sleep, a clock set 2 s forward and an earlier start time say nothing", async () => {
+      new Tracer("plain").finish("ok");
+      const t = new Tracer("nudged");
+      sleepFor(2_000);
+      t.finish("ok");
+      new Tracer("late", { startedAt: Date.now() - 3_600_000 }).finish("ok");
+      await flushWrites();
+      expect(attrs()).toEqual([undefined, undefined, undefined]);
+    });
+
+    test("a finished tool step gets no mark", async () => {
+      const t = new Tracer("run");
+      t.start("step");
+      sleepFor(600_000);
+      saveSpanCalls.length = 0;
+      t.addSubSpan(t.addChildSpan("step", "tool", 50, { toolId: "a" }), "stage", 10, { stage: "b" });
+      expect(saveSpanCalls.map((c) => c.attributes)).toEqual([{ toolId: "a" }, { stage: "b" }]);
+    });
+  });
+
+  test("the root span is stored with the attributes it was opened with", () => {
+    new Tracer("run", { attributes: { watcherName: "Harbour mail" } });
+    expect(saveSpanCalls[0]!.attributes).toEqual({ watcherName: "Harbour mail" });
   });
 
   describe("span creation with start()", () => {

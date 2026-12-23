@@ -422,6 +422,10 @@ If the model call fails (timeout, crash), the watcher returns `[]` — no Telegr
 
 The dashboard "Run" button sets `force_next_run = true` in the DB. The next scheduler tick picks it up through the same `runWatchers` path (with tracing). Forced watchers skip `isScheduledTimeDue` and quiet hours. The flag is cleared by `updateWatcherLastRun()`.
 
+### What a run's span records
+
+The `watcher:<type>` span is opened with `watcherName`, because a user can have two watchers of one type, so every ending has it: success, failure, quiet hours, skipped. A mail check that got through adds `mailsFound`, the number of different mails its searches returned (`countMailsFound`), and never their text. The field is absent, not 0, when the count cannot be told.
+
 ### Alert digests (`alert-route.ts`, `digest-sender.ts`)
 
 Off unless the bot's `config.json` has `alertDigest.slots`. With it on, `alertRoute` sends each visible alert one of three ways:

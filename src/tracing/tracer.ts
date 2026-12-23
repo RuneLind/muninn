@@ -2,6 +2,7 @@ import { Timing, type TimingExtras } from "../utils/timing.ts";
 import { saveSpan, updateSpan } from "../db/traces.ts";
 import { loadConfig } from "../config.ts";
 import { getLog } from "../logging.ts";
+import { watchSleep } from "../utils/slept.ts";
 
 const log = getLog("tracing");
 
@@ -33,6 +34,8 @@ interface TracerOpts {
   parentId?: string;
   /** When the traced work began (epoch ms), for a trace opened after the fact. */
   startedAt?: number;
+  /** Stored with the root span at once, so a run that never ends has them too. */
+  attributes?: Record<string, unknown>;
 }
 
 interface SpanEntry {
@@ -42,6 +45,15 @@ interface SpanEntry {
   // so the UPDATE can never race ahead of the INSERT on a different pool
   // connection (zero-duration spans would otherwise update 0 rows).
   insertPromise: Promise<unknown>;
+  sleptMs: () => number | undefined;
+}
+
+/**
+ * A span's closing attributes, with `sleptMs` when the machine slept while it was open. Its
+ * duration leaves the sleep out, so a 60 s timeout that fired at wake-up can read as 3 s.
+ */
+function withSleep(attributes: Record<string, unknown> | undefined, sleptMs: number | undefined): Record<string, unknown> | undefined {
+  return sleptMs === undefined ? attributes : { ...attributes, sleptMs };
 }
 
 export class Tracer {
@@ -61,6 +73,8 @@ export class Tracer {
   private enabled: boolean;
   /** How long the work had run when this tracer was made. */
   private headStartMs: number;
+  /** Counts from when this tracer was made: a head start is not sleep. */
+  private sleptMs = watchSleep();
   // Resolves when the root span's INSERT has landed. finish()/error() chain the
   // root UPDATE on it so it can't race ahead of the INSERT.
   private rootInsertPromise: Promise<unknown> = Promise.resolve();
@@ -88,6 +102,7 @@ export class Tracer {
         username: opts.username,
         platform: opts.platform,
         startedAt: new Date(startedAt),
+        attributes: opts.attributes,
       });
       // Standalone catch: keeps a never-finished trace from leaking an unhandled
       // rejection. Deliberate tradeoff: if finish() also runs, an insert failure
@@ -127,7 +142,7 @@ export class Tracer {
       insertPromise.catch(logError);
     }
 
-    this.spans.set(label, { id, startedAt, insertPromise });
+    this.spans.set(label, { id, startedAt, insertPromise, sleptMs: watchSleep() });
 
     return id;
   }
@@ -140,6 +155,7 @@ export class Tracer {
     const span = this.spans.get(label);
 
     if (this.enabled && span) {
+      const closing = withSleep(attributes, span.sleptMs());
       // Chain the UPDATE on the span's INSERT so it can never run first on a
       // different pool connection (zero-duration spans would lose their update).
       span.insertPromise
@@ -147,7 +163,7 @@ export class Tracer {
           updateSpan(span.id, {
             durationMs: Math.round(durationMs),
             status,
-            attributes,
+            attributes: closing,
           }),
         )
         .catch(logError);
@@ -263,6 +279,7 @@ export class Tracer {
   /** End root span with success */
   finish(status: "ok" | "error" = "ok", attributes?: Record<string, unknown>): void {
     if (!this.enabled) return;
+    const closing = withSleep(attributes, this.sleptMs());
 
     // Chain the root UPDATE on the root INSERT to avoid the same start/end race.
     this.rootInsertPromise
@@ -270,7 +287,7 @@ export class Tracer {
         updateSpan(this.rootSpanId, {
           durationMs: Math.round(this.totalMs()),
           status,
-          attributes,
+          attributes: closing,
         }),
       )
       .catch(logError);

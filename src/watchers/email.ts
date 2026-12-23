@@ -37,6 +37,8 @@ export interface WatcherCheckResult {
    * edit a compile error instead.
    */
   coveredFrom: Date | null;
+  /** How many mails the run's searches returned; `null` for another watcher type, or when it cannot be told. */
+  mailsFound: number | null;
 }
 
 /**
@@ -256,6 +258,8 @@ export async function checkEmail(
         continue;
       }
 
+      const mailsFound = countMailsFound(toolCalls, botDir);
+
       // One grep-stable outcome line per check, so "how often does the retry rescue a
       // tick?" is countable (`email-check ok: attempt=2`) rather than inferred. Logged
       // only AFTER the parse succeeds: a run that reached Gmail on attempt 2 and then
@@ -273,7 +277,7 @@ export async function checkEmail(
           "email-check unparseable: attempt={attempt}/{max} durationMs={durationMs} attemptTimeoutMs={attemptTimeoutMs} raw={raw}",
           { botName, attempt, max: EMAIL_MAX_ATTEMPTS, durationMs, attemptTimeoutMs, raw: result.slice(0, 300) },
         );
-        return { alerts: [], coveredFrom: null };
+        return { alerts: [], coveredFrom: null, mailsFound };
       }
       log.info(
         "email-check ok: attempt={attempt}/{max} durationMs={durationMs} attemptTimeoutMs={attemptTimeoutMs} alerts={alerts}",
@@ -289,7 +293,7 @@ export async function checkEmail(
       // the spawn, and therefore the model's own `search_emails` call, by the
       // 21–56s the check takes. Anchoring at the end would silently drop every
       // message that arrived while the check ran.
-      return { alerts, coveredFrom: reached ? new Date(startedAt) : null };
+      return { alerts, coveredFrom: reached ? new Date(startedAt) : null, mailsFound };
     } catch (err) {
       lastError = err instanceof Error ? err : new Error(String(err));
       log.warn(
@@ -441,12 +445,34 @@ export function gmailLiveness(
   // reached either: the stream ended before its result arrived.
   // The probe's `gmailError` (`scripts/probe-toolsearch-deferral.ts`) asks another
   // question: it flags a run when ANY Gmail call errored.
-  const reachedGmail = toolCalls?.some(
-    (t) => typeof t.name === "string" && t.isError !== true && t.unterminated !== true &&
-      !isGmailErrorText(t.output) &&
-      prefixes?.some((p) => t.name === `${p}${GMAIL_SEARCH_TOOL}`),
-  );
+  const reachedGmail = toolCalls?.some((t) => isAnsweredSearch(t, prefixes));
   return { failure: livenessFailureMessage(toolCalls, prefixes, reachedGmail), reached: reachedGmail === true };
+}
+
+function isAnsweredSearch(t: LivenessToolCall, prefixes: string[] | null): boolean {
+  return typeof t.name === "string" && t.isError !== true && t.unterminated !== true &&
+    !isGmailErrorText(t.output) &&
+    prefixes?.some((p) => t.name === `${p}${GMAIL_SEARCH_TOOL}`) === true;
+}
+
+/**
+ * How many different mails the run's answered searches returned: the Gmail server writes one
+ * `ID: …` line per mail. `null` when there was no such search, or when one gave a text that
+ * cannot be counted (none, cut at the 16 KB cap, or another shape).
+ */
+export function countMailsFound(toolCalls: LivenessToolCall[] | undefined, botDir: string | undefined): number | null {
+  const prefixes = toolCalls ? gmailToolPrefixes(botDir) : null;
+  const searches = toolCalls?.filter((t) => isAnsweredSearch(t, prefixes)) ?? [];
+  if (searches.length === 0) return null;
+  const ids = new Set<string>();
+  for (const { output } of searches) {
+    if (output === undefined) return null;
+    const found = output.startsWith("ID: ") ? [...output.matchAll(/^ID: (\S+)$/gm)] : [];
+    // The CLI's own words for an empty result, which is what a search without hits returns.
+    if (found.length === 0 && !/^(\(\S+ completed with no output\))?$/.test(output.trim())) return null;
+    for (const [, id] of found) ids.add(id!);
+  }
+  return ids.size;
 }
 
 /** A text result that starts `Error:`: the Gmail server's in-band error, or the

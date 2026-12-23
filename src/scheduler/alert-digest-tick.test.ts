@@ -35,7 +35,7 @@ mock.module("../watchers/news.ts", () => ({
 const email = await import("../watchers/email.ts");
 mock.module("../watchers/email.ts", () => ({
   ...email,
-  checkEmail: async () => ({ alerts: [{ id: "u1", source: "email", summary: "Invented urgent mail", urgency: "high" }], coveredFrom: null }),
+  checkEmail: async () => ({ alerts: [{ id: "u1", source: "email", summary: "Invented urgent mail", urgency: "high" }], coveredFrom: null, mailsFound: null }),
 }));
 const x = await import("../watchers/x.ts");
 let xDeadSource = false; // an alert that goes at once, beside the block that is held
@@ -137,7 +137,7 @@ test("a tick whose only work is a due digest gets a trace, and an idle one does 
 
 test("a watcher's span counts held alerts with the switch on, and has no such field with it off", async () => {
   const spans = () => getDb()`SELECT attributes FROM traces WHERE name = 'watcher:news' AND duration_ms IS NOT NULL ORDER BY started_at`;
-  const counts = { type: "news", alertsFound: 1, alertsSilent: 0, modelCalls: 0 };
+  const counts = { type: "news", watcherName: expect.any(String), alertsFound: 1, alertsSilent: 0, modelCalls: 0 };
   for (const [i, [bot, expected]] of ([[OFF, { ...counts, alertsSent: 1 }], [ON, { ...counts, alertsSent: 0, alertsHeld: 1 }]] as const).entries()) {
     await saveWatcher(makeWatcher({ userId: USER, botName: "harbourbot", type: "news" }));
     await runSchedulerTick(api, config, bot);
@@ -152,6 +152,34 @@ test("with the switch on, the span of a run that holds nothing says 0", async ()
   const span = () => getDb()`SELECT attributes FROM traces WHERE name = 'watcher:email' AND duration_ms IS NOT NULL`;
   for (let n = 0; n < 100 && (await span()).length === 0; n++) await Bun.sleep(20);
   expect((await span())[0]!.attributes).toMatchObject({ alertsSent: 1, alertsHeld: 0 });
+});
+
+test("a tick that starts after a sleep says so, and the next one does not", async () => {
+  const ticks = async (): Promise<unknown[]> =>
+    (await getDb()`SELECT attributes FROM traces WHERE name = 'scheduler_tick' AND duration_ms IS NOT NULL ORDER BY created_at`).map((r) => r.attributes);
+  const bot = { ...OFF, name: "sleepybot" } as BotConfig; // its own, so no earlier tick is compared with
+  const tick = async (n: number) => {
+    await saveWatcher(makeWatcher({ userId: USER, botName: "sleepybot", type: "news" }));
+    await runSchedulerTick(api, config, bot);
+    for (let i = 0; i < 100 && (await ticks()).length < n; i++) await Bun.sleep(20);
+  };
+  await tick(1);
+  setSystemTime(new Date(Date.now() + 3_600_000));
+  await tick(2);
+  await tick(3);
+  expect(await ticks()).toEqual([{}, { sleptBeforeMs: expect.closeTo(3_600_000, -4) }, {}]);
+});
+
+test("an idle tick after the sleep takes the mark with it", async () => {
+  const bot = { ...OFF, name: "idlebot" } as BotConfig;
+  await runSchedulerTick(api, config, bot);
+  setSystemTime(new Date(Date.now() + 3_600_000));
+  await runSchedulerTick(api, config, bot);
+  await saveWatcher(makeWatcher({ userId: USER, botName: "idlebot", type: "news" }));
+  await runSchedulerTick(api, config, bot);
+  const span = () => getDb()`SELECT attributes FROM traces WHERE name = 'scheduler_tick' AND duration_ms IS NOT NULL`;
+  for (let i = 0; i < 100 && (await span()).length === 0; i++) await Bun.sleep(20);
+  expect((await span()).map((r) => r.attributes)).toEqual([{}]);
 });
 
 describe("the digest step's span", () => {

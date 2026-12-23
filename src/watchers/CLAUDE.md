@@ -68,6 +68,7 @@ Rules and traps about one checker stay in their section of the notes; ` [trap]` 
 - No fallback on model failure
 - Runner (runner.ts)
 - Manual trigger via force_next_run
+- What a run's span records
 - Alert digests (`alert-route.ts`, `digest-sender.ts`) [trap]
 - Wiki-readonly skip (`MUNINN_WIKI_READONLY`) [trap]
 - Time-of-day scheduling [trap]

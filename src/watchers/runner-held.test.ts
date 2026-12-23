@@ -15,6 +15,7 @@ import { setupTestDb } from "../test/setup-db.ts";
 /** What the checker finds: the same on every run, as unread mail is. */
 let found: WatcherAlert[];
 let coveredFrom: Date | null;
+let mailsFound: number | null;
 let checkerError: Error | null;
 let checks = 0;
 /** Set: the next check waits for it. */
@@ -38,7 +39,7 @@ mock.module("./x.ts", () => ({
   checkX: async (w: Watcher) => (await check()).filter((a) => !a.trackingIds?.some((id) => w.lastNotifiedIds.includes(id))),
 }));
 const email = await import("./email.ts");
-mock.module("./email.ts", () => ({ ...email, checkEmail: async () => ({ alerts: await check(), coveredFrom }) }));
+mock.module("./email.ts", () => ({ ...email, checkEmail: async () => ({ alerts: await check(), coveredFrom, mailsFound }) }));
 
 const timeout = await import("./timeout.ts");
 const realNet = timeout.computeWatcherTimeoutMs;
@@ -92,7 +93,7 @@ activityLog.subscribe((e) => activity.push(e.text));
 
 beforeEach(() => {
   [found, calls, slack, activity] = [[], [], [], []];
-  [coveredFrom, checkerError, telegramDown] = [null, null, false];
+  [coveredFrom, mailsFound, checkerError, telegramDown] = [null, null, null, false];
   [telegramHangs, hanging, slackGate] = [false, null, null];
   [checks, checkerGate, netMs] = [0, null, null];
   __resetCheckerGuardForTest();
@@ -486,5 +487,49 @@ describe("the wiki committer in quiet hours", () => {
   test("switch off: a row and no message, as today", async () => {
     await run(await quiet(), OFF);
     expect([await queue(), (await saved()).length, calls, slack]).toEqual([[], 1, [], []]);
+  });
+});
+
+describe("a watcher's span", () => {
+  const TRACE = { traceId: "11111111-1111-4111-8111-111111111111", parentId: "22222222-2222-4222-8222-222222222222" };
+  /** One traced run of a watcher, and its finished span. */
+  async function traced(id: string, over: Partial<Watcher> = {}): Promise<{ status: string; attributes: Record<string, unknown> }> {
+    const spans = () => getDb()`SELECT status, attributes FROM traces WHERE name LIKE 'watcher:%' AND duration_ms IS NOT NULL ORDER BY created_at DESC`;
+    const before = (await spans()).length;
+    await runWatchers(api, OFF, TRACE, [{ ...(await getWatcherById(id))!, ...over }]);
+    for (let i = 0; i < 100 && (await spans()).length === before; i++) await Bun.sleep(20);
+    const [span] = await spans();
+    return { status: span!.status, attributes: span!.attributes };
+  }
+
+  test("names the watcher when it ran, failed, was quiet and was skipped", async () => {
+    const id = await watcher("news", { name: "Harbour news" });
+    const named = (more: Record<string, unknown>) => expect.objectContaining({ watcherName: "Harbour news", ...more });
+    expect(await traced(id)).toEqual({ status: "ok", attributes: named({ alertsFound: 0 }) });
+
+    checkerError = new Error("invented outage");
+    expect(await traced(id)).toEqual({ status: "error", attributes: named({ error: "invented outage" }) });
+    checkerError = null;
+
+    let open!: () => void;
+    checkerGate = new Promise<void>((r) => (open = r));
+    const first = runWatchers(api, OFF, undefined, [(await getWatcherById(id))!]);
+    while (checkerGate) await Bun.sleep(1);
+    expect(await traced(id)).toEqual({ status: "ok", attributes: named({ skippedInFlight: true }) });
+    open();
+    await first;
+
+    await upsertUserSettings(USER, { quietStart: new Date().getUTCHours(), quietEnd: (new Date().getUTCHours() + 2) % 24, timezone: "UTC" });
+    expect(await traced(id)).toEqual({ status: "ok", attributes: named({ quietHoursSkipped: true }) });
+  });
+
+  test("a mail check says how many mails its search returned, also when it was none", async () => {
+    const id = await watcher("email");
+    for (const n of [7, 0]) {
+      mailsFound = n;
+      expect((await traced(id)).attributes.mailsFound).toBe(n);
+    }
+    mailsFound = null;
+    expect("mailsFound" in (await traced(id)).attributes).toBe(false);
   });
 });
