@@ -75,7 +75,8 @@ export function searchFormStyles(): string {
 }
 
 export function searchFormHtml(): string {
-  // autocomplete="off": else the browser puts an unsent draft back over the address's search.
+  // autocomplete="off": else a reload or Back puts an unsent draft over the address's search. Back still brings one
+  // when the browser kept the whole page (its back-forward cache), together with the results it stood over.
   return `
   <div class="search-area">
     <div class="search-input-row">
@@ -200,6 +201,7 @@ export function searchFormScript(): string {
       const address = searchAddress(wanted);
       if (address !== searchAddress(addressSearch())) history.pushState(null, '', address);
       shownAddress = address;
+      closeDocPanel(); // it would hide the results
       return runSearch(wanted);
     }
 

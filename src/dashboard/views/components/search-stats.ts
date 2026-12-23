@@ -47,7 +47,7 @@ export function searchStatsScript(): string {
       document.getElementById('statEmbeddings').textContent = text(embeddings);
     }
 
-    /** The numbers of one collection, or of all; a dash where the list does not say. */
+    /** The numbers of one collection, or of all: dashes until the list has loaded and for a collection it does not have, 0 for a number it leaves out. */
     function updateStats(selectedName) {
       const label = selectedName ? 'Collection' : 'Collections';
       const shown = allCollections && allCollections.filter(c => !selectedName || c.name === selectedName);

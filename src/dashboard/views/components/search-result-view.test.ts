@@ -20,7 +20,7 @@ test("searchRowFacts keeps the date and the author a document has, in that order
   expect(searchRowFacts({ metadata: null })).toEqual([]);
 });
 
-test("searchRowFacts leaves out huginn's modifiedTime, which is when huginn wrote its own copy", () => {
+test("searchRowFacts leaves out huginn's modifiedTime, which is mostly when huginn wrote its own copy", () => {
   const row = { modifiedTime: "2026-07-05T23:30:00", metadata: { author: "Berit Quay" } };
   expect(searchRowFacts(row)).toEqual(["Berit Quay"]);
 });

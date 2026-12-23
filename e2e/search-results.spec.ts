@@ -207,17 +207,91 @@ test("without the collection list the cards stay empty and the search still runs
   expect(await cards(page)).toEqual(["-", "-", "-", "-"]);
 });
 
+// Playwright's Chromium runs without the back-forward cache, which would bring the draft back.
 test("Back from another page shows the address's search, not an unsent draft", async ({ page }) => {
   await stubHuginn(page, { reranked: true });
-  await page.goto("/search?q=tide");
+  await page.goto("/search?q=tide&collection=beta");
+  await expect(page.locator("#filterCollection option")).toHaveCount(3);
   await page.fill("#searchInput", "half typed");
   await page.selectOption("#filterLimit", "50");
-  await page.goto("/search/document/alpha/none.md");
+  await page.selectOption("#filterCollection", "alpha");
+  await page.goto("about:blank");
   await page.goBack();
-  await expect(page.locator(".result-card")).toHaveCount(2);
+  await expect(page.locator(".result-card")).toHaveCount(1);
   await page.waitForTimeout(200);
   await expect(page.locator("#searchInput")).toHaveValue("tide");
   await expect(page.locator("#filterLimit")).toHaveValue("10");
+  await expect(page.locator("#filterCollection")).toHaveValue("beta");
+  await expect(page.locator("#filterCollection option:checked")).toHaveText("beta (1 docs)");
+});
+
+test("Forward returns to the search Back left, and a # link after Back does not search again", async ({ page }) => {
+  const asked = await stubHuginn(page, { reranked: true });
+  await page.goto("/search?q=tide");
+  await search(page, "quay");
+  await expect(page).toHaveURL(/q=quay$/);
+  await page.goBack();
+  await expect(page.locator("#searchInput")).toHaveValue("tide");
+  await page.goForward();
+  await expect(page.locator("#searchInput")).toHaveValue("quay");
+  await page.goBack();
+  await expect(page.locator("#searchInput")).toHaveValue("tide");
+  await expect.poll(() => asked.map((a) => new URLSearchParams(a).get("q"))).toEqual(["tide", "quay", "tide", "quay", "tide"]);
+  await page.fill("#searchInput", "half typed");
+  await page.evaluate(() => { location.hash = "section"; });
+  await expect(page).toHaveURL(/#section$/);
+  await page.waitForTimeout(200);
+  await expect(page.locator("#searchInput")).toHaveValue("half typed");
+  expect(asked).toHaveLength(5);
+});
+
+test("when the health check fails the page says so, and neither the button nor Enter searches", async ({ page }) => {
+  const asked = await stubHuginn(page, { reranked: true });
+  await page.route("**/api/search/health", (r) => r.fulfill({ status: 503, json: { error: "down" } }));
+  await page.goto("/search");
+  await expect(page.locator("#errorBanner")).toBeVisible();
+  await expect(page.locator("#searchBtn")).toBeDisabled();
+  await search(page, "tide");
+  await page.waitForTimeout(200);
+  expect(asked).toHaveLength(0);
+  await expect(page).toHaveURL(/\/search$/);
+});
+
+test("one collection shows when it was updated in place of the count, and all collections the count again", async ({ page }) => {
+  await stubHuginn(page, { reranked: true });
+  const updatedTime = new Date(Date.now() - 2.5 * 3600_000).toISOString();
+  await page.route("**/api/search/collections", (r) => r.fulfill({ json: { collections: [{ ...COLLECTIONS[0], updatedTime }, COLLECTIONS[1]] } }));
+  await page.goto("/search?collection=alpha");
+  const first = page.locator("#statCollections");
+  const label = page.locator("#statCollectionsLabel");
+  await expect(first).toHaveText("2h ago");
+  await expect(first).toHaveClass(/text-value/);
+  await expect(first).not.toHaveAttribute("title", "");
+  await expect(label).toHaveText("Updated");
+  await page.selectOption("#filterCollection", "");
+  await expect(first).toHaveText("2");
+  await expect(first).not.toHaveClass(/text-value/);
+  await expect(first).toHaveAttribute("title", "");
+  await expect(label).toHaveText("Collections");
+});
+
+test("the score is shown when huginn was ready to search again in other words and did not", async ({ page }) => {
+  await stubHuginn(page, { reranked: true, corrective: { rescueFired: false } });
+  await page.goto("/search?q=tide");
+  await expect(page.locator(".result-score").first()).toHaveText("0.750");
+});
+
+test("a new search closes the open document", async ({ page }) => {
+  await stubHuginn(page, { reranked: true });
+  await page.route("**/api/search/document/**", (r) => r.fulfill({ json: { text: "Neap tide", metadata: {} } }));
+  const panel = page.locator("#docOverlay");
+  await page.goto("/search?q=tide");
+  await expect(page.locator(".result-card")).toHaveCount(2);
+  await page.evaluate(() => (window as unknown as { openDocPanel: (c: string, d: string) => void }).openDocPanel("alpha", "tides.mdx"));
+  await expect(panel).toHaveClass(/visible/);
+  await search(page, "quay");
+  await expect(page).toHaveURL(/q=quay$/);
+  await expect(panel).not.toHaveClass(/visible/);
 });
 
 test("no score is shown when huginn searched again in other words, whose rows may carry a rank", async ({ page }) => {
@@ -294,17 +368,21 @@ test("a long heading leaves the score and the chunk number on one line on a smal
   await page.goto("/search?q=tide");
   await page.click(".result-chunks-toggle");
   for (const part of [".result-score", ".chunk-score", ".chunk-label"]) {
-    // Two lines are at least 26 px high in the smallest of the three.
-    expect((await page.locator(part).boundingBox())!.height, part).toBeLessThan(25);
+    const lines = await page.locator(part).evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+    });
+    expect(lines, part).toBe(1);
   }
 });
 
-test("a line break in the address is a space, in the search and in the form", async ({ page }) => {
+test("a line break in the address is a space and the spaces around its words go, in the search and in the form", async ({ page }) => {
   const asked = await stubHuginn(page, { reranked: true });
-  await page.goto("/search?q=neap%0Atide");
+  await page.goto("/search?q=%20neap%0D%0Atide%0Anow%0Dor%20");
   await expect(page.locator(".result-card")).toHaveCount(2);
-  await expect(page.locator("#searchInput")).toHaveValue("neap tide");
-  expect(new URLSearchParams(asked[0]).get("q")).toBe("neap tide");
+  await expect(page.locator("#searchInput")).toHaveValue("neap tide now or");
+  expect(new URLSearchParams(asked[0]).get("q")).toBe("neap tide now or");
   const entries = await page.evaluate(() => history.length);
   await page.press("#searchInput", "Enter");
   await expect.poll(() => asked.length).toBe(2);
