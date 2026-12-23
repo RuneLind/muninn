@@ -90,50 +90,80 @@ describe("a mail from a sender who wrote something similar before", () => {
     expect(await queue()).toEqual(["m1", "m2"]);
   });
 
-  test("an urgent mail is sent also when the search output cannot be read", async () => {
-    await run([mail("m1", "the gate was painted", "low")], null);
-    await run([mail("m2", "call us now", "high")], null);
-    expect(sent.length).toBe(1);
+  test.each([["the search did not return its id", ["m1"]], ["the search output cannot be read", null]] as const)(
+    "an urgent mail is sent also when %s", async (_label, search) => {
+      await run([mail("m1", "the gate was painted", "low")], search && [...search]);
+      await run([mail("m2", "call us now", "high")], search && [...search]);
+      expect(sent.length).toBe(1);
+    });
+
+  test("the same ordinary mail offered again under an id the search did not return is held once", async () => {
+    await run([mail("m1", "the gate was painted", "low")]);
+    await run([mail("m1-garbled", "painting of the gate", "low")], ["m1"]);
+    expect(await queue()).toEqual(["m1"]);
   });
 
-  test.each([["an id the search did not return", ["m1"]], ["a search output that cannot be read", null]] as const)(
-    "the same ordinary mail offered again under a wrong id is held once: %s", async (_label, search) => {
-      await run([mail("m1", "the gate was painted", "low")]);
-      await run([mail("m1-garbled", "painting of the gate", "low")], search && [...search]);
-      expect(await queue()).toEqual(["m1"]);
+  test.each([["the search output cannot be read", ["m1", "m2"], null], ["the mails have no id", ["", ""], ["m1", "m2"]]] as const)(
+    "two ordinary mails are both held when %s", async (_label, [first, second], search) => {
+      await run([mail(first, "the gate was painted", "low")], search && [...search]);
+      await run([mail(second, "the gate is open again", "low")], search && [...search]);
+      expect((await queue()).length).toBe(2);
     });
 });
 
 describe("the urgency as the model wrote it", () => {
   test.each([
-    ["high", "sent"], ["High", "sent"], [" HIGH ", "sent"], ["critical", "sent"],
-    ["Medium", "held"], ["low", "held"], ["", "held"], [" ", "held"], [null, "held"], [undefined, "held"],
+    ...["high", "High", " HIGH ", "HIGH ", "critical", "urgent", "høy", "now", 1, "0.9"].map((word) => [word, "sent"]),
+    ...["low", "low.", "low priority", "lav", "Lavt", "info", "none.", "n/a", "not urgent", "ikke viktig", 0, false, "", " ", null, undefined].map((word) => [word, "low"]),
+    ...["Medium", "medium-low", "middels", "moderate", "normal"].map((word) => [word, "medium"]),
   ])("%p is %s", async (urgency, route) => {
     await run([mail("m1", "a notice", urgency)]);
-    expect([sent.length, (await queue()).length]).toEqual(route === "sent" ? [1, 0] : [0, 1]);
+    const held = (await getDb()`SELECT urgency FROM held_alerts`).map((r) => r.urgency);
+    expect([sent.length, held]).toEqual(route === "sent" ? [1, []] : [0, [route]]);
   });
 });
 
 describe("an answer with a broken alert in it", () => {
-  test("the others go out, and the window is offered again", async () => {
-    const after = await run([null, "text", { id: "m0", urgency: "high" }, { ...mail("m1", "x"), summary: 7 }, mail("m2", "call us now", "high")], ["m0", "m1", "m2"]);
+  test("an item with nothing to show is left out, the others go out, and the window is done", async () => {
+    const after = await run([null, "text", { id: "m0", urgency: "high" }, mail("m2", "call us now", "high")], ["m0", "m2"]);
     expect(sent).toEqual([expect.stringContaining("call us now")]);
-    expect(after.lastNotifiedIds).toContain("m2");
-    expect(await covered()).toBe(false);
-    await run([mail("m3", "all is well", "low")]);
+    expect(after.lastNotifiedIds.filter((entry) => entry.startsWith("m"))).toEqual(["m2"]);
     expect(await covered()).toBe(true);
   });
 
-  test("an answer that is not a list fails nothing and covers nothing", async () => {
-    await run({ note: "invented" } as never, ["m1"]);
-    expect([sent, await covered(), (await getDb()`SELECT 1 FROM watcher_snapshots WHERE value::text LIKE '%error%'`).length]).toEqual([[], false, 0]);
+  test.each([
+    [{ summary: "" }, "Harbour office — call us now"],
+    [{ summary: 7, subject: undefined }, "Harbour office"],
+    [{ summary: " ", sender: "" }, "call us now"],
+  ])("an urgent mail with %j is sent with the text it has", async (fields, text) => {
+    await run([{ ...mail("m1", "call us now", "high"), ...fields }]);
+    expect(sent).toEqual([expect.stringMatching(new RegExp(`(\\s|>)${text}$`))]);
+    expect(await covered()).toBe(true);
   });
 
-  test("two urgent mails without an id are both sent, and neither again", async () => {
-    const [a, b] = [mail("", "call us now", "high"), mail("", "the pier is on fire", "high")];
-    await run([a]);
-    await run([a, b]);
-    await run([a, b]);
+  test.each([[{ alerts: [mail("m1", "call us now", "high")] }], [mail("m1", "call us now", "high")], [null], [[1]], [[[mail("m1", "call us now", "high")]]]])(
+    "an answer that is not a list of alerts fails the run and covers nothing: %j", async (whole) => {
+      await run(whole as never, ["m1"]);
+      const errors = await getDb()`SELECT 1 FROM watcher_snapshots WHERE value::text LIKE '%not a list of alerts%'`;
+      expect([sent, await covered(), errors.length]).toEqual([[], false, 1]);
+    });
+
+  test("urgent mails without an id are each sent, and none again", async () => {
+    const [a, b] = [mail("", "call us now", "high"), { ...mail("", "the pier is on fire", "high"), summary: "**Fra:** Harbour office — call us now" }];
+    const c = { ...a, sender: "Pier office" };
+    const counts: number[] = [];
+    for (const mails of [[a], [b], [c], [{ ...a, summary: "a call is wanted" }, b, c]]) {
+      await run(mails, []);
+      counts.push(sent.length);
+    }
+    expect(counts).toEqual([1, 2, 3, 3]);
+  });
+
+  test("two urgent mails with only a summary are both sent, and neither again", async () => {
+    const [a, b] = [{ summary: "call us now", urgency: "high" }, { summary: "the pier is on fire", urgency: "high" }];
+    await run([a], []);
+    await run([a, b], []);
+    await run([a, b], []);
     expect(sent.map((t) => t.match(/now|fire/g))).toEqual([["now"], ["fire"]]);
   });
 

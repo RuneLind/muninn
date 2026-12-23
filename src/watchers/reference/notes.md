@@ -428,7 +428,7 @@ Right after Telegram has accepted the at-once alerts, their ids go on the row (`
 
 ### What a run's span records
 
-The `watcher:<type>` span is opened with `watcherName`, because a user can have two watchers of one type, so every ending has it: success, failure, quiet hours, skipped. A mail check that finished adds `mailsFound`, the number of different mails its searches returned (`countMailsFound`), and never their text; also when sending the alert failed afterwards. The field is absent, not 0, when the count cannot be told.
+The `watcher:<type>` span is opened with `watcherName`, because a user can have two watchers of one type, so every ending has it: success, failure, quiet hours, skipped. A mail check that finished adds `mailsFound`, the number of different mails its searches returned (`searchedMailIds`), and never their text; also when sending the alert failed afterwards. The field is absent, not 0, when the count cannot be told.
 
 ### Alert digests (`alert-route.ts`, `digest-sender.ts`)
 
@@ -537,9 +537,11 @@ Spawns Haiku with the bot's Gmail MCP tools. The prompt has structural parts (Gm
 
 The answer is model JSON, so `readMailAlerts` takes only the fields the prompt asks for and cleans them:
 
-- **Urgency** is trimmed and lower-cased. An unknown word counts as `high` and is logged; an empty or missing one is `low`.
-- **An alert without a summary** is left out with a warning, and the run then claims no coverage, so the mail is offered again. An answer that is not a list is treated like one that cannot be parsed.
-- **The id** is marked `idConfirmed` when the run's search returned it. Mails from one sender with short summaries share one content hash, so the hash is recorded for every mail but drops only one that is neither confirmed nor urgent: what it is for is the same mail offered again under a garbled id. The cost: an urgent mail offered again under a garbled id is sent twice. A drop is logged at `info`, without mail text.
+- **Urgency** is trimmed and lower-cased. The common words for not urgent, in English and Norwegian, are `low` or `medium` (`LOW_WORDS`, `MEDIUM_WORDS`), and an empty or missing one is `low`. Any other word counts as `high` and is logged.
+- **An alert without a summary** shows its sender and subject instead. An item with none of the three is left out with a warning, and does not hold back the coverage: the whole window would be offered again on every run.
+- **An answer that is JSON but not a list of alerts** is tried once more and then fails the run, so run health sees it and coverage stays where it was. An answer without JSON only logs a warning and covers nothing.
+- **An id** the model left out is made from the sender and subject, or from the summary when both are missing. Two such mails with the same sender and subject are therefore one alert.
+- **The content hash** is recorded for every mail, because mails from one sender with short summaries share one and what it is for is the same mail offered again under a garbled id. It drops only a mail that is not urgent and whose id a readable search did not return (`idConfirmed === false`). When the search output cannot be read, or the mail has no id, the mail is kept, so with an unreadable search the same ordinary mail can be held twice. An urgent mail with a garbled id is normally sent once, twice when it arrived within the 5-minute overlap (`EMAIL_QUERY_OVERLAP_MS`), and once per run while the coverage write keeps failing. A drop is logged at `info`, without mail text.
 
 ### Query window + the success watermark (2026-08-14)
 

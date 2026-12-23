@@ -344,11 +344,11 @@ export function dedupContentHash(
 
 /**
  * Whether the content hash alone may drop this alert. For a mail it catches one thing, the same mail
- * offered again under a garbled id: two mails from one sender often share a hash. So never a mail
- * whose id is its own, and never an urgent one.
+ * offered again under a garbled id: two mails from one sender often share a hash. So only a mail
+ * whose id the search did not return, never one where that is unknown, and never an urgent one.
  */
 function hashMayDrop(watcherType: WatcherType, alert: WatcherAlert): boolean {
-  return watcherType !== "email" || (!alert.idConfirmed && alert.urgency !== "high");
+  return watcherType !== "email" || (alert.idConfirmed === false && alert.urgency !== "high");
 }
 
 /**
