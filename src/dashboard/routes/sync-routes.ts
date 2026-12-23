@@ -29,6 +29,7 @@ import type { SyncRepo } from "../../sync/config.ts";
 import { getWikiRegistry } from "../../wiki/registry-memo.ts";
 import type { WikiRegistryEntry } from "../../wiki/registry.ts";
 import { activityLog } from "../../observability/activity-log.ts";
+import { changed } from "../../utils/log-on-change.ts";
 import { getLog } from "../../logging.ts";
 
 const log = getLog("dashboard", "sync");
@@ -211,7 +212,17 @@ export function registerSyncRoutes(app: Hono, config: Config, opts: SyncRouteOpt
     }
 
     const report = await runSync(selected, deps, { dryRun, warnings });
-    if (!dryRun) {
+    // A tick that moved nothing and found every repo as it was is not news; it runs every 15 minutes.
+    const news = dryRun ? [] : report.repos.filter((r) => {
+      if (r.state === "running") return false; // not a state of the repo: another run holds it
+      const well = r.state === "ok" || r.state === "status-only";
+      // The state alone: a reason can carry an age in minutes.
+      const other = changed(`sync:${r.name}`, well ? "" : r.state);
+      // `rebased` is also true when the rebase found nothing new.
+      const pulled = r.actions.some((a) => a.startsWith("rebased onto "));
+      return other || pulled || r.committed.length > 0 || r.pushed;
+    });
+    if (news.length > 0) {
       activityLog.push(
         "system",
         `Repo sync: ${report.repos.map((r) => `${r.name} ${r.label}`).join(" · ")}`,

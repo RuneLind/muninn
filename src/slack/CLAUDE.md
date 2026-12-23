@@ -17,6 +17,10 @@
 | `registry.ts` | Global bot-name → Bolt `App` registry, used by the watcher runner for proactive posting |
 | `thread-tracker.ts` | In-memory tracker of threads the bot has replied in (24h TTL) for re-tag-free follow-ups |
 
+## Starting
+
+`startSlackApp` (`index.ts`) asks Slack `auth.test` and `apps.connections.open` itself, with a time limit, and builds the Bolt app only when both say yes. Every other answer is told once and asked again, with up to 5 minutes between. Never put a time limit around `app.start()` and try again: Bolt goes on by itself after most failures, so the app given up on can connect beside the new one and answer every message twice. A start that is still open after 60 s is only reported.
+
 ## Four Handler Paths
 
 Every Slack message enters through one of four paths in `handlers/`, registered by `index.ts`. All four call the same `handleMessage()` from `handler.ts`, but with different parameters:

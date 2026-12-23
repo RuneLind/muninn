@@ -17,6 +17,7 @@ import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { readdir, stat } from "node:fs/promises";
 import { getLog } from "../logging.ts";
+import { changed } from "../utils/log-on-change.ts";
 import { resolveServingProfile, resolveWikiAnswerConfig } from "../config.ts";
 import type { AnswerGroups } from "../format/question.ts";
 import { wikiToolsRegistered } from "../dashboard/route-groups.ts";
@@ -635,8 +636,8 @@ interface PlanFieldDropTally {
   /** Number of PAGES with at least one drop (≠ `planStatus + …`, which counts
    *  fields — one page can contribute three). Drives the "+N more" tail. */
   pages: number;
-  /** First `PLAN_DROP_SAMPLE_CAP` offending relPaths, in read-completion order. */
-  samples: string[];
+  /** Every offending relPath, in read-completion order until the warn sorts them and names the first `PLAN_DROP_SAMPLE_CAP`. */
+  paths: string[];
 }
 
 /**
@@ -673,7 +674,7 @@ function parsePlanFields(
     if (counted) return;
     counted = true;
     drops.pages++;
-    if (drops.samples.length < PLAN_DROP_SAMPLE_CAP) drops.samples.push(relPath);
+    drops.paths.push(relPath);
   };
   const plan_status = readPlanStatus(fm);
   if (fm.plan_status !== undefined && plan_status === undefined) drop("planStatus");
@@ -3785,7 +3786,7 @@ export async function buildWikiIndex(
     statusDate: 0,
     followups: 0,
     pages: 0,
-    samples: [],
+    paths: [],
   };
   const byKey = new Map<string, WikiPageMeta>();
   const rawOutgoing = new Map<string, string[]>();
@@ -4093,10 +4094,13 @@ export async function buildWikiIndex(
   // The offending pages stay browsable with the field simply absent. Counts alone
   // gave an operator nothing to act on ("dropped 3" every 5 min across 385 pages),
   // so the warn names a capped sample of the pages and collapses the rest into
-  // "+N more" — same shape as the gardener's `evictedTopics` tail.
+  // "+N more" — same shape as the gardener's `evictedTopics` tail. A rebuild that
+  // finds the same drops says nothing.
   const planDropTotal = planDrops.planStatus + planDrops.statusDate + planDrops.followups;
-  if (planDropTotal > 0) {
-    const hidden = planDrops.pages - planDrops.samples.length;
+  planDrops.paths.sort(); // the same drops give the same text, whatever order the files were read in
+  if (changed(`plan-drops:${root}`, JSON.stringify(planDrops)) && planDropTotal > 0) {
+    const samples = planDrops.paths.slice(0, PLAN_DROP_SAMPLE_CAP);
+    const hidden = planDrops.pages - samples.length;
     log.warn(
       "wiki {root}: dropped {count} invalid plan-status frontmatter value(s) across " +
         "{pages} page(s) — {planStatus} plan_status, {statusDate} status_date, " +
@@ -4108,7 +4112,7 @@ export async function buildWikiIndex(
         statusDate: planDrops.statusDate,
         followups: planDrops.followups,
         pages: planDrops.pages,
-        samples: planDrops.samples.join(", ") + (hidden > 0 ? ` (+${hidden} more)` : ""),
+        samples: samples.join(", ") + (hidden > 0 ? ` (+${hidden} more)` : ""),
       },
     );
   }
@@ -4183,9 +4187,6 @@ export async function buildWikiIndex(
     // genuine collision and keeps the drop, `index.shadowed` entry included.
     if (extRank(p.relPath) === 2 && mdStemsByFolder.has(folderStemKey(p.relPath, p.name))) continue;
     if (extRank(p.relPath) > best) {
-      log.warn("wiki page {relPath} shadowed by a higher-precedence same-stem page — dropped", {
-        relPath: p.relPath,
-      });
       shadowed.push({
         relPath: p.relPath,
         shadowedBy: winnerByStem.get(key)!.relPath,
@@ -4199,6 +4200,11 @@ export async function buildWikiIndex(
   // guarantee wanted here is "the same order every build" and that must not depend
   // on the loop direction of the code above it.
   shadowed.sort((a, b) => a.relPath.localeCompare(b.relPath));
+  if (changed(`shadowed:${root}`, shadowed.map((s) => s.relPath).join("\n"))) {
+    for (const { relPath } of shadowed) {
+      log.warn("wiki {root}: page {relPath} shadowed by a higher-precedence same-stem page — dropped", { root, relPath });
+    }
+  }
 
   // Stamp the WORKED date — a post-pass like the git dates, for the same reason:
   // the memo is in hand, the pages are built, and nothing here waits on anything.
