@@ -242,14 +242,15 @@ describe("an X feed that delivers nothing is a problem, not a quiet day", () => 
   test.each([
     ["no post in the window", { listing: oldPost }, "skipped", "none of the 1 posts in x-feed is from the last 2 day(s)"],
     ["an empty collection", { listing: () => Response.json({ documents: [] }) }, "skipped", "none of the 0 posts in x-feed is from the last 2 day(s)"],
-    ["a failed listing", { listing: down }, "error", "the posts could not be fetched"],
+    ["a failed listing", { listing: down }, "error", "huginn answered 503 for the list of posts"],
+    ["a listing without documents", { listing: () => Response.json({ error: "invented" }) }, "error", "huginn could not be read: "],
     ["every post failing to load", { post: down }, "error", "none of the 3 new posts could be loaded"],
   ] as const)("%s: the chip is not ok, and the third run in a row is one alert", async (_, answers, outcome, detail) => {
     huginn = answers;
     const id = await row("x", HIGHLIGHTS);
     for (let i = 1; i <= 2; i++) {
       await run(id);
-      expect([sent, (await health(id))["x:digest"]]).toEqual([[], expect.objectContaining({ outcome, detail, consecutive: i })]);
+      expect([sent, (await health(id))["x:digest"]]).toEqual([[], expect.objectContaining({ outcome, detail: expect.stringContaining(detail), consecutive: i })]);
     }
     await run(id);
     await run(id);
@@ -268,12 +269,33 @@ describe("an X feed that delivers nothing is a problem, not a quiet day", () => 
     expect((await health(id))["x:digest"]).toMatchObject({ outcome: "error", consecutive: 2 });
   });
 
-  test("a window whose posts were all seen before stays ok", async () => {
-    const id = await row("x", HIGHLIGHTS);
+  /** An X post id made `hours` ago: X puts the time in the id. */
+  const idFrom = (hours: number) => String((BigInt(Math.round(Date.now() - hours * 3_600_000)) - 1288834974657n) << 22n);
+
+  test.each([
+    ["seen before", HIGHLIGHTS, 11.5, "ok"],
+    ["seen before", HIGHLIGHTS, 12.5, "skipped"],
+    ["handed over by an earlier run", X_DAILY, 11.5, "ok"],
+    ["handed over by an earlier run", X_DAILY, 12.5, "skipped"],
+  ] as const)("every post %s (%o), the newest %d hours old: %s", async (_, config, hours, outcome) => {
+    posts = [{ ...posts[0]!, id: idFrom(hours + 5) }, { ...posts[1]!, id: idFrom(hours) }];
+    answer = pick(1, 2);
+    const id = await row("x", config);
     await run(id);
     prompt = "";
     await run(id);
-    expect([prompt, (await health(id))["x:digest"]]).toEqual(["", expect.objectContaining({ outcome: "ok" })]);
+    const digest = (await health(id))["x:digest"]!;
+    expect([prompt, digest.outcome, digest.detail]).toEqual(["", outcome, outcome === "ok" ? undefined : `no new post in x-feed for ${Math.floor(hours)} hours`]);
+  });
+
+  test("one post that never loads, beside posts seen before, is not a failure", async () => {
+    posts = posts.slice(0, 2).map((p, i) => ({ ...p, id: idFrom(i + 1) }));
+    const id = await row("x", HIGHLIGHTS);
+    await run(id);
+    posts.push({ ...posts[0]!, id: idFrom(3) });
+    huginn = { post: down };
+    await run(id);
+    expect((await health(id))["x:digest"]).toMatchObject({ outcome: "ok" });
   });
 
   test("a failed fetch keeps the other sources' records", async () => {

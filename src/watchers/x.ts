@@ -532,6 +532,22 @@ function extractTweetId(docId: string): string {
   return match ? match[1]! : docId;
 }
 
+/**
+ * No new post for this long means the feed has stopped. Healthy gaps were under 1.5 hours in December 2026, and
+ * quiet hours can hold a run back for eight.
+ */
+const STALLED_AFTER_MS = 12 * 3_600_000;
+
+/** An X post id carries the time it was made (a snowflake id), which the listing does not. */
+function stalledFeed(docs: CollectionDoc[], collection: string): NoInput | undefined {
+  const times = docs.map((d) => extractTweetId(d.id)).filter((id) => /^\d+$/.test(id))
+    .map((id) => Number((BigInt(id) >> 22n) + 1288834974657n));
+  if (times.length === 0) return undefined;
+  const age = Date.now() - Math.max(...times);
+  if (age < STALLED_AFTER_MS) return undefined;
+  return { outcome: "skipped", detail: `no new post in ${collection} for ${Math.floor(age / 3_600_000)} hours` };
+}
+
 /** One post as the prompt shows it, with what item mode looks up by its number. */
 interface ListedPost {
   /** The id of the post's own alert. */
@@ -546,12 +562,17 @@ interface ListedPost {
 /** The alert ids among these that a row in item mode has handed over. Undefined outside item mode. */
 type HandedOver = (alertIds: string[]) => Promise<Set<string>>;
 
+interface NoInput { outcome: "skipped" | "error"; detail: string }
+
+const nothing = (noInput?: NoInput): FetchResult => ({ listed: [], trackingIds: [], noInput });
+const unread = (detail: string): FetchResult => nothing({ outcome: "error", detail });
+
 interface FetchResult {
   /** In prompt order. */
   listed: ListedPost[];
   trackingIds: string[];
-  /** Why the source delivered nothing, when that is not simply "every post was seen before". */
-  noInput?: { outcome: "skipped" | "error"; detail: string };
+  /** Why nothing was delivered, when that is a problem and not a quiet moment. */
+  noInput?: NoInput;
   /** Highest rankScore among fetched tweets, used by checkX's minScore gate. Undefined when nothing was fetched. */
   topScore?: number;
   /**
@@ -568,7 +589,7 @@ export async function fetchFromCollection(
   known: Set<string>,
   botName?: string,
   handedOver?: HandedOver,
-): Promise<FetchResult | null> {
+): Promise<FetchResult> {
   const apiUrl = config.apiUrl || DEFAULT_API_URL;
   const collection = config.collection!;
 
@@ -581,13 +602,15 @@ export async function fetchFromCollection(
     const resp = await fetch(`${apiUrl}/api/collection/${encodeURIComponent(collection)}/documents?include_scores=1`);
     if (!resp.ok) {
       log.error("Failed to list collection documents: HTTP {status}", { botName, status: resp.status });
-      return null;
+      return unread(`huginn answered ${resp.status} for the list of posts`);
     }
-    const data = await resp.json() as { documents: CollectionDoc[] };
+    const data = await resp.json() as { documents?: CollectionDoc[] };
+    if (!Array.isArray(data.documents)) throw new Error("the answer has no list of documents");
     docs = data.documents;
   } catch (err) {
-    log.error("Failed to reach knowledge API: {error}", { botName, error: err instanceof Error ? err.message : String(err) });
-    return null;
+    const error = err instanceof Error ? err.message : String(err);
+    log.error("Failed to reach knowledge API: {error}", { botName, error });
+    return unread(`huginn could not be read: ${error}`);
   }
 
   // Oslo timezone — must match huginn's indexer date convention, or we'd get off-by-one near midnight
@@ -614,9 +637,8 @@ export async function fetchFromCollection(
 
   if (newDocs.length === 0) {
     log.info("No new recent tweets ({recent} recent, all seen)", { botName, recent: recentDocs.length });
-    if (recentDocs.length > 0) return { listed: [], trackingIds: [] };
-    const detail = `none of the ${docs.length} posts in ${collection} is from the last ${windowDays} day(s)`;
-    return { listed: [], trackingIds: [], noInput: { outcome: "skipped", detail } };
+    if (recentDocs.length > 0) return nothing(stalledFeed(recentDocs, collection));
+    return nothing({ outcome: "skipped", detail: `none of the ${docs.length} posts in ${collection} is from the last ${windowDays} day(s)` });
   }
 
   // Fetch full content for new documents (cap to avoid huge prompts)
@@ -729,10 +751,11 @@ export async function fetchFromCollection(
   // exactly as it did — a collapsed amplifier is still a real, fetched tweet the run
   // considered. Known + accepted; likewise on Highlights (`dedupByTweetId: true`) a collapsed
   // amplifier is marked seen without having been shown, since `trackingIds` rides `compacted`.
-  const noInput = compacted.length === 0
-    ? { outcome: "error" as const, detail: `none of the ${toFetch.length} new posts could be loaded` }
-    : undefined;
-  return { listed, trackingIds, topScore: compacted[0]?.rankScore, docs: tweetDocs, noInput };
+  if (compacted.length === 0) {
+    // One post that never loads stays "new" on every run, so alone it says nothing about the feed.
+    return toFetch.length > 1 ? unread(`none of the ${toFetch.length} new posts could be loaded`) : nothing(stalledFeed(recentDocs, collection));
+  }
+  return { listed, trackingIds, topScore: compacted[0]?.rankScore, docs: tweetDocs };
 }
 
 // --- Legacy path (spawns huginn Python fetcher directly) ---
@@ -766,7 +789,7 @@ async function fetchFromPython(
   known: Set<string>,
   botName?: string,
   handedOver?: HandedOver,
-): Promise<FetchResult | null> {
+): Promise<FetchResult> {
   const pages = Math.min(config.pages ?? 3, MAX_PAGES);
 
   let tweets: XTweet[];
@@ -790,17 +813,18 @@ async function fetchFromPython(
 
     if (exitCode !== 0) {
       log.error("X fetcher failed (exit {code}): {stderr}", { botName, code: exitCode, stderr: stderr.slice(0, 500) });
-      return null;
+      return unread(`the X fetcher failed (exit ${exitCode})`);
     }
 
     tweets = JSON.parse(stdout);
   } catch (err) {
-    log.error("Failed to run X fetcher: {error}", { botName, error: err instanceof Error ? err.message : String(err) });
-    return null;
+    const error = err instanceof Error ? err.message : String(err);
+    log.error("Failed to run X fetcher: {error}", { botName, error });
+    return unread(`the X fetcher could not be run: ${error}`);
   }
 
   if (tweets.length === 0) {
-    return { listed: [], trackingIds: [], noInput: { outcome: "skipped", detail: "the X fetcher returned no posts" } };
+    return nothing({ outcome: "skipped", detail: "the X fetcher returned no posts" });
   }
 
   const unseen = tweets.filter((t) => !known.has(`tw:${t.id}`));
@@ -2002,15 +2026,6 @@ export async function checkX(watcher: Watcher, botName?: string, telemetry?: Hai
     ? await fetchFromCollection(config, known, botName, handedOver)
     : await fetchFromPython(config, known, botName, handedOver);
 
-  const health = await openSourceHealth(watcher.id, watcher.name);
-  if (!data) {
-    // Counted like every other failure: a feed that cannot be read must not leave the chip green.
-    health.mark(SRC_DIGEST, "error", "the posts could not be fetched");
-    health.carry(SRC_CAPTURE);
-    health.carry(SRC_AUTHOR_SCORES);
-    return health.finish();
-  }
-
   // Load the bot user's interest profile ONCE per run (not per candidate). Null
   // when the bot has no default user / no profile / on any error, in which case
   // the capture-gate and digest prompts are byte-identical to today (the profile
@@ -2026,6 +2041,8 @@ export async function checkX(watcher: Watcher, botName?: string, telemetry?: Hai
   // and get the digest killed. Collection path only; best-effort — captureXCandidates
   // swallows its own errors and this catch is the last-resort boundary, so the promise
   // never rejects and the alert path is never broken.
+  const health = await openSourceHealth(watcher.id, watcher.name);
+
   const captureRuns = !!(config.captureCandidates && data.docs && data.docs.length > 0);
   if (!captureRuns) {
     // CARRY, never drop. `finish()` deletes any source it wasn't told about, so a run
