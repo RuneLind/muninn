@@ -58,12 +58,11 @@ export function createShelf({ el, status, wiki, withBot, onUndone }: ShelfDeps):
       return;
     }
     const fresh = answer.data.pages as ShelfPage[];
-    // An undone page is gone from the answer; its row stays, to say so.
-    const kept = pages.filter((p) => steps.get(p.id)?.step === "undone" && !fresh.some((f) => f.id === p.id));
-    pages = [...kept, ...fresh];
+    // A row an undo is on stays when the answer has dropped it, to show the result.
+    const kept = pages.filter((p) => steps.has(p.id) && !fresh.some((f) => f.id === p.id));
+    pages = [...kept, ...fresh].sort((a, b) => b.addedAt - a.addedAt);
     on = answer.data.on === true;
     factcheckUnavailable = answer.data.factcheckUnavailable === true;
-    for (const id of steps.keys()) if (!pages.some((p) => p.id === id)) steps.delete(id);
     render();
   }
 

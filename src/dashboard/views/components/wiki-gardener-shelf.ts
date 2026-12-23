@@ -1,6 +1,6 @@
 /**
- * The shelf on /wiki/gardener: pages added with no click in the last 7 days, each
- * with Undo. Pure HTML; the clicks and requests are in
+ * The shelf on /wiki/gardener: pages added with no click that undo can still take
+ * out or that need a look. Pure HTML; the clicks and requests are in
  * `wiki-gardener-shelf-controller.ts`.
  */
 import type { ShelfPage, ShelfState } from "../../../gardener/shelf.ts";
@@ -133,8 +133,8 @@ function rowHtml(p: ShelfPage, v: ShelfView): string {
 export function shelfHtml(v: ShelfView): string {
   if (!v.on && v.pages.length === 0) return "";
   const undone = v.pages.filter((p) => v.steps.get(p.id)?.step === "undone").length;
-  let html = `<div class="shelf-head"><h2>Added without a review</h2><span class="shelf-count">${v.pages.length - undone} in the last 7 days</span></div>`;
-  if (v.pages.length === 0) return html + '<div class="shelf-sub">New source pages go straight into the wiki and stand here for 7 days. None were added in that time.</div>';
+  let html = `<div class="shelf-head"><h2>Added without a review</h2><span class="shelf-count">${count(v.pages.length - undone, "page")}</span></div>`;
+  if (v.pages.length === 0) return html + '<div class="shelf-sub">New source pages go straight into the wiki and stand here for 7 days. There are none now.</div>';
   html += '<div class="shelf-sub">These source pages went straight into the wiki. Undo takes a page out again, with the links to it, for 7 days.</div>';
   if (v.factcheckUnavailable) html += '<div class="shelf-note warn">The fact-checks could not be read, so a later finding is not shown here.</div>';
   const ordered = shelfOrder(v.pages, v.on);

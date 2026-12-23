@@ -12,7 +12,7 @@ import { getWikiIndex } from "../wiki/store.ts";
 import { draftTitle } from "./apply.ts";
 import { STRANDED_AFTER_MS } from "./auto-add.ts";
 import { laterFactcheck, type FactcheckMark } from "./factcheck-carry.ts";
-import { isAbsent, undoRefusal, UNDO_WINDOW_MS } from "./undo.ts";
+import { INDEX_FILE, LOG_FILE, isAbsent, undoRefusal, UNDO_WINDOW_MS } from "./undo.ts";
 
 export type ShelfState =
   /** The page is as muninn wrote it. */
@@ -38,7 +38,7 @@ export interface ShelfPage {
   /** The page can be read now. */
   exists: boolean;
   undoBegun: boolean;
-  /** Pages with a link to this one; null when the wiki could not be read. */
+  /** Pages with a link to this one, the root index and log aside; null when the wiki could not be read. */
   linkedFrom: { title: string; relPath: string }[] | null;
   /** An `added` page only: not in the wiki's git history as it stands; null when
    *  git did not answer. */
@@ -98,7 +98,7 @@ export async function buildShelf(
         index &&
         (index.backlinks.get(normalizeRelPath(row.targetPath)) ?? []).flatMap((key) => {
           const p = index.resolveRelPath(key);
-          return p && p.relPath !== row.targetPath ? [{ title: p.title, relPath: p.relPath }] : [];
+          return p && p.relPath !== row.targetPath && p.relPath !== INDEX_FILE && p.relPath !== LOG_FILE ? [{ title: p.title, relPath: p.relPath }] : [];
         }),
       uncommitted: state !== "added" ? false : git?.failed ? null : dirty.has(row.targetPath),
       factcheck: laterFactcheck(row, mark),

@@ -140,7 +140,7 @@ const inReader = async () => (await fetch(`${BASE}/api/wiki/page?wiki=${BOT}&rel
 
 test("a captured article is in the wiki with no click, and on the shelf", async ({ page }) => {
   await page.goto(GATE);
-  await expect(page.locator("#gardShelf")).toContainText("None were added in that time.");
+  await expect(page.locator("#gardShelf")).toContainText("There are none now.");
 
   const res = await fetch(`${BASE}/api/articles/summarize`, {
     method: "POST",
@@ -212,7 +212,7 @@ test("Undo names what it edits, can be left, and takes the page out of the reade
   expect(git("status", "--porcelain")).toBe("");
 
   await page.reload();
-  await expect(page.locator("#gardShelf")).toContainText("None were added in that time.");
+  await expect(page.locator("#gardShelf")).toContainText("There are none now.");
 });
 
 test("a second capture of the undone article waits for a review and says why", async ({ page }) => {

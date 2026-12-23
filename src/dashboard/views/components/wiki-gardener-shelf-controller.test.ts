@@ -120,6 +120,91 @@ describe("the focus", () => {
   });
 });
 
+describe("a reload while an undo runs", () => {
+  const texts = () => [...el.querySelectorAll<HTMLElement>("[data-id]")].map((r) => `${r.dataset.id}: ${r.querySelector(".shelf-undo, .shelf-note, .shelf-confirm")?.textContent ?? ""}`);
+
+  test("a row that has left the list keeps its place and gets its result", async () => {
+    const [a, b, c] = [page("a", { addedAt: 3 }), page("b", { addedAt: 2 }), page("c", { addedAt: 1 })];
+    await show(a, b, c);
+    for (const id of ["b", "a"]) {
+      button(id, "undo").click();
+      await answer(`GET ${id}`, ready);
+      button(id, "remove").click();
+    }
+    // `a` answers first; the server has settled `b` too, but still commits it.
+    await answer("POST a", { outcome: "undone", pages: [] });
+    await list([c]);
+    expect(texts()).toEqual([expect.stringContaining("a: Removed from the wiki."), "b: Removing…", "c: Undo"]);
+    await answer("POST b", { outcome: "undone", pages: [], uncommitted: true });
+    await list([c]);
+    expect(texts()).toEqual([expect.stringContaining("a: Removed from the wiki."), expect.stringContaining("commit it by hand"), "c: Undo"]);
+    expect(status.textContent).toStartWith("Title b: Removed");
+  });
+
+  test("so does one undone in another tab, in every step", async () => {
+    await show(page("a"));
+    button("a", "undo").click();
+    void shelf.load();
+    await list([]);
+    expect(texts()).toEqual(["a: Checking…"]);
+    await answer("GET a", { ...ready });
+    void shelf.load();
+    await list([]);
+    expect(row("a").querySelector(".shelf-confirm")).not.toBeNull();
+    button("a", "remove").click();
+    await answer("POST a", new Error("offline"));
+    await list([]);
+    expect(texts()).toEqual(["a: Undo"]);
+    expect(row("a").textContent).toContain("Network error: offline");
+    button("a", "undo").click();
+    await answer("GET a", { outcome: "already-undone" });
+    expect(texts()).toEqual(["a: Already undone."]);
+    expect(status.textContent).toBe("Title a: Already undone.");
+  });
+
+  test("such a row stands once, and in its place by age", async () => {
+    const [a, b] = [page("a", { addedAt: 2 }), page("b", { addedAt: 1 })];
+    await show(a, b);
+    button("b", "undo").click();
+    for (const answered of [[a, b], [a]]) {
+      void shelf.load();
+      await list(answered);
+      expect(texts()).toEqual(["a: Undo", "b: Checking…"]);
+    }
+  });
+
+  test("a row no undo is on leaves with the list", async () => {
+    await show(page("a"), page("b"));
+    button("a", "undo").click();
+    await answer("GET a", ready);
+    button("a", "cancel").click();
+    void shelf.load();
+    await list([page("b")]);
+    expect(texts()).toEqual(["b: Undo"]);
+  });
+
+  test("the answer to an older load is not drawn, and a failed one leaves the rows", async () => {
+    void shelf.load();
+    void shelf.load();
+    open.reverse(); // the newer is answered first
+    await list([page("new")]);
+    await list([page("old")]);
+    expect(texts()).toEqual(["new: Undo"]);
+    void shelf.load();
+    await answer("GET added", { error: "down" }, 500);
+    expect(texts()).toEqual(["new: Undo"]);
+  });
+
+  test("a first load that fails says why, also when the answer is no JSON", async () => {
+    void shelf.load();
+    await answer("GET added", { error: "could <not> read" }, 500);
+    expect(el.textContent).toBe("could <not> read");
+    void shelf.load();
+    await answer("GET added", "<html>", 502);
+    expect(el.textContent).toBe("Failed (502)");
+  });
+});
+
 test("what happened is said in the status line, which is never drawn again", async () => {
   await show(page("a"), page("b"));
   press(button("a", "undo"));

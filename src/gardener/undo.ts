@@ -28,8 +28,8 @@ const log = getLog("gardener", "undo");
 /** How long a page can be undone after it was added. */
 export const UNDO_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
-const LOG_FILE = "log.md";
-const INDEX_FILE = "index.md";
+export const LOG_FILE = "log.md";
+export const INDEX_FILE = "index.md";
 /** Muninn commits a page just after it writes it: wait this long for that. */
 const BUSY_TRIES = 6;
 const BUSY_WAIT_MS = 1_000;

@@ -16,7 +16,7 @@ const notes = (h: string) => [...h.matchAll(/class="shelf-note warn"[^>]*>([^<]*
 describe("the shelf", () => {
   test("nothing when adding is off and no page is on it; one line when it is on", () => {
     expect(html([], { on: false })).toBe("");
-    expect(html([])).toContain("None were added in that time.");
+    expect(html([])).toContain("There are none now.");
     expect(html([page("a")], { on: false })).toContain("Title a");
   });
 
@@ -100,6 +100,14 @@ describe("the shelf", () => {
     expect(shelfOrder(pages, true).map((p) => p.id)).toEqual(["3", "5", "1", "2", "4"]);
   });
 
+  test("the count is of pages, not of a time: a half-done one can be older than the 7 days", () => {
+    const h = html([page("a"), page("b", { state: "half-done", addedAt: NOW - 20 * DAY })]);
+    expect(h).toContain('<span class="shelf-count">2 pages</span>');
+    expect(html([page("a")])).toContain('<span class="shelf-count">1 page</span>');
+    // «None were added» would be wrong after an undo.
+    expect(html([])).not.toContain("added in");
+  });
+
   test("8 rows, then a button; a row whose undo has begun is never behind it", () => {
     const pages = Array.from({ length: SHELF_CAP + 2 }, (_, i) => page(String(i)));
     const ids = (h: string) => [...h.matchAll(/data-id="([^"]+)"/g)].map((m) => m[1]);
@@ -146,7 +154,7 @@ describe("the steps of an undo", () => {
     expect([buttons(done), notes(done)]).toEqual([[], []]);
     expect(done).toContain("Removed.");
     expect(done).not.toContain("<a ");
-    expect(done).toContain("0 in the last 7 days");
+    expect(done).toContain(">0 pages<");
   });
 
   test("the line of a finished undo", () => {

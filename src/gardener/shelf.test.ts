@@ -109,6 +109,14 @@ describe("read from the wiki", () => {
     });
   });
 
+  test("the wiki's index and log name every page, so they are not links to it", async () => {
+    const line = "- [[Page A]]\n";
+    await Bun.write(path.join(root, "index.md"), line);
+    await Bun.write(path.join(root, "log.md"), line);
+    await Bun.write(path.join(root, "concepts/index.md"), line);
+    expect((await one()).linkedFrom!.map((l) => l.relPath)).toEqual(["concepts/Host.md", "concepts/index.md"]);
+  });
+
   test("a page git does not hold as it stands", async () => {
     const text = TEXT + "\n## See also\n\n- [[Host page]]\n";
     await Bun.write(path.join(root, REL), text);
