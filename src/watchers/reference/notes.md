@@ -422,6 +422,10 @@ If the model call fails (timeout, crash), the watcher returns `[]` — no Telegr
 
 The dashboard "Run" button sets `force_next_run = true` in the DB. The next scheduler tick picks it up through the same `runWatchers` path (with tracing). Forced watchers skip `isScheduledTimeDue` and quiet hours. The flag is cleared by `updateWatcherLastRun()`.
 
+### What is written after a send
+
+Right after Telegram has accepted the at-once alerts, their ids go on the row (`recordNotifiedIds`), then come Slack and the `messages` row. A failure of either of those two is logged and the run goes on, so the alert is not sent again; the exception is a run that sent nothing because of quiet hours, whose `messages` row is all the user gets, so there a failed save still fails the run. When the write of the ids fails, `unwrittenIds` keeps them in this process and the watcher's next run counts them as known and writes them. A restart in between loses them, and then the alert goes out once more.
+
 ### What a run's span records
 
 The `watcher:<type>` span is opened with `watcherName`, because a user can have two watchers of one type, so every ending has it: success, failure, quiet hours, skipped. A mail check that finished adds `mailsFound`, the number of different mails its searches returned (`countMailsFound`), and never their text; also when sending the alert failed afterwards. The field is absent, not 0, when the count cannot be told.
@@ -530,6 +534,12 @@ Caveats of the parallel model:
 ## Email Watcher (email.ts)
 
 Spawns Haiku with the bot's Gmail MCP tools. The prompt has structural parts (Gmail search, JSON format) that are hardcoded, plus a configurable evaluation criteria section (`config.prompt`). Returns individual `WatcherAlert[]` per email with Gmail message IDs for dedup.
+
+The answer is model JSON, so `readMailAlerts` takes only the fields the prompt asks for and cleans them:
+
+- **Urgency** is trimmed and lower-cased. An unknown word counts as `high` and is logged; an empty or missing one is `low`.
+- **An alert without a summary** is left out with a warning, and the run then claims no coverage, so the mail is offered again. An answer that is not a list is treated like one that cannot be parsed.
+- **The id** is marked `idConfirmed` when the run's search returned it. Mails from one sender with short summaries share one content hash, so the hash is recorded for every mail but drops only one that is neither confirmed nor urgent: what it is for is the same mail offered again under a garbled id. The cost: an urgent mail offered again under a garbled id is sent twice. A drop is logged at `info`, without mail text.
 
 ### Query window + the success watermark (2026-08-14)
 
@@ -934,7 +944,8 @@ type, off the runner's `catch`:
   is genuinely a new episode.
 - **Delivery** (`deliverFailureAlerts`) is Telegram-only, records only the ids it
   actually SENT (a quiet-hours hold or a Telegram error leaves the id unrecorded, so
-  it re-emits next run), and saves the message under source **`watcher:health`** —
+  it re-emits next run), goes through `sendTelegramMarkdown`, so a long error text is split and never refused
+  for its length, and saves the message under source **`watcher:health`** —
   still inside `PROACTIVE_SOURCE_PREFIXES`, but no longer indistinguishable from a
   real email digest inside the prompt's bounded alerts block.
 - **`handleWatcherFailure` is the whole path in one call and NEVER throws** — the run

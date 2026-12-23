@@ -300,6 +300,8 @@
       "src/scheduler/alert-digest-tick.test.ts",
       "src/watchers/digest-sender.test.ts",
       "src/watchers/runner-held.test.ts",
+      "src/watchers/urgent-mail-once.test.ts",
+      "src/scheduler/goal-resend.test.ts",
       "src/watchers/item-mode.test.ts",
       "src/dashboard/views/wiki-boot/wiki-effort-late-paint.test.ts"
     ],

@@ -29,6 +29,7 @@ Detail about one checker or one function lives in `src/watchers/reference/notes.
 - The interest profile augments, never narrows: baseline topics always qualify on their own, and the profile only raises relevance. Load it with `loadInterestProfile(watcher.userId, botName)`, keyed on the watcher's own owner and NOT `bot_default_user`, which leaks one user's interests into another's alerts.
 - A numeric knob read through `readIntKnob` (`config-knobs.ts`) with a wrong-typed or out-of-range value is warned about and falls back to its default, and never aborts the run: `captureMaxItems: "1"` runs at 3, `amplificationMinAuthors: "5"` at 3. The direction differs per knob: `captureMaxItems` absent or invalid is ON at 3, never unlimited, while `captureAmplifyMin` (its own reader, `resolveCaptureAmplifyMin`) absent or invalid is OFF, so a typo never grows the gate batch.
 
+- Whatever sends to a user records the send first, before the save and before Slack, and an error after the send must not undo that. Ids go through `writeIds` in `runner.ts`, which also keeps them in memory when the write fails.
 - Alert digests: no error after Telegram has the message may release or fail a claim, or the digest is sent twice. Every error before that must release it. `alertRoute` is the only place that decides what is held, and an error from `holdAlerts` means send at once. `itemMode` beside it may be true only for a run whose ordinary alerts `alertRoute` holds: change the two together.
 
 ## Traps
@@ -36,7 +37,7 @@ Detail about one checker or one function lives in `src/watchers/reference/notes.
 - ⚠️ `[]` is what a quiet run returns and what every checker degrades to, so a return value proves nothing. A refactor deleted `case "email"`, every tick returned `[]`, run-health saw a healthy run, and tsc and the full suite stayed green. A test asserts WHICH checker a run reaches.
 - ⚠️ Overrunning the run's time box is catastrophic rather than soft: `withWatcherTimeout` rejects, the runner's catch re-saves the OLD `lastNotifiedIds`, and the whole batch is re-fetched next run. The scheduler tick (600s, `TICK_TIMEOUT_MS`) is the true ceiling, not the watcher net.
 - ⚠️ `lastNotifiedIds` is one rolling window of 600 ids per row, already full on the live rows, so an id stays deduped only as long as it stays in that window.
-- ⚠️ The runner's content-hash dedup can swallow a different alert: alerts that share one prose skeleton fingerprint to one hash, and the first stores it. A recurring alert needs the per-type skip list in `dedupContentHash` or a per-alert exemption; `x` must stay OUT of the type list, because content-hash is the only thing catching a re-summarised identical digest.
+- ⚠️ The runner's content-hash dedup can swallow a different alert: alerts that share one prose skeleton fingerprint to one hash, and the first stores it. A recurring alert needs the per-type skip list in `dedupContentHash` or a per-alert exemption; `x` must stay OUT of the type list, because content-hash is the only thing catching a re-summarised identical digest. A mail's hash is recorded but drops only a mail whose id its search did not return, and never an urgent one.
 - ⚠️ For `x` and `anthropic`, `config.timeoutMs` IS the model-call timeout. `checkEmail` has never passed it to `spawnHaiku`, so on an email row it widens the runner's net only. A configured `timeoutMs` only ever raises the net.
 - ⚠️ `spawnHaiku` unconditionally spawns `claude -p` and never consults the Haiku router, so `email`, `x` and `anthropic` ignore the bot's chat connector and `HAIKU_BACKEND`. The gardener types' models run outside it, so `onUsage` and `onModelError` never fire for them, and a stamped 0 would lie.
 - ⚠️ Only the email spawn has tools (`toolSurface: "gmail-read"`); every other watcher spawn is tool-less (`--tools ""`).
@@ -68,6 +69,7 @@ Rules and traps about one checker stay in their section of the notes; ` [trap]` 
 - No fallback on model failure
 - Runner (runner.ts)
 - Manual trigger via force_next_run
+- What is written after a send
 - What a run's span records
 - Alert digests (`alert-route.ts`, `digest-sender.ts`) [trap]
 - Wiki-readonly skip (`MUNINN_WIKI_READONLY`) [trap]

@@ -59,6 +59,7 @@ const { runWatchers, notifiedEntriesFor, __resetCheckerGuardForTest } = await im
 const { sendDueDigests } = await import("./digest-sender.ts");
 const { HEALTH_ALERT_SOURCE } = await import("./source-health.ts");
 const { getDb } = await import("../db/client.ts");
+const messagesDb = await import("../db/messages.ts");
 const watchersDb = await import("../db/watchers.ts");
 const { saveWatcher, getWatcherById } = watchersDb;
 const { upsertUserSettings } = await import("../db/user-settings.ts");
@@ -293,13 +294,13 @@ describe("switch on", () => {
     expect((await getWatcherById(id))!.lastNotifiedIds).toEqual([...old.slice(1), "a1"]);
   });
 
-  test("recording the held ids fails: the run goes on and records them at its end", async () => {
+  test("recording the ids fails, before the send and after it: the run goes on and records them at its end", async () => {
     const record = spyOn(watchersDb, "recordNotifiedIds").mockRejectedValue(new Error("invented"));
     found = [mail("a1"), mail("u1", "high")];
     const after = await run(await watcher("email"), ON);
     const tries = record.mock.calls.length;
     record.mockRestore();
-    expect([tries, calls.length, await queue()]).toEqual([1, 1, ["a1"]]);
+    expect([tries, calls.length, await queue()]).toEqual([2, 1, ["a1"]]);
     expect(after.lastNotifiedIds).toEqual(notifiedEntriesFor("email", found));
   });
 
@@ -490,6 +491,14 @@ describe("the wiki committer in quiet hours", () => {
   test("switch on: its alert is held, with no row", async () => {
     await run(await quiet(), ON);
     expect([await queue(), (await saved()).length, calls, slack]).toEqual([["sweep"], 0, [], []]);
+  });
+  test("switch off, and the row cannot be saved: the alert is not recorded, so a later run writes it", async () => {
+    const id = await quiet();
+    const save = spyOn(messagesDb, "saveMessage").mockRejectedValueOnce(new Error("invented"));
+    expect((await run(id, OFF)).lastNotifiedIds).not.toContain("sweep");
+    save.mockRestore();
+    await run(id, OFF);
+    expect((await saved()).map((r) => r.source)).toEqual(["watcher:wiki-committer"]);
   });
   test("switch off: a row and no message, as today", async () => {
     await run(await quiet(), OFF);

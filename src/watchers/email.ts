@@ -258,7 +258,8 @@ export async function checkEmail(
         continue;
       }
 
-      const mailsFound = countMailsFound(toolCalls, botDir);
+      const mailIds = searchedMailIds(toolCalls, botDir);
+      const mailsFound = mailIds?.size ?? null;
 
       // One grep-stable outcome line per check, so "how often does the retry rescue a
       // tick?" is countable (`email-check ok: attempt=2`) rather than inferred. Logged
@@ -268,8 +269,9 @@ export async function checkEmail(
       // outcome word, so the two stay separable when mining.
       const durationMs = Date.now() - attemptStart;
       let alerts: WatcherAlert[];
+      let unreadable: number;
       try {
-        alerts = extractJson<WatcherAlert[]>(result);
+        ({ alerts, unreadable } = readMailAlerts(extractJson(result), mailIds, botName));
       } catch {
         // NOT retried: this run DID reach Gmail, so the answer is real and only its
         // formatting is wrong — a different failure from the one the retry exists for.
@@ -293,7 +295,8 @@ export async function checkEmail(
       // the spawn, and therefore the model's own `search_emails` call, by the
       // 21–56s the check takes. Anchoring at the end would silently drop every
       // message that arrived while the check ran.
-      return { alerts, coveredFrom: reached ? new Date(startedAt) : null, mailsFound };
+      // An alert that could not be read is a mail nobody was told about: offer it again too.
+      return { alerts, coveredFrom: reached && unreadable === 0 ? new Date(startedAt) : null, mailsFound };
     } catch (err) {
       lastError = err instanceof Error ? err : new Error(String(err));
       log.warn(
@@ -455,12 +458,53 @@ function isAnsweredSearch(t: LivenessToolCall, prefixes: string[] | null): boole
     prefixes?.some((p) => t.name === `${p}${GMAIL_SEARCH_TOOL}`) === true;
 }
 
+/** Postgres refuses a NUL and half a surrogate pair, so with one in it no write of the alert succeeds. */
+const storable = (v: unknown) => (typeof v === "string" ? v.replaceAll("\0", "").toWellFormed() : "");
+
 /**
- * How many different mails the run's answered searches returned: the Gmail server writes one
- * `ID: …` line per mail. `null` when there was no such search, or when one gave a text that
- * cannot be counted (none, cut at the 16 KB cap, or another shape).
+ * The model's answer as alerts, with only the fields the prompt asks for: `silent`, `trackingIds`
+ * and `source` are muninn's to set. Throws when the answer is not a list. `unreadable` counts the
+ * alerts left out because they have no summary.
  */
+function readMailAlerts(parsed: unknown, mailIds: Set<string> | null, botName: string | undefined): { alerts: WatcherAlert[]; unreadable: number } {
+  if (!Array.isArray(parsed)) throw new Error("the answer is not a list");
+  const alerts = parsed.flatMap((raw): WatcherAlert[] => {
+    const a = (raw ?? {}) as Record<string, unknown>;
+    const summary = storable(a.summary);
+    if (!summary.trim()) return [];
+    // Without an id of its own it gets one from its text, so that two such mails are two alerts.
+    const id = storable(typeof a.id === "number" ? String(a.id) : a.id).trim() || `mail:${Bun.hash(summary)}`;
+    return [{
+      id, source: "email", summary, urgency: readUrgency(a.urgency, botName),
+      sender: storable(a.sender), subject: storable(a.subject),
+      ...(mailIds?.has(id) && { idConfirmed: true }),
+    }];
+  });
+  const unreadable = parsed.length - alerts.length;
+  if (unreadable > 0) log.warn("email-check left out {count} alert(s) without a summary; their mails are offered again", { botName, count: unreadable });
+  return { alerts, unreadable };
+}
+
+/** A word muninn does not know counts as urgent: a needless buzz costs less than a late urgent mail. */
+function readUrgency(raw: unknown, botName: string | undefined): WatcherAlert["urgency"] {
+  const word = String(raw ?? "").trim().toLowerCase();
+  if (word === "high" || word === "medium" || word === "low") return word;
+  if (word === "") return "low";
+  log.warn("email-check: unknown urgency \"{word}\", sent as urgent", { botName, word: word.slice(0, 20) });
+  return "high";
+}
+
+/** How many different mails the run's searches returned, see {@link searchedMailIds}. */
 export function countMailsFound(toolCalls: LivenessToolCall[] | undefined, botDir: string | undefined): number | null {
+  return searchedMailIds(toolCalls, botDir)?.size ?? null;
+}
+
+/**
+ * The ids of the mails the run's answered searches returned: the Gmail server writes one
+ * `ID: …` line per mail. `null` when there was no such search, or when one gave a text that
+ * cannot be read (none, cut at the 16 KB cap, or another shape).
+ */
+function searchedMailIds(toolCalls: LivenessToolCall[] | undefined, botDir: string | undefined): Set<string> | null {
   const prefixes = toolCalls ? gmailToolPrefixes(botDir) : null;
   const searches = toolCalls?.filter((t) => isAnsweredSearch(t, prefixes)) ?? [];
   if (searches.length === 0) return null;
@@ -472,7 +516,7 @@ export function countMailsFound(toolCalls: LivenessToolCall[] | undefined, botDi
     if (found.length === 0 && !/^(\(\S+ completed with no output\))?$/.test(output.trim())) return null;
     for (const [, id] of found) ids.add(id!);
   }
-  return ids.size;
+  return ids;
 }
 
 /** A text result that starts `Error:`: the Gmail server's in-band error, or the
