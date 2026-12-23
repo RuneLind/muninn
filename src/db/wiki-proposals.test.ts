@@ -9,7 +9,7 @@ import { runGit } from "../wiki/commit.ts";
 import { sha256 } from "../utils/date-hash.ts";
 import type { LintFinding } from "../wiki/lint.ts";
 import type { WikiIndex, WikiPageMeta } from "../wiki/store.ts";
-import { setupTestDb } from "../test/setup-db.ts";
+import { replaceTestDbPool, setupTestDb } from "../test/setup-db.ts";
 import { getDb } from "./client.ts";
 import {
   insertWikiProposal,
@@ -1143,6 +1143,25 @@ describe("auto-add: the claim, the hold and the way back", () => {
     await revertWikiProposalToDraft(id);
     expect(await approveWikiProposal(id)).toMatchObject({ status: "approved", autoMeta: null, autoHeld: null });
     expect(await takeStrandedAutoAdd((await get(id)).botName, 1_800_000_000_123, 500)).toBeNull();
+  });
+
+  test("Approve clears what auto-add held the draft for", async () => {
+    const id = await seed("draft", { held: { reason: "r", at: 1 } });
+    expect(await approveWikiProposal(id)).toMatchObject({ status: "approved", autoHeld: null });
+    expect((await get(id)).autoHeld).toBeNull();
+    expect(await approveWikiProposal(id)).toBeNull();
+  });
+
+  test("Approve works on a database without migration 101", async () => {
+    const id = await seed("draft");
+    await getDb().unsafe("ALTER TABLE wiki_proposals DROP COLUMN auto_meta");
+    try {
+      await replaceTestDbPool(); // the open connections hold plans with the column
+      expect(await approveWikiProposal(id)).toMatchObject({ id, status: "approved" });
+    } finally {
+      await getDb().unsafe("ALTER TABLE wiki_proposals ADD COLUMN IF NOT EXISTS auto_meta JSONB");
+      await replaceTestDbPool();
+    }
   });
 
   test("only a row this bot's auto-add claimed long enough ago is taken over, once, with its hashes", async () => {

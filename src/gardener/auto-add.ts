@@ -128,7 +128,7 @@ async function finishStranded(bot: BotConfig, deps: AutoAddDeps): Promise<void> 
  *  have put a «See also» line on the page, with a hash this row was read before. */
 async function finish(bot: BotConfig, row: WikiProposal, addedAt: number, deps: AutoAddDeps): Promise<Attempt> {
   for (let current = row; ; ) {
-    const result = await runApproval(current, approvalDeps(bot, addedAt, deps, async () => null));
+    const result = await runApproval(current, { ...approvalDeps(bot, addedAt, deps, async () => null), onlyIfPageExists: true });
     if (result.outcome !== "stale") return result;
     const fresh = await deps.getRow(row.id);
     if (fresh?.autoMeta?.addedAt !== addedAt || fresh.autoMeta.hashes.join() === current.autoMeta?.hashes.join()) return result;
@@ -205,7 +205,10 @@ async function holdReason(bot: BotConfig, row: WikiProposal, deps: AutoAddDeps):
  */
 function sourceKey(url: string): string | null {
   if (!isHttpUrl(url)) return null;
-  const id = docIdFromUrl(url) ?? url.match(/\/article\/(\d{15,20})/)?.[1];
+  const id =
+    docIdFromUrl(url) ??
+    url.match(/\/article\/(\d{15,20})/)?.[1] ??
+    url.match(/youtube(?:-nocookie)?\.com\/(?:live|embed)\/([\w-]{11})/)?.[1];
   if (id) return id;
   try {
     const { hostname, pathname } = new URL(url);

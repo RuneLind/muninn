@@ -368,13 +368,17 @@ export async function countDraftWikiProposalsByWiki(wikiName: string): Promise<n
  * What auto-add wrote on the draft goes: from here it is a person's.
  */
 export async function approveWikiProposal(id: string): Promise<WikiProposal | null> {
-  const sql = getDb();
-  const [row] = await sql`
-    UPDATE wiki_proposals SET status = 'approved', auto_meta = NULL
-    WHERE id = ${id} AND status = 'draft'
-    RETURNING *
-  `;
-  return row ? mapRow(row) : null;
+  return getDb().begin(async (sql) => {
+    const [row] = await sql`
+      UPDATE wiki_proposals SET status = 'approved'
+      WHERE id = ${id} AND status = 'draft'
+      RETURNING *
+    `;
+    if (!row?.auto_meta) return row ? mapRow(row) : null;
+    // Only when it is set, so that Approve does not need migration 101.
+    const [cleared] = await sql`UPDATE wiki_proposals SET auto_meta = NULL WHERE id = ${id} RETURNING *`;
+    return mapRow(cleared!);
+  });
 }
 
 /** CAS `draft → rejected` (+ resolved_at). A lost race returns `null` (409). */

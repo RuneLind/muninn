@@ -105,6 +105,9 @@ export interface ApplyDeps {
    * bot-wiki applies are byte-identical. Empty array ⇒ no reindex.
    */
   reindexCollections?: string[];
+  /** Refuse a page that is not on disk. Set by auto-add when it finishes a
+   *  half-done row, never for a person's Approve. */
+  onlyIfPageExists?: boolean;
   /**
    * Commit the just-written wiki files into their git repo (the page + log.md +
    * wired index/backlinks). Optional — absent in tests that don't exercise the
@@ -1021,9 +1024,10 @@ async function checkBeforeWrite(
   if (current !== null && proposal.autoMeta?.hashes.includes(sha256(current))) {
     return { step: "noop", absTarget, finalContent: current };
   }
-  // Recorded as written and not there: it never was, or someone moved or deleted
-  // it. Which one cannot be known, so only a person's click writes it.
-  if (current === null && proposal.autoMeta?.hashes.length) {
+  // Auto-add finishing a half-done row: the page was recorded as written and is
+  // not there. It never was, or someone moved or deleted it. Which one cannot be
+  // known, so only a person's click writes it.
+  if (current === null && deps.onlyIfPageExists) {
     const reason = `Muninn stopped while it added the page, and ${proposal.targetPath} is not there now. It was never written, or someone has moved or deleted it. Approve writes it again`;
     return { step: "refuse", outcome: { outcome: "error", reason } };
   }

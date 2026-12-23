@@ -31,7 +31,7 @@ import { __setReadonlyWikiRootsForTest, __setWikiReadonlyForTest } from "../wiki
 import { takeWikiWriteLock, WIKI_LOCK_BASENAME } from "../wiki/lockfile.ts";
 import { runProc } from "../utils/run-proc.ts";
 import { __resetWikiCacheForTest, getWikiIndex } from "../wiki/store.ts";
-import { applyDepsFor } from "./approve.ts";
+import { applyDepsFor, runApproval } from "./approve.ts";
 import { autoAddCaptured, STRANDED_AFTER_MS, type AutoAddDeps } from "./auto-add.ts";
 import { undoAutoAdd } from "./undo.ts";
 
@@ -274,6 +274,8 @@ describe("a hold keeps the draft in the queue, with a reason", () => {
     ["https://x.com/karpathy/status/2001234567890123456", "https://x.com/i/status/2001234567890123456"],
     ["https://x.com/karpathy/article/2001234567890123456", "https://twitter.com/i/article/2001234567890123456"],
     ["https://www.youtube.com/watch?v=abcdefghijk", "https://youtu.be/abcdefghijk?t=5"],
+    ["https://www.youtube.com/live/abcdefghijk?si=x", "https://www.youtube.com/watch?v=abcdefghijk"],
+    ["https://youtu.be/abcdefghijk", "https://www.youtube.com/embed/abcdefghijk"],
     ["https://blog.example.com/p", "https://blog.example.com/p?utm_source=x"],
     ["https://www.Example.com/p/", "http://example.com/p#part"],
   ])("a page that was undone waits when %s comes back as %s", async (first, again) => {
@@ -528,6 +530,18 @@ describe("a run that was stopped", () => {
     await autoAddCaptured(bot(), null, deps());
     expect(await read(HOST)).toContain("- [[Page A]]");
     expect(await dirty()).toBe("");
+  });
+
+  test("a person's Approve on a half-done row whose page is gone writes the page", async () => {
+    await stopAt("log.md");
+    await unlink(abs(A));
+    const { saveOwnPageHash } = deps().approval;
+    const approved = await runApproval(get(A), {
+      claim: async () => null, getBots: () => [bot()], readFactcheckMark: async () => null, addLinkedPageHash,
+      saveOwnPageHash: (id, hash) => saveOwnPageHash(id, hash, get(id).autoMeta!.addedAt),
+    });
+    expect(approved).toMatchObject({ claimed: true, outcome: "applied" });
+    expect(await read(A)).toBe(get(A).draft);
   });
 
   test("a page removed while this one waits its turn is not written again", async () => {
