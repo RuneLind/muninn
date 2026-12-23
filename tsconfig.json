@@ -25,5 +25,7 @@
     "noUnusedLocals": false,
     "noUnusedParameters": false,
     "noPropertyAccessFromIndexSignature": false
-  }
+  },
+  // Local prototype scripts are never committed, so CI cannot see their errors.
+  "exclude": ["node_modules", "docs/proto"]
 }

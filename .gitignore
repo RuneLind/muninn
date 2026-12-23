@@ -70,6 +70,8 @@ chat.config.json
 docs/*.md
 docs/*.html
 docs/*.excalidraw
+# Prototypes stay local: they can hold real data. The tracked plan-board.html is unaffected.
+/docs/proto/
 /PLAN.md
 /We*.md
 /parallel-*.md
