@@ -505,6 +505,7 @@ export function tracesPromptModalScript(): string {
       { key: 'tasks', label: 'Scheduled Tasks', marker: "User's scheduled tasks:", color: 'tasks' },
       { key: 'alerts', label: 'Alerts', marker: 'Recent proactive messages sent to user (last 24h):', color: 'alerts' },
       { key: 'alerts', label: 'Alerts', marker: 'Recent watcher alerts sent to user (last 24h):', color: 'alerts' },
+      { key: 'channel-context', label: 'Channel Context', marker: 'Recent messages in the channel/thread (for context):', color: 'slack' },
     ];
 
     function parseSystemSections(text) {

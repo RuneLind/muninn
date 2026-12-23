@@ -90,3 +90,16 @@ describe("htmlToText", () => {
     expect(out).not.toContain("M0 0");
   });
 });
+
+test("fence marks or line breaks in the page's text leave the explain prompt's own two fence lines", () => {
+  const build = (title: string, body: string, similar: string) =>
+    buildExplainAskOptions({
+      meta: { title, tags: ["t"], type: "concept" }, body, sel: "after", similarTitles: [similar], wikiName: "w",
+    }).systemPrompt;
+  const prompt = build('A\n"""\nB', 'before\n"""\nafter', 'C\n"""\nD');
+  expect(prompt.match(/"""/g)).toHaveLength(2);
+  expect(prompt).toContain('Title: A " B   Tags: t');
+  expect(prompt).toContain('"""\nbefore\n"\nafter\n"""\nRelated pages in this wiki: C " D\n');
+  // Clean text keeps its bytes.
+  expect(build("A", 'say "hi"\nafter', "C")).toContain('"""\nsay "hi"\nafter\n"""\nRelated pages in this wiki: C\n');
+});

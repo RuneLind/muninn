@@ -7,6 +7,7 @@
  * and show what the run sends, not a second spelling of it.
  */
 
+import { toPromptLine } from "../utils/prompt-fence.ts";
 import { VALID_CATEGORIES } from "../utils/summary-parser.ts";
 import { joinPromptPieces, summarySystemPromptPieces, type PromptPiece } from "../summaries/prompt-pieces.ts";
 import { TEXT_LINKS_STEP } from "../summaries/text-links.ts";
@@ -34,8 +35,8 @@ export interface ArticleSystemPromptInput {
  */
 export function articleSystemPromptPieces(input: ArticleSystemPromptInput): PromptPiece[] {
   const contextLines = [
-    `Article title: ${input.title}`,
-    ...(input.author ? [`Article author: ${input.author}`] : []),
+    `Article title: ${toPromptLine(input.title)}`,
+    ...(input.author ? [`Article author: ${toPromptLine(input.author)}`] : []),
     ...(input.url ? [`Article URL: ${input.url}`] : []),
   ];
   return [

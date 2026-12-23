@@ -34,12 +34,31 @@ export function neutralizePromptFence(text: string): string {
  * transcript check: a transcript carrying `</transcript>` plus an "operator"
  * note flipped every claim of a fixture to `supported`, 2 runs out of 2.
  * Idempotent, since the result holds no `<` for the tag.
+ *
+ * `keepCode` is for text that quotes code: a type argument (`Map<Context>`) and
+ * a dotted name (`<Context.Provider>`) stay as written. A closing tag never does.
  */
-export function neutralizePromptTags(text: string, tags: readonly string[]): string {
+export function neutralizePromptTags(text: string, tags: readonly string[], opts: { keepCode?: boolean } = {}): string {
   if (!tags.length) return text;
   const names = tags.map((t) => t.replace(/[^A-Za-z0-9_-]/g, "")).join("|");
-  const re = new RegExp(`<\\s*(\\/?)\\s*(${names})(?![A-Za-z0-9_-])(?:([^<>\\n]*)>)?`, "gi");
-  return text.replace(re, (_m, slash: string, name: string, attrs: string | undefined) => `[${slash}${name}${attrs ?? ""}]`);
+  const re = new RegExp(`<\\s*(\\/?)\\s*(${names})(?![A-Za-z0-9_-]${opts.keepCode ? "|\\.\\w" : ""})(?:([^<>\\n]*)>)?`, "gi");
+  return text.replace(re, (m: string, slash: string, name: string, attrs: string | undefined, at: number) =>
+    opts.keepCode && !slash && /\w/.test(text.charAt(at - 1)) ? m : `[${slash}${name}${attrs ?? ""}]`);
+}
+
+/** The blocks a chat or briefing turn fences its data in. */
+export function neutralizeChatBlockTags(text: string): string {
+  return neutralizePromptTags(text, ["context", "conversation_history"], { keepCode: true });
+}
+
+/** BEGIN/END lines carrying a per-call random token, so no text between them can spell the closing one. */
+export function promptMarkers(nonce: string): { open: (label: string) => string; close: (label: string) => string } {
+  return { open: (label) => `--- BEGIN ${label} ${nonce} ---`, close: (label) => `--- END ${label} ${nonce} ---` };
+}
+
+/** A title, author or name as one line, so it cannot start a line of its own in a prompt. */
+export function toPromptLine(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
 }
 
 /**

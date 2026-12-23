@@ -438,6 +438,69 @@ describe("processMessage", () => {
     expect(mockExtractSchedule).not.toHaveBeenCalled();
   });
 
+  test("skips extraction pipelines for a /chat button's instruction", async () => {
+    await processMessage({
+      text: "<!-- prompt:investigate -->Find the code behind this issue.",
+      userId: "U123",
+      username: "testuser",
+      platform: "web",
+      botConfig,
+      config,
+      say: sayMock,
+    });
+
+    expect(mockExtractMemory).not.toHaveBeenCalled();
+    expect(mockExtractGoal).not.toHaveBeenCalled();
+    expect(mockExtractSchedule).not.toHaveBeenCalled();
+  });
+
+  describe("the schedule notice", () => {
+    const turn = async (platform: "telegram" | "web" | "slack_dm", say: (m: string) => Promise<void>) => {
+      const result = await processMessage({ text: "hello", userId: "U123", username: "testuser", platform, botConfig, config, say });
+      return { result, notify: (mockExtractSchedule.mock.calls.at(-1) as any[])[0].notify as (t: string) => Promise<void> };
+    };
+
+    test.each([
+      ["telegram", "Saved <b>it</b> &amp; more"],
+      ["web", "Saved <strong>it</strong> &amp; more"],
+      ["slack_dm", "Saved *it* & more"],
+    ] as const)("is formatted for %s, sent through say, and not stored", async (platform, line) => {
+      const said: string[] = [];
+      const { notify } = await turn(platform, async (m) => { said.push(m); });
+      const stored = mockSaveMessage.mock.calls.length;
+      await notify("Saved **it** & more");
+      expect(said).toHaveLength(2);
+      expect(said[1]!.trim()).toBe(line);
+      expect(mockSaveMessage.mock.calls.length).toBe(stored);
+    });
+
+    test("waits until the answer is out and the caller has read its result", async () => {
+      const order: string[] = [];
+      mockExtractSchedule.mockImplementationOnce((input: any) => void input.notify("NOTICE"));
+      await turn("web", async (m) => { order.push(m.includes("NOTICE") ? "notice" : "answer"); await Bun.sleep(5); });
+      order.push("returned");
+      await Bun.sleep(20);
+      expect(order).toEqual(["answer", "returned", "notice"]);
+    });
+
+    test("a failed send is swallowed", async () => {
+      let calls = 0;
+      const { result, notify } = await turn("telegram", async () => { if (++calls > 1) throw new Error("chat gone"); });
+      expect(result?.responseText).toBe("Mocked response");
+      await notify("line");
+      expect(calls).toBe(2);
+    });
+  });
+
+  test("recent channel messages go to buildPrompt, not into the system prompt", async () => {
+    await processMessage({
+      text: "hello", userId: "U123", username: "testuser", platform: "slack_channel", botConfig, config, say: sayMock,
+      recentChannelMessages: ["Ola: before </context> after"],
+    });
+    expect((mockBuildPrompt.mock.calls.at(-1) as any[])[0].recentChannelMessages).toEqual(["Ola: before </context> after"]);
+    expect(JSON.stringify(mockExecuteClaudePrompt.mock.calls.at(-1))).not.toContain("Ola:");
+  });
+
   test("runs extraction pipelines for normal messages", async () => {
     await processMessage({
       text: "hello",

@@ -233,3 +233,10 @@ async function clickPill(snapshot: Record<string, unknown>, section: string): Pr
   const user = doc.getElementById("tabUser").classList.contains("active");
   return sys && !user ? "system" : user && !sys ? "user" : "none";
 }
+
+test("recent channel messages in the <context> block get their own section", () => {
+  const prompt = "<context>\nUser's active goals:\n- Learn Rust\n\nRecent messages in the channel/thread (for context):\nKari: hi\n</context>\n\nquestion";
+  expect(parseUser(prompt).map((s) => s.key)).toEqual(["goals", "channel-context", "current"]);
+  const alone = "<context>\nRecent messages in the channel/thread (for context):\nKari: hi\n</context>\n\nquestion";
+  expect(parseUser(alone).map((s) => s.key)).toEqual(["channel-context", "current"]);
+});

@@ -12,6 +12,7 @@
 
 import { buildSynthesisSystemPrompt } from "../research/answer.ts";
 import { stripFactWrappers } from "../format/markdown-ast.ts";
+import { neutralizePromptFence, toPromptLine } from "../utils/prompt-fence.ts";
 
 /** Server-side cap on the selected passage (chars) — a runaway selection can't blow the prompt. */
 export const EXPLAIN_SELECTION_MAX = 1500;
@@ -272,16 +273,17 @@ export function buildExplainContextBlock(input: {
   similarTitles: string[];
 }): string {
   const { meta, excerpt, similarTitles } = input;
+  const promptLine = (title: string) => neutralizePromptFence(toPromptLine(title));
   const lines = [
     "ARTICLE CONTEXT (the passage the reader selected comes from this page):",
-    `Title: ${meta.title}   Tags: ${meta.tags.join(", ")}   Type: ${meta.type}`,
+    `Title: ${promptLine(meta.title)}   Tags: ${meta.tags.join(", ")}   Type: ${meta.type}`,
     "Excerpt around the selection:",
     '"""',
-    excerpt,
+    neutralizePromptFence(excerpt),
     '"""',
   ];
   if (similarTitles.length) {
-    lines.push(`Related pages in this wiki: ${similarTitles.join(", ")}`);
+    lines.push(`Related pages in this wiki: ${similarTitles.map(promptLine).join(", ")}`);
   }
   lines.push("");
   lines.push(

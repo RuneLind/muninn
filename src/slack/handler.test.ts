@@ -123,6 +123,9 @@ mock.module("../core/topic-commands.ts", () => ({
   handleDelTopicCommand: mockHandleDelTopicCommand,
 }));
 
+const realThreads = await import("../db/threads.ts");
+mock.module("../db/threads.ts", () => ({ ...realThreads, getActiveThreadId: mock(() => Promise.resolve("t-1")) }));
+
 const { createSlackMessageHandler } = await import("./handler.ts");
 const { extractChannelPosts } = await import("../core/message-processor.ts");
 
@@ -368,5 +371,25 @@ describe("extractChannelPosts", () => {
     expect(posts[1]!.channel).toBe("#b");
     expect(posts[1]!.message).toBe("Truncated content");
     expect(cleanText).toBe("Middle text");
+  });
+});
+
+describe("handleDirectMessage", () => {
+  test("a line sent after an unanswered turn is its own message, not an edit of the deleted placeholder", async () => {
+    const { handleDirectMessage } = await import("./handlers/direct-message.ts");
+    const chat = { postMessage: mock(async () => ({ ts: "1.0" })), update: mock(async () => ({})), delete: mock(async () => ({})) };
+    const say = mock(async () => {});
+    let late: ((m: string) => Promise<void>) | undefined;
+    await handleDirectMessage(
+      { client: { users: { info: async () => ({ user: { name: "kari" } }) } } } as any,
+      { chat } as any,
+      { name: "testbot" } as any,
+      (async (p: any) => { late = p.say; }) as any,
+      say, "U-late", "hello", "D1",
+    );
+    expect(chat.delete).toHaveBeenCalledTimes(1);
+    await late!("a line");
+    expect(say).toHaveBeenCalledWith("a line");
+    expect(chat.update).not.toHaveBeenCalled();
   });
 });

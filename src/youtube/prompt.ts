@@ -21,6 +21,7 @@
  * IO.
  */
 
+import { toPromptLine } from "../utils/prompt-fence.ts";
 import { VALID_CATEGORIES } from "../utils/summary-parser.ts";
 import {
   joinPromptPieces,
@@ -101,7 +102,7 @@ export function youTubeSystemPromptPieces(
     {
       id: "context",
       label: "Video context",
-      text: `\n\nVideo title: ${input.title}\nVideo URL: ${input.videoUrl}`,
+      text: `\n\nVideo title: ${toPromptLine(input.title)}\nVideo URL: ${input.videoUrl}`,
     },
   ];
 }

@@ -58,7 +58,7 @@ Every Slack message enters through one of four paths in `handlers/`, registered 
 When the bot is @mentioned, it fetches recent messages for context before responding:
 - If in a thread (`event.thread_ts` exists): uses `conversations.replies` to get thread messages
 - If top-level: uses `conversations.history` to get recent channel messages (last 15)
-- Context is passed as `recentChannelMessages` to `handleMessage()` and appended to the system prompt
+- Context is passed as `recentChannelMessages` to `handleMessage()` and goes last in the user turn's `<context>` block
 
 **The bot does NOT passively listen to channels.** It only responds when explicitly @mentioned or in tracked threads.
 

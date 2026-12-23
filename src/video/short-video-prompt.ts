@@ -29,6 +29,7 @@
  * list and the dependency-free `../summaries/prompt-pieces.ts` envelope.
  */
 
+import { toPromptLine } from "../utils/prompt-fence.ts";
 import { VALID_CATEGORIES } from "../utils/summary-parser.ts";
 import {
   joinPromptPieces,
@@ -178,7 +179,7 @@ export function shortVideoSystemPromptPieces(
     {
       id: "context",
       label: "Video context",
-      text: `\n\nVideo title: ${input.title}\nVideo URL: ${input.url}\nAuthor: ${input.author}`,
+      text: `\n\nVideo title: ${toPromptLine(input.title)}\nVideo URL: ${input.url}\nAuthor: ${toPromptLine(input.author)}`,
     },
   ];
 }
