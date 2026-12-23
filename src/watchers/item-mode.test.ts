@@ -288,14 +288,18 @@ describe("an X feed that delivers nothing is a problem, not a quiet day", () => 
     expect([prompt, digest.outcome, digest.detail]).toEqual(["", outcome, outcome === "ok" ? undefined : `no new post in x-feed for ${Math.floor(hours)} hours`]);
   });
 
-  test("one post that never loads, beside posts seen before, is not a failure", async () => {
-    posts = posts.slice(0, 2).map((p, i) => ({ ...p, id: idFrom(i + 1) }));
+  test.each([
+    ["one", 1, 1, { outcome: "ok" }],
+    ["one, in a feed that has stopped", 1, 13, { outcome: "skipped", detail: "no new post in x-feed for 13 hours" }],
+    ["two", 2, 1, { outcome: "error", detail: "none of the 2 new posts could be loaded" }],
+  ] as const)("%s post(s) that will not load, beside posts seen before", async (_, dead, hours, expected) => {
+    posts = posts.slice(0, 2).map((p, i) => ({ ...p, id: idFrom(hours + i) }));
     const id = await row("x", HIGHLIGHTS);
     await run(id);
-    posts.push({ ...posts[0]!, id: idFrom(3) });
+    for (let i = 0; i < dead; i++) posts.push({ ...posts[0]!, id: idFrom(hours + 3 + i) });
     huginn = { post: down };
     await run(id);
-    expect((await health(id))["x:digest"]).toMatchObject({ outcome: "ok" });
+    expect((await health(id))["x:digest"]).toMatchObject(expected);
   });
 
   test("a failed fetch keeps the other sources' records", async () => {
