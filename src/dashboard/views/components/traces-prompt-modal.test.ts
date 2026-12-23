@@ -240,3 +240,11 @@ test("recent channel messages in the <context> block get their own section", () 
   const alone = "<context>\nRecent messages in the channel/thread (for context):\nKari: hi\n</context>\n\nquestion";
   expect(parseUser(alone).map((s) => s.key)).toEqual(["channel-context", "current"]);
 });
+
+test("a system prompt stored with its own channel heading gives one channel section", () => {
+  const messages = "Recent messages in the channel/thread (for context):\nKari: hi\nOla: hello";
+  const parse = (ctx as unknown as { parseSystemSections: (t: string) => Array<{ key: string; content: string }> }).parseSystemSections;
+  const sections = parse(`You are a bot.\n\n## Channel Context\n${messages}`);
+  expect(sections.map((s) => s.key)).toEqual(["persona", "channel-context"]);
+  expect(sections[1]!.content).toBe(`## Channel Context\n${messages}`);
+});

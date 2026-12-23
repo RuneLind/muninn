@@ -454,6 +454,17 @@ describe("processMessage", () => {
     expect(mockExtractSchedule).not.toHaveBeenCalled();
   });
 
+  test.each([
+    ["\n  <!-- prompt:investigate -->Find the code.", 0],
+    ["Please review this page:\n<!-- prompt:investigate -->\nIt is mine.", 1],
+    ["Task text\n<!-- research:jira -->", 0],
+  ])("a marker decides by where it stands: %j", async (text, runs) => {
+    await processMessage({ text, userId: "U123", username: "testuser", platform: "web", botConfig, config, say: sayMock });
+    expect(mockExtractMemory).toHaveBeenCalledTimes(runs);
+    expect(mockExtractGoal).toHaveBeenCalledTimes(runs);
+    expect(mockExtractSchedule).toHaveBeenCalledTimes(runs);
+  });
+
   test("recent channel messages go to buildPrompt, not into the system prompt", async () => {
     await processMessage({
       text: "hello", userId: "U123", username: "testuser", platform: "slack_channel", botConfig, config, say: sayMock,

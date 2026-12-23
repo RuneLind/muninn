@@ -286,7 +286,8 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
 
     // Skip extractions for research/analysis flows (Jira task analysis etc.) and the
     // /chat buttons' instructions: machine-generated prompts, not the user's words.
-    const isMachinePrompt = /<!-- (?:research|prompt):/.test(text);
+    // A button puts its marker first; further in, `prompt:` is text the user pasted.
+    const isMachinePrompt = text.includes("<!-- research:") || /^\s*<!-- prompt:/.test(text);
     if (!isMachinePrompt && !params.skipExtractions) {
       runExtractionPipelines(
         {

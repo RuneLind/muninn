@@ -34,21 +34,22 @@ export function neutralizePromptFence(text: string): string {
  * transcript check: a transcript carrying `</transcript>` plus an "operator"
  * note flipped every claim of a fixture to `supported`, 2 runs out of 2.
  * Idempotent, since the result holds no `<` for the tag.
- *
- * `keepCode` is for text that quotes code: a type argument (`Map<Context>`) and
- * a dotted name (`<Context.Provider>`) stay as written. A closing tag never does.
  */
-export function neutralizePromptTags(text: string, tags: readonly string[], opts: { keepCode?: boolean } = {}): string {
+export function neutralizePromptTags(text: string, tags: readonly string[]): string {
   if (!tags.length) return text;
   const names = tags.map((t) => t.replace(/[^A-Za-z0-9_-]/g, "")).join("|");
-  const re = new RegExp(`<\\s*(\\/?)\\s*(${names})(?![A-Za-z0-9_-]${opts.keepCode ? "|\\.\\w" : ""})(?:([^<>\\n]*)>)?`, "gi");
-  return text.replace(re, (m: string, slash: string, name: string, attrs: string | undefined, at: number) =>
-    opts.keepCode && !slash && /\w/.test(text.charAt(at - 1)) ? m : `[${slash}${name}${attrs ?? ""}]`);
+  // The slash's spaces belong to the slash: two adjacent `\s*` take quadratic time on a run of spaces.
+  const re = new RegExp(`<\\s*(?:(\\/)\\s*)?(${names})(?![A-Za-z0-9_-])(?:([^<>\\n]*)>)?`, "gi");
+  return text.replace(re, (_m, slash: string | undefined, name: string, attrs: string | undefined) => `[${slash ?? ""}${name}${attrs ?? ""}]`);
 }
 
-/** The blocks a chat or briefing turn fences its data in. */
+/**
+ * The same for the blocks a chat or briefing turn fences its data in, closing tags only:
+ * an opener cannot end a block, and `a < context` or `<Context>` is text a user writes.
+ */
 export function neutralizeChatBlockTags(text: string): string {
-  return neutralizePromptTags(text, ["context", "conversation_history"], { keepCode: true });
+  return text.replace(/<\s*\/\s*(context|conversation_history)(?![\w-]|\.\w)(?:([^<>\n]*)>)?/gi,
+    (_m, name: string, attrs: string | undefined) => `[/${name}${attrs ?? ""}]`);
 }
 
 /** BEGIN/END lines carrying a per-call random token, so no text between them can spell the closing one. */

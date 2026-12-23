@@ -76,7 +76,7 @@ Parses Claude CLI NDJSON output line-by-line for real-time progress:
 Assembles prompts from multiple sources in parallel:
 
 1. **System prompt**: persona (CLAUDE.md) + user identity + tool restrictions + standing rules — stable across turns, so it caches
-2. **User prompt**: history (`<conversation_history>`) + this turn's memories, goals, tasks, alerts and Slack channel messages (`<context>`; the briefing's too) + current message. Both tags are neutralised inside the text
+2. **User prompt**: history (`<conversation_history>`) + this turn's memories, goals, tasks, alerts and Slack channel messages (`<context>`; the briefing's too) + current message. Both closing tags are neutralised inside the text
 
 Parallel fetches: messages, embedding, goals, tasks, alerts; then hybrid memory search.
 

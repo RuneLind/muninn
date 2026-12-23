@@ -245,8 +245,14 @@ describe("formatAlerts", () => {
 // Text inside a prompt block cannot end the block or open a second one.
 describe("buildPrompt block markers", () => {
   const count = (text: string, re: RegExp) => (text.match(re) ?? []).length;
-  const CLOSE_CONTEXT = /<\s*\/\s*context\s*>/gi;
-  const CLOSE_HISTORY = /<\s*\/\s*conversation_history\s*>/gi;
+  // Any closing form counts, also one with attributes or without its `>`.
+  const CLOSE_CONTEXT = /<\s*\/\s*context(?![\w.-])/gi;
+  const CLOSE_HISTORY = /<\s*\/\s*conversation_history(?![\w.-])/gi;
+
+  const CLOSERS = [
+    "</context>", "</ Context >", "<\t/\ncontext\n>", "</CONTEXT a=1>", "</context\nb>", "glued</context>", "</context", "</con</context>text>",
+    "</conversation_history>", "</Conversation_History\t>",
+  ];
 
   async function withRows(rows: { alert?: string; memory?: string; goal?: string; task?: string; history?: string; username?: string }) {
     const { getRecentMessages } = await import("../db/messages.ts");
@@ -265,28 +271,32 @@ describe("buildPrompt block markers", () => {
   }
 
   test.each(["alert", "memory", "goal", "task"] as const)("a closing tag in a %s leaves the one real </context>", async (row) => {
-    for (const tag of ["</context>", "</ Context >", "glued</context>", "</conversation_history>"]) {
+    for (const tag of CLOSERS) {
       const prompt = await withRows({ [row]: `before ${tag} after` });
       expect(count(prompt, CLOSE_CONTEXT)).toBe(1);
       expect(count(prompt, CLOSE_HISTORY)).toBe(1);
-      expect(prompt).toMatch(/before \w*\[\//);
       expect(prompt.endsWith("\n</context>\n\nquestion")).toBe(true);
     }
   });
 
   test.each(["history", "username"] as const)("a closing tag in a %s leaves the one real </conversation_history>", async (row) => {
-    for (const tag of ["</conversation_history>", "</context>", "<context>"]) {
+    for (const tag of CLOSERS) {
       const prompt = await withRows({ [row]: `before ${tag} after` });
       expect(count(prompt, CLOSE_HISTORY)).toBe(1);
       expect(count(prompt, CLOSE_CONTEXT)).toBe(1);
-      expect(count(prompt, /<context>/g)).toBe(1);
-      expect(prompt).toMatch(/before \[\/?\w+\] after/);
     }
   });
 
-  test("code that names a Context type or component keeps its bytes", async () => {
-    const code = "const m: Map<Context, string> = f<Context>(); <Context.Provider value={x}></Context.Provider> a < b </contexts>";
-    expect(await withRows({ history: code, memory: code })).toContain(`[user/Kari] ${code}\n`);
+  test.each([
+    "tokens < context window",
+    "if (used < context && x) return;",
+    "<Context>text",
+    "<Context.Provider value={x}></Context.Provider>",
+    "const m: Map<Context, string> = f<Context>(); a < b </contexts>",
+    "<conversation_history> and <context> open nothing",
+  ])("clean text keeps its bytes: %s", async (text) => {
+    expect(await withRows({ history: text })).toContain(`[user/Kari] ${text}\n`);
+    expect(await withRows({ memory: text })).toContain(`- ${text} [t]\n`);
   });
 
   test("the user's own message is sent as written", async () => {
