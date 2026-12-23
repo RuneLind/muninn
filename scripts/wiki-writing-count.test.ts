@@ -61,6 +61,12 @@ describe("wiki-writing-count", () => {
       "  plans/renamed.mdx O1 (open)",
     ]);
   });
+  test("a «How» part whose names the page explains, or that is in a fold, uses none", async () => {
+    const dir = await realpath(await testTempDir("muninn-writing-count-words-"));
+    await writeFile(path.join(dir, ".wiki-reader.json"), "{}");
+    await writeFile(path.join(dir, "a.mdx"), page("ready", "<Glossary>\n\n- **`paint`:** colour\n\n</Glossary>\n\n**How.** `paint`\n\n**How.** `paint` and `glue`\n\n<Fold title=\"x\">\n\n**How.** `glue`\n\n</Fold>"));
+    expect((await runWritingCount([dir])).out).toContain("«How» parts with names from the code: 1 of 3");
+  });
   test("--since: only what is new, a renamed page is the same page, shipped since counts, no remote needed", async () => {
     const { code, out } = await runWritingCount([root, "--since", "HEAD~1"]);
     expect(code).toBe(0);

@@ -2,7 +2,8 @@
 /**
  * Counts how much of a wiki is written so a reader can choose by looking:
  * question cards with a table that has one column per answer, «How» parts that
- * use names from the code, and pages with a `<Story>`. It reads the pages with
+ * use names from the code (not a name the page's `<Glossary>` explains, and none
+ * in a part inside a `<Fold>`), and pages with a `<Story>`. It reads the pages with
  * the functions the writer's checks use (`src/wiki/writing-checks.ts`).
  *
  *   bun --no-env-file scripts/wiki-writing-count.ts <absolute wiki root> [--since <commit>]

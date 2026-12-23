@@ -34,7 +34,8 @@ export interface QuestionTable {
 
 const BEFORE_HEADERS: ReadonlySet<string> = new Set(["before", "today", "før", "i dag"]);
 
-const plain = (s: string): string => s.normalize("NFC").replace(/\s+/g, " ").trim();
+/** A text as the matching of headings and choices reads it. */
+export const plain = (s: string): string => s.normalize("NFC").replace(/\s+/g, " ").trim();
 
 /** A cell that is a tick and nothing else. */
 export function isTick(cell: string): boolean {
@@ -58,24 +59,46 @@ export function hasOverlongRow(table: TableBlock): boolean {
   return table.rows.some((r) => r.length > table.headers.length);
 }
 
+/** The headings of a table's columns for the state before, answers left out. */
+const beforeColumns = (heads: readonly string[], answers: readonly number[]): number[] =>
+  heads.flatMap((h, i) => (!answers.includes(i) && BEFORE_HEADERS.has(h.toLowerCase()) ? [i] : []));
+
+/** What keeps a table that has a column per answer from being drawn; the
+ *  writer's checks say it in words. */
+export interface TableFaults {
+  /** A row with more cells than headings. */
+  overlong: boolean;
+  /** The answers' headings written more than once. */
+  twice: string[];
+  /** The headings that name the state before, when there are two or more. */
+  befores: string[];
+}
+
+export function tableFaults(table: TableBlock, choices: readonly string[], text: CellText): TableFaults {
+  const heads = table.headers.map((h) => plain(text(h)));
+  const columns = answerColumns(table, choices, text);
+  const befores = beforeColumns(heads, columns);
+  return {
+    overlong: hasOverlongRow(table),
+    twice: columns.filter((c) => c >= 0 && heads.lastIndexOf(heads[c]!) !== c).map((c) => heads[c]!),
+    befores: befores.length > 1 ? befores.map((i) => heads[i]!) : [],
+  };
+}
+
 /**
  * The first table directly in the card whose headings hold every answer, each
  * in its own column, and what it is. Null with no choices or no such table, and
- * when that table has a row with more cells than headings, an answer's heading
- * twice or two columns for the state before: it stays as written, and no later
- * table steps in.
+ * when that table has one of the {@link TableFaults}: it stays as written, and
+ * no later table steps in.
  */
 export function readQuestionTable(children: readonly Block[], choices: readonly string[], text: CellText): QuestionTable | null {
   if (choices.length === 0) return null;
   for (const { table, at } of cardTables(children)) {
     const columns = answerColumns(table, choices, text);
     if (columns.includes(-1) || new Set(columns).size < columns.length) continue;
-    if (hasOverlongRow(table)) return null;
-    const heads = table.headers.map((h) => plain(text(h)));
-    if (columns.some((c) => heads.lastIndexOf(heads[c]!) !== c)) return null;
-    const befores = heads.flatMap((h, i) => (!columns.includes(i) && BEFORE_HEADERS.has(h.toLowerCase()) ? [i] : []));
-    if (befores.length > 1) return null;
-    const before = befores[0] ?? -1;
+    const faults = tableFaults(table, choices, text);
+    if (faults.overlong || faults.twice.length > 0 || faults.befores.length > 0) return null;
+    const before = beforeColumns(table.headers.map((h) => plain(text(h))), columns)[0] ?? -1;
     const what = columns.includes(0) || before === 0 ? -1 : 0;
     return {
       kind: isPackage(table, columns, what, text) ? "package" : "compare",
