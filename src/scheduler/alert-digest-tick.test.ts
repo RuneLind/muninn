@@ -182,16 +182,35 @@ test("a sleep while a tick looks for work is on that tick", async () => {
   expect((await span()).map((r) => r.attributes)).toEqual([{ sleptBeforeMs: expect.closeTo(3_600_000, -4) }]);
 });
 
-test("an idle tick after the sleep takes the mark with it", async () => {
-  const bot = { ...OFF, name: "idlebot" } as BotConfig;
-  await runSchedulerTick(api, config, bot);
-  setSystemTime(new Date(Date.now() + 3_600_000));
-  await runSchedulerTick(api, config, bot);
-  await saveWatcher(makeWatcher({ userId: USER, botName: "idlebot", type: "news" }));
-  await runSchedulerTick(api, config, bot);
-  const span = () => getDb()`SELECT attributes FROM traces WHERE name = 'scheduler_tick' AND duration_ms IS NOT NULL`;
-  for (let i = 0; i < 100 && (await span()).length === 0; i++) await Bun.sleep(20);
-  expect((await span()).map((r) => r.attributes)).toEqual([{}]);
+describe("the sleep count between ticks", () => {
+  /** Ticks with work, by bot, and the attributes their spans ended with. */
+  const spans = async (): Promise<unknown[][]> =>
+    (await getDb()`SELECT bot_name, attributes FROM traces WHERE name = 'scheduler_tick' AND duration_ms IS NOT NULL ORDER BY created_at`).map((r) => [r.bot_name, r.attributes]);
+  async function workTick(name: string): Promise<void> {
+    await saveWatcher(makeWatcher({ userId: USER, botName: name, type: "news" }));
+    const before = (await spans()).length;
+    await runSchedulerTick(api, config, { ...OFF, name } as BotConfig);
+    for (let i = 0; i < 100 && (await spans()).length === before; i++) await Bun.sleep(20);
+  }
+  const sleepAnHour = () => setSystemTime(new Date(Date.now() + 3_600_000));
+  const slept = { sleptBeforeMs: expect.closeTo(3_600_000, -4) };
+
+  test("an idle tick after the sleep takes the mark with it", async () => {
+    await workTick("idlebot");
+    sleepAnHour();
+    await runSchedulerTick(api, config, { ...OFF, name: "idlebot" } as BotConfig);
+    await workTick("idlebot");
+    expect(await spans()).toEqual([["idlebot", {}], ["idlebot", {}]]);
+  });
+
+  test("each bot has its own: both are marked after one sleep", async () => {
+    await workTick("portbot");
+    await workTick("starboardbot");
+    sleepAnHour();
+    await workTick("portbot");
+    await workTick("starboardbot");
+    expect((await spans()).slice(2)).toEqual([["portbot", slept], ["starboardbot", slept]]);
+  });
 });
 
 describe("the digest step's span", () => {

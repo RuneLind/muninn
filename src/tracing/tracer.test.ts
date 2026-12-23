@@ -133,6 +133,16 @@ describe("Tracer", () => {
       expect(attrs()).toEqual([{ error: "timed out", sleptMs: expect.any(Number) }]);
     });
 
+    test("a sleep after the end, before the row is written, is not in it", async () => {
+      const t = new Tracer("run");
+      t.start("step");
+      t.end("step");
+      t.finish("ok");
+      sleepFor(600_000); // both updates still wait for their insert
+      await flushWrites();
+      expect(attrs()).toEqual([undefined, undefined]);
+    });
+
     test("a step that opened after the sleep says nothing", async () => {
       const t = new Tracer("run");
       sleepFor(600_000);
