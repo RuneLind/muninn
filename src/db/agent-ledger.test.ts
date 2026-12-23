@@ -102,6 +102,9 @@ describe("assembleAgentsLedger", () => {
 
   test("sleep is measured from the first watcher run with a name", async () => {
     const tick = await span("scheduler_tick", { agoMs: 5 * HOUR });
+    // Runs, and no watcher among them to date it by.
+    await span("work-map", { agoMs: 6 * HOUR });
+    expect(await assembleAgentsLedger(7)).toMatchObject({ sleepMeasured: null, sleepMeasuredFrom: null });
     await span("watcher:email", { parent: tick, agoMs: 5 * HOUR });
     expect(await assembleAgentsLedger(7)).toMatchObject({ sleepMeasured: false, sleepMeasuredFrom: null });
     await span("watcher:email", { parent: tick, agoMs: HOUR, attributes: { watcherName: "Harbour mail" } });

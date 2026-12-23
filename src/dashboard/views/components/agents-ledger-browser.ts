@@ -51,7 +51,10 @@ section.addEventListener("click", (e) => {
     sort = nextSort(sort, button.dataset.sort as SortKey);
     render();
     body.querySelector<HTMLElement>(`[data-sort="${sort.key}"]`)?.focus();
-  } else if (button.dataset.again !== undefined) void load();
+  } else if (button.dataset.again !== undefined) {
+    void load();
+    body.focus();
+  }
 });
 
 // One tab stop per strip: the arrow keys, Home and End move between its cells.
@@ -60,7 +63,7 @@ section.addEventListener("keydown", (e) => {
   if (!cell) return;
   const cells = [...cell.parentElement!.children] as HTMLElement[];
   const to = { ArrowRight: cells.indexOf(cell) + 1, ArrowLeft: cells.indexOf(cell) - 1, Home: 0, End: cells.length - 1 }[e.key];
-  if (to === undefined) return;
+  if (to === undefined || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return; // with one, the key is the browser's
   e.preventDefault();
   const next = cells[to];
   if (!next) return;

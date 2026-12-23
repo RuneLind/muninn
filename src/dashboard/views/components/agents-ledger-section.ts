@@ -13,7 +13,7 @@ export function agentsLedgerHtml(): string {
           <button type="button" data-days="7" aria-pressed="false">7 days</button>
           <button type="button" data-days="14" aria-pressed="true">14 days</button>
         </div>
-        <div id="agLedgerBody"></div>
+        <div id="agLedgerBody" tabindex="-1"></div>
         <p class="lg-notes">«Slept» is a run that failed because the machine slept. Cost is what the runs
           reported: on a subscription it is no actual bill.</p>
       </div>
@@ -25,6 +25,7 @@ export function agentsLedgerStyles(): string {
     .lg { margin-top: 22px; }
     .lg > summary { cursor: pointer; display: list-item; }
     .lg > summary .zc { text-transform: none; letter-spacing: 0; margin-left: 6px; }
+    #agLedgerBody { outline: none; } /* takes the focus only for what replaces a pressed button */
     .lg-card { background: var(--bg-panel); border: 1px solid var(--border-primary); border-radius: 12px; padding: 12px 16px; }
     .lg-days { display: flex; gap: 6px; margin-bottom: 8px; }
     .lg-days button, .lg-again { font: inherit; font-size: 12px; color: var(--text-soft); background: none; border: 1px solid var(--border-secondary); border-radius: 6px; padding: 3px 10px; cursor: pointer; }

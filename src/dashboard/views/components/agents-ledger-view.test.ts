@@ -88,6 +88,8 @@ describe("the lines above the table", () => {
   test("fewer days than asked", () => expect(lines({ days: 14 })).toEndWith(": muninn holds 7.0 days of runs, not 14."));
   test("sleep that was not measured, or only from a day on", () => {
     expect(lines({ sleepMeasured: false, sleepMeasuredFrom: null })).toContain("Sleep is not measured in these runs yet");
+    expect(lines({ sleepMeasured: null, sleepMeasuredFrom: null })).toContain("No watcher ran, so nothing here says whether sleep was measured");
+    for (const sleepMeasured of [null, true]) expect(lines({ sleepMeasured, sleepMeasuredFrom: null })).not.toContain("Sleep is");
     expect(lines({ sleepMeasured: false, sleepMeasuredFrom: NOW - DAY })).toMatch(/Sleep is measured from .+ Before that/);
   });
   test("rounds that failed outside a job, which no bot filter narrows", () => {

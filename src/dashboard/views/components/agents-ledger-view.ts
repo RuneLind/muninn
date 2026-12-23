@@ -133,7 +133,8 @@ function notes(ledger: AgentsLedger, bot: string): string {
     `Runs from ${at(ledger.from)} to ${at(ledger.countedAt)}` +
       (held < ledger.days - 0.5 ? `: muninn holds ${held.toFixed(1)} days of runs, not ${ledger.days}.` : "."),
   ];
-  if (!ledger.sleepMeasured) {
+  if (ledger.sleepMeasured === null) lines.push("No watcher ran, so nothing here says whether sleep was measured. A run that sleep made fail may count as failed.");
+  if (ledger.sleepMeasured === false) {
     lines.push(ledger.sleepMeasuredFrom === null
       ? "Sleep is not measured in these runs yet, so a run that sleep made fail counts as failed."
       : `Sleep is measured from ${at(ledger.sleepMeasuredFrom)}. Before that, a run that sleep made fail counts as failed.`);

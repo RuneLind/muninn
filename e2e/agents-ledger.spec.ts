@@ -107,7 +107,7 @@ test("a row says how often the job ran, failed, slept, and what it cost", async 
   await expect(jobs(page)).toHaveText(["Harbour mail", "Tide digest", "alert_digests", "draft:source"]);
   await expect(row(page, "Harbour mail").locator("td")).toHaveText(["51 in quiet hours", "1", "1", "2.0s", "2.0s", "2.0k", "$0.022 of 4 runs", "3 sent"]);
   await expect(row(page, "draft:source").locator("td")).toHaveText(["1", "0", "0", "1m 30s", "1m 30s", "5.0k", "$2.00", "—"]);
-  await expect(row(page, "alert_digests").locator("td")).toHaveText(["1", "0", "0", "2.0s", "2.0s", "—", "—", "1 digest"]);
+  await expect(row(page, "alert_digests").locator("td")).toHaveText(["1", "0", "0", "2.0s", "2.0s", "—", "—no usage recorded", "1 digest"]);
 
   await page.getByRole("button", { name: "7 days" }).click();
   await expect(row(page, "Harbour mail").locator("td").first()).toHaveText("41 in quiet hours");
@@ -147,6 +147,11 @@ test("a watcher has a cell for each run, which opens its trace", async ({ page }
   await page.keyboard.press("ArrowLeft");
   await expect(quiet.nth(1)).toBeFocused();
   await expect(strip(page, "Tide digest").locator('[tabindex="0"]')).toHaveCount(1);
+  // With a modifier it is the browser's own key: Alt+ArrowLeft goes back a page.
+  const taken = (init: Record<string, boolean>) => quiet.nth(1).evaluate((el, i) => !el.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true, ...i })), init);
+  for (const modifier of ["altKey", "ctrlKey", "metaKey", "shiftKey"]) expect(await taken({ [modifier]: true })).toBe(false);
+  await expect(quiet.nth(1)).toBeFocused();
+  expect(await taken({})).toBe(true);
   await quiet.last().click();
   await expect(page).toHaveURL(`${BASE}/traces#${lastTideTrace}`);
 });
@@ -166,8 +171,12 @@ test("a read that fails says so and can be tried again; the live lists do not no
   await open(page);
   await expect(page.locator("#agLedgerBody")).toContainText("could not be read");
   await expect(page.locator("#errBox")).toBeEmpty();
-  await page.getByRole("button", { name: "Try again" }).click();
+  await page.getByRole("button", { name: "Try again" }).press("Enter");
   await expect(jobs(page)).toHaveCount(4);
+  // The pressed button is gone, so what replaced it has the focus, and Tab goes on from there.
+  await expect(page.locator("#agLedgerBody")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.locator("#agLedgerBody :focus")).toHaveCount(1);
 });
 
 test("a late answer to an earlier question is not shown", async ({ page }) => {

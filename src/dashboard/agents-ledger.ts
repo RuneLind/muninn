@@ -50,8 +50,9 @@ export interface AgentsLedger {
   /** The rows cover the runs from here to `countedAt` (epoch ms). */
   from: number;
   countedAt: number;
-  /** False when some watcher run in the window is from before sleep was measured. */
-  sleepMeasured: boolean;
+  /** False when some watcher run in the window is from before sleep was measured, null when no
+   *  watcher ran, so nothing dates the other runs. */
+  sleepMeasured: boolean | null;
   /** Then: the first run it was measured on, null when there is none yet. */
   sleepMeasuredFrom: number | null;
   failedRounds: number;
@@ -181,7 +182,7 @@ export function ledgerRows(runs: readonly LedgerRun[]): LedgerRow[] {
 function sleepMeasuring(runs: readonly LedgerRun[]): Pick<AgentsLedger, "sleepMeasured" | "sleepMeasuredFrom"> {
   const watchers = runs.filter((r) => r.name.startsWith("watcher:"));
   return {
-    sleepMeasured: watchers.every((r) => watcherNameOf(r.attributes) !== null),
+    sleepMeasured: runs.length > 0 && watchers.length === 0 ? null : watchers.every((r) => watcherNameOf(r.attributes) !== null),
     sleepMeasuredFrom: watchers.find((r) => watcherNameOf(r.attributes) !== null)?.startedAt ?? null,
   };
 }
