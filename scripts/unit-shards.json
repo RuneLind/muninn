@@ -258,6 +258,7 @@
       "src/scheduler/task-executor.test.ts",
       "src/slack/cache.test.ts",
       "src/tracing/agent-run-trace.test.ts",
+      "src/tracing/run-outcome.test.ts",
       "src/watchers/anthropic.test.ts",
       "src/watchers/quiet-hours.test.ts",
       "src/watchers/source-health-recorder.test.ts",

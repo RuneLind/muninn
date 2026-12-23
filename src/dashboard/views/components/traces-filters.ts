@@ -17,6 +17,7 @@ export function tracesFiltersStyles(): string {
       font-size: 13px;
     }
     .filters select:focus, .filters input:focus { outline: none; border-color: var(--accent); }
+    .filter-check { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-dim); }
     .filters button {
       background: var(--accent);
       color: var(--on-accent-primary);
@@ -56,7 +57,8 @@ export function tracesFiltersHtml(): string {
     <select id="filterName" onchange="currentPage=0;loadTraces();loadStats()">
       <option value="">All types</option>
     </select>
-    <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text-dim);margin-left:auto">
+    <label class="filter-check"><input type="checkbox" id="filterFailed" onchange="currentPage=0;loadTraces()"> Failed in the last 24 h</label>
+    <label class="filter-check" style="margin-left:auto">
       <input type="checkbox" id="autoRefresh" checked> Auto-refresh (15s)
     </label>
   </div>`;
@@ -76,6 +78,14 @@ export function tracesFiltersScript(): string {
     let currentPage = 0;
     const PAGE_SIZE = 50;
     let refreshTimer = null;
+
+    // The error number leads here: every type, so the list holds each run that was counted.
+    function showFailed() {
+      document.getElementById('filterName').value = '';
+      document.getElementById('filterFailed').checked = true;
+      currentPage = 0;
+      loadTraces();
+    }
 
     function prevPage() { if (currentPage > 0) { currentPage--; loadTraces(); } }
     function nextPage() { currentPage++; loadTraces(); }

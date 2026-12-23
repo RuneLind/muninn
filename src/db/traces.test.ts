@@ -7,6 +7,7 @@ import {
   getRecentTraces,
   getTrace,
   getTraceFilterOptions,
+  getTraceStats,
   cleanupOldTraces,
   traceExists,
 } from "./traces.ts";
@@ -1127,6 +1128,81 @@ describe("traces", () => {
  * `getTraceOwner` answers it as a side effect, but it sorts to find the ROOT —
  * work a caller that only wants "is the waterfall still there?" does not need.
  */
+describe("failed runs", () => {
+  const TIMEOUT = "Haiku timed out after 60012ms (budget 60000ms)";
+  const HOUR = 3_600_000;
+  type Step = { name: string; error?: string; sleptMs?: number; steps?: Step[] };
+  /** A stored run with its steps; a step with an `error` failed, as the run did when `error` is given. */
+  async function run(opts: { ago?: number; botName?: string; name?: string; error?: string; attributes?: Record<string, unknown>; steps?: Step[] } = {}): Promise<string> {
+    const startedAt = new Date(Date.now() - (opts.ago ?? 60_000));
+    const root = makeRootSpan({ name: opts.name ?? "scheduler_tick", startedAt, botName: opts.botName ?? "testbot", attributes: opts.attributes });
+    await saveSpan(root);
+    await updateSpan(root.id, { status: opts.error ? "error" : "ok", durationMs: 100, attributes: opts.error ? { error: opts.error } : undefined });
+    const add = async (steps: Step[] = [], parentId: string): Promise<void> => {
+      for (const s of steps) {
+        const id = crypto.randomUUID();
+        await saveSpan({ id, traceId: root.traceId, parentId, name: s.name, kind: "span", botName: root.botName, startedAt });
+        await updateSpan(id, { status: s.error ? "error" : "ok", durationMs: 5, attributes: { ...(s.error && { error: s.error }), ...(s.sleptMs && { sleptMs: s.sleptMs }) } });
+        await add(s.steps, id);
+      }
+    };
+    await add(opts.steps, root.id);
+    return root.traceId;
+  }
+  const listed = async (bot?: string, name?: string) => (await getRecentTraces(50, 0, bot, name, true)).map((t) => t.traceId).sort();
+  const counted = async (bot?: string) => { const s = await getTraceStats(bot); return [s.errorCount, s.sleptCount]; };
+
+  test("a tick with two failed watchers counts once, and says which failed", async () => {
+    const id = await run({ steps: [{ name: "watcher:x", error: "invented" }, { name: "watcher:email", error: "invented" }, { name: "watcher:news" }] });
+    await run({ steps: [{ name: "watcher:news" }] });
+    expect(await counted()).toEqual([1, 0]);
+    const [failed] = await getRecentTraces(50, 0, undefined, undefined, true);
+    expect(failed).toMatchObject({ traceId: id, status: "ok", failure: { kind: "failed", own: false, steps: expect.arrayContaining(["watcher:x", "watcher:email"]) } });
+  });
+
+  test("the number and the list hold the same runs: 24 hours, per bot, own failures and steps at any depth", async () => {
+    const a = [
+      await run({ error: "invented", name: "work-map" }),
+      await run({ steps: [{ name: "watcher:x", error: "invented" }] }),
+      await run({ name: "chat", steps: [{ name: "claude", steps: [{ name: "tool", error: "invented" }] }] }),
+      await run({ ago: 23.9 * HOUR, error: "invented" }),
+    ].sort();
+    const b = [await run({ botName: "other", error: "invented" })];
+    await run({ ago: 24.1 * HOUR, error: "invented" });
+    await run({ ago: 24.1 * HOUR, steps: [{ name: "watcher:x", error: "invented" }] });
+    await run();
+    expect(await listed()).toEqual([...a, ...b].sort());
+    expect(await listed("testbot")).toEqual(a);
+    expect([await counted(), await counted("testbot"), await counted("other")]).toEqual([[5, 0], [4, 0], [1, 0]]);
+    expect(await listed("testbot", "work-map")).toHaveLength(1);
+    expect((await getRecentTraces(50)).length).toBe(8);
+  });
+
+  test("a digest that found no network right after a wake reads slept, and is still counted", async () => {
+    const steps = [{ name: "alert_digests", error: "Network request for 'sendMessage' failed!" }];
+    const woke = await run({ attributes: { sleptBeforeMs: HOUR }, steps });
+    const later = await run({ steps });
+    const rows = await getRecentTraces(50, 0, undefined, undefined, true);
+    expect(rows.find((t) => t.traceId === woke)!.failure).toEqual({ kind: "slept", own: false, steps: ["alert_digests"] });
+    expect(rows.find((t) => t.traceId === later)!.failure).toEqual({ kind: "failed", own: false, steps: ["alert_digests"] });
+    expect(await counted()).toEqual([2, 1]);
+  });
+
+  test("a timeout during a sleep reads slept, in a step and in the run itself", async () => {
+    await run({ steps: [{ name: "watcher:email", error: TIMEOUT, sleptMs: HOUR }] });
+    await run({ name: "work-map", error: "Claude timed out after 300000ms", attributes: { sleptMs: HOUR }, steps: [{ name: "claude", error: "Claude timed out after 300000ms", sleptMs: HOUR }] });
+    expect((await getRecentTraces(50)).map((t) => t.failure?.kind)).toEqual(["slept", "slept"]);
+    expect(await counted()).toEqual([2, 2]);
+  });
+
+  test("a run without a failure has none, and an empty table counts 0", async () => {
+    expect(await counted()).toEqual([0, 0]);
+    await run({ steps: [{ name: "watcher:x", sleptMs: HOUR }] });
+    expect((await getRecentTraces(50))[0]!.failure).toBeNull();
+    expect(await listed()).toEqual([]);
+  });
+});
+
 describe("traceExists", () => {
   test("true once any span of the trace is stored", async () => {
     const span = makeRootSpan();

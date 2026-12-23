@@ -103,6 +103,7 @@ export function tracesListScript(): string {
         params.set('offset', currentPage * PAGE_SIZE);
         if (name) params.set('name', name);
         if (bot) params.set('bot', bot);
+        if (document.getElementById('filterFailed').checked) params.set('failed', '1');
 
         const res = await fetch('/api/traces?' + params);
         const { traces } = await res.json();
@@ -181,6 +182,18 @@ export function tracesListScript(): string {
           : '');
     }
 
+    function fmtStatus(t) {
+      const f = t.failure;
+      const status = '<span class="badge badge-' + esc(t.status) + '">' + esc(t.status) + '</span>';
+      if (!f || (f.own && f.kind === 'failed')) return status;
+      const why = f.kind === 'slept' ? 'Failed because the machine slept' : 'Failed';
+      const title = esc(why + (f.steps.length ? ': ' + f.steps.join(', ') : ''));
+      const badge = f.kind === 'slept'
+        ? '<span class="badge badge-quiet" title="' + title + '">slept</span>'
+        : '<span class="badge badge-error" title="' + title + '">failed step</span>';
+      return f.own ? badge : status + ' ' + badge;
+    }
+
     function renderTraceList(traces) {
       const tbody = document.getElementById('traceList');
       // The waterfall panel may currently be docked inside a row we're about
@@ -211,7 +224,7 @@ export function tracesListScript(): string {
           '<td>' + esc(String(t.username || t.userId || '-')) + '</td>' +
           '<td>' + fmtBackend(t.attributes) + '</td>' +
           '<td>' + fmtDuration(t.durationMs) + '</td>' +
-          '<td><span class="badge badge-' + esc(t.status) + '">' + esc(t.status) + '</span></td>' +
+          '<td>' + fmtStatus(t) + '</td>' +
           '<td>' + toolsBadge + '</td>' +
           '<td class="tokens">' + esc(tokens) + '</td>' +
           '</tr>';

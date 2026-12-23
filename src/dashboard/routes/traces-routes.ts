@@ -19,7 +19,7 @@ export function registerTracesRoutes(app: Hono): void {
       const offset = Math.max(parseInt(c.req.query("offset") ?? "0", 10) || 0, 0);
       const botName = c.req.query("bot") || undefined;
       const name = c.req.query("name") || undefined;
-      const traces = await getRecentTraces(limit, offset, botName, name);
+      const traces = await getRecentTraces(limit, offset, botName, name, c.req.query("failed") === "1");
       return c.json({ traces });
     } catch (err) {
       log.error("Failed to fetch traces: {error}", { error: err instanceof Error ? err.message : String(err) });
