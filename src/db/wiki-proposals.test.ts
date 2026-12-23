@@ -1205,6 +1205,8 @@ describe("auto-add: the claim, the hold and the way back", () => {
     await seedAt("applied", null);
     await seedAt("approved", null);
     await seedAt("draft", { held: { reason: "why", at: 1_800_000_000_003 } });
+    // A row of a standalone wiki that has the bot's name.
+    await seed("applied", at(1_800_000_000_004), { wikiName: "w", targetPath: "sources/other-wiki.mdx" });
     const { botName } = await get(edge);
     expect((await listAutoAdded(botName, 1_800_000_000_000)).map((r) => r.id)).toEqual([newest, edge, begun, claimed]);
     expect(await listAutoAdded("other", 0)).toEqual([]);

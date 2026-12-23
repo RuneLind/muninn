@@ -10,8 +10,8 @@ import { isHttpUrl } from "./wiki-gardener-sources.ts";
 /** Where one row is in the undo. A row with none shows its plain button. */
 export type UndoStep =
   | { step: "checking" | "removing" }
-  /** `pages` lose a link; drafts for the `waiting` ones no longer fit. */
-  | { step: "confirm"; pages: string[]; waiting: string[]; begun: boolean }
+  /** `pages`, and with `index` the index, lose a link; drafts for the `waiting` ones no longer fit. */
+  | { step: "confirm"; pages: string[]; index: boolean; waiting: string[]; begun: boolean }
   | { step: "refused"; text: string }
   | { step: "undone"; text: string; warn: boolean };
 
@@ -95,7 +95,8 @@ function linkedHtml(p: ShelfPage): string {
 
 function confirmHtml(s: Extract<UndoStep, { step: "confirm" }>, exists: boolean): string {
   let what = s.begun ? "Finish the undo: the page is removed" : "Remove the page from the wiki";
-  what += s.pages.length ? `, and the links to it in ${count(s.pages.length, "page")}:` : ". No other page links to it.";
+  const places = [s.pages.length ? count(s.pages.length, "page") : "", s.index ? "the index" : ""].filter(Boolean).join(" and ");
+  what += places ? `, and the links to it in ${places}${s.pages.length ? ":" : "."}` : ". No other page links to it.";
   if (!exists) what = "Finish the undo. The page and the links to it are already gone.";
   let html = `<div class="shelf-confirm" role="group" tabindex="-1" aria-label="Confirm undo"><p>${what}</p>`;
   if (s.pages.length) html += `<ul>${s.pages.map((p) => `<li>${esc(p)}</li>`).join("")}</ul>`;

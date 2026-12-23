@@ -33,7 +33,6 @@ export interface ShelfPage {
   relPath: string;
   source: { collection: string; url: string } | null;
   addedAt: number;
-  undoUntil: number;
   state: ShelfState;
   /** The page can be read now. */
   exists: boolean;
@@ -90,7 +89,6 @@ export async function buildShelf(
       relPath: row.targetPath,
       source: doc ? { collection: doc.collection, url: doc.url } : null,
       addedAt: row.autoMeta!.addedAt,
-      undoUntil: row.autoMeta!.addedAt + UNDO_WINDOW_MS,
       state,
       exists,
       undoBegun: row.autoMeta!.undo !== undefined,
@@ -98,7 +96,7 @@ export async function buildShelf(
         index &&
         (index.backlinks.get(normalizeRelPath(row.targetPath)) ?? []).flatMap((key) => {
           const p = index.resolveRelPath(key);
-          return p && p.relPath !== row.targetPath && p.relPath !== INDEX_FILE && p.relPath !== LOG_FILE ? [{ title: p.title, relPath: p.relPath }] : [];
+          return p && p.relPath !== INDEX_FILE && p.relPath !== LOG_FILE ? [{ title: p.title, relPath: p.relPath }] : [];
         }),
       uncommitted: state !== "added" ? false : git?.failed ? null : dirty.has(row.targetPath),
       factcheck: laterFactcheck(row, mark),

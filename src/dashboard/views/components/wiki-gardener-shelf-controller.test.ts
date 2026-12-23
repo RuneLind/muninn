@@ -45,7 +45,7 @@ function press(b: HTMLElement) {
   b.focus();
   b.click();
 }
-const ready = { outcome: "ready", pages: ["concepts/Host.md"], waiting: [], begun: false };
+const ready = { outcome: "ready", pages: ["concepts/Host.md"], index: true, waiting: [], begun: false };
 
 beforeEach(() => {
   const doc = new Window().document as unknown as Document;
@@ -73,6 +73,7 @@ describe("the focus", () => {
     expect(open.map((o) => o.call)).toEqual(["GET a"]);
     await answer("GET a", ready);
     expect(focus()).toBe("a shelf-confirm");
+    expect(row("a").querySelector(".shelf-confirm p")!.textContent).toBe("Remove the page from the wiki, and the links to it in 1 page and the index:");
   });
 
   test("is left alone when the reader has gone elsewhere", async () => {

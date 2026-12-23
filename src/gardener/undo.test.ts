@@ -526,7 +526,7 @@ describe("the check before the click", () => {
     await write("index.md", (await read("index.md")) + "- [[Page A]] — a talk\n");
     await commitAll();
     const [files, log, row] = [await snapshot(), await read("log.md"), structuredClone(rows.get(A))];
-    expect(await preview(A)).toEqual({ outcome: "ready", pages: [HOST] });
+    expect(await preview(A)).toEqual({ outcome: "ready", pages: [HOST], index: true });
     expect([await snapshot(), await read("log.md"), rows.get(A)!]).toEqual([files, log, row!]);
     expect(await undoAutoAdd(A, deps())).toMatchObject({ outcome: "undone", pages: [HOST] });
   });
@@ -535,7 +535,7 @@ describe("the check before the click", () => {
     await add(A, {}, ["Host"]);
     const undo = { logEntry: "x", logEntriesBefore: 0, pages: {}, removing: true as const };
     patch(A, { autoMeta: { ...rows.get(A)!.autoMeta!, undo } });
-    expect(await preview(A)).toEqual({ outcome: "ready", pages: [HOST] });
+    expect(await preview(A)).toEqual({ outcome: "ready", pages: [HOST], index: false });
     expect(rows.get(A)!.autoMeta!.undo).toEqual(undo);
   });
 

@@ -6,7 +6,7 @@ const DAY = 24 * 60 * 60 * 1000;
 const NOW = 100 * DAY;
 const page = (id: string, over: Partial<ShelfPage> = {}): ShelfPage => ({
   id, title: `Title ${id}`, relPath: `sources/${id}.mdx`, source: { collection: "article-summaries", url: "https://example.com/" + id },
-  addedAt: NOW - 2 * DAY, undoUntil: NOW + 5 * DAY, state: "added", exists: true, undoBegun: false, linkedFrom: [], uncommitted: false, factcheck: null, ...over,
+  addedAt: NOW - 2 * DAY, state: "added", exists: true, undoBegun: false, linkedFrom: [], uncommitted: false, factcheck: null, ...over,
 });
 const html = (pages: ShelfPage[], over: Partial<ShelfView> = {}, steps: Record<string, UndoStep> = {}) =>
   shelfHtml({ on: true, pages, wiki: "jarvis", now: NOW, showAll: false, steps: new Map(Object.entries(steps)), factcheckUnavailable: false, ...over });
@@ -42,7 +42,7 @@ describe("the shelf", () => {
     const h = html(
       [page("a", { title: bad, relPath: bad, source: { collection: bad, url: "javascript:alert(1)" }, linkedFrom: [{ title: bad, relPath: '"' + bad }] }), page("b"), page("c")],
       {},
-      { a: { step: "confirm", pages: [bad], waiting: [bad], begun: false }, b: { step: "refused", text: bad }, c: { step: "undone", text: bad, warn: true } },
+      { a: { step: "confirm", pages: [bad], index: false, waiting: [bad], begun: false }, b: { step: "refused", text: bad }, c: { step: "undone", text: bad, warn: true } },
     );
     expect(h).not.toContain("<img");
     expect(h).not.toContain("javascript:");
@@ -130,17 +130,27 @@ describe("the steps of an undo", () => {
     expect([buttons(running), notes(running)]).toEqual([["undo:Removing…"], []]);
   });
 
+  test("the confirm step says where the links are", () => {
+    const says = (pages: string[], index: boolean) => /<p>(.*?)<\/p>/.exec(step({ step: "confirm", pages, index, waiting: [], begun: false }))![1];
+    expect([says([], false), says([], true), says(["a.md"], false), says(["a.md", "b.md"], true)]).toEqual([
+      "Remove the page from the wiki. No other page links to it.",
+      "Remove the page from the wiki, and the links to it in the index.",
+      "Remove the page from the wiki, and the links to it in 1 page:",
+      "Remove the page from the wiki, and the links to it in 2 pages and the index:",
+    ]);
+  });
+
   test("the confirm step names the pages, and the drafts that have to be made again", () => {
-    const h = step({ step: "confirm", pages: ["concepts/A.md", "concepts/B.md"], waiting: ["concepts/B.md"], begun: false });
+    const h = step({ step: "confirm", pages: ["concepts/A.md", "concepts/B.md"], index: false, waiting: ["concepts/B.md"], begun: false });
     expect(h).toContain("and the links to it in 2 pages:");
     expect(h).toContain("<li>concepts/A.md</li><li>concepts/B.md</li>");
     expect(h).toContain("have to be made again: concepts/B.md.");
     expect(buttons(h)).toEqual(["remove:Remove", "cancel:Keep the page"]);
-    const alone = step({ step: "confirm", pages: [], waiting: [], begun: true }, { state: "undo-open" });
+    const alone = step({ step: "confirm", pages: [], index: false, waiting: [], begun: true }, { state: "undo-open" });
     expect(alone).toContain("Finish the undo");
     expect(alone).toContain("No other page links to it.");
     expect(alone).not.toContain("made again");
-    const gone = step({ step: "confirm", pages: [], waiting: [], begun: true }, { state: "undo-open", exists: false });
+    const gone = step({ step: "confirm", pages: [], index: false, waiting: [], begun: true }, { state: "undo-open", exists: false });
     expect(gone).toContain("The page and the links to it are already gone.");
     expect(gone).not.toContain("removed");
     expect(buttons(gone)).toEqual(["remove:Finish undo", "cancel:Not now"]);

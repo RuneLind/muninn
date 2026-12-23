@@ -70,7 +70,7 @@ export function createShelf({ el, status, wiki, withBot, onUndone }: ShelfDeps):
     set(id, { step: "checking" });
     const { ok, data, error } = await request(fetch(withBot(`/api/wiki/proposals/${encodeURIComponent(id)}/undo`)));
     if (ok && data.outcome === "ready") {
-      return set(id, { step: "confirm", pages: strings(data.pages), waiting: strings(data.waiting), begun: data.begun === true });
+      return set(id, { step: "confirm", pages: strings(data.pages), index: data.index === true, waiting: strings(data.waiting), begun: data.begun === true });
     }
     if (ok && data.outcome === "already-undone") return finished(id, data);
     set(id, { step: "refused", text: error || String(data.reason ?? "Undo is not possible") });

@@ -104,7 +104,7 @@ describe("read from the wiki", () => {
   test("title, source, dates, the pages that link to it", async () => {
     expect(await one()).toEqual({
       id: "id", title: "Page A", relPath: REL, source: { collection: "article-summaries", url: "https://example.com/a" },
-      addedAt: NOW - 1000, undoUntil: NOW - 1000 + UNDO_WINDOW_MS, state: "added", exists: true, undoBegun: false,
+      addedAt: NOW - 1000, state: "added", exists: true, undoBegun: false,
       linkedFrom: [{ title: "Host page", relPath: "concepts/Host.md" }], uncommitted: false, factcheck: null,
     });
   });

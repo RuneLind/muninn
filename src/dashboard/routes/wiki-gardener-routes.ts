@@ -24,7 +24,7 @@ import { proposalCategory, type ProposalCategory } from "../../gardener/category
 import { draftTitle, isMechanicalKind, listingDrift, type ApplyDeps } from "../../gardener/apply.ts";
 import { applyDepsFor, applyDepsForRow, factcheckLockApplies, readFileOrNull, runApproval } from "../../gardener/approve.ts";
 import { buildShelf } from "../../gardener/shelf.ts";
-import { previewUndo, undoAutoAdd, UNDO_WINDOW_MS } from "../../gardener/undo.ts";
+import { INDEX_FILE, previewUndo, undoAutoAdd, UNDO_WINDOW_MS } from "../../gardener/undo.ts";
 import {
   commitFailureFields,
   committedPageWithHash,
@@ -2827,8 +2827,8 @@ export function registerWikiGardenerRoutes(
       const preview = await previewUndo(row, { apply: target.deps });
       if (preview.outcome !== "ready") return c.json(preview);
       // A draft that updates one of these pages was made from its text as it is now.
-      const pages = new Set(preview.pages);
-      const holders = pages.size > 0 ? await listLivePageHolders(row.wikiName ?? row.botName) : [];
+      const pages = new Set([row.targetPath, ...preview.pages, ...(preview.index ? [INDEX_FILE] : [])]);
+      const holders = await listLivePageHolders(row.wikiName ?? row.botName);
       const waiting = [...new Set(holders.map((h) => h.targetPath).filter((p) => pages.has(p)))];
       return c.json({ ...preview, waiting, begun: row.autoMeta?.undo !== undefined });
     } catch (err) {

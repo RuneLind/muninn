@@ -114,8 +114,8 @@ export async function undoAutoAdd(id: string, deps: UndoDeps): Promise<UndoOutco
 }
 
 export type UndoPreview =
-  /** `pages` are the ones a link would be taken out of. */
-  { outcome: "ready"; pages: string[] } | Refusal;
+  /** `pages` are the ones a link would be taken out of; `index` says it of `index.md`. */
+  { outcome: "ready"; pages: string[]; index: boolean } | Refusal;
 
 /** What undo would do now, for the confirm step. Writes nothing, and leaves
  *  uncommitted changes to undo itself, which waits for muninn's own commit. */
@@ -124,7 +124,9 @@ export async function previewUndo(row: WikiProposal, deps: Pick<UndoDeps, "apply
   if (isWikiReadonly()) return { outcome: "readonly", reason: "This instance does not write to wikis" };
   if (isReadonlyWikiRoot(wikiDir)) return { outcome: "readonly", reason: wikiReadonlyRootReason(wikiDir) };
   const looked = await lookAt(row, deps);
-  return "edits" in looked ? { outcome: "ready", pages: looked.edits.map((e) => e.rel).filter((p) => p !== INDEX_FILE) } : looked;
+  if (!("edits" in looked)) return looked;
+  const edited = looked.edits.map((e) => e.rel);
+  return { outcome: "ready", pages: edited.filter((p) => p !== INDEX_FILE), index: edited.includes(INDEX_FILE) };
 }
 
 /** Every check that writes nothing: the row, the page and the links to it.
