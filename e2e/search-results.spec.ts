@@ -163,3 +163,58 @@ test("the same search in another encoding adds no history entry", async ({ page 
   await expect.poll(() => asked.length).toBe(2);
   expect(await page.evaluate(() => history.length)).toBe(entries);
 });
+
+const COLLECTIONS = [{ name: "alpha", document_count: 3 }, { name: "beta", document_count: 4 }];
+const cards = (page: Page) => page.locator("#statsBar .stat-value").allInnerTexts();
+
+test("a search in the address runs at once, and the collection list leaves the form alone", async ({ page }) => {
+  const asked = await stubHuginn(page, { reranked: true });
+  let answerList = () => {};
+  await page.route("**/api/search/collections", async (r) => {
+    await new Promise<void>((done) => { answerList = done; });
+    await r.fulfill({ json: { collections: COLLECTIONS } });
+  });
+  await page.goto("/search?q=tide&collection=beta");
+  await expect(page.locator(".result-card")).toHaveCount(1);
+  await expect(page.locator("#filterCollection")).toHaveValue("beta");
+  await page.fill("#searchInput", "half typed");
+
+  answerList();
+  await expect.poll(() => cards(page)).toEqual(["1", "4", "0", "0"]);
+  await expect(page.locator("#searchInput")).toHaveValue("half typed");
+  await expect(page.locator("#filterCollection")).toHaveValue("beta");
+  expect(await page.locator("#filterCollection option").evaluateAll((all) => all.map((o) => (o as HTMLOptionElement).value))).toEqual(["", "alpha", "beta"]);
+  expect(asked).toHaveLength(1);
+});
+
+test("the cards show no number they do not have", async ({ page }) => {
+  await stubHuginn(page, { reranked: true });
+  await page.goto("/search?q=tide&collection=beta");
+  await expect.poll(() => cards(page)).toEqual(["1", "1", "0", "0"]);
+  // Not in the list: the numbers on the cards were another collection's.
+  await page.evaluate(() => { history.pushState(null, "", "?q=tide&collection=gone"); dispatchEvent(new PopStateEvent("popstate")); });
+  await expect.poll(() => cards(page)).toEqual(["-", "-", "-", "-"]);
+  await page.selectOption("#filterCollection", "");
+  await expect.poll(() => cards(page)).toEqual(["2", "2", "0", "0"]);
+});
+
+test("without the collection list the cards stay empty and the search still runs", async ({ page }) => {
+  await stubHuginn(page, { reranked: true });
+  await page.route("**/api/search/collections", (r) => r.fulfill({ status: 503, json: { error: "down" } }));
+  await page.goto("/search?q=tide");
+  await expect(page.locator(".result-card")).toHaveCount(2);
+  expect(await cards(page)).toEqual(["-", "-", "-", "-"]);
+});
+
+test("Back from another page shows the address's search, not an unsent draft", async ({ page }) => {
+  await stubHuginn(page, { reranked: true });
+  await page.goto("/search?q=tide");
+  await page.fill("#searchInput", "half typed");
+  await page.selectOption("#filterLimit", "50");
+  await page.goto("/search/document/alpha/none.md");
+  await page.goBack();
+  await expect(page.locator(".result-card")).toHaveCount(2);
+  await page.waitForTimeout(200);
+  await expect(page.locator("#searchInput")).toHaveValue("tide");
+  await expect(page.locator("#filterLimit")).toHaveValue("10");
+});

@@ -75,10 +75,11 @@ export function searchFormStyles(): string {
 }
 
 export function searchFormHtml(): string {
+  // autocomplete="off": else the browser puts an unsent draft back over the address's search.
   return `
   <div class="search-area">
     <div class="search-input-row">
-      <input type="text" class="search-input" id="searchInput" placeholder="Search knowledge base... (vector similarity)" autofocus>
+      <input type="text" autocomplete="off" class="search-input" id="searchInput" placeholder="Search knowledge base... (vector similarity)" autofocus>
       <button class="search-btn" id="searchBtn" onclick="doSearch()">Search</button>
     </div>
   </div>
@@ -86,13 +87,13 @@ export function searchFormHtml(): string {
   <div class="filters">
     <div class="filter-group">
       <span class="filter-label">Collection:</span>
-      <select id="filterCollection">
+      <select id="filterCollection" autocomplete="off">
         <option value="">All collections</option>
       </select>
     </div>
     <div class="filter-group">
       <span class="filter-label">Results:</span>
-      <select id="filterLimit">
+      <select id="filterLimit" autocomplete="off">
         <option value="10" selected>10</option>
         <option value="25">25</option>
         <option value="50">50</option>
@@ -104,21 +105,19 @@ export function searchFormHtml(): string {
 
 export function searchFormScript(): string {
   return `
-    let apiAvailable = false;
+    let apiDown = false; // until the health check answers, a search is tried
 
     async function checkApiHealth() {
       try {
         const res = await fetch('/api/search/health');
         if (!res.ok) throw new Error('not ok');
-        apiAvailable = true;
+        apiDown = false;
         document.getElementById('errorBanner').classList.remove('visible');
         showButton();
-        return true;
       } catch {
-        apiAvailable = false;
+        apiDown = true;
         document.getElementById('errorBanner').classList.add('visible');
         showButton();
-        return false;
       }
     }
 
@@ -154,7 +153,7 @@ export function searchFormScript(): string {
 
     function showButton() {
       const btn = document.getElementById('searchBtn');
-      btn.disabled = !apiAvailable || running !== null;
+      btn.disabled = apiDown || running !== null;
       btn.textContent = running ? 'Searching...' : 'Search';
     }
 
@@ -195,7 +194,7 @@ export function searchFormScript(): string {
 
     function doSearch() {
       const wanted = formSearch();
-      if (!wanted.query || !apiAvailable) return;
+      if (!wanted.query || apiDown) return;
       const address = searchAddress(wanted);
       if (address !== searchAddress(addressSearch())) history.pushState(null, '', address);
       shownAddress = address;
@@ -203,7 +202,6 @@ export function searchFormScript(): string {
     }
 
     async function runSearch({ query, collection, limit }) {
-      if (!apiAvailable) return;
       const run = new AbortController();
       startRun(run);
 
