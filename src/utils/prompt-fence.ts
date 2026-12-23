@@ -1,5 +1,5 @@
 /**
- * The two prompt-fence primitives every one-shot surface needs, in one place.
+ * The prompt-fence primitives every one-shot surface needs, in one place.
  *
  * Both shipped as byte copies: `stripWrappingFence` in `src/share/prompt.ts` and
  * `src/jira/prompt.ts`, and `neutralizePromptFence` in `factcheck-retry-sse.ts`
