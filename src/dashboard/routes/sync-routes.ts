@@ -214,7 +214,7 @@ export function registerSyncRoutes(app: Hono, config: Config, opts: SyncRouteOpt
     const report = await runSync(selected, deps, { dryRun, warnings });
     // A tick that moved nothing and found every repo as it was is not news; it runs every 15 minutes.
     const news = dryRun ? [] : report.repos.filter((r) => {
-      if (r.state === "running") return false; // not a state of the repo: another tick holds it, and tells its own news
+      if (r.state === "running") return false; // not a state of the repo: another run holds it
       const well = r.state === "ok" || r.state === "status-only";
       // The state alone: a reason can carry an age in minutes.
       const other = changed(`sync:${r.name}`, well ? "" : r.state);

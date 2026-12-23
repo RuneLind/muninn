@@ -717,7 +717,7 @@ export async function assembleModelsOverview(
     used: [],
   });
 
-  // Watcher gates. email/x/anthropic run the Gmail-MCP CLI path; the gardener
+  // Watcher gates. email runs the Gmail-MCP CLI path, x/anthropic the tool-less CLI; the gardener
   // watchers draft on the bot's OWN connector via executeOneShot (mirroring
   // watcherConnectorInfo), so they are NOT "backend fixed to CLI".
   // `gateSourceByType` only names the Haiku sources that write `haiku_usage` rows —
