@@ -375,21 +375,21 @@ describe("a run that was stopped", () => {
   const WRITES = [A, "log.md", "index.md", HOST];
 
   /** Start adding A and stop for good at one step, as a restart would. */
-  async function stopAt(step: string): Promise<void> {
-    draft(A, { relatedPages: [{ title: "Host" }] });
+  async function stopAt(step: string, id = A): Promise<void> {
+    draft(id, { relatedPages: [{ title: "Host" }] });
     let stopped!: () => void;
     const reached = new Promise<void>((r) => (stopped = r));
     const stop = () => (stopped(), never);
     const real = Bun.write;
     const spy = spyOn(Bun, "write").mockImplementation(((dest: string, text: string) => (dest === abs(step) ? stop() : real(dest, text))) as typeof Bun.write);
-    void autoAddCaptured(bot(), A, deps(step === "row" ? { markApplied: stop } : {}, step === "hash" ? { saveOwnPageHash: stop } : {}));
+    void autoAddCaptured(bot(), id, deps(step === "row" ? { markApplied: stop } : {}, step === "hash" ? { saveOwnPageHash: stop } : {}));
     await reached;
     spy.mockRestore();
     __resetWikiWriteQueueForTest(); // the process is gone, and its queue with it
     __resetCommitQueueForTest();
     __resetWikiCacheForTest();
     if (await exists(WIKI_LOCK_BASENAME)) await utimes(abs(WIKI_LOCK_BASENAME), 0, 0); // it was left long ago
-    expect(get(A).status).toBe("approved");
+    expect(get(id).status).toBe("approved");
   }
   const later = () => void (clock += STRANDED_AFTER_MS + 1);
   /** The next capture. Its page links from A, so it would change A if it went first. */
@@ -499,9 +499,80 @@ describe("a run that was stopped", () => {
     expect(await read(A)).toContain("- [[Other]]");
   });
 
-  test.each([["before the commit", true], ["after the commit", false]])("a person's uncommitted edits are left to them: stopped %s", async (_name, uncommit) => {
+  test("two half-done pages that share index.md and a related page are both committed, and both can be undone", async () => {
+    const before = await snapshot();
     await stopAt("row");
-    if (uncommit) await git("reset", "-q", "HEAD~1");
+    await stopAt("row", B);
+    await git("reset", "-q", "HEAD~2");
+    later();
+    await autoAddCaptured(bot(), null, deps());
+    expect([get(A).status, get(B).status]).toEqual(["applied", "applied"]);
+    expect(await dirty()).toBe("");
+    expect(await undo(A)).toMatchObject({ outcome: "undone" });
+    expect(await undo(B)).toMatchObject({ outcome: "undone" });
+    expect(await snapshot()).toEqual(before);
+  });
+
+  test.each([
+    ["no newline at the end", "# Host\n\nText."],
+    ["blank lines at the end", "# Host\n\nText.\n\n\n"],
+    ["Windows line ends", "# Host\r\n\r\nText.\r\n"],
+    ["an empty See also section", "# Host\n\n## See also\n"],
+    ["a link to the page in another form", "# Host\n\nSee [[Page A|that page]].\n"],
+  ])("a related page with %s is committed too", async (_name, text) => {
+    await write(HOST, `---\ntitle: Host\n---\n\n${text}`);
+    await commitAll();
+    await stopAt("row");
+    await git("reset", "-q", "HEAD~1");
+    later();
+    await autoAddCaptured(bot(), null, deps());
+    expect(await read(HOST)).toContain("- [[Page A]]");
+    expect(await dirty()).toBe("");
+  });
+
+  test("a page removed while this one waits its turn is not written again", async () => {
+    await stopAt("log.md");
+    later();
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const other = runWikiWriteExclusive(root, () => held.then(() => unlink(abs(A))));
+    const finishing = autoAddCaptured(bot(), null, deps());
+    await Bun.sleep(200);
+    release();
+    await Promise.all([other, finishing]);
+    expectHeld(A, /is not there now/);
+    expect(await exists(A)).toBe(false);
+  });
+
+  test("index.md is left alone in a wiki that does not list source pages there", async () => {
+    await stopAt("log.md");
+    await write("index.md", `${await read("index.md")}\nHalf a thought\n`);
+    later();
+    await autoAddCaptured(bot({ wikiAutoCommit: { push: false } }), null, deps());
+    expect(get(A).status).toBe("applied");
+    expect(await dirty()).toBe("M index.md");
+  });
+
+  test("a row another run takes over while this one waits is left to that run", async () => {
+    await stopAt("log.md");
+    later();
+    const { takeStranded } = deps();
+    let taken = false;
+    const takeOver = async (...a: Parameters<typeof takeStranded>) => {
+      if (taken) return null;
+      const row = await takeStranded(...a);
+      const text = `${await read(A)}\n## See also\n\n- [[Other]]\n`;
+      await write(A, text);
+      patch(A, { autoMeta: { addedAt: clock + 1, hashes: [...get(A).autoMeta!.hashes, sha256(text)] } });
+      taken = true;
+      return row;
+    };
+    await autoAddCaptured(bot(), null, deps({ takeStranded: takeOver }));
+    expect(get(A)).toMatchObject({ status: "approved", autoMeta: { addedAt: clock + 1 } });
+  });
+
+  test("edits made after the commit are left to the person who made them", async () => {
+    await stopAt("row");
     await write("index.md", `${await read("index.md")}\nHalf a thought\n`);
     await write(HOST, `${await read(HOST)}\nHalf a thought\n`);
     later();

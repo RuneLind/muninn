@@ -35,7 +35,7 @@ import { parseFrontmatter, wikiPageStem } from "../wiki/store.ts";
 import { findStemTwin, stemCollisionMessage } from "./source-drafter.ts";
 import { stripFrontmatter } from "../wiki/render.ts";
 import { runWikiWriteExclusive, runWikiWriteLocked } from "../wiki/queue.ts";
-import { committedPageWithHash, type CommitWikiResult } from "../wiki/commit.ts";
+import { committedPage, type CommitWikiResult } from "../wiki/commit.ts";
 import {
   isReadonlyWikiRoot,
   isWikiReadonly,
@@ -45,7 +45,6 @@ import {
 import { sha256, todayOslo } from "../utils/date-hash.ts";
 import { lintFindingPathOf, lintSeederOf } from "./lint-markers.ts";
 import { applyStaleEdits } from "../wiki/stale-fix.ts";
-import { removeLinksTo } from "./unlink.ts";
 import { getLog } from "../logging.ts";
 
 const log = getLog("gardener", "apply");
@@ -1022,6 +1021,12 @@ async function checkBeforeWrite(
   if (current !== null && proposal.autoMeta?.hashes.includes(sha256(current))) {
     return { step: "noop", absTarget, finalContent: current };
   }
+  // Recorded as written and not there: it never was, or someone moved or deleted
+  // it. Which one cannot be known, so only a person's click writes it.
+  if (current === null && proposal.autoMeta?.hashes.length) {
+    const reason = `Muninn stopped while it added the page, and ${proposal.targetPath} is not there now. It was never written, or someone has moved or deleted it. Approve writes it again`;
+    return { step: "refuse", outcome: { outcome: "error", reason } };
+  }
 
   // 2a and 2b — see `judgeAgainstDisk`.
   const judged = judgeAgainstDisk(proposal, finalContent, current);
@@ -1210,19 +1215,17 @@ function logEntryFor(proposal: WikiProposal, now: number): string {
   return `## [${todayOslo(now)}] ${proposal.mode} | ${draftTitle(proposal)}\n- via ${logWriterFor(proposal)}${how}, ${proposal.sourceDocs.length} sources`;
 }
 
-/** The pages whose only uncommitted change is the link to this row's page. One
- *  that also has someone's edits is left to them, link and all. */
+/** The pages a stopped run linked and did not commit: `wire.ts`'s own test finds
+ *  the link on disk and not in the last commit. They are committed whole, as
+ *  after any apply. */
 async function linkedByStoppedRun(proposal: WikiProposal, deps: ApplyDeps): Promise<string[]> {
   const index = await deps.getWikiIndex();
-  if (!index) return [];
-  const target = proposal.targetPath;
-  const related = selectWirablePages(proposal.relatedPages, index, target).map(({ page }) => page.relPath);
+  const link = `[[${draftTitle(proposal).trim()}]]`;
+  const related = selectWirablePages(proposal.relatedPages, index, proposal.targetPath).map(({ page }) => page.relPath);
   const out: string[] = [];
   for (const rel of ["index.md", ...related]) {
-    const text = await deps.readFile(path.join(deps.wikiDir, rel));
-    if (text === null) continue;
-    const without = removeLinksTo(text, { relPath: rel, target, resolve: (name) => index.resolve(name)?.relPath });
-    if ((await committedPageWithHash(deps.wikiDir, rel, sha256(without), 0)) !== null) out.push(rel);
+    if (!(await deps.readFile(path.join(deps.wikiDir, rel)))?.includes(link)) continue;
+    if (!(await committedPage(deps.wikiDir, rel))?.includes(link)) out.push(rel);
   }
   return out;
 }

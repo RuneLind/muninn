@@ -792,6 +792,16 @@ export async function committedPageWithHash(wikiDir: string, relPath: string, sh
   return null;
 }
 
+/** A page's text in the last commit, or null when it has none there. */
+export async function committedPage(wikiDir: string, relPath: string): Promise<string | null> {
+  const top = await gitToplevel(wikiDir);
+  if (!top) return null;
+  const canonicalWiki = await realpath(wikiDir).catch(() => wikiDir);
+  const inRepo = path.relative(top, path.join(canonicalWiki, relPath)).split(path.sep).join("/");
+  const shown = await git(top, ["show", `HEAD:${inRepo}`], { raw: true });
+  return shown.code === 0 ? shown.stdout : null;
+}
+
 /** The dirty-state snapshot of a wiki's repo for the `/wiki` Index-card badge. */
 export interface WikiDirtyStat {
   /** Count of dirty files (tracked-modified + untracked + deleted) in the wiki

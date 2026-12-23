@@ -610,8 +610,8 @@ describe("triggerSourceDraftFromCapture — the readonly guard", () => {
 describe("triggerSourceDraftFromCapture — what follows a draft", () => {
   const bot = { name: "jarvis", wikiDir: "/tmp/wiki" } as unknown as BotConfig;
   const input = { collection: "youtube-summaries", docId: "v", url: "https://youtu.be/v", body: "A summary." } as unknown as SourceDraftInput;
-  const trigger = async (outcome: object, autoAdd: (bot: BotConfig, id: string | null) => Promise<{ outcome: "off" }>) => {
-    triggerSourceDraftFromCapture(bot, input, { isReadonly: () => false, run: async () => outcome as SourceDraftOutcome, autoAdd });
+  const trigger = async (outcome: object | Error, autoAdd: (bot: BotConfig, id: string | null) => Promise<{ outcome: "off" }>) => {
+    triggerSourceDraftFromCapture(bot, input, { isReadonly: () => false, run: async () => { if (outcome instanceof Error) throw outcome; return outcome as SourceDraftOutcome; }, autoAdd });
     await Bun.sleep(1);
   };
 
@@ -619,7 +619,8 @@ describe("triggerSourceDraftFromCapture — what follows a draft", () => {
     const offered: unknown[] = [];
     const autoAdd = async (b: BotConfig, id: string | null) => (offered.push([b.name, id]), { outcome: "off" as const });
     for (const outcome of ["covered", "skipped", "error"]) await trigger({ outcome, reason: "r" }, autoAdd);
-    expect(offered).toEqual([["jarvis", null], ["jarvis", null], ["jarvis", null]]);
+    await trigger(new Error("no config"), autoAdd);
+    expect(offered).toEqual([["jarvis", null], ["jarvis", null], ["jarvis", null], ["jarvis", null]]);
     offered.length = 0;
     await trigger({ outcome: "drafted", proposalId: "p1", targetPath: "sources/V.mdx", title: "V" }, autoAdd);
     expect(offered).toEqual([["jarvis", "p1"]]);

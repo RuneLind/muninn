@@ -7,7 +7,6 @@
  * the reason in `auto_meta.held`. It never ends as `stale` or `error`. A row a
  * restart left half done is finished by the next capture; nothing runs at boot.
  */
-import path from "node:path";
 import type { BotConfig } from "../bots/config.ts";
 import { getSummaryFactcheckMark } from "../db/summary-factchecks.ts";
 import {
@@ -27,7 +26,7 @@ import { getLog } from "../logging.ts";
 import { docIdFromUrl, normalizeUrl } from "../wiki/ingest-backlog.ts";
 import { getWikiIndex, wikiPageStem, type WikiIndex } from "../wiki/store.ts";
 import { draftTitle } from "./apply.ts";
-import { readFileOrNull, runApproval, type ApprovalDeps } from "./approve.ts";
+import { runApproval, type ApprovalDeps } from "./approve.ts";
 import { isHttpUrl } from "./draft.ts";
 import { titleLinkGoes } from "./undo.ts";
 
@@ -107,9 +106,8 @@ const approvalDeps = (bot: BotConfig, addedAt: number, deps: AutoAddDeps, claim:
 /**
  * Finish the rows an earlier run claimed and never settled. A row with no saved
  * hash wrote no page, so it goes through every check again as a new draft. With
- * a hash, a page that is there is muninn's or was changed since, which the apply
- * tells apart. A page that is not there was never written, or someone moved or
- * deleted it: which one cannot be known, so only a person's click writes it.
+ * a hash it is applied again, and the apply refuses a page that is gone or that
+ * someone has changed.
  */
 async function finishStranded(bot: BotConfig, deps: AutoAddDeps): Promise<void> {
   for (;;) {
@@ -120,9 +118,6 @@ async function finishStranded(bot: BotConfig, deps: AutoAddDeps): Promise<void> 
     log.info("Finishing {path}, which an earlier run left half done", { botName: bot.name, path: row.targetPath });
     if (hashes.length === 0) {
       if (await deps.release(row.id, addedAt, "Muninn stopped before it added the page", deps.now())) await addDraft(bot, row.id, deps);
-    } else if ((await readFileOrNull(path.join(bot.wikiDir!, row.targetPath))) === null) {
-      const reason = `Muninn stopped while it added the page, and ${row.targetPath} is not there now. It was never written, or someone has moved or deleted it. Approve writes it again`;
-      await release(row, addedAt, reason, deps);
     } else {
       await settle(row, addedAt, await finish(bot, row, addedAt, deps), deps);
     }
@@ -136,7 +131,7 @@ async function finish(bot: BotConfig, row: WikiProposal, addedAt: number, deps: 
     const result = await runApproval(current, approvalDeps(bot, addedAt, deps, async () => null));
     if (result.outcome !== "stale") return result;
     const fresh = await deps.getRow(row.id);
-    if (!fresh?.autoMeta || fresh.autoMeta.hashes.join() === current.autoMeta?.hashes.join()) return result;
+    if (fresh?.autoMeta?.addedAt !== addedAt || fresh.autoMeta.hashes.join() === current.autoMeta?.hashes.join()) return result;
     current = fresh;
   }
 }

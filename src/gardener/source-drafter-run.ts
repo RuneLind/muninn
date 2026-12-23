@@ -641,8 +641,16 @@ export function triggerSourceDraftFromCapture(
     return;
   }
   const wikiDir = botConfig.wikiDir;
+  const threw = (err: unknown) => {
+    log.warn("Source drafter auto-trigger threw for {collection}/{id}: {error}", {
+      collection: input.collection,
+      id: input.docId,
+      error: errMsg(err),
+    });
+    return null;
+  };
   void (opts.run ?? runSourceDraftForInput)(botConfig, wikiDir, input)
-    .then(async (outcome) => {
+    .then((outcome) => {
       // A capture that produced nothing usable must not read like a capture that was
       // deliberately passed over: `error` and `degraded` skips are work thrown away —
       // the doc silently stays in the gardener's "new" bucket with no proposal row and
@@ -659,18 +667,16 @@ export function triggerSourceDraftFromCapture(
       };
       if (failed) log.warn(message, props);
       else log.info(message, props);
-      const added = await (opts.autoAdd ?? autoAddCaptured)(botConfig, outcome.outcome === "drafted" ? outcome.proposalId : null);
+      return outcome.outcome === "drafted" ? outcome.proposalId : null;
+    })
+    .catch(threw)
+    .then(async (proposalId) => {
+      const added = await (opts.autoAdd ?? autoAddCaptured)(botConfig, proposalId);
       if (added.outcome === "held") {
         log.info("Draft for {collection}/{id} waits for a review: {reason}", { collection: input.collection, id: input.docId, reason: added.reason });
       }
     })
-    .catch((err) => {
-      log.warn("Source drafter auto-trigger threw for {collection}/{id}: {error}", {
-        collection: input.collection,
-        id: input.docId,
-        error: errMsg(err),
-      });
-    });
+    .catch(threw);
 }
 
 export function errMsg(err: unknown): string {
