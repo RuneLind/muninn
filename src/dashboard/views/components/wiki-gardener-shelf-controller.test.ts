@@ -49,7 +49,7 @@ const ready = { outcome: "ready", pages: ["concepts/Host.md"], index: true, wait
 
 beforeEach(() => {
   const doc = new Window().document as unknown as Document;
-  doc.body.innerHTML = '<div data-id="a"><input id="outside"></div><div id="shelf"></div><div id="status"></div>';
+  doc.body.innerHTML = '<div data-id="a"><input id="outside"></div><div id="shelf" tabindex="-1"></div><div id="status"></div>';
   [el, status, outside] = ["shelf", "status", "outside"].map((id) => doc.getElementById(id)!) as [HTMLElement, HTMLElement, HTMLElement];
   open = [];
   undone = 0;
@@ -112,6 +112,35 @@ describe("the focus", () => {
     expect(open.map((o) => o.call)).toEqual(["POST a"]);
     await answer("POST a", { outcome: "undone", pages: [] });
     expect(focus()).toBe("a shelf-row undone");
+  });
+
+  test("stays on exactly what had it when the list is drawn again", async () => {
+    const pages = Array.from({ length: SHELF_CAP + 2 }, (_, i) => page(String(i)));
+    await show(...pages);
+    const reload = async (to = pages) => {
+      void shelf.load();
+      await list(to);
+    };
+    const moved: string[] = [];
+    const check = async (...selectors: string[]) => {
+      for (const selector of selectors) {
+        el.querySelector<HTMLElement>(selector)!.focus();
+        const before = focus();
+        await reload();
+        if (focus() !== before) moved.push(`${before} -> ${focus()}`);
+      }
+    };
+    const r = '[data-id="2"]';
+    await check(`${r} a`, `${r} .shelf-meta a`, `${r} [data-shelf="undo"]`, r, '[data-shelf="all"]');
+    button("2", "undo").click();
+    await answer("GET 2", ready);
+    await check(`${r} .shelf-confirm`, `${r} [data-shelf="remove"]`, `${r} [data-shelf="cancel"]`);
+    expect(moved).toEqual([]);
+
+    // What had it is gone: the shelf, so that Tab goes on from here.
+    row("3").focus();
+    await reload(pages.filter((p) => p.id !== "3"));
+    expect(focus()).toBe("shelf");
   });
 
   test("«Show all» puts it on the first new row", async () => {

@@ -28,15 +28,16 @@ export function createShelf({ el, status, wiki, withBot, onUndone }: ShelfDeps):
   const rowOf = (at: Element) => at.closest<HTMLElement>("[data-id]")?.dataset.id;
 
   function render(): void {
-    const at = el.ownerDocument.activeElement;
-    const had = at && el.contains(at) ? { id: rowOf(at), verb: (at as HTMLElement).dataset.shelf, href: at.getAttribute("href") } : null;
+    const at = el.ownerDocument.activeElement as HTMLElement | null;
+    const had = at && el.contains(at) ? { id: rowOf(at), part: at.className } : null;
     el.innerHTML = shelfHtml({ on, pages, wiki, now: Date.now(), showAll, steps, factcheckUnavailable });
     if (!had) return;
-    // The same control, else the question, never its Remove: a held Enter would answer it.
     const row = [...el.querySelectorAll<HTMLElement>("[data-id]")].find((r) => r.dataset.id === had.id);
-    const parts = [...(row?.querySelectorAll<HTMLElement>("a, button") ?? [])];
-    const same = parts.find((p) => (had.verb ? p.dataset.shelf === had.verb : had.href !== null && p.getAttribute("href") === had.href));
-    (same ?? row?.querySelector<HTMLElement>('.shelf-confirm, [data-shelf="undo"]') ?? row)?.focus();
+    const parts = row ? [row, ...row.querySelectorAll<HTMLElement>("a, button")] : [...el.querySelectorAll<HTMLElement>('[data-shelf="all"]')];
+    const same = parts.find((p) => p.className === had.part); // no two parts of a row share one
+    // Else the question, never its Remove: a held Enter would answer it.
+    const next = same ?? row?.querySelector<HTMLElement>('.shelf-confirm, [data-shelf="undo"]') ?? row ?? el;
+    next.focus({ preventScroll: true }); // the reader can have scrolled on
   }
 
   /** Draw a row's step, and say it when it is an outcome. */

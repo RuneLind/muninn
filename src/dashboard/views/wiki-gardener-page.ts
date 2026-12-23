@@ -513,7 +513,7 @@ export async function renderWikiGardenerPage(opts?: {
     <div class="gard-sub">Drafted knowledge-wiki pages awaiting review. Approve writes the page into the wiki and triggers a reindex; reject skips the topic on future runs.</div>
 ${readonly ? `    <div class="gard-readonly">This muninn instance is <strong>wiki-readonly</strong> (<code>MUNINN_WIKI_READONLY=1</code>) — Approve, Accept/Dismiss on a lint group, Propose fixes, Start batch and the source-draft actions are disabled here and return 403. Apply proposals from the write-owning instance.</div>
 ` : ""}    <div id="gardBacklog" class="gard-backlog"></div>
-    <div id="gardShelf" class="gard-shelf"></div>
+    <div id="gardShelf" class="gard-shelf" tabindex="-1"></div>
     <div id="gardShelfStatus" class="shelf-status" role="status"></div>
     <div class="gard-filter-row" id="gardFilters">
       <button class="gard-filter active" data-status="">All</button>

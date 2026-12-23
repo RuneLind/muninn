@@ -198,7 +198,25 @@ test("Undo names what it edits, can be left, and takes the page out of the reade
   await expect(undo).toBeFocused();
   expect(existsSync(path.join(wikiDir, REL))).toBe(true);
 
+  // An answer that comes after the reader has scrolled on leaves the page where it is.
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: size.width, height: 240 });
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  await page.route("**/undo*", async (route) => {
+    await held;
+    await route.continue();
+  });
   await undo.click();
+  await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+  const y = await page.evaluate(() => scrollY);
+  await expect(row(page)).not.toBeInViewport();
+  release();
+  await expect(confirm).toBeAttached();
+  expect(await page.evaluate(() => scrollY)).toBe(y);
+  await page.unroute("**/undo*");
+  await page.setViewportSize(size);
+
   await confirm.getByRole("button", { name: "Remove" }).click();
   await expect(row(page)).toHaveClass(/undone/);
   await expect(row(page)).toBeFocused();
