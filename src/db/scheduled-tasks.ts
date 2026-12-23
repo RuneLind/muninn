@@ -152,9 +152,11 @@ export async function findSimilarTask(
   return rows.length > 0 ? mapRow(rows[0]!) : null;
 }
 
-export async function updateTaskPrompt(id: string, prompt: string | null): Promise<void> {
+/** The updated row, or null when no row has the id. */
+export async function updateTaskPrompt(id: string, prompt: string | null): Promise<ScheduledTask | null> {
   const sql = getDb();
-  await sql`UPDATE scheduled_tasks SET prompt = ${prompt}, updated_at = now() WHERE id = ${id}`;
+  const [row] = await sql`UPDATE scheduled_tasks SET prompt = ${prompt}, updated_at = now() WHERE id = ${id} RETURNING *`;
+  return row ? mapRow(row) : null;
 }
 
 export async function updateScheduledTask(

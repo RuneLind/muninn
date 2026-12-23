@@ -3,6 +3,8 @@ import type { Tracer } from "../tracing/index.ts";
 import { formatTelegramHtmlChunks, TELEGRAM_MAX_MESSAGE, visibleLength } from "../bot/telegram-format.ts";
 import { formatSlackMrkdwn } from "../slack/slack-format.ts";
 import { formatWebHtml } from "../web/web-format.ts";
+import { escapeHtml } from "../format/markdown-core.ts";
+import type { ChatNotice } from "../utils/chat-notice.ts";
 import { activityLog } from "../observability/activity-log.ts";
 import { getLog } from "../logging.ts";
 
@@ -140,6 +142,22 @@ export function formatForPlatform(text: string, platform: Platform): string[] {
   if (platform.startsWith("telegram")) return formatTelegramHtmlChunks(text);
   const formatted = platform === "web" ? formatWebHtml(text) : formatSlackMrkdwn(text);
   return formatted.trim() ? [formatted] : [];
+}
+
+/**
+ * A notice as one platform message. Its literals sit in code spans, where no platform
+ * formats, links or mentions anything, and never pass through the markdown formatters.
+ */
+export function formatNotice(notice: ChatNotice, platform: Platform): string {
+  const slack = platform.startsWith("slack");
+  const slackText = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return notice
+    .map((part) => {
+      if (typeof part === "string") return slack ? slackText(part) : escapeHtml(part);
+      // mrkdwn has no way to write a backtick inside a code span, so it becomes a look-alike.
+      return slack ? `\`${slackText(part.literal).replace(/`/g, "\u02CB")}\`` : `<code>${escapeHtml(part.literal)}</code>`;
+    })
+    .join("");
 }
 
 /**

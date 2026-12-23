@@ -110,7 +110,7 @@ async function doExtract<T>(opts: HaikuExtractionOptions<T>): Promise<void> {
         // claude-cli→"Claude Code", anthropic→"Anthropic API", copilot→"Copilot SDK".
         //
         // SAFE against the /traces walk's connector collapse: these extractor
-        // spans (memory_extraction/goal_detection/schedule_detection) only ever
+        // spans (memory_extraction/goal_detection/schedule_gate/schedule_detection) only ever
         // run as DIRECT children of a chat root (runExtractionPipelines is called
         // solely from message-processor with the chat tracer's context), sibling
         // to the chat's own `claude` span. That root is served by getRecentTraces'

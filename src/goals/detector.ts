@@ -7,6 +7,7 @@ import type { ConnectorType } from "../bots/config.ts";
 import type { HaikuBackend } from "../ai/haiku-direct.ts";
 import { getLog } from "../logging.ts";
 import { neutralizePromptFence } from "../utils/prompt-fence.ts";
+import { NO_REMINDERS, remindersReach, titleLiteral, type Notify } from "../utils/chat-notice.ts";
 
 const log = getLog("goals");
 
@@ -19,6 +20,8 @@ interface DetectionInput {
   platform?: Platform;
   connector?: ConnectorType;
   haikuBackend?: HaikuBackend;
+  /** Tells the user in chat that a goal was saved where no reminder reaches it. */
+  notify?: Notify;
 }
 
 interface DetectionResult {
@@ -101,6 +104,9 @@ async function doGoalExtraction(input: DetectionInput, traceContext?: TraceConte
 
         log.info("Goal detected: \"{title}\" (id: {goalId})", { botName: input.botName, title: result.title, goalId });
         tracer?.finish("ok", { action: "new", title: result.title });
+        if (!remindersReach(input.platform)) {
+          await input.notify?.(["Goal saved: ", ...titleLiteral(result.title), ".", NO_REMINDERS]);
+        }
         return;
       }
 

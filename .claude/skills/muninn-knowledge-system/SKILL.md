@@ -88,6 +88,7 @@ None of the three runs on a turn another agent sent or on a `/chat` button's ins
 3. `runHaikuExtraction({ source: "goals", entrypoint: "jarvis-goals", … })`
 4. Haiku returns `{action: "none"|"new"|"completed", title?, description?, deadline?, tags?, completedGoalTitle?}`
 5. New: `saveGoal()` | Completed: fuzzy title match → `updateGoalStatus(id, "completed")`
+6. A new goal saved outside Telegram gets one line in chat: it is saved, and no reminder will be sent. The scheduler reads only goals with platform `telegram` or NULL.
 
 **Completion matching:** Case-insensitive substring match in both directions.
 
@@ -96,10 +97,11 @@ None of the three runs on a turn another agent sent or on a `/chat` button's ins
 **Trigger:** Every user+assistant exchange, fire-and-forget.
 
 **Flow:**
-1. Build prompt asking for recurring tasks (NOT one-time reminders)
-2. `runHaikuExtraction({ source: "schedule", entrypoint: "jarvis-schedule-detector", … })`
-3. Haiku returns `{has_schedule, title, task_type, hour, minute, days, interval_ms, prompt, timezone}`
-4. If detected: `saveScheduledTask()` (computes `next_run_at` timezone-aware)
+1. **Gate** (span `schedule_gate`): one Haiku call that reads the user's message alone and returns `{request: "new"|"change"|"accept"|"none"}`. Anything but the first three words stops here, so nothing in the bot's answer can start a schedule
+2. **Details** (span `schedule_detection`): a second call, only after the gate, that reads the message and the answer, since the answer may spell out a time the user left open. Returns `{has_schedule, title, task_type, hour, minute, days, interval_ms, prompt, timezone}`
+3. Both run through `runHaikuExtraction({ source: "schedule", entrypoint: "jarvis-schedule-detector", … })`; the second is started before the first ends, so `waitForPendingExtractions` covers both
+4. No enabled task with the same title and type: `saveScheduledTask()` (computes `next_run_at` timezone-aware). Otherwise only the fields that differ are updated: an omitted `prompt` keeps the stored one and an empty one clears it, days compare as a set (seven equal none), and `interval_ms: 0` counts as absent
+5. **Notice** (`src/scheduler/schedule-notice.ts`): after the write returned a row, one line in chat says what was saved or changed. It comes after the answer, is not stored in the history, and shows the title and instruction as written (`formatNotice`, `src/core/response-handler.ts`). In a shared Slack chat the instruction's text is left out. A row whose platform is not `telegram` or NULL is never run (`getTasksDueNow`), and the line says so
 
 **Task types:** `"reminder"` | `"briefing"` | `"custom"`
 

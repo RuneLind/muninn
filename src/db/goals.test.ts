@@ -9,8 +9,11 @@ import {
   updateGoalCheckedAt,
   updateGoalReminderSentAt,
   getGoalsNeedingCheckin,
+  getGoalsNeedingReminder,
   getAllGoals,
 } from "./goals.ts";
+import { getDb } from "./client.ts";
+import { remindersReach } from "../utils/chat-notice.ts";
 
 setupTestDb();
 
@@ -146,4 +149,12 @@ describe("goals", () => {
     const goal = await getGoalById(id);
     expect(goal!.deadline).not.toBeNull();
   });
+});
+
+// The chat line promises reminders only for the goals the runner reads.
+test.each(["telegram", null, "web", "slack_dm", "slack_channel", "slack_assistant", "slack_unknown", "entra"] as const)("remindersReach agrees with both reminder queries for platform %s", async (platform) => {
+  const id = await saveGoal(makeGoal({ botName: "bot1", deadline: new Date(Date.now() + 3_600_000) }));
+  await getDb()`UPDATE goals SET platform = ${platform} WHERE id = ${id}`;
+  expect((await getGoalsNeedingReminder(24, "bot1")).length === 1).toBe(remindersReach(platform));
+  expect((await getGoalsNeedingCheckin(3, "bot1")).length === 1).toBe(remindersReach(platform));
 });
