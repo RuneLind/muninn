@@ -8,6 +8,7 @@ import type { HaikuBackend } from "../ai/haiku-direct.ts";
 import type { ToolSurface } from "../ai/tool-surface.ts";
 import type { GardenerConfig } from "../gardener/types.ts";
 import { getRoleOverride } from "../db/role-overrides.ts";
+import { SUMMARY_SOURCES } from "../summaries/sources.ts";
 import type { WikiRegistryEntry } from "../wiki/registry.ts";
 import { DEFAULT_VARIANT_ID } from "./prompt-defaults.ts";
 
@@ -709,6 +710,31 @@ function validateGardenerConfig(settings: Record<string, unknown>, botName: stri
   validateScalarField(g, "minClusterSize", "number", botName);
   validateScalarField(g, "lookbackDays", "number", botName);
   validateScalarField(g, "maxProposalsPerRun", "number", botName);
+  validateAutoApplyConfig(g, botName);
+}
+
+/** Unknown collections are dropped, and with none left the key goes: a typo must
+ *  leave pages in the review queue, never add some nobody listed. */
+function validateAutoApplyConfig(gardener: Record<string, unknown>, botName: string): void {
+  const value = gardener.autoApply;
+  if (value === undefined) return;
+  const raw = (value as { collections?: unknown } | null)?.collections;
+  const listed: unknown[] = Array.isArray(raw) ? raw : [];
+  const known = new Set(SUMMARY_SOURCES.map((s) => s.collection));
+  const collections = listed.filter((c): c is string => typeof c === "string" && known.has(c));
+  if (collections.length < listed.length) {
+    log.warn('Bot "{name}" config.json field "gardener.autoApply.collections" has unknown collection(s) {bad}, dropping them (valid: {valid})', {
+      name: botName,
+      bad: listed.filter((c) => !collections.includes(c as string)).map((c) => JSON.stringify(c)).join(", "),
+      valid: [...known].join(", "),
+    });
+  }
+  if (collections.length === 0) {
+    log.warn('Bot "{name}" config.json field "gardener.autoApply" lists no collection, so every draft waits for a review', { name: botName });
+    delete gardener.autoApply;
+    return;
+  }
+  gardener.autoApply = { collections };
 }
 
 /** The page kinds a wiki may list in `wikiAutoCommit.catalogKinds`. `entity` is

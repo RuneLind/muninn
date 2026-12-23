@@ -1009,7 +1009,7 @@ export function sumArticleLibraryScript(): string {
       var proposals = body.proposals || { deleted: [], kept: [] };
       var parts = ['Deleted "' + title + '"'];
       if (proposals.deleted.length) parts.push('and ' + proposals.deleted.length + ' wiki draft' + (proposals.deleted.length === 1 ? '' : 's') + ' written from it');
-      if (proposals.kept.length) parts.push('(kept the applied page' + (proposals.kept.length === 1 ? ' ' : 's ') + proposals.kept.map(function(p) { return p.targetPath; }).join(', ') + ')');
+      if (proposals.kept.length) parts.push('(kept ' + proposals.kept.map(function(p) { return (p.status === 'approved' ? 'the half-added page ' : 'the applied page ') + p.targetPath; }).join(', ') + ')');
       // The document IS gone; a failed bookkeeping step rides every later notice
       // in the warning tone, so a reindex caveat cannot overwrite it.
       var warning = typeof body.warning === 'string' ? body.warning : '';

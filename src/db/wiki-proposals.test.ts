@@ -9,7 +9,7 @@ import { runGit } from "../wiki/commit.ts";
 import { sha256 } from "../utils/date-hash.ts";
 import type { LintFinding } from "../wiki/lint.ts";
 import type { WikiIndex, WikiPageMeta } from "../wiki/store.ts";
-import { setupTestDb } from "../test/setup-db.ts";
+import { replaceTestDbPool, setupTestDb } from "../test/setup-db.ts";
 import { getDb } from "./client.ts";
 import {
   insertWikiProposal,
@@ -36,6 +36,12 @@ import {
   revertWikiProposalToDraft,
   saveAutoPageHash,
   addAutoPageHash,
+  approveWikiProposal,
+  claimAutoAdd,
+  holdAutoAdd,
+  listOtherRowsForAutoAdd,
+  releaseAutoAdd,
+  takeStrandedAutoAdd,
   finishAutoUndo,
   saveAutoUndo,
   markWikiProposalApplied,
@@ -359,6 +365,21 @@ describe("deleteSourceProposalsForDoc", () => {
     expect(remaining.sort()).toEqual([applied.id, concept.id, stays.id].sort());
   });
 
+  test("a page auto-add was stopped in the middle of keeps its row, so it can still be finished", async () => {
+    const bot = `delsrc-half-${Date.now()}`;
+    const mk = async (topicKey: string, autoMeta: object | null) => {
+      const row = (await insertWikiProposal(makeProposal({ botName: bot, topicKey, kind: "source", status: "approved", targetPath: `sources/${topicKey}.mdx`, sourceDocs: [doc] })))!;
+      if (autoMeta) await getDb()`UPDATE wiki_proposals SET auto_meta = ${getDb().json(autoMeta as any)} WHERE id = ${row.id}`;
+      return row.id;
+    };
+    const written = await mk("half", { addedAt: 1, hashes: ["h"] });
+    const claimed = await mk("claimed", { addedAt: 1, hashes: [] });
+    const clicked = await mk("clicked", null);
+    const res = await deleteSourceProposalsForDoc(bot, doc.collection, doc.docId);
+    expect(res.kept).toEqual([{ id: written, targetPath: "sources/half.mdx", status: "approved" }]);
+    expect(res.deleted.map((r) => r.id).sort()).toEqual([claimed, clicked].sort());
+  });
+
   test("another bot's proposals for the same doc survive, and are not reported", async () => {
     const sql = getDb();
     const stamp = Date.now();
@@ -383,7 +404,7 @@ describe("deleteSourceProposalsForDoc", () => {
       insertWikiProposal(makeProposal({ botName: bot, topicKey, kind: "source", targetPath: `sources/${topicKey}.mdx`, sourceDocs: [doc], status: "applied" }));
     const sql = getDb();
     const undone = (await mk("undone"))!;
-    await sql`UPDATE wiki_proposals SET auto_meta = ${sql.json({ addedAt: 1, hashes: [] })} WHERE id = ${undone.id}`;
+    await sql`UPDATE wiki_proposals SET auto_meta = ${sql.json({ addedAt: 1, hashes: ["h"] })} WHERE id = ${undone.id}`;
     await saveAutoUndo(undone.id, { logEntry: "x", logEntriesBefore: 0, pages: {} });
     // A started undo is still an applied page.
     expect((await deleteSourceProposalsForDoc(bot, doc.collection, doc.docId)).kept.map((r) => r.id)).toEqual([undone.id]);
@@ -1054,6 +1075,133 @@ describe("the lint self-heal retires a stranded group (F35)", () => {
     expect(lapsed).toBe(true);
     expect(out).toMatchObject({ staled: 0, settled: 0, held: 1 });
     expect(await statuses()).toEqual([["plans/a.mdx", "approved"], ["plans/b.mdx", "draft"]]);
+  });
+});
+
+describe("auto-add: the claim, the hold and the way back", () => {
+  let n = 0;
+  async function seed(status: WikiProposalStatus, autoMeta: object | null = null, over: Partial<InsertWikiProposalParams> = {}) {
+    const row = (await insertWikiProposal(makeProposal({ topicKey: `auto-add-${++n}`, kind: "source", mode: "create", status, ...over })))!;
+    if (autoMeta) await getDb()`UPDATE wiki_proposals SET auto_meta = ${getDb().json(autoMeta as any)} WHERE id = ${row.id}`;
+    return row.id;
+  }
+  const get = async (id: string) => (await getWikiProposalById(id))!;
+
+  test("the claim marks the row in one step, drops an old hold, and only takes a new, ungrouped source draft", async () => {
+    const id = await seed("draft", { held: { reason: "r", at: 1 } });
+    expect(await claimAutoAdd(id, 1_800_000_000_123)).toMatchObject({ id, status: "approved", autoMeta: { addedAt: 1_800_000_000_123, hashes: [] }, autoHeld: null });
+    expect(await claimAutoAdd(id, 2)).toBeNull();
+    for (const [status, over] of [["approved", {}], ["rejected", {}], ["draft", { mode: "update" }], ["draft", { kind: "concept" }], ["draft", { groupKey: "g" }], ["draft", { wikiName: "w" }]] as const) {
+      const other = await seed(status, null, over);
+      expect(await claimAutoAdd(other, 2)).toBeNull();
+      expect(await get(other)).toMatchObject({ status, autoMeta: null });
+    }
+  });
+
+  test("two claims at once: one wins", async () => {
+    const id = await seed("draft");
+    const won = (await Promise.all([claimAutoAdd(id, 1), claimAutoAdd(id, 2)])).filter(Boolean);
+    expect(won).toHaveLength(1);
+  });
+
+  test("a hold is kept on a draft only, and an approve by hand of a held draft is not marked as auto-added", async () => {
+    const id = await seed("draft");
+    expect(await holdAutoAdd(id, "why", 1_800_000_000_123)).toBe(true);
+    expect(await get(id)).toMatchObject({ status: "draft", autoMeta: null, autoHeld: { reason: "why", at: 1_800_000_000_123 } });
+    expect(await saveAutoPageHash(id, "h")).toBe(false);
+    for (const status of ["approved", "applied", "rejected"] as const) {
+      const other = await seed(status, { addedAt: 5, hashes: ["h"] });
+      expect(await holdAutoAdd(other, "why", 1)).toBe(false);
+      expect((await get(other)).autoMeta).toEqual({ addedAt: 5, hashes: ["h"] });
+    }
+  });
+
+  test("a claim is given back only by the run that holds it", async () => {
+    const id = await seed("approved", { addedAt: 1_800_000_000_123, hashes: ["h"] });
+    expect(await releaseAutoAdd(id, 1_800_000_000_122, "why", 9)).toBe(false);
+    expect(await get(id)).toMatchObject({ status: "approved", autoMeta: { hashes: ["h"] } });
+    expect(await releaseAutoAdd(id, 1_800_000_000_123, "why", 9)).toBe(true);
+    expect(await get(id)).toMatchObject({ status: "draft", resolvedAt: null, autoMeta: null, autoHeld: { reason: "why", at: 9 } });
+    const click = await seed("approved");
+    expect(await releaseAutoAdd(click, 1, "why", 9)).toBe(false);
+    const applied = await seed("applied", { addedAt: 1, hashes: ["h"] });
+    expect(await releaseAutoAdd(applied, 1, "why", 9)).toBe(false);
+  });
+
+  test("a run whose claim was taken over saves no hash, and so writes no page", async () => {
+    const id = await seed("approved", { addedAt: 100, hashes: [] });
+    const { botName } = await get(id);
+    await takeStrandedAutoAdd(botName, 1_800_000_000_123, 500);
+    expect(await saveAutoPageHash(id, "late", 100)).toBe(false);
+    expect(await saveAutoPageHash(id, "h", 1_800_000_000_123)).toBe(true);
+    expect((await get(id)).autoMeta!.hashes).toEqual(["h"]);
+  });
+
+  test("a person's Approve drops the mark an earlier auto-add left on the draft", async () => {
+    const id = await seed("draft");
+    await claimAutoAdd(id, 100);
+    await revertWikiProposalToDraft(id);
+    expect(await approveWikiProposal(id)).toMatchObject({ status: "approved", autoMeta: null, autoHeld: null });
+    expect(await takeStrandedAutoAdd((await get(id)).botName, 1_800_000_000_123, 500)).toBeNull();
+  });
+
+  test("Approve clears what auto-add held the draft for", async () => {
+    const id = await seed("draft", { held: { reason: "r", at: 1 } });
+    expect(await approveWikiProposal(id)).toMatchObject({ status: "approved", autoHeld: null });
+    expect((await get(id)).autoHeld).toBeNull();
+    expect(await approveWikiProposal(id)).toBeNull();
+  });
+
+  test("Approve that cannot clear the mark leaves the draft as it was", async () => {
+    const id = await seed("draft", { addedAt: 1, hashes: ["h"] });
+    await getDb().unsafe("ALTER TABLE wiki_proposals ADD CONSTRAINT keep_mark CHECK (auto_meta IS NOT NULL) NOT VALID");
+    try {
+      expect(await approveWikiProposal(id).catch(() => "threw")).toBe("threw");
+      expect(await get(id)).toMatchObject({ status: "draft", autoMeta: { addedAt: 1 } });
+    } finally {
+      await getDb().unsafe("ALTER TABLE wiki_proposals DROP CONSTRAINT keep_mark");
+    }
+  });
+
+  test("Approve works on a database without migration 101", async () => {
+    const id = await seed("draft");
+    await getDb().unsafe("ALTER TABLE wiki_proposals DROP COLUMN auto_meta");
+    try {
+      await replaceTestDbPool(); // the open connections hold plans with the column
+      expect(await approveWikiProposal(id)).toMatchObject({ id, status: "approved" });
+    } finally {
+      await getDb().unsafe("ALTER TABLE wiki_proposals ADD COLUMN IF NOT EXISTS auto_meta JSONB");
+      await replaceTestDbPool();
+    }
+  });
+
+  test("only a row this bot's auto-add claimed long enough ago is taken over, once, with its hashes", async () => {
+    const old = await seed("approved", { addedAt: 100, hashes: ["h1", "h2"] });
+    await seed("approved", { addedAt: 500, hashes: [] }); // too young
+    await seed("approved"); // a person's click
+    await seed("draft", { held: { reason: "r", at: 1 } });
+    await seed("applied", { addedAt: 100, hashes: ["h"] });
+    await seed("approved", { addedAt: 100, hashes: [] }, { botName: "otherbot" });
+    await seed("approved", { addedAt: 100, hashes: [] }, { wikiName: "w" });
+    const { botName } = await get(old);
+    const taken = await Promise.all([takeStrandedAutoAdd(botName, 1_800_000_000_123, 500), takeStrandedAutoAdd(botName, 1_800_000_000_124, 500)]);
+    expect(taken.filter(Boolean)).toHaveLength(1);
+    expect(taken.find(Boolean)).toMatchObject({ id: old, status: "approved", autoMeta: { hashes: ["h1", "h2"] } });
+    expect((await get(old)).autoMeta!.addedAt).toBeGreaterThanOrEqual(1_800_000_000_123);
+    expect(await takeStrandedAutoAdd(botName, 1_800_000_000_125, 500)).toBeNull();
+  });
+
+  test("the other rows: every source row of the bot, and live rows of any kind", async () => {
+    const me = await seed("draft");
+    const { botName } = await get(me);
+    for (const status of ["draft", "approved", "applied", "rejected", "stale", "error"] as const) await seed(status, null, { targetPath: `sources/${status}.mdx` });
+    await seed("draft", null, { kind: "concept", targetPath: "concepts/live.md" });
+    await seed("applied", null, { kind: "concept", targetPath: "concepts/done.md" });
+    await seed("draft", null, { botName: "otherbot", targetPath: "sources/other-bot.mdx" });
+    await seed("draft", null, { wikiName: "w", targetPath: "sources/other-wiki.mdx" });
+    const rows = await listOtherRowsForAutoAdd(botName, me);
+    expect(rows.map((r) => r.targetPath).sort()).toEqual(["concepts/live.md", ...["applied", "approved", "draft", "error", "rejected", "stale"].map((s) => `sources/${s}.mdx`)]);
+    expect(rows[0]!.sourceDocs).toEqual((await get(me)).sourceDocs);
   });
 });
 

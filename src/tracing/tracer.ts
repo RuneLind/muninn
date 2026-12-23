@@ -31,6 +31,8 @@ interface TracerOpts {
   platform?: string;
   traceId?: string;   // for child tracers (background tasks)
   parentId?: string;
+  /** When the traced work began (epoch ms), for a trace opened after the fact. */
+  startedAt?: number;
 }
 
 interface SpanEntry {
@@ -57,6 +59,8 @@ export class Tracer {
   private spans = new Map<string, SpanEntry>();
   private opts: TracerOpts;
   private enabled: boolean;
+  /** How long the work had run when this tracer was made. */
+  private headStartMs: number;
   // Resolves when the root span's INSERT has landed. finish()/error() chain the
   // root UPDATE on it so it can't race ahead of the INSERT.
   private rootInsertPromise: Promise<unknown> = Promise.resolve();
@@ -66,6 +70,9 @@ export class Tracer {
     this.name = name;
     this.opts = opts;
     this.enabled = isTracingEnabled();
+    const now = Date.now();
+    const startedAt = opts.startedAt ?? now;
+    this.headStartMs = now - startedAt;
     this.traceId = opts.traceId ?? crypto.randomUUID();
     this.rootSpanId = crypto.randomUUID();
 
@@ -80,7 +87,7 @@ export class Tracer {
         userId: opts.userId,
         username: opts.username,
         platform: opts.platform,
-        startedAt: new Date(),
+        startedAt: new Date(startedAt),
       });
       // Standalone catch: keeps a never-finished trace from leaking an unhandled
       // rejection. Deliberate tradeoff: if finish() also runs, an insert failure
@@ -283,7 +290,7 @@ export class Tracer {
 
   // Backward compat — delegates to Timing
   totalMs(): number {
-    return this.timing.totalMs();
+    return this.headStartMs + this.timing.totalMs();
   }
 
   summary(): Record<string, number> {

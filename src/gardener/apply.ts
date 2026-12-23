@@ -34,8 +34,8 @@ import { buildIndexEntry, buildSeeAlsoEdit, insertIndexLine, selectWirablePages 
 import { parseFrontmatter, wikiPageStem } from "../wiki/store.ts";
 import { findStemTwin, stemCollisionMessage } from "./source-drafter.ts";
 import { stripFrontmatter } from "../wiki/render.ts";
-import { runWikiWriteExclusive } from "../wiki/queue.ts";
-import type { CommitWikiResult } from "../wiki/commit.ts";
+import { runWikiWriteExclusive, runWikiWriteLocked } from "../wiki/queue.ts";
+import { committedPage, type CommitWikiResult } from "../wiki/commit.ts";
 import {
   isReadonlyWikiRoot,
   isWikiReadonly,
@@ -105,6 +105,9 @@ export interface ApplyDeps {
    * bot-wiki applies are byte-identical. Empty array ⇒ no reindex.
    */
   reindexCollections?: string[];
+  /** Refuse a page that is not on disk. Set by auto-add when it finishes a
+   *  half-done row, never for a person's Approve. */
+  onlyIfPageExists?: boolean;
   /**
    * Commit the just-written wiki files into their git repo (the page + log.md +
    * wired index/backlinks). Optional — absent in tests that don't exercise the
@@ -194,6 +197,7 @@ export function commitMessageFor(proposal: WikiProposal): string {
   if (proposal.kind === "lint") return `[lint] fix: ${proposal.targetPath}`;
   if (proposal.kind === "stale-check") return `[stale-check] fix: ${proposal.targetPath}`;
   const writer = proposal.kind === "source" ? "source-drafter" : "gardener";
+  if (proposal.autoMeta) return `[${writer}] add without review: ${proposal.targetPath}`;
   const verb = proposal.kind === "source" ? "draft" : "apply";
   return `[${writer}] ${verb}: ${proposal.targetPath}`;
 }
@@ -406,7 +410,7 @@ export async function applyWikiProposal(
 
   // A holder, not a `let` — TS narrows a closure-assigned local to `null`.
   const tail: { commit?: () => Promise<CommitWikiResult | undefined> } = {};
-  const outcome = await runWikiWriteExclusive(deps.wikiDir, () =>
+  const outcome = await runWikiWriteLocked(deps.wikiDir, "gardener-apply", () =>
     applyInner(proposal, deps, (commit) => {
       tail.commit = commit;
     }),
@@ -1014,6 +1018,20 @@ async function checkBeforeWrite(
   const { finalContent } = contained;
   const current = await deps.readFile(absTarget);
 
+  // 2a for a page added with no click: any content muninn recorded is its own,
+  // so a «See also» line added since, or a link that no longer resolves, does not
+  // make a half-done page look like someone else's.
+  if (current !== null && proposal.autoMeta?.hashes.includes(sha256(current))) {
+    return { step: "noop", absTarget, finalContent: current };
+  }
+  // Auto-add finishing a half-done row: the page was recorded as written and is
+  // not there. It never was, or someone moved or deleted it. Which one cannot be
+  // known, so only a person's click writes it.
+  if (current === null && deps.onlyIfPageExists) {
+    const reason = `Muninn stopped while it added the page, and ${proposal.targetPath} is not there now. It was never written, or someone has moved or deleted it. Approve writes it again`;
+    return { step: "refuse", outcome: { outcome: "error", reason } };
+  }
+
   // 2a and 2b — see `judgeAgainstDisk`.
   const judged = judgeAgainstDisk(proposal, finalContent, current);
   if (judged.step === "refuse") return judged;
@@ -1130,6 +1148,12 @@ async function applyInner(
       log.warn("Wiki-gardener apply: cache refresh failed: {error}", { error: errMsg(err) });
     }
     reindexUnion(deps, proposal.targetPath, modified);
+    // Nobody is there to see what a stopped run left out, so this one also logs
+    // the page and commits what the first one edited.
+    if (proposal.autoMeta) {
+      await logOnce(proposal, deps);
+      for (const rel of await linkedByStoppedRun(proposal, deps)) modified.add(rel);
+    }
     // Commit is the last step, and runs OUTSIDE the write section (see
     // `applyWikiProposal`) — a re-run that changed nothing on disk stages an
     // empty diff and the helper skips the commit quietly.
@@ -1153,8 +1177,7 @@ async function applyInner(
   //    single-row route keeps this degrade: its re-run is a no-op (2a) that
   //    logs nothing, so a row left live here would never be logged either.
   if (!opts.skipLog) try {
-    const entry = `## [${todayOslo(deps.now())}] ${proposal.mode} | ${draftTitle(proposal)}\n- via ${logWriterFor(proposal)}, ${proposal.sourceDocs.length} sources`;
-    await appendWikiLogEntry(path.join(deps.wikiDir, WIKI_LOG_FILE), entry, deps);
+    await appendWikiLogEntry(path.join(deps.wikiDir, WIKI_LOG_FILE), logEntryFor(proposal, deps.now()), deps);
   } catch (err) {
     log.warn("Wiki-gardener apply: log.md update failed for {path}: {error}", {
       path: proposal.targetPath,
@@ -1186,6 +1209,42 @@ async function applyInner(
   deferCommit(() => commitApply(proposal, deps, modified), commitPaths(proposal, modified));
 
   return { outcome: "applied", writtenPath: proposal.targetPath };
+}
+
+function logEntryFor(proposal: WikiProposal, now: number): string {
+  // Auto-add names its source, so that `logOnce` can tell this entry from that of
+  // an earlier page with the same title.
+  const doc = proposal.sourceDocs[0];
+  const how = proposal.autoMeta && doc ? `added without review from ${doc.collection}/${doc.docId}` : `${proposal.sourceDocs.length} sources`;
+  return `## [${todayOslo(now)}] ${proposal.mode} | ${draftTitle(proposal)}\n- via ${logWriterFor(proposal)}, ${how}`;
+}
+
+/** The pages a stopped run may have linked and not committed: the link is on disk
+ *  (`wire.ts`'s own test) and not in the last commit. A link someone else wrote
+ *  since counts too. They are committed whole, as after any apply. */
+async function linkedByStoppedRun(proposal: WikiProposal, deps: ApplyDeps): Promise<string[]> {
+  const index = await deps.getWikiIndex();
+  const link = `[[${draftTitle(proposal).trim()}]]`;
+  const related = selectWirablePages(proposal.relatedPages, index, proposal.targetPath).map(({ page }) => page.relPath);
+  const out: string[] = [];
+  for (const rel of ["index.md", ...related]) {
+    if (!(await deps.readFile(path.join(deps.wikiDir, rel)))?.includes(link)) continue;
+    if (!(await committedPage(deps.wikiDir, rel))?.includes(link)) out.push(rel);
+  }
+  return out;
+}
+
+/** The log entry of a page a stopped run wrote, unless it is there. The date is
+ *  left out of the comparison: that run may have been yesterday's. */
+async function logOnce(proposal: WikiProposal, deps: ApplyDeps): Promise<void> {
+  const logPath = path.join(deps.wikiDir, WIKI_LOG_FILE);
+  const entry = logEntryFor(proposal, deps.now());
+  const undated = entry.slice(entry.indexOf("]"));
+  try {
+    if (!`${await deps.readFile(logPath)}\n`.includes(`${undated}\n`)) await appendWikiLogEntry(logPath, entry, deps);
+  } catch (err) {
+    log.warn("Wiki-gardener apply: log.md update failed for {path}: {error}", { path: proposal.targetPath, error: errMsg(err) });
+  }
 }
 
 /** Why the page must not be written, or null once its hash is saved. */

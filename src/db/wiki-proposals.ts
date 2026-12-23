@@ -109,6 +109,13 @@ export interface AutoUndo {
    *  page. So a missing page is one undo removed only while this is set. */
   removing?: boolean;
 }
+
+/** Why a draft that could have been added with no click waits in the queue
+ *  (`auto_meta.held`, `src/gardener/auto-add.ts`). Such a row has no `addedAt`. */
+export interface AutoHeld {
+  reason: string;
+  at: number;
+}
 export type WikiProposalMode = "create" | "update";
 export type WikiProposalStatus =
   | "draft"
@@ -144,6 +151,7 @@ export interface WikiProposal {
   staleMeta?: StaleCheckMeta | null;
   /** NULL (or absent) unless the page was added with no click. */
   autoMeta?: AutoMeta | null;
+  autoHeld?: AutoHeld | null;
   kind: WikiProposalKind;
   mode: WikiProposalMode;
   targetPath: string;
@@ -357,15 +365,20 @@ export async function countDraftWikiProposalsByWiki(wikiName: string): Promise<n
  * CAS the given proposal `draft → approved`. Mirrors the dev_runs claim pattern:
  * the `WHERE … AND status = 'draft'` predicate makes concurrent approvers race
  * cleanly — exactly one wins the row, the loser gets `null` (surfaced as 409).
+ * What auto-add wrote on the draft goes: from here it is a person's.
  */
 export async function approveWikiProposal(id: string): Promise<WikiProposal | null> {
-  const sql = getDb();
-  const [row] = await sql`
-    UPDATE wiki_proposals SET status = 'approved'
-    WHERE id = ${id} AND status = 'draft'
-    RETURNING *
-  `;
-  return row ? mapRow(row) : null;
+  return getDb().begin(async (sql) => {
+    const [row] = await sql`
+      UPDATE wiki_proposals SET status = 'approved'
+      WHERE id = ${id} AND status = 'draft'
+      RETURNING *
+    `;
+    if (!row?.auto_meta) return row ? mapRow(row) : null;
+    // Only when it is set, so that Approve does not need migration 101.
+    const [cleared] = await sql`UPDATE wiki_proposals SET auto_meta = NULL WHERE id = ${id} RETURNING *`;
+    return mapRow(cleared!);
+  });
 }
 
 /** CAS `draft → rejected` (+ resolved_at). A lost race returns `null` (409). */
@@ -1105,20 +1118,96 @@ export async function supersedeStaleCheckGroup(params: {
   });
 }
 
+/** One other row, as far as auto-add's holds need it. */
+export type OtherProposalRow = Pick<WikiProposal, "kind" | "status" | "targetPath" | "sourceDocs">;
+
+/** The bot's other rows that can hold a draft back: every `source` row, whatever
+ *  its status, and every live row. */
+export async function listOtherRowsForAutoAdd(botName: string, excludeId: string): Promise<OtherProposalRow[]> {
+  const sql = getDb();
+  const rows = await sql`
+    SELECT kind, status, target_path, source_docs FROM wiki_proposals
+    WHERE bot_name = ${botName} AND wiki_name IS NULL AND id <> ${excludeId}
+      AND (kind = 'source' OR status IN ('draft', 'approved'))
+    ORDER BY created_at DESC
+  `;
+  return rows.map((r) => ({
+    kind: r.kind as WikiProposalKind,
+    status: r.status as WikiProposalStatus,
+    targetPath: r.target_path as string,
+    sourceDocs: Array.isArray(r.source_docs) ? r.source_docs : [],
+  }));
+}
+
+/** CAS `draft → approved` with no click: the claim and the mark are one
+ *  statement, so an `approved` row with no mark is always a person's. */
+export async function claimAutoAdd(id: string, addedAt: number): Promise<WikiProposal | null> {
+  const sql = getDb();
+  const [row] = await sql`
+    UPDATE wiki_proposals SET status = 'approved', auto_meta = ${sql.json({ addedAt, hashes: [] })}
+    WHERE id = ${id} AND status = 'draft' AND kind = 'source' AND mode = 'create'
+      AND group_key IS NULL AND wiki_name IS NULL
+    RETURNING *
+  `;
+  return row ? mapRow(row) : null;
+}
+
+/** Take over the oldest row auto-add claimed before `before` and never settled.
+ *  Its time is renewed in the same statement, so two processes never take one row. */
+export async function takeStrandedAutoAdd(botName: string, now: number, before: number): Promise<WikiProposal | null> {
+  const sql = getDb();
+  const [row] = await sql`
+    UPDATE wiki_proposals SET auto_meta = jsonb_set(auto_meta, '{addedAt}', to_jsonb(${now}::bigint))
+    WHERE id = (
+      SELECT id FROM wiki_proposals
+      WHERE bot_name = ${botName} AND wiki_name IS NULL AND status = 'approved'
+        AND (auto_meta->>'addedAt')::numeric < ${before}
+      ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED
+    )
+    RETURNING *
+  `;
+  return row ? mapRow(row) : null;
+}
+
+/** Say on a draft why it was not added. False when it is no longer a draft. */
+export async function holdAutoAdd(id: string, reason: string, at: number): Promise<boolean> {
+  const sql = getDb();
+  const rows = await sql`
+    UPDATE wiki_proposals SET auto_meta = ${sql.json({ held: { reason, at } })}
+    WHERE id = ${id} AND status = 'draft'
+    RETURNING id
+  `;
+  return rows.length > 0;
+}
+
+/** CAS `approved → draft` for the claim made at `addedAt`: the mark goes and the
+ *  reason stays. False when another run holds or has settled the row. */
+export async function releaseAutoAdd(id: string, addedAt: number, reason: string, at: number): Promise<boolean> {
+  const sql = getDb();
+  const rows = await sql`
+    UPDATE wiki_proposals SET status = 'draft', auto_meta = ${sql.json({ held: { reason, at } })}
+    WHERE id = ${id} AND status = 'approved' AND (auto_meta->>'addedAt')::numeric = ${addedAt}
+    RETURNING id
+  `;
+  return rows.length > 0;
+}
+
 /**
  * Record the content muninn is about to write as the page of a row added with no
  * click. Call it BEFORE the write: a stop in between then leaves a hash with no
  * page, never a page no undo will touch. False when the row is not a marked,
  * claimed `create`, so the caller must not write: an update's page existed
- * before muninn, and undo must never delete it.
+ * before muninn, and undo must never delete it. With `addedAt`, false too when
+ * another run has taken the claim over.
  */
-export async function saveAutoPageHash(id: string, hash: string): Promise<boolean> {
+export async function saveAutoPageHash(id: string, hash: string, addedAt?: number): Promise<boolean> {
   const sql = getDb();
   const rows = await sql`
     UPDATE wiki_proposals
     SET auto_meta = jsonb_set(auto_meta, '{hashes}',
       (COALESCE(auto_meta->'hashes', '[]'::jsonb) - ${hash}::text) || to_jsonb(${hash}::text))
     WHERE id = ${id} AND status = 'approved' AND mode = 'create' AND auto_meta ? 'addedAt'
+      ${addedAt === undefined ? sql`` : sql`AND (auto_meta->>'addedAt')::numeric = ${addedAt}`}
     RETURNING id
   `;
   return rows.length > 0;
@@ -1186,6 +1275,7 @@ function mapRow(r: Record<string, any>): WikiProposal {
     lintMeta: (r.lint_meta ?? null) as LintMeta | null,
     staleMeta: r.stale_meta && typeof r.stale_meta.changed === "string" && Array.isArray(r.stale_meta.edits) ? (r.stale_meta as StaleCheckMeta) : null,
     autoMeta: mapAutoMeta(r.auto_meta),
+    autoHeld: typeof r.auto_meta?.held?.reason === "string" ? (r.auto_meta.held as AutoHeld) : null,
     kind: r.kind as WikiProposalKind,
     mode: r.mode as WikiProposalMode,
     targetPath: r.target_path,
@@ -1235,6 +1325,9 @@ export interface DeletedSourceProposal {
  * provenance of a wiki page that still exists on disk, and deleting the row would only
  * turn that page's source into an unexplained gap in the coverage view.
  *
+ * An `approved` row with a page hash is kept and reported the same way: auto-add is
+ * writing that page, or was stopped there, and only the row can finish or undo it.
+ *
  * An UNDONE row stays too, in neither list: a page Rune took out again must wait for
  * a review when the same video is captured once more, and this row is what says so.
  *
@@ -1255,13 +1348,14 @@ export async function deleteSourceProposalsForDoc(
     targetPath: r.target_path as string,
     status: r.status as WikiProposalStatus,
   });
+  const halfAdded = sql`(status = 'approved' AND COALESCE(jsonb_array_length(auto_meta->'hashes'), 0) > 0)`;
   const kept = await sql`
     SELECT id, target_path, status FROM wiki_proposals
-    WHERE bot_name = ${botName} AND status = 'applied' AND ${sourceProposalsForDoc(collection, docId)}
+    WHERE bot_name = ${botName} AND (status = 'applied' OR ${halfAdded}) AND ${sourceProposalsForDoc(collection, docId)}
   `;
   const deleted = await sql`
     DELETE FROM wiki_proposals
-    WHERE bot_name = ${botName} AND status <> 'applied' AND ${sourceProposalsForDoc(collection, docId)}
+    WHERE bot_name = ${botName} AND status <> 'applied' AND NOT ${halfAdded} AND ${sourceProposalsForDoc(collection, docId)}
       AND (auto_meta->'undo'->'finishedAt') IS NULL
     RETURNING id, target_path, status
   `;
