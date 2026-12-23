@@ -107,6 +107,10 @@ describe("a row", () => {
     ])[0]!;
     expect([row.failed, row.failedStep, row.runs]).toEqual([1, 2, 3]);
   });
+  test("a lost answer counts as a failed step, a mail check whose second try answered does not", () => {
+    const steps = (name: string) => ledgerRows([run({ name, attributes: { modelCalls: 1, modelErrors: 1 } })])[0]!.failedStep;
+    expect(["watcher:x", "watcher:anthropic", "watcher:email"].map(steps)).toEqual([1, 1, 0]);
+  });
   test("a run that is not finished is not counted as one with a failed step", () => {
     const row = ledgerRows([run({ durationMs: null, spans: [span({ id: "s", above: ["run"], status: "error", error: "invented" })] })])[0]!;
     expect([row.unfinished, row.failedStep]).toEqual([1, 0]);
@@ -124,7 +128,7 @@ describe("a row", () => {
     expect(chat.partlyPricedRuns).toBe(0);
   });
 
-  test("a priced run with a failed call says so too: that call reports nothing", () => {
+  test("a priced run with a failed call says so too: that call may have reported nothing", () => {
     const row = ledgerRows([
       run({ attributes: { modelCalls: 1, modelErrors: 1 }, spans: [span({ inputTokens: 10, costUsd: 1 })] }),
       run({ attributes: { modelCalls: 1 }, spans: [span({ inputTokens: 10, costUsd: 1 })] }),

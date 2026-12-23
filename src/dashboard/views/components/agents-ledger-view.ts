@@ -89,7 +89,7 @@ function costNotes(row: LedgerRow): string {
   if (row.costUsd === null) return small([row.tokens !== null ? "no price reported" : row.priceableRuns > 0 && "no usage recorded"]);
   return small([
     row.pricedRuns < row.priceableRuns && `${row.pricedRuns} of ${plural(row.priceableRuns, "run")}`,
-    row.partlyPricedRuns > 0 && "some calls without a price",
+    row.partlyPricedRuns > 0 && "some calls may have no price",
   ]);
 }
 
@@ -133,11 +133,11 @@ function notes(ledger: AgentsLedger, bot: string): string {
     `Runs from ${at(ledger.from)} to ${at(ledger.countedAt)}` +
       (held < ledger.days - 0.5 ? `: muninn holds ${held.toFixed(1)} days of runs, not ${ledger.days}.` : "."),
   ];
-  if (ledger.sleepMeasured === null) lines.push("No watcher ran, so nothing here says whether sleep was measured. A run that sleep made fail may count as failed.");
-  if (ledger.sleepMeasured === false) {
-    lines.push(ledger.sleepMeasuredFrom === null
-      ? "Sleep is not measured in these runs yet, so a run that sleep made fail counts as failed."
-      : `Sleep is measured from ${at(ledger.sleepMeasuredFrom)}. Before that, a run that sleep made fail counts as failed.`);
+  if (ledger.sleepDoubt) {
+    const { until } = ledger.sleepDoubt;
+    lines.push(until === null
+      ? "Nothing here shows that sleep was being measured, so sleep may be what made some runs fail."
+      : `The first sign that sleep was being measured is from ${at(until)}. Sleep may be what made some runs before that fail.`);
   }
   const rounds = ledger.failedRounds > 0
     ? `<p>${plural(ledger.failedRounds, "scheduler round")}${bot ? " of all bots" : ""} failed outside a job, in no row here: <a href="/traces">/traces</a> lists them as scheduler_tick.</p>`

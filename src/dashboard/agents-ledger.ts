@@ -26,7 +26,7 @@ export interface LedgerRow {
   /** Failed, with at least one failure no sleep explains. */
   failed: number;
   slept: number;
-  /** Ended ok, with a failed step or a model call it lost the answer of. */
+  /** Ended ok, with a failed step or a model call it may have lost the answer of (`lostACall`). */
   failedStep: number;
   /** Over the finished runs that were not skipped. */
   medianMs: number | null;
@@ -37,7 +37,7 @@ export interface LedgerRow {
   /** Runs with a price, of the finished runs that can have had one. */
   pricedRuns: number;
   priceableRuns: number;
-  /** Priced runs that also made a model call without a price; a failed call reports none. */
+  /** Priced runs with a model call that has no price, or that failed: it may have reported one. */
   partlyPricedRuns: number;
   /** What came out, where the spans say so. */
   output: { count: number; unit: string }[];
@@ -50,11 +50,9 @@ export interface AgentsLedger {
   /** The rows cover the runs from here to `countedAt` (epoch ms). */
   from: number;
   countedAt: number;
-  /** False when some watcher run in the window is from before sleep was measured, null when no
-   *  watcher ran, so nothing dates the other runs. */
-  sleepMeasured: boolean | null;
-  /** Then: the first run it was measured on, null when there is none yet. */
-  sleepMeasuredFrom: number | null;
+  /** Set when some run failed before the first sign that sleep was being measured: then «failed» may
+   *  be sleep's doing. `until` is that sign (epoch ms), null when there is none. */
+  sleepDoubt: { until: number | null } | null;
   failedRounds: number;
   rows: LedgerRow[];
 }
@@ -70,8 +68,8 @@ const tokensOf = (s: LedgerSpan): number | null =>
 
 /**
  * A run's total of one measure. A span's number may or may not include the spans inside it, so each
- * level counts the larger of its own and theirs together: nothing counts twice. Null when no span
- * has the measure.
+ * level counts the larger of its own and theirs together: nothing counts twice. A call that a larger
+ * total leaves out is lost, which no span does today. Null when no span has the measure.
  */
 export function totalOf(spans: readonly LedgerSpan[], measure: (s: LedgerSpan) => number | null): number | null {
   const own = new Map(spans.flatMap((s) => (measure(s) === null ? [] : [[s.id, measure(s)!] as const])));
@@ -96,8 +94,9 @@ function hasUnpricedCall(spans: readonly LedgerSpan[]): boolean {
 
 const isSkipped = (run: LedgerRun) => run.attributes.quietHoursSkipped === true || run.attributes.skippedInFlight === true;
 const hasFailedCall = (run: LedgerRun) => (num(run.attributes.modelErrors) ?? 0) > 0;
-/** The run went on after a failed model call. The mail check's retry makes up for one, so there it
- *  counts only when no call got an answer. X and Anthropic drop the posts they asked about. */
+/** The run may have gone on without an answer it asked for. A mail check asks again and needs one
+ *  answer, so there it counts only when none came. X makes several calls, and of a failed one the
+ *  span does not say if it was asked again. Anthropic makes one, which can fail and report late. */
 const lostACall = (run: LedgerRun) => hasFailedCall(run) && (run.attributes.modelCalls === 0 || ASKS_ONLY_ABOUT_NEW.has(run.name));
 
 export function runState(run: LedgerRun): RunState {
@@ -110,7 +109,7 @@ export function runState(run: LedgerRun): RunState {
   if ((num(a.alertsHeld) ?? 0) > 0) return "held";
   if (failure || lostACall(run)) return "step";
   if (a.mailsFound === 0) return "empty";
-  // Also when the source could not be read: the span does not say. Posts scored too low are an alert found, a silent one.
+  // Also when the source could not be read or the model not be started: the span does not say. Posts scored too low are an alert found, a silent one.
   if (ASKS_ONLY_ABOUT_NEW.has(run.name) && a.modelCalls === 0 && (num(a.alertsFound) ?? 0) === 0) return "empty";
   return "nothing";
 }
@@ -178,13 +177,13 @@ export function ledgerRows(runs: readonly LedgerRun[]): LedgerRow[] {
   return [...groups.values()].map(rowOf).sort((a, b) => b.failed - a.failed || b.runs - a.runs || a.name.localeCompare(b.name));
 }
 
-/** The span records sleep from the same version on as the watcher's name, so the name dates it. */
-function sleepMeasuring(runs: readonly LedgerRun[]): Pick<AgentsLedger, "sleepMeasured" | "sleepMeasuredFrom"> {
-  const watchers = runs.filter((r) => r.name.startsWith("watcher:"));
-  return {
-    sleepMeasured: runs.length > 0 && watchers.length === 0 ? null : watchers.every((r) => watcherNameOf(r.attributes) !== null),
-    sleepMeasuredFrom: watchers.find((r) => watcherNameOf(r.attributes) !== null)?.startedAt ?? null,
-  };
+/** Muninn records sleep from the same version on as the watcher's name, so both are a sign of it. */
+const showsSleepMeasured = (r: LedgerRun) =>
+  watcherNameOf(r.attributes) !== null || [r.tickSleptBeforeMs, ...r.spans.flatMap((s) => [s.sleptMs, s.sleptBeforeMs])].some((v) => num(v) !== null);
+
+function sleepDoubt(runs: readonly LedgerRun[]): AgentsLedger["sleepDoubt"] {
+  const until = runs.find(showsSleepMeasured)?.startedAt ?? null;
+  return runs.some((r) => (until === null || r.startedAt < until) && runState(r) === "failed") ? { until } : null;
 }
 
 export async function assembleAgentsLedger(days: LedgerDays, now = Date.now()): Promise<AgentsLedger> {
@@ -195,7 +194,7 @@ export async function assembleAgentsLedger(days: LedgerDays, now = Date.now()): 
     days,
     from: Math.max(start, oldest ?? now),
     countedAt: now,
-    ...sleepMeasuring(runs),
+    sleepDoubt: sleepDoubt(runs),
     failedRounds,
     rows: ledgerRows(runs),
   };

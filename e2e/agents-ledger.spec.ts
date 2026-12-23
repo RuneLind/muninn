@@ -184,7 +184,7 @@ test("a late answer to an earlier question is not shown", async ({ page }) => {
   const released = new Promise<void>((r) => (release = r));
   await page.route("**/api/agents/ledger?days=14", async (route) => {
     await released;
-    await route.fulfill({ json: { days: 14, from: 0, countedAt: 0, sleepMeasured: true, sleepMeasuredFrom: null, failedRounds: 0, rows: [] } }).catch(() => {});
+    await route.fulfill({ json: { days: 14, from: 0, countedAt: 0, sleepDoubt: null, failedRounds: 0, rows: [] } }).catch(() => {});
   });
   await open(page);
   await expect(page.locator("#agLedgerBody")).toHaveText("Counting…");

@@ -25,7 +25,7 @@ export function agentsLedgerStyles(): string {
     .lg { margin-top: 22px; }
     .lg > summary { cursor: pointer; display: list-item; }
     .lg > summary .zc { text-transform: none; letter-spacing: 0; margin-left: 6px; }
-    #agLedgerBody { outline: none; } /* takes the focus only for what replaces a pressed button */
+    #agLedgerBody { outline: none; } /* focusable for «Try again», whose button goes away */
     .lg-card { background: var(--bg-panel); border: 1px solid var(--border-primary); border-radius: 12px; padding: 12px 16px; }
     .lg-days { display: flex; gap: 6px; margin-bottom: 8px; }
     .lg-days button, .lg-again { font: inherit; font-size: 12px; color: var(--text-soft); background: none; border: 1px solid var(--border-secondary); border-radius: 6px; padding: 3px 10px; cursor: pointer; }

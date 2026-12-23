@@ -9,7 +9,7 @@ const row = (over: Partial<LedgerRow> = {}): LedgerRow => ({
 const NOW = Date.UTC(2026, 0, 20, 12);
 const DAY = 86_400_000;
 const ledger = (over: Partial<AgentsLedger> = {}): AgentsLedger => ({
-  days: 7, from: NOW - 7 * DAY, countedAt: NOW, sleepMeasured: true, sleepMeasuredFrom: NOW - 7 * DAY, failedRounds: 0, rows: [row()], ...over,
+  days: 7, from: NOW - 7 * DAY, countedAt: NOW, sleepDoubt: null, failedRounds: 0, rows: [row()], ...over,
 });
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 const cellsOf = (over: Partial<LedgerRow>) => {
@@ -47,7 +47,7 @@ describe("a row's cells", () => {
   });
   test("a price that does not cover every run or call says so", () => {
     expect(cellsOf({ pricedRuns: 13, priceableRuns: 14 })[6]).toBe("$1.00 13 of 14 runs");
-    expect(cellsOf({ partlyPricedRuns: 1 })[6]).toBe("$1.00 some calls without a price");
+    expect(cellsOf({ partlyPricedRuns: 1 })[6]).toBe("$1.00 some calls may have no price");
     expect(cellsOf({ costUsd: null })[6]).toBe("— no price reported");
     // Its runs can have called a model: the dash is no «nothing».
     expect(cellsOf({ costUsd: null, tokens: null, priceableRuns: 1 })[6]).toBe("— no usage recorded");
@@ -86,16 +86,15 @@ describe("the lines above the table", () => {
   const lines = (over: Partial<AgentsLedger>) => text(ledgerHtml(ledger(over), "", FIRST_SORT).split("<div class=\"lg-scroll\">")[0]!);
   test("a full window says only its dates", () => expect(lines({})).toMatch(/^Runs from .+ to .+\d\.$/));
   test("fewer days than asked", () => expect(lines({ days: 14 })).toEndWith(": muninn holds 7.0 days of runs, not 14."));
-  test("sleep that was not measured, or only from a day on", () => {
-    expect(lines({ sleepMeasured: false, sleepMeasuredFrom: null })).toContain("Sleep is not measured in these runs yet");
-    expect(lines({ sleepMeasured: null, sleepMeasuredFrom: null })).toContain("No watcher ran, so nothing here says whether sleep was measured");
-    for (const sleepMeasured of [null, true]) expect(lines({ sleepMeasured, sleepMeasuredFrom: null })).not.toContain("Sleep is");
-    expect(lines({ sleepMeasured: false, sleepMeasuredFrom: NOW - DAY })).toMatch(/Sleep is measured from .+ Before that/);
+  test("a failure that sleep may explain", () => {
+    expect(lines({ sleepDoubt: { until: null } })).toContain("Nothing here shows that sleep was being measured");
+    expect(lines({ sleepDoubt: { until: NOW - DAY } })).toMatch(/first sign that sleep was being measured is from 19 Jan.+ before that fail\./);
   });
   test("rounds that failed outside a job, which no bot filter narrows", () => {
     expect(lines({ failedRounds: 1 })).toContain("1 scheduler round failed outside a job");
     expect(lines({ failedRounds: 1 })).not.toContain("all bots");
     expect(text(ledgerHtml(ledger({ failedRounds: 2 }), "testbot", FIRST_SORT))).toContain("2 scheduler rounds of all bots failed outside a job");
+    expect(text(ledgerHtml(ledger({ failedRounds: 2 }), "otherbot", FIRST_SORT))).toMatch(/2 scheduler rounds of all bots .+ No runs for otherbot\./);
   });
 });
 
