@@ -32,7 +32,7 @@ export interface QuestionTable {
   before: number;
 }
 
-const BEFORE_HEADERS: ReadonlySet<string> = new Set(["before", "today", "før", "i dag"]);
+export const BEFORE_HEADERS: ReadonlySet<string> = new Set(["before", "today", "før", "i dag"]);
 
 /** A text as the matching of headings and choices reads it. */
 export const plain = (s: string): string => s.normalize("NFC").replace(/\s+/g, " ").trim();

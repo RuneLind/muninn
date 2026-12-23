@@ -3,14 +3,16 @@
  * only. `scripts/wiki-check.ts` runs them; `lintWiki` and `checkPageText` do
  * not, so old pages stay quiet in the wiki's own lint.
  *
- * - `question-table-partial` — a table in a card names some of its answers, not all;
+ * - `question-table-partial` — a table in a card has a column for some of its
+ *   answers, not all, and no column for anything else but the state before;
  * - `question-table-not-drawn` — a table is there for every answer, but the
  *   reader does not draw it: it is inside something else, a heading is not
  *   exactly the choice or is written twice, two columns name the state before,
- *   the answers are rows, or two choices look the same;
+ *   or two choices look the same;
  * - `question-table-late`    — a table comes after the list of answers begins;
  * - `question-table-cells`   — a row has more cells than there are headings;
- * - `question-no-table`      — a card has no table for its answers;
+ * - `question-no-table`      — a card has no table for its answers, or one this
+ *   cannot tell from an ordinary table;
  * - `code-names`             — «In short», «What» or «How» uses a name from the
  *   code. A text test finds them only in part ({@link codeNames}). A name that
  *   is a term in the page's `<Glossary>`, or that is in a `<Fold>`, is not one.
@@ -26,7 +28,7 @@ import { maskLineCodeSpans } from "../format/code-spans.ts";
 import { listItemLines, paragraphLines, parseBlocks } from "../format/markdown-ast.ts";
 import { glossaryTerms } from "../format/glossary.ts";
 import { termPattern } from "../format/glossary-view.ts";
-import { answerListAt, cardTables, hasOverlongRow, plain, readQuestionTable, tableFaults, type CellText } from "../format/question-table.ts";
+import { answerListAt, BEFORE_HEADERS, cardTables, hasOverlongRow, plain, readQuestionTable, tableFaults, type CellText } from "../format/question-table.ts";
 import { eachComponent, parseQuestionPage, type ParsedQuestion } from "../format/question.ts";
 import { readerCellText } from "../web/web-format.ts";
 import { WIKILINK_WITH_LABEL_RE, wikiLinkText } from "./decision-text.ts";
@@ -96,15 +98,20 @@ interface FoundTable {
   inside: string | null;
 }
 
-/** Every table in the card, also those the parser leaves as text: one in a
- *  quote, and one that starts on a list item's own line. */
+/** The components that only put a frame around their text. A table in any other
+ *  one is not read as the answers': many draw it in their own way or give it a
+ *  meaning of their own (`<Chart>`, `<StatusRows>`). */
+const WRAPPERS: ReadonlySet<string> = new Set(["Callout", "ComparisonTable", "Figure", "Fold", "More"]);
+
+/** Every table in the card that is drawn as a table, also those the parser
+ *  leaves as text: one in a quote, and one that starts on a list item's own line. */
 function tablesIn(blocks: readonly Block[], inside: string | null = null): FoundTable[] {
   return blocks.flatMap((b, i): FoundTable[] => {
     switch (b.type) {
       case "table":
         return [{ table: b, inside }];
       case "component":
-        return b.name === "Question" ? [] : tablesIn(b.children, `<${b.name}>`);
+        return WRAPPERS.has(b.name) ? tablesIn(b.children, `<${b.name}>`) : [];
       case "blockquote":
         return tablesIn(parseBlocks(b.lines.join("\n")), "a quote");
       case "ul":
@@ -130,59 +137,49 @@ function tablesInList(list: ListBlock, after: readonly string[]): FoundTable[] {
 }
 
 const OPTION_WORD_RE = /^(?:option|answer|choice|alternative|alternativ|svar|valg)\s+/i;
-/** What sets a choice off from the words after it: `A — Keep`, `A: Keep`, `A (keep)`. */
-const LABEL_AFTER_RE = /^(?:\s+[—–-]\s|[:.)](?=\s|$)|\s*\()/;
-const labels = (long: string, short: string) => short !== "" && long.startsWith(short) && LABEL_AFTER_RE.test(long.slice(short.length));
+/** What sets a choice off from the words after it: `A — Keep`, `A: Keep`. */
+const LABEL_AFTER_RE = /^(?:\s+[—–-]|:)\s/;
+const labels = (long: string, short: string) => long.startsWith(short) && LABEL_AFTER_RE.test(long.slice(short.length));
 
-/** A heading or cell that names the choice without being exactly it: `sure`
- *  for a label or another case, `maybe` for the choice as its first or last
- *  word, which only counts when every answer has one. */
-function nearly(said: string, choice: string): "sure" | "maybe" | null {
-  const bare = said.replace(OPTION_WORD_RE, "");
-  if (bare.toLowerCase() === choice.toLowerCase() || labels(bare, choice) || labels(choice, said)) return "sure";
-  const first = said.startsWith(choice) && !/^[\p{L}\p{N}_-]/u.test(said.slice(choice.length));
-  const last = said.endsWith(choice) && !/[\p{L}\p{N}_-]$/u.test(said.slice(0, -choice.length));
-  return first || last ? "maybe" : null;
+/** A heading that is the choice with a label or in another case, or the short
+ *  form of a labelled choice. */
+function nearly(heading: string, choice: string): boolean {
+  const bare = heading.replace(OPTION_WORD_RE, "");
+  return bare.toLowerCase() === choice.toLowerCase() || labels(bare, choice) || labels(choice, heading);
 }
 
-/** Per choice, its place among `said` (headings, or the first cells of the
- *  rows), or -1; no place is given twice. */
-function placesOf(said: readonly string[], choices: readonly string[], maybe: boolean): number[] {
-  const places = choices.map((c) => said.indexOf(c));
-  for (const want of maybe ? ["sure", "maybe"] : ["sure"]) {
-    choices.forEach((c, i) => {
-      if (places[i] === -1) places[i] = said.findIndex((s, at) => !places.includes(at) && nearly(s, c) === want);
-    });
-  }
-  return places;
+/** Per choice its column, or -1: the heading that is exactly it, else one that
+ *  is {@link nearly} it. No column is given twice. */
+function columnsOf(heads: readonly string[], choices: readonly string[]): number[] {
+  const columns = choices.map((c) => heads.indexOf(c));
+  choices.forEach((c, i) => {
+    if (columns[i] === -1) columns[i] = heads.findIndex((h, at) => !columns.includes(at) && nearly(h, c));
+  });
+  return columns;
 }
 
-/** The table a card's writer meant for its answers, and how it is laid out. */
+/** The table a card's writer meant for its answers, with its column per choice or -1. */
 interface MeantTable extends FoundTable {
-  /** `columns`: every answer has one; `rows`: every answer is a row; `some`: a column for some. */
-  layout: "columns" | "rows" | "some";
-  /** Per choice its column, or -1; all -1 when the answers are rows. */
+  heads: string[];
   columns: number[];
 }
 
+/** The table with a column for every answer: the one the reader stops at, then
+ *  one directly in the card, then one inside something else. With none, a table
+ *  directly in the card with a column for some answers and for nothing else,
+ *  their headings exact: one label alone is as often about something else
+ *  (`Room | A: area | Price`). Null when no table is clearly one of these. */
 function meantTable(found: readonly FoundTable[], choices: readonly string[], text: CellText): MeantTable | null {
   if (choices.length === 0) return null;
-  const read = found.flatMap(({ table, inside }): (MeantTable & { rank: number })[] => {
-    const heads = table.headers.map((h) => plain(text(h)));
-    const all = placesOf(heads, choices, choices.length > 1);
-    const some = placesOf(heads, choices, false);
-    const direct = inside === null ? 0 : 1;
-    if (!all.includes(-1)) {
-      // The table the reader stops at comes first: direct, every heading exact.
-      const exact = choices.every((c, i) => heads[all[i]!] === c);
-      return [{ table, inside, layout: "columns", columns: all, rank: direct === 0 && exact ? 0 : 1 + direct }];
-    }
-    if (!placesOf(table.rows.map((r) => plain(text(r[0] ?? ""))), choices, false).includes(-1)) {
-      return [{ table, inside, layout: "rows", columns: choices.map(() => -1), rank: 3 + direct }];
-    }
-    return some.some((c) => c >= 0) ? [{ table, inside, layout: "some", columns: some, rank: 5 + direct }] : [];
+  const read = found.map((t): MeantTable => {
+    const heads = t.table.headers.map((h) => plain(text(h)));
+    return { ...t, heads, columns: columnsOf(heads, choices) };
   });
-  return read.sort((a, b) => a.rank - b.rank)[0] ?? null;
+  const direct = read.filter((t) => t.inside === null);
+  const every = (t: MeantTable) => !t.columns.includes(-1);
+  const onlyAnswers = ({ heads, columns }: MeantTable) =>
+    columns.some((c) => c >= 0) && heads.every((h, i) => choices.includes(h) || (i === 0 ? !choices.some((c) => nearly(h, c)) : BEFORE_HEADERS.has(h.toLowerCase())));
+  return direct.find((t) => choices.every((c) => t.heads.includes(c))) ?? direct.find(every) ?? read.find(every) ?? direct.find(onlyAnswers) ?? null;
 }
 
 /** An open card's findings. A closed one is answered, so nobody writes a table
@@ -209,22 +206,20 @@ function cardFindings(card: WrittenCard): { check: WritingCheck; message: string
       `${name}: its choices «${q.choices[shown.indexOf(shown[alike]!)]}» and «${q.choices[alike]}» look the same on the page, so the reader cannot tell their columns apart and draws no table as boxes: give each answer its own wording`,
     );
   } else if (meant) {
-    const heads = meant.table.headers.map((h) => plain(text(h)));
-    const inexact = q.choices.flatMap((c, i) => (meant.columns[i] !== -1 && heads[meant.columns[i]!] !== shown[i] ? [`«${c}», not «${heads[meant.columns[i]!]}»`] : []));
-    const why: string[] = [];
-    if (meant.inside !== null) why.push(`it is inside ${meant.inside}, and must stand directly in the card${list >= 0 ? ", above the list of answers" : ""}`);
-    if (inexact.length > 0) why.push(`a heading must be exactly the choice: write ${inexact.join("; ")}`);
-    if (meant.layout === "some") {
-      const missing = q.choices.filter((_, i) => meant.columns[i] === -1);
+    const { heads, columns } = meant;
+    const missing = q.choices.filter((_, i) => columns[i] === -1);
+    if (missing.length > 0) {
       push(
         "question-table-partial",
-        `${name} has a table with a column for some of its answers, but none for ${missing.join(", ")}, so the reader does not draw it as boxes: give each answer a column headed by its choice (${q.choices.join(", ")})${why.map((w) => `. Also, ${w}`).join("")}`,
+        `${name} has a table with a column for some of its answers, but none for ${missing.join(", ")}, so the reader does not draw it as boxes: give each answer a column headed by its choice (${q.choices.join(", ")})`,
       );
-    } else if (meant.layout === "rows") {
-      push("question-table-not-drawn", `${name} has its answers as rows in a table, so the reader does not draw it as boxes: turn it round, with one column per answer, headed ${q.choices.join(", ")}${why.map((w) => `. Also, ${w}`).join("")}`);
     } else {
+      const why: string[] = [];
+      if (meant.inside !== null) why.push(`it is inside ${meant.inside}, and must stand directly in the card${list >= 0 ? ", above the list of answers" : ""}`);
+      const inexact = q.choices.flatMap((c, i) => (heads[columns[i]!] === shown[i] ? [] : [`«${c}», not «${heads[columns[i]!]}»`]));
+      if (inexact.length > 0) why.push(`a heading must be exactly the choice: write ${inexact.join("; ")}`);
       // Read with the headings put right, so a second fault is said at once.
-      const right = { ...meant.table, headers: meant.table.headers.map((h, i) => (meant.columns.includes(i) ? q.choices[meant.columns.indexOf(i)]! : h)) };
+      const right = { ...meant.table, headers: meant.table.headers.map((h, i) => (columns.includes(i) ? q.choices[columns.indexOf(i)]! : h)) };
       const { twice, befores, overlong } = tableFaults(right, q.choices, text);
       for (const h of twice) why.push(`the heading «${h}» is written twice: keep one`);
       if (befores.length > 0) why.push(`${befores.map((h) => `«${h}»`).join(" and ")} name the state before more than once: keep one`);
@@ -249,10 +244,8 @@ function cardFindings(card: WrittenCard): { check: WritingCheck; message: string
     push(
       "question-no-table",
       q.choices.length > 0
-        ? `open ${name} has no table with one column per answer (${q.choices.join(", ")}), so the reader has to picture what each answer leads to. A yes or no with nothing to compare needs none`
-        : found.length > 0
-          ? `open ${name} has a table but no choices=, so the reader cannot tell which columns are answers and draws no boxes. A question that is answered in words needs no choices`
-          : `open ${name} has no table, and no choices= for one to have columns for. A question with nothing to compare, such as a yes or no, needs none`,
+        ? `open ${name} has no table directly in it with one column headed by each answer (${q.choices.join(", ")}), so the reader has to picture what each answer leads to. A yes or no with nothing to compare needs none`
+        : `open ${name} has no choices=, so the reader draws no table in it as one box per answer. A question answered in words, or with nothing to compare, needs no choices and no table`,
     );
   }
   return out;
@@ -385,7 +378,8 @@ const NOT_IN_SHORT: ReadonlySet<string> = new Set(["More", "Fold", "Glossary"]);
 
 /** Whether a name is a term the page's `<Glossary>` explains, read and matched
  *  as the reader's marks are, but against the whole name and also for a term
- *  written in backticks. `load()` is explained by «load». */
+ *  written in backticks. `load()` is explained by «load»,
+ *  and `sister:` by «sister»: the glossary reader cuts a term's last colon. */
 function explainedNames(body: string): (name: string) => boolean {
   if (!body.includes("<Glossary")) return () => false;
   const terms = glossaryTerms(pageGlossaries(body)).map(termPattern);
@@ -393,7 +387,7 @@ function explainedNames(body: string): (name: string) => boolean {
     const n = name.normalize("NFC");
     return terms.some((re) => {
       re.lastIndex = 0;
-      return re.test(n) && /^(?:\(\))?$/.test(n.slice(re.lastIndex));
+      return re.test(n) && /^(?:\(\)|:)?$/.test(n.slice(re.lastIndex));
     });
   };
 }

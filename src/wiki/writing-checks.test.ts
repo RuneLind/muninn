@@ -78,6 +78,8 @@ describe("an answer table the reader does not draw", () => {
     for (const [body, where] of [
       [`<ComparisonTable>\n\n${TABLE}\n\n</ComparisonTable>`, "inside <ComparisonTable>"],
       [`<Fold title="More">\n\n${TABLE}\n\n</Fold>`, "inside <Fold>"],
+      [`<Figure caption="x">\n\n${TABLE}\n\n</Figure>`, "inside <Figure>"],
+      [`<More>\n\n${TABLE}\n\n</More>`, "inside <More>"],
       [`<Fold title="More">\n\n<Callout>\n\n${TABLE}\n\n</Callout>\n\n</Fold>`, "inside <Callout>"],
       [quoted(TABLE), "inside a quote"],
       [`- ${TABLE.replace(/\n/g, "\n  ")}`, "inside a list item"],
@@ -96,7 +98,7 @@ describe("an answer table the reader does not draw", () => {
     const [check, message] = only(table("What | A — Keep | B — Change"), LIST);
     expect(check).toBe("question-table-not-drawn");
     expect(message).toContain("write «A», not «A — Keep»; «B», not «B — Change»");
-    for (const head of ["What | A: Keep | B (change)", "What | Option A | Option B", "What | A. | B.", "What | A week | B week", "What | A | B — Change"]) {
+    for (const head of ["What | A: Keep | B – change", "What | Option A | Option B", "What | a | b", "What | A | B — Change"]) {
       expect(only(table(head), LIST)[0]).toBe("question-table-not-drawn");
     }
     expect(only(table("What | A | B — Change"), LIST)[1]).not.toContain("«A»");
@@ -106,30 +108,61 @@ describe("an answer table the reader does not draw", () => {
     // The longer answer keeps its own heading.
     expect(words("Keep|Keep later", "What | Keep: now | Keep later: x")[0]!.message).toContain("write «Keep», not «Keep: now»; «Keep later», not «Keep later: x»");
   });
-  test("a label counts for one answer alone, a word that only fits does not", () => {
-    const three = (head: string, choices = "A|B|C") => run(card(table(head), LIST).replace('"A|B"', `"${choices}"`));
-    for (const said of ["A — Keep", "A: Keep", "A. Keep", "A (keep)", "Option A"]) {
-      const found = three(`What | ${said}`);
-      expect(found.map((f) => f.check)).toEqual(["question-table-partial"]);
-      expect(found[0]!.message).toContain(`write «A», not «${said}»`);
+  /** The checks for a card with these choices and a table with this heading and these rows. */
+  const given = (choices: string, head: string, ...rows: string[]) => run(card(table(head, ...rows), "text").replace('"A|B"', `"${choices}"`));
+  test("a label counts only when every answer has one, or its exact heading", () => {
+    for (const said of ["A — Keep", "A: Keep", "Option A", "a"]) {
+      for (const head of [`What | ${said}`, `What | ${said} | B`, `What | A | ${said} later`]) expect([head, given("A|B|C", head).map((f) => f.check)]).toEqual([head, ["question-no-table"]]);
     }
-    for (const said of ["A week", "Plan A", "A-frame", "A.5"]) expect(three(`What | ${said}`).map((f) => f.check)).toEqual(["question-no-table"]);
-    expect(only(table("What | Paint A | Paint B"), LIST)[1]).toContain("write «A», not «Paint A»");
-    expect(three("What | A week", "A").map((f) => f.check)).toEqual(["question-no-table"]);
-    expect(three("What | A: x", "A")[0]!.message).toContain("write «A», not «A: x»");
+    expect(given("A", "What | A: x")[0]!.message).toContain("write «A», not «A: x»");
     // One heading is one answer's, and the closest one.
-    expect(three("What | Keep later: x", "Keep|Keep later")[0]!.message).toContain("none for Keep,");
-    expect(three("What | Keep later: x | Keep: now", "Keep|Keep later")[0]!.check).toBe("question-table-not-drawn");
-    expect(three("What | Keep later: x | Keep: now", "Keep|Keep later")[0]!.message).toContain("write «Keep», not «Keep: now»; «Keep later», not «Keep later: x»");
+    expect(given("Keep|Keep later", "What | Keep later: x").map((f) => f.check)).toEqual(["question-no-table"]);
+    expect(given("Keep|Keep later", "What | Keep later: x | Keep: now")[0]!.message).toContain("write «Keep», not «Keep: now»; «Keep later», not «Keep later: x»");
     // An answer that is itself called «Today» is no second state before.
-    const today = three("What | Before | today | After", "Today|After")[0]!.message;
+    const today = given("Today|After", "What | Before | today | After")[0]!.message;
     expect(today).toContain("write «Today», not «today»");
     expect(today).not.toContain("the state before");
+  });
+  test("a table of something else, where the choices are common words: only no-table", () => {
+    for (const [choices, head, ...rows] of [
+      ["yes|no", "Team | yes votes | no votes", "Red | 4 | 2"],
+      ["1|2|3", "Step | Text", "1 | open", "2 | paint", "3 | close"],
+      ["A|B|C", "Room | A: area | Price", "Hall | 4 | 5"],
+      ["A|B|C", "Room | A | Price", "Hall | 4 | 5"],
+      ["A|B", "Answer | Door", "A | red", "B | blue"],
+      ["A|B", "Answer | Door", "A — Keep it | red", "B — Change it | blue"],
+      ["A|B", "What | Paint A | Paint B"],
+      ["A|B", "What | A week | B week"],
+      ["yes|no", "Team | yes (votes) | no (votes)"],
+      ["A|B", "What | A. Keep | B. Change"],
+      ["A|B", "What | A:1 | B:2"],
+      ["A|B", "What | Before"],
+      // One heading is not two answers' column.
+      ["Keep — now|Keep — later", "What | Keep"],
+    ] as const) {
+      expect([head, given(choices, head, ...rows).map((f) => f.check)]).toEqual([head, ["question-no-table"]]);
+    }
+    // An empty heading is no short form of an answer.
+    expect(given("(a) Keep|(b) Drop", " | Cost", "(a) | 1", "(b) | 2").map((f) => [f.check, f.message.includes("«»")])).toEqual([["question-no-table", false]]);
+  });
+  test("a table that a component draws in its own way is not the answers'", () => {
+    const rows = table("Option | Cost", "A | 4", "B | 9");
+    const columns = table("Option | A | B", "Cost | 4 | 9");
+    for (const [open, close] of [['<Chart kind="bars">', "</Chart>"], ['<Chart kind="range">', "</Chart>"], ["<StatusRows>", "</StatusRows>"], ["<SystemMap>", "</SystemMap>"], ["<DeltaTable>", "</DeltaTable>"], ['<Fold title="x">\n\n<Chart kind="bars">', "</Chart>\n\n</Fold>"]] as const) {
+      for (const t of [rows, columns]) {
+        const [check, message] = only(`${open}\n\n${t}\n\n${close}`, LIST);
+        expect([open, check]).toEqual([open, "question-no-table"]);
+        expect(message).toContain("no table directly in it with one column headed by each answer (A, B)");
+      }
+      // With no choices, it is not called missing.
+      expect(run(card(`${open}\n\n${columns}\n\n${close}`).replace(' choices="A|B"', ""))[0]!.message).not.toContain("has no table");
+    }
   });
   test("several tables: the one the reader stops at, then the one that is nearest to right", () => {
     expect(only(table("What | A — Keep | B — Change"), "text", table("What | A | A | B"), LIST)[1]).toContain("written twice");
     expect(only(quoted(TABLE), "text", table("What | A — Keep | B — Change"), LIST)[1]).not.toContain("inside");
     expect(only(table("What | A"), quoted(TABLE), LIST)[1]).toContain("inside a quote");
+    expect(only(`<Fold title="x">\n\n${table("What | A — Keep | B — Change")}\n\n</Fold>`, "text", table("What | A — Keep | B — Change"), LIST)[1]).not.toContain("inside");
     // Another card's table is that card's.
     expect(checks(card(`<Question id="O2" choices="A|B">\n\n${TABLE}\n\n</Question>`, LIST))).toEqual(["question-no-table"]);
   });
@@ -137,21 +170,6 @@ describe("an answer table the reader does not draw", () => {
     const [, message] = only(quoted(table("What | A — Keep | B — Change")), LIST);
     expect(message).toContain("inside a quote");
     expect(message).toContain("write «A», not «A — Keep»");
-  });
-  test("answers as rows", () => {
-    for (const rows of [["A", "red"], ["**A — Keep**", "red"]].map(([a, x]) => [`${a} | ${x}`, "B | blue"])) {
-      const [check, message] = only(table("Answer | Door", ...rows), LIST);
-      expect(check).toBe("question-table-not-drawn");
-      expect(message).toContain("has its answers as rows");
-      expect(message).toContain("one column per answer, headed A, B");
-    }
-    expect(only(quoted(table("Answer | Door", "A | red", "B | blue")), LIST)[1]).toContain("inside a quote");
-    expect(only(table("Answer | Door", "A red door | x", "B blue door | y"), LIST)[0]).toBe("question-no-table");
-    // A heading about one answer is not told to be exact: it is no answer's column.
-    expect(only(table("Answer | A: price", "A | red", "B | blue"), LIST)[1]).not.toContain("exactly the choice");
-    expect(only(table("What | A"), "text", table("Answer | Door", "A | red", "B | blue"), LIST)[1]).toContain("as rows");
-    // One answer's row is no answer table.
-    expect(only(table("Answer | Door", "A | red", "C | blue"), LIST)[0]).toBe("question-no-table");
   });
   test("a heading written twice, or two columns for the state before", () => {
     const [check, message] = only(table("What | A | A | B"), LIST);
@@ -173,16 +191,16 @@ describe("an answer table the reader does not draw", () => {
     // With no table that is one fault, the missing table another.
     expect(run(body.replace(TABLE, "text")).map((f) => f.check as string)).toEqual(["question-table-not-drawn", "question-no-table"]);
   });
-  test("a missing column and a heading that is not exact: one message", () => {
+  test("a missing column: only in a table directly in the card, with nothing but answers beside the state before", () => {
     const abc = (head: string) => run(card(table(head), LIST).replace('"A|B"', '"A|B|C"'));
-    const found = abc("What | A | B — Change");
-    expect(found.map((f) => f.check)).toEqual(["question-table-partial"]);
-    expect(found[0]!.message).toContain("none for C,");
-    expect(found[0]!.message).toContain("write «B», not «B — Change»");
-    expect(abc("What | A — Keep").map((f) => f.check)).toEqual(["question-table-partial"]);
-    // A word that only begins like the choice is no column of its own.
-    expect(abc("What | A week").map((f) => f.check)).toEqual(["question-no-table"]);
-    expect(abc("What | A | B")[0]!.message).not.toMatch(/Also|undefined/);
+    for (const head of ["What | A | B", "What | Before | A | B", "A | B"]) {
+      const found = abc(head);
+      expect(found.map((f) => f.check)).toEqual(["question-table-partial"]);
+      expect(found[0]!.message).toContain("none for C,");
+    }
+    expect(given("today|A|B", "What | Today | A")[0]!.message).toContain("none for B,");
+    for (const head of ["What | A | B — Change", "What | A | Price", "a | B", "A: Keep | B"]) expect(abc(head).map((f) => f.check)).toEqual(["question-no-table"]);
+    expect(only(quoted(table("What | A")), LIST)[0]).toBe("question-no-table");
     // Two tables with an answer each are one fault.
     expect(only(table("What | A"), "text", table("What | B"), LIST)[0]).toBe("question-table-partial");
   });
@@ -192,17 +210,16 @@ describe("an answer table the reader does not draw", () => {
   test("a closed card is left alone, whatever is wrong with its table", () => {
     const log = "\n<DecisionLog>\n\n- **D1** — Done.\n- **O1** — Paint? Closed 2026-10-08 (D1).\n\n</DecisionLog>\n";
     for (const parts of [[quoted(TABLE), LIST], [table("What | A | A | B"), LIST], [table("What | A"), LIST], [LIST, TABLE], [table("What | A | B", "x | y | z | w"), LIST]]) {
-      expect(run(card(...parts))).toHaveLength(1);
       expect(checks(card(...parts) + log)).toEqual([]);
+      expect(run(card(...parts))).toHaveLength(1);
     }
   });
   test("a table on a card with no choices is not called missing", () => {
     const [f, ...rest] = run(card(TABLE).replace(' choices="A|B"', ""));
     expect(rest).toEqual([]);
     expect(f!.check).toBe("question-no-table");
-    expect(f!.message).toContain("no choices=");
+    expect(f!.message).toContain("has no choices=");
     expect(f!.message).not.toContain("has no table");
-    expect(run(card(quoted(TABLE)).replace(' choices="A|B"', ""))[0]!.message).toContain("has a table but no choices=");
   });
 });
 
@@ -327,6 +344,9 @@ describe("«In short», «What» and «How»", () => {
     expect(run(words("- **paint:** a", "- **glue:** b"))).toEqual([]);
     const how = (text: string, term: string) => parts(`**How.** ${text}\n\n<Glossary>\n\n- **${term}:** x\n\n</Glossary>\n`)[0]![1];
     expect(how("load() then `x`", "load")).toEqual(["x"]);
+    // The glossary cuts a term's last colon, so a name ending in one is compared without it.
+    expect(how("`sister:` then `x:`", "sister:")).toEqual(["x:"]);
+    expect(how("`sister:a`", "sister:")).toEqual(["sister:a"]);
     expect(how("`x` and `bun  test`", "bun test")).toEqual(["x"]);
     expect(how("`loadAll` and `load`", "load")).toEqual(["loadAll"]);
     expect(how("src/load.ts and `reload`", "load")).toEqual(["reload", "src/load.ts"]);
