@@ -2,6 +2,7 @@
 
 export interface SearchRow {
   title?: string | null;
+  modifiedTime?: string | null;
   metadata?: Record<string, unknown> | null;
 }
 
@@ -11,8 +12,10 @@ export function searchRowTitle(r: SearchRow): string {
   return own || String(r.title || "").replace(/\.(mdx?|html?|txt)$/i, "") || "Untitled";
 }
 
-/** Date and author, those the document has. */
+/** Date and author, those the document has. Without a date of its own (wiki pages, Jira, Confluence, Notion): when it was updated. */
 export function searchRowFacts(r: SearchRow): string[] {
   const m = r.metadata || {};
-  return [m.date, m.author].filter((v): v is string => typeof v === "string" && v.trim() !== "").map((v) => v.trim());
+  const updated = /^\d{4}-\d\d-\d\d/.exec(r.modifiedTime || "");
+  const date = typeof m.date === "string" && m.date.trim() ? m.date : updated && "updated " + updated[0];
+  return [date, m.author].filter((v): v is string => typeof v === "string" && v.trim() !== "").map((v) => v.trim());
 }

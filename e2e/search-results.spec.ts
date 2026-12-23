@@ -15,8 +15,9 @@ const ROWS = [
   { title: "Harbour notes.md", collection: "beta", relevance: 0.6, confidenceBand: "medium", matchedChunks: [{ content: "Quay", relevance: 0.6 }], metadata: {} },
 ];
 
-async function stubHuginn(page: Page, { reranked }: { reranked: boolean }): Promise<string[]> {
+async function stubHuginn(page: Page, { reranked, ...more }: { reranked?: boolean; corrective?: object; rows?: object[] }): Promise<string[]> {
   const asked: string[] = [];
+  const { rows = ROWS, ...extra } = more as { rows?: typeof ROWS };
   await page.route("**/api/search/health", (r) => r.fulfill({ json: { status: "ok" } }));
   await page.route("**/api/search/collections", (r) =>
     r.fulfill({ json: { collections: [{ name: "alpha", document_count: 1 }, { name: "beta", document_count: 1 }] } }),
@@ -25,7 +26,7 @@ async function stubHuginn(page: Page, { reranked }: { reranked: boolean }): Prom
     const url = new URL(r.request().url());
     asked.push(url.search);
     const collection = url.searchParams.get("collection");
-    return r.fulfill({ json: { results: ROWS.filter((x) => !collection || x.collection === collection), reranked } });
+    return r.fulfill({ json: { results: rows.filter((x) => !collection || x.collection === collection), reranked, ...extra } });
   });
   return asked;
 }
@@ -217,4 +218,28 @@ test("Back from another page shows the address's search, not an unsent draft", a
   await page.waitForTimeout(200);
   await expect(page.locator("#searchInput")).toHaveValue("tide");
   await expect(page.locator("#filterLimit")).toHaveValue("10");
+});
+
+test("no score is shown when huginn searched again in other words, whose rows may carry a rank", async ({ page }) => {
+  await stubHuginn(page, { reranked: true, corrective: { rescueFired: true } });
+  await page.goto("/search?q=tide");
+  await expect(page.locator(".result-card")).toHaveCount(2);
+  await expect(page.locator("#results")).not.toContainText("0.75");
+});
+
+test("long unbroken text stays inside its card on a phone", async ({ page }) => {
+  const long = "x".repeat(200);
+  await page.setViewportSize({ width: 390, height: 800 });
+  await stubHuginn(page, {
+    reranked: true,
+    rows: [{ title: "a.md", collection: long, relevance: 0.5, matchedChunks: [{ heading: long, content: long, relevance: 0.5 }], modifiedTime: "2026-07-05T10:00:00Z", metadata: { title: long, author: long } }],
+  });
+  await page.goto("/search?q=tide");
+  await expect(page.locator(".result-facts")).toHaveText(`updated 2026-07-05 · ${long}`);
+  await page.click(".result-chunks-toggle");
+  const out = await page.locator(".result-card").evaluate((card) => {
+    const edge = card.getBoundingClientRect().right;
+    return [...card.querySelectorAll("*")].filter((el) => el.getBoundingClientRect().right > edge + 1 || (el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflow === "visible" && el.clientWidth > 0)).map((el) => el.className);
+  });
+  expect(out).toEqual([]);
 });

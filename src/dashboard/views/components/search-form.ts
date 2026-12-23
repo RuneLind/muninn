@@ -239,7 +239,9 @@ export function searchFormScript(): string {
         }
 
         countEl.textContent = searchResults.length + ' result' + (searchResults.length !== 1 ? 's' : '');
-        renderResults(searchResults, query, data.reranked !== false);
+        // When huginn searched again in other words, it does not say whether those rows were reranked.
+        const scored = data.reranked !== false && !(data.corrective && data.corrective.rescueFired);
+        renderResults(searchResults, query, scored);
       } catch (err) {
         if (run !== running) return;
         resultsEl.innerHTML = '<div class="empty">Search failed: ' + esc(err.message) + '</div>';
