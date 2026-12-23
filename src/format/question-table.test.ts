@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { componentBlocks, parseBlocks } from "./markdown-ast.ts";
+import { readerCellText } from "../web/web-format.ts";
 import { answerLabels, answerListAt, readQuestionTable } from "./question-table.ts";
 
 // Invented cards only.
 
 const children = (body: string) => componentBlocks(parseBlocks(`<Question id="O1" choices="A|B">\n\n${body}\n\n</Question>\n`), "Question")[0]!.children;
-const read = (body: string, choices = ["A", "B"]) => readQuestionTable(children(body), choices);
+const read = (body: string, choices = ["A", "B"]) => readQuestionTable(children(body), choices, readerCellText);
 const table = (head: string, ...rows: string[]) => [head, head.replace(/[^|]+/g, "---"), ...rows].join("\n");
 
 describe("which table is the answers'", () => {
@@ -57,7 +58,7 @@ describe("package or compare", () => {
 });
 
 describe("answer labels", () => {
-  const labels = (body: string, choices = ["A", "B"]) => Object.fromEntries(answerLabels(children(body), choices));
+  const labels = (body: string, choices = ["A", "B"]) => Object.fromEntries(answerLabels(children(body), choices, readerCellText));
   test("from the bold lead, whatever ends it, with prose after the list", () => {
     expect(labels("- **A — Keep it:** why\n- **B - Change it**\n\nWe can change our mind.")).toEqual({ A: "Keep it", B: "Change it" });
     expect(labels("- **A: Keep it.** why\n\ntext\n\n- **B – Change it:** why")).toEqual({ A: "Keep it", B: "Change it" });
@@ -70,7 +71,7 @@ describe("answer labels", () => {
     expect(labels("- **A2 — Two:** x\n- **A — One:** y", ["A", "A2"])).toEqual({ A: "One", A2: "Two" });
   });
   test("where the list begins", () => {
-    expect(answerListAt(children("text\n\n- a point\n\ntext\n\n- **A:** why"), ["A"])).toBe(3);
-    expect(answerListAt(children("text"), ["A"])).toBe(-1);
+    expect(answerListAt(children("text\n\n- a point\n\ntext\n\n- **A:** why"), ["A"], readerCellText)).toBe(3);
+    expect(answerListAt(children("text"), ["A"], readerCellText)).toBe(-1);
   });
 });

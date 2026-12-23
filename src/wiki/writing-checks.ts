@@ -20,8 +20,8 @@ import type { Block } from "../format/markdown-ast.ts";
 import { parseBlocks, readerFencedLines } from "../format/markdown-ast.ts";
 import { answerColumns, answerListAt, cardTables, hasOverlongRow, readQuestionTable, type CellText } from "../format/question-table.ts";
 import { eachComponent, parseQuestionPage, type ParsedQuestion } from "../format/question.ts";
-import { visibleText } from "../format/report-top.ts";
-import { WIKILINK_WITH_LABEL_RE } from "./decision-text.ts";
+import { readerCellText } from "../web/web-format.ts";
+import { WIKILINK_WITH_LABEL_RE, wikiLinkText } from "./decision-text.ts";
 import { questionLines, questionTagLines, readerQuestionBody, type LintFinding, type PageTextRef } from "./lint.ts";
 import { stripFrontmatter } from "./store.ts";
 
@@ -54,7 +54,12 @@ export function writtenCards(content: string): WrittenCard[] {
     if (b.name === "Question") bodies.push(b.children);
   });
   const unpark = (s: string) => s.replace(/\x00WIKIPAGELINK(\d+)\x00/g, (m, i: string) => links[Number(i)] ?? m);
-  const visible: CellText = (raw) => visibleText(unpark(raw));
+  // The reader's own text, its links parked through the render as the reader parks them.
+  const visible: CellText = (raw) => {
+    const texts: string[] = [];
+    const parked = unpark(raw).replace(WIKILINK_WITH_LABEL_RE, (_w, t: string, l?: string) => `\x00WIKIPAGELINK${texts.push(wikiLinkText(t, l)) - 1}\x00`);
+    return readerCellText(parked).replace(/\x00WIKIPAGELINK(\d+)\x00/g, (_m, i: string) => texts[Number(i)] ?? "").trim();
+  };
   const all = content.split("\n");
   const body = text.split("\n");
   // A parked link never spans a line, so the body's lines are the page's.

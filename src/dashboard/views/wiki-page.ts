@@ -3311,7 +3311,8 @@ function buildWikiPageCss(): string {
     .wiki-wi-rendered { white-space: pre-line; }
     .wiki-wi-rendered :is(ul, ol) { margin: 4px 0; padding-left: 20px; white-space: normal; }
     .wiki-wi-rendered table { border-collapse: collapse; white-space: normal; display: block; max-width: 100%; overflow-x: auto; }
-    .wiki-wi-rendered :is(th, td) { text-align: start; vertical-align: top; padding: 3px 10px 3px 0; border-bottom: 1px solid var(--border-secondary); }
+    /* break-word: under the inherited anywhere a heading breaks mid-word to make its column narrow. */
+    .wiki-wi-rendered :is(th, td) { overflow-wrap: break-word; text-align: start; vertical-align: top; padding: 3px 10px 3px 0; border-bottom: 1px solid var(--border-secondary); }
     .wiki-wi-context { margin: 4px 0 8px; color: var(--text-secondary); overflow-wrap: anywhere; }
     .wiki-wi-empty { margin-top: 8px; }
     .wiki-wi-choices { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 8px; }

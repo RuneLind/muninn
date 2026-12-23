@@ -227,6 +227,36 @@ test("a click on a box picks that answer in the form, and saves the same answer"
   await expectMarked(cardOf(page, "O1"), "A", "Your answer");
 });
 
+test("answered in another tab: a click counts only once that answer is on screen", async ({ page }) => {
+  await sql!`DELETE FROM wiki_answers WHERE wiki = ${WIKI} AND question_id = 'O3'`;
+  await open(page);
+  const c = cardOf(page, "O3");
+  await pick(c, "B").click();
+  const other = await page.request.post(`${BASE}/api/wiki/answers`, { data: { wiki: WIKI, relPath: REL, questionId: "O3", choice: "A", body: "" } });
+  expect(other.status()).toBe(201);
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  let posts = 0;
+  page.on("request", (r) => void (r.method() === "POST" && r.url().endsWith("/api/wiki/answers") && posts++));
+  await page.route("**/api/wiki/answers?**", async (route) => { await held; await route.continue(); });
+  const refused = page.waitForResponse((r) => r.request().method() === "POST" && r.status() === 409);
+  const reload = page.waitForRequest((r) => r.method() === "GET" && r.url().includes("/api/wiki/answers?"));
+  await c.locator(".q-save").click();
+  await refused;
+  await reload;
+  await box(c, "A").locator(".qt-val").first().click();
+  await expectMarked(c, "B", "Your choice");
+  await expect(c.locator(".q-save")).toBeDisabled();
+  await expect(c.locator(".qt-live")).toHaveCount(0);
+  release();
+  await expect(c.locator("form.q-composer-edit")).toBeVisible();
+  await expectMarked(c, "B", "Your choice");
+  await pick(c, "A").click();
+  await expectMarked(c, "A", "Your choice");
+  expect(posts).toBe(1);
+  await sql!`DELETE FROM wiki_answers WHERE wiki = ${WIKI} AND question_id = 'O3'`;
+});
+
 test("the keyboard picks a box and keeps focus on it", async ({ page }) => {
   await open(page);
   const c = cardOf(page, "O3");

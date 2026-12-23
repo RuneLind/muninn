@@ -775,6 +775,13 @@ function retargetQuestionLinks(html: string): string {
   });
 }
 
+/** A run of inline markdown as the text the reader prints for it, read off its
+ *  own render: a raw tag or an entity is text there, and an image keeps its
+ *  source. Wikilink sentinels stay for the caller to resolve. */
+export function readerCellText(raw: string): string {
+  return htmlText(withoutFactChrome(renderInlineWith(raw, false))).replace(/\s+/g, " ").trim();
+}
+
 /** A card's body: `plain`, the blocks as written, or on the reader's page
  *  render the same blocks with the answer table as boxes. */
 function questionBodyHtml(q: { attrs: Record<string, string>; children: Block[] }, plain: string): string {
@@ -785,6 +792,7 @@ function questionBodyHtml(q: { attrs: Record<string, string>; children: Block[] 
     choices: parseQuestionAttrs(q.attrs).choices,
     language: currentQuestionPage.options.language,
     resolve: peekText,
+    text: (raw) => peekText(readerCellText(raw)).trim(),
     // The cells are a second copy: a fact-check mark and its chip stay on the table's.
     inline: (raw) => withoutFactChrome(renderInline(raw)),
     blocks: (blocks) => inCard(() => renderBlocks([...blocks], webRenderer)),

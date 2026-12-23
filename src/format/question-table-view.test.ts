@@ -78,6 +78,32 @@ describe("the boxes", () => {
     expect(d.querySelector(".qt-box .qt-val b")).toBeNull();
     expect(d.querySelector(".qt-box .qt-val code")!.textContent).toBe("x");
   });
+  test("text in angle brackets is on the page, so it is in its box and counts as changed", () => {
+    expect(boxes(reader(card(`${HEAD}\n| Wait | <1 day> | <1 day> | <2 days> |\n| Type | List<String> | List<String> | List<Integer> |\n| Break | x | x<br>y | <https://example.com> |`)))).toEqual([
+      { name: "Before", tags: [], rows: ["Wait | <1 day>", "Type | List<String>", "Break | x"] },
+      { name: "A: Keep it", tags: [], rows: ["Wait | <1 day>", "Type | List<String>", "Break | x<br>y | changed"] },
+      { name: "B: Change it", tags: ["Recommended"], rows: ["Wait | <2 days> | changed", "Type | List<Integer> | changed", "Break | https://example.com | changed"] },
+    ]);
+  });
+  test("a fact-check mark, emphasis and extra spaces are no change", () => {
+    const [, a, b] = boxes(reader(card(`${HEAD}\n| Wood | red oak | <Fact verdict="true" src="x">red oak</Fact> | **red**  oak |`)));
+    expect([...a!.rows, ...b!.rows].join()).not.toContain("changed");
+  });
+  test("a cell that holds only an image is not empty", () => {
+    const [before, a, b] = boxes(reader(card(`${HEAD}\n| Photo | ![](pics/old.png) | ![](pics/new.png) | |`)));
+    expect(before!.rows).toHaveLength(1);
+    expect(a!.rows).toHaveLength(1);
+    expect(a!.rows[0]).toEndWith("| changed");
+    expect(b!.rows).toEqual([]);
+  });
+  test("answers that differ only inside angle brackets each have their own column", () => {
+    const html = reader(card("| What | List<String> | List<Integer> |\n|---|---|---|\n| Door | red | blue |", "x", "List<String>|List<Integer>"));
+    expect(boxes(html)).toEqual([
+      { name: "List<String>", tags: [], rows: ["Door | red"] },
+      { name: "List<Integer>", tags: [], rows: ["Door | blue"] },
+    ]);
+    expect([...doc(html).querySelectorAll(".qt-answer")].map((b) => b.getAttribute("data-qt-choice"))).toEqual(["List<String>", "List<Integer>"]);
+  });
   test("a bold or accented heading, and Norwegian words", () => {
     const md = `---\ntype: plan\n---\n\n${card(TABLE.replace("Before", "**Før**"))}`;
     const html = renderWikiHtml(md, resolve, { wiki: "f", question: questionRenderOptionsFor(md, { language: "no" } as never, true, null), views: true });
@@ -108,6 +134,9 @@ describe("a card stays as it was", () => {
     plain(card(`${HEAD}\n| Door | red | red | blue | green |`));
     plain(card("Prose."));
     plain(card(TABLE, "x", "A|B|C"));
+  });
+  test("two answers the page shows alike share a column, so neither gets a box", () => {
+    plain(card(TABLE, "x", "A|B|**B**"));
   });
   test("in chat, and on a render without the reader's views", () => {
     expect(formatWebHtml(card())).not.toContain("qt-");

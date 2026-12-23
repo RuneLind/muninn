@@ -60,9 +60,19 @@ const page = (closed = false) => `<Question id="O1" choices="A|B">
 const answer = (over: Partial<AnswerWire> = {}): AnswerWire =>
   ({ answerId: "a1", questionId: "O1", version: 1, versionCount: 1, authorName: "Kari Nordmann", choice: "A", body: "", createdAt: 1000, firstCreatedAt: 1000, exported: false, redacted: false, mine: true, asked: true, ...over }) as AnswerWire;
 
+type Loaded = AnswerWire[] | number | "off";
+/** The route's answers to a POST: a saved version, and the refusal that names
+ *  the viewer's live answer (`wiki-answers.ts`). */
+const savedAs = (over: Partial<AnswerWire> = {}) => {
+  const { answerId, questionId, version, authorName, choice, body, createdAt, exported, redacted } = answer(over);
+  return { answerId, questionId, version, authorName, choice, body, createdAt, exported, redacted, mine: true };
+};
+const alreadyAnswered = () => Response.json({ code: "already_answered", error: "x", answerId: "a1", version: 1 }, { status: 409 });
+
 interface Stub {
-  /** The next answer lists, the last one kept; a status fails the load. */
-  gets: (AnswerWire[] | number | "off")[];
+  /** The next answer lists, the last one kept; a status fails the load, a
+   *  promise holds it. */
+  gets: (Loaded | Promise<Loaded>)[];
   /** What the next POST answers; a promise holds the save in flight. */
   post?: () => Response | Promise<Response>;
 }
@@ -80,7 +90,7 @@ async function mount(stub: Stub, opts: { closed?: boolean; answerable?: boolean;
   const fetchFn = (async (url: string, init?: RequestInit) => {
     calls.push(`${init?.method ?? "GET"} ${url.split("?")[0]}`);
     if (init?.method === "POST") return stub.post!();
-    const next = stub.gets.length > 1 ? stub.gets.shift()! : stub.gets[0]!;
+    const next = await (stub.gets.length > 1 ? stub.gets.shift()! : stub.gets[0]!);
     if (typeof next === "number") return new Response("no", { status: next });
     return Response.json(next === "off" ? { answerable: false } : { answerable: true, answers: next });
   }) as unknown as typeof fetch;
@@ -107,6 +117,8 @@ const change = (el: HTMLInputElement) => {
   el.checked = true;
   el.dispatchEvent(new Event("change", { bubbles: true }));
 };
+
+const submit = (c: { $: (sel: string) => HTMLElement }) => c.$("form.q-composer").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
 
 describe("open, and the viewer has not answered: the picture is the form", () => {
   test("nothing is picked at first; a radio, a box, Not sure and Clear choice all show", async () => {
@@ -188,9 +200,16 @@ describe("open, and the viewer has answered: the saved answer, and the form unde
     release(new Response("{}", { status: 500 }));
     await settle();
     expect(c.shows()).toBe("A Your choice live");
-    c.stub.gets = [[answer()]];
-    c.$("form.q-composer").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-    release(Response.json({ answer: answer() }));
+    submit(c);
+    // The saved answer shows from the POST's own response, the reload still out.
+    let load!: (l: Loaded) => void;
+    c.stub.gets = [new Promise<Loaded>((r) => (load = r))];
+    release(Response.json(savedAs(), { status: 201 }));
+    await settle();
+    expect(c.shows()).toBe("A Your answer");
+    c.pick("B").click();
+    expect(c.shows()).toBe("A Your answer");
+    load([answer()]);
     await settle();
     expect(c.shows()).toBe("A Your answer");
   });
@@ -229,13 +248,89 @@ describe("open, and the viewer has answered: the saved answer, and the form unde
     c.$(".q-cancel").click();
     expect(c.shows()).toBe("A Your answer");
   });
-  test("already answered in another tab: the draft becomes an edit", async () => {
-    const c = await mount({ gets: [[], [answer()]], post: () => Response.json({ code: "already_answered", error: "x", answerId: "a1", currentVersion: 1 }, { status: 409 }) });
+  test("already answered in another tab: nothing moves until the reload, then the draft is an edit", async () => {
+    let load!: (l: Loaded) => void;
+    const theirs = answer({ answerId: "a9", mine: false });
+    const c = await mount({ gets: [[theirs], new Promise<Loaded>((r) => (load = r))], post: alreadyAnswered }, { canExport: true });
     await settle();
     c.pick("B").click();
-    c.$("form.q-composer").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    submit(c);
+    await settle();
+    // The reload is out: the card says «Saving …», and so does the picture.
+    const same = () => {
+      expect(c.shows()).toBe("B Your choice");
+      expect([c.radio("B").checked, c.radio("A").checked, c.radio("A").disabled]).toEqual([true, false, true]);
+      const save = c.$<HTMLButtonElement>(".q-save");
+      expect([save.disabled, save.textContent]).toEqual([true, "Saving …"]);
+      expect(c.calls.filter((x) => x.startsWith("POST"))).toHaveLength(1);
+    };
+    same();
+    c.pick("A").click();
+    c.box("A").querySelector<HTMLElement>(".qt-val")!.click();
+    same();
+    // A keyboard submit, and typing that asks for a new Save state.
+    c.$("textarea.q-text").dispatchEvent(new Event("input", { bubbles: true }));
+    submit(c);
+    await settle();
+    same();
+    // Something else repaints the card: an admin opens Redact on another answer.
+    c.$(".q-redact").click();
+    same();
+    load([theirs, answer()]);
     await settle();
     expect(c.shows()).toBe("B Your choice live");
+    expect(c.$("form.q-composer").getAttribute("data-answer-id")).toBe("a1");
+    expect(c.$<HTMLButtonElement>(".q-save").disabled).toBe(false);
+    c.pick("A").click();
+    expect(c.shows()).toBe("A Your choice live");
+  });
+  test("already answered, and the reload fails: the draft is the form again", async () => {
+    for (const failed of [500, "off"] as const) {
+      const c = await mount({ gets: [[], failed], post: alreadyAnswered });
+      await settle();
+      c.pick("B").click();
+      submit(c);
+      await settle();
+      expect(c.shows()).toBe("B Your choice live");
+      expect(c.$("form.q-composer").getAttribute("data-answer-id")).toBeNull();
+      expect(c.$<HTMLButtonElement>(".q-save").disabled).toBe(false);
+      expect(c.$(".q-retry")).not.toBeNull();
+    }
+  });
+  test("already answered, and a newer load takes the reload's place: its result ends the wait", async () => {
+    for (const [last, id] of [[500, null], [[answer()], "a1"]] as const) {
+      let load!: (l: Loaded) => void;
+      let newer!: (l: Loaded) => void;
+      const c = await mount({ gets: [[], new Promise<Loaded>((r) => (load = r)), new Promise<Loaded>((r) => (newer = r))], post: alreadyAnswered });
+      await settle();
+      c.pick("B").click();
+      submit(c);
+      await settle();
+      void c.handle!.refresh();
+      load([answer()]);
+      await settle();
+      expect(c.shows()).toBe("B Your choice");
+      newer(last as Loaded);
+      await settle();
+      expect(c.shows()).toBe("B Your choice live");
+      expect(c.$("form.q-composer").getAttribute("data-answer-id")).toBe(id);
+    }
+  });
+  test("already answered, and that answer is on screen: an edit at once, whatever the reload does", async () => {
+    const other = answer({ answerId: "a2", createdAt: 2 });
+    let post = 0;
+    const refuse = () => (post++ ? Response.json({ code: "already_answered", error: "x", answerId: "a2", version: 1 }, { status: 409 }) : Response.json({ code: "unknown_answer", error: "x" }, { status: 404 }));
+    const c = await mount({ gets: [[answer(), other], [other], 500], post: refuse });
+    await settle();
+    c.$(".q-edit").click();
+    c.pick("B").click();
+    submit(c);
+    await settle();
+    submit(c);
+    await settle();
+    expect(post).toBe(2);
+    expect(c.shows()).toBe("B Your choice live");
+    expect(c.$("form.q-composer").getAttribute("data-answer-id")).toBe("a2");
   });
   test("an admin's redact takes the mark away", async () => {
     const c = await mount({ gets: [[answer()], [answer({ choice: null, redacted: true })]], post: () => Response.json({}) }, { canExport: true });

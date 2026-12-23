@@ -38,6 +38,15 @@ describe("the four checks about a card's table", () => {
     expect(run(card(long, LIST))[0]!.message).toMatch(/\\\| splits it too, and Slack drops the extra cell/);
     expect(run(card(LIST))[0]!.message).toContain("A yes or no with nothing to compare needs none");
   });
+  test("reads headings and answers as the reader shows them", () => {
+    const typed = (head: string) => writtenCards(card(`| What | ${head} |\n|---|---|---|\n| Door | red | blue |`).replace('"A|B"', '"List<String>|List<Integer>"'))[0]!.hasTable;
+    expect(typed("List<String> | List<Integer>")).toBe(true);
+    expect(typed("List<String> | List<Number>")).toBe(false);
+    expect(writtenCards(card("| What | [[some-page|A]] | [[B]] |\n|---|---|---|\n| Door | red | blue |"))[0]!.hasTable).toBe(true);
+    // A linked choice finds its own column: only C has none.
+    const linked = card("| What | [[some-page|A]] | B |\n|---|---|---|\n| Door | red | blue |").replace('"A|B"', '"[[A]]|B|C"');
+    expect(run(linked).map((f) => f.message).join("\n")).toContain("but none for C,");
+  });
   test("a closed card needs no table; a card without choices is told so", () => {
     const log = "\n<DecisionLog>\n\n- **D1** — Done.\n- **O1** — Paint? Closed 2026-10-08 (D1).\n\n</DecisionLog>\n";
     expect(checks(card(LIST) + log)).toEqual([]);

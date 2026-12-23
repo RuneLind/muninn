@@ -11,10 +11,10 @@
 
 import { chartTable, readChart } from "./chart-block.ts";
 import type { Block, TableBlock } from "./markdown-ast.ts";
-import { visibleText } from "./report-top.ts";
 
-/** Turns a raw cell, heading, choice or list item into its visible text. The
- *  reader resolves its wikilink sentinels first. */
+/** Turns a raw cell, heading, choice or list item into the text the reader
+ *  prints for it: `readerCellText` (`web-format.ts`) with the caller's parked
+ *  wikilinks as their text. Never `visibleText`, which drops `<1 day>`. */
 export type CellText = (raw: string) => string;
 
 export interface QuestionTable {
@@ -47,7 +47,7 @@ export function cardTables(children: readonly Block[]): { table: TableBlock; at:
 }
 
 /** Per choice, the column whose heading is that answer, or -1. */
-export function answerColumns(table: TableBlock, choices: readonly string[], text: CellText = visibleText): number[] {
+export function answerColumns(table: TableBlock, choices: readonly string[], text: CellText): number[] {
   const heads = table.headers.map((h) => plain(text(h)));
   return choices.map((c) => heads.indexOf(plain(text(c))));
 }
@@ -59,15 +59,15 @@ export function hasOverlongRow(table: TableBlock): boolean {
 }
 
 /**
- * The first table directly in the card whose headings hold every answer, and
- * what it is. Null with no choices, no such table, or a row in it with more
- * cells than headings: that table stays as written.
+ * The first table directly in the card whose headings hold every answer, each
+ * in its own column, and what it is. Null with no choices, no such table, or a
+ * row in it with more cells than headings: that table stays as written.
  */
-export function readQuestionTable(children: readonly Block[], choices: readonly string[], text: CellText = visibleText): QuestionTable | null {
+export function readQuestionTable(children: readonly Block[], choices: readonly string[], text: CellText): QuestionTable | null {
   if (choices.length === 0) return null;
   for (const { table, at } of cardTables(children)) {
     const columns = answerColumns(table, choices, text);
-    if (columns.includes(-1)) continue;
+    if (columns.includes(-1) || new Set(columns).size < columns.length) continue;
     if (hasOverlongRow(table)) return null;
     const before = table.headers.findIndex((h, i) => !columns.includes(i) && BEFORE_HEADERS.has(plain(text(h)).toLowerCase()));
     const what = columns.includes(0) || before === 0 ? -1 : 0;
@@ -115,7 +115,7 @@ function itemLabel(item: string, choice: string, text: CellText): string | null 
 }
 
 /** The place among the card's direct blocks of the list its answers begin in, or -1. */
-export function answerListAt(children: readonly Block[], choices: readonly string[], text: CellText = visibleText): number {
+export function answerListAt(children: readonly Block[], choices: readonly string[], text: CellText): number {
   return children.findIndex(
     (b) => (b.type === "ul" || b.type === "ol") && b.items.some((item) => choices.some((c) => itemLabel(item, c, text) !== null)),
   );
@@ -123,7 +123,7 @@ export function answerListAt(children: readonly Block[], choices: readonly strin
 
 /** Each answer's label from the card's lists, for the ones that have one. Text
  *  after the list, or between two lists, does not matter. */
-export function answerLabels(children: readonly Block[], choices: readonly string[], text: CellText = visibleText): Map<string, string> {
+export function answerLabels(children: readonly Block[], choices: readonly string[], text: CellText): Map<string, string> {
   const items = children.flatMap((b) => (b.type === "ul" || b.type === "ol" ? b.items : []));
   const out = new Map<string, string>();
   for (const choice of choices) {

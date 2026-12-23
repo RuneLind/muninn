@@ -20,7 +20,6 @@ import { parseRecommendation, questionBodyText } from "./question.ts";
 import { questionLabels, type QuestionLanguage } from "./question-labels.ts";
 import { answerLabels, isTick, readQuestionTable, type CellText, type QuestionTable } from "./question-table.ts";
 import { READER_ONLY_ATTR } from "./reader-lens.ts";
-import { visibleText } from "./report-top.ts";
 
 /** The chrome a peek drops (`PEEK_QUESTION_TABLE_CHROME` in wiki-ref-links.ts,
  *  pinned equal by a test). */
@@ -32,6 +31,8 @@ export interface QuestionTableViewInput {
   language: QuestionLanguage;
   /** Markdown with each parked wikilink back as its text. */
   resolve: (raw: string) => string;
+  /** A cell as the text it prints ({@link CellText}). */
+  text: CellText;
   /** A cell's own HTML. */
   inline: (raw: string) => string;
   /** Blocks rendered as the card renders them. */
@@ -45,7 +46,7 @@ const RO = `${READER_ONLY_ATTR}=""`;
 
 /** A table of kind `package` is recognised and stays a plain table for now. */
 export function questionTableViewHtml(input: QuestionTableViewInput): string | null {
-  const text: CellText = (raw) => visibleText(input.resolve(raw));
+  const { text } = input;
   const read = readQuestionTable(input.children, input.choices, text);
   if (read?.kind !== "compare") return null;
   const L = questionLabels(input.language).compare;
