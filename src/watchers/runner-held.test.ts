@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, mock, setSystemTime, spyOn, te
 import type { App } from "@slack/bolt";
 import type { Api } from "grammy";
 import type { BotConfig } from "../bots/config.ts";
+import type { HaikuTelemetry, HaikuUsage } from "../scheduler/executor.ts";
 import type { Watcher, WatcherAlert, WatcherType } from "../types.ts";
 import { makeWatcher } from "../test/fixtures.ts";
 import { setupTestDb } from "../test/setup-db.ts";
@@ -15,6 +16,9 @@ import { setupTestDb } from "../test/setup-db.ts";
 /** What the checker finds: the same on every run, as unread mail is. */
 let found: WatcherAlert[];
 let coveredFrom: Date | null;
+let mailsFound: number | null;
+/** What the mail check's model call reports having used. */
+let spent: HaikuUsage | null;
 let checkerError: Error | null;
 let checks = 0;
 /** Set: the next check waits for it. */
@@ -38,7 +42,11 @@ mock.module("./x.ts", () => ({
   checkX: async (w: Watcher) => (await check()).filter((a) => !a.trackingIds?.some((id) => w.lastNotifiedIds.includes(id))),
 }));
 const email = await import("./email.ts");
-mock.module("./email.ts", () => ({ ...email, checkEmail: async () => ({ alerts: await check(), coveredFrom }) }));
+mock.module("./email.ts", () => ({ ...email, checkEmail: async (_w: Watcher, _dir: string, _bot: string, telemetry?: HaikuTelemetry) => {
+  const alerts = await check();
+  if (spent) telemetry?.onUsage?.(spent);
+  return { alerts, coveredFrom, mailsFound };
+} }));
 
 const timeout = await import("./timeout.ts");
 const realNet = timeout.computeWatcherTimeoutMs;
@@ -92,9 +100,9 @@ activityLog.subscribe((e) => activity.push(e.text));
 
 beforeEach(() => {
   [found, calls, slack, activity] = [[], [], [], []];
-  [coveredFrom, checkerError, telegramDown] = [null, null, false];
+  [coveredFrom, mailsFound, checkerError, telegramDown] = [null, null, null, false];
   [telegramHangs, hanging, slackGate] = [false, null, null];
-  [checks, checkerGate, netMs] = [0, null, null];
+  [checks, checkerGate, netMs, spent] = [0, null, null, null];
   __resetCheckerGuardForTest();
 });
 afterEach(() => {
@@ -486,5 +494,60 @@ describe("the wiki committer in quiet hours", () => {
   test("switch off: a row and no message, as today", async () => {
     await run(await quiet(), OFF);
     expect([await queue(), (await saved()).length, calls, slack]).toEqual([[], 1, [], []]);
+  });
+});
+
+describe("a watcher's span", () => {
+  const TRACE = { traceId: "11111111-1111-4111-8111-111111111111", parentId: "22222222-2222-4222-8222-222222222222" };
+  /** One traced run of a watcher, and its finished span. */
+  async function traced(id: string, over: Partial<Watcher> = {}): Promise<{ status: string; attributes: Record<string, unknown> }> {
+    const spans = () => getDb()`SELECT status, attributes FROM traces WHERE name LIKE 'watcher:%' AND duration_ms IS NOT NULL ORDER BY created_at DESC`;
+    const before = (await spans()).length;
+    await runWatchers(api, OFF, TRACE, [{ ...(await getWatcherById(id))!, ...over }]);
+    for (let i = 0; i < 100 && (await spans()).length === before; i++) await Bun.sleep(20);
+    const [span] = await spans();
+    return { status: span!.status, attributes: span!.attributes };
+  }
+
+  test("names the watcher when it ran, failed, was quiet and was skipped", async () => {
+    const id = await watcher("news", { name: "Harbour news" });
+    const named = (more: Record<string, unknown>) => expect.objectContaining({ watcherName: "Harbour news", ...more });
+    expect(await traced(id)).toEqual({ status: "ok", attributes: named({ alertsFound: 0 }) });
+
+    checkerError = new Error("invented outage");
+    expect(await traced(id)).toEqual({ status: "error", attributes: { watcherName: "Harbour news", error: "invented outage" } });
+    checkerError = null;
+
+    let open!: () => void;
+    checkerGate = new Promise<void>((r) => (open = r));
+    const first = runWatchers(api, OFF, undefined, [(await getWatcherById(id))!]);
+    while (checkerGate) await Bun.sleep(1);
+    expect(await traced(id)).toEqual({ status: "ok", attributes: named({ skippedInFlight: true }) });
+    open();
+    await first;
+
+    await upsertUserSettings(USER, { quietStart: new Date().getUTCHours(), quietEnd: (new Date().getUTCHours() + 2) % 24, timezone: "UTC" });
+    expect(await traced(id)).toEqual({ status: "ok", attributes: named({ quietHoursSkipped: true }) });
+  });
+
+  test("a mail check says how many mails its search returned, also when it was none", async () => {
+    const id = await watcher("email");
+    for (const n of [7, 0]) {
+      mailsFound = n;
+      expect((await traced(id)).attributes.mailsFound).toBe(n);
+    }
+    mailsFound = null;
+    expect("mailsFound" in (await traced(id)).attributes).toBe(false);
+  });
+
+  test("a mail check whose alert did not get out keeps its count and what it used", async () => {
+    const id = await watcher("email");
+    [found, telegramDown] = [[mail("m1", "high")], true];
+    for (const n of [3, 0]) {
+      mailsFound = n;
+      expect(await traced(id)).toEqual({ status: "error", attributes: { watcherName: "Harbour", mailsFound: n, error: "invented outage" } });
+    }
+    spent = { model: "m", inputTokens: 5, outputTokens: 2 };
+    expect((await traced(id)).attributes).toMatchObject({ mailsFound: 0, model: "m", inputTokens: 5, outputTokens: 2, modelCalls: 1 });
   });
 });

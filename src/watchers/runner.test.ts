@@ -404,11 +404,11 @@ const wikiCheckerSpies = () => {
     emailArgs,
     alertsFrom,
     checkers: {
-      // Email's checker returns the {alerts, coveredFrom} shape, not a bare array.
+      // Email's checker returns the WatcherCheckResult shape, not a bare array.
       checkEmail: async (...args: unknown[]) => {
         calls.push("email");
         emailArgs.push(args);
-        return { alerts: alertsFrom("email"), coveredFrom: null };
+        return { alerts: alertsFrom("email"), coveredFrom: null, mailsFound: null };
       },
       checkNews: spy("news"),
       checkX: spy("x"),
@@ -568,15 +568,15 @@ describe("runChecker — every type reaches its own checker", () => {
     expect(DEFAULT_WATCHER_CHECKERS.checkYouTubeDiscovery).toBe(checkYouTubeDiscovery);
   });
 
-  test("email is the only type that can report coverage", async () => {
+  test("email is the only type that can report coverage and a mail count", async () => {
     __setWikiReadonlyForTest(false);
     const at = new Date(1_700_000_000_000);
     const { checkers } = wikiCheckerSpies();
-    const covering = { ...checkers, checkEmail: async () => ({ alerts: [], coveredFrom: at }) };
+    const covering = { ...checkers, checkEmail: async () => ({ alerts: [], coveredFrom: at, mailsFound: 3 }) };
 
-    expect((await runChecker(watcherOfType("email"), fakeBot, undefined, covering)).coveredFrom).toBe(at);
+    expect(await runChecker(watcherOfType("email"), fakeBot, undefined, covering)).toEqual({ alerts: [], coveredFrom: at, mailsFound: 3 });
     for (const type of TYPES.filter((t) => t !== "email")) {
-      expect((await runChecker(watcherOfType(type), fakeBot, undefined, covering)).coveredFrom).toBeNull();
+      expect(await runChecker(watcherOfType(type), fakeBot, undefined, covering)).toMatchObject({ coveredFrom: null, mailsFound: null });
     }
   });
 });
