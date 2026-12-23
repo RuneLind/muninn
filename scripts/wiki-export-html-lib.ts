@@ -41,6 +41,8 @@ export const CHROME_SELECTORS = [
   ".wiki-sl-twins",
   // An Explained mark: says the passage was discussed and opens a reader card.
   "[data-explained-mark]",
+  // «Click a box to choose that answer»: the boxes are off in the file.
+  ".qt-hint",
 ];
 
 /** Controls the exported page wires up itself; every other button or field is disabled. */

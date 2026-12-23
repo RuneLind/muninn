@@ -102,6 +102,7 @@ import { readCaseBoardView, readChartKind, readStatusRowsView, type CaseBoardVie
 import { chartBody, chartTable, readChart, type ChartViewRenderer } from "../format/chart-block.ts";
 import { readSystemMapBlock, type SystemMapViewInput, type SystemMapViewRenderer } from "../format/system-map.ts";
 import { readRuleTree, type RuleTreeViewRenderer } from "../format/rule-tree.ts";
+import type { QuestionTableViewRenderer } from "../format/question-table-view.ts";
 import type { DiagramViewRenderer } from "../format/diagram-block.ts";
 import type { StepsViewRenderer } from "../format/steps-block.ts";
 import { stepItemCaption, stepItemFocus, stepItemOpen } from "../format/steps-focus.ts";
@@ -317,6 +318,10 @@ export function formatWebHtml(
      *  `ruleTreeViewHtml`), passed in like `chartView`. Absent ⇒ a rule tree
      *  prints its list as written. */
     ruleTreeView?: RuleTreeViewRenderer;
+    /** With `views`: a `<Question>` card's answer table as boxes
+     *  (`renderWikiHtml` passes `questionTableViewHtml`), passed in like
+     *  `chartView`. Absent ⇒ the table prints as written. */
+    questionTableView?: QuestionTableViewRenderer;
     /** With `views`: the `<Diagram>` view (`renderWikiHtml` passes
      *  `diagramViewHtml`), passed in like `chartView`. Absent ⇒ a diagram is
      *  its not-loaded line. */
@@ -359,6 +364,7 @@ export function formatWebHtml(
   const prevLedgerRows = currentLedgerRows;
   const prevLogIds = currentLogIds;
   const prevRuleTreeView = currentRuleTreeView;
+  const prevQuestionTableView = currentQuestionTableView;
   const prevDiagramView = currentDiagramView;
   const prevDiagramCount = currentDiagramCount;
   const prevStepsView = currentStepsView;
@@ -372,6 +378,7 @@ export function formatWebHtml(
   currentCheckSlot = opts?.checkSlot;
   currentCaseDotsView = currentViews && text.includes("<CaseBoard") ? (opts?.caseDotsView ?? null) : null;
   currentRuleTreeView = currentViews && text.includes("<RuleTree") ? (opts?.ruleTreeView ?? null) : null;
+  currentQuestionTableView = currentViews && text.includes("<Question") ? (opts?.questionTableView ?? null) : null;
   currentDiagramView = currentViews && text.includes("<Diagram") ? (opts?.diagramView ?? null) : null;
   currentDiagramCount = 0;
   currentStepsView = currentViews && text.includes("<Steps") ? (opts?.stepsView ?? null) : null;
@@ -533,6 +540,7 @@ export function formatWebHtml(
     currentLedgerRows = prevLedgerRows;
     currentLogIds = prevLogIds;
     currentRuleTreeView = prevRuleTreeView;
+    currentQuestionTableView = prevQuestionTableView;
     currentSystemMapView = prevSystemMapView;
     currentSystemMapCount = prevSystemMapCount;
     currentDiagramView = prevDiagramView;
@@ -676,6 +684,9 @@ let currentSystemMapCount = 0;
 /** `opts.ruleTreeView` for the call in progress; null ⇒ a `<RuleTree>` is its list. */
 let currentRuleTreeView: RuleTreeViewRenderer | null = null;
 
+/** `opts.questionTableView` for the call in progress; null ⇒ a card's table prints as written. */
+let currentQuestionTableView: QuestionTableViewRenderer | null = null;
+
 /** `opts.caseDotsView` for the call in progress; null ⇒ a `<CaseBoard>` is its rows. */
 let currentCaseDotsView: CaseDotsViewRenderer | null = null;
 /** The dots views asked for so far, each left in the output as a
@@ -762,6 +773,23 @@ function retargetQuestionLinks(html: string): string {
     const anchor = anchorOf.get(text);
     return anchor ? `<a class="${cls}" href="#${anchor}">${text}</a>` : whole;
   });
+}
+
+/** A card's body: `plain`, the blocks as written, or on the reader's page
+ *  render the same blocks with the answer table as boxes. */
+function questionBodyHtml(q: { attrs: Record<string, string>; children: Block[] }, plain: string): string {
+  if (!currentQuestionTableView || !currentQuestionPage?.options) return plain;
+  const inCard = (render: () => string) => (webRenderer.inComponent ? webRenderer.inComponent("Question", render) : render());
+  const drawn = currentQuestionTableView({
+    children: q.children,
+    choices: parseQuestionAttrs(q.attrs).choices,
+    language: currentQuestionPage.options.language,
+    resolve: peekText,
+    // The cells are a second copy: a fact-check mark and its chip stay on the table's.
+    inline: (raw) => withoutFactChrome(renderInline(raw)),
+    blocks: (blocks) => inCard(() => renderBlocks([...blocks], webRenderer)),
+  });
+  return drawn ?? plain;
 }
 
 /**
@@ -2101,7 +2129,7 @@ function settledLaneHtml(cards: readonly ComponentBlock[], lang: QuestionLanguag
         (lead ? `<span class="q-row-title">${lead}</span>` : "") +
         `<span class="q-row-cta"><span class="q-row-open">${escapeHtml(words.action.see)}</span><span class="q-row-close">${escapeHtml(words.action.hide)}</span></span>` +
         `${out}</summary>` +
-        `<div class="q-row-body">${questionCardHtml(r.q.attrs, body)}</div></details>`
+        `<div class="q-row-body">${questionCardHtml(r.q.attrs, questionBodyHtml(r.q, body))}</div></details>`
       );
     })
     .join("");
@@ -2177,7 +2205,7 @@ function compactNextMovesHtml(lanes: NextMovesLane[], rawChildren: Block[]): str
       .map((q) => {
         const id = parseQuestionAttrs(q.attrs).id!;
         const anchor = currentLaneCards!.moved.get(id)!;
-        return `<div class="nm-qcard" id="${anchor}">${questionCardHtml(q.attrs, renderBlocks(q.children, webRenderer))}</div>`;
+        return `<div class="nm-qcard" id="${anchor}">${questionCardHtml(q.attrs, questionBodyHtml(q, renderBlocks(q.children, webRenderer)))}</div>`;
       })
       .join("");
     const unknown = lane.known ? "" : " nm-kind-unknown";
@@ -2947,7 +2975,7 @@ const webRenderer: BlockRenderer = {
           if (stub === null) return "";
           return `<p class="q-moved" ${READER_ONLY_ATTR}><a class="q-moved-link" href="#${stub.anchor}">${escapeHtml(laneWords(currentLanguage).movedLink(stub.ids, stub.arrow))}</a></p>`;
         }
-        return questionCardHtml(attrs, children);
+        return questionCardHtml(attrs, questionBodyHtml({ attrs, children: rawChildren }, children));
       }
       case "Check":
         // Off its step's line it names no step (lint `check-placement`): a

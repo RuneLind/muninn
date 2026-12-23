@@ -112,6 +112,28 @@ describe("parseQuestions", () => {
   });
 });
 
+describe("a table in a card", () => {
+  const CARD = (table: string) =>
+    `<Question id="O1" choices="A|B">\n\n**Paint the shed?** Example: the one by the gate.\n\n${table}- **A — Keep it:** why\n- **B — Change it:** why\n\n**Recommendation: A.** why\n\n</Question>`;
+  const TABLE = "| What | Before | A | B |\n|---|---|---|---|\n| Door | red | red | **blue** |\n| Roof | | `tar` | tiles |\n\n";
+  const LINES = "| What | Before | A | B |\n| Door | red | red | **blue** |\n| Roof |  | `tar` | tiles |\n";
+  const TAIL = "- **A — Keep it:** why\n- **B — Change it:** why\n**Recommendation: A.** why";
+
+  // Computed on 69fb4d4d: every saved answer's question_hash is the sha256 of
+  // this text, so a changed character marks old answers as given to another wording.
+  test("the hashed text is the one stored answers were given to", () => {
+    const [q] = parseQuestions(parseBlocks(CARD(TABLE)));
+    expect(q!.body).toBe(`**Paint the shed?** Example: the one by the gate.\n${LINES}${TAIL}`);
+    expect(q!.hashInput).toBe(`**Paint the shed?** Example: the one by the gate.\n${LINES}${TAIL}\n\nchoices: A|B`);
+  });
+  test("drawBody is the same text with the table as a renderer reads it, and the body when there is none", () => {
+    const [q] = parseQuestions(parseBlocks(CARD(TABLE)));
+    expect(q!.drawBody).toBe(`**Paint the shed?** Example: the one by the gate.\n\n${LINES.replace("\n", "\n|---|---|---|---|\n")}\n${TAIL}`);
+    const [plain] = parseQuestions(parseBlocks(CARD("")));
+    expect(plain!.drawBody).toBe(plain!.body);
+  });
+});
+
 describe("fix round 1: to= and the hash input", () => {
 
   const parsed = (inner: string, attrs = 'id="O1"') => parseQuestions(parseBlocks(`<Question ${attrs}>\n\n${inner}\n\n</Question>`))[0]!;

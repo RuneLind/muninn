@@ -361,6 +361,12 @@ function decodeHash(href: string): string | null {
  *  pinned equal by a test; the server module stays out of this bundle). */
 export const PEEK_CHART_CHROME = ["vc-head", "vc-plot", "vc-legend", "vc-notes"] as const;
 
+/** A question card's answer picture (`QUESTION_TABLE_CHROME_CLASSES` in
+ *  question-table-view.ts, pinned equal by a test). It is a `section.vc` too,
+ *  so {@link bareChart} takes off the class that hides its table: a peek shows
+ *  the table as written. */
+export const PEEK_QUESTION_TABLE_CHROME = ["qt-head", "qt-plot"] as const;
+
 /** A `<Diagram>`'s reader chrome (`DIAGRAM_CHROME_CLASSES` in
  *  diagram-block.ts, pinned equal by a test): a peek drops the picture, the
  *  view buttons and the link, and shows the text form. */
@@ -454,6 +460,7 @@ export const PEEK_STRIP_SELECTOR = [
   CB_LINE_CLASS,
   DC_VIEW_CLASS,
   ...PEEK_CHART_CHROME,
+  ...PEEK_QUESTION_TABLE_CHROME,
   ...PEEK_RULE_TREE_CHROME,
   ...PEEK_DIAGRAM_CHROME,
   ...PEEK_STEPS_CHROME,

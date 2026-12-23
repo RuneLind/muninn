@@ -15,7 +15,7 @@ import { paintPageChains } from "../src/dashboard/views/components/wiki-page-cha
 import { lensCss } from "../src/dashboard/views/components/wiki-lens.ts";
 import { componentBlockCss, decisionViewsCss, pageChainCss } from "../src/format/component-styles.ts";
 import { formatWebHtml } from "../src/web/web-format.ts";
-import { renderWikiHtml } from "../src/wiki/render.ts";
+import { questionRenderOptionsFor, renderWikiHtml } from "../src/wiki/render.ts";
 import type { WikiPageMeta } from "../src/wiki/store.ts";
 import * as lib from "./wiki-export-html-lib.ts";
 import { buildStandaloneHtml, cleanExport, linkFate, selfCheck, sheetSources, type SheetLike } from "./wiki-export-html-lib.ts";
@@ -577,5 +577,24 @@ describe("export: «Hva som er bestemt» from Overview to All", () => {
     const variants = lib.stateVariants(capture().articleHtml);
     expect(variants.some((v) => /class="wiki-article[^"]*\blens-all\b/.test(v))).toBe(true);
     expect(variants.some((v) => /class="wiki-article[^"]*\blens-overview\b/.test(v))).toBe(true);
+  });
+});
+
+describe("a question card's answers side by side", () => {
+  const md =
+    '<Question id="O1" choices="A|B">\n\n**Paint the shed?**\n\n| What | A | B |\n|---|---|---|\n| Door | red | blue |\n\n- **A — Keep it:** x\n- **B — Change it:** y\n\n</Question>\n';
+  const html = renderWikiHtml(md, () => undefined, { wiki: "f", question: questionRenderOptionsFor(md, null, true, null), views: true });
+  const out = cleanExport({ ...captured(), articleHtml: `<div class="wiki-article lens-all">${html}</div>`, darkSvgs: [] }).articleHtml;
+
+  test("the picture is there, its clicks are off, and the table button works", () => {
+    const doc = docOf(out);
+    expect(doc.querySelectorAll(".qt-answer .qt-row")).toHaveLength(2);
+    for (const b of doc.querySelectorAll<HTMLButtonElement>(".qt-pick")) expect(b.disabled).toBe(true);
+    const modes = [...doc.querySelectorAll<HTMLButtonElement>(".qt button[data-vc-mode]")];
+    expect(modes.map((b) => b.disabled)).toEqual([false, false]);
+    // The line that asks for a click would be untrue in the file.
+    expect(doc.querySelector(".qt-hint")).toBeNull();
+    // The rules of the table state are kept for the toggle.
+    expect(lib.stateVariants(out).some((v) => v.includes("vc-mode-table"))).toBe(true);
   });
 });

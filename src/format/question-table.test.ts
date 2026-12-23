@@ -1,0 +1,76 @@
+import { describe, expect, test } from "bun:test";
+import { componentBlocks, parseBlocks } from "./markdown-ast.ts";
+import { answerLabels, answerListAt, readQuestionTable } from "./question-table.ts";
+
+// Invented cards only.
+
+const children = (body: string) => componentBlocks(parseBlocks(`<Question id="O1" choices="A|B">\n\n${body}\n\n</Question>\n`), "Question")[0]!.children;
+const read = (body: string, choices = ["A", "B"]) => readQuestionTable(children(body), choices);
+const table = (head: string, ...rows: string[]) => [head, head.replace(/[^|]+/g, "---"), ...rows].join("\n");
+
+describe("which table is the answers'", () => {
+  test("the first one with a column per answer, in any column order", () => {
+    const r = read(`**Which?**\n\n${table("| Size | Weight |", "| 1 | 2 |")}\n\ntext\n\n${table("| What | B | Before | A |", "| Door | x | y | z |")}`)!;
+    expect(r.kind).toBe("compare");
+    expect(r.answers).toEqual([{ choice: "A", column: 3 }, { choice: "B", column: 1 }]);
+    expect([r.what, r.before]).toEqual([0, 2]);
+  });
+  test("none when an answer has no column, there are no choices, or it is in a component", () => {
+    const t = table("| What | A |", "| Door | x |");
+    expect(read(t)).toBeNull();
+    expect(read(table("| What | A | B |", "| Door | x | y |"), [])).toBeNull();
+    expect(read(`<Fold title="More">\n\n${table("| What | A | B |", "| Door | x | y |")}\n\n</Fold>`)).toBeNull();
+  });
+  test("a row with more cells than headings: none, and no later table steps in", () => {
+    const good = table("| What | A | B |", "| Door | x | y |");
+    expect(read(table("| What | A | B |", "| Door | x | y | z |"))).toBeNull();
+    expect(read(table("| What | A | B |", "| Door | x\\|w | y |"))).toBeNull();
+    expect(read(`${table("| What | A | B |", "| Door | x | y | z |")}\n\ntext\n\n${good}`)).toBeNull();
+    // A row that is one short is only an empty last cell.
+    expect(read(table("| What | A | B |", "| Door | x |"))?.kind).toBe("compare");
+  });
+  test("the four names of the state before, and an answer in the first column", () => {
+    for (const name of ["Before", "Today", "Før", "I dag", "**before**"]) expect(read(table(`| What | ${name} | A | B |`, "| 1 | 2 | 3 | 4 |"))?.before).toBe(1);
+    expect(read(table("| What | Later | A | B |", "| 1 | 2 | 3 | 4 |"))?.before).toBe(-1);
+    expect(read(table("| A | B |", "| 1 | 2 |"))).toMatchObject({ what: -1, before: -1 });
+    expect(read(table("| Before | A | B |", "| 1 | 2 | 3 |"))).toMatchObject({ what: -1, before: 0 });
+  });
+});
+
+describe("package or compare", () => {
+  const kind = (head: string, ...rows: string[]) => read(table(head, ...rows))?.kind;
+  const H = "| Part | Price | A | B |";
+  test("ticks and a price in every row is a package, totals included", () => {
+    expect(kind(H, "| Spade | $20–30 | ✓ | ✓ |", "| Barrow | $60–90 | | ✓ |")).toBe("package");
+    expect(kind(H, "| Spade | $20–30 | ✓ | ✓ |", "| **Total** | $60–90 | | ✓ |")).toBe("package");
+    expect(kind("| Part | | A | B |", "| Spade | $20–30 | ✓ | ✓ |")).toBe("package");
+  });
+  test("everything else is compare", () => {
+    expect(kind("| Part | A | B |", "| Spade | ✓ | ✓ |")).toBe("compare");
+    expect(kind(H, "| Spade | 20–30 | ✓ | ✓ |")).toBe("compare"); // a count
+    expect(kind(H, "| Spade | $20–30 | ✓ | ✓ |", "| Barrow | | | ✓ |")).toBe("compare"); // no price
+    expect(kind(H, "| Spade | $20–30 | ✓ | ✓ |", "| Barrow | €60–90 | | ✓ |")).toBe("compare"); // two currencies
+    expect(kind(H, "| Spade | $30–20 | ✓ | ✓ |")).toBe("compare"); // high first
+    expect(kind(H, "| Spade | $20–30 | ✓ | yes |")).toBe("compare"); // a word
+    expect(kind("| Price | A | B |", "| $20–30 | ✓ | ✓ |")).toBe("compare"); // the prices name the rows
+  });
+});
+
+describe("answer labels", () => {
+  const labels = (body: string, choices = ["A", "B"]) => Object.fromEntries(answerLabels(children(body), choices));
+  test("from the bold lead, whatever ends it, with prose after the list", () => {
+    expect(labels("- **A — Keep it:** why\n- **B - Change it**\n\nWe can change our mind.")).toEqual({ A: "Keep it", B: "Change it" });
+    expect(labels("- **A: Keep it.** why\n\ntext\n\n- **B – Change it:** why")).toEqual({ A: "Keep it", B: "Change it" });
+  });
+  test("an answer named alone, or only as the start of a word, has none", () => {
+    expect(labels("- **A:** why\n- **Bus — not B:** why")).toEqual({});
+    expect(labels("- A — Keep it\n- **B — Change it:** why")).toEqual({ B: "Change it" });
+  });
+  test("a longer choice is not its prefix", () => {
+    expect(labels("- **A2 — Two:** x\n- **A — One:** y", ["A", "A2"])).toEqual({ A: "One", A2: "Two" });
+  });
+  test("where the list begins", () => {
+    expect(answerListAt(children("text\n\n- a point\n\ntext\n\n- **A:** why"), ["A"])).toBe(3);
+    expect(answerListAt(children("text"), ["A"])).toBe(-1);
+  });
+});

@@ -24,6 +24,11 @@
  *   stale edit into a silent overwrite instead of a 409;
  * - a card is repainted the moment its POST settles, whatever the reload does.
  *
+ * A card whose table is drawn as boxes (`question-table-view.ts`) shows what is
+ * chosen from the same record: `answerPicture` is the one place that says
+ * which box is marked and whether a click counts, and `syncPicture` paints it
+ * after every change to the form or the answers, in place, so focus stays.
+ *
  * An admin (the page's `canExport`) gets a Redact control on each answer, with
  * an inline two-step confirm held on the card record (PR 5).
  */
@@ -341,6 +346,63 @@ function restoreFocus(section: HTMLElement, mark: FocusMark | null): void {
   section.focus({ preventScroll: true });
 }
 
+/** The card shows its form: an edit, a carried draft, or a viewer with no
+ *  answer yet, on an open card. */
+const formShown = (ui: CardUi, answers: readonly AnswerWire[]) =>
+  ui.server === "open" && (ui.editing !== null || ui.carried || !answers.some((a) => a.mine));
+
+/** Which answer the picture marks, in which words, and whether a click on a
+ *  box changes the form: the form while it is shown, else the viewer's newest
+ *  saved answer, and nothing before the answers have loaded. */
+function answerPicture(ctx: CardsCtx, ui: CardUi): { choice: string | null; saved: boolean; live: boolean } {
+  if (!ctx.loaded) return { choice: null, saved: false, live: false };
+  const answers = answersFor(ctx, ui);
+  if (formShown(ui, answers)) return { choice: ui.choice, saved: false, live: !ui.sending };
+  const mine = answers.filter((a) => a.mine && !a.redacted).sort((a, b) => b.createdAt - a.createdAt)[0];
+  return { choice: mine?.choice ?? null, saved: true, live: false };
+}
+
+/** Draw {@link answerPicture} on the card's boxes, attributes only. A box that
+ *  does nothing leaves the tab order but keeps focus it already has. */
+function syncPicture(ctx: CardsCtx, ui: CardUi): void {
+  const picture = ui.section.querySelector<HTMLElement>(":scope > .q-body section.qt");
+  if (!picture) return;
+  const { choice, saved, live } = answerPicture(ctx, ui);
+  picture.classList.toggle("qt-live", live);
+  picture.querySelectorAll<HTMLElement>(".qt-answer").forEach((box) => {
+    const on = choice !== null && box.getAttribute("data-qt-choice") === choice;
+    box.classList.toggle("qt-chosen", on);
+    const pick = box.querySelector<HTMLElement>(".qt-pick");
+    pick?.setAttribute("aria-pressed", String(on));
+    if (live) {
+      pick?.removeAttribute("aria-disabled");
+      pick?.removeAttribute("tabindex");
+    } else {
+      pick?.setAttribute("aria-disabled", "true");
+      pick?.setAttribute("tabindex", "-1");
+    }
+    const you = box.querySelector<HTMLElement>(".qt-you");
+    if (you) {
+      you.hidden = !on;
+      you.textContent = on ? (saved ? ui.L.compare.yourAnswer : ui.L.compare.yourChoice) : "";
+    }
+  });
+  const hint = picture.querySelector<HTMLElement>(".qt-hint");
+  if (hint) hint.hidden = !live;
+}
+
+/** The answer a click means: the box under it, unless the click was on a link
+ *  or another control in the box, or ended a text selection there. */
+function clickedBox(target: HTMLElement): string | null {
+  const box = target.closest<HTMLElement>(".qt-answer");
+  if (!box) return null;
+  const control = target.closest("a, button, summary, input, [data-fact]");
+  if (control && box.contains(control) && !control.classList.contains("qt-pick")) return null;
+  const sel = control ? null : box.ownerDocument.getSelection();
+  if (sel && !sel.isCollapsed && sel.containsNode(box, true)) return null;
+  return box.getAttribute("data-qt-choice");
+}
+
 /** Repaint a card from its state. Unless `force`, a card whose answers and
  *  draft state are what it last painted from is left alone. */
 function paint(ctx: CardsCtx, ui: CardUi, force = false): void {
@@ -366,10 +428,11 @@ function paint(ctx: CardsCtx, ui: CardUi, force = false): void {
     ui.message = { text: ui.L.composer.editGone, kind: "warn" };
   }
   const key = JSON.stringify([answers, ui.editing, ui.sending, ui.message, ui.server, ui.redact]);
-  if (!force && key === ui.paintedKey) return;
+  if (!force && key === ui.paintedKey) return syncPicture(ctx, ui);
   const mark = captureFocus(ui.section);
   renderCard(ui, answers);
   ui.paintedKey = key;
+  syncPicture(ctx, ui);
   restoreFocus(ui.section, mark);
 }
 
@@ -418,7 +481,7 @@ function renderCard(ui: CardUi, answers: AnswerWire[]): void {
   let html = items ? `<div class="q-answers">${items}</div>` : "";
   // The viewer composes a new answer until they have one; after that they edit
   // it. A carried draft keeps its composer whatever else the viewer has.
-  if (open && ui.editing === null && (ui.carried || !answers.some((a) => a.mine))) html += composerHtml(composerView(ui), L);
+  if (ui.editing === null && formShown(ui, answers)) html += composerHtml(composerView(ui), L);
   if (ui.message) {
     const retry = ui.message.retry ? ` <button type="button" class="q-retry">${esc(L.composer.retry)}</button>` : "";
     html += `<p class="q-msg q-msg-${ui.message.kind}" role="${ui.message.kind === "error" ? "alert" : "status"}">${esc(ui.message.text)}${retry}</p>`;
@@ -442,9 +505,10 @@ const composerView = (ui: CardUi) => ({
   carried: ui.carried,
 });
 
-/** Refresh the counter, the over-cap line, Clear choice and Save in place,
- *  so typing keeps focus. */
-function syncComposer(ui: CardUi): void {
+/** Refresh the counter, the over-cap line, Clear choice, Save and the picture
+ *  in place, so typing keeps focus. */
+function syncComposer(ctx: CardsCtx, ui: CardUi): void {
+  syncPicture(ctx, ui);
   const form = ui.section.querySelector<HTMLFormElement>("form.q-composer");
   if (!form) return;
   const len = codePointLength(ui.body);
@@ -547,14 +611,14 @@ function wireCard(ctx: CardsCtx, ui: CardUi): void {
     const t = e.target as HTMLElement;
     if (t instanceof HTMLTextAreaElement && t.classList.contains("q-text")) {
       ui.body = t.value;
-      syncComposer(ui);
+      syncComposer(ctx, ui);
     }
   });
   section.addEventListener("change", (e) => {
     const t = e.target as HTMLElement;
     if (t instanceof HTMLInputElement && t.type === "radio" && t.closest("form.q-composer")) {
       ui.choice = t.value;
-      syncComposer(ui);
+      syncComposer(ctx, ui);
     }
   });
   // `toggle` does not bubble: listen in the capture phase.
@@ -570,6 +634,14 @@ function wireCard(ctx: CardsCtx, ui: CardUi): void {
     true,
   );
   section.addEventListener("click", (e) => {
+    const choice = clickedBox(e.target as HTMLElement);
+    if (choice !== null) {
+      if (!answerPicture(ctx, ui).live) return;
+      ui.choice = choice;
+      section.querySelectorAll<HTMLInputElement>("form.q-composer input[type=radio]").forEach((r) => (r.checked = r.value === choice));
+      syncComposer(ctx, ui);
+      return;
+    }
     const t = (e.target as HTMLElement).closest<HTMLElement>("button");
     if (!t || !section.contains(t)) return;
     if (t.classList.contains("q-edit") && !ui.sending) {
@@ -594,7 +666,7 @@ function wireCard(ctx: CardsCtx, ui: CardUi): void {
     } else if (t.classList.contains("q-clear-choice") && !ui.sending) {
       ui.choice = null;
       section.querySelectorAll<HTMLInputElement>("form.q-composer input[type=radio]").forEach((r) => (r.checked = false));
-      syncComposer(ui);
+      syncComposer(ctx, ui);
       section.querySelector<HTMLInputElement>("form.q-composer input[type=radio]")?.focus();
     } else if (t.classList.contains("q-redact") && ui.canRedact && !ui.redact?.working) {
       const id = t.getAttribute("data-answer-id") ?? "";
