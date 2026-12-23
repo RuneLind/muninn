@@ -4,7 +4,8 @@
  * not, so old pages stay quiet in the wiki's own lint.
  *
  * - `question-table-partial` — a table in a card has a column for some of its
- *   answers, not all, and no column for anything else but the state before;
+ *   answers, not all, and besides them only one for the state before and a
+ *   first column that names the rows;
  * - `question-table-not-drawn` — a table is there for every answer, but the
  *   reader does not draw it: it is inside something else, a heading is not
  *   exactly the choice or is written twice, two columns name the state before,
@@ -103,8 +104,10 @@ interface FoundTable {
  *  meaning of their own (`<Chart>`, `<StatusRows>`). */
 const WRAPPERS: ReadonlySet<string> = new Set(["Callout", "ComparisonTable", "Figure", "Fold", "More"]);
 
-/** Every table in the card that is drawn as a table, also those the parser
- *  leaves as text: one in a quote, and one that starts on a list item's own line. */
+/** The tables that may be meant for the answers: directly in the card, in one of
+ *  the {@link WRAPPERS}, in a quote or on a list item's own line. The reader
+ *  shows the last two as text. One in any other component is left out, also
+ *  where the reader draws it as a table (`<Historic>`, `<Lane>`). */
 function tablesIn(blocks: readonly Block[], inside: string | null = null): FoundTable[] {
   return blocks.flatMap((b, i): FoundTable[] => {
     switch (b.type) {
@@ -166,8 +169,9 @@ interface MeantTable extends FoundTable {
 
 /** The table with a column for every answer: the one the reader stops at, then
  *  one directly in the card, then one inside something else. With none, a table
- *  directly in the card with a column for some answers and for nothing else,
- *  their headings exact: one label alone is as often about something else
+ *  directly in the card with a column for some answers, their headings exact,
+ *  and besides them only the state before and a first column that names the
+ *  rows: one label alone is as often about something else
  *  (`Room | A: area | Price`). Null when no table is clearly one of these. */
 function meantTable(found: readonly FoundTable[], choices: readonly string[], text: CellText): MeantTable | null {
   if (choices.length === 0) return null;
@@ -262,15 +266,14 @@ export interface WrittenPart {
   line?: number;
 }
 
-const FILE_RE = /^\.?[\w-]+(?:\.[\w-]+)*\.(?:tsx?|jsx?|mjs|cjs|jsonl?|ya?ml|sql|mdx?|html|css|kts?|java|py|sh|toml|csv|xml|svg|txt|gradle|properties)$/i;
+const FILE_RE = /^\.?(?:[\p{L}\p{M}\w-]+\.)+(?:tsx?|jsx?|mjs|cjs|jsonl?|ya?ml|sql|mdx?|html|css|kts?|java|py|sh|toml|csv|xml|svg|txt|gradle|properties)$/iu;
 const CAMEL_RE = /^[a-z]{2,}[a-z0-9]*[A-Z][a-z]\w*$/;
 /** Products named like a file: `Node.js` by its capital, others by name. */
 const PRODUCT_JS_RE = /^(?:(?!App\.)[A-Z][A-Za-z0-9]*|alpine|chart|commonmark|d3|express|highlight|moment|next|node|nuxt|p5|postgres|react|socket|three|vue|xterm)\.js$/;
 const isFile = (word: string) => FILE_RE.test(word) && !PRODUCT_JS_RE.test(word);
-/** `load()`, or a call with something in it: `load(x)`, `mix(red, blue)`. */
-const CALL_RE = /\(\)|^[a-z][\w$]+(?:\.[\w$]+)*\([^()]+\)$/;
-/** A word with an optional ending in brackets, English or Norwegian: `file(s)`, `sak(er)`. */
-const WORD_ENDING_RE = /\((?:s|es|d|ed|r|er|ers|ing|ren|ly|n|en|ne|ene|t|et|e|ar|te|de)\)$/;
+/** A last bracket with something in it. It makes no word a call: `load(x)` looks
+ *  the same as `part(ies)` and `note(1)`. */
+const FILLED_BRACKET_RE = /(?<=\w)\((?!\))[^)]*\)*$/;
 const PATH_START_RE = /^(?:(?:~|\.{1,2})\/\.?\p{L}|\/\p{L}{2}|\.[a-z][\w-]*\/|@[a-z][\w.-]*\/[a-z])/u;
 const FOLDER_RE = /(?:^|\/)(?:src|docs?|scripts|tests?|e2e|db|lib|bots|assets|plans|archive|blogs|projects|repos|flows)\/(?:.*\/)?$/;
 
@@ -300,18 +303,19 @@ function bareWord(raw: string): string {
   return inner !== word || !inner.slice(1).includes("_") ? inner.replace(/^_+/, "") : inner;
 }
 
-/** The name in a word, without a line number or an ending after it: `lint.ts`
- *  for `lint.ts:40`, `lint.ts's` and `lint.ts-filen`; null when it holds none. */
+/** The name in a word, without a line number, a filled bracket or an ending
+ *  after it: `lint.ts` for `lint.ts:40`, `lint.ts(40)`, `lint.ts's` and
+ *  `lint.ts-filen`; null when it holds none. */
 function nameIn(raw: string): string | null {
-  const word = bareWord(raw).replace(/['’]s$/, "").replace(/(\.[a-z]+):\d[\d,–-]*$/i, "$1");
-  const isName = (w: string) => isFile(w) || CAMEL_RE.test(w) || (CALL_RE.test(w) && !WORD_ENDING_RE.test(w));
+  const word = bareWord(raw).replace(/['’]s$/, "").replace(FILLED_BRACKET_RE, "").replace(/(\.[a-z]+):\d[\d,–-]*$/i, "$1");
+  const isName = (w: string) => isFile(w) || CAMEL_RE.test(w) || w.includes("()");
   const stem = word.replace(/-\p{Ll}+$/u, "");
   if (stem !== word && (isName(stem) || (stem.includes("/") && isFile(stem.split("/").at(-1)!)))) return stem;
   return isName(word) || isPath(word) || (/_/.test(word) && /\p{L}/u.test(word)) ? word : null;
 }
 
 /** The names from the code in a run of markdown: words in backticks, words with
- *  `_` or `()`, paths ({@link isPath}), file names, calls, and words like
+ *  `_` or `()`, paths ({@link isPath}), file names, and words like
  *  `renderInboxBody`. Links count by the text they show, a `[[page]]` with no
  *  label by its target; an address and the label of a `[text][label]` do not. */
 export function codeNames(markdown: string): string[] {
@@ -326,9 +330,10 @@ export function codeNames(markdown: string): string[] {
     .replace(WIKILINK_WITH_LABEL_RE, (_m, target: string, label?: string) => wikiLinkText(target, label))
     .replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, "$1")
     .replace(/^ {0,3}\[[^\]\n]+\]:\s.*$/gm, " ")
-    .replace(/(?<![\w\])])\[([^\]\n]+)\]\[[^\]\n]*\]/g, "$1");
-  // A call keeps the spaces between its arguments.
-  for (const raw of prose.replace(/<[^<>\n]*>/g, " ").replace(/\bhttps?:\/\/\S+/g, " ").match(/(?:\w\([^\s(),]+(?:, [^\s(),]+)+\)|\S)+/g) ?? []) {
+    .replace(/(?<![\w\])])\[([^\]\n]+)\]\[[^\]\n]*\]/g, "$1")
+    // `__two words__` is bold; `__init__` is a name.
+    .replace(/(?<!\w)__(?!\w+__)((?:(?!__)[\s\S])+)__(?!\w)/g, "$1");
+  for (const raw of prose.replace(/<[^<>\n]*>/g, " ").replace(/\bhttps?:\/\/\S+/g, " ").match(/\S+/g) ?? []) {
     const name = nameIn(raw);
     if (name !== null) out.push(name);
   }
@@ -339,8 +344,11 @@ const PART_WORD = "\\*\\*(what|how|hva|hvordan)";
 const PART_MARK = "(?:\\s*[.:?—–]\\*\\*|\\*\\*\\s*[.:?—–])(?=[\\s.:]|$)";
 /** The bold word that opens a paragraph or list item; there it needs no mark after it. */
 const PART_LEAD_RE = new RegExp(`^${PART_WORD}(?:${PART_MARK}|\\*\\*(?=\\s|$))`, "i");
-/** The same further into the text, where a bare **how** is only stressed. */
-const PART_INNER_RE = new RegExp(`(?<=^|\\s)${PART_WORD}${PART_MARK}`, "gi");
+/** The same at the start of a later line, where a bare **how** is only stressed. */
+const PART_LINE_RE = new RegExp(`^${PART_WORD}${PART_MARK}`, "i");
+/** Inside a line only `**How.**`, `**How:**` and `**How**:`: a sentence may
+ *  stress **how** and go on with a dash or a question mark. */
+const PART_INNER_RE = /(?<=\s)\*\*(What|How|Hva|Hvordan)(?:[.:]\*\*|\*\*:)(?!\S)/g;
 /** Another bold label on a line of its own: `**Why.**`, `**Later:**`. */
 const LABEL_RE = /^\s*\*\*[^*\n]+(?:[.:?!]\*\*|\*\*[.:])/;
 const PART_OF: Readonly<Record<string, PartName>> = { what: "What", hva: "What", how: "How", hvordan: "How" };
@@ -395,9 +403,9 @@ function explainedNames(body: string): (name: string) => boolean {
 /**
  * The «In short» lead (the first `<Tldr>` without its `<More>`), and every
  * «What» and «How» part (Norwegian: «Hva», «Hvordan»). A part opens with that
- * bold word at the start of a paragraph, a line or a list item, or, with its
- * full stop, colon, question mark or dash, anywhere in the text of a part that
- * is open. It runs to the next such word, a paragraph with a bold lead, a line
+ * bold word at the start of a paragraph, a line or a list item, or, written
+ * `**How.**`, `**How:**` or `**How**:`, inside a line of a part that is open.
+ * It runs to the next such word, a paragraph with a bold lead, a line
  * with another bold label, a heading or a component; one opened in a list item
  * ends with the item. A part in a `<Fold>` is listed with no names.
  *
@@ -418,7 +426,8 @@ export function writtenParts(content: string): WrittenPart[] {
     found.push(lead);
     open = lead;
   };
-  /** A text block or an item's text; `at[k]` is the source line of its line `k`. */
+  /** A text block, a paragraph or the text an `item` begins with, where a bold
+   *  word ends no part; `at[k]` is the source line of its line `k`. */
   const read = (text: string, at: readonly number[] | undefined, folded: boolean, item: boolean) => {
     const lines = text.split("\n");
     let run: string[] = [];
@@ -431,8 +440,8 @@ export function writtenParts(content: string): WrittenPart[] {
       const indent = line.length - line.trimStart().length;
       // Its code spans blanked, so a lead written as code is none.
       const marks = maskLineCodeSpans(line);
-      const lead = first ? PART_LEAD_RE.exec(marks.slice(indent)) : null;
-      const inner = [...marks.matchAll(PART_INNER_RE)].filter((m) => m.index > indent || lead === null);
+      const lead = (first ? PART_LEAD_RE : PART_LINE_RE).exec(marks.slice(indent));
+      const inner = [...marks.matchAll(PART_INNER_RE)].filter((m) => m.index > indent);
       const leads = [...(lead ? [{ at: indent, word: lead[1]! }] : []), ...inner.map((m) => ({ at: m.index, word: m[1]! }))];
       if (first ? !item && /^\s*\*\*[^*]/.test(marks) : LABEL_RE.test(marks)) {
         flush();
@@ -456,7 +465,7 @@ export function writtenParts(content: string): WrittenPart[] {
       const before = found.length;
       read(text, at?.[k], folded, true);
       for (const c of list.nested?.[k] ?? []) {
-        if (c.type === "paragraph") read(c.text, paragraphLines(c), folded, true);
+        if (c.type === "paragraph") read(c.text, paragraphLines(c), folded, false);
         else if (c.type !== "code_block") readList(c, folded);
       }
       if (found.length > before) open = null;

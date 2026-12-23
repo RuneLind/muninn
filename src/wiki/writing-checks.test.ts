@@ -110,6 +110,17 @@ describe("an answer table the reader does not draw", () => {
   });
   /** The checks for a card with these choices and a table with this heading and these rows. */
   const given = (choices: string, head: string, ...rows: string[]) => run(card(table(head, ...rows), "text").replace('"A|B"', `"${choices}"`));
+  test("the exact heading wins over one that is nearly it: a drawn card gets no message", () => {
+    for (const [choices, head] of [["A", "a | A"], ["A|B", "What | Option A | A | B"]] as const) expect([head, given(choices, head)]).toEqual([head, []]);
+  });
+  test("a label before or after the choice, in every heading; a choice is named as it is written", () => {
+    for (const [a, b] of [["Option A: Keep", "Option B: Change"], ["A - Keep", "B - Change"], ["Valg A", "Valg B"], ["Svar A", "Svar B"]]) {
+      const found = given("A|B", `What | ${a} | ${b}`);
+      expect([a, found.map((f) => f.check)]).toEqual([a, ["question-table-not-drawn"]]);
+      expect(found[0]!.message).toContain(`write «A», not «${a}»; «B», not «${b}»`);
+    }
+    expect(given("**A**|[[B]]", "What | A — Keep | B — Change")[0]!.message).toContain("write «**A**», not «A — Keep»; «[[B]]», not «B — Change»");
+  });
   test("a label counts only when every answer has one, or its exact heading", () => {
     for (const said of ["A — Keep", "A: Keep", "Option A", "a"]) {
       for (const head of [`What | ${said}`, `What | ${said} | B`, `What | A | ${said} later`]) expect([head, given("A|B|C", head).map((f) => f.check)]).toEqual([head, ["question-no-table"]]);
@@ -262,6 +273,11 @@ describe("names from the code", () => {
     const files = ["question.ts", "index.js", "lint.ts", "person.js", "App.js", "src/util/person.js", "vendor/three.min.js"];
     expect(each(files)).toEqual(files.map((w) => [w, [w]]));
   });
+  test("a file name with Norwegian letters is one whole name", () => {
+    const files = ["årsavregning.mdx", "plans/årsavregning.mdx", "plans/på-gang.mdx", "shed.på-gang.mdx", "plans/årsavregning.mdx".normalize("NFD")];
+    expect(each(files)).toEqual(files.map((w) => [w, [w]]));
+    expect(codeNames("In plans/årsavregning.mdx:40 and søknad.ts-filen.")).toEqual(["plans/årsavregning.mdx", "søknad.ts"]);
+  });
   test("a slash between words or units is no path", () => {
     const prose = ["CI/CD", "A/B", "S1/S2", "he/she", "på/av", "input/output", "light/dark", "record/replay", "kr/mnd", "$30/month", "km/t", "n/a", "RuneLind/muninn#1049", "å/ø/æ", "passed/failed/skipped", "dry-run/armed", "docs/tests", ".NET/Java", ".md/.mdx", "arm/silence/", "@anna/@bo"];
     expect(each(prose)).toEqual(prose.map((w) => [w, []]));
@@ -278,13 +294,20 @@ describe("names from the code", () => {
     expect(codeNames("The src/lint.ts-filen, a_b[0][1] and 25_000 rows")).toEqual(["src/lint.ts", "a_b[0][1]"]);
     expect(codeNames("src/lint.ts:40 and /chat's, load()-kallet, renderBox's, renderBox-kallet, a_b's")).toEqual(["src/lint.ts", "/chat", "load()", "renderBox", "a_b"]);
   });
-  test("a call with something in it, but not a word with an ending in brackets", () => {
-    expect(codeNames("Then load(x), shed.paint(door) and mix(red, blue).")).toEqual(["load(x)", "shed.paint(door)", "mix(red, blue)"]);
-    expect(codeNames("The file(s), sak(er), kunde(n), child(ren), 8.3(b), O(n) and door (x).")).toEqual([]);
-    expect(codeNames("(load()) and (see load().) and (load(x)), then (`y`)")).toEqual(["y", "load()", "load(x)"]);
+  test("only empty brackets make a word a call", () => {
+    expect(codeNames("The part(ies), day(s)/week, barn(a), note(1), file(s), 8.3(b), O(n), load(x), shed.paint(door) and mix(red, blue).")).toEqual([]);
+    expect(codeNames("(load()) and (see load().), then (`y`) and `load(x)`")).toEqual(["y", "load(x)", "load()"]);
+  });
+  test("a name before a bracket is a name without it", () => {
+    expect(codeNames("renderBox(card), load_x(red, blue), lint.ts(40), file_name(s), a_b(f(x), y) and c_d(f(x))")).toEqual(["renderBox", "load_x", "lint.ts", "file_name", "a_b", "c_d"]);
+    // Brackets inside a name are part of it.
+    expect(codeNames("a_b(1).mdx, src/(shed) and src/(shed)/door.ts")).toEqual(["a_b(1).mdx", "src/(shed)", "src/(shed)/door.ts"]);
   });
   test("double underscores are part of the name, one pair is emphasis", () => {
     expect(codeNames("In __init__, _question_hash_, _private_name and _two words_ or **__main__**.")).toEqual(["__init__", "question_hash", "_private_name", "__main__"]);
+    expect(codeNames("__two words__, (__three small words.__) and __two\nlines__")).toEqual([]);
+    expect(codeNames("__use load_x now__, __dirname, __init__ and __main__")).toEqual(["load_x", "__dirname", "__init__", "__main__"]);
+    expect(codeNames("my__door and x__")).toEqual(["my__door"]);
   });
   test("a link counts by the text it shows", () => {
     expect(codeNames("[x][ref_1] and [the door_a][ref_2]\n\n[ref_1]: https://x.y/z\n[ref_2]: ./a_b")).toEqual(["door_a"]);
@@ -321,6 +344,21 @@ describe("«In short», «What» and «How»", () => {
     expect(at("**What.** `a`\n\n- `b`\n- **How.** `x`\n  `y`\n\n  `z`\n  - `w`\n- `later`\n\n`after`")).toEqual([["What", ["a", "b"], 6], ["How", ["x", "y", "z", "w"], 9]]);
     expect(at("**How.** `a`\n\n- **Fast:** `b`\n- `c`\n\n`d`")).toEqual([["How", ["a", "b", "c", "d"], 6]]);
     expect(at("- Shed\n  - **What.** `a`\n  - **How.** `x`\n- **What.** `b` **How.** `y`")).toEqual([["What", ["a"], 7], ["How", ["x"], 8], ["What", ["b"], 9], ["How", ["y"], 9]]);
+  });
+  test("a bold label that opens a paragraph in a list item ends the part", () => {
+    expect(at("- **How.** `x`\n\n  **Why.** `no`\n\n  `no`\n- **What.** `a`\n\n  **How.** `y`")).toEqual([["How", ["x"], 6], ["What", ["a"], 11], ["How", ["y"], 13]]);
+    expect(at("**How.** `x`\n\n- `y`\n\n  **Why** `no`")).toEqual([["How", ["x", "y"], 6]]);
+  });
+  test("inside a sentence only the clear forms open a part", () => {
+    for (const word of ["**what** —", "**how**?", "**How**?", "**How?**", "**How —**", "**How** –", "**how.**", "**how:**", "**hva**:"]) {
+      expect([word, at(`**What.** We say ${word} \`a\``)]).toEqual([word, [["What", ["a"], 6]]]);
+      // At the start of a line it does.
+      expect([word, at(`**What.** We say\n${word} \`a\``).length]).toEqual([word, 2]);
+    }
+    expect(at("**What.** The word **How.**, then `a`")).toEqual([["What", ["a"], 6]]);
+    expect(at("**What.** `a`\n  **How.** `b`")).toEqual([["What", ["a"], 6], ["How", ["b"], 7]]);
+    for (const word of ["**How.**", "**How:**", "**How**:", "**Hvordan.**", "**Hvordan:**"]) expect([word, at(`**What.** \`a\` ${word} \`b\``)]).toEqual([word, [["What", ["a"], 6], ["How", ["b"], 6]]]);
+    for (const word of ["**What.**", "**Hva:**"]) expect([word, at(`**How.** \`a\` ${word} \`b\``)]).toEqual([word, [["How", ["a"], 6], ["What", ["b"], 6]]]);
   });
   test("a question mark or a dash after the word", () => {
     for (const lead of ["**How?**", "**How —**", "**How –**", "**How** —", "**How**?", "**How**", "**Hvordan?**"]) expect([lead, at(`**What?** \`a\`\n\n${lead} \`x\``)]).toEqual([lead, [["What", ["a"], 6], ["How", ["x"], 8]]]);
