@@ -716,7 +716,7 @@ export function isTrackedModifiedStatus(xy: string): boolean {
 export async function listWikiSubtreeDirty(
   top: string,
   wikiDirAbs: string,
-): Promise<{ dirty: string[]; deletions: string[]; trackedModified: string[] }> {
+): Promise<{ dirty: string[]; deletions: string[]; trackedModified: string[]; failed?: true }> {
   const canonicalWiki = await realpath(wikiDirAbs).catch(() => wikiDirAbs);
   // Scope to the wiki subtree; `--porcelain -z` keeps parsing quote-free and
   // includes untracked files by default. Absolute pathspec ⇒ repo-relative output.
@@ -735,7 +735,7 @@ export async function listWikiSubtreeDirty(
   );
   if (r.code !== 0) {
     log.warn("Wiki sweep: git status failed in {top}: {error}", { top, error: r.stderr });
-    return { dirty: [], deletions: [], trackedModified: [] };
+    return { dirty: [], deletions: [], trackedModified: [], failed: true };
   }
   const dirty: string[] = [];
   const deletions: string[] = [];

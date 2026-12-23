@@ -15,7 +15,7 @@ import { __resetWikiWriteQueueForTest } from "../wiki/queue.ts";
 import { __setReadonlyWikiRootsForTest, __setWikiReadonlyForTest } from "../wiki/readonly.ts";
 import { __resetWikiCacheForTest, getWikiIndex } from "../wiki/store.ts";
 import { applyDepsFor, runApproval, type ApprovalDeps } from "./approve.ts";
-import { undoAutoAdd, UNDO_WINDOW_MS, type UndoDeps, type UndoOutcome } from "./undo.ts";
+import { previewUndo, undoAutoAdd, UNDO_WINDOW_MS, type UndoDeps, type UndoOutcome } from "./undo.ts";
 
 const BOT = "undobot";
 const A = "sources/Page A.mdx";
@@ -516,6 +516,57 @@ test.each([A, HOST])("%s cannot be read: undo fails and removes nothing", async 
   await expect(undoAutoAdd(A, deps({}, { readFile: async (p) => (p === abs(unreadable) ? null : readFile(p)) }))).rejects.toThrow("could not be read");
   expect(await snapshot()).toEqual(before);
   expect(rows.get(A)!.status).toBe("applied");
+});
+
+describe("the check before the click", () => {
+  const preview = async (id: string) => previewUndo(structuredClone(rows.get(id)!), { apply: applyDepsFor(root, false) });
+
+  test("names the pages undo then edits, and writes nothing", async () => {
+    await add(A, {}, ["Host"]);
+    await write("index.md", (await read("index.md")) + "- [[Page A]] — a talk\n");
+    await commitAll();
+    const [files, log, row] = [await snapshot(), await read("log.md"), structuredClone(rows.get(A))];
+    expect(await preview(A)).toEqual({ outcome: "ready", pages: [HOST] });
+    expect([await snapshot(), await read("log.md"), rows.get(A)!]).toEqual([files, log, row!]);
+    expect(await undoAutoAdd(A, deps())).toMatchObject({ outcome: "undone", pages: [HOST] });
+  });
+
+  test("a stopped undo names what is left, and keeps its «removing»", async () => {
+    await add(A, {}, ["Host"]);
+    const undo = { logEntry: "x", logEntriesBefore: 0, pages: {}, removing: true as const };
+    patch(A, { autoMeta: { ...rows.get(A)!.autoMeta!, undo } });
+    expect(await preview(A)).toEqual({ outcome: "ready", pages: [HOST] });
+    expect(rows.get(A)!.autoMeta!.undo).toEqual(undo);
+  });
+
+  test("gives undo's own reason when it cannot be done", async () => {
+    const same = async (outcome: string) => {
+      const seen = await preview(A);
+      expect(seen.outcome).toBe(outcome as never);
+      expect(await undoAutoAdd(A, deps())).toEqual(seen as never);
+    };
+    await add(A);
+    await commitAll();
+    const added = rows.get(A)!;
+    patch(A, { autoMeta: null });
+    await same("not-auto");
+    patch(A, { autoMeta: { ...added.autoMeta!, addedAt: Date.now() - UNDO_WINDOW_MS - DAY } });
+    await same("too-old");
+    rows.set(A, added);
+    await write(HOST, (await read(HOST)) + "\nOn [the\npage](../sources/Page%20A.mdx).\n");
+    await commitAll();
+    __resetWikiCacheForTest();
+    await same("by-hand");
+    await write(A, "mine");
+    await same("edited");
+    await unlink(abs(A));
+    await same("gone");
+    __setReadonlyWikiRootsForTest([root]);
+    await same("readonly");
+    __setReadonlyWikiRootsForTest();
+    __setWikiReadonlyForTest(true);
+    await same("readonly");
+  });
 });
 
 describe("a hand edit while undo runs", () => {

@@ -55,6 +55,7 @@ import {
   type BatchVerb,
 } from "./wiki-gardener-batch.ts";
 import { wiringHtml, type WiringPreview } from "./wiki-gardener-wiring.ts";
+import { createShelf } from "./wiki-gardener-shelf-controller.ts";
 
 interface SourceDoc {
   collection: string;
@@ -103,6 +104,8 @@ interface ProposalView {
   replacedBy?: string | null;
   /** Why Approve would be refused: the page changed since drafting. */
   drifted?: string | null;
+  /** Why the draft was not added without a review. */
+  held?: string | null;
   /** `stale-check` rows: the changed page the card is about. */
   staleChanged?: string | null;
   /** A superseded `stale-check` group's row: the group that replaced it. */
@@ -207,6 +210,7 @@ function cardHtml(p: ProposalView): string {
   if (p.drifted && p.status === "draft") {
     html += `<div class="gard-stale-note" data-drifted>${esc(singleDriftNote(p.drifted))}</div>`;
   }
+  if (p.held) html += `<div class="gard-fc-note info" data-held>Not added without a review: ${esc(p.held)}.</div>`;
   html += factcheckNoteHtml(p);
   if (p.rationale) {
     html += `<div class="gard-rationale">${esc(p.rationale)}</div>`;
@@ -1915,6 +1919,14 @@ installWikiReadonlyGuard();
 const unavailable = (window as unknown as { __WIKI_GARDENER_UNAVAILABLE__?: unknown })
   .__WIKI_GARDENER_UNAVAILABLE__ === true;
 if (!unavailable) loadBacklog();
+const shelfEl = document.getElementById("gardShelf");
+if (!unavailable && shelfEl) {
+  const reload = () => {
+    loadProposals();
+    loadBacklog();
+  };
+  void createShelf({ el: shelfEl, wiki: BOT, withBot, jsonPost: JSON_POST, onUndone: reload }).load();
+}
 // The lint is loaded UNCONDITIONALLY — unlike the proposals/backlog it needs nothing
 // from a bot or a search collection, just the wiki's own page index, so it works on
 // the very wikis this page otherwise reports as gardener-"unavailable" (a standalone

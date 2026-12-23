@@ -1,0 +1,140 @@
+import { describe, expect, test } from "bun:test";
+import type { ShelfPage, ShelfState } from "../../../gardener/shelf.ts";
+import { SHELF_CAP, shelfHtml, shelfOrder, undoneText, type ShelfView, type UndoStep } from "./wiki-gardener-shelf.ts";
+
+const DAY = 24 * 60 * 60 * 1000;
+const NOW = 100 * DAY;
+const page = (id: string, over: Partial<ShelfPage> = {}): ShelfPage => ({
+  id, title: `Title ${id}`, relPath: `sources/${id}.mdx`, source: { collection: "article-summaries", url: "https://example.com/" + id },
+  addedAt: NOW - 2 * DAY, undoUntil: NOW + 5 * DAY, state: "added", linkedFrom: [], uncommitted: false, factcheck: null, ...over,
+});
+const html = (pages: ShelfPage[], over: Partial<ShelfView> = {}, steps: Record<string, UndoStep> = {}) =>
+  shelfHtml({ on: true, pages, wiki: "jarvis", now: NOW, showAll: false, steps: new Map(Object.entries(steps)), factcheckUnavailable: false, ...over });
+const buttons = (h: string) => [...h.matchAll(/data-shelf="([^"]+)"[^>]*>([^<]*)</g)].map((m) => `${m[1]}:${m[2]}`);
+const notes = (h: string) => [...h.matchAll(/class="shelf-note warn"[^>]*>([^<]*)</g)].map((m) => m[1]);
+
+describe("the shelf", () => {
+  test("nothing when adding is off and no page is on it; one line when it is on", () => {
+    expect(html([], { on: false })).toBe("");
+    expect(html([])).toContain("None were added in that time.");
+    expect(html([page("a")], { on: false })).toContain("Title a");
+  });
+
+  test("a row: the page, its age, what links to it, the source, Undo", () => {
+    const h = html([page("a b", { linkedFrom: [{ title: "Host", relPath: "concepts/Host.md" }] })]);
+    expect(h).toContain('href="/wiki?wiki=jarvis&amp;relPath=sources%2Fa%20b.mdx"');
+    expect(h).toContain("added 2 days ago");
+    expect(h).toContain("linked from Host");
+    expect(h).toContain('href="https://example.com/a b"');
+    expect(buttons(h)).toEqual(["undo:Undo"]);
+    expect(notes(h)).toEqual([]);
+    expect(html([page("a", { addedAt: NOW - DAY + 1 })])).toContain("added in the last 24 hours");
+    expect(html([page("a", { addedAt: NOW - DAY })])).toContain("added 1 day ago");
+    expect(html([page("a")])).toContain("no page links to it");
+    expect(html([page("a", { linkedFrom: null })])).toContain('added 2 days ago · <a href="https');
+    const many = ["A", "B", "C", "D"].map((title) => ({ title, relPath: title }));
+    expect(html([page("a", { linkedFrom: many })])).toContain("linked from A, B and 2 more");
+    expect(html([page("a", { linkedFrom: many.slice(0, 3) })])).toContain("linked from A, B and C");
+  });
+
+  test("text from outside is escaped, and a source that is no web address is no link", () => {
+    const bad = "<img src=x>";
+    const h = html(
+      [page("a", { title: bad, relPath: bad, source: { collection: bad, url: "javascript:alert(1)" }, linkedFrom: [{ title: bad, relPath: '"' + bad }] }), page("b"), page("c")],
+      {},
+      { a: { step: "confirm", pages: [bad], waiting: [bad], begun: false }, b: { step: "refused", text: bad }, c: { step: "undone", text: bad, warn: true } },
+    );
+    expect(h).not.toContain("<img");
+    expect(h).not.toContain("javascript:");
+  });
+
+  const states: [ShelfState, string[], string | null][] = [
+    ["added", ["undo:Undo"], null],
+    ["changed", [], "removed by hand"],
+    ["gone", [], "no longer here"],
+    ["unreadable", [], "could not be read"],
+    ["half-done", [], "The next capture finishes it"],
+    ["undo-stopped", ["undo:Finish undo"], "stopped half way"],
+  ];
+  for (const [state, offered, note] of states) {
+    test(`${state}: ${offered.length ? "undo" : "no undo"}, and why`, () => {
+      const h = html([page("a", { state })]);
+      expect(buttons(h)).toEqual(offered);
+      if (note) expect(notes(h)).toEqual([expect.stringContaining(note)]);
+      else expect(notes(h)).toEqual([]);
+      expect(h.includes("<a class=\"shelf-title\"")).toBe(state !== "gone");
+    });
+  }
+
+  test("a page being added asks for nothing; a half-done one says when it is finished", () => {
+    const h = html([page("a", { state: "adding" })]);
+    expect(h).toContain("Being added now.");
+    expect([buttons(h), notes(h)]).toEqual([[], []]);
+    expect(html([page("a", { state: "half-done" })], { on: false })).toContain("turned on again");
+  });
+
+  test("a later fact-check, an uncommitted page and an unreadable git each get a line", () => {
+    const h = html([page("a", { factcheck: { checkedAt: 1, bad: 2, warn: 1 }, uncommitted: true }), page("b", { factcheck: { checkedAt: 1, bad: 0, warn: 1 }, uncommitted: null })], { factcheckUnavailable: true });
+    expect(notes(h)).toEqual([
+      expect.stringContaining("not shown here"),
+      "A fact-check after the page was drafted found 2 wrong claims and 1 doubtful claim.",
+      expect.stringContaining("not committed"),
+      "A fact-check after the page was drafted found 1 doubtful claim.",
+      expect.stringContaining("Git did not say"),
+    ]);
+  });
+
+  test("the rows that ask for a look come first, each part newest first", () => {
+    const pages = [page("1"), page("2", { state: "adding" }), page("3", { state: "changed" }), page("4"), page("5", { uncommitted: true })];
+    expect(shelfOrder(pages, true).map((p) => p.id)).toEqual(["3", "5", "1", "2", "4"]);
+  });
+
+  test("8 rows, then a button; a row whose undo has begun is never behind it", () => {
+    const pages = Array.from({ length: SHELF_CAP + 2 }, (_, i) => page(String(i)));
+    const ids = (h: string) => [...h.matchAll(/data-id="([^"]+)"/g)].map((m) => m[1]);
+    expect(ids(html(pages))).toHaveLength(SHELF_CAP);
+    expect(html(pages)).toContain(`>Show all ${SHELF_CAP + 2}<`);
+    expect(ids(html(pages, {}, { "9": { step: "checking" } }))).toContain("9");
+    expect(ids(html(pages, { showAll: true }))).toHaveLength(SHELF_CAP + 2);
+    expect(html(pages.slice(2))).not.toContain("Show all");
+  });
+});
+
+describe("the steps of an undo", () => {
+  const step = (s: UndoStep, over: Partial<ShelfPage> = {}) => html([page("a", over)], {}, { a: s });
+
+  test("while it works the button is locked", () => {
+    expect(step({ step: "checking" })).toContain("disabled>Checking…<");
+    expect(step({ step: "removing" })).toContain("disabled>Removing…<");
+  });
+
+  test("the confirm step names the pages, and the drafts that have to be made again", () => {
+    const h = step({ step: "confirm", pages: ["concepts/A.md", "concepts/B.md"], waiting: ["concepts/B.md"], begun: false });
+    expect(h).toContain("and the links to it in 2 pages:");
+    expect(h).toContain("<li>concepts/A.md</li><li>concepts/B.md</li>");
+    expect(h).toContain("have to be made again: concepts/B.md.");
+    expect(buttons(h)).toEqual(["remove:Remove", "cancel:Keep the page"]);
+    const alone = step({ step: "confirm", pages: [], waiting: [], begun: true }, { state: "undo-stopped" });
+    expect(alone).toContain("Finish the undo");
+    expect(alone).toContain("No other page links to it.");
+    expect(alone).not.toContain("made again");
+  });
+
+  test("a refusal keeps the button; a finished undo leaves only its line", () => {
+    const refused = step({ step: "refused", text: "Someone is editing it" });
+    expect(notes(refused)).toEqual(["Someone is editing it"]);
+    expect(buttons(refused)).toEqual(["undo:Undo"]);
+    const done = step({ step: "undone", text: "Removed.", warn: false }, { factcheck: { checkedAt: 1, bad: 1, warn: 0 } });
+    expect([buttons(done), notes(done)]).toEqual([[], []]);
+    expect(done).toContain("Removed.");
+    expect(done).not.toContain("<a ");
+    expect(done).toContain("0 in the last 7 days");
+  });
+
+  test("the line of a finished undo", () => {
+    expect(undoneText({ outcome: "undone", pages: ["a"] })).toEqual({ text: "Removed from the wiki, with the links in 1 page. A new draft of the same source waits for a review.", warn: false });
+    expect(undoneText({ outcome: "undone", pages: [] }).text).toStartWith("Removed from the wiki. ");
+    expect(undoneText({ outcome: "already-undone" })).toEqual({ text: "Already undone.", warn: false });
+    expect(undoneText({ outcome: "undone", pages: [], uncommitted: true })).toMatchObject({ warn: true, text: expect.stringContaining("commit it by hand") });
+  });
+});

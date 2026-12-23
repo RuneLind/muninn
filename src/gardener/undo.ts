@@ -63,8 +63,10 @@ type Section =
   | Exclude<UndoOutcome, { outcome: "undone" }>
   | { outcome: "removed" | "kept"; target: string; pages: string[]; changed: string[] };
 
+type Refusal = Exclude<UndoOutcome, { outcome: "undone" | "busy" }>;
+
 /** Why this row cannot be undone, before the wiki is read. Null when it can. */
-export function undoRefusal(row: WikiProposal, now: number): Exclude<UndoOutcome, { outcome: "undone" }> | null {
+export function undoRefusal(row: WikiProposal, now: number): Refusal | null {
   const auto = row.autoMeta;
   if (auto?.undo?.finishedAt) return { outcome: "already-undone" };
   if (!auto || row.status !== "applied") {
@@ -111,13 +113,29 @@ export async function undoAutoAdd(id: string, deps: UndoDeps): Promise<UndoOutco
   return { outcome: "undone", pages: result.pages, ...(commit ? { commit } : {}) };
 }
 
-async function undoInner(id: string, deps: UndoDeps): Promise<Section> {
-  const { wikiDir, now, readFile, writeFile } = deps.apply;
-  const abs = (rel: string) => path.join(wikiDir, rel);
+export type UndoPreview =
+  /** `pages` are the ones a link would be taken out of. */
+  { outcome: "ready"; pages: string[] } | Refusal;
 
-  // Read here, not by the caller: a click that waited sees what the first did.
-  const row = await deps.getRow(id);
-  if (!row) return { outcome: "gone", reason: "The proposal no longer exists" };
+/** What undo would do now, for the confirm step. Writes nothing, and leaves
+ *  uncommitted changes to undo itself, which waits for muninn's own commit. */
+export async function previewUndo(row: WikiProposal, deps: Pick<UndoDeps, "apply" | "freshIndex">): Promise<UndoPreview> {
+  const { wikiDir } = deps.apply;
+  if (isWikiReadonly()) return { outcome: "readonly", reason: "This instance does not write to wikis" };
+  if (isReadonlyWikiRoot(wikiDir)) return { outcome: "readonly", reason: wikiReadonlyRootReason(wikiDir) };
+  const looked = await lookAt(row, deps);
+  return "edits" in looked ? { outcome: "ready", pages: looked.edits.map((e) => e.rel).filter((p) => p !== INDEX_FILE) } : looked;
+}
+
+/** Every check that writes nothing: the row, the page and the links to it.
+ *  `pageRead` runs once the page is known to be there, before any refusal. */
+async function lookAt(
+  row: WikiProposal,
+  deps: Pick<UndoDeps, "apply" | "freshIndex">,
+  pageRead?: () => Promise<void>,
+): Promise<{ page: string | null; edits: Edit[] } | Refusal> {
+  const { wikiDir, now, readFile } = deps.apply;
+  const abs = (rel: string) => path.join(wikiDir, rel);
   const refusal = undoRefusal(row, now());
   if (refusal) return refusal;
   const auto = row.autoMeta!;
@@ -127,22 +145,40 @@ async function undoInner(id: string, deps: UndoDeps): Promise<Section> {
     return byHand("The saved path is not a page in this wiki");
   }
 
-  let begun = auto.undo !== undefined;
-  const refuse = (r: Extract<Section, { reason: string }>): Section => (begun ? { ...r, reason: r.reason + BEGUN } : r);
+  const refuse = <R extends { reason: string }>(r: R): R => (auto.undo ? { ...r, reason: r.reason + BEGUN } : r);
 
   const page = await readFile(abs(target));
   const absent = page === null && (await isAbsent(abs(target)));
-  if (page !== null && auto.undo?.removing) await deps.saveUndo(id, { ...auto.undo, removing: undefined });
+  if (page !== null) await pageRead?.();
   if (page === null && !absent) throw new Error(`${target} could not be read`);
-  if (absent && !auto.undo?.removing) return refuse({ outcome: "gone", reason: "The page has already been removed by hand" });
+  if (absent && !auto.undo?.removing) return refuse({ outcome: "gone" as const, reason: "The page has already been removed by hand" });
   if (page !== null && !auto.hashes.includes(sha256(page))) {
-    return refuse({ outcome: "edited", reason: "The page has been changed since it was added. Remove it by hand" });
+    return refuse({ outcome: "edited" as const, reason: "The page has been changed since it was added. Remove it by hand" });
   }
 
   // With the page gone the links went before it: the log entry and the row are left.
   const plan = page === null ? [] : await planEdits(row, deps);
-  if (!Array.isArray(plan)) return refuse(plan);
-  const edits = plan;
+  return Array.isArray(plan) ? { page, edits: plan } : refuse(plan);
+}
+
+async function undoInner(id: string, deps: UndoDeps): Promise<Section> {
+  const { wikiDir, now, readFile, writeFile } = deps.apply;
+  const abs = (rel: string) => path.join(wikiDir, rel);
+
+  // Read here, not by the caller: a click that waited sees what the first did.
+  const row = await deps.getRow(id);
+  if (!row) return { outcome: "gone", reason: "The proposal no longer exists" };
+  const looked = await lookAt(row, deps, async () => {
+    const undo = row.autoMeta?.undo;
+    if (undo?.removing) await deps.saveUndo(id, { ...undo, removing: undefined });
+  });
+  if (!("edits" in looked)) return looked;
+  const { page, edits } = looked;
+  const auto = row.autoMeta!;
+  const target = row.targetPath;
+
+  let begun = auto.undo !== undefined;
+  const refuse = (r: Extract<Section, { reason: string }>): Section => (begun ? { ...r, reason: r.reason + BEGUN } : r);
   const busy = await uncommitted(edits, deps);
   if (busy.length > 0) return refuse(busyOutcome(busy));
 
@@ -224,7 +260,7 @@ const byHand = (reason: string, pages: string[] = []) => ({ outcome: "by-hand" a
 
 /** Every page that links to the row's page, with its text before and after, or
  *  why undo cannot know that it found and cleaned every link. */
-async function planEdits(row: WikiProposal, deps: UndoDeps): Promise<Edit[] | ReturnType<typeof byHand>> {
+async function planEdits(row: WikiProposal, deps: Pick<UndoDeps, "apply" | "freshIndex">): Promise<Edit[] | ReturnType<typeof byHand>> {
   const target = row.targetPath;
   const index = await (deps.freshIndex ?? (() => getWikiIndex({ root: deps.apply.wikiDir, refresh: true })))();
   if (!index) throw new Error("the wiki could not be read");
@@ -308,7 +344,7 @@ async function uncommitted(edits: Edit[], deps: UndoDeps): Promise<string[]> {
 
 const busyOutcome = (pages: string[]) => ({ outcome: "busy" as const, pages, reason: `Uncommitted changes in ${names(pages)}. Commit them and try again` });
 
-async function isAbsent(absPath: string): Promise<boolean> {
+export async function isAbsent(absPath: string): Promise<boolean> {
   try {
     await lstat(absPath);
     return false;

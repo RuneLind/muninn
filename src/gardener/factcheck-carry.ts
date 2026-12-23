@@ -344,6 +344,18 @@ export function redraftRefusal(p: RedraftableProposal): string | null {
 }
 
 /**
+ * What a check saved after the page was drafted says about a page added with no
+ * click, or null. The add itself refuses a draft without its current check.
+ */
+export function laterFactcheck(
+  p: { sourceDocs: WikiProposalSourceDoc[] },
+  mark: FactcheckMark | undefined,
+): Pick<FactcheckMark, "checkedAt" | "bad" | "warn"> | null {
+  if (!mark || mark.bad + mark.warn === 0 || p.sourceDocs[0]?.factcheckSha256 === mark.answerSha256) return null;
+  return { checkedAt: mark.checkedAt, bad: mark.bad, warn: mark.warn };
+}
+
+/**
  * The fact-check flag for one proposal, or null. Only live create-mode `source`
  * rows from a checked doc are considered: pages already applied are out of
  * scope (D6), and update mode neither appends a block nor can be redrafted.

@@ -403,6 +403,30 @@ export async function renderWikiGardenerPage(opts?: {
     .gard-preview .wiki-link { color: var(--accent-light); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); }
     .gard-preview .wiki-link-missing { color: var(--text-muted); border-bottom: 1px dashed var(--text-disabled); }
 
+    /* The shelf (wiki-gardener-shelf.ts) */
+    .gard-shelf:not(:empty) { margin-bottom: 24px; }
+    .shelf-head { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
+    .shelf-head h2 { font-size: 15px; font-weight: 600; color: var(--text-primary); margin: 0; }
+    .shelf-count, .shelf-sub, .shelf-meta { font-size: 12.5px; color: var(--text-soft); }
+    .shelf-sub { margin: 4px 0 10px; }
+    .shelf-list { list-style: none; margin: 0 0 10px; padding: 0; border: 1px solid var(--border-primary); border-radius: 10px; background: var(--bg-panel); }
+    .shelf-row { padding: 10px 16px; border-top: 1px solid var(--border-primary); overflow-wrap: anywhere; }
+    .shelf-row:first-child { border-top: 0; }
+    .shelf-line { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
+    .shelf-title { font-size: 13.5px; color: var(--text-primary); text-decoration: none; }
+    a.shelf-title:hover { text-decoration: underline; }
+    .shelf-row.undone .shelf-title { color: var(--text-soft); text-decoration: line-through; }
+    .shelf-meta a { color: var(--status-info); text-decoration: none; }
+    .shelf-meta a:hover { text-decoration: underline; }
+    .shelf-note { font-size: 12.5px; color: var(--text-soft); margin-top: 4px; }
+    .shelf-note.warn { color: var(--text-primary); border-left: 3px solid var(--status-warning, #d0a000); padding-left: 8px; }
+    .gard-btn.shelf-undo { flex: none; padding: 4px 12px; background: transparent; border-color: var(--border-secondary); color: var(--text-secondary); }
+    .gard-btn.shelf-undo:hover:not(:disabled) { border-color: var(--status-magenta); color: var(--status-magenta); }
+    .shelf-confirm { margin-top: 8px; padding: 10px 12px; border: 1px solid var(--border-secondary); border-radius: 8px; font-size: 12.5px; color: var(--text-primary); }
+    .shelf-confirm p { margin: 0 0 8px; }
+    .shelf-confirm ul { margin: 0 0 8px; padding-left: 20px; }
+    .gard-btn.shelf-remove { background: transparent; border-color: var(--status-magenta); color: var(--status-magenta); }
+
     /* Batch section headers (wiki-gardener-batch.ts) */
     .gard-batch-head { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 22px 0 10px; padding-bottom: 8px; border-bottom: 1px solid var(--border-primary); }
     .gard-batch-head:first-child { margin-top: 0; }
@@ -487,6 +511,7 @@ export async function renderWikiGardenerPage(opts?: {
     <div class="gard-sub">Drafted knowledge-wiki pages awaiting review. Approve writes the page into the wiki and triggers a reindex; reject skips the topic on future runs.</div>
 ${readonly ? `    <div class="gard-readonly">This muninn instance is <strong>wiki-readonly</strong> (<code>MUNINN_WIKI_READONLY=1</code>) — Approve, Accept/Dismiss on a lint group, Propose fixes, Start batch and the source-draft actions are disabled here and return 403. Apply proposals from the write-owning instance.</div>
 ` : ""}    <div id="gardBacklog" class="gard-backlog"></div>
+    <div id="gardShelf" class="gard-shelf"></div>
     <div class="gard-filter-row" id="gardFilters">
       <button class="gard-filter active" data-status="">All</button>
       <button class="gard-filter" data-status="draft">Pending</button>
