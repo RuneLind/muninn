@@ -1217,6 +1217,7 @@ describe("buildWikiIndex", () => {
       // resolve() points only at the .md winner.
       expect(index.resolve("collide")!.relPath).toBe("concepts/Collide.md");
       await buildWikiIndex(root); // the same two losers: said already
+      expect(warnings.filter((r) => r.rawMessage.includes("shadowed")).map((r) => r.properties.root)).toEqual([root, root]);
     } finally {
       await reset();
     }

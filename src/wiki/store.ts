@@ -636,7 +636,7 @@ interface PlanFieldDropTally {
   /** Number of PAGES with at least one drop (≠ `planStatus + …`, which counts
    *  fields — one page can contribute three). Drives the "+N more" tail. */
   pages: number;
-  /** Every offending relPath, in read-completion order; the warn names the first `PLAN_DROP_SAMPLE_CAP`. */
+  /** Every offending relPath, in read-completion order until the warn sorts them and names the first `PLAN_DROP_SAMPLE_CAP`. */
   paths: string[];
 }
 
@@ -4097,7 +4097,8 @@ export async function buildWikiIndex(
   // "+N more" — same shape as the gardener's `evictedTopics` tail. A rebuild that
   // finds the same drops says nothing.
   const planDropTotal = planDrops.planStatus + planDrops.statusDate + planDrops.followups;
-  if (changed(`plan-drops:${root}`, JSON.stringify({ ...planDrops, paths: planDrops.paths.sort() })) && planDropTotal > 0) {
+  planDrops.paths.sort(); // the same drops give the same text, whatever order the files were read in
+  if (changed(`plan-drops:${root}`, JSON.stringify(planDrops)) && planDropTotal > 0) {
     const samples = planDrops.paths.slice(0, PLAN_DROP_SAMPLE_CAP);
     const hidden = planDrops.pages - samples.length;
     log.warn(
@@ -4201,7 +4202,7 @@ export async function buildWikiIndex(
   shadowed.sort((a, b) => a.relPath.localeCompare(b.relPath));
   if (changed(`shadowed:${root}`, shadowed.map((s) => s.relPath).join("\n"))) {
     for (const { relPath } of shadowed) {
-      log.warn("wiki page {relPath} shadowed by a higher-precedence same-stem page — dropped", { relPath });
+      log.warn("wiki {root}: page {relPath} shadowed by a higher-precedence same-stem page — dropped", { root, relPath });
     }
   }
 
