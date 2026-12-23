@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, mock, setSystemTime, spyOn, te
 import type { App } from "@slack/bolt";
 import type { Api } from "grammy";
 import type { BotConfig } from "../bots/config.ts";
+import type { HaikuTelemetry, HaikuUsage } from "../scheduler/executor.ts";
 import type { Watcher, WatcherAlert, WatcherType } from "../types.ts";
 import { makeWatcher } from "../test/fixtures.ts";
 import { setupTestDb } from "../test/setup-db.ts";
@@ -16,6 +17,8 @@ import { setupTestDb } from "../test/setup-db.ts";
 let found: WatcherAlert[];
 let coveredFrom: Date | null;
 let mailsFound: number | null;
+/** What the mail check's model call reports having used. */
+let spent: HaikuUsage | null;
 let checkerError: Error | null;
 let checks = 0;
 /** Set: the next check waits for it. */
@@ -39,7 +42,11 @@ mock.module("./x.ts", () => ({
   checkX: async (w: Watcher) => (await check()).filter((a) => !a.trackingIds?.some((id) => w.lastNotifiedIds.includes(id))),
 }));
 const email = await import("./email.ts");
-mock.module("./email.ts", () => ({ ...email, checkEmail: async () => ({ alerts: await check(), coveredFrom, mailsFound }) }));
+mock.module("./email.ts", () => ({ ...email, checkEmail: async (_w: Watcher, _dir: string, _bot: string, telemetry?: HaikuTelemetry) => {
+  const alerts = await check();
+  if (spent) telemetry?.onUsage?.(spent);
+  return { alerts, coveredFrom, mailsFound };
+} }));
 
 const timeout = await import("./timeout.ts");
 const realNet = timeout.computeWatcherTimeoutMs;
@@ -95,7 +102,7 @@ beforeEach(() => {
   [found, calls, slack, activity] = [[], [], [], []];
   [coveredFrom, mailsFound, checkerError, telegramDown] = [null, null, null, false];
   [telegramHangs, hanging, slackGate] = [false, null, null];
-  [checks, checkerGate, netMs] = [0, null, null];
+  [checks, checkerGate, netMs, spent] = [0, null, null, null];
   __resetCheckerGuardForTest();
 });
 afterEach(() => {
@@ -523,17 +530,24 @@ describe("a watcher's span", () => {
     expect(await traced(id)).toEqual({ status: "ok", attributes: named({ quietHoursSkipped: true }) });
   });
 
-  test("a mail check says how many mails its search returned, also when it was none or the alert failed", async () => {
+  test("a mail check says how many mails its search returned, also when it was none", async () => {
     const id = await watcher("email");
     for (const n of [7, 0]) {
       mailsFound = n;
       expect((await traced(id)).attributes.mailsFound).toBe(n);
     }
-    // The search was answered; it is the alert that did not get out.
-    [mailsFound, found, telegramDown] = [3, [mail("m1", "high")], true];
-    expect(await traced(id)).toMatchObject({ status: "error", attributes: { mailsFound: 3 } });
-    [found, telegramDown] = [[], false];
     mailsFound = null;
     expect("mailsFound" in (await traced(id)).attributes).toBe(false);
+  });
+
+  test("a mail check whose alert did not get out keeps its count and what it used", async () => {
+    const id = await watcher("email");
+    [found, telegramDown] = [[mail("m1", "high")], true];
+    for (const n of [3, 0]) {
+      mailsFound = n;
+      expect(await traced(id)).toEqual({ status: "error", attributes: { watcherName: "Harbour", mailsFound: n, error: "invented outage" } });
+    }
+    spent = { model: "m", inputTokens: 5, outputTokens: 2 };
+    expect((await traced(id)).attributes).toMatchObject({ mailsFound: 0, inputTokens: 5, outputTokens: 2, modelCalls: 1 });
   });
 });

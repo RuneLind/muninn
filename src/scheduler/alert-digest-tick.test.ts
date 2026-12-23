@@ -170,10 +170,11 @@ test("a tick that starts after a sleep says so, and the next one does not", asyn
   expect(await ticks()).toEqual([{}, { sleptBeforeMs: expect.closeTo(3_600_000, -4) }, {}]);
 });
 
-test("a sleep while a tick looks for work is on that tick", async () => {
-  const bot = { ...OFF, name: "drowsybot" } as BotConfig;
-  await runSchedulerTick(api, config, bot);
-  await saveWatcher(makeWatcher({ userId: USER, botName: "drowsybot", type: "news" }));
+test.each(["the bot's first tick", "a later one"])("a sleep while a tick looks for work is on that tick: %s", async (which) => {
+  const first = which === "the bot's first tick";
+  const bot = { ...OFF, name: first ? "newbot" : "drowsybot" } as BotConfig;
+  if (!first) await runSchedulerTick(api, config, bot);
+  await saveWatcher(makeWatcher({ userId: USER, botName: bot.name, type: "news" }));
   const ended = runSchedulerTick(api, config, bot);
   setSystemTime(new Date(Date.now() + 3_600_000));
   await ended;

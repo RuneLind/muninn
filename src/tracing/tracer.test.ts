@@ -143,7 +143,7 @@ describe("Tracer", () => {
       expect(attrs()).toEqual([undefined, undefined]);
     });
 
-    test("a step that opened after the sleep says nothing", async () => {
+    test("a step that opened after the sleep has no sleep of its own", async () => {
       const t = new Tracer("run");
       sleepFor(600_000);
       t.start("step");
