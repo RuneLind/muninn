@@ -47,13 +47,13 @@ describe("getLedgerRuns", () => {
     const tick = await span("scheduler_tick", { attributes: { sleptBeforeMs: 9_000 } });
     const task = await span("task:briefing", { parent: tick, attributes: { costUsd: 2 } });
     const call = await span("claude", { parent: task });
-    const tool = await span("a tool", { parent: call, status: "error", attributes: { error: "invented", sleptMs: 6_000 } });
+    const tool = await span("a tool", { parent: call, status: "error", attributes: { error: "invented", sleptMs: 6_000, sleptBeforeMs: 7_000 } });
     await span("watcher:email", { parent: tick, status: "error" });
     const run = (await getLedgerRuns(new Date(Date.now() - DAY))).find((r) => r.name === "task:briefing")!;
     expect(run.tickSleptBeforeMs).toBe(9_000);
     expect(run.spans.sort((a, b) => a.above.length - b.above.length)).toEqual([
       expect.objectContaining({ id: task.id, above: [], costUsd: 2, status: "ok", error: null }),
-      expect.objectContaining({ id: tool.id, above: [task.id, call.id], costUsd: null, status: "error", error: "invented", sleptMs: 6_000 }),
+      expect.objectContaining({ id: tool.id, above: [task.id, call.id], costUsd: null, status: "error", error: "invented", sleptMs: 6_000, sleptBeforeMs: 7_000 }),
     ]);
   });
 });
