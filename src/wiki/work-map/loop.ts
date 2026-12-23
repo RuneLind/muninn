@@ -20,8 +20,11 @@
  *
  * A run the machine slept through costs no try, so its bound is a longer wait:
  * after each in a row that day the wiki's next run needs twice as long awake,
- * 4, 8, 16 and at most 32 minutes (`workMapAwakeNeededMs`). The other wikis do
- * not wait for it, and it is asked again on the tick that is awake long enough.
+ * 4, 8, 16 and at most 32 minutes (`workMapAwakeNeededMs`). The check goes on
+ * to the next wiki, and the tick that is awake long enough for the shortest such
+ * wait checks every wiki again, in the list's order, so an areas map still
+ * follows its work map. That extra check is not the hourly one, and a refusal in
+ * it leaves a planned wake retry as it is.
  *
  * A check runs a wiki that is past `WORK_MAP_HOUR` (Europe/Oslo) and has no
  * successful run in the last 20 h. A refusal costs nothing and retries on the
@@ -287,8 +290,8 @@ export function startWorkMapLoop(
   const awakeFor = deps.awakeFor ?? watchAwake();
   /** Awake long enough for a run? Asked at every tick, so a sleep is seen at the first one after it. */
   const awakeEnough = (neededMs?: number) => awakeWaitMs(awakeFor(), neededMs) === 0;
-  /** Due wikis that need a longer wake than two minutes, and how long (`workMapAwakeNeededMs`). */
-  const waiting = new Map<string, number>();
+  /** The shortest wait the last check left behind (`workMapAwakeNeededMs`), or null: a check of all wikis follows it. */
+  let shortestWaitMs: number | null = null;
   const areasBehind = (wiki: string): Promise<boolean> => {
     const entry = deps.registry().find((e) => e.name.toLowerCase() === wiki.toLowerCase());
     return entry ? areasMapBehind(entry.root, deps.registry(), deps.readText ?? readTextOrNull) : Promise.resolve(false);
@@ -344,14 +347,12 @@ export function startWorkMapLoop(
     });
   };
   const check = async (reason: "boot" | "wake" | "hourly" | "wake-retry" | "waited") => {
-    // A check for the wikis that waited asks them only, and moves no other wiki's next check.
-    const only = reason === "waited" ? [...waiting].filter(([, ms]) => awakeEnough(ms)).map(([wiki]) => wiki) : null;
-    if (!only) lastCheck = deps.now();
+    if (reason !== "waited") lastCheck = deps.now();
     if (reason === "wake") wakeRetriesLeft = WORK_MAP_WAKE_RETRIES;
+    shortestWaitMs = null;
     let refused = false;
-    for (const wiki of only ?? wikis) {
+    for (const wiki of wikis) {
       if (!live()) return;
-      waiting.delete(wiki);
       const state = await deps.readState(wiki);
       const due = workMapDue(state, deps.now(), hour);
       if (!due.due && !(await areasBehind(wiki))) continue;
@@ -362,17 +363,18 @@ export function startWorkMapLoop(
       }
       const neededMs = workMapAwakeNeededMs(state, deps.now(), hour);
       if (!awakeEnough(neededMs)) {
-        waiting.set(wiki, neededMs);
+        shortestWaitMs = Math.min(shortestWaitMs ?? Infinity, neededMs);
         continue;
       }
       const res = await deps.run(wiki, ac.signal);
       if (res.outcome === "refused") refused = true;
     }
+    if (reason === "waited" && nextWakeRetryAt !== null) return;
     const afterWake = reason === "wake" || reason === "wake-retry" || reason === "waited";
     if (afterWake && refused && wakeRetriesLeft > 0) {
       wakeRetriesLeft--;
       nextWakeRetryAt = deps.now() + WORK_MAP_WAKE_RETRY_MS;
-    } else if (!only) {
+    } else {
       nextWakeRetryAt = null;
     }
   };
@@ -397,7 +399,7 @@ export function startWorkMapLoop(
     else if (woke) reason = "wake";
     else if (now - lastCheck >= WORK_MAP_CHECK_INTERVAL_MS) reason = "hourly";
     else if (nextWakeRetryAt !== null && now >= nextWakeRetryAt) reason = "wake-retry";
-    else if ([...waiting.values()].some((ms) => awakeEnough(ms))) reason = "waited";
+    else if (shortestWaitMs !== null && awakeEnough(shortestWaitMs)) reason = "waited";
     if (!reason) return schedule();
     const run = check(reason)
       .catch((err) => log.warn("Work map check failed: {error}", { error: err instanceof Error ? err.message : String(err) }))

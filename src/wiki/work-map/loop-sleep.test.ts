@@ -298,6 +298,25 @@ describe("after a run the machine slept through, the next needs a longer wake", 
     expect(asked).toEqual([4, 9, 14, 19]);
   });
 
+  test("the check at the end of the longer wait spends no wake retry and moves none", async () => {
+    // The tailnet comes up 15 minutes after the wake. `a` waits four minutes, `b` two.
+    const wake = FIVE + HOUR;
+    const asked: Record<string, number[]> = { a: [], b: [] };
+    const done = new Set<string>();
+    await dayOf([[at(-10), 3 * MIN], [wake, 100 * MIN]], 0, ["a", "b"], (loop) => {
+      loop.readState = async (w) => ({ wiki: w, attempts: w === "a" ? [slept(2)] : [], ...(done.has(w) ? { lastSuccessAt: wake } : {}) });
+      loop.run = async (w) => {
+        const min = (loop.now() - wake) / MIN;
+        asked[w]!.push(min);
+        if (min < 15) return { outcome: "refused", reason: "not warm" };
+        done.add(w);
+        return { outcome: "ok", map: {} as never, written: true };
+      };
+    });
+    // Every five minutes from the first refusal, plus once at four minutes, where `a`'s wait ends.
+    expect(asked).toEqual({ a: [4, 7, 12, 17], b: [2, 4, 7, 12, 17] });
+  });
+
   test("a wiki waiting for its longer wake changes no other wiki's retries or hourly check", async () => {
     const wake = FIVE + HOUR;
     const sleptRuns: Record<string, number> = { three: 3, four: 4 };
@@ -312,8 +331,9 @@ describe("after a run the machine slept through, the next needs a longer wake", 
         return w === "refused" ? { outcome: "refused", reason: "not warm" } : { outcome: "ok", map: {} as never, written: true };
       };
     });
-    // The refused one: in the wake, three retries, then an hour after the last of them.
-    expect(asked.filter(([w]) => w === "refused").map(([, min]) => min)).toEqual([2, 7, 12, 17, 77]);
+    // The refused one: in the wake, three retries, then an hour after the last of them. At 16 and 32
+    // it is asked beside the wikis whose wait ends there.
+    expect(asked.filter(([w]) => w === "refused").map(([, min]) => min)).toEqual([2, 7, 12, 16, 17, 32, 77]);
     expect(asked.filter(([w]) => w !== "refused")).toEqual([["three", 16], ["four", 32]]);
   });
 });

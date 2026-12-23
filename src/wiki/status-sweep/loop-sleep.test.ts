@@ -201,6 +201,17 @@ describe("after a run the machine slept through, the next needs a longer wake", 
     expect(starts.map((s) => s.wiki)).toEqual(["a", "b", "a", "b"]);
   });
 
+  test.each([
+    // The child's timeout and a tick both came due in the sleep; the tick fires first, and is skipped.
+    ["a tick skipped because the slept run is still in flight", FIVE + 25 * MIN, 10],
+    // The run ended in a wake at 18; the tick at 28 finds the wiki too close to its last start.
+    ["a tick with no wiki due", FIVE + 27 * MIN, 11],
+  ])("the count of minutes awake starts at the first tick after the sleep: %s", async (_name, wake, awakeMin) => {
+    const between: [number, number][] = awakeMin === 11 ? [[FIVE + 18 * MIN, MIN]] : [];
+    const { starts } = await dayOf([[FIVE, 3 * MIN], ...between, [wake, 40 * MIN]], 200 * S, ["w"]);
+    expect(starts.map((s) => s.awakeMin)).toEqual([2, awakeMin]);
+  });
+
   test("a sleep during the longer wait gives it up: the next wiki gets the short wake", async () => {
     // The first tick comes two minutes after the start: two of the four minutes are left.
     const wake = FIVE + 2 * HOUR;

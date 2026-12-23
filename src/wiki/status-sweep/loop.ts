@@ -19,9 +19,11 @@
  * morning. After each run in a row the machine slept through that day, the
  * wiki's next one needs twice as long awake, at most 32 minutes
  * (`statusSweepAwakeNeededMs`). A tick waits for the last two minutes of that
- * at most; with more left it goes on to the next wiki, and a later tick asks
- * again. The wait records nothing. A process just started counts from its
- * start. Run now does not go through the loop and never waits.
+ * at most, and the wikis after it wait too; with more left it goes on to the
+ * next wiki, and a later tick asks again. The wait records nothing. The minutes
+ * awake count from the first tick after a sleep at the latest, also when that
+ * tick runs nothing. A process just started counts from its start. Run now does
+ * not go through the loop and never waits.
  */
 
 import { statSync } from "node:fs";
@@ -147,7 +149,10 @@ export function startStatusSweepLoop(
     log,
     after: previous,
     ...(opts.timers ? { timers: opts.timers } : {}),
+    // Every tick looks at the clocks, also one skipped or with no wiki due: the count starts at the first look.
+    onSkip: () => void awakeFor(),
     run: async (signal) => {
+      awakeFor();
       for (const wiki of wikis) {
         if (signal.aborted) return;
         // A `--watch` restart leaves its run's child running with its start

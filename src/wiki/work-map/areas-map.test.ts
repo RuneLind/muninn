@@ -894,9 +894,9 @@ describe("the loop runs the areas map again once the work wiki has a newer map",
   afterEach(() => stopWorkMapLoop(10));
 
   /** The real loop over both wikis: `code` answers `outcomes`, and an `ok` writes its map with a new time. */
-  async function night(outcomes: ("refused" | "ok")[], hours: number) {
+  async function night(outcomes: ("refused" | "ok")[], hours: number, sleeps: [number, number][] = [], codeAttempts: WorkMapAttempt[] = []) {
     const w = realWikis();
-    const mac = new SleepyMac(NOW);
+    const mac = new SleepyMac(NOW, sleeps);
     let state: WorkMapState = { wiki: "fag", attempts: [] };
     const fagDeps: WorkMapRunDeps = {
       ...w.deps,
@@ -916,7 +916,7 @@ describe("the loop runs the areas map again once the work wiki has a newer map",
           registry: w.deps.registry,
           isReadonly: () => false,
           isReadonlyRoot: () => false,
-          readState: async (wiki) => (wiki === "fag" ? state : { wiki, attempts: [], ...(codeOkAt === undefined ? {} : { lastSuccessAt: codeOkAt }) }),
+          readState: async (wiki) => (wiki === "fag" ? state : { wiki, attempts: codeAttempts, ...(codeOkAt === undefined ? {} : { lastSuccessAt: codeOkAt }) }),
           run: async (wiki, signal) => {
             if (wiki === "code") {
               if ((outcomes.shift() ?? "refused") === "refused") return { outcome: "refused", reason: "the ledger is cold" };
@@ -947,6 +947,14 @@ describe("the loop runs the areas map again once the work wiki has a newer map",
   test("with no new work map it is built once, as before", async () => {
     const { built } = await night([], 4);
     expect(built).toEqual([NOW - DAY]);
+  });
+
+  test("a work wiki that waits for its longer wake: the areas map is built from its new map in that same wake", async () => {
+    // One slept run this morning: `code` needs four minutes awake, `fag` two. Asleep again after 40.
+    const slept: WorkMapAttempt = { at: NOW - 3_600_000, outcome: "failed", slept: true };
+    const { built, codeOkAt } = await night(["ok"], 1, [[NOW + 40 * 60_000, NOW + DAY]], [slept]);
+    expect(codeOkAt).toBe(NOW + 4 * 60_000);
+    expect(built).toEqual([NOW - DAY, codeOkAt!]);
   });
 });
 

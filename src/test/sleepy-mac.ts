@@ -56,15 +56,20 @@ export class SleepyMac {
       signal?.addEventListener("abort", () => (this.clearTimer(id), resolve()), { once: true });
     });
 
-  /** A call that needs `needMs` awake (Infinity: it hangs) under a timer of `budgetMs` wall time. */
+  /** A call that needs `needMs` awake (Infinity: it hangs) under one timer of `budgetMs` wall time, as
+   *  `runProc` has: a loop's tick that came due earlier in a sleep fires first at the wake. */
   async call(needMs: number, budgetMs: number): Promise<"answered" | "timed out"> {
     const from = this.awake;
-    const deadline = this.wall + budgetMs;
+    const budget = new AbortController();
+    const timeout = this.setTimer(() => budget.abort(), budgetMs);
     while (true) {
       const left = needMs - (this.awake - from);
-      if (left <= 0) return "answered";
-      if (this.wall >= deadline) return "timed out";
-      await this.delay(Math.min(left, deadline - this.wall));
+      if (left <= 0) {
+        this.clearTimer(timeout);
+        return "answered";
+      }
+      if (budget.signal.aborted) return "timed out";
+      await this.delay(left, budget.signal);
     }
   }
 
