@@ -68,6 +68,9 @@ test("the start asks who the bot is and for a socket, each with its own token, b
   expect(asked).toEqual([WHO, OPEN, OPEN]);
   expect(tokens).toEqual(["Bearer xoxb-invented", "Bearer xapp-invented", "Bearer xapp-invented"]);
   expect(opened).toBe(1);
+  // Bolt knows the bot's own messages by these two.
+  const { authorize } = app as unknown as { authorize: (source: object) => Promise<object> };
+  expect(await authorize({ isEnterpriseInstall: false })).toMatchObject({ botId: "B1", botUserId: "U1" });
   await Bun.sleep(400); // past the time a slow start is told at
   expect(told).toEqual({ waits: [], reasons: [] });
 });

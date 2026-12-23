@@ -69,7 +69,7 @@ async function withinLimit<T>(asking: Promise<T>, ms: number): Promise<T> {
 async function askSlack(botConfig: BotConfig, test: StartOverrides): Promise<{ botId?: string; botUserId?: string }> {
   const options = {
     ...(test.slackApiUrl ? { slackApiUrl: test.slackApiUrl } : {}),
-    timeout: 2 * ASK_LIMIT_MS, // lets go of a call that `withinLimit` has already given up on
+    timeout: 2 * ASK_LIMIT_MS, // lets go of a call that is never answered, after `withinLimit` has given up on it
     retryConfig: { retries: 0 },
     rejectRateLimitedCalls: true,
   };
