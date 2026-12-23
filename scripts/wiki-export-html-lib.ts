@@ -19,7 +19,7 @@ export type RuleNode =
   | { k: "keep"; css: string }
   | { k: "group"; head: string; kids: RuleNode[] };
 
-/** Reader chrome that means nothing outside muninn: staleness pills and the provenance (session cost) strip. */
+/** Reader chrome that means nothing outside muninn: staleness pills, the provenance (session cost) strip and lists only a reader sees. */
 export const CHROME_SELECTORS = [
   "#wikiStalePill",
   "#wikiStatusDate",
@@ -39,6 +39,11 @@ export const CHROME_SELECTORS = [
   ".wiki-series-head",
   // The twins slot: pages in other wikis the page's `sister:` names, each a reader link.
   ".wiki-sl-twins",
+  // An areas wiki's page line and, a sibling of it, its hidden work list: both painted from the work map, not the page.
+  ".wiki-sl-areas",
+  ".wiki-sl-work-list",
+  // An answer's earlier versions, in their closed fold; the current answer stays.
+  "details.q-log",
   // An Explained mark: says the passage was discussed and opens a reader card.
   "[data-explained-mark]",
 ];
@@ -800,7 +805,9 @@ export const URL_ATTRIBUTES = {
  *    declarative shadow root (`template[shadowrootmode]`), an SVG `set`/`animate`
  *    that targets `href`, and the `srcdoc`, `ping`, `attributionsrc`, `background`
  *    and `codebase` attributes, whatever their value. The reader's article emits
- *    none of these (an embedded reader page becomes a note).
+ *    none of these (an embedded reader page becomes a note);
+ *  - a reader-only list {@link CHROME_SELECTORS} should have removed, found by a
+ *    marker other than the class it goes by, so renaming that class fails the file.
  * Not covered: CSS text inside a kept `<style>` element.
  * `isReader` is {@link isReaderUrl} and `attrs` is {@link URL_ATTRIBUTES}, passed in
  * because this runs in the page (`page.evaluate` of its source) and must be
@@ -816,6 +823,7 @@ export function selfCheck(
   // `frame` is unreachable today: the parser drops it outside a frameset, and an
   // export always has a body. Kept in case the file is ever parsed another way.
   const FLAG_TAGS = ["iframe", "frame", "object", "embed", "noscript", "base"];
+  const READER_ONLY = ["[data-page-areas]", "[data-page-work-list]", ".q-log-item"];
   const fine = (v: string, tag: string) =>
     /^(#|mailto:|tel:)/i.test(v) ||
     (/^data:image\/(png|jpe?g|gif|webp)[;,]/i.test(v) && (tag === "img" || tag === "source")) ||
@@ -882,6 +890,7 @@ export function selfCheck(
     // whatever its attributeName says. Kept so the list reads as SVG's animation set.
     if (["set", "animate", "animatemotion"].includes(tag) && /^(xlink:)?href$/i.test((el.getAttribute("attributeName") ?? "").trim())) out.push(`<${tag} attributeName="${el.getAttribute("attributeName")}">`);
     for (const name of FLAG_ATTRS) if (el.hasAttribute(name)) out.push(`<${tag} ${name}>`);
+    for (const sel of READER_ONLY) if (el.matches(sel)) out.push(`<${tag}> (reader-only: ${sel})`);
     for (const a of Array.from(el.attributes)) {
       const name = a.name.toLowerCase();
       if (/^on/.test(name)) out.push(`<${tag} ${a.name}>`);
