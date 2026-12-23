@@ -3,7 +3,6 @@ import { Hono } from "hono";
 import { setupTestDb } from "../test/setup-db.ts";
 import { assembleAgentsLedger, type AgentsLedger } from "../dashboard/agents-ledger.ts";
 import { registerAgentsRoutes } from "../dashboard/routes/agents-routes.ts";
-import { FIRST_SORT, ledgerHtml } from "../dashboard/views/components/agents-ledger-view.ts";
 import { getLedgerRuns } from "./agent-ledger.ts";
 import { getDb } from "./client.ts";
 import { saveSpan, updateSpan } from "./traces.ts";
@@ -70,7 +69,7 @@ describe("GET /api/agents/ledger", () => {
     const res = await get();
     const ledger = (await res.json()) as AgentsLedger;
     expect(res.status).toBe(200);
-    expect(ledger).toEqual({ days: 14, from: ledger.countedAt, countedAt: ledger.countedAt, sleepDoubt: null, failedRounds: 0, rows: [] });
+    expect(ledger).toEqual({ days: 14, from: ledger.countedAt, countedAt: ledger.countedAt, failedRounds: 0, rows: [] });
   });
 
   test("7 and 14 days, and nothing else", async () => {
@@ -99,39 +98,6 @@ describe("assembleAgentsLedger", () => {
     await getDb()`UPDATE traces SET created_at = now() - interval '9 days'`;
     const now = Date.now();
     expect((await assembleAgentsLedger(7, now)).from).toBe(now - 7 * DAY);
-  });
-
-  describe("the caveat that sleep may explain a failure", () => {
-    const TIMEOUT = "timed out after 120000ms";
-    const failed = (agoMs: number, marks = {}) => ["work-map", { agoMs, status: "error", attributes: { error: TIMEOUT, ...marks } }] as const;
-    const watcher = (agoMs: number, attributes = {}) => ["watcher:email", { agoMs, attributes }] as const;
-    const named = { watcherName: "Harbour mail" };
-    const caveat = async () => ledgerHtml(await assembleAgentsLedger(7), "", FIRST_SORT).match(/<p>([^<]*sleep[^<]*)/i)?.[1] ?? null;
-    // A sign is a named watcher run, a mark on a run or one on its round. A failure needs one at or before it.
-    test.each([
-      ["nothing failed", [watcher(5 * HOUR), ["work-map", { agoMs: 6 * HOUR }]], null],
-      ["a failure, and no sign", [failed(HOUR)], "none"],
-      ["a failure among watcher runs without a name", [watcher(5 * HOUR), failed(HOUR), watcher(HOUR / 2)], "none"],
-      ["a failure before the first named watcher run", [failed(5 * HOUR), watcher(HOUR, named)], "dated"],
-      ["a failure after it", [watcher(5 * HOUR, named), failed(HOUR)], null],
-      ["a failed run that is itself the sign", [watcher(6 * HOUR), ["watcher:email", { agoMs: HOUR, status: "error", attributes: { ...named, error: "invented" } }]], null],
-      ["a run that slept, and no watcher", [failed(HOUR, { sleptMs: HOUR })], null],
-      ["a failure before a run that slept", [failed(5 * HOUR), failed(HOUR, { sleptBeforeMs: HOUR })], "dated"],
-    ] as [string, [string, Opts][], string | null][])("%s", async (_, runs, expected) => {
-      for (const [name, opts] of runs) await span(name, opts);
-      const line = await caveat();
-      expect(line && (/ from \d/.test(line) ? "dated" : "none")).toBe(expected);
-    });
-    test.each([
-      ["its round", { sleptBeforeMs: HOUR }, {}],
-      ["a step in it that slept", {}, { sleptMs: HOUR }],
-      ["a step in it after a sleep", {}, { sleptBeforeMs: HOUR }],
-    ])("a run is a sign by the mark on %s", async (_, onRound, onStep) => {
-      const task = await span("task:briefing", { parent: await span("scheduler_tick", { agoMs: 5 * HOUR, attributes: onRound }), agoMs: 5 * HOUR });
-      await span("claude", { parent: task, agoMs: 5 * HOUR, attributes: { inputTokens: 1, ...onStep } });
-      await span(...failed(HOUR));
-      expect(await caveat()).toBeNull();
-    });
   });
 
   test("a round that failed itself is counted, one with a failed job is not", async () => {

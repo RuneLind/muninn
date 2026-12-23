@@ -9,7 +9,7 @@ const row = (over: Partial<LedgerRow> = {}): LedgerRow => ({
 const NOW = Date.UTC(2026, 0, 20, 12);
 const DAY = 86_400_000;
 const ledger = (over: Partial<AgentsLedger> = {}): AgentsLedger => ({
-  days: 7, from: NOW - 7 * DAY, countedAt: NOW, sleepDoubt: null, failedRounds: 0, rows: [row()], ...over,
+  days: 7, from: NOW - 7 * DAY, countedAt: NOW, failedRounds: 0, rows: [row()], ...over,
 });
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 const cellsOf = (over: Partial<LedgerRow>) => {
@@ -86,10 +86,6 @@ describe("the lines above the table", () => {
   const lines = (over: Partial<AgentsLedger>) => text(ledgerHtml(ledger(over), "", FIRST_SORT).split("<div class=\"lg-scroll\">")[0]!);
   test("a full window says only its dates", () => expect(lines({})).toMatch(/^Runs from .+ to .+\d\.$/));
   test("fewer days than asked", () => expect(lines({ days: 14 })).toEndWith(": muninn holds 7.0 days of runs, not 14."));
-  test("a failure that sleep may explain", () => {
-    expect(lines({ sleepDoubt: { until: null } })).toContain("Nothing here shows that sleep was being measured");
-    expect(lines({ sleepDoubt: { until: NOW - DAY } })).toMatch(/first sign that sleep was being measured is from 19 Jan.+ before that fail\./);
-  });
   test("rounds that failed outside a job, which no bot filter narrows", () => {
     expect(lines({ failedRounds: 1 })).toContain("1 scheduler round failed outside a job");
     expect(lines({ failedRounds: 1 })).not.toContain("all bots");

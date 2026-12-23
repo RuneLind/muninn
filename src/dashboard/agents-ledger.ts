@@ -50,9 +50,6 @@ export interface AgentsLedger {
   /** The rows cover the runs from here to `countedAt` (epoch ms). */
   from: number;
   countedAt: number;
-  /** Set when some run failed before the first sign that sleep was being measured: then «failed» may
-   *  be sleep's doing. `until` is that sign (epoch ms), null when there is none. */
-  sleepDoubt: { until: number | null } | null;
   failedRounds: number;
   rows: LedgerRow[];
 }
@@ -177,15 +174,6 @@ export function ledgerRows(runs: readonly LedgerRun[]): LedgerRow[] {
   return [...groups.values()].map(rowOf).sort((a, b) => b.failed - a.failed || b.runs - a.runs || a.name.localeCompare(b.name));
 }
 
-/** Muninn records sleep from the same version on as the watcher's name, so both are a sign of it. */
-const showsSleepMeasured = (r: LedgerRun) =>
-  watcherNameOf(r.attributes) !== null || [r.tickSleptBeforeMs, ...r.spans.flatMap((s) => [s.sleptMs, s.sleptBeforeMs])].some((v) => num(v) !== null);
-
-function sleepDoubt(runs: readonly LedgerRun[]): AgentsLedger["sleepDoubt"] {
-  const until = runs.find(showsSleepMeasured)?.startedAt ?? null;
-  return runs.some((r) => (until === null || r.startedAt < until) && runState(r) === "failed") ? { until } : null;
-}
-
 export async function assembleAgentsLedger(days: LedgerDays, now = Date.now()): Promise<AgentsLedger> {
   const start = now - days * 86_400_000;
   const since = new Date(start);
@@ -194,7 +182,6 @@ export async function assembleAgentsLedger(days: LedgerDays, now = Date.now()): 
     days,
     from: Math.max(start, oldest ?? now),
     countedAt: now,
-    sleepDoubt: sleepDoubt(runs),
     failedRounds,
     rows: ledgerRows(runs),
   };

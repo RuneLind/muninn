@@ -14,8 +14,9 @@ export function agentsLedgerHtml(): string {
           <button type="button" data-days="14" aria-pressed="true">14 days</button>
         </div>
         <div id="agLedgerBody" tabindex="-1"></div>
-        <p class="lg-notes">«Slept» is a run that failed because the machine slept. Cost is what the runs
-          reported: on a subscription it is no actual bill.</p>
+        <p class="lg-notes">«Slept» is a run that failed because the machine slept. One from before
+          muninn measured sleep counts as failed; a watcher's runs from then have a row of their own. Cost is what the
+          runs reported: on a subscription it is no actual bill.</p>
       </div>
     </details>`;
 }

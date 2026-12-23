@@ -133,12 +133,6 @@ function notes(ledger: AgentsLedger, bot: string): string {
     `Runs from ${at(ledger.from)} to ${at(ledger.countedAt)}` +
       (held < ledger.days - 0.5 ? `: muninn holds ${held.toFixed(1)} days of runs, not ${ledger.days}.` : "."),
   ];
-  if (ledger.sleepDoubt) {
-    const { until } = ledger.sleepDoubt;
-    lines.push(until === null
-      ? "Nothing here shows that sleep was being measured, so sleep may be what made some runs fail."
-      : `The first sign that sleep was being measured is from ${at(until)}. Sleep may be what made some runs before that fail.`);
-  }
   const rounds = ledger.failedRounds > 0
     ? `<p>${plural(ledger.failedRounds, "scheduler round")}${bot ? " of all bots" : ""} failed outside a job, in no row here: <a href="/traces">/traces</a> lists them as scheduler_tick.</p>`
     : "";

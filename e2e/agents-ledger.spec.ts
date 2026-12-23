@@ -98,6 +98,7 @@ test("it is closed at first and read when it is opened, never by the page's poll
   expect(reads).toEqual([]);
   await page.locator("#agLedger > summary").click();
   await expect(page.locator("#agLedgerBody table")).toBeVisible();
+  await expect(page.locator("#agLedger")).toContainText("One from before muninn measured sleep counts as failed");
   await page.clock.fastForward(61_000);
   expect(reads).toEqual([`${BASE}/api/agents/ledger?days=14`]);
 });
@@ -184,7 +185,7 @@ test("a late answer to an earlier question is not shown", async ({ page }) => {
   const released = new Promise<void>((r) => (release = r));
   await page.route("**/api/agents/ledger?days=14", async (route) => {
     await released;
-    await route.fulfill({ json: { days: 14, from: 0, countedAt: 0, sleepDoubt: null, failedRounds: 0, rows: [] } }).catch(() => {});
+    await route.fulfill({ json: { days: 14, from: 0, countedAt: 0, failedRounds: 0, rows: [] } }).catch(() => {});
   });
   await open(page);
   await expect(page.locator("#agLedgerBody")).toHaveText("Counting…");
