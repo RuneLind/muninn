@@ -54,6 +54,7 @@ describe("Tracer", () => {
 
   describe("construction", () => {
     test("creates root span on construction", () => {
+      const before = Date.now();
       new Tracer("test-request", { botName: "testbot", userId: "user-1" });
 
       expect(saveSpanCalls).toHaveLength(1);
@@ -65,7 +66,7 @@ describe("Tracer", () => {
       expect(root.parentId).toBeNull();
       expect(root.traceId).toBeDefined();
       expect(root.id).toBeDefined();
-      expect(root.startedAt).toBeInstanceOf(Date);
+      expect((root.startedAt as Date).getTime()).toBeGreaterThanOrEqual(before);
     });
 
     test("a trace opened after the fact starts when the work did, and counts that time", async () => {
@@ -75,6 +76,7 @@ describe("Tracer", () => {
       t.finish("error");
       await Bun.sleep(1);
       expect(updateSpanCalls[0]!.params.durationMs).toBeGreaterThanOrEqual(5000);
+      expect(updateSpanCalls[0]!.params.durationMs).toBeLessThan(9000);
     });
 
     test("uses provided traceId for child tracers", () => {

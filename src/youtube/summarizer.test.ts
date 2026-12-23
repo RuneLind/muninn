@@ -630,7 +630,7 @@ describe("a capture that gets no transcript", () => {
     transcriptStatus = 422;
     transcriptDelayMs = 200;
     await run();
-    expect(finishCalls.map((f) => f.ms >= 190)).toEqual([true]);
+    expect(finishCalls.map((f) => f.ms >= 190 && f.ms < 4000)).toEqual([true]);
   });
 
   // One run, not two, on /agents: the kept trace is matched to the live run by this id.
