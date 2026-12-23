@@ -234,8 +234,46 @@ describe("names from the code", () => {
     expect(codeNames("In src/web/a.ts, question_hash, wiki-check.ts and (README.md).")).toEqual(["src/web/a.ts", "question_hash", "wiki-check.ts", "README.md"]);
     expect(codeNames("POST /api/wiki, [the file](https://x.y/a_b) and [[some_page|the plan]]")).toEqual(["/api/wiki"]);
   });
+  /** Each word on its own in a sentence, so one wrong answer names itself. */
+  const each = (words: string[]) => words.map((w) => [w, codeNames(`We use ${w} here, and (${w}).`)]);
   test("not found in ordinary words", () => {
-    expect(codeNames("Yes/no, and/or, og/eller, 24/7, 1/2 and https://example.com/a_b. GitHub, iPhone, eBay, e.g. **bold** _it_, Node.js?".replace("Node.js", "Node"))).toEqual([]);
+    expect(codeNames("Yes/no, and/or, og/eller, 24/7, 1/2 and https://example.com/a_b. GitHub, iPhone, eBay, e.g. **bold** _it_, Node.js?")).toEqual([]);
+  });
+  test("a product called something.js is no file, a file is", () => {
+    const products = ["Node.js", "Next.js", "D3.js", "three.js", "postgres.js", "Node.js-based", "Node.js's", "React/Next.js", "Node.js/three.js"];
+    expect(each(products)).toEqual(products.map((w) => [w, []]));
+    const files = ["question.ts", "index.js", "lint.ts", "person.js", "App.js", "src/util/person.js", "vendor/three.min.js"];
+    expect(each(files)).toEqual(files.map((w) => [w, [w]]));
+  });
+  test("a slash between words or units is no path", () => {
+    const prose = ["CI/CD", "A/B", "S1/S2", "he/she", "på/av", "input/output", "light/dark", "record/replay", "kr/mnd", "$30/month", "km/t", "n/a", "RuneLind/muninn#1049", "å/ø/æ", "passed/failed/skipped", "dry-run/armed", "docs/tests", ".NET/Java", ".md/.mdx", "arm/silence/", "@anna/@bo"];
+    expect(each(prose)).toEqual(prose.map((w) => [w, []]));
+    // A slash right after code joins it to a word; it does not open a path.
+    expect(codeNames("The `a`/URL and **`b`**/address pair")).toEqual(["a", "b"]);
+  });
+  test("a path is a name", () => {
+    const paths = ["/api/wiki", "/chat", "./tools", "../shed/door", "~/shed", "~/.shed", "src/web", "muninn/src/web", "docs/", "bots/anna/", ".github/workflows", "tools/door.ts", "hooks/README.md", "@shed/paint"];
+    expect(each(paths)).toEqual(paths.map((w) => [w, [w]]));
+  });
+  test("a line number or an ending is not part of the name", () => {
+    for (const w of ["lint.ts:40", "lint.ts:40-52,60", "lint.ts's", "lint.ts’s", "lint.ts-filen", "lint.ts:40's"]) expect([w, codeNames(`In ${w}.`)]).toEqual([w, ["lint.ts"]]);
+    expect(codeNames("SHED_URL=10.0.0.1:80")).toEqual(["SHED_URL=10.0.0.1:80"]);
+    expect(codeNames("The src/lint.ts-filen, a_b[0][1] and 25_000 rows")).toEqual(["src/lint.ts", "a_b[0][1]"]);
+    expect(codeNames("src/lint.ts:40 and /chat's, load()-kallet, renderBox's, renderBox-kallet, a_b's")).toEqual(["src/lint.ts", "/chat", "load()", "renderBox", "a_b"]);
+  });
+  test("a call with something in it, but not a word with an ending in brackets", () => {
+    expect(codeNames("Then load(x), shed.paint(door) and mix(red, blue).")).toEqual(["load(x)", "shed.paint(door)", "mix(red, blue)"]);
+    expect(codeNames("The file(s), sak(er), kunde(n), child(ren), 8.3(b), O(n) and door (x).")).toEqual([]);
+    expect(codeNames("(load()) and (see load().) and (load(x)), then (`y`)")).toEqual(["y", "load()", "load(x)"]);
+  });
+  test("double underscores are part of the name, one pair is emphasis", () => {
+    expect(codeNames("In __init__, _question_hash_, _private_name and _two words_ or **__main__**.")).toEqual(["__init__", "question_hash", "_private_name", "__main__"]);
+  });
+  test("a link counts by the text it shows", () => {
+    expect(codeNames("[x][ref_1] and [the door_a][ref_2]\n\n[ref_1]: https://x.y/z\n[ref_2]: ./a_b")).toEqual(["door_a"]);
+    expect(codeNames("[[some_page]], [[a_page|the plan]] and [[other-page]]")).toEqual(["some_page"]);
+    // Code is taken as written: nothing in it is a link.
+    expect(codeNames("Write `[[page]]` or `[text](door)`, see [`load`](./x_y) and [[a_page|the `plan`]]")).toEqual(["[[page]]", "[text](door)", "load", "plan"]);
   });
 });
 
@@ -249,6 +287,34 @@ describe("«In short», «What» and «How»", () => {
     expect(parts("- **Hva:** en `dør`\n- **Hvordan.** med pensel\n- **Hvorfor:** `x`")).toEqual([["What", ["dør"]], ["How", []]]);
     expect(parts("**However** `x`\n\n**What we do** `y`\n\n```\n**How.** `z`\n```")).toEqual([]);
     expect(parts("<Fold title=\"x\">\n\n**How.** `z`\n\n</Fold>\n\n**How.** ok\n\n## `h`\n\n`i`")).toEqual([["How", []], ["How", []]]);
+  });
+  const at = (body: string) => writtenParts(page(body)).map((p) => [p.part, p.names, p.line]);
+  test("two parts in one paragraph, each with its own text and line", () => {
+    expect(at("**What.** `a`\n**How.** `x`\n`y`")).toEqual([["What", ["a"], 6], ["How", ["x", "y"], 7]]);
+    expect(at("**What.** `a` **How.** `x`\nand **What:** `b`")).toEqual([["What", ["a"], 6], ["How", ["x"], 6], ["What", ["b"], 7]]);
+    // Any other label on a line of its own ends the part; a bold word there does not.
+    expect(at("**How.** `x`\n**Why.** `no`")).toEqual([["How", ["x"], 6]]);
+    expect(at("**How.** Paint the\n**big** door with `x`, and see\n**how** `y` dries")).toEqual([["How", ["x", "y"], 6]]);
+    // Outside a part, the word in the middle of a sentence opens none.
+    expect(at("Each has a **How.** `x`\n\n**How.** `z`")).toEqual([["How", ["z"], 8]]);
+    expect(at("**What.** `a` (**How.** below), `see **How.** there`, `b`")).toEqual([["What", ["a", "see **How.** there", "b"], 6]]);
+    expect(at("Intro\n**How.** `z`")).toEqual([["How", ["z"], 7]]);
+  });
+  test("a list under a part, with an item that opens the next", () => {
+    expect(at("**What.** `a`\n\n- `b`\n- **How.** `x`\n  `y`\n\n  `z`\n  - `w`\n- `later`\n\n`after`")).toEqual([["What", ["a", "b"], 6], ["How", ["x", "y", "z", "w"], 9]]);
+    expect(at("**How.** `a`\n\n- **Fast:** `b`\n- `c`\n\n`d`")).toEqual([["How", ["a", "b", "c", "d"], 6]]);
+    expect(at("- Shed\n  - **What.** `a`\n  - **How.** `x`\n- **What.** `b` **How.** `y`")).toEqual([["What", ["a"], 7], ["How", ["x"], 8], ["What", ["b"], 9], ["How", ["y"], 9]]);
+  });
+  test("a question mark or a dash after the word", () => {
+    for (const lead of ["**How?**", "**How —**", "**How –**", "**How** —", "**How**?", "**How**", "**Hvordan?**"]) expect([lead, at(`**What?** \`a\`\n\n${lead} \`x\``)]).toEqual([lead, [["What", ["a"], 6], ["How", ["x"], 8]]]);
+  });
+  test("a quote and a heading open no part, and take no line from one", () => {
+    expect(at("> **How.** `q`\n\n### How\n\n`h`\n\n```\n**How.** `z`\n```\n\n<Callout>\n\n**How.** `x`\n\n</Callout>")).toEqual([["How", ["x"], 18]]);
+    // Under an open part they are its text; a component ends the part in it and before it.
+    expect(at("**How.** `a`\n\n> `q`\n\n| `t` |\n|---|\n| `u` |")).toEqual([["How", ["a", "q", "t", "u"], 6]]);
+    expect(at("**What.** `a`\n\n<Callout>\n\n`b`\n\n**How.** `x`\n\n</Callout>\n\n`y`")).toEqual([["What", ["a"], 6], ["How", ["x"], 12]]);
+    expect(at("**How.** `a`\n\n### How\n\n`h`")).toEqual([["How", ["a"], 6]]);
+    expect(at("`code`\n\n<Tldr>\n\n`a`\n\n</Tldr>\n\n<Callout>**How.** `x`</Callout>")).toEqual([["In short", ["a"], 8], ["How", ["x"], 14]]);
   });
   test("a term in the page's own words is explained, in every part", () => {
     const words = (...items: string[]) => `<Tldr>\n\nWe use \`paint\` and \`glue\`.\n\n<Glossary>\n\n${items.join("\n")}\n\n</Glossary>\n\n</Tldr>\n\n**What.** \`paint\` and \`glue\`.\n\n**How.** \`paint\` and \`glue\`.`;

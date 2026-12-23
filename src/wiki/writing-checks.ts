@@ -22,7 +22,8 @@
  */
 
 import type { Block, ListBlock, TableBlock } from "../format/markdown-ast.ts";
-import { parseBlocks, readerFencedLines } from "../format/markdown-ast.ts";
+import { maskLineCodeSpans } from "../format/code-spans.ts";
+import { listItemLines, paragraphLines, parseBlocks } from "../format/markdown-ast.ts";
 import { glossaryTerms } from "../format/glossary.ts";
 import { termPattern } from "../format/glossary-view.ts";
 import { answerListAt, cardTables, hasOverlongRow, plain, readQuestionTable, tableFaults, type CellText } from "../format/question-table.ts";
@@ -270,35 +271,86 @@ export interface WrittenPart {
 
 const FILE_RE = /^\.?[\w-]+(?:\.[\w-]+)*\.(?:tsx?|jsx?|mjs|cjs|jsonl?|ya?ml|sql|mdx?|html|css|kts?|java|py|sh|toml|csv|xml|svg|txt|gradle|properties)$/i;
 const CAMEL_RE = /^[a-z]{2,}[a-z0-9]*[A-Z][a-z]\w*$/;
-/** Slashes that are prose or numbers, not a path. */
-const PROSE_SLASH_RE = /^(?:and\/or|og\/eller|either\/or|yes\/no|ja\/nei|n\/a|w\/o|[\d.,:%+-]+(?:\/[\d.,:%+-]+)+)$/i;
+/** Products named like a file: `Node.js` by its capital, others by name. */
+const PRODUCT_JS_RE = /^(?:(?!App\.)[A-Z][A-Za-z0-9]*|alpine|chart|commonmark|d3|express|highlight|moment|next|node|nuxt|p5|postgres|react|socket|three|vue|xterm)\.js$/;
+const isFile = (word: string) => FILE_RE.test(word) && !PRODUCT_JS_RE.test(word);
+/** `load()`, or a call with something in it: `load(x)`, `mix(red, blue)`. */
+const CALL_RE = /\(\)|^[a-z][\w$]+(?:\.[\w$]+)*\([^()]+\)$/;
+/** A word with an optional ending in brackets, English or Norwegian: `file(s)`, `sak(er)`. */
+const WORD_ENDING_RE = /\((?:s|es|d|ed|r|er|ers|ing|ren|ly|n|en|ne|ene|t|et|e|ar|te|de)\)$/;
+const PATH_START_RE = /^(?:(?:~|\.{1,2})\/\.?\p{L}|\/\p{L}{2}|\.[a-z][\w-]*\/|@[a-z][\w.-]*\/[a-z])/u;
+const FOLDER_RE = /(?:^|\/)(?:src|docs?|scripts|tests?|e2e|db|lib|bots|assets|plans|archive|blogs|projects|repos|flows)\/(?:.*\/)?$/;
+
+/** A word joined by slashes is a path only when something besides the slash says
+ *  so: how it starts, a `src` folder, a known folder in a path that ends with a
+ *  slash (`docs/`), or a file name at the end. Other words joined by slashes,
+ *  two or many, are nearly always a list or a choice (`input/output`,
+ *  `low/medium/high`), and an owner and repo look the same. */
+function isPath(word: string): boolean {
+  if (!word.includes("/")) return false;
+  const parts = word.split("/");
+  return (PATH_START_RE.test(word) && !FILE_RE.test(`x${parts[0]}`)) || /(?:^|\/)src\//.test(word) || FOLDER_RE.test(word) || isFile(parts.at(-1)!);
+}
+
+/** The word without the marks around it: punctuation, emphasis and brackets it
+ *  does not open or close itself, so `(load())` is `load()`. */
+function bareWord(raw: string): string {
+  let word = raw.replace(/^[*"'«“‘(\[]+/, "");
+  for (let was = ""; was !== word; ) {
+    was = word;
+    word = word.replace(/[*"'»”’:;,.!?…]+$/, "");
+    if (/[)\]]$/.test(word) && (word.match(/[)\]]/g)?.length ?? 0) > (word.match(/[(\[]/g)?.length ?? 0)) word = word.slice(0, -1);
+  }
+  // One underscore on a side is emphasis; the reader shows `__init__` as written.
+  if (/^__\w+__$/.test(word)) return word;
+  const inner = word.replace(/_+$/, "");
+  return inner !== word || !inner.slice(1).includes("_") ? inner.replace(/^_+/, "") : inner;
+}
+
+/** The name in a word, without a line number or an ending after it: `lint.ts`
+ *  for `lint.ts:40`, `lint.ts's` and `lint.ts-filen`; null when it holds none. */
+function nameIn(raw: string): string | null {
+  const word = bareWord(raw).replace(/['’]s$/, "").replace(/(\.[a-z]+):\d[\d,–-]*$/i, "$1");
+  const isName = (w: string) => isFile(w) || CAMEL_RE.test(w) || (CALL_RE.test(w) && !WORD_ENDING_RE.test(w));
+  const stem = word.replace(/-\p{Ll}+$/u, "");
+  if (stem !== word && (isName(stem) || (stem.includes("/") && isFile(stem.split("/").at(-1)!)))) return stem;
+  return isName(word) || isPath(word) || (/_/.test(word) && /\p{L}/u.test(word)) ? word : null;
+}
 
 /** The names from the code in a run of markdown: words in backticks, words with
- *  `/`, `_` or `()`, file names, and words like `renderInboxBody`. Links count
- *  by the text they show; an address is no name. */
+ *  `_` or `()`, paths ({@link isPath}), file names, calls, and words like
+ *  `renderInboxBody`. Links count by the text they show, a `[[page]]` with no
+ *  label by its target; an address and the label of a `[text][label]` do not. */
 export function codeNames(markdown: string): string[] {
   const out: string[] = [];
-  const shown = markdown
-    .replace(WIKILINK_WITH_LABEL_RE, (_m, _t: string, label?: string) => label ?? "")
-    .replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, "$1");
-  const prose = shown.replace(/(`+)(?!`)([\s\S]*?[^`])\1(?!`)/g, (_m, _t, code: string) => {
-    if (code.trim()) out.push(code.trim());
-    return " ";
-  });
-  for (const raw of prose.replace(/<[^<>\n]*>/g, " ").replace(/\bhttps?:\/\/\S+/g, " ").split(/\s+/)) {
-    const word = raw.replace(/^[*_"'«“‘(\[]+/, "").replace(/[*_"'»”’\]:;,.!?…]+$/, "").replace(/\)+$/, (m) => (raw.includes("()") ? m : ""));
-    if (!/\p{L}/u.test(word) || PROSE_SLASH_RE.test(word)) continue;
-    if (/[\p{L}\d]\/[\p{L}\d]|\/[\p{L}]|_|\(\)/u.test(word) || FILE_RE.test(word) || CAMEL_RE.test(word)) out.push(word);
+  // Code first, as the reader does, so nothing in it is read as a link. A slash
+  // right after it joins it to the next word and opens no path.
+  const prose = markdown
+    .replace(/(`+)(?!`)([\s\S]*?[^`])\1(?!`)(?:\**\/)?/g, (_m, _t, code: string) => {
+      if (code.trim()) out.push(code.trim());
+      return " ";
+    })
+    .replace(WIKILINK_WITH_LABEL_RE, (_m, target: string, label?: string) => wikiLinkText(target, label))
+    .replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, "$1")
+    .replace(/^ {0,3}\[[^\]\n]+\]:\s.*$/gm, " ")
+    .replace(/(?<![\w\])])\[([^\]\n]+)\]\[[^\]\n]*\]/g, "$1");
+  // A call keeps the spaces between its arguments.
+  for (const raw of prose.replace(/<[^<>\n]*>/g, " ").replace(/\bhttps?:\/\/\S+/g, " ").match(/(?:\w\([^\s(),]+(?:, [^\s(),]+)+\)|\S)+/g) ?? []) {
+    const name = nameIn(raw);
+    if (name !== null) out.push(name);
   }
   return [...new Set(out)];
 }
 
-const PART_LEAD_RE = /^\*\*(what|how|hva|hvordan)(?:[.:]?\*\*|\*\*[.:])(?=[\s.:]|$)/i;
+const PART_WORD = "\\*\\*(what|how|hva|hvordan)";
+const PART_MARK = "(?:\\s*[.:?—–]\\*\\*|\\*\\*\\s*[.:?—–])(?=[\\s.:]|$)";
+/** The bold word that opens a paragraph or list item; there it needs no mark after it. */
+const PART_LEAD_RE = new RegExp(`^${PART_WORD}(?:${PART_MARK}|\\*\\*(?=\\s|$))`, "i");
+/** The same further into the text, where a bare **how** is only stressed. */
+const PART_INNER_RE = new RegExp(`(?<=^|\\s)${PART_WORD}${PART_MARK}`, "gi");
+/** Another bold label on a line of its own: `**Why.**`, `**Later:**`. */
+const LABEL_RE = /^\s*\*\*[^*\n]+(?:[.:?!]\*\*|\*\*[.:])/;
 const PART_OF: Readonly<Record<string, PartName>> = { what: "What", hva: "What", how: "How", hvordan: "How" };
-const partLead = (text: string): PartName | null => {
-  const m = PART_LEAD_RE.exec(text.trimStart());
-  return m ? PART_OF[m[1]!.toLowerCase()]! : null;
-};
 
 /** Every run of prose in a block and under it; code blocks are left out. */
 function proseOf(blocks: readonly Block[], skip: ReadonlySet<string> = new Set()): string[] {
@@ -348,68 +400,95 @@ function explainedNames(body: string): (name: string) => boolean {
 
 /**
  * The «In short» lead (the first `<Tldr>` without its `<More>`), and every
- * «What» and «How» part (Norwegian: «Hva», «Hvordan»): a paragraph or list item
- * opening with that bold word, and what follows it up to the next paragraph
- * with a bold lead, a heading or a component. A part in a `<Fold>` is listed
- * with no names.
+ * «What» and «How» part (Norwegian: «Hva», «Hvordan»). A part opens with that
+ * bold word at the start of a paragraph, a line or a list item, or, with its
+ * full stop, colon, question mark or dash, anywhere in the text of a part that
+ * is open. It runs to the next such word, a paragraph with a bold lead, a line
+ * with another bold label, a heading or a component; one opened in a list item
+ * ends with the item. A part in a `<Fold>` is listed with no names.
+ *
+ * Not read: a part in a quote or a table, and a heading (`### How`, `## How it
+ * works`), which names a section of the page and not the short part this check
+ * is about. A quote or a table under an open part belongs to that part.
  */
 export function writtenParts(content: string): WrittenPart[] {
   const body = stripFrontmatter(content);
-  const found: { part: PartName; prose: string[]; folded: boolean }[] = [];
+  const from = content.split("\n").length - body.split("\n").length;
+  const found: { part: PartName; prose: string[]; folded: boolean; line: number | undefined }[] = [];
   const explained = explainedNames(body);
   let inShort = false;
+  let open: { prose: string[] } | null = null;
+  const add = (...prose: string[]) => void open?.prose.push(...prose);
+  const start = (part: PartName, folded: boolean, at: number | undefined) => {
+    const lead = { part, prose: [], folded, line: at === undefined ? undefined : from + at + 1 };
+    found.push(lead);
+    open = lead;
+  };
+  /** A text block or an item's text; `at[k]` is the source line of its line `k`. */
+  const read = (text: string, at: readonly number[] | undefined, folded: boolean, item: boolean) => {
+    const lines = text.split("\n");
+    let run: string[] = [];
+    const flush = () => {
+      if (run.length > 0) add(run.join("\n"));
+      run = [];
+    };
+    lines.forEach((line, k) => {
+      const first = k === 0 || lines[k - 1]!.trim() === "";
+      const indent = line.length - line.trimStart().length;
+      // Its code spans blanked, so a lead written as code is none.
+      const marks = maskLineCodeSpans(line);
+      const lead = first ? PART_LEAD_RE.exec(marks.slice(indent)) : null;
+      const inner = [...marks.matchAll(PART_INNER_RE)].filter((m) => m.index > indent || lead === null);
+      const leads = [...(lead ? [{ at: indent, word: lead[1]! }] : []), ...inner.map((m) => ({ at: m.index, word: m[1]! }))];
+      if (first ? !item && /^\s*\*\*[^*]/.test(marks) : LABEL_RE.test(marks)) {
+        flush();
+        open = null;
+      }
+      let done = 0;
+      for (const { at: col, word } of leads) {
+        if (col !== indent && open === null) continue;
+        run.push(line.slice(done, col));
+        flush();
+        start(PART_OF[word.toLowerCase()]!, folded, at?.[k]);
+        done = col;
+      }
+      run.push(line.slice(done));
+    });
+    flush();
+  };
+  const readList = (list: ListBlock, folded: boolean) => {
+    const at = listItemLines(list);
+    list.items.forEach((text, k) => {
+      const before = found.length;
+      read(text, at?.[k], folded, true);
+      for (const c of list.nested?.[k] ?? []) {
+        if (c.type === "paragraph") read(c.text, paragraphLines(c), folded, true);
+        else if (c.type !== "code_block") readList(c, folded);
+      }
+      if (found.length > before) open = null;
+    });
+  };
   const walk = (blocks: readonly Block[], folded = false) => {
-    let open: { prose: string[] } | null = null;
+    open = null;
     for (const b of blocks) {
       if (b.type === "component") {
-        open = null;
         if (b.name === "Tldr" && !inShort) {
           inShort = true;
-          found.push({ part: "In short", prose: proseOf(b.children, NOT_IN_SHORT), folded });
+          found.push({ part: "In short", prose: proseOf(b.children, NOT_IN_SHORT), folded, line: b.line === undefined ? undefined : from + b.line + 1 });
         } else if (b.name !== "Tldr") walk(b.children, folded || b.name === "Fold");
-      } else if (b.type === "heading" || b.type === "hr") {
         open = null;
-      } else if (b.type === "text") {
-        for (const paragraph of b.lines.join("\n").split(/\n\s*\n/)) {
-          const part = partLead(paragraph);
-          if (part) {
-            const lead = { part, prose: [], folded };
-            found.push(lead);
-            open = lead;
-          }
-          else if (/^\s*\*\*[^*]/.test(paragraph)) open = null;
-          open?.prose.push(paragraph);
-        }
-      } else if (open) {
-        open.prose.push(...proseOf([b]));
-      } else if (b.type === "ul" || b.type === "ol") {
-        b.items.forEach((item, k) => {
-          const part = partLead(item);
-          if (part) found.push({ part, prose: [item, ...nestedProse(b.nested?.[k])], folded });
-        });
-      }
+      } else if (b.type === "heading" || b.type === "hr") open = null;
+      else if (b.type === "text") read(b.lines.join("\n"), paragraphLines(b), folded, false);
+      else if (b.type === "ul" || b.type === "ol") readList(b, folded);
+      else add(...proseOf([b]));
     }
   };
   walk(parseBlocks(body));
-  // A part's line: the nth opening of its kind, when the page holds as many as were read.
-  const lines = content.split("\n");
-  const from = lines.length - body.split("\n").length;
-  const fenced = readerFencedLines(body);
-  const opens = new Map<PartName, number[]>([["In short", []], ["What", []], ["How", []]]);
-  lines.slice(from).forEach((line, i) => {
-    if (fenced[i]) return;
-    const part = /^\s*<Tldr\b/.test(line) ? "In short" : partLead(line.replace(/^\s*(?:[-*]|\d+\.)\s+/, ""));
-    if (part) opens.get(part)!.push(from + i + 1);
-  });
-  const seen = new Map<PartName, number>();
-  const total = (part: PartName) => found.filter((f) => f.part === part).length;
-  return found.map(({ part, prose, folded }) => {
-    const n = seen.get(part) ?? 0;
-    seen.set(part, n + 1);
-    const at = opens.get(part)!;
-    const line = part === "In short" || at.length === total(part) ? at[n] : undefined;
-    return { part, names: folded ? [] : [...new Set(prose.flatMap(codeNames))].filter((n) => !explained(n)), ...(line === undefined ? {} : { line }) };
-  });
+  return found.map(({ part, prose, folded, line }) => ({
+    part,
+    names: folded ? [] : [...new Set(prose.flatMap(codeNames))].filter((n) => !explained(n)),
+    ...(line === undefined ? {} : { line }),
+  }));
 }
 
 const SHOWN_NAMES = 6;
