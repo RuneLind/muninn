@@ -18,22 +18,36 @@ export interface RunFailure {
   steps: string[];
 }
 
-// Both read the whole of a one-line text. A CLI's stderr and a digest step's texts can hold a real
-// failure beside a timeout or a network line, and a wrong `slept` would hide it.
+// Each pattern is one whole text that says one thing. A CLI's stderr, an SDK's joined errors and a
+// digest step's texts can hold a real failure beside a timeout or a network line, and a wrong
+// `slept` would hide it. A form that is missing here reads `failed`.
 /** muninn's own timeouts, which fire at wake-up when the machine slept past them. */
-const TIMED_OUT = /^(?:(?:Watcher ".*"|[^:\n]+) )?timed out after \d.*$|^Timeout after \d.*$/;
-/** The network was not there: grammy's text, the Claude CLI's, and the system's codes. Bun's own
- *  `fetch` has one text for no DNS and for a local service that is down, so that one is left out. */
-const NO_NETWORK =
-  /^Network request for '\w+' failed!.*$|^(?:Claude (?:Agent SDK )?error: |Claude (?:Haiku )?exited with code \d+: )?API Error: (?:Can't reach the API server|Unable to connect to API)\b.*$|^(?:connect|getaddrinfo) (?:ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|ENETDOWN)\b.*$/;
+const TIMED_OUT = /^(?:The answer stopped after \d+ characters: )?(?:(?:Watcher ".*"|[^:;\n]+) )?timed out after \d[^;\n]*$|^Timeout after \d[^;\n]*$/;
+/** The one timeout that says how long the call was awake. */
+const AWAKE_OF_BUDGET = /^Haiku timed out after (\d+)ms \(budget (\d+)ms\)$/;
+/** The network was not there. Bun's own `fetch` has one text for no DNS and for a local service that
+ *  is down, so that one is left out. */
+const NO_NETWORK: readonly RegExp[] = [
+  /^Network request for '\w+' failed!$/, // grammy
+  /^(?:connect|getaddrinfo) (?:ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|ENETDOWN)(?: \S+)?$/,
+  // The Claude CLI, by the code it ends with: its certificate and sign-in errors open the same way.
+  /^(?:Claude (?:Agent SDK )?error: |Claude (?:Haiku )?exited with code \d+: )?API Error: (?:[^:;\n]* \((?:ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|ENETDOWN)\)|Unable to connect to API \(ConnectionRefused\))$/,
+];
 
 const isSleep = (ms: unknown): boolean => typeof ms === "number" && ms > 0;
 
-/** A timeout is the span's own time running out, so only a sleep during it counts. The network can
- *  be gone after any sleep since the scheduler's tick before. */
+/** Only a sleep during the span makes its timeout fire early. The network can be gone after any sleep
+ *  since the scheduler's tick before. */
 function sleepExplains(span: FailedSpan, error: string, tickSleptBeforeMs: unknown): boolean {
-  if (TIMED_OUT.test(error)) return isSleep(span.sleptMs);
-  return NO_NETWORK.test(error) && [span.sleptMs, span.sleptBeforeMs, tickSleptBeforeMs].some(isSleep);
+  if (TIMED_OUT.test(error)) return isSleep(span.sleptMs) && !wasAwakeForItsBudget(error);
+  return NO_NETWORK.some((re) => re.test(error)) && [span.sleptMs, span.sleptBeforeMs, tickSleptBeforeMs].some(isSleep);
+}
+
+/** The mail check makes up to two calls in one span, so the sleep can have been in the other one.
+ *  Within a second of the budget counts as all of it. */
+function wasAwakeForItsBudget(error: string): boolean {
+  const [, awake, budget] = AWAKE_OF_BUDGET.exec(error) ?? [];
+  return Number(awake) > Number(budget) - 1_000; // false for any other text: NaN
 }
 
 /**

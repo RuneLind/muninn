@@ -1129,7 +1129,7 @@ describe("traces", () => {
  * work a caller that only wants "is the waterfall still there?" does not need.
  */
 describe("failed runs", () => {
-  const TIMEOUT = "Haiku timed out after 60012ms (budget 60000ms)";
+  const TIMEOUT = "Haiku timed out after 4170ms (budget 60000ms)";
   const HOUR = 3_600_000;
   type Step = { name: string; error?: string; sleptMs?: number; sleptBeforeMs?: number; steps?: Step[] };
   /** A stored run with its steps; a step with an `error` failed, as the run did when `error` is given. */

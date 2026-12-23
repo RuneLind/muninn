@@ -46,7 +46,7 @@ test.beforeAll(async () => {
   const watcher = (error: string, more = {}): Step => ({ name: "watcher:email", status: "error", attributes: { error, ...more } });
   await run("work-map", "error", 1 * HOUR, { error: "invented" });
   await run("scheduler_tick", "ok", 2 * HOUR, {}, [watcher("invented"), { ...watcher("invented"), name: "watcher:x" }]);
-  await run("scheduler_tick", "ok", 3 * HOUR, {}, [watcher("Haiku timed out after 60012ms (budget 60000ms)", { sleptMs: HOUR })]);
+  await run("scheduler_tick", "ok", 3 * HOUR, {}, [watcher("Haiku timed out after 4170ms (budget 60000ms)", { sleptMs: HOUR })]);
   await run("scheduler_tick", "ok", 4 * HOUR, { sleptBeforeMs: HOUR }, [
     { name: "alert_digests", status: "error", attributes: { failed: 1, error: "Network request for 'sendMessage' failed!" } },
   ]);
