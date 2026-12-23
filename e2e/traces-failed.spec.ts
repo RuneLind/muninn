@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -70,9 +70,14 @@ test.afterAll(async () => {
   if (botsRoot) rmSync(botsRoot, { recursive: true, force: true });
 });
 
-test("the number of failed runs opens a list of exactly those runs", async ({ page }) => {
+async function open(page: Page): Promise<void> {
   await page.addInitScript((bot) => localStorage.setItem("muninn-selected-bot", bot), BOT);
   await page.goto(`${BASE}/traces`);
+}
+const failedButton = (page: Page) => page.getByRole("button", { name: /Failed runs/ });
+
+test("the number of failed runs opens a list of exactly those runs", async ({ page }) => {
+  await open(page);
   const rows = page.locator("#traceList tr[data-trace]");
   const states = page.locator("#traceList tr[data-trace] td:nth-child(7)");
   await expect(rows).toHaveCount(6);
@@ -82,7 +87,8 @@ test("the number of failed runs opens a list of exactly those runs", async ({ pa
   // A type picked before must not hide a counted run.
   await page.selectOption("#filterName", "watcher:news");
   await expect(rows).toHaveCount(1);
-  await page.getByRole("button", { name: /Failed runs/ }).click();
+  await expect(failedButton(page)).toHaveAccessibleName("4 2 because the machine slept Failed runs (24h)");
+  await failedButton(page).click();
   await expect(rows).toHaveCount(4);
   await expect(page.locator("#filterName")).toHaveValue("");
   await expect(page.locator("#filterFailed")).toBeChecked();
@@ -91,4 +97,69 @@ test("the number of failed runs opens a list of exactly those runs", async ({ pa
 
   await page.uncheck("#filterFailed");
   await expect(rows).toHaveCount(6);
+});
+
+test("the number is read again with the list, and the list starts on its first page", async ({ page }) => {
+  const extra = "e2e-extra";
+  for (let i = 0; i < 50; i++) await run(extra, "ok", 30 * HOUR);
+  try {
+    await open(page);
+    await page.uncheck("#autoRefresh");
+    const rows = page.locator("#traceList tr[data-trace]");
+    await expect(page.locator("#statErrors")).toHaveText("4");
+    await page.getByRole("button", { name: /Next/ }).click();
+    await expect(page.locator("#pageInfo")).toHaveText("Page 2");
+
+    await run(extra, "error", HOUR / 2, { error: "invented" });
+    await failedButton(page).click();
+    await expect(rows).toHaveCount(5);
+    await expect(page.locator("#statErrors")).toHaveText("5");
+    await expect(page.locator("#pageInfo")).toHaveText("Page 1");
+
+    await page.uncheck("#filterFailed");
+    await expect(rows).toHaveCount(50);
+    await run(extra, "error", HOUR / 2, { error: "invented" });
+    await page.check("#filterFailed");
+    await expect(rows).toHaveCount(6);
+    await expect(page.locator("#statErrors")).toHaveText("6");
+  } finally {
+    await sql!`DELETE FROM traces WHERE bot_name = ${BOT} AND name = ${extra}`;
+  }
+});
+
+test("an answer that comes late does not replace a newer list or number", async ({ page }) => {
+  await open(page);
+  await page.uncheck("#autoRefresh");
+  const rows = page.locator("#traceList tr[data-trace]");
+  await expect(rows).toHaveCount(6);
+  await expect(page.locator("#statErrors")).toHaveText("4");
+
+  // The next request of each kind is held until the one after it has been answered. The route stays
+  // on: Playwright lets a held request go when its last route is removed.
+  let release = () => {};
+  const released = new Promise<void>((r) => (release = r));
+  const answered: Promise<void>[] = [];
+  const holdNext = async (url: RegExp, json: object) => {
+    let calls = 0;
+    let done = () => {};
+    answered.push(new Promise((r) => (done = r)));
+    await page.route(url, async (route) => {
+      if (++calls > 1) return route.continue();
+      await released;
+      await route.fulfill({ json });
+      done();
+    });
+  };
+  await holdNext(/\/api\/traces\?/, { traces: [] });
+  await holdNext(/\/api\/trace-stats/, { totalTraces: 0, avgDurationMs: 0, errorCount: 99, sleptCount: 0, byName: {} });
+  await page.evaluate("loadTraces(); loadStats(); 0");
+  const newer = page.waitForResponse(/\/api\/trace-stats/);
+  await failedButton(page).click();
+  await expect(rows).toHaveCount(4);
+  await newer;
+  release();
+  await Promise.all(answered);
+  await page.evaluate("new Promise((r) => setTimeout(r, 100))");
+  await expect(rows).toHaveCount(4);
+  await expect(page.locator("#statErrors")).toHaveText("4");
 });

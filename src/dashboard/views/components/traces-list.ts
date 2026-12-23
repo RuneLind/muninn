@@ -94,7 +94,10 @@ export function tracesListScript(): string {
       return fmtTokens(input) + ' / ' + fmtTokens(output);
     }
 
+    // An answer that a newer request has overtaken is dropped.
+    let tracesAsked = 0;
     async function loadTraces() {
+      const ask = ++tracesAsked;
       try {
         const name = document.getElementById('filterName').value;
         const bot = selectedBot;
@@ -107,6 +110,7 @@ export function tracesListScript(): string {
 
         const res = await fetch('/api/traces?' + params);
         const { traces } = await res.json();
+        if (ask !== tracesAsked) return;
         renderTraceList(traces);
         document.getElementById('pageInfo').textContent = 'Page ' + (currentPage + 1);
         document.getElementById('prevBtn').disabled = currentPage === 0;

@@ -18,7 +18,7 @@ export function tracesStatsStyles(): string {
     button.stat-card { font: inherit; text-align: left; cursor: pointer; }
     button.stat-card:hover, button.stat-card:focus-visible { border-color: var(--accent); }
     button.stat-card .stat-label { display: block; }
-    .stat-note { color: var(--text-muted); font-size: 12px; margin-left: 8px; }
+    .stat-note { color: var(--text-muted); font-size: 12px; margin-left: 4px; }
     .stat-label { color: var(--text-dim); font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; margin-top: 4px; }
   `;
 }
@@ -28,19 +28,22 @@ export function tracesStatsHtml(): string {
   <div class="stats-bar" id="statsBar">
     <div class="stat-card"><div class="stat-value" id="statTotal">-</div><div class="stat-label">Traces (24h)</div></div>
     <div class="stat-card"><div class="stat-value" id="statAvg">-</div><div class="stat-label">Avg Duration</div></div>
-    <button type="button" class="stat-card" onclick="showFailed()" title="Show these runs"><span class="stat-value" id="statErrors">-</span><span class="stat-note" id="statSlept"></span><span class="stat-label">Failed runs (24h)</span></button>
+    <button type="button" class="stat-card" onclick="showFailed()" title="Show these runs"><span class="stat-value" id="statErrors">-</span> <span class="stat-note" id="statSlept"></span><span class="stat-label">Failed runs (24h)</span></button>
     <div class="stat-card"><div class="stat-value" id="statByName">-</div><div class="stat-label">Trace Types</div></div>
   </div>`;
 }
 
 export function tracesStatsScript(): string {
   return `
+    let statsAsked = 0;
     async function loadStats() {
+      const ask = ++statsAsked;
       try {
         const bot = selectedBot;
         const params = bot ? '?bot=' + bot : '';
         const res = await fetch('/api/trace-stats' + params);
         const stats = await res.json();
+        if (ask !== statsAsked) return; // as in loadTraces
         document.getElementById('statTotal').textContent = stats.totalTraces;
         document.getElementById('statAvg').textContent = fmtDuration(stats.avgDurationMs);
         document.getElementById('statErrors').textContent = stats.errorCount;

@@ -57,7 +57,7 @@ export function tracesFiltersHtml(): string {
     <select id="filterName" onchange="currentPage=0;loadTraces();loadStats()">
       <option value="">All types</option>
     </select>
-    <label class="filter-check"><input type="checkbox" id="filterFailed" onchange="currentPage=0;loadTraces()"> Failed in the last 24 h</label>
+    <label class="filter-check"><input type="checkbox" id="filterFailed" onchange="currentPage=0;loadTraces();loadStats()"> Failed in the last 24 h</label>
     <label class="filter-check" style="margin-left:auto">
       <input type="checkbox" id="autoRefresh" checked> Auto-refresh (15s)
     </label>
@@ -79,12 +79,14 @@ export function tracesFiltersScript(): string {
     const PAGE_SIZE = 50;
     let refreshTimer = null;
 
-    // The error number leads here: every type, so the list holds each run that was counted.
+    // The error number leads here: every type, so the list holds each run that was counted,
+    // and the number is read again, so runs that failed since are in both.
     function showFailed() {
       document.getElementById('filterName').value = '';
       document.getElementById('filterFailed').checked = true;
       currentPage = 0;
       loadTraces();
+      loadStats();
     }
 
     function prevPage() { if (currentPage > 0) { currentPage--; loadTraces(); } }
