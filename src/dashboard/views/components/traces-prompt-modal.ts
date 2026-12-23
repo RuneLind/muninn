@@ -506,6 +506,8 @@ export function tracesPromptModalScript(): string {
       { key: 'alerts', label: 'Alerts', marker: 'Recent proactive messages sent to user (last 24h):', color: 'alerts' },
       { key: 'alerts', label: 'Alerts', marker: 'Recent watcher alerts sent to user (last 24h):', color: 'alerts' },
     ];
+    // The user turn only: an older system prompt has this line under its own '## Channel Context' heading.
+    var CHANNEL_MARKER = { key: 'channel-context', label: 'Channel Context', marker: 'Recent messages in the channel/thread (for context):', color: 'slack' };
 
     function parseSystemSections(text) {
       var markers = [
@@ -589,7 +591,7 @@ export function tracesPromptModalScript(): string {
       }
       if (end < 0) return null;
       var body = text.slice(bodyStart, end);
-      var marked = parseMarkedSections(body, CONTEXT_MARKERS);
+      var marked = parseMarkedSections(body, CONTEXT_MARKERS.concat([CHANNEL_MARKER]));
       if (marked.sections.length === 0 || body.slice(0, marked.firstPos).trim() !== '') return null;
       return { sections: marked.sections, rest: text.slice(end + close.length) };
     }

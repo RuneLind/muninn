@@ -56,6 +56,7 @@ export async function assemblePrompt(params: AssemblePromptParams): Promise<Asse
     threadId,
     researchKnowledgeAvailable: !!botConfig.hasResearchKnowledge,
     componentAnswersEnabled: !!botConfig.componentAnswers,
+    ...(recentChannelMessages?.length ? { recentChannelMessages } : {}),
     ...(turnInstruction ? { turnInstruction } : {}),
   });
   tracer.end("prompt_build", meta);
@@ -63,9 +64,6 @@ export async function assemblePrompt(params: AssemblePromptParams): Promise<Asse
   let fullSystemPrompt = systemPrompt;
   if (slackEnabled) {
     fullSystemPrompt += slackPostCapability(channelContext);
-  }
-  if (recentChannelMessages && recentChannelMessages.length > 0) {
-    fullSystemPrompt += `\n\n## Channel Context\nRecent messages in the channel/thread (for context):\n${recentChannelMessages.join("\n")}`;
   }
 
   savePromptSnapshot({ traceId: tracer.traceId, systemPrompt: fullSystemPrompt, userPrompt }).catch((e) =>

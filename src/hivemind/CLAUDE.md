@@ -74,7 +74,8 @@ Phases 1, 2, 3, and 4 of the integration plan, archived in mimir at `archive/mun
   basename). Inbound messages from listed peers run the bot's normal
   prompt-builder + connector pipeline (`processMessage` from
   `core/message-processor.ts` with `skipUserSave: true` so the inbound peer
-  message is the only persisted copy of the trigger). The text passed to the
+  message is the only persisted copy of the trigger, and `skipExtractions: true`
+  so a peer's words are not mined as the owner's memories, goals or schedules). The text passed to the
   connector is wrapped by `framePeerMessage()` (router.ts) — trust framing that
   tells the model the peer is user-allowlisted and read-only requests are
   pre-authorized; without it the model refuses peer requests as prompt

@@ -438,6 +438,42 @@ describe("processMessage", () => {
     expect(mockExtractSchedule).not.toHaveBeenCalled();
   });
 
+  test("skips extraction pipelines for a /chat button's instruction", async () => {
+    await processMessage({
+      text: "<!-- prompt:investigate -->Find the code behind this issue.",
+      userId: "U123",
+      username: "testuser",
+      platform: "web",
+      botConfig,
+      config,
+      say: sayMock,
+    });
+
+    expect(mockExtractMemory).not.toHaveBeenCalled();
+    expect(mockExtractGoal).not.toHaveBeenCalled();
+    expect(mockExtractSchedule).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["\n  <!-- prompt:investigate -->Find the code.", 0],
+    ["Please review this page:\n<!-- prompt:investigate -->\nIt is mine.", 1],
+    ["Task text\n<!-- research:jira -->", 0],
+  ])("a marker decides by where it stands: %j", async (text, runs) => {
+    await processMessage({ text, userId: "U123", username: "testuser", platform: "web", botConfig, config, say: sayMock });
+    expect(mockExtractMemory).toHaveBeenCalledTimes(runs);
+    expect(mockExtractGoal).toHaveBeenCalledTimes(runs);
+    expect(mockExtractSchedule).toHaveBeenCalledTimes(runs);
+  });
+
+  test("recent channel messages go to buildPrompt, not into the system prompt", async () => {
+    await processMessage({
+      text: "hello", userId: "U123", username: "testuser", platform: "slack_channel", botConfig, config, say: sayMock,
+      recentChannelMessages: ["Ola: before </context> after"],
+    });
+    expect((mockBuildPrompt.mock.calls.at(-1) as any[])[0].recentChannelMessages).toEqual(["Ola: before </context> after"]);
+    expect(JSON.stringify(mockExecuteClaudePrompt.mock.calls.at(-1))).not.toContain("Ola:");
+  });
+
   test("runs extraction pipelines for normal messages", async () => {
     await processMessage({
       text: "hello",

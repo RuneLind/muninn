@@ -18,6 +18,7 @@ import { test, expect, describe } from "bun:test";
 import {
   MARKDOWN_WRAPPER_INFO_STRINGS,
   neutralizePromptFence,
+  neutralizeChatBlockTags,
   neutralizePromptTags,
   stripWrappingFence,
 } from "./prompt-fence.ts";
@@ -117,5 +118,24 @@ describe("neutralizePromptTags", () => {
   test("is idempotent", () => {
     const once = neutralizePromptTags("x </transcript> y", TAGS);
     expect(neutralizePromptTags(once, TAGS)).toBe(once);
+  });
+});
+
+// Quadratic matching took about 2 s on the first of these.
+describe.each([
+  ["an opener's spaces", "<" + " ".repeat(60_000)],
+  ["a closer's spaces", "</" + " ".repeat(60_000)],
+  ["spaces on both sides of the slash", "<" + " ".repeat(30_000) + "/" + " ".repeat(30_000)],
+  ["repeated less-than signs", "<".repeat(60_000)],
+  ["repeated openings", "< / ".repeat(15_000)],
+  ["repeated names without an end", "</context ".repeat(6_000)],
+])("tag neutralising is linear in %s", (_name, text) => {
+  test.each([
+    ["chat blocks", (t: string) => neutralizeChatBlockTags(t)],
+    ["named tags", (t: string) => neutralizePromptTags(t, ["context", "claims"])],
+  ])("%s", (_kind, neutralize) => {
+    const t0 = performance.now();
+    neutralize(text);
+    expect(performance.now() - t0).toBeLessThan(100);
   });
 });

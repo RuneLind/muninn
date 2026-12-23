@@ -419,6 +419,8 @@ export class HivemindRouter {
         },
         threadId: args.thread.id,
         skipUserSave: true,
+        // The peer wrote this text, so it is no source of the owner's memories, goals or schedules.
+        skipExtractions: true,
         tracer,
       });
 
@@ -541,8 +543,9 @@ export class HivemindRouter {
         },
         threadId,
         // The orchestrate prompt is an internal instruction, not a user message —
-        // don't persist it; `text` still reaches the model (assemblePrompt uses it).
+        // don't persist or extract from it; `text` still reaches the model (assemblePrompt uses it).
         skipUserSave: true,
+        skipExtractions: true,
         tracer,
       });
       tracer.finish("ok", { inputTokens: turn?.inputTokens, outputTokens: turn?.outputTokens });
@@ -743,9 +746,10 @@ export class HivemindRouter {
           this.chatState.appendBotMessage(conv.id, message, threadId);
         },
         threadId,
-        // Internal instruction, not a user message — don't persist it; `text` still
-        // reaches the model (assemblePrompt uses it).
+        // Internal instruction, not a user message — don't persist or extract from it;
+        // `text` still reaches the model (assemblePrompt uses it).
         skipUserSave: true,
+        skipExtractions: true,
         tracer,
       });
       tracer.finish("ok", { inputTokens: turn?.inputTokens, outputTokens: turn?.outputTokens });

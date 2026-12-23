@@ -11,6 +11,7 @@
  * a stray valid-but-non-ai category is rejected at ingest.
  */
 
+import { toPromptLine } from "../utils/prompt-fence.ts";
 import { AI_CATEGORIES } from "../utils/summary-parser.ts";
 import {
   joinPromptPieces,
@@ -69,7 +70,7 @@ export function anthropicSystemPromptPieces(input: AnthropicSystemPromptInput): 
   const intro = input.framing === "x-post" ? X_SUMMARIZE_INTRO : ANTHROPIC_SUMMARIZE_INTRO;
   return [
     ...summarySystemPromptPieces(intro, AI_CATEGORIES),
-    { id: "context", label: "Source context", text: `\n\nTitle: ${input.title}\nURL: ${input.url}` },
+    { id: "context", label: "Source context", text: `\n\nTitle: ${toPromptLine(input.title)}\nURL: ${input.url}` },
     ...optionalPiece(input.enrichment !== undefined, {
       id: "rider-enrichment",
       label: "Linked-content rider",
