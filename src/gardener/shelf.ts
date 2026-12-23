@@ -1,6 +1,7 @@
 /**
- * The shelf on `/wiki/gardener`: the pages muninn added with no click in the last
- * 7 days (plan `muninn-gardener-auto-apply`, PR 4). It reads and never writes;
+ * The shelf on `/wiki/gardener`: the pages muninn added with no click, for 7 days,
+ * and longer while an add or an undo is not finished (plan
+ * `muninn-gardener-auto-apply`, PR 4). It reads and never writes;
  * undo makes its own checks again (`undo.ts`).
  */
 import path from "node:path";
@@ -24,7 +25,8 @@ export type ShelfState =
   /** Claimed and not settled: an add in progress, or one a stop left. */
   | "adding"
   | "half-done"
-  /** Undo began, and has not finished yet or stopped. Another run finishes it. */
+  /** Undo began and is not finished. Another run goes on with it, or refuses
+   *  because a link has to be taken out by hand. */
   | "undo-open";
 
 export interface ShelfPage {
@@ -55,7 +57,8 @@ export function shelfState(row: WikiProposal, now: number, page: { text: string 
   const asWritten = text !== null && auto.hashes.includes(sha256(text));
   // With the page gone and `removing` set, undo itself took it (`undo.ts`).
   if (auto.undo && (asWritten || (absent && auto.undo.removing))) return "undo-open";
-  // No later undo can finish such a row, so it leaves like any other.
+  // Undo refuses the rest as they are now, begun or not. A begun one that a
+  // person has put right again is back as `undo-open`.
   if (now - auto.addedAt > UNDO_WINDOW_MS) return null;
   if (text === null) return absent ? "gone" : "unreadable";
   return asWritten ? "added" : "changed";
@@ -75,8 +78,9 @@ export async function buildShelf(
     const text = await Bun.file(abs).text().catch(() => null);
     const page = { text, absent: text === null && (await isAbsent(abs)) };
     let state = shelfState(row, now, page);
-    if (state === "gone") {
-      // An undo can have taken it since the row was read: it saves the row first.
+    if (row.status === "applied" && state !== "added") {
+      // An undo can have written or removed it since the row was read. It saves the
+      // row first, so a row read after the page knows of it.
       const again = await getRow(row.id);
       if (!again) continue;
       row = again;

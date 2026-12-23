@@ -49,8 +49,8 @@ describe("the state of a row", () => {
     test(name, () => expect(shelfState(r, NOW, page)).toBe(state));
   }
 
-  // An undo that has begun: «open» only while another run can finish it, which
-  // is any page undo itself would go on with. The rest leave after the 7 days.
+  // An undo that has begun: «open» while the page is as undo left it, for as
+  // long as it takes. The rest leave after the 7 days.
   const removing = { ...BEGUN, removing: true };
   const old = { addedAt: NOW - UNDO_WINDOW_MS - 1 };
   const begun: [string, object, typeof is | typeof gone, ShelfState, ShelfState | null][] = [
@@ -70,10 +70,6 @@ describe("the state of a row", () => {
     });
   }
 });
-
-const noRead = async () => {
-  throw new Error("read again");
-};
 
 describe("read from the wiki", () => {
   let root = "";
@@ -121,21 +117,28 @@ describe("read from the wiki", () => {
     expect((await one()).linkedFrom!.map((l) => l.relPath)).toEqual(["concepts/Host.md", "concepts/index.md"]);
   });
 
-  test("a page an undo takes while the list is read is not said to be gone", async () => {
-    // The row was read before the undo's save, the page after its unlink.
+  test("a row that a running undo has moved on from is read again", async () => {
+    // The row was read before the undo's save, the page after its write.
     const reads: string[] = [];
     const listed = async (read: WikiProposal, now: WikiProposal | null) =>
       (await buildShelf([read], root, NOW, new Map(), async (id) => (reads.push(id), now))).map((p) => [p.state, p.undoBegun]);
     const at = (undo?: object) => row("applied", undo ? ({ undo } as never) : {});
     const done = { ...at({ ...BEGUN, finishedAt: 1 }), status: "rejected" as const };
     expect(await listed(at(), at())).toEqual([["added", false]]);
-    expect(reads).toEqual([]); // only a missing page is worth a second look
+    expect(await listed({ ...at(), status: "approved" }, at())).toEqual([["adding", false]]);
+    expect(reads).toEqual([]);
+    // The undo of another page took its link out of this one.
+    const stale = row("applied", { hashes: ["before"] });
+    expect(await listed(stale, at())).toEqual([["added", false]]);
+    expect(await listed(stale, stale)).toEqual([["changed", false]]);
     await rm(path.join(root, REL));
     expect(await listed(at(BEGUN), at({ ...BEGUN, removing: true }))).toEqual([["undo-open", true]]);
     expect(await listed(at(), done)).toEqual([]);
     expect(await listed(at(), null)).toEqual([]);
     expect(await listed(at(), at())).toEqual([["gone", false]]);
-    expect(reads).toHaveLength(4);
+    const old = (undo: object) => row("applied", { undo, addedAt: NOW - UNDO_WINDOW_MS - 1 } as never);
+    expect(await listed(old(BEGUN), old({ ...BEGUN, removing: true }))).toEqual([["undo-open", true]]);
+    expect(reads).toHaveLength(7);
   });
 
   test("a page git does not hold as it stands", async () => {
@@ -183,7 +186,7 @@ describe("read from the wiki", () => {
   test("nothing to show asks neither git nor the wiki", async () => {
     const spawn = spyOn(Bun, "spawn");
     try {
-      expect(await buildShelf([row("applied", { addedAt: 1 })], root, NOW, new Map(), noRead)).toEqual([]);
+      expect(await buildShelf([row("applied", { addedAt: 1 })], root, NOW, new Map(), async () => null)).toEqual([]);
       expect(spawn).not.toHaveBeenCalled();
     } finally {
       spawn.mockRestore();

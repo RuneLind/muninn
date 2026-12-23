@@ -216,6 +216,13 @@ test("Undo names what it edits, can be left, and takes the page out of the reade
   await expect(confirm).toBeAttached();
   expect(Math.abs((await seen.boundingBox())!.y - y)).toBeLessThan(2);
   await page.unroute("**/undo*");
+  await confirm.getByRole("button", { name: "Keep the page" }).click();
+
+  // One that opens below the edge while they wait for it is brought into view.
+  await undo.evaluate((b) => scrollBy(0, b.getBoundingClientRect().bottom - innerHeight + 4));
+  await expect(undo).toBeInViewport({ ratio: 1 });
+  await undo.click();
+  await expect(confirm.getByRole("button", { name: "Remove" })).toBeInViewport({ ratio: 1 });
   await page.setViewportSize(size);
 
   await confirm.getByRole("button", { name: "Remove" }).click();

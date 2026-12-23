@@ -7,7 +7,7 @@ import { createShelf } from "./wiki-gardener-shelf-controller.ts";
 import { SHELF_CAP } from "./wiki-gardener-shelf.ts";
 
 const page = (id: string, over: Partial<ShelfPage> = {}): ShelfPage =>
-  ({ id, title: `Title ${id}`, relPath: `sources/${id}.mdx`, source: { collection: "article-summaries", url: `https://example.com/${id}` }, addedAt: Date.now(), state: "added", exists: true, undoBegun: false, linkedFrom: [], uncommitted: false, factcheck: null, ...over }) as ShelfPage;
+  ({ id, title: `Title ${id}`, relPath: `sources/${id}.mdx`, source: { collection: "article-summaries", url: `https://example.com/${id}` }, addedAt: 1_800_000_000_000, state: "added", exists: true, undoBegun: false, linkedFrom: [], uncommitted: false, factcheck: null, ...over }) as ShelfPage;
 
 const realFetch = globalThis.fetch;
 let el: HTMLElement;
@@ -26,7 +26,14 @@ async function answer(call: string, body: object | string | Error, code = 200) {
   open.splice(i, 1)[0]!.answer(body instanceof Error ? body : new Response(text, { status: code }));
   await settle();
 }
-const list = (pages: ShelfPage[]) => answer("GET added", { on: true, pages });
+/** Answers the last request for the list. The controller drops the ones before it. */
+function list(pages: ShelfPage[]) {
+  const last = open.findLast((o) => o.call === "GET added");
+  open = open.filter((o) => o.call !== "GET added" || o === last);
+  return answer("GET added", { on: true, pages });
+}
+/** The undo requests that wait for an answer. */
+const undos = () => open.map((o) => o.call).filter((c) => c !== "GET added");
 async function show(...pages: ShelfPage[]) {
   void shelf.load();
   await list(pages);
@@ -70,7 +77,7 @@ describe("the focus", () => {
     press(button("a", "undo"));
     expect(focus()).toBe("a undo");
     button("a", "undo").click(); // Enter again while it checks
-    expect(open.map((o) => o.call)).toEqual(["GET a"]);
+    expect(undos()).toEqual(["GET a"]);
     await answer("GET a", ready);
     expect(focus()).toBe("a shelf-confirm");
     expect(row("a").querySelector(".shelf-confirm p")!.textContent).toBe("Remove the page from the wiki, and the links to it in 1 page and the index:");
@@ -109,7 +116,7 @@ describe("the focus", () => {
     press(button("a", "remove"));
     expect(focus()).toBe("a undo");
     button("a", "undo").click(); // «Removing…»
-    expect(open.map((o) => o.call)).toEqual(["POST a"]);
+    expect(undos()).toEqual(["POST a"]);
     await answer("POST a", { outcome: "undone", pages: [] });
     expect(focus()).toBe("a shelf-row undone");
   });
@@ -141,6 +148,81 @@ describe("the focus", () => {
     row("3").focus();
     await reload(pages.filter((p) => p.id !== "3"));
     expect(focus()).toBe("shelf");
+  });
+
+  test("a click that leaves it on the row, as in Safari, still ends on the question", async () => {
+    await show(page("a"), page("b"));
+    const steps: string[] = [];
+    const click = (id: string, verb: string, at: string) => {
+      el.querySelector<HTMLElement>(at)!.focus(); // the nearest parent that can have it
+      button(id, verb).click();
+      steps.push(focus());
+    };
+    click("a", "undo", '[data-id="a"]');
+    await answer("GET a", ready);
+    steps.push(focus());
+    click("a", "cancel", ".shelf-confirm");
+    click("a", "undo", '[data-id="a"] a'); // on to a link of the row
+    await answer("GET a", ready);
+    steps.push(focus());
+    button("a", "cancel").click();
+    click("a", "undo", '[data-id="b"]'); // read on in another row
+    await answer("GET a", ready);
+    steps.push(focus());
+    row("a").focus();
+    void shelf.load(); // no step of this row
+    await list([page("a"), page("b")]);
+    steps.push(focus());
+    click("a", "remove", ".shelf-confirm");
+    expect(steps).toEqual(["a shelf-row", "a shelf-confirm", "a undo", "a shelf-title", "a shelf-title", "b shelf-row", "b shelf-row", "a shelf-row", "a undo"]);
+  });
+
+  test("scrolls only to a step of the row it is on, and only when it was on screen", async () => {
+    await show(page("a"), page("b"));
+    const proto = Object.getPrototypeOf(Object.getPrototypeOf(el)) as HTMLElement;
+    const { focus: realFocus, getBoundingClientRect: realRect } = proto;
+    let top = 0;
+    let scrolls: boolean[] = [];
+    proto.getBoundingClientRect = () => ({ top, bottom: top + 20 }) as DOMRect;
+    proto.focus = function (this: HTMLElement, opts?: FocusOptions) {
+      scrolls.push(!opts?.preventScroll);
+      realFocus.call(this);
+    };
+    const height = el.ownerDocument.defaultView!.innerHeight;
+    try {
+      const question = async (at: number, on = "a") => {
+        button("a", "undo").click();
+        button(on, "undo").focus();
+        top = at;
+        scrolls = [];
+        await answer("GET a", ready);
+        const [did] = scrolls;
+        top = 100;
+        button("a", "cancel").focus();
+        scrolls = [];
+        button("a", "cancel").click();
+        expect(scrolls).toEqual([true]); // «Keep the page»
+        return did;
+      };
+      expect(await question(100)).toBe(true);
+      expect(await question(-10)).toBe(true); // partly
+      expect(await question(height - 10)).toBe(true);
+      expect(await question(-20)).toBe(false);
+      expect(await question(height)).toBe(false);
+      expect(await question(100, "b")).toBe(false);
+      top = 100;
+      button("a", "undo").focus();
+      scrolls = [];
+      void shelf.load();
+      await list([page("a"), page("b")]);
+      el.focus();
+      void shelf.load();
+      await list([page("a"), page("b")]);
+      expect(scrolls).toEqual([false, true, false]); // the true is the test's own focus()
+    } finally {
+      proto.focus = realFocus;
+      proto.getBoundingClientRect = realRect;
+    }
   });
 
   test("«Show all» puts it on the first new row", async () => {
@@ -213,7 +295,37 @@ describe("a reload while an undo runs", () => {
     button("a", "cancel").click();
     button("a", "undo").click(); // someone has put it back since
     await answer("GET a", { ...ready, begun: true });
-    expect(asked()).toEqual([true, "Finish the undo: the page is removed, and the links to it in 1 page and the index:", "Remove"]);
+    const now = [true, "Finish the undo: the page is removed, and the links to it in 1 page and the index:", "Remove"];
+    expect(asked()).toEqual(now);
+    await list([page("a", { exists: false }), page("b")]); // whatever a list says while it is open
+    expect(asked()).toEqual(now);
+  });
+
+  test("every answer has the list read again, and an older read is dropped", async () => {
+    await show(page("a"));
+    void shelf.load(); // on its way when the check answers
+    button("a", "undo").click();
+    await answer("GET a", { outcome: "gone", reason: "It has already been removed by hand" });
+    expect(open.map((o) => o.call)).toEqual(["GET added", "GET added"]);
+    open.reverse();
+    await answer("GET added", { on: true, pages: [page("a", { state: "gone", exists: false })] });
+    await answer("GET added", { on: true, pages: [page("a")] });
+    expect([!!row("a").querySelector("a.shelf-title"), !!button("a", "undo"), row("a").textContent!.includes("by hand")]).toEqual([false, false, true]);
+    for (const [id, code, body] of [["b", 200, ready], ["c", 500, { error: "x" }]] as const) {
+      open = [];
+      await show(page(id));
+      button(id, "undo").click();
+      expect(open.map((o) => o.call)).toEqual([`GET ${id}`]);
+      await answer(`GET ${id}`, body, code);
+      expect(open.map((o) => o.call)).toEqual(["GET added"]);
+    }
+    open = [];
+    await show(page("d"));
+    button("d", "undo").click();
+    await answer("GET d", ready);
+    open = [];
+    button("d", "remove").click();
+    expect(open.map((o) => o.call)).toEqual(["POST d"]);
   });
 
   test("a row no undo is on leaves with the list", async () => {
@@ -230,8 +342,8 @@ describe("a reload while an undo runs", () => {
     void shelf.load();
     void shelf.load();
     open.reverse(); // the newer is answered first
-    await list([page("new")]);
-    await list([page("old")]);
+    await answer("GET added", { on: true, pages: [page("new")] });
+    await answer("GET added", { on: true, pages: [page("old")] });
     expect(texts()).toEqual(["new: Undo"]);
     void shelf.load();
     await answer("GET added", { error: "down" }, 500);
@@ -253,7 +365,7 @@ test("what happened is said in the status line, which is never drawn again", asy
   press(button("a", "undo"));
   await answer("GET a", ready);
   press(button("a", "remove"));
-  expect(open[0]!.init).toMatchObject({ method: "POST", headers: { "content-type": "application/json" } });
+  expect(open.find((o) => o.call === "POST a")!.init).toMatchObject({ method: "POST", headers: { "content-type": "application/json" } });
   await answer("POST a", { error: "Someone is editing it" }, 409);
   expect(status.textContent).toBe("Title a: Someone is editing it");
   expect(row("a").textContent).toContain("Someone is editing it");

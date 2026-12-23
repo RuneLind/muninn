@@ -18,6 +18,11 @@ export interface ShelfDeps {
 
 type Json = Record<string, unknown>;
 
+function onScreen(e: HTMLElement): boolean {
+  const { top, bottom } = e.getBoundingClientRect();
+  return bottom > 0 && top < e.ownerDocument.defaultView!.innerHeight;
+}
+
 export function createShelf({ el, status, wiki, withBot, onUndone }: ShelfDeps): { load: () => Promise<void> } {
   const steps = new Map<string, UndoStep>();
   let pages: ShelfPage[] = [];
@@ -27,24 +32,30 @@ export function createShelf({ el, status, wiki, withBot, onUndone }: ShelfDeps):
 
   const rowOf = (at: Element) => at.closest<HTMLElement>("[data-id]")?.dataset.id;
 
-  function render(): void {
+  /** Draw the shelf, and give the focus back. `own` is the row whose step this shows. */
+  function render(own?: string): void {
     const at = el.ownerDocument.activeElement as HTMLElement | null;
-    const had = at && el.contains(at) ? { id: rowOf(at), part: at.className } : null;
+    const had = at && el.contains(at) ? { id: rowOf(at), part: at.className, seen: onScreen(at) } : null;
     el.innerHTML = shelfHtml({ on, pages, wiki, now: Date.now(), showAll, steps, factcheckUnavailable });
     if (!had) return;
     const row = [...el.querySelectorAll<HTMLElement>("[data-id]")].find((r) => r.dataset.id === had.id);
-    const parts = row ? [row, ...row.querySelectorAll<HTMLElement>("a, button")] : [...el.querySelectorAll<HTMLElement>('[data-shelf="all"]')];
+    const question = row?.querySelector<HTMLElement>(".shelf-confirm");
+    const parts = row ? [...row.querySelectorAll<HTMLElement>("a, button"), row] : [...el.querySelectorAll<HTMLElement>('[data-shelf="all"]')];
     const same = parts.find((p) => p.className === had.part); // no two parts of a row share one
-    // Else the question, never its Remove: a held Enter would answer it.
-    const next = same ?? row?.querySelector<HTMLElement>('.shelf-confirm, [data-shelf="undo"]') ?? row ?? el;
-    next.focus({ preventScroll: true }); // the reader can have scrolled on
+    const mine = row !== undefined && had.id === own;
+    // Safari puts a click's focus on the row, not on its button. The question
+    // itself, never its Remove: a held Enter would answer it.
+    const asked = mine && same === row ? question : null;
+    const next = asked ?? same ?? question ?? row?.querySelector<HTMLElement>('[data-shelf="undo"]') ?? row ?? el;
+    next.focus({ preventScroll: !(mine && had.seen) }); // the reader can have scrolled on
   }
 
-  /** Draw a row's step, and say it when it is an outcome. */
+  /** Draw a row's step. An outcome is said too, and any answer is newer than the list. */
   function set(id: string, step: UndoStep): void {
     steps.set(id, step);
-    render();
+    render(id);
     if ("text" in step) status.textContent = `${pages.find((p) => p.id === id)?.title}: ${step.text}`;
+    if (step.step !== "checking" && step.step !== "removing") void load();
   }
 
   let loads = 0;
@@ -71,8 +82,7 @@ export function createShelf({ el, status, wiki, withBot, onUndone }: ShelfDeps):
     set(id, { step: "checking" });
     const { ok, data, error } = await request(fetch(withBot(`/api/wiki/proposals/${encodeURIComponent(id)}/undo`)));
     if (ok && data.outcome === "ready") {
-      pages = pages.map((p) => (p.id === id ? { ...p, exists: data.exists === true } : p)); // the list can be older
-      return set(id, { step: "confirm", pages: strings(data.pages), index: data.index === true, waiting: strings(data.waiting), begun: data.begun === true });
+      return set(id, { step: "confirm", pages: strings(data.pages), index: data.index === true, waiting: strings(data.waiting), begun: data.begun === true, exists: data.exists === true });
     }
     if (ok && data.outcome === "already-undone") return finished(id, data);
     set(id, { step: "refused", text: error || String(data.reason ?? "Undo is not possible") });
@@ -85,13 +95,11 @@ export function createShelf({ el, status, wiki, withBot, onUndone }: ShelfDeps):
     );
     if (ok) return finished(id, data);
     set(id, { step: "refused", text: error + (data.uncommitted === true ? ". The change is not committed: commit it by hand." : "") });
-    void load(); // the row's state can have changed
   }
 
   function finished(id: string, data: Json): void {
     set(id, { step: "undone", ...undoneText(data) });
     onUndone();
-    void load();
   }
 
   el.addEventListener("click", (e) => {
@@ -110,7 +118,7 @@ export function createShelf({ el, status, wiki, withBot, onUndone }: ShelfDeps):
     if (btn.dataset.shelf === "remove") void remove(id);
     if (btn.dataset.shelf === "cancel") {
       steps.delete(id);
-      render();
+      render(id);
     }
   });
 

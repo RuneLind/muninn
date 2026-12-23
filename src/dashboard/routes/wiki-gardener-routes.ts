@@ -307,7 +307,7 @@ interface ProposalView {
    *  containment now changes the draft. The diff is against the page as it is
    *  now, not the page the draft was written on. */
   drifted: string | null;
-  /** Why a draft was not added with no click, when the bot adds pages that way. */
+  /** Why auto-add left this draft for a review; null on one it never looked at. */
   held: string | null;
   /** Ungrouped drafts only: the review section the gate files the card under
    *  (`proposalCategory`), null for everything else. */
@@ -1569,7 +1569,7 @@ export function registerWikiGardenerRoutes(
     return c.json(factcheckUnavailable ? { proposals, factcheckUnavailable: true } : { proposals });
   });
 
-  // The shelf: the pages muninn added with no click in the last 7 days. Its own
+  // The shelf: the pages muninn added with no click (`shelf.ts`). Its own
   // route, so that a slow or failed read here never holds up the review queue.
   app.get("/api/wiki/gardener/added", async (c) => {
     const { entry } = resolveWikiRequest(getWikiRegistry(), c.req.query("wiki"), c.req.query("bot"), process.env.WIKI_DIR);

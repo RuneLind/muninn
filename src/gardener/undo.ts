@@ -131,7 +131,8 @@ export async function previewUndo(row: WikiProposal, deps: Pick<UndoDeps, "apply
 }
 
 /** Every check that writes nothing: the row, the page and the links to it.
- *  `pageRead` runs once the page is known to be there, before any refusal. */
+ *  `pageRead` runs once the page is known to be there, before the refusals
+ *  that come from its text or its links. */
 async function lookAt(
   row: WikiProposal,
   deps: Pick<UndoDeps, "apply" | "freshIndex">,

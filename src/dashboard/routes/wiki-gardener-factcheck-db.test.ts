@@ -346,7 +346,10 @@ describe("POST /api/wiki/proposals/:id/undo", () => {
     await rm(path.join(root, PAGE));
     expect((await shelf()).pages).toMatchObject([{ id, state: "gone", exists: false }]);
     await Bun.write(path.join(root, PAGE), text);
-    await undo(id);
+    // An undo that runs between the read of the rows and that of the pages.
+    __setFactcheckMarkReadsForTest({ list: async () => (await undo(id), []) });
+    expect((await shelf()).pages).toEqual([]);
+    __setFactcheckMarkReadsForTest(null);
     expect((await shelf()).pages).toEqual([]);
     expect((await get("/api/wiki/gardener/added?wiki=nope")).body).toEqual({ on: false, pages: [] });
   });

@@ -1,6 +1,6 @@
 /**
- * The shelf on /wiki/gardener: pages added with no click that undo can still take
- * out or that need a look. Pure HTML; the clicks and requests are in
+ * The shelf on /wiki/gardener: the pages added with no click (`ShelfState` has
+ * the states). Pure HTML; the clicks and requests are in
  * `wiki-gardener-shelf-controller.ts`.
  */
 import type { ShelfPage, ShelfState } from "../../../gardener/shelf.ts";
@@ -11,7 +11,7 @@ import { isHttpUrl } from "./wiki-gardener-sources.ts";
 export type UndoStep =
   | { step: "checking" | "removing" }
   /** `pages`, and with `index` the index, lose a link; drafts for the `waiting` ones no longer fit. */
-  | { step: "confirm"; pages: string[]; index: boolean; waiting: string[]; begun: boolean }
+  | { step: "confirm"; pages: string[]; index: boolean; waiting: string[]; begun: boolean; exists: boolean }
   | { step: "refused"; text: string }
   | { step: "undone"; text: string; warn: boolean };
 
@@ -93,23 +93,23 @@ function linkedHtml(p: ShelfPage): string {
   return `<span title="${esc(p.linkedFrom.map((l) => l.relPath).join("\n"))}">linked from ${esc(names(p.linkedFrom.map((l) => l.title)))}</span>`;
 }
 
-function confirmHtml(s: Extract<UndoStep, { step: "confirm" }>, exists: boolean): string {
+function confirmHtml(s: Extract<UndoStep, { step: "confirm" }>): string {
   let what = s.begun ? "Finish the undo: the page is removed" : "Remove the page from the wiki";
   const places = [s.pages.length ? count(s.pages.length, "page") : "", s.index ? "the index" : ""].filter(Boolean).join(" and ");
   what += places ? `, and the links to it in ${places}${s.pages.length ? ":" : "."}` : ". No other page links to it.";
-  if (!exists) what = "Finish the undo. The page and the links to it are already gone.";
+  if (!s.exists) what = "Finish the undo. The page and the links to it are already gone.";
   let html = `<div class="shelf-confirm" role="group" tabindex="-1" aria-label="Confirm undo"><p>${what}</p>`;
   if (s.pages.length) html += `<ul>${s.pages.map((p) => `<li>${esc(p)}</li>`).join("")}</ul>`;
   if (s.waiting.length) {
     html += `<p>Waiting drafts will no longer fit and have to be made again: ${esc(s.waiting.join(", "))}.</p>`;
   }
-  return html + '<button class="gard-btn shelf-remove" data-shelf="remove">' + (exists ? "Remove" : "Finish undo") + '</button> <button class="gard-btn gard-reject" data-shelf="cancel">' + (exists ? "Keep the page" : "Not now") + "</button></div>";
+  return html + '<button class="gard-btn shelf-remove" data-shelf="remove">' + (s.exists ? "Remove" : "Finish undo") + '</button> <button class="gard-btn gard-reject" data-shelf="cancel">' + (s.exists ? "Keep the page" : "Not now") + "</button></div>";
 }
 
 function rowHtml(p: ShelfPage, v: ShelfView): string {
   const s = v.steps.get(p.id);
   const undone = s?.step === "undone";
-  const title = undone || !p.exists ? `<span class="shelf-title">${esc(p.title)}</span>` : `<a class="shelf-title" href="${esc(pageHref(v.wiki, p.relPath))}">${esc(p.title)}</a>`;
+  const title = undone || !(s?.step === "confirm" ? s.exists : p.exists) ? `<span class="shelf-title">${esc(p.title)}</span>` : `<a class="shelf-title" href="${esc(pageHref(v.wiki, p.relPath))}">${esc(p.title)}</a>`;
   let html = `<li class="shelf-row${undone ? " undone" : ""}" data-id="${esc(p.id)}" data-state="${p.state}" tabindex="-1"><div class="shelf-line">${title}`;
   if (!undone && stateNote(p.state, v.on).undo && s?.step !== "confirm") {
     const busy = s?.step === "checking" || s?.step === "removing";
@@ -125,12 +125,12 @@ function rowHtml(p: ShelfPage, v: ShelfView): string {
   // The list can have been read while this very undo ran.
   const notes = rowNotes(s?.step === "removing" && p.state === "undo-open" ? { ...p, state: "added" } : p, v.on);
   for (const note of notes) html += `<div class="shelf-note${p.state === "adding" ? "" : " warn"}">${esc(note)}</div>`;
-  if (s?.step === "confirm") html += confirmHtml(s, p.exists);
+  if (s?.step === "confirm") html += confirmHtml(s);
   if (s?.step === "refused") html += `<div class="shelf-note warn">${esc(s.text)}</div>`;
   return html + "</li>";
 }
 
-/** The whole shelf. Empty on a wiki that has never had such a page. */
+/** The whole shelf. Empty when adding is off and no page is on it. */
 export function shelfHtml(v: ShelfView): string {
   if (!v.on && v.pages.length === 0) return "";
   const undone = v.pages.filter((p) => v.steps.get(p.id)?.step === "undone").length;
