@@ -189,7 +189,9 @@ export function searchFormScript(): string {
 
     // A # link fires popstate too, with the search unchanged.
     window.addEventListener('popstate', () => {
-      if (searchAddress(addressSearch()) !== shownAddress) searchFromAddress();
+      if (searchAddress(addressSearch()) === shownAddress) return;
+      closeDocPanel(); // it belongs to the search the reader leaves
+      searchFromAddress();
     });
 
     function doSearch() {

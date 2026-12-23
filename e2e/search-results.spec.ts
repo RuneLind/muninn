@@ -243,3 +243,43 @@ test("long unbroken text stays inside its card on a phone", async ({ page }) => 
   });
   expect(out).toEqual([]);
 });
+
+test("Back to another search closes the open document, a # link does not", async ({ page }) => {
+  await stubHuginn(page, { reranked: true });
+  await page.route("**/api/search/document/**", (r) => r.fulfill({ json: { text: "Neap tide", metadata: {} } }));
+  const panel = page.locator("#docOverlay");
+  await page.goto("/search?q=tide");
+  await search(page, "quay");
+  await expect(page.locator(".result-card")).toHaveCount(2);
+  await page.evaluate(() => (window as unknown as { openDocPanel: (c: string, d: string) => void }).openDocPanel("alpha", "tides.mdx"));
+  await expect(panel).toHaveClass(/visible/);
+  await page.evaluate(() => { location.hash = "section"; });
+  await page.goBack();
+  await expect(page).toHaveURL(/\?q=quay$/);
+  await page.waitForTimeout(200);
+  await expect(panel).toHaveClass(/visible/);
+  await page.goBack();
+  await expect(page.locator("#searchInput")).toHaveValue("tide");
+  await expect(panel).not.toHaveClass(/visible/);
+});
+
+test("a card draws its own score and escapes what the document says", async ({ page }) => {
+  const markup = `<img src=x onerror="window.ran = 1">`;
+  // No reranked flag: an older huginn, whose scores are real.
+  await stubHuginn(page, { rows: [{ title: "a.md", collection: "alpha", relevance: 0.6, confidenceBand: "high", matchedChunks: [], metadata: { author: markup, date: markup } }] });
+  await page.goto("/search?q=tide");
+  await expect(page.locator(".result-facts")).toHaveText(`${markup} · ${markup}`);
+  await expect(page.locator(".result-score")).toHaveText("0.600");
+  await expect(page.locator(".result-score-fill")).toHaveAttribute("style", "width:60%");
+  await expect(page.locator(".result-score-fill")).toHaveClass(/score-high/);
+  expect(await page.evaluate(() => (window as unknown as { ran?: number }).ran)).toBeUndefined();
+});
+
+test("an address with an unknown collection or number of results is searched as it is shown", async ({ page }) => {
+  const asked = await stubHuginn(page, { reranked: true });
+  await page.goto("/search?q=tide&collection=gone&limit=33");
+  await expect(page.locator("#results")).toContainText("No results found");
+  await expect(page.locator("#filterCollection")).toHaveValue("gone");
+  await expect(page.locator("#filterLimit")).toHaveValue("10");
+  expect(Object.fromEntries(new URLSearchParams(asked[0]))).toEqual({ q: "tide", collection: "gone", limit: "10" });
+});

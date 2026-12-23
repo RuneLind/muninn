@@ -5,6 +5,9 @@ describe("searchRowTitle", () => {
   test.each([
     ["the document's own title", { title: "2026-11-07-tides.mdx", metadata: { title: " Tides for agents " } }, "Tides for agents"],
     ["no title of its own: the file name without its extension", { title: "Tides, v1.2 explained.md", metadata: { date: "2026-01-01" } }, "Tides, v1.2 explained"],
+    ["an .html file", { title: "tides.html" }, "tides"],
+    ["a .txt file", { title: "tides.txt" }, "tides"],
+    ["another kind of file keeps its extension", { title: "tides.json" }, "tides.json"],
     ["a title that is not text", { title: "tides.md", metadata: { title: ["a"] } }, "tides"],
     ["no metadata", { title: "tides.md" }, "tides"],
     ["nothing at all", { title: null, metadata: null }, "Untitled"],
