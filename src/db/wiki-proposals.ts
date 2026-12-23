@@ -1169,6 +1169,19 @@ export async function takeStrandedAutoAdd(botName: string, now: number, before: 
   return row ? mapRow(row) : null;
 }
 
+/** The rows added with no click that the shelf can show: added at or after
+ *  `since`, being added, or with an undo begun. Newest first. */
+export async function listAutoAdded(botName: string, since: number): Promise<WikiProposal[]> {
+  const sql = getDb();
+  const rows = await sql`
+    SELECT * FROM wiki_proposals
+    WHERE bot_name = ${botName} AND wiki_name IS NULL AND auto_meta ? 'addedAt' AND status IN ('approved', 'applied')
+      AND (status = 'approved' OR auto_meta ? 'undo' OR (auto_meta->>'addedAt')::numeric >= ${since})
+    ORDER BY (auto_meta->>'addedAt')::numeric DESC
+  `;
+  return rows.map(mapRow);
+}
+
 /** Say on a draft why it was not added. False when it is no longer a draft. */
 export async function holdAutoAdd(id: string, reason: string, at: number): Promise<boolean> {
   const sql = getDb();

@@ -23,7 +23,8 @@ import { lineDiff, trimDiffContext, type DiffLine } from "../../gardener/diff.ts
 import { proposalCategory, type ProposalCategory } from "../../gardener/category.ts";
 import { draftTitle, isMechanicalKind, listingDrift, type ApplyDeps } from "../../gardener/apply.ts";
 import { applyDepsFor, applyDepsForRow, factcheckLockApplies, readFileOrNull, runApproval } from "../../gardener/approve.ts";
-import { undoAutoAdd } from "../../gardener/undo.ts";
+import { buildShelf } from "../../gardener/shelf.ts";
+import { previewUndo, undoAutoAdd, UNDO_WINDOW_MS } from "../../gardener/undo.ts";
 import {
   commitFailureFields,
   committedPageWithHash,
@@ -37,6 +38,8 @@ import {
   markWikiProposalError,
   revertWikiProposalToDraft,
   listAllWikiProposals,
+  listAutoAdded,
+  listLivePageHolders,
   listAllWikiProposalsByWiki,
   getWikiProposalById,
   DEFAULT_COVERAGE_DEPS,
@@ -304,6 +307,8 @@ interface ProposalView {
    *  containment now changes the draft. The diff is against the page as it is
    *  now, not the page the draft was written on. */
   drifted: string | null;
+  /** Why auto-add left this draft for a review; null on one it never looked at. */
+  held: string | null;
   /** Ungrouped drafts only: the review section the gate files the card under
    *  (`proposalCategory`), null for everything else. */
   category: ProposalCategory | null;
@@ -1550,6 +1555,7 @@ export function registerWikiGardenerRoutes(
           ),
           replacedBy: replacements.get(p.id) ?? null,
           drifted,
+          held: p.status === "draft" ? (p.autoHeld?.reason ?? null) : null,
           category: p.status === "draft" && !p.groupKey ? proposalCategory(p.draft, p.targetPath) : null,
           ...(p.kind === "stale-check"
             ? { staleChanged: p.staleMeta?.changed ?? null, replacedByGroup: (p.groupKey && replacedByGroup.get(p.groupKey)) || null }
@@ -1561,6 +1567,28 @@ export function registerWikiGardenerRoutes(
     // The two unknown fields are absent on a healthy read, so that payload is
     // byte-identical to what it was.
     return c.json(factcheckUnavailable ? { proposals, factcheckUnavailable: true } : { proposals });
+  });
+
+  // The shelf: the pages muninn added with no click (`shelf.ts`). Its own
+  // route, so that a slow or failed read here never holds up the review queue.
+  app.get("/api/wiki/gardener/added", async (c) => {
+    const { entry } = resolveWikiRequest(getWikiRegistry(), c.req.query("wiki"), c.req.query("bot"), process.env.WIKI_DIR);
+    const bot = entry && getBots().find((b) => b.name.toLowerCase() === entry.name.toLowerCase());
+    // Only a bot's own wiki gets pages with no click.
+    if (!bot?.wikiDir) return c.json({ on: false, pages: [] });
+    const on = bot.gardener?.autoApply !== undefined;
+    const now = Date.now();
+    try {
+      const rows = await listAutoAdded(bot.name, now - UNDO_WINDOW_MS);
+      const { marks, unavailable } = await loadFactcheckMarks();
+      const pages = await buildShelf(rows, bot.wikiDir, now, marks, getWikiProposalById);
+      return c.json({ on, pages, ...(unavailable ? { factcheckUnavailable: true } : {}) });
+    } catch (err) {
+      // No `auto_meta` column: migration 101 has not run, so no page was added.
+      if ((err as { code?: unknown } | null)?.code === "42703") return c.json({ on, pages: [] });
+      log.error("Listing the pages added without a review failed: {error}", { botName: bot.name, error: err instanceof Error ? err.message : String(err) });
+      return c.json({ error: "The pages added without a review could not be read" }, 500);
+    }
   });
 
   // Report-only wiki lint findings, recomputed on demand from the wiki tree (no
@@ -2786,6 +2814,27 @@ export function registerWikiGardenerRoutes(
     // cleanup must never turn a successful reject into a failure.
     await deleteSourceDraftAttemptForProposal(id);
     return c.json({ outcome: "rejected" });
+  });
+
+  // What Undo would do, for its confirm step. Writes nothing.
+  app.get("/api/wiki/proposals/:id/undo", async (c) => {
+    const id = c.req.param("id");
+    try {
+      const row = isValidUuid(id) ? await backlogDeps.getProposalById(id) : null;
+      if (!row) return c.json({ error: "proposal not found" }, 404);
+      const target = applyDepsForRow(row, getBots);
+      if (!("deps" in target)) return c.json({ error: target.reason }, 400);
+      const preview = await previewUndo(row, { apply: target.deps });
+      if (preview.outcome !== "ready") return c.json(preview);
+      // A draft that updates one of these pages was made from its text as it is now.
+      const pages = new Set([row.targetPath, ...preview.pages]);
+      const holders = await listLivePageHolders(row.wikiName ?? row.botName);
+      const waiting = [...new Set(holders.map((h) => h.targetPath).filter((p) => pages.has(p)))];
+      return c.json({ ...preview, waiting, begun: row.autoMeta?.undo !== undefined });
+    } catch (err) {
+      log.error("Undo check failed for proposal {id}: {error}", { id, error: err instanceof Error ? err.message : String(err) });
+      return c.json({ error: "Muninn could not check what the undo would change. Try again" }, 500);
+    }
   });
 
   // Undo → take a page that was added with no click out of the wiki again

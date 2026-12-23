@@ -41,6 +41,7 @@ import {
   holdAutoAdd,
   listOtherRowsForAutoAdd,
   releaseAutoAdd,
+  listAutoAdded,
   takeStrandedAutoAdd,
   finishAutoUndo,
   saveAutoUndo,
@@ -1189,6 +1190,26 @@ describe("auto-add: the claim, the hold and the way back", () => {
     expect(taken.find(Boolean)).toMatchObject({ id: old, status: "approved", autoMeta: { hashes: ["h1", "h2"] } });
     expect((await get(old)).autoMeta!.addedAt).toBeGreaterThanOrEqual(1_800_000_000_123);
     expect(await takeStrandedAutoAdd(botName, 1_800_000_000_125, 500)).toBeNull();
+  });
+
+  test("the shelf's rows: added since, being added, or with an undo begun, newest first", async () => {
+    const at = (addedAt: number, more: object = {}) => ({ addedAt, hashes: ["h"], ...more });
+    const undo = { logEntry: "x", logEntriesBefore: 0, pages: {} };
+    const seedAt = (status: WikiProposalStatus, meta: object | null) => seed(status, meta, { targetPath: `sources/${crypto.randomUUID()}.mdx` });
+    const edge = await seedAt("applied", at(1_800_000_000_000));
+    const newest = await seedAt("applied", at(1_800_000_000_001));
+    const begun = await seedAt("applied", at(5, { undo }));
+    const claimed = await seedAt("approved", at(4));
+    await seedAt("applied", at(1_799_999_999_999));
+    await seedAt("rejected", at(1_800_000_000_002, { undo: { ...undo, finishedAt: 1 } }));
+    await seedAt("applied", null);
+    await seedAt("approved", null);
+    await seedAt("draft", { held: { reason: "why", at: 1_800_000_000_003 } });
+    // A row of a standalone wiki that has the bot's name.
+    await seed("applied", at(1_800_000_000_004), { wikiName: "w", targetPath: "sources/other-wiki.mdx" });
+    const { botName } = await get(edge);
+    expect((await listAutoAdded(botName, 1_800_000_000_000)).map((r) => r.id)).toEqual([newest, edge, begun, claimed]);
+    expect(await listAutoAdded("other", 0)).toEqual([]);
   });
 
   test("the other rows: every source row of the bot, and live rows of any kind", async () => {
