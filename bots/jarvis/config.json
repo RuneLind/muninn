@@ -14,7 +14,17 @@
     "catalogKinds": ["concept", "source"]
   },
   "gardener": {
-    "maxProposalsPerRun": 8
+    "maxProposalsPerRun": 8,
+    "autoApply": {
+      "collections": [
+        "youtube-summaries",
+        "x-articles",
+        "anthropic-summaries",
+        "article-summaries",
+        "tiktok-summaries",
+        "vimeo-summaries"
+      ]
+    }
   },
   "alertDigest": {
     "slots": ["08:00", "13:00", "20:00"]
