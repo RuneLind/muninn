@@ -46,6 +46,8 @@ export interface StatusRow {
   unknown: Verdict[];
   /** PRs (`owner/repo#n`) whose lookup failed in the sweep: the row is not checked against them. */
   notChecked: string[];
+  /** PRs the sweep read whose release lookup failed: whether they are in prod is not known. */
+  releaseUnknown: string[];
   pageChanged: boolean;
   noteChanged: boolean;
   prs: StatusPr[];

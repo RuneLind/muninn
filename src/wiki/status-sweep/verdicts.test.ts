@@ -7,6 +7,7 @@
 import { describe, expect, test } from "bun:test";
 import path from "node:path";
 import { setFrontmatterScalar } from "../../plans/frontmatter.ts";
+import { nothingBehind } from "./nothing-behind.ts";
 import { contentHash, decodedStatusNote } from "./page-hash.ts";
 import { jiraCommentText, sortStatusRows, statusRow, sweptJira, sweptPrs, sweptRowFor, type StatusRow } from "./status-row.ts";
 import { planVerdicts, titleNamesKey, VERDICT_IDS, VERDICT_TABLE, type CurrentHalf, type VerdictContext, type VerdictId } from "./verdicts.ts";
@@ -63,6 +64,68 @@ describe("rule U: a failed PR lookup leaves no «no» it could have changed", ()
       const v = planVerdicts(failed(row("escaped-note"), "example/app#50", failure), asSwept(row("escaped-note")), KODE);
       expect([v.notChecked, v.unknown]).toEqual([[], []]);
     }
+  });
+
+  const NO_REL = "release list for example/app failed";
+  /** One own key not done, and app#50 merged before both `status_date` and the key's last change. */
+  const read = (inProd: boolean | null): Row => ({ ...row("escaped-note"), prs: [{ repo: "example/app", number: 50, state: "MERGED", mergedAt: "2026-10-01T10:00:00Z", title: "Fifty", inProd }] });
+
+  test("a failed release lookup turns «A line is behind» unknown, and no verdict that reads no release state", () => {
+    for (const failure of [NO_REL, "compare abc...1.0 in example/app failed", "merge commit lookup on main in example/app failed"]) {
+      const v = planVerdicts(failed(read(null), "example/app#50", failure), asSwept(read(null)), KODE);
+      expect(v.unknown.map((u) => [u.id, u.reason])).toEqual([["line-behind", "the release lookup of app#50 failed, so whether it is in prod is not known"]]);
+      expect([v.notChecked, v.releaseUnknown, nothingBehind(v)]).toEqual([[], ["example/app#50"], false]);
+    }
+  });
+
+  test("a release lookup that failed after the sweep knew whether the PR is in prod leaves the row as it is", () => {
+    for (const inProd of [true, false]) {
+      const v = planVerdicts(failed(read(inProd), "example/app#50", "compare abc...1.0 in example/app failed"), asSwept(read(inProd)), KODE);
+      expect([v.unknown, nothingBehind(v)]).toEqual([[], true]);
+    }
+  });
+
+  test("with both release verdicts off, a failed release lookup still keeps the row from «nothing behind» and Quiet", () => {
+    const off = { ...KODE, lineBehindOn: false, prodClaimOn: false };
+    const r = failed(read(null), "example/app#50", NO_REL);
+    const v = planVerdicts(r, asSwept(r), off);
+    expect([v.verdicts, v.unknown, nothingBehind(v)]).toEqual([[], [], false]);
+    const old = planVerdicts(r, { ...asSwept(r), statusDate: "2026-11-01" }, off);
+    expect([old.verdicts, old.unknown.map((u) => u.reason)]).toEqual([[], ["status_date 2026-11-01 is 41 days old, but the release lookup of app#50 failed, so whether it is in prod is not known"]]);
+  });
+
+  test("Facts moved stays «no» when status_date is the sweep's day or later; the row still says the PR was not checked", () => {
+    const r = failed(row("escaped-note"), "example/app#50");
+    const at = (statusDate: string | null, sweptAt: string | null, today = "2026-12-12") => planVerdicts(r, { ...asSwept(r), statusDate }, { ...KODE, today, sweptAt });
+    const facts = (v: ReturnType<typeof at>) => v.unknown.some((u) => u.id === "facts-moved");
+    expect(["2026-12-10", "2026-12-11", "2026-12-12"].map((d) => facts(at(d, "2026-12-11 05:00")))).toEqual([true, false, false]);
+    // The sweep's day is not known: nothing rules a later merge out.
+    expect(facts(at("2026-12-12", null))).toBe(true);
+    const v = at("2026-12-12", "2026-12-11 05:00");
+    expect([v.notChecked, nothingBehind(v)]).toEqual([["example/app#50"], false]);
+    // An old sweep: no other verdict waits for the PR, and Quiet must still not say nothing moved.
+    const old = planVerdicts(r, { ...asSwept(r), statusDate: "2026-12-11" }, { ...MIMIR, lineBehindOn: false, today: "2027-02-01", sweptAt: "2026-12-11 05:00" });
+    expect([old.verdicts, old.unknown.map((u) => u.id)]).toEqual([[], ["quiet"]]);
+  });
+
+  test("Prod claim: a note that writes a repo names that repo's PR only; a bare number matches on the number", () => {
+    const prGrammar = { owner: "example", aliases: { lib: "lib", web: "app", ext: "other/app" }, noProd: [] };
+    const names = (note: string, grammar: typeof prGrammar | null = prGrammar) => {
+      const r = { ...failed(row("escaped-note"), "example/app#50"), status_note: note };
+      return unknownIds(r, asSwept(r), { ...KODE, prGrammar: grammar }).includes("prod-claim");
+    };
+    const mine = ["example/app#50 er i prod", "Example/App#50", "app#50", "app #50", "web #50", "web#50", "https://github.com/example/app/pull/50 er i prod", "#50 er i prod", "PR #50", "PR#50", "merget #50", "lib #50 og app #50", "lib #50, #50"];
+    const others = ["example/lib#50 er i prod", "other/app#50", "lib #50", "lib#50", "ext #50", "my-lib #50", "tool#50", "https://github.com/example/lib/pull/50", "lib PR #50", "app #5", "#500"];
+    expect(mine.filter((n) => !names(n))).toEqual([]);
+    expect(others.filter((n) => names(n))).toEqual([]);
+    // A one-digit short form is past the reader's pattern; its alias still says which repo.
+    const five = (note: string) => {
+      const r = { ...failed(row("escaped-note"), "example/app#5"), status_note: note };
+      return unknownIds(r, asSwept(r), { ...KODE, prGrammar }).includes("prod-claim");
+    };
+    expect(["web #5", "app #5", "lib #5", "ext #5"].map(five)).toEqual([true, true, false, false]);
+    // With no grammar the owner-qualified, glued and hyphenated forms still say which repo.
+    expect(["example/lib#50", "lib#50", "my-lib #50", "app #50", "my-app#50"].map((n) => names(n, null))).toEqual([false, false, false, true, false]);
   });
 });
 
@@ -194,7 +257,7 @@ describe("the plan's explicit cases", () => {
   });
   test("a plan with no swept row is «not swept yet»: no verdict, Quiet included", () => {
     const cur: CurrentHalf = { planStatus: "in-flight", statusDate: "2026-01-01", statusNote: null, contentHash: "x" };
-    expect(planVerdicts(null, cur, KODE)).toEqual({ swept: false, verdicts: [], unknown: [], notChecked: [], pageChanged: false, noteChanged: false });
+    expect(planVerdicts(null, cur, KODE)).toEqual({ swept: false, verdicts: [], unknown: [], notChecked: [], releaseUnknown: [], pageChanged: false, noteChanged: false });
   });
   test("on a wiki with no Jira project the Jira verdicts are off and Facts moved counts merges only", () => {
     const r = row("two-own-keys");

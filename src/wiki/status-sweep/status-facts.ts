@@ -294,7 +294,7 @@ export function statusFactsText(input: StatusFactsInput): string {
     out.push(`The stored sweep (as of ${sweptAtText(sweptAt)}) has no row for this page: it is not swept yet, so there are no PR, Jira or verdict facts.`);
     return boundStatusFacts(out.join("\n"));
   }
-  const row = statusRow({ relPath: input.relPath, title: input.title }, cur, swept, input.ctx);
+  const row = statusRow({ relPath: input.relPath, title: input.title }, cur, swept, { ...input.ctx, sweptAt, prGrammar: input.prGrammar });
   const meta = (input.result as Obj).meta;
   const lookups = failedLookups(meta, sweptRowFor(input.result, input.relPath) ?? {}, new Set(row.prs.map((p) => p.id)), () => pagePrIds(input.text, input.prGrammar ?? null));
   const gaps = { searches: isObj(meta) ? searchFailuresError(meta) : null, lookups };

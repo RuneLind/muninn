@@ -51,3 +51,13 @@ export function notCheckedPrs(row: unknown): string[] {
     .filter((f) => lookupKind(f.failure) === "no-answer")
     .map((f) => f.id);
 }
+
+/** The PRs of a report row that were read but whose release lookup failed, so whether they are in prod is not
+ *  known. One the row holds with an answer (`inProd` true or false: only a later compare failed) is left out. */
+export function releaseUnknownPrs(row: unknown): string[] {
+  const prs = isObj(row) && Array.isArray(row.prs) ? row.prs.filter(isObj) : [];
+  const told = new Set(prs.filter((p) => typeof p.inProd === "boolean").map((p) => `${p.repo}#${p.number}`));
+  return onePerPr(rowLookupFailures(row))
+    .filter((f) => lookupKind(f.failure) === "release" && !told.has(f.id))
+    .map((f) => f.id);
+}

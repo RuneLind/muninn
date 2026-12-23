@@ -22,7 +22,7 @@ import { statusFactsText } from "./status-facts.ts";
 const NOW = Date.parse("2026-12-20T09:00:00Z");
 const TLS = 'gh pr view failed: Post "https://api.github.com/graphql": net/http: TLS handshake timeout';
 const NONE = "gh pr view failed: GraphQL: Could not resolve to a PullRequest with the number of 11. (repository.pullRequest)";
-const page = (title: string, date: string, body: string) => `---\ntitle: ${title}\nplan_status: in-flight\nstatus_date: ${date}\nrepos: [example/app]\n---\n\n# ${title}\n\n${body}\n`;
+const page = (title: string, date: string, body: string, fm = "") => `---\ntitle: ${title}\nplan_status: in-flight\nstatus_date: ${date}\nrepos: [example/app]\n${fm}---\n\n# ${title}\n\n${body}\n`;
 /** `old-*` are past Quiet's 30 days; `new-*` would read «nothing behind». */
 const PAGES: Record<string, string> = {
   "plans/old-named.mdx": page("Old named", "2026-10-01", "app #21 is under way."),
@@ -30,6 +30,10 @@ const PAGES: Record<string, string> = {
   "plans/old-bare.mdx": page("Old bare", "2026-10-01", "The change is in #310."),
   "plans/new-bare.mdx": page("New bare", "2026-12-18", "The change is in #310."),
   "plans/new-gone.mdx": page("New gone", "2026-12-18", "app #11 was never a PR."),
+  "plans/old-release.mdx": page("Old release", "2026-10-01", "app #23 er merget, ikke i prod."),
+  "plans/new-release.mdx": page("New release", "2026-12-18", "app #23 er merget, ikke i prod."),
+  // `status_date` as «Still right» writes it, and a note about another repo's PR of the same number.
+  "plans/new-today.mdx": page("New today", "2026-12-20", "app #21 is under way.", 'status_note: "tool #21 er i prod"\n'),
   "plans/old-clean.mdx": page("Old clean", "2026-10-01", "app #22 landed."),
   "plans/new-clean.mdx": page("New clean", "2026-12-18", "app #22 landed."),
 };
@@ -41,7 +45,7 @@ let clockAt = NOW;
 type Failure = { id: string; failure: string };
 /** What the child prints: `lookups` by page, and the run's own list, which holds no bare `#n`. */
 function printed(lookups: Record<string, Failure[]> | null, missing: Failure[], answered = true): string {
-  const merged = { repo: "example/app", number: 22, state: "MERGED", mergedAt: "2026-09-01T10:00:00Z", title: "Landed", url: null, inProd: null };
+  const merged = (number: number) => ({ repo: "example/app", number, state: "MERGED", mergedAt: "2026-09-01T10:00:00Z", title: "Landed", url: null, inProd: null });
   return JSON.stringify({
     version: 1,
     meta: { checkedAt: "2026-12-20 09:00", jiraSnapshot: "none", facts: { error: null, kept: [], missing, searched: [], searchFailures: {} }, stale: { error: "muninn not reachable" } },
@@ -49,9 +53,10 @@ function printed(lookups: Record<string, Failure[]> | null, missing: Failure[], 
       page: rel,
       contentHash: contentHash(text),
       jira: [],
-      prs: answered && rel.includes("clean") ? [merged] : [],
+      prs: !answered ? [] : rel.includes("clean") ? [merged(22)] : rel.includes("release") ? [merged(23)] : [],
       untracked: [],
       flags: [],
+      ...(rel.includes("today") ? { status_note: "tool #21 er i prod" } : {}),
       ...(lookups ? { failedLookups: lookups[rel] ?? [] } : {}),
     })),
   });
@@ -61,7 +66,7 @@ async function sweep(stdout: string, dir = testTempDirSync(path.join(tmpdir(), "
   const root = path.join(dir, "wiki");
   mkdirSync(path.join(root, "plans"), { recursive: true });
   for (const [rel, text] of Object.entries(PAGES)) writeFileSync(path.join(root, rel), text);
-  writeFileSync(path.join(root, ".wiki-reader.json"), JSON.stringify({ prGrammar: { owner: "example", aliases: { app: "app" } } }));
+  writeFileSync(path.join(root, ".wiki-reader.json"), JSON.stringify({ prGrammar: { owner: "example", aliases: { app: "app", tool: "tool" } } }));
   const bin = path.join(dir, "sweep.ts");
   writeFileSync(path.join(dir, "out.json"), stdout);
   writeFileSync(bin, `process.stdout.write(await Bun.file(${JSON.stringify(path.join(dir, "out.json"))}).text());`);
@@ -88,7 +93,7 @@ async function sweep(stdout: string, dir = testTempDirSync(path.join(tmpdir(), "
     index: (r: string) => getWikiIndex({ root: r }),
     sweepResult: (w: string) => store.readResult(w),
     sweepState: (w: string) => store.read(w),
-    prodClaimWikis: () => [],
+    prodClaimWikis: () => ["w"],
     lineBehindWikis: () => ["w"],
     readFile: (abs: string) => Bun.file(abs).text(),
   } as unknown as PlanStatusDeps))!;
@@ -116,6 +121,29 @@ describe("a sweep with failed GitHub lookups", () => {
     ]);
     const html = statusTabHtml(s.body, { runs: {}, open: new Set(), readonly: false, askOff: false }, false, (rel) => rel);
     expect(html.match(/not checked: app#310/g)).toHaveLength(2);
+  });
+
+  test("a failed release lookup, on a line that says «ikke i prod», gives no quiet verdict and is not «not checked»", async () => {
+    const lost: Failure = { id: "example/app#23", failure: "release list for example/app failed" };
+    const s = await sweep(printed({ "plans/old-release.mdx": [lost], "plans/new-release.mdx": [lost] }, [lost]));
+    for (const p of ["old-release", "new-release"]) expect([p, s.quiet(p), s.row(p).notChecked]).toEqual([p, false, []]);
+    expect(s.row("new-release").unknown.map((v) => v.id)).toEqual(["line-behind"]);
+    const html = statusTabHtml(s.body, { runs: {}, open: new Set(), readonly: false, askOff: false }, false, (rel) => rel);
+    expect(html.match(/release not known: app#23/g)).toHaveLength(2);
+    expect(html).not.toContain("not checked:");
+    // Control: the release list answered.
+    expect((await sweep(printed({}, []))).quiet("new-release")).toBe(true);
+  });
+
+  test("the list and the Discuss facts know the sweep's day and the wiki's repo names", async () => {
+    const rel = "plans/new-today.mdx";
+    const s = await sweep(printed({ [rel]: [named] }, [named]));
+    expect(s.row("new-today").unknown.map((v) => v.id)).toEqual(["line-behind"]);
+    expect([s.row("new-today").notChecked, s.quiet("new-today")]).toEqual([["example/app#21"], false]);
+    const text = statusFactsText({ wiki: "w", relPath: rel, title: "New today", text: PAGES[rel]!, result: s.result, ctx: { jiraOn: false, prodClaimOn: true, lineBehindOn: true, today: "2026-12-20" }, runOff: null, prGrammar: { owner: "example", aliases: { tool: "tool" }, noProd: [] } });
+    expect(text).toContain("- A line is behind: the lookup of app#21 failed");
+    expect(text).not.toContain("- Facts moved:");
+    expect(text).not.toContain("- Prod claim to check:");
   });
 
   test("the run is partial and says so: one dead lookup does not fail it, and a PR that does not exist is no failure", async () => {

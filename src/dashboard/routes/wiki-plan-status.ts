@@ -152,12 +152,12 @@ export async function statusListFor(entry: WikiRegistryEntry, deps: PlanStatusDe
   const named = (list: readonly string[]) => list.some((w) => w.toLowerCase() === entry.name.toLowerCase());
   const prodClaimOn = named(deps.prodClaimWikis());
   const lineBehindOn = named(deps.lineBehindWikis());
-  const ctx = { jiraOn, prodClaimOn, lineBehindOn, today: todayOslo(deps.now()) };
+  const ctx = { jiraOn, prodClaimOn, lineBehindOn, today: todayOslo(deps.now()), sweptAt: sweptAtOf(result), prGrammar: index.readerConfig?.prGrammar ?? null };
   const pages = index.pages.filter((p) => isStatusListPlan(p.plan_status, p.relPath));
   const rows = await Promise.all(
     pages.map(async (p) => {
       const text = await deps.readFile(path.join(entry.root, p.relPath));
-      return statusRow({ relPath: p.relPath, title: p.title }, currentHalfOf(text), withFailedLookups(result, sweptRowFor(result, p.relPath), text, index.readerConfig?.prGrammar ?? null), ctx);
+      return statusRow({ relPath: p.relPath, title: p.title }, currentHalfOf(text), withFailedLookups(result, sweptRowFor(result, p.relPath), text, ctx.prGrammar), ctx);
     }),
   );
   return { wiki: entry.name, jiraOn, prodClaimOn, lineBehindOn, sweptAt: sweptAtOf(result), ...(lastFailure ? { lastFailure } : {}), rows: sortStatusRows(rows) };

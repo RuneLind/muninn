@@ -77,10 +77,13 @@ function chipsHtml(r: StatusRow, open: boolean, sweptAt: string | null): string 
   if (!r.swept) return `<span class="wiki-st-chip none">not swept yet</span>`;
   const chips = r.verdicts.map((v) => `<span class="wiki-st-chip v-${esc(v.id)}">${esc(v.label)}</span>`);
   if (r.unknown.length) chips.push(`<span class="wiki-st-chip unknown">unknown: ${esc(r.unknown.map((v) => v.label).join(", "))}</span>`);
-  if (r.notChecked.length) {
-    const more = r.notChecked.length > 3 ? ` +${r.notChecked.length - 3} more` : "";
-    chips.push(`<span class="wiki-st-chip unknown" title="GitHub did not answer when the sweep looked these up">not checked: ${esc(r.notChecked.slice(0, 3).map(shortId).join(", "))}${more}</span>`);
-  }
+  const lost = (ids: readonly string[], label: string, title: string) => {
+    if (!ids.length) return;
+    const more = ids.length > 3 ? ` +${ids.length - 3} more` : "";
+    chips.push(`<span class="wiki-st-chip unknown" title="${title}">${label}: ${esc(ids.slice(0, 3).map(shortId).join(", "))}${more}</span>`);
+  };
+  lost(r.notChecked, "not checked", "GitHub did not answer when the sweep looked these up");
+  lost(r.releaseUnknown, "release not known", "The sweep read these PRs, but looking up their release failed");
   if (r.pageChanged) chips.push(`<span class="wiki-st-chip none">page changed since the sweep${hhmm(sweptAt) ? ` at ${esc(hhmm(sweptAt)!)}` : ""}</span>`);
   else if (r.noteChanged) chips.push(`<span class="wiki-st-chip none">status note changed since the sweep</span>`);
   if (nothingBehind(r)) chips.push(`<span class="wiki-st-chip none">nothing behind</span>`);
