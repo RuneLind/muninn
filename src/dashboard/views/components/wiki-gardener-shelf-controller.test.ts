@@ -45,7 +45,7 @@ function press(b: HTMLElement) {
   b.focus();
   b.click();
 }
-const ready = { outcome: "ready", pages: ["concepts/Host.md"], index: true, waiting: [], begun: false };
+const ready = { outcome: "ready", pages: ["concepts/Host.md"], index: true, exists: true, waiting: [], begun: false };
 
 beforeEach(() => {
   const doc = new Window().document as unknown as Document;
@@ -201,6 +201,19 @@ describe("a reload while an undo runs", () => {
       await list(answered);
       expect(texts()).toEqual(["a: Undo", "b: Checking…"]);
     }
+  });
+
+  test("the question is asked of the page as the check found it, not as an older list had it", async () => {
+    const asked = () => [!!row("a").querySelector("a.shelf-title"), row("a").querySelector(".shelf-confirm p")!.textContent, button("a", "remove").textContent];
+    await show(page("a"), page("b"));
+    button("a", "undo").click();
+    await answer("GET a", { ...ready, pages: [], index: false, exists: false, begun: true });
+    expect(!!row("b").querySelector("a.shelf-title")).toBe(true);
+    expect(asked()).toEqual([false, "Finish the undo. The page and the links to it are already gone.", "Finish undo"]);
+    button("a", "cancel").click();
+    button("a", "undo").click(); // someone has put it back since
+    await answer("GET a", { ...ready, begun: true });
+    expect(asked()).toEqual([true, "Finish the undo: the page is removed, and the links to it in 1 page and the index:", "Remove"]);
   });
 
   test("a row no undo is on leaves with the list", async () => {

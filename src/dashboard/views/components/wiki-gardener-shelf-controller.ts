@@ -71,6 +71,7 @@ export function createShelf({ el, status, wiki, withBot, onUndone }: ShelfDeps):
     set(id, { step: "checking" });
     const { ok, data, error } = await request(fetch(withBot(`/api/wiki/proposals/${encodeURIComponent(id)}/undo`)));
     if (ok && data.outcome === "ready") {
+      pages = pages.map((p) => (p.id === id ? { ...p, exists: data.exists === true } : p)); // the list can be older
       return set(id, { step: "confirm", pages: strings(data.pages), index: data.index === true, waiting: strings(data.waiting), begun: data.begun === true });
     }
     if (ok && data.outcome === "already-undone") return finished(id, data);

@@ -66,12 +66,22 @@ export async function buildShelf(
   wikiDir: string,
   now: number,
   marks: ReadonlyMap<string, FactcheckMark>,
+  getRow: (id: string) => Promise<WikiProposal | null>,
 ): Promise<ShelfPage[]> {
   const shown: { row: WikiProposal; state: ShelfState; exists: boolean }[] = [];
-  for (const row of rows) {
+  for (const read of rows) {
+    let row = read;
     const abs = path.join(wikiDir, row.targetPath);
     const text = await Bun.file(abs).text().catch(() => null);
-    const state = shelfState(row, now, { text, absent: text === null && (await isAbsent(abs)) });
+    const page = { text, absent: text === null && (await isAbsent(abs)) };
+    let state = shelfState(row, now, page);
+    if (state === "gone") {
+      // An undo can have taken it since the row was read: it saves the row first.
+      const again = await getRow(row.id);
+      if (!again) continue;
+      row = again;
+      state = shelfState(row, now, page);
+    }
     if (state) shown.push({ row, state, exists: text !== null });
   }
   if (shown.length === 0) return [];

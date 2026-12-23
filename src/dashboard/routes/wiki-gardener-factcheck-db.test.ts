@@ -307,16 +307,15 @@ describe("POST /api/wiki/proposals/:id/undo", () => {
   test("the check names the pages undo edits and the drafts that will no longer fit, and changes nothing", async () => {
     const id = await added();
     const check = () => get(`/api/wiki/proposals/${id}/undo`);
-    expect(await check()).toEqual({ status: 200, body: { outcome: "ready", pages: [LINKING], index: false, waiting: [], begun: false } });
+    expect(await check()).toEqual({ status: 200, body: { outcome: "ready", pages: [LINKING], index: false, exists: true, waiting: [], begun: false } });
     await update("linking");
     await update("elsewhere", { targetPath: "concepts/Elsewhere.md" });
     await update("settled", { status: "rejected" });
     await update("the-page", { targetPath: PAGE });
-    await update("index", { targetPath: "index.md" });
     expect((await check()).body.waiting.sort()).toEqual([LINKING, PAGE]);
     await Bun.write(path.join(root, "index.md"), "- [[Added Page]]\n");
     __resetWikiCacheForTest();
-    expect((await check()).body).toMatchObject({ pages: [LINKING], index: true, waiting: expect.arrayContaining([LINKING, PAGE, "index.md"]) });
+    expect((await check()).body).toMatchObject({ pages: [LINKING], index: true });
     expect(await Bun.file(path.join(root, PAGE)).exists()).toBe(true);
     const row = (await getWikiProposalById(id))!;
     expect([row.status, row.autoMeta!.undo]).toEqual(["applied", undefined]);
@@ -343,6 +342,10 @@ describe("POST /api/wiki/proposals/:id/undo", () => {
     } finally {
       __setBotsForTest([{ name: BOT, dir: root, wikiDir: root } as unknown as BotConfig]);
     }
+    const text = await Bun.file(path.join(root, PAGE)).text();
+    await rm(path.join(root, PAGE));
+    expect((await shelf()).pages).toMatchObject([{ id, state: "gone", exists: false }]);
+    await Bun.write(path.join(root, PAGE), text);
     await undo(id);
     expect((await shelf()).pages).toEqual([]);
     expect((await get("/api/wiki/gardener/added?wiki=nope")).body).toEqual({ on: false, pages: [] });

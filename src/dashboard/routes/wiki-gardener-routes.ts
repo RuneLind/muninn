@@ -24,7 +24,7 @@ import { proposalCategory, type ProposalCategory } from "../../gardener/category
 import { draftTitle, isMechanicalKind, listingDrift, type ApplyDeps } from "../../gardener/apply.ts";
 import { applyDepsFor, applyDepsForRow, factcheckLockApplies, readFileOrNull, runApproval } from "../../gardener/approve.ts";
 import { buildShelf } from "../../gardener/shelf.ts";
-import { INDEX_FILE, previewUndo, undoAutoAdd, UNDO_WINDOW_MS } from "../../gardener/undo.ts";
+import { previewUndo, undoAutoAdd, UNDO_WINDOW_MS } from "../../gardener/undo.ts";
 import {
   commitFailureFields,
   committedPageWithHash,
@@ -1581,7 +1581,7 @@ export function registerWikiGardenerRoutes(
     try {
       const rows = await listAutoAdded(bot.name, now - UNDO_WINDOW_MS);
       const { marks, unavailable } = await loadFactcheckMarks();
-      const pages = await buildShelf(rows, bot.wikiDir, now, marks);
+      const pages = await buildShelf(rows, bot.wikiDir, now, marks, getWikiProposalById);
       return c.json({ on, pages, ...(unavailable ? { factcheckUnavailable: true } : {}) });
     } catch (err) {
       // No `auto_meta` column: migration 101 has not run, so no page was added.
@@ -2827,7 +2827,7 @@ export function registerWikiGardenerRoutes(
       const preview = await previewUndo(row, { apply: target.deps });
       if (preview.outcome !== "ready") return c.json(preview);
       // A draft that updates one of these pages was made from its text as it is now.
-      const pages = new Set([row.targetPath, ...preview.pages, ...(preview.index ? [INDEX_FILE] : [])]);
+      const pages = new Set([row.targetPath, ...preview.pages]);
       const holders = await listLivePageHolders(row.wikiName ?? row.botName);
       const waiting = [...new Set(holders.map((h) => h.targetPath).filter((p) => pages.has(p)))];
       return c.json({ ...preview, waiting, begun: row.autoMeta?.undo !== undefined });
