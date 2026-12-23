@@ -131,8 +131,10 @@ describe("a helper call's failure on nais, where the provider quotes the questio
       tracer.finish("error", { error: String(err) });
     }
     for (let i = 0; i < 100 && !logged.some((l) => l.includes("falling back to CLI")); i++) await Bun.sleep(5);
-    await Bun.sleep(20);
     const sql = getDb();
+    // The tracer writes without being waited for: go on when the call's own span has its end, up to 3 s.
+    for (let i = 0; i < 300 && (await sql`SELECT 1 FROM traces WHERE name = 'helper_call' AND duration_ms IS NOT NULL`).length === 0; i++) await Bun.sleep(10);
+    await Bun.sleep(20);
     const stored = [await sql`SELECT * FROM traces`, await sql`SELECT * FROM haiku_usage`, await sql`SELECT * FROM messages`];
     expect(stored[0]!.length).toBeGreaterThan(0);
 

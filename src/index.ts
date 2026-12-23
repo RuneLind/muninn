@@ -3,7 +3,7 @@ import { answerGroupsBootLines, ConfigError, loadConfig, machineBootWarning, par
 import { discoverActiveBots, discoverAllBots } from "./bots/config.ts";
 import { initDb, closeDb } from "./db/client.ts";
 import { createBot } from "./bot/index.ts";
-import { createSlackApp } from "./slack/index.ts";
+import { startSlackApp } from "./slack/index.ts";
 import { registerSlackApp, getAllSlackApps } from "./slack/registry.ts";
 import { createDashboardRoutes } from "./dashboard/index.ts";
 import { constantJsonErrors } from "./dashboard/routes/json-request.ts";
@@ -626,15 +626,15 @@ for (const botConfig of botConfigs) {
   if (botConfig.slackBotToken && botConfig.slackAppToken) {
     activityLog.push("system", `Starting ${botConfig.name} Slack app...`);
 
-    createSlackApp(config, botConfig)
+    startSlackApp(config, botConfig, (reason) => {
+      log.error("Failed to start Slack app, trying again until it starts: {error}", { botName: botConfig.name, error: reason });
+      activityLog.push("error", `${botConfig.name} Slack app failed, trying again: ${reason}`);
+    })
       .then((app) => {
         registerSlackApp(botConfig.name, app);
         activityLog.push("system", `${botConfig.name} Slack app connected`);
       })
-      .catch((err) => {
-        log.error("Failed to start Slack app: {error}", { botName: botConfig.name, error: err.message });
-        activityLog.push("error", `${botConfig.name} Slack app failed: ${err.message}`);
-      });
+      .catch((err) => log.error("Slack app started but was not registered: {error}", { botName: botConfig.name, error: err.message }));
   }
 }
 

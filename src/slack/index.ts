@@ -12,32 +12,32 @@ import { changed } from "../utils/log-on-change.ts";
 
 const log = getLog("bot", "slack");
 
-/** Slack's answers that asking again does not change. */
-const REFUSED = new Set([
-  "account_inactive", "invalid_auth", "not_authed", "token_revoked", "token_expired", "not_allowed_token_type",
-  "no_permission", "missing_scope", "org_login_required", "ekm_access_denied", "access_denied", "team_access_not_granted",
-]);
-
 const MAX_WAIT_MS = 5 * 60_000;
 
-/** `app.init()`, asked again until Slack answers or refuses: nothing else starts the app later. */
-async function initApp(app: App, botName: string): Promise<void> {
+/**
+ * Starts the bot's Slack app, and starts it again until it is connected: nothing else does so later. No reason ends it.
+ * A refusal can be lifted at Slack, and asking every 5 minutes costs nothing. `onFailure` gets each new reason once.
+ * A start that fails leaves no socket behind: Bolt throws before it opens one.
+ */
+export async function startSlackApp(
+  config: Config,
+  botConfig: BotConfig,
+  onFailure: (reason: string) => void,
+  test: { slackApiUrl?: string; sleep?: (ms: number) => Promise<void> } = {},
+): Promise<App> {
   for (let waitMs = 1000; ; waitMs = Math.min(waitMs * 2, MAX_WAIT_MS)) {
     try {
-      return await app.init();
+      return await createSlackApp(config, botConfig, test.slackApiUrl);
     } catch (err) {
-      const { message, data } = err as Error & { data?: { error?: string } };
-      if (data?.error && REFUSED.has(data.error)) throw err;
-      if (changed(`slack-init:${botName}`, message)) {
-        log.warn("Slack did not say who the bot is, asking again until it does: {error}", { botName, error: message });
-      }
-      await Bun.sleep(waitMs);
+      const reason = err instanceof Error ? err.message : String(err);
+      if (changed(`slack-start:${botConfig.name}`, reason)) onFailure(reason);
+      await (test.sleep ?? Bun.sleep)(waitMs);
     }
   }
 }
 
-/** `slackApiUrl` is for tests: another server than Slack's. */
-export async function createSlackApp(config: Config, botConfig: BotConfig, slackApiUrl?: string): Promise<App> {
+/** One start. `slackApiUrl` is for tests: another server than Slack's. */
+async function createSlackApp(config: Config, botConfig: BotConfig, slackApiUrl?: string): Promise<App> {
   const bn = botConfig.name;
 
   const { trackThread, isTrackedThread } = createThreadTracker();
@@ -51,7 +51,7 @@ export async function createSlackApp(config: Config, botConfig: BotConfig, slack
   });
   // Asks Slack who the bot is, and throws when the account is refused. Without it Bolt asks in its constructor, and the
   // start goes on and reports the app connected whatever the answer was.
-  await initApp(app, bn);
+  await app.init();
 
   const handleMessage = createSlackMessageHandler(config, botConfig);
 
