@@ -80,7 +80,7 @@ const READ_ONLY_GETS: ReadonlyMap<string, string> = new Map([
     "/api/wiki/work-map", "/api/wiki/status-sweep", "/api/wiki/sources", "/api/wiki/sources/overview", "/api/wiki/status", "/api/wiki/areas", "/api/wiki/efforts", "/api/wiki/step-done", "/api/wiki/decision-triage/status", "/api/wiki/decision-triage/overview",
     "/api/benchmark/preview", "/api/benchmark/cells/live/:traceId", "/api/benchmark/runs",
     "/api/benchmark/runs/:id", "/api/benchmark/runs/:id/rejudge-children",
-    "/api/models/overview", "/api/agents/overview", "/api/sync/status", "/api/jira/archive",
+    "/api/models/overview", "/api/agents/overview", "/api/agents/ledger", "/api/sync/status", "/api/jira/archive",
     "/api/jira/templates", "/api/jira/draft/:id", "/api/jira/drafts",
     "/chat/knowledge-config", "/chat/bots", "/chat/me", "/chat/preferences/:userId/:botName",
     "/chat/bot-preferences/:botName/default-user", "/chat/conversations",

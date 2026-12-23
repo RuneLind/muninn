@@ -121,6 +121,7 @@ export const E2E_PORTS = {
   "summaries-prompts": 3054,
   "agents-recent-durable": 3107,
   "traces-failed": 3455,
+  "agents-ledger": 3456,
   // Not bound by anything — the opposite, the `plans-write/dead-ledger` idiom.
   // The spec points KNOWLEDGE_API_URL here so a page that reached for huginn
   // would fail loudly instead of quietly answering off the developer's own

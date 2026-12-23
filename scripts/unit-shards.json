@@ -111,6 +111,7 @@
       "src/dashboard/routes/write-route-json-gate.test.ts",
       "src/dashboard/routes/json-body-errors.test.ts",
       "src/dashboard/agents-overview.test.ts",
+      "src/dashboard/agents-ledger.test.ts",
       "src/dashboard/routes/models-routes.test.ts",
       "src/bots/role-override-resolution.test.ts",
       "src/dashboard/models-overview.test.ts",

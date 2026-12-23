@@ -5,6 +5,10 @@ import {
   DEFAULT_AGENTS_OVERVIEW_DEPS,
   type AgentsOverviewDeps,
 } from "../agents-overview.ts";
+import { assembleAgentsLedger, LEDGER_DAYS } from "../agents-ledger.ts";
+import { getLog } from "../../logging.ts";
+
+const log = getLog("dashboard", "agents");
 
 /**
  * `/agents` live-agent dashboard + `GET /api/agents/overview` (JSON). The page
@@ -29,5 +33,17 @@ export function registerAgentsRoutes(
   app.get("/api/agents/overview", async (c) => {
     const overview = await assembleAgentsOverview(deps);
     return c.json(overview);
+  });
+
+  // The ledger at the bottom of the page: read when it is opened, never by the overview's poll.
+  app.get("/api/agents/ledger", async (c) => {
+    const days = LEDGER_DAYS.find((d) => String(d) === (c.req.query("days") ?? "14"));
+    if (!days) return c.json({ error: `days must be one of ${LEDGER_DAYS.join(", ")}` }, 400);
+    try {
+      return c.json(await assembleAgentsLedger(days));
+    } catch (err) {
+      log.error("Agents ledger failed: {error}", { error: err instanceof Error ? err.message : String(err) });
+      return c.json({ error: "The ledger could not be read" }, 500);
+    }
   });
 }
