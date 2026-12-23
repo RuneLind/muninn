@@ -38,8 +38,6 @@ describe("the state of a row", () => {
     ["the page cannot be read", row("applied", {}), unreadable, "unreadable"],
     ["on the last millisecond of the 7 days", row("applied", { addedAt: NOW - UNDO_WINDOW_MS }), is, "added"],
     ["after the 7 days", row("applied", { addedAt: NOW - UNDO_WINDOW_MS - 1 }), is, null],
-    ["undo begun", row("applied", { undo: BEGUN }), is, "undo-stopped"],
-    ["undo begun, after the 7 days, the page gone", row("applied", { undo: BEGUN, addedAt: NOW - 2 * UNDO_WINDOW_MS }), gone, "undo-stopped"],
     ["undone", row("rejected", { undo: { ...BEGUN, finishedAt: NOW } }), gone, null],
     ["being added", row("approved", { addedAt: NOW - STRANDED_AFTER_MS + 1, hashes: [] }), gone, "adding"],
     ["left half done", row("approved", { addedAt: NOW - STRANDED_AFTER_MS, hashes: [] }), gone, "half-done"],
@@ -48,7 +46,28 @@ describe("the state of a row", () => {
     ["a draft that waits", row("draft", null), gone, null],
   ];
   for (const [name, r, page, state] of cases) {
-    test(name, async () => expect(await shelfState(r, NOW, async () => page)).toBe(state));
+    test(name, () => expect(shelfState(r, NOW, page)).toBe(state));
+  }
+
+  // An undo that has begun: «open» only while another run can finish it, which
+  // is any page undo itself would go on with. The rest leave after the 7 days.
+  const removing = { ...BEGUN, removing: true };
+  const old = { addedAt: NOW - UNDO_WINDOW_MS - 1 };
+  const begun: [string, object, typeof is | typeof gone, ShelfState, ShelfState | null][] = [
+    ["the page as written", BEGUN, is, "undo-open", "undo-open"],
+    ["the page as written, its removal next", removing, is, "undo-open", "undo-open"],
+    ["undo had removed the page", removing, gone, "undo-open", "undo-open"],
+    ["a person removed the page", BEGUN, gone, "gone", null],
+    ["a person changed the page", BEGUN, other, "changed", null],
+    ["a person changed the page, its removal next", removing, other, "changed", null],
+    ["the page cannot be read", BEGUN, unreadable, "unreadable", null],
+    ["the page cannot be read, its removal next", removing, unreadable, "unreadable", null],
+  ];
+  for (const [name, undo, page, within, after] of begun) {
+    test(`undo begun, ${name}`, () => {
+      expect(shelfState(row("applied", { undo } as never), NOW, page)).toBe(within);
+      expect(shelfState(row("applied", { undo, ...old } as never), NOW, page)).toBe(after);
+    });
   }
 });
 
@@ -85,7 +104,7 @@ describe("read from the wiki", () => {
   test("title, source, dates, the pages that link to it", async () => {
     expect(await one()).toEqual({
       id: "id", title: "Page A", relPath: REL, source: { collection: "article-summaries", url: "https://example.com/a" },
-      addedAt: NOW - 1000, undoUntil: NOW - 1000 + UNDO_WINDOW_MS, state: "added",
+      addedAt: NOW - 1000, undoUntil: NOW - 1000 + UNDO_WINDOW_MS, state: "added", exists: true, undoBegun: false,
       linkedFrom: [{ title: "Host page", relPath: "concepts/Host.md" }], uncommitted: false, factcheck: null,
     });
   });
@@ -114,7 +133,9 @@ describe("read from the wiki", () => {
 
   test("a page that is gone, and a folder in its place", async () => {
     await rm(path.join(root, REL));
-    expect(await one()).toMatchObject({ state: "gone", uncommitted: false });
+    expect(await one()).toMatchObject({ state: "gone", exists: false, undoBegun: false, uncommitted: false });
+    expect(await one(row("applied", { undo: BEGUN }))).toMatchObject({ state: "gone", undoBegun: true });
+    expect(await one(row("approved", { hashes: [] }))).toMatchObject({ state: "adding", exists: false });
     await mkdir(path.join(root, REL));
     expect((await one()).state).toBe("unreadable");
   });

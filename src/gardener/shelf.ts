@@ -24,8 +24,8 @@ export type ShelfState =
   /** Claimed and not settled: an add in progress, or one a stop left. */
   | "adding"
   | "half-done"
-  /** Undo began and did not finish. */
-  | "undo-stopped";
+  /** Undo began, and has not finished yet or stopped. Another run finishes it. */
+  | "undo-open";
 
 export interface ShelfPage {
   id: string;
@@ -35,6 +35,9 @@ export interface ShelfPage {
   addedAt: number;
   undoUntil: number;
   state: ShelfState;
+  /** The page can be read now. */
+  exists: boolean;
+  undoBegun: boolean;
   /** Pages with a link to this one; null when the wiki could not be read. */
   linkedFrom: { title: string; relPath: string }[] | null;
   /** An `added` page only: not in the wiki's git history as it stands; null when
@@ -43,21 +46,20 @@ export interface ShelfPage {
   factcheck: Pick<FactcheckMark, "checkedAt" | "bad" | "warn"> | null;
 }
 
-/** What the shelf says about a row, or null when it does not show it. `page` is
- *  read only for a settled row. */
-export async function shelfState(
-  row: WikiProposal,
-  now: number,
-  page: () => Promise<{ text: string | null; absent: boolean }>,
-): Promise<ShelfState | null> {
+/** What the shelf says about a row, or null when it does not show it. */
+export function shelfState(row: WikiProposal, now: number, page: { text: string | null; absent: boolean }): ShelfState | null {
   const auto = row.autoMeta;
   if (!auto) return null;
   if (row.status === "approved") return now - auto.addedAt < STRANDED_AFTER_MS ? "adding" : "half-done";
   if (undoRefusal(row, now)) return null;
-  if (auto.undo) return "undo-stopped";
-  const { text, absent } = await page();
+  const { text, absent } = page;
+  const asWritten = text !== null && auto.hashes.includes(sha256(text));
+  // With the page gone and `removing` set, undo itself took it (`undo.ts`).
+  if (auto.undo && (asWritten || (absent && auto.undo.removing))) return "undo-open";
+  // No later undo can finish such a row, so it leaves like any other.
+  if (now - auto.addedAt > UNDO_WINDOW_MS) return null;
   if (text === null) return absent ? "gone" : "unreadable";
-  return auto.hashes.includes(sha256(text)) ? "added" : "changed";
+  return asWritten ? "added" : "changed";
 }
 
 export async function buildShelf(
@@ -66,14 +68,12 @@ export async function buildShelf(
   now: number,
   marks: ReadonlyMap<string, FactcheckMark>,
 ): Promise<ShelfPage[]> {
-  const shown: { row: WikiProposal; state: ShelfState }[] = [];
+  const shown: { row: WikiProposal; state: ShelfState; exists: boolean }[] = [];
   for (const row of rows) {
     const abs = path.join(wikiDir, row.targetPath);
-    const state = await shelfState(row, now, async () => {
-      const text = await Bun.file(abs).text().catch(() => null);
-      return { text, absent: text === null && (await isAbsent(abs)) };
-    });
-    if (state) shown.push({ row, state });
+    const text = await Bun.file(abs).text().catch(() => null);
+    const state = shelfState(row, now, { text, absent: text === null && (await isAbsent(abs)) });
+    if (state) shown.push({ row, state, exists: text !== null });
   }
   if (shown.length === 0) return [];
 
@@ -81,7 +81,7 @@ export async function buildShelf(
   const top = await gitToplevel(wikiDir);
   const git = top ? await listWikiSubtreeDirty(top, wikiDir) : null;
   const dirty = new Set(git?.dirty);
-  return shown.map(({ row, state }) => {
+  return shown.map(({ row, state, exists }) => {
     const doc = row.sourceDocs[0];
     const mark = doc && marks.get(`${doc.collection}/${doc.docId}`);
     return {
@@ -92,6 +92,8 @@ export async function buildShelf(
       addedAt: row.autoMeta!.addedAt,
       undoUntil: row.autoMeta!.addedAt + UNDO_WINDOW_MS,
       state,
+      exists,
+      undoBegun: row.autoMeta!.undo !== undefined,
       linkedFrom:
         index &&
         (index.backlinks.get(normalizeRelPath(row.targetPath)) ?? []).flatMap((key) => {

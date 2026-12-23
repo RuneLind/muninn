@@ -6,7 +6,7 @@ const DAY = 24 * 60 * 60 * 1000;
 const NOW = 100 * DAY;
 const page = (id: string, over: Partial<ShelfPage> = {}): ShelfPage => ({
   id, title: `Title ${id}`, relPath: `sources/${id}.mdx`, source: { collection: "article-summaries", url: "https://example.com/" + id },
-  addedAt: NOW - 2 * DAY, undoUntil: NOW + 5 * DAY, state: "added", linkedFrom: [], uncommitted: false, factcheck: null, ...over,
+  addedAt: NOW - 2 * DAY, undoUntil: NOW + 5 * DAY, state: "added", exists: true, undoBegun: false, linkedFrom: [], uncommitted: false, factcheck: null, ...over,
 });
 const html = (pages: ShelfPage[], over: Partial<ShelfView> = {}, steps: Record<string, UndoStep> = {}) =>
   shelfHtml({ on: true, pages, wiki: "jarvis", now: NOW, showAll: false, steps: new Map(Object.entries(steps)), factcheckUnavailable: false, ...over });
@@ -54,7 +54,7 @@ describe("the shelf", () => {
     ["gone", [], "no longer here"],
     ["unreadable", [], "could not be read"],
     ["half-done", [], "The next capture finishes it"],
-    ["undo-stopped", ["undo:Finish undo"], "stopped half way"],
+    ["undo-open", ["undo:Finish undo"], "not finished"],
   ];
   for (const [state, offered, note] of states) {
     test(`${state}: ${offered.length ? "undo" : "no undo"}, and why`, () => {
@@ -62,9 +62,20 @@ describe("the shelf", () => {
       expect(buttons(h)).toEqual(offered);
       if (note) expect(notes(h)).toEqual([expect.stringContaining(note)]);
       else expect(notes(h)).toEqual([]);
-      expect(h.includes("<a class=\"shelf-title\"")).toBe(state !== "gone");
+      expect(h).toContain('<a class="shelf-title"');
+      // In any state, and in the middle of an undo.
+      const absent = page("a", { state, exists: false });
+      for (const s of [{}, { a: { step: "removing" } }] as Record<string, UndoStep>[]) expect(html([absent], {}, s)).not.toContain('<a class="shelf-title"');
     });
   }
+
+  test("a page no undo can take out says that one had begun", () => {
+    for (const state of ["changed", "gone", "unreadable"] as const) {
+      expect(notes(html([page("a", { state, undoBegun: true })]))).toEqual([expect.stringMatching(/\. An undo had begun, so some links to it may be gone\.$/)]);
+    }
+    expect(notes(html([page("a", { state: "changed" })]))).toEqual(["Changed since it was added, so it can only be removed by hand."]);
+    expect(notes(html([page("a", { state: "undo-open", undoBegun: true })]))).toEqual(["An undo of this page has begun and is not finished."]);
+  });
 
   test("a page being added asks for nothing; a half-done one says when it is finished", () => {
     const h = html([page("a", { state: "adding" })]);
@@ -106,6 +117,9 @@ describe("the steps of an undo", () => {
   test("while it works the button is locked", () => {
     expect(step({ step: "checking" })).toContain('aria-disabled="true">Checking…<');
     expect(step({ step: "removing" })).toContain('aria-disabled="true">Removing…<');
+    // The list was read while this undo ran.
+    const running = step({ step: "removing" }, { state: "undo-open", undoBegun: true });
+    expect([buttons(running), notes(running)]).toEqual([["undo:Removing…"], []]);
   });
 
   test("the confirm step names the pages, and the drafts that have to be made again", () => {
@@ -114,10 +128,14 @@ describe("the steps of an undo", () => {
     expect(h).toContain("<li>concepts/A.md</li><li>concepts/B.md</li>");
     expect(h).toContain("have to be made again: concepts/B.md.");
     expect(buttons(h)).toEqual(["remove:Remove", "cancel:Keep the page"]);
-    const alone = step({ step: "confirm", pages: [], waiting: [], begun: true }, { state: "undo-stopped" });
+    const alone = step({ step: "confirm", pages: [], waiting: [], begun: true }, { state: "undo-open" });
     expect(alone).toContain("Finish the undo");
     expect(alone).toContain("No other page links to it.");
     expect(alone).not.toContain("made again");
+    const gone = step({ step: "confirm", pages: [], waiting: [], begun: true }, { state: "undo-open", exists: false });
+    expect(gone).toContain("The page and the links to it are already gone.");
+    expect(gone).not.toContain("removed");
+    expect(buttons(gone)).toEqual(["remove:Finish undo", "cancel:Not now"]);
   });
 
   test("a refusal keeps the button; a finished undo leaves only its line", () => {

@@ -60,8 +60,8 @@ export function stateNote(state: ShelfState, on: boolean): { text: string; undo:
         text: "Muninn stopped before it had finished adding this page. " + (on ? "The next capture finishes it." : "It is finished at the next capture after adding without a review is turned on again."),
         undo: false,
       };
-    case "undo-stopped":
-      return { text: "An undo stopped half way.", undo: true };
+    case "undo-open":
+      return { text: "An undo of this page has begun and is not finished.", undo: true };
   }
 }
 
@@ -72,8 +72,8 @@ export function rowNotes(p: ShelfPage, on: boolean): string[] {
     const found = [p.factcheck.bad ? count(p.factcheck.bad, "wrong claim") : "", p.factcheck.warn ? count(p.factcheck.warn, "doubtful claim") : ""];
     notes.push(`A fact-check after the page was drafted found ${found.filter(Boolean).join(" and ")}.`);
   }
-  const state = stateNote(p.state, on).text;
-  if (state) notes.push(state);
+  const { text, undo } = stateNote(p.state, on);
+  if (text) notes.push(text + (p.undoBegun && !undo ? " An undo had begun, so some links to it may be gone." : ""));
   if (p.uncommitted === null) notes.push("Git did not say whether the page is committed.");
   if (p.uncommitted) notes.push("The page is not committed to the wiki's history yet.");
   return notes;
@@ -93,25 +93,26 @@ function linkedHtml(p: ShelfPage): string {
   return `<span title="${esc(p.linkedFrom.map((l) => l.relPath).join("\n"))}">linked from ${esc(names(p.linkedFrom.map((l) => l.title)))}</span>`;
 }
 
-function confirmHtml(s: Extract<UndoStep, { step: "confirm" }>): string {
-  const what = s.begun ? "Finish the undo: the page is removed" : "Remove the page from the wiki";
-  const links = s.pages.length ? `, and the links to it in ${count(s.pages.length, "page")}:` : ". No other page links to it.";
-  let html = `<div class="shelf-confirm" role="group" tabindex="-1" aria-label="Confirm undo"><p>${what}${links}</p>`;
+function confirmHtml(s: Extract<UndoStep, { step: "confirm" }>, exists: boolean): string {
+  let what = s.begun ? "Finish the undo: the page is removed" : "Remove the page from the wiki";
+  what += s.pages.length ? `, and the links to it in ${count(s.pages.length, "page")}:` : ". No other page links to it.";
+  if (!exists) what = "Finish the undo. The page and the links to it are already gone.";
+  let html = `<div class="shelf-confirm" role="group" tabindex="-1" aria-label="Confirm undo"><p>${what}</p>`;
   if (s.pages.length) html += `<ul>${s.pages.map((p) => `<li>${esc(p)}</li>`).join("")}</ul>`;
   if (s.waiting.length) {
     html += `<p>Waiting drafts will no longer fit and have to be made again: ${esc(s.waiting.join(", "))}.</p>`;
   }
-  return html + '<button class="gard-btn shelf-remove" data-shelf="remove">Remove</button> <button class="gard-btn gard-reject" data-shelf="cancel">Keep the page</button></div>';
+  return html + '<button class="gard-btn shelf-remove" data-shelf="remove">' + (exists ? "Remove" : "Finish undo") + '</button> <button class="gard-btn gard-reject" data-shelf="cancel">' + (exists ? "Keep the page" : "Not now") + "</button></div>";
 }
 
 function rowHtml(p: ShelfPage, v: ShelfView): string {
   const s = v.steps.get(p.id);
   const undone = s?.step === "undone";
-  const title = undone || p.state === "gone" ? `<span class="shelf-title">${esc(p.title)}</span>` : `<a class="shelf-title" href="${esc(pageHref(v.wiki, p.relPath))}">${esc(p.title)}</a>`;
+  const title = undone || !p.exists ? `<span class="shelf-title">${esc(p.title)}</span>` : `<a class="shelf-title" href="${esc(pageHref(v.wiki, p.relPath))}">${esc(p.title)}</a>`;
   let html = `<li class="shelf-row${undone ? " undone" : ""}" data-id="${esc(p.id)}" data-state="${p.state}" tabindex="-1"><div class="shelf-line">${title}`;
   if (!undone && stateNote(p.state, v.on).undo && s?.step !== "confirm") {
     const busy = s?.step === "checking" || s?.step === "removing";
-    const label = s?.step === "checking" ? "Checking…" : s?.step === "removing" ? "Removing…" : p.state === "undo-stopped" ? "Finish undo" : "Undo";
+    const label = s?.step === "checking" ? "Checking…" : s?.step === "removing" ? "Removing…" : p.state === "undo-open" ? "Finish undo" : "Undo";
     html += `<button class="gard-btn shelf-undo" data-shelf="undo" aria-label="${esc(`${label}: ${p.title}`)}"${busy ? ' aria-disabled="true"' : ""}>${label}</button>`;
   }
   html += "</div>";
@@ -120,8 +121,10 @@ function rowHtml(p: ShelfPage, v: ShelfView): string {
   const meta = [`added ${ageText(p.addedAt, v.now)}`, linkedHtml(p)];
   if (p.source) meta.push(isHttpUrl(p.source.url) ? `<a href="${esc(p.source.url)}" target="_blank" rel="noopener">${esc(p.source.collection)}</a>` : esc(p.source.collection));
   html += `<div class="shelf-meta">${meta.filter(Boolean).join(" · ")}</div>`;
-  for (const note of rowNotes(p, v.on)) html += `<div class="shelf-note${p.state === "adding" ? "" : " warn"}">${esc(note)}</div>`;
-  if (s?.step === "confirm") html += confirmHtml(s);
+  // The list can have been read while this very undo ran.
+  const notes = rowNotes(s?.step === "removing" && p.state === "undo-open" ? { ...p, state: "added" } : p, v.on);
+  for (const note of notes) html += `<div class="shelf-note${p.state === "adding" ? "" : " warn"}">${esc(note)}</div>`;
+  if (s?.step === "confirm") html += confirmHtml(s, p.exists);
   if (s?.step === "refused") html += `<div class="shelf-note warn">${esc(s.text)}</div>`;
   return html + "</li>";
 }

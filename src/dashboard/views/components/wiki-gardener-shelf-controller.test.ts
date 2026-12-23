@@ -7,7 +7,7 @@ import { createShelf } from "./wiki-gardener-shelf-controller.ts";
 import { SHELF_CAP } from "./wiki-gardener-shelf.ts";
 
 const page = (id: string, over: Partial<ShelfPage> = {}): ShelfPage =>
-  ({ id, title: `Title ${id}`, relPath: `sources/${id}.mdx`, source: { collection: "article-summaries", url: `https://example.com/${id}` }, addedAt: Date.now(), state: "added", linkedFrom: [], uncommitted: false, factcheck: null, ...over }) as ShelfPage;
+  ({ id, title: `Title ${id}`, relPath: `sources/${id}.mdx`, source: { collection: "article-summaries", url: `https://example.com/${id}` }, addedAt: Date.now(), state: "added", exists: true, undoBegun: false, linkedFrom: [], uncommitted: false, factcheck: null, ...over }) as ShelfPage;
 
 const realFetch = globalThis.fetch;
 let el: HTMLElement;
