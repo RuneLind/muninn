@@ -139,6 +139,49 @@ describe("sync routes", () => {
     expect([await tick(), await tick()]).toEqual([3, 3]); // well again
   }, 30_000);
 
+  test("a tick that commits or pushes is an activity row, also when the push is refused again", async () => {
+    const repo = await fixture();
+    process.env.WIKI_EXTRA = `tide-wiki=${repo}`;
+    process.env.SYNC_REPOS = `tide-wiki=${repo}:wiki`;
+    const { __resetWikiRegistryForTest } = await import("../../wiki/registry-memo.ts");
+    __resetWikiRegistryForTest();
+    const rows = () => activityLog.getAll().filter((e) => e.text.startsWith("Repo sync: tide-wiki")).length;
+    const settle = async (name: string) => {
+      const page = path.join(repo, name);
+      await writeFile(page, `# ${name}\n`);
+      const when = new Date(Date.now() - SYNC_QUIET_MS - 60_000);
+      await utimes(page, when, when);
+    };
+    const tick = async () => {
+      const body = await (await app().request("/api/sync/run", { method: "POST" })).json();
+      return [body.repos[0].state, body.repos[0].committed.length, body.repos[0].pushed, rows()];
+    };
+    try {
+      await settle("one.md");
+      expect(await tick()).toEqual(["ok", 1, true, 1]);
+      await git(repo, ["commit", "-q", "--allow-empty", "-m", "by hand"]);
+      expect(await tick()).toEqual(["ok", 0, true, 2]);
+      await writeFile(path.join(base, "remote.git", "hooks", "pre-receive"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+      await settle("two.md");
+      expect(await tick()).toEqual(["error", 1, false, 3]);
+      await settle("three.md");
+      expect(await tick()).toEqual(["error", 1, false, 4]); // still refused, but it committed
+    } finally {
+      delete process.env.WIKI_EXTRA;
+      __resetWikiRegistryForTest();
+    }
+  }, 30_000);
+
+  test("two syncs at once that change nothing are no activity row", async () => {
+    const repo = await fixture();
+    process.env.SYNC_REPOS = `tide-pair=${repo}:plain`;
+    const a = app();
+    const both = await Promise.all([1, 2].map(() => a.request("/api/sync/run", { method: "POST" })));
+    expect(both.map((r) => r.status).sort()).toEqual([200, 409]);
+    await a.request("/api/sync/run", { method: "POST" });
+    expect(activityLog.getAll().filter((e) => e.text.startsWith("Repo sync: tide-pair"))).toEqual([]);
+  }, 30_000);
+
   test("a git that hangs in an uncovered wiki never parks the card poll or the tick", async () => {
     const repo = await fixture();
     // A `git` first on PATH that hangs for one wiki and runs the real one for

@@ -8,8 +8,33 @@ import { handleThreadFollowUp } from "./handlers/thread-follow-up.ts";
 import { handleDirectMessage } from "./handlers/direct-message.ts";
 import { createThreadTracker } from "./thread-tracker.ts";
 import { getLog } from "../logging.ts";
+import { changed } from "../utils/log-on-change.ts";
 
 const log = getLog("bot", "slack");
+
+/** Slack's answers that asking again does not change. */
+const REFUSED = new Set([
+  "account_inactive", "invalid_auth", "not_authed", "token_revoked", "token_expired", "not_allowed_token_type",
+  "no_permission", "missing_scope", "org_login_required", "ekm_access_denied", "access_denied", "team_access_not_granted",
+]);
+
+const MAX_WAIT_MS = 5 * 60_000;
+
+/** `app.init()`, asked again until Slack answers or refuses: nothing else starts the app later. */
+async function initApp(app: App, botName: string): Promise<void> {
+  for (let waitMs = 1000; ; waitMs = Math.min(waitMs * 2, MAX_WAIT_MS)) {
+    try {
+      return await app.init();
+    } catch (err) {
+      const { message, data } = err as Error & { data?: { error?: string } };
+      if (data?.error && REFUSED.has(data.error)) throw err;
+      if (changed(`slack-init:${botName}`, message)) {
+        log.warn("Slack did not say who the bot is, asking again until it does: {error}", { botName, error: message });
+      }
+      await Bun.sleep(waitMs);
+    }
+  }
+}
 
 /** `slackApiUrl` is for tests: another server than Slack's. */
 export async function createSlackApp(config: Config, botConfig: BotConfig, slackApiUrl?: string): Promise<App> {
@@ -24,9 +49,9 @@ export async function createSlackApp(config: Config, botConfig: BotConfig, slack
     deferInitialization: true,
     ...(slackApiUrl ? { clientOptions: { slackApiUrl } } : {}),
   });
-  // Asks Slack who the bot is, and throws when the account is refused. Without it Bolt asks in its constructor, where
-  // nobody hears the refusal, and the socket connects all the same.
-  await app.init();
+  // Asks Slack who the bot is, and throws when the account is refused. Without it Bolt asks in its constructor, and the
+  // start goes on and reports the app connected whatever the answer was.
+  await initApp(app, bn);
 
   const handleMessage = createSlackMessageHandler(config, botConfig);
 
