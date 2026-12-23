@@ -627,14 +627,14 @@ for (const botConfig of botConfigs) {
     activityLog.push("system", `Starting ${botConfig.name} Slack app...`);
 
     startSlackApp(config, botConfig, (reason) => {
-      log.error("Failed to start Slack app, trying again until it starts: {error}", { botName: botConfig.name, error: reason });
-      activityLog.push("error", `${botConfig.name} Slack app failed, trying again: ${reason}`);
+      log.error("Slack app is not connected, still trying: {error}", { botName: botConfig.name, error: reason });
+      activityLog.push("error", `${botConfig.name} Slack app is not connected, still trying: ${reason}`);
     })
       .then((app) => {
         registerSlackApp(botConfig.name, app);
         activityLog.push("system", `${botConfig.name} Slack app connected`);
       })
-      .catch((err) => log.error("Slack app started but was not registered: {error}", { botName: botConfig.name, error: err.message }));
+      .catch((err) => log.error("The Slack start ended without an app: {error}", { botName: botConfig.name, error: err.message }));
   }
 }
 
