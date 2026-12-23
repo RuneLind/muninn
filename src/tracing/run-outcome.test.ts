@@ -23,6 +23,9 @@ describe("slept, case 1: the timeout was reached and the machine slept during th
     "Claude Agent SDK timed out after 180000ms",
     'Watcher "Harbour mail" timed out after 180000ms',
     "Timeout after 60000ms waiting for session.idle",
+    'Watcher "Mail: harbour" timed out after 180000ms',
+    "the pass timed out after 900000 ms",
+    "timed out after 45000ms",
   ])("%s", (error) => {
     expect(runFailure([span({ error, sleptMs: HOUR })], null)!.kind).toBe("slept");
     expect(runFailure([span({ error })], null)!.kind).toBe("failed");
@@ -43,6 +46,12 @@ describe("slept, case 2: no network, and the machine slept since the tick before
     "Claude error: API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)",
     "getaddrinfo EAI_AGAIN api.example.com",
     "connect ENETUNREACH 192.0.2.1:443",
+    "connect EHOSTUNREACH 192.0.2.1:443",
+    "connect ENETDOWN 192.0.2.1:443",
+    "getaddrinfo ENOTFOUND api.example.com",
+    "Claude error: API Error: Unable to connect to API (ConnectionRefused)",
+    "Claude Agent SDK error: API Error: Unable to connect to API (ConnectionRefused)",
+    "Claude Haiku exited with code 1: API Error: Unable to connect to API (ENOTFOUND)\n",
   ])("%s", (error) => {
     expect(runFailure([span({ error })], HOUR)!.kind).toBe("slept");
     expect(runFailure([span({ error })], null)!.kind).toBe("failed");
@@ -52,6 +61,25 @@ describe("slept, case 2: no network, and the machine slept since the tick before
     for (const error of ["Call to 'sendMessage' failed! (403: Forbidden)", "connect ECONNREFUSED 127.0.0.1:8321", "Unable to connect. Is the computer able to access the url?"]) {
       expect(runFailure([span({ error })], HOUR)!.kind).toBe("failed");
     }
+  });
+});
+
+describe("a text that only mentions a timeout or the network is not explained", () => {
+  test.each([
+    'Claude Haiku exited with code 1: MCP server "gmail" connection timed out after 30000ms\nInvalid API key · Please run /login',
+    'Claude Haiku exited with code 1: MCP server "gmail" connection timed out after 30000ms',
+    "Haiku timed out after 4170ms (budget 60000ms)\nCall to 'sendMessage' failed! (403: Forbidden)",
+    "Claude exited with code 1: MCP server knowledge: getaddrinfo ENOTFOUND kb.internal\nCredit balance is too low",
+    "Claude exited with code 1: API Error: Unable to connect to API (ENOTFOUND)\nCredit balance is too low",
+    "Network request for 'sendMessage' failed!\nCall to 'sendMessage' failed! (403: Forbidden)",
+    "Not logged in\nClaude timed out after 300000ms",
+    "Not logged in: Timeout after 60000ms waiting for session.idle",
+    "Timeout after 60000ms waiting for session.idle\nNot logged in",
+    "getaddrinfo ENOTFOUND kb.internal\nCredit balance is too low",
+    "MCP server knowledge: getaddrinfo ENOTFOUND kb.internal",
+    "The page says: Network request for 'sendMessage' failed!",
+  ])("%s", (error) => {
+    expect(runFailure([span({ error, sleptMs: HOUR, sleptBeforeMs: HOUR })], HOUR)!.kind).toBe("failed");
   });
 });
 

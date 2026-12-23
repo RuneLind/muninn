@@ -200,13 +200,22 @@ describe("the digest step's span", () => {
     expect((await getDb()`SELECT status FROM traces WHERE name = 'scheduler_tick'`).map((r) => r.status)).toEqual(["ok"]);
   });
 
-  test("a refused digest and a refused notice count as two, with the last text", async () => {
+  test("a refused digest and a refused notice count as two, with both texts", async () => {
     await holdOne({ id: "lost" });
     await getDb()`UPDATE held_alerts SET failed_at = now(), last_error = 'invented'`;
     await holdOne();
     answers = [refused(403), refused(400)];
     await runSchedulerTick(api, config, ON);
-    expect(await spans(1)).toEqual([{ status: "error", attributes: { digests: 0, notices: 0, failed: 2, error: expect.stringContaining("invented 400") } }]);
+    expect(await spans(1)).toEqual([{ status: "error", attributes: { digests: 0, notices: 0, failed: 2, error: expect.stringMatching(/invented 403.*\n.*invented 400/) } }]);
+  });
+
+  test("two refusals with one text give it once", async () => {
+    await holdOne({ id: "lost" });
+    await getDb()`UPDATE held_alerts SET failed_at = now(), last_error = 'invented'`;
+    await holdOne();
+    answers = [refused(403), refused(403)];
+    await runSchedulerTick(api, config, ON);
+    expect(await spans(1)).toEqual([{ status: "error", attributes: { digests: 0, notices: 0, failed: 2, error: expect.stringMatching(/^[^\n]*invented 403[^\n]*$/) } }]);
   });
 
   test("a digest, then a refused notice; the notice that gets through next time", async () => {

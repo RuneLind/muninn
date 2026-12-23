@@ -18,10 +18,14 @@ export interface RunFailure {
   steps: string[];
 }
 
+// Both read the whole of a one-line text. A CLI's stderr and a digest step's texts can hold a real
+// failure beside a timeout or a network line, and a wrong `slept` would hide it.
 /** muninn's own timeouts, which fire at wake-up when the machine slept past them. */
-const TIMED_OUT = /\btimed out after \d|^Timeout after \d/;
-/** The network was not there. A refused connection is left out: that is a local service that is down. */
-const NO_NETWORK = /^Network request for '\w+' failed!|\b(?:ENOTFOUND|EAI_AGAIN|ENETUNREACH|ENETDOWN)\b/;
+const TIMED_OUT = /^(?:(?:Watcher ".*"|[^:\n]+) )?timed out after \d.*$|^Timeout after \d.*$/;
+/** The network was not there: grammy's text, the Claude CLI's, and the system's codes. Bun's own
+ *  `fetch` has one text for no DNS and for a local service that is down, so that one is left out. */
+const NO_NETWORK =
+  /^Network request for '\w+' failed!.*$|^(?:Claude (?:Agent SDK )?error: |Claude (?:Haiku )?exited with code \d+: )?API Error: (?:Can't reach the API server|Unable to connect to API)\b.*$|^(?:connect|getaddrinfo) (?:ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|ENETDOWN)\b.*$/;
 
 const isSleep = (ms: unknown): boolean => typeof ms === "number" && ms > 0;
 
@@ -44,7 +48,7 @@ export function runFailure(failed: readonly FailedSpan[], tickSleptBeforeMs: unk
   if (failed.length === 0) return null;
   const own = failed.some((s) => s.parentId === null);
   const told = failed.filter((s) => s.parentId !== null || s.error !== null);
-  const slept = told.length > 0 && told.every((s) => s.error !== null && sleepExplains(s, s.error, tickSleptBeforeMs));
+  const slept = told.length > 0 && told.every((s) => s.error !== null && sleepExplains(s, s.error.trim(), tickSleptBeforeMs));
   // A failed step inside another failed step is not named beside it.
   const ids = new Set(failed.map((s) => s.id));
   const outer = failed.filter((s) => !ids.has(s.parentId ?? ""));
