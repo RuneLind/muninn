@@ -548,6 +548,6 @@ describe("a watcher's span", () => {
       expect(await traced(id)).toEqual({ status: "error", attributes: { watcherName: "Harbour", mailsFound: n, error: "invented outage" } });
     }
     spent = { model: "m", inputTokens: 5, outputTokens: 2 };
-    expect((await traced(id)).attributes).toMatchObject({ mailsFound: 0, inputTokens: 5, outputTokens: 2, modelCalls: 1 });
+    expect((await traced(id)).attributes).toMatchObject({ mailsFound: 0, model: "m", inputTokens: 5, outputTokens: 2, modelCalls: 1 });
   });
 });

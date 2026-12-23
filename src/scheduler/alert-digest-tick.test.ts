@@ -204,6 +204,17 @@ describe("the sleep count between ticks", () => {
     expect(await spans()).toEqual([["idlebot", {}], ["idlebot", {}]]);
   });
 
+  test("a sleep during a tick is on the next one too, from tick start to tick start", async () => {
+    await saveWatcher(makeWatcher({ userId: USER, botName: "nightbot", type: "news" }));
+    const ended = runSchedulerTick(api, config, { ...OFF, name: "nightbot" } as BotConfig);
+    sleepAnHour();
+    await ended;
+    for (let i = 0; i < 100 && (await spans()).length === 0; i++) await Bun.sleep(20);
+    await workTick("nightbot");
+    await workTick("nightbot");
+    expect(await spans()).toEqual([["nightbot", slept], ["nightbot", slept], ["nightbot", {}]]);
+  });
+
   test("each bot has its own: both are marked after one sleep", async () => {
     await workTick("portbot");
     await workTick("starboardbot");
