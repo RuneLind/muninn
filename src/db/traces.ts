@@ -19,7 +19,8 @@ const failedInLastDay = (sql: ReturnType<typeof getDb>) =>
 const failedSpans = (sql: ReturnType<typeof getDb>) => sql`(
   SELECT jsonb_agg(jsonb_build_object(
            'id', fs.id, 'parentId', fs.parent_id, 'name', fs.name,
-           'error', fs.attributes->>'error', 'sleptMs', fs.attributes->'sleptMs') ORDER BY fs.started_at, fs.name)
+           'error', fs.attributes->>'error',
+           'sleptMs', fs.attributes->'sleptMs', 'sleptBeforeMs', fs.attributes->'sleptBeforeMs') ORDER BY fs.started_at, fs.name)
   FROM traces fs WHERE fs.trace_id = t.trace_id AND fs.status = 'error') AS failed_spans`;
 
 const failureOf = (failed: FailedSpan[] | null, rootAttributes: unknown): RunFailure | null =>

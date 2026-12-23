@@ -1131,7 +1131,7 @@ describe("traces", () => {
 describe("failed runs", () => {
   const TIMEOUT = "Haiku timed out after 60012ms (budget 60000ms)";
   const HOUR = 3_600_000;
-  type Step = { name: string; error?: string; sleptMs?: number; steps?: Step[] };
+  type Step = { name: string; error?: string; sleptMs?: number; sleptBeforeMs?: number; steps?: Step[] };
   /** A stored run with its steps; a step with an `error` failed, as the run did when `error` is given. */
   async function run(opts: { ago?: number; botName?: string; name?: string; error?: string; attributes?: Record<string, unknown>; steps?: Step[] } = {}): Promise<string> {
     const startedAt = new Date(Date.now() - (opts.ago ?? 60_000));
@@ -1142,7 +1142,7 @@ describe("failed runs", () => {
       for (const s of steps) {
         const id = crypto.randomUUID();
         await saveSpan({ id, traceId: root.traceId, parentId, name: s.name, kind: "span", botName: root.botName, startedAt });
-        await updateSpan(id, { status: s.error ? "error" : "ok", durationMs: 5, attributes: { ...(s.error && { error: s.error }), ...(s.sleptMs && { sleptMs: s.sleptMs }) } });
+        await updateSpan(id, { status: s.error ? "error" : "ok", durationMs: 5, attributes: { ...(s.error && { error: s.error }), ...(s.sleptMs && { sleptMs: s.sleptMs }), ...(s.sleptBeforeMs && { sleptBeforeMs: s.sleptBeforeMs }) } });
         await add(s.steps, id);
       }
     };
@@ -1157,7 +1157,7 @@ describe("failed runs", () => {
     await run({ steps: [{ name: "watcher:news" }] });
     expect(await counted()).toEqual([1, 0]);
     const [failed] = await getRecentTraces(50, 0, undefined, undefined, true);
-    expect(failed).toMatchObject({ traceId: id, status: "ok", failure: { kind: "failed", own: false, steps: expect.arrayContaining(["watcher:x", "watcher:email"]) } });
+    expect(failed).toMatchObject({ traceId: id, status: "ok", failure: { kind: "failed", own: false, steps: ["watcher:email", "watcher:x"] } });
   });
 
   test("the number and the list hold the same runs: 24 hours, per bot, own failures and steps at any depth", async () => {
@@ -1188,11 +1188,26 @@ describe("failed runs", () => {
     expect(await counted()).toEqual([2, 1]);
   });
 
-  test("a timeout during a sleep reads slept, in a step and in the run itself", async () => {
+  test("a sleep is read from the step and from the run itself", async () => {
     await run({ steps: [{ name: "watcher:email", error: TIMEOUT, sleptMs: HOUR }] });
     await run({ name: "work-map", error: "Claude timed out after 300000ms", attributes: { sleptMs: HOUR }, steps: [{ name: "claude", error: "Claude timed out after 300000ms", sleptMs: HOUR }] });
-    expect((await getRecentTraces(50)).map((t) => t.failure?.kind)).toEqual(["slept", "slept"]);
-    expect(await counted()).toEqual([2, 2]);
+    const later = await run({ steps: [{ name: "alert_digests", error: "Network request for 'sendMessage' failed!", sleptBeforeMs: HOUR }] });
+    const rows = await getRecentTraces(50);
+    expect(rows.map((t) => t.failure?.kind)).toEqual(["slept", "slept", "slept"]);
+    expect(rows.find((t) => t.name === "work-map")!.failure).toEqual({ kind: "slept", own: true, steps: [] });
+    expect(rows.find((t) => t.traceId === later)!.failure).toEqual({ kind: "slept", own: false, steps: ["alert_digests"] });
+    expect(await counted()).toEqual([3, 3]);
+  });
+
+  test("a step in a failed step is told from one beside it, and steps come in the order they started", async () => {
+    const id = await run({ steps: [
+      { name: "watcher:x", error: "invented", steps: [{ name: "claude", error: "invented" }] },
+      { name: "alert_digests", error: "invented" },
+    ] });
+    await getDb()`UPDATE traces SET started_at = started_at + interval '1 second' WHERE trace_id = ${id} AND name = 'alert_digests'`;
+    expect((await getRecentTraces(50))[0]!.failure).toEqual({ kind: "failed", own: false, steps: ["watcher:x", "alert_digests"] });
+    await getDb()`UPDATE traces SET started_at = started_at - interval '2 second' WHERE trace_id = ${id} AND name = 'alert_digests'`;
+    expect((await getRecentTraces(50))[0]!.failure!.steps).toEqual(["alert_digests", "watcher:x"]);
   });
 
   test("a run without a failure has none, and an empty table counts 0", async () => {

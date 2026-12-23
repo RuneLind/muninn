@@ -31,7 +31,7 @@ describe("slept, case 1: the timeout was reached and the machine slept during th
   });
 
   test("another failure stays a failure, also when the machine slept", () => {
-    for (const error of ["Call to 'sendMessage' failed! (502: Bad Gateway)", "The upstream timed out", NO_NETWORK, null]) {
+    for (const error of ["Call to 'sendMessage' failed! (502: Bad Gateway)", "The upstream timed out", null]) {
       expect(runFailure([span({ error, sleptMs: HOUR })], null)!.kind).toBe("failed");
     }
   });
@@ -62,13 +62,47 @@ test("one real failure beside a sleep makes the run failed, and names both steps
   expect(runFailure([slept, span({ id: "s2", name: "watcher:x" })], null)).toEqual({ kind: "failed", own: false, steps: ["watcher:email", "watcher:x"] });
 });
 
-test("a step inside a failed step is not counted beside it: the outer one says why", () => {
-  const root = span({ id: "root", parentId: null, name: "work-map", error: "Claude timed out after 300000ms", sleptMs: HOUR });
-  const inner = span({ id: "c", parentId: "root", name: "claude", error: "Claude timed out after 300000ms" });
-  expect(runFailure([root, inner], null)).toEqual({ kind: "slept", own: true, steps: [] });
-  expect(runFailure([inner, root], null)).toEqual({ kind: "slept", own: true, steps: [] });
-  expect(runFailure([span({ id: "w", error: TIMEOUT, sleptMs: HOUR }), span({ id: "t", parentId: "w", name: "tool" })], null))
-    .toEqual({ kind: "slept", own: false, steps: ["watcher:email"] });
+describe("a sleep has to explain every failure in the run", () => {
+  const CLAUDE = "Claude timed out after 300000ms";
+  const root = (over: Partial<FailedSpan> = {}) => span({ id: "root", parentId: null, name: "work-map", error: CLAUDE, sleptMs: HOUR, ...over });
+  const step = (over: Partial<FailedSpan> = {}) => span({ id: "c", name: "claude", error: CLAUDE, ...over });
+
+  test("the run and the step in it timed out over the sleep", () => {
+    for (const failed of [[root(), step({ sleptMs: HOUR })], [step({ sleptMs: HOUR }), root()]]) {
+      expect(runFailure(failed, null)).toEqual({ kind: "slept", own: true, steps: [] });
+    }
+  });
+
+  test("the sleep came before the step that ran out of time: that timeout is real", () => {
+    expect(runFailure([root(), step()], null)).toEqual({ kind: "failed", own: true, steps: [] });
+  });
+
+  test("a failure further in counts, also when the step around it is ok", () => {
+    expect(runFailure([root(), span({ id: "g", parentId: "an ok step", name: "tool" })], null)!.kind).toBe("failed");
+  });
+
+  test("a run that failed without a text is what its steps say", () => {
+    const silent = root({ error: null });
+    expect(runFailure([silent, step({ sleptMs: HOUR })], null)).toEqual({ kind: "slept", own: true, steps: [] });
+    expect(runFailure([silent, step()], null)!.kind).toBe("failed");
+    expect(runFailure([silent], null)!.kind).toBe("failed");
+  });
+
+  test("a step without a text is not explained, beside one that is", () => {
+    expect(runFailure([span({ error: TIMEOUT, sleptMs: HOUR }), span({ id: "s2", error: null, sleptMs: HOUR })], HOUR)!.kind).toBe("failed");
+  });
+
+  test("a step inside a failed step is not named beside it", () => {
+    expect(runFailure([span({ id: "w", error: TIMEOUT, sleptMs: HOUR }), step({ parentId: "w", sleptMs: HOUR })], null))
+      .toEqual({ kind: "slept", own: false, steps: ["watcher:email"] });
+  });
+});
+
+test("no network: the sleep may be before the tick, before the step or during it", () => {
+  const failed = (over: Partial<FailedSpan>) => runFailure([span({ error: NO_NETWORK, ...over })], null)!.kind;
+  expect([failed({ sleptBeforeMs: HOUR }), failed({ sleptMs: HOUR }), failed({})]).toEqual(["slept", "slept", "failed"]);
+  // Not so for a timeout: the time that ran out is the step's own.
+  expect(runFailure([span({ error: TIMEOUT, sleptBeforeMs: HOUR })], null)!.kind).toBe("failed");
 });
 
 test("a mark that is not a number above 0 is no sleep", () => {
