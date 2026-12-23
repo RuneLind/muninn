@@ -198,7 +198,7 @@ test("Undo names what it edits, can be left, and takes the page out of the reade
   await expect(undo).toBeFocused();
   expect(existsSync(path.join(wikiDir, REL))).toBe(true);
 
-  // An answer that comes after the reader has scrolled on leaves the page where it is.
+  // An answer that comes after the reader has scrolled on moves nothing they see.
   const size = page.viewportSize()!;
   await page.setViewportSize({ width: size.width, height: 240 });
   let release = () => {};
@@ -209,11 +209,12 @@ test("Undo names what it edits, can be left, and takes the page out of the reade
   });
   await undo.click();
   await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
-  const y = await page.evaluate(() => scrollY);
+  const seen = page.locator(".gard-card").last();
+  const y = (await seen.boundingBox())!.y;
   await expect(row(page)).not.toBeInViewport();
   release();
   await expect(confirm).toBeAttached();
-  expect(await page.evaluate(() => scrollY)).toBe(y);
+  expect(Math.abs((await seen.boundingBox())!.y - y)).toBeLessThan(2);
   await page.unroute("**/undo*");
   await page.setViewportSize(size);
 
