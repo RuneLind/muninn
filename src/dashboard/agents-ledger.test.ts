@@ -48,6 +48,11 @@ describe("what a watcher run did", () => {
     ["nothing", run({ attributes: { alertsSent: 0, alertsFound: 3, modelCalls: 1, mailsFound: 4 } })],
     ["empty", run({ attributes: { alertsSent: 0, modelCalls: 1, mailsFound: 0 } })],
     ["empty", run({ name: "watcher:x", attributes: { alertsSent: 0, modelCalls: 0 } })],
+    // It found posts and scored them too low to ask about.
+    ["nothing", run({ name: "watcher:x", attributes: { alertsSent: 0, modelCalls: 0, alertsFound: 1, alertsSilent: 1 } })],
+    // These two go on without an answer, and a second call in the run can have had one.
+    ["step", run({ name: "watcher:x", attributes: { alertsSent: 0, alertsFound: 0, modelCalls: 1, modelErrors: 1 } })],
+    ["step", run({ name: "watcher:anthropic", attributes: { alertsSent: 0, alertsFound: 0, modelCalls: 1, modelErrors: 1 } })],
     // It never asks a model, so the 0 says nothing about what it found.
     ["nothing", run({ name: "watcher:wiki-committer", attributes: { alertsSent: 0, modelCalls: 0 } })],
     ["step", run({ name: "watcher:x", attributes: { alertsSent: 0, modelCalls: 0, modelErrors: 1 } })],
@@ -115,6 +120,13 @@ describe("a row", () => {
     expect(chat.partlyPricedRuns).toBe(0);
   });
 
+  test("a priced run with a failed call says so too: that call reports nothing", () => {
+    const row = ledgerRows([
+      run({ attributes: { modelCalls: 1, modelErrors: 1 }, spans: [span({ inputTokens: 10, costUsd: 1 })] }),
+      run({ attributes: { modelCalls: 1 }, spans: [span({ inputTokens: 10, costUsd: 1 })] }),
+    ])[0]!;
+    expect([row.pricedRuns, row.priceableRuns, row.partlyPricedRuns]).toEqual([2, 2, 1]);
+  });
   test("a job whose spans say nothing about output has none, and only a watcher has cells", () => {
     const row = ledgerRows([run({ name: "work-map" })])[0]!;
     expect(row.output).toEqual([]);

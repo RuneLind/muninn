@@ -77,7 +77,7 @@ test("a strip has a cell per run, a count per state, and says what it leaves out
   ] }));
   expect([...html.matchAll(/<a class="lg-cell lg-(\w+)" href="\/traces#(\w+)" tabindex="(-?\d)"/g)].map((m) => m.slice(1)))
     .toEqual([["empty", "t1", "0"], ["empty", "t2", "-1"], ["sent", "t3", "-1"]]);
-  expect(text(html)).toBe("1 sent 2 search empty 2 older runs not drawn");
+  expect(text(html)).toBe("1 sent 2 nothing came in 2 older runs not drawn");
 });
 
 describe("the lines above the table", () => {

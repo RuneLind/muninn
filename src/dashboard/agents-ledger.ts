@@ -26,7 +26,7 @@ export interface LedgerRow {
   /** Failed, with at least one failure no sleep explains. */
   failed: number;
   slept: number;
-  /** Ended ok with a failed step or no answered model call. */
+  /** Not failed, with a failed step or a model call it lost the answer of. */
   failedStep: number;
   /** Over the finished runs that were not skipped. */
   medianMs: number | null;
@@ -37,7 +37,7 @@ export interface LedgerRow {
   /** Runs with a price, of the finished runs that can have had one. */
   pricedRuns: number;
   priceableRuns: number;
-  /** Priced runs that also made a model call without a price. */
+  /** Priced runs that also made a model call without a price; a failed call reports none. */
   partlyPricedRuns: number;
   /** What came out, where the spans say so. */
   output: { count: number; unit: string }[];
@@ -94,8 +94,10 @@ function hasUnpricedCall(spans: readonly LedgerSpan[]): boolean {
 }
 
 const isSkipped = (run: LedgerRun) => run.attributes.quietHoursSkipped === true || run.attributes.skippedInFlight === true;
-/** Every model call the run made failed, and the run went on without one. */
-const noCallAnswered = ({ attributes: a }: LedgerRun) => a.modelCalls === 0 && (num(a.modelErrors) ?? 0) > 0;
+const hasFailedCall = (run: LedgerRun) => (num(run.attributes.modelErrors) ?? 0) > 0;
+/** The run went on after a failed model call. The mail check's retry makes up for one, so there it
+ *  counts only when no call got an answer. X and Anthropic drop the posts they asked about. */
+const lostACall = (run: LedgerRun) => hasFailedCall(run) && (run.attributes.modelCalls === 0 || ASKS_ONLY_ABOUT_NEW.has(run.name));
 
 export function runState(run: LedgerRun): RunState {
   const { attributes: a } = run;
@@ -105,8 +107,10 @@ export function runState(run: LedgerRun): RunState {
   if (run.durationMs === null) return "unfinished";
   if ((num(a.alertsSent) ?? 0) > 0) return "sent";
   if ((num(a.alertsHeld) ?? 0) > 0) return "held";
-  if (failure || noCallAnswered(run)) return "step";
-  if (a.mailsFound === 0 || (ASKS_ONLY_ABOUT_NEW.has(run.name) && a.modelCalls === 0)) return "empty";
+  if (failure || lostACall(run)) return "step";
+  if (a.mailsFound === 0) return "empty";
+  // Also when the source could not be read: the span does not say. Posts scored too low are an alert found, a silent one.
+  if (ASKS_ONLY_ABOUT_NEW.has(run.name) && a.modelCalls === 0 && (num(a.alertsFound) ?? 0) === 0) return "empty";
   return "nothing";
 }
 
@@ -147,14 +151,14 @@ function rowOf(runs: readonly LedgerRun[]): LedgerRow {
     unfinished: count("unfinished"),
     failed: count("failed"),
     slept: count("slept"),
-    failedStep: runs.filter((r, i) => states[i] !== "failed" && states[i] !== "slept" && (failedSpansOf(r).length > 0 || noCallAnswered(r))).length,
+    failedStep: runs.filter((r, i) => states[i] !== "failed" && states[i] !== "slept" && (failedSpansOf(r).length > 0 || lostACall(r))).length,
     medianMs: median(durations),
     maxMs: durations.at(-1) ?? null,
     tokens: sum(runs.map((r) => totalOf(r.spans, tokensOf))),
     costUsd: sum(costs),
     pricedRuns: costs.filter((c) => c !== null).length,
-    priceableRuns: runs.filter((r, i) => costs[i] !== null || (worked.includes(r) && !(r.attributes.modelCalls === 0 && !noCallAnswered(r)))).length,
-    partlyPricedRuns: runs.filter((r, i) => costs[i] !== null && hasUnpricedCall(r.spans)).length,
+    priceableRuns: runs.filter((r, i) => costs[i] !== null || (worked.includes(r) && !(r.attributes.modelCalls === 0 && !hasFailedCall(r)))).length,
+    partlyPricedRuns: runs.filter((r, i) => costs[i] !== null && (hasFailedCall(r) || hasUnpricedCall(r.spans))).length,
     output: outputUnits(name).flatMap(([attribute, unit]) => {
       const total = sum(runs.map((r) => num(r.attributes[attribute])));
       return total === null ? [] : [{ count: total, unit }];

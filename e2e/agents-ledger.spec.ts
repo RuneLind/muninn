@@ -138,7 +138,7 @@ test("a watcher has a cell for each run, which opens its trace", async ({ page }
   // A quiet watcher shows that it found nothing to look at.
   const quiet = strip(page, "Tide digest").getByRole("link");
   await expect(quiet).toHaveCount(3);
-  await expect(quiet.first()).toHaveAccessibleName(/: search empty$/);
+  await expect(quiet.first()).toHaveAccessibleName(/: nothing came in$/);
   await quiet.first().focus();
   await page.keyboard.press("End");
   await expect(quiet.last()).toBeFocused();

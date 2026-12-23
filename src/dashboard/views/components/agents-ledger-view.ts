@@ -27,7 +27,7 @@ export const STATE_LABELS: Record<RunState, string> = {
   sent: "sent",
   held: "held for the digest",
   nothing: "nothing new",
-  empty: "search empty",
+  empty: "nothing came in",
   skipped: "skipped",
   step: "a step failed",
   slept: "slept",
