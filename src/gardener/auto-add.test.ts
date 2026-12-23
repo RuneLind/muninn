@@ -149,7 +149,7 @@ async function snapshot(): Promise<Record<string, string>> {
   for await (const f of new Bun.Glob("**/*").scan({ cwd: root })) if (f !== "log.md") out[f] = await read(f);
   return out;
 }
-const logged = async (title: string) => (await read("log.md")).split(`] create | ${title}\n- via wiki-gardener, added without review, 1 sources\n`).length - 1;
+const logged = async (title: string) => (await read("log.md")).split(`] create | ${title}\n- via wiki-gardener, added without review`).length - 1;
 
 /** The draft is back in, or never left, the queue: unmarked, with a reason. */
 function expectHeld(id: string, reason: RegExp | string) {
@@ -377,8 +377,8 @@ describe("a run that was stopped", () => {
   const WRITES = [A, "log.md", "index.md", HOST];
 
   /** Start adding A and stop for good at one step, as a restart would. */
-  async function stopAt(step: string, id = A): Promise<void> {
-    draft(id, { relatedPages: [{ title: "Host" }] });
+  async function stopAt(step: string, id = A, over: Partial<WikiProposal> = {}): Promise<void> {
+    draft(id, { relatedPages: [{ title: "Host" }], ...over });
     let stopped!: () => void;
     const reached = new Promise<void>((r) => (stopped = r));
     const stop = () => (stopped(), never);
@@ -630,12 +630,17 @@ describe("a run that was stopped", () => {
     expect(await exists("sources/Clicked.mdx")).toBe(false);
   });
 
-  test("the log entry of an earlier page with the same title, undone since, does not count as this one's", async () => {
-    draft(A);
-    await autoAddCaptured(bot(), A, deps());
-    expect(await undo(A)).toMatchObject({ outcome: "undone" });
+  test.each([
+    ["undone", async () => expect(await undo(A)).toMatchObject({ outcome: "undone" })],
+    ["removed by hand", async () => { await unlink(abs(A)); await commitAll(); }],
+  ] as [string, () => Promise<void>][])("the log entry of an earlier page with the same title, %s since, does not count as this one's", async (_name, remove) => {
+    draft(A, { id: "earlier" });
+    await autoAddCaptured(bot(), "earlier", deps());
+    rows.set(A, get("earlier")); // `undo` finds a row by its path
+    await remove();
     rows.clear();
-    await stopAt("log.md");
+    __resetWikiCacheForTest();
+    await stopAt("log.md", A, { sourceDocs: [{ collection: YT, docId: "ai/Another.md", title: "Page A", url: "https://youtu.be/another-one" }] });
     later();
     await autoAddCaptured(bot(), null, deps());
     expect(get(A).status).toBe("applied");

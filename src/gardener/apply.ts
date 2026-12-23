@@ -1211,12 +1211,12 @@ async function applyInner(
   return { outcome: "applied", writtenPath: proposal.targetPath };
 }
 
-/** The second line of an undo's log entry. */
-export const undoLogLine = (targetPath: string) => `- via wiki-gardener, removed ${targetPath}`;
-
 function logEntryFor(proposal: WikiProposal, now: number): string {
-  const how = proposal.autoMeta ? ", added without review" : "";
-  return `## [${todayOslo(now)}] ${proposal.mode} | ${draftTitle(proposal)}\n- via ${logWriterFor(proposal)}${how}, ${proposal.sourceDocs.length} sources`;
+  // Auto-add names its one source: `logOnce` must tell this entry from that of an
+  // earlier page with the same title, and it never adds two pages from one source.
+  const doc = proposal.sourceDocs[0];
+  const how = proposal.autoMeta && doc ? `added without review from ${doc.collection}/${doc.docId}` : `${proposal.sourceDocs.length} sources`;
+  return `## [${todayOslo(now)}] ${proposal.mode} | ${draftTitle(proposal)}\n- via ${logWriterFor(proposal)}, ${how}`;
 }
 
 /** The pages a stopped run linked and did not commit: `wire.ts`'s own test finds
@@ -1235,15 +1235,13 @@ async function linkedByStoppedRun(proposal: WikiProposal, deps: ApplyDeps): Prom
 }
 
 /** The log entry of a page a stopped run wrote, unless it is there. The date is
- *  left out of the comparison: that run may have been yesterday's. Entries are
- *  newest first, so one below an undo of this path is an earlier page's. */
+ *  left out of the comparison: that run may have been yesterday's. */
 async function logOnce(proposal: WikiProposal, deps: ApplyDeps): Promise<void> {
   const logPath = path.join(deps.wikiDir, WIKI_LOG_FILE);
   const entry = logEntryFor(proposal, deps.now());
   const undated = entry.slice(entry.indexOf("]"));
   try {
-    const sinceUndo = `${await deps.readFile(logPath)}\n`.split(`\n${undoLogLine(proposal.targetPath)}\n`)[0]!;
-    if (!sinceUndo.includes(`${undated}\n`)) await appendWikiLogEntry(logPath, entry, deps);
+    if (!`${await deps.readFile(logPath)}\n`.includes(`${undated}\n`)) await appendWikiLogEntry(logPath, entry, deps);
   } catch (err) {
     log.warn("Wiki-gardener apply: log.md update failed for {path}: {error}", { path: proposal.targetPath, error: errMsg(err) });
   }

@@ -375,6 +375,21 @@ describe("commitWikiChange", () => {
  * (the sweeper's flat list) is derived from this parser, so these cases also
  * pin the sweeper's own parse.
  */
+test("a lock left in .git holds a commit up once, not once per removed page", async () => {
+  const base = await testTempDir(path.join(tmpdir(), "commit-lock-"));
+  const { repo, wikiDir } = await makeRepo(base);
+  const pages = ["a", "b", "c"].map((n) => `concepts/${n}.md`);
+  for (const p of pages) await writeFile(path.join(wikiDir, p), "x\n");
+  await git(repo, ["add", "-A"]);
+  await git(repo, ["commit", "-q", "-m", "pages"]);
+  for (const p of pages) await rm(path.join(wikiDir, p));
+  await writeFile(path.join(repo, ".git/index.lock"), "");
+  const start = Date.now();
+  await commitWikiChange(wikiDir, pages, "gone", { push: false, deletions: pages });
+  expect(Date.now() - start).toBeLessThan(8_000);
+  await rm(base, { recursive: true, force: true });
+}, 30_000);
+
 describe("parsePorcelainZWithStatus", () => {
   test("keeps the XY field verbatim, including the leading-space forms", () => {
     const out = " M concepts/A.md\0?? concepts/B.md\0 D concepts/C.md\0";

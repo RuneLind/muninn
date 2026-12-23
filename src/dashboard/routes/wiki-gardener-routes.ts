@@ -9,6 +9,7 @@ import type { WiringPreview } from "../views/components/wiki-gardener-wiring.ts"
 import type { BacklogWatcherInfo } from "../views/components/wiki-gardener-strip.ts";
 import { computeWatcherNextRun } from "../agents-overview.ts";
 import { lintWiki } from "../../wiki/lint.ts";
+import { runWikiWriteExclusive } from "../../wiki/queue.ts";
 import { findWiki, listWikis, resolveWikiRequest, type WikiRegistryEntry } from "../../wiki/registry.ts";
 import {
   isReadonlyWikiRoot,
@@ -433,6 +434,7 @@ export interface BacklogRouteDeps extends CoverageDeps {
     botName: string,
     collection: string,
     docId: string,
+    pageExists: (targetPath: string) => Promise<boolean>,
   ) => Promise<{ deleted: DeletedSourceProposal[]; kept: DeletedSourceProposal[] }>;
   /**
    * The lint GROUP seams — the read and the two CAS verbs. Injectable for the
@@ -506,8 +508,7 @@ export const DEFAULT_BACKLOG_ROUTE_DEPS: BacklogRouteDeps = {
   getProposalById: (id) => getWikiProposalById(id),
   approveProposal: (id) => approveWikiProposal(id),
   revertProposal: (id, lease) => revertWikiProposalToDraft(id, lease),
-  deleteSourceProposalsForDoc: (botName, collection, docId) =>
-    deleteSourceProposalsForDoc(botName, collection, docId),
+  deleteSourceProposalsForDoc,
   listProposalsByGroup: (wikiName, groupKey) => listWikiProposalsByGroup(wikiName, groupKey),
   markProposal: (id, status, lease) =>
     finishProposal(
@@ -2174,7 +2175,12 @@ export function registerWikiGardenerRoutes(
       const deleteProposals = () =>
         step(
           PROPOSALS_DELETE_STEP,
-          () => backlogDeps.deleteSourceProposalsForDoc(target.bot.name, collection, id),
+          () =>
+            runWikiWriteExclusive(target.bot.wikiDir!, () =>
+              backlogDeps.deleteSourceProposalsForDoc(target.bot.name, collection, id, (rel) =>
+                Bun.file(path.join(target.bot.wikiDir!, rel)).exists(),
+              ),
+            ),
           { deleted: [] as DeletedSourceProposal[], kept: [] as DeletedSourceProposal[] },
         );
 

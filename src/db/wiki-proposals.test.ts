@@ -340,6 +340,7 @@ describe("wiki-keyed (consolidation) proposals — isolation from bot-keyed read
 });
 
 describe("deleteSourceProposalsForDoc", () => {
+  const onDisk = async () => true;
   const doc = { collection: "youtube-summaries", docId: "2026-09-04_gone.md", title: "Gone", url: "https://g" };
   const other = { collection: "youtube-summaries", docId: "2026-09-04_stays.md", title: "Stays", url: "https://s" };
 
@@ -356,7 +357,7 @@ describe("deleteSourceProposalsForDoc", () => {
     // A different doc entirely.
     const stays = (await mk("stays-draft", { sourceDocs: [other] }))!;
 
-    const res = await deleteSourceProposalsForDoc(bot, doc.collection, doc.docId);
+    const res = await deleteSourceProposalsForDoc(bot, doc.collection, doc.docId, onDisk);
     expect(res.deleted.map((r) => r.id).sort()).toEqual([draft.id, rejected.id].sort());
     expect(res.deleted.find((r) => r.id === draft.id)).toEqual({ id: draft.id, targetPath: "sources/gone-draft.mdx", status: "draft" });
     expect(res.kept).toEqual([{ id: applied.id, targetPath: "sources/gone-applied.mdx", status: "applied" }]);
@@ -373,11 +374,12 @@ describe("deleteSourceProposalsForDoc", () => {
       return row.id;
     };
     const written = await mk("half", { addedAt: 1, hashes: ["h"] });
+    const gone = await mk("gone", { addedAt: 1, hashes: ["h"] });
     const claimed = await mk("claimed", { addedAt: 1, hashes: [] });
     const clicked = await mk("clicked", null);
-    const res = await deleteSourceProposalsForDoc(bot, doc.collection, doc.docId);
+    const res = await deleteSourceProposalsForDoc(bot, doc.collection, doc.docId, async (p) => p !== "sources/gone.mdx");
     expect(res.kept).toEqual([{ id: written, targetPath: "sources/half.mdx", status: "approved" }]);
-    expect(res.deleted.map((r) => r.id).sort()).toEqual([claimed, clicked].sort());
+    expect(res.deleted.map((r) => r.id).sort()).toEqual([claimed, clicked, gone].sort());
   });
 
   test("another bot's proposals for the same doc survive, and are not reported", async () => {
@@ -391,7 +393,7 @@ describe("deleteSourceProposalsForDoc", () => {
     const bDraft = (await mk(botB, "b-draft"))!;
     const bApplied = (await mk(botB, "b-applied", "applied"))!;
 
-    const res = await deleteSourceProposalsForDoc(botA, shared.collection, shared.docId);
+    const res = await deleteSourceProposalsForDoc(botA, shared.collection, shared.docId, onDisk);
     expect(res.deleted.map((r) => r.id)).toEqual([aDraft.id]);
     expect(res.kept).toEqual([]);
     const left = (await sql`SELECT id FROM wiki_proposals WHERE bot_name = ${botB}`).map((r) => r.id as string);
@@ -407,14 +409,14 @@ describe("deleteSourceProposalsForDoc", () => {
     await sql`UPDATE wiki_proposals SET auto_meta = ${sql.json({ addedAt: 1, hashes: [] })} WHERE id = ${undone.id}`;
     await saveAutoUndo(undone.id, { logEntry: "x", logEntriesBefore: 0, pages: {} });
     // A started undo is still an applied page.
-    expect((await deleteSourceProposalsForDoc(bot, doc.collection, doc.docId)).kept.map((r) => r.id)).toEqual([undone.id]);
+    expect((await deleteSourceProposalsForDoc(bot, doc.collection, doc.docId, onDisk)).kept.map((r) => r.id)).toEqual([undone.id]);
     await finishAutoUndo(undone.id, 2);
-    expect(await deleteSourceProposalsForDoc(bot, doc.collection, doc.docId)).toEqual({ deleted: [], kept: [] });
+    expect(await deleteSourceProposalsForDoc(bot, doc.collection, doc.docId, onDisk)).toEqual({ deleted: [], kept: [] });
     expect((await getWikiProposalById(undone.id))!.status).toBe("rejected");
   });
 
   test("a doc with no proposals is a no-op with empty lists", async () => {
-    const res = await deleteSourceProposalsForDoc(`delsrc-none-${Date.now()}`, "youtube-summaries", "nope.md");
+    const res = await deleteSourceProposalsForDoc(`delsrc-none-${Date.now()}`, "youtube-summaries", "nope.md", onDisk);
     expect(res).toEqual({ deleted: [], kept: [] });
   });
 });

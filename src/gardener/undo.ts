@@ -19,7 +19,7 @@ import { isReadonlyWikiRoot, isWikiReadonly, wikiReadonlyRootReason } from "../w
 import { postCollectionUpdate } from "../wiki/reindex.ts";
 import { normalizeRelPath } from "../wiki/rel-path.ts";
 import { getWikiIndex, type WikiIndex } from "../wiki/store.ts";
-import { appendWikiLogEntry, draftTitle, reindexCollectionFor, undoLogLine, type ApplyDeps } from "./apply.ts";
+import { appendWikiLogEntry, draftTitle, reindexCollectionFor, type ApplyDeps } from "./apply.ts";
 import { isPathConfined } from "./draft.ts";
 import { linksTo, removeLinksTo } from "./unlink.ts";
 
@@ -146,7 +146,7 @@ async function undoInner(id: string, deps: UndoDeps): Promise<Section> {
   const busy = await uncommitted(edits, deps);
   if (busy.length > 0) return refuse(busyOutcome(busy));
 
-  const logEntry = auto.undo?.logEntry ?? `## [${todayOslo(now())}] undo | ${draftTitle(row)}\n${undoLogLine(target)}`;
+  const logEntry = auto.undo?.logEntry ?? `## [${todayOslo(now())}] undo | ${draftTitle(row)}\n- via wiki-gardener, removed ${target}`;
   // Whole lines: `X.md` starts `X.mdx`.
   const logEntries = async () => `${await readFile(abs(LOG_FILE))}\n`.split(`${logEntry}\n`).length - 1;
   const undo: AutoUndo = {

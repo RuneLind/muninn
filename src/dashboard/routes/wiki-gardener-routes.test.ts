@@ -1185,6 +1185,7 @@ describe("backlog-doc-delete — the huginn DELETE proxy (PR 2)", () => {
   /** Every (bot, collection, id) the proposal-delete seam was asked for. */
   let proposalCalls: string[];
   let mutexHeldDuringProposalDelete: boolean | null;
+  let pagesSeen: boolean[];
   /** When set, the proposal-delete seam throws this AFTER recording its call. */
   let proposalDeleteThrows: unknown;
   /** When set, reading this snapshot key throws (a post-DELETE DB failure). */
@@ -1271,8 +1272,9 @@ describe("backlog-doc-delete — the huginn DELETE proxy (PR 2)", () => {
       approveProposal: async () => null,
       revertProposal: async () => null,
       ...lintGroupStubs,
-      deleteSourceProposalsForDoc: async (bot, collection, id) => {
+      deleteSourceProposalsForDoc: async (bot, collection, id, pageExists) => {
         proposalCalls.push(`${bot}:${collection}/${id}`);
+        pagesSeen = [await pageExists("sources/there.mdx"), await pageExists("sources/gone.mdx")];
         // The seam runs INSIDE the gardener mutex, or a drain could re-draft the doc
         // between huginn's move and this delete: a second acquire must be refused.
         mutexHeldDuringProposalDelete = runExclusive(bot, async () => 0) === null;
@@ -1310,6 +1312,19 @@ describe("backlog-doc-delete — the huginn DELETE proxy (PR 2)", () => {
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     });
+
+  test("the proposals go after a write in the wiki has finished, and with the pages as they are then", async () => {
+    let release!: () => void;
+    const writing = runWikiWriteExclusive(root, () => new Promise<void>((r) => (release = r)));
+    const res = del({ collection: "youtube-summaries", id: "junk.md" });
+    await Bun.sleep(150);
+    expect(proposalCalls).toEqual([]);
+    await Bun.write(path.join(root, "sources/there.mdx"), "x");
+    release();
+    await writing;
+    expect((await res).status).toBe(200);
+    expect(pagesSeen).toEqual([true, false]);
+  });
 
   test("a text/plain delete is 415: no huginn DELETE, no proposal delete, no snapshot prune", async () => {
     const before = JSON.stringify([...snapshots]);
