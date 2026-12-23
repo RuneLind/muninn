@@ -1281,9 +1281,9 @@ describe("page hashes of a row added with no click", () => {
   test("linked page: a new hash joins only when the page still matched a recorded one", async () => {
     for (const status of ["approved", "applied"] as const) {
       const id = await seed(status, { addedAt: 5, hashes: ["h1"] }, { topicKey: `auto-${status}`, targetPath: `sources/${status}.mdx` });
-      await addAutoPageHash("jarvis", `sources/${status}.mdx`, "edited by hand", "h3");
+      expect(await addAutoPageHash("jarvis", `sources/${status}.mdx`, "edited by hand", "h3")).toBe(false);
       expect(await hashesOf(id)).toEqual(["h1"]);
-      await addAutoPageHash("jarvis", `sources/${status}.mdx`, "h1", "h2");
+      expect(await addAutoPageHash("jarvis", `sources/${status}.mdx`, "h1", "h2")).toBe(true);
       expect(await hashesOf(id)).toEqual(["h1", "h2"]);
       await addAutoPageHash("jarvis", `sources/${status}.mdx`, "h2", "h1");
       expect(await hashesOf(id)).toEqual(["h2", "h1"]);

@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { BotConfig } from "../bots/config.ts";
 import type { WikiProposal } from "../db/wiki-proposals.ts";
+import { CONFLICT_KINDS, openConflict, unmerged } from "../test/git-conflict.ts";
 import { testTempDir } from "../test/temp-dir.ts";
 import { sha256 } from "../utils/date-hash.ts";
 import { __resetForTest as __resetCommitQueueForTest, runGit } from "../wiki/commit.ts";
@@ -67,9 +68,11 @@ function patch(id: string, over: Partial<WikiProposal>) {
   rows.set(id, { ...rows.get(id)!, ...over });
 }
 
-const addLinkedPageHash: UndoDeps["addLinkedPageHash"] = async (_scope, rel, before, after) => {
+const addLinkedPageHash: ApprovalDeps["addLinkedPageHash"] = async (_scope, rel, before, after) => {
   const r = rows.get(rel);
-  if (r?.autoMeta?.hashes.includes(before)) patch(rel, { autoMeta: { ...r.autoMeta, hashes: [...r.autoMeta.hashes, after] } });
+  if (!r?.autoMeta?.hashes.includes(before)) return false;
+  patch(rel, { autoMeta: { ...r.autoMeta, hashes: [...r.autoMeta.hashes, after] } });
+  return true;
 };
 
 const approvalDeps = (): ApprovalDeps => ({
@@ -516,6 +519,17 @@ test.each([A, HOST])("%s cannot be read: undo fails and removes nothing", async 
   await expect(undoAutoAdd(A, deps({}, { readFile: async (p) => (p === abs(unreadable) ? null : readFile(p)) }))).rejects.toThrow("could not be read");
   expect(await snapshot()).toEqual(before);
   expect(rows.get(A)!.status).toBe("applied");
+});
+
+describe("while the wiki's git waits for a person", () => {
+  test.each([...CONFLICT_KINDS])("a %s in conflict: undo answers why at once, and changes nothing", async (kind) => {
+    await add(A, {}, ["Host"]);
+    await openConflict(root, "sources/Other.mdx", kind);
+    const before = [await snapshot(), await read("log.md"), await unmerged(root), rows.get(A)!.autoMeta];
+    expect(await undoAutoAdd(A, deps())).toEqual({ outcome: "busy", git: true, pages: [], reason: expect.stringMatching(/^The wiki's git repository waits for a person: /) });
+    expect(sleeps).toBe(0);
+    expect([await snapshot(), await read("log.md"), await unmerged(root), rows.get(A)!.autoMeta]).toEqual(before);
+  });
 });
 
 describe("the check before the click", () => {

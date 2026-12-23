@@ -15,13 +15,17 @@ import path from "node:path";
 import os from "node:os";
 import { stat, realpath } from "node:fs/promises";
 import {
+  conflictPaths,
   GIT_NETWORK_TIMEOUT_MS,
+  gitPath,
   gitToplevel,
   isDefaultBranch,
   listDirtyEntries,
   pathExists,
+  preflight,
   runExclusiveQueued,
   runGit,
+  unmergedReason,
   type PorcelainStatusEntry,
 } from "../wiki/commit.ts";
 import { runWikiWriteExclusive, wikiWriteQueueKey } from "../wiki/queue.ts";
@@ -37,7 +41,6 @@ import {
   isCompanionHold,
   isFreshMtimeHold,
   isTransientGitLockFailure,
-  isUnmergedStatus,
   SYNC_SUBSUME_MAX_AGE_MS,
   sweeperSubsumption,
   syncTone,
@@ -51,12 +54,6 @@ import { findSyncRepoCoveringToplevel, type SyncRepo } from "./config.ts";
 import { getLog } from "../logging.ts";
 
 const log = getLog("sync", "run");
-
-/** An `index.lock` younger than this is a LIVE concurrent git op (a `git status`
- *  from a shell, an editor's git integration) — reported transient, retried next
- *  tick. Older than this and it is a crashed process's leftover, which only a
- *  human should remove. */
-export const INDEX_LOCK_STALE_MS = 3 * 60 * 1000;
 
 /** The card fields — everything derivable from a fetched repo without changing it. */
 export interface RepoCard {
@@ -252,15 +249,6 @@ function recordLedger(
 
 // ── Git reads ───────────────────────────────────────────────────────────────
 
-/** Resolve a `.git`-relative path. NB `rev-parse --git-path` ALWAYS prints a
- *  path whether or not it exists — the question is answered by `stat`, never by
- *  the exit code. */
-async function gitPath(top: string, name: string): Promise<string | null> {
-  const r = await runGit(top, ["rev-parse", "--git-path", name]);
-  if (r.code !== 0 || !r.stdout) return null;
-  return path.isAbsolute(r.stdout) ? r.stdout : path.join(top, r.stdout);
-}
-
 /** When the repo last fetched — the mtime of `.git/FETCH_HEAD`. Null when the
  *  repo has never fetched (a local-only repo, a fresh `git init`). */
 async function lastFetchMs(top: string): Promise<number | null> {
@@ -271,115 +259,6 @@ async function lastFetchMs(top: string): Promise<number | null> {
   } catch {
     return null;
   }
-}
-
-export type Preflight =
-  | { kind: "clear" }
-  | { kind: "blocked"; reason: string; staleLock?: true; conflicts?: string[] }
-  | { kind: "transient"; reason: string };
-
-/**
- * The `.git` entries that say an operation is paused mid-way, each a reason to
- * leave the tree alone: a rebase (`rebase-merge`; `rebase-apply` is also
- * `git am`), a merge, a cherry-pick or a revert (`CHERRY_PICK_HEAD`,
- * `REVERT_HEAD`, `git revert --no-commit` included), a multi-commit cherry-pick
- * or revert paused after a conflict was resolved and committed (`sequencer`),
- * and a bisect (`BISECT_LOG`: the work tree is a commit bisect checked out, not
- * the branch). A commit in any of these concludes or corrupts the operation.
- * The last three were added for F37 (arch review 2026-11-16); before that a
- * tick in those states went on to commit, or to `paused` on bisect's detached
- * HEAD.
- */
-const IN_PROGRESS_GIT_ENTRIES = [
-  "rebase-merge",
-  "rebase-apply",
-  "MERGE_HEAD",
-  "CHERRY_PICK_HEAD",
-  "REVERT_HEAD",
-  "sequencer",
-  "BISECT_LOG",
-] as const;
-
-/** What clears each entry: the reason names the remedy, so a forgotten bisect
- *  or an abandoned `.git/sequencer` reads as something to do, not a marker
- *  name (F37 fix round 1). `sequencer` is a multi-commit cherry-pick or revert;
- *  `--quit` drops it and keeps the commits already made. */
-const IN_PROGRESS_REMEDY: Record<(typeof IN_PROGRESS_GIT_ENTRIES)[number], string> = {
-  "rebase-merge": "finish it with `git rebase --continue` or drop it with `git rebase --abort`",
-  "rebase-apply": "finish it with `git rebase --continue` (`git am --continue`) or drop it with `git rebase --abort` (`git am --abort`)",
-  MERGE_HEAD: "finish it with `git merge --continue` or drop it with `git merge --abort`",
-  CHERRY_PICK_HEAD: "finish it with `git cherry-pick --continue` or drop it with `git cherry-pick --abort`",
-  REVERT_HEAD: "finish it with `git revert --continue` or drop it with `git revert --abort`",
-  sequencer: "finish it with `git cherry-pick --continue` / `git revert --continue`, or leave it with `git cherry-pick --quit` / `git revert --quit`",
-  BISECT_LOG: "end the bisect with `git bisect reset`",
-};
-
-/**
- * Is a git operation already in progress? An in-progress rebase / merge /
- * cherry-pick / revert / bisect means a human is mid-something and the tree
- * must not be touched. An `index.lock` is judged by AGE: a young one is a live
- * concurrent git op (transient, retry next tick), an old one is a crash
- * leftover a human must clear — auto-removing it is exactly how two git
- * processes corrupt an index. A lock dated more than `INDEX_LOCK_STALE_MS` in
- * the FUTURE is blocked too: its age stays negative, so it read as `transient`
- * on every tick for as long as the clock stayed behind it.
- *
- * Repo-wide, never scoped to a nested wiki's subtree: a commit during any of
- * these states acts on the whole repo, whatever paths it stages.
- */
-async function preflight(top: string, now: number): Promise<Preflight> {
-  for (const name of IN_PROGRESS_GIT_ENTRIES) {
-    const p = await gitPath(top, name);
-    if (p && (await pathExists(p))) {
-      return { kind: "blocked", reason: `a git operation is in progress (${name}) — ${IN_PROGRESS_REMEDY[name]}` };
-    }
-  }
-  const lock = await gitPath(top, "index.lock");
-  if (lock && (await pathExists(lock))) {
-    let ageMs = 0;
-    try {
-      ageMs = now - (await stat(lock)).mtimeMs;
-    } catch {
-      ageMs = 0;
-    }
-    if (ageMs > INDEX_LOCK_STALE_MS) {
-      return {
-        kind: "blocked",
-        staleLock: true,
-        reason: `a stale .git/index.lock (${Math.round(ageMs / 60000)} min old) — remove it by hand once no git process is running`,
-      };
-    }
-    if (ageMs < -INDEX_LOCK_STALE_MS) {
-      return {
-        kind: "blocked",
-        staleLock: true,
-        reason: `a .git/index.lock dated ${Math.round(-ageMs / 60000)} min in the future — remove it by hand once no git process is running`,
-      };
-    }
-    return { kind: "transient", reason: "another git process holds .git/index.lock" };
-  }
-  return { kind: "clear" };
-}
-
-/**
- * The loop's whole "never touch this tree" check, shared with a committer that
- * runs outside the loop: {@link preflight}, then unmerged paths anywhere in the
- * repo (a stash-pop conflict leaves those and no `.git` marker). The daily
- * `wiki-committer` sweeper runs it on every tick, because its only other guard
- * is the in-memory ledger's `blocked` state, which a restart empties (F37, arch
- * review 2026-11-16). Takes no lock: it runs before any section, as the loop's
- * own pre-flight does.
- */
-export async function treeOperationBlock(top: string, now: number = Date.now()): Promise<Preflight> {
-  const pre = await preflight(top, now);
-  if (pre.kind !== "clear") return pre;
-  const conflicts = await conflictPaths(top);
-  if (conflicts.length > 0) return { kind: "blocked", reason: unmergedReason(conflicts), conflicts };
-  return pre;
-}
-
-function unmergedReason(paths: readonly string[]): string {
-  return `unmerged paths (${paths.slice(0, 5).join(", ")})`;
 }
 
 /** True when a rebase is actually in progress — the ONLY condition under which
@@ -622,13 +501,6 @@ interface LocalSectionOutcome {
    */
   holdReason?: string;
   actions: string[];
-}
-
-/** The unmerged paths anywhere in the repo: after a failed rebase (for the
- *  card), before the local section, and in {@link treeOperationBlock}. */
-async function conflictPaths(top: string): Promise<string[]> {
-  const entries = await listDirtyEntries(top);
-  return entries.filter((e) => isUnmergedStatus(e.xy)).map((e) => e.path);
 }
 
 /**

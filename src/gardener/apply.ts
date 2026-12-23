@@ -79,8 +79,11 @@ export type ApplyOutcome =
    * objection. Mapping it to `error` instead — what this did in its first cut —
    * lands the row terminal on a policy answer: no verb, no remedy, a draft burned
    * because two people clicked Approve at the same moment.
+   *
+   * `git: true`: no twin. The wiki's git waits for a person ({@link
+   * ApplyDeps.gitBlock}), and the row takes the same way back to `draft`.
    */
-  | { outcome: "collision"; reason: string }
+  | { outcome: "collision"; reason: string; git?: true }
   | { outcome: "error"; reason: string };
 
 export interface ApplyDeps {
@@ -144,6 +147,9 @@ export interface ApplyDeps {
    * and never committed. Absent ⇒ no check (tests without git).
    */
   hasUncommittedChanges?: (relPath: string) => Promise<boolean | null>;
+  /** Why the wiki's git repository takes no commit now (`wikiGitBlock`), or null.
+   *  Asked inside the write section, before anything is written. */
+  gitBlock?: () => Promise<string | null>;
   /** Where the apply records what muninn wrote, for pages added with no click. */
   pageHashes?: PageHashes;
 }
@@ -153,7 +159,7 @@ export interface PageHashes {
   /** The row's own page. False or a throw means the page must not be written. */
   own: (hash: string) => Promise<boolean>;
   /** Another page the wire stage links from. */
-  linked: (relPath: string, before: string, after: string) => Promise<void>;
+  linked: (relPath: string, before: string, after: string) => Promise<boolean>;
 }
 
 /**
@@ -410,10 +416,14 @@ export async function applyWikiProposal(
 
   // A holder, not a `let` — TS narrows a closure-assigned local to `null`.
   const tail: { commit?: () => Promise<CommitWikiResult | undefined> } = {};
-  const outcome = await runWikiWriteLocked(deps.wikiDir, "gardener-apply", () =>
-    applyInner(proposal, deps, (commit) => {
-      tail.commit = commit;
-    }),
+  const outcome = await runWikiWriteLocked(
+    deps.wikiDir,
+    "gardener-apply",
+    async () =>
+      (await gitRefusal(deps)) ??
+      (await applyInner(proposal, deps, (commit) => {
+        tail.commit = commit;
+      })),
   );
   if (tail.commit) {
     const committed = await tail.commit();
@@ -795,6 +805,8 @@ async function preflightGroupRows(
   rows: readonly WikiProposal[],
   deps: ApplyDeps,
 ): Promise<GroupRowOutcome | null> {
+  const git = await gitRefusal(deps);
+  if (git) return rows[0] ? { id: rows[0].id, targetPath: rows[0].targetPath, outcome: git } : null;
   const index = await deps.getWikiIndex();
   for (const row of rows) {
     const pre = await checkBeforeWrite(row, deps, index, { log: false });
@@ -818,6 +830,11 @@ function readonlyRefusalFor(deps: ApplyDeps, forPath: string): ApplyOutcome | nu
     return { outcome: "forbidden", reason: wikiReadonlyRootReason(deps.wikiDir) };
   }
   return null;
+}
+
+async function gitRefusal(deps: ApplyDeps): Promise<Extract<ApplyOutcome, { outcome: "collision" }> | null> {
+  const reason = (await deps.gitBlock?.()) ?? null;
+  return reason === null ? null : { outcome: "collision", reason, git: true };
 }
 
 /** Hand the commit closure to `applyWikiProposal`, which runs it after the
@@ -1219,17 +1236,31 @@ function logEntryFor(proposal: WikiProposal, now: number): string {
   return `## [${todayOslo(now)}] ${proposal.mode} | ${draftTitle(proposal)}\n- via ${logWriterFor(proposal)}, ${how}`;
 }
 
+/** Does the page hold uncommitted changes other than whole «See also» lines as
+ *  `wire.ts` adds them? Yes too when git cannot say. */
+async function hasOthersChanges(relPath: string, content: string, deps: ApplyDeps): Promise<boolean> {
+  if (!deps.hasUncommittedChanges || (await deps.hasUncommittedChanges(relPath)) === false) return false;
+  let ours = await committedPage(deps.wikiDir, relPath);
+  if (ours === null) return true;
+  for (const [, title] of content.matchAll(/^- \[\[([^[\]|\n]+)\]\]\r?$/gm)) ours = buildSeeAlsoEdit(ours, title!) ?? ours;
+  return ours !== content;
+}
+
 /** The pages a stopped run may have linked and not committed: the link is on disk
  *  (`wire.ts`'s own test) and not in the last commit. A link someone else wrote
- *  since counts too. They are committed whole, as after any apply. */
+ *  since counts too. They are committed whole, so a related page with other
+ *  changes is left to the person who made them. */
 async function linkedByStoppedRun(proposal: WikiProposal, deps: ApplyDeps): Promise<string[]> {
   const index = await deps.getWikiIndex();
   const link = `[[${draftTitle(proposal).trim()}]]`;
   const related = selectWirablePages(proposal.relatedPages, index, proposal.targetPath).map(({ page }) => page.relPath);
   const out: string[] = [];
   for (const rel of ["index.md", ...related]) {
-    if (!(await deps.readFile(path.join(deps.wikiDir, rel)))?.includes(link)) continue;
-    if (!(await committedPage(deps.wikiDir, rel))?.includes(link)) out.push(rel);
+    const content = await deps.readFile(path.join(deps.wikiDir, rel));
+    if (!content?.includes(link) || (await committedPage(deps.wikiDir, rel))?.includes(link)) continue;
+    if (rel !== "index.md" && (await hasOthersChanges(rel, content, deps))) {
+      log.info("Wiki-gardener wire: {relPath} has other uncommitted changes, so its link {link} is not committed", { relPath: rel, link });
+    } else out.push(rel);
   }
   return out;
 }
@@ -1349,11 +1380,17 @@ async function runWireStage(
       if (content === null) continue;
       const edited = buildSeeAlsoEdit(content, title);
       if (edited === null) continue; // already linked / nothing to do
+      let own = false;
       try {
-        await deps.pageHashes?.linked(relPath, sha256(content), sha256(edited));
+        own = (await deps.pageHashes?.linked(relPath, sha256(content), sha256(edited))) ?? false;
       } catch (err) {
         // The link still goes in; undo then reads the page as edited and refuses.
         log.warn("Wiki-gardener wire: page hash not updated for {relPath}: {error}", { relPath, error: errMsg(err) });
+      }
+      // A click is the person's own; with no click, nobody asked for their edit to be committed.
+      if (proposal.autoMeta && !own && (await hasOthersChanges(relPath, content, deps))) {
+        log.info("Wiki-gardener wire: no See-also [[{title}]] on {relPath}, which has uncommitted changes", { title, relPath });
+        continue;
       }
       await deps.writeFile(abs, edited);
       modified.add(relPath);

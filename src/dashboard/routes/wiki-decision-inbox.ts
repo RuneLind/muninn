@@ -26,7 +26,7 @@ import { parseQuestionPage, QUESTION_NOT_SURE } from "../../format/question.ts";
 import { unclosedCards } from "../../format/question-unclosed.ts";
 import { closeCardEdit, type CloseRuling } from "../../format/question-close.ts";
 import { defaultPageWriteIo, writeWikiPage } from "../../wiki/page-write.ts";
-import { commitWikiChange, pageHasUncommittedChanges } from "../../wiki/commit.ts";
+import { commitFailureFields, commitWikiChange, pageHasUncommittedChanges } from "../../wiki/commit.ts";
 import { heldBy, heldMessage, staleProposalStore } from "../../gardener/stale-proposals.ts";
 import { sha256, todayOslo } from "../../gardener/util.ts";
 import { postCollectionUpdate } from "../../wiki/reindex.ts";
@@ -339,7 +339,6 @@ function registerDecisionCloseRoute(app: Hono, config: Config, depsFor: () => De
     if (refusal) return c.json({ error: refusal, refused: true }, 409);
     if (result.outcome !== "written") return c.json({ error: result.outcome === "error" ? result.reason : "nothing was written" }, 500);
     const committed = result.commit?.committed ?? false;
-    const commitReason = result.commit?.reason ?? "error";
     // Rebuilt after the commit tail, as Apply does: the write's own refresh read an uncommitted page.
     await getWikiIndex({ root: entry.root, refresh: true }).catch(() => null);
     return c.json({
@@ -348,7 +347,7 @@ function registerDecisionCloseRoute(app: Hono, config: Config, depsFor: () => De
       decision,
       committed,
       // `uncommitted` (Done's shape): the commit failed, so the page carries edits no commit holds.
-      ...(committed ? {} : { commitReason, uncommitted: commitReason === "error" || commitReason === "not-default-branch" }),
+      ...commitFailureFields(result.commit ?? { committed: false }),
     });
   }
 }

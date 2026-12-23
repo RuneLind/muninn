@@ -57,7 +57,7 @@ function deps(over: Partial<ApprovalDeps> = {}): ApprovalDeps {
     getBots: () => [{ name: BOT, wikiDir: root, wikiAutoCommit: { push: false } } as BotConfig],
     readFactcheckMark: async () => null,
     saveOwnPageHash: async (id, hash) => (hashes.push(["own", id, hash]), true),
-    addLinkedPageHash: async (...args) => void hashes.push(["linked", ...args]),
+    addLinkedPageHash: async (...args) => hashes.push(["linked", ...args]) > 0,
     ...over,
   };
 }

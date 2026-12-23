@@ -1,3 +1,4 @@
+import { configure, reset as resetLogs, type LogRecord } from "@logtape/logtape";
 import { test, expect, describe, beforeEach, afterEach, spyOn } from "bun:test";
 import { Tracer } from "../../tracing/tracer.ts";
 import type { BotConfig } from "../../bots/config.ts";
@@ -2817,10 +2818,11 @@ describe("lint proposals — seeding and the group verbs", () => {
   // A commit that did not land is reported in Done's shape; the rows settle
   // exactly as they do after a commit that landed.
   describe("a group verb reports a commit that did not land", () => {
-    type Commit = { committed: boolean; reason?: "not-a-repo" | "not-default-branch" | "nothing-to-commit" | "error" };
+    type Commit = { committed: boolean; reason?: "not-a-repo" | "not-default-branch" | "git-operation" | "nothing-to-commit" | "error"; detail?: string };
     const CASES: Array<[string, Commit, Record<string, unknown>]> = [
       ["error", { committed: false, reason: "error" }, { commitReason: "error", uncommitted: true }],
       ["not-default-branch", { committed: false, reason: "not-default-branch" }, { commitReason: "not-default-branch", uncommitted: true }],
+      ["git-operation", { committed: false, reason: "git-operation", detail: "x" }, { commitReason: "git-operation", commitDetail: "x", uncommitted: true }],
       ["nothing-to-commit", { committed: false, reason: "nothing-to-commit" }, { commitReason: "nothing-to-commit", uncommitted: false }],
       ["committed", { committed: true }, {}],
     ];
@@ -3747,6 +3749,38 @@ describe("lint proposals — seeding and the group verbs", () => {
       expect(await res.json()).toMatchObject({ outcome: "conflict", applied: [] });
       expect(await clean()).toBe(true);
       expect(statusesOf(store)).toEqual(["approved", "approved"]);
+    });
+
+    test.each(["answers false", "throws"])("a renewal still on its way when the verb finishes, which then %s, is not reported as a lost lease", async (how) => {
+      const store = groupStore(await gitWiki());
+      let answer!: () => void;
+      const released = new Promise<void>((r) => (answer = r));
+      let asked!: () => void;
+      const renewing = new Promise<void>((r) => (asked = r));
+      const records: LogRecord[] = [];
+      await configure({ sinks: { capture: (r: LogRecord) => records.push(r) }, loggers: [{ category: ["muninn"], sinks: ["capture"], lowestLevel: "debug" }], reset: true });
+      try {
+        registerWikiGardenerRoutes(app, deps({
+          ...store.deps,
+          groupLeaseRenewMs: 5,
+          renewGroupLease: async () => {
+            asked();
+            await released;
+            if (how === "throws") throw new Error("gone");
+            return false;
+          },
+          applyProposalGroup: (async (rows, applyDeps, opts) => {
+            await renewing;
+            return applyWikiProposalGroup(rows, applyDeps, opts);
+          }) as typeof applyWikiProposalGroup,
+        }));
+        expect((await app.request(ACCEPT, JSON_POST)).status).toBe(200);
+        answer();
+        await Bun.sleep(10);
+      } finally {
+        await resetLogs();
+      }
+      expect(records.map((r) => r.rawMessage.toString()).filter((m) => /lost its lease|renewal failed/.test(m))).toEqual([]);
     });
 
     test("D4 a log append that throws (log.md 0444): Dismiss settles and rejects nothing, commits nothing; the next Accept logs the page once", async () => {

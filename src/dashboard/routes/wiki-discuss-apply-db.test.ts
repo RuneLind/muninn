@@ -18,6 +18,7 @@ import { setupTestDb } from "../../test/setup-db.ts";
 import type { Config } from "../../config.ts";
 import { __resetWikiRegistryForTest, __setWikiRegistryForTest } from "../../wiki/registry-memo.ts";
 import { __resetWikiCacheForTest } from "../../wiki/store.ts";
+import { openConflict, unmerged } from "../../test/git-conflict.ts";
 import { testTempDir } from "../../test/temp-dir.ts";
 import { commitWikiChange, type CommitWikiResult } from "../../wiki/commit.ts";
 import { __setStaleProposalStoreForTest, dbStaleProposalStore } from "../../gardener/stale-proposals.ts";
@@ -416,6 +417,20 @@ describe("apply", () => {
     });
     expect((await post(p)).status).toBe(503);
     expect(await pageText()).toBe(PAGE);
+  });
+
+  test("while git waits for a person: 409 says for what, nothing written", async () => {
+    await Bun.write(path.join(root, "aside.md"), "# Aside\n");
+    git("add", "aside.md");
+    git("commit", "-q", "-m", "aside");
+    await openConflict(root, "aside.md", "stash pop");
+    __resetWikiCacheForTest();
+    const { id } = await turnWith(edit(OLD, NEW));
+    const res = await post(await previewed(id));
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ locked: true, error: expect.stringMatching(/^The wiki's git repository waits for a person: unmerged paths \(aside\.md\)/) });
+    expect(await pageText()).toBe(PAGE);
+    expect(await unmerged(root)).not.toBe("");
   });
 
   test("a page with uncommitted changes: 409 dirty, nothing written", async () => {

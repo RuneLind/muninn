@@ -38,11 +38,11 @@ const REINDEX_RETRY_MS = 60_000;
 const BEGUN = ". An undo has already begun, so some links to the page may be gone";
 
 export interface UndoDeps {
-  apply: Pick<ApplyDeps, "wikiDir" | "now" | "readFile" | "writeFile" | "refreshIndex" | "commit" | "hasUncommittedChanges" | "reindexCollections">;
+  apply: Pick<ApplyDeps, "wikiDir" | "now" | "readFile" | "writeFile" | "refreshIndex" | "commit" | "hasUncommittedChanges" | "gitBlock" | "reindexCollections">;
   getRow: (id: string) => Promise<WikiProposal | null>;
   saveUndo: (id: string, undo: AutoUndo) => Promise<boolean>;
   finishUndo: (id: string, finishedAt: number) => Promise<boolean>;
-  addLinkedPageHash: (scope: string, relPath: string, before: string, after: string) => Promise<void>;
+  addLinkedPageHash: (scope: string, relPath: string, before: string, after: string) => Promise<unknown>;
   removeFile?: (absPath: string) => Promise<void>;
   freshIndex?: () => Promise<WikiIndex | null>;
   reindex?: (collection: string) => void;
@@ -56,8 +56,9 @@ export type UndoOutcome =
   | { outcome: "readonly" | "not-auto" | "too-old" | "gone" | "edited"; reason: string; commit?: CommitWikiResult }
   /** What undo would leave behind is not certain, so a person does it. */
   | { outcome: "by-hand"; reason: string; pages: string[] }
-  /** Someone's uncommitted changes would go into undo's commit. */
-  | { outcome: "busy"; reason: string; pages: string[] };
+  /** Someone's uncommitted changes would go into undo's commit. `git`: none, but
+   *  the wiki's git waits for a person, and no wait of ours ends that. */
+  | { outcome: "busy"; reason: string; pages: string[]; git?: true };
 
 type Section =
   | Exclude<UndoOutcome, { outcome: "undone" }>
@@ -91,7 +92,7 @@ export async function undoAutoAdd(id: string, deps: UndoDeps): Promise<UndoOutco
   let result: Section;
   for (let i = 1; ; i++) {
     result = await runWikiWriteLocked(wikiDir, "gardener-undo", () => undoInner(id, deps));
-    if (result.outcome !== "busy" || i === BUSY_TRIES) break;
+    if (result.outcome !== "busy" || result.git || i === BUSY_TRIES) break;
     // Outside the section: the commit it waits for can need the write queue.
     await sleep(BUSY_WAIT_MS);
   }
@@ -183,6 +184,8 @@ async function undoInner(id: string, deps: UndoDeps): Promise<Section> {
 
   let begun = auto.undo !== undefined;
   const refuse = (r: Extract<Section, { reason: string }>): Section => (begun ? { ...r, reason: r.reason + BEGUN } : r);
+  const gitBlock = await deps.apply.gitBlock?.();
+  if (gitBlock) return refuse({ outcome: "busy", reason: gitBlock, pages: [], git: true });
   const busy = await uncommitted(edits, deps);
   if (busy.length > 0) return refuse(busyOutcome(busy));
 

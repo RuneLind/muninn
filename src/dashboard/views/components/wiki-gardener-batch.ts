@@ -148,16 +148,17 @@ export function batchStopReason(r: { status: number; outcome: string; error: str
 export const UNCOMMITTED_NOTE =
   "Written and logged, but the commit failed: the page has uncommitted edits, so commit it by hand.";
 
-/** {@link UNCOMMITTED_NOTE} for an answer carrying `uncommitted: true`, else
- *  null: `nothing-to-commit` and `not-a-repo` show nothing. */
-export function uncommittedNote(data: { commitReason?: unknown; uncommitted?: unknown }): string | null {
-  return data.uncommitted === true ? UNCOMMITTED_NOTE : null;
+/** {@link UNCOMMITTED_NOTE}, or what git waits for (`commitDetail`), for an answer
+ *  carrying `uncommitted: true`, else null: `nothing-to-commit` and `not-a-repo` show nothing. */
+export function uncommittedNote(data: { commitReason?: unknown; commitDetail?: unknown; uncommitted?: unknown }): string | null {
+  if (data.uncommitted !== true) return null;
+  return typeof data.commitDetail === "string" ? `Written and logged, but not committed: ${data.commitDetail}.` : UNCOMMITTED_NOTE;
 }
 
 /** A card's note for one verb's answer: `base` (the error, or another note the
  *  caller has) with the uncommitted warning after it; null leaves the note as
  *  is. The single click, the batch and the group card all compose through it. */
-export function answerCardNote(base: string | null, data: { commitReason?: unknown; uncommitted?: unknown }): string | null {
+export function answerCardNote(base: string | null, data: { commitReason?: unknown; commitDetail?: unknown; uncommitted?: unknown }): string | null {
   const warning = uncommittedNote(data);
   if (base && warning) return base + ". " + warning;
   return base ?? warning;

@@ -566,7 +566,7 @@ describe("applyWikiProposal", () => {
           calls.push({ rel: TARGET, after, disk: await onDisk(TARGET) });
           return own();
         },
-        linked: async (rel, before, after) => void calls.push({ rel, before, after, disk: await onDisk(rel) }),
+        linked: async (rel, before, after) => calls.push({ rel, before, after, disk: await onDisk(rel) }) > 0,
       };
       return { calls, pageHashes };
     }
@@ -987,6 +987,16 @@ describe("applyWikiProposalGroup", () => {
     expect(order.filter((o) => o === "other-writer")).toHaveLength(1);
     expect(await readFile(path.join(wikiDir, PAGE_A), "utf8")).toContain("series: prov");
     expect(await readFile(path.join(wikiDir, PAGE_B), "utf8")).toContain("series: prov");
+  });
+
+  test("a wiki whose git waits for a person: the group stops before any page is written", async () => {
+    const rows = [lintRow("r1", PAGE_A, pageBody("A")), lintRow("r2", PAGE_B, pageBody("B"))];
+    const committed: string[][] = [];
+    const res = await applyWikiProposalGroup(rows, deps({ gitBlock: async () => "waits", commit: async (paths) => void committed.push(paths) }));
+    expect(res.stoppedAt).toEqual({ id: "r1", targetPath: PAGE_A, outcome: { outcome: "collision", reason: "waits", git: true } });
+    expect(res.results).toHaveLength(1);
+    expect(await readFile(path.join(wikiDir, PAGE_A), "utf8")).toBe(pageBody("A"));
+    expect(committed).toEqual([]);
   });
 
   test("an UNREADABLE log.md is left intact by the group entry (finding 21)", async () => {

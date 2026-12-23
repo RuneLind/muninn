@@ -8,6 +8,7 @@
  * restart left half done is finished by the next capture; nothing runs at boot.
  */
 import type { BotConfig } from "../bots/config.ts";
+import path from "node:path";
 import { getSummaryFactcheckMark } from "../db/summary-factchecks.ts";
 import {
   addAutoPageHash,
@@ -24,11 +25,13 @@ import {
 } from "../db/wiki-proposals.ts";
 import { getLog } from "../logging.ts";
 import { docIdFromUrl, normalizeUrl } from "../wiki/ingest-backlog.ts";
-import { getWikiIndex, wikiPageStem, type WikiIndex } from "../wiki/store.ts";
+import { getWikiIndex, parseFrontmatter, wikiPageStem, type WikiIndex } from "../wiki/store.ts";
 import { draftTitle } from "./apply.ts";
+import { unusualDraft } from "./auto-add-rules.ts";
 import { runApproval, type ApprovalDeps } from "./approve.ts";
 import { isHttpUrl } from "./draft.ts";
 import { titleLinkGoes } from "./undo.ts";
+import { linksTo } from "./unlink.ts";
 
 const log = getLog("gardener", "auto-add");
 
@@ -119,7 +122,10 @@ async function finishStranded(bot: BotConfig, deps: AutoAddDeps): Promise<void> 
     if (hashes.length === 0) {
       if (await deps.release(row.id, addedAt, "Muninn stopped before it added the page", deps.now())) await addDraft(bot, row.id, deps);
     } else {
-      await settle(row, addedAt, await finish(bot, row, addedAt, deps), deps);
+      const result = await finish(bot, row, addedAt, deps);
+      // Kept as claimed, with its hashes: a later capture finishes it.
+      if ("git" in result && result.git) log.warn("{path} stays half done: {reason}", { botName: bot.name, path: row.targetPath, reason: result.reason });
+      else await settle(row, addedAt, result, deps);
     }
   }
 }
@@ -182,6 +188,9 @@ async function holdReason(bot: BotConfig, row: WikiProposal, deps: AutoAddDeps):
     return "Another draft for the same page is waiting";
   }
 
+  const unusual = unusualDraft(row);
+  if (unusual) return unusual;
+
   // What follows are pages undo would refuse to take out again.
   const title = draftTitle(row);
   if (!titleLinkGoes(title, row.targetPath, () => row.targetPath)) return "A link to a page with this title could not be undone";
@@ -194,7 +203,25 @@ async function holdReason(bot: BotConfig, row: WikiProposal, deps: AutoAddDeps):
   if (!index) return "The wiki could not be read";
   const names = new Set([title, wikiPageStem(row.targetPath)].map(nameKey));
   const holder = index.pages.find((p) => [p.name, p.title, ...p.aliases].some((n) => names.has(nameKey(n))));
-  return holder ? `${holder.relPath} already uses the name of this page` : null;
+  if (holder) return `${holder.relPath} already uses the name of this page`;
+  const waiting = await pageWaitingFor(row, bot.wikiDir!, index);
+  return waiting && `${waiting} already links to a page with this name, which did not exist until now`;
+}
+
+/** A page with a link that leads nowhere today and would lead to the new page. */
+async function pageWaitingFor(row: WikiProposal, wikiDir: string, index: WikiIndex): Promise<string | null> {
+  const target = row.targetPath;
+  const aliases = [parseFrontmatter(row.draft).aliases ?? []].flat();
+  // As the wiki's index would register and look them up.
+  const key = (name: string) => name.trim().toLowerCase();
+  const names = new Set([draftTitle(row), wikiPageStem(target), ...aliases, target, target.replace(/\.mdx?$/, "")].map(key));
+  const resolve = (name: string) => index.resolve(name)?.relPath ?? (names.has(key(name)) ? target : undefined);
+  const pages = [...index.pages, ...(index.shadowed ?? [])].map((p) => p.relPath).filter((p) => /\.mdx?$/.test(p) && p !== "log.md");
+  for (const relPath of pages) {
+    const text = await Bun.file(path.join(wikiDir, relPath)).text().catch(() => "");
+    if (linksTo(text, { relPath, target, resolve })) return relPath;
+  }
+  return null;
 }
 
 /**

@@ -24,6 +24,8 @@
  *    `push`. No clean/checkout/restore/stash/reset, ever.
  *  - Commit only on the repo's DEFAULT branch — a feature-branch checkout is left
  *    for the later sweeper to pick up.
+ *  - No commit while a merge, rebase, cherry-pick or conflict waits for a person
+ *    (`treeOperationBlock`): staging would mark the conflict as resolved.
  *  - The COMMIT is awaited (local + fast — after this resolves the tree is clean).
  *    The PUSH is a network op: it is dispatched onto the SAME per-toplevel queue
  *    (so it never interleaves a subsequent commit) but is NOT awaited by the
@@ -89,18 +91,24 @@ export interface CommitWikiOpts {
  */
 export interface CommitWikiResult {
   committed: boolean;
-  reason?: "not-a-repo" | "not-default-branch" | "nothing-to-commit" | "error";
+  reason?: "not-a-repo" | "not-default-branch" | "git-operation" | "nothing-to-commit" | "error";
+  /** With `git-operation`: what git waits for and how to end it. */
+  detail?: string;
 }
 
 /** Done's shape for an answer sent after a commit that did not land: `{}` when
- *  it landed or none was attempted (`undefined`). `uncommitted` marks the two
+ *  it landed or none was attempted (`undefined`). `uncommitted` marks the three
  *  reasons that leave the written page with edits no commit holds. */
 export function commitFailureFields(
   result: CommitWikiResult | undefined,
-): { commitReason?: NonNullable<CommitWikiResult["reason"]>; uncommitted?: boolean } {
+): { commitReason?: NonNullable<CommitWikiResult["reason"]>; commitDetail?: string; uncommitted?: boolean } {
   if (!result || result.committed) return {};
   const commitReason = result.reason ?? "error";
-  return { commitReason, uncommitted: commitReason === "error" || commitReason === "not-default-branch" };
+  return {
+    commitReason,
+    ...(result.detail ? { commitDetail: result.detail } : {}),
+    uncommitted: commitReason === "error" || commitReason === "not-default-branch" || commitReason === "git-operation",
+  };
 }
 
 /** Result of one git invocation. */
@@ -422,6 +430,13 @@ async function commitInner(
     );
     return { committed: false, reason: "not-default-branch" };
   }
+  // Before anything is staged: `git add` marks a conflict as resolved, and after
+  // a conflicted `git stash pop` the commit would even land.
+  const block = await treeOperationBlock(top);
+  if (block.kind === "blocked") {
+    log.warn("Wiki commit skipped in {top}: {reason}", { top, reason: block.reason });
+    return { committed: false, reason: "git-operation", detail: block.reason };
+  }
 
   // Translate wiki-relative → repo-relative for staging. `git rev-parse` returns
   // a canonicalized toplevel (symlinks resolved — e.g. macOS /tmp → /private/tmp),
@@ -681,6 +696,157 @@ export async function listDirtyEntries(
   return parsePorcelainZWithStatus(r.stdout).filter(
     (e) => !isWikiWriteArtifact(path.basename(e.path)),
   );
+}
+
+// ── Is git waiting for a person? ──────────────────────────────────────────────
+//
+// Shared by every commit here, the repo-sync loop and the daily sweeper.
+
+/** An `index.lock` younger than this is a LIVE concurrent git op (a `git status`
+ *  from a shell, an editor's git integration) — reported transient, retried next
+ *  tick. Older than this and it is a crashed process's leftover, which only a
+ *  human should remove. */
+export const INDEX_LOCK_STALE_MS = 3 * 60 * 1000;
+
+/** Resolve a `.git`-relative path. NB `rev-parse --git-path` ALWAYS prints a
+ *  path whether or not it exists — the question is answered by `stat`, never by
+ *  the exit code. */
+export async function gitPath(top: string, name: string): Promise<string | null> {
+  const r = await git(top, ["rev-parse", "--git-path", name]);
+  if (r.code !== 0 || !r.stdout) return null;
+  return path.isAbsolute(r.stdout) ? r.stdout : path.join(top, r.stdout);
+}
+
+export type Preflight =
+  | { kind: "clear" }
+  | { kind: "blocked"; reason: string; staleLock?: true; conflicts?: string[] }
+  | { kind: "transient"; reason: string };
+
+/**
+ * The `.git` entries that say an operation is paused mid-way, each a reason to
+ * leave the tree alone: a rebase (`rebase-merge`; `rebase-apply` is also
+ * `git am`), a merge, a cherry-pick or a revert (`CHERRY_PICK_HEAD`,
+ * `REVERT_HEAD`, `git revert --no-commit` included), a multi-commit cherry-pick
+ * or revert paused after a conflict was resolved and committed (`sequencer`),
+ * and a bisect (`BISECT_LOG`: the work tree is a commit bisect checked out, not
+ * the branch). A commit in any of these concludes or corrupts the operation.
+ * The last three were added for F37 (arch review 2026-11-16); before that a
+ * tick in those states went on to commit, or to `paused` on bisect's detached
+ * HEAD.
+ */
+const IN_PROGRESS_GIT_ENTRIES = [
+  "rebase-merge",
+  "rebase-apply",
+  "MERGE_HEAD",
+  "CHERRY_PICK_HEAD",
+  "REVERT_HEAD",
+  "sequencer",
+  "BISECT_LOG",
+] as const;
+
+/** What clears each entry: the reason names the remedy, so a forgotten bisect
+ *  or an abandoned `.git/sequencer` reads as something to do, not a marker
+ *  name (F37 fix round 1). `sequencer` is a multi-commit cherry-pick or revert;
+ *  `--quit` drops it and keeps the commits already made. */
+const IN_PROGRESS_REMEDY: Record<(typeof IN_PROGRESS_GIT_ENTRIES)[number], string> = {
+  "rebase-merge": "finish it with `git rebase --continue` or drop it with `git rebase --abort`",
+  "rebase-apply": "finish it with `git rebase --continue` (`git am --continue`) or drop it with `git rebase --abort` (`git am --abort`)",
+  MERGE_HEAD: "finish it with `git merge --continue` or drop it with `git merge --abort`",
+  CHERRY_PICK_HEAD: "finish it with `git cherry-pick --continue` or drop it with `git cherry-pick --abort`",
+  REVERT_HEAD: "finish it with `git revert --continue` or drop it with `git revert --abort`",
+  sequencer: "finish it with `git cherry-pick --continue` / `git revert --continue`, or leave it with `git cherry-pick --quit` / `git revert --quit`",
+  BISECT_LOG: "end the bisect with `git bisect reset`",
+};
+
+/**
+ * Is a git operation already in progress? An in-progress rebase / merge /
+ * cherry-pick / revert / bisect means a human is mid-something and the tree
+ * must not be touched. An `index.lock` is judged by AGE: a young one is a live
+ * concurrent git op (transient, retry next tick), an old one is a crash
+ * leftover a human must clear — auto-removing it is exactly how two git
+ * processes corrupt an index. A lock dated more than `INDEX_LOCK_STALE_MS` in
+ * the FUTURE is blocked too: its age stays negative, so it read as `transient`
+ * on every tick for as long as the clock stayed behind it.
+ *
+ * Repo-wide, never scoped to a nested wiki's subtree: a commit during any of
+ * these states acts on the whole repo, whatever paths it stages.
+ */
+export async function preflight(top: string, now: number): Promise<Preflight> {
+  for (const name of IN_PROGRESS_GIT_ENTRIES) {
+    const p = await gitPath(top, name);
+    if (p && (await pathExists(p))) {
+      return { kind: "blocked", reason: `a git operation is in progress (${name}) — ${IN_PROGRESS_REMEDY[name]}` };
+    }
+  }
+  const lock = await gitPath(top, "index.lock");
+  if (lock && (await pathExists(lock))) {
+    let ageMs = 0;
+    try {
+      ageMs = now - (await stat(lock)).mtimeMs;
+    } catch {
+      ageMs = 0;
+    }
+    if (ageMs > INDEX_LOCK_STALE_MS) {
+      return {
+        kind: "blocked",
+        staleLock: true,
+        reason: `a stale .git/index.lock (${Math.round(ageMs / 60000)} min old) — remove it by hand once no git process is running`,
+      };
+    }
+    if (ageMs < -INDEX_LOCK_STALE_MS) {
+      return {
+        kind: "blocked",
+        staleLock: true,
+        reason: `a .git/index.lock dated ${Math.round(-ageMs / 60000)} min in the future — remove it by hand once no git process is running`,
+      };
+    }
+    return { kind: "transient", reason: "another git process holds .git/index.lock" };
+  }
+  return { kind: "clear" };
+}
+
+/**
+ * The loop's whole "never touch this tree" check, shared with a committer that
+ * runs outside the loop: {@link preflight}, then unmerged paths anywhere in the
+ * repo (a stash-pop conflict leaves those and no `.git` marker). The daily
+ * `wiki-committer` sweeper runs it on every tick, because its only other guard
+ * is the in-memory ledger's `blocked` state, which a restart empties (F37, arch
+ * review 2026-11-16). Takes no lock: it runs before any section, as the loop's
+ * own pre-flight does.
+ */
+export async function treeOperationBlock(top: string, now: number = Date.now()): Promise<Preflight> {
+  const pre = await preflight(top, now);
+  if (pre.kind !== "clear") return pre;
+  const conflicts = await conflictPaths(top);
+  if (conflicts.length > 0) return { kind: "blocked", reason: unmergedReason(conflicts), conflicts };
+  return pre;
+}
+
+export function unmergedReason(paths: readonly string[]): string {
+  return `unmerged paths (${paths.slice(0, 5).join(", ")})`;
+}
+
+/** The unmerged paths anywhere in the repo: after a failed rebase (for the
+ *  card), before the local section, and in {@link treeOperationBlock}. */
+export async function conflictPaths(top: string): Promise<string[]> {
+  const entries = await listDirtyEntries(top);
+  return entries.filter((e) => isUnmergedStatus(e.xy)).map((e) => e.path);
+}
+
+/** True for a porcelain status that means "unmerged / conflicted". */
+export function isUnmergedStatus(xy: string): boolean {
+  return xy.includes("U") || xy === "AA" || xy === "DD";
+}
+
+/** Why nothing may be written and committed in this wiki now, for a person to
+ *  read; null when it may. Only a `blocked` tree counts: a young `index.lock` is
+ *  gone in a moment, and the commit waits for it. Ask it inside the wiki's write
+ *  section: outside it, the sync loop's own rebase reads as a person's. */
+export async function wikiGitBlock(wikiDir: string): Promise<string | null> {
+  const top = await gitToplevel(wikiDir);
+  if (!top) return null;
+  const block = await treeOperationBlock(top);
+  return block.kind === "blocked" ? `The wiki's git repository waits for a person: ${block.reason}` : null;
 }
 
 /**

@@ -57,7 +57,7 @@ import {
   WIKI_READONLY_REASON,
   wikiReadonlyRootReason,
 } from "./readonly.ts";
-import type { CommitWikiResult } from "./commit.ts";
+import { wikiGitBlock, type CommitWikiResult } from "./commit.ts";
 import { getLog } from "../logging.ts";
 
 const log = getLog("wiki", "page-write");
@@ -78,8 +78,11 @@ export type PageWriteOutcome =
    * claude-usage's `wiki-stamp` CLI is the other holder (see `lockfile.ts`).
    * Its own variant rather than `error` because nothing failed and nothing was
    * written: the caller retries, and the route answers 409 like `stale`.
+   *
+   * `git: true`: no process holds it. A merge, rebase or conflict in the wiki's
+   * repo waits for a person, so the commit could not land; `reason` says how to end it.
    */
-  | { outcome: "locked"; reason: string }
+  | { outcome: "locked"; reason: string; git?: true }
   | { outcome: "error"; reason: string };
 
 export interface PageWriteCommonOptions {
@@ -362,6 +365,9 @@ export async function writeWikiPage(
   /** Steps 2–5 themselves. Split out only so the two locks above read as a
    *  prologue; the body is unchanged from when it was the callback. */
   async function writeSection(): Promise<PageWriteOutcome> {
+    // Only a write that commits is refused: the commit would be, with the page already changed.
+    const gitBlock = opts.commit ? await wikiGitBlock(wikiDir) : null;
+    if (gitBlock) return { outcome: "locked", reason: gitBlock, git: true };
     const current = await opts.readFile(absTarget);
     if (current === null) return { outcome: "stale", reason: PAGE_GONE_REASON };
     if (!baseHash || sha256(current) !== baseHash) {

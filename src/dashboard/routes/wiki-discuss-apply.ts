@@ -44,7 +44,7 @@ import { heldBy, heldMessage, staleProposalStore } from "../../gardener/stale-pr
 import { sha256, todayOslo } from "../../utils/date-hash.ts";
 import { readWikiAgentRules, wikiAgentRulesRefusal } from "../../wiki/discuss-agent.ts";
 import { resolveDiscussEdit, type DiscussEditPlan } from "../../wiki/discuss-apply.ts";
-import { commitWikiChange, pageHasUncommittedChanges, type CommitWikiResult } from "../../wiki/commit.ts";
+import { commitFailureFields, commitWikiChange, pageHasUncommittedChanges, type CommitWikiResult } from "../../wiki/commit.ts";
 import { checkPageText, pageTextFiles, type LintFinding } from "../../wiki/lint.ts";
 import { pageWriteConfined, writeWikiPage } from "../../wiki/page-write.ts";
 import { isReadonlyWikiRoot } from "../../wiki/readonly.ts";
@@ -321,21 +321,20 @@ export function registerWikiDiscussApplyRoute(app: Hono, config: Config, guards:
     }
     if (result.outcome === "forbidden") return c.json({ error: result.reason, readonly: true }, 403);
     if (result.outcome === "stale") return c.json({ error: result.reason, stale: true }, 409);
-    if (result.outcome === "locked") return c.json({ error: `A session is writing to this wiki: ${result.reason}. Try again in a moment.`, locked: true }, 409);
+    if (result.outcome === "locked") return c.json({ error: result.git ? result.reason : `A session is writing to this wiki: ${result.reason}. Try again in a moment.`, locked: true }, 409);
     if (dirty) return c.json({ error: dirty, dirty: true }, 409);
     // Set inside `transform`, a closure tsc does not follow.
     const refused = refusal as Refusal | null;
     if (refused) return c.json({ error: refused.reason, refused: true, code: refused.code }, 409);
     if (result.outcome !== "written" || written === null) return c.json({ error: result.outcome === "error" ? result.reason : "nothing was written" }, 500);
     const committed = result.commit?.committed ?? false;
-    const commitReason = result.commit?.reason ?? "error";
     await getWikiIndex({ root: entry.root, refresh: true }).catch(() => null);
     log.info("discuss edit applied on {wiki} {relPath}", { wiki: entry.name, relPath: target.relPath, turnId: turn.id, seq: turn.seq, committed });
     return c.json({
       ok: true,
       page: target.relPath,
       committed,
-      ...(committed ? {} : { commitReason, uncommitted: commitReason === "error" || commitReason === "not-default-branch" }),
+      ...commitFailureFields(result.commit ?? { committed: false }),
     });
   }
 }

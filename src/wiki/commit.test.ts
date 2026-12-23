@@ -19,6 +19,7 @@ import { existsSync } from "node:fs";
 import { isWikiWriteArtifact, WIKI_LOCK_BASENAME, WORK_MAP_EARLIER_TMP_PREFIX } from "./lockfile.ts";
 import { workMapTmpPath } from "./work-map/write.ts";
 import { testTempDir } from "../test/temp-dir.ts";
+import { CONFLICT_KINDS, openConflict, unmerged } from "../test/git-conflict.ts";
 
 /**
  * A barrier over the async-push seam: `onPushSettled` resolves `done`, so a test
@@ -132,6 +133,41 @@ describe("commitWikiChange", () => {
     // The written file survives on disk, uncommitted.
     expect(await Bun.file(file).text()).toBe("# Y\n");
     expect((await git(repo, ["status", "--porcelain"])).out).toContain("data/");
+  });
+
+  test.each([...CONFLICT_KINDS])("a %s in conflict anywhere in the repo is left as it is: nothing is staged or committed", async (kind) => {
+    const { repo, wikiDir } = await makeRepo(base);
+    await openConflict(repo, "README.md", kind);
+    const before = [await unmerged(repo), (await git(repo, ["rev-parse", "HEAD"])).out];
+    expect(before[0]).not.toBe("");
+    await writeFile(path.join(wikiDir, "concepts", "X.md"), "# X\n");
+
+    const result = await commitWikiChange(wikiDir, ["concepts/X.md"], "[gardener] apply: concepts/X.md", { push: false });
+
+    // A rebase stands on no branch, so the branch check answers first.
+    if (kind === "rebase") expect(result).toEqual({ committed: false, reason: "not-default-branch" });
+    else expect(result).toEqual({ committed: false, reason: "git-operation", detail: expect.stringMatching(kind === "stash pop" ? /unmerged paths \(README\.md\)/ : new RegExp(`git ${kind} --abort`)) });
+    expect([await unmerged(repo), (await git(repo, ["rev-parse", "HEAD"])).out]).toEqual(before);
+    expect((await git(repo, ["diff", "--cached", "--name-only", "--diff-filter=A"])).out).toBe("");
+  });
+
+  test("a young index.lock is waited for, a stale one is reported", async () => {
+    const { repo, wikiDir } = await makeRepo(base);
+    const lock = path.join(repo, ".git", "index.lock");
+    await writeFile(path.join(wikiDir, "concepts", "X.md"), "# X\n");
+    await writeFile(lock, "");
+    const committing = commitWikiChange(wikiDir, ["concepts/X.md"], "x", { push: false });
+    await Bun.sleep(400);
+    await rm(lock);
+    expect(await committing).toEqual({ committed: true });
+
+    await writeFile(path.join(wikiDir, "concepts", "X.md"), "# X2\n");
+    await writeFile(lock, "");
+    await utimes(lock, 0, 0);
+    expect(await commitWikiChange(wikiDir, ["concepts/X.md"], "x", { push: false })).toEqual({
+      committed: false, reason: "git-operation", detail: expect.stringContaining("stale .git/index.lock"),
+    });
+    expect(existsSync(lock)).toBe(true);
   });
 
   test("returns a truthful result — committed on success, reasoned skips", async () => {

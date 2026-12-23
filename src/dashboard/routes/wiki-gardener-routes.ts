@@ -3751,14 +3751,18 @@ async function holdGroupLease(
 ): Promise<GroupLease | null> {
   const token = await deps.claimGroupLease(wikiName, groupKey, verb);
   if (!token) return null;
+  // A renewal still on its way at the release answers false: nothing was lost.
+  let released = false;
   const timer = setInterval(() => {
     deps.renewGroupLease(wikiName, groupKey, token).then(
       (held) => {
-        if (held) return;
+        if (held || released) return;
         clearInterval(timer);
         log.error("Lint group {group}: the {verb} lost its lease while running", { group: groupKey, verb });
       },
-      (err) => log.warn("Lint group {group}: lease renewal failed: {error}", { group: groupKey, error: err instanceof Error ? err.message : String(err) }),
+      (err) => {
+        if (!released) log.warn("Lint group {group}: lease renewal failed: {error}", { group: groupKey, error: err instanceof Error ? err.message : String(err) });
+      },
     );
   }, deps.groupLeaseRenewMs ?? GROUP_LEASE_RENEW_MS);
   timer.unref?.();
@@ -3766,6 +3770,7 @@ async function holdGroupLease(
     ref: { scope: wikiName, groupKey, token },
     held: () => deps.groupLeaseHeld(wikiName, groupKey, token),
     release: async () => {
+      released = true;
       clearInterval(timer);
       try {
         await deps.releaseGroupLease(wikiName, groupKey, token);

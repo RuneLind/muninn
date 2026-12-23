@@ -14,7 +14,7 @@ import type { BotConfig } from "../bots/config.ts";
 import { isMissingTableError } from "../db/summary-factchecks.ts";
 import type { WikiProposal } from "../db/wiki-proposals.ts";
 import { getLog } from "../logging.ts";
-import { commitWikiChange, pageHasUncommittedChanges, type CommitWikiResult } from "../wiki/commit.ts";
+import { commitWikiChange, pageHasUncommittedChanges, wikiGitBlock, type CommitWikiResult } from "../wiki/commit.ts";
 import { isReadonlyWikiRoot, wikiReadonlyRootReason } from "../wiki/readonly.ts";
 import { getWikiRegistry } from "../wiki/registry-memo.ts";
 import { findWiki } from "../wiki/registry.ts";
@@ -100,6 +100,7 @@ export function applyDepsFor(
     reindex: triggerReindex,
     commit: (paths, message, deletions) => commitWikiChange(wikiDir, paths, message, { push, deletions }),
     hasUncommittedChanges: (relPath) => pageHasUncommittedChanges(wikiDir, relPath),
+    gitBlock: () => wikiGitBlock(wikiDir),
   };
 }
 
@@ -139,7 +140,7 @@ export interface ApprovalDeps {
   readFactcheckMark: (collection: string, docId: string) => Promise<FactcheckMark | null>;
   /** `saveAutoPageHash` and `addAutoPageHash`: what undo reads later. */
   saveOwnPageHash: (id: string, hash: string) => Promise<boolean>;
-  addLinkedPageHash: (scope: string, relPath: string, before: string, after: string) => Promise<void>;
+  addLinkedPageHash: (scope: string, relPath: string, before: string, after: string) => Promise<boolean>;
   onlyIfPageExists?: ApplyDeps["onlyIfPageExists"];
 }
 

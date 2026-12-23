@@ -146,3 +146,9 @@ describe("sections", () => {
 
 // Fix round 1 batch 1 (review findings 3, 4): the life domain is read off every row, not live drafts.
 import { hasLifeDomain } from "./wiki-gardener-batch.ts";
+
+test("a commit refused while git waits for a person: the note says what it waits for", () => {
+  const answer = { uncommitted: true, commitReason: "git-operation", commitDetail: "unmerged paths (index.md)" };
+  expect(uncommittedNote(answer)).toBe("Written and logged, but not committed: unmerged paths (index.md).");
+  expect(uncommittedNote({ ...answer, uncommitted: false })).toBeNull();
+});

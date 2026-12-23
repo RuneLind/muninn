@@ -21,7 +21,9 @@ import {
 import { writeWikiPage, type PageWriteOptions } from "./page-write.ts";
 import { __resetWikiWriteQueueForTest } from "./queue.ts";
 import { sha256 } from "../utils/date-hash.ts";
+import { CONFLICT_KINDS, openConflict, unmerged } from "../test/git-conflict.ts";
 import { testTempDir } from "../test/temp-dir.ts";
+import { commitWikiChange, runGit } from "./commit.ts";
 
 let root = "";
 let lockPath = "";
@@ -316,5 +318,37 @@ describe("the lock is held across the write, not merely acquired", () => {
     } as PageWriteOptions);
     expect(res.outcome).toBe("error");
     expect(existsSync(lockPath)).toBe(false);
+  });
+});
+
+describe("writeWikiPage while the wiki's git waits for a person", () => {
+  const write = (commit: boolean) =>
+    writeWikiPage({
+      wikiDir: root, relPath: "a.md", baseHash: sha256("# A\n"), transform: () => "# A2\n", collections: [], now: () => 0,
+      logKind: "test", logTitle: "A", logLine: "x",
+      readFile: async (p) => (existsSync(p) ? Bun.file(p).text() : null), writeFile: async (p, c) => void (await Bun.write(p, c)),
+      refreshIndex: async () => {}, reindex: async () => {},
+      ...(commit
+        ? { commit: (paths: string[], message: string) => commitWikiChange(root, paths, message, { push: false }), commitMessage: "[test] a.md" }
+        : { commit: undefined, commitMessage: undefined }),
+    });
+
+  test.each([...CONFLICT_KINDS])("a write that commits is refused before the page changes, during a %s conflict", async (kind) => {
+    for (const args of [["init", "-q", "-b", "main"], ["config", "user.email", "t@example.com"], ["config", "user.name", "T"], ["config", "commit.gpgsign", "false"]]) await runGit(root, args);
+    await writeFile(path.join(root, "a.md"), "# A\n");
+    await writeFile(path.join(root, "b.md"), "# B\n");
+    await runGit(root, ["add", "a.md", "b.md"]);
+    await runGit(root, ["commit", "-qm", "init"]);
+    await openConflict(root, "b.md", kind);
+    const before = await unmerged(root);
+
+    expect(await write(true)).toEqual({ outcome: "locked", git: true, reason: expect.stringMatching(/^The wiki's git repository waits for a person: /) });
+    expect(await Bun.file(path.join(root, "a.md")).text()).toBe("# A\n");
+    expect(existsSync(path.join(root, "log.md"))).toBe(false);
+    expect(existsSync(lockPath)).toBe(false);
+
+    // With no commit after it nothing is staged, so the write is as before.
+    expect(await write(false)).toMatchObject({ outcome: "written" });
+    expect(await unmerged(root)).toBe(before);
   });
 });
