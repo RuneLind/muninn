@@ -170,6 +170,18 @@ test("a tick that starts after a sleep says so, and the next one does not", asyn
   expect(await ticks()).toEqual([{}, { sleptBeforeMs: expect.closeTo(3_600_000, -4) }, {}]);
 });
 
+test("a sleep while a tick looks for work is on that tick", async () => {
+  const bot = { ...OFF, name: "drowsybot" } as BotConfig;
+  await runSchedulerTick(api, config, bot);
+  await saveWatcher(makeWatcher({ userId: USER, botName: "drowsybot", type: "news" }));
+  const ended = runSchedulerTick(api, config, bot);
+  setSystemTime(new Date(Date.now() + 3_600_000));
+  await ended;
+  const span = () => getDb()`SELECT attributes FROM traces WHERE name = 'scheduler_tick' AND duration_ms IS NOT NULL`;
+  for (let i = 0; i < 100 && (await span()).length === 0; i++) await Bun.sleep(20);
+  expect((await span()).map((r) => r.attributes)).toEqual([{ sleptBeforeMs: expect.closeTo(3_600_000, -4) }]);
+});
+
 test("an idle tick after the sleep takes the mark with it", async () => {
   const bot = { ...OFF, name: "idlebot" } as BotConfig;
   await runSchedulerTick(api, config, bot);

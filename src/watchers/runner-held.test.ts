@@ -508,7 +508,7 @@ describe("a watcher's span", () => {
     expect(await traced(id)).toEqual({ status: "ok", attributes: named({ alertsFound: 0 }) });
 
     checkerError = new Error("invented outage");
-    expect(await traced(id)).toEqual({ status: "error", attributes: named({ error: "invented outage" }) });
+    expect(await traced(id)).toEqual({ status: "error", attributes: { watcherName: "Harbour news", error: "invented outage" } });
     checkerError = null;
 
     let open!: () => void;
@@ -523,12 +523,16 @@ describe("a watcher's span", () => {
     expect(await traced(id)).toEqual({ status: "ok", attributes: named({ quietHoursSkipped: true }) });
   });
 
-  test("a mail check says how many mails its search returned, also when it was none", async () => {
+  test("a mail check says how many mails its search returned, also when it was none or the alert failed", async () => {
     const id = await watcher("email");
     for (const n of [7, 0]) {
       mailsFound = n;
       expect((await traced(id)).attributes.mailsFound).toBe(n);
     }
+    // The search was answered; it is the alert that did not get out.
+    [mailsFound, found, telegramDown] = [3, [mail("m1", "high")], true];
+    expect(await traced(id)).toMatchObject({ status: "error", attributes: { mailsFound: 3 } });
+    [found, telegramDown] = [[], false];
     mailsFound = null;
     expect("mailsFound" in (await traced(id)).attributes).toBe(false);
   });

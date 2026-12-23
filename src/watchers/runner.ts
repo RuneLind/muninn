@@ -581,6 +581,8 @@ export async function runWatchers(api: Api, botConfig: BotConfig, traceContext?:
     // What a run that fails later must still record: its held alerts are safe in the queue, and
     // an X or Anthropic digest id is made from the clock, so the next run would queue them again.
     let heldEntries: string[] = [];
+    // The searches' mail count: still true when the send after them fails.
+    let mailsFound: number | null = null;
     let runEnded = false;
     let releaseSlot: (() => void) | undefined;
     try {
@@ -670,11 +672,13 @@ export async function runWatchers(api: Api, botConfig: BotConfig, traceContext?:
       // the return value rather than handed in as a mutable out-param, so that
       // dropping it anywhere in the chain is a compile error rather than a
       // silently inert feature.
-      const { alerts, coveredFrom, mailsFound } = await withWatcherTimeout(
+      const checked = await withWatcherTimeout(
         raw,
         watcher.name,
         timeoutMs,
       );
+      const { alerts, coveredFrom } = checked;
+      mailsFound = checked.mailsFound;
 
       // Filter out already-notified: by message ID and by content hash
       const known = new Set(watcher.lastNotifiedIds);
@@ -875,7 +879,7 @@ export async function runWatchers(api: Api, botConfig: BotConfig, traceContext?:
           }
         : {};
       const errText = err instanceof Error ? err.message : String(err);
-      wt?.error(err instanceof Error ? err : String(err), failedUsage);
+      wt?.error(err instanceof Error ? err : String(err), { ...failedUsage, ...(mailsFound !== null && { mailsFound }) });
       log.error("Watcher \"{name}\" ({watcherId}) failed: {error}", { botName: tag, name: watcher.name, watcherId: watcher.id, error: errText });
 
       // Record the failure, put a row where a human can see it, and escalate if the

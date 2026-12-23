@@ -424,7 +424,7 @@ The dashboard "Run" button sets `force_next_run = true` in the DB. The next sche
 
 ### What a run's span records
 
-The `watcher:<type>` span is opened with `watcherName`, because a user can have two watchers of one type, so every ending has it: success, failure, quiet hours, skipped. A mail check that got through adds `mailsFound`, the number of different mails its searches returned (`countMailsFound`), and never their text. The field is absent, not 0, when the count cannot be told.
+The `watcher:<type>` span is opened with `watcherName`, because a user can have two watchers of one type, so every ending has it: success, failure, quiet hours, skipped. A mail check whose search was answered adds `mailsFound`, the number of different mails its searches returned (`countMailsFound`), and never their text; also when sending the alert failed afterwards. The field is absent, not 0, when the count cannot be told.
 
 ### Alert digests (`alert-route.ts`, `digest-sender.ts`)
 

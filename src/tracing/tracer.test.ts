@@ -142,6 +142,14 @@ describe("Tracer", () => {
       expect(attrs()).toEqual([undefined]);
     });
 
+    test("a step that opens after a sleep in its run is stored with that sleep", () => {
+      const t = new Tracer("run");
+      t.start("first", { count: 1 });
+      sleepFor(600_000);
+      t.start("second", { count: 2 });
+      expect(saveSpanCalls.slice(1).map((c) => c.attributes)).toEqual([{ count: 1 }, { count: 2, sleptBeforeMs: expect.closeTo(600_000, -3) }]);
+    });
+
     test("no sleep, a clock set 2 s forward and an earlier start time say nothing", async () => {
       new Tracer("plain").finish("ok");
       const t = new Tracer("nudged");

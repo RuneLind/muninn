@@ -123,6 +123,8 @@ export class Tracer {
     // Received …299`); the race needs the two reads to land either side of a tick,
     // which a loaded runner hits and a developer's machine essentially never does.
     const startedAt = new Date();
+    // The network can still be gone in a step that opens right after a wake.
+    const sleptBeforeMs = this.sleptMs();
 
     let insertPromise: Promise<unknown> = Promise.resolve();
     if (this.enabled) {
@@ -135,7 +137,7 @@ export class Tracer {
         botName: this.opts.botName,
         userId: this.opts.userId,
         startedAt,
-        attributes,
+        attributes: sleptBeforeMs === undefined ? attributes : { ...attributes, sleptBeforeMs },
       });
       // Same deliberate double-log tradeoff as the root insert above: a span
       // that is never end()ed must not leak an unhandled rejection.

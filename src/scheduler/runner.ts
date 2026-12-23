@@ -96,7 +96,7 @@ export async function waitForPendingTicks(timeoutMs: number): Promise<void> {
 export async function runSchedulerTick(api: Api, config: Config, botConfig: BotConfig): Promise<void> {
   const botName = botConfig.name;
   // Every tick starts a new count, an idle one too: the network is back a minute after a wake.
-  const sleptBeforeMs = sleptSinceTick.get(botName)?.();
+  const sleptSinceLast = sleptSinceTick.get(botName);
   sleptSinceTick.set(botName, watchSleep());
 
   // Check if there's anything to do before creating a trace. Watchers are the
@@ -114,6 +114,7 @@ export async function runSchedulerTick(api: Api, config: Config, botConfig: BotC
   // Only create a trace if something will actually run
   let t: Tracer | undefined;
   if (hasWork) {
+    const sleptBeforeMs = sleptSinceLast?.(); // read here, so a sleep during the queries above is in it
     t = new Tracer("scheduler_tick", {
       botName, platform: "scheduler", attributes: sleptBeforeMs === undefined ? undefined : { sleptBeforeMs },
     });
