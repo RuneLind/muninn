@@ -1212,16 +1212,16 @@ async function applyInner(
 }
 
 function logEntryFor(proposal: WikiProposal, now: number): string {
-  // Auto-add names its one source: `logOnce` must tell this entry from that of an
-  // earlier page with the same title, and it never adds two pages from one source.
+  // Auto-add names its source, so that `logOnce` can tell this entry from that of
+  // an earlier page with the same title.
   const doc = proposal.sourceDocs[0];
   const how = proposal.autoMeta && doc ? `added without review from ${doc.collection}/${doc.docId}` : `${proposal.sourceDocs.length} sources`;
   return `## [${todayOslo(now)}] ${proposal.mode} | ${draftTitle(proposal)}\n- via ${logWriterFor(proposal)}, ${how}`;
 }
 
-/** The pages a stopped run linked and did not commit: `wire.ts`'s own test finds
- *  the link on disk and not in the last commit. They are committed whole, as
- *  after any apply. */
+/** The pages a stopped run may have linked and not committed: the link is on disk
+ *  (`wire.ts`'s own test) and not in the last commit. A link someone else wrote
+ *  since counts too. They are committed whole, as after any apply. */
 async function linkedByStoppedRun(proposal: WikiProposal, deps: ApplyDeps): Promise<string[]> {
   const index = await deps.getWikiIndex();
   const link = `[[${draftTitle(proposal).trim()}]]`;

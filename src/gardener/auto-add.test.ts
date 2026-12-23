@@ -120,9 +120,9 @@ function deps(over: Partial<AutoAddDeps> = {}, approval: Partial<AutoAddDeps["ap
     ...over,
     approval: {
       readFactcheckMark: async () => null,
-      saveOwnPageHash: async (id, hash) => {
+      saveOwnPageHash: async (id, hash, addedAt) => {
         const r = get(id);
-        if (r.status !== "approved" || !r.autoMeta) return false;
+        if (r.status !== "approved" || r.autoMeta?.addedAt !== addedAt) return false;
         patch(id, { autoMeta: { ...r.autoMeta, hashes: [...r.autoMeta.hashes, hash] } });
         return true;
       },
@@ -275,9 +275,10 @@ describe("a hold keeps the draft in the queue, with a reason", () => {
     ["https://x.com/karpathy/article/2001234567890123456", "https://twitter.com/i/article/2001234567890123456"],
     ["https://www.youtube.com/watch?v=abcdefghijk", "https://youtu.be/abcdefghijk?t=5"],
     ["https://www.youtube.com/live/abcdefghijk?si=x", "https://www.youtube.com/watch?v=abcdefghijk"],
-    ["https://youtu.be/abcdefghijk", "https://www.youtube.com/embed/abcdefghijk"],
+    ["https://youtu.be/abcdefghijk", "https://www.youtube-nocookie.com/embed/abcdefghijk"],
     ["https://blog.example.com/p", "https://blog.example.com/p?utm_source=x"],
     ["https://www.Example.com/p/", "http://example.com/p#part"],
+    ["https://not a host/p", "https://not a host/p/"],
   ])("a page that was undone waits when %s comes back as %s", async (first, again) => {
     draft(A, { sourceDocs: [{ ...doc, docId: "ai/Page A.md", url: first }] });
     expect(await autoAddCaptured(bot(), A, deps())).toMatchObject({ outcome: "added" });
@@ -645,6 +646,7 @@ describe("a run that was stopped", () => {
     await autoAddCaptured(bot(), null, deps());
     expect(get(A).status).toBe("applied");
     expect(await logged("Page A")).toBe(2);
+    expect(await read("log.md")).toContain(`added without review from ${YT}/ai/Another.md\n`);
   });
 
   test("a failure to finish the old page does not stop the new one", async () => {

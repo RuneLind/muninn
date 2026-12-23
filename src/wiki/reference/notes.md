@@ -4602,6 +4602,11 @@ uncommitted changes for the two seconds a write holds it).
 | stale takeover | 10 s | `WIKI_LOCK_STALE_MS` (10 s, the same) |
 | on timeout | skip the stamp, record it | `locked` outcome, nothing written |
 
+The gardener's single apply and undo (`runWikiWriteLocked`, `queue.ts`) wait 15 s
+and then write anyway: they have no `locked` answer. On the jarvis wiki an add
+holds the lock for about 1 s and an undo for about 2 s, and a stamp that comes in
+that time is skipped.
+
 muninn waits eight times longer because it is the LONG holder — its section spans
 read → CAS → write → log.md, while the stamp is a read-modify-write of four
 lines — and because a hook is synchronous on a tool call while a human clicking ➕

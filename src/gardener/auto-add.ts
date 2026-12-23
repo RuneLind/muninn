@@ -199,9 +199,9 @@ async function holdReason(bot: BotConfig, row: WikiProposal, deps: AutoAddDeps):
 
 /**
  * What two captures of one source share. The post or video id when the URL has
- * one, else host and path: a query says where the link was shared. Pages that
- * differ only in their query then count as one source and wait for a review,
- * which is the safe mistake.
+ * one, else host and path, since a query often only says where the link was
+ * shared. Pages that differ only in their query (`item?id=`) then count as one
+ * source and wait for a review, which is the safe mistake.
  */
 function sourceKey(url: string): string | null {
   if (!isHttpUrl(url)) return null;

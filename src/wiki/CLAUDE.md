@@ -21,7 +21,7 @@ Writing to a wiki:
 
 - Anything writing to a wiki joins the per-wiki write queue (`runWikiWriteExclusive`, `queue.ts`, realpath-keyed on the root), with the queued section spanning read→CAS→write→`log.md`. `log.md` is wiki-global, so every read-modify-writer of it serializes on this one chain. The bucket mirror stays out: it is its root's only writer.
 - The commit tail runs OUTSIDE the queue: push is bounded only by `GIT_NETWORK_TIMEOUT_MS` (60 s), and an unreachable origin would otherwise park every writer for that minute.
-- Two locks: the in-process queue, then the file lock (`.wiki-write.lock`) inside it, released before the section returns; outside the queue it is a deadlock shape. `applyWikiProposal` and `writePlanQueue` hold only the queue, on purpose.
+- Two locks: the in-process queue, then the file lock (`.wiki-write.lock`) inside it, released before the section returns; outside the queue it is a deadlock shape. A group apply and `writePlanQueue` hold only the queue.
 - Joining both queues, the commit queue (`runExclusiveQueued`) comes first and the per-wiki write queue second. Network I/O stays out of the write queue and the joined section: a hung push can hold the next commit, never park a page write.
 - A file `writeWikiPage` cannot carry (its path confinement admits `.md`/`.mdx` only) repeats the guard and the per-wiki queue rather than routing around them: `plans/queue.yaml` the sha256 CAS too, `.work-map.json` the file lock.
 - Every programmatic writer passes `refresh: true` to `getWikiIndex` after it lands.

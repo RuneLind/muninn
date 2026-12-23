@@ -1325,10 +1325,8 @@ export interface DeletedSourceProposal {
  * provenance of a wiki page that still exists on disk, and deleting the row would only
  * turn that page's source into an unexplained gap in the coverage view.
  *
- * An `approved` row whose page auto-add has written is kept and reported the same way:
- * auto-add was stopped there, and only the row can finish or undo it. With no page
- * (`pageExists`) it goes, or it would come back as a draft from a deleted document.
- * The caller holds the wiki's write queue, so no page is between its hash and its write.
+ * An `approved` row with a page hash is kept and reported the same way: auto-add is
+ * writing that page, or was stopped there, and only the row can finish or undo it.
  *
  * An UNDONE row stays too, in neither list: a page Rune took out again must wait for
  * a review when the same video is captured once more, and this row is what says so.
@@ -1343,7 +1341,6 @@ export async function deleteSourceProposalsForDoc(
   botName: string,
   collection: string,
   docId: string,
-  pageExists: (targetPath: string) => Promise<boolean>,
 ): Promise<{ deleted: DeletedSourceProposal[]; kept: DeletedSourceProposal[] }> {
   const sql = getDb();
   const toRow = (r: Record<string, unknown>): DeletedSourceProposal => ({
@@ -1351,21 +1348,14 @@ export async function deleteSourceProposalsForDoc(
     targetPath: r.target_path as string,
     status: r.status as WikiProposalStatus,
   });
-  const written: string[] = [];
-  for (const r of await sql`
-    SELECT id, target_path FROM wiki_proposals
-    WHERE bot_name = ${botName} AND status = 'approved' AND jsonb_array_length(auto_meta->'hashes') > 0 AND ${sourceProposalsForDoc(collection, docId)}
-  `) {
-    if (await pageExists(r.target_path as string)) written.push(r.id as string);
-  }
-  const keep = sql`(status = 'applied' OR id = ANY(${written}::uuid[]))`;
+  const halfAdded = sql`(status = 'approved' AND COALESCE(jsonb_array_length(auto_meta->'hashes'), 0) > 0)`;
   const kept = await sql`
     SELECT id, target_path, status FROM wiki_proposals
-    WHERE bot_name = ${botName} AND ${keep} AND ${sourceProposalsForDoc(collection, docId)}
+    WHERE bot_name = ${botName} AND (status = 'applied' OR ${halfAdded}) AND ${sourceProposalsForDoc(collection, docId)}
   `;
   const deleted = await sql`
     DELETE FROM wiki_proposals
-    WHERE bot_name = ${botName} AND NOT ${keep} AND ${sourceProposalsForDoc(collection, docId)}
+    WHERE bot_name = ${botName} AND status <> 'applied' AND NOT ${halfAdded} AND ${sourceProposalsForDoc(collection, docId)}
       AND (auto_meta->'undo'->'finishedAt') IS NULL
     RETURNING id, target_path, status
   `;

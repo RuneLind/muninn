@@ -5,6 +5,7 @@ import path from "node:path";
 import {
   commitFailureFields,
   commitWikiChange,
+  committedPage,
   listDirtyEntries,
   listWikiSubtreeDirty,
   gitToplevel,
@@ -370,11 +371,6 @@ describe("commitWikiChange", () => {
   });
 });
 
-/**
- * The STATUS-CARRYING listing added for the repo-sync loop. `parsePorcelainZ`
- * (the sweeper's flat list) is derived from this parser, so these cases also
- * pin the sweeper's own parse.
- */
 test("a lock left in .git holds a commit up once, not once per removed page", async () => {
   const base = await testTempDir(path.join(tmpdir(), "commit-lock-"));
   const { repo, wikiDir } = await makeRepo(base);
@@ -390,6 +386,23 @@ test("a lock left in .git holds a commit up once, not once per removed page", as
   await rm(base, { recursive: true, force: true });
 }, 30_000);
 
+test("committedPage reads a wiki in a subfolder of its repo, as of the last commit", async () => {
+  const base = await testTempDir(path.join(tmpdir(), "commit-page-"));
+  const { repo, wikiDir } = await makeRepo(base);
+  await writeFile(path.join(wikiDir, "concepts/På tur.md"), "one\r\n");
+  await git(repo, ["add", "-A"]);
+  await git(repo, ["commit", "-q", "-m", "page"]);
+  await writeFile(path.join(wikiDir, "concepts/På tur.md"), "two\n");
+  expect(await committedPage(wikiDir, "concepts/På tur.md")).toBe("one\r\n");
+  expect(await committedPage(wikiDir, "concepts/None.md")).toBeNull();
+  await rm(base, { recursive: true, force: true });
+});
+
+/**
+ * The STATUS-CARRYING listing added for the repo-sync loop. `parsePorcelainZ`
+ * (the sweeper's flat list) is derived from this parser, so these cases also
+ * pin the sweeper's own parse.
+ */
 describe("parsePorcelainZWithStatus", () => {
   test("keeps the XY field verbatim, including the leading-space forms", () => {
     const out = " M concepts/A.md\0?? concepts/B.md\0 D concepts/C.md\0";
