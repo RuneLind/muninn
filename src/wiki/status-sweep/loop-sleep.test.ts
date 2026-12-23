@@ -167,3 +167,57 @@ describe("the loop starts no run in a short wake", () => {
     expect(starts).toEqual([]);
   });
 });
+
+describe("after a run the machine slept through, the next needs a longer wake", () => {
+  /** The real loop through `wakes` ([start, length] in ms), asleep between them and after the last. */
+  async function dayOf(wakes: [number, number][], needMs: number, wikis: string[], before: StatusSweepState[] = []) {
+    const until = FIVE + 19 * HOUR;
+    const mac = new SleepyMac(wakes[0]![0], wakes.map(([at, len], i) => [at + len, wakes[i + 1]?.[0] ?? until] as [number, number]));
+    const starts: { wiki: string; awakeMin: number }[] = [];
+    const { d, states } = deps(mac, needMs, [], wikis);
+    for (const s of before) states.set(s.wiki, s);
+    const record = d.store.record;
+    d.store.record = (wiki, attempt, result) => {
+      // The start is recorded just before the child, and again with its end.
+      if (attempt.finishedAt === undefined && !states.get(wiki)?.attempts.some((a) => a.startedAt === attempt.startedAt)) {
+        starts.push({ wiki, awakeMin: Math.round((mac.now() - wakes.findLast(([at]) => at <= mac.now())![0]) / MIN) });
+      }
+      return record(wiki, attempt, result);
+    };
+    startStatusSweepLoop({} as never, { deps: d, timers: mac.loopTimers });
+    await mac.runUntil(until);
+    return { starts, landed: wikis.filter((w) => states.get(w)?.lastSuccessAt !== undefined) };
+  }
+  const short = (n: number): [number, number][] => Array.from({ length: n }, (_, i) => [FIVE + i * 16 * MIN, 3 * MIN]);
+
+  test("a day of 3-minute wakes: one start per wiki, and every wiki gets its turn", async () => {
+    const { starts } = await dayOf(short(70), 200 * S, ["a", "b", "c"]);
+    expect(starts.map((s) => s.wiki)).toEqual(["a", "b", "c"]);
+  });
+
+  test("after a morning of them, one long wake gives every wiki its sweep the same day", async () => {
+    const { starts, landed } = await dayOf([...short(20), [FIVE + 6 * HOUR, 40 * MIN]], 200 * S, ["a", "b"]);
+    expect(landed).toEqual(["a", "b"]);
+    expect(starts.map((s) => s.wiki)).toEqual(["a", "b", "a", "b"]);
+  });
+
+  test("a sleep during the longer wait gives it up: the next wiki gets the short wake", async () => {
+    // The first tick comes two minutes after the start: two of the four minutes are left.
+    const wake = FIVE + 2 * HOUR;
+    const before = { wiki: "a", attempts: [{ startedAt: FIVE, finishedAt: FIVE + MIN, outcome: "failed" as const, slept: true as const, pages: 1 }] };
+    const { starts } = await dayOf([[FIVE + HOUR, 3 * MIN], [wake, 3.5 * MIN]], 30 * S, ["a", "b"], [before]);
+    expect(starts).toEqual([{ wiki: "b", awakeMin: 2 }]);
+  });
+
+  test("the wait doubles up to 32 minutes, and only its last two minutes hold a tick", async () => {
+    let at = FIVE;
+    const wakes = [3, 11, 11, 21, 33, 33].map((len): [number, number] => {
+      const wake: [number, number] = [at, len * MIN];
+      at += (len + 40) * MIN;
+      return wake;
+    });
+    // A tick comes at the wake and every ten minutes: 4 and 8 minutes start at 10, 16 at 20, 32 at 30 plus a wait.
+    const { starts } = await dayOf(wakes, 200 * S, ["w"]);
+    expect(starts.map((s) => s.awakeMin)).toEqual([2, 10, 10, 20, 32, 32]);
+  });
+});

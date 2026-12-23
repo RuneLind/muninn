@@ -60,7 +60,7 @@
  * (row 1) as the loop always did. Every wait is clamped to [0, 60 s].
  */
 
-import { workMapDue } from "../work-map/loop.ts";
+import { workMapAwakeNeededMs, workMapDue } from "../work-map/loop.ts";
 import type { WorkMapState } from "../work-map/state.ts";
 import { sweepSucceeded, type StatusSweepAttempt, type StatusSweepState } from "./state.ts";
 
@@ -135,12 +135,23 @@ export function statusSweepDue(
   if (lastStart !== null && remaining(STATUS_SWEEP_RESTART_SPACING_MS, lastStart, nowMs, seen) > 0) {
     return { due: false, why: "a run started in the last 30 min" };
   }
-  const asWorkMap: WorkMapState | null = state && {
-    wiki: state.wiki,
-    ...(state.lastSuccessAt !== undefined ? { lastSuccessAt: state.lastSuccessAt } : {}),
-    attempts: state.attempts.map((a) => ({ at: a.startedAt, outcome: sweepSucceeded(a) ? ("ok" as const) : ("failed" as const), ...(a.slept ? { slept: a.slept } : {}) })),
-  };
-  return workMapDue(asWorkMap, nowMs, hour);
+  return workMapDue(asWorkMapState(state), nowMs, hour);
+}
+
+/** How long the machine must have been awake for the wiki's next run from the loop: the work map's
+ *  rule, so longer after each run in a row it slept through today. */
+export function statusSweepAwakeNeededMs(state: StatusSweepState | null, nowMs: number, hour: number): number {
+  return workMapAwakeNeededMs(asWorkMapState(state), nowMs, hour);
+}
+
+function asWorkMapState(state: StatusSweepState | null): WorkMapState | null {
+  return (
+    state && {
+      wiki: state.wiki,
+      ...(state.lastSuccessAt !== undefined ? { lastSuccessAt: state.lastSuccessAt } : {}),
+      attempts: state.attempts.map((a) => ({ at: a.startedAt, outcome: sweepSucceeded(a) ? ("ok" as const) : ("failed" as const), ...(a.slept ? { slept: a.slept } : {}) })),
+    }
+  );
 }
 
 function newestStart(state: StatusSweepState | null): number | null {

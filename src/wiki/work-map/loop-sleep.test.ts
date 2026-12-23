@@ -31,6 +31,52 @@ const ANSWER = JSON.stringify({
   loose: [],
 });
 
+/** The runs a day of one wake pattern gives: the real loop over `wikis`, each call needing `needMs`
+ *  awake. `wakes` are [start, length] in ms; asleep between them and after the last. */
+async function dayOf(wakes: [number, number][], needMs: number, wikis = ["w"], setup?: (deps: WorkMapLoopDeps) => void) {
+  const until = FIVE + 19 * HOUR;
+  const ends = wakes.map(([at, len]) => at + len);
+  const mac = new SleepyMac(
+    wakes[0]![0],
+    ends.map((end, i) => [end, wakes[i + 1]?.[0] ?? until] as [number, number]),
+  );
+  const states = new Map<string, WorkMapState>();
+  /** Each start, with how long the machine had been awake, in minutes. */
+  const starts: { wiki: string; at: number; awakeMin: number }[] = [];
+  const base = runDeps(mac, () => needMs);
+  const deps: WorkMapRunDeps = {
+    ...base,
+    config: { ...base.config, workMapWikis: wikis },
+    registry: () => wikis.map((name) => ({ name, root: `/w/${name}`, source: "extra" }) as never),
+    model: async (call) => {
+      const wake = wakes.findLast(([at]) => at <= mac.now())![0];
+      starts.push({ wiki: call.wiki, at: mac.now(), awakeMin: Math.round((mac.now() - wake) / MIN) });
+      return base.model(call);
+    },
+    state: {
+      read: async (w) => states.get(w) ?? null,
+      record: async (w, a) => {
+        const prev = states.get(w) ?? { wiki: w, attempts: [] };
+        const next = { ...prev, ...(a.outcome === "ok" ? { lastSuccessAt: a.at } : {}), attempts: [a, ...prev.attempts] };
+        states.set(w, next);
+        return next;
+      },
+    },
+  };
+  const loop: WorkMapLoopDeps = {
+    ...loopOn(mac, base),
+    readState: (w) => deps.state.read(w),
+    run: (w, signal) => startWorkMapRun(w, deps, signal).promise,
+    registry: deps.registry,
+  };
+  setup?.(loop);
+  startWorkMapLoop({ ...config, workMapWikis: wikis }, { deps: loop });
+  await mac.runUntil(until);
+  return { starts, landed: wikis.filter((w) => states.get(w)?.lastSuccessAt !== undefined) };
+}
+/** `n` wakes of `len`, one every `every`, from 05:00. */
+const wakesOf = (n: number, len: number, every: number): [number, number][] => Array.from({ length: n }, (_, i) => [FIVE + i * every, len]);
+
 function memStore(): WorkMapStateStore & { state: WorkMapState } {
   const store = {
     state: { wiki: "w", attempts: [] } as WorkMapState,
@@ -196,5 +242,78 @@ describe("the loop starts no run in a short wake", () => {
     expect(runs.map(([w]) => w)).toEqual(["a", "b"]);
     expect(runs[0]![1]).toBe(FIVE + 2 * MIN);
     expect(runs[1]![1] - (FIVE + HOUR)).toBeGreaterThanOrEqual(119 * S);
+  });
+});
+
+describe("after a run the machine slept through, the next needs a longer wake", () => {
+  test("a day of 3-minute wakes: one start per wiki, and every wiki gets its turn", async () => {
+    const { starts } = await dayOf(wakesOf(70, 3 * MIN, 16 * MIN), 150 * S, ["a", "b", "c"]);
+    expect(starts.map((s) => s.wiki)).toEqual(["a", "b", "c"]);
+  });
+
+  test("after a morning of them, one long wake gives every wiki its map the same day", async () => {
+    const short = wakesOf(20, 3 * MIN, 16 * MIN);
+    const { starts, landed } = await dayOf([...short, [FIVE + 6 * HOUR, 30 * MIN]], 150 * S, ["a", "b"]);
+    expect(landed).toEqual(["a", "b"]);
+    expect(starts.map((s) => [s.wiki, s.awakeMin])).toEqual([["a", 2], ["b", 2], ["a", 4], ["b", 7]]);
+  });
+
+  test("the wait doubles after each: 2, 4, 8, 16 and then 32 minutes, never more", async () => {
+    let at = FIVE;
+    const wakes = [3, 5, 9, 17, 33, 33].map((len): [number, number] => {
+      const wake: [number, number] = [at, len * MIN];
+      at += (len + 16) * MIN;
+      return wake;
+    });
+    const { starts } = await dayOf(wakes, 150 * S);
+    expect(starts.map((s) => s.awakeMin)).toEqual([2, 4, 8, 16, 32, 32]);
+  });
+
+  test("the run after a slept one starts in the next wake, not at the next hourly check", async () => {
+    // The first tick after the wake sees it, two minutes before a run may start.
+    const { starts } = await dayOf([[FIVE, 3 * MIN], [FIVE + 20 * MIN, 3 * HOUR]], 150 * S);
+    expect(starts.map((s) => s.at - FIVE)).toEqual([2 * MIN, 24 * MIN]);
+  });
+
+  const at = (min: number) => FIVE + min * MIN;
+  const slept = (min: number) => ({ at: at(min), outcome: "failed" as const, slept: true as const });
+  test.each([
+    ["refusals after them and between them do not end the count", [{ at: at(9), outcome: "refused" as const }, slept(3), { at: at(2), outcome: "refused" as const }, slept(1)], 8],
+    ["a run that ended another way does", [slept(3), { at: at(2), outcome: "failed" as const }, slept(1), slept(0)], 4],
+    ["yesterday's do not count", [slept(-20), slept(-30)], 2],
+  ])("which runs count: %s", async (_name, attempts, awakeMin) => {
+    const { starts } = await dayOf([[FIVE + HOUR, HOUR]], 0, ["w"], (loop) => {
+      loop.readState = async () => ({ wiki: "w", attempts });
+    });
+    expect(starts[0]!.awakeMin).toBe(awakeMin);
+  });
+
+  test("a refusal at the end of the longer wait is retried five minutes later, as after any wake", async () => {
+    const asked: number[] = [];
+    const wake = FIVE + HOUR;
+    await dayOf([[at(-10), 3 * MIN], [wake, 30 * MIN]], 0, ["w"], (loop) => {
+      loop.readState = async () => ({ wiki: "w", attempts: [slept(2)] });
+      loop.run = async () => (asked.push((loop.now() - wake) / MIN), { outcome: "refused", reason: "not warm" });
+    });
+    expect(asked).toEqual([4, 9, 14, 19]);
+  });
+
+  test("a wiki waiting for its longer wake changes no other wiki's retries or hourly check", async () => {
+    const wake = FIVE + HOUR;
+    const sleptRuns: Record<string, number> = { three: 3, four: 4 };
+    const asked: [string, number][] = [];
+    await dayOf([[at(-10), 3 * MIN], [wake, 90 * MIN]], 0, ["refused", "three", "four"], (loop) => {
+      loop.readState = async (w) => {
+        const done = asked.some(([x]) => x === w) && w !== "refused";
+        return { wiki: w, attempts: Array.from({ length: sleptRuns[w] ?? 0 }, (_, i) => slept(9 - i)), ...(done ? { lastSuccessAt: wake } : {}) };
+      };
+      loop.run = async (w) => {
+        asked.push([w, (loop.now() - wake) / MIN]);
+        return w === "refused" ? { outcome: "refused", reason: "not warm" } : { outcome: "ok", map: {} as never, written: true };
+      };
+    });
+    // The refused one: in the wake, three retries, then an hour after the last of them.
+    expect(asked.filter(([w]) => w === "refused").map(([, min]) => min)).toEqual([2, 7, 12, 17, 77]);
+    expect(asked.filter(([w]) => w !== "refused")).toEqual([["three", 16], ["four", 32]]);
   });
 });

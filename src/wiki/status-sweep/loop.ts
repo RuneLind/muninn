@@ -16,7 +16,11 @@
  * A due run waits inside its tick until the machine has been awake for two
  * minutes (`AWAKE_BEFORE_RUN_MS`), however many short wakes that takes: a tick
  * comes every 10 minutes, so refusing until the next one could miss a short
- * morning. The wait records nothing. A process just started counts from its
+ * morning. After each run in a row the machine slept through that day, the
+ * wiki's next one needs twice as long awake, at most 32 minutes
+ * (`statusSweepAwakeNeededMs`). A tick waits for the last two minutes of that
+ * at most; with more left it goes on to the next wiki, and a later tick asks
+ * again. The wait records nothing. A process just started counts from its
  * start. Run now does not go through the loop and never waits.
  */
 
@@ -24,7 +28,7 @@ import { statSync } from "node:fs";
 import type { Config } from "../../config.ts";
 import { getLog } from "../../logging.ts";
 import { createLoop, type LoopHandle } from "../../utils/loop.ts";
-import { awakeWaitMs, watchAwake } from "../../utils/slept.ts";
+import { AWAKE_BEFORE_RUN_MS, awakeWaitMs, watchAwake } from "../../utils/slept.ts";
 import { isReadonlyWikiRoot, isWikiReadonly } from "../readonly.ts";
 import { getWikiRegistry } from "../registry-memo.ts";
 import { getWikiIndex } from "../store.ts";
@@ -39,6 +43,7 @@ import {
   statusSweepOff,
   type StatusSweepDeps,
 } from "./run.ts";
+import { statusSweepAwakeNeededMs } from "./spacing.ts";
 import { fileStatusSweepStore } from "./state.ts";
 
 export { STATUS_SWEEP_RESTART_SPACING_MS, statusSweepDue } from "./spacing.ts";
@@ -123,14 +128,16 @@ export function startStatusSweepLoop(
 
   armStatusSweepRuns();
   const awakeFor = deps.awakeFor ?? watchAwake();
-  /** Resolves once the machine has been awake long enough for a run, or at the stop; true when it had to wait. */
-  const awakeEnough = async (signal: AbortSignal): Promise<boolean> => {
-    let waited = false;
-    for (let left = awakeWaitMs(awakeFor()); left > 0 && !signal.aborted; left = awakeWaitMs(awakeFor())) {
-      waited = true;
+  /** Resolves once the machine has been awake long enough for the wiki's run, or at the stop: `waited` when that
+   *  took a wait, `later` when more than two minutes are left, also after a sleep during the wait. */
+  const awakeEnough = async (wiki: string, signal: AbortSignal): Promise<"now" | "waited" | "later"> => {
+    for (let waited = false; ; waited = true) {
+      const needed = statusSweepAwakeNeededMs(await deps.store.read(wiki), deps.now(), deps.config.hour);
+      const left = awakeWaitMs(awakeFor(), needed);
+      if (left === 0 || signal.aborted) return waited ? "waited" : "now";
+      if (left > AWAKE_BEFORE_RUN_MS) return "later";
       await (deps.sleep ?? abortableSleep)(left, signal);
     }
-    return waited;
   };
   const previous = handle;
   handle = createLoop({
@@ -149,9 +156,11 @@ export function startStatusSweepLoop(
         // Run now) kills that child before its own starts (`spacing.ts`, row 7).
         let d = await decideStatusSweepRequest({ kind: "tick", wiki }, deps);
         if (d.verdict === "not-due") continue;
+        const awake = await awakeEnough(wiki, signal);
+        if (signal.aborted) return;
+        if (awake === "later") continue;
         // A Run now may have started or ended during the wait: ask again.
-        if (await awakeEnough(signal)) {
-          if (signal.aborted) return;
+        if (awake === "waited") {
           d = await decideStatusSweepRequest({ kind: "tick", wiki }, deps);
           if (d.verdict === "not-due") continue;
         }

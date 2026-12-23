@@ -8,6 +8,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { z } from "zod";
+import { SLEPT_RUNS_COUNTED } from "../../utils/slept.ts";
 
 export const WORK_MAP_STATE_DIR = path.join(homedir(), ".muninn", "work-map");
 
@@ -48,17 +49,15 @@ export const WORK_MAP_MODEL_FAILURES_PER_DAY = 2;
 /** Does this attempt use up one of the day's two tries? */
 export const countsAsTry = (a: Pick<WorkMapAttempt, "outcome" | "slept">): boolean => a.outcome === "failed" && !a.slept;
 
-/** The newest `ATTEMPTS_KEPT` attempts, plus older counted failures up to the gate's count. */
+/** The newest `ATTEMPTS_KEPT` attempts, plus older counted failures up to the gate's count and older
+ *  slept runs up to the number the next run's wait counts (`workMapAwakeNeededMs`). */
 function keptAttempts(attempts: WorkMapAttempt[]): WorkMapAttempt[] {
-  const kept = attempts.slice(0, ATTEMPTS_KEPT);
-  let failures = kept.filter(countsAsTry).length;
-  for (const older of attempts.slice(ATTEMPTS_KEPT)) {
-    if (failures >= WORK_MAP_MODEL_FAILURES_PER_DAY) break;
-    if (!countsAsTry(older)) continue;
-    kept.push(older);
-    failures++;
-  }
-  return kept;
+  let failures = 0;
+  let slept = 0;
+  return attempts.filter((a, i) => {
+    const wanted = countsAsTry(a) ? ++failures <= WORK_MAP_MODEL_FAILURES_PER_DAY : a.slept ? ++slept <= SLEPT_RUNS_COUNTED : false;
+    return i < ATTEMPTS_KEPT || wanted;
+  });
 }
 
 export interface WorkMapStateStore {

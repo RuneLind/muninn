@@ -24,6 +24,15 @@ export function watchSleep(clocks: Clocks = REAL_CLOCKS): () => number | undefin
 
 /** A nightly run starts only after this long awake: macOS wakes for seconds at a time at night. */
 export const AWAKE_BEFORE_RUN_MS = 120_000;
+/** The longest it ever waits, reached after `SLEPT_RUNS_COUNTED` slept runs. */
+const AWAKE_BEFORE_RUN_MAX_MS = 32 * 60_000;
+export const SLEPT_RUNS_COUNTED = 4;
+
+/** How long the machine must have been awake for the next run, after `sleptRuns` in a row it slept
+ *  through: 2 minutes, doubled for each, at most 32. A slept run costs no try, so this is its bound. */
+export function awakeNeededMs(sleptRuns: number): number {
+  return Math.min(AWAKE_BEFORE_RUN_MAX_MS, AWAKE_BEFORE_RUN_MS * 2 ** sleptRuns);
+}
 
 /**
  * How long the machine has been awake: the returned function answers in ms, counted from the look
@@ -47,8 +56,8 @@ export function watchAwake(clocks: Clocks = REAL_CLOCKS): () => number {
 
 /** How much longer the machine must stay awake before a nightly run may start; 0 when it may.
  *  Within a second counts, so a timer that fires early does not cost a whole tick. */
-export function awakeWaitMs(awakeForMs: number): number {
-  const left = AWAKE_BEFORE_RUN_MS - awakeForMs;
+export function awakeWaitMs(awakeForMs: number, neededMs: number = AWAKE_BEFORE_RUN_MS): number {
+  const left = neededMs - awakeForMs;
   return left <= 1_000 ? 0 : left;
 }
 

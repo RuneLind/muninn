@@ -6,17 +6,22 @@
  * It starts only when `WORK_MAP_WIKIS` names a wiki, the scheduler is on, the
  * instance is not readonly and the profile is not `nais`, and it skips a wiki
  * whose root is in `WIKI_READONLY_ROOTS`. A 60 s tick compares the clock with
- * the previous tick, because timers stop while a Mac sleeps: it checks on the
- * first tick after boot, then whenever an hour of wall time has passed since
- * the last check or the gap shows the machine woke. A refusal right after a
- * wake (the tailnet may still be down) retries after 5 minutes, up to three
- * times, before falling back to hourly.
+ * the previous tick, because timers stop while a Mac sleeps: it checks about
+ * two minutes after boot (the first tick, at 60 s, is too early, see below),
+ * then whenever an hour of wall time has passed since the last check or the gap
+ * shows the machine woke. A refusal right after a wake (the tailnet may still be
+ * down) retries after 5 minutes, up to three times, before falling back to hourly.
  *
  * No check starts until the machine has been awake for two minutes
  * (`AWAKE_BEFORE_RUN_MS`): macOS wakes for seconds at a time at night, and a run
  * started there times out at the next wake. The check waits for a later tick,
  * and nothing is recorded. A process just started counts from its start. The
  * wait holds the loop only: a run by hand starts at once.
+ *
+ * A run the machine slept through costs no try, so its bound is a longer wait:
+ * after each in a row that day the wiki's next run needs twice as long awake,
+ * 4, 8, 16 and at most 32 minutes (`workMapAwakeNeededMs`). The other wikis do
+ * not wait for it, and it is asked again on the tick that is awake long enough.
  *
  * A check runs a wiki that is past `WORK_MAP_HOUR` (Europe/Oslo) and has no
  * successful run in the last 20 h. A refusal costs nothing and retries on the
@@ -33,7 +38,7 @@
 
 import type { Config } from "../../config.ts";
 import { getLog } from "../../logging.ts";
-import { awakeWaitMs, watchAwake } from "../../utils/slept.ts";
+import { awakeNeededMs, awakeWaitMs, watchAwake } from "../../utils/slept.ts";
 import { triageLoopDepsFor, tryHoldTriagePass, type TriageLoopDeps } from "../decision-triage/loop-deps.ts";
 import { isReadonlyWikiRoot, isWikiReadonly } from "../readonly.ts";
 import { getWikiRegistry } from "../registry-memo.ts";
@@ -111,6 +116,16 @@ export function workMapDue(state: WorkMapState | null, nowMs: number, hour: numb
   const modelFailures = (state?.attempts ?? []).filter((a) => countsAsTry(a) && a.at >= since).length;
   if (modelFailures >= WORK_MAP_MODEL_FAILURES_PER_DAY) return { due: false, why: "failed twice after the model call today" };
   return { due: true, why: "due" };
+}
+
+/** How long the machine must have been awake for the wiki's next run: longer after each run today it
+ *  slept through, counted back to the last that ended another way. A refusal is no run (it made no
+ *  model call), so it does not end the count: a flaky tailnet would otherwise reset it at every wake. */
+export function workMapAwakeNeededMs(state: WorkMapState | null, nowMs: number, hour: number): number {
+  const boundary = todaysHourMs(nowMs, hour) ?? Infinity;
+  const today = (state?.attempts ?? []).filter((a) => a.at >= boundary && a.outcome !== "refused");
+  const other = today.findIndex((a) => !a.slept);
+  return awakeNeededMs(other === -1 ? today.length : other);
 }
 
 /** Why the loop does not start, before any wiki is looked at; null when it may.
@@ -271,7 +286,9 @@ export function startWorkMapLoop(
   let pendingWake = false;
   const awakeFor = deps.awakeFor ?? watchAwake();
   /** Awake long enough for a run? Asked at every tick, so a sleep is seen at the first one after it. */
-  const awakeEnough = () => awakeWaitMs(awakeFor()) === 0;
+  const awakeEnough = (neededMs?: number) => awakeWaitMs(awakeFor(), neededMs) === 0;
+  /** Due wikis that need a longer wake than two minutes, and how long (`workMapAwakeNeededMs`). */
+  const waiting = new Map<string, number>();
   const areasBehind = (wiki: string): Promise<boolean> => {
     const entry = deps.registry().find((e) => e.name.toLowerCase() === wiki.toLowerCase());
     return entry ? areasMapBehind(entry.root, deps.registry(), deps.readText ?? readTextOrNull) : Promise.resolve(false);
@@ -326,28 +343,36 @@ export function startWorkMapLoop(
       if (!timedOut) deps.clearTimer(expiry);
     });
   };
-  const check = async (reason: "boot" | "wake" | "hourly" | "wake-retry") => {
-    const at = deps.now();
-    lastCheck = at;
+  const check = async (reason: "boot" | "wake" | "hourly" | "wake-retry" | "waited") => {
+    // A check for the wikis that waited asks them only, and moves no other wiki's next check.
+    const only = reason === "waited" ? [...waiting].filter(([, ms]) => awakeEnough(ms)).map(([wiki]) => wiki) : null;
+    if (!only) lastCheck = deps.now();
     if (reason === "wake") wakeRetriesLeft = WORK_MAP_WAKE_RETRIES;
     let refused = false;
-    for (const wiki of wikis) {
+    for (const wiki of only ?? wikis) {
       if (!live()) return;
-      const due = workMapDue(await deps.readState(wiki), deps.now(), hour);
+      waiting.delete(wiki);
+      const state = await deps.readState(wiki);
+      const due = workMapDue(state, deps.now(), hour);
       if (!due.due && !(await areasBehind(wiki))) continue;
       // The machine may have slept during the wiki before: the rest waits for a tick awake enough.
       if (!awakeEnough()) {
         pendingWake = true;
         return;
       }
+      const neededMs = workMapAwakeNeededMs(state, deps.now(), hour);
+      if (!awakeEnough(neededMs)) {
+        waiting.set(wiki, neededMs);
+        continue;
+      }
       const res = await deps.run(wiki, ac.signal);
       if (res.outcome === "refused") refused = true;
     }
-    const afterWake = reason === "wake" || reason === "wake-retry";
+    const afterWake = reason === "wake" || reason === "wake-retry" || reason === "waited";
     if (afterWake && refused && wakeRetriesLeft > 0) {
       wakeRetriesLeft--;
       nextWakeRetryAt = deps.now() + WORK_MAP_WAKE_RETRY_MS;
-    } else {
+    } else if (!only) {
       nextWakeRetryAt = null;
     }
   };
@@ -367,11 +392,12 @@ export function startWorkMapLoop(
       pendingWake = woke;
       return schedule();
     }
-    let reason: "boot" | "wake" | "hourly" | "wake-retry" | null = null;
+    let reason: "boot" | "wake" | "hourly" | "wake-retry" | "waited" | null = null;
     if (lastCheck === null) reason = "boot";
     else if (woke) reason = "wake";
     else if (now - lastCheck >= WORK_MAP_CHECK_INTERVAL_MS) reason = "hourly";
     else if (nextWakeRetryAt !== null && now >= nextWakeRetryAt) reason = "wake-retry";
+    else if ([...waiting.values()].some((ms) => awakeEnough(ms))) reason = "waited";
     if (!reason) return schedule();
     const run = check(reason)
       .catch((err) => log.warn("Work map check failed: {error}", { error: err instanceof Error ? err.message : String(err) }))
@@ -381,7 +407,7 @@ export function startWorkMapLoop(
     checking = run;
     schedule();
   };
-  // The first tick, one interval after boot, checks.
+  // The first tick comes 60 s after boot, too early for a run; the second checks.
   schedule();
   return wikis;
 }

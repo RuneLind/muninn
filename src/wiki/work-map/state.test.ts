@@ -32,6 +32,16 @@ describe("fileStateStore", () => {
     expect(workMapDue(st, MORNING + 2 * HOUR, 5).due).toBe(false);
   });
 
+  test("refusals do not evict the day's slept runs, which set how long a wake the next run needs", async () => {
+    const dir = testTempDirSync(path.join(tmpdir(), "work-map-state-"));
+    const store = fileStateStore(dir);
+    for (let i = 0; i < 6; i++) await store.record("w", { at: MORNING + i, outcome: "failed", slept: true });
+    for (let i = 6; i < 20; i++) await store.record("w", { at: MORNING + i, outcome: "refused" });
+    const st = await fileStateStore(dir).read("w");
+    expect(st?.attempts.filter((a) => a.slept).map((a) => a.at)).toEqual([5, 4, 3, 2].map((i) => MORNING + i));
+    expect(st?.attempts).toHaveLength(14);
+  });
+
   test("a state file written before `slept` still reads, and its failures count", async () => {
     const dir = testTempDirSync(path.join(tmpdir(), "work-map-state-"));
     writeFileSync(path.join(dir, "w.json"), JSON.stringify({ wiki: "w", lastSuccessAt: 5, attempts: [{ at: MORNING + 1, outcome: "failed", error: "x" }, { at: MORNING, outcome: "failed" }] }));
