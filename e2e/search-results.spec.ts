@@ -275,7 +275,7 @@ test("one collection shows when it was updated in place of the count, and all co
   await expect(label).toHaveText("Collections");
 });
 
-test("the score is shown when huginn was ready to search again in other words and did not", async ({ page }) => {
+test("the score is shown when huginn says it did not search again in other words", async ({ page }) => {
   await stubHuginn(page, { reranked: true, corrective: { rescueFired: false } });
   await page.goto("/search?q=tide");
   await expect(page.locator(".result-score").first()).toHaveText("0.750");

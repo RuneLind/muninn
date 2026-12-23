@@ -75,8 +75,8 @@ export function searchFormStyles(): string {
 }
 
 export function searchFormHtml(): string {
-  // autocomplete="off": else a reload or Back puts an unsent draft over the address's search. Back still brings one
-  // when the browser kept the whole page (its back-forward cache), together with the results it stood over.
+  // autocomplete="off": else Back puts an unsent draft over the address's search, and so does a reload in a browser that
+  // keeps form values. Back still brings one when the browser kept the whole page (its back-forward cache).
   return `
   <div class="search-area">
     <div class="search-input-row">
