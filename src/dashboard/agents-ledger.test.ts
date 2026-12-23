@@ -107,6 +107,10 @@ describe("a row", () => {
     ])[0]!;
     expect([row.failed, row.failedStep, row.runs]).toEqual([1, 2, 3]);
   });
+  test("a run that is not finished is not counted as one with a failed step", () => {
+    const row = ledgerRows([run({ durationMs: null, spans: [span({ id: "s", above: ["run"], status: "error", error: "invented" })] })])[0]!;
+    expect([row.unfinished, row.failedStep]).toEqual([1, 0]);
+  });
 
   test("a priced run with a call that has no price says so", () => {
     const row = ledgerRows([run({ spans: [

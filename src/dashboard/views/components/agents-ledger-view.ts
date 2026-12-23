@@ -86,7 +86,7 @@ const tokens = (n: number) => (n >= 999_950 ? `${(n / 1e6).toFixed(1)}M` : fmtTo
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 function costNotes(row: LedgerRow): string {
-  if (row.costUsd === null) return row.tokens === null ? "" : small(["no price reported"]);
+  if (row.costUsd === null) return small([row.tokens !== null ? "no price reported" : row.priceableRuns > 0 && "no usage recorded"]);
   return small([
     row.pricedRuns < row.priceableRuns && `${row.pricedRuns} of ${plural(row.priceableRuns, "run")}`,
     row.partlyPricedRuns > 0 && "some calls without a price",
@@ -127,7 +127,7 @@ function rowHtml(row: LedgerRow): string {
   return isWatcher ? `${main}<tr class="lg-strip"><td colspan="${COLUMNS.length + 1}">${stripHtml(row)}</td></tr>` : main;
 }
 
-function notes(ledger: AgentsLedger): string {
+function notes(ledger: AgentsLedger, bot: string): string {
   const held = (ledger.countedAt - ledger.from) / 86_400_000;
   const lines = [
     `Runs from ${at(ledger.from)} to ${at(ledger.countedAt)}` +
@@ -139,19 +139,19 @@ function notes(ledger: AgentsLedger): string {
       : `Sleep is measured from ${at(ledger.sleepMeasuredFrom)}. Before that, a run that sleep made fail counts as failed.`);
   }
   const rounds = ledger.failedRounds > 0
-    ? `<p>${plural(ledger.failedRounds, "scheduler round")} failed outside a job, in no row here: <a href="/traces">/traces</a> lists them as scheduler_tick.</p>`
+    ? `<p>${plural(ledger.failedRounds, "scheduler round")}${bot ? " of all bots" : ""} failed outside a job, in no row here: <a href="/traces">/traces</a> lists them as scheduler_tick.</p>`
     : "";
   return `<div class="lg-notes">${lines.map((l) => `<p>${escHtml(l)}</p>`).join("")}${rounds}</div>`;
 }
 
 export function ledgerHtml(ledger: AgentsLedger, bot: string, sort: Sort): string {
   const rows = sortRows(ledger.rows.filter((r) => !bot || r.bot === bot), sort);
-  if (rows.length === 0) return notes(ledger) + `<div class="empty-msg">${bot ? `No runs for ${escHtml(bot)}.` : "No runs."}</div>`;
+  if (rows.length === 0) return notes(ledger, bot) + `<div class="empty-msg">${bot ? `No runs for ${escHtml(bot)}.` : "No runs."}</div>`;
   const heads = COLUMNS.map(({ key, label }) => {
     const on = sort.key === key;
     return `<th scope="col"${key === "job" ? "" : ' class="num"'}${on ? ` aria-sort="${sort.dir}ending"` : ""}>` +
       `<button type="button" data-sort="${key}">${label}${on ? `<span aria-hidden="true"> ${sort.dir === "asc" ? "↑" : "↓"}</span>` : ""}</button></th>`;
   }).join("");
-  return notes(ledger) + `<div class="lg-scroll"><table class="lg-table"><thead><tr>${heads}<th scope="col" class="num">Output</th></tr></thead>` +
+  return notes(ledger, bot) + `<div class="lg-scroll"><table class="lg-table"><thead><tr>${heads}<th scope="col" class="num">Output</th></tr></thead>` +
     `<tbody>${rows.map(rowHtml).join("")}</tbody></table></div>`;
 }

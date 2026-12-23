@@ -42,13 +42,15 @@ describe("a row's cells", () => {
       .toEqual(["9", "2", "3", "1.0s", "2.0s", "100", "$1.00", "4 sent"]);
   });
   test("what is not known is a dash, and what is known to be nothing is a zero", () => {
-    expect(cellsOf({ medianMs: null, maxMs: null, tokens: null, costUsd: null }).slice(3)).toEqual(["—", "—", "—", "—", "—"]);
+    expect(cellsOf({ medianMs: null, maxMs: null, tokens: null, costUsd: null, priceableRuns: 0 }).slice(3)).toEqual(["—", "—", "—", "—", "—"]);
     expect(cellsOf({ costUsd: 0, output: [{ count: 0, unit: "sent" }, { count: 0, unit: "held" }] }).slice(6)).toEqual(["$0.00", "0 sent"]);
   });
   test("a price that does not cover every run or call says so", () => {
     expect(cellsOf({ pricedRuns: 13, priceableRuns: 14 })[6]).toBe("$1.00 13 of 14 runs");
     expect(cellsOf({ partlyPricedRuns: 1 })[6]).toBe("$1.00 some calls without a price");
     expect(cellsOf({ costUsd: null })[6]).toBe("— no price reported");
+    // Its runs can have called a model: the dash is no «nothing».
+    expect(cellsOf({ costUsd: null, tokens: null, priceableRuns: 1 })[6]).toBe("— no usage recorded");
   });
   test("the runs that did not work or not finish, and the failed steps", () => {
     expect(cellsOf({ quiet: 2, overlap: 1, unfinished: 1, failedStep: 2 }).slice(0, 2))
@@ -88,7 +90,11 @@ describe("the lines above the table", () => {
     expect(lines({ sleepMeasured: false, sleepMeasuredFrom: null })).toContain("Sleep is not measured in these runs yet");
     expect(lines({ sleepMeasured: false, sleepMeasuredFrom: NOW - DAY })).toMatch(/Sleep is measured from .+ Before that/);
   });
-  test("rounds that failed outside a job", () => expect(lines({ failedRounds: 1 })).toContain("1 scheduler round failed outside a job"));
+  test("rounds that failed outside a job, which no bot filter narrows", () => {
+    expect(lines({ failedRounds: 1 })).toContain("1 scheduler round failed outside a job");
+    expect(lines({ failedRounds: 1 })).not.toContain("all bots");
+    expect(text(ledgerHtml(ledger({ failedRounds: 2 }), "testbot", FIRST_SORT))).toContain("2 scheduler rounds of all bots failed outside a job");
+  });
 });
 
 test("no runs at all, and none for the bot", () => {

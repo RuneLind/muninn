@@ -26,7 +26,7 @@ export interface LedgerRow {
   /** Failed, with at least one failure no sleep explains. */
   failed: number;
   slept: number;
-  /** Not failed, with a failed step or a model call it lost the answer of. */
+  /** Ended ok, with a failed step or a model call it lost the answer of. */
   failedStep: number;
   /** Over the finished runs that were not skipped. */
   medianMs: number | null;
@@ -151,7 +151,7 @@ function rowOf(runs: readonly LedgerRun[]): LedgerRow {
     unfinished: count("unfinished"),
     failed: count("failed"),
     slept: count("slept"),
-    failedStep: runs.filter((r, i) => states[i] !== "failed" && states[i] !== "slept" && (failedSpansOf(r).length > 0 || lostACall(r))).length,
+    failedStep: runs.filter((r, i) => !["failed", "slept", "unfinished"].includes(states[i]!) && (failedSpansOf(r).length > 0 || lostACall(r))).length,
     medianMs: median(durations),
     maxMs: durations.at(-1) ?? null,
     tokens: sum(runs.map((r) => totalOf(r.spans, tokensOf))),
