@@ -166,6 +166,30 @@ export function captureTraceName(source: string): string {
 }
 
 /**
+ * Leave a failed trace for a capture that stopped before its model call. That call
+ * is what opens a capture's trace, so without this the failure lives only in the
+ * job store, for an hour. Call it before `failJob`, which settles the job's run.
+ */
+export function traceFailedCapture(opts: {
+  source: string;
+  jobId: string;
+  title: string;
+  url: string;
+  error: string;
+  config: Config;
+  botConfig: BotConfig;
+  attachRun: CaptureOneShotOptions["attachRun"];
+}): void {
+  const { source, jobId, title, url, error, config, botConfig, attachRun } = opts;
+  const tracer = createCaptureTracer(source, botConfig);
+  const run = attachRun(jobId, {
+    botName: botConfig.name,
+    ...(config.tracingEnabled ? { traceId: tracer.traceId } : {}),
+  });
+  finishAgentRunTrace(tracer, run, "error", { source, title, url, error });
+}
+
+/**
  * Run a capture vertical's model call with observability attached.
  *
  * The capture summarizers (youtube / vimeo / x-article / short-video / anthropic / article)
