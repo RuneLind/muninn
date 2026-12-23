@@ -26,6 +26,6 @@
     "noUnusedParameters": false,
     "noPropertyAccessFromIndexSignature": false
   },
-  // Local prototype scripts are never committed, so CI cannot see their errors.
+  // Prototype scripts stay local (.gitignore), so their errors would only ever show on one machine.
   "exclude": ["node_modules", "docs/proto"]
 }
