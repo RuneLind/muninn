@@ -1,5 +1,5 @@
 /**
- * The two prompt-fence primitives every one-shot surface needs, in one place.
+ * The prompt-fence primitives every one-shot surface needs, in one place.
  *
  * Both shipped as byte copies: `stripWrappingFence` in `src/share/prompt.ts` and
  * `src/jira/prompt.ts`, and `neutralizePromptFence` in `factcheck-retry-sse.ts`
@@ -48,7 +48,7 @@ export function neutralizePromptTags(text: string, tags: readonly string[]): str
  * an opener cannot end a block, and `a < context` or `<Context>` is text a user writes.
  */
 export function neutralizeChatBlockTags(text: string): string {
-  return text.replace(/<\s*\/\s*(context|conversation_history)(?![\w-]|\.\w)(?:([^<>\n]*)>)?/gi,
+  return text.replace(/<\s*\/\s*(context|conversation_history)(?![\w-]|[.:]\w)(?:([^<>\n]*)>)?/gi,
     (_m, name: string, attrs: string | undefined) => `[/${name}${attrs ?? ""}]`);
 }
 

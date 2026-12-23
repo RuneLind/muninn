@@ -63,6 +63,8 @@ Scheduler (60s tick, independent)
 
 ## Three Extraction Pipelines
 
+None of the three runs on a turn another agent sent or on a `/chat` button's instruction (`skipExtractions`, and the marker check in `src/core/message-processor.ts`).
+
 ### 1. Memory Extraction (`src/memory/extractor.ts`)
 
 **Trigger:** Every user+assistant exchange, fire-and-forget.
@@ -118,7 +120,7 @@ Assembles full context for the main Claude call.
 
 **System prompt** (stable across turns, so it caches; joined with `\n\n`): the bot's persona (CLAUDE.md), user identity, tool restrictions, then standing rules (research nudge, component rules, turn instruction).
 
-**User prompt:** `<conversation_history>`, then a `<context>` block with this turn's memories (`"- {summary} [{tags}]"`, personal and shared), active goals, scheduled tasks and recent alerts, then the message.
+**User prompt:** `<conversation_history>`, then a `<context>` block with this turn's memories (`"- {summary} [{tags}]"`, personal and shared), active goals, scheduled tasks, recent alerts and Slack channel messages, then the message.
 
 **Returns:** `PromptBuildResult` with prompts + timing metadata (dbHistoryMs, embeddingMs, memorySearchMs, counts).
 

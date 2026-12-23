@@ -83,9 +83,8 @@ export interface ProcessMessageParams {
    *  guarantee the triggering message is already persisted (under any role) so
    *  that prompt-builder's history dedup still finds it. */
   skipUserSave?: boolean;
-  /** When true, skip async memory/goal/schedule extraction pipelines. Used by
-   *  the web chat "Skip extractions" testing toggle to avoid polluting personal
-   *  memory/goals/schedules during dev iteration. */
+  /** When true, skip async memory/goal/schedule extraction. Set by the web chat's
+   *  "Skip extractions" toggle, for signed-in pod users, and by the hivemind router. */
   skipExtractions?: boolean;
   /**
    * A system-prompt block that applies to THIS TURN ONLY, appended after the

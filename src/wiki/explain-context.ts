@@ -273,10 +273,10 @@ export function buildExplainContextBlock(input: {
   similarTitles: string[];
 }): string {
   const { meta, excerpt, similarTitles } = input;
-  const promptLine = (title: string) => neutralizePromptFence(toPromptLine(title));
+  const promptLine = (field: string) => neutralizePromptFence(toPromptLine(field));
   const lines = [
     "ARTICLE CONTEXT (the passage the reader selected comes from this page):",
-    `Title: ${promptLine(meta.title)}   Tags: ${meta.tags.join(", ")}   Type: ${meta.type}`,
+    `Title: ${promptLine(meta.title)}   Tags: ${meta.tags.map(promptLine).join(", ")}   Type: ${promptLine(meta.type)}`,
     "Excerpt around the selection:",
     '"""',
     neutralizePromptFence(excerpt),
