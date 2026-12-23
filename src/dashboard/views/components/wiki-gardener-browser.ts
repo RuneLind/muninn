@@ -1920,12 +1920,13 @@ const unavailable = (window as unknown as { __WIKI_GARDENER_UNAVAILABLE__?: unkn
   .__WIKI_GARDENER_UNAVAILABLE__ === true;
 if (!unavailable) loadBacklog();
 const shelfEl = document.getElementById("gardShelf");
-if (!unavailable && shelfEl) {
+const shelfStatus = document.getElementById("gardShelfStatus");
+if (!unavailable && shelfEl && shelfStatus) {
   const reload = () => {
     loadProposals();
     loadBacklog();
   };
-  void createShelf({ el: shelfEl, wiki: BOT, withBot, jsonPost: JSON_POST, onUndone: reload }).load();
+  void createShelf({ el: shelfEl, status: shelfStatus, wiki: BOT, withBot, onUndone: reload }).load();
 }
 // The lint is loaded UNCONDITIONALLY — unlike the proposals/backlog it needs nothing
 // from a bot or a search collection, just the wiki's own page index, so it works on

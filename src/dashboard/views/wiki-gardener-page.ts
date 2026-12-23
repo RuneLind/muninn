@@ -405,6 +405,7 @@ export async function renderWikiGardenerPage(opts?: {
 
     /* The shelf (wiki-gardener-shelf.ts) */
     .gard-shelf:not(:empty) { margin-bottom: 24px; }
+    .shelf-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .shelf-head { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
     .shelf-head h2 { font-size: 15px; font-weight: 600; color: var(--text-primary); margin: 0; }
     .shelf-count, .shelf-sub, .shelf-meta { font-size: 12.5px; color: var(--text-soft); }
@@ -421,7 +422,8 @@ export async function renderWikiGardenerPage(opts?: {
     .shelf-note { font-size: 12.5px; color: var(--text-soft); margin-top: 4px; }
     .shelf-note.warn { color: var(--text-primary); border-left: 3px solid var(--status-warning, #d0a000); padding-left: 8px; }
     .gard-btn.shelf-undo { flex: none; padding: 4px 12px; background: transparent; border-color: var(--border-secondary); color: var(--text-secondary); }
-    .gard-btn.shelf-undo:hover:not(:disabled) { border-color: var(--status-magenta); color: var(--status-magenta); }
+    .gard-btn.shelf-undo[aria-disabled] { opacity: 0.55; cursor: default; }
+    .gard-btn.shelf-undo:hover:not([aria-disabled]) { border-color: var(--status-magenta); color: var(--status-magenta); }
     .shelf-confirm { margin-top: 8px; padding: 10px 12px; border: 1px solid var(--border-secondary); border-radius: 8px; font-size: 12.5px; color: var(--text-primary); }
     .shelf-confirm p { margin: 0 0 8px; }
     .shelf-confirm ul { margin: 0 0 8px; padding-left: 20px; }
@@ -512,6 +514,7 @@ export async function renderWikiGardenerPage(opts?: {
 ${readonly ? `    <div class="gard-readonly">This muninn instance is <strong>wiki-readonly</strong> (<code>MUNINN_WIKI_READONLY=1</code>) — Approve, Accept/Dismiss on a lint group, Propose fixes, Start batch and the source-draft actions are disabled here and return 403. Apply proposals from the write-owning instance.</div>
 ` : ""}    <div id="gardBacklog" class="gard-backlog"></div>
     <div id="gardShelf" class="gard-shelf"></div>
+    <div id="gardShelfStatus" class="shelf-status" role="status"></div>
     <div class="gard-filter-row" id="gardFilters">
       <button class="gard-filter active" data-status="">All</button>
       <button class="gard-filter" data-status="draft">Pending</button>

@@ -179,11 +179,19 @@ test("Undo names what it edits, can be left, and takes the page out of the reade
     VALUES (${BOT}, 'batch', 'concept', 'update', ${HOST}, 'x', 'y', '[]', 'draft')`;
   await page.goto(GATE);
   const undo = row(page).getByRole("button", { name: `Undo: ${TITLE}` });
-  await undo.click();
   const confirm = row(page).locator(".shelf-confirm");
+  // Enter held down on Undo does not also answer the question it opens.
+  await undo.focus();
+  for (let i = 0; i < 30; i++) {
+    await page.keyboard.down("Enter");
+    await page.waitForTimeout(30);
+  }
+  await page.keyboard.up("Enter");
+  await expect(confirm).toBeVisible();
+  expect(existsSync(path.join(wikiDir, REL))).toBe(true);
   await expect(confirm.locator("li")).toHaveText([HOST]);
   await expect(confirm).toContainText(`have to be made again: ${HOST}`);
-  await expect(confirm.getByRole("button", { name: "Remove" })).toBeFocused();
+  await expect(confirm).toBeFocused();
   await shot(page, "confirm");
   await confirm.getByRole("button", { name: "Keep the page" }).click();
   await expect(confirm).toHaveCount(0);
@@ -193,6 +201,8 @@ test("Undo names what it edits, can be left, and takes the page out of the reade
   await undo.click();
   await confirm.getByRole("button", { name: "Remove" }).click();
   await expect(row(page)).toHaveClass(/undone/);
+  await expect(row(page)).toBeFocused();
+  await expect(page.locator("#gardShelfStatus")).toContainText(`${TITLE}: Removed from the wiki`);
   await expect(row(page)).toContainText("Removed from the wiki, with the links in 1 page.");
   await expect(row(page).getByRole("button")).toHaveCount(0);
   await shot(page, "undone");

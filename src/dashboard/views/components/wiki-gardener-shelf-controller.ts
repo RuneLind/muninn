@@ -8,32 +8,48 @@ import { shelfHtml, undoneText, type UndoStep } from "./wiki-gardener-shelf.ts";
 
 export interface ShelfDeps {
   el: HTMLElement;
+  /** A `role="status"` element outside `el`: a screen reader hears only one that stays. */
+  status: HTMLElement;
   wiki: string;
   withBot: (url: string) => string;
-  jsonPost: RequestInit;
   /** After an undo: drafts may no longer fit, and the document is in the backlog again. */
   onUndone: () => void;
 }
 
 type Json = Record<string, unknown>;
 
-export function createShelf({ el, wiki, withBot, jsonPost, onUndone }: ShelfDeps): { load: () => Promise<void> } {
+export function createShelf({ el, status, wiki, withBot, onUndone }: ShelfDeps): { load: () => Promise<void> } {
   const steps = new Map<string, UndoStep>();
   let pages: ShelfPage[] = [];
   let on = false;
   let showAll = false;
   let factcheckUnavailable = false;
 
-  const render = () => {
+  const rowOf = (at: Element) => at.closest<HTMLElement>("[data-id]")?.dataset.id;
+
+  function render(): void {
+    const at = el.ownerDocument.activeElement;
+    const had = at && el.contains(at) ? { id: rowOf(at), verb: (at as HTMLElement).dataset.shelf, href: at.getAttribute("href") } : null;
     el.innerHTML = shelfHtml({ on, pages, wiki, now: Date.now(), showAll, steps, factcheckUnavailable });
-  };
-  const button = (id: string, verb: string) =>
-    [...el.querySelectorAll<HTMLElement>(`[data-shelf="${verb}"]`)].find((b) => b.closest<HTMLElement>("[data-id]")?.dataset.id === id);
+    if (!had) return;
+    // The same control, else the question, never its Remove: a held Enter would answer it.
+    const row = [...el.querySelectorAll<HTMLElement>("[data-id]")].find((r) => r.dataset.id === had.id);
+    const parts = [...(row?.querySelectorAll<HTMLElement>("a, button") ?? [])];
+    const same = parts.find((p) => (had.verb ? p.dataset.shelf === had.verb : had.href !== null && p.getAttribute("href") === had.href));
+    (same ?? row?.querySelector<HTMLElement>('.shelf-confirm, [data-shelf="undo"]') ?? row)?.focus();
+  }
+
+  /** Draw a row's step, and say it when it is an outcome. */
+  function set(id: string, step: UndoStep): void {
+    steps.set(id, step);
+    render();
+    if ("text" in step) status.textContent = `${pages.find((p) => p.id === id)?.title}: ${step.text}`;
+  }
 
   let loads = 0;
   async function load(): Promise<void> {
     const mine = ++loads;
-    const answer = await request(withBot("/api/wiki/gardener/added"));
+    const answer = await request(fetch(withBot("/api/wiki/gardener/added")));
     if (mine !== loads) return; // a later load is on its way
     if (!answer.ok || !Array.isArray(answer.data.pages)) {
       if (pages.length > 0) return; // what is shown is still true enough to act on
@@ -52,33 +68,27 @@ export function createShelf({ el, wiki, withBot, jsonPost, onUndone }: ShelfDeps
   }
 
   async function check(id: string): Promise<void> {
-    steps.set(id, { step: "checking" });
-    render();
-    const { ok, data, error } = await request(withBot(`/api/wiki/proposals/${encodeURIComponent(id)}/undo`));
+    set(id, { step: "checking" });
+    const { ok, data, error } = await request(fetch(withBot(`/api/wiki/proposals/${encodeURIComponent(id)}/undo`)));
     if (ok && data.outcome === "ready") {
-      steps.set(id, { step: "confirm", pages: strings(data.pages), waiting: strings(data.waiting), begun: data.begun === true });
-      render();
-      button(id, "remove")?.focus();
-      return;
+      return set(id, { step: "confirm", pages: strings(data.pages), waiting: strings(data.waiting), begun: data.begun === true });
     }
     if (ok && data.outcome === "already-undone") return finished(id, data);
-    steps.set(id, { step: "refused", text: error || String(data.reason ?? "Undo is not possible") });
-    render();
+    set(id, { step: "refused", text: error || String(data.reason ?? "Undo is not possible") });
   }
 
   async function remove(id: string): Promise<void> {
-    steps.set(id, { step: "removing" });
-    render();
-    const { ok, data, error } = await request(withBot(`/api/wiki/proposals/${encodeURIComponent(id)}/undo`), jsonPost);
+    set(id, { step: "removing" });
+    const { ok, data, error } = await request(
+      fetch(withBot(`/api/wiki/proposals/${encodeURIComponent(id)}/undo`), { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }),
+    );
     if (ok) return finished(id, data);
-    steps.set(id, { step: "refused", text: error + (data.uncommitted === true ? ". The change is not committed: commit it by hand." : "") });
-    render();
+    set(id, { step: "refused", text: error + (data.uncommitted === true ? ". The change is not committed: commit it by hand." : "") });
     void load(); // the row's state can have changed
   }
 
   function finished(id: string, data: Json): void {
-    steps.set(id, { step: "undone", ...undoneText(data) });
-    render();
+    set(id, { step: "undone", ...undoneText(data) });
     onUndone();
     void load();
   }
@@ -87,17 +97,19 @@ export function createShelf({ el, wiki, withBot, jsonPost, onUndone }: ShelfDeps
     const btn = (e.target as HTMLElement).closest<HTMLElement>("[data-shelf]");
     if (!btn) return;
     if (btn.dataset.shelf === "all") {
+      const shown = el.querySelectorAll("[data-id]").length;
       showAll = true;
-      return render();
+      render();
+      return el.querySelectorAll<HTMLElement>("[data-id]")[shown]?.focus();
     }
-    const id = btn.closest<HTMLElement>("[data-id]")?.dataset.id;
-    if (!id) return;
+    const id = rowOf(btn);
+    // Not `disabled`, which would drop the focus: a click while it works is ignored.
+    if (!id || btn.getAttribute("aria-disabled") === "true") return;
     if (btn.dataset.shelf === "undo") void check(id);
     if (btn.dataset.shelf === "remove") void remove(id);
     if (btn.dataset.shelf === "cancel") {
       steps.delete(id);
       render();
-      button(id, "undo")?.focus();
     }
   });
 
@@ -107,9 +119,9 @@ export function createShelf({ el, wiki, withBot, jsonPost, onUndone }: ShelfDeps
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 
 /** `error` is a sentence whenever `ok` is false, also for an answer that is not JSON. */
-async function request(url: string, init?: RequestInit): Promise<{ ok: boolean; data: Json; error: string }> {
+async function request(answer: Promise<Response>): Promise<{ ok: boolean; data: Json; error: string }> {
   try {
-    const res = await fetch(url, init);
+    const res = await answer;
     const data = ((await res.json().catch(() => null)) ?? {}) as Json;
     return { ok: res.ok, data, error: res.ok ? "" : String(data.error || `Failed (${res.status})`) };
   } catch (err) {

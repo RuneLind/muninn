@@ -96,7 +96,7 @@ function linkedHtml(p: ShelfPage): string {
 function confirmHtml(s: Extract<UndoStep, { step: "confirm" }>): string {
   const what = s.begun ? "Finish the undo: the page is removed" : "Remove the page from the wiki";
   const links = s.pages.length ? `, and the links to it in ${count(s.pages.length, "page")}:` : ". No other page links to it.";
-  let html = `<div class="shelf-confirm" role="group" aria-label="Confirm undo"><p>${what}${links}</p>`;
+  let html = `<div class="shelf-confirm" role="group" tabindex="-1" aria-label="Confirm undo"><p>${what}${links}</p>`;
   if (s.pages.length) html += `<ul>${s.pages.map((p) => `<li>${esc(p)}</li>`).join("")}</ul>`;
   if (s.waiting.length) {
     html += `<p>Waiting drafts will no longer fit and have to be made again: ${esc(s.waiting.join(", "))}.</p>`;
@@ -108,21 +108,21 @@ function rowHtml(p: ShelfPage, v: ShelfView): string {
   const s = v.steps.get(p.id);
   const undone = s?.step === "undone";
   const title = undone || p.state === "gone" ? `<span class="shelf-title">${esc(p.title)}</span>` : `<a class="shelf-title" href="${esc(pageHref(v.wiki, p.relPath))}">${esc(p.title)}</a>`;
-  let html = `<li class="shelf-row${undone ? " undone" : ""}" data-id="${esc(p.id)}" data-state="${p.state}"><div class="shelf-line">${title}`;
+  let html = `<li class="shelf-row${undone ? " undone" : ""}" data-id="${esc(p.id)}" data-state="${p.state}" tabindex="-1"><div class="shelf-line">${title}`;
   if (!undone && stateNote(p.state, v.on).undo && s?.step !== "confirm") {
     const busy = s?.step === "checking" || s?.step === "removing";
     const label = s?.step === "checking" ? "Checking…" : s?.step === "removing" ? "Removing…" : p.state === "undo-stopped" ? "Finish undo" : "Undo";
-    html += `<button class="gard-btn shelf-undo" data-shelf="undo" aria-label="${esc(`${label}: ${p.title}`)}"${busy ? " disabled" : ""}>${label}</button>`;
+    html += `<button class="gard-btn shelf-undo" data-shelf="undo" aria-label="${esc(`${label}: ${p.title}`)}"${busy ? ' aria-disabled="true"' : ""}>${label}</button>`;
   }
   html += "</div>";
-  if (undone) return html + `<div class="shelf-note${s.warn ? " warn" : ""}" role="status">${esc(s.text)}</div></li>`;
+  if (undone) return html + `<div class="shelf-note${s.warn ? " warn" : ""}">${esc(s.text)}</div></li>`;
 
   const meta = [`added ${ageText(p.addedAt, v.now)}`, linkedHtml(p)];
   if (p.source) meta.push(isHttpUrl(p.source.url) ? `<a href="${esc(p.source.url)}" target="_blank" rel="noopener">${esc(p.source.collection)}</a>` : esc(p.source.collection));
   html += `<div class="shelf-meta">${meta.filter(Boolean).join(" · ")}</div>`;
   for (const note of rowNotes(p, v.on)) html += `<div class="shelf-note${p.state === "adding" ? "" : " warn"}">${esc(note)}</div>`;
   if (s?.step === "confirm") html += confirmHtml(s);
-  if (s?.step === "refused") html += `<div class="shelf-note warn" role="status">${esc(s.text)}</div>`;
+  if (s?.step === "refused") html += `<div class="shelf-note warn">${esc(s.text)}</div>`;
   return html + "</li>";
 }
 

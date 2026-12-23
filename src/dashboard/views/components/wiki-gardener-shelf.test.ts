@@ -104,8 +104,8 @@ describe("the steps of an undo", () => {
   const step = (s: UndoStep, over: Partial<ShelfPage> = {}) => html([page("a", over)], {}, { a: s });
 
   test("while it works the button is locked", () => {
-    expect(step({ step: "checking" })).toContain("disabled>Checking…<");
-    expect(step({ step: "removing" })).toContain("disabled>Removing…<");
+    expect(step({ step: "checking" })).toContain('aria-disabled="true">Checking…<');
+    expect(step({ step: "removing" })).toContain('aria-disabled="true">Removing…<');
   });
 
   test("the confirm step names the pages, and the drafts that have to be made again", () => {
