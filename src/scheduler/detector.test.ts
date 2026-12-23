@@ -12,8 +12,11 @@ const mockFindSimilarTask = mock(() => Promise.resolve(null as any));
 const mockUpdateTaskPrompt = mock(() => Promise.resolve());
 const mockUpdateScheduledTask = mock(() => Promise.resolve(null as any));
 
+// The gate reads the user's message alone; `mockCallHaiku` answers the call that has the reply too.
+const mockGate = mock(async (_prompt: string) => ({ result: '{"request": "new"}', inputTokens: 1, outputTokens: 1, model: "haiku" }));
 mock.module("../ai/haiku-direct.ts", () => ({
-  callHaikuWithFallback: mockCallHaiku,
+  callHaikuWithFallback: (prompt: string, opts: unknown) =>
+    prompt.includes("Assistant replied") ? (mockCallHaiku as any)(prompt, opts) : mockGate(prompt),
   backendConnector: (b: string) => (b === "cli" ? "claude-cli" : b),
 }));
 
@@ -37,6 +40,7 @@ const { extractScheduleAsync, diffScheduleFields } = await import("./detector.ts
 const config = { databaseUrl: "test" } as any;
 
 beforeEach(() => {
+  mockGate.mockClear();
   mockCallHaiku.mockClear();
   mockSaveScheduledTask.mockClear();
   mockFindSimilarTask.mockClear();
@@ -404,4 +408,67 @@ test("fence marks in the message or the answer leave the prompt's two blocks", a
   const prompt = (mockCallHaiku.mock.calls[0] as any[])[0] as string;
   expect(prompt.match(/User said: """/g)).toHaveLength(1);
   expect(prompt.match(/"""/g)).toHaveLength(4);
+  const gatePrompt = mockGate.mock.calls[0]![0];
+  expect(gatePrompt).toContain("after");
+  expect(gatePrompt.match(/"""/g)).toHaveLength(2);
+});
+
+describe("both calls are known to the extraction tracker", () => {
+  test("the gate from the start, the details for as long as they run", async () => {
+    const { extractionTrackerStats, waitForPendingExtractions } = await import("../ai/extraction-tracker.ts");
+    mockGate.mockImplementationOnce(async () => { await Bun.sleep(20); return { result: '{"request": "accept"}', inputTokens: 1, outputTokens: 1, model: "haiku" }; });
+    let detailsDone = false;
+    mockCallHaiku.mockImplementationOnce(async () => { await Bun.sleep(250); detailsDone = true; return { result: '{"has_schedule": false}', inputTokens: 1, outputTokens: 1, model: "haiku" }; });
+    extractScheduleAsync({ userId: "u1", botName: "testbot", userMessage: "yes please", assistantResponse: "ok" }, config);
+    expect(extractionTrackerStats().active).toBe(1);
+    await waitForPendingExtractions(2000);
+    expect(detailsDone).toBe(true);
+  });
+});
+
+describe("what a change to a stored schedule writes", () => {
+  const change = async (over: Record<string, any>, result: Record<string, any>) => {
+    mockFindSimilarTask.mockResolvedValueOnce(existingTask(over) as any);
+    mockCallHaiku.mockResolvedValueOnce({
+      result: JSON.stringify({ has_schedule: true, title: "Morning briefing", task_type: "briefing", hour: 8, minute: 0, ...result }),
+      inputTokens: 1, outputTokens: 1, model: "haiku",
+    });
+    extractScheduleAsync({ userId: "u1", botName: "testbot", userMessage: "a", assistantResponse: "b" }, config);
+    await new Promise((r) => setTimeout(r, 60));
+    return { fields: (mockUpdateScheduledTask.mock.calls[0] as any[])?.[1], prompt: (mockUpdateTaskPrompt.mock.calls[0] as any[])?.[1] };
+  };
+
+  test("an omitted or null instruction keeps the stored one", async () => {
+    expect(await change({}, { hour: 9 })).toEqual({ fields: { scheduleHour: 9 }, prompt: undefined });
+    mockUpdateScheduledTask.mockClear();
+    expect(await change({}, { prompt: null })).toEqual({ fields: undefined, prompt: undefined });
+  });
+
+  test("an explicit empty instruction clears it, and is no change when there is none", async () => {
+    expect(await change({}, { prompt: " " })).toEqual({ fields: undefined, prompt: null });
+    expect(await change({}, { hour: 9, prompt: "" })).toMatchObject({ fields: { scheduleHour: 9, prompt: null } });
+    mockUpdateTaskPrompt.mockClear();
+    mockUpdateScheduledTask.mockClear();
+    expect(await change({ prompt: null }, { prompt: "" })).toEqual({ fields: undefined, prompt: undefined });
+  });
+
+  test("days compare as a set, and seven days equal none", () => {
+    const at = { scheduleHour: 8, scheduleMinute: 0, scheduleIntervalMs: null };
+    expect(diffScheduleFields({ ...at, scheduleDays: null }, { days: [1, 2, 3, 4, 5, 6, 0] })).toEqual({});
+    expect(diffScheduleFields({ ...at, scheduleDays: [0, 1, 2, 3, 4, 5, 6] }, { days: [] })).toEqual({});
+    expect(diffScheduleFields({ ...at, scheduleDays: [1, 5] }, { days: [5, 1, 5] })).toEqual({});
+    expect(diffScheduleFields({ ...at, scheduleDays: [1, 5] }, { days: [1, 2] })).toEqual({ scheduleDays: [1, 2] });
+    expect(diffScheduleFields({ ...at, scheduleDays: [1, 5] }, { days: [] })).toEqual({ scheduleDays: [] });
+  });
+
+  test("interval_ms 0 is an absent interval, on a change and on a new schedule", async () => {
+    const at = { scheduleHour: 8, scheduleMinute: 0, scheduleDays: null };
+    expect(diffScheduleFields({ ...at, scheduleIntervalMs: null }, { hour: 8, interval_ms: 0 })).toEqual({});
+    expect(diffScheduleFields({ ...at, scheduleIntervalMs: 7200000 }, { hour: 8, interval_ms: 0 })).toEqual({});
+    expect(diffScheduleFields({ ...at, scheduleIntervalMs: 7200000 }, { hour: 9, interval_ms: 0 })).toEqual({ scheduleHour: 9, scheduleIntervalMs: null });
+    mockCallHaiku.mockResolvedValueOnce({ result: '{"has_schedule": true, "title": "New", "hour": 8, "interval_ms": 0}', inputTokens: 1, outputTokens: 1, model: "haiku" });
+    extractScheduleAsync({ userId: "u1", botName: "testbot", userMessage: "a", assistantResponse: "b" }, config);
+    await new Promise((r) => setTimeout(r, 60));
+    expect((mockSaveScheduledTask.mock.calls[0] as any[])[0].scheduleIntervalMs).toBeNull();
+  });
 });

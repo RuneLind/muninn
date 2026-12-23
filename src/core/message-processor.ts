@@ -13,12 +13,13 @@ import { getLog } from "../logging.ts";
 
 import { buildProgressCallback } from "./progress-callbacks.ts";
 import { runExtractionPipelines } from "./metadata-extractor.ts";
-import { handleChannelPosts, formatAndSend } from "./response-handler.ts";
+import { handleChannelPosts, formatAndSend, formatNotice } from "./response-handler.ts";
 import { assemblePrompt } from "./prompt-assembly.ts";
 import { attachToolSpans } from "./tool-spans.ts";
 import { logRequestTiming } from "./timing-log.ts";
 import { handleProcessError } from "./process-error.ts";
 import { ShownText } from "./shown-text.ts";
+import type { Notify } from "../utils/chat-notice.ts";
 import { pushActiveTurn, popActiveTurn, runInActiveTurn } from "../hivemind/active-turn.ts";
 
 // Re-export extractChannelPosts so existing consumers don't break
@@ -191,6 +192,17 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
   // answer was stored before something after it did.
   let inModelCall = false;
   let answerStored = false;
+  // A line an extractor sends once the turn is over. Like a topic command's
+  // reply it is not stored, and a failed send never reaches the extractor.
+  const turnOver = Promise.withResolvers<void>();
+  const notify: Notify = async (notice) => {
+    await turnOver.promise;
+    try {
+      await say(formatNotice(notice, platform));
+    } catch (err) {
+      log.warn("Failed to send a notice: {error}", { ...props, error: err instanceof Error ? err.message : String(err) });
+    }
+  };
   const shownText = new ShownText();
 
   // The request is now tracked in agent-status. Everything from here — DB save,
@@ -296,6 +308,7 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
           sourceMessageId: messageId, platform,
           connector: botConfig.connector,
           haikuBackend: botConfig.haikuBackend,
+          notify,
         },
         config,
         t.context,
@@ -414,5 +427,7 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
     return undefined;
   } finally {
     if (threadId) popActiveTurn(botConfig.name, threadId);
+    // On a timer, so the caller has read which message was the answer first.
+    setTimeout(turnOver.resolve, 0);
   }
 }

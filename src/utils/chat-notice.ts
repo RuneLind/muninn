@@ -1,0 +1,27 @@
+import type { Platform } from "../types.ts";
+
+/**
+ * One line muninn itself writes in chat: its own words as strings, and text from a user
+ * or a model as `literal`, which `formatNotice` shows as written on every platform.
+ */
+export type ChatNotice = (string | { literal: string })[];
+
+/** Sends the user a line once the turn is over. Never throws. */
+export type Notify = (notice: ChatNotice) => Promise<void>;
+
+/** The platforms whose rows `getTasksDueNow` and the goal reminder queries read (a test holds them equal). */
+export function remindersReach(platform: Platform | null | undefined): boolean {
+  return platform == null || platform === "telegram";
+}
+
+export const NO_REMINDERS = " No reminder will be sent for it, because reminders only go out on Telegram.";
+
+/** `text` on one line as a literal, cut at `max` characters with the cut told, so the line fits one message. */
+export function literal(text: string, max: number): ChatNotice {
+  const chars = [...text.replace(/\s+/g, " ").trim()];
+  if (chars.length <= max) return [{ literal: chars.join("") }];
+  return [{ literal: `${chars.slice(0, max).join("")}…` }, ` (the first ${max} of ${chars.length} characters)`];
+}
+
+/** A stored title, which is one short line by nature. */
+export const titleLiteral = (title: string): ChatNotice => literal(title, 200);

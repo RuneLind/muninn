@@ -11,7 +11,9 @@ import {
   enableTask,
   deleteTask,
   computeNextRun,
+  updateTaskPrompt,
 } from "./scheduled-tasks.ts";
+import { remindersReach } from "../utils/chat-notice.ts";
 import { getDb } from "./client.ts";
 
 setupTestDb();
@@ -196,4 +198,20 @@ describe("computeNextRun", () => {
     // Should be in the future (either today or tomorrow at 08:30 Oslo time)
     expect(next.getTime()).toBeGreaterThan(Date.now() - 60000);
   });
+});
+
+// The chat line promises a reminder only for the rows the runner reads.
+describe("remindersReach", () => {
+  test.each(["telegram", null, "web", "slack_dm", "slack_channel", "slack_assistant", "slack_unknown", "entra"] as const)("agrees with getTasksDueNow for platform %s", async (platform) => {
+    const id = await saveScheduledTask(makeScheduledTask({ botName: "bot1" }));
+    await getDb()`UPDATE scheduled_tasks SET platform = ${platform}, next_run_at = now() - interval '1 minute' WHERE id = ${id}`;
+    expect((await getTasksDueNow("bot1")).length === 1).toBe(remindersReach(platform));
+  });
+});
+
+test("updateTaskPrompt returns the updated row, or null when there is none", async () => {
+  const id = await saveScheduledTask(makeScheduledTask({ title: "Ferns" }));
+  expect(await updateTaskPrompt(id, "Two cups")).toMatchObject({ id, title: "Ferns", prompt: "Two cups" });
+  await deleteTask(id);
+  expect(await updateTaskPrompt(id, "One cup")).toBeNull();
 });
