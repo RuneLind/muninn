@@ -20,10 +20,7 @@ test("searchRowFacts keeps the date and the author a document has, in that order
   expect(searchRowFacts({ metadata: null })).toEqual([]);
 });
 
-test("searchRowFacts says when a document without a date of its own was updated", () => {
-  const modifiedTime = "2026-07-05T23:30:00.000+0200";
-  expect(searchRowFacts({ modifiedTime, metadata: { author: "Berit Quay" } })).toEqual(["updated 2026-07-05", "Berit Quay"]);
-  expect(searchRowFacts({ modifiedTime, metadata: { date: "2025-01-02" } })).toEqual(["2025-01-02"]);
-  expect(searchRowFacts({ modifiedTime: "last week" })).toEqual([]);
-  expect(searchRowFacts({ modifiedTime: null })).toEqual([]);
+test("searchRowFacts leaves out huginn's modifiedTime, which is when huginn wrote its own copy", () => {
+  const row = { modifiedTime: "2026-07-05T23:30:00", metadata: { author: "Berit Quay" } };
+  expect(searchRowFacts(row)).toEqual(["Berit Quay"]);
 });

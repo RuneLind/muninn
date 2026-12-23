@@ -127,7 +127,7 @@ export function searchFormScript(): string {
       const params = new URLSearchParams(location.search);
       const limit = params.get('limit') || '';
       return {
-        query: (params.get('q') || '').trim(),
+        query: (params.get('q') || '').replace(/[\\r\\n]+/g, ' ').trim(), // a text field holds no line break
         collection: params.get('collection') || '',
         limit: ['25', '50'].includes(limit) ? limit : '10',
       };

@@ -25,8 +25,9 @@ export function searchResultsStyles(): string {
       border-radius: 10px;
       padding: 16px;
       transition: all 0.2s;
+      overflow-wrap: anywhere;
     }
-    .result-card, .result-meta { overflow-wrap: anywhere; min-width: 0; }
+    .result-score, .chunk-score, .chunk-label { white-space: nowrap; }
     .result-card:hover {
       border-color: color-mix(in srgb, var(--accent) 30%, transparent);
       background: color-mix(in srgb, var(--bg-panel) 50%, var(--bg-gradient-end));

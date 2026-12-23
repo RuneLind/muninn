@@ -232,13 +232,13 @@ test("long unbroken text stays inside its card on a phone", async ({ page }) => 
   await page.setViewportSize({ width: 390, height: 800 });
   await stubHuginn(page, {
     reranked: true,
-    rows: [{ title: "a.md", collection: long, relevance: 0.5, matchedChunks: [{ heading: long, content: long, relevance: 0.5 }], modifiedTime: "2026-07-05T10:00:00Z", metadata: { title: long, author: long } }],
+    rows: [{ title: "a.md", collection: long, relevance: 0.5, matchedChunks: [{ heading: long, content: long, relevance: 0.5 }], metadata: { title: long, author: long } }],
   });
   await page.goto("/search?q=tide");
-  await expect(page.locator(".result-facts")).toHaveText(`updated 2026-07-05 · ${long}`);
+  await expect(page.locator(".result-facts")).toHaveText(long);
   await page.click(".result-chunks-toggle");
   const out = await page.locator(".result-card").evaluate((card) => {
-    const edge = card.getBoundingClientRect().right;
+    const edge = Math.min(card.getBoundingClientRect().right, innerWidth);
     return [...card.querySelectorAll("*")].filter((el) => el.getBoundingClientRect().right > edge + 1 || (el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflow === "visible" && el.clientWidth > 0)).map((el) => el.className);
   });
   expect(out).toEqual([]);
@@ -282,4 +282,31 @@ test("an address with an unknown collection or number of results is searched as 
   await expect(page.locator("#filterCollection")).toHaveValue("gone");
   await expect(page.locator("#filterLimit")).toHaveValue("10");
   expect(Object.fromEntries(new URLSearchParams(asked[0]))).toEqual({ q: "tide", collection: "gone", limit: "10" });
+});
+
+test("a long heading leaves the score and the chunk number on one line on a small phone", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  const heading = "How the harbour office plans maintenance of the northern quay in winter";
+  await stubHuginn(page, {
+    reranked: true,
+    rows: [{ title: "a.md", collection: "harbour-office-transcripts", relevance: 0.75, matchedChunks: [{ heading, content: "Neap tide", relevance: 0.75 }], metadata: {} }],
+  });
+  await page.goto("/search?q=tide");
+  await page.click(".result-chunks-toggle");
+  for (const part of [".result-score", ".chunk-score", ".chunk-label"]) {
+    // Two lines are at least 26 px high in the smallest of the three.
+    expect((await page.locator(part).boundingBox())!.height, part).toBeLessThan(25);
+  }
+});
+
+test("a line break in the address is a space, in the search and in the form", async ({ page }) => {
+  const asked = await stubHuginn(page, { reranked: true });
+  await page.goto("/search?q=neap%0Atide");
+  await expect(page.locator(".result-card")).toHaveCount(2);
+  await expect(page.locator("#searchInput")).toHaveValue("neap tide");
+  expect(new URLSearchParams(asked[0]).get("q")).toBe("neap tide");
+  const entries = await page.evaluate(() => history.length);
+  await page.press("#searchInput", "Enter");
+  await expect.poll(() => asked.length).toBe(2);
+  expect(await page.evaluate(() => history.length)).toBe(entries);
 });
