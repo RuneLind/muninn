@@ -6,12 +6,13 @@
  * A file that uses it mocks the embedding module, so it needs its own process.
  * Never hand a DOM node to `expect`: printing one on a failure takes gigabytes and crashes Bun.
  */
-import { afterAll, afterEach, beforeAll, beforeEach, expect } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, spyOn } from "bun:test";
 import { Window } from "happy-dom";
 import { Hono } from "hono";
 import type { ServerWebSocket } from "bun";
 import { setupTestDb } from "./setup-db.ts";
 import { getDb } from "../db/client.ts";
+import * as messagesDb from "../db/messages.ts";
 import { getOrCreateWikiThread, switchThread } from "../db/threads.ts";
 import { finishDiscussTurn, startDiscussTurn, storeDiscussAssistantMessage } from "../db/wiki-discuss-turns.ts";
 import { chatState } from "../chat/state.ts";
@@ -319,17 +320,14 @@ export async function cutOff(page: Page, gap: () => Promise<unknown>): Promise<v
 }
 
 let releaseInserts = async () => {};
-/** Holds back every insert of a message until the returned function is called, or the test ends. */
+/**
+ * Holds back every message a turn saves until the returned function is called, or the test ends.
+ * Not with a table lock: the driver can queue the page's read behind the blocked insert on one connection.
+ */
 export async function holdInserts(): Promise<() => Promise<void>> {
   let release!: () => void;
   const held = new Promise<void>((r) => (release = r));
-  let locked!: () => void;
-  const isLocked = new Promise<void>((r) => (locked = r));
-  const lock = getDb().begin(async (sql) => {
-    await sql`LOCK TABLE messages IN SHARE ROW EXCLUSIVE MODE`;
-    locked();
-    await held;
-  });
-  await isLocked;
-  return (releaseInserts = async () => { release(); await lock; });
+  const save = messagesDb.saveMessage;
+  const spy = spyOn(messagesDb, "saveMessage").mockImplementation(async (msg) => { await held; return save(msg); });
+  return (releaseInserts = async () => { release(); spy.mockRestore(); });
 }

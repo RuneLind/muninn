@@ -43,6 +43,8 @@ const TABLE: [state: string, read: string, live: Live[], server: string, shown: 
   ["never stored, older than the window of a full read", FULL, [{ id: "failed", timestamp: 5, unstored: true }], "gone failed", FULL],
   ["the same, with a server clock ahead", FULL, [{ id: "failed", timestamp: 1e6, unstored: true }], "gone failed r0", FULL],
   ["never stored, in the window of a full read", FULL, [{ id: "failed", timestamp: 1e6, unstored: true }], "gone failed", `${FULL} failed`],
+  ["the same, live after the read was sent, above another writer's newest row", FULL, [{ id: "failed", seq: 6, timestamp: 1995, unstored: true }], "r198 failed", FULL.replace("r199", "failed r199")],
+  ["never stored, at the very time of another writer's row: below it", "q1 t1 t2", [{ id: "failed", timestamp: 20, unstored: true }], "q1 failed", "q1 t1 failed t2"],
   ["the question of a running turn, older than the window of a full read", FULL, [{ id: "q", timestamp: 5, running: true }], "q", FULL],
   ["never stored, nothing else in the thread", "", [{ id: "failed", unstored: true }], "failed", "failed"],
   ["the question of a running turn, its row not stored yet", "q1", [{ id: "q2", running: true }], "q1 q2", "q1 q2"],

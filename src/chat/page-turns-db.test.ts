@@ -1,6 +1,6 @@
 /**
  * What belongs to a turn in the served /chat page (`src/test/chat-page.ts`), of
- * two in one thread and on a wiki thread, and what a thread shows as it opens.
+ * two in one thread and on a wiki thread, the typing dots, and what a thread shows as it opens.
  *
  * Its own process: it mocks the embedding module.
  */
@@ -32,15 +32,16 @@ const caughtUp = async (page: Page, gap: () => Promise<unknown>) => {
   await until("caught up", () => page.landed === n + 1);
   await sleep(20);
 };
+/** Both running, by the ids of their questions. */
+const both = async (page: Page, threadId: string) => {
+  const turns = [await startTurn("chat", threadId, "One?"), await startTurn("chat", threadId, "Two?")] as const;
+  const conv = await conversation();
+  const ids = Object.keys(chatState.getConversation(conv)!.threadStatus![threadId]!) as [string, string];
+  await until("both", () => page.bubbles().length === 2);
+  return { turns, conv, ids };
+};
+
 describe("two turns in one thread", () => {
-  /** Both running, by the ids of their questions. */
-  const both = async (page: Page, threadId: string) => {
-    const turns = [await startTurn("chat", threadId, "One?"), await startTurn("chat", threadId, "Two?")] as const;
-    const conv = await conversation();
-    const ids = Object.keys(chatState.getConversation(conv)!.threadStatus![threadId]!) as [string, string];
-    await until("both", () => page.bubbles().length === 2);
-    return { turns, conv, ids };
-  };
   const lines = (page: Page) => page.all(".tool-activity").map((e) => [e.classList.contains("collapsed"), [...e.querySelectorAll(".msg-intent, .msg-tool-status")].map((x) => x.textContent)]);
 
   test("each has its plan, its tools and its text under its own question, and the text of one is set aside without the other's", async () => {
@@ -115,6 +116,111 @@ describe("two turns in one thread", () => {
     await until("both metas", () => metas.length === 2);
     stop();
     expect(metas).toEqual([q2, q1]);
+  });
+});
+
+/** What each turn is after the read: "~" has streaming text of its own on screen, "=" a text set aside. Then: dots or none. */
+const DOTS: [turns: string, dots: boolean][] = [
+  ["", false],
+  ["over", false], ["~over", false],
+  ["thinking", true], ["~thinking", false],
+  ["tool", true], ["~tool", false], // known limit when the tool started in the gap: the header alone says so
+  ["=tool", true], ["~thinking =tool", true],
+  ["over over", false], ["over ~over", false], ["~over ~over", false],
+  ["over thinking", true], ["over ~thinking", false], ["over tool", true], ["over ~tool", false],
+  ["~over thinking", true], ["~over ~thinking", false], ["~over tool", true], ["~over ~tool", false],
+  ["thinking thinking", true], ["thinking ~thinking", true], ["~thinking thinking", true], ["~thinking ~thinking", false],
+  ["thinking tool", true], ["thinking ~tool", true], ["~thinking tool", true], ["~thinking ~tool", false],
+  ["tool tool", true], ["tool ~tool", true], ["~tool tool", true], ["~tool ~tool", false],
+];
+const STATUS: Record<string, string> = { over: "", thinking: "Thinking...", tool: "Searching: tide" };
+
+describe("the dots after a read of the thread", () => {
+  /** The read of a gap or of the opened thread, and whether there were dots before it. */
+  const WAYS = [["lands", true], ["lands", false], ["fails", true], ["fails", false], ["opens", false]] as const;
+
+  test("stand while some running turn has no text of its own on screen, whatever was there before", async () => {
+    const conv = await conversation();
+    // Side by side, half the table each, since a case is mostly waiting.
+    const half = DOTS.length / 2;
+    const runs = [];
+    for (const [way, before] of WAYS) for (const table of [DOTS.slice(0, half), DOTS.slice(half)]) runs.push({ way, before, table, t: await plainThread(`way ${runs.length}`) });
+    await Promise.all(runs.map(async ({ way, before, table, t }, w) => {
+      await row(t.id, "user", "Start", 1);
+      let fails = false;
+      const page = await openThread(t.id, { answer: (c) => (fails && c.method === "GET" && c.url.includes("/messages") ? new Response("no", { status: 502 }) : undefined) });
+      const dots = () => page.all(".typing-indicator").length;
+      const shown: typeof DOTS = [];
+      for (const [i, [name]] of table.entries()) {
+        const turns = name.split(" ").filter(Boolean).map((x, k) => ({ id: `turn-${w}-${i}-${k}`, writes: "~=".includes(x[0]!), aside: x[0] === "=", is: STATUS[x.replace(/[~=]/, "")]! }));
+        const start = () => { for (const x of turns) chatState.setStatus(conv, "Thinking...", t.id, x.id); };
+        const write = () => {
+          for (const x of turns) if (x.writes) chatState.publishTextDelta(conv, "Half", t.id, x.id);
+          for (const x of turns) if (x.aside) chatState.publishStreamClear(conv, t.id, x.id);
+        };
+        const go = () => { for (const x of turns) chatState.setStatus(conv, x.is, t.id, x.id); };
+        if (way === "opens") {
+          page.holdReads = true;
+          page.pickThread(t.id);
+          await until("the read is held", () => page.heldReads.length === 1);
+          start(); go(); write();
+          page.heldReads.shift()!();
+          page.holdReads = false;
+          await until("open", () => page.all("[data-stale]").length === 0);
+        } else {
+          start(); write();
+          if (before) start();
+          else page.$(".typing-indicator")?.remove();
+          expect([name, dots()]).toEqual([name, before && turns.length ? 1 : 0]);
+          const n = page.landed;
+          fails = way === "fails";
+          await cutOff(page, async () => { go(); await row(t.id, "user", name || "none", 0); });
+          await until("the read", () => (fails ? page.landed > n : page.bubbles().includes(name || "none")));
+          await sleep(20);
+        }
+        shown.push([name, dots() === 1]);
+        expect([name, page.$("#chatStatus")!.textContent]).toEqual([name, turns.findLast((x) => x.is)?.is ?? ""]);
+        // Nothing runs when the next one starts, and no try of the failed read is left.
+        fails = false;
+        for (const x of turns) chatState.setStatus(conv, "", t.id, x.id);
+        if (way === "fails") await until("read after all", () => page.bubbles().includes(name || "none"));
+      }
+      expect([way, before, shown]).toEqual([way, before, table]);
+    }));
+  });
+
+  test("of two asked before the first text, one writes and the other starts a tool in the gap: dots for that one", async () => {
+    const t = await plainThread();
+    const page = await openThread(t.id);
+    const { turns: [one, two], conv, ids: [, q2] } = await both(page, t.id);
+    await one.delta("Text of one");
+    expect(order(page)).toEqual(["One?", "~Text of one", "Two?"]);
+    await caughtUp(page, async () => {
+      chatState.publishToolStatus(conv, "Searching: tide", t.id, "search", "search", q2);
+      chatState.setStatus(conv, "Searching: tide", t.id, q2);
+    });
+    expect(order(page)).toEqual(["One?", "~Text of one", "Two?", "(dots)"]);
+    await one.end(".");
+    await two.end(".");
+  });
+
+  test("the writing turn ends in the gap and no read lands: dots for the other through all four tries", async () => {
+    const t = await plainThread();
+    let fails = false;
+    const page = await openThread(t.id, { answer: (c) => (fails && c.method === "GET" && c.url.includes("/messages") ? new Response("no", { status: 502 }) : undefined) });
+    const { turns: [one, two] } = await both(page, t.id);
+    await one.delta("Text of one");
+    const n = page.landed;
+    fails = true;
+    const seen: string[][] = [];
+    await cutOff(page, () => one.end("."));
+    for (let i = 1; i <= 4; i++) {
+      await until(`try ${i}`, () => page.landed >= n + i);
+      await sleep(5);
+      seen.push(order(page).slice(0, 4));
+    }
+    expect(seen).toEqual(Array(4).fill(["One?", "~Text of one", "Two?", "(dots)"]));
+    await two.end(".");
   });
 });
 

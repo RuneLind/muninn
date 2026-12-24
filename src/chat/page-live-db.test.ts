@@ -37,6 +37,15 @@ test("an answer the read holds goes under its question, which came live while th
   expect(page.bubbles()).toEqual(["One?", "First.", "Last."]);
 });
 
+test("a thread with more messages than one read holds opens without a word of missing ones", async () => {
+  const t = await plainThread();
+  await getDb()`INSERT INTO messages (user_id, bot_name, role, content, platform, thread_id, created_at)
+    SELECT ${USER}, ${BOT}, 'assistant', 'Row ' || i, 'web', ${t.id}, clock_timestamp() + i * interval '1 microsecond' FROM generate_series(1, 201) i`;
+  const page = await openThread(t.id);
+  expect([page.bubbles().length, page.bubbles()[0]]).toEqual([200, "Row 2"]);
+  expect(page.$("#chatMessages")!.textContent).not.toContain("may be missing");
+});
+
 test("an answer and the next question that both come while the thread is read stand below what it holds", async () => {
   const [t, other] = [await plainThread("one"), await plainThread("other")];
   const page = await openThread(other.id);
@@ -136,7 +145,7 @@ describe("a live message the read does not hold", () => {
     expect(await again()).toEqual(["One?", "First.", "It went wrong.", "Two?"]);
   });
 
-  test("its place does not hang on its clock: one that came while the thread was read, and one after", async () => {
+  test("one that is never stored stands by the server's order, and by its clock only against a row the server never told of", async () => {
     const t = await plainThread();
     const page = await openThread(t.id);
     const conv = await conversation();

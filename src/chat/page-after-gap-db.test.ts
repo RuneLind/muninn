@@ -107,6 +107,37 @@ describe("the inspector's card after a catch-up", () => {
     for (const shown of await cards(page, () => two.end("."))) expect(shown).not.toMatch(/read_/);
   });
 
+  for (const stored of [true, false]) {
+    test(`shows ${stored ? "the stored numbers" : "nothing"} when the running turn's only tool started in the gap`, async () => {
+      const t = await plainThread();
+      if (stored) await answered(t.id, 4321);
+      const page = await openThread(t.id);
+      const turn = await startTurn("chat", t.id, "One?");
+      const q = await newestTurn(t.id);
+      await caughtUp(page, () => toolOf(t.id, "read_tide"));
+      chatState.publishToolEnd(await conversation(), { name: "read_tide", displayName: "read_tide", tokensEstimate: 55 }, t.id, q);
+      for (const read of [1, 2]) expect([read, (await cards(page))[1]]).toEqual([read, stored ? expect.stringContaining("4.3k") : ""]);
+      await toolOf(t.id, "read_harbour");
+      await until("its next tool", () => card(page).includes("read_harbour"));
+      await turn.end(".");
+    });
+  }
+
+  test("shows one turn's tools though another's only tool started in the gap and ended after it", async () => {
+    const t = await plainThread();
+    const page = await openThread(t.id);
+    const one = await startTurn("chat", t.id, "One?");
+    await toolOf(t.id, "read_tide");
+    await until("the first turn's", () => card(page).includes("read_tide"));
+    const two = await startTurn("chat", t.id, "Two?");
+    const q2 = await newestTurn(t.id);
+    await caughtUp(page, () => toolOf(t.id, "read_harbour"));
+    chatState.publishToolEnd(await conversation(), { name: "read_harbour", displayName: "read_harbour", tokensEstimate: 55 }, t.id, q2);
+    for (const shown of await cards(page)) expect(shown).toContain("read_tide");
+    await one.end(".");
+    await two.end(".");
+  });
+
   test("keeps the tools of a wiki thread's running turn, and not those of one that ended in the gap", async () => {
     const t = await wikiThread();
     const page = await openThread(t.id);
@@ -142,16 +173,16 @@ describe("the dots after a catch-up", () => {
     });
   }
 
-  test("two turns, one writing and one thinking: they stay as the later of the two events left them", async () => {
+  test("two turns, one writing and one thinking: they stay until both write", async () => {
     const t = await plainThread();
     const page = await openThread(t.id);
     const one = await startTurn("chat", t.id, "One?");
     await one.delta("Text of one");
-    const two = await startTurn("chat", t.id, "Two?"); // asked last: dots
+    const two = await startTurn("chat", t.id, "Two?"); // thinks: dots
     await until("dots", () => last(page) === "(dots)");
     await caughtUp(page, async () => {});
     expect(order(page)).toEqual(["One?", "~Text of one", "Two?", "(dots)"]);
-    await two.delta("Text of two"); // written last: none
+    await two.delta("Text of two"); // both write: none
     expect(last(page)).toBe("~Text of two");
     let three!: Awaited<ReturnType<typeof startTurn>>;
     await caughtUp(page, async () => { await two.end("."); three = await startTurn("chat", t.id, "Three?"); });
@@ -160,18 +191,17 @@ describe("the dots after a catch-up", () => {
     await three.end(".");
   });
 
-  test("two turns, both asked before the first one writes: no dots, until its answer is there", async () => {
+  test("two turns, both asked before the first one writes: its text takes the dots away, and the read brings them back for the other", async () => {
     const t = await plainThread();
     const page = await openThread(t.id);
     const [one, two] = [await startTurn("chat", t.id, "One?"), await startTurn("chat", t.id, "Two?")];
     await one.delta("Text of one");
-    const live = order(page);
-    expect(live).toEqual(["One?", "~Text of one", "Two?"]);
+    expect(order(page)).toEqual(["One?", "~Text of one", "Two?"]);
     await caughtUp(page, async () => {});
-    expect(order(page)).toEqual(live);
-    // A message of another writer begins no turn.
+    expect(order(page)).toEqual(["One?", "~Text of one", "Two?", "(dots)"]);
+    // A drawn message takes them away for a moment.
     await caughtUp(page, () => row(t.id, "assistant", "Meanwhile.", 0, "watcher:tide"));
-    expect(order(page).filter((x) => x === "(dots)")).toEqual([]);
+    expect(order(page)).toEqual(["One?", "~Text of one", "Two?", "Meanwhile.", "(dots)"]);
     await caughtUp(page, () => one.end("."));
     expect(order(page)).toEqual(["One?", "Two?", "Meanwhile.", "Text of one.", "(dots)"]);
     await two.end(".");
@@ -196,21 +226,15 @@ describe("the sidebar's count after a catch-up", () => {
   const rows = (threadId: string, n: number) => getDb()`INSERT INTO messages (user_id, bot_name, role, content, platform, thread_id, created_at)
     SELECT ${USER}, ${BOT}, 'assistant', 'Row', 'web', ${threadId}, clock_timestamp() + i * interval '1 microsecond' FROM generate_series(1, ${n}::int) i`;
   const count = (page: Page, threadId: string) => page.$(`.thread-item[data-id="${threadId}"] .count`)?.textContent;
-  const lists = (page: Page) => page.calls.filter((c) => c.url === `/chat/threads/${USER}/${BOT}`).length;
 
-  for (const [missed, shown] of [[199, "229 msgs"], [201, "231 msgs"], [400, "430 msgs"]] as const) {
-    test(`is right when ${missed} were missed`, async () => {
-      const t = await plainThread();
-      await rows(t.id, 30);
-      const page = await openThread(t.id);
-      expect(count(page, t.id)).toBe("30 msgs");
-      const n = lists(page);
-      await caughtUp(page, () => rows(t.id, missed));
-      await sleep(20);
-      expect(count(page, t.id)).toBe(shown);
-      expect(lists(page) - n).toBe(missed < 200 ? 0 : 1);
-    });
-  }
+  test("has the 199 that were missed", async () => {
+    const t = await plainThread();
+    await rows(t.id, 30);
+    const page = await openThread(t.id);
+    expect(count(page, t.id)).toBe("30 msgs");
+    await caughtUp(page, () => rows(t.id, 199));
+    expect(count(page, t.id)).toBe("229 msgs");
+  });
 
   test("counts a message once, whether its event or the read comes first", async () => {
     const t = await plainThread();
@@ -229,19 +253,22 @@ describe("the sidebar's count after a catch-up", () => {
     await until("the read brings the answer", () => page.bubbles().includes("First."));
     expect(count(page, t.id)).toBe("2 msgs");
   });
-
-  test("a message that comes while the server counts is counted too", async () => {
-    const t = await plainThread();
-    await rows(t.id, 30);
-    const page = await openThread(t.id);
-    page.holdAnswer = (c) => c.url === `/chat/threads/${USER}/${BOT}`;
-    await cutOff(page, () => rows(t.id, 400));
-    await until("the count is out", () => page.heldAnswers.length === 1);
-    const [r] = await row(t.id, "assistant", "Now.", 0);
-    chatState.appendBotMessage(await conversation(), "Now.", t.id, { messageId: r!.id });
-    await until("live", () => page.bubbles().includes("Now."));
-    page.holdAnswer = null;
-    page.heldAnswers[0]!();
-    await until("counted", () => count(page, t.id) === "431 msgs");
-  });
+  for (const [how, counted] of [["a catch-up", "one more"], ["opening the thread", "no more"]] as const) {
+    test(`a message ${how} drew, whose event comes after: ${counted} by the read, and one in all`, async () => {
+      const t = await plainThread();
+      await rows(t.id, 3);
+      const page = await openThread(t.id);
+      const n = page.landed;
+      const [r] = await row(t.id, "assistant", "Early.", 0);
+      if (how === "a catch-up") page.drop();
+      else page.pickThread(t.id);
+      await until("drawn", () => page.bubbles().includes("Early.") && page.landed === n + 1);
+      await sleep(20);
+      expect(count(page, t.id)).toBe(counted === "one more" ? "4 msgs" : "3 msgs");
+      chatState.appendBotMessage(await conversation(), "Early.", t.id, { messageId: r!.id });
+      await sleep(20);
+      expect(count(page, t.id)).toBe("4 msgs");
+      expect(page.bubbles().filter((x) => x === "Early.")).toEqual(["Early."]);
+    });
+  }
 });

@@ -42,7 +42,8 @@ export interface MergeMessage {
  * Those are another writer's, or web rows the server dropped from memory before
  * the page connected. One never stored stands among them by time, in every read
  * and every tab, so it can stand wrong when the database's clock is off from the
- * server's. One whose row is still to come stands below them all.
+ * server's. One whose row is still to come stands below them all, but a running
+ * question from before a full read goes by time too: its row can be older than that read.
  */
 export function mergeThreadRead<M extends MergeMessage>(
   rows: M[], live: M[], sentSeq: number, running: Record<string, unknown>, places: Map<string, number>,
@@ -61,7 +62,6 @@ export function mergeThreadRead<M extends MergeMessage>(
       if (p < mine && p > nearest) [nearest, at] = [p, i + 1];
     });
     at = Math.max(at, merged.findIndex((m) => m.id === l.turnId) + 1);
-    // A running question's row can also be older than a full read, so there its time decides.
     const byTime = l.unstored || (full && !late);
     for (let i = at; i < merged.length; i++) {
       const m = merged[i]!;

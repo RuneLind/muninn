@@ -298,7 +298,7 @@ describe("a missing message goes where the read has it", () => {
     chatState.setStatus(conv, "Writing", t.id, id);
     await sleep(20);
     await land();
-    expect(order(page)).toEqual(["One?", "First.", "Two?", "(tools)", "Let me look.", "(tools)", "~Found", "(dots)"]);
+    expect(order(page)).toEqual(["One?", "First.", "Two?", "(tools)", "Let me look.", "(tools)", "~Found"]);
     await turn.end("Second.");
     await until("the answer", () => page.bubbles().length === 4);
     expect(order(page)).toEqual(["One?", "First.", "Two?", "(tools)", "(tools)", expect.stringContaining("Second.")]);

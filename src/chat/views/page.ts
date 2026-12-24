@@ -1022,6 +1022,7 @@ const CHAT_SCRIPT = `
       // Match the most recent unfilled entry with this displayName and stamp
       // its tokensEstimate. Tool calls are sequential per turn so the latest
       // entry without a tokensEstimate is the right target.
+      if (!liveSnapshot[event.turnId || '']) return;  // its start was missed
       var snapEnd = liveSnapshotOf(event.turnId);
       if (snapEnd.tools) {
         for (var ti = snapEnd.tools.length - 1; ti >= 0; ti--) {
@@ -1141,14 +1142,10 @@ const CHAT_SCRIPT = `
     showInspectorStatus(status);
   }
 
-  // The same after a read, with the dots as the events would have left them: a
-  // turn's first text took them away, and only a turn begun since (its question
-  // is among the drawn) brings them back.
-  function showReadStatus(threadId, drawn) {
-    var running = runningTurns(activeConvId, threadId);
+  // The same after a read: dots while some running turn has no text of its own on screen.
+  function showReadStatus(threadId) {
     var writing = turnBlocks('.msg-streaming').map(function(el) { return el.dataset.turn; });
-    var dots = writing.length === 0 || !!chatMessages.querySelector('.typing-indicator')
-      || drawn.some(function(m) { return m.id in running && !writing.includes(m.id); });
+    var dots = Object.keys(runningTurns(activeConvId, threadId)).some(function(turn) { return !writing.includes(turn); });
     showThreadStatus(threadStatusOf(activeConvId, threadId), !dots);
   }
 
@@ -1579,7 +1576,7 @@ const CHAT_SCRIPT = `
       var row = rows.find(function(r) { return r.id === l.id; });
       if (row) row.turnId = l.turnId;
     });
-    var missed = [], turns = {}, gap = false;
+    var missed = [], turns = {};
 
     function draw() {
       dropStale();
@@ -1589,8 +1586,7 @@ const CHAT_SCRIPT = `
       else if (wiki) seedWikiTurnState(threadId, data.wikiPage, readStamp);
       turns = endFinishedTurns(threadId, msgs);
       missed = drawMissing(msgs, convType);
-      gap = !opening && rows.length >= THREAD_READ_LIMIT && missed.includes(rows[0]);
-      arrangeThread(msgs, gap);
+      arrangeThread(msgs, !opening && rows.length >= THREAD_READ_LIMIT && missed.includes(rows[0]));
       if (!opening) missed.forEach(function(m) {
         messageNode(m.id).dataset.counted = '1';  // by followCatchUp, so its live event does not
         if (m.sender === 'bot' && isResearchThread) showAfterResearchReply(m);
@@ -1610,7 +1606,7 @@ const CHAT_SCRIPT = `
         chatMessages.insertBefore(banner, chatMessages.firstChild);
       }
       // A wiki turn sets no status: the read says whether one still runs.
-      if (!wiki) showReadStatus(threadId, missed);
+      if (!wiki) showReadStatus(threadId);
       else {
         applyWikiTurns(threadId, rows);
         // A live message since the read was sent: its turn is not in these rows.
@@ -1620,7 +1616,7 @@ const CHAT_SCRIPT = `
 
     if (!opening) {
       keepPlace(draw);
-      followCatchUp(threadId, missed.length, gap, turns);
+      followCatchUp(threadId, missed.length, turns);
       return;
     }
     draw();
@@ -1660,26 +1656,13 @@ const CHAT_SCRIPT = `
   // The sidebar's count and the inspector, after a gap: a running turn's tools and
   // tokens, else the last response. That one can be of a turn whose end was missed,
   // or of another thread (one is kept per conversation): then start afresh.
-  function followCatchUp(threadId, missed, gap, running) {
+  function followCatchUp(threadId, missed, running) {
     var t = findThread(threadId);
     if (t && missed) { t.messageCount = (t.messageCount || 0) + missed; renderThreadList(); }
-    if (gap) recountThread(threadId);
     var last = lastResponseMeta[activeConvId];
     if (last && (missed || last.threadId !== threadId)) delete lastResponseMeta[activeConvId];
     updateInspector();
     renderLiveSnapshot(Object.keys(liveSnapshot).filter(function(turn) { return turn in running; }).pop());
-  }
-
-  // More was missed than one read holds: the server's count. Asked again when a
-  // message came meanwhile, since the answer need not hold it.
-  async function recountThread(threadId) {
-    var asked = liveSeq;
-    var listed = (await readThreads() || []).find(function(l) { return l.id === threadId; });
-    if (asked !== liveSeq) return recountThread(threadId);
-    var t = findThread(threadId);
-    if (!t || !listed) return;
-    t.messageCount = listed.messageCount;
-    renderThreadList();
   }
 
   // Draws the messages that are not on screen, below the others, and returns them.
@@ -1743,7 +1726,7 @@ const CHAT_SCRIPT = `
       return;
     }
     // A catch-up: the thread stays as it is, with the server's status.
-    if (!isWikiThread(activeThreadId)) keepPlace(function() { showReadStatus(activeThreadId, []); });
+    if (!isWikiThread(activeThreadId)) keepPlace(function() { showReadStatus(activeThreadId); });
     if (++catchUpFailures < 4) {
       setTimeout(function() { if (readGen === threadReadGen) readThread(); }, 2000 * catchUpFailures);
       return;
