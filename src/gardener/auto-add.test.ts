@@ -356,7 +356,7 @@ describe("a hold keeps the draft in the queue, with a reason", () => {
 
   test("a link counts exactly when the wiki's index would lead it to the new page", async () => {
     const links: [string, string, boolean][] = [
-      ...["[[sources/Page A]]", "[[SOURCES/page a.MDX]]", "[[./sources/Page A]]", "[[sources//Page A.mdx]]", "[[sources/./Page A#x|y]]", "[[concepts/../sources/Page A]]"].map((l): [string, string, boolean] => [HOST, l, true]),
+      ...["[[sources/Page A]]", "[[SOURCES/page a.MDX]]", "[[./sources/Page A]]", "[[sources//Page A.mdx]]", "[[sources/./Page A#x|y]]", "[[concepts/../sources/Page A]]", "[[Page A|the `code` one]]", "[the `code` one](../sources/Page%20A.mdx)"].map((l): [string, string, boolean] => [HOST, l, true]),
       ...["[[../sources/Page A]]", "[[/sources/Page A]]", "[[sources/Page%20A]]", "[[sources/Page A.md]]", "[[sources/Page A.mdx?q]]", "[[Page A.mdx]]", "[[./Page A]]"].map((l): [string, string, boolean] => [HOST, l, false]),
       ...["../sources/Page%20A.mdx", "./../sources//Page%20A.mdx#x", '../sources/page%20a.MDX "t"'].map((l): [string, string, boolean] => [HOST, `[x](${l})`, true]),
       ...["/sources/Page%20A.mdx", "sources/Page%20A.mdx", "../sources/Page%20A.mdx?q=1", "../sources/Page%20A"].map((l): [string, string, boolean] => [HOST, `[x](${l})`, false]),
