@@ -188,12 +188,26 @@ describe("a write that fails after Telegram has the alert", () => {
     return spy;
   };
 
-  test("the save: one send over two runs, and the run counts as done", async () => {
+  const health = async () => (await getDb()`SELECT value FROM watcher_snapshots WHERE key = 'run:health'`)[0]!.value["watcher:run"];
+
+  test("the save: one send over two runs, the window is done, and the run counts as failed", async () => {
     failing(messagesDb, "saveMessage", 1);
     await run(urgent);
     const doneAfterOne = await covered();
+    expect(await health()).toMatchObject({ outcome: "error", detail: "The alerts were sent, but not saved: invented: saveMessage" });
     await run(urgent);
-    expect([sent.length, doneAfterOne]).toEqual([1, true]);
+    expect([sent.length, doneAfterOne, (await health()).outcome]).toEqual([1, true, "ok"]);
+  });
+
+  test("every save: each alert is sent once, and the owner is told once that the watcher fails", async () => {
+    const save = spyOn(messagesDb, "saveMessage").mockRejectedValue(new Error("invented: saveMessage"));
+    const mails: Mail[] = [];
+    for (const n of [1, 2, 3, 4]) {
+      mails.push(mail(`m${n}`, `call berth ${n}`, "high"));
+      await run(mails);
+    }
+    save.mockRestore();
+    expect(sent.map((text) => text.match(/berth \d|Watcher failing/g))).toEqual([["berth 1"], ["berth 2"], ["berth 3"], ["Watcher failing"], ["berth 4"]]);
   });
 
   test("every write to the watcher's row too: one send over four runs, and the ids are written when the database is back", async () => {

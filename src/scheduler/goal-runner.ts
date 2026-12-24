@@ -80,8 +80,8 @@ async function sentBefore(kind: GoalSend, goal: Goal, tag: string): Promise<bool
   return true;
 }
 
-/** Never throws: Telegram has the message, so an error here must not lead to a second one. */
-async function stampSent(kind: GoalSend, goal: Goal, tag: string): Promise<void> {
+/** Never throws: Telegram has the message, so an error here must not lead to a second one. Returns it as text. */
+async function stampSent(kind: GoalSend, goal: Goal, tag: string): Promise<string | undefined> {
   const key = `${kind.source} ${goal.id}`;
   unstamped.set(key, kind.stampedAt(goal));
   try {
@@ -89,6 +89,7 @@ async function stampSent(kind: GoalSend, goal: Goal, tag: string): Promise<void>
     unstamped.delete(key);
   } catch (err) {
     log.error("{label} sent, but its goal {goalId} could not be stamped, will try again: {error}", { botName: tag, label: kind.label, goalId: goal.id, error: errText(err) });
+    return `sent, but not stamped: ${errText(err)}`;
   }
 }
 
@@ -151,7 +152,7 @@ async function sendGoalMessage(kind: GoalSend, api: Api, config: Config, botConf
     agentStatus.updatePhase(requestId, "sending_telegram");
     const telegramMessageId = await sendTelegramMarkdown(api, goal.userId, markdown, { botName: tag, name });
     sent = true;
-    await stampSent(kind, goal, tag);
+    const failures = [await stampSent(kind, goal, tag)].filter((text) => text !== undefined);
     try {
       const threadId = await getActiveThreadId(goal.userId, tag);
       await saveMessage({
@@ -161,8 +162,10 @@ async function sendGoalMessage(kind: GoalSend, api: Api, config: Config, botConf
       });
     } catch (err) {
       log.error("{label} sent, but not saved for goal {goalId}: {error}", { botName: tag, label: kind.label, goalId: goal.id, error: errText(err) });
+      failures.push(`sent, but not saved: ${errText(err)}`);
     }
-    agentStatus.completeRequest(requestId, { traceId: tracer.traceId });
+    const status = failures.length > 0 ? "error" : "ok";
+    agentStatus.completeRequest(requestId, { status, traceId: tracer.traceId });
     agentStatus.set("idle");
     activityLog.push("system", `${kind.label} sent: ${goal.title}`, { userId: goal.userId, botName: tag });
     log.info("{label} sent: \"{title}\" to user {userId}", { botName: tag, label: kind.label, title: goal.title, userId: goal.userId });
@@ -170,7 +173,7 @@ async function sendGoalMessage(kind: GoalSend, api: Api, config: Config, botConf
     // getRecentTraces renders a non-blank backend (mapRow gives root-own attrs
     // precedence). Settle LAST, so a throw above error-settles exactly ONCE via
     // the catch instead of flipping an already-ok root to error.
-    finishAgentRunTrace(tracer, run, "ok", goalRunMeta(usage));
+    finishAgentRunTrace(tracer, run, status, { ...goalRunMeta(usage), ...(failures.length > 0 && { error: failures.join("\n") }) });
   } catch (err) {
     if (requestId) agentStatus.clearRequest(requestId);
     agentStatus.set("idle");

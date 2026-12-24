@@ -412,9 +412,11 @@ function withUnwrittenIds(watcher: Watcher): Watcher {
 /** Every write of a watcher's ids: `write` gets the newest {@link MAX_NOTIFIED_IDS}, which stay known if it fails. */
 async function writeIds(watcherId: string, ids: string[], write: (ids: string[]) => Promise<void>): Promise<void> {
   const newest = ids.slice(-MAX_NOTIFIED_IDS);
-  unwrittenIds.set(watcherId, newest);
+  // The ids another run of this watcher could not write: one can start while an older run hangs.
+  const others = () => (unwrittenIds.get(watcherId) ?? []).filter((id) => !ids.includes(id));
+  unwrittenIds.set(watcherId, [...newest, ...others()]);
   await write(newest);
-  unwrittenIds.delete(watcherId);
+  unwrittenIds.set(watcherId, others());
 }
 
 /** Extract proper nouns: ALL-CAPS words, mid-sentence capitalized words, long numbers */
@@ -607,10 +609,10 @@ export async function runWatchers(api: Api, botConfig: BotConfig, traceContext?:
     // the try so the catch can stamp what a failed run already spent — a checker can
     // fail long after its model call succeeded and was billed.
     const usage = newWatcherUsage();
-    // What a run that fails later must still record: its held alerts are safe in the queue, and
-    // an X or Anthropic digest id is made from the clock, so the next run would queue them again.
-    // After the at-once send, everything the run found.
-    let doneEntries: string[] = [];
+    // The ids to have on the row, also when this run fails: the known ones and what the run is done with.
+    // Its held alerts are safe in the queue, and an X or Anthropic digest id is made from the clock,
+    // so the next run would queue them again.
+    let doneIds = watcher.lastNotifiedIds;
     // The searches' mail count: still true when the send after them fails.
     let mailsFound: number | null = null;
     let runEnded = false;
@@ -621,7 +623,7 @@ export async function runWatchers(api: Api, botConfig: BotConfig, traceContext?:
         const quiet = await isQuietHours(watcher.userId);
         if (quiet) {
           if (!isQuietHoursRunExempt(watcher.type)) {
-            await writeIds(watcher.id, watcher.lastNotifiedIds, (ids) => updateWatcherLastRun(watcher.id, ids));
+            await writeIds(watcher.id, doneIds, (ids) => updateWatcherLastRun(watcher.id, ids));
             wt?.finish("ok", { type: watcher.type, quietHoursSkipped: true });
             return;
           }
@@ -755,9 +757,9 @@ export async function runWatchers(api: Api, botConfig: BotConfig, traceContext?:
       };
       /** Not at the run's end: what comes before that can take minutes or fail. */
       const recordDone = async (entries: string[]) => {
-        doneEntries = entries;
+        doneIds = [...watcher.lastNotifiedIds, ...entries];
         try {
-          await writeIds(watcher.id, [...watcher.lastNotifiedIds, ...entries], (ids) => recordNotifiedIds(watcher.id, ids));
+          await writeIds(watcher.id, doneIds, (ids) => recordNotifiedIds(watcher.id, ids));
         } catch (recordErr) {
           log.error("Watcher \"{name}\" could not record its alerts yet: {error}", {
             botName: tag, name: watcher.name, error: recordErr instanceof Error ? recordErr.message : String(recordErr),
@@ -783,6 +785,7 @@ export async function runWatchers(api: Api, botConfig: BotConfig, traceContext?:
       }
 
       const newEntries = notifiedEntriesFor(watcher.type, newAlerts);
+      let unsaved: Error | undefined;
       if (atOnce.length > 0) {
         // Format as markdown (stored in DB), convert to platform format for send
         const markdown = formatAlerts(watcher, atOnce);
@@ -821,9 +824,7 @@ export async function runWatchers(api: Api, botConfig: BotConfig, traceContext?:
           });
         } catch (saveErr) {
           if (quietHours) throw saveErr; // nothing was sent: the row is all the user gets
-          log.error("Watcher \"{name}\" could not save its sent alerts: {error}", {
-            botName: tag, name: watcher.name, error: saveErr instanceof Error ? saveErr.message : String(saveErr),
-          });
+          unsaved = new Error(`The alerts were sent, but not saved: ${saveErr instanceof Error ? saveErr.message : String(saveErr)}`);
         }
 
         activityLog.push(
@@ -843,8 +844,10 @@ export async function runWatchers(api: Api, botConfig: BotConfig, traceContext?:
       // recorded in `lastNotifiedIds`, and the next tick's narrower window
       // stepped straight past them. Unread mail is re-offered by nothing else,
       // so that loss is permanent.
-      await writeIds(watcher.id, [...watcher.lastNotifiedIds, ...newEntries], (ids) =>
+      doneIds = [...watcher.lastNotifiedIds, ...newEntries];
+      await writeIds(watcher.id, doneIds, (ids) =>
         finishWatcherRun(watcher.id, ids, coverageToRecord(coveredFrom, quietHours)));
+      if (unsaved) throw unsaved; // only now: the alerts are out, and the next run must not send them again
       // Token totals from the checker's spawnHaiku call(s) — stamped onto the
       // span (read back into Recent via getRecentAgentTraces off the childless
       // watcher span's OWN attributes) and onto the Running/completed card.
@@ -930,7 +933,7 @@ export async function runWatchers(api: Api, botConfig: BotConfig, traceContext?:
 
       // Still advance lastRunAt on failure to prevent retry storms
       try {
-        await writeIds(watcher.id, [...watcher.lastNotifiedIds, ...doneEntries, ...deliveredIds], (ids) => updateWatcherLastRun(watcher.id, ids));
+        await writeIds(watcher.id, [...doneIds, ...deliveredIds], (ids) => updateWatcherLastRun(watcher.id, ids));
       } catch (updateErr) {
         log.error("Failed to update watcher last_run_at after error: {error}", { botName: tag, watcherId: watcher.id, error: updateErr instanceof Error ? updateErr.message : String(updateErr) });
       }

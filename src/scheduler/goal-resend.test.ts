@@ -27,6 +27,7 @@ const { runSchedulerTick } = await import("./runner.ts");
 const { getDb } = await import("../db/client.ts");
 const goalsDb = await import("../db/goals.ts");
 const messagesDb = await import("../db/messages.ts");
+const { agentStatus } = await import("../observability/agent-status.ts");
 
 setupTestDb();
 
@@ -79,16 +80,24 @@ const failing = (target: object, name: string, times: number) => {
 };
 
 describe.each([
-  ["reminder", dueReminder, "updateGoalReminderSentAt", "reminder_sent_at"],
-  ["check-in", (title: string, userId?: string) => stale(title, 5, userId), "updateGoalCheckedAt", "last_checked_at"],
-] as const)("a goal %s", (_kind, due, stampName, column) => {
+  ["reminder", dueReminder, "updateGoalReminderSentAt", "reminder_sent_at", "goal_reminder"],
+  ["check-in", (title: string, userId?: string) => stale(title, 5, userId), "updateGoalCheckedAt", "last_checked_at", "goal_checkin"],
+] as const)("a goal %s", (_kind, due, stampName, column, rootName) => {
   const stampedNow = async () => (await getDb()`SELECT ${getDb()(column)} > now() - interval '1 minute' IS TRUE AS done FROM goals`)[0]!.done;
+  /** The one finished trace of a goal message. */
+  const root = async () => {
+    const roots = () => getDb()`SELECT status, attributes->>'error' AS error FROM traces WHERE name = ${rootName} AND duration_ms IS NOT NULL`;
+    for (let i = 0; i < 100 && (await roots()).length === 0; i++) await Bun.sleep(20);
+    return [...(await roots())];
+  };
 
   test("whose message cannot be saved is sent once", async () => {
     await due("paint");
     failing(messagesDb, "saveMessage", 1);
     await ticks(3);
     expect([sent, modelCalls.length, await stampedNow()]).toEqual([["paint"], 1, true]);
+    expect(await root()).toEqual([{ status: "error", error: "sent, but not saved: invented: saveMessage" }]);
+    expect(agentStatus.getRecentCompleted().at(-1)!.status).toBe("error");
   });
 
   test("whose save and stamps fail is sent once, and stamped when the database is back", async () => {
@@ -97,6 +106,7 @@ describe.each([
     failing(goalsDb, stampName, 3);
     await ticks(3);
     expect([sent, modelCalls.length, await stampedNow()]).toEqual([["paint"], 1, false]);
+    expect(await root()).toEqual([{ status: "error", error: `sent, but not stamped: invented: ${stampName}\nsent, but not saved: invented: saveMessage` }]);
     await ticks(2);
     expect([sent, await stampedNow()]).toEqual([["paint"], true]);
   });

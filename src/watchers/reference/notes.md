@@ -424,7 +424,9 @@ The dashboard "Run" button sets `force_next_run = true` in the DB. The next sche
 
 ### What is written after a send
 
-Right after Telegram has accepted the at-once alerts, their ids go on the row (`recordNotifiedIds`), then come Slack and the `messages` row. A failure of either of those two is logged and the run goes on, so the alert is not sent again; the exception is a run that sent nothing because of quiet hours, whose `messages` row is all the user gets, so there a failed save still fails the run. When the write of the ids fails, `unwrittenIds` keeps them in this process and the watcher's next run counts them as known and writes them. A restart in between loses them, and then the alert goes out once more.
+Right after Telegram has accepted the at-once alerts, their ids go on the row (`recordNotifiedIds`), then come Slack and the `messages` row. A Slack failure is only logged. A failed save also lets the run go on, so the activity row, the ids and the coverage are written and the alert is not sent again, and then ends it as failed: run health, the "Watcher failing" alert and the trace see it. The exception is a run that sent nothing because of quiet hours: its `messages` row is all the user gets, so a failed save fails it at once and its ids stay off the row. A goal message works the same way: its stamp is written after the send, and a failed stamp or save makes its trace an error.
+
+`doneIds` is what the run would have on the row at any moment; every write starts from it, the one in the failure path too. When a write fails, `unwrittenIds` keeps the ids in this process, and the watcher's next run counts them as known and writes them. A restart in between loses them, and then the alert goes out once more.
 
 ### What a run's span records
 
@@ -584,9 +586,8 @@ Who writes it, and when, is load-bearing — three review rounds landed here:
   in `lastNotifiedIds`. A cut that wrote it inside the checker meant a Telegram
   502 advanced the watermark over alerts that were neither delivered nor
   recorded, and the narrower window then stepped past them permanently. The
-  ordering is enforced by a **data dependency**, not a comment: `finishWatcherRun`
-  consumes `updatedIds`, declared after the delivery block, so moving the call up
-  is a `TS2448`.
+  compiler does not hold this order. A test does: "the urgent send fails" in
+  `runner-held.test.ts` expects `last_success_at` to be empty afterwards.
 - **`updateWatcherLastRun` deliberately does NOT touch the column.** It is called
   on every outcome by every watcher type; folding the watermark in meant an
   unmigrated box threw on all three call sites, `last_run_at` never advanced, and
