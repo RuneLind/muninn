@@ -372,6 +372,9 @@ export function inspectorPanelScript(): string {
     authedFetch(url)
       .then(function(r) { return r.json(); })
       .then(function(data) {
+        // A running turn's tools and tokens stay (renderLiveSnapshot).
+        var card = document.getElementById('insLastResponse');
+        var live = card && card.dataset.live;
         if (data && data.inputTokens) {
           var syntheticMeta = {
             inputTokens: data.inputTokens,
@@ -388,12 +391,12 @@ export function inspectorPanelScript(): string {
           // Only populate the last-response card from API if the live event
           // hasn't already filled it for this conversation (avoid stomping on
           // fresher data with toolCalls / numTurns we don't persist).
-          if (!activeConvId || !lastResponseMeta[activeConvId]) {
+          if (!live && (!activeConvId || !lastResponseMeta[activeConvId])) {
             renderLastResponseCard(syntheticMeta);
           }
         } else {
           updateInspectorContextUsage(null);
-          renderLastResponseCard(null);
+          if (!live) renderLastResponseCard(null);
         }
       })
       .catch(function() {});

@@ -142,7 +142,7 @@ describe("opening a thread", () => {
     await turn.delta("After.");
     page.heldReads[0]!();
     await sleep(30);
-    expect(order(page)).toEqual(["One?", "~After.", "(dots)"]);
+    expect(order(page)).toEqual(["One?", "~After."]);
     await turn.end(".");
   });
 

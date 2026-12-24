@@ -316,7 +316,7 @@ describe("a missing message goes where the read has it", () => {
     });
     await second.delta("Text of ");
     await land();
-    expect(order(page)).toEqual(["One?", "Half of one.", "Two?", "~Text of", "(dots)"]);
+    expect(order(page)).toEqual(["One?", "Half of one.", "Two?", "~Text of"]);
     await second.end("two.");
     await until("the answer", () => page.bubbles().length === 4);
     expect(order(page)).toEqual(["One?", "Half of one.", "Two?", "Text of two."]);

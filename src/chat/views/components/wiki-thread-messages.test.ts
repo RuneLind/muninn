@@ -250,7 +250,7 @@ async function raceHarness(threads: Record<string, unknown>[], opts: { realSelec
     "var pendingHandoffRoles = []; var pendingOrchestrate = false; var awaitingSpecReview = false;" +
     "var specGenerated = false; var specApproved = false; var researchIssueKey = null; var reportExists = false;" +
     "var TURN_BLOCKS = '.msg-streaming'; function turnBlocks(){ return []; } function runningTurns(){ return {}; }" +
-    "var liveSnapshot = {}; var lastResponseMeta = {}; function renderLiveSnapshot(){} function dropEndedSnapshots(){}" +
+    "var liveSnapshot = {}; var lastResponseMeta = {}; function renderLiveSnapshot(){}" +
     "var inspectorTab = 'details'; var inspectorUserPickedTab = false; var inspectorAgentsAutoFocused = false; var inspectorAgentsHasNew = false;" +
     "function sanitizeHtml(h){ return h; } function enhanceCodeTabs(){} function enhanceCodeBlocks(){}" +
     "function augmentIndexLinks(){} function augmentIssueLinks(){} function renderSlackMrkdwn(s){ return s; }" +
