@@ -251,3 +251,33 @@ test("a thread read that fails leaves the live messages on screen, and the next 
   await until("read again", () => !page.$("#chatMessages")!.textContent!.includes("Failed to load messages"));
   expect(page.bubbles()).toEqual(["One?", "First."]);
 });
+
+for (const next of ["another thread", "the same thread"] as const) {
+  test(`the tools of an answer that is leaving the screen come too late while ${next} opens: they are not drawn there`, async () => {
+    (bot as { showWaterfall?: boolean }).showWaterfall = false;
+    try {
+      const [a, b] = [await plainThread("a"), await plainThread("b")];
+      await getDb()`INSERT INTO messages (user_id, bot_name, role, content, platform, thread_id, trace_id, created_at) VALUES
+        (${USER}, ${BOT}, 'user', 'A?', 'web', ${a.id}, NULL, now() - interval '2 minutes'),
+        (${USER}, ${BOT}, 'assistant', 'Of A.', 'web', ${a.id}, ${crypto.randomUUID()}, now() - interval '1 minute'),
+        (${USER}, ${BOT}, 'user', 'B?', 'web', ${b.id}, NULL, now())`;
+      const page = await openThread(a.id, { answer: (c) => (c.url.startsWith("/api/traces/") ? Response.json({ spans: [{ id: "r", durationMs: 1000 }, { id: "s", parentId: "r", name: "search", attributes: { toolName: "search" } }] }) : undefined) });
+      page.holdAnswer = (c) => c.url.startsWith("/api/traces/");
+      page.pickThread(a.id);
+      await until("the trace is held", () => page.heldAnswers.length === 1);
+      page.holdReads = true;
+      page.pickThread(next === "another thread" ? b.id : a.id);
+      await until("the read is held", () => page.heldReads.length === 1);
+      page.holdAnswer = null;
+      page.heldAnswers[0]!();
+      await sleep(20);
+      page.heldReads[0]!();
+      const shown = next === "another thread" ? ["B?"] : ["A?", "(tools)", "Of A."];
+      await until("the thread is open", () => page.all("[data-stale]").length === 0 && order(page).length >= shown.length);
+      await sleep(20);
+      expect(order(page)).toEqual(shown);
+    } finally {
+      delete (bot as { showWaterfall?: boolean }).showWaterfall;
+    }
+  });
+}

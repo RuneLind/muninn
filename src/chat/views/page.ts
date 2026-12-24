@@ -386,6 +386,8 @@ const CHAT_SCRIPT = `
   window._suppressWaterfall = true;
   var connectors = [];  // Available connectors from DB
   var ws = null;
+  // The conversation copies the open socket gave: only those are sure to be the server's newest.
+  var socketCopies = new Set();
   var deepLinkHandled = false;
   var inspectorContextKey = null;
   var lastResponseMeta = {};    // Per-conversationId last response_meta
@@ -698,8 +700,10 @@ const CHAT_SCRIPT = `
     if (createdId && selectedBot === forBot && selectedUserId === forUser) activeConvId = createdId;
   }
 
-  /** The new conversation's id, or null when the server did not make one. */
-  async function createWebConversation(botName, userId, username) {
+  /** The new conversation's id, or null when the server did not make one. The
+   *  answer can be older than what the socket has told since: it is kept only
+   *  where the page has none, or still has the outdated copy it is to replace. */
+  async function createWebConversation(botName, userId, username, outdated) {
     try {
       var res = await authedFetch('/chat/conversations', {
         method: 'POST',
@@ -708,7 +712,7 @@ const CHAT_SCRIPT = `
       });
       var data = await res.json();
       if (!data.conversation) return null;
-      conversations[data.conversation.id] = data.conversation;
+      if (conversations[data.conversation.id] === outdated) conversations[data.conversation.id] = data.conversation;
       return data.conversation.id;
     } catch { return null; }
   }
@@ -859,6 +863,7 @@ const CHAT_SCRIPT = `
       catch (err) { console.warn('Failed to parse WS message:', err); }
     };
     ws.onclose = function(e) {
+      socketCopies.clear();
       // 4401 = the server closed this socket because the credential behind it
       // expired (WS_CLOSE_EXPIRED, src/chat/ws.ts). The upgrade authenticates
       // ONCE, so reconnecting can only 401 — and the ordinary 2 s retry would
@@ -901,6 +906,7 @@ const CHAT_SCRIPT = `
       for (var i = 0; i < event.conversations.length; i++) {
         var conv = event.conversations[i];
         conversations[conv.id] = conv;
+        socketCopies.add(conv);
       }
       // After snapshot, resolve conversation if bot is selected
       if (selectedBot) await resolveConversation();
@@ -914,6 +920,7 @@ const CHAT_SCRIPT = `
 
     if (event.type === 'conversation_created') {
       conversations[event.conversation.id] = event.conversation;
+      socketCopies.add(event.conversation);
       // If this matches our current user+bot, set as active
       if (event.conversation.userId === selectedUserId && event.conversation.botName === selectedBot) {
         activeConvId = event.conversation.id;
@@ -1297,7 +1304,7 @@ const CHAT_SCRIPT = `
    *  has made since; its id, which is the same one, or null. */
   function remakeConversation(convId) {
     var gone = conversations[convId];
-    return createWebConversation(gone.botName, gone.userId, gone.username);
+    return createWebConversation(gone.botName, gone.userId, gone.username, socketCopies.has(gone) ? undefined : gone);
   }
 
   function isInputRefusal(body) {
@@ -1480,13 +1487,15 @@ const CHAT_SCRIPT = `
 
   // Events were lost, so the open thread is read again and what is missing is drawn.
   function catchUpThread() {
-    if (!activeConvId || !activeThreadId) return;
     catchUpFailures = 0;
     if (threadReadOut) { catchUpOwed = true; return; }
     readThread();
   }
 
+  // An owed or retried read is of the view that owes it: with no thread open,
+  // or no conversation yet, there is none, and the next opened thread reads itself.
   async function readThread() {
+    if (!activeConvId || !activeThreadId) return;
     var readGen = ++threadReadGen;
     var threadId = activeThreadId;
     var readConvId = activeConvId;
@@ -1497,7 +1506,7 @@ const CHAT_SCRIPT = `
     }
     function send() {
       // Bounded, or a request the lost connection took with it holds up every later catch-up.
-      return authedFetch('/chat/conversations/' + readConvId + '/messages' + (threadId ? '?thread=' + encodeURIComponent(threadId) : ''),
+      return authedFetch('/chat/conversations/' + readConvId + '/messages?thread=' + encodeURIComponent(threadId),
         { signal: AbortSignal.timeout(60000) });
     }
     try {

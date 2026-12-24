@@ -138,3 +138,124 @@ describe("a send refused for another reason is refused once, as before", () => {
     });
   }
 });
+
+describe("the conversation the server answers with never replaces a newer one the page has", () => {
+  const POST = (c: Call) => c.method === "POST" && c.url === "/chat/conversations";
+  const notFound = () => Response.json({ error: "Conversation not found" }, { status: 404 });
+
+  for (const socket of ["stays up", "is lost before the answer lands"] as const) {
+    test(`two are made at once, the second answer while a turn runs, and it lands after the turn; the connection ${socket}`, async () => {
+      const t = await plainThread();
+      const page = await openThread(t.id);
+      chatState.clear();
+      page.holdReads = true;
+      page.drop();
+      await until("the catch-up's 404 is held", () => page.heldReads.length === 1);
+      page.send("One?"); // the first
+      await until("the turn", () => modelTurns.length === 1);
+      page.holdAnswer = POST;
+      page.holdReads = false;
+      page.heldReads[0]!(); // the second
+      await until("its answer is held", () => page.heldAnswers.length === 1);
+      modelTurns[0]!.say("First.");
+      modelTurns[0]!.end();
+      await until("the turn is over", () => page.bubbles().length === 2 && !page.thinking());
+      if (socket !== "stays up") {
+        page.serverUp = false;
+        page.drop();
+      }
+      page.heldAnswers[0]!();
+      await sleep(50);
+      expect(page.thinking()).toBe(false);
+      expect(page.kept()).toContain("First.");
+      expect(page.bubbles()).toEqual(["One?", "First."]);
+    });
+  }
+
+  test("a snapshot that lands before the answer to the page's first request stays", async () => {
+    const t = await plainThread();
+    await openThread(t.id); // another tab: the server knows the conversation
+    const turn = await startTurn("chat", t.id, "One?");
+    const page = await openPage({ storage: { "muninn-selected-bot": BOT }, serverDown: true });
+    page.holdAnswer = POST;
+    await until("the answer is held", () => page.heldAnswers.length === 1);
+    await turn.end("First.");
+    page.serverUp = true;
+    await until("the snapshot", () => page.kept().length === 2);
+    page.heldAnswers[0]!();
+    await until("the thread", () => page.bubbles().length === 2);
+    await sleep(30);
+    expect(page.thinking()).toBe(false);
+    expect(page.kept()).toEqual(["One?", expect.stringContaining("First.")]);
+  });
+
+  test("a read refused in the same words for another reason: the snapshot's copy, and what came since, stays", async () => {
+    const t = await plainThread();
+    let refused = false;
+    const page = await openThread(t.id, { answer: (c) => (refused && c.method === "GET" && c.url.includes("/messages?thread=") ? (refused = false, notFound()) : undefined) });
+    const turn = await startTurn("chat", t.id, "One?");
+    page.drop();
+    await until("the snapshot is read", () => page.sockets.at(-1)!.open && page.reads().length === 2 && page.landed === 2);
+    page.holdAnswer = POST;
+    refused = true;
+    page.pickThread(t.id);
+    await until("the answer is held", () => page.heldAnswers.length === 1);
+    await turn.end("First.");
+    page.heldAnswers[0]!();
+    await until("the thread", () => page.bubbles().length === 2 && page.all("[data-stale]").length === 0);
+    await sleep(30);
+    expect(page.thinking()).toBe(false);
+    expect(page.kept()).toContainEqual(expect.stringContaining("First."));
+  });
+
+  test("the copy from before the restart gives way, also before the page is connected again", async () => {
+    const t = await plainThread();
+    const page = await openThread(t.id);
+    await startTurn("chat", t.id, "Are you there?");
+    page.serverUp = false;
+    page.drop();
+    chatState.clear();
+    const before = remakes(page);
+    page.pickThread(t.id);
+    await until("it is made again", () => remakes(page) === before + 1 && page.all("[data-stale]").length === 0);
+    expect(page.thinking()).toBe(false);
+    expect(page.bubbles()).toEqual(["Are you there?"]);
+  });
+
+  test("the same when the page is connected, and the news of the new one is late", async () => {
+    const t = await plainThread();
+    const page = await openThread(t.id);
+    await startTurn("chat", t.id, "Are you there?");
+    page.holdFrame = (e) => e.type === "conversation_created";
+    chatState.clear();
+    const before = remakes(page);
+    page.drop();
+    await until("it is made again and read", () => remakes(page) === before + 1 && page.landed === page.reads().length && page.heldFrames.length === 1);
+    await sleep(30);
+    expect(page.thinking()).toBe(false);
+  });
+
+  test("of two answers while the page is cut off the first to land stays, until the server's own word", async () => {
+    const t = await plainThread();
+    let forgets = false;
+    const page = await openThread(t.id, { answer: (c) => (forgets && c.method === "GET" && c.url.includes("/messages?thread=") ? (forgets = false, notFound()) : undefined) });
+    page.serverUp = false;
+    page.drop();
+    chatState.clear();
+    await chatState.findOrCreateBotConversation({ botName: BOT, userId: USER }); // another tab made it again
+    const turn = await startTurn("chat", t.id, "One?");
+    page.holdAnswer = POST;
+    for (const n of [1, 2]) {
+      forgets = true;
+      page.pickThread(t.id);
+      await until(`answer ${n} is held`, () => page.heldAnswers.length === n);
+      if (n === 1) await turn.end("First.");
+    }
+    page.heldAnswers[1]!();
+    await until("the thread", () => page.bubbles().length === 2);
+    page.heldAnswers[0]!();
+    await sleep(30);
+    expect(page.kept()).toEqual(["One?", expect.stringContaining("First.")]);
+    expect(page.thinking()).toBe(false);
+  });
+});

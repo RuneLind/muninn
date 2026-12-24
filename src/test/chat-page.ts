@@ -119,6 +119,9 @@ export async function openPage(opts: PageOptions = {}) {
     /** A thread read the server has answered but the page has not got yet. */
     heldReads: [] as (() => void)[],
     holdReads: false,
+    /** Answers kept back after the server has given them, in order. */
+    holdAnswer: null as ((c: Call) => boolean) | null,
+    heldAnswers: [] as (() => void)[],
     /** Thread reads the page has got. */
     landed: 0,
     /** Live frames kept back, in order. */
@@ -164,6 +167,10 @@ export async function openPage(opts: PageOptions = {}) {
     if (page.holdReads && call.method === "GET" && url.includes("/messages?thread=")) {
       await res.clone().text(); // the read is taken now
       await new Promise<void>((r) => page.heldReads.push(r));
+    }
+    if (page.holdAnswer?.(call)) {
+      await res.clone().text();
+      await new Promise<void>((r) => page.heldAnswers.push(r));
     }
     if (call.method === "GET" && url.includes("/messages?thread=")) page.landed++;
     return closed ? new Promise(() => {}) : res;

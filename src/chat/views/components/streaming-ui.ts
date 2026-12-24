@@ -391,6 +391,8 @@ export function streamingUiScript(): string {
     authedFetch('/api/traces/' + traceId)
       .then(function(r) { return r.json(); })
       .then(function(data) {
+        // Its message leaves the screen: a thread is opened, and that read draws its own.
+        if (messageDom.dataset.stale) return;
         var spans = data.spans || [];
         var toolSpans = spans.filter(function(s) {
           return s.parentId && s.attributes && s.attributes.toolName;
