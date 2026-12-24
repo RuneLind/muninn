@@ -6,7 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import { layoutStory, STORY_BADGE_R, type StoryLayout, type StoryProblem } from "./story-layout.ts";
 import { textWidthPx } from "./system-map-view.ts";
-import { inspectStory, randomStory, STORIES, story, type TestStory } from "../test/story-geometry.ts";
+import { atWordLimit, inspectStory, randomStory, STORIES, story, type TestStory } from "../test/story-geometry.ts";
 
 function draw(s: TestStory): StoryLayout {
   const L = layoutStory(s);
@@ -62,10 +62,22 @@ describe("the checker", () => {
     const [x, y] = [box("You decide").x, box("You decide").y];
     const i = at("In the wiki", "Undo");
     const run = L.edges[at("Capture", "Summary")]!.d;
-    expect(inspect(s, withEdge(i, run)).soft.join()).toContain("runs along");
+    expect(inspect(s, withEdge(i, run)).gates.join()).toContain("runs along");
     expect(inspect(s, withEdge(i, `M${x - 20} ${y - 5} L${x + 20} ${y - 5}`)).soft).toContain("In the wiki → Undo runs through the number of You decide");
     expect(inspect(s, withEdge(i, "M0 130 L60 130")).soft).toContain("In the wiki → Undo runs through the name The wiki");
   });
+});
+
+/** The path of a case, by letters: «A > C» is a line past B. */
+const lettered = (who: string, ...paths: string[]) => story("lettered", [...who].map((w, i) => `${"ABCDEFGH"[i]} | ${w}`), paths.map((p, i) => `${i + 1} | ${[...p].join(" → ")}`));
+
+test("the checker catches an edge that only seems to be there, and lets lines that share an end meet", () => {
+  const s = lettered("xyxy", "AC", "AD", "BD");
+  const L = draw(s);
+  expect(inspect(s, L).gates).toEqual([]);
+  // A's two lines part and meet again after B's has joined one of them.
+  const false2 = { ...L, edges: L.edges.map((e) => ({ ...e, d: `${e.from === "A" ? "M100 30 L200 30" : "M100 91 L200 91 L200 30"} L300 30 ${e.to === "C" ? "L400 30" : "L300 91 L400 91"}` })) };
+  expect(inspect(s, false2).gates).toContain("reads as B → C");
 });
 
 describe("generated stories within the limits", () => {
@@ -99,9 +111,109 @@ describe("generated stories within the limits", () => {
     });
   }
 
+  for (const range of [0, 1, 2]) {
+    test(`names at the word limit, seeds ${range * 100}–${range * 100 + 99}: drawn with no false edge, or refused for its lanes alone`, () => {
+      let drawn = 0;
+      for (let seed = range * 100; seed < (range + 1) * 100; seed++) {
+        const base = randomStory(seed);
+        if (!base) continue;
+        const s = atWordLimit(base, seed);
+        const L = layoutStory(s);
+        if ("problems" in L) {
+          expect({ seed, codes: L.problems.map((p) => p.code) }).toEqual({ seed, codes: ["too-many-lanes"] });
+          continue;
+        }
+        drawn++;
+        expect({ seed, ...inspect(s, L) }).toEqual({ seed, gates: [], soft: [] });
+      }
+      expect(drawn).toBeGreaterThan(80);
+    });
+  }
+
   test("the same story is always drawn the same", () => {
     const s = randomStory(17)!;
     expect(layoutStory(s)).toEqual(layoutStory(structuredClone(s)));
+  });
+});
+
+test("of two steps at one point, the one that leads past the next lane goes on top, so no lines cross", () => {
+  for (const s of [lettered("xxxyz", "ABE", "ACDE"), lettered("xxxyz", "ACE", "ABDE")]) {
+    const L = draw(s);
+    const [past, next] = s.cases.map((c) => L.boxes.find((b) => b.name === c.path[1])!);
+    expect(past!.y).toBeLessThan(next!.y);
+  }
+});
+
+test("three lines that change rows in one gap between short names are drawn", () => {
+  const s = lettered("wxywxyz", "BG", "ACE", "ABG", "ADF", "ADG");
+  expect(inspect(s, draw(s))).toEqual({ gates: [], soft: [] });
+});
+
+describe("long names", () => {
+  test("two lines with no common end never run on top of each other", () => {
+    const s = story(
+      "swap",
+      ["Congratulations | You", "Measurement | It", "Recommendation | You", "Correspondence | It", "Investigation | You", "Kommunikasjon | It"],
+      ["One | Measurement → Recommendation → Correspondence → Investigation → Kommunikasjon", "Two | Congratulations → Correspondence"],
+    );
+    expect(inspect(s, draw(s))).toEqual({ gates: [], soft: [] });
+  });
+
+  test.each([
+    "Go, Announcement, Communication, Dokumentasjon, Kommunikasjon, Documentation",
+    "Go, Assembly, Comments, Document, Momentum, Movement, Tomorrow, Go on",
+    "Ask, Kommunikasjonene, Recommendations, Samhandlingsmøte, Memorandumene",
+  ])("a short name gives its room to the long ones: %s", (list) => {
+    const names = list.split(", ");
+    const s = story(list, names.map((n) => `${n} | You`), [`All | ${names.join(" → ")}`]);
+    const L = draw(s);
+    expect(inspect(s, L)).toEqual({ gates: [], soft: [] });
+    expect(L.boxes[0]!.w).toBeLessThan(L.boxes[1]!.w);
+  });
+
+  test("seven names of ten letters are drawn, and lines that must share tight gaps find their way apart", () => {
+    const names = ["Assessment", "Submission", "Department", "Commitment", "Correction", "Comparison", "Conclusion"];
+    const seven = story("seven", names.map((n) => `${n} | You`), [`All | ${names.join(" → ")}`]);
+    // Drawn only when a line leaves early and arrives late in a gap, and when
+    // the lines may be routed longest first too.
+    const early = atWordLimit(lettered("wyyzyzzy", "ABEF", "ACGH", "BCDEH"), 1058);
+    for (const s of [seven, early, atWordLimit(randomStory(1865)!, 1865)]) expect(inspect(s, draw(s))).toEqual({ gates: [], soft: [] });
+  });
+
+  test("columns are equal where there is room for it, one long name or none", () => {
+    const widths = (names: string[]) => draw(story("widths", names.map((n) => `${n} | You`), [`All | ${names.join(" → ")}`])).boxes.map((b) => b.w);
+    expect(widths(["Idea", "Facts", "Plan", "Go on"])).toEqual([112, 112, 112, 112]);
+    expect(widths(["Idea", "Facts", "Plan", "Recommendations"])).toEqual([112, 112, 112, 126]);
+  });
+
+  test("lines that find no room apart are refused as names that are too wide", () => {
+    const s = story(
+      "no room for two lines",
+      ["Kommunikasjonene | You", "Implementations | It", "Go | You", "Correspondence | It", "Samhandlingsmøte | You", "Done | It", "Congratulations | It"],
+      ["One | Kommunikasjonene → Implementations → Correspondence → Samhandlingsmøte → Congratulations", "Two | Implementations → Go → Done"],
+    );
+    expect(layoutStory(s)).toEqual({ problems: [{ code: "names-too-wide-together", subject: s.steps.map((x) => x.name).join(", ") }] });
+    // The same shape with short names is drawn.
+    const short = new Map(s.steps.map((x, i) => [x.name, `Step ${i}`]));
+    const t = { ...s, steps: s.steps.map((x) => ({ ...x, name: short.get(x.name)! })), cases: s.cases.map((c) => ({ ...c, path: c.path.map((p) => short.get(p)!) })) };
+    expect(inspect(t, draw(t))).toEqual({ gates: [], soft: [] });
+  });
+});
+
+describe("the work, counted in lines routed", () => {
+  const solves = (s: TestStory): number => {
+    let n = 0;
+    layoutStory(s, () => n++);
+    return n;
+  };
+  test("6 placements of 13 lines, each routed twice", () => {
+    // It took half a second at 12 placements in up to 15 orders.
+    expect(solves(lettered("xxyxzyxx", "BCGH", "AH", "ACDGH", "BEFGH", "BDEG"))).toBeLessThanOrEqual(156);
+  });
+  test("a story refused for its lines: 6 placements of 14 lines in 2 orders, each routed twice", () => {
+    const s = atWordLimit(lettered("zzyzzyyy", "ADEG", "ABDGH", "AEFH", "CGH", "BCEH"), 5);
+    expect(layoutStory(s)).toHaveProperty("problems");
+    expect(solves(s)).toBeLessThanOrEqual(336);
   });
 });
 

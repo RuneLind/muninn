@@ -162,14 +162,73 @@ export function inspectStory(input: TestStory, L: StoryLayout, textWidth: (t: st
     }
     for (const o of drawn) {
       if (o.from === e.from || o.to === e.to) continue;
-      // A clean crossing is about 5 px at this distance.
-      const px = along(e.line, o.line, 2.5);
-      if (px > 9 && e.id < o.id) soft.push(`${e.id} runs along ${o.id} for ${Math.round(px)} px`);
+      // A clean crossing is about 2 px at this distance.
+      const px = along(e.line, o.line, 1);
+      if (px > 4 && e.id < o.id) gates.push(`${e.id} runs along ${o.id} for ${Math.round(px)} px`);
       const head = { x: tipX - 7, y: end[1] - 4, w: 7, h: 8 };
       if (o.line.some((p) => inside(p, head))) soft.push(`${o.id} runs over the arrowhead of ${e.id}`);
     }
   }
+  gates.push(...falseReadings(drawn).map((id) => `reads as ${id}`));
   return { gates, soft };
+}
+
+/**
+ * The step→step edges a reader can follow that no case has: along a line from
+ * its box, over to any line it runs on top of, and on to that line's end.
+ * Lines with a common end may share a stretch, so this is what tells a branch
+ * (true) from a line that joins one and then leaves with another (false).
+ */
+function falseReadings(drawn: readonly { from: string; to: string; line: Point[] }[]): string[] {
+  const key = ([x, y]: Point) => `${Math.round(x)}:${Math.round(y)}`;
+  const places = drawn.map((e) => new Map(e.line.map((p, i) => [key(p), i])));
+  /** Where on line `b` a reader can be who has followed `a` from point `at` on. */
+  const hop = (a: number, at: number, b: number): number => {
+    let [run, first] = [0, Infinity];
+    drawn[a]!.line.forEach((p, i) => {
+      const on = i < at ? undefined : places[b]!.get(key(p));
+      run = on === undefined ? 0 : run + 1;
+      // Half px samples: 4 px on top of each other is more than a crossing.
+      if (run > 8) first = Math.min(first, on!);
+    });
+    return first;
+  };
+  const real = new Set(drawn.map((e) => `${e.from} → ${e.to}`));
+  const out = new Set<string>();
+  for (const from of new Set(drawn.map((e) => e.from))) {
+    const at = new Map(drawn.flatMap((e, i) => (e.from === from ? [[i, 0] as [number, number]] : [])));
+    const queue = [...at.keys()];
+    for (let i = queue.pop(); i !== undefined; i = queue.pop()) {
+      const id = `${from} → ${drawn[i]!.to}`;
+      if (!real.has(id)) out.add(id);
+      drawn.forEach((_, j) => {
+        if (j === i) return;
+        const to = hop(i!, at.get(i!)!, j);
+        if (to >= (at.get(j) ?? Infinity)) return;
+        at.set(j, to);
+        queue.push(j);
+      });
+    }
+  }
+  return [...out];
+}
+
+/** Neutral words at the word limit for each number of columns. */
+const LONG_WORDS: Record<number, string[]> = {
+  8: ["Document", "Assembly", "Tomorrow", "Shipment", "Feedback", "Approval", "Payments", "Question", "Delivery", "Schedule"],
+  7: ["Assessment", "Submission", "Department", "Correction", "Commitment", "Comparison", "Dictionary", "Conclusion"],
+  6: ["Registration", "Investigation", "Documentation", "Communication", "Announcement", "Dokumentasjon", "Kommunikasjon", "Participation"],
+  5: ["Recommendations", "Kommunikasjonene", "Implementations", "Representatives", "Correspondence", "Samhandlingsmøte", "Transformations", "Congratulations"],
+};
+
+/** The same story with names at the word limit for its number of columns, one
+ *  in three of them a short one. */
+export function atWordLimit(s: TestStory, seed: number): TestStory {
+  const depth = new Map(s.steps.map((x) => [x.name, 1]));
+  for (const _ of s.steps) for (const c of s.cases) c.path.slice(1).forEach((b, i) => depth.set(b, Math.max(depth.get(b)!, depth.get(c.path[i]!)! + 1)));
+  const long = LONG_WORDS[Math.max(5, ...depth.values())]!;
+  const names = new Map(s.steps.map((x, i) => [x.name, (i * 5 + seed) % 3 ? long[(i + seed) % long.length]! : `Go ${i + 1}`]));
+  return { title: `${s.title}, long names`, steps: s.steps.map((x) => ({ ...x, name: names.get(x.name)! })), cases: s.cases.map((c) => ({ ...c, path: c.path.map((p) => names.get(p)!) })) };
 }
 
 const WORDS: Record<number, string[]> = {
