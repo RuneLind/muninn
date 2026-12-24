@@ -494,7 +494,7 @@ for (const scheme of ["light", "dark"] as const) {
   });
 }
 
-test("the table button shows the table as written; a package stays a table", async ({ page }) => {
+test("the table button shows the table as written; ticks with prices are the other picture", async ({ page }) => {
   await open(page);
   const c = cardOf(page, "O3");
   await c.getByRole("button", { name: "Table", exact: true }).click();
@@ -505,8 +505,8 @@ test("the table button shows the table as written; a package stays a table", asy
   await expect(c.locator(".qt-boxes")).toBeVisible();
 
   await expect(cardOf(page, "O4").locator(".qt-answer")).toHaveCount(3);
-  await expect(cardOf(page, "O5").locator(".qt")).toHaveCount(0);
-  await expect(cardOf(page, "O5").locator("table")).toBeVisible();
+  await expect(cardOf(page, "O4").locator(".qp")).toHaveCount(0);
+  await expect(cardOf(page, "O5").locator(".qp-row")).toHaveCount(2);
 });
 
 test("Norwegian, with prose after the list and no recommendation", async ({ page }) => {

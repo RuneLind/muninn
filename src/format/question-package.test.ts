@@ -1,0 +1,187 @@
+import { describe, expect, test } from "bun:test";
+import { componentBlocks, parseBlocks } from "./markdown-ast.ts";
+import { readerCellText } from "../web/web-format.ts";
+import { questionPackage, readQuestionTable } from "./question-table.ts";
+import { mixRows, NO_ANSWER, openDraft, packageSumHtml, packageView, savedText, toggleRow, withoutMix, type AnswerDraft, type QuestionPackage } from "./question-package.ts";
+
+// Invented cards only.
+
+const HEAD = "| Part | Price | Faults | A | B | C |";
+const ROWS = ["| Spade | $20–30 | 2 | ✓ | ✓ | |", "| Wheelbarrow | $60–90 | 5 | | ✓ | |", "| Small tractor | $400 | 9 | | | |"];
+/** The table as a package; `recommended` is the card's recommended answer. */
+function pkg(rows: string[] = ROWS, head = HEAD, recommended: string | null = "B", choices = ["A", "B", "C"]): QuestionPackage {
+  const md = [head, head.replace(/[^|]+/g, "---"), ...rows].join("\n");
+  const children = componentBlocks(parseBlocks(`<Question id="O1">\n\n${md}\n\n</Question>\n`), "Question")[0]!.children;
+  const read = readQuestionTable(children, choices, readerCellText)!;
+  expect(read.kind).toBe("package");
+  return questionPackage(read, recommended, readerCellText);
+}
+const P = pkg();
+const show = (p: QuestionPackage, draft: Partial<AnswerDraft>, lang: "en" | "no" = "en") => {
+  const v = packageView(p, { ...NO_ANSWER, ...draft }, lang);
+  return `${v.ticked.map(Number).join("")} ${v.choice ?? "-"} «${v.said}» ${v.price}`;
+};
+
+describe("what the box shows: the first line that fits decides", () => {
+  test("a line «My own mix» wins over a letter", () => {
+    expect(show(P, { body: "My own mix: Spade · Small tractor" })).toBe("101 - «Your own mix: 2 of 3» $420–430");
+    expect(show(P, { choice: "A", body: "My own mix: Small tractor\nbecause of the field" })).toBe("001 - «Your own mix: 1 of 3» $400");
+    expect(show(P, { body: "My own mix: nothing" })).toBe("000 - «Your own mix: 0 of 3» $0");
+  });
+  test("a letter: that answer's rows", () => {
+    expect(show(P, { choice: "A", body: "cheap" })).toBe("100 A «Your answer: A» $20–30");
+    expect(show(P, { choice: "B" })).toBe("110 B «Your answer: B» $80–120");
+    expect(show(P, { choice: "C" })).toBe("000 C «Your answer: C» $0");
+  });
+  test("neither, «Not sure yet», or a letter the card lost: the recommended rows, or none", () => {
+    for (const draft of [{}, { choice: "not-sure" }, { choice: "Z" }, { body: "a note" }]) {
+      expect(show(P, draft)).toBe("110 - «The recommended rows are ticked» $80–120");
+      expect(show(pkg(ROWS, HEAD, null), draft)).toBe("000 - «» $0");
+      // An answer with no ticks is recommended: there is nothing to say about ticks.
+      expect(show(pkg(ROWS, HEAD, "C"), draft)).toBe("000 - «» $0");
+    }
+  });
+  test("counts and the names left out follow the same ticks", () => {
+    const v = packageView(P, { choice: "B", body: "" }, "en");
+    expect([v.counts, v.leftOut]).toEqual([["7 of 16 faults"], ["Small tractor"]]);
+    expect(packageView(P, { choice: null, body: "My own mix: Spade · Wheelbarrow · Small tractor" }, "en").leftOut).toEqual([]);
+  });
+  test("in Norwegian", () => {
+    expect(show(P, {}, "no")).toBe("110 - «De anbefalte radene er krysset av» $80–120");
+    expect(show(P, { choice: "A" }, "no")).toBe("100 A «Svaret ditt: A» $20–30");
+    expect(show(P, { body: "Mitt eget utvalg: Spade" }, "no")).toBe("100 - «Ditt eget utvalg: 1 av 3» $20–30");
+    expect(packageView(P, NO_ANSWER, "no").counts).toEqual(["7 av 16 faults"]);
+  });
+});
+
+describe("the own-mix line", () => {
+  test("read in either language, in any order, with spaces around it", () => {
+    for (const line of ["My own mix: Small tractor · Spade", "Mitt eget utvalg: Spade · Small tractor", "  My own mix:  Spade  ·  Small  tractor  ", "My own mix: Spade · Small tractor\r"]) {
+      expect(mixRows(P, `${line}\nmore`)?.toSorted()).toEqual([0, 2]);
+    }
+    expect([mixRows(P, "My own mix: nothing"), mixRows(P, "Mitt eget utvalg: Ingenting")]).toEqual([[], []]);
+  });
+  test("a name that is not in the table, or a line that is not first, is ordinary text", () => {
+    for (const body of ["My own mix: Spade · Rake", "My own mix: spade", "My own mix:", "My own mix: Spade ·", "My own mix Spade", "Hello\nMy own mix: Spade", "\nMy own mix: Spade", "my own mix: Spade", ""]) {
+      expect([body, mixRows(P, body), withoutMix(P, body)]).toEqual([body, null, body]);
+    }
+  });
+  test("a mix opens in the form with no letter and a line break after it, and is saved without that break", () => {
+    expect(openDraft(P, { choice: "A", body: "My own mix: Spade" })).toEqual({ choice: null, body: "My own mix: Spade\n" });
+    expect(openDraft(P, { choice: null, body: "My own mix: Spade\nwhy" }).body).toBe("My own mix: Spade\nwhy");
+    expect(openDraft(P, { choice: "A", body: "why" })).toEqual({ choice: "A", body: "why" });
+    expect(savedText(P, "My own mix: Spade\n")).toBe("My own mix: Spade");
+    for (const body of ["My own mix: Spade\nwhy\n", "why\n", "My own mix: Spade\n\n"]) expect(savedText(P, body)).toBe(body);
+  });
+  test("names as the page prints them, each found again", () => {
+    const names = ["**Bold** oar", "[a link](https://example.com)", "`code` <1 day>", "Å bære båt", "A\u030Arer", "one · two", "· dot first", "a · · b", "km·h", "x<br>y"];
+    const p = pkg(names.map((n, i) => `| ${n} | $${i + 1} | 1 | | ✓ | |`));
+    expect(p.rows.map((r) => r.name)).toEqual(["Bold oar", "a link", "code <1 day>", "Å bære båt", "Årer", "one – two", "– dot first", "a – – b", "km·h", "x<br>y"]);
+    p.rows.forEach((_, i) => {
+      // One row, and all but one: each name alone and beside the others.
+      const one = toggleRow(p, { choice: "C", body: "" }, i, "en");
+      expect(mixRows(p, one.body)).toEqual([i]);
+      expect(mixRows(p, toggleRow(p, { choice: "B", body: "" }, i, "en").body)).toEqual(names.map((_n, k) => k).filter((k) => k !== i));
+    });
+    // Typed with the accent apart.
+    expect(mixRows(p, "My own mix: A\u030Arer")).toEqual([4]);
+  });
+});
+
+describe("a click on a row", () => {
+  const click = (draft: Partial<AnswerDraft>, i: number, p = P) => toggleRow(p, { ...NO_ANSWER, ...draft }, i, "en");
+  test("the ticks are now an answer's: its letter, and the line goes", () => {
+    expect(click({ choice: "A", body: "why\nand more" }, 1)).toEqual({ choice: "B", body: "why\nand more" });
+    expect(click({ body: "My own mix: Spade · Small tractor\n\n  why " }, 2)).toEqual({ choice: "A", body: "\n  why " });
+    expect(click({ choice: "A" }, 0)).toEqual({ choice: "C", body: "" });
+  });
+  test("not an answer's: no letter, and the line first, in the table's order", () => {
+    expect(click({ choice: "A", body: "why" }, 2)).toEqual({ choice: null, body: "My own mix: Spade · Small tractor\nwhy" });
+    expect(click({ body: "My own mix: Small tractor\nwhy" }, 0).body).toBe("My own mix: Spade · Small tractor\nwhy");
+    const two = pkg(["| Spade | $2 | 1 | ✓ | ✓ | ✓ |", "| Rake | $3 | 1 | | ✓ | |"]);
+    expect(click({ choice: "A" }, 0, two)).toEqual({ choice: null, body: "My own mix: nothing\n" });
+    expect(toggleRow(P, { choice: "A", body: "" }, 2, "no").body).toBe("Mitt eget utvalg: Spade · Small tractor\n");
+  });
+  test("with no answer, or «Not sure yet», it starts from the recommended rows", () => {
+    for (const choice of [null, "not-sure"]) {
+      expect(click({ choice }, 1)).toEqual({ choice: "A", body: "" });
+      expect(click({ choice }, 2)).toEqual({ choice: null, body: "My own mix: Spade · Wheelbarrow · Small tractor\n" });
+      expect(click({ choice }, 2, pkg(ROWS, HEAD, null)).body).toBe("My own mix: Small tractor\n");
+    }
+  });
+  test("a line with a name the table lacks is the person's text, and stays under the new one", () => {
+    expect(click({ body: "My own mix: Rake\nwhy" }, 0).body).toBe("My own mix: Wheelbarrow\nMy own mix: Rake\nwhy");
+  });
+  test("two answers with these ticks: the picked letter if it is one of them, else the line", () => {
+    const wait = pkg(["| Spade | $20 | 2 | ✓ | | |", "| Rake | $5 | 1 | ✓ | | |"], HEAD, "A");
+    // B and C both tick nothing: which one the reader means is not in the ticks.
+    expect(click({ body: "My own mix: Spade\nwhy" }, 0, wait)).toEqual({ choice: null, body: "My own mix: nothing\nwhy" });
+    expect(click({ body: "My own mix: Spade" }, 1, wait)).toEqual({ choice: "A", body: "" });
+    // A letter that is in the form beside other ticks, one of the two alike.
+    expect(click({ choice: "C", body: "My own mix: Spade" }, 0, wait)).toEqual({ choice: "C", body: "" });
+    expect(click({ choice: "A", body: "My own mix: Spade" }, 0, wait).choice).toBeNull();
+    expect(show(wait, { choice: "C" })).toBe("00 C «Your answer: C» $0");
+  });
+});
+
+describe("the sum is written as the table writes its prices", () => {
+  const sum = (...prices: string[]) => packageView(pkg(prices.map((p, i) => `| Part ${i} | ${p} | 1 | | ✓ | |`)), { choice: "B", body: "" }, "en").price;
+  test("lows and highs, one price among ranges, and a sum that ends as one number", () => {
+    expect(sum("$20–30", "$5", "$1 – 2")).toBe("$26–37");
+    expect(sum("$20", "$5")).toBe("$25");
+    expect(sum("$20 USD", "5 USD")).toBe("$25");
+  });
+  test("the currency after the number, thousands and decimals", () => {
+    expect(sum("900 kr", "1 200–1 500 kr")).toBe("2\u00a0100–2\u00a0400\u00a0kr");
+    expect(sum("$900", "$1,200")).toBe("$2,100");
+    expect(sum("$900", "$1200")).toBe("$2100");
+    expect(sum("0,10 kr", "0,20 kr")).toBe("0,30\u00a0kr");
+    expect(sum("1,500 kr", "0,25 kr")).toBe("1,750\u00a0kr");
+    expect(sum("$1.50", "$2.50")).toBe("$4");
+    expect(sum("$1.50–2", "$2.50")).toBe("$4.00–4.50");
+  });
+  test("a price per month, about so much, and money back", () => {
+    expect(sum("$5/month", "$7 per month")).toBe("$12/month");
+    expect(sum("~$5", "$7")).toBe("~$12");
+    expect(sum("ca. $5")).toBe("~$5");
+    expect(sum("-5 kr", "2 kr")).toBe("−3\u00a0kr");
+    expect(sum("$0.4", "-0.4 USD")).toBe("$0");
+  });
+});
+
+describe("the columns beside the price", () => {
+  const counts = (head: string, ...cells: string[]) => packageView(pkg(cells.map((c, i) => `| Part ${i} | $5 | ${c} | | ✓ | |`), `| Part | Price | ${head} | A | B | C |`), { choice: "B", body: "" }, "en").counts;
+  test("whole numbers with a heading are counted", () => {
+    expect(counts("Faults", "3", "0")).toEqual(["3 of 3 faults"]);
+    expect(counts("PRs", "1", "2")).toEqual(["3 of 3 PRs"]);
+    expect(counts("Seeds", "1 200", "900")).toEqual(["2\u00a0100 of 2\u00a0100 seeds"]);
+  });
+  test("other columns are text: a word, a gap, a unit, a range, a fraction, a year, no heading", () => {
+    for (const [head, ...cells] of [["Note", "3", "sturdy"], ["Faults", "3", ""], ["Wait", "3 days", "4 days"], ["Wait", "3–4", "5"], ["Weight", "1.5", "2"], ["Year", "2024", "2025"], ["#", "1", "2"], ["Faults", "~3", "4"], ["Change", "-3", "4"]] as const) {
+      expect([head, counts(head, ...cells)]).toEqual([head, []]);
+    }
+  });
+  test("a total is no row to tick, and its cells are not added up", () => {
+    const p = pkg([...ROWS, "| **Total** | $480–520 | 16 | ✓ | ✓ | ✓ |", "| **With tax** | $600–650 | | | | |"]);
+    expect(p.rows).toHaveLength(3);
+    expect(show(p, { choice: "C" })).toBe("000 C «Your answer: C» $0");
+    expect(packageView(p, { choice: "B", body: "" }, "en").counts).toEqual(["7 of 16 faults"]);
+    // Bold rows with no ordinary row before them are ordinary rows.
+    expect(pkg(["| **Spade** | $5 | 1 | ✓ | | |"]).rows).toHaveLength(1);
+  });
+  test("the state before is never counted", () => {
+    expect(pkg(["| Spade | 3 | $5 | 2 | ✓ | |"], "| Part | Before | Price | Faults | A | B |", null, ["A", "B"]).counts).toEqual(["Faults"]);
+  });
+  test("the state before gives the prices only when no other column does", () => {
+    const at = (head: string, row: string) => pkg([row], head).price.label;
+    expect(at("| Part | Today | Price | A | B | C |", "| Spade | $2 | $9 | ✓ | | |")).toBe("Price");
+    expect(at("| Part | Today | Note | A | B | C |", "| Spade | $2 | old | ✓ | | |")).toBe("Today");
+  });
+});
+
+test("the sum is named by its heading, or as a price; adding fractions leaves no trace", () => {
+  const p = (heading: string) => pkg(["| Spade | $0.06 | ✓ | |", "| Rake | $0.57 | ✓ | |", "| Hoe | $0.37 | ✓ | |"], `| Part | ${heading} | A | B |`, "A", ["A", "B"]);
+  const box = (heading: string, lang: "en" | "no") => packageSumHtml(p(heading), packageView(p(heading), NO_ANSWER, lang), lang).replace(/<[^>]*>/g, "");
+  expect(box("Cost", "en")).toContain("Cost $1Nothing");
+  expect(box("", "no")).toContain("Pris $1Alt");
+});

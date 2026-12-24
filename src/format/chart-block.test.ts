@@ -11,6 +11,7 @@ import {
   formatChartNumber,
   formatChartPercent,
   readChart,
+  holdsCurrency,
   readIntervalCell,
   readValueCell,
   type ChartModel,
@@ -298,6 +299,7 @@ describe("range", () => {
     }
     // A sign or unit makes it money, not a date span.
     expect(readIntervalCell("$2024–2025", {})?.hi).toBe(2025);
+    expect([readIntervalCell("$1.50–2", {})?.decimals, readIntervalCell("$1–2.25", {})?.decimals, readIntervalCell("$4", {})?.decimals]).toEqual([2, 2, 0]);
     expect(readIntervalCell("1.5–2.5", {})?.lo).toBe(1.5);
   });
 
@@ -804,5 +806,14 @@ describe("the body", () => {
 
   test("no table is a fatal finding", () => {
     expect(readChart("gap", {}, null).findings).toEqual([{ message: "holds no pipe table", fatal: true }]);
+  });
+});
+
+describe("a currency next to a number", () => {
+  test("found also where no chart reads the cell", () => {
+    for (const cell of ["$30-80", "$ 5", "kr 200", "kr. 200", "200 kr", "200 kr.", "5€", "about 30 usd each", "from NOK 40", "40–80 EUR"]) expect([cell, holdsCurrency(cell)]).toEqual([cell, true]);
+  });
+  test("not a word that only looks like one, or a currency on its own", () => {
+    for (const cell of ["20–30", "3 days", "10 sek", "paid in kr", "US 5", "a krone", "5 krone", "skr 5x", "ausd 5", "$", "euro 5", ""]) expect([cell, holdsCurrency(cell)]).toEqual([cell, false]);
   });
 });

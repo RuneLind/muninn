@@ -6,7 +6,7 @@ import { PEEK_QUESTION_TABLE_CHROME, PEEK_STRIP_SELECTOR, peekParts } from "../d
 import { formatSlackMrkdwn } from "../slack/slack-format.ts";
 import { formatWebHtml } from "../web/web-format.ts";
 import { questionRenderOptionsFor, renderWikiHtml } from "../wiki/render.ts";
-import { QUESTION_TABLE_CHROME_CLASSES } from "./question-table-view.ts";
+import { PACKAGE_ATTR, QUESTION_TABLE_CHROME_CLASSES } from "./question-table-view.ts";
 import { READER_ONLY_ATTR } from "./reader-lens.ts";
 
 // Invented cards only.
@@ -129,10 +129,71 @@ describe("a card the page moves", () => {
   });
 });
 
+describe("choose a package", () => {
+  const PACK = "| Part | Price | Faults | Where | A | B |\n|---|---|---|---|---|---|\n| [[paint-list]] | $5–9 | 2 | the **red** shelf | ✓ | ✓ |\n| Ladder <2 m> | $60 | 4 | | | ✓ |\n| **Total** | $65–69 | 6 | | | ✓ |";
+  const read = (html: string) => {
+    const d = doc(html);
+    return {
+      answers: [...d.querySelectorAll(".qt-answer")].map((b) => b.textContent),
+      rows: [...d.querySelectorAll(".qp-row")].map((r) => `${r.querySelector(".qp-tick")?.getAttribute("aria-pressed") ?? "no box"}: ${[...r.children].map((c) => c.textContent).filter(Boolean).join(" | ")}`),
+      sum: [...d.querySelector(".qp-sum")!.children].map((p) => p.textContent),
+    };
+  };
+  test("answers, rows, a total with no tick box, and the recommended rows' sum", () => {
+    expect(read(reader(card(PACK, "**Recommendation: A.** why")))).toEqual({
+      answers: ["A: Keep itRecommended", "B: Change it"],
+      rows: ["true: paint-list | $5–9 | Faults 2 Where the red shelf", "false: Ladder <2 m> | $60 | Faults 4", "no box: Total | $65–69 | Faults 6"],
+      sum: ["The recommended rows are ticked", "Price $5–9", "2 of 6 faults", "Left out Ladder <2 m>"],
+    });
+    expect(read(reader(card(PACK, "Prose."))).sum).toEqual(["Price $0", "0 of 6 faults", "Left out paint-listLadder <2 m>"]);
+  });
+  test("nothing is picked or live from the server; links work, names are escaped, the table is under it", () => {
+    const html = reader(card(PACK));
+    const d = doc(html);
+    expect(html).not.toContain("WIKIPAGELINK");
+    expect(d.querySelectorAll(".qt-live, .qt-chosen, .qt-pick[aria-pressed=true]")).toHaveLength(0);
+    for (const b of d.querySelectorAll(".qt-pick, .qp-tick")) expect([b.getAttribute("aria-disabled"), b.getAttribute("tabindex")]).toEqual(["true", "-1"]);
+    expect([...d.querySelectorAll(".qp-tick")].map((b) => b.getAttribute("aria-label"))).toEqual(["paint-list", "Ladder <2 m>"]);
+    expect(d.querySelector(".qp-name a")!.textContent).toBe("paint-list");
+    expect(d.querySelector(".qp-more strong")!.textContent).toBe("red");
+    expect(d.querySelectorAll(".qt .vc-table table tr")).toHaveLength(4);
+    expect([...d.querySelectorAll(".vc-btn")].map((b) => b.textContent)).toEqual(["Package", "Table"]);
+    for (const cls of QUESTION_TABLE_CHROME_CLASSES) expect(d.querySelector(`.qt > .${cls}`)!.hasAttribute("data-reader-only")).toBe(true);
+    const data = JSON.parse(d.querySelector(`[${PACKAGE_ATTR}]`)!.getAttribute(PACKAGE_ATTR)!);
+    expect(data.rows.map((r: { name: string }) => r.name)).toEqual(["paint-list", "Ladder <2 m>"]);
+  });
+  test("the answers stand in the table's order, each with its own data", () => {
+    const d = doc(reader(card("| Part | B | Price | A |\n|---|---|---|---|\n| Brush | ✓ | $5 | |")));
+    expect([...d.querySelectorAll(".qt-answer")].map((b) => b.getAttribute("data-qt-choice"))).toEqual(["B", "A"]);
+    expect(JSON.parse(d.querySelector(`[${PACKAGE_ATTR}]`)!.getAttribute(PACKAGE_ATTR)!)).toMatchObject({ answers: [{ name: "B", rows: [0] }, { name: "A", rows: [] }], recommended: 0 });
+  });
+  test("a linked choice is recommended and named as the page prints it", () => {
+    const html = reader(card("| Part | Price | [[paint-list]] | B |\n|---|---|---|---|\n| Brush | $5 | ✓ | |", "**Recommendation: [[paint-list]].** why", "[[paint-list]]|B"));
+    expect(read(html)).toMatchObject({ answers: ["paint-listRecommended", "B: Change it"], sum: ["The recommended rows are ticked", "Price $5", "Nothing is left out"] });
+  });
+  test("a glossary term is marked in a row, never in the sum, and leaves the data whole", () => {
+    const html = reader(`${card(PACK)}\n<Glossary>\n\n- **Ladder:** steps to climb\n- **Left out:** not taken\n- **shelf:** a board\n\n</Glossary>\n`);
+    const d = doc(html);
+    expect([...d.querySelectorAll(".gl-term")].map((m) => m.closest(".qp-row") !== null)).toEqual([true, true]);
+    expect(d.querySelectorAll(".qp-sum .gl-mark")).toHaveLength(0);
+    expect(JSON.parse(d.querySelector(`[${PACKAGE_ATTR}]`)!.getAttribute(PACKAGE_ATTR)!).rows[1].name).toBe("Ladder <2 m>");
+  });
+  test("a preview and Discuss leave it out; chat, Telegram and Slack show the table", () => {
+    const d = doc(reader(`## Paint\n\n${card(PACK)}`));
+    const holder = d.createElement("div");
+    holder.append(...(peekParts(d.querySelector(":is(h1, h2, h3, h4, h5)")!).body as Element[]));
+    expect(holder.innerHTML).not.toMatch(/qp-|data-qp/);
+    expect(holder.querySelectorAll("table tr")).toHaveLength(4);
+    expect(d.querySelector(".qp-row")!.closest(DISCUSS_TEXT_SKIP)).not.toBeNull();
+    expect(formatWebHtml(card(PACK))).not.toMatch(/qp-|qt-/);
+    expect(formatTelegramHtml(card(PACK))).toMatch(/Ladder.*\|\s*\$60/);
+    expect(formatSlackMrkdwn(card(PACK))).toMatch(/Ladder.*Price.*\$60/);
+  });
+});
+
 describe("a card stays as it was", () => {
   const plain = (md: string) => expect(reader(md)).not.toContain("qt-");
-  test("a package, an overlong row, no table and a table for some answers", () => {
-    plain(card("| Part | Price | A | B |\n|---|---|---|---|\n| Brush | $5–9 | ✓ | ✓ |"));
+  test("an overlong row, no table and a table for some answers", () => {
     plain(card(`${HEAD}\n| Door | red | red | blue | green |`));
     plain(card("Prose."));
     plain(card(TABLE, "x", "A|B|C"));

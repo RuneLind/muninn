@@ -1,0 +1,209 @@
+/**
+ * «Choose a package»: a question card's table with ticks under the answers and a
+ * price in every row, as rows a reader can tick. This file is the one
+ * calculation behind it: which rows are ticked, what the box says, the sum and
+ * the names left out ({@link packageView}), and what a click on a row does to
+ * the answer ({@link toggleRow}). The server draws from it, and so do the
+ * reader's client and the exported page, so they cannot disagree.
+ *
+ * The picture remembers nothing: everything comes from an answer's letter and
+ * text. A mix of rows that is no answer is saved as text, as the first line
+ * `My own mix: <name> · <name>`; that line is read back here.
+ *
+ * Browser-safe: the reader's bundle carries it, so it imports no table reader.
+ */
+
+import { escapeHtml } from "./markdown-core.ts";
+import { QUESTION_LABELS, questionLabels, type QuestionLanguage } from "./question-labels.ts";
+
+/** A text as the matching of headings, choices and row names reads it. */
+export const plain = (s: string): string => s.normalize("NFC").replace(/\s+/g, " ").trim();
+
+export interface PackageRow {
+  /** The name as the own-mix line writes it ({@link mixName}). */
+  name: string;
+  lo: number;
+  hi: number;
+  /** The price is written as about so much (`~$40`). */
+  about: boolean;
+  /** Its number in each of {@link QuestionPackage.counts}. */
+  counts: number[];
+}
+
+export interface PackageAnswer {
+  /** The `choices=` entry, as the form saves it. */
+  choice: string;
+  /** The same as the page prints it. */
+  name: string;
+  /** The rows it ticks, by their place in {@link QuestionPackage.rows}. */
+  rows: number[];
+}
+
+export interface QuestionPackage {
+  /** The rows that can be ticked; a total is none. */
+  rows: PackageRow[];
+  answers: PackageAnswer[];
+  /** The recommended answer's place in {@link answers}, or -1. */
+  recommended: number;
+  /** The price column: its heading, what stands before and after a number, and
+   *  the most decimals a price is written with. */
+  price: { label: string; before: string; after: string; decimals: number };
+  /** The headings of the columns of whole numbers. */
+  counts: string[];
+  /** The table writes a decimal comma. */
+  comma: boolean;
+  /** What the table puts between thousands, "" for nothing. */
+  group: string;
+}
+
+/** An answer as the form or a saved answer holds it. */
+export interface AnswerDraft {
+  choice: string | null;
+  body: string;
+}
+export const NO_ANSWER: AnswerDraft = { choice: null, body: "" };
+
+const MIX_SEPARATOR = " · ";
+
+/** A row's name as the own-mix line writes it. A dot with space around it would
+ *  read as the next name, so it becomes a dash. */
+export function mixName(printed: string): string {
+  return plain(printed).replace(/(^|\s)·(?=\s|$)/g, "$1–");
+}
+
+/** The words for no rows at all, in every language, compared in lower case. */
+export function saysNothing(name: string): boolean {
+  return Object.values(QUESTION_LABELS).some((L) => L.package.mixNothing === name.toLowerCase());
+}
+
+const firstLine = (body: string): string => body.split("\n", 1)[0]!;
+
+/** The rows an answer's own-mix line names, or null when its first line is no
+ *  such line: another text, or one with a name that is not in the table. Read
+ *  in every language, since a wiki's own can change after the answer. */
+export function mixRows(pkg: QuestionPackage, body: string): number[] | null {
+  const line = plain(firstLine(body));
+  for (const L of Object.values(QUESTION_LABELS)) {
+    const lead = `${L.package.mixLead}:`;
+    if (!line.startsWith(lead)) continue;
+    const said = line.slice(lead.length).trim();
+    if (saysNothing(said)) return [];
+    const rows = said.split(MIX_SEPARATOR).map((name) => pkg.rows.findIndex((r) => r.name === name));
+    return rows.includes(-1) ? null : rows;
+  }
+  return null;
+}
+
+/** The answer's text without its own-mix line; any other text as it is. */
+export function withoutMix(pkg: QuestionPackage, body: string): string {
+  return mixRows(pkg, body) === null ? body : body.slice(firstLine(body).length + 1);
+}
+
+/** The draft the form opens with. A mix picks no letter, and its line ends with
+ *  a line break, so what a person types after it is no part of a name. */
+export function openDraft(pkg: QuestionPackage, draft: AnswerDraft): AnswerDraft {
+  if (mixRows(pkg, draft.body) === null) return draft;
+  return { choice: null, body: draft.body.includes("\n") ? draft.body : `${draft.body}\n` };
+}
+
+/** The text to save: {@link openDraft}'s line break is dropped again when
+ *  nothing follows it. */
+export function savedText(pkg: QuestionPackage, body: string): string {
+  return mixRows(pkg, body) !== null && withoutMix(pkg, body) === "" ? firstLine(body) : body;
+}
+
+const sameRows = (ticked: readonly boolean[], rows: readonly number[]): boolean => ticked.every((on, i) => on === rows.includes(i));
+
+/**
+ * What a click on row `i` makes of the form. The ticks are then exactly one
+ * answer's: its letter, and no line. No answer's: no letter, and the line. When
+ * two or more answers have these ticks, only the letter already picked can say
+ * which is meant; without it the line is written. The rest of the text stays.
+ */
+export function toggleRow(pkg: QuestionPackage, draft: AnswerDraft, i: number, language: QuestionLanguage): AnswerDraft {
+  const ticked = tickedRows(pkg, draft).ticked.map((on, k) => (k === i ? !on : on));
+  const rest = withoutMix(pkg, draft.body);
+  const alike = pkg.answers.filter((a) => sameRows(ticked, a.rows));
+  const answer = alike.find((a) => a.choice === draft.choice) ?? (alike.length === 1 ? alike[0] : undefined);
+  if (answer) return { choice: answer.choice, body: rest };
+  const L = questionLabels(language).package;
+  const names = pkg.rows.filter((_, k) => ticked[k]).map((r) => r.name);
+  return { choice: null, body: `${L.mixLead}: ${names.length > 0 ? names.join(MIX_SEPARATOR) : L.mixNothing}\n${rest}` };
+}
+
+/** The ticks an answer means; the first that fits decides: its own-mix line, its
+ *  letter, the recommended answer, nothing. */
+function tickedRows(pkg: QuestionPackage, draft: AnswerDraft): { ticked: boolean[]; from: "mix" | "answer" | "recommended"; answer?: PackageAnswer } {
+  const mix = mixRows(pkg, draft.body);
+  const answer = pkg.answers.find((a) => a.choice === draft.choice);
+  const rows = mix ?? (answer ?? pkg.answers[pkg.recommended])?.rows ?? [];
+  const ticked = pkg.rows.map((_, i) => rows.includes(i));
+  return mix ? { ticked, from: "mix" } : answer ? { ticked, from: "answer", answer } : { ticked, from: "recommended" };
+}
+
+export interface PackageView {
+  /** Per row. */
+  ticked: boolean[];
+  /** The answer to mark, or null: none is picked, or the mix is the reader's own. */
+  choice: string | null;
+  /** What the box says about the ticks, or "". */
+  said: string;
+  /** The ticked rows' prices added up. */
+  price: string;
+  /** One entry per column of whole numbers: `10 of 16 faults`. */
+  counts: string[];
+  /** The names of the rows that are not ticked. */
+  leftOut: string[];
+}
+
+export function packageView(pkg: QuestionPackage, draft: AnswerDraft, language: QuestionLanguage): PackageView {
+  const L = questionLabels(language).package;
+  const { ticked, from, answer } = tickedRows(pkg, draft);
+  const picked = pkg.rows.filter((_, i) => ticked[i]);
+  const said =
+    from === "mix" ? L.yourMix(picked.length, pkg.rows.length) : answer ? L.yourAnswer(answer.name) : picked.length > 0 ? L.recommendedTicked : "";
+  const add = (rows: readonly PackageRow[], of: (r: PackageRow) => number) => rows.reduce((sum, r) => sum + of(r), 0);
+  return {
+    ticked,
+    choice: answer?.choice ?? null,
+    said,
+    price: money(pkg, add(picked, (r) => r.lo), add(picked, (r) => r.hi), picked.some((r) => r.about)),
+    counts: pkg.counts.map((heading, c) => L.count(number(pkg, add(picked, (r) => r.counts[c]!), 0), number(pkg, add(pkg.rows, (r) => r.counts[c]!), 0), midSentence(heading))),
+    leftOut: pkg.rows.filter((_, i) => !ticked[i]).map((r) => r.name),
+  };
+}
+
+/** A heading inside a sentence: «Faults» is «faults», «PRs» stays. */
+function midSentence(heading: string): string {
+  return /^\p{Lu}(?!\p{Lu})/u.test(heading) ? heading[0]!.toLowerCase() + heading.slice(1) : heading;
+}
+
+function money(pkg: QuestionPackage, lo: number, hi: number, about: boolean): string {
+  const { before, after, decimals } = pkg.price;
+  // Decimals on both ends or neither. Rounded first: 0.1 + 0.2 is not 0.3.
+  const cents = 10 ** decimals;
+  const whole = [lo, hi].every((n) => Math.round(n * cents) % cents === 0);
+  const [a, b] = [lo, hi].map((n) => number(pkg, n, whole ? 0 : decimals));
+  return `${about ? "~" : ""}${before}${a === b ? a : `${a}–${b}`}${after}`;
+}
+
+/** A number the way the table writes its own. */
+function number(pkg: QuestionPackage, n: number, decimals: number): string {
+  const [whole, fraction] = Math.abs(n).toFixed(decimals).split(".") as [string, string?];
+  const text = whole.replace(/\B(?=(?:\d{3})+$)/g, pkg.group) + (fraction ? (pkg.comma ? "," : ".") + fraction : "");
+  return n < 0 && /[1-9]/.test(text) ? `−${text}` : text;
+}
+
+/** The box under the rows: what it says, the sum, the counts and the names left out. */
+export function packageSumHtml(pkg: QuestionPackage, view: PackageView, language: QuestionLanguage): string {
+  const L = questionLabels(language).package;
+  const key = (s: string) => `<span class="qp-key">${escapeHtml(s)}</span>`;
+  return (
+    (view.said ? `<p class="qp-said">${escapeHtml(view.said)}</p>` : "") +
+    `<p class="qp-total-line">${key(pkg.price.label || L.price)} <strong class="qp-amount">${escapeHtml(view.price)}</strong></p>` +
+    view.counts.map((c) => `<p class="qp-count">${escapeHtml(c)}</p>`).join("") +
+    (view.leftOut.length > 0
+      ? `<div class="qp-out">${key(L.leftOut)} <ul>${view.leftOut.map((n) => `<li>${escapeHtml(n)}</li>`).join("")}</ul></div>`
+      : `<p class="qp-out">${escapeHtml(L.nothingLeftOut)}</p>`)
+  );
+}

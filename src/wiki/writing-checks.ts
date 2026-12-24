@@ -1,5 +1,5 @@
 /**
- * Six checks for the one who writes a page, each `severity: "info"`, page text
+ * Seven checks for the one who writes a page, each `severity: "info"`, page text
  * only. `scripts/wiki-check.ts` runs them; `lintWiki` and `checkPageText` do
  * not, so old pages stay quiet in the wiki's own lint.
  *
@@ -9,7 +9,9 @@
  * - `question-table-not-drawn` — a table is there for every answer, but the
  *   reader does not draw it: it is inside something else, a heading is not
  *   exactly the choice or is written twice, two columns name the state before,
- *   or two choices look the same;
+ *   two choices look the same, or the rows of a package have no names of their own;
+ * - `question-table-prices`  — a table with ticks and a currency is not drawn as
+ *   «Choose a package», so its prices are not added up;
  * - `question-table-late`    — a table comes after the list of answers begins;
  * - `question-table-cells`   — a row has more cells than there are headings;
  * - `question-no-table`      — a card has no table for its answers, or one this
@@ -29,7 +31,22 @@ import { maskLineCodeSpans } from "../format/code-spans.ts";
 import { listItemLines, paragraphLines, parseBlocks } from "../format/markdown-ast.ts";
 import { glossaryTerms } from "../format/glossary.ts";
 import { termPattern } from "../format/glossary-view.ts";
-import { answerListAt, BEFORE_HEADERS, cardTables, hasOverlongRow, plain, readQuestionTable, tableFaults, type CellText } from "../format/question-table.ts";
+import { chartTable, holdsCurrency, readIntervalCell } from "../format/chart-block.ts";
+import {
+  answerColumns,
+  answerListAt,
+  BEFORE_HEADERS,
+  cardTables,
+  hasOverlongRow,
+  isTick,
+  onlyTicks,
+  plain,
+  readColumn,
+  readQuestionTable,
+  tableFaults,
+  type CellText,
+  type RowFaults,
+} from "../format/question-table.ts";
 import { eachComponent, parseQuestionPage, type ParsedQuestion } from "../format/question.ts";
 import { readerCellText } from "../web/web-format.ts";
 import { WIKILINK_WITH_LABEL_RE, wikiLinkText } from "./decision-text.ts";
@@ -37,7 +54,7 @@ import { questionLines, questionTagLines, readerQuestionBody, type LintFinding, 
 import { pageGlossaries } from "./render.ts";
 import { stripFrontmatter } from "./store.ts";
 
-export const WRITING_CHECKS = ["question-table-partial", "question-table-not-drawn", "question-table-late", "question-table-cells", "question-no-table", "code-names"] as const;
+export const WRITING_CHECKS = ["question-table-partial", "question-table-not-drawn", "question-table-prices", "question-table-late", "question-table-cells", "question-no-table", "code-names"] as const;
 export type WritingCheck = (typeof WRITING_CHECKS)[number];
 export type WritingFinding = Omit<LintFinding, "check" | "severity" | "fix"> & { check: WritingCheck; severity: "info" };
 
@@ -186,6 +203,54 @@ function meantTable(found: readonly FoundTable[], choices: readonly string[], te
   return direct.find((t) => choices.every((c) => t.heads.includes(c))) ?? direct.find(every) ?? read.find(every) ?? direct.find(onlyAnswers) ?? null;
 }
 
+/** What keeps a package's rows from being told apart, in words. */
+function rowFaultWords(f: RowFaults): string[] {
+  if (f.unnamed) return ["its rows have a price and ticks, and no first column that names them"];
+  return [
+    ...(f.empty > 0 ? ["a row with a price has no name in the first column"] : []),
+    ...f.alike.map((n) => `two rows with a price are both called «${n}»: give each its own name`),
+    ...(f.nothing !== null ? [`a row called «${f.nothing}» reads as no row at all in a saved answer: call it something else`] : []),
+  ];
+}
+
+/** The spellings a price is often given that the reader does not read, put right. */
+const PRICE_FIXES: ((cell: string) => string)[] = [
+  (c) => c.replace(/(\d)\s*-\s*(?=[\p{Sc}\d])/u, "$1–"),
+  (c) => c.replace(/^(kr)\.?\s*(\d.*)$/iu, "$2 $1"),
+];
+
+/** Why the prices of a drawn table with ticks are not added up, a sentence per
+ *  column with a currency in it; null when no cell beside the ticks has one, or
+ *  the table is a package. Only what the chart's own reading says: a spelling is
+ *  proposed when that reading takes it. */
+function unreadPrices(table: TableBlock, choices: readonly string[], text: CellText): string[] | null {
+  const answers = answerColumns(table, choices, text);
+  const ticked = table.rows.some((r) => answers.some((c) => isTick(text(r[c] ?? ""))));
+  if (!ticked || !onlyTicks(table, answers, text)) return null;
+  const cells = chartTable(table, text).rows;
+  const money = table.headers.flatMap((_, c) => (!answers.includes(c) && cells.some((r) => holdsCurrency(r[c]!)) ? [c] : []));
+  if (money.length === 0) return null;
+  const beside = money.filter((c) => c > 0);
+  if (beside.length === 0) return ["The only prices stand in the first column, which names the rows"];
+  return beside.flatMap((c) => {
+    const read = readColumn(table, c, text);
+    const faults = new Map<number, string>();
+    for (const f of read.findings) if (f.row !== undefined && !faults.has(f.row)) faults.set(f.row, f.message);
+    cells.forEach((r, i) => {
+      const cell = r[c]!;
+      const value = readIntervalCell(cell, read.ctx);
+      if (!faults.has(i) && value?.currency === null) faults.set(i, `row "${r[0]}": ${cell} has no currency`);
+      if (value || !faults.has(i)) return;
+      const write = [...PRICE_FIXES.map((fix) => fix(cell)), PRICE_FIXES.reduce((s, fix) => fix(s), cell)].find((s) => readIntervalCell(s, read.ctx)?.currency);
+      if (write) faults.set(i, `${faults.get(i)} (write ${write})`);
+    });
+    // A row whose cell has a currency was meant as a price; one without may be a note.
+    const rows = [...faults.keys()].sort((a, b) => Number(holdsCurrency(cells[b]![c]!)) - Number(holdsCurrency(cells[a]![c]!)) || a - b);
+    if (rows.length === 0) return [];
+    return [`Column «${plain(text(table.headers[c]!)) || c + 1}»: ${faults.get(rows[0]!)}${rows.length > 1 ? `, and ${rows.length - 1} more of its rows cannot be added up` : ""}`];
+  });
+}
+
 /** An open card's findings. A closed one is answered, so nobody writes a table
  *  on it now, and the reader has nothing left to choose. */
 function cardFindings(card: WrittenCard): { check: WritingCheck; message: string }[] {
@@ -224,11 +289,21 @@ function cardFindings(card: WrittenCard): { check: WritingCheck; message: string
       if (inexact.length > 0) why.push(`a heading must be exactly the choice: write ${inexact.join("; ")}`);
       // Read with the headings put right, so a second fault is said at once.
       const right = { ...meant.table, headers: meant.table.headers.map((h, i) => (columns.includes(i) ? q.choices[columns.indexOf(i)]! : h)) };
-      const { twice, befores, overlong } = tableFaults(right, q.choices, text);
+      const { twice, befores, overlong, rows } = tableFaults(right, q.choices, text);
       for (const h of twice) why.push(`the heading «${h}» is written twice: keep one`);
       if (befores.length > 0) why.push(`${befores.map((h) => `«${h}»`).join(" and ")} name the state before more than once: keep one`);
+      if (rows) why.push(...rowFaultWords(rows));
       if (why.length > 0) push("question-table-not-drawn", `${name} has a table with a column for each answer, but the reader does not draw it as boxes: ${why.join("; and ")}`);
       else if (overlong) rowAlone = meant.table;
+      else if (readQuestionTable(children, q.choices, text)?.kind === "compare") {
+        const unread = unreadPrices(meant.table, q.choices, text);
+        if (unread) {
+          push(
+            "question-table-prices",
+            `${name} has a table with ticks and a price, but the reader adds nothing up. For that one column, not the first, needs a price in every row, all in one currency and with the low number first.${unread.map((u) => ` ${u}.`).join("")} If the rows are not parts with a price each, leave the table as it is`,
+          );
+        }
+      }
     }
   }
 

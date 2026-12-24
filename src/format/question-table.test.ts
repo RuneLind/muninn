@@ -76,6 +76,28 @@ describe("package or compare", () => {
   });
 });
 
+describe("a package whose rows cannot be told apart is no table to draw", () => {
+  const H = "| Part | Price | A | B |";
+  const kind = (head: string, ...rows: string[]) => read(table(head, ...rows))?.kind;
+  test("a name that is empty, shared, or the word for nothing", () => {
+    for (const names of [["Spade", ""], ["**Spade**", "Spade"], ["Oar · red", "Oar – red"], ["Spade", "Nothing"], ["ingenting", "Spade"]]) {
+      expect([names, kind(H, ...names.map((n) => `| ${n} | $5 | ✓ | |`))]).toEqual([names, undefined]);
+    }
+    expect(kind(H, "| Spade | $5 | ✓ | |", "| spade | $5 | ✓ | |")).toBe("package");
+    // A total is never named in a mix, so its name may be anything.
+    expect(kind(H, "| Spade | $5 | ✓ | |", "| **Spade** | $5 | ✓ | |")).toBe("package");
+    // Without a price in every row no row is ticked, so none needs a name.
+    expect(kind(H, "| Spade | $5 | ✓ | |", "| Spade | | ✓ | |")).toBe("compare");
+  });
+  test("no column names the rows, and no later table steps in", () => {
+    const good = table("| What | A | B |", "| Door | x | y |");
+    expect(kind("| A | B | Price |", "| ✓ | | $5 |")).toBeUndefined();
+    expect(kind("| Before | A | B | Price |", "| old | ✓ | | $5 |")).toBeUndefined();
+    expect(read(`${table("| A | B | Price |", "| ✓ | | $5 |")}\n\ntext\n\n${good}`)).toBeNull();
+    expect(kind("| A | B |", "| ✓ | |")).toBe("compare");
+  });
+});
+
 describe("answer labels", () => {
   const labels = (body: string, choices = ["A", "B"]) => Object.fromEntries(answerLabels(children(body), choices, readerCellText));
   test("from the bold lead, whatever ends it, with prose after the list", () => {

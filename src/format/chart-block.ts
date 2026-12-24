@@ -207,7 +207,7 @@ export function readIntervalCell(cell: string, ctx: NumberContext, col: DateColu
     const unit = units[0] ?? "";
     if (!unit && isDateCell(span, ends, col)) return null;
     const m = cellMeasure(sign, unit);
-    return m && { lo: vals[0]!.n, hi: vals[vals.length - 1]!.n, text: num, sign, unit, ...m, ids };
+    return m && { lo: vals[0]!.n, hi: vals[vals.length - 1]!.n, decimals: Math.max(...vals.map((v) => v!.decimals)), text: num, sign, unit, ...m, ids };
   };
   return read(num) ?? withTail(num, read);
 }
@@ -304,6 +304,15 @@ function currencyOf(token: string): string | null {
   if (/^kr$/i.test(token)) return KRONE;
   if (/^sek$/i.test(token) && token !== "SEK") return null;
   return CURRENCY_CODES.has(token.toUpperCase()) ? token.toUpperCase() : null;
+}
+
+/** A sign or a short word right before or right after a number. */
+const BY_NUMBER_RE = /(\p{Sc}+|(?<![\p{L}\p{N}])\p{L}{2,3})\.?\s*(?=\d)|(?<=\d)\s*(\p{Sc}+|\p{L}{2,3}(?![\p{L}\p{N}]))/gu;
+
+/** True when a cell has a currency next to a number anywhere in it, also where
+ *  no chart can read the cell (`$30-80`, `kr 200`, `about $5`). */
+export function holdsCurrency(cell: string): boolean {
+  return [...cell.matchAll(BY_NUMBER_RE)].some((m) => currencyOf(m[1] ?? m[2]!) !== null);
 }
 
 /** What a cell counts in, from its leading sign and trailing unit: a currency
@@ -404,6 +413,8 @@ interface BarsRow {
 export interface ChartInterval {
   lo: number;
   hi: number;
+  /** The most decimals either end is written with. */
+  decimals: number;
   text: string;
   sign: string;
   unit: string;

@@ -418,3 +418,61 @@ describe("where they run", () => {
     expect(found.filter((f) => (WRITING_CHECKS as readonly string[]).includes(f.check))).toEqual([]);
   });
 });
+
+describe("a table with ticks and prices the reader does not add up", () => {
+  const H = "| Part | Price | A | B |\n|---|---|---|---|";
+  const found = (...lines: string[]) => run(card(lines.join("\n"), LIST));
+  /** The one finding's reason, between the rule and the way out. */
+  const why = (...lines: string[]) => {
+    const all = found(...lines);
+    expect(all.map((f) => [f.check, f.severity])).toEqual([["question-table-prices", "info"]]);
+    const m = /low number first\. (.*)\. If the rows are not parts with a price each, leave the table as it is\. Only add or change/.exec(all[0]!.message);
+    return m![1]!;
+  };
+  test("an ordinary hyphen in every row", () => {
+    expect(why(H, "| Spade | $30-80 | ✓ | ✓ |", "| Rake | $5-9 | | ✓ |")).toBe(
+      'Column «Price»: row "Spade": "$30-80" in Price is not a number or a range (write $30–80), and 1 more of its rows cannot be added up',
+    );
+  });
+  test("two currencies, and the high number first", () => {
+    expect(why(H, "| Spade | $30–80 | ✓ | ✓ |", "| Rake | €5–9 | | ✓ |")).toBe('Column «Price»: row "Rake": € differs from $ in row "Spade"');
+    expect(why(H, "| Spade | $80–30 | ✓ | ✓ |")).toBe('Column «Price»: row "Spade": the low end of $80–30 is above its high end');
+  });
+  test("no price, no currency, another unit, and the currency before the number", () => {
+    expect(why(H, "| Spade | $30 | ✓ | ✓ |", "| Rake | | | ✓ |")).toBe('Column «Price»: row "Rake": the Price cell is empty');
+    expect(why(H, "| Spade | 30 | ✓ | ✓ |", "| Rake | $5 | | ✓ |")).toBe('Column «Price»: row "Spade": 30 has no currency');
+    expect(why(H, "| Spade | $30 | ✓ | ✓ |", "| Rake | $5/month | | ✓ |")).toContain("are not in the same unit");
+    expect(why(H, "| Spade | kr 200-300 | ✓ | ✓ |")).toContain("(write 200–300 kr)");
+    // A spelling this cannot put right gets no advice.
+    expect(why(H, "| Spade | $5 if on sale | ✓ | ✓ |")).toBe('Column «Price»: row "Spade": "$5 if on sale" in Price is not a number or a range');
+  });
+  test("a note with a price in it is named before the rows without one, each column on its own", () => {
+    const head = "| Part | Note | | A | B |\n|---|---|---|---|---|";
+    expect(why(head, "| Spade | sturdy | $5 | ✓ | |", "| Rake | from $9 up | 6 | | ✓ |")).toBe(
+      'Column «Note»: row "Rake": "from $9 up" in Note is not a number or a range, and 1 more of its rows cannot be added up. Column «3»: row "Rake": 6 has no currency',
+    );
+  });
+  test("prices only in the column of names", () => {
+    expect(why("| What | A | B |\n|---|---|---|", "| Under $50 | ✓ | |")).toBe("The only prices stand in the first column, which names the rows");
+  });
+  test("silent for a package, plain counts, no ticks, words under the answers, and a closed card", () => {
+    expect(found(H, "| Spade | $30–80 | ✓ | ✓ |", "| Rake | $5 | | ✓ |")).toEqual([]);
+    expect(found(H, "| Spade | 30-80 | ✓ | ✓ |")).toEqual([]);
+    expect(found(H, "| Spade | $30-80 | | |")).toEqual([]);
+    expect(found(H, "| Spade | $30-80 | ✓ | later |")).toEqual([]);
+    const log = "\n<DecisionLog>\n\n- **D1** — Done.\n- **O1** — Paint? Closed 2026-10-08 (D1).\n\n</DecisionLog>\n";
+    expect(checks(card(`${H}\n| Spade | $30-80 | ✓ | ✓ |`, LIST) + log)).toEqual([]);
+  });
+  test("rows that cannot be told apart: not drawn, and the message says which", () => {
+    const only = (...lines: string[]) => {
+      const all = found(...lines);
+      expect(all.map((f) => f.check)).toEqual(["question-table-not-drawn"]);
+      expect(writtenCards(card(lines.join("\n"), LIST))[0]!.hasTable).toBe(false);
+      return all[0]!.message;
+    };
+    expect(only(H, "| Spade | $3 | ✓ | |", "| Spade | $4 | | ✓ |")).toContain("two rows with a price are both called «Spade»: give each its own name");
+    expect(only(H, "| Spade | $3 | ✓ | |", "| | $4 | | ✓ |")).toContain("a row with a price has no name in the first column");
+    expect(only(H, "| Nothing | $3 | ✓ | |")).toContain("a row called «Nothing» reads as no row at all in a saved answer");
+    expect(only("| A | B | Price |\n|---|---|---|", "| ✓ | | $4 |")).toContain("no first column that names them");
+  });
+});

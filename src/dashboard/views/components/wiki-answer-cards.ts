@@ -28,6 +28,10 @@
  * chosen from the same record: `answerPicture` is the one place that says
  * which box is marked and whether a click counts, and `syncPicture` paints it
  * after every change to the form or the answers, in place, so focus stays.
+ * In a package the boxes have rows to tick as well, and a mix that is no answer
+ * is the first line of the text (`question-package.ts`). The form never holds
+ * both a letter and such a line, however either got there: the box could then
+ * say one thing and the form another.
  *
  * An admin (the page's `canExport`) gets a Redact control on each answer, with
  * an inline two-step confirm held on the card record (PR 5).
@@ -39,6 +43,16 @@ import {
   type QuestionLabels,
   type QuestionLanguage,
 } from "../../../format/question-labels.ts";
+import {
+  mixRows,
+  NO_ANSWER,
+  openDraft,
+  savedText,
+  toggleRow,
+  withoutMix,
+  type AnswerDraft,
+  type QuestionPackage,
+} from "../../../format/question-package.ts";
 import { codePointLength, parseChoices, QUESTION_ANSWER_MAX } from "../../../format/question.ts";
 import {
   alreadyAnsweredOf,
@@ -61,6 +75,7 @@ import {
   type CardServerState,
 } from "./wiki-answer-card-model.ts";
 import { escHtml as esc } from "./escape.ts";
+import { paintPackage, readPackage, setPickable } from "./wiki-package-picture.ts";
 
 /** What `/api/wiki/page` says about answers on this wiki (absent ⇒ none). */
 export interface PageAnswersInfo {
@@ -98,6 +113,8 @@ interface CardUi {
   lang: QuestionLanguage;
   L: QuestionLabels;
   choices: string[];
+  /** The rows and prices behind «Choose a package», when the card draws one. */
+  pkg: QuestionPackage | null;
   editing: EditBase | null;
   choice: string | null;
   body: string;
@@ -209,6 +226,7 @@ export function enhanceAnswerCards(
       lang,
       L: questionLabels(lang),
       choices: parseChoices(section.getAttribute("data-question-choices") ?? undefined),
+      pkg: readPackage(pictureOf(section)),
       editing: null,
       choice: null,
       body: "",
@@ -403,36 +421,33 @@ const holdsDraft = (ui: CardUi) => ui.editing !== null || ui.carried || ui.adopt
 const formShown = (ui: CardUi, answers: readonly AnswerWire[]) =>
   ui.server === "open" && (holdsDraft(ui) || !answers.some((a) => a.mine));
 
-/** Which answer the picture marks, in which words, and whether a click on a
- *  box changes the form: the form while it is shown, else the viewer's newest
- *  saved answer, and nothing before the answers have loaded. */
-function answerPicture(ctx: CardsCtx, ui: CardUi): { choice: string | null; saved: boolean; live: boolean } {
-  if (!ctx.loaded) return { choice: null, saved: false, live: false };
+/** The picture of a card's answer table, or null. */
+const pictureOf = (section: HTMLElement) => section.querySelector<HTMLElement>(":scope > .q-body section.qt");
+
+/** Which answer the picture reads, whether it is a saved one, and whether a
+ *  click in the picture changes the form: the form while it is shown, else the
+ *  viewer's newest saved answer, and nothing before the answers have loaded. */
+function answerPicture(ctx: CardsCtx, ui: CardUi): AnswerDraft & { saved: boolean; live: boolean } {
+  if (!ctx.loaded) return { ...NO_ANSWER, saved: false, live: false };
   const answers = answersFor(ctx, ui);
-  if (formShown(ui, answers)) return { choice: ui.choice, saved: false, live: !formBusy(ui) };
+  if (formShown(ui, answers)) return { choice: ui.choice, body: ui.body, saved: false, live: !formBusy(ui) };
   const mine = answers.filter((a) => a.mine && !a.redacted).sort((a, b) => b.createdAt - a.createdAt)[0];
-  return { choice: mine?.choice ?? null, saved: true, live: false };
+  return { choice: mine?.choice ?? null, body: mine?.body ?? "", saved: true, live: false };
 }
 
-/** Draw {@link answerPicture} on the card's boxes, attributes only. A box that
- *  does nothing leaves the tab order but keeps focus it already has. */
+/** Draw {@link answerPicture} on the card's boxes, in place. */
 function syncPicture(ctx: CardsCtx, ui: CardUi): void {
-  const picture = ui.section.querySelector<HTMLElement>(":scope > .q-body section.qt");
+  const picture = pictureOf(ui.section);
   if (!picture) return;
-  const { choice, saved, live } = answerPicture(ctx, ui);
+  const { saved, live, ...answer } = answerPicture(ctx, ui);
+  const choice = ui.pkg ? paintPackage(picture, ui.pkg, answer, live, ui.lang) : answer.choice;
   picture.classList.toggle("qt-live", live);
   picture.querySelectorAll<HTMLElement>(".qt-answer").forEach((box) => {
     const on = choice !== null && box.getAttribute("data-qt-choice") === choice;
     box.classList.toggle("qt-chosen", on);
     const pick = box.querySelector<HTMLElement>(".qt-pick");
     pick?.setAttribute("aria-pressed", String(on));
-    if (live) {
-      pick?.removeAttribute("aria-disabled");
-      pick?.removeAttribute("tabindex");
-    } else {
-      pick?.setAttribute("aria-disabled", "true");
-      pick?.setAttribute("tabindex", "-1");
-    }
+    setPickable(pick, live);
     const you = box.querySelector<HTMLElement>(".qt-you");
     if (you) {
       you.hidden = !on;
@@ -440,24 +455,56 @@ function syncPicture(ctx: CardsCtx, ui: CardUi): void {
     }
   });
   const hint = picture.querySelector<HTMLElement>(".qt-hint");
-  if (hint) hint.hidden = !live;
+  if (!hint) return;
+  hint.hidden = !live;
+  // A row adds its name to the text: a text that got too long is said here too.
+  if (ui.pkg) hint.textContent = overCapText(ui.body, ui.L) || ui.L.package.hint;
 }
+
+/** Put an answer in the form: the radios, and the text when it changed. Only a
+ *  first line ever changes, so a caret in the text after it stays by the same
+ *  letter, and one in that line moves to the text after it. */
+function setForm(ctx: CardsCtx, ui: CardUi, { choice, body }: AnswerDraft): void {
+  ui.choice = choice;
+  checkRadios(ui);
+  const text = ui.section.querySelector<HTMLTextAreaElement>("form.q-composer textarea.q-text");
+  if (text && ui.pkg && body !== ui.body) {
+    const { selectionStart, selectionEnd, scrollTop } = text;
+    const lead = (s: string) => s.length - withoutMix(ui.pkg!, s).length;
+    const was = lead(text.value);
+    text.value = body;
+    const moved = (at: number) => lead(text.value) + Math.max(0, at - was);
+    text.setSelectionRange(moved(selectionStart), moved(selectionEnd));
+    text.scrollTop = scrollTop;
+  }
+  ui.body = body;
+  syncComposer(ctx, ui);
+}
+
+const checkRadios = (ui: CardUi) =>
+  ui.section.querySelectorAll<HTMLInputElement>("form.q-composer input[type=radio]").forEach((r) => (r.checked = r.value === ui.choice));
+
+/** The typed text without an own mix: what is left when an answer is picked, or
+ *  the choice cleared. */
+const ownText = (ui: CardUi) => (ui.pkg ? withoutMix(ui.pkg, ui.body) : ui.body);
+
+const hasMix = (ui: CardUi) => ui.pkg !== null && mixRows(ui.pkg, ui.body) !== null;
 
 /** A press that moved further than this, in CSS px, was a drag and not a click. */
 const DRAG_PX = 4;
 
-/** The answer a click means: the box under it, unless the click was on a link
- *  or another control in the box (an explained term is one: a tap shows its
+/** What a click means: the answer's box or the row under it, unless the click was
+ *  on a link or another control in it (an explained term is one: a tap shows its
  *  definition), or `dragged` a text selection there. A selection alone says
  *  nothing: an older one is still there when Chromium fires `click`. */
-function clickedBox(target: HTMLElement, dragged: boolean): string | null {
-  const box = target.closest<HTMLElement>(".qt-answer");
+function clickedPart(target: HTMLElement, dragged: boolean): HTMLElement | null {
+  const box = target.closest<HTMLElement>(".qt-answer, [data-qp-row]");
   if (!box) return null;
   const control = target.closest("a, button, summary, input, [data-fact], .gl-mark");
-  if (control && box.contains(control) && !control.classList.contains("qt-pick")) return null;
+  if (control && box.contains(control) && !control.matches(".qt-pick, .qp-tick")) return null;
   const sel = dragged && !control ? box.ownerDocument.getSelection() : null;
   if (sel && !sel.isCollapsed && sel.getRangeAt(0).intersectsNode(box)) return null;
-  return box.getAttribute("data-qt-choice");
+  return box;
 }
 
 /** Repaint a card from its state. Unless `force`, a card whose answers and
@@ -554,6 +601,7 @@ const composerView = (ui: CardUi) => ({
   editing: ui.editing?.answerId ?? null,
   choice: ui.choice,
   body: ui.body,
+  mix: hasMix(ui),
   sending: formBusy(ui),
   carried: ui.carried,
 });
@@ -577,7 +625,7 @@ function syncComposer(ctx: CardsCtx, ui: CardUi): void {
     over.hidden = text === "";
   }
   const clear = form.querySelector<HTMLButtonElement>("button.q-clear-choice");
-  if (clear) clear.hidden = ui.choice === null;
+  if (clear) clear.hidden = ui.choice === null && !hasMix(ui);
   const save = form.querySelector<HTMLButtonElement>("button.q-save");
   if (save) save.disabled = formBusy(ui) || !composerCanSave(ui.choice, ui.body);
 }
@@ -664,14 +712,18 @@ function wireCard(ctx: CardsCtx, ui: CardUi): void {
     const t = e.target as HTMLElement;
     if (t instanceof HTMLTextAreaElement && t.classList.contains("q-text")) {
       ui.body = t.value;
+      // A mix typed by hand counts as one made by clicks: it picks no letter.
+      if (ui.choice !== null && hasMix(ui)) {
+        ui.choice = null;
+        checkRadios(ui);
+      }
       syncComposer(ctx, ui);
     }
   });
   section.addEventListener("change", (e) => {
     const t = e.target as HTMLElement;
     if (t instanceof HTMLInputElement && t.type === "radio" && t.closest("form.q-composer")) {
-      ui.choice = t.value;
-      syncComposer(ctx, ui);
+      setForm(ctx, ui, { choice: t.value, body: ownText(ui) });
     }
   });
   // `toggle` does not bubble: listen in the capture phase.
@@ -707,12 +759,12 @@ function wireCard(ctx: CardsCtx, ui: CardUi): void {
   section.addEventListener("click", (e) => {
     const dragged = press !== null && Math.hypot(e.clientX - press.clientX, e.clientY - press.clientY) > DRAG_PX;
     press = null;
-    const choice = clickedBox(e.target as HTMLElement, dragged);
-    if (choice !== null) {
+    const part = clickedPart(e.target as HTMLElement, dragged);
+    if (part) {
       if (!answerPicture(ctx, ui).live) return;
-      ui.choice = choice;
-      section.querySelectorAll<HTMLInputElement>("form.q-composer input[type=radio]").forEach((r) => (r.checked = r.value === choice));
-      syncComposer(ctx, ui);
+      const row = part.getAttribute("data-qp-row");
+      if (row === null) setForm(ctx, ui, { choice: part.getAttribute("data-qt-choice"), body: ownText(ui) });
+      else if (ui.pkg) setForm(ctx, ui, toggleRow(ui.pkg, ui, Number(row), ui.lang));
       return;
     }
     const t = (e.target as HTMLElement).closest<HTMLElement>("button");
@@ -723,8 +775,8 @@ function wireCard(ctx: CardsCtx, ui: CardUi): void {
       // The base is the version on screen NOW: a newer one saved elsewhere
       // before this edit is saved is a 409, never a silent overwrite.
       ui.editing = { answerId: a.answerId, version: a.version };
-      ui.choice = draftChoiceFor(a.choice, ui.choices);
-      ui.body = a.body;
+      const draft = { choice: draftChoiceFor(a.choice, ui.choices), body: a.body };
+      ({ choice: ui.choice, body: ui.body } = ui.pkg ? openDraft(ui.pkg, draft) : draft);
       ui.message = null;
       // An open Redact confirm closes: the answer it named is being edited.
       if (!ui.redact?.working) ui.redact = null;
@@ -737,9 +789,7 @@ function wireCard(ctx: CardsCtx, ui: CardUi): void {
       paint(ctx, ui, true);
       focusEdit(ui, id);
     } else if (t.classList.contains("q-clear-choice") && !formBusy(ui)) {
-      ui.choice = null;
-      section.querySelectorAll<HTMLInputElement>("form.q-composer input[type=radio]").forEach((r) => (r.checked = false));
-      syncComposer(ctx, ui);
+      setForm(ctx, ui, { choice: null, body: ownText(ui) });
       section.querySelector<HTMLInputElement>("form.q-composer input[type=radio]")?.focus();
     } else if (t.classList.contains("q-redact") && ui.canRedact && !ui.redact?.working) {
       const id = t.getAttribute("data-answer-id") ?? "";
@@ -807,7 +857,7 @@ async function save(ctx: CardsCtx, ui: CardUi): Promise<void> {
     relPath: ctx.relPath,
     questionId: ui.questionId,
     choice: ui.choice,
-    body: ui.body,
+    body: ui.pkg ? savedText(ui.pkg, ui.body) : ui.body,
   };
   if (ui.questionHash) payload.questionHash = ui.questionHash;
   if (base) Object.assign(payload, { answerId: base.answerId, baseVersion: base.version });

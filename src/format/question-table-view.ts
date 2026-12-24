@@ -12,13 +12,19 @@
  * The server marks no answer as chosen and leaves the boxes off:
  * `wiki-answer-cards.ts` switches them on and marks the answer, from the form
  * or from the saved answer. The picture itself remembers nothing.
+ *
+ * A table with ticks and prices is «Choose a package» instead: the answers, then
+ * a list of rows to tick, then their sum. The numbers behind it are on the
+ * picture as data (`PACKAGE_ATTR`), and `question-package.ts` calculates from
+ * them here, in the client and in an exported page.
  */
 
 import { escapeHtml } from "./markdown-core.ts";
 import type { Block } from "./markdown-ast.ts";
 import { parseRecommendation, questionBodyText } from "./question.ts";
 import { questionLabels, type QuestionLanguage } from "./question-labels.ts";
-import { answerLabels, isTick, readQuestionTable, type CellText, type QuestionTable } from "./question-table.ts";
+import { NO_ANSWER, packageSumHtml, packageView } from "./question-package.ts";
+import { answerLabels, isTick, plain, questionPackage, readQuestionTable, type CellText, type QuestionTable } from "./question-table.ts";
 import { READER_ONLY_ATTR } from "./reader-lens.ts";
 
 /** The chrome a peek drops (`PEEK_QUESTION_TABLE_CHROME` in wiki-ref-links.ts,
@@ -44,20 +50,25 @@ export type QuestionTableViewRenderer = (input: QuestionTableViewInput) => strin
 
 const RO = `${READER_ONLY_ATTR}=""`;
 
-/** A table of kind `package` is recognised and stays a plain table for now. */
+/** A package's data on its picture, as JSON. The answers' `choice` is left out:
+ *  their boxes have it (`data-qt-choice`), in the same order. */
+export const PACKAGE_ATTR = "data-qp";
+
 export function questionTableViewHtml(input: QuestionTableViewInput): string | null {
   const { text } = input;
   const read = readQuestionTable(input.children, input.choices, text);
-  if (read?.kind !== "compare") return null;
-  const L = questionLabels(input.language).compare;
+  if (!read) return null;
+  const labels = questionLabels(input.language);
+  const isPackage = read.kind === "package";
+  const L = isPackage ? { ...labels.compare, ...labels.package, boxes: labels.package.picture } : labels.compare;
   const button = (mode: string, label: string, pressed: boolean) =>
     `<button type="button" class="vc-btn" data-vc-mode="${mode}" aria-pressed="${pressed}">${escapeHtml(label)}</button>`;
   const picture =
-    `<section class="vc qt" role="group" aria-label="${escapeHtml(L.title)}">` +
+    `<section class="vc qt${isPackage ? " qp" : ""}" role="group" aria-label="${escapeHtml(L.title)}">` +
     `<div class="vc-head qt-head" ${RO}><span class="vc-caption">${escapeHtml(L.title)}</span>` +
     `<span class="vc-ctl"><span class="vc-group vc-modes" role="group" aria-label="${escapeHtml(L.view)}">` +
     `${button("chart", L.boxes, true)}${button("table", L.table, false)}</span></span></div>` +
-    `<div class="vc-plot qt-plot" ${RO} data-vc-plot="compare">${boxesHtml(read, input, text)}` +
+    (isPackage ? packagePlotHtml(read, input) : `<div class="vc-plot qt-plot" ${RO} data-vc-plot="compare">${boxesHtml(read, input, text)}`) +
     `<p class="qt-hint" hidden>${escapeHtml(L.hint)}</p></div>` +
     `<div class="vc-table tablewrap">${input.blocks([read.table])}</div>` +
     `</section>`;
@@ -65,10 +76,61 @@ export function questionTableViewHtml(input: QuestionTableViewInput): string | n
   return [...around(input.children.slice(0, read.at)), picture, ...around(input.children.slice(read.at + 1))].join("\n");
 }
 
+const recommendedChoice = (input: QuestionTableViewInput): string | null => {
+  const said = parseRecommendation(input.resolve(questionBodyText([...input.children])), input.choices.map(input.resolve));
+  return said === null ? null : (input.choices.find((c) => input.resolve(c) === said) ?? null);
+};
+
+/** The picture's opening tag and all of it but the hint. */
+function packagePlotHtml(read: QuestionTable, input: QuestionTableViewInput): string {
+  const { text } = input;
+  const { totals, ...pkg } = questionPackage(read, recommendedChoice(input), text);
+  const L = questionLabels(input.language);
+  const view = packageView(pkg, NO_ANSWER, input.language);
+  const names = answerLabels(input.children, input.choices, text);
+  const answers = pkg.answers.map((a, i) => answerBoxHtml(a.choice, names.get(a.choice), i === pkg.recommended, input, "", "")).join("");
+  const extra = read.table.headers.flatMap((h, c) =>
+    c === read.what || c === read.price || read.answers.some((a) => a.column === c) ? [] : [{ c, name: text(h) }],
+  );
+  let k = 0;
+  const rows = read.table.rows.map((cells, r) => {
+    const i = totals[r] ? -1 : k++;
+    const more = extra.flatMap(({ c, name }) => {
+      if (text(cells[c] ?? "") === "") return [];
+      return [`<span class="qp-cell">${name ? `<span class="qt-what">${escapeHtml(name)}</span> ` : ""}<span class="qt-val">${input.inline(cells[c]!)}</span></span>`];
+    });
+    const printed = text(cells[read.what] ?? "");
+    const tick = i < 0 ? "" : `<button type="button" class="qp-tick" aria-label="${escapeHtml(plain(printed))}" aria-pressed="${view.ticked[i]}" aria-disabled="true" tabindex="-1"></button>`;
+    return (
+      `<div class="qp-row${i < 0 ? " qp-total" : ""}${view.ticked[i] ? " qp-on" : ""}"${i < 0 ? "" : ` data-qp-row="${i}"`}>${tick}` +
+      `<span class="qp-name">${input.inline(cells[read.what] ?? "")}</span> <span class="qp-price">${input.inline(cells[read.price] ?? "")}</span>` +
+      (more.length > 0 ? ` <span class="qp-more">${more.join(" ")}</span>` : "") +
+      `</div>`
+    );
+  });
+  const data = { ...pkg, answers: pkg.answers.map(({ name, rows }) => ({ name, rows })) };
+  return (
+    `<div class="vc-plot qt-plot" ${RO} data-vc-plot="package" ${PACKAGE_ATTR}="${escapeHtml(JSON.stringify(data))}">` +
+    `<div class="qt-boxes" style="--qt-rows:1">${answers}</div>` +
+    `<div class="qp-rows" role="group" aria-label="${escapeHtml(L.package.rows)}">${rows.join("")}</div>` +
+    `<div class="qp-sum" role="status" aria-atomic="true">${packageSumHtml(pkg, view, input.language)}</div>`
+  );
+}
+
+/** An answer's box: the button that picks it, its tags, and its rows if it has any. */
+function answerBoxHtml(choice: string, label: string | undefined, recommended: boolean, input: QuestionTableViewInput, tag: string, rows: string): string {
+  const name = escapeHtml(label ? `${input.text(choice)}: ${label}` : input.text(choice));
+  const rec = recommended ? `<span class="qt-tag qt-rec">${escapeHtml(questionLabels(input.language).compare.recommended)}</span>` : "";
+  return (
+    `<div class="qt-box qt-answer" role="group" aria-label="${name}" data-qt-choice="${escapeHtml(choice)}"><div class="qt-top">` +
+    `<button type="button" class="qt-pick" aria-pressed="false" aria-disabled="true" tabindex="-1">${name}</button>` +
+    `<span class="qt-tags">${rec}${tag}</span></div>${rows}</div>`
+  );
+}
+
 function boxesHtml(read: QuestionTable, input: QuestionTableViewInput, text: CellText): string {
-  const L = questionLabels(input.language).compare;
   const labels = answerLabels(input.children, input.choices, text);
-  const recommended = parseRecommendation(input.resolve(questionBodyText([...input.children])), input.choices.map(input.resolve));
+  const recommended = recommendedChoice(input);
   const boxes = read.table.headers.flatMap((header, column) => {
     if (column === read.what) return [];
     const answer = read.answers.find((a) => a.column === column);
@@ -79,14 +141,7 @@ function boxesHtml(read: QuestionTable, input: QuestionTableViewInput, text: Cel
       const cls = column === read.before ? "qt-before" : "qt-other";
       return [`<div class="qt-box ${cls}" role="group" aria-label="${name}"><div class="qt-top"><span class="qt-name">${name}</span></div>${rows}</div>`];
     }
-    const label = labels.get(answer.choice);
-    const name = escapeHtml(label ? `${text(answer.choice)}: ${label}` : text(answer.choice));
-    const rec = input.resolve(answer.choice) === recommended ? `<span class="qt-tag qt-rec">${escapeHtml(L.recommended)}</span>` : "";
-    return [
-      `<div class="qt-box qt-answer" role="group" aria-label="${name}" data-qt-choice="${escapeHtml(answer.choice)}">` +
-        `<div class="qt-top"><button type="button" class="qt-pick" aria-pressed="false" aria-disabled="true" tabindex="-1">${name}</button>` +
-        `<span class="qt-tags">${rec}<span class="qt-tag qt-you" hidden></span></span></div>${rows}</div>`,
-    ];
+    return [answerBoxHtml(answer.choice, labels.get(answer.choice), answer.choice === recommended, input, `<span class="qt-tag qt-you" hidden></span>`, rows)];
   });
   // Every box takes the same rows of one grid, so a row is level across them.
   return `<div class="qt-boxes" style="--qt-rows:${read.table.rows.length + 1}">${boxes.join("")}</div>`;
