@@ -10,7 +10,7 @@
 import { codeSpanContent, lineCodeSpanRanges } from "./code-spans.ts";
 import { scanInlineComponents, type Block, type TableBlock } from "./markdown-ast.ts";
 import { layoutStory, STORY_MAX, STORY_SMALL_PX, STORY_WIDTH, storyWordMax, type StoryCase, type StoryLayout, type StoryProblem, type StoryStep } from "./story-layout.ts";
-import { textWidthPx } from "./system-map-view.ts";
+import { printedLength, textWidthPx } from "./system-map-view.ts";
 
 /** Most letters in a case's «In short», and in all the cases' names together. */
 export const STORY_SHORT_MAX = 90;
@@ -53,17 +53,21 @@ export interface StoryFault {
 
 const COLUMNS = { steps: ["step", "who", "what happens"], cases: ["case", "path", "in short"] } as const;
 const isBlank = (b: Block) => b.type === "text" && b.lines.join("\n").replace(/<!--[\s\S]*?-->/g, "").trim() === "";
-const chars = (s: string) => Array.from(s).length;
+/** Characters with no width and no effect on the text around them: two names
+ *  that differ in one look the same. U+200C and U+200D change how text prints. */
+const UNSEEN = /[\u00AD\u200B\u2060\uFEFF]/g;
 
 /**
  * The story in a `<Story>` body, or everything that keeps it from being drawn.
  * `text` is a cell as the text the reader prints, its wikilinks as their text.
  */
 export function readStory(children: readonly Block[], text: (raw: string) => string): Story | { faults: StoryFault[] } {
-  const print = (raw: string) => text(raw).normalize("NFC");
+  // U+FEFF counts as a space in JavaScript, and `text` makes one of it.
+  const print = (raw: string) => text(raw.replaceAll("\uFEFF", "\u2060")).replace(UNSEEN, "").trim().normalize("NFC");
   const tables = children.filter((b): b is TableBlock => b.type === "table");
   const [steps, cases] = tables;
-  if (!steps || !cases || tables.length > 2) return { faults: [{ message: `needs two tables, first the steps and then the cases, and it has ${tables.length === 0 ? "none" : tables.length}` }] };
+  if (!steps || !cases || tables.length > 2) return { faults: [{ message: `needs two tables, first the steps and then the cases, and it has ${tables.length || "none"}${tables.length === 1 ? ": part the two with a blank line, and give each at least one row under its heading" : ""}` }] };
+  if (areSwapped(steps, cases, print)) return { faults: [{ message: "has its two tables in the wrong order: the steps come first, then the cases", table: steps }] };
   const at: Story["at"] = [children.indexOf(steps), children.indexOf(cases)];
   const faults: StoryFault[] = [];
   if (!children.slice(at[0] + 1, at[1]).every(isBlank)) faults.push({ message: "has text between its two tables: put it before the first table or after the second", table: cases });
@@ -78,10 +82,10 @@ export function readStory(children: readonly Block[], text: (raw: string) => str
   readCases.forEach((c, row) => {
     if (readCases.findIndex((o) => o.name === c.name) !== row) faults.push({ message: `two cases are called «${c.name}»: give each its own name`, table: cases, row });
     if (c.path.includes("")) faults.push({ message: `the path of «${c.name}» has an arrow with no step on one side of it`, table: cases, row });
-    const n = chars(print(c.short));
+    const n = printedLength(print(c.short));
     if (n > STORY_SHORT_MAX) faults.push({ message: `the last cell of «${c.name}» has ${n} characters, and at most ${STORY_SHORT_MAX} fit on its line above the drawing`, table: cases, row });
   });
-  const total = readCases.reduce((sum, c) => sum + chars(c.name), 0);
+  const total = readCases.reduce((sum, c) => sum + printedLength(c.name), 0);
   if (total > STORY_NAMES_MAX) faults.push({ message: `the case names have ${total} characters together, and at most ${STORY_NAMES_MAX} fit on the line of buttons`, table: cases });
   if (faults.length) return { faults };
 
@@ -110,7 +114,7 @@ function shortWidthPx(raw: string, printed: string, px: number): number {
   let shielded = raw;
   for (const r of lineCodeSpanRanges(raw)) {
     const code = codeSpanContent(raw, r);
-    width += Math.max(textWidthPx(code, size(STORY_CODE.em)), chars(code) * MONO_EM * size(STORY_CODE.em)) + STORY_CODE.x - text(code);
+    width += Math.max(textWidthPx(code, size(STORY_CODE.em)), printedLength(code) * MONO_EM * size(STORY_CODE.em)) + STORY_CODE.x - text(code);
     // A component's tag in code is text.
     shielded = shielded.slice(0, r.start) + "x".repeat(r.end - r.start) + shielded.slice(r.end);
   }
@@ -119,6 +123,15 @@ function shortWidthPx(raw: string, printed: string, px: number): number {
     width += textWidthPx(c.text, size(STORY_PILL.em)) * BOLD + 2 * (STORY_PILL.pad + 1) + STORY_PILL.gap - text(c.text);
   }
   return width;
+}
+
+/** Whether the cases stand first: the arrows are in the first table's second
+ *  column only, and lead to names in the second table (a «who» can hold one too). */
+function areSwapped(first: TableBlock, second: TableBlock, print: (raw: string) => string): boolean {
+  const column = (t: TableBlock, i: number) => t.rows.map((r) => print(r[i] ?? ""));
+  if (column(second, 1).some((c) => c.includes("→"))) return false;
+  const steps = column(second, 0);
+  return column(first, 1).some((c) => c.includes("→") && c.split("→").some((s) => steps.includes(s.trim())));
 }
 
 /** What keeps a table's rows from being read: its number of columns or cells, or an empty cell. */
@@ -140,7 +153,9 @@ function layoutFaults(problems: readonly StoryProblem[], stepTable: TableBlock, 
   /** One fault per case it is true of. */
   const perCase = (is: (c: StoryCase) => boolean, message: (c: StoryCase) => string): StoryFault[] =>
     cases.flatMap((c, row) => (is(c) ? [{ message: message(c), table: caseTable, row }] : []));
-  const all = problems.flatMap(({ code, subject }): StoryFault[] => {
+  // A path that is not read may hold the step it seems to leave out.
+  const unread = problems.some((p) => p.code === "unknown-step");
+  const all = problems.filter((p) => !(unread && p.code === "unused-step")).flatMap(({ code, subject }): StoryFault[] => {
     switch (code) {
       case "empty":
         return [{ message: `has no ${subject}` }];
@@ -167,8 +182,8 @@ function layoutFaults(problems: readonly StoryProblem[], stepTable: TableBlock, 
       case "names-too-wide-together":
         return [{ message: `the step names are too wide together: shorten some of ${subject}`, table: stepTable }];
       default: {
-        const unread: never = code;
-        return unread;
+        const other: never = code;
+        return other;
       }
     }
   });

@@ -217,7 +217,7 @@ describe("what is not drawn", () => {
   // [what is wrong, the page, the message, the row it is on]
   const refused: [string, string, RegExp, number?][] = [
     ["no table", "<Story>\n\nProse.\n\n</Story>\n", /needs two tables.* it has none/],
-    ["one table", oneTable, /needs two tables.* it has 1/],
+    ["one table", oneTable, /needs two tables.* it has 1: /],
     ["three tables", block().replace("</Story>", `${table("A | B | C", ["1 | 2 | 3"])}\n\n</Story>`), /it has 3/],
     ["text between the tables", block().replace("| Case |", "Then:\n\n| Case |"), /text between its two tables/],
     ["four columns", block().replace("| What happens |", "| What happens | Why |"), /the first table, the steps, has 4 columns.*step, who, what happens/],
@@ -242,7 +242,7 @@ describe("what is not drawn", () => {
     ["five lanes", block(["a", "b", "c", "d", "e"].map((s) => `${s} | ${s}${s} | It.`), ["Tea | a → b → c → d → e | Short."]), /needs 5 rows in the drawing, and at most 4/],
     ["two steps of one name", block([...STEPS, "Boil | You | Again."]), /two steps are called «Boil»/, 3],
     ["a step the first table lacks", block(STEPS, [CASES[0]!, "Hot water | Boil → Serve | Short."]), /«Hot water» names «Serve», which is no step/, 1],
-    ["the wrong arrow", block(STEPS, [CASES[0]!, "Hot water | Boil -> Pour | Short."]), /«Boil -&?g?t?;?>? Pour», which is no step.*with → between/, 1],
+    ["the wrong arrow", block(STEPS, [CASES[0]!, "Hot water | Boil -> Pour | Short."]), /«Boil -> Pour», which is no step.*with → between/, 1],
     ["a step twice in a path", block(STEPS, [CASES[0]!, "Hot water | Boil → Pour → Boil | Short."]), /«Hot water» goes through «Boil» more than once/, 1],
     ["a step in no path", block(STEPS, [CASES[1]!]), /no case goes through the step «Steep»/, 1],
     ["paths in a circle", block(STEPS, [CASES[0]!, "Back | Pour → Boil | Short."]), /in a circle, Boil → Steep → Pour → Boil/],
@@ -262,6 +262,74 @@ describe("what is not drawn", () => {
   test("each fault is said once per case it is true of", () => {
     const md = block(STEPS, [CASES[0]!, "B | Boil → Serve | Short.", "C | Boil → Serve | Short."]);
     expect(faults(md).map((f) => [f.row, /names «Serve»/.test(f.message)])).toEqual([[1, true], [2, true]]);
+  });
+
+  const said = (md: string) => faults(md).map((f) => f.message);
+  const two = (first: string, second: string, between = "\n\n") => `<Story>\n\n${first}${between}${second}\n\n</Story>\n`;
+  const stepTable = table("Step | Who | What happens", STEPS);
+  const caseTable = table("Case | Path | In short", CASES);
+
+  test.each(["Boil -> Steep -> Pour", "Boil, Steep, Pour", "Boil ⟶ Steep ⟶ Pour", "boil → Steep → Pour"])("no step is called unused while a path holds an unknown one: %s", (written) => {
+    const unknown = written.startsWith("boil") ? "boil" : written;
+    expect(said(block(STEPS, [`Tea | ${written} | Short.`]))).toEqual([
+      `the path of «Tea» names «${unknown}», which is no step in the first table: write the step's name letter for letter, with → between two steps`,
+    ]);
+  });
+
+  const ONE = "needs two tables, first the steps and then the cases, and it has 1: part the two with a blank line, and give each at least one row under its heading";
+  test.each([
+    ["no blank line between the two", two(stepTable, caseTable, "\n"), ONE],
+    ["the second has only its heading", two(stepTable, table("Case | Path | In short", [])), ONE],
+    ["none", "<Story>\n\nProse.\n\n</Story>\n", "needs two tables, first the steps and then the cases, and it has none"],
+  ])("the number of tables: %s", (_name, md, message) => {
+    expect(said(md)).toEqual([message]);
+  });
+
+  const SWAPPED = "has its two tables in the wrong order: the steps come first, then the cases";
+  test("two tables in the wrong order are one fault, on the first", () => {
+    const md = two(caseTable, stepTable);
+    const [first] = componentBlocks(parseBlocks(md), "Story")[0]!.children.filter((b) => b.type === "table");
+    expect(faults(md).map((f) => [f.message, f.row, f.table?.line])).toEqual([[SWAPPED, undefined, (first as { line?: number }).line]]);
+    // A case of one step has no arrow in its path.
+    expect(said(two(table("Case | Path | In short", [CASES[0]!, "Cold | Boil | Short."]), stepTable))).toEqual([SWAPPED]);
+  });
+  test("an arrow in «who» is not a path: the tables are not called swapped", () => {
+    const steps = ["Boil | You → me | It boils.", ...STEPS.slice(1)];
+    expect(said(block(steps, ["Tea | Boil -> Steep | Short."])).join()).toStartWith("the path of «Tea» names «Boil -> Steep»");
+    expect(said(block(["Boil | You → me | It boils."], ["Tea | Boil | Short."]))).toEqual([]);
+    // Not even when it leads to a case's name, as long as the paths have arrows.
+    expect(said(block(["Boil | You → Tea | It boils.", ...STEPS.slice(1)]))).toEqual([]);
+  });
+
+  test.each([["U+00AD", "\u00AD"], ["U+200B", "\u200B"], ["U+FEFF", "\uFEFF"], ["U+2060", "\u2060"]])("a character that does not print, %s, is dropped from names", (_name, c) => {
+    const story = (steps: string[], cases = CASES) => readStory(componentBlocks(parseBlocks(block(steps, cases)), "Story")[0]!.children, readerCellText);
+    const read = story([`Bo${c}il | Yo${c}u | It boils.`, ...STEPS.slice(1)]);
+    if ("faults" in read) throw new Error(JSON.stringify(read.faults));
+    expect(read.layout.boxes.map((b) => b.name)).toEqual(["Boil", "Steep", "Pour"]);
+    expect(read.layout.lanes.map((l) => l.name)).toEqual(["You", "The pot"]);
+    // At a cell's edge the space beside it goes too, and an accent after it joins its letter.
+    expect("faults" in story([`Boil ${c} | You | It boils.`, ...STEPS.slice(1)])).toBe(false);
+    expect("faults" in story([`Bre${c}\u0301w | You | It brews.`], ["Tea | Br\u00e9w | Short."])).toBe(false);
+    expect(said(block([`${c} | You | It boils.`, ...STEPS.slice(1)]))).toEqual(["row 1 of the first table, the steps, has nothing in its column 1, step"]);
+  });
+
+  test("a joiner that changes how text prints is kept", () => {
+    const [family, zwnj] = ["👨\u200D👩\u200D👧\u200D👦", "Mi\u200Cx"];
+    const read = readStory(componentBlocks(parseBlocks(block([`${family} | You | It.`, `${zwnj} | You | It.`], [`Tea | ${family} → ${zwnj} | Short.`])), "Story")[0]!.children, readerCellText);
+    expect("faults" in read ? read.faults : read.steps.map((s) => s.name)).toEqual([family, zwnj]);
+  });
+
+  test("the limits count characters as they print", () => {
+    const family = "👨\u200D👩\u200D👧\u200D👦";
+    const short = (n: number) => block(STEPS, [`Tea | Boil → Steep → Pour | ${family}${letters(n - 1)}`]);
+    expect(said(short(90))).toEqual([]);
+    expect(said(short(91))).toEqual(["the last cell of «Tea» has 91 characters, and at most 90 fit on its line above the drawing"]);
+    const names = (n: number) => block(STEPS, [`${family}${letters(n - 1)} | Boil → Steep → Pour | Short.`]);
+    expect(said(names(75))).toEqual([]);
+    expect(said(names(76))).toEqual(["the case names have 76 characters together, and at most 75 fit on the line of buttons"]);
+    const word = (n: number) => block([`${family}${"t".repeat(n - 1)} | You | It.`], [`Tea | ${family}${"t".repeat(n - 1)} | Short.`]);
+    expect(said(word(16))).toEqual([]);
+    expect(said(word(17))).toEqual([`the word «${family}${"t".repeat(16)}» in a step's name is too long for its box: at most 16 letters with up to five steps after each other, 13 with six, 10 with seven and 8 with eight`]);
   });
 
   test("at the limits it is drawn, each line at a size that fits the estimate", () => {

@@ -46,10 +46,15 @@ describe("lint check 33 (story)", () => {
     expect(lint(change(15, "| Pour | You |"))).toEqual([[15, `${lead}row 2 of the first table, the steps, has 2 cells, and it needs three (a | inside a cell starts a new one)${END}`]]);
     expect(lint(change(19, "| Tea | Boil it → Serve | You wait. |"))).toEqual([
       [19, `${lead}the path of «Tea» names «Serve», which is no step in the first table: write the step's name letter for letter, with → between two steps${END}`],
-      [15, `${lead}no case goes through the step «Pour»: add it to a path or take it out${END}`],
     ]);
     expect(lint(change(17, "| Case | Path |"))[0]![0]).toBe(17);
-    expect(lint(PAGE.filter((_, i) => i < 16 || i > 18))[0]![0]).toBe(10);
+    const needs = `${lead}needs two tables, first the steps and then the cases, and it has`;
+    const one = `${needs} 1: part the two with a blank line, and give each at least one row under its heading${END}`;
+    expect(lint(PAGE.filter((_, i) => i < 16 || i > 18))).toEqual([[10, one]]);
+    expect(lint(PAGE.filter((_, i) => i !== 15))).toEqual([[10, one]]);
+    // With no table there is none to show.
+    expect(lint(PAGE.filter((_, i) => i < 11 || i > 18))).toEqual([[10, `${needs} none`]]);
+    expect(lint([...PAGE.slice(0, 11), ...PAGE.slice(16, 19), "", ...PAGE.slice(11, 15), ...PAGE.slice(19)])).toEqual([[12, `${lead}has its two tables in the wrong order: the steps come first, then the cases${END}`]]);
   });
   test("a cell reads as the reader prints it: a wikilink as its label, bold as its words", () => {
     expect(lint(change(19, "| Tea | **Boil it** → Pour | You wait. |"))).toEqual([]);

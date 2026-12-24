@@ -17,7 +17,7 @@
  * drawn with narrower columns, or refused.
  */
 
-import { roundedPath, textWidthPx } from "./system-map-view.ts";
+import { printedLength, roundedPath, textWidthPx } from "./system-map-view.ts";
 
 export interface StoryStep {
   name: string;
@@ -390,7 +390,7 @@ export function layoutStory(input: { steps: readonly StoryStep[]; cases: readonl
   const laneRow = laneRows.map((_, l) => laneRows.slice(0, l).reduce((a, b) => a + b, 0));
   const rows = laneRows.reduce((a, b) => a + b, 0);
   if (rows > STORY_MAX.lanes) bad("too-many-lanes", rows);
-  for (const s of steps) for (const w of s.name.split(/\s+/)) if (Array.from(w).length > storyWordMax(cols)) bad("long-word", w);
+  for (const s of steps) for (const w of s.name.split(/\s+/)) if (printedLength(w) > storyWordMax(cols)) bad("long-word", w);
   if (problems.length) return { problems };
 
   const lanes: StoryLane[] = whos.map((name, l) => ({ name, y: laneRow[l]! * PITCH, h: laneRows[l]! * PITCH - LANE_GAP, textX: PAD_X, textY: laneRow[l]! * PITCH + NAME_BASE }));

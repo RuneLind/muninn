@@ -37,13 +37,14 @@ export function checkStories(page: Pick<WikiPageMeta, "relPath">, rawContent: st
     const read = readStory(block.children, text);
     if (!("faults" in read)) return [];
     const title = text(block.attrs.title ?? "");
+    const instead = block.children.some((b) => b.type === "table") ? ". The reader shows its tables, not a drawing" : "";
     return read.faults.map(({ message, table, row }): LintFinding => {
       // A data row stands two lines under its header.
       const at = table?.line === undefined ? block.line : table.line + (row === undefined ? 0 : row + 2);
       return {
         check: "story",
         relPath: page.relPath,
-        message: `<Story${title ? ` title="${title}"` : ""}> ${message}. The reader shows its tables, not a drawing`,
+        message: `<Story${title ? ` title="${title}"` : ""}> ${message}${instead}`,
         ...(at === undefined ? {} : { line: bodyAt + at + 1 }),
       };
     });
