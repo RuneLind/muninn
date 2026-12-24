@@ -1192,7 +1192,7 @@ export async function summarizeVideo(
     // What the probe knew, and oEmbed's `author` when it knew nobody (or
     // failed). A failed oEmbed omits the key, never the capture.
     const videoFields = youtubeVideoFields(probe, await oembedAuthor);
-    await ingestSummary({
+    const notSaved = await ingestSummary({
       knowledgeApiUrl: config.knowledgeApiUrl,
       ingestPath: "/api/youtube/ingest",
       body: {
@@ -1231,7 +1231,7 @@ export async function summarizeVideo(
     }
 
     // 5. Complete
-    completeJob(jobId, summary, category);
+    completeJob(jobId, summary, category, notSaved);
 
     // 6. Fire-and-forget: draft a per-article source page from this summary
     //    IN-PROCESS (no huginn re-fetch — ingest above is best-effort and indexing

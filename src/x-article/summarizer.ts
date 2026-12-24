@@ -2,7 +2,7 @@ import type { Config } from "../config.ts";
 import type { BotConfig } from "../bots/config.ts";
 import type { StreamProgressCallback } from "../ai/stream-parser.ts";
 import { getLog } from "../logging.ts";
-import { parseSummaryResponse } from "../utils/summary-parser.ts";
+import { parseCaptureSummary } from "../utils/summary-parser.ts";
 import { ingestSummary, runCaptureOneShot } from "../summaries/summarizer-shared.ts";
 import { appendLinksSection, prepareLinksAnswer } from "../summaries/links-section.ts";
 import { finishTextLinks, linkTraceAttrs, prepareTextLinks, type TextLinksDeps } from "../summaries/text-links-run.ts";
@@ -74,7 +74,7 @@ export async function summarizeArticle(
     //    block, built only from the ids the model picked (no by-rule placement
     //    for a text — plan muninn-summary-links, PR 2).
     const prepared = prepareLinksAnswer(result.result);
-    const { category, summary: parsed } = parseSummaryResponse(prepared.text);
+    const { category, summary: parsed } = parseCaptureSummary(prepared.text);
     setCategory(jobId, category);
     const finishedLinks = await finishTextLinks(textLinks.links, prepared.pick, linkDeps);
     const summary = appendLinksSection(parsed, finishedLinks.section);
@@ -97,7 +97,7 @@ export async function summarizeArticle(
     // Capture huginn's stored doc id (`file_path`) so the source-draft trigger keys
     // off the SAME id the run-now drafter uses — see the youtube vertical for why.
     let ingestedDocId: string | undefined;
-    await ingestSummary({
+    const notSaved = await ingestSummary({
       knowledgeApiUrl: config.knowledgeApiUrl,
       ingestPath: "/api/x-articles/ingest",
       body: {
@@ -115,7 +115,7 @@ export async function summarizeArticle(
     });
 
     // 4. Complete
-    completeJob(jobId, summary, category);
+    completeJob(jobId, summary, category, notSaved);
 
     // 5. Fire-and-forget: draft a per-article source page from this summary. Prefer
     //    huginn's stored doc id; fall back to the articleId when ingest returned no

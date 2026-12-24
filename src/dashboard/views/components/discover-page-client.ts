@@ -8,8 +8,9 @@
  * Actions: Summarize posts the existing `POST /api/youtube/summarize`, marks the
  * video `queued` and follows the capture job through ONE page-wide poll of
  * `GET /api/youtube/jobs` (`createJobFollower`; no stream per click): a capture
- * that fails puts the video back to its earlier state, but only while it is
- * still `queued` (`ifState`), and shows the job's error (`summarizeFlow`).
+ * that fails, or whose summary was not saved, puts the video back to its earlier
+ * state, but only while it is still `queued` (`ifState`), and shows the job's
+ * message (`summarizeFlow`).
  * ☆ Later toggles `later`; ✕ dismisses with an Undo.
  * The page shows at most 40 shelves plus every older one holding a Later video,
  * and says how many it left out (`dscHiddenNote`).
@@ -81,12 +82,19 @@ const thumb = (id: string, q = "mqdefault") => (VIDEO_ID_RE.test(id) ? `https://
 const watchUrl = (id: string) => `https://www.youtube.com/watch?v=${id}`;
 const pct = (score: number) => Math.round(Math.max(0, Math.min(1, score)) * 100);
 
-/** How a followed capture job ended: done, failed (with the job's error), or unknown (the job is gone, or the polls kept failing). */
-export type CaptureEnd = { end: "complete" } | { end: "error"; message: string } | { end: "lost" };
+/** How a followed capture job ended: done, done but not stored (with the job's own sentence), failed (with the job's error), or unknown (the job is gone, or the polls kept failing). */
+export type CaptureEnd = { end: "complete" } | { end: "not_saved"; message: string } | { end: "error"; message: string } | { end: "lost" };
+
+interface FollowedJob {
+  id: string;
+  status: string;
+  error?: string;
+  notSaved?: { message: string };
+}
 
 export interface JobFollowerDeps {
   /** The vertical's recent jobs (`GET /api/youtube/jobs`); throws when the read fails. */
-  fetchJobs: () => Promise<{ id: string; status: string; error?: string }[]>;
+  fetchJobs: () => Promise<FollowedJob[]>;
   setTimer: (fn: () => void, ms: number) => void;
 }
 
@@ -139,7 +147,8 @@ export function createJobFollower(deps: JobFollowerDeps, pollMs = DSC_JOB_POLL_M
       const job = byId.get(id);
       // A job the store no longer has (a restart, the TTL) says nothing about the capture.
       if (!job) settle(id, { end: "lost" });
-      else if (job.status === "complete") settle(id, { end: "complete" });
+      else if (job.status === "complete")
+        settle(id, job.notSaved ? { end: "not_saved", message: job.notSaved.message } : { end: "complete" });
       else if (job.status === "error") settle(id, { end: "error", message: job.error || "the capture failed" });
     }
     schedule();
@@ -155,7 +164,35 @@ export function createJobFollower(deps: JobFollowerDeps, pollMs = DSC_JOB_POLL_M
   };
 }
 
+/** A capture that left no confirmed document, so the video goes back to Summarize. */
+type FailedEnd = Extract<CaptureEnd, { message: string }>;
+const isFailedEnd = (end: CaptureEnd | undefined): end is FailedEnd => end?.end === "error" || end?.end === "not_saved";
+
+/** A video's title for a toast, cut by code points so an emoji stays whole. */
+function toastTitle(title: string): string {
+  const chars = [...title.replace(/\s+/g, " ").trim()];
+  return chars.length > 60 ? `${chars.slice(0, 59).join("").trimEnd()}…` : chars.join("");
+}
+
+/** `text` with exactly one mark ending it: error texts come with a full stop, without one, or cut off at a colon. */
+function asSentence(text: string): string {
+  const t = text.replace(/[\s:;,]+$/, "");
+  return /[.!?…]["'”’)]?$/.test(t) ? t : `${t}.`;
+}
+
+/** Error texts that already say what to do next, so the toast adds no second invitation. */
+const INVITES_RE = /\btry again\b|\bbefore retrying\b/i;
+
+/** The toast for a failed end of the video `name`: `undo` is the put-back's answer (null, "changed", or why it failed). */
+function failedEndText(name: string, end: FailedEnd, undo: string | null): string {
+  const what = `“${toastTitle(name)}”: ${end.end === "error" ? `The summary failed: ${asSentence(end.message)}` : end.message}`;
+  if (undo === null) return end.end === "error" && !INVITES_RE.test(end.message) ? `${what} You can try again.` : what;
+  return undo === "changed" ? what : `${what} It is still marked queued: ${asSentence(undo)}`;
+}
+
 export interface SummarizeFlowDeps {
+  /** What the failure toast calls the video: other cards may have been clicked since. */
+  name: string;
   start: () => Promise<{ ok: boolean; status: number; data: Record<string, unknown> }>;
   /** Write a state; null when it stuck, else the error text. */
   setState: (state: DiscoverHitState) => Promise<string | null>;
@@ -169,8 +206,8 @@ export interface SummarizeFlowDeps {
 
 /**
  * Summarize one video: start the capture, mark it `queued`, then follow the job;
- * when the capture fails, put the video back to `before` (only while it is still
- * `queued`) with the job's error in a toast. A duplicate is already captured and
+ * when the capture fails or its summary was not stored, put the video back to
+ * `before` (only while it is still `queued`) and say so in a toast. A duplicate is already captured and
  * is not followed.
  */
 export async function summarizeFlow(before: DiscoverHitState, deps: SummarizeFlowDeps): Promise<void> {
@@ -192,15 +229,8 @@ export async function summarizeFlow(before: DiscoverHitState, deps: SummarizeFlo
   const jobId = typeof r.data.job_id === "string" ? r.data.job_id : null;
   if (err || r.data.duplicate || !jobId) return;
   const end = await deps.follow(jobId);
-  if (end.end !== "error") return;
-  const undo = await deps.putBack(before);
-  deps.toast(
-    undo === null
-      ? `The summary failed: ${end.message}. You can try again.`
-      : undo === "changed"
-        ? `The summary failed: ${end.message}.`
-        : `The summary failed: ${end.message}. It is still marked queued: ${undo}`,
-  );
+  if (!isFailedEnd(end)) return;
+  deps.toast(failedEndText(deps.name, end, await deps.putBack(before)));
 }
 
 interface PageState {
@@ -645,7 +675,7 @@ const captures = new Map<string, { before: DiscoverHitState; end?: CaptureEnd }>
 
 /**
  * The state a dismiss's Undo writes back. `queued` while this page's capture runs, once it
- * completed, and when it followed no job. After a failed one the put-back met the dismissal and
+ * completed, and when it followed no job. After a failed or unsaved one the put-back met the dismissal and
  * gave way; after a lost one nothing put it back and nothing will move it. `queued` would leave
  * either with Summarize gone, so Undo writes the state before Summarize.
  */
@@ -664,6 +694,7 @@ async function summarize(videoId: string): Promise<void> {
   // Every Summarize replaces the record, so an earlier attempt's end never answers for this one.
   captures.set(videoId, { before: prior });
   await summarizeFlow(prior, {
+    name: title || videoId,
     start: () => postJson("/api/youtube/summarize", { title, url: watchUrl(videoId), video_id: videoId }),
     setState: (state) => setState(videoId, state),
     putBack: (state) => setState(videoId, state, "queued"),
@@ -695,7 +726,7 @@ function jobFollower(): ReturnType<typeof createJobFollower> {
       fetchJobs: async () => {
         const res = await fetch("/api/youtube/jobs?limit=100");
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = (await res.json()) as { jobs?: { id: string; status: string; error?: string }[] };
+        const data = (await res.json()) as { jobs?: FollowedJob[] };
         return Array.isArray(data.jobs) ? data.jobs : [];
       },
       setTimer: (fn, ms) => void setTimeout(fn, ms),
@@ -722,10 +753,9 @@ async function dismiss(videoId: string, fromRun?: string): Promise<void> {
       // The capture failed while this Undo was in flight: its put-back met the dismissal and gave
       // way, then this Undo wrote `queued`. Put it back now, still only while it is queued.
       const c = captures.get(videoId);
-      if (!undoErr && undoTo === "queued" && c?.end?.end === "error") {
+      if (!undoErr && undoTo === "queued" && c && isFailedEnd(c.end)) {
         const again = await setState(videoId, c.before, "queued");
-        if (again === null) toast(`The summary failed: ${c.end.message}. You can try again.`);
-        else if (again !== "changed") toast(`The summary failed: ${c.end.message}. It is still marked queued: ${again}`);
+        if (again !== "changed") toast(failedEndText(found.hit.title || videoId, c.end, again));
       }
       render();
       if (undoErr) return;

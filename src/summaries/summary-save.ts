@@ -19,13 +19,13 @@
  *   field the vertical's ingest model accepts, re-sent), posts it BLOCKING, and
  *   reports what huginn wrote — `empty_summary` before any POST, `write_failed`
  *   when the request never reached huginn or it answered 4xx, `write_unknown`
- *   when it may have written (a 5xx, a timeout, a 2xx with no usable
- *   `file_path`), `forked` when the path it wrote is not the document's.
+ *   when it may have written (a 5xx, a timeout, a dropped connection, a 2xx
+ *   with no usable `file_path`), `forked` when the path it wrote is not the document's.
  */
 
 import { getLog } from "../logging.ts";
 import type { SimilarArticle } from "./job-store.ts";
-import { postSummaryIngest, type SummaryIngest } from "./summarizer-shared.ts";
+import { ingestedFilePath, postSummaryIngest, type SummaryIngest } from "./summarizer-shared.ts";
 import { sanitizeFilenameLikeHuginn } from "./huginn-filename.ts";
 import {
   decodeFrontmatterScalar,
@@ -790,12 +790,8 @@ async function saveOnce(input: SaveSummaryBodyInput): Promise<SummarySaveResult>
     }
     return { ok: false, status: 502, code: "write_failed", error: res.error };
   }
-  const data = (typeof res.data === "object" && res.data !== null ? res.data : {}) as {
-    file_path?: unknown;
-    similar?: unknown;
-  };
-  const filePath = typeof data.file_path === "string" ? data.file_path : "";
-  if (!filePath) {
+  const filePath = ingestedFilePath(res.data);
+  if (filePath === null) {
     // The request landed (a 2xx), so the write may well have too.
     return {
       ok: false,
@@ -815,6 +811,7 @@ async function saveOnce(input: SaveSummaryBodyInput): Promise<SummarySaveResult>
       siblingDocId: filePath,
     };
   }
-  const similar = Array.isArray(data.similar) ? (data.similar as SimilarArticle[]) : [];
+  const { similar: found } = res.data as { similar?: unknown };
+  const similar = Array.isArray(found) ? (found as SimilarArticle[]) : [];
   return { ok: true, filePath, similar, appended };
 }

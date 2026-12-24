@@ -9,7 +9,7 @@ import { Tracer } from "../tracing/tracer.ts";
 import { finishAgentRunTrace, type AgentRunIdentity } from "../tracing/agent-run-trace.ts";
 import { tracedOneShot } from "../core/traced-one-shot.ts";
 import { getConnectorLabel } from "../observability/agent-status.ts";
-import type { RunMeta, SimilarArticle } from "./job-store.ts";
+import type { RunMeta, SimilarArticle, SummaryNotSaved } from "./job-store.ts";
 import { groundTakeaway, splitClosingTakeaway, type GroundTakeawayOptions } from "./takeaway-check.ts";
 import { demoteLinksHeadings } from "./links-section.ts";
 import {
@@ -530,9 +530,9 @@ export type SummaryIngestResponse =
        *  answer whose body could not be read or parsed. */
       status: number | null;
       error: string;
-      /** The request went out and the document may be on disk: a 5xx, a
-       *  timeout, or a 2xx whose body was lost. `false` for a 4xx and for a
-       *  request that never reached huginn. */
+      /** The request may have gone out, so the document may be on disk: a 5xx, a
+       *  timeout, a dropped connection, or a 2xx whose body was lost. `false` for
+       *  a 4xx and for a request that provably never left. */
       mayHaveWritten: boolean;
     };
 
@@ -547,6 +547,13 @@ export type SummaryIngest = (opts: {
 function isTimeout(err: unknown): boolean {
   return err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
 }
+
+/**
+ * No connection was made, so nothing was sent: a refused port, or a name that does
+ * not resolve. Proof only for a fetch with `keepalive: false`: on a reused connection
+ * Bun resends by itself, and reports the resend's refusal after huginn read the first.
+ */
+const NEVER_SENT = new Set(["ConnectionRefused", "FailedToOpenSocket"]);
 
 /**
  * One POST to a huginn `<vertical>/ingest`, its answer RETURNED: the blocking
@@ -580,6 +587,7 @@ export const postSummaryIngest: SummaryIngest = async (opts) => {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: payload,
+      keepalive: false, // see NEVER_SENT
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (err) {
@@ -588,12 +596,10 @@ export const postSummaryIngest: SummaryIngest = async (opts) => {
     if (isTimeout(err)) {
       return { ok: false, status: null, error: `Ingest timed out after ${timeoutMs} ms`, mayHaveWritten: true };
     }
-    return {
-      ok: false,
-      status: null,
-      error: `Ingest failed: ${err instanceof Error ? err.message : String(err)}`,
-      mayHaveWritten: false,
-    };
+    const code = String((err as { code?: unknown } | null)?.code);
+    // Bun's own text for a drop is advice to a programmer, and a save shows this to the user.
+    const why = code === "ECONNRESET" ? "the connection closed before an answer arrived" : err instanceof Error ? err.message : String(err);
+    return { ok: false, status: null, error: `Ingest failed: ${why}`, mayHaveWritten: !NEVER_SENT.has(code) };
   }
   if (!res.ok) {
     const text = await res.text().catch(() => "");
@@ -619,11 +625,36 @@ export const postSummaryIngest: SummaryIngest = async (opts) => {
 };
 
 /**
+ * The document a 2xx ingest answer says it stored, or null when it names none. huginn's
+ * own 200 always carries the path it wrote (new, overwritten or forked), so an answer
+ * without one confirms nothing.
+ */
+export function ingestedFilePath(data: unknown): string | null {
+  const path = (data as { file_path?: unknown } | null)?.file_path;
+  return typeof path === "string" && path !== "" ? path : null;
+}
+
+/** The two things a reader is told about a summary huginn did not confirm storing. */
+function notSaved(mayHaveWritten: boolean): SummaryNotSaved {
+  return {
+    mayHaveWritten,
+    // huginn lists from its index, so a document it just wrote is missing until a reindex.
+    message: mayHaveWritten
+      ? "This summary may not have been saved. A saved summary can take a while to show up in the summaries list, so check there before you capture it again."
+      : "This summary was not saved. Capture it again to save it.",
+  };
+}
+
+/**
  * Best-effort POST of a finished summary to a Huginn `<vertical>/ingest`
  * endpoint, shared by every capture summarizer. A failure
  * here never fails the job (the summary already streamed to the client) — it
  * logs a warn and skips the "similar" enrichment. On success, any returned
  * `similar` articles are handed back via `onSimilar`.
+ *
+ * Returns `null` when huginn stored the summary, else what the finished job must
+ * say about it: the caller hands the answer to `completeJob`. A callback that
+ * throws after huginn accepted is still a stored summary.
  *
  * The POST itself is {@link postSummaryIngest}, whose blocking answer the
  * shared save path reads. anthropic's ingest still posts inline (blocking, it
@@ -644,12 +675,11 @@ export async function ingestSummary(opts: {
    * source drafter lists as `newest.id`. The auto source-drafter threads this so
    * both entry points key their proposal off the identical doc id (no duplicate
    * proposal, and the consumed-set crediting `<collection>/<docId>` matches).
-   * `undefined` when the response omits it (older huginn).
    */
-  onIngested?: (info: { filePath?: string }) => void;
+  onIngested?: (info: { filePath: string }) => void;
   /** Abort timeout. Absent ⇒ {@link ingestTimeoutFor} over the serialized body. */
   timeoutMs?: number;
-}): Promise<void> {
+}): Promise<SummaryNotSaved | null> {
   const res = await postSummaryIngest({
     knowledgeApiUrl: opts.knowledgeApiUrl,
     ingestPath: opts.ingestPath,
@@ -664,23 +694,27 @@ export async function ingestSummary(opts: {
     } else {
       log.warn("Knowledge API ingest failed: {error}", { error: res.error });
     }
-    return;
+    return notSaved(res.mayHaveWritten);
   }
-  // The callbacks run inside the try, and a `null` body throws here, so neither
-  // reaches the capture job: best-effort means nothing here can fail it.
+  const filePath = ingestedFilePath(res.data);
+  if (filePath === null) {
+    log.warn("Knowledge API ingest failed: {error}", {
+      error: `Ingest answered ${res.status} without naming the document it stored`,
+    });
+    return notSaved(true);
+  }
+  // The callbacks run inside the try, so a throw never reaches the capture job:
+  // best-effort means nothing here can fail it.
   try {
-    const data = res.data as { similar?: SimilarArticle[]; file_path?: string };
+    const data = res.data as { similar?: SimilarArticle[] };
     if (data.similar && data.similar.length > 0) {
       opts.onSimilar(data.similar);
     }
-    if (opts.onIngested) {
-      opts.onIngested({
-        filePath: typeof data.file_path === "string" ? data.file_path : undefined,
-      });
-    }
+    opts.onIngested?.({ filePath });
   } catch (err) {
     log.warn("Knowledge API ingest failed: {error}", {
       error: err instanceof Error ? err.message : String(err),
     });
   }
+  return null;
 }

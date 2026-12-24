@@ -42,7 +42,8 @@ export interface SummaryVerticalConfig<S extends string, F> {
    * text that streamed. Set by every vertical (`grep -rn
    * "completeCarriesSummary: true" src/`) since the closing-takeaway check can
    * rewrite the closer after it streamed; TikTok, X-article and YouTube had
-   * rewrites of their own before that. Absent, the replay is a bare `{}`.
+   * rewrites of their own before that. Absent, the replay carries no summary.
+   * A job's `notSaved` rides the replay either way.
    */
   completeCarriesSummary?: boolean;
 }
@@ -113,7 +114,10 @@ export function registerSummaryVertical<S extends string, F>(
       // opted in, the complete event carries the STORED summary, so a reloaded
       // card does not keep text the capture has since replaced.
       if (job.status === "complete") {
-        const data = opts.completeCarriesSummary ? JSON.stringify({ summary: job.summary }) : "{}";
+        const data = JSON.stringify({
+          ...(opts.completeCarriesSummary ? { summary: job.summary } : {}),
+          ...(job.notSaved ? { notSaved: job.notSaved } : {}),
+        });
         await stream.writeSSE({ event: "complete", data });
         return;
       }
