@@ -10,7 +10,8 @@
  * The window (`discoveryWindowStart`): the last 7 days, widened back to the day of
  * this bot's newest stored watcher run (≤14 days), and further back to the oldest
  * seed an earlier run left unsearched (its cap, its deadline; ≤28 days, `carryFrom`).
- * A seed already searched (by any origin) is skipped.
+ * A seed already searched (by any origin) is skipped. While the listing is empty the
+ * window's first day is kept as `carryFrom`, so what was captured meanwhile is still found.
  *
  * A seed whose run made no shelf (every search failed, a model call failed, the
  * save failed) stores NO row: an earlier shelf of that seed stays as it was, and
@@ -114,7 +115,7 @@ export interface DiscoveryRetry {
   /** Epoch ms of the last failed attempt: a run of the seed stored after it (any origin) ends the retry. */
   lastAt: number;
   error: string;
-  /** The seed's day, so a run whose listing is empty can still apply the carry floor. Absent on records saved before it existed. */
+  /** The seed's day, for a run whose listing is empty and cannot supply it. Absent on records saved before it existed. */
   date?: string;
   /** Set once attempts reach {@link MAX_SEED_ATTEMPTS}: not retried, and the warning is not logged again. */
   exhausted?: true;
@@ -143,14 +144,24 @@ export const FAILURE_CLASS: Record<DiscoverFailureCode | "save_failed", "outage"
 
 /** The watcher's carried state between weekly runs. */
 export interface DiscoveryState {
-  /** The oldest seed day the last run left unsearched (cap or deadline), or null. */
+  /** The oldest seed day the last run left unsearched (cap or deadline), or the first day an empty listing hid; or null. */
   carryFrom: string | null;
+  /** The newest seed day the last run left unsearched; null when it left none. Absent on states saved before it existed. */
+  carryTo?: string | null;
   /** Doc id → its failed attempts. */
   retry: Record<string, DiscoveryRetry>;
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const DAY_MS = 86_400_000;
+/** A day of the calendar: `2026-13-45` has the shape and is none. */
+const isDay = (v: unknown): v is string =>
+  typeof v === "string" && DAY_RE.test(v) && Number.isFinite(Date.parse(v)) && new Date(v).toISOString().startsWith(v);
+/** The day of `ms`, no later than today; clamped, so a stored time out of `Date`'s range cannot throw. */
+const dayUpTo = (ms: number, now: number): string => new Date(Math.min(Math.max(ms, 0), now)).toISOString().slice(0, 10);
+/** `day` when it is a real one no later than `cap`, else `cap`: a wait for a later day would never end. */
+const capDay = (day: string | null | undefined, cap: string): string => (isDay(day) && day <= cap ? day : cap);
 
 function parseRetry(v: unknown): DiscoveryRetry | null {
   if (!isObject(v)) return null;
@@ -179,6 +190,8 @@ export function parseDiscoveryState(v: unknown): { state: DiscoveryState; malfor
   let carryFrom: string | null = null;
   if (typeof v.carryFrom === "string" && DAY_RE.test(v.carryFrom)) carryFrom = v.carryFrom;
   else if (v.carryFrom !== null && v.carryFrom !== undefined) malformed.push("carryFrom");
+  const carryTo = v.carryTo === null || isDay(v.carryTo) ? v.carryTo : undefined;
+  if (carryTo === undefined && v.carryTo !== undefined) malformed.push("carryTo");
   const retry: Record<string, DiscoveryRetry> = {};
   if (isObject(v.retry)) {
     for (const [id, r] of Object.entries(v.retry)) {
@@ -187,7 +200,7 @@ export function parseDiscoveryState(v: unknown): { state: DiscoveryState; malfor
       else malformed.push(`retry[${id}]`);
     }
   } else if (v.retry !== undefined) malformed.push("retry");
-  return { state: { carryFrom, retry }, malformed };
+  return { state: { carryFrom, ...(carryTo !== undefined ? { carryTo } : {}), retry }, malformed };
 }
 
 export interface YouTubeDiscoveryDeps {
@@ -333,6 +346,17 @@ function recordFate(id: string, r: DiscoveryRetry, day: string, floor: string, r
   return runs ? "lost" : "held";
 }
 
+/**
+ * The newest day the carried backlog can hold, or null when none is known to wait. Without a usable
+ * `carryTo` it is the last day the run that saved `carryFrom` can have been on (that run's own floor
+ * was no later than `carryFrom`), and no later than today: it can wait too long, never too short.
+ */
+function backlogEnd({ carryFrom, carryTo }: DiscoveryState, now: number): string | null {
+  if (!carryFrom || carryTo === null) return null;
+  const last = isDay(carryFrom) ? dayUpTo(Date.parse(carryFrom) + (DISCOVER_MAX_CARRY_DAYS - 1) * DAY_MS, now) : dayUpTo(now, now);
+  return carryTo && carryTo <= dayUpTo(now, now) ? carryTo : last;
+}
+
 /** A seed this run will try: one of the window's, or a retry of one that failed. */
 interface Planned {
   seed: SeedDoc;
@@ -386,34 +410,45 @@ export async function checkYouTubeDiscovery(
 
   const runStart = now();
   const floor = carryFloorDay(runStart);
-  // huginn answers 200 with no documents while it rebuilds the collection. Read as "every seed is
-  // gone" it would drop every retry record and the carried backlog, so while one of them is still
-  // in time the run stands down and leaves the state as it was. The floor ends the wait.
-  if (listed.length === 0) {
-    const records = Object.entries(prior.retry).filter(([, r]) => !r.exhausted);
-    const runs = await deps.latestRunTimes(records.map(([id]) => id)).catch(() => null);
-    const waiting = records.filter(([id, r]) => {
-      // A seed is no newer than its last failure.
-      const day = r.date ?? new Date(r.lastAt).toISOString().slice(0, 10);
-      return ["kept", "held"].includes(recordFate(id, r, day, floor, runs));
-    }).length;
-    const backlog = prior.carryFrom && prior.carryFrom >= floor ? prior.carryFrom : null;
-    if (waiting > 0 || backlog) {
-      const why = `the listing has no documents, but ${waiting} retry record(s)${backlog ? ` and a backlog from ${backlog}` : ""} wait on it`;
-      log.warn("YouTube discovery: {why}; searching nothing this run", { botName, why });
-      health.mark(HEALTH_HUGINN, "error", why);
-      health.carry(HEALTH_MODEL);
-      health.carry(HEALTH_SEARCH);
-      health.carry(HEALTH_STORE);
-      return health.finish();
-    }
-  }
-
   // Anchored on the newest STORED watcher run: the runner writes `last_success_at` for email only.
   const lastRun = await deps.lastWatcherRunAt(botName).catch((err) => {
     log.warn("YouTube discovery: reading the last watcher run failed, using the last 7 days: {error}", { botName, error: errText(err) });
     return null;
   });
+  // huginn answers 200 with no documents while it rebuilds the collection. Read as "every seed is
+  // gone" it would drop every retry record and the carried backlog, so while one of them is still
+  // in time the run stands down and keeps them. The floor ends the wait.
+  let hiddenFrom: string | null = null;
+  if (listed.length === 0) {
+    // What was captured since the last run is hidden too, and the window alone reaches 14 days.
+    hiddenFrom = discoveryWindowStart(runStart, lastRun, prior.carryFrom);
+    // Each day is capped and stored, so a wait counted from today is not counted from today again.
+    const retry = Object.fromEntries(
+      Object.entries(prior.retry).map(([id, r]) => [id, { ...r, date: capDay(r.date, dayUpTo(r.lastAt, runStart)) }]),
+    );
+    const records = Object.entries(retry).filter(([, r]) => !r.exhausted);
+    const runs = await deps.latestRunTimes(records.map(([id]) => id)).catch(() => null);
+    const waiting = records.filter(([id, r]) => ["kept", "held"].includes(recordFate(id, r, r.date, floor, runs))).length;
+    const carryTo = backlogEnd(prior, runStart);
+    const backlog = carryTo !== null && carryTo >= floor;
+    if (waiting > 0 || backlog) {
+      const why = `the listing has no documents, but ${waiting} retry record(s)${backlog ? ` and a backlog up to ${carryTo}` : ""} wait on it`;
+      log.warn("YouTube discovery: {why}; searching nothing this run", { botName, why });
+      health.mark(HEALTH_HUGINN, "error", why);
+      health.carry(HEALTH_MODEL);
+      health.carry(HEALTH_SEARCH);
+      const carryFrom = prior.carryFrom && prior.carryFrom < hiddenFrom ? prior.carryFrom : hiddenFrom;
+      try {
+        await deps.saveState(watcher.id, { carryFrom, carryTo, retry });
+        health.carry(HEALTH_STORE);
+      } catch (err) {
+        log.warn("YouTube discovery: saving the retry state failed: {error}", { botName, error: errText(err) });
+        health.mark(HEALTH_STORE, "error", `saving the retry state failed: ${errText(err)}`);
+      }
+      return health.finish();
+    }
+  }
+
   const docs = toSeedDocs(listed);
   const byId = new Map(docs.map((d) => [d.id, d]));
   // A retry record lasts while its seed is listed (with a date). A `pending` stamp is a planned
@@ -486,13 +521,16 @@ export async function checkYouTubeDiscovery(
     ...plannedRetries.map((seed) => ({ seed, retry: true })),
   ];
 
-  const oldestDay = (seeds: readonly SeedDoc[]) =>
-    seeds.reduce<string | null>((min, s) => (s.date && (!min || s.date < min) ? s.date : min), null);
+  /** The days `seeds` (newest first) span, for the next run to look back over. */
+  const carry = (seeds: readonly SeedDoc[]) => ({
+    carryFrom: seeds.at(-1)?.date ?? hiddenFrom,
+    carryTo: seeds.length > 0 ? capDay(seeds[0]!.date, dayUpTo(runStart, runStart)) : null,
+  });
   // The checkpoint, written before any seed runs: every week seed is still carried, and every
   // planned retry is stamped `pending` with its count unchanged. If the run dies or its final
   // save fails, the next run reads this: no seed this run leaves is lost, and none is charged
   // (or exhausted) for an attempt whose outcome was never saved.
-  const checkpoint: DiscoveryState = { carryFrom: oldestDay(week), retry: { ...held, ...retry } };
+  const checkpoint: DiscoveryState = { ...carry(week), retry: { ...held, ...retry } };
   for (const seed of plannedRetries) checkpoint.retry[seed.id] = { ...retry[seed.id]!, pending: runStart };
   try {
     await deps.saveState(watcher.id, checkpoint);
@@ -630,7 +668,6 @@ export async function checkYouTubeDiscovery(
 
   // Window seeds this run did not start (the cap, the deadline) stay seeds next run.
   const left = week.filter((s) => !started.has(s.id));
-  const carryFrom = oldestDay(left);
   if (left.length > 0) log.warn("YouTube discovery: {left} of {week} seeds left for the next run", { botName, left: left.length, week: week.length });
   if (stoodDown > 0)
     log.warn("YouTube discovery: a dependency failed and no seed made a shelf; {n} retries stood down until a run with a shelf", {
@@ -648,7 +685,7 @@ export async function checkYouTubeDiscovery(
   let saveError: string | null = null;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      await deps.saveState(watcher.id, { carryFrom, retry: { ...held, ...retry } });
+      await deps.saveState(watcher.id, { ...carry(left), retry: { ...held, ...retry } });
       saveError = null;
       break;
     } catch (err) {

@@ -397,6 +397,7 @@ describe("ingestSummary behaves as it did before the shared POST", () => {
     ["an error object", { error: "invented" }],
     ["a null file_path", { file_path: null }],
     ["an empty file_path", { file_path: "" }],
+    ["a number as file_path", { file_path: 7 }],
     ["similar articles but no file_path", { status: "ingested", similar: [{ title: "S", url: "https://s" }] }],
   ])("a 200 that names no stored document (%s) may not have been saved, and runs no callback", async (_, body) => {
     const restore = stubFetch(() => Response.json(body));

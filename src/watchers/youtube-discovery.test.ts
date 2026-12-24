@@ -751,21 +751,6 @@ describe("F14 fix round 1 batch 1: retry budget, floor drops, state robustness",
     expect(warned(/carry floor/).length).toBe(2);
   });
 
-  test.each([
-    ["a retry record", { carryFrom: null, retry: { "ai/Seed 2.md": { attempts: 1, lastAt: NOW - DAY, error: "x" } } }],
-    ["a carried backlog", { carryFrom: "2026-11-01", retry: {} }],
-  ] as [string, DiscoveryState][])("an empty listing with %s stored stands down and keeps the state", async (_, stored) => {
-    state = structuredClone(stored);
-    let saves = 0;
-    const d = weekly({ saveState: async () => void saves++ });
-    await checkYouTubeDiscovery(watcher(), bot, undefined, d);
-    expect([state, saves, searched, saved]).toEqual([stored, 0, [], []]);
-    expect(marks.get(HEALTH_HUGINN)).toEqual({ outcome: "error", detail: expect.stringContaining("the listing has no documents") });
-    expect(marks.size).toBe(1);
-    expect(carried.sort()).toEqual([HEALTH_MODEL, HEALTH_SEARCH, HEALTH_STORE].sort());
-    expect(warned(/the listing has no documents/)).toHaveLength(1);
-  });
-
   test("an empty listing with nothing stored is a quiet run; a listing without one seed drops that record", async () => {
     await checkYouTubeDiscovery(watcher(), bot, undefined, weekly());
     expect([marks.get(HEALTH_HUGINN)?.outcome, warnings]).toEqual(["ok", []]);
@@ -775,72 +760,158 @@ describe("F14 fix round 1 batch 1: retry budget, floor drops, state robustness",
     expect([state!.retry, [...shelvedIds()]]).toEqual([{}, [id(1)]]);
   });
 
-  const FLOOR = day(NOW - 27 * DAY); // the 28 days, today included
+  const ago = (days: number) => day(NOW - days * DAY);
+  const TODAY = ago(0);
+  const WINDOW = ago(6); // no watcher run is stored, so the window alone is seven days
+  const FLOOR = ago(27); // the 28 days, today included
+  const FUTURE = "2062-11-01";
+  const NO_DAY = "2026-13-45";
+  const NO_PAST_DAY = "2026-02-30";
   const failedRec = (over: object = {}) => ({ attempts: 1, lastAt: NOW - DAY, error: "x", ...over });
-  const only = (r: object, carryFrom: string | null = null) => ({ carryFrom, retry: { [id(2)]: r } }) as DiscoveryState;
+  const only = (r: object) => ({ carryFrom: null, retry: { [id(2)]: r } }) as DiscoveryState;
 
-  test.each([
-    ["an exhausted record", only(failedRec({ attempts: 3, exhausted: true, date: day(NOW - 9 * DAY) }))],
-    ["a record whose seed passed the floor", only(failedRec({ date: day(NOW - 28 * DAY) }))],
-    ["a record with no date that failed before the floor", only(failedRec({ lastAt: NOW - 28 * DAY }))],
-    ["a carried day before the floor", { carryFrom: day(NOW - 28 * DAY), retry: {} }],
-  ] as [string, DiscoveryState][])("an empty listing with only %s is a quiet run that clears the state", async (_, stored) => {
-    state = structuredClone(stored);
+  // Every state the watcher can find when it starts: what is stored of the backlog, by what is stored
+  // of a failed seed (Seed 2), by whether the listing has documents.
+  // `kept`: [carryFrom, carryTo] after a stand-down. `quiet`: after a run that found nothing waiting.
+  const BACKLOGS: [string, object, { waits: boolean; kept: (string | null)[]; quiet?: (string | null)[]; full: { shelved: number[]; lost: number } }][] = [
+    ["none", { carryFrom: null, carryTo: null }, { waits: false, kept: [WINDOW, null], full: { shelved: [13], lost: 0 } }],
+    ["all in time", { carryFrom: ago(20), carryTo: ago(10) }, { waits: true, kept: [ago(20), ago(10)], full: { shelved: [13, 11], lost: 0 } }],
+    ["partly in time", { carryFrom: ago(30), carryTo: ago(10) }, { waits: true, kept: [ago(30), ago(10)], full: { shelved: [13, 11], lost: 1 } }],
+    ["its newest on the floor", { carryFrom: ago(30), carryTo: FLOOR }, { waits: true, kept: [ago(30), FLOOR], full: { shelved: [13, 11], lost: 1 } }],
+    ["all expired", { carryFrom: ago(30), carryTo: ago(28) }, { waits: false, kept: [ago(30), ago(28)], quiet: [FLOOR, null], full: { shelved: [13, 11], lost: 1 } }],
+    ["old format, may be in time", { carryFrom: ago(30) }, { waits: true, kept: [ago(30), ago(3)], full: { shelved: [13, 11], lost: 1 } }],
+    ["old format, expired", { carryFrom: ago(55) }, { waits: false, kept: [ago(55), ago(28)], quiet: [FLOOR, null], full: { shelved: [13, 11], lost: 1 } }],
+    ["old format, future", { carryFrom: FUTURE }, { waits: true, kept: [WINDOW, TODAY], full: { shelved: [13], lost: 0 } }],
+    ["old format, no real day", { carryFrom: NO_DAY }, { waits: true, kept: [WINDOW, TODAY], full: { shelved: [13], lost: 0 } }],
+    ["future newest day", { carryFrom: ago(20), carryTo: FUTURE }, { waits: true, kept: [ago(20), TODAY], full: { shelved: [13, 11], lost: 0 } }],
+    ["newest day no real one", { carryFrom: ago(20), carryTo: NO_PAST_DAY }, { waits: true, kept: [ago(20), TODAY], full: { shelved: [13, 11], lost: 0 } }],
+    ["malformed", { carryFrom: "bad", carryTo: 7 }, { waits: false, kept: [WINDOW, null], full: { shelved: [13], lost: 0 } }],
+  ];
+  // `date`: the day stored after a stand-down. `full`: what a run on a full listing does with the record.
+  const RECORDS: [string, object | null, { waits: boolean; date?: string; docAge?: number; full?: "shelved" | "kept" | "lost" }][] = [
+    ["none", null, { waits: false }],
+    ["in time", failedRec({ date: ago(2) }), { waits: true, date: ago(2), full: "shelved" }],
+    ["on the floor", failedRec({ date: FLOOR }), { waits: true, date: FLOOR, docAge: 27, full: "shelved" }],
+    ["expired", failedRec({ date: ago(28) }), { waits: false, date: ago(28), docAge: 28, full: "lost" }],
+    ["exhausted", failedRec({ attempts: 3, exhausted: true, date: ago(2) }), { waits: false, date: ago(2), full: "kept" }],
+    ["pending", failedRec({ date: ago(2), pending: NOW - DAY }), { waits: true, date: ago(2), full: "shelved" }],
+    ["undated", failedRec(), { waits: true, date: ago(1), full: "shelved" }],
+    ["undated, failed before the floor", failedRec({ lastAt: NOW - 28 * DAY }), { waits: false, date: ago(28), full: "shelved" }],
+    ["future", failedRec({ date: FUTURE }), { waits: true, date: ago(1), full: "shelved" }],
+    ["no real day", failedRec({ date: NO_DAY }), { waits: true, date: ago(1), full: "shelved" }],
+    ["no real day, past", failedRec({ date: NO_PAST_DAY }), { waits: true, date: ago(1), full: "shelved" }],
+    ["future failure", failedRec({ lastAt: NOW + 900 * DAY }), { waits: true, date: TODAY, full: "shelved" }],
+    ["failure out of range", failedRec({ lastAt: 9e15 }), { waits: true, date: TODAY, full: "shelved" }],
+  ];
+  const states = BACKLOGS.flatMap((b) => RECORDS.map((r) => [b[0], r[0], b, r] as const));
+
+  test.each(states)("an empty listing, backlog %s, record %s", async (_b, _r, [, backlog, b], [, rec, r]) => {
+    const waits = b.waits || r.waits;
+    const [carryFrom, carryTo] = waits ? b.kept : (b.quiet ?? b.kept);
+    state = structuredClone({ ...backlog, retry: rec ? { [id(2)]: rec } : {} }) as DiscoveryState;
     await checkYouTubeDiscovery(watcher(), bot, undefined, weekly());
-    expect(state).toEqual({ carryFrom: null, retry: {} });
-    expect([marks.get(HEALTH_HUGINN)?.outcome, warnings]).toEqual(["ok", []]);
+    expect(marks.get(HEALTH_HUGINN)?.outcome).toBe(waits ? "error" : "ok");
+    if (waits) {
+      expect(marks).toEqual(new Map([[HEALTH_HUGINN, { outcome: "error", detail: expect.stringContaining("the listing has no documents") }]]));
+      expect(marks.get(HEALTH_HUGINN)!.detail).toContain(`${r.waits ? 1 : 0} retry record(s)${b.waits ? ` and a backlog up to ${carryTo}` : ""} wait on it`);
+      expect(carried.sort()).toEqual([HEALTH_MODEL, HEALTH_SEARCH, HEALTH_STORE].sort());
+    } else expect(marks.get(HEALTH_HUGINN)).toEqual({ outcome: "ok", detail: undefined });
+    expect(warned(/the listing has no documents/)).toHaveLength(waits ? 1 : 0);
+    expect(state).toEqual({ carryFrom, carryTo, retry: waits && rec ? { [id(2)]: { ...rec, date: r.date } } : {} } as DiscoveryState);
+    expect([searched, saved]).toEqual([[], []]);
+  });
+
+  test.each(states)("a full listing, backlog %s, record %s: as if no listing had ever been empty", async (_b, _r, [, backlog, b], [, rec, r]) => {
+    addDocs([11, 12, 13], (n) => ago(n === 11 ? 10 : n === 12 ? 30 : 1));
+    if (rec) addDocs([2], () => ago(r.docAge ?? 2));
+    state = structuredClone({ ...backlog, retry: rec ? { [id(2)]: rec } : {} }) as DiscoveryState;
+    await checkYouTubeDiscovery(watcher({ timeoutMs: 300_000 }), bot, undefined, weekly());
+    expect(saved.map((s) => s.run.seedDocId)).toEqual([...b.full.shelved, ...(r.full === "shelved" ? [2] : [])].map(id));
+    expect(warned(/carry floor/)).toHaveLength(b.full.lost + (r.full === "lost" ? 1 : 0));
+    expect([state!.carryFrom, state!.retry]).toEqual([null, r.full === "kept" ? { [id(2)]: rec } : {}] as [null, DiscoveryState["retry"]]);
+  });
+
+  test("a run that leaves seeds saves the oldest and the newest of them, the newest no later than its own day", async () => {
+    addDocs([1, 2, 3, 4], (n) => ago(n));
+    await checkYouTubeDiscovery(watcher({ maxSeeds: 1 }), bot, undefined, weekly());
+    expect(state).toEqual({ carryFrom: ago(4), carryTo: ago(2), retry: {} });
+    state = null;
+    addDocs([5, 6], () => FUTURE);
+    await checkYouTubeDiscovery(watcher({ maxSeeds: 1 }), bot, undefined, weekly());
+    expect(state!).toEqual({ carryFrom: ago(4), carryTo: TODAY, retry: {} });
+  });
+
+  test("an empty listing keeps the window's first day: the last stored run's, when that is further back than seven days", async () => {
+    lastWatcherRun = NOW - 10 * DAY;
+    await checkYouTubeDiscovery(watcher(), bot, undefined, weekly());
+    expect(state).toEqual({ carryFrom: ago(10), carryTo: null, retry: {} });
+  });
+
+  test("a stand-down that cannot save its days says so and keeps the state", async () => {
+    const stored = only(failedRec());
+    state = structuredClone(stored);
+    await checkYouTubeDiscovery(watcher(), bot, undefined, weekly({ saveState: async () => Promise.reject(new Error("db down")) }));
+    expect([state, marks.get(HEALTH_HUGINN)?.outcome]).toEqual([stored, "error"]);
+    expect(marks.get(HEALTH_STORE)).toEqual({ outcome: "error", detail: "saving the retry state failed: db down" });
   });
 
   test("a seed searched since its failure does not hold up an empty listing", async () => {
-    state = only(failedRec({ date: day(NOW - 2 * DAY) }));
+    state = only(failedRec({ date: ago(2) }));
     recent = new Map([[id(2), NOW - DAY + 1]]);
     await checkYouTubeDiscovery(watcher(), bot, undefined, weekly());
     expect([state!.retry, marks.get(HEALTH_HUGINN)?.outcome]).toEqual([{}, "ok"]);
   });
 
-  test.each([
-    ["a record whose seed is on the floor day", only(failedRec({ lastAt: NOW - 40 * DAY, date: FLOOR }))],
-    ["a carried day on the floor", { carryFrom: FLOOR, retry: {} }],
-    ["an exhausted record beside a waiting one", { carryFrom: null, retry: { [id(2)]: failedRec(), [id(3)]: failedRec({ attempts: 3, exhausted: true }) } }],
-  ] as [string, DiscoveryState][])("an empty listing with %s still stands down", async (_, stored) => {
-    state = structuredClone(stored);
-    await checkYouTubeDiscovery(watcher(), bot, undefined, weekly());
-    expect(state).toEqual(stored);
-    expect(marks.get(HEALTH_HUGINN)).toMatchObject({ outcome: "error" });
-    expect(marks.get(HEALTH_HUGINN)!.detail).toContain(stored.carryFrom ? "0 retry record(s) and a backlog from" : "1 retry record(s) wait");
-  });
-
   test("run times that cannot be read keep a record past the floor, as an ordinary run does", async () => {
-    const stored = only(failedRec({ date: day(NOW - 28 * DAY) }));
-    state = structuredClone(stored);
+    state = only(failedRec({ date: ago(28) }));
     const unreadable = { latestRunTimes: async () => Promise.reject(new Error("db down")) };
     await checkYouTubeDiscovery(watcher(), bot, undefined, weekly(unreadable));
-    expect([state, marks.get(HEALTH_HUGINN)?.outcome]).toEqual([stored, "error"]);
+    expect([Object.keys(state!.retry), marks.get(HEALTH_HUGINN)?.outcome]).toEqual([[id(2)], "error"]);
   });
 
-  test("a seed that failed waits through empty weeks, is shelved when the listing is back, and else ends at the floor", async () => {
-    addDocs([1], () => day(NOW - DAY));
-    outage = true;
-    await checkYouTubeDiscovery(watcher(), bot, undefined, weekly());
-    outage = false;
-    const failed = structuredClone(state!);
-    expect(failed.retry[id(1)]).toMatchObject({ attempts: 1, date: day(NOW - DAY) });
-    const docs = listed;
-    listed = [];
-    const outcomes: unknown[] = [];
-    for (let week = 1; week <= 5; week++) {
-      clock = NOW + week * 7 * DAY;
-      if (week === 3) {
-        listed = docs;
-        await checkYouTubeDiscovery(watcher(), bot, undefined, weekly());
-        expect([[...shelvedIds()], state!.retry]).toEqual([[id(1)], {}]);
-        [listed, state, recent] = [[], structuredClone(failed), new Map()];
+  for (const empties of [1, 2, 3])
+    test(`${empties} empty week(s) at any point lose no capture that is in time when the listing is back`, async () => {
+      for (const from of [1, 2, 3, 4, 5]) for (const failing of [false, true]) for (const extra of [0, 4]) {
+        [state, lastWatcherRun, recent] = [null, null, new Map()];
+        // One capture a day against five seeds a week, and `extra` more in the first week.
+        listed = [];
+        addDocs(Array.from({ length: 77 }, (_, i) => i + 1), (n) => day(NOW + (n - 7) * DAY));
+        addDocs(Array.from({ length: extra }, (_, i) => i + 101), () => WINDOW);
+        const all = listed;
+        for (let week = 0; week <= from + empties; week++) {
+          clock = NOW + week * 7 * DAY;
+          outage = failing && week === from - 1;
+          listed = week >= from && week < from + empties ? [] : all.filter((d) => d.date! <= day(clock));
+          await checkYouTubeDiscovery(watcher({ timeoutMs: 300_000 }), bot, undefined, weekly());
+        }
+        const lost = listed.filter(
+          (d) => d.date! >= day(clock - 27 * DAY) && !recent.has(d.id) && !state!.retry[d.id] && !(state!.carryFrom && d.date! >= state!.carryFrom),
+        );
+        expect({ from, failing, extra, lost: lost.map((d) => d.date) }).toEqual({ from, failing, extra, lost: [] });
       }
+    });
+
+  test.each([
+    ["a backlog", { carryFrom: ago(3), carryTo: TODAY, retry: {} }, 3],
+    ["a backlog in the old format", { carryFrom: TODAY, retry: {} }, 4],
+    ["a backlog from the future", { carryFrom: FUTURE, retry: {} }, 4],
+    ["a backlog from no real day", { carryFrom: NO_DAY, retry: {} }, 4],
+    ["a backlog to the future", { carryFrom: ago(3), carryTo: FUTURE, retry: {} }, 4],
+    ["a record", only(failedRec({ date: ago(2), lastAt: NOW })), 3],
+    ["an undated record", only(failedRec({ lastAt: NOW })), 3],
+    ["a record from the future", only(failedRec({ date: FUTURE, lastAt: NOW })), 3],
+    ["a record that failed in the future", only(failedRec({ lastAt: NOW + 900 * DAY })), 4],
+    ["a record that failed out of range", only(failedRec({ lastAt: 9e15 })), 4],
+  ] as [string, DiscoveryState, number][])("a listing that stays empty with %s stored alerts for a bounded number of weeks", async (_, stored, weeks) => {
+    state = structuredClone(stored);
+    const outcomes: unknown[] = [];
+    for (let week = 1; week <= 12; week++) {
+      clock = NOW + week * 7 * DAY;
       await checkYouTubeDiscovery(watcher(), bot, undefined, weekly());
       outcomes.push(marks.get(HEALTH_HUGINN)?.outcome);
     }
-    expect(outcomes).toEqual(["error", "error", "error", "ok", "ok"]);
-    expect(state).toEqual({ carryFrom: null, retry: {} });
+    expect(outcomes).toEqual([...Array(weeks).fill("error"), ...Array(12 - weeks).fill("ok")]);
+    expect(state!.retry).toEqual({});
   });
 
   test("one malformed retry entry is dropped alone: carryFrom and the valid records survive", async () => {

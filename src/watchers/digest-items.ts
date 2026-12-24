@@ -3,7 +3,7 @@
  * number up in the list the prompt showed. Shared by the X and Anthropic digest rows.
  */
 import { getLog } from "../logging.ts";
-import { answerText } from "../utils/answer-text.ts";
+import { answerText, fencedAfterWord } from "../utils/answer-text.ts";
 
 const log = getLog("watchers", "digest-items");
 
@@ -37,8 +37,10 @@ export interface PickedItem<T> {
  */
 export function pickItems<T extends { id: string }>(answer: string, listed: readonly T[], watcherName: string): PickedItem<T>[] | null {
   const text = answerText(answer);
-  if (!text) throw new Error("the model returned a blank answer");
-  const list = readList(text);
+  // A list may start on the fence's opening line, and one under a sentence there is no list: read apart from `text`.
+  const list = readList(fencedAfterWord(answer) ?? text);
+  // The prompt asks for JSON, so `json` alone is the language of an empty fence written on one line.
+  if (list === null && /^(?:json)?$/i.test(text)) throw new Error("the model returned a blank answer");
   if (list === null) {
     log.warn("Watcher \"{name}\": the answer is not a list of items ({length} chars), keeping it as one block", { name: watcherName, length: answer.length });
     return null;

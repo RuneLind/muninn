@@ -49,9 +49,13 @@ const V6 = "vidFFFFFFF6";
 const V7 = "vidGGGGGGG7";
 const V8 = "vidHHHHHHH8";
 const V9 = "vidIIIIIII9";
+const V10 = "vidJJJJJJ10";
+const V11 = "vidKKKKKK11";
 const TITLES: Record<string, string> = {
   [V6]: `  <img src=x> ${"\u{1F6A2}".repeat(80)}`,
   [V7]: "",
+  [V10]: "\u{1F6A2}".repeat(60),
+  [V11]: "\u{1F6A2}".repeat(61),
 };
 const hit = (videoId: string, rank: number) => ({
   videoId,
@@ -80,11 +84,11 @@ const SHELF: DiscoverShelf = {
   origin: "watcher",
   failed: 0,
   createdAt: Date.parse("2026-11-20T12:00:00Z"),
-  hits: [hit(V1, 1), hit(V2, 2), hit(V3, 3), hit(V4, 4), hit(V5, 5), hit(V6, 6), hit(V7, 7), hit(V8, 8), hit(V9, 9)],
+  hits: [hit(V1, 1), hit(V2, 2), hit(V3, 3), hit(V4, 4), hit(V5, 5), hit(V6, 6), hit(V7, 7), hit(V8, 8), hit(V9, 9), hit(V10, 10), hit(V11, 11)],
 };
 
 /** The server's side: each video's state, each job's status, and every URL asked. */
-const serverState = new Map<string, string>([V1, V2, V3, V4, V5, V6, V7, V8, V9].map((v) => [v, "new"]));
+const serverState = new Map<string, string>([V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11].map((v) => [v, "new"]));
 const jobs = new Map<string, { status: string; error?: string; notSaved?: { mayHaveWritten: boolean; message: string } }>();
 const fetched: string[] = [];
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -200,6 +204,11 @@ describe("Summarize follows the capture job (F17)", () => {
     expect(document.querySelector("#dscToast img")).toBeNull();
     document.getElementById("dscToast")!.textContent = "";
     expect(await said(V7)).toBe(`“${V7}”: ${failed}`);
+    // The limit itself: 60 characters stand, one more is cut to 59 and an ellipsis.
+    for (const [v, name] of [[V10, "\u{1F6A2}".repeat(60)], [V11, `${"\u{1F6A2}".repeat(59)}…`]] as const) {
+      document.getElementById("dscToast")!.textContent = "";
+      expect(await said(v)).toBe(`“${name}”: ${failed}`);
+    }
   });
 
   test("a job that succeeds leaves the video queued", async () => {
