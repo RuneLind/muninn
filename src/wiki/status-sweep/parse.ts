@@ -10,6 +10,7 @@
  * has, is an answer and does not count. A run where two or more lookups failed
  * and GitHub answered about no PR (`meta.prLookups`, the script's own count) is
  * a failure: it knows nothing new, and keeping it would replace the last good result.
+ * A PR a page names is answered by its own lookup alone, not by a key search that returns it.
  *
  * Output cut at runProc's cap (it ends with `RUN_PROC_TRUNCATED_MARKER`) is a
  * failure that says so, not «no JSON».
