@@ -624,6 +624,16 @@ export const postSummaryIngest: SummaryIngest = async (opts) => {
   }
 };
 
+/**
+ * The document a 2xx ingest answer says it stored, or null when it names none. huginn's
+ * own 200 always carries the path it wrote (new, overwritten or forked), so an answer
+ * without one confirms nothing.
+ */
+export function ingestedFilePath(data: unknown): string | null {
+  const path = (data as { file_path?: unknown } | null)?.file_path;
+  return typeof path === "string" && path !== "" ? path : null;
+}
+
 /** The two things a reader is told about a summary huginn did not confirm storing. */
 function notSaved(mayHaveWritten: boolean): SummaryNotSaved {
   return {
@@ -665,9 +675,8 @@ export async function ingestSummary(opts: {
    * source drafter lists as `newest.id`. The auto source-drafter threads this so
    * both entry points key their proposal off the identical doc id (no duplicate
    * proposal, and the consumed-set crediting `<collection>/<docId>` matches).
-   * `undefined` when the response omits it (older huginn).
    */
-  onIngested?: (info: { filePath?: string }) => void;
+  onIngested?: (info: { filePath: string }) => void;
   /** Abort timeout. Absent ⇒ {@link ingestTimeoutFor} over the serialized body. */
   timeoutMs?: number;
 }): Promise<SummaryNotSaved | null> {
@@ -687,26 +696,21 @@ export async function ingestSummary(opts: {
     }
     return notSaved(res.mayHaveWritten);
   }
-  // A 2xx with no object in it (an empty body reads as `null`) is not huginn's
-  // answer, so it confirms nothing.
-  if (typeof res.data !== "object" || res.data === null) {
+  const filePath = ingestedFilePath(res.data);
+  if (filePath === null) {
     log.warn("Knowledge API ingest failed: {error}", {
-      error: `Ingest answered ${res.status} with no document in the body`,
+      error: `Ingest answered ${res.status} without naming the document it stored`,
     });
     return notSaved(true);
   }
   // The callbacks run inside the try, so a throw never reaches the capture job:
   // best-effort means nothing here can fail it.
   try {
-    const data = res.data as { similar?: SimilarArticle[]; file_path?: string };
+    const data = res.data as { similar?: SimilarArticle[] };
     if (data.similar && data.similar.length > 0) {
       opts.onSimilar(data.similar);
     }
-    if (opts.onIngested) {
-      opts.onIngested({
-        filePath: typeof data.file_path === "string" ? data.file_path : undefined,
-      });
-    }
+    opts.onIngested?.({ filePath });
   } catch (err) {
     log.warn("Knowledge API ingest failed: {error}", {
       error: err instanceof Error ? err.message : String(err),

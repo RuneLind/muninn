@@ -173,11 +173,20 @@ function toastTitle(title: string): string {
   return chars.length > 60 ? `${chars.slice(0, 59).join("").trimEnd()}…` : chars.join("");
 }
 
+/** `text` with exactly one mark ending it: error texts come with a full stop, without one, or cut off at a colon. */
+function asSentence(text: string): string {
+  const t = text.replace(/[\s:;,]+$/, "");
+  return /[.!?…]["'”’)]?$/.test(t) ? t : `${t}.`;
+}
+
+/** Error texts that already say what to do next, so the toast adds no second invitation. */
+const INVITES_RE = /\btry again\b|\bbefore retrying\b/i;
+
 /** The toast for a failed end of the video `name`: `undo` is the put-back's answer (null, "changed", or why it failed). */
 function failedEndText(name: string, end: FailedEnd, undo: string | null): string {
-  const what = `“${toastTitle(name)}”: ${end.end === "error" ? `The summary failed: ${end.message}.` : end.message}`;
-  if (undo === null) return end.end === "error" ? `${what} You can try again.` : what;
-  return undo === "changed" ? what : `${what} It is still marked queued: ${undo}`;
+  const what = `“${toastTitle(name)}”: ${end.end === "error" ? `The summary failed: ${asSentence(end.message)}` : end.message}`;
+  if (undo === null) return end.end === "error" && !INVITES_RE.test(end.message) ? `${what} You can try again.` : what;
+  return undo === "changed" ? what : `${what} It is still marked queued: ${asSentence(undo)}`;
 }
 
 export interface SummarizeFlowDeps {

@@ -114,6 +114,8 @@ export interface DiscoveryRetry {
   /** Epoch ms of the last failed attempt: a run of the seed stored after it (any origin) ends the retry. */
   lastAt: number;
   error: string;
+  /** The seed's day, so a run whose listing is empty can still apply the carry floor. Absent on records saved before it existed. */
+  date?: string;
   /** Set once attempts reach {@link MAX_SEED_ATTEMPTS}: not retried, and the warning is not logged again. */
   exhausted?: true;
   /**
@@ -152,13 +154,14 @@ const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 function parseRetry(v: unknown): DiscoveryRetry | null {
   if (!isObject(v)) return null;
-  const { attempts, lastAt, error, exhausted, pending } = v;
+  const { attempts, lastAt, error, date, exhausted, pending } = v;
   if (typeof attempts !== "number" || !Number.isInteger(attempts) || attempts < 1) return null;
   if (typeof lastAt !== "number" || !Number.isFinite(lastAt)) return null;
   return {
     attempts,
     lastAt,
     error: typeof error === "string" ? error : "",
+    ...(typeof date === "string" && DAY_RE.test(date) ? { date } : {}),
     ...(exhausted === true ? { exhausted: true as const } : {}),
     ...(typeof pending === "number" && Number.isFinite(pending) ? { pending } : {}),
   };
@@ -317,6 +320,19 @@ export function markStep(health: SourceHealthRecorder, key: string, s: StepTally
   else health.mark(key, "ok", detail || undefined);
 }
 
+/**
+ * What a run does with a stored record whose seed is from `day`: `shelved` (a run of it was stored
+ * since the failure) and `spent` (exhausted, past the floor) are dropped, `lost` is dropped and
+ * reported, `kept` stays. Without the run times a seed past the floor cannot be told from a shelved
+ * one, so it is `held` for the next run. `runs`: each seed's newest stored run, or null when unreadable.
+ */
+function recordFate(id: string, r: DiscoveryRetry, day: string, floor: string, runs: ReadonlyMap<string, number> | null) {
+  if ((runs?.get(id) ?? -Infinity) >= r.lastAt) return "shelved";
+  if (day >= floor) return "kept";
+  if (r.exhausted) return "spent";
+  return runs ? "lost" : "held";
+}
+
 /** A seed this run will try: one of the window's, or a retry of one that failed. */
 interface Planned {
   seed: SeedDoc;
@@ -368,18 +384,29 @@ export async function checkYouTubeDiscovery(
   if (malformed.length > 0)
     log.warn("YouTube discovery: dropped malformed parts of the retry state: {parts}", { botName, parts: malformed.join(", ") });
 
+  const runStart = now();
+  const floor = carryFloorDay(runStart);
   // huginn answers 200 with no documents while it rebuilds the collection. Read as "every seed is
-  // gone" it would drop every retry record and the carried backlog, so with either stored the run
-  // stands down and leaves the state as it was.
-  const waiting = Object.keys(prior.retry).length;
-  if (listed.length === 0 && (waiting > 0 || prior.carryFrom)) {
-    const why = `the listing has no documents, but ${waiting} retry record(s)${prior.carryFrom ? ` and a backlog from ${prior.carryFrom}` : ""} wait on it`;
-    log.warn("YouTube discovery: {why}; searching nothing this run", { botName, why });
-    health.mark(HEALTH_HUGINN, "error", why);
-    health.carry(HEALTH_MODEL);
-    health.carry(HEALTH_SEARCH);
-    health.carry(HEALTH_STORE);
-    return health.finish();
+  // gone" it would drop every retry record and the carried backlog, so while one of them is still
+  // in time the run stands down and leaves the state as it was. The floor ends the wait.
+  if (listed.length === 0) {
+    const records = Object.entries(prior.retry).filter(([, r]) => !r.exhausted);
+    const runs = await deps.latestRunTimes(records.map(([id]) => id)).catch(() => null);
+    const waiting = records.filter(([id, r]) => {
+      // A seed is no newer than its last failure.
+      const day = r.date ?? new Date(r.lastAt).toISOString().slice(0, 10);
+      return ["kept", "held"].includes(recordFate(id, r, day, floor, runs));
+    }).length;
+    const backlog = prior.carryFrom && prior.carryFrom >= floor ? prior.carryFrom : null;
+    if (waiting > 0 || backlog) {
+      const why = `the listing has no documents, but ${waiting} retry record(s)${backlog ? ` and a backlog from ${backlog}` : ""} wait on it`;
+      log.warn("YouTube discovery: {why}; searching nothing this run", { botName, why });
+      health.mark(HEALTH_HUGINN, "error", why);
+      health.carry(HEALTH_MODEL);
+      health.carry(HEALTH_SEARCH);
+      health.carry(HEALTH_STORE);
+      return health.finish();
+    }
   }
 
   // Anchored on the newest STORED watcher run: the runner writes `last_success_at` for email only.
@@ -387,10 +414,8 @@ export async function checkYouTubeDiscovery(
     log.warn("YouTube discovery: reading the last watcher run failed, using the last 7 days: {error}", { botName, error: errText(err) });
     return null;
   });
-  const runStart = now();
   const docs = toSeedDocs(listed);
   const byId = new Map(docs.map((d) => [d.id, d]));
-  const floor = carryFloorDay(runStart);
   // A retry record lasts while its seed is listed (with a date). A `pending` stamp is a planned
   // attempt of a run that never saved its outcome (it died, or both final saves failed): whether
   // the seed was searched is unknown, so the attempt is not charged and the seed is retried.
@@ -424,7 +449,6 @@ export async function checkYouTubeDiscovery(
   }
   // A seed searched (any origin) at or after its failed attempt has a shelf now: its retry is over.
   // Decided before the floor, so a seed with a shelf is never reported lost there.
-  for (const [id, r] of Object.entries(records)) if ((recent.get(id) ?? -Infinity) >= r.lastAt) delete records[id];
   // A record whose seed passed the floor before it was exhausted is a loss, reported below. Without
   // the run times it cannot be told from one that ended, so it is kept (not retried) for the next
   // run to decide; an exhausted one was warned about when it was saved.
@@ -433,10 +457,10 @@ export async function checkYouTubeDiscovery(
   const floorDropped: SeedDoc[] = [];
   for (const [id, r] of Object.entries(records)) {
     const d = byId.get(id)!;
-    if (d.date! >= floor) retry[id] = r;
-    else if (r.exhausted) continue;
-    else if (!recentRead) held[id] = r;
-    else floorDropped.push(d);
+    const fate = recordFate(id, r, d.date!, floor, recentRead ? recent : null);
+    if (fate === "kept") retry[id] = r;
+    else if (fate === "held") held[id] = r;
+    else if (fate === "lost") floorDropped.push(d);
   }
   // Without the run times a carried seed that was searched cannot be told from one that was not.
   if (recentRead) floorDropped.push(...carryBand.filter((d) => !recent.has(d.id)));
@@ -524,7 +548,7 @@ export async function checkYouTubeDiscovery(
     if (FAILURE_CLASS[code] === "outage") outages++;
     const attempts = (retry[seed.id]?.attempts ?? 0) + 1;
     const exhausted = attempts >= MAX_SEED_ATTEMPTS;
-    retry[seed.id] = { attempts, lastAt: now(), error, ...(exhausted ? { exhausted: true as const } : {}) };
+    retry[seed.id] = { attempts, lastAt: now(), error, ...(seed.date ? { date: seed.date } : {}), ...(exhausted ? { exhausted: true as const } : {}) };
     if (exhausted) exhaustedNow.push({ doc: seed.id, attempts, error });
   };
 

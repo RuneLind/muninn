@@ -15,6 +15,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { GlobalWindow } from "happy-dom";
 import type { DiscoverShelf } from "../../../db/youtube-discover.ts";
+import { BLANK_SUMMARY_ERROR } from "../../../utils/summary-parser.ts";
 
 const g = globalThis as unknown as Record<string, unknown>;
 const IGNORE = new Set(["constructor", "undefined", "NaN", "global", "globalThis", "console"]);
@@ -215,6 +216,45 @@ describe("Summarize follows the capture job (F17)", () => {
     expect(fetched.filter((u) => u.startsWith("/api/youtube/jobs")).length).toBe(settledPolls);
     // Never a stream per click.
     expect(fetched.some((u) => u.includes("/api/youtube/stream/"))).toBe(false);
+  });
+});
+
+describe("the failure toast ends each sentence once and invites once", () => {
+  /** The toast `summarizeFlow` ends on for a capture that failed with `message`; `undo` is the put-back's answer. */
+  const toastFor = async (message: string, undo: string | null) => {
+    const { summarizeFlow } = await import("../components/discover-page-client.ts");
+    let last = "";
+    await summarizeFlow("new", {
+      name: "V",
+      start: async () => ({ ok: true, status: 200, data: { job_id: "j" } }),
+      setState: async () => null,
+      putBack: async () => undo,
+      follow: async () => ({ end: "error", message }),
+      toast: (m) => void (last = m),
+      settled: () => {},
+    });
+    return last.replace("“V”: The summary failed: ", "");
+  };
+  const CAN = "You can try again.";
+
+  test.each([
+    ["no full stop", "Transcript unavailable", `Transcript unavailable. ${CAN}`],
+    ["a full stop", "Transcript unavailable.", `Transcript unavailable. ${CAN}`],
+    ["trailing space", "Transcript unavailable. \n", `Transcript unavailable. ${CAN}`],
+    ["an ellipsis", "The text was cut…", `The text was cut… ${CAN}`],
+    ["a quoted sentence", 'It said "Not here."', `It said "Not here." ${CAN}`],
+    ["a bracket", "Upstream failed (HTTP 502)", `Upstream failed (HTTP 502). ${CAN}`],
+    ["a colon with nothing after it", "yt-dlp exited 1: ", `yt-dlp exited 1. ${CAN}`],
+    ["the blank summary", BLANK_SUMMARY_ERROR, BLANK_SUMMARY_ERROR],
+    ["an invitation of its own", "The service is busy, please try again later", "The service is busy, please try again later."],
+    ["a re-run's own advice", "It timed out. Reload it before retrying.", "It timed out. Reload it before retrying."],
+  ])("%s", async (_, message, want) => {
+    expect(await toastFor(message, null)).toBe(want);
+    // Not put back: the button is off, so the toast adds no invitation of its own.
+    const body = want.replace(` ${CAN}`, "");
+    expect(await toastFor(message, "Could not save (HTTP 500).")).toBe(`${body} It is still marked queued: Could not save (HTTP 500).`);
+    expect(await toastFor(message, "locked")).toBe(`${body} It is still marked queued: locked.`);
+    expect(await toastFor(message, "changed")).toBe(body);
   });
 });
 

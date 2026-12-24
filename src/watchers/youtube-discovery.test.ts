@@ -775,6 +775,74 @@ describe("F14 fix round 1 batch 1: retry budget, floor drops, state robustness",
     expect([state!.retry, [...shelvedIds()]]).toEqual([{}, [id(1)]]);
   });
 
+  const FLOOR = day(NOW - 27 * DAY); // the 28 days, today included
+  const failedRec = (over: object = {}) => ({ attempts: 1, lastAt: NOW - DAY, error: "x", ...over });
+  const only = (r: object, carryFrom: string | null = null) => ({ carryFrom, retry: { [id(2)]: r } }) as DiscoveryState;
+
+  test.each([
+    ["an exhausted record", only(failedRec({ attempts: 3, exhausted: true, date: day(NOW - 9 * DAY) }))],
+    ["a record whose seed passed the floor", only(failedRec({ date: day(NOW - 28 * DAY) }))],
+    ["a record with no date that failed before the floor", only(failedRec({ lastAt: NOW - 28 * DAY }))],
+    ["a carried day before the floor", { carryFrom: day(NOW - 28 * DAY), retry: {} }],
+  ] as [string, DiscoveryState][])("an empty listing with only %s is a quiet run that clears the state", async (_, stored) => {
+    state = structuredClone(stored);
+    await checkYouTubeDiscovery(watcher(), bot, undefined, weekly());
+    expect(state).toEqual({ carryFrom: null, retry: {} });
+    expect([marks.get(HEALTH_HUGINN)?.outcome, warnings]).toEqual(["ok", []]);
+  });
+
+  test("a seed searched since its failure does not hold up an empty listing", async () => {
+    state = only(failedRec({ date: day(NOW - 2 * DAY) }));
+    recent = new Map([[id(2), NOW - DAY + 1]]);
+    await checkYouTubeDiscovery(watcher(), bot, undefined, weekly());
+    expect([state!.retry, marks.get(HEALTH_HUGINN)?.outcome]).toEqual([{}, "ok"]);
+  });
+
+  test.each([
+    ["a record whose seed is on the floor day", only(failedRec({ lastAt: NOW - 40 * DAY, date: FLOOR }))],
+    ["a carried day on the floor", { carryFrom: FLOOR, retry: {} }],
+    ["an exhausted record beside a waiting one", { carryFrom: null, retry: { [id(2)]: failedRec(), [id(3)]: failedRec({ attempts: 3, exhausted: true }) } }],
+  ] as [string, DiscoveryState][])("an empty listing with %s still stands down", async (_, stored) => {
+    state = structuredClone(stored);
+    await checkYouTubeDiscovery(watcher(), bot, undefined, weekly());
+    expect(state).toEqual(stored);
+    expect(marks.get(HEALTH_HUGINN)).toMatchObject({ outcome: "error" });
+    expect(marks.get(HEALTH_HUGINN)!.detail).toContain(stored.carryFrom ? "0 retry record(s) and a backlog from" : "1 retry record(s) wait");
+  });
+
+  test("run times that cannot be read keep a record past the floor, as an ordinary run does", async () => {
+    const stored = only(failedRec({ date: day(NOW - 28 * DAY) }));
+    state = structuredClone(stored);
+    const unreadable = { latestRunTimes: async () => Promise.reject(new Error("db down")) };
+    await checkYouTubeDiscovery(watcher(), bot, undefined, weekly(unreadable));
+    expect([state, marks.get(HEALTH_HUGINN)?.outcome]).toEqual([stored, "error"]);
+  });
+
+  test("a seed that failed waits through empty weeks, is shelved when the listing is back, and else ends at the floor", async () => {
+    addDocs([1], () => day(NOW - DAY));
+    outage = true;
+    await checkYouTubeDiscovery(watcher(), bot, undefined, weekly());
+    outage = false;
+    const failed = structuredClone(state!);
+    expect(failed.retry[id(1)]).toMatchObject({ attempts: 1, date: day(NOW - DAY) });
+    const docs = listed;
+    listed = [];
+    const outcomes: unknown[] = [];
+    for (let week = 1; week <= 5; week++) {
+      clock = NOW + week * 7 * DAY;
+      if (week === 3) {
+        listed = docs;
+        await checkYouTubeDiscovery(watcher(), bot, undefined, weekly());
+        expect([[...shelvedIds()], state!.retry]).toEqual([[id(1)], {}]);
+        [listed, state, recent] = [[], structuredClone(failed), new Map()];
+      }
+      await checkYouTubeDiscovery(watcher(), bot, undefined, weekly());
+      outcomes.push(marks.get(HEALTH_HUGINN)?.outcome);
+    }
+    expect(outcomes).toEqual(["error", "error", "error", "ok", "ok"]);
+    expect(state).toEqual({ carryFrom: null, retry: {} });
+  });
+
   test("one malformed retry entry is dropped alone: carryFrom and the valid records survive", async () => {
     addDocs([3, 4], (k) => day(NOW - (k - 2) * DAY));
     addDocs([5], () => day(NOW - 10 * DAY));

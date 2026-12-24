@@ -25,7 +25,7 @@
 
 import { getLog } from "../logging.ts";
 import type { SimilarArticle } from "./job-store.ts";
-import { postSummaryIngest, type SummaryIngest } from "./summarizer-shared.ts";
+import { ingestedFilePath, postSummaryIngest, type SummaryIngest } from "./summarizer-shared.ts";
 import { sanitizeFilenameLikeHuginn } from "./huginn-filename.ts";
 import {
   decodeFrontmatterScalar,
@@ -790,12 +790,8 @@ async function saveOnce(input: SaveSummaryBodyInput): Promise<SummarySaveResult>
     }
     return { ok: false, status: 502, code: "write_failed", error: res.error };
   }
-  const data = (typeof res.data === "object" && res.data !== null ? res.data : {}) as {
-    file_path?: unknown;
-    similar?: unknown;
-  };
-  const filePath = typeof data.file_path === "string" ? data.file_path : "";
-  if (!filePath) {
+  const filePath = ingestedFilePath(res.data);
+  if (filePath === null) {
     // The request landed (a 2xx), so the write may well have too.
     return {
       ok: false,
@@ -815,6 +811,7 @@ async function saveOnce(input: SaveSummaryBodyInput): Promise<SummarySaveResult>
       siblingDocId: filePath,
     };
   }
-  const similar = Array.isArray(data.similar) ? (data.similar as SimilarArticle[]) : [];
+  const { similar: found } = res.data as { similar?: unknown };
+  const similar = Array.isArray(found) ? (found as SimilarArticle[]) : [];
   return { ok: true, filePath, similar, appended };
 }

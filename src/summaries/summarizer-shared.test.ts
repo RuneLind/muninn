@@ -99,7 +99,7 @@ test("ingestSummary POSTs the body and passes returned similar articles to onSim
   const restore = stubFetch((input, init) => {
     capturedUrl = String(input);
     capturedBody = String(init?.body ?? "");
-    return new Response(JSON.stringify({ similar: [{ title: "S", url: "https://s" }] }), {
+    return new Response(JSON.stringify({ file_path: "ai/T.md", similar: [{ title: "S", url: "https://s" }] }), {
       status: 200,
       headers: { "content-type": "application/json" },
     });
@@ -165,7 +165,7 @@ test("ingestSummary does not call onIngested on a non-ok response", async () => 
 });
 
 test("ingestSummary does not call onSimilar when there are no similar articles", async () => {
-  const restore = stubFetch(() => new Response(JSON.stringify({}), { status: 200 }));
+  const restore = stubFetch(() => Response.json({ file_path: "ai/T.md", similar: [] }));
   let called = false;
   try {
     await ingestSummary({
@@ -389,6 +389,36 @@ describe("ingestSummary behaves as it did before the shared POST", () => {
       expect(warns).toEqual(["Knowledge API ingest failed: {error}"]);
     });
   }
+
+  // A proxy or a stub can answer any of these; huginn's own 200 always carries the path it wrote.
+  test.each([
+    ["{}", {}],
+    ["[]", []],
+    ["an error object", { error: "invented" }],
+    ["a null file_path", { file_path: null }],
+    ["an empty file_path", { file_path: "" }],
+    ["similar articles but no file_path", { status: "ingested", similar: [{ title: "S", url: "https://s" }] }],
+  ])("a 200 that names no stored document (%s) may not have been saved, and runs no callback", async (_, body) => {
+    const restore = stubFetch(() => Response.json(body));
+    const called: string[] = [];
+    try {
+      let outcome: unknown;
+      const warns = await captureWarns(async () => {
+        outcome = await ingestSummary({
+          knowledgeApiUrl: "http://kb.test",
+          ingestPath: "/api/youtube/ingest",
+          body: {},
+          onSimilar: () => void called.push("similar"),
+          onIngested: () => void called.push("ingested"),
+        });
+      });
+      expect(outcome).toMatchObject({ mayHaveWritten: true });
+      expect(called).toEqual([]);
+      expect(warns).toEqual(["Knowledge API ingest failed: {error}"]);
+    } finally {
+      restore();
+    }
+  });
 
   test("a non-JSON 200 warns as a failed ingest, not as an ingest that 'returned 200'", async () => {
     const restore = stubFetch(() => new Response("<html>ok</html>", { status: 200 }));

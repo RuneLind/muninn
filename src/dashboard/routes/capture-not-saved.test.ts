@@ -226,6 +226,7 @@ for (const v of VERTICALS) {
     const cases: [string, () => Response, SummaryNotSaved][] = [
       ["500", () => new Response("boom", { status: 500 }), { mayHaveWritten: true, message: MAYBE }],
       ["400", () => new Response("no", { status: 400 }), { mayHaveWritten: false, message: NOT_SAVED }],
+      ["200 without a file_path", () => Response.json({ status: "ingested" }), { mayHaveWritten: true, message: MAYBE }],
     ];
     for (const [status, reply, notSaved] of cases) {
       test(`huginn answers ${status}: complete, marked not saved, and the card says it`, async () => {
