@@ -2041,9 +2041,9 @@ const CHAT_SCRIPT = `
     // Before anything that could issue a user-scoped fetch: loadUsersForBot()
     // branches on this, and a late answer would let the admin-zone fetches fire
     // once on load.
-    var status = await loadSessionUser();
-    if (identityUnknown) return setStartFault(status, 'the server did not say who you are.', init);
-    status = await loadBotList();
+    var who = await loadSessionUser();
+    var status = await loadBotList();  // the bots show also when the user is not known
+    if (identityUnknown) return setStartFault(who, 'the server did not say who you are.', init);
     if (status !== 200) return setStartFault(status, 'the list of bots could not be read.', init);
     startFault = null;
     renderStartNotice();

@@ -122,6 +122,12 @@ describe("a start that fails", () => {
       await until("the notice", () => !notice.hidden);
       expect(page.calls.filter((c) => c.url.includes("/api/users") || c.method !== "GET")).toEqual([]);
       expect(page.box().disabled).toBe(true);
+      if (path === "/chat/me") {
+        (page.$(`.bot-pill[data-bot="${BOT}"]`) as unknown as HTMLElement).click();
+        await sleep(20);
+        expect(page.calls.filter((c) => c.url.includes("/api/users") || c.method !== "GET")).toEqual([]);
+        expect(notice.hidden).toBe(false);
+      }
       const again = notice.querySelector("button") as unknown as { onclick: () => void; disabled: boolean };
       again.onclick();
       await until("tried and failed again", () => !again.disabled);
