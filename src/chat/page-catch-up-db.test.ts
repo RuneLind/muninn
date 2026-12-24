@@ -267,6 +267,20 @@ test("a catch-up read that fails is tried again; when it keeps failing the page 
   expect(page.$("#chatTransientError")!.textContent).toBe("Something else.");
 });
 
+test("each connection that comes back has its own four tries", async () => {
+  const t = await plainThread();
+  let failing = false;
+  const page = await openThread(t.id, { answer: (c) => (failing && c.url.includes("/messages?thread=") ? new Response("no", { status: 502 }) : undefined) });
+  failing = true;
+  for (let outage = 1; outage <= 2; outage++) {
+    const n = page.reads().length;
+    page.drop();
+    await until("the fourth try", () => page.reads().length === n + 4);
+    await sleep(120);
+    expect(page.reads().length).toBe(n + 4);
+  }
+});
+
 describe("a missing message goes where the read has it", () => {
   test("a question missed in the gap stands above what its running turn already shows", async () => {
     const t = await plainThread();

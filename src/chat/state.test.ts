@@ -253,6 +253,29 @@ describe("ChatState", () => {
     expect(running()).toEqual({ "": { "": "Thinking..." } });
   });
 
+  test("the end of a turn whose question was never stored says so", () => {
+    const conv = state.createConversation({ type: "web", botName: "b", userId: "u", username: "n" });
+    const events: unknown[] = [];
+    state.subscribe((e) => events.push(e));
+    state.setStatus(conv.id, "", "t1", "q1", true);
+    expect(events).toEqual([{ type: "status", conversationId: conv.id, status: "", threadId: "t1", turnId: "q1", questionUnstored: true }]);
+  });
+
+  test("a message says which one it came after in its thread", () => {
+    const conv = state.createConversation({ type: "web", botName: "b", userId: "u", username: "n" });
+    const [a, b, c] = [state.appendBotMessage(conv.id, "a", "t1"), state.appendBotMessage(conv.id, "b", "t2"), state.appendBotMessage(conv.id, "c", "t1")];
+    expect(conv.messages.map((m) => [m.id, m.after])).toEqual([[a, undefined], [b, undefined], [c, a]]);
+  });
+
+  test("an answer to a deleted thread clears its own turn's text only", () => {
+    const conv = state.createConversation({ type: "web", botName: "b", userId: "u", username: "n" });
+    state.forgetThread("t1");
+    const events: unknown[] = [];
+    state.subscribe((e) => events.push(e));
+    state.appendBotMessage(conv.id, "a", "t1", { turnId: "q1" });
+    expect(events[0]).toEqual({ type: "stream_clear", conversationId: conv.id, threadId: "t1", turnId: "q1" });
+  });
+
   test("a bot bubble carries the stored row's id, and an id of its own when nothing was stored", () => {
     const conv = state.createConversation({ type: "web", botName: "b", userId: "u", username: "n" });
     expect(state.appendBotMessage(conv.id, "a", "t1", { messageId: "row-1" })).toBe("row-1");

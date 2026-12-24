@@ -22,6 +22,14 @@ export function streamingUiScript(): string {
     });
   }
 
+  /** Under the turn's question, above the next message; last when the question is not on screen. */
+  function addTurnBlock(el, turn) {
+    el.dataset.turn = turn || '';
+    var next = messageNode(turn);
+    do next = next && next.nextElementSibling; while (next && !next.dataset.msgId);
+    chatMessages.insertBefore(el, next);
+  }
+
   /** A turn has ended (every turn, when none is given): its tools stay, folded. */
   function endTurnView(turn) {
     turnBlocks('.tool-activity[data-open]', turn).forEach(collapseToolActivity);
@@ -53,9 +61,8 @@ export function streamingUiScript(): string {
       if (typing) typing.remove();
       bubble = document.createElement('div');
       bubble.className = 'msg-streaming' + (isWeb ? ' web web-content' : '');
-      bubble.dataset.turn = turn || '';
       bubble._raw = '';
-      chatMessages.appendChild(bubble);
+      addTurnBlock(bubble, turn);
     }
     bubble._raw += delta;
     if (isWeb) {
@@ -110,7 +117,6 @@ export function streamingUiScript(): string {
     if (open) return open;
     var container = document.createElement('div');
     container.className = 'tool-activity';
-    container.dataset.turn = turn || '';
     container.dataset.open = '1';
     var header = document.createElement('div');
     header.className = 'tool-activity-header';
@@ -127,7 +133,7 @@ export function streamingUiScript(): string {
     body.className = 'tool-activity-body';
     container.appendChild(header);
     container.appendChild(body);
-    chatMessages.appendChild(container);
+    addTurnBlock(container, turn);
     return container;
   }
 
@@ -380,7 +386,8 @@ export function streamingUiScript(): string {
   // ── Load tool calls from trace ───────────────────────────────────────
 
   // Load tool calls from a persisted trace and render as a collapsed tool-activity container
-  function loadToolCallsFromTrace(messageDom, traceId) {
+  // in place of what the page saw live of the same turn
+  function loadToolCallsFromTrace(messageDom, traceId, turn) {
     authedFetch('/api/traces/' + traceId)
       .then(function(r) { return r.json(); })
       .then(function(data) {
@@ -422,7 +429,11 @@ export function streamingUiScript(): string {
         container.appendChild(body);
 
         // Insert before the bot message (between user query and bot response)
-        chatMessages.insertBefore(container, messageDom);
+        var seen = turn ? turnBlocks('.tool-activity', turn) : [];
+        keepPlace(function() {
+          chatMessages.insertBefore(container, messageDom);
+          seen.forEach(function(el) { el.remove(); });
+        });
       })
       .catch(function() { /* silent — tool calls are supplementary */ });
   }

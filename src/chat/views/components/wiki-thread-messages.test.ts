@@ -27,7 +27,7 @@ import { EARLIER_EDIT_NOTE } from "../../../dashboard/views/components/wiki-disc
 async function appendBlockSource(): Promise<string> {
   const src = await Bun.file(path.join(import.meta.dir, "..", "page.ts")).text();
   const start = src.indexOf("  function peerLabelForMessage(msg) {");
-  const end = src.indexOf("  var scrollHeld = false;");
+  const end = src.indexOf("  function scrollToBottom() {");
   if (start === -1 || end === -1 || end <= start) throw new Error("chat page markers moved — update this extraction");
   return src.slice(start, end);
 }
@@ -250,7 +250,7 @@ async function raceHarness(threads: Record<string, unknown>[], opts: { realSelec
     "var pendingHandoffRoles = []; var pendingOrchestrate = false; var awaitingSpecReview = false;" +
     "var specGenerated = false; var specApproved = false; var researchIssueKey = null; var reportExists = false;" +
     "var TURN_BLOCKS = '.msg-streaming'; function turnBlocks(){ return []; } function runningTurns(){ return {}; }" +
-    "var liveSnapshot = {}; var lastResponseMeta = {}; function renderLiveSnapshot(){}" +
+    "var liveSnapshot = {}; var lastResponseMeta = {}; function renderLiveSnapshot(){} function dropEndedSnapshots(){}" +
     "var inspectorTab = 'details'; var inspectorUserPickedTab = false; var inspectorAgentsAutoFocused = false; var inspectorAgentsHasNew = false;" +
     "function sanitizeHtml(h){ return h; } function enhanceCodeTabs(){} function enhanceCodeBlocks(){}" +
     "function augmentIndexLinks(){} function augmentIssueLinks(){} function renderSlackMrkdwn(s){ return s; }" +

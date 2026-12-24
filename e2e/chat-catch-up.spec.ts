@@ -98,7 +98,12 @@ test.afterAll(async () => {
   for (const a of answers) a.destroy();
   cut();
   proxy?.close();
-  muninn?.kill("SIGTERM");
+  // Gone before the next worker, which a failed test starts, asks for the port.
+  if (muninn?.exitCode === null) {
+    const gone = new Promise((r) => muninn!.once("exit", r));
+    muninn.kill("SIGTERM");
+    await gone;
+  }
   model?.close();
   try {
     if (sql) await clean();
@@ -166,10 +171,30 @@ test("the connection is cut during a turn and the turn ends: after the reconnect
   await expect(page.locator(".msg")).toHaveCount(4);
 });
 
-test("a reader who has scrolled up keeps their line, also when a message lands above it; one at the end follows", async ({ page }) => {
-  const thread = await openThread(page, "scrolled", 20);
-  const turn = await ask(page, "Long one?");
+test("a message that moves to its place keeps the reader's selection and focus", async ({ page }) => {
+  const thread = await openThread(page, "moved");
+  for (const [q, a] of [["One?", "First."], ["Two?", "Second."]] as const) await finish(thread, await ask(page, q), a);
+  await expect(page.locator(".msg-bot")).toHaveCount(2);
+  // The order on screen is no longer the server's.
+  await sql!`UPDATE messages SET created_at = now() WHERE thread_id = ${thread} AND content = 'First.'`;
+  const second = page.locator(".msg-bot", { hasText: "Second." });
+  await second.locator(".msg-body").evaluate((el) => getSelection()!.selectAllChildren(el));
+  await second.locator(".msg-feedback button").first().evaluate((el: HTMLElement) => el.focus());
+  cut();
+  down = false;
+  await expect(page.locator(".msg .msg-body")).toHaveText(["One?", "Two?", "Second.", "First."], { timeout: 20_000 });
+  expect(await page.evaluate(() => [getSelection()!.toString().trim(), document.activeElement!.closest(".msg")?.querySelector(".msg-body")?.textContent!.trim()])).toEqual(["Second.", "Second."]);
+});
+
+// Chromium holds a line by itself; a browser without scroll anchoring needs the page to.
+for (const anchor of ["auto", "none"]) test(`a reader who has scrolled up keeps their line, also when a message lands above it; one at the end follows (overflow-anchor: ${anchor})`, async ({ page }) => {
+  const thread = await openThread(page, `scrolled ${anchor}`, 20);
+  await page.addStyleTag({ content: `#chatMessages, #chatMessages * { overflow-anchor: ${anchor}; }` });
   const list = page.locator("#chatMessages");
+  const fromEnd = () => list.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+  await expect(page.locator(".msg")).toHaveCount(20);
+  expect(await fromEnd()).toBeLessThan(5);
+  const turn = await ask(page, "Long one?");
   const row = page.locator(".msg", { hasText: "Row 10." });
   // By the wheel: a reader's own scroll is what the browser anchors on.
   await list.hover();
@@ -196,5 +221,5 @@ test("a reader who has scrolled up keeps their line, also when a message lands a
   await finish(thread, second, "The last answer.");
   down = false;
   await expect(page.locator(".msg-bot").last()).toContainText("The last answer.", { timeout: 20_000 });
-  expect(await list.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(5);
+  expect(await fromEnd()).toBeLessThan(5);
 });

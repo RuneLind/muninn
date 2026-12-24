@@ -85,6 +85,8 @@ export interface ProcessMessageParams {
   skipUserSave?: boolean;
   /** The id to store the user message under: the one /chat already shows it with. */
   userMessageId?: string;
+  /** Called once the user message has its row. */
+  onUserMessageStored?: () => void;
   /** When true, skip async memory/goal/schedule extraction. Set by the web chat's
    *  "Skip extractions" toggle, for signed-in pod users, and by the hivemind router. */
   skipExtractions?: boolean;
@@ -205,6 +207,7 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
     if (!params.skipUserSave) {
       t.start("db_save_user");
       await saveMessage({ userId, botName: botConfig.name, username, role: "user", content: text, platform, threadId, id: params.userMessageId });
+      params.onUserMessageStored?.();
       t.end("db_save_user");
     }
 

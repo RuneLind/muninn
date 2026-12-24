@@ -296,8 +296,9 @@
       "src/chat/turn-failure-db.test.ts",
       "src/chat/page-catch-up-db.test.ts",
       "src/chat/page-live-db.test.ts",
-      "src/chat/page-models-db.test.ts",
-      "src/chat/page-start-db.test.ts",
+      "src/chat/page-forgotten-db.test.ts",
+      "src/chat/page-order-db.test.ts",
+      "src/chat/page-turns-db.test.ts",
       "src/chat/turn-failure-cli-db.test.ts",
       "src/chat/default-thread-db.test.ts",
       "src/chat/input-scan-db.test.ts",
@@ -314,7 +315,8 @@
       "src/dashboard/views/wiki-boot/wiki-question-picture.test.ts",
       "src/dashboard/views/wiki-boot/wiki-inbox-note-boot.test.ts",
       "src/dashboard/views/wiki-boot/wiki-lost-reply-boot.test.ts",
-      "src/dashboard/routes/capture-not-saved.test.ts"
+      "src/dashboard/routes/capture-not-saved.test.ts",
+      "src/chat/turn-over-cli-db.test.ts"
     ],
     [
       "unit-3",

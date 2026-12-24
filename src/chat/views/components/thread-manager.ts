@@ -32,8 +32,6 @@ export function threadKindScript(): string {
   // changes the thread and an «Earlier discussions» click each take the next
   // one; a step after an await acts only while its own is still the newest.
   var threadPickGen = 0;
-  // Counts the models set on threads: a thread list read across one is read again.
-  var connectorWrites = 0;
   function findThread(threadId) {
     if (!threadId) return null;
     for (var i = 0; i < threads.length; i++) {
@@ -199,11 +197,9 @@ export function threadManagerScript(): string {
   /** The server's list, or null when it could not be read. */
   async function readThreads() {
     try {
-      var writes = connectorWrites;
       var res = await authedFetch('/chat/threads/' + encodeURIComponent(selectedUserId) + '/' + encodeURIComponent(selectedBot));
       if (!res.ok) return null;
       var data = await res.json();
-      if (writes !== connectorWrites) return readThreads();
       return (data.threads || []).filter(function(t) { return !deletedThreads[t.id]; });
     } catch { return null; }
   }

@@ -276,8 +276,6 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       min-width: 0;
     }
     .sidebar-connector select:focus { outline: none; border-color: var(--accent); }
-    .sidebar-connector-notice { padding: 6px 16px; border-bottom: 1px solid var(--border-primary); color: var(--status-error, #e5534b); font-size: 12px; }
-    .sidebar-connector-notice[hidden] { display: none; }
     .chat-status { font-size: 12px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 0; max-width: 50%; }
     .chat-status:empty { display: none; }
     .chat-status .status-detail { color: var(--accent-light, #a8b4ff); }

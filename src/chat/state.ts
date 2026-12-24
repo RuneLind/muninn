@@ -33,6 +33,8 @@ export interface ChatMessage {
   failure?: boolean;
   /** No row holds this message, so a read that lacks it does not mean it was deleted. */
   unstored?: true;
+  /** The message before it in its thread, by id: its place when no row can say it. */
+  after?: string;
   /** On a live answer: the turn it ends, by its question's message id. */
   turnId?: string;
 }
@@ -46,15 +48,15 @@ export function roleToSender(role: string): ChatMessage["sender"] {
 export type ChatEvent =
   | { type: "message"; conversationId: string; message: ChatMessage }
   // `turnId` on the events of a turn is its question's message id: two turns can run in one thread.
-  | { type: "status"; conversationId: string; status: string; threadId?: string | null; turnId?: string }
+  | { type: "status"; conversationId: string; status: string; threadId?: string | null; turnId?: string; questionUnstored?: true }
   | { type: "conversation_created"; conversation: ChatConversation }
   | { type: "text_delta"; conversationId: string; delta: string; threadId?: string | null; turnId?: string }
   | { type: "stream_clear"; conversationId: string; threadId?: string | null; turnId?: string }
   | { type: "intent"; conversationId: string; text: string; threadId?: string | null; turnId?: string }
   | { type: "tool_status"; conversationId: string; text: string; threadId?: string | null; name?: string; displayName?: string; turnId?: string }
-  | { type: "tool_end"; conversationId: string; threadId?: string | null; name: string; displayName: string; tokensEstimate?: number }
-  | { type: "usage_progress"; conversationId: string; threadId?: string | null; inputTokens: number; outputTokens: number; model?: string }
-  | { type: "response_meta"; conversationId: string; threadId?: string | null; messageId?: string; clientMessageId?: string; inputTokens: number; outputTokens: number; contextTokens?: number; contextWindow?: number; cacheReadTokens?: number; cacheCreationTokens?: number; durationMs: number; costUsd: number; model: string; numTurns: number; toolCalls?: { name: string; displayName: string; durationMs: number; tokensEstimate?: number }[] }
+  | { type: "tool_end"; conversationId: string; threadId?: string | null; name: string; displayName: string; tokensEstimate?: number; turnId?: string }
+  | { type: "usage_progress"; conversationId: string; threadId?: string | null; inputTokens: number; outputTokens: number; model?: string; turnId?: string }
+  | { type: "response_meta"; conversationId: string; threadId?: string | null; turnId?: string; messageId?: string; clientMessageId?: string; inputTokens: number; outputTokens: number; contextTokens?: number; contextWindow?: number; cacheReadTokens?: number; cacheCreationTokens?: number; durationMs: number; costUsd: number; model: string; numTurns: number; toolCalls?: { name: string; displayName: string; durationMs: number; tokensEstimate?: number }[] }
   | { type: "mcp_status"; botName: string; servers: McpServerStatus[] }
   | { type: "dev_run"; conversationId: string; run: DevRun; handoffs: DevRunHandoff[] }
   | { type: "dev_run_event"; conversationId: string; runId: string; threadId?: string; event: DevRunEvent }
@@ -258,6 +260,8 @@ export class ChatState {
     // for. Measured before the fix: 70 conversations holding messages at a cap
     // of 50.
     const wasEmpty = conversation.messages.length === 0;
+    const before = message.threadId && conversation.messages.findLast((m) => m.threadId === message.threadId);
+    if (before) message.after = before.id;
     conversation.messages.push(message);
     this.touch(conversationId); // most-recently-active → last to be trimmed
     if (wasEmpty) this.trimHydratedMessages();
@@ -274,7 +278,8 @@ export class ChatState {
    * Without one the message was never stored: it gets a random id and says so.
    *
    * **Returns the bubble's id.** Handing it back is what lets
-   * `processChatMessage` echo it on the meta event, so the client can resolve the node it actually created instead of guessing
+   * `processChatMessage` echo it on the meta event, so the client can resolve
+   * the node it actually created instead of guessing
    * "the last `.msg-bot`" (which is a different message the moment two turns
    * finish out of order — see `showResponseMeta`).
    */
@@ -293,7 +298,8 @@ export class ChatState {
     return id;
   }
 
-  setStatus(conversationId: string, status: string, threadId?: string | null, turnId = ""): void {
+  /** An empty status ends the turn; `questionUnstored` says that its question was never stored. */
+  setStatus(conversationId: string, status: string, threadId?: string | null, turnId = "", questionUnstored = false): void {
     const conversation = this.conversations.get(conversationId);
     if (!conversation) return;
     // A turn still running on a deleted thread.
@@ -303,7 +309,7 @@ export class ChatState {
     delete turns[turnId];
     if (status) turns[turnId] = status;
     else if (Object.keys(turns).length === 0) delete threads[threadId ?? ""];
-    this.publish({ type: "status", conversationId, status, threadId: threadId ?? null, ...(turnId ? { turnId } : {}) });
+    this.publish({ type: "status", conversationId, status, threadId: threadId ?? null, ...(turnId ? { turnId } : {}), ...(questionUnstored ? { questionUnstored } : {}) });
   }
 
   /** Broadcast a text delta to subscribers (ephemeral — no state mutation) */
@@ -343,6 +349,7 @@ export class ChatState {
     conversationId: string,
     info: { name: string; displayName: string; tokensEstimate?: number },
     threadId?: string | null,
+    turnId?: string,
   ): void {
     this.publish({
       type: "tool_end",
@@ -351,6 +358,7 @@ export class ChatState {
       name: info.name,
       displayName: info.displayName,
       tokensEstimate: info.tokensEstimate,
+      turnId,
     });
   }
 
@@ -359,6 +367,7 @@ export class ChatState {
     conversationId: string,
     usage: { inputTokens: number; outputTokens: number; model?: string },
     threadId?: string | null,
+    turnId?: string,
   ): void {
     this.publish({
       type: "usage_progress",
@@ -367,6 +376,7 @@ export class ChatState {
       inputTokens: usage.inputTokens,
       outputTokens: usage.outputTokens,
       model: usage.model,
+      turnId,
     });
   }
 
@@ -393,6 +403,7 @@ export class ChatState {
   /** Broadcast response metadata (tokens, timing) after a response completes */
   publishResponseMeta(conversationId: string, meta: {
     threadId?: string | null;
+    turnId?: string;
     /** DB id of the persisted assistant message — anchors the web 👍/👎 control. */
     messageId?: string;
     /**
@@ -422,6 +433,7 @@ export class ChatState {
       type: "response_meta",
       conversationId,
       threadId: meta.threadId,
+      turnId: meta.turnId,
       messageId: meta.messageId,
       clientMessageId: meta.clientMessageId,
       inputTokens: meta.inputTokens,

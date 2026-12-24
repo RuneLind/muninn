@@ -24,13 +24,11 @@ import type { Config } from "../config.ts";
 
 export const USER = "kari";
 export const BOT = "ivar";
-/** A second bot of the same server. */
-export const BOT2 = "liv";
 const config = { profile: "default", claudeModel: "m", claudeTimeoutMs: 20_000, knowledgeApiUrl: "http://127.0.0.1:1" } as unknown as Config;
 export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export async function until(what: string, ok: () => boolean | Promise<boolean>): Promise<void> {
-  for (let i = 0; i < 400; i++) {
+  for (let i = 0; i < 800; i++) {
     if (await ok()) return;
     await sleep(5);
   }
@@ -70,7 +68,7 @@ export function setupChatPage(): void {
       }), { headers: { "content-type": "text/event-stream" } }),
     });
     bot = { name: BOT, dir: "/nonexistent", persona: "You are Ivar.", telegramAllowedUserIds: [], slackAllowedUserIds: [], connector: "openai-compat", baseUrl: `http://127.0.0.1:${model.port}/v1`, model: "m", toolsDisabled: true, prompts: {} } as unknown as BotConfig;
-    bots = [bot, { ...bot, name: BOT2 }];
+    bots = [bot];
     html = await renderChatPage();
   });
   afterAll(() => void model.stop(true));
@@ -78,7 +76,8 @@ export function setupChatPage(): void {
     chatState.clear();
     modelTurns.length = 0;
   });
-  afterEach(() => {
+  afterEach(async () => {
+    await releaseInserts();
     for (const p of open.splice(0)) p.close();
   });
 }
@@ -89,13 +88,9 @@ export interface Call { method: string; url: string; body: Record<string, unknow
 export interface PageOptions {
   url?: string;
   storage?: Record<string, string>;
-  session?: Record<string, string>;
-  users?: { userId: string; username: string }[];
   /** An answer of the test's own in place of the server's; "hang" never answers,
    *  until the page's own time limit ends it. */
   answer?: (call: Call) => Response | Promise<Response> | "hang" | undefined;
-  /** Keeps an answer the server has given from the page until the promise ends. */
-  late?: (call: Call) => Promise<void> | undefined;
   /** The page's first socket fails until the test says otherwise. */
   serverDown?: boolean;
 }
@@ -109,11 +104,12 @@ export async function openPage(opts: PageOptions = {}) {
     .replace(/<style>[\s\S]*?<\/style>/g, "")
     .replace(/<script[^>]*src=[^>]*><\/script>/g, "")
     .replace(/<script>([\s\S]*?)<\/script>/g, (_, s: string) => { script += s; return ""; }));
+  const opened = script.replace("var conversations = {};", "var conversations = window.conversationsForTest = {};");
+  if (opened === script) throw new Error("the page's conversations are declared in another way: fix this hook");
   for (const [k, v] of Object.entries(opts.storage ?? {})) win.localStorage.setItem(k, v);
-  for (const [k, v] of Object.entries(opts.session ?? {})) win.sessionStorage.setItem(k, v);
 
   const app = new Hono();
-  app.get("/api/users", (c) => c.json({ users: opts.users ?? [{ userId: USER, username: "Kari" }] }));
+  app.get("/api/users", (c) => c.json({ users: [{ userId: USER, username: "Kari" }] }));
   app.route("/chat", createChatRoutes(bots, config, {}));
 
   const calls: Call[] = [];
@@ -135,21 +131,16 @@ export async function openPage(opts: PageOptions = {}) {
     limits: [] as number[],
     $: (s: string) => win.document.querySelector(s) as unknown as HTMLElement | null,
     all: (s: string) => [...win.document.querySelectorAll(s)] as unknown as HTMLElement[],
+    /** What the page keeps of a conversation's messages. */
+    kept: () => Object.values((sandbox.conversationsForTest ?? {}) as Record<string, { messages: { text: string }[] }>).flatMap((c) => c.messages.map((m) => m.text)),
     bubbles: () => [...win.document.querySelectorAll("#chatMessages .msg .msg-body")].map((e) => e.textContent.trim()),
     thinking: () => !!win.document.querySelector(".typing-indicator") || win.document.querySelector("#chatStatus")!.textContent !== "",
     box: () => win.document.querySelector("#chatInput") as unknown as HTMLTextAreaElement,
-    storage: win.localStorage,
     send(text: string) {
       page.box().value = text;
       (page.$("#chatSend") as unknown as { onclick: () => void }).onclick();
     },
     pickThread: (id: string) => (page.$(`.thread-item[data-id="${id}"]`) as unknown as { onclick: () => void }).onclick(),
-    pickModel(id: string) {
-      const d = page.$("#connectorDropdown") as unknown as HTMLSelectElement;
-      d.value = id;
-      page.changed(d);
-    },
-    changed: (el: HTMLElement) => void el.dispatchEvent(new win.Event("change", { bubbles: true }) as unknown as Event),
     reads: () => calls.filter((c) => c.method === "GET" && c.url.includes("/messages?thread=")),
     drop: () => page.sockets.at(-1)!.drop(),
     reconnected: (n: number) => until(`socket ${n}`, () => page.sockets.length === n && page.sockets[n - 1]!.open),
@@ -174,7 +165,6 @@ export async function openPage(opts: PageOptions = {}) {
       await res.clone().text(); // the read is taken now
       await new Promise<void>((r) => page.heldReads.push(r));
     }
-    await opts.late?.(call);
     if (call.method === "GET" && url.includes("/messages?thread=")) page.landed++;
     return closed ? new Promise(() => {}) : res;
   };
@@ -237,7 +227,7 @@ export async function openPage(opts: PageOptions = {}) {
     },
     set(t, k: string, v) { t[k] = v; return true; },
   });
-  new Function("sandbox", `with (sandbox) { (function () { ${script} })(); }`)(sandbox);
+  new Function("sandbox", `with (sandbox) { (function () { ${opened} })(); }`)(sandbox);
   return page;
 }
 
@@ -303,3 +293,31 @@ export const order = (page: Page) => [...(page.$("#chatMessages")!.children as u
   el.classList.contains("typing-indicator") ? "(dots)"
     : el.classList.contains("tool-activity") ? "(tools)"
       : `${el.classList.contains("msg-streaming") ? "~" : ""}${(el.querySelector(".msg-body") ?? el).textContent!.trim()}`);
+
+/** The question whose turn started last in the thread: its id names the turn. */
+export const newestTurn = async (threadId: string) =>
+  Object.keys(chatState.getConversation(await conversation())!.threadStatus![threadId]!).at(-1)!;
+
+/** Cuts the page off while `gap` runs, and lets it connect again. */
+export async function cutOff(page: Page, gap: () => Promise<unknown>): Promise<void> {
+  page.serverUp = false;
+  page.drop();
+  await gap();
+  page.serverUp = true;
+}
+
+let releaseInserts = async () => {};
+/** Holds back every insert of a message until the returned function is called, or the test ends. */
+export async function holdInserts(): Promise<() => Promise<void>> {
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  let locked!: () => void;
+  const isLocked = new Promise<void>((r) => (locked = r));
+  const lock = getDb().begin(async (sql) => {
+    await sql`LOCK TABLE messages IN SHARE ROW EXCLUSIVE MODE`;
+    locked();
+    await held;
+  });
+  await isLocked;
+  return (releaseInserts = async () => { release(); await lock; });
+}

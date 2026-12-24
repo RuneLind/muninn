@@ -37,6 +37,21 @@ test("an answer the read holds goes under its question, which came live while th
   expect(page.bubbles()).toEqual(["One?", "First.", "Last."]);
 });
 
+test("an answer and the next question that both come while the thread is read stand below what it holds", async () => {
+  const [t, other] = [await plainThread("one"), await plainThread("other")];
+  const page = await openThread(other.id);
+  const one = await startTurn("chat", t.id, "One?");
+  page.holdReads = true;
+  page.pickThread(t.id);
+  await until("the read is taken", () => page.heldReads.length === 1);
+  await one.end("First.");
+  const two = await startTurn("chat", t.id, "Two?");
+  page.heldReads[0]!();
+  await until("drawn", () => page.bubbles().includes("One?"));
+  expect(page.bubbles()).toEqual(["One?", "First.", "Two?"]);
+  await two.end("Second.");
+});
+
 test("a deep link whose waiting message is sent while the thread is still being read: the card stays, once", async () => {
   const t = await plainThread("research");
   setPendingMessage(t.id, "<!-- research:jira -->\n# TEST-1 A task");
@@ -137,11 +152,11 @@ describe("a live message the read does not hold", () => {
     page.holdReads = false;
     await until("drawn", () => page.all("[data-stale]").length === 0);
     await (await startTurn("chat", t.id, "Two?")).end("Second.");
-    // A page that knows the newest message from its read alone.
+    // This page has it from the server, which knows what it came after of what it sent itself.
     const later = await openThread(t.id);
     unstored("After.");
     await until("live", () => page.bubbles().includes("After.") && later.bubbles().includes("After."));
-    for (const [p, shown] of [[page, ["One?", "First.", "Quiet.", "During.", "Two?", "Second.", "After."]], [later, ["One?", "First.", "Quiet.", "Two?", "Second.", "After."]]] as const) {
+    for (const [p, shown] of [[page, ["One?", "First.", "Quiet.", "During.", "Two?", "Second.", "After."]], [later, ["One?", "First.", "During.", "Quiet.", "Two?", "Second.", "After."]]] as const) {
       const n = p.reads().length;
       p.pickThread(t.id);
       await until("read again", () => p.reads().length === n + 1 && p.all("[data-stale]").length === 0);
