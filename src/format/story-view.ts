@@ -24,7 +24,7 @@ import { READER_ONLY_ATTR, READER_ONLY_OFF_CLASS } from "./reader-lens.ts";
 import { readStory, STORY_BUTTON_GAP, STORY_BUTTON_X, STORY_CODE, STORY_PILL, type Story } from "./story.ts";
 import { STORY_BADGE_R, STORY_MAX, STORY_SMALL_PX, STORY_WIDTH, type StoryCase } from "./story-layout.ts";
 
-export interface StoryViewInput {
+interface StoryViewInput {
   children: readonly Block[];
   /** `title=` as visible text. */
   title: string;

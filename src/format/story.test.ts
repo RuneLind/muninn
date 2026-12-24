@@ -19,7 +19,7 @@ import { parseBlocks, componentBlocks } from "./markdown-ast.ts";
 import { READER_ONLY_ATTR } from "./reader-lens.ts";
 import { readStory, STORY_BUTTON_GAP, STORY_BUTTON_X } from "./story.ts";
 import { storyCss } from "./story-view.ts";
-import { STORY_BADGE_R, STORY_WIDTH, type StoryLayout } from "./story-layout.ts";
+import { layoutStory, STORY_BADGE_R, STORY_WIDTH, type StoryLayout } from "./story-layout.ts";
 import { textWidthPx } from "./system-map-view.ts";
 
 // Invented stories only.
@@ -97,6 +97,38 @@ describe("the drawing as rendered", () => {
 });
 
 describe("the block", () => {
+  test("a hostile name of a story, step, lane or case is text wherever it is written", () => {
+    // A cell prints `&lt;` as it stands, so an unescaped `&` shows too.
+    const raw = `"><img src=x onerror=a()> & 'q' &lt;`;
+    const md = block([`${raw} | ${raw} L | You.`, "Pour | You | You pour."], [`${raw} C | ${raw} → Pour | Short.`], raw.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;"));
+    const s = doc(reader(md)).querySelector("section.st")!;
+    all(s, ".vc-table").forEach((e) => e.remove());
+    // As names: printing a DOM node in a failure takes minutes.
+    expect(all(s, "img, [onerror]").map((e) => e.tagName)).toEqual([]);
+    expect(s.getAttribute("aria-label")).toBe(raw);
+    expect(s.querySelector(".vc-caption")!.textContent).toBe(raw);
+    expect(drawn(s).boxes.map((b) => b.name)).toEqual([raw, "Pour"]);
+    expect(all(s, ".st-who").map((t) => t.textContent)).toEqual([`${raw} L`, "You"]);
+    expect(s.querySelector(".st-pick")!.textContent).toBe(`${raw} C`);
+    expect(s.querySelector(".st-name")!.textContent).toBe(`${raw} C: `);
+    expect(s.querySelector(".st-step strong")!.textContent).toBe(raw);
+  });
+
+  test("a step's number sits on its box's top left corner", () => {
+    const boxes = all(doc(reader(markdown(STORIES[0]!))), ".st-box");
+    expect(boxes).toHaveLength(8);
+    for (const b of boxes) {
+      const r = b.querySelector("rect")!;
+      const [x, y] = [num(r, "x"), num(r, "y")];
+      const numbers = all(b, ".st-num");
+      expect(numbers.length).toBeGreaterThan(0);
+      for (const g of numbers) {
+        const [c, t] = [g.querySelector("circle")!, g.querySelector("text")!];
+        expect([num(c, "cx"), num(c, "cy"), num(t, "x"), num(t, "y")]).toEqual([x, y, x, y + 4]);
+      }
+    }
+  });
+
   test("opens on the first case, with a button per case and the tables one button away", () => {
     const d = doc(reader(block()));
     const s = d.querySelector("section.vc.st")!;
@@ -221,6 +253,7 @@ describe("what is not drawn", () => {
     ["three tables", block().replace("</Story>", `${table("A | B | C", ["1 | 2 | 3"])}\n\n</Story>`), /it has 3/],
     ["text between the tables", block().replace("| Case |", "Then:\n\n| Case |"), /text between its two tables/],
     ["four columns", block().replace("| What happens |", "| What happens | Why |"), /the first table, the steps, has 4 columns.*step, who, what happens/],
+    ["one column", `<Story>\n\n| Step |\n|---|\n| Boil |\n\n${table("Case | Path | In short", CASES)}\n\n</Story>\n`, /the first table, the steps, has 1 column, and it needs three/],
     ["two columns", block().replace("| Path | In short |", "| Path |"), /the second table, the cases, has 2 columns.*case, path, in short/],
     ["a row with two cells", block([STEPS[0]!, "Steep | The pot", STEPS[2]!]), /row 2 of the first table, the steps, has 2 cells/, 1],
     ["a row with four cells", block(STEPS, [CASES[0]!, `${CASES[1]} | more`]), /row 2 of the second table, the cases, has 4 cells/, 1],
@@ -248,6 +281,7 @@ describe("what is not drawn", () => {
     ["paths in a circle", block(STEPS, [CASES[0]!, "Back | Pour → Boil | Short."]), /in a circle, Boil → Steep → Pour → Boil/],
     ["a long word", block(["Overcomplicatedly | You | It."], ["Tea | Overcomplicatedly | Short."]), /«Overcomplicatedly» in a step's name is too long.*16 letters/, 0],
     ["a wide lane name", block([`Boil | ${wide(80)} | It.`], ["Tea | Boil | Short."]), /«W+» in the second column is wider/, 0],
+    ["a step's name too wide for the drawing", block([`${"warm ".repeat(40)}| You | It.`], [`Tea | ${"warm ".repeat(40)}| Short.`]), /^the step's name «(warm ?)+» is too wide for the drawing, even on two lines: shorten it$/, 0],
     ["step names too wide together", block([..."ABCDEFGH"].map((c) => `${c}MMMMMMM | You | It.`), [`Tea | ${[..."ABCDEFGH"].map((c) => `${c}MMMMMMM`).join(" → ")} | Short.`]), /too wide together: shorten some of AMMMMMMM/],
   ];
   // An object, so that a missing row is not filled with test's `done`.
@@ -348,6 +382,37 @@ describe("what is not drawn", () => {
     // Bold is wider, so it takes a smaller size.
     const bold = story(["Tea"], `**${letters(80)}**`);
     expect("faults" in bold ? null : bold.shortPx).toBeLessThan(13);
+  });
+
+  test("the space between two case buttons counts in their line's width", () => {
+    const sizes = new Set<number>();
+    let bySpace = 0;
+    // Five names, a letter more each time.
+    for (let n = 45; n <= 75; n++) {
+      const names = Array.from({ length: 5 }, (_, i) => `${i}${"o".repeat(Math.floor((n + i) / 5) - 1)}`);
+      const read = readStory(componentBlocks(parseBlocks(block(STEPS, names.map((c, i) => `${c} | Boil → ${i ? "" : "Steep → "}Pour | Short.`))), "Story")[0]!.children, readerCellText);
+      if ("faults" in read) throw new Error(JSON.stringify(read.faults));
+      const width = (px: number, spaces: number) => names.reduce((w, c) => w + textWidthPx(c, px) + STORY_BUTTON_X, 0) + spaces * STORY_BUTTON_GAP;
+      const fits = (spaces: number) => [13, 12, 11].find((px) => width(px, spaces) <= STORY_WIDTH);
+      expect({ n, px: read.namePx }).toEqual({ n, px: fits(4)! });
+      sizes.add(read.namePx);
+      bySpace += Number(fits(0) !== fits(4)) + Number(fits(5) !== fits(4));
+    }
+    expect([...sizes].length).toBeGreaterThan(1);
+    // Some of them have another size for the space alone.
+    expect(bySpace).toBeGreaterThan(1);
+  });
+
+  test("the letters the long-word message allows are the ones the layout takes", () => {
+    const chain = (cols: number, letters: number) => {
+      const names = [..."ABCDEFGH"].slice(0, cols - 1).concat("t".repeat(letters));
+      return { steps: names.map((name) => ({ name, who: "You" })), cases: [{ name: "All", path: names }] };
+    };
+    const [message] = said(block(["Overcomplicatedly | You | It."], ["Tea | Overcomplicatedly | Short."]));
+    const [five, six, seven, eight] = /at most (\d+) letters with up to five steps after each other, (\d+) with six, (\d+) with seven and (\d+) with eight$/.exec(message!)!.slice(1).map(Number);
+    for (const [cols, max] of [[1, five], [5, five], [6, six], [7, seven], [8, eight]] as [number, number][]) {
+      expect([cols, "problems" in layoutStory(chain(cols, max)), layoutStory(chain(cols, max + 1))]).toEqual([cols, false, { problems: [{ code: "long-word", subject: "t".repeat(max + 1) }] }]);
+    }
   });
 
   // [the text, its size]: the letters alone fit at 14.

@@ -28,7 +28,7 @@ export interface StoryCase {
   path: readonly string[];
 }
 
-export interface StoryBox {
+interface StoryBox {
   name: string;
   lane: number;
   col: number;
@@ -39,7 +39,7 @@ export interface StoryBox {
   /** One or two lines, centred on `x + w / 2`, each with its baseline. */
   lines: { text: string; y: number }[];
 }
-export interface StoryLane {
+interface StoryLane {
   name: string;
   y: number;
   h: number;
@@ -47,7 +47,7 @@ export interface StoryLane {
   textX: number;
   textY: number;
 }
-export interface StoryEdge {
+interface StoryEdge {
   from: string;
   to: string;
   /** The line, ending inside its arrowhead. */
@@ -79,6 +79,7 @@ export interface StoryProblem {
     | "cycle"
     | "long-word"
     | "name-too-wide"
+    | "step-too-wide"
     | "names-too-wide-together";
   subject: string;
 }
@@ -95,6 +96,8 @@ export const STORY_BADGE_R = 7;
 
 /** Room left of the first box and right of the last: holds a badge. */
 const PAD_X = 8;
+/** What that leaves for the columns and the gaps between them. */
+const COLUMNS_W = STORY_WIDTH - 2 * PAD_X;
 /** The width every column has, and the least a short name keeps, when the room allows. */
 const BOX_W = 112;
 const BOX_LEAST = 40;
@@ -175,14 +178,19 @@ function wrapName(name: string, px: number, room = 0): { lines: string[]; w: num
   return sized[0]!.w <= room ? sized[0]! : sized.reduce((a, b) => (b.w < a.w ? b : a));
 }
 
+/** The narrowest box that holds a step's name. */
+const boxNeed = (name: string, px: number): number => Math.ceil(wrapName(name, px).w) + 2 * BOX_PAD;
+
 /** Column widths at a font size, as equal as the names and a {@link GAP} between
  *  columns allow, and the gap they leave. */
 function columnWidths(steps: readonly StoryStep[], col: readonly number[], cols: number, px: number): { widths: number[]; gap: number } {
   const need = Array<number>(cols).fill(0);
-  steps.forEach((s, i) => (need[col[i]!] = Math.max(need[col[i]!]!, Math.ceil(wrapName(s.name, px).w) + 2 * BOX_PAD)));
+  steps.forEach((s, i) => (need[col[i]!] = Math.max(need[col[i]!]!, boxNeed(s.name, px))));
   for (let least = BOX_W; ; least--) {
     const widths = need.map((w) => Math.max(w, least));
-    const gap = cols > 1 ? (STORY_WIDTH - 2 * PAD_X - widths.reduce((a, b) => a + b, 0)) / (cols - 1) : GAP;
+    const free = COLUMNS_W - widths.reduce((a, b) => a + b, 0);
+    // One column has no gap to hold lines, but its box must fit too.
+    const gap = cols > 1 ? free / (cols - 1) : free < 0 ? 0 : GAP;
     if (gap >= GAP || least === BOX_LEAST) return { widths, gap };
   }
 }
@@ -397,6 +405,8 @@ export function layoutStory(input: { steps: readonly StoryStep[]; cases: readonl
   const nameRects = lanes.map((l) => nameRect(l));
   const tooWide = lanes.find((_, l) => nameRects[l]!.x2 > STORY_WIDTH);
   if (tooWide) return { problems: [{ code: "name-too-wide", subject: tooWide.name }] };
+  for (const s of steps) if (boxNeed(s.name, STORY_SMALL_PX) > COLUMNS_W) bad("step-too-wide", s.name);
+  if (problems.length) return { problems };
   const levels = [
     ...CORRIDOR.map((y) => y - PITCH).filter((y) => y > 2),
     ...Array.from({ length: rows }, (_, r) => [BOX_TOP + BOX_H / 2, ...CORRIDOR.slice(0, r < rows - 1 ? undefined : 1)].map((y) => r * PITCH + y)).flat(),

@@ -56,10 +56,15 @@ describe("lint check 33 (story)", () => {
     expect(lint(PAGE.filter((_, i) => i < 11 || i > 18))).toEqual([[10, `${needs} none`]]);
     expect(lint([...PAGE.slice(0, 11), ...PAGE.slice(16, 19), "", ...PAGE.slice(11, 15), ...PAGE.slice(19)])).toEqual([[12, `${lead}has its two tables in the wrong order: the steps come first, then the cases${END}`]]);
   });
+  test("a story with no closing tag is text: no drawing, and no finding", () => {
+    const text = PAGE.slice(0, -1).join("\n");
+    expect(checkPageText(page, text, []).filter((f) => f.check === "story")).toEqual([]);
+    expect(renderWikiHtml(text, (() => undefined) as Parameters<typeof renderWikiHtml>[1], { views: true })).not.toContain("vc st");
+  });
   test("a cell reads as the reader prints it: a wikilink as its label, bold as its words", () => {
     expect(lint(change(19, "| Tea | **Boil it** → Pour | You wait. |"))).toEqual([]);
   });
-  test("the reader draws a story exactly when the check is silent, on .md and .mdx, and a culled page is not read", () => {
+  test("the reader draws a closed story exactly when the check is silent, on .md and .mdx, and a culled page is not read", () => {
     const resolve = (() => undefined) as Parameters<typeof renderWikiHtml>[1];
     for (const lines of [PAGE, change(15, "| Pour | You |"), change(19, "| Tea | Boil it → Serve | You wait. |"), change(19, "| Tea | Pour → Boil it | You wait. |")]) {
       const text = lines.join("\n");

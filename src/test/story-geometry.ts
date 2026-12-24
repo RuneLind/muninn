@@ -20,52 +20,54 @@ export const story = (title: string, steps: string[], cases: string[]): TestStor
   cases: cases.map((r) => r.split(" | ")).map(([name, path]) => ({ name: name!, path: path!.split(" → ") })),
 });
 
+/** Invented, and each with a shape of its own: eight steps in three lanes, seven
+ *  columns with a «?» in a name, four rows, two boxes in one lane, å and ø. */
 export const STORIES: TestStory[] = [
   story(
-    "A captured video",
-    ["Capture | You", "Summary | Muninn", "Draft | Muninn", "Check | Muninn", "You decide | You", "In the wiki | The wiki", "Undo | You", "Taken out | The wiki"],
+    "A parcel to Granny",
+    ["Packing | You", "Sorting | The post", "Truck | The post", "Depot | The post", "You fetch | You", "With Granny | Granny", "Swap | You", "Sent back | Granny"],
     [
-      "Before | Capture → Summary → Draft → You decide → In the wiki",
-      "An ordinary video | Capture → Summary → Draft → Check → In the wiki",
-      "A health page | Capture → Summary → Draft → Check → You decide → In the wiki",
-      "You undo it | Capture → Summary → Draft → Check → In the wiki → Undo → Taken out",
-      "You edited it | Capture → Summary → Draft → Check → In the wiki → Undo",
+      "Nearby | Packing → Sorting → Truck → You fetch → With Granny",
+      "An ordinary parcel | Packing → Sorting → Truck → Depot → With Granny",
+      "A heavy parcel | Packing → Sorting → Truck → Depot → You fetch → With Granny",
+      "Wrong size | Packing → Sorting → Truck → Depot → With Granny → Swap → Sent back",
+      "Wrong colour | Packing → Sorting → Truck → Depot → With Granny → Swap",
     ],
   ),
   story(
-    "How work gets built",
-    ["Idea | You", "Same problem? | An agent", "Facts | An agent", "Plan | An agent", "Blind review | Fresh agents", "You say go | You", "Build | Fresh agents", "Write it down | An agent"],
+    "How a cake gets made",
+    ["Wish | You", "Same flavour? | The baker", "Flour | The baker", "Whip | The baker", "Taste blind | Hungry guests", "You say yes | You", "Bake | Hungry guests", "Tie a ribbon on | The baker"],
     [
-      "A big piece of work | Idea → Same problem? → Facts → Plan → Blind review → You say go → Build → Write it down",
-      "A small change | Idea → Facts → Build → Write it down",
-      "Not worth it | Idea → Same problem? → Facts → Write it down",
+      "A big wedding cake | Wish → Same flavour? → Flour → Whip → Taste blind → You say yes → Bake → Tie a ribbon on",
+      "A small cake | Wish → Flour → Bake → Tie a ribbon on",
+      "Only the box | Wish → Same flavour? → Flour → Tie a ribbon on",
     ],
   ),
   story(
-    "A question to the board",
-    ["Question | An agent", "Facts | Muninn", "Your board | Muninn", "You answer | You", "Expert answers | Expert", "On the page | Muninn"],
+    "A bicycle with a flat tyre",
+    ["Flat tyre | A child", "Pump | Garage", "Work stand | Garage", "You patch it | You", "Expert repairs | Expert", "On the road | Garage"],
     [
-      "For you | Question → Facts → Your board → You answer → On the page",
-      "For an expert | Question → Facts → Your board → Expert answers → On the page",
-      "Already decided | Question → Your board → On the page",
+      "For you | Flat tyre → Pump → Work stand → You patch it → On the road",
+      "For an expert | Flat tyre → Pump → Work stand → Expert repairs → On the road",
+      "Only the chain | Flat tyre → Work stand → On the road",
     ],
   ),
   story(
     "Two ways in the same lane",
-    ["Draft | Muninn", "Add it | Muninn", "Put in queue | Muninn", "You decide | You", "In the wiki | The wiki"],
-    ["An ordinary page | Draft → Add it → In the wiki", "A page that waits | Draft → Put in queue → You decide → In the wiki"],
+    ["Sprout | Nursery", "Pot it | Nursery", "Put in shade | Nursery", "You water it | You", "In the yard | The yard"],
+    ["An ordinary plant | Sprout → Pot it → In the yard", "A plant that waits | Sprout → Put in shade → You water it → In the yard"],
   ),
   story(
     "Norwegian names",
-    ["Søknad | Søkeren", "Registrering | Kontoret", "Vurdering | Kontoret", "Vedtak | Kontoret", "Klage | Søkeren", "Ny vurdering | Klageinstansen"],
-    ["Uten klage | Søknad → Registrering → Vurdering → Vedtak", "Med klage | Søknad → Registrering → Vurdering → Vedtak → Klage → Ny vurdering"],
+    ["Sulten | Gjesten", "Røre deigen | Kjøkkenet", "Steketid | Kjøkkenet", "Vaffel | Kjøkkenet", "Påfyll | Gjesten", "Ny steketid | Naboen på hytta"],
+    ["Uten påfyll | Sulten → Røre deigen → Steketid → Vaffel", "Med påfyll | Sulten → Røre deigen → Steketid → Vaffel → Påfyll → Ny steketid"],
   ),
 ];
 
 type Point = [number, number];
 
 /** The points of an `M`/`L`/`Q`/`z` path at most half a px apart. */
-export function samplePath(d: string): Point[] {
+function samplePath(d: string): Point[] {
   const out: Point[] = [];
   let at: Point = [0, 0];
   let start: Point = [0, 0];
@@ -100,21 +102,28 @@ export function samplePath(d: string): Point[] {
 
 const inside = ([x, y]: Point, r: { x: number; y: number; w: number; h: number }, pad = 0): boolean => x > r.x - pad && x < r.x + r.w + pad && y > r.y - pad && y < r.y + r.h + pad;
 
+/** A square of the plane as one number, for a coordinate from -1000 to 1000. */
+const square = (x: number, y: number): number => (x + 1000) * 4000 + y + 1000;
+
 /** Px of a sampled line that lie within `near` px of another. */
 function along(a: Point[], b: Point[], near: number): number {
-  const cells = new Map<string, Point[]>();
+  const cells = new Map<number, Point[]>();
   const cell = (v: number) => Math.floor(v / 4);
   for (const p of b) {
-    const k = `${cell(p[0])}:${cell(p[1])}`;
+    const k = square(cell(p[0]), cell(p[1]));
     const list = cells.get(k);
     if (list) list.push(p);
     else cells.set(k, [p]);
   }
+  /** Whether a point of `b` in this square is near. */
+  const has = ([x, y]: Point, cx: number, cy: number): boolean => {
+    for (const q of cells.get(square(cx, cy)) ?? []) if ((x - q[0]) ** 2 + (y - q[1]) ** 2 < near ** 2) return true;
+    return false;
+  };
   let hits = 0;
   for (const p of a) {
-    let hit = false;
-    for (let i = -1; i <= 1 && !hit; i++) for (let j = -1; j <= 1 && !hit; j++) hit = (cells.get(`${cell(p[0]) + i}:${cell(p[1]) + j}`) ?? []).some((q) => Math.hypot(p[0] - q[0], p[1] - q[1]) < near);
-    if (hit) hits++;
+    const [x1, x2, y1, y2] = [cell(p[0] - near), cell(p[0] + near), cell(p[1] - near), cell(p[1] + near)];
+    if (has(p, x1, y1) || (x2 !== x1 && has(p, x2, y1)) || (y2 !== y1 && (has(p, x1, y2) || (x2 !== x1 && has(p, x2, y2))))) hits++;
   }
   return hits / 2;
 }
@@ -128,6 +137,9 @@ export function inspectStory(input: TestStory, L: StoryLayout, textWidth: (t: st
   const soft: string[] = [];
   const box = new Map(L.boxes.map((b) => [b.name, b]));
   const drawn = L.edges.map((e) => ({ ...e, id: `${e.from} → ${e.to}`, line: samplePath(e.d), tip: samplePath(e.head) }));
+
+  // Measured here and not per point: most of this check's time was text widths.
+  const lanes = L.lanes.map((l) => ({ name: l.name, x: l.textX, y: l.textY - 9, w: textWidth(l.name, 11), h: 11 }));
 
   if (L.width !== 662) gates.push(`${L.width} px wide`);
   if (L.height > 240) gates.push(`${L.height} px high`);
@@ -157,14 +169,12 @@ export function inspectStory(input: TestStory, L: StoryLayout, textWidth: (t: st
     if (Math.abs(tipX - to.x) > 2 || end[1] < to.y || end[1] > to.y + to.h || to.x - end[0] > 8) gates.push(`${e.id} does not reach ${e.to}`);
     if ([...e.line, ...e.tip].some(([x, y]) => x < 0 || x > L.width || y < 1 || y > L.height - 1)) gates.push(`${e.id} leaves the drawing`);
     if (e.line.some((p, i) => i > 0 && p[0] < e.line[i - 1]![0] - 0.01)) gates.push(`${e.id} runs leftwards`);
-    for (const l of L.lanes) {
-      if (e.line.some((p) => inside(p, { x: l.textX, y: l.textY - 9, w: textWidth(l.name, 11), h: 11 }))) soft.push(`${e.id} runs through the name ${l.name}`);
-    }
+    for (const l of lanes) if (e.line.some((p) => inside(p, l))) soft.push(`${e.id} runs through the name ${l.name}`);
     for (const o of drawn) {
       if (o.from === e.from || o.to === e.to) continue;
       // A clean crossing is about 2 px at this distance.
-      const px = along(e.line, o.line, 1);
-      if (px > 4 && e.id < o.id) gates.push(`${e.id} runs along ${o.id} for ${Math.round(px)} px`);
+      const px = e.id < o.id ? along(e.line, o.line, 1) : 0;
+      if (px > 4) gates.push(`${e.id} runs along ${o.id} for ${Math.round(px)} px`);
       const head = { x: tipX - 7, y: end[1] - 4, w: 7, h: 8 };
       if (o.line.some((p) => inside(p, head))) soft.push(`${o.id} runs over the arrowhead of ${e.id}`);
     }
@@ -180,13 +190,13 @@ export function inspectStory(input: TestStory, L: StoryLayout, textWidth: (t: st
  * (true) from a line that joins one and then leaves with another (false).
  */
 function falseReadings(drawn: readonly { from: string; to: string; line: Point[] }[]): string[] {
-  const key = ([x, y]: Point) => `${Math.round(x)}:${Math.round(y)}`;
-  const places = drawn.map((e) => new Map(e.line.map((p, i) => [key(p), i])));
+  const keys = drawn.map((e) => e.line.map(([x, y]) => square(Math.round(x), Math.round(y))));
+  const places = keys.map((line) => new Map(line.map((k, i) => [k, i])));
   /** Where on line `b` a reader can be who has followed `a` from point `at` on. */
   const hop = (a: number, at: number, b: number): number => {
     let [run, first] = [0, Infinity];
-    drawn[a]!.line.forEach((p, i) => {
-      const on = i < at ? undefined : places[b]!.get(key(p));
+    keys[a]!.forEach((k, i) => {
+      const on = i < at ? undefined : places[b]!.get(k);
       run = on === undefined ? 0 : run + 1;
       // Half px samples: 4 px on top of each other is more than a crossing.
       if (run > 8) first = Math.min(first, on!);
@@ -232,12 +242,12 @@ export function atWordLimit(s: TestStory, seed: number): TestStory {
 }
 
 const WORDS: Record<number, string[]> = {
-  8: ["Idea", "Facts", "Plan", "Go", "Build", "Test", "Ship", "Søknad", "Vedtak", "Reply", "Summary", "Archive", "Mail in", "New page", "Print it", "Say no"],
-  7: ["Interview", "Vurdering", "Translate", "Correction", "Read the draft"],
-  6: ["Registrering", "Investigation", "Ask the office"],
-  5: ["Vilkårsvurdering", "Publish the page", "Ask an old colleague"],
+  8: ["Boil", "Steep", "Pour", "Go", "Knead", "Rest", "Bake", "Grønn", "Blåbær", "Slice", "Sandbox", "Shampoo", "Dry off", "New shoes", "Paint it", "Say no"],
+  7: ["Breakfast", "Skihopper", "Marmalade", "Sweet smell", "Read the label"],
+  6: ["Blomsterbed", "Strawberries", "Ask the barber"],
+  5: ["Blåbærsyltetøyet", "Polish the table", "Ask an old neighbour"],
 };
-const WHO = ["You", "An agent", "The office", "Klageinstansen"];
+const WHO = ["You", "A friend", "The bakery", "Sykkelverksted"];
 
 /**
  * A story within the limits, from a seed: steps in order, up to five paths

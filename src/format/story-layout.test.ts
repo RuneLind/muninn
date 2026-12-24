@@ -22,13 +22,14 @@ describe("the five stories", () => {
       const L = draw(s);
       expect(inspect(s, L)).toEqual({ gates: [], soft: [] });
       expect(L.height).toBe(heights[i]!);
+      expect(L.textPx).toBe(12);
     });
   });
 
   test("two steps in one lane at one point are drawn one above the other, in a lane twice as high", () => {
     const L = draw(STORIES[3]!);
     const box = (name: string) => L.boxes.find((b) => b.name === name)!;
-    expect(box("Add it").x).toBe(box("Put in queue").x);
+    expect(box("Pot it").x).toBe(box("Put in shade").x);
     expect(L.lanes.map((l) => l.h)).toEqual([118, 57, 57]);
   });
 });
@@ -43,28 +44,28 @@ describe("the checker", () => {
   const left = (name: string) => `${box(name).x - 7} ${box(name).y + 15}`;
 
   test("catches a line under a box that is not one of its ends", () => {
-    const i = at("Check", "In the wiki");
-    // From Summary's side straight through Draft and Check.
-    const L2 = withEdge(i, L.edges[i]!.d.replace(/^M\S+ \S+/, `M${right("Summary")}`));
-    expect(inspect(s, L2).gates).toContain("Check → In the wiki crosses Draft");
+    const i = at("Depot", "With Granny");
+    // From Sorting's side straight through Truck and Depot.
+    const L2 = withEdge(i, L.edges[i]!.d.replace(/^M\S+ \S+/, `M${right("Sorting")}`));
+    expect(inspect(s, L2).gates).toContain("Depot → With Granny crosses Truck");
   });
   test("catches a rounded corner that alone cuts into a box", () => {
-    const i = at("Draft", "You decide");
-    const b = box("Check");
-    const L2 = withEdge(i, `M${right("Draft")} L${b.x - 10} ${b.y - 10} Q${b.x + 12} ${b.y + 12} ${b.x + 40} ${b.y - 10} L${left("You decide")}`);
-    expect(inspect(s, L2).gates).toContain("Draft → You decide crosses Check");
+    const i = at("Truck", "You fetch");
+    const b = box("Depot");
+    const L2 = withEdge(i, `M${right("Truck")} L${b.x - 10} ${b.y - 10} Q${b.x + 12} ${b.y + 12} ${b.x + 40} ${b.y - 10} L${left("You fetch")}`);
+    expect(inspect(s, L2).gates).toContain("Truck → You fetch crosses Depot");
   });
   test("catches boxes on top of each other", () => {
-    const L2 = { ...L, boxes: L.boxes.map((b) => (b.name === "Check" ? { ...b, x: box("Draft").x + 5 } : b)) };
-    expect(inspect(s, L2).gates).toContain("Draft overlaps Check");
+    const L2 = { ...L, boxes: L.boxes.map((b) => (b.name === "Depot" ? { ...b, x: box("Truck").x + 5 } : b)) };
+    expect(inspect(s, L2).gates).toContain("Truck overlaps Depot");
   });
   test("catches unrelated lines on one another, a line over a number, over a name", () => {
-    const [x, y] = [box("You decide").x, box("You decide").y];
-    const i = at("In the wiki", "Undo");
-    const run = L.edges[at("Capture", "Summary")]!.d;
+    const [x, y] = [box("You fetch").x, box("You fetch").y];
+    const i = at("With Granny", "Swap");
+    const run = L.edges[at("Packing", "Sorting")]!.d;
     expect(inspect(s, withEdge(i, run)).gates.join()).toContain("runs along");
-    expect(inspect(s, withEdge(i, `M${x - 20} ${y - 5} L${x + 20} ${y - 5}`)).soft).toContain("In the wiki → Undo runs through the number of You decide");
-    expect(inspect(s, withEdge(i, "M0 130 L60 130")).soft).toContain("In the wiki → Undo runs through the name The wiki");
+    expect(inspect(s, withEdge(i, `M${x - 20} ${y - 5} L${x + 20} ${y - 5}`)).soft).toContain("With Granny → Swap runs through the number of You fetch");
+    expect(inspect(s, withEdge(i, "M0 130 L60 130")).soft).toContain("With Granny → Swap runs through the name Granny");
   });
 });
 
@@ -180,6 +181,22 @@ describe("long names", () => {
     for (const s of [seven, early, atWordLimit(randomStory(1865)!, 1865)]) expect(inspect(s, draw(s))).toEqual({ gates: [], soft: [] });
   });
 
+  /** So many steps after each other, in names of one word of `letters`. */
+  const row = (cols: number, letters: number) => {
+    const names = [..."ABCDEFGH"].slice(0, cols).map((c) => c + "e".repeat(letters - 1));
+    return story(`${cols} names of ${letters}`, names.map((n) => `${n} | You`), [`All | ${names.join(" → ")}`]);
+  };
+  test.each([
+    [5, 12],
+    [6, 9],
+    [7, 7],
+    [8, 6],
+  ])("%i names of %i letters are 12 px, and one letter more makes all of them 11 px", (cols, letters) => {
+    const [big, small] = [row(cols, letters), row(cols, letters + 1)];
+    expect([draw(big).textPx, draw(small).textPx]).toEqual([12, 11]);
+    expect(inspect(small, draw(small))).toEqual({ gates: [], soft: [] });
+  });
+
   test("columns are equal where there is room for it, one long name or none", () => {
     const widths = (names: string[]) => draw(story("widths", names.map((n) => `${n} | You`), [`All | ${names.join(" → ")}`])).boxes.map((b) => b.w);
     expect(widths(["Idea", "Facts", "Plan", "Go on"])).toEqual([112, 112, 112, 112]);
@@ -207,21 +224,32 @@ describe("the work, counted in lines routed", () => {
     return n;
   };
   test("6 placements of 13 lines, each routed twice", () => {
-    // It took half a second at 12 placements in up to 15 orders.
-    expect(solves(lettered("xxyxzyxx", "BCGH", "AH", "ACDGH", "BEFGH", "BDEG"))).toBeLessThanOrEqual(156);
+    // It took half a second at 12 placements in up to 15 orders. Exact, so a line that is not counted fails too.
+    expect(solves(lettered("xxyxzyxx", "BCGH", "AH", "ACDGH", "BEFGH", "BDEG"))).toBe(6 * 13 * 2);
   });
   test("a story refused for its lines: 6 placements of 14 lines in 2 orders, each routed twice", () => {
     const s = atWordLimit(lettered("zzyzzyyy", "ADEG", "ABDGH", "AEFH", "CGH", "BCEH"), 5);
     expect(layoutStory(s)).toHaveProperty("problems");
-    expect(solves(s)).toBeLessThanOrEqual(336);
+    expect(solves(s)).toBe(6 * 14 * 2 * 2);
   });
+});
+
+test("a line under the last row stays inside the last lane", () => {
+  // B's box is in the way of A → C, and there is no row under it.
+  const s = lettered("xxx", "ABC", "AC");
+  const L = draw(s);
+  const [box, lane] = [L.boxes[1]!, L.lanes[0]!];
+  const under = Math.max(...L.edges.find((e) => e.from === "A" && e.to === "C")!.d.match(/[-\d.]+/g)!.map(Number).filter((_, i) => i % 2));
+  expect(under).toBeGreaterThan(box.y + box.h + 3);
+  expect(under).toBeLessThan(lane.y + lane.h - 1);
+  expect(L.height).toBe(lane.y + lane.h);
 });
 
 test("a lane's name moves to where no line runs through it", () => {
   const s = story(
     "long lane name",
-    ["Archive | You", "Facts | Klageinstansen", "Plan | You", "Test | You", "Idea | You", "Go | You", "Mail in | You", "Reply | You"],
-    ["All | Archive → Facts → Plan → Test → Idea → Go → Mail in → Reply"],
+    ["Shampoo | You", "Rinse | Badekarkanten", "Comb | You", "Trim | You", "Curl | You", "Go | You", "Dry off | You", "Smile | You"],
+    ["All | Shampoo → Rinse → Comb → Trim → Curl → Go → Dry off → Smile"],
   );
   const L = draw(s);
   expect(L.lanes[1]!.textX).toBeGreaterThan(L.lanes[0]!.textX);
@@ -267,6 +295,25 @@ describe("what is refused, by name", () => {
   });
   test("a lane name wider than the drawing", () => {
     expect(problems([`A | ${"m".repeat(80)}`], ["One | A"])[0]!.code).toBe("name-too-wide");
+  });
+  test("a step's name too wide for the drawing on two lines, in one column or more", () => {
+    const wide = Array(40).fill("warm").join(" ");
+    const refused = [{ code: "step-too-wide", subject: wide }];
+    expect(problems([`${wide} | You`], [`One | ${wide}`])).toEqual(refused as StoryProblem[]);
+    expect(problems([`${wide} | You`, "B | You"], [`One | ${wide}`, "Two | B"])).toEqual(refused as StoryProblem[]);
+    expect(problems([`${wide} | You`, "B | You"], [`One | ${wide} → B`])).toEqual(refused as StoryProblem[]);
+  });
+  test("a story of one column is drawn up to the drawing's width, at 11 px before it is refused", () => {
+    const sizes: (number | string)[] = [];
+    for (let n = 1; n <= 60; n++) {
+      const name = Array(n).fill("warm").join(" ");
+      const s = story("one column", [`${name} | You`], [`One | ${name}`]);
+      const L = layoutStory(s);
+      if (!("problems" in L)) expect({ n, ...inspect(s, L) }).toEqual({ n, gates: [], soft: [] });
+      const got = "problems" in L ? L.problems[0]!.code : L.textPx;
+      if (sizes.at(-1) !== got) sizes.push(got);
+    }
+    expect(sizes).toEqual([12, 11, "step-too-wide"]);
   });
 });
 

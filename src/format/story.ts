@@ -3,26 +3,26 @@
  * happens), the second the cases (case, path, in short). Columns are read by
  * their place, never by their heading, so the page's language does not matter.
  * The reader's drawing (`story-view.ts`) and the lint (`lint-story.ts`) both
- * read a story through {@link readStory}, so a story has a drawing exactly when
- * the lint has nothing to say about it.
+ * read a story through {@link readStory}, so a closed `<Story>` has a drawing
+ * exactly when the lint has nothing to say about it. An unclosed one is text,
+ * with its tables under it: no drawing, and no word from the lint.
  */
 
 import { codeSpanContent, lineCodeSpanRanges } from "./code-spans.ts";
+import { isBlankOrCommentBlock } from "./decision-views.ts";
 import { scanInlineComponents, type Block, type TableBlock } from "./markdown-ast.ts";
 import { layoutStory, STORY_MAX, STORY_SMALL_PX, STORY_WIDTH, storyWordMax, type StoryCase, type StoryLayout, type StoryProblem, type StoryStep } from "./story-layout.ts";
-import { printedLength, textWidthPx } from "./system-map-view.ts";
+import { HEAD_SEMIBOLD as BOLD, printedLength, textWidthPx } from "./system-map-view.ts";
 
 /** Most letters in a case's «In short», and in all the cases' names together. */
-export const STORY_SHORT_MAX = 90;
-export const STORY_NAMES_MAX = 75;
+const STORY_SHORT_MAX = 90;
+const STORY_NAMES_MAX = 75;
 /** A case button's border and padding on both sides, and the space between two. */
 export const STORY_BUTTON_X = 18;
 export const STORY_BUTTON_GAP = 6;
 /** Font sizes tried, biggest first: the buttons and «In short» are one line each. */
 const NAME_SIZES = [13, 12, 11];
 const SHORT_SIZES = [14, 13, 12, 11];
-/** Bold draws at most this much wider than {@link textWidthPx} (`HEAD_SEMIBOLD`). */
-const BOLD = 1.25;
 /** Code and a pill in «In short», as `storyCss` draws them: the font size as a
  *  part of the line's (never under {@link STORY_SMALL_PX}), and px on the sides. */
 export const STORY_CODE = { em: 0.85, x: 4 };
@@ -44,7 +44,7 @@ export interface Story {
 }
 
 /** Why a story has no drawing, in words its writer can act on. */
-export interface StoryFault {
+interface StoryFault {
   message: string;
   /** The row at fault, 0-based under the header, and its table. */
   table?: TableBlock;
@@ -52,7 +52,6 @@ export interface StoryFault {
 }
 
 const COLUMNS = { steps: ["step", "who", "what happens"], cases: ["case", "path", "in short"] } as const;
-const isBlank = (b: Block) => b.type === "text" && b.lines.join("\n").replace(/<!--[\s\S]*?-->/g, "").trim() === "";
 /** Characters with no width and no effect on the text around them: two names
  *  that differ in one look the same. U+200C and U+200D change how text prints. */
 const UNSEEN = /[\u00AD\u200B\u2060\uFEFF]/g;
@@ -70,7 +69,7 @@ export function readStory(children: readonly Block[], text: (raw: string) => str
   if (areSwapped(steps, cases, print)) return { faults: [{ message: "has its two tables in the wrong order: the steps come first, then the cases", table: steps }] };
   const at: Story["at"] = [children.indexOf(steps), children.indexOf(cases)];
   const faults: StoryFault[] = [];
-  if (!children.slice(at[0] + 1, at[1]).every(isBlank)) faults.push({ message: "has text between its two tables: put it before the first table or after the second", table: cases });
+  if (!children.slice(at[0] + 1, at[1]).every(isBlankOrCommentBlock)) faults.push({ message: "has text between its two tables: put it before the first table or after the second", table: cases });
   faults.push(...tableFaults(steps, "steps", print), ...tableFaults(cases, "cases", print));
   if (faults.length) return { faults };
 
@@ -138,7 +137,7 @@ function areSwapped(first: TableBlock, second: TableBlock, print: (raw: string) 
 function tableFaults(table: TableBlock, kind: keyof typeof COLUMNS, print: (raw: string) => string): StoryFault[] {
   const columns = COLUMNS[kind];
   const which = kind === "steps" ? "the first table, the steps," : "the second table, the cases,";
-  if (table.headers.length !== 3) return [{ message: `${which} has ${table.headers.length} columns, and it needs three: ${columns.join(", ")}`, table }];
+  if (table.headers.length !== 3) return [{ message: `${which} has ${table.headers.length} column${table.headers.length === 1 ? "" : "s"}, and it needs three: ${columns.join(", ")}`, table }];
   if (table.rows.length === 0) return [{ message: `${which} has no rows`, table }];
   return table.rows.flatMap((r, row): StoryFault[] => {
     const where = `row ${row + 1} of ${which.replace(/,$/, "")}`;
@@ -179,6 +178,8 @@ function layoutFaults(problems: readonly StoryProblem[], stepTable: TableBlock, 
         return [inSteps(`the word «${subject}» in a step's name is too long for its box: at most ${storyWordMax(5)} letters with up to five steps after each other, ${storyWordMax(6)} with six, ${storyWordMax(7)} with seven and ${storyWordMax(8)} with eight`, (s) => s.name.split(/\s+/).includes(subject))];
       case "name-too-wide":
         return [inSteps(`the name «${subject}» in the second column is wider than the drawing`, (s) => s.who === subject)];
+      case "step-too-wide":
+        return [inSteps(`the step's name «${subject}» is too wide for the drawing, even on two lines: shorten it`, (s) => s.name === subject)];
       case "names-too-wide-together":
         return [{ message: `the step names are too wide together: shorten some of ${subject}`, table: stepTable }];
       default: {
