@@ -231,7 +231,7 @@ describe("what a run makes of the model's answer", () => {
     ["5 a blank template, null for the rest", [{ id: null, sender: null, subject: "", summary: null, urgency: null }], EMPTY, EMPTY],
     ["6 a blank template beside {}", [blank, {}], EMPTY, LOST],
     ["8 a mail and a blank template", [good, blank], [1, true, true, 1], [1, true, true, 1]],
-    ...unreadable.map(([name, item]): [string, unknown, Outcome, Outcome] => [`9 a mail and ${name}`, [item, good], [1, false, true, 1], [1, false, true, 1]]),
+    ...unreadable.map(([name, item]): [string, unknown, Outcome, Outcome] => [`9 a mail and ${name}`, [item, good], [1, true, true, 1], [1, false, true, 1]]),
     ["10 a mail", [good], [1, true, true, 1], [1, true, true, 1]],
     ["11 {}, then words", [{}], EMPTY, LOST, "Nothing urgent today."],
     ["12 {}, then []", [{}], EMPTY, [0, true, true, 2], []],
@@ -265,6 +265,15 @@ describe("what a run makes of the model's answer", () => {
     expect(await covered()).toBe(false); // so the next search still returns both
     await run([good, lost]);
     expect([sent.map((t) => t.match(/now|fire/g)), await covered()]).toEqual([[["now"], ["fire"]], true]);
+  });
+
+  test.each([
+    ["an urgent mail under a made-up id closes the window, so it is not sent again", "high", ["m1"], 1, true],
+    ["an ordinary one does not take the other mail's second chance", "low", ["m1"], 0, false],
+    ["nor does an urgent one when the search output cannot be read", "high", null, 1, false],
+  ] as const)("beside an item that cannot be read: %s", async (_name, urgency, search, sends, done) => {
+    await run([mail("m1x", "call us now", urgency), {}], search && [...search]);
+    expect([sent.length, await covered()]).toEqual([sends, done]);
   });
 });
 

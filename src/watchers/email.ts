@@ -468,7 +468,8 @@ class UnusableAnswerError extends Error {}
 
 /**
  * The model's answer as alerts. `complete` is false when an item beside them could not be read, so
- * the window has to be offered again. Throws when nothing in the answer could be read (not a list,
+ * the window has to be offered again. Not beside an urgent mail under an id the search did not
+ * return: a new such id each time would send that mail again on every run. Throws when nothing in the answer could be read (not a list,
  * `[1]` out of "Found [1] mail", `[{"alerts":[…]}]`, other field names), unless the searches found
  * nothing: then no mail can be lost.
  */
@@ -483,7 +484,8 @@ function readMailAlerts(
     throw new UnusableAnswerError("Email check: the model's answer is not a list of alerts");
   }
   log.warn("email-check left out {count} item(s) that could not be read", { botName, count: unreadable });
-  return { alerts, complete: alerts.length === 0 };
+  const madeUpUrgent = alerts.some((a) => a.urgency === "high" && a.idConfirmed === false);
+  return { alerts, complete: alerts.length === 0 || madeUpUrgent };
 }
 
 /**
