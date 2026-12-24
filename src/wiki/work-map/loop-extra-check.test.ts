@@ -8,7 +8,7 @@ import { afterEach, expect, test } from "bun:test";
 import { SleepyMac } from "../../test/sleepy-mac.ts";
 import { watchAwake } from "../../utils/slept.ts";
 import { startWorkMapLoop, stopWorkMapLoop } from "./loop.ts";
-import type { WorkMapRunResult } from "./run.ts";
+import { __resetWorkMapRunsForTest, type WorkMapRunResult } from "./run.ts";
 import type { WorkMapAttempt, WorkMapState } from "./state.ts";
 
 const MIN = 60_000;
@@ -18,7 +18,11 @@ const FIVE = Date.parse("2026-10-20T03:00:00Z");
 const WAKE = FIVE + HOUR;
 const YESTERDAY = FIVE - 24 * HOUR;
 
-afterEach(() => stopWorkMapLoop(10));
+afterEach(async () => {
+  await stopWorkMapLoop(10);
+  // The stop aborts every later run in this process, another file's too.
+  __resetWorkMapRunsForTest();
+});
 
 type Outcome = "ok" | "refused" | "failed" | "slept";
 interface Case {
@@ -27,6 +31,8 @@ interface Case {
   /** Wikis with a map from today, and how many tries others spent before the wake. */
   built?: string[];
   spent?: Record<string, number>;
+  /** Wikis with a counted failure from yesterday still in their state. */
+  failedYesterday?: string[];
   /** One run's outcome, started at that minute; `took` minutes long, `began` the minute a Run now it joins started. */
   run: (wiki: string, min: number) => Outcome | { outcome: Outcome; took?: number; began?: number };
   /** Run now, started and over between two ticks. */
@@ -62,7 +68,8 @@ async function nightOf(c: Case): Promise<string[]> {
     names.map((wiki) => {
       const slept = Array.from({ length: c.wikis[wiki]! }, (_, i): WorkMapAttempt => ({ at: FIVE + (9 - i) * MIN, outcome: "failed", slept: true }));
       const spent = [9, 5].slice(0, c.spent?.[wiki] ?? 0).map((m): WorkMapAttempt => ({ at: FIVE + m * MIN, outcome: "failed" }));
-      return [wiki, { wiki, attempts: [...spent, ...slept], ...(c.built?.includes(wiki) ? { lastSuccessAt: FIVE } : {}) }];
+      const old: WorkMapAttempt[] = c.failedYesterday?.includes(wiki) ? [{ at: YESTERDAY, outcome: "failed" }] : [];
+      return [wiki, { wiki, attempts: [...spent, ...slept, ...old], ...(c.built?.includes(wiki) ? { lastSuccessAt: FIVE } : {}) }];
     }),
   );
   /** When `code`'s map was made, and the one `fag`'s was built from. */
@@ -138,6 +145,7 @@ test.each<[string, Case]>([
     { wikis: { b: 0, x: 1 }, spent: { b: 1 }, run: (w, min) => (w === "b" && min < 4 ? "refused" : "ok"), want: ["b@2 refused", "b@4 ok", "x@4 ok"] },
   ],
   ["5 a counted failure since: skipped, and tried at the hourly check", { wikis: { b: 0, x: 1 }, run: outageFor("b"), want: ["b@2 failed", "x@4 ok", "b@62 ok"] }],
+  ["5 the same with yesterday's failure still in the state", { wikis: { b: 0, x: 1 }, failedYesterday: ["b"], run: outageFor("b"), want: ["b@2 failed", "x@4 ok", "b@62 ok"] }],
   ["5 … or at the next wake", { wikis: { b: 0, x: 1 }, run: outageFor("b"), awake: [[0, 10], [30, 50]], want: ["b@2 failed", "x@4 ok", "b@32 ok"] }],
   [
     "5 … or at a wake retry another wiki's refusal planned",
