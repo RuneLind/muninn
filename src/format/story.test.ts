@@ -281,4 +281,17 @@ describe("what is not drawn", () => {
     const bold = story(["Tea"], `**${letters(80)}**`);
     expect("faults" in bold ? null : bold.shortPx).toBeLessThan(13);
   });
+
+  // [the text, its size]: the letters alone fit at 14.
+  test.each([
+    ["Mmmm, we warm women when women swim now: list.till/fill.ill/lift.lit tilt.ill/fill.till.i", 14],
+    ["Mmmm, we warm women when women swim now: `list.till/fill.ill/lift.lit` `tilt.ill/fill.till.i`", 12],
+    ["Wait a week now, or two if it is with them, and then ask us again. Slow, long, all day", 14],
+    ['Wait a week now, or two if it is with them, and then ask us again. <Pill tone="warn">Slow</Pill>, <Pill>long</Pill>, <Pill>all day</Pill>', 13],
+    // A tag written as code is code, not a pill.
+    ["Write `<Pill/><Pill/><Pill/><Pill/>` and the page shows it as you wrote it, not as pills.", 14],
+  ] as const)("«In short» counts code and pills at their own width: %s", (short, px) => {
+    const read = readStory(componentBlocks(parseBlocks(block(STEPS, [CASES[1]!, `Tea | Boil → Steep → Pour | ${short}`])), "Story")[0]!.children, readerCellText);
+    expect("faults" in read ? read.faults : read.shortPx).toBe(px);
+  });
 });

@@ -6,8 +6,10 @@
  * that case's path, text and list, in that story only; from the top of the
  * buttons to the bottom of the drawing is at most 300 px and both text lines
  * stay on one line at their limits, in letters as wide as they come; the
- * drawing scrolls in its own box in a narrow window; and faint words read at
- * 4.5:1 in both themes.
+ * drawing scrolls in its own box in a narrow window, and is whole in a Fold and
+ * in More; code and pills keep «In short» one line high and wide; Tab never
+ * reaches the tables under the drawing, and a jump to one shows them; and faint
+ * words read at 4.5:1 in both themes.
  *
  * The window is as high as the page where the mouse is used by place: the
  * reader scrolls to the top just after it opens.
@@ -22,6 +24,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { e2eEnv } from "./e2e-env.ts";
 import { e2ePort } from "./ports.ts";
+import { READER_ONLY_OFF_CLASS } from "../src/format/reader-lens.ts";
 import { colorParser, paintedContrast } from "./contrast.ts";
 
 const PORT = e2ePort("wiki-story");
@@ -56,10 +59,31 @@ const FULL = story(
   NAMES.map((n, i) => `${n} | ${STEPS.filter((_, k) => i === 0 || k === 0 || k === 7 || k % 5 !== i).join(" → ")} | ${SHORT}`),
 );
 
+/** «In short» with inline markup, one story each; «Narrow code» is narrow as words and not as code. */
+const MARKED: Record<string, string> = {
+  "A pill": 'It takes a week. <Pill tone="warn">Slow</Pill> <Verdict value="no">Not today</Verdict>',
+  Code: "The desk writes `book-17` on a card, and **you** get *that* card from `the desk`.",
+  "Code and pill": 'Mm, we `write` the warm wool women a warm letter now and we wait. <Pill tone="rec">Swim</Pill>',
+  "Narrow code": "Mmmm, we warm women when women swim now: `list.till/fill.ill/lift.lit` `tilt.ill/fill.till.i`",
+  "Small text": `${SHORT.slice(0, 74)} \`warm\` him.`,
+  "Line refs": "The wait of four days is set at `src/desk/loans.ts:12` and `src/desk/cards.ts:7`.",
+};
+const markedStory = (name: string) => story(name, ["Ask | You | You ask.", "Fetch | You | You fetch it."], [`${name} | Ask → Fetch | ${MARKED[name]}`]);
+
+// Links and a fact-check chip in both tables: each is a tab stop there.
+const LINKED = story(
+  "A linked book",
+  ["Ask | You | You ask, as [[two]] says.", 'Fetch | You | <Fact v="ok" n="1">You fetch it</Fact> at [the desk](https://example.com/desk).'],
+  ["On the shelf | Ask → Fetch | See [[two]].", "Lent out | Ask → Fetch | You wait."],
+);
+
 const page = (title: string, body: string) => `---\ntitle: ${title}\ntype: note\n---\n\n# ${title}\n\n<Tldr>\n\n**In short:** two ways through the library.\n\n</Tldr>\n\n${body}`;
 const PAGES: Record<string, string> = {
   "notes/two.mdx": page("The library", `${BOOK}\n## Later\n\n${LATE}`),
   "notes/full.mdx": page("Full", FULL),
+  "notes/fold.mdx": page("Fold", `<Fold title="Everything at once">\n\n${FULL}\n</Fold>\n`).replace("\n</Tldr>", `\n<More>\n\n${BOOK}\n</More>\n\n</Tldr>`),
+  "notes/marked.mdx": page("Marked", Object.keys(MARKED).map(markedStory).join("\n")),
+  "notes/linked.mdx": page("Linked", `Before the story.\n\n${LINKED}\nAfter it, [the end](https://example.com/end).\n`),
   "notes/refused.mdx": page("Refused", BOOK.replace("Ask → Look → Fetch", "Ask → Search → Fetch")),
 };
 
@@ -190,6 +214,114 @@ test("at every limit, in wide letters: one line of buttons, one line of text, 30
     expect(m.room, name).toBeGreaterThanOrEqual(0);
     expect(m.bottom, name).toBeLessThanOrEqual(900);
   }
+});
+
+for (const [where, title] of [["a Fold", "Everything at once"], ["More", "A book you want"]] as const) {
+  test(`in ${where} the whole drawing shows at full size`, async ({ page: p }) => {
+    await p.setViewportSize({ width: 1440, height: 900 });
+    await open(p, "notes/fold.mdx");
+    const s = storyAt(p, title);
+    await s.evaluate((el) => (el.closest("details")!.open = true));
+    const got = await s.evaluate((el) => {
+      const box = el.querySelector<HTMLElement>(".st-scroll")!;
+      const [svg, view, outer] = [el.querySelector("svg.st-svg")!, box, el.closest(".fold, .tldr")!].map((e) => e.getBoundingClientRect());
+      const sizes = [...el.querySelectorAll(".st-svg text")].map((t) => parseFloat(getComputedStyle(t).fontSize));
+      return { cut: box.scrollWidth - box.clientWidth, right: svg!.right <= view!.right + 0.01, inside: svg!.left >= outer!.left && svg!.right <= outer!.right, width: svg!.width, text: Math.min(...sizes) >= 11 };
+    });
+    expect(got).toEqual({ cut: 0, right: true, inside: true, width: 662, text: true });
+    await expect(s.locator(".st-scroll")).not.toHaveAttribute("tabindex");
+    expect(await p.evaluate(() => { const w = document.querySelector("#articleWrap")!; return [document.documentElement, w].map((e) => e.scrollWidth - e.clientWidth); })).toEqual([0, 0]);
+  });
+}
+
+/** Where Tab stands: the control's text, and whether it is in the tables; and how wide the tables are drawn. */
+const tabStop = (s: Locator) =>
+  s.evaluate((el) => {
+    const at = document.activeElement!;
+    const tables = el.querySelector(".vc-table")!;
+    return { at: at.textContent!.trim(), inStory: el.contains(at), inTables: tables.contains(at), wide: tables.getBoundingClientRect().width > 1 };
+  });
+
+test("Tab goes from the drawing's own controls past the tables, which stay shut", async ({ page: p }) => {
+  await p.setViewportSize({ width: 1440, height: 2400 });
+  await open(p, "notes/linked.mdx");
+  const s = storyAt(p, "A linked book");
+  await pick(s, "Lent out").focus();
+  const stops: Awaited<ReturnType<typeof tabStop>>[] = [];
+  do {
+    await p.keyboard.press("Tab");
+    stops.push(await tabStop(s));
+  } while (stops.at(-1)!.at !== "the end" && stops.length < 12);
+  expect(stops.filter((x) => x.inTables || x.wide)).toEqual([]);
+  expect(stops.map((x) => x.at)).toEqual(["two", "two", "the desk", "the end"]);
+  await p.keyboard.press("Shift+Tab");
+  expect(await tabStop(s)).toMatchObject({ at: "the desk", inTables: false, wide: false });
+  // With the tables chosen, their links and the fact-check chip are stops again.
+  await pick(s, "Table").click();
+  await expect(s.locator(".vc-table").getByRole("link", { name: "two" }).first()).toBeVisible();
+  await s.locator(".vc-table button.fc-chip").focus();
+  expect(await tabStop(s)).toMatchObject({ inTables: true, wide: true });
+});
+
+test("a jump to something in the tables shows them, with the button pressed", async ({ page: p }) => {
+  await p.setViewportSize({ width: 1440, height: 900 });
+  await open(p, "notes/linked.mdx");
+  const s = storyAt(p, "A linked book");
+  await s.locator(".vc-table .fc-mark").evaluate((e) => (e.id = "the-claim"));
+  await p.evaluate(() => { location.hash = "the-claim"; });
+  await expect(pick(s, "Table")).toHaveAttribute("aria-pressed", "true");
+  await expect(pick(s, "Drawing")).toHaveAttribute("aria-pressed", "false");
+  await expect(s.locator("#the-claim")).toBeInViewport();
+  await expect(s.locator("svg.st-svg")).toBeHidden();
+  await pick(s, "Drawing").click();
+  await expect(s.locator("svg.st-svg")).toBeVisible();
+  expect(await tabStop(s)).toMatchObject({ wide: false });
+  // A jump to a place outside the tables leaves the drawing.
+  await s.locator(".st-step").first().evaluate((e) => (e.id = "the-step"));
+  await p.evaluate(() => { location.hash = "the-step"; });
+  await expect(s.locator("#the-step")).toHaveClass(/wiki-hash-flash/);
+  await expect(pick(s, "Drawing")).toHaveAttribute("aria-pressed", "true");
+});
+
+test("Explain reads the tables in a selection over the story, and paper has them", async ({ page: p }) => {
+  await open(p, "notes/linked.mdx");
+  const s = storyAt(p, "A linked book");
+  const read = await p.evaluate((off) => {
+    const a = document.querySelector(".wiki-article")!;
+    getSelection()!.selectAllChildren(a);
+    document.documentElement.classList.add(off);
+    const text = getSelection()!.toString();
+    document.documentElement.classList.remove(off);
+    return text;
+  }, READER_ONLY_OFF_CLASS);
+  expect(read).toContain("Before the story.");
+  expect(read).toContain("You fetch it");
+  expect(read).toContain("Ask → Fetch");
+  expect(read).toContain("After it, the end.");
+  await p.emulateMedia({ media: "print" });
+  await expect(s.locator("table:visible")).toHaveCount(2);
+  await expect(s.locator("table").first()).toHaveCSS("visibility", "visible");
+});
+
+test("code and pills keep «In short» one line of 20 px, with no text under 11 px", async ({ page: p }) => {
+  await p.setViewportSize({ width: 1440, height: 2400 });
+  await open(p, "notes/marked.mdx", "all");
+  const got: Record<string, unknown> = {};
+  for (const name of Object.keys(MARKED)) {
+    const s = storyAt(p, name);
+    const small = await s.locator(".st-say").evaluate((say) =>
+      [say, ...say.querySelectorAll("*")].filter((x) => x.getClientRects().length > 0 && parseFloat(getComputedStyle(x).fontSize) < 11).map((x) => x.className || x.tagName),
+    );
+    got[name] = { short: await s.locator(".st-short").evaluate((e) => e.getBoundingClientRect().height), small };
+  }
+  expect(got).toEqual(Object.fromEntries(Object.keys(MARKED).map((name) => [name, { short: 20, small: [] }])));
+  // What the width estimate does not count is not drawn: a line ref's border, a cross-wiki link's arrow.
+  const drawn = await storyAt(p, "Line refs").locator(".st-say").evaluate((say) => {
+    const ref = say.querySelector("code.code-ref")!;
+    ref.classList.add("wiki-xlink");
+    return [getComputedStyle(ref).borderLeftWidth, getComputedStyle(ref, "::after").content];
+  });
+  expect(drawn).toEqual(["0px", "none"]);
 });
 
 test("in a narrow window the drawing scrolls in its own box, by key too, and the page does not", async ({ page: p }) => {

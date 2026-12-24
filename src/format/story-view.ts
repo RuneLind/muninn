@@ -6,7 +6,7 @@
  * `storyView`, so the chat bundle never carries it.
  *
  * It stands in a chart's frame (`section.vc`: `vc-head`, `vc-plot`,
- * `vc-table`), so the chart's own code shows and hides the tables, prints them,
+ * `vc-table`), so the chart's own code swaps in the tables, prints them,
  * and leaves the picture out of a peek and of Discuss. Everything the source
  * does not hold carries `READER_ONLY_ATTR`.
  *
@@ -20,8 +20,8 @@
 import type { Block } from "./markdown-ast.ts";
 import { escapeHtml } from "./markdown-core.ts";
 import type { QuestionLanguage } from "./question-labels.ts";
-import { READER_ONLY_ATTR } from "./reader-lens.ts";
-import { readStory, STORY_BUTTON_GAP, STORY_BUTTON_X, type Story } from "./story.ts";
+import { READER_ONLY_ATTR, READER_ONLY_OFF_CLASS } from "./reader-lens.ts";
+import { readStory, STORY_BUTTON_GAP, STORY_BUTTON_X, STORY_CODE, STORY_PILL, type Story } from "./story.ts";
 import { STORY_BADGE_R, STORY_MAX, STORY_SMALL_PX, STORY_WIDTH, type StoryCase } from "./story-layout.ts";
 
 export interface StoryViewInput {
@@ -118,9 +118,13 @@ export function storyCss(scope: string): string {
     ${s} .st-pick[aria-pressed="true"] { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--on-accent); }
     ${s} .st-pick:focus-visible { outline: 2px solid var(--accent-light); outline-offset: 1px; }
     ${s} .st-short { margin-bottom: 6px; font-size: var(--st-short); line-height: 20px; color: var(--text-primary); }
-    ${s} .st-short code { padding: 0 2px; font-size: 0.85em; }
-    /* A noun or a state the reader adds after an id would break the line. */
+    /* Whatever a cell holds, its line is 20px and its text 11px or more, at the widths story.ts counts. */
+    ${s} .st-say * { line-height: 1; font-size: inherit; }
+    ${s} .st-short code { padding: 0 ${STORY_CODE.x / 2}px; border: 0; font-size: max(${STORY_SMALL_PX}px, ${STORY_CODE.em}em); }
+    ${s} .st-short .pill { margin-inline: ${STORY_PILL.gap}px 0; padding: 0 ${STORY_PILL.pad}px; font-size: max(${STORY_SMALL_PX}px, ${STORY_PILL.em}em); }
+    /* A noun, a state or an arrow the reader adds would break the line. */
     ${s} .st-short :is(.id-noun, .fact-chip) { display: none; }
+    ${s} .st-short .wiki-xlink::after { content: none; }
     ${s} .st-scroll { overflow-x: auto; }
     ${s} .st-scroll:focus-visible { outline: 2px solid var(--accent-light); outline-offset: 2px; }
     ${s} .st-svg { display: block; width: ${STORY_WIDTH}px; max-width: none; }
@@ -138,11 +142,20 @@ export function storyCss(scope: string): string {
     ${s} .st-num circle { fill: var(--accent-hover); }
     ${s} .st-svg .st-num text { font-size: ${STORY_SMALL_PX}px; font-weight: 700; text-anchor: middle; fill: var(--on-accent); }
     ${s} .st-steps { margin: 0.6rem 0 0; padding-inline-start: 1.5rem; }
+    /* In a fold the drawing takes the whole column, and its frame is painted
+       around it. A Fold leaves 660px of the 662 and More 657, so it goes 3px out on each side. */
+    ${s} details .st.vc {
+      margin: 1.1rem -3px; max-width: none; padding: 0; border: 0; border-radius: 1px;
+      box-shadow: 0 0 0 9px var(--bg-panel), 0 0 0 10px var(--border-primary);
+    }
     /* Buttons only where a script answers them. */
     ${s} .st .vc-ctl { display: none; }
     @media screen {
       .st-js ${s} .st-cases, .st-js ${s} .st .vc-ctl { display: flex; }
       .st-js ${s} .st-name { display: none; }
+      /* The tables under a drawing are no tab stop, so nothing unfolds them (a chart's do).
+         A jump into them presses «Table» (wiki-visuals.ts), and a selection is read with them. */
+      .st-js:not(.${READER_ONLY_OFF_CLASS}) ${s} .st:not(.vc-mode-table) > .vc-table { visibility: hidden; }
     }
     @media (forced-colors: active) {
       ${s} .st-line path, ${s} .st-box rect { stroke: Highlight; }

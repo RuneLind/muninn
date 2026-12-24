@@ -7,8 +7,9 @@
  * the lint has nothing to say about it.
  */
 
-import type { Block, TableBlock } from "./markdown-ast.ts";
-import { layoutStory, STORY_MAX, STORY_WIDTH, storyWordMax, type StoryCase, type StoryLayout, type StoryProblem, type StoryStep } from "./story-layout.ts";
+import { codeSpanContent, lineCodeSpanRanges } from "./code-spans.ts";
+import { scanInlineComponents, type Block, type TableBlock } from "./markdown-ast.ts";
+import { layoutStory, STORY_MAX, STORY_SMALL_PX, STORY_WIDTH, storyWordMax, type StoryCase, type StoryLayout, type StoryProblem, type StoryStep } from "./story-layout.ts";
 import { textWidthPx } from "./system-map-view.ts";
 
 /** Most letters in a case's «In short», and in all the cases' names together. */
@@ -22,6 +23,12 @@ const NAME_SIZES = [13, 12, 11];
 const SHORT_SIZES = [14, 13, 12, 11];
 /** Bold draws at most this much wider than {@link textWidthPx} (`HEAD_SEMIBOLD`). */
 const BOLD = 1.25;
+/** Code and a pill in «In short», as `storyCss` draws them: the font size as a
+ *  part of the line's (never under {@link STORY_SMALL_PX}), and px on the sides. */
+export const STORY_CODE = { em: 0.85, x: 4 };
+export const STORY_PILL = { em: 0.75, pad: 6, gap: 6 };
+/** One character of a monospace font, on the wide side (Menlo and DejaVu Sans Mono are 0.602em). */
+const MONO_EM = 0.61;
 
 export interface Story {
   /** `says` and `short` are the cells as written, inline markdown. */
@@ -83,7 +90,7 @@ export function readStory(children: readonly Block[], text: (raw: string) => str
 
   const names = readCases.map((c) => c.name);
   const namePx = NAME_SIZES.find((px) => names.reduce((w, n) => w + textWidthPx(n, px) + STORY_BUTTON_X, 0) + (names.length - 1) * STORY_BUTTON_GAP <= STORY_WIDTH);
-  const shortWidth = (raw: string, px: number) => textWidthPx(print(raw), px) * (/\*\*|__/.test(raw) ? BOLD : 1);
+  const shortWidth = (raw: string, px: number) => shortWidthPx(raw, print(raw), px);
   const shortPx = SHORT_SIZES.find((px) => readCases.every((c) => shortWidth(c.short, px) <= STORY_WIDTH));
   if (!namePx) faults.push({ message: "the case names are too wide together for the line of buttons: shorten some, or use fewer capital letters", table: cases });
   if (!shortPx) {
@@ -92,6 +99,26 @@ export function readStory(children: readonly Block[], text: (raw: string) => str
   }
   if (!namePx || !shortPx) return { faults };
   return { steps: readSteps, cases: readCases, layout, namePx, shortPx, at, tables: [steps, cases] };
+}
+
+/** The estimated width of an «In short»: `printed`, its text, with each code
+ *  span and pill of `raw` at its own size and with its padding. */
+function shortWidthPx(raw: string, printed: string, px: number): number {
+  const text = (s: string) => textWidthPx(s, px) * (/\*\*|__|<Verdict/.test(raw) ? BOLD : 1);
+  const size = (em: number) => Math.max(STORY_SMALL_PX, em * px);
+  let width = text(printed);
+  let shielded = raw;
+  for (const r of lineCodeSpanRanges(raw)) {
+    const code = codeSpanContent(raw, r);
+    width += Math.max(textWidthPx(code, size(STORY_CODE.em)), chars(code) * MONO_EM * size(STORY_CODE.em)) + STORY_CODE.x - text(code);
+    // A component's tag in code is text.
+    shielded = shielded.slice(0, r.start) + "x".repeat(r.end - r.start) + shielded.slice(r.end);
+  }
+  for (const c of scanInlineComponents(shielded)) {
+    if (c.kind !== "component" || c.name !== "Pill") continue;
+    width += textWidthPx(c.text, size(STORY_PILL.em)) * BOLD + 2 * (STORY_PILL.pad + 1) + STORY_PILL.gap - text(c.text);
+  }
+  return width;
 }
 
 /** What keeps a table's rows from being read: its number of columns or cells, or an empty cell. */
