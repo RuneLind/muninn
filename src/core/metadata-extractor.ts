@@ -15,6 +15,8 @@ export interface ExtractionParams {
   assistantResponse: string;
   sourceMessageId: string;
   platform: Platform;
+  /** Others than the user read the chat (`isSharedChat`). */
+  sharedChat?: boolean;
   /** Bot's main connector — forwarded to the Haiku router for per-bot backend selection. */
   connector?: ConnectorType;
   /** Per-bot override from `BotConfig.haikuBackend`. */
@@ -32,7 +34,7 @@ export function runExtractionPipelines(
   config: Config,
   traceCtx: TraceContext,
 ): void {
-  const { userId, botName, userMessage, assistantResponse, sourceMessageId, platform, connector, haikuBackend, notify } = params;
+  const { userId, botName, userMessage, assistantResponse, sourceMessageId, platform, sharedChat, connector, haikuBackend, notify } = params;
 
   extractMemoryAsync(
     { userId, botName, userMessage, assistantResponse, sourceMessageId, connector, haikuBackend },
@@ -40,12 +42,12 @@ export function runExtractionPipelines(
     traceCtx,
   );
   extractGoalAsync(
-    { userId, botName, userMessage, assistantResponse, sourceMessageId, platform, connector, haikuBackend, notify },
+    { userId, botName, userMessage, assistantResponse, sourceMessageId, platform, sharedChat, connector, haikuBackend, notify },
     config,
     traceCtx,
   );
   extractScheduleAsync(
-    { userId, botName, userMessage, assistantResponse, platform, connector, haikuBackend, notify },
+    { userId, botName, userMessage, assistantResponse, platform, sharedChat, connector, haikuBackend, notify },
     config,
     traceCtx,
   );

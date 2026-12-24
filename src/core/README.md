@@ -38,11 +38,11 @@ Goals, commitments, and deadlines are detected from conversations. Active goals 
 - **Deadline reminders** — 24 hours before a deadline (max once per 12h)
 - **Check-ins** — When a goal hasn't been discussed in 3+ days (max 1 per scheduler tick)
 
-Reminders and check-ins only go out on Telegram. A goal saved from web chat or Slack gets one line in chat that says so.
+Reminders and check-ins only go out on Telegram. A goal saved from web chat or a Slack direct message gets one line in chat that says so.
 
 ### Scheduled Tasks
 
-Recurring task requests are detected from conversation (e.g. "remind me every morning at 8 to review my goals"). A schedule starts only from the user's own message: a first Haiku call reads that message alone, and a second reads the bot's answer for the details only if the user asked for a schedule or accepted one ("yes please"). One line after the answer tells the user what was saved or changed; it is not stored in the history. Scheduled tasks only run for Telegram, and the line says so when one is saved elsewhere. Three task types:
+Recurring task requests are detected from conversation (e.g. "remind me every morning at 8 to review my goals"). It takes the user to start one: a first Haiku call reads their message alone, and only if it asks for a schedule, a change to one, or accepts something ("yes please") does a second call read the bot's answer and the schedules the user already has. After a "yes" the answer supplies the details. A change names one stored schedule and the complete state it should have afterwards, so moving the time keeps the days and the instruction. A schedule that repeats at an interval has no start time to move, and monthly or yearly schedules cannot be stored. One line after the answer tells the user what was saved or changed; it is not stored in the history, so a reloaded web chat no longer shows it. Scheduled tasks only run for Telegram, and the line says so when one is saved elsewhere. Three task types:
 - **reminder** — Simple recurring messages
 - **briefing** — AI-generated summaries with goals and context
 - **custom** — Arbitrary prompts run through Claude Haiku

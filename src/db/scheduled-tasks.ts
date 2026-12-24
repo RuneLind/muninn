@@ -1,5 +1,6 @@
 import { getDb } from "./client.ts";
 import type { ScheduledTask, TaskType, Platform } from "../types.ts";
+import { remindersReach } from "../utils/chat-notice.ts";
 
 interface SaveScheduledTaskParams {
   userId: string;
@@ -133,11 +134,13 @@ export async function deleteTask(id: string): Promise<void> {
   await sql`DELETE FROM scheduled_tasks WHERE id = ${id}`;
 }
 
+/** An enabled row with this title and type, among those with the same reminder reach as `platform`. */
 export async function findSimilarTask(
   userId: string,
   botName: string,
   title: string,
   taskType: TaskType,
+  platform?: Platform,
 ): Promise<ScheduledTask | null> {
   const sql = getDb();
   const rows = await sql`
@@ -147,18 +150,13 @@ export async function findSimilarTask(
       AND LOWER(title) = LOWER(${title})
       AND task_type = ${taskType}
       AND enabled = true
+      AND (platform = 'telegram' OR platform IS NULL) = ${remindersReach(platform)}
     LIMIT 1
   `;
   return rows.length > 0 ? mapRow(rows[0]!) : null;
 }
 
-/** The updated row, or null when no row has the id. */
-export async function updateTaskPrompt(id: string, prompt: string | null): Promise<ScheduledTask | null> {
-  const sql = getDb();
-  const [row] = await sql`UPDATE scheduled_tasks SET prompt = ${prompt}, updated_at = now() WHERE id = ${id} RETURNING *`;
-  return row ? mapRow(row) : null;
-}
-
+/** The updated row, or null when no row has the id. A changed time, day, interval or time zone recomputes `next_run_at`. */
 export async function updateScheduledTask(
   id: string,
   data: {
@@ -169,6 +167,7 @@ export async function updateScheduledTask(
     scheduleIntervalMs?: number | null;
     enabled?: boolean;
     prompt?: string | null;
+    timezone?: string;
   },
 ): Promise<ScheduledTask | null> {
   const sql = getDb();
@@ -181,6 +180,7 @@ export async function updateScheduledTask(
   if (data.scheduleIntervalMs !== undefined) { updateObj.schedule_interval_ms = data.scheduleIntervalMs; cols.push("schedule_interval_ms"); }
   if (data.enabled !== undefined) { updateObj.enabled = data.enabled; cols.push("enabled"); }
   if (data.prompt !== undefined) { updateObj.prompt = data.prompt; cols.push("prompt"); }
+  if (data.timezone !== undefined) { updateObj.timezone = data.timezone; cols.push("timezone"); }
 
   if (cols.length === 0) {
     const [row] = await sql`SELECT * FROM scheduled_tasks WHERE id = ${id}`;
@@ -189,7 +189,7 @@ export async function updateScheduledTask(
 
   // If schedule fields changed, fetch current row to merge and compute next_run_at in one UPDATE
   const scheduleChanged = data.scheduleHour !== undefined || data.scheduleMinute !== undefined
-    || data.scheduleDays !== undefined || data.scheduleIntervalMs !== undefined;
+    || data.scheduleDays !== undefined || data.scheduleIntervalMs !== undefined || data.timezone !== undefined;
 
   if (scheduleChanged) {
     const [current] = await sql`SELECT * FROM scheduled_tasks WHERE id = ${id}`;

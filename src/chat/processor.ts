@@ -110,7 +110,11 @@ export async function processChatMessage(
 
   // Status is cleared after processMessage completes (not in say) to avoid
   // flickering during multi-chunk Telegram responses.
-  const say = async (message: string, opts?: { failure?: boolean }): Promise<void> => {
+  const say = async (message: string, opts?: { failure?: boolean; notice?: boolean }): Promise<void> => {
+    if (opts?.notice) {
+      chatState.publishNotice(conversationId, message, threadId);
+      return;
+    }
     lastClientMessageId = chatState.appendBotMessage(conversationId, message, threadId, opts?.failure);
   };
 

@@ -53,7 +53,10 @@ export type ChatEvent =
   | { type: "dev_run_event"; conversationId: string; runId: string; threadId?: string; event: DevRunEvent }
   /** A refusal or failure shown once and never stored (a wiki thread's
    *  Discuss refusal: `no-agent`, egress, busy). */
-  | { type: "transient_error"; conversationId: string; threadId?: string | null; message: string; reason?: string };
+  | { type: "transient_error"; conversationId: string; threadId?: string | null; message: string; reason?: string }
+  /** One line about what a turn stored (`src/utils/chat-notice.ts`). It can arrive in the middle of the
+   *  next turn, so it is no bot message: it ends nothing, and is kept only by the open page. */
+  | { type: "notice"; conversationId: string; threadId?: string | null; text: string; timestamp: number };
 
 type EventSubscriber = (event: ChatEvent) => void;
 
@@ -292,6 +295,12 @@ export class ChatState {
   /** Broadcast an error that is shown once and stored nowhere (ephemeral). */
   publishTransientError(conversationId: string, message: string, threadId?: string | null, reason?: string): void {
     this.publish({ type: "transient_error", conversationId, message, threadId, ...(reason ? { reason } : {}) });
+  }
+
+  /** Broadcast a line about what a turn stored, as HTML from `formatNotice` (ephemeral). */
+  publishNotice(conversationId: string, text: string, threadId?: string | null): void {
+    if (threadId && this.deletedThreads.has(threadId.toLowerCase())) return;
+    this.publish({ type: "notice", conversationId, threadId: threadId ?? null, text, timestamp: Date.now() });
   }
 
   /** Signal subscribers to clear any streaming bubble (e.g. when tool calls start) */

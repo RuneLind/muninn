@@ -11,7 +11,8 @@ import {
   enableTask,
   deleteTask,
   computeNextRun,
-  updateTaskPrompt,
+  updateScheduledTask,
+  findSimilarTask,
 } from "./scheduled-tasks.ts";
 import { remindersReach } from "../utils/chat-notice.ts";
 import { getDb } from "./client.ts";
@@ -209,9 +210,37 @@ describe("remindersReach", () => {
   });
 });
 
-test("updateTaskPrompt returns the updated row, or null when there is none", async () => {
-  const id = await saveScheduledTask(makeScheduledTask({ title: "Ferns" }));
-  expect(await updateTaskPrompt(id, "Two cups")).toMatchObject({ id, title: "Ferns", prompt: "Two cups" });
-  await deleteTask(id);
-  expect(await updateTaskPrompt(id, "One cup")).toBeNull();
+describe("updateScheduledTask", () => {
+  test("returns the updated row, or null when there is none", async () => {
+    const id = await saveScheduledTask(makeScheduledTask({ title: "Ferns" }));
+    expect(await updateScheduledTask(id, { prompt: "Two cups" })).toMatchObject({ id, title: "Ferns", prompt: "Two cups" });
+    await deleteTask(id);
+    expect(await updateScheduledTask(id, { prompt: "One cup" })).toBeNull();
+    expect(await updateScheduledTask(id, { timezone: "Asia/Tokyo" })).toBeNull();
+  });
+
+  test("a new time zone moves the next run to that zone's clock, an instruction alone does not", async () => {
+    const id = await saveScheduledTask(makeScheduledTask({ scheduleHour: 8, scheduleMinute: 15 }));
+    const clockIn = (zone: string, ms: number | null) => new Date(ms!).toLocaleTimeString("en-GB", { timeZone: zone, hour: "2-digit", minute: "2-digit" });
+    const before = (await getScheduledTasksForUser(makeScheduledTask().userId))[0]!;
+    expect(clockIn("Europe/Oslo", before.nextRunAt)).toBe("08:15");
+    expect((await updateScheduledTask(id, { prompt: "x" }))!.nextRunAt).toBe(before.nextRunAt);
+    const after = (await updateScheduledTask(id, { timezone: "Asia/Tokyo" }))!;
+    expect(after.timezone).toBe("Asia/Tokyo");
+    expect(clockIn("Asia/Tokyo", after.nextRunAt)).toBe("08:15");
+  });
+});
+
+test("findSimilarTask sees only rows with the same reminder reach", async () => {
+  const at = { botName: "bot1", title: "Ferns", taskType: "reminder" as const };
+  const find = (platform?: "telegram" | "web" | "slack_dm") => findSimilarTask(makeScheduledTask().userId, "bot1", "ferns", "reminder", platform);
+  const web = await saveScheduledTask({ ...makeScheduledTask(at), platform: "web" });
+  expect(await find("telegram")).toBeNull();
+  expect(await find()).toBeNull();
+  expect((await find("slack_dm"))!.id).toBe(web);
+  const telegram = await saveScheduledTask({ ...makeScheduledTask(at), platform: "telegram" });
+  expect((await find("telegram"))!.id).toBe(telegram);
+  expect((await find("web"))!.id).toBe(web);
+  await getDb()`UPDATE scheduled_tasks SET platform = NULL WHERE id = ${telegram}`;
+  expect((await find("telegram"))!.id).toBe(telegram);
 });

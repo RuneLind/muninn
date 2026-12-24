@@ -18,6 +18,8 @@ interface DetectionInput {
   assistantResponse: string;
   sourceMessageId?: string;
   platform?: Platform;
+  /** Others than the user read the chat. */
+  sharedChat?: boolean;
   connector?: ConnectorType;
   haikuBackend?: HaikuBackend;
   /** Tells the user in chat that a goal was saved where no reminder reaches it. */
@@ -104,7 +106,8 @@ async function doGoalExtraction(input: DetectionInput, traceContext?: TraceConte
 
         log.info("Goal detected: \"{title}\" (id: {goalId})", { botName: input.botName, title: result.title, goalId });
         tracer?.finish("ok", { action: "new", title: result.title });
-        if (!remindersReach(input.platform)) {
+        // Goals have no gate, so in a shared chat a passing remark would get a line everyone reads.
+        if (!input.sharedChat && !remindersReach(input.platform)) {
           await input.notify?.(["Goal saved: ", ...titleLiteral(result.title), ".", NO_REMINDERS]);
         }
         return;

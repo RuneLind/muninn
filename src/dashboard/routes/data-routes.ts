@@ -24,6 +24,7 @@ import { SOURCE_HEALTH_KEY } from "../../watchers/source-health.ts";
 import { RUN_HEALTH_KEY, mergeHealthChips } from "../../watchers/run-health.ts";
 import { getScheduledTaskById } from "../../db/scheduled-tasks.ts";
 import { updateScheduledTask } from "../../db/scheduled-tasks.ts";
+import { isTimeZone } from "../../scheduler/schedule-target.ts";
 import { getActivityForJob } from "../../db/activity.ts";
 import { runScheduledTasksFromList } from "../../scheduler/task-executor.ts";
 import { getSchedulerContext } from "../../scheduler/runner.ts";
@@ -422,7 +423,11 @@ export function registerDataRoutes(app: Hono): void {
         scheduleIntervalMs?: number | null;
         enabled?: boolean;
         prompt?: string | null;
+        timezone?: string;
       }>();
+      if (body.timezone !== undefined && !isTimeZone(body.timezone)) {
+        return c.json({ error: "timezone must be an IANA time zone" }, 400);
+      }
       if (body.scheduleHour !== undefined && (!Number.isFinite(body.scheduleHour) || body.scheduleHour < 0 || body.scheduleHour > 23)) {
         return c.json({ error: "scheduleHour must be 0-23" }, 400);
       }

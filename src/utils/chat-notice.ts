@@ -14,6 +14,12 @@ export function remindersReach(platform: Platform | null | undefined): boolean {
   return platform == null || platform === "telegram";
 }
 
+/** Whether others than the user read the chat. `group` is what the handler knows and the platform does not say:
+ *  a Telegram group. An unknown Slack chat counts as shared. */
+export function isSharedChat(platform: Platform, group = false): boolean {
+  return group || platform === "slack_channel" || platform === "slack_unknown";
+}
+
 export const NO_REMINDERS = " No reminder will be sent for it, because reminders only go out on Telegram.";
 
 /** `text` on one line as a literal, cut at `max` characters with the cut told, so the line fits one message. */

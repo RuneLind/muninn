@@ -19,7 +19,7 @@ import { attachToolSpans } from "./tool-spans.ts";
 import { logRequestTiming } from "./timing-log.ts";
 import { handleProcessError } from "./process-error.ts";
 import { ShownText } from "./shown-text.ts";
-import type { Notify } from "../utils/chat-notice.ts";
+import { isSharedChat, type Notify } from "../utils/chat-notice.ts";
 import { pushActiveTurn, popActiveTurn, runInActiveTurn } from "../hivemind/active-turn.ts";
 
 // Re-export extractChannelPosts so existing consumers don't break
@@ -49,13 +49,17 @@ export interface ProcessMessageParams {
   botConfig: BotConfig;
   config: Config;
   /** Send formatted response to the user. `failure` marks the sentence of a
-   *  failed turn, which a caller that builds model context must leave out. */
-  say: (message: string, opts?: { failure?: boolean }) => Promise<void>;
+   *  failed turn, which a caller that builds model context must leave out.
+   *  `notice` marks a line about what was stored, sent once the turn is over:
+   *  it is no answer and ends no turn. */
+  say: (message: string, opts?: { failure?: boolean; notice?: boolean }) => Promise<void>;
   /** The raw error of a failed turn, for a caller that reports to an operator
    *  (the benchmarks). Never show it to a user. */
   onError?: (error: unknown) => void;
   /** Show typing/thinking status (Slack setStatus, etc.) */
   setStatus?: (status: string) => Promise<void>;
+  /** A Telegram group: others than the user read the chat, which `platform` does not say. */
+  groupChat?: boolean;
   /** Post a message to a named channel (Slack cross-channel posting) */
   postToChannel?: (channel: string, message: string) => Promise<void>;
   /** Channel name/context for the current conversation */
@@ -197,7 +201,7 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
   const notify: Notify = async (notice) => {
     await turnOver.promise;
     try {
-      await say(formatNotice(notice, platform));
+      await say(formatNotice(notice, platform), { notice: true });
     } catch (err) {
       log.warn("Failed to send a notice: {error}", { ...props, error: err instanceof Error ? err.message : String(err) });
     }
@@ -305,6 +309,7 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
           userId, botName: botConfig.name,
           userMessage: text, assistantResponse: result.result,
           sourceMessageId: messageId, platform,
+          sharedChat: isSharedChat(platform, params.groupChat),
           connector: botConfig.connector,
           haikuBackend: botConfig.haikuBackend,
           notify,

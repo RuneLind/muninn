@@ -27,6 +27,8 @@ interface HaikuExtractionOptions<T> {
   log: Logger;
   /** Optional trace context for parent span linking */
   traceContext?: TraceContext;
+  /** Reads the raw reply in place of `extractJson`. A throw is a parse failure. */
+  parse?: (raw: string) => T;
   /** Called with parsed result; return tracer finish attributes or void */
   onResult: (result: T, tracer?: Tracer) => Promise<void>;
 }
@@ -127,7 +129,7 @@ async function doExtract<T>(opts: HaikuExtractionOptions<T>): Promise<void> {
 
     let result: T;
     try {
-      result = extractJson<T>(haiku.result);
+      result = opts.parse ? opts.parse(haiku.result) : extractJson<T>(haiku.result);
     } catch {
       opts.log.error(`${opts.spanName}: failed to parse result: {raw}`, {
         botName: opts.botName,

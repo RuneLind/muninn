@@ -170,6 +170,7 @@
       "src/plans/",
       "src/scheduler/retention-cleanup.test.ts",
       "src/scheduler/schedule-notice.test.ts",
+      "src/scheduler/schedule-target.test.ts",
       "src/config-vertex.test.ts",
       "src/ai/knowledge-api-client.test.ts",
       "src/core/topic-commands.test.ts",

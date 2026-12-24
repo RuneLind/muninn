@@ -88,7 +88,6 @@ mock.module("../db/scheduled-tasks.ts", () => ({
   enableTask: mock(() => Promise.resolve()),
   deleteTask: mock(() => Promise.resolve()),
   findSimilarTask: mock(() => Promise.resolve(null)),
-  updateTaskPrompt: mock(() => Promise.resolve()),
   computeNextRun: mock(() => new Date()),
 }));
 

@@ -621,7 +621,7 @@ export function inspectorPanelScript(): string {
       '<div class="ins-section">'
         + '<div class="ins-section-title ins-section-title-row">'
           + '<span>Memories</span>'
-          + '<label class="ins-skip-extractions" title="When on, this thread will not run memory_extraction, goal_detection, or schedule_detection — useful for testing without polluting personal memory.">'
+          + '<label class="ins-skip-extractions" title="When on, this thread will not run memory_extraction, goal_detection, schedule_gate, or schedule_detection — useful for testing without polluting personal memory.">'
             + '<input type="checkbox" id="skipExtractionsCheckbox">'
             + '<span>Skip extractions</span>'
           + '</label>'

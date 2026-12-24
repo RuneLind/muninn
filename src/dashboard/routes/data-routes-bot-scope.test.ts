@@ -33,6 +33,7 @@ const taskCalls: Array<[string, string | undefined]> = [];
 // the header for why it can't protect other files. Importing the real modules is
 // safe: `getDb()` is called inside the functions, not at module load.
 const realGoals = await import("../../db/goals.ts");
+const taskUpdates: object[] = [];
 const realTasks = await import("../../db/scheduled-tasks.ts");
 
 mock.module("../../db/goals.ts", () => ({
@@ -47,6 +48,10 @@ mock.module("../../db/scheduled-tasks.ts", () => ({
   getScheduledTasksForUser: async (userId: string, botName?: string) => {
     taskCalls.push([userId, botName]);
     return [];
+  },
+  updateScheduledTask: async (id: string, data: object) => {
+    taskUpdates.push(data);
+    return { id };
   },
 }));
 
@@ -141,4 +146,12 @@ test("a readonly instance still triggers non-wiki watchers", async () => {
   const res = await app().request(`/api/watchers/${WATCHER_ID}/trigger`, { method: "POST" });
   expect(res.status).toBe(200);
   expect(forcedWatcherIds).toEqual([WATCHER_ID]);
+});
+
+test("PUT /api/tasks/:id refuses a time zone nothing can compute a run in, and passes a real one on", async () => {
+  const put = (timezone: unknown) => app().request("/api/tasks/00000000-0000-4000-8000-000000000001", { method: "PUT", body: JSON.stringify({ timezone }) });
+  for (const zone of ["Mars/Base", "", null, 3]) expect((await put(zone)).status).toBe(400);
+  expect(taskUpdates).toEqual([]);
+  expect((await put("Asia/Tokyo")).status).toBe(200);
+  expect(taskUpdates).toEqual([{ timezone: "Asia/Tokyo" }]);
 });

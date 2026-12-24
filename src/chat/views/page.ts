@@ -9,6 +9,7 @@ import { webFormatClientScript } from "./components/web-format-client.ts";
 import { inspectorPanelScript } from "./components/inspector-panel.ts";
 import { inspectorPanelClientScript } from "./components/inspector-panel-client.ts";
 import { streamingUiScript } from "./components/streaming-ui.ts";
+import { chatNoticeScript } from "./components/chat-notice-ui.ts";
 import { jiraEntryScript } from "./components/jira-entry.ts";
 import { jiraEntryClientScript } from "./components/jira-entry-client.ts";
 import { jiraCardScript } from "./components/jira-card.ts";
@@ -955,6 +956,11 @@ const CHAT_SCRIPT = `
       return;
     }
 
+    if (event.type === 'notice') {
+      receiveNotice(event);
+      return;
+    }
+
     if (event.type === 'text_delta') {
       if (event.conversationId !== activeConvId) return;
       var deltaThread = event.threadId || null;
@@ -1426,9 +1432,12 @@ const CHAT_SCRIPT = `
       if (isWikiThread(threadId) && wikiReadSaysClosed(threadId, data.wikiPage)) { selectThread(threadId); return; }
       // A wiki thread's page bar, before the replay: a chip reads the page it names.
       if (isWikiThread(threadId)) renderWikiBar(threadId, data.wikiPage || null, true, readStamp);
+      var drawNotices = noticeReplay(threadId);
       for (var i = 0; i < msgs.length; i++) {
+        drawNotices(msgs[i].timestamp);
         appendMessage(msgs[i], conv ? conv.type : 'web', false);
       }
+      drawNotices();
       if (isWikiThread(threadId)) applyWikiTurns(threadId, msgs);
       if (msgs.length === 0) showWelcome(threadId);
       // Phase 5: after replaying history, render the research affordance off

@@ -17,6 +17,7 @@ const started: string[] = [];
 let root: "ok" | "error" | null = null;
 const rootErrors: string[] = [];
 const replies: string[] = [];
+const groupChats: (boolean | undefined)[] = [];
 const activity: { type: string; text: string }[] = [];
 const logged: { level: string; message: string; props: Record<string, unknown> }[] = [];
 
@@ -50,7 +51,10 @@ mock.module("../tracing/index.ts", () => ({ Tracer: FakeTracer }));
 mock.module("../voice/stt.ts", () => ({ transcribeVoice: () => sttImpl() }));
 mock.module("../voice/tts.ts", () => ({ synthesizeVoice: () => ttsImpl() }));
 mock.module("../core/message-processor.ts", () => ({
-  processMessage: async () => ({ responseText: "reply", inputTokens: 1, outputTokens: 1 }),
+  processMessage: async (p: { groupChat?: boolean }) => {
+    groupChats.push(p.groupChat);
+    return { responseText: "reply", inputTokens: 1, outputTokens: 1 };
+  },
 }));
 mock.module("../db/threads.ts", () => ({ getActiveThreadId: async () => null }));
 mock.module("../db/messages.ts", () => ({ setTelegramMessageId: async () => {} }));
@@ -163,3 +167,9 @@ for (const step of ["getFile", "fetch", "arrayBuffer"] as const) {
     expect(activity).toEqual([{ type: "error", text: `[Voice] Download failed: ${message}` }]);
   });
 }
+
+test.each([["group", true], ["private", false], [undefined, true]])("a voice message in a chat of type %s is read by others: %p", async (type, shared) => {
+  groupChats.length = 0;
+  await handler({ ...ctx(), chat: { id: 1, type } } as never);
+  expect(groupChats).toEqual([shared]);
+});

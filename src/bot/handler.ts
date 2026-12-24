@@ -79,6 +79,7 @@ export function createMessageHandler(config: Config, botConfig: BotConfig) {
         username,
         userIdentity,
         platform: "telegram",
+        groupChat: ctx.chat?.type !== "private",
         botConfig,
         config,
         say,
