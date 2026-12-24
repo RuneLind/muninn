@@ -500,7 +500,7 @@ describe("a table with ticks and prices the reader does not add up", () => {
     expect(why(H, SPADE, "| Total | $17 | $17 | $0 |")).toBe("Row «Total» has «$17» under an answer: write only a ✓ there, with no link and not struck, or leave the cell empty");
   });
   test("a total that is not what the rows add up to: both numbers, and no advice to copy one", () => {
-    const REST = "Find out why before you change a number: one of them is wrong, or a price is not for the whole row (it is for one piece or one hour, or the row includes another one)";
+    const REST = "Find out why before you change a number. If an answer builds one row or the other, no sum fits: leave the table as it is. If a price is for one piece or one hour, or a row includes another, write what the row costs alone. If tax is only in the total, give it a row. A discount or a rounded total does not add up";
     expect(why(H, "| Spade | $17–20 | ✓ | |", "| Rake | ~$24 | | ✓ |", T("$41"))).toBe(`The total «Total» says $41, but the rows above it add up to ~$41–44. ${REST}`);
     expect(why(H, "| Spade | 900,50 kr | ✓ | |", "| Rake | 1 200 kr | | ✓ |", "| **I alt** | 2 000 kr | | |")).toBe(`The total «I alt» says 2 000 kr, but the rows above it add up to 2 100,50 kr. ${REST}`);
   });

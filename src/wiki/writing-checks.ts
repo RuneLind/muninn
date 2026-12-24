@@ -234,7 +234,7 @@ function faultWords(f: PackageFault): string {
     case "column-name":
       return "The column with money is not named as the price: call it `Price` or `Pris`, that word alone, with the whole price of the row in it";
     case "sum":
-      return `The total «${f.row}» says ${f.cell}, but the rows above it add up to ${plain(f.adds!)}. Find out why before you change a number: one of them is wrong, or a price is not for the whole row (it is for one piece or one hour, or the row includes another one)`;
+      return `The total «${f.row}» says ${f.cell}, but the rows above it add up to ${plain(f.adds!)}. Find out why before you change a number. If an answer builds one row or the other, no sum fits: leave the table as it is. If a price is for one piece or one hour, or a row includes another, write what the row costs alone. If tax is only in the total, give it a row. A discount or a rounded total does not add up`;
     default:
       return `In the column «${f.heads[0]}», row «${f.row}» ${CELL_WORDS[f.why]}: ${f.cell || "the cell is empty"}`;
   }
