@@ -205,4 +205,18 @@ describe("a sweep with failed GitHub lookups", () => {
     expect(text).toContain("- example/app#310: named by the page, lookup failed to answer, state unknown");
     expect(text).not.toContain("(nothing behind)");
   });
+
+  test("the Discuss facts write out what was not checked and what release is not known, also with no verdict undecided", async () => {
+    const rel = "plans/new-release.mdx";
+    const off = { jiraOn: false, prodClaimOn: false, lineBehindOn: false, today: "2026-12-20" };
+    const facts = async (lost: Failure[]) => {
+      const s = await sweep(printed({ [rel]: lost }, lost));
+      return statusFactsText({ wiki: "w", relPath: rel, title: "New release", text: PAGES[rel]!, result: s.result, ctx: off, runOff: null, prGrammar: { owner: "example", aliases: { app: "app" }, noProd: [] } });
+    };
+    const release: Failure = { id: "example/app#23", failure: "release list for example/app failed" };
+    const releaseWords = "the release lookup of app#23 failed, so whether it is in prod is not known.";
+    expect(await facts([release])).toContain(`the Status tab does not say nothing is behind:\nNot known: ${releaseWords}\n`);
+    expect(await facts([named, release])).toContain(`Not known: the lookup of app#21 failed, so its state is not known; ${releaseWords}\n`);
+    expect(await facts([])).not.toContain("Not known:");
+  });
 });

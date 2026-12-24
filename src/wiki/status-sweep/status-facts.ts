@@ -20,7 +20,7 @@ import { statusDayOfPage } from "./status-day.ts";
 import { lookupKind, notCheckedPrs, onePerPr, rowLookupFailures, runLookupFailures, type LookupFailure, type LookupKind } from "./lookup-failures.ts";
 import { nothingBehind } from "./nothing-behind.ts";
 import { jiraSnapshotOf, statusRow, sweptAtOf, sweptRowFor, type StatusRow } from "./status-row.ts";
-import type { CurrentHalf, VerdictContext } from "./verdicts.ts";
+import { failedWords, type CurrentHalf, type VerdictContext } from "./verdicts.ts";
 
 /** Does the wiki declare a Jira project? The Jira verdicts read only there. */
 export function wikiHasJira(index: Pick<WikiIndex, "readerConfig"> | null): boolean {
@@ -231,6 +231,8 @@ function rowText(r: StatusRow, sweptAt: string | null, snapshotAt: string | null
   } else if (nothingBehind(r)) out.push("Verdicts: none (nothing behind).");
   // The tab's chip rule: an undecided verdict or a changed page/note is not «nothing behind».
   else out.push("Verdicts: none decided, but the Status tab does not say nothing is behind:");
+  const failed = failedWords(r.notChecked, r.releaseUnknown);
+  if (failed) out.push(`Not known: ${clean(failed, 600)}.`);
   if (r.unknown.length) {
     out.push("Undecided (a fact the verdict needs is missing):");
     for (const v of r.unknown) out.push(`- ${v.label}: ${clean(v.reason, 300)}`);

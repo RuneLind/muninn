@@ -7,6 +7,7 @@
 import { describe, expect, test } from "bun:test";
 import path from "node:path";
 import { setFrontmatterScalar } from "../../plans/frontmatter.ts";
+import { prMentions } from "../live-facts.ts";
 import { nothingBehind } from "./nothing-behind.ts";
 import { contentHash, decodedStatusNote } from "./page-hash.ts";
 import { jiraCommentText, sortStatusRows, statusRow, sweptJira, sweptPrs, sweptRowFor, type StatusRow } from "./status-row.ts";
@@ -114,8 +115,8 @@ describe("rule U: a failed PR lookup leaves no «no» it could have changed", ()
       const r = { ...failed(row("escaped-note"), "example/app#50"), status_note: note };
       return unknownIds(r, asSwept(r), { ...KODE, prGrammar: grammar }).includes("prod-claim");
     };
-    const mine = ["example/app#50 er i prod", "Example/App#50", "app#50", "app #50", "web #50", "web#50", "https://github.com/example/app/pull/50 er i prod", "#50 er i prod", "PR #50", "PR#50", "merget #50", "lib #50 og app #50", "lib #50, #50"];
-    const others = ["example/lib#50 er i prod", "other/app#50", "lib #50", "lib#50", "ext #50", "my-lib #50", "tool#50", "https://github.com/example/lib/pull/50", "lib PR #50", "app #5", "#500"];
+    const mine = ["example/app#50 er i prod", "Example/App#50", "app#50", "app #50", "web #50", "web#50", "https://github.com/example/app/pull/50 er i prod", "#50 er i prod", "PR #50", "PR#50", "merget #50", "lib #50 og app #50", "lib #50, #50", "tool#50"];
+    const others = ["example/lib#50 er i prod", "other/app#50", "lib #50", "lib#50", "ext #50", "my-lib #50", "https://github.com/example/lib/pull/50", "lib PR #50", "app #5", "#500"];
     expect(mine.filter((n) => !names(n))).toEqual([]);
     expect(others.filter((n) => names(n))).toEqual([]);
     // A one-digit short form is past the reader's pattern; its alias still says which repo.
@@ -124,8 +125,67 @@ describe("rule U: a failed PR lookup leaves no «no» it could have changed", ()
       return unknownIds(r, asSwept(r), { ...KODE, prGrammar }).includes("prod-claim");
     };
     expect(["web #5", "app #5", "lib #5", "ext #5"].map(five)).toEqual([true, true, false, false]);
-    // With no grammar the owner-qualified, glued and hyphenated forms still say which repo.
-    expect(["example/lib#50", "lib#50", "my-lib #50", "app #50", "my-app#50"].map((n) => names(n, null))).toEqual([false, false, false, true, false]);
+    // With no grammar the owner-qualified and hyphenated forms still say which repo; the sweep's own aliases are not known here.
+    expect(["example/lib#50", "my-lib #50", "my-app#50", "app #50", "lib#50"].map((n) => names(n, null))).toEqual([false, false, false, true, true]);
+    const own = { ...failed(row("escaped-note"), "example/my-app#50"), status_note: "my-app #50 er i prod" };
+    expect(unknownIds(own)).toContain("prod-claim");
+  });
+
+  test("Prod claim: only a word the sweep reads as a repo makes a «#n» another repo's", () => {
+    const prGrammar = { owner: "example", aliases: { app: "app", web: "app", lib: "lib" }, noProd: [] };
+    /** Note → is the claim unknown, and does the sweep's reader find app#150 in it. */
+    const TABLE: [string, boolean, boolean][] = [
+      ["#150", true, true],
+      ["(#150)", true, true],
+      ["PR #150", true, true],
+      ["PR-en #150", true, true],
+      ["PR-ene #149 og #150", true, true],
+      ["PR-lib #150", true, true],
+      ["TEST-9 #150", true, true],
+      ["nr.#150", true, true],
+      ["tool #150", true, true],
+      ["app#150", true, true],
+      ["app #150", true, true],
+      ["app PR #150", true, true],
+      ["web#150", true, true],
+      ["web #150", true, true],
+      ["lib #149 og #150", true, true],
+      ["https://github.com/example/app/pull/150", true, true],
+      // The sweep reads no PR in these, so nothing says whose they are.
+      ["PR#150", true, false],
+      ["TEST-9#150", true, false],
+      ["tool#150", true, false],
+      ["lib#150", false, false],
+      ["lib #150", false, false],
+      ["lib PR #150", false, false],
+      ["my-lib #150", false, false],
+      ["my-lib#150", false, false],
+      ["owner/lib#150", false, false],
+      ["owner/app#150", false, false],
+      ["https://github.com/example/lib/pull/150", false, false],
+      ["#1500", false, false],
+    ];
+    const got = TABLE.map(([note]) => {
+      const r = { ...failed(row("escaped-note"), "example/app#150"), status_note: `${note} er i prod` };
+      const unknown = unknownIds(r, asSwept(r), { ...KODE, prGrammar }).includes("prod-claim");
+      return [note, unknown, prMentions(`${note} er i prod`, prGrammar, "app").some((m) => m.id === "example/app#150")];
+    });
+    expect(got).toEqual(TABLE);
+  });
+
+  test("Prod claim: a release lookup that failed after the row could tell leaves the claim as it is", () => {
+    const claim = (state: string, inProd: boolean | null) => {
+      const r: Row = { ...failed(read(null), "example/app#50", "compare abc...1.0 in example/app failed"), status_note: "app #50 er i prod" };
+      r.prs = [{ repo: "example/app", number: 50, state, mergedAt: state === "MERGED" ? "2026-10-01T10:00:00Z" : null, title: "Fifty", inProd }];
+      return unknownIds(r).includes("prod-claim");
+    };
+    expect([claim("MERGED", true), claim("MERGED", false), claim("OPEN", null), claim("CLOSED", null), claim("MERGED", null)]).toEqual([false, false, false, false, true]);
+  });
+
+  test("Facts moved is unknown on a page with no status_date, also when the sweep's day is known", () => {
+    const r = { ...failed(row("escaped-note"), "example/app#50"), jira: [] };
+    const v = planVerdicts(r, { ...asSwept(r), statusDate: null }, { ...MIMIR, sweptAt: "2026-12-11 05:00" });
+    expect(v.unknown.find((u) => u.id === "facts-moved")?.reason).toBe("the lookup of app#50 failed, so its state is not known");
   });
 });
 

@@ -75,8 +75,9 @@
  * yes. The PR's own lookup failed: «Facts moved», unless `status_date` is the sweep's day or later
  * (no merge the sweep could have seen is after it); «Jira is behind» with an own key not done; «A
  * line is behind» where it is on. The PR was read but its release lookup failed: «A line is behind»
- * where it is on and the row holds the PR; the first two read no release state. Either: «Prod claim
- * to check» where it is on and the swept note names the PR ({@link noteNamesPr}). Whatever is on,
+ * where it is on and the row holds the PR; the first two read no release state. A PR whose row
+ * tells whether it is in prod is no failed release lookup ({@link releaseUnknownPrs}). Either: «Prod
+ * claim to check» where it is on and the swept note can name the PR ({@link noteNamesPr}). Whatever is on,
  * Quiet is never yes on such a row, nor does it read «nothing behind».
  *
  * Rule D, the current `status_date` (`statusDayOfPage`, `status-day.ts`: which
@@ -84,8 +85,8 @@
  */
 
 import { prMentions } from "../live-facts.ts";
-import type { PrGrammar } from "../pr-grammar.ts";
-import { lookupKind, notCheckedPrs, releaseUnknownPrs, rowLookupFailures } from "./lookup-failures.ts";
+import { qualifyRepo, type PrGrammar } from "../pr-grammar.ts";
+import { notCheckedPrs, releaseUnknownPrs } from "./lookup-failures.ts";
 import { CLOSABLE_PLAN_STATUSES } from "./open-statuses.ts";
 
 export const VERDICT_IDS = ["close-plan", "jira-done", "line-behind", "prod-claim", "jira-behind", "facts-moved", "pr-not-on-page", "quiet"] as const;
@@ -402,7 +403,7 @@ function quiet(cur: CurrentHalf, ctx: VerdictContext, others: ReadonlyMap<Verdic
 }
 
 /** The failed lookups in words, or null when there is none. */
-function failedWords(notChecked: readonly string[], releaseUnknown: readonly string[]): string | null {
+export function failedWords(notChecked: readonly string[], releaseUnknown: readonly string[]): string | null {
   const shown = (ids: readonly string[]) => ids.slice(0, 3).map(shortPrId).join(", ") + (ids.length > 3 ? ` and ${ids.length - 3} more` : "");
   const one = notChecked.length === 1;
   const parts = [
@@ -413,22 +414,21 @@ function failedWords(notChecked: readonly string[], releaseUnknown: readonly str
 }
 
 /**
- * Does the status note name PR `id` (`owner/repo#n`)? A reference the sweep's reader (`prMentions`)
- * resolves names its own PR only. Of the numbers it leaves, one written with a repo (`lib#7`,
- * `my-lib #7`, an alias) names that repo's, and a bare `#7` any repo's. An unhyphenated word a space
- * before `#7` is a repo only as an alias, as the sweep reads it.
+ * Can the status note name PR `id` (`owner/repo#n`)? Every number `n` in it can, unless it is written
+ * with another repo as the sweep's reader (`prRefs`) reads one: a pull URL, `owner/repo#n`, or before
+ * `#n` an alias or a lowercase hyphenated name. Any other word (`PR-en`, `TEST-9`, `nr.`) names no
+ * repo. Short forms are read here, not by `prMentions`: that one skips a one-digit `lib #7`.
  */
 function noteNamesPr(note: string, id: string, grammar: PrGrammar | null): boolean {
   const [repo, n] = id.toLowerCase().split("#") as [string, string];
-  const read = prMentions(note, grammar, null);
+  const read = prMentions(note, null, null);
   if (read.some((m) => m.id.toLowerCase() === id.toLowerCase())) return true;
-  for (const m of note.matchAll(/(?:([A-Za-z][\w.-]*)(\s?))?(?:#|\/pull\/)(\d+)/g)) {
+  for (const m of note.matchAll(/(?:(?<![\w/.-])([a-z]\w*(?:-\w+)*)\s?(?:PR\s)?)?(?:#|\/pull\/)(\d+)/g)) {
     const end = m.index + m[0].length;
-    if (m[3] !== n || read.some((r) => r.start < end && r.end > m.index)) continue;
+    if (m[2] !== n || read.some((r) => r.start < end && r.end >= end)) continue;
     const word = m[1] ?? "";
-    const alias = grammar && Object.hasOwn(grammar.aliases, word) ? grammar.aliases[word]! : null;
-    const named = alias ?? ((!m[2] || word.includes("-")) && !/^pr$/i.test(word) ? word : "");
-    if (!named || (named.includes("/") ? repo : repo.split("/").pop()) === named.toLowerCase()) return true;
+    const named = grammar && Object.hasOwn(grammar.aliases, word) ? grammar.aliases[word]! : word.includes("-") ? word : null;
+    if (!named || qualifyRepo(grammar?.owner ?? repo.split("/")[0]!, named)!.toLowerCase() === repo) return true;
   }
   return false;
 }
@@ -437,9 +437,9 @@ function noteNamesPr(note: string, id: string, grammar: PrGrammar | null): boole
 function uncheckedNo(id: VerdictId, { swept, cur, ctx }: DecideInput, notChecked: readonly string[], releaseUnknown: readonly string[]): Decision | null {
   if (id === "prod-claim") {
     const note = str(swept.status_note) ?? "";
-    const claimed = rowLookupFailures(swept).filter((f) => lookupKind(f.failure) !== "not-found" && noteNamesPr(note, f.id, ctx.prGrammar ?? null));
+    const claimed = [...notChecked, ...releaseUnknown].filter((p) => noteNamesPr(note, p, ctx.prGrammar ?? null));
     if (!claimed.length) return null;
-    return { kind: "unknown", reason: `the status note names ${claimed.map((f) => shortPrId(f.id)).join(", ")}, whose lookup failed` };
+    return { kind: "unknown", reason: `the status note names ${claimed.map(shortPrId).join(", ")}, whose lookup failed` };
   }
   let reason: string | null = null;
   if (id === "line-behind") {
