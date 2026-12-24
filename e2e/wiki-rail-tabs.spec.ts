@@ -76,6 +76,10 @@ const NEXT = "e2e-rail-tabs-next";
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const NOW = Date.now();
+/** Noon of the local day after the one holding `ms`. */
+const nextNoon = (ms: number) => new Date(ms).setHours(36, 0, 0, 0);
+/** A start for a browser clock the test moves on by minutes: now, or the next local midnight when that is under 10 minutes away, so no day label changes between two reads. */
+const clearOfMidnight = (now = Date.now()) => Math.max(now, new Date(now + 10 * 60_000).setHours(0, 0, 0, 0));
 const TAB_KEY = (wiki: string) => `muninn.wiki.railTab.v1:${wiki}`;
 
 /** relPath, title, hours since its last change, effort, series. */
@@ -390,11 +394,14 @@ test.describe("Wiki rail: tabs", () => {
 
   test("Latest lists every page with day labels and effort chips; a chip opens its effort; Earlier holds the shelf", async ({ page }) => {
     await page.addInitScript(([k]) => localStorage.setItem(k as string, JSON.stringify(["closed:effort:gamma"])), [`muninn.wiki.folds.v1:${TABS}`] as const);
+    // The day labels count from the browser's clock, or the server's scan time when that is later. The newest page is an hour older than NOW,
+    // so on the real clock it is under «Today», or «Yesterday» in the hour after midnight. The day after it, it is always under «Yesterday».
+    await page.clock.setFixedTime(nextNoon(NOW - HOUR));
     await open(page);
     await tab(page, "latest").click();
     await expect(tab(page, "latest")).toHaveAttribute("aria-selected", "true");
     await expect(page.locator('#wikiList .wiki-list-item[data-section="latest"]')).toHaveCount(PAGES.length);
-    await expect(page.locator("#wikiList .wiki-list-day").first()).toHaveText("Today");
+    await expect(page.locator("#wikiList .wiki-list-day").first()).toHaveText("Yesterday");
     await expect(page.locator("#wikiCount")).toHaveText(`${PAGES.length} / ${PAGES.length}`);
     const chip = pageRow(page, "plans/gamma.md").locator("[data-rail-effort-jump]");
     await expect(chip).toHaveText("in Gamma work");
@@ -790,7 +797,8 @@ test.describe("Wiki rail: tabs", () => {
     });
 
     test("written, edited, broken and deleted on disk, it comes and goes at listing refreshes; the other chips and tabs never change", async ({ page }) => {
-      await page.clock.install();
+      // Four refreshes move the clock on by two minutes, and `others` holds Latest's day labels.
+      await page.clock.install({ time: clearOfMidnight() });
       await open(page, NEXT);
       const others = async () => {
         const out: string[] = [await tabRow(page).innerText()];
