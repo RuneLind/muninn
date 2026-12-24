@@ -471,6 +471,8 @@ describe("checkEmail coverage reporting", () => {
       [[search(undefined)], null],
       [[search(JSON.stringify({ _truncated: true, _originalBytes: 20_000, head: TWO_MAILS }))], null],
       [[search(TWO_MAILS), search("Found 12 messages")], null],
+      [[search(NO_MAILS), search("Found 12 messages")], null],
+      [[search(undefined), search("")], null],
     ];
     for (const [toolCalls, expected] of cases) {
       spawnScript = [{ toolCalls, result: "[]" }];

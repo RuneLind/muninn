@@ -540,8 +540,19 @@ Spawns Haiku with the bot's Gmail MCP tools. The prompt has structural parts (Gm
 The answer is model JSON, so `readMailAlerts` takes only the fields the prompt asks for and cleans them:
 
 - **Urgency** is trimmed and lower-cased. It is `low` or `medium` only when the whole phrase, without quotes, end punctuation and a trailing «priority», is one of the known ones (`LOW_PHRASES`, `MEDIUM_PHRASES`), or `low` when it is empty or missing. Everything else counts as `high` and is logged, also `medium-high` and `not important, but urgent`.
-- **An alert without a summary** shows its sender and subject instead. An item with none of the three is left out with a warning, and does not hold back the coverage as long as another item can be shown: the whole window would be offered again on every run.
-- **An answer that is JSON but not a list of alerts**, or a list in which no item can be shown (`[{"alerts":[…]}]`, other field names), is tried once more and then fails the run, so run health sees it and coverage stays where it was. An answer without JSON only logs a warning and covers nothing, unless it comes after such an answer: then the run fails.
+- **An alert without a summary** shows its sender and subject instead.
+- **What a run makes of the answer** (`readMailAlerts`, pinned cell by cell in `urgent-mail-once.test.ts`). «Covered» means that the watermark moves past the window. «Nothing found» means that every answered search of the run had no hits, so no mail can be lost.
+
+| Answer | Nothing found | Mail found, or the search output cannot be read |
+|---|---|---|
+| `[]`, or only blank copies of the prompt's template | healthy, covered | healthy, covered |
+| Words, or JSON too broken to parse | healthy, not covered, one call | the same |
+| JSON that is not a list, or a list in which no item can be read | healthy, covered | tried once more, then the run fails |
+| Alerts, also beside blank templates | sent, covered | sent, covered |
+| Alerts beside an item that cannot be read | sent, healthy, not covered | the same |
+| One that cannot be read, then words | (no second call) | the run fails |
+
+  A blank template has a `sender`, `subject` or `summary`, all empty, no id and no other content, and its urgency does not read as high. Everything else without a text in those three fields cannot be read: `1`, `{}`, `[{"alerts":[…]}]`, other field names, nulls only. While a mail beside others cannot be read, the window grows by one run's mail each time, up to the 24-hour ceiling (`EMAIL_MAX_LOOKBACK_MS`), until the mail reads well or is older than that. The mails already sent are not sent again, except an urgent one whose id the model garbles in a new way each time: it goes out on every one of those runs. A search that failed beside one that answered is not counted, for the coverage too.
 - **An id** the model left out, or one that a readable search did not return (`msg_id`, `unknown`), is replaced by one made from the model's id, the sender and the subject, or the summary when sender and subject are missing. An urgent mail's has `urgent` in it, so an ordinary mail does not hold it back. Two such urgent mails with the same model id (or none), sender and subject are one alert, and so are two such ordinary ones. When the search output cannot be read, the model's id is kept.
 - **The content hash** is recorded for every mail, because mails from one sender with short summaries share one and what it is for is the same mail offered again when the search did not return the model's id. It drops only a mail that is not urgent and whose id a readable search did not return (`idConfirmed === false`). When the search output cannot be read, or the mail has no id, the mail is kept, so with an unreadable search the same ordinary mail can be held twice. An urgent mail whose id the model garbles is normally sent once, twice when it arrived within the 5-minute overlap (`EMAIL_QUERY_OVERLAP_MS`), and once per run while the coverage write keeps failing. With one made-up id every time it is sent again only when the model also changed the sender or subject. A drop is logged at `info`, without mail text.
 
@@ -575,8 +586,8 @@ Who writes it, and when, is load-bearing — three review rounds landed here:
   `{failure, reached}`: `failure` drives the retry (unchanged), `reached` is the
   stricter question. They differ on the *unjudgeable* cases — `toolCalls`
   undefined, or no botDir to name the server from — where there is no evidence
-  the run broke and equally none that it worked. An unparseable answer is also
-  not coverage. Coverage rides out on `checkEmail`'s **return value**
+  the run broke and equally none that it worked. An unparseable answer, or an item
+  that cannot be read beside other alerts, is also not coverage. Coverage rides out on `checkEmail`'s **return value**
   (`WatcherCheckResult.coveredFrom`), never an out-param: as an optional out-param
   it could be dropped at either call hop with `tsc` clean and the suite green,
   leaving the whole feature inert.
@@ -657,7 +668,8 @@ spawn, which is exactly what a retry fixes: ~12.5% ⇒ ~1.6%.
   failure), or unparseable JSON from a run that did reach Gmail (the answer is real,
   only its formatting is wrong). A post-model `spawnHaiku` throw (e.g. a Postgres
   blip in `attachToolSpans`) IS retried — the result is discarded either way, so a
-  re-spawn is the only path to an answer.
+  re-spawn is the only path to an answer. So is JSON in which no item can be read, unless
+  the search found nothing (the table under «Email Watcher»).
 - **Attempt 1 is byte-identical to pre-retry**: full 60s timeout, run
   unconditionally, budget never consulted. The budget governs only the retry, so no
   config can shorten the one attempt that used to be the whole check.
@@ -695,7 +707,7 @@ spawn, which is exactly what a retry fixes: ~12.5% ⇒ ~1.6%.
   - `email-check ok: attempt=k/2 durationMs=… attemptTimeoutMs=… alerts=N` — logged
     only AFTER the parse succeeds, so `attempt=2` is a true rescue count. A run that
     reached Gmail and returned unparseable text is **not** counted as ok.
-  - `email-check unparseable: attempt=k/2 … raw=…` — reached Gmail, delivered nothing.
+  - `email-check unparseable: attempt=k/2 … raw=…` — reached Gmail; words or broken JSON.
   - `email-check failed: attempt=k/2 … reason=… | error=…` — predicate vs spawn throw.
   - `email-check budget-exhausted: attempt=k/2 remainingMs=… budgetMs=…` — `attempt`
     counts attempts actually MADE (so it reports `1` when the retry is refused),

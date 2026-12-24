@@ -21,16 +21,23 @@ let searched: string[] | null;
 let answer: unknown;
 /** The model's text for its next calls, as written; after them comes `answer`. */
 let replies: string[];
+/** What the searches of the next calls returned; after them comes `searched`. */
+let searches: (string[] | null)[];
+let calls: number;
 const executor = await import("../scheduler/executor.ts");
 mock.module("../scheduler/executor.ts", () => ({
   ...executor,
-  spawnHaiku: async () => ({
-    result: replies.shift() ?? JSON.stringify(answer), inputTokens: 1, outputTokens: 1, model: "m",
-    toolCalls: [{
-      name: "mcp__gmail__search_emails",
-      output: searched ? searched.map((id) => `ID: ${id}\nSubject: Invented\n`).join("\n") : "Found some messages",
-    }],
-  }),
+  spawnHaiku: async () => {
+    calls++;
+    const found = searches.length > 0 ? searches.shift()! : searched;
+    return {
+      result: replies.shift() ?? JSON.stringify(answer), inputTokens: 1, outputTokens: 1, model: "m",
+      toolCalls: [{
+        name: "mcp__gmail__search_emails",
+        output: found ? found.map((id) => `ID: ${id}\nSubject: Invented\n`).join("\n") : "Found some messages",
+      }],
+    };
+  },
 }));
 
 const { runWatchers, __resetCheckerGuardForTest } = await import("./runner.ts");
@@ -58,7 +65,7 @@ const api = {
 
 let id: string;
 beforeEach(async () => {
-  [sent, telegramDown, searched, answer, replies] = [[], false, [], [], []];
+  [sent, telegramDown, searched, answer, replies, searches, calls] = [[], false, [], [], [], [], 0];
   __resetCheckerGuardForTest();
   id = await saveWatcher({ ...makeWatcher({ userId: USER, botName: bot.name, name: "Harbour mail" }), type: "email" } as Parameters<typeof saveWatcher>[0]);
 });
@@ -75,7 +82,6 @@ async function run(mails: unknown[], search: string[] | null = (mails as Mail[])
   return (await getWatcherById(id))!;
 }
 const queue = async () => (await getDb()`SELECT alert_id FROM held_alerts ORDER BY id`).map((r) => r.alert_id as string);
-const failures = async () => (await getDb()`SELECT 1 FROM watcher_snapshots WHERE value::text LIKE '%not a list of alerts%'`).length;
 const health = async () => (await getDb()`SELECT value FROM watcher_snapshots WHERE key = 'run:health'`)[0]!.value["watcher:run"];
 const covered = async () => (await getDb()`SELECT last_success_at FROM watchers`)[0]!.last_success_at !== null;
 
@@ -166,10 +172,10 @@ describe("a mail whose id the search did not return", () => {
 describe("the urgency as the model wrote it", () => {
   test.each([
     ...["high", "High", " HIGH ", "HIGH ", "critical", "urgent", "høy", "now", 1, "0.9", "priority", "!", "medium-high", "medium to high", "normally high", "low to high",
-      "low|high", "not important, but urgent", "ikke viktig, men haster", "not urgent yet, critical tomorrow", "info: call before noon", "not priority urgent"].map((word) => [word, "sent"]),
+      "low|high", "low medium high", "not important, but urgent", "ikke viktig, men haster", "not urgent yet, critical tomorrow", "info: call before noon", "not priority urgent"].map((word) => [word, "sent"]),
     ...["low", "low.", "low priority", "lav", "Lavt", "info", "none.", "n/a", "not urgent", "NOT_URGENT", "Non-urgent!", "**low**", "'low'.", "\"Low\"", "* low *", "low_priority", "lav prioritet", "low  urgency",
-      "informational", "minor", "routine", "no", "nei", "ingen", "null", "not important", "ikke haster", "ikke viktig", 0, false, "", " ", null, undefined].map((word) => [word, "low"]),
-    ...["Medium", "medium-low", "middels", "moderat", "moderate", "normal", "Medium priority."].map((word) => [word, "medium"]),
+      "informational", "minor", "routine", "no", "nei", "ingen", "null", "not important", "ikke haster", "ikke viktig", "ikke hastende", "haster ikke", "ikke urgent", "lowest", "information", "informasjon", 0, false, "", " ", null, undefined].map((word) => [word, "low"]),
+    ...["Medium", "medium-low", "low medium", "middels", "moderat", "moderate", "normal", "Medium priority."].map((word) => [word, "medium"]),
   ])("%p is %s", async (urgency, route) => {
     await run([mail("m1", "a notice", urgency)]);
     const held = (await getDb()`SELECT urgency FROM held_alerts`).map((r) => r.urgency);
@@ -193,14 +199,76 @@ describe("the urgency as the model wrote it", () => {
     });
 });
 
-describe("an answer with a broken alert in it", () => {
-  test("an item with nothing to show is left out, the others go out, and the window is done", async () => {
-    const after = await run([null, "text", { id: "m0", urgency: "high" }, mail("m2", "call us now", "high")], ["m0", "m2"]);
-    expect(sent).toEqual([expect.stringContaining("call us now")]);
-    expect(after.lastNotifiedIds.filter((entry) => entry.startsWith("m"))).toEqual(["m2"]);
-    expect(await covered()).toBe(true);
+/** What the run did: how many alerts it sent, whether the window is done, and whether it counts as healthy. */
+type Outcome = [sends: number, covered: boolean, healthy: boolean, calls: number];
+const EMPTY: Outcome = [0, true, true, 1];
+const LOST: Outcome = [0, false, false, 2];
+const good = mail("m1", "call us now", "high");
+const blank = { id: "", source: "email", sender: "", subject: "", summary: "", urgency: "low" };
+const unreadable: [string, unknown][] = [
+  ["a number", 1], ["a text", "x"], ["null", null], ["a list of its own", [good]],
+  ["a blank template that is urgent", { ...blank, urgency: "high" }], ["the template's own urgency", { ...blank, urgency: "high|medium|low" }],
+  ["{}", {}], ["other field names", { id: "m1", from: "Harbour office", title: "call us now", urgency: "high" }],
+  ["nested mail", { alerts: [good] }], ["an id and an urgency", { id: "m1", urgency: "low" }],
+  ["nulls", { id: null, source: "email", sender: null, subject: null, summary: null, urgency: null }],
+  ["a blank template with an id", { ...blank, id: "m1" }], ["a blank template with another text", { ...blank, body: "call us now" }],
+  ["a blank template with mail in it", { ...blank, alerts: [good] }], ["a summary that is a number", { ...blank, summary: 7 }],
+];
+
+describe("what a run makes of the model's answer", () => {
+  /** The answer (a text goes as written), then what comes of it when the search found no mail, and otherwise. */
+  const table: [row: string, first: unknown, none: Outcome, some: Outcome, second?: unknown][] = [
+    ["1 []", [], EMPTY, EMPTY],
+    ["2 words", "Nothing urgent today.", [0, false, true, 1], [0, false, true, 1]],
+    ["2 broken JSON", '[{"id":"m1","summary":"he said "call"', [0, false, true, 1], [0, false, true, 1]],
+    ...[{ alerts: [good] }, good, "null", "7", '""'].map((whole): [string, unknown, Outcome, Outcome] => ["3 not a list", whole, EMPTY, LOST]),
+    ...unreadable.map(([name, item]): [string, unknown, Outcome, Outcome] => [`4, 6, 7 only ${name}`, [item], EMPTY, LOST]),
+    ["4 a number in words", "Found [1] mail: the gate", EMPTY, LOST],
+    ["5 a blank template", [blank], EMPTY, EMPTY],
+    ["5 two blank templates", [blank, blank], EMPTY, EMPTY],
+    ["5 blank templates of one field", [{ summary: " \0" }, { sender: "" }, { subject: "" }], EMPTY, EMPTY],
+    ["5 a blank template of medium urgency", [{ ...blank, urgency: "medium" }], EMPTY, EMPTY],
+    ["5 a blank template, null for the rest", [{ id: null, sender: null, subject: "", summary: null, urgency: null }], EMPTY, EMPTY],
+    ["6 a blank template beside {}", [blank, {}], EMPTY, LOST],
+    ["8 a mail and a blank template", [good, blank], [1, true, true, 1], [1, true, true, 1]],
+    ...unreadable.map(([name, item]): [string, unknown, Outcome, Outcome] => [`9 a mail and ${name}`, [item, good], [1, false, true, 1], [1, false, true, 1]]),
+    ["10 a mail", [good], [1, true, true, 1], [1, true, true, 1]],
+    ["11 {}, then words", [{}], EMPTY, LOST, "Nothing urgent today."],
+    ["12 {}, then []", [{}], EMPTY, [0, true, true, 2], []],
+    ["12 {}, then a blank template", [{}], EMPTY, [0, true, true, 2], [blank]],
+    ["12 {}, then a mail", [{}], EMPTY, [1, true, true, 2], [good]],
+    ["12 {}, then a mail and {}", [{}], EMPTY, [1, false, true, 2], [good, {}]],
+  ];
+  const text = (written: unknown) => (typeof written === "string" ? written : JSON.stringify(written));
+  const outcome = async (): Promise<Outcome> =>
+    [sent.filter((t) => t.includes("call us now")).length, await covered(), (await health()).outcome === "ok", calls];
+
+  test.each(table.flatMap(([row, first, none, some, second]) => [
+    [row, "no mail", first, second, [], none], [row, "mail", first, second, ["m1"], some], [row, "a text that cannot be read", first, second, null, some],
+  ] as const))("%s; the search returned %s", async (_row, _found, first, second, search, expected) => {
+    replies = [text(first), text(second === undefined ? first : second)];
+    await run([], search && [...search]);
+    expect(await outcome()).toEqual(expected);
   });
 
+  test.each([["words", "Nothing urgent today.", LOST], ["{} in a list", "[{}]", LOST], ["[]", "[]", [0, true, true, 2]]] as const)(
+    "the first search found mail and the answer was {}, the second found none and it was %s", async (_label, second, expected) => {
+      [replies, searches] = [["[{}]", second], [["m1"], []]];
+      await run([]);
+      expect(await outcome()).toEqual([...expected]);
+    });
+
+  test("a mail that could not be read is sent when it can be, and the one beside it is not sent again", async () => {
+    const lost = mail("m2", "the pier is on fire", "high");
+    await run([good, { id: "m2", urgency: "high" }], ["m1", "m2"]);
+    expect((await getWatcherById(id))!.lastNotifiedIds.filter((entry) => entry.startsWith("m"))).toEqual(["m1"]);
+    expect(await covered()).toBe(false); // so the next search still returns both
+    await run([good, lost]);
+    expect([sent.map((t) => t.match(/now|fire/g)), await covered()]).toEqual([[["now"], ["fire"]], true]);
+  });
+});
+
+describe("a mail with fields missing or wrong", () => {
   test.each([
     [{ summary: "" }, "Harbour office — call us now"],
     [{ summary: 7, subject: undefined }, "Harbour office"],
@@ -209,28 +277,6 @@ describe("an answer with a broken alert in it", () => {
     await run([{ ...mail("m1", "call us now", "high"), ...fields }]);
     expect(sent).toEqual([expect.stringMatching(new RegExp(`(\\s|>)${text}$`))]);
     expect(await covered()).toBe(true);
-  });
-
-  test.each([
-    [{ alerts: [mail("m1", "call us now", "high")] }], [mail("m1", "call us now", "high")], [null], [[1]], [[[mail("m1", "call us now", "high")]]],
-    [[null]], [[{}]], [[{ alerts: [mail("m1", "call us now", "high")] }]], [[{ id: "m1", urgency: "high" }]],
-    [[{ id: "m1", from: "Harbour office", title: "call us now", urgency: "high" }, "text"]],
-  ])("an answer that is not a list of alerts fails the run and covers nothing: %j", async (whole) => {
-    await run(whole as never, ["m1"]);
-    expect([sent, await covered(), await failures()]).toEqual([[], false, 1]);
-  });
-
-  test("an answer that is not a list, then one without JSON: the run fails", async () => {
-    replies = ['{"alerts":[]}', "Nothing urgent today."];
-    await run([]);
-    expect([await covered(), await failures(), replies.length]).toEqual([false, 1, 0]);
-  });
-
-  test("an answer without JSON is not tried again, covers nothing and does not fail the run", async () => {
-    replies = ["Nothing urgent today."];
-    await run([mail("m1", "call us now", "high")]);
-    expect([sent, await covered(), await failures()]).toEqual([[], false, 0]);
-    expect(await health()).toMatchObject({ outcome: "ok" });
   });
 
   test("urgent mails without an id are each sent, and none again", async () => {
