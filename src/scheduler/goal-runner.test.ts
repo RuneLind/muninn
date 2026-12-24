@@ -34,6 +34,7 @@ mock.module("../ai/haiku-direct.ts", () => ({
 }));
 let marked = 0;
 mock.module("../db/goals.ts", () => ({
+  getGoalById: async () => null,
   updateGoalReminderSentAt: async () => { marked++; },
   updateGoalCheckedAt: async () => { marked++; },
 }));
@@ -62,9 +63,7 @@ const api = {
 } as unknown as Api;
 const config = { claudeModel: "sonnet" } as Config;
 const bot = { name: "jarvis", connector: "claude-cli" } as BotConfig;
-let goals = 0;
-let goal: Goal;
-const newGoal = () => ({ id: `g${++goals}`, userId: "u1", title: "Ship it", description: "", status: "active", tags: [] }) as unknown as Goal;
+const goal = { id: "g1", userId: "u1", title: "Ship it", description: "", status: "active", tags: [] } as unknown as Goal;
 
 const paths = [
   ["reminder", runGoalRemindersFromList, "Goal reminder: Ship it"],
@@ -94,7 +93,6 @@ describe.each(paths)("goal %s", (_label, run, name) => {
     sendThrows = false;
     haikuText = "reminder text";
     marked = 0;
-    goal = newGoal(); // the runner remembers a goal whose send failed
   });
 
   test("the finished root carries the run's identity and spend", async () => {
@@ -157,21 +155,4 @@ describe.each(paths)("goal %s", (_label, run, name) => {
     expect(saved).toHaveLength(0);
     expect(FakeTracer.instances[0]!.finished[0]).toMatchObject({ status: "error", attrs: { error: expect.stringContaining("nothing to send") } });
   });
-});
-
-test("two stale goals where the first always fails: the second is sent, and the same list tries the first no more", async () => {
-  const [first, second] = [newGoal(), newGoal()];
-  first.userId = "u-refused";
-  haikuText = "text";
-  const chats: string[] = [];
-  const a = {
-    sendMessage: async (chat: string) => {
-      chats.push(chat);
-      if (chat === "u-refused") throw new Error("invented refusal");
-      return {};
-    },
-  } as unknown as Api;
-  await runGoalCheckinsFromList(a, config, bot, [first, second]);
-  await runGoalCheckinsFromList(a, config, bot, [first]);
-  expect(chats).toEqual(["u-refused", "u1"]);
 });

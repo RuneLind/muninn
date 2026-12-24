@@ -27,6 +27,7 @@ const { runSchedulerTick } = await import("./runner.ts");
 const { getDb } = await import("../db/client.ts");
 const goalsDb = await import("../db/goals.ts");
 const messagesDb = await import("../db/messages.ts");
+const watchers = await import("../watchers/runner.ts");
 const { agentStatus } = await import("../observability/agent-status.ts");
 
 setupTestDb();
@@ -136,14 +137,51 @@ describe.each([
 });
 
 describe("a check-in that always fails", () => {
-  test("the next stale goal is sent in the same tick, and the failing one is not tried again on every tick", async () => {
+  test("costs one model call a tick, and the next stale goal is sent on the next tick", async () => {
     await stale("refused", 9, "u-refused");
     await stale("paint", 5);
     refused.add("u-refused");
     await ticks(1);
+    expect([sent, modelCalls]).toEqual([[], ["refused"]]);
+    await ticks(1);
     expect([sent, modelCalls]).toEqual([["paint"], ["refused", "paint"]]);
-    await ticks(3);
+    await ticks(2);
     expect(modelCalls.length).toBe(2);
+  });
+
+  test("does not hold its tick open for the next goal, which an overlapping tick would then send too", async () => {
+    await stale("refused", 9, "u-refused");
+    await stale("paint", 5);
+    refused.add("u-refused");
+    let held = 0;
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const hold = () => (held++, released);
+    const slowApi = {
+      sendMessage: async (chat: string, text: string) => {
+        if (!refused.has(chat)) await hold();
+        return api.sendMessage(chat, text);
+      },
+    } as unknown as Api;
+    spyOn(watchers, "runWatchers").mockImplementationOnce(hold); // keeps the first tick running
+    const overlapping: Promise<void>[] = [];
+    for (const wanted of [1, 2]) {
+      overlapping.push(runSchedulerTick(slowApi, config, bot));
+      for (let i = 0; i < 100 && held < wanted; i++) await Bun.sleep(20);
+      expect(held).toBe(wanted);
+    }
+    release();
+    await Promise.all(overlapping);
+    expect(sent).toEqual(["paint"]);
+  });
+
+  test("a clock set back by three hours does not hold it", async () => {
+    await stale("refused", 9, "u-refused");
+    refused.add("u-refused");
+    await ticks(1);
+    now -= 180 * MINUTE;
+    await ticks(60);
+    expect(modelCalls.length).toBeGreaterThan(1);
   });
 
   test("its waits grow, and end at an hour", async () => {
@@ -172,14 +210,14 @@ describe("a check-in that always fails", () => {
     expect(modelCalls.length).toBe(2);
   });
 
-  test("one tick makes two model calls at most, and goals that wait do not fill the list", async () => {
-    for (let i = 0; i < 7; i++) await stale(`refused ${i}`, 20 - i, "u-refused");
+  test("goals that wait do not fill the list", async () => {
+    for (let i = 0; i < 5; i++) await stale(`refused ${i}`, 20 - i, "u-refused");
     await stale("paint", 5);
     refused.add("u-refused");
+    await ticks(10); // two tries each, so all five wait now
+    expect(sent).toEqual([]);
     await ticks(1);
-    expect(modelCalls).toEqual(["refused 0", "refused 1"]);
-    await ticks(3);
-    expect([sent, modelCalls.length]).toEqual([["paint"], 8]);
+    expect([sent, modelCalls.length]).toEqual([["paint"], 11]);
   });
 
   test("one check-in a tick when they succeed", async () => {
@@ -190,4 +228,53 @@ describe("a check-in that always fails", () => {
     await ticks(1);
     expect(sent).toEqual(["paint", "sail"]);
   });
+});
+
+describe.each([
+  ["deleted, and put back", "DELETE FROM goals", true],
+  ["done, and reopened", "UPDATE goals SET status = 'completed'", true],
+  ["given another title", "UPDATE goals SET title = 'sail'", false],
+  ["given another description", "UPDATE goals SET description = 'the hull first'", false],
+  ["given another tag", "UPDATE goals SET tags = '{boat}'", false],
+] as const)("a goal that is %s", (_change, change, putBack) => {
+  /** Change the goal; where it must go away first, a tick sees that before it is back as it was. */
+  const changeGoal = async () => {
+    const [row] = await getDb()`SELECT * FROM goals`;
+    await getDb().unsafe(change);
+    if (!putBack) return;
+    await ticks(1);
+    await getDb()`DELETE FROM goals`;
+    await getDb()`INSERT INTO goals ${getDb()(row!)}`;
+  };
+
+  test("does not wait for its earlier failed check-in", async () => {
+    await stale("paint", 5, "u-refused");
+    refused.add("u-refused");
+    await ticks(1);
+    await changeGoal();
+    await ticks(1);
+    expect(modelCalls.length).toBe(2);
+  });
+
+  test.each([
+    ["check-in", (title: string) => stale(title, 5), "updateGoalCheckedAt"],
+    ["reminder", (title: string) => dueReminder(title), "updateGoalReminderSentAt"],
+  ] as const)("gets its next %s although the last one could not be stamped", async (_kind, due, stampName) => {
+    await due("paint");
+    failing(goalsDb, stampName, 1);
+    await ticks(1);
+    expect(sent).toEqual(["paint"]);
+    await changeGoal();
+    await ticks(1);
+    expect(sent.length).toBe(2);
+  });
+});
+
+test("a reminder for a new deadline is sent although the last one could not be stamped", async () => {
+  await dueReminder("paint");
+  failing(goalsDb, "updateGoalReminderSentAt", 1);
+  await ticks(1);
+  await getDb()`UPDATE goals SET deadline = now() + interval '20 hours'`;
+  await ticks(1);
+  expect(sent).toEqual(["paint", "paint"]);
 });

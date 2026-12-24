@@ -3,6 +3,7 @@ import type { Config } from "../config.ts";
 import type { BotConfig } from "../bots/config.ts";
 import type { Goal } from "../types.ts";
 import {
+  getGoalById,
   updateGoalReminderSentAt,
   updateGoalCheckedAt,
 } from "../db/goals.ts";
@@ -63,16 +64,17 @@ const CHECKIN: GoalSend = {
   stamp: (goalId) => updateGoalCheckedAt(goalId), stampedAt: (goal) => goal.lastCheckedAt,
 };
 
-/** Messages that are out while the stamp of their goal failed, each with the stamp the goal had
- *  before: as long as it still has that one, the next tick writes the stamp and sends nothing. */
-const unstamped = new Map<string, number | null>();
+/** Messages that are out while the stamp of their goal failed, each with the goal as it was before:
+ *  as long as it still has that stamp, the next tick writes the stamp and sends nothing. */
+const unstamped = new Map<string, { goal: Goal }>();
 
 /** Whether this message is out already. Then its stamp is tried again. */
 async function sentBefore(kind: GoalSend, goal: Goal, tag: string): Promise<boolean> {
   const key = `${kind.source} ${goal.id}`;
-  if (!unstamped.has(key)) return false;
+  const before = unstamped.get(key);
+  if (!before) return false;
   // Another stamp: the write took effect although it failed here, and the goal is due anew.
-  if (unstamped.get(key) !== kind.stampedAt(goal)) {
+  if (kind.stampedAt(before.goal) !== kind.stampedAt(goal)) {
     unstamped.delete(key);
     return false;
   }
@@ -83,7 +85,7 @@ async function sentBefore(kind: GoalSend, goal: Goal, tag: string): Promise<bool
 /** Never throws: Telegram has the message, so an error here must not lead to a second one. Returns it as text. */
 async function stampSent(kind: GoalSend, goal: Goal, tag: string): Promise<string | undefined> {
   const key = `${kind.source} ${goal.id}`;
-  unstamped.set(key, kind.stampedAt(goal));
+  unstamped.set(key, { goal });
   try {
     await kind.stamp(goal.id);
     unstamped.delete(key);
@@ -99,36 +101,45 @@ export async function runGoalRemindersFromList(api: Api, config: Config, botConf
   }
 }
 
-/** Model calls one tick may spend on check-ins: the first, and one more when it fails. */
-const MAX_CHECKIN_TRIES = 2;
 const CHECKIN_WAITS_MIN = [5, 15, 45, 60];
 /** Check-ins that failed: how often in a row, and when to try again. In memory: a stamp in the row
  *  would cost the goal its check-in for days after one network error. */
-const failedCheckins = new Map<string, { failures: number; retryAt: number }>();
+const failedCheckins = new Map<string, { goal: Goal; failures: number; retryAt: number }>();
 
-/** The goals whose check-in failed a short while ago. The query leaves them out, or five of them
- *  would fill its list and nobody else would get a check-in. */
-export function waitingCheckins(now: number = Date.now()): string[] {
-  return [...failedCheckins].filter(([, f]) => f.retryAt > now).map(([goalId]) => goalId);
+const ownerText = (goal: Goal) => JSON.stringify([goal.title, goal.description, goal.deadline, goal.tags]);
+
+/** Forget what is remembered about goals that are gone, done or edited since: it would hide a later message. */
+export async function forgetChangedGoals(): Promise<void> {
+  for (const remembered of [failedCheckins, unstamped]) {
+    for (const [key, { goal }] of remembered) {
+      const row = await getGoalById(goal.id);
+      if (row?.status !== "active" || ownerText(row) !== ownerText(goal)) remembered.delete(key);
+    }
+  }
 }
 
-/** At most one check-in, to the first stale goal it reaches. Returns how many it tried. */
-export async function runGoalCheckinsFromList(api: Api, config: Config, botConfig: BotConfig, staleGoals: Goal[]): Promise<number> {
-  const waiting = waitingCheckins();
-  let tries = 0;
+/** The goals whose check-in failed a short while ago. The query leaves them out, or five of them
+ *  would fill its list and nobody else would get a check-in. A wait longer than the longest one
+ *  means that the clock was set back, so it counts as over. */
+export function waitingCheckins(): string[] {
+  const now = Date.now();
+  const latest = now + CHECKIN_WAITS_MIN.at(-1)! * 60_000;
+  return [...failedCheckins].filter(([, f]) => f.retryAt > now && f.retryAt <= latest).map(([goalId]) => goalId);
+}
+
+/** One check-in, to the first stale goal. When it fails, the next tick's list is without that goal. */
+export async function runGoalCheckinsFromList(api: Api, config: Config, botConfig: BotConfig, staleGoals: Goal[]): Promise<void> {
   for (const goal of staleGoals) {
-    if (tries >= MAX_CHECKIN_TRIES) break;
-    if (waiting.includes(goal.id) || (await sentBefore(CHECKIN, goal, botConfig.name))) continue;
-    tries++;
+    if (await sentBefore(CHECKIN, goal, botConfig.name)) continue;
     if (await sendGoalMessage(CHECKIN, api, config, botConfig, goal)) {
       failedCheckins.delete(goal.id);
-      break;
+    } else {
+      const failures = (failedCheckins.get(goal.id)?.failures ?? 0) + 1;
+      const wait = CHECKIN_WAITS_MIN[Math.min(failures, CHECKIN_WAITS_MIN.length) - 1]!;
+      failedCheckins.set(goal.id, { goal, failures, retryAt: Date.now() + wait * 60_000 });
     }
-    const failures = (failedCheckins.get(goal.id)?.failures ?? 0) + 1;
-    const wait = CHECKIN_WAITS_MIN[Math.min(failures, CHECKIN_WAITS_MIN.length) - 1]!;
-    failedCheckins.set(goal.id, { failures, retryAt: Date.now() + wait * 60_000 });
+    return;
   }
-  return tries;
 }
 
 /** Generate and send one goal's message. False when it did not get out. */

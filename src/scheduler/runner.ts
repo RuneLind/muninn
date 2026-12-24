@@ -11,7 +11,7 @@ import { hasDigestWork, sendDueDigests } from "../watchers/digest-sender.ts";
 import { TICK_TIMEOUT_MS } from "../watchers/timeout.ts";
 import { Tracer } from "../tracing/index.ts";
 import { runScheduledTasksFromList } from "./task-executor.ts";
-import { runGoalRemindersFromList, runGoalCheckinsFromList, waitingCheckins } from "./goal-runner.ts";
+import { runGoalRemindersFromList, runGoalCheckinsFromList, forgetChangedGoals, waitingCheckins } from "./goal-runner.ts";
 import { maybeRefreshInterestProfile } from "./profile-refresh.ts";
 import { getLog } from "../logging.ts";
 import { watchSleep } from "../utils/slept.ts";
@@ -107,6 +107,7 @@ export async function runSchedulerTick(api: Api, config: Config, botConfig: BotC
   // resolved list is handed to runWatchers below to avoid a second DB round-trip.
   const dueTasks = await getTasksDueNow(botName);
   const goalReminders = await getGoalsNeedingReminder(24, botName);
+  await forgetChangedGoals();
   const staleGoals = await getGoalsNeedingCheckin(3, botName, waitingCheckins());
   const dueWatchers = await getDueWatchers(botName);
   const digestWork = await hasDigestWork(botConfig);
@@ -138,11 +139,11 @@ export async function runSchedulerTick(api: Api, config: Config, botConfig: BotC
       t?.end("goal_reminders", { count: goalReminders.length });
     }
 
-    // 3. Goal check-ins (stale goals, max 1 sent per tick)
+    // 3. Goal check-ins (stale goals, max 1 per tick)
     if (staleGoals.length > 0) {
       t?.start("goal_checkins");
-      const tried = await runGoalCheckinsFromList(api, config, botConfig, staleGoals);
-      t?.end("goal_checkins", { count: tried });
+      await runGoalCheckinsFromList(api, config, botConfig, staleGoals);
+      t?.end("goal_checkins", { count: Math.min(staleGoals.length, 1) });
     }
 
     // 4. Held watcher alerts whose slot has passed. After the tasks, so a digest without sound
