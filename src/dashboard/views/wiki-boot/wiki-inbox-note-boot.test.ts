@@ -24,7 +24,7 @@ import { __resetWikiRegistryForTest, __setWikiRegistryForTest } from "../../../w
 import { __resetWikiCacheForTest, getWikiIndex } from "../../../wiki/store.ts";
 import { WORK_MAP_VERSION } from "../../../wiki/work-map/schema.ts";
 import { registerWikiAnswerRoutes } from "../../routes/wiki-answers.ts";
-import { registerWikiDecisionInboxRoute } from "../../routes/wiki-decision-inbox.ts";
+import { realDecisionInboxDeps, registerWikiDecisionInboxRoute } from "../../routes/wiki-decision-inbox.ts";
 import { registerWikiPlanStatusRoutes, type PlanStatusDeps } from "../../routes/wiki-plan-status.ts";
 
 setupTestDb();
@@ -68,13 +68,20 @@ const calls: string[] = [];
 const RUN = Date.now() - 3_600_000;
 
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
+/** Requests the app has not answered yet. */
+let inFlight = 0;
+/** Nothing is out, and the card has had time to ask for more after the last answer. */
 const settle = async () => {
-  for (let i = 0; i < 40; i++) await Bun.sleep(5);
+  for (let i = 0, quiet = 0; quiet < 5; i++) {
+    if (i > 2_000) throw new Error(`still out: ${calls.join(", ")}`);
+    await Bun.sleep(1);
+    quiet = inFlight ? 0 : quiet + 1;
+  }
 };
 async function until(what: string, ok: () => boolean): Promise<void> {
-  for (let i = 0; i < 400; i++) {
+  for (const end = Date.now() + 4_000; Date.now() < end; ) {
     if (ok()) return;
-    await Bun.sleep(10);
+    await Bun.sleep(1);
   }
   throw new Error(`never: ${what}\n${card().textContent?.slice(0, 1500)}`);
 }
@@ -131,7 +138,8 @@ beforeAll(async () => {
   const config = { dashboardPort: 3010, profile: "default", workMapWikis: [WIKI], wikiAnswers: { wikis: new Set([WIKI]), owner: "Test Owner (T000001)", groups: new Map() } } as unknown as Config;
   app = new Hono();
   registerWikiAnswerRoutes(app, config);
-  registerWikiDecisionInboxRoute(app, config);
+  // Seven `git log` a read, half of each test's time, only to say that this repo has no commit: answered here.
+  registerWikiDecisionInboxRoute(app, config, () => ({ ...realDecisionInboxDeps(config), git: async () => ({ ok: false, stdout: "", stderr: "your current branch 'main' does not have any commits yet", exitCode: 128 }) }));
   const readText = async (abs: string) => {
     try {
       return await Bun.file(abs).text();
@@ -181,8 +189,13 @@ beforeAll(async () => {
     if (early) return early;
     if (url.startsWith("/api/wiki/work-map/checks")) return new Promise<Response>((r) => (giveChecks = r));
     if (url.startsWith("/api/wiki/work-map?")) return json({ map, organizable: true });
-    const res = await app.request(url, init);
-    return onReply ? await onReply(url, method, res) : res;
+    inFlight++;
+    try {
+      const res = await app.request(url, init);
+      return onReply ? await onReply(url, method, res) : res;
+    } finally {
+      inFlight--;
+    }
   }) as unknown as typeof fetch;
   cards = await import("../components/wiki-start-cards.ts");
   cards.initStartCards({ withWiki: (u: string) => u + (u.includes("?") ? "&" : "?") + `wiki=${WIKI}`, resolvePageName: () => null, workMapRunAt: () => (mapGone ? null : RUN), pages: () => [], waitsCounted: () => waits, onStruckMoved: () => void struckMoved++ });
