@@ -16,3 +16,6 @@ jira-card.spec.ts › the draft card › the stored message is NEVER rewritten �
 
 # Runs the real plan-card from the claude-skills repo, which a runner has no checkout of.
 wiki-agent-lens.spec.ts › Wiki reader: the Agent lens › the pane equals a direct run of the real plan-card with the same environment | no plan-card at /home/runner/.claude/skills/plan-card/plan-card.ts (the claude-skills repo is not checked out here, as on CI)
+
+# The gesture gives a press and a release there, no long press and no focus. The rule itself is in wiki-question-picture.test.ts.
+wiki-question-package.spec.ts › the first key typed after a render goes after the own-mix line › a caret put in the line by a long press on a phone stays | headless Chromium on Linux makes no long press of the gesture
