@@ -1,5 +1,5 @@
 /**
- * Six checks for the one who writes a page, each `severity: "info"`, page text
+ * Seven checks for the one who writes a page, each `severity: "info"`, page text
  * only. `scripts/wiki-check.ts` runs them; `lintWiki` and `checkPageText` do
  * not, so old pages stay quiet in the wiki's own lint.
  *
@@ -9,7 +9,10 @@
  * - `question-table-not-drawn` — a table is there for every answer, but the
  *   reader does not draw it: it is inside something else, a heading is not
  *   exactly the choice or is written twice, two columns name the state before,
- *   or two choices look the same;
+ *   two choices look the same, or the rows of a package have no names of their own;
+ * - `question-table-prices`  — a table with ticks and prices, or one that looks
+ *   meant as that, is not drawn as «Choose a package», so its prices are not added
+ *   up; or it is, and its total has a tick;
  * - `question-table-late`    — a table comes after the list of answers begins;
  * - `question-table-cells`   — a row has more cells than there are headings;
  * - `question-no-table`      — a card has no table for its answers, or one this
@@ -29,7 +32,23 @@ import { maskLineCodeSpans } from "../format/code-spans.ts";
 import { listItemLines, paragraphLines, parseBlocks } from "../format/markdown-ast.ts";
 import { glossaryTerms } from "../format/glossary.ts";
 import { termPattern } from "../format/glossary-view.ts";
-import { answerListAt, BEFORE_HEADERS, cardTables, hasOverlongRow, plain, readQuestionTable, tableFaults, type CellText } from "../format/question-table.ts";
+import {
+  answerListAt,
+  BEFORE_HEADERS,
+  cardTables,
+  hasOverlongRow,
+  isTick,
+  plain,
+  readPackage,
+  readQuestionTable,
+  tableFaults,
+  totalRow,
+  type CellText,
+  type PackageFault,
+  type QuestionTable,
+  type RowFaults,
+} from "../format/question-table.ts";
+import type { PriceFault } from "../format/question-price.ts";
 import { eachComponent, parseQuestionPage, type ParsedQuestion } from "../format/question.ts";
 import { readerCellText } from "../web/web-format.ts";
 import { WIKILINK_WITH_LABEL_RE, wikiLinkText } from "./decision-text.ts";
@@ -37,7 +56,7 @@ import { questionLines, questionTagLines, readerQuestionBody, type LintFinding, 
 import { pageGlossaries } from "./render.ts";
 import { stripFrontmatter } from "./store.ts";
 
-export const WRITING_CHECKS = ["question-table-partial", "question-table-not-drawn", "question-table-late", "question-table-cells", "question-no-table", "code-names"] as const;
+export const WRITING_CHECKS = ["question-table-partial", "question-table-not-drawn", "question-table-prices", "question-table-late", "question-table-cells", "question-no-table", "code-names"] as const;
 export type WritingCheck = (typeof WRITING_CHECKS)[number];
 export type WritingFinding = Omit<LintFinding, "check" | "severity" | "fix"> & { check: WritingCheck; severity: "info" };
 
@@ -186,6 +205,62 @@ function meantTable(found: readonly FoundTable[], choices: readonly string[], te
   return direct.find((t) => choices.every((c) => t.heads.includes(c))) ?? direct.find(every) ?? read.find(every) ?? direct.find(onlyAnswers) ?? null;
 }
 
+/** What keeps a package's rows from being told apart, in words. */
+function rowFaultWords(f: RowFaults): string[] {
+  return [
+    ...(f.empty > 0 ? ["a row with a price has no name in the first column"] : []),
+    ...f.alike.map((n) => `two rows with a price are both called «${n}»: give each its own name`),
+    ...(f.nothing !== null ? [`a row called «${f.nothing}» reads as no row at all in a saved answer: call it something else`] : []),
+  ];
+}
+
+/** The forms of `question-price.ts`, the same words in every finding. No cell
+ *  gets a spelling of its own: which number was meant is the writer's to say. */
+const PRICE_FORMS = "Write each price as `$30`, `$30–80`, `$1,200`, `1 200 kr` or `1 200–1 500 kr`, the whole amount with two decimals at most, and in a range an en dash and the low end first; `/month`, `/year` or `/week` may follow. Each price is for the whole row. `0 kr` or `$0` is fine for a row that costs nothing";
+
+/** Each reason {@link readPackage} gives, in words. */
+function faultWords(f: PackageFault): string {
+  switch (f.why) {
+    case "names":
+      return `The first column${f.heads[0] && ` «${f.heads[0]}»`} does not say what each row is: put the name of each thing in the first column`;
+    case "no-total":
+      return "No total is found: end the table with a total, its whole name in bold, the only bold name, and the whole prices added up";
+    case "total-cell":
+      return `The total «${f.row}» has «${f.cell}» under an answer: leave those cells empty, since the reader adds up the prices`;
+    case "answer":
+      return `Row «${f.row}» has «${f.cell}» under an answer: write only a ✓ there, with no link and not struck, or leave the cell empty`;
+    case "columns":
+      return `${f.heads.map((h) => `«${h}»`).join(" and ")} each hold money or are named as a price: keep one column with money, called \`Price\` or \`Pris\`, with the whole price of the row in it`;
+    case "column-name":
+      return "The column with money is not named as the price: call it `Price` or `Pris`, that word alone, with the whole price of the row in it";
+    case "sum":
+      return `The total «${f.row}» says ${f.cell}, but the rows above it add up to ${plain(f.adds!)}. Find out why before you change a number. If an answer builds one row or the other, no sum fits: leave the table as it is. If a price is for one piece or one hour, or a row includes another, write what the row costs alone. If tax is only in the total, give it a row. A discount or a rounded total does not add up`;
+    default:
+      return `In the column «${f.heads[0]}», row «${f.row}» ${CELL_WORDS[f.why]}: ${f.cell || "the cell is empty"}`;
+  }
+}
+
+const CELL_WORDS: Record<Exclude<PriceFault["why"], "sum">, string> = {
+  markup: "has a link, struck text or other markup in it, so write the price alone",
+  form: "is no price the reader can add up",
+  range: "has a low end a thousandth of the high one or less, which looks like a short way to write it, so write both ends in full",
+  currency: "has another currency than the rows above, or writes it another way, and all rows need the same one",
+  tail: "has another /word after its price than the rows above, or none, and all rows need the same one",
+  mark: "uses a dot or a comma another way than the rest of the column",
+};
+
+/** Why a drawn table that looks like a package adds no prices up, or null. */
+function unreadPrices({ table, answers, what }: QuestionTable, text: CellText): string | null {
+  const read = readPackage(table, answers.map((a) => a.column), what, text);
+  return read && "why" in read ? faultWords(read) : null;
+}
+
+/** The name of a package's total when it has a tick, else null. */
+function tickedTotal({ table, answers }: QuestionTable, text: CellText): string | null {
+  const total = totalRow(table);
+  return total && answers.some((a) => isTick(text(total[a.column] ?? ""))) ? plain(text(total[0]!)) : null;
+}
+
 /** An open card's findings. A closed one is answered, so nobody writes a table
  *  on it now, and the reader has nothing left to choose. */
 function cardFindings(card: WrittenCard): { check: WritingCheck; message: string }[] {
@@ -201,8 +276,8 @@ function cardFindings(card: WrittenCard): { check: WritingCheck; message: string
   const alike = q.choices.findIndex((_, i) => shown.indexOf(shown[i]!) !== i);
   const meant = meantTable(found, shown, text);
 
-  // Why the reader draws no boxes: one finding for one table. A drawn table
-  // ranks first and has none.
+  // Why the reader draws no boxes, or leaves prices out of the sum: one finding
+  // for one table. A drawn table ranks first.
   let rowAlone: TableBlock | null = null;
   if (alike >= 0) {
     push(
@@ -224,11 +299,29 @@ function cardFindings(card: WrittenCard): { check: WritingCheck; message: string
       if (inexact.length > 0) why.push(`a heading must be exactly the choice: write ${inexact.join("; ")}`);
       // Read with the headings put right, so a second fault is said at once.
       const right = { ...meant.table, headers: meant.table.headers.map((h, i) => (columns.includes(i) ? q.choices[columns.indexOf(i)]! : h)) };
-      const { twice, befores, overlong } = tableFaults(right, q.choices, text);
+      const { twice, befores, overlong, rows } = tableFaults(right, q.choices, text);
       for (const h of twice) why.push(`the heading «${h}» is written twice: keep one`);
       if (befores.length > 0) why.push(`${befores.map((h) => `«${h}»`).join(" and ")} name the state before more than once: keep one`);
+      if (rows) why.push(...rowFaultWords(rows));
       if (why.length > 0) push("question-table-not-drawn", `${name} has a table with a column for each answer, but the reader does not draw it as boxes: ${why.join("; and ")}`);
       else if (overlong) rowAlone = meant.table;
+      else {
+        const drawn = readQuestionTable(children, q.choices, text);
+        const unread = drawn?.kind === "compare" ? unreadPrices(drawn, text) : null;
+        const total = drawn?.kind === "package" ? tickedTotal(drawn, text) : null;
+        if (total !== null) {
+          push(
+            "question-table-prices",
+            `${name}: «${total}» has a ✓ and no tick box. A bold row at the end is read as the total and left out of the sum: a thing to build stands above the total with a name that is not bold, and a total has no ✓`,
+          );
+        }
+        if (unread) {
+          push(
+            "question-table-prices",
+            `${name} has a table with a price and marks under the answers, but the reader adds nothing up. ${unread}. ${PRICE_FORMS}. If the rows are not parts with a price each, leave the table as it is`,
+          );
+        }
+      }
     }
   }
 
@@ -496,7 +589,7 @@ export function writtenParts(content: string): WrittenPart[] {
 
 const SHOWN_NAMES = 6;
 
-/** The six checks over one page. A culled page is not judged. */
+/** The seven checks over one page. A culled page is not judged. */
 export function checkWriting(page: PageTextRef, content: string): WritingFinding[] {
   if (page.culled || !page.relPath.toLowerCase().endsWith(".mdx")) return [];
   const finding = (check: WritingCheck, message: string, line: number | undefined): WritingFinding => ({

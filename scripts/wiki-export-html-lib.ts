@@ -10,6 +10,9 @@
 import type { Browser } from "@playwright/test";
 import { Window } from "happy-dom";
 import { SYSTEM_PALETTES } from "../src/dashboard/views/components/palettes.ts";
+import { NO_ANSWER } from "../src/format/question-package.ts";
+import { parseQuestionLanguage } from "../src/format/question-labels.ts";
+import { paintPackage, readPackage } from "../src/dashboard/views/components/wiki-package-picture.ts";
 import { COMPACT_WORDS, DL_COMPACT_SHOWN, LENS_LABELS, MORE_WORDS } from "../src/format/reader-lens.ts";
 import { unDropHeadDates } from "../src/dashboard/views/components/wiki-head-dates.ts";
 
@@ -457,6 +460,17 @@ export function cleanExport(c: Captured): { headHtml: string; articleHtml: strin
     const title = f.getAttribute("title");
     note.textContent = `Embedded page${title ? ` “${title}”` : ""}: open it in the muninn reader.`;
     f.replaceWith(note);
+  });
+
+  // The capture shows the answer of the one who exports. In the file «Choose a
+  // package» is as the server draws it, with the recommended rows ticked.
+  box.querySelectorAll("section.qp").forEach((picture) => {
+    const pkg = readPackage(picture as unknown as Element);
+    if (!pkg) return;
+    const { language } = parseQuestionLanguage(picture.closest("section.question")?.getAttribute("data-question-lang") ?? undefined);
+    paintPackage(picture as unknown as Element, pkg, NO_ANSWER, false, language);
+    picture.querySelectorAll(".qt-answer").forEach((b) => b.classList.remove("qt-chosen"));
+    picture.querySelectorAll(".qt-pick").forEach((b) => b.setAttribute("aria-pressed", "false"));
   });
 
   box.querySelectorAll("details[data-export-was-open]").forEach((d) => {

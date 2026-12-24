@@ -8,9 +8,9 @@
  * status-tile-long, role-key,
  * case-board-labels, missing-tldr, tldr-no-more, the component checks, ledger-row-state,
  * plan-no-ledger, chain-close-conflict, chart-table, rule-tree, glossary, text-diagram, diagram-svg, steps-focus, system-map,
- * genre-missing and genre-picture), and the writer's six checks
+ * genre-missing and genre-picture), and the writer's seven checks
  * (`checkWriting`, `src/wiki/writing-checks.ts`: question-table-partial,
- * question-table-not-drawn, question-table-late, question-table-cells,
+ * question-table-not-drawn, question-table-prices, question-table-late, question-table-cells,
  * question-no-table and code-names),
  * which only this script runs, over a page or a
  * directory, with no wiki index, no database and no `.env`. `roleKeys` comes

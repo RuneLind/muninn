@@ -364,6 +364,7 @@ export const E2E_PORTS = {
   // The answer card's composer, edit and log (answer cards PR 3).
   "wiki-answer-card": 3133,
   "wiki-question-table": 3458,
+  "wiki-question-package": 3459,
   // The answer export button (answer cards PR 4): auth off, and nais at role `user`.
   "wiki-answer-export": 3134,
   "wiki-answer-export/user": 3135,

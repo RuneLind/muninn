@@ -98,6 +98,7 @@
     "wiki-provenance.spec.ts": 3.9,
     "wiki-query.spec.ts": 2,
     "wiki-question-card.spec.ts": 0.3,
+    "wiki-question-package.spec.ts": 6.8,
     "wiki-question-table.spec.ts": 8.5,
     "wiki-quiet-header.spec.ts": 19.8,
     "wiki-quiz.spec.ts": 9.4,

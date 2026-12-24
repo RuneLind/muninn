@@ -8,6 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Window } from "happy-dom";
+import { paintPackage, readPackage } from "../src/dashboard/views/components/wiki-package-picture.ts";
 import { answerItemHtml, type AnswerWire } from "../src/dashboard/views/components/wiki-answer-card-model.ts";
 import { articleHeadHtml } from "../src/dashboard/views/components/wiki-browser.ts";
 import { headDatesHtml } from "../src/dashboard/views/components/wiki-head-dates.ts";
@@ -686,5 +687,36 @@ describe("a question card's answers side by side", () => {
     expect(doc.querySelector(".qt-hint")).toBeNull();
     // The rules of the table state are kept for the toggle.
     expect(lib.stateVariants(out).some((v) => v.includes("vc-mode-table"))).toBe(true);
+  });
+});
+
+describe("choose a package", () => {
+  const md =
+    '<Question id="O1" choices="A|B">\n\n**What do we buy?**\n\n| Part | Price | A | B |\n|---|---|---|---|\n| Spade | $20–30 | ✓ | ✓ |\n| Rake | $5 | | ✓ |\n| **Total** | $25–35 | | |\n\n**Recommendation: A.** why\n\n</Question>\n';
+  const html = renderWikiHtml(md, () => undefined, { wiki: "f", question: questionRenderOptionsFor(md, null, true, null), views: true });
+  const picture = (articleHtml: string) => docOf(cleanExport({ ...captured(), articleHtml: `<div class="wiki-article lens-all">${articleHtml}</div>`, darkSvgs: [] }).articleHtml);
+  const state = (d: ReturnType<typeof docOf>) => [
+    [...d.querySelectorAll(".qp-tick")].map((b) => b.getAttribute("aria-pressed")),
+    d.querySelectorAll(".qt-chosen, .qt-pick[aria-pressed=true]").length,
+    d.querySelector(".qp-said")!.textContent,
+    d.querySelector(".qp-amount")!.textContent,
+  ];
+  const WANT = [["true", "false"], 0, "The recommended rows are ticked", "$20–30"];
+
+  test("the recommended rows are ticked and every click is off", () => {
+    const d = picture(html);
+    expect(state(d)).toEqual(WANT);
+    for (const b of d.querySelectorAll<HTMLButtonElement>(".qp-tick, .qt-pick")) expect(b.disabled).toBe(true);
+    expect([...d.querySelectorAll<HTMLButtonElement>(".qp button[data-vc-mode]")].map((b) => b.disabled)).toEqual([false, false]);
+  });
+  test("the exporter's own answer is not in the file's picture", () => {
+    const live = docOf(html);
+    const section = live.querySelector("section.qp") as unknown as Element;
+    paintPackage(section, readPackage(section)!, { choice: "B", body: "" }, true, "en");
+    section.querySelector('[data-qt-choice="B"]')!.classList.add("qt-chosen");
+    section.querySelector('[data-qt-choice="B"] .qt-pick')!.setAttribute("aria-pressed", "true");
+    const taken = live.querySelector("section.question")!.outerHTML;
+    expect(state(docOf(taken))).toEqual([["true", "true"], 2, "Your answer: B", "$25–35"]);
+    expect(state(picture(taken))).toEqual(WANT);
   });
 });

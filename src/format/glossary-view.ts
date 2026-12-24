@@ -61,7 +61,8 @@ const SKIP_CLASSES = new Set([
   // set). A Steps' status line, which no test pins here.
   "dgm-text", "dgm-unavailable", "stp-unavailable",
   // A question card's answers side by side: the table as written, and the labels in the picture.
-  "vc-table", "qt-tag", "qt-changed", "qt-hint",
+  // A package's sum is drawn again on every click, which would drop a mark in it.
+  "vc-table", "qt-tag", "qt-changed", "qt-hint", "qp-sum",
 ]);
 /** Read for marks although `SKIP_CLASSES` or the reader-only rule covers the
  *  element: a question card's picture is where the reader sees its cells. */
