@@ -19,7 +19,7 @@
  */
 
 import { getLog } from "../logging.ts";
-import { parseSummaryResponse } from "../utils/summary-parser.ts";
+import { parseCaptureSummary } from "../utils/summary-parser.ts";
 import {
   YOUTUBE_FRAME_SOURCE,
   keepReferencedFrames,
@@ -155,7 +155,7 @@ export async function finishYouTubeSummary(
   // put it, and a model-written `## Links` heading is demoted — so the stored
   // body never carries the line nor a second `## Links`.
   const prepared = prepareLinksAnswer(raw);
-  const { category, summary: parsed } = parseSummaryResponse(prepared.text);
+  const { category, summary: parsed } = parseCaptureSummary(prepared.text);
   input.onCategory?.(category);
 
   const enforced = enforceVisualReferences({

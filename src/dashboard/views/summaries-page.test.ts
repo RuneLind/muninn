@@ -20,6 +20,7 @@
  */
 
 import { test, expect, describe, beforeAll } from "bun:test";
+import { Window } from "happy-dom";
 import { renderSummariesPage } from "./summaries-page.ts";
 import { themeTokenStyles } from "./shared-styles.ts";
 import { DOC_PANEL_SHARE_BTN_ID, DOC_PANEL_DELETE_BTN_ID, DOC_PANEL_EXPORT_LINK_ID } from "./components/doc-panel.ts";
@@ -160,3 +161,35 @@ function contrast(a: string, b: string): number {
   const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
   return ((hi ?? 0) + 0.05) / ((lo ?? 0) + 0.05);
 }
+
+describe("the not-saved line on a page opened with ?job=", () => {
+  /** Run the rendered page's own inline scripts against a store holding `job`; answers once its boot is done. */
+  async function openWithJob(job: Record<string, unknown>) {
+    const window = new Window({ url: `http://localhost/summaries?source=youtube&job=${job.id}` });
+    window.document.body.innerHTML = html.slice(html.indexOf("<body")).replace(/<script[\s\S]*?<\/script>/g, "");
+    const main = [...html.matchAll(/<script(?![^>]*\ssrc=)[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]!);
+    const at = main.findIndex((s) => s.includes("async function init()"));
+    const boot = main[at]!.replace(/\binit\(\);\s*$/, "return init();");
+    expect(boot).toEndWith("return init();");
+    const fetchStub = async (url: string) => ({
+      ok: true,
+      json: async () => (url === "/api/youtube/jobs" ? { jobs: [job] } : {}),
+    });
+    const silent = new Proxy(function () {}, { get: (_t, k) => (k === Symbol.toPrimitive ? () => "" : silent), apply: () => "" }) as unknown;
+    await new Function("window", "document", "location", "localStorage", "history", "console", "fetch", "marked", "sumFactcheckLoadBadges", `${main[at - 1]}\n${boot}`)(
+      window, window.document, window.location, window.localStorage, window.history, { ...console, error() {}, warn() {} }, fetchStub, silent, () => {},
+    );
+    return window.document;
+  }
+
+  const job = { id: "invented-job", title: "Invented", url: "https://example.org/", status: "complete", text: "Invented point." };
+
+  test("says what the job says about the save, and nothing for a stored one", async () => {
+    const unsaved = await openWithJob({ ...job, notSaved: { mayHaveWritten: false, message: "Invented: not saved." } });
+    expect(unsaved.querySelector("#statusBadge .status-text")!.textContent).toBe("Complete");
+    expect(unsaved.getElementById("jobNotSaved")!.textContent).toBe("Invented: not saved.");
+    const stored = await openWithJob(job);
+    expect(stored.querySelector("#statusBadge .status-text")!.textContent).toBe("Complete");
+    expect(stored.getElementById("jobNotSaved")!.textContent).toBe("");
+  });
+});

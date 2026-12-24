@@ -1,4 +1,5 @@
 import { afterAll, test, expect, describe } from "bun:test";
+import net from "node:net";
 import { configure, reset, type LogRecord } from "@logtape/logtape";
 import {
   buildSummarySystemPrompt,
@@ -6,6 +7,7 @@ import {
   createCaptureTracer,
   ingestSummary,
   ingestTimeoutFor,
+  postSummaryIngest,
   runCaptureOneShot,
   windowedTranscriptRider,
   CAPTURE_SUMMARIZE_TIMEOUT_FLOOR_MS,
@@ -97,7 +99,7 @@ test("ingestSummary POSTs the body and passes returned similar articles to onSim
   const restore = stubFetch((input, init) => {
     capturedUrl = String(input);
     capturedBody = String(init?.body ?? "");
-    return new Response(JSON.stringify({ similar: [{ title: "S", url: "https://s" }] }), {
+    return new Response(JSON.stringify({ file_path: "ai/T.md", similar: [{ title: "S", url: "https://s" }] }), {
       status: 200,
       headers: { "content-type": "application/json" },
     });
@@ -163,7 +165,7 @@ test("ingestSummary does not call onIngested on a non-ok response", async () => 
 });
 
 test("ingestSummary does not call onSimilar when there are no similar articles", async () => {
-  const restore = stubFetch(() => new Response(JSON.stringify({}), { status: 200 }));
+  const restore = stubFetch(() => Response.json({ file_path: "ai/T.md", similar: [] }));
   let called = false;
   try {
     await ingestSummary({
@@ -193,7 +195,7 @@ test("ingestSummary is best-effort: a non-ok response neither throws nor enriche
           called = true;
         },
       }),
-    ).resolves.toBeUndefined();
+    ).resolves.toMatchObject({ mayHaveWritten: true });
   } finally {
     restore();
   }
@@ -212,10 +214,72 @@ test("ingestSummary is best-effort: a fetch rejection is swallowed", async () =>
         body: {},
         onSimilar: () => {},
       }),
-    ).resolves.toBeUndefined();
+    ).resolves.toMatchObject({ mayHaveWritten: true });
   } finally {
     restore();
   }
+});
+
+describe("postSummaryIngest: only a request that never left is «not written»", () => {
+  const servers: net.Server[] = [];
+  afterAll(() => {
+    for (const s of servers) s.close();
+  });
+  /** A TCP server that hands each fully read request to `on`; `posts` counts the POSTs it read. */
+  async function tcp(on: (socket: net.Socket, method: string, server: net.Server) => void) {
+    const seen = { posts: 0 };
+    const server = net.createServer((socket) => {
+      socket.on("error", () => {});
+      let buf = "";
+      socket.on("data", (d) => {
+        buf += d.toString("latin1");
+        const head = buf.indexOf("\r\n\r\n");
+        const length = Number(/content-length: (\d+)/i.exec(buf)?.[1] ?? 0);
+        if (head < 0 || buf.length < head + 4 + length) return;
+        const method = buf.slice(0, buf.indexOf(" "));
+        buf = "";
+        if (method === "POST") seen.posts++;
+        on(socket, method, server);
+      });
+    });
+    servers.push(server);
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    return { seen, url: `http://127.0.0.1:${(server.address() as net.AddressInfo).port}` };
+  }
+  const post = (knowledgeApiUrl: string) =>
+    postSummaryIngest({ knowledgeApiUrl, ingestPath: "/api/youtube/ingest", body: { summary: "x".repeat(5_000) }, timeoutMs: 4_000 });
+  const DROPPED = { ok: false, status: null, mayHaveWritten: true, error: "Ingest failed: the connection closed before an answer arrived" };
+
+  test.each([
+    ["closes", (s: net.Socket): void => void s.end()],
+    ["resets", (s: net.Socket): void => void s.resetAndDestroy()],
+  ] as const)("a server that reads the whole POST and then %s may have written", async (_, drop) => {
+    const { seen, url } = await tcp(drop);
+    expect(await post(url)).toEqual(DROPPED as never);
+    expect(seen.posts).toBe(1);
+  });
+
+  test("a server that reads the POST on a reused connection and dies may have written", async () => {
+    // Bun resends on a pooled connection by itself, and would report the resend's refusal.
+    const { seen, url } = await tcp((socket, method, server) => {
+      if (method === "GET") return void socket.write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+      server.close();
+      socket.destroy();
+    });
+    await (await fetch(url)).text();
+    await Bun.sleep(20);
+    expect(await post(url)).toEqual(DROPPED as never);
+    expect(seen.posts).toBe(1);
+  });
+
+  test("a refused port and a name that does not resolve were never sent", async () => {
+    const { url } = await tcp(() => {});
+    await new Promise((r) => servers.at(-1)!.close(r));
+    // Twice: Bun names a failed lookup differently once it has cached it.
+    for (const dead of [url, "http://huginn.invalid:8321", "http://huginn.invalid:8321"]) {
+      expect(await post(dead)).toMatchObject({ ok: false, status: null, mayHaveWritten: false });
+    }
+  });
 });
 
 // --- ingestSummary keeps its pre-#647 behaviour for every capture caller ---
@@ -230,7 +294,7 @@ describe("ingestSummary behaves as it did before the shared POST", () => {
       status: 200,
       headers: { "content-type": "application/json" },
     });
-  async function captureWarns(run: () => Promise<void>): Promise<string[]> {
+  async function captureWarns(run: () => Promise<unknown>): Promise<string[]> {
     const records: LogRecord[] = [];
     await configure({
       sinks: { capture: (r: LogRecord) => records.push(r) },
@@ -262,7 +326,7 @@ describe("ingestSummary behaves as it did before the shared POST", () => {
               throw new Error("cb boom");
             },
           }),
-        ).resolves.toBeUndefined();
+        ).resolves.toBeNull();
       });
       expect(warns).toEqual(["Knowledge API ingest failed: {error}"]);
     } finally {
@@ -282,7 +346,7 @@ describe("ingestSummary behaves as it did before the shared POST", () => {
             throw new Error("cb boom");
           },
         }),
-      ).resolves.toBeUndefined();
+      ).resolves.toBeNull();
     } finally {
       restore();
     }
@@ -307,8 +371,9 @@ describe("ingestSummary behaves as it did before the shared POST", () => {
   ] as const) {
     test(`a 200 with ${name} does not call onIngested`, async () => {
       let called = false;
-      const warns = await captureWarns(() =>
-        ingestSummary({
+      let outcome: unknown;
+      const warns = await captureWarns(async () => {
+        outcome = await ingestSummary({
           knowledgeApiUrl: `http://127.0.0.1:${huginn.port}`,
           ingestPath: path,
           body: {},
@@ -316,24 +381,59 @@ describe("ingestSummary behaves as it did before the shared POST", () => {
           onIngested: () => {
             called = true;
           },
-        }),
-      );
+        });
+      });
       expect(called).toBe(false);
+      // Not huginn's answer, so nothing confirms the write.
+      expect(outcome).toMatchObject({ mayHaveWritten: true });
       expect(warns).toEqual(["Knowledge API ingest failed: {error}"]);
     });
   }
 
+  // A proxy or a stub can answer any of these; huginn's own 200 always carries the path it wrote.
+  test.each([
+    ["{}", {}],
+    ["[]", []],
+    ["an error object", { error: "invented" }],
+    ["a null file_path", { file_path: null }],
+    ["an empty file_path", { file_path: "" }],
+    ["a number as file_path", { file_path: 7 }],
+    ["similar articles but no file_path", { status: "ingested", similar: [{ title: "S", url: "https://s" }] }],
+  ])("a 200 that names no stored document (%s) may not have been saved, and runs no callback", async (_, body) => {
+    const restore = stubFetch(() => Response.json(body));
+    const called: string[] = [];
+    try {
+      let outcome: unknown;
+      const warns = await captureWarns(async () => {
+        outcome = await ingestSummary({
+          knowledgeApiUrl: "http://kb.test",
+          ingestPath: "/api/youtube/ingest",
+          body: {},
+          onSimilar: () => void called.push("similar"),
+          onIngested: () => void called.push("ingested"),
+        });
+      });
+      expect(outcome).toMatchObject({ mayHaveWritten: true });
+      expect(called).toEqual([]);
+      expect(warns).toEqual(["Knowledge API ingest failed: {error}"]);
+    } finally {
+      restore();
+    }
+  });
+
   test("a non-JSON 200 warns as a failed ingest, not as an ingest that 'returned 200'", async () => {
     const restore = stubFetch(() => new Response("<html>ok</html>", { status: 200 }));
     try {
-      const warns = await captureWarns(() =>
-        ingestSummary({
+      let outcome: unknown;
+      const warns = await captureWarns(async () => {
+        outcome = await ingestSummary({
           knowledgeApiUrl: "http://kb.test",
           ingestPath: "/api/youtube/ingest",
           body: {},
           onSimilar: () => {},
-        }),
-      );
+        });
+      });
+      expect(outcome).toMatchObject({ mayHaveWritten: true });
       expect(warns).toEqual(["Knowledge API ingest failed: {error}"]);
     } finally {
       restore();
