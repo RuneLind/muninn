@@ -1,5 +1,5 @@
 import { SHARED_STYLES, renderNav } from "./shared-styles.ts";
-import { caseDotsCss, timelineLanesCss, chartViewCss, glossaryCss, pageChainCss, ruleTreeCss, compactPartsHiddenCss, componentBlockCss, decisionViewsCss, factcheckReaderCss, questionReaderCss, statusTilesCss } from "../../format/component-styles.ts";
+import { questionTableCss, caseDotsCss, timelineLanesCss, chartViewCss, glossaryCss, pageChainCss, ruleTreeCss, compactPartsHiddenCss, componentBlockCss, decisionViewsCss, factcheckReaderCss, questionReaderCss, statusTilesCss } from "../../format/component-styles.ts";
 import { diagramCss } from "../../format/diagram-block.ts";
 import { stepsCss } from "../../format/steps-block.ts";
 import { systemMapCss } from "../../format/system-map-view.ts";
@@ -2956,6 +2956,7 @@ function buildWikiPageCss(): string {
     ${statusTilesCss(".wiki-article")}
     /* Reader-only: the <Chart> view (chart-view.ts, views: true). */
     ${chartViewCss(".wiki-article")}
+    ${questionTableCss(".wiki-article")}
     /* Reader-only: the <Diagram> view (diagram-block.ts, views: true). */
     ${diagramCss(".wiki-article")}
     /* Reader-only: the <Steps> view (steps-block.ts, views: true). */
@@ -3309,6 +3310,9 @@ function buildWikiPageCss(): string {
     }
     .wiki-wi-rendered { white-space: pre-line; }
     .wiki-wi-rendered :is(ul, ol) { margin: 4px 0; padding-left: 20px; white-space: normal; }
+    .wiki-wi-rendered table { border-collapse: collapse; white-space: normal; display: block; max-width: 100%; overflow-x: auto; }
+    /* break-word: under the inherited anywhere a heading breaks mid-word to make its column narrow. */
+    .wiki-wi-rendered :is(th, td) { overflow-wrap: break-word; text-align: start; vertical-align: top; padding: 3px 10px 3px 0; border-bottom: 1px solid var(--border-secondary); }
     .wiki-wi-context { margin: 4px 0 8px; color: var(--text-secondary); overflow-wrap: anywhere; }
     .wiki-wi-empty { margin-top: 8px; }
     .wiki-wi-choices { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 8px; }

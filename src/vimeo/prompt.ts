@@ -13,6 +13,7 @@
  * own), and nothing a preset says may un-pick it.
  */
 
+import { toPromptLine } from "../utils/prompt-fence.ts";
 import { VALID_CATEGORIES } from "../utils/summary-parser.ts";
 import {
   joinPromptPieces,
@@ -98,7 +99,7 @@ export function vimeoSystemPromptPieces(input: VimeoSystemPromptInput): PromptPi
     {
       id: "context",
       label: "Video context",
-      text: `\n\nVideo title: ${input.title}\nVideo URL: ${input.url}`,
+      text: `\n\nVideo title: ${toPromptLine(input.title)}\nVideo URL: ${input.url}`,
     },
     ...optionalPiece(input.captionKind === "auto", {
       id: "rider-auto-caption",

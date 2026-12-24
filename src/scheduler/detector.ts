@@ -7,6 +7,7 @@ import type { ConnectorType } from "../bots/config.ts";
 import type { HaikuBackend } from "../ai/haiku-direct.ts";
 import { getLog } from "../logging.ts";
 import { fillTemplate } from "../utils/fill-template.ts";
+import { neutralizePromptFence } from "../utils/prompt-fence.ts";
 
 const log = getLog("scheduler", "detector");
 
@@ -124,8 +125,8 @@ export function extractScheduleAsync(
   traceContext?: TraceContext,
 ): void {
   const prompt = fillTemplate(DETECTION_PROMPT, {
-    USER_MESSAGE: input.userMessage,
-    ASSISTANT_RESPONSE: input.assistantResponse,
+    USER_MESSAGE: neutralizePromptFence(input.userMessage),
+    ASSISTANT_RESPONSE: neutralizePromptFence(input.assistantResponse),
   });
 
   runHaikuExtraction<DetectionResult>({

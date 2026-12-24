@@ -152,7 +152,7 @@ export const COMPONENT_DOCS: { readonly [K in ComponentName]: ComponentDoc<Compo
   Timeline: { doc: "A dated list of events.", teach: WIKI },
   DecisionLog: { doc: "A list of decisions, each with an id and status.", teach: WIKI },
   RunChecklist: { doc: "Steps to run, with their checked state; a step led by `**R11 …**` is anchored `#<slugged id>-r11` (`#r11` without `id`); a repeat on the page gets `-2`.", teach: WIKI },
-  Question: { doc: "An open question as an answer card.", teach: WIKI },
+  Question: { doc: "An open question as an answer card. A table in it with one column per answer is drawn as boxes to choose from.", teach: WIKI },
   More: { doc: "The closed rest of a `Tldr`.", teach: WIKI },
   StatusRows: {
     doc: "A list of `**Label:** value` status rows.",
