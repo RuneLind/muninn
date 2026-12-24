@@ -20,7 +20,7 @@ import type { SummaryNotSaved } from "../../summaries/job-store.ts";
 import { SHIPPED_CAPTURE_PRESETS, findCapturePreset } from "../../summaries/presets.ts";
 import { BLANK_SUMMARY_ERROR } from "../../utils/summary-parser.ts";
 import { escHtml } from "../views/components/escape.ts";
-import { sumJobCardHtml, sumJobCardScript } from "../views/components/sum-job-card.ts";
+import { sumJobCardHtml, sumJobCardScript, sumJobCardStyles } from "../views/components/sum-job-card.ts";
 
 const GOOD_ANSWER = "CATEGORY: ai/rag\n\nSUMMARY:\n## Key takeaways\n\n- Invented point.";
 let answer = GOOD_ANSWER;
@@ -178,7 +178,9 @@ async function cardFor(v: Vertical, jobId: string) {
     apiBase: "/api/v", collection: "c", completeCarriesSummary: true, store: v.store as never,
   });
   const body = await (await app.request(`/api/v/stream/${jobId}`)).text();
-  const { document } = new Window();
+  const window = new Window();
+  const { document } = window;
+  document.head.innerHTML = `<style>${sumJobCardStyles()}</style>`;
   document.body.innerHTML = sumJobCardHtml();
   let handlers: Record<string, (e: { data: string }) => void> = {};
   const card = new Function(
@@ -195,18 +197,30 @@ async function cardFor(v: Vertical, jobId: string) {
   ) as { showJob: (...a: unknown[]) => void; connectSSE: (id: string) => void };
   card.showJob(jobId, "Invented", "https://example.org/", "youtube");
   card.connectSSE(jobId);
+  // A live region announces a change only if it was rendered before the text came.
+  const note = document.getElementById("jobNotSaved")!;
+  const line = () => ({
+    tag: (note.cloneNode(false) as typeof note).outerHTML,
+    display: window.getComputedStyle(note).display,
+    childNodes: note.childNodes.length,
+  });
+  const before = line();
+  // Only for the empty line: happy-dom's `:empty` also matches an element with text.
+  const emptyPadding = window.getComputedStyle(note).padding;
   for (const block of body.trim().split("\n\n")) {
     const event = /^event: (.*)$/m.exec(block)![1]!;
     handlers[event]!({ data: /^data: (.*)$/m.exec(block)![1]! });
   }
-  const note = document.getElementById("jobNotSaved")!;
   return {
     badge: document.getElementById("statusBadge")!.textContent.trim(),
-    note: note.hasAttribute("hidden") ? null : note.textContent,
+    note: note.textContent,
+    before,
+    emptyPadding,
+    after: line(),
     summary: document.getElementById("summaryArea")!.textContent,
     showNext: () => {
       card.showJob("next", "Next", "https://example.org/", "youtube");
-      return note.hasAttribute("hidden") && note.textContent === "";
+      return line();
     },
   };
 }
@@ -240,8 +254,14 @@ for (const v of VERTICALS) {
         expect(card.badge).toBe("Complete");
         expect(card.note).toBe(notSaved.message);
         expect(card.summary).toContain("Invented point.");
+        // The empty line is rendered, with no box of its own; only its text changes.
+        const tag = '<div class="job-not-saved" id="jobNotSaved" role="status"></div>';
+        expect(sumJobCardHtml()).toContain(tag);
+        expect(card.before).toEqual({ tag, display: "block", childNodes: 0 });
+        expect(card.emptyPadding).toBe("0px");
+        expect(card.after).toEqual({ tag, display: "block", childNodes: 1 });
         // The next job on the same card starts clean.
-        expect(card.showNext()).toBe(true);
+        expect(card.showNext()).toEqual(card.before);
       });
     }
 
@@ -250,7 +270,7 @@ for (const v of VERTICALS) {
       const job = v.store.getJob(id)!;
       expect(job.status).toBe("complete");
       expect("notSaved" in job).toBe(false);
-      expect((await cardFor(v, id)).note).toBeNull();
+      expect((await cardFor(v, id)).note).toBe("");
     });
 
     for (const [name, text] of [

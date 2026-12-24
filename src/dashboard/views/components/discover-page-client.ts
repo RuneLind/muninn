@@ -8,8 +8,9 @@
  * Actions: Summarize posts the existing `POST /api/youtube/summarize`, marks the
  * video `queued` and follows the capture job through ONE page-wide poll of
  * `GET /api/youtube/jobs` (`createJobFollower`; no stream per click): a capture
- * that fails puts the video back to its earlier state, but only while it is
- * still `queued` (`ifState`), and shows the job's error (`summarizeFlow`).
+ * that fails, or whose summary was not saved, puts the video back to its earlier
+ * state, but only while it is still `queued` (`ifState`), and shows the job's
+ * message (`summarizeFlow`).
  * ☆ Later toggles `later`; ✕ dismisses with an Undo.
  * The page shows at most 40 shelves plus every older one holding a Later video,
  * and says how many it left out (`dscHiddenNote`).

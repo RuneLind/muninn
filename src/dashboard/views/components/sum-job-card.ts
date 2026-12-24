@@ -183,7 +183,9 @@ export function sumJobCardStyles(): string {
       font-size: 13px;
       line-height: 1.5;
     }
-    .job-not-saved[hidden] { display: none; }
+    /* No box while empty, but never display:none: a screen reader announces only
+       a change in a live region that was already rendered. */
+    .job-not-saved:empty { padding: 0; border: 0; }
 
     /* --- Similar articles --- */
     .similar-panel {
@@ -266,7 +268,7 @@ export function sumJobCardHtml(): string {
         <button class="job-expand" id="jobExpandBtn" type="button" aria-expanded="true">Collapse &#9652;</button>
       </div>
       <div class="job-progress" id="jobProgress"><div class="job-progress-fill"></div></div>
-      <div class="job-not-saved" id="jobNotSaved" role="status" hidden></div>
+      <div class="job-not-saved" id="jobNotSaved" role="status"></div>
       <div class="job-detail" id="jobDetail">
         <div class="summary-area empty" id="summaryArea">
           Waiting for summary...
@@ -456,7 +458,6 @@ export function sumJobCardScript(): string {
       var note = document.getElementById('jobNotSaved');
       if (!note) return;
       note.textContent = (notSaved && notSaved.message) || '';
-      note.hidden = !note.textContent;
     }
 
     function showCategory(category) {

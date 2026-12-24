@@ -652,7 +652,9 @@ test.describe("Summaries: capture a Vimeo URL", () => {
         await expect(note).toHaveText(message);
       }
       await capture(200);
-      await expect(note).toBeHidden();
+      // Empty, but still rendered: a live region that is not in the page yet announces nothing.
+      await expect(note).toBeEmpty();
+      expect(await note.evaluate((el) => [el.checkVisibility(), el.getBoundingClientRect().height])).toEqual([true, 0]);
     } finally {
       ingestStatus = 200;
     }
