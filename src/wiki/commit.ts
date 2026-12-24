@@ -20,12 +20,12 @@
  *    foreign pre-staged index entry is ever swept into a wiki-attributed commit.
  *  - This helper NEVER runs a destructive git verb. The only git subcommands it
  *    ever spawns are `rev-parse`, `symbolic-ref`, `branch`, `remote`, `status`,
- *    `diff`, `log`, `show`, `cat-file`, `add -- <paths>`, `commit -- <paths>`, and
+ *    `diff`, `log`, `show`, `cat-file`, `ls-files`, `add -- <paths>`, `commit -- <paths>`, and
  *    `push`. No clean/checkout/restore/stash/reset, ever.
  *  - Commit only on the repo's DEFAULT branch — a feature-branch checkout is left
  *    for the later sweeper to pick up.
  *  - No commit while a merge, rebase, cherry-pick or conflict waits for a person
- *    (`treeOperationBlock`): staging would mark the conflict as resolved.
+ *    (`conflictBlock`): staging would mark the conflict as resolved.
  *  - The COMMIT is awaited (local + fast — after this resolves the tree is clean).
  *    The PUSH is a network op: it is dispatched onto the SAME per-toplevel queue
  *    (so it never interleaves a subsequent commit) but is NOT awaited by the
@@ -401,11 +401,22 @@ export async function commitWikiChange(
 
 /** Run git again while another process holds its lock, which is for well under a
  *  second. `waits` is what the commit's git calls have left between them, 250 ms
- *  each: a lock nobody will remove must not hold it up once per removed page. */
-async function gitWhenFree(top: string, args: string[], waits: { left: number }) {
+ *  each: a lock nobody will remove must not hold it up once per removed page.
+ *
+ *  The holder can be making a conflict (`git stash pop`, `merge`, `pull`), so the
+ *  tree is looked at before every try; `block` says why git was not run. A
+ *  conflict made in the moment between that look and git taking the lock is not
+ *  seen: git has no «stage only if nothing is unmerged». */
+async function gitWhenFree(top: string, args: string[], waits: { left: number }): Promise<GitResult & { block?: string }> {
   for (;; waits.left--) {
-    const r = await git(top, args);
-    if (r.code === 0 || waits.left <= 0 || !/index\.lock|cannot lock ref/.test(r.stderr)) return r;
+    const tree = await conflictBlock(top);
+    // Not for a lock that turned old while we waited: the first check judged its age.
+    const old = tree.kind === "blocked" && tree.staleLock;
+    if (tree.kind === "blocked" && !old) return { code: -1, stdout: "", stderr: tree.reason, block: tree.reason };
+    if (tree.kind !== "transient" || waits.left <= 0) {
+      const r = await git(top, args);
+      if (r.code === 0 || waits.left <= 0 || !/index\.lock|cannot lock ref/.test(r.stderr)) return r;
+    }
     await Bun.sleep(250);
   }
 }
@@ -423,19 +434,21 @@ async function commitInner(
   message: string,
   opts: { bodyLines?: string[]; deletions: Set<string> } = { deletions: new Set() },
 ): Promise<CommitWikiResult> {
+  const held = (detail: string): CommitWikiResult => {
+    log.warn("Wiki commit skipped in {top}: {reason}", { top, reason: detail });
+    return { committed: false, reason: "git-operation", detail };
+  };
+  // Before anything is staged: `git add` marks a conflict as resolved, and after
+  // a conflicted `git stash pop` the commit would even land. And before the
+  // branch: a paused rebase stands on none, and it is what the person must end.
+  const block = await conflictBlock(top);
+  if (block.kind === "blocked") return held(block.reason);
   if (!(await onDefaultBranch(top))) {
     log.warn(
       "Wiki commit skipped — {top} is not on its default branch (a sweeper will pick up the write)",
       { top },
     );
     return { committed: false, reason: "not-default-branch" };
-  }
-  // Before anything is staged: `git add` marks a conflict as resolved, and after
-  // a conflicted `git stash pop` the commit would even land.
-  const block = await treeOperationBlock(top);
-  if (block.kind === "blocked") {
-    log.warn("Wiki commit skipped in {top}: {reason}", { top, reason: block.reason });
-    return { committed: false, reason: "git-operation", detail: block.reason };
   }
 
   // Translate wiki-relative → repo-relative for staging. `git rev-parse` returns
@@ -489,6 +502,7 @@ async function commitInner(
   const toAdd = repoRel.filter((r) => !repoRelDeletions.includes(r));
   if (toAdd.length > 0) {
     const added = await gitWhenFree(top, ["add", "--", ...toAdd], waits);
+    if (added.block) return held(added.block);
     if (added.code !== 0) {
       log.warn("Wiki commit: git add failed in {top}: {error}", { top, error: added.stderr });
       return { committed: false, reason: "error" };
@@ -501,6 +515,7 @@ async function commitInner(
   // before, keeping that path byte-identical.
   for (const del of repoRelDeletions) {
     const addDel = await gitWhenFree(top, ["add", "--", del], waits);
+    if (addDel.block) return held(addDel.block);
     if (addDel.code !== 0) {
       log.debug("Wiki commit: '{path}' already staged as a deletion in {top} (tolerated)", {
         top,
@@ -527,6 +542,7 @@ async function commitInner(
   const bodyArgs =
     opts.bodyLines && opts.bodyLines.length > 0 ? ["-m", opts.bodyLines.join("\n")] : [];
   const committed = await gitWhenFree(top, ["commit", "-m", message, ...bodyArgs, "--", ...repoRel], waits);
+  if (committed.block) return held(committed.block);
   if (committed.code !== 0) {
     log.warn("Wiki commit: git commit failed in {top}: {error}", { top, error: committed.stderr });
     return { committed: false, reason: "error" };
@@ -845,14 +861,25 @@ export function isUnmergedStatus(xy: string): boolean {
   return xy.includes("U") || xy === "AA" || xy === "DD";
 }
 
+/** {@link treeOperationBlock} for a commit, which waits for a young `index.lock`
+ *  instead of coming back next tick: a conflict under any lock is reported too.
+ *  `ls-files` reads the index only, so it is cheap enough to ask at every step. */
+async function conflictBlock(top: string): Promise<Preflight> {
+  const pre = await preflight(top, Date.now());
+  if (pre.kind === "blocked" && !pre.staleLock) return pre;
+  const { stdout } = await git(top, ["ls-files", "-u", "-z"]);
+  const conflicts = [...new Set(stdout.split("\0").filter(Boolean).map((line) => line.slice(line.indexOf("\t") + 1)))];
+  return conflicts.length > 0 ? { kind: "blocked", reason: unmergedReason(conflicts) } : pre;
+}
+
 /** Why nothing may be written and committed in this wiki now, for a person to
- *  read; null when it may. Only a `blocked` tree counts: a young `index.lock` is
- *  gone in a moment, and the commit waits for it. Ask it inside the wiki's write
+ *  read; null when it may. A young `index.lock` alone does not count: it is gone
+ *  in a moment, and the commit waits for it. Ask it inside the wiki's write
  *  section: outside it, the sync loop's own rebase reads as a person's. */
 export async function wikiGitBlock(wikiDir: string): Promise<string | null> {
   const top = await gitToplevel(wikiDir);
   if (!top) return null;
-  const block = await treeOperationBlock(top);
+  const block = await conflictBlock(top);
   return block.kind === "blocked" ? `The wiki's git repository waits for a person: ${block.reason}` : null;
 }
 

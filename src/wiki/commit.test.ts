@@ -13,13 +13,14 @@ import {
   parsePorcelainZWithStatus,
   runGit,
   wikiDirtyStat,
+  wikiGitBlock,
   __resetForTest,
 } from "./commit.ts";
-import { existsSync } from "node:fs";
+import { existsSync, renameSync } from "node:fs";
 import { isWikiWriteArtifact, WIKI_LOCK_BASENAME, WORK_MAP_EARLIER_TMP_PREFIX } from "./lockfile.ts";
 import { workMapTmpPath } from "./work-map/write.ts";
 import { testTempDir } from "../test/temp-dir.ts";
-import { CONFLICT_KINDS, openConflict, unmerged } from "../test/git-conflict.ts";
+import { CONFLICT_KINDS, openConflict, openConflictLater, unmerged } from "../test/git-conflict.ts";
 
 /**
  * A barrier over the async-push seam: `onPushSettled` resolves `done`, so a test
@@ -56,6 +57,19 @@ async function makeRepo(base: string): Promise<{ repo: string; wikiDir: string }
   await git(repo, ["add", "-A"]);
   await git(repo, ["commit", "-q", "-m", "init"]);
   return { repo, wikiDir };
+}
+
+/** Runs `act` once, right before the first git call `when` picks by its arguments. */
+function beforeGit(when: (args: string[]) => boolean, act: () => void) {
+  const spawn = Bun.spawn as (...a: unknown[]) => unknown;
+  let done = false;
+  return spyOn(Bun, "spawn").mockImplementation(((...a: unknown[]) => {
+    if (!done && Array.isArray(a[0]) && a[0][0] === "git" && when(a[0])) {
+      done = true;
+      act();
+    }
+    return spawn(...a);
+  }) as typeof Bun.spawn);
 }
 
 describe("commitWikiChange", () => {
@@ -144,11 +158,74 @@ describe("commitWikiChange", () => {
 
     const result = await commitWikiChange(wikiDir, ["concepts/X.md"], "[gardener] apply: concepts/X.md", { push: false });
 
-    // A rebase stands on no branch, so the branch check answers first.
-    if (kind === "rebase") expect(result).toEqual({ committed: false, reason: "not-default-branch" });
-    else expect(result).toEqual({ committed: false, reason: "git-operation", detail: expect.stringMatching(kind === "stash pop" ? /unmerged paths \(README\.md\)/ : new RegExp(`git ${kind} --abort`)) });
+    // A rebase stands on no branch either: what to end comes before that.
+    expect(result).toEqual({ committed: false, reason: "git-operation", detail: expect.stringMatching(kind === "stash pop" ? /unmerged paths \(README\.md\)/ : new RegExp(`git ${kind} --abort`)) });
     expect([await unmerged(repo), (await git(repo, ["rev-parse", "HEAD"])).out]).toEqual(before);
     expect((await git(repo, ["diff", "--cached", "--name-only", "--diff-filter=A"])).out).toBe("");
+  });
+
+  test("a conflict under a young index.lock is seen, and not committed when the lock goes", async () => {
+    const { repo, wikiDir } = await makeRepo(base);
+    await openConflict(repo, "README.md", "stash pop");
+    const before = await unmerged(repo);
+    const lock = path.join(repo, ".git", "index.lock");
+    await writeFile(lock, "");
+    const block = await wikiGitBlock(wikiDir);
+    const committing = commitWikiChange(wikiDir, ["../../README.md"], "x", { push: false });
+    await Bun.sleep(400);
+    await rm(lock);
+
+    const result = await committing;
+    expect(await committedPage(repo, "README.md")).toBe("root\nmain line\n");
+    expect(await unmerged(repo)).toBe(before);
+    expect(result).toEqual({ committed: false, reason: "git-operation", detail: "unmerged paths (README.md)" });
+    expect(block).toBe("The wiki's git repository waits for a person: unmerged paths (README.md)");
+  });
+
+  test.each([
+    ["the page in conflict", "README.md"],
+    ["another page, removed", "data/wiki/Gone.md"],
+  ])("a conflict that appears while the commit waits for the lock is left as it is: %s", async (_name, file) => {
+    const { repo, wikiDir } = await makeRepo(base);
+    await writeFile(path.join(wikiDir, "Gone.md"), "x\n");
+    await git(repo, ["add", "data"]);
+    await git(repo, ["commit", "-qm", "page"]);
+    const later = await openConflictLater(repo, "README.md");
+    await rm(path.join(wikiDir, "Gone.md"));
+    const state = async () => [await unmerged(repo), (await git(repo, ["ls-files", "data"])).out, (await git(repo, ["rev-parse", "HEAD"])).out];
+    const [, ...before] = await state();
+    expect(await wikiGitBlock(wikiDir)).toBeNull();
+    const rel = path.relative(wikiDir, path.join(repo, file));
+    // At its worst: the lock is seen, and gone when git starts.
+    const spy = beforeGit((args) => args.includes("add"), later.finish);
+    const committing = commitWikiChange(wikiDir, [rel], "x", { push: false, deletions: [rel] });
+    await Bun.sleep(400);
+    later.finish();
+    const result = await committing;
+    spy.mockRestore();
+
+    expect(await state()).toEqual([later.unmerged, ...before]);
+    expect(result).toMatchObject({ committed: false, reason: "git-operation" });
+  });
+
+  test("a conflict that appears between staging and committing stops the commit", async () => {
+    const { repo, wikiDir } = await makeRepo(base);
+    await openConflict(repo, "README.md", "stash pop");
+    await writeFile(path.join(wikiDir, "concepts", "X.md"), "# X\n");
+    await git(repo, ["add", "data"]);
+    const conflicted = path.join(repo, ".git", "index");
+    const aside = `${conflicted}-aside`;
+    renameSync(conflicted, aside);
+    await git(repo, ["read-tree", "HEAD"]);
+    const head = (await git(repo, ["rev-parse", "HEAD"])).out;
+    const spy = beforeGit((args) => args.includes("--cached"), () => renameSync(aside, conflicted));
+    try {
+      expect(await commitWikiChange(wikiDir, ["concepts/X.md"], "x", { push: false })).toMatchObject({ committed: false, reason: "git-operation" });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await unmerged(repo)).toContain("README.md");
+    expect((await git(repo, ["rev-parse", "HEAD"])).out).toBe(head);
   });
 
   test("a young index.lock is waited for, a stale one is reported", async () => {

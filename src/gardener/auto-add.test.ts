@@ -18,6 +18,7 @@
  * | any, page then removed | no page                      | back to the queue       |
  */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { appendFileSync } from "node:fs";
 import { mkdir, rename, rm, unlink, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -376,6 +377,23 @@ describe("a related page with changes nobody has committed", () => {
     expect(await dirty()).toBe(status);
     expect(await read("sources/Other.mdx")).toContain("- [[Page A]]");
     expect(await undo(A)).toMatchObject({ outcome: "undone" });
+  });
+
+  test("a line someone saves while git is asked is still there: that page gets no link", async () => {
+    const text = await read(HOST);
+    const spawn = Bun.spawn as (...a: unknown[]) => unknown;
+    const spy = spyOn(Bun, "spawn").mockImplementation(((...a: unknown[]) => {
+      const args = a[0] as string[];
+      if (args.includes("status") && args.at(-1)!.endsWith(HOST)) appendFileSync(abs(HOST), "theirs\n");
+      return spawn(...a);
+    }) as typeof Bun.spawn);
+    try {
+      expect(await add()).toMatchObject({ outcome: "added" });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await read(HOST)).toBe(`${text}theirs\n`);
+    expect(await dirty()).toBe(`M ${HOST}`);
   });
 
   test("only lines muninn added: the link goes in, and all of them are committed", async () => {

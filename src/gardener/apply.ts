@@ -1380,6 +1380,14 @@ async function runWireStage(
       if (content === null) continue;
       const edited = buildSeeAlsoEdit(content, title);
       if (edited === null) continue; // already linked / nothing to do
+      // A click is the person's own; with no click, nobody asked for their edit to be committed.
+      const others = !!proposal.autoMeta && (await hasOthersChanges(relPath, content, deps));
+      // Git took a moment: a save meanwhile is kept. Before `linked`, which
+      // records the hash of a text that must then be written.
+      if ((await deps.readFile(abs)) !== content) {
+        log.info("Wiki-gardener wire: no See-also [[{title}]] on {relPath}, which was saved meanwhile", { title, relPath });
+        continue;
+      }
       let own = false;
       try {
         own = (await deps.pageHashes?.linked(relPath, sha256(content), sha256(edited))) ?? false;
@@ -1387,8 +1395,7 @@ async function runWireStage(
         // The link still goes in; undo then reads the page as edited and refuses.
         log.warn("Wiki-gardener wire: page hash not updated for {relPath}: {error}", { relPath, error: errMsg(err) });
       }
-      // A click is the person's own; with no click, nobody asked for their edit to be committed.
-      if (proposal.autoMeta && !own && (await hasOthersChanges(relPath, content, deps))) {
+      if (others && !own) {
         log.info("Wiki-gardener wire: no See-also [[{title}]] on {relPath}, which has uncommitted changes", { title, relPath });
         continue;
       }

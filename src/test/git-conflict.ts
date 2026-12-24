@@ -1,5 +1,6 @@
 /** Leaves a scratch repo in one of the states git waits for a person in, with
  *  `file` in conflict. The repo is clean and on `main` when it is called. */
+import { existsSync, renameSync } from "node:fs";
 import { appendFile } from "node:fs/promises";
 import path from "node:path";
 import { runGit } from "../wiki/commit.ts";
@@ -30,3 +31,26 @@ export async function openConflict(top: string, file: string, kind: ConflictKind
 
 /** The entries of the index that wait to be resolved. */
 export const unmerged = async (top: string) => (await runGit(top, ["ls-files", "-u"])).stdout;
+
+/**
+ * {@link openConflict} by a git process that still runs: it holds the lock, and
+ * nobody can see the conflict before `finish`, which takes git's own last steps
+ * (the lock file becomes the index, then `MERGE_HEAD` is written).
+ */
+export async function openConflictLater(top: string, file: string): Promise<{ unmerged: string; finish: () => void }> {
+  await openConflict(top, file, "merge");
+  const listed = await unmerged(top);
+  const at = (name: string) => path.join(top, ".git", name);
+  renameSync(at("MERGE_HEAD"), at("later"));
+  renameSync(at("index"), at("later-index"));
+  await runGit(top, ["read-tree", "HEAD"]);
+  renameSync(at("later-index"), at("index.lock"));
+  return {
+    unmerged: listed,
+    finish: () => {
+      if (!existsSync(at("later"))) return;
+      renameSync(at("index.lock"), at("index"));
+      renameSync(at("later"), at("MERGE_HEAD"));
+    },
+  };
+}

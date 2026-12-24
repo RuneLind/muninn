@@ -601,6 +601,24 @@ describe("applyWikiProposal", () => {
       }
     });
 
+    test("a related page saved after it was read keeps that save, and no hash is recorded for the text not written", async () => {
+      await seedRelated(RAG, "RAG");
+      const { calls, pageHashes } = recorder();
+      const d = deps({ pageHashes });
+      let saved = false;
+      const readFile = async (abs: string) => {
+        const text = await d.readFile(abs);
+        if (abs.endsWith(RAG) && !saved) {
+          saved = true;
+          await writeFile(abs, "theirs\n");
+        }
+        return text;
+      };
+      expect((await applyWikiProposal(marked(), { ...d, readFile })).outcome).toBe("applied");
+      expect(await onDisk(RAG)).toBe("theirs\n");
+      expect(calls.map((c) => c.rel)).toEqual([TARGET]);
+    });
+
     test("a re-run over a page already written saves its hash again", async () => {
       await applyWikiProposal(marked(), deps(recorder()));
       const { calls, pageHashes } = recorder();
