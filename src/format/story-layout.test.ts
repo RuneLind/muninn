@@ -150,6 +150,18 @@ test("three lines that change rows in one gap between short names are drawn", ()
   expect(inspect(s, draw(s))).toEqual({ gates: [], soft: [] });
 });
 
+test.each([
+  [["Robot", "Library", "Library", "You", "Robot", "Office", "Robot", "Library"], ["Pay → Read → Send", "Ask → Look", "Send → Plan → Go", "Fetch → Go"]],
+  [["You", "Office", "Library", "You", "Robot", "You", "Office", "Office"], ["Fetch → Pay → Read → Send", "Ask → Plan", "Send → Go", "Look → Go"]],
+])("short names get narrower columns before a story is refused for its lines, and keep 12 px: %#", (who, paths) => {
+  // At the first two widths no line order finds every line a way of its own.
+  const names = "Ask Look Fetch Pay Read Send Plan Go".split(" ");
+  const s = story("narrower", names.map((n, i) => `${n} | ${who[i]}`), paths.map((p, i) => `${i + 1} | ${p}`));
+  const L = draw(s);
+  expect(inspect(s, L)).toEqual({ gates: [], soft: [] });
+  expect(L.textPx).toBe(12);
+});
+
 describe("long names", () => {
   test("two lines with no common end never run on top of each other", () => {
     const s = story(

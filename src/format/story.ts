@@ -3,9 +3,10 @@
  * happens), the second the cases (case, path, in short). Columns are read by
  * their place, never by their heading, so the page's language does not matter.
  * The reader's drawing (`story-view.ts`) and the lint (`lint-story.ts`) both
- * read a story through {@link readStory}, so a closed `<Story>` has a drawing
- * exactly when the lint has nothing to say about it. An unclosed one is text,
- * with its tables under it: no drawing, and no word from the lint.
+ * read a story through {@link readStory}, so a closed `<Story>` with each tag
+ * on a line of its own has a drawing exactly when the lint has nothing to say
+ * about it. An unclosed one is text, with its tables under it: no drawing, and
+ * no word from the lint.
  */
 
 import { codeSpanContent, lineCodeSpanRanges } from "./code-spans.ts";

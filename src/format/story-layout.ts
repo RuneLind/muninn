@@ -14,7 +14,8 @@
  * impossible, a number badge costs more than any detour, a lane name less, then
  * crossings, bends and length. Two lines with no common end never run on top of
  * each other, which would show an edge no case has: a story where they would is
- * drawn with narrower columns, or refused.
+ * tried again in smaller text, then in narrower columns with more tracks
+ * between them, and refused when no try finds every line a way.
  */
 
 import { printedLength, roundedPath, textWidthPx } from "./system-map-view.ts";
@@ -114,6 +115,8 @@ const NAME_BASE = 12;
  *  holds a track and an arrowhead. */
 const GAP = 27;
 const GAP_MIN = 18;
+/** The gap of the last try, which holds {@link TRACKS_MAX} tracks. */
+const GAP_WIDE = 36;
 const HEAD_L = 7;
 /** A track's least distance from the box it leaves and the one it enters. */
 const TRACK_L = 6;
@@ -181,9 +184,9 @@ function wrapName(name: string, px: number, room = 0): { lines: string[]; w: num
 /** The narrowest box that holds a step's name. */
 const boxNeed = (name: string, px: number): number => Math.ceil(wrapName(name, px).w) + 2 * BOX_PAD;
 
-/** Column widths at a font size, as equal as the names and a {@link GAP} between
- *  columns allow, and the gap they leave. */
-function columnWidths(steps: readonly StoryStep[], col: readonly number[], cols: number, px: number): { widths: number[]; gap: number } {
+/** Column widths at a font size, as equal as the names and a gap of `aim`
+ *  between columns allow, and the gap they leave. */
+function columnWidths(steps: readonly StoryStep[], col: readonly number[], cols: number, px: number, aim: number): { widths: number[]; gap: number } {
   const need = Array<number>(cols).fill(0);
   steps.forEach((s, i) => (need[col[i]!] = Math.max(need[col[i]!]!, boxNeed(s.name, px))));
   for (let least = BOX_W; ; least--) {
@@ -191,7 +194,7 @@ function columnWidths(steps: readonly StoryStep[], col: readonly number[], cols:
     const free = COLUMNS_W - widths.reduce((a, b) => a + b, 0);
     // One column has no gap to hold lines, but its box must fit too.
     const gap = cols > 1 ? free / (cols - 1) : free < 0 ? 0 : GAP;
-    if (gap >= GAP || least === BOX_LEAST) return { widths, gap };
+    if (gap >= aim || least === BOX_LEAST) return { widths, gap };
   }
 }
 
@@ -413,9 +416,11 @@ export function layoutStory(input: { steps: readonly StoryStep[]; cases: readonl
   ];
   const choices = rowChoices(col, lane, laneRow, laneRows, edges).slice(0, CHOICES);
 
-  // Smaller text, which also makes narrower columns, when 12 px leaves the lines no room.
-  for (const [textPx, least] of [[12, GAP], [STORY_SMALL_PX, GAP_MIN]] as const) {
-    const { widths, gap } = columnWidths(steps, col, cols, textPx);
+  // Smaller text when 12 px leaves the names or the lines no room. That narrows
+  // only the columns that long names hold wide, so last 12 px again with short
+  // names' columns narrowed too.
+  for (const [textPx, least, aim] of [[12, GAP, GAP], [STORY_SMALL_PX, GAP_MIN, GAP], [12, GAP, GAP_WIDE]] as const) {
+    const { widths, gap } = columnWidths(steps, col, cols, textPx, aim);
     if (gap < least) continue;
     const colX = widths.map((_, c) => Math.round(PAD_X + widths.slice(0, c).reduce((a, b) => a + b + gap, 0)));
 
@@ -460,6 +465,7 @@ export function layoutStory(input: { steps: readonly StoryStep[]; cases: readonl
       }),
     };
   }
-  // Also where the names fit but two lines do not: with short names both do.
+  // Also where the names fit but two lines do not. Shorter names give the lines
+  // more room; no story with short names is known to be refused here.
   return { problems: [{ code: "names-too-wide-together", subject: steps.map((s) => s.name).join(", ") }] };
 }

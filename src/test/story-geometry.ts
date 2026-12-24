@@ -20,7 +20,7 @@ export const story = (title: string, steps: string[], cases: string[]): TestStor
   cases: cases.map((r) => r.split(" | ")).map(([name, path]) => ({ name: name!, path: path!.split(" → ") })),
 });
 
-/** Invented, and each with a shape of its own: eight steps in three lanes, seven
+/** Invented, and each with a shape of its own: eight steps in three lanes, eight
  *  columns with a «?» in a name, four rows, two boxes in one lane, å and ø. */
 export const STORIES: TestStory[] = [
   story(

@@ -4,9 +4,10 @@
  * not culled: the reader draws a story on a `.md` page too. Every fault that
  * `readStory` (`src/format/story.ts`) gives is a warning, on its row where it
  * is about one. The reader's drawing reads the story through the same function,
- * over the same text, so for a closed `<Story>` it shows the two tables as
- * written exactly when this check has something to say. A `<Story>` with no
- * closing tag is text to both: tables, no drawing and no finding.
+ * over the same text, so for a closed `<Story>` with each tag on a line of its
+ * own it shows the two tables as written exactly when this check has something
+ * to say. A `<Story>` with no closing tag is text to both: tables, no drawing
+ * and no finding.
  */
 
 import { componentBlocks, parseBlocks } from "../format/markdown-ast.ts";

@@ -143,10 +143,11 @@ export function storyCss(scope: string): string {
     ${s} .st-svg .st-num text { font-size: ${STORY_SMALL_PX}px; font-weight: 700; text-anchor: middle; fill: var(--on-accent); }
     ${s} .st-steps { margin: 0.6rem 0 0; padding-inline-start: 1.5rem; }
     /* In a fold the drawing takes the whole column, and its frame is painted
-       around it. A Fold leaves 660px of the 662 and More 657, so it goes 3px out on each side. */
+       10px outside it, so the margins hold two frames apart. The line is an outline, which
+       forced colours keep. A Fold leaves 660px of the 662 and More 657, so it goes 3px out on each side. */
     ${s} details .st.vc {
-      margin: 1.1rem -3px; max-width: none; padding: 0; border: 0; border-radius: 1px;
-      box-shadow: 0 0 0 9px var(--bg-panel), 0 0 0 10px var(--border-primary);
+      margin: 1.8rem -3px; max-width: none; padding: 0; border: 0; border-radius: 1px;
+      outline: 1px solid var(--border-primary); outline-offset: 9px; box-shadow: 0 0 0 9px var(--bg-panel);
     }
     /* Buttons only where a script answers them. */
     ${s} .st .vc-ctl { display: none; }

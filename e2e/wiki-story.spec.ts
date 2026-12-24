@@ -82,6 +82,7 @@ const PAGES: Record<string, string> = {
   "notes/two.mdx": page("The library", `${BOOK}\n## Later\n\n${LATE}`),
   "notes/full.mdx": page("Full", FULL),
   "notes/fold.mdx": page("Fold", `<Fold title="Everything at once">\n\n${FULL}\n</Fold>\n`).replace("\n</Tldr>", `\n<More>\n\n${BOOK}\n</More>\n\n</Tldr>`),
+  "notes/pair.mdx": page("Pair", `<Fold title="Two stories">\n\nText before.\n\n${BOOK}\n${LATE}\n<Chart kind="bars" value="Days">\n\n| Books | Days |\n|---|---|\n| One | 3 |\n| Two | 5 |\n\n</Chart>\n\n</Fold>\n`),
   "notes/marked.mdx": page("Marked", Object.keys(MARKED).map(markedStory).join("\n")),
   "notes/linked.mdx": page("Linked", `Before the story.\n\n${LINKED}\nAfter it, [the end](https://example.com/end).\n`),
   "notes/refused.mdx": page("Refused", BOOK.replace("Ask → Look → Fetch", "Ask → Search → Fetch")),
@@ -173,7 +174,7 @@ test("the table button swaps the drawing and the two tables", async ({ page: p }
   await p.setViewportSize({ width: 1440, height: 2400 });
   await open(p, "notes/two.mdx", "all");
   const s = storyAt(p, "A book you want");
-  // Clipped to a pixel under the drawing, where a screen reader still reads them.
+  // Under the drawing they are clipped to a pixel and `visibility: hidden`, so nothing reads them there.
   const tables = s.locator(".vc-table");
   await expect(tables).toHaveCSS("width", "1px");
   await pick(s, "Table").click();
@@ -233,6 +234,45 @@ for (const [where, title] of [["a Fold", "Everything at once"], ["More", "A book
     expect(await p.evaluate(() => { const w = document.querySelector("#articleWrap")!; return [document.documentElement, w].map((e) => e.scrollWidth - e.clientWidth); })).toEqual([0, 0]);
   });
 }
+
+/** The outer edges of a story's painted frame (its box, and what an outline or a spread shadow adds
+ *  around it), the bottom of the text or block before it and the top of the block after it. */
+const frame = (s: Locator) =>
+  s.evaluate((el) => {
+    const css = getComputedStyle(el);
+    const spread = Math.max(0, ...[...css.boxShadow.matchAll(/(-?[\d.]+)px(?=\s*(?:,|$|inset))/g)].map((m) => Number(m[1])));
+    const line = css.outlineStyle === "none" ? 0 : parseFloat(css.outlineWidth) + parseFloat(css.outlineOffset);
+    const [r, out] = [el.getBoundingClientRect(), Math.max(spread, line)];
+    const place = document.createRange();
+    if (el.previousSibling) place.selectNode(el.previousSibling);
+    return { top: r.top - out, bottom: r.bottom + out, before: place.getBoundingClientRect().bottom, after: el.nextElementSibling!.getBoundingClientRect().top };
+  });
+
+test("two stories after each other in a Fold keep their frames apart, and text and a chart keep their distance", async ({ page: p }) => {
+  await p.setViewportSize({ width: 1440, height: 1800 });
+  await open(p, "notes/pair.mdx");
+  const [book, late] = [storyAt(p, "A book you want"), storyAt(p, "A book you kept")];
+  await book.evaluate((el) => (el.closest("details")!.open = true));
+  const [a, b] = [await frame(book), await frame(late)];
+  expect(b.top - a.bottom).toBeGreaterThanOrEqual(8);
+  expect(a.top - a.before).toBeGreaterThanOrEqual(15);
+  expect(b.after - b.bottom).toBeGreaterThanOrEqual(15);
+});
+
+test("with forced colours a story in a Fold still has a visible frame", async ({ page: p }) => {
+  await p.emulateMedia({ forcedColors: "active" });
+  await open(p, "notes/pair.mdx");
+  const s = storyAt(p, "A book you want");
+  await s.evaluate((el) => (el.closest("details")!.open = true));
+  // The browser drops every shadow here, so the frame has to be a line.
+  await expect(s).toHaveCSS("box-shadow", "none");
+  const line = await s.evaluate((el) => {
+    const css = getComputedStyle(el);
+    const seen = (width: string, style: string, color: string) => style !== "none" && parseFloat(width) >= 1 && color !== css.backgroundColor && !/^rgba\(.*, 0\)$/.test(color);
+    return seen(css.outlineWidth, css.outlineStyle, css.outlineColor) || seen(css.borderTopWidth, css.borderTopStyle, css.borderTopColor);
+  });
+  expect(line).toBe(true);
+});
 
 /** Where Tab stands: the control's text, and whether it is in the tables; and how wide the tables are drawn. */
 const tabStop = (s: Locator) =>
@@ -397,4 +437,7 @@ test("without the page's script the first case is there, by name, and no button"
   await expect(s.locator("button:visible")).toHaveCount(0);
   await expect(s.locator(".st-say:visible")).toHaveText(["On the shelf: You have it today."]);
   await expect(s.locator(".st-step:visible")).toHaveCount(3);
+  // The tables are clipped as a chart's are, and not hidden from a screen reader.
+  await expect(s.locator("table")).toHaveCount(2);
+  for (const t of await s.locator(".vc-table, table").all()) await expect(t).toHaveCSS("visibility", "visible");
 });
