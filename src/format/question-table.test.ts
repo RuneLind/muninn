@@ -83,11 +83,11 @@ describe("the price column is the one with a price's name", () => {
     const t = read(table(head, ...rows))!;
     return t.kind === "package" ? plain(t.table.headers[t.price]!) : t.kind;
   };
-  test("one of four words, alone or first, in any case", () => {
-    for (const name of ["Price", "price", "COST", "Pris", "Kostnad", "Price (est.)", "Pris inkl. mva", "**Cost**", "Price, about", "Cost/month"]) {
+  test("one of four words, alone, in any case", () => {
+    for (const name of ["Price", "price", "COST", "Pris", "Kostnad", "**Cost**", "`Pris`"]) {
       expect([name, at(`| Part | ${name} | A | B |`, "| Spade | $5 | ✓ | |")]).toEqual([name, name]);
     }
-    for (const name of ["Prices left", "Costly", "Prisen", "Kostnader", "Price2", "Price_a", "Fixed price", "Total cost", "Fee", "$", "", "`"]) {
+    for (const name of ["Price (est.)", "Pris inkl. mva", "Price, about", "Cost/month", "Price each", "Pris per stk", "Cost (low)", "Price before", "Price:", "Prices left", "Costly", "Prisen", "Kostnader", "Price2", "Price_a", "Fixed price", "Total cost", "Fee", "$", "", "`"]) {
       expect([name, at(`| Part | ${name} | A | B |`, "| Spade | $5 | ✓ | |")]).toEqual([name, "compare"]);
     }
   });
@@ -97,14 +97,55 @@ describe("the price column is the one with a price's name", () => {
       expect(at("| Part | Freight | Price | A | B |", `| Spade | $7 | ${bad} | ✓ | |`)).toBe("compare");
       expect(at("| Part | Today | Price | A | B |", `| Spade | $7 | ${bad} | ✓ | |`)).toBe("compare");
     }
-    expect(at("| Part | Note | Freight | Price | A | B |", "| Spade | saves $5 | $7 | $9 | ✓ | |", "| Rake | saves $6 | $7 | $9 | | ✓ |")).toBe("Price");
   });
   test("two such columns, and one that is the state before, an answer or the names", () => {
     expect(at("| Part | Price | Cost | A | B |", "| Spade | $5 | $7 | ✓ | |")).toBe("compare");
-    expect(at("| Part | Price | price (max) | A | B |", "| Spade | $5 | $7 | ✓ | |")).toBe("compare");
+    expect(at("| Part | Price | price | A | B |", "| Spade | $5 | $7 | ✓ | |")).toBe("compare");
     expect(at("| Part | Today | A | B |", "| Spade | $5 | ✓ | |")).toBe("compare");
     expect(at("| Price | Cost | A | B |", "| Spade | $5 | ✓ | |")).toBe("Cost");
     expect(read(table("| Part | Price | Cost |", "| Spade | ✓ | $5 |"), ["Price"])).toMatchObject({ kind: "package", price: 2 });
+  });
+});
+
+describe("one column with money", () => {
+  const kind = (head: string, ...rows: string[]) => read(table(head, ...rows))?.kind;
+  test("money in a cell of any other column, the state before too, but not in a name, an answer or a total", () => {
+    for (const cell of ["$7", "saves $5 a year", "kr 200", "**5 kr**", "$**5**", "from 30 USD"]) {
+      expect([cell, kind("| Part | Price | Note | A | B |", "| Spade | $5 | red | ✓ | |", `| Rake | $5 | ${cell} | | ✓ |`)]).toEqual([cell, "compare"]);
+      expect([cell, kind("| Part | Today | Price | A | B |", `| Spade | ${cell} | $5 | ✓ | |`)]).toEqual([cell, "compare"]);
+    }
+    expect(kind("| Part | Price | Note | A | B |", "| Spade under $9 | $5 | 3 days | ✓ | |", "| **Total** | $5 | $4 left | | |")).toBe("package");
+  });
+  test("a heading that names a currency, or holds a price's name or a word that ends in one", () => {
+    for (const head of ["Fee (kr)", "USD", "Left, €", "Total price", "Price each", "price per piece", "Totalpris", "Enhetspris", "Fraktkostnad", "Low-cost", "Cost", "Pris/stk"]) {
+      expect([head, kind(`| Part | Price | ${head} | A | B |`, "| Spade | $5 | 3 | ✓ | |")]).toEqual([head, "compare"]);
+      expect([head, kind(`| Part | ${head} | Price | A | B |`, "| Spade | | $5 | ✓ | |")]).toEqual([head, "compare"]);
+    }
+    for (const head of ["Pricey", "Priser", "Costumes", "Weight", "Krill", ""]) expect([head, kind(`| Part | Price | ${head} | A | B |`, "| Spade | $5 | 3 | ✓ | |")]).toEqual([head, "package"]);
+  });
+});
+
+describe("a total among the rows, and what stands under the answers", () => {
+  const H = "| Part | Price | A | B |";
+  const kind = (...rows: string[]) => read(table(H, ...rows))?.kind;
+  test("a row named as a total, anywhere but bold at the end", () => {
+    for (const name of ["Total", "TOTALS", "totalt", "Sum", "Subtotal", "Delsum", "Total:", "Total (A)", "Sum (kr):", "Total A", "Sum, all rows", "Total rewrite", "I alt", "Alt", "til  sammen", "All", "All:", "All (B)", "All (B):", "All: (B)", "Everything", "In all", "*Total*", "`Sum`", "~~Total~~", "[Total](https://example.com)"]) {
+      expect([name, kind("| Spade | $5 | ✓ | |", `| ${name} | $5 | | |`)]).toEqual([name, "compare"]);
+      expect([name, kind(`| ${name} | $5 | ✓ | |`, "| Spade | $5 | ✓ | |")]).toEqual([name, "compare"]);
+    }
+    // Bold, and a thing to build stands under it.
+    expect(kind("| Spade | $5 | ✓ | |", "| **Total** | $5 | | |", "| Rake | $5 | | ✓ |")).toBe("compare");
+    expect(kind("| Spade | $5 | ✓ | |", "| **Subtotal:** | $5 | | |", "| **Total (max)** | $9 | | |")).toBe("package");
+    for (const name of ["Totally new roof", "Summer paint", "Summary page", "Altar", "All doors", "Everything else", "Alt text", "In all weather", "The total"]) {
+      expect([name, kind("| Spade | $5 | ✓ | |", `| ${name} | $5 | | ✓ |`)]).toEqual([name, "package"]);
+    }
+  });
+  test("a mark that is no ✓, and anything but a ✓ in a total row", () => {
+    for (const cell of ["–", "-", "—", "x", "X", "✅", "✔", "✔️", "❌", "✗", "yes", "no", "ja", "nei", "✓?", "✓✓", "$5", "later"]) {
+      expect([cell, kind("| Spade | $5 | ✓ | |", `| Rake | $5 | | ${cell} |`)]).toEqual([cell, "compare"]);
+      expect([cell, kind("| Spade | $5 | ✓ | |", `| **Total** | $5 | ${cell} | |`)]).toEqual([cell, "compare"]);
+    }
+    expect(kind("| Spade | $5 | ✓ | |", "| **Total** | $5 | ✓ | |")).toBe("package");
   });
 });
 

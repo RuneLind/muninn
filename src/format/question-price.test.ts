@@ -28,7 +28,8 @@ const ACCEPTED: [cell: string, lo: number, hi: number, shown?: string][] = [
   ["1 200–1 500 kr", 1200, 1500], ["0,5–1 kr", 0.5, 1, "0,5–1,0 kr"], ["30–80 USD", 30, 80], ["30 – 80 USD", 30, 80, "30–80 USD"],
   ["~$30", 30, 30], ["~ $30", 30, 30, "~$30"], ["ca. 30 kr", 30, 30, "~30 kr"], ["ca.30 kr", 30, 30, "~30 kr"], ["~$30–80", 30, 80],
   ["$5/month", 5, 5], ["30 kr/mnd", 30, 30], ["ca. 1 200–1 500 kr/måned", 1200, 1500, "~1 200–1 500 kr/måned"],
-  ["**$30**", 30, 30, "$30"], ["*30 kr*", 30, 30, "30 kr"], ["[$30](https://example.com)", 30, 30, "$30"], ["`$30`", 30, 30, "$30"],
+  ["**$30**", 30, 30, "$30"], ["*30 kr*", 30, 30, "30 kr"], ["`$30`", 30, 30, "$30"], ["**`$30`**", 30, 30, "$30"], ["***$30***", 30, 30, "$30"], ["_$30_", 30, 30, "$30"],
+  ["123 456 789 012 kr", 123456789012, 123456789012], ["$123,456,789,012.25", 123456789012.25, 123456789012.25], ["$1–999", 1, 999], ["$0–5,000", 0, 5000], ["$0.5–499", 0.5, 499, "$0.5–499.0"],
 ];
 
 describe("what a price can look like", () => {
@@ -58,6 +59,28 @@ describe("what a price can look like", () => {
   });
 });
 
+describe("what is no price, no count and no tick", () => {
+  test("a range in shorthand, with a low end over 0 a thousandth of the high one or less", () => {
+    for (const cell of ["10–15 000 kr", "$10–15,000", "1–2 000 kr", "10–15000 kr", "$1–1000", "$0.5–500", "1,5–2 000 kr", "~$10–$15,000"]) expect([cell, one(cell)]).toEqual([cell, null]);
+  });
+  test("more than twelve digits, however they are grouped", () => {
+    for (const cell of ["1 234 567 890 123 kr", "$1,234,567,890,123", "$1 234 567 890 123", "$1234567890123"]) expect([cell, one(cell)]).toEqual([cell, null]);
+  });
+  // Markup that is not around the whole value, or shows less than it holds.
+  const hidden = (v: string) => [`[${v}](https://example.com)`, `[${v}](notes.md)`, `<https://example.com> ${v}`, `\x00WIKIPAGELINK0\x00`, `~~${v}~~`, `**~~${v}~~**`, `${v} ~~9~~`, `**${v}** ~~9~~`, `![${v}](x.png)`, `${v}[^1]`, `${v}<sup>1</sup>`, `<del>${v}</del>`, `${v} https://example.com`, `<Pill>${v}</Pill>`, `[](https://example.com)${v}`];
+  test("a price or a count with a link, struck text, an image or a tag", () => {
+    for (const cell of hidden("$30")) expect([cell, one(cell)]).toEqual([cell, null]);
+    const count = (cell: string) => pkg("| Part | Price | Holes | A | B |", [`| Spade | $5 | ${cell} | ✓ | |`])!.counts.length;
+    for (const cell of ["6", "**6**", "`6`", "*6*"]) expect([cell, count(cell)]).toEqual([cell, 1]);
+    for (const cell of hidden("6")) expect([cell, count(cell)]).toEqual([cell, 0]);
+  });
+  test("a ✓ with the same", () => {
+    const ticked = (cell: string) => pkg("| Part | Price | A | B |", [`| Spade | $5 | ${cell} | |`])?.answers[0]!.rows.length ?? null;
+    for (const cell of ["✓", "**✓**", "`✓`", "*✓*"]) expect([cell, ticked(cell)]).toEqual([cell, 1]);
+    for (const cell of [...hidden("✓"), "[](https://example.com)"]) expect([cell, ticked(cell)]).toEqual([cell, null]);
+  });
+});
+
 describe("random tables, made from known numbers", () => {
   // A fixed seed (mulberry32), so a red run is the same run again.
   let seed = 20261224;
@@ -72,7 +95,7 @@ describe("random tables, made from known numbers", () => {
   /** Cents as an amount. */
   const written = (cents: number, decimals: number, mark: string, group: string) =>
     String(Math.floor(cents / 100)).replace(/\B(?=(?:\d{3})+$)/g, group) + (decimals ? mark + String(cents % 100).padStart(2, "0").slice(0, decimals) : "");
-  const REFUSED = ["", "TBD", "1.200 kr", "1,500 kr", "$1.200", "$30-80", "$80–30", "kr 200", "10k", "6 each", "$5 USD", "-5 kr", "1.200,50 kr", "¥5"];
+  const REFUSED = ["", "TBD", "1.200 kr", "1,500 kr", "$1.200", "$30-80", "$80–30", "kr 200", "10k", "6 each", "$5 USD", "-5 kr", "1.200,50 kr", "¥5", "[$5](https://example.com)", "~~$5~~", "$5[^1]", "10–15 000 kr", "$10–15,000", "1–2000 kr"];
 
   test("the sum is the Price column's, and a cell that is no price leaves no package", () => {
     let packages = 0;
@@ -89,11 +112,13 @@ describe("random tables, made from known numbers", () => {
       const step = 10 ** (2 - decimals);
       const rows = Array.from({ length: 1 + upTo(5) }, () => {
         const lo = upTo(pick([900, 90_000, 300_000_00])) * step;
-        return { lo, hi: lo + (random() < 0.5 ? 0 : upTo(5000) * step), on: random() < 0.7 };
+        const hi = lo + (random() < 0.5 ? 0 : upTo(5000) * step);
+        // A low end this far under the high one is how a shorthand looks.
+        return { lo: lo > 0 && lo * 1000 <= hi ? hi : lo, hi, on: random() < 0.7 };
       });
-      const lines = rows.map((r, i) => `| Part ${i} | ${pick(["$7", "50 kr", "x"])} | ${print(r.lo, r.hi)} | ${pick(["$9", "1,500 kr", "3"])} | ${r.on ? "✓" : ""} | |`);
+      const lines = rows.map((r, i) => `| Part ${i} | ${pick(["3 days", "red", "x"])} | ${print(r.lo, r.hi)} | ${pick(["9", "1,5", ""])} | ${r.on ? "✓" : ""} | |`);
       if (random() < 0.4) lines.push(`| **Total** | $1 | ${pick(["1.200 kr", "$99", "0,5 kr", ""])} | 4 | ✓ | |`);
-      const HEAD = `| Part | Freight | ${pick(["Price", "Cost (est.)", "Pris"])} | Fee | A | B |`;
+      const HEAD = `| Part | Note | ${pick(["Price", "**Cost**", "Pris", "KOSTNAD"])} | Weight | A | B |`;
       const p = pkg(HEAD, lines);
       const [lo, hi] = [rows, rows].map((all, k) => all.filter((r) => r.on).reduce((s, r) => s + (k ? r.hi : r.lo), 0)) as [number, number];
       // Fractions on both ends or neither, and thousands apart only where a price has them so.
@@ -106,6 +131,17 @@ describe("random tables, made from known numbers", () => {
       const cells = lines[at]!.split("|");
       cells[3] = ` ${bad} `;
       expect([bad, pkg(HEAD, lines.with(at, cells.join("|")))]).toEqual([bad, null]);
+      // One change that puts the sum in doubt, anywhere in the table.
+      const put = (column: number, cell: string) => lines.with(at, lines[at]!.split("|").with(column, ` ${cell} `).join("|"));
+      const total = pick(["Total", "Sum:", "Totalt", "Subtotal (A)", "**Delsum**:", "I alt", "Til sammen", "All", "everything", "Total A"]);
+      const doubts: Record<string, [string, string[]]> = {
+        "other money": [HEAD, put(2, pick(["$7", "50 kr", "saves €5 a year"]))],
+        "another heading": [HEAD.replace("Note", pick(["Unit price", "Fee (kr)", "Enhetspris", "Cost", "Freight, USD", "Price each"])), lines],
+        "a plain total": [HEAD, [...lines.slice(0, rows.length), `| ${total} | | ${print(lo, hi)} | | | |`, `| Last | | ${print(lo, hi)} | | | |`]],
+        "a foreign mark": [HEAD, put(pick([5, 6]), pick(["–", "x", "✅", "✔️", "ja", "no", "~~✓~~", "[✓](https://example.com)"]))],
+        "a sum under an answer": [HEAD, [...lines.slice(0, rows.length), `| **Total** | | | | ${print(lo, hi)} | |`]],
+      };
+      for (const [what, [head, all]] of Object.entries(doubts)) expect([what, all, pkg(head, all)]).toEqual([what, all, null]);
     }
     expect(packages).toBe(600);
   });

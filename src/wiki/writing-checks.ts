@@ -10,9 +10,10 @@
  *   reader does not draw it: it is inside something else, a heading is not
  *   exactly the choice or is written twice, two columns name the state before,
  *   two choices look the same, or the rows of a package have no names of their own;
- * - `question-table-prices`  — a table with ticks and prices is not drawn as
- *   «Choose a package», so its prices are not added up; or it is, and a row with
- *   a tick is read as a total, so its price is not in the sum;
+ * - `question-table-prices`  — a table with ticks and prices, or one that looks
+ *   meant as that, is not drawn as «Choose a package», so its prices are not added
+ *   up; or it is, and a row with a tick is read as a total, so its price is not in
+ *   the sum;
  * - `question-table-late`    — a table comes after the list of answers begins;
  * - `question-table-cells`   — a row has more cells than there are headings;
  * - `question-no-table`      — a card has no table for its answers, or one this
@@ -32,21 +33,19 @@ import { maskLineCodeSpans } from "../format/code-spans.ts";
 import { listItemLines, paragraphLines, parseBlocks } from "../format/markdown-ast.ts";
 import { glossaryTerms } from "../format/glossary.ts";
 import { termPattern } from "../format/glossary-view.ts";
-import { holdsCurrency } from "../format/chart-block.ts";
 import {
   answerListAt,
   BEFORE_HEADERS,
   cardTables,
   hasOverlongRow,
   isTick,
-  onlyTicks,
-  ordinaryCells,
   ordinaryRows,
   plain,
-  readPriceColumn,
+  readPackage,
   readQuestionTable,
   tableFaults,
   type CellText,
+  type PackageFault,
   type QuestionTable,
   type RowFaults,
 } from "../format/question-table.ts";
@@ -219,30 +218,39 @@ function rowFaultWords(f: RowFaults): string[] {
 
 /** The forms of `question-price.ts`, the same words in every finding. No cell
  *  gets a spelling of its own: which number was meant is the writer's to say. */
-const PRICE_FORMS = "Write each price as `$30`, `$30–80`, `$1,200`, `1 200 kr` or `1 200–1 500 kr`, the whole amount with two decimals at most, and in a range an en dash and the low end first";
+const PRICE_FORMS = "Write each price as `$30`, `$30–80`, `$1,200`, `1 200 kr` or `1 200–1 500 kr`, the whole amount with two decimals at most, and in a range an en dash and the low end first. `0 kr` or `$0` is fine for a row that costs nothing";
 
-const FAULT_WORDS: Record<PriceFault["why"], string> = {
+/** Each reason {@link readPackage} gives, in words. */
+function faultWords(f: PackageFault): string {
+  switch (f.why) {
+    case "total-name":
+      return `Row «${f.row}» has the name of a total and stands among the rows to choose from. A total stands last with its name in bold and has no ✓; a thing to build needs another name`;
+    case "total-cell":
+      return `The total «${f.row}» has «${f.cell}» under an answer: leave those cells empty, since the reader adds up the prices`;
+    case "answer":
+      return `Row «${f.row}» has «${f.cell}» under an answer: write only a ✓ there, with no link and not struck, or leave the cell empty`;
+    case "columns":
+      return `${f.heads.map((h) => `«${h}»`).join(" and ")} each hold money or are named as a price: keep one column with money, called \`Price\` or \`Pris\`, with the whole price of the row in it`;
+    case "column-name":
+      return "The column with money is not named as the price: call it `Price` or `Pris`, that word alone, with the whole price of the row in it";
+    default:
+      return `In the column «${f.heads[0]}», row «${f.row}» ${CELL_WORDS[f.why]}: ${f.cell || "the cell is empty"}`;
+  }
+}
+
+const CELL_WORDS: Record<PriceFault["why"], string> = {
+  markup: "has a link, struck text or other markup in it, so write the price alone",
   form: "is no price the reader can add up",
-  currency: "has another currency than the rows above, or writes it another way",
-  tail: "has another /word after its price than the rows above, or none",
+  range: "has a low end a thousandth of the high one or less, which looks like a short way to write it, so write both ends in full",
+  currency: "has another currency than the rows above, or writes it another way, and all rows need the same one",
+  tail: "has another /word after its price than the rows above, or none, and all rows need the same one",
   mark: "uses a dot or a comma another way than the rest of the column",
 };
 
-/** Why a drawn table with ticks adds no prices up, or null when it shows none:
- *  no column has a price's name, and none has a currency by a number. */
+/** Why a drawn table that looks like a package adds no prices up, or null. */
 function unreadPrices({ table, answers, what }: QuestionTable, text: CellText): string | null {
-  const columns = answers.map((a) => a.column);
-  const ticked = table.rows.some((r) => columns.some((c) => isTick(text(r[c] ?? ""))));
-  if (!ticked || !onlyTicks(table, columns, text)) return null;
-  const { named, read } = readPriceColumn(table, columns, what, text);
-  const heads = named.map((c) => `«${plain(text(table.headers[c]!))}»`);
-  if (heads.length > 1) return `${heads.join(" and ")} each have the name of a price column: keep one`;
-  if (read && "row" in read) {
-    const cell = ordinaryCells(table, named[0]!, text)[read.row]!;
-    return `In the column ${heads[0]}, row «${text(ordinaryRows(table).rows[read.row]![0]!)}» ${FAULT_WORDS[read.why]}: ${cell || "the cell is empty"}`;
-  }
-  const money = table.headers.some((_, c) => c !== what && ordinaryCells(table, c, text).some(holdsCurrency));
-  return money ? "No column is named as the price: call it `Price` or `Pris`" : null;
+  const read = readPackage(table, answers.map((a) => a.column), what, text);
+  return read && "why" in read ? faultWords(read) : null;
 }
 
 /** The names of a package's rows that have a tick and are read as totals, so
@@ -309,7 +317,7 @@ function cardFindings(card: WrittenCard): { check: WritingCheck; message: string
         if (unread) {
           push(
             "question-table-prices",
-            `${name} has a table with ticks and a price, but the reader adds nothing up. ${unread}. ${PRICE_FORMS}. If the rows are not parts with a price each, leave the table as it is`,
+            `${name} has a table with a price and marks under the answers, but the reader adds nothing up. ${unread}. ${PRICE_FORMS}. If the rows are not parts with a price each, leave the table as it is`,
           );
         }
       }
@@ -580,7 +588,7 @@ export function writtenParts(content: string): WrittenPart[] {
 
 const SHOWN_NAMES = 6;
 
-/** The six checks over one page. A culled page is not judged. */
+/** The seven checks over one page. A culled page is not judged. */
 export function checkWriting(page: PageTextRef, content: string): WritingFinding[] {
   if (page.culled || !page.relPath.toLowerCase().endsWith(".mdx")) return [];
   const finding = (check: WritingCheck, message: string, line: number | undefined): WritingFinding => ({
