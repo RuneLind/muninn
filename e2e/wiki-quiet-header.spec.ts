@@ -52,7 +52,8 @@ const CREATED_REL = "plans/ny-lykt.mdx";
 /** Long Norwegian dates: an old `created` and a file last changed three days
  *  ago, «opprettet 15.09 · oppdatert for 3 dager siden» (PR 947 fix round 1). */
 const LONG_DATES_REL = "plans/gamle-lykter.mdx";
-const YEAR = new Date().getFullYear();
+/** The year of the pages' fixed dates, 1 February to 4 May: this year once they have passed, last year before that. The reader drops a date over 48 hours ahead. */
+const YEAR = new Date(Date.now() - 130 * 86_400_000).getFullYear();
 
 const PAGE = (lang: "no" | "en") =>
   [
@@ -337,7 +338,7 @@ async function open(page: Page, opts: { wiki?: string; rel?: string; lens?: "ove
 /** What `countFirstScreen` finds above the first sentence of `REL` in Overview at 1500×950, in order. */
 const FIRST_SCREEN_OVERVIEW = [
   "⌂ e2e-quiet/plans/Nye lyktestolper i par", // the trail, one item, cut at 40 chars by the measure
-  "opprettet 01.02 · oppdatert i dag", // the dates, one item on row 1 (the file was written today; no session wrote it)
+  `opprettet 01.02${YEAR === new Date().getFullYear() ? "" : `.${YEAR}`} · oppdatert i dag`, // the dates, one item on row 1 (the file was written today; no session wrote it)
   "💬 Discuss", // Discuss, row 1, left of the switch
   "OversiktAlt", // the lens switch, one group
   "Mer ▾m", // «Mer» with its key cap, pinned right of row 1
@@ -692,7 +693,7 @@ test.describe("Wiki reader: the quiet header", () => {
     const bad: string[] = [];
     for (const lens of ["overview", "all"] as const) {
       await open(page, { rel: LONG_DATES_REL, lens, width: 1920 });
-      await expect(page.locator("#wikiBreadcrumb > .wiki-bc-date")).toContainText("for 3 dager siden");
+      await expect(page.locator("#wikiBreadcrumb > .wiki-bc-date")).toContainText(/for [34] dager siden/); // 4 when midnight passed since the write
       for (let width = 760; width <= 1920; width += 20) {
         await page.setViewportSize({ width, height: 950 });
         await settle(page);
