@@ -125,11 +125,17 @@ describe("one column with money", () => {
   });
 });
 
+test("a column for how many: the price may be for one of them", () => {
+  const kind = (head: string) => read(table(`| Part | Price | ${head} | A | B |`, "| Spade | $5 | 3 | ✓ | |"))?.kind;
+  for (const head of ["Qty", "Qty.", "Quantity", "Antall", "ANTALL", "Stk", "pcs", "Pieces", "**Units**"]) expect([head, kind(head)]).toEqual([head, "compare"]);
+  for (const head of ["Antall feil", "Units saved", "Leaks", "Days"]) expect([head, kind(head)]).toEqual([head, "package"]);
+});
+
 describe("a total among the rows, and what stands under the answers", () => {
   const H = "| Part | Price | A | B |";
   const kind = (...rows: string[]) => read(table(H, ...rows))?.kind;
   test("a row named as a total, anywhere but bold at the end", () => {
-    for (const name of ["Total", "TOTALS", "totalt", "Sum", "Subtotal", "Delsum", "Total:", "Total (A)", "Sum (kr):", "Total A", "Sum, all rows", "Total rewrite", "I alt", "Alt", "til  sammen", "All", "All:", "All (B)", "All (B):", "All: (B)", "Everything", "In all", "*Total*", "`Sum`", "~~Total~~", "[Total](https://example.com)"]) {
+    for (const name of ["Total", "TOTALS", "totalt", "Sum", "Subtotal", "Delsum", "Total:", "Total (A)", "Sum (kr):", "Total A", "Sum, all rows", "Total rewrite", "I alt", "Alt", "til  sammen", "All", "All:", "All (B)", "All (B):", "All: (B)", "Everything", "In all", "Grand total", "Sub-total", "Totalsum", "Tilsammen", "Samlet", "*Total*", "`Sum`", "~~Total~~", "[Total](https://example.com)"]) {
       expect([name, kind("| Spade | $5 | ✓ | |", `| ${name} | $5 | | |`)]).toEqual([name, "compare"]);
       expect([name, kind(`| ${name} | $5 | ✓ | |`, "| Spade | $5 | ✓ | |")]).toEqual([name, "compare"]);
     }

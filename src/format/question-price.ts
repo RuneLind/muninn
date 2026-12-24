@@ -10,7 +10,7 @@
  * - a sign and an amount (`$30`), or an amount and a word (`1 200 kr`, `30 USD`),
  *   where the space before the word is optional;
  * - a range with an en dash, low end first: `$30–80`, `$30–$80`, `1 200–1 500 kr`;
- * - `~` or `ca.` in front, and a tail at the end (`$5/month`).
+ * - `~` or `ca.` in front, and a tail at the end (`$5/month`, not `$5/stk`: a price for one).
  *
  * Everything else is no price, `1.200`, `1,500 kr`, `10k` and `$30-80` among
  * them, and so is a range that looks like a shorthand: `10–15 000 kr`, where the
@@ -35,7 +35,7 @@ const WHOLE = "(?:0|[1-9]\\d{0,11}|[1-9]\\d{0,2}(?: \\d{3}){1,3})";
 const AMOUNT = `${WHOLE}(?:[.,]\\d\\d?)?`;
 const SIGNED = `(?:[1-9]\\d{0,2}(?:,\\d{3}){1,3}(?:\\.\\d\\d?)?|${AMOUNT})`;
 const PRICE_RE = new RegExp(
-  `^(~ ?|ca\\. ?)?(?:([$€£])(${SIGNED})(?: ?– ?\\2?(${SIGNED}))?|(${AMOUNT})(?: ?– ?(${AMOUNT}))? ?(kr|NOK|SEK|DKK|USD|EUR|GBP))(/\\p{L}+)?$`,
+  `^(~ ?|ca\\. ?)?(?:([$€£])(${SIGNED})(?: ?– ?\\2?(${SIGNED}))?|(${AMOUNT})(?: ?– ?(${AMOUNT}))? ?(kr|NOK|SEK|DKK|USD|EUR|GBP))(/(?!(?:stk|pcs?|piece|each|unit)$)\\p{L}+)?$`,
   "u",
 );
 const COUNT_RE = new RegExp(`^${WHOLE}$`);

@@ -233,6 +233,8 @@ function faultWords(f: PackageFault): string {
       return `${f.heads.map((h) => `«${h}»`).join(" and ")} each hold money or are named as a price: keep one column with money, called \`Price\` or \`Pris\`, with the whole price of the row in it`;
     case "column-name":
       return "The column with money is not named as the price: call it `Price` or `Pris`, that word alone, with the whole price of the row in it";
+    case "quantity":
+      return `The column «${f.heads[0]}» says how many, so a price may be for one of them: write the whole price of the row, and the number in the row's name`;
     default:
       return `In the column «${f.heads[0]}», row «${f.row}» ${CELL_WORDS[f.why]}: ${f.cell || "the cell is empty"}`;
   }

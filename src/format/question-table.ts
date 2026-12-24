@@ -160,12 +160,15 @@ export function readQuestionTable(children: readonly Block[], choices: readonly 
 export type PackageFault =
   | { why: "total-name"; row: string }
   | { why: "total-cell" | "answer"; row: string; cell: string }
-  | { why: "columns" | "column-name"; heads: string[] }
+  | { why: "columns" | "column-name" | "quantity"; heads: string[] }
   | { why: PriceFault["why"]; heads: string[]; row: string; cell: string };
 
 /** A total's name: the first ones also with more words after them. */
-const TOTAL_NAME_RE = /^(?:(?:totals?|totalt|sum|subtotal|delsum)(?![\p{L}\p{N}_])|(?:i alt|alt|til sammen|all|everything|in all)$)/iu;
+const TOTAL_NAME_RE = /^(?:(?:(?:grand )?totals?|totalt|totalsum|sum|sub-?total|delsum|tilsammen|samlet)(?![\p{L}\p{N}_])|(?:i alt|alt|til sammen|all|everything|in all)$)/iu;
 const namesTotal = (name: string): boolean => TOTAL_NAME_RE.test(name.replace(/:$/, "").replace(/ ?\([^()]*\)$/, "").replace(/:$/, ""));
+
+/** A heading for how many of a row there are: its price may be for one. */
+const QUANTITY_RE = /^(?:qty|quantity|antall|stk|pcs|pieces|units)\.?$/i;
 
 const NAMES_CURRENCY_RE = new RegExp(`\\p{Sc}|(?<![\\p{L}\\p{N}])(?:kr|${[...CURRENCY_CODES].join("|")})(?![\\p{L}\\p{N}])`, "iu");
 
@@ -203,6 +206,8 @@ export function readPackage(table: TableBlock, answers: readonly number[], what:
     const named = money.map((c) => heads[c]!);
     if (money.length > 1) return { why: "columns", heads: named };
     if (!namesPrice(named[0]!)) return { why: "column-name", heads: named };
+    const many = heads.find((h, c) => !answers.includes(c) && QUANTITY_RE.test(h));
+    if (many !== undefined) return { why: "quantity", heads: [many] };
     const read = readPrices(ordinaryCells(table, money[0]!, text));
     if ("prices" in read) return null;
     const row = rows[read.row]!;

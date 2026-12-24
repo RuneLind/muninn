@@ -471,6 +471,13 @@ describe("a table with ticks and prices the reader does not add up", () => {
     // A heading alone says it too.
     for (const head of ["Estimated cost (NOK)", "Budget, kr", "Total price", "Totalpris"]) expect(why(`| Part | ${head} | A | B |\n|---|---|---|---|`, "| Spade | 1200 | ✓ | |")).toBe(NAME);
   });
+  test("a column for how many, and a price for one", () => {
+    expect(why("| Part | Antall | Pris | A | B |\n|---|---|---|---|---|", "| Spade | 3 | 5 kr | ✓ | |")).toBe(
+      "The column «Antall» says how many, so a price may be for one of them: write the whole price of the row, and the number in the row's name",
+    );
+    for (const cell of ["$5/stk", "5 kr/stk", "$5/each", "$5/pc", "$5/pcs", "$5/piece", "$5/unit"]) expect(why(H, `| Spade | ${cell} | ✓ | |`)).toContain("is no price the reader can add up");
+    expect(found(H, "| Spade | $5/uniter | ✓ | |")).toEqual([]);
+  });
   test("a total among the rows, and a total with a sum per answer", () => {
     for (const name of ["Total", "Sum:", "Total (A)", "Til sammen", "Total rewrite"]) {
       const said = `Row «${name}» has the name of a total and stands among the rows to choose from. A total stands last with its name in bold and has no ✓; a thing to build needs another name`;
