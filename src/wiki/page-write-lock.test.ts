@@ -150,6 +150,7 @@ describe("writeWikiPage under the lock", () => {
     await writeFile(lockPath, ""); // another process is mid-write
     const res = await writeWikiPage(o);
     expect(res.outcome).toBe("locked");
+    expect(res.outcome === "locked" && res.reason).toStartWith("A session is writing to this wiki — try again in a moment (");
     expect(res.outcome === "locked" && res.reason).toContain(WIKI_LOCK_BASENAME);
     expect(await Bun.file(path.join(root, "page.md")).text()).toBe(before);
     expect(existsSync(path.join(root, "log.md"))).toBe(false);

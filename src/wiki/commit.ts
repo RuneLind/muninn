@@ -40,6 +40,7 @@
 
 import path from "node:path";
 import { isWikiWriteArtifact } from "./lockfile.ts";
+import { GIT_WAITS } from "./core/write-answer.ts";
 import { sha256 } from "../utils/date-hash.ts";
 import { realpath, stat } from "node:fs/promises";
 import { createQueue } from "./queue.ts";
@@ -880,7 +881,7 @@ export async function wikiGitBlock(wikiDir: string): Promise<string | null> {
   const top = await gitToplevel(wikiDir);
   if (!top) return null;
   const block = await conflictBlock(top);
-  return block.kind === "blocked" ? `The wiki's git repository waits for a person: ${block.reason}` : null;
+  return block.kind === "blocked" ? `${GIT_WAITS}: ${block.reason}` : null;
 }
 
 /**

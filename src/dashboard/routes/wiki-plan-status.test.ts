@@ -339,6 +339,13 @@ describe("POST /api/wiki/plan-status: who commits, the series editor's rule", ()
     expect(res.body.warning).toBe("Saved, not committed (error): no sync loop or sweeper commits this wiki, so commit it by hand.");
   });
 
+  test("the self-commit refused while git waits for a person: the warning says for what, not «by hand»", async () => {
+    const s = await setup({ commits: { warning: "no committer", blocker: null, commitResult: { committed: false, reason: "git-operation", detail: "unmerged paths (log.md)" } as CommitWikiResult } });
+    expect((await s.post(ok)).body.warning).toBe(
+      "Saved. The change is saved but not committed. The wiki's git repository waits for a person: unmerged paths (log.md). Commit the change once that is done.",
+    );
+  });
+
   test("the self-commit finds nothing to commit: no `committed`, no warning", async () => {
     const s = await setup({ commits: { warning: "no committer", blocker: null, commitResult: { committed: false, reason: "nothing-to-commit" } as CommitWikiResult } });
     const res = await s.post(ok);

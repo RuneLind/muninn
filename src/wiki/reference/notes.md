@@ -4667,9 +4667,12 @@ Three rules are load-bearing:
 **The `locked` 409 is a RETRY, not a reload — and the clients say so.** Two
 conditions answer 409 at these routes and their recoveries are opposite, so the
 body's `locked` flag decides, never the status: the `/plans` board renders a
-retry sentence with `reload: false` (`classifyWriteFailure`), and the reader's ➕
-and ✎ bars show `WIKI_LOCKED_COPY` instead of the stale copy (`isLockedResponse`,
-one reader of the flag shared by both). Branching on the status alone told a
+sentence with `reload: false` (`classifyWriteFailure`), and the reader's ➕ and ✎
+bars and the series menu show it instead of their stale copy (`lockedError` in
+`core/write-answer.ts`). The sentence is the server's: `writeWikiPage` composes one
+for a held lock and one for a wiki whose git waits for a person, and no client has
+its own. The same file has the one note for a change written while its commit did not
+land (`uncommittedNote`, over `commitFailureFields`). Branching on the status alone told a
 reader whose only problem was a two-second lock contention that their page had
 changed on disk, and disabled the control until they reloaded something that was
 never stale.

@@ -322,7 +322,7 @@ export function registerWikiStepDoneRoutes(app: Hono, config: Config, guards: De
     });
     if (result.outcome === "forbidden") return c.json({ error: result.reason, readonly: true }, 403);
     if (result.outcome === "stale") return c.json({ error: result.reason, stale: true }, 409);
-    if (result.outcome === "locked") return c.json({ error: result.git ? result.reason : `A session is writing to this wiki: ${result.reason}. Try again in a moment.`, locked: true }, 409);
+    if (result.outcome === "locked") return c.json({ error: result.reason, locked: true }, 409);
     if (dirty) return c.json({ error: dirty, dirty: true }, 409);
     if (refusal) return c.json({ error: refusal, refused: true }, 409);
     if (result.outcome !== "written" || written === null) return c.json({ error: result.outcome === "error" ? result.reason : "nothing was written" }, 500);

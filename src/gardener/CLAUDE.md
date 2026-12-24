@@ -480,8 +480,8 @@ again by the next verb), so a loss there surfaces at the marks (A10) or the
 settle (D7/S5). It is REPORTED: every answer Accept, Dismiss and the
 single-row approve send after a commit was attempted carries Done's shape
 (`commitFailureFields`, `src/wiki/commit.ts`: `commitReason`, and
-`uncommitted: true` for `error`/`not-default-branch`), the card warns that the
-page needs a commit by hand, and a batch stops on it. The rows stay `applied`.
+`uncommitted: true` for `error`/`not-default-branch`/`git-operation`), the card says
+what to do (`uncommittedNote`), and a batch stops on it. The rows stay `applied`.
 The self-heal has no answer and logs it at `error`. Known limitation, kept on
 purpose: a clean no-op re-approve on a non-default branch still warns. A
 dirtiness check for it (#897, fix round 1) read a git-ignored page as committed
@@ -552,8 +552,8 @@ clauses:
   stayed a draft with no explanation. An unresolvable wiki root logs the skip too.
 
 Refusal shape: `409 {error, collision: true}` — the `{error, readonly}` convention,
-since the gate renders `data.error` verbatim. `collision` is the whole machine
-marker; the blocking page's path and title also rode as fields and nothing read
+since the gate renders `data.error` verbatim. `collision` is the marker,
+`git: true` beside it ends a batch; the blocking page's path and title also rode as fields and nothing read
 them, the same reason this file dropped `outcome: "forbidden"`.
 
 **Inside `applyWikiProposal`'s write queue, before the create-mode write** — because

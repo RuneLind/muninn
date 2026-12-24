@@ -91,6 +91,7 @@ import {
   type HeldPassage,
   heldForBody,
 } from "./wiki-discuss-state.ts";
+import { uncommittedNote } from "../../../wiki/core/write-answer.ts";
 import { SEL_CARD_CLASS, hasBox } from "./wiki-selection-menu-model.ts";
 import { reloadIfLive, viewToken } from "./wiki-pane-view.ts";
 import { STATUS_ASK_PARAM, STATUS_ASK_VALUE } from "../../../wiki/discuss-bounds.ts";
@@ -678,11 +679,11 @@ async function applyEdit(key: string): Promise<void> {
   paint();
   const r = await postApply({ turnId: t.turnId, baseHash: preview.baseHash, previewHash: preview.previewHash });
   if (r.ok && r.body?.ok === true) {
-    const uncommitted = r.body.uncommitted === true;
+    const uncommitted = uncommittedNote(r.body);
     t.edit = {
       state: "applied",
       preview,
-      message: r.body.committed === true ? "Applied to the page, with a log.md entry and a commit." : uncommitted ? "Applied to the page, but the commit failed: the page now has changes no commit holds." : "Applied to the page, with a log.md entry; it was not committed here.",
+      message: r.body.committed === true ? "Applied to the page, with a log.md entry and a commit." : uncommitted ? `Applied to the page. ${uncommitted}` : "Applied to the page, with a log.md entry; it was not committed here.",
     };
     // The page on screen is the one written: render it again.
     finishApply(d, t, true, view);

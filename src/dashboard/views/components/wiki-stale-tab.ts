@@ -15,6 +15,7 @@
  *   home), each variant with Apply (one page write) and Send to Gardener (a
  *   Stale check card), PR 3. A fix already on a live card says so instead.
  */
+import { uncommittedNote } from "../../../wiki/core/write-answer.ts";
 import { escHtml as esc } from "./escape.ts";
 import { CHECK_MAX_CALLS, staleOpenCounts, staleOpenState } from "../../../wiki/stale-open.ts";
 
@@ -294,11 +295,12 @@ export function staleFixResultNotice(action: "apply" | "send", status: number, b
       `: ${n(Number(body.fixes) || 0, "fix")} on ${n(pages, "page")}`;
   }
   let tone: StaleNotice["tone"] = "ok";
-  if (body.committed === false) {
-    text += ", but the change is not committed: commit it by hand";
+  text += ".";
+  const uncommitted = uncommittedNote(body);
+  if (uncommitted) {
+    text += ` ${uncommitted}`;
     tone = "warn";
   }
-  text += ".";
   const dropped = Array.isArray(body.dropped) ? (body.dropped as { page?: unknown; old?: unknown; reason?: unknown }[]) : [];
   if (dropped.length) {
     text +=

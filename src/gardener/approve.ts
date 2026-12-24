@@ -15,6 +15,7 @@ import { isMissingTableError } from "../db/summary-factchecks.ts";
 import type { WikiProposal } from "../db/wiki-proposals.ts";
 import { getLog } from "../logging.ts";
 import { commitWikiChange, pageHasUncommittedChanges, wikiGitBlock, type CommitWikiResult } from "../wiki/commit.ts";
+import { runWikiWriteExclusive } from "../wiki/queue.ts";
 import { isReadonlyWikiRoot, wikiReadonlyRootReason } from "../wiki/readonly.ts";
 import { getWikiRegistry } from "../wiki/registry-memo.ts";
 import { findWiki } from "../wiki/registry.ts";
@@ -155,6 +156,8 @@ export type ApprovalRefusal = {
     | "lost-claim"
     | "not-reviewable";
   reason: string;
+  /** With `collision`: no page stands in the way, the wiki's git waits for a person. */
+  git?: true;
 };
 
 /**
@@ -320,6 +323,11 @@ export async function runApproval(
 
   let claimed: WikiProposal | null = null;
   if (existing.status === "draft") {
+    // Before the claim, which clears why the draft was held. A «yes» can be the
+    // sync loop's own rebase, which holds the write queue: ask again there. The
+    // apply asks once more in its own section.
+    const gitBlock = targetRoot && (await wikiGitBlock(targetRoot)) ? await runWikiWriteExclusive(targetRoot, () => wikiGitBlock(targetRoot)) : null;
+    if (gitBlock) return { claimed: false, outcome: "collision", reason: gitBlock, git: true };
     claimed = await deps.claim(id);
     if (!claimed) {
       return { claimed: false, outcome: "lost-claim", reason: "proposal is no longer a draft" };

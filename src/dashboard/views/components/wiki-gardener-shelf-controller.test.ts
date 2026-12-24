@@ -253,6 +253,20 @@ describe("a reload while an undo runs", () => {
     expect(status.textContent).toStartWith("Title b: Removed");
   });
 
+  test.each([
+    ["undone", 200, { outcome: "undone", pages: [] }, "A new draft of the same source waits for a review. "],
+    ["stopped half way", 409, { outcome: "edited", error: "The page has been changed" }, "The page has been changed. "],
+  ])("one %s while git waits for a person says what git waits for, not «by hand»", async (_how, code, body, before) => {
+    await show(page("a"));
+    button("a", "undo").click();
+    await answer("GET a", ready);
+    button("a", "remove").click();
+    await answer("POST a", { ...body, commitReason: "git-operation", commitDetail: "unmerged paths (log.md)", uncommitted: true }, code);
+    expect(row("a").querySelector(".shelf-note")!.textContent).toEndWith(
+      `${before}The change is saved but not committed. The wiki's git repository waits for a person: unmerged paths (log.md). Commit the change once that is done.`,
+    );
+  });
+
   test("so does one undone in another tab, in every step", async () => {
     await show(page("a"));
     button("a", "undo").click();

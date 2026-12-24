@@ -14,7 +14,7 @@ import { renderWikiHtml } from "../../../wiki/render.ts";
 import { sha256 } from "../../../utils/date-hash.ts";
 import { answerStepChecks, ProbeCache, type StepChecksAnswer } from "../../../wiki/step-checks/answer.ts";
 import type { ProbeDeps } from "../../../wiki/step-checks/probes.ts";
-import { checkChip, enhanceStepChecks, pairStepRows, renderedLanes } from "./wiki-step-done.ts";
+import { checkChip, enhanceStepChecks, enhanceStepDone, pairStepRows, renderedLanes } from "./wiki-step-done.ts";
 import { listYouSteps, youLaneRows } from "../../../format/step-done.ts";
 
 const PAGE = [
@@ -163,6 +163,33 @@ describe("«Remove N checked» on the lane (owner-step checks PR 3)", () => {
     expect(sent[1]).toEqual({ wiki: "w", relPath: "plans/p.mdx", steps: [okKey], baseHash: sha256(PAGE), previewHash: "ph" });
     expect(sent.length).toBe(2);
     expect(reloads).toBe(1);
+  });
+
+  test.each([
+    ["error", undefined, "The change is saved, but the commit failed: commit it by hand."],
+    ["git-operation", "unmerged paths (log.md)", "The change is saved but not committed. The wiki's git repository waits for a person: unmerged paths (log.md). Commit the change once that is done."],
+  ])("a step removed while its commit was not made (%s): the page says so after the reload", async (commitReason, commitDetail, note) => {
+    const a = mount();
+    const where = { ...ctx(sha256(PAGE)), relPath: `plans/${commitReason}.mdx` };
+    const { post } = poster(PREVIEW);
+    const refusing = async (body: Sent) => (body.preview === true ? post(body) : { status: 200, data: { ok: true, committed: false, commitReason, commitDetail, uncommitted: true } });
+    await enhanceStepChecks(a, where, respond(await answer()), { removeAll: true, post: refusing });
+    allButtons(a)[0]!.click();
+    await settle();
+    a.querySelector<HTMLButtonElement>("[data-step-done-all-confirm]")!.click();
+    await settle();
+    const again = mount();
+    const g = globalThis as { window?: unknown; document?: unknown };
+    const saved = { window: g.window, document: g.document };
+    Object.assign(g, { window: again.ownerDocument.defaultView, document: again.ownerDocument });
+    try {
+      enhanceStepDone(again.parentElement!, where);
+    } finally {
+      Object.assign(g, saved);
+    }
+    const text = again.querySelector(".wiki-step-done-note")!.textContent!;
+    expect(text).toEndWith(`${note} Done is not offered on this page until the change is committed.`);
+    expect(text).toMatch(/removed/);
   });
 
   test("two ok steps: both keys in row order, never the not-yet, unknown or unchecked step", async () => {

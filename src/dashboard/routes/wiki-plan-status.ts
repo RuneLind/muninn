@@ -40,7 +40,8 @@ import { setFrontmatterScalar, setPlanStatus } from "../../plans/frontmatter.ts"
 import type { SyncRepo } from "../../sync/config.ts";
 import { getSyncRepos } from "../../sync/config.ts";
 import { todayOslo, sha256 } from "../../utils/date-hash.ts";
-import { commitWikiChange, type CommitWikiResult } from "../../wiki/commit.ts";
+import { uncommittedNote } from "../../wiki/core/write-answer.ts";
+import { commitFailureFields, commitWikiChange, type CommitWikiResult } from "../../wiki/commit.ts";
 import { PAGE_GONE_REASON, defaultPageWriteIo, pageWriteConfined, writeWikiPage, type PageWriteCommitOptions } from "../../wiki/page-write.ts";
 import { isReadonlyWikiRoot, wikiNoEgressReason } from "../../wiki/readonly.ts";
 import { getWikiRegistry } from "../../wiki/registry-memo.ts";
@@ -265,7 +266,9 @@ export function registerWikiPlanStatusRoutes(app: Hono, config: Config, depsFor:
         return c.json({ error: result.reason }, 500);
       }
       const changed = result.outcome === "written" && written !== null;
-      const uncommitted = changed && noCommitter ? seriesUncommittedReason(blocker, result.outcome === "written" ? result.commit : undefined) : null;
+      const commit = result.outcome === "written" ? result.commit : undefined;
+      const uncommitted = changed && noCommitter ? seriesUncommittedReason(blocker, commit) : null;
+      const waits = commit?.reason === "git-operation" ? uncommittedNote(commitFailureFields(commit)) : null;
       if (uncommitted) log.warn("Plan status: {warning} ({reason})", { warning: noCommitter, reason: uncommitted, path: meta.relPath });
       const afterText = changed ? written! : ((await deps.readFile(path.join(entry.root, meta.relPath))) ?? "");
       const after = parseFrontmatter(afterText);
@@ -276,7 +279,7 @@ export function registerWikiPlanStatusRoutes(app: Hono, config: Config, depsFor:
         planStatus: readPlanStatus(after) ?? null,
         statusDate: statusDayOfPage(afterText),
         ...(changed && result.outcome === "written" && result.commit?.committed === true ? { committed: true } : {}),
-        ...(uncommitted ? { warning: `Saved, not committed (${uncommitted}): no sync loop or sweeper commits this wiki, so commit it by hand.` } : {}),
+        ...(waits ? { warning: `Saved. ${waits}` } : uncommitted ? { warning: `Saved, not committed (${uncommitted}): no sync loop or sweeper commits this wiki, so commit it by hand.` } : {}),
       });
     } catch (err) {
       log.error("Plan status: unexpected failure: {error}", { error: err instanceof Error ? err.message : String(err) });

@@ -32,6 +32,8 @@ import { __resetWikiRegistryForTest, __setWikiRegistryForTest } from "../../wiki
 import { __resetWikiCacheForTest } from "../../wiki/store.ts";
 import { __setReadonlyWikiRootsForTest } from "../../wiki/readonly.ts";
 import { sha256 } from "../../gardener/util.ts";
+import { openConflict } from "../../test/git-conflict.ts";
+import { runGit } from "../../wiki/commit.ts";
 import type { BotConfig } from "../../bots/config.ts";
 import {
   DEFAULT_BACKLOG_ROUTE_DEPS,
@@ -209,6 +211,43 @@ describe("page hashes through the real route", () => {
     expect((await a.request(`/api/wiki/proposals/${id}/approve`, JSON_POST)).status).toBe(200);
   };
 
+  test("a held draft keeps its reason through an Approve that git refuses, and is added once git is done", async () => {
+    const wiki = await testTempDir(path.join(tmpdir(), "wiki-gate-conflict-"));
+    __setBotsForTest([{ name: BOT, dir: wiki, wikiDir: wiki } as unknown as BotConfig]);
+    try {
+      await Bun.write(path.join(wiki, "aside.md"), "# Aside\n");
+      for (const args of [["init", "-q", "-b", "main"], ["config", "user.email", "t@example.com"], ["config", "user.name", "T"], ["config", "commit.gpgsign", "false"], ["add", "aside.md"], ["commit", "-qm", "init"]]) {
+        expect((await runGit(wiki, args)).code).toBe(0);
+      }
+      await openConflict(wiki, "aside.md", "merge");
+      const grouped = await insertWikiProposal({
+        botName: BOT, topicKey: "grouped", kind: "lint", mode: "update", targetPath: "aside.md", groupKey: "g1",
+        baseHash: sha256(await Bun.file(path.join(wiki, "aside.md")).text()), draft: "---\nseries: s\n---\n\n# Aside\n", sourceDocs: [],
+      });
+      await getDb()`UPDATE wiki_proposals SET auto_meta = '{"held": {"reason": "why", "at": 1}}' WHERE id = ${grouped!.id}`;
+      const p = await seedSourceDraft();
+      await getDb()`UPDATE wiki_proposals SET auto_meta = '{"held": {"reason": "why", "at": 1}}' WHERE id = ${p.id}`;
+      const a = new Hono();
+      registerWikiGardenerRoutes(a, DEFAULT_BACKLOG_ROUTE_DEPS);
+      const res = await a.request(`/api/wiki/proposals/${p.id}/approve`, JSON_POST);
+      expect({ status: res.status, body: await res.json() }).toEqual({
+        status: 409,
+        body: { collision: true, git: true, error: expect.stringMatching(/^The wiki's git repository waits for a person: a git operation is in progress \(MERGE_HEAD\)/) },
+      });
+      expect(await getWikiProposalById(p.id)).toMatchObject({ status: "draft", autoHeld: { reason: "why", at: 1 } });
+      const group = await a.request(`/api/wiki/proposals/group/g1/approve?wiki=${BOT}`, JSON_POST);
+      expect({ status: group.status, body: await group.text() }).toEqual({ status: 409, body: expect.stringContaining("waits for a person") });
+      expect((await getWikiProposalById(grouped!.id))!.autoHeld).toEqual({ reason: "why", at: 1 });
+
+      expect((await runGit(wiki, ["merge", "--abort"])).code).toBe(0);
+      await approve(p.id);
+      expect(await getWikiProposalById(p.id)).toMatchObject({ status: "applied", autoHeld: null });
+      expect((await runGit(wiki, ["status", "--porcelain"])).stdout).toBe("");
+    } finally {
+      __setBotsForTest([{ name: BOT, dir: root, wikiDir: root } as unknown as BotConfig]);
+    }
+  });
+
   test("a page that links from one added with no click keeps that one's hashes right", async () => {
     const sql = getDb();
     const shelf = "sources/Shelf Page.mdx";
@@ -370,8 +409,8 @@ describe("POST /api/wiki/proposals/:id/undo", () => {
   test("a draft says on the listing why it was not added", async () => {
     const row = (await update("held"))!;
     await getDb()`UPDATE wiki_proposals SET auto_meta = '{"held": {"reason": "why", "at": 1}}' WHERE id = ${row.id}`;
-    const held = async () => (await get(`/api/wiki/proposals?wiki=${BOT}`)).body.proposals.map((p: { held: string | null }) => p.held);
-    expect(await held()).toEqual(["why"]);
+    const held = async () => (await get(`/api/wiki/proposals?wiki=${BOT}`)).body.proposals.map((p: { held: unknown }) => p.held);
+    expect(await held()).toEqual([{ reason: "why", at: 1 }]);
     await getDb()`UPDATE wiki_proposals SET status = 'rejected' WHERE id = ${row.id}`;
     expect(await held()).toEqual([null]);
   });

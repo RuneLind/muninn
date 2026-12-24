@@ -187,7 +187,7 @@ import {
 import { WIKI_SHARE_COPY } from "../views/components/wiki-share-dialog.ts";
 import { DEFAULT_ACTIVITY_WEIGHTS } from "../views/components/wiki-activity-rank.ts";
 import { DEFAULT_CULL_LABELS } from "../views/components/wiki-cull-view.ts";
-import { commitWikiChange, pageHasUncommittedChanges } from "../../wiki/commit.ts";
+import { commitFailureFields, commitWikiChange, pageHasUncommittedChanges } from "../../wiki/commit.ts";
 import { sha256, todayOslo } from "../../gardener/util.ts";
 import { connectorCapabilities } from "../../ai/one-shot.ts";
 import { capabilitiesForConnectorType } from "../../ai/connector-capabilities.ts";
@@ -3121,7 +3121,7 @@ export function registerWikiToolRoutes(
     } catch (err) {
       log.warn("Stale apply: the fixed verdict was not written for {page}: {error}", { page: target.relPath, error: err instanceof Error ? err.message : String(err) });
     }
-    return c.json({ ok: true, page: target.relPath, line, fixed: fixedRows, committed: result.commit?.committed ?? false });
+    return c.json({ ok: true, page: target.relPath, line, fixed: fixedRows, committed: result.commit?.committed ?? false, ...commitFailureFields(result.commit) });
   });
 
   // Send to Gardener (D20): a Stale check proposal group for the open page,
@@ -5770,7 +5770,7 @@ export function registerWikiToolRoutes(
         dropped: droppedOf(applyResult),
         page: meta.relPath,
         committed: result.commit?.committed ?? false,
-        ...(result.commit?.reason ? { reason: result.commit.reason } : {}),
+        ...commitFailureFields(result.commit),
       });
     } catch (err) {
       log.error("Wiki fact-check integrate apply: unexpected failure: {error}", {

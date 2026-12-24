@@ -78,6 +78,7 @@ export type PageWriteOutcome =
    * claude-usage's `wiki-stamp` CLI is the other holder (see `lockfile.ts`).
    * Its own variant rather than `error` because nothing failed and nothing was
    * written: the caller retries, and the route answers 409 like `stale`.
+   * `reason` is the whole sentence a person reads, in both cases.
    *
    * `git: true`: no process holds it. A merge, rebase or conflict in the wiki's
    * repo waits for a person, so the commit could not land; `reason` says how to end it.
@@ -344,7 +345,7 @@ export async function writeWikiPage(
           path: relPath,
           reason: lock.reason,
         });
-        return { outcome: "locked", reason: lock.reason };
+        return { outcome: "locked", reason: `A session is writing to this wiki — try again in a moment (${lock.reason})` };
       }
       try {
         const outcome = await writeSection();

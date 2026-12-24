@@ -308,7 +308,7 @@ interface ProposalView {
    *  now, not the page the draft was written on. */
   drifted: string | null;
   /** Why auto-add left this draft for a review; null on one it never looked at. */
-  held: string | null;
+  held: { reason: string; at: number } | null;
   /** Ungrouped drafts only: the review section the gate files the card under
    *  (`proposalCategory`), null for everything else. */
   category: ProposalCategory | null;
@@ -1555,7 +1555,7 @@ export function registerWikiGardenerRoutes(
           ),
           replacedBy: replacements.get(p.id) ?? null,
           drifted,
-          held: p.status === "draft" ? (p.autoHeld?.reason ?? null) : null,
+          held: p.status === "draft" && p.autoHeld ? { reason: p.autoHeld.reason, at: p.autoHeld.at } : null,
           category: p.status === "draft" && !p.groupKey ? proposalCategory(p.draft, p.targetPath) : null,
           ...(p.kind === "stale-check"
             ? { staleChanged: p.staleMeta?.changed ?? null, replacedByGroup: (p.groupKey && replacedByGroup.get(p.groupKey)) || null }
@@ -2698,7 +2698,7 @@ export function registerWikiGardenerRoutes(
           // `collision: true` is the whole marker: the blocking page's path and
           // title were also shipped as fields and nothing read them — the same file
           // dropped `outcome: "forbidden"` for exactly that reason.
-          return c.json({ error: result.reason, collision: true }, 409);
+          return c.json({ error: result.reason, collision: true, ...(result.git ? { git: true } : {}) }, 409);
         case "factcheck-unavailable":
           return c.json({ error: result.reason, factcheckUnavailable: true }, 503);
         case "factcheck-needs-redraft":
@@ -2778,7 +2778,7 @@ export function registerWikiGardenerRoutes(
       });
       // Byte-identical to the pre-CAS guard's body — a reviewer hitting the two
       // paths seconds apart must not be able to tell them apart.
-      return c.json({ error: result.reason, collision: true }, 409);
+      return c.json({ error: result.reason, collision: true, ...(result.git ? { git: true } : {}) }, 409);
     }
     if (result.outcome === "stale") {
       if (!(await finishProposal(id, markWikiProposalStale, "stale"))) {

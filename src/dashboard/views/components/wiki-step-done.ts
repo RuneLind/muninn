@@ -40,6 +40,7 @@
 
 import { wikiReadonlyFlag, wikiReadonlyWikiFlag } from "./wiki-readonly-client.ts";
 import { wikiToolsFlag } from "./wiki-read-slice.ts";
+import { uncommittedNote } from "../../../wiki/core/write-answer.ts";
 import { countedLanes } from "./wiki-report-blocks.ts";
 
 export const STEP_DONE_ATTR = "data-step-done";
@@ -86,8 +87,6 @@ interface Preview {
 }
 
 const REMOVED_NOTICE = "The step is removed from the page.";
-const UNCOMMITTED_NOTICE =
-  "The step is removed, but the commit failed: the page has uncommitted edits, so Done is not offered on it again until they are committed.";
 
 /** Pages whose last Done wrote but did not commit: Done is not offered there again. */
 const uncommitted = new Set<string>();
@@ -365,8 +364,9 @@ async function write(
     // another page meanwhile stays there. A preview closed meanwhile (Cancel,
     // Escape, another Done) does not stop it: the page changed all the same.
     const reloads = ctx.current() && article.isConnected;
-    if (r.data.uncommitted === true) uncommitted.add(pageKey(ctx));
-    notices.set(pageKey(ctx), { text: r.data.uncommitted === true ? UNCOMMITTED_NOTICE : target.removedNotice, focus: reloads });
+    const note = uncommittedNote(r.data);
+    if (note) uncommitted.add(pageKey(ctx));
+    notices.set(pageKey(ctx), { text: note ? `${target.removedNotice} ${note} Done is not offered on this page until the change is committed.` : target.removedNotice, focus: reloads });
     if (reloads) ctx.reload();
     return;
   }
