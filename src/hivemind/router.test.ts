@@ -37,7 +37,7 @@ async function sayCutOff(say: Parameters<typeof ProcessMessageFn>[0]["say"], tex
   await say(text, { messageId: "row-1" });
   await say("The answer was cut off.", { messageId: "row-2", failure: true });
 }
-/** Its live bubbles: the stored row's id, or /chat draws it twice, and the failure mark, which keeps it out of a model's context. */
+/** Its live bubbles: the stored row's id, or /chat draws it twice, and the failure mark, or /chat takes it for an answer. */
 const said = (chat: ChatState) => chat.getConversations().flatMap((c) => c.messages).filter((m) => m.sender === "bot").map((m) => [m.id, m.failure]);
 const CUT_OFF = [["row-1", undefined], ["row-2", true]];
 
