@@ -12,7 +12,7 @@
 import { CURRENCY_CODES, holdsCurrency, namesDate, totalRows } from "./chart-block.ts";
 import type { Block, TableBlock } from "./markdown-ast.ts";
 import { mixName, plain, saysNothing, type PackageRow, type QuestionPackage } from "./question-package.ts";
-import { hasPriceWord, namesPrice, readCount, readPrices, thousandsMark, type PriceColumn, type PriceFault } from "./question-price.ts";
+import { hasPriceWord, namesPrice, perPeriod, readCount, readPrices, thousandsMark, type PriceColumn, type PriceFault } from "./question-price.ts";
 
 export { plain };
 
@@ -160,17 +160,42 @@ export function readQuestionTable(children: readonly Block[], choices: readonly 
 export type PackageFault =
   | { why: "total-name"; row: string }
   | { why: "total-cell" | "answer"; row: string; cell: string }
-  | { why: "columns" | "column-name" | "quantity"; heads: string[] }
+  | { why: "names" | "columns" | "column-name" | "quantity"; heads: string[] }
   | { why: PriceFault["why"]; heads: string[]; row: string; cell: string };
 
-/** A total's name: the first ones also with more words after them. */
-const TOTAL_NAME_RE = /^(?:(?:(?:grand )?totals?|totalt|totalsum|sum|sub-?total|delsum|tilsammen|samlet)(?![\p{L}\p{N}_])|(?:i alt|alt|til sammen|all|everything|in all)$)/iu;
-const namesTotal = (name: string): boolean => TOTAL_NAME_RE.test(name.replace(/:$/, "").replace(/ ?\([^()]*\)$/, "").replace(/:$/, ""));
+/** A heading that numbers the rows, or the start of one for how many. */
+const NUMBER_WORDS = "#|nr|no|number";
+const NUMBER_HEAD_RE = new RegExp(`^(?:${NUMBER_WORDS}|id)\\.?$`, "i");
 
-/** A heading for how many of a row there are: its price may be for one. */
-const QUANTITY_RE = /^(?:qty|quantity|antall|stk|pcs|pieces|units)\.?$/i;
+/** A total's name: one that starts with a word of the first list, is one of the
+ *  second, or ends in the word `total` or `sum`. */
+const TOTAL_STARTS = "(?:grand )?totals?|total(?:t|sum|pris|kostnad|kostnader|beløp)|totale kostnader|sum|sub-?total|delsum|sluttsum|tilsammen|samlet";
+const TOTAL_NAMES = "i alt|alt|alt i alt|til sammen|alt sammen|hele pakken|begge|all|in all|everything|everything together|overall|both|combined|full package";
+const TOTAL_NAME_RE = new RegExp(`^(?:(?:${TOTAL_STARTS})(?![\\p{L}\\p{N}_])|(?:${TOTAL_NAMES})$)|(?<![\\p{L}\\p{N}_])(?:total|sum)$`, "iu");
+const namesTotal = (name: string): boolean => TOTAL_NAME_RE.test(name.replace(/^= ?/, "").replace(/:$/, "").replace(/ ?\([^()]*\)$/, "").replace(/:$/, ""));
 
-const NAMES_CURRENCY_RE = new RegExp(`\\p{Sc}|(?<![\\p{L}\\p{N}])(?:kr|${[...CURRENCY_CODES].join("|")})(?![\\p{L}\\p{N}])`, "iu");
+/** A heading for how many of a row there are: its price may be for one. `Number
+ *  of <word>` and `Antall <word>` say so exactly when `<word>` alone does, so
+ *  `Number of seats` is one and `Number of faults` is a count of faults. */
+const AMOUNT_WORDS = "number|qty|quantity|count|amount|how many|antall|ant|mengde";
+const PIECE_WORDS = "stk|stykk|stykker|pcs?|pieces|units|items|copies|seats|licen[cs]es|enheter|lisenser|plasser";
+const howMany = (things: string) =>
+  new RegExp(`^(?:(?:${NUMBER_WORDS}|${AMOUNT_WORDS})\\.?(?: of)? )?(?:${things})(?:\\.? stk| needed)*\\.?(?: ?\\([^()]*\\))?:?$`, "iu");
+const QUANTITY_RE = howMany(`${AMOUNT_WORDS}|(?:${PIECE_WORDS})(?: of .+)?`);
+/** One for how many periods: the same beside a price for one of them. */
+const PERIODS_RE = howMany("months|years|weeks|måneder|mnd|år|uker");
+
+const MONEY_WORDS = "[tm]?kr|kroner?|mnok|dollars?|euros?";
+const NAMES_CURRENCY_RE = new RegExp(`\\p{Sc}|(?<![\\p{L}\\p{N}])(?:${MONEY_WORDS}|${[...CURRENCY_CODES].join("|")})(?![\\p{L}\\p{N}])`, "iu");
+const MONEY_CELL_RE = new RegExp(`\\d ?(?:${MONEY_WORDS})(?![\\p{L}\\p{N}])|\\d,[-–](?!\\d)`, "iu");
+/** `5k`, `5 mill.`: not between a number and its currency, for {@link holdsMoney}. */
+const THOUSANDS_RE = /(?<=\d) ?(?:k|m|mill|mrd|thousand|million|tusen|millioner)\.?(?!\p{L})/giu;
+
+/** True for a cell with money anywhere in it, also in a form that is no price. */
+function holdsMoney(cell: string): boolean {
+  const written = cell.replace(THOUSANDS_RE, "");
+  return holdsCurrency(written) || MONEY_CELL_RE.test(written);
+}
 
 /**
  * The one judgement of what is a package, for the reader and for the writer's
@@ -185,7 +210,7 @@ export function readPackage(table: TableBlock, answers: readonly number[], what:
   const heads = table.headers.map((h) => plain(text(h)));
   const { rows, totals } = ordinaryRows(table);
   const money = heads.flatMap((h, c) =>
-    c !== what && !answers.includes(c) && (hasPriceWord(h) || NAMES_CURRENCY_RE.test(h) || rows.some((r) => holdsCurrency(text(r[c] ?? "")))) ? [c] : [],
+    c !== what && !answers.includes(c) && (hasPriceWord(h) || NAMES_CURRENCY_RE.test(h) || rows.some((r) => holdsMoney(text(r[c] ?? "")))) ? [c] : [],
   );
   if (money.length === 0) return null;
   const nameOf = (r: readonly string[]) => plain(text(r[0] ?? ""));
@@ -198,6 +223,7 @@ export function readPackage(table: TableBlock, answers: readonly number[], what:
   if (marks.some(({ cell }) => hasWords(cell) || (/\d/.test(cell) && !(ticked && priced)))) return null;
 
   const fault = ((): PackageFault | null => {
+    if (what >= 0 && (NUMBER_HEAD_RE.test(heads[what]!) || !rows.some((r) => /\p{L}/u.test(nameOf(r))))) return { why: "names", heads: [heads[what]!] };
     const total = rows.map(nameOf).find(namesTotal);
     if (total !== undefined) return { why: "total-name", row: total };
     const sum = odd.find((u) => u.total);
@@ -206,10 +232,14 @@ export function readPackage(table: TableBlock, answers: readonly number[], what:
     const named = money.map((c) => heads[c]!);
     if (money.length > 1) return { why: "columns", heads: named };
     if (!namesPrice(named[0]!)) return { why: "column-name", heads: named };
-    const many = heads.find((h, c) => !answers.includes(c) && QUANTITY_RE.test(h));
+    const beside = heads.filter((_, c) => c !== what && !answers.includes(c));
+    const many = beside.find((h) => QUANTITY_RE.test(h));
     if (many !== undefined) return { why: "quantity", heads: [many] };
     const read = readPrices(ordinaryCells(table, money[0]!, text));
-    if ("prices" in read) return null;
+    if ("prices" in read) {
+      const periods = perPeriod(read) ? beside.find((h) => PERIODS_RE.test(h)) : undefined;
+      return periods === undefined ? null : { why: "quantity", heads: [periods] };
+    }
     const row = rows[read.row]!;
     return { why: read.why, heads: named, row: nameOf(row), cell: plain(text(row[money[0]!] ?? "")) };
   })();
@@ -221,7 +251,7 @@ export function readPackage(table: TableBlock, answers: readonly number[], what:
  *  (`x`), yes or no, and an amount of money do not. */
 function hasWords(cell: string): boolean {
   const letters = cell.replace(/\P{L}/gu, "").toLowerCase();
-  return letters.length > 1 && !["yes", "no", "ja", "nei"].includes(letters) && !holdsCurrency(cell);
+  return letters.length > 1 && !["yes", "no", "ja", "nei"].includes(letters) && !holdsMoney(cell);
 }
 
 const priceColumn = (read: ReturnType<typeof readPackage>): number => (read && "price" in read ? read.price : -1);

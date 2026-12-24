@@ -475,11 +475,19 @@ describe("a table with ticks and prices the reader does not add up", () => {
     expect(why("| Part | Antall | Pris | A | B |\n|---|---|---|---|---|", "| Spade | 3 | 5 kr | ✓ | |")).toBe(
       "The column «Antall» says how many, so a price may be for one of them: write the whole price of the row, and the number in the row's name",
     );
-    for (const cell of ["$5/stk", "5 kr/stk", "$5/each", "$5/pc", "$5/pcs", "$5/piece", "$5/unit"]) expect(why(H, `| Spade | ${cell} | ✓ | |`)).toContain("is no price the reader can add up");
-    expect(found(H, "| Spade | $5/uniter | ✓ | |")).toEqual([]);
+    for (const cell of ["$5/stk", "5 kr/stk", "$5/each", "$5/unit", "$5/uniter", "$5/hour", "900 kr/time"]) expect(why(H, `| Spade | ${cell} | ✓ | |`)).toBe(`In the column «Price», row «Spade» is no price the reader can add up: ${cell}`);
+    expect(found(H, "| Spade | $5/month | ✓ | |")).toEqual([]);
+    // A price for a month, and how many months.
+    expect(why("| Part | Price | Months | A | B |\n|---|---|---|---|---|", "| Spade | $5/month | 3 | ✓ | |")).toStartWith("The column «Months» says how many, so a price may be for one of them");
+  });
+  test("a first column of numbers: put the names there", () => {
+    const said = (head: string) => `The first column «${head}» does not say what each row is: put the name of each thing in the first column`;
+    expect(why("| # | What | Price | A | B |\n|---|---|---|---|---|", "| 1 | Spade | $50 | | ✓ |", "| 2 | Rake | $30 | ✓ | ✓ |", "| 3 | Total | $80 | | ✓ |")).toBe(said("#"));
+    expect(why("| Step | What | Price | A | B |\n|---|---|---|---|---|", "| 1 | Spade | $50-60 | ✓ | |")).toBe(said("Step"));
+    expect(why("| | What | Price | A | B |\n|---|---|---|---|---|", "| 1 | Spade | $50 | ✓ | |")).toStartWith("The first column does not say");
   });
   test("a total among the rows, and a total with a sum per answer", () => {
-    for (const name of ["Total", "Sum:", "Total (A)", "Til sammen", "Total rewrite"]) {
+    for (const name of ["Total", "Sum:", "Total (A)", "Til sammen", "Total rewrite", "The total", "Totalpris", "= Total", "Hele pakken"]) {
       const said = `Row «${name}» has the name of a total and stands among the rows to choose from. A total stands last with its name in bold and has no ✓; a thing to build needs another name`;
       expect(why(H, "| Spade | $5 | ✓ | |", `| ${name} | $5 | $5 | $0 |`)).toBe(said);
       expect(why(H, `| ${name} | 5 kr | 5 kr | 0 kr |`, "| Spade | $5 | ✓ | |")).toBe(said);
@@ -494,6 +502,8 @@ describe("a table with ticks and prices the reader does not add up", () => {
       const shown = mark.replace(/^(?:\[(.)\].*|~~(.)~~)$/, "$1$2");
       expect(why(H, "| Spade | $5 | ✓ | |", `| Rake | $5 | | ${mark} |`)).toBe(`Row «Rake» has «${shown}» under an answer: write only a ✓ there, with no link and not struck, or leave the cell empty`);
     }
+    // Money in words is money, not words that make the table a comparison.
+    expect(why(H, "| Spade | $5 | ✓ | |", "| Rake | $5 | | 50 kroner |")).toStartWith("Row «Rake» has «50 kroner»");
     // A heading with a price's name in it is enough, and a bold name at the end is a total whatever it says.
     expect(why(H.replace("Price", "Price each"), "| Spade | $5 | x | |")).toStartWith("Row «Spade» has «x»");
     expect(why(H.replace("Price", "Price each"), "| Spade | $5 | ✓ | 2 |")).toStartWith("Row «Spade» has «2»");
@@ -509,26 +519,46 @@ describe("a table with ticks and prices the reader does not add up", () => {
       expect(found(H.replace("Price", "Today"), `| Rent a month | $5 | ${value} | 3 |`, "| Works offline | | ✓ | |")).toEqual([]);
     }
   });
+  /** A part of each reason's words. */
+  const REASONS = {
+    names: "does not say what each row is", "total-name": "has the name of a total", "total-cell": "The total «Total» has «$9»", answer: "write only a ✓ there", columns: "each hold money or are named as a price", "column-name": "is not named as the price", quantity: "says how many",
+    markup: "or other markup in it", form: "is no price the reader can add up", range: "a thousandth of the high one", currency: "another currency", tail: "another /word", mark: "uses a dot or a comma another way",
+  };
   test("every table with a ✓ and a price's name or money is a package, or the check says why not", () => {
-    const [seen, packages] = [new Set<string>(), new Set<string>()];
-    for (const [head, one] of [["Price", true], ["pris", true], ["Price each", false], ["Fee (NOK)", false], ["Freight", false]] as const)
-      for (const [beside, plainBeside] of [["Note", true], ["Price before", false], ["Left, €", false], ["Today", true]] as const)
-        for (const [note, plainNote] of [["3 days", true], ["$4", false]] as const)
-          for (const [price, isPrice] of [["$5", true], ["$10–15,000", false], ["[$5](https://example.com)", false], ["", false]] as const)
-            for (const [name, isRow] of [["Rake", true], ["Total", false]] as const)
-              for (const [cell, fits] of [["", true], ["✓", true], ["–", false], ["ja", false], ["~~✓~~", false], ["later", null]] as const)
-                for (const [last, isTotal] of [["", true], ["| **Total** | $9 | | | |", true], ["| **Total** | $9 | | $9 | |", false]] as const) {
-                  const rows = [`| Part | ${head} | ${beside} | A | B |\n|---|---|---|---|---|`, "| Spade | $5 | red | ✓ | |", `| ${name} | ${price} | ${note} | | ${cell} |`, ...(last ? [last] : [])];
-                  const all = found(...rows).map((f) => f.check);
-                  const body = run(card(rows.join("\n"), LIST)).map((f) => f.message).join();
-                  const isPackage = one && plainBeside && plainNote && isPrice && isRow && fits === true && isTotal;
-                  // Words under an answer of a row to choose: an ordinary comparison, and nothing is said.
-                  const silent = isPackage || (fits === null && isRow);
-                  expect([rows, all]).toEqual([rows, silent ? [] : ["question-table-prices"]]);
-                  (isPackage ? packages : seen).add(rows.join("\n"));
-                  if (!silent) expect(body).toContain("the reader adds nothing up");
-                }
-    expect([packages.size, seen.size > 1000]).toEqual([16, true]);
+    // Each column of choices starts with the plain one; the second value says if a
+    // package can have it. Every table with one or two that are not plain.
+    const CHOICES: (readonly [string, boolean | null])[][] = [
+      [["Part", true], ["#", false], ["Pieces", true]],
+      [["Price", true], ["pris", true], ["Price each", false], ["Fee (NOK)", false], ["Freight", false]],
+      [["Note", true], ["Price before", false], ["Left, €", false], ["Today", true], ["Qty", false]],
+      [["3 days", true], ["$4", false], ["50 kroner", false]],
+      [["$5", true], ["$5.75", true], ["$10–15,000", false], ["[$5](https://example.com)", false], ["", false], ["$5/hour", false], ["€5", false], ["$5/month", false], ["$0,5", false]],
+      [["Rake", true], ["Total", false], ["Begge", false]],
+      [["", true], ["✓", true], ["–", false], ["ja", false], ["~~✓~~", false], ["later", null]],
+      [["", true], ["| **Total** | $9 | | | |", true], ["| **Total** | $9 | | $9 | |", false]],
+    ];
+    const tables = new Map<string, (readonly [string, boolean | null])[]>();
+    const plain = CHOICES.map((c) => c[0]!);
+    CHOICES.forEach((one, i) => one.forEach((a) => CHOICES.forEach((two, j) => i < j && two.forEach((b) => {
+      const picked = plain.with(i, a).with(j, b);
+      tables.set(picked.map(([word]) => word).join("|"), picked);
+    }))));
+    let packages = 0;
+    const said = new Set<string>();
+    for (const picked of tables.values()) {
+      const [part, head, beside, note, price, name, cell, last] = picked.map(([word]) => word);
+      const rows = [`| ${part} | ${head} | ${beside} | A | B |\n|---|---|---|---|---|`, "| Spade | $5.25 | red | ✓ | |", `| ${name} | ${price} | ${note} | | ${cell} |`, ...(last ? [last] : [])];
+      const all = found(...rows);
+      const isPackage = picked.every(([, fits]) => fits === true);
+      // Words under an answer of a row to choose: an ordinary comparison, and nothing is said.
+      const silent = isPackage || (cell === "later" && name === "Rake");
+      expect([rows, all.map((f) => f.check)]).toEqual([rows, silent ? [] : ["question-table-prices"]]);
+      if (isPackage) packages++;
+      if (silent) continue;
+      expect(all[0]!.message).toContain("the reader adds nothing up");
+      for (const [why, words] of Object.entries(REASONS)) if (all[0]!.message.includes(words)) said.add(why);
+    }
+    expect([tables.size, packages, [...said].sort()]).toEqual([382, 22, Object.keys(REASONS).sort()]);
   });
   test("each refused cell: no package, and a finding, also beside a readable row", () => {
     // The cell, and a price in another row that can be read.

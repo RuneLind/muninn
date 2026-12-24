@@ -10,7 +10,8 @@
  * - a sign and an amount (`$30`), or an amount and a word (`1 200 kr`, `30 USD`),
  *   where the space before the word is optional;
  * - a range with an en dash, low end first: `$30–80`, `$30–$80`, `1 200–1 500 kr`;
- * - `~` or `ca.` in front, and a tail at the end (`$5/month`, not `$5/stk`: a price for one).
+ * - `~` or `ca.` in front, and one of {@link PERIOD_TAILS} at the end (`$5/month`). Any
+ *   other tail (`$5/stk`, `$100/hour`) says the price is for one of something.
  *
  * Everything else is no price, `1.200`, `1,500 kr`, `10k` and `$30-80` among
  * them, and so is a range that looks like a shorthand: `10–15 000 kr`, where the
@@ -21,21 +22,26 @@
  */
 
 const PRICE_NAMES = ["price", "cost", "pris", "kostnad"];
-const PRICE_WORD_RE = new RegExp(`(?:${PRICE_NAMES.join("|")})(?![\\p{L}\\p{N}_])`, "iu");
+/** More words that name a price, and never the price column itself. */
+const PRICE_PLURALS = ["prices", "costs", "priser", "kostnader"];
+const PRICE_WORD_RE = new RegExp(`(?:${[...PRICE_NAMES, ...PRICE_PLURALS].join("|")})(?![\\p{L}\\p{N}_])`, "iu");
 
 /** True for a heading that is a price column's name and nothing else. */
 export const namesPrice = (heading: string): boolean => PRICE_NAMES.includes(heading.toLowerCase());
 
-/** True for one that has such a name in it, or a word that ends in one
- *  (`Price each`, `Totalpris`): a price of some kind, maybe not the row's whole one. */
+/** True for one that has such a name or its plural in it, or a word that ends in
+ *  one (`Price each`, `Totalpris`, `Running costs`): a price of some kind, maybe
+ *  not the row's whole one. */
 export const hasPriceWord = (heading: string): boolean => PRICE_WORD_RE.test(heading);
 
 /** At most twelve digits, so that a sum is exact. */
 const WHOLE = "(?:0|[1-9]\\d{0,11}|[1-9]\\d{0,2}(?: \\d{3}){1,3})";
 const AMOUNT = `${WHOLE}(?:[.,]\\d\\d?)?`;
 const SIGNED = `(?:[1-9]\\d{0,2}(?:,\\d{3}){1,3}(?:\\.\\d\\d?)?|${AMOUNT})`;
+/** The only words that may stand after a price and a slash, in lower case. */
+const PERIOD_TAILS = ["month", "mo", "mnd", "måned", "year", "yr", "år", "week", "uke"];
 const PRICE_RE = new RegExp(
-  `^(~ ?|ca\\. ?)?(?:([$€£])(${SIGNED})(?: ?– ?\\2?(${SIGNED}))?|(${AMOUNT})(?: ?– ?(${AMOUNT}))? ?(kr|NOK|SEK|DKK|USD|EUR|GBP))(/(?!(?:stk|pcs?|piece|each|unit)$)\\p{L}+)?$`,
+  `^(~ ?|ca\\. ?)?(?:([$€£])(${SIGNED})(?: ?– ?\\2?(${SIGNED}))?|(${AMOUNT})(?: ?– ?(${AMOUNT}))? ?(kr|NOK|SEK|DKK|USD|EUR|GBP))(/(?:${PERIOD_TAILS.join("|")}))?$`,
   "u",
 );
 const COUNT_RE = new RegExp(`^${WHOLE}$`);
@@ -67,6 +73,9 @@ export interface PriceColumn {
   /** What stands between thousands, "" for nothing. */
   group: string;
 }
+
+/** True when a column's prices are for a period (`$5/month`). */
+export const perPeriod = (column: PriceColumn): boolean => column.after.includes("/");
 
 /** The first row whose cell is no price (hidden by markup, in no known form, or a
  *  range in shorthand), or whose price is not written as the ones above it:

@@ -181,7 +181,7 @@ describe("the sum is written as the table writes its prices", () => {
     expect(beside("Note", ["$1,500", "$200"], ["x", "y"], "| **Total** | $6,75 | z | | | |")).toBe("$1,700");
     expect(beside("Note", ["1 500 kr", "200 kr"], ["x", "y"], "| **Total** | 1700,5 kr | z | | | |")).toBe("1\u00a0700\u00a0kr");
     // The names stand in the first column.
-    expect(packageView(pkg(["| 0,5 | $1,500 | 1 | | ✓ | |", "| 7 | $200 | 1 | | ✓ | |"]), { choice: "B", body: "" }, "en").price).toBe("$1,700");
+    expect(packageView(pkg(["| 0,5 l | $1,500 | 1 | | ✓ | |", "| 7 | $200 | 1 | | ✓ | |"]), { choice: "B", body: "" }, "en").price).toBe("$1,700");
     // Thousands as the prices write them, not as the counts do.
     expect(beside("Seeds", ["$900", "$1,200"], ["1 200", "900"])).toBe("$2,100");
     expect(beside("Seeds", ["900 kr", "300 kr"], ["1 200", "900"])).toBe("1200\u00a0kr");
@@ -256,7 +256,7 @@ describe("the columns beside the price", () => {
     expect(pkg(["| **Spade** | $5 | 1 | ✓ | | |"]).rows).toHaveLength(1);
   });
   test("the names and the state before are never counted", () => {
-    expect(pkg(["| 1 | $5 | 2 | ✓ | |"], "| Room | Price | Faults | A | B |", null, ["A", "B"]).counts.map((c) => c.label)).toEqual(["Faults"]);
+    expect(pkg(["| 1st | $5 | 2 | ✓ | |"], "| Room | Price | Faults | A | B |", null, ["A", "B"]).counts.map((c) => c.label)).toEqual(["Faults"]);
     expect(pkg(["| Spade | 3 | $5 | 2 | ✓ | |"], "| Part | Before | Price | Faults | A | B |", null, ["A", "B"]).counts.map((c) => c.label)).toEqual(["Faults"]);
   });
 });

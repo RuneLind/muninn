@@ -27,7 +27,7 @@ const ACCEPTED: [cell: string, lo: number, hi: number, shown?: string][] = [
   ["$30–80", 30, 80], ["$30–$80", 30, 80, "$30–80"], ["$30 – 80", 30, 80, "$30–80"], ["$30 – $80", 30, 80, "$30–80"], ["$30–30", 30, 30, "$30"], ["$900–1,200", 900, 1200], ["$1.50–2", 1.5, 2, "$1.50–2.00"],
   ["1 200–1 500 kr", 1200, 1500], ["0,5–1 kr", 0.5, 1, "0,5–1,0 kr"], ["30–80 USD", 30, 80], ["30 – 80 USD", 30, 80, "30–80 USD"],
   ["~$30", 30, 30], ["~ $30", 30, 30, "~$30"], ["ca. 30 kr", 30, 30, "~30 kr"], ["ca.30 kr", 30, 30, "~30 kr"], ["~$30–80", 30, 80],
-  ["$5/month", 5, 5], ["30 kr/mnd", 30, 30], ["ca. 1 200–1 500 kr/måned", 1200, 1500, "~1 200–1 500 kr/måned"],
+  ["$5/month", 5, 5], ["30 kr/mnd", 30, 30], ["$5/mo", 5, 5], ["$5/year", 5, 5], ["$5/yr", 5, 5], ["30 kr/år", 30, 30], ["$5/week", 5, 5], ["30 kr/uke", 30, 30], ["ca. 1 200–1 500 kr/måned", 1200, 1500, "~1 200–1 500 kr/måned"],
   ["**$30**", 30, 30, "$30"], ["*30 kr*", 30, 30, "30 kr"], ["`$30`", 30, 30, "$30"], ["**`$30`**", 30, 30, "$30"], ["***$30***", 30, 30, "$30"], ["_$30_", 30, 30, "$30"],
   ["123 456 789 012 kr", 123456789012, 123456789012], ["$123,456,789,012.25", 123456789012.25, 123456789012.25], ["$1–999", 1, 999], ["$0–5,000", 0, 5000], ["$0.5–499", 0.5, 499, "$0.5–499.0"],
 ];
@@ -62,6 +62,10 @@ describe("what a price can look like", () => {
 describe("what is no price, no count and no tick", () => {
   test("a range in shorthand, with a low end over 0 a thousandth of the high one or less", () => {
     for (const cell of ["10–15 000 kr", "$10–15,000", "1–2 000 kr", "10–15000 kr", "$1–1000", "$0.5–500", "1,5–2 000 kr", "~$10–$15,000"]) expect([cell, one(cell)]).toEqual([cell, null]);
+  });
+  test("a price for one of something: any tail but a period's", () => {
+    const TAILS = ["hour", "time", "dag", "day", "meter", "license", "run", "stykk", "item", "ea", "Stk", "stk", "pc", "pcs", "piece", "each", "unit", "person", "months", "monthly", "moon", "Month", "MND", "uker", "years", "yard", "kr", "a"];
+    for (const tail of TAILS) for (const cell of [`$100/${tail}`, `900 kr/${tail}`, `$1–2/${tail}`]) expect([cell, one(cell)]).toEqual([cell, null]);
   });
   test("more than twelve digits, however they are grouped", () => {
     for (const cell of ["1 234 567 890 123 kr", "$1,234,567,890,123", "$1 234 567 890 123", "$1234567890123"]) expect([cell, one(cell)]).toEqual([cell, null]);
@@ -133,7 +137,7 @@ describe("random tables, made from known numbers", () => {
       expect([bad, pkg(HEAD, lines.with(at, cells.join("|")))]).toEqual([bad, null]);
       // One change that puts the sum in doubt, anywhere in the table.
       const put = (column: number, cell: string) => lines.with(at, lines[at]!.split("|").with(column, ` ${cell} `).join("|"));
-      const total = pick(["Total", "Sum:", "Totalt", "Subtotal (A)", "**Delsum**:", "I alt", "Til sammen", "All", "everything", "Total A"]);
+      const total = pick(["Total", "Sum:", "Totalt", "Subtotal (A)", "**Delsum**:", "I alt", "Til sammen", "All", "everything", "Total A", "The total", "Totalpris", "= Sum", "Begge"]);
       const doubts: Record<string, [string, string[]]> = {
         "other money": [HEAD, put(2, pick(["$7", "50 kr", "saves €5 a year"]))],
         "another heading": [HEAD.replace("Note", pick(["Unit price", "Fee (kr)", "Enhetspris", "Cost", "Freight, USD", "Price each"])), lines],

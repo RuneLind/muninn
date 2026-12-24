@@ -223,6 +223,8 @@ const PRICE_FORMS = "Write each price as `$30`, `$30–80`, `$1,200`, `1 200 kr`
 /** Each reason {@link readPackage} gives, in words. */
 function faultWords(f: PackageFault): string {
   switch (f.why) {
+    case "names":
+      return `The first column${f.heads[0] && ` «${f.heads[0]}»`} does not say what each row is: put the name of each thing in the first column`;
     case "total-name":
       return `Row «${f.row}» has the name of a total and stands among the rows to choose from. A total stands last with its name in bold and has no ✓; a thing to build needs another name`;
     case "total-cell":
