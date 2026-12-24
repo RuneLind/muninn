@@ -14,7 +14,9 @@ import path from "node:path";
 import type { Config } from "../../config.ts";
 import { registerWikiAreasRoute, registerWikiWorkMapRoutes } from "../../dashboard/routes/wiki-work-map.ts";
 import { fixtureThemeMap } from "../../test/theme-map-fixture.ts";
+import { SleepyMac } from "../../test/sleepy-mac.ts";
 import { testTempDirSync } from "../../test/temp-dir.ts";
+import { watchAwake } from "../../utils/slept.ts";
 import type { CrossWikiTarget } from "../cross-wiki.ts";
 import { clearCrossWikiAliasMemo } from "../cross-wiki-targets.ts";
 import { triageScope } from "../decision-triage/scope.ts";
@@ -24,11 +26,11 @@ import { parseAreasMap, type AreasMap } from "./areas-schema.ts";
 import { dryRunDeps } from "./dry-run.ts";
 import { workMapKindFromReaderText, workSurfaceRunAt } from "./kind.ts";
 import { __resetWorkMapListingCacheForTest, workMapListingField } from "./listing.ts";
-import { workMapDue } from "./loop.ts";
+import { startWorkMapLoop, stopWorkMapLoop, workMapDue } from "./loop.ts";
 import { previousMapOf, readMapFile } from "./map-file.ts";
 import { __resetWorkMapRunsForTest, startWorkMapRun, type WorkMapRunDeps } from "./run.ts";
 import type { WorkMap } from "./schema.ts";
-import type { WorkMapAttempt } from "./state.ts";
+import type { WorkMapAttempt, WorkMapState } from "./state.ts";
 
 const DAY = 86_400_000;
 const NOW = Date.parse("2026-11-30T12:00:00Z");
@@ -885,6 +887,74 @@ describe("the areas run", () => {
     const stored = parseAreasMap(await Bun.file(path.join(w.fagRoot, ".work-map.json")).text())!;
     expect(area(stored, "alpha").pages).toContain("topics/Apple pie.md");
     expect(area(stored, "alpha").efforts[0]!.pages[0]).toEqual({ relPath: "topics/Apple pie.md", via: ["sister", "path", "jira:PROJ-101"] });
+  });
+});
+
+describe("the loop runs the areas map again once the work wiki has a newer map", () => {
+  afterEach(() => stopWorkMapLoop(10));
+
+  /** The real loop over both wikis: `code` answers `outcomes`, and an `ok` writes its map with a new time. */
+  async function night(outcomes: ("refused" | "ok")[], hours: number, sleeps: [number, number][] = [], codeAttempts: WorkMapAttempt[] = []) {
+    const w = realWikis();
+    const mac = new SleepyMac(NOW, sleeps);
+    let state: WorkMapState = { wiki: "fag", attempts: [] };
+    const fagDeps: WorkMapRunDeps = {
+      ...w.deps,
+      now: mac.now,
+      state: { read: async () => state, record: async (_x, a) => (state = { wiki: "fag", ...(a.outcome === "ok" ? { lastSuccessAt: a.at } : {}), attempts: [a, ...state.attempts] }) },
+    };
+    const built: number[] = [];
+    let codeOkAt: number | undefined;
+    startWorkMapLoop(
+      { schedulerEnabled: true, workMapWikis: ["code", "fag"], workMapHour: 5, profile: "default" },
+      {
+        deps: {
+          now: mac.now,
+          setTimer: mac.setTimer,
+          clearTimer: mac.clearTimer,
+          awakeFor: watchAwake(mac.clocks),
+          registry: w.deps.registry,
+          isReadonly: () => false,
+          isReadonlyRoot: () => false,
+          readState: async (wiki) => (wiki === "fag" ? state : { wiki, attempts: codeAttempts, ...(codeOkAt === undefined ? {} : { lastSuccessAt: codeOkAt }) }),
+          run: async (wiki, signal) => {
+            if (wiki === "code") {
+              if ((outcomes.shift() ?? "refused") === "refused") return { outcome: "refused", reason: "the ledger is cold" };
+              codeOkAt = mac.now();
+              writeFileSync(path.join(w.codeRoot, ".work-map.json"), JSON.stringify(workMap({ runAtMs: codeOkAt })));
+              return { outcome: "ok", map: {} as never, written: true };
+            }
+            const res = await startWorkMapRun(wiki, fagDeps, signal).promise;
+            built.push(parseAreasMap(readFileSync(path.join(w.fagRoot, ".work-map.json"), "utf8"))!.workWiki.runAtMs);
+            return res;
+          },
+        },
+      },
+    );
+    // Real files behind the virtual clock: let each check settle before the next hour.
+    for (let i = 1; i <= hours * 60; i++) {
+      await mac.runUntil(NOW + i * 60_000);
+      if (i % 60 < 5) await Bun.sleep(15);
+    }
+    return { built, codeOkAt };
+  }
+
+  test("refused first, a success an hour later: the areas map is built again from it, once", async () => {
+    const { built, codeOkAt } = await night(["refused", "ok"], 4);
+    expect(built).toEqual([NOW - DAY, codeOkAt!]);
+  });
+
+  test("with no new work map it is built once, as before", async () => {
+    const { built } = await night([], 4);
+    expect(built).toEqual([NOW - DAY]);
+  });
+
+  test("a work wiki that waits for its longer wake: the areas map is built from its new map in that same wake", async () => {
+    // One slept run this morning: `code` needs four minutes awake, `fag` two. Asleep again after 40.
+    const slept: WorkMapAttempt = { at: NOW - 3_600_000, outcome: "failed", slept: true };
+    const { built, codeOkAt } = await night(["ok"], 1, [[NOW + 40 * 60_000, NOW + DAY]], [slept]);
+    expect(codeOkAt).toBe(NOW + 4 * 60_000);
+    expect(built).toEqual([NOW - DAY, codeOkAt!]);
   });
 });
 

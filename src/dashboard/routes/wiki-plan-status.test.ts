@@ -59,6 +59,7 @@ async function setup(opts: { jira?: boolean; prodClaim?: string[]; lineBehind?: 
     registry: () => registry,
     index: (r) => getWikiIndex({ root: r }),
     sweepResult: async () => result,
+    sweepState: async () => null,
     prodClaimWikis: () => opts.prodClaim ?? [],
     lineBehindWikis: () => opts.lineBehind ?? ["kode"],
     readFile: async (abs) => {

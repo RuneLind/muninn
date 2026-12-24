@@ -129,6 +129,22 @@ export interface QuestionLabels {
     /** The redact landed; the reload after it did not. */
     reloadFailed: string;
   };
+  /** The picture of a card's answers side by side (`question-table-view.ts`). */
+  compare: {
+    title: string;
+    /** The toggle between the boxes and the table as written. */
+    view: string;
+    boxes: string;
+    table: string;
+    recommended: string;
+    /** On a cell that differs from the column «Before». */
+    changed: string;
+    /** The box picked in the form, and the box of the saved answer. */
+    yourChoice: string;
+    yourAnswer: string;
+    /** Under the boxes while a click on one does something. */
+    hint: string;
+  };
   redacted: string;
   /** The log fold: an answer's earlier versions. */
   earlier: (n: number) => string;
@@ -212,6 +228,17 @@ export const QUESTION_LABELS: Record<QuestionLanguage, QuestionLabels> = {
       http: (status) => `The answer was not redacted (HTTP ${status}).`,
       reloadFailed: "The answer was redacted, but the answers could not be loaded again.",
     },
+    compare: {
+      title: "What each answer leads to",
+      view: "View",
+      boxes: "Side by side",
+      table: "Table",
+      recommended: "Recommended",
+      changed: "changed",
+      yourChoice: "Your choice",
+      yourAnswer: "Your answer",
+      hint: "Click a box to choose that answer. It counts when you press save further down.",
+    },
     redacted: "redacted",
     earlier: (n) => `Earlier versions (${n})`,
     version: (n) => `version ${n}`,
@@ -291,6 +318,17 @@ export const QUESTION_LABELS: Record<QuestionLanguage, QuestionLabels> = {
       network: "Svaret ble ikke fjernet: fikk ikke kontakt med serveren.",
       http: (status) => `Svaret ble ikke fjernet (HTTP ${status}).`,
       reloadFailed: "Svaret ble fjernet, men svarene kunne ikke hentes på nytt.",
+    },
+    compare: {
+      title: "Hva hvert svar fører til",
+      view: "Visning",
+      boxes: "Side ved side",
+      table: "Tabell",
+      recommended: "Anbefalt",
+      changed: "endret",
+      yourChoice: "Ditt valg",
+      yourAnswer: "Svaret ditt",
+      hint: "Klikk på en boks for å velge det svaret. Det teller når du lagrer lenger ned.",
     },
     redacted: "fjernet",
     earlier: (n) => `Tidligere versjoner (${n})`,

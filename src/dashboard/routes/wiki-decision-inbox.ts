@@ -75,7 +75,8 @@ export interface InboxStructured {
   recommendation: { letter: string; why: string; qualified: boolean } | null;
 }
 
-/** The card body's question, rendered rest and choice rows, as the inbox shows them. */
+/** The card body's question, rendered rest and choice rows, as the inbox shows
+ *  them. `body` is the card's `drawBody`: the hashed `body` draws no table. */
 export function renderInboxBody(body: string, choices: readonly string[]): Pick<InboxCard, "question" | "bodyHtml" | "structured"> {
   const { question, rest } = splitQuestionLine(body);
   const parsed = parseQuestionChoices(body, choices);
@@ -157,7 +158,7 @@ export async function readDecisionInbox(entry: WikiRegistryEntry, deps: Decision
       id: ref.id,
       title: index.resolveRelPath(ref.relPath)?.title ?? ref.relPath,
       body: card.body,
-      ...renderInboxBody(card.body, card.choices),
+      ...renderInboxBody(question.drawBody, card.choices),
       choices: card.choices,
       recommendation: card.recommendation,
       targets: card.targets,
