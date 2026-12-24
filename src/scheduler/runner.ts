@@ -107,7 +107,7 @@ export async function runSchedulerTick(api: Api, config: Config, botConfig: BotC
   // resolved list is handed to runWatchers below to avoid a second DB round-trip.
   const dueTasks = await getTasksDueNow(botName);
   const goalReminders = await getGoalsNeedingReminder(24, botName);
-  await forgetChangedGoals();
+  await forgetChangedGoals(botName);
   const staleGoals = await getGoalsNeedingCheckin(3, botName, waitingCheckins());
   const dueWatchers = await getDueWatchers(botName);
   const digestWork = await hasDigestWork(botConfig);

@@ -615,6 +615,8 @@ export async function runWatchers(api: Api, botConfig: BotConfig, traceContext?:
     let doneIds = watcher.lastNotifiedIds;
     // The searches' mail count: still true when the send after them fails.
     let mailsFound: number | null = null;
+    /** Set when the alerts are out but not saved. The run then fails, at its end. */
+    let unsaved: Error | undefined;
     let runEnded = false;
     let releaseSlot: (() => void) | undefined;
     try {
@@ -785,7 +787,6 @@ export async function runWatchers(api: Api, botConfig: BotConfig, traceContext?:
       }
 
       const newEntries = notifiedEntriesFor(watcher.type, newAlerts);
-      let unsaved: Error | undefined;
       if (atOnce.length > 0) {
         // Format as markdown (stored in DB), convert to platform format for send
         const markdown = formatAlerts(watcher, atOnce);
@@ -919,8 +920,9 @@ export async function runWatchers(api: Api, botConfig: BotConfig, traceContext?:
             ...(usage.errors > 0 ? { modelErrors: usage.errors } : {}),
           }
         : {};
-      const errText = err instanceof Error ? err.message : String(err);
-      wt?.error(err instanceof Error ? err : String(err), { ...failedUsage, ...(mailsFound !== null && { mailsFound }) });
+      const ownText = err instanceof Error ? err.message : String(err);
+      const errText = unsaved && err !== unsaved ? `${unsaved.message}\n${ownText}` : ownText;
+      wt?.error(errText, { ...failedUsage, ...(mailsFound !== null && { mailsFound }) });
       log.error("Watcher \"{name}\" ({watcherId}) failed: {error}", { botName: tag, name: watcher.name, watcherId: watcher.id, error: errText });
 
       // Record the failure, put a row where a human can see it, and escalate if the

@@ -515,6 +515,29 @@ describe("a run whose last write fails", () => {
   });
 });
 
+describe("the ids on the row", () => {
+  test("stay when the check fails, and when quiet hours skip the run", async () => {
+    const id = await watcher("email");
+    await watchersDb.recordNotifiedIds(id, ["old"]);
+    checkerError = new Error("invented failure");
+    expect((await run(id, ON)).lastNotifiedIds).toEqual(["old"]);
+    const hour = new Date().getUTCHours();
+    await upsertUserSettings(USER, { quietStart: hour, quietEnd: (hour + 2) % 24, timezone: "UTC" });
+    expect((await run(id, ON)).lastNotifiedIds).toEqual(["old"]);
+    expect(checks).toBe(1);
+  });
+
+  test("a full row takes the failure alert's id, so the next failure does not send it again", async () => {
+    const id = await watcher("news", { intervalMs: WEEK });
+    const old = Array.from({ length: 600 }, (_, i) => `old${i}`);
+    await watchersDb.recordNotifiedIds(id, old);
+    checkerError = new Error("invented failure");
+    expect((await run(id, ON)).lastNotifiedIds).toEqual([...old.slice(1), expect.stringMatching(/^watcher-health:/)]);
+    await run(id, ON);
+    expect([checks, calls.length]).toEqual([2, 1]);
+  });
+});
+
 describe("the wiki committer in quiet hours", () => {
   const quiet = async () => {
     const hour = new Date().getUTCHours();
@@ -609,5 +632,17 @@ describe("a watcher's span", () => {
     save.mockRestore();
     expect(span).toEqual({ status: "error", attributes: { watcherName: "Harbour", error: "The alerts were sent, but not saved: invented" } });
     expect(activity).toEqual(['Watcher "Harbour" sent 1 alert(s)', 'Watcher "Harbour" failed: The alerts were sent, but not saved: invented']);
+  });
+
+  test("and the failure alert name both errors when the run's last write fails too", async () => {
+    found = [mail("m1", "high")];
+    const id = await watcher("news", { intervalMs: WEEK }); // weekly: escalates on the first failure
+    const save = spyOn(messagesDb, "saveMessage").mockRejectedValueOnce(new Error("invented"));
+    const restore = await refuseRowUpdates(100);
+    const span = await traced(id).finally(restore);
+    save.mockRestore();
+    const both = "The alerts were sent, but not saved: invented\ninvented outage";
+    expect(span.attributes.error).toBe(both);
+    expect(calls.map((c) => c[1])).toEqual([expect.stringContaining("Berth m1"), expect.stringContaining(both)]);
   });
 });

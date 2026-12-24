@@ -65,7 +65,8 @@ const CHECKIN: GoalSend = {
 };
 
 /** Messages that are out while the stamp of their goal failed, each with the goal as it was before:
- *  as long as it still has that stamp, the next tick writes the stamp and sends nothing. */
+ *  as long as it still has that stamp and its owner has not edited it, the next tick writes the stamp
+ *  and sends nothing. */
 const unstamped = new Map<string, { goal: Goal }>();
 
 /** Whether this message is out already. Then its stamp is tried again. */
@@ -74,7 +75,8 @@ async function sentBefore(kind: GoalSend, goal: Goal, tag: string): Promise<bool
   const before = unstamped.get(key);
   if (!before) return false;
   // Another stamp: the write took effect although it failed here, and the goal is due anew.
-  if (kind.stampedAt(before.goal) !== kind.stampedAt(goal)) {
+  // Another text: an edit that forgetChangedGoals could not read.
+  if (kind.stampedAt(before.goal) !== kind.stampedAt(goal) || ownerText(before.goal) !== ownerText(goal)) {
     unstamped.delete(key);
     return false;
   }
@@ -108,13 +110,19 @@ const failedCheckins = new Map<string, { goal: Goal; failures: number; retryAt: 
 
 const ownerText = (goal: Goal) => JSON.stringify([goal.title, goal.description, goal.deadline, goal.tags]);
 
-/** Forget what is remembered about goals that are gone, done or edited since: it would hide a later message. */
-export async function forgetChangedGoals(): Promise<void> {
-  for (const remembered of [failedCheckins, unstamped]) {
-    for (const [key, { goal }] of remembered) {
-      const row = await getGoalById(goal.id);
-      if (row?.status !== "active" || ownerText(row) !== ownerText(goal)) remembered.delete(key);
+/** Forget what is remembered about this bot's goals that are gone, done or edited since: it would hide
+ *  a later message. Never throws: the rest of the tick does not depend on it. */
+export async function forgetChangedGoals(botName: string): Promise<void> {
+  try {
+    for (const remembered of [failedCheckins, unstamped]) {
+      for (const [key, { goal }] of remembered) {
+        if (goal.botName !== botName) continue;
+        const row = await getGoalById(goal.id);
+        if (row?.status !== "active" || ownerText(row) !== ownerText(goal)) remembered.delete(key);
+      }
     }
+  } catch (err) {
+    log.error("Could not read the remembered goals, will try again: {error}", { botName, error: errText(err) });
   }
 }
 

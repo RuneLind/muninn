@@ -58,10 +58,10 @@ afterEach(() => {
 });
 
 /** `minutes` ticks, one a minute, on this process's clock; the database keeps the real one. */
-async function ticks(minutes: number): Promise<void> {
+async function ticks(minutes: number, who = bot): Promise<void> {
   for (let i = 0; i < minutes; i++) {
     setSystemTime(new Date((now += MINUTE)));
-    await runSchedulerTick(api, config, bot);
+    await runSchedulerTick(api, config, who);
   }
 }
 /** A stale goal: its last check-in is `daysAgo` days old. The oldest is first in line. */
@@ -184,6 +184,15 @@ describe("a check-in that always fails", () => {
     expect(modelCalls.length).toBeGreaterThan(1);
   });
 
+  test("a clock set back by 90 minutes does not hold it: no wait is that long", async () => {
+    await stale("refused", 9, "u-refused");
+    refused.add("u-refused");
+    await ticks(1);
+    now -= 90 * MINUTE;
+    await ticks(1);
+    expect(modelCalls.length).toBe(2);
+  });
+
   test("its waits grow, and end at an hour", async () => {
     await stale("refused", 9, "u-refused");
     refused.add("u-refused");
@@ -277,4 +286,47 @@ test("a reminder for a new deadline is sent although the last one could not be s
   await getDb()`UPDATE goals SET deadline = now() + interval '20 hours'`;
   await ticks(1);
   expect(sent).toEqual(["paint", "paint"]);
+});
+
+test.each(["updateGoalReminderSentAt", "updateGoalCheckedAt"] as const)("a reminder and a check-in on one goal are sent once each when %s fails", async (stampName) => {
+  const id = await dueReminder("paint");
+  await getDb()`UPDATE goals SET last_checked_at = now() - interval '5 days' WHERE id = ${id}`;
+  failing(goalsDb, stampName, 2);
+  await ticks(5);
+  expect(sent).toEqual(["paint", "paint"]);
+  const [row] = await getDb()`SELECT reminder_sent_at, last_checked_at > now() - interval '1 minute' AS checked FROM goals`;
+  expect([row!.reminder_sent_at !== null, row!.checked]).toEqual([true, true]);
+});
+
+describe("a remembered goal that cannot be read", () => {
+  test("does not end the tick: another goal's reminder goes out", async () => {
+    await stale("refused", 9, "u-refused");
+    refused.add("u-refused");
+    await ticks(1);
+    await dueReminder("sail");
+    const read = spyOn(goalsDb, "getGoalById").mockRejectedValue(new Error("invented: getGoalById"));
+    await ticks(1);
+    expect([read.mock.calls.length, sent]).toEqual([1, ["sail"]]);
+  });
+
+  test("is not read on another bot's tick", async () => {
+    await stale("refused", 9, "u-refused");
+    refused.add("u-refused");
+    await ticks(1);
+    const read = spyOn(goalsDb, "getGoalById");
+    await ticks(1, { ...bot, name: "pierbot" });
+    expect(read).not.toHaveBeenCalled();
+    await ticks(1);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  test("still gets the reminder for its new deadline, although the last one could not be stamped", async () => {
+    await dueReminder("paint");
+    failing(goalsDb, "updateGoalReminderSentAt", 1);
+    await ticks(1);
+    await getDb()`UPDATE goals SET deadline = now() + interval '20 hours'`;
+    failing(goalsDb, "getGoalById", 1);
+    await ticks(2);
+    expect(sent).toEqual(["paint", "paint"]);
+  });
 });
