@@ -9,7 +9,8 @@
  *   `work` map. It opens with the ARBEIDET line (D2 in mimir
  *   `plans/muninn-wiki-effort-line-and-page-chain`), a button that sums up the
  *   work and folds the rest of the card, per lens; then the effort's one line,
- *   what it needs from you (less the items marked done), its next step, its pages as a tree by `derivedFrom` with this page
+ *   what it needs from you (less the items marked done or struck by the
+ *   GitHub check), its next step, its pages as a tree by `derivedFrom` with this page
  *   marked, its activity, the series bar and «continue at» when the page is in
  *   a series, and a foot with «edit series» and the map's run time.
  * - **Series card** (`.wiki-series-head`): a series page in no `work` effort,
@@ -66,8 +67,8 @@ export interface HeadCardInput {
   now: number;
   /** The cached work map for the listing's run, or null (none yet, a failed GET, no map). */
   map: AnyWorkMap | null;
-  /** The Needs-you items marked done for a map run (`workMapDoneSet`), asked
-   *  with the map's own `runAtMs`, the key the start card writes under. */
+  /** The Needs-you keys the card leaves out: marked done, or struck by the
+   *  GitHub check (`workMapSettledSet`). Called with the map's own `runAtMs`. */
   doneFor: (runAtMs: number) => ReadonlySet<string>;
   /** A page's reader URL. */
   hrefFor: (rel: string) => string;

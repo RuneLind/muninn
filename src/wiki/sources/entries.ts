@@ -108,6 +108,7 @@ export interface SourceFacts {
     /** A run for this wiki is live now: this boot's flight (`here`), or its newest
      *  attempt unfinished and owned by another live process (`elsewhere`). */
     live: "here" | "elsewhere" | null;
+    /** Another wiki whose run is live. The row's note names it, but not beside a `fault` or where the run is not set up. */
     busyWith?: string;
   };
   /** From the stored sweep result; null when there is none. */
@@ -372,7 +373,7 @@ function sweepEntry(f: SourceFacts["sweep"], now: number): SourceEntry {
   const base = { id: "status-sweep" as const, name: "Status sweep result", feeds: "the Status and Respond tabs", clock: "nightly after the work map hour, or Run now", atLabel: "last good run", budget };
   const refresh: SourceRefresh = f.runnable ? { kind: "run", action: "status-sweep", label: "Run now" } : { kind: "text", text: f.off ? `off here: ${f.off}` : "the status run is off here" };
   const key = sweepKey(f);
-  // Fail loud: with the file unread «no run yet» would be a guess.
+  // Fail loud: with the file unread «no run yet» would be a guess. This note leaves out `busyWith`.
   if (f.fault) {
     const at = f.lastSuccessAt ?? null;
     const note = `the run record could not be read: ${f.fault}${f.off ? "" : "; the next run writes it again"}`;

@@ -25,6 +25,8 @@ const no = QUESTION_LABELS.no;
 test("a draft that starts with a newline is written so the parser keeps it", () => {
   const html = (body: string) => composerHtml({ questionId: "O1", choices: [], choice: null, body, sending: false, editing: null }, en);
   expect(html("\n  first")).toContain(">\n\n  first</textarea>");
+  // A leading \r is a newline to the parser too.
+  expect(html("\r\nfirst")).toContain(">\n\r\nfirst</textarea>");
   expect(html("first\n")).toContain(">first\n</textarea>");
 });
 

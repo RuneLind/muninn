@@ -83,8 +83,9 @@ export interface StatusSweepStore {
   read(wiki: string): Promise<StatusSweepState | null>;
   /**
    * {@link read} with why the state file could not be read, or null: a missing
-   * file is no fault. It never throws, and a damaged file still counts as no
-   * state, so the due rule starts a run and the run's `record` writes it whole.
+   * file is no fault. It never throws. Beside a fault, `state` is what this
+   * process last recorded, or null, which the due rule reads as no run yet. The
+   * next run's `record` writes the file whole.
    */
   readWithFault(wiki: string): Promise<{ state: StatusSweepState | null; fault: string | null }>;
   /** The stored sweep JSON, or null when there is none or it does not parse. */

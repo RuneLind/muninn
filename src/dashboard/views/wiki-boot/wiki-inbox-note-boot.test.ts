@@ -395,6 +395,25 @@ describe("a reply that is lost", () => {
     card().querySelector<HTMLElement>('[data-rs-batch="send"]')!.click();
   }
 
+  test("a note typed while the batch runs holds its card back, and stays", async () => {
+    let give!: () => void;
+    const held = new Promise<void>((r) => (give = r));
+    onReply = async (_url, method, res) => (method === "POST" && (await held), res);
+    await sendBatch();
+    await until("the first is sent", () => posts("/api/wiki/answers") === 1);
+    card().querySelector<HTMLElement>("#wikiWorkTab-overview")!.click();
+    await open("O4");
+    type("O4", "Not this one.");
+    card().querySelector<HTMLElement>("#wikiWorkTab-respond")!.click();
+    give();
+    await until("the batch ends", () => respondBox().includes("6 answered, 0 not answered, 1 not sent."));
+    expect(respondBox()).toContain("O4: not sent, it has a note you have not sent");
+    expect(await stored("O4")).toEqual([]);
+    await settle();
+    card().querySelector<HTMLElement>("#wikiWorkTab-overview")!.click();
+    expect(note("O4").value).toBe("Not this one.");
+  });
+
   test("a lost reply in the batch: read again until a read answers, and the box and the row say what was saved", () =>
     shortWaits(async () => {
       let down = 3;
@@ -595,6 +614,19 @@ describe("a repaint keeps the reader in the field", () => {
       expect(note("O6") === field).toBe(false);
       expect(note("O6").value).toBe("Café");
     });
+
+  test("a composition holds from its first event: a draw due before any update waits", async () => {
+    await open("O6");
+    type("O6", "Caf");
+    const field = note("O6");
+    compose(field, "compositionstart");
+    redraw();
+    expect(note("O6") === field).toBe(true);
+    compose(field, "compositionend");
+    await nextTask();
+    await nextTask();
+    expect(note("O6") === field).toBe(false);
+  });
 
   test("a composition whose field left the page without an end holds nothing", async () => {
     await open("O6");

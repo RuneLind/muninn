@@ -15,7 +15,7 @@ import { testTempDir } from "../../test/temp-dir.ts";
 import { __setWikiReadonlyForTest } from "../../wiki/readonly.ts";
 import type { WikiRegistryEntry } from "../../wiki/registry.ts";
 import { __resetStatusSweepRunsForTest, startStatusSweepRun, statusSweepInFlight, type StatusSweepDeps } from "../../wiki/status-sweep/run.ts";
-import { fileStatusSweepStore } from "../../wiki/status-sweep/state.ts";
+import { fileStatusSweepStore, statusSweepFiles } from "../../wiki/status-sweep/state.ts";
 import { registerWikiStatusSweepRoutes, STATUS_SWEEP_RUN_COOLDOWN_MS } from "./wiki-status-sweep.ts";
 
 const FIXTURE = path.resolve(import.meta.dir, "../../wiki/__fixtures__/status-sweep-output.json");
@@ -90,6 +90,14 @@ describe("GET /api/wiki/status-sweep", () => {
   test("before any run: configured, no off, no state, no result", async () => {
     const s = await setup();
     expect((await s.get("wiki=mimir")).body).toEqual({ wiki: "mimir", configured: true, state: null, result: null });
+  });
+
+  test("a state file that is there but damaged: `stateFault` says why, and no path", async () => {
+    const dir = path.resolve(await testTempDir(path.join(tmpdir(), "status-sweep-fault-")));
+    await writeFile(statusSweepFiles(dir, "mimir").state, "{nope");
+    const s = await setup({ over: { store: fileStatusSweepStore(dir) } });
+    expect((await s.get("wiki=mimir")).body).toEqual({ wiki: "mimir", configured: true, state: null, stateFault: "the file is not JSON", result: null });
+    expect((await s.get("wiki=kode")).body).not.toHaveProperty("stateFault");
   });
 
   test("unset variables say so", async () => {
