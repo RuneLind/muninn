@@ -301,6 +301,138 @@ test("dragging over a row's words selects them and ticks nothing", async ({ page
   await shows(c, START);
 });
 
+test("a double or triple click on a row's words selects them and leaves the form as it was", async ({ page }) => {
+  await deleteRows();
+  await open(page);
+  const c = cardOf(page, "O1");
+  const form = async () => [await picture(c), await text(c).inputValue(), await c.locator(".q-save").isDisabled(), await c.locator("input[type=radio]:checked").count()];
+  const selected = () => page.evaluate(() => getSelection()!.toString().trim());
+  const words = [row(c, 0).locator(".qp-name"), row(c, 3).locator(".qp-more"), row(c, 1).locator(".qp-price")];
+  const states: [string, () => Promise<void>][] = [
+    [START, async () => {}],
+    ["1000 A «Your answer: A» $80–120", async () => { await text(c).fill("why"); await c.locator('.qt-answer[data-qt-choice="A"]').click(); }],
+    ["1001 none «Your own mix: 2 of 4» $980–1220", () => tick(c, 3).click()],
+  ];
+  for (const [want, reach] of states) {
+    await reach();
+    await shows(c, want);
+    const was = await form();
+    for (const w of words) for (const clickCount of [2, 3]) {
+      await w.click({ clickCount, position: { x: 6, y: 6 } });
+      expect(await form(), `${want}, ${clickCount} clicks`).toEqual(was);
+      expect(await selected()).not.toBe("");
+    }
+  }
+  // The second press drags on, to select more words.
+  const was = await form();
+  const r = (await words[1]!.boundingBox())!;
+  await page.mouse.move(r.x + 6, r.y + 8);
+  await page.mouse.down();
+  await page.mouse.up();
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.move(r.x + 100, r.y + 8, { steps: 5 });
+  await page.mouse.up({ clickCount: 2 });
+  expect(await selected()).toContain(" ");
+  expect(await form()).toEqual(was);
+});
+
+test("two separate clicks on a row, and fast presses on its tick, toggle each time; a double click on an answer picks it", async ({ page }) => {
+  await deleteRows();
+  await open(page);
+  const c = cardOf(page, "O1");
+  const one = "1111 none «Your own mix: 4 of 4» $1055–1310";
+  const none = "1110 B «Your answer: B» $155–210";
+  await row(c, 3).locator(".qp-name").click();
+  await shows(c, one);
+  await row(c, 3).locator(".qp-name").click();
+  await shows(c, none);
+  await tick(c, 3).dblclick();
+  await shows(c, none);
+  await tick(c, 3).click({ clickCount: 3 });
+  await shows(c, one);
+  await c.locator('.qt-answer[data-qt-choice="A"]').dblclick();
+  await shows(c, "1000 A «Your answer: A» $80–120");
+});
+
+test.describe("the first key typed after a render goes after the own-mix line", () => {
+  const LINE = "My own mix: The bottom boards · An engine";
+  const MIXED = "1001 none «Your own mix: 2 of 4» $980–1220";
+  /** Save through the route, as another tab of the same person does. */
+  const elsewhere = async (page: Page, body: string, edit = false) => {
+    const rows = await sql!`SELECT answer_id, max(version) AS version FROM wiki_answers WHERE wiki = ${WIKI} GROUP BY answer_id`;
+    const res = await page.evaluate(async (payload) => {
+      const r = await fetch("/api/wiki/answers", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
+      return r.status;
+    }, { wiki: WIKI, relPath: REL, questionId: "O1", choice: null, body, ...(edit ? { answerId: rows[0]!.answer_id, baseVersion: Number(rows[0]!.version) } : {}) });
+    expect(res).toBeLessThan(300);
+  };
+  const mix = async (c: Locator) => {
+    await text(c).fill(`${LINE}\nto fish`);
+    await shows(c, MIXED);
+  };
+  /** Each leaves the form drawn again with the mix in it. */
+  const paths: Record<string, (page: Page, c: Locator) => Promise<void>> = {
+    Edit: async (page, c) => {
+      await elsewhere(page, `${LINE}\nto fish`);
+      await page.reload();
+      await c.locator(".q-edit").click();
+    },
+    "Edit on a line with nothing after it": async (page, c) => {
+      await elsewhere(page, LINE);
+      await page.reload();
+      await c.locator(".q-edit").click();
+    },
+    "a failed save": async (page, c) => {
+      await page.route("**/api/wiki/answers", (r) => (r.request().method() === "POST" ? r.fulfill({ status: 500, json: {} }) : r.continue()));
+      await mix(c);
+      await c.locator(".q-save").click();
+      await expect(c.locator(".q-msg-error")).toBeVisible();
+    },
+    "a newer version (409)": async (page, c) => {
+      await elsewhere(page, "first");
+      await page.reload();
+      await c.locator(".q-edit").click();
+      await mix(c);
+      await elsewhere(page, "second", true);
+      await c.locator(".q-save").click();
+      await expect(c.locator(".q-answer-body").first()).toHaveText("second");
+      await expect(c.locator(".q-msg-warn")).toBeVisible();
+    },
+    "a draft that became an edit": async (page, c) => {
+      await mix(c);
+      await elsewhere(page, "from the phone");
+      await c.locator(".q-save").click();
+      await expect(c.locator(".q-answers form.q-composer")).toBeVisible();
+    },
+    "a draft whose answer is gone": async (page, c) => {
+      await elsewhere(page, "first");
+      await page.reload();
+      await c.locator(".q-edit").click();
+      await mix(c);
+      await deleteRows();
+      await c.locator(".q-save").click();
+      await expect(c.locator(".q-msg-warn")).toBeVisible();
+      await expect(c.locator(".q-answers")).toHaveCount(0);
+    },
+  };
+  for (const [name, reach] of Object.entries(paths)) {
+    test(name, async ({ page }) => {
+      await deleteRows();
+      await open(page);
+      const c = cardOf(page, "O1");
+      await reach(page, c);
+      await expect(c.locator(".q-save")).toBeEnabled();
+      // By keyboard, as a person gets there: a click would place the caret.
+      for (let i = 0; i < 40 && !(await text(c).evaluate((t) => t === document.activeElement)); i++) await page.keyboard.press("Tab");
+      await expect(text(c)).toBeFocused();
+      const [, rest = ""] = (await text(c).inputValue()).split("\n");
+      await page.keyboard.type("Z");
+      await expect(text(c)).toHaveValue(`${LINE}\nZ${rest}`);
+      await shows(c, MIXED);
+    });
+  }
+});
+
 test("a decided card, and a wiki that takes no answers: the recommended rows, and no click counts", async ({ page }) => {
   await deleteRows();
   await open(page);

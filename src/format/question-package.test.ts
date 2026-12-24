@@ -73,6 +73,40 @@ describe("the own-mix line", () => {
     expect(savedText(P, "My own mix: Spade\n")).toBe("My own mix: Spade");
     for (const body of ["My own mix: Spade\nwhy\n", "why\n", "My own mix: Spade\n\n"]) expect(savedText(P, body)).toBe(body);
   });
+  test("several own-mix lines at the start go together; a line under other text stays", () => {
+    const [one, two] = ["My own mix: Spade", "Mitt eget utvalg: Small tractor"];
+    expect(withoutMix(P, `${one}\n${two}\nwhy`)).toBe("why");
+    expect(withoutMix(P, `${one}\n\n${two}\n`)).toBe(`\n${two}\n`);
+    expect(withoutMix(P, `${one}\nwhy\n${two}`)).toBe(`why\n${two}`);
+    // The last one gets the line break to type after; saving drops that and no line.
+    expect(openDraft(P, { choice: "A", body: `${one}\n${two}` })).toEqual({ choice: null, body: `${one}\n${two}\n` });
+    expect(savedText(P, `${one}\n${two}\n`)).toBe(`${one}\n${two}`);
+  });
+  test("whatever lines a text has: no mix beside a letter or after Clear choice, and the rest is kept as it is", () => {
+    const LINES = ["My own mix: Spade", "Mitt eget utvalg: Small tractor", " My own  mix: nothing\r", "My own mix: Rake", "why", "", "  "];
+    let texts = [""];
+    const bodies = new Set<string>();
+    for (let n = 1; n <= 4; n++) {
+      texts = texts.flatMap((t) => LINES.map((l) => (n === 1 ? l : `${t}\n${l}`)));
+      for (const t of texts) bodies.add(t).add(`${t}\n`);
+    }
+    const letters = new Set<string>();
+    for (const body of bodies) {
+      const rest = withoutMix(P, body); // the text after Clear choice, or a click on an answer
+      const lead = body.slice(0, body.length - rest.length);
+      const isMix = (line: string) => mixRows(P, line) !== null;
+      expect([body, mixRows(P, rest), lead + rest, lead.replace(/\n$/, "").split("\n").every(isMix)]).toEqual([body, null, body, lead !== ""]);
+      const form = openDraft(P, { choice: "A", body });
+      expect([form.choice, savedText(P, form.body)]).toEqual([lead ? null : "A", savedText(P, body)]);
+      if (lead) expect([withoutMix(P, form.body), withoutMix(P, `${form.body}Z`)]).toEqual([rest, `${rest}Z`]);
+      for (const i of [0, 1, 2]) {
+        const next = toggleRow(P, form, i, "en");
+        expect([body, i, mixRows(P, next.body) === null, withoutMix(P, next.body)]).toEqual([body, i, next.choice !== null, rest]);
+        if (next.choice) letters.add(next.choice);
+      }
+    }
+    expect([...letters].sort()).toEqual(["A", "B", "C"]);
+  });
   test("names as the page prints them, each found again", () => {
     const names = ["**Bold** oar", "[a link](https://example.com)", "`code` <1 day>", "Å bære båt", "A\u030Arer", "one · two", "· dot first", "a · · b", "km·h", "x<br>y"];
     const p = pkg(names.map((n, i) => `| ${n} | $${i + 1} | 1 | | ✓ | |`));

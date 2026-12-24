@@ -91,22 +91,26 @@ export function mixRows(pkg: QuestionPackage, body: string): number[] | null {
   return null;
 }
 
-/** The answer's text without its own-mix line; any other text as it is. */
+/** The answer's text without the own-mix lines it starts with; any other text as
+ *  it is. The first line is the mix; one more under it, typed or pasted, would
+ *  become the mix once the first is gone. */
 export function withoutMix(pkg: QuestionPackage, body: string): string {
-  return mixRows(pkg, body) === null ? body : body.slice(firstLine(body).length + 1);
+  while (mixRows(pkg, body) !== null) body = body.slice(firstLine(body).length + 1);
+  return body;
 }
 
 /** The draft the form opens with. A mix picks no letter, and its line ends with
  *  a line break, so what a person types after it is no part of a name. */
 export function openDraft(pkg: QuestionPackage, draft: AnswerDraft): AnswerDraft {
   if (mixRows(pkg, draft.body) === null) return draft;
-  return { choice: null, body: draft.body.includes("\n") ? draft.body : `${draft.body}\n` };
+  const open = withoutMix(pkg, draft.body) === "" && !draft.body.endsWith("\n");
+  return { choice: null, body: open ? `${draft.body}\n` : draft.body };
 }
 
 /** The text to save: {@link openDraft}'s line break is dropped again when
  *  nothing follows it. */
 export function savedText(pkg: QuestionPackage, body: string): string {
-  return mixRows(pkg, body) !== null && withoutMix(pkg, body) === "" ? firstLine(body) : body;
+  return mixRows(pkg, body) !== null && withoutMix(pkg, body) === "" ? body.replace(/\n$/, "") : body;
 }
 
 const sameRows = (ticked: readonly boolean[], rows: readonly number[]): boolean => ticked.every((on, i) => on === rows.includes(i));

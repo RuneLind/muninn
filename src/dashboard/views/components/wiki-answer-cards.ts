@@ -31,7 +31,8 @@
  * In a package the boxes have rows to tick as well, and a mix that is no answer
  * is the first line of the text (`question-package.ts`). The form never holds
  * both a letter and such a line, however either got there: the box could then
- * say one thing and the form another.
+ * say one thing and the form another. A double click on a row's words selects
+ * a word and changes nothing.
  *
  * An admin (the page's `canExport`) gets a Redact control on each answer, with
  * an inline two-step confirm held on the card record (PR 5).
@@ -461,19 +462,22 @@ function syncPicture(ctx: CardsCtx, ui: CardUi): void {
   if (ui.pkg) hint.textContent = overCapText(ui.body, ui.L) || ui.L.package.hint;
 }
 
-/** Put an answer in the form: the radios, and the text when it changed. Only a
- *  first line ever changes, so a caret in the text after it stays by the same
- *  letter, and one in that line moves to the text after it. */
+/** How much of a text is the own-mix lines it starts with, line breaks included. */
+const mixLength = (pkg: QuestionPackage, body: string) => body.length - withoutMix(pkg, body).length;
+
+/** Put an answer in the form: the radios, and the text when it changed. Only the
+ *  own-mix lines at its start ever change, so a caret in the text after them
+ *  stays by the same letter, and one in those lines moves to the text after them. */
 function setForm(ctx: CardsCtx, ui: CardUi, { choice, body }: AnswerDraft): void {
   ui.choice = choice;
   checkRadios(ui);
   const text = ui.section.querySelector<HTMLTextAreaElement>("form.q-composer textarea.q-text");
   if (text && ui.pkg && body !== ui.body) {
     const { selectionStart, selectionEnd, scrollTop } = text;
-    const lead = (s: string) => s.length - withoutMix(ui.pkg!, s).length;
-    const was = lead(text.value);
+    const was = mixLength(ui.pkg, text.value);
+    const now = mixLength(ui.pkg, body);
     text.value = body;
-    const moved = (at: number) => lead(text.value) + Math.max(0, at - was);
+    const moved = (at: number) => now + Math.max(0, at - was);
     text.setSelectionRange(moved(selectionStart), moved(selectionEnd));
     text.scrollTop = scrollTop;
   }
@@ -506,6 +510,9 @@ function clickedPart(target: HTMLElement, dragged: boolean): HTMLElement | null 
   if (sel && !sel.isCollapsed && sel.getRangeAt(0).intersectsNode(box)) return null;
   return box;
 }
+
+/** A press on a row's words, and not on its tick button. */
+const onRowWords = (target: Element) => target.closest("[data-qp-row]") !== null && target.closest(".qp-tick") === null;
 
 /** Repaint a card from its state. Unless `force`, a card whose answers and
  *  draft state are what it last painted from is left alone. */
@@ -590,6 +597,12 @@ function renderCard(ui: CardUi, answers: AnswerWire[]): void {
   // `.value`, not the escaped text node: a textarea's markup drops a leading newline.
   const text = section.querySelector<HTMLTextAreaElement>("textarea.q-text");
   if (text) text.value = ui.body;
+  // The caret starts after an own mix: a key typed in front of it would make the
+  // line ordinary text. `restoreFocus` runs later and puts back a person's own.
+  if (text && ui.pkg && hasMix(ui)) {
+    const start = mixLength(ui.pkg, ui.body);
+    text.setSelectionRange(start, start);
+  }
 }
 
 /** A redact of this answer is out: it offers no Edit until the redact settles. */
@@ -738,6 +751,17 @@ function wireCard(ctx: CardsCtx, ui: CardUi): void {
     },
     true,
   );
+  // The form before and after the last click on a row's words, until the next
+  // press. When that is the second of a double click, which selects a word, it
+  // puts the form back; the later clicks of the row do nothing. At the press and
+  // not at its click: a press that drags the selection on may get no click.
+  let rowClick: { was: AnswerDraft; is: AnswerDraft } | null = null;
+  const undoRowClick = (e: MouseEvent) => {
+    const last = rowClick;
+    rowClick = null;
+    if (!last || e.detail < 2 || !onRowWords(e.target as Element) || !answerPicture(ctx, ui).live) return;
+    if (ui.choice === last.is.choice && ui.body === last.is.body) setForm(ctx, ui, last.was);
+  };
   // Where the mouse went down for the next click; none behind a scripted click.
   let press: MouseEvent | null = null;
   // A press ends anywhere on the page, or as a drag or a menu, which send no
@@ -754,6 +778,7 @@ function wireCard(ctx: CardsCtx, ui: CardUi): void {
   };
   section.addEventListener("mousedown", (e) => {
     press = e;
+    undoRowClick(e);
     for (const type of PRESS_ENDS) document.addEventListener(type, pressEnded, true);
   });
   section.addEventListener("click", (e) => {
@@ -764,7 +789,14 @@ function wireCard(ctx: CardsCtx, ui: CardUi): void {
       if (!answerPicture(ctx, ui).live) return;
       const row = part.getAttribute("data-qp-row");
       if (row === null) setForm(ctx, ui, { choice: part.getAttribute("data-qt-choice"), body: ownText(ui) });
-      else if (ui.pkg) setForm(ctx, ui, toggleRow(ui.pkg, ui, Number(row), ui.lang));
+      else if (ui.pkg) {
+        const words = onRowWords(e.target as Element);
+        if (words && e.detail > 1) return;
+        const was = { choice: ui.choice, body: ui.body };
+        const is = toggleRow(ui.pkg, ui, Number(row), ui.lang);
+        setForm(ctx, ui, is);
+        if (words) rowClick = { was, is };
+      }
       return;
     }
     const t = (e.target as HTMLElement).closest<HTMLElement>("button");

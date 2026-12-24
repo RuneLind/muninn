@@ -833,6 +833,71 @@ describe("a package, open and not answered", () => {
     c.$(".q-clear-choice").click();
     expect(c.text().value).toBe("please");
   });
+  test("two own-mix lines: an answer, a radio, a row and Clear choice each take both away", async () => {
+    const c = await shop({ gets: [[]] });
+    const two = "My own mix: Small tractor\nMy own mix: Wheelbarrow\nwhy";
+    const ways: [string, () => void][] = [
+      ["100 A «Your answer: A» $20–30 live", () => c.box("A").click()],
+      ["110 B «Your answer: B» $80–120 live", () => change(c.radio("B"))],
+      ["000 C «Your answer: C» $0 live", () => c.tick(2)],
+      [`${START} live`, () => c.$(".q-clear-choice").click()],
+    ];
+    for (const [want, act] of ways) {
+      c.type(two);
+      c.text().setSelectionRange(two.length - 1, two.length);
+      act();
+      expect([c.shows(), c.text().value, c.text().selectionStart, c.text().selectionEnd]).toEqual([want, "why", 2, 3]);
+    }
+  });
+  const press = (el: HTMLElement, detail: number) => {
+    for (const type of ["mousedown", "mouseup", "click"]) el.dispatchEvent(new MouseEvent(type, { bubbles: true, detail }));
+  };
+  test("the second press of a double click takes back its first click, and nothing else", async () => {
+    const c = await shop({ gets: [[]], post: () => new Promise<Response>(() => {}) });
+    const words = c.row(2).querySelector<HTMLElement>(".qp-price")!;
+    c.type("why");
+    press(words, 1);
+    expect(c.shows()).toBe("111 none «Your own mix: 3 of 3» $480–520 live");
+    // Typed since: the text is newer than the click.
+    c.type("My own mix: Spade · Wheelbarrow · Small tractor\nwhy not");
+    press(words, 2);
+    expect(c.text().value).toBe("My own mix: Spade · Wheelbarrow · Small tractor\nwhy not");
+    // A press on a tick, or a press elsewhere, in between: that click stands.
+    for (const between of [c.row(0).querySelector<HTMLElement>(".qp-tick")!, c.text()]) {
+      c.$(".q-clear-choice").click();
+      press(words, 1);
+      const [was, picture] = [c.text().value, c.shows()];
+      press(between, 1);
+      if (between !== c.text()) press(between, 1);
+      press(words, 2);
+      expect([c.text().value, c.shows()]).toEqual([was, picture]);
+    }
+    // Another answer picked since, by keyboard.
+    c.$(".q-clear-choice").click();
+    press(c.row(1).querySelector<HTMLElement>(".qp-price")!, 1);
+    expect(c.shows()).toBe("100 A «Your answer: A» $20–30 live");
+    change(c.radio("C"));
+    press(c.row(1).querySelector<HTMLElement>(".qp-price")!, 2);
+    expect(c.shows()).toBe("000 C «Your answer: C» $0 live");
+    // One of the two on the tick button: that press counts, and takes nothing back.
+    const tick = c.row(2).querySelector<HTMLElement>(".qp-tick")!;
+    press(words, 1);
+    press(tick, 2);
+    expect(c.shows()).toBe("000 C «Your answer: C» $0 live");
+    press(c.row(0).querySelector<HTMLElement>(".qp-price")!, 1);
+    press(tick, 2);
+    expect(c.shows()).toBe("101 none «Your own mix: 2 of 3» $420–430 live");
+    press(tick, 1);
+    press(words, 2);
+    expect(c.shows()).toBe("100 A «Your answer: A» $20–30 live");
+    // A save is out: the text it sends is not changed under it.
+    press(words, 1);
+    press(words, 1);
+    submit(c);
+    const sent = c.text().value;
+    press(words, 2);
+    expect(c.text().value).toBe(sent);
+  });
   test("a text that a row made too long is said in the picture too, and is not lost", async () => {
     const c = await shop({ gets: [[]] });
     c.type("x".repeat(QUESTION_ANSWER_MAX));
@@ -895,6 +960,32 @@ describe("a package, answered", () => {
     expect(c.shows()).toBe("101 none «Your own mix: 2 of 3» $420–430 live");
     c.$(".q-cancel").click();
     expect(c.shows()).toBe(saved);
+  });
+  test("two saved lines open with the caret after both, on a line of its own", async () => {
+    const two = `${MIX}\nMy own mix: Spade`;
+    const c = await shop({ gets: [[mine({ body: two })]] });
+    c.$(".q-edit").click();
+    expect([c.text().value, c.text().selectionStart, c.text().selectionEnd]).toEqual([`${two}\n`, two.length + 1, two.length + 1]);
+  });
+  test("a render puts back the caret the person had, and sets none on a text with no own mix", async () => {
+    const theirs = answer({ answerId: "a2", mine: false });
+    const c = await shop({ gets: [[], [theirs]] });
+    c.type(`${MIX}\nbecause of it`);
+    c.text().focus();
+    c.text().setSelectionRange(30, 33);
+    const before = c.text();
+    await c.handle!.refresh();
+    expect(c.text()).not.toBe(before);
+    expect([document.activeElement === c.text(), c.text().selectionStart, c.text().selectionEnd]).toEqual([true, 30, 33]);
+    const caret = spyOn(HTMLTextAreaElement.prototype, "setSelectionRange");
+    for (const open of [() => shop({ gets: [[mine({ body: `why\n${MIX}` })]] }), () => mount({ gets: [[mine()]] })]) {
+      const card = await open();
+      await settle();
+      card.$(".q-edit").click();
+      expect(card.$<HTMLTextAreaElement>("textarea.q-text").value).toContain(MIX);
+    }
+    expect(caret).not.toHaveBeenCalled();
+    caret.mockRestore();
   });
   test("a letter saved beside a line opens with the line alone", async () => {
     const c = await shop({ gets: [[mine({ choice: "A" })]] });
