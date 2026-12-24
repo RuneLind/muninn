@@ -32,20 +32,21 @@ import { maskLineCodeSpans } from "../format/code-spans.ts";
 import { listItemLines, paragraphLines, parseBlocks } from "../format/markdown-ast.ts";
 import { glossaryTerms } from "../format/glossary.ts";
 import { termPattern } from "../format/glossary-view.ts";
-import { chartTable, holdsCurrency, readIntervalCell, totalRows, type ChartRead } from "../format/chart-block.ts";
+import { chartTable, holdsCurrency, totalRows } from "../format/chart-block.ts";
 import {
-  answerColumns,
   answerListAt,
   BEFORE_HEADERS,
   cardTables,
   hasOverlongRow,
   isTick,
+  meantPriceColumn,
   onlyTicks,
   plain,
-  readColumn,
+  priceFaults,
   readQuestionTable,
   tableFaults,
   type CellText,
+  type PriceFault,
   type QuestionTable,
   type RowFaults,
 } from "../format/question-table.ts";
@@ -215,59 +216,73 @@ function rowFaultWords(f: RowFaults): string[] {
   ];
 }
 
-/** The spellings a price is often given that the reader does not read, put right. */
+/** The spellings a price is often given that the reader does not read, put
+ *  right: a hyphen in a range, `kr` before the number, and a dot for thousands
+ *  before a decimal comma (`1.200,50`). */
 const PRICE_FIXES: ((cell: string) => string)[] = [
   (c) => c.replace(/(\d)\s*-\s*(?=[\p{Sc}\d])/u, "$1–"),
   (c) => c.replace(/^(kr)\.?\s*(\d.*)$/iu, "$2 $1"),
+  (c) => c.replace(/([1-9]\d{0,2})\.(?=\d{3},\d)/g, "$1 "),
 ];
 
 /** `1.200` as `1,200` or `1 200`. Not `0.125` or `1 200.500`, which are no thousands. */
 const withThousands = (cell: string, mark: string) => cell.replace(/(?<![\d.,]|\d\s)([1-9]\d{0,2})[.,](?=\d{3}(?![\d.,]))/g, `$1${mark}`);
 
-/** A spelling of a price that the reader reads in only one way, or undefined. */
-function readableSpelling(cell: string, ctx: ChartRead["ctx"]): string | undefined {
+/** A spelling of a price that puts its row right, and if it reads three digits
+ *  after a mark as thousands. Undefined when there is none: each is put in the
+ *  table and read there, and one that leaves a fault in its own row, or gives
+ *  another row one, is not offered. */
+function readableSpelling(table: TableBlock, row: number, column: number, cell: string, text: CellText): { write: string; thousands: boolean } | undefined {
+  const before = priceFaults(table, column, text);
+  const reads = (s: string) => {
+    const rows = table.rows.map((r, i) => (i === row ? table.headers.map((_, c) => (c === column ? s : (r[c] ?? ""))) : r));
+    return [...priceFaults({ ...table, rows }, column, text).keys()].every((i) => i !== row && before.has(i));
+  };
   const spelled = [...PRICE_FIXES.map((fix) => fix(cell)), PRICE_FIXES.reduce((s, fix) => fix(s), cell)];
   const marks = /\$|\bUSD\b/i.test(cell) ? [",", " "] : [" "];
-  return [...spelled, ...marks.flatMap((mark) => spelled.map((s) => withThousands(s, mark)))].find((s) => {
-    const value = readIntervalCell(s, ctx);
-    return value?.currency && !value.threeDecimals;
-  });
+  return [
+    ...spelled.map((write) => ({ write, thousands: false })),
+    ...marks.flatMap((mark) => spelled.map((s) => ({ write: withThousands(s, mark), thousands: true }))),
+  ].find((s) => reads(s.write));
 }
 
-/** Why the prices of a drawn table with ticks are not added up, a sentence per
- *  column with a currency in it; null when no cell beside the ticks has one, or
- *  the table is a package. What the chart's own reading says, and the prices it
- *  reads that can mean two things (`1.200 kr`). */
-function unreadPrices(table: TableBlock, choices: readonly string[], text: CellText): string[] | null {
-  const answers = answerColumns(table, choices, text);
-  const ticked = table.rows.some((r) => answers.some((c) => isTick(text(r[c] ?? ""))));
-  if (!ticked || !onlyTicks(table, answers, text)) return null;
+/** Why a cell is no price, with a spelling to write where there is one. */
+function priceFaultWords(fault: PriceFault, row: string, cell: string, spelling: ReturnType<typeof readableSpelling>): string {
+  if (fault.why === "no-currency") return `row "${row}": ${cell} has no currency`;
+  // Offering thousands alone would turn a fraction into a number a thousand times too big.
+  const both = spelling?.thousands ? ` (write ${spelling.write} for thousands, or one or two decimals for a fraction)` : "";
+  const digits = `row "${row}": ${cell} has three digits after its dot or comma`;
+  if (fault.why === "ambiguous") {
+    // Before the chart's own words: read as a fraction, `900–1.200 kr` ends below its start.
+    if (both) return `${digits}, which can mean thousands or a fraction${both}`;
+    return fault.says ?? `${digits} (write one or two decimals)`;
+  }
+  return `${fault.says}${both || (spelling ? ` (write ${spelling.write})` : "")}`;
+}
+
+/** Why the prices of a drawn table with ticks are not added up: a sentence for
+ *  the column that stands as the price ({@link meantPriceColumn}, the reader's
+ *  own choice), or with none, one per column with a currency in it. Null when no
+ *  cell beside the ticks has a currency. */
+function unreadPrices({ table, answers, what, before }: QuestionTable, text: CellText): string[] | null {
+  const columns = answers.map((a) => a.column);
+  const ticked = table.rows.some((r) => columns.some((c) => isTick(text(r[c] ?? ""))));
+  if (!ticked || !onlyTicks(table, columns, text)) return null;
   const cells = chartTable(table, text).rows;
-  const money = table.headers.flatMap((_, c) => (!answers.includes(c) && cells.some((r) => holdsCurrency(r[c]!)) ? [c] : []));
+  const price = meantPriceColumn(table, columns, what, before, text);
+  const money = price >= 0 ? [price] : table.headers.flatMap((_, c) => (!columns.includes(c) && cells.some((r) => holdsCurrency(r[c]!)) ? [c] : []));
   if (money.length === 0) return null;
-  const beside = money.filter((c) => c > 0);
+  const beside = money.filter((c) => c !== what);
   if (beside.length === 0) return ["The only prices stand in the first column, which names the rows"];
   return beside.flatMap((c) => {
-    const read = readColumn(table, c, text);
-    const faults = new Map<number, string>();
-    for (const f of read.findings) if (f.row !== undefined && !faults.has(f.row)) faults.set(f.row, f.message);
-    cells.forEach((r, i) => {
-      const cell = r[c]!;
-      const value = readIntervalCell(cell, read.ctx);
-      if (!faults.has(i) && value?.currency === null) faults.set(i, `row "${r[0]}": ${cell} has no currency`);
-      // Before the chart's own words: read as a fraction, `900–1.200 kr` ends below its start.
-      if (value?.currency && value.threeDecimals) {
-        const write = readableSpelling(cell, read.ctx) ?? "one or two decimals";
-        faults.set(i, `row "${r[0]}": ${cell} has three digits after its decimal mark, which can mean thousands or a fraction (write ${write})`);
-      }
-      if (value || !faults.has(i)) return;
-      const write = readableSpelling(cell, read.ctx);
-      if (write) faults.set(i, `${faults.get(i)} (write ${write})`);
-    });
+    const faults = priceFaults(table, c, text);
     // A row whose cell has a currency was meant as a price; one without may be a note.
     const rows = [...faults.keys()].sort((a, b) => Number(holdsCurrency(cells[b]![c]!)) - Number(holdsCurrency(cells[a]![c]!)) || a - b);
     if (rows.length === 0) return [];
-    return [`Column «${plain(text(table.headers[c]!)) || c + 1}»: ${faults.get(rows[0]!)}${rows.length > 1 ? `, and ${rows.length - 1} more of its rows cannot be added up` : ""}`];
+    const [first] = rows as [number];
+    const cell = cells[first]![c]!;
+    const words = priceFaultWords(faults.get(first)!, cells[first]![0]!, cell, readableSpelling(table, first, c, cell, text));
+    return [`Column «${plain(text(table.headers[c]!)) || c + 1}»: ${words}${rows.length > 1 ? `, and ${rows.length - 1} more of its rows cannot be added up` : ""}`];
   });
 }
 
@@ -324,7 +339,7 @@ function cardFindings(card: WrittenCard): { check: WritingCheck; message: string
       else if (overlong) rowAlone = meant.table;
       else {
         const drawn = readQuestionTable(children, q.choices, text);
-        const unread = drawn?.kind === "compare" ? unreadPrices(meant.table, q.choices, text) : null;
+        const unread = drawn?.kind === "compare" ? unreadPrices(drawn, text) : null;
         const totals = drawn?.kind === "package" ? tickedTotals(drawn, text) : [];
         if (totals.length > 0) {
           const many = totals.length > 1;
@@ -336,7 +351,7 @@ function cardFindings(card: WrittenCard): { check: WritingCheck; message: string
         if (unread) {
           push(
             "question-table-prices",
-            `${name} has a table with ticks and a price, but the reader adds nothing up. For that one column, not the first, needs a price in every row, all in one currency and with the low number first.${unread.map((u) => ` ${u}.`).join("")} If the rows are not parts with a price each, leave the table as it is`,
+            `${name} has a table with ticks and a price, but the reader adds nothing up. The price is the first column besides the names with a currency in half of its rows or more, and the state before only when no other has. It needs a price in every row, all in one currency and with the low number first.${unread.map((u) => ` ${u}.`).join("")} If the rows are not parts with a price each, leave the table as it is`,
           );
         }
       }

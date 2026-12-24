@@ -173,12 +173,13 @@ describe("the sum is written as the table writes its prices", () => {
     expect(sum("$1.50", "$2.50")).toBe("$4");
     expect(sum("$1.50–2", "$2.50")).toBe("$4.00–4.50");
   });
-  test("another column, or a total, never decides what a comma in the prices means", () => {
+  test("another column never decides what a comma in the prices means", () => {
     const beside = (head: string, price: [string, string], other: [string, string], ...more: string[]) =>
       packageView(pkg([...[0, 1].map((i) => `| Part ${i} | ${price[i]} | ${other[i]} | | ✓ | |`), ...more], `| Part | Price | ${head} | A | B | C |`), { choice: "B", body: "" }, "en").price;
     expect(beside("Weight", ["$1,500", "$200"], ["0,5", "2"])).toBe("$1,700");
     expect(beside("Share", ["1,500 kr", "200 kr"], ["2,5 %", "3 %"])).toBe("1,700\u00a0kr");
-    expect(beside("Note", ["1,500 kr", "200 kr"], ["x", "y"], "| **Total** | 1700,5 kr | z | | | |")).toBe("1,700\u00a0kr");
+    // Nor does a total where no price can mean two things.
+    expect(beside("Note", ["1 500 kr", "200 kr"], ["x", "y"], "| **Total** | 1700,5 kr | z | | | |")).toBe("1\u00a0700\u00a0kr");
     // The names stand in the first column.
     expect(packageView(pkg(["| 0,5 | $1,500 | 1 | | ✓ | |", "| 7 | $200 | 1 | | ✓ | |"]), { choice: "B", body: "" }, "en").price).toBe("$1,700");
     // Thousands as the prices write them, not as the counts do.
@@ -192,6 +193,10 @@ describe("the sum is written as the table writes its prices", () => {
     expect(sum("-5 kr", "2 kr")).toBe("−3\u00a0kr");
     expect(sum("$0.4", "-0.4 USD")).toBe("$0");
   });
+});
+
+test("a price column whose heading says nothing is added up like any other", () => {
+  for (const head of ["", "`", "``", "**"]) expect([head, packageView(pkg(["| Spade | $5 | x | | ✓ | |", "| Rake | $2 | y | | ✓ | |"], `| Part | ${head} | Note | A | B | C |`), { choice: "B", body: "" }, "en").price]).toEqual([head, "$7"]);
 });
 
 describe("the columns beside the price", () => {

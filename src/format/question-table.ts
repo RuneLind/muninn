@@ -9,7 +9,8 @@
  * of the chat bundle: only the view and the checks import it.
  */
 
-import { chartTable, columnDecimalComma, namesDate, readChart, totalRows, type ChartInterval, type ChartRead } from "./chart-block.ts";
+import { chartTable, columnDecimalComma, holdsCurrency, namesDate, readChart, readIntervalCell, totalRows, type ChartInterval, type ChartRead } from "./chart-block.ts";
+import { headerKey } from "./delta-table.ts";
 import type { Block, TableBlock } from "./markdown-ast.ts";
 import { mixName, plain, saysNothing, type PackageRow, type QuestionPackage } from "./question-package.ts";
 
@@ -151,14 +152,60 @@ export function onlyTicks(table: TableBlock, answers: readonly number[], text: C
 }
 
 /** What makes a table a package: only ticks or nothing under the answers, and
- *  another column with a price in every row. That column, or -1. The state
- *  before gives the prices only when no other column does. */
+ *  a price in every row of the price column. That column, or -1. */
 function priceColumn(table: TableBlock, answers: readonly number[], what: number, before: number, text: CellText): number {
   if (!onlyTicks(table, answers, text)) return -1;
+  const price = meantPriceColumn(table, answers, what, before, text);
+  return price >= 0 && priceFaults(table, price, text).size === 0 ? price : -1;
+}
+
+/** Which column stands as the price, before asking if it can be read: the first
+ *  one, besides the names, the answers and the state before, with a
+ *  currency by a number in at least half of the ordinary rows (a table has one
+ *  or more). With none, the state before if it has them; else -1. A price column
+ *  that cannot be read keeps its place, so no other column's sum steps in for it. */
+export function meantPriceColumn(table: TableBlock, answers: readonly number[], what: number, before: number, text: CellText): number {
+  const read = chartTable(table, text);
+  const totals = totalRows(read.rawFirst);
+  const ordinary = read.rows.filter((_, r) => !totals[r]);
+  // A cell the reader reads as money counts too: `$-5` has no sign right by its number.
+  const money = (cell: string) => holdsCurrency(cell) || !!readIntervalCell(cell, {})?.currency;
+  const isPrice = (c: number) => ordinary.filter((r) => money(r[c]!)).length * 2 >= ordinary.length;
   const others = table.headers.flatMap((_, c) => (c === what || c === before || answers.includes(c) ? [] : [c]));
-  const price = [...others, ...(before >= 0 ? [before] : [])].find((c) => holdsPrices(table, c, text)) ?? -1;
-  // Prices that can mean two things: no later column's sum steps in for theirs.
-  return price >= 0 && priceRows(table, price, text).some((r) => r.value.threeDecimals) ? -1 : price;
+  return [...others, ...(before >= 0 ? [before] : [])].find(isPrice) ?? -1;
+}
+
+/** Why a row's cell is no price that can be added up. */
+export type PriceFault =
+  /** The range chart's own words: unread, empty, high end first, another unit or currency. */
+  | { why: "chart"; says: string }
+  /** A number with no currency. */
+  | { why: "no-currency" }
+  /** Three digits after its mark (`1.200`): thousands or a fraction. `says` is
+   *  what the chart has against it besides, or null. */
+  | { why: "ambiguous"; says: string | null };
+
+/** The faulty rows of a price column, by row; none when every cell is a price
+ *  in one currency and unit, low number first, that can mean one thing only. */
+export function priceFaults(table: TableBlock, column: number, text: CellText): Map<number, PriceFault> {
+  const read = readColumn(table, column, text);
+  const { rows, rawFirst } = chartTable(table, text);
+  const totals = totalRows(rawFirst);
+  const says = new Map<number, string>();
+  // A row has one at most. A currency that differs between rows is only a note on the chart.
+  for (const f of read.findings) if (f.row !== undefined) says.set(f.row, f.message);
+  // A total with a decimal comma says what a comma means in the prices above it
+  // too. It only makes them unsure; it never chooses how they are read.
+  const whole = columnDecimalComma(rows.map((r) => r[column]!));
+  const faults = new Map<number, PriceFault>();
+  rows.forEach((r, i) => {
+    const value = readIntervalCell(r[column]!, totals[i] ? read.ctx : whole);
+    const said = says.get(i);
+    if (value?.currency && value.threeDecimals) faults.set(i, { why: "ambiguous", says: said ?? null });
+    else if (said !== undefined) faults.set(i, { why: "chart", says: said });
+    else if (!value?.currency) faults.set(i, { why: "no-currency" });
+  });
+  return faults;
 }
 
 /** A column as the range chart reads a cost column, its bold rows at the end
@@ -167,8 +214,9 @@ function priceColumn(table: TableBlock, answers: readonly number[], what: number
  *  column or a total. */
 export function readColumn(table: TableBlock, column: number, text: CellText): ChartRead {
   const read = chartTable(table, text);
-  // Only this heading counts: another may be empty or the same.
-  const name = read.headers[column]! || `column ${column + 1}`;
+  // Only this heading counts: another may be empty or the same. One the chart
+  // cannot look up (`` ` `` alone) gets a name too.
+  const name = headerKey(read.headers[column]!) ? read.headers[column]! : `column ${column + 1}`;
   const totals = totalRows(read.rawFirst);
   const own = columnDecimalComma(read.rows.flatMap((r, i) => (totals[i] ? [] : [r[column]!])));
   return readChart("range", { value: name }, { ...read, headers: read.headers.map((_, i) => (i === column ? name : "")) }, own);
@@ -176,14 +224,6 @@ export function readColumn(table: TableBlock, column: number, text: CellText): C
 
 type NumberRow = { value: ChartInterval; total: boolean };
 const rowsOf = (read: ChartRead): NumberRow[] => (read.model?.kind === "range" ? read.model.rows : []);
-const priceRows = (table: TableBlock, column: number, text: CellText): NumberRow[] => rowsOf(readColumn(table, column, text));
-
-/** Every cell of the column is a price in one currency, low number first. */
-function holdsPrices(table: TableBlock, column: number, text: CellText): boolean {
-  const read = readColumn(table, column, text);
-  // A currency that differs between rows is only a note on the chart.
-  return read.findings.length === 0 && rowsOf(read).length > 0 && rowsOf(read).every((r) => r.value.currency !== null);
-}
 
 const ABOUT_RE = /[~≈]|(?<!\p{L})ca\./iu;
 /** A whole number of things: no unit, no range, nothing around it. */

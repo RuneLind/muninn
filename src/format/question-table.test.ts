@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { componentBlocks, parseBlocks } from "./markdown-ast.ts";
 import { readerCellText } from "../web/web-format.ts";
-import { answerLabels, answerListAt, readQuestionTable } from "./question-table.ts";
+import { answerLabels, answerListAt, plain, readQuestionTable } from "./question-table.ts";
 
 // Invented cards only.
 
@@ -79,7 +79,7 @@ describe("package or compare", () => {
 describe("a price with three digits after its dot or decimal comma can be thousands or a fraction", () => {
   const kind = (...prices: string[]) => read(table("| Part | Price | A | B |", ...prices.map((p, i) => `| ${p.startsWith("*") ? "**Total**" : `Part ${i}`} | ${p.replace("*", "")} | ✓ | |`)))?.kind;
   test("no package", () => {
-    for (const prices of [["1.200 kr", "900 kr"], ["$1.200", "$900"], ["1.200–1.500 kr", "5 kr"], ["$1–1.500", "$5"], ["$1.200–1.2345", "$5"], ["1,500 kr", "0,25 kr"], ["1,500 kr/month", "0,25 kr/month"], ["$0.125", "$5"], ["900 kr", "300 kr", "*1.200 kr"]]) {
+    for (const prices of [["1.200 kr", "900 kr"], ["$1.200", "$900"], ["1.200–1.500 kr", "5 kr"], ["$1–1.500", "$5"], ["$1.200–1.2345", "$5"], ["1,500 kr", "0,25 kr"], ["1,500 kr/month", "0,25 kr/month"], ["1,500 kr", "0,5–1 kr"], ["$0.125", "$5"], ["900 kr", "300 kr", "*1.200 kr"]]) {
       expect([prices, kind(...prices)]).toEqual([prices, "compare"]);
     }
   });
@@ -90,6 +90,55 @@ describe("a price with three digits after its dot or decimal comma can be thousa
   });
   test("a later price column does not step in", () => {
     expect(read(table("| Part | Price | Fee | A | B |", "| Spade | 1.200 kr | 5 kr | ✓ | |"))?.kind).toBe("compare");
+  });
+});
+
+describe("the total of a price column shows that its comma is a decimal mark", () => {
+  const kind = (total: string, ...prices: string[]) => read(table("| Part | Price | A | B |", ...prices.map((p, i) => `| Part ${i} | ${p} | ✓ | |`), `| **Total** | ${total} | | |`))?.kind;
+  test("no package when a price above it can be read both ways", () => {
+    for (const [total, ...prices] of [["6,75 kr", "1,500 kr", "2,250 kr", "3 kr"], ["$1700,5", "$1,500", "$200"], ["6,75 kr/month", "1,500 kr/month", "3 kr/month"], ["7,5–8 kr", "1–1,500 kr", "3 kr"], ["1700,5 kr", "1,500 kr", "200 kr"]] as const) {
+      expect([total, prices, kind(total, ...prices)]).toEqual([total, prices, "compare"]);
+    }
+  });
+  test("a package when no price above it can, or the total has no decimal comma", () => {
+    for (const [total, ...prices] of [["6,75 kr", "3 kr", "4 kr"], ["1700,5 kr", "1 500 kr", "200 kr"], ["6,75 kr", "1,5 kr", "2,25 kr"], ["1,753 kr", "1,750 kr", "3 kr"], ["$1,700.50", "$1,500.50", "$200"], ["$1,700.50", "$1,500", "$200"]] as const) {
+      expect([total, prices, kind(total, ...prices)]).toEqual([total, prices, "package"]);
+    }
+    // A total is in no sum, so another total does not make it unsure.
+    expect(kind("1,500 kr | | |\n| **With tax** | 6,75 kr", "5 kr")).toBe("package");
+  });
+});
+
+describe("which column is the price is decided first, and read afterwards", () => {
+  const at = (head: string, ...rows: string[]) => {
+    const t = read(table(head, ...rows))!;
+    return t.kind === "package" ? plain(t.table.headers[t.price]!) : t.kind;
+  };
+  const BAD = [["900–1.200 kr", "300 kr"], ["$30-80", "$5"], ["1.200,50 kr", "300 kr"], ["1.200.000 kr", "300 kr"], ["under $40", "$5"], ["", "300 kr"], ["$5/month", "$40"], ["€5", "$40"], ["$80–30", "$5"]] as const;
+  test("a price column that cannot be read: no later column's sum steps in", () => {
+    for (const [one, two] of BAD) {
+      const money = two.startsWith("$") ? "$7" : "50 kr";
+      expect([one, at("| Part | Price | Freight | A | B |", `| Spade | ${one} | ${money} | ✓ | |`, `| Rake | ${two} | ${money} | | ✓ |`)]).toEqual([one, "compare"]);
+    }
+  });
+  test("nor does the state before", () => {
+    for (const [one, two] of BAD) {
+      const money = two.startsWith("$") ? "$7" : "50 kr";
+      expect([one, at("| Part | Today | Price | A | B |", `| Spade | ${money} | ${one} | ✓ | |`, `| Rake | ${money} | ${two} | | ✓ |`)]).toEqual([one, "compare"]);
+    }
+  });
+  test("a note that mentions money in under half of the rows does not stand in the way; in half of them it does", () => {
+    const rows = (...notes: string[]) => notes.map((n, i) => `| Part ${i} | ${n} | $${i + 1} | ✓ | |`);
+    const H = "| Part | Note | Price | A | B |";
+    expect(at(H, ...rows("saves $5", "sturdy", "red"))).toBe("Price");
+    expect(at(H, ...rows("saves $5", "sturdy"))).toBe("compare");
+    expect(at(H, ...rows("saves $5", "sturdy", "saves $9", "red", "blue"))).toBe("Price");
+    // Only the ordinary rows count, on either side of the half.
+    expect(at(H, ...rows("saves $5", "sturdy", "red"), "| **Total** | saves $5 | $6 | | |", "| **With tax** | or $7 | $8 | | |")).toBe("Price");
+    expect(at(H, ...rows("saves $5", "sturdy"), "| **Total** | red | $3 | | |")).toBe("compare");
+  });
+  test("a price the reader reads counts, also with its minus after the sign", () => {
+    expect(at("| Part | Price | Fee | A | B |", "| Spade | $-5 | $1 | ✓ | |", "| Rake | $-3 | $1 | | ✓ |")).toBe("Price");
   });
 });
 
