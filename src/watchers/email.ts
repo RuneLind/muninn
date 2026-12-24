@@ -29,9 +29,9 @@ export interface WatcherCheckResult {
   alerts: WatcherAlert[];
   /**
    * The instant this run's window is covered UP TO — set only for a run that
-   * reached Gmail AND whose answer lost no mail (`readMailAlerts`). `null` when the
-   * answer held no JSON that could be read, when an item beside its alerts could not be
-   * read, or when nobody can tell whether Gmail was reached; every other failure throws.
+   * reached Gmail AND gave a usable answer (`readMailAlerts`). `null` when the answer
+   * held no JSON, when it had no mail after an unusable first answer, or when nobody
+   * can tell whether Gmail was reached; every other failure throws.
    *
    * A RETURN value, not an out-parameter. As an optional out-param it could be
    * dropped at either call hop with `tsc` clean and every test green, leaving
@@ -277,7 +277,7 @@ export async function checkEmail(
       } catch {
         // Words, usually that there is nothing, or JSON too broken to parse. That is neither
         // tried again nor a failed run, and it covers nothing, so the mail is offered again.
-        // After an answer that lost mail (`UnusableAnswerError`) it does not make the run healthy.
+        // After an unusable answer (`UnusableAnswerError`) it does not make the run healthy.
         log.warn(
           "email-check unparseable: attempt={attempt}/{max} durationMs={durationMs} attemptTimeoutMs={attemptTimeoutMs} raw={raw}",
           { botName, attempt, max: EMAIL_MAX_ATTEMPTS, durationMs, attemptTimeoutMs, raw: result.slice(0, 300) },
@@ -285,24 +285,24 @@ export async function checkEmail(
         if (lastError instanceof UnusableAnswerError) throw lastError;
         return { alerts: [], coveredFrom: null, mailsFound };
       }
-      // Mail the first attempt's search returned is not gone because the second one's found none.
-      const nothingFound = mailsFound === 0 && !(lastError instanceof UnusableAnswerError);
-      const { alerts, complete } = readMailAlerts(parsed, mailIds, nothingFound, botName); // throws: tried again, then the run fails
+      const alerts = readMailAlerts(parsed, mailIds, botName); // throws: tried again, then the run fails
+      // The unusable first answer may have carried a mail that this one does not have.
+      const mayHaveLostMail = alerts.length === 0 && lastError instanceof UnusableAnswerError;
       log.info(
         "email-check ok: attempt={attempt}/{max} durationMs={durationMs} attemptTimeoutMs={attemptTimeoutMs} alerts={alerts}",
         { botName, attempt, max: EMAIL_MAX_ATTEMPTS, durationMs, attemptTimeoutMs, alerts: alerts.length },
       );
       // The ONLY place coverage is claimed, and only for a run that BOTH
-      // demonstrably reached Gmail and gave an answer no mail was lost from. Every other
-      // exit — unparseable, an unreadable item, predicate failure, unjudgeable run, throw, budget
-      // exhaustion — leaves it unset, so the next tick re-offers this window
-      // instead of stepping over mail nothing ever looked at.
+      // demonstrably reached Gmail and gave a usable answer. Every other exit —
+      // unparseable, no mail after an unusable answer, predicate failure, unjudgeable
+      // run, throw, budget exhaustion — leaves it unset, so the next tick re-offers
+      // this window instead of stepping over mail nothing ever looked at.
       //
       // Anchored on `startedAt` (function ENTRY), not `now()`: entry predates
       // the spawn, and therefore the model's own `search_emails` call, by the
       // 21–56s the check takes. Anchoring at the end would silently drop every
       // message that arrived while the check ran.
-      return { alerts, coveredFrom: reached && complete ? new Date(startedAt) : null, mailsFound };
+      return { alerts, coveredFrom: reached && !mayHaveLostMail ? new Date(startedAt) : null, mailsFound };
     } catch (err) {
       lastError = err instanceof Error ? err : new Error(String(err));
       log.warn(
@@ -467,41 +467,31 @@ function isAnsweredSearch(t: LivenessToolCall, prefixes: string[] | null): boole
 class UnusableAnswerError extends Error {}
 
 /**
- * The model's answer as alerts. `complete` is false when an item beside them could not be read, so
- * the window has to be offered again. Not beside an urgent mail under an id the search did not
- * return: a new such id each time would send that mail again on every run. Throws when nothing in the answer could be read (not a list,
- * `[1]` out of "Found [1] mail", `[{"alerts":[…]}]`, other field names), unless the searches found
- * nothing: then no mail can be lost.
+ * The model's answer as alerts. Throws when it is not a list, or when no item in a list with items
+ * is a mail or blank (`[1]` out of "Found [1] mail", `[{"alerts":[…]}]`, other field names). An
+ * item that cannot be read beside one that can is left out for good, and the log is its only trace.
  */
-function readMailAlerts(
-  parsed: unknown, mailIds: Set<string> | null, nothingFound: boolean, botName: string | undefined,
-): { alerts: WatcherAlert[]; complete: boolean } {
+function readMailAlerts(parsed: unknown, mailIds: Set<string> | null, botName: string | undefined): WatcherAlert[] {
   const items = (Array.isArray(parsed) ? parsed : [null]).map((raw) => readMailItem(raw, mailIds, botName));
-  const alerts = items.filter((item) => typeof item === "object");
   const unreadable = items.filter((item) => item === "unreadable").length;
-  if (unreadable === 0) return { alerts, complete: true };
-  if (alerts.length === 0 && !nothingFound) {
+  if (unreadable > 0 && unreadable === items.length) {
     throw new UnusableAnswerError("Email check: the model's answer is not a list of alerts");
   }
-  log.warn("email-check left out {count} item(s) that could not be read", { botName, count: unreadable });
-  const madeUpUrgent = alerts.some((a) => a.urgency === "high" && a.idConfirmed === false);
-  return { alerts, complete: alerts.length === 0 || madeUpUrgent };
+  if (unreadable > 0) log.warn("email-check left out {count} item(s) that could not be read", { botName, count: unreadable });
+  return items.filter((item) => typeof item === "object");
 }
 
 /**
  * One item, with only the fields the prompt asks for: `silent`, `trackingIds` and `source` are
- * muninn's to set. "blank" is the prompt's template with nothing in it, which says that there is no mail.
+ * muninn's to set. "blank" is the prompt's template without its texts, which says that there is no
+ * mail; its id and urgency do not count, because the model often leaves the template's in.
  */
 function readMailItem(raw: unknown, mailIds: Set<string> | null, botName: string | undefined): WatcherAlert | "blank" | "unreadable" {
   const a = (raw ?? {}) as Record<string, unknown>;
   const [sender, subject] = [text(a.sender).trim(), text(a.subject).trim()];
   const summary = text(a.summary).trim() || [sender && `**Fra:** ${sender}`, subject].filter(Boolean).join(" — ");
   if (!summary) {
-    const { source: _source, urgency, ...rest } = a;
-    const blank = [a.sender, a.subject, a.summary].some((v) => typeof v === "string") &&
-      Object.values(rest).every((v) => v == null || (typeof v === "string" && !text(v).trim())) &&
-      readUrgency(urgency, botName) !== "high";
-    return blank ? "blank" : "unreadable";
+    return [a.sender, a.subject, a.summary].some((v) => typeof v === "string") ? "blank" : "unreadable";
   }
   const urgency = readUrgency(a.urgency, botName);
   const modelId = text(typeof a.id === "number" ? String(a.id) : a.id).trim();
@@ -540,7 +530,7 @@ function readUrgency(raw: unknown, botName: string | undefined): WatcherAlert["u
 
 /**
  * The ids of the mails the run's answered searches returned: the Gmail server writes one
- * `ID: …` line per mail. Empty only when every one of them had no hits. `null` when there was no such search, or when one gave a text that
+ * `ID: …` line per mail. `null` when there was no such search, or when one gave a text that
  * cannot be read (none, cut at the 16 KB cap, or another shape).
  */
 export function searchedMailIds(toolCalls: LivenessToolCall[] | undefined, botDir: string | undefined): Set<string> | null {

@@ -21,20 +21,19 @@ let searched: string[] | null;
 let answer: unknown;
 /** The model's text for its next calls, as written; after them comes `answer`. */
 let replies: string[];
-/** What the searches of the next calls returned; after them comes `searched`. */
-let searches: (string[] | null)[];
+/** Another search in the same run failed. */
+let searchFailed: boolean;
 let calls: number;
 const executor = await import("../scheduler/executor.ts");
 mock.module("../scheduler/executor.ts", () => ({
   ...executor,
   spawnHaiku: async () => {
     calls++;
-    const found = searches.length > 0 ? searches.shift()! : searched;
     return {
       result: replies.shift() ?? JSON.stringify(answer), inputTokens: 1, outputTokens: 1, model: "m",
-      toolCalls: [{
+      toolCalls: [...(searchFailed ? [{ name: "mcp__gmail__search_emails", output: "invented outage", isError: true }] : []), {
         name: "mcp__gmail__search_emails",
-        output: found ? found.map((id) => `ID: ${id}\nSubject: Invented\n`).join("\n") : "Found some messages",
+        output: searched ? searched.map((id) => `ID: ${id}\nSubject: Invented\n`).join("\n") : "Found some messages",
       }],
     };
   },
@@ -65,7 +64,7 @@ const api = {
 
 let id: string;
 beforeEach(async () => {
-  [sent, telegramDown, searched, answer, replies, searches, calls] = [[], false, [], [], [], [], 0];
+  [sent, telegramDown, searched, answer, replies, searchFailed, calls] = [[], false, [], [], [], false, 0];
   __resetCheckerGuardForTest();
   id = await saveWatcher({ ...makeWatcher({ userId: USER, botName: bot.name, name: "Harbour mail" }), type: "email" } as Parameters<typeof saveWatcher>[0]);
 });
@@ -169,6 +168,22 @@ describe("a mail whose id the search did not return", () => {
   });
 });
 
+/** The warnings muninn logs during `act` whose text has `part`. */
+async function warnings(part: string, act: () => Promise<unknown>): Promise<LogRecord[]> {
+  const records: LogRecord[] = [];
+  await configure({
+    sinks: { capture: (record: LogRecord) => records.push(record) },
+    loggers: [{ category: ["muninn"], sinks: ["capture"], lowestLevel: "warning" }],
+    reset: true,
+  });
+  try {
+    await act();
+  } finally {
+    await reset();
+  }
+  return records.filter((r) => String(r.rawMessage).includes(part));
+}
+
 describe("the urgency as the model wrote it", () => {
   test.each([
     ...["high", "High", " HIGH ", "HIGH ", "critical", "urgent", "høy", "now", 1, "0.9", "priority", "!", "medium-high", "medium to high", "normally high", "low to high",
@@ -184,97 +199,58 @@ describe("the urgency as the model wrote it", () => {
 
   test.each([["Low to high", ["low to high"]], ["high", []], ["low.", []], ["medium", []], [undefined, []]])(
     "%p: the log names a phrase muninn does not know", async (urgency, phrases) => {
-      const records: LogRecord[] = [];
-      await configure({
-        sinks: { capture: (record: LogRecord) => records.push(record) },
-        loggers: [{ category: ["muninn"], sinks: ["capture"], lowestLevel: "warning" }],
-        reset: true,
-      });
-      try {
-        await run([mail("m1", "a notice", urgency)]);
-      } finally {
-        await reset();
-      }
-      expect(records.filter((r) => String(r.rawMessage).includes("unknown urgency")).map((r) => r.properties.word)).toEqual(phrases);
+      const logged = await warnings("unknown urgency", () => run([mail("m1", "a notice", urgency)]));
+      expect(logged.map((r) => r.properties.word)).toEqual(phrases);
     });
 });
 
-/** What the run did: how many alerts it sent, whether the window is done, and whether it counts as healthy. */
+/** What the run did: how many alerts it sent, whether the window is done, whether it counts as healthy, and the model calls. */
 type Outcome = [sends: number, covered: boolean, healthy: boolean, calls: number];
-const EMPTY: Outcome = [0, true, true, 1];
-const LOST: Outcome = [0, false, false, 2];
-const good = mail("m1", "call us now", "high");
-const blank = { id: "", source: "email", sender: "", subject: "", summary: "", urgency: "low" };
-const unreadable: [string, unknown][] = [
-  ["a number", 1], ["a text", "x"], ["null", null], ["a list of its own", [good]],
-  ["a blank template that is urgent", { ...blank, urgency: "high" }], ["the template's own urgency", { ...blank, urgency: "high|medium|low" }],
-  ["{}", {}], ["other field names", { id: "m1", from: "Harbour office", title: "call us now", urgency: "high" }],
-  ["nested mail", { alerts: [good] }], ["an id and an urgency", { id: "m1", urgency: "low" }],
-  ["nulls", { id: null, source: "email", sender: null, subject: null, summary: null, urgency: null }],
-  ["a blank template with an id", { ...blank, id: "m1" }], ["a blank template with another text", { ...blank, body: "call us now" }],
-  ["a blank template with mail in it", { ...blank, alerts: [good] }], ["a summary that is a number", { ...blank, summary: 7 }],
-];
 
 describe("what a run makes of the model's answer", () => {
-  /** The answer (a text goes as written), then what comes of it when the search found no mail, and otherwise. */
-  const table: [row: string, first: unknown, none: Outcome, some: Outcome, second?: unknown][] = [
-    ["1 []", [], EMPTY, EMPTY],
-    ["2 words", "Nothing urgent today.", [0, false, true, 1], [0, false, true, 1]],
-    ["2 broken JSON", '[{"id":"m1","summary":"he said "call"', [0, false, true, 1], [0, false, true, 1]],
-    ...[{ alerts: [good] }, good, "null", "7", '""'].map((whole): [string, unknown, Outcome, Outcome] => ["3 not a list", whole, EMPTY, LOST]),
-    ...unreadable.map(([name, item]): [string, unknown, Outcome, Outcome] => [`4, 6, 7 only ${name}`, [item], EMPTY, LOST]),
-    ["4 a number in words", "Found [1] mail: the gate", EMPTY, LOST],
-    ["5 a blank template", [blank], EMPTY, EMPTY],
-    ["5 two blank templates", [blank, blank], EMPTY, EMPTY],
-    ["5 blank templates of one field", [{ summary: " \0" }, { sender: "" }, { subject: "" }], EMPTY, EMPTY],
-    ["5 a blank template of medium urgency", [{ ...blank, urgency: "medium" }], EMPTY, EMPTY],
-    ["5 a blank template, null for the rest", [{ id: null, sender: null, subject: "", summary: null, urgency: null }], EMPTY, EMPTY],
-    ["6 a blank template beside {}", [blank, {}], EMPTY, LOST],
-    ["8 a mail and a blank template", [good, blank], [1, true, true, 1], [1, true, true, 1]],
-    ...unreadable.map(([name, item]): [string, unknown, Outcome, Outcome] => [`9 a mail and ${name}`, [item, good], [1, true, true, 1], [1, false, true, 1]]),
-    ["10 a mail", [good], [1, true, true, 1], [1, true, true, 1]],
-    ["11 {}, then words", [{}], EMPTY, LOST, "Nothing urgent today."],
-    ["12 {}, then []", [{}], EMPTY, [0, true, true, 2], []],
-    ["12 {}, then a blank template", [{}], EMPTY, [0, true, true, 2], [blank]],
-    ["12 {}, then a mail", [{}], EMPTY, [1, true, true, 2], [good]],
-    ["12 {}, then a mail and {}", [{}], EMPTY, [1, false, true, 2], [good, {}]],
+  const good = mail("m1", "call us now", "high");
+  const blank = { id: "msg_id", source: "email", sender: "", subject: "", summary: "", urgency: "high|medium|low" };
+  const NO_MAIL: Outcome = [0, true, true, 1];
+  const SENT: Outcome = [1, true, true, 1];
+  const FAILED: Outcome = [0, false, false, 2];
+  /** The answer (a text goes as written), what comes of it, and the second answer when it is another one. */
+  const table: [row: string, first: unknown, expected: Outcome, second?: unknown][] = [
+    ["a words", "Nothing urgent today.", [0, false, true, 1]],
+    ["b a mail", [good], SENT],
+    ["b []", [], NO_MAIL],
+    ["c the template without its texts", [blank], NO_MAIL],
+    ["c only a summary, blank", [{ summary: " \0" }], NO_MAIL],
+    ["c only a sender, blank", [{ sender: "", subject: null }], NO_MAIL],
+    ["c only a subject, blank, and another field", [{ subject: "", body: "call us now" }], NO_MAIL],
+    ["e a mail that is not in a list", good, FAILED],
+    ["d, e null", [null], FAILED],
+    ["d, e other field names", [{ id: "m1", from: "Harbour office", title: "call us now", urgency: "high" }], FAILED],
+    ["d, e fields that are not text", [{ summary: 7, subject: null }], FAILED],
+    ["f a mail and {}", [{}, good], SENT],
+    ["f a mail and a blank item", [blank, good], SENT],
+    ["f a blank item and {}", [blank, {}], NO_MAIL],
+    ["g {}, then []", [{}], [0, false, true, 2], []],
+    ["g {}, then a blank item", [{}], [0, false, true, 2], [blank]],
+    ["g {}, then a mail", [{}], [1, true, true, 2], [good]],
+    ["a {}, then broken JSON", [{}], FAILED, '[{"id":"m1","summary":"he said "call"'],
   ];
   const text = (written: unknown) => (typeof written === "string" ? written : JSON.stringify(written));
-  const outcome = async (): Promise<Outcome> =>
-    [sent.filter((t) => t.includes("call us now")).length, await covered(), (await health()).outcome === "ok", calls];
 
-  test.each(table.flatMap(([row, first, none, some, second]) => [
-    [row, "no mail", first, second, [], none], [row, "mail", first, second, ["m1"], some], [row, "a text that cannot be read", first, second, null, some],
-  ] as const))("%s; the search returned %s", async (_row, _found, first, second, search, expected) => {
-    replies = [text(first), text(second === undefined ? first : second)];
-    await run([], search && [...search]);
-    expect(await outcome()).toEqual(expected);
-  });
-
-  test.each([["words", "Nothing urgent today.", LOST], ["{} in a list", "[{}]", LOST], ["[]", "[]", [0, true, true, 2]]] as const)(
-    "the first search found mail and the answer was {}, the second found none and it was %s", async (_label, second, expected) => {
-      [replies, searches] = [["[{}]", second], [["m1"], []]];
-      await run([]);
-      expect(await outcome()).toEqual([...expected]);
+  test.each(table.flatMap(([row, first, expected, second = first]) => ([
+    ["nothing", [], false], ["mail", ["m1"], false], ["a text that cannot be read", null, false], ["nothing, and another one failed", [], true],
+  ] as [string, string[] | null, boolean][]).map(([found, search, failed]) => [row, found, first, second, search, failed, expected] as const)))(
+    "%s; the search returned %s", async (_row, _found, first, second, search, failed, expected) => {
+      [replies, searchFailed] = [[text(first), text(second)], failed];
+      await run([], search);
+      const done: Outcome = [sent.filter((t) => t.includes("call us now")).length, await covered(), (await health()).outcome === "ok", calls];
+      expect([done, sent.length, await queue()]).toEqual([expected, expected[0], []]);
     });
 
-  test("a mail that could not be read is sent when it can be, and the one beside it is not sent again", async () => {
-    const lost = mail("m2", "the pier is on fire", "high");
-    await run([good, { id: "m2", urgency: "high" }], ["m1", "m2"]);
-    expect((await getWatcherById(id))!.lastNotifiedIds.filter((entry) => entry.startsWith("m"))).toEqual(["m1"]);
-    expect(await covered()).toBe(false); // so the next search still returns both
-    await run([good, lost]);
-    expect([sent.map((t) => t.match(/now|fire/g)), await covered()]).toEqual([[["now"], ["fire"]], true]);
-  });
-
-  test.each([
-    ["an urgent mail under a made-up id closes the window, so it is not sent again", "high", ["m1"], 1, true],
-    ["an ordinary one does not take the other mail's second chance", "low", ["m1"], 0, false],
-    ["nor does an urgent one when the search output cannot be read", "high", null, 1, false],
-  ] as const)("beside an item that cannot be read: %s", async (_name, urgency, search, sends, done) => {
-    await run([mail("m1x", "call us now", urgency), {}], search && [...search]);
-    expect([sent.length, await covered()]).toEqual([sends, done]);
-  });
+  test.each([["two items that cannot be read", [good, {}, blank, 1], [2]], ["a blank item", [good, blank], []]] as const)(
+    "the log says how many items were left out: a mail beside %s", async (_label, items, counts) => {
+      const logged = await warnings("left out {count} item(s)", () => run([...items], ["m1"]));
+      expect(logged.map((r) => r.properties.count)).toEqual([...counts]);
+    });
 });
 
 describe("a mail with fields missing or wrong", () => {

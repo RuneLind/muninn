@@ -541,19 +541,16 @@ The answer is model JSON, so `readMailAlerts` takes only the fields the prompt a
 
 - **Urgency** is trimmed and lower-cased. It is `low` or `medium` only when the whole phrase, without quotes, end punctuation and a trailing «priority», is one of the known ones (`LOW_PHRASES`, `MEDIUM_PHRASES`), or `low` when it is empty or missing. Everything else counts as `high` and is logged, also `medium-high` and `not important, but urgent`.
 - **An alert without a summary** shows its sender and subject instead.
-- **What a run makes of the answer** (`readMailAlerts`, pinned cell by cell in `urgent-mail-once.test.ts`). «Covered» means that the watermark moves past the window. «Nothing found» means that every answered search of the run had no hits, so no mail can be lost.
+- **What a run makes of the answer** (pinned row by row in `urgent-mail-once.test.ts`). «Covered» means that the watermark moves past the window. What the search returned does not change it.
 
-| Answer | Nothing found | Mail found, or the search output cannot be read |
-|---|---|---|
-| `[]`, or only blank copies of the prompt's template | healthy, covered | healthy, covered |
-| Words, or JSON too broken to parse | healthy, not covered, one call | the same |
-| JSON that is not a list, or a list in which no item can be read | healthy, covered | tried once more, then the run fails |
-| Alerts, also beside blank templates | sent, covered | sent, covered |
-| Alerts beside an item that cannot be read | sent, healthy, not covered | the same |
-| The same, with an urgent alert whose id a readable search did not return | sent, healthy, covered | the same |
-| One that cannot be read, then words | (no second call) | the run fails |
+| Answer | The run |
+|---|---|
+| Words, or JSON too broken to parse | healthy, not covered, not tried again; after an unusable first answer the run fails |
+| Not a list, or a list with items of which none is a mail or blank (`[1]`, `[{"alerts":[…]}]`, other field names) | unusable: tried once more, then the run fails, not covered |
+| Any other list | its mails are sent or held; healthy, covered |
+| The same, without a mail, after an unusable first answer | healthy, not covered: the first answer may have carried a mail |
 
-  A blank template has a `sender`, `subject` or `summary`, all empty, no id and no other content, and its urgency does not read as high. Everything else without a text in those three fields cannot be read: `1`, `{}`, `[{"alerts":[…]}]`, other field names, nulls only. While a mail beside others cannot be read, the window grows by one run's mail each time, up to the 24-hour ceiling (`EMAIL_MAX_LOOKBACK_MS`), until the mail reads well or is older than that. The mails already sent are not sent again. An urgent one whose id the search did not return ends that at once: under a new id each time it would go out on every one of those runs, so the window is covered and the mail that could not be read is left out, with a warning in the log. A search that failed beside one that answered is not counted, for the coverage too.
+  A mail has text in its summary, sender or subject. A blank item has at least one of the three as a string and no text in any; the model left its template empty, so there is no mail, whatever the id and urgency say. Every other item cannot be read. Beside a mail or a blank item it is left out for good, with a warning in the log. Holding the window back instead would send an urgent mail again on every run when the model writes a new id for it each time.
 - **An id** the model left out, or one that a readable search did not return (`msg_id`, `unknown`), is replaced by one made from the model's id, the sender and the subject, or the summary when sender and subject are missing. An urgent mail's has `urgent` in it, so an ordinary mail does not hold it back. Two such urgent mails with the same model id (or none), sender and subject are one alert, and so are two such ordinary ones. When the search output cannot be read, the model's id is kept.
 - **The content hash** is recorded for every mail, because mails from one sender with short summaries share one and what it is for is the same mail offered again when the search did not return the model's id. It drops only a mail that is not urgent and whose id a readable search did not return (`idConfirmed === false`). When the search output cannot be read, or the mail has no id, the mail is kept, so with an unreadable search the same ordinary mail can be held twice. An urgent mail whose id the model garbles is normally sent once, twice when it arrived within the 5-minute overlap (`EMAIL_QUERY_OVERLAP_MS`), and once per run while the coverage write keeps failing. With one made-up id every time it is sent again only when the model also changed the sender or subject. A drop is logged at `info`, without mail text.
 
@@ -587,8 +584,8 @@ Who writes it, and when, is load-bearing — three review rounds landed here:
   `{failure, reached}`: `failure` drives the retry (unchanged), `reached` is the
   stricter question. They differ on the *unjudgeable* cases — `toolCalls`
   undefined, or no botDir to name the server from — where there is no evidence
-  the run broke and equally none that it worked. An unparseable answer, or an item
-  that cannot be read beside other alerts, is also not coverage. Coverage rides out on `checkEmail`'s **return value**
+  the run broke and equally none that it worked. An unparseable answer, or one without
+  mail after an unusable first answer, is also not coverage. Coverage rides out on `checkEmail`'s **return value**
   (`WatcherCheckResult.coveredFrom`), never an out-param: as an optional out-param
   it could be dropped at either call hop with `tsc` clean and the suite green,
   leaving the whole feature inert.
@@ -669,8 +666,8 @@ spawn, which is exactly what a retry fixes: ~12.5% ⇒ ~1.6%.
   failure), or unparseable JSON from a run that did reach Gmail (the answer is real,
   only its formatting is wrong). A post-model `spawnHaiku` throw (e.g. a Postgres
   blip in `attachToolSpans`) IS retried — the result is discarded either way, so a
-  re-spawn is the only path to an answer. So is JSON in which no item can be read, unless
-  the search found nothing (the table under «Email Watcher»).
+  re-spawn is the only path to an answer. So is an unusable answer (the table under
+  «Email Watcher»).
 - **Attempt 1 is byte-identical to pre-retry**: full 60s timeout, run
   unconditionally, budget never consulted. The budget governs only the retry, so no
   config can shorten the one attempt that used to be the whole check.
