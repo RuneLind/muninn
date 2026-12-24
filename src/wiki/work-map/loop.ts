@@ -22,9 +22,11 @@
  * after each in a row that day the wiki's next run needs twice as long awake,
  * 4, 8, 16 and at most 32 minutes (`workMapAwakeNeededMs`). The check goes on
  * to the next wiki, and the tick that is awake long enough for the shortest such
- * wait checks every wiki again, in the list's order, so an areas map still
- * follows its work map. That extra check is not the hourly one, and a refusal in
- * it leaves a planned wake retry as it is.
+ * wait checks the wikis again, in the list's order, so an areas map still
+ * follows its work map. That extra check is not an ordinary one (boot, wake,
+ * hourly, wake retry): it skips a wiki with a counted failure the last ordinary
+ * check had not seen, which keeps its second try for the next ordinary check. It
+ * asks a refused wiki again, and leaves a planned wake retry as it is.
  *
  * A check runs a wiki that is past `WORK_MAP_HOUR` (Europe/Oslo) and has no
  * successful run in the last 20 h. A refusal costs nothing and retries on the
@@ -290,8 +292,10 @@ export function startWorkMapLoop(
   const awakeFor = deps.awakeFor ?? watchAwake();
   /** Awake long enough for a run? Asked at every tick, so a sleep is seen at the first one after it. */
   const awakeEnough = (neededMs?: number) => awakeWaitMs(awakeFor(), neededMs) === 0;
-  /** The shortest wait the last check left behind (`workMapAwakeNeededMs`), or null: a check of all wikis follows it. */
+  /** The shortest wait the last check left behind (`workMapAwakeNeededMs`), or null: an extra check follows it. */
   let shortestWaitMs: number | null = null;
+  /** Each wiki's newest counted failure when the last ordinary check reached it. A newer one, Run now's too, waits for the next. */
+  const failureSeen = new Map<string, number | undefined>();
   const areasBehind = (wiki: string): Promise<boolean> => {
     const entry = deps.registry().find((e) => e.name.toLowerCase() === wiki.toLowerCase());
     return entry ? areasMapBehind(entry.root, deps.registry(), deps.readText ?? readTextOrNull) : Promise.resolve(false);
@@ -354,6 +358,9 @@ export function startWorkMapLoop(
     for (const wiki of wikis) {
       if (!live()) return;
       const state = await deps.readState(wiki);
+      const failedAt = state?.attempts.find(countsAsTry)?.at;
+      if (reason !== "waited") failureSeen.set(wiki, failedAt);
+      else if (failedAt !== failureSeen.get(wiki)) continue;
       const due = workMapDue(state, deps.now(), hour);
       if (!due.due && !(await areasBehind(wiki))) continue;
       // The machine may have slept during the wiki before: the rest waits for a tick awake enough.
