@@ -416,6 +416,7 @@ const FORMS: [string, string][] = [
   ["StatusRows as tiles", '<StatusRows view="tiles" tones="Plan=good">\n\n- **Plan:** open\n- **Owner:** Kari\n\n</StatusRows>\n'],
   ["a bars Chart with a caption", '<Chart kind="bars" value="N" caption="Cap">\n\n| A | N |\n|---|---:|\n| a | 1 |\n\n</Chart>\n'],
   ["a RuleTree with a title", '<RuleTree title="Rule" outcomes="Renew=good">\n\n- Is it late?\n  - *Yes:* → Return\n  - *No:* → Renew\n\n</RuleTree>\n'],
+  ["a Story: its picture is the reader's, its tables the file's", '<Story title="Tea">\n\n| Step | Who | What |\n|---|---|---|\n| Boil | You | You boil water. |\n| Pour | You | You pour it. |\n\n| Case | Path | Short |\n|---|---|---|\n| Tea | Boil → Pour | You wait. |\n\n</Story>\n'],
   ["a Glossary and a term it marks", "<Glossary>\n\n- **Pier** — where boats stop.\n\n</Glossary>\n\nThe pier is busy.\n"],
   ["a SystemMap with caption=, external= and groups=", '<SystemMap caption="Map" external="PDL" groups="web=front">\n\n| From | To | Status |\n|---|---|---|\n| web | PDL | ok |\n\n</SystemMap>\n'],
   ["a Check in a you step", '<NextMoves>\n\n<Lane kind="you">\n\n- Run it <Check migration="086" />\n\n</Lane>\n\n</NextMoves>\n'],

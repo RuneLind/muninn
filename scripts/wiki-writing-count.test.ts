@@ -95,7 +95,7 @@ describe("wiki-writing-count", () => {
     }
   });
   test("a story in code is none", () => {
-    expect([hasStory(STORY), hasStory("```\n<Story>\n```"), hasStory("`<Story>`"), hasStory("<Storybook>")]).toEqual([true, false, false, false]);
+    expect([hasStory(STORY), hasStory("```\n<Story>\n```"), hasStory("`<Story>`"), hasStory("<Storybook>"), hasStory("Text about\n\n    <Story>\n"), hasStory(`<Fold title="x">\n\n${STORY}\n\n</Fold>`)]).toEqual([true, false, false, false, false, true]);
   });
 });
 
