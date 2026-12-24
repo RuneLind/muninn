@@ -79,8 +79,11 @@ export type ApplyOutcome =
    * objection. Mapping it to `error` instead — what this did in its first cut —
    * lands the row terminal on a policy answer: no verb, no remedy, a draft burned
    * because two people clicked Approve at the same moment.
+   *
+   * `git: true`: no twin. The wiki's git waits for a person ({@link
+   * ApplyDeps.gitBlock}), and the row takes the same way back to `draft`.
    */
-  | { outcome: "collision"; reason: string }
+  | { outcome: "collision"; reason: string; git?: true }
   | { outcome: "error"; reason: string };
 
 export interface ApplyDeps {
@@ -144,6 +147,12 @@ export interface ApplyDeps {
    * and never committed. Absent ⇒ no check (tests without git).
    */
   hasUncommittedChanges?: (relPath: string) => Promise<boolean | null>;
+  /** Why the wiki's git repository takes no commit now (`wikiGitBlock`), or null.
+   *  Asked inside the write section, before anything is written. */
+  gitBlock?: () => Promise<string | null>;
+  /** Has git ever held this text of the page (`pageTextInGit`)? Tells a group row
+   *  whose page was written from one no Accept touched. Absent ⇒ no. */
+  inGit?: (relPath: string, text: string) => Promise<boolean>;
   /** Where the apply records what muninn wrote, for pages added with no click. */
   pageHashes?: PageHashes;
 }
@@ -153,7 +162,7 @@ export interface PageHashes {
   /** The row's own page. False or a throw means the page must not be written. */
   own: (hash: string) => Promise<boolean>;
   /** Another page the wire stage links from. */
-  linked: (relPath: string, before: string, after: string) => Promise<void>;
+  linked: (relPath: string, before: string, after: string) => Promise<boolean>;
 }
 
 /**
@@ -410,10 +419,14 @@ export async function applyWikiProposal(
 
   // A holder, not a `let` — TS narrows a closure-assigned local to `null`.
   const tail: { commit?: () => Promise<CommitWikiResult | undefined> } = {};
-  const outcome = await runWikiWriteLocked(deps.wikiDir, "gardener-apply", () =>
-    applyInner(proposal, deps, (commit) => {
-      tail.commit = commit;
-    }),
+  const outcome = await runWikiWriteLocked(
+    deps.wikiDir,
+    "gardener-apply",
+    async () =>
+      (await gitRefusal(deps)) ??
+      (await applyInner(proposal, deps, (commit) => {
+        tail.commit = commit;
+      })),
   );
   if (tail.commit) {
     const committed = await tail.commit();
@@ -482,6 +495,10 @@ export class GroupLogWriteError extends Error {
     this.name = "GroupLogWriteError";
   }
 }
+
+/** The wiki's git waits for a person, so the group's written pages are neither
+ *  logged nor settled. The message is {@link ApplyDeps.gitBlock}'s reason. */
+export class GroupGitWaitsError extends Error {}
 
 async function assertLeaseHeld(leaseHeld: (() => Promise<boolean>) | undefined, groupKey: string): Promise<void> {
   if (leaseHeld && !(await leaseHeld())) throw new GroupLeaseLostError(groupKey);
@@ -684,6 +701,14 @@ export async function applyWikiProposalGroup(
  * fenced CAS found the lease gone) leaves its row out of the answer; the
  * logged pages are committed all the same, and the caller, finding a row
  * neither settled nor rejected, answers the loss. Returns the rows it settled.
+ *
+ * Throws {@link GroupGitWaitsError}, with nothing written or settled, when git
+ * waits for a person and an Accept may have written a page of the group: what is
+ * on disk then may not last, and a written page may be missing from it (a paused
+ * rebase, a conflict in the page). That is a page that carries its draft, an
+ * `approved` row, or a `draft` row whose text git holds, since a refused or failed
+ * Accept puts a written row back to `draft`. A group with none of these answers
+ * `[]`, and git is not asked what it waits for.
  */
 export async function settleWrittenGroupRows(
   rows: readonly WikiProposal[],
@@ -703,6 +728,9 @@ export async function settleWrittenGroupRows(
         const current = await deps.readFile(path.join(deps.wikiDir, row.targetPath));
         if (current !== null && current === row.draft) carried.push(row);
       }
+      const maybeWritten = carried.length > 0 || rows.some((r) => r.status === "approved") || (await anyDraftInGit(rows, deps));
+      const git = maybeWritten ? await gitRefusal(deps) : null;
+      if (git) throw new GroupGitWaitsError(git.reason);
       const recovered = carried.filter((r) => recoverable.has(r.targetPath));
       if (recovered.length > 0) {
         await logGroupPages(recovered, deps, opts.leaseHeld, groupKey);
@@ -715,6 +743,11 @@ export async function settleWrittenGroupRows(
   } finally {
     await commitGroupTail(tail.paths, deps, groupKey, rows[0]?.kind, opts.onCommit);
   }
+}
+
+async function anyDraftInGit(rows: readonly WikiProposal[], deps: ApplyDeps): Promise<boolean> {
+  for (const row of rows) if (await deps.inGit?.(row.targetPath, row.draft)) return true;
+  return false;
 }
 
 /** The rows whose page on disk already IS their draft and carries uncommitted
@@ -795,6 +828,8 @@ async function preflightGroupRows(
   rows: readonly WikiProposal[],
   deps: ApplyDeps,
 ): Promise<GroupRowOutcome | null> {
+  const git = await gitRefusal(deps);
+  if (git) return rows[0] ? { id: rows[0].id, targetPath: rows[0].targetPath, outcome: git } : null;
   const index = await deps.getWikiIndex();
   for (const row of rows) {
     const pre = await checkBeforeWrite(row, deps, index, { log: false });
@@ -818,6 +853,11 @@ function readonlyRefusalFor(deps: ApplyDeps, forPath: string): ApplyOutcome | nu
     return { outcome: "forbidden", reason: wikiReadonlyRootReason(deps.wikiDir) };
   }
   return null;
+}
+
+async function gitRefusal(deps: ApplyDeps): Promise<Extract<ApplyOutcome, { outcome: "collision" }> | null> {
+  const reason = (await deps.gitBlock?.()) ?? null;
+  return reason === null ? null : { outcome: "collision", reason, git: true };
 }
 
 /** Hand the commit closure to `applyWikiProposal`, which runs it after the
@@ -1219,17 +1259,31 @@ function logEntryFor(proposal: WikiProposal, now: number): string {
   return `## [${todayOslo(now)}] ${proposal.mode} | ${draftTitle(proposal)}\n- via ${logWriterFor(proposal)}, ${how}`;
 }
 
+/** Does the page hold uncommitted changes other than whole «See also» lines as
+ *  `wire.ts` adds them? Yes too when git cannot say. */
+async function hasOthersChanges(relPath: string, content: string, deps: ApplyDeps): Promise<boolean> {
+  if (!deps.hasUncommittedChanges || (await deps.hasUncommittedChanges(relPath)) === false) return false;
+  let ours = await committedPage(deps.wikiDir, relPath);
+  if (ours === null) return true;
+  for (const [, title] of content.matchAll(/^- \[\[([^[\]|\n]+)\]\]\r?$/gm)) ours = buildSeeAlsoEdit(ours, title!) ?? ours;
+  return ours !== content;
+}
+
 /** The pages a stopped run may have linked and not committed: the link is on disk
  *  (`wire.ts`'s own test) and not in the last commit. A link someone else wrote
- *  since counts too. They are committed whole, as after any apply. */
+ *  since counts too. They are committed whole, so a related page with other
+ *  changes is left to the person who made them. */
 async function linkedByStoppedRun(proposal: WikiProposal, deps: ApplyDeps): Promise<string[]> {
   const index = await deps.getWikiIndex();
   const link = `[[${draftTitle(proposal).trim()}]]`;
   const related = selectWirablePages(proposal.relatedPages, index, proposal.targetPath).map(({ page }) => page.relPath);
   const out: string[] = [];
   for (const rel of ["index.md", ...related]) {
-    if (!(await deps.readFile(path.join(deps.wikiDir, rel)))?.includes(link)) continue;
-    if (!(await committedPage(deps.wikiDir, rel))?.includes(link)) out.push(rel);
+    const content = await deps.readFile(path.join(deps.wikiDir, rel));
+    if (!content?.includes(link) || (await committedPage(deps.wikiDir, rel))?.includes(link)) continue;
+    if (rel !== "index.md" && (await hasOthersChanges(rel, content, deps))) {
+      log.info("Wiki-gardener wire: {relPath} has other uncommitted changes, so its link {link} is not committed", { relPath: rel, link });
+    } else out.push(rel);
   }
   return out;
 }
@@ -1349,11 +1403,24 @@ async function runWireStage(
       if (content === null) continue;
       const edited = buildSeeAlsoEdit(content, title);
       if (edited === null) continue; // already linked / nothing to do
+      // A click is the person's own; with no click, nobody asked for their edit to be committed.
+      const others = !!proposal.autoMeta && (await hasOthersChanges(relPath, content, deps));
+      // Git took a moment: a save meanwhile is kept. Before `linked`, which
+      // records the hash of a text that must then be written.
+      if ((await deps.readFile(abs)) !== content) {
+        log.info("Wiki-gardener wire: no See-also [[{title}]] on {relPath}, which was saved meanwhile", { title, relPath });
+        continue;
+      }
+      let own = false;
       try {
-        await deps.pageHashes?.linked(relPath, sha256(content), sha256(edited));
+        own = (await deps.pageHashes?.linked(relPath, sha256(content), sha256(edited))) ?? false;
       } catch (err) {
         // The link still goes in; undo then reads the page as edited and refuses.
         log.warn("Wiki-gardener wire: page hash not updated for {relPath}: {error}", { relPath, error: errMsg(err) });
+      }
+      if (others && !own) {
+        log.info("Wiki-gardener wire: no See-also [[{title}]] on {relPath}, which has uncommitted changes", { title, relPath });
+        continue;
       }
       await deps.writeFile(abs, edited);
       modified.add(relPath);

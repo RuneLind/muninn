@@ -40,7 +40,8 @@ import { setFrontmatterScalar, setPlanStatus } from "../../plans/frontmatter.ts"
 import type { SyncRepo } from "../../sync/config.ts";
 import { getSyncRepos } from "../../sync/config.ts";
 import { todayOslo, sha256 } from "../../utils/date-hash.ts";
-import { commitWikiChange, type CommitWikiResult } from "../../wiki/commit.ts";
+import { GIT_WAITS, uncommittedNote } from "../../wiki/core/write-answer.ts";
+import { commitFailureFields, commitWikiChange, wikiGitBlock, type CommitWikiResult } from "../../wiki/commit.ts";
 import { PAGE_GONE_REASON, defaultPageWriteIo, pageWriteConfined, writeWikiPage, type PageWriteCommitOptions } from "../../wiki/page-write.ts";
 import { isReadonlyWikiRoot, wikiNoEgressReason } from "../../wiki/readonly.ts";
 import { getWikiRegistry } from "../../wiki/registry-memo.ts";
@@ -64,12 +65,14 @@ export const PLAN_STATUS_WRITE_PATH = "/api/wiki/plan-status";
 export const PLAN_STATUS_ACTIONS = ["still-right", "set-status"] as const;
 export type PlanStatusAction = (typeof PLAN_STATUS_ACTIONS)[number];
 
-/** Who commits a write, as the series editor decides it. Tests stub all three: none may touch a real repo. */
+/** Who commits a write, as the series editor decides it. Tests stub all four: none may touch a real repo. */
 export interface PlanStatusCommitter {
   /** `seriesCommitterWarning`: null when a sync loop or sweeper commits this wiki. */
   warning: (entry: WikiRegistryEntry) => Promise<string | null>;
   /** `seriesSelfCommitBlocker`: null when the route may commit the page itself. */
   blocker: (root: string) => Promise<string | null>;
+  /** `wikiGitBlock`: what the wiki's git waits for a person to do, or null. */
+  gitBlock: (root: string) => Promise<string | null>;
   commit: (root: string, paths: string[], message: string) => Promise<CommitWikiResult>;
 }
 
@@ -120,6 +123,7 @@ export function realPlanStatusDeps(config: Config): PlanStatusDeps {
         return seriesCommitterWarning({ name: entry.name, root: entry.root, source: entry.source }, repos, await sweptDirsOrNone());
       },
       blocker: seriesSelfCommitBlocker,
+      gitBlock: wikiGitBlock,
       commit: (root, paths, message) => commitWikiChange(root, paths, message, { push: false }),
     },
   };
@@ -270,7 +274,12 @@ export function registerWikiPlanStatusRoutes(app: Hono, config: Config, depsFor:
         return c.json({ error: result.reason }, 500);
       }
       const changed = result.outcome === "written" && written !== null;
-      const uncommitted = changed && noCommitter ? seriesUncommittedReason(blocker, result.outcome === "written" ? result.commit : undefined) : null;
+      const commit = result.outcome === "written" ? result.commit : undefined;
+      const uncommitted = changed && noCommitter ? seriesUncommittedReason(blocker, commit) : null;
+      // No commit was asked for on a wiki with a blocker, so nobody has looked at its git yet.
+      const block = uncommitted && blocker ? await deps.committer.gitBlock(entry.root) : null;
+      const notNow: CommitWikiResult | undefined = block ? { committed: false, reason: "git-operation", detail: block.slice(GIT_WAITS.length + 2) } : commit;
+      const note = notNow?.reason === "git-operation" || notNow?.reason === "not-default-branch" ? uncommittedNote(commitFailureFields(notNow)) : null;
       if (uncommitted) log.warn("Plan status: {warning} ({reason})", { warning: noCommitter, reason: uncommitted, path: meta.relPath });
       const afterText = changed ? written! : ((await deps.readFile(path.join(entry.root, meta.relPath))) ?? "");
       const after = parseFrontmatter(afterText);
@@ -281,7 +290,7 @@ export function registerWikiPlanStatusRoutes(app: Hono, config: Config, depsFor:
         planStatus: readPlanStatus(after) ?? null,
         statusDate: statusDayOfPage(afterText),
         ...(changed && result.outcome === "written" && result.commit?.committed === true ? { committed: true } : {}),
-        ...(uncommitted ? { warning: `Saved, not committed (${uncommitted}): no sync loop or sweeper commits this wiki, so commit it by hand.` } : {}),
+        ...(note ? { warning: note } : uncommitted ? { warning: `Saved, not committed (${uncommitted}): no sync loop or sweeper commits this wiki, so commit it by hand.` } : {}),
       });
     } catch (err) {
       log.error("Plan status: unexpected failure: {error}", { error: err instanceof Error ? err.message : String(err) });

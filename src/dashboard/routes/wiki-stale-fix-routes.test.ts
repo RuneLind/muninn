@@ -31,6 +31,7 @@ import { STALE_FIX_CUTS_LINK, STALE_FIX_NOT_IN_PASSAGE } from "../../wiki/stale-
 import { decideZone } from "../../auth/zones.ts";
 import { wikiRouteTable } from "../../test/wiki-route-table.ts";
 import { testTempDir } from "../../test/temp-dir.ts";
+import { openConflictLater } from "../../test/git-conflict.ts";
 import { staleCounts, staleCountsToken } from "../views/components/wiki-stale-tab.ts";
 import { staleCountMap, staleHomeLineHtml, stalePillHtml, staleRailBadgeHtml } from "../views/components/wiki-stale-summary.ts";
 
@@ -311,6 +312,16 @@ describe("the Stale check's fix routes", () => {
     expect([...verdicts.rows.values()].filter((r) => r.page === "notes/b.md").map((r) => r.checkedBy)).toEqual(["model:e2e", "model:e2e"]);
     const sent = await post("send", { kind: "passage", linking: "notes/b.md", old: "the pin is draft" });
     expect(sent.status).toBe(200);
+  });
+
+  test("a conflict that appears while Apply commits: the answer says what git waits for", async () => {
+    await seedWiki();
+    const edit = { old: "landed on 23.05", new: "landed on 18.06" };
+    await seedPassage("notes/a.md", edit);
+    const conflict = await openConflictLater(root, "notes/c.md");
+    setTimeout(conflict.finish, 300);
+    const res = await post("apply", { kind: "passage", linking: "notes/a.md", old: edit.old });
+    expect(await res.json()).toMatchObject({ ok: true, committed: false, commitReason: "git-operation", commitDetail: expect.stringContaining("MERGE_HEAD"), uncommitted: true });
   });
 
   test("Apply refuses a page with uncommitted edits, so the fix commit cannot carry them", async () => {

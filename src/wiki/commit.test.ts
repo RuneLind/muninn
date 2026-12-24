@@ -6,6 +6,7 @@ import {
   commitFailureFields,
   commitWikiChange,
   committedPage,
+  pageTextInGit,
   listDirtyEntries,
   listWikiSubtreeDirty,
   gitToplevel,
@@ -13,12 +14,14 @@ import {
   parsePorcelainZWithStatus,
   runGit,
   wikiDirtyStat,
+  wikiGitBlock,
   __resetForTest,
 } from "./commit.ts";
-import { existsSync } from "node:fs";
+import { existsSync, renameSync, writeFileSync } from "node:fs";
 import { isWikiWriteArtifact, WIKI_LOCK_BASENAME, WORK_MAP_EARLIER_TMP_PREFIX } from "./lockfile.ts";
 import { workMapTmpPath } from "./work-map/write.ts";
 import { testTempDir } from "../test/temp-dir.ts";
+import { CONFLICT_KINDS, openConflict, openConflictLater, unmerged } from "../test/git-conflict.ts";
 
 /**
  * A barrier over the async-push seam: `onPushSettled` resolves `done`, so a test
@@ -55,6 +58,19 @@ async function makeRepo(base: string): Promise<{ repo: string; wikiDir: string }
   await git(repo, ["add", "-A"]);
   await git(repo, ["commit", "-q", "-m", "init"]);
   return { repo, wikiDir };
+}
+
+/** Runs `act` once, right before the first git call `when` picks by its arguments. */
+function beforeGit(when: (args: string[]) => boolean, act: () => void) {
+  const spawn = Bun.spawn as (...a: unknown[]) => unknown;
+  let done = false;
+  return spyOn(Bun, "spawn").mockImplementation(((...a: unknown[]) => {
+    if (!done && Array.isArray(a[0]) && a[0][0] === "git" && when(a[0])) {
+      done = true;
+      act();
+    }
+    return spawn(...a);
+  }) as typeof Bun.spawn);
 }
 
 describe("commitWikiChange", () => {
@@ -132,6 +148,191 @@ describe("commitWikiChange", () => {
     // The written file survives on disk, uncommitted.
     expect(await Bun.file(file).text()).toBe("# Y\n");
     expect((await git(repo, ["status", "--porcelain"])).out).toContain("data/");
+  });
+
+  test.each([...CONFLICT_KINDS])("a %s in conflict anywhere in the repo is left as it is: nothing is staged or committed", async (kind) => {
+    const { repo, wikiDir } = await makeRepo(base);
+    await openConflict(repo, "README.md", kind);
+    const before = [await unmerged(repo), (await git(repo, ["rev-parse", "HEAD"])).out];
+    expect(before[0]).not.toBe("");
+    await writeFile(path.join(wikiDir, "concepts", "X.md"), "# X\n");
+
+    const result = await commitWikiChange(wikiDir, ["concepts/X.md"], "[gardener] apply: concepts/X.md", { push: false });
+
+    // A rebase stands on no branch either: what to end comes before that.
+    expect(result).toEqual({ committed: false, reason: "git-operation", detail: expect.stringMatching(kind === "stash pop" ? /unmerged paths \(README\.md\)/ : new RegExp(`git ${kind} --abort`)) });
+    expect([await unmerged(repo), (await git(repo, ["rev-parse", "HEAD"])).out]).toEqual(before);
+    expect((await git(repo, ["diff", "--cached", "--name-only", "--diff-filter=A"])).out).toBe("");
+  });
+
+  test("a conflict under a young index.lock is seen, and not committed when the lock goes", async () => {
+    const { repo, wikiDir } = await makeRepo(base);
+    await openConflict(repo, "README.md", "stash pop");
+    const before = await unmerged(repo);
+    const lock = path.join(repo, ".git", "index.lock");
+    await writeFile(lock, "");
+    const block = await wikiGitBlock(wikiDir);
+    const committing = commitWikiChange(wikiDir, ["../../README.md"], "x", { push: false });
+    await Bun.sleep(400);
+    await rm(lock);
+
+    const result = await committing;
+    expect(await committedPage(repo, "README.md")).toBe("root\nmain line\n");
+    expect(await unmerged(repo)).toBe(before);
+    expect(result).toEqual({ committed: false, reason: "git-operation", detail: "unmerged paths (README.md)" });
+    expect(block).toBe("The wiki's git repository waits for a person: unmerged paths (README.md)");
+  });
+
+  test.each([
+    ["the page in conflict", "README.md"],
+    ["another page, removed", "data/wiki/Gone.md"],
+  ])("a conflict that appears while the commit waits for the lock is left as it is: %s", async (_name, file) => {
+    const { repo, wikiDir } = await makeRepo(base);
+    await writeFile(path.join(wikiDir, "Gone.md"), "x\n");
+    await git(repo, ["add", "data"]);
+    await git(repo, ["commit", "-qm", "page"]);
+    const later = await openConflictLater(repo, "README.md");
+    await rm(path.join(wikiDir, "Gone.md"));
+    const state = async () => [await unmerged(repo), (await git(repo, ["ls-files", "data"])).out, (await git(repo, ["rev-parse", "HEAD"])).out];
+    const [, ...before] = await state();
+    expect(await wikiGitBlock(wikiDir)).toBeNull();
+    const rel = path.relative(wikiDir, path.join(repo, file));
+    // At its worst: the lock is seen, and gone when git starts.
+    const spy = beforeGit((args) => args.includes("add"), later.finish);
+    const committing = commitWikiChange(wikiDir, [rel], "x", { push: false, deletions: [rel] });
+    await Bun.sleep(400);
+    later.finish();
+    const result = await committing;
+    spy.mockRestore();
+
+    expect(await state()).toEqual([later.unmerged, ...before]);
+    expect(result).toMatchObject({ committed: false, reason: "git-operation" });
+  });
+
+  test("a conflict that appears between staging and committing stops the commit", async () => {
+    const { repo, wikiDir } = await makeRepo(base);
+    await openConflict(repo, "README.md", "stash pop");
+    await writeFile(path.join(wikiDir, "concepts", "X.md"), "# X\n");
+    await git(repo, ["add", "data"]);
+    const conflicted = path.join(repo, ".git", "index");
+    const aside = `${conflicted}-aside`;
+    renameSync(conflicted, aside);
+    await git(repo, ["read-tree", "HEAD"]);
+    const head = (await git(repo, ["rev-parse", "HEAD"])).out;
+    const spy = beforeGit((args) => args.includes("--cached"), () => renameSync(aside, conflicted));
+    try {
+      expect(await commitWikiChange(wikiDir, ["concepts/X.md"], "x", { push: false })).toMatchObject({ committed: false, reason: "git-operation" });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await unmerged(repo)).toContain("README.md");
+    expect((await git(repo, ["rev-parse", "HEAD"])).out).toBe(head);
+  });
+
+  // Someone's `git switch` holds the lock, and lets it go with another branch checked out.
+  test.each([
+    ["before anything is staged", "add", ["concepts/X.md"], ["side"], { committed: false, reason: "not-default-branch" }, " D data/wiki/concepts/Gone.md\n?? data/wiki/concepts/X.md"],
+    ["before a removed page is staged", "add", ["concepts/Gone.md"], ["side"], { committed: false, reason: "not-default-branch" }, " D data/wiki/concepts/Gone.md\n?? data/wiki/concepts/X.md"],
+    // The page stays staged, as it does for a conflict met here.
+    ["between staging and committing", "--cached", ["concepts/X.md"], ["side"], { committed: false, reason: "not-default-branch" }, " D data/wiki/concepts/Gone.md\nA  data/wiki/concepts/X.md"],
+    ["and back again", "add", ["concepts/X.md"], ["side", "main"], { committed: true }, " D data/wiki/concepts/Gone.md"],
+  ])("a branch switched while the commit waits for the lock: %s", async (_name, at, paths, branches, want, status) => {
+    const { repo, wikiDir } = await makeRepo(base);
+    await writeFile(path.join(wikiDir, "concepts", "Gone.md"), "x\n");
+    await git(repo, ["add", "data"]);
+    await git(repo, ["commit", "-qm", "page"]);
+    await git(repo, ["branch", "side"]);
+    await rm(path.join(wikiDir, "concepts", "Gone.md"));
+    await writeFile(path.join(wikiDir, "concepts", "X.md"), "# X\n");
+    const side = (await git(repo, ["rev-parse", "side"])).out;
+    const lock = path.join(repo, ".git", "index.lock");
+    if (at === "add") writeFileSync(lock, "");
+    const spy = beforeGit((args) => at !== "add" && args.includes(at), () => writeFileSync(lock, ""));
+    let waited = 0;
+    const sleep = spyOn(Bun, "sleep").mockImplementation((async () => {
+      const branch = branches[waited++];
+      if (branch) await git(repo, ["symbolic-ref", "HEAD", `refs/heads/${branch}`]);
+      if (waited >= branches.length) await rm(lock, { force: true });
+    }) as typeof Bun.sleep);
+    const result = await commitWikiChange(wikiDir, paths, "muninn's page", { push: false, deletions: paths.filter((p) => p.includes("Gone")) });
+    sleep.mockRestore();
+    spy.mockRestore();
+
+    expect((await git(repo, ["log", "side", "--format=%s"])).out).not.toContain("muninn's page");
+    expect((await git(repo, ["rev-parse", "side"])).out).toBe(side);
+    expect((await git(repo, ["rev-list", "--count", "side..main"])).out).toBe(want.committed ? "1" : "0");
+    expect(result).toEqual(want as typeof result);
+    expect((await runGit(repo, ["status", "--porcelain", "-uall"], { raw: true })).stdout.trimEnd()).toBe(status);
+    expect(waited).toBe(branches.length);
+  });
+
+  test("a page's text is found in git wherever it was put, and not when it never was", async () => {
+    const { repo, wikiDir } = await makeRepo(base);
+    const rel = "concepts/X.md";
+    const abs = path.join(wikiDir, rel);
+    const put = async (text: string, ...cmds: string[][]) => {
+      await writeFile(abs, text);
+      for (const c of cmds) expect((await git(repo, c)).code).toBe(0);
+    };
+    await git(repo, ["config", "core.autocrlf", "true"]);
+    await put("one\r\n", ["add", "data"], ["commit", "-qm", "one"]);
+    await put("two\n", ["stash", "-q"]);
+    await put("three\n", ["add", "data"]);
+    await put("four\n");
+    const held = await Promise.all(["one\r\n", "two\n", "three\n", "four\n"].map((t) => pageTextInGit(wikiDir, rel, t)));
+    expect(held).toEqual([true, true, true, false]);
+    // A filter that fails: git cannot say, so the page may have been written.
+    await writeFile(path.join(repo, ".gitattributes"), "data/wiki/concepts/*.md filter=broken\n");
+    for (const [k, v] of [["clean", "false"], ["required", "true"]]) await git(repo, ["config", `filter.broken.${k}`, v!]);
+    expect(await pageTextInGit(wikiDir, rel, "four\n")).toBe(true);
+    expect(await pageTextInGit(await testTempDir(path.join(tmpdir(), "no-repo-")), rel, "one\n")).toBe(false);
+  });
+
+  // No lock is left when git commits, so the commit does not wait.
+  test.each([
+    ["and nothing was waited for", 0],
+    ["and every wait went to the `git add`", 20],
+  ])("a branch switched between staging and committing, with no lock left %s: nothing is committed on it", async (_name, waits) => {
+    const { repo, wikiDir } = await makeRepo(base);
+    await git(repo, ["branch", "side"]);
+    await writeFile(path.join(wikiDir, "concepts", "X.md"), "# X\n");
+    const lock = path.join(repo, ".git", "index.lock");
+    if (waits > 0) writeFileSync(lock, "");
+    let waited = 0;
+    const sleep = spyOn(Bun, "sleep").mockImplementation((async () => {
+      if (++waited === waits) await rm(lock);
+    }) as typeof Bun.sleep);
+    let staged = "";
+    const spy = beforeGit((args) => args.includes("--cached"), () => {
+      staged = Bun.spawnSync(["git", "-C", repo, "diff", "--cached", "--name-only"]).stdout.toString().trim();
+      Bun.spawnSync(["git", "-C", repo, "symbolic-ref", "HEAD", "refs/heads/side"]);
+    });
+    const result = await commitWikiChange(wikiDir, ["concepts/X.md"], "x", { push: false });
+    sleep.mockRestore();
+    spy.mockRestore();
+
+    expect({ waited, staged }).toEqual({ waited: waits, staged: "data/wiki/concepts/X.md" });
+    expect((await git(repo, ["log", "--all", "--format=%s"])).out).toBe("init");
+    expect(result).toEqual({ committed: false, reason: "not-default-branch" });
+  });
+
+  test("a young index.lock is waited for, a stale one is reported", async () => {
+    const { repo, wikiDir } = await makeRepo(base);
+    const lock = path.join(repo, ".git", "index.lock");
+    await writeFile(path.join(wikiDir, "concepts", "X.md"), "# X\n");
+    await writeFile(lock, "");
+    const committing = commitWikiChange(wikiDir, ["concepts/X.md"], "x", { push: false });
+    await Bun.sleep(400);
+    await rm(lock);
+    expect(await committing).toEqual({ committed: true });
+
+    await writeFile(path.join(wikiDir, "concepts", "X.md"), "# X2\n");
+    await writeFile(lock, "");
+    await utimes(lock, 0, 0);
+    expect(await commitWikiChange(wikiDir, ["concepts/X.md"], "x", { push: false })).toEqual({
+      committed: false, reason: "git-operation", detail: expect.stringContaining("stale .git/index.lock"),
+    });
+    expect(existsSync(lock)).toBe(true);
   });
 
   test("returns a truthful result — committed on success, reasoned skips", async () => {
@@ -245,6 +446,35 @@ describe("commitWikiChange", () => {
     await b.done;
     const remoteSubject = await git(bare, ["log", "-1", "--format=%s"]);
     expect(remoteSubject.out).toBe("[gardener] apply: concepts/Pushed.md");
+  });
+
+  test("a branch switched before the push is not pushed", async () => {
+    const { repo, wikiDir } = await makeRepo(base);
+    const bare = path.join(base, "remote.git");
+    await git(base, ["init", "--bare", "-b", "main", bare]);
+    await git(repo, ["remote", "add", "origin", bare]);
+    await git(repo, ["push", "-u", "origin", "main"]);
+    // Their own branch, one commit ahead of what they have pushed.
+    await git(repo, ["switch", "-q", "-c", "side"]);
+    await git(repo, ["push", "-u", "origin", "side"]);
+    await git(repo, ["commit", "-q", "--allow-empty", "-m", "not ready"]);
+    await git(repo, ["switch", "-q", "main"]);
+    const before = (await git(bare, ["for-each-ref"])).out;
+    await writeFile(path.join(wikiDir, "concepts", "P.md"), "# P\n");
+
+    const b = pushBarrier();
+    let switched = false;
+    const spy = beforeGit((args) => args.includes("remote"), () => {
+      switched = Bun.spawnSync(["git", "-C", repo, "switch", "-q", "side"]).exitCode === 0;
+    });
+    const result = await commitWikiChange(wikiDir, ["concepts/P.md"], "x", { onPushSettled: b.onPushSettled });
+    await b.done;
+    spy.mockRestore();
+
+    expect({ result, switched }).toEqual({ result: { committed: true }, switched: true });
+    expect((await git(bare, ["for-each-ref"])).out).toBe(before);
+    // The page waits on main for the next push from there.
+    expect((await git(repo, ["log", "origin/main..main", "--format=%s"])).out).toBe("x");
   });
 
   test("a foreign pre-staged file is NOT swept into the wiki commit", async () => {

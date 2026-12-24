@@ -41,7 +41,9 @@ let wikiDir = "";
 
 test.describe.configure({ mode: "serial" });
 
-const DRAFT = `---\ntype: source\ntitle: ${TITLE}\naliases: []\ncreated: 2026-12-01\nupdated: 2026-12-01\ntags: [ai]\nurl: ${URL_}\nsources: [${URL_}]\n---\n\n# ${TITLE}\n\nOn [[Batch Size]]. ${BODY}\n`;
+/** A draft dated any other day than today waits for a click. */
+const TODAY = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Oslo" }).format(new Date());
+const DRAFT = `---\ntype: source\ntitle: ${TITLE}\naliases: []\ncreated: ${TODAY}\nupdated: ${TODAY}\ntags: [ai]\nurl: ${URL_}\nsources: [${URL_}]\n---\n\n# ${TITLE}\n\nOn [[Batch Size]]. ${BODY}\n`;
 const git = (...args: string[]) => execFileSync("git", args, { cwd: wikiDir, encoding: "utf8" });
 
 async function cleanRows(): Promise<void> {

@@ -4,6 +4,7 @@
  * `wiki-gardener-shelf-controller.ts`.
  */
 import type { ShelfPage, ShelfState } from "../../../gardener/shelf.ts";
+import { uncommittedNote, type CommitFields } from "../../../wiki/core/write-answer.ts";
 import { escHtml as esc } from "./escape.ts";
 import { isHttpUrl } from "./wiki-gardener-sources.ts";
 
@@ -147,10 +148,9 @@ export function shelfHtml(v: ShelfView): string {
 }
 
 /** The line a finished undo leaves on its row. */
-export function undoneText(data: { outcome?: unknown; pages?: unknown; uncommitted?: unknown }): { text: string; warn: boolean } {
+export function undoneText(data: { outcome?: unknown; pages?: unknown } & CommitFields): { text: string; warn: boolean } {
   const n = Array.isArray(data.pages) ? data.pages.length : 0;
-  const warn = data.uncommitted === true;
-  let text = data.outcome === "already-undone" ? "Already undone." : `Removed from the wiki${n ? `, with the links in ${count(n, "page")}` : ""}. A new draft of the same source waits for a review.`;
-  if (warn) text += " The change is not committed: commit it by hand.";
-  return { text, warn };
+  const uncommitted = uncommittedNote(data);
+  const text = data.outcome === "already-undone" ? "Already undone." : `Removed from the wiki${n ? `, with the links in ${count(n, "page")}` : ""}. A new draft of the same source waits for a review.`;
+  return { text: uncommitted ? `${text} ${uncommitted}` : text, warn: uncommitted !== null };
 }

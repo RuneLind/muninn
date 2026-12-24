@@ -191,6 +191,15 @@ describe("the sum is written as the table writes its prices", () => {
     expect(sum("30 kr/mnd", "ca. 7 kr/mnd")).toBe("~37\u00a0kr/mnd");
     expect(sum("~$5", "$7")).toBe("~$12");
     expect(sum("ca. $5")).toBe("~$5");
+    // Only a row that is ticked makes the sum about so much.
+    expect(show(pkg(["| Spade | $5 | 1 | ✓ | | |", "| Rake | ~$7 | 1 | | ✓ | |"]), { choice: "A" })).toContain("» $5");
+    expect(show(pkg(["| Spade | $5 | 1 | ✓ | | |", "| Rake | ~$7 | 1 | | ✓ | |"]), { choice: "B" })).toContain("» ~$7");
+  });
+  test("two ends that print alike are one number, whatever the fractions leave behind", () => {
+    const p = pkg(["| Spade | $0.1 | 1 | ✓ | | |", "| Rake | $0.2 | 1 | ✓ | | |"]);
+    expect(show(p, { choice: "A" })).toContain("» $0.3");
+    // 0.1 + 0.2 is a hair over 0.3; no table gives this high end, the data can.
+    expect(show({ ...p, rows: [{ ...p.rows[0]!, hi: 0.3 }, { ...p.rows[1]!, hi: 0 }] }, { choice: "A" })).toBe("11 A «Your answer: A» $0.3");
   });
 });
 
@@ -214,8 +223,9 @@ describe("the columns beside the price", () => {
   test("a comma or a dot anywhere makes the column text", () => {
     for (const cell of ["1.000", "1,000", "2,0", "2.0", "1 200,5"]) expect([cell, counts("Seeds", cell, "900")]).toEqual([cell, []]);
   });
-  test("a heading that names a currency makes the column text", () => {
-    for (const head of ["Fee (kr)", "KR", "USD left", "Paid in nok", "Wait (sek)", "Fee, chf", "$ a week", "Fee ₹"]) expect([head, counts(head, "3", "4")]).toEqual([head, []]);
+  test("a heading that names a currency leaves no package, so its column is never counted", () => {
+    const children = (head: string) => componentBlocks(parseBlocks(`<Question id="O1">\n\n| Part | Price | ${head} | A | B |\n|---|---|---|---|---|\n| Spade | $5 | 3 | ✓ | |\n\n</Question>\n`), "Question")[0]!.children;
+    for (const head of ["Fee (kr)", "KR", "USD left", "Paid in nok", "Wait (sek)", "Fee, chf", "$ a week", "Fee ₹"]) expect([head, readQuestionTable(children(head), ["A", "B"], readerCellText)?.kind]).toEqual([head, "compare"]);
     for (const head of ["Krill", "Skr", "Eurocodes", "Kr2"]) expect([head, counts(head, "3", "4")]).not.toEqual([head, []]);
   });
   test("years, and numbers under a heading for dates, are text", () => {
@@ -252,6 +262,6 @@ describe("the columns beside the price", () => {
 });
 
 test("the sum is named by its heading; adding fractions leaves no trace", () => {
-  const p = pkg(["| Spade | $0.06 | ✓ | |", "| Rake | $0.57 | ✓ | |", "| Hoe | $0.37 | ✓ | |"], "| Part | **Cost** (est.) | A | B |", "A", ["A", "B"]);
-  expect(packageSumHtml(p, packageView(p, NO_ANSWER, "en"), "en").replace(/<[^>]*>/g, "")).toContain("Cost (est.) $1Nothing");
+  const p = pkg(["| Spade | $0.06 | ✓ | |", "| Rake | $0.57 | ✓ | |", "| Hoe | $0.37 | ✓ | |"], "| Part | **Cost** | A | B |", "A", ["A", "B"]);
+  expect(packageSumHtml(p, packageView(p, NO_ANSWER, "en"), "en").replace(/<[^>]*>/g, "")).toContain("Cost $1Nothing");
 });

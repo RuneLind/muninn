@@ -56,6 +56,8 @@ import { WIKI_LOCK_BASENAME } from "../../wiki/lockfile.ts";
 import { __resetWikiWriteQueueForTest } from "../../wiki/queue.ts";
 import { __setAuthPolicyForTest } from "../../auth/policy.ts";
 import { testTempDir } from "../../test/temp-dir.ts";
+import { openConflictLater } from "../../test/git-conflict.ts";
+import { runGit } from "../../wiki/commit.ts";
 import { __resetAreasPageLineCacheForTest } from "../../wiki/work-map/page-line.ts";
 import { WikiThreadRefused } from "../../db/threads.ts";
 
@@ -917,13 +919,25 @@ describe("integrate routes — pre-model / pre-write rejections", () => {
       applied: 1,
       calloutAdded: true,
       committed: false, // a bare temp dir is not a git repo
-      reason: "not-a-repo",
+      commitReason: "not-a-repo",
     });
     const written = await Bun.file(path.join(root, "Widgets.md")).text();
     expect(written).toContain("ships 2.1M units"); // the prose edit landed
     expect(written).not.toContain("ships 4M units");
     expect(written).toContain(FACTCHECK_SENTINEL_START); // …and so did the callout
     expect(written).toContain("The filing reports 2.1M.");
+  });
+
+  test("a conflict that appears while Integrate commits: the answer says what git waits for", async () => {
+    for (const args of [["init", "-q", "-b", "main"], ["config", "user.email", "t@example.com"], ["config", "user.name", "T"], ["config", "commit.gpgsign", "false"], ["add", "Widgets.md", "index.md"], ["commit", "-qm", "init"]]) {
+      expect((await runGit(root, args)).code).toBe(0);
+    }
+    const conflict = await openConflictLater(root, "index.md");
+    setTimeout(conflict.finish, 300);
+    const res = await post("/api/wiki/factcheck/integrate/apply?wiki=intwiki", {
+      page: "Widgets", baseHash: await hashOf("Widgets.md"), edits: editsFor("ships 4M units", "ships 2.1M units"),
+    });
+    expect(await res.json()).toMatchObject({ applied: 1, committed: false, commitReason: "git-operation", commitDetail: expect.stringContaining("MERGE_HEAD"), uncommitted: true });
   });
 
   test("apply with appendCallout REPLACES an existing block instead of stacking one", async () => {
@@ -984,9 +998,9 @@ describe("integrate routes — pre-model / pre-write rejections", () => {
     expect(res.status).toBe(200);
     // ONE commit attempt too — a single `CommitWikiResult` rides the outcome
     // (`not-a-repo` on a bare temp dir), never one per spliced artefact.
-    expect((await res.json()) as { committed: boolean; reason: string }).toMatchObject({
+    expect((await res.json()) as { committed: boolean; commitReason: string }).toMatchObject({
       committed: false,
-      reason: "not-a-repo",
+      commitReason: "not-a-repo",
     });
     const logText = await Bun.file(path.join(root, "log.md")).text();
     // ONE write ⇒ ONE entry: the callout must ride the edits' write, never a

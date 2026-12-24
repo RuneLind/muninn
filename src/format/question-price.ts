@@ -1,29 +1,34 @@
 /**
- * The prices of «Choose a package» (`question-table.ts`): which column holds
- * them, and what a cell in it says. Nothing is guessed. The column has one of
- * four names, and a cell is one of the forms below or no price.
+ * The prices of «Choose a package» (`question-table.ts`): which heading names
+ * them, and what a cell says. Nothing is guessed. The heading is one of four
+ * words alone, and a cell is one of the forms below or no price.
  *
  * An amount:
  * - `30`, `1200`, `1 200`, and one or two decimals after a dot or a comma (`0.25`, `0,5`);
  * - after a leading sign also `$1,200` and `$1,200.50`.
  * A price:
- * - a sign and an amount (`$30`), or an amount and a word (`1 200 kr`, `30 USD`);
+ * - a sign and an amount (`$30`), or an amount and a word (`1 200 kr`, `30 USD`),
+ *   where the space before the word is optional;
  * - a range with an en dash, low end first: `$30–80`, `$30–$80`, `1 200–1 500 kr`;
  * - `~` or `ca.` in front, and a tail at the end (`$5/month`).
  *
  * Everything else is no price, `1.200`, `1,500 kr`, `10k` and `$30-80` among
- * them. The chart's reader (`chart-block.ts`) takes more, since it adds nothing up.
+ * them, and so is a range that looks like a shorthand: `10–15 000 kr`, where the
+ * low end is over 0 and a thousandth of the high one or less.
  *
- * A cell comes as the text the reader prints, where every white space is one space.
+ * A cell comes as the text the reader prints, where every white space is one
+ * space, or as null when it has markup that hides something.
  */
 
 const PRICE_NAMES = ["price", "cost", "pris", "kostnad"];
-const PRICE_NAME_RE = new RegExp(`^(?:${PRICE_NAMES.join("|")})(?![\\p{L}\\p{N}_])`, "iu");
+const PRICE_WORD_RE = new RegExp(`(?:${PRICE_NAMES.join("|")})(?![\\p{L}\\p{N}_])`, "iu");
 
-/** True for a heading that is or starts with a price column's name. */
-export function namesPrice(heading: string): boolean {
-  return PRICE_NAME_RE.test(heading);
-}
+/** True for a heading that is a price column's name and nothing else. */
+export const namesPrice = (heading: string): boolean => PRICE_NAMES.includes(heading.toLowerCase());
+
+/** True for one that has such a name in it, or a word that ends in one
+ *  (`Price each`, `Totalpris`): a price of some kind, maybe not the row's whole one. */
+export const hasPriceWord = (heading: string): boolean => PRICE_WORD_RE.test(heading);
 
 /** At most twelve digits, so that a sum is exact. */
 const WHOLE = "(?:0|[1-9]\\d{0,11}|[1-9]\\d{0,2}(?: \\d{3}){1,3})";
@@ -36,8 +41,8 @@ const PRICE_RE = new RegExp(
 const COUNT_RE = new RegExp(`^${WHOLE}$`);
 
 /** A whole number with no unit, or null. */
-export function readCount(cell: string): number | null {
-  return COUNT_RE.test(cell) ? toNumber(cell) : null;
+export function readCount(cell: string | null): number | null {
+  return cell !== null && COUNT_RE.test(cell) ? toNumber(cell) : null;
 }
 
 /** With two decimals at most, a comma before three digits is a thousands mark. */
@@ -63,25 +68,27 @@ export interface PriceColumn {
   group: string;
 }
 
-/** The first row whose cell is no price, or whose price is not written as the
- *  ones above it: another currency, another tail, or a dot and a comma both
- *  used before decimals. */
+/** The first row whose cell is no price (hidden by markup, in no known form, or a
+ *  range in shorthand), or whose price is not written as the ones above it:
+ *  another currency, another tail, or a dot and a comma both used before decimals. */
 export interface PriceFault {
   row: number;
-  why: "form" | "currency" | "tail" | "mark";
+  why: "markup" | "form" | "range" | "currency" | "tail" | "mark";
 }
 
-export function readPrices(cells: readonly string[]): PriceColumn | PriceFault {
+export function readPrices(cells: readonly (string | null)[]): PriceColumn | PriceFault {
   const prices: Price[] = [];
   const amounts: string[] = [];
   let first: { sign: string; word: string; tail: string } | null = null;
   let mark = "";
   for (const [row, cell] of cells.entries()) {
+    if (cell === null) return { row, why: "markup" };
     const m = PRICE_RE.exec(cell);
     if (!m) return { row, why: "form" };
     const [, about, sign = "", a = m[5]!, b = m[6] ?? a, , , word = "", tail = ""] = m;
     const [lo, hi] = [toNumber(a), toNumber(b)];
     if (lo > hi) return { row, why: "form" };
+    if (lo > 0 && lo * 1000 <= hi) return { row, why: "range" };
     first ??= { sign, word, tail };
     if (sign !== first.sign || word !== first.word) return { row, why: "currency" };
     if (tail !== first.tail) return { row, why: "tail" };

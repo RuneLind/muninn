@@ -9,10 +9,10 @@
  * of the chat bundle: only the view and the checks import it.
  */
 
-import { CURRENCY_CODES, namesDate, totalRows } from "./chart-block.ts";
+import { CURRENCY_CODES, holdsCurrency, namesDate, totalRows } from "./chart-block.ts";
 import type { Block, TableBlock } from "./markdown-ast.ts";
 import { mixName, plain, saysNothing, type PackageRow, type QuestionPackage } from "./question-package.ts";
-import { namesPrice, readCount, readPrices, thousandsMark, type PriceColumn, type PriceFault } from "./question-price.ts";
+import { hasPriceWord, namesPrice, readCount, readPrices, thousandsMark, type PriceColumn, type PriceFault } from "./question-price.ts";
 
 export { plain };
 
@@ -22,7 +22,8 @@ export { plain };
 export type CellText = (raw: string) => string;
 
 export interface QuestionTable {
-  /** `package`: ticks, and one column of prices. Every other one is `compare`. */
+  /** `package`: {@link readPackage} finds nothing that puts its sum in doubt.
+   *  Every other one is `compare`. */
   kind: "compare" | "package";
   /** A package's price column, else -1. */
   price: number;
@@ -43,6 +44,15 @@ export const BEFORE_HEADERS: ReadonlySet<string> = new Set(["before", "today", "
 /** A cell that is a tick and nothing else. */
 export function isTick(cell: string): boolean {
   return plain(cell) === "✓";
+}
+
+/** What a cell prints, or null when it has markup that is not bold, italic or
+ *  code around all of it: a link, struck text, an image or a tag, whose print
+ *  does not say what the writer meant. A price, a count and a ✓ are read by this. */
+function bareText(raw: string, text: CellText): string | null {
+  let inner = plain(raw);
+  for (let m; (m = /^([*_`])(.+)\1$/.exec(inner)); ) inner = m[2]!;
+  return inner === plain(text(raw)) ? inner : null;
 }
 
 /** The card's direct pipe tables, with their place among its blocks. */
@@ -96,7 +106,7 @@ export function tableFaults(table: TableBlock, choices: readonly string[], text:
   const columns = answerColumns(table, choices, text);
   const befores = beforeColumns(heads, columns);
   const what = rowNameColumn(columns, befores);
-  const price = columns.includes(-1) ? -1 : priceColumn(table, columns, what, text);
+  const price = columns.includes(-1) ? -1 : priceColumn(readPackage(table, columns, what, text));
   return {
     rows: price < 0 ? null : rowFaults(table, what, text),
     overlong: hasOverlongRow(table),
@@ -131,7 +141,7 @@ export function readQuestionTable(children: readonly Block[], choices: readonly 
     if (faults.overlong || faults.twice.length > 0 || faults.befores.length > 0 || faults.rows) return null;
     const before = beforeColumns(table.headers.map((h) => plain(text(h))), columns)[0] ?? -1;
     const what = rowNameColumn(columns, before < 0 ? [] : [before]);
-    const price = priceColumn(table, columns, what, text);
+    const price = priceColumn(readPackage(table, columns, what, text));
     return {
       kind: price < 0 ? "compare" : "package",
       price,
@@ -145,25 +155,71 @@ export function readQuestionTable(children: readonly Block[], choices: readonly 
   return null;
 }
 
-/** Only ticks or nothing under the answers. */
-export function onlyTicks(table: TableBlock, answers: readonly number[], text: CellText): boolean {
-  return table.rows.every((r) => answers.every((c) => plain(text(r[c] ?? "")) === "" || isTick(text(r[c] ?? ""))));
+/** Why the prices of a table that looks like a package are not added up. `row`
+ *  is the name of the row at fault, `cell` what its cell prints. */
+export type PackageFault =
+  | { why: "total-name"; row: string }
+  | { why: "total-cell" | "answer"; row: string; cell: string }
+  | { why: "columns" | "column-name"; heads: string[] }
+  | { why: PriceFault["why"]; heads: string[]; row: string; cell: string };
+
+/** A total's name: the first ones also with more words after them. */
+const TOTAL_NAME_RE = /^(?:(?:totals?|totalt|sum|subtotal|delsum)(?![\p{L}\p{N}_])|(?:i alt|alt|til sammen|all|everything|in all)$)/iu;
+const namesTotal = (name: string): boolean => TOTAL_NAME_RE.test(name.replace(/:$/, "").replace(/ ?\([^()]*\)$/, "").replace(/:$/, ""));
+
+const NAMES_CURRENCY_RE = new RegExp(`\\p{Sc}|(?<![\\p{L}\\p{N}])(?:kr|${[...CURRENCY_CODES].join("|")})(?![\\p{L}\\p{N}])`, "iu");
+
+/**
+ * The one judgement of what is a package, for the reader and for the writer's
+ * check: the price column, or the first thing in a fixed order that puts the sum
+ * in doubt. Null for a table that is no package and has nothing to say about it:
+ * - no column but the names and the answers has money or a price's name;
+ * - a row has words under an answer, or a number with no ✓ or no price's name in
+ *   the table: a comparison;
+ * - it has no ✓, and no other mark beside a column with a price's name.
+ */
+export function readPackage(table: TableBlock, answers: readonly number[], what: number, text: CellText): { price: number } | PackageFault | null {
+  const heads = table.headers.map((h) => plain(text(h)));
+  const { rows, totals } = ordinaryRows(table);
+  const money = heads.flatMap((h, c) =>
+    c !== what && !answers.includes(c) && (hasPriceWord(h) || NAMES_CURRENCY_RE.test(h) || rows.some((r) => holdsCurrency(text(r[c] ?? "")))) ? [c] : [],
+  );
+  if (money.length === 0) return null;
+  const nameOf = (r: readonly string[]) => plain(text(r[0] ?? ""));
+  // What stands under the answers that is neither a ✓ nor nothing.
+  const under = table.rows.flatMap((r, i) => answers.map((c) => ({ row: nameOf(r), total: totals[i]!, raw: r[c] ?? "", cell: plain(text(r[c] ?? "")) })));
+  const odd = under.filter(({ raw }) => !["✓", ""].includes(bareText(raw, text) ?? "?"));
+  const ticked = under.some(({ cell }) => cell === "✓");
+  const priced = money.some((c) => hasPriceWord(heads[c]!));
+  const marks = odd.filter((u) => !u.total && !namesTotal(u.row));
+  if (marks.some(({ cell }) => hasWords(cell) || (/\d/.test(cell) && !(ticked && priced)))) return null;
+
+  const fault = ((): PackageFault | null => {
+    const total = rows.map(nameOf).find(namesTotal);
+    if (total !== undefined) return { why: "total-name", row: total };
+    const sum = odd.find((u) => u.total);
+    if (sum) return { why: "total-cell", row: sum.row, cell: sum.cell };
+    if (marks[0]) return { why: "answer", row: marks[0].row, cell: marks[0].cell };
+    const named = money.map((c) => heads[c]!);
+    if (money.length > 1) return { why: "columns", heads: named };
+    if (!namesPrice(named[0]!)) return { why: "column-name", heads: named };
+    const read = readPrices(ordinaryCells(table, money[0]!, text));
+    if ("prices" in read) return null;
+    const row = rows[read.row]!;
+    return { why: read.why, heads: named, row: nameOf(row), cell: plain(text(row[money[0]!] ?? "")) };
+  })();
+  if (!fault) return { price: money[0]! };
+  return ticked || (marks.length > 0 && priced) ? fault : null;
 }
 
-/** What makes a table a package: only ticks or nothing under the answers, one
- *  column with a price's name, and a price in each of its cells. That column, or -1. */
-function priceColumn(table: TableBlock, answers: readonly number[], what: number, text: CellText): number {
-  if (!onlyTicks(table, answers, text)) return -1;
-  const { named, read } = readPriceColumn(table, answers, what, text);
-  return read && "prices" in read ? named[0]! : -1;
+/** True for a cell that says something in words. A mark (`–`, `✅`), one letter
+ *  (`x`), yes or no, and an amount of money do not. */
+function hasWords(cell: string): boolean {
+  const letters = cell.replace(/\P{L}/gu, "").toLowerCase();
+  return letters.length > 1 && !["yes", "no", "ja", "nei"].includes(letters) && !holdsCurrency(cell);
 }
 
-/** The columns with a price's name, but for an answer's and the one that names
- *  the rows, and what stands in it when there is one. */
-export function readPriceColumn(table: TableBlock, answers: readonly number[], what: number, text: CellText): { named: number[]; read: PriceColumn | PriceFault | null } {
-  const named = table.headers.flatMap((h, c) => (c !== what && !answers.includes(c) && namesPrice(plain(text(h))) ? [c] : []));
-  return { named, read: named.length === 1 ? readPrices(ordinaryCells(table, named[0]!, text)) : null };
-}
+const priceColumn = (read: ReturnType<typeof readPackage>): number => (read && "price" in read ? read.price : -1);
 
 /** The rows that are no total, as written, and per table row if it is one: the
  *  bold names at the end, as in the cost chart. A total's price is never read. */
@@ -172,23 +228,17 @@ export function ordinaryRows(table: TableBlock): { rows: string[][]; totals: boo
   return { rows: table.rows.filter((_, i) => !totals[i]), totals };
 }
 
-/** A column's cells in the ordinary rows. One with struck text stays as
- *  written, which is no number: its print does not say what was struck. */
-export function ordinaryCells(table: TableBlock, column: number, text: CellText): string[] {
-  return ordinaryRows(table).rows.map((r) => ((r[column] ?? "").includes("~~") ? r[column]! : text(r[column] ?? "")));
-}
-
-const NAMES_CURRENCY_RE = new RegExp(`\\p{Sc}|(?<![\\p{L}\\p{N}])(?:kr|${[...CURRENCY_CODES].join("|")})(?![\\p{L}\\p{N}])`, "iu");
+const ordinaryCells = (table: TableBlock, column: number, text: CellText): (string | null)[] => ordinaryRows(table).rows.map((r) => bareText(r[column] ?? "", text));
 
 /** A column of whole numbers to add up. The heading says what is counted, so one
- *  with no letter, of dates, or of money is text; and so is a column of years. */
+ *  with no letter or of dates is text; and so is a column of years. */
 function countColumn(table: TableBlock, column: number, text: CellText): { label: string; group: string; values: number[] } | null {
   const label = plain(text(table.headers[column]!));
-  if (!/\p{L}/u.test(label) || namesDate(label) || NAMES_CURRENCY_RE.test(label)) return null;
+  if (!/\p{L}/u.test(label) || namesDate(label)) return null;
   const cells = ordinaryCells(table, column, text);
   const values = cells.flatMap((c) => readCount(c) ?? []);
   if (values.length < cells.length || values.every((n) => n >= 1900 && n <= 2099)) return null;
-  return { label, group: thousandsMark(cells), values };
+  return { label, group: thousandsMark(cells as string[]), values };
 }
 
 /** A package's data for `question-package.ts`, the answers in the table's own

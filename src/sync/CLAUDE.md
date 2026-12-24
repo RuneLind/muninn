@@ -234,9 +234,9 @@ Two things the deferral REPORT must not conflate, both fixed after they shipped:
   `UU` entry as ordinary dirt, so a sweep would stage and commit a human's
   half-finished merge. The ledger is in memory, so a restart empties that `blocked`:
   the sweeper therefore runs the loop's own check on the tree itself every tick
-  (`treeOperationBlock`, exported from `run.ts`: the pre-flight plus unmerged paths
+  (`treeOperationBlock`, `src/wiki/commit.ts`: the pre-flight plus unmerged paths
   anywhere in the repo, no lock taken) and stands down with the reason (F37, arch
-  review 2026-11-16). The pre-flight covers a rebase, `git am`, a merge, a
+  review 2026-11-16). `commitWikiChange` runs it too, before it stages anything. The pre-flight covers a rebase, `git am`, a merge, a
   cherry-pick, a revert (`REVERT_HEAD`, `--no-commit` included), a sequence paused
   after a resolved conflict (`sequencer`), a bisect (`BISECT_LOG`) and an
   `index.lock` young (transient), old or dated in the future (blocked) — the last

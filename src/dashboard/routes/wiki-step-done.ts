@@ -30,7 +30,7 @@ import { scopeVerdict, triageScope } from "../../wiki/decision-triage/scope.ts";
 import { getWikiIndex } from "../../wiki/store.ts";
 import { isReadonlyWikiRoot } from "../../wiki/readonly.ts";
 import { defaultPageWriteIo, writeWikiPage } from "../../wiki/page-write.ts";
-import { commitWikiChange, pageHasUncommittedChanges, type CommitWikiResult } from "../../wiki/commit.ts";
+import { commitFailureFields, commitWikiChange, pageHasUncommittedChanges, type CommitWikiResult } from "../../wiki/commit.ts";
 import { heldBy, heldMessage, staleProposalStore } from "../../gardener/stale-proposals.ts";
 import { dirtIsPendingBoardWrite, pendingBoardWriteMessage } from "../../plans/board-dirt.ts";
 import { PLANS_WIKI_NAME } from "../../plans/source.ts";
@@ -322,12 +322,11 @@ export function registerWikiStepDoneRoutes(app: Hono, config: Config, guards: De
     });
     if (result.outcome === "forbidden") return c.json({ error: result.reason, readonly: true }, 403);
     if (result.outcome === "stale") return c.json({ error: result.reason, stale: true }, 409);
-    if (result.outcome === "locked") return c.json({ error: `A session is writing to this wiki: ${result.reason}. Try again in a moment.`, locked: true }, 409);
+    if (result.outcome === "locked") return c.json({ error: result.reason, locked: true }, 409);
     if (dirty) return c.json({ error: dirty, dirty: true }, 409);
     if (refusal) return c.json({ error: refusal, refused: true }, 409);
     if (result.outcome !== "written" || written === null) return c.json({ error: result.outcome === "error" ? result.reason : "nothing was written" }, 500);
     const committed = result.commit?.committed ?? false;
-    const commitReason = result.commit?.reason ?? "error";
     // Rebuilt after the commit tail, as the close does: the write's own refresh read an uncommitted page.
     await getWikiIndex({ root: entry.root, refresh: true }).catch(() => null);
     return c.json({
@@ -335,7 +334,7 @@ export function registerWikiStepDoneRoutes(app: Hono, config: Config, guards: De
       page: target.relPath,
       committed,
       // `uncommitted`: the commit failed, so the page now carries edits no commit holds, and the next Done would be refused.
-      ...(committed ? {} : { commitReason, uncommitted: commitReason === "error" || commitReason === "not-default-branch" }),
+      ...commitFailureFields(result.commit ?? { committed: false }),
     });
   }
 }

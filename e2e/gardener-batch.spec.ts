@@ -24,7 +24,7 @@ import postgres from "postgres";
 import { e2eEnv } from "./e2e-env.ts";
 import { e2ePort } from "./ports.ts";
 import { TEST_DATABASE_URL as TEST_DB } from "../src/test/test-db-url.ts";
-import { UNCOMMITTED_NOTE } from "../src/dashboard/views/components/wiki-gardener-batch.ts";
+import { uncommittedNote } from "../src/wiki/core/write-answer.ts";
 
 const PORT = e2ePort("gardener-batch");
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -381,11 +381,11 @@ test("a single Approve whose commit did not land warns on its card, through a re
   const card = page.locator(`.gard-card[data-id="${ids.uc1}"]`);
   await card.locator('[data-action="approve"]').click();
   await expect.poll(() => statusOf("uc1")).toBe("applied");
-  await expect(card.locator(".gard-outcome")).toHaveText(UNCOMMITTED_NOTE);
+  await expect(card.locator(".gard-outcome")).toHaveText(uncommittedNote({ uncommitted: true })!);
   await expect(card.locator(".gard-outcome")).toHaveClass(/\berr\b/);
   // Another render of the list keeps the note: it lives in `cardNotes`, not on the element.
   await page.locator('#gardFilters .gard-filter[data-status="applied"]').click();
-  await expect(card.locator(".gard-outcome")).toHaveText(UNCOMMITTED_NOTE);
+  await expect(card.locator(".gard-outcome")).toHaveText(uncommittedNote({ uncommitted: true })!);
   await page.unroute("**/api/wiki/proposals/*/approve*");
 });
 
@@ -403,7 +403,7 @@ test("a batch card answering 409 with an uncommitted commit shows both, stops th
   const note = head(page, "ai").locator(".gard-batch-note");
   await expect(note).toContainText("Stopped after an error (the commit did not land): 0 of 2 approved · 1 failed");
   expect(posts).toHaveLength(1);
-  await expect(page.locator(`.gard-card[data-id="${posts[0]}"] .gard-outcome`)).toHaveText(`proposal state changed during apply. ${UNCOMMITTED_NOTE}`);
+  await expect(page.locator(`.gard-card[data-id="${posts[0]}"] .gard-outcome`)).toHaveText(`proposal state changed during apply. ${uncommittedNote({ uncommitted: true })!}`);
   await page.unroute("**/api/wiki/proposals/*/approve*");
 });
 
@@ -419,7 +419,7 @@ test("a batch card applied with an uncommitted commit warns, stops the batch and
   await expect(note).toContainText("Stopped after an error (the commit did not land): 1 of 2 approved");
   await expect(note).not.toContainText("failed");
   expect(posts).toHaveLength(1);
-  await expect(page.locator(`.gard-card[data-id="${posts[0]}"] .gard-outcome`)).toHaveText(UNCOMMITTED_NOTE);
+  await expect(page.locator(`.gard-card[data-id="${posts[0]}"] .gard-outcome`)).toHaveText(uncommittedNote({ uncommitted: true })!);
   await page.unroute("**/api/wiki/proposals/*/approve*");
 });
 

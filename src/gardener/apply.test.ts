@@ -14,6 +14,7 @@ import {
   groupCommitMessageFor,
   updateBaseDrift,
   settleWrittenGroupRows,
+  GroupGitWaitsError,
   type ApplyDeps,
   type PageHashes,
 } from "./apply.ts";
@@ -566,7 +567,7 @@ describe("applyWikiProposal", () => {
           calls.push({ rel: TARGET, after, disk: await onDisk(TARGET) });
           return own();
         },
-        linked: async (rel, before, after) => void calls.push({ rel, before, after, disk: await onDisk(rel) }),
+        linked: async (rel, before, after) => calls.push({ rel, before, after, disk: await onDisk(rel) }) > 0,
       };
       return { calls, pageHashes };
     }
@@ -599,6 +600,24 @@ describe("applyWikiProposal", () => {
         expect(res).toMatchObject({ outcome: "error", reason: expect.stringContaining("hash could not be recorded") });
         expect([await onDisk(TARGET), await onDisk(RAG), await onDisk("log.md")]).toEqual([null, ragBefore, null]);
       }
+    });
+
+    test("a related page saved after it was read keeps that save, and no hash is recorded for the text not written", async () => {
+      await seedRelated(RAG, "RAG");
+      const { calls, pageHashes } = recorder();
+      const d = deps({ pageHashes });
+      let saved = false;
+      const readFile = async (abs: string) => {
+        const text = await d.readFile(abs);
+        if (abs.endsWith(RAG) && !saved) {
+          saved = true;
+          await writeFile(abs, "theirs\n");
+        }
+        return text;
+      };
+      expect((await applyWikiProposal(marked(), { ...d, readFile })).outcome).toBe("applied");
+      expect(await onDisk(RAG)).toBe("theirs\n");
+      expect(calls.map((c) => c.rel)).toEqual([TARGET]);
     });
 
     test("a re-run over a page already written saves its hash again", async () => {
@@ -987,6 +1006,38 @@ describe("applyWikiProposalGroup", () => {
     expect(order.filter((o) => o === "other-writer")).toHaveLength(1);
     expect(await readFile(path.join(wikiDir, PAGE_A), "utf8")).toContain("series: prov");
     expect(await readFile(path.join(wikiDir, PAGE_B), "utf8")).toContain("series: prov");
+  });
+
+  test("a wiki whose git waits for a person: the group stops before any page is written", async () => {
+    const rows = [lintRow("r1", PAGE_A, pageBody("A")), lintRow("r2", PAGE_B, pageBody("B"))];
+    const committed: string[][] = [];
+    const res = await applyWikiProposalGroup(rows, deps({ gitBlock: async () => "waits", commit: async (paths) => void committed.push(paths) }));
+    expect(res.stoppedAt).toEqual({ id: "r1", targetPath: PAGE_A, outcome: { outcome: "collision", reason: "waits", git: true } });
+    expect(res.results).toHaveLength(1);
+    expect(await readFile(path.join(wikiDir, PAGE_A), "utf8")).toBe(pageBody("A"));
+    expect(committed).toEqual([]);
+  });
+
+  // Group Dismiss and the self-heal over pages that are not their drafts now.
+  test.each([
+    ["every row a draft whose text git has never held", ["draft", "draft"], [], "settled nothing", 0],
+    ["one row `approved`: an Accept may have written it", ["draft", "approved"], [], "refused", 1],
+    ["a `draft` row whose text git holds: written, then put back", ["draft", "draft"], [PAGE_B], "refused", 1],
+    ["a `draft` row whose page is its text, which git has never held", ["draft", "draft"], [], "refused", 1],
+  ])("a group settle asks what git waits for only when a page may have been written: %s", async (name, statuses, held, want, times) => {
+    const rows = [PAGE_A, PAGE_B].map((p, i) => ({ ...lintRow(`r${i}`, p, pageBody(p)), status: statuses[i] as WikiProposal["status"] }));
+    if (name.includes("page is its text")) await writeFile(path.join(wikiDir, PAGE_B), rows[1]!.draft);
+    let asked = 0;
+    const settle = settleWrittenGroupRows(
+      rows,
+      deps({
+        gitBlock: async () => (asked++, "waits"),
+        inGit: async (relPath, text) => held.includes(relPath) && text === rows.find((r) => r.targetPath === relPath)!.draft,
+      }),
+      async () => true,
+    );
+    const got = await settle.then((r) => (r.length === 0 ? "settled nothing" : "settled"), (err) => (err instanceof GroupGitWaitsError && err.message === "waits" ? "refused" : String(err)));
+    expect({ got, asked }).toEqual({ got: want, asked: times });
   });
 
   test("an UNREADABLE log.md is left intact by the group entry (finding 21)", async () => {

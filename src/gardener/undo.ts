@@ -13,7 +13,7 @@ import type { AutoUndo, WikiProposal } from "../db/wiki-proposals.ts";
 import { getLog } from "../logging.ts";
 import { sha256, todayOslo } from "../utils/date-hash.ts";
 import { committedPageWithHash, type CommitWikiResult } from "../wiki/commit.ts";
-import { runWikiWriteLocked } from "../wiki/queue.ts";
+import { runWikiWriteExclusive, runWikiWriteLocked } from "../wiki/queue.ts";
 import { splitFrontmatter } from "../wiki/page-text.ts";
 import { isReadonlyWikiRoot, isWikiReadonly, wikiReadonlyRootReason } from "../wiki/readonly.ts";
 import { postCollectionUpdate } from "../wiki/reindex.ts";
@@ -38,11 +38,11 @@ const REINDEX_RETRY_MS = 60_000;
 const BEGUN = ". An undo has already begun, so some links to the page may be gone";
 
 export interface UndoDeps {
-  apply: Pick<ApplyDeps, "wikiDir" | "now" | "readFile" | "writeFile" | "refreshIndex" | "commit" | "hasUncommittedChanges" | "reindexCollections">;
+  apply: Pick<ApplyDeps, "wikiDir" | "now" | "readFile" | "writeFile" | "refreshIndex" | "commit" | "hasUncommittedChanges" | "gitBlock" | "reindexCollections">;
   getRow: (id: string) => Promise<WikiProposal | null>;
   saveUndo: (id: string, undo: AutoUndo) => Promise<boolean>;
   finishUndo: (id: string, finishedAt: number) => Promise<boolean>;
-  addLinkedPageHash: (scope: string, relPath: string, before: string, after: string) => Promise<void>;
+  addLinkedPageHash: (scope: string, relPath: string, before: string, after: string) => Promise<unknown>;
   removeFile?: (absPath: string) => Promise<void>;
   freshIndex?: () => Promise<WikiIndex | null>;
   reindex?: (collection: string) => void;
@@ -56,14 +56,17 @@ export type UndoOutcome =
   | { outcome: "readonly" | "not-auto" | "too-old" | "gone" | "edited"; reason: string; commit?: CommitWikiResult }
   /** What undo would leave behind is not certain, so a person does it. */
   | { outcome: "by-hand"; reason: string; pages: string[] }
-  /** Someone's uncommitted changes would go into undo's commit. */
-  | { outcome: "busy"; reason: string; pages: string[] };
+  /** Someone's uncommitted changes would go into undo's commit. `git`: none, but
+   *  the wiki's git waits for a person, and no wait of ours ends that. */
+  | { outcome: "busy"; reason: string; pages: string[]; git?: true };
 
 type Section =
   | Exclude<UndoOutcome, { outcome: "undone" }>
   | { outcome: "removed" | "kept"; target: string; pages: string[]; changed: string[] };
 
 type Refusal = Exclude<UndoOutcome, { outcome: "undone" | "busy" }>;
+/** `busy` with `git: true`. */
+type GitBusy = Extract<UndoOutcome, { outcome: "busy" }>;
 
 /** Why this row cannot be undone, before the wiki is read. Null when it can. */
 export function undoRefusal(row: WikiProposal, now: number): Refusal | null {
@@ -91,7 +94,7 @@ export async function undoAutoAdd(id: string, deps: UndoDeps): Promise<UndoOutco
   let result: Section;
   for (let i = 1; ; i++) {
     result = await runWikiWriteLocked(wikiDir, "gardener-undo", () => undoInner(id, deps));
-    if (result.outcome !== "busy" || i === BUSY_TRIES) break;
+    if (result.outcome !== "busy" || result.git || i === BUSY_TRIES) break;
     // Outside the section: the commit it waits for can need the write queue.
     await sleep(BUSY_WAIT_MS);
   }
@@ -116,7 +119,7 @@ export async function undoAutoAdd(id: string, deps: UndoDeps): Promise<UndoOutco
 export type UndoPreview =
   /** `pages` are the ones a link would be taken out of; `index` says it of `index.md`.
    *  `exists`: the page itself is still there. */
-  { outcome: "ready"; pages: string[]; index: boolean; exists: boolean } | Refusal;
+  { outcome: "ready"; pages: string[]; index: boolean; exists: boolean } | Refusal | GitBusy;
 
 /** What undo would do now, for the confirm step. Writes nothing, and leaves
  *  uncommitted changes to undo itself, which waits for muninn's own commit. */
@@ -124,20 +127,23 @@ export async function previewUndo(row: WikiProposal, deps: Pick<UndoDeps, "apply
   const { wikiDir } = deps.apply;
   if (isWikiReadonly()) return { outcome: "readonly", reason: "This instance does not write to wikis" };
   if (isReadonlyWikiRoot(wikiDir)) return { outcome: "readonly", reason: wikiReadonlyRootReason(wikiDir) };
-  const looked = await lookAt(row, deps);
+  // A «yes» can be the sync loop's own rebase, which holds the write queue: ask again there.
+  const ask = deps.apply.gitBlock;
+  const gitBlock = async () => ((await ask?.()) ? runWikiWriteExclusive(wikiDir, ask!) : null);
+  const looked = await lookAt(row, { ...deps, apply: { ...deps.apply, gitBlock } });
   if (!("edits" in looked)) return looked;
   const edited = looked.edits.map((e) => e.rel);
   return { outcome: "ready", pages: edited.filter((p) => p !== INDEX_FILE), index: edited.includes(INDEX_FILE), exists: looked.page !== null };
 }
 
-/** Every check that writes nothing: the row, the page and the links to it.
+/** Every check that writes nothing: the row, git, the page and the links to it.
  *  `pageRead` runs once the page is known to be there, before the refusals
  *  that come from its text or its links. */
 async function lookAt(
   row: WikiProposal,
   deps: Pick<UndoDeps, "apply" | "freshIndex">,
   pageRead?: () => Promise<void>,
-): Promise<{ page: string | null; edits: Edit[] } | Refusal> {
+): Promise<{ page: string | null; edits: Edit[] } | Refusal | GitBusy> {
   const { wikiDir, now, readFile } = deps.apply;
   const abs = (rel: string) => path.join(wikiDir, rel);
   const refusal = undoRefusal(row, now());
@@ -150,6 +156,10 @@ async function lookAt(
   }
 
   const refuse = <R extends { reason: string }>(r: R): R => (auto.undo ? { ...r, reason: r.reason + BEGUN } : r);
+
+  // Before the page is read: a paused rebase has perhaps not put it back yet.
+  const gitBlock = await deps.apply.gitBlock?.();
+  if (gitBlock) return refuse({ outcome: "busy" as const, reason: gitBlock, pages: [], git: true as const });
 
   const page = await readFile(abs(target));
   const absent = page === null && (await isAbsent(abs(target)));
