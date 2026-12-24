@@ -16,6 +16,7 @@ import path from "node:path";
 import { Window } from "happy-dom";
 import { Hono } from "hono";
 import type { Config } from "../../../config.ts";
+import { getDb } from "../../../db/client.ts";
 import { listWikiAnswerHistory } from "../../../db/wiki-answers.ts";
 import { setupTestDb } from "../../../test/setup-db.ts";
 import { testTempDir } from "../../../test/temp-dir.ts";
@@ -84,6 +85,26 @@ const note = (id: string) => row(id)!.querySelector<HTMLTextAreaElement>("[data-
 const act = (id: string, name: string) => row(id)!.querySelector<HTMLButtonElement>(`[data-wi-act="${name}"]`)!;
 const pick = (id: string, letter: string) => row(id)!.querySelector<HTMLButtonElement>(`[data-wi-choice="${letter}"]`)!;
 const msg = (id: string) => row(id)?.querySelector(".wiki-wi-msg")?.textContent ?? "";
+/** The text a row shows because no field and no answer holds it. */
+const unsent = (id: string) => row(id)?.querySelector(".wiki-wi-unsent .wiki-wi-quote")?.textContent ?? null;
+const reads = (route: string) => calls.filter((c) => c.startsWith(`GET ${route}`)).length;
+const INBOX = "/api/wiki/decision-inbox?";
+const STATUS = "/api/wiki/status?";
+/** The wait between two reads after a lost reply, short while `run` runs. */
+async function shortWaits(run: () => Promise<void>): Promise<void> {
+  const real = globalThis.setTimeout;
+  globalThis.setTimeout = ((fn: () => void, ms?: number) => real(fn, ms === 5_000 ? 20 : ms)) as never;
+  try {
+    await run();
+  } finally {
+    globalThis.setTimeout = real;
+  }
+}
+/** The write is saved and its reply lost; the next `down` reads of `route` fail. */
+function lose(route: string, down: () => boolean): void {
+  onReply = (_url, method, res) => (method === "POST" ? new Response("", { status: 502 }) : res);
+  onSend = (url, method) => (method === "GET" && url.startsWith(route) && down() ? new Response("", { status: 502 }) : null);
+}
 const posts = (route: string) => calls.filter((c) => c.startsWith(`POST ${route}`)).length;
 
 async function open(id: string): Promise<void> {
@@ -175,8 +196,9 @@ beforeEach(async () => {
   cards.mountStartCards();
   card().querySelector<HTMLElement>("#wikiWorkTab-overview")?.click();
   await until("the inbox loads", () => !!row("O1") && !!row("P1"));
-  // The database is empty again: every card is back in its first lane.
-  inbox.reloadInbox();
+  // The database is empty again: every card is back in its first lane. Another wiki's inbox between drops the last test's notes.
+  inbox.loadInbox("/api/wiki/decision-inbox?wiki=another");
+  inbox.loadInbox(`/api/wiki/decision-inbox?wiki=${WIKI}`);
   await until("no card is answered", () => !card().querySelector('[data-wi-lane="close"] [data-wi-key]'));
   await settle();
   calls.length = 0;
@@ -279,22 +301,156 @@ describe("a reply that is lost", () => {
     expect(await stored("O4")).toEqual([]);
   });
 
-  test("muninn restarts during the save: the read is tried again until it answers", async () => {
-    const real = globalThis.setTimeout;
-    // The wait between two reads, short.
-    globalThis.setTimeout = ((fn: () => void, ms?: number) => real(fn, ms === 5_000 ? 20 : ms)) as never;
-    try {
+  test("muninn restarts during the save: the read is tried again until it answers", () =>
+    shortWaits(async () => {
       let down = 3;
-      onReply = (_url, method, res) => (method === "POST" ? new Response("", { status: 502 }) : res);
-      onSend = (url, method) => (method === "GET" && url.startsWith("/api/wiki/decision-inbox") && down-- > 0 ? new Response("", { status: 502 }) : null);
+      lose(INBOX, () => down-- > 0);
       await open("O4");
       act("O4", "take").click();
       await until("O4 is settled", () => msg("O4") === "Your answer to O4 was saved.");
       expect(down).toBe(-1);
-    } finally {
-      globalThis.setTimeout = real;
+    }));
+
+  test("a note that was saved as sent is dropped, so the card offers an empty field when the answer is gone", async () => {
+    lose(INBOX, () => false);
+    for (const [id, typed, sent] of [["O3", "Kept.", "Kept."], ["P1", "My own mix: Spade\nAnd a rake.", "And a rake."]] as const) {
+      await open(id);
+      type(id, typed);
+      act(id, "take").click();
+      await until(`${id} is settled`, () => msg(id) === `Your answer to ${id} was saved.`);
+      expect((await stored(id)).map((v) => v[1])).toEqual([sent]);
+      expect(unsent(id)).toBeNull();
+    }
+    await getDb()`DELETE FROM wiki_answers`;
+    inbox.reloadInbox();
+    await until("the fields are back", () => !!row("O3")?.closest('[data-wi-lane="default"]') && !!row("P1")?.closest('[data-wi-lane="default"]'));
+    for (const id of ["O3", "P1"]) {
+      await open(id);
+      expect(note(id).value).toBe("");
     }
   });
+
+  test("text typed after the reply was lost is not dropped with the note that was saved", async () => {
+    let hold!: () => void;
+    const held = new Promise<void>((r) => (hold = r));
+    onReply = async (url, method, res) => {
+      if (method === "POST") return new Response("", { status: 502 });
+      if (url.startsWith(INBOX)) await held;
+      return res;
+    };
+    await open("O1");
+    type("O1", "Kept.");
+    act("O1", "take").click();
+    await until("O1 says something", () => msg("O1") !== "");
+    type("O1", "Kept. And a second thought.");
+    hold();
+    await until("O1 is settled", () => msg("O1") === "Your answer to O1 was saved.");
+    expect(await stored("O1")).toEqual([["A", "Kept."]]);
+    expect(unsent("O1")).toBe("Kept. And a second thought.");
+    expect(row("O1")!.querySelector(".wiki-wi-unsent")!.textContent).toContain("This text has not been saved.");
+  });
+
+  for (const [what, other, says] of [
+    ["another choice with the same text", { choice: "B", body: "Only for now." }, "B"],
+    ["the same choice with another text", { choice: "A", body: "From the other tab." }, "A, with another text"],
+    ["a text", { choice: null, body: "Neither." }, "a text"],
+  ] as const) {
+    test(`the card already had ${what} from the reader and the refusal was lost: not «saved», and the note stays`, async () => {
+      const res = await app.request("/api/wiki/answers", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ wiki: WIKI, relPath: REL, questionId: "O5", ...other }) });
+      expect(res.status).toBe(201);
+      let refused = 0;
+      onReply = (_url, method, r) => {
+        if (method !== "POST") return r;
+        refused = r.status;
+        return new Response("", { status: 502 });
+      };
+      await open("O5");
+      type("O5", "Only for now.");
+      act("O5", "take").click();
+      await until("O5 is settled", () => msg("O5").startsWith(`O5 holds a different answer from you (${says}) than the one you sent`));
+      expect(refused).toBe(409);
+      expect(unsent("O5")).toBe("Only for now.");
+      expect(await stored("O5")).toEqual([[other.choice, other.body]]);
+    });
+  }
+
+  const respondBox = () => card().querySelector("#wikiRsBatchBox")?.textContent ?? "";
+  async function sendBatch(): Promise<void> {
+    card().querySelector<HTMLElement>("#wikiWorkTab-respond")!.click();
+    await until("the batch is offered", () => !!card().querySelector('[data-rs-batch="open"]'));
+    card().querySelector<HTMLElement>('[data-rs-batch="open"]')!.click();
+    card().querySelector<HTMLElement>('[data-rs-batch="send"]')!.click();
+  }
+
+  test("a lost reply in the batch: read again until a read answers, and the box and the row say what was saved", () =>
+    shortWaits(async () => {
+      let down = 3;
+      lose(INBOX, () => down-- > 0);
+      await sendBatch();
+      await until("the batch stops", () => /1 unknown/.test(respondBox()));
+      const first = (await listWikiAnswerHistory(WIKI)).map((v) => v.questionId!)[0]!;
+      await until("the box settles", () => respondBox().includes(`Your answer to ${first} was saved.`));
+      expect(respondBox()).toContain("1 answered, 0 not answered, 6 not sent.");
+      expect(respondBox()).not.toContain("may or may not");
+      expect(down).toBe(-1);
+      expect(posts("/api/wiki/answers")).toBe(1);
+      card().querySelector<HTMLElement>("#wikiWorkTab-overview")!.click();
+      expect(msg(first)).toBe(`Your answer to ${first} was saved.`);
+    }));
+
+  test("a lost reply in the batch, the tab left before it came: still read again until it settles", () =>
+    shortWaits(async () => {
+      let down = 2;
+      lose(INBOX, () => down-- > 0);
+      await sendBatch();
+      card().querySelector<HTMLElement>("#wikiWorkTab-overview")!.click();
+      await until("a row settles", () => /Your answer to \w+ was saved\./.test(card().textContent ?? ""));
+      expect(down).toBe(-1);
+    }));
+
+  test("a lost reply in the batch, the card gone from the page before it came: read for at once, and settled when the card is back", async () => {
+    let lost!: () => void;
+    const held = new Promise<void>((r) => (lost = r));
+    onReply = async (_url, method, res) => {
+      if (method !== "POST") return res;
+      await held;
+      return new Response("", { status: 502 });
+    };
+    await sendBatch();
+    await until("the first is sent", () => posts("/api/wiki/answers") === 1);
+    calls.length = 0;
+    mapGone = true;
+    cards.refreshWorkCardFromListing();
+    lost();
+    await until("it is read for", () => reads(INBOX) === 1);
+    mapGone = false;
+    cards.refreshWorkCardFromListing();
+    const first = (await listWikiAnswerHistory(WIKI)).map((v) => v.questionId!)[0]!;
+    card().querySelector<HTMLElement>("#wikiWorkTab-overview")?.click();
+    await until("the row settles", () => msg(first) === `Your answer to ${first} was saved.`);
+  });
+
+  test("no read answers: the row and the batch say so and name the control, and that control settles both", () =>
+    shortWaits(async () => {
+      let down = true;
+      lose(INBOX, () => down);
+      calls.length = 0;
+      await sendBatch();
+      await until("the box gives up", () => respondBox().includes("could not be read"));
+      expect(reads(INBOX)).toBe(6);
+      const first = (await listWikiAnswerHistory(WIKI)).map((v) => v.questionId!)[0]!;
+      const said = `The reply was lost and the inbox could not be read: whether your answer to ${first} was saved is not known. ↻ on the Respond tab reads it again.`;
+      expect(respondBox()).toContain(said);
+      expect(respondBox()).toContain("1 unknown (may have been saved)");
+      card().querySelector<HTMLElement>("#wikiWorkTab-overview")!.click();
+      expect(msg(first)).toBe(said);
+      down = false;
+      card().querySelector<HTMLElement>("#wikiWorkTab-respond")!.click();
+      card().querySelector<HTMLElement>("#wikiRespondReload")!.click();
+      await until("the box settles", () => respondBox().includes(`Your answer to ${first} was saved.`));
+      card().querySelector<HTMLElement>("#wikiWorkTab-overview")!.click();
+      expect(msg(first)).toBe(`Your answer to ${first} was saved.`);
+    }));
 
   test("muninn's own refusal reads as before: not saved, with its words", async () => {
     onSend = (_url, method) => (method === "POST" ? json({ error: "WIKI_ANSWER_OWNER is not set", code: "owner_unset" }, 503) : null);
@@ -336,6 +492,40 @@ describe("a reply that is lost", () => {
     await until("the row says unknown again", () => /may or may not have been saved/.test(statusRow()?.textContent ?? ""));
     card().querySelector<HTMLElement>("#wikiWorkTab-overview")!.click();
   });
+});
+
+describe("the Status tab after a lost reply, while muninn restarts", () => {
+  const statusRow = () => card().querySelector<HTMLElement>(`[data-st-row="${PLAN}"]`)!;
+  async function write(down: () => boolean): Promise<void> {
+    card().querySelector<HTMLElement>("#wikiWorkTab-status")!.click();
+    await until("the row can be written", () => statusRow()?.querySelector<HTMLButtonElement>("[data-st-still]")?.disabled === false);
+    lose(STATUS, down);
+    calls.length = 0;
+    statusRow().querySelector<HTMLElement>("[data-st-still]")!.click();
+    await until("the row says unknown", () => /may or may not have been saved/.test(statusRow().textContent ?? ""));
+  }
+  const settled = () => /Read again: the page says in-flight/.test(statusRow().textContent ?? "");
+
+  test("the pages are read again until a read answers", () =>
+    shortWaits(async () => {
+      let down = 3;
+      await write(() => down-- > 0);
+      await until("the row settles", settled);
+      expect(reads(STATUS)).toBe(4);
+    }));
+
+  test("no read answers: the row says so and names ↻, and ↻ settles it", () =>
+    shortWaits(async () => {
+      let down = true;
+      await write(() => down);
+      await until("the row gives up", () => /could not be read/.test(statusRow().textContent ?? ""));
+      expect(reads(STATUS)).toBe(6);
+      expect(statusRow().textContent).toContain("The reply was lost and the pages could not be read: whether this one was saved is not known. ↻ reads them again.");
+      expect(statusRow().textContent).not.toContain("Reading the pages again");
+      down = false;
+      card().querySelector<HTMLElement>("#wikiStatusReload")!.click();
+      await until("the row settles", settled);
+    }));
 });
 
 describe("a repaint keeps the reader in the field", () => {

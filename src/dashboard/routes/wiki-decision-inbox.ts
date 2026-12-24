@@ -67,6 +67,8 @@ export interface InboxCard {
   /** The viewer has a live answer, by the key `POST /api/wiki/answers` holds one
    *  live answer to (`authorKeyOf`), so an inbox answer would 409. */
   viewerAnswered: boolean;
+  /** That answer as stored, uncut: a client whose reply was lost compares it with what it sent. */
+  viewerAnswer?: { choice: string | null; body: string };
   lane: InboxLane;
   /** sha256 of the card's `hashInput`, as `/api/wiki/page` renders it
    *  (`data-question-hash`): an inbox answer sends it, and the answer route
@@ -155,8 +157,9 @@ export async function readDecisionInbox(entry: WikiRegistryEntry, deps: Decision
   const answers = await deps.answers(entry.name);
   const viewerKey = viewer ? authorKeyOf(viewer) : null;
   const redacted = new Set(answers.filter((v) => v.redactedAt !== null).map((v) => v.answerId));
-  const viewerHas = (relPath: string, id: string) =>
-    viewerKey !== null && answers.some((v) => v.relPath === relPath && v.questionId === id && !redacted.has(v.answerId) && authorKeyOf(v.author) === viewerKey);
+  // `listWikiAnswerHistory` is oldest first: the last one is the live version.
+  const viewerAnswer = (relPath: string, id: string) =>
+    answers.findLast((v) => viewerKey !== null && v.relPath === relPath && v.questionId === id && !redacted.has(v.answerId) && authorKeyOf(v.author) === viewerKey) ?? null;
   const ctx = {
     git: deps.git,
     // `repos: []` below: nothing asks for a code repo.
@@ -174,6 +177,7 @@ export async function readDecisionInbox(entry: WikiRegistryEntry, deps: Decision
     const hint = read.hints.find((h) => h.id === ref.id) ?? null;
     // An open card is never a duplicated id, so the first block is the one the route hashes.
     const question = read.page.questions.find((x) => x.id === ref.id)!;
+    const mine = viewerAnswer(ref.relPath, ref.id);
     const packageRows = rowsByPage.get(ref.relPath)?.get(ref.id);
     cards.push({
       relPath: ref.relPath,
@@ -189,7 +193,8 @@ export async function readDecisionInbox(entry: WikiRegistryEntry, deps: Decision
       laneSince: card.waitingLanes.find((l) => l.since)?.since ?? null,
       answers: card.answers,
       hint: hint ? { decision: hint.decision, decisionText: itemText(hint.decision), namedBy: hint.namedBy, word: hint.word, ownItem: itemText(ref.id) } : null,
-      viewerAnswered: viewerHas(ref.relPath, ref.id),
+      viewerAnswered: mine !== null,
+      ...(mine ? { viewerAnswer: { choice: mine.choice, body: mine.body } } : {}),
       lane: inboxLane({ wiki: entry.name, answers: card.answers, hinted: hint !== null, ownerAsked: card.ownerAsked }),
       questionHash: sha256(question.hashInput),
     });

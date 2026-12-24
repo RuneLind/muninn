@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import type { DecisionInboxBody, InboxCard } from "../../routes/wiki-decision-inbox.ts";
 import type { TriageStatusBody } from "../../routes/wiki-decision-triage-status.ts";
 import { TRIAGE_CHECKED_3_CARDS } from "../../../../e2e/triage-patterns.ts";
-import { handleInboxClick, inboxHtml, initInbox, loadInbox } from "./wiki-work-inbox.ts";
+import { handleInboxClick, inboxHtml, initInbox, loadInbox, lostAnswers, reloadInbox } from "./wiki-work-inbox.ts";
 
 // The module's state is shared with the start-cards suites in one `bun test` process:
 // drop the repaint they wired, and give a late paint of theirs no card to write into.
@@ -178,6 +178,95 @@ test.each([
   await tick();
   expect(html()).toContain("the wiki is busy");
   expect(html()).not.toContain("may or may not");
+});
+
+test.each([["a later read settles it", false], ["a second close replaces it", true]])("a close whose reply was lost, and no read answers: it says so and names the control; %s", async (_name, again) => {
+  const c = card({ id: "O6", lane: "close", answers: [{ author: "R", choice: "A", body: "", at: "2026-11-02T10:00:00Z", questionChanged: false }] });
+  const tick = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+  const html = () => inboxHtml((rel) => `/wiki?relPath=${rel}`, Date.now());
+  await load({ wiki: "w", cards: [c] });
+  const preview = { ok: true, preview: true, lines: ["- x"], warnings: [], baseHash: "b", rulingHash: "r", decision: "D3" };
+  globalThis.fetch = (async () => ({ ok: true, status: 200, json: async () => preview })) as unknown as typeof fetch;
+  click("row", "plans/a.mdx#O6");
+  click("preview", "plans/a.mdx#O6");
+  await tick();
+  const realTimeout = globalThis.setTimeout;
+  const waits: (() => void)[] = [];
+  globalThis.setTimeout = ((fn: () => void) => waits.push(fn)) as never;
+  try {
+    globalThis.fetch = (async () => ({ ok: false, status: 502, json: async () => null })) as unknown as typeof fetch;
+    click("close", "plans/a.mdx#O6");
+    await tick();
+    for (let n = 0; n < 5; n++) {
+      expect(html()).toContain("O6 may or may not have been closed. Reading the inbox again…");
+      waits.shift()!();
+      await tick();
+    }
+    expect(waits).toEqual([]);
+  } finally {
+    globalThis.setTimeout = realTimeout;
+  }
+  expect(html()).toContain("The reply was lost and the inbox could not be read: whether O6 was closed is not known. ↻ on the Respond tab reads it again.");
+  expect(html()).not.toContain("Reading the inbox again");
+  if (!again) {
+    globalThis.fetch = (async () => ({ ok: true, status: 200, json: async () => ({ wiki: "w", cards: [] }) })) as unknown as typeof fetch;
+    reloadInbox();
+    await tick();
+    expect(html()).toContain("Closed O6.");
+    expect(html()).not.toContain("could not be read");
+    return;
+  }
+  // The second close's own words stand: the first one no longer waits for a read.
+  globalThis.fetch = (async () => ({ ok: true, status: 200, json: async () => preview })) as unknown as typeof fetch;
+  click("preview", "plans/a.mdx#O6");
+  await tick();
+  globalThis.fetch = (async (url: string) => ({ ok: true, status: 200, json: async () => (url.endsWith("/close") ? { ok: true, decision: "D3" } : { wiki: "w", cards: [] }) })) as unknown as typeof fetch;
+  click("close", "plans/a.mdx#O6");
+  await tick();
+  expect(html()).toContain("Closed O6 (D3).");
+});
+
+test("a batch answer whose reply was lost: what each later read or answer makes of it", async () => {
+  const tick = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+  const o1 = card({ id: "O1", lane: "default", choices: ["A", "B"], recommendation: "A" });
+  const serve = (status: number, cards: InboxCard[] = []) => {
+    globalThis.fetch = (async (url: string) => ({ ok: status === 200 && !url.includes("answers"), status, json: async () => (status === 200 ? { wiki: "w", cards } : null) })) as unknown as typeof fetch;
+  };
+  const realTimeout = globalThis.setTimeout;
+  const waits: (() => void)[] = [];
+  globalThis.setTimeout = ((fn: () => void) => waits.push(fn)) as never;
+  try {
+    const lose = async (then: () => void, body = "") => {
+      await load({ wiki: "w", cards: [o1] });
+      then();
+      const said = lostAnswers()(o1, { choice: "A", body });
+      await tick();
+      return said;
+    };
+    const READING = { kind: "unknown", text: "The reply was lost: your answer to O1 may or may not have been saved. Reading the inbox again…" };
+    // A 404 says nothing about the answer: read again.
+    let said = await lose(() => serve(404));
+    expect(said()).toEqual(READING as never);
+    serve(200, [{ ...o1, lane: "close", viewerAnswered: true, viewerAnswer: { choice: "A", body: "" } }]);
+    waits.shift()!();
+    await tick();
+    expect(said()).toEqual({ kind: "answered", text: "Your answer to O1 was saved." });
+
+    said = await lose(() => serve(200, [{ ...o1, viewerAnswered: true, viewerAnswer: { choice: "A", body: "" } }]), " \n");
+    expect(said().kind).toBe("answered");
+    said = await lose(() => serve(200, [o1]));
+    expect(said()).toEqual({ kind: "failed", text: "The inbox shows no answer from you on O1: answer again." });
+    said = await lose(() => serve(200, []));
+    expect(said()).toEqual({ kind: "unknown", text: "O1 has left the inbox: its page shows whether your answer was saved." });
+
+    // Answered again on its row before any read answered.
+    said = await lose(() => serve(502));
+    click("row", "plans/a.mdx#O1");
+    click("take", "plans/a.mdx#O1");
+    expect(said()).toEqual({ kind: "unknown", text: "The reply was lost, and you have answered O1 again since." });
+  } finally {
+    globalThis.setTimeout = realTimeout;
+  }
 });
 
 const STRUCTURED = {

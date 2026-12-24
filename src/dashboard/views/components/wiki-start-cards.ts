@@ -47,7 +47,7 @@ import {
 import type { WorkMapChecksBody } from "../../../wiki/work-map/gh-check.ts";
 import type { AnyWorkMap } from "../../../wiki/work-map/join.ts";
 import { declarationKey, isThemeMap } from "../../../wiki/work-map/join.ts";
-import { handleInboxClick, inboxCardKept, inboxForRespond, inboxHtml, inboxNotes, initInbox, loadInbox, reloadInbox } from "./wiki-work-inbox.ts";
+import { handleInboxClick, inboxCardKept, inboxForRespond, inboxHtml, inboxNotes, initInbox, loadInbox, lostAnswers, reloadInbox, type LostAnswer } from "./wiki-work-inbox.ts";
 import type { InboxCard } from "../../routes/wiki-decision-inbox.ts";
 import { joinWorkMap, type JoinedWorkMap } from "../../../wiki/work-map/join.ts";
 import type { WorkMap } from "../../../wiki/work-map/schema.ts";
@@ -57,7 +57,7 @@ import { buildRespondQueue, defaultBatch, factDay, needsWithJoinedWaits, type Re
 import { respondTabHtml, type BatchView, type RespondTabInput } from "./wiki-respond-tab.ts";
 import { BATCH_ANSWER_TIMEOUT_MS, postInboxAnswer, runDefaultBatch } from "./wiki-inbox-answer.ts";
 import { askBootLine, bootLineChanged, bootLineKey, currentBootLine, placeBootLine } from "./wiki-boot-line.ts";
-import { LOST_REPLY_READS, LOST_REPLY_WAIT_MS, readWriteReply } from "./write-reply.ts";
+import { LostReplyReads, readWriteReply } from "./write-reply.ts";
 import { decideSourcesRefresh, type SourcesTrigger } from "./sources-refresh.ts";
 import { INITIAL_SLOT, isCardKind, nextSlot, slotLive, slotView, type SlotEvent, type SlotState } from "./wiki-start-slot.ts";
 import type { SourcesBody } from "../../../wiki/sources/entries.ts";
@@ -1465,6 +1465,8 @@ function setWorkTab(tab: WorkTab): void {
 /** Items whose score breakdown is open, by queue key. */
 const respondOpen = new Set<string>();
 let respondBatch: BatchView = { phase: "idle" };
+/** What became of the answer whose reply the batch lost, as the inbox knows it at each paint. */
+let batchLost: LostAnswer | null = null;
 /** Counts three of the card's changes that put another control under the pointer: the batch's steps, a Respond Done
  *  and an Overview ✓ that removes its row. Not counted yet: a «+N more» that a link replaces. `batchSeqStep` is the
  *  count at the current click sequence's first press. */
@@ -1554,9 +1556,13 @@ function respondHtml(pages: readonly CardPage[], now: number): string {
   );
 }
 
-/** The confirm step leaves out a card with an unsent note, read at each paint: the note can be typed or cleared
- *  on Overview while the step is open. */
+/** The batch as it reads at this paint. The confirm step leaves out a card with an unsent note, which can be typed
+ *  or cleared on Overview while the step is open; a lost reply reads as the inbox has settled it. */
 function batchView(): BatchView {
+  if (respondBatch.phase === "done" && batchLost) {
+    const now = batchLost();
+    return { phase: "done", results: respondBatch.results.map((r) => (r.kind === "unknown" ? { ...r, ...now } : r)) };
+  }
   if (respondBatch.phase !== "confirm") return respondBatch;
   const hasNote = inboxNotes();
   return { phase: "confirm", cards: respondBatch.cards.filter((c) => !hasNote(c)), held: respondBatch.cards.filter(hasNote) };
@@ -1576,6 +1582,7 @@ async function sendDefaultBatch(): Promise<void> {
   if (view.phase !== "confirm" || !view.cards.length || !wiki) return;
   const cards = view.cards;
   const gen = slot.gen;
+  const lostAnswer = lostAnswers();
   // The box is keyed and focusable: each progress paint re-focuses it (`focusedCardControl`).
   toBatchStep({ phase: "sending", cards, results: [] });
   // The reader confirmed the whole list: a slot change stops the painting, not the sends.
@@ -1584,9 +1591,13 @@ async function sendDefaultBatch(): Promise<void> {
     respondBatch = { phase: "sending", cards, results: [...so] };
     paintBatchProgress();
   }, inboxNotes());
+  // A lost reply is the run's last send. The inbox settles it as one of its own, also when the reader has left the tab.
+  const lost = results.find((r) => r.kind === "unknown");
+  const said = lost ? lostAnswer(lost.card, { choice: lost.card.recommendation, body: "" }) : null;
   if (!slotLive(slot, gen)) return;
+  batchLost = said;
   toBatchStep({ phase: "done", results });
-  reloadInbox();
+  if (!lost) reloadInbox();
 }
 
 function handleRespondClick(target: Element): boolean {
@@ -1633,8 +1644,7 @@ const statusPatches = new Map<string, { after: number; patch: Partial<StatusRow>
 const statusUnsure = new Map<string, number>();
 /** Rows of those whose reply was lost: the read that settles one says what the page holds. */
 const statusLost = new Set<string>();
-/** Failed reads still tried again after a lost reply. */
-let statusRereads = 0;
+const statusReads = new LostReplyReads();
 let statusReadCtl: AbortController | null = null;
 
 function resetStatus(): void {
@@ -1646,7 +1656,6 @@ function resetStatus(): void {
   statusPatches.clear();
   statusUnsure.clear();
   statusLost.clear();
-  statusRereads = 0;
   statusReadCtl?.abort();
   statusReadCtl = null;
 }
@@ -1675,7 +1684,6 @@ function settleStatusRead(body: StatusListBody, seq: number): StatusListBody {
     const row = statusLost.delete(rel) ? body.rows.find((r) => r.relPath === rel) : undefined;
     if (row) statusRuns = { ...statusRuns, [rel]: { phase: "message", text: `Read again: the page says ${row.planStatus ?? "no status"}${row.statusDate ? `, status date ${row.statusDate}` : ""}.`, tone: "info" } };
   }
-  statusRereads = 0;
   if (!statusPatches.size) return body;
   const rows = body.rows.map((r) => {
     const p = statusPatches.get(r.relPath);
@@ -1713,8 +1721,10 @@ function loadStatus(): void {
       if (!slotLive(slot, gen) || seq !== statusSeq) return;
       statusLoading = false;
       statusList = { ...statusList, failed: true };
+      if (statusLost.size) statusReads.failed(() => slotLive(slot, gen) && seq === statusSeq && loadStatus());
+      if (statusReads.over)
+        for (const rel of statusLost) statusRuns = { ...statusRuns, [rel]: { phase: "message", text: "The reply was lost and the pages could not be read: whether this one was saved is not known. ↻ reads them again.", tone: "warn" } };
       paintWorkCardIfChanged();
-      if (statusRereads-- > 0) setTimeout(() => slotLive(slot, gen) && seq === statusSeq && loadStatus(), LOST_REPLY_WAIT_MS);
     })
     .finally(req.done);
 }
@@ -1774,7 +1784,7 @@ function statusWrite(rel: string, action: "still-right" | "set-status", status?:
 function statusReplyLost(rel: string): void {
   statusUnsure.set(rel, statusSeq);
   statusLost.add(rel);
-  statusRereads = LOST_REPLY_READS - 1;
+  statusReads.start();
   statusRuns = { ...statusRuns, [rel]: { phase: "message", text: "The reply was lost: the page may or may not have been saved. Reading the pages again…", tone: "warn" } };
   paintWorkCard();
   loadStatus();

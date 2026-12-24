@@ -16,7 +16,7 @@ import { __resetWikiRegistryForTest, __setWikiRegistryForTest } from "../../wiki
 import { __resetWikiCacheForTest } from "../../wiki/store.ts";
 import { testTempDir } from "../../test/temp-dir.ts";
 import { registerWikiAnswerRoutes } from "./wiki-answers.ts";
-import { insertWikiAnswerVersion } from "../../db/wiki-answers.ts";
+import { insertWikiAnswerVersion, listWikiAnswerHistory } from "../../db/wiki-answers.ts";
 import { registerWikiDecisionInboxRoute, type DecisionInboxBody } from "./wiki-decision-inbox.ts";
 
 setupTestDb();
@@ -148,6 +148,13 @@ describe("GET /api/wiki/decision-inbox", () => {
     await other("O8", "test  owner");
     const body = await inbox(KODE);
     expect(body.cards.find((c) => c.id === "O4")!.viewerAnswered).toBe(true);
+    expect(body.cards.find((c) => c.id === "O4")!.viewerAnswer).toEqual({ choice: QUESTION_NOT_SURE, body: "Not yet." });
+    expect(body.cards.find((c) => c.id === "O6")!.viewerAnswer).toBeUndefined();
+    // Its newest version, whole.
+    const held = (await listWikiAnswerHistory(KODE)).find((v) => v.questionId === "O4")!;
+    const long = "Now I am. ".repeat(200);
+    await insertWikiAnswerVersion({ answerId: held.answerId, version: 2, wiki: KODE, relPath: REL, questionId: "O4", author: held.author, choice: "A", body: long, questionHash: "h" });
+    expect((await inbox(KODE)).cards.find((c) => c.id === "O4")!.viewerAnswer).toEqual({ choice: "A", body: long });
     expect(body.cards.find((c) => c.id === "O6")!.viewerAnswered).toBe(false);
     expect(body.cards.find((c) => c.id === "O8")!.viewerAnswered).toBe(false);
     expect((await post({ questionId: "O8", choice: "A", body: "" })).status).toBe(201);

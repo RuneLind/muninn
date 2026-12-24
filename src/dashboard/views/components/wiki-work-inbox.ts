@@ -20,8 +20,8 @@ import { QUESTION_NOT_SURE } from "../../../format/question.ts";
 import { mixRows, openDraft, savedText, withoutMix, type MixTable } from "../../../format/question-package.ts";
 import { uncommittedNote, type CommitFields } from "../../../wiki/core/write-answer.ts";
 import { escHtml as esc } from "./escape.ts";
-import { answerOutcome, postInboxAnswer } from "./wiki-inbox-answer.ts";
-import { LOST_REPLY_READS, LOST_REPLY_WAIT_MS, readWriteReply } from "./write-reply.ts";
+import { answerOutcome, postInboxAnswer, type BatchResult } from "./wiki-inbox-answer.ts";
+import { LostReplyReads, readWriteReply } from "./write-reply.ts";
 
 const LANES: { lane: InboxLane; label: string; short: string; hint: string; open: boolean }[] = [
   { lane: "close", label: "Close?", short: "to close", hint: "answered or ruled on the page", open: true },
@@ -29,6 +29,21 @@ const LANES: { lane: InboxLane; label: string; short: string; hint: string; open
   { lane: "pass", label: "Pass on", short: "to pass on", hint: "addressed to someone else", open: false },
   { lane: "default", label: "Take the default", short: "to take by default", hint: "the recommendation usually holds", open: false },
 ];
+
+/** An answer as it was sent, and the note field it was sent from: a package card's own-mix line stays out of `body`. */
+interface SentAnswer {
+  choice: string | null;
+  body: string;
+  note: string;
+}
+/** A write whose reply was lost (`write-reply.ts`): `sent` null for a close. */
+interface Unsure {
+  id: string;
+  sent: SentAnswer | null;
+}
+/** What is known now of an answer whose reply was lost: a batch result's kind and words. */
+export type LostAnswer = () => Pick<BatchResult, "kind" | "text">;
+type Said = ReturnType<LostAnswer>;
 
 interface InboxState {
   url: string;
@@ -40,9 +55,8 @@ interface InboxState {
   /** Cards whose POST is out, one entry each: a reply clears only its own. */
   sending: Record<string, true>;
   /** Cards whose save got no reply of muninn's own: the next good read says what the page holds. */
-  unsure: Record<string, { id: string; what: "answer" | "close" }>;
-  /** Failed reads in a row while a card is unsure. */
-  unsureReads: number;
+  unsure: Record<string, Unsure>;
+  unsureReads: LostReplyReads;
   /** The last load failed (not a 404): said in the section, the cards it had kept. */
   failed: string | null;
   msg: Record<string, { text: string; warn: boolean; page: boolean }>;
@@ -139,7 +153,7 @@ export function initInbox(paint: (focusSel?: string, passive?: boolean) => void)
 /** Fetch the inbox (`url` carries the wiki). A wiki outside the triage scope answers 404: no section. */
 export function loadInbox(url: string): void {
   const seq = ++loadSeq;
-  if (!st || st.url !== url) st = { url, body: null, open: null, laneOpen: {}, picked: {}, notes: {}, sending: {}, unsure: {}, unsureReads: 0, failed: null, msg: {}, preview: {}, showKept: false, closed: null, status: null, statusOpen: false, running: false, runMsg: null, loaded: false };
+  if (!st || st.url !== url) st = { url, body: null, open: null, laneOpen: {}, picked: {}, notes: {}, sending: {}, unsure: {}, unsureReads: new LostReplyReads(), failed: null, msg: {}, preview: {}, showKept: false, closed: null, status: null, statusOpen: false, running: false, runMsg: null, loaded: false };
   loadStatus(url, seq);
   fetch(url)
     .then(async (r) => ({ status: r.status, body: r.ok ? ((await r.json().catch(() => null)) as DecisionInboxBody | null) : null }))
@@ -155,47 +169,71 @@ export function loadInbox(url: string): void {
         }
         st.failed = null;
         settleUnsure(st, body.cards);
-      } else if (status === 404) {
-        st.body = null;
-        st.failed = null;
-        st.unsure = {};
       } else {
-        readAgainForUnsure(st);
-        st.failed = !status ? "the server did not answer" : status < 300 ? `HTTP ${status}, not an inbox` : `HTTP ${status}`;
+        if (Object.keys(st.unsure).length) st.unsureReads.failed(() => seq === loadSeq && st?.url === url && loadInbox(url));
+        if (status === 404) st.body = null;
+        st.failed = status === 404 ? null : !status ? "the server did not answer" : status < 300 ? `HTTP ${status}, not an inbox` : `HTTP ${status}`;
       }
       repaint(undefined, true);
     });
 }
 
-/** A good read says what became of each save whose reply was lost. The note stays
- *  unless the answer is there. */
+/** Every lost reply, the inbox's own and the batch's: registered here, then read for at once. */
+function replyLost(s: InboxState, k: string, u: Unsure): void {
+  s.unsure[k] = u;
+  s.unsureReads.start();
+  loadInbox(s.url);
+}
+
+/** What an unsettled card says, read at each paint. */
+function unsureText({ id, sent }: Unsure, over: boolean): string {
+  const [may, whether] = sent ? [`your answer to ${id} may or may not have been saved`, `your answer to ${id} was saved`] : [`${id} may or may not have been closed`, `${id} was closed`];
+  return over
+    ? `The reply was lost and the inbox could not be read: whether ${whether} is not known. ↻ on the Respond tab reads it again.`
+    : `The reply was lost: ${may}. Reading the inbox again…`;
+}
+
+/** What each answer whose reply was lost turned out to be, for a batch that still shows it. */
+const settled = new WeakMap<Unsure, Said>();
+
+/** A good read says what became of each save whose reply was lost. */
 function settleUnsure(s: InboxState, cards: readonly InboxCard[]): void {
-  s.unsureReads = 0;
-  for (const [k, { id, what }] of Object.entries(s.unsure)) {
+  for (const [k, u] of Object.entries(s.unsure)) {
     const c = cards.find((x) => keyOf(x) === k);
-    if (what === "close") {
-      s.closed = c ? { text: `${id} is still open on the page: close it again.`, warn: true } : { text: `Closed ${id}.`, warn: false };
-    } else if (c?.viewerAnswered) {
-      delete s.picked[k];
-      delete s.notes[k];
-      s.msg[k] = { text: `Your answer to ${id} was saved.`, warn: false, page: false };
-    } else s.msg[k] = { text: `The inbox shows no answer from you on ${id}: answer again.`, warn: true, page: false };
+    if (!u.sent) {
+      s.closed = c ? { text: `${u.id} is still open on the page: close it again.`, warn: true } : { text: `Closed ${u.id}.`, warn: false };
+      continue;
+    }
+    const said = answerSaid(u.id, u.sent, c);
+    settled.set(u, said);
+    s.msg[k] = { text: said.text, warn: said.kind !== "answered", page: said.kind === "already" };
+    if (said.kind !== "answered") continue;
+    delete s.picked[k];
+    // Only the text that was sent is saved: what was typed since stays.
+    if ((s.notes[k] ?? "") === u.sent.note) delete s.notes[k];
   }
   s.unsure = {};
 }
 
-/** A restart takes some seconds: read again a few times while a save is unsure. */
-function readAgainForUnsure(s: InboxState): void {
-  if (Object.keys(s.unsure).length === 0 || ++s.unsureReads >= LOST_REPLY_READS) return;
-  const seq = loadSeq;
-  setTimeout(() => {
-    if (st === s && seq === loadSeq) loadInbox(s.url);
-  }, LOST_REPLY_WAIT_MS);
+/** The sent answer against the one the inbox holds from the reader. */
+function answerSaid(id: string, sent: SentAnswer, c: InboxCard | undefined): Said {
+  if (!c) return { kind: "unknown", text: `${id} has left the inbox: its page shows whether your answer was saved.` };
+  if (!c.viewerAnswered) return { kind: "failed", text: `The inbox shows no answer from you on ${id}: answer again.` };
+  const held = c.viewerAnswer;
+  // The route stores a text of only white space as none.
+  if (held && held.choice === sent.choice && held.body === (sent.body.trim() ? sent.body : "")) return { kind: "answered", text: `Your answer to ${id} was saved.` };
+  const which = !held ? "" : held.choice === null ? " (a text)" : ` (${held.choice}${held.choice === sent.choice ? ", with another text" : ""})`;
+  return { kind: "already", text: `${id} holds a different answer from you${which} than the one you sent: change it on the page.` };
 }
 
-function unsure(s: InboxState, c: InboxCard, what: "answer" | "close"): void {
-  s.unsure[keyOf(c)] = { id: c.id, what };
-  s.unsureReads = 0;
+/** Register a lost reply of Respond's batch, for the wiki the batch was started on. */
+export function lostAnswers(): (c: Pick<InboxCard, "relPath" | "id">, sent: Omit<SentAnswer, "note">) => LostAnswer {
+  const s = st;
+  return (c, sent) => {
+    const u: Unsure = { id: c.id, sent: { ...sent, note: "" } };
+    if (s && st === s) replyLost(s, keyOf(c), u);
+    return () => settled.get(u) ?? (s?.unsure[keyOf(c)] === u ? { kind: "unknown", text: unsureText(u, s.unsureReads.over) } : { kind: "unknown", text: `The reply was lost, and you have answered ${c.id} again since.` });
+  };
 }
 
 /** The status line's fetch, beside the inbox's: any failure leaves the line out, never the inbox. */
@@ -322,8 +360,10 @@ function evidenceHtml(c: InboxCard): string {
   return out;
 }
 
-/** The lanes whose open card offers the pick → Answer form. */
-const pickable = (c: InboxCard) => c.lane !== "close" && c.lane !== "pass" && !c.viewerAnswered && c.choices.length > 0;
+/** An open card with a note field and Answer. */
+const answerable = (c: InboxCard) => c.lane !== "close" && c.lane !== "pass" && !c.viewerAnswered;
+/** One that offers the pick → Answer form. */
+const pickable = (c: InboxCard) => answerable(c) && c.choices.length > 0;
 
 /** The opened card's text (D2). `bodyHtml` and `structured` are the server's
  *  rendered, escaped HTML; every other string is escaped here. */
@@ -404,7 +444,10 @@ function rowHtml(c: InboxCard, now: number, hrefFor: (rel: string) => string): s
   const days = Math.max(0, Math.floor((now - inboxBornMs(c, now)) / 86_400_000));
   const settling = settlingAnswers(c.answers);
   const tag = c.lane !== "close" ? "" : isKept(c) ? "kept open" : c.hint && !settling.length ? "page rules" : settling.some((a) => a.questionChanged) ? "wording changed" : settling.some((a) => a.choice === null) ? "read it before closing" : "answered";
-  const msg = s.msg[k];
+  const u = s.unsure[k];
+  const msg = u?.sent ? { text: unsureText(u, s.unsureReads.over), warn: true, page: false } : s.msg[k];
+  // A note with no field to show it in: the card was answered without it.
+  const unsent = answerable(c) || s.sending[k] ? "" : (s.notes[k] ?? "");
   return (
     `<li class="wiki-wi-item" data-wi-key="${esc(k)}">` +
     `<button class="wiki-wi-row" data-wi-act="row" aria-expanded="${s.open === k}">` +
@@ -413,6 +456,7 @@ function rowHtml(c: InboxCard, now: number, hrefFor: (rel: string) => string): s
     (tag ? `<span class="wiki-wi-tag${tag === "answered" || tag === "page rules" ? "" : " warn"}">${tag}</span>` : "") +
     `<span class="wiki-wi-age${days >= 14 ? " old" : ""}">${days} d</span></button>` +
     (msg ? `<div class="wiki-wi-msg${msg.warn ? " warn" : ""}" role="status">${esc(msg.text)}${msg.page ? ` <a class="wiki-wm-link" href="${esc(hrefFor(c.relPath))}" data-relpath="${esc(c.relPath)}">Open the page</a>` : ""}</div>` : "") +
+    (unsent.trim() ? `<div class="wiki-wi-ev warn wiki-wi-unsent"><b>This text has not been saved. Copy it to keep it:</b><div class="wiki-wi-quote">${esc(unsent)}</div></div>` : "") +
     (s.open === k ? `<div class="wiki-wi-detail">${bodyHtml(c)}${evidenceHtml(c)}${actionsHtml(c, k, hrefFor(c.relPath))}</div>` : "") +
     `</li>`
   );
@@ -460,9 +504,11 @@ export function inboxHtml(hrefFor: (rel: string) => string, now: number): string
       return "";
     }
     const isOpen = s.laneOpen[lane] ?? (open || lane === firstFull || list.some((c) => keyOf(c) === s.open));
+    const unsureClose = lane === "close" ? Object.values(s.unsure).find((u) => !u.sent) : undefined;
+    const closed = unsureClose ? { text: unsureText(unsureClose, s.unsureReads.over), warn: true } : s.closed;
     const rows =
       (list.length ? `<ul class="wiki-wi-rows">${list.map((c) => rowHtml(c, now, hrefFor)).join("")}</ul>` : "") +
-      (lane === "close" && s.closed ? `<div class="wiki-wi-msg${s.closed.warn ? " warn" : ""}" role="status">${esc(s.closed.text)}</div>` : "") +
+      (lane === "close" && closed ? `<div class="wiki-wi-msg${closed.warn ? " warn" : ""}" role="status">${esc(closed.text)}</div>` : "") +
       (lane === "close" && hidden ? `<button class="wiki-wi-btn" data-wi-act="kept">${s.showKept ? "Hide" : "Show"} ${hidden} kept open</button>` : "");
     return `<details class="wiki-wi-lane" data-wi-lane="${lane}"${isOpen ? " open" : ""}><summary class="wiki-wm-lane-title">${label} <span class="wiki-wm-count">${list.length}</span> <span class="wiki-wi-hint">${hint}</span></summary>${rows}</details>`;
   }).join("");
@@ -472,6 +518,7 @@ export function inboxHtml(hrefFor: (rel: string) => string, now: number): string
 
 async function sendAnswer(c: InboxCard, k: string, choice: string | null, note: string): Promise<void> {
   const s = st!;
+  const sent: SentAnswer = { choice, body: note, note: s.notes[k] ?? "" };
   s.sending[k] = true;
   delete s.msg[k];
   delete s.unsure[k];
@@ -491,13 +538,12 @@ async function sendAnswer(c: InboxCard, k: string, choice: string | null, note: 
   } else if (o.kind === "already") {
     s.msg[k] = { text: "This card already has your answer from elsewhere: change it on the page.", warn: true, page: true };
   } else if (o.kind === "unknown") {
-    unsure(s, c, "answer");
-    s.msg[k] = { text: `The reply was lost: your answer to ${c.id} may or may not have been saved. Reading the inbox again…`, warn: true, page: false };
+    replyLost(s, k, { id: c.id, sent });
   } else {
     s.msg[k] = { text: `Couldn’t save the answer: ${o.error}.`, warn: true, page: false };
   }
   repaint(`${sel(k)} .wiki-wi-row`, true);
-  if (o.kind === "unknown" || (reply.status >= 200 && reply.status < 500)) loadInbox(s.url);
+  if (o.kind !== "unknown" && reply.status >= 200 && reply.status < 500) loadInbox(s.url);
 }
 
 async function sendClose(c: InboxCard, k: string, sent: { baseHash: string; rulingHash: string } | null): Promise<void> {
@@ -505,6 +551,7 @@ async function sendClose(c: InboxCard, k: string, sent: { baseHash: string; ruli
   s.sending[k] = true;
   s.closed = null;
   delete s.msg[k];
+  if (sent) delete s.unsure[k];
   repaint(`${sel(k)} .wiki-wi-row`);
   let status = 0;
   let data: { error?: string; lines?: string[]; warnings?: string[]; baseHash?: string; rulingHash?: string; decision?: string } & CommitFields | null = null;
@@ -524,10 +571,8 @@ async function sendClose(c: InboxCard, k: string, sent: { baseHash: string; ruli
   const ok = status >= 200 && status < 300;
   if (sent && readWriteReply(status, data).kind === "unknown") {
     delete s.preview[k];
-    unsure(s, c, "close");
-    s.closed = { text: `The reply was lost: ${c.id} may or may not have been closed. Reading the inbox again…`, warn: true };
+    replyLost(s, k, { id: c.id, sent: null });
     repaint(`${sel(k)} .wiki-wi-row`, true);
-    loadInbox(s.url);
     return;
   }
   if (ok && !sent && data?.lines && data.baseHash && data.rulingHash) s.preview[k] = { lines: data.lines, warnings: data.warnings ?? [], baseHash: data.baseHash, rulingHash: data.rulingHash, ev: evidenceKey(c) };

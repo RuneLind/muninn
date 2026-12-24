@@ -308,6 +308,63 @@ describe("a reload while an undo runs", () => {
     });
   }
 
+  describe("while muninn restarts", () => {
+    const realTimeout = globalThis.setTimeout;
+    const waits: (() => void)[] = [];
+    beforeEach(() => {
+      waits.length = 0;
+      globalThis.setTimeout = ((fn: () => void, ms?: number) => (ms === 5_000 ? waits.push(fn) : realTimeout(fn, ms))) as never;
+    });
+    afterEach(() => {
+      globalThis.setTimeout = realTimeout;
+    });
+    const noteOf = () => row("a").querySelector(".shelf-note")?.textContent ?? "";
+    /** The undo's reply is lost, and `failed` list reads after it fail. */
+    async function lostThen(failed: number) {
+      await show(page("a"));
+      button("a", "undo").click();
+      await answer("GET a", ready);
+      button("a", "remove").click();
+      open = open.filter((o) => o.call !== "GET added");
+      await answer("POST a", "<html>", 502);
+      for (let i = 0; i < failed; i++) {
+        expect(noteOf()).toContain("Reading the list again…");
+        if (i > 0) waits.shift()!();
+        await answer("GET added", "<html>", 502);
+      }
+    }
+
+    test("the list is read again until a read answers", async () => {
+      await lostThen(3);
+      waits.shift()!();
+      await list([]);
+      expect(row("a").textContent).toContain("The page was removed.");
+      const asked = open.length;
+      for (const w of waits.splice(0)) w();
+      expect(open.length).toBe(asked);
+    });
+
+    test("no read answers: the row says so, and nothing reads on", async () => {
+      await lostThen(6);
+      expect(noteOf()).toBe("The reply was lost and the list could not be read: whether the page was removed is not known. Undo checks again.");
+      expect(status.textContent).toContain("Undo checks again.");
+      expect(waits).toEqual([]);
+      expect(open).toEqual([]);
+      // Any later list read settles it.
+      void shelf.load();
+      await list([]);
+      expect(row("a").textContent).toContain("The page was removed.");
+    });
+
+    test("Undo after that asks muninn, and its answer stands over the list's", async () => {
+      await lostThen(6);
+      button("a", "undo").click();
+      await answer("GET a", ready);
+      await list([page("a")]);
+      expect(row("a").querySelector(".shelf-confirm")).not.toBeNull();
+    });
+  });
+
   test("a list read sent before the undo's lost reply does not settle it", async () => {
     await show(page("a"));
     button("a", "undo").click();
