@@ -56,7 +56,7 @@ import { WIKI_LOCK_BASENAME } from "../../wiki/lockfile.ts";
 import { __resetWikiWriteQueueForTest } from "../../wiki/queue.ts";
 import { __setAuthPolicyForTest } from "../../auth/policy.ts";
 import { testTempDir } from "../../test/temp-dir.ts";
-import { openConflictLater } from "../../test/git-conflict.ts";
+import { CONFLICT_MOMENTS, withConflictDuringCommit } from "../../test/git-conflict.ts";
 import { runGit } from "../../wiki/commit.ts";
 import { __resetAreasPageLineCacheForTest } from "../../wiki/work-map/page-line.ts";
 import { WikiThreadRefused } from "../../db/threads.ts";
@@ -928,16 +928,13 @@ describe("integrate routes — pre-model / pre-write rejections", () => {
     expect(written).toContain("The filing reports 2.1M.");
   });
 
-  test("a conflict that appears while Integrate commits: the answer says what git waits for", async () => {
+  test.each([...CONFLICT_MOMENTS])("a conflict that appears while Integrate commits, %s: the answer says what git waits for", async (_name, moment, detail) => {
     for (const args of [["init", "-q", "-b", "main"], ["config", "user.email", "t@example.com"], ["config", "user.name", "T"], ["config", "commit.gpgsign", "false"], ["add", "Widgets.md", "index.md"], ["commit", "-qm", "init"]]) {
       expect((await runGit(root, args)).code).toBe(0);
     }
-    const conflict = await openConflictLater(root, "index.md");
-    setTimeout(conflict.finish, 300);
-    const res = await post("/api/wiki/factcheck/integrate/apply?wiki=intwiki", {
-      page: "Widgets", baseHash: await hashOf("Widgets.md"), edits: editsFor("ships 4M units", "ships 2.1M units"),
-    });
-    expect(await res.json()).toMatchObject({ applied: 1, committed: false, commitReason: "git-operation", commitDetail: expect.stringContaining("MERGE_HEAD"), uncommitted: true });
+    const body = { page: "Widgets", baseHash: await hashOf("Widgets.md"), edits: editsFor("ships 4M units", "ships 2.1M units") };
+    const res = await withConflictDuringCommit(root, "index.md", moment, () => post("/api/wiki/factcheck/integrate/apply?wiki=intwiki", body));
+    expect(await res.json()).toMatchObject({ applied: 1, committed: false, commitReason: "git-operation", commitDetail: detail("index.md"), uncommitted: true });
   });
 
   test("apply with appendCallout REPLACES an existing block instead of stacking one", async () => {

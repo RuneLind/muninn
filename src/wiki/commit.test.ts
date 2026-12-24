@@ -21,7 +21,7 @@ import { existsSync, renameSync, writeFileSync } from "node:fs";
 import { isWikiWriteArtifact, WIKI_LOCK_BASENAME, WORK_MAP_EARLIER_TMP_PREFIX } from "./lockfile.ts";
 import { workMapTmpPath } from "./work-map/write.ts";
 import { testTempDir } from "../test/temp-dir.ts";
-import { CONFLICT_KINDS, openConflict, openConflictLater, unmerged } from "../test/git-conflict.ts";
+import { beforeGit, CONFLICT_KINDS, openConflict, openConflictLater, unmerged } from "../test/git-conflict.ts";
 
 /**
  * A barrier over the async-push seam: `onPushSettled` resolves `done`, so a test
@@ -58,19 +58,6 @@ async function makeRepo(base: string): Promise<{ repo: string; wikiDir: string }
   await git(repo, ["add", "-A"]);
   await git(repo, ["commit", "-q", "-m", "init"]);
   return { repo, wikiDir };
-}
-
-/** Runs `act` once, right before the first git call `when` picks by its arguments. */
-function beforeGit(when: (args: string[]) => boolean, act: () => void) {
-  const spawn = Bun.spawn as (...a: unknown[]) => unknown;
-  let done = false;
-  return spyOn(Bun, "spawn").mockImplementation(((...a: unknown[]) => {
-    if (!done && Array.isArray(a[0]) && a[0][0] === "git" && when(a[0])) {
-      done = true;
-      act();
-    }
-    return spawn(...a);
-  }) as typeof Bun.spawn);
 }
 
 describe("commitWikiChange", () => {
