@@ -1,0 +1,400 @@
+/**
+ * The Your work card's writes, from a click in the real card to the real routes
+ * and the test database: the note goes with a taken recommendation, a reply that
+ * is lost after the save reads as unknown and is settled by the next read, and a
+ * repaint keeps the caret in a note. Pages and cards are made up.
+ *
+ * Isolation (load-bearing, pinned by `src/test/mock-isolation.test.ts`): this
+ * file installs happy-dom's globals over Bun's own for the life of the process,
+ * so it runs in a `bun test` link of its own.
+ */
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
+import { mkdir, readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { Window } from "happy-dom";
+import { Hono } from "hono";
+import type { Config } from "../../../config.ts";
+import { listWikiAnswerHistory } from "../../../db/wiki-answers.ts";
+import { setupTestDb } from "../../../test/setup-db.ts";
+import { testTempDir } from "../../../test/temp-dir.ts";
+import { __resetWikiRegistryForTest, __setWikiRegistryForTest } from "../../../wiki/registry-memo.ts";
+import { __resetWikiCacheForTest, getWikiIndex } from "../../../wiki/store.ts";
+import { WORK_MAP_VERSION } from "../../../wiki/work-map/schema.ts";
+import { registerWikiAnswerRoutes } from "../../routes/wiki-answers.ts";
+import { registerWikiDecisionInboxRoute } from "../../routes/wiki-decision-inbox.ts";
+import { registerWikiPlanStatusRoutes, type PlanStatusDeps } from "../../routes/wiki-plan-status.ts";
+
+setupTestDb();
+
+const WIKI = "note-wiki";
+const REL = "plans/cards.mdx";
+const PLAN = "plans/open-plan.mdx";
+const q = (id: string, body: string, choices = "A|B") => `<Question id="${id}" choices="${choices}">\n\n${body}\n\n</Question>\n`;
+const TABLE = ["| Part | Price | A | B |", "| --- | --- | --- | --- |", "| Spade | $20 | ✓ | ✓ |", "| [[plans/open-plan\\|Wheelbarrow]] | $60 | | ✓ |", "| Small tractor | $400 | | |", "| **Total** | $480 | | |"].join("\n");
+const PAGE = [
+  "---\ntitle: Cards\n---\n",
+  ...["O1", "O2", "O3", "O4", "O5", "O6"].map((id) => q(id, `**Which way for ${id}?**\n\n**Recommendation:** A`)),
+  q("P1", `**Which tools?**\n\n${TABLE}\n\n- **A — Few:** cheap\n- **B — More:** faster\n\n**Recommendation: B.** It lasts.`),
+].join("\n");
+const PLAN_PAGE = "---\ntitle: An open plan\nplan_status: in-flight\nstatus_date: 2026-12-01\n---\n\nBody.\n";
+
+const NEEDS = [
+  { title: "Merge tools #4", kind: "decision", why: "", action: "Merge #4.", pages: [REL], effort: "tools" },
+  { title: "Paint the shed", kind: "followup", why: "", action: "Paint it.", pages: [REL], effort: "tools" },
+];
+/** GitHub says the first one is merged. */
+const CHECKS = { at: 1, checked: 1, compared: 0, unchecked: 0, unlinked: 0, skipped: 0, contradictions: [], prs: {}, needs: [{ kind: "decision", title: "Merge tools #4", pr: 4, state: "MERGED", mergedAt: "2026-12-01T10:00:00Z", asksForIt: true, repo: "o/r" }], uncheckedRows: [], unlinkedRows: [] };
+
+let map: Record<string, unknown> = {};
+/** The GitHub check's reply, held until a test gives it. */
+let giveChecks: ((r: Response) => void) | null = null;
+let struckMoved = 0;
+/** The listing holds no map. */
+let mapGone = false;
+let root = "";
+let app: Hono;
+let cards: typeof import("../components/wiki-start-cards.ts");
+let inbox: typeof import("../components/wiki-work-inbox.ts");
+/** The listing's `waitsCounted`: a change makes the card draw itself again. */
+let waits = false;
+/** What a request meets on its way back; the app has answered by then. */
+let onReply: ((url: string, method: string, res: Response) => Response | Promise<Response>) | null = null;
+/** A request that never reaches the app. */
+let onSend: ((url: string, method: string) => Response | null) | null = null;
+const calls: string[] = [];
+const RUN = Date.now() - 3_600_000;
+
+const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
+const settle = async () => {
+  for (let i = 0; i < 40; i++) await Bun.sleep(5);
+};
+async function until(what: string, ok: () => boolean): Promise<void> {
+  for (let i = 0; i < 400; i++) {
+    if (ok()) return;
+    await Bun.sleep(10);
+  }
+  throw new Error(`never: ${what}\n${card().textContent?.slice(0, 1500)}`);
+}
+
+const card = () => document.getElementById("wikiWorkCard")!;
+const row = (id: string) => card().querySelector<HTMLElement>(`[data-wi-key="${REL}#${id}"]`);
+const note = (id: string) => row(id)!.querySelector<HTMLTextAreaElement>("[data-wi-note]")!;
+const act = (id: string, name: string) => row(id)!.querySelector<HTMLButtonElement>(`[data-wi-act="${name}"]`)!;
+const pick = (id: string, letter: string) => row(id)!.querySelector<HTMLButtonElement>(`[data-wi-choice="${letter}"]`)!;
+const msg = (id: string) => row(id)?.querySelector(".wiki-wi-msg")?.textContent ?? "";
+const posts = (route: string) => calls.filter((c) => c.startsWith(`POST ${route}`)).length;
+
+async function open(id: string): Promise<void> {
+  if (!row(id)!.querySelector(".wiki-wi-detail")) row(id)!.querySelector<HTMLElement>(".wiki-wi-row")!.click();
+  await until(`${id} opens`, () => !!row(id)?.querySelector("[data-wi-note]"));
+}
+function type(id: string, text: string): void {
+  const t = note(id);
+  t.focus();
+  t.value = text;
+  t.dispatchEvent(new Event("input", { bubbles: true }));
+}
+/** The live answers the route stored for a card. */
+const stored = async (id: string) => (await listWikiAnswerHistory(WIKI)).filter((v) => v.questionId === id).map((v) => [v.choice, v.body]);
+
+beforeAll(async () => {
+  root = path.resolve(await testTempDir(path.join(tmpdir(), "muninn-inbox-note-")));
+  await mkdir(path.join(root, "plans"), { recursive: true });
+  await Bun.write(path.join(root, REL), PAGE);
+  await Bun.write(path.join(root, PLAN), PLAN_PAGE);
+  execFileSync("git", ["-C", root, "init", "-q", "-b", "main"]);
+  __setWikiRegistryForTest([{ name: WIKI, root, source: "extra" }]);
+  __resetWikiCacheForTest();
+  const config = { dashboardPort: 3010, profile: "default", workMapWikis: [WIKI], wikiAnswers: { wikis: new Set([WIKI]), owner: "Test Owner (T000001)", groups: new Map() } } as unknown as Config;
+  app = new Hono();
+  registerWikiAnswerRoutes(app, config);
+  registerWikiDecisionInboxRoute(app, config);
+  const readText = async (abs: string) => {
+    try {
+      return await Bun.file(abs).text();
+    } catch {
+      return null;
+    }
+  };
+  registerWikiPlanStatusRoutes(app, config, () => ({
+    now: Date.now,
+    registry: () => [{ name: WIKI, root, source: "extra" }],
+    index: (r: string) => getWikiIndex({ root: r, refresh: true }),
+    sweepResult: async () => null,
+    sweepState: async () => null,
+    prodClaimWikis: () => [],
+    lineBehindWikis: () => [],
+    readFile: readText,
+    isReadonlyRoot: () => false,
+    committer: { warning: async () => null, blocker: async () => null, gitBlock: async () => null, commit: async () => ({ committed: true }) },
+    lockWaitMs: 50,
+  }) as unknown as PlanStatusDeps);
+
+  // Only the DOM half comes from happy-dom: the routes and the database run on Bun's own fetch types and timers.
+  const win = new Window({ url: `http://localhost:3011/wiki?wiki=${WIKI}` });
+  const g = globalThis as unknown as Record<string, unknown>;
+  for (const k of ["document", "location", "localStorage", "HTMLElement", "HTMLTextAreaElement", "HTMLInputElement", "HTMLDetailsElement", "Element", "Node", "Event", "getSelection"]) {
+    const v = (win as unknown as Record<string, unknown>)[k];
+    g[k] = k === "getSelection" ? (v as () => unknown).bind(win) : v;
+  }
+  g.CSS = { escape: (s: string) => s.replace(/[^\w-]/g, "\\$&") };
+  map = {
+    version: WORK_MAP_VERSION,
+    wiki: WIKI,
+    runAtMs: RUN,
+    model: "m",
+    coverage: { sessionsSinceMs: RUN - 8 * 86_400_000, sessionsAsOfMs: RUN, touchWindowDays: 28, activePages: 1, threads: 1, logEntries: 1, logEntriesInWindow: 1, digestChars: 1, warnings: [] },
+    summary: "s",
+    needsYou: NEEDS,
+    themes: [],
+    efforts: [{ id: "tools", name: "Tools", aliases: [], oneLine: "", state: "active", pages: [{ id: REL, role: "plan" }], why: "", confidence: 1, next: "", related: [], daily: [] }],
+    loose: [],
+  };
+  globalThis.fetch = (async (input: string, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    calls.push(`${method} ${url}`);
+    const early = onSend?.(url, method);
+    if (early) return early;
+    if (url.startsWith("/api/wiki/work-map/checks")) return new Promise<Response>((r) => (giveChecks = r));
+    if (url.startsWith("/api/wiki/work-map?")) return json({ map, organizable: true });
+    const res = await app.request(url, init);
+    return onReply ? await onReply(url, method, res) : res;
+  }) as unknown as typeof fetch;
+  cards = await import("../components/wiki-start-cards.ts");
+  cards.initStartCards({ withWiki: (u: string) => u + (u.includes("?") ? "&" : "?") + `wiki=${WIKI}`, resolvePageName: () => null, workMapRunAt: () => (mapGone ? null : RUN), pages: () => [], waitsCounted: () => waits, onStruckMoved: () => void struckMoved++ });
+  inbox = await import("../components/wiki-work-inbox.ts");
+  document.body.innerHTML = '<div class="wiki-start"><div id="wikiWorkCard"></div><div id="wikiWhatsNew"></div></div>';
+  document.body.addEventListener("click", (e) => void cards.handleWorkCardClick(e.target as Element));
+});
+
+beforeEach(async () => {
+  onReply = onSend = null;
+  cards.mountStartCards();
+  card().querySelector<HTMLElement>("#wikiWorkTab-overview")?.click();
+  await until("the inbox loads", () => !!row("O1") && !!row("P1"));
+  // The database is empty again: every card is back in its first lane.
+  inbox.reloadInbox();
+  await until("no card is answered", () => !card().querySelector('[data-wi-lane="close"] [data-wi-key]'));
+  await settle();
+  calls.length = 0;
+});
+afterEach(() => settle());
+afterAll(() => {
+  __resetWikiRegistryForTest();
+  __resetWikiCacheForTest();
+});
+
+describe("the note goes with the recommendation", () => {
+  test("a note is typed, «Take A (the recommendation)» is pressed: the stored answer holds the note", async () => {
+    await open("O1");
+    type("O1", "Only until the summer.");
+    expect(act("O1", "take").textContent).toBe("Take A (the recommendation)");
+    act("O1", "take").click();
+    await until("O1 is answered", () => row("O1")?.closest("[data-wi-lane]")?.getAttribute("data-wi-lane") === "close");
+    expect(await stored("O1")).toEqual([["A", "Only until the summer."]]);
+  });
+
+  test("a package card: Take sends the letter with the note and leaves the own-mix line out", async () => {
+    await open("P1");
+    type("P1", "My own mix: Spade · Small tractor\nThe tractor can wait.");
+    act("P1", "take").click();
+    await until("P1 is answered", () => row("P1")?.closest("[data-wi-lane]")?.getAttribute("data-wi-lane") === "close");
+    expect(await stored("P1")).toEqual([["B", "The tractor can wait."]]);
+  });
+
+  test("a package card: a typed mix unpicks the letter and is saved as text; a picked letter drops the mix", async () => {
+    await open("P1");
+    pick("P1", "A").click();
+    expect(pick("P1", "A").getAttribute("aria-pressed")).toBe("true");
+    // Wheelbarrow is a wikilink's label in the table: the row's name is what the page prints.
+    type("P1", "My own mix: Wheelbarrow\n");
+    expect(pick("P1", "A").getAttribute("aria-pressed")).toBe("false");
+    expect(document.activeElement === note("P1")).toBe(true);
+    pick("P1", "A").click();
+    expect(note("P1").value).toBe("");
+    type("P1", "My own mix: Wheelbarrow\n");
+    act("P1", "answer").click();
+    await until("P1 is answered", () => row("P1")?.closest("[data-wi-lane]")?.getAttribute("data-wi-lane") === "close");
+    expect(await stored("P1")).toEqual([[null, "My own mix: Wheelbarrow"]]);
+  });
+
+  test("a card with no such table keeps a text that starts like a mix", async () => {
+    await open("O2");
+    type("O2", "My own mix: Spade");
+    act("O2", "take").click();
+    await until("O2 is answered", () => row("O2")?.closest("[data-wi-lane]")?.getAttribute("data-wi-lane") === "close");
+    expect(await stored("O2")).toEqual([["A", "My own mix: Spade"]]);
+  });
+
+  test("a second click on a row that is sending does nothing", async () => {
+    await open("O2");
+    type("O2", "Once.");
+    const take = act("O2", "take");
+    take.click();
+    take.click();
+    act("O2", "take").click();
+    await until("O2 is answered", () => row("O2")?.closest("[data-wi-lane]")?.getAttribute("data-wi-lane") === "close");
+    expect(posts("/api/wiki/answers")).toBe(1);
+  });
+});
+
+describe("a reply that is lost", () => {
+  const LOST: [string, () => Response][] = [
+    ["a 502 page from the proxy", () => new Response("<html>Bad gateway</html>", { status: 502 })],
+    ["a 200 that is not JSON", () => new Response("<html>Sign in</html>", { status: 200 })],
+    ["a dropped connection", () => { throw new TypeError("Failed to fetch"); }],
+  ];
+  for (const [what, reply] of LOST) {
+    test(`${what} after the save: unknown, and the next read shows the answer`, async () => {
+      let hold!: () => void;
+      const held = new Promise<void>((r) => (hold = r));
+      onReply = async (url, method, res) => {
+        if (method === "POST") return reply();
+        if (url.startsWith("/api/wiki/decision-inbox")) await held;
+        return res;
+      };
+      await open("O3");
+      type("O3", "Kept.");
+      act("O3", "take").click();
+      await until("O3 says something", () => msg("O3") !== "");
+      expect(msg("O3")).toContain("may or may not have been saved");
+      expect(msg("O3")).not.toContain("Couldn’t save");
+      expect(note("O3").value).toBe("Kept.");
+      hold();
+      await until("the next read settles O3", () => msg("O3") === "Your answer to O3 was saved.");
+      expect(await stored("O3")).toEqual([["A", "Kept."]]);
+    });
+  }
+
+  test("nothing was saved: the next read says so and keeps the note", async () => {
+    onSend = (_url, method) => (method === "POST" ? new Response("", { status: 503 }) : null);
+    await open("O4");
+    type("O4", "Still mine.");
+    act("O4", "take").click();
+    await until("O4 is settled", () => msg("O4").startsWith("The inbox shows no answer from you on O4"));
+    expect(note("O4").value).toBe("Still mine.");
+    expect(await stored("O4")).toEqual([]);
+  });
+
+  test("muninn restarts during the save: the read is tried again until it answers", async () => {
+    const real = globalThis.setTimeout;
+    // The wait between two reads, short.
+    globalThis.setTimeout = ((fn: () => void, ms?: number) => real(fn, ms === 5_000 ? 20 : ms)) as never;
+    try {
+      let down = 3;
+      onReply = (_url, method, res) => (method === "POST" ? new Response("", { status: 502 }) : res);
+      onSend = (url, method) => (method === "GET" && url.startsWith("/api/wiki/decision-inbox") && down-- > 0 ? new Response("", { status: 502 }) : null);
+      await open("O4");
+      act("O4", "take").click();
+      await until("O4 is settled", () => msg("O4") === "Your answer to O4 was saved.");
+      expect(down).toBe(-1);
+    } finally {
+      globalThis.setTimeout = real;
+    }
+  });
+
+  test("muninn's own refusal reads as before: not saved, with its words", async () => {
+    onSend = (_url, method) => (method === "POST" ? json({ error: "WIKI_ANSWER_OWNER is not set", code: "owner_unset" }, 503) : null);
+    await open("O5");
+    act("O5", "take").click();
+    await until("O5 is refused", () => msg("O5") !== "");
+    expect(msg("O5")).toBe("Couldn’t save the answer: WIKI_ANSWER_OWNER is not set.");
+  });
+
+  test("the Status tab: unknown, then the rows are read again and the row can be written", async () => {
+    const statusRow = () => card().querySelector<HTMLElement>(`[data-st-still="${PLAN}"]`)?.closest("li") ?? null;
+    card().querySelector<HTMLElement>("#wikiWorkTab-status")!.click();
+    await until("the plan's row", () => !!statusRow());
+    let hold!: () => void;
+    const held = new Promise<void>((r) => (hold = r));
+    onReply = async (url, method, res) => {
+      if (method === "POST") return json({ message: "Bad gateway" }, 502);
+      if (url.startsWith("/api/wiki/status?")) await held;
+      return res;
+    };
+    const before = await readFile(path.join(root, PLAN), "utf8");
+    calls.length = 0;
+    statusRow()!.querySelector<HTMLElement>("[data-st-still]")!.click();
+    await until("the row says unknown", () => /may or may not have been saved/.test(statusRow()?.textContent ?? ""));
+    expect(statusRow()!.textContent).not.toContain("Not saved");
+    expect(statusRow()!.querySelector<HTMLButtonElement>("[data-st-still]")!.disabled).toBe(true);
+    expect(await readFile(path.join(root, PLAN), "utf8")).not.toBe(before);
+    await until("the status is read again", () => calls.some((c) => c.startsWith("GET /api/wiki/status?")));
+    hold();
+    await until("the row can be written", () => statusRow()!.querySelector<HTMLButtonElement>("[data-st-still]")!.disabled === false);
+    const saved = /status_date: (\S+)/.exec(await readFile(path.join(root, PLAN), "utf8"))![1];
+    expect(statusRow()!.textContent).toContain(`Read again: the page says in-flight, status date ${saved}.`);
+    // The same for a dropped connection.
+    onReply = (_url, method, res) => {
+      if (method === "POST") throw new TypeError("Failed to fetch");
+      return res;
+    };
+    statusRow()!.querySelector<HTMLElement>("[data-st-still]")!.click();
+    await until("the row says unknown again", () => /may or may not have been saved/.test(statusRow()?.textContent ?? ""));
+    card().querySelector<HTMLElement>("#wikiWorkTab-overview")!.click();
+  });
+});
+
+describe("a repaint keeps the reader in the field", () => {
+  test("focus, the selection and the scroll of a half-typed note survive the card's own refresh", async () => {
+    await open("O6");
+    type("O6", "One line\nand a second one");
+    const old = note("O6");
+    old.setSelectionRange(4, 8, "backward");
+    old.scrollTop = 17;
+    // What the five-minute tick ends in: the card draws itself again.
+    waits = !waits;
+    cards.refreshWorkCardFromListing();
+    expect(note("O6") === old).toBe(false);
+    expect(document.activeElement === note("O6")).toBe(true);
+    const t = note("O6");
+    expect([t.value, t.selectionStart, t.selectionEnd, t.selectionDirection, t.scrollTop]).toEqual(["One line\nand a second one", 4, 8, "backward", 17]);
+  });
+});
+
+describe("a step the GitHub check found done", () => {
+  test("Overview, the rail, the effort page and the head card count the same, before and after the answer", async () => {
+    const work = map as unknown as import("../../../wiki/work-map/schema.ts").WorkMap;
+    const { effortNeedsOpen } = await import("../components/wiki-effort-rail.ts");
+    const { effortNeedItems } = await import("../components/wiki-work-card.ts");
+    const { effortView } = await import("../components/wiki-effort-page.ts");
+    const { headCardHtml } = await import("../components/wiki-head-card.ts");
+    const { headCardInput } = await import("../components/wiki-head-card-input.ts");
+    const listing = { relPath: REL, name: "cards", title: "Cards", mtimeMs: RUN } as never;
+    const count = () => {
+      const settled = cards.workMapSettledSet(work);
+      const view = effortView({ map: work, pages: [listing], id: "tools", wiki: WIKI, startHref: "/", hrefFor: String, effortHref: String, done: cards.workMapDoneSet(RUN), struck: cards.workMapStruckSet(work), now: Date.now() }).article;
+      return {
+        overview: card().querySelectorAll("[data-wm-need]").length - card().querySelectorAll(".wiki-wm-need.gh-done").length,
+        rail: effortNeedsOpen({ needs: effortNeedItems(work.needsYou, "tools").map((n) => n.key) }, settled),
+        effort: (view.match(/class="wiki-ef-need"/g) ?? []).length,
+        head: (headCardHtml(headCardInput({ page: listing, pages: [listing], now: Date.now(), map: work, hrefFor: String, editable: false })).match(/data-need=/g) ?? []).length,
+      };
+    };
+    expect(count()).toEqual({ overview: 2, rail: 2, effort: 2, head: 2 });
+    const asked = calls.length;
+    giveChecks!(json(CHECKS));
+    await until("Overview strikes it", () => !!card().querySelector(".wiki-wm-need.gh-done"));
+    expect(count()).toEqual({ overview: 1, rail: 1, effort: 1, head: 1 });
+    expect(struckMoved).toBe(1);
+    expect(calls.length).toBe(asked);
+  });
+
+  test("a map that went and came back with the same run: the same answer is told again", async () => {
+    const told = struckMoved;
+    mapGone = true;
+    cards.refreshWorkCardFromListing();
+    expect(card().style.display).toBe("none");
+    giveChecks = null;
+    mapGone = false;
+    cards.refreshWorkCardFromListing();
+    await until("the check is asked again", () => !!giveChecks);
+    expect(cards.workMapStruckSet(map as never).size).toBe(0);
+    giveChecks!(json(CHECKS));
+    await until("Overview strikes it again", () => !!card().querySelector(".wiki-wm-need.gh-done"));
+    expect(struckMoved).toBe(told + 1);
+  });
+});

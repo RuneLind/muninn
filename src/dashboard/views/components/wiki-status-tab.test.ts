@@ -157,7 +157,7 @@ describe("statusWriteText", () => {
     expect(statusWriteText(200, { written: true, warning: "Saved, not committed (x)" })).toEqual({ text: "Saved, not committed (x)", tone: "warn" });
     expect(statusWriteText(409, { stale: true }).text).toBe("The page changed since this row was drawn: reload (↻) and try again.");
     expect(statusWriteText(403, { readonly: true, error: "read-only" }).text).toBe("Read-only here: read-only");
-    expect(statusWriteText(500, {}).text).toBe("Not saved (HTTP 500).");
+    expect(statusWriteText(500, { error: "internal error" }).text).toBe("Not saved: internal error.");
   });
 });
 

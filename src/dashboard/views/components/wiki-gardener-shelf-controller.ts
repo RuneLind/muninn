@@ -5,6 +5,7 @@
  */
 import type { ShelfPage } from "../../../gardener/shelf.ts";
 import { answerCardNote } from "./wiki-gardener-batch.ts";
+import { LOST_REPLY_READS, LOST_REPLY_WAIT_MS, readWriteReply } from "./write-reply.ts";
 import { shelfHtml, undoneText, type UndoStep } from "./wiki-gardener-shelf.ts";
 
 export interface ShelfDeps {
@@ -26,6 +27,8 @@ function onScreen(e: HTMLElement): boolean {
 
 export function createShelf({ el, status, wiki, withBot, onUndone }: ShelfDeps): { load: () => Promise<void> } {
   const steps = new Map<string, UndoStep>();
+  /** Undos whose reply was lost: the next list read sent after it says if the page is gone. */
+  const lost = new Set<string>();
   let pages: ShelfPage[] = [];
   let on = false;
   let showAll = false;
@@ -77,6 +80,7 @@ export function createShelf({ el, status, wiki, withBot, onUndone }: ShelfDeps):
     on = answer.data.on === true;
     factcheckUnavailable = answer.data.factcheckUnavailable === true;
     render();
+    for (const id of [...lost]) settleLost(id, !fresh.some((p) => p.id === id));
   }
 
   async function check(id: string): Promise<void> {
@@ -91,11 +95,35 @@ export function createShelf({ el, status, wiki, withBot, onUndone }: ShelfDeps):
 
   async function remove(id: string): Promise<void> {
     set(id, { step: "removing" });
-    const { ok, data, error } = await request(
+    lost.delete(id);
+    const { ok, data, error, status, json } = await request(
       fetch(withBot(`/api/wiki/proposals/${encodeURIComponent(id)}/undo`), { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }),
     );
+    if (readWriteReply(status, json).kind === "unknown") return replyLost(id);
     if (ok) return finished(id, data);
     set(id, { step: "refused", text: answerCardNote(error, data)! });
+  }
+
+  /** The page may be gone or not: only a list read after this says which, tried again while muninn restarts. */
+  function replyLost(id: string): void {
+    lost.add(id);
+    // `set` sends the read, and drops any still on its way.
+    set(id, { step: "refused", text: "The reply was lost: the page may or may not have been removed. Reading the list again…" });
+    let tries = 1;
+    const again = () => {
+      if (!lost.has(id) || ++tries > LOST_REPLY_READS) return;
+      void load();
+      setTimeout(again, LOST_REPLY_WAIT_MS);
+    };
+    setTimeout(again, LOST_REPLY_WAIT_MS);
+  }
+
+  function settleLost(id: string, gone: boolean): void {
+    lost.delete(id);
+    if (gone) {
+      set(id, { step: "undone", text: "The page was removed.", warn: false });
+      onUndone();
+    } else set(id, { step: "refused", text: "The page is still on the list: press Undo again. It goes on from where it stopped." });
   }
 
   function finished(id: string, data: Json): void {
@@ -129,12 +157,13 @@ export function createShelf({ el, status, wiki, withBot, onUndone }: ShelfDeps):
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 
 /** `error` is a sentence whenever `ok` is false, also for an answer that is not JSON. */
-async function request(answer: Promise<Response>): Promise<{ ok: boolean; data: Json; error: string }> {
+async function request(answer: Promise<Response>): Promise<{ ok: boolean; data: Json; error: string; status: number; json: unknown }> {
   try {
     const res = await answer;
-    const data = ((await res.json().catch(() => null)) ?? {}) as Json;
-    return { ok: res.ok, data, error: res.ok ? "" : String(data.error || `Failed (${res.status})`) };
+    const json: unknown = await res.json().catch(() => null);
+    const data = (json ?? {}) as Json;
+    return { ok: res.ok, status: res.status, json, data, error: res.ok ? "" : String(data.error || `Failed (${res.status})`) };
   } catch (err) {
-    return { ok: false, data: {}, error: "Network error: " + (err as Error).message };
+    return { ok: false, status: 0, json: null, data: {}, error: "Network error: " + (err as Error).message };
   }
 }

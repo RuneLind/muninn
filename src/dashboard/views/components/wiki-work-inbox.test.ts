@@ -140,6 +140,46 @@ test.each([
   expect(closeLane.replaceAll("&#39;", "'")).toContain(`Closed O6 (D3).${note}<`);
 });
 
+test.each([
+  ["closed", [], "Closed O6."],
+  ["still open", ["O6"], "O6 is still open on the page: close it again."],
+])("a close whose reply was lost says so, and the next read says it is %s; a refusal reads as before", async (_name, left, said) => {
+  const mk = (id: string) => card({ id, lane: "close", answers: [{ author: "R", choice: "A", body: "", at: "2026-11-02T10:00:00Z", questionChanged: false }] });
+  const tick = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+  const html = () => inboxHtml((rel) => `/wiki?relPath=${rel}`, Date.now());
+  const preview = async () => {
+    globalThis.fetch = (async () => ({ ok: true, status: 200, json: async () => ({ ok: true, preview: true, lines: ["- x"], warnings: [], baseHash: "b", rulingHash: "r", decision: "D3" }) })) as unknown as typeof fetch;
+    click("preview", "plans/a.mdx#O6");
+    await tick();
+  };
+  await load({ wiki: "w", cards: [mk("O6"), card({ id: "O1", lane: "ask" })] });
+  click("row", "plans/a.mdx#O6");
+  await preview();
+  let read!: () => void;
+  const held = new Promise<void>((r) => (read = r));
+  globalThis.fetch = (async (url: string) => {
+    if (url.endsWith("/close")) return { ok: false, status: 502, json: async () => { throw new SyntaxError("<html>"); } };
+    if (url.includes("triage/status")) return { ok: false, status: 500, json: async () => null };
+    await held;
+    return { ok: true, status: 200, json: async () => ({ wiki: "w", cards: [...left.map(mk), card({ id: "O1", lane: "ask" })] }) };
+  }) as unknown as typeof fetch;
+  click("close", "plans/a.mdx#O6");
+  await tick();
+  expect(html()).toContain("The reply was lost: O6 may or may not have been closed. Reading the inbox again…");
+  read();
+  await tick();
+  expect(html()).toContain(said);
+  expect(html()).not.toContain("may or may not");
+  if (!left.length) return;
+  await preview();
+  globalThis.fetch = (async (url: string) =>
+    url.endsWith("/close") ? { ok: false, status: 503, json: async () => ({ error: "the wiki is busy" }) } : { ok: true, status: 200, json: async () => ({ wiki: "w", cards: [mk("O6")] }) }) as unknown as typeof fetch;
+  click("close", "plans/a.mdx#O6");
+  await tick();
+  expect(html()).toContain("the wiki is busy");
+  expect(html()).not.toContain("may or may not");
+});
+
 const STRUCTURED = {
   context: "Today every lane prints.",
   rows: [

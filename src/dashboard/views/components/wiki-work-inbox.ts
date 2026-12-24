@@ -17,9 +17,11 @@ import type { DecisionInboxBody, InboxCard } from "../../routes/wiki-decision-in
 import type { TriageStatusBody } from "../../routes/wiki-decision-triage-status.ts";
 import { inboxBornMs, settlingAnswers, type InboxLane } from "../../../wiki/decision-triage/inbox.ts";
 import { QUESTION_NOT_SURE } from "../../../format/question.ts";
+import { mixRows, openDraft, savedText, withoutMix, type MixTable } from "../../../format/question-package.ts";
 import { uncommittedNote, type CommitFields } from "../../../wiki/core/write-answer.ts";
 import { escHtml as esc } from "./escape.ts";
 import { answerOutcome, postInboxAnswer } from "./wiki-inbox-answer.ts";
+import { LOST_REPLY_READS, LOST_REPLY_WAIT_MS, readWriteReply } from "./write-reply.ts";
 
 const LANES: { lane: InboxLane; label: string; short: string; hint: string; open: boolean }[] = [
   { lane: "close", label: "Close?", short: "to close", hint: "answered or ruled on the page", open: true },
@@ -37,6 +39,10 @@ interface InboxState {
   notes: Record<string, string>;
   /** Cards whose POST is out, one entry each: a reply clears only its own. */
   sending: Record<string, true>;
+  /** Cards whose save got no reply of muninn's own: the next good read says what the page holds. */
+  unsure: Record<string, { id: string; what: "answer" | "close" }>;
+  /** Failed reads in a row while a card is unsure. */
+  unsureReads: number;
   /** The last load failed (not a 404): said in the section, the cards it had kept. */
   failed: string | null;
   msg: Record<string, { text: string; warn: boolean; page: boolean }>;
@@ -95,7 +101,9 @@ let loadSeq = 0;
 let listening = false;
 let repaint: (focusSel?: string, passive?: boolean) => void = () => {};
 
-const keyOf = (c: InboxCard) => `${c.relPath}#${c.id}`;
+const keyOf = (c: Pick<InboxCard, "relPath" | "id">) => `${c.relPath}#${c.id}`;
+/** The card's table as `question-package.ts` reads an own-mix line against; null on a card with none. */
+const packageOf = (c: InboxCard): MixTable | null => (c.packageRows ? { rows: c.packageRows.map((name) => ({ name })) } : null);
 const sel = (k: string) => `[data-wi-key="${CSS.escape(k)}"]`;
 /** The title of a card from a server older than `question`. */
 const firstLine = (body: string) => (body.split("\n").find((l) => l.trim()) ?? "").replace(/\*\*|__|`/g, "").replace(/^#+\s*/, "");
@@ -112,6 +120,17 @@ export function initInbox(paint: (focusSel?: string, passive?: boolean) => void)
     const k = t?.getAttribute?.("data-wi-note");
     if (!st || k == null) return;
     st.notes[k] = t!.value;
+    // As on the page (`wiki-answer-cards.ts`): a mix picks no letter.
+    const card = st.body?.cards.find((c) => keyOf(c) === k);
+    const pkg = card && packageOf(card);
+    if (pkg && st.picked[k] && mixRows(pkg, st.notes[k]!) !== null) {
+      st.picked[k] = "";
+      for (const el of document.querySelectorAll(`${sel(k)} [data-wi-act="pick"]`)) {
+        el.setAttribute("aria-pressed", "false");
+        el.classList.remove("on");
+        el.closest(".wiki-wi-choice")?.classList.remove("on");
+      }
+    }
     const btn = document.querySelector<HTMLButtonElement>(`${sel(k)} [data-wi-act="answer"]`);
     if (btn) btn.disabled = !canAnswer(k);
   });
@@ -120,7 +139,7 @@ export function initInbox(paint: (focusSel?: string, passive?: boolean) => void)
 /** Fetch the inbox (`url` carries the wiki). A wiki outside the triage scope answers 404: no section. */
 export function loadInbox(url: string): void {
   const seq = ++loadSeq;
-  if (!st || st.url !== url) st = { url, body: null, open: null, laneOpen: {}, picked: {}, notes: {}, sending: {}, failed: null, msg: {}, preview: {}, showKept: false, closed: null, status: null, statusOpen: false, running: false, runMsg: null, loaded: false };
+  if (!st || st.url !== url) st = { url, body: null, open: null, laneOpen: {}, picked: {}, notes: {}, sending: {}, unsure: {}, unsureReads: 0, failed: null, msg: {}, preview: {}, showKept: false, closed: null, status: null, statusOpen: false, running: false, runMsg: null, loaded: false };
   loadStatus(url, seq);
   fetch(url)
     .then(async (r) => ({ status: r.status, body: r.ok ? ((await r.json().catch(() => null)) as DecisionInboxBody | null) : null }))
@@ -135,12 +154,48 @@ export function loadInbox(url: string): void {
           if (!c || evidenceKey(c) !== st.preview[k]!.ev) delete st.preview[k];
         }
         st.failed = null;
+        settleUnsure(st, body.cards);
       } else if (status === 404) {
         st.body = null;
         st.failed = null;
-      } else st.failed = !status ? "the server did not answer" : status < 300 ? `HTTP ${status}, not an inbox` : `HTTP ${status}`;
+        st.unsure = {};
+      } else {
+        readAgainForUnsure(st);
+        st.failed = !status ? "the server did not answer" : status < 300 ? `HTTP ${status}, not an inbox` : `HTTP ${status}`;
+      }
       repaint(undefined, true);
     });
+}
+
+/** A good read says what became of each save whose reply was lost. The note stays
+ *  unless the answer is there. */
+function settleUnsure(s: InboxState, cards: readonly InboxCard[]): void {
+  s.unsureReads = 0;
+  for (const [k, { id, what }] of Object.entries(s.unsure)) {
+    const c = cards.find((x) => keyOf(x) === k);
+    if (what === "close") {
+      s.closed = c ? { text: `${id} is still open on the page: close it again.`, warn: true } : { text: `Closed ${id}.`, warn: false };
+    } else if (c?.viewerAnswered) {
+      delete s.picked[k];
+      delete s.notes[k];
+      s.msg[k] = { text: `Your answer to ${id} was saved.`, warn: false, page: false };
+    } else s.msg[k] = { text: `The inbox shows no answer from you on ${id}: answer again.`, warn: true, page: false };
+  }
+  s.unsure = {};
+}
+
+/** A restart takes some seconds: read again a few times while a save is unsure. */
+function readAgainForUnsure(s: InboxState): void {
+  if (Object.keys(s.unsure).length === 0 || ++s.unsureReads >= LOST_REPLY_READS) return;
+  const seq = loadSeq;
+  setTimeout(() => {
+    if (st === s && seq === loadSeq) loadInbox(s.url);
+  }, LOST_REPLY_WAIT_MS);
+}
+
+function unsure(s: InboxState, c: InboxCard, what: "answer" | "close"): void {
+  s.unsure[keyOf(c)] = { id: c.id, what };
+  s.unsureReads = 0;
 }
 
 /** The status line's fetch, beside the inbox's: any failure leaves the line out, never the inbox. */
@@ -374,6 +429,13 @@ export function inboxCardKept(c: InboxCard): boolean {
   return c.lane === "close" && isKept(c);
 }
 
+/** The notes the reader has typed and not sent, for Respond's batch: a card with one is left out.
+ *  The live record of the wiki it was asked for, so a batch still sending sees a note typed meanwhile. */
+export function inboxNotes(): (c: Pick<InboxCard, "relPath" | "id">) => boolean {
+  const notes = st?.notes ?? {};
+  return (c) => !!notes[keyOf(c)]?.trim();
+}
+
 /** Read the inbox again (after Respond's batch answers). */
 export function reloadInbox(): void {
   if (st) loadInbox(st.url);
@@ -412,6 +474,7 @@ async function sendAnswer(c: InboxCard, k: string, choice: string | null, note: 
   const s = st!;
   s.sending[k] = true;
   delete s.msg[k];
+  delete s.unsure[k];
   repaint(`${sel(k)} .wiki-wi-row`);
   const reply = await postInboxAnswer({ wiki: s.body!.wiki, relPath: c.relPath, questionId: c.id, choice, body: note, ...(c.questionHash ? { questionHash: c.questionHash } : {}) });
   if (st !== s) return;
@@ -427,11 +490,14 @@ async function sendAnswer(c: InboxCard, k: string, choice: string | null, note: 
     s.msg[k] = { text: `Not saved: ${c.id} was reworded after the inbox loaded. Read the new wording below and answer again.`, warn: true, page: false };
   } else if (o.kind === "already") {
     s.msg[k] = { text: "This card already has your answer from elsewhere: change it on the page.", warn: true, page: true };
+  } else if (o.kind === "unknown") {
+    unsure(s, c, "answer");
+    s.msg[k] = { text: `The reply was lost: your answer to ${c.id} may or may not have been saved. Reading the inbox again…`, warn: true, page: false };
   } else {
-    s.msg[k] = { text: `Couldn’t save the answer: ${o.kind === "failed" ? o.error : "the server did not answer"}.`, warn: true, page: false };
+    s.msg[k] = { text: `Couldn’t save the answer: ${o.error}.`, warn: true, page: false };
   }
   repaint(`${sel(k)} .wiki-wi-row`, true);
-  if (reply.status >= 200 && reply.status < 500) loadInbox(s.url);
+  if (o.kind === "unknown" || (reply.status >= 200 && reply.status < 500)) loadInbox(s.url);
 }
 
 async function sendClose(c: InboxCard, k: string, sent: { baseHash: string; rulingHash: string } | null): Promise<void> {
@@ -456,6 +522,14 @@ async function sendClose(c: InboxCard, k: string, sent: { baseHash: string; ruli
   if (st !== s) return;
   delete s.sending[k];
   const ok = status >= 200 && status < 300;
+  if (sent && readWriteReply(status, data).kind === "unknown") {
+    delete s.preview[k];
+    unsure(s, c, "close");
+    s.closed = { text: `The reply was lost: ${c.id} may or may not have been closed. Reading the inbox again…`, warn: true };
+    repaint(`${sel(k)} .wiki-wi-row`, true);
+    loadInbox(s.url);
+    return;
+  }
   if (ok && !sent && data?.lines && data.baseHash && data.rulingHash) s.preview[k] = { lines: data.lines, warnings: data.warnings ?? [], baseHash: data.baseHash, rulingHash: data.rulingHash, ev: evidenceKey(c) };
   else {
     delete s.preview[k];
@@ -507,11 +581,17 @@ export function handleInboxClick(target: Element, hrefFor: (rel: string) => stri
     case "pick": {
       const ch = act.getAttribute("data-wi-choice") ?? "";
       s.picked[k] = s.picked[k] === ch ? "" : ch;
+      const pkg = packageOf(c);
+      if (s.picked[k] && pkg && s.notes[k]) s.notes[k] = withoutMix(pkg, s.notes[k]);
       repaint(`${sel(k)} [data-wi-choice="${CSS.escape(ch)}"]`);
       break;
     }
     case "answer":
-      if (canAnswer(k)) void sendAnswer(c, k, s.picked[k] || null, s.notes[k] ?? "");
+      if (canAnswer(k)) {
+        const pkg = packageOf(c);
+        const draft = { choice: s.picked[k] || null, body: s.notes[k] ?? "" };
+        void sendAnswer(c, k, pkg ? openDraft(pkg, draft).choice : draft.choice, pkg ? savedText(pkg, draft.body) : draft.body);
+      }
       break;
     case "preview":
       if (!s.sending[k]) void sendClose(c, k, null);
@@ -531,7 +611,12 @@ export function handleInboxClick(target: Element, hrefFor: (rel: string) => stri
       repaint(s.showKept ? `${sel(k)} .wiki-wi-row` : '[data-wi-lane="close"] > summary');
       break;
     case "take":
-      if (c.recommendation && !s.sending[k]) void sendAnswer(c, k, c.recommendation, "");
+      if (c.recommendation && !s.sending[k]) {
+        // The letter is the answer: a mix line in the note would say another one.
+        const pkg = packageOf(c);
+        const note = s.notes[k] ?? "";
+        void sendAnswer(c, k, c.recommendation, pkg ? withoutMix(pkg, note) : note);
+      }
       break;
     case "copy": {
       const url = new URL(hrefFor(c.relPath), location.href).href;

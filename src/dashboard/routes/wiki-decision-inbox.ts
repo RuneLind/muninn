@@ -33,6 +33,8 @@ import { postCollectionUpdate } from "../../wiki/reindex.ts";
 import { discoverAllBots } from "../../bots/config.ts";
 import { requireJsonRequest } from "./json-request.ts";
 import { formatWebHtml } from "../../web/web-format.ts";
+import { questionPackage, readQuestionTable } from "../../format/question-table.ts";
+import { writtenCards } from "../../wiki/writing-checks.ts";
 import { parseQuestionChoices, splitQuestionLine } from "../../format/question-choices.ts";
 
 const log = getLog("dashboard", "wiki-decision-inbox");
@@ -53,6 +55,9 @@ export interface InboxCard {
   structured: InboxStructured | null;
   choices: string[];
   recommendation: string | null;
+  /** The row names of a table with ticks and prices, as the own-mix line writes
+   *  them (`question-package.ts`); absent on any other card. */
+  packageRows?: string[];
   targets: string[];
   /** The commit that added the card, ISO; null when none holds it or the lookup failed. */
   added: string | null;
@@ -89,6 +94,16 @@ export function renderInboxBody(body: string, choices: readonly string[]): Pick<
       recommendation: parsed.recommendation && { ...parsed.recommendation, why: formatWebHtml(parsed.recommendation.why).trim() },
     },
   };
+}
+
+/** Per card id, its package's row names, read as the page reads the table. */
+export function packageRowsOf(content: string): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const { question, children, text } of writtenCards(content)) {
+    const read = question.id === null ? null : readQuestionTable(children, question.choices, text);
+    if (read?.kind === "package") out.set(question.id!, questionPackage(read, null, text).rows.map((r) => r.name));
+  }
+  return out;
 }
 
 export interface DecisionInboxBody {
@@ -129,7 +144,12 @@ export async function readDecisionInbox(entry: WikiRegistryEntry, deps: Decision
   const index = await getWikiIndex({ root: entry.root });
   if (!index) throw new Error("the wiki could not be indexed");
   const view = liveView(index, readFile);
-  const open = await collectOpenCards(index, (m) => view.readPage(m.relPath).catch(() => null));
+  const texts = new Map<string, string>();
+  const open = await collectOpenCards(index, async (m) => {
+    const text = await view.readPage(m.relPath).catch(() => null);
+    if (text?.includes("<Question")) texts.set(m.relPath, text);
+    return text;
+  });
   // As the night refuses (run.ts): an inbox read from no readable page is no inbox.
   if (open.inScope > 0 && open.readable === 0) throw new Error(`none of ${open.inScope} pages could be read`);
   const answers = await deps.answers(entry.name);
@@ -145,6 +165,7 @@ export async function readDecisionInbox(entry: WikiRegistryEntry, deps: Decision
     owner: answerConfig.owner,
     groups: answerConfig.groups,
   };
+  const rowsByPage = new Map(open.pages.map((p) => [p.relPath, packageRowsOf(texts.get(p.relPath) ?? "")]));
   const cards: InboxCard[] = [];
   for (const ref of open.cards) {
     const read = open.pages.find((p) => p.relPath === ref.relPath)!;
@@ -153,6 +174,7 @@ export async function readDecisionInbox(entry: WikiRegistryEntry, deps: Decision
     const hint = read.hints.find((h) => h.id === ref.id) ?? null;
     // An open card is never a duplicated id, so the first block is the one the route hashes.
     const question = read.page.questions.find((x) => x.id === ref.id)!;
+    const packageRows = rowsByPage.get(ref.relPath)?.get(ref.id);
     cards.push({
       relPath: ref.relPath,
       id: ref.id,
@@ -161,6 +183,7 @@ export async function readDecisionInbox(entry: WikiRegistryEntry, deps: Decision
       ...renderInboxBody(question.drawBody, card.choices),
       choices: card.choices,
       recommendation: card.recommendation,
+      ...(packageRows ? { packageRows } : {}),
       targets: card.targets,
       added: typeof card.addedCommit === "object" ? card.addedCommit.date : null,
       laneSince: card.waitingLanes.find((l) => l.since)?.since ?? null,

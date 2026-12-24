@@ -15,7 +15,8 @@ import { escHtml as esc } from "./escape.ts";
 /** «Take the default»'s state, held by the DOM half. */
 export type BatchView =
   | { phase: "idle" }
-  | { phase: "confirm"; cards: (BatchCard & { question: string; moved?: string })[] }
+  /** `held`: the lane's cards with a note the reader has not sent. They are left out. */
+  | { phase: "confirm"; cards: (BatchCard & { question: string; moved?: string })[]; held?: readonly (BatchCard & { question: string })[] }
   | { phase: "sending"; cards: (BatchCard & { question: string })[]; results: readonly BatchResult[] }
   | { phase: "done"; results: readonly BatchResult[] };
 
@@ -117,12 +118,22 @@ function batchHtml(i: RespondTabInput, readonly: boolean): string {
   if (b.phase === "confirm") {
     const moved = (c: { moved?: string }) => (c.moved ? `<div class="wiki-rs-moved">${esc(c.moved)}</div>` : "");
     const list = b.cards.map((c) => `<li><b>${esc(c.id)}</b> ${esc(c.question)} → <b>${esc(c.recommendation ?? "")}</b>${moved(c)}</li>`).join("");
+    const held = b.held ?? [];
+    const heldHtml = held.length
+      ? `<div class="wiki-rs-warn" id="wikiRsBatchHeld">${held.length === 1 ? "1 card is left out: it has" : `${held.length} cards are left out: each has`} a note you have not sent. Answer ${held.length === 1 ? "it" : "them"} one at a time under Decisions on Overview.<ul class="wiki-rs-batchlist">${held.map((c) => `<li><b>${esc(c.id)}</b> ${esc(c.question)}</li>`).join("")}</ul></div>`
+      : "";
+    const parts = [...(b.cards.length ? ["Intro", "List"] : []), ...(held.length ? ["Held"] : []), ...(b.cards.length ? ["Warn"] : [])].map((x) => "wikiRsBatch" + x).join(" ");
     // Opening takes focus here, not to the send button: the Enter that opened the step cannot also confirm it.
     return (
-      `<div class="wiki-rs-batch" id="wikiRsBatchConfirm" tabindex="-1" role="group" aria-label="Take the default" aria-describedby="wikiRsBatchIntro wikiRsBatchList wikiRsBatchWarn">` +
-      `<p id="wikiRsBatchIntro">${b.cards.length === 1 ? "This card gets its recommended choice" : `These ${b.cards.length} cards get their recommended choice, one at a time,`} as your answer:</p><ul class="wiki-rs-batchlist" id="wikiRsBatchList">${list}</ul>` +
-      `<p class="wiki-rs-warn" id="wikiRsBatchWarn">There is no bulk undo. Each answer can be changed afterwards one card at a time: you can edit your own answer as a new version on its page, and an admin can redact it.</p>` +
-      `<div class="wiki-rs-acts"><button type="button" class="wiki-wi-btn primary" data-rs-batch="send"${readonly ? " disabled" : ""}>Answer ${b.cards.length} with the recommendation</button><button type="button" class="wiki-wi-btn" data-rs-batch="cancel">Cancel</button></div></div>`
+      `<div class="wiki-rs-batch" id="wikiRsBatchConfirm" tabindex="-1" role="group" aria-label="Take the default" aria-describedby="${parts}">` +
+      (b.cards.length
+        ? `<p id="wikiRsBatchIntro">${b.cards.length === 1 ? "This card gets its recommended choice" : `These ${b.cards.length} cards get their recommended choice, one at a time,`} as your answer:</p><ul class="wiki-rs-batchlist" id="wikiRsBatchList">${list}</ul>`
+        : "") +
+      heldHtml +
+      (b.cards.length
+        ? `<p class="wiki-rs-warn" id="wikiRsBatchWarn">There is no bulk undo. Each answer can be changed afterwards one card at a time: you can edit your own answer as a new version on its page, and an admin can redact it.</p>`
+        : "") +
+      `<div class="wiki-rs-acts">${b.cards.length ? `<button type="button" class="wiki-wi-btn primary" data-rs-batch="send"${readonly ? " disabled" : ""}>Answer ${b.cards.length} with the recommendation</button>` : ""}<button type="button" class="wiki-wi-btn" data-rs-batch="cancel">Cancel</button></div></div>`
     );
   }
   if (b.phase === "sending" || b.phase === "done") {

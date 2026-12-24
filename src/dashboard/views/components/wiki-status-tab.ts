@@ -147,7 +147,7 @@ export function statusTabHtml(body: StatusListBody | null, view: StatusView, fai
   return top + intro + `<ul class="wiki-st-list">${body.rows.map((r) => rowHtml(r, view, body.sweptAt, hrefFor, failed)).join("")}</ul>`;
 }
 
-/** The words for a write's answer. */
+/** The words for muninn's own answer to a write; a lost reply never reaches it (`readWriteReply`). */
 export function statusWriteText(status: number, body: Record<string, unknown>): { text: string; tone: "info" | "warn" } {
   const err = typeof body.error === "string" ? body.error : "";
   if (status === 200) {
@@ -157,5 +157,5 @@ export function statusWriteText(status: number, body: Record<string, unknown>): 
   }
   if (status === 409) return { text: body.stale === true ? "The page changed since this row was drawn: reload (↻) and try again." : err || "Another write holds the page: try again.", tone: "warn" };
   if (status === 403) return { text: body.readonly === true ? `Read-only here: ${err}` : err || "Refused here.", tone: "warn" };
-  return { text: `Not saved${err ? `: ${err}` : ` (HTTP ${status})`}.`, tone: "warn" };
+  return { text: `Not saved: ${err}.`, tone: "warn" };
 }

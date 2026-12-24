@@ -94,6 +94,18 @@ describe("GET /api/wiki/sources", () => {
     expect(row((await get("?wiki=w")).body, "status-sweep")).toMatchObject({ tone: "amber", at: null, note: "a run started 2 h ago and never finished" });
   });
 
+  test("a damaged run record reads as a fault, never as «no run yet»; a missing one still does", async () => {
+    const { get, app, dir } = await setup();
+    expect(row((await get("?wiki=w")).body, "status-sweep")).toMatchObject({ tone: "off", note: "not recorded: no run yet" });
+    await mkdir(path.join(dir, "state"), { recursive: true });
+    await writeFile(path.join(dir, "state", "w.state.json"), "{nope");
+    const { body } = await get("?wiki=w");
+    expect(row(body, "status-sweep")).toMatchObject({ tone: "amber", at: null, note: "the run record could not be read: the file is not JSON; the next run writes it again", refresh: { kind: "run", action: "status-sweep" } });
+    expect(body.pill.tone).not.toBe("good");
+    const html = ((await (await app.request("/api/wiki/sources/overview")).json()) as { wikis: { html: string }[] }).wikis[0]!.html;
+    expect(html).toContain("the run record could not be read: the file is not JSON");
+  });
+
   test("400 without a wiki, 404 for an unknown one", async () => {
     const { get } = await setup();
     expect((await get("")).status).toBe(400);

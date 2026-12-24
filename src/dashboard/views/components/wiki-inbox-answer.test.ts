@@ -31,18 +31,23 @@ describe("answerOutcome", () => {
   test("each reply's kind", () => {
     expect(answerOutcome(reply(201))).toEqual({ kind: "answered" });
     expect(answerOutcome(reply(409, { code: "question_changed" }))).toEqual({ kind: "reworded" });
-    expect(answerOutcome(reply(0, null, true))).toEqual({ kind: "unknown" });
-    expect(answerOutcome(reply(0, null))).toEqual({ kind: "failed", error: "the server did not answer" });
+    expect(answerOutcome(reply(0, null, true))).toEqual({ kind: "unknown", timedOut: true });
     expect(answerOutcome(reply(500, { error: "boom" }))).toEqual({ kind: "failed", error: "boom" });
-    expect(answerOutcome(reply(400, null))).toEqual({ kind: "failed", error: "HTTP 400" });
+    expect(answerOutcome(reply(409, { error: "question O1 is closed", code: "question_closed" }))).toEqual({ kind: "failed", error: "question O1 is closed" });
+  });
+
+  test("a reply that is not muninn's own says nothing about the page: unknown", () => {
+    for (const r of [reply(0, null), reply(502, null), reply(502, {}), reply(503, { error: "" }), reply(400, null), reply(200, null), reply(201, "<html>"), reply(200, [])]) {
+      expect(answerOutcome(r)).toEqual({ kind: "unknown", timedOut: false });
+    }
   });
 });
 
 describe("runDefaultBatch", () => {
-  async function run(replies: AnswerReply[]) {
+  async function run(replies: AnswerReply[], noted: (id: string, sent: AnswerPost[]) => boolean = () => false) {
     const sent: AnswerPost[] = [];
     const steps: number[] = [];
-    const results = await runDefaultBatch("w", cards, async (p) => (sent.push(p), replies[sent.length - 1]!), (r) => steps.push(r.length));
+    const results = await runDefaultBatch("w", cards, async (p) => (sent.push(p), replies[sent.length - 1]!), (r) => steps.push(r.length), (c) => noted(c.id, sent));
     return { sent, steps, results };
   }
 
@@ -68,11 +73,18 @@ describe("runDefaultBatch", () => {
     ]);
   });
 
-  test("no answer, a timeout or a 403 stops the run: the rest are not sent", async () => {
-    for (const stop of [reply(0, null), reply(0, null, true), reply(403, { error: "read-only", readonly: true })]) {
+  test("a card with an unsent note is left alone, also when the note came while the run was going", async () => {
+    const { sent, results } = await run([reply(201), reply(201), reply(201)], (id, so) => id === "O3" && so.length === 2);
+    expect(sent.map((p) => p.questionId)).toEqual(["O1", "O2", "O4"]);
+    expect(results.map((r) => r.text)).toEqual(["O1: answered A", "O2: answered A", "O3: not sent, it has a note you have not sent", "O4: answered A"]);
+  });
+
+  test("a lost reply, a timeout or a 403 stops the run: the rest are not sent", async () => {
+    for (const stop of [reply(0, null), reply(502, null), reply(0, null, true), reply(403, { error: "read-only", readonly: true })]) {
       const { sent, results } = await run([reply(201), stop, reply(201), reply(201)]);
       expect(sent).toHaveLength(2);
-      expect(results.map((r) => r.kind)).toEqual(["answered", stop.timedOut ? "unknown" : "failed", "not-sent", "not-sent"]);
+      expect(results.map((r) => r.kind)).toEqual(["answered", stop.status === 403 ? "failed" : "unknown", "not-sent", "not-sent"]);
+      if (stop.status !== 403) expect(results[1]!.text).toBe(stop.timedOut ? "O2: no answer within 30 s, it may have been saved" : "O2: the reply was lost, it may or may not have been saved");
       expect(results[2]!.text).toBe("O3: not sent");
     }
   });

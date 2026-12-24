@@ -83,7 +83,7 @@ export interface SourceFacts {
     off: string | null;
     /** The newest answer GitHub gave the card's check for this wiki in this process. */
     lastAnswerAt: number | null;
-    /** A repo whose last query could not be read, with the reason. */
+    /** A repo whose newest query failed, with what it failed on (`cardCheckCacheView`). */
     failure?: string;
   };
   facts: {
@@ -101,6 +101,8 @@ export interface SourceFacts {
     off: string | null;
     /** A Run now button may be offered: the gates pass and nothing refuses it. */
     runnable: boolean;
+    /** The run record's file is there and could not be read, with why: the times beside it are not all of them. */
+    fault?: string;
     lastSuccessAt?: number;
     lastAttempt?: { startedAt: number; finishedAt?: number; outcome: string; error?: string; staleError?: string; pages: number };
     /** A run for this wiki is live now: this boot's flight (`here`), or its newest
@@ -232,7 +234,7 @@ function githubEntry(f: SourceFacts["github"], now: number): SourceEntry {
   const budget = { amberMs: GITHUB_AMBER_MS, redMs: null };
   const base = { id: "github" as const, name: "GitHub check on the card", feeds: "the PR rows cell and the «GitHub: merged» notes", clock: "when the card loads, cached 1 h", atLabel: "last answer", budget, refresh: { kind: "text" as const, text: "asked again when the card loads" } };
   if (f.off) return entry({ ...base, at: null, tone: "off", note: `not set up on this machine: ${f.off}` }, now);
-  if (f.lastAnswerAt === null) return entry({ ...base, at: null, tone: "off", note: f.failure ? `not checked: ${f.failure}` : "not recorded: no answer since this muninn started" }, now);
+  if (f.lastAnswerAt === null) return entry({ ...base, at: null, ...(f.failure ? { tone: "amber" as const, note: `not checked: ${f.failure}` } : { tone: "off" as const, note: "not recorded: no answer since this muninn started" }) }, now);
   const t = ageTone(f.lastAnswerAt, now, budget);
   return entry({ ...base, at: f.lastAnswerAt, tone: f.failure ? worseTone(t, "amber") : t, note: f.failure ? `a repo was not checked: ${f.failure}` : "answering" }, now);
 }
@@ -370,6 +372,12 @@ function sweepEntry(f: SourceFacts["sweep"], now: number): SourceEntry {
   const base = { id: "status-sweep" as const, name: "Status sweep result", feeds: "the Status and Respond tabs", clock: "nightly after the work map hour, or Run now", atLabel: "last good run", budget };
   const refresh: SourceRefresh = f.runnable ? { kind: "run", action: "status-sweep", label: "Run now" } : { kind: "text", text: f.off ? `off here: ${f.off}` : "the status run is off here" };
   const key = sweepKey(f);
+  // Fail loud: with the file unread «no run yet» would be a guess.
+  if (f.fault) {
+    const at = f.lastSuccessAt ?? null;
+    const note = `the run record could not be read: ${f.fault}${f.off ? "" : "; the next run writes it again"}`;
+    return entry({ ...base, at, tone: worseTone(ageTone(at, now, budget), "amber"), note, refresh, ...(f.live ? { running: true } : {}) }, now);
+  }
   if (key === null) return entry({ ...base, at: null, tone: "off", note: `not set up on this machine: ${f.off}`, refresh }, now);
   const rule = SWEEP_TABLE[key];
   const at = f.lastSuccessAt ?? null;

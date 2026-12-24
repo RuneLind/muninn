@@ -9,7 +9,7 @@
  *     «Nothing …» line; a wiki whose only lane is «take the default» opens it.
  *  2. An answer in place (a pick, then Answer) goes through `POST /api/wiki/answers`
  *     and the row leaves «ask you» for «close?»; «take the default» answers with
- *     the recommendation.
+ *     the recommendation and the note, and a repaint keeps the caret in the note.
  *  3. A card the reader already answered offers the page, not a form (the 409 race is a unit test).
  *  4. The section is legible in the Light and Dark themes.
  *  6. An opened card shows its choices as rows, rendered: no literal `**`.
@@ -228,7 +228,14 @@ test.describe.serial("the Decisions section", () => {
     expect(await table.evaluate((e) => e.scrollWidth > e.clientWidth)).toBe(true);
   });
 
-  test("a default-only wiki opens that lane; its card shows choice rows; Take answers with the recommendation", async ({ page }) => {
+  test("a default-only wiki opens that lane; its card shows choice rows; Take answers with the recommendation and the note", async ({ page }) => {
+    // The triage line's answer is held: when it lands, the card draws itself again.
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    await page.route("**/api/wiki/decision-triage/status*", async (route) => {
+      await held;
+      await route.fallback();
+    });
     await openInbox(page, OTHER);
     await expect(count(page, "default")).toHaveText("1");
     expect(await lane(page, "default").evaluate((d) => (d as HTMLDetailsElement).open)).toBe(true);
@@ -256,9 +263,21 @@ test.describe.serial("the Decisions section", () => {
     await page.evaluate(() => { delete document.documentElement.dataset.theme; });
     await expect(o1.locator('[data-wi-act="answer"]')).toBeEnabled();
     await o1.locator('.wiki-wi-choice [data-wi-choice="A"]').click();
+    const note = o1.locator("[data-wi-note]");
+    await note.click();
+    await page.keyboard.type("Until the summer.");
+    // Not Home: macOS does not move the caret on it.
+    await note.evaluate((t) => { (t as HTMLTextAreaElement).setSelectionRange(0, 0); t.setAttribute("data-e2e-old", ""); });
+    release();
+    await expect(o1.locator("[data-e2e-old]")).toHaveCount(0);
+    await expect(note).toBeFocused();
+    await page.keyboard.type("Only ");
+    await expect(note).toHaveValue("Only Until the summer.");
     await o1.locator('[data-wi-act="take"]').click();
     await expect(lane(page, "default")).toHaveCount(0);
     await expect(row(page, "close", "O1").locator(".wiki-wi-ev")).toContainText("Answered B");
+    const stored = await sql!`SELECT choice, body FROM wiki_answers WHERE wiki = ${OTHER} AND question_id = 'O1'`;
+    expect(stored.map((r) => [r.choice, r.body])).toEqual([["B", "Only Until the summer."]]);
   });
 
   test("Close previews the lines, writes them, and the page reads closed", async ({ page }) => {

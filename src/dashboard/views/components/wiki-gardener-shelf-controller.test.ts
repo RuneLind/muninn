@@ -278,14 +278,47 @@ describe("a reload while an undo runs", () => {
     await list([]);
     expect(row("a").querySelector(".shelf-confirm")).not.toBeNull();
     button("a", "remove").click();
-    await answer("POST a", new Error("offline"));
+    await answer("POST a", { error: "The undo did not finish. Try again" }, 500);
     await list([]);
     expect(texts()).toEqual(["a: Undo"]);
-    expect(row("a").textContent).toContain("Network error: offline");
+    expect(row("a").textContent).toContain("The undo did not finish. Try again");
     button("a", "undo").click();
     await answer("GET a", { outcome: "already-undone" });
     expect(texts()).toEqual(["a: Already undone."]);
     expect(status.textContent).toBe("Title a: Already undone.");
+  });
+
+  for (const [what, body, code] of [["a proxy's 502", "<html>", 502], ["a 200 that is not JSON", "<html>", 200], ["a dropped connection", new Error("offline"), 0]] as const) {
+    test(`${what} on the undo: unknown until a list read after it settles it`, async () => {
+      for (const gone of [true, false]) {
+        undone = 0;
+        await show(page("a"));
+        button("a", "undo").click();
+        await answer("GET a", ready);
+        button("a", "remove").click();
+        await answer("POST a", body, code || undefined);
+        expect(row("a").querySelector(".shelf-note")!.textContent).toBe("The reply was lost: the page may or may not have been removed. Reading the list again…");
+        expect(undone).toBe(0);
+        await list(gone ? [] : [page("a")]);
+        expect(row("a").textContent).toContain(gone ? "The page was removed." : "The page is still on the list: press Undo again.");
+        expect(undone).toBe(gone ? 1 : 0);
+        await list([]);
+        shelf = createShelf({ el, status, wiki: "w", withBot: (url) => url, onUndone: () => void undone++ });
+      }
+    });
+  }
+
+  test("a list read sent before the undo's lost reply does not settle it", async () => {
+    await show(page("a"));
+    button("a", "undo").click();
+    await answer("GET a", ready);
+    button("a", "remove").click();
+    void shelf.load();
+    const before = open.findLast((o) => o.call === "GET added")!;
+    await answer("POST a", "<html>", 502);
+    before.answer(new Response(JSON.stringify({ on: true, pages: [] })));
+    await settle();
+    expect(row("a").textContent).toContain("may or may not have been removed");
   });
 
   test("such a row stands once, and in its place by age", async () => {

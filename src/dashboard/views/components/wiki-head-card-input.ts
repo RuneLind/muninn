@@ -22,7 +22,7 @@ import { viewIsLive, viewToken } from "./wiki-pane-view.ts";
 import { railLanguage } from "./wiki-rail-lens.ts";
 import { seriesEditBtnHtml } from "./wiki-series-menu.ts";
 import { getWorkMapSlim } from "./wiki-shell-state.ts";
-import { workMapDoneSet } from "./wiki-start-cards.ts";
+import { workMapSettledSet } from "./wiki-start-cards.ts";
 
 /** The last provenance answer for the open page, or null (none, a failed load). */
 let held: { relPath: string; view: number; p: ProvenancePayload | null } | null = null;
@@ -54,7 +54,7 @@ export function headCardInput({ editable, ...s }: HeadCardShell): HeadCardInput 
   const lang = railLanguage();
   return {
     ...s,
-    doneFor: workMapDoneSet,
+    doneFor: () => (s.map ? workMapSettledSet(s.map) : new Set()),
     editHtml: editable ? seriesEditBtnHtml(s.page.relPath, lang) : "",
     lang,
     cost: heldHeadCost(s.page.relPath),
