@@ -708,7 +708,7 @@ function startFlight(c: WikiCache, ask: readonly PrRef[], deps: Pick<GhCheckDeps
       failedNow.add(key);
       c.trouble.set(key, { repo: job.repo, what: answer.failure ? TROUBLE_WORDS[answer.failure] : result.timedOut ? "gh timed out" : "gh gave no answer it could read", at: now() });
     } else if (!failedNow.has(key)) c.trouble.delete(key);
-    if (!answer.unanswered) c.unanswered.delete(key);
+    if (!answer.unanswered && !failedNow.has(key)) c.unanswered.delete(key);
     if (answer.unanswered) {
       c.unanswered.set(key, now());
       log.warn("GitHub check: the query for {repo} was not answered (exit {code}): {stderr}", { repo: job.repo, code: result.exitCode, stderr: result.stderr.trim().slice(0, 200) });

@@ -19,7 +19,7 @@ import { inboxBornMs, settlingAnswers, type InboxLane } from "../../../wiki/deci
 import { QUESTION_NOT_SURE } from "../../../format/question.ts";
 import { mixRows, openDraft, savedText, withoutMix, type MixTable } from "../../../format/question-package.ts";
 import { uncommittedNote, type CommitFields } from "../../../wiki/core/write-answer.ts";
-import { escHtml as esc } from "./escape.ts";
+import { escHtml as esc, escTextarea } from "./escape.ts";
 import { answerOutcome, postInboxAnswer, type BatchResult } from "./wiki-inbox-answer.ts";
 import { LostReplyReads, readWriteReply } from "./write-reply.ts";
 
@@ -113,7 +113,7 @@ function setKept(c: InboxCard, on: boolean): void {
 let st: InboxState | null = null;
 let loadSeq = 0;
 let listening = false;
-let repaint: (focusSel?: string, passive?: boolean) => void = () => {};
+let repaint: (focusSel?: string, passive?: boolean, leftOn?: string) => void = () => {};
 
 const keyOf = (c: Pick<InboxCard, "relPath" | "id">) => `${c.relPath}#${c.id}`;
 /** The card's table as `question-package.ts` reads an own-mix line against; null on a card with none. */
@@ -124,8 +124,9 @@ const firstLine = (body: string) => (body.split("\n").find((l) => l.trim()) ?? "
 const ddmm = (iso: string) => new Date(iso).toLocaleDateString("nb-NO", { day: "2-digit", month: "2-digit" });
 
 /** Wire the repaint; `focusSel` names the control to focus after it. A `passive` one, any
- *  repaint after an await, waits while a selection touches the card or a press is down. */
-export function initInbox(paint: (focusSel?: string, passive?: boolean) => void): void {
+ *  repaint after an await, waits while a selection touches the card or a press is down, and
+ *  moves focus only from `leftOn` (`focusSel` when absent), the control the press left it on. */
+export function initInbox(paint: (focusSel?: string, passive?: boolean, leftOn?: string) => void): void {
   repaint = paint;
   if (listening || typeof document === "undefined" || typeof document.addEventListener !== "function") return;
   listening = true;
@@ -433,7 +434,7 @@ function actionsHtml(c: InboxCard, k: string, href: string): string {
   return (
     take +
     (picks ? `<div class="wiki-wi-acts">${picks}</div>` : "") +
-    `<textarea class="wiki-wi-note" data-wi-note="${esc(k)}" rows="2" placeholder="Note (optional)" aria-label="Note"${busy}>${esc(s.notes[k] ?? "")}</textarea>` +
+    `<textarea class="wiki-wi-note" data-wi-note="${esc(k)}" rows="2" placeholder="Note (optional)" aria-label="Note"${busy}>${escTextarea(s.notes[k])}</textarea>` +
     `<div class="wiki-wi-acts"><button class="wiki-wi-btn primary" data-wi-act="answer"${canAnswer(k) ? "" : " disabled"}>${s.sending[k] ? "Saving…" : "Answer"}</button>${open}</div>`
   );
 }
@@ -584,7 +585,7 @@ async function sendClose(c: InboxCard, k: string, sent: { baseHash: string; ruli
     else s.msg[k] = { text: `Couldn’t close: ${data?.error ?? (status ? `HTTP ${status}` : "the server did not answer")}.`, warn: true, page: status === 409 };
   }
   // A closed card's row leaves on the reload: focus its lane.
-  repaint(ok && sent ? '[data-wi-lane="close"] > summary' : `${sel(k)} .wiki-wi-row`, true);
+  repaint(ok && sent ? '[data-wi-lane="close"] > summary' : `${sel(k)} .wiki-wi-row`, true, `${sel(k)} .wiki-wi-row`);
   // A refusal reloads too: the evidence that moved the ruling shows on the row.
   if (sent && status >= 200 && status < 500) loadInbox(s.url);
 }

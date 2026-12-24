@@ -9,7 +9,9 @@
  *     «Nothing …» line; a wiki whose only lane is «take the default» opens it.
  *  2. An answer in place (a pick, then Answer) goes through `POST /api/wiki/answers`
  *     and the row leaves «ask you» for «close?»; «take the default» answers with
- *     the recommendation and the note, and a repaint keeps the caret in the note.
+ *     the recommendation and the note, and a repaint keeps the caret in the note,
+ *     waits for a composition (´ then e) to end, and never takes focus from a
+ *     note the reader has gone on to.
  *  3. A card the reader already answered offers the page, not a form (the 409 race is a unit test).
  *  4. The section is legible in the Light and Dark themes.
  *  6. An opened card shows its choices as rows, rendered: no literal `**`.
@@ -190,6 +192,88 @@ async function openInbox(page: Page, wiki: string): Promise<void> {
 
 test.describe.serial("the Decisions section", () => {
 
+  /** The triage line's answer, held: when it lands, the card draws itself again. */
+  async function holdRedraw(page: Page): Promise<() => Promise<void>> {
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    await page.route("**/api/wiki/decision-triage/status*", async (route) => {
+      await held;
+      await route.fallback();
+    });
+    return async () => {
+      const landed = page.waitForResponse("**/api/wiki/decision-triage/status*");
+      release();
+      await (await landed).finished();
+      // The answer's own promise chain and one frame, so a paint it asked for has run.
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 50))));
+    };
+  }
+
+  for (const how of ["is committed", "is given up", "ends with a click elsewhere"] as const)
+    test(`a redraw waits for a composition in the note until it ${how}`, async ({ page }) => {
+      const redraw = await holdRedraw(page);
+      await openInbox(page, OTHER);
+      const o1 = row(page, "default", "O1");
+      await o1.locator(".wiki-wi-row").click();
+      const note = o1.locator("[data-wi-note]");
+      await note.click();
+      await page.keyboard.type("Caf");
+      await note.evaluate((t) => t.setAttribute("data-e2e-old", ""));
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Input.imeSetComposition", { text: "´", selectionStart: 1, selectionEnd: 1 });
+      await expect(note).toHaveValue("Caf´");
+      await redraw();
+      await expect(o1.locator("[data-e2e-old]")).toHaveCount(1);
+      if (how === "is committed") await cdp.send("Input.insertText", { text: "é" });
+      else if (how === "is given up") await cdp.send("Input.imeSetComposition", { text: "", selectionStart: 0, selectionEnd: 0 });
+      else await page.locator("#wikiWorkInbox .wiki-wm-section-title").click();
+      await expect(o1.locator("[data-e2e-old]")).toHaveCount(0);
+      if (how === "ends with a click elsewhere") return expect(note).toHaveValue("Caf´");
+      await expect(note).toBeFocused();
+      await page.keyboard.type(" at 9");
+      await expect(note).toHaveValue(how === "is committed" ? "Café at 9" : "Caf at 9");
+    });
+
+  test("a note that starts with a newline keeps it, and the caret, over a redraw", async ({ page }) => {
+    const redraw = await holdRedraw(page);
+    await openInbox(page, OTHER);
+    const o1 = row(page, "default", "O1");
+    await o1.locator(".wiki-wi-row").click();
+    const note = o1.locator("[data-wi-note]");
+    await note.click();
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("ab");
+    await note.evaluate((t) => { (t as HTMLTextAreaElement).setSelectionRange(2, 2); t.setAttribute("data-e2e-old", ""); });
+    await redraw();
+    await expect(o1.locator("[data-e2e-old]")).toHaveCount(0);
+    await page.keyboard.type("-");
+    await expect(note).toHaveValue("\na-b");
+  });
+
+  test("the reply to one card leaves focus in the note being written on another", async ({ page }) => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    // Refused in muninn's own words, so the page and the lanes stay as the next tests expect them.
+    await page.route("**/api/wiki/answers", async (route) => {
+      await held;
+      await route.fulfill({ status: 503, json: { error: "not now" } });
+    });
+    await openInbox(page, KODE);
+    const [o1, o6] = [row(page, "ask", "O1"), row(page, "ask", "O6")];
+    await o1.locator(".wiki-wi-row").click();
+    await o1.locator('[data-wi-choice="A"]').click();
+    await o1.locator('[data-wi-act="answer"]').click();
+    await o6.locator(".wiki-wi-row").click();
+    const note = o6.locator("[data-wi-note]");
+    await note.click();
+    await page.keyboard.type("Half a");
+    release();
+    await expect(o1.locator(".wiki-wi-msg")).toContainText("not now");
+    await expect(note).toBeFocused();
+    await page.keyboard.type(" sentence");
+    await expect(note).toHaveValue("Half a sentence");
+  });
+
   test("an answer in place moves the row from «ask you» to «close?»", async ({ page }) => {
     await openInbox(page, KODE);
     const o1 = row(page, "ask", "O1");
@@ -290,6 +374,8 @@ test.describe.serial("the Decisions section", () => {
     await o2.locator('[data-wi-act="close"]').click();
     await expect(row(page, "close", "O2")).toHaveCount(0);
     await expect(count(page, "close")).toHaveText(String(Number(before) - 1));
+    // Its row held focus and is gone: the lane has it.
+    await expect(lane(page, "close").locator(":scope > summary")).toBeFocused();
     const res = await page.request.get(`${BASE}/api/wiki/page?wiki=${KODE}&relPath=${encodeURIComponent(REL)}`);
     expect(res.status()).toBe(200);
     const html = ((await res.json()) as { html: string }).html;

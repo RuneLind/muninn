@@ -128,13 +128,14 @@ let deps: StartCardsDeps = {
 /** Wire the cards to the shell. Called once, from `boot()` in `wiki-browser.ts`. */
 export function initStartCards(d: StartCardsDeps): void {
   deps = d;
-  initInbox((focusSel, passive) => {
+  initInbox((focusSel, passive, leftOn = focusSel) => {
     const focus = focusSel ? { sel: focusSel } : undefined;
     if (!passive) return paintWorkCard(focus);
     // After an await: a press or a selection on the card holds it until `flushWaitingPaint`.
     const el = document.getElementById("wikiWorkCard");
     if (pointerHeld || (el && selectionTouchesCard(el))) paintWaiting = true;
-    else if (focus) paintWorkCard(focus);
+    // Gone elsewhere since the press, into another card's note for one: focus stays there.
+    else if (focus && el && document.activeElement === el.querySelector(leftOn!)) paintWorkCard(focus);
     else paintWorkCardIfChanged();
   });
   // `toggle` does not bubble: capture it, so a lane the reader opens or closes
@@ -193,6 +194,9 @@ export function initStartCards(d: StartCardsDeps): void {
       if (rel !== null && t!.value) statusWrite(rel, "set-status", t!.value);
     });
     document.addEventListener("selectionchange", flushWaitingPaint);
+    // An update too: a composition can go on after the window lost focus and got it back.
+    for (const type of ["compositionstart", "compositionupdate"] as const) document.addEventListener(type, (e) => { composingIn = e.target as Element; }, true);
+    for (const type of ["compositionend", "focusout"] as const) document.addEventListener(type, onCompositionEnd, true);
     // A release can miss this document (over an iframe, into a context menu), so a
     // hover with no button down and `contextmenu` end the press too.
     document.addEventListener("pointerdown", () => { pointerHeld = true; }, true);
@@ -1096,6 +1100,14 @@ function focusedCardControl(el: HTMLElement): FocusKey | null {
   }
   const st = ["data-st-still", "data-st-set", "data-st-copy", "data-st-why"].find((a) => active.hasAttribute(a));
   if (st) return { sel: `[${st}="${(active.getAttribute(st) ?? "").replace(/["\\]/g, "\\$&")}"]` };
+  const wiKey = active.closest("[data-wi-key]")?.getAttribute("data-wi-key");
+  const wiAct = active.getAttribute("data-wi-act");
+  if (wiAct !== null) {
+    const choice = active.getAttribute("data-wi-choice");
+    return { sel: `${wiKey != null ? `[data-wi-key="${CSS.escape(wiKey)}"] ` : ""}[data-wi-act="${wiAct}"]${choice !== null ? `[data-wi-choice="${CSS.escape(choice)}"]` : ""}` };
+  }
+  const wiLane = active.tagName === "SUMMARY" ? active.parentElement?.getAttribute("data-wi-lane") : null;
+  if (wiLane) return { sel: `[data-wi-lane="${wiLane}"] > summary` };
   const noteKey = active.getAttribute("data-wi-note");
   if (noteKey !== null) return { sel: `[data-wi-note="${CSS.escape(noteKey)}"]` };
   const rel = active.getAttribute("data-relpath");
@@ -1162,6 +1174,20 @@ function selectionHoldsPaint(el: HTMLElement): boolean {
 
 let paintWaiting = false;
 let pointerHeld = false;
+let composingIn: Element | null = null;
+
+/** A composition (´ then e, an input method) runs in a field of the card: a paint would replace the field under it.
+ *  A field that left the page fires no end here, so the card is asked if it still holds it. */
+function composingInCard(el: HTMLElement): boolean {
+  return !!composingIn && el.contains(composingIn);
+}
+
+/** After the event: its last text may not be in the field yet. */
+function onCompositionEnd(): void {
+  if (!composingIn) return;
+  composingIn = null;
+  if (paintWaiting) setTimeout(flushWaitingPaint, 0);
+}
 
 /** Try what waited again, once the pointer is up: a drag can pass back over its start and collapse its selection,
  *  and a paint then would end the drag. `paintWorkCard` waits on if a selection still touches the card. */
@@ -1248,7 +1274,8 @@ function paintWorkCard(override?: FocusKey, onlyIfChanged = false): void {
   paintedDeclarationKey = declarationKey(pages, runAt);
   paintedStripKey = currentStripKey();
   // A held press waits too: a drag back over its start collapses the selection, and a paint ends the drag.
-  if (onlyIfChanged && (paintedCardHtml === html || pointerHeld || selectionHoldsPaint(el))) {
+  // A composition holds every paint, also one that asks for no change first.
+  if (composingInCard(el) || (onlyIfChanged && (paintedCardHtml === html || pointerHeld || selectionHoldsPaint(el)))) {
     paintWaiting = paintedCardHtml !== html;
     if (!paintWaiting) batchPaintDue = false;
     ensureWorkChecks();

@@ -672,6 +672,30 @@ describe("the Sync tab's row: a current failure, per repo", () => {
     expect(rowAt(1)).toContain("gh timed out");
   });
 
+  // One batch per letter, answered in this order: `-` is not answered, `+` is.
+  for (const [order, spawnsLater] of [["-+", 0], ["+-", 0], ["-++", 0], ["+-+", 0], ["++-", 0], ["++", 1]] as const) {
+    test(`mentions in ${order.length} queries for one repo, answered ${order}: ${spawnsLater ? "asked again at once" : "the wait holds"}`, async () => {
+      const ref = (n: number) => ({ repo: WIDGETS, n, id: `${WIDGETS}#${n}`, key: `widgets#${n}` });
+      let spawns = 0;
+      const runGh: GhRunner = async (args) => {
+        const at = spawns++;
+        await Bun.sleep(at * 5);
+        return order[at] === "-" ? TIMED_OUT : stubGh({})(args);
+      };
+      const mention = async (from: number, count: number, min: number) => {
+        askPrsInBackground("w", Array.from({ length: count }, (_, i) => ref(from + i)), { runGh, disabled: () => false }, () => AT + min * MIN);
+        await ghCheck.__mentionPrsSettledForTest("w");
+      };
+      await mention(1, GH_PRS_PER_QUERY * (order.length - 1) + 1, 0);
+      expect(spawns).toBe(order.length);
+      await mention(5_000, 1, 1);
+      expect(spawns - order.length).toBe(spawnsLater);
+      // Past the wait the repo is asked again.
+      await mention(6_000, 1, 6);
+      expect(spawns - order.length).toBe(spawnsLater + 1);
+    });
+  }
+
   test("an answer ends the mentions' wait after an unanswered query", async () => {
     const ref = (n: number) => ({ repo: WIDGETS, n, id: `${WIDGETS}#${n}`, key: `widgets#${n}` });
     const asks: number[] = [];

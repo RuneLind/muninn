@@ -23,7 +23,7 @@
  * The question text is plain text, escaped: a bank holds no markup.
  */
 import type { QuestionLanguage } from "../../../format/question-labels.ts";
-import { escHtml as esc } from "./escape.ts";
+import { escHtml as esc, escTextarea } from "./escape.ts";
 import { quoteDisplayText } from "../../../wiki/quiz/normalise.ts";
 import type { QuizVerdictErrorCode } from "../../../wiki/quiz/verdict-errors.ts";
 import { quizOverviewHtml, quizOverviewStyles, type QuizOverviewUi } from "./wiki-quiz-overview.ts";
@@ -942,7 +942,7 @@ function saveLineHtml(q: QuizQuestionView, ui: QuizUi, w: QuizWords): string {
 
 function verdictHtml(q: QuizQuestionView, ui: QuizUi, w: QuizWords): string {
   const key = questionKey(q);
-  const comment = esc(ui.comments[key] ?? "");
+  const comment = escTextarea(ui.comments[key]);
   const label = `aria-label="${esc(w.commentLabel(ui.at + 1))}"`;
   if (q.fagDecides) {
     // D17: «usikker» with no pick; a pick shown takes its place.

@@ -21,6 +21,13 @@ import { QUESTION_ANSWER_MAX as ANSWER_BODY_MAX, QUESTION_NOT_SURE } from "../..
 const en = QUESTION_LABELS.en;
 const no = QUESTION_LABELS.no;
 
+// The HTML parser drops the one newline right after `<textarea>`; happy-dom does not, so the markup is read here.
+test("a draft that starts with a newline is written so the parser keeps it", () => {
+  const html = (body: string) => composerHtml({ questionId: "O1", choices: [], choice: null, body, sending: false, editing: null }, en);
+  expect(html("\n  first")).toContain(">\n\n  first</textarea>");
+  expect(html("first\n")).toContain(">first\n</textarea>");
+});
+
 const answer = (over: Partial<AnswerWire> = {}): AnswerWire => ({
   answerId: "a1",
   questionId: "O1",

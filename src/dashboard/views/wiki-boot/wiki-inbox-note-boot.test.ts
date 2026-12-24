@@ -556,6 +556,160 @@ describe("a repaint keeps the reader in the field", () => {
     const t = note("O6");
     expect([t.value, t.selectionStart, t.selectionEnd, t.selectionDirection, t.scrollTop]).toEqual(["One line\nand a second one", 4, 8, "backward", 17]);
   });
+
+  /** The card's own refresh, as the five-minute tick ends in. */
+  const redraw = () => {
+    waits = !waits;
+    cards.refreshWorkCardFromListing();
+  };
+  /** Before the browser dispatches a next event of the reader's. */
+  const nextTask = () => Bun.sleep(1);
+  const compose = (t: Element, type: string) => t.dispatchEvent(new Event(type, { bubbles: true }));
+
+  for (const [how, end] of [
+    ["ends", (t) => compose(t, "compositionend")],
+    ["loses its field's focus", (t) => t.blur()],
+  ] as [string, (t: HTMLTextAreaElement) => void][])
+    test(`a composition (´ then e) holds every paint of the card until it ${how}`, async () => {
+      await open("O6");
+      type("O6", "Caf");
+      const field = note("O6");
+      compose(field, "compositionstart");
+      field.value = "Caf´";
+      compose(field, "compositionupdate");
+      compose(field, "input");
+      redraw();
+      expect(note("O6") === field, "the card's own refresh").toBe(true);
+      inbox.reloadInbox();
+      await settle();
+      expect(note("O6") === field, "a paint after an await").toBe(true);
+      cards.mountStartCards();
+      expect(note("O6") === field, "a paint that asks for no change first").toBe(true);
+      field.value = "Café";
+      compose(field, "input");
+      end(field);
+      // Not inside the event: the browser is still ending the composition.
+      expect(note("O6") === field).toBe(true);
+      await nextTask();
+      await nextTask();
+      expect(note("O6") === field).toBe(false);
+      expect(note("O6").value).toBe("Café");
+    });
+
+  test("a composition whose field left the page without an end holds nothing", async () => {
+    await open("O6");
+    type("O6", "Caf");
+    compose(note("O6"), "compositionstart");
+    note("O6").remove();
+    redraw();
+    expect(row("O6")!.querySelector("[data-wi-note]")).not.toBeNull();
+  });
+
+  test("a composition that goes on after the window lost focus and got it back holds again", async () => {
+    await open("O6");
+    type("O6", "Caf");
+    const field = note("O6");
+    compose(field, "compositionstart");
+    compose(field, "focusout");
+    compose(field, "compositionupdate");
+    redraw();
+    expect(note("O6") === field).toBe(true);
+    compose(field, "compositionend");
+    await nextTask();
+    await nextTask();
+    expect(note("O6") === field).toBe(false);
+  });
+
+  const CONTROLS: [string, () => HTMLElement][] = [
+    ["a choice's letter", () => pick("O6", "B")],
+    ["Answer", () => act("O6", "answer")],
+    ["a card's row", () => row("O6")!.querySelector<HTMLElement>(".wiki-wi-row")!],
+    ["a lane's heading", () => card().querySelector<HTMLElement>('[data-wi-lane="default"] > summary')!],
+    ["Run now, which is on no card", () => card().querySelector<HTMLElement>('[data-wi-act="tri-run"]')!],
+  ];
+  test("a control of the Decisions section keeps focus over a draw", async () => {
+    onSend = (url) => (url.startsWith("/api/wiki/decision-triage/status") ? json({ wiki: WIKI, nights: [], pass: { on: true, modelOff: true }, lastRun: null, reposNotFound: [], nextDueAt: null }) : null);
+    inbox.reloadInbox();
+    await until("the triage line", () => !!card().querySelector('[data-wi-act="tri-run"]'));
+    await open("O6");
+    type("O6", "So Answer is on.");
+    for (const [what, find] of CONTROLS) {
+      const old = find();
+      old.focus();
+      expect(document.activeElement === old, what).toBe(true);
+      cards.mountStartCards();
+      expect(old.isConnected, what).toBe(false);
+      expect(document.activeElement === find(), what).toBe(true);
+    }
+  });
+
+  test("a composition in a field outside the card holds nothing", async () => {
+    await open("O6");
+    const other = document.createElement("input");
+    document.body.append(other);
+    other.focus();
+    compose(other, "compositionstart");
+    const old = note("O6");
+    redraw();
+    expect(note("O6") === old).toBe(false);
+    other.remove();
+  });
+});
+
+describe("the reply to a sent answer moves focus only if the reader has not gone elsewhere", () => {
+  /** The card is sent, `meanwhile` runs, and then the reply comes and what it asks for is drawn. */
+  async function replyAfter(id: string, meanwhile: () => Promise<void> | void): Promise<void> {
+    let give!: () => void;
+    const held = new Promise<void>((r) => (give = r));
+    onReply = async (_url, method, res) => (method === "POST" && (await held), res);
+    await open(id);
+    act(id, "take").click();
+    await until("it is sending", () => act(id, "answer").textContent === "Saving…");
+    try {
+      await meanwhile();
+    } finally {
+      give();
+    }
+    await until("it is answered", () => row(id)?.closest("[data-wi-lane]")?.getAttribute("data-wi-lane") === "close");
+    await settle();
+  }
+
+  test("still on the row that was sent: focus stays on that row", async () => {
+    await replyAfter("O1", () => {});
+    expect(document.activeElement === row("O1")!.querySelector(".wiki-wi-row")).toBe(true);
+  });
+
+  test("a draw of the card between the press and the reply does not count as gone elsewhere", async () => {
+    await replyAfter("O1", () => {
+      const old = document.activeElement!;
+      cards.mountStartCards();
+      expect(old.isConnected).toBe(false);
+      expect(document.activeElement === row("O1")!.querySelector(".wiki-wi-row")).toBe(true);
+    });
+    expect(document.activeElement === row("O1")!.querySelector(".wiki-wi-row")).toBe(true);
+  });
+
+  test("a note being written on another card keeps focus and its caret", async () => {
+    await replyAfter("O1", async () => {
+      await open("O2");
+      type("O2", "Half a sentence");
+      note("O2").setSelectionRange(4, 4);
+    });
+    expect(document.activeElement === note("O2")).toBe(true);
+    expect([note("O2").value, note("O2").selectionStart, note("O2").selectionEnd]).toEqual(["Half a sentence", 4, 4]);
+  });
+
+  test("the reader has clicked where nothing takes focus: focus is not pulled back", async () => {
+    const got: string[] = [];
+    const onFocus = (e: Event) => got.push((e.target as Element).className);
+    await replyAfter("O1", () => {
+      (document.activeElement as HTMLElement).blur();
+      document.addEventListener("focusin", onFocus);
+    });
+    document.removeEventListener("focusin", onFocus);
+    expect(got).toEqual([]);
+    expect(document.activeElement === document.body).toBe(true);
+  });
 });
 
 describe("a step the GitHub check found done", () => {

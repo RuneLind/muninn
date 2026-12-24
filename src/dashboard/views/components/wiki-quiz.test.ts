@@ -208,6 +208,14 @@ describe("quizPaneHtml", () => {
     expect(quizPaneHtml({ kind: "body", body: body(["fag"], [d]) }, ui({ mode: "kontroll", at: 1, picked }))).toContain("ditt valg: Two");
   });
 
+  test("a comment that starts with a newline is written so the parser, which drops one, keeps it", () => {
+    for (const fag of [true, false]) {
+      const d = q("f", { fagDecides: fag, kontroll: true });
+      const html = quizPaneHtml({ kind: "body", body: body(["fag"], [d]) }, ui({ mode: "kontroll", picked: { [questionKey(d)]: 0 }, comments: { [questionKey(d)]: "\nwhy" } }));
+      expect(html).toContain(">\n\nwhy</textarea>");
+    }
+  });
+
   test("the mode buttons' group and every comment box have an accessible name, in the view's language", () => {
     const a = q("a", { kontroll: true });
     const d = q("f", { fagDecides: true, options: [{ text: "One", right: false }, { text: "Two", right: false }], status: "fag-decides", ov: false, kontroll: true });
