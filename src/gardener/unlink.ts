@@ -174,13 +174,15 @@ function splitItems(body: string): string[] {
  *  index reads links, over whole paragraphs, so a form missed above shows. */
 export function linksTo(content: string, o: UnlinkOptions): boolean {
   const fenced = readerFencedLines(content);
-  const text = content
-    .split("\n")
+  const lines = content.split("\n");
+  const text = lines
     .map((l, i) => (fenced[i] ? "" : maskLineCodeSpans(l)))
     .join("\n");
   return (
     extractWikilinks(text).some((name) => o.resolve(name) === o.target) ||
-    resolveMarkdownTargets(o.relPath, extractMarkdownLinks(text)).includes(normalizeRelPath(o.target))
+    resolveMarkdownTargets(o.relPath, extractMarkdownLinks(text)).includes(normalizeRelPath(o.target)) ||
+    // A link with code in its label, which the mask above cuts.
+    lines.some((l, i) => !fenced[i] && linksOn(l, o).some((link) => link.hit))
   );
 }
 

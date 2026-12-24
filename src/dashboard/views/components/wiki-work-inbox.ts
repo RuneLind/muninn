@@ -17,6 +17,7 @@ import type { DecisionInboxBody, InboxCard } from "../../routes/wiki-decision-in
 import type { TriageStatusBody } from "../../routes/wiki-decision-triage-status.ts";
 import { inboxBornMs, settlingAnswers, type InboxLane } from "../../../wiki/decision-triage/inbox.ts";
 import { QUESTION_NOT_SURE } from "../../../format/question.ts";
+import { uncommittedNote, type CommitFields } from "../../../wiki/core/write-answer.ts";
 import { escHtml as esc } from "./escape.ts";
 import { answerOutcome, postInboxAnswer } from "./wiki-inbox-answer.ts";
 
@@ -440,7 +441,7 @@ async function sendClose(c: InboxCard, k: string, sent: { baseHash: string; ruli
   delete s.msg[k];
   repaint(`${sel(k)} .wiki-wi-row`);
   let status = 0;
-  let data: { error?: string; lines?: string[]; warnings?: string[]; baseHash?: string; rulingHash?: string; decision?: string; uncommitted?: boolean } | null = null;
+  let data: { error?: string; lines?: string[]; warnings?: string[]; baseHash?: string; rulingHash?: string; decision?: string } & CommitFields | null = null;
   try {
     const res = await fetch("/api/wiki/decision-inbox/close", {
       method: "POST",
@@ -459,9 +460,8 @@ async function sendClose(c: InboxCard, k: string, sent: { baseHash: string; ruli
   else {
     delete s.preview[k];
     // A written page whose commit failed says so, as Done and Stale Apply do.
-    if (ok) s.closed = data?.uncommitted === true
-      ? { text: `Closed ${c.id} (${data.decision ?? ""}), but the commit failed: the page has uncommitted edits, so commit it by hand.`, warn: true }
-      : { text: `Closed ${c.id} (${data?.decision ?? ""}).`, warn: false };
+    const uncommitted = uncommittedNote(data ?? {});
+    if (ok) s.closed = { text: `Closed ${c.id} (${data?.decision ?? ""}).${uncommitted ? ` ${uncommitted}` : ""}`, warn: uncommitted !== null };
     else s.msg[k] = { text: `Couldn’t close: ${data?.error ?? (status ? `HTTP ${status}` : "the server did not answer")}.`, warn: true, page: status === 409 };
   }
   // A closed card's row leaves on the reload: focus its lane.

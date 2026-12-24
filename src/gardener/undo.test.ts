@@ -8,10 +8,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { BotConfig } from "../bots/config.ts";
 import type { WikiProposal } from "../db/wiki-proposals.ts";
+import { openConflict, unmerged } from "../test/git-conflict.ts";
 import { testTempDir } from "../test/temp-dir.ts";
 import { sha256 } from "../utils/date-hash.ts";
 import { __resetForTest as __resetCommitQueueForTest, runGit } from "../wiki/commit.ts";
-import { __resetWikiWriteQueueForTest } from "../wiki/queue.ts";
+import { __resetWikiWriteQueueForTest, runWikiWriteExclusive } from "../wiki/queue.ts";
 import { __setReadonlyWikiRootsForTest, __setWikiReadonlyForTest } from "../wiki/readonly.ts";
 import { __resetWikiCacheForTest, getWikiIndex } from "../wiki/store.ts";
 import { applyDepsFor, runApproval, type ApprovalDeps } from "./approve.ts";
@@ -67,9 +68,11 @@ function patch(id: string, over: Partial<WikiProposal>) {
   rows.set(id, { ...rows.get(id)!, ...over });
 }
 
-const addLinkedPageHash: UndoDeps["addLinkedPageHash"] = async (_scope, rel, before, after) => {
+const addLinkedPageHash: ApprovalDeps["addLinkedPageHash"] = async (_scope, rel, before, after) => {
   const r = rows.get(rel);
-  if (r?.autoMeta?.hashes.includes(before)) patch(rel, { autoMeta: { ...r.autoMeta, hashes: [...r.autoMeta.hashes, after] } });
+  if (!r?.autoMeta?.hashes.includes(before)) return false;
+  patch(rel, { autoMeta: { ...r.autoMeta, hashes: [...r.autoMeta.hashes, after] } });
+  return true;
 };
 
 const approvalDeps = (): ApprovalDeps => ({
@@ -516,6 +519,59 @@ test.each([A, HOST])("%s cannot be read: undo fails and removes nothing", async 
   await expect(undoAutoAdd(A, deps({}, { readFile: async (p) => (p === abs(unreadable) ? null : readFile(p)) }))).rejects.toThrow("could not be read");
   expect(await snapshot()).toEqual(before);
   expect(rows.get(A)!.status).toBe("applied");
+});
+
+describe("while the wiki's git waits for a person", () => {
+  test("undo answers why at once, and changes nothing", async () => {
+    await add(A, {}, ["Host"]);
+    await openConflict(root, "sources/Other.mdx", "merge");
+    const before = [await snapshot(), await read("log.md"), await unmerged(root), rows.get(A)!.autoMeta];
+    expect(await undoAutoAdd(A, deps())).toEqual({ outcome: "busy", git: true, pages: [], reason: expect.stringMatching(/^The wiki's git repository waits for a person: /) });
+    expect(sleeps).toBe(0);
+    expect([await snapshot(), await read("log.md"), await unmerged(root), rows.get(A)!.autoMeta]).toEqual(before);
+  });
+
+  /** Undo and the check before its click give the same answer. */
+  const expectBusy = async (reason: RegExp) => {
+    const answer = { outcome: "busy", git: true, pages: [], reason: expect.stringMatching(reason) };
+    expect(await previewUndo(structuredClone(rows.get(A)!), { apply: applyDepsFor(root, false) })).toEqual(answer as never);
+    expect(await undoAutoAdd(A, deps())).toEqual(answer as never);
+  };
+
+  test("a rebase that has not come to the page's commit yet: the page is not «removed by hand»", async () => {
+    await git("switch", "-q", "-c", "up");
+    await write("sources/Other.mdx", page("Other", "Up."));
+    await git("commit", "-qam", "up");
+    await git("switch", "-q", "main");
+    await write("sources/Other.mdx", page("Other", "Mine."));
+    await git("commit", "-qam", "mine");
+    await add(A);
+    expect((await runGit(root, ["rebase", "up"])).code).not.toBe(0);
+    expect(await exists(A)).toBe(false);
+    await expectBusy(/git rebase --abort/);
+  });
+
+  test("the page itself in conflict: it is not «changed since it was added»", async () => {
+    await add(A);
+    await openConflict(root, A, "stash pop");
+    await expectBusy(/unmerged paths \(sources\/Page A\.mdx\)$/);
+    // Half done: the answer says so, as every refusal does then.
+    patch(A, { autoMeta: { ...rows.get(A)!.autoMeta!, undo: { logEntry: "x", logEntriesBefore: 0, pages: {}, removing: true } } });
+    await expectBusy(/unmerged paths \(sources\/Page A\.mdx\)\. An undo has already begun/);
+    expect(rows.get(A)!.autoMeta!.undo!.removing).toBe(true);
+    // What is wrong with the row itself still comes first.
+    patch(A, { autoMeta: null });
+    expect(await undoAutoAdd(A, deps())).toMatchObject({ outcome: "not-auto" });
+  });
+
+  test("the check before the click waits out the sync loop's own rebase", async () => {
+    await add(A);
+    let syncing = true;
+    const held = runWikiWriteExclusive(root, async () => { await Bun.sleep(50); syncing = false; });
+    const gitBlock = async () => (syncing ? "waits" : null);
+    expect(await previewUndo(rows.get(A)!, { apply: { ...applyDepsFor(root, false), gitBlock } })).toMatchObject({ outcome: "ready" });
+    await held;
+  });
 });
 
 describe("the check before the click", () => {

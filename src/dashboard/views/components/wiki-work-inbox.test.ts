@@ -116,7 +116,11 @@ test("an answer sends the card's question hash; a 409 question_changed says the 
   expect(html).not.toContain('aria-pressed="true"');
 });
 
-test("a preview's warnings show above its lines, escaped, and a close's line sits in the «close?» lane", async () => {
+const WAITS = "The change is saved but not committed. The wiki's git repository waits for a person: unmerged paths (log.md). Commit the change once that is done.";
+test.each([
+  ["", {}],
+  [` ${WAITS}`, { commitReason: "git-operation", commitDetail: "unmerged paths (log.md)", uncommitted: true }],
+])("a preview's warnings show above its lines, escaped, and a close's line sits in the «close?» lane%s", async (note, commit) => {
   const mk = (id: string) => card({ id, lane: "close", answers: [{ author: "R", choice: "A", body: "", at: "2026-11-02T10:00:00Z", questionChanged: false }] });
   await load({ wiki: "w", cards: [mk("O6"), card({ id: "O1", lane: "ask" })] });
   const tick = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
@@ -128,12 +132,12 @@ test("a preview's warnings show above its lines, escaped, and a close's line sit
   expect(html).toMatch(/<div class="wiki-wi-ev warn"><b>&lt;img src=x onerror=&quot;alert\(1\)&quot;&gt; answered B\.<\/b><\/div><pre class="wiki-wi-pre"/);
   expect(html).not.toContain(XSS);
   globalThis.fetch = (async (url: string) =>
-    url.endsWith("/close") ? { ok: true, status: 200, json: async () => ({ ok: true, decision: "D3" }) } : { ok: true, status: 200, json: async () => ({ wiki: "w", cards: [card({ id: "O1", lane: "ask" })] }) }) as unknown as typeof fetch;
+    url.endsWith("/close") ? { ok: true, status: 200, json: async () => ({ ok: true, decision: "D3", ...commit }) } : { ok: true, status: 200, json: async () => ({ wiki: "w", cards: [card({ id: "O1", lane: "ask" })] }) }) as unknown as typeof fetch;
   click("close", "plans/a.mdx#O6");
   await tick();
   const after = inboxHtml((rel) => `/wiki?relPath=${rel}`, Date.now());
   const closeLane = /<details class="wiki-wi-lane" data-wi-lane="close"[\s\S]*?<\/details>/.exec(after)![0];
-  expect(closeLane).toContain("Closed O6 (D3).");
+  expect(closeLane.replaceAll("&#39;", "'")).toContain(`Closed O6 (D3).${note}<`);
 });
 
 const STRUCTURED = {

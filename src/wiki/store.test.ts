@@ -440,6 +440,9 @@ describe("buildWikiIndex", () => {
     // …with or without the .md suffix, but a missing path stays unresolved.
     expect(index.resolve("sources/Own the Folder.md")?.name).toBe("Own the Folder");
     expect(index.resolve("flows/missing")).toBeUndefined();
+    // …and a file name without a folder is a name, not a path from the root.
+    await Bun.write(path.join(root, "Top.md"), "x");
+    expect((await buildWikiIndex(root)).resolve("Top.md")).toBeUndefined();
     // Both resolved targets join the outgoing graph for the linking page.
     expect(index.outgoing.get("flows/aarsavregning.md")).toEqual([
       "concepts/harness engineering.md",

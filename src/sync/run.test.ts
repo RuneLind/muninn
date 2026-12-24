@@ -11,10 +11,9 @@ import { test, expect, describe, beforeEach, afterEach } from "bun:test";
 import { rm, mkdir, writeFile, utimes, readFile, symlink, chmod } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { __resetForTest, commitWikiChange, onDefaultBranch } from "../wiki/commit.ts";
+import { __resetForTest, commitWikiChange, INDEX_LOCK_STALE_MS, onDefaultBranch } from "../wiki/commit.ts";
 import { __resetWikiWriteQueueForTest } from "../wiki/queue.ts";
 import {
-  INDEX_LOCK_STALE_MS,
   getSyncLedgerEntry,
   readRepoStatus,
   remoteMovedUnderUs,

@@ -4,6 +4,7 @@
  * the DOM, so a reload or another row's click draws it again as it was.
  */
 import type { ShelfPage } from "../../../gardener/shelf.ts";
+import { answerCardNote } from "./wiki-gardener-batch.ts";
 import { shelfHtml, undoneText, type UndoStep } from "./wiki-gardener-shelf.ts";
 
 export interface ShelfDeps {
@@ -94,7 +95,7 @@ export function createShelf({ el, status, wiki, withBot, onUndone }: ShelfDeps):
       fetch(withBot(`/api/wiki/proposals/${encodeURIComponent(id)}/undo`), { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }),
     );
     if (ok) return finished(id, data);
-    set(id, { step: "refused", text: error + (data.uncommitted === true ? ". The change is not committed: commit it by hand." : "") });
+    set(id, { step: "refused", text: answerCardNote(error, data)! });
   }
 
   function finished(id: string, data: Json): void {
