@@ -2,7 +2,7 @@
  * The Status tab's routes over a temp wiki (never a real wiki repo): the list
  * with a stored sweep built from the copied fixture's rows (made-up keys), and
  * the two writes with a stale hash, the readonly refusals and the committer
- * cases, whose git answers are stubbed. No test reaches git, GitHub or Jira.
+ * cases, whose git answers are stubbed but for one. No test reaches GitHub or Jira.
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
@@ -13,13 +13,14 @@ import path from "node:path";
 import type { Config } from "../../config.ts";
 import { testTempDir } from "../../test/temp-dir.ts";
 import { sha256 } from "../../utils/date-hash.ts";
-import type { CommitWikiResult } from "../../wiki/commit.ts";
+import { openConflict } from "../../test/git-conflict.ts";
+import { runGit, type CommitWikiResult } from "../../wiki/commit.ts";
 import { __setWikiReadonlyForTest } from "../../wiki/readonly.ts";
 import type { WikiRegistryEntry } from "../../wiki/registry.ts";
 import { contentHash } from "../../wiki/status-sweep/page-hash.ts";
 import type { StatusListBody } from "../../wiki/status-sweep/status-row.ts";
 import { getWikiIndex } from "../../wiki/store.ts";
-import { registerWikiPlanStatusRoutes, type PlanStatusDeps } from "./wiki-plan-status.ts";
+import { realPlanStatusDeps, registerWikiPlanStatusRoutes, type PlanStatusDeps } from "./wiki-plan-status.ts";
 
 const FIXTURE = path.resolve(import.meta.dir, "../../wiki/__fixtures__/status-sweep-output.json");
 /** 2026-12-12 12:00 UTC: today is 2026-12-12 in Oslo. */
@@ -358,6 +359,17 @@ describe("POST /api/wiki/plan-status: who commits, the series editor's rule", ()
     // Someone commits the wiki later: nothing to tell.
     const covered = await setup({ commits: { gitBlock: waits } });
     expect((await covered.post(ok)).body.warning).toBeUndefined();
+  });
+
+  test("the route's own git question, with a real conflict in the wiki's repository", async () => {
+    const s = await setup({ commits: { warning: "no committer", blocker: "the repo has a remote" } });
+    s.deps.committer.gitBlock = realPlanStatusDeps({} as Config).committer.gitBlock;
+    for (const args of [["init", "-q", "-b", "main"], ["config", "user.email", "t@example.invalid"], ["config", "user.name", "t"], ["config", "commit.gpgsign", "false"], ["add", "-A"], ["commit", "-qm", "seed"]]) await runGit(s.root, args);
+    await openConflict(s.root, "plans/shipped.mdx", "stash pop");
+    expect((await s.post(ok)).body).toMatchObject({
+      written: true,
+      warning: "The change is saved but not committed. The wiki's git repository waits for a person: unmerged paths (plans/shipped.mdx). Commit the change once that is done.",
+    });
   });
 
   test("the self-commit skipped on another branch: the warning says so, not the code", async () => {

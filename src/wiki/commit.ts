@@ -20,7 +20,7 @@
  *    foreign pre-staged index entry is ever swept into a wiki-attributed commit.
  *  - This helper NEVER runs a destructive git verb. The only git subcommands it
  *    ever spawns are `rev-parse`, `symbolic-ref`, `branch`, `remote`, `status`,
- *    `diff`, `log`, `show`, `cat-file`, `ls-files`, `add -- <paths>`, `commit -- <paths>`, and
+ *    `diff`, `log`, `show`, `cat-file`, `hash-object`, `ls-files`, `add -- <paths>`, `commit -- <paths>`, and
  *    `push`. No clean/checkout/restore/stash/reset, ever.
  *  - Commit and push only on the repo's DEFAULT branch, looked at again before
  *    every git call that stages, commits or pushes: a feature-branch checkout is
@@ -124,6 +124,8 @@ interface GitResult {
 export interface GitRunOptions {
   /** Skip the stdout trim (see {@link runGit}). */
   raw?: boolean;
+  /** Text for git's stdin. */
+  stdin?: string;
   /**
    * Kill the child after this many ms and report a synthetic failure.
    *
@@ -194,6 +196,7 @@ export async function runGit(
     const proc = Bun.spawn(["git", "-C", cwd, ...args], {
       stdout: "pipe",
       stderr: "pipe",
+      ...(opts.stdin === undefined ? {} : { stdin: new TextEncoder().encode(opts.stdin) }),
       env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
       // Only the timed verbs (the network ones, plus `coverage.ts`'s read-only
       // local reads; see `timeoutMs`), and only because they are the ones we
@@ -1022,6 +1025,19 @@ export async function committedPageWithHash(wikiDir: string, relPath: string, sh
     if (shown.code === 0 && sha256(shown.stdout) === sha256Hex) return shown.stdout;
   }
   return null;
+}
+
+/** Has git ever held this text of the page: committed on any branch, stashed or
+ *  staged? Also when nothing on disk shows it now (a paused rebase, a conflict in
+ *  the page). True when git cannot say; false outside a repository. */
+export async function pageTextInGit(wikiDir: string, relPath: string, text: string): Promise<boolean> {
+  const top = await gitToplevel(wikiDir);
+  if (!top) return false;
+  const abs = path.join(await realpath(wikiDir).catch(() => wikiDir), relPath);
+  // `--path`: hashed as `git add` would store it (line endings, filters).
+  const blob = await git(top, ["hash-object", "--stdin", "--path", path.relative(top, abs)], { stdin: text });
+  // 1 is «no such object»; a failed hash leaves an empty name, which is 128.
+  return (await git(top, ["cat-file", "-e", blob.stdout])).code !== 1;
 }
 
 /** A page's text in the last commit, or null when it has none there. */

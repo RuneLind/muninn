@@ -150,6 +150,9 @@ export interface ApplyDeps {
   /** Why the wiki's git repository takes no commit now (`wikiGitBlock`), or null.
    *  Asked inside the write section, before anything is written. */
   gitBlock?: () => Promise<string | null>;
+  /** Has git ever held this text of the page (`pageTextInGit`)? Tells a group row
+   *  whose page was written from one no Accept touched. Absent ⇒ no. */
+  inGit?: (relPath: string, text: string) => Promise<boolean>;
   /** Where the apply records what muninn wrote, for pages added with no click. */
   pageHashes?: PageHashes;
 }
@@ -699,9 +702,13 @@ export async function applyWikiProposalGroup(
  * logged pages are committed all the same, and the caller, finding a row
  * neither settled nor rejected, answers the loss. Returns the rows it settled.
  *
- * Throws {@link GroupGitWaitsError}, with nothing written or settled, when a
- * page carries its draft while git waits for a person: what is on disk then may
- * not last. With no such page there is nothing to do, and it answers `[]`.
+ * Throws {@link GroupGitWaitsError}, with nothing written or settled, when git
+ * waits for a person and an Accept may have written a page of the group: what is
+ * on disk then may not last, and a written page may be missing from it (a paused
+ * rebase, a conflict in the page). That is a page that carries its draft, an
+ * `approved` row, or a `draft` row whose text git holds, since a refused or failed
+ * Accept puts a written row back to `draft`. A group with none of these answers
+ * `[]`, and git is not asked what it waits for.
  */
 export async function settleWrittenGroupRows(
   rows: readonly WikiProposal[],
@@ -721,7 +728,8 @@ export async function settleWrittenGroupRows(
         const current = await deps.readFile(path.join(deps.wikiDir, row.targetPath));
         if (current !== null && current === row.draft) carried.push(row);
       }
-      const git = carried.length > 0 ? await gitRefusal(deps) : null;
+      const maybeWritten = carried.length > 0 || rows.some((r) => r.status === "approved") || (await anyDraftInGit(rows, deps));
+      const git = maybeWritten ? await gitRefusal(deps) : null;
       if (git) throw new GroupGitWaitsError(git.reason);
       const recovered = carried.filter((r) => recoverable.has(r.targetPath));
       if (recovered.length > 0) {
@@ -735,6 +743,11 @@ export async function settleWrittenGroupRows(
   } finally {
     await commitGroupTail(tail.paths, deps, groupKey, rows[0]?.kind, opts.onCommit);
   }
+}
+
+async function anyDraftInGit(rows: readonly WikiProposal[], deps: ApplyDeps): Promise<boolean> {
+  for (const row of rows) if (await deps.inGit?.(row.targetPath, row.draft)) return true;
+  return false;
 }
 
 /** The rows whose page on disk already IS their draft and carries uncommitted

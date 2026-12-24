@@ -48,7 +48,7 @@ import {
   type WikiProposal,
 } from "../db/wiki-proposals.ts";
 import { GroupLeaseLostError, settleWrittenGroupRows, type ApplyDeps } from "./apply.ts";
-import { commitFailureFields, commitWikiChange, pageHasUncommittedChanges, wikiGitBlock } from "../wiki/commit.ts";
+import { commitFailureFields, commitWikiChange, pageHasUncommittedChanges, pageTextInGit, wikiGitBlock } from "../wiki/commit.ts";
 import { getWikiIndex } from "../wiki/store.ts";
 import { lintMeta, type LintSeeder } from "./lint-markers.ts";
 import { setFrontmatterScalar } from "../plans/frontmatter.ts";
@@ -275,9 +275,9 @@ export async function retireVanishedLintGroup(
  * after the loss and every unsettled row still live; a row the CASes left
  * live (settled + staled short of the live rows) answers `held` too, so its
  * key and page stay held this pass. A `log.md` entry that cannot be written
- * throws (`GroupLogWriteError`) with every row still live, and so does a written
- * page while git waits for a person (`GroupGitWaitsError`); the seeder logs it
- * and the next pass retries.
+ * throws (`GroupLogWriteError`) with every row still live, and so does a group an
+ * Accept may have written a page of while git waits for a person
+ * (`GroupGitWaitsError`); the seeder logs it and the next pass retries.
  */
 async function retireClaimedLintGroup(
   wikiName: string,
@@ -336,6 +336,7 @@ function settleDepsFor(deps: RetireLintGroupDeps): ApplyDeps {
     commit: (paths, message) => commitWikiChange(wikiDir, paths, message, { push: deps.push ?? true }),
     hasUncommittedChanges: (relPath) => pageHasUncommittedChanges(wikiDir, relPath),
     gitBlock: () => wikiGitBlock(wikiDir),
+    inGit: (relPath, text) => pageTextInGit(wikiDir, relPath, text),
   };
 }
 

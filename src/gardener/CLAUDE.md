@@ -10,7 +10,7 @@ The gate's write verbs — `proposals/:id/{approve,reject}`, `proposals/group/:g
 
 **Auto-add** (`autoAddCaptured`, `auto-add.ts`; off unless the bot's `gardener.autoApply.collections` lists the collection). Only the capture trigger calls it: a backlog, run-now or Redraft draft waits for a review. A draft it does not add is, or goes back to, a `draft` with the reason in `auto_meta.held`, never `stale` or `error`. The claim sets `addedAt` in the same statement, so an `approved` row without it is a person's click and is never picked up. A claim over 10 minutes old was left by a restart; the next capture finishes it before its own page, by the table in `auto-add.test.ts`. A page recorded as written that is not there now is never written again without a click: it may have been moved or deleted. A new reason for undo to refuse a page belongs in `holdReason` too. An unusual draft waits (`auto-add-rules.ts`: another frontmatter field, another component than `Callout` and `Verdict`, a `created` date that is not the drafting day, a web address in the title (`HOST_AND_PATH`: a lower-case host, no `.md` or `.sh`), an alias over 120 characters), and so does one whose name some page already links to. A related page with uncommitted changes gets no link, unless all of them are «See also» lines muninn adds; a click on Approve links and commits it as before.
 
-**While git waits for a person** (a merge, rebase, cherry-pick or conflict anywhere in the repo; `wikiGitBlock`, `src/wiki/commit.ts`) an apply is refused before it writes: Approve answers 409 and the draft stays, auto-add holds it for a click, undo answers `busy` at once, and a group Dismiss or the self-heal that finds a written page settles nothing (D10, S7). A half-done row keeps its claim, and a later capture finishes it.
+**While git waits for a person** (a merge, rebase, cherry-pick or conflict anywhere in the repo; `wikiGitBlock`, `src/wiki/commit.ts`) an apply is refused before it writes: Approve answers 409 and the draft stays, auto-add holds it for a click, undo answers `busy` at once, and a group Dismiss or the self-heal that may meet a written page settles nothing (D10, S7). A half-done row keeps its claim, and a later capture finishes it.
 
 **Undo** (`undoAutoAdd`, `undo.ts`; `POST …/proposals/:id/undo`) takes such a page out within 7 days: links first (`removeLinksTo`, `unlink.ts`), then the page, the log entry, and the row `applied → rejected`, in one write section. Its state is saved in `auto_meta.undo` before the first write, so a second run finishes a stopped one; `removing` in it means the page itself was next, and only a run that has read the page clears it. It refuses, before any write, over someone's uncommitted edit on a linking page (`busy`) and when a link cannot be told apart or taken out (`by-hand`). A new shape of line in `wire.ts` needs its row in `unlink.test.ts`, «which lines go whole». A row with `undo.finishedAt` is never deleted with its summary: it is what makes a new capture of the document wait for review.
 
@@ -465,15 +465,15 @@ check», A* and D* by id) and `src/db/wiki-proposals.test.ts` (S*).
 | D7 | Dismiss · after the entry, before the settle CAS | unchanged | 1/1; next verb settles, logs nothing | 409 `conflict` |
 | D8 | Dismiss · between the settle and the reject | `applied` + live | 1/1 | 409 `conflict`, `alreadyWritten` |
 | D9 | Dismiss (Stale check) · at the verdict write | `applied`/`rejected` | as D1–D3, no verdict | 409 `conflict`, `verdictsWritten: false` |
-| D10 | Dismiss · git waits for a person · a written page | unchanged | 0/0, next verb 1/1 | 409 `conflict`, `git: true` |
-| D11 | Dismiss · git waits for a person · no written page | `rejected` | 0/0 | 200 `rejected` |
+| D10 | Dismiss · git waits for a person · a page carries its draft, a row is `approved`, or git holds a `draft` row's text | unchanged | 0/0, next verb 1/1 if uncommitted | 409 `conflict`, `git: true` |
+| D11 | Dismiss · git waits for a person · none of these | `rejected` | 0/0 | 200 `rejected` |
 | S1 | self-heal · never | `applied` (written) + `stale` | 1/1 for uncommitted pages | `held: false` |
 | S2 | self-heal · never · unreadable / append throws | unchanged | 0/0 | throws `GroupLogWriteError`; next pass retries |
 | S3 | self-heal · claim refused | unchanged | 0/0 | `held: true` |
 | S4 | self-heal · before the entry | unchanged | 0/0 | `held: true` |
 | S5 | self-heal · after the entry, before the settle CAS | unchanged | 1/1; next pass settles, logs nothing | `held: true` |
 | S6 | self-heal · before the `stale` CAS | settled rows `applied`, rest live | as S1 | `held: true` (rows moved < live rows) |
-| S7 | self-heal · git waits for a person · a written page | unchanged | 0/0 | throws `GroupGitWaitsError`; next pass retries |
+| S7 | self-heal · git waits for a person · as D10 | unchanged | 0/0 | throws `GroupGitWaitsError`; next pass retries |
 
 A competitor that takes the group after expiry is its own row from its own
 start: it sees the pages on disk and logs them through its `recovered` path.

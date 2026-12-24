@@ -8,7 +8,8 @@ import { runGit } from "../wiki/commit.ts";
 export const CONFLICT_KINDS = ["merge", "cherry-pick", "rebase", "stash pop"] as const;
 export type ConflictKind = (typeof CONFLICT_KINDS)[number];
 
-export async function openConflict(top: string, file: string, kind: ConflictKind): Promise<void> {
+/** `before` runs right before the git command that stops, on a clean `main`. */
+export async function openConflict(top: string, file: string, kind: ConflictKind, before?: () => Promise<void>): Promise<void> {
   const git = async (...args: string[]) => {
     const r = await runGit(top, args);
     if (r.code !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
@@ -25,6 +26,7 @@ export async function openConflict(top: string, file: string, kind: ConflictKind
   }
   await edit("main line");
   await git("commit", "-qam", "main edit");
+  await before?.();
   const stopped = await runGit(top, kind === "stash pop" ? ["stash", "pop"] : [kind, "side"]);
   if (stopped.code === 0) throw new Error(`git ${kind} did not conflict`);
 }

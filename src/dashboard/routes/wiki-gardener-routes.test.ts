@@ -3841,8 +3841,64 @@ describe("lint proposals — seeding and the group verbs", () => {
       expect(await clean()).toBe(true);
     });
 
-    test("D11 git waits for a person, no page is written: Dismiss works as before and touches no file", async () => {
+    /** The group's rows with PAGE_A written and committed by a dead Accept, and
+     *  then a git state in which the page on disk is not its draft. */
+    async function hiddenPageWiki(how: "rebase" | "page in conflict") {
+      await Bun.write(path.join(root, "aside.md"), "# Aside\n");
+      const [r1, r2] = await gitWiki();
+      const landed = async () => {
+        await Bun.write(path.join(root, PAGE_A), (r1 as { draft: string }).draft);
+        await g("commit", "-qam", "landed");
+      };
+      if (how === "rebase") await openConflict(root, "aside.md", "rebase", landed);
+      else {
+        await Bun.write(path.join(root, PAGE_A), (r1 as { draft: string }).draft.replace("series: prov", "series: mine"));
+        await g("stash", "-q");
+        await landed();
+        expect((await g("stash", "pop")).code).not.toBe(0);
+      }
+      expect(await Bun.file(path.join(root, PAGE_A)).text()).not.toBe((r1 as { draft: string }).draft);
+      return [{ ...(r1 as object), status: "approved" }, r2];
+    }
+    const onDisk = async () => [await Bun.file(path.join(root, PAGE_A)).text(), await Bun.file(logPath()).text(), (await g("status", "--porcelain")).stdout, (await g("rev-parse", "HEAD")).stdout];
+
+    test.each([
+      ["a paused rebase has not replayed the page's commit", "rebase", ["rebase", "--skip"]],
+      ["the page is the file in conflict", "page in conflict", ["checkout", "HEAD", "--", PAGE_A]],
+    ] as const)("D10 git waits for a person and the page on disk is not the draft it was written with (%s): 409, and the next Dismiss settles it `applied`", async (_name, how, end) => {
+      const store = groupStore(await hiddenPageWiki(how));
+      const before = await onDisk();
+      registerWikiGardenerRoutes(app, deps(store.deps));
+      const res = await app.request(DISMISS, JSON_POST);
+      expect(statusesOf(store)).toEqual(["approved", "draft"]);
+      expect({ status: res.status, body: await res.json() }).toMatchObject({ status: 409, body: { outcome: "conflict", git: true, rejected: 0, error: expect.stringContaining("waits for a person") } });
+      expect(await onDisk()).toEqual(before);
+
+      expect((await g(...end)).code).toBe(0);
+      expect(await (await fresh(store).request(DISMISS, JSON_POST)).json()).toEqual({ outcome: "rejected", rejected: 1, alreadyWritten: [PAGE_A] });
+      expect(statusesOf(store)).toEqual(["applied", "rejected"]);
+    });
+
+    test("D10 an Accept git refused puts the written row back to `draft`: Dismiss still says why, and settles nothing", async () => {
+      const store = groupStore(await hiddenPageWiki("rebase"));
+      expect(await (await fresh(store).request(ACCEPT, JSON_POST)).json()).toMatchObject({ outcome: "stopped", applied: [] });
+      expect(statusesOf(store)).toEqual(["draft", "draft"]);
+      const res = await fresh(store).request(DISMISS, JSON_POST);
+      expect(statusesOf(store)).toEqual(["draft", "draft"]);
+      expect({ status: res.status, body: await res.json() }).toMatchObject({ status: 409, body: { outcome: "conflict", git: true, rejected: 0 } });
+    });
+
+    test("D10 git waits for a person and a row is `approved`, its page never written: 409; after it, the group is dismissed", async () => {
       const store = groupStore((await conflictedWiki()).rows);
+      const res = await fresh(store).request(DISMISS, JSON_POST);
+      expect(statusesOf(store)).toEqual(["approved", "draft"]);
+      expect({ status: res.status, body: await res.json() }).toMatchObject({ status: 409, body: { outcome: "conflict", git: true } });
+      await g("merge", "--abort");
+      expect(await (await fresh(store).request(DISMISS, JSON_POST)).json()).toEqual({ outcome: "rejected", rejected: 2 });
+    });
+
+    test("D11 git waits for a person, no Accept ever touched the group: Dismiss works as before and touches no file", async () => {
+      const store = groupStore((await conflictedWiki()).rows.map((r) => ({ ...(r as object), status: "draft" })));
       const before = [await Bun.file(logPath()).text(), (await g("status", "--porcelain")).stdout];
       registerWikiGardenerRoutes(app, deps(store.deps));
       const res = await app.request(DISMISS, JSON_POST);
