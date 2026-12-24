@@ -280,6 +280,7 @@ test("the keyboard ticks a row and keeps focus on it; the text keeps its caret",
   expect(await text(c).evaluate((t: HTMLTextAreaElement) => t.scrollTop)).toBe(300);
   await text(c).fill("My own mix: The oars – both · A new seat · An engine\nwe row RRRin June");
   // Typing into the line itself makes it ordinary text: the picture follows, the text stays.
+  await text(c).click();
   await text(c).evaluate((t: HTMLTextAreaElement) => t.setSelectionRange(0, 0));
   await page.keyboard.type("x");
   await shows(c, START);
@@ -354,8 +355,28 @@ test("two separate clicks on a row, and fast presses on its tick, toggle each ti
   await shows(c, "1000 A «Your answer: A» $80–120");
 });
 
+test("two quick clicks on both sides of a row border tick both rows; a third belongs to the second row", async ({ page }) => {
+  await deleteRows();
+  await open(page);
+  const c = cardOf(page, "O1");
+  await row(c, 2).scrollIntoViewIfNeeded();
+  const [above, below] = [(await row(c, 2).boundingBox())!, (await row(c, 3).boundingBox())!];
+  const x = (await row(c, 3).locator(".qp-name").boundingBox())!.x + 20;
+  const at = (y: number, clickCount: number) => page.mouse.move(x, y).then(() => page.mouse.down({ clickCount })).then(() => page.mouse.up({ clickCount }));
+  await at(above.y + above.height - 5, 1);
+  await at(below.y + 6, 2);
+  await shows(c, "1101 none «Your own mix: 3 of 4» $1010–1250");
+  await at(below.y + 6, 3);
+  await shows(c, "1100 none «Your own mix: 2 of 4» $110–150");
+});
+
 test.describe("the first key typed after a render goes after the own-mix line", () => {
   const LINE = "My own mix: The bottom boards · An engine";
+  /** By keyboard, as a person gets there: a click would place the caret. */
+  const tabTo = async (page: Page, c: Locator) => {
+    for (let i = 0; i < 40 && !(await text(c).evaluate((t) => t === document.activeElement)); i++) await page.keyboard.press("Tab");
+    await expect(text(c)).toBeFocused();
+  };
   const MIXED = "1001 none «Your own mix: 2 of 4» $980–1220";
   /** Save through the route, as another tab of the same person does. */
   const elsewhere = async (page: Page, body: string, edit = false) => {
@@ -387,6 +408,29 @@ test.describe("the first key typed after a render goes after the own-mix line", 
       await mix(c);
       await c.locator(".q-save").click();
       await expect(c.locator(".q-msg-error")).toBeVisible();
+    },
+    "a failed save of a line typed with nothing after it": async (page, c) => {
+      await page.route("**/api/wiki/answers", (r) => (r.request().method() === "POST" ? r.fulfill({ status: 500, json: {} }) : r.continue()));
+      await text(c).fill(LINE);
+      await c.locator(".q-save").click();
+      await expect(c.locator(".q-msg-error")).toBeVisible();
+    },
+    "Edit on a text with \\r\\n": async (page, c) => {
+      await elsewhere(page, `${LINE}\r\nto fish`);
+      await page.reload();
+      await c.locator(".q-edit").click();
+    },
+    "no render, only a click on a row's tick": async (page, c) => {
+      await text(c).fill("to fish");
+      await c.locator('.qt-answer[data-qt-choice="A"]').click();
+      await tick(c, 3).click();
+      // Where WebKit puts it on Tab, whatever it was.
+      await text(c).evaluate((t: HTMLTextAreaElement) => t.setSelectionRange(0, 0));
+    },
+    "the caret left in the last name by a script": async (page, c) => {
+      await mix(c);
+      await c.locator(".qt-pick").last().focus();
+      await text(c).evaluate((t: HTMLTextAreaElement) => t.setSelectionRange(38, 38));
     },
     "a newer version (409)": async (page, c) => {
       await elsewhere(page, "first");
@@ -422,15 +466,65 @@ test.describe("the first key typed after a render goes after the own-mix line", 
       const c = cardOf(page, "O1");
       await reach(page, c);
       await expect(c.locator(".q-save")).toBeEnabled();
-      // By keyboard, as a person gets there: a click would place the caret.
-      for (let i = 0; i < 40 && !(await text(c).evaluate((t) => t === document.activeElement)); i++) await page.keyboard.press("Tab");
-      await expect(text(c)).toBeFocused();
+      await tabTo(page, c);
       const [, rest = ""] = (await text(c).inputValue()).split("\n");
       await page.keyboard.type("Z");
       await expect(text(c)).toHaveValue(`${LINE}\nZ${rest}`);
       await shows(c, MIXED);
     });
   }
+
+  test("a caret the person puts in the line stays: by mouse, and after leaving the field", async ({ page, browserName }) => {
+    await deleteRows();
+    await open(page);
+    const c = cardOf(page, "O1");
+    await mix(c);
+    await c.locator(".q-save").focus();
+    await text(c).click({ position: { x: 40, y: 14 } });
+    const at = await text(c).evaluate((t: HTMLTextAreaElement) => t.selectionStart);
+    expect(at).toBeGreaterThan(0);
+    expect(at).toBeLessThan(LINE.length);
+    if (browserName === "chromium") {
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Shift+Tab");
+      await expect(text(c)).toBeFocused();
+    }
+    await page.keyboard.type("Z");
+    await expect(text(c)).toHaveValue(`${LINE.slice(0, at)}Z${LINE.slice(at)}\nto fish`);
+  });
+
+  test("a caret put in the line by a long press on a phone stays", async ({ browser, browserName }) => {
+    test.skip(browserName !== "chromium", "the gesture is sent over Chromium's own protocol");
+    await deleteRows();
+    const phone = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 375, height: 800 } });
+    const page = await phone.newPage();
+    await open(page);
+    const c = cardOf(page, "O1");
+    await mix(c);
+    await text(c).evaluate((t: HTMLTextAreaElement) => (t.blur(), t.scrollIntoView({ block: "center" })));
+    const r = (await text(c).boundingBox())!;
+    const cdp = await phone.newCDPSession(page);
+    await cdp.send("Input.synthesizeTapGesture", { x: r.x + 60, y: r.y + 16, duration: 900, gestureSourceType: "touch" });
+    await expect(text(c)).toBeFocused();
+    await page.evaluate(() => new Promise((done) => setTimeout(done, 50)));
+    const at = await text(c).evaluate((t: HTMLTextAreaElement) => t.selectionStart);
+    expect(at).toBeGreaterThan(0);
+    expect(at).toBeLessThan(LINE.length);
+    await phone.close();
+  });
+
+  test("a double click on a row in a text with \\r\\n keeps the caret by its letter", async ({ page }) => {
+    await deleteRows();
+    await open(page);
+    await elsewhere(page, `${LINE}\r\nto fish`);
+    await page.reload();
+    const c = cardOf(page, "O1");
+    await c.locator(".q-edit").click();
+    await text(c).evaluate((t: HTMLTextAreaElement) => t.setSelectionRange(t.value.length - 4, t.value.length - 4));
+    await row(c, 1).locator(".qp-price").dblclick();
+    await expect(text(c)).toHaveValue(`${LINE}\nto fish`);
+    expect(await text(c).evaluate((t: HTMLTextAreaElement) => t.value.slice(t.selectionStart))).toBe("fish");
+  });
 });
 
 test("a decided card, and a wiki that takes no answers: the recommended rows, and no click counts", async ({ page }) => {

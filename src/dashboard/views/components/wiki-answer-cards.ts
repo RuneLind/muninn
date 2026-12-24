@@ -32,7 +32,9 @@
  * is the first line of the text (`question-package.ts`). The form never holds
  * both a letter and such a line, however either got there: the box could then
  * say one thing and the form another. A double click on a row's words selects
- * a word and changes nothing.
+ * a word and changes nothing. A key typed in front of the line or in it would
+ * make it ordinary text, so when the text field gets focus by keyboard or by
+ * script, `placeCaret` moves a caret nobody put there to the text after it.
  *
  * An admin (the page's `canExport`) gets a Redact control on each answer, with
  * an inline two-step confirm held on the card record (PR 5).
@@ -144,6 +146,10 @@ interface CardUi {
   redact: { answerId: string; working: boolean } | null;
   /** What the last paint rendered from, so an unchanged card is left alone. */
   paintedKey: string | null;
+  /** The text field got focus by keyboard or script: {@link placeCaret} is owed. */
+  arrived: boolean;
+  /** Where the person's own caret is in the text field while focus is elsewhere. */
+  ownCaret: { start: number; end: number } | null;
 }
 
 interface CardsCtx {
@@ -241,6 +247,8 @@ export function enhanceAnswerCards(
       canRedact: info.canExport === true,
       redact: null,
       paintedKey: null,
+      arrived: false,
+      ownCaret: null,
     };
     ctx.cards.push(ui);
     handles.set(section, handle);
@@ -353,7 +361,7 @@ const answersFor = (ctx: CardsCtx, ui: CardUi) =>
 
 /** Where focus is in a card, as a key a repaint can find again. */
 function focusKeyOf(section: HTMLElement, el: Element): string | null {
-  if (el instanceof HTMLTextAreaElement && el.classList.contains("q-text")) return "text";
+  if (isText(el)) return "text";
   if (el instanceof HTMLInputElement && el.type === "radio") return `radio:${el.value}`;
   if (el instanceof HTMLButtonElement) {
     if (el.classList.contains("q-edit")) return `edit:${el.getAttribute("data-answer-id") ?? ""}`;
@@ -391,8 +399,9 @@ function captureFocus(section: HTMLElement): FocusMark | null {
   return { key, start: text ? text.selectionStart : null, end: text ? text.selectionEnd : null };
 }
 
-function restoreFocus(section: HTMLElement, mark: FocusMark | null): void {
+function restoreFocus(ui: CardUi, mark: FocusMark | null): void {
   if (!mark) return;
+  const { section } = ui;
   if (mark.key !== "section") {
     const target = Array.from(
       section.querySelectorAll<HTMLElement>("textarea.q-text, input[type=radio], button, details.q-log > summary"),
@@ -401,6 +410,7 @@ function restoreFocus(section: HTMLElement, mark: FocusMark | null): void {
       target.focus({ preventScroll: true });
       if (target instanceof HTMLTextAreaElement && mark.start !== null) {
         target.setSelectionRange(mark.start, mark.end ?? mark.start);
+        ui.ownCaret = { start: mark.start, end: mark.end ?? mark.start };
       }
       return;
     }
@@ -465,24 +475,46 @@ function syncPicture(ctx: CardsCtx, ui: CardUi): void {
 /** How much of a text is the own-mix lines it starts with, line breaks included. */
 const mixLength = (pkg: QuestionPackage, body: string) => body.length - withoutMix(pkg, body).length;
 
-/** Put an answer in the form: the radios, and the text when it changed. Only the
- *  own-mix lines at its start ever change, so a caret in the text after them
- *  stays by the same letter, and one in those lines moves to the text after them. */
+const isText = (el: unknown): el is HTMLTextAreaElement => el instanceof HTMLTextAreaElement && el.classList.contains("q-text");
+
+/** Put an answer in the form: the radios and the text. Only the own-mix lines at
+ *  its start ever change, so a caret in the text after them stays by the same
+ *  letter, and one in those lines moves to the text after them. Measured on the
+ *  field's own value: it turns `\r\n` into `\n`. */
 function setForm(ctx: CardsCtx, ui: CardUi, { choice, body }: AnswerDraft): void {
   ui.choice = choice;
   checkRadios(ui);
   const text = ui.section.querySelector<HTMLTextAreaElement>("form.q-composer textarea.q-text");
-  if (text && ui.pkg && body !== ui.body) {
+  if (text && ui.pkg) {
     const { selectionStart, selectionEnd, scrollTop } = text;
     const was = mixLength(ui.pkg, text.value);
-    const now = mixLength(ui.pkg, body);
     text.value = body;
-    const moved = (at: number) => now + Math.max(0, at - was);
-    text.setSelectionRange(moved(selectionStart), moved(selectionEnd));
-    text.scrollTop = scrollTop;
+    const now = mixLength(ui.pkg, text.value);
+    if (was > 0 || now > 0) {
+      const moved = (at: number) => now + Math.max(0, at - was);
+      text.setSelectionRange(moved(selectionStart), moved(selectionEnd));
+      text.scrollTop = scrollTop;
+      ui.ownCaret = null;
+    }
   }
   ui.body = body;
   syncComposer(ctx, ui);
+}
+
+/** The text field got focus by keyboard or script: a caret in or before the
+ *  own-mix lines goes to the text after them, on a line of its own, unless it is
+ *  where the person left it. A click in the field places the caret itself. */
+function placeCaret(ctx: CardsCtx, ui: CardUi): void {
+  if (!ui.arrived) return;
+  ui.arrived = false;
+  const text = document.activeElement;
+  if (!ui.pkg || !isText(text) || !ui.section.contains(text)) return;
+  const { selectionStart: start, selectionEnd: end, selectionDirection } = text;
+  const form = openDraft(ui.pkg, { choice: ui.choice, body: text.value });
+  if (start >= mixLength(ui.pkg, form.body)) return;
+  const own = ui.ownCaret?.start === start && ui.ownCaret.end === end;
+  setForm(ctx, ui, form);
+  if (own) text.setSelectionRange(start, end, selectionDirection);
 }
 
 const checkRadios = (ui: CardUi) =>
@@ -536,15 +568,17 @@ function paint(ctx: CardsCtx, ui: CardUi, force = false): void {
   }
   const key = JSON.stringify([answers, ui.editing, ui.sending, ui.message, ui.server, ui.redact]);
   if (!force && key === ui.paintedKey) return syncPicture(ctx, ui);
+  placeCaret(ctx, ui);
   const mark = captureFocus(ui.section);
   renderCard(ui, answers);
   ui.paintedKey = key;
   syncPicture(ctx, ui);
-  restoreFocus(ui.section, mark);
+  restoreFocus(ui, mark);
 }
 
 function renderCard(ui: CardUi, answers: AnswerWire[]): void {
   const { section, L } = ui;
+  if (ui.pkg) ({ choice: ui.choice, body: ui.body } = openDraft(ui.pkg, ui));
   const state = cardDisplayState(ui.server, answers);
   section.setAttribute("data-answer-state", state);
   section.classList.toggle("q-answered", state === "answered");
@@ -597,12 +631,8 @@ function renderCard(ui: CardUi, answers: AnswerWire[]): void {
   // `.value`, not the escaped text node: a textarea's markup drops a leading newline.
   const text = section.querySelector<HTMLTextAreaElement>("textarea.q-text");
   if (text) text.value = ui.body;
-  // The caret starts after an own mix: a key typed in front of it would make the
-  // line ordinary text. `restoreFocus` runs later and puts back a person's own.
-  if (text && ui.pkg && hasMix(ui)) {
-    const start = mixLength(ui.pkg, ui.body);
-    text.setSelectionRange(start, start);
-  }
+  // A caret in the field before this one says nothing about this one.
+  ui.ownCaret = null;
 }
 
 /** A redact of this answer is out: it offers no Edit until the redact settles. */
@@ -722,8 +752,8 @@ function focusIsHereOrNowhere(ui: CardUi): boolean {
 function wireCard(ctx: CardsCtx, ui: CardUi): void {
   const { section } = ui;
   section.addEventListener("input", (e) => {
-    const t = e.target as HTMLElement;
-    if (t instanceof HTMLTextAreaElement && t.classList.contains("q-text")) {
+    const t = e.target;
+    if (isText(t)) {
       ui.body = t.value;
       // A mix typed by hand counts as one made by clicks: it picks no letter.
       if (ui.choice !== null && hasMix(ui)) {
@@ -755,11 +785,19 @@ function wireCard(ctx: CardsCtx, ui: CardUi): void {
   // press. When that is the second of a double click, which selects a word, it
   // puts the form back; the later clicks of the row do nothing. At the press and
   // not at its click: a press that drags the selection on may get no click.
+  // The browser counts presses by place and time alone, so two rows can share a
+  // series: a press is a later one only when the press before was on its row.
   let rowClick: { was: AnswerDraft; is: AnswerDraft } | null = null;
+  let pressedRow: Element | null = null;
+  let sameRow = false;
   const undoRowClick = (e: MouseEvent) => {
     const last = rowClick;
     rowClick = null;
-    if (!last || e.detail < 2 || !onRowWords(e.target as Element) || !answerPicture(ctx, ui).live) return;
+    const target = e.target as Element;
+    const row = target.closest("[data-qp-row]");
+    sameRow = e.detail > 1 && row === pressedRow;
+    pressedRow = row;
+    if (!last || !sameRow || !onRowWords(target) || !answerPicture(ctx, ui).live) return;
     if (ui.choice === last.is.choice && ui.body === last.is.body) setForm(ctx, ui, last.was);
   };
   // Where the mouse went down for the next click; none behind a scripted click.
@@ -778,8 +816,23 @@ function wireCard(ctx: CardsCtx, ui: CardUi): void {
   };
   section.addEventListener("mousedown", (e) => {
     press = e;
+    placeCaret(ctx, ui);
     undoRowClick(e);
     for (const type of PRESS_ENDS) document.addEventListener(type, pressEnded, true);
+  });
+  // A finger that is down: a long press places the caret and sends no mousedown.
+  let touched: EventTarget | null = null;
+  section.addEventListener("pointerdown", (e) => { touched = e.pointerType === "mouse" ? null : e.target; });
+  for (const type of ["pointerup", "pointercancel"]) section.addEventListener(type, () => { touched = null; });
+  section.addEventListener("focusin", (e) => {
+    if (!ui.pkg || !isText(e.target) || press?.target === e.target || touched === e.target) return;
+    ui.arrived = true;
+    // Not at once: on Tab, WebKit puts the caret at 0 after this event. A key or
+    // a press that comes before the timer places it first (`keydown`, `mousedown`).
+    setTimeout(() => placeCaret(ctx, ui));
+  });
+  section.addEventListener("focusout", (e) => {
+    if (isText(e.target)) ui.ownCaret = { start: e.target.selectionStart, end: e.target.selectionEnd };
   });
   section.addEventListener("click", (e) => {
     const dragged = press !== null && Math.hypot(e.clientX - press.clientX, e.clientY - press.clientY) > DRAG_PX;
@@ -791,7 +844,7 @@ function wireCard(ctx: CardsCtx, ui: CardUi): void {
       if (row === null) setForm(ctx, ui, { choice: part.getAttribute("data-qt-choice"), body: ownText(ui) });
       else if (ui.pkg) {
         const words = onRowWords(e.target as Element);
-        if (words && e.detail > 1) return;
+        if (words && e.detail > 1 && sameRow) return;
         const was = { choice: ui.choice, body: ui.body };
         const is = toggleRow(ui.pkg, ui, Number(row), ui.lang);
         setForm(ctx, ui, is);
@@ -807,8 +860,8 @@ function wireCard(ctx: CardsCtx, ui: CardUi): void {
       // The base is the version on screen NOW: a newer one saved elsewhere
       // before this edit is saved is a 409, never a silent overwrite.
       ui.editing = { answerId: a.answerId, version: a.version };
-      const draft = { choice: draftChoiceFor(a.choice, ui.choices), body: a.body };
-      ({ choice: ui.choice, body: ui.body } = ui.pkg ? openDraft(ui.pkg, draft) : draft);
+      ui.choice = draftChoiceFor(a.choice, ui.choices);
+      ui.body = a.body;
       ui.message = null;
       // An open Redact confirm closes: the answer it named is being edited.
       if (!ui.redact?.working) ui.redact = null;
@@ -849,6 +902,7 @@ function wireCard(ctx: CardsCtx, ui: CardUi): void {
   // Escape inside the Redact confirm is its Cancel. Stopped here, so the
   // reader's own Escape (leaving focus mode) does not run as well.
   section.addEventListener("keydown", (e) => {
+    placeCaret(ctx, ui);
     if (e.key !== "Escape" || !ui.redact || ui.redact.working) return;
     if (!(e.target instanceof Element) || !e.target.closest(".q-redact-confirm")) return;
     e.preventDefault();

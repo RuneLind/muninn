@@ -862,15 +862,15 @@ describe("a package, open and not answered", () => {
     c.type("My own mix: Spade · Wheelbarrow · Small tractor\nwhy not");
     press(words, 2);
     expect(c.text().value).toBe("My own mix: Spade · Wheelbarrow · Small tractor\nwhy not");
-    // A press on a tick, or a press elsewhere, in between: that click stands.
+    // A press on another row's tick, or outside the rows, in between: that click
+    // stands, and the next press is a click of its own.
     for (const between of [c.row(0).querySelector<HTMLElement>(".qp-tick")!, c.text()]) {
       c.$(".q-clear-choice").click();
       press(words, 1);
-      const [was, picture] = [c.text().value, c.shows()];
       press(between, 1);
       if (between !== c.text()) press(between, 1);
       press(words, 2);
-      expect([c.text().value, c.shows()]).toEqual([was, picture]);
+      expect([c.text().value, c.shows()]).toEqual(["why not", "110 B «Your answer: B» $80–120 live"]);
     }
     // Another answer picked since, by keyboard.
     c.$(".q-clear-choice").click();
@@ -897,6 +897,25 @@ describe("a package, open and not answered", () => {
     const sent = c.text().value;
     press(words, 2);
     expect(c.text().value).toBe(sent);
+  });
+  test("quick presses on two rows are a click on each; the later ones belong to the row they are on", async () => {
+    const c = await shop({ gets: [[]] });
+    const words = (i: number) => c.row(i).querySelector<HTMLElement>(".qp-price")!;
+    const steps: [row: number, detail: number, want: string][] = [
+      [0, 1, "010 none «Your own mix: 1 of 3» $60–90 live"],
+      [2, 2, "011 none «Your own mix: 2 of 3» $460–490 live"],
+      [2, 3, "010 none «Your own mix: 1 of 3» $60–90 live"],
+      [2, 4, "010 none «Your own mix: 1 of 3» $60–90 live"],
+      [0, 5, "110 B «Your answer: B» $80–120 live"],
+      [0, 6, "010 none «Your own mix: 1 of 3» $60–90 live"],
+    ];
+    for (const [i, detail, want] of steps) {
+      press(words(i), detail);
+      expect(`${i} ${detail}: ${c.shows()}`).toBe(`${i} ${detail}: ${want}`);
+    }
+    // A click by a script or a screen reader is no press of the series.
+    words(0).click();
+    expect(c.shows()).toBe("110 B «Your answer: B» $80–120 live");
   });
   test("a text that a row made too long is said in the picture too, and is not lost", async () => {
     const c = await shop({ gets: [[]] });
@@ -946,6 +965,13 @@ describe("a package, open and not answered", () => {
 describe("a package, answered", () => {
   const MIX = "My own mix: Small tractor";
   const mine = (over: Partial<AnswerWire> = {}) => answer({ choice: null, body: MIX, ...over });
+  /** Focus the text the way a browser may do it by keyboard: the caret at `at`. */
+  const arrive = (c: { text: () => HTMLTextAreaElement }, at: number) => {
+    c.text().blur();
+    c.text().setSelectionRange(at, at);
+    c.text().focus();
+  };
+  const caret = (c: { text: () => HTMLTextAreaElement }) => [c.text().value, c.text().selectionStart, c.text().selectionEnd];
   test("the saved answer; Edit is the form, with room after the line; Cancel goes back", async () => {
     const c = await shop({ gets: [[mine()]] });
     const saved = "001 none «Your own mix: 1 of 3» $400";
@@ -965,7 +991,127 @@ describe("a package, answered", () => {
     const two = `${MIX}\nMy own mix: Spade`;
     const c = await shop({ gets: [[mine({ body: two })]] });
     c.$(".q-edit").click();
-    expect([c.text().value, c.text().selectionStart, c.text().selectionEnd]).toEqual([`${two}\n`, two.length + 1, two.length + 1]);
+    await settle();
+    expect(caret(c)).toEqual([`${two}\n`, two.length + 1, two.length + 1]);
+  });
+  test("focus by keyboard moves a caret in or before the own-mix lines to after them, on a line of its own", async () => {
+    const c = await shop({ gets: [[]] });
+    c.type("why");
+    c.tick(2);
+    c.tick(1);
+    const line = "My own mix: Spade · Small tractor\n";
+    for (const at of [0, 5, line.length - 1]) {
+      arrive(c, at);
+      await settle();
+      expect(caret(c)).toEqual([`${line}why`, line.length, line.length]);
+    }
+    // One in the person's own words stays.
+    arrive(c, line.length + 2);
+    await settle();
+    expect(caret(c)).toEqual([`${line}why`, line.length + 2, line.length + 2]);
+    // A key typed at once is not faster than the move.
+    arrive(c, 0);
+    c.text().dispatchEvent(new KeyboardEvent("keydown", { key: "Z", bubbles: true }));
+    expect(c.text().selectionStart).toBe(line.length);
+    // Two lines typed by hand, with nothing after them.
+    c.type(`${MIX}\n${line.trim()}`);
+    arrive(c, 0);
+    await settle();
+    const both = `${MIX}\n${line}`;
+    expect(caret(c)).toEqual([both, both.length, both.length]);
+    expect(c.$(".q-count").textContent).toStartWith(`${both.length} /`);
+  });
+  test("a caret the person put in the line stays there", async () => {
+    const c = await shop({ gets: [[]] });
+    c.type(`${MIX}\nwhy`);
+    // By mouse.
+    c.text().dispatchEvent(new MouseEvent("mousedown", { bubbles: true, detail: 1 }));
+    arrive(c, 5);
+    await settle();
+    expect(c.text().selectionStart).toBe(5);
+    document.dispatchEvent(new MouseEvent("mouseup"));
+    // By mouse, right after a focus that is still to be looked at.
+    c.text().setSelectionRange(7, 7);
+    arrive(c, 0);
+    c.text().dispatchEvent(new MouseEvent("mousedown", { bubbles: true, detail: 1 }));
+    c.text().setSelectionRange(5, 5);
+    await settle();
+    expect(c.text().selectionStart).toBe(5);
+    document.dispatchEvent(new MouseEvent("mouseup"));
+    // By a long press on a phone, which sends no mousedown. A finger that has
+    // left the field since says nothing about a later focus.
+    const finger = (type: string) => c.text().dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: "touch" }));
+    for (const [ends, at, want] of [[[], 4, 4], [["pointerup"], 7, MIX.length + 1], [["pointercancel"], 9, MIX.length + 1]] as const) {
+      finger("pointerdown");
+      ends.forEach(finger);
+      arrive(c, at);
+      await settle();
+      expect([ends, c.text().selectionStart]).toEqual([ends, want]);
+    }
+    finger("pointerup");
+    c.text().setSelectionRange(5, 5);
+    // Away and back: another window, or Tab where the browser keeps the caret.
+    c.text().setSelectionRange(5, 9);
+    c.text().blur();
+    c.text().focus();
+    await settle();
+    expect([c.text().selectionStart, c.text().selectionEnd]).toEqual([5, 9]);
+    // A mouse button let go outside the card is no finger still down.
+    c.text().dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }));
+    arrive(c, 3);
+    await settle();
+    expect(c.text().selectionStart).toBe(MIX.length + 1);
+    // Everything selected, then back with the caret at the start.
+    c.text().setSelectionRange(0, c.text().value.length);
+    arrive(c, 0);
+    await settle();
+    expect(c.text().selectionStart).toBe(MIX.length + 1);
+    // Back where the browser does not keep it: that caret is not theirs.
+    arrive(c, 5);
+    c.text().blur();
+    c.text().setSelectionRange(0, 0);
+    c.text().focus();
+    await settle();
+    expect(c.text().selectionStart).toBe(MIX.length + 1);
+    // At the end of a line with no break after it: the break comes, the caret stays.
+    c.type(MIX);
+    c.text().setSelectionRange(MIX.length, MIX.length);
+    c.text().blur();
+    c.text().focus();
+    await settle();
+    expect(caret(c)).toEqual([`${MIX}\n`, MIX.length, MIX.length]);
+  });
+  test("where the person's caret was counts only for the text it was in", async () => {
+    const c = await shop({ gets: [[], [answer({ mine: false })]] });
+    c.type(`${MIX}\nwhy`);
+    const leaveAt0 = () => {
+      c.text().focus();
+      c.text().setSelectionRange(0, 0);
+      c.text().blur();
+    };
+    // A row click writes another line; a reload draws the form again.
+    for (const change of [() => c.tick(0), () => c.handle!.refresh()]) {
+      leaveAt0();
+      await change();
+      c.text().setSelectionRange(0, 0);
+      c.text().focus();
+      await settle();
+      expect(c.text().selectionStart).toBe(c.text().value.length - 3);
+    }
+  });
+  test("every way the form is drawn again gives a line with nothing after it its line break; saving drops it", async () => {
+    const c = await shop({ gets: [[]], post: () => new Response("{}", { status: 500 }) });
+    c.type(MIX);
+    submit(c);
+    expect(c.posts.at(-1)).toMatchObject({ body: MIX });
+    await settle();
+    expect(c.text().value).toBe(`${MIX}\n`);
+    // Sent right after the text got focus: the caret is looked at first.
+    arrive(c, 0);
+    submit(c);
+    expect(c.posts.at(-1)).toMatchObject({ body: MIX });
+    await settle();
+    expect(caret(c)).toEqual([`${MIX}\n`, MIX.length + 1, MIX.length + 1]);
   });
   test("a render puts back the caret the person had, and sets none on a text with no own mix", async () => {
     const theirs = answer({ answerId: "a2", mine: false });
@@ -977,15 +1123,26 @@ describe("a package, answered", () => {
     await c.handle!.refresh();
     expect(c.text()).not.toBe(before);
     expect([document.activeElement === c.text(), c.text().selectionStart, c.text().selectionEnd]).toEqual([true, 30, 33]);
-    const caret = spyOn(HTMLTextAreaElement.prototype, "setSelectionRange");
+    // In the line itself too.
+    await settle();
+    c.text().setSelectionRange(3, 5);
+    c.stub.gets = [[]];
+    await c.handle!.refresh();
+    await settle();
+    expect([document.activeElement === c.text(), c.text().selectionStart, c.text().selectionEnd]).toEqual([true, 3, 5]);
+    const moves = spyOn(HTMLTextAreaElement.prototype, "setSelectionRange");
     for (const open of [() => shop({ gets: [[mine({ body: `why\n${MIX}` })]] }), () => mount({ gets: [[mine()]] })]) {
       const card = await open();
       await settle();
       card.$(".q-edit").click();
       expect(card.$<HTMLTextAreaElement>("textarea.q-text").value).toContain(MIX);
+      card.$("textarea.q-text").blur();
+      card.$("textarea.q-text").focus();
+      await settle();
+      change(card.$<HTMLInputElement>('form.q-composer input[value="B"]'));
     }
-    expect(caret).not.toHaveBeenCalled();
-    caret.mockRestore();
+    expect(moves).not.toHaveBeenCalled();
+    moves.mockRestore();
   });
   test("a letter saved beside a line opens with the line alone", async () => {
     const c = await shop({ gets: [[mine({ choice: "A" })]] });

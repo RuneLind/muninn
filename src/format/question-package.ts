@@ -102,8 +102,9 @@ export function withoutMix(pkg: QuestionPackage, body: string): string {
   return body;
 }
 
-/** The draft the form opens with. A mix picks no letter, and its line ends with
- *  a line break, so what a person types after it is no part of a name. */
+/** The draft as the form holds it, each time it is drawn and when its text field
+ *  gets focus by keyboard. A mix picks no letter, and its line ends with a line
+ *  break, so what a person types after it is no part of a name. */
 export function openDraft(pkg: QuestionPackage, draft: AnswerDraft): AnswerDraft {
   if (mixRows(pkg, draft.body) === null) return draft;
   const open = withoutMix(pkg, draft.body) === "" && !draft.body.endsWith("\n");
