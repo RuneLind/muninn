@@ -353,7 +353,7 @@ export function layoutSystemMap(nodes: readonly SystemMapNode[], columns: readon
 }
 
 /** An orthogonal polyline with rounded corners. */
-function roundedPath(pts: readonly [number, number][]): string {
+export function roundedPath(pts: readonly [number, number][]): string {
   const f = (n: number) => String(Math.round(n * 10) / 10);
   let d = `M${f(pts[0]![0])} ${f(pts[0]![1])}`;
   for (let i = 1; i < pts.length - 1; i++) {
