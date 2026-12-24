@@ -145,6 +145,20 @@ describe("respondTabHtml", () => {
     expect(confirm).toContain("<li><b>O2</b> R? → <b>A</b></li>");
   });
 
+  test("the confirm step says how many cards an unsent note leaves out, and which", () => {
+    const c = (id: string) => ({ relPath: "plans/a.mdx", id, recommendation: "A", question: `Q ${id} <b>?` });
+    const some = html({}, { batch: { phase: "confirm", cards: [c("O1")], held: [c("O2"), c("O3")] } });
+    expect(some).toContain("2 cards are left out: each has a note you have not sent.");
+    expect(some).toContain("<li><b>O2</b> Q O2 &lt;b&gt;?</li><li><b>O3</b> Q O3 &lt;b&gt;?</li>");
+    expect(some).toContain('aria-describedby="wikiRsBatchIntro wikiRsBatchList wikiRsBatchHeld wikiRsBatchWarn"');
+    expect(some).toContain('data-rs-batch="send">Answer 1 with the recommendation</button>');
+    const all = html({}, { batch: { phase: "confirm", cards: [], held: [c("O2")] } });
+    expect(all).toContain("1 card is left out: it has a note you have not sent.");
+    expect(all).toContain('aria-describedby="wikiRsBatchHeld"');
+    expect(all).not.toContain('data-rs-batch="send"');
+    expect(all).toContain('data-rs-batch="cancel"');
+  });
+
   // Fix round 1 batch 3 (F): the confirm step is a focus target that announces its list and warning.
   test("the confirm step is focusable and described by its list and warning", () => {
     const confirm = html({}, { batch: { phase: "confirm", cards: [{ relPath: "plans/a.mdx", id: "O1", recommendation: "B", question: "Q?" }] } });

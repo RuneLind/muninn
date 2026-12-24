@@ -86,6 +86,7 @@ function setup(over: Partial<StatusSweepDeps> = {}, answer: () => Promise<ProcRe
     }) as typeof runProc,
     store: {
       read: async () => state,
+      readWithFault: async () => ({ state, fault: null }),
       readResult: async () => null,
       record: async (wiki, attempt, result) => {
         recorded.push({ wiki, attempt, result });

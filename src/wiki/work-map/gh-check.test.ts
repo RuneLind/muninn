@@ -12,7 +12,9 @@ import { getWikiIndex, readWikiPage } from "../store.ts";
 import { needGhMarks } from "../../dashboard/views/components/wiki-work-card.ts";
 import {
   __resetGhCheckForTest,
+  askPrsInBackground,
   cachedPrFacts,
+  cardCheckCacheView,
   checkWorkMapPrs,
   GH_PRS_PER_HOUR,
   GH_PRS_PER_QUERY,
@@ -29,6 +31,7 @@ import {
   type GhRunner,
 } from "./gh-check.ts";
 import type { WorkMap } from "./schema.ts";
+import { buildSources, type SourceFacts } from "../sources/entries.ts";
 import * as ghCheck from "./gh-check.ts";
 
 /** Waits for the flight that asks for the pages' `prs:`, which the card's request starts and does not wait for.
@@ -584,5 +587,133 @@ describe("spawnGhRunner", () => {
     expect(res.timedOut).toBe(true);
     expect(Date.now() - start).toBeLessThan(5_000);
     expect(readGhAnswer(res, [1]).unanswered).toBe(true);
+  });
+});
+
+describe("the Sync tab's row: a current failure, per repo", () => {
+  const MIN = 60_000;
+  const LOGGED_OUT: GhResult = { exitCode: 4, stdout: "", stderr: "To get started with GitHub CLI, please run: gh auth login" };
+  const TIMED_OUT: GhResult = { exitCode: -1, stdout: "", stderr: "", timedOut: true };
+  const two = () => wiki({ "plans/a.mdx": page("ready", [[url(WIDGETS, 1), "x", "open", ""], [url(GEARS, 1), "x", "open", ""]]) });
+  const open = { [`${WIDGETS}#1`]: { state: "OPEN" }, [`${GEARS}#1`]: { state: "OPEN" } } as Record<string, Pr>;
+  /** `gh` answers, but for the repos in `bad`. */
+  const gh = (bad: Record<string, GhResult>): GhRunner => async (args) => {
+    const slug = `${args.find((a) => a.startsWith("owner="))!.slice(6)}/${args.find((a) => a.startsWith("repo="))!.slice(5)}`;
+    return bad[slug] ?? stubGh(open)(args);
+  };
+  /** The row as the Sync tab gets it, `min` minutes after the start. */
+  const rowAt = (min: number) => {
+    const at = AT + min * MIN;
+    const github: SourceFacts["github"] = { off: null, lastAnswerAt: cardCheckCacheView("w", at).lastAnswerAt };
+    const { failure } = cardCheckCacheView("w", at);
+    const none = { off: "x", lastRun: null, nextDueAt: null, newestAt: null };
+    const facts = { wiki: "w", workMap: { organizable: false, mapRunAt: null }, github: { ...github, ...(failure ? { failure } : {}) }, facts: { mtimeMs: null, writer: false }, sweep: { off: "x", runnable: false, live: null }, jira: null, triage: none, stale: none, muninn: { start: { known: false, reason: "x", at }, line: null }, repoSync: { repo: null, ledger: null }, index: { collections: [] } } as SourceFacts;
+    const { tone, note } = buildSources(facts, at).find((e) => e.id === "github")!;
+    return `${tone}: ${note}`;
+  };
+  const ask = (root: string, bad: Record<string, GhResult>, min: number) => run(root, deps(gh(bad)), map(), () => AT + min * MIN);
+
+  test("logged out since muninn started", async () => {
+    await ask(two(), { [WIDGETS]: LOGGED_OUT, [GEARS]: LOGGED_OUT }, 0);
+    expect(rowAt(1)).toBe("amber: not checked: acme/widgets: gh is logged out, and 1 more repo");
+  });
+
+  test("timing out since muninn started", async () => {
+    await ask(two(), { [WIDGETS]: TIMED_OUT, [GEARS]: TIMED_OUT }, 0);
+    expect(rowAt(1)).toBe("amber: not checked: acme/widgets: gh timed out, and 1 more repo");
+  });
+
+  test("one of two repos fails: the other's newer answer does not hide it", async () => {
+    let tick = 0;
+    const slowGears: GhRunner = async (args) => {
+      if (args.includes("repo=gears")) await Bun.sleep(20);
+      return gh({ [WIDGETS]: TIMED_OUT })(args);
+    };
+    await run(two(), deps(slowGears), map(), () => AT + tick++);
+    expect(rowAt(1)).toBe("amber: a repo was not checked: acme/widgets: gh timed out");
+  });
+
+  test("failing after a good answer, then good after the failure", async () => {
+    const root = two();
+    await ask(root, {}, 0);
+    expect(rowAt(1)).toBe("good: answering");
+    await ask(root, { [WIDGETS]: LOGGED_OUT }, 61);
+    expect(rowAt(62)).toBe("amber: a repo was not checked: acme/widgets: gh is logged out");
+    await ask(root, {}, 63);
+    expect(rowAt(64)).toBe("good: answering");
+    await ask(root, { [WIDGETS]: TIMED_OUT }, 125);
+    expect(rowAt(126)).toBe("amber: a repo was not checked: acme/widgets: gh timed out");
+    await ask(root, {}, 127);
+    expect(rowAt(128)).toBe("good: answering");
+  });
+
+  test("a repo that left the map does not keep the row amber", async () => {
+    await ask(two(), { [GEARS]: TIMED_OUT }, 0);
+    expect(rowAt(1)).toStartWith("amber: ");
+    await ask(wiki({ "plans/a.mdx": page("ready", [[url(WIDGETS, 1), "x", "open", ""]]) }), {}, 2);
+    expect(rowAt(3)).toBe("good: answering");
+  });
+
+  test("a failure is dropped after an hour", async () => {
+    await ask(two(), { [WIDGETS]: LOGGED_OUT, [GEARS]: LOGGED_OUT }, 0);
+    expect(rowAt(59)).toStartWith("amber: ");
+    expect(rowAt(61)).toBe("off: not recorded: no answer since this muninn started");
+  });
+
+  test("two queries for one repo: the one that answered does not clear the one that failed", async () => {
+    const rows = Array.from({ length: GH_PRS_PER_QUERY + 1 }, (_, i) => [url(WIDGETS, i + 1), "x", "open", ""]);
+    let n = 0;
+    const firstFails: GhRunner = async (args) => {
+      if (n++ === 0) return TIMED_OUT;
+      await Bun.sleep(5);
+      return stubGh(open)(args);
+    };
+    await run(wiki({ "plans/a.mdx": page("ready", rows) }), deps(firstFails));
+    expect(rowAt(1)).toContain("gh timed out");
+  });
+
+  // One batch per letter, answered in this order: `-` is not answered, `+` is.
+  for (const [order, spawnsLater] of [["-+", 0], ["+-", 0], ["-++", 0], ["+-+", 0], ["++-", 0], ["++", 1]] as const) {
+    test(`mentions in ${order.length} queries for one repo, answered ${order}: ${spawnsLater ? "asked again at once" : "the wait holds"}`, async () => {
+      const ref = (n: number) => ({ repo: WIDGETS, n, id: `${WIDGETS}#${n}`, key: `widgets#${n}` });
+      let spawns = 0;
+      const runGh: GhRunner = async (args) => {
+        const at = spawns++;
+        await Bun.sleep(at * 5);
+        return order[at] === "-" ? TIMED_OUT : stubGh({})(args);
+      };
+      const mention = async (from: number, count: number, min: number) => {
+        askPrsInBackground("w", Array.from({ length: count }, (_, i) => ref(from + i)), { runGh, disabled: () => false }, () => AT + min * MIN);
+        await ghCheck.__mentionPrsSettledForTest("w");
+      };
+      await mention(1, GH_PRS_PER_QUERY * (order.length - 1) + 1, 0);
+      expect(spawns).toBe(order.length);
+      await mention(5_000, 1, 1);
+      expect(spawns - order.length).toBe(spawnsLater);
+      // Past the wait the repo is asked again.
+      await mention(6_000, 1, 6);
+      expect(spawns - order.length).toBe(spawnsLater + 1);
+    });
+  }
+
+  test("an answer ends the mentions' wait after an unanswered query", async () => {
+    const ref = (n: number) => ({ repo: WIDGETS, n, id: `${WIDGETS}#${n}`, key: `widgets#${n}` });
+    const asks: number[] = [];
+    let answer: GhResult | null = TIMED_OUT;
+    const runGh: GhRunner = async (args) => (asks.push(1), answer ?? stubGh({})(args));
+    let at = AT;
+    const mention = async (n: number) => {
+      const started = askPrsInBackground("w", [ref(n)], { runGh, disabled: () => false }, () => at);
+      await ghCheck.__mentionPrsSettledForTest("w");
+      return started;
+    };
+    expect(await mention(1)).toBe(true);
+    answer = null;
+    // Past the wait, answered: the old silence is gone, whatever the clock then says.
+    at = AT + 30 * MIN;
+    expect(await mention(1)).toBe(true);
+    at = AT + 1;
+    expect(await mention(2)).toBe(true);
+    expect(asks).toHaveLength(3);
   });
 });

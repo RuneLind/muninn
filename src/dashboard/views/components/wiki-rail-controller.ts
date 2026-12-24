@@ -19,7 +19,7 @@ import { escHtml as esc } from "./escape.ts";
 import { seriesEditable } from "./wiki-readonly-client.ts";
 import { followupFlagHtml, statusPillHtml } from "./wiki-status-pills.ts";
 import { canEditSeriesPage, seriesMenuBtnHtml } from "./wiki-series-menu.ts";
-import { workMapDoneSet, type IndexCoverage } from "./wiki-start-cards.ts";
+import { workMapSettledSet, type IndexCoverage } from "./wiki-start-cards.ts";
 import { EFFORTS_OFF_TOGGLE_KEY, effortsOn, effortsToggleWords, parseEarlierChip, parseRailTab, type EarlierChip, type RailTab } from "./wiki-effort-rail.ts";
 import { railDayLabelHtml, railEarlierChipsHtml, railEarlierErrorHtml, railEffortChipHtml, railElsewhereHtml, railLatestMoreHtml, railPreviewLineHtml, railTabHeadHtml, railTabRowHtml } from "./wiki-rail-tabs-view.ts";
 import { helpPopoverOpen, initEffortPopover, syncEffortPopover } from "./wiki-effort-popover.ts";
@@ -1008,9 +1008,9 @@ export function renderList(cause: "storage" | "local" = "local"): void {
   // Read ONCE per render, not per row: the answer is a fact about the instance
   // and the wiki, and it is the same for all 953 rows.
   const canEditSeries = seriesEditable();
-  // The Needs-you items ✓ on the card for the cached run: an effort fold's ✋
-  // leaves them out, as the effort page does.
-  const effortDone: ReadonlySet<string> = getWorkMapCache() ? workMapDoneSet(getWorkMapCache()!.body.map.runAtMs) : new Set();
+  // The Needs-you items ✓ on the card for the cached run, and those its GitHub
+  // check found done: an effort fold's ✋ leaves them out, as Overview does.
+  const effortDone: ReadonlySet<string> = getWorkMapCache() ? workMapSettledSet(getWorkMapCache()!.body.map) : new Set();
   const paintEntry = (entry: RailEntry): void => {
     // A WORK-THREAD card's header and its `touched:` line (`wiki-thread-view.ts`).
     if (entry.kind === "thread") {

@@ -278,14 +278,139 @@ describe("a reload while an undo runs", () => {
     await list([]);
     expect(row("a").querySelector(".shelf-confirm")).not.toBeNull();
     button("a", "remove").click();
-    await answer("POST a", new Error("offline"));
+    await answer("POST a", { error: "The undo did not finish. Try again" }, 500);
     await list([]);
     expect(texts()).toEqual(["a: Undo"]);
-    expect(row("a").textContent).toContain("Network error: offline");
+    expect(row("a").textContent).toContain("The undo did not finish. Try again");
     button("a", "undo").click();
     await answer("GET a", { outcome: "already-undone" });
     expect(texts()).toEqual(["a: Already undone."]);
     expect(status.textContent).toBe("Title a: Already undone.");
+  });
+
+  describe("an undo whose reply is lost", () => {
+    const realTimeout = globalThis.setTimeout;
+    const waits: (() => void)[] = [];
+    beforeEach(() => {
+      waits.length = 0;
+      globalThis.setTimeout = ((fn: () => void, ms?: number) => (ms === 5_000 ? waits.push(fn) : realTimeout(fn, ms))) as never;
+    });
+    afterEach(() => {
+      globalThis.setTimeout = realTimeout;
+    });
+    const noteOf = () => row("a").querySelector(".shelf-note")?.textContent ?? "";
+    const LOST = "The reply was lost: the page may or may not have been removed. Asking muninn…";
+    const again = async () => {
+      waits.shift()!();
+      await settle();
+    };
+    async function lose(body: string | Error = "<html>", code = 502) {
+      await show(page("a"));
+      button("a", "undo").click();
+      await answer("GET a", ready);
+      button("a", "remove").click();
+      await answer("POST a", body, code || undefined);
+    }
+
+    for (const [what, body, code] of [["a proxy's 502", "<html>", 502], ["a 200 that is not JSON", "<html>", 200], ["a dropped connection", new Error("offline"), 0]] as const) {
+      test(`${what}: unknown until muninn says the page is gone`, async () => {
+        await lose(body, code);
+        expect(noteOf()).toBe(LOST);
+        expect(undone).toBe(0);
+        await answer("GET a", { outcome: "already-undone" });
+        expect(noteOf()).toBe("Already undone.");
+        expect(undone).toBe(1);
+      });
+    }
+
+    test("not finished: said from the second answer on, for a slow undo can still end", async () => {
+      await lose();
+      await answer("GET a", ready);
+      expect(noteOf()).toBe(LOST);
+      await again();
+      await answer("GET a", ready);
+      expect(noteOf()).toBe("The undo has not finished: press Undo again. It goes on from where it stopped.");
+      expect([waits, undos(), undone]).toEqual([[], [], 0]);
+      button("a", "undo").click();
+      expect(undos()).toEqual(["GET a"]);
+    });
+
+    test("not possible any more: muninn's reason", async () => {
+      await lose();
+      await answer("GET a", { outcome: "edited", reason: "Someone changed the page" });
+      await again();
+      await answer("GET a", { outcome: "edited", reason: "Someone changed the page" });
+      expect(noteOf()).toBe("Someone changed the page");
+    });
+
+    test("six questions with no answer: the row says so, and Undo asks again; a new lost reply has six of its own", async () => {
+      await lose();
+      for (let round = 0; round < 2; round++) {
+        for (let n = 0; n < 6; n++) {
+          expect(noteOf()).toBe(LOST);
+          await answer("GET a", "<html>", n % 2 ? 502 : 200);
+          if (n < 5) await again();
+        }
+        expect(noteOf()).toBe("The reply was lost and muninn did not answer: whether the page was removed is not known. Undo asks again.");
+        expect(status.textContent).toContain("Undo asks again.");
+        expect([waits, undos()]).toEqual([[], []]);
+        button("a", "undo").click();
+        await answer("GET a", ready);
+        button("a", "remove").click();
+        await answer("POST a", "<html>", 502);
+      }
+    });
+
+    test("once nothing answered, Undo checks again, and a list read that fails meanwhile does not write over it", async () => {
+      await lose();
+      while (noteOf().endsWith("…")) {
+        while (open.length) await answer(open[0]!.call, "<html>", 502);
+        if (waits.length) await again();
+      }
+      button("a", "undo").click();
+      void shelf.load();
+      await answer("GET added", "<html>", 502);
+      expect(button("a", "undo").textContent).toBe("Checking…");
+      expect(noteOf()).toBe("");
+    });
+
+    test("a question waiting its turn is not asked once the reader has pressed Undo", async () => {
+      await lose();
+      await answer("GET a", ready);
+      button("a", "undo").click();
+      expect(undos()).toEqual(["GET a"]);
+      await again();
+      expect(undos()).toEqual(["GET a"]);
+    });
+
+    test("a failed list read leaves the reader's new check alone, and so does the old question's answer", async () => {
+      await lose();
+      const old = open.findIndex((o) => o.call === "GET a");
+      const [asked] = open.splice(old, 1);
+      button("a", "undo").click();
+      await answer("GET added", "<html>", 502);
+      asked!.answer(new Response("<html>", { status: 502 }));
+      await settle();
+      expect(button("a", "undo").textContent).toBe("Checking…");
+      expect(noteOf()).toBe("");
+      expect(waits).toEqual([]);
+      await answer("GET a", ready);
+      expect(row("a").querySelector(".shelf-confirm")).not.toBeNull();
+    });
+
+    test("every request of the shelf has an end", async () => {
+      const real = AbortSignal.timeout;
+      const bounds: number[] = [];
+      AbortSignal.timeout = (ms) => (bounds.push(ms), real.call(AbortSignal, ms));
+      try {
+        await lose();
+      } finally {
+        AbortSignal.timeout = real;
+      }
+      // The list, the check, the list, the undo, the list, the question.
+      expect(bounds).toEqual(Array(6).fill(30_000));
+      expect(open.every((o) => !!o.init?.signal)).toBe(true);
+    });
   });
 
   test("such a row stands once, and in its place by age", async () => {

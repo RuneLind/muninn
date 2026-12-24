@@ -501,6 +501,55 @@ test.describe.serial("the Respond tab", () => {
     expect(await page.evaluate(() => getSelection()!.toString().trim())).not.toBe("");
   });
 
+  test("a card with an unsent note is left out of the batch, by name, and keeps its note", async ({ page }) => {
+    await deleteRows();
+    await openRespond(page);
+    const posts = answerPosts(page);
+    await tab(page, "Overview").click();
+    const o2 = card(page).locator('[data-wi-key="plans/cards.mdx#O2"]');
+    await card(page).locator('details[data-wi-lane="default"] > summary').click();
+    await o2.locator(".wiki-wi-row").click();
+    await o2.locator("[data-wi-note]").fill("Not this week.");
+    await tab(page, "Respond").click();
+    await group(page, "default").getByRole("button", { name: "Take the default…" }).click();
+    const batch = group(page, "default").locator(".wiki-rs-batch");
+    await expect(batch.locator("#wikiRsBatchHeld")).toContainText("1 card is left out: it has a note you have not sent.");
+    await expect(batch.locator("#wikiRsBatchHeld li")).toHaveText(["O2 Second default?"]);
+    await batch.getByRole("button", { name: "Answer 2 with the recommendation" }).click();
+    await expect(batch).toContainText("2 answered, 0 not answered, 0 not sent.");
+    expect(posts).toEqual(["O1", "O3"]);
+    await expect(group(page, "default").locator(".wiki-rs-row")).toHaveCount(1);
+    await tab(page, "Overview").click();
+    await expect(o2.locator("[data-wi-note]")).toHaveValue("Not this week.");
+  });
+
+  test("the rail, the effort page and the head card drop a step the GitHub check found done, as Overview does", async ({ page }) => {
+    // The merged step belongs to an effort here; the check's answer is held.
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    await page.route("**/api/wiki/work-map?*", async (route) => {
+      const res = await route.fetch();
+      const body = (await res.json()) as { map: { needsYou: { title: string; effort?: string }[] } };
+      for (const n of body.map.needsYou) if (n.title === MERGE) n.effort = "respond";
+      await route.fulfill({ response: res, json: body });
+    });
+    await page.route("**/api/wiki/work-map/checks*", async (route) => {
+      await held;
+      await route.fulfill({ json: CHECKS });
+    });
+    await page.goto(`${BASE}/wiki?wiki=${WIKI}`);
+    const moves = page.locator('#wikiList [data-effort="respond"] .wiki-effort-moves');
+    await expect(moves).toHaveText("✋ 2");
+    release();
+    await expect(card(page).locator(".wiki-wm-need.gh-done")).toHaveCount(1);
+    await expect(moves).toHaveText("✋ 1");
+    await card(page).locator('a[data-effort-link="respond"]').first().click();
+    await expect(page.locator(".wiki-ef-need")).toHaveCount(1);
+    await expect(page.locator(".wiki-ef-note")).toContainText(["1 item done: GitHub merged the PRs it asks for."]);
+    await page.locator('#articleWrap a[data-relpath="plans/cards.mdx"]').first().click();
+    await expect(page.locator(".wiki-article-head [data-need]")).toHaveCount(1);
+  });
+
   // Fix round 2 (2), class check: a keyboard send keeps focus on the batch box through the progress and the summary.
   test("a keyboard send keeps focus on the batch box while it sends and when the summary paints", async ({ page }) => {
     await deleteRows();

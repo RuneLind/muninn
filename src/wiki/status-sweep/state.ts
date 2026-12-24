@@ -81,6 +81,13 @@ function keptAttempts(attempts: StatusSweepAttempt[]): StatusSweepAttempt[] {
 
 export interface StatusSweepStore {
   read(wiki: string): Promise<StatusSweepState | null>;
+  /**
+   * {@link read} with why the state file could not be read, or null: a missing
+   * file is no fault. It never throws. Beside a fault, `state` is what this
+   * process last recorded, or null, which the due rule reads as no run yet. The
+   * next run's `record` writes the file whole.
+   */
+  readWithFault(wiki: string): Promise<{ state: StatusSweepState | null; fault: string | null }>;
   /** The stored sweep JSON, or null when there is none or it does not parse. */
   readResult(wiki: string): Promise<unknown>;
   /**
@@ -118,21 +125,32 @@ async function writeAtomic(file: string, text: string): Promise<void> {
 export function fileStatusSweepStore(dir: string = STATUS_SWEEP_STATE_DIR): StatusSweepStore {
   const chains = new Map<string, Promise<unknown>>();
   const memory = new Map<string, { state: StatusSweepState; dirty: boolean }>();
-  const readFileState = async (wiki: string): Promise<StatusSweepState | null> => {
+  // The fault names no path: it reaches the Sync tab.
+  const readFileState = async (wiki: string): Promise<{ state: StatusSweepState | null; fault: string | null }> => {
+    let text: string;
     try {
-      const parsed = stateSchema.safeParse(JSON.parse(await readFile(statusSweepFiles(dir, wiki).state, "utf8")));
-      return parsed.success ? parsed.data : null;
+      text = await readFile(statusSweepFiles(dir, wiki).state, "utf8");
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code ?? "unknown error";
+      return { state: null, fault: code === "ENOENT" ? null : `the file cannot be opened (${code})` };
+    }
+    try {
+      const parsed = stateSchema.safeParse(JSON.parse(text));
+      return parsed.success ? { state: parsed.data, fault: null } : { state: null, fault: "the file does not hold a run record" };
     } catch {
-      return null;
+      return { state: null, fault: "the file is not JSON" };
     }
   };
-  const read = async (wiki: string): Promise<StatusSweepState | null> => {
+  const readWithFault: StatusSweepStore["readWithFault"] = async (wiki) => {
     const mem = memory.get(wiki.toLowerCase());
-    if (mem?.dirty) return mem.state;
-    return (await readFileState(wiki)) ?? mem?.state ?? null;
+    if (mem?.dirty) return { state: mem.state, fault: null };
+    const { state, fault } = await readFileState(wiki);
+    return { state: state ?? mem?.state ?? null, fault };
   };
+  const read = async (wiki: string): Promise<StatusSweepState | null> => (await readWithFault(wiki)).state;
   return {
     read,
+    readWithFault,
     async readResult(wiki) {
       try {
         return JSON.parse(await readFile(statusSweepFiles(dir, wiki).result, "utf8")) as unknown;

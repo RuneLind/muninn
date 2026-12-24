@@ -67,6 +67,11 @@ const RESULT = { markdown: "# Post\n\nBody.", slack: "*Post*\n\nBody.", mailHtml
 const NOW = 1_000_000;
 const html = (s: ShareDialogState, slackHtml = ""): string => shareDialogHtml(s, slackHtml, NOW);
 
+// The HTML parser drops the one newline right after the start tag; happy-dom does not, so the markup is read here.
+test("a prompt that starts with a newline keeps it", () => {
+  expect(html(state({ prompt: "\nWrite <b>" }))).toContain(">\n\nWrite &lt;b&gt;</textarea>");
+});
+
 describe("an EMPTIED prompt is refused, never a silent fall back to the preset", () => {
   // Blanking the textarea makes `promptIsEdited` true, so the POST carries
   // `promptOverride: ""` — which the route used to read as "no override" and run

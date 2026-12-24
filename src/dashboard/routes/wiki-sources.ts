@@ -66,7 +66,7 @@ export interface SourcesDeps {
   /** The overview's wikis: `WORK_MAP_WIKIS` and `STATUS_SWEEP_WIKIS`. */
   listed: () => readonly string[];
   ghDisabled: () => boolean;
-  ghCache: (wiki: string) => { lastAnswerAt: number | null; failure: string | null };
+  ghCache: (wiki: string, now: number) => { lastAnswerAt: number | null; failure: string | null };
   mtime: (abs: string) => Promise<number | null>;
   staleNewestAt: (wiki: string) => Promise<number | null>;
   boot: () => Promise<SourceFacts["muninn"]["start"]>;
@@ -150,7 +150,7 @@ export async function readSourceFacts(entry: WikiRegistryEntry, deps: SourcesDep
   }, (msg) => ({ organizable: false, reason: `could not be read: ${msg}`, mapRunAt: null }));
 
   const ghOff = deps.ghDisabled() ? "WORK_MAP_GH_CHECK is off" : readonlyRoot ? "this wiki's root is readonly" : workMap.mapRunAt === null ? "this wiki has no work map" : null;
-  const cache = deps.ghCache(wiki);
+  const cache = deps.ghCache(wiki, deps.now());
   const github: SourceFacts["github"] = { off: ghOff, lastAnswerAt: cache.lastAnswerAt, ...(cache.failure ? { failure: cache.failure } : {}) };
 
   const sd = deps.sweep();
@@ -163,12 +163,13 @@ export async function readSourceFacts(entry: WikiRegistryEntry, deps: SourcesDep
       const runningWiki = d.verdict === "join" ? wiki : d.verdict === "busy" ? d.running.wiki : null;
       // Per wiki, not from the one verdict: a flight here for Y says nothing of X's child in another process.
       const live = await statusSweepLiveness(wiki, sd);
-      const [state, result] = await Promise.all([sd.store.read(wiki), sd.store.readResult(wiki)]);
+      const [{ state, fault }, result] = await Promise.all([sd.store.readWithFault(wiki), sd.store.readResult(wiki)]);
       const a = state?.attempts[0];
       const sweep: SourceFacts["sweep"] = {
         off: gate.ok ? null : gate.reason,
         runnable: gate.ok,
         live,
+        ...(fault ? { fault } : {}),
         ...(runningWiki && runningWiki.toLowerCase() !== wiki.toLowerCase() ? { busyWith: runningWiki } : {}),
         ...(state?.lastSuccessAt !== undefined ? { lastSuccessAt: state.lastSuccessAt } : {}),
         ...(a

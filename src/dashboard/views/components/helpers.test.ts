@@ -1,4 +1,6 @@
 import { describe, test, expect } from "bun:test";
+import vm from "node:vm";
+import { helpersClientScript } from "./helpers-client.ts";
 import { extractToolInputLabel, deriveSpanLabelHtml, abbreviateCollection, sortCollectionsByPriority, summarizeSearchTrace, normalizeToolName, fmtCost } from "./helpers.ts";
 
 describe("fmtCost", () => {
@@ -41,4 +43,10 @@ describe("normalizeToolName", () => {
     expect(normalizeToolName("mcp__yggdrasil__symbol_context")).toBe("yggdrasil-symbol_context");
     expect(normalizeToolName("mcp__knowledge__get_graph_node")).toBe("knowledge-get_graph_node");
   });
+});
+
+test("a page script can write a textarea's text: the bundled helpers hold escTextarea", async () => {
+  const page: Record<string, unknown> = {};
+  vm.runInContext(await helpersClientScript(), vm.createContext(page));
+  expect((page.escTextarea as (s: string) => string)("\n<b>")).toBe("\n\n&lt;b&gt;");
 });
