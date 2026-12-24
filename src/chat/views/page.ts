@@ -499,6 +499,9 @@ const CHAT_SCRIPT = `
   // ── Streaming UI functions (from streaming-ui.ts) ──
   ${streamingUiScript()}
 
+  // ── Lines about what a turn stored (from chat-notice-ui.ts) ──
+  ${chatNoticeScript()}
+
   // ── «Lag Jira-sak» entry (from jira-entry.ts) ──
   ${jiraEntryScript()}
 

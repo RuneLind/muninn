@@ -2,19 +2,24 @@
  * A line about what a turn stored (`chat-notice-ui.ts`) on the /chat page: it can arrive
  * while the next answer streams, and it must not act as that answer.
  *
- * Harness: the page's real `handleWsEvent`, `appendMessage` and `loadThreadMessages`, lifted
- * out of `views/page.ts`, with the real streaming UI, over a happy-dom document of its own.
+ * Harness: the real `handleWsEvent`, `appendMessage`, `loadThreadMessages`, streaming UI and
+ * notice script, all lifted out of the page as it is served, over a happy-dom document of its own.
  */
 import { describe, expect, test } from "bun:test";
-import path from "node:path";
 import { Window } from "happy-dom";
 import { formatWebHtml } from "../../../web/web-format.ts";
+import { renderChatPage } from "../page.ts";
 import { chatNoticeScript } from "./chat-notice-ui.ts";
 import { streamingUiScript } from "./streaming-ui.ts";
 import { threadKindScript } from "./thread-manager.ts";
 import { wikiThreadBarScript } from "./wiki-thread-bar.ts";
 
-const PAGE = await Bun.file(path.join(import.meta.dir, "..", "page.ts")).text();
+const PAGE = await renderChatPage();
+/** A component's script, only if the served page carries it. */
+function injected(script: string): string {
+  if (!PAGE.includes(script)) throw new Error("the chat page does not carry this script");
+  return script;
+}
 function lift(from: string, to: string): string {
   const start = PAGE.indexOf(from);
   const end = PAGE.indexOf(to, start);
@@ -47,13 +52,12 @@ function harness(stored: Record<string, Row[]> = {}) {
     "function updateInspectorContextUsage(){} function updateInspectorToolUsage(){} function renderLastResponseCard(){} function loadToolUsageStats(){}" +
     "function fetchDevRun(f){ seen.gates.push('dev run'); } function renderRunAffordance(){} function showSpecReview(){ seen.gates.push('spec review'); } function showHandoffConfirm(){ seen.gates.push('handoff'); }" +
     "function authedFetch(url){ var id = /thread=([^&]+)/.exec(url)[1]; return Promise.resolve({ ok: true, json: function(){ return Promise.resolve({ messages: ctx.stored[id] || [] }); } }); }" +
-    threadKindScript() + wikiThreadBarScript() + streamingUiScript() + chatNoticeScript() +
-    // The template literal's own escapes, as the served page has them.
+    injected(threadKindScript()) + injected(wikiThreadBarScript()) + injected(streamingUiScript()) + injected(chatNoticeScript()) +
     [
       lift("  async function handleWsEvent(event) {", "  // Deep-link: /chat?bot="),
       lift("  // Load messages filtered by thread from DB", "  function typePlatformLabel(type) {"),
       lift("  function peerLabelForMessage(msg) {", "  function scrollToBottom() {"),
-    ].join("\n").replaceAll("\\`", "`") +
+    ].join("\n") +
     "return { event: handleWsEvent, load: loadThreadMessages, set: function(o){ if (o.research) isResearchThread = true; if (o.spec) awaitingSpecReview = true; if (o.roles) pendingHandoffRoles = o.roles; }," +
     " state: function(){ return { status: chatStatus.textContent, convStatus: conversations.c1.status, counts: threads.map(function(t){ return t.messageCount; }), kept: conversations.c1.messages.length," +
     " raw: streamingRawText, tools: activeToolContainer ? activeToolCount : null, spec: awaitingSpecReview, roles: pendingHandoffRoles.length }; } };";
