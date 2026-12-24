@@ -3,6 +3,7 @@ import type { Config } from "../config.ts";
 import type { BotConfig } from "../bots/config.ts";
 import type { Goal } from "../types.ts";
 import {
+  getGoalById,
   updateGoalReminderSentAt,
   updateGoalCheckedAt,
 } from "../db/goals.ts";
@@ -43,106 +44,167 @@ function goalRunMeta(usage: HaikuMessageUsage | null): Record<string, unknown> {
   };
 }
 
-export async function runGoalRemindersFromList(api: Api, config: Config, botConfig: BotConfig, reminders: Goal[]): Promise<void> {
-  const tag = botConfig.name;
-  for (const goal of reminders) {
-    let requestId: string | undefined;
-    // Per-run ROOT tracer — goal reminders had NO tracer before, so their
-    // `haiku_usage` rows wrote a NULL trace_id (a telemetry black hole) and never
-    // appeared on /traces. This mints a `goal_reminder` root; the router's
-    // `tracer` opt threads it into the backend's `trackUsage` (join #267) and the
-    // returned usage feeds the root-span meta stamp below.
-    const tracer = new Tracer("goal_reminder", { botName: tag, userId: goal.userId, platform: "telegram" });
-    let usage: HaikuMessageUsage | null = null;
-    const run = { kind: "scheduled_task", name: `Goal reminder: ${goal.title}` } as const;
-    try {
-      agentStatus.set("checking_goals", goal.title);
-      requestId = agentStatus.startRequest(botConfig.name, "checking_goals", undefined, run);
-      setConnectorInfo(requestId, botConfig, config.claudeModel);
-      const { text: markdown, usage: reminderUsage } = await generateReminderMessage(goal, botConfig, tracer);
-      usage = reminderUsage;
-      agentStatus.set("sending_telegram", goal.title);
-      agentStatus.updatePhase(requestId, "sending_telegram");
-      const telegramMessageId = await sendTelegramMarkdown(api, goal.userId, markdown, { botName: tag, name: `Goal reminder: ${goal.title}` });
-      const threadId = await getActiveThreadId(goal.userId, tag);
-      await saveMessage({
-        userId: goal.userId, botName: tag, role: "assistant", content: markdown,
-        source: "goal:reminder", platform: "telegram", threadId,
-        telegramChatId: goal.userId, telegramMessageId,
-      });
-      agentStatus.completeRequest(requestId, { traceId: tracer.traceId });
-      agentStatus.set("idle");
-      await updateGoalReminderSentAt(goal.id);
-      activityLog.push(
-        "system",
-        `Deadline reminder sent for goal: ${goal.title}`,
-        { userId: goal.userId, botName: tag },
-      );
-      log.info("Deadline reminder sent: \"{title}\" to user {userId}", { botName: tag, title: goal.title, userId: goal.userId });
-      // Stamp the honest connector + captured model/tokens onto the ROOT span so
-      // getRecentTraces renders a non-blank backend (mapRow gives root-own attrs
-      // precedence). `spawnHaiku` stamps no connector/model span of its own, so
-      // without this the new root row would be blank-backend. Settle LAST — after
-      // the post-send DB write + activity log — so a throw from those error-settles
-      // exactly ONCE via the catch, instead of a second settle flipping an
-      // already-ok root to error even though the user got the message.
-      finishAgentRunTrace(tracer, run, "ok", goalRunMeta(usage));
-    } catch (err) {
-      if (requestId) agentStatus.clearRequest(requestId);
-      agentStatus.set("idle");
-      // Settle the root span on failure so it never leaks unfinished, with whatever
-      // the model call already spent.
-      finishAgentRunTrace(tracer, run, "error", { ...goalRunMeta(usage), error: err instanceof Error ? err.message : String(err) });
-      log.error("Failed to send reminder for goal {goalId}: {error}", { botName: tag, goalId: goal.id, error: err instanceof Error ? err.message : String(err) });
-    }
+interface GoalSend {
+  span: "goal_reminder" | "goal_checkin";
+  source: "goal:reminder" | "goal:checkin";
+  label: string;
+  generate: typeof generateReminderMessage;
+  stamp: (goalId: string) => Promise<void>;
+  /** The goal's stamp as this tick read it. */
+  stampedAt: (goal: Goal) => number | null;
+}
+const REMINDER: GoalSend = {
+  span: "goal_reminder", source: "goal:reminder", label: "Goal reminder",
+  generate: (...args) => generateReminderMessage(...args),
+  stamp: (goalId) => updateGoalReminderSentAt(goalId), stampedAt: (goal) => goal.reminderSentAt,
+};
+const CHECKIN: GoalSend = {
+  span: "goal_checkin", source: "goal:checkin", label: "Goal check-in",
+  generate: (...args) => generateCheckinMessage(...args),
+  stamp: (goalId) => updateGoalCheckedAt(goalId), stampedAt: (goal) => goal.lastCheckedAt,
+};
+
+/** Messages that are out while the stamp of their goal failed, each with the goal as it was before:
+ *  as long as it still has that stamp and its owner has not edited it, the next tick writes the stamp
+ *  and sends nothing. */
+const unstamped = new Map<string, { goal: Goal }>();
+
+/** Whether this message is out already. Then its stamp is tried again. */
+async function sentBefore(kind: GoalSend, goal: Goal, tag: string): Promise<boolean> {
+  const key = `${kind.source} ${goal.id}`;
+  const before = unstamped.get(key);
+  if (!before) return false;
+  // Another stamp: the write took effect although it failed here, and the goal is due anew.
+  // Another text: an edit that forgetChangedGoals could not read.
+  if (kind.stampedAt(before.goal) !== kind.stampedAt(goal) || ownerText(before.goal) !== ownerText(goal)) {
+    unstamped.delete(key);
+    return false;
+  }
+  await stampSent(kind, goal, tag);
+  return true;
+}
+
+/** Never throws: Telegram has the message, so an error here must not lead to a second one. Returns it as text. */
+async function stampSent(kind: GoalSend, goal: Goal, tag: string): Promise<string | undefined> {
+  const key = `${kind.source} ${goal.id}`;
+  unstamped.set(key, { goal });
+  try {
+    await kind.stamp(goal.id);
+    unstamped.delete(key);
+  } catch (err) {
+    log.error("{label} sent, but its goal {goalId} could not be stamped, will try again: {error}", { botName: tag, label: kind.label, goalId: goal.id, error: errText(err) });
+    return `sent, but not stamped: ${errText(err)}`;
   }
 }
 
-export async function runGoalCheckinsFromList(api: Api, config: Config, botConfig: BotConfig, staleGoals: Goal[]): Promise<void> {
-  const tag = botConfig.name;
-  if (staleGoals.length > 0) {
-    const goal = staleGoals[0]!;
-    let requestId: string | undefined;
-    // Per-run ROOT tracer — same rationale as the reminder path above.
-    const tracer = new Tracer("goal_checkin", { botName: tag, userId: goal.userId, platform: "telegram" });
-    let usage: HaikuMessageUsage | null = null;
-    const run = { kind: "scheduled_task", name: `Goal check-in: ${goal.title}` } as const;
-    try {
-      agentStatus.set("checking_goals", goal.title);
-      requestId = agentStatus.startRequest(botConfig.name, "checking_goals", undefined, run);
-      setConnectorInfo(requestId, botConfig, config.claudeModel);
-      const { text: markdown, usage: checkinUsage } = await generateCheckinMessage(goal, botConfig, tracer);
-      usage = checkinUsage;
-      agentStatus.set("sending_telegram", goal.title);
-      agentStatus.updatePhase(requestId, "sending_telegram");
-      const telegramMessageId = await sendTelegramMarkdown(api, goal.userId, markdown, { botName: tag, name: `Goal check-in: ${goal.title}` });
-      const ciThreadId = await getActiveThreadId(goal.userId, tag);
-      await saveMessage({
-        userId: goal.userId, botName: tag, role: "assistant", content: markdown,
-        source: "goal:checkin", platform: "telegram", threadId: ciThreadId,
-        telegramChatId: goal.userId, telegramMessageId,
-      });
-      agentStatus.completeRequest(requestId, { traceId: tracer.traceId });
-      agentStatus.set("idle");
-      await updateGoalCheckedAt(goal.id);
-      activityLog.push(
-        "system",
-        `Check-in sent for goal: ${goal.title}`,
-        { userId: goal.userId, botName: tag },
-      );
-      log.info("Check-in sent: \"{title}\" to user {userId}", { botName: tag, title: goal.title, userId: goal.userId });
-      // Settle LAST (same rationale as the reminder path) so a post-send DB
-      // failure error-settles once via the catch instead of double-settling an
-      // already-ok root.
-      finishAgentRunTrace(tracer, run, "ok", goalRunMeta(usage));
-    } catch (err) {
-      if (requestId) agentStatus.clearRequest(requestId);
-      agentStatus.set("idle");
-      finishAgentRunTrace(tracer, run, "error", { ...goalRunMeta(usage), error: err instanceof Error ? err.message : String(err) });
-      log.error("Failed to send check-in for goal {goalId}: {error}", { botName: tag, goalId: goal.id, error: err instanceof Error ? err.message : String(err) });
-    }
+export async function runGoalRemindersFromList(api: Api, config: Config, botConfig: BotConfig, reminders: Goal[]): Promise<void> {
+  for (const goal of reminders) {
+    if (!(await sentBefore(REMINDER, goal, botConfig.name))) await sendGoalMessage(REMINDER, api, config, botConfig, goal);
   }
 }
+
+const CHECKIN_WAITS_MIN = [5, 15, 45, 60];
+/** Check-ins that failed: how often in a row, and when to try again. In memory: a stamp in the row
+ *  would cost the goal its check-in for days after one network error. */
+const failedCheckins = new Map<string, { goal: Goal; failures: number; retryAt: number }>();
+
+const ownerText = (goal: Goal) => JSON.stringify([goal.title, goal.description, goal.deadline, goal.tags]);
+
+/** Forget what is remembered about this bot's goals that are gone, done or edited since: it would hide
+ *  a later message. Never throws: the rest of the tick does not depend on it. */
+export async function forgetChangedGoals(botName: string): Promise<void> {
+  try {
+    for (const remembered of [failedCheckins, unstamped]) {
+      for (const [key, { goal }] of remembered) {
+        if (goal.botName !== botName) continue;
+        const row = await getGoalById(goal.id);
+        if (row?.status !== "active" || ownerText(row) !== ownerText(goal)) remembered.delete(key);
+      }
+    }
+  } catch (err) {
+    log.error("Could not read the remembered goals, will try again: {error}", { botName, error: errText(err) });
+  }
+}
+
+/** The goals whose check-in failed a short while ago. The query leaves them out, or five of them
+ *  would fill its list and nobody else would get a check-in. A wait longer than the longest one
+ *  means that the clock was set back, so it counts as over. */
+export function waitingCheckins(): string[] {
+  const now = Date.now();
+  const latest = now + CHECKIN_WAITS_MIN.at(-1)! * 60_000;
+  return [...failedCheckins].filter(([, f]) => f.retryAt > now && f.retryAt <= latest).map(([goalId]) => goalId);
+}
+
+/** One check-in, to the first stale goal. When it fails, the next tick's list is without that goal. */
+export async function runGoalCheckinsFromList(api: Api, config: Config, botConfig: BotConfig, staleGoals: Goal[]): Promise<void> {
+  for (const goal of staleGoals) {
+    if (await sentBefore(CHECKIN, goal, botConfig.name)) continue;
+    if (await sendGoalMessage(CHECKIN, api, config, botConfig, goal)) {
+      failedCheckins.delete(goal.id);
+    } else {
+      const failures = (failedCheckins.get(goal.id)?.failures ?? 0) + 1;
+      const wait = CHECKIN_WAITS_MIN[Math.min(failures, CHECKIN_WAITS_MIN.length) - 1]!;
+      failedCheckins.set(goal.id, { goal, failures, retryAt: Date.now() + wait * 60_000 });
+    }
+    return;
+  }
+}
+
+/** Generate and send one goal's message. False when it did not get out. */
+async function sendGoalMessage(kind: GoalSend, api: Api, config: Config, botConfig: BotConfig, goal: Goal): Promise<boolean> {
+  const tag = botConfig.name;
+  const name = `${kind.label}: ${goal.title}`;
+  let requestId: string | undefined;
+  // Per-run ROOT tracer: the router's `tracer` opt threads it into the backend's
+  // `trackUsage` (join #267) and the returned usage feeds the root-span meta stamp below.
+  const tracer = new Tracer(kind.span, { botName: tag, userId: goal.userId, platform: "telegram" });
+  let usage: HaikuMessageUsage | null = null;
+  const run = { kind: "scheduled_task", name } as const;
+  let sent = false;
+  try {
+    agentStatus.set("checking_goals", goal.title);
+    requestId = agentStatus.startRequest(botConfig.name, "checking_goals", undefined, run);
+    setConnectorInfo(requestId, botConfig, config.claudeModel);
+    const { text: markdown, usage: messageUsage } = await kind.generate(goal, botConfig, tracer);
+    usage = messageUsage;
+    agentStatus.set("sending_telegram", goal.title);
+    agentStatus.updatePhase(requestId, "sending_telegram");
+    const telegramMessageId = await sendTelegramMarkdown(api, goal.userId, markdown, { botName: tag, name });
+    sent = true;
+    const failures = [await stampSent(kind, goal, tag)].filter((text) => text !== undefined);
+    try {
+      const threadId = await getActiveThreadId(goal.userId, tag);
+      await saveMessage({
+        userId: goal.userId, botName: tag, role: "assistant", content: markdown,
+        source: kind.source, platform: "telegram", threadId,
+        telegramChatId: goal.userId, telegramMessageId,
+      });
+    } catch (err) {
+      log.error("{label} sent, but not saved for goal {goalId}: {error}", { botName: tag, label: kind.label, goalId: goal.id, error: errText(err) });
+      failures.push(`sent, but not saved: ${errText(err)}`);
+    }
+    const status = failures.length > 0 ? "error" : "ok";
+    agentStatus.completeRequest(requestId, { status, traceId: tracer.traceId });
+    agentStatus.set("idle");
+    activityLog.push("system", `${kind.label} sent: ${goal.title}`, { userId: goal.userId, botName: tag });
+    log.info("{label} sent: \"{title}\" to user {userId}", { botName: tag, label: kind.label, title: goal.title, userId: goal.userId });
+    // Stamp the honest connector + captured model/tokens onto the ROOT span so
+    // getRecentTraces renders a non-blank backend (mapRow gives root-own attrs
+    // precedence). Settle LAST, so a throw above error-settles exactly ONCE via
+    // the catch instead of flipping an already-ok root to error.
+    finishAgentRunTrace(tracer, run, status, { ...goalRunMeta(usage), ...(failures.length > 0 && { error: failures.join("\n") }) });
+  } catch (err) {
+    if (requestId) agentStatus.clearRequest(requestId);
+    agentStatus.set("idle");
+    // Settle the root span on failure so it never leaks unfinished, with whatever
+    // the model call already spent.
+    finishAgentRunTrace(tracer, run, "error", { ...goalRunMeta(usage), error: errText(err) });
+    log.error("{label} failed for goal {goalId}: {error}", { botName: tag, label: kind.label, goalId: goal.id, error: errText(err) });
+  }
+  return sent;
+}
+
+const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 async function generateReminderMessage(
   goal: Goal,

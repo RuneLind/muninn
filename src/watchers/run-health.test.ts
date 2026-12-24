@@ -276,6 +276,23 @@ describe("deliverFailureAlerts", () => {
     expect((savedMessages[0] as { source: string }).source).toBe("watcher:health");
   });
 
+  test("an alert over Telegram's limit goes out in parts, all of its text, and is saved once", async () => {
+    const calls: string[] = [];
+    const api = {
+      sendMessage: async (_chat: string, text: string) => {
+        if (text.replace(/<[^>]*>/g, "").length > 4096) throw new Error("Bad Request: message is too long");
+        calls.push(text);
+        return { message_id: 100 + calls.length };
+      },
+    } as unknown as Parameters<typeof deliverFailureAlerts>[0];
+    const long = Array.from({ length: 900 }, (_, i) => `word${i}`).join(" ");
+    const res = await deliverFailureAlerts(api, watcher(), "jarvis", [{ ...alert(), summary: long }], false, deps());
+    expect(res).toEqual({ ids: [alert().id], outcome: "sent" });
+    expect(calls.length).toBeGreaterThan(1);
+    expect([...(calls.join(" ").match(/word\d+/g) ?? [])]).toEqual(long.split(" "));
+    expect(savedMessages).toEqual([expect.objectContaining({ content: expect.stringContaining("word899"), telegramMessageId: 100 + calls.length })]);
+  });
+
   test("an already-notified id is neither re-sent nor re-recorded", async () => {
     const { api, sent } = fakeApi();
     const res = await deliverFailureAlerts(api, watcher({ lastNotifiedIds: [alert().id] }), "jarvis", [alert()], false, deps());

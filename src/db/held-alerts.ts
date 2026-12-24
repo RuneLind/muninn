@@ -109,8 +109,8 @@ const MAX_ALERT_ID = 500;
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
-/** Postgres refuses a NUL in text, and stores half a surrogate pair as U+FFFD. */
-const text = (v: unknown) => (typeof v === "string" ? v.replaceAll("\0", "").toWellFormed() : "");
+/** Postgres refuses a NUL in text, and stores half a surrogate pair as U+FFFD; in JSON it refuses both. */
+export const text = (v: unknown) => (typeof v === "string" ? v.replaceAll("\0", "").toWellFormed() : "");
 
 /** An http(s) address as the parser writes it, or null. Stored that way, so the digest, its
  *  repeats and the links listed that day all mean the address that was checked. */
