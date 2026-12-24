@@ -72,6 +72,7 @@ async function harness(opts: {
     value: "",
     style: {},
     appendChild: () => {},
+    ...boxAttributes,
   });
   const ctx = {
     document: { getElementById: () => el(), createElement: () => el() },

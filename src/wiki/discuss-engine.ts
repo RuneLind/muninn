@@ -551,6 +551,8 @@ export interface DiscussRequest {
    *  each entry point (/chat's `chat`, the pane's `trace` for a key, else the
    *  pane body's `card`/`tab`); null when it names none. */
   sentFrom?: DiscussSentFrom | null;
+  /** The id to store the user message under; without one the database makes it. */
+  userMessageId?: string;
 }
 
 /** A turn that passed the preflight: its row is inserted and the user message
@@ -952,7 +954,7 @@ export function createDiscussEngine(config: Config, deps: DiscussEngineDeps = {}
           originTurnId: p.body.originTurnId ?? null,
           passage: p.traceKey !== null ? null : storedPassageFor(p.body),
           sentFrom: req.sentFrom ?? null,
-          userMessage: { userId: p.userId, botName: p.bot.name, username: p.username, content: userText },
+          userMessage: { userId: p.userId, botName: p.bot.name, username: p.username, content: userText, ...(req.userMessageId ? { id: req.userMessageId } : {}) },
         },
         { staleRunningMs },
       );

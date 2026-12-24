@@ -11,7 +11,7 @@
 //   Helpers: escapeHtml, escapeAttr, timeAgo
 //   Funcs:   loadThreadMessages, updateInspector, syncConnectorDropdown,
 //            clearChat, scrollToBottom, setChatStatusText, isInputRefusal,
-//            returnToBox, clearInputRefusal
+//            returnWaiting, hasUnsent, clearInputRefusal
 //
 // Defines for the other scripts (threadKindScript): findThread, isWikiThread,
 // isClosedWikiThread, wikiAnswerForThread. Uses wiki-thread-bar.ts's
@@ -319,10 +319,10 @@ export function threadManagerScript(): string {
     var currentBot = bots.find(function(b) { return b.name === selectedBot; });
 
     // A wiki page's Discuss threads (Discuss v2) go under their own «Wiki»
-    // heading after the chat threads; a closed one is never listed (the server
-    // leaves it out, and this filter backs that up).
+    // heading after the chat threads; a closed one is not listed (the server
+    // leaves it out, and this filter backs that up), unless a failed send waits in it.
     var chatThreads = threads.filter(function(t) { return t.kind !== 'wiki'; });
-    var wikiThreads = threads.filter(function(t) { return t.kind === 'wiki' && !t.closedAt; });
+    var wikiThreads = threads.filter(function(t) { return t.kind === 'wiki' && (!t.closedAt || hasUnsent(t.id)); });
 
     function threadItemHtml(t) {
       var isActive = t.id && t.id === activeThreadId;
@@ -457,16 +457,7 @@ export function threadManagerScript(): string {
     // Update inspector
     updateInspector();
 
-    if (unsentMessage && unsentMessage.threadId === threadId) returnUnsent(unsentMessage);
-  }
-
-  // A message its sender consumed but could not deliver goes back to the box of
-  // its own thread: now if that thread is shown, else when it is next opened.
-  var unsentMessage = null;
-  function returnUnsent(send) {
-    if (activeThreadId !== send.threadId) { unsentMessage = send; return; }
-    unsentMessage = null;
-    returnToBox(send);
+    returnWaiting(threadId);
   }
 
   // ── Auto-respond pill (peer threads only) ───────────────────────────────

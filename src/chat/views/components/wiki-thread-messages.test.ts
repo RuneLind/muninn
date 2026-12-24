@@ -260,6 +260,7 @@ async function raceHarness(threads: Record<string, unknown>[], opts: { realSelec
     "function fetchDevRun(){} function renderRunAffordance(){} function updateInspector(){} function syncConnectorDropdown(){}" +
     "function stampModel(){} function endTurnView(){} function setChatStatusText(){} function threadStatusOf(){ return ''; } function showThreadStatus(){}" +
     "function keepPlace(change){ change(); } function showChatTransientError(){} var catchUpErrorShown = false; function remakeConversation(){ return Promise.resolve(null); }" +
+    "var threadViewGen = 0; var openSends = []; function hasUnsent(){ return false; } function returnWaiting(){}" +
     threadReadMergeScript() +
     "var conversations = { c1: { type: 'web', messages: [] }, c2: { type: 'web', messages: [] } }; var activeConvId = 'c1'; var navigator = {};" +
     "var authedFetch = ctx.authedFetch;" +

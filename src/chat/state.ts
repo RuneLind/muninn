@@ -31,6 +31,8 @@ export interface ChatMessage {
   model?: string | null;
   /** A failed turn's message: shown, but never part of a model's context. */
   failure?: boolean;
+  /** The sending tab's own id for a user message (`send-id.ts`). */
+  sendId?: string;
 }
 
 export function roleToSender(role: string): ChatMessage["sender"] {

@@ -3,7 +3,7 @@
 //
 // Has access to IIFE-scoped variables: selectedBot, selectedUserId, activeConvId,
 // activeThreadId, chatMessages, chatInput, bots, threads, connectors,
-// escapeHtml, sanitizeHtml, formatWebHtml, scrollToBottom, sendMessage,
+// escapeHtml, sanitizeHtml, formatWebHtml, scrollToBottom, sendPrompt,
 // pendingConnector, getBotInfo, isResearchThread, researchIssueKey, reportExists,
 // devRun, pendingHandoffRoles, pendingOrchestrate, awaitingSpecReview,
 // specGenerated, specApproved.
@@ -354,8 +354,7 @@ export function researchCardScript(): string {
     btn.className = 'dev-run-resend';
     btn.textContent = label;
     btn.onclick = function() {
-      chatInput.value = '<!-- prompt:resend -->' + resendHandoffPrompt(handoff, pickAnother);
-      sendMessage();
+      sendPrompt('<!-- prompt:resend -->' + resendHandoffPrompt(handoff, pickAnother));
     };
     return btn;
   }
@@ -369,11 +368,8 @@ export function researchCardScript(): string {
     var btn = document.createElement('button');
     btn.innerHTML = '<span class="btn-icon">&#x1F7E2;</span> Run e2e (verify)';
     btn.onclick = function() {
-      actions.classList.add('used');
-      pendingOrchestrate = true;
       var paths = handoffPaths();
-      chatInput.value = '<!-- prompt:orchestrate -->' + buildOrchestratePrompt(paths.specPath, paths.planPath);
-      sendMessage();
+      sendPrompt('<!-- prompt:orchestrate -->' + buildOrchestratePrompt(paths.specPath, paths.planPath), function(on) { pendingOrchestrate = on; });
     };
     actions.appendChild(btn);
     var hint = document.createElement('span');
@@ -427,11 +423,9 @@ export function researchCardScript(): string {
       var investigateBtn = document.createElement('button');
       investigateBtn.innerHTML = '<span class="btn-icon">&#x1F50D;</span> Investigate Code';
       investigateBtn.onclick = function() {
-        actions.classList.add('used');
         var bot = bots.find(function(b) { return b.name === selectedBot; });
         var defaultPrompt = 'Based on the Jira analysis above, investigate the relevant code in the codebase. Find the files and functions that would need to change, show the current implementation, and identify any potential challenges.';
-        chatInput.value = '<!-- prompt:investigate -->' + ((bot && bot.prompts && bot.prompts.investigateCode) || defaultPrompt);
-        sendMessage();
+        sendPrompt('<!-- prompt:investigate -->' + ((bot && bot.prompts && bot.prompts.investigateCode) || defaultPrompt));
       };
       actions.appendChild(investigateBtn);
 
@@ -444,10 +438,7 @@ export function researchCardScript(): string {
         var specDomainBtn = document.createElement('button');
         specDomainBtn.innerHTML = '<span class="btn-icon">&#x1F4DD;</span> Generate Spec';
         specDomainBtn.onclick = function() {
-          actions.classList.add('used');
-          awaitingSpecReview = true;
-          chatInput.value = '<!-- prompt:specDomain -->' + domainPrompt;
-          sendMessage();
+          sendPrompt('<!-- prompt:specDomain -->' + domainPrompt, function(on) { awaitingSpecReview = on; });
         };
         actions.appendChild(specDomainBtn);
       }
@@ -457,11 +448,9 @@ export function researchCardScript(): string {
       var deepBtn = document.createElement('button');
       deepBtn.innerHTML = '<span class="btn-icon">&#x1F9EA;</span> Deep Analysis';
       deepBtn.onclick = function() {
-        actions.classList.add('used');
         var bot = bots.find(function(b) { return b.name === selectedBot; });
         var defaultPrompt = 'Based on the code investigation above, do a deep verification pass. For each file, function, or code path mentioned — spawn parallel read_agent tasks to verify the claims by reading the actual source code and grepping for real call sites. Specifically:\\n\\n1. For each function identified as needing changes: verify it is actually called from the relevant flow (grep for call sites)\\n2. For similar files in different directories: diff them to confirm whether they are structurally identical or different\\n3. For constants and enum values: verify actual values, not just names\\n4. For claimed dependencies between components: verify the import chain\\n\\nRun these verifications in parallel using multiple task agents. Then synthesize:\\n- Verified complexity assessment (what is confirmed vs. assumed)\\n- What remains unclear or uncertain\\n- Any corrections to the initial investigation findings';
-        chatInput.value = '<!-- prompt:deepAnalysis -->' + ((bot && bot.prompts && bot.prompts.deepAnalysis) || defaultPrompt);
-        sendMessage();
+        sendPrompt('<!-- prompt:deepAnalysis -->' + ((bot && bot.prompts && bot.prompts.deepAnalysis) || defaultPrompt));
       };
       actions.appendChild(deepBtn);
     }
@@ -473,9 +462,7 @@ export function researchCardScript(): string {
         var specBtn = document.createElement('button');
         specBtn.innerHTML = '<span class="btn-icon">&#x1F4DD;</span> Generate Test Spec';
         specBtn.onclick = function() {
-          actions.classList.add('used');
-          chatInput.value = '<!-- prompt:specGeneration -->' + specPrompt;
-          sendMessage();
+          sendPrompt('<!-- prompt:specGeneration -->' + specPrompt);
         };
         actions.appendChild(specBtn);
       }
@@ -496,13 +483,10 @@ export function researchCardScript(): string {
     else if (hasSpecDomain && !specApproved) buildBtn.title = 'Approve the domain spec first';
     buildBtn.onclick = function() {
       if (buildBtn.disabled || !researchIssueKey) return;
-      actions.classList.add('used');
       var paths = handoffPaths();
       // Fan out to a test agent only when an approved domain spec exists to bind.
       var roles = specApproved ? ['build', 'test'] : ['build'];
-      pendingHandoffRoles = roles;
-      chatInput.value = '<!-- prompt:startBuilding -->' + buildStartBuildingPrompt(paths.planPath, paths.specPath, roles);
-      sendMessage();
+      sendPrompt('<!-- prompt:startBuilding -->' + buildStartBuildingPrompt(paths.planPath, paths.specPath, roles), function(on) { pendingHandoffRoles = on ? roles : []; });
     };
     actions.appendChild(buildBtn);
 
@@ -624,10 +608,8 @@ export function researchCardScript(): string {
     var confirmBtn = document.createElement('button');
     confirmBtn.innerHTML = '<span class="btn-icon">&#x1F91D;</span> Confirm Handoff (' + (wantTest ? 'build + test' : 'build') + ')';
     confirmBtn.onclick = function() {
-      actions.classList.add('used');
       var paths = handoffPaths();
-      chatInput.value = '<!-- prompt:confirmHandoff -->' + confirmHandoffPrompt(roles, paths.planPath, paths.specPath);
-      sendMessage();
+      sendPrompt('<!-- prompt:confirmHandoff -->' + confirmHandoffPrompt(roles, paths.planPath, paths.specPath));
     };
     actions.appendChild(confirmBtn);
 

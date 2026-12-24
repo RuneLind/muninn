@@ -1611,6 +1611,7 @@ export const spec = {
           pathId("id", "Conversation ID"),
           { name: "thread", in: "query", schema: { type: "string" }, description: "Thread ID filter", required: false },
           { name: "raw", in: "query", schema: { type: "string", enum: ["true", "false"] }, description: "Return raw markdown (skip HTML formatting)", required: false },
+          { name: "sends", in: "query", schema: { type: "string" }, description: "Comma-separated `sendId`s of the caller's own sends; the messages that stored them carry it back", required: false },
         ],
         responses: {
           "200": { description: "Messages list" },
@@ -1633,6 +1634,7 @@ export const spec = {
                   text: { type: "string" },
                   threadId: { type: "string" },
                   connector: { type: "string", enum: ["claude-cli", "copilot-sdk"] },
+                  sendId: { type: "string", pattern: "^[\\w-]{8,64}$", description: "The client's own id for this send, echoed on its message; the same one twice runs one turn" },
                 },
                 required: ["text"],
               },

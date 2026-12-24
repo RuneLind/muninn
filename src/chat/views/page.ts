@@ -920,6 +920,7 @@ const CHAT_SCRIPT = `
     }
 
     if (event.type === 'message') {
+      if (event.message.sendId) ownMessageCame(event.message.sendId);
       var conv = conversations[event.conversationId];
       if (conv) {
         conv.messages.push(event.message);
@@ -1179,7 +1180,7 @@ const CHAT_SCRIPT = `
   // is sent to that thread wherever the reader has gone since.
   async function sendPendingMessage(threadId) {
     if (!activeConvId || activeThreadId !== threadId) return;
-    var send = { convId: activeConvId, threadId: threadId, wiki: isWikiThread(threadId), pending: true, seq: ++sendSeq };
+    var send = { convId: activeConvId, threadId: threadId, wiki: isWikiThread(threadId), pending: true, view: threadViewGen, seq: ++sendSeq };
     // Stamp connector from sidebar selection only if the thread has none.
     // Threads created via the Jira plugin already carry the user's chosen
     // connector — overwriting here would silently swap the model.
@@ -1204,14 +1205,10 @@ const CHAT_SCRIPT = `
     // programmatic send leaves the text where it is.
     if (isClosedWikiThread(activeThreadId)) return;
 
-    // Dismiss research action buttons when sending any message
-    var researchActions = chatMessages.querySelector('.research-actions');
-    if (researchActions) researchActions.remove();
-    clearChatTransientError();
-
     // The message belongs to the thread it was written in, whatever is open
     // once the stamp below has answered.
-    var send = { text: chatInput.value, caret: chatInput.selectionStart, seq: ++sendSeq, convId: activeConvId, threadId: activeThreadId, wiki: isWikiThread(activeThreadId) };
+    var send = newSend(chatInput.value);
+    send.caret = chatInput.selectionStart;
     refusedSends = [];
     showInputRefusal();
     chatInput.value = '';
@@ -1226,8 +1223,34 @@ const CHAT_SCRIPT = `
     await postMessage(send);
   }
 
+  /** Sends the hidden instruction of a research button: never through the box,
+   *  which the reader may be typing in. \`arm(true)\` sets what its answer opens,
+   *  \`arm(false)\` takes it back. */
+  async function sendPrompt(text, arm) {
+    if (!activeConvId || !activeThreadId) return;
+    var send = newSend(text);
+    send.prompt = true;
+    send.arm = arm || function() {};
+    send.arm(true);
+    if (selectedConnectorId) {
+      await stampConnectorOnThread(send.threadId, selectedConnectorId, true);
+    }
+    await postMessage(send);
+  }
+
+  /** A send from the open thread, which takes the button row and the last notice off the screen. */
+  function newSend(text) {
+    var row = chatMessages.querySelector('.research-actions');
+    if (row) row.remove();
+    clearChatTransientError();
+    return { text: text, row: row, view: threadViewGen, seq: ++sendSeq, convId: activeConvId, threadId: activeThreadId, wiki: isWikiThread(activeThreadId) };
+  }
+
   async function postMessage(send) {
-    var payload = { text: send.text.trim(), threadId: send.threadId };
+    // Named by this tab, so its message is known when the answer to the send is lost (chat/send-id.ts).
+    send.id = crypto.getRandomValues(new Uint32Array(4)).join('-');
+    openSends.push(send);
+    var payload = { text: send.text.trim(), threadId: send.threadId, sendId: send.id };
     if (pendingConnector) {
       payload.connector = pendingConnector;
       pendingConnector = null;
@@ -1245,42 +1268,85 @@ const CHAT_SCRIPT = `
         sendRes = await postTo(remade, payload);
       }
     }
+    var ran = !!sendRes && sendRes.ok;
     var errBody = null;
-    if (sendRes && !sendRes.ok) { try { errBody = await sendRes.json(); } catch {} }
-    // The scanner stopped the text (input-scan.ts), in any kind of thread:
-    // nothing was stored, and the box is the only place the text still is.
-    if (isInputRefusal(errBody)) {
+    if (sendRes && !ran) { try { errBody = await sendRes.json(); } catch {} }
+    // Only the server's own refusal says that nothing ran. A lost connection or
+    // a proxy's 502 does not: the turn may be running.
+    var refused = !!errBody && typeof errBody.error === 'string';
+    if (ran || refused) openSends = openSends.filter(function(s) { return s !== send; });
+    if (ran || (send.came && !refused)) return;
+    var what = send.prompt ? 'The request ' : 'The message ';
+    var here = activeThreadId === send.threadId;
+    var closed = refused && errBody.reason === 'closed';
+    var inThread = null;
+    send.errorLang = 'en';
+    if (!refused) {
+      send.unsure = true;
+      send.error = what + 'may not have been sent: no answer came from the server.' +
+        (send.prompt ? '' : ' If it turns up in the thread, it is taken out of the box.');
+    } else if (isInputRefusal(errBody)) {
+      // The scanner stopped the text (input-scan.ts): always said at the box.
       send.error = errBody.error;
-      if (send.pending) returnUnsent(send);
-      else returnToBox(send);
-      return;
+      send.errorLang = 'nb';
+    } else if (here && !send.prompt) {
+      // Said in the thread. A wiki page's Discuss thread refuses a send it cannot
+      // run (a turn still running, the thread closed, egress, a role), and the
+      // server also publishes that as a transient_error event, in the same slot.
+      inThread = send.wiki || send.pending ? errBody.error : 'The message was not sent: ' + errBody.error + '.';
+    } else {
+      send.error = what + 'was not sent: ' + (closed ? 'its thread is closed' : errBody.error) + '.';
     }
-    // Any other send that failed: the text comes back to the box and the reason
-    // shows in the thread, or at the box when the thread is not the one on
-    // screen. A wiki page's Discuss thread refuses a send it cannot run (a turn
-    // still running, the thread closed, egress, a role), and the server also
-    // publishes that as a transient_error event, which lands in the same slot.
-    if (!sendRes || !sendRes.ok) {
-      var refusal = 'The message was not sent.';
-      var refusalReason = null;
-      if (sendRes) {
-        if (errBody && typeof errBody.error === 'string') refusal = send.wiki || send.pending ? errBody.error : 'The message was not sent: ' + errBody.error + '.';
-        if (errBody && typeof errBody.reason === 'string') refusalReason = errBody.reason;
-      } else {
-        refusal = 'The message was not sent: the server did not answer.';
-      }
-      if (activeThreadId !== send.threadId) {
-        var why = refusalReason === 'closed' ? 'its thread is closed' : errBody && errBody.error;
-        send.error = why ? 'The message was not sent: ' + why + '.' : refusal;
-        send.errorLang = 'en';
-      }
-      if (send.pending) returnUnsent(send);
-      else returnToBox(send);
-      // Closed elsewhere (409 \`closed\`): the view turns read-only with the D14
-      // note in the bar and the box, in place of the reader pane's wording.
-      if (refusalReason === 'closed') { wikiThreadClosedHere(send.threadId, null); return; }
-      if (activeThreadId === send.threadId) showChatTransientError(refusal);
-    }
+    returnUnsent(send);
+    // Closed elsewhere (409 \`closed\`): the view turns read-only with the D14
+    // note in the bar and the box, in place of the reader pane's wording.
+    if (closed) wikiThreadClosedHere(send.threadId, null);
+    else if (inThread) showChatTransientError(inThread);
+  }
+
+  // What a failed send took goes back to its own thread, never to another one:
+  // now if that thread is shown, else when it is next opened (selectThread).
+  var threadViewGen = 0;  // each opening of a thread; its buttons and what they wait for are that opening's
+  var openSends = [];     // sends not known to have run or been refused
+  var unsentSends = [];   // back, waiting for their thread to be opened
+  var noticeSend = null;  // the send the notice in the thread speaks of
+
+  function returnUnsent(send) {
+    if (activeThreadId !== send.threadId) { unsentSends.push(send); return; }
+    var sameView = send.view === threadViewGen;
+    // Unknown whether it ran: no button that invites a second press.
+    if (sameView && !send.unsure && send.row && !chatMessages.querySelector('.research-actions')) chatMessages.appendChild(send.row);
+    if (!send.prompt) { returnToBox(send); return; }
+    if (sameView) send.arm(false);
+    showChatTransientError(send.error + (sameView && send.unsure ? ' Select the thread again to get its buttons back.' : ''));
+    noticeSend = send;
+  }
+
+  function hasUnsent(threadId) {
+    return unsentSends.some(function(s) { return s.threadId === threadId; });
+  }
+
+  function returnWaiting(threadId) {
+    var due = unsentSends.filter(function(s) { return s.threadId === threadId; });
+    unsentSends = unsentSends.filter(function(s) { return s.threadId !== threadId; });
+    due.forEach(returnUnsent);
+  }
+
+  // This tab's own message turned up, live or in a thread read: the send ran,
+  // whatever its answer said or did not say. True when a research button's wait
+  // for its reply is on again.
+  function ownMessageCame(sendId) {
+    var send = openSends.find(function(s) { return s.id === sendId; });
+    if (!send) return false;
+    openSends = openSends.filter(function(s) { return s !== send; });
+    send.came = true;
+    if (!send.unsure) return false;
+    unsentSends = unsentSends.filter(function(s) { return s !== send; });
+    if (noticeSend === send) clearChatTransientError();
+    takeFromBox(send);
+    if (!send.prompt || send.view !== threadViewGen) return false;
+    send.arm(true);
+    return true;
   }
 
   async function postTo(convId, payload) {
@@ -1344,6 +1410,28 @@ const CHAT_SCRIPT = `
     showInputRefusal();
   }
 
+  // A text that came back and did run is taken out again, unless the reader has
+  // changed it: that has already taken its line of the notice away.
+  function takeFromBox(send) {
+    var at = refusedSends.indexOf(send);
+    if (at === -1) return;
+    var value = chatInput.value;
+    var block = refusedBlock(refusedSends);
+    if (value === block || value.indexOf(block + '\\n') === 0) {
+      var from = refusedBlock(refusedSends.slice(0, at + 1)).length - send.text.length;
+      var caret = chatInput.selectionStart;
+      refusedSends.splice(at, 1);
+      var rest = value.slice(block.length);
+      chatInput.value = refusedSends.length ? refusedBlock(refusedSends) + rest : rest.slice(1);
+      sizeChatInput();
+      if (document.activeElement === chatInput) {
+        caret = caret <= from ? caret : Math.max(from, caret - send.text.length - 1);
+        chatInput.setSelectionRange(caret, caret);
+      }
+    }
+    showInputRefusal();
+  }
+
   // At the composer, not in the message list: the text it speaks of is in the
   // box. A line number is the server's, of the trimmed text; here it is the box's.
   function showInputRefusal() {
@@ -1387,15 +1475,15 @@ const CHAT_SCRIPT = `
   // the next send or a thread switch clears it.
   var catchUpErrorShown = false;  // it speaks of a failed catch-up, so the next good one removes it
   function showChatTransientError(message) {
-    var el = document.getElementById('chatTransientError');
-    if (!el) {
-      el = document.createElement('div');
-      el.id = 'chatTransientError';
-      el.className = 'chat-transient-error';
-      el.setAttribute('role', 'alert');
-    }
+    // A new one each time: the last can be one a thread being opened is about to drop.
+    clearChatTransientError();
+    var el = document.createElement('div');
+    el.id = 'chatTransientError';
+    el.className = 'chat-transient-error';
+    el.setAttribute('role', 'alert');
     el.textContent = message;
     catchUpErrorShown = false;
+    noticeSend = null;
     chatMessages.appendChild(el);
     scrollToBottom();
   }
@@ -1430,6 +1518,7 @@ const CHAT_SCRIPT = `
   async function loadThreadMessages(threadId) {
     if (!activeConvId) return;
     activeThreadId = threadId || null;
+    threadViewGen++;
     // The «Lag Jira-sak» picker belongs to ONE message in the thread being left,
     // and the message list below is about to be replaced wholesale — leaving the
     // panel's state standing pointed it at a thread the reader can no longer see.
@@ -1488,8 +1577,10 @@ const CHAT_SCRIPT = `
       return readGen === threadReadGen && threadId === activeThreadId && readConvId === activeConvId;
     }
     function send() {
+      // The sends whose fate is open: the read marks the ones it holds (chat/send-id.ts).
+      var asked = openSends.filter(function(s) { return s.threadId === threadId; }).slice(-20).map(function(s) { return s.id; });
       // Bounded, or a request the lost connection took with it holds up every later catch-up.
-      return authedFetch('/chat/conversations/' + readConvId + '/messages' + (threadId ? '?thread=' + encodeURIComponent(threadId) : ''),
+      return authedFetch('/chat/conversations/' + readConvId + '/messages' + (threadId ? '?thread=' + encodeURIComponent(threadId) + (asked.length ? '&sends=' + asked.join(',') : '') : ''),
         { signal: AbortSignal.timeout(60000) });
     }
     try {
@@ -1617,6 +1708,12 @@ const CHAT_SCRIPT = `
     // Opening, whatever is on screen came after the history.
     var first = opening ? chatMessages.firstElementChild : null;
     msgs.forEach(function(m, i) {
+      // Before its answer is drawn, which opens what the send was waiting for;
+      // an answer that came live before this read opens it now.
+      if (m.sendId && ownMessageCame(m.sendId)) {
+        var reply = msgs.find(function(r, j) { return j > i && r.sender === 'bot' && shown[j]; });
+        if (reply) showAfterResearchReply(reply);
+      }
       if (shown[i]) return;
       var missedReply = !opening && m.sender === 'bot';
       // The newest message is an answer this tab missed: what it streamed of it goes, as on a live one.

@@ -43,6 +43,10 @@ const sse = (res: ServerResponse, choice: unknown) => res.write(`data: ${JSON.st
 
 const live = new Set<net.Socket>();
 let down = false;
+/** While set, a sent message reaches the server and nothing comes back: from then
+ *  on the browser gets no byte, and the server's answer cuts every connection. */
+let losePosts = false;
+let mute = false;
 function cut(): void {
   down = true;
   for (const s of live) s.destroy();
@@ -68,7 +72,13 @@ test.beforeAll(async () => {
       live.add(a);
       a.on("error", () => {});
       a.on("close", () => { live.delete(a); b.destroy(); });
-      a.pipe(b);
+      a.on("data", (d) => {
+        if (a === client && losePosts && /^POST \S+\/messages /.test(d.toString())) {
+          mute = true;
+          server.once("data", cut);
+        }
+        if (a === client || !mute) b.write(d);
+      });
     }
   });
   await new Promise<void>((resolve) => proxy!.listen(0, "127.0.0.1", resolve));
@@ -110,6 +120,7 @@ test.afterAll(async () => {
 
 test.beforeEach(() => {
   down = false;
+  losePosts = mute = false;
   answers = [];
 });
 
@@ -197,4 +208,24 @@ test("a reader who has scrolled up keeps their line, also when a message lands a
   down = false;
   await expect(page.locator(".msg-bot").last()).toContainText("The last answer.", { timeout: 20_000 });
   expect(await list.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(5);
+});
+
+test("a message whose answer is lost with the connection: it may not have been sent, and after the reconnect it is out of the box and ran once", async ({ page }) => {
+  const thread = await openThread(page, "lost");
+  const input = page.locator("#chatInput");
+  const notice = page.locator("#chatRefusal");
+  losePosts = true;
+  await input.fill("Book the harbour");
+  await input.press("Enter");
+  await expect(input).toHaveValue("Book the harbour");
+  await expect(notice).toContainText("may not have been sent");
+  await expect.poll(() => answers.length).toBe(1);
+  await finish(thread, answers[0]!, "Booked.");
+  losePosts = mute = false;
+  down = false;
+  await expect(page.locator(".msg-bot")).toHaveText(/Booked\./, { timeout: 20_000 });
+  await expect(input).toHaveValue("");
+  await expect(notice).toBeHidden();
+  await expect(page.locator(".msg")).toHaveCount(2);
+  expect(answers.length).toBe(1);
 });

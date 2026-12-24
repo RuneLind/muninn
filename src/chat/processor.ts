@@ -5,6 +5,7 @@ import { processMessage, type ProcessMessageResult } from "../core/message-proce
 import type { Connector } from "../db/connectors.ts";
 import { applyThreadConnector } from "./thread-connector.ts";
 
+import { sendRowId } from "./send-id.ts";
 import { chatState, type ChatMessage } from "./state.ts";
 
 /** Native copilot-sdk tools blocked during jira analysis to force MCP (yggdrasil) usage. */
@@ -28,6 +29,8 @@ export interface ChatTurnOptions {
    * been talking to, with the whole conversation as its context.
    */
   turnInstruction?: string;
+  /** The id the sending tab made for the message (`send-id.ts`), already checked. */
+  sendId?: string;
 }
 
 /**
@@ -92,11 +95,12 @@ export async function processChatMessage(
 
   // Add user message to state (after gathering context)
   const userMessage: ChatMessage = {
-    id: crypto.randomUUID(),
+    id: opts?.sendId ? sendRowId(conversation.userId, opts.sendId) : crypto.randomUUID(),
     timestamp: Date.now(),
     sender: "user",
     text,
     threadId: threadId ?? null,
+    ...(opts?.sendId ? { sendId: opts.sendId } : {}),
   };
   chatState.addMessage(conversationId, userMessage);
 

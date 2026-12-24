@@ -509,7 +509,7 @@ test("a message with a number the scanner stops: told why at the box, nothing sh
   expect(bad).toEqual([400, { error: "The request body is not valid JSON.", code: "bad_json" }]);
 });
 
-test("a stopped text comes back beside what was typed meanwhile, in another thread too, and from a wiki page's thread or a queued research message", async ({ page }) => {
+test("a stopped text comes back beside what was typed meanwhile, never in another thread, and from a wiki page's thread or a queued research message", async ({ page }) => {
   await onlyThreads(page, PEOPLE.typist, ["Notater", "Andre"]);
   await sql!`INSERT INTO threads (user_id, bot_name, name, is_active, kind, wiki, rel_path, created_at)
     VALUES (${PEOPLE.typist.userId}, ${BOT}, 'wiki: forside', false, 'wiki', ${FIRST_WIKI}, 'index.md', now() - interval '1 hour')`;
@@ -527,6 +527,10 @@ test("a stopped text comes back beside what was typed meanwhile, in another thre
   await expect(active).toHaveText("Andre");
   await input.pressSequentially("nytt");
   release();
+  await page.waitForTimeout(150);
+  await expect(input).toHaveValue("nytt");
+  await expect(refusal).toBeHidden();
+  await page.locator("#threadList .thread-item", { hasText: "Notater" }).click();
   await expect(input).toHaveValue(`${SCANNED_NUMBER}\nnytt`);
   await expect(refusal).toContainText(SCANNED_REASON);
 
@@ -595,13 +599,16 @@ test("a refusal takes the focus back to the box only from where the send left it
   await expect(refusal).toBeVisible();
   await expect(input).toBeFocused();
 
-  // Another thread opened meanwhile: the text is in the box, the focus is not.
+  // Another thread opened meanwhile: neither the text nor the focus is in its box.
   await input.press("Enter");
   await page.locator("#threadList .thread-item", { hasText: "Andre" }).click();
   await release(3);
-  await expect(refusal).toBeVisible();
-  await expect(input).toHaveValue(lines);
+  await expect(refusal).toBeHidden();
+  await expect(input).toHaveValue("");
   await expect(input).not.toBeFocused();
+  await page.locator("#threadList .thread-item", { hasText: "Notater" }).click();
+  await expect(input).toHaveValue(lines);
+  await expect(refusal).toBeVisible();
 });
 
 test("the notice speaks of the text in the box: an edit, an emptied box, another thread and another bot take it away", async ({ page }) => {
@@ -662,7 +669,7 @@ test("the notice speaks of the text in the box: an edit, an emptied box, another
   await input.press("Delete");
   await gone();
 
-  // Landing during a bot switch, it stays with its text.
+  // Landing during a bot switch, it waits with its text in the thread it was sent from.
   await input.fill(SCANNED_NUMBER);
   await input.press("Enter");
   const list = await holdFirst(page, listUrl(PEOPLE.typist, BOT));
@@ -671,6 +678,10 @@ test("the notice speaks of the text in the box: an edit, an emptied box, another
   await release(sent++);
   await list.release();
   await expect(activeName(page)).toHaveText(/Notater|Andre/);
+  await expect(input).toHaveValue("");
+  await expect(refusal).toBeHidden();
+  await pill(page, OTHER_BOT).click();
+  await expect(activeName(page)).toHaveText("Hos den andre");
   await expect(input).toHaveValue(SCANNED_NUMBER);
   await expect(refusal).toBeVisible();
 });
@@ -798,7 +809,7 @@ test("messages a wiki page's thread refuses for another reason come back in fron
   await expect(input).toBeFocused();
 });
 
-test("a message a wiki page's thread refuses after another was opened comes back to the box on screen, with the reason at the box", async ({ page }) => {
+test("a message a wiki page's thread refuses after another was opened waits in its own thread, with the reason at the box", async ({ page }) => {
   const release = await holdSends(page);
   const open = await onWikiThread(page);
   const input = page.locator("#chatInput");
@@ -808,17 +819,24 @@ test("a message a wiki page's thread refuses after another was opened comes back
   await open("Notater");
   await input.pressSequentially("her");
   await release(0, busy);
-  await expect(input).toHaveValue("første\nher");
+  await expect(input).toHaveValue("her");
+  await expect(page.locator("#chatRefusal")).toBeHidden();
+  await input.fill("");
+  await open("forside");
+  await expect(input).toHaveValue("første");
   await expect(notice).toHaveText([`The message was not sent: ${BUSY}.`]);
   await expect(notice).toHaveAttribute("lang", "en");
   await expect(page.locator("#chatTransientError")).toHaveCount(0);
 
-  await open("forside");
   await input.fill("andre");
   await input.press("Enter");
   await open("Notater");
   await release(1, (r) => r.fulfill({ status: 409, json: { error: "that discussion was closed (Start over); ask without it to start a new one", reason: "closed" } }));
+  await expect(input).toHaveValue("");
+  // Closed now, but listed until it has given the text back.
+  await page.locator("#threadList .thread-item", { hasText: "forside" }).click();
   await expect(input).toHaveValue("andre");
+  await expect(input).toBeDisabled();
   await expect(notice).toHaveText(["The message was not sent: its thread is closed."]);
 });
 

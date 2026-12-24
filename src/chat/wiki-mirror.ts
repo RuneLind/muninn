@@ -15,6 +15,7 @@ import { getLog } from "../logging.ts";
 import { toolLineText } from "../wiki/discuss-tool-line.ts";
 import { getThreadById, type Thread } from "../db/threads.ts";
 import { parseDiscussBody, type DiscussEngine, type DiscussMirrorFactory, type DiscussRefusal } from "../wiki/discuss-engine.ts";
+import { sendRowId } from "./send-id.ts";
 import { chatState } from "./state.ts";
 import { loadChatConfig } from "./chat-config.ts";
 
@@ -25,12 +26,12 @@ export async function chatUsersFor(botName: string): Promise<{ id: string; name:
   return ((await loadChatConfig(botName))?.users ?? []).map((u) => ({ id: u.id, name: u.name }));
 }
 
-/** The mirror factory both entry points pass the engine. */
-export function chatWikiMirror(): DiscussMirrorFactory {
+/** The mirror factory both entry points pass the engine; `sendId` is /chat's own (`send-id.ts`). */
+export function chatWikiMirror(sendId?: string): DiscussMirrorFactory {
   return async ({ userId, botName, threadId }) => {
     const conv = await chatState.findOrCreateBotConversation({ botName, userId });
     return {
-      userMessage: (m) => chatState.addMessage(conv.id, { id: m.id, timestamp: m.createdAt, sender: "user", text: m.text, threadId }),
+      userMessage: (m) => chatState.addMessage(conv.id, { id: m.id, timestamp: m.createdAt, sender: "user", text: m.text, threadId, ...(sendId ? { sendId } : {}) }),
       delta: (text) => chatState.publishTextDelta(conv.id, text, threadId),
       // The pane's words for the call (`label: detail`), which /chat's tool line splits.
       tool: (t) => chatState.publishToolStatus(conv.id, toolLineText(t), threadId, t.name, t.displayName),
@@ -74,6 +75,8 @@ export async function runWikiThreadTurnFromChat(opts: {
   text: string;
   role: string;
   mirror?: DiscussMirrorFactory;
+  /** The id the sending tab made for the message (`send-id.ts`), already checked. */
+  sendId?: string;
 }): Promise<DiscussRefusal | { started: true; turnId: string }> {
   const { thread } = opts;
   const refused = (r: DiscussRefusal): DiscussRefusal => {
@@ -93,7 +96,10 @@ export async function runWikiThreadTurnFromChat(opts: {
   const body = parseDiscussBody({ wiki: thread.wiki || undefined, ...target, question: opts.text, discussionId: thread.id, mode: "explore" });
   if (typeof body === "string") return refused({ refused: true, status: 400, body: { error: body } });
   // `chat` on a trace thread too: `sent_from` counts where the reader typed.
-  const started = await opts.engine.start({ role: opts.role, threadUser: thread.userId, mirror: opts.mirror ?? chatWikiMirror(), body, sentFrom: "chat" });
+  const started = await opts.engine.start({
+    role: opts.role, threadUser: thread.userId, mirror: opts.mirror ?? chatWikiMirror(opts.sendId), body, sentFrom: "chat",
+    ...(opts.sendId ? { userMessageId: sendRowId(thread.userId, opts.sendId) } : {}),
+  });
   if (started.refused) return refused(started);
   started
     // A failed turn's message, with the reason in it, reaches /chat through the mirror.

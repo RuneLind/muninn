@@ -272,6 +272,23 @@ test("a pane turn, then a /chat turn on the same thread: pinned bot, fenced surf
   __resetWikiCacheForTest();
 });
 
+test("a /chat turn's send id comes back on its live message and on the thread read, never as the row's id", async () => {
+  const app = apps();
+  const first = await frames(await pane(app, { question: "When does the harbour open?" }));
+  const threadId = first.find((f) => f.event === "turn")!.data.discussionId as string;
+  const conv = await chatState.findOrCreateBotConversation({ botName: "ivar", userId: "kari" });
+  const sendId = "11111111-2222-4333-8444-555555555555";
+  const url = `/chat/conversations/${conv.id}/messages`;
+  const res = await app.request(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "And on Sundays?", threadId, sendId }) });
+  expect(res.status).toBe(202);
+  await settled(threadId, 2);
+  const live = events.flatMap((e) => (e.type === "message" && e.message.sendId ? [[e.message.text, `${e.message.sendId}`, e.message.id]] : []));
+  const read = (await (await app.request(`${url}?thread=${threadId}&sends=${sendId}`)).json()) as { messages: { id: string; text: string; sendId?: string }[] };
+  const mine = read.messages.filter((m) => m.sendId).map((m) => [m.text, `${m.sendId}`, m.id]);
+  expect(mine).toEqual([["And on Sundays?", sendId, expect.not.stringMatching(sendId)]]);
+  expect(live).toEqual(mine);
+});
+
 test("the pane's SSE order, with the status line after the last tool event, and the /chat mirror events carrying the thread id", async () => {
   const app = apps();
   const evs = await frames(await pane(app, { question: "When?" }));

@@ -35,6 +35,7 @@ import { agentStatus } from "../observability/agent-status.ts";
 import { applyCors, corsHeaders } from "../auth/cors.ts";
 import { sharedDiscussEngine, type DiscussEngine } from "../wiki/discuss-engine.ts";
 import { chatUsersFor, runWikiThreadTurnFromChat } from "./wiki-mirror.ts";
+import { parseSendId, sendRowId, sendsByRow } from "./send-id.ts";
 import { listWikiTurnsByUserMessage, type ChatWikiTurn } from "../db/wiki-discuss-chat.ts";
 import { getWikiRegistry } from "../wiki/registry-memo.ts";
 import { resolveWikiRequest } from "../wiki/registry.ts";
@@ -630,8 +631,10 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       threadId || undefined,
       true,
     );
+    const sends = sendsByRow(conversation.userId, c.req.query("sends"));
     const messages = msgs.map((m) => ({
       id: m.id,
+      ...(sends.has(m.id) ? { sendId: sends.get(m.id) } : {}),
       sender: roleToSender(m.role),
       text: raw ? m.content : (isWeb && m.role === "assistant" ? formatWebHtml(m.content) : m.content),
       timestamp: m.createdAt,
@@ -732,13 +735,16 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       return c.json({ error: "Conversation not found" }, 404);
     }
 
-    const body = await c.req.json<{ text: string; threadId?: string; connector?: string; skipExtractions?: boolean }>().catch(() => null);
+    const body = await c.req.json<{ text: string; threadId?: string; connector?: string; skipExtractions?: boolean; sendId?: unknown }>().catch(() => null);
     if (!body?.text) {
       return c.json({ error: "text is required" }, 400);
     }
     // Before every branch below: a wiki thread, a peer thread, a research stage, the turn.
     const refused = await refuseTypedText(c, config, { text: body.text });
     if (refused) return refused;
+    // The same send arriving twice (a proxy's retry) runs one turn.
+    const sendId = parseSendId(body.sendId);
+    if (sendId && conversation.messages.some((m) => m.sendId === sendId)) return c.json({ status: "processing" }, 202);
 
     // ⚠️ This route addresses TWO resources, and guarding only `:id` was the
     // review round's highest finding. `body.threadId` reaches, below and
@@ -761,7 +767,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       const thread = await getThreadById(body.threadId);
       if (thread?.kind === "wiki") {
         if (thread.botName !== conversation.botName) return c.json({ error: "Conversation not found" }, 404);
-        const r = await runWikiThreadTurnFromChat({ engine: discussEngine(), conversationId: id, thread, text: body.text, role: sessionRole(c) ?? "admin" });
+        const r = await runWikiThreadTurnFromChat({ engine: discussEngine(), conversationId: id, thread, text: body.text, role: sessionRole(c) ?? "admin", sendId });
         if ("refused" in r) return c.json(r.body, r.status);
         return c.json({ status: "processing", turnId: r.turnId }, 202);
       }
@@ -775,7 +781,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     if (body.threadId && body.text.startsWith(">")) {
       const peerThread = await getThreadById(body.threadId);
       if (peerThread?.name.startsWith("peer:")) {
-        const result = await handlePeerOutbound(id, peerThread, conversation.username, body.text);
+        const result = await handlePeerOutbound(id, peerThread, conversation.username, body.text, sendId);
         return c.json(result.body, result.status);
       }
     }
@@ -824,7 +830,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     // write distilled facts about them as a side effect of ordinary use. Inert
     // for a `local` identity and with auth off.
     const skipExtractions = skipExtractionsFor(c, body.skipExtractions);
-    processChatMessage(id, body.text, bot, config, body.threadId, connectorOverride, threadConnector ?? undefined, skipExtractions).catch((err) => {
+    processChatMessage(id, body.text, bot, config, body.threadId, connectorOverride, threadConnector ?? undefined, skipExtractions, { sendId }).catch((err) => {
       log.error("Error processing message: {error}", { error: err instanceof Error ? err.message : String(err) });
       // Add error message to conversation
       chatState.addMessage(id, {
@@ -1174,6 +1180,7 @@ async function handlePeerOutbound(
   thread: { id: string; userId: string; botName: string; name: string },
   username: string,
   rawText: string,
+  sendId?: string,
 ): Promise<{ status: 202 | 400 | 503; body: { status?: string; error?: string } }> {
   // Token after `>` is advisory; recipient is always the thread's most-recent peer.
   const stripped = rawText.replace(/^>\s*\S*\s*/, "").trim();
@@ -1222,9 +1229,11 @@ async function handlePeerOutbound(
     content: stripped,
     platform: "web",
     threadId: thread.id,
+    ...(sendId ? { id: sendRowId(thread.userId, sendId) } : {}),
   });
   chatState.addMessage(conversationId, {
     id: messageId,
+    ...(sendId ? { sendId } : {}),
     timestamp: Date.now(),
     sender: "user",
     text: stripped,
