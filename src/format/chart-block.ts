@@ -139,7 +139,7 @@ function dateHeaderKey(header: string): string {
 }
 
 /** True when the whole header is a `CHART_DATE_HEADERS` entry. */
-export function namesDate(header: string): boolean {
+function namesDate(header: string): boolean {
   return DATE_HEADER_SET.has(dateHeaderKey(header));
 }
 

@@ -714,6 +714,7 @@ const shed = (id = "O1", tail = "**Recommendation: B.** why", closed = false) =>
 | [Spade](https://example.com) | $20–30 | 2 | ✓ | ✓ | |
 | Wheelbarrow | $60–90 | 5 | | ✓ | |
 | Small tractor | $400 | 9 | | | |
+| **Everything** | $480–520 | 16 | | | |
 
 - **A — Only the spade:** why
 - **B — Spade and barrow:** why
@@ -946,7 +947,7 @@ describe("a package, open and not answered", () => {
     expect(c.$(".qp-said")).toBe(said);
   });
   test("an answer whose name is a link is picked in the form by its written name", async () => {
-    const md = `<Question id="O1" choices="[[shed-list]]|B">\n\n**Buy?**\n\n| Part | Price | [[shed-list]] | B |\n|---|---|---|---|\n| Spade | $5 | ✓ | |\n| Rake | $6 | ✓ | ✓ |\n\n</Question>\n`;
+    const md = `<Question id="O1" choices="[[shed-list]]|B">\n\n**Buy?**\n\n| Part | Price | [[shed-list]] | B |\n|---|---|---|---|\n| Spade | $5 | ✓ | |\n| Rake | $6 | ✓ | ✓ |\n| **Both** | $11 | | |\n\n</Question>\n`;
     await mount({ gets: [[]] }, { md });
     await settle();
     document.querySelectorAll<HTMLElement>(".qp-tick").forEach((t) => t.click());

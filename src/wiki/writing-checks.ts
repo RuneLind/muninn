@@ -12,8 +12,7 @@
  *   two choices look the same, or the rows of a package have no names of their own;
  * - `question-table-prices`  — a table with ticks and prices, or one that looks
  *   meant as that, is not drawn as «Choose a package», so its prices are not added
- *   up; or it is, and a row with a tick is read as a total, so its price is not in
- *   the sum;
+ *   up; or it is, and its total has a tick;
  * - `question-table-late`    — a table comes after the list of answers begins;
  * - `question-table-cells`   — a row has more cells than there are headings;
  * - `question-no-table`      — a card has no table for its answers, or one this
@@ -39,11 +38,11 @@ import {
   cardTables,
   hasOverlongRow,
   isTick,
-  ordinaryRows,
   plain,
   readPackage,
   readQuestionTable,
   tableFaults,
+  totalRow,
   type CellText,
   type PackageFault,
   type QuestionTable,
@@ -208,7 +207,6 @@ function meantTable(found: readonly FoundTable[], choices: readonly string[], te
 
 /** What keeps a package's rows from being told apart, in words. */
 function rowFaultWords(f: RowFaults): string[] {
-  if (f.unnamed) return ["its rows have a price and ticks, and no first column that names them"];
   return [
     ...(f.empty > 0 ? ["a row with a price has no name in the first column"] : []),
     ...f.alike.map((n) => `two rows with a price are both called «${n}»: give each its own name`),
@@ -218,15 +216,15 @@ function rowFaultWords(f: RowFaults): string[] {
 
 /** The forms of `question-price.ts`, the same words in every finding. No cell
  *  gets a spelling of its own: which number was meant is the writer's to say. */
-const PRICE_FORMS = "Write each price as `$30`, `$30–80`, `$1,200`, `1 200 kr` or `1 200–1 500 kr`, the whole amount with two decimals at most, and in a range an en dash and the low end first. `0 kr` or `$0` is fine for a row that costs nothing";
+const PRICE_FORMS = "Write each price as `$30`, `$30–80`, `$1,200`, `1 200 kr` or `1 200–1 500 kr`, the whole amount with two decimals at most, and in a range an en dash and the low end first; `/month`, `/year` or `/week` may follow. Each price is for the whole row. `0 kr` or `$0` is fine for a row that costs nothing";
 
 /** Each reason {@link readPackage} gives, in words. */
 function faultWords(f: PackageFault): string {
   switch (f.why) {
     case "names":
       return `The first column${f.heads[0] && ` «${f.heads[0]}»`} does not say what each row is: put the name of each thing in the first column`;
-    case "total-name":
-      return `Row «${f.row}» has the name of a total and stands among the rows to choose from. A total stands last with its name in bold and has no ✓; a thing to build needs another name`;
+    case "no-total":
+      return "No total is found: end the table with a total, its whole name in bold, the only bold name, and the whole prices added up";
     case "total-cell":
       return `The total «${f.row}» has «${f.cell}» under an answer: leave those cells empty, since the reader adds up the prices`;
     case "answer":
@@ -235,14 +233,14 @@ function faultWords(f: PackageFault): string {
       return `${f.heads.map((h) => `«${h}»`).join(" and ")} each hold money or are named as a price: keep one column with money, called \`Price\` or \`Pris\`, with the whole price of the row in it`;
     case "column-name":
       return "The column with money is not named as the price: call it `Price` or `Pris`, that word alone, with the whole price of the row in it";
-    case "quantity":
-      return `The column «${f.heads[0]}» says how many, so a price may be for one of them: write the whole price of the row, and the number in the row's name`;
+    case "sum":
+      return `The total «${f.row}» says ${f.cell}, but the rows above it add up to ${plain(f.adds!)}. Find out why before you change a number: one of them is wrong, or a price is not for the whole row (it is for one piece or one hour, or the row includes another one)`;
     default:
       return `In the column «${f.heads[0]}», row «${f.row}» ${CELL_WORDS[f.why]}: ${f.cell || "the cell is empty"}`;
   }
 }
 
-const CELL_WORDS: Record<PriceFault["why"], string> = {
+const CELL_WORDS: Record<Exclude<PriceFault["why"], "sum">, string> = {
   markup: "has a link, struck text or other markup in it, so write the price alone",
   form: "is no price the reader can add up",
   range: "has a low end a thousandth of the high one or less, which looks like a short way to write it, so write both ends in full",
@@ -257,11 +255,10 @@ function unreadPrices({ table, answers, what }: QuestionTable, text: CellText): 
   return read && "why" in read ? faultWords(read) : null;
 }
 
-/** The names of a package's rows that have a tick and are read as totals, so
- *  they get no tick box and are in no sum. */
-function tickedTotals({ table, answers, what }: QuestionTable, text: CellText): string[] {
-  const { totals } = ordinaryRows(table);
-  return table.rows.flatMap((r, i) => (totals[i] && answers.some((a) => isTick(text(r[a.column] ?? ""))) ? [plain(text(r[what]!))] : []));
+/** The name of a package's total when it has a tick, else null. */
+function tickedTotal({ table, answers }: QuestionTable, text: CellText): string | null {
+  const total = totalRow(table);
+  return total && answers.some((a) => isTick(text(total[a.column] ?? ""))) ? plain(text(total[0]!)) : null;
 }
 
 /** An open card's findings. A closed one is answered, so nobody writes a table
@@ -311,11 +308,11 @@ function cardFindings(card: WrittenCard): { check: WritingCheck; message: string
       else {
         const drawn = readQuestionTable(children, q.choices, text);
         const unread = drawn?.kind === "compare" ? unreadPrices(drawn, text) : null;
-        const totals = drawn?.kind === "package" ? tickedTotals(drawn, text) : [];
-        if (totals.length > 0) {
+        const total = drawn?.kind === "package" ? tickedTotal(drawn, text) : null;
+        if (total !== null) {
           push(
             "question-table-prices",
-            `${name}: ${totals.map((n) => `«${n}»`).join(" and ")} ${totals.length > 1 ? "have" : "has"} a ✓ and no tick box. A bold row at the end is read as a total and left out of the sum: a thing to build stands above the total with a name that is not bold, and a total has no ✓`,
+            `${name}: «${total}» has a ✓ and no tick box. A bold row at the end is read as the total and left out of the sum: a thing to build stands above the total with a name that is not bold, and a total has no ✓`,
           );
         }
         if (unread) {

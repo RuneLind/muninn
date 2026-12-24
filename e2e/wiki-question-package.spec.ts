@@ -88,6 +88,7 @@ type: plan
 | Bunnen | 800–1 200 kr | 6 | ✓ | ✓ |
 | Årene | 300 kr | 1 | | ✓ |
 | Setet | 450 kr | 2 | | |
+| **Alt sammen** | 1 550–1 950 kr | 9 | | |
 
 - **A — Bare bunnen:** den flyter.
 - **B — Klar til å ro:** den flyter, og vi kommer fram.

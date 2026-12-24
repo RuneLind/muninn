@@ -45,12 +45,23 @@ export interface QuestionPackage {
   answers: PackageAnswer[];
   /** The recommended answer's place in {@link answers}, or -1. */
   recommended: number;
-  /** The price column: its heading, what stands before and after a number, the
-   *  most decimals a price is written with, and if a comma is its decimal mark. */
-  price: { label: string; before: string; after: string; decimals: number; comma: boolean; group: string };
+  /** The price column: its heading, and how it writes a price. */
+  price: { label: string } & PriceForm;
   /** The columns of whole numbers: the heading, and what stands between
    *  thousands, "" for nothing ({@link price} has its own `group`). */
   counts: { label: string; group: string }[];
+}
+
+/** How a column writes its prices. */
+export interface PriceForm {
+  /** What stands before and after a number. */
+  before: string;
+  after: string;
+  /** The most decimals a price has, and if a comma is the mark before them. */
+  decimals: number;
+  comma: boolean;
+  /** What stands between thousands, "" for nothing. */
+  group: string;
 }
 
 /** An answer as the form or a saved answer holds it. */
@@ -172,7 +183,7 @@ export function packageView(pkg: QuestionPackage, draft: AnswerDraft, language: 
     ticked,
     choice: answer?.choice ?? null,
     said,
-    price: money(pkg, add(picked, (r) => r.lo), add(picked, (r) => r.hi), picked.some((r) => r.about)),
+    price: money(pkg.price, add(picked, (r) => r.lo), add(picked, (r) => r.hi), picked.some((r) => r.about)),
     counts: pkg.counts.map(({ label, group }, c) => {
       const [some, all] = [picked, pkg.rows].map((rows) => number(add(rows, (r) => r.counts[c]!), 0, group));
       return L.count(some!, all!, midSentence(label));
@@ -186,8 +197,8 @@ function midSentence(heading: string): string {
   return /^\p{Lu}(?!\p{Lu})/u.test(heading) ? heading[0]!.toLowerCase() + heading.slice(1) : heading;
 }
 
-function money(pkg: QuestionPackage, lo: number, hi: number, about: boolean): string {
-  const { before, after, decimals, comma, group } = pkg.price;
+/** A price as its column writes them. */
+export function money({ before, after, decimals, comma, group }: PriceForm, lo: number, hi: number, about: boolean): string {
   // Decimals on both ends or neither. Rounded first: 0.1 + 0.2 is not 0.3.
   const cents = 10 ** decimals;
   const whole = [lo, hi].every((n) => Math.round(n * cents) % cents === 0);

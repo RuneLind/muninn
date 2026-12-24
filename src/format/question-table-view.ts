@@ -13,10 +13,10 @@
  * `wiki-answer-cards.ts` switches them on and marks the answer, from the form
  * or from the saved answer. The picture itself remembers nothing.
  *
- * A table with ticks and prices is «Choose a package» instead: the answers, then
- * a list of rows to tick, then their sum. The numbers behind it are on the
- * picture as data (`PACKAGE_ATTR`), and `question-package.ts` calculates from
- * them here, in the client and in an exported page.
+ * A table with ticks, and prices that add up to its total, is «Choose a package»
+ * instead: the answers, then a list of rows to tick, then their sum. The numbers
+ * behind it are on the picture as data (`PACKAGE_ATTR`), and `question-package.ts`
+ * calculates from them here, in the client and in an exported page.
  */
 
 import { escapeHtml } from "./markdown-core.ts";
@@ -84,7 +84,7 @@ const recommendedChoice = (input: QuestionTableViewInput): string | null => {
 /** The picture's opening tag and all of it but the hint. */
 function packagePlotHtml(read: QuestionTable, input: QuestionTableViewInput): string {
   const { text } = input;
-  const { totals, ...pkg } = questionPackage(read, recommendedChoice(input), text);
+  const pkg = questionPackage(read, recommendedChoice(input), text);
   const L = questionLabels(input.language);
   const view = packageView(pkg, NO_ANSWER, input.language);
   const names = answerLabels(input.children, input.choices, text);
@@ -92,9 +92,9 @@ function packagePlotHtml(read: QuestionTable, input: QuestionTableViewInput): st
   const extra = read.table.headers.flatMap((h, c) =>
     c === read.what || c === read.price || read.answers.some((a) => a.column === c) ? [] : [{ c, name: text(h) }],
   );
-  let k = 0;
   const rows = read.table.rows.map((cells, r) => {
-    const i = totals[r] ? -1 : k++;
+    // The last row is the total.
+    const i = r < pkg.rows.length ? r : -1;
     const more = extra.flatMap(({ c, name }) => {
       if (text(cells[c] ?? "") === "") return [];
       return [`<span class="qp-cell">${name ? `<span class="qt-what">${escapeHtml(name)}</span> ` : ""}<span class="qt-val">${input.inline(cells[c]!)}</span></span>`];

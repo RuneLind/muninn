@@ -163,12 +163,12 @@ describe("choose a package", () => {
     expect(data.rows.map((r: { name: string }) => r.name)).toEqual(["paint-list", "Ladder <2 m>"]);
   });
   test("the answers stand in the table's order, each with its own data", () => {
-    const d = doc(reader(card("| Part | B | Price | A |\n|---|---|---|---|\n| Brush | ✓ | $5 | |")));
+    const d = doc(reader(card("| Part | B | Price | A |\n|---|---|---|---|\n| Brush | ✓ | $5 | |\n| **Total** | | $5 | |")));
     expect([...d.querySelectorAll(".qt-answer")].map((b) => b.getAttribute("data-qt-choice"))).toEqual(["B", "A"]);
     expect(JSON.parse(d.querySelector(`[${PACKAGE_ATTR}]`)!.getAttribute(PACKAGE_ATTR)!)).toMatchObject({ answers: [{ name: "B", rows: [0] }, { name: "A", rows: [] }], recommended: 0 });
   });
   test("a linked choice is recommended and named as the page prints it", () => {
-    const html = reader(card("| Part | Price | [[paint-list]] | B |\n|---|---|---|---|\n| Brush | $5 | ✓ | |", "**Recommendation: [[paint-list]].** why", "[[paint-list]]|B"));
+    const html = reader(card("| Part | Price | [[paint-list]] | B |\n|---|---|---|---|\n| Brush | $5 | ✓ | |\n| **Total** | $5 | | |", "**Recommendation: [[paint-list]].** why", "[[paint-list]]|B"));
     expect(read(html)).toMatchObject({ answers: ["paint-listRecommended", "B: Change it"], sum: ["The recommended rows are ticked", "Price $5", "Nothing is left out"] });
   });
   test("a glossary term is marked in a row, never in the sum, and leaves the data whole", () => {

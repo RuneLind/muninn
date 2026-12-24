@@ -692,7 +692,7 @@ describe("a question card's answers side by side", () => {
 
 describe("choose a package", () => {
   const md =
-    '<Question id="O1" choices="A|B">\n\n**What do we buy?**\n\n| Part | Price | A | B |\n|---|---|---|---|\n| Spade | $20–30 | ✓ | ✓ |\n| Rake | $5 | | ✓ |\n\n**Recommendation: A.** why\n\n</Question>\n';
+    '<Question id="O1" choices="A|B">\n\n**What do we buy?**\n\n| Part | Price | A | B |\n|---|---|---|---|\n| Spade | $20–30 | ✓ | ✓ |\n| Rake | $5 | | ✓ |\n| **Total** | $25–35 | | |\n\n**Recommendation: A.** why\n\n</Question>\n';
   const html = renderWikiHtml(md, () => undefined, { wiki: "f", question: questionRenderOptionsFor(md, null, true, null), views: true });
   const picture = (articleHtml: string) => docOf(cleanExport({ ...captured(), articleHtml: `<div class="wiki-article lens-all">${articleHtml}</div>`, darkSvgs: [] }).articleHtml);
   const state = (d: ReturnType<typeof docOf>) => [

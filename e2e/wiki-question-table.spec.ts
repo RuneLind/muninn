@@ -86,6 +86,7 @@ ${card("O3")}
 |---|---|---|---|
 | A spade | ✓ | ✓ | $20–30 |
 | A wheelbarrow | | ✓ | $60–90 |
+| **Both** | | | $80–120 |
 
 </Question>
 `;
@@ -506,7 +507,7 @@ test("the table button shows the table as written; ticks with prices are the oth
 
   await expect(cardOf(page, "O4").locator(".qt-answer")).toHaveCount(3);
   await expect(cardOf(page, "O4").locator(".qp")).toHaveCount(0);
-  await expect(cardOf(page, "O5").locator(".qp-row")).toHaveCount(2);
+  await expect(cardOf(page, "O5").locator("[data-qp-row]")).toHaveCount(2);
 });
 
 test("Norwegian, with prose after the list and no recommendation", async ({ page }) => {
