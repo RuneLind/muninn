@@ -157,8 +157,6 @@ export interface QuestionLabels {
     yourAnswer: (answer: string) => string;
     yourMix: (n: number, all: number) => string;
     recommendedTicked: string;
-    /** The price column's name when its heading is empty. */
-    price: string;
     count: (n: string, all: string, what: string) => string;
     leftOut: string;
     nothingLeftOut: string;
@@ -270,7 +268,6 @@ export const QUESTION_LABELS: Record<QuestionLanguage, QuestionLabels> = {
       yourAnswer: (answer) => `Your answer: ${answer}`,
       yourMix: (n, all) => `Your own mix: ${n} of ${all}`,
       recommendedTicked: "The recommended rows are ticked",
-      price: "Price",
       count: (n, all, what) => `${n} of ${all} ${what}`,
       leftOut: "Left out",
       nothingLeftOut: "Nothing is left out",
@@ -376,7 +373,6 @@ export const QUESTION_LABELS: Record<QuestionLanguage, QuestionLabels> = {
       yourAnswer: (answer) => `Svaret ditt: ${answer}`,
       yourMix: (n, all) => `Ditt eget utvalg: ${n} av ${all}`,
       recommendedTicked: "De anbefalte radene er krysset av",
-      price: "Pris",
       count: (n, all, what) => `${n} av ${all} ${what}`,
       leftOut: "Ikke med",
       nothingLeftOut: "Alt er med",

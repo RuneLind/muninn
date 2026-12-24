@@ -299,7 +299,6 @@ describe("range", () => {
     }
     // A sign or unit makes it money, not a date span.
     expect(readIntervalCell("$2024–2025", {})?.hi).toBe(2025);
-    expect([readIntervalCell("$1.50–2", {})?.decimals, readIntervalCell("$1–2.25", {})?.decimals, readIntervalCell("$4", {})?.decimals]).toEqual([2, 2, 0]);
     expect(readIntervalCell("1.5–2.5", {})?.lo).toBe(1.5);
   });
 

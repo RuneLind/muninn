@@ -1,6 +1,6 @@
 /**
  * «Choose a package»: a question card's table with ticks under the answers and a
- * price in every row, as rows a reader can tick. This file is the one
+ * column of prices, as rows a reader can tick. This file is the one
  * calculation behind it: which rows are ticked, what the box says, the sum and
  * the names left out ({@link packageView}), and what a click on a row does to
  * the answer ({@link toggleRow}). The server draws from it, and so do the
@@ -197,9 +197,8 @@ function money(pkg: QuestionPackage, lo: number, hi: number, about: boolean): st
 
 /** A number the way its column writes them. */
 function number(n: number, decimals: number, group: string, comma = false): string {
-  const [whole, fraction] = Math.abs(n).toFixed(decimals).split(".") as [string, string?];
-  const text = whole.replace(/\B(?=(?:\d{3})+$)/g, group) + (fraction ? (comma ? "," : ".") + fraction : "");
-  return n < 0 && /[1-9]/.test(text) ? `−${text}` : text;
+  const [whole, fraction] = n.toFixed(decimals).split(".") as [string, string?];
+  return whole.replace(/\B(?=(?:\d{3})+$)/g, group) + (fraction ? (comma ? "," : ".") + fraction : "");
 }
 
 /** The box under the rows: what it says, the sum, the counts and the names left out. */
@@ -208,7 +207,7 @@ export function packageSumHtml(pkg: QuestionPackage, view: PackageView, language
   const key = (s: string) => `<span class="qp-key">${escapeHtml(s)}</span>`;
   return (
     (view.said ? `<p class="qp-said">${escapeHtml(view.said)}</p>` : "") +
-    `<p class="qp-total-line">${key(pkg.price.label || L.price)} <strong class="qp-amount">${escapeHtml(view.price)}</strong></p>` +
+    `<p class="qp-total-line">${key(pkg.price.label)} <strong class="qp-amount">${escapeHtml(view.price)}</strong></p>` +
     view.counts.map((c) => `<p class="qp-count">${escapeHtml(c)}</p>`).join("") +
     (view.leftOut.length > 0
       ? `<div class="qp-out">${key(L.leftOut)} <ul>${view.leftOut.map((n) => `<li>${escapeHtml(n)}</li>`).join("")}</ul></div>`

@@ -207,15 +207,9 @@ export function readIntervalCell(cell: string, ctx: NumberContext, col: DateColu
     const unit = units[0] ?? "";
     if (!unit && isDateCell(span, ends, col)) return null;
     const m = cellMeasure(sign, unit);
-    return m && { lo: vals[0]!.n, hi: vals[vals.length - 1]!.n, decimals: Math.max(...vals.map((v) => v!.decimals)), threeDecimals: vals.some((v) => v!.decimals === 3), decimalComma: vals.some((v) => v!.decimalComma), text: num, sign, unit, ...m, ids };
+    return m && { lo: vals[0]!.n, hi: vals[vals.length - 1]!.n, text: num, sign, unit, ...m, ids };
   };
   return read(num) ?? withTail(num, read);
-}
-
-/** What a comma means in one column, from its own cells only. Unlike
- *  `readChart`'s own look at a table it sees a cell with a tail too (`0,25 kr/month`). */
-export function columnDecimalComma(cells: readonly string[]): NumberContext {
-  return cells.some((c) => readIntervalCell(c, {})?.decimalComma) ? { decimalComma: true } : {};
 }
 
 /** A bars cell: a leading sign, `~`, `≈` or `ca.` read as one end of a range
@@ -298,7 +292,7 @@ function withTail<T extends { currency: string | null; measure: string }>(s: str
 
 /** Currency signs as ISO codes. */
 const SIGN_CODES: Readonly<Record<string, string>> = { $: "USD", "€": "EUR", "£": "GBP", "¥": "JPY" };
-const CURRENCY_CODES = new Set(["USD", "EUR", "GBP", "JPY", "NOK", "SEK", "DKK", "CHF"]);
+export const CURRENCY_CODES: ReadonlySet<string> = new Set(["USD", "EUR", "GBP", "JPY", "NOK", "SEK", "DKK", "CHF"]);
 /** `kr` in any case: a krone, NOK unless its column names SEK or DKK (`resolveKrone`). */
 const KRONE = "kr";
 const KRONE_CODES: ReadonlySet<string> = new Set(["NOK", "SEK", "DKK"]);
@@ -424,13 +418,6 @@ interface BarsRow {
 export interface ChartInterval {
   lo: number;
   hi: number;
-  /** The most decimals either end is written with. */
-  decimals: number;
-  /** An end has three digits after its decimal mark (`1.200`): thousands or a
-   *  fraction. A chart reads the fraction. A thousands comma (`$1,500`) is no such mark. */
-  threeDecimals: boolean;
-  /** An end's decimal mark is a comma. */
-  decimalComma: boolean;
   text: string;
   sign: string;
   unit: string;
@@ -463,7 +450,7 @@ export const BARS_LOG_RATIO = 100;
 export interface ChartRead {
   model: ChartModel | null;
   findings: ChartFinding[];
-  /** The number context it was read in: a decimal comma anywhere in the table, or the caller's own. */
+  /** The table's number context: a decimal comma anywhere in it. */
   ctx: NumberContext;
 }
 
@@ -508,14 +495,13 @@ export function chartBlocks(blocks: readonly Block[]): Extract<Block, { type: "c
 }
 
 /** The table read for one kind. `kind` null (missing or unknown) gives no
- *  model and no finding here: lint check 15 reports the attribute. `own` is a
- *  number context decided elsewhere (a question card's column); a chart has none. */
-export function readChart(kind: ChartKind | null, attrs: Readonly<Record<string, string>>, table: ChartTable | null, own?: NumberContext): ChartRead {
+ *  model and no finding here: lint check 15 reports the attribute. */
+export function readChart(kind: ChartKind | null, attrs: Readonly<Record<string, string>>, table: ChartTable | null): ChartRead {
   if (!table) return { model: null, findings: [{ message: "holds no pipe table", fatal: true }], ctx: {} };
   // bars and range read a number behind its sign and, in range, each end of an interval.
   const nums = table.rows.flat().map((c) => splitValueCell(c).num);
   const scan = kind === "range" ? nums.flatMap((n) => intervalEnds(n).ends.map((e) => e.rest)) : kind === "bars" ? nums.map((n) => endSign(n).rest) : nums;
-  const ctx = own ?? tableDecimalComma(scan);
+  const ctx = tableDecimalComma(scan);
   if (kind === null) return { model: null, findings: [], ctx };
   const r = new Reader(table, attrs, ctx);
   const model = r.read(kind);

@@ -60,85 +60,51 @@ describe("headings written twice", () => {
 describe("package or compare", () => {
   const kind = (head: string, ...rows: string[]) => read(table(head, ...rows))?.kind;
   const H = "| Part | Price | A | B |";
-  test("ticks and a price in every row is a package, totals included", () => {
+  test("ticks and a price in every row is a package, totals left out", () => {
     expect(kind(H, "| Spade | $20–30 | ✓ | ✓ |", "| Barrow | $60–90 | | ✓ |")).toBe("package");
     expect(kind(H, "| Spade | $20–30 | ✓ | ✓ |", "| **Total** | $60–90 | | ✓ |")).toBe("package");
-    expect(kind("| Part | | A | B |", "| Spade | $20–30 | ✓ | ✓ |")).toBe("package");
+    // A total's price is never judged: empty, words, or one that could not stand above it.
+    for (const total of ["", "see below", "1.200 kr", "6,75 kr", "€5-9"]) expect([total, kind(H, "| Spade | $20 | ✓ | |", `| **Total** | ${total} | | |`)]).toEqual([total, "package"]);
+    // Bold names with no other row above them are ordinary rows, and are judged.
+    expect(kind(H, "| **Spade** | see below | ✓ | |")).toBe("compare");
   });
   test("everything else is compare", () => {
     expect(kind("| Part | A | B |", "| Spade | ✓ | ✓ |")).toBe("compare");
     expect(kind(H, "| Spade | 20–30 | ✓ | ✓ |")).toBe("compare"); // a count
     expect(kind(H, "| Spade | $20–30 | ✓ | ✓ |", "| Barrow | | | ✓ |")).toBe("compare"); // no price
-    expect(kind(H, "| Spade | $20–30 | ✓ | ✓ |", "| Barrow | €60–90 | | ✓ |")).toBe("compare"); // two currencies
-    expect(kind(H, "| Spade | $30–20 | ✓ | ✓ |")).toBe("compare"); // high first
     expect(kind(H, "| Spade | $20–30 | ✓ | yes |")).toBe("compare"); // a word
     expect(kind("| Price | A | B |", "| $20–30 | ✓ | ✓ |")).toBe("compare"); // the prices name the rows
+    expect(kind(H)).not.toBe("package"); // no rows
   });
 });
 
-describe("a price with three digits after its dot or decimal comma can be thousands or a fraction", () => {
-  const kind = (...prices: string[]) => read(table("| Part | Price | A | B |", ...prices.map((p, i) => `| ${p.startsWith("*") ? "**Total**" : `Part ${i}`} | ${p.replace("*", "")} | ✓ | |`)))?.kind;
-  test("no package", () => {
-    for (const prices of [["1.200 kr", "900 kr"], ["$1.200", "$900"], ["1.200–1.500 kr", "5 kr"], ["$1–1.500", "$5"], ["$1.200–1.2345", "$5"], ["1,500 kr", "0,25 kr"], ["1,500 kr/month", "0,25 kr/month"], ["1,500 kr", "0,5–1 kr"], ["$0.125", "$5"], ["900 kr", "300 kr", "*1.200 kr"]]) {
-      expect([prices, kind(...prices)]).toEqual([prices, "compare"]);
-    }
-  });
-  test("a thousands comma, one or two decimals, or four are read", () => {
-    for (const prices of [["$1,500", "$200"], ["1,500 kr", "200 kr"], ["$1,500.50", "$2"], ["1 200,50 kr", "5 kr"], ["$0.0125", "$5"], ["1 200 kr", "0,5 kr"]]) {
-      expect([prices, kind(...prices)]).toEqual([prices, "package"]);
-    }
-  });
-  test("a later price column does not step in", () => {
-    expect(read(table("| Part | Price | Fee | A | B |", "| Spade | 1.200 kr | 5 kr | ✓ | |"))?.kind).toBe("compare");
-  });
-});
-
-describe("the total of a price column shows that its comma is a decimal mark", () => {
-  const kind = (total: string, ...prices: string[]) => read(table("| Part | Price | A | B |", ...prices.map((p, i) => `| Part ${i} | ${p} | ✓ | |`), `| **Total** | ${total} | | |`))?.kind;
-  test("no package when a price above it can be read both ways", () => {
-    for (const [total, ...prices] of [["6,75 kr", "1,500 kr", "2,250 kr", "3 kr"], ["$1700,5", "$1,500", "$200"], ["6,75 kr/month", "1,500 kr/month", "3 kr/month"], ["7,5–8 kr", "1–1,500 kr", "3 kr"], ["1700,5 kr", "1,500 kr", "200 kr"]] as const) {
-      expect([total, prices, kind(total, ...prices)]).toEqual([total, prices, "compare"]);
-    }
-  });
-  test("a package when no price above it can, or the total has no decimal comma", () => {
-    for (const [total, ...prices] of [["6,75 kr", "3 kr", "4 kr"], ["1700,5 kr", "1 500 kr", "200 kr"], ["6,75 kr", "1,5 kr", "2,25 kr"], ["1,753 kr", "1,750 kr", "3 kr"], ["$1,700.50", "$1,500.50", "$200"], ["$1,700.50", "$1,500", "$200"]] as const) {
-      expect([total, prices, kind(total, ...prices)]).toEqual([total, prices, "package"]);
-    }
-    // A total is in no sum, so another total does not make it unsure.
-    expect(kind("1,500 kr | | |\n| **With tax** | 6,75 kr", "5 kr")).toBe("package");
-  });
-});
-
-describe("which column is the price is decided first, and read afterwards", () => {
+describe("the price column is the one with a price's name", () => {
   const at = (head: string, ...rows: string[]) => {
     const t = read(table(head, ...rows))!;
     return t.kind === "package" ? plain(t.table.headers[t.price]!) : t.kind;
   };
-  const BAD = [["900–1.200 kr", "300 kr"], ["$30-80", "$5"], ["1.200,50 kr", "300 kr"], ["1.200.000 kr", "300 kr"], ["under $40", "$5"], ["", "300 kr"], ["$5/month", "$40"], ["€5", "$40"], ["$80–30", "$5"]] as const;
-  test("a price column that cannot be read: no later column's sum steps in", () => {
-    for (const [one, two] of BAD) {
-      const money = two.startsWith("$") ? "$7" : "50 kr";
-      expect([one, at("| Part | Price | Freight | A | B |", `| Spade | ${one} | ${money} | ✓ | |`, `| Rake | ${two} | ${money} | | ✓ |`)]).toEqual([one, "compare"]);
+  test("one of four words, alone or first, in any case", () => {
+    for (const name of ["Price", "price", "COST", "Pris", "Kostnad", "Price (est.)", "Pris inkl. mva", "**Cost**", "Price, about", "Cost/month"]) {
+      expect([name, at(`| Part | ${name} | A | B |`, "| Spade | $5 | ✓ | |")]).toEqual([name, name]);
+    }
+    for (const name of ["Prices left", "Costly", "Prisen", "Kostnader", "Price2", "Price_a", "Fixed price", "Total cost", "Fee", "$", "", "`"]) {
+      expect([name, at(`| Part | ${name} | A | B |`, "| Spade | $5 | ✓ | |")]).toEqual([name, "compare"]);
     }
   });
-  test("nor does the state before", () => {
-    for (const [one, two] of BAD) {
-      const money = two.startsWith("$") ? "$7" : "50 kr";
-      expect([one, at("| Part | Today | Price | A | B |", `| Spade | ${money} | ${one} | ✓ | |`, `| Rake | ${money} | ${two} | | ✓ |`)]).toEqual([one, "compare"]);
+  test("a column with money and another name never stands in, before or after it", () => {
+    for (const bad of ["900–1.200 kr", "$30-80", "", "under $40", "low"]) {
+      expect(at("| Part | Price | Freight | A | B |", `| Spade | ${bad} | $7 | ✓ | |`)).toBe("compare");
+      expect(at("| Part | Freight | Price | A | B |", `| Spade | $7 | ${bad} | ✓ | |`)).toBe("compare");
+      expect(at("| Part | Today | Price | A | B |", `| Spade | $7 | ${bad} | ✓ | |`)).toBe("compare");
     }
+    expect(at("| Part | Note | Freight | Price | A | B |", "| Spade | saves $5 | $7 | $9 | ✓ | |", "| Rake | saves $6 | $7 | $9 | | ✓ |")).toBe("Price");
   });
-  test("a note that mentions money in under half of the rows does not stand in the way; in half of them it does", () => {
-    const rows = (...notes: string[]) => notes.map((n, i) => `| Part ${i} | ${n} | $${i + 1} | ✓ | |`);
-    const H = "| Part | Note | Price | A | B |";
-    expect(at(H, ...rows("saves $5", "sturdy", "red"))).toBe("Price");
-    expect(at(H, ...rows("saves $5", "sturdy"))).toBe("compare");
-    expect(at(H, ...rows("saves $5", "sturdy", "saves $9", "red", "blue"))).toBe("Price");
-    // Only the ordinary rows count, on either side of the half.
-    expect(at(H, ...rows("saves $5", "sturdy", "red"), "| **Total** | saves $5 | $6 | | |", "| **With tax** | or $7 | $8 | | |")).toBe("Price");
-    expect(at(H, ...rows("saves $5", "sturdy"), "| **Total** | red | $3 | | |")).toBe("compare");
-  });
-  test("a price the reader reads counts, also with its minus after the sign", () => {
-    expect(at("| Part | Price | Fee | A | B |", "| Spade | $-5 | $1 | ✓ | |", "| Rake | $-3 | $1 | | ✓ |")).toBe("Price");
+  test("two such columns, and one that is the state before, an answer or the names", () => {
+    expect(at("| Part | Price | Cost | A | B |", "| Spade | $5 | $7 | ✓ | |")).toBe("compare");
+    expect(at("| Part | Price | price (max) | A | B |", "| Spade | $5 | $7 | ✓ | |")).toBe("compare");
+    expect(at("| Part | Today | A | B |", "| Spade | $5 | ✓ | |")).toBe("compare");
+    expect(at("| Price | Cost | A | B |", "| Spade | $5 | ✓ | |")).toBe("Cost");
+    expect(read(table("| Part | Price | Cost |", "| Spade | ✓ | $5 |"), ["Price"])).toMatchObject({ kind: "package", price: 2 });
   });
 });
 
