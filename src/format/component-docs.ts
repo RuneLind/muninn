@@ -223,6 +223,11 @@ export const COMPONENT_DOCS: { readonly [K in ComponentName]: ComponentDoc<Compo
       groups: { doc: "A node's column (default: repos, or external for an external name)", printType: '"<name>=<group>;…"' },
     },
   },
+  Story: {
+    doc: "«Follow one case»: two pipe tables, read by the place of their columns: first the steps (name, who does it, one sentence on what happens), then the cases (name, path as `Capture → Draft → Check`, in short). The wiki reader draws the steps in a row per «who», with a button per case that shows its path strong and numbered; every other surface prints the tables. At most 8 steps, 5 cases and 4 rows (two steps of one «who» at the same point take two), 90 characters in an «in short» and 75 in the case names together; every step is in a path, no path uses a step twice, and all paths take shared steps in the same order. Outside the limits the reader shows the tables, and the lint says why.",
+    teach: WIKI,
+    attrs: { title: { doc: "The story's title, also its accessible name" } },
+  },
   Check: {
     doc: "The facts a `you` step names: one tag, the last thing on the step's first line, after its sentence (`1. **Add the key.** <Check env=\"KEY\" on=\"laptop\" />`). Give at least one probe attribute, each attribute once. `restart` always reads unknown for now. The wiki reader keeps an empty slot for it; every other surface prints nothing.",
     teach: WIKI,

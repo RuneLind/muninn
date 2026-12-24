@@ -30,8 +30,7 @@
 
 import path from "node:path";
 import { statSync } from "node:fs";
-import { readerFencedLines } from "../src/format/markdown-ast.ts";
-import { maskLineCodeSpans } from "../src/format/code-spans.ts";
+import { componentBlocks, parseBlocks } from "../src/format/markdown-ast.ts";
 import { runProc } from "../src/utils/run-proc.ts";
 import { parseFrontmatter, readPlanStatus, stripFrontmatter } from "../src/wiki/store.ts";
 import { writtenCards, writtenParts } from "../src/wiki/writing-checks.ts";
@@ -56,12 +55,10 @@ export interface WritingCount {
   unreadable: string[];
 }
 
-/** A `<Story>` tag that is not in code. Counted by its text: the component is not there yet. */
+/** A `<Story>` block outside code, as the reader parses the page; one it cannot draw counts too. */
 export function hasStory(content: string): boolean {
   if (!content.includes("<Story")) return false;
-  const body = stripFrontmatter(content);
-  const fenced = readerFencedLines(body);
-  return body.split("\n").some((line, i) => !fenced[i] && /^\s*<Story(?=[\s>/])/.test(maskLineCodeSpans(line)));
+  return componentBlocks(parseBlocks(stripFrontmatter(content)), "Story").length > 0;
 }
 
 const planStatus = (content: string) => readPlanStatus(parseFrontmatter(content));

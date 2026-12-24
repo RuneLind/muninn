@@ -138,6 +138,7 @@
     "wiki-step-checks.spec.ts": 3.3,
     "wiki-step-done.spec.ts": 6.4,
     "wiki-steps.spec.ts": 2.6,
+    "wiki-story.spec.ts": 3.5,
     "wiki-system-map.spec.ts": 1.6,
     "wiki-theme-card.spec.ts": 0.9,
     "wiki-theme-page.spec.ts": 0.3,

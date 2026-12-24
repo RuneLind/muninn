@@ -1,0 +1,168 @@
+/**
+ * `<Story>` read from its two tables: the first is the steps (step, who, what
+ * happens), the second the cases (case, path, in short). Columns are read by
+ * their place, never by their heading, so the page's language does not matter.
+ * The reader's drawing (`story-view.ts`) and the lint (`lint-story.ts`) both
+ * read a story through {@link readStory}, so a story has a drawing exactly when
+ * the lint has nothing to say about it.
+ */
+
+import type { Block, TableBlock } from "./markdown-ast.ts";
+import { layoutStory, STORY_MAX, STORY_WIDTH, storyWordMax, type StoryCase, type StoryLayout, type StoryProblem, type StoryStep } from "./story-layout.ts";
+import { textWidthPx } from "./system-map-view.ts";
+
+/** Most letters in a case's «In short», and in all the cases' names together. */
+export const STORY_SHORT_MAX = 90;
+export const STORY_NAMES_MAX = 75;
+/** A case button's border and padding on both sides, and the space between two. */
+export const STORY_BUTTON_X = 18;
+export const STORY_BUTTON_GAP = 6;
+/** Font sizes tried, biggest first: the buttons and «In short» are one line each. */
+const NAME_SIZES = [13, 12, 11];
+const SHORT_SIZES = [14, 13, 12, 11];
+/** Bold draws at most this much wider than {@link textWidthPx} (`HEAD_SEMIBOLD`). */
+const BOLD = 1.25;
+
+export interface Story {
+  /** `says` and `short` are the cells as written, inline markdown. */
+  steps: (StoryStep & { says: string })[];
+  cases: (StoryCase & { short: string })[];
+  layout: StoryLayout;
+  /** Font sizes at which every button and every «In short» is one line. */
+  namePx: number;
+  shortPx: number;
+  /** Where the two tables stand among the block's children. */
+  at: [first: number, last: number];
+  tables: [TableBlock, TableBlock];
+}
+
+/** Why a story has no drawing, in words its writer can act on. */
+export interface StoryFault {
+  message: string;
+  /** The row at fault, 0-based under the header, and its table. */
+  table?: TableBlock;
+  row?: number;
+}
+
+const COLUMNS = { steps: ["step", "who", "what happens"], cases: ["case", "path", "in short"] } as const;
+const isBlank = (b: Block) => b.type === "text" && b.lines.join("\n").replace(/<!--[\s\S]*?-->/g, "").trim() === "";
+const chars = (s: string) => Array.from(s).length;
+
+/**
+ * The story in a `<Story>` body, or everything that keeps it from being drawn.
+ * `text` is a cell as the text the reader prints, its wikilinks as their text.
+ */
+export function readStory(children: readonly Block[], text: (raw: string) => string): Story | { faults: StoryFault[] } {
+  const print = (raw: string) => text(raw).normalize("NFC");
+  const tables = children.filter((b): b is TableBlock => b.type === "table");
+  const [steps, cases] = tables;
+  if (!steps || !cases || tables.length > 2) return { faults: [{ message: `needs two tables, first the steps and then the cases, and it has ${tables.length === 0 ? "none" : tables.length}` }] };
+  const at: Story["at"] = [children.indexOf(steps), children.indexOf(cases)];
+  const faults: StoryFault[] = [];
+  if (!children.slice(at[0] + 1, at[1]).every(isBlank)) faults.push({ message: "has text between its two tables: put it before the first table or after the second", table: cases });
+  faults.push(...tableFaults(steps, "steps", print), ...tableFaults(cases, "cases", print));
+  if (faults.length) return { faults };
+
+  const readSteps = steps.rows.map((r) => ({ name: print(r[0]!), who: print(r[1]!), says: r[2]! }));
+  const readCases = cases.rows.map((r) => ({ name: print(r[0]!), path: print(r[1]!).split("→").map((s) => s.trim()), short: r[2]! }));
+  readSteps.forEach((s, row) => {
+    if (s.name.includes("→")) faults.push({ message: `the step «${s.name}» has an arrow in its name, and an arrow parts two steps in a path: write it in words`, table: steps, row });
+  });
+  readCases.forEach((c, row) => {
+    if (readCases.findIndex((o) => o.name === c.name) !== row) faults.push({ message: `two cases are called «${c.name}»: give each its own name`, table: cases, row });
+    if (c.path.includes("")) faults.push({ message: `the path of «${c.name}» has an arrow with no step on one side of it`, table: cases, row });
+    const n = chars(print(c.short));
+    if (n > STORY_SHORT_MAX) faults.push({ message: `the last cell of «${c.name}» has ${n} characters, and at most ${STORY_SHORT_MAX} fit on its line above the drawing`, table: cases, row });
+  });
+  const total = readCases.reduce((sum, c) => sum + chars(c.name), 0);
+  if (total > STORY_NAMES_MAX) faults.push({ message: `the case names have ${total} characters together, and at most ${STORY_NAMES_MAX} fit on the line of buttons`, table: cases });
+  if (faults.length) return { faults };
+
+  const layout = layoutStory({ steps: readSteps, cases: readCases });
+  if ("problems" in layout) return { faults: layoutFaults(layout.problems, steps, readSteps, cases, readCases) };
+
+  const names = readCases.map((c) => c.name);
+  const namePx = NAME_SIZES.find((px) => names.reduce((w, n) => w + textWidthPx(n, px) + STORY_BUTTON_X, 0) + (names.length - 1) * STORY_BUTTON_GAP <= STORY_WIDTH);
+  const shortWidth = (raw: string, px: number) => textWidthPx(print(raw), px) * (/\*\*|__/.test(raw) ? BOLD : 1);
+  const shortPx = SHORT_SIZES.find((px) => readCases.every((c) => shortWidth(c.short, px) <= STORY_WIDTH));
+  if (!namePx) faults.push({ message: "the case names are too wide together for the line of buttons: shorten some, or use fewer capital letters", table: cases });
+  if (!shortPx) {
+    const row = readCases.findIndex((c) => shortWidth(c.short, SHORT_SIZES.at(-1)!) > STORY_WIDTH);
+    faults.push({ message: `the last cell of «${names[row]}» is too wide for its line above the drawing: shorten it, or use fewer capital letters`, table: cases, row });
+  }
+  if (!namePx || !shortPx) return { faults };
+  return { steps: readSteps, cases: readCases, layout, namePx, shortPx, at, tables: [steps, cases] };
+}
+
+/** What keeps a table's rows from being read: its number of columns or cells, or an empty cell. */
+function tableFaults(table: TableBlock, kind: keyof typeof COLUMNS, print: (raw: string) => string): StoryFault[] {
+  const columns = COLUMNS[kind];
+  const which = kind === "steps" ? "the first table, the steps," : "the second table, the cases,";
+  if (table.headers.length !== 3) return [{ message: `${which} has ${table.headers.length} columns, and it needs three: ${columns.join(", ")}`, table }];
+  if (table.rows.length === 0) return [{ message: `${which} has no rows`, table }];
+  return table.rows.flatMap((r, row): StoryFault[] => {
+    const where = `row ${row + 1} of ${which.replace(/,$/, "")}`;
+    if (r.length !== 3) return [{ message: `${where}, has ${r.length === 1 ? "1 cell" : `${r.length} cells`}, and it needs three (a | inside a cell starts a new one)`, table, row }];
+    return columns.flatMap((c, i) => (print(r[i]!) === "" ? [{ message: `${where}, has nothing in its column ${i + 1}, ${c}`, table, row }] : []));
+  });
+}
+
+/** The layout's problems in words, each on the row or rows it is about. */
+function layoutFaults(problems: readonly StoryProblem[], stepTable: TableBlock, steps: readonly StoryStep[], caseTable: TableBlock, cases: readonly StoryCase[]): StoryFault[] {
+  const inSteps = (message: string, is: (s: StoryStep) => boolean): StoryFault => ({ message, table: stepTable, row: steps.findIndex(is) });
+  /** One fault per case it is true of. */
+  const perCase = (is: (c: StoryCase) => boolean, message: (c: StoryCase) => string): StoryFault[] =>
+    cases.flatMap((c, row) => (is(c) ? [{ message: message(c), table: caseTable, row }] : []));
+  const all = problems.flatMap(({ code, subject }): StoryFault[] => {
+    switch (code) {
+      case "empty":
+        return [{ message: `has no ${subject}` }];
+      case "too-many-steps":
+        return [{ message: `has ${subject} steps, and at most ${STORY_MAX.steps} fit: join two that always follow each other`, table: stepTable }];
+      case "too-many-cases":
+        return [{ message: `has ${subject} cases, and at most ${STORY_MAX.cases} fit`, table: caseTable }];
+      case "too-many-lanes":
+        return [{ message: `needs ${subject} rows in the drawing, and at most ${STORY_MAX.lanes} fit: each name in the second column takes one, and two steps of one name that stand at the same point take one more`, table: stepTable }];
+      case "duplicate-step":
+        return [{ message: `two steps are called «${subject}»: give each its own name`, table: stepTable, row: steps.findLastIndex((s) => s.name === subject) }];
+      case "unknown-step":
+        return perCase((c) => c.path.includes(subject), (c) => `the path of «${c.name}» names «${subject}», which is no step in the first table: write the step's name letter for letter, with → between two steps`);
+      case "repeated-step":
+        return perCase((c) => c.path.indexOf(subject) !== c.path.lastIndexOf(subject), (c) => `the path of «${c.name}» goes through «${subject}» more than once`);
+      case "unused-step":
+        return [inSteps(`no case goes through the step «${subject}»: add it to a path or take it out`, (s) => s.name === subject)];
+      case "cycle":
+        return [{ message: `the paths go in a circle, ${circle(cases).join(" → ")}, so the steps have no order: every case must take the steps they share in the same order`, table: caseTable }];
+      case "long-word":
+        return [inSteps(`the word «${subject}» in a step's name is too long for its box: at most ${storyWordMax(5)} letters with up to five steps after each other, ${storyWordMax(6)} with six, ${storyWordMax(7)} with seven and ${storyWordMax(8)} with eight`, (s) => s.name.split(/\s+/).includes(subject))];
+      case "name-too-wide":
+        return [inSteps(`the name «${subject}» in the second column is wider than the drawing`, (s) => s.who === subject)];
+      case "names-too-wide-together":
+        return [{ message: `the step names are too wide together: shorten some of ${subject}`, table: stepTable }];
+      default: {
+        const unread: never = code;
+        return unread;
+      }
+    }
+  });
+  return all.filter((f, i) => all.findIndex((o) => o.message === f.message) === i);
+}
+
+/** Steps that lead back to the first of them, over every case's path. */
+function circle(cases: readonly StoryCase[]): string[] {
+  const next = new Map<string, Set<string>>();
+  for (const c of cases) c.path.slice(1).forEach((to, i) => next.set(c.path[i]!, (next.get(c.path[i]!) ?? new Set()).add(to)));
+  const walk = (seen: string[]): string[] | null => {
+    for (const to of next.get(seen.at(-1)!) ?? []) {
+      if (seen.includes(to)) return [...seen.slice(seen.indexOf(to)), to];
+      const found = walk([...seen, to]);
+      if (found) return found;
+    }
+    return null;
+  };
+  for (const from of next.keys()) {
+    const found = walk([from]);
+    if (found) return found;
+  }
+  return [];
+}
