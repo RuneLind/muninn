@@ -141,7 +141,6 @@ export async function processChatMessage(
           timestamp: Date.now(),
           sender: "bot",
           text: message,
-          unstored: true,
         };
         chatState.addMessage(channelConv.id, botMessage);
       })

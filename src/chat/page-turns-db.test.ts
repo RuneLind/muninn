@@ -192,6 +192,19 @@ describe("a wiki thread", () => {
     expect(page.all(".msg-intermediate, .msg-streaming").length).toBe(0);
   });
 
+  test("a connector that writes on after the answer adds nothing to the turn", async () => {
+    const t = await wikiThread();
+    const mirror = await chatWikiMirror()({ userId: USER, botName: BOT, threadId: t.id });
+    mirror.userMessage({ id: "q1", text: "One?", createdAt: Date.now() });
+    mirror.answer({ id: "a1", text: "First.", model: null, endState: "done" });
+    const events: string[] = [];
+    const stop = chatState.subscribe((e) => events.push(e.type));
+    mirror.delta("Late");
+    mirror.tool({ name: "read", displayName: "Read", label: "Read", detail: "a page" } as unknown as Parameters<typeof mirror.tool>[0]);
+    stop();
+    expect(events).toEqual([]);
+  });
+
   test("a catch-up leaves «Continue in Claude Code» under the same answer alone", async () => {
     const t = await wikiThread();
     const page = await openThread(t.id);

@@ -251,6 +251,10 @@ describe("ChatState", () => {
     state.setStatus(conv.id, "Writing", "t2", "q2");
     expect(events).toEqual([]);
     expect(running()).toEqual({ "": { "": "Thinking..." } });
+    // The web client's own case of an id is the key.
+    state.setStatus(conv.id, "Writing", "T3", "q4");
+    state.forgetThread("t3");
+    expect(running()).toEqual({ "": { "": "Thinking..." } });
   });
 
   test("the end of a turn whose question was never stored says so", () => {

@@ -46,6 +46,21 @@ describe("a server that restarted and no longer knows the conversation", () => {
     expect(page.box().value).toBe("");
   });
 
+  test("a thread the reader has left meanwhile is not read again", async () => {
+    const [t, other] = [await plainThread("here"), await plainThread("other")];
+    const page = await openThread(t.id);
+    const readsOf = (id: string) => page.reads().filter((c) => c.url.endsWith(id)).length;
+    chatState.clear();
+    page.holdAnswer = (c) => c.method === "POST" && c.url === "/chat/conversations";
+    const before = readsOf(t.id);
+    page.pickThread(t.id);
+    await until("its answer is held", () => page.heldAnswers.length === 1);
+    page.pickThread(other.id);
+    page.heldAnswers[0]!();
+    await sleep(30);
+    expect([readsOf(t.id) - before, readsOf(other.id)]).toEqual([1, 1]);
+  });
+
   test("something else has made it again since: the message is sent all the same, once", async () => {
     const t = await plainThread();
     let first = true;
@@ -257,5 +272,11 @@ describe("the conversation the server answers with never replaces a newer one th
     await sleep(30);
     expect(page.kept()).toEqual(["One?", expect.stringContaining("First.")]);
     expect(page.thinking()).toBe(false);
+    await startTurn("chat", t.id, "Two?");
+    expect(page.kept()).toHaveLength(2);
+    page.holdReads = true; // the snapshot alone
+    page.serverUp = true;
+    await until("the snapshot", () => page.kept().length === 3);
+    expect(page.kept()).toEqual(["One?", expect.stringContaining("First."), "Two?"]);
   });
 });

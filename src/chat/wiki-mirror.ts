@@ -30,15 +30,23 @@ export function chatWikiMirror(): DiscussMirrorFactory {
   return async ({ userId, botName, threadId }) => {
     const conv = await chatState.findOrCreateBotConversation({ botName, userId });
     let turnId: string | undefined;
+    // One mirror serves one turn. A connector can write on after its answer, and
+    // nothing would take that text off the page again.
+    let over = false;
     return {
       userMessage: (m) => {
         turnId = m.id;
         chatState.addMessage(conv.id, { id: m.id, timestamp: m.createdAt, sender: "user", text: m.text, threadId });
       },
-      delta: (text) => chatState.publishTextDelta(conv.id, text, threadId, turnId),
+      delta: (text) => {
+        if (!over) chatState.publishTextDelta(conv.id, text, threadId, turnId);
+      },
       // The pane's words for the call (`label: detail`), which /chat's tool line splits.
-      tool: (t) => chatState.publishToolStatus(conv.id, toolLineText(t), threadId, t.name, t.displayName, turnId),
+      tool: (t) => {
+        if (!over) chatState.publishToolStatus(conv.id, toolLineText(t), threadId, t.name, t.displayName, turnId);
+      },
       answer: (m) => {
+        over = true;
         chatState.publishStreamClear(conv.id, threadId, turnId);
         chatState.addMessage(conv.id, {
           id: m.id ?? crypto.randomUUID(), timestamp: Date.now(), sender: "bot", text: m.text, threadId, model: m.model, turnId,

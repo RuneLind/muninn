@@ -128,7 +128,7 @@ export async function openPage(opts: PageOptions = {}) {
     holdFrame: null as ((e: WsEvent) => boolean) | null,
     heldFrames: [] as (() => void)[],
     sockets: [] as { drop: () => void; open: boolean }[],
-    /** While false, a new socket fails before it opens. */
+    /** While false, a new socket fails before it opens and `/chat/me` is not answered. Every other request still is. */
     serverUp: !opts.serverDown,
     /** The time limits of requests that hung, in page milliseconds. */
     limits: [] as number[],
@@ -156,7 +156,8 @@ export async function openPage(opts: PageOptions = {}) {
     if (closed) return new Promise(() => {});
     calls.push(call);
     const { signal, ...request } = (init ?? {}) as Omit<RequestInit, "signal"> & { signal?: { ms: number } };
-    // A server that is down does not answer the socket's probe either, or the page gives up on a long outage.
+    // The socket's probe fails with it, or the page gives up on a long outage. The other
+    // routes answer all the same: a test that needs one to fail does it with `answer`.
     if (!page.serverUp && page.sockets.length > 0 && url === "/chat/me") throw new TypeError("fetch failed");
     const own = opts.answer?.(call);
     if (own === "hang") {
