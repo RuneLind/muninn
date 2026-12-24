@@ -8,14 +8,20 @@
  * status-tile-long, role-key,
  * case-board-labels, missing-tldr, tldr-no-more, the component checks, ledger-row-state,
  * plan-no-ledger, chain-close-conflict, chart-table, rule-tree, glossary, text-diagram, diagram-svg, steps-focus, system-map,
- * genre-missing and genre-picture) over a page or a
+ * genre-missing and genre-picture), and the writer's six checks
+ * (`checkWriting`, `src/wiki/writing-checks.ts`: question-table-partial,
+ * question-table-not-drawn, question-table-late, question-table-cells,
+ * question-no-table and code-names),
+ * which only this script runs, over a page or a
  * directory, with no wiki index, no database and no `.env`. `roleKeys` comes
  * from the wiki root's `.wiki-reader.json`:
  *
  *   bun --no-env-file scripts/wiki-check.ts <absolute page or directory path>
  *
- * Prints one JSON line per finding (`{check, relPath, line, message, detail}`)
- * on stdout. A page must be an `.mdx` file and is checked as given, except
+ * Prints one JSON line per finding (`{check, relPath, line, message, detail,
+ * severity}`; `severity` is `info` for a suggestion and absent for a warning)
+ * on stdout. The writer's checks are all `info`, and are for the text and the
+ * cards being written now: the script cannot see whether a card has an answer. A page must be an `.mdx` file and is checked as given, except
  * that a culled page (`signal: none`) skips the checks a culled page skips in
  * `lintWiki`, as in a directory. A directory
  * checks the `.mdx` pages under it that `lintWiki` checks: the store's own scan
@@ -48,6 +54,7 @@ import path from "node:path";
 import { existsSync, statSync } from "node:fs";
 import { extRank, parseFrontmatter, readCull, readFollowups, readPlanStatus, readWikiReaderConfig, stemKey, wikiPageRelPaths, wikiPageStem } from "../src/wiki/store.ts";
 import { checkPageText, pageTextFiles, type LintFinding } from "../src/wiki/lint.ts";
+import { checkWriting, type WritingFinding } from "../src/wiki/writing-checks.ts";
 import type { LoadedPageFiles } from "../src/wiki/lint-components.ts";
 import { pageFileRefKinds } from "../src/format/query-block.ts";
 import { parseBlocks } from "../src/format/markdown-ast.ts";
@@ -92,7 +99,7 @@ export async function mdxPagesUnder(root: string, dir: string): Promise<string[]
 const isCulled = (fm: Record<string, string | string[]>) => readCull(fm.signal, fm["signal-reason"]).culled === true;
 
 export interface WikiCheckResult {
-  findings: LintFinding[];
+  findings: (LintFinding | WritingFinding)[];
   /** Pages read and checked. */
   checked: number;
   /** Pages selected for the check. */
@@ -148,7 +155,7 @@ export async function wikiCheck(target: string): Promise<WikiCheckResult> {
     const fm = parseFrontmatter(content);
     const ref = { relPath: rel, culled: isCulled(fm), plan_status: readPlanStatus(fm), followups: readFollowups(fm) };
     const files = await pageTextFiles(root, ref, content);
-    const findings = checkPageText(ref, content, await roleKeysAt(root), files);
+    const findings = [...checkPageText(ref, content, await roleKeysAt(root), files), ...checkWriting(ref, content)];
     if (found) return { findings, checked: 1, selected: 1, unreadable: [] };
     const unreadFiles = unreadCaseFiles(rel, content, files);
     return {
@@ -178,7 +185,7 @@ export async function wikiCheck(target: string): Promise<WikiCheckResult> {
     const fm = parseFrontmatter(content);
     const ref = { relPath: rel, culled: isCulled(fm), plan_status: readPlanStatus(fm), followups: readFollowups(fm) };
     const files = await pageTextFiles(root, ref, content);
-    const findings = checkPageText(ref, content, roleKeys, files);
+    const findings = [...checkPageText(ref, content, roleKeys, files), ...checkWriting(ref, content)];
     if (found) {
       out.findings.push(...findings);
       continue;

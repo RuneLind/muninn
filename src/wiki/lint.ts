@@ -659,7 +659,7 @@ function questionCloses(lines: readonly string[], fenced: readonly boolean[], i:
  * the frontmatter or a fence are skipped. Like the parser, an indented tag or
  * one inside an HTML comment counts.
  */
-function questionTagLines(lines: readonly string[]): QuestionTagLine[] {
+export function questionTagLines(lines: readonly string[]): QuestionTagLine[] {
   const fenced = fencedLineMask(lines);
   const out: QuestionTagLine[] = [];
   for (let i = frontmatterEndLine(lines); i < lines.length; i++) {
@@ -686,7 +686,7 @@ function questionTagLines(lines: readonly string[]): QuestionTagLine[] {
  * past its depth limit, say). On a page where every tag is a block this is
  * plain source order; a stray tag costs only the blocks sharing its id.
  */
-function questionLines(questions: readonly { id: string | null }[], tags: readonly QuestionTagLine[]): (number | undefined)[] {
+export function questionLines(questions: readonly { id: string | null }[], tags: readonly QuestionTagLine[]): (number | undefined)[] {
   const tagsById = new Map<string | null, number[]>();
   for (const t of tags) tagsById.set(t.id, [...(tagsById.get(t.id) ?? []), t.line]);
   const blocksById = new Map<string | null, number>();
@@ -804,7 +804,7 @@ function checkQuestions(page: PageRef, rawContent: string): LintFinding[] {
 /** The page body as the reader parses it for D13: frontmatter dropped and
  *  every `[[…]]` parked as the reader's sentinel (`renderWikiHtml`), so an id
  *  or a close written inside a link names nothing, as on the drawn page. */
-function readerQuestionBody(rawContent: string): { text: string; links: string[] } {
+export function readerQuestionBody(rawContent: string): { text: string; links: string[] } {
   return parkLinksThenCodeSpans(stripFrontmatter(rawContent), (i) => `\x00WIKIPAGELINK${i}\x00`, null);
 }
 

@@ -73,6 +73,10 @@ export interface ParsedQuestion {
   to: QuestionTarget[] | null;
   /** The block body as normalized text ({@link questionBodyText}). */
   body: string;
+  /** The same text for drawing, never for comparing: a table also has the line
+   *  under its headings and an empty line on each side, so it renders as a
+   *  table. Equal to {@link body} on a card with no table. */
+  drawBody: string;
   /** PR 2's `question_hash` input: the body plus the parsed choices, so a
    *  change to either is a different question. */
   hashInput: string;
@@ -286,7 +290,8 @@ function listSegments(list: ListBlock, depth: number, out: string[]): void {
   });
 }
 
-function bodySegments(blocks: Block[], out: string[]): void {
+/** `draw`: tables as markdown a renderer reads back ({@link ParsedQuestion.drawBody}). */
+function bodySegments(blocks: Block[], out: string[], draw = false): void {
   for (const b of blocks) {
     switch (b.type) {
       case "code_block":
@@ -309,10 +314,13 @@ function bodySegments(blocks: Block[], out: string[]): void {
         listSegments(b, 0, out);
         break;
       case "table":
-        out.push(...[b.headers, ...b.rows].map((r) => `| ${r.map(inlineRun).join(" | ")} |`));
+        {
+          const [head, ...rows] = [b.headers, ...b.rows].map((r) => `| ${r.map(inlineRun).join(" | ")} |`);
+          out.push(...(draw ? ["", head!, `|${"---|".repeat(b.headers.length)}`, ...rows, ""] : [head!, ...rows]));
+        }
         break;
       case "component":
-        bodySegments(b.children, out);
+        bodySegments(b.children, out, draw);
         break;
     }
   }
@@ -331,6 +339,15 @@ export function questionBodyText(children: Block[]): string {
   return segments.join("\n");
 }
 
+/** {@link ParsedQuestion.drawBody}: the hashed text plus what a table needs to
+ *  render. {@link questionBodyText} itself must not change by a character: it
+ *  is what a saved answer's `question_hash` compares. */
+function questionDrawText(children: Block[]): string {
+  const segments: string[] = [];
+  bodySegments(children, segments, true);
+  return segments.join("\n");
+}
+
 function attrId(attrs: Record<string, string>): string | null {
   const id = (attrs.id ?? "").trim();
   return id === "" ? null : id;
@@ -344,7 +361,7 @@ export function parseQuestions(blocks: Block[]): ParsedQuestion[] {
     if (b.name !== "Question") return;
     const attrs = parseQuestionAttrs(b.attrs);
     const body = questionBodyText(b.children);
-    found.push({ ...attrs, body, hashInput: `${body}\n\nchoices: ${attrs.choices.join("|")}`, duplicate: false });
+    found.push({ ...attrs, body, drawBody: questionDrawText(b.children), hashInput: `${body}\n\nchoices: ${attrs.choices.join("|")}`, duplicate: false });
   });
   const seen = new Map<string, number>();
   for (const q of found) if (q.id !== null) seen.set(q.id, (seen.get(q.id) ?? 0) + 1);

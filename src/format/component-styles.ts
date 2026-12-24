@@ -1450,6 +1450,48 @@ export function chartViewCss(scope: string): string {
   `;
 }
 
+/** The picture of a question card's answers (`question-table-view.ts`): boxes on
+ *  one grid, so a row is level across the boxes of a line, at least 150 px each,
+ *  wrapping to a new line when they do not fit. The frame, the toggle and the
+ *  hidden table are `chartViewCss`'s. */
+export function questionTableCss(scope: string): string {
+  return `
+    ${scope} .qt-boxes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 0.6rem; }
+    ${scope} .qt-box {
+      display: grid; grid-row: span var(--qt-rows); grid-template-rows: subgrid; row-gap: 0.45rem; align-content: start;
+      min-width: 0; box-sizing: border-box; padding: 0.55rem 0.7rem 0.65rem; border-radius: 8px; overflow-wrap: anywhere;
+      color: var(--text-primary); background: var(--bg-surface); border: 2px solid var(--border-secondary);
+    }
+    ${scope} .qt-before { border-style: dashed; border-color: var(--text-muted); background: transparent; }
+    ${scope} .qt-other { background: transparent; border-width: 1px; }
+    ${scope} .qt-name { font-weight: 600; }
+    ${scope} .qt-pick {
+      font: inherit; font-weight: 600; text-align: start; padding: 0; margin: 0; border: 0; border-radius: 4px;
+      background: none; color: inherit; overflow-wrap: anywhere;
+    }
+    ${scope} .qt-pick:focus-visible { outline: 2px solid var(--accent-light); outline-offset: 2px; }
+    ${scope} .qt-tags { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+    ${scope} .qt-tags:not(:has(> :not([hidden]))) { display: none; }
+    ${scope} .qt-tag, ${scope} .qt-changed {
+      display: inline-block; padding: 0 0.4rem; border-radius: 4px; font-size: 0.78em; color: var(--text-primary);
+    }
+    ${scope} .qt-tag { margin-top: 0.25rem; }
+    ${scope} .qt-tag[hidden], ${scope} .qt-hint[hidden] { display: none; }
+    ${scope} .qt-rec { background: var(--tint-success); }
+    ${scope} .qt-you { background: var(--accent-hover); color: var(--on-accent); font-weight: 600; }
+    ${scope} .qt-row { min-width: 0; font-size: 0.92em; line-height: 1.4; }
+    ${scope} .qt-what { display: block; font-size: 0.85em; color: var(--text-soft); }
+    ${scope} .qt-changed { background: var(--tint-warning); border: 1px solid var(--status-warning); font-weight: 600; }
+    ${scope} .qt-chosen { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+    ${scope} .qt-live .qt-answer:has(> .qt-top > .qt-pick:not(:disabled)), ${scope} .qt-live .qt-pick:not(:disabled) { cursor: pointer; }
+    ${scope} .qt-live .qt-answer:has(> .qt-top > .qt-pick:not(:disabled)):hover { border-color: var(--accent); }
+    ${scope} .qt-hint { margin: 0.6rem 0 0; font-size: 0.85em; color: var(--text-soft); }
+    @media (forced-colors: active) {
+      ${scope} .qt-chosen { border-color: Highlight; }
+    }
+  `;
+}
+
 /** The reader's `<PageChain>` path (`page-chain.ts`, painted by
  *  `wiki-page-chain.ts`): one dot per page on a line, coloured by its
  *  `plan_status` with the series bar's tokens (`.wiki-hc-cell`); the list it

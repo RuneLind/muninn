@@ -67,7 +67,14 @@ const PAGE = [
   q("O7", "", "Ruled on the page?"),
   "<DecisionLog>\n\n- **O7** — Decided in the meeting.\n\n</DecisionLog>\n",
 ].join("\n");
-const OTHER_PAGE = `---\ntitle: Other cards\n---\n\n${q("O1", ' choices="A|B"', "**Default this?**\n\nThe context, **bold**.\n\n- **A — first way:** cheap.\n- **B — second way:** safe.\n\n**Recommendation: B.** It holds.")}`;
+/** Long cells beside short headings: what once broke «Today» in a 32 px column, and a name nothing can break. */
+const BOARD_TABLE = [
+  "| What | Today | A | B |",
+  "|---|---|---|---|",
+  "| The seeds in the shed | none | one large order in March for every bed we have, and a second one if the frost comes back | a small order each month, picked up by whoever is in the garden that week |",
+  "| Notes | none | see seed_list_with_every_variety_and_the_supplier_for_each_bed_this_spring | none |",
+].join("\n");
+const OTHER_PAGE = `---\ntitle: Other cards\n---\n\n${q("O1", ' choices="A|B"', "**Default this?**\n\nThe context, **bold**.\n\n" + BOARD_TABLE + "\n\n- **A — first way:** cheap.\n- **B — second way:** safe.\n\n**Recommendation: B.** It holds.")}`;
 
 function mapJson(wiki: string, runAtMs: number): string {
   return JSON.stringify({
@@ -194,6 +201,31 @@ test.describe.serial("the Decisions section", () => {
     await expect(count(page, "close")).toHaveText("4");
     await expect(row(page, "close", "O1").locator(".wiki-wi-ev")).toContainText("Answered A · Test Owner");
     await expect(row(page, "ask", "O1")).toHaveCount(0);
+  });
+
+  test("a card's table keeps a short heading on one line, and only the table scrolls", async ({ page }) => {
+    await openInbox(page, OTHER);
+    const o1 = row(page, "default", "O1");
+    await o1.locator(".wiki-wi-row").click();
+    const table = o1.locator(".wiki-wi-context table");
+    await expect(table).toBeVisible();
+    for (const width of [1440, 900, 430]) {
+      await page.setViewportSize({ width, height: 900 });
+      const heads = await table.locator("th").evaluateAll((els) => els.map((e) => {
+        const r = document.createRange();
+        r.selectNodeContents(e);
+        return { text: e.textContent, lines: new Set([...r.getClientRects()].map((b) => Math.round(b.top))).size };
+      }));
+      expect(heads, `headings at ${width}`).toEqual(["What", "Today", "A", "B"].map((text) => ({ text, lines: 1 })));
+      const fits = await o1.locator(".wiki-wi-detail").evaluate((e) => ({
+        detail: e.scrollWidth <= e.clientWidth,
+        board: e.closest("#wikiWorkInbox")!.scrollWidth <= e.closest("#wikiWorkInbox")!.clientWidth,
+        page: document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+      }));
+      expect(fits, `sideways at ${width}`).toEqual({ detail: true, board: true, page: true });
+    }
+    // The last width is too narrow for the long name: the table's own box scrolls it.
+    expect(await table.evaluate((e) => e.scrollWidth > e.clientWidth)).toBe(true);
   });
 
   test("a default-only wiki opens that lane; its card shows choice rows; Take answers with the recommendation", async ({ page }) => {
