@@ -75,20 +75,23 @@ export function saysNothing(name: string): boolean {
 
 const firstLine = (body: string): string => body.split("\n", 1)[0]!;
 
+/** What a line says after the own-mix lead words, or null when it does not start
+ *  with them. Read in every language, since a wiki's own can change after the
+ *  answer. If the names are rows of the table is {@link mixRows}' to say. */
+export function mixSaid(line: string): string | null {
+  const text = plain(line);
+  const lead = Object.values(QUESTION_LABELS).map((L) => `${L.package.mixLead}:`).find((l) => text.startsWith(l));
+  return lead === undefined ? null : text.slice(lead.length).trim();
+}
+
 /** The rows an answer's own-mix line names, or null when its first line is no
- *  such line: another text, or one with a name that is not in the table. Read
- *  in every language, since a wiki's own can change after the answer. */
+ *  such line: another text, or one with a name that is not in the table. */
 export function mixRows(pkg: QuestionPackage, body: string): number[] | null {
-  const line = plain(firstLine(body));
-  for (const L of Object.values(QUESTION_LABELS)) {
-    const lead = `${L.package.mixLead}:`;
-    if (!line.startsWith(lead)) continue;
-    const said = line.slice(lead.length).trim();
-    if (saysNothing(said)) return [];
-    const rows = said.split(MIX_SEPARATOR).map((name) => pkg.rows.findIndex((r) => r.name === name));
-    return rows.includes(-1) ? null : rows;
-  }
-  return null;
+  const said = mixSaid(firstLine(body));
+  if (said === null) return null;
+  if (saysNothing(said)) return [];
+  const rows = said.split(MIX_SEPARATOR).map((name) => pkg.rows.findIndex((r) => r.name === name));
+  return rows.includes(-1) ? null : rows;
 }
 
 /** The answer's text without the own-mix lines it starts with; any other text as

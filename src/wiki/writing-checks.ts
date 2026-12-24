@@ -11,7 +11,8 @@
  *   exactly the choice or is written twice, two columns name the state before,
  *   two choices look the same, or the rows of a package have no names of their own;
  * - `question-table-prices`  — a table with ticks and a currency is not drawn as
- *   «Choose a package», so its prices are not added up;
+ *   «Choose a package», so its prices are not added up; or it is, and a row with
+ *   a tick is read as the total, so its price is not in the sum;
  * - `question-table-late`    — a table comes after the list of answers begins;
  * - `question-table-cells`   — a row has more cells than there are headings;
  * - `question-no-table`      — a card has no table for its answers, or one this
@@ -31,7 +32,7 @@ import { maskLineCodeSpans } from "../format/code-spans.ts";
 import { listItemLines, paragraphLines, parseBlocks } from "../format/markdown-ast.ts";
 import { glossaryTerms } from "../format/glossary.ts";
 import { termPattern } from "../format/glossary-view.ts";
-import { chartTable, holdsCurrency, readIntervalCell, type ChartRead } from "../format/chart-block.ts";
+import { chartTable, holdsCurrency, readIntervalCell, totalRows, type ChartRead } from "../format/chart-block.ts";
 import {
   answerColumns,
   answerListAt,
@@ -45,6 +46,7 @@ import {
   readQuestionTable,
   tableFaults,
   type CellText,
+  type QuestionTable,
   type RowFaults,
 } from "../format/question-table.ts";
 import { eachComponent, parseQuestionPage, type ParsedQuestion } from "../format/question.ts";
@@ -269,6 +271,13 @@ function unreadPrices(table: TableBlock, choices: readonly string[], text: CellT
   });
 }
 
+/** The names of a package's rows that have a tick and are read as totals, so
+ *  they get no tick box and are in no sum. */
+function tickedTotals({ table, answers, what }: QuestionTable, text: CellText): string[] {
+  const totals = totalRows(chartTable(table, text).rawFirst);
+  return table.rows.flatMap((r, i) => (totals[i] && answers.some((a) => isTick(text(r[a.column] ?? ""))) ? [plain(text(r[what]!))] : []));
+}
+
 /** An open card's findings. A closed one is answered, so nobody writes a table
  *  on it now, and the reader has nothing left to choose. */
 function cardFindings(card: WrittenCard): { check: WritingCheck; message: string }[] {
@@ -284,8 +293,8 @@ function cardFindings(card: WrittenCard): { check: WritingCheck; message: string
   const alike = q.choices.findIndex((_, i) => shown.indexOf(shown[i]!) !== i);
   const meant = meantTable(found, shown, text);
 
-  // Why the reader draws no boxes: one finding for one table. A drawn table
-  // ranks first and has none.
+  // Why the reader draws no boxes, or leaves prices out of the sum: one finding
+  // for one table. A drawn table ranks first.
   let rowAlone: TableBlock | null = null;
   if (alike >= 0) {
     push(
@@ -313,8 +322,17 @@ function cardFindings(card: WrittenCard): { check: WritingCheck; message: string
       if (rows) why.push(...rowFaultWords(rows));
       if (why.length > 0) push("question-table-not-drawn", `${name} has a table with a column for each answer, but the reader does not draw it as boxes: ${why.join("; and ")}`);
       else if (overlong) rowAlone = meant.table;
-      else if (readQuestionTable(children, q.choices, text)?.kind === "compare") {
-        const unread = unreadPrices(meant.table, q.choices, text);
+      else {
+        const drawn = readQuestionTable(children, q.choices, text);
+        const unread = drawn?.kind === "compare" ? unreadPrices(meant.table, q.choices, text) : null;
+        const totals = drawn?.kind === "package" ? tickedTotals(drawn, text) : [];
+        if (totals.length > 0) {
+          const many = totals.length > 1;
+          push(
+            "question-table-prices",
+            `${name} is drawn as rows to tick with the prices added up. ${totals.map((n) => `«${n}»`).join(" and ")} ${many ? "have a ✓, but their names are bold" : "has a ✓, but its name is bold"} at the end of the table, so the reader reads ${many ? "them as totals and leaves them" : "it as the total and leaves it"} out of the sum. If it is a thing to build, take the bold away; if it is the total, take the ✓ away`,
+          );
+        }
         if (unread) {
           push(
             "question-table-prices",

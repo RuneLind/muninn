@@ -484,6 +484,25 @@ describe("a table with ticks and prices the reader does not add up", () => {
     const log = "\n<DecisionLog>\n\n- **D1** — Done.\n- **O1** — Paint? Closed 2026-10-08 (D1).\n\n</DecisionLog>\n";
     expect(checks(card(`${H}\n| Spade | $30-80 | ✓ | ✓ |`, LIST) + log)).toEqual([]);
   });
+  test("a package with a ✓ in a row read as the total: one finding that names the row", () => {
+    const total = (...rows: string[]) => {
+      const all = found(H, "| Spade | $30 | ✓ | ✓ |", ...rows);
+      expect(all.map((f) => [f.check, f.severity])).toEqual([["question-table-prices", "info"]]);
+      // Drawn as a package still: the check only says what the sum leaves out.
+      expect(writtenCards(card([H, "| Spade | $30 | ✓ | ✓ |", ...rows].join("\n"), LIST))[0]!.hasTable).toBe(true);
+      return all[0]!.message;
+    };
+    const one = total("| **Roof** | $40 | | ✓ |");
+    expect(one).toContain("«Roof» has a ✓, but its name is bold at the end of the table, so the reader reads it as the total and leaves it out of the sum");
+    expect(one).toContain("If it is a thing to build, take the bold away; if it is the total, take the ✓ away. Only add or change");
+    // Only the rows with a ✓ are named, and two of them are still one finding.
+    expect(total("| **Roof** | $40 | ✓ | |", "| **Total** | $70 | | |")).not.toContain("Total»");
+    expect(total("| **Roof** | $40 | ✓ | |", "| **Total** | $70 | | ✓ |")).toContain("«Roof» and «Total» have a ✓, but their names are bold");
+  });
+  test("a total with no ✓, and a bold row that is no total: nothing", () => {
+    expect(found(H, "| Spade | $30 | ✓ | ✓ |", "| **Total** | $30 | | |")).toEqual([]);
+    expect(found(H, "| **Roof** | $40 | | ✓ |", "| Spade | $30 | ✓ | ✓ |")).toEqual([]);
+  });
   test("rows that cannot be told apart: not drawn, and the message says which", () => {
     const only = (...lines: string[]) => {
       const all = found(...lines);

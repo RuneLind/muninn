@@ -14,6 +14,7 @@ import { DECISION_ID_RE, eachComponent, maskCodeSpans, parseQuestionPage, type D
 import { frontmatterBodyLine } from "./frontmatter-fence.ts";
 import { lineCodeSpanRanges } from "./code-spans.ts";
 import { analyzeDecisionChains } from "./decision-chain.ts";
+import { mixSaid } from "./question-package.ts";
 
 /** What closes the card: a decision the page already holds (the P1 hint), or an answer to record as a new one. */
 export type CloseRuling =
@@ -261,9 +262,21 @@ function inertLine(parts: Seg[][]): string | null {
   return out;
 }
 
+/** The text with a full stop after each own-mix line it starts with: on one line
+ *  the last name would run into the next words. Known by its lead words alone,
+ *  since the close does not read the card's table. */
+function stopMixLines(text: string): string {
+  const lines = text.split("\n");
+  for (let i = 0; mixSaid(lines[i] ?? ""); i++) {
+    const line = lines[i]!.trimEnd();
+    lines[i] = /[.!?]$/.test(line) ? line : `${line}.`;
+  }
+  return lines.join("\n");
+}
+
 /** An answer's text as segments, ending in a sentence stop. */
 function answerSentence(text: string): Seg[] {
-  const segs = ownerSegs(text);
+  const segs = ownerSegs(stopMixLines(text));
   return /[.!?]$/.test(segs.map(segText).join("")) ? segs : [...segs, ...fixed(".")];
 }
 
