@@ -357,6 +357,8 @@ const pillKeys = (page: Page) => pills(page).evaluateAll((els) => els.map((e) =>
 const pill = (page: Page, key: string) => page.locator(`#sumArticleMain .sum-pill[data-pill="${key}"] .sum-pill-v`);
 
 test("new shape: pills, TL;DR, takeaways card, outline and transcript links", async ({ page }) => {
+  // The day this file loaded on, also when UTC midnight has passed since: the pill counts from the browser's clock.
+  await page.clock.setFixedTime(`${TODAY}T12:00:00Z`);
   seedReaderDocs();
   await openReaderDoc(page, NEW_DOC, "youtube", "Telling versus showing");
   expect(await pillKeys(page)).toEqual(["source", "captured", "kind", "category", "length", "read"]);
