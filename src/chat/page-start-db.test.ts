@@ -194,7 +194,7 @@ describe("a start that hangs or is refused", () => {
   for (const loginUrl of [undefined, LOGIN_URL_HINT]) {
     test(`a 401 ${loginUrl ? "the page can sign in from: the expiry banner is the one instruction" : "without a sign-in address: the notice asks for a sign-in"}`, async () => {
       // It has just reloaded for this, so the banner is next.
-      const page = await openPage({ session: { [RELOAD_STAMP_KEY]: String(Date.now()) }, answer: (c) => (c.url === "/chat/me" ? Response.json({ error: "unauthorized", ...(loginUrl ? { loginUrl, provider: "entra" } : {}) }, { status: 401 }) : undefined) });
+      const page = await openPage({ session: { [RELOAD_STAMP_KEY]: String(Date.now()) }, answer: () => Response.json({ error: "unauthorized", ...(loginUrl ? { loginUrl, provider: "entra" } : {}) }, { status: 401 }) });
       const said = () => [
         ...(page.$("#chatStartNotice")!.hidden ? [] : [page.$("#chatStartNotice span")!.textContent!]),
         ...page.all("#authExpiredBanner").map((b) => b.textContent!),
