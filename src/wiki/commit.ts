@@ -22,8 +22,9 @@
  *    ever spawns are `rev-parse`, `symbolic-ref`, `branch`, `remote`, `status`,
  *    `diff`, `log`, `show`, `cat-file`, `ls-files`, `add -- <paths>`, `commit -- <paths>`, and
  *    `push`. No clean/checkout/restore/stash/reset, ever.
- *  - Commit only on the repo's DEFAULT branch — a feature-branch checkout is left
- *    for the later sweeper to pick up.
+ *  - Commit and push only on the repo's DEFAULT branch, looked at again before
+ *    every git call that stages, commits or pushes: a feature-branch checkout is
+ *    left for the later sweeper to pick up.
  *  - No commit while a merge, rebase, cherry-pick or conflict waits for a person
  *    (`conflictBlock`): staging would mark the conflict as resolved.
  *  - The COMMIT is awaited (local + fast — after this resolves the tree is clean).
@@ -332,7 +333,12 @@ export async function isDefaultBranch(top: string, branch: string | null): Promi
  *  so the sweeper can skip a feature-branch checkout (same rule the commit path
  *  applies — a non-default branch is left for a later sweep). */
 export async function onDefaultBranch(top: string): Promise<boolean> {
-  return isDefaultBranch(top, (await git(top, ["branch", "--show-current"])).stdout || null);
+  return isDefaultBranch(top, await currentBranch(top));
+}
+
+/** The branch checked out now; null on a detached HEAD. */
+async function currentBranch(top: string): Promise<string | null> {
+  return (await git(top, ["branch", "--show-current"])).stdout || null;
 }
 
 /**
@@ -400,26 +406,48 @@ export async function commitWikiChange(
   }
 }
 
+/** What one commit's git calls share: the default branch it began on, and the
+ *  waits they have left between them. */
+interface CommitRun {
+  branch: string | null;
+  waits: number;
+}
+
 /** Run git again while another process holds its lock, which is for well under a
- *  second. `waits` is what the commit's git calls have left between them, 250 ms
- *  each: a lock nobody will remove must not hold it up once per removed page.
+ *  second. `run.waits` counts 250 ms each: a lock nobody will remove must not hold
+ *  the commit up once per removed page.
  *
- *  The holder can be making a conflict (`git stash pop`, `merge`, `pull`), so the
- *  tree is looked at before every try; `block` says why git was not run. A
- *  conflict made in the moment between that look and git taking the lock is not
+ *  The holder can be making a conflict (`git stash pop`, `merge`, `pull`) or
+ *  switching branch, so the tree and then the branch are looked at before every
+ *  try; `stopped` is the commit's answer when git was not run. A conflict or a
+ *  switch in the milliseconds between that look and git taking the lock is not
  *  seen: git has no «stage only if nothing is unmerged». */
-async function gitWhenFree(top: string, args: string[], waits: { left: number }): Promise<GitResult & { block?: string }> {
-  for (;; waits.left--) {
+async function gitWhenFree(top: string, args: string[], run: CommitRun): Promise<GitResult & { stopped?: CommitWikiResult }> {
+  for (;; run.waits--) {
     const tree = await conflictBlock(top);
     // Not for a lock that turned old while we waited: the first check judged its age.
     const old = tree.kind === "blocked" && tree.staleLock;
-    if (tree.kind === "blocked" && !old) return { code: -1, stdout: "", stderr: tree.reason, block: tree.reason };
-    if (tree.kind !== "transient" || waits.left <= 0) {
+    if (tree.kind === "blocked" && !old) return { code: -1, stdout: "", stderr: "", stopped: held(top, tree.reason) };
+    if (tree.kind !== "transient" || run.waits <= 0) {
+      // After the lock: `git switch` moves HEAD only once it has let the lock go.
+      if ((await currentBranch(top)) !== run.branch) return { code: -1, stdout: "", stderr: "", stopped: offDefaultBranch(top) };
       const r = await git(top, args);
-      if (r.code === 0 || waits.left <= 0 || !/index\.lock|cannot lock ref/.test(r.stderr)) return r;
+      if (r.code === 0 || run.waits <= 0 || !/index\.lock|cannot lock ref/.test(r.stderr)) return r;
     }
     await Bun.sleep(250);
   }
+}
+
+/** The answers of a commit that stops for the state of the repository. What
+ *  `git add` staged before that stays in the index, for a conflict and a switched
+ *  branch alike. */
+function held(top: string, detail: string): CommitWikiResult {
+  log.warn("Wiki commit skipped in {top}: {reason}", { top, reason: detail });
+  return { committed: false, reason: "git-operation", detail };
+}
+function offDefaultBranch(top: string): CommitWikiResult {
+  log.warn("Wiki commit skipped — {top} is not on its default branch (a sweeper will pick up the write)", { top });
+  return { committed: false, reason: "not-default-branch" };
 }
 
 /**
@@ -435,22 +463,13 @@ async function commitInner(
   message: string,
   opts: { bodyLines?: string[]; deletions: Set<string> } = { deletions: new Set() },
 ): Promise<CommitWikiResult> {
-  const held = (detail: string): CommitWikiResult => {
-    log.warn("Wiki commit skipped in {top}: {reason}", { top, reason: detail });
-    return { committed: false, reason: "git-operation", detail };
-  };
   // Before anything is staged: `git add` marks a conflict as resolved, and after
   // a conflicted `git stash pop` the commit would even land. And before the
   // branch: a paused rebase stands on none, and it is what the person must end.
   const block = await conflictBlock(top);
-  if (block.kind === "blocked") return held(block.reason);
-  if (!(await onDefaultBranch(top))) {
-    log.warn(
-      "Wiki commit skipped — {top} is not on its default branch (a sweeper will pick up the write)",
-      { top },
-    );
-    return { committed: false, reason: "not-default-branch" };
-  }
+  if (block.kind === "blocked") return held(top, block.reason);
+  const branch = await currentBranch(top);
+  if (!(await isDefaultBranch(top, branch))) return offDefaultBranch(top);
 
   // Translate wiki-relative → repo-relative for staging. `git rev-parse` returns
   // a canonicalized toplevel (symlinks resolved — e.g. macOS /tmp → /private/tmp),
@@ -495,15 +514,15 @@ async function commitInner(
     return { committed: false, reason: "nothing-to-commit" };
   }
 
-  const waits = { left: 20 };
+  const run: CommitRun = { branch, waits: 20 };
 
   // Stage the present paths in ONE batch. A deletion is never in this set (see
   // above), so a staged rename/deletion in the wiki can't fail the pathspec and
   // abort the batch — the recurring-every-sweep bug this guards.
   const toAdd = repoRel.filter((r) => !repoRelDeletions.includes(r));
   if (toAdd.length > 0) {
-    const added = await gitWhenFree(top, ["add", "--", ...toAdd], waits);
-    if (added.block) return held(added.block);
+    const added = await gitWhenFree(top, ["add", "--", ...toAdd], run);
+    if (added.stopped) return added.stopped;
     if (added.code !== 0) {
       log.warn("Wiki commit: git add failed in {top}: {error}", { top, error: added.stderr });
       return { committed: false, reason: "error" };
@@ -515,8 +534,8 @@ async function commitInner(
   // (in HEAD, gone from the worktree, never `git rm`'d) stages here exactly as
   // before, keeping that path byte-identical.
   for (const del of repoRelDeletions) {
-    const addDel = await gitWhenFree(top, ["add", "--", del], waits);
-    if (addDel.block) return held(addDel.block);
+    const addDel = await gitWhenFree(top, ["add", "--", del], run);
+    if (addDel.stopped) return addDel.stopped;
     if (addDel.code !== 0) {
       log.debug("Wiki commit: '{path}' already staged as a deletion in {top} (tolerated)", {
         top,
@@ -542,8 +561,8 @@ async function commitInner(
   // of those paths (they were just `git add`ed, so new files are known to git).
   const bodyArgs =
     opts.bodyLines && opts.bodyLines.length > 0 ? ["-m", opts.bodyLines.join("\n")] : [];
-  const committed = await gitWhenFree(top, ["commit", "-m", message, ...bodyArgs, "--", ...repoRel], waits);
-  if (committed.block) return held(committed.block);
+  const committed = await gitWhenFree(top, ["commit", "-m", message, ...bodyArgs, "--", ...repoRel], run);
+  if (committed.stopped) return committed.stopped;
   if (committed.code !== 0) {
     log.warn("Wiki commit: git commit failed in {top}: {error}", { top, error: committed.stderr });
     return { committed: false, reason: "error" };
@@ -553,8 +572,9 @@ async function commitInner(
 }
 
 /**
- * Push the current branch to its upstream. Runs asynchronously (dispatched, not
- * awaited by the caller) and serialized behind any other commit on the same repo.
+ * Push the default branch, while it is checked out, to its upstream. Runs
+ * asynchronously (dispatched, not awaited by the caller) and serialized behind
+ * any other commit on the same repo.
  * Push only when a remote exists AND an upstream is configured; never create an
  * upstream. Every failure is a non-fatal warning.
  */
@@ -564,6 +584,13 @@ async function pushInner(top: string): Promise<void> {
   const upstream = await git(top, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]);
   if (upstream.code !== 0) {
     log.warn("Wiki commit: no upstream for the current branch in {top} — skipping push", { top });
+    return;
+  }
+  // `git push` sends whichever branch is checked out when it runs, and this runs
+  // after the commit: a branch switched to meanwhile is not muninn's to push. The
+  // commit goes with the next push from the default branch.
+  if (!(await onDefaultBranch(top))) {
+    log.warn("Wiki commit: {top} is not on its default branch any more — skipping push", { top });
     return;
   }
   // The ONE network verb on this path — timed, because it is dispatched

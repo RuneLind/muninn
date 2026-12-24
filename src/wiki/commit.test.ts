@@ -16,7 +16,7 @@ import {
   wikiGitBlock,
   __resetForTest,
 } from "./commit.ts";
-import { existsSync, renameSync } from "node:fs";
+import { existsSync, renameSync, writeFileSync } from "node:fs";
 import { isWikiWriteArtifact, WIKI_LOCK_BASENAME, WORK_MAP_EARLIER_TMP_PREFIX } from "./lockfile.ts";
 import { workMapTmpPath } from "./work-map/write.ts";
 import { testTempDir } from "../test/temp-dir.ts";
@@ -228,6 +228,43 @@ describe("commitWikiChange", () => {
     expect((await git(repo, ["rev-parse", "HEAD"])).out).toBe(head);
   });
 
+  // Someone's `git switch` holds the lock, and lets it go with another branch checked out.
+  test.each([
+    ["before anything is staged", "add", ["concepts/X.md"], ["side"], { committed: false, reason: "not-default-branch" }, " D data/wiki/concepts/Gone.md\n?? data/wiki/concepts/X.md"],
+    ["before a removed page is staged", "add", ["concepts/Gone.md"], ["side"], { committed: false, reason: "not-default-branch" }, " D data/wiki/concepts/Gone.md\n?? data/wiki/concepts/X.md"],
+    // The page stays staged, as it does for a conflict met here.
+    ["between staging and committing", "--cached", ["concepts/X.md"], ["side"], { committed: false, reason: "not-default-branch" }, " D data/wiki/concepts/Gone.md\nA  data/wiki/concepts/X.md"],
+    ["and back again", "add", ["concepts/X.md"], ["side", "main"], { committed: true }, " D data/wiki/concepts/Gone.md"],
+  ])("a branch switched while the commit waits for the lock: %s", async (_name, at, paths, branches, want, status) => {
+    const { repo, wikiDir } = await makeRepo(base);
+    await writeFile(path.join(wikiDir, "concepts", "Gone.md"), "x\n");
+    await git(repo, ["add", "data"]);
+    await git(repo, ["commit", "-qm", "page"]);
+    await git(repo, ["branch", "side"]);
+    await rm(path.join(wikiDir, "concepts", "Gone.md"));
+    await writeFile(path.join(wikiDir, "concepts", "X.md"), "# X\n");
+    const side = (await git(repo, ["rev-parse", "side"])).out;
+    const lock = path.join(repo, ".git", "index.lock");
+    if (at === "add") writeFileSync(lock, "");
+    const spy = beforeGit((args) => at !== "add" && args.includes(at), () => writeFileSync(lock, ""));
+    let waited = 0;
+    const sleep = spyOn(Bun, "sleep").mockImplementation((async () => {
+      const branch = branches[waited++];
+      if (branch) await git(repo, ["symbolic-ref", "HEAD", `refs/heads/${branch}`]);
+      if (waited >= branches.length) await rm(lock, { force: true });
+    }) as typeof Bun.sleep);
+    const result = await commitWikiChange(wikiDir, paths, "muninn's page", { push: false, deletions: paths.filter((p) => p.includes("Gone")) });
+    sleep.mockRestore();
+    spy.mockRestore();
+
+    expect((await git(repo, ["log", "side", "--format=%s"])).out).not.toContain("muninn's page");
+    expect((await git(repo, ["rev-parse", "side"])).out).toBe(side);
+    expect((await git(repo, ["rev-list", "--count", "side..main"])).out).toBe(want.committed ? "1" : "0");
+    expect(result).toEqual(want as typeof result);
+    expect((await runGit(repo, ["status", "--porcelain", "-uall"], { raw: true })).stdout.trimEnd()).toBe(status);
+    expect(waited).toBe(branches.length);
+  });
+
   test("a young index.lock is waited for, a stale one is reported", async () => {
     const { repo, wikiDir } = await makeRepo(base);
     const lock = path.join(repo, ".git", "index.lock");
@@ -358,6 +395,35 @@ describe("commitWikiChange", () => {
     await b.done;
     const remoteSubject = await git(bare, ["log", "-1", "--format=%s"]);
     expect(remoteSubject.out).toBe("[gardener] apply: concepts/Pushed.md");
+  });
+
+  test("a branch switched before the push is not pushed", async () => {
+    const { repo, wikiDir } = await makeRepo(base);
+    const bare = path.join(base, "remote.git");
+    await git(base, ["init", "--bare", "-b", "main", bare]);
+    await git(repo, ["remote", "add", "origin", bare]);
+    await git(repo, ["push", "-u", "origin", "main"]);
+    // Their own branch, one commit ahead of what they have pushed.
+    await git(repo, ["switch", "-q", "-c", "side"]);
+    await git(repo, ["push", "-u", "origin", "side"]);
+    await git(repo, ["commit", "-q", "--allow-empty", "-m", "not ready"]);
+    await git(repo, ["switch", "-q", "main"]);
+    const before = (await git(bare, ["for-each-ref"])).out;
+    await writeFile(path.join(wikiDir, "concepts", "P.md"), "# P\n");
+
+    const b = pushBarrier();
+    let switched = false;
+    const spy = beforeGit((args) => args.includes("remote"), () => {
+      switched = Bun.spawnSync(["git", "-C", repo, "switch", "-q", "side"]).exitCode === 0;
+    });
+    const result = await commitWikiChange(wikiDir, ["concepts/P.md"], "x", { onPushSettled: b.onPushSettled });
+    await b.done;
+    spy.mockRestore();
+
+    expect({ result, switched }).toEqual({ result: { committed: true }, switched: true });
+    expect((await git(bare, ["for-each-ref"])).out).toBe(before);
+    // The page waits on main for the next push from there.
+    expect((await git(repo, ["log", "origin/main..main", "--format=%s"])).out).toBe("x");
   });
 
   test("a foreign pre-staged file is NOT swept into the wiki commit", async () => {

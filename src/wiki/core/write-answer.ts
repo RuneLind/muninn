@@ -21,6 +21,9 @@ export interface CommitFields {
  *  the unfinished text too, so that line says what git waits for first. */
 export function uncommittedNote(data: CommitFields): string | null {
   if (data.uncommitted !== true) return null;
+  if (data.commitReason === "not-default-branch") {
+    return "The change is saved but not committed. The wiki's git repository is not on its default branch, and muninn commits only there. Commit the change once that branch is checked out again.";
+  }
   if (data.commitReason !== "git-operation") return "The change is saved, but the commit failed: commit it by hand.";
   const why = typeof data.commitDetail === "string" ? `: ${data.commitDetail}` : "";
   return `The change is saved but not committed. ${GIT_WAITS}${why}. Commit the change once that is done.`;

@@ -35,6 +35,7 @@ const SHIPPED = ["---", "title: Done already", "plan_status: shipped", "status_d
 interface Commits {
   warning: string | null;
   blocker: string | null;
+  gitBlock: string | null;
   commitResult: CommitWikiResult;
   calls: { root: string; paths: string[]; message: string }[];
 }
@@ -52,7 +53,7 @@ async function setup(opts: { jira?: boolean; prodClaim?: string[]; lineBehind?: 
   for (const p of (fx.report.find((r) => r.page === "plans/two-own-keys.mdx")!.prs as Record<string, unknown>[])) p.title = "TEST-101/TEST-102: both parts";
   const pick = (page: string, text: string) => ({ ...fx.report.find((r) => r.page === page)!, contentHash: contentHash(text) });
   const result = opts.result !== undefined ? opts.result : { ...fx, report: [pick("plans/line-says.mdx", LINE_SAYS), pick("plans/two-own-keys.mdx", TWO_KEYS)] };
-  const commits: Commits = { warning: null, blocker: null, commitResult: { committed: true } as CommitWikiResult, calls: [], ...opts.commits };
+  const commits: Commits = { warning: null, blocker: null, gitBlock: null, commitResult: { committed: true } as CommitWikiResult, calls: [], ...opts.commits };
   const registry = [{ name: "kode", root, source: "extra" } as WikiRegistryEntry];
   const deps: PlanStatusDeps = {
     now: () => NOW,
@@ -73,6 +74,7 @@ async function setup(opts: { jira?: boolean; prodClaim?: string[]; lineBehind?: 
     committer: {
       warning: async () => commits.warning,
       blocker: async () => commits.blocker,
+      gitBlock: async () => commits.gitBlock,
       commit: async (r, paths, message) => {
         commits.calls.push({ root: r, paths, message });
         return commits.commitResult;
@@ -343,7 +345,25 @@ describe("POST /api/wiki/plan-status: who commits, the series editor's rule", ()
   test("the self-commit refused while git waits for a person: the warning says for what, not «by hand»", async () => {
     const s = await setup({ commits: { warning: "no committer", blocker: null, commitResult: { committed: false, reason: "git-operation", detail: "unmerged paths (log.md)" } as CommitWikiResult } });
     expect((await s.post(ok)).body.warning).toBe(
-      "Saved. The change is saved but not committed. The wiki's git repository waits for a person: unmerged paths (log.md). Commit the change once that is done.",
+      "The change is saved but not committed. The wiki's git repository waits for a person: unmerged paths (log.md). Commit the change once that is done.",
+    );
+  });
+
+  test("a wiki this route never commits, while git waits for a person: the warning says for what, not «by hand»", async () => {
+    const waits = "The wiki's git repository waits for a person: unmerged paths (log.md)";
+    const s = await setup({ commits: { warning: "no committer", blocker: "the repo has a remote", gitBlock: waits } });
+    const res = await s.post(ok);
+    expect(res.body).toMatchObject({ written: true, warning: `The change is saved but not committed. ${waits}. Commit the change once that is done.` });
+    expect(s.commits.calls).toEqual([]);
+    // Someone commits the wiki later: nothing to tell.
+    const covered = await setup({ commits: { gitBlock: waits } });
+    expect((await covered.post(ok)).body.warning).toBeUndefined();
+  });
+
+  test("the self-commit skipped on another branch: the warning says so, not the code", async () => {
+    const s = await setup({ commits: { warning: "no committer", blocker: null, commitResult: { committed: false, reason: "not-default-branch" } } });
+    expect((await s.post(ok)).body.warning).toBe(
+      "The change is saved but not committed. The wiki's git repository is not on its default branch, and muninn commits only there. Commit the change once that branch is checked out again.",
     );
   });
 
@@ -357,7 +377,7 @@ describe("POST /api/wiki/plan-status: who commits, the series editor's rule", ()
   });
 
   test("a noop commits nothing and warns of nothing", async () => {
-    const s = await setup({ commits: { warning: "no committer", blocker: "the repo has a remote" } });
+    const s = await setup({ commits: { warning: "no committer", blocker: "the repo has a remote", gitBlock: "The wiki's git repository waits for a person: x" } });
     const res = await s.post({ ...ok, action: "set-status", status: "blocked" });
     expect(res.body.written).toBe(false);
     expect(res.body.warning).toBeUndefined();

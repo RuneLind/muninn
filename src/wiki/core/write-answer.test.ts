@@ -4,12 +4,14 @@ import { heldNote, lockedError, uncommittedNote } from "./write-answer.ts";
 
 const BY_HAND = "The change is saved, but the commit failed: commit it by hand.";
 const WAITS = "The change is saved but not committed. The wiki's git repository waits for a person";
+const OFF_DEFAULT =
+  "The change is saved but not committed. The wiki's git repository is not on its default branch, and muninn commits only there. Commit the change once that branch is checked out again.";
 
 // Every reason a commit can give, by type: a new one does not compile without a row here.
 const NOTES: Record<NonNullable<CommitWikiResult["reason"]>, string | null> = {
   "not-a-repo": null,
   "nothing-to-commit": null,
-  "not-default-branch": BY_HAND,
+  "not-default-branch": OFF_DEFAULT,
   error: BY_HAND,
   "git-operation": `${WAITS}. Commit the change once that is done.`,
 };
