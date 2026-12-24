@@ -8,8 +8,8 @@
  * harness installs happy-dom's globals over Bun's own for the life of the process,
  * so this runs in a `bun test` link of its own.
  */
-import { describe, expect, test } from "bun:test";
-import { act, calls, card, cards, CHECKS, h, inbox, json, note, open, pick, posts, REL, row, RUN, settle, stored, type, until, WIKI } from "./inbox-card-harness.ts";
+import { afterEach, describe, expect, test } from "bun:test";
+import { act, answerElsewhere, calls, card, cards, CHECKS, h, inbox, json, msg, note, open, pick, posts, REL, row, RUN, settle, stored, type, until, WIKI } from "./inbox-card-harness.ts";
 
 describe("the note goes with the recommendation", () => {
   test("a note is typed, «Take A (the recommendation)» is pressed: the stored answer holds the note", async () => {
@@ -245,6 +245,150 @@ describe("the reply to a sent answer moves focus only if the reader has not gone
     });
     document.removeEventListener("focusin", onFocus);
     expect(got).toEqual([]);
+    expect(document.activeElement === document.body).toBe(true);
+  });
+});
+
+describe("focus that waits on the «Your work» heading", () => {
+  const heading = () => card().querySelector<HTMLElement>(".wiki-wn-title")!;
+  const lane = () => card().querySelector<HTMLDetailsElement>('[data-wi-lane="close"]');
+  /** A press on the «close?» lane's heading: the click, then the browser's own toggle. happy-dom's `click()` does them the other way round. */
+  const fold = () => {
+    const d = lane()!;
+    d.querySelector("summary")!.dispatchEvent(new Event("click", { bubbles: true }));
+    d.open = !d.open;
+  };
+  const redraw = () => {
+    h.waits = !h.waits;
+    cards.refreshWorkCardFromListing();
+  };
+  let real: typeof HTMLElement.prototype.checkVisibility;
+  /** O1 is answered and moves to the «close?» lane, which the reader has shut: its row cannot take focus. */
+  async function park(): Promise<void> {
+    // happy-dom calls an element in a shut fold visible; a browser does not.
+    real = HTMLElement.prototype.checkVisibility;
+    HTMLElement.prototype.checkVisibility = function (this: HTMLElement) {
+      const fold = this.closest("details:not([open])");
+      return !fold || this === fold.querySelector(":scope > summary");
+    };
+    // Another answered card, so the lane is there to shut.
+    await answerElsewhere("O3", "A", "");
+    inbox.reloadInbox();
+    await until("the lane is there", () => !!lane());
+    if (lane()!.open) fold();
+    await open("O1");
+    act("O1", "take").click();
+    await until("O1 has moved", () => row("O1")?.closest("[data-wi-lane]")?.getAttribute("data-wi-lane") === "close");
+    await settle();
+    expect(document.activeElement === heading()).toBe(true);
+  }
+  afterEach(() => {
+    HTMLElement.prototype.checkVisibility = real;
+    // The lane's state outlives a test, by design.
+    if (lane()?.open === false) fold();
+    document.getElementById("elsewhere")?.remove();
+  });
+
+  test("while the heading has it, focus goes on to the row at the draw that shows it", async () => {
+    await park();
+    fold();
+    redraw();
+    expect(document.activeElement === row("O1")!.querySelector(".wiki-wi-row")).toBe(true);
+  });
+
+  test("the window lost focus and got it back: the heading still has it, and it goes on", async () => {
+    await park();
+    // The browser fires blur at the element and keeps it as the active one.
+    heading().dispatchEvent(new Event("blur"));
+    fold();
+    redraw();
+    expect(document.activeElement === row("O1")!.querySelector(".wiki-wi-row")).toBe(true);
+  });
+
+  test("a click where nothing takes focus: no later draw takes it back", async () => {
+    await park();
+    heading().blur();
+    for (const now of ["shut", "open"]) {
+      if (now === "open") fold();
+      redraw();
+      expect(document.activeElement === document.body, now).toBe(true);
+    }
+  });
+
+  test("the reader went to a field outside the card and left that too: nothing is pulled back", async () => {
+    await park();
+    const other = document.createElement("input");
+    other.id = "elsewhere";
+    document.body.append(other);
+    other.focus();
+    other.blur();
+    redraw();
+    expect(document.activeElement === document.body).toBe(true);
+  });
+
+  test("the card was built anew while focus waited on the old one: the new one does not take it", async () => {
+    await park();
+    // As the start view does it: a new element, and no blur a test may count on.
+    const old = card();
+    const next = document.createElement("div");
+    next.id = "wikiWorkCard";
+    heading().addEventListener("blur", (e) => e.stopImmediatePropagation(), true);
+    old.replaceWith(next);
+    cards.mountStartCards();
+    await settle();
+    expect(document.activeElement === document.body).toBe(true);
+  });
+
+  test("a reader who left and came back to the heading stays there", async () => {
+    await park();
+    heading().blur();
+    heading().focus();
+    fold();
+    redraw();
+    expect(document.activeElement === heading()).toBe(true);
+  });
+});
+
+describe("«Copy the link» on a card", () => {
+  /** A press as WebKit does it: the click does not focus the button. */
+  async function copy(meanwhile: () => void | Promise<void>, ok = true): Promise<void> {
+    const clip = navigator.clipboard;
+    let give!: () => void;
+    const held = new Promise<void>((yes, no) => (give = ok ? yes : () => no(new Error("refused"))));
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: () => held } });
+    try {
+      row("N1")!.querySelector<HTMLElement>(".wiki-wi-row")!.click();
+      (document.activeElement as HTMLElement).blur();
+      act("N1", "copy").click();
+      await meanwhile();
+      give();
+      await until("the row says it", () => msg("N1").startsWith(ok ? "Link copied" : "Couldn’t copy"));
+    } finally {
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: clip });
+    }
+  }
+
+  for (const ok of [true, false])
+    test(`focus ends on the button when the copy ${ok ? "worked" : "was refused"}`, async () => {
+      await copy(() => {}, ok);
+      expect(document.activeElement === act("N1", "copy")).toBe(true);
+    });
+
+  test("a draw between the press and the answer does not count as gone elsewhere", async () => {
+    await copy(() => cards.mountStartCards());
+    expect(document.activeElement === act("N1", "copy")).toBe(true);
+  });
+
+  test("the reader has gone on to a note before the answer: focus stays there", async () => {
+    await copy(async () => {
+      await open("O6");
+      note("O6").focus();
+    });
+    expect(document.activeElement === note("O6")).toBe(true);
+  });
+
+  test("the reader has clicked where nothing takes focus: focus is not pulled back", async () => {
+    await copy(() => (document.activeElement as HTMLElement).blur());
     expect(document.activeElement === document.body).toBe(true);
   });
 });

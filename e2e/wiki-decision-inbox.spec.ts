@@ -11,7 +11,8 @@
  *     and the row leaves «ask you» for «close?»; «take the default» answers with
  *     the recommendation and the note, and a repaint keeps the caret in the note,
  *     waits for a composition (´ then e) to end, and never takes focus from a
- *     note the reader has gone on to.
+ *     note the reader has gone on to. Focus that waits on the card's heading is not
+ *     taken back from a reader who left it, and «Copy the link» ends on its button.
  *  3. A card the reader already answered offers the page, not a form (the 409 race is a unit test).
  *  4. The section is legible in the Light and Dark themes.
  *  6. An opened card shows its choices as rows, rendered: no literal `**`.
@@ -273,6 +274,73 @@ test.describe.serial("the Decisions section", () => {
     await page.keyboard.type(" sentence");
     await expect(note).toHaveValue("Half a sentence");
   });
+
+  /** The control that has focus, or what stands in for none. */
+  const focused = (page: Page) => page.evaluate(() => {
+    const a = document.activeElement as HTMLElement | null;
+    return !a || a === document.body ? "nothing" : (a.getAttribute("data-wi-act") ?? a.id) || a.className;
+  });
+
+  test("an answered card goes to a shut lane: focus waits on the heading, and is not taken back once the reader has clicked elsewhere", async ({ page }) => {
+    // The answer is held back, and the inbox then says what a stored one makes it say: the next tests need O1 unanswered.
+    let answered = false;
+    await page.route("**/api/wiki/answers", async (route) => {
+      answered = true;
+      await route.fulfill({ status: 201, json: {} });
+    });
+    await page.route("**/api/wiki/decision-inbox?*", async (route) => {
+      const res = await route.fetch();
+      const body = (await res.json()) as { cards: { id: string; lane: string }[] };
+      if (answered) for (const c of body.cards) if (c.id === "O1") c.lane = "close";
+      await route.fulfill({ response: res, json: body });
+    });
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    await page.route("**/api/wiki/decision-triage/status*", async (route) => {
+      if (!answered) return route.fallback();
+      await held;
+      const body = (await (await route.fetch()).json()) as Record<string, unknown>;
+      // Changed, so that it draws the card again.
+      await route.fulfill({ json: { ...body, nights: [] } });
+    });
+    await openInbox(page, KODE);
+    await lane(page, "close").locator(":scope > summary").click();
+    await expect(lane(page, "close")).not.toHaveAttribute("open");
+    const o1 = row(page, "ask", "O1");
+    await o1.locator(".wiki-wi-row").click();
+    await o1.locator('[data-wi-choice="A"]').click();
+    await o1.locator('[data-wi-act="answer"]').click();
+    await expect(row(page, "close", "O1")).toHaveCount(1);
+    const heading = page.locator("#wikiWorkCard .wiki-wn-title");
+    await expect(heading).toBeFocused();
+    await page.locator("#wikiWorkInbox .wiki-wm-section-title").click();
+    await expect(heading).not.toBeFocused();
+    const at = await focused(page);
+    await heading.evaluate((t) => t.setAttribute("data-e2e-old", ""));
+    // The triage line's answer lands and draws the card again.
+    release();
+    await expect(page.locator("#wikiWorkCard [data-e2e-old]")).toHaveCount(0);
+    expect(await focused(page)).toBe(at);
+    await expect(heading).not.toBeFocused();
+  });
+
+  for (const gone of [false, true])
+    test(`«Copy the link» ${gone ? "leaves focus where the reader has gone on to" : "keeps focus on the button"}`, async ({ page }) => {
+      await page.addInitScript(() => {
+        const w = window as unknown as { giveCopy: () => void };
+        const held = new Promise<void>((r) => (w.giveCopy = r));
+        Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: () => held } });
+      });
+      await openInbox(page, KODE);
+      await lane(page, "pass").locator(":scope > summary").click();
+      const o3 = row(page, "pass", "O3");
+      await o3.locator(".wiki-wi-row").click();
+      await o3.locator('[data-wi-act="copy"]').click();
+      if (gone) await o3.locator(".wiki-wi-row").focus();
+      await page.evaluate(() => (window as unknown as { giveCopy: () => void }).giveCopy());
+      await expect(o3.locator(".wiki-wi-msg")).toHaveText("Link copied.");
+      await expect(o3.locator(gone ? ".wiki-wi-row" : '[data-wi-act="copy"]')).toBeFocused();
+    });
 
   test("an answer in place moves the row from «ask you» to «close?»", async ({ page }) => {
     await openInbox(page, KODE);

@@ -942,7 +942,7 @@ function saveLineHtml(q: QuizQuestionView, ui: QuizUi, w: QuizWords): string {
 
 function verdictHtml(q: QuizQuestionView, ui: QuizUi, w: QuizWords): string {
   const key = questionKey(q);
-  const comment = escTextarea(ui.comments[key]);
+  const comment = ui.comments[key];
   const label = `aria-label="${esc(w.commentLabel(ui.at + 1))}"`;
   if (q.fagDecides) {
     // D17: «usikker» with no pick; a pick shown takes its place.
@@ -950,7 +950,7 @@ function verdictHtml(q: QuizQuestionView, ui: QuizUi, w: QuizWords): string {
     return (
       `<div class="wiki-quiz-fb"><h3>${esc(w.fagCommentHead)}</h3>` +
       `<div class="row"><button type="button" data-quiz-verdict="usikker" aria-pressed="${unsure}">${esc(w.verdictLabels.usikker)}</button></div>` +
-      `<textarea data-quiz-comment ${label} placeholder="${esc(w.fagCommentPlaceholder)}">${comment}</textarea>` +
+      `<textarea data-quiz-comment ${label} placeholder="${esc(w.fagCommentPlaceholder)}">${escTextarea(comment)}</textarea>` +
       saveLineHtml(q, ui, w) +
       `</div>`
     );
@@ -962,7 +962,7 @@ function verdictHtml(q: QuizQuestionView, ui: QuizUi, w: QuizWords): string {
   ).join("");
   return (
     `<div class="wiki-quiz-fb"><h3>${esc(w.verdictHead)}</h3><div class="row">${buttons}</div>` +
-    `<textarea data-quiz-comment ${label} placeholder="${esc(w.commentPlaceholder)}">${comment}</textarea>` +
+    `<textarea data-quiz-comment ${label} placeholder="${esc(w.commentPlaceholder)}">${escTextarea(comment)}</textarea>` +
     saveLineHtml(q, ui, w) +
     `</div>`
   );

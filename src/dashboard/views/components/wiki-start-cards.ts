@@ -866,7 +866,8 @@ const whyObserved = new WeakSet<HTMLElement>();
 /** A card control to re-focus after a repaint, by what survives one. */
 type FocusKey = { sel: string } | { doneAt: number } | { why: string } | { link: string; nth: number } | { href: string; nth: number } | { heading: true };
 /** A control that could not take focus back (↻ disabled while running): focus
- *  waits on the card's heading, and the next paint tries the control again. */
+ *  waits on the card's heading, and the next paint tries the control again.
+ *  Only while the heading has it: a reader who left it is not taken back. */
 let pendingFocus: FocusKey | null = null;
 /** Marks an element focus waits on for something better. */
 const PARKED_ATTR = "data-wm-parked";
@@ -1141,6 +1142,10 @@ function resolveFocus(el: HTMLElement, key: FocusKey): void {
   if (t && wanted && t !== wanted && !wanted.closest(".wiki-wm-col")) {
     pendingFocus = key;
     t.setAttribute(PARKED_ATTR, "");
+    t.addEventListener("blur", () => {
+      // The window lost focus, not the heading: it is still the active element.
+      if (document.activeElement !== t) pendingFocus = null;
+    });
   }
 }
 
@@ -1285,9 +1290,8 @@ function paintWorkCard(override?: FocusKey, onlyIfChanged = false): void {
   paintWaiting = false;
   batchPaintDue = false;
   const active = document.activeElement as HTMLElement | null;
-  const lost = !active || active === document.body;
   const parked = !!active && active.hasAttribute(PARKED_ATTR) && el.contains(active);
-  const refocus = override ?? (parked ? pendingFocus : null) ?? focusedCardControl(el) ?? (lost ? pendingFocus : null);
+  const refocus = override ?? (parked ? pendingFocus : null) ?? focusedCardControl(el);
   pendingFocus = null;
   const caret = caretIn(el);
   el.innerHTML = html;

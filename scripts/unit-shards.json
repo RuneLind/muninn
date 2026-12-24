@@ -192,6 +192,7 @@
       "src/vimeo/media.test.ts",
       "src/test/temp-dir-guard.test.ts",
       "src/test/spawn-group.test.ts",
+      "src/test/textarea-guard.test.ts",
       "src/test/temp-dir.test.ts",
       "src/test/wiki-write-guard.test.ts",
       "src/test/logtape-reset-guard.test.ts"

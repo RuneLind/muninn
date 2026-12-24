@@ -690,6 +690,8 @@ export function handleInboxClick(target: Element, hrefFor: (rel: string) => stri
       }
       break;
     case "copy": {
+      // WebKit does not focus a button on a click, and `done` moves focus only from the button.
+      (act as HTMLElement).focus({ preventScroll: true });
       const url = new URL(hrefFor(c.relPath), location.href).href;
       const done = (ok: boolean) => {
         s.msg[k] = ok ? { text: "Link copied.", warn: false, page: false } : { text: `Couldn’t copy: ${url}`, warn: true, page: false };

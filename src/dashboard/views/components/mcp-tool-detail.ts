@@ -268,7 +268,7 @@ export function mcpToolDetailScript(): string {
           input = '<input type="number" data-field="' + esc(key) + '" data-type="number" value="' + esc(String(defaultVal)) + '" placeholder="' + esc(desc) + '">';
         } else if (type === 'array' || type === 'object') {
           var placeholder = type === 'array' ? '["item1", "item2"]' : '{"key": "value"}';
-          input = '<textarea data-field="' + esc(key) + '" data-type="' + esc(type) + '" placeholder="' + esc(placeholder) + '">' + (defaultVal ? esc(JSON.stringify(defaultVal, null, 2)) : '') + '</textarea>';
+          input = '<textarea data-field="' + esc(key) + '" data-type="' + esc(type) + '" placeholder="' + esc(placeholder) + '">' + escTextarea(defaultVal ? JSON.stringify(defaultVal, null, 2) : '') + '</textarea>';
         } else {
           input = '<input type="text" data-field="' + esc(key) + '" value="' + esc(String(defaultVal)) + '" placeholder="' + esc(desc) + '">';
         }

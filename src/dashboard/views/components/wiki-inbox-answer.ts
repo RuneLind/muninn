@@ -122,7 +122,7 @@ export function readLost(l: LostWrite, card: { answer?: { choice: string | null;
       const which = `${named(held.choice)}${held.choice !== null && held.choice === tries.at(-1)!.choice ? ", with another text" : ""}`;
       return { kind: "already", text: `${id} holds a different answer from you (${which}) than the one you sent: change it on the page.`, page: true };
     }
-    // A letter picked or sent after the answer that was saved.
+    // A letter picked or sent after the answer that was saved, unless it was picked already when that one was sent.
     const other = [picked, tries.at(-1)!.choice].find((x) => x && x !== held.choice && !same.some((t) => t.picked === x));
     return { kind: "answered", text: other ? `Your answer to ${id} was saved (${named(held.choice)}). ${named(other)} was not: change it on the page.` : `Your answer to ${id} was saved.`, page: !!other };
   }

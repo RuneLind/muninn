@@ -34,6 +34,7 @@ const PAGE = [
   "---\ntitle: Cards\n---\n",
   ...["O1", "O2", "O3", "O4", "O5", "O6"].map((id) => q(id, `**Which way for ${id}?**\n\n**Recommendation:** A`)),
   q("P1", `**Which tools?**\n\n${TABLE}\n\n- **A — Few:** cheap\n- **B — More:** faster\n\n**Recommendation: B.** It lasts.`),
+  '<Question id="N1" to="Someone Else (X999999)">\n\nFor someone else?\n\n</Question>\n',
 ].join("\n");
 const PLAN_PAGE = "---\ntitle: An open plan\nplan_status: in-flight\nstatus_date: 2026-12-01\n---\n\nBody.\n";
 

@@ -16,7 +16,7 @@
  * imports; nothing on it injects the standalone bundle.
  */
 
-import { escHtml as esc, escJsonScript } from "./escape.ts";
+import { escHtml as esc, escJsonScript, escTextarea } from "./escape.ts";
 import {
   SHARE_LANGS,
   SLACK_PASTE_MAX,
@@ -566,7 +566,7 @@ export function shareDialogHtml(state: ShareDialogState, slackHtml: string, now:
     (edited ? ' <span class="wiki-share-edited">· edited</span>' : "") +
     "</summary>" +
     `<textarea id="${SHARE_PROMPT_ID}" rows="10" spellcheck="false"` +
-    (state.running ? " disabled" : "") + ">" + esc(state.prompt) + "</textarea>" +
+    (state.running ? " disabled" : "") + ">" + escTextarea(state.prompt) + "</textarea>" +
     (edited
       ? `<button class="wiki-share-ghost wiki-share-reset" id="${SHARE_RESET_ID}">` +
         "Reset to preset</button>"
