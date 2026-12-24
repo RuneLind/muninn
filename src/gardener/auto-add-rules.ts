@@ -13,10 +13,14 @@ import { draftTitle } from "./apply.ts";
 
 const FIELDS = new Set(["type", "title", "aliases", "created", "updated", "tags", "url", "sources"]);
 const COMPONENTS = new Set(["Callout", "Verdict"]);
-/** The longest of 3,960 aliases on 1,133 live source pages is 109 (2026-12-23). */
+/** The longest of 5,160 aliases on 1,636 live source pages is 109 (2026-12-24). */
 export const ALIAS_MAX = 120;
-/** `scheme://`, `www.` or `host.tld/path`. A bare `Node.js` is a name. */
-const WEB_ADDRESS = /[a-z][a-z\d+.-]*:\/\/|\bwww\.|\b[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\/\S/i;
+const URL_START = /[a-z][a-z\d+.-]*:\/\/|\bwww\./i;
+/** `host.tld/path`, the whole host in lower case: `ASP.NET/Core` and `Socket.io/Express`
+ *  are names. Domains that are also file endings (`md`, `sh`, `rs`, `py`, `so`) are left
+ *  out, so `AGENTS.md/CLAUDE.md` is a name, and `docs.rs/x` without `https://` too. */
+const HOST_AND_PATH =
+  /(?<![\p{L}\d_.-])(?:[\p{Ll}\d-]+\.)+(?:com|org|net|edu|gov|info|io|ai|dev|app|co|me|tv|xyz|be|ly|gg|eu|uk|ie|no|se|dk|fi|de|fr|nl|ch|us|ca|au|nz|jp)\/\S/u;
 /** A model reply that took this long over midnight is still dated the day before. */
 const DRAFTING_MS = 60 * 60 * 1000;
 
@@ -36,7 +40,8 @@ export function unusualDraft(row: WikiProposal): string | null {
   if (created !== undefined && created !== todayOslo(row.createdAt) && created !== todayOslo(row.createdAt - DRAFTING_MS)) {
     return `Its created date (${short(String(created))}) is not the day it was drafted`;
   }
-  if (WEB_ADDRESS.test(draftTitle(row))) return "Its title holds a web address";
+  const title = draftTitle(row);
+  if (URL_START.test(title) || HOST_AND_PATH.test(title)) return "Its title holds a web address";
   const longest = Math.max(0, ...[fields.aliases ?? []].flat().map((a) => [...a].length));
   if (longest > ALIAS_MAX) return `One of its aliases is ${longest} characters long (at most ${ALIAS_MAX})`;
 

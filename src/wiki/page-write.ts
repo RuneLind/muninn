@@ -366,7 +366,9 @@ export async function writeWikiPage(
   /** Steps 2–5 themselves. Split out only so the two locks above read as a
    *  prologue; the body is unchanged from when it was the callback. */
   async function writeSection(): Promise<PageWriteOutcome> {
-    // Only a write that commits is refused: the commit would be, with the page already changed.
+    // Only for a write that asks for a commit, on any branch: during a conflict that commit
+    // is refused, with the page already changed. Another branch alone refuses nothing here:
+    // the page is written, and stays uncommitted.
     const gitBlock = opts.commit ? await wikiGitBlock(wikiDir) : null;
     if (gitBlock) return { outcome: "locked", reason: gitBlock, git: true };
     const current = await opts.readFile(absTarget);

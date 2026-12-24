@@ -67,6 +67,7 @@ import {
 import {
   applyWikiProposalGroup,
   settleWrittenGroupRows,
+  GroupGitWaitsError,
   GroupLeaseLostError,
   GroupLogWriteError,
   type GroupApplyResult,
@@ -3268,7 +3269,9 @@ export function registerWikiGardenerRoutes(
    *
    * It answers 200 `rejected` only when every live row it read reached
    * `applied` or `rejected` in this call (F35 R2); a lease lost anywhere after
-   * the claim answers 409 `conflict` naming what it settled and rejected.
+   * the claim answers 409 `conflict` naming what it settled and rejected. So
+   * does a written page while the wiki's git waits for a person, with
+   * `git: true`, the reason, and nothing written, settled or rejected.
    *
    * It carries BOTH read-only refusals, unlike its single-row sibling
    * (`proposals/:id/reject`, a DB status flip that mutates no wiki). A dismissal
@@ -3379,6 +3382,10 @@ export function registerWikiGardenerRoutes(
         // settled or rejected.
         log.error("Lint group {group}: the Dismiss lost its lease", { group: groupKey });
         return await conflict("this Dismiss lost the group's lease; another Accept or Dismiss may hold the group", { rejected: 0 });
+      }
+      if (err instanceof GroupGitWaitsError) {
+        log.warn("Lint group {group}: the Dismiss was refused: {reason}", { group: groupKey, reason });
+        return await conflict(reason, { rejected: 0, git: true });
       }
       log.error("Lint group {group} Dismiss failed: {error}", { group: groupKey, error: reason });
       return c.json(

@@ -25,7 +25,8 @@ import {
 } from "../db/wiki-proposals.ts";
 import { getLog } from "../logging.ts";
 import { docIdFromUrl, normalizeUrl } from "../wiki/ingest-backlog.ts";
-import { getWikiIndex, parseFrontmatter, wikiPageStem, type WikiIndex } from "../wiki/store.ts";
+import { normalizeRelPath } from "../wiki/rel-path.ts";
+import { getWikiIndex, parseFrontmatter, wikilinkPathKeys, wikiPageStem, type WikiIndex } from "../wiki/store.ts";
 import { draftTitle } from "./apply.ts";
 import { unusualDraft } from "./auto-add-rules.ts";
 import { runApproval, type ApprovalDeps } from "./approve.ts";
@@ -209,13 +210,14 @@ async function holdReason(bot: BotConfig, row: WikiProposal, deps: AutoAddDeps):
 }
 
 /** A page with a link that leads nowhere today and would lead to the new page. */
-async function pageWaitingFor(row: WikiProposal, wikiDir: string, index: WikiIndex): Promise<string | null> {
+export async function pageWaitingFor(row: WikiProposal, wikiDir: string, index: WikiIndex): Promise<string | null> {
   const target = row.targetPath;
   const aliases = [parseFrontmatter(row.draft).aliases ?? []].flat();
   // As the wiki's index would register and look them up.
   const key = (name: string) => name.trim().toLowerCase();
-  const names = new Set([draftTitle(row), wikiPageStem(target), ...aliases, target, target.replace(/\.mdx?$/, "")].map(key));
-  const resolve = (name: string) => index.resolve(name)?.relPath ?? (names.has(key(name)) ? target : undefined);
+  const names = new Set([draftTitle(row), wikiPageStem(target), ...aliases].map(key));
+  const isNew = (name: string) => names.has(key(name)) || wikilinkPathKeys(name).includes(normalizeRelPath(target));
+  const resolve = (name: string) => index.resolve(name)?.relPath ?? (isNew(name) ? target : undefined);
   const pages = [...index.pages, ...(index.shadowed ?? [])].map((p) => p.relPath).filter((p) => /\.mdx?$/.test(p) && p !== "log.md");
   for (const relPath of pages) {
     const text = await Bun.file(path.join(wikiDir, relPath)).text().catch(() => "");

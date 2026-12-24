@@ -493,6 +493,10 @@ export class GroupLogWriteError extends Error {
   }
 }
 
+/** The wiki's git waits for a person, so the group's written pages are neither
+ *  logged nor settled. The message is {@link ApplyDeps.gitBlock}'s reason. */
+export class GroupGitWaitsError extends Error {}
+
 async function assertLeaseHeld(leaseHeld: (() => Promise<boolean>) | undefined, groupKey: string): Promise<void> {
   if (leaseHeld && !(await leaseHeld())) throw new GroupLeaseLostError(groupKey);
 }
@@ -694,6 +698,10 @@ export async function applyWikiProposalGroup(
  * fenced CAS found the lease gone) leaves its row out of the answer; the
  * logged pages are committed all the same, and the caller, finding a row
  * neither settled nor rejected, answers the loss. Returns the rows it settled.
+ *
+ * Throws {@link GroupGitWaitsError}, with nothing written or settled, when a
+ * page carries its draft while git waits for a person: what is on disk then may
+ * not last. With no such page there is nothing to do, and it answers `[]`.
  */
 export async function settleWrittenGroupRows(
   rows: readonly WikiProposal[],
@@ -713,6 +721,8 @@ export async function settleWrittenGroupRows(
         const current = await deps.readFile(path.join(deps.wikiDir, row.targetPath));
         if (current !== null && current === row.draft) carried.push(row);
       }
+      const git = carried.length > 0 ? await gitRefusal(deps) : null;
+      if (git) throw new GroupGitWaitsError(git.reason);
       const recovered = carried.filter((r) => recoverable.has(r.targetPath));
       if (recovered.length > 0) {
         await logGroupPages(recovered, deps, opts.leaseHeld, groupKey);

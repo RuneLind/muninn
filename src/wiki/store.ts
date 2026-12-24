@@ -1874,6 +1874,15 @@ export function resolveMarkdownTargets(fromRelPath: string, targets: string[]): 
   return out;
 }
 
+/** The {@link normalizeRelPath} keys a path-form wikilink is looked up under, in
+ *  order: from the wiki root, with `.md` before `.mdx` when it names no ending.
+ *  None for a link without a `/`, which is a name. */
+export function wikilinkPathKeys(target: string): string[] {
+  const t = target.trim().toLowerCase();
+  if (!t.includes("/")) return [];
+  return (isMarkdownWikiPath(t) ? [t] : [`${t}.md`, `${t}.mdx`]).map(normalizeRelPath);
+}
+
 /**
  * The body content after the frontmatter fence — `splitFrontmatter`'s other half,
  * so it SHARES `parseFrontmatter`'s fence detection rather than mirroring it: a
@@ -4416,20 +4425,10 @@ export async function buildWikiIndex(
     const direct = byKey.get(t);
     if (direct) return direct;
     // Path-form wikilinks ([[concepts/trygdeavgift]], melosys-kode-wiki style)
-    // resolve root-relative — stems only match byKey above. An explicit `.md`/
-    // `.mdx` extension is used as-is; a bare path implies `.md` first, then a
-    // native `.mdx` page (so [[blogs/src/foo]] finds foo.mdx).
-    if (t.includes("/")) {
-      // NB `t` is already lowercased above, so calling the shared predicate here is
-      // a NAMING change, not a behaviour change (it was `t.endsWith(".md") ||
-      // t.endsWith(".mdx")` inline). Worth stating: neither this call nor the
-      // linter's reaches the predicate's case fold — the discovery glob below is
-      // case-sensitive, so no page in the index carries an uppercase extension.
-      if (isMarkdownWikiPath(t)) return byRelPath.get(normalizeRelPath(t));
-      return (
-        byRelPath.get(normalizeRelPath(`${t}.md`)) ??
-        byRelPath.get(normalizeRelPath(`${t}.mdx`))
-      );
+    // resolve root-relative — stems only match byKey above.
+    for (const key of wikilinkPathKeys(t)) {
+      const page = byRelPath.get(key);
+      if (page) return page;
     }
     return undefined;
   };

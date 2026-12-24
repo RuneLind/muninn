@@ -26,11 +26,11 @@ Writing to a wiki:
 - A file `writeWikiPage` cannot carry (its path confinement admits `.md`/`.mdx` only) repeats the guard and the per-wiki queue rather than routing around them: `plans/queue.yaml` the sha256 CAS too, `.work-map.json` the file lock.
 - Every programmatic writer passes `refresh: true` to `getWikiIndex` after it lands.
 - A burst of metadata writes uses no-log mode (`logKind: null`): one log line each would bury `log.md`, and each reindex would re-embed a page whose prose never moved.
-- Name a new `PageWriteOutcome` variant in every route that maps it: most fall through to success, reporting a write that never was.
-- At a 409 the body's `locked` flag decides, never the status: `locked` is a retry, a stale page is a reload.
+- Name a new `PageWriteOutcome` variant in every route that maps it: most fall through to success.
+- At a 409 the body's `locked` flag decides, never the status: `locked` shows the server's sentence, a stale page is a reload.
 - muninn never writes the four provenance keys (`sessions:`, `sessions_backfilled:`, `jira:`, `prs:`). Their one line-upsert lives in claude-usage, and the Stamp route shells out to its CLI rather than growing a second writer: two writers of one frontmatter line lose each other's appends.
 - A new non-provenance frontmatter writer uses `setFrontmatterScalar` (`src/plans/frontmatter.ts`); the plan writers beside it keep their anchors.
-- A per-write commit stages exactly the touched files; its failures warn, never block the write. While git waits for a person (`wikiGitBlock`) nothing is written. Sync stages what its quiet period and denylist pass (`decideStaging`), `wiki-committer` the whole dirty set; both report by card or alert. All three commit on the default branch only and never run clean, checkout, restore or reset.
+- A per-write commit stages exactly the touched files; its failures warn, never block the write. While git waits for a person (`wikiGitBlock`) a page write that commits is refused. Sync stages what its quiet period and denylist pass (`decideStaging`), `wiki-committer` the whole dirty set; both report by card or alert. All three commit on the default branch only and never run clean, checkout, restore or reset.
 - Every wiki `git status` prefixes `STATUS_READONLY_ARGS` (`--no-optional-locks`) and lists with `--porcelain -z -uall`: a plain status takes `.git/index.lock` from an unlocked read path, and the sync loop's `git add` then exits 128.
 - Only a stale-fix commit may carry a `[stale-check] ` subject (`STALE_CHECK_COMMIT_PREFIX`): the commit becomes invisible to `gitTouchedMs` and the changed-page rule, so a hand edit under it is hidden.
 - A spawned Bun child passes `--no-env-file` and an allowlisted env: without the flag Bun reloads muninn's `.env` from its working directory, and every secret the allowlist left out comes back.

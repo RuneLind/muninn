@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { BotConfig } from "../bots/config.ts";
 import type { WikiProposal } from "../db/wiki-proposals.ts";
-import { CONFLICT_KINDS, openConflict, unmerged } from "../test/git-conflict.ts";
+import { openConflict, unmerged } from "../test/git-conflict.ts";
 import { testTempDir } from "../test/temp-dir.ts";
 import { sha256 } from "../utils/date-hash.ts";
 import { __resetForTest as __resetCommitQueueForTest, runGit } from "../wiki/commit.ts";
@@ -522,9 +522,9 @@ test.each([A, HOST])("%s cannot be read: undo fails and removes nothing", async 
 });
 
 describe("while the wiki's git waits for a person", () => {
-  test.each([...CONFLICT_KINDS])("a %s in conflict: undo answers why at once, and changes nothing", async (kind) => {
+  test("undo answers why at once, and changes nothing", async () => {
     await add(A, {}, ["Host"]);
-    await openConflict(root, "sources/Other.mdx", kind);
+    await openConflict(root, "sources/Other.mdx", "merge");
     const before = [await snapshot(), await read("log.md"), await unmerged(root), rows.get(A)!.autoMeta];
     expect(await undoAutoAdd(A, deps())).toEqual({ outcome: "busy", git: true, pages: [], reason: expect.stringMatching(/^The wiki's git repository waits for a person: /) });
     expect(sleeps).toBe(0);

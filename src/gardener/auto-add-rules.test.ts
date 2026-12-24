@@ -24,7 +24,6 @@ describe("an unusual draft waits for a click", () => {
     ["a later created date", page("created: 2026-12-21\n"), "Its created date (2026-12-21) is not the day it was drafted"],
     ["a created value that is no date", page("created: soon\n"), "Its created date (soon) is not the day it was drafted"],
     ["an alias over the limit", page(`aliases: [ok, ${"a".repeat(121)}]\n`), "One of its aliases is 121 characters long (at most 120)"],
-    ...["Read https://example.org now", "Read www.example.org", "Read example.org/page"].map((t) => [`the title «${t}»`, page("", "", t), "Its title holds a web address"]),
   ])("%s", (_name, draft, want) => expect(reason(draft!)).toBe(want!));
 
   test("a component before or after a recorded fact-check still counts", () => {
@@ -34,6 +33,20 @@ describe("an unusual draft waits for a click", () => {
   });
 });
 
+describe("a title that holds a web address waits, one that holds a name does not", () => {
+  const held = (title: string) => reason(page("", "", title)) === "Its title holds a web address";
+  test.each([
+    "Read https://example.org now", "Read HTTPS://EXAMPLE.ORG", "obsidian://open", "Read www.example.org", "WWW.Example.org",
+    "github.com/owner/repo", "Read example.org/page", "example.co.uk/path", "docs.my-site.example.dev/a", "(example.com/x)", "see/example.com/x",
+    "example.ai/x", "example.io/x", "blåbær.no/sti", "https://docs.rs/x", "www.example.sh/x",
+  ])("held: %s", (title) => expect(held(title)).toBe(true));
+  test.each([
+    "AGENTS.md/CLAUDE.md", "agents.md/claude.md", "Node.js/Express", "node.js/express", "ASP.NET/Core", "Socket.io/Express", "Example.com/Example.org",
+    "install.sh/setup.sh", "main.rs/lib.rs", "app.py/test.py", "libx.so/libx.a", "and.or/both", "v2.0/3", "Node.js, CI/CD and v2.0/3",
+    "example.com", "example.com/", "example.com / x", "example.community/x", "Kåre.no/x", "example.com.md/x",
+  ])("not held: %s", (title) => expect(held(title)).toBe(false));
+});
+
 describe("a normal draft does not", () => {
   test.each([
     ["every field", page("aliases: [Node.js, B]\ncreated: 2026-12-20\nupdated: 2026-12-20\ntags: [ai]\nurl: https://example.com/a\nsources: [https://example.com/a]\n")],
@@ -41,7 +54,6 @@ describe("a normal draft does not", () => {
     ["an alias at the limit", page(`aliases: ["${"å".repeat(ALIAS_MAX)}"]\n`)],
     ["the components source pages use", page("", '\n<Callout type="note" title="T">\n\ntext\n\n</Callout>\n\nIs it so? <Verdict v="true">yes</Verdict>\n')],
     ["tags in code", page("", '\n`<Fold>` and `<Pill>x</Pill>`\n\n```\n<Fold title="x">\n\ntext\n\n</Fold>\n```\n')],
-    ["a name with a dot, a slash or a version in the title", page("", "", "Node.js, CI/CD and v2.0/3")],
   ])("%s", (_name, draft) => expect(reason(draft)).toBeNull());
 
   test("the fact-check muninn appended may use any component", () => {

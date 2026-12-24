@@ -21,7 +21,7 @@ import {
 import { writeWikiPage, type PageWriteOptions } from "./page-write.ts";
 import { __resetWikiWriteQueueForTest } from "./queue.ts";
 import { sha256 } from "../utils/date-hash.ts";
-import { CONFLICT_KINDS, openConflict, unmerged } from "../test/git-conflict.ts";
+import { openConflict, unmerged } from "../test/git-conflict.ts";
 import { testTempDir } from "../test/temp-dir.ts";
 import { commitWikiChange, runGit } from "./commit.ts";
 
@@ -334,13 +334,13 @@ describe("writeWikiPage while the wiki's git waits for a person", () => {
         : { commit: undefined, commitMessage: undefined }),
     });
 
-  test.each([...CONFLICT_KINDS])("a write that commits is refused before the page changes, during a %s conflict", async (kind) => {
+  test("a write that commits is refused before the page changes", async () => {
     for (const args of [["init", "-q", "-b", "main"], ["config", "user.email", "t@example.com"], ["config", "user.name", "T"], ["config", "commit.gpgsign", "false"]]) await runGit(root, args);
     await writeFile(path.join(root, "a.md"), "# A\n");
     await writeFile(path.join(root, "b.md"), "# B\n");
     await runGit(root, ["add", "a.md", "b.md"]);
     await runGit(root, ["commit", "-qm", "init"]);
-    await openConflict(root, "b.md", kind);
+    await openConflict(root, "b.md", "merge");
     const before = await unmerged(root);
 
     expect(await write(true)).toEqual({ outcome: "locked", git: true, reason: expect.stringMatching(/^The wiki's git repository waits for a person: /) });

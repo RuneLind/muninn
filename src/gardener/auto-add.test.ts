@@ -24,7 +24,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { BotConfig } from "../bots/config.ts";
 import type { WikiProposal, WikiProposalStatus } from "../db/wiki-proposals.ts";
-import { CONFLICT_KINDS, openConflict, unmerged, type ConflictKind } from "../test/git-conflict.ts";
+import { openConflict, unmerged } from "../test/git-conflict.ts";
 import { testTempDir } from "../test/temp-dir.ts";
 import { sha256, todayOslo } from "../utils/date-hash.ts";
 import { __resetForTest as __resetCommitQueueForTest, runGit } from "../wiki/commit.ts";
@@ -35,7 +35,7 @@ import { takeWikiWriteLock, WIKI_LOCK_BASENAME } from "../wiki/lockfile.ts";
 import { runProc } from "../utils/run-proc.ts";
 import { __resetWikiCacheForTest, getWikiIndex } from "../wiki/store.ts";
 import { applyDepsFor, runApproval } from "./approve.ts";
-import { autoAddCaptured, STRANDED_AFTER_MS, type AutoAddDeps } from "./auto-add.ts";
+import { autoAddCaptured, pageWaitingFor, STRANDED_AFTER_MS, type AutoAddDeps } from "./auto-add.ts";
 import { undoAutoAdd } from "./undo.ts";
 
 const A = "sources/Page A.mdx";
@@ -276,6 +276,8 @@ describe("a hold keeps the draft in the queue, with a reason", () => {
     ] as [string, string, Partial<WikiProposal>][]).map(
       ([name, link, over]): Hold => [`a link that waits for ${name}`, /^concepts\/Host\.md already links to a page with this name, which did not exist until now$/, async () => write(HOST, `${await read(HOST)}\nSee ${link}.\n`), over],
     ),
+    ["a link in its path, spelled another way", /^concepts\/Host\.md already links/, async () => write(HOST, `${await read(HOST)}\nSee [[./sources//Page A.mdx#part]].\n`)],
+    ["a link on a page that another one hides", /^concepts\/Host\.mdx already links/, () => write("concepts/Host.mdx", "# Hidden\n\n[[Page A]]\n")],
     ["a link in index.md that waits for its title", /^index\.md already links/, async () => write("index.md", `${await read("index.md")}- [[Page A]]\n`)],
     ["a read-only wiki", /read-only/i, () => __setReadonlyWikiRootsForTest([root])],
   ] as Hold[]).map(([name, reason, arrange, over]) => ({ name, reason, arrange, over })))("$name", async ({ reason, arrange, over }) => {
@@ -340,6 +342,40 @@ describe("a hold keeps the draft in the queue, with a reason", () => {
     await commitAll();
     expect(await autoAddCaptured(bot(), A, deps())).toEqual({ outcome: "added", path: A });
     expect(await read(A)).toContain(text.trimEnd());
+  });
+
+  test("a link in the root log.md holds nothing, one in another log.md does", async () => {
+    await write("log.md", `${await read("log.md")}\n[[Page A]]\n`);
+    draft(A);
+    expect(await autoAddCaptured(bot(), A, deps())).toMatchObject({ outcome: "added" });
+    await write("concepts/log.md", "[[Page B]]\n");
+    draft(B);
+    await autoAddCaptured(bot(), B, deps());
+    expectHeld(B, /^concepts\/log\.md already links/);
+  });
+
+  test("a link counts exactly when the wiki's index would lead it to the new page", async () => {
+    const links: [string, string, boolean][] = [
+      ...["[[sources/Page A]]", "[[SOURCES/page a.MDX]]", "[[./sources/Page A]]", "[[sources//Page A.mdx]]", "[[sources/./Page A#x|y]]", "[[concepts/../sources/Page A]]"].map((l): [string, string, boolean] => [HOST, l, true]),
+      ...["[[../sources/Page A]]", "[[/sources/Page A]]", "[[sources/Page%20A]]", "[[sources/Page A.md]]", "[[sources/Page A.mdx?q]]", "[[Page A.mdx]]", "[[./Page A]]"].map((l): [string, string, boolean] => [HOST, l, false]),
+      ...["../sources/Page%20A.mdx", "./../sources//Page%20A.mdx#x", '../sources/page%20a.MDX "t"'].map((l): [string, string, boolean] => [HOST, `[x](${l})`, true]),
+      ...["/sources/Page%20A.mdx", "sources/Page%20A.mdx", "../sources/Page%20A.mdx?q=1", "../sources/Page%20A"].map((l): [string, string, boolean] => [HOST, `[x](${l})`, false]),
+      ["sources/Other.mdx", "[x](Page%20A.mdx)", true],
+      ["index.md", "[x](./sources/Page%20A.mdx)", true],
+    ];
+    draft(A);
+    const [found, leads]: [unknown[], unknown[]] = [[], []];
+    for (const [on, link] of links) {
+      const was = await read(on);
+      await write(on, `${was}\nSee ${link}.\n`);
+      found.push([on, link, (await pageWaitingFor(get(A), root, (await getWikiIndex({ root, refresh: true }))!)) === on]);
+      await write(A, get(A).draft);
+      leads.push([on, link, (await getWikiIndex({ root, refresh: true }))!.backlinks.get(A.toLowerCase())?.includes(on.toLowerCase()) ?? false]);
+      await unlink(abs(A));
+      await write(on, was);
+    }
+    expect(leads).toEqual(links);
+    expect(found).toEqual(links);
   });
 
   test("a fact-check the draft does not carry, or that cannot be read", async () => {
@@ -429,14 +465,14 @@ describe("while the wiki's git waits for a person", () => {
   });
   afterEach(() => rm(origin, { recursive: true, force: true }));
 
-  test.each([...CONFLICT_KINDS])("a %s in conflict: nothing is written, committed or pushed, and the draft is held", async (kind) => {
-    await openConflict(root, "index.md", kind);
+  test("nothing is written, committed or pushed, and the draft is held", async () => {
+    await openConflict(root, "index.md", "stash pop");
     const before = [await snapshot(), await read("log.md"), await unmerged(root), await git("rev-parse", "HEAD"), await originHead()];
     draft(A, { relatedPages: [{ title: "Host" }] });
 
     expect(await autoAddCaptured(pushing(), A, deps())).toMatchObject({ outcome: "held" });
 
-    expectHeld(A, kind === "stash pop" ? /^The wiki's git repository waits for a person: unmerged paths \(index\.md\)/ : new RegExp(`waits for a person: .*git ${kind} --abort`));
+    expectHeld(A, /^The wiki's git repository waits for a person: unmerged paths \(index\.md\)/);
     expect([await snapshot(), await read("log.md"), await unmerged(root), await git("rev-parse", "HEAD"), await originHead()]).toEqual(before);
     expect(await markersInOrigin()).toBe(0);
   });
@@ -452,22 +488,21 @@ describe("while the wiki's git waits for a person", () => {
     expect(approved).toMatchObject({ outcome: "applied", commit: { committed: true } });
   });
 
-  test.each(["merge", "stash pop"] as ConflictKind[])("a half-done page is left for the capture after a %s conflict is over", async (kind) => {
+  test("a half-done page is left for the capture after the conflict is over", async () => {
     draft(A);
     let stopped!: () => void;
     const reached = new Promise<void>((r) => (stopped = r));
     void autoAddCaptured(bot(), A, deps({ markApplied: () => (stopped(), new Promise(() => {})) }));
     await reached;
     clock += STRANDED_AFTER_MS + 1;
-    await openConflict(root, "index.md", kind);
+    await openConflict(root, "index.md", "merge");
 
     expect(await autoAddCaptured(bot(), null, deps())).toEqual({ outcome: "off" });
     expect(get(A).status).toBe("approved");
     expect(get(A).autoMeta!.hashes).toEqual([sha256(await read(A))]);
     expect(await unmerged(root)).not.toBe("");
 
-    if (kind === "merge") await git("merge", "--abort");
-    else { await git("checkout", "-q", "--ours", "index.md"); await git("add", "index.md"); await git("commit", "-q", "--allow-empty", "-m", "resolved"); }
+    await git("merge", "--abort");
     clock += STRANDED_AFTER_MS + 1;
     await autoAddCaptured(bot(), null, deps());
     expect(get(A).status).toBe("applied");

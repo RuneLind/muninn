@@ -49,6 +49,7 @@ import {
 import { computeWatcherNextRun } from "../agents-overview.ts";
 import type { Watcher } from "../../types.ts";
 import { SUMMARY_SOURCES } from "../../summaries/sources.ts";
+import { openConflict } from "../../test/git-conflict.ts";
 import { testTempDir } from "../../test/temp-dir.ts";
 import { linkingBuckets } from "../../wiki/stale.ts";
 import { __setStaleVerdictStoreForTest, changedHashOf, memoryStaleVerdictStore, passageVerdictKey } from "../../wiki/stale-confirm.ts";
@@ -3802,6 +3803,52 @@ describe("lint proposals — seeding and the group verbs", () => {
       const next = await fresh(store).request(ACCEPT, JSON_POST);
       expect(await next.json()).toMatchObject({ outcome: "applied", recovered: [PAGE_A], applied: [PAGE_B] });
       expect([await entries(PAGE_A), await commits(PAGE_A)]).toEqual([1, 1]);
+    });
+
+    /** PAGE_A as a dead Accept left it, in a wiki whose git waits for a person. */
+    async function conflictedWiki() {
+      await Bun.write(path.join(root, "aside.md"), "# Aside\n");
+      const [r1, r2] = await gitWiki();
+      await openConflict(root, "aside.md", "merge");
+      return { rows: [{ ...(r1 as object), status: "approved" }, r2], draftA: (r1 as { draft: string }).draft };
+    }
+
+    test.each(["uncommitted", "committed"])("D10 git waits for a person, a page is written (%s): Dismiss says why, and writes and settles nothing; after it, the next one does", async (how) => {
+      const { rows, draftA } = await conflictedWiki();
+      const store = groupStore(rows);
+      if (how === "committed") {
+        await g("merge", "--abort");
+        await Bun.write(path.join(root, PAGE_A), draftA);
+        await g("commit", "-qam", "by hand");
+        await g("merge", "side");
+      } else await Bun.write(path.join(root, PAGE_A), draftA);
+      const before = [await Bun.file(logPath()).text(), (await g("status", "--porcelain")).stdout, (await g("rev-parse", "HEAD")).stdout];
+      expect(before[1]).toContain("UU aside.md");
+      registerWikiGardenerRoutes(app, deps(store.deps));
+      const res = await app.request(DISMISS, JSON_POST);
+      expect({ status: res.status, body: await res.json() }).toMatchObject({
+        status: 409,
+        body: { outcome: "conflict", git: true, rejected: 0, error: expect.stringMatching(/^The wiki's git repository waits for a person: .*git merge --abort/) },
+      });
+      expect(statusesOf(store)).toEqual(["approved", "draft"]);
+      expect([await Bun.file(logPath()).text(), (await g("status", "--porcelain")).stdout, (await g("rev-parse", "HEAD")).stdout]).toEqual(before);
+
+      expect((await g("merge", "--abort")).code).toBe(0);
+      const next = await fresh(store).request(DISMISS, JSON_POST);
+      expect(await next.json()).toEqual({ outcome: "rejected", rejected: 1, alreadyWritten: [PAGE_A] });
+      expect(statusesOf(store)).toEqual(["applied", "rejected"]);
+      expect(await entries(PAGE_A)).toBe(how === "committed" ? 0 : 1);
+      expect(await clean()).toBe(true);
+    });
+
+    test("D11 git waits for a person, no page is written: Dismiss works as before and touches no file", async () => {
+      const store = groupStore((await conflictedWiki()).rows);
+      const before = [await Bun.file(logPath()).text(), (await g("status", "--porcelain")).stdout];
+      registerWikiGardenerRoutes(app, deps(store.deps));
+      const res = await app.request(DISMISS, JSON_POST);
+      expect({ status: res.status, body: await res.json() }).toEqual({ status: 200, body: { outcome: "rejected", rejected: 2 } });
+      expect(statusesOf(store)).toEqual(["rejected", "rejected"]);
+      expect([await Bun.file(logPath()).text(), (await g("status", "--porcelain")).stdout]).toEqual(before);
     });
 
     test("D7 lease gone after the log entry, before the settle CAS: logged and committed once, nothing settled, 409; the next Dismiss settles without logging again", async () => {

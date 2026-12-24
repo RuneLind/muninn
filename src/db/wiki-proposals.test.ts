@@ -2,6 +2,7 @@ import { test, expect, describe, beforeEach, afterEach } from "bun:test";
 import { chmod, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { openConflict } from "../test/git-conflict.ts";
 import { testTempDir } from "../test/temp-dir.ts";
 import { sendStaleFix } from "../gardener/stale-proposals.ts";
 import { seedLintProposals } from "../gardener/lint-proposals.ts";
@@ -1002,6 +1003,16 @@ describe("the lint self-heal retires a stranded group (F35)", () => {
     }
     expect(await Bun.file(logPath).text()).toBe("# Log\n");
     expect((await g("log", "-1", "--format=%s")).stdout).toBe("seed");
+  });
+
+  test("while git waits for a person, a self-heal over a written page settles, retires and logs nothing; the next pass does", async () => {
+    await openConflict(root, "plans/b.mdx", "merge");
+    await Bun.write(path.join(root, "plans/a.mdx"), DRAFT_A);
+    expect(await heal()).toMatchObject({ staled: 0, settled: 0 });
+    expect(await statuses()).toEqual([["plans/a.mdx", "approved"], ["plans/b.mdx", "draft"]]);
+    expect(await Bun.file(path.join(root, "log.md")).text()).toBe("# Log\n");
+    expect((await g("merge", "--abort")).code).toBe(0);
+    expect(await heal()).toMatchObject({ staled: 1, settled: 1 });
   });
 
   test("the stale write is fenced on the lease token: a token that no longer holds the group retires nothing", async () => {
