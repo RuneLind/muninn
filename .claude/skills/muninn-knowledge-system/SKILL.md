@@ -163,7 +163,7 @@ Runs on configurable interval (default 60s). Guard `tickRunning` prevents overla
 
 1. **Scheduled tasks** (`task-executor.ts`): `getTasksDueNow()` → update `next_run_at` FIRST (prevent re-fire) → `callHaikuMessageWithFallback()` → Telegram
 2. **Goal deadline reminders** (`goal-runner.ts`): Deadline within 24h, not reminded in 12h → `callHaikuMessageWithFallback()` → Telegram
-3. **Goal check-ins** (`goal-runner.ts`): Not checked in 3+ days → `callHaikuMessageWithFallback()` → Telegram (max 1 per tick)
+3. **Goal check-ins** (`goal-runner.ts`): Not checked in 3+ days → `callHaikuMessageWithFallback()` → Telegram (max 1 per tick). A failed one waits 5, 15, 45, then 60 minutes, and the next stale goal goes on the next tick
 
 ## Key Files
 

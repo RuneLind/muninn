@@ -5,6 +5,7 @@ import { gmailServerKeys, loadRawMcpServers } from "../ai/mcp-config-utils.ts";
 import { loadInterestProfile } from "../profile/generator.ts";
 import { withInterestProfile } from "../profile/inject.ts";
 import { computeWatcherTimeoutMs, TICK_TIMEOUT_MS } from "./timeout.ts";
+import { text } from "../db/held-alerts.ts";
 import { getLog } from "../logging.ts";
 
 const log = getLog("watchers", "email");
@@ -28,7 +29,9 @@ export interface WatcherCheckResult {
   alerts: WatcherAlert[];
   /**
    * The instant this run's window is covered UP TO — set only for a run that
-   * reached Gmail AND returned a parseable answer; `null` otherwise.
+   * reached Gmail AND gave a usable answer (`readMailAlerts`). `null` when the answer
+   * held no JSON, when it had no mail after an unusable first answer, or when nobody
+   * can tell whether Gmail was reached; every other failure throws.
    *
    * A RETURN value, not an out-parameter. As an optional out-param it could be
    * dropped at either call hop with `tsc` clean and every test green, leaving
@@ -258,7 +261,8 @@ export async function checkEmail(
         continue;
       }
 
-      const mailsFound = countMailsFound(toolCalls, botDir);
+      const mailIds = searchedMailIds(toolCalls, botDir);
+      const mailsFound = mailIds?.size ?? null;
 
       // One grep-stable outcome line per check, so "how often does the retry rescue a
       // tick?" is countable (`email-check ok: attempt=2`) rather than inferred. Logged
@@ -267,33 +271,38 @@ export async function checkEmail(
       // inflate the exact metric this PR asks to be watched. Unparseable is its own
       // outcome word, so the two stay separable when mining.
       const durationMs = Date.now() - attemptStart;
-      let alerts: WatcherAlert[];
+      let parsed: unknown;
       try {
-        alerts = extractJson<WatcherAlert[]>(result);
+        parsed = extractJson(result);
       } catch {
-        // NOT retried: this run DID reach Gmail, so the answer is real and only its
-        // formatting is wrong — a different failure from the one the retry exists for.
+        // Words, usually that there is nothing, or JSON too broken to parse. That is neither
+        // tried again nor a failed run, and it covers nothing, so the mail is offered again.
+        // After an unusable answer (`UnusableAnswerError`) it does not make the run healthy.
         log.warn(
           "email-check unparseable: attempt={attempt}/{max} durationMs={durationMs} attemptTimeoutMs={attemptTimeoutMs} raw={raw}",
           { botName, attempt, max: EMAIL_MAX_ATTEMPTS, durationMs, attemptTimeoutMs, raw: result.slice(0, 300) },
         );
+        if (lastError instanceof UnusableAnswerError) throw lastError;
         return { alerts: [], coveredFrom: null, mailsFound };
       }
+      const alerts = readMailAlerts(parsed, mailIds, botName); // throws: tried again, then the run fails
+      // The unusable first answer may have carried a mail that this one does not have.
+      const mayHaveLostMail = alerts.length === 0 && lastError instanceof UnusableAnswerError;
       log.info(
         "email-check ok: attempt={attempt}/{max} durationMs={durationMs} attemptTimeoutMs={attemptTimeoutMs} alerts={alerts}",
         { botName, attempt, max: EMAIL_MAX_ATTEMPTS, durationMs, attemptTimeoutMs, alerts: alerts.length },
       );
       // The ONLY place coverage is claimed, and only for a run that BOTH
-      // demonstrably reached Gmail and produced a parseable answer. Every other
-      // exit — unparseable, predicate failure, unjudgeable run, throw, budget
-      // exhaustion — leaves it unset, so the next tick re-offers this window
-      // instead of stepping over mail nothing ever looked at.
+      // demonstrably reached Gmail and gave a usable answer. Every other exit —
+      // unparseable, no mail after an unusable answer, predicate failure, unjudgeable
+      // run, throw, budget exhaustion — leaves it unset, so the next tick re-offers
+      // this window instead of stepping over mail nothing ever looked at.
       //
       // Anchored on `startedAt` (function ENTRY), not `now()`: entry predates
       // the spawn, and therefore the model's own `search_emails` call, by the
       // 21–56s the check takes. Anchoring at the end would silently drop every
       // message that arrived while the check ran.
-      return { alerts, coveredFrom: reached ? new Date(startedAt) : null, mailsFound };
+      return { alerts, coveredFrom: reached && !mayHaveLostMail ? new Date(startedAt) : null, mailsFound };
     } catch (err) {
       lastError = err instanceof Error ? err : new Error(String(err));
       log.warn(
@@ -455,12 +464,76 @@ function isAnsweredSearch(t: LivenessToolCall, prefixes: string[] | null): boole
     prefixes?.some((p) => t.name === `${p}${GMAIL_SEARCH_TOOL}`) === true;
 }
 
+class UnusableAnswerError extends Error {}
+
 /**
- * How many different mails the run's answered searches returned: the Gmail server writes one
- * `ID: …` line per mail. `null` when there was no such search, or when one gave a text that
- * cannot be counted (none, cut at the 16 KB cap, or another shape).
+ * The model's answer as alerts. Throws when it is not a list, or when no item in a list with items
+ * is a mail or blank (`[1]` out of "Found [1] mail", `[{"alerts":[…]}]`, other field names). An
+ * item that cannot be read beside one that can is left out for good, and the log is its only trace.
  */
-export function countMailsFound(toolCalls: LivenessToolCall[] | undefined, botDir: string | undefined): number | null {
+function readMailAlerts(parsed: unknown, mailIds: Set<string> | null, botName: string | undefined): WatcherAlert[] {
+  const items = (Array.isArray(parsed) ? parsed : [null]).map((raw) => readMailItem(raw, mailIds, botName));
+  const unreadable = items.filter((item) => item === "unreadable").length;
+  if (unreadable > 0 && unreadable === items.length) {
+    throw new UnusableAnswerError("Email check: the model's answer is not a list of alerts");
+  }
+  if (unreadable > 0) log.warn("email-check left out {count} item(s) that could not be read", { botName, count: unreadable });
+  return items.filter((item) => typeof item === "object");
+}
+
+/**
+ * One item, with only the fields the prompt asks for: `silent`, `trackingIds` and `source` are
+ * muninn's to set. "blank" is the prompt's template without its texts, which says that there is no
+ * mail; its id and urgency do not count, because a model can leave the template's in.
+ */
+function readMailItem(raw: unknown, mailIds: Set<string> | null, botName: string | undefined): WatcherAlert | "blank" | "unreadable" {
+  const a = (raw ?? {}) as Record<string, unknown>;
+  const [sender, subject] = [text(a.sender).trim(), text(a.subject).trim()];
+  const summary = text(a.summary).trim() || [sender && `**Fra:** ${sender}`, subject].filter(Boolean).join(" — ");
+  if (!summary) {
+    return [a.sender, a.subject, a.summary].some((v) => typeof v === "string") ? "blank" : "unreadable";
+  }
+  const urgency = readUrgency(a.urgency, botName);
+  const modelId = text(typeof a.id === "number" ? String(a.id) : a.id).trim();
+  const idConfirmed = modelId && mailIds ? mailIds.has(modelId) : undefined;
+  // Without an id of its own, one from what the model copies and does not reword. An id the search
+  // did not return is part of it: two mails with one sender and subject often differ in that only.
+  const madeFrom = [modelId, ...(sender || subject ? [sender, subject] : [summary])].join("\n");
+  const madeId = `mail:${urgency === "high" ? "urgent:" : ""}${Bun.hash(madeFrom)}`;
+  return {
+    id: idConfirmed === false ? madeId : modelId || madeId,
+    source: "email", summary, urgency, sender, subject, idConfirmed,
+  };
+}
+
+const LOW_PHRASES = new Set([
+  "low", "lav", "lavt", "info", "informational", "minor", "routine", "none", "no", "nei", "ingen", "n/a", "null", "false", "0",
+  "lowest", "information", "informasjon",
+  "not urgent", "non urgent", "not important", "ikke viktig", "ikke haster", "haster ikke", "ikke hastende", "ikke urgent",
+]);
+const MEDIUM_PHRASES = new Set(["medium", "medium low", "low medium", "middels", "moderat", "moderate", "normal"]);
+
+/**
+ * Low or medium only when the whole phrase is one muninn knows, or when there is none. Anything else
+ * counts as urgent: a needless buzz costs less than a late urgent mail.
+ */
+function readUrgency(raw: unknown, botName: string | undefined): WatcherAlert["urgency"] {
+  const written = String(raw ?? "").trim();
+  if (written === "") return "low";
+  const phrase = written.toLowerCase().replace(/["'`“”«»*]/g, "").replace(/[\s_-]+/g, " ").trim()
+    .replace(/[.,;:!]+$/, "").replace(/ (priority|prioritet|urgency)$/, "");
+  if (LOW_PHRASES.has(phrase)) return "low";
+  if (MEDIUM_PHRASES.has(phrase)) return "medium";
+  if (phrase !== "high") log.warn("email-check: unknown urgency \"{word}\", counted as urgent", { botName, word: phrase.slice(0, 20) });
+  return "high";
+}
+
+/**
+ * The ids of the mails the run's answered searches returned: the Gmail server writes one
+ * `ID: …` line per mail. `null` when there was no such search, or when one gave a text that
+ * cannot be read (none, cut at the 16 KB cap, or another shape).
+ */
+export function searchedMailIds(toolCalls: LivenessToolCall[] | undefined, botDir: string | undefined): Set<string> | null {
   const prefixes = toolCalls ? gmailToolPrefixes(botDir) : null;
   const searches = toolCalls?.filter((t) => isAnsweredSearch(t, prefixes)) ?? [];
   if (searches.length === 0) return null;
@@ -472,7 +545,7 @@ export function countMailsFound(toolCalls: LivenessToolCall[] | undefined, botDi
     if (found.length === 0 && !/^(\(\S+ completed with no output\))?$/.test(output.trim())) return null;
     for (const [, id] of found) ids.add(id!);
   }
-  return ids.size;
+  return ids;
 }
 
 /** A text result that starts `Error:`: the Gmail server's in-band error, or the
