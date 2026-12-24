@@ -93,11 +93,11 @@ export async function withConflictDuringCommit<T>(top: string, file: string, mom
     waiting = true;
     if (moment === "MERGE_HEAD") finish();
   });
-  const spawn = beforeGit((args) => waiting && args.includes("ls-files"), finish);
+  const looked = beforeGit((args) => waiting && args.includes("ls-files"), finish);
   try {
     return await run();
   } finally {
-    spawn.mockRestore();
+    looked.mockRestore();
     sleep.mockRestore();
   }
 }
