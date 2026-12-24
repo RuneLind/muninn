@@ -33,8 +33,6 @@ export interface ChatMessage {
   failure?: boolean;
   /** No row holds this message, so a read that lacks it does not mean it was deleted. */
   unstored?: true;
-  /** The message before it in its thread, by id: its place when no row can say it. */
-  after?: string;
   /** On a live answer: the turn it ends, by its question's message id. */
   turnId?: string;
 }
@@ -260,8 +258,6 @@ export class ChatState {
     // for. Measured before the fix: 70 conversations holding messages at a cap
     // of 50.
     const wasEmpty = conversation.messages.length === 0;
-    const before = message.threadId && conversation.messages.findLast((m) => m.threadId === message.threadId);
-    if (before) message.after = before.id;
     conversation.messages.push(message);
     this.touch(conversationId); // most-recently-active → last to be trimmed
     if (wasEmpty) this.trimHydratedMessages();

@@ -130,6 +130,105 @@ describe("a message that was never stored stands after what came before it", () 
   });
 });
 
+/** Runs `gap` while the database refuses to store a message with this text. */
+const refusing = async (text: string, gap: () => Promise<unknown>) => {
+  await getDb().unsafe(`ALTER TABLE messages ADD CONSTRAINT refuse_it CHECK (content <> '${text}')`);
+  try { await gap(); } finally { await getDb()`ALTER TABLE messages DROP CONSTRAINT refuse_it`; }
+};
+/** Moves every row of the thread back in time. */
+const age = (threadId: string, minutes: number) => getDb()`UPDATE messages SET created_at = created_at - make_interval(mins => ${minutes}) WHERE thread_id = ${threadId}`;
+
+describe("a message with no row stands below what another writer stored in the thread before it", () => {
+  /** A web turn, and then a turn of Telegram's, which the chat state never hears of. */
+  const withTelegramTurn = async (threadId: string) => {
+    await (await startTurn("chat", threadId, "One?")).end("First.");
+    await age(threadId, 3);
+    await row(threadId, "user", "Telegram?", 2);
+    await row(threadId, "assistant", "Telegram.", 1);
+  };
+
+  test("a question that could not be stored, after a lost connection and in another tab", async () => {
+    const t = await plainThread();
+    const page = await openThread(t.id);
+    await withTelegramTurn(t.id);
+    await refusing("Unsaved?", async () => {
+      await processChatMessage(await conversation(), "Unsaved?", bot, { profile: "default", claudeModel: "m", claudeTimeoutMs: 20_000 } as unknown as Config, t.id, undefined, undefined, true);
+    });
+    await until("the failure", () => page.bubbles().length === 4);
+    const failure = page.bubbles().at(-1)!;
+    const shown = ["One?", "First.", "Telegram?", "Telegram.", "Unsaved?", failure];
+    await caughtUp(page, async () => {});
+    expect(page.bubbles()).toEqual(shown);
+    expect((await openThread(t.id)).bubbles()).toEqual(shown);
+  });
+
+  test("a question whose row is stored late", async () => {
+    const t = await plainThread();
+    const page = await openThread(t.id);
+    await withTelegramTurn(t.id);
+    const release = await holdInserts();
+    const starts = startTurn("chat", t.id, "Two?");
+    await until("the question is out", () => page.bubbles().at(-1) === "Two?");
+    await caughtUp(page, async () => {});
+    expect(order(page)).toEqual(["One?", "First.", "Telegram?", "Telegram.", "Two?", "(dots)"]);
+    await release();
+    await (await starts).end("Second.");
+  });
+
+  test("and above what the server had after it, with a database clock that is behind", async () => {
+    const t = await plainThread();
+    const page = await openThread(t.id);
+    await withTelegramTurn(t.id);
+    chatState.appendBotMessage(await conversation(), "It went wrong.", t.id, { failure: true });
+    // The page has dropped the first of these when it reads the thread again.
+    for (const [q, a] of [["Two?", "Second."], ["Three?", "Third."]] as const) await (await startTurn("chat", t.id, q)).end(a);
+    await getDb()`UPDATE messages SET created_at = created_at - interval '30 seconds' WHERE thread_id = ${t.id} AND content IN ('Two?', 'Second.', 'Three?', 'Third.')`;
+    await read(page, t.id);
+    const shown = ["One?", "First.", "Telegram?", "Telegram.", "It went wrong.", "Two?", "Second.", "Three?", "Third."];
+    expect(page.bubbles()).toEqual(shown);
+    // A page that has it all from the snapshot.
+    expect((await openThread(t.id)).bubbles()).toEqual(shown);
+  });
+});
+
+test("a read older than what the page has since does not settle where a message stands", async () => {
+  const t = await plainThread();
+  const page = await openThread(t.id);
+  await (await startTurn("chat", t.id, "One?")).end("First.");
+  page.holdReads = true;
+  page.drop();
+  await until("the read is taken", () => page.heldReads.length === 1);
+  await cutOff(page, async () => {
+    await (await startTurn("chat", t.id, "Two?")).end("Second.");
+    chatState.appendBotMessage(await conversation(), "It went wrong.", t.id, { failure: true });
+  });
+  await until("connected again", () => page.sockets.length === 3 && page.sockets[2]!.open);
+  await sleep(20);
+  page.holdReads = false;
+  page.heldReads[0]!();
+  await until("read again", () => page.bubbles().length === 5);
+  await sleep(20);
+  const shown = ["One?", "First.", "Two?", "Second.", "It went wrong."];
+  expect(page.bubbles()).toEqual(shown);
+  await read(page, t.id);
+  expect(page.bubbles()).toEqual(shown);
+});
+
+test("a failure that was never stored stands below its own question, also when that got its row after another answer", async () => {
+  const t = await plainThread();
+  const page = await openThread(t.id);
+  const conv = await conversation();
+  const one = await startTurn("chat", t.id, "One?");
+  const q2 = "22222222-2222-4222-8222-222222222222";
+  chatState.addMessage(conv, { id: q2, timestamp: Date.now(), sender: "user", text: "Two?", threadId: t.id });
+  await one.end("First.");
+  await getDb()`INSERT INTO messages (id, user_id, bot_name, role, content, platform, thread_id) VALUES (${q2}, ${USER}, ${BOT}, 'user', 'Two?', 'web', ${t.id})`;
+  chatState.appendBotMessage(conv, "Two went wrong.", t.id, { failure: true, turnId: q2 });
+  await until("live", () => page.bubbles().length === 4);
+  await caughtUp(page, async () => {});
+  expect(page.bubbles()).toEqual(["One?", "First.", "Two?", "Two went wrong."]);
+});
+
 describe("after a catch-up, what belongs to a message stands with it", () => {
   for (const [what, source, last] of [["a missed spec has its buttons below it", null, "Approve Spec"], ["a missed failure is no spec, so nothing is approved", "failure:other", "Generate Spec"]] as const) {
     test(what, async () => {

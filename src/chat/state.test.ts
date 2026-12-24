@@ -261,12 +261,6 @@ describe("ChatState", () => {
     expect(events).toEqual([{ type: "status", conversationId: conv.id, status: "", threadId: "t1", turnId: "q1", questionUnstored: true }]);
   });
 
-  test("a message says which one it came after in its thread", () => {
-    const conv = state.createConversation({ type: "web", botName: "b", userId: "u", username: "n" });
-    const [a, b, c] = [state.appendBotMessage(conv.id, "a", "t1"), state.appendBotMessage(conv.id, "b", "t2"), state.appendBotMessage(conv.id, "c", "t1")];
-    expect(conv.messages.map((m) => [m.id, m.after])).toEqual([[a, undefined], [b, undefined], [c, a]]);
-  });
-
   test("an answer to a deleted thread clears its own turn's text only", () => {
     const conv = state.createConversation({ type: "web", botName: "b", userId: "u", username: "n" });
     state.forgetThread("t1");

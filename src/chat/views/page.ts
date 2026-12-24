@@ -1417,12 +1417,22 @@ const CHAT_SCRIPT = `
   var catchUpFailures = 0;
   var threadDrawn = false;  // the open thread's history is on screen
   var liveSeq = 0;
+  // For mergeThreadRead: the server's order by message id, kept when the message
+  // itself is not. The first number stays: what a later snapshot adds is newer.
+  var places = new Map();
+  var placedAbove = new Map();
+  function notePlaces(conv) {
+    conv.messages.forEach(function(m) {
+      if (!places.has(m.id)) places.set(m.id, places.size + 1);
+    });
+  }
 
   // A conversation's messages are what a thread read is merged with: the
   // snapshot's, and each one that has come since, numbered. Kept is only what a
   // read can lack: while one is out all, else a running turn's question (its row
   // may not be stored yet) and what is never stored, of those the newest.
   function noteLiveMessage(conv, msg) {
+    notePlaces(conv);
     if (!threadReadOut) {
       conv.messages = conv.messages.filter(function(m) { return m.unstored || m.id in runningTurns(conv.id, m.threadId); }).slice(-200);
     }
@@ -1544,14 +1554,12 @@ const CHAT_SCRIPT = `
     var convType = conv ? conv.type : 'web';
     var wiki = isWikiThread(threadId);
     var lives = conv ? conv.messages.filter(function(m) { return m.threadId === threadId; }) : [];
-    var msgs = mergeThreadRead(rows, lives, sentSeq, running);
+    if (conv) notePlaces(conv);
+    var msgs = mergeThreadRead(rows, lives, sentSeq, running, places, placedAbove);
     lives.forEach(function(l) {
       // A row does not say which turn it answers.
       var row = rows.find(function(r) { return r.id === l.id; });
       if (row) row.turnId = l.turnId;
-      // The next read places what this one does not hold by the message it now stands under.
-      var at = msgs.indexOf(l);
-      if (at > 0) l.after = msgs[at - 1].id;
     });
     var missed = [];
 
