@@ -6,7 +6,7 @@
 
 import type { StatusRow } from "./status-row.ts";
 
-/** Swept, no verdict decided or undecided, and neither the page nor its note changed since the sweep. */
-export function nothingBehind(r: Pick<StatusRow, "swept" | "verdicts" | "unknown" | "pageChanged" | "noteChanged">): boolean {
-  return r.swept && !r.verdicts.length && !r.unknown.length && !r.pageChanged && !r.noteChanged;
+/** Swept, every PR and release lookup answered, no verdict decided or undecided, and neither the page nor its note changed since the sweep. */
+export function nothingBehind(r: Pick<StatusRow, "swept" | "notChecked" | "releaseUnknown" | "verdicts" | "unknown" | "pageChanged" | "noteChanged">): boolean {
+  return r.swept && !r.notChecked.length && !r.releaseUnknown.length && !r.verdicts.length && !r.unknown.length && !r.pageChanged && !r.noteChanged;
 }
