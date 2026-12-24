@@ -78,8 +78,11 @@ test("parseCaptureSummary refuses a blank summary and nothing else", () => {
   for (const blank of ["", " \n\t ", "CATEGORY: ai/rag", "CATEGORY:", "CATEGORY: ai/rag\n\nSUMMARY:\n \n"]) {
     expect(() => parseCaptureSummary(blank)).toThrow(BLANK_SUMMARY_ERROR);
   }
+  for (const blank of ["\u200b", "CATEGORY: ai/rag\n\nSUMMARY:\n\u2060\n\u200b", "```\n```", "CATEGORY: ai/rag\n\nSUMMARY:\n~~~ markdown\n\u200b\n~~~"]) {
+    expect(() => parseCaptureSummary(blank)).toThrow(BLANK_SUMMARY_ERROR);
+  }
   // Short, apologetic or shapeless text is still a summary.
-  for (const text of ["N/A", "I cannot summarize this.", "CATEGORY: ai/rag\n\nSUMMARY:\nx"]) {
+  for (const text of ["N/A", "I cannot summarize this.", "CATEGORY: ai/rag\n\nSUMMARY:\nx", "```\nx\n```", "a\u200bb", "#", "---", "&nbsp;"]) {
     expect(parseCaptureSummary(text)).toEqual(parseSummaryResponse(text));
   }
 });

@@ -225,8 +225,14 @@ Items:
     expect([sent, ids.at(-1)]).toEqual([["\u{1D54F} <b>Harbour</b>\n <b>Top Picks</b>"], "tw:7"]);
   });
 
-  test.each([["an ordinary row", X_DAILY], ["a quiet row", HIGHLIGHTS]])("a blank X digest on %s sends nothing and offers the posts again", async (_, config) => {
-    answer = " \n";
+  test.each([
+    ["on an ordinary row", X_DAILY, " \n"],
+    ["on a quiet row", HIGHLIGHTS, " \n"],
+    ["of zero-width characters", X_DAILY, "\u200b\n\u200b"],
+    ["of a word joiner", X_DAILY, "\u2060"],
+    ["of an empty code fence", X_DAILY, "```markdown\n```"],
+  ])("a blank X digest %s sends nothing and offers the posts again", async (_, config, blank) => {
+    answer = blank;
     const id = await row("x", config);
     expect([await run(id, OFF), sent]).toEqual([[], []]);
     expect((await getWatcherSnapshot(id, SOURCE_HEALTH_KEY)) as SourceHealthMap).toMatchObject({

@@ -1,4 +1,5 @@
 import { afterAll, test, expect, describe } from "bun:test";
+import net from "node:net";
 import { configure, reset, type LogRecord } from "@logtape/logtape";
 import {
   buildSummarySystemPrompt,
@@ -6,6 +7,7 @@ import {
   createCaptureTracer,
   ingestSummary,
   ingestTimeoutFor,
+  postSummaryIngest,
   runCaptureOneShot,
   windowedTranscriptRider,
   CAPTURE_SUMMARIZE_TIMEOUT_FLOOR_MS,
@@ -212,10 +214,72 @@ test("ingestSummary is best-effort: a fetch rejection is swallowed", async () =>
         body: {},
         onSimilar: () => {},
       }),
-    ).resolves.toMatchObject({ mayHaveWritten: false });
+    ).resolves.toMatchObject({ mayHaveWritten: true });
   } finally {
     restore();
   }
+});
+
+describe("postSummaryIngest: only a request that never left is «not written»", () => {
+  const servers: net.Server[] = [];
+  afterAll(() => {
+    for (const s of servers) s.close();
+  });
+  /** A TCP server that hands each fully read request to `on`; `posts` counts the POSTs it read. */
+  async function tcp(on: (socket: net.Socket, method: string, server: net.Server) => void) {
+    const seen = { posts: 0 };
+    const server = net.createServer((socket) => {
+      socket.on("error", () => {});
+      let buf = "";
+      socket.on("data", (d) => {
+        buf += d.toString("latin1");
+        const head = buf.indexOf("\r\n\r\n");
+        const length = Number(/content-length: (\d+)/i.exec(buf)?.[1] ?? 0);
+        if (head < 0 || buf.length < head + 4 + length) return;
+        const method = buf.slice(0, buf.indexOf(" "));
+        buf = "";
+        if (method === "POST") seen.posts++;
+        on(socket, method, server);
+      });
+    });
+    servers.push(server);
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    return { seen, url: `http://127.0.0.1:${(server.address() as net.AddressInfo).port}` };
+  }
+  const post = (knowledgeApiUrl: string) =>
+    postSummaryIngest({ knowledgeApiUrl, ingestPath: "/api/youtube/ingest", body: { summary: "x".repeat(5_000) }, timeoutMs: 4_000 });
+  const DROPPED = { ok: false, status: null, mayHaveWritten: true, error: "Ingest failed: the connection closed before an answer arrived" };
+
+  test.each([
+    ["closes", (s: net.Socket): void => void s.end()],
+    ["resets", (s: net.Socket): void => void s.resetAndDestroy()],
+  ] as const)("a server that reads the whole POST and then %s may have written", async (_, drop) => {
+    const { seen, url } = await tcp(drop);
+    expect(await post(url)).toEqual(DROPPED as never);
+    expect(seen.posts).toBe(1);
+  });
+
+  test("a server that reads the POST on a reused connection and dies may have written", async () => {
+    // Bun resends on a pooled connection by itself, and would report the resend's refusal.
+    const { seen, url } = await tcp((socket, method, server) => {
+      if (method === "GET") return void socket.write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+      server.close();
+      socket.destroy();
+    });
+    await (await fetch(url)).text();
+    await Bun.sleep(20);
+    expect(await post(url)).toEqual(DROPPED as never);
+    expect(seen.posts).toBe(1);
+  });
+
+  test("a refused port and a name that does not resolve were never sent", async () => {
+    const { url } = await tcp(() => {});
+    await new Promise((r) => servers.at(-1)!.close(r));
+    // Twice: Bun names a failed lookup differently once it has cached it.
+    for (const dead of [url, "http://huginn.invalid:8321", "http://huginn.invalid:8321"]) {
+      expect(await post(dead)).toMatchObject({ ok: false, status: null, mayHaveWritten: false });
+    }
+  });
 });
 
 // --- ingestSummary keeps its pre-#647 behaviour for every capture caller ---

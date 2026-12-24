@@ -19,8 +19,8 @@
  *   field the vertical's ingest model accepts, re-sent), posts it BLOCKING, and
  *   reports what huginn wrote — `empty_summary` before any POST, `write_failed`
  *   when the request never reached huginn or it answered 4xx, `write_unknown`
- *   when it may have written (a 5xx, a timeout, a 2xx with no usable
- *   `file_path`), `forked` when the path it wrote is not the document's.
+ *   when it may have written (a 5xx, a timeout, a dropped connection, a 2xx
+ *   with no usable `file_path`), `forked` when the path it wrote is not the document's.
  */
 
 import { getLog } from "../logging.ts";

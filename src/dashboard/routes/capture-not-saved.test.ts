@@ -212,7 +212,7 @@ async function cardFor(v: Vertical, jobId: string) {
 }
 
 const NOT_SAVED = "This summary was not saved. Capture it again to save it.";
-const MAYBE = "This summary may not have been saved. Check whether it is in the list before you capture it again.";
+const MAYBE = "This summary may not have been saved. A saved summary can take a while to show up in the summaries list, so check there before you capture it again.";
 
 beforeEach(() => {
   answer = GOOD_ANSWER;
@@ -257,6 +257,8 @@ for (const v of VERTICALS) {
       ["a whitespace answer", " \n\t\n"],
       ["only a CATEGORY line", "CATEGORY: ai/rag"],
       ["an envelope with nothing in it", "CATEGORY:\n\nSUMMARY:\n"],
+      ["a zero-width character in the envelope", "CATEGORY: ai/rag\n\nSUMMARY:\n\u200b"],
+      ["an empty code fence in the envelope", "CATEGORY: ai/rag\n\nSUMMARY:\n```markdown\n```"],
     ] as const) {
       test(`${name} fails the job and ingests nothing`, async () => {
         answer = text;

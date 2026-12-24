@@ -638,7 +638,7 @@ test.describe("Summaries: capture a Vimeo URL", () => {
     try {
       for (const [status, message] of [
         [400, "This summary was not saved. Capture it again to save it."],
-        [500, "This summary may not have been saved. Check whether it is in the list before you capture it again."],
+        [500, "This summary may not have been saved. A saved summary can take a while to show up in the summaries list, so check there before you capture it again."],
       ] as const) {
         const jobId = await capture(status);
         await expect(note).toBeVisible();

@@ -530,9 +530,9 @@ export type SummaryIngestResponse =
        *  answer whose body could not be read or parsed. */
       status: number | null;
       error: string;
-      /** The request went out and the document may be on disk: a 5xx, a
-       *  timeout, or a 2xx whose body was lost. `false` for a 4xx and for a
-       *  request that never reached huginn. */
+      /** The request may have gone out, so the document may be on disk: a 5xx, a
+       *  timeout, a dropped connection, or a 2xx whose body was lost. `false` for
+       *  a 4xx and for a request that provably never left. */
       mayHaveWritten: boolean;
     };
 
@@ -547,6 +547,13 @@ export type SummaryIngest = (opts: {
 function isTimeout(err: unknown): boolean {
   return err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
 }
+
+/**
+ * No connection was made, so nothing was sent: a refused port, or a name that does
+ * not resolve. Proof only for a fetch with `keepalive: false`: on a reused connection
+ * Bun resends by itself, and reports the resend's refusal after huginn read the first.
+ */
+const NEVER_SENT = new Set(["ConnectionRefused", "FailedToOpenSocket"]);
 
 /**
  * One POST to a huginn `<vertical>/ingest`, its answer RETURNED: the blocking
@@ -580,6 +587,7 @@ export const postSummaryIngest: SummaryIngest = async (opts) => {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: payload,
+      keepalive: false, // see NEVER_SENT
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (err) {
@@ -588,12 +596,10 @@ export const postSummaryIngest: SummaryIngest = async (opts) => {
     if (isTimeout(err)) {
       return { ok: false, status: null, error: `Ingest timed out after ${timeoutMs} ms`, mayHaveWritten: true };
     }
-    return {
-      ok: false,
-      status: null,
-      error: `Ingest failed: ${err instanceof Error ? err.message : String(err)}`,
-      mayHaveWritten: false,
-    };
+    const code = String((err as { code?: unknown } | null)?.code);
+    // Bun's own text for a drop is advice to a programmer, and a save shows this to the user.
+    const why = code === "ECONNRESET" ? "the connection closed before an answer arrived" : err instanceof Error ? err.message : String(err);
+    return { ok: false, status: null, error: `Ingest failed: ${why}`, mayHaveWritten: !NEVER_SENT.has(code) };
   }
   if (!res.ok) {
     const text = await res.text().catch(() => "");
@@ -622,8 +628,9 @@ export const postSummaryIngest: SummaryIngest = async (opts) => {
 function notSaved(mayHaveWritten: boolean): SummaryNotSaved {
   return {
     mayHaveWritten,
+    // huginn lists from its index, so a document it just wrote is missing until a reindex.
     message: mayHaveWritten
-      ? "This summary may not have been saved. Check whether it is in the list before you capture it again."
+      ? "This summary may not have been saved. A saved summary can take a while to show up in the summaries list, so check there before you capture it again."
       : "This summary was not saved. Capture it again to save it.",
   };
 }

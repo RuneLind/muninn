@@ -48,9 +48,13 @@ const V6 = "vidFFFFFFF6";
 const V7 = "vidGGGGGGG7";
 const V8 = "vidHHHHHHH8";
 const V9 = "vidIIIIIII9";
+const TITLES: Record<string, string> = {
+  [V6]: `  <img src=x> ${"\u{1F6A2}".repeat(80)}`,
+  [V7]: "",
+};
 const hit = (videoId: string, rank: number) => ({
   videoId,
-  title: `Video ${videoId}`,
+  title: TITLES[videoId] ?? `Video ${videoId}`,
   channel: "Invented",
   durationSec: 600,
   viewCount: 10,
@@ -177,9 +181,24 @@ describe("Summarize follows the capture job (F17)", () => {
     sumBtn(V8)!.click();
     await until(() => sumBtn(V8)?.textContent === "✓ Queued", "queued");
     jobs.set(`job-${V8}`, { status: "complete", notSaved: { mayHaveWritten: false, message: "Invented: not saved." } });
-    await until(() => toastText() === "Invented: not saved.", "the not-saved toast");
+    await until(() => toastText() === `“Video ${V8}”: Invented: not saved.`, "the not-saved toast");
     await until(() => sumBtn(V8)?.textContent === "Summarize", "back to Summarize");
     expect(serverState.get(V8)).toBe("new");
+  });
+
+  test("the toast names the video by its title, as text and cut, or by its id", async () => {
+    const said = async (v: string) => {
+      sumBtn(v)!.click();
+      await until(() => sumBtn(v)?.textContent === "✓ Queued", "queued");
+      jobs.set(`job-${v}`, { status: "error", error: "Transcript unavailable" });
+      await until(() => toastText().includes("The summary failed"), "failure toast");
+      return toastText();
+    };
+    const failed = "The summary failed: Transcript unavailable. You can try again.";
+    expect(await said(V6)).toBe(`“<img src=x> ${"\u{1F6A2}".repeat(47)}…”: ${failed}`);
+    expect(document.querySelector("#dscToast img")).toBeNull();
+    document.getElementById("dscToast")!.textContent = "";
+    expect(await said(V7)).toBe(`“${V7}”: ${failed}`);
   });
 
   test("a job that succeeds leaves the video queued", async () => {
@@ -219,6 +238,7 @@ describe("Undo after Summarize (F17 fix round 2 batch 2)", () => {
     heldNow()!.release();
     await until(() => sumBtn(V9)?.textContent === "Summarize", "back to Summarize");
     expect(serverState.get(V9)).toBe("new");
+    expect(toastText()).toBe(`“Video ${V9}”: Invented: maybe not saved.`);
     held = null;
   });
 
@@ -236,7 +256,7 @@ describe("Undo after Summarize (F17 fix round 2 batch 2)", () => {
     await until(() => sumBtn(V5)?.textContent === "Summarize", "back to Summarize");
     expect(serverState.get(V5)).toBe("new");
     expect(sumBtn(V5)!.getAttribute("aria-disabled")).toBeNull();
-    expect(toastText()).toContain("The summary failed: Transcript unavailable. You can try again.");
+    expect(toastText()).toBe(`“Video ${V5}”: The summary failed: Transcript unavailable. You can try again.`);
   });
 });
 

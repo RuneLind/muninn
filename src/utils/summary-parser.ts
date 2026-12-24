@@ -5,6 +5,8 @@
  * live here instead of being duplicated per backend.
  */
 
+import { answerText } from "./answer-text.ts";
+
 export const VALID_CATEGORIES = [
   "ai/claude-code", "ai/claude", "ai/openclaw", "ai/general", "ai/rag",
   "health", "tech", "career", "parenting", "entertainment", "coding",
@@ -74,6 +76,6 @@ export const BLANK_SUMMARY_ERROR = "The model returned an empty summary, so noth
  */
 export function parseCaptureSummary(text: string): { category: string; summary: string } {
   const parsed = parseSummaryResponse(text);
-  if (parsed.summary === "") throw new Error(BLANK_SUMMARY_ERROR);
+  if (!answerText(parsed.summary)) throw new Error(BLANK_SUMMARY_ERROR);
   return parsed;
 }

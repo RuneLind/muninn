@@ -3,6 +3,7 @@
  * number up in the list the prompt showed. Shared by the X and Anthropic digest rows.
  */
 import { getLog } from "../logging.ts";
+import { answerText } from "../utils/answer-text.ts";
 
 const log = getLog("watchers", "digest-items");
 
@@ -35,7 +36,7 @@ export interface PickedItem<T> {
  * Throws when it picks nothing that exists: a blank answer, or no number that fits.
  */
 export function pickItems<T extends { id: string }>(answer: string, listed: readonly T[], watcherName: string): PickedItem<T>[] | null {
-  const text = unfence(trimInvisible(answer));
+  const text = answerText(answer);
   if (!text) throw new Error("the model returned a blank answer");
   const list = readList(text);
   if (list === null) {
@@ -65,26 +66,6 @@ export function pickItems<T extends { id: string }>(answer: string, listed: read
 }
 
 type Item = Record<string, unknown>;
-
-const INVISIBLE = /[\s\p{Cc}\p{Default_Ignorable_Code_Point}]/u;
-
-/** Like `trim`, also for control and zero-width characters. A regex for the end would be quadratic. */
-function trimInvisible(text: string): string {
-  const chars = [...text];
-  const visible = (c: string) => !INVISIBLE.test(c);
-  return chars.slice(chars.findIndex(visible), chars.findLastIndex(visible) + 1).join("");
-}
-
-/** Without the one code fence around all of `text`, and its language. An empty fence need not be closed. */
-function unfence(text: string): string {
-  const open = /^(`{3,}|~{3,})[^\S\n]*\w*/.exec(text);
-  if (!open) return text;
-  const marks = open[1]!;
-  const rest = text.slice(open[0].length);
-  const closed = rest.endsWith(marks);
-  const inside = trimInvisible(closed ? rest.slice(0, -marks.length) : rest);
-  return closed || !inside ? inside : text;
-}
 
 /** NaN for anything but a whole number, also one written as a string. */
 const itemNumber = (n: unknown) => (typeof n === "number" ? n : typeof n === "string" && /^\s*\d+\s*$/.test(n) ? Number(n) : NaN);

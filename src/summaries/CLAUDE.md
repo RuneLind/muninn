@@ -225,12 +225,12 @@ registry that issued it, refuses a blank summary as `empty_summary` before any
 POST (huginn's YouTube ingest reads an empty `summary` as "summarize it
 yourself"), appends `## Transcript` only when the stored document has one,
 re-sends the stored `summary_kind` (or none), and ingests BLOCKING. A request
-that never reached huginn (connection refused, DNS) or a 4xx is `write_failed`:
-huginn raises every 4xx before it writes. A 5xx, a timeout, or a 2xx with no
-usable `file_path` (an empty body, a 204, non-JSON, a body read that timed out)
+that never left (refused, DNS) or a 4xx is `write_failed`:
+huginn raises every 4xx before it writes. A 5xx, a timeout, a dropped connection, or a 2xx with
+no usable `file_path` (an empty body, a 204, non-JSON, a body read that timed out)
 is `write_unknown`, because huginn may have written — its 500 can follow the
 write, when the similarity search or the reindex enqueue throws — and the error
-says to reload before retrying; a `file_path` other than the doc id (the `.md`
+says to reload before retrying (POST with `keepalive: false`, or a refusal proves nothing); a `file_path` other than the doc id (the `.md`
 suffix compared case-insensitively) is `forked`, and the response names the
 sibling. A re-run job FAILS on any of these, where it used to complete with a
 warn, and a forked re-run still announces the sibling to the reindex-window

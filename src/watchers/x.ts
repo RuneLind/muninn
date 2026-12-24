@@ -25,6 +25,7 @@ import { WATCHER_TIMEOUT_MARGIN_MS, TICK_TIMEOUT_MS } from "./timeout.ts";
 import { loadInterestProfile } from "../profile/generator.ts";
 import { withInterestProfile } from "../profile/inject.ts";
 import { getLog } from "../logging.ts";
+import { answerText } from "../utils/answer-text.ts";
 import path from "node:path";
 
 const log = getLog("watchers", "x");
@@ -2169,9 +2170,9 @@ ${userPrompt}`;
       return [silentAlert(trackingIds)];
     }
 
-    // Exit 0 with no text would send a bare header and mark every post seen; the
+    // Exit 0 with no visible text would send a bare header and mark every post seen; the
     // catch below returns no ids instead, so the posts are offered again.
-    if (!result.trim()) throw new Error("digest model returned empty output");
+    if (!answerText(result)) throw new Error("digest model returned empty output");
 
     health?.mark(SRC_DIGEST, "ok");
     return [{
