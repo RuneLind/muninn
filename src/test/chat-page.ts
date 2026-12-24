@@ -156,6 +156,8 @@ export async function openPage(opts: PageOptions = {}) {
     if (closed) return new Promise(() => {});
     calls.push(call);
     const { signal, ...request } = (init ?? {}) as Omit<RequestInit, "signal"> & { signal?: { ms: number } };
+    // A server that is down does not answer the socket's probe either, or the page gives up on a long outage.
+    if (!page.serverUp && page.sockets.length > 0 && url === "/chat/me") throw new TypeError("fetch failed");
     const own = opts.answer?.(call);
     if (own === "hang") {
       if (!signal) return new Promise(() => {});

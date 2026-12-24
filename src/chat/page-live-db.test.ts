@@ -10,7 +10,7 @@ import { chatState } from "./state.ts";
 import { processChatMessage } from "./processor.ts";
 import type { Config } from "../config.ts";
 import { setPendingMessage } from "./pending-messages.ts";
-import { BOT, USER, bot, conversation, modelTurns, openPage, openThread, order, plainThread, setupChatPage, sleep, startTurn, until } from "../test/chat-page.ts";
+import { BOT, USER, bot, conversation, modelTurns, openPage, openThread, order, plainThread, setupChatPage, sleep, startTurn, until, type Page } from "../test/chat-page.ts";
 
 mock.module("../ai/embeddings.ts", () => ({ generateEmbedding: async () => null, warmupEmbeddings: async () => {}, loadEmbeddingModel: async () => {} }));
 
@@ -281,3 +281,79 @@ for (const next of ["another thread", "the same thread"] as const) {
     }
   });
 }
+
+/** How the reader leaves a thread, and what holds up the next one. `go` ends with no thread open. */
+const LEAVE: [way: string, holds: (url: string, method: string) => boolean, go: (page: Page, threadId: string) => void][] = [
+  ["it is deleted", (_, method) => method === "DELETE", (page) => page.heldAnswers.shift()!()],
+  ["the bot is switched, with a slow thread list", (url) => url.startsWith(`/chat/threads/${USER}/`), (page) => page.$(".bot-pill")!.click()],
+  ["the bot is switched, with a slow user list", (url) => url.startsWith("/api/users"), (page) => page.$(".bot-pill")!.click()],
+];
+for (const [way, holds, go] of LEAVE) {
+  for (const waits of ["owed", "to be tried again"] as const) {
+    test(`a catch-up that is ${waits} goes with its thread when ${way}; the next thread gets its own read`, async () => {
+      const [t, other] = [await plainThread("here"), await plainThread("other")];
+      for (const [id, text] of [[t.id, "Of here"], [other.id, "Of other"]] as const) {
+        await getDb()`INSERT INTO messages (user_id, bot_name, role, content, platform, thread_id) VALUES (${USER}, ${BOT}, 'user', ${text}, 'web', ${id})`;
+      }
+      let fails = false;
+      const page = await openThread(t.id, { answer: (c) => (fails && c.url.includes("/messages") && c.method === "GET" ? new Response("no", { status: 502 }) : undefined) });
+      page.holdAnswer = (c) => holds(c.url, c.method);
+      const deleted = way === "it is deleted";
+      if (deleted) {
+        page.all(".thread-item-delete").find((b) => b.dataset.deleteId === t.id)!.click();
+        await until("the server has deleted it", () => page.heldAnswers.length === 1);
+      }
+      page.holdReads = true;
+      fails = waits !== "owed";
+      page.drop();
+      await until("the catch-up read is held", () => page.heldReads.length === 1);
+      if (waits === "owed") {
+        page.drop();
+        await until("connected again", () => page.sockets.at(-1)!.open);
+        await sleep(20);
+        go(page, t.id);
+        await sleep(20);
+      }
+      page.holdReads = false;
+      page.heldReads[0]!();
+      if (waits !== "owed") {
+        await sleep(0); // the read has failed, and its next try is two hundredths of a second away
+        go(page, t.id);
+      }
+      const sent = page.calls.length;
+      await sleep(waits === "owed" ? 30 : 150); // three more tries take 120 ms
+      const reads = () => page.calls.slice(sent).filter((c) => c.method === "GET" && /\/chat\/conversations\/.*\/messages/.test(c.url)).map((c) => c.url);
+      expect(reads()).toEqual([]);
+      expect(page.$("#chatMessages")!.textContent).toBe("Select a thread from the sidebar");
+      fails = false;
+      page.holdAnswer = null;
+      if (deleted) page.pickThread(other.id);
+      else for (const answer of page.heldAnswers.splice(0)) answer();
+      await until("the next thread", () => page.bubbles().length === 1);
+      await sleep(30);
+      expect(reads().length).toBe(1);
+      expect(page.bubbles()).toEqual(["Of other"]);
+    });
+  }
+}
+
+test("a thread made while the bot is switched opens before the page has a conversation: nothing is read for it", async () => {
+  const t = await plainThread();
+  const page = await openThread(t.id);
+  page.holdReads = true;
+  page.drop();
+  await until("the catch-up read is held", () => page.heldReads.length === 1);
+  page.drop();
+  await until("connected again", () => page.sockets.at(-1)!.open);
+  await sleep(20);
+  page.$("#newThreadBtn")!.click();
+  (page.$("#threadModalName") as HTMLInputElement).value = "new";
+  page.holdAnswer = (c) => c.url.startsWith("/api/users");
+  page.$(".bot-pill")!.click();
+  page.$("#threadModalSave")!.click();
+  await until("the new thread is open", () => page.$(".thread-item.active")?.textContent!.includes("new") === true);
+  const sent = page.calls.length;
+  page.heldReads[0]!();
+  await sleep(50);
+  expect(page.calls.slice(sent).map((c) => c.url).filter((u) => u.includes("/messages"))).toEqual([]);
+});
