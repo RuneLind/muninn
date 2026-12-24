@@ -422,9 +422,15 @@ If the model call fails (timeout, crash), the watcher returns `[]` — no Telegr
 
 The dashboard "Run" button sets `force_next_run = true` in the DB. The next scheduler tick picks it up through the same `runWatchers` path (with tracing). Forced watchers skip `isScheduledTimeDue` and quiet hours. The flag is cleared by `updateWatcherLastRun()`.
 
+### What is written after a send
+
+Right after Telegram has accepted the at-once alerts, their ids go on the row (`recordNotifiedIds`), then come Slack and the `messages` row. A Slack failure is only logged. A failed save also lets the run go on, so the activity row, the ids and the coverage are written and the alert is not sent again, and then ends it as failed: run health, the "Watcher failing" alert and the trace see it. The exception is a run that sent nothing because of quiet hours: its `messages` row is all the user gets, so a failed save fails it at once and its ids stay off the row. A goal message works the same way: its stamp is written after the send, and a failed stamp or save makes its trace an error.
+
+`doneIds` is what the run would have on the row at any moment; every write starts from it, the one in the failure path too. When a write fails, `unwrittenIds` keeps the ids in this process, and the watcher's next run counts them as known and writes them. A restart in between loses them, and then the alert goes out once more.
+
 ### What a run's span records
 
-The `watcher:<type>` span is opened with `watcherName`, because a user can have two watchers of one type, so every ending has it: success, failure, quiet hours, skipped. A mail check that finished adds `mailsFound`, the number of different mails its searches returned (`countMailsFound`), and never their text; also when sending the alert failed afterwards. The field is absent, not 0, when the count cannot be told.
+The `watcher:<type>` span is opened with `watcherName`, because a user can have two watchers of one type, so every ending has it: success, failure, quiet hours, skipped. A mail check that finished adds `mailsFound`, the number of different mails its searches returned (`searchedMailIds`), and never their text; also when sending the alert failed afterwards. The field is absent, not 0, when the count cannot be told.
 
 ### Alert digests (`alert-route.ts`, `digest-sender.ts`)
 
@@ -531,6 +537,23 @@ Caveats of the parallel model:
 
 Spawns Haiku with the bot's Gmail MCP tools. The prompt has structural parts (Gmail search, JSON format) that are hardcoded, plus a configurable evaluation criteria section (`config.prompt`). Returns individual `WatcherAlert[]` per email with Gmail message IDs for dedup.
 
+The answer is model JSON, so `readMailAlerts` takes only the fields the prompt asks for and cleans them:
+
+- **Urgency** is trimmed and lower-cased. It is `low` or `medium` only when the whole phrase, without quotes, end punctuation and a trailing «priority», is one of the known ones (`LOW_PHRASES`, `MEDIUM_PHRASES`), or `low` when it is empty or missing. Everything else counts as `high` and is logged, also `medium-high` and `not important, but urgent`.
+- **An alert without a summary** shows its sender and subject instead.
+- **What a run makes of the answer** (pinned row by row in `urgent-mail-once.test.ts`). «Covered» means that the watermark moves past the window. What the search returned does not change it, as long as one search was answered: when none was, the run fails, and without a tool list nothing is covered.
+
+| Answer | The run |
+|---|---|
+| Words, or JSON too broken to parse | healthy, not covered, not tried again; after an unusable first answer the run fails |
+| Not a list, or a list with items of which none is a mail or blank (`[1]`, `[{"alerts":[…]}]`, other field names) | unusable: tried once more, then the run fails, not covered |
+| Any other list | its mails are sent or held; healthy, covered |
+| The same, without a mail, after an unusable first answer | healthy, not covered: the first answer may have carried a mail |
+
+  A mail has text in its summary, sender or subject. A blank item has at least one of the three as a string and no text in any; the model left its template empty, so there is no mail, whatever the id and urgency say. Every other item cannot be read. Beside a mail or a blank item it is left out for good, with a warning in the log. Holding the window back instead would send an urgent mail again on every run when the model writes a new id for it each time.
+- **An id** the model left out, or one that a readable search did not return (`msg_id`, `unknown`), is replaced by one made from the model's id, the sender and the subject, or the summary when sender and subject are missing. An urgent mail's has `urgent` in it, so an ordinary mail does not hold it back. Two such urgent mails with the same model id (or none), sender and subject are one alert, and so are two such ordinary ones. When the search output cannot be read, the model's id is kept.
+- **The content hash** is recorded for every mail, because mails from one sender with short summaries share one and what it is for is the same mail offered again when the search did not return the model's id. It drops only a mail that is not urgent and whose id a readable search did not return (`idConfirmed === false`). When the search output cannot be read, or the mail has no id, the mail is kept, so with an unreadable search the same ordinary mail can be held twice. An urgent mail whose id the model garbles is normally sent once, twice when it arrived within the 5-minute overlap (`EMAIL_QUERY_OVERLAP_MS`), and once per run while the coverage write keeps failing or the run has no tool list. With one made-up id every time it is sent again only when the model also changed the sender or subject. A drop is logged at `info`, without mail text.
+
 ### Query window + the success watermark (2026-08-14)
 
 **The Gmail query is bounded to "since the last SUCCESSFUL check", not "today".**
@@ -561,8 +584,8 @@ Who writes it, and when, is load-bearing — three review rounds landed here:
   `{failure, reached}`: `failure` drives the retry (unchanged), `reached` is the
   stricter question. They differ on the *unjudgeable* cases — `toolCalls`
   undefined, or no botDir to name the server from — where there is no evidence
-  the run broke and equally none that it worked. An unparseable answer is also
-  not coverage. Coverage rides out on `checkEmail`'s **return value**
+  the run broke and equally none that it worked. An unparseable answer, or one without
+  mail after an unusable first answer, is also not coverage. Coverage rides out on `checkEmail`'s **return value**
   (`WatcherCheckResult.coveredFrom`), never an out-param: as an optional out-param
   it could be dropped at either call hop with `tsc` clean and the suite green,
   leaving the whole feature inert.
@@ -572,9 +595,8 @@ Who writes it, and when, is load-bearing — three review rounds landed here:
   in `lastNotifiedIds`. A cut that wrote it inside the checker meant a Telegram
   502 advanced the watermark over alerts that were neither delivered nor
   recorded, and the narrower window then stepped past them permanently. The
-  ordering is enforced by a **data dependency**, not a comment: `finishWatcherRun`
-  consumes `updatedIds`, declared after the delivery block, so moving the call up
-  is a `TS2448`.
+  compiler does not hold this order. A test does: "the urgent send fails" in
+  `runner-held.test.ts` expects `last_success_at` to be empty afterwards.
 - **`updateWatcherLastRun` deliberately does NOT touch the column.** It is called
   on every outcome by every watcher type; folding the watermark in meant an
   unmigrated box threw on all three call sites, `last_run_at` never advanced, and
@@ -644,7 +666,8 @@ spawn, which is exactly what a retry fixes: ~12.5% ⇒ ~1.6%.
   failure), or unparseable JSON from a run that did reach Gmail (the answer is real,
   only its formatting is wrong). A post-model `spawnHaiku` throw (e.g. a Postgres
   blip in `attachToolSpans`) IS retried — the result is discarded either way, so a
-  re-spawn is the only path to an answer.
+  re-spawn is the only path to an answer. So is an unusable answer (the table under
+  «Email Watcher»).
 - **Attempt 1 is byte-identical to pre-retry**: full 60s timeout, run
   unconditionally, budget never consulted. The budget governs only the retry, so no
   config can shorten the one attempt that used to be the whole check.
@@ -682,7 +705,7 @@ spawn, which is exactly what a retry fixes: ~12.5% ⇒ ~1.6%.
   - `email-check ok: attempt=k/2 durationMs=… attemptTimeoutMs=… alerts=N` — logged
     only AFTER the parse succeeds, so `attempt=2` is a true rescue count. A run that
     reached Gmail and returned unparseable text is **not** counted as ok.
-  - `email-check unparseable: attempt=k/2 … raw=…` — reached Gmail, delivered nothing.
+  - `email-check unparseable: attempt=k/2 … raw=…` — reached Gmail; words or broken JSON.
   - `email-check failed: attempt=k/2 … reason=… | error=…` — predicate vs spawn throw.
   - `email-check budget-exhausted: attempt=k/2 remainingMs=… budgetMs=…` — `attempt`
     counts attempts actually MADE (so it reports `1` when the retry is refused),
@@ -934,7 +957,8 @@ type, off the runner's `catch`:
   is genuinely a new episode.
 - **Delivery** (`deliverFailureAlerts`) is Telegram-only, records only the ids it
   actually SENT (a quiet-hours hold or a Telegram error leaves the id unrecorded, so
-  it re-emits next run), and saves the message under source **`watcher:health`** —
+  it re-emits next run), goes through `sendTelegramMarkdown`, so a long error text is split and never refused
+  for its length, and saves the message under source **`watcher:health`** —
   still inside `PROACTIVE_SOURCE_PREFIXES`, but no longer indistinguishable from a
   real email digest inside the prompt's bounded alerts block.
 - **`handleWatcherFailure` is the whole path in one call and NEVER throws** — the run

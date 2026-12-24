@@ -11,7 +11,7 @@ import { hasDigestWork, sendDueDigests } from "../watchers/digest-sender.ts";
 import { TICK_TIMEOUT_MS } from "../watchers/timeout.ts";
 import { Tracer } from "../tracing/index.ts";
 import { runScheduledTasksFromList } from "./task-executor.ts";
-import { runGoalRemindersFromList, runGoalCheckinsFromList } from "./goal-runner.ts";
+import { runGoalRemindersFromList, runGoalCheckinsFromList, forgetChangedGoals, waitingCheckins } from "./goal-runner.ts";
 import { maybeRefreshInterestProfile } from "./profile-refresh.ts";
 import { getLog } from "../logging.ts";
 import { watchSleep } from "../utils/slept.ts";
@@ -107,7 +107,8 @@ export async function runSchedulerTick(api: Api, config: Config, botConfig: BotC
   // resolved list is handed to runWatchers below to avoid a second DB round-trip.
   const dueTasks = await getTasksDueNow(botName);
   const goalReminders = await getGoalsNeedingReminder(24, botName);
-  const staleGoals = await getGoalsNeedingCheckin(3, botName);
+  await forgetChangedGoals(botName);
+  const staleGoals = await getGoalsNeedingCheckin(3, botName, waitingCheckins());
   const dueWatchers = await getDueWatchers(botName);
   const digestWork = await hasDigestWork(botConfig);
   const hasWork =
