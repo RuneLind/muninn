@@ -1,0 +1,305 @@
+/**
+ * The served /chat page against the REAL chat state, WebSocket handler, chat
+ * routes, turn pipeline and test database. Only the model service, `/api/users`,
+ * the browser's sockets and its clock are stand-ins.
+ *
+ * A file that uses it mocks the embedding module, so it needs its own process.
+ * Never hand a DOM node to `expect`: printing one on a failure takes gigabytes and crashes Bun.
+ */
+import { afterAll, afterEach, beforeAll, beforeEach, expect } from "bun:test";
+import { Window } from "happy-dom";
+import { Hono } from "hono";
+import type { ServerWebSocket } from "bun";
+import { setupTestDb } from "./setup-db.ts";
+import { getDb } from "../db/client.ts";
+import { getOrCreateWikiThread, switchThread } from "../db/threads.ts";
+import { finishDiscussTurn, startDiscussTurn, storeDiscussAssistantMessage } from "../db/wiki-discuss-turns.ts";
+import { chatState } from "../chat/state.ts";
+import { createChatRoutes } from "../chat/routes.ts";
+import { chatWebSocket, wsDataFor, type ChatWsData } from "../chat/ws.ts";
+import { chatWikiMirror } from "../chat/wiki-mirror.ts";
+import { renderChatPage } from "../chat/views/page.ts";
+import type { BotConfig } from "../bots/config.ts";
+import type { Config } from "../config.ts";
+
+export const USER = "kari";
+export const BOT = "ivar";
+/** A second bot of the same server. */
+export const BOT2 = "liv";
+const config = { profile: "default", claudeModel: "m", claudeTimeoutMs: 20_000, knowledgeApiUrl: "http://127.0.0.1:1" } as unknown as Config;
+export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+export async function until(what: string, ok: () => boolean | Promise<boolean>): Promise<void> {
+  for (let i = 0; i < 400; i++) {
+    if (await ok()) return;
+    await sleep(5);
+  }
+  throw new Error(`never happened: ${what}`);
+}
+
+// ── The model service: every request waits for the test to write its answer ──
+
+export interface ModelTurn { say: (text: string) => void; end: () => void }
+export const modelTurns: ModelTurn[] = [];
+let model: ReturnType<typeof Bun.serve>;
+export let bot: BotConfig;
+let bots: BotConfig[];
+let html = "";
+
+/** Registers the hooks of a file that uses the page. */
+export function setupChatPage(): void {
+  setupTestDb();
+
+  beforeAll(async () => {
+    model = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      idleTimeout: 0,
+      fetch: () => new Response(new ReadableStream({
+        start(c) {
+          const send = (s: string) => c.enqueue(new TextEncoder().encode(`data: ${s}\n\n`));
+          modelTurns.push({
+            say: (text) => send(JSON.stringify({ choices: [{ delta: { content: text } }] })),
+            end: () => {
+              send(JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] }));
+              send("[DONE]");
+              c.close();
+            },
+          });
+        },
+      }), { headers: { "content-type": "text/event-stream" } }),
+    });
+    bot = { name: BOT, dir: "/nonexistent", persona: "You are Ivar.", telegramAllowedUserIds: [], slackAllowedUserIds: [], connector: "openai-compat", baseUrl: `http://127.0.0.1:${model.port}/v1`, model: "m", toolsDisabled: true, prompts: {} } as unknown as BotConfig;
+    bots = [bot, { ...bot, name: BOT2 }];
+    html = await renderChatPage();
+  });
+  afterAll(() => void model.stop(true));
+  beforeEach(() => {
+    chatState.clear();
+    modelTurns.length = 0;
+  });
+  afterEach(() => {
+    for (const p of open.splice(0)) p.close();
+  });
+}
+
+// ── The page ──────────────────────────────────────────────────────────────
+
+export interface Call { method: string; url: string; body: Record<string, unknown> | undefined }
+export interface PageOptions {
+  url?: string;
+  storage?: Record<string, string>;
+  session?: Record<string, string>;
+  users?: { userId: string; username: string }[];
+  /** An answer of the test's own in place of the server's; "hang" never answers,
+   *  until the page's own time limit ends it. */
+  answer?: (call: Call) => Response | Promise<Response> | "hang" | undefined;
+  /** Keeps an answer the server has given from the page until the promise ends. */
+  late?: (call: Call) => Promise<void> | undefined;
+  /** The page's first socket fails until the test says otherwise. */
+  serverDown?: boolean;
+}
+type WsEvent = { type: string; message?: { sender: string } };
+
+const open: { close: () => void }[] = [];
+export async function openPage(opts: PageOptions = {}) {
+  const win = new Window({ url: opts.url ?? "http://localhost/chat", settings: { disableJavaScriptEvaluation: true, disableJavaScriptFileLoading: true, disableCSSFileLoading: true } });
+  let script = "";
+  win.document.write(html
+    .replace(/<style>[\s\S]*?<\/style>/g, "")
+    .replace(/<script[^>]*src=[^>]*><\/script>/g, "")
+    .replace(/<script>([\s\S]*?)<\/script>/g, (_, s: string) => { script += s; return ""; }));
+  for (const [k, v] of Object.entries(opts.storage ?? {})) win.localStorage.setItem(k, v);
+  for (const [k, v] of Object.entries(opts.session ?? {})) win.sessionStorage.setItem(k, v);
+
+  const app = new Hono();
+  app.get("/api/users", (c) => c.json({ users: opts.users ?? [{ userId: USER, username: "Kari" }] }));
+  app.route("/chat", createChatRoutes(bots, config, {}));
+
+  const calls: Call[] = [];
+  let closed = false;
+  const page = {
+    calls,
+    /** A thread read the server has answered but the page has not got yet. */
+    heldReads: [] as (() => void)[],
+    holdReads: false,
+    /** Thread reads the page has got. */
+    landed: 0,
+    /** Live frames kept back, in order. */
+    holdFrame: null as ((e: WsEvent) => boolean) | null,
+    heldFrames: [] as (() => void)[],
+    sockets: [] as { drop: () => void; open: boolean }[],
+    /** While false, a new socket fails before it opens. */
+    serverUp: !opts.serverDown,
+    /** The time limits of requests that hung, in page milliseconds. */
+    limits: [] as number[],
+    $: (s: string) => win.document.querySelector(s) as unknown as HTMLElement | null,
+    all: (s: string) => [...win.document.querySelectorAll(s)] as unknown as HTMLElement[],
+    bubbles: () => [...win.document.querySelectorAll("#chatMessages .msg .msg-body")].map((e) => e.textContent.trim()),
+    thinking: () => !!win.document.querySelector(".typing-indicator") || win.document.querySelector("#chatStatus")!.textContent !== "",
+    box: () => win.document.querySelector("#chatInput") as unknown as HTMLTextAreaElement,
+    storage: win.localStorage,
+    send(text: string) {
+      page.box().value = text;
+      (page.$("#chatSend") as unknown as { onclick: () => void }).onclick();
+    },
+    pickThread: (id: string) => (page.$(`.thread-item[data-id="${id}"]`) as unknown as { onclick: () => void }).onclick(),
+    pickModel(id: string) {
+      const d = page.$("#connectorDropdown") as unknown as HTMLSelectElement;
+      d.value = id;
+      page.changed(d);
+    },
+    changed: (el: HTMLElement) => void el.dispatchEvent(new win.Event("change", { bubbles: true }) as unknown as Event),
+    reads: () => calls.filter((c) => c.method === "GET" && c.url.includes("/messages?thread=")),
+    drop: () => page.sockets.at(-1)!.drop(),
+    reconnected: (n: number) => until(`socket ${n}`, () => page.sockets.length === n && page.sockets[n - 1]!.open),
+    close: () => { closed = true; for (const s of page.sockets) if (s.open) s.drop(); void win.happyDOM.close(); },
+  };
+  open.push(page);
+
+  const pageFetch = async (url: string, init?: RequestInit): Promise<Response> => {
+    const call: Call = { method: init?.method ?? "GET", url, body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined };
+    if (closed) return new Promise(() => {});
+    calls.push(call);
+    const { signal, ...request } = (init ?? {}) as Omit<RequestInit, "signal"> & { signal?: { ms: number } };
+    const own = opts.answer?.(call);
+    if (own === "hang") {
+      if (!signal) return new Promise(() => {});
+      page.limits.push(signal.ms);
+      await sleep(signal.ms / 100);
+      throw new DOMException("timed out", "TimeoutError");
+    }
+    const res = await own ?? await app.request(url, request);
+    if (page.holdReads && call.method === "GET" && url.includes("/messages?thread=")) {
+      await res.clone().text(); // the read is taken now
+      await new Promise<void>((r) => page.heldReads.push(r));
+    }
+    await opts.late?.(call);
+    if (call.method === "GET" && url.includes("/messages?thread=")) page.landed++;
+    return closed ? new Promise(() => {}) : res;
+  };
+
+  class PageSocket {
+    onopen?: () => void;
+    onmessage?: (e: { data: string }) => void;
+    onclose?: (e: { code: number }) => void;
+    constructor() {
+      if (closed) return;
+      const entry = { open: false, drop: () => {} };
+      page.sockets.push(entry);
+      const ws = { data: wsDataFor({ identity: null, role: null }), close: () => {}, send: (data: string) => {
+        const deliver = () => { if (entry.open) this.onmessage?.({ data }); };
+        if (page.holdFrame?.(JSON.parse(data))) page.heldFrames.push(deliver);
+        else deliver();
+      } } as unknown as ServerWebSocket<ChatWsData>;
+      entry.drop = () => {
+        entry.open = false;
+        chatWebSocket.close(ws);
+        this.onclose?.({ code: 1006 });
+      };
+      setTimeout(() => {
+        if (closed) return;
+        if (!page.serverUp) return this.onclose?.({ code: 1006 });
+        entry.open = true;
+        this.onopen?.();
+        chatWebSocket.open(ws);
+      }, 0);
+    }
+    close() {}
+  }
+
+  const own: Record<string, unknown> = {
+    fetch: pageFetch,
+    WebSocket: PageSocket,
+    EventSource: class { readyState = 1; addEventListener() {} close() {} },
+    SharedWorker: undefined,
+    BroadcastChannel: undefined,
+    AbortSignal: { timeout: (ms: number) => ({ ms }) },
+    alert: () => {},
+    confirm: () => true,
+    marked: undefined,
+    // A second of the page is ten milliseconds here.
+    setTimeout: (fn: () => void, ms = 0) => setTimeout(() => { if (!closed) fn(); }, ms / 100),
+    requestAnimationFrame: (fn: () => void) => setTimeout(fn, 0),
+  };
+  const w = win as unknown as Record<string, unknown>;
+  const names: Record<string, unknown> = globalThis as unknown as Record<string, unknown>;
+  const sandbox: Record<string, unknown> = new Proxy(own, {
+    has: (_, k) => typeof k === "string",
+    get(t, k: string) {
+      if (typeof k !== "string") return undefined;
+      if (k === "window" || k === "globalThis" || k === "self") return sandbox;
+      if (k in t) return t[k];
+      // Language built-ins are the test's own; everything of the browser's is the window's.
+      if (["document", "location", "history", "navigator", "localStorage", "sessionStorage", "Node", "NodeFilter", "HTMLElement", "Element", "DOMParser", "Event", "CustomEvent", "MutationObserver"].includes(k)) return w[k];
+      if (k === "addEventListener" || k === "getComputedStyle") return (w[k] as (...a: unknown[]) => unknown).bind(win);
+      return names[k];
+    },
+    set(t, k: string, v) { t[k] = v; return true; },
+  });
+  new Function("sandbox", `with (sandbox) { (function () { ${script} })(); }`)(sandbox);
+  return page;
+}
+
+/** The page with the given thread open and connected. */
+export async function openThread(threadId: string, opts: PageOptions = {}) {
+  const page = await openPage({ ...opts, url: `http://localhost/chat?bot=${BOT}&thread=${threadId}` });
+  await until("the thread is open and read", () => page.sockets[0]?.open === true && !page.box().disabled && page.landed > 0 && page.landed === page.reads().length && page.all("[data-stale]").length === 0);
+  await sleep(20);
+  return page;
+}
+
+export const plainThread = (name = "work") => switchThread(USER, BOT, name);
+export const wikiThread = () => getOrCreateWikiThread(USER, BOT, "harbour", "notes/harbour.md", (s) => `wiki: harbour${s}`);
+export const stored = async (threadId: string, role: string) =>
+  (await getDb()`SELECT count(*)::int AS n FROM messages WHERE thread_id = ${threadId} AND role = ${role}`)[0]!.n as number;
+
+export type Page = Awaited<ReturnType<typeof openPage>>;
+
+/** A turn on a chat or a wiki thread, started and ended by the test. */
+export interface Turn { delta: (text: string) => Promise<void>; end: (answer: string) => Promise<void> }
+export async function startTurn(kind: "chat" | "wiki", threadId: string, question: string): Promise<Turn> {
+  if (kind === "chat") {
+    const n = modelTurns.length;
+    const conv = await chatState.botConversationId(USER, BOT);
+    const app = new Hono().route("/chat", createChatRoutes(bots, config, {}));
+    const res = await app.request(`/chat/conversations/${conv}/messages`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: question, threadId, skipExtractions: true }),
+    });
+    expect(res.status).toBe(202);
+    await until("the model is asked", () => modelTurns.length > n);
+    const m = modelTurns[n]!;
+    const started = chatState.getConversation(conv)!.messages.findLast((x) => x.sender === "user" && x.threadId === threadId)!;
+    return {
+      delta: async (t) => { m.say(t); await sleep(30); },
+      end: async (answer) => {
+        const before = await stored(threadId, "assistant");
+        m.say(answer);
+        m.end();
+        await until("the answer is stored and the turn over", async () =>
+          (await stored(threadId, "assistant")) > before && !(started.id in (chatState.getConversation(conv)!.threadStatus?.[threadId] ?? {})));
+      },
+    };
+  }
+  const mirror = await chatWikiMirror()({ userId: USER, botName: BOT, threadId });
+  const started = await startDiscussTurn({
+    discussionId: threadId, threadId, wiki: "harbour", relPath: "notes/harbour.md", pageHash: "h", selection: null, question, location: null,
+    userMessage: { userId: USER, botName: BOT, content: question }, botName: BOT, connector: "claude-sdk", model: null, surface: null,
+  }, { staleRunningMs: 60_000 });
+  mirror.userMessage({ id: started.userMessageId!, text: question, createdAt: Date.now() });
+  return {
+    delta: async (t) => { mirror.delta(t); await sleep(30); },
+    end: async (answer) => {
+      await finishDiscussTurn(started.id, { endState: "done", answer });
+      const id = await storeDiscussAssistantMessage(started.id, answer);
+      mirror.answer({ id, text: answer, model: null, endState: "done" });
+    },
+  };
+}
+
+export const conversation = () => chatState.botConversationId(USER, BOT);
+/** What stands in the message list, top to bottom: a message's text, or what a running turn shows. */
+export const order = (page: Page) => [...(page.$("#chatMessages")!.children as unknown as HTMLElement[])].map((el) =>
+  el.classList.contains("typing-indicator") ? "(dots)"
+    : el.classList.contains("tool-activity") ? "(tools)"
+      : `${el.classList.contains("msg-streaming") ? "~" : ""}${(el.querySelector(".msg-body") ?? el).textContent!.trim()}`);

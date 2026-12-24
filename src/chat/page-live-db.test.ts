@@ -1,0 +1,238 @@
+/**
+ * The served /chat page (`src/test/chat-page.ts`) when a thread is opened while
+ * messages arrive, and what belongs to one turn or one thread.
+ *
+ * Its own process: it mocks the embedding module.
+ */
+import { describe, expect, mock, test } from "bun:test";
+import { getDb } from "../db/client.ts";
+import { chatState } from "./state.ts";
+import { processChatMessage } from "./processor.ts";
+import type { Config } from "../config.ts";
+import { setPendingMessage } from "./pending-messages.ts";
+import { BOT, USER, bot, conversation, modelTurns, openPage, openThread, order, plainThread, setupChatPage, sleep, startTurn, until } from "../test/chat-page.ts";
+
+mock.module("../ai/embeddings.ts", () => ({ generateEmbedding: async () => null, warmupEmbeddings: async () => {}, loadEmbeddingModel: async () => {} }));
+
+setupChatPage();
+
+test("an answer the read holds goes under its question, which came live while the thread opened", async () => {
+  const t = await plainThread();
+  const page = await openThread(t.id);
+  page.holdReads = true;
+  page.holdFrame = (e) => page.heldFrames.length > 0 || (e.type === "message" && e.message!.sender === "bot");
+  page.pickThread(t.id);
+  const turn = await startTurn("chat", t.id, "One?");
+  await until("the live question", () => page.bubbles().includes("One?"));
+  await turn.end("First.");
+  // The read on its way holds nothing; the page asks again and that one has both.
+  const read = page.pickThread;
+  read(t.id);
+  chatState.addMessage(await conversation(), { id: crypto.randomUUID(), timestamp: Date.now(), sender: "bot", text: "Last.", threadId: t.id });
+  await until("both reads are held", () => page.heldReads.length === 2);
+  page.heldReads[1]!();
+  await until("the answer", () => page.bubbles().includes("First."));
+  page.holdFrame = null;
+  for (const f of page.heldFrames) f();
+  expect(page.bubbles()).toEqual(["One?", "First.", "Last."]);
+});
+
+test("a deep link whose waiting message is sent while the thread is still being read: the card stays, once", async () => {
+  const t = await plainThread("research");
+  setPendingMessage(t.id, "<!-- research:jira -->\n# TEST-1 A task");
+  const page = await openPage({ url: `http://localhost/chat?bot=${BOT}&thread=${t.id}` });
+  page.holdReads = true;
+  await until("the card", () => page.all(".msg-research-card").length === 1 && modelTurns.length === 1);
+  expect(page.heldReads.length).toBe(1);
+  page.heldReads[0]!();
+  await sleep(50);
+  expect(page.all(".msg-research-card").length).toBe(1);
+  expect(page.$("#chatMessages")!.textContent).toContain("TEST-1");
+  expect(page.thinking()).toBe(true);
+});
+
+describe("one thread's status", () => {
+  test("is not another's: an idle thread shows no Thinking, also after a reconnect, and the busy one shows it when opened", async () => {
+    const [busy, idle] = [await plainThread("busy"), await plainThread("idle")];
+    const page = await openThread(idle.id);
+    const turn = await startTurn("chat", busy.id, "A long one");
+    await sleep(20);
+    expect(page.thinking()).toBe(false);
+    page.drop();
+    await page.reconnected(2);
+    await sleep(30);
+    expect(page.thinking()).toBe(false);
+    page.pickThread(busy.id);
+    await until("the busy thread's status", () => page.thinking());
+    page.pickThread(idle.id);
+    await until("the idle thread's", () => !page.thinking());
+    await turn.end("Done.");
+  });
+
+  test("an answer missed in the gap takes its half text with it when the next turn has begun", async () => {
+    const t = await plainThread();
+    const page = await openThread(t.id);
+    const first = await startTurn("chat", t.id, "One?");
+    await first.delta("Half of ");
+    page.serverUp = false;
+    page.drop();
+    await first.end("one.");
+    const second = await startTurn("chat", t.id, "Two?");
+    page.serverUp = true;
+    await until("the catch-up", () => page.bubbles().length === 3 || page.$(".msg-streaming") === null);
+    await second.delta("Text of two");
+    expect(page.$(".msg-streaming")!.textContent).toBe("Text of two");
+    expect(page.thinking()).toBe(true);
+    await second.end(".");
+    await until("both answers", () => page.bubbles().length === 4);
+    expect(page.bubbles()).toEqual(["One?", expect.stringContaining("one."), "Two?", expect.stringContaining("Text of two")]);
+  });
+
+  test("a turn that ends elsewhere leaves the open thread's streaming text whole", async () => {
+    const [other, here] = [await plainThread("other"), await plainThread("here")];
+    const page = await openThread(here.id);
+    const there = await startTurn("chat", other.id, "One");
+    const mine = await startTurn("chat", here.id, "Two");
+    await mine.delta("First half, ");
+    await there.end("Done.");
+    await mine.delta("second half");
+    expect(page.$(".msg-streaming")!.textContent).toBe("First half, second half");
+    await mine.end(".");
+  });
+});
+
+describe("a live message the read does not hold", () => {
+  test("one that was never stored stays in its place when the thread is opened again; a deleted one does not come back", async () => {
+    const t = await plainThread();
+    const page = await openThread(t.id);
+    const conv = await conversation();
+    await (await startTurn("chat", t.id, "One?")).end("First.");
+    chatState.appendBotMessage(conv, "It went wrong.", t.id, { failure: true });
+    await (await startTurn("chat", t.id, "Two?")).end("Second.");
+    await until("all live", () => page.bubbles().length === 5);
+    const again = async () => {
+      const n = page.reads().length;
+      page.pickThread(t.id);
+      await until("read again", () => page.reads().length === n + 1 && page.all("[data-stale]").length === 0);
+      return page.bubbles();
+    };
+    expect(await again()).toEqual(["One?", "First.", "It went wrong.", "Two?", "Second."]);
+    await getDb()`DELETE FROM messages WHERE thread_id = ${t.id} AND content = 'Second.'`;
+    expect(await again()).toEqual(["One?", "First.", "It went wrong.", "Two?"]);
+  });
+
+  test("its place does not hang on its clock: one that came while the thread was read, and one after", async () => {
+    const t = await plainThread();
+    const page = await openThread(t.id);
+    const conv = await conversation();
+    await (await startTurn("chat", t.id, "One?")).end("First.");
+    const unstored = (text: string) => chatState.addMessage(conv, { id: text, timestamp: 1, sender: "bot", text, threadId: t.id, unstored: true });
+    // A row whose live event the page never got: the next read brings it.
+    await getDb()`INSERT INTO messages (user_id, bot_name, role, content, platform, thread_id) VALUES (${USER}, ${BOT}, 'assistant', 'Quiet.', 'web', ${t.id})`;
+    page.holdReads = true;
+    page.pickThread(t.id);
+    await until("the read is out", () => page.heldReads.length === 1);
+    unstored("During.");
+    page.heldReads[0]!();
+    page.holdReads = false;
+    await until("drawn", () => page.all("[data-stale]").length === 0);
+    await (await startTurn("chat", t.id, "Two?")).end("Second.");
+    // A page that knows the newest message from its read alone.
+    const later = await openThread(t.id);
+    unstored("After.");
+    await until("live", () => page.bubbles().includes("After.") && later.bubbles().includes("After."));
+    for (const [p, shown] of [[page, ["One?", "First.", "Quiet.", "During.", "Two?", "Second.", "After."]], [later, ["One?", "First.", "Quiet.", "Two?", "Second.", "After."]]] as const) {
+      const n = p.reads().length;
+      p.pickThread(t.id);
+      await until("read again", () => p.reads().length === n + 1 && p.all("[data-stale]").length === 0);
+      expect(p.bubbles()).toEqual([...shown]);
+    }
+  });
+
+  test("a message deleted while it was live only is not brought back", async () => {
+    const t = await plainThread();
+    const page = await openThread(t.id);
+    await (await startTurn("chat", t.id, "One?")).end("First.");
+    await until("live", () => page.bubbles().length === 2);
+    await getDb()`DELETE FROM messages WHERE thread_id = ${t.id} AND content = 'First.'`;
+    page.pickThread(t.id);
+    await until("read again", () => page.reads().length === 2 && page.all("[data-stale]").length === 0);
+    expect(page.bubbles()).toEqual(["One?"]);
+  });
+
+  test("the question of a turn that has just begun stays though its row is not stored yet", async () => {
+    const t = await plainThread();
+    const page = await openThread(t.id);
+    const conv = await conversation();
+    chatState.addMessage(conv, { id: "q1", timestamp: Date.now(), sender: "user", text: "One?", threadId: t.id });
+    chatState.setStatus(conv, "Thinking...", t.id, "q1");
+    page.pickThread(t.id);
+    await until("read again", () => page.reads().length === 2 && page.all("[data-stale]").length === 0);
+    expect(order(page)).toEqual(["One?", "(dots)"]);
+  });
+
+  test("a turn has its status as soon as its question is out", async () => {
+    const t = await plainThread();
+    await openThread(t.id);
+    const conv = await conversation();
+    const turn = processChatMessage(conv, "One?", bot, { profile: "default", claudeModel: "m", claudeTimeoutMs: 20_000 } as unknown as Config, t.id, undefined, undefined, true);
+    const asked = chatState.getConversation(conv)!;
+    expect(asked.threadStatus![t.id]).toEqual({ [asked.messages[0]!.id]: "Thinking..." });
+    await until("the model is asked", () => modelTurns.length === 1);
+    modelTurns[0]!.say("Yes.");
+    modelTurns[0]!.end();
+    await turn;
+  });
+
+  test("the parts of one stored failure text on a Slack or Telegram conversation all show", async () => {
+    const t = await plainThread();
+    const page = await openThread(t.id);
+    const conv = chatState.createConversation({ type: "telegram_dm", botName: BOT, userId: USER, username: "Kari" });
+    for (const part of ["Part one.", "Part two."]) chatState.appendBotMessage(conv.id, part, t.id, { failure: true, messageId: "row-1" });
+    await sleep(20);
+    expect(page.bubbles()).toEqual(["Part one.", "Part two."]);
+  });
+});
+
+test("two turns in one thread: the first to end takes its own text, tools and status only", async () => {
+  const t = await plainThread();
+  const page = await openThread(t.id);
+  const [one, two] = [await startTurn("chat", t.id, "One?"), await startTurn("chat", t.id, "Two?")];
+  await one.delta("Half of ");
+  await two.delta("Text of ");
+  // An answer takes its text with it, also when the turn's last status is still on its way.
+  page.holdFrame = (e) => e.type === "status";
+  await one.end("one.");
+  await until("the first answer", () => page.bubbles().length === 3);
+  expect(page.all(".msg-streaming").map((b) => b.textContent)).toEqual(["Text of"]);
+  page.holdFrame = null;
+  for (const f of page.heldFrames) f();
+  await sleep(20);
+  expect(page.$(".msg-streaming")!.textContent).toBe("Text of");
+  expect(page.thinking()).toBe(true);
+  expect(page.$("#inspectorStatus")!.textContent).not.toBe("idle");
+  await two.end("two.");
+  await until("the second", () => page.bubbles().length === 4);
+  await until("idle", () => !page.thinking());
+  expect(page.$("#inspectorStatus")!.textContent).toBe("idle");
+  expect(order(page)).toEqual(["One?", "Two?", "Half of one.", "Text of two."]);
+});
+
+test("a thread read that fails leaves the live messages on screen, and the next one replaces its note", async () => {
+  const t = await plainThread();
+  let failing = false;
+  const page = await openThread(t.id, { answer: (c) => (failing && c.url.includes("/messages?thread=") ? new Response("no", { status: 502 }) : undefined) });
+  failing = true;
+  page.holdReads = true;
+  page.pickThread(t.id);
+  const turn = await startTurn("chat", t.id, "One?");
+  await until("live", () => page.bubbles().length === 1 && page.heldReads.length === 1);
+  page.heldReads[0]!();
+  await until("the note", () => page.$("#chatMessages")!.textContent!.includes("Failed to load messages"));
+  expect(page.bubbles()).toEqual(["One?"]);
+  page.holdReads = failing = false;
+  await turn.end("First.");
+  page.drop();
+  await until("read again", () => !page.$("#chatMessages")!.textContent!.includes("Failed to load messages"));
+  expect(page.bubbles()).toEqual(["One?", "First."]);
+});

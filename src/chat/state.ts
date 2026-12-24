@@ -14,7 +14,9 @@ export interface ChatConversation {
   username: string;
   channelName?: string;
   messages: ChatMessage[];
-  status?: string;
+  /** The running turns of each busy thread: thread id (`""` for none) → turn id
+   *  → status, the newest status last. An idle thread has no entry. */
+  threadStatus?: Record<string, Record<string, string>>;
 }
 
 export interface ChatMessage {
@@ -29,6 +31,10 @@ export interface ChatMessage {
   model?: string | null;
   /** A failed turn's message: shown, but never part of a model's context. */
   failure?: boolean;
+  /** No row holds this message, so a read that lacks it does not mean it was deleted. */
+  unstored?: true;
+  /** On a live answer: the turn it ends, by its question's message id. */
+  turnId?: string;
 }
 
 export function roleToSender(role: string): ChatMessage["sender"] {
@@ -39,12 +45,13 @@ export function roleToSender(role: string): ChatMessage["sender"] {
 
 export type ChatEvent =
   | { type: "message"; conversationId: string; message: ChatMessage }
-  | { type: "status"; conversationId: string; status: string }
+  // `turnId` on the events of a turn is its question's message id: two turns can run in one thread.
+  | { type: "status"; conversationId: string; status: string; threadId?: string | null; turnId?: string }
   | { type: "conversation_created"; conversation: ChatConversation }
-  | { type: "text_delta"; conversationId: string; delta: string; threadId?: string | null }
-  | { type: "stream_clear"; conversationId: string; threadId?: string | null }
-  | { type: "intent"; conversationId: string; text: string; threadId?: string | null }
-  | { type: "tool_status"; conversationId: string; text: string; threadId?: string | null; name?: string; displayName?: string }
+  | { type: "text_delta"; conversationId: string; delta: string; threadId?: string | null; turnId?: string }
+  | { type: "stream_clear"; conversationId: string; threadId?: string | null; turnId?: string }
+  | { type: "intent"; conversationId: string; text: string; threadId?: string | null; turnId?: string }
+  | { type: "tool_status"; conversationId: string; text: string; threadId?: string | null; name?: string; displayName?: string; turnId?: string }
   | { type: "tool_end"; conversationId: string; threadId?: string | null; name: string; displayName: string; tokensEstimate?: number }
   | { type: "usage_progress"; conversationId: string; threadId?: string | null; inputTokens: number; outputTokens: number; model?: string }
   | { type: "response_meta"; conversationId: string; threadId?: string | null; messageId?: string; clientMessageId?: string; inputTokens: number; outputTokens: number; contextTokens?: number; contextWindow?: number; cacheReadTokens?: number; cacheCreationTokens?: number; durationMs: number; costUsd: number; model: string; numTurns: number; toolCalls?: { name: string; displayName: string; durationMs: number; tokensEstimate?: number }[] }
@@ -182,9 +189,15 @@ export class ChatState {
   /** Drop a deleted thread's messages, and refuse later ones in `addMessage`
    *  (`ChatTextHolder`). A message keeps the thread id as the web client sent
    *  it, so its case can differ. */
-  forgetThread(threadId: string): void {
+  forgetThread(id: string): void {
+    const threadId = id.toLowerCase();
     this.deletedThreads.add(threadId);
     this.dropMessages((m) => m.threadId?.toLowerCase() === threadId);
+    for (const conv of this.conversations.values()) {
+      for (const key of Object.keys(conv.threadStatus ?? {})) {
+        if (key.toLowerCase() === threadId) delete conv.threadStatus![key];
+      }
+    }
   }
 
   /** Drop messages older than the chat-text window (`ChatTextHolder`). */
@@ -233,7 +246,7 @@ export class ChatState {
     if (!conversation) return;
     if (message.threadId && this.deletedThreads.has(message.threadId.toLowerCase())) {
       // Neither kept nor sent: an open tab on the thread gets this notice instead.
-      this.publishStreamClear(conversationId, message.threadId);
+      this.publishStreamClear(conversationId, message.threadId, message.turnId);
       this.publishTransientError(conversationId, "This thread was deleted, so the message was not kept.", message.threadId);
       return;
     }
@@ -256,37 +269,46 @@ export class ChatState {
    * the ChatMessage shape co-located so callers (chat processor, hivemind
    * autorespond) don't drift if the shape changes.
    *
-   * **Returns the throwaway client id it minted.** The DB row id does not exist
-   * yet when a live turn's bubble is rendered — it arrives later, on
-   * `response_meta` — so this id is the only thing that names THAT bubble.
-   * Handing it back is what lets `processChatMessage` echo it on the meta event,
-   * so the client can resolve the node it actually created instead of guessing
+   * `messageId` is the stored row's id: the bubble then has the id a later thread
+   * read gives the same message, which is how /chat knows the two as one.
+   * Without one the message was never stored: it gets a random id and says so.
+   *
+   * **Returns the bubble's id.** Handing it back is what lets
+   * `processChatMessage` echo it on the meta event, so the client can resolve the node it actually created instead of guessing
    * "the last `.msg-bot`" (which is a different message the moment two turns
    * finish out of order — see `showResponseMeta`).
    */
-  appendBotMessage(conversationId: string, text: string, threadId?: string | null, failure?: boolean): string {
-    const id = crypto.randomUUID();
+  appendBotMessage(conversationId: string, text: string, threadId?: string | null, opts?: { failure?: boolean; messageId?: string; turnId?: string }): string {
+    const id = opts?.messageId ?? crypto.randomUUID();
     this.addMessage(conversationId, {
       id,
       timestamp: Date.now(),
       sender: "bot",
       text,
       threadId: threadId ?? null,
-      ...(failure ? { failure } : {}),
+      ...(opts?.failure ? { failure: true } : {}),
+      ...(opts?.messageId ? {} : { unstored: true as const }),
+      ...(opts?.turnId ? { turnId: opts.turnId } : {}),
     });
     return id;
   }
 
-  setStatus(conversationId: string, status: string): void {
+  setStatus(conversationId: string, status: string, threadId?: string | null, turnId = ""): void {
     const conversation = this.conversations.get(conversationId);
     if (!conversation) return;
-    conversation.status = status;
-    this.publish({ type: "status", conversationId, status });
+    // A turn still running on a deleted thread.
+    if (status && threadId && this.deletedThreads.has(threadId.toLowerCase())) return;
+    const threads = (conversation.threadStatus ??= {});
+    const turns = (threads[threadId ?? ""] ??= {});
+    delete turns[turnId];
+    if (status) turns[turnId] = status;
+    else if (Object.keys(turns).length === 0) delete threads[threadId ?? ""];
+    this.publish({ type: "status", conversationId, status, threadId: threadId ?? null, ...(turnId ? { turnId } : {}) });
   }
 
   /** Broadcast a text delta to subscribers (ephemeral — no state mutation) */
-  publishTextDelta(conversationId: string, delta: string, threadId?: string | null): void {
-    this.publish({ type: "text_delta", conversationId, delta, threadId });
+  publishTextDelta(conversationId: string, delta: string, threadId?: string | null, turnId?: string): void {
+    this.publish({ type: "text_delta", conversationId, delta, threadId, turnId });
   }
 
   /** Broadcast an error that is shown once and stored nowhere (ephemeral). */
@@ -295,13 +317,13 @@ export class ChatState {
   }
 
   /** Signal subscribers to clear any streaming bubble (e.g. when tool calls start) */
-  publishStreamClear(conversationId: string, threadId?: string | null): void {
-    this.publish({ type: "stream_clear", conversationId, threadId });
+  publishStreamClear(conversationId: string, threadId?: string | null, turnId?: string): void {
+    this.publish({ type: "stream_clear", conversationId, threadId, turnId });
   }
 
   /** Broadcast an intent update (what the AI plans to do) */
-  publishIntent(conversationId: string, text: string, threadId?: string | null): void {
-    this.publish({ type: "intent", conversationId, text, threadId });
+  publishIntent(conversationId: string, text: string, threadId?: string | null, turnId?: string): void {
+    this.publish({ type: "intent", conversationId, text, threadId, turnId });
   }
 
   /** Broadcast a tool status update (appended as separate lines in the UI). */
@@ -311,8 +333,9 @@ export class ChatState {
     threadId?: string | null,
     name?: string,
     displayName?: string,
+    turnId?: string,
   ): void {
-    this.publish({ type: "tool_status", conversationId, text, threadId, name, displayName });
+    this.publish({ type: "tool_status", conversationId, text, threadId, name, displayName, turnId });
   }
 
   /** Broadcast a tool completion with the result-size token estimate. */
@@ -373,7 +396,7 @@ export class ChatState {
     /** DB id of the persisted assistant message — anchors the web 👍/👎 control. */
     messageId?: string;
     /**
-     * The THROWAWAY id of the bubble this turn rendered (`appendBotMessage`).
+     * The id of the bubble this turn rendered (`appendBotMessage`).
      *
      * The client stamps it on the node it creates, so `response_meta` can
      * resolve that exact node rather than "the last `.msg-bot` in the list".

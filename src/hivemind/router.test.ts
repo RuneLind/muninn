@@ -32,6 +32,9 @@ function makeMsg(overrides: Partial<InboundPeerMessage> = {}): InboundPeerMessag
   };
 }
 
+/** The ids of the bot bubbles: a turn's stored row passes its id on, or /chat draws it twice. */
+const saidIds = (chat: ChatState) => chat.getConversations().flatMap((c) => c.messages).filter((m) => m.sender === "bot").map((m) => m.id);
+
 describe("peerNameFor", () => {
   test("uses cwd basename when available", () => {
     expect(peerNameFor({ fromCwd: "/Users/x/source/huginn", fromSummary: "Huginn", fromId: "id" })).toBe("huginn");
@@ -470,6 +473,7 @@ describe("HivemindRouter autorespond (Phase 3)", () => {
     const stubProcess: StubProcessMessage = async (params) => {
       processCalls++;
       skipExtractions = params.skipExtractions;
+      await params.say("ack: index rebuild started", { messageId: "row-1" });
       // Simulate processMessage saving the assistant turn so the loop guard
       // sees it on subsequent runs.
       await saveMessage({
@@ -494,6 +498,7 @@ describe("HivemindRouter autorespond (Phase 3)", () => {
     expect(sent.calls).toHaveLength(1);
     expect(sent.calls[0]!.to).toBe("auto-peer-1");
     expect(sent.calls[0]!.text).toBe("ack: index rebuild started");
+    expect(saidIds(chat)).toEqual(["row-1"]);
   });
 
   test("wraps the peer message in trust framing for the bot turn", async () => {
@@ -774,6 +779,7 @@ describe("HivemindRouter auto-advance (Phase 6a — auto-fire orchestrate)", () 
     const calls: Array<{ text: string; threadId?: string; skipUserSave?: boolean; skipExtractions?: boolean }> = [];
     const fn: typeof ProcessMessageFn = async (params) => {
       calls.push({ text: params.text, threadId: params.threadId, skipUserSave: params.skipUserSave, skipExtractions: params.skipExtractions });
+      await params.say("delegated", { messageId: "row-1" });
       return {
         responseText: "delegated orchestrate to the e2e agent",
         traceId: "t", durationMs: 1, inputTokens: 1, outputTokens: 1,
@@ -821,6 +827,7 @@ describe("HivemindRouter auto-advance (Phase 6a — auto-fire orchestrate)", () 
     expect(stub.calls[0]!.text.toLowerCase()).toContain("orchestrate");
     expect(stub.calls[0]!.skipUserSave).toBe(true);
     expect(stub.calls[0]!.skipExtractions).toBe(true);
+    expect(saidIds(chat)).toEqual(["row-1"]);
     // The CAS claim moved the run past the gate.
     expect((await getDevRunById(run.id))!.status).toBe("verifying");
   });
@@ -944,6 +951,7 @@ describe("HivemindRouter auto-re-engage (Phase 6b — re-engage build on red)", 
         text: params.text, threadId: params.threadId, skipUserSave: params.skipUserSave, skipExtractions: params.skipExtractions,
         traceId: params.tracer?.traceId,
       });
+      await params.say("re-engaged", { messageId: "row-1" });
       return {
         responseText: "re-engaged the build agent",
         traceId: "t", durationMs: 1, inputTokens: 1, outputTokens: 1,
@@ -994,6 +1002,8 @@ describe("HivemindRouter auto-re-engage (Phase 6b — re-engage build on red)", 
     expect(stub.calls[0]!.text).toContain("buildpeer"); // re-engage the same peer
     expect(stub.calls[0]!.skipUserSave).toBe(true);
     expect(stub.calls[0]!.skipExtractions).toBe(true);
+
+    expect(saidIds(chat)).toEqual(["row-1"]);
 
     const after = (await getDevRunById(run.id))!;
     expect(after.status).toBe("building"); // re-opened off red

@@ -32,6 +32,8 @@ export function threadKindScript(): string {
   // changes the thread and an «Earlier discussions» click each take the next
   // one; a step after an await acts only while its own is still the newest.
   var threadPickGen = 0;
+  // Counts the models set on threads: a thread list read across one is read again.
+  var connectorWrites = 0;
   function findThread(threadId) {
     if (!threadId) return null;
     for (var i = 0; i < threads.length; i++) {
@@ -197,9 +199,11 @@ export function threadManagerScript(): string {
   /** The server's list, or null when it could not be read. */
   async function readThreads() {
     try {
+      var writes = connectorWrites;
       var res = await authedFetch('/chat/threads/' + encodeURIComponent(selectedUserId) + '/' + encodeURIComponent(selectedBot));
       if (!res.ok) return null;
       var data = await res.json();
+      if (writes !== connectorWrites) return readThreads();
       return (data.threads || []).filter(function(t) { return !deletedThreads[t.id]; });
     } catch { return null; }
   }
@@ -457,16 +461,17 @@ export function threadManagerScript(): string {
     // Update inspector
     updateInspector();
 
-    if (unsentMessage && unsentMessage.threadId === threadId) returnUnsent(unsentMessage);
+    var unsent = unsentMessages;
+    unsentMessages = [];
+    unsent.forEach(returnUnsent);
   }
 
   // A message its sender consumed but could not deliver goes back to the box of
   // its own thread: now if that thread is shown, else when it is next opened.
-  var unsentMessage = null;
+  var unsentMessages = [];
   function returnUnsent(send) {
-    if (activeThreadId !== send.threadId) { unsentMessage = send; return; }
-    unsentMessage = null;
-    returnToBox(send);
+    if (activeThreadId !== send.threadId) unsentMessages.push(send);
+    else returnToBox(send);
   }
 
   // ── Auto-respond pill (peer threads only) ───────────────────────────────

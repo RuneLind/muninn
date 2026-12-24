@@ -813,15 +813,18 @@ export function inspectorPanelScript(): string {
     el.innerHTML = html;
   }
 
+  // The open thread's status changed: its row alone, not the whole panel.
+  function showInspectorStatus(status) {
+    var row = document.getElementById('inspectorStatus');
+    if (row) row.textContent = status || 'idle';
+  }
+
   function updateInspector() {
     if (!selectedUserId || !selectedBot) return;
 
     var initial = (selectedUsername || selectedUserId || '?')[0].toUpperCase();
     var statusText = '';
-    if (activeConvId) {
-      var conv = conversations[activeConvId];
-      if (conv) statusText = conv.status || 'idle';
-    }
+    if (activeConvId) statusText = threadStatusOf(activeConvId, activeThreadId);
 
     var aName = selectedUsername || selectedUserId || '?';
     var html =
@@ -851,7 +854,7 @@ export function inspectorPanelScript(): string {
     if (effBaseUrl) html += '<div class="ins-info-row"><span class="ins-info-label">Endpoint</span><span class="ins-info-value" style="font-size:10px">' + escapeHtml(effBaseUrl) + '</span></div>';
 
     html += '<div class="ins-info-row"><span class="ins-info-label">Thread</span><span class="ins-info-value">' + escapeHtml(activeThreadId ? (function() { var m = null; for (var i = 0; i < threads.length; i++) { if (threads[i].id === activeThreadId) { m = threads[i].name; break; } } return m || 'main'; })() : 'none') + '</span></div>'
-      + '<div class="ins-info-row"><span class="ins-info-label">Status</span><span class="ins-info-value">' + escapeHtml(statusText || 'idle') + '</span></div>'
+      + '<div class="ins-info-row"><span class="ins-info-label">Status</span><span class="ins-info-value" id="inspectorStatus">' + escapeHtml(statusText || 'idle') + '</span></div>'
       + '</div>'
       + '<div id="insContextUsage"></div>'
       + '<hr class="ins-divider">'

@@ -99,8 +99,9 @@ export async function processChatMessage(
     threadId: threadId ?? null,
   };
   chatState.addMessage(conversationId, userMessage);
+  const turnId = userMessage.id;
 
-  // The throwaway client id of the LAST bubble this turn rendered. It is what
+  // The id of the LAST bubble this turn rendered. It is what
   // `response_meta` echoes so the client can resolve the node it actually
   // created — see `ChatState.appendBotMessage`. The last one, because a
   // multi-chunk reply renders several bubbles and the meta describes the turn
@@ -110,13 +111,13 @@ export async function processChatMessage(
 
   // Status is cleared after processMessage completes (not in say) to avoid
   // flickering during multi-chunk Telegram responses.
-  const say = async (message: string, opts?: { failure?: boolean }): Promise<void> => {
-    lastClientMessageId = chatState.appendBotMessage(conversationId, message, threadId, opts?.failure);
+  const say = async (message: string, opts?: { failure?: boolean; messageId?: string }): Promise<void> => {
+    lastClientMessageId = chatState.appendBotMessage(conversationId, message, threadId, { ...opts, turnId });
   };
 
-  // Create setStatus callback — updates conversation status
+  // Create setStatus callback — updates the turn's status
   const setStatus = async (status: string): Promise<void> => {
-    chatState.setStatus(conversationId, status);
+    chatState.setStatus(conversationId, status, threadId, turnId);
   };
 
   // Create postToChannel callback for Slack conversation types
@@ -134,6 +135,7 @@ export async function processChatMessage(
           timestamp: Date.now(),
           sender: "bot",
           text: message,
+          unstored: true,
         };
         chatState.addMessage(channelConv.id, botMessage);
       }
@@ -146,18 +148,18 @@ export async function processChatMessage(
   // null = clear streaming bubble (e.g. tool calls started)
   const onTextDelta = (delta: string | null): void => {
     if (delta === null) {
-      chatState.publishStreamClear(conversationId, threadId ?? null);
+      chatState.publishStreamClear(conversationId, threadId ?? null, turnId);
     } else {
-      chatState.publishTextDelta(conversationId, delta, threadId ?? null);
+      chatState.publishTextDelta(conversationId, delta, threadId ?? null, turnId);
     }
   };
 
   const onIntent = (intentText: string): void => {
-    chatState.publishIntent(conversationId, intentText, threadId ?? null);
+    chatState.publishIntent(conversationId, intentText, threadId ?? null, turnId);
   };
 
   const onToolStatus = (info: { text: string; name: string; displayName: string }): void => {
-    chatState.publishToolStatus(conversationId, info.text, threadId ?? null, info.name, info.displayName);
+    chatState.publishToolStatus(conversationId, info.text, threadId ?? null, info.name, info.displayName, turnId);
   };
 
   const onToolEnd = (info: { name: string; displayName: string; tokensEstimate?: number }): void => {
@@ -169,8 +171,11 @@ export async function processChatMessage(
   };
 
   try {
+    // At once: the page keeps a running turn's question before its row is stored.
+    await setStatus("Thinking...");
     const result = await processMessage({
       text,
+      userMessageId: turnId,
       userId: conversation.userId,
       username: conversation.username,
       platform,
@@ -212,6 +217,6 @@ export async function processChatMessage(
     }
     return result;
   } finally {
-    chatState.setStatus(conversationId, "");
+    chatState.setStatus(conversationId, "", threadId, turnId);
   }
 }

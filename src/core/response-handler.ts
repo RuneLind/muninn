@@ -120,8 +120,10 @@ export async function handleChannelPosts(
 
 export interface SendResponseParams {
   responseText: string;
+  /** The stored row's id, passed on to `say`. */
+  messageId?: string;
   platform: Platform;
-  say: (message: string) => Promise<void>;
+  say: (message: string, opts?: { messageId?: string }) => Promise<void>;
   tracer: Tracer;
   /** Token stats for the Telegram footer */
   tokenStats?: {
@@ -169,6 +171,6 @@ export async function formatAndSend(params: SendResponseParams): Promise<void> {
     if (chunks.length === 0) chunks = [""];
     for (const [i, chunk] of chunks.entries()) await say(i === chunks.length - 1 ? chunk + footer : chunk);
   } else {
-    for (const part of formatForPlatform(responseText, platform)) await say(part);
+    for (const part of formatForPlatform(responseText, platform)) await say(part, { messageId: params.messageId });
   }
 }

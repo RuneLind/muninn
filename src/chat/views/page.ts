@@ -19,6 +19,7 @@ import { threadManagerScript } from "./components/thread-manager.ts";
 import { wikiThreadBarScript } from "./components/wiki-thread-bar.ts";
 import { knowledgeLinksScript } from "./components/knowledge-links.ts";
 import { authedFetchScript, EXPIRED_BANNER_ID } from "./components/authed-fetch.ts";
+import { threadReadMergeScript } from "./components/thread-read-merge.ts";
 import type { AuthRole } from "../../auth/role.ts";
 import type { IdentityProvider } from "../../auth/introspect.ts";
 import { wsRetryScript, WS_STALLED_NOTICE_ID, WS_STALLED_NOTICE_TEXT } from "./components/ws-retry.ts";
@@ -65,6 +66,7 @@ export async function renderChatPage(opts?: { role?: AuthRole | null; authProvid
         <label>Model</label>
         <select id="connectorDropdown"></select>
       </div>
+      <div class="sidebar-connector-notice" id="connectorNotice" role="alert" hidden></div>
       <div class="sidebar-header">
         <h3>Threads</h3>
         <button class="new-thread-btn" id="newThreadBtn">+ New Thread</button>
@@ -85,6 +87,7 @@ export async function renderChatPage(opts?: { role?: AuthRole | null; authProvid
         <span class="chat-status" id="chatStatus"></span>
       </div>
       <div class="chat-wiki-bar" id="chatWikiBar" hidden></div>
+      <div class="chat-link-notice" id="chatStartNotice" role="alert" hidden><span></span> <button type="button" class="chat-wiki-btn">Try again</button></div>
       <div class="chat-link-notice" id="chatLinkNotice" role="status" hidden></div>
       <div class="chat-body">
         ${requestProgressHtml()}
@@ -383,8 +386,6 @@ const CHAT_SCRIPT = `
   var bots = [];
   // Suppress waterfall until we know the selected bot's config
   window._suppressWaterfall = true;
-  var activeToolContainer = null;  // Current tool-activity container for live tool events
-  var activeToolCount = 0;         // Tool count in the active container
   var connectors = [];  // Available connectors from DB
   var ws = null;
   var deepLinkHandled = false;
@@ -431,30 +432,63 @@ const CHAT_SCRIPT = `
   // OPEN on the client. Unknown identity now fails closed: no picker, no admin
   // fetches, and a visible reason rather than a silently wrong user.
   var identityUnknown = false;
+
+  // A request the page cannot start without: answered within the limit, or given
+  // up. status 0 is no answer, -1 none in time.
+  var START_LIMIT_MS = 10000;
+  async function startRead(url) {
+    try {
+      var res = await authedFetch(url, { signal: AbortSignal.timeout(START_LIMIT_MS) });
+      return { status: res.status, data: res.ok ? await res.json() : null };
+    } catch (e) { return { status: e && e.name === 'TimeoutError' ? -1 : 0, data: null }; }
+  }
+
+  // Why the page could not start, with «Try again». After a 401 the expiry
+  // banner (authed-fetch.ts) can be up, and then that one instruction is enough.
+  var startFault = null;  // { text, signIn, retry }
+  function setStartFault(status, what, retry) {
+    startFault = { signIn: status === 401, retry: retry, text: 'The chat could not start: '
+      + (status === 401 ? 'you are not signed in. Sign in, then try again.' : what) };
+    renderStartNotice();
+  }
+  function renderStartNotice() {
+    var el = document.getElementById('chatStartNotice');
+    el.hidden = !startFault || (startFault.signIn && !!document.getElementById(${JSON.stringify(EXPIRED_BANNER_ID)}));
+    el.querySelector('span').textContent = startFault ? startFault.text : '';
+    el.querySelector('button').disabled = false;
+  }
+  document.querySelector('#chatStartNotice button').onclick = function() {
+    if (!startFault) return;
+    this.disabled = true;
+    startFault.retry();
+  };
+
+  /** The answer's status: 200 once the server has said who this page is. */
   async function loadSessionUser() {
+    var me;
     for (var attempt = 0; attempt < 2; attempt++) {
-      try {
-        var res = await authedFetch('/chat/me');
-        if (res.ok) {
-          var me = await res.json();
-          sessionUser = me && me.mode === 'session' ? me : null;
-          identityUnknown = false;
-          // The provider is what the WebSocket and EventSource expiry rules key
-          // on, since neither channel can read a body. The page render seeded it;
-          // this answer replaces that, before anything opens either.
-          window.__muninnSetAuthProvider(me && me.provider);
-          // A working session is the evidence that a previous automatic reload
-          // succeeded. Window-guarded inside — see authed-fetch.ts.
-          window.__muninnClearAuthReloadStamp();
-          return;
-        }
-      } catch {}
+      me = await startRead('/chat/me');
+      if (me.status === 200) {
+        sessionUser = me.data && me.data.mode === 'session' ? me.data : null;
+        identityUnknown = false;
+        // The provider is what the WebSocket and EventSource expiry rules key
+        // on, since neither channel can read a body. The page render seeded it;
+        // this answer replaces that, before anything opens either.
+        window.__muninnSetAuthProvider(me.data && me.data.provider);
+        // A working session is the evidence that a previous automatic reload
+        // succeeded. Window-guarded inside — see authed-fetch.ts.
+        window.__muninnClearAuthReloadStamp();
+        return 200;
+      }
+      // A 401 is an answer, and a server that let the limit pass is not a blip.
+      if (me.status === 401 || me.status === -1) break;
       // One retry: /chat/me is the same server that served this page, so a
       // failure is either a restart mid-load or a real outage.
       if (attempt === 0) await new Promise(function(r) { setTimeout(r, 300); });
     }
     sessionUser = null;
     identityUnknown = true;
+    return me.status;
   }
 
   /** Publish the selected user to the SSE script and re-scope its stream. The
@@ -510,27 +544,24 @@ const CHAT_SCRIPT = `
   // ── Research card functions (from research-card.ts) ──
   ${researchCardScript()}
 
+  /** Draws the bot pills; the answer's status, 200 when the list was read. */
   async function loadBotList() {
-    try {
-      var res = await authedFetch('/chat/bots').then(function(r) { return r.json(); });
-      bots = res.bots || [];
-      connectors = res.connectors || [];
-      // The Jira composer's bot, resolved server-side. Null on an install where
-      // JIRA_BOT names no discovered bot — the control then never renders.
-      jiraBotName = typeof res.jiraBot === 'string' ? res.jiraBot : null;
+    var read = await startRead('/chat/bots');
+    var res = read.data;
+    if (!res) return read.status === 200 ? 0 : read.status;
+    bots = res.bots || [];
+    connectors = res.connectors || [];
+    // The Jira composer's bot, resolved server-side. Null on an install where
+    // JIRA_BOT names no discovered bot — the control then never renders.
+    jiraBotName = typeof res.jiraBot === 'string' ? res.jiraBot : null;
 
-      var container = document.getElementById('botSelector');
-      var botNames = bots.map(function(b) { return b.name; });
-
-      // No "All Bots" pill — a bot must always be selected
-      container.innerHTML = bots.map(function(b) {
-        var tip = b.connector || 'claude-cli';
-        if (b.model) tip += ' · ' + b.model;
-        return '<button class="bot-pill' + (selectedBot === b.name ? ' active' : '') + '" data-bot="' + escapeAttr(b.name) + '" title="' + escapeAttr(tip) + '">' + escapeHtml(b.name.charAt(0).toUpperCase() + b.name.slice(1)) + '</button>';
-      }).join('');
-
-      return botNames;
-    } catch { return []; }
+    // No "All Bots" pill — a bot must always be selected
+    document.getElementById('botSelector').innerHTML = bots.map(function(b) {
+      var tip = b.connector || 'claude-cli';
+      if (b.model) tip += ' · ' + b.model;
+      return '<button class="bot-pill' + (selectedBot === b.name ? ' active' : '') + '" data-bot="' + escapeAttr(b.name) + '" title="' + escapeAttr(tip) + '">' + escapeHtml(b.name.charAt(0).toUpperCase() + b.name.slice(1)) + '</button>';
+    }).join('');
+    return 200;
   }
 
   async function selectBot(name, autoSelectThreadId) {
@@ -549,8 +580,18 @@ const CHAT_SCRIPT = `
     });
 
     // Load users for this bot and populate selector
-    await loadUsersForBot(name);
-    if (gen === threadPickGen) await openSelection(autoSelectThreadId);
+    var usersStatus = await loadUsersForBot(name);
+    if (gen !== threadPickGen) return;
+    if (usersStatus !== 200) {
+      setStartFault(usersStatus, 'the list of users could not be read.', async function() {
+        await selectBot(name, autoSelectThreadId);
+        if (autoSelectThreadId && !startFault) await sendPendingMessage(autoSelectThreadId);
+      });
+    } else if (!identityUnknown) {
+      startFault = null;
+      renderStartNotice();
+    }
+    await openSelection(autoSelectThreadId);
   }
 
   /** The selected bot and user are set and leaveThreads() has run: their
@@ -564,6 +605,7 @@ const CHAT_SCRIPT = `
     await loadThreads(autoSelectThreadId);
   }
 
+  /** 200, or the status of the read that left the user unknown. */
   async function loadUsersForBot(botName) {
     var container = document.getElementById('userSelectorContainer');
     var selector = document.getElementById('userSelector');
@@ -575,7 +617,7 @@ const CHAT_SCRIPT = `
       selectedUserId = sessionUser.userId;
       selectedUsername = sessionUser.displayName || sessionUser.userId;
       setViewer(selectedUserId);
-      return;
+      return 200;
     }
 
     // Identity unknown: fail CLOSED. Guessing a user from the dropdown here is
@@ -587,53 +629,42 @@ const CHAT_SCRIPT = `
       selectedUserId = null;
       selectedUsername = null;
       setViewer(null);
-      return;
+      return 200;
     }
 
-    // Fetch users and default user from DB in parallel (allSettled so one failure doesn't kill both)
+    // Fetch users and default user from DB in parallel
     var gen = threadPickGen;
-    var merged = [];
-    var dbDefaultUserId = null;
-    try {
-      var results = await Promise.allSettled([
-        authedFetch('/api/users?bot=' + encodeURIComponent(botName)).then(function(r) { return r.json(); }),
-        authedFetch('/chat/bot-preferences/' + encodeURIComponent(botName) + '/default-user').then(function(r) { return r.json(); }),
-      ]);
-      if (results[0].status === 'fulfilled') {
-        (results[0].value.users || []).forEach(function(u) {
-          merged.push({ id: u.userId, name: u.username || u.userId });
-        });
-      }
-      if (results[1].status === 'fulfilled') {
-        dbDefaultUserId = results[1].value.userId || null;
-      }
-    } catch {}
-    if (gen !== threadPickGen) return;
+    var reads = await Promise.all([
+      startRead('/api/users?bot=' + encodeURIComponent(botName)),
+      startRead('/chat/bot-preferences/' + encodeURIComponent(botName) + '/default-user'),
+    ]);
+    if (gen !== threadPickGen) return 200;
+    var users = reads[0].data && Array.isArray(reads[0].data.users) ? reads[0].data.users : null;
+    var merged = (users || []).map(function(u) { return { id: u.userId, name: u.username || u.userId }; });
 
-    if (merged.length === 0) {
+    // The stored user, which a deep link sets (handleDeepLink), then the database's default.
+    var storedId = null;
+    try { storedId = localStorage.getItem('muninn-chat-user-' + botName); } catch {}
+    var active = pickChatUser(merged, storedId, reads[1].data ? reads[1].data.userId : null);
+    // Without the default nobody knows which user this is, unless one was stored.
+    var unread = !users ? reads[0] : !reads[1].data && active && active.id !== storedId ? reads[1] : null;
+
+    if (unread || !active) {
       container.style.display = 'none';
       selectedUserId = null;
       selectedUsername = null;
       setViewer(null);
-      return;
+      return !unread ? 200 : unread.status === 200 ? 0 : unread.status;
     }
 
     container.style.display = 'flex';
 
-    // Priority: URL deep-link user (set in localStorage by handleDeepLink) > DB default > first user
-    var urlUserId = null;
-    try { urlUserId = localStorage.getItem('muninn-chat-user-' + botName); } catch {}
-    var preferredId = urlUserId || dbDefaultUserId;
-
     selector.innerHTML = merged.map(function(u) {
       return '<option value="' + escapeAttr(u.id) + '"' +
-        (u.id === preferredId ? ' selected' : '') +
+        (u === active ? ' selected' : '') +
         '>' + escapeHtml(u.name) + '</option>';
     }).join('');
 
-    // Select preferred or first
-    var match = preferredId && merged.find(function(u) { return u.id === preferredId; });
-    var active = match || merged[0];
     selector.value = active.id;
     selectedUserId = active.id;
     selectedUsername = active.name;
@@ -641,6 +672,7 @@ const CHAT_SCRIPT = `
 
     // Cache in localStorage for deep-link handoff within same page load
     try { localStorage.setItem('muninn-chat-user-' + botName, active.id); } catch {}
+    return 200;
   }
 
   function syncDefaultUser(botName, userId) {
@@ -686,19 +718,24 @@ const CHAT_SCRIPT = `
     activeConvId = null;
     var forBot = selectedBot;
     var forUser = selectedUserId;
+    var createdId = await createWebConversation(forBot, forUser, selectedUsername || 'user');
+    // Not by threadPickGen: the WebSocket snapshot resolves too, while the reader picks threads.
+    if (createdId && selectedBot === forBot && selectedUserId === forUser) activeConvId = createdId;
+  }
+
+  /** The new conversation's id, or null when the server did not make one. */
+  async function createWebConversation(botName, userId, username) {
     try {
       var res = await authedFetch('/chat/conversations', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ type: 'web', botName: selectedBot, userId: selectedUserId, username: selectedUsername || 'user' }),
+        body: JSON.stringify({ type: 'web', botName: botName, userId: userId, username: username }),
       });
       var data = await res.json();
-      if (data.conversation) {
-        conversations[data.conversation.id] = data.conversation;
-        // Not by threadPickGen: the WebSocket snapshot resolves too, while the reader picks threads.
-        if (selectedBot === forBot && selectedUserId === forUser) activeConvId = data.conversation.id;
-      }
-    } catch {}
+      if (!data.conversation) return null;
+      conversations[data.conversation.id] = data.conversation;
+      return data.conversation.id;
+    } catch { return null; }
   }
 
   document.getElementById('botSelector').addEventListener('click', function(e) {
@@ -734,13 +771,10 @@ const CHAT_SCRIPT = `
     renderWikiBar(null, null, false);
     var arPill = document.getElementById('autoRespondPill');
     if (arPill) { arPill.hidden = true; arPill.classList.remove('paused'); }
-    connectorDropdown.value = selectedConnectorId;
+    syncConnectorDropdown();
     setChatStatusText('');
     setLinkNotice('');
     clearInputRefusal();
-    // Reset streaming state so stale text doesn't leak into next thread
-    streamingRawText = '';
-    streamingRafPending = false;
     // The message list is gone, so every draft card went with it. A bot or user
     // switch comes through HERE and not through loadThreadMessages, and without
     // this the records outlived their DOM and their timers kept polling.
@@ -753,6 +787,9 @@ const CHAT_SCRIPT = `
   // Emitted from that module's own functions, not hand-ported: the page used to
   // index the backoff array itself while the tested helper sat unused.
   ${wsRetryScript()}
+
+  // ── A thread read merged with its live messages, and the user to open as ──
+  ${threadReadMergeScript()}
 
   /**
    * What does the server say about the session behind a socket that NEVER
@@ -784,6 +821,7 @@ const CHAT_SCRIPT = `
   }
 
   window.__muninnRestackNotices = function() {
+    renderStartNotice();
     var bar = document.getElementById(${JSON.stringify(WS_STALLED_NOTICE_ID)});
     if (bar) bar.style.top = stalledNoticeTopPx();
   };
@@ -883,6 +921,9 @@ const CHAT_SCRIPT = `
 
   async function handleWsEvent(event) {
     if (event.type === 'snapshot') {
+      // What happened between a thread read and this moment reached the page in
+      // neither: after a gap, and also when the first socket opens late.
+      var readBefore = threadReadGen > 0;
       for (var i = 0; i < event.conversations.length; i++) {
         var conv = event.conversations[i];
         conversations[conv.id] = conv;
@@ -893,6 +934,7 @@ const CHAT_SCRIPT = `
         deepLinkHandled = true;
         await handleDeepLink();
       }
+      if (readBefore) catchUpThread();
       return;
     }
 
@@ -909,6 +951,10 @@ const CHAT_SCRIPT = `
       var conv = conversations[event.conversationId];
       if (conv) {
         conv.messages.push(event.message);
+        // A thread read can have drawn it already.
+        var fromRead = messageNode(event.message.id);
+        if (fromRead && fromRead.dataset.live) fromRead = null;  // the next part of one stored message
+        noteLiveMessage(event.message);
         // A wiki thread's own turn starts with its user message and ends with its answer (wiki-thread-bar.ts).
         noteWikiLiveMessage(event.message.threadId || null, event.message.sender);
         // Reset the in-flight live snapshot so tools/tokens from a prior
@@ -921,13 +967,9 @@ const CHAT_SCRIPT = `
           var msgThread = event.message.threadId || null;
           if (!activeThreadId || msgThread === activeThreadId) {
             if (event.message.sender === 'bot') {
-              collapseToolActivity();
-              removeIntermediates();
-              removeStreamingBubble();
-              setChatStatusText('');
-              conv.status = '';
+              endTurnView(event.message.turnId || '');
             }
-            appendMessage(event.message, conv.type, true);
+            if (!fromRead) appendMessage(event.message, conv.type, true);
             // A wiki answer: Continue's turn and any chip come from the read.
             if (event.message.sender === 'bot' && isWikiThread(activeThreadId)) refreshWikiTurns(activeThreadId);
           }
@@ -942,7 +984,7 @@ const CHAT_SCRIPT = `
             if (threads[mi].name === 'main') { countTarget = threads[mi].id; break; }
           }
         }
-        if (countTarget) {
+        if (countTarget && !(fromRead && fromRead.dataset.counted)) {
           for (var ti = 0; ti < threads.length; ti++) {
             if (threads[ti].id === countTarget) {
               threads[ti].messageCount = (threads[ti].messageCount || 0) + 1;
@@ -961,7 +1003,7 @@ const CHAT_SCRIPT = `
       if (activeThreadId && deltaThread !== activeThreadId) return;
       // Dismiss waterfall when text is streaming — it slides back on next tool call
       dismissRequestProgress();
-      appendStreamingDelta(event.delta);
+      appendStreamingDelta(event.delta, event.turnId);
       return;
     }
 
@@ -969,13 +1011,7 @@ const CHAT_SCRIPT = `
       if (event.conversationId !== activeConvId) return;
       var clearThread = event.threadId || null;
       if (activeThreadId && clearThread !== activeThreadId) return;
-      // If there's actual streamed text being promoted to an intermediate message,
-      // collapse the tool container so the next tool batch creates a new container
-      // below the promoted text (preserving chronological order).
-      if (streamingRawText.trim() && activeToolContainer) {
-        collapseToolActivity();
-      }
-      promoteStreamingBubble();
+      promoteStreamingBubble(event.turnId);
       return;
     }
 
@@ -983,7 +1019,7 @@ const CHAT_SCRIPT = `
       if (event.conversationId !== activeConvId) return;
       var intentThread = event.threadId || null;
       if (activeThreadId && intentThread !== activeThreadId) return;
-      showIntentBubble(event.text);
+      showIntentBubble(event.text, event.turnId);
       return;
     }
 
@@ -991,7 +1027,7 @@ const CHAT_SCRIPT = `
       if (event.conversationId !== activeConvId) return;
       var tsThread = event.threadId || null;
       if (activeThreadId && tsThread !== activeThreadId) return;
-      appendToolStatus(event.text);
+      appendToolStatus(event.text, event.turnId);
       // Append a structured tool call entry so the inspector aggregates live.
       // displayName is sent by the server (falls back to event.name or text).
       var displayName = event.displayName || event.name || event.text || 'tool';
@@ -1088,20 +1124,44 @@ const CHAT_SCRIPT = `
     if (event.type === 'status') {
       var conv = conversations[event.conversationId];
       if (conv) {
-        conv.status = event.status;
-        if (event.conversationId === activeConvId) {
-          setChatStatusText(event.status || '');
-          if (!event.status) {
-            collapseToolActivity();
-            removeIntermediates();
-            removeStreamingBubble();
-            dismissRequestProgress();
-          }
-          updateTypingIndicator(event.status);
+        var statusThread = event.threadId || null;
+        setTurnStatus(conv, statusThread, event.turnId, event.status);
+        if (event.conversationId === activeConvId && (!activeThreadId || statusThread === activeThreadId)) {
+          if (!event.status) endTurnView(event.turnId || '');
+          var left = threadStatusOf(activeConvId, statusThread);
+          if (!left) dismissRequestProgress();
+          showThreadStatus(left);
         }
       }
       return;
     }
+  }
+
+  // A conversation's running turns, as the server's snapshot holds them
+  // (ChatConversation.threadStatus): thread id ('' for none) → turn → status.
+  function setTurnStatus(conv, threadId, turn, status) {
+    conv.threadStatus = conv.threadStatus || {};
+    var turns = conv.threadStatus[threadId || ''] = conv.threadStatus[threadId || ''] || {};
+    delete turns[turn || ''];
+    if (status) turns[turn || ''] = status;
+  }
+
+  function runningTurns(convId, threadId) {
+    var conv = conversations[convId];
+    return (conv && conv.threadStatus && conv.threadStatus[threadId || '']) || {};
+  }
+
+  // The newest status of the thread's turns.
+  function threadStatusOf(convId, threadId) {
+    return Object.values(runningTurns(convId, threadId)).pop() || '';
+  }
+
+  // The open thread's status line, dots and inspector row; with no status no turn runs.
+  function showThreadStatus(status) {
+    setChatStatusText(status);
+    if (!status) endTurnView();
+    updateTypingIndicator(status);
+    showInspectorStatus(status);
   }
 
   // Deep-link: /chat?bot=jarvis&thread=<id>&user=<userId>
@@ -1144,9 +1204,7 @@ const CHAT_SCRIPT = `
     // Stamp connector from sidebar selection only if the thread has none.
     // Threads created via the Jira plugin already carry the user's chosen
     // connector — overwriting here would silently swap the model.
-    if (selectedConnectorId) {
-      await stampConnectorOnThread(threadId, selectedConnectorId, true);
-    }
+    await stampConnectorOnThread(threadId, selectedConnectorId, true);
     try {
       var pendingRes = await authedFetch('/chat/pending/' + encodeURIComponent(threadId));
       // As a text box gives line endings back, or the text never matches the box.
@@ -1181,9 +1239,7 @@ const CHAT_SCRIPT = `
     // Stamp connector from sidebar selection only if the thread has none.
     // The thread's own connector wins over the sidebar default — explicit
     // overrides go through the dropdown change handler instead.
-    if (selectedConnectorId) {
-      await stampConnectorOnThread(send.threadId, selectedConnectorId, true);
-    }
+    await stampConnectorOnThread(send.threadId, selectedConnectorId, true);
     await postMessage(send);
   }
 
@@ -1196,21 +1252,24 @@ const CHAT_SCRIPT = `
     if (getSkipExtractions()) {
       payload.skipExtractions = true;
     }
-    var sendRes = null;
-    try {
-      sendRes = await authedFetch('/chat/conversations/' + send.convId + '/messages', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-    } catch {}
-    var errBody = null;
-    if (sendRes && !sendRes.ok) { try { errBody = await sendRes.json(); } catch {} }
+    var sendRes = await postTo(send.convId, payload);
+    var errBody = await refusalOf(sendRes);
+    // The server restarted before this conversation had a stored message, so it
+    // no longer knows it: nothing was stored. Made again, and sent once more.
+    if (sendRes && sendRes.status === 404 && errBody && errBody.error === 'Conversation not found') {
+      send.forgotten = await conversationForgotten(send.convId);
+      var remade = send.forgotten && await remakeConversation(send.convId);
+      if (remade) {
+        send.convId = remade;
+        sendRes = await postTo(remade, payload);
+        errBody = await refusalOf(sendRes);
+      } else if (send.forgotten) errBody = { error: 'the server restarted, and the conversation could not be opened again' };
+    }
     // The scanner stopped the text (input-scan.ts), in any kind of thread:
     // nothing was stored, and the box is the only place the text still is.
     if (isInputRefusal(errBody)) {
       send.error = errBody.error;
-      if (send.pending) returnUnsent(send);
+      if (send.pending || send.forgotten) returnUnsent(send);
       else returnToBox(send);
       return;
     }
@@ -1219,12 +1278,13 @@ const CHAT_SCRIPT = `
     // text comes back to the box and the refusal shows in the thread, or at the
     // box when the thread is not the one on screen. The server also publishes it
     // as a transient_error event, which lands in the thread's slot. A pending
-    // message comes back too: it exists nowhere else.
-    if ((send.wiki || send.pending) && (!sendRes || !sendRes.ok)) {
+    // message comes back too: it exists nowhere else. So does one to a
+    // conversation the server had forgotten.
+    if ((send.wiki || send.pending || send.forgotten) && (!sendRes || !sendRes.ok)) {
       var refusal = 'The message was not sent.';
       var refusalReason = null;
       if (sendRes) {
-        if (errBody && typeof errBody.error === 'string') refusal = errBody.error;
+        if (errBody && typeof errBody.error === 'string') refusal = send.forgotten ? 'The message was not sent: ' + errBody.error + '.' : errBody.error;
         if (errBody && typeof errBody.reason === 'string') refusalReason = errBody.reason;
       } else {
         refusal = 'The message was not sent: the server did not answer.';
@@ -1234,13 +1294,43 @@ const CHAT_SCRIPT = `
         send.error = why ? 'The message was not sent: ' + why + '.' : refusal;
         send.errorLang = 'en';
       }
-      if (send.pending) returnUnsent(send);
+      if (send.pending || send.forgotten) returnUnsent(send);
       else returnToBox(send);
       // Closed elsewhere (409 \`closed\`): the view turns read-only with the D14
       // note in the bar and the box, in place of the reader pane's wording.
       if (refusalReason === 'closed') { wikiThreadClosedHere(send.threadId, null); return; }
       if (activeThreadId === send.threadId) showChatTransientError(refusal);
     }
+  }
+
+  async function postTo(convId, payload) {
+    try {
+      return await authedFetch('/chat/conversations/' + convId + '/messages', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+    } catch { return null; }
+  }
+
+  async function refusalOf(res) {
+    if (!res || res.ok) return null;
+    try { return await res.json(); } catch { return null; }
+  }
+
+  // A send answers the same 404 for a thread that is not the user's (the server
+  // must not tell the two apart), so the conversation is asked for by itself.
+  async function conversationForgotten(convId) {
+    try { return !(await authedFetch('/chat/conversations/' + convId)).ok; } catch { return true; }
+  }
+
+  /** The same bot and user's conversation made again; its id, or null. */
+  async function remakeConversation(convId) {
+    var gone = conversations[convId];
+    if (!gone || gone.type !== 'web') return null;
+    var id = await createWebConversation(gone.botName, gone.userId, gone.username);
+    if (id && activeConvId === convId) activeConvId = id;
+    return id;
   }
 
   function isInputRefusal(body) {
@@ -1326,6 +1416,7 @@ const CHAT_SCRIPT = `
   // The one notice a refused send (or a turn that failed) leaves in the active
   // thread: a transient_error event, or the send's own refusal. Never stored;
   // the next send or a thread switch clears it.
+  var catchUpErrorShown = false;  // it speaks of a failed catch-up, so the next good one removes it
   function showChatTransientError(message) {
     var el = document.getElementById('chatTransientError');
     if (!el) {
@@ -1333,8 +1424,9 @@ const CHAT_SCRIPT = `
       el.id = 'chatTransientError';
       el.className = 'chat-transient-error';
       el.setAttribute('role', 'alert');
-    }
+    } else delete el.dataset.stale;  // a new notice: the read that is out leaves it
     el.textContent = message;
+    catchUpErrorShown = false;
     chatMessages.appendChild(el);
     scrollToBottom();
   }
@@ -1350,9 +1442,27 @@ const CHAT_SCRIPT = `
   // an older read of the same thread (clicked twice, or A→B→A) landing last
   // draws nothing, fails silently and seeds nothing (class check, round 3).
   var threadReadGen = 0;
+  // The newest read while it is out, else 0. A connection that comes back
+  // meanwhile owes one more read, sent when this one lands: a slow read is
+  // neither thrown away nor stacked on by a connection that keeps dropping.
+  var threadReadOut = 0;
+  var catchUpOwed = false;
+  var catchUpFailures = 0;
+  var threadDrawn = false;  // the open thread's history is on screen
+  // The live messages per thread in arrival order, and the newest message
+  // known of each thread (mergeThreadRead).
+  var liveMessages = {};
+  var newestKnown = {};
+  var liveSeq = 0;
+
+  function noteLiveMessage(msg) {
+    if (!msg.threadId) return;
+    (liveMessages[msg.threadId] = liveMessages[msg.threadId] || []).push({ msg: msg, seq: ++liveSeq, after: newestKnown[msg.threadId] || null });
+    newestKnown[msg.threadId] = msg.id;
+  }
+
   async function loadThreadMessages(threadId) {
     if (!activeConvId) return;
-    var readGen = ++threadReadGen;
     activeThreadId = threadId || null;
     // The «Lag Jira-sak» picker belongs to ONE message in the thread being left,
     // and the message list below is about to be replaced wholesale — leaving the
@@ -1365,11 +1475,7 @@ const CHAT_SCRIPT = `
     // The nodes are about to be replaced wholesale, and a timer that outlived
     // the switch would be polling a conversation nobody is reading.
     resetJiraCards();
-    // Reset streaming, research, and tool activity state when switching threads
-    streamingRawText = '';
-    streamingRafPending = false;
-    activeToolContainer = null;
-    activeToolCount = 0;
+    // Reset research state when switching threads
     isResearchThread = false;
     researchIssueKey = null;
     reportExists = false;
@@ -1384,16 +1490,49 @@ const CHAT_SCRIPT = `
     awaitingSpecReview = false;
     specGenerated = false;
     specApproved = false;
+    // What is on screen stays until the read lands; what arrives from here on
+    // belongs to the new thread and stays after it.
+    for (var n = chatMessages.firstElementChild; n; n = n.nextElementSibling) n.dataset.stale = '1';
+    chatMessages.querySelectorAll(TURN_BLOCKS + ', .typing-indicator').forEach(function(el) { el.remove(); });
+    threadDrawn = false;
+    catchUpFailures = 0;
+    setChatStatusText(threadStatusOf(activeConvId, activeThreadId));
+    await readThread();
+  }
+
+  // Events were lost, so the open thread is read again and what is missing is drawn.
+  function catchUpThread() {
+    if (!activeConvId || !activeThreadId) return;
+    if (threadReadOut) { catchUpOwed = true; return; }
+    readThread();
+  }
+
+  async function readThread() {
+    var readGen = ++threadReadGen;
+    var threadId = activeThreadId;
     var readConvId = activeConvId;
-    var readThreadId = threadId || null;
+    threadReadOut = readGen;
+    catchUpOwed = false;
     function readIsCurrent() {
-      return readGen === threadReadGen && readThreadId === activeThreadId && readConvId === activeConvId;
+      return readGen === threadReadGen && threadId === activeThreadId && readConvId === activeConvId;
+    }
+    function send() {
+      // Bounded, or a request the lost connection took with it holds up every later catch-up.
+      return authedFetch('/chat/conversations/' + readConvId + '/messages' + (threadId ? '?thread=' + encodeURIComponent(threadId) : ''),
+        { signal: AbortSignal.timeout(60000) });
     }
     try {
-      var url = '/chat/conversations/' + activeConvId + '/messages';
-      if (threadId) url += '?thread=' + encodeURIComponent(threadId);
       var readStamp = wikiLiveStamp(threadId);
-      var res = await authedFetch(url);
+      var sentSeq = liveSeq;
+      var res = await send();
+      if (res.status === 404 && readIsCurrent()) {
+        var remade = await remakeConversation(readConvId);
+        if (remade && threadId === activeThreadId) {
+          readConvId = remade;
+          sentSeq = liveSeq;
+          res = await send();
+        }
+      }
       var data = await res.json();
       // Not the view's newest read: it draws nothing. A wiki thread it names
       // closed elsewhere is still marked closed (a close is final); the thread
@@ -1401,58 +1540,211 @@ const CHAT_SCRIPT = `
       // the user is never switched back to a thread they left.
       if (!readIsCurrent()) {
         if (res.ok && data && isWikiThread(threadId) && wikiReadSaysClosed(threadId, data.wikiPage)) {
-          if (readConvId === activeConvId && readThreadId === activeThreadId) selectThread(threadId);
+          if (readConvId === activeConvId && threadId === activeThreadId) selectThread(threadId);
           else renderThreadList();
         }
         return;
       }
       // A refusal (404 conversation gone, an auth error) is a failed read, not an empty thread.
       if (!res.ok || !data) throw new Error('thread read ' + res.status);
-      var msgs = data.messages || [];
-
-      var conv = conversations[activeConvId];
-      chatMessages.innerHTML = '';
-
-      // Cross-platform banner for non-web conversations
-      if (conv && conv.type !== 'web') {
-        var banner = document.createElement('div');
-        banner.className = 'cross-platform-banner';
-        banner.textContent = 'Conversation from ' + typePlatformLabel(conv.type) + ' \\u2014 replies sent via web';
-        chatMessages.appendChild(banner);
-      }
-
       // A wiki thread this tab still has live that the read names closed (Start
       // over in another tab or the reader): drawn again, read-only.
       if (isWikiThread(threadId) && wikiReadSaysClosed(threadId, data.wikiPage)) { selectThread(threadId); return; }
-      // A wiki thread's page bar, before the replay: a chip reads the page it names.
-      if (isWikiThread(threadId)) renderWikiBar(threadId, data.wikiPage || null, true, readStamp);
-      for (var i = 0; i < msgs.length; i++) {
-        appendMessage(msgs[i], conv ? conv.type : 'web', false);
-      }
-      if (isWikiThread(threadId)) applyWikiTurns(threadId, msgs);
-      if (msgs.length === 0) showWelcome(threadId);
-      // Phase 5: after replaying history, render the research affordance off
-      // dev_run state (not a positional reply counter). Per-message rendering is
-      // skipped during replay (isLive=false) so this single fetch+render decides
-      // the final affordance — the live run card if handoffs exist, else the
-      // phase-appropriate research actions.
-      if (isResearchThread) {
-        fetchDevRun(function() { renderRunAffordance(); });
-      }
-      // Jira draft cards, AFTER the replay: every bubble now carries the
-      // data-message-id attachFeedbackControls stamps, which is what the card
-      // binds to. This is the reload / second-tab / switch-back path — the
-      // listing is the authority, not "this tab clicked".
-      refreshJiraCards();
-      // An empty thread holds at most the welcome text, read from its top.
-      if (msgs.length === 0) chatMessages.scrollTop = 0;
-      else scrollToBottom();
+      drawThreadRead(threadId, data, readStamp, sentSeq);
     } catch {
       // A failed read (rejected, a body that is not JSON, a refusal) that is
       // not the view's newest says nothing over what the view now shows.
-      if (!readIsCurrent()) return;
-      chatMessages.innerHTML = '<div class="empty-state">Failed to load messages</div>';
+      if (readIsCurrent()) threadReadFailed(readGen);
+    } finally {
+      if (threadReadOut === readGen) {
+        threadReadOut = 0;
+        if (catchUpOwed) catchUpThread();
+      }
     }
+  }
+
+  // One draw for opening a thread and for catching up on it: the read and the
+  // live messages it does not hold are one list, and a message on screen stays
+  // where it is.
+  function drawThreadRead(threadId, data, readStamp, sentSeq) {
+    var opening = !threadDrawn;
+    threadDrawn = true;
+    catchUpFailures = 0;
+    var rows = data.messages || [];
+    var conv = conversations[activeConvId];
+    var convType = conv ? conv.type : 'web';
+    var wiki = isWikiThread(threadId);
+    var lives = liveMessages[threadId] || [];
+    lives.forEach(function(l) { l.running = l.msg.id in runningTurns(activeConvId, threadId); });
+    var msgs = mergeThreadRead(rows, lives, sentSeq);
+    // The next read places what this one does not hold by the message it now stands under.
+    lives.forEach(function(l) {
+      var at = msgs.indexOf(l.msg);
+      if (at > 0) l.after = msgs[at - 1].id;
+    });
+    if (msgs.length) newestKnown[threadId] = msgs[msgs.length - 1].id;
+    var missed = 0;
+
+    function draw() {
+      dropStale();
+      if (catchUpErrorShown) clearChatTransientError();
+      // A wiki thread's page bar, before the replay: a chip reads the page it names.
+      if (wiki && opening) renderWikiBar(threadId, data.wikiPage || null, true, readStamp);
+      else if (wiki) seedWikiTurnState(threadId, data.wikiPage, readStamp);
+      endFinishedTurns(threadId, msgs);
+      missed = drawMissing(msgs, convType, opening);
+      // A live bubble whose response_meta was lost gets its model and controls from its row.
+      rows.forEach(function(r) {
+        var node = r.sender === 'bot' ? messageNode(r.id) : null;
+        if (!node) return;
+        stampModel(node, r.model);
+        if (convType === 'web') attachFeedbackControls(node, r.id);
+      });
+      // Cross-platform banner for non-web conversations
+      if (convType !== 'web' && !chatMessages.querySelector('.cross-platform-banner')) {
+        var banner = document.createElement('div');
+        banner.className = 'cross-platform-banner';
+        banner.textContent = 'Conversation from ' + typePlatformLabel(convType) + ' \\u2014 replies sent via web';
+        chatMessages.insertBefore(banner, chatMessages.firstChild);
+      }
+      // A wiki turn sets no status: the read says whether one still runs.
+      if (!wiki) showThreadStatus(threadStatusOf(activeConvId, threadId));
+      else if (!wikiTurnLive[threadId]) endTurnView();
+      if (wiki) {
+        applyWikiTurns(threadId, rows);
+        // A live message since the read was sent: its turn is not in these rows.
+        if (readStamp !== wikiLiveStamp(threadId)) refreshWikiTurns(threadId);
+      }
+    }
+
+    if (!opening) {
+      keepPlace(draw);
+      followCatchUp(threadId, missed);
+    } else {
+      draw();
+      if (msgs.length === 0) showWelcome(threadId);
+    }
+    // Phase 5: after replaying history, render the research affordance off
+    // dev_run state (not a positional reply counter). Per-message rendering is
+    // skipped during replay (isLive=false) so this single fetch+render decides
+    // the final affordance — the live run card if handoffs exist, else the
+    // phase-appropriate research actions.
+    if (isResearchThread && opening) {
+      fetchDevRun(function() { renderRunAffordance(); });
+    }
+    // Jira draft cards, AFTER the replay: every bubble now carries the
+    // data-message-id attachFeedbackControls stamps, which is what the card
+    // binds to. This is the reload / second-tab / switch-back path — the
+    // listing is the authority, not "this tab clicked".
+    refreshJiraCards();
+    if (!opening) return;
+    // An empty thread holds at most the welcome text, read from its top.
+    if (msgs.length === 0) chatMessages.scrollTop = 0;
+    else scrollToBottom();
+  }
+
+  // A turn that is no longer running leaves the screen, whatever was missed of it.
+  function endFinishedTurns(threadId, msgs) {
+    var running = runningTurns(activeConvId, threadId);
+    if (isWikiThread(threadId)) {
+      // No status there: one turn at a time, on the newest question.
+      var asked = msgs.filter(function(m) { return m.sender === 'user'; }).pop();
+      running = {};
+      if (wikiTurnLive[threadId] && asked) running[asked.id] = true;
+    }
+    turnBlocks(TURN_BLOCKS).forEach(function(el) { if (!((el.dataset.turn || '') in running)) endTurnView(el.dataset.turn || ''); });
+  }
+
+  // The sidebar's count and the inspector, after a gap. The live tools and the
+  // last response card can be of a turn whose end was missed: start afresh.
+  function followCatchUp(threadId, missed) {
+    var t = findThread(threadId);
+    if (t && missed) { t.messageCount = (t.messageCount || 0) + missed; renderThreadList(); }
+    if (missed) {
+      delete liveSnapshot[activeConvId];
+      delete lastResponseMeta[activeConvId];
+    }
+    updateInspector();
+    renderLiveSnapshot(activeConvId);
+  }
+
+  // Draws the messages that are not on screen, and puts every one in its place
+  // in the list. Returns how many were missing.
+  function drawMissing(msgs, convType, opening) {
+    var missing = 0;
+    var next = null;  // the first of them on screen
+    for (var i = 0; i < msgs.length && !next; i++) next = messageNode(msgs[i].id);
+    var prev = null;
+    // None is on screen: a message that is there has left the read, so it is older.
+    if (!next) for (var n = chatMessages.lastElementChild; n && !prev; n = n.previousElementSibling) if (n.dataset.msgId) prev = n;
+    msgs.forEach(function(m) {
+      var node = messageNode(m.id);
+      if (node && (!prev || !(prev.compareDocumentPosition(node) & 2))) { prev = node; return; }
+      if (!node) {
+        missing++;
+        appendMessage(m, convType, false);
+        node = messageNode(m.id);
+        if (!node) return;
+        if (!opening) node.dataset.counted = '1';  // by followCatchUp, so its live event does not
+        if (!opening && m.sender === 'bot' && isResearchThread) showAfterResearchReply(m);
+      }
+      chatMessages.insertBefore(node, prev ? slotAfter(prev, m.id, node) : ownBlocks(next, m.id) || firstOther(node));
+      prev = node;
+    });
+    return missing;
+  }
+
+  function firstOther(node) {
+    return chatMessages.firstElementChild === node ? node.nextElementSibling : chatMessages.firstElementChild;
+  }
+
+  // The place after a message and what hangs under it (its buttons, folded
+  // tools), but above the turns that run, the message's own tools and the notice.
+  function slotAfter(prev, id, node) {
+    for (var n = prev.nextElementSibling; n; n = n.nextElementSibling) {
+      if (n !== node && (n.dataset.msgId || n.dataset.turn === id || n.matches(TURN_BLOCKS + ', .typing-indicator, #chatTransientError'))) return n;
+    }
+    return null;
+  }
+
+  // The first of the message's own turn blocks right above a message, else that message.
+  function ownBlocks(before, id) {
+    while (before && before.previousElementSibling && before.previousElementSibling.dataset.turn === id) before = before.previousElementSibling;
+    return before;
+  }
+
+  function messageNode(id) {
+    if (!id) return null;
+    for (var n = chatMessages.lastElementChild; n; n = n.previousElementSibling) {
+      if (n.dataset.msgId === id && !n.dataset.stale) return n;
+    }
+    return null;
+  }
+
+  function dropStale() {
+    chatMessages.querySelectorAll('[data-stale]').forEach(function(el) { el.remove(); });
+  }
+
+  function threadReadFailed(readGen) {
+    if (!threadDrawn) {
+      dropStale();
+      var note = document.createElement('div');
+      note.className = 'empty-state';
+      note.dataset.stale = '1';  // the next read replaces it
+      note.textContent = 'Failed to load messages';
+      chatMessages.insertBefore(note, chatMessages.firstChild);
+      return;
+    }
+    // A catch-up: the thread stays as it is, with the server's status.
+    if (!isWikiThread(activeThreadId)) keepPlace(function() { showThreadStatus(threadStatusOf(activeConvId, activeThreadId)); });
+    if (++catchUpFailures < 4) {
+      setTimeout(function() { if (readGen === threadReadGen) catchUpThread(); }, 2000 * catchUpFailures);
+      return;
+    }
+    keepPlace(function() {
+      showChatTransientError('What came while the connection was down could not be read. Select the thread again to see it.');
+      catchUpErrorShown = true;
+    });
   }
 
   // The bot's welcome.md (src/bots/CLAUDE.md), in a chat thread with no message
@@ -1565,6 +1857,7 @@ const CHAT_SCRIPT = `
         checkReportExists(selectedBot, parsed.issueKey);
         checkSpecStatus(selectedBot, parsed.issueKey);
       }
+      rdiv.dataset.msgId = msg.id || '';
       chatMessages.appendChild(rdiv);
       scrollToBottom();
       return;
@@ -1583,6 +1876,7 @@ const CHAT_SCRIPT = `
         '</div>' +
         '<div class="research-card-body web-content">' + sanitizeHtml(formatWebHtml(pBody), true) + '</div>';
       enhanceCodeTabs(pdiv); enhanceCodeBlocks(pdiv);
+      pdiv.dataset.msgId = msg.id || '';
       chatMessages.appendChild(pdiv);
       scrollToBottom();
       return;
@@ -1597,11 +1891,8 @@ const CHAT_SCRIPT = `
 
     if (msg.sender === 'bot') {
       div.className = 'msg msg-bot';
-      // The id the bubble was rendered with, stamped so response_meta can
-      // resolve THIS node instead of "the last .msg-bot". On a live turn that is
-      // the server's throwaway client id (the DB row does not exist yet and
-      // arrives on the meta event); on replay it is the row id itself, which no
-      // meta ever names — harmless, and it keeps one rule for both paths.
+      // The row's id, stamped so response_meta can resolve THIS node instead of
+      // "the last .msg-bot" (a message that was never stored has a random one).
       if (msg.id) div.dataset.clientId = msg.id;
       if (msg.failure) div.dataset.failure = '1';
       body.className = 'msg-body' + platformClass;
@@ -1644,6 +1935,8 @@ const CHAT_SCRIPT = `
     div.appendChild(buildMsgHead({ name: headName, dotColor: dotColor, model: headModel, isPeer: isPeerMsg, timestamp: msg.timestamp }));
     div.appendChild(body);
 
+    div.dataset.msgId = msg.id || '';
+    if (isLive) div.dataset.live = '1';
     chatMessages.appendChild(div);
 
     // Load tool calls from trace for bots with showWaterfall=false
@@ -1655,54 +1948,70 @@ const CHAT_SCRIPT = `
     }
 
     // Replayed web history: attach the 👍/👎 feedback control using the DB message
-    // id (msg.id is the real row id on replay). Live turns get theirs from
-    // showResponseMeta instead, because say() rendered them with a throwaway id.
+    // id. Live turns get theirs from showResponseMeta instead.
     if (msg.sender === 'bot' && isWeb && !isLive && msg.id) {
       attachFeedbackControls(div, msg.id);
     }
 
-    // Show action buttons after a LIVE bot reply in a research thread. (Replayed
-    // history skips this — loadThreadMessages does one fetch+render at the end.)
+    // Replayed history skips this: drawThreadRead does one fetch+render at the end.
+    if (isResearchThread && msg.sender === 'bot' && isLive) showAfterResearchReply(msg);
+
+    scrollToBottom();
+  }
+
+  // The action buttons after a new bot reply in a research thread, live or
+  // caught up on.
+  function showAfterResearchReply(msg) {
     // Two client-transient gates take precedence over run-state rendering:
     //  - a pending Start Building handoff: the reply is the agent recommendation,
     //    so show the role-aware Confirm Handoff row.
     //  - awaiting a domain-spec review: the reply is the spec, show the gate.
     // Otherwise re-fetch the dev_run and render off run state (live run card if
     // handoffs exist, else the phase-appropriate research actions).
-    if (isResearchThread && msg.sender === 'bot' && isLive) {
-      // A failed turn holds no recommendation and no spec, so neither gate opens.
-      if (msg.failure) { pendingHandoffRoles = []; awaitingSpecReview = false; }
-      if (pendingHandoffRoles.length) {
-        var handoffRoles = pendingHandoffRoles;
-        pendingHandoffRoles = [];
-        showHandoffConfirm(handoffRoles);
-      } else if (awaitingSpecReview) {
-        awaitingSpecReview = false;
-        specGenerated = true;
-        showSpecReview();
-      } else {
-        // A fresh bot reply settles any in-flight orchestrate request, so the
-        // verify gate re-shows if the run is still parked at ready_to_verify
-        // (e.g. the delegate didn't land); a successful delegate moves it to
-        // verifying and the gate stays hidden.
-        pendingOrchestrate = false;
-        fetchDevRun(function() { renderRunAffordance(); });
-      }
-    }
-
-    scrollToBottom();
-  }
-
-  // Remove all intermediate messages (called before final message or on status clear)
-  function removeIntermediates() {
-    var intermediates = chatMessages.querySelectorAll('.msg-intermediate');
-    for (var i = 0; i < intermediates.length; i++) {
-      intermediates[i].remove();
+    // A failed turn holds no recommendation and no spec, so neither gate opens.
+    if (msg.failure) { pendingHandoffRoles = []; awaitingSpecReview = false; }
+    if (pendingHandoffRoles.length) {
+      var handoffRoles = pendingHandoffRoles;
+      pendingHandoffRoles = [];
+      showHandoffConfirm(handoffRoles);
+    } else if (awaitingSpecReview) {
+      awaitingSpecReview = false;
+      specGenerated = true;
+      showSpecReview();
+    } else {
+      // A fresh bot reply settles any in-flight orchestrate request, so the
+      // verify gate re-shows if the run is still parked at ready_to_verify
+      // (e.g. the delegate didn't land); a successful delegate moves it to
+      // verifying and the gate stays hidden.
+      pendingOrchestrate = false;
+      var caughtUp = scrollHeld;
+      fetchDevRun(function() {
+        if (caughtUp) keepPlace(renderRunAffordance);
+        else renderRunAffordance();
+      });
     }
   }
 
+  var scrollHeld = false;
   function scrollToBottom() {
+    if (scrollHeld) return;
     chatMessages.scrollTop = chatMessages.scrollHeight;
+  }
+
+  // Changes the message list under a reader who did not ask for it: one at the
+  // end follows it, one who has scrolled up keeps the line they are on.
+  function keepPlace(change) {
+    var atEnd = chatMessages.scrollHeight - chatMessages.scrollTop - chatMessages.clientHeight < 40;
+    var top = chatMessages.getBoundingClientRect().top;
+    var line = null;
+    for (var n = chatMessages.firstElementChild; n && !line; n = n.nextElementSibling) {
+      if (n.dataset.msgId && n.getBoundingClientRect().bottom > top) line = n;
+    }
+    var was = line ? line.getBoundingClientRect().top : 0;
+    scrollHeld = true;
+    try { change(); } finally { scrollHeld = false; }
+    if (atEnd) scrollToBottom();
+    else if (line && line.parentNode) chatMessages.scrollTop += line.getBoundingClientRect().top - was;
   }
 
   // ── Knowledge link functions (from knowledge-links.ts) ──
@@ -1725,13 +2034,20 @@ const CHAT_SCRIPT = `
     if (!refusalOverTyping || chatInput.value.indexOf(refusedBlock(refusedSends) + '\\n') !== 0) clearInputRefusal();
   };
 
-  // Init
+  // Init, and «Try again» after a start that could not read who the user is or
+  // which bots there are. The page connects and opens a thread only once it has
+  // both: the first snapshot acts on a deep link, which needs them.
   async function init() {
     // Before anything that could issue a user-scoped fetch: loadUsersForBot()
     // branches on this, and a late answer would let the admin-zone fetches fire
     // once on load.
-    await loadSessionUser();
-    var botNames = await loadBotList();
+    var status = await loadSessionUser();
+    if (identityUnknown) return setStartFault(status, 'the server did not say who you are.', init);
+    status = await loadBotList();
+    if (status !== 200) return setStartFault(status, 'the list of bots could not be read.', init);
+    startFault = null;
+    renderStartNotice();
+    var botNames = bots.map(function(b) { return b.name; });
     connectWs();
     loadKnowledgeUrlMaps();
 

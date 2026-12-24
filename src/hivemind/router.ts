@@ -414,8 +414,8 @@ export class HivemindRouter {
         platform: "web",
         botConfig: botCfg,
         config: deps.config,
-        say: async (message: string) => {
-          this.chatState.appendBotMessage(args.conversationId, message, args.thread.id);
+        say: async (message, opts) => {
+          this.chatState.appendBotMessage(args.conversationId, message, args.thread.id, opts);
         },
         threadId: args.thread.id,
         skipUserSave: true,
@@ -538,8 +538,8 @@ export class HivemindRouter {
         platform: "web",
         botConfig: botCfg,
         config: deps.config,
-        say: async (message: string) => {
-          this.chatState.appendBotMessage(conv.id, message, threadId);
+        say: async (message, opts) => {
+          this.chatState.appendBotMessage(conv.id, message, threadId, opts);
         },
         threadId,
         // The orchestrate prompt is an internal instruction, not a user message —
@@ -742,8 +742,8 @@ export class HivemindRouter {
         platform: "web",
         botConfig: botCfg,
         config: deps.config,
-        say: async (message: string) => {
-          this.chatState.appendBotMessage(conv.id, message, threadId);
+        say: async (message, opts) => {
+          this.chatState.appendBotMessage(conv.id, message, threadId, opts);
         },
         threadId,
         // Internal instruction, not a user message — don't persist or extract from it;
