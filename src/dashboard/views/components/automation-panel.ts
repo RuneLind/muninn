@@ -622,7 +622,7 @@ export function automationPanelScript(): string {
             '</div>' +
             '<div class="at-edit-group"><label>Days</label><div class="at-days-row">' + daysHtml + '</div></div>'
         ) +
-        '<div class="at-edit-group"><label>Prompt</label><textarea id="atEditPrompt">' + escapeHtml(t.prompt || '') + '</textarea></div>' +
+        '<div class="at-edit-group"><label>Prompt</label><textarea id="atEditPrompt">' + escTextarea(t.prompt || '') + '</textarea></div>' +
         '<div id="atEditMsg"></div>' +
         '<div class="at-edit-actions">' +
           '<button class="at-save-btn" data-at-save="task">Save</button>' +
@@ -789,7 +789,7 @@ export function automationPanelScript(): string {
           '<div class="at-edit-group" style="flex:2"><label>Slack channels <span style="font-weight:normal;color:var(--text-faint)">(comma-separated)</span></label><input type="text" id="atEditSlackChannels" value="' + escapeAttr((w.config && w.config.slackChannels || []).join(', ')) + '" placeholder="e.g. #ai-feed, #general"></div>' +
           '<div class="at-edit-group" style="flex:1"><label>Slack bot <span style="font-weight:normal;color:var(--text-faint)">(if different)</span></label><input type="text" id="atEditSlackBot" value="' + escapeAttr((w.config && w.config.slackBot) || '') + '" placeholder="' + escapeAttr(w.botName) + '"></div>' +
         '</div>' +
-        '<div class="at-edit-group"><label>Prompt</label><textarea id="atEditPrompt">' + escapeHtml(getWatcherPrompt(w)) + '</textarea></div>' +
+        '<div class="at-edit-group"><label>Prompt</label><textarea id="atEditPrompt">' + escTextarea(getWatcherPrompt(w)) + '</textarea></div>' +
         '<div id="atEditMsg"></div>' +
         '<div class="at-edit-actions">' +
           '<button class="at-save-btn" data-at-save="watcher">Save</button>' +

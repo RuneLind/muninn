@@ -8,7 +8,7 @@
  * language, and every answer text is escaped and rendered as plain text
  * (`white-space: pre-wrap`), never as markup.
  */
-import { escHtml as esc } from "./escape.ts";
+import { escHtml as esc, escTextarea } from "./escape.ts";
 import {
   codePointLength,
   isChoiceOffered,
@@ -322,7 +322,7 @@ export function composerHtml(v: ComposerView, L: QuestionLabels): string {
   return (
     `<form class="q-composer${v.editing ? " q-composer-edit" : ""}"${v.editing ? ` data-answer-id="${esc(v.editing)}"` : ""}>` +
     radios +
-    `<textarea class="q-text" aria-label="${esc(C.answer)}" placeholder="${esc(C.placeholder)}"${v.sending ? " readonly" : ""}>${esc(v.body)}</textarea>` +
+    `<textarea class="q-text" aria-label="${esc(C.answer)}" placeholder="${esc(C.placeholder)}"${v.sending ? " readonly" : ""}>${escTextarea(v.body)}</textarea>` +
     `<div class="q-row">` +
     `<button type="submit" class="q-save"${v.sending || !composerCanSave(v.choice, v.body) ? " disabled" : ""}>${esc(v.sending ? C.saving : v.editing ? C.saveEdit : C.save)}</button>` +
     (v.editing || v.carried ? `<button type="button" class="q-cancel"${v.sending ? " disabled" : ""}>${esc(C.cancel)}</button>` : "") +

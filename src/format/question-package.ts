@@ -64,6 +64,11 @@ export interface PriceForm {
   group: string;
 }
 
+/** All the own-mix line needs of a package: its row names. */
+export interface MixTable {
+  rows: readonly Pick<PackageRow, "name">[];
+}
+
 /** An answer as the form or a saved answer holds it. */
 export interface AnswerDraft {
   choice: string | null;
@@ -97,7 +102,7 @@ export function mixSaid(line: string): string | null {
 
 /** The rows an answer's own-mix line names, or null when its first line is no
  *  such line: another text, or one with a name that is not in the table. */
-export function mixRows(pkg: QuestionPackage, body: string): number[] | null {
+export function mixRows(pkg: MixTable, body: string): number[] | null {
   const said = mixSaid(firstLine(body));
   if (said === null) return null;
   if (saysNothing(said)) return [];
@@ -108,7 +113,7 @@ export function mixRows(pkg: QuestionPackage, body: string): number[] | null {
 /** The answer's text without the own-mix lines it starts with; any other text as
  *  it is. The first line is the mix; one more under it, typed or pasted, would
  *  become the mix once the first is gone. */
-export function withoutMix(pkg: QuestionPackage, body: string): string {
+export function withoutMix(pkg: MixTable, body: string): string {
   while (mixRows(pkg, body) !== null) body = body.slice(firstLine(body).length + 1);
   return body;
 }
@@ -116,7 +121,7 @@ export function withoutMix(pkg: QuestionPackage, body: string): string {
 /** The draft as the form holds it, each time it is drawn and when its text field
  *  gets focus by keyboard. A mix picks no letter, and its line ends with a line
  *  break, so what a person types after it is no part of a name. */
-export function openDraft(pkg: QuestionPackage, draft: AnswerDraft): AnswerDraft {
+export function openDraft(pkg: MixTable, draft: AnswerDraft): AnswerDraft {
   if (mixRows(pkg, draft.body) === null) return draft;
   const open = withoutMix(pkg, draft.body) === "" && !draft.body.endsWith("\n");
   return { choice: null, body: open ? `${draft.body}\n` : draft.body };
@@ -124,7 +129,7 @@ export function openDraft(pkg: QuestionPackage, draft: AnswerDraft): AnswerDraft
 
 /** The text to save: {@link openDraft}'s line break is dropped again when
  *  nothing follows it. */
-export function savedText(pkg: QuestionPackage, body: string): string {
+export function savedText(pkg: MixTable, body: string): string {
   return mixRows(pkg, body) !== null && withoutMix(pkg, body) === "" ? body.replace(/\n$/, "") : body;
 }
 

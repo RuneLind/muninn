@@ -5,6 +5,7 @@
  */
 import type { ShelfPage } from "../../../gardener/shelf.ts";
 import { answerCardNote } from "./wiki-gardener-batch.ts";
+import { LOST_REPLY_READS, LOST_REPLY_WAIT_MS, readWriteReply, REPLY_TIMEOUT_MS } from "./write-reply.ts";
 import { shelfHtml, undoneText, type UndoStep } from "./wiki-gardener-shelf.ts";
 
 export interface ShelfDeps {
@@ -62,7 +63,7 @@ export function createShelf({ el, status, wiki, withBot, onUndone }: ShelfDeps):
   let loads = 0;
   async function load(): Promise<void> {
     const mine = ++loads;
-    const answer = await request(fetch(withBot("/api/wiki/gardener/added")));
+    const answer = await request(withBot("/api/wiki/gardener/added"));
     if (mine !== loads) return; // a later load is on its way
     if (!answer.ok || !Array.isArray(answer.data.pages)) {
       if (pages.length > 0) return; // what is shown is still true enough to act on
@@ -79,9 +80,11 @@ export function createShelf({ el, status, wiki, withBot, onUndone }: ShelfDeps):
     render();
   }
 
+  const undoUrl = (id: string) => withBot(`/api/wiki/proposals/${encodeURIComponent(id)}/undo`);
+
   async function check(id: string): Promise<void> {
     set(id, { step: "checking" });
-    const { ok, data, error } = await request(fetch(withBot(`/api/wiki/proposals/${encodeURIComponent(id)}/undo`)));
+    const { ok, data, error } = await request(undoUrl(id));
     if (ok && data.outcome === "ready") {
       return set(id, { step: "confirm", pages: strings(data.pages), index: data.index === true, waiting: strings(data.waiting), begun: data.begun === true, exists: data.exists === true });
     }
@@ -91,11 +94,29 @@ export function createShelf({ el, status, wiki, withBot, onUndone }: ShelfDeps):
 
   async function remove(id: string): Promise<void> {
     set(id, { step: "removing" });
-    const { ok, data, error } = await request(
-      fetch(withBot(`/api/wiki/proposals/${encodeURIComponent(id)}/undo`), { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }),
-    );
+    const { ok, data, error, status, json } = await request(undoUrl(id), { method: "POST", body: "{}" });
+    if (readWriteReply(status, json).kind === "unknown") return replyLost(id);
     if (ok) return finished(id, data);
     set(id, { step: "refused", text: answerCardNote(error, data)! });
+  }
+
+  /** The page may be gone or not: muninn is asked until it says which, or until the reader presses something. */
+  async function replyLost(id: string): Promise<void> {
+    const step: UndoStep = { step: "refused", text: "The reply was lost: the page may or may not have been removed. Asking muninn…" };
+    set(id, step);
+    let still = 0;
+    for (let n = 0; n < LOST_REPLY_READS; n++) {
+      if (n > 0) await new Promise((r) => setTimeout(r, LOST_REPLY_WAIT_MS));
+      if (steps.get(id) !== step) return;
+      const { ok, data } = await request(undoUrl(id));
+      if (steps.get(id) !== step) return;
+      if (!ok || typeof data.outcome !== "string") continue;
+      if (data.outcome === "already-undone") return finished(id, data);
+      // Not after one answer: a slow undo can still be at work.
+      if (++still < 2) continue;
+      return set(id, { step: "refused", text: data.outcome === "ready" ? "The undo has not finished: press Undo again. It goes on from where it stopped." : String(data.reason ?? "Undo is not possible") });
+    }
+    set(id, { step: "refused", text: "The reply was lost and muninn did not answer: whether the page was removed is not known. Undo asks again." });
   }
 
   function finished(id: string, data: Json): void {
@@ -129,12 +150,13 @@ export function createShelf({ el, status, wiki, withBot, onUndone }: ShelfDeps):
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 
 /** `error` is a sentence whenever `ok` is false, also for an answer that is not JSON. */
-async function request(answer: Promise<Response>): Promise<{ ok: boolean; data: Json; error: string }> {
+async function request(url: string, init?: RequestInit): Promise<{ ok: boolean; data: Json; error: string; status: number; json: unknown }> {
   try {
-    const res = await answer;
-    const data = ((await res.json().catch(() => null)) ?? {}) as Json;
-    return { ok: res.ok, data, error: res.ok ? "" : String(data.error || `Failed (${res.status})`) };
+    const res = await fetch(url, { ...init, headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(REPLY_TIMEOUT_MS) });
+    const json: unknown = await res.json().catch(() => null);
+    const data = (json ?? {}) as Json;
+    return { ok: res.ok, status: res.status, json, data, error: res.ok ? "" : String(data.error || `Failed (${res.status})`) };
   } catch (err) {
-    return { ok: false, data: {}, error: "Network error: " + (err as Error).message };
+    return { ok: false, status: 0, json: null, data: {}, error: "Network error: " + (err as Error).message };
   }
 }

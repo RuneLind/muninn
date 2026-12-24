@@ -44,6 +44,7 @@ function deps(mac: SleepyMac, needMs: number, starts: number[] = [], wikis = ["w
     }) as typeof runProc,
     store: {
       read: async (w) => states.get(w.toLowerCase()) ?? null,
+      readWithFault: async (w) => ({ state: states.get(w.toLowerCase()) ?? null, fault: null }),
       readResult: async () => null,
       record: async (wiki, attempt) => {
         const prev = states.get(wiki.toLowerCase());

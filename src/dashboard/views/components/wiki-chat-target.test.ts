@@ -137,6 +137,11 @@ describe("article popover prefill + hint", () => {
     expect(html).not.toContain(ARTICLE_QUESTION_PLACEHOLDER);
   });
 
+  // The HTML parser drops the one newline right after the start tag; happy-dom does not, so the markup is read here.
+  test("a question that starts with a newline keeps it", () => {
+    expect(chatOptQuestionHtml("direct", "\nfirst <b>")).toContain(">\n\nfirst &lt;b&gt;</textarea>");
+  });
+
   test("page text is escaped at every sink", () => {
     const html =
       articleChatContextHtml(page({ title: "<img src=x>", desc: '"><script>alert(1)</script>' })) +
