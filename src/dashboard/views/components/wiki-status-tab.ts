@@ -29,6 +29,8 @@ export interface StatusView {
   reading?: boolean;
   /** Rows whose last write got no answer within the bound: it may have been written, so writes wait for a fresh read. */
   unsure?: ReadonlySet<string>;
+  /** Plans that left the list after a write with no answer, relPath to title. */
+  left?: ReadonlyMap<string, string>;
 }
 
 /** The longest a list read or a write waits before it counts as unanswered (the Sync tab's read bound). */
@@ -141,7 +143,8 @@ export function statusTabHtml(body: StatusListBody | null, view: StatusView, fai
   if (!body) return head + `<div class="wiki-wm-empty">${stale ? "Couldn’t read the plans’ status." : "Reading the plans’ status…"}</div>`;
   // A failed re-read leaves rows the server may no longer match: writes wait for a good read.
   const notice = stale ? '<div class="wiki-st-stale" role="status">Couldn’t read the plans’ status again: the rows below are from the last read. ↻ reads them again.</div>' : "";
-  const top = head + notice + failedSweepHtml(body);
+  const left = [...(view.left ?? [])].map(([rel, title]) => `<div class="wiki-st-stale" role="status">The reply was lost, and <a href="${esc(hrefFor(rel))}">${esc(title)}</a> has left this list: its page shows the status it has now.</div>`).join("");
+  const top = head + notice + left + failedSweepHtml(body);
   if (!body.rows.length) return top + '<div class="wiki-wm-empty">No open plan on this wiki.</div>';
   const intro = `<p class="wiki-src-intro">Every open plan against the last status sweep${body.jiraOn ? ", GitHub and the Jira snapshot" : " and GitHub"}. You make every change: Still right sets today's status_date, Set status the plan_status.</p>`;
   return top + intro + `<ul class="wiki-st-list">${body.rows.map((r) => rowHtml(r, view, body.sweptAt, hrefFor, failed)).join("")}</ul>`;

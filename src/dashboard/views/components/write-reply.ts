@@ -14,14 +14,16 @@ export function readWriteReply(status: number, data: unknown): WriteReply {
   return typeof error === "string" && error !== "" ? { kind: "refused", error } : { kind: "unknown" };
 }
 
+/** The longest a write or the read after it waits: past it, the reply counts as lost. */
+export const REPLY_TIMEOUT_MS = 30_000;
 /** A restart takes some seconds. */
-const LOST_REPLY_READS = 6;
-const LOST_REPLY_WAIT_MS = 5_000;
+export const LOST_REPLY_READS = 6;
+export const LOST_REPLY_WAIT_MS = 5_000;
 
-/** The reads after a lost reply, one rule for every surface: a failed read is tried again until
- *  {@link LOST_REPLY_READS} are used, then `over`. Any later good read still settles the write. */
+/** The reads after a lost reply: one that settles nothing is sent again until {@link LOST_REPLY_READS}
+ *  are used, then `over`. Any later good read still settles the write. */
 export class LostReplyReads {
-  private left = 0;
+  left = 0;
   over = false;
 
   /** A reply was lost; the surface sends the first read itself. */
@@ -30,9 +32,9 @@ export class LostReplyReads {
     this.over = false;
   }
 
-  /** A read failed while a write is unsettled. */
-  failed(readAgain: () => void): void {
-    if (this.left-- > 0) setTimeout(readAgain, LOST_REPLY_WAIT_MS);
+  /** A read left a write unsettled. */
+  again(read: () => void): void {
+    if (this.left-- > 0) setTimeout(read, LOST_REPLY_WAIT_MS);
     else this.over = true;
   }
 }
