@@ -30,6 +30,7 @@ import path from "node:path";
 import type { Config } from "../../config.ts";
 import { getLog } from "../../logging.ts";
 import { ProcAbortedError, ProcTimeoutError, runProc } from "../../utils/run-proc.ts";
+import { sleptThroughText, watchBudget, type Clocks } from "../../utils/slept.ts";
 import { planCardMuninnUrl } from "../plan-card.ts";
 import { isReadonlyWikiRoot, isWikiReadonly } from "../readonly.ts";
 import type { WikiRegistryEntry } from "../registry.ts";
@@ -84,6 +85,10 @@ export interface StatusSweepConfig {
 export interface StatusSweepDeps {
   config: StatusSweepConfig;
   now: () => number;
+  /** Tells a run the machine slept through from a hung one; default the real clocks. */
+  clocks?: Clocks;
+  /** The loop's: how long the machine has been awake, ms (`watchAwake`); default one started with the loop. */
+  awakeFor?: () => number;
   registry: () => readonly WikiRegistryEntry[];
   isReadonly?: () => boolean;
   isReadonlyRoot?: (root: string) => boolean;
@@ -100,7 +105,7 @@ export interface StatusSweepDeps {
   killGraceMs?: number;
   /** The interpreter argv before the script; default the running Bun with `--no-env-file`. */
   interpreter?: string[];
-  /** Wait `ms`, or less when `signal` aborts; default a timer. The run gap uses it. */
+  /** Wait `ms`, or less when `signal` aborts; default a timer. The run gap and the loop's wait for an awake machine use it. */
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
   /** Process probes for the run-spacing rule; default `kill(…, 0)`. */
   groupAlive?: (pgid: number) => boolean;
@@ -132,7 +137,7 @@ export function pidAlive(pid: number): boolean {
 /** This process, as start records name it. */
 const SELF: StatusSweepOwner = { pid: process.pid, boot: STATUS_SWEEP_BOOT };
 
-function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
+export function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
     if (signal.aborted) return resolve();
     const timer = setTimeout(done, ms);
@@ -440,6 +445,7 @@ async function runOnce(wiki: string, startedAt: number, deps: StatusSweepDeps, s
   let proc: { stdout: string; stderr: string; exitCode: number };
   // The start again with the child's group, so a later boot can find it.
   let spawned: Promise<unknown> = Promise.resolve();
+  const budget = watchBudget(timeoutMs, deps.clocks);
   try {
     proc = await (deps.runProc ?? runProc)(argv, timeoutMs, `status sweep ${entry.name}`, {
       ...(deps.killGraceMs !== undefined ? { killGraceMs: deps.killGraceMs } : {}),
@@ -459,20 +465,22 @@ async function runOnce(wiki: string, startedAt: number, deps: StatusSweepDeps, s
       return { outcome: "aborted" };
     }
     let error: string;
+    let slept: ReturnType<typeof budget> = null;
     if (err instanceof ProcTimeoutError) {
       // The first line the child wrote to stderr before the kill: it tells where
       // the run started (its first step), not where it hung.
       const said = firstLine(err.stderr);
-      error = `the sweep timed out after ${Math.round(timeoutMs / 1000)} s${said ? `: ${said}` : ""}`;
+      slept = budget();
+      error = `the sweep timed out after ${Math.round(timeoutMs / 1000)} s${slept ? ` (${sleptThroughText(slept.awakeMs, timeoutMs)})` : ""}${said ? `: ${said}` : ""}`;
     } else error = `the sweep could not start: ${err instanceof Error ? err.message : String(err)}`;
-    return record({ outcome: "failed", error, pages: pages.length }, undefined);
+    return record({ outcome: "failed", error, ...(slept ? { slept: true as const } : {}), pages: pages.length }, undefined);
   }
   lastChildEndedAt = deps.now();
   await spawned;
   const ending = readSweepEnding(proc.stdout, proc.stderr, proc.exitCode);
   if (ending.outcome === "failed") return record({ outcome: "failed", error: ending.error, pages: pages.length }, undefined);
-  const errors = [proc.exitCode === 1 ? ending.factsError : null, ending.searchError].filter((e): e is string => !!e);
-  if (ending.searchError) log.warn("Status run for {wiki}: {error}", { wiki: entry.name, error: ending.searchError });
+  const errors = [proc.exitCode === 1 ? ending.factsError : null, ending.searchError, ending.lookupError].filter((e): e is string => !!e);
+  for (const error of [ending.searchError, ending.lookupError]) if (error) log.warn("Status run for {wiki}: {error}", { wiki: entry.name, error });
   return record(
     {
       outcome: ending.outcome,

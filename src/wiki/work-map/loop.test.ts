@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { configure, reset, type LogRecord } from "@logtape/logtape";
 import { triagePassHeld, tryHoldTriagePass, type TriageLoopDeps } from "../decision-triage/loop-deps.ts";
-import type { WorkMapRunResult } from "./run.ts";
+import { __resetWorkMapRunsForTest, type WorkMapRunResult } from "./run.ts";
 import type { WorkMapState } from "./state.ts";
 import {
   startWorkMapLoop,
@@ -19,7 +19,10 @@ const MIN = 60_000;
 /** 2026-10-20 07:00 Europe/Oslo (CEST, UTC+2) — past the default 05:00. */
 const MORNING = Date.parse("2026-10-20T05:00:00Z");
 
-afterEach(() => stopWorkMapLoop(10));
+afterEach(async () => {
+  await stopWorkMapLoop(10);
+  __resetWorkMapRunsForTest(); // the stop aborts every later run in this process
+});
 /** Settles every `stuck` pass a test left running, so its hold on the shared single-flight ends with the test. */
 const stuckSettlers: (() => void)[] = [];
 afterEach(async () => {
@@ -368,6 +371,9 @@ function harness(opts: { outcomes?: WorkMapRunResult["outcome"][]; state?: () =>
       const i = timers.findIndex((t) => t.id === h);
       if (i >= 0) timers.splice(i, 1);
     },
+    // Always awake enough here; the two-minute wait is `loop-sleep.test.ts`'s.
+    awakeFor: () => Infinity,
+    readText: async () => null,
     readState: async () => opts.state?.() ?? null,
     run: async (wiki) => {
       runs.push({ wiki, at: now });

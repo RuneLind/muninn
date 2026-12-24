@@ -8,6 +8,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { z } from "zod";
+import { SLEPT_RUNS_COUNTED } from "../../utils/slept.ts";
 
 export const WORK_MAP_STATE_DIR = path.join(homedir(), ".muninn", "work-map");
 
@@ -15,7 +16,9 @@ export const WORK_MAP_STATE_DIR = path.join(homedir(), ".muninn", "work-map");
  * `refused`: inputs were not warm (or the instance cannot run), before any
  * model call — it costs nothing and retries hourly. `failed`: the run failed
  * AFTER the model call (timeout, invalid JSON, zod mismatch, a write that did
- * not land) — it retries once, then waits for the next day's hour.
+ * not land) — it retries once, then waits for the next day's hour. A failed run
+ * marked `slept` timed out while the machine slept through most of its limit:
+ * it does not count towards those two.
  */
 export type AttemptOutcome = "ok" | "refused" | "failed";
 
@@ -23,6 +26,8 @@ const attempt = z.object({
   at: z.number(),
   outcome: z.enum(["ok", "refused", "failed"]),
   error: z.string().optional(),
+  /** On a `failed` run: its timeout fired after the machine slept through most of the limit. */
+  slept: z.literal(true).optional(),
 });
 
 const stateSchema = z.object({
@@ -38,20 +43,21 @@ export type WorkMapState = z.infer<typeof stateSchema>;
 const ATTEMPTS_KEPT = 10;
 /** Runs failed after the model call, since the day's hour, before the loop
  *  waits for the next day. The store keeps this many failures past
- *  `ATTEMPTS_KEPT`, so hourly refusals cannot evict them and reopen the gate. */
+ *  `ATTEMPTS_KEPT`, so hourly refusals and slept runs cannot evict them and reopen the gate. */
 export const WORK_MAP_MODEL_FAILURES_PER_DAY = 2;
 
-/** The newest `ATTEMPTS_KEPT` attempts, plus older failures up to the gate's count. */
+/** Does this attempt use up one of the day's two tries? */
+export const countsAsTry = (a: Pick<WorkMapAttempt, "outcome" | "slept">): boolean => a.outcome === "failed" && !a.slept;
+
+/** The newest `ATTEMPTS_KEPT` attempts, plus older counted failures up to the gate's count and older
+ *  slept runs up to the number the next run's wait counts (`workMapAwakeNeededMs`). */
 function keptAttempts(attempts: WorkMapAttempt[]): WorkMapAttempt[] {
-  const kept = attempts.slice(0, ATTEMPTS_KEPT);
-  let failures = kept.filter((x) => x.outcome === "failed").length;
-  for (const older of attempts.slice(ATTEMPTS_KEPT)) {
-    if (failures >= WORK_MAP_MODEL_FAILURES_PER_DAY) break;
-    if (older.outcome !== "failed") continue;
-    kept.push(older);
-    failures++;
-  }
-  return kept;
+  let failures = 0;
+  let slept = 0;
+  return attempts.filter((a, i) => {
+    const wanted = countsAsTry(a) ? ++failures <= WORK_MAP_MODEL_FAILURES_PER_DAY : a.slept ? ++slept <= SLEPT_RUNS_COUNTED : false;
+    return i < ATTEMPTS_KEPT || wanted;
+  });
 }
 
 export interface WorkMapStateStore {
