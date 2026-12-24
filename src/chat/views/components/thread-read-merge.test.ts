@@ -37,6 +37,9 @@ const TABLE: [state: string, read: string, live: Live[], server: string, shown: 
   ["the same, and more came after that", "q1 a1 q3 a3 q2", [{ id: "failed", turnId: "q2", unstored: true }], "q1 q2 a1 failed q3 a3", "q1 a1 q3 a3 q2 failed"],
   ["never stored, below the late question of another turn", "q1 a1 t1 q2 t2", [{ id: "failed", unstored: true }], "q1 q2 a1 failed", "q1 a1 t1 q2 failed t2"],
   ["the same, with one the server had after it between them", "q1 a1 q3 q2", [{ id: "failed", unstored: true }], "q1 q2 a1 failed q3", "q1 a1 failed q3 q2"],
+  ["never stored, live after the read was sent, which was taken later still", "q1 t1 t2", [{ id: "failed", seq: 6, timestamp: 25, unstored: true }], "q1 failed", "q1 t1 failed t2"],
+  ["the same, its row not stored yet", "q1 t1 t2", [{ id: "q2", seq: 6, timestamp: 25 }], "q1 q2", "q1 t1 t2 q2"],
+  ["never stored, below a late row the server had before it, also when one it had after it stands above that", "q3 q1", [{ id: "u2", unstored: true }], "q1 u2 q3", "q3 q1 u2"],
   ["never stored, older than the window of a full read", FULL, [{ id: "failed", timestamp: 5, unstored: true }], "gone failed", FULL],
   ["the same, with a server clock ahead", FULL, [{ id: "failed", timestamp: 1e6, unstored: true }], "gone failed r0", FULL],
   ["never stored, in the window of a full read", FULL, [{ id: "failed", timestamp: 1e6, unstored: true }], "gone failed", `${FULL} failed`],
@@ -56,16 +59,8 @@ describe("a thread read merged with the live messages", () => {
   for (const [state, read, live, server, shown] of TABLE) {
     test(state, () => {
       const rows = rowsOf(read);
-      expect(ids(mergeThreadRead(rows, lives(live), SENT, Object.fromEntries(live.filter((l) => l.running).map((l) => [l.id, ""])), placesOf(server), new Map()))).toBe(shown);
+      expect(ids(mergeThreadRead(rows, lives(live), SENT, Object.fromEntries(live.filter((l) => l.running).map((l) => [l.id, ""])), placesOf(server)))).toBe(shown);
       expect(rows).toEqual(rowsOf(read));
     });
   }
-
-  test("another writer's row a message was put below stays above it", () => {
-    const above = new Map();
-    const failed = (seq: number) => lives([{ id: "failed", seq, timestamp: 1, unstored: true }]);
-    // The read was sent before the message came, so the row it holds is older.
-    expect(ids(mergeThreadRead(rowsOf("q1 a1 t1"), failed(6), SENT, {}, placesOf("q1 a1 failed"), above))).toBe("q1 a1 t1 failed");
-    expect(ids(mergeThreadRead(rowsOf("q1 a1 t1 t2"), failed(5), SENT, {}, placesOf("q1 a1 failed"), above))).toBe("q1 a1 t1 failed t2");
-  });
 });

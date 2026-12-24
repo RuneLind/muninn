@@ -152,15 +152,15 @@ describe("a live message the read does not hold", () => {
     page.holdReads = false;
     await until("drawn", () => page.all("[data-stale]").length === 0);
     await (await startTurn("chat", t.id, "Two?")).end("Second.");
-    // This page has it from the server, which knows what it came after of what it sent itself.
+    // The server never told of «Quiet.», so against that row the clock does decide, in both tabs.
     const later = await openThread(t.id);
     unstored("After.");
     await until("live", () => page.bubbles().includes("After.") && later.bubbles().includes("After."));
-    for (const [p, shown] of [[page, ["One?", "First.", "Quiet.", "During.", "Two?", "Second.", "After."]], [later, ["One?", "First.", "During.", "Quiet.", "Two?", "Second.", "After."]]] as const) {
+    for (const p of [page, later]) {
       const n = p.reads().length;
       p.pickThread(t.id);
       await until("read again", () => p.reads().length === n + 1 && p.all("[data-stale]").length === 0);
-      expect(p.bubbles()).toEqual([...shown]);
+      expect(p.bubbles()).toEqual(["One?", "First.", "During.", "Quiet.", "Two?", "Second.", "After."]);
     }
   });
 

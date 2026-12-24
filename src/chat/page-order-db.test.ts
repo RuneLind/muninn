@@ -117,13 +117,14 @@ describe("a message that was never stored stands after what came before it", () 
     expect(page.bubbles()).toEqual(["One?", "First.", "Two?", "Second.", "It went wrong."]);
   });
 
-  test("also when it came before the catch-up read got through", async () => {
+  test("also when it came before the catch-up read got through, with a database clock that is ahead", async () => {
     const t = await plainThread();
     let fails = 0;
     const page = await openThread(t.id, { answer: (c) => (fails > 0 && c.url.includes("/messages?thread=") ? (fails--, new Response("no", { status: 502 })) : undefined) });
     await (await startTurn("chat", t.id, "One?")).end("First.");
     await cutOff(page, async () => { await (await startTurn("chat", t.id, "Two?")).end("Second."); fails = 1; });
     await until("the first read failed", () => fails === 0);
+    await age(t.id, -1);
     chatState.appendBotMessage(await conversation(), "It went wrong.", t.id, { failure: true });
     await until("caught up", () => page.bubbles().length === 5);
     expect(page.bubbles()).toEqual(["One?", "First.", "Two?", "Second.", "It went wrong."]);
@@ -191,6 +192,44 @@ describe("a message with no row stands below what another writer stored in the t
   });
 });
 
+test("a message with no row stands above what another writer stored after it, also when the read was sent before both", async () => {
+  const t = await plainThread();
+  let sent = () => {};
+  let taken: Promise<undefined> | undefined;
+  const page = await openThread(t.id, { answer: (c) => (taken && c.url.includes("/messages?thread=") ? (sent(), taken) : undefined) });
+  await (await startTurn("chat", t.id, "One?")).end("First.");
+  let take!: () => void;
+  taken = new Promise((r) => (take = () => r(undefined)));
+  const isSent = new Promise<void>((r) => (sent = r));
+  page.pickThread(t.id);
+  await isSent;
+  chatState.appendBotMessage(await conversation(), "It went wrong.", t.id, { failure: true });
+  await sleep(20);
+  await row(t.id, "assistant", "Alert.", 0, "watcher:x");
+  taken = undefined;
+  take();
+  await until("the read", () => page.bubbles().length === 4);
+  const shown = ["One?", "First.", "It went wrong.", "Alert."];
+  expect(page.bubbles()).toEqual(shown);
+  await read(page, t.id);
+  expect(page.bubbles()).toEqual(shown);
+  expect((await openThread(t.id)).bubbles()).toEqual(shown);
+});
+
+test("the newest message keeps its place when the server drops it from memory, with a database clock that is ahead", async () => {
+  const t = await plainThread();
+  const page = await openThread(t.id);
+  await (await startTurn("chat", t.id, "One?")).end("First.");
+  await until("the answer", () => page.bubbles().length === 2);
+  await caughtUp(page, async () => {
+    for (let i = 0; i <= 50; i++) chatState.appendBotMessage(chatState.createConversation({ type: "web", botName: BOT, userId: `u${i}`, username: "u" }).id, "Hi.");
+    expect(chatState.getConversation(await conversation())!.messages).toEqual([]);
+    chatState.appendBotMessage(await conversation(), "It went wrong.", t.id, { failure: true });
+    await age(t.id, -1);
+  });
+  expect(page.bubbles()).toEqual(["One?", "First.", "It went wrong."]);
+});
+
 test("a read older than what the page has since does not settle where a message stands", async () => {
   const t = await plainThread();
   const page = await openThread(t.id);
@@ -202,7 +241,8 @@ test("a read older than what the page has since does not settle where a message 
     await (await startTurn("chat", t.id, "Two?")).end("Second.");
     chatState.appendBotMessage(await conversation(), "It went wrong.", t.id, { failure: true });
   });
-  await until("connected again", () => page.sockets.length === 3 && page.sockets[2]!.open);
+  // However many tries it took: only the snapshot of the new connection holds this.
+  await until("connected again", () => page.kept().includes("It went wrong."));
   await sleep(20);
   page.holdReads = false;
   page.heldReads[0]!();

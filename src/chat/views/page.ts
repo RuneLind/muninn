@@ -1434,11 +1434,11 @@ const CHAT_SCRIPT = `
   var threadDrawn = false;  // the open thread's history is on screen
   var liveSeq = 0;
   // For mergeThreadRead: the server's order by message id, kept when the message
-  // itself is not. The first number stays: what a later snapshot adds is newer.
+  // itself is not. The first number stays. A server that restarted can tell of
+  // older messages than before; theirs are higher, but a new message's higher still.
   var places = new Map();
-  var placedAbove = new Map();
-  function notePlaces(conv) {
-    conv.messages.forEach(function(m) {
+  function notePlaces(messages) {
+    messages.forEach(function(m) {
       if (!places.has(m.id)) places.set(m.id, places.size + 1);
     });
   }
@@ -1448,7 +1448,7 @@ const CHAT_SCRIPT = `
   // read can lack: while one is out all, else a running turn's question (its row
   // may not be stored yet) and what is never stored, of those the newest.
   function noteLiveMessage(conv, msg) {
-    notePlaces(conv);
+    notePlaces(conv.messages.concat(msg));
     if (!threadReadOut) {
       conv.messages = conv.messages.filter(function(m) { return m.unstored || m.id in runningTurns(conv.id, m.threadId); }).slice(-200);
     }
@@ -1572,8 +1572,8 @@ const CHAT_SCRIPT = `
     var convType = conv ? conv.type : 'web';
     var wiki = isWikiThread(threadId);
     var lives = conv ? conv.messages.filter(function(m) { return m.threadId === threadId; }) : [];
-    if (conv) notePlaces(conv);
-    var msgs = mergeThreadRead(rows, lives, sentSeq, running, places, placedAbove);
+    if (conv) notePlaces(conv.messages);
+    var msgs = mergeThreadRead(rows, lives, sentSeq, running, places);
     lives.forEach(function(l) {
       // A row does not say which turn it answers.
       var row = rows.find(function(r) { return r.id === l.id; });

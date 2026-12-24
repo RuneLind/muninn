@@ -37,16 +37,15 @@ export interface MergeMessage {
  * - After the nearest message the server had before it, and never above its own
  *   question, whose row can be stored late.
  * - Then past the rows below, up to the first one the server had after it: past
- *   each one the server had before it, and past those it never told of (another
- *   writer's) while they are older. Time decides only there, since rows carry
- *   the database's clock and live messages the server's, and only when the read
- *   cannot say it: a row that came after the read stands below all of them.
+ *   each one the server had before it, and past those the page has no number for.
  *
- * `above` remembers which of another writer's rows a message was put below, so
- * a later read does the same.
+ * Those are another writer's, or web rows the server dropped from memory before
+ * the page connected. One never stored stands among them by time, in every read
+ * and every tab, so it can stand wrong when the database's clock is off from the
+ * server's. One whose row is still to come stands below them all.
  */
 export function mergeThreadRead<M extends MergeMessage>(
-  rows: M[], live: M[], sentSeq: number, running: Record<string, unknown>, places: Map<string, number>, above: Map<string, Set<string>>,
+  rows: M[], live: M[], sentSeq: number, running: Record<string, unknown>, places: Map<string, number>,
 ): M[] {
   const held = new Set(rows.map((r) => r.id));
   const full = rows.length >= THREAD_READ_LIMIT;
@@ -63,17 +62,12 @@ export function mergeThreadRead<M extends MergeMessage>(
     });
     at = Math.max(at, merged.findIndex((m) => m.id === l.turnId) + 1);
     // A running question's row can also be older than a full read, so there its time decides.
-    const byTime = !late && (l.unstored || full);
-    const others = above.get(l.id) ?? new Set();
-    above.set(l.id, others);
+    const byTime = l.unstored || (full && !late);
     for (let i = at; i < merged.length; i++) {
       const m = merged[i]!;
       const p = places.get(m.id);
       if (p! > mine) break;
-      if (p === undefined) {
-        if (byTime && m.timestamp > l.timestamp && !others.has(m.id)) continue;
-        others.add(m.id);
-      }
+      if (p === undefined && byTime && m.timestamp > l.timestamp) continue;
       at = i + 1;
     }
     // Above the first row of a full read: it has left the window.

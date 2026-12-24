@@ -89,8 +89,9 @@ export interface PageOptions {
   url?: string;
   storage?: Record<string, string>;
   /** An answer of the test's own in place of the server's; "hang" never answers,
-   *  until the page's own time limit ends it. */
-  answer?: (call: Call) => Response | Promise<Response> | "hang" | undefined;
+   *  until the page's own time limit ends it; a promise of nothing holds the
+   *  request back, and then the server answers. */
+  answer?: (call: Call) => Response | Promise<Response | undefined> | "hang" | undefined;
   /** The page's first socket fails until the test says otherwise. */
   serverDown?: boolean;
 }
@@ -128,7 +129,8 @@ export async function openPage(opts: PageOptions = {}) {
     holdFrame: null as ((e: WsEvent) => boolean) | null,
     heldFrames: [] as (() => void)[],
     sockets: [] as { drop: () => void; open: boolean }[],
-    /** While false, a new socket fails before it opens and `/chat/me` is not answered. Every other request still is. */
+    /** While false, a new socket fails before it opens and its probe of `/chat/me` is not answered. Every other request
+     *  still is, also the `/chat/me` the page starts with. */
     serverUp: !opts.serverDown,
     /** The time limits of requests that hung, in page milliseconds. */
     limits: [] as number[],
