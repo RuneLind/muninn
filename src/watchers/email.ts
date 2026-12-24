@@ -484,7 +484,7 @@ function readMailAlerts(parsed: unknown, mailIds: Set<string> | null, botName: s
 /**
  * One item, with only the fields the prompt asks for: `silent`, `trackingIds` and `source` are
  * muninn's to set. "blank" is the prompt's template without its texts, which says that there is no
- * mail; its id and urgency do not count, because the model often leaves the template's in.
+ * mail; its id and urgency do not count, because a model can leave the template's in.
  */
 function readMailItem(raw: unknown, mailIds: Set<string> | null, botName: string | undefined): WatcherAlert | "blank" | "unreadable" {
   const a = (raw ?? {}) as Record<string, unknown>;
