@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { parseSummaryResponse } from "./summary-parser.ts";
+import { BLANK_SUMMARY_ERROR, parseCaptureSummary, parseSummaryResponse } from "./summary-parser.ts";
 
 test("parses CATEGORY and SUMMARY correctly", () => {
   const text = `CATEGORY: ai/claude-code
@@ -72,4 +72,14 @@ test("handles empty input", () => {
   const result = parseSummaryResponse("");
   expect(result.category).toBe("ai/general");
   expect(result.summary).toBe("");
+});
+
+test("parseCaptureSummary refuses a blank summary and nothing else", () => {
+  for (const blank of ["", " \n\t ", "CATEGORY: ai/rag", "CATEGORY:", "CATEGORY: ai/rag\n\nSUMMARY:\n \n"]) {
+    expect(() => parseCaptureSummary(blank)).toThrow(BLANK_SUMMARY_ERROR);
+  }
+  // Short, apologetic or shapeless text is still a summary.
+  for (const text of ["N/A", "I cannot summarize this.", "CATEGORY: ai/rag\n\nSUMMARY:\nx"]) {
+    expect(parseCaptureSummary(text)).toEqual(parseSummaryResponse(text));
+  }
 });

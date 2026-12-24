@@ -368,6 +368,20 @@ export async function checkYouTubeDiscovery(
   if (malformed.length > 0)
     log.warn("YouTube discovery: dropped malformed parts of the retry state: {parts}", { botName, parts: malformed.join(", ") });
 
+  // huginn answers 200 with no documents while it rebuilds the collection. Read as "every seed is
+  // gone" it would drop every retry record and the carried backlog, so with either stored the run
+  // stands down and leaves the state as it was.
+  const waiting = Object.keys(prior.retry).length;
+  if (listed.length === 0 && (waiting > 0 || prior.carryFrom)) {
+    const why = `the listing has no documents, but ${waiting} retry record(s)${prior.carryFrom ? ` and a backlog from ${prior.carryFrom}` : ""} wait on it`;
+    log.warn("YouTube discovery: {why}; searching nothing this run", { botName, why });
+    health.mark(HEALTH_HUGINN, "error", why);
+    health.carry(HEALTH_MODEL);
+    health.carry(HEALTH_SEARCH);
+    health.carry(HEALTH_STORE);
+    return health.finish();
+  }
+
   // Anchored on the newest STORED watcher run: the runner writes `last_success_at` for email only.
   const lastRun = await deps.lastWatcherRunAt(botName).catch((err) => {
     log.warn("YouTube discovery: reading the last watcher run failed, using the last 7 days: {error}", { botName, error: errText(err) });

@@ -2169,6 +2169,10 @@ ${userPrompt}`;
       return [silentAlert(trackingIds)];
     }
 
+    // Exit 0 with no text would send a bare header and mark every post seen; the
+    // catch below returns no ids instead, so the posts are offered again.
+    if (!result.trim()) throw new Error("digest model returned empty output");
+
     health?.mark(SRC_DIGEST, "ok");
     return [{
       id: `x-digest-${Date.now()}`,

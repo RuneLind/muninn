@@ -375,3 +375,12 @@ test("similar: an abandoned request aborts its huginn fetch", async () => {
     globalThis.fetch = origFetch;
   }
 });
+
+test("stream: a finished job huginn did not store says so on the replay, with or without the summary", async () => {
+  const notSaved = { mayHaveWritten: true, message: "Invented: maybe not saved." };
+  const job = makeJob({ status: "complete", summary: "clean summary", notSaved });
+  const replay = async (completeCarriesSummary: boolean) =>
+    (await appFor(fixedStore(job), { completeCarriesSummary }).request("/api/test/stream/job-1")).text();
+  expect(await replay(true)).toContain(`event: complete\ndata: ${JSON.stringify({ summary: "clean summary", notSaved })}`);
+  expect(await replay(false)).toContain(`event: complete\ndata: ${JSON.stringify({ notSaved })}`);
+});

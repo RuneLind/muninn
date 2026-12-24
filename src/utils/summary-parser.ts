@@ -38,7 +38,7 @@ export function parseSummaryResponse(text: string): { category: string; summary:
 
   // Find CATEGORY line (scan first 5 lines in case of preamble)
   for (let i = 0; i < Math.min(lines.length, 5); i++) {
-    const match = lines[i]!.match(/^CATEGORY:\s*(.+)$/i);
+    const match = lines[i]!.match(/^CATEGORY:\s*(.*)$/i);
     if (match) {
       category = match[1]!.trim().toLowerCase();
       summaryStartIndex = i + 1;
@@ -62,4 +62,18 @@ export function parseSummaryResponse(text: string): { category: string; summary:
   }
 
   return { category, summary };
+}
+
+/** What a capture whose model answered with no summary text fails with. */
+export const BLANK_SUMMARY_ERROR = "The model returned an empty summary, so nothing was saved. Try again.";
+
+/**
+ * {@link parseSummaryResponse} for a caller that STORES the result: throws on a
+ * blank summary. Stored, the empty document would answer the next capture of
+ * the same address with "Already captured".
+ */
+export function parseCaptureSummary(text: string): { category: string; summary: string } {
+  const parsed = parseSummaryResponse(text);
+  if (parsed.summary === "") throw new Error(BLANK_SUMMARY_ERROR);
+  return parsed;
 }

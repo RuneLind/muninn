@@ -20,6 +20,8 @@
  *   6. A paste that lands WHILE a capture is streaming is a banner and nothing
  *      else: the running card is not repainted and its stream is not re-opened,
  *      so the whole summary still arrives.
+ *   7. A capture huginn did not store ends Complete with a message that says so,
+ *      also after a reload, and the same URL can be captured again at once.
  *
  * NO MODEL SPEND, NO CHROMIUM, NO LIVE VIMEO. Three seams do it, and all three
  * are shipped code rather than test-only branches:
@@ -99,6 +101,9 @@ const HELD2_URL = `https://vimeo.com/${HELD2_ID}`;
 /** A fifth, captured through the kind + language PICKER. */
 const PICKED_ID = "1223777003";
 const PICKED_URL = `https://vimeo.com/${PICKED_ID}`;
+/** Captured while huginn refuses to store it. */
+const UNSAVED_ID = "1223777004";
+const UNSAVED_URL = `https://vimeo.com/${UNSAVED_ID}`;
 /** oEmbed 404s on this one — "not public". */
 const PRIVATE_URL = "https://vimeo.com/1";
 /** 20 000 s of video — past the 3 h cap. */
@@ -121,6 +126,8 @@ let server: ChildProcess | undefined;
 let fake: Server | undefined;
 /** Every ingest body the fake received — one per capture that reached huginn. */
 let ingests: unknown[] = [];
+/** What the fake huginn answers an ingest with. */
+let ingestStatus = 200;
 /** How many model calls were made. */
 let modelCalls = 0;
 /** Every model request body — the SYSTEM prompt the capture assembled rides in it. */
@@ -165,6 +172,9 @@ function oembedFor(id: string): Record<string, unknown> | null {
   }
   if (id === HELD2_ID) {
     return { title: "E2E held talk two", author_name: "x", duration: 160, upload_date: "2026-09-04 14:00:00" };
+  }
+  if (id === UNSAVED_ID) {
+    return { title: "E2E unsaved talk", author_name: "x", duration: 200, upload_date: "2026-09-04 16:00:00" };
   }
   if (id === PICKED_ID) {
     // A CONFERENCE upload: the title's last ` - ` segment is the speaker.
@@ -231,6 +241,7 @@ async function startFake(): Promise<Server> {
         // A real reindex lags; the listing below deliberately never learns about
         // this document, so dedup has to come from the route's own map.
         await new Promise((r) => setTimeout(r, 300));
+        if (ingestStatus !== 200) return json({ detail: "invented" }, ingestStatus);
         return json({ file_path: "ai/general/E2E talk.md", similar: [] });
       }
       if (p.startsWith("/api/collection/") && p.endsWith("/documents")) {
@@ -607,6 +618,44 @@ test.describe("Summaries: capture a Vimeo URL", () => {
     await expect(page.locator("#captureLang")).toHaveValue("nb");
     // Nothing to put back: every case gets its own browser context, so the
     // stored picker dies with this one.
+  });
+
+  test("a capture huginn did not store says so on the card, also after a reload, and can be captured again", async ({ page }) => {
+    test.setTimeout(120_000);
+    const note = page.locator("#jobNotSaved");
+    const capture = async (status: number) => {
+      ingestStatus = status;
+      await page.goto(`${BASE}/summaries`);
+      const posted = page.waitForResponse((r) => r.url().includes("/api/vimeo/summarize"));
+      await page.locator("#captureUrl").fill(UNSAVED_URL);
+      await page.locator("#captureUrlBtn").click();
+      const { job_id } = (await (await posted).json()) as { job_id: string };
+      expect(job_id).toBeTruthy();
+      await expect(page.locator("#statusBadge .status-text")).toHaveText("Complete", { timeout: 60_000 });
+      await expect(page.locator("#summaryArea")).toContainText(SUMMARY_LINE);
+      return job_id;
+    };
+    try {
+      for (const [status, message] of [
+        [400, "This summary was not saved. Capture it again to save it."],
+        [500, "This summary may not have been saved. Check whether it is in the list before you capture it again."],
+      ] as const) {
+        const jobId = await capture(status);
+        await expect(note).toBeVisible();
+        await expect(note).toHaveText(message);
+        // Still there with the detail collapsed, and on the replayed card.
+        await page.locator("#jobExpandBtn").click();
+        await expect(page.locator("#jobDetail")).toBeHidden();
+        await expect(note).toBeVisible();
+        await page.goto(`${BASE}/summaries?source=vimeo&job=${jobId}`);
+        await expect(page.locator("#statusBadge .status-text")).toHaveText("Complete");
+        await expect(note).toHaveText(message);
+      }
+      await capture(200);
+      await expect(note).toBeHidden();
+    } finally {
+      ingestStatus = 200;
+    }
   });
 
   test("a Vimeo document's timestamps are links into the video — from the shelf AND from a ?doc= deep link", async ({ page }) => {

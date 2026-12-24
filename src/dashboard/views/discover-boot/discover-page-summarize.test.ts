@@ -46,6 +46,8 @@ const V4 = "vidDDDDDDD4";
 const V5 = "vidEEEEEEE5";
 const V6 = "vidFFFFFFF6";
 const V7 = "vidGGGGGGG7";
+const V8 = "vidHHHHHHH8";
+const V9 = "vidIIIIIII9";
 const hit = (videoId: string, rank: number) => ({
   videoId,
   title: `Video ${videoId}`,
@@ -73,12 +75,12 @@ const SHELF: DiscoverShelf = {
   origin: "watcher",
   failed: 0,
   createdAt: Date.parse("2026-11-20T12:00:00Z"),
-  hits: [hit(V1, 1), hit(V2, 2), hit(V3, 3), hit(V4, 4), hit(V5, 5), hit(V6, 6), hit(V7, 7)],
+  hits: [hit(V1, 1), hit(V2, 2), hit(V3, 3), hit(V4, 4), hit(V5, 5), hit(V6, 6), hit(V7, 7), hit(V8, 8), hit(V9, 9)],
 };
 
 /** The server's side: each video's state, each job's status, and every URL asked. */
-const serverState = new Map<string, string>([V1, V2, V3, V4, V5, V6, V7].map((v) => [v, "new"]));
-const jobs = new Map<string, { status: string; error?: string }>();
+const serverState = new Map<string, string>([V1, V2, V3, V4, V5, V6, V7, V8, V9].map((v) => [v, "new"]));
+const jobs = new Map<string, { status: string; error?: string; notSaved?: { mayHaveWritten: boolean; message: string } }>();
 const fetched: string[] = [];
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 /** Videos whose next Summarize the server answers `duplicate` (already captured, no job). */
@@ -171,6 +173,15 @@ describe("Summarize follows the capture job (F17)", () => {
     expect(sumBtn(V4)!.getAttribute("aria-disabled")).toBeNull();
   });
 
+  test("a finished summary that was not saved puts the video back to Summarize and says so", async () => {
+    sumBtn(V8)!.click();
+    await until(() => sumBtn(V8)?.textContent === "✓ Queued", "queued");
+    jobs.set(`job-${V8}`, { status: "complete", notSaved: { mayHaveWritten: false, message: "Invented: not saved." } });
+    await until(() => toastText() === "Invented: not saved.", "the not-saved toast");
+    await until(() => sumBtn(V8)?.textContent === "Summarize", "back to Summarize");
+    expect(serverState.get(V8)).toBe("new");
+  });
+
   test("a job that succeeds leaves the video queued", async () => {
     sumBtn(V3)!.click();
     await until(() => sumBtn(V3)?.textContent === "✓ Queued", "queued");
@@ -195,6 +206,21 @@ describe("Undo after Summarize (F17 fix round 2 batch 2)", () => {
     await until(() => card(v) === null && serverState.get(v) === "dismissed", "dismissed");
   };
   const undo = () => document.querySelector<HTMLButtonElement>("#dscToast [data-undo]")!.click();
+
+  test("the summary turns out not saved while the Undo write is in flight: Undo ends at new with Summarize", async () => {
+    sumBtn(V9)!.click();
+    await until(() => sumBtn(V9)?.textContent === "✓ Queued", "queued");
+    await dismissAndWait(V9);
+    hold = (b) => b.videoId === V9 && b.state === "queued" && !b.ifState;
+    undo();
+    await until(() => heldNow() !== null, "the Undo write held");
+    jobs.set(`job-${V9}`, { status: "complete", notSaved: { mayHaveWritten: true, message: "Invented: maybe not saved." } });
+    await until(() => refused.includes(`${V9}:new`), "the put-back refused while dismissed");
+    heldNow()!.release();
+    await until(() => sumBtn(V9)?.textContent === "Summarize", "back to Summarize");
+    expect(serverState.get(V9)).toBe("new");
+    held = null;
+  });
 
   test("the job fails while the Undo write is in flight: the put-back meets the dismissal, then Undo still ends at new with Summarize", async () => {
     sumBtn(V5)!.click();

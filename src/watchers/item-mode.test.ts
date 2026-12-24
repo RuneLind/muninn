@@ -225,6 +225,19 @@ Items:
     expect([sent, ids.at(-1)]).toEqual([["\u{1D54F} <b>Harbour</b>\n <b>Top Picks</b>"], "tw:7"]);
   });
 
+  test.each([["an ordinary row", X_DAILY], ["a quiet row", HIGHLIGHTS]])("a blank X digest on %s sends nothing and offers the posts again", async (_, config) => {
+    answer = " \n";
+    const id = await row("x", config);
+    expect([await run(id, OFF), sent]).toEqual([[], []]);
+    expect((await getWatcherSnapshot(id, SOURCE_HEALTH_KEY)) as SourceHealthMap).toMatchObject({
+      "x:digest": { outcome: "error", detail: "digest model returned empty output" },
+    });
+    answer = "**Top Picks**";
+    prompt = "";
+    expect((await run(id, OFF)).slice(-3)).toEqual(["tw:101", "tw:102", "tw:103"]);
+    expect([sent.length, prompt.includes("@pier")]).toEqual([1, true]);
+  });
+
   test("SKIP on a quiet row is still a skip to X's health", async () => {
     answer = "SKIP";
     for (let i = 0; i < 4; i++) await run(await row("x", HIGHLIGHTS), OFF);

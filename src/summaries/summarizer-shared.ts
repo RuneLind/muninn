@@ -9,7 +9,7 @@ import { Tracer } from "../tracing/tracer.ts";
 import { finishAgentRunTrace, type AgentRunIdentity } from "../tracing/agent-run-trace.ts";
 import { tracedOneShot } from "../core/traced-one-shot.ts";
 import { getConnectorLabel } from "../observability/agent-status.ts";
-import type { RunMeta, SimilarArticle } from "./job-store.ts";
+import type { RunMeta, SimilarArticle, SummaryNotSaved } from "./job-store.ts";
 import { groundTakeaway, splitClosingTakeaway, type GroundTakeawayOptions } from "./takeaway-check.ts";
 import { demoteLinksHeadings } from "./links-section.ts";
 import {
@@ -618,12 +618,26 @@ export const postSummaryIngest: SummaryIngest = async (opts) => {
   }
 };
 
+/** The two things a reader is told about a summary huginn did not confirm storing. */
+function notSaved(mayHaveWritten: boolean): SummaryNotSaved {
+  return {
+    mayHaveWritten,
+    message: mayHaveWritten
+      ? "This summary may not have been saved. Check whether it is in the list before you capture it again."
+      : "This summary was not saved. Capture it again to save it.",
+  };
+}
+
 /**
  * Best-effort POST of a finished summary to a Huginn `<vertical>/ingest`
  * endpoint, shared by every capture summarizer. A failure
  * here never fails the job (the summary already streamed to the client) — it
  * logs a warn and skips the "similar" enrichment. On success, any returned
  * `similar` articles are handed back via `onSimilar`.
+ *
+ * Returns `null` when huginn stored the summary, else what the finished job must
+ * say about it: the caller hands the answer to `completeJob`. A callback that
+ * throws after huginn accepted is still a stored summary.
  *
  * The POST itself is {@link postSummaryIngest}, whose blocking answer the
  * shared save path reads. anthropic's ingest still posts inline (blocking, it
@@ -649,7 +663,7 @@ export async function ingestSummary(opts: {
   onIngested?: (info: { filePath?: string }) => void;
   /** Abort timeout. Absent ⇒ {@link ingestTimeoutFor} over the serialized body. */
   timeoutMs?: number;
-}): Promise<void> {
+}): Promise<SummaryNotSaved | null> {
   const res = await postSummaryIngest({
     knowledgeApiUrl: opts.knowledgeApiUrl,
     ingestPath: opts.ingestPath,
@@ -664,10 +678,18 @@ export async function ingestSummary(opts: {
     } else {
       log.warn("Knowledge API ingest failed: {error}", { error: res.error });
     }
-    return;
+    return notSaved(res.mayHaveWritten);
   }
-  // The callbacks run inside the try, and a `null` body throws here, so neither
-  // reaches the capture job: best-effort means nothing here can fail it.
+  // A 2xx with no object in it (an empty body reads as `null`) is not huginn's
+  // answer, so it confirms nothing.
+  if (typeof res.data !== "object" || res.data === null) {
+    log.warn("Knowledge API ingest failed: {error}", {
+      error: `Ingest answered ${res.status} with no document in the body`,
+    });
+    return notSaved(true);
+  }
+  // The callbacks run inside the try, so a throw never reaches the capture job:
+  // best-effort means nothing here can fail it.
   try {
     const data = res.data as { similar?: SimilarArticle[]; file_path?: string };
     if (data.similar && data.similar.length > 0) {
@@ -683,4 +705,5 @@ export async function ingestSummary(opts: {
       error: err instanceof Error ? err.message : String(err),
     });
   }
+  return null;
 }

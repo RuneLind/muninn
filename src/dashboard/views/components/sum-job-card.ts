@@ -173,6 +173,18 @@ export function sumJobCardStyles(): string {
     }
     #errorBanner.notice a { color: var(--accent-light); }
 
+    /* The summary on this card was not stored: outside the detail, so a
+       collapsed card still says it. */
+    .job-not-saved {
+      padding: 10px 16px;
+      border-top: 1px solid color-mix(in srgb, var(--status-warning) 35%, transparent);
+      background: color-mix(in srgb, var(--status-warning) 12%, transparent);
+      color: var(--text-primary);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .job-not-saved[hidden] { display: none; }
+
     /* --- Similar articles --- */
     .similar-panel {
       border-top: 1px solid var(--border-primary);
@@ -254,6 +266,7 @@ export function sumJobCardHtml(): string {
         <button class="job-expand" id="jobExpandBtn" type="button" aria-expanded="true">Collapse &#9652;</button>
       </div>
       <div class="job-progress" id="jobProgress"><div class="job-progress-fill"></div></div>
+      <div class="job-not-saved" id="jobNotSaved" role="status" hidden></div>
       <div class="job-detail" id="jobDetail">
         <div class="summary-area empty" id="summaryArea">
           Waiting for summary...
@@ -437,6 +450,14 @@ export function sumJobCardScript(): string {
         setJobDetailExpanded(detail ? detail.hasAttribute('hidden') : true);
       });
     })();
+
+    /** Say (or, with nothing, stop saying) that the finished summary was not stored. */
+    function showNotSaved(notSaved) {
+      var note = document.getElementById('jobNotSaved');
+      if (!note) return;
+      note.textContent = (notSaved && notSaved.message) || '';
+      note.hidden = !note.textContent;
+    }
 
     function showCategory(category) {
       var badge = document.getElementById('categoryBadge');
@@ -648,6 +669,7 @@ export function sumJobCardScript(): string {
               if (payload && typeof payload.summary === 'string') {
                 accumulatedText = payload.summary;
               }
+              if (payload) showNotSaved(payload.notSaved);
             } catch (err) {}
           }
           finalizeSummary();
@@ -710,6 +732,7 @@ export function sumJobCardScript(): string {
       // BOTH tones: a card that opens with the previous capture's "Already being
       // captured" still on it is reporting the wrong thing about this one.
       clearCaptureBanner();
+      showNotSaved(null);
       setJobDetailExpanded(true);  // streaming text is the point — start expanded
       updateStatusBadge('pending');
     }

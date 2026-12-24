@@ -193,7 +193,7 @@ test("ingestSummary is best-effort: a non-ok response neither throws nor enriche
           called = true;
         },
       }),
-    ).resolves.toBeUndefined();
+    ).resolves.toMatchObject({ mayHaveWritten: true });
   } finally {
     restore();
   }
@@ -212,7 +212,7 @@ test("ingestSummary is best-effort: a fetch rejection is swallowed", async () =>
         body: {},
         onSimilar: () => {},
       }),
-    ).resolves.toBeUndefined();
+    ).resolves.toMatchObject({ mayHaveWritten: false });
   } finally {
     restore();
   }
@@ -230,7 +230,7 @@ describe("ingestSummary behaves as it did before the shared POST", () => {
       status: 200,
       headers: { "content-type": "application/json" },
     });
-  async function captureWarns(run: () => Promise<void>): Promise<string[]> {
+  async function captureWarns(run: () => Promise<unknown>): Promise<string[]> {
     const records: LogRecord[] = [];
     await configure({
       sinks: { capture: (r: LogRecord) => records.push(r) },
@@ -262,7 +262,7 @@ describe("ingestSummary behaves as it did before the shared POST", () => {
               throw new Error("cb boom");
             },
           }),
-        ).resolves.toBeUndefined();
+        ).resolves.toBeNull();
       });
       expect(warns).toEqual(["Knowledge API ingest failed: {error}"]);
     } finally {
@@ -282,7 +282,7 @@ describe("ingestSummary behaves as it did before the shared POST", () => {
             throw new Error("cb boom");
           },
         }),
-      ).resolves.toBeUndefined();
+      ).resolves.toBeNull();
     } finally {
       restore();
     }
@@ -307,8 +307,9 @@ describe("ingestSummary behaves as it did before the shared POST", () => {
   ] as const) {
     test(`a 200 with ${name} does not call onIngested`, async () => {
       let called = false;
-      const warns = await captureWarns(() =>
-        ingestSummary({
+      let outcome: unknown;
+      const warns = await captureWarns(async () => {
+        outcome = await ingestSummary({
           knowledgeApiUrl: `http://127.0.0.1:${huginn.port}`,
           ingestPath: path,
           body: {},
@@ -316,9 +317,11 @@ describe("ingestSummary behaves as it did before the shared POST", () => {
           onIngested: () => {
             called = true;
           },
-        }),
-      );
+        });
+      });
       expect(called).toBe(false);
+      // Not huginn's answer, so nothing confirms the write.
+      expect(outcome).toMatchObject({ mayHaveWritten: true });
       expect(warns).toEqual(["Knowledge API ingest failed: {error}"]);
     });
   }
@@ -326,14 +329,16 @@ describe("ingestSummary behaves as it did before the shared POST", () => {
   test("a non-JSON 200 warns as a failed ingest, not as an ingest that 'returned 200'", async () => {
     const restore = stubFetch(() => new Response("<html>ok</html>", { status: 200 }));
     try {
-      const warns = await captureWarns(() =>
-        ingestSummary({
+      let outcome: unknown;
+      const warns = await captureWarns(async () => {
+        outcome = await ingestSummary({
           knowledgeApiUrl: "http://kb.test",
           ingestPath: "/api/youtube/ingest",
           body: {},
           onSimilar: () => {},
-        }),
-      );
+        });
+      });
+      expect(outcome).toMatchObject({ mayHaveWritten: true });
       expect(warns).toEqual(["Knowledge API ingest failed: {error}"]);
     } finally {
       restore();

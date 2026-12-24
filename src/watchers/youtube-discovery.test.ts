@@ -751,6 +751,30 @@ describe("F14 fix round 1 batch 1: retry budget, floor drops, state robustness",
     expect(warned(/carry floor/).length).toBe(2);
   });
 
+  test.each([
+    ["a retry record", { carryFrom: null, retry: { "ai/Seed 2.md": { attempts: 1, lastAt: NOW - DAY, error: "x" } } }],
+    ["a carried backlog", { carryFrom: "2026-11-01", retry: {} }],
+  ] as [string, DiscoveryState][])("an empty listing with %s stored stands down and keeps the state", async (_, stored) => {
+    state = structuredClone(stored);
+    let saves = 0;
+    const d = weekly({ saveState: async () => void saves++ });
+    await checkYouTubeDiscovery(watcher(), bot, undefined, d);
+    expect([state, saves, searched, saved]).toEqual([stored, 0, [], []]);
+    expect(marks.get(HEALTH_HUGINN)).toEqual({ outcome: "error", detail: expect.stringContaining("the listing has no documents") });
+    expect(marks.size).toBe(1);
+    expect(carried.sort()).toEqual([HEALTH_MODEL, HEALTH_SEARCH, HEALTH_STORE].sort());
+    expect(warned(/the listing has no documents/)).toHaveLength(1);
+  });
+
+  test("an empty listing with nothing stored is a quiet run; a listing without one seed drops that record", async () => {
+    await checkYouTubeDiscovery(watcher(), bot, undefined, weekly());
+    expect([marks.get(HEALTH_HUGINN)?.outcome, warnings]).toEqual(["ok", []]);
+    addDocs([1], () => day(NOW - DAY));
+    state = { carryFrom: null, retry: { [id(2)]: { attempts: 1, lastAt: NOW - DAY, error: "x" } } };
+    await checkYouTubeDiscovery(watcher(), bot, undefined, weekly());
+    expect([state!.retry, [...shelvedIds()]]).toEqual([{}, [id(1)]]);
+  });
+
   test("one malformed retry entry is dropped alone: carryFrom and the valid records survive", async () => {
     addDocs([3, 4], (k) => day(NOW - (k - 2) * DAY));
     addDocs([5], () => day(NOW - 10 * DAY));
