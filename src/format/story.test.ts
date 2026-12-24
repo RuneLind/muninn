@@ -13,6 +13,7 @@ import { formatSlackMrkdwn } from "../slack/slack-format.ts";
 import { inspectStory, STORIES, type TestStory } from "../test/story-geometry.ts";
 import { formatWebHtml, readerCellText } from "../web/web-format.ts";
 import { FACT_CHIP_CLASS } from "../wiki/core/live-facts-chip.ts";
+import { checkStories } from "../wiki/lint-story.ts";
 import { questionRenderOptionsFor, renderWikiHtml } from "../wiki/render.ts";
 import { formatEmailHtml } from "./email-format.ts";
 import { parseBlocks, componentBlocks } from "./markdown-ast.ts";
@@ -334,6 +335,40 @@ describe("what is not drawn", () => {
     // Not even when it leads to a case's name, as long as the paths have arrows.
     expect(said(block(["Boil | You → Tea | It boils.", ...STEPS.slice(1)]))).toEqual([]);
   });
+  // Each path in the first table leads to rows of the second, and not the other way too.
+  const swapped = (steps: string[], cases: string[]) => said(two(table("Case | Path | In short", cases), table("Step | Who | What happens", steps)));
+  test("a story whose «who» are its cases' names stands right", () => {
+    expect(said(block(["Apply | Customer → Bank | It.", "Call | Bank → Customer | It."], ["Customer | Apply | Short.", "Bank | Call | Short."]))).toEqual([]);
+    expect(said(block(["Apply | Customer → Bank | It.", "Call | Customer → Bank | It."], ["Bank | Apply -> Call | Short."]))).toEqual([
+      "the path of «Bank» names «Apply -> Call», which is no step in the first table: write the step's name letter for letter, with → between two steps",
+    ]);
+  });
+  test("swapped tables are named with arrows in the paths, with none, and with one in a «who»", () => {
+    expect(swapped(STEPS, CASES)).toEqual([SWAPPED]);
+    expect(swapped(STEPS, ["Tea | Boil | Short.", "Hot water | Pour | Short."])).toEqual([SWAPPED]);
+    expect(swapped(["Boil | You → me | It.", "Pour | Tea → Hot water | It."], CASES.map((c) => c.replace(" → Steep", "")))).toEqual([SWAPPED]);
+  });
+  test("tables that read right in both orders are read as they stand", () => {
+    const [a, b] = [["Tea | Boil | One.", "Milk | Warm | Two."], ["Boil | Tea | Three.", "Warm | Milk | Four."]];
+    expect(said(block(a, b))).toEqual([]);
+    expect(said(block(b, a))).toEqual([]);
+  });
+  test("a swapped story with another fault in its paths has the ordinary list", () => {
+    for (const path of ["Boil → Stepe → Pour", "Boil -> Steep -> Pour", "Boil → Pour →"]) {
+      const found = swapped(STEPS, [CASES[1]!, `Tea | ${path} | Short.`]);
+      expect(found).toContain("the path of «Boil» names «You», which is no step in the first table: write the step's name letter for letter, with → between two steps");
+      expect(found).not.toContain(SWAPPED);
+    }
+  });
+  test("a cell that is missing or empty leads to no row, and a table with no rows to none", () => {
+    const short = said(two(table("Case | Path | In short", [CASES[0]!, "Cold"]), stepTable));
+    expect(short).toEqual(["row 2 of the first table, the steps, has 1 cell, and it needs three (a | inside a cell starts a new one)"]);
+    expect(said(two(table("A | B | C", ["Tea | | Short."]), table("A | B | C", [" | You | It."])))).toHaveLength(2);
+    const children = componentBlocks(parseBlocks(block()), "Story")[0]!.children;
+    const first = children.findIndex((b) => b.type === "table");
+    const read = readStory(children.map((b, i) => (i === first ? { ...b, rows: [] } as typeof b : b)), readerCellText);
+    expect("faults" in read ? read.faults.map((f) => f.message) : []).toEqual(["the first table, the steps, has no rows"]);
+  });
 
   test.each([["U+00AD", "\u00AD"], ["U+200B", "\u200B"], ["U+FEFF", "\uFEFF"], ["U+2060", "\u2060"]])("a character that does not print, %s, is dropped from names", (_name, c) => {
     const story = (steps: string[], cases = CASES) => readStory(componentBlocks(parseBlocks(block(steps, cases)), "Story")[0]!.children, readerCellText);
@@ -345,6 +380,31 @@ describe("what is not drawn", () => {
     expect("faults" in story([`Boil ${c} | You | It boils.`, ...STEPS.slice(1)])).toBe(false);
     expect("faults" in story([`Bre${c}\u0301w | You | It brews.`], ["Tea | Br\u00e9w | Short."])).toBe(false);
     expect(said(block([`${c} | You | It boils.`, ...STEPS.slice(1)]))).toEqual(["row 1 of the first table, the steps, has nothing in its column 1, step"]);
+  });
+
+  const DROPPED = [["U+00AD", "\u00AD"], ["U+200B", "\u200B"], ["U+FEFF", "\uFEFF"], ["U+2060", "\u2060"]] as const;
+  test.each(DROPPED)("%s between two spaces leaves one space in a name", (_name, c) => {
+    const read = readStory(componentBlocks(parseBlocks(block([`Hot ${c} water | The ${c} pot | It.`, "Steep | The pot | It."], [`Tea ${c} time | Hot water → Steep | Short.`])), "Story")[0]!.children, readerCellText);
+    expect("faults" in read ? read.faults : [read.steps[0]!.name, read.cases[0]!.name, read.layout.lanes.map((l) => l.name)]).toEqual(["Hot water", "Tea time", ["The pot"]]);
+  });
+  test.each(DROPPED)("%s in a wikilink's label is dropped by the reader and the lint", (_name, c) => {
+    const md = block([`[[tea-pot|Bo${c}il]] | You | It.`, `[[tea-pot|Hot ${c} water]] | You | It.`], ["Tea | Boil → Hot water | Short."]);
+    expect(checkStories({ relPath: "notes/tea.mdx" }, md)).toEqual([]);
+    expect(drawn(doc(reader(md)).querySelector("section.st")!).boxes.map((b) => b.name)).toEqual(["Boil", "Hot water"]);
+  });
+  test.each(DROPPED.flatMap(([name, c]) => [["code", "`", "`"], ["a pill", "<Pill>", "</Pill>"]].map(([kind, open, close]) => ({ name, c, kind, open, close }))))("$name in $kind does not change the width of «In short»", ({ c, open, close }) => {
+    const sizes = Array.from({ length: 40 }, (_, i) => i + 30).map((n) => {
+      const [plain, split] = ["", c].map((x) => {
+        const inner = "mild".repeat(18).slice(0, n).replace(/.{4}/g, `$&${x}`);
+        const read = readStory(componentBlocks(parseBlocks(block(STEPS, [`Tea | Boil → Steep → Pour | **mmmmmmmmmmmmmmmmmmmm** ${open}${inner}${close}`])), "Story")[0]!.children, readerCellText);
+        return "faults" in read ? read.faults.map((f) => f.message).join() : read.shortPx;
+      });
+      expect([n, split]).toEqual([n, plain]);
+      return plain;
+    });
+    // The lengths reach more than one size, and one that is refused.
+    expect(new Set(sizes).size).toBeGreaterThan(2);
+    expect(String(sizes.at(-1))).toContain("is too wide for its line");
   });
 
   test("a joiner that changes how text prints is kept", () => {

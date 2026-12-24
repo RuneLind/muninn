@@ -52,9 +52,14 @@ interface StoryFault {
 }
 
 const COLUMNS = { steps: ["step", "who", "what happens"], cases: ["case", "path", "in short"] } as const;
-/** Characters with no width and no effect on the text around them: two names
- *  that differ in one look the same. U+200C and U+200D change how text prints. */
+/** Characters that show nothing inside a line. At its end U+00AD draws a hyphen
+ *  and U+200B allows a break; U+2060 and U+FEFF forbid one. Two names that differ
+ *  only in these read alike. U+200C and U+200D change how letters join, so they stay. */
 const UNSEEN = /[\u00AD\u200B\u2060\uFEFF]/g;
+/** `s` without them, and the spaces they stood between as one. */
+const withoutUnseen = (s: string) => s.replace(UNSEEN, "").replace(/\s+/g, " ").normalize("NFC");
+/** The steps a path's text names. */
+const pathSteps = (cell: string) => cell.split("→").map((s) => s.trim());
 
 /**
  * The story in a `<Story>` body, or everything that keeps it from being drawn.
@@ -62,7 +67,7 @@ const UNSEEN = /[\u00AD\u200B\u2060\uFEFF]/g;
  */
 export function readStory(children: readonly Block[], text: (raw: string) => string): Story | { faults: StoryFault[] } {
   // U+FEFF counts as a space in JavaScript, and `text` makes one of it.
-  const print = (raw: string) => text(raw.replaceAll("\uFEFF", "\u2060")).replace(UNSEEN, "").trim().normalize("NFC");
+  const print = (raw: string) => withoutUnseen(text(raw.replaceAll("\uFEFF", "\u2060"))).trim();
   const tables = children.filter((b): b is TableBlock => b.type === "table");
   const [steps, cases] = tables;
   if (!steps || !cases || tables.length > 2) return { faults: [{ message: `needs two tables, first the steps and then the cases, and it has ${tables.length || "none"}${tables.length === 1 ? ": part the two with a blank line, and give each at least one row under its heading" : ""}` }] };
@@ -74,7 +79,7 @@ export function readStory(children: readonly Block[], text: (raw: string) => str
   if (faults.length) return { faults };
 
   const readSteps = steps.rows.map((r) => ({ name: print(r[0]!), who: print(r[1]!), says: r[2]! }));
-  const readCases = cases.rows.map((r) => ({ name: print(r[0]!), path: print(r[1]!).split("→").map((s) => s.trim()), short: r[2]! }));
+  const readCases = cases.rows.map((r) => ({ name: print(r[0]!), path: pathSteps(print(r[1]!)), short: r[2]! }));
   readSteps.forEach((s, row) => {
     if (s.name.includes("→")) faults.push({ message: `the step «${s.name}» has an arrow in its name, and an arrow parts two steps in a path: write it in words`, table: steps, row });
   });
@@ -112,25 +117,30 @@ function shortWidthPx(raw: string, printed: string, px: number): number {
   let width = text(printed);
   let shielded = raw;
   for (const r of lineCodeSpanRanges(raw)) {
-    const code = codeSpanContent(raw, r);
+    const code = withoutUnseen(codeSpanContent(raw, r));
     width += Math.max(textWidthPx(code, size(STORY_CODE.em)), printedLength(code) * MONO_EM * size(STORY_CODE.em)) + STORY_CODE.x - text(code);
     // A component's tag in code is text.
     shielded = shielded.slice(0, r.start) + "x".repeat(r.end - r.start) + shielded.slice(r.end);
   }
   for (const c of scanInlineComponents(shielded)) {
     if (c.kind !== "component" || c.name !== "Pill") continue;
-    width += textWidthPx(c.text, size(STORY_PILL.em)) * BOLD + 2 * (STORY_PILL.pad + 1) + STORY_PILL.gap - text(c.text);
+    const pill = withoutUnseen(c.text);
+    width += textWidthPx(pill, size(STORY_PILL.em)) * BOLD + 2 * (STORY_PILL.pad + 1) + STORY_PILL.gap - text(pill);
   }
   return width;
 }
 
-/** Whether the cases stand first: the arrows are in the first table's second
- *  column only, and lead to names in the second table (a «who» can hold one too). */
+/** Whether the cases stand first: every path in the first table leads to rows of
+ *  the second, and not every one in the second to rows of the first, which reads
+ *  right as it stands. Swapped tables with a misspelt step or a wrong separator
+ *  are not known as swapped: they get the ordinary faults. A right story with
+ *  such a path is taken for swapped if every name in «who» is a case's. */
 function areSwapped(first: TableBlock, second: TableBlock, print: (raw: string) => string): boolean {
-  const column = (t: TableBlock, i: number) => t.rows.map((r) => print(r[i] ?? ""));
-  if (column(second, 1).some((c) => c.includes("→"))) return false;
-  const steps = column(second, 0);
-  return column(first, 1).some((c) => c.includes("→") && c.split("→").some((s) => steps.includes(s.trim())));
+  const leads = (from: TableBlock, to: TableBlock) => {
+    const names = to.rows.map((r) => print(r[0] ?? ""));
+    return from.rows.length > 0 && from.rows.every((r) => pathSteps(print(r[1] ?? "")).every((s) => s !== "" && names.includes(s)));
+  };
+  return leads(first, second) && !leads(second, first);
 }
 
 /** What keeps a table's rows from being read: its number of columns or cells, or an empty cell. */
