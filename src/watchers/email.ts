@@ -275,12 +275,16 @@ export async function checkEmail(
       try {
         parsed = extractJson(result);
       } catch {
-        // NOT retried: this run DID reach Gmail, so the answer is real and only its
-        // formatting is wrong — a different failure from the one the retry exists for.
+        // No JSON at all: the model answered in words, usually that there is nothing. That
+        // is neither tried again nor a failed run, and it covers nothing, so the mail is
+        // offered again. JSON that is not a list of alerts is different: it may carry mail
+        // that was lost, so `readMailAlerts` throws. After such an answer, one without JSON
+        // does not make the run healthy.
         log.warn(
           "email-check unparseable: attempt={attempt}/{max} durationMs={durationMs} attemptTimeoutMs={attemptTimeoutMs} raw={raw}",
           { botName, attempt, max: EMAIL_MAX_ATTEMPTS, durationMs, attemptTimeoutMs, raw: result.slice(0, 300) },
         );
+        if (lastError instanceof UnusableAnswerError) throw lastError;
         return { alerts: [], coveredFrom: null, mailsFound };
       }
       const alerts = readMailAlerts(parsed, mailIds, botName); // throws: tried again, then the run fails
@@ -460,43 +464,58 @@ function isAnsweredSearch(t: LivenessToolCall, prefixes: string[] | null): boole
     prefixes?.some((p) => t.name === `${p}${GMAIL_SEARCH_TOOL}`) === true;
 }
 
+class UnusableAnswerError extends Error {}
+
 /**
  * The model's answer as alerts, with only the fields the prompt asks for: `silent`, `trackingIds`
- * and `source` are muninn's to set. Throws when the answer is not a list, or a list without one
- * object in it (`[1]` out of "Found [1] mail").
+ * and `source` are muninn's to set. Throws when the answer is not a list, or when nothing in a list
+ * with items can be shown (`[1]` out of "Found [1] mail", `[{"alerts":[…]}]`, other field names).
  */
 function readMailAlerts(parsed: unknown, mailIds: Set<string> | null, botName: string | undefined): WatcherAlert[] {
-  const isItem = (v: unknown) => typeof v === "object" && v !== null && !Array.isArray(v);
-  if (!Array.isArray(parsed) || (parsed.length > 0 && !parsed.some(isItem))) {
-    throw new Error("Email check: the model's answer is not a list of alerts");
-  }
-  const alerts = parsed.flatMap((raw): WatcherAlert[] => {
+  const items = Array.isArray(parsed) ? parsed : [];
+  const alerts = items.flatMap((raw): WatcherAlert[] => {
     const a = (raw ?? {}) as Record<string, unknown>;
     const [sender, subject] = [text(a.sender).trim(), text(a.subject).trim()];
     const summary = text(a.summary).trim() || [sender && `**Fra:** ${sender}`, subject].filter(Boolean).join(" — ");
     if (!summary) return [];
-    const ownId = text(typeof a.id === "number" ? String(a.id) : a.id).trim();
+    const urgency = readUrgency(a.urgency, botName);
+    const modelId = text(typeof a.id === "number" ? String(a.id) : a.id).trim();
+    const idConfirmed = modelId && mailIds ? mailIds.has(modelId) : undefined;
+    // Without an id of its own, one from what the model copies and does not reword. An id the search
+    // did not return is part of it: two mails with one sender and subject often differ in that only.
+    const madeFrom = [modelId, ...(sender || subject ? [sender, subject] : [summary])].join("\n");
+    const madeId = `mail:${urgency === "high" ? "urgent:" : ""}${Bun.hash(madeFrom)}`;
     return [{
-      // Without an id of its own, one from what the model copies and does not reword.
-      id: ownId || `mail:${Bun.hash(sender || subject ? `${sender}\n${subject}` : summary)}`,
-      source: "email", summary, urgency: readUrgency(a.urgency, botName), sender, subject,
-      ...(ownId && mailIds && { idConfirmed: mailIds.has(ownId) }),
+      id: idConfirmed === false ? madeId : modelId || madeId,
+      source: "email", summary, urgency, sender, subject, idConfirmed,
     }];
   });
-  const empty = parsed.length - alerts.length;
+  if (!Array.isArray(parsed) || (items.length > 0 && alerts.length === 0)) {
+    throw new UnusableAnswerError("Email check: the model's answer is not a list of alerts");
+  }
+  const empty = items.length - alerts.length;
   if (empty > 0) log.warn("email-check left out {count} item(s) without a summary, subject or sender", { botName, count: empty });
   return alerts;
 }
 
-const LOW_WORDS = /^(low|lav|info|(not|non|ikke)[- ](urgent|important|hast|viktig))|^(none|no|nei|ingen|n\/a|null|false|0|minor|routine)$/;
-const MEDIUM_WORDS = /^(medium|middels|moderat|normal)/;
+const LOW_PHRASES = new Set([
+  "low", "lav", "lavt", "info", "informational", "minor", "routine", "none", "no", "nei", "ingen", "n/a", "null", "false", "0",
+  "not urgent", "non urgent", "not important", "ikke viktig", "ikke haster",
+]);
+const MEDIUM_PHRASES = new Set(["medium", "medium low", "middels", "moderat", "moderate", "normal"]);
 
-/** A word muninn does not know counts as urgent: a needless buzz costs less than a late urgent mail. */
+/**
+ * Low or medium only when the whole phrase is one muninn knows, or when there is none. Anything else
+ * counts as urgent: a needless buzz costs less than a late urgent mail.
+ */
 function readUrgency(raw: unknown, botName: string | undefined): WatcherAlert["urgency"] {
-  const word = String(raw ?? "").trim().toLowerCase().replace(/[.,;:]+$/, "");
-  if (word === "" || LOW_WORDS.test(word)) return "low";
-  if (MEDIUM_WORDS.test(word)) return "medium";
-  if (word !== "high") log.warn("email-check: unknown urgency \"{word}\", sent as urgent", { botName, word: word.slice(0, 20) });
+  const written = String(raw ?? "").trim();
+  if (written === "") return "low";
+  const phrase = written.toLowerCase().replace(/["'`“”«»*]/g, "").replace(/[\s_-]+/g, " ").trim()
+    .replace(/[.,;:!]+$/, "").replace(/ (priority|prioritet|urgency)$/, "");
+  if (LOW_PHRASES.has(phrase)) return "low";
+  if (MEDIUM_PHRASES.has(phrase)) return "medium";
+  if (phrase !== "high") log.warn("email-check: unknown urgency \"{word}\", sent as urgent", { botName, word: phrase.slice(0, 20) });
   return "high";
 }
 

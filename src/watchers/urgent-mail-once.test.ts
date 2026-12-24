@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:
 import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { configure, reset, type LogRecord } from "@logtape/logtape";
 import type { Api } from "grammy";
 import type { BotConfig } from "../bots/config.ts";
 import type { Watcher } from "../types.ts";
@@ -18,11 +19,13 @@ import { testTempDirSync } from "../test/temp-dir.ts";
 /** The ids the Gmail search returned; null: an output that cannot be read. */
 let searched: string[] | null;
 let answer: unknown;
+/** The model's text for its next calls, as written; after them comes `answer`. */
+let replies: string[];
 const executor = await import("../scheduler/executor.ts");
 mock.module("../scheduler/executor.ts", () => ({
   ...executor,
   spawnHaiku: async () => ({
-    result: JSON.stringify(answer), inputTokens: 1, outputTokens: 1, model: "m",
+    result: replies.shift() ?? JSON.stringify(answer), inputTokens: 1, outputTokens: 1, model: "m",
     toolCalls: [{
       name: "mcp__gmail__search_emails",
       output: searched ? searched.map((id) => `ID: ${id}\nSubject: Invented\n`).join("\n") : "Found some messages",
@@ -55,7 +58,7 @@ const api = {
 
 let id: string;
 beforeEach(async () => {
-  [sent, telegramDown, searched, answer] = [[], false, [], []];
+  [sent, telegramDown, searched, answer, replies] = [[], false, [], [], []];
   __resetCheckerGuardForTest();
   id = await saveWatcher({ ...makeWatcher({ userId: USER, botName: bot.name, name: "Harbour mail" }), type: "email" } as Parameters<typeof saveWatcher>[0]);
 });
@@ -72,6 +75,8 @@ async function run(mails: unknown[], search: string[] | null = (mails as Mail[])
   return (await getWatcherById(id))!;
 }
 const queue = async () => (await getDb()`SELECT alert_id FROM held_alerts ORDER BY id`).map((r) => r.alert_id as string);
+const failures = async () => (await getDb()`SELECT 1 FROM watcher_snapshots WHERE value::text LIKE '%not a list of alerts%'`).length;
+const health = async () => (await getDb()`SELECT value FROM watcher_snapshots WHERE key = 'run:health'`)[0]!.value["watcher:run"];
 const covered = async () => (await getDb()`SELECT last_success_at FROM watchers`)[0]!.last_success_at !== null;
 
 describe("a mail from a sender who wrote something similar before", () => {
@@ -111,16 +116,81 @@ describe("a mail from a sender who wrote something similar before", () => {
     });
 });
 
+describe("a mail whose id the search did not return", () => {
+  test.each(["msg_id", "unknown", "N/A", 1])("%p on every mail: each urgent mail is sent, once", async (made) => {
+    const mails = [mail(made as string, "call us now", "high"), mail(made as string, "the pier is on fire", "high")];
+    for (const batch of [mails.slice(0, 1), mails, mails]) await run(batch, ["m1", "m2"]);
+    expect(sent.map((t) => t.match(/now|fire/g))).toEqual([["now"], ["fire"]]);
+  });
+
+  test("two urgent mails with the same sender and subject are both sent when their ids differ", async () => {
+    for (const made of ["m1x", "m2x", "m2x"]) await run([mail(made, "alarm", "high")], ["m1", "m2"]);
+    expect(sent.length).toBe(2);
+  });
+
+  test.each([["msg_id", ["m1"]], ["", ["m1"]], [undefined, null]] as const)(
+    "an ordinary mail (id %p) does not hold back an urgent one with the same sender and subject", async (made, search) => {
+      for (const urgency of ["low", "medium", "high", "high"]) await run([mail(made as string, "the gate", urgency)], search && [...search]);
+      expect([sent.length, (await queue()).length]).toEqual([1, 1]);
+    });
+
+  test("an ordinary mail summarised in other words is held once", async () => {
+    for (const summary of ["**Fra:** Harbour office — gate painted", "**Fra:** Harbour office — a gate has new paint"]) {
+      await run([{ ...mail("msg_id", "the gate", "low"), summary }], ["m1"]);
+    }
+    expect((await queue()).length).toBe(1);
+  });
+
+  test("when the search output cannot be read, the model's id is kept", async () => {
+    expect((await run([mail("m1", "call us now", "high")], null)).lastNotifiedIds).toContain("m1");
+  });
+
+  test.each([["m1 ", "m1"], [1001, "1001"]] as const)("the id %p is the mail's own", async (written, found) => {
+    expect((await run([mail(written as string, "call us now", "high")], [found])).lastNotifiedIds).toContain(found);
+  });
+
+  test.each([
+    ["a sender", { subject: "" }, { subject: "", sender: "Pier office" }],
+    ["a subject", { sender: "" }, { sender: "", subject: "the pier is on fire" }],
+  ])("urgent mails with only %s are each sent, and none again", async (_label, one, two) => {
+    const mails = [one, two].map((fields) => ({ ...mail("", "call us now", "high"), summary: "**Fra:** office — call", ...fields }));
+    const counts: number[] = [];
+    for (const batch of [mails.slice(0, 1), mails, mails.map((m) => ({ ...m, summary: "a call is wanted" }))]) {
+      await run(batch, ["m1"]);
+      counts.push(sent.length);
+    }
+    expect(counts).toEqual([1, 2, 2]);
+  });
+});
+
 describe("the urgency as the model wrote it", () => {
   test.each([
-    ...["high", "High", " HIGH ", "HIGH ", "critical", "urgent", "høy", "now", 1, "0.9"].map((word) => [word, "sent"]),
-    ...["low", "low.", "low priority", "lav", "Lavt", "info", "none.", "n/a", "not urgent", "ikke viktig", 0, false, "", " ", null, undefined].map((word) => [word, "low"]),
-    ...["Medium", "medium-low", "middels", "moderate", "normal"].map((word) => [word, "medium"]),
+    ...["high", "High", " HIGH ", "HIGH ", "critical", "urgent", "høy", "now", 1, "0.9", "priority", "!", "medium-high", "medium to high", "normally high", "low to high",
+      "low|high", "not important, but urgent", "ikke viktig, men haster", "not urgent yet, critical tomorrow", "info: call before noon", "not priority urgent"].map((word) => [word, "sent"]),
+    ...["low", "low.", "low priority", "lav", "Lavt", "info", "none.", "n/a", "not urgent", "NOT_URGENT", "Non-urgent!", "**low**", "'low'.", "\"Low\"", "* low *", "low_priority", "lav prioritet", "low  urgency",
+      "informational", "minor", "routine", "no", "nei", "ingen", "null", "not important", "ikke haster", "ikke viktig", 0, false, "", " ", null, undefined].map((word) => [word, "low"]),
+    ...["Medium", "medium-low", "middels", "moderat", "moderate", "normal", "Medium priority."].map((word) => [word, "medium"]),
   ])("%p is %s", async (urgency, route) => {
     await run([mail("m1", "a notice", urgency)]);
     const held = (await getDb()`SELECT urgency FROM held_alerts`).map((r) => r.urgency);
     expect([sent.length, held]).toEqual(route === "sent" ? [1, []] : [0, [route]]);
   });
+
+  test.each([["Low to high", ["low to high"]], ["high", []], ["low.", []], ["medium", []], [undefined, []]])(
+    "%p: the log names a phrase muninn does not know", async (urgency, phrases) => {
+      const records: LogRecord[] = [];
+      await configure({
+        sinks: { capture: (record: LogRecord) => records.push(record) },
+        loggers: [{ category: ["muninn"], sinks: ["capture"], lowestLevel: "warning" }],
+        reset: true,
+      });
+      try {
+        await run([mail("m1", "a notice", urgency)]);
+      } finally {
+        await reset();
+      }
+      expect(records.filter((r) => String(r.rawMessage).includes("unknown urgency")).map((r) => r.properties.word)).toEqual(phrases);
+    });
 });
 
 describe("an answer with a broken alert in it", () => {
@@ -141,12 +211,27 @@ describe("an answer with a broken alert in it", () => {
     expect(await covered()).toBe(true);
   });
 
-  test.each([[{ alerts: [mail("m1", "call us now", "high")] }], [mail("m1", "call us now", "high")], [null], [[1]], [[[mail("m1", "call us now", "high")]]]])(
-    "an answer that is not a list of alerts fails the run and covers nothing: %j", async (whole) => {
-      await run(whole as never, ["m1"]);
-      const errors = await getDb()`SELECT 1 FROM watcher_snapshots WHERE value::text LIKE '%not a list of alerts%'`;
-      expect([sent, await covered(), errors.length]).toEqual([[], false, 1]);
-    });
+  test.each([
+    [{ alerts: [mail("m1", "call us now", "high")] }], [mail("m1", "call us now", "high")], [null], [[1]], [[[mail("m1", "call us now", "high")]]],
+    [[null]], [[{}]], [[{ alerts: [mail("m1", "call us now", "high")] }]], [[{ id: "m1", urgency: "high" }]],
+    [[{ id: "m1", from: "Harbour office", title: "call us now", urgency: "high" }, "text"]],
+  ])("an answer that is not a list of alerts fails the run and covers nothing: %j", async (whole) => {
+    await run(whole as never, ["m1"]);
+    expect([sent, await covered(), await failures()]).toEqual([[], false, 1]);
+  });
+
+  test("an answer that is not a list, then one without JSON: the run fails", async () => {
+    replies = ['{"alerts":[]}', "Nothing urgent today."];
+    await run([]);
+    expect([await covered(), await failures(), replies.length]).toEqual([false, 1, 0]);
+  });
+
+  test("an answer without JSON is not tried again, covers nothing and does not fail the run", async () => {
+    replies = ["Nothing urgent today."];
+    await run([mail("m1", "call us now", "high")]);
+    expect([sent, await covered(), await failures()]).toEqual([[], false, 0]);
+    expect(await health()).toMatchObject({ outcome: "ok" });
+  });
 
   test("urgent mails without an id are each sent, and none again", async () => {
     const [a, b] = [mail("", "call us now", "high"), { ...mail("", "the pier is on fire", "high"), summary: "**Fra:** Harbour office — call us now" }];
@@ -169,8 +254,8 @@ describe("an answer with a broken alert in it", () => {
 
   test("characters the database refuses are taken out, so the mail is stored and sent once", async () => {
     const urgent = [mail("m1\u0000\ud800", "call\u0000 us now", "high")];
-    await run(urgent, ["m1"]);
-    expect((await run(urgent, ["m1"])).lastNotifiedIds).toContain("m1\ufffd");
+    await run(urgent, null);
+    expect((await run(urgent, null)).lastNotifiedIds).toContain("m1\ufffd");
     expect([sent.length, (await getDb()`SELECT content FROM messages`).map((r) => r.content)]).toEqual([1, [expect.stringContaining("call us")]]);
   });
 
@@ -187,8 +272,6 @@ describe("a write that fails after Telegram has the alert", () => {
     for (let i = 0; i < times; i++) spy.mockRejectedValueOnce(new Error(`invented: ${name}`));
     return spy;
   };
-
-  const health = async () => (await getDb()`SELECT value FROM watcher_snapshots WHERE key = 'run:health'`)[0]!.value["watcher:run"];
 
   test("the save: one send over two runs, the window is done, and the run counts as failed", async () => {
     failing(messagesDb, "saveMessage", 1);

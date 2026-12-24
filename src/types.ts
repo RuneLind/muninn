@@ -203,7 +203,7 @@ export interface WatcherAlert {
   score?: number;
   /** Extra IDs to track in lastNotifiedIds for dedup (e.g. individual tweet IDs in a digest) */
   trackingIds?: string[];
-  /** Whether the mail search returned this id; false: the model garbled it. Absent when nobody can tell. */
+  /** Whether the mail search returned the id the model gave; false: `id` is made from the mail instead. Absent when nobody can tell. */
   idConfirmed?: boolean;
   /** If true, the runner persists trackingIds but skips sending/saving. Used by quiet-mode digests that evaluated tweets but chose not to surface them. */
   silent?: boolean;

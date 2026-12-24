@@ -861,6 +861,12 @@ describe("checkEmail bounded retry", () => {
     expect((await checkEmail(baseWatcher(), gmailBotDir, "jarvis")).alerts).toEqual([]);
     expect(spawnOpts).toHaveLength(1);
   });
+
+  test("an answer without JSON after a run that never reached Gmail does not fail the check", async () => {
+    spawnScript = [{ toolCalls: [], result: "[]" }, { toolCalls: GMAIL_CALL, result: "I looked and found nothing!" }];
+    expect(await checkEmail(baseWatcher(), gmailBotDir, "jarvis")).toMatchObject({ alerts: [], coveredFrom: null });
+    expect(spawnOpts).toHaveLength(2);
+  });
 });
 
 // ── buildEmailPrompt ─────────────────────────────────────────────────
