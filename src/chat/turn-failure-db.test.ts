@@ -92,6 +92,8 @@ describe("a failed turn", () => {
 
     const after = await listed(conv.id, thread.id);
     expect(after.map((m) => [m.sender, m.text])).toEqual([["user", "Hva er status?"], ["bot", live[1]!]]);
+    // The same ids as in the open tab, so a read there draws neither again.
+    expect(after.map((m) => m.id)).toEqual(conv.messages.map((m) => m.id));
     expect(after[1]!.traceId).toBeNull();
 
     const restarted = new ChatState();

@@ -14,7 +14,9 @@ export interface ChatConversation {
   username: string;
   channelName?: string;
   messages: ChatMessage[];
-  status?: string;
+  /** The running status of each thread that has one, by thread id (`""` for no
+   *  thread). An idle thread has no entry. */
+  threadStatus?: Record<string, string>;
 }
 
 export interface ChatMessage {
@@ -39,7 +41,7 @@ export function roleToSender(role: string): ChatMessage["sender"] {
 
 export type ChatEvent =
   | { type: "message"; conversationId: string; message: ChatMessage }
-  | { type: "status"; conversationId: string; status: string }
+  | { type: "status"; conversationId: string; status: string; threadId?: string | null }
   | { type: "conversation_created"; conversation: ChatConversation }
   | { type: "text_delta"; conversationId: string; delta: string; threadId?: string | null }
   | { type: "stream_clear"; conversationId: string; threadId?: string | null }
@@ -185,6 +187,7 @@ export class ChatState {
   forgetThread(threadId: string): void {
     this.deletedThreads.add(threadId);
     this.dropMessages((m) => m.threadId?.toLowerCase() === threadId);
+    for (const conv of this.conversations.values()) delete conv.threadStatus?.[threadId];
   }
 
   /** Drop messages older than the chat-text window (`ChatTextHolder`). */
@@ -256,32 +259,35 @@ export class ChatState {
    * the ChatMessage shape co-located so callers (chat processor, hivemind
    * autorespond) don't drift if the shape changes.
    *
-   * **Returns the throwaway client id it minted.** The DB row id does not exist
-   * yet when a live turn's bubble is rendered — it arrives later, on
-   * `response_meta` — so this id is the only thing that names THAT bubble.
-   * Handing it back is what lets `processChatMessage` echo it on the meta event,
+   * `messageId` is the stored row's id: the bubble then has the id a later thread
+   * read gives the same message, which is how /chat knows the two as one. A
+   * message that was never stored gets a random id.
+   *
+   * **Returns the bubble's id.** Handing it back is what lets `processChatMessage` echo it on the meta event,
    * so the client can resolve the node it actually created instead of guessing
    * "the last `.msg-bot`" (which is a different message the moment two turns
    * finish out of order — see `showResponseMeta`).
    */
-  appendBotMessage(conversationId: string, text: string, threadId?: string | null, failure?: boolean): string {
-    const id = crypto.randomUUID();
+  appendBotMessage(conversationId: string, text: string, threadId?: string | null, opts?: { failure?: boolean; messageId?: string }): string {
+    const id = opts?.messageId ?? crypto.randomUUID();
     this.addMessage(conversationId, {
       id,
       timestamp: Date.now(),
       sender: "bot",
       text,
       threadId: threadId ?? null,
-      ...(failure ? { failure } : {}),
+      ...(opts?.failure ? { failure: true } : {}),
     });
     return id;
   }
 
-  setStatus(conversationId: string, status: string): void {
+  setStatus(conversationId: string, status: string, threadId?: string | null): void {
     const conversation = this.conversations.get(conversationId);
     if (!conversation) return;
-    conversation.status = status;
-    this.publish({ type: "status", conversationId, status });
+    const statuses = (conversation.threadStatus ??= {});
+    if (status) statuses[threadId ?? ""] = status;
+    else delete statuses[threadId ?? ""];
+    this.publish({ type: "status", conversationId, status, threadId: threadId ?? null });
   }
 
   /** Broadcast a text delta to subscribers (ephemeral — no state mutation) */
@@ -373,7 +379,7 @@ export class ChatState {
     /** DB id of the persisted assistant message — anchors the web 👍/👎 control. */
     messageId?: string;
     /**
-     * The THROWAWAY id of the bubble this turn rendered (`appendBotMessage`).
+     * The id of the bubble this turn rendered (`appendBotMessage`).
      *
      * The client stamps it on the node it creates, so `response_meta` can
      * resolve that exact node rather than "the last `.msg-bot` in the list".

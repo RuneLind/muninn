@@ -49,7 +49,8 @@ export interface ProcessMessageParams {
   config: Config;
   /** Send formatted response to the user. `failure` marks the sentence of a
    *  failed turn, which a caller that builds model context must leave out. */
-  say: (message: string, opts?: { failure?: boolean }) => Promise<void>;
+  /** `messageId`: the stored row's id, absent when nothing was stored. */
+  say: (message: string, opts?: { failure?: boolean; messageId?: string }) => Promise<void>;
   /** The raw error of a failed turn, for a caller that reports to an operator
    *  (the benchmarks). Never show it to a user. */
   onError?: (error: unknown) => void;
@@ -82,6 +83,8 @@ export interface ProcessMessageParams {
    *  guarantee the triggering message is already persisted (under any role) so
    *  that prompt-builder's history dedup still finds it. */
   skipUserSave?: boolean;
+  /** The id to store the user message under: the one /chat already shows it with. */
+  userMessageId?: string;
   /** When true, skip async memory/goal/schedule extraction. Set by the web chat's
    *  "Skip extractions" toggle, for signed-in pod users, and by the hivemind router. */
   skipExtractions?: boolean;
@@ -201,7 +204,7 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
     // Save user message to DB (skipped for autorespond — caller has already saved as role='peer')
     if (!params.skipUserSave) {
       t.start("db_save_user");
-      await saveMessage({ userId, botName: botConfig.name, username, role: "user", content: text, platform, threadId });
+      await saveMessage({ userId, botName: botConfig.name, username, role: "user", content: text, platform, threadId, id: params.userMessageId });
       t.end("db_save_user");
     }
 
@@ -320,6 +323,7 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
 
     await formatAndSend({
       responseText,
+      messageId,
       platform,
       say,
       tracer: t,

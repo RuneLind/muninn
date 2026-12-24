@@ -293,6 +293,7 @@
       "src/dashboard/views/wiki-boot/wiki-quiz-controller.test.ts",
       "src/dashboard/views/wiki-boot/wiki-discuss-status-ask-key.test.ts",
       "src/chat/turn-failure-db.test.ts",
+      "src/chat/page-catch-up-db.test.ts",
       "src/chat/turn-failure-cli-db.test.ts",
       "src/chat/default-thread-db.test.ts",
       "src/chat/input-scan-db.test.ts",

@@ -222,6 +222,32 @@ describe("ChatState", () => {
     expect(events).toEqual(["stream_clear", "transient_error", "stream_clear", "transient_error", "message", "message"]);
   });
 
+  test("a status is its thread's: the event names the thread, the snapshot keeps one per busy thread, and a deleted thread's goes", () => {
+    const conv = state.createConversation({ type: "web", botName: "b", userId: "u", username: "n" });
+    const events: unknown[] = [];
+    state.subscribe((e) => events.push(e));
+    state.setStatus(conv.id, "Thinking...", "t1");
+    state.setStatus(conv.id, "Reading", "t2");
+    state.setStatus(conv.id, "Thinking...");
+    expect(events).toEqual([
+      { type: "status", conversationId: conv.id, status: "Thinking...", threadId: "t1" },
+      { type: "status", conversationId: conv.id, status: "Reading", threadId: "t2" },
+      { type: "status", conversationId: conv.id, status: "Thinking...", threadId: null },
+    ]);
+    state.setStatus(conv.id, "", "t1");
+    expect(state.getConversations()[0]!.threadStatus).toEqual({ t2: "Reading", "": "Thinking..." });
+    state.forgetThread("t2");
+    expect(state.getConversations()[0]!.threadStatus).toEqual({ "": "Thinking..." });
+  });
+
+  test("a bot bubble carries the stored row's id, and an id of its own when nothing was stored", () => {
+    const conv = state.createConversation({ type: "web", botName: "b", userId: "u", username: "n" });
+    expect(state.appendBotMessage(conv.id, "a", "t1", { messageId: "row-1" })).toBe("row-1");
+    const own = state.appendBotMessage(conv.id, "b", "t1", { failure: true });
+    expect(conv.messages.map((m) => [m.id, m.failure])).toEqual([["row-1", undefined], [own, true]]);
+    expect(own).not.toBe("row-1");
+  });
+
   describe("subscribe/publish", () => {
     test("subscriber receives events", () => {
       const events: ChatEvent[] = [];

@@ -215,9 +215,9 @@ export function streamingUiScript(): string {
   // ("Last response") and the header pill, so no per-message meta bar is rendered.
   // The bubble a response_meta describes.
   //
-  // **By the id the server echoes, never by position.** The server mints a
-  // throwaway client id for every bubble it renders (ChatState.appendBotMessage)
-  // and hands the last one back on the meta event; appendMessage stamps it as
+  // **By the id the server echoes, never by position.** The server gives every
+  // bubble it renders an id (ChatState.appendBotMessage: the stored row's) and
+  // hands the last one back on the meta event; appendMessage stamps it as
   // data-client-id. Picking "the last .msg-bot" instead is wrong whenever two
   // turns are in flight in one thread — sendMessage has no in-flight guard, and
   // a reloaded tab cannot know a turn is running, so an ordinary message sent
@@ -235,10 +235,8 @@ export function streamingUiScript(): string {
       );
       if (byId) return byId;
     }
-    // REPLAYED history stamps the DB row id into data-client-id (appendMessage),
-    // and a meta for such a turn names a throwaway client id this tab never
-    // rendered — the second-tab and reconnect case. The row id still addresses
-    // the bubble, so this is an id lookup, not a guess.
+    // A replayed bubble carries the DB row id (appendMessage), so this is an id
+    // lookup too, for a meta that names another bubble than its row's.
     if (meta.messageId) {
       var byRowId = chatMessages.querySelector(
         '.msg-bot:not(.msg-intermediate)[data-client-id="' + cssAttrValue(meta.messageId) + '"]'
@@ -264,6 +262,15 @@ export function streamingUiScript(): string {
     return String(value).replace(/["\\\\]/g, '\\\\$&');
   }
 
+  // The model in a bot message's header, where it has none yet.
+  function stampModel(botDiv, model) {
+    var modelEl = model ? botDiv.querySelector('.msg-head-model') : null;
+    if (!modelEl || modelEl.textContent) return;
+    modelEl.textContent = model;
+    var sepEl = botDiv.querySelector('.msg-head-sep');
+    if (sepEl) sepEl.style.display = '';
+  }
+
   function showResponseMeta(meta) {
     // Store for inspector panel
     if (meta.conversationId) {
@@ -276,21 +283,13 @@ export function streamingUiScript(): string {
 
     var target = botMessageForMeta(meta);
 
-    // Stamp the model into that bot message's header. Live turns learn their
-    // model here because the say() callback fires before result.model is known.
-    if (meta.model && target) {
-      var modelEl = target.querySelector('.msg-head-model');
-      if (modelEl && !modelEl.textContent) {
-        modelEl.textContent = meta.model;
-        var sepEl = target.querySelector('.msg-head-sep');
-        if (sepEl) sepEl.style.display = '';
-      }
-    }
+    // Live turns learn their model here because the say() callback fires before
+    // result.model is known.
+    if (target) stampModel(target, meta.model);
 
     // Attach the 👍/👎 feedback control to the just-finalized bot message. A live
-    // turn only learns its DB message id here (the say() callback rendered the
-    // bubble with a throwaway client id), so this is where web feedback becomes
-    // possible for live replies. Web conversations only.
+    // turn learns here that its message is stored and the turn done. Web
+    // conversations only.
     if (meta.messageId && target) {
       var conv = conversations[meta.conversationId];
       if (conv && conv.type === 'web') attachFeedbackControls(target, meta.messageId);

@@ -818,10 +818,7 @@ export function inspectorPanelScript(): string {
 
     var initial = (selectedUsername || selectedUserId || '?')[0].toUpperCase();
     var statusText = '';
-    if (activeConvId) {
-      var conv = conversations[activeConvId];
-      if (conv) statusText = conv.status || 'idle';
-    }
+    if (activeConvId) statusText = threadStatusOf(activeConvId, activeThreadId);
 
     var aName = selectedUsername || selectedUserId || '?';
     var html =

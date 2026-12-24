@@ -446,7 +446,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       username: conv.username,
       channelName: conv.channelName,
       messageCount: conv.messages.length,
-      status: conv.status,
+      threadStatus: conv.threadStatus,
     }));
     return c.json({ conversations });
   });
@@ -835,7 +835,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
         failure: true,
         threadId: body.threadId ?? null,
       });
-      chatState.setStatus(id, "");
+      chatState.setStatus(id, "", body.threadId);
     });
 
     return c.json({ status: "processing" }, 202);

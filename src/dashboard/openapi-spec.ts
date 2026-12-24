@@ -179,7 +179,7 @@ export const spec = {
           username: { type: "string" as const },
           channelName: { type: ["string", "null"] as const },
           messageCount: { type: "integer" as const },
-          status: { type: "string" as const },
+          threadStatus: { type: "object" as const, additionalProperties: { type: "string" as const }, description: "Running status by thread id; an idle thread has no entry" },
         },
       },
     },

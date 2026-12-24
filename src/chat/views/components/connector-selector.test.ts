@@ -259,7 +259,7 @@ describe("a wiki page's Discuss thread in /chat (Discuss v2 PR 4)", () => {
     expect(h.fetchCalls.filter((f) => f.method === "POST" && f.url.indexOf("/messages") > -1)).toHaveLength(2);
   });
 
-  test("a refused send gives the typed text back and shows the server's reason; a chat thread's send does not", async () => {
+  test("a refused send gives the typed text back and shows the server's reason, on a wiki and on a chat thread", async () => {
     const wiki = await harness({ threads: [{ id: "T1", kind: "wiki" }], selectedConnectorId: "", search: PLAIN_LINK, sendStatus: 409 });
     await wiki.run();
     await wiki.send("Where else is it named?");
@@ -269,8 +269,8 @@ describe("a wiki page's Discuss thread in /chat (Discuss v2 PR 4)", () => {
     const chat = await harness({ threads: [{ id: "T1" }], selectedConnectorId: "", search: PLAIN_LINK, sendStatus: 409 });
     await chat.run();
     await chat.send("hello");
-    expect(chat.input()).toBe("");
-    expect(chat.notices).toEqual([]);
+    expect(chat.input()).toBe("hello");
+    expect(chat.notices).toEqual(["The message was not sent: the discussion's last turn is still running."]);
   });
 });
 

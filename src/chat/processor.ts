@@ -100,7 +100,7 @@ export async function processChatMessage(
   };
   chatState.addMessage(conversationId, userMessage);
 
-  // The throwaway client id of the LAST bubble this turn rendered. It is what
+  // The id of the LAST bubble this turn rendered. It is what
   // `response_meta` echoes so the client can resolve the node it actually
   // created — see `ChatState.appendBotMessage`. The last one, because a
   // multi-chunk reply renders several bubbles and the meta describes the turn
@@ -110,13 +110,13 @@ export async function processChatMessage(
 
   // Status is cleared after processMessage completes (not in say) to avoid
   // flickering during multi-chunk Telegram responses.
-  const say = async (message: string, opts?: { failure?: boolean }): Promise<void> => {
-    lastClientMessageId = chatState.appendBotMessage(conversationId, message, threadId, opts?.failure);
+  const say = async (message: string, opts?: { failure?: boolean; messageId?: string }): Promise<void> => {
+    lastClientMessageId = chatState.appendBotMessage(conversationId, message, threadId, opts);
   };
 
-  // Create setStatus callback — updates conversation status
+  // Create setStatus callback — updates the thread's status
   const setStatus = async (status: string): Promise<void> => {
-    chatState.setStatus(conversationId, status);
+    chatState.setStatus(conversationId, status, threadId);
   };
 
   // Create postToChannel callback for Slack conversation types
@@ -171,6 +171,7 @@ export async function processChatMessage(
   try {
     const result = await processMessage({
       text,
+      userMessageId: userMessage.id,
       userId: conversation.userId,
       username: conversation.username,
       platform,
@@ -212,6 +213,6 @@ export async function processChatMessage(
     }
     return result;
   } finally {
-    chatState.setStatus(conversationId, "");
+    chatState.setStatus(conversationId, "", threadId);
   }
 }
