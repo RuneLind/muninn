@@ -45,15 +45,12 @@ export interface QuestionPackage {
   answers: PackageAnswer[];
   /** The recommended answer's place in {@link answers}, or -1. */
   recommended: number;
-  /** The price column: its heading, what stands before and after a number, and
-   *  the most decimals a price is written with. */
-  price: { label: string; before: string; after: string; decimals: number };
-  /** The headings of the columns of whole numbers. */
-  counts: string[];
-  /** The table writes a decimal comma. */
-  comma: boolean;
-  /** What the table puts between thousands, "" for nothing. */
-  group: string;
+  /** The price column: its heading, what stands before and after a number, the
+   *  most decimals a price is written with, and if a comma is its decimal mark. */
+  price: { label: string; before: string; after: string; decimals: number; comma: boolean; group: string };
+  /** The columns of whole numbers: the heading, and what stands between
+   *  thousands, "" for nothing ({@link price} has its own `group`). */
+  counts: { label: string; group: string }[];
 }
 
 /** An answer as the form or a saved answer holds it. */
@@ -168,7 +165,10 @@ export function packageView(pkg: QuestionPackage, draft: AnswerDraft, language: 
     choice: answer?.choice ?? null,
     said,
     price: money(pkg, add(picked, (r) => r.lo), add(picked, (r) => r.hi), picked.some((r) => r.about)),
-    counts: pkg.counts.map((heading, c) => L.count(number(pkg, add(picked, (r) => r.counts[c]!), 0), number(pkg, add(pkg.rows, (r) => r.counts[c]!), 0), midSentence(heading))),
+    counts: pkg.counts.map(({ label, group }, c) => {
+      const [some, all] = [picked, pkg.rows].map((rows) => number(add(rows, (r) => r.counts[c]!), 0, group));
+      return L.count(some!, all!, midSentence(label));
+    }),
     leftOut: pkg.rows.filter((_, i) => !ticked[i]).map((r) => r.name),
   };
 }
@@ -179,18 +179,18 @@ function midSentence(heading: string): string {
 }
 
 function money(pkg: QuestionPackage, lo: number, hi: number, about: boolean): string {
-  const { before, after, decimals } = pkg.price;
+  const { before, after, decimals, comma, group } = pkg.price;
   // Decimals on both ends or neither. Rounded first: 0.1 + 0.2 is not 0.3.
   const cents = 10 ** decimals;
   const whole = [lo, hi].every((n) => Math.round(n * cents) % cents === 0);
-  const [a, b] = [lo, hi].map((n) => number(pkg, n, whole ? 0 : decimals));
+  const [a, b] = [lo, hi].map((n) => number(n, whole ? 0 : decimals, group, comma));
   return `${about ? "~" : ""}${before}${a === b ? a : `${a}–${b}`}${after}`;
 }
 
-/** A number the way the table writes its own. */
-function number(pkg: QuestionPackage, n: number, decimals: number): string {
+/** A number the way its column writes them. */
+function number(n: number, decimals: number, group: string, comma = false): string {
   const [whole, fraction] = Math.abs(n).toFixed(decimals).split(".") as [string, string?];
-  const text = whole.replace(/\B(?=(?:\d{3})+$)/g, pkg.group) + (fraction ? (pkg.comma ? "," : ".") + fraction : "");
+  const text = whole.replace(/\B(?=(?:\d{3})+$)/g, group) + (fraction ? (comma ? "," : ".") + fraction : "");
   return n < 0 && /[1-9]/.test(text) ? `−${text}` : text;
 }
 

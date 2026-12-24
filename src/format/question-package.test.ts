@@ -136,9 +136,20 @@ describe("the sum is written as the table writes its prices", () => {
     expect(sum("$900", "$1,200")).toBe("$2,100");
     expect(sum("$900", "$1200")).toBe("$2100");
     expect(sum("0,10 kr", "0,20 kr")).toBe("0,30\u00a0kr");
-    expect(sum("1,500 kr", "0,25 kr")).toBe("1,750\u00a0kr");
     expect(sum("$1.50", "$2.50")).toBe("$4");
     expect(sum("$1.50–2", "$2.50")).toBe("$4.00–4.50");
+  });
+  test("another column, or a total, never decides what a comma in the prices means", () => {
+    const beside = (head: string, price: [string, string], other: [string, string], ...more: string[]) =>
+      packageView(pkg([...[0, 1].map((i) => `| Part ${i} | ${price[i]} | ${other[i]} | | ✓ | |`), ...more], `| Part | Price | ${head} | A | B | C |`), { choice: "B", body: "" }, "en").price;
+    expect(beside("Weight", ["$1,500", "$200"], ["0,5", "2"])).toBe("$1,700");
+    expect(beside("Share", ["1,500 kr", "200 kr"], ["2,5 %", "3 %"])).toBe("1,700\u00a0kr");
+    expect(beside("Note", ["1,500 kr", "200 kr"], ["x", "y"], "| **Total** | 1700,5 kr | z | | | |")).toBe("1,700\u00a0kr");
+    // The names stand in the first column.
+    expect(packageView(pkg(["| 0,5 | $1,500 | 1 | | ✓ | |", "| 7 | $200 | 1 | | ✓ | |"]), { choice: "B", body: "" }, "en").price).toBe("$1,700");
+    // Thousands as the prices write them, not as the counts do.
+    expect(beside("Seeds", ["$900", "$1,200"], ["1 200", "900"])).toBe("$2,100");
+    expect(beside("Seeds", ["900 kr", "300 kr"], ["1 200", "900"])).toBe("1200\u00a0kr");
   });
   test("a price per month, about so much, and money back", () => {
     expect(sum("$5/month", "$7 per month")).toBe("$12/month");
@@ -156,6 +167,36 @@ describe("the columns beside the price", () => {
     expect(counts("PRs", "1", "2")).toEqual(["3 of 3 PRs"]);
     expect(counts("Seeds", "1 200", "900")).toEqual(["2\u00a0100 of 2\u00a0100 seeds"]);
   });
+  test("each column is read and written its own way, whatever the others and the total hold", () => {
+    const at = (head: string, ...rows: string[]) => packageView(pkg(rows, head), { choice: "B", body: "" }, "en").counts;
+    const H = "| Part | Price | Seeds | Weight | A | B | C |";
+    expect(at(H, "| Spade | 0,50 kr | 1,500 | 0,5 | | ✓ | |", "| Rake | 2 kr | 200 | 2 | | ✓ | |")).toEqual(["1,700 of 1,700 seeds"]);
+    expect(at(HEAD, "| Spade | $5 | 1,500 | | ✓ | |", "| Rake | $5 | 200 | | ✓ | |", "| **Total** | 10,5 USD | 1,5 | | | |")).toEqual(["1,700 of 1,700 faults"]);
+    expect(at("| Part | Price | Seeds | Bulbs | Pots | A | B | C |", "| Spade | $5 | 1 200 | 1,200 | 1200 | | ✓ | |", "| Rake | $5 | 900 | 900 | 900 | | ✓ | |")).toEqual([
+      "2\u00a0100 of 2\u00a0100 seeds",
+      "2,100 of 2,100 bulbs",
+      "2100 of 2100 pots",
+    ]);
+  });
+  test("three digits after a dot, or after a decimal comma, make the column text", () => {
+    expect(counts("Seeds", "1.000", "900")).toEqual([]);
+    expect(counts("Seeds", "1,000", "2,0")).toEqual([]);
+    expect(counts("Seeds", "1,000", "900")).toEqual(["1,900 of 1,900 seeds"]);
+  });
+  test("years, and numbers under a heading for dates, are text", () => {
+    expect(counts("Built", "2019", "2021")).toEqual([]);
+    expect(counts("Start", "1900", "2099")).toEqual([]);
+    expect(counts("Week", "48", "49")).toEqual([]);
+    expect(counts("Uke (2026)", "48", "49")).toEqual([]);
+    // One number that is no year, or a thousands mark, and the column is counted.
+    expect(counts("Seeds", "2000", "150")).toEqual(["2150 of 2150 seeds"]);
+    expect(counts("Seeds", "1899", "2000")).toEqual(["3899 of 3899 seeds"]);
+    expect(counts("Seeds", "2100", "2000")).toEqual(["4100 of 4100 seeds"]);
+    expect(counts("Seeds", "1 950", "2 000")).toEqual(["3\u00a0950 of 3\u00a0950 seeds"]);
+    expect(counts("Weeks", "48", "49")).toEqual(["97 of 97 weeks"]);
+    // A total is no year of its own.
+    expect(pkg(["| Spade | $5 | 2019 | ✓ | | |", "| **Total** | $5 | 1 | | | |"]).counts).toEqual([]);
+  });
   test("other columns are text: a word, a gap, a unit, a range, a fraction, a year, no heading", () => {
     for (const [head, ...cells] of [["Note", "3", "sturdy"], ["Faults", "3", ""], ["Wait", "3 days", "4 days"], ["Wait", "3–4", "5"], ["Weight", "1.5", "2"], ["Year", "2024", "2025"], ["#", "1", "2"], ["Faults", "~3", "4"], ["Change", "-3", "4"]] as const) {
       expect([head, counts(head, ...cells)]).toEqual([head, []]);
@@ -170,7 +211,7 @@ describe("the columns beside the price", () => {
     expect(pkg(["| **Spade** | $5 | 1 | ✓ | | |"]).rows).toHaveLength(1);
   });
   test("the state before is never counted", () => {
-    expect(pkg(["| Spade | 3 | $5 | 2 | ✓ | |"], "| Part | Before | Price | Faults | A | B |", null, ["A", "B"]).counts).toEqual(["Faults"]);
+    expect(pkg(["| Spade | 3 | $5 | 2 | ✓ | |"], "| Part | Before | Price | Faults | A | B |", null, ["A", "B"]).counts.map((c) => c.label)).toEqual(["Faults"]);
   });
   test("the state before gives the prices only when no other column does", () => {
     const at = (head: string, row: string) => pkg([row], head).price.label;

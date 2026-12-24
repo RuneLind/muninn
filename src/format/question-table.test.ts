@@ -76,6 +76,23 @@ describe("package or compare", () => {
   });
 });
 
+describe("a price with three digits after its dot or decimal comma can be thousands or a fraction", () => {
+  const kind = (...prices: string[]) => read(table("| Part | Price | A | B |", ...prices.map((p, i) => `| ${p.startsWith("*") ? "**Total**" : `Part ${i}`} | ${p.replace("*", "")} | ✓ | |`)))?.kind;
+  test("no package", () => {
+    for (const prices of [["1.200 kr", "900 kr"], ["$1.200", "$900"], ["1.200–1.500 kr", "5 kr"], ["$1–1.500", "$5"], ["$1.200–1.2345", "$5"], ["1,500 kr", "0,25 kr"], ["1,500 kr/month", "0,25 kr/month"], ["$0.125", "$5"], ["900 kr", "300 kr", "*1.200 kr"]]) {
+      expect([prices, kind(...prices)]).toEqual([prices, "compare"]);
+    }
+  });
+  test("a thousands comma, one or two decimals, or four are read", () => {
+    for (const prices of [["$1,500", "$200"], ["1,500 kr", "200 kr"], ["$1,500.50", "$2"], ["1 200,50 kr", "5 kr"], ["$0.0125", "$5"], ["1 200 kr", "0,5 kr"]]) {
+      expect([prices, kind(...prices)]).toEqual([prices, "package"]);
+    }
+  });
+  test("a later price column does not step in", () => {
+    expect(read(table("| Part | Price | Fee | A | B |", "| Spade | 1.200 kr | 5 kr | ✓ | |"))?.kind).toBe("compare");
+  });
+});
+
 describe("a package whose rows cannot be told apart is no table to draw", () => {
   const H = "| Part | Price | A | B |";
   const kind = (head: string, ...rows: string[]) => read(table(head, ...rows))?.kind;

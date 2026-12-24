@@ -452,12 +452,33 @@ describe("a table with ticks and prices the reader does not add up", () => {
       'Column «Note»: row "Rake": "from $9 up" in Note is not a number or a range, and 1 more of its rows cannot be added up. Column «3»: row "Rake": 6 has no currency',
     );
   });
+  test("three digits after a dot or a decimal comma: the row, and what to write", () => {
+    const says = (cell: string, write: string) => `row "Spade": ${cell} has three digits after its decimal mark, which can mean thousands or a fraction (write ${write})`;
+    const spade = (price: string, rake: string) => why(H, `| Spade | ${price} | ✓ | |`, `| Rake | ${rake} | | ✓ |`);
+    expect(spade("1.200 kr", "900 kr")).toBe(`Column «Price»: ${says("1.200 kr", "1 200 kr")}`);
+    expect(spade("$1.200", "$900")).toBe(`Column «Price»: ${says("$1.200", "$1,200")}`);
+    expect(spade("1.200 USD", "$900")).toBe(`Column «Price»: ${says("1.200 USD", "1,200 USD")}`);
+    expect(spade("1.200–1.500 kr", "2.000 kr")).toBe(`Column «Price»: ${says("1.200–1.500 kr", "1 200–1 500 kr")}, and 1 more of its rows cannot be added up`);
+    // A comma is a decimal mark in this column, in dollars too.
+    expect(spade("1,500 kr", "0,25 kr")).toBe(`Column «Price»: ${says("1,500 kr", "1 500 kr")}`);
+    expect(spade("$1,500", "$0,25")).toBe(`Column «Price»: ${says("$1,500", "$1 500")}`);
+    // No thousands: `0 125` is no number, and `1 200,500` already has its mark.
+    expect(spade("$0.125", "$5")).toBe(`Column «Price»: ${says("$0.125", "one or two decimals")}`);
+    expect(spade("1 200,500 kr", "5 kr")).toBe(`Column «Price»: ${says("1 200,500 kr", "one or two decimals")}`);
+    // Another fault in the same cell: the advice puts both right.
+    expect(spade("$1.200-1.500", "$5")).toContain("(write $1,200–1,500)");
+    expect(spade("kr 1.200", "5 kr")).toContain("(write 1 200 kr)");
+    // Its fraction is the smaller end, so the chart says the ends are swapped.
+    expect(spade("900–1.200 kr", "5 kr")).toBe(`Column «Price»: ${says("900–1.200 kr", "900–1 200 kr")}`);
+    expect(spade("1.200", "5 kr")).toBe('Column «Price»: row "Spade": 1.200 has no currency');
+  });
   test("prices only in the column of names", () => {
     expect(why("| What | A | B |\n|---|---|---|", "| Under $50 | ✓ | |")).toBe("The only prices stand in the first column, which names the rows");
   });
   test("silent for a package, plain counts, no ticks, words under the answers, and a closed card", () => {
     expect(found(H, "| Spade | $30–80 | ✓ | ✓ |", "| Rake | $5 | | ✓ |")).toEqual([]);
     expect(found(H, "| Spade | 30-80 | ✓ | ✓ |")).toEqual([]);
+    expect(found("| Part | Price | Weight | A | B |\n|---|---|---|---|---|", "| Spade | $1,500 | 0,5 | ✓ | |", "| Rake | $200 | 2 | | ✓ |")).toEqual([]);
     expect(found(H, "| Spade | $30-80 | | |")).toEqual([]);
     expect(found(H, "| Spade | $30-80 | ✓ | later |")).toEqual([]);
     const log = "\n<DecisionLog>\n\n- **D1** — Done.\n- **O1** — Paint? Closed 2026-10-08 (D1).\n\n</DecisionLog>\n";

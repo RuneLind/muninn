@@ -9,7 +9,7 @@
  * of the chat bundle: only the view and the checks import it.
  */
 
-import { chartTable, readChart, type ChartInterval, type ChartRead } from "./chart-block.ts";
+import { chartTable, columnDecimalComma, namesDate, readChart, totalRows, type ChartInterval, type ChartRead } from "./chart-block.ts";
 import type { Block, TableBlock } from "./markdown-ast.ts";
 import { mixName, plain, saysNothing, type PackageRow, type QuestionPackage } from "./question-package.ts";
 
@@ -109,7 +109,7 @@ const rowNameColumn = (answers: readonly number[], befores: readonly number[]): 
 
 function rowFaults(table: TableBlock, what: number, price: number, text: CellText): RowFaults | null {
   if (what < 0) return { unnamed: true, empty: 0, alike: [], nothing: null };
-  const totals = priceRows(table, price, text).map((r) => r.total);
+  const totals = totalRows(chartTable(table, text).rawFirst);
   const names = table.rows.flatMap((r, i) => (totals[i] ? [] : [mixName(text(r[what] ?? ""))]));
   const alike = [...new Set(names.filter((n, i) => n !== "" && names.indexOf(n) !== i))];
   const faults = { unnamed: false, empty: names.filter((n) => n === "").length, alike, nothing: names.find(saysNothing) ?? null };
@@ -156,16 +156,22 @@ export function onlyTicks(table: TableBlock, answers: readonly number[], text: C
 function priceColumn(table: TableBlock, answers: readonly number[], what: number, before: number, text: CellText): number {
   if (!onlyTicks(table, answers, text)) return -1;
   const others = table.headers.flatMap((_, c) => (c === what || c === before || answers.includes(c) ? [] : [c]));
-  return [...others, ...(before >= 0 ? [before] : [])].find((c) => holdsPrices(table, c, text)) ?? -1;
+  const price = [...others, ...(before >= 0 ? [before] : [])].find((c) => holdsPrices(table, c, text)) ?? -1;
+  // Prices that can mean two things: no later column's sum steps in for theirs.
+  return price >= 0 && priceRows(table, price, text).some((r) => r.value.threeDecimals) ? -1 : price;
 }
 
 /** A column as the range chart reads a cost column, its bold rows at the end
- *  included: what it found, and what it could not read, in its own words. */
+ *  included: what it found, and what it could not read, in its own words. What
+ *  a comma means comes from the column's ordinary rows, never from another
+ *  column or a total. */
 export function readColumn(table: TableBlock, column: number, text: CellText): ChartRead {
   const read = chartTable(table, text);
   // Only this heading counts: another may be empty or the same.
   const name = read.headers[column]! || `column ${column + 1}`;
-  return readChart("range", { value: name }, { ...read, headers: read.headers.map((_, i) => (i === column ? name : "")) });
+  const totals = totalRows(read.rawFirst);
+  const own = columnDecimalComma(read.rows.flatMap((r, i) => (totals[i] ? [] : [r[column]!])));
+  return readChart("range", { value: name }, { ...read, headers: read.headers.map((_, i) => (i === column ? name : "")) }, own);
 }
 
 type NumberRow = { value: ChartInterval; total: boolean };
@@ -181,7 +187,9 @@ function holdsPrices(table: TableBlock, column: number, text: CellText): boolean
 
 const ABOUT_RE = /[~≈]|(?<!\p{L})ca\./iu;
 /** A whole number of things: no unit, no range, nothing around it. */
-const isCount = ({ lo, text }: ChartInterval): boolean => Number.isInteger(lo) && /^\d[\d\s,.]*$/u.test(text);
+const isCount = (v: ChartInterval): boolean => Number.isInteger(v.lo) && /^\d[\d\s,.]*$/u.test(v.text) && !v.threeDecimals;
+/** A whole number from 1900 to 2099 with no thousands mark. */
+const isYear = ({ lo, text }: ChartInterval): boolean => lo >= 1900 && lo <= 2099 && /^\d{4}/.test(text);
 
 /** A package's data for `question-package.ts`, the answers in the table's own
  *  order, and per table row if it is a total. `recommended` is a `choices` entry
@@ -193,15 +201,15 @@ export function questionPackage(read: QuestionTable, recommended: string | null,
   const ordinary = { ...table, rows: table.rows.filter((_, r) => !all[r]!.total) };
   const counted = table.headers.flatMap((h, c) => {
     if (c === read.what || c === read.before || c === price || read.answers.some((a) => a.column === c)) return [];
-    // The heading names what is counted: a column with none, or one of dates, is shown as text.
-    if (!/\p{L}/u.test(text(h))) return [];
+    // The heading names what is counted: a column with none, or one of dates or years, is shown as text.
+    if (!/\p{L}/u.test(text(h)) || namesDate(text(h))) return [];
     const column = readColumn(ordinary, c, text);
     const rows = rowsOf(column);
-    return column.findings.length === 0 && rows.length > 0 && rows.every((r) => isCount(r.value)) ? [{ c, rows }] : [];
+    return column.findings.length === 0 && rows.length > 0 && rows.every((r) => isCount(r.value)) && !rows.every((r) => isYear(r.value)) ? [{ c, rows }] : [];
   });
   const kept = all.filter((r) => !r.total);
   const first = all[0]!.value;
-  const written = [...kept.map((r) => r.value.text), ...counted.flatMap((k) => k.rows.map((r) => r.value.text))];
+  const comma = prices.ctx.decimalComma === true;
   const answers = [...read.answers].sort((a, b) => a.column - b.column);
   return {
     rows: ordinary.rows.map((r, i): PackageRow => {
@@ -219,16 +227,17 @@ export function questionPackage(read: QuestionTable, recommended: string | null,
       before: first.sign,
       after: (first.sign ? "" : `\u00a0${first.unit}`) + (first.measure ? (first.measure.startsWith("/") ? first.measure : `\u00a0${first.measure}`) : ""),
       decimals: Math.max(...kept.map((r) => r.value.decimals)),
+      comma,
+      group: thousandsMark(kept, comma),
     },
-    counts: counted.map((k) => plain(text(table.headers[k.c]!))),
-    comma: prices.ctx.decimalComma === true,
-    group: thousandsMark(written, prices.ctx.decimalComma === true),
+    counts: counted.map((k) => ({ label: plain(text(table.headers[k.c]!)), group: thousandsMark(k.rows, false) })),
     totals: all.map((r) => r.total),
   };
 }
 
-/** What the numbers put between thousands: a space, a comma, or nothing. */
-function thousandsMark(written: readonly string[], comma: boolean): string {
+/** What a column's numbers put between thousands: a space, a comma, or nothing. */
+function thousandsMark(rows: readonly NumberRow[], comma: boolean): string {
+  const written = rows.map((r) => r.value.text);
   if (written.some((s) => /\d[\u0020\u00a0\u202f]\d{3}(?!\d)/.test(s))) return "\u00a0";
   return !comma && written.some((s) => /[1-9]\d{0,2},\d{3}(?!\d)/.test(s)) ? "," : "";
 }
