@@ -720,3 +720,33 @@ describe("choose a package", () => {
     expect(state(picture(taken))).toEqual(WANT);
   });
 });
+
+describe("a story in the file", () => {
+  const cell = (rows: string[]) => ["| a | b | c |", "|---|---|---|", ...rows].join("\n");
+  const md = `<Story title="Tea">\n\n${cell(["| Boil | You | It boils. |", "| Steep | The pot | It steeps. |", "| Pour | You | You pour. |"])}\n\n${cell(["| Tea | Boil → Steep → Pour | You wait. |", "| Water | Boil → Pour | No wait. |"])}\n\n</Story>\n`;
+  const html = renderWikiHtml(md, () => undefined, { wiki: "f", views: true });
+  const cleaned = cleanExport({ ...captured(), articleHtml: `<div class="wiki-article lens-all">${html}${html}</div>`, darkSvgs: [] });
+
+  test("its own script shows the case that is clicked, in that story only", () => {
+    const w = new Window();
+    const d = w.document;
+    const file = buildStandaloneHtml({ title: "t", description: "", css: "", ...cleaned, source: "w/p", date: "d", lang: "en" });
+    d.documentElement.innerHTML = file.replace(/^<!DOCTYPE html>\s*<html[^>]*>|<\/html>\s*$/gi, "");
+    const script = [...file.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).join("\n");
+    new Function("document", "window", script)(d, w);
+    expect(d.documentElement.classList.contains("st-js")).toBe(true);
+    const buttons = [...d.querySelectorAll("section.st [data-st-pick]")] as unknown as HTMLButtonElement[];
+    expect(buttons.map((b) => b.disabled)).toEqual([false, false, false, false]);
+    buttons[1]!.click();
+    expect([...d.querySelectorAll("section.st")].map((s) => s.getAttribute("data-st-case"))).toEqual(["1", "0"]);
+    expect(buttons.map((b) => b.getAttribute("aria-pressed"))).toEqual(["false", "true", "true", "false"]);
+  });
+
+  test("the rules for every case and for a page with its script survive the CSS pruning", () => {
+    const variants = lib.stateVariants(cleaned.articleHtml);
+    expect(variants.some((v) => v.includes('data-st-case="1"'))).toBe(true);
+    // A rule per case, as a later change could write them.
+    const css = prunedCss('.st[data-st-case="0"] .a{} .st[data-st-case="0"] .st-line{color:red} .st[data-st-case="1"] .st-line{color:blue} .st[data-st-case="2"] .st-line{color:pink}', cleaned);
+    expect([css.includes("red"), css.includes("blue"), css.includes("pink")]).toEqual([true, true, false]);
+  });
+});

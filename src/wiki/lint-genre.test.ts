@@ -44,6 +44,9 @@ const ledger = (n: number, state = true) => [
   "",
 ];
 const glance = (n: number, first = "PR") => ["### At a glance", "", `| ${first} | What |`, "|---|---|", ...Array.from({ length: n }, (_, i) => `| ${i + 1} — part | x |`), ""];
+const STORY_BODY = [["| Step | Who | What |", "|---|---|---|", "| Boil | You | It boils. |", "| Pour | You | You pour. |"], [""], ["| Case | Path | Short |", "|---|---|---|", "| Tea | Boil → Pour | You wait. |"]];
+const STORY = wrap("<Story>", "</Story>", ...STORY_BODY);
+const STORY_BAD = wrap("<Story>", "</Story>", STORY_BODY[0]!);
 const SLATE = ledger(2);
 const QUERY = wrap('<Query id="Q-1" question="How many?">', "</Query>", ["Some reading."]);
 const CASEBOARD = ['<CaseBoard src="cases.yaml" />', ""];
@@ -350,12 +353,16 @@ describe("genre-picture: the other genres (Table A)", () => {
     ["a SystemMap with a wrong row", systemMap("wrong"), false],
     ["a SystemMap with ok rows only", systemMap("ok"), true],
     ["a mermaid fence", MERMAID, false],
+    ["a story", STORY, false],
+    ["a story with no drawing", STORY_BAD, true],
   ] as const)("A57: bug with %s", (_n, body, fires) => {
     expect(picture(lint("archive/x.mdx", doc(["plan_status: shipped", "genre: bug", "tags: [postmortem]"], H1, body)))).toBe(fires);
   });
 
   test.each([
     ["mermaid", MERMAID, false],
+    ["a story", STORY, false],
+    ["a story with no drawing", STORY_BAD, true],
     ["Diagram", DIAGRAM, false],
     ["RuleTree", RULETREE, false],
     ["only a table", ["| A | B |", "|---|---|", "| x | y |", ""], true],
@@ -549,6 +556,11 @@ describe("plan D7: a full Meter is no picture, and a shipped campaign may show i
 
   test("a mermaid fence in a Fold on shipped is off the first screen", () => {
     expect(fires("shipped", FOLD(MERMAID))).toBe(true);
+  });
+
+  test("a story counts where the fence does: on shipped, drawn, on the first screen", () => {
+    expect(["shipped", "in-flight"].map((s) => fires(s, STORY))).toEqual([false, true]);
+    expect([STORY_BAD, FOLD(STORY)].map((b) => fires("shipped", b))).toEqual([true, true]);
   });
 
   test("a <Diagram> on shipped is not accepted: only the fence is", () => {

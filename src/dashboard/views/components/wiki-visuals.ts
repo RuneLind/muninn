@@ -1,5 +1,5 @@
 /**
- * The reader's `<Chart>` toggles, `<Diagram>` view buttons and scroll stops, `<Steps>` controls, `<RuleTree>` case picker, `<Glossary>`
+ * The reader's `<Chart>` toggles, `<Diagram>` view buttons and scroll stops, `<Steps>` controls, `<RuleTree>` case picker, `<Story>` case buttons, `<Glossary>`
  * term definitions and `<CaseBoard view="dots">` squares. The server
  * draws every chart variant (`src/format/chart-view.ts`); this file only shows
  * one: Chart or Table, and the variant (points or % of target, the bar as
@@ -13,6 +13,7 @@
  */
 import { STEPS_ALL_CAPTION, stepsPosText } from "../../../format/steps-focus.ts";
 import { syncScrollStop } from "./scroll-stop.ts";
+import { REVEAL_EVENT } from "./wiki-hash-target.ts";
 
 /** Press `btn` and release the other buttons of its group. */
 function pressOne(btn: HTMLElement): void {
@@ -35,6 +36,24 @@ function applyChartToggle(target: Element | null): boolean {
   }
   pressOne(btn);
   return true;
+}
+
+/** Show the case a `<Story>` button names: the section's `data-st-case`, which
+ *  `storyCss` compares with each part's cases. False when `target` is no such button. */
+function applyStoryCase(target: Element | null): boolean {
+  const btn = target?.closest?.<HTMLElement>("button[data-st-pick]");
+  const story = btn?.closest<HTMLElement>("section.st");
+  if (!btn || !story || story.closest(".wiki-ref-peek")) return false;
+  story.dataset.stCase = btn.dataset.stPick;
+  story.querySelectorAll<HTMLElement>("button[data-st-pick]").forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
+  return true;
+}
+
+/** Something in the tables under a story's drawing is about to be revealed (a
+ *  `#id`, a passage of a discussion): show the tables, as their button does. */
+function showStoryTables(target: Element | null): void {
+  const story = target?.closest(".vc-table")?.closest("section.st");
+  applyChartToggle(story?.querySelector('button[data-vc-mode="table"]') ?? null);
 }
 
 /** Whether a diagram view dims an edge: archify's guided-view rule
@@ -368,7 +387,7 @@ function applyDiagramView(target: Element | null): boolean {
  * the mermaid enhancer's scrolling `.diagram-body`.
  */
 function syncDiagramStop(box: HTMLElement): void {
-  syncScrollStop(box, box.dataset.dgmLabel ?? "");
+  syncScrollStop(box, box.dataset.dgmLabel ?? box.dataset.scrollLabel ?? "");
 }
 
 /** Focus left a box: apply its scroll state now (a kept stop goes if it fits). */
@@ -387,7 +406,7 @@ function dropDetachedBoxes(): void {
   if (watchedBoxes.length === 0) diagramRoot?.disconnect();
 }
 
-/** Keep every picture box under `root` in step with {@link syncDiagramStop},
+/** Keep every `<Diagram>` and `<Story>` picture box under `root` in step with {@link syncDiagramStop},
  *  now, on each resize (a window resize moves the column, a fold opens) and on
  *  blur. Re-observes from scratch on each call: the article render replaces the
  *  previous boxes. Between calls, a change to `root`'s own children (the Ask
@@ -398,7 +417,7 @@ export function watchDiagramPictures(root: ParentNode): void {
   diagramBoxes ??= new ResizeObserver((entries) => entries.forEach((e) => syncDiagramStop(e.target as HTMLElement)));
   diagramBoxes.disconnect();
   diagramRoot?.disconnect();
-  watchedBoxes = Array.from(root.querySelectorAll<HTMLElement>(".dgm-svg"));
+  watchedBoxes = Array.from(root.querySelectorAll<HTMLElement>(".dgm-svg, .st-scroll"));
   for (const box of watchedBoxes) {
     box.addEventListener("blur", onDiagramBlur);
     diagramBoxes.observe(box);
@@ -592,14 +611,15 @@ export function initWikiVisuals(doc: Document = document): void {
   installed = true;
   doc.addEventListener("click", (e) => {
     const target = e.target instanceof Element ? e.target : null;
-    if (!applyChartToggle(target) && !applyDiagramView(target) && !applyStepsControl(target)) applyCaseDot(target);
+    if (!applyChartToggle(target) && !applyStoryCase(target) && !applyDiagramView(target) && !applyStepsControl(target)) applyCaseDot(target);
   });
+  doc.addEventListener(REVEAL_EVENT, (e) => showStoryTables(e.target instanceof Element ? e.target : null));
   doc.addEventListener("keydown", moveCaseDot);
   doc.addEventListener("keydown", stepsKey);
   doc.addEventListener("change", (e) => {
     applyRuleTreePick(e.target instanceof Element ? e.target : null);
   });
   wireGlossary(doc);
-  // The rule tree picker and the CaseBoard squares show only once their listeners are in place.
-  doc.documentElement.classList.add("rt-js");
+  // The rule tree picker, a story's buttons and the CaseBoard squares show only once their listeners are in place.
+  doc.documentElement.classList.add("rt-js", "st-js");
 }

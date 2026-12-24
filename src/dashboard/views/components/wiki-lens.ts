@@ -69,6 +69,7 @@ import {
   MORE_WORDS,
   newestFirstOrder,
   READER_ONLY_ATTR,
+  READER_ONLY_OFF_CLASS,
   readStoredLens,
   toggledLens,
   writeStoredLens,
@@ -793,9 +794,6 @@ export function toggleLens(wrap: ParentNode): boolean {
 export function storedLens(): string | null {
   return readStoredLens(localStore());
 }
-
-/** On the root for one `toString()`: takes the reader's additions out of layout. */
-const READER_ONLY_OFF_CLASS = "reader-only-off";
 
 /**
  * The selection's text without the reader's own additions ({@link

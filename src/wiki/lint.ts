@@ -180,6 +180,9 @@
  *                      `sister:` twin whose own `sister:` does not name the
  *                      page back (warnings). Silent without `deps.crossWiki`.
  *                      Rules: `lint-cross-wiki.ts`.
+ * 33. story          — on any page that is not culled, why the reader shows a
+ *                      `<Story>` as its two tables and not as a drawing
+ *                      (warning). Rules: `lint-story.ts`.
  *
  * The store's index builder silently drops unresolved link targets
  * (`store.ts:389-399`), so broken-link recomputes resolution here from the raw
@@ -224,6 +227,7 @@ import { checkGlossaries, GLOSSARY_LINT_CHECKS } from "./lint-glossary.ts";
 import { checkTextDiagrams, TEXT_DIAGRAM_LINT_CHECKS } from "./lint-text-diagram.ts";
 import { checkDiagrams, DIAGRAM_LINT_CHECKS } from "./lint-diagram.ts";
 import { checkSteps, STEPS_LINT_CHECKS } from "./lint-steps.ts";
+import { checkStories, STORY_LINT_CHECKS } from "./lint-story.ts";
 import { checkSystemMapDrift, checkSystemMaps, SYSTEM_MAP_DRIFT_LINT_CHECKS, SYSTEM_MAP_LINT_CHECKS, type SystemMapPage } from "./lint-system-map.ts";
 import { isReservedBasename } from "./frontmatter-lists.ts";
 import { declaredEffortOf, effortHead, EFFORT_ID_RE, sameEffortName } from "./work-map/ids.ts";
@@ -282,6 +286,7 @@ export const LINT_CHECKS = [
   ...DIAGRAM_LINT_CHECKS,
   ...STEPS_LINT_CHECKS,
   ...SYSTEM_MAP_LINT_CHECKS,
+  ...STORY_LINT_CHECKS,
   ...SYSTEM_MAP_DRIFT_LINT_CHECKS,
   ...STALE_LINT_CHECKS,
   ...GENRE_LINT_CHECKS,
@@ -293,7 +298,7 @@ export const LINT_CHECKS = [
 export type LintCheck = (typeof LINT_CHECKS)[number];
 
 /** The checks that read a page's own text, its relPath and the reader
- *  config's `roleKeys` (checks 5, 6, 6b, 10, 10b, 11, 12, 13, 15, 16, 17, 18, 19, 20 and 26),
+ *  config's `roleKeys` (checks 5, 6, 6b, 10, 10b, 11, 12, 13, 15, 16, 17, 18, 19, 20, 26 and 33),
  *  and for check 15 the data files the page names ({@link pageTextFiles}). Check
  *  11's Tldr half and check 10b's `question-no-card` read `plan_status`, which
  *  the index parses from the page's own frontmatter ({@link readPlanStatus}).
@@ -329,6 +334,7 @@ export const PAGE_TEXT_LINT_CHECKS = [
   ...DIAGRAM_LINT_CHECKS,
   ...STEPS_LINT_CHECKS,
   ...SYSTEM_MAP_LINT_CHECKS,
+  ...STORY_LINT_CHECKS,
   ...GENRE_LINT_CHECKS,
 ] as const satisfies readonly LintCheck[];
 
@@ -1335,8 +1341,8 @@ export function checkPageText(
     ...checkDecisionChain(page, content),
   ];
   if (judgesComponents(page)) findings.push(...checkComponents(page.relPath, content, undefined, files), ...checkPageChains(page.relPath, content), ...checkCharts(page, content), ...checkRuleTrees(page, content), ...checkGlossaries(page, content), ...checkDiagrams(page, content, files), ...checkSteps(page, content, files), ...checkGenre(page, content, files));
-  // The reader draws a `<SystemMap>` on `.md` pages too, so its checks skip only culled pages.
-  if (!page.culled) findings.push(...checkSystemMaps(page, content));
+  // The reader draws a `<SystemMap>` and a `<Story>` on `.md` pages too, so their checks skip only culled pages.
+  if (!page.culled) findings.push(...checkSystemMaps(page, content), ...checkStories(page, content));
   if (!reservedBasename(page.relPath) && !page.culled) findings.push(...checkTldr(page, content), ...checkTextDiagrams(page, content));
   return findings;
 }

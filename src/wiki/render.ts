@@ -33,6 +33,7 @@ import { stepsViewHtml } from "../format/steps-block.ts";
 import { questionTableViewHtml } from "../format/question-table-view.ts";
 import { ruleTreeViewHtml } from "../format/rule-tree-view.ts";
 import { pageChainLinkSpans } from "../format/page-chain.ts";
+import { storyViewHtml } from "../format/story-view.ts";
 import { systemMapViewHtml } from "../format/system-map-view.ts";
 import { resolveSystemNode, type SystemMapViewInput } from "../format/system-map.ts";
 import { caseDotsViewHtml } from "../format/case-dots-view.ts";
@@ -313,7 +314,7 @@ export function renderWikiHtml(
       wikiLinkSources: literal,
       itemDates: itemDateDaysOf(markdown, opts?.today),
       ...(opts?.language ? { language: opts.language } : {}),
-      ...(opts?.views ? { views: true, proposedPlan: opts.proposedPlan === true, decisionText: decisionText(markdown), chartView: chartViewHtml, diagramView: diagramViewHtml, stepsView: stepsViewHtml, ruleTreeView: ruleTreeViewHtml, questionTableView: questionTableViewHtml, caseDotsView: caseDotsViewHtml, timelineLanes: timelineLanesHtml, systemMapView: systemMapViewHtml, systemMapNodes: systemMapNodeLinks(resolve, wikiQuery) } : {}),
+      ...(opts?.views ? { views: true, proposedPlan: opts.proposedPlan === true, decisionText: decisionText(markdown), chartView: chartViewHtml, diagramView: diagramViewHtml, stepsView: stepsViewHtml, ruleTreeView: ruleTreeViewHtml, questionTableView: questionTableViewHtml, storyView: storyViewHtml, caseDotsView: caseDotsViewHtml, timelineLanes: timelineLanesHtml, systemMapView: systemMapViewHtml, systemMapNodes: systemMapNodeLinks(resolve, wikiQuery) } : {}),
     });
   // Inside code the page must show the bytes on disk, escaped. TEXT-exact,
   // not render-exact: `textContent` matches an unparked render byte for byte

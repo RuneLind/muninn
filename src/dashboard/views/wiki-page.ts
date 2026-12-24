@@ -2,6 +2,7 @@ import { SHARED_STYLES, renderNav } from "./shared-styles.ts";
 import { questionTableCss, caseDotsCss, timelineLanesCss, chartViewCss, glossaryCss, pageChainCss, ruleTreeCss, compactPartsHiddenCss, componentBlockCss, decisionViewsCss, factcheckReaderCss, questionReaderCss, statusTilesCss } from "../../format/component-styles.ts";
 import { diagramCss } from "../../format/diagram-block.ts";
 import { stepsCss } from "../../format/steps-block.ts";
+import { storyCss } from "../../format/story-view.ts";
 import { systemMapCss } from "../../format/system-map-view.ts";
 import { wikiClientScript } from "./components/wiki-client.ts";
 import { escHtml, escAttr, escJsonScript } from "./components/escape.ts";
@@ -2957,6 +2958,8 @@ function buildWikiPageCss(): string {
     /* Reader-only: the <Chart> view (chart-view.ts, views: true). */
     ${chartViewCss(".wiki-article")}
     ${questionTableCss(".wiki-article")}
+    /* Reader-only: the <Story> view (story-view.ts, views: true). */
+    ${storyCss(".wiki-article")}
     /* Reader-only: the <Diagram> view (diagram-block.ts, views: true). */
     ${diagramCss(".wiki-article")}
     /* Reader-only: the <Steps> view (steps-block.ts, views: true). */

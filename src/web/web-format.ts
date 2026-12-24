@@ -103,6 +103,7 @@ import { chartBody, chartTable, readChart, type ChartViewRenderer } from "../for
 import { readSystemMapBlock, type SystemMapViewInput, type SystemMapViewRenderer } from "../format/system-map.ts";
 import { readRuleTree, type RuleTreeViewRenderer } from "../format/rule-tree.ts";
 import type { QuestionTableViewRenderer } from "../format/question-table-view.ts";
+import type { StoryViewRenderer } from "../format/story-view.ts";
 import type { DiagramViewRenderer } from "../format/diagram-block.ts";
 import type { StepsViewRenderer } from "../format/steps-block.ts";
 import { stepItemCaption, stepItemFocus, stepItemOpen } from "../format/steps-focus.ts";
@@ -322,6 +323,10 @@ export function formatWebHtml(
      *  (`renderWikiHtml` passes `questionTableViewHtml`), passed in like
      *  `chartView`. Absent ⇒ the table prints as written. */
     questionTableView?: QuestionTableViewRenderer;
+    /** With `views`: the `<Story>` view (`renderWikiHtml` passes
+     *  `storyViewHtml`), passed in like `chartView`. Absent ⇒ a story prints
+     *  its two tables as written. */
+    storyView?: StoryViewRenderer;
     /** With `views`: the `<Diagram>` view (`renderWikiHtml` passes
      *  `diagramViewHtml`), passed in like `chartView`. Absent ⇒ a diagram is
      *  its not-loaded line. */
@@ -365,6 +370,7 @@ export function formatWebHtml(
   const prevLogIds = currentLogIds;
   const prevRuleTreeView = currentRuleTreeView;
   const prevQuestionTableView = currentQuestionTableView;
+  const prevStoryView = currentStoryView;
   const prevDiagramView = currentDiagramView;
   const prevDiagramCount = currentDiagramCount;
   const prevStepsView = currentStepsView;
@@ -379,6 +385,7 @@ export function formatWebHtml(
   currentCaseDotsView = currentViews && text.includes("<CaseBoard") ? (opts?.caseDotsView ?? null) : null;
   currentRuleTreeView = currentViews && text.includes("<RuleTree") ? (opts?.ruleTreeView ?? null) : null;
   currentQuestionTableView = currentViews && text.includes("<Question") ? (opts?.questionTableView ?? null) : null;
+  currentStoryView = currentViews && text.includes("<Story") ? (opts?.storyView ?? null) : null;
   currentDiagramView = currentViews && text.includes("<Diagram") ? (opts?.diagramView ?? null) : null;
   currentDiagramCount = 0;
   currentStepsView = currentViews && text.includes("<Steps") ? (opts?.stepsView ?? null) : null;
@@ -541,6 +548,7 @@ export function formatWebHtml(
     currentLogIds = prevLogIds;
     currentRuleTreeView = prevRuleTreeView;
     currentQuestionTableView = prevQuestionTableView;
+    currentStoryView = prevStoryView;
     currentSystemMapView = prevSystemMapView;
     currentSystemMapCount = prevSystemMapCount;
     currentDiagramView = prevDiagramView;
@@ -687,6 +695,9 @@ let currentRuleTreeView: RuleTreeViewRenderer | null = null;
 /** `opts.questionTableView` for the call in progress; null ⇒ a card's table prints as written. */
 let currentQuestionTableView: QuestionTableViewRenderer | null = null;
 
+/** `opts.storyView` for the call in progress; null ⇒ a `<Story>` is its two tables. */
+let currentStoryView: StoryViewRenderer | null = null;
+
 /** `opts.caseDotsView` for the call in progress; null ⇒ a `<CaseBoard>` is its rows. */
 let currentCaseDotsView: CaseDotsViewRenderer | null = null;
 /** The dots views asked for so far, each left in the output as a
@@ -782,6 +793,9 @@ export function readerCellText(raw: string): string {
   return htmlText(withoutFactChrome(renderInlineWith(raw, false))).replace(/\s+/g, " ").trim();
 }
 
+/** {@link readerCellText}, each wikilink of the call in progress as its text. */
+const linkedCellText = (raw: string): string => peekText(readerCellText(raw)).trim();
+
 /** A card's body: `plain`, the blocks as written, or on the reader's page
  *  render the same blocks with the answer table as boxes. */
 function questionBodyHtml(q: { attrs: Record<string, string>; children: Block[] }, plain: string): string {
@@ -792,7 +806,7 @@ function questionBodyHtml(q: { attrs: Record<string, string>; children: Block[] 
     choices: parseQuestionAttrs(q.attrs).choices,
     language: currentQuestionPage.options.language,
     resolve: peekText,
-    text: (raw) => peekText(readerCellText(raw)).trim(),
+    text: linkedCellText,
     // The cells are a second copy: a fact-check mark and its chip stay on the table's.
     inline: (raw) => withoutFactChrome(renderInline(raw)),
     blocks: (blocks) => inCard(() => renderBlocks([...blocks], webRenderer)),
@@ -1264,6 +1278,22 @@ function systemMapBlockHtml(attrs: Record<string, string>, rawChildren: Block[],
     prefix: `sm${currentSystemMapCount}-`,
     resolveNode: currentSystemMapView.nodes,
   });
+}
+
+/** A `<Story>`: on the reader's page render with a story view, the drawing over
+ *  its two tables; else, or when it cannot be drawn, the body as written. */
+function storyBlockHtml(attrs: Record<string, string>, rawChildren: Block[], children: string): string {
+  return (
+    currentStoryView?.({
+      children: rawChildren,
+      title: visibleText(peekText(attrs.title ?? "")).trim(),
+      language: currentLanguage,
+      text: linkedCellText,
+      // The cells are a second copy: a fact-check mark and its chip stay on the table's.
+      inline: (raw) => withoutFactChrome(renderInline(raw)),
+      blocks: (blocks) => renderBlocks([...blocks], webRenderer),
+    }) ?? children
+  );
 }
 
 /** Every case id the page's CaseBoards hold, first board first, with its
@@ -1818,7 +1848,7 @@ const isPictureBlock = (b: Block): boolean =>
   b.type === "table" ||
   (b.type === "code_block" && b.lang === "mermaid") ||
   (b.type === "component" && PICTURE_COMPONENTS.has(b.name));
-const PICTURE_COMPONENTS: ReadonlySet<string> = new Set(["Chart", "ComparisonTable", "DeltaTable", "Diagram", "Figure", "RuleTree", "CaseBoard", "Steps", "SystemMap"]);
+const PICTURE_COMPONENTS: ReadonlySet<string> = new Set(["Chart", "ComparisonTable", "DeltaTable", "Diagram", "Figure", "RuleTree", "CaseBoard", "Steps", "Story", "SystemMap"]);
 
 /** Splices an empty `<NextMoves>` into a page that has none to hold its decided
  *  cards: at the top level, so no fold can hide it. It goes where a written one
@@ -2919,6 +2949,8 @@ const webRenderer: BlockRenderer = {
         return chartBlockHtml(attrs, rawChildren, children);
       case "SystemMap":
         return systemMapBlockHtml(attrs, rawChildren, children);
+      case "Story":
+        return storyBlockHtml(attrs, rawChildren, children);
       case "Diagram":
         return diagramBlockHtml(attrs);
       case "Steps":

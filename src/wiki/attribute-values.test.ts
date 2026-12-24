@@ -272,6 +272,8 @@ function body(name: ComponentName, fill: string, setup: Setup): string[] {
     case "ComparisonTable":
     case "SystemMap":
       return ["| From | To | Status |", "|---|---|---|", `| ${fill} | B | ok |`, "| B | C | 2 |"];
+    case "Story":
+      return ["| Step | Who | What |", "|---|---|---|", `| Open | ${fill} | ${fill} |`, "| Shut | B | done |", "", "| Case | Path | Short |", "|---|---|---|", `| ${fill} | Open → Shut | ${fill} |`];
     case "DeltaTable":
       return ["| Run | A | B |", "|---|---|---|", `| ${fill} | 1 | 2 |`, "| b | 3 | 4 |"];
     case "Glossary":
@@ -670,6 +672,8 @@ function realViewMarks(name: ComponentName, setup: Setup): string[] {
       return ['<ol class="pc-list">'];
     case "SystemMap":
       return ['class="sm-map'];
+    case "Story":
+      return ['class="st-svg'];
     case "Check":
       return ['class="step-check'];
     case "RunChecklist":
