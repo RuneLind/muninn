@@ -34,6 +34,7 @@ let directOk = true;
 let directText = "raw fetched markdown body";
 let ingestOk = true;
 let ingestStatus = 200;
+let ingestPosts = 0;
 let ingestBody: Record<string, unknown> = {
   status: "ok",
   file_path: `/abs/data/sources/anthropic-summaries/${SUMMARY_DOC_ID}`,
@@ -116,6 +117,7 @@ function installFetchMock() {
     const url = typeof input === "string" ? input : input.toString();
     fetchedUrls.push(url);
     if (url.includes("/api/anthropic-summaries/ingest")) {
+      ingestPosts++;
       return {
         ok: ingestOk,
         status: ingestStatus,
@@ -179,6 +181,7 @@ beforeEach(() => {
   directText = "raw fetched markdown body";
   ingestOk = true;
   ingestStatus = 200;
+  ingestPosts = 0;
   ingestBody = { status: "ok", file_path: `/abs/data/sources/anthropic-summaries/${SUMMARY_DOC_ID}` };
   statusCalls = [];
   throwOnStatus = null;
@@ -346,6 +349,17 @@ test("errors the candidate when ingest returns non-200", async () => {
   const job = getJob(jobId)!;
   expect(job.status).toBe("error");
   expect(statusCalls[0]).toEqual({ id: "cand-5", status: "error", docId: null });
+});
+
+test("a blank model answer errors the candidate and ingests nothing", async () => {
+  claudeResult = "CATEGORY: ai/rag\n\nSUMMARY:\n";
+  const jobId = createJob("cand-blank", "Title", CAND_URL);
+  await summarizeCandidate(jobId, "cand-blank", "Title", CAND_URL, config, bot);
+
+  expect(getJob(jobId)!.status).toBe("error");
+  expect(getJob(jobId)!.error).toContain("empty summary");
+  expect(statusCalls).toEqual([{ id: "cand-blank", status: "error", docId: null }]);
+  expect(ingestPosts).toBe(0);
 });
 
 // --- X source (source_doc_id path) — Phase 2 ---

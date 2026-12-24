@@ -419,6 +419,7 @@ export async function renderSummariesPage(opts: SummariesPageOptions = {}): Prom
         if (job.category) showCategory(job.category);
         if (job.similar) renderSimilar(job.similar);
         if (job.error) showError(job.error);
+        showNotSaved(job.notSaved);
         updateStatusBadge(job.status);
 
         // Connect SSE for live updates (unless terminal)

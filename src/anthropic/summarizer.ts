@@ -3,7 +3,7 @@ import { discoverAllBots, resolveSummarizerBot, type BotConfig } from "../bots/c
 import type { StreamProgressCallback } from "../ai/stream-parser.ts";
 import { fetchKnowledgeApi } from "../ai/knowledge-api-client.ts";
 import { getLog } from "../logging.ts";
-import { AI_CATEGORIES, parseSummaryResponse } from "../utils/summary-parser.ts";
+import { AI_CATEGORIES, parseCaptureSummary } from "../utils/summary-parser.ts";
 import { runCaptureOneShot } from "../summaries/summarizer-shared.ts";
 import { buildAnthropicSystemPrompt } from "./prompt.ts";
 import { triggerSourceDraftFromCapture } from "../gardener/source-drafter-run.ts";
@@ -460,7 +460,7 @@ export async function summarizeCandidate(
     // 3. Parse response. Clamp to ai/* — the anthropic-summaries collection only
     //    accepts those (Huginn allowlist); a stray valid-but-non-ai category
     //    (e.g. "tech") would be rejected at ingest.
-    const parsed = parseSummaryResponse(result.result);
+    const parsed = parseCaptureSummary(result.result);
     const category = AI_CATEGORIES.includes(parsed.category) ? parsed.category : "ai/general";
     const summary = parsed.summary;
     setCategory(jobId, category);

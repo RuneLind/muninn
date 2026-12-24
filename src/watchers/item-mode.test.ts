@@ -225,6 +225,50 @@ Items:
     expect([sent, ids.at(-1)]).toEqual([["\u{1D54F} <b>Harbour</b>\n <b>Top Picks</b>"], "tw:7"]);
   });
 
+  test.each([
+    ["on an ordinary row", X_DAILY, " \n"],
+    ["on a quiet row", HIGHLIGHTS, " \n"],
+    ["of zero-width characters", X_DAILY, "\u200b\n\u200b"],
+    ["of a word joiner", X_DAILY, "\u2060"],
+    ["of an empty code fence", X_DAILY, "```markdown\n```"],
+    ["of an empty fence with an odd language", X_DAILY, "```c++\n```"],
+  ])("a blank X digest %s sends nothing and offers the posts again", async (_, config, blank) => {
+    answer = blank;
+    const id = await row("x", config);
+    expect([await run(id, OFF), sent]).toEqual([[], []]);
+    expect((await getWatcherSnapshot(id, SOURCE_HEALTH_KEY)) as SourceHealthMap).toMatchObject({
+      "x:digest": { outcome: "error", detail: "digest model returned empty output" },
+    });
+    answer = "**Top Picks**";
+    prompt = "";
+    expect((await run(id, OFF)).slice(-3)).toEqual(["tw:101", "tw:102", "tw:103"]);
+    expect([sent.length, prompt.includes("@pier")]).toEqual([1, true]);
+  });
+
+  test("an X digest in a one-line fence is sent", async () => {
+    answer = "```Nothing```";
+    const ids = await run(await row("x", X_DAILY), OFF);
+    expect([sent, ids.at(-1)]).toEqual([[expect.stringContaining("Nothing")], "tw:103"]);
+  });
+
+  test.each([
+    ["on an ordinary row", { ...A_DAILY, quietMode: false }, " \n"],
+    ["on a quiet row", A_DAILY, " \n"],
+    ["of zero-width characters", A_DAILY, "\u200b\n\u2060"],
+    ["of an empty code fence", A_DAILY, "```markdown\n```"],
+    ["of an empty fence with an odd language", A_DAILY, "~~~objective-c\n~~~"],
+  ])("a blank Anthropic digest %s sends nothing and offers the items again", async (_, config, blank) => {
+    docPages.push("new");
+    answer = blank;
+    const id = await row("anthropic", config);
+    expect([await run(id, OFF), sent]).toEqual([[], []]);
+    expect(await getWatcherSnapshot(id, "tier2:llms")).toEqual([`${DOCS}old.md`]);
+    answer = "```**Top**```";
+    prompt = "";
+    expect((await run(id, OFF)).slice(1)).toEqual([`an:${DOCS}new.md`, ...feed.map((e) => e.url)]);
+    expect([sent.length, prompt.includes(`${DOCS}new.md`)]).toEqual([1, true]);
+  });
+
   test("SKIP on a quiet row is still a skip to X's health", async () => {
     answer = "SKIP";
     for (let i = 0; i < 4; i++) await run(await row("x", HIGHLIGHTS), OFF);

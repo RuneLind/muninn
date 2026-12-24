@@ -321,3 +321,22 @@ describe("subscribe: one reader's unsubscribe is scoped to that reader", () => {
     expect(got).toEqual([]);
   });
 });
+
+test("completeJob with a not-saved answer: still complete, on the job and on the event; null adds nothing", () => {
+  const notSaved = { mayHaveWritten: false, message: "Invented: not saved." };
+  for (const replaces of [true, false]) {
+    const store = makeStore(replaces);
+    const events: JobEvent<Status>[] = [];
+    const finish = (answer: typeof notSaved | null) => {
+      const id = store.createJob({ videoId: "v1", title: "T", url: "u" });
+      store.subscribe(id, (e) => void events.push(e));
+      store.completeJob(id, "S", "ai/general", answer);
+      return store.getJob(id)!;
+    };
+    const job = finish(notSaved);
+    expect([job.status, job.notSaved, job.error]).toEqual(["complete", notSaved, undefined]);
+    expect("notSaved" in finish(null)).toBe(false);
+    const summary = replaces ? { summary: "S" } : {};
+    expect(events).toEqual([{ type: "complete", ...summary, notSaved }, { type: "complete", ...summary }]);
+  }
+});
