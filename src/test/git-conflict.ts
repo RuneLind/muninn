@@ -1,5 +1,6 @@
 /** Leaves a scratch repo in one of the states git waits for a person in, with
  *  `file` in conflict. The repo is clean and on `main` when it is called. */
+import { expect, spyOn } from "bun:test";
 import { existsSync, renameSync } from "node:fs";
 import { appendFile } from "node:fs/promises";
 import path from "node:path";
@@ -55,4 +56,48 @@ export async function openConflictLater(top: string, file: string): Promise<{ un
       renameSync(at("later"), at("MERGE_HEAD"));
     },
   };
+}
+
+/** Runs `act` once, right before the first git process whose arguments match. */
+export function beforeGit(when: (args: string[]) => boolean, act: () => void) {
+  const spawn = Bun.spawn as (...a: unknown[]) => unknown;
+  let done = false;
+  return spyOn(Bun, "spawn").mockImplementation(((...a: unknown[]) => {
+    if (!done && Array.isArray(a[0]) && a[0][0] === "git" && when(a[0])) {
+      done = true;
+      act();
+    }
+    return spawn(...a);
+  }) as typeof Bun.spawn);
+}
+
+/**
+ * When a merge conflict can appear around the two looks a commit takes, and
+ * the answer each gives: before the look for `MERGE_HEAD`, or after it and
+ * before the look at the index, which then lists `file` as unmerged.
+ */
+export const CONFLICT_MOMENTS = [
+  ["before the commit looks for a paused operation", "MERGE_HEAD", () => expect.stringContaining("(MERGE_HEAD)")],
+  ["after that look, before the one at the index", "index", (file: string) => `unmerged paths (${file})`],
+] as const;
+
+/**
+ * Runs `run` with a merge conflict in `file` that appears while its commit waits
+ * for the lock. The commit's own wait and git calls set the moment, never a
+ * clock: a timer lands before, between or after the two looks as the machine likes.
+ */
+export async function withConflictDuringCommit<T>(top: string, file: string, moment: (typeof CONFLICT_MOMENTS)[number][1], run: () => T | Promise<T>): Promise<T> {
+  const { finish } = await openConflictLater(top, file);
+  let waiting = false;
+  const sleep = spyOn(Bun, "sleep").mockImplementation(async () => {
+    waiting = true;
+    if (moment === "MERGE_HEAD") finish();
+  });
+  const spawn = beforeGit((args) => waiting && args.includes("ls-files"), finish);
+  try {
+    return await run();
+  } finally {
+    spawn.mockRestore();
+    sleep.mockRestore();
+  }
 }
