@@ -7,6 +7,7 @@ Finds, for each claim in a chat answer, the place on a wiki page that says it, a
 | `check.ts` | The entry: which answers are left out, the two model calls, the marks |
 | `pieces.ts` | A page cut into pieces, and which pieces a tool had returned |
 | `nearby.ts` | Which named words really are missing, and the text the card shows |
+| `words.ts` | Whether a text says some words, and those words as the claim has them |
 | `prompts.ts` | Both prompts |
 | `limits.ts` | The time limit and the number of claims; no imports, so the browser can read it |
 
@@ -16,10 +17,11 @@ Finds, for each claim in a chat answer, the place on a wiki page that says it, a
 - **Which wikis.** `maySendWikiFile` decides per file: a page is used when the nearest root around it is not read-only, or `isModelWikiRoot` says yes. One file is one page, also under two names. This is muninn's only model call on a read-only root; the texts in `src/wiki/` name it as the exception.
 - **Another tool leaves the whole answer out.** `wikiTools` names the tools that read the wiki. A call that only gave an error, and `report_intent`, count for nothing.
 - **The prompts passed a test on real answers.** A change to one, also a small one, or to how claims or pieces are cut, needs that test again. Raise `CLAIMS_VERSION` when the same answer gives other claims.
-- **A mark is never stronger than its proof.** `full` needs a piece that exists and an entry for the claim in both replies. An entry of call 2 that holds something other than text or numbers counts as no entry. A reply we cannot read gives `unchecked`, never `none`.
+- **A mark is never stronger than its proof.** `full` needs a piece that exists and an entry for the claim in both replies. An entry of call 2 that holds something other than text or numbers counts as no entry, and two entries of call 1 that say different things leave the claim `unchecked`. A reply we cannot read gives `unchecked`, never `none`.
 - **One function decides the missing words and the cut** (`wordsAndText`), so a card never calls a word missing that it shows. Store its cut; never work it out again.
+- **Page and claim are compared in one way** (`words.ts`): as words, numbers and signs, each whole. A number with a sign or a unit after a slash is not the bare number, and a share is said only with its sign or the word beside it. There is no list of units, as it would never be complete. In doubt the text does not say it.
 - **The card's text of a sentence is what the wiki's reader draws for it**, signs and all (`cutPage`; a test compares with `renderWikiHtml`). So a comment (`<!-- … -->`, `%% … %%`) is text, as in the reader. The exceptions: lines of nothing but tags are no text here, though the reader prints most of them, and `<br>` is a space.
-- **Cutting a page takes time in step with its length, whatever is in it:** under 200 ms for 100,000 characters. It holds the whole process, and `limitMs` cannot stop it. A new pattern in `pieces.ts` or `check.ts` is tried on long runs of each sign it names.
+- **Cutting a page takes time in step with its length, whatever is in it:** under 200 ms for 100,000 characters. It holds the whole process, and `limitMs` cannot stop it. A new pattern in `pieces.ts`, `words.ts` or `check.ts` is tried on long runs of each sign it names.
 - **Which links are ours.** An address without a host, or one of this instance's own (`MUNINN_ALLOWED_ORIGINS`) with the path `/wiki`. With `MUNINN_AUTH=off` the server may not know its own address, so any host counts there.
 - **No text in logs or traces that this folder writes:** not the question, the answer, a claim or page text. A provider's error can quote the prompt, so `CheckCallError` carries the kind of failure only. The connector logs too: on the shared instance (`MUNINN_PROFILE=nais`) without text, but on a laptop its warning «Model request failed …» holds up to 500 characters of the server's reply, and some servers quote the prompt there. That is so for every call and stays. The fixed words in front of each prompt fill the 160 characters that `src/ai/one-shot.ts` can log.
 - `limitMs` counts from the start of the check, and a wait for the model's quota counts inside it. Time up in call 2 keeps the marks of call 1, none of them full.

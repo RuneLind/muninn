@@ -175,6 +175,45 @@ describe("checkAnswerSources", () => {
     expect(missing(result)).toEqual([["not a map"]]);
   });
 
+  describe("a number that the page has near the place, but not as the claim says it", () => {
+    /** The mark, when the page says `near` close by and call 2 names `named`. */
+    const marked = async (near: string, claim: string, named: string) => {
+      await writeFile(path.join(library, "concepts/Fees.md"), `# Fees\n\nA book has a fee for each week.\n\n${near}\n`);
+      __resetWikiCacheForTest();
+      const toolCalls = [{ name: "library_read", output: "A book has a fee for each week." }];
+      const { result } = await run({ answer: `A book has a fee of ${claim} for each week: ${link("Fees")}.`, toolCalls }, [{ c: 1, at: "1-1", fit: "same" }], [{ n: 1, not: [named] }]);
+      return [marks(result)[0], ...missing(result)[0]!];
+    };
+
+    test.each([
+      ["A film has 7,5 %.", "5 %", "5%", "5 %"],
+      ["A film has 5 %.", "7,5 %", "7,5 %", "7,5 %"],
+      ["A film has 7,5 %.", "5 %", "5", "5 %"],
+      ["A film is lent for 5 weeks.", "5 %", "5", "5 %"],
+      ["A film has 10–20 %.", "20 %", "20 %", "20 %"],
+      ["A film has 20 %.", "10–20 %", "20 %", "10–20 %"],
+      ["A film costs 5.000 kr.", "5 kr", "5kr", "5 kr"],
+      ["The limit is 80 km/t there.", "80 km", "80 km", "80 km"],
+      ["See § 5bis for it.", "§ 5", "§5", "§ 5"],
+      ["A film is for a 7,5-hour day.", "7,5 %", "7,5 %", "7,5 %"],
+      ["## 7.5 Films", "7,5 %", "7,5 %", "7,5 %"],
+      ["A film costs 3 kr.", "5 000 kr", "5.000 kr", "5 000 kr"],
+      ["A film is lent for 3 weeks.", "10–20 days", "(10-20 days)", "10–20 days"],
+      ["A film is lent for 3 weeks.", "42 days (at most)", "(at Most", "(at most"],
+    ])("page «%s», claim «%s», named «%s»: half-filled", async (near, claim, named, shown) => {
+      expect(await marked(near, claim, named)).toEqual(["half", shown]);
+    });
+
+    test.each([
+      ["A film has -5% now.", "-5%", "-5%"],
+      ["A film has 5 prosent.", "5 %", "5"],
+      ["A film costs 5 000 kr.", "5000kr", "5000"],
+      ["A film has 10-20 %.", "10–20 %", "20 %"],
+    ])("page «%s», claim «%s», named «%s»: the page says it, so the number is full", async (near, claim, named) => {
+      expect(await marked(near, claim, named)).toEqual(["full"]);
+    });
+  });
+
   test("the message before goes along to both calls, and 160 fixed characters stand before it", async () => {
     const { calls } = await run({ question: "And how\nlong then?", earlier: "I borrowed a book on Monday." }, FIRST, SECOND);
     for (const { prompt } of calls) {
@@ -207,9 +246,20 @@ describe("checkAnswerSources", () => {
       expect(calls).toHaveLength(1);
     });
 
-    test("two entries for one claim: the first counts", async () => {
-      const { result } = await run({}, [FIRST[0], { c: 1, at: "1-2", fit: "other" }], [{ n: 1, not: [] }, { n: 1, not: ["book"] }]);
-      expect(marks(result)[0]).toBe("full");
+    test.each([
+      ["another mark", { c: 1, at: "1-1", fit: "part" }],
+      ["another place", { c: 1, at: "1-2", fit: "same" }],
+      ["no place", { c: 1, at: null, fit: "none" }],
+      ["a piece that does not exist", { c: 1, at: "1-99", fit: "same" }],
+    ])("call 1 gives a second entry for the claim, with %s: not checked", async (_, other) => {
+      for (const first of [[FIRST[0], other], [other, FIRST[0]]]) {
+        const { result } = await run({}, first, [{ n: 1, not: [] }]);
+        expect(claimsIn(result)[0]).toEqual({ n: 1, text: "You may keep a book for three weeks, says Loans.", mark: "unchecked" });
+      }
+    });
+
+    test("call 1 gives the same entry twice: it counts", async () => {
+      expect(marks((await run({}, [FIRST[0], { c: "1", at: "[1-1]", fit: "same" }], [{ n: 1, not: [] }])).result)[0]).toBe("full");
     });
 
     test.each([
@@ -225,6 +275,25 @@ describe("checkAnswerSources", () => {
     test("call 2 names only words that are not in the claim: full", async () => {
       const { result } = await run({}, FIRST, [{ n: 1, not: ["four weeks", "", " ", ".", "<b5>", 7] }]);
       expect(marks(result)[0]).toBe("full");
+    });
+
+    const TWICE = { answer: `You may keep a book for 6 weeks, or 6 % of a year, in July: ${link("Loans")}.` };
+    test.each([
+      ["the second names a word", [[], ["July"]], ["July"]],
+      ["both name a word", [["July"], ["6 weeks"]], ["July", "6 weeks"]],
+      ["both name the same word", [["July"], ["july"]], ["July"]],
+      ["the second holds something that is no text", [["July"], [null]], []],
+      ["the second has no list", [["July"], undefined], []],
+    ])("call 2 gives two entries for one claim, and %s: half-filled", async (_, lists, shown) => {
+      for (const not of [lists, [...lists].reverse()]) {
+        const { result } = await run(TWICE, [FIRST[0]], not.map((words) => ({ n: 1, not: words })));
+        expect(marks(result)).toEqual(["half"]);
+        expect([...missing(result)[0]!].sort()).toEqual([...shown].sort());
+      }
+    });
+
+    test("call 2 names a number that the claim has in two ways: each that the page does not say is missing", async () => {
+      expect(missing((await run(TWICE, [FIRST[0]], [{ n: 1, not: [6] }])).result)).toEqual([["6", "6 %"]]);
     });
 
     test.each([
@@ -286,6 +355,12 @@ describe("checkAnswerSources", () => {
 
     test("a reply that was cut off is asked for once more", async () => {
       const { result, calls } = await run({}, FIRST, '[{"n":1,"not":[]},{"n":2,"not":["o', SECOND);
+      expect(calls).toHaveLength(3);
+      expect(marks(result)).toEqual(["full", "half", "red"]);
+    });
+
+    test("a list inside one that was cut off is not the reply's: it is asked for once more", async () => {
+      const { result, calls } = await run({}, FIRST, '[{"n":2,"not":[{"n":1,"not":[]}]},{"n":1,"not":["three', [{ n: 1, not: ["Loans"] }, { n: 2, not: [] }]);
       expect(calls).toHaveLength(3);
       expect(marks(result)).toEqual(["full", "half", "red"]);
     });
@@ -681,6 +756,8 @@ describe("listIn", () => {
     ["the form of a list before it", `As [{"c":…,"at":"…"}]: ${LIST}`],
     ["a list that was cut off after it", `${LIST}\nAgain: [{"c":1,"at`],
     ["an object around it", `{"claims":${LIST}}`],
+    ["a broken list after it", `${LIST}\nAgain: [{"c":2 "not":[{"c":1}]}]`],
+    ["a broken list before it", `[{"c":2 "not":[{"c":1}]}] Again: ${LIST}`],
   ])("finds the list with %s", (_, reply) => expect(listIn(reply)).toEqual(list));
 
   test("a bracket or a quotation mark inside a text ends nothing", () => {
@@ -706,5 +783,8 @@ describe("listIn", () => {
     ['[{"n":1,"not":[]},{"n":2,"not":["5'],
     ['[{"n":1,"not":[{"text":"5 weeks"}]},{"n":2,"not":["5'],
     ['[{"n":1 "not":[{"text":"5 weeks"}]}]'],
+    ['[{"n":2,"not":[{"n":1,"not":[]}]},{"n":1,"not":["6 we'],
+    ['[{"n":2 "not":[{"n":1,"not":[]}]}]'],
+    ['[{"n":2,"not":[{"n":1,"not":[]}],}]'],
   ])("%j holds no list", (reply) => expect(listIn(reply)).toBeNull());
 });

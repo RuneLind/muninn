@@ -13,7 +13,7 @@ import { classifyFailure } from "../ai/failure.ts";
 import { executeOneShot } from "../ai/one-shot.ts";
 import { isReportIntentTool } from "../ai/stream-parser.ts";
 import { tracedOneShot } from "../core/traced-one-shot.ts";
-import { CLAIMS_VERSION, bareAddress, claimsOf, plainText } from "../format/claims.ts";
+import { CLAIMS_VERSION, bareAddress, claimsOf } from "../format/claims.ts";
 import { getLog } from "../logging.ts";
 import { isMarkdownWikiPath } from "../wiki/page-text.ts";
 import { maySendWikiFile } from "../wiki/readonly.ts";
@@ -25,6 +25,7 @@ import { MAX_CHECKED_CLAIMS, SOURCE_CHECK_LIMIT_MS } from "./limits.ts";
 import { wordsAndText, type TextAround } from "./nearby.ts";
 import { cutPage, fetchedPieces, onlyGaveError, returnedText, type CutPage, type FetchedPiece, type TableCells } from "./pieces.ts";
 import { PLACES_SYSTEM, WORDS_SYSTEM, placesPrompt, wordsPrompt } from "./prompts.ts";
+import { wordsIn } from "./words.ts";
 
 const log = getLog("answer-sources");
 
@@ -164,9 +165,8 @@ function closeOf(text: string, open: number): number {
 
 /**
  * The last complete list of entries in a reply, whatever text stands around it,
- * or null. An entry has its claim's number, so a list inside an entry is not
- * taken for the reply's when that one was cut off. An empty list counts only
- * when it is the whole reply.
+ * or null. A list inside another is never the reply's, also when the outer one
+ * is broken or cut off. An empty list counts only when it is the whole reply.
  */
 export function listIn(reply: string): Record<string, unknown>[] | null {
   if (/^\s*(?:```\w*\s*)?\[\s*\]\s*(?:```\s*)?$/.test(reply)) return [];
@@ -174,16 +174,17 @@ export function listIn(reply: string): Record<string, unknown>[] | null {
   let end = 0;
   for (const { index } of [...reply.matchAll(/\[(?=\s*\{)/g)].slice(0, 100)) {
     if (index < end) continue;
-    const close = closeOf(reply, index);
+    end = closeOf(reply, index);
+    // Cut off: what follows stands inside this list.
+    if (end < 0) break;
     try {
-      const list = (JSON.parse(reply.slice(index, Math.max(close, index))) as unknown[]).filter(
+      const list = (JSON.parse(reply.slice(index, end)) as unknown[]).filter(
         (x): x is Record<string, unknown> => typeof x === "object" && x !== null,
       );
       if (!list.some((x) => "c" in x || "n" in x)) continue;
       last = list;
-      end = close;
     } catch {
-      // Not a list, or one that was cut off. The next bracket may open one.
+      // Not a list, or a broken one. One after it may be whole.
     }
   }
   return last;
@@ -256,28 +257,13 @@ const PLACED_MARKS: Record<string, ClaimMark> = { same: "full", part: "half", ot
 /** Whether an entry's number is `n`. `Number(true)` is 1, and so is `Number([1])`. */
 const isNumber = (id: unknown, n: number) => (typeof id === "number" || typeof id === "string") && Number(id) === n;
 
-const AROUND = "[\\s\"'`«»‹›“”„‟‘’‚.…]";
-/** The run at the end is found from its first sign only, not from each. */
-const AROUND_WORDS = new RegExp(`^${AROUND}+|(?<!${AROUND})${AROUND}+$`, "g");
-
-/** `word` as the claim has it, or undefined. Capitals, spaces, bold signs, and
- *  quotation marks and dots around it do not count, nor how a number is written. */
-function inClaim(word: string, claim: string): string | undefined {
-  if (!/[\p{L}\p{N}]/u.test(word)) return undefined;
-  if (claim.includes(word)) return word;
-  const bare = plainText(word).replace(AROUND_WORDS, "");
-  const form = bare
-    .replace(/[\\^$*+?.()|[\]{}]/g, "\\$&")
-    .replace(/(?<=\d)(?:\\\.|,)(?=\d)/g, "[.,]")
-    .replace(/\d{4,}/g, (digits) => [digits.slice(0, digits.length % 3), ...digits.slice(digits.length % 3).match(/\d{3}/g)!].filter(Boolean).join("[\\s.]?"));
-  return new RegExp(form, "iu").exec(claim)?.[0] || undefined;
-}
-
-/** The words call 2 named for claim `n`, or null when it gave no usable entry. */
-function namedWords(list: Record<string, unknown>[] | null, n: number, claim: string): string[] | null {
-  const not = list?.find((x) => isNumber(x.n, n))?.not;
-  if (!Array.isArray(not) || !not.every((w) => typeof w === "string" || typeof w === "number")) return null;
-  return [...new Set(not.flatMap((w) => inClaim(String(w), claim) ?? []))];
+/** The words call 2 named for claim `n`, those of a second entry too, or null
+ *  when it gave none that we can use, or one that we cannot. */
+function namedWords(list: readonly Record<string, unknown>[] | null, n: number, claim: string): string[] | null {
+  const lists = (list ?? []).filter((x) => isNumber(x.n, n)).map((x) => x.not);
+  const usable = (not: unknown): not is (string | number)[] => Array.isArray(not) && not.every((w) => typeof w === "string" || typeof w === "number");
+  if (!lists.length || !lists.every(usable)) return null;
+  return wordsIn(claim, lists.flat().map(String));
 }
 
 async function check(input: AnswerSourcesInput, deadline: number, setModel: (model: string) => void): Promise<Outcome> {
@@ -294,12 +280,17 @@ async function check(input: AnswerSourcesInput, deadline: number, setModel: (mod
   const first = await askForList(input, deadline, "claude:source-places", PLACES_SYSTEM, placesPrompt(input, sent, pages));
   setModel(first.model);
 
+  const read = (entry: Record<string, unknown>): { mark: ClaimMark; at?: ReturnType<typeof pieceAt> } => {
+    const fit = typeof entry.fit === "string" ? entry.fit : "";
+    if (fit === "none" || fit === "opens") return { mark: fit };
+    const at = Object.hasOwn(PLACED_MARKS, fit) ? pieceAt(pages, entry.at) : undefined;
+    return at ? { mark: PLACED_MARKS[fit]!, at } : { mark: "unchecked" };
+  };
   const found = claims.map(({ n, text }, i) => {
-    const entry = i < sent.length ? first.list.find((x) => isNumber(x.c, n)) : undefined;
-    const fit = typeof entry?.fit === "string" ? entry.fit : "";
-    if (fit === "none" || fit === "opens") return { n, text, mark: fit as ClaimMark };
-    const at = Object.hasOwn(PLACED_MARKS, fit) ? pieceAt(pages, entry!.at) : undefined;
-    return at ? { n, text, mark: PLACED_MARKS[fit]!, at } : { n, text, mark: "unchecked" as ClaimMark };
+    const [one, ...more] = i < sent.length ? first.list.filter((x) => isNumber(x.c, n)).map(read) : [];
+    // Two entries that say different things: nobody knows which one is meant.
+    const agree = one && more.every((other) => other.mark === one.mark && other.at?.piece === one.at?.piece);
+    return { n, text, ...(agree ? one : { mark: "unchecked" as const, at: undefined }) };
   });
 
   const placed = found.flatMap((f) => (f.at && f.mark !== "red" ? [{ n: f.n, claim: f.text, page: f.at.page.name, piece: f.at.piece }] : []));
