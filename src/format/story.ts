@@ -14,6 +14,7 @@ import { isBlankOrCommentBlock } from "./decision-views.ts";
 import { scanInlineComponents, type Block, type TableBlock } from "./markdown-ast.ts";
 import { layoutStory, STORY_MAX, STORY_SMALL_PX, STORY_WIDTH, storyWordMax, type StoryCase, type StoryLayout, type StoryProblem, type StoryStep } from "./story-layout.ts";
 import { HEAD_SEMIBOLD as BOLD, printedLength, textWidthPx } from "./system-map-view.ts";
+import { UNSEEN } from "./unseen.ts";
 
 /** Most letters in a case's «In short», and in all the cases' names together. */
 const STORY_SHORT_MAX = 90;
@@ -53,11 +54,7 @@ interface StoryFault {
 }
 
 const COLUMNS = { steps: ["step", "who", "what happens"], cases: ["case", "path", "in short"] } as const;
-/** Characters that show nothing inside a line. At its end U+00AD draws a hyphen
- *  and U+200B allows a break; U+2060 and U+FEFF forbid one. Two names that differ
- *  only in these read alike. U+200C and U+200D change how letters join, so they stay. */
-const UNSEEN = /[\u00AD\u200B\u2060\uFEFF]/g;
-/** `s` without them, and the spaces they stood between as one. */
+/** `s` without the signs that nobody sees, so that two names that differ only in these read alike, and the spaces they stood between as one. */
 const withoutUnseen = (s: string) => s.replace(UNSEEN, "").replace(/\s+/g, " ").normalize("NFC");
 /** The steps a path's text names. */
 const pathSteps = (cell: string) => cell.split("→").map((s) => s.trim());

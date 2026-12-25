@@ -67,13 +67,13 @@ const isCurrency = (w: string, names: readonly string[]) => isUnitWord(w) && w.l
  *  `names`: the rows', where a name can stand in the number's place. */
 export const scanNumber = (s: string, i: number, names: readonly string[] = []) => scan(s, i, (w) => isCurrency(w, names));
 
-/** The word and the number at `i` as they would be written for an amount, the unit last, or null where that is no amount either. */
-export function unitLast(s: string, i: number): { word: string; text: string; as: string } | null {
+/** The word before a number at `i`, currency or not, and the two as written. Null for an x, which can be
+ *  meant for ×, and where a unit follows the number too: the word before it was then meant for something else. */
+export function wordBefore(s: string, i: number): { word: string; text: string } | null {
   const found = scan(s, i, (w) => isUnitWord(w) && !/^x/i.test(w));
-  const n = found?.number;
-  if (!n?.unit?.pre || !LETTER.test(n.unit.text[0]!) || isUnitWord(word(s, spaces(s, found!.end)))) return null;
-  const at = n.text.indexOf(n.unit.text);
-  return { word: n.unit.text, text: n.text, as: `${n.text.slice(0, at)}${n.text.slice(at + n.unit.text.length).trimStart()} ${n.unit.text}` };
+  const unit = found?.number.unit;
+  if (!unit?.pre || !LETTER.test(unit.text[0]!) || isUnitWord(word(s, spaces(s, found!.end)))) return null;
+  return { word: unit.text, text: found!.number.text };
 }
 
 function scan(s: string, i: number, currency: (word: string) => boolean): { number: WrittenNumber; end: number } | null {
@@ -161,7 +161,8 @@ export function decimalSign(numbers: readonly WrittenNumber[]): { sign: DecimalS
 export function settleNumber(n: WrittenNumber, sign: DecimalSign | null): void {
   const decimal = sign !== null && n.seps.at(-1) === sign;
   const whole = (decimal ? n.digits.slice(0, -1) : n.digits).join("");
-  n.value = Number(`${n.negative ? "-" : ""}${whole}.${decimal ? n.digits.at(-1)! : "0"}`) / (n.unit?.text === "%" ? 100 : 1);
+  // Read in one step: divided by 100 it would be rounded twice.
+  n.value = Number(`${n.negative ? "-" : ""}${whole}.${decimal ? n.digits.at(-1)! : "0"}e${n.unit?.text === "%" ? -2 : 0}`);
 }
 
 /** How the block writes thousands: the sign it uses, none when it writes four
