@@ -82,6 +82,8 @@ export function setupChatPage(): void {
   afterEach(async () => {
     await releaseInserts();
     for (const p of open.splice(0)) p.close();
+    // Or the next test's TRUNCATE meets their queries, which can end in a deadlock.
+    await Promise.allSettled(serving);
   });
 }
 
@@ -104,6 +106,8 @@ export interface PageOptions {
 type WsEvent = { type: string; message?: { sender: string } };
 
 const open: { close: () => void }[] = [];
+/** Requests the routes are still working on. */
+const serving = new Set<Promise<Response>>();
 export async function openPage(opts: PageOptions = {}) {
   const win = new Window({ url: opts.url ?? "http://localhost/chat", settings: { disableJavaScriptEvaluation: true, disableJavaScriptFileLoading: true, disableCSSFileLoading: true } });
   let script = "";
@@ -120,6 +124,12 @@ export async function openPage(opts: PageOptions = {}) {
   const app = new Hono();
   app.get("/api/users", (c) => c.json({ users: opts.users ?? [{ userId: USER, username: "Kari" }] }));
   app.route("/chat", createChatRoutes(bots, config, {}));
+
+  const serve = (url: string, request: RequestInit) => {
+    const res = Promise.resolve(app.request(url, request));
+    serving.add(res);
+    return res.finally(() => serving.delete(res));
+  };
 
   const calls: Call[] = [];
   let closed = false;
@@ -199,7 +209,7 @@ export async function openPage(opts: PageOptions = {}) {
       await sleep(signal.ms / 100);
       throw new DOMException("timed out", "TimeoutError");
     }
-    const res = await own ?? await app.request(url, request);
+    const res = await own ?? await serve(url, request);
     if (page.holdReads && call.method === "GET" && url.includes("/messages?thread=")) {
       await res.clone().text(); // the read is taken now
       await new Promise<void>((r) => page.heldReads.push(r));
