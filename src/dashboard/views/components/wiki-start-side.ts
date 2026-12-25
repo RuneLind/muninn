@@ -57,6 +57,16 @@ export function holdStartSide(d: StartSideDeps): () => boolean {
   };
 }
 
+/** Run `paint`, which puts something above the panel: where the panel stands in the
+ *  page and the reader has scrolled down to it, they still see the same of it. */
+export function keepingSidePlace(paint: () => void): void {
+  const wrap = document.getElementById("articleWrap");
+  const top = held?.getBoundingClientRect().top ?? 0;
+  const read = !!wrap && !!held && wrap.contains(held) && wrap.scrollTop > 0 && top < wrap.getBoundingClientRect().top + wrap.clientHeight / 2;
+  paint();
+  if (read && wrap.contains(held)) wrap.scrollTop += held!.getBoundingClientRect().top - top;
+}
+
 /** A new page list arrived while the first page stands: what is new may have changed. */
 export function refreshStartSide(): void {
   const side = configured();

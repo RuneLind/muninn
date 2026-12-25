@@ -44,9 +44,9 @@ export function startSideFor(c: Context, entry: WikiRegistryEntry | undefined, c
   };
 }
 
-/** The wiki's language for a page with words to draw before its page list: the panel and the box, or a quiz. Null on any other wiki. */
-export async function earlyLanguageFor(entry: WikiRegistryEntry | undefined, config: Partial<Config>): Promise<QuestionLanguage | null> {
-  if (!entry || (!startPageFor(entry.name) && quizBankDirFor(entry.name, config) === null)) return null;
+/** The wiki's language, for the panel and what it opens before the page list tells it. Null for a wiki no bot names. */
+export async function earlyLanguageFor(entry: WikiRegistryEntry | undefined): Promise<QuestionLanguage | null> {
+  if (!entry || !startPageFor(entry.name)) return null;
   return (await readWikiReaderConfig(entry.root))?.language ?? DEFAULT_QUESTION_LANGUAGE;
 }
 

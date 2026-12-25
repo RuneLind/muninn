@@ -1564,7 +1564,7 @@ export function registerWikiReadRoutes(
       await renderWikiPage({
         startBox,
         startSide: startSideFor(c, entry, config),
-        language: await earlyLanguageFor(entry, config),
+        language: await earlyLanguageFor(entry),
         wikis,
         wikiDates,
         selected,

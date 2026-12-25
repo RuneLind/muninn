@@ -138,7 +138,10 @@ afterAll(() => {
   }
 });
 
+/** The wiki's first page has the side panel, which links to «Oversikt» and can open the quiz before the page list. */
+const withPanel = () => void (g.__WIKI_START_SIDE__ = { openNote: null, quiz: true });
 beforeEach(() => {
+  g.__WIKI_START_SIDE__ = null;
   lensMod.resetRailLensForTest();
   ctl.resetQuizForTest();
   ctl.initQuiz(deps);
@@ -1879,6 +1882,7 @@ test("P8: a group member's third tab fetches the overview once per entry, not pe
 });
 
 test("the first page's link opens the overview, a reload does too, and another tab takes it out of the address", async () => {
+  withPanel();
   groups = ["fag"];
   const link = document.createElement("a");
   link.setAttribute("data-quiz-open", "overview");
@@ -1911,6 +1915,7 @@ const quizParam = () => new URLSearchParams(location.search).get("quiz");
 const overviewShown = () => wrap().querySelector("[data-quiz-ov-state]")?.getAttribute("data-quiz-ov-state") ?? "no";
 
 test("the tab «Oversikt» puts itself in the address, with no new step for Back", async () => {
+  withPanel();
   groups = ["fag"];
   history.pushState({ at: 7 }, "", ctl.quizHref());
   await openQuiz();
@@ -1922,6 +1927,7 @@ test("the tab «Oversikt» puts itself in the address, with no new step for Back
 });
 
 test("the tab leaves an address that is not the quiz's alone: Back is on its way to a page", async () => {
+  withPanel();
   groups = ["fag"];
   await openQuiz();
   history.pushState({}, "", `/wiki?wiki=${WIKI}&relPath=concepts%2FOne.md`);
@@ -1931,6 +1937,7 @@ test("the tab leaves an address that is not the quiz's alone: Back is on its way
 });
 
 test("`?quiz=1` after the overview has been open shows another tab, on the quiz and from another view", async () => {
+  withPanel();
   groups = ["fag"];
   const view = await import("../components/wiki-pane-view.ts");
   history.pushState({}, "", ctl.quizOverviewHref());
@@ -1954,10 +1961,37 @@ test("`?quiz=1` after the overview has been open shows another tab, on the quiz 
 });
 
 test("somebody in no group at the overview's address: the address says the tab they see", async () => {
+  withPanel();
   history.pushState({}, "", ctl.quizOverviewHref());
   await openQuiz();
   expect(overviewShown()).toBe("no");
   expect(quizParam()).toBe("1");
+});
+
+test("a wiki with no panel: no tab is in the address, «Oversikt» stands when the reader comes back, and the first list starts the quiz anew", async () => {
+  groups = ["fag"];
+  history.pushState({}, "", ctl.quizHref().replace("quiz=1", "quiz=overview"));
+  await openQuiz();
+  expect(overviewShown()).toBe("no");
+  press('[data-quiz-mode="oversikt"]');
+  await settle();
+  expect([quizParam(), overviewShown()]).toEqual(["overview", "ok"]);
+  press('[data-quiz-mode="kontroll"]');
+  history.pushState({}, "", ctl.quizHref());
+  press('[data-quiz-mode="oversikt"]');
+  (await import("../components/wiki-pane-view.ts")).enterView("start");
+  ctl.renderQuiz();
+  await settle();
+  expect([quizParam(), overviewShown()]).toEqual(["1", "ok"]);
+  ctl.resetQuizForTest();
+  await openQuiz();
+  const at = () => el("[data-quiz-key]").getAttribute("data-quiz-key");
+  press('[data-quiz-step="1"]');
+  expect(at()).toBe(keyOf(QS[1]!));
+  ctl.setQuizListing(true);
+  ctl.renderQuiz();
+  await settle();
+  expect(at()).toBe(keyOf(QS[0]!));
 });
 
 test("the first list comes under the open quiz: only the names of listed pages change, into the links the quiz draws", async () => {
@@ -1991,6 +2025,7 @@ test("the first list comes under the open quiz: only the names of listed pages c
 });
 
 test("the quiz opened before the first page list: the list that comes keeps what was answered and is being saved", async () => {
+  withPanel();
   groups = ["fag"];
   ctl.resetQuizForTest();
   let release!: () => void;
@@ -2023,6 +2058,7 @@ test("P8: a KPI filters the table and keeps focus; pressed again it clears", asy
 });
 
 test("P8: a row opens its comments; «Åpne spørsmålet» goes to that question, the list unfiltered", async () => {
+  withPanel();
   groups = ["fag"];
   await openQuiz();
   click(el('.wiki-quiz-filters [data-quiz-filter="todo"]'));

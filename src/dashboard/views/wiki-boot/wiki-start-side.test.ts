@@ -231,3 +231,45 @@ test("no room for the pane: under the areas, or the box without them, and it mov
   onWidth();
   expect([panel() === null, conn().textContent]).toEqual([true, "Linked from here"]);
 });
+
+const drawnFrom = (html: string) => {
+  const t = document.createElement("template");
+  t.innerHTML = html;
+  return t.content;
+};
+
+test("markup drawn again over a part in use: what was added, moved and pressed there stays, and only the difference comes", async () => {
+  const { holdDrawn } = await import("../components/wiki-redraw.ts");
+  const root = document.getElementById("articleWrap")!;
+  root.innerHTML = '<p class="row"><i class="badge">note</i><b>One</b><button id="more">More</button></p><p class="end">End</p>';
+  const again = holdDrawn(root);
+  const button = document.getElementById("more")!;
+  button.setAttribute("aria-expanded", "true");
+  button.insertAdjacentHTML("afterend", '<u id="pill">3</u>');
+  root.querySelector(".end")!.append(root.querySelector("b")!);
+  again(drawnFrom('<p class="row" title="t"><b>Two</b><em>new</em><button id="more">More</button><s>last</s></p><nav>card</nav><p class="end">End</p>'));
+  expect(root.innerHTML).toBe('<p class="row" title="t"><em>new</em><button id="more" aria-expanded="true">More</button><s>last</s><u id="pill">3</u></p><nav>card</nav><p class="end">End<b>Two</b></p>');
+  expect(document.getElementById("more") === button).toBe(true);
+});
+
+test("markup drawn again over an untouched part is that markup, whatever the two are", async () => {
+  const { holdDrawn } = await import("../components/wiki-redraw.ts");
+  let seed = 7;
+  const pick = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+  const some = (deep: number): string =>
+    Array.from({ length: pick(5) }, () => {
+      const tag = ["b", "i", "p"][pick(3)]!;
+      return `<${tag}${pick(2) ? ` class="c${pick(2)}"` : ""}${pick(3) ? "" : ` title="${pick(3)}"`}>${deep ? some(deep - 1) : ""}${pick(2) ? `t${pick(4)}` : ""}</${tag}>`;
+    }).join("");
+  const root = document.getElementById("articleWrap")!;
+  for (let i = 0; i < 400; i++) {
+    root.innerHTML = some(3);
+    const again = holdDrawn(root);
+    const now = drawnFrom(some(3));
+    const holder = document.createElement("div");
+    holder.append(now.cloneNode(true));
+    again(now);
+    expect(root.innerHTML.replace(/ (class|title)="[^"]*"/g, "")).toBe(holder.innerHTML.replace(/ (class|title)="[^"]*"/g, ""));
+    expect([...root.querySelectorAll("*")].map((el) => [el.className, el.getAttribute("title")])).toEqual([...holder.querySelectorAll("*")].map((el) => [el.className, el.getAttribute("title")]));
+  }
+});

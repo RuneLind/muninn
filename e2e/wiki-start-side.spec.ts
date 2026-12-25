@@ -10,7 +10,7 @@
  *
  * The wiki is invented. No model is called; no quiz answer is written.
  */
-import { expect, test, type Page, type Route } from "@playwright/test";
+import { expect, test, type Browser, type Page, type Route } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -73,7 +73,7 @@ test.beforeAll(async () => {
   const long = Array.from({ length: 40 }, (_, i) => `- Punkt ${i + 1} om ovnen.`).join("\n");
   await book("Del 1.md", "series: ovnene\nseries_label: Ovnene", "Første del. Se [[Del 2]].");
   await book("Del 2.md", "series: ovnene", `Andre del.\n\n<Fold title="Mer om steinen">\n\nSteinen er varm.\n\n</Fold>\n\n${long}`);
-  await book("Plan.md", "title: Ny ovn\nplan_status: in-progress\njira: BAK-1", "Planen. Se BAK-1.");
+  await book("Plan.md", "title: Ny ovn\nplan_status: in-flight\njira: BAK-1", "Planen. Se BAK-1.");
   await book("Gammel.md", "signal: none\nsuperseded_by: Plan", "Den gamle planen.");
   await book("Rekke.md", "", '<PageChain title="Rekken">\n\n- [[Plan]]\n- [[Del 1]]\n\n</PageChain>\n\nSe [[Bakekurs]].');
   await put("wiki/.work-map.json", JSON.stringify({
@@ -359,7 +359,7 @@ test.describe("somebody in the group fag", () => {
   });
 
   /** The list as a wiki with a tracker, labels, projects, a session ledger and a shared copy has it. */
-  const richList = async (page: Page, held: Promise<void>) => {
+  const richList = async (page: Page, held: Promise<void>, lang?: "en", over: Record<string, unknown> = {}) => {
     await page.route("**/api/wiki/pages?*", async (route) => {
       await held;
       const res = await route.fetch();
@@ -367,6 +367,8 @@ test.describe("somebody in the group fag", () => {
       const on = day(2);
       for (const p of body.pages) if (String(p.relPath).startsWith("bok/")) Object.assign(p, { worked: on, workedIds: ["s1"] });
       Object.assign(body.pages.find((p) => p.relPath === "bok/Plan.md")!, { project: "plan" });
+      // Known to the list alone, and its reason to the page's own answer alone.
+      Object.assign(body.pages.find((p) => p.relPath === "concepts/Bakekurs.html")!, { worked: on, workedIds: ["s1"], culled: true });
       Object.assign(body, {
         folderLabels: { bok: "Kokebok", concepts: "Begreper" },
         typeMap: { bok: "note", concepts: "idea" },
@@ -377,25 +379,34 @@ test.describe("somebody in the group fag", () => {
         cullLabels: { marker: "utgått", toggle: "Vis utgåtte" },
         workedCoverage: { matched: 5, total: body.pages.length, returned: 5, asOfMs: Date.now() },
         fellesPublish: { bin: "/invented/publish", bucket: "invented" },
+        ...(lang ? { language: lang } : {}),
+        ...over,
       });
       await route.fulfill({ response: res, json: body });
     });
     await page.route("**/api/wiki/page?*", async (route) => {
       const res = await route.fetch();
-      const body = (await res.json()) as { meta: Record<string, unknown> };
+      const body = (await res.json()) as { meta?: Record<string, unknown>; reader?: Record<string, unknown> };
+      if (!body.meta) return route.fulfill({ response: res, json: body });
+      if (lang) Object.assign(body.reader ?? {}, { language: lang });
       if (body.meta.relPath === "bok/Plan.md") body.meta.project = "plan";
+      // An issue the page's area works on, whose key is also the name of a page.
+      if (body.meta.relPath === "concepts/Rugbrød.md") Object.assign(body, { areas: { workWiki: "verkstedet", efforts: [], issues: [{ key: "SURDEIG", summary: "Mer deig", status: "Åpen" }], jiraBrowseUrl: null } });
+      if (body.meta.relPath === "concepts/Bakekurs.html") Object.assign(body.meta, { culled: true, cullReason: "Kurset er slutt", supersededBy: "bok/Plan.md" });
       // As a page whose name is on more pages is called: the folder's label is not said twice in the trail.
       if (body.meta.relPath === "bok/Del 1.md") body.meta.displayTitle = "Kokebok/Del 1";
       await route.fulfill({ response: res, json: body });
     });
   };
-  /** Opens a page of the wiki from the panel, as its own links do. */
-  const openRel = async (page: Page, relPath: string) => {
-    await page.locator('#wikiStartSide [data-side="notes"] a[data-relpath]').first().evaluate((a, rel) => {
+  /** Presses a link to a page of the wiki in the panel, as its own links are. */
+  const clickRel = (page: Page, relPath: string) =>
+    page.locator('#wikiStartSide [data-side="notes"] a[data-relpath]').first().evaluate((a, rel) => {
       a.setAttribute("data-relpath", rel);
       a.setAttribute("href", `${location.pathname}${location.search}&relPath=${encodeURIComponent(rel)}`);
       (a as HTMLElement).click();
     }, relPath);
+  const openRel = async (page: Page, relPath: string) => {
+    await clickRel(page, relPath);
     await expect.poll(() => new URL(page.url()).searchParams.get("relPath")).toBe(relPath);
     await expect(page.locator("#wikiSimilar, .wiki-explainer-frame")).not.toHaveCount(0);
   };
@@ -417,7 +428,8 @@ test.describe("somebody in the group fag", () => {
         await page.unrouteAll({ behavior: "ignoreErrors" });
         let send!: () => void;
         const held = new Promise<void>((r) => (send = r));
-        await richList(page, held);
+        // With no work map, whose answer draws the card and the path of pages again by itself.
+        await richList(page, held, undefined, rel === "bok/Rekke.md" ? { workMap: undefined } : {});
         await page.route("**/api/wiki/similar?*", (route) => route.fulfill({ json: { similar: [{ name: "Rugbrød", title: "Rugbrød", relPath: "concepts/Rugbrød.md", type: "concept", relevance: 1 }] } }));
         // This page as on an instance with the wiki's tools, where the head also has the Stale check's place.
         if (rel === "bok/Plan.md") await page.route((url) => url.pathname === "/wiki", async (route) => {
@@ -438,6 +450,280 @@ test.describe("somebody in the group fag", () => {
       expect(seen[1]).toEqual(seen[0]!);
     });
   }
+
+  // The table: whatever is opened, and whenever the list comes, what stands is what a list on time gives.
+  type When = "on time" | "late" | "between the click and the answer" | "after a failed try";
+  interface Case { address?: string; click?: string; width?: number; lang?: "en"; act?: (page: Page) => Promise<void>; from?: string }
+  /** One reader in a browser of their own: what stands when the list has come, and again when it has been read once more. */
+  const standsAfter = async (browser: Browser, when: When, { address, click, width = 1280, lang, act, from = "" }: Case) => {
+    const context = await browser.newContext({ viewport: { width, height: 900 } });
+    try {
+      const page = await context.newPage();
+      let asked = 0;
+      page.on("request", () => void asked++);
+      page.on("requestfinished", () => void asked--);
+      page.on("requestfailed", () => void asked--);
+      const stands = () =>
+        page.evaluate(() => {
+          const html = (id: string) => document.getElementById(id)!.outerHTML.replace(/></g, ">\n<").split("\n");
+          const bar = document.getElementById("wikiBreadcrumb")!;
+          return [location.pathname + location.search + location.hash, document.querySelector(".wiki-layout")!.className, ...(bar.style.display === "none" ? [] : html("wikiBreadcrumb")), ...html("articleWrap"), ...html("connBody"), ...html("wikiList"), ...html("wikiCount")];
+        });
+      /** Nothing is on its way but what the test holds back, and nothing moves. */
+      const still = async (held = 0) => {
+        let last = "";
+        await expect(async () => {
+          const now = JSON.stringify(await stands());
+          const same = now === last && asked === held;
+          last = now;
+          expect(same).toBe(true);
+        }).toPass({ intervals: [120], timeout: 15_000 });
+        return stands();
+      };
+      if (address !== undefined) {
+        // The step after the first page is the address: Forward opens it in the page that waits for its list.
+        await page.goto(first(PORT) + from);
+        await expect(page.locator("#wikiStartSide")).toContainText("Ny side");
+        await page.evaluate((to) => (history.pushState({}, "", to), history.back()), first(PORT) + address);
+        await expect.poll(() => page.url()).toBe(first(PORT) + from);
+      }
+      let sendList!: () => void, sendPage!: () => void;
+      const list = new Promise<void>((r) => (sendList = r));
+      const answer = new Promise<void>((r) => (sendPage = r));
+      await richList(page, list, lang);
+      if (when === "after a failed try") await page.route("**/api/wiki/pages?*", (route) => route.fulfill({ status: 500, json: { error: "no" } }), { times: 1 });
+      if (when === "between the click and the answer") await page.route("**/api/wiki/page?*", async (route) => (await answer, route.fallback()));
+      if (lang) await page.route((url) => url.pathname === "/wiki", async (route) => {
+        const res = await route.fetch();
+        await route.fulfill({ response: res, body: (await res.text()).replace('__WIKI_LANGUAGE__ = "no"', '__WIKI_LANGUAGE__ = "en"') });
+      });
+      if (when === "on time") sendList();
+      await (address === undefined ? page.goto(first(PORT) + from) : page.reload());
+      const side = page.locator("#wikiStartSide");
+      await expect(side).toContainText(when === "on time" ? "Rugbrød" : lang ? "9 notes" : "9 merknader");
+      if (when === "on time") await expect(page.locator("#wikiList .wiki-quiz-rail-link")).toHaveCount(1);
+      if (address !== undefined) await page.goForward();
+      if (click !== undefined) await clickRel(page, click);
+      await act?.(page);
+      if (when === "after a failed try") {
+        await still();
+        sendList();
+        await comeBack(page);
+      } else if (when !== "on time") {
+        const more = when === "late" ? 0 : 1;
+        await expect.poll(() => asked).toBe(1 + more);
+        await still(1 + more);
+        sendList();
+      }
+      await expect(page.locator("#wikiList .wiki-quiz-rail-link")).toHaveCount(1);
+      if (when === "between the click and the answer") {
+        await still(1);
+        sendPage();
+      }
+      const seen = [await still()];
+      await comeBack(page);
+      await page.waitForTimeout(100);
+      seen.push(await still());
+      return seen;
+    } finally {
+      await context.close();
+    }
+  };
+  const sameAsOnTime = async (browser: Browser, whens: When[], c: Case) => {
+    // By Forward to an issue's graph the list beside it keeps the first page's mark, as on any wiki; drawn new, it has none.
+    const unmarked = (seen: string[][]) => (c.address?.includes("issue=") ? seen.map((lines) => lines.map((l) => l.replace(/(wiki-area-card all) sel(".*) aria-current="page"/, "$1$2"))) : seen);
+    const onTime = unmarked(await standsAfter(browser, "on time", c));
+    for (const when of whens) expect.soft(unmarked(await standsAfter(browser, when, c)), when).toEqual(onTime);
+    return onTime[0]!.join("\n");
+  };
+
+  // Opened from the panel. The widths: the bar measures what it has room for.
+  for (const [click, width, lang, whens] of [
+    ["concepts/Rugbrød.md", 1280, undefined, ["late", "between the click and the answer", "after a failed try"]],
+    ["concepts/Rugbrød.md", 1000, "en", ["late"]],
+    ["concepts/Rugbrød.md", 700, undefined, ["late"]],
+    ["bok/Del 2.md", 1000, undefined, ["late"]],
+    ["bok/Plan.md", 1280, "en", ["late", "between the click and the answer"]],
+    ["concepts/Bakekurs.html", 1280, undefined, ["late", "between the click and the answer", "after a failed try"]],
+    ["concepts/Borte.md", 1280, undefined, ["late", "between the click and the answer", "after a failed try"]],
+  ] as [string, number, "en" | undefined, When[]][]) {
+    test(`the table: ${click} from the panel, ${width} px${lang ? ", in English" : ""}`, async ({ browser }) => {
+      const onTime = await sameAsOnTime(browser, whens, { click, width, lang });
+      if (click.endsWith(".html")) expect(onTime.split("wiki-explainer-frame").length).toBe(2);
+      if (click.endsWith(".html")) expect(onTime).toContain("Kurset er slutt");
+      if (click.includes("Rugbrød")) expect(onTime).toMatch(/data-area-issue="SURDEIG">\n?<span>\n?<a /);
+      if (click.includes("Borte")) expect(onTime).toContain("wiki-empty-state");
+    });
+  }
+
+  // By Forward, while the list is on its way.
+  for (const [address, holds, lang] of [
+    ["", 'id="wikiStartBox"'],
+    ["&view=timeline", 'wiki-tab active" data-tab="timeline"'],
+    ["&relPath=bok%2FPlan.md", "wikiGraphToggle"],
+    ["&relPath=bok%2FPlan.md&display=graph", 'id="wikiGraph"'],
+    ["&relPath=concepts%2FBakekurs.html", "wiki-explainer-frame"],
+    ["&relPath=concepts%2FBorte.md", "wiki-empty-state"],
+    ["&page=Surdeig", "Surdeig"],
+    ["&page=Bakekurs", "wiki-explainer-frame"],
+    ["&quiz=1", "wikiQuizPage"],
+    ["&quiz=1", "wikiQuizPage", "en"],
+    ["&quiz=overview", 'data-quiz-ov-state="ok"'],
+    ["&area=broed", "wikiAreaPage"],
+    ["&area=borte", "wikiAreaPage"],
+    ["&effort=ovn", "wikiEffortPage"],
+    ["&display=graph&issue=jira%3ABAK-1", "BAK-1"],
+    ["&project=plan&jira=BAK-1", "project=plan"],
+    ["&project=borte", 'id="wikiStartBox"'],
+    ["&relPath=bok%2FPlan.md&project=plan", "project=plan"],
+  ] as [string, string, "en"?][]) {
+    test(`the table: the address ${address || "of the first page"}${lang ? ", in English" : ""}`, async ({ browser }) => {
+      expect(await sameAsOnTime(browser, ["late", "after a failed try"], { address, lang })).toContain(holds);
+    });
+  }
+
+  test("the table: a page from a first page that is narrowed to a project keeps the project in its address", async ({ browser }) => {
+    expect(await sameAsOnTime(browser, ["late"], { from: "&project=plan&lens=overview", click: "bok/Plan.md" })).toContain("project=plan");
+  });
+
+  test("the table: a page that is gone, opened from a page, leaves that page's bar as the list has it", async ({ browser }) => {
+    const act = async (page: Page) => {
+      await expect(page.locator("#wikiSimilar")).toHaveCount(1);
+      await page.locator("#articleWrap .wiki-article a[data-relpath]").first().evaluate((a) => (a.setAttribute("data-relpath", "bok/Borte.md"), (a as HTMLElement).click()));
+      await expect(page.locator("#articleWrap .wiki-empty-state")).toBeVisible();
+    };
+    expect(await sameAsOnTime(browser, ["late"], { click: "bok/Del 1.md", act })).toContain("Connections unavailable");
+  });
+
+  test("a wiki with no panel is as it was before there was one: what stands before the list, and what the list then does", async ({ page }) => {
+    await page.route((url) => url.pathname === "/wiki", async (route) => {
+      const res = await route.fetch();
+      await route.fulfill({ response: res, body: (await res.text()).replace(/(__WIKI_(?:START|LANGUAGE|START_SIDE)__ = ).*;/g, "$1null;") });
+    });
+    // The steps after the first page: a page, and the quiz.
+    await page.goto(first(PORT));
+    await expect(page.locator("#wikiList .wiki-quiz-rail-link")).toHaveCount(1);
+    await expect(page.locator("#wikiStartSide")).toHaveCount(0);
+    await page.evaluate((to) => {
+      for (const more of ["&relPath=bok%2FDel%202.md", "&quiz=1"]) history.pushState({}, "", to + more);
+      history.go(-2);
+    }, first(PORT));
+    await expect.poll(() => page.url()).toBe(first(PORT));
+    let send!: () => void;
+    await richList(page, new Promise<void>((r) => (send = r)));
+    await page.reload();
+    await page.goForward();
+    await expect(page.locator("#wikiSimilar")).toHaveCount(1);
+    await page.locator("#articleWrap details.fold > summary").focus();
+    await page.goForward();
+    // In English until the list says the wiki's language, and then drawn again in it.
+    await expect(page.locator("#wikiQuizPage")).toContainText("Check the key");
+    send();
+    await expect(page.locator("#wikiQuizPage [data-quiz-mode]")).toHaveText(["Kontroller fasiten", /^Øv/, "Oversikt"]);
+    await page.locator('[data-quiz-mode="oversikt"]').click();
+    await expect(page.locator('[data-quiz-ov-state="ok"]')).toBeVisible();
+    expect(new URL(page.url()).searchParams.get("quiz")).toBe("1");
+    // The full page the quiz turned on stands on the first page too.
+    await page.goBack();
+    await expect(page.locator(".wiki-series-strip")).toHaveCount(1);
+    await page.goBack();
+    await expect(page.locator("#articleWrap .wiki-start")).toHaveCount(1);
+    await expect(focusMode(page)).toHaveCount(1);
+  });
+
+  test("a wiki with no panel: a page opened by Forward before the list gets the list beside it, and nothing in it is drawn again", async ({ page }) => {
+    await page.route((url) => url.pathname === "/wiki", async (route) => {
+      const res = await route.fetch();
+      await route.fulfill({ response: res, body: (await res.text()).replace(/(__WIKI_(?:START|LANGUAGE|START_SIDE)__ = ).*;/g, "$1null;") });
+    });
+    await page.goto(first(PORT));
+    await expect(page.locator("#wikiList .wiki-quiz-rail-link")).toHaveCount(1);
+    await page.evaluate((to) => (history.pushState({}, "", to), history.back()), `${first(PORT)}&relPath=bok%2FDel%202.md`);
+    await expect.poll(() => page.url()).toBe(first(PORT));
+    let send!: () => void;
+    await page.route("**/api/wiki/pages?*", async (route) => (await new Promise<void>((r) => (send = r)), route.continue()));
+    await page.reload();
+    await page.goForward();
+    await expect(page.locator("#wikiSimilar")).toHaveCount(1);
+    const now = () => page.evaluate(() => [document.getElementById("wikiBreadcrumb")!.outerHTML, document.querySelector(".wiki-article-head")!.outerHTML]);
+    const before = await now();
+    send();
+    // As main has it: the listing waits until the reader leaves the page.
+    await page.waitForTimeout(400);
+    expect(await now()).toEqual(before);
+    await page.goBack();
+    await expect(page.locator("#wikiList .wiki-quiz-rail-link")).toHaveCount(1);
+  });
+
+  for (const [width, box] of [[1280, "#connBody"], [390, "#articleWrap"]] as const) {
+    test(`the table: the reader has scrolled down in the panel, ${width} px: what they read and the focus stay when the list comes`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 420 });
+      let send!: () => void;
+      await richList(page, new Promise<void>((r) => (send = r)));
+      await page.goto(first(PORT));
+      const topic = page.locator('#wikiStartSide [data-side="notes"] details').first();
+      await topic.locator("summary").click();
+      await topic.locator("summary").focus();
+      await page.locator(box).evaluate((el) => (el.scrollTop = 90));
+      const now = () => topic.evaluate((el, sel) => ({ at: Math.round(el.getBoundingClientRect().top), open: (el as HTMLDetailsElement).open, focus: el.contains(document.activeElement), scrolled: document.querySelector(sel)!.scrollTop > 0 }), box);
+      const before = await now();
+      expect(before).toMatchObject({ open: true, focus: true, scrolled: true });
+      send();
+      await drawnInFull(page);
+      await page.waitForLoadState("networkidle");
+      const { at, ...rest } = await now();
+      expect(rest).toMatchObject({ open: true, focus: true, scrolled: true });
+      // The first page's own style is a few pixels off the loading line's.
+      expect(Math.abs(at - before.at)).toBeLessThan(10);
+    });
+  }
+
+  test("the table: scrolled a little at 390 px, with the panel low in the window: the areas that come late move nothing", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 500 });
+    let send!: () => void;
+    const held = new Promise<void>((r) => (send = r));
+    await page.route("**/api/wiki/areas*", async (route) => (await held, route.continue()));
+    await page.goto(first(PORT));
+    const wrap = page.locator("#articleWrap");
+    await expect(page.locator("#articleWrap #wikiStartSide")).toContainText("Ny side");
+    await wrap.evaluate((el) => (el.scrollTop = 12));
+    const low = () => page.evaluate(() => document.getElementById("wikiStartSide")!.getBoundingClientRect().top);
+    expect(await low()).toBeGreaterThan(300);
+    const before = await low();
+    send();
+    await expect.poll(low).toBeGreaterThan(before);
+    expect(await wrap.evaluate((el) => el.scrollTop)).toBe(12);
+  });
+
+  test("the table: links that could not be fetched are not put back by the list from the visit before", async ({ page }) => {
+    let send!: () => void;
+    await richList(page, new Promise<void>((r) => (send = r)));
+    await page.goto(first(PORT));
+    await openRel(page, "concepts/Bakekurs.html");
+    await expect(page.locator("#wikiSimilar")).toHaveCount(1);
+    await page.goBack();
+    await expect(panel(page)).toBeVisible();
+    // The first answer says it is an explainer; the second, for its links, fails.
+    let n = 0;
+    await page.route("**/api/wiki/page?*", (route) => (++n === 2 ? route.abort() : route.fallback()));
+    await clickRel(page, "concepts/Bakekurs.html");
+    const pane = page.locator("#connBody");
+    await expect(pane).toHaveText("Connections unavailable.");
+    send();
+    await expect(page.locator("#wikiList .wiki-quiz-rail-link")).toHaveCount(1);
+    await expect(pane).toHaveText("Connections unavailable.");
+  });
+
+  test("the table: while a page from the panel is still on its way, the first page stands in full once the list has come", async ({ page }) => {
+    let send!: () => void;
+    await richList(page, new Promise<void>((r) => (send = r)));
+    await page.route("**/api/wiki/page?*", () => {});
+    await page.goto(first(PORT));
+    await expect(page.locator("#wikiStartSide")).toContainText("9 merknader");
+    await clickRel(page, "bok/Plan.md");
+    send();
+    await drawnInFull(page);
+  });
 
   for (const how of ["comes late", "fails, and comes at a later try"]) {
     test(`the page list ${how} under an open page: the place, the fold, the marked text and the focus stand, and the page gets its series once`, async ({ page }) => {

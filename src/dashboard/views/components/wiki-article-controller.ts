@@ -1072,7 +1072,8 @@ export function repaintFromFirstListing(): void {
   if (provShown?.relPath === rel && document.querySelector(".wiki-prov-strip:not(.wiki-prov-pending, .wiki-prov-unavailable)")) {
     placeProvStrip(provStripHtml(provShown.provenance, deps.jiraKeys(), {}, railLanguage()));
   }
-  if (connData?.meta?.relPath !== rel) return;
+  // Not over «Connections unavailable.»: what is held is then an earlier visit's.
+  if (connData?.meta?.relPath !== rel || document.querySelector("#connBody #wikiSimilar") === null) return;
   document.getElementById("connBody")!.innerHTML = connectionsHtml(connData);
   const similar = similarMemo.get(rel);
   if (similar) renderSimilarInto(rel, similar);

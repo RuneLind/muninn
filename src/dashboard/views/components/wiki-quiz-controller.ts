@@ -17,6 +17,7 @@ import { urlWithJira, urlWithProject, type WikiFilters } from "./wiki-filter.ts"
 import { localStore } from "./wiki-local-store.ts";
 import { closeRailPanel, enterFocusMode } from "./wiki-pane-toggle.ts";
 import { enterView, viewIsLive } from "./wiki-pane-view.ts";
+import { hasStartSide } from "./wiki-start-side.ts";
 import { railLanguage } from "./wiki-rail-lens.ts";
 import {
   kontrollOffered,
@@ -283,8 +284,8 @@ let groupOpen: Record<string, boolean> = {};
 
 /** From each listing: does this wiki have a quiz bank? */
 export function setQuizListing(on: boolean): void {
-  // Not on the first listing: the first page's panel can open the quiz before it.
-  if (listing.wiki && listing.wiki !== deps.WIKI()) {
+  // Not on the first listing where the first page's panel can open the quiz before it.
+  if (listing.wiki !== deps.WIKI() && (listing.wiki || !hasStartSide())) {
     fetched = null;
     mode = null;
     at = 0;
@@ -321,11 +322,12 @@ export function quizOverviewHref(): string {
 }
 const overviewInUrl = () => new URLSearchParams(location.search).get(QUIZ_PARAM) === OVERVIEW_VALUE;
 
-/** Enter or leave «Oversikt»; the address follows with no new step for Back. One
- *  that is not the quiz's belongs to a page on its way, and stays. */
+/** Enter or leave «Oversikt»; on a wiki whose first page links to it the address
+ *  follows, with no new step for Back. One that is not the quiz's belongs to a
+ *  page on its way, and stays. */
 function setOverview(on: boolean): void {
   overviewOn = on;
-  if (quizFromUrl(new URLSearchParams(location.search)) && overviewInUrl() !== on) {
+  if (hasStartSide() && quizFromUrl(new URLSearchParams(location.search)) && overviewInUrl() !== on) {
     history.replaceState(history.state, "", on ? quizOverviewHref() : quizHref());
   }
 }
@@ -718,7 +720,7 @@ export function renderQuiz(): void {
   if (entering) enterFocusMode();
   // P8: back on Oversikt from another view: fetched afresh, as on entering the tab.
   const wasOn = overviewOn;
-  overviewOn = overviewInUrl();
+  if (hasStartSide()) overviewOn = overviewInUrl();
   if (overviewOn && (entering || !wasOn)) fetchOverview(deps.WIKI());
   const conn = document.getElementById("connBody");
   if (conn) conn.innerHTML = "";
