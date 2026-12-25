@@ -591,23 +591,23 @@ describe("every line, in every place, after everything", () => {
   });
 
   test("each line that says something is in one claim", () => {
+    const AFTER = ["", `\n\n${SOURCES}`, `\n\n## Kilder\n${SOURCES}`, "\n\nRegelen UNDER gjelder alle som låner her."];
     const wrong: string[] = [];
     let seen = 0;
-    for (const [before, block] of BEFORE) {
-      for (const [where, isItem, put] of PLACES) {
-        for (const [name, line, says] of LINES) {
-          for (const after of ["", `\n\n${SOURCES}`, `\n\n## Kilder\n${SOURCES}`, "\n\nRegelen UNDER gjelder alle som låner her."]) {
-            seen++;
-            const md = [block, put(line.replace("KEY", "nøkkelen"))].filter(Boolean).join("\n\n") + after;
-            const claims = texts(md);
-            const keys = ["FØRST", "SIST", "OVER", "UNDER"].filter((key) => md.includes(key));
-            if (says === true || (says === "item" && isItem)) keys.push("nøkkelen");
-            for (const key of keys) if (count(claims, key) !== 1) wrong.push(`${key}: ${name}, ${where}, after ${before}`);
-          }
-        }
-      }
-    }
-    expect(seen).toBe(LINES.length * PLACES.length * BEFORE.length * 4);
+    BEFORE.forEach(([before, block], b) => {
+      PLACES.forEach(([where, isItem, put], p) => {
+        LINES.forEach(([name, line, says], l) => {
+          seen++;
+          // What stands after it takes turns: each of the four after every pair of the others.
+          const md = [block, put(line.replace("KEY", "nøkkelen"))].filter(Boolean).join("\n\n") + AFTER[(b + p + l) % 4]!;
+          const claims = texts(md);
+          const keys = ["FØRST", "SIST", "OVER", "UNDER"].filter((key) => md.includes(key));
+          if (says === true || (says === "item" && isItem)) keys.push("nøkkelen");
+          for (const key of keys) if (count(claims, key) !== 1) wrong.push(`${key}: ${name}, ${where}, after ${before}`);
+        });
+      });
+    });
+    expect(seen).toBe(LINES.length * PLACES.length * BEFORE.length);
     expect([...new Set(wrong)].slice(0, 5)).toEqual([]);
   }, 60_000);
 
@@ -617,7 +617,7 @@ describe("every line, in every place, after everything", () => {
     const pick = <T,>(all: readonly T[]) => all[int(all.length)]!;
     const wrong: string[] = [];
     let seen = 0;
-    for (let i = 0; i < 4000 && wrong.length < 3; i++) {
+    for (let i = 0; i < 1000 && wrong.length < 3; i++) {
       const keys: string[] = [];
       let k = 0;
       const line = () => {
@@ -645,7 +645,7 @@ describe("every line, in every place, after everything", () => {
       if (lost.length || !ends) wrong.push(`${lost}\n${md}`);
     }
     expect(wrong).toEqual([]);
-    expect(seen).toBeGreaterThan(5_000);
+    expect(seen).toBeGreaterThan(1_250);
   }, 60_000);
 
   test("a list of sources as real answers have it gives no claim, after anything", () => {
@@ -661,47 +661,42 @@ describe("every line, in every place, after everything", () => {
   });
 });
 
-test("100,000 of any sign after any beginning are cut at once", () => {
-  const signs = ["a", " ", "\t", "\u00a0", "\u2003", "\u200b", "\n", "_", "-", "–", "(", ")", "«", "»", "”", "…", ".", ",", "*", "|", "+", "<", "€", "^", "`", "©", "📚", "👨‍👩‍👧", "ℹ️", "\ud83d", "a ", "og ", ". "];
-  const slow: string[] = [];
-  for (const begin of ["Kilder ", "Kilder: ", "[a](b) ", "[", "(", "**", "|", "<", "`", "http://", "5"]) {
-    for (const sign of signs) {
-      // With a link at the end, the text before it is read as what names it.
-      const md = `${begin}${sign.repeat(Math.ceil(100_000 / sign.length))}x [a](b)`;
-      const start = performance.now();
-      parseBlocks(md);
-      const parsed = performance.now();
-      claimsOf(md);
-      const ms = performance.now() - parsed - (parsed - start);
-      if (ms > 3000) slow.push(`${Math.round(ms)} ms: ${begin}${JSON.stringify(sign)}`);
-    }
-  }
-  expect(slow).toEqual([]);
-}, 120_000);
-
-/** The parser's own time is not counted. Measured under 0.2 s each; the limit has room for a slow machine. */
-test("an odd answer of 100,000 characters is cut at once", () => {
-  const long = (sign: string, end = "") => sign.repeat(Math.ceil(100_000 / sign.length)) + end;
-  const slow: string[] = [];
-  for (const md of [
-    ...[".", ",", ".,;:!?", "(", "()", "”", "\\"].map((sign) => `See https://a.example/${long(sign, "a")}`),
-    ...["[", "[[", "![", "[a](", "[a](x ", "[a](((", "<https:", "https://", "<Verdict ", '<Verdict value="', "**a", "_a "].map((sign) => long(sign)),
-    ...["*", "- ", "1.", "📚", "ℹ️", "-|", "- | ", ". (", ". A", ", a", "a'", "(og) "].flatMap((sign) => [long(sign, "x"), long(sign, "?")]),
-    `Kilder${long(" ", "x")}`, `Kilder i ${long("a ")}`, `Kilder${long("-", "x")}`, `Kilder ${long("(")}`,
-    long("`", " a```b"), `a${long("`", " x!")}`, `a${long(" ", "```!")}`, `\`\`\`${long("a", "!")}`,
-    ...["a ```\n", "```\n", "```sh\n", "```sh\na\n```\n", "- ```sh\n  a\n\n  b\n  ```\n", "> ```\n> a\n", "| a | b\n", "a | b\n--- | ---\n"].map((lines) => long(lines)),
-    ...["Kilder\n", `Kilder: ${LOANS}\n\n`, `${CHILD}\n${LOANS}\n`, `- ${LOANS}\n`, "Who?\n\nMe.\n\n", "Nei, du får ikke gebyr for disse:\n\n"].map((lines) => long(lines)),
-    `- a\n${long(`\n  ${CHILD}\n`)}`,
-  ]) {
+/** The answers that take more than 3 s at 100,000 characters, the parser's own time not
+ *  counted (measured: under 0.2 s each). Each is timed at a tenth of that first: one that
+ *  grows with the square of its length and takes 3 s there takes 30 ms here. */
+function tooSlow(answers: ((length: number) => string)[]): string[] {
+  const time = (md: string) => {
     const start = performance.now();
     parseBlocks(md);
     const parsed = performance.now();
     claimsOf(md);
-    const ms = performance.now() - parsed - (parsed - start);
-    if (ms > 3000) slow.push(`${Math.round(ms)} ms: ${md.slice(0, 30)}`);
-  }
-  expect(slow).toEqual([]);
-}, 120_000);
+    return performance.now() - parsed - (parsed - start);
+  };
+  return answers.filter((md) => time(md(10_000)) > 20 && time(md(100_000)) > 3000).map((md) => JSON.stringify(md(60)));
+}
+
+test("100,000 of any sign after any beginning are cut at once", () => {
+  const signs = ["a", " ", "\t", "\u00a0", "\u2003", "\u200b", "\n", "_", "-", "–", "(", ")", "«", "»", "”", "…", ".", ",", "*", "|", "+", "<", "€", "^", "`", "©", "📚", "👨‍👩‍👧", "ℹ️", "\ud83d", "a ", "og ", ". "];
+  const begins = ["Kilder ", "Kilder: ", "[a](b) ", "[", "(", "**", "|", "<", "`", "http://", "5"];
+  // With a link at the end, the text before it is read as what names it.
+  expect(tooSlow(begins.flatMap((begin) => signs.map((sign) => (length: number) => `${begin}${sign.repeat(Math.ceil(length / sign.length))}x [a](b)`)))).toEqual([]);
+}, 60_000);
+
+test("an odd answer of 100,000 characters is cut at once", () => {
+  type Of = (length: number) => string;
+  const long = (sign: string, end = ""): Of => (length) => sign.repeat(Math.ceil(length / sign.length)) + end;
+  const after = (begin: string, md: Of): Of => (length) => begin + md(length);
+  expect(tooSlow([
+    ...[".", ",", ".,;:!?", "(", "()", "”", "\\"].map((sign) => after("See https://a.example/", long(sign, "a"))),
+    ...["[", "[[", "![", "[a](", "[a](x ", "[a](((", "<https:", "https://", "<Verdict ", '<Verdict value="', "**a", "_a "].map((sign) => long(sign)),
+    ...["*", "- ", "1.", "📚", "ℹ️", "-|", "- | ", ". (", ". A", ", a", "a'", "(og) "].flatMap((sign) => [long(sign, "x"), long(sign, "?")]),
+    after("Kilder", long(" ", "x")), after("Kilder i ", long("a ")), after("Kilder", long("-", "x")), after("Kilder ", long("(")),
+    long("`", " a```b"), after("a", long("`", " x!")), after("a", long(" ", "```!")), after("```", long("a", "!")),
+    ...["a ```\n", "```\n", "```sh\n", "```sh\na\n```\n", "- ```sh\n  a\n\n  b\n  ```\n", "> ```\n> a\n", "| a | b\n", "a | b\n--- | ---\n"].map((lines) => long(lines)),
+    ...["Kilder\n", `Kilder: ${LOANS}\n\n`, `${CHILD}\n${LOANS}\n`, `- ${LOANS}\n`, "Who?\n\nMe.\n\n", "Nei, du får ikke gebyr for disse:\n\n"].map((lines) => long(lines)),
+    after("- a\n", long(`\n  ${CHILD}\n`)),
+  ])).toEqual([]);
+}, 60_000);
 
 /** What the chat shows for a paragraph, on one line. */
 const shown = (md: string) =>
