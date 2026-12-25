@@ -197,10 +197,14 @@ export function choices(pick: Pick): Part[] {
   return [pick.a, pick.b].map(bare).flatMap((p) => (p.kind === "pick" ? choices(p) : [p]));
 }
 
+/** One number, but for the noise of binary fractions. */
+export const alike = (a: number, b: number): boolean => Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(a), Math.abs(b));
+
 /** The one the choice falls on with `rows`: its place in {@link choices}. Of two alike, the first. */
 export function chosen(pick: Pick, rows: readonly number[]): number {
   const [a, b] = [bare(pick.a), bare(pick.b)];
-  const second = pick.higher ? valueOf(b, rows) > valueOf(a, rows) : valueOf(b, rows) < valueOf(a, rows);
+  const [x, y] = [valueOf(a, rows), valueOf(b, rows)];
+  const second = !alike(x, y) && pick.higher === y > x;
   const inside = (p: Part) => (p.kind === "pick" ? chosen(p, rows) : 0);
   return second ? (a.kind === "pick" ? choices(a).length : 1) + inside(b) : inside(a);
 }

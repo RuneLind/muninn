@@ -22,11 +22,14 @@ export const TRY_RULE_MAX = { rows: 30, examples: 12, stops: 401, letters: 200 }
 const VALUE_MAX = 1e12;
 const NUDGE = 0.02;
 /** Room between an example and the rule: half a cent, or half a hundredth of a per cent. */
-const ROOM = 0.005 + 1e-9;
+const ROOM = 0.005;
+const NOISE = 1e-9;
 
-/** What a row's value is measured in. `any`: one of several, until something settles it. */
-type Kind = { units: readonly string[]; percent: boolean };
+/** What a row's value is measured in. `any`: one of several, until something settles it.
+ *  `open`: a number with no unit that can be a percentage, such as a share, or 0. */
+type Kind = { units: readonly string[]; percent: boolean; open?: boolean };
 const PLAIN: Kind = { units: [], percent: false };
+const OPEN: Kind = { ...PLAIN, open: true };
 
 export interface TryRuleRow {
   name: string;
@@ -86,9 +89,10 @@ const UNSEEN = /[\u00AD\u200B\u2060\uFEFF]/g;
 const isBold = (raw: string) => /^(\*\*|__)(?=\S)[^]*\S\1$/.test(raw.trim());
 const shorter = (s: string) => (s.length > 60 ? `${s.slice(0, 60).trimEnd()}…` : s);
 
-/** One value written as a table does, for a fault's sentence. */
-export function showValue(rule: Pick<TryRule, "format">, value: number, unit: string): string {
+/** One value written as a table does, for a fault's sentence, with at least `decimals`. */
+export function showValue(rule: Pick<TryRule, "format">, value: number, unit: string, decimals = 0): string {
   const f = rule.format([value], unit);
+  f.d = Math.max(f.d, decimals);
   return formatNumber(Math.round((unit === "%" ? value * 100 : value) * 10 ** f.d), f);
 }
 
@@ -248,28 +252,47 @@ export function readTryRule(children: readonly Block[], text: (raw: string) => s
 
   // The rule against its examples.
   const scale = (row: number) => (rows[row]!.unit === "%" ? 100 : 1);
-  const wants = exampleNumbers.map((r) => r.flatMap((n, i) => (n && rows[columns[i]!]!.sum ? [{ row: columns[i]!, column: i, value: n.value }] : [])));
+  const wants = exampleNumbers.map((r) =>
+    r.flatMap((n, i) => {
+      const row = columns[i]!;
+      if (!n || !rows[row]!.sum) return [];
+      // Half of the last decimal shown. With none shown the answer is exact, and money is never off by a cent.
+      const decimals = decimalsOf(n);
+      const [half, exact] = [0.5 / 10 ** decimals / (n.unit?.text === "%" ? 100 : 1), ROOM / scale(row)];
+      return [{ row, column: i, value: n.value, decimals, room: decimals === 0 || isMoney(rows[row]!.unit) ? Math.min(half, exact) : half, tight: Math.min(half, exact) }];
+    }),
+  );
+  const near = (a: number, b: number, room: number) => Math.abs(a - b) <= room + NOISE;
+  const given = (e: number) => rowValues(rule, examples[e]!.at, examples[e]!.own);
   const misses = (e: number) => {
-    const got = rowValues(rule, examples[e]!.at, examples[e]!.own);
-    return wants[e]!.filter((w) => !(Math.abs(got[w.row]! - w.value) * scale(w.row) <= ROOM)).map((w) => ({ ...w, got: got[w.row]! }));
+    const got = given(e);
+    return wants[e]!.filter((w) => !near(got[w.row]!, w.value, w.room)).map((w) => ({ ...w, got: got[w.row]! }));
   };
   examples.forEach((e, row) => {
     if (undrawable(rule, e.at, e.own)) return;
     const miss = misses(row)[0];
     if (!miss) return;
-    const [said, got] = [cells[row]![miss.column]!, showValue(rule, miss.got, rows[miss.row]!.unit)];
+    const [said, got] = [cells[row]![miss.column]!, showValue(rule, miss.got, rows[miss.row]!.unit, miss.decimals)];
     inExample(row, `says «${names[miss.row]}» is ${said}, and the rule gives ${got}`, `sier at «${names[miss.row]}» er ${said}, og regelen gir ${got}`);
   });
   // A row that cannot be worked out is told for the whole slider (`workOutRule`).
   if (faults.length || examples.some((e) => undrawable(rule, e.at, e.own))) return faults.length ? { faults } : rule;
 
   // Move each number a little: an example that writes its own value proves nothing about the rule's.
+  // One rounded to a decimal is off already, so there the rule's own answer is what has to change.
+  const before = examples.map((_, e) => {
+    const got = given(e);
+    return wants[e]!.map((w) => (near(got[w.row]!, w.value, w.tight) ? w.value : got[w.row]!));
+  });
   const noticed = (n: WrittenNumber): boolean => {
     const value = n.value;
     const step = value === 0 ? NUDGE * Math.max(1, ...wants.flat().map((w) => Math.abs(w.value))) : NUDGE * value;
     const seen = [value + step, value - step].some((v) => {
       n.value = v;
-      return examples.some((_, e) => misses(e).length > 0);
+      return examples.some((_, e) => {
+        const got = given(e);
+        return wants[e]!.some((w, k) => !near(got[w.row]!, before[e]![k]!, w.tight));
+      });
     });
     n.value = value;
     return seen;
@@ -380,7 +403,10 @@ function kindsOf(rows: TryRuleRow[], slider: { row: number; from: WrittenNumber;
     if (rows[row]!.sum) tell(rows[row]!.sum!.part, unit);
   };
   const like = (row: number, a: Kind, b: Kind, both: readonly Part[]): Kind => {
-    if (a.units.length === 0 && b.units.length === 0) return { units: [], percent: a.percent || b.percent };
+    if (a.units.length === 0 && b.units.length === 0) {
+      if (a.percent !== b.percent && !(a.percent ? b : a).open) fault(row, "puts % and a number with no unit together: 7 % of a sum is written 7 % × the sum, and 1 is written 100 %", "legger sammen % og et tall uten enhet: 7 % av en sum skrives 7 % × summen, og 1 skrives 100 %");
+      return { units: [], percent: a.percent || b.percent, open: a.open && b.open };
+    }
     if (a.units.length === 0 || b.units.length === 0) {
       if (a.percent || b.percent) {
         const u = (a.units.length ? a : b).units[0]!;
@@ -397,13 +423,14 @@ function kindsOf(rows: TryRuleRow[], slider: { row: number; from: WrittenNumber;
     return { units: shared, percent: false };
   };
   const ofPart = (row: number, p: Part): Kind => {
-    if (p.kind === "number") return ofNumber(p.number);
+    if (p.kind === "number") return p.number.value === 0 && !p.number.unit ? OPEN : ofNumber(p.number);
     if (p.kind === "row") return kinds[p.row]!;
     if (p.kind === "brackets") return ofPart(row, p.inner);
     const [a, b] = [ofPart(row, p.a), ofPart(row, p.b)];
     if (p.kind === "pick" || p.sign === "+" || p.sign === "−") return like(row, a, b, [p.a, p.b]);
-    if (p.sign === "/" && a.units.length === 1 && b.units[0] === a.units[0] && b.units.length === 1) return PLAIN;
-    if (a.units.length === 0 && b.units.length === 0) return { units: [], percent: a.percent && b.percent };
+    if (p.sign === "/" && a.units.length === 1 && b.units[0] === a.units[0] && b.units.length === 1) return OPEN;
+    // `2 × 7 %` is a percentage and `7 % × Loaves` is not: only plain numbers multiplied are surely plain.
+    if (a.units.length === 0 && b.units.length === 0) return { units: [], percent: a.percent && b.percent, open: p.sign === "/" || a.percent || b.percent || a.open || b.open };
     return { units: [...new Set([...a.units, ...b.units])], percent: false };
   };
   rows.forEach((r, i) => {

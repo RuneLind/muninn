@@ -6,7 +6,7 @@
 
 import type { Block } from "./markdown-ast.ts";
 import type { QuestionLanguage } from "./question-labels.ts";
-import { choiceIn, choices, chosen, ended, valueOf, withChoice, type Part, type Sum } from "./try-rule-sum.ts";
+import { alike, choiceIn, choices, chosen, ended, valueOf, withChoice, type Part, type Sum } from "./try-rule-sum.ts";
 import { readTryRule, rowValues, showValue, TRY_RULE_MAX, undrawable, type TryRule, type TryRuleExample, type TryRuleFault } from "./try-rule.ts";
 
 /** More changes than this along the slider are no picture. */
@@ -94,20 +94,23 @@ export function workOutRule(children: readonly Block[], text: (raw: string) => s
     const fault = faultOnSlider(rule, stops, own);
     if (fault) return { faults: [fault] };
     const least: Sum["endings"] = sum.endings.filter((e) => e.least);
-    const at = (x: number) => {
+    const partsOf = (rows: number[]) => parts.map((p) => (choice ? ended(withChoice(sum.part, choice, valueOf(p, rows), rows), sum.endings, rows) : rows[rule.answer]!));
+    const deciding = (x: number, rounded: boolean) => {
       const rows = rowValues(rule, x, own);
       const part = choice ? chosen(choice, rows) : 0;
-      return { rows, part, nothing: choice !== null && ended(valueOf(sum.part, rows), least, rows) === 0 };
+      return { rows, part, gives: partsOf(rows), nothing: choice !== null && (rounded ? rows[rule.answer]! : ended(valueOf(sum.part, rows), least, rows)) === 0 };
     };
-    const partsOf = (rows: number[]) => parts.map((p) => (choice ? ended(withChoice(sum.part, choice, valueOf(p, rows), rows), sum.endings, rows) : rows[rule.answer]!));
+    // The rounding makes a stretch of 0 where it does so at a stop. Between stops alone, the border stays where the sum leaves 0.
+    const byRounding = stops.some((x) => deciding(x, true).nothing && !deciding(x, false).nothing);
+    const at = (x: number) => deciding(x, byRounding);
     const found = stops.map(at);
     const fields = fieldsOf(stops, found, at);
     if (!fields) return { faults: [{ en: `changes more than ${FIELDS_MAX} times which part decides, and that is no picture`, no: `skifter mer enn ${FIELDS_MAX} ganger hvilken del som bestemmer, og det blir ingen tegning`, table: rule.tables[0] }] };
     sets.push({
       own,
-      stops: found.map(({ rows }) => ({ rows, answer: rows[rule.answer]!, parts: partsOf(rows) })),
+      stops: found.map(({ rows, gives }) => ({ rows, answer: rows[rule.answer]!, parts: gives })),
       fields,
-      partsAt: (x) => partsOf(at(x).rows),
+      partsAt: (x) => partsOf(rowValues(rule, x, own)),
     });
   }
   return { rule, stops, parts, hasChoice: choice !== null, sets, examples };
@@ -136,8 +139,9 @@ function faultOnSlider(rule: TryRule, stops: readonly number[], own: TryRuleExam
   return null;
 }
 
-type Deciding = { part: number; nothing: boolean };
-const same = (a: Deciding, b: Deciding) => a.part === b.part && a.nothing === b.nothing;
+/** `gives`: what each part would have given. */
+type Deciding = { part: number; nothing: boolean; gives: readonly number[] };
+const same = (a: Pick<Deciding, "part" | "nothing">, b: Pick<Deciding, "part" | "nothing">) => a.part === b.part && a.nothing === b.nothing;
 
 /** The fields along the slider, or null when there are too many. */
 function fieldsOf(stops: readonly number[], found: readonly Deciding[], at: (x: number) => Deciding): Field[] | null {
@@ -148,22 +152,32 @@ function fieldsOf(stops: readonly number[], found: readonly Deciding[], at: (x: 
   if (found.filter((d, i) => i > 0 && !same(d, found[i - 1]!)).length > FIELDS_MAX * 2) return null;
   for (let i = 1; i < stops.length; i++) {
     if (same(found[i]!, found[i - 1]!)) continue;
-    let [a, b] = [stops[i - 1]!, stops[i]!];
-    while (b - a > span * 1e-9) {
-      const middle = (a + b) / 2;
-      if (same(at(middle), found[i - 1]!)) a = middle;
-      else b = middle;
-      if (middle === a && middle === b) break;
+    // More than one part can take over between two stops: from an answer of 0 at the first, say.
+    let now = found[i - 1]!;
+    for (let k = 1; !same(now, found[i]!); k++) {
+      let [a, b] = [Math.max(fields.at(-1)!.from, stops[i - 1]!), stops[i]!];
+      while (b - a > span * 1e-9) {
+        const middle = (a + b) / 2;
+        if (same(at(middle), now)) a = middle;
+        else b = middle;
+        if (middle === a && middle === b) break;
+      }
+      now = k < FIELDS_MAX ? at(b) : found[i]!;
+      fields.at(-1)!.to = b;
+      fields.push(field(b, i, now));
     }
-    fields.at(-1)!.to = b;
-    fields.push(field(b, i, found[i]!));
   }
   const wide = (f: Field) => f.to - f.from > span * 1e-6;
+  // A point goes into the stretch beside it, unless a stop stands there and its answer is another: a rounded one jumps from 0 to 1.
+  const joins = (point: Field, beside: Field) => {
+    const { nothing, gives } = found[point.first]!;
+    return !wide(point) && (stops[point.first]! > point.to || ((nothing || !beside.nothing) && alike(gives[point.part]!, gives[beside.part]!)));
+  };
   const kept: Field[] = [];
   for (const f of fields) {
     const last = kept.at(-1);
-    if (last && (!wide(f) || same(last, f))) last.to = f.to;
-    else if (last && !wide(last)) kept[kept.length - 1] = { ...f, from: last.from, first: last.first };
+    if (last && (joins(f, last) || same(last, f))) last.to = f.to;
+    else if (last && joins(last, f)) kept[kept.length - 1] = { ...f, from: last.from, first: last.first };
     else kept.push({ ...f });
   }
   return kept.length > FIELDS_MAX ? null : kept;
