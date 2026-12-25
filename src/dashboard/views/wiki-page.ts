@@ -72,6 +72,7 @@ import {
   wikiReadonlyInputPlaceholder,
 } from "./components/wiki-readonly-client.ts";
 import { isWikiReadonly } from "../../wiki/readonly.ts";
+import { WIKI_PANEL_CLASS, wikiPanelScript, wikiPanelStyles } from "./components/wiki-panel-mode.ts";
 import { WIKI_READ_SLICE_CLASS, wikiReadSliceStyles } from "./components/wiki-read-slice.ts";
 import { STALE_TAB_TITLE, wikiStaleTabStyles } from "./components/wiki-stale-tab.ts";
 import { wikiStaleSummaryStyles } from "./components/wiki-stale-summary.ts";
@@ -158,6 +159,8 @@ export async function renderWikiPage(opts?: {
    *  would reach a dropped route, and the client skips the fetches those
    *  controls' panels make on load. Default true. */
   tools?: boolean;
+  /** Only the page, in the chat's source panel (`?panel=1`, `wiki-panel-mode.ts`). */
+  panel?: boolean;
   /** The registry name of the wiki served at `wikiRoot` — what the answer
    *  cards, new-since and the Agent lens send as `wiki` (`__WIKI_FIND_SELF__`).
    *  Differs from `selected` under the `WIKI_DIR` override, where `selected`
@@ -186,6 +189,8 @@ export async function renderWikiPage(opts?: {
   const modelWiki = readonlyWiki && (opts?.modelWiki ?? false);
   const wikiRoot = opts?.wikiRoot ?? null;
   const tools = opts?.tools ?? true;
+  const panel = opts?.panel ?? false;
+  const bodyClass = [tools ? "" : WIKI_READ_SLICE_CLASS, panel ? WIKI_PANEL_CLASS : ""].filter(Boolean).join(" ");
   // "Answered by …" line under the Ask hint — who synthesizes this wiki's
   // answers and why (wiki owner vs the shared research-bot fallback).
   const askBotLine = askBot
@@ -232,9 +237,11 @@ export async function renderWikiPage(opts?: {
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <title>Wiki — Muninn</title>
-  <link rel="stylesheet" href="${assets.css.path}">
+  <link rel="stylesheet" href="${assets.css.path}">${panel ? `
+  <style>${wikiPanelStyles()}</style>
+  <script>${wikiPanelScript()}</script>` : ""}
 </head>
-<body${tools ? "" : ` class="${WIKI_READ_SLICE_CLASS}"`}>
+<body${bodyClass ? ` class="${bodyClass}"` : ""}>
   ${renderNav("wiki", { role: opts?.role, quizHref: opts?.quizHref })}
   <div class="wiki-layout">
     <div class="wiki-pane" id="wikiRailPane">

@@ -1569,6 +1569,7 @@ export function registerWikiReadRoutes(
         modelWiki,
         wikiRoot: servedRoot,
         tools,
+        panel: c.req.query("panel") === "1",
         findSelf,
         findRows,
         role: sessionRole(c),

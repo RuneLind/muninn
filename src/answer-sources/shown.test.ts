@@ -31,7 +31,9 @@ describe("shownCheck", () => {
 
   test("no row: never made", () => expect(shownCheck(undefined, ANSWER)).toEqual({ state: "none" }));
   test("the claims are the answer's: its marks", () => {
-    expect(shownCheck(done("A book: three weeks", "A film: one week"), ANSWER)).toEqual({ state: "done", marks: [{ mark: "none" }, { mark: "none" }] });
+    expect(shownCheck(done("A book: three weeks", "A film: one week"), ANSWER)).toEqual({
+      state: "done", marks: [{ mark: "none" }, { mark: "none" }], claims: [{ text: "A book: three weeks" }, { text: "A film: one week" }],
+    });
   });
   test.each([
     ["one fewer", done("A book: three weeks")],

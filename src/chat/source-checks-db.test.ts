@@ -123,8 +123,15 @@ test("an answer comes first, and then its marks: the events, the row, the page a
   await shows(page, "done");
 
   expect(signs(page)).toEqual(LOANS_SIGNS);
-  expect(page.all(".src-slot").map((s) => s.getAttribute("aria-label"))).toEqual([
-    null, "source 1", "source 1", "source 2, says only a part of this", "does not match the page", "no source", "source 3",
+  // The names stand on the buttons.
+  expect(page.all(".src-slot").map((s) => s.querySelector("button")?.getAttribute("aria-label") ?? null)).toEqual([
+    null,
+    "Source 1: the page Loans at the library, section Loans",
+    "Source 1: the page Loans at the library, section Loans",
+    "Source 2: the page Loans at the library, section Loans, says only a part of this",
+    "Does not match the page Loans at the library, section Late fees",
+    "No source for this",
+    "Source 3: the page Loans at the library, section Late fees",
   ]);
   expect(page.all(".src-slot").map((s) => s.textContent).join("")).toBe("");
   const answer = events.findIndex((e) => e.type === "message" && e.message.sender === "bot");
@@ -138,7 +145,9 @@ test("an answer comes first, and then its marks: the events, the row, the page a
   expect(row!.claims[3]).toMatchObject({ mark: "half", place: { wiki: LIBRARY, relPath: "concepts/Loans.md", heading: "Loans", missing: ["ask for more time"] } });
   expect(checks().at(-1)).toMatchObject({ messageId: message!.id, threadId: thread.id, state: "done", marks: LOANS_MARKS });
   // One read afterwards gives the same.
-  expect((await read(thread.id)).at(-1)!.sourceCheck).toEqual({ state: "done", marks: LOANS_MARKS });
+  expect((await read(thread.id)).at(-1)!.sourceCheck).toMatchObject({ state: "done", marks: LOANS_MARKS, claims: checks().at(-1)!.claims });
+  // A card's place and words, as the page gets them.
+  expect(checks().at(-1)!.claims?.[3]).toMatchObject({ place: { wiki: LIBRARY, relPath: "concepts/Loans.md", title: "Loans at the library", heading: "Loans", missing: ["ask for more time"] } });
 });
 
 test("a reload before, during and after the check", async () => {
@@ -294,7 +303,9 @@ test("a read taken before the check began does not undo what the event said", as
   page.holdReads = true;
   await until("the read is held", () => page.heldReads.length === 1 && page.sockets[0]?.open === true);
   const [message] = await answerRows(thread.id);
-  chatState.publishSourceCheck(await conversation(), { messageId: message!.id as string, state: "done", marks: LOANS_MARKS }, thread.id);
+  const place = { wiki: LIBRARY, relPath: "x.md", title: "Loans", heading: "", missing: [], around: { before: "", sentence: "A sentence.", after: "", moreBefore: false, moreAfter: false } };
+  const claims = LOANS_MARKS.map(() => ({ text: "A claim.", place }));
+  chatState.publishSourceCheck(await conversation(), { messageId: message!.id as string, state: "done", marks: LOANS_MARKS, claims }, thread.id);
   page.heldReads.shift()!();
   await shows(page, "done");
   expect(signs(page)).toEqual(LOANS_SIGNS);
@@ -420,7 +431,7 @@ test("somebody signed in through Entra gets a check, although nothing may be rem
     await ended();
     expect(await rows()).toMatchObject([{ state: "done" }]);
     const got = (await (await a.request(`/chat/conversations/${conv.id}/messages?thread=${thread.id}`)).json()) as { messages: ReadRow[] };
-    expect(got.messages.at(-1)!.sourceCheck).toEqual({ state: "done", marks: LOANS_MARKS });
+    expect(got.messages.at(-1)!.sourceCheck).toMatchObject({ state: "done", marks: LOANS_MARKS });
     expect(model.requests.map((r) => r.kind)).toEqual(["answer", "answer", "places", "words"]);
   } finally {
     __setAuthPolicyForTest(null);
@@ -483,6 +494,32 @@ test("a bot without the setting: the same HTML, events, rows and reads as ever, 
     marksRead.mockRestore();
     stored.mockRestore();
   }
+});
+
+test("what the source panel says of a check that has no numbers to show", async () => {
+  const thread = await plainThread();
+  const page = await openThread(thread.id);
+  const panel = () => page.$("#inspectorSources .src-head")!.textContent!.replace(/^Sources/, "");
+  expect(panel()).toBe("The places in the wiki that the answers rest on will be shown here.");
+  const release = hold("places");
+  await ask(LOANS.question, thread.id);
+  await shows(page, "running");
+  expect(panel()).toBe("Finding the places on the pages …");
+  release();
+  await shows(page, "done");
+  const messageId = (await answerRows(thread.id)).at(-1)!.id as string;
+  const tell = async (check: object) => {
+    const [before, conv] = [page.$(".msg-source-note")!.textContent, await conversation()];
+    chatState.publishSourceCheck(conv, { messageId, ...check } as Parameters<typeof chatState.publishSourceCheck>[1], thread.id);
+    await until("the page heard it", () => page.$(".msg-source-note")!.textContent !== before);
+    return panel();
+  };
+  expect(await tell({ state: "failed" })).toBe("Could not check the answer against the wiki.");
+  expect(await tell({ state: "left-out", reason: "other_source" })).toBe("Not checked against the wiki. The answer also uses other sources.");
+  expect(await tell({ state: "left-out", reason: "no_wiki_text" })).toBe("Not checked against the wiki. The bot fetched no wiki page for it.");
+  const claims = LOANS_MARKS.map(() => ({ text: "A claim." }));
+  expect(await tell({ state: "done", marks: LOANS_MARKS.map((_, i) => ({ mark: i ? "unchecked" : "none" })), claims })).toStartWith("Only the first 13 claims are checked. The rest are not checked.");
+  expect(page.all("#inspectorSources .src-without li").map((n) => n.textContent)).toEqual(["A claim."]);
 });
 
 test("the first load from the database leaves room for marks only for the bots it is told of", async () => {

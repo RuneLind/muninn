@@ -1,10 +1,13 @@
 /**
  * The check of an answer against the wiki, as the chat page shows it: a mark in
  * the slot after each claim, and a line under the answer that says how the
- * check went. States and marks: `src/answer-sources/shown.ts`.
+ * check went. What a mark opens: `source-panel-browser.ts`. States and marks:
+ * `src/answer-sources/shown.ts`.
  */
 import { SOURCE_CHECK_LIMIT_MS } from "../../../answer-sources/limits.ts";
 import { resolveServingProfile, type MuninnProfile } from "../../../config.ts";
+import { sourceSignStyles } from "./source-panel-styles.ts";
+import { panelLanguage } from "./source-panel-texts.ts";
 
 const TEXTS = {
   nb: {
@@ -16,10 +19,6 @@ const TEXTS = {
     other_source: "Ikke sjekket mot wikien: svaret bruker også andre kilder.",
     no_wiki_text: "Ikke sjekket mot wikien: boten hentet ingen wikiside til svaret.",
     none: "Ikke sjekket mot wikien.",
-    source: "kilde",
-    half: "sier bare en del av dette",
-    red: "passer ikke med siden",
-    noSource: "ingen kilde",
   },
   en: {
     running: "Checking the answer against the wiki …",
@@ -30,10 +29,6 @@ const TEXTS = {
     other_source: "Not checked against the wiki: the answer also uses other sources.",
     no_wiki_text: "Not checked against the wiki: the bot fetched no wiki page for it.",
     none: "Not checked against the wiki.",
-    source: "source",
-    half: "says only a part of this",
-    red: "does not match the page",
-    noSource: "no source",
   },
 };
 
@@ -43,7 +38,8 @@ export function sourceCheckTexts(profile: MuninnProfile = resolveServingProfile(
 }
 
 /** Goes before the page's own script, which is made once for every profile. */
-export const sourceCheckTextScript = (): string => `var SOURCE_CHECK_TEXT = ${JSON.stringify(sourceCheckTexts())};`;
+export const sourceCheckTextScript = (): string => 
+  `var SOURCE_CHECK_TEXT = ${JSON.stringify(sourceCheckTexts())}; var SOURCE_LANGUAGE = ${JSON.stringify(panelLanguage(resolveServingProfile()))};`;
 
 /** Injected into the chat page's IIFE. */
 export function sourceChecksScript(): string {
@@ -75,36 +71,16 @@ export function sourceChecksScript(): string {
       if (check.state === 'none' && sentSeq !== undefined && known.at > sentSeq) return drawSourceCheck(id);
     }
     if (known) clearTimeout(known.timer);
-    var now = { state: check.state, reason: check.reason, marks: check.marks, at: ++liveSeq };
+    var now = { state: check.state, reason: check.reason, marks: check.marks, claims: check.claims, at: ++liveSeq };
     if (check.state === 'running') {
       // The page stops waiting; a result that comes later is still drawn.
       now.timer = setTimeout(function() {
         now.late = true;
-        keepPlace(function() { drawSourceCheck(id); }, true);
+        keepPlace(function() { drawSourceCheck(id); }, 'still');
       }, Math.max(0, ${SOURCE_CHECK_LIMIT_MS} - (check.elapsedMs || 0)));
     }
     sourceChecks.set(id, now);
     drawSourceCheck(id);
-  }
-
-  function sourceMarkLabel(m) {
-    var t = SOURCE_CHECK_TEXT;
-    if (m.mark === 'full') return t.source + ' ' + m.no;
-    if (m.mark === 'half') return t.source + ' ' + m.no + ', ' + t.half;
-    return m.mark === 'red' ? t.red : m.mark === 'none' ? t.noSource : '';
-  }
-
-  // The sign is drawn by the stylesheet from data-sign: as text it would come
-  // along when the answer is copied.
-  function drawSourceMark(slot, m) {
-    var label = m ? sourceMarkLabel(m) : '';
-    slot.className = 'src-slot' + (label ? ' src-' + m.mark : '');
-    ['role', 'aria-label', 'title', 'data-sign'].forEach(function(name) { slot.removeAttribute(name); });
-    if (!label) return;
-    slot.setAttribute('role', 'img');
-    slot.setAttribute('aria-label', label);
-    slot.title = label;
-    slot.dataset.sign = m.no || (m.mark === 'red' ? '!' : '?');
   }
 
   function drawSourceCheck(id) {
@@ -116,7 +92,9 @@ export function sourceChecksScript(): string {
     var marks = state === 'done' ? check.marks || [] : [];
     // Marks for other claims than the answer has would stand at the wrong ones.
     if (state === 'done' && marks.length !== slots.length) { state = 'none'; marks = []; }
-    slots.forEach(function(slot, i) { drawSourceMark(slot, marks[i]); });
+    // The sign is drawn by the stylesheet from data-sign: as text it would come
+    // along when the answer is copied.
+    slots.forEach(function(slot, i) { sourcePanel.drawMark(slot, id, i, marks[i], (check.claims || [])[i]); });
 
     var note = node.querySelector('.msg-source-note');
     if (!note) {
@@ -131,6 +109,11 @@ export function sourceChecksScript(): string {
     note.textContent = state === 'done'
       ? (!marks.length ? t.empty : marks.some(function(m) { return m.mark === 'unchecked'; }) ? t.partly : t.done)
       : state === 'left-out' ? (t[check.reason] || t.none) : t[state];
+    var misfit = sourcePanel.misfitLine(id, marks);
+    if (misfit) note.replaceChildren(misfit);
+    check.shown = state;
+    sourcePanel.drawn(id);
+    renderInspectorTabs();
   }
 `;
 }
@@ -145,14 +128,6 @@ export function sourceCheckStyles(): string {
       vertical-align: middle; position: relative; top: -1px;
       font: 600 11px/1 -apple-system, BlinkMacSystemFont, sans-serif; white-space: nowrap; user-select: none;
     }
-    .src-slot[data-sign]::before { content: attr(data-sign); }
-    .src-slot.src-full { background: var(--accent-hover, var(--accent)); border-color: var(--accent-hover, var(--accent)); color: var(--on-accent, #fff); }
-    .src-slot.src-half {
-      background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 34%, var(--bg-panel)) 50%, var(--bg-panel) 50%);
-      border: 1.5px solid var(--accent-light); color: var(--accent-light); font-weight: 700;
-    }
-    .src-slot.src-red { background: var(--status-error); border-color: var(--status-error); color: var(--bg-page); font-weight: 800; }
-    .src-slot.src-none { border: 1px dashed var(--text-muted); color: var(--text-muted); }
-    .msg-source-note { margin-top: 8px; font-size: 12px; line-height: 1.4; color: var(--text-muted); }
+${sourceSignStyles()}    .msg-source-note { margin-top: 8px; font-size: 12px; line-height: 1.4; color: var(--text-muted); }
 `;
 }

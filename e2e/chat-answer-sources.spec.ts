@@ -28,8 +28,6 @@ const BASE = `http://127.0.0.1:${PORT}`;
 const BOT = "e2esources";
 const USER = "e2e-sources";
 
-const SIDES_OFF = ".sim-layout { grid-template-columns: 0 minmax(0, 1fr) 0 !important; } .sim-sidebar, .sim-inspector { visibility: hidden; }";
-
 let muninn: ChildProcess | undefined;
 let model: SourceModel | undefined;
 let root = "";
@@ -111,7 +109,7 @@ const places = (page: Page) => page.locator(".msg-bot").evaluateAll((bubbles) =>
     range.selectNodeContents(walk.currentNode);
     for (const r of range.getClientRects()) out.push(r.top, r.left, r.width);
   }
-  for (const el of b.querySelectorAll(".msg-body *")) out.push(el.getBoundingClientRect().top);
+  for (const el of b.querySelectorAll(".msg-body :not(.src-slot *)")) out.push(el.getBoundingClientRect().top);
   return [...out, b.getBoundingClientRect().bottom];
 }));
 const signs = (page: Page) => page.locator(".src-slot").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.sign ?? ""));
@@ -124,8 +122,6 @@ for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
     const release = holdCheck();
     await open(page, await newThread(`still ${width}`));
-    // The chat has no layout for a phone: its side columns would leave the text no width.
-    if (width < 1000) await page.addStyleTag({ content: SIDES_OFF });
     await ask(page, LOANS.question);
     await expect(note(page)).toHaveAttribute("data-state", "running");
     // The turn itself still draws a little after its answer: what it used, and the model's name.

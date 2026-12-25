@@ -713,17 +713,22 @@ export function inspectorPanelScript(): string {
     var tabsEl = document.getElementById('inspectorTabs');
     var detailsEl = document.getElementById('inspectorDetailsTab');
     var agentsEl = document.getElementById('inspectorAgents');
+    var sourcesEl = document.getElementById('inspectorSources');
     if (!tabsEl || !detailsEl || !agentsEl) return;
+    sourcePanel.refresh();
+    if (sourcePanel.alone) return;  // role user: nothing but the sources
 
     var handoffs = (devRun && devRun.handoffs) || [];
     var hasAgents = handoffs.length > 0;
+    var hasSources = sourcePanel.has();
 
-    // No multi-agent run on this thread → no tab strip at all (the .ins-tabs:empty
-    // rule hides it), so plain chats look exactly as before. Reset the auto-focus
-    // latch so a LATER run on the same thread can auto-focus again.
-    if (!hasAgents) {
-      inspectorTab = 'details';
-      inspectorAgentsAutoFocused = false;
+    // Reset the auto-focus latch so a LATER run on the same thread can auto-focus again.
+    if (!hasAgents) inspectorAgentsAutoFocused = false;
+    if ((inspectorTab === 'agents' && !hasAgents) || (inspectorTab === 'sources' && !hasSources)) inspectorTab = 'details';
+    // Neither a multi-agent run nor checked answers on this thread → no tab strip at
+    // all (the .ins-tabs:empty rule hides it), so plain chats look exactly as before.
+    if (!hasAgents && !hasSources) {
+      if (sourcesEl) sourcesEl.style.display = 'none';
       tabsEl.innerHTML = '';
       detailsEl.style.display = '';
       agentsEl.style.display = 'none';
@@ -731,7 +736,7 @@ export function inspectorPanelScript(): string {
     }
 
     // Agents tab auto-focuses the FIRST time it appears, unless the user picked one.
-    if (!inspectorUserPickedTab && !inspectorAgentsAutoFocused) {
+    if (hasAgents && !inspectorUserPickedTab && !inspectorAgentsAutoFocused) {
       inspectorTab = 'agents';
       inspectorAgentsAutoFocused = true;
     }
@@ -740,16 +745,18 @@ export function inspectorPanelScript(): string {
     var newDot = (inspectorAgentsHasNew && inspectorTab !== 'agents') ? '<span class="ins-tab-new"></span>' : '';
     tabsEl.innerHTML =
       '<button type="button" class="ins-tab' + (inspectorTab === 'details' ? ' active' : '') + '" data-ins-tab="details">Details</button>'
-      + '<button type="button" class="ins-tab' + (inspectorTab === 'agents' ? ' active' : '') + '" data-ins-tab="agents">'
-      + 'Agents <span class="ins-tab-count">' + handoffs.length + '</span>' + newDot + '</button>';
+      + (hasAgents ? '<button type="button" class="ins-tab' + (inspectorTab === 'agents' ? ' active' : '') + '" data-ins-tab="agents">'
+      + 'Agents <span class="ins-tab-count">' + handoffs.length + '</span>' + newDot + '</button>' : '')
+      + (hasSources ? '<button type="button" class="ins-tab' + (inspectorTab === 'sources' ? ' active' : '') + '" data-ins-tab="sources">' + escapeHtml(sourcePanel.tabName) + '</button>' : '');
     var btns = tabsEl.querySelectorAll('[data-ins-tab]');
     for (var i = 0; i < btns.length; i++) {
       btns[i].addEventListener('click', function() { switchInspectorTab(this.getAttribute('data-ins-tab')); });
     }
 
     var showAgents = inspectorTab === 'agents';
-    detailsEl.style.display = showAgents ? 'none' : '';
+    detailsEl.style.display = inspectorTab === 'details' ? '' : 'none';
     agentsEl.style.display = showAgents ? '' : 'none';
+    if (sourcesEl) sourcesEl.style.display = inspectorTab === 'sources' ? '' : 'none';
     if (showAgents) renderAgentsTab();
   }
 

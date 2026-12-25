@@ -64,6 +64,7 @@ function inspectorHarness(threads: unknown[]): InspectorHarness {
     "var mcpStatusByBot = {}; var mcpStatusFetchedAt = {}; var mcpStatusRefreshing = false; var mcpExpandState = {};" +
     "function escapeHtml(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\"/g,'&quot;'); }" +
     "function escapeAttr(s){ return escapeHtml(s); } function avatarStyle(){ return ''; }" +
+    "var sourcePanel = { refresh: function(){}, has: function(){ return false; }, tabName: 'Sources' };" +
     "function getSkipExtractions(){ return false; } function setSkipExtractions(){}";
   const made = new Function(
     "ctx",

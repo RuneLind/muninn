@@ -63,8 +63,19 @@ For a bot with `answerSources` (`src/bots/CLAUDE.md`), in a `web` conversation:
 
 - **The slots.** `formatAnswerHtml(text, { sourceSlots: true })` puts an empty `<span class="src-slot">` at the end of each claim, in the order of `answerClaims(text)`: slot n is claim n. Without the option the HTML is byte for byte what it was. Only a stored answer gets them, never a failure text or a `raw=true` read.
 - **The state.** `answer_source_checks` holds what a check found; `chatState` holds which checks run now, so a restart in the middle of one leaves "not checked". Live it comes as `source_check` events, on a read as `sourceCheck` on the message (`src/answer-sources/shown.ts`). The two can cross in either order, so the page keeps the newest per message (`noteSourceCheck`) and draws from that when the bubble comes.
-- **The page.** `views/components/source-checks.ts` fills the slots and writes the one line under the answer. The signs are drawn by CSS, so a copied answer has no numbers in it. The slots have a fixed width from the start: nothing moves when the marks land.
+- **The page.** `views/components/source-checks.ts` fills the slots and writes the one line under the answer. The signs are drawn by CSS, and the button over each has a name and no text, so a copied answer has no numbers in it. The slots have a fixed width from the start: nothing moves when the marks land.
 - **A bot without the setting** makes no query, sends no event and gets no slots.
+
+### The source panel
+
+A press on a number shows the page's own sentence, and from there the page itself (`views/components/source-panel-browser.ts`, a bundled entry; the page's script calls `makeSourcePanel`). `source-panel-model.ts` decides the cards, `-cards.ts` makes the elements, `-page.ts` owns the frame, `source-place.ts` finds the sentence in it, `-texts.ts` holds both languages.
+
+- **The card shows what was stored** (`claims` beside `marks`, `shownClaims`). It never looks a page up again. Claims on one sentence share a card, which shows the widest text any of them was stored with.
+- **Everything from a page or a model is set as text.** No `innerHTML` in these files.
+- **Who sees what.** Role `user` has the sources alone in the side column (`.sources-only`, set by the server): the Details and Agents panels and the trace link are hidden. Everybody else has a third tab, only where answers are checked.
+- **Under 1100 px** the side column is a drawer, the card stands under its paragraph and the page covers the chat. Under 800 px the list of threads is a drawer too. The frame has one place in the document, because moving it loads it again.
+- **The frame is `/wiki?…&panel=1`** (`wiki-panel-mode.ts`): the page alone, writing nothing to the browser's memory. Nothing but the mark is added to it. A server that refuses the frame makes every card a link to a new tab.
+- **A sentence is marked only where it surely stands:** under its stored heading, or, when that heading is gone, in the one place that has the words. `source-place.test.ts` holds the search to every piece `cutPage` can cut.
 
 ## ConversationType
 
@@ -81,6 +92,7 @@ Five types: `telegram_dm`, `slack_dm`, `slack_channel`, `slack_assistant`, `web`
 | `chat-config.test.ts` | Unit | User loading, config file migration |
 | `pending-messages.test.ts` | Unit | Set/consume/expire pending messages |
 | `source-checks-db.test.ts` | Integration | The check of an answer from the turn to the marks on the page, with a real tool server and a stand-in model: restarts, reloads, lost connections, a full queue, other users |
+| `views/components/source-place.test.ts`, `source-panel-model.test.ts` | Unit | The search for a sentence in the reader's HTML; which cards an answer gets. `e2e/chat-source-panel.spec.ts` presses every number in a browser |
 | `answer-text-parity-db.test.ts` | Integration | Twenty invented answers through the places that make an answer's HTML, on a wiki page's thread too |
 | `integration.test.ts` | Integration | Full round-trip with real Claude (slow, requires API key) |
 

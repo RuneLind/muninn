@@ -7,7 +7,7 @@ import type { Config } from "../config.ts";
 import type { ToolCall } from "../types.ts";
 import { runTrackedExtraction } from "../ai/extraction-tracker.ts";
 import { checkAnswerSources, type AnswerSourcesResult } from "../answer-sources/check.ts";
-import { shownMarks, type ShownMark } from "../answer-sources/shown.ts";
+import { shownClaims, shownMarks, type ShownClaim, type ShownMark } from "../answer-sources/shown.ts";
 import { insertAnswerSourceCheck } from "../db/answer-source-checks.ts";
 import { CLAIMS_VERSION } from "../format/claims.ts";
 import { getLog } from "../logging.ts";
@@ -24,6 +24,8 @@ export interface SourceCheckUpdate {
   reason?: string;
   /** One per claim, in the answer's order; only when done. */
   marks?: ShownMark[];
+  /** What stands on each claim's card, beside `marks`. */
+  claims?: ShownClaim[];
 }
 
 export interface SourceCheckHook {
@@ -86,7 +88,7 @@ export function startSourceCheck(turn: CheckedTurn): void {
     }
     // What a reload cannot show is not shown now either.
     if (!stored) return tell({ state: "failed", reason: "not_stored" });
-    if (outcome.status === "done") return tell({ state: "done", marks: shownMarks(outcome.claims) });
+    if (outcome.status === "done") return tell({ state: "done", marks: shownMarks(outcome.claims), claims: shownClaims(outcome.claims) });
     tell({ state: outcome.status === "failed" ? "failed" : "left-out", reason: outcome.reason });
   };
 

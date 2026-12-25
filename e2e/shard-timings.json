@@ -10,6 +10,7 @@
     "chat-card-fences.spec.ts": 3.2,
     "chat-fold.spec.ts": 0.3,
     "chat-session-identity.spec.ts": 6.7,
+    "chat-source-panel.spec.ts": 21.5,
     "chat-turn-failure.spec.ts": 4.4,
     "chat-viewer-scope.spec.ts": 3.9,
     "chat.spec.ts": 1.7,
