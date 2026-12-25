@@ -8,7 +8,7 @@ import { readerCellText } from "../web/web-format.ts";
 import { componentBlocks, parseBlocks } from "./markdown-ast.ts";
 import { decimalSign, scanNumber, settleNumber, type WrittenNumber } from "./try-rule-number.ts";
 import { workOutRule, type WorkedRule } from "./try-rule-stops.ts";
-import { parseSum, sumValue, SumFault } from "./try-rule-sum.ts";
+import { numbersIn, parseSum, sumValue, SumFault } from "./try-rule-sum.ts";
 
 // Invented rules only: a parcel service, a library and a bakery.
 
@@ -142,6 +142,46 @@ describe("sums", () => {
     }
     expect(message).toContain(says);
   });
+  // Names that share a word with a unit, or hold a number.
+  const HARD = ["Days", "Days late", "2 free days", "Dager", "Dager for sent", "Day 1", "Day 10", "B2", "B3", "År 1", "TAX 2", "Total"];
+  const HARD_VALUES = [7, 20, 30, 8, 40, 100, 1000, 3, 4, 5, 6, 0];
+  test.each([
+    ["Days + 14 days", 21, ["14 days"]],
+    ["Days + 14 Days", 21, ["14 Days"]],
+    ["14 days × 2", 28, ["14 days", "2"]],
+    ["the lower of 14 days and Days late", 14, ["14 days"]],
+    ["(Days late − 14 days) × 2, at least 3 days", 12, ["14 days", "2", "3 days"]],
+    ["2 × Days", 14, ["2"]],
+    ["2 × Days late", 40, ["2"]],
+    ["2 free days − 14 days", 16, ["14 days"]],
+    ["2 × 2 free days", 60, ["2"]],
+    ["Dager + 14 dager", 22, ["14 dager"]],
+    ["det høyeste av 14 dager og Dager for sent", 40, ["14 dager"]],
+    ["2 × Dager", 16, ["2"]],
+    ["2 × Day 1", 200, ["2"]],
+    ["B2 + B3", 7, []],
+    ["B2 − B3", -1, []],
+    ["Day 1 + 5 days", 105, ["5 days"]],
+    ["Day 1 + Day 10", 1100, []],
+    ["2 × År 1", 10, ["2"]],
+    ["TAX 2 + kr 40 + NOK 40", 86, ["kr 40", "NOK 40"]],
+  ] as const)("a name beside a unit or with a number in it: %s", (text, want, written) => {
+    const s = parseSum(text, HARD, 11);
+    const all = numbersIn(s);
+    settle(all);
+    expect(sumValue(s, HARD_VALUES)).toBe(want);
+    expect(all.map((n) => n.text)).toEqual([...written]);
+  });
+  test.each([
+    ["2 Days late", "has «late», which is no row above it"],
+    ["5 B2", "has «B2» with no sign before it"],
+    ["Days Day 1", "has «Day 1» with no sign before it"],
+    ["Days 40", "has «40» with no sign before it"],
+    ["B2 + B9", "has «B9», which is no row above it"],
+    ["2 × Day 3", "has «Day 3», which is no row above it"],
+  ])("%s is refused with a true sentence", (text, says) => {
+    expect(() => parseSum(text, HARD, 11)).toThrow(says);
+  });
   test("20 brackets inside each other are read", () => {
     expect(sum(`${"(".repeat(20)}2${")".repeat(20)}`)).toBe(2);
   });
@@ -226,6 +266,18 @@ describe("a rule that is drawn", () => {
     expect(steps("0–100 %", "20 % | $0.60")).toEqual([101, 0.01]);
   });
 
+  test("a unit that is also a row's name is a unit after a number, in both languages", () => {
+    const en = worked(block(["Days | 0–60 days", "Fee | $2", "**To pay** | Fee × (the higher of 0 days and Days − 14 days)"], ["Early | 13 days | $0", "Late | 20 days | $12", "On the day | 14 days | $0"], "Example | Days | To pay"));
+    expect(en.sets[0]!.stops[20]!.answer).toBe(12);
+    const no = worked(block(["Dager | 0–60 dager", "Gebyr | 2 kr", "**Å betale** | Gebyr × (Dager − 14 dager), minst 0"], ["Tidlig | 13 dager | 0 kr", "Sent | 20 dager | 12 kr", "I tide | 14 dager | 0 kr"], "Eksempel | Dager | Å betale"), "no");
+    expect(no.sets[0]!.stops[20]!.answer).toBe(12);
+  });
+
+  test("a row's name can hold a number", () => {
+    const w = worked(block(["Weight | 0–20 kg", "B2 | $3", "TAX 2 | $5", "År 1 | B2 × Weight", "Day 1 | År 1", "Diff | TAX 2 − B2", "**Postage** | Day 1 + Diff"], ["A | 5 kg | $17", "B | 18 kg | $56"], "Example | Weight | Postage"));
+    expect(w.sets[0]!.stops[5]!.answer).toBe(17);
+  });
+
   test("half a cent is room, a cent is not", () => {
     const third = (says: string) => faults(block(["Loaves | 0–12", "**To pay** | Loaves × $10 / 3"], [`One | 1 | ${says}`], "Example | Loaves | To pay"));
     expect(third("$3.33")).toEqual([]);
@@ -253,6 +305,8 @@ describe("a rule that is not drawn", () => {
     ["201 characters in a row", block(row(2, `${LONG(198)} | $40`)), /row 3 of the first table has 201 characters, and at most 200/, /rad 3 i den første tabellen har 201 tegn, og høyst 200/, 2],
     ["two rows with one name", block(row(2, "price per KG | $40")), /«price per KG» has the name of another row/, /«price per KG» har samme navn som en annen rad/, 2],
     ["a number for a name", block(row(2, "40 kg | $40")), /«40 kg» has a number for a name/, /«40 kg» har et tall som navn/, 2],
+    ...(["40", "40 %", "$40", "40 kr", "kr 40", "NOK 40"] as const).map((name): (typeof refused)[number] => [`the name ${name}`, block(row(2, `${name} | $40`)), /has a number for a name/, /har et tall som navn/, 2]),
+    ["a forgotten sign before a name", block(row(3, "By weight | 3 Weight × 2")), /puts Weight and \$ together/, /legger sammen Weight og \$/, 4],
     ["no row in bold", block(row(4, "Postage | the lower of By weight and Ceiling")), /no row in bold/, /ingen rad med fet skrift/],
     ["two rows in bold", block(row(2, "**Ceiling** | $40")), /«Postage» is in bold, and so is «Ceiling»/, /«Postage» står med fet skrift, og det gjør «Ceiling» også/, 4],
     ["the answer is a number", block(["Weight | 0–20 kg", "**Postage** | $40"]), /«Postage» is the answer, and it has to be a sum/, /«Postage» er svaret, og må være et regnestykke/, 1],

@@ -80,6 +80,8 @@ export function normalizeSelector(sel: string): string {
   return sel
     .replace(/(html|:root)\[data-(theme|palette)(="[^"]*")?\]/g, "$1")
     .replace(/:not\(\[data-(theme|palette)(="[^"]*")?\]\)/g, "")
+    // The capture's scripts have run: a rule for a page without them (`:root:not(.try-js)`) matches nothing there.
+    .replace(/:not\(\.[a-z]+-js\)/g, "")
     .replace(
       /::?(hover|focus-visible|focus-within|focus|active|visited|target|before|after|marker|placeholder|selection|first-letter|first-line|backdrop|-webkit-[a-z-]+|-moz-[a-z-]+)(\([^)]*\))?/g,
       "",

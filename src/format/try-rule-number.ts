@@ -34,8 +34,9 @@ const LETTER = /^[\p{L}²³]$/u;
 export const WORD_CHAR = /^[\p{L}\p{N}]$/u;
 const MINUS = /^[-−–]$/;
 const UNIT_MAX = 12;
-/** Before a number only a currency's code stands: `kr 40`, `NOK 40`. */
-const LEAD_MAX = 3;
+/** Before a number only a currency's code stands: `kr 40`, `NOK 40`. `B2`, `Day 1` and `TAX 2` are names. */
+const CODES = new Set(Intl.supportedValuesOf("currency"));
+const isCode = (w: string) => w.toLowerCase() === "kr" || CODES.has(w);
 /** Between the two parts of a «lower of» a word is no unit. */
 const JOINING = new Set(["and", "og"]);
 
@@ -51,18 +52,16 @@ function word(s: string, i: number): string {
 }
 const isUnitWord = (w: string) => w !== "" && w.length <= UNIT_MAX && !JOINING.has(w.toLowerCase());
 
-/**
- * The number that starts at `i`, or null. `unitAt` says whether a word found
- * after it may be its unit (it may not when a row's name starts there).
- */
-export function scanNumber(s: string, i: number, unitAt: (i: number) => boolean = () => true): { number: WrittenNumber; end: number } | null {
+/** The number that starts at `i`, or null. A word right after it is its unit,
+ *  also when a row has that name: a name in a sum has a sign before it. */
+export function scanNumber(s: string, i: number): { number: WrittenNumber; end: number } | null {
   const from = i;
   const negative = MINUS.test(s[i] ?? "");
   if (negative) i = spaces(s, i + 1);
   let unit: Unit | null = null;
   if (!DIGIT.test(s[i] ?? "")) {
     const lead = CURRENCY.test(s[i] ?? "") ? s[i]! : word(s, i);
-    if (!CURRENCY.test(lead) && !(isUnitWord(lead) && lead.length <= LEAD_MAX)) return null;
+    if (!CURRENCY.test(lead) && !isCode(lead)) return null;
     const at = spaces(s, i + lead.length);
     if (!DIGIT.test(s[at] ?? "")) return null;
     unit = { text: lead, pre: true, gap: at > i + lead.length ? "\u00a0" : "" };
@@ -88,7 +87,7 @@ export function scanNumber(s: string, i: number, unitAt: (i: number) => boolean 
     if (sign === "%" || CURRENCY.test(sign)) unit = { text: sign, pre: false, gap };
     else {
       const w = word(s, at);
-      if (isUnitWord(w) && !DIGIT.test(s[at + w.length] ?? "") && unitAt(at)) unit = { text: w, pre: false, gap };
+      if (isUnitWord(w) && !DIGIT.test(s[at + w.length] ?? "")) unit = { text: w, pre: false, gap };
     }
     if (unit) i = at + unit.text.length;
   }

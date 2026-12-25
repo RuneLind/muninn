@@ -605,6 +605,8 @@ A glossary term is not marked inside a story (as in a chart): its first use coul
 
 - ⚠️ **`wireTryRules`, `tryRuleReader` and `formatNumber` (`try-rule-paint.ts`) also run in an exported file, which carries their source** (`toString()`, `scripts/wiki-export-html-lib.ts`). They may use their arguments and the browser, and nothing else in their module: a constant or helper beside them is a `ReferenceError` in the file only. `scripts/wiki-export-html.test.ts` runs the file's script.
 - ⚠️ **A drag must not replace the slider or the drawing.** The painter moves the line and the dot and changes text; an `innerHTML` over either lets go of the mouse. The sentence keeps a `min-height`, so the picture does not move while it is held.
+- **Names and units:** a word right after a number is its unit, also when a row has that name (`Days − 14 days`), because a name in a sum has a sign before it. A name can hold a number (`Day 1`, `B2`); only a name that is a number with or without a unit is refused. Before a number the scanner takes a currency sign, `kr` or an ISO currency code, and no other word.
+- **With scripts off** the two tables stand under the picture (`:root:not(.try-js)`), also in an exported file: `normalizeSelector` (`scripts/wiki-export-html-lib.ts`) keeps that rule, which matches nothing in the captured page.
 - The slider and its thumb are wider than the drawing by one thumb, so that the thumb's middle stands under the picture's line at both ends (`e2e/wiki-try-rule.spec.ts`).
 
 ## `<Check>` — the facts a `you` step names, trailing its first line (Owner step checks PR 1)

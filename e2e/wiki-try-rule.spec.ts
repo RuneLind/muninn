@@ -244,7 +244,7 @@ test("without the page's script the picture stands at the first example, over th
   expect((await box(s.locator(".vc-table"))).height).toBeGreaterThan(100);
 });
 
-test("the exported file, opened from disk, has a slider and examples that work", async ({ page: p }) => {
+test("the exported file, opened from disk, has a slider and examples that work, and its two tables with scripts off", async ({ page: p, browser }) => {
   test.setTimeout(90_000);
   const out = path.join(base, "loan.html");
   const run = spawnSync("bun", ["--no-env-file", "scripts/wiki-export-html.ts", "e2e-try-no", "notes/loan.mdx", out, "--base", BASE, "--lens", "all"], { cwd: REPO_ROOT, encoding: "utf8" });
@@ -253,6 +253,8 @@ test("the exported file, opened from disk, has a slider and examples that work",
   await p.goto(pathToFileURL(out).href);
   const s = ruleAt(p, "Hva må låneren betale?");
   await says(s, "11 000 kr", "600 kr");
+  expect((await box(s.locator(".vc-table"))).height).toBeLessThan(2);
+  await expect(s.locator(".try-area:visible")).toHaveCount(1);
   await s.scrollIntoViewIfNeeded();
   const r = await box(s.locator(".try-draw:not([hidden]) .try-area"));
   await p.mouse.move(r.x + r.width * 0.5, r.y + 40);
@@ -267,6 +269,19 @@ test("the exported file, opened from disk, has a slider and examples that work",
   expect(Math.abs(m.thumb - m.hair)).toBeLessThan(1.5);
   await button(s, "Tabell").click();
   await expect(s.locator("table:visible")).toHaveCount(2);
+  const still = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 1440, height: 1000 } });
+  try {
+    const q = await still.newPage();
+    await q.goto(pathToFileURL(out).href);
+    const off = ruleAt(q, "Hva må låneren betale?");
+    await expect(off.locator(":is(button, input):visible")).toHaveCount(0);
+    await expect(off.locator("table")).toHaveCount(2);
+    // A clipped table counts as visible: its frame has to have a size too.
+    for (const t of await off.locator("table").all()) await expect(t).toBeVisible();
+    expect((await box(off.locator(".vc-table"))).height).toBeGreaterThan(100);
+  } finally {
+    await still.close();
+  }
   if (SHOTS) {
     await button(s, "Tegning").click();
     await p.screenshot({ path: path.join(SHOTS, "exported-1440.png"), fullPage: true });

@@ -85,6 +85,7 @@ export function parseSum(text: string, names: readonly string[], self: number): 
     skip();
     const rest = text.slice(i);
     if (!rest) return new SumFault({ en: `ends too early: «${cut(text)}»`, no: `slutter for tidlig: «${cut(text)}»` });
+    if (nameAt(i) || scanNumber(text, i)) return new SumFault({ en: `has «${cut(rest)}» with no sign before it, such as × or +`, no: `har «${cut(rest)}» uten et tegn foran, som × eller +` });
     return new SumFault({ en: `has «${cut(rest)}», which is no row above it, no number and no sign the rule can use`, no: `har «${cut(rest)}», som verken er en rad over den, et tall eller et tegn regelen kan bruke` });
   };
 
@@ -117,7 +118,7 @@ export function parseSum(text: string, names: readonly string[], self: number): 
         return { kind: "brackets", inner, text: text.slice(from, i) };
       });
     }
-    const n = scanNumber(text, i, (at) => !nameAt(at));
+    const n = scanNumber(text, i);
     if (!n) throw unread();
     i = n.end;
     return { kind: "number", number: n.number, text: n.number.text };

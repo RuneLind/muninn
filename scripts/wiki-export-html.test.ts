@@ -20,6 +20,7 @@ import { paintPageChains } from "../src/dashboard/views/components/wiki-page-cha
 import { lensCss } from "../src/dashboard/views/components/wiki-lens.ts";
 import { componentBlockCss, decisionViewsCss, pageChainCss } from "../src/format/component-styles.ts";
 import { questionLabels } from "../src/format/question-labels.ts";
+import { tryRuleCss } from "../src/format/try-rule-view.ts";
 import { testTempDir } from "../src/test/temp-dir.ts";
 import { formatWebHtml } from "../src/web/web-format.ts";
 import { questionRenderOptionsFor, renderWikiHtml } from "../src/wiki/render.ts";
@@ -776,6 +777,15 @@ describe("a rule to try in the file", () => {
     expect(says(first)).toEqual(["9 kg", "$36"]);
     controls.find((b) => b.hasAttribute("data-try-own"))!.click();
     expect(says(first)).toEqual(["9 kg", "$27"]);
+  });
+
+  test("the rule that shows the tables when no script runs survives the CSS pruning", () => {
+    // The capture is of a page whose script has run, so the rule matches nothing there.
+    const tree = lib.parseCss(tryRuleCss(".wiki-article"));
+    const page = docOf(cleaned.articleHtml);
+    page.documentElement.classList.add("try-js");
+    const css = lib.assembleCss(tree, new Set(lib.selectorCandidates(tree).filter((sel) => page.querySelectorAll(sel).length > 0)));
+    expect(css).toContain(":root:not(.try-js) .wiki-article .try > .vc-table");
   });
 
   test("the rules for every set's picture and the line for changed numbers survive the CSS pruning", () => {
