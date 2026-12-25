@@ -274,6 +274,8 @@ function body(name: ComponentName, fill: string, setup: Setup): string[] {
       return ["| From | To | Status |", "|---|---|---|", `| ${fill} | B | ok |`, "| B | C | 2 |"];
     case "Story":
       return ["| Step | Who | What |", "|---|---|---|", `| Open | ${fill} | ${fill} |`, "| Shut | B | done |", "", "| Case | Path | Short |", "|---|---|---|", `| ${fill} | Open → Shut | ${fill} |`];
+    case "TryRule":
+      return ["| Name | Rule |", "|---|---|", "| Weight | 0–20 kg |", "| Price | $3 |", "| **Postage** | Price × Weight |", "", "| Example | Weight | Postage |", "|---|---|---|", `| ${fill} | 5 kg | $15 |`];
     case "DeltaTable":
       return ["| Run | A | B |", "|---|---|---|", `| ${fill} | 1 | 2 |`, "| b | 3 | 4 |"];
     case "Glossary":
@@ -675,6 +677,8 @@ function realViewMarks(name: ComponentName, setup: Setup): string[] {
       return ['class="sm-map'];
     case "Story":
       return ['class="st-svg'];
+    case "TryRule":
+      return ['class="try-area'];
     case "Check":
       return ['class="step-check'];
     case "RunChecklist":

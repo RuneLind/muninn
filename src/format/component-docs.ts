@@ -233,6 +233,11 @@ export const COMPONENT_DOCS: { readonly [K in ComponentName]: ComponentDoc<Compo
     teach: WIKI,
     attrs: { title: { doc: "The story's title, also its accessible name" } },
   },
+  TryRule: {
+    doc: "A rule the reader can try: two pipe tables, first the rule, then examples of it. The rule has two columns, a name and its rule: a number (`$3`, `6,4 %`), one range (`0–20 kg`), which becomes the slider, or a sum over the rows above it, with × / + −, brackets, `the lower of A and B`, `the higher of A and B`, `, at least 0` and `, rounded down` (Norwegian: `det laveste av A og B`, `det høyeste av A og B`, `, minst 0`, `, rundet ned`). A sum as the second part of a choice stands in brackets, `the lower of A and (B + C)`. The answer's name is in bold. An example has a name, a value for the range and the answer, each under that row's name; it can also give another row's value, or its own value for a number in the rule (another year's rate). The rule must give every example, rounded to the decimals the example writes (with none it is exact), and an example must show every number in it but the range's two ends: moved a little, the number changes that example's answer. The wiki reader draws what decides where, with a slider and a button per example; every other surface prints the tables, and Telegram, Slack and email the title above them. At most 30 rows, 100 numbers, 12 examples, 200 characters in a row, 20 brackets or «lower of» inside each other. Numbers of one kind have one unit, a number with no unit may stand beside one with a unit (`Weight + $2`), and `0.05` is the same as `5 %`; `1,500` alone is refused, because it reads in two ways. When it cannot be drawn the reader shows the tables and why, and the lint says it too.",
+    teach: WIKI,
+    attrs: { title: { doc: "The question the rule answers, also the picture's accessible name" } },
+  },
   Check: {
     doc: "The facts a `you` step names: one tag, the last thing on the step's first line, after its sentence (`1. **Add the key.** <Check env=\"KEY\" on=\"laptop\" />`). Give at least one probe attribute, each attribute once. `restart` always reads unknown for now. The wiki reader keeps an empty slot for it; every other surface prints nothing.",
     teach: WIKI,

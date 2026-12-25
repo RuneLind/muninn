@@ -473,6 +473,9 @@ export const COMPONENT_SPEC = {
   // «Follow one case»: a table of steps, then a table of the cases that go
   // through them (`story.ts`); lint check `story`.
   Story: { attrs: { title: text } },
+  // A rule and examples of it, two tables, drawn with a number to drag
+  // (`try-rule.ts`); lint check `try-rule`.
+  TryRule: { attrs: { title: text } },
   // The facts a `you` step names, the last thing on the step's first line
   // (`check-trailing.ts`). Each attribute but `on` is one probe; the value
   // shapes are `parseCheckAttrs` (`check-tag.ts`, server-only).
