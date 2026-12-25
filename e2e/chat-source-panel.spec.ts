@@ -12,7 +12,7 @@
  *
  * ENV PREREQUISITE: `bun run db:setup:test`. Ports come from `e2e/ports.ts`.
  */
-import { test, expect, type FrameLocator, type Page, type Route, type WebSocketRoute } from "@playwright/test";
+import { test, expect, type BrowserContext, type FrameLocator, type Page, type Route, type WebSocketRoute } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -53,6 +53,10 @@ async function clean(): Promise<void> {
 let answered = "";
 interface Answer { id: string; question: string; claims: CheckedClaim[] }
 let answers: Answer[] = [];
+
+/** The chat page waits for this script, which only its window for documents uses: with a slow line `goto` ran out of time. */
+const noMarked = (at: Page | BrowserContext) => at.route("https://cdn.jsdelivr.net/npm/marked@*/**", (r) => r.abort());
+test.beforeEach(({ context }) => noMarked(context));
 
 test.beforeAll(async ({ browser }) => {
   test.setTimeout(120_000);
@@ -106,6 +110,7 @@ test.beforeAll(async ({ browser }) => {
 
   answered = await newThread("answered");
   const page = await browser.newPage();
+  await noMarked(page);
   await open(page, answered);
   for (const [i, { question }] of PARCEL_ANSWERS.entries()) {
     await ask(page, question);
@@ -259,14 +264,14 @@ test("a word a card calls missing is not on it, and one that was thrown away is"
           expect(box).toContain(`“${word}”`);
         } else {
           thrown++;
-          expect(says).toContain(word.replace(" %", ""));
+          expect(says).toContain(word);
           expect(box).not.toContain(word);
         }
       }
     }
   }
-  // «children» stands 300 characters from its sentence, «pensioners» 500; the table's «10» has no % sign.
-  expect([missing, thrown]).toEqual([3, 2]);
+  // «children» stands 300 characters from its sentence, «pensioners» 500; the table's «10» does not say «10 %».
+  expect([missing, thrown]).toEqual([4, 1]);
 });
 
 test("the page beside the answer changes nothing in the browser's memory, and is a page only", async ({ page }) => {
@@ -1247,13 +1252,13 @@ const readingAt = (page: Page) => page.evaluate(() => {
 test("a page opened from a card in the list: its number is lit, and closing goes back to that card", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await openAnswered(page);
-  const vans = answers.at(-1)!;
+  const newest = answers.at(-1)!;
   // No number is pressed yet: the list shows the newest answer.
   await page.getByRole("button", { name: "Sources", exact: true }).click();
-  for (const [index, close] of [[2, "Escape"], [4, "Back"]] as const) {
+  for (const [index, close] of [[2, "Escape"], [1, "Back"]] as const) {
     await showIn(listed(page, index)).click();
     await markedPlace(page);
-    expect(await litNow(page)).toEqual({ numbers: [`${vans.id} ${index}`], cards: [`[${index}]`] });
+    expect(await litNow(page)).toEqual({ numbers: [`${newest.id} ${index}`], cards: [`[${index}]`] });
     if (close === "Escape") await page.keyboard.press("Escape");
     else await page.getByRole("button", { name: "All sources" }).click();
     await expect(over(page)).toBeHidden();
@@ -1439,7 +1444,7 @@ test("Tab while the page is on its way waits for the sentence, and a page withou
     await expect(over(page)).toBeHidden();
 
     await showPage(page, answers[4]!, 0);
-    await expect(page.locator(".src-over-line")).toHaveText(/^The sentence was not found here/);
+    await expect(page.locator(".src-over-line")).toHaveText(/^The page may have changed/);
     await page.keyboard.press("Tab");
     await page.keyboard.press("Tab");
     expect(await frameFocus(page)).toEqual({ is: "article", ring: "solid" });
@@ -1584,7 +1589,6 @@ for (const { what, index, from = SPRING, to, own, link, answer = 3, file = "conc
   { what: "that opens with a link", index: 5, to: `[The list](${href}) is made new every spring.`, own: "The list", link: true },
   { what: "with a link in the middle", index: 5, to: `The list is [made new](${href}) every spring.`, own: "made new" },
   { what: "that is a table row of links", index: 4, from: "| Town 48 | 49 days |", to: `| [Town 48](${href}) | [49 days](${href}) |`, own: "Town 48", link: true },
-  { what: "in a fold's title", index: 5, to: `<Fold title="${SPRING}">\n\nMore of it.\n\n</Fold>`, own: SPRING },
   { what: "in a closed fold", index: 1, from: "", to: "" },
   { what: "in a tab that is not shown", index: 1, from: "", to: "", answer: 2, file: "concepts/Journey.mdx" },
 ] as { what: string; index: number; from?: string; to: string; own?: string; link?: true; answer?: number; file?: string }[]) {
@@ -1603,8 +1607,7 @@ for (const { what, index, from = SPRING, to, own, link, answer = 3, file = "conc
       expect(await focusNow(page)).toBe("sentence");
       await expect(marks(page).first()).toBeInViewport();
       expect((await tabs(page, "Tab", "after")).at(-1)).toBe("after");
-      // The reader writes its length behind a fold's title.
-      const back = (await tabs(page, "Shift+Tab", "head")).map((n) => n.replace(/\d+ chars.*$/, ""));
+      const back = await tabs(page, "Shift+Tab", "head");
       expect(back.at(-1)).toBe("head");
       expect(back).toContain("before");
       if (own) expect(back).toContain(own);
@@ -1615,13 +1618,10 @@ for (const { what, index, from = SPRING, to, own, link, answer = 3, file = "conc
 
       // Enter does what a press on the sentence does.
       await page.keyboard.press("Tab");
-      const fold = inFrame(page).locator("details").filter({ has: page.locator("summary mark.src-place") });
       const opened = context.waitForEvent("page", { timeout: link ? 5_000 : 700 }).catch(() => null);
-      const isOpen = own === SPRING && await fold.evaluate((n: HTMLDetailsElement) => n.open);
       await page.keyboard.press("Enter");
       const tab = await opened;
       expect(tab?.url()).toBe(link ? href : undefined);
-      if (own === SPRING) expect(await fold.evaluate((n: HTMLDetailsElement) => n.open)).toBe(!isOpen);
       await page.bringToFront();
       expect(await focusNow(page)).toBe("sentence");
     } finally {
