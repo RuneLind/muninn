@@ -339,9 +339,11 @@ export function wikiDiscussRefused(win: unknown = globalThis): boolean {
   return wikiReadonlyWikiFlag(win);
 }
 
-/** Why a Discuss send is refused on the open wiki: the blocked click's sentence. */
+/** What a refused Discuss send says on the open wiki. The blocked click's sentence
+ *  would not say that the question went nowhere. */
 export function wikiDiscussRefusedMessage(): string {
-  return wikiBlockedMessageFor(false, true, wikiModelAllowedFlag());
+  const why = wikiModelAllowedFlag() ? "Only the bot may send its pages to the model." : "No page of it goes to a model.";
+  return `Your question was not sent: Discuss is off on this read-only wiki. ${why}`;
 }
 
 /** Is the open read-only wiki also in `WIKI_MODEL_ROOTS`? Injected as

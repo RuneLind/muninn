@@ -9,7 +9,7 @@ export const ANSWER_CHECK_DAYS = [7, 14, 30] as const;
 
 const TEXTS = {
   nb: {
-    intro: "Svarene i chatten blir sjekket mot wikien etter at de er vist. Her ser du hvordan det går.",
+    intro: "Svarene i chatten blir sjekket mot wikien etter at de er vist. Her ser du hvordan det går. «Ingen wikitekst å sjekke mot» betyr som regel at svaret ikke lenker til noen side boten har lest, men det kan også være at lenken mangler relPath, at siden ikke er Markdown eller ikke kan sendes til modellen, eller at boten ikke fikk noen hel linje fra siden, for eksempel fordi den er svært lang.",
     period: "Periode",
     days: "dager",
     checks: "Sjekker",
@@ -28,7 +28,7 @@ const TEXTS = {
       first_call: "Feilet: modellen svarte ikke brukbart",
       time_up: "Feilet: tiden gikk ut",
       other_source: "Utelatt: svaret brukte en annen kilde",
-      no_wiki_text: "Utelatt: ingen lenke til en side boten har lest",
+      no_wiki_text: "Utelatt: ingen wikitekst å sjekke mot",
     },
     markNames: { full: "Siden sier alt", half: "Siden sier en del", red: "Passer ikke med siden", none: "Ingen kilde", opens: "Åpner bare en liste", unchecked: "Ikke sjekket" },
     reds: "Røde merker",
@@ -49,7 +49,7 @@ const TEXTS = {
     loading: "Henter …",
   },
   en: {
-    intro: "Chat answers are checked against the wiki after they are shown. This page says how that goes.",
+    intro: "Chat answers are checked against the wiki after they are shown. This page says how that goes. “No wiki text to check against” usually means that the answer links to no page the bot read, but it can also be that the link has no relPath, that the page is not Markdown or may not be sent to the model, or that the bot got no whole line of the page, for example because it is very long.",
     period: "Period",
     days: "days",
     checks: "Checks",
@@ -68,7 +68,7 @@ const TEXTS = {
       first_call: "Failed: no usable reply from the model",
       time_up: "Failed: the time ran out",
       other_source: "Left out: the answer used another source",
-      no_wiki_text: "Left out: no link to a page the bot read",
+      no_wiki_text: "Left out: no wiki text to check against",
     },
     markNames: { full: "The page says all of it", half: "The page says a part", red: "Does not match the page", none: "No source", opens: "Only opens a list", unchecked: "Not checked" },
     reds: "Red marks",

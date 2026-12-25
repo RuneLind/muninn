@@ -7,7 +7,7 @@
  */
 import { configure, reset, type LogRecord } from "@logtape/logtape";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, mock, spyOn, test } from "bun:test";
-import { rmSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Hono } from "hono";
@@ -54,6 +54,8 @@ let unsubscribe = () => {};
 setupChatPage(async () => {
   root = testTempDirSync(path.join(tmpdir(), "muninn-source-checks-"));
   const { wiki, botDir } = writeLibrary(root, BOT);
+  writeFileSync(path.join(wiki, "concepts/Desk.html"), "<title>The desk</title>\n<p>The desk is open until five.</p>\n");
+  writeFileSync(path.join(wiki, "concepts/Long.md"), `The desk is open until five. ${"All are welcome. ".repeat(1_200)}`);
   __setWikiRegistryForTest([{ name: LIBRARY, root: wiki, source: "extra" }]);
   // As on the pod: read-only, and open to the bot's own model only.
   __setReadonlyWikiRootsForTest([wiki]);
@@ -71,9 +73,10 @@ beforeEach(() => {
 /** Ends what `hold` holds. */
 let letGo = () => {};
 // A check of one test must not write into the tables of the next.
-afterEach(() => {
+afterEach(async () => {
   letGo();
-  return sourceCheckQueue.waitForPending(10_000);
+  await sourceCheckQueue.waitForPending(10_000);
+  __setModelWikiRootsForTest([path.join(root, LIBRARY)]);
 });
 afterAll(async () => {
   unsubscribe();
@@ -321,12 +324,20 @@ test("an open page whose read of the marks failed keeps what it knows, also of a
   }
 });
 
-const NO_PAGE = "Not checked against the wiki: the answer links to no page that the bot read.";
-test.each([
+const NO_TEXT = "Not checked against the wiki: found no wiki text to check against.";
+/** An answer that links to the page the bot read. */
+const linked = (page: string, link: string) => ({ ...LOANS, read: [`concepts/${page}`], answer: `You book a room at the desk, see ${link}.` });
+test.each<[string, typeof LOANS & { closed?: true }, string, string]>([
   ["another source", { ...LOANS, tools: ["code_search"] }, "other_source", "Not checked against the wiki: the answer also uses other sources."],
-  ["no page", { ...LOANS, read: [] }, "no_wiki_text", NO_PAGE],
-  ["a page it does not link to", { ...LOANS, answer: "You may keep a book for three weeks." }, "no_wiki_text", NO_PAGE],
+  ["no page", { ...LOANS, read: [] }, "no_wiki_text", NO_TEXT],
+  ["a page it does not link to", { ...LOANS, answer: "You may keep a book for three weeks." }, "no_wiki_text", NO_TEXT],
+  ["a page it links to that is HTML", linked("Desk.html", "[the desk](/wiki?wiki=library&relPath=concepts%2FDesk.html)"), "no_wiki_text", NO_TEXT],
+  ["a page it links to by name", linked("Rooms.md", "[the rooms](/wiki?wiki=library&page=Rooms)"), "no_wiki_text", NO_TEXT],
+  ["a page it links to with a relative link", linked("Rooms.md", "[the rooms](concepts/Rooms.md)"), "no_wiki_text", NO_TEXT],
+  ["a page it links to that is one line of over 16 KB", linked("Long.md", pageLink("Long")), "no_wiki_text", NO_TEXT],
+  ["a page it links to that may not go to the model", { ...linked("Rooms.md", pageLink("Rooms")), closed: true }, "no_wiki_text", NO_TEXT],
 ])("an answer from %s is left out, with the reason in the row, the event, the read and the line", async (_what, rule, reason, line) => {
+  if (rule.closed) __setModelWikiRootsForTest([]);
   model.rules = [rule];
   const thread = await plainThread();
   const page = await openThread(thread.id);
@@ -338,28 +349,34 @@ test.each([
   expect(model.requests.some((r) => r.kind !== "answer")).toBe(false);
 });
 
-test("the texts of the line in Norwegian, and the admins' words for a missing link", () => {
+test("the texts of the line in Norwegian, and the admins' words for an answer with no wiki text", () => {
   const line = sourceCheckTexts("nais");
-  expect(line.partly).toBe("Sjekket mot wikien. Det som ikke har merke, er ikke sjekket.");
-  expect(line.no_wiki_text).toBe("Ikke sjekket mot wikien: svaret lenker ikke til noen side boten har lest.");
-  expect(renderAnswerChecksPage("nais")).toContain("Utelatt: ingen lenke til en side boten har lest");
-  expect(renderAnswerChecksPage("default")).toContain("Left out: no link to a page the bot read");
+  expect(line.done).toBe("Sjekket mot wikien. Det som ikke har merke, er ikke sjekket.");
+  expect(line.no_wiki_text).toBe("Ikke sjekket mot wikien: fant ingen wikitekst å sjekke mot.");
+  for (const [profile, label, usual, others] of [
+    ["nais", "Utelatt: ingen wikitekst å sjekke mot", "betyr som regel at svaret ikke lenker til noen side boten har lest", ["relPath", "Markdown", "ikke kan sendes til modellen", "ikke fikk noen hel linje"]],
+    ["default", "Left out: no wiki text to check against", "usually means that the answer links to no page the bot read", ["relPath", "Markdown", "may not be sent to the model", "no whole line"]],
+  ] as const) {
+    const html = renderAnswerChecksPage(profile);
+    expect(JSON.parse(/id="acTexts">(.*?)<\/script>/s.exec(html)![1]!).reasons.no_wiki_text).toBe(label);
+    const intro = /<p class="ac-intro">(.*?)<\/p>/s.exec(html)![1]!;
+    for (const words of [usual, ...others]) expect(intro).toContain(words);
+  }
 });
 
 const TABLE = "| Thing | Fee |\n|---|---|\n| Book | 500 kr |";
-const PARTLY = "Checked against the wiki. What has no mark is not checked.";
+const CHECKED = "Checked against the wiki. What has no mark is not checked.";
 test.each([
-  ["every claim checked", ROOMS.answer, "Checked against the wiki."],
-  ["a table", `${ROOMS.answer}\n\n${TABLE}`, PARTLY],
-  ["a table inside a component", `${ROOMS.answer}\n\n<Callout type="info">\n${TABLE}\n</Callout>`, PARTLY],
-  ["more claims than a check reads", `${ROOMS.answer}\n\n${Array.from({ length: 13 }, (_, i) => `- Rule number ${i + 1}`).join("\n")}`, PARTLY],
-])("the line under an answer with %s, live and after a reload", async (_what, answer, line) => {
+  ["nothing but claims", ROOMS.answer],
+  ["a box", `${ROOMS.answer}\n\n<Callout type="info">\nA room is free for a whole day in the summer.\n</Callout>`],
+  ["more claims than a check reads", `${ROOMS.answer}\n\n${Array.from({ length: 13 }, (_, i) => `- Rule number ${i + 1}`).join("\n")}`],
+])("the line under a checked answer with %s, live and after a reload", async (_what, answer) => {
   model.rules = [{ ...ROOMS, answer }];
   const thread = await plainThread();
   const live = await openThread(thread.id);
   await ask(ROOMS.question, thread.id);
   await shows(live, "done");
-  for (const page of [live, await openThread(thread.id)]) expect(noteText(page)).toBe(line);
+  for (const page of [live, await openThread(thread.id)]) expect(noteText(page)).toBe(CHECKED);
 });
 
 const FEE = `500 kr, see ${pageLink("Rooms")}.`;

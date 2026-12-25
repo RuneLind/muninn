@@ -32,7 +32,7 @@ const USER = "e2e-sources";
 
 const SIDES_OFF = ".sim-layout { grid-template-columns: 0 minmax(0, 1fr) 0 !important; } .sim-sidebar, .sim-inspector { visibility: hidden; }";
 
-/** More claims than a check reads, so its line is the long one. They end in every way a claim can. */
+/** More claims than a check reads. They end in every way a claim can. */
 const RULES: AnswerRule = {
   question: "What are all the rules?",
   read: ["concepts/Loans.md"],
@@ -195,7 +195,8 @@ async function settled(page: Page): Promise<number[]> {
   return before;
 }
 
-for (const [width, rule] of [[1440, LOANS], [390, LOANS], [1440, RULES], [1024, RULES], [960, RULES], [390, RULES]] as const) {
+// At 360 px the line of a checked answer is two rows high, and the one while it is checked is one.
+for (const [width, rule] of [[1440, LOANS], [390, LOANS], [360, LOANS], [1440, RULES], [1024, RULES], [960, RULES], [390, RULES]] as const) {
   test(`the marks move nothing, at ${width} px, for «${rule.question}»`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     const release = holdCheck();
@@ -208,7 +209,6 @@ for (const [width, rule] of [[1440, LOANS], [390, LOANS], [1440, RULES], [1024, 
     release();
     await expect(note(page)).toHaveAttribute("data-state", "done");
     if (rule === LOANS) expect(await signs(page)).toEqual(LOANS_SIGNS);
-    // One answer has a table, the other more claims than a check reads.
     await expect(note(page)).toHaveText("Checked against the wiki. What has no mark is not checked.");
     expect(await places(page)).toEqual(before);
     await noSidewaysScroll(page, "#chatMessages");
