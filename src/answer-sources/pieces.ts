@@ -44,6 +44,7 @@ export interface Piece {
 export interface Run {
   text: string;
   line: number;
+  heading?: true;
 }
 
 export interface CutPage {
@@ -228,7 +229,7 @@ export function cutPage(body: string): CutPage {
     if (title) {
       heading = title[1]!;
       headingLine = line;
-      runs.push({ text: plainText(heading).normalize("NFC"), line });
+      runs.push({ text: plainText(heading).normalize("NFC"), line, heading: true });
       return;
     }
     if (isRow) {

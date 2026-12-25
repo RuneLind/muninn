@@ -160,7 +160,7 @@ describe("checkAnswerSources", () => {
         heading: "Loans",
         sentence: "You may keep a book for **three weeks**.",
         missing: [],
-        around: { before: "Loans\n", sentence: "You may keep a book for three weeks.", after: expect.stringContaining("A film is lent for one week."), moreBefore: false, moreAfter: false },
+        around: { before: "", sentence: "You may keep a book for three weeks.", after: "\nA film is lent for one week.", moreBefore: false, moreAfter: false },
       },
     });
     expect(claimsIn(result)[2]!.place).toMatchObject({ sentence: "| Book | 5 kr |", row: { columns: ["Thing", "Fee"], cells: ["Book", "5 kr"] }, around: { before: "", after: "" } });
@@ -213,6 +213,22 @@ describe("checkAnswerSources", () => {
     ])("page «%s», claim «%s», named «%s»: the page says it, so the number is full", async (near, claim, named) => {
       expect(await marked(near, claim, named)).toEqual(["full"]);
     });
+  });
+
+  test("a number under the next heading, 60 characters away, does not make a wrong claim full", async () => {
+    const place = "A book has a late fee for each week.";
+    const next = "Films\nOne film which is brought back too late has a fee of ";
+    expect(`\n${next}`).toHaveLength(60);
+    const page = `# Fees\n\n${place}\n## ${next}9 kr.\n`;
+    await writeFile(path.join(library, "concepts/Fees.md"), page);
+    __resetWikiCacheForTest();
+    const { result } = await run(
+      { answer: `A book has a late fee of 9 kr for each week: ${link("Fees")}.`, toolCalls: [{ name: "library_read", output: page }] },
+      [{ c: 1, at: "1-1", fit: "same" }],
+      [{ n: 1, not: ["9 kr"] }],
+    );
+    expect(marks(result)).toEqual(["half"]);
+    expect(claimsIn(result)[0]!.place).toMatchObject({ sentence: place, missing: ["9 kr"], around: { before: "", after: "", moreBefore: false, moreAfter: false } });
   });
 
   test("the message before goes along to both calls, and 160 fixed characters stand before it", async () => {

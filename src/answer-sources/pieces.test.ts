@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { truncateOutput } from "../ai/truncate-output.ts";
+import { claimsOf } from "../format/claims.ts";
 import { parseBlocks } from "../format/markdown-ast.ts";
 import { renderWikiHtml } from "../wiki/render.ts";
 import { cutPage, fetchedPieces, onlyGaveError, returnedText } from "./pieces.ts";
@@ -241,7 +242,7 @@ describe("cutPage", () => {
     }
   });
 
-  /** 100,000 characters take well under 200 ms; the rest is room for a slow machine. */
+  /** A page of 100,000 characters takes under 200 ms, an answer under 1 s; the rest is room for a slow machine. */
   const LONG = 100_000;
   const quick = (run: () => unknown) => {
     const start = performance.now();
@@ -260,7 +261,12 @@ describe("cutPage", () => {
     ["lines that begin with a comment's sign", fill("%% a\n")],
     ["a date after a long run of digits in a tag", `<Callout title="${fill("1")}">3. mai 2020</Callout>`],
     ["lines with a comment that never closes", fill("a <!-- b\n")],
+    ["rows of one cell with no line under the first", fill("|a|\n")],
+    ["rows of two bars", fill("||\n")],
+    ["rows of a table with no line under the first", fill("| Book | 5 kr |\n")],
   ])("a page of 100,000 characters is cut at once: %s", (_, body) => quick(() => cutPage(body)), 120_000);
+
+  test.each(["|a|\n", "||\n", "| Book | 5 kr |\n"])("an answer of 100,000 characters is cut at once: lines of %j", (row) => quick(() => claimsOf(fill(row))), 120_000);
 
   test("a cell of 300,000 characters with wikilinks that never close is cut at once", () => quick(() => cutPage(`| ${fill("[[a|", 3 * LONG)} |`)), 120_000);
 

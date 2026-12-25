@@ -7,7 +7,7 @@ import { plainText } from "../format/claims.ts";
 import type { CutPage, Piece } from "./pieces.ts";
 import { placesOf } from "./words.ts";
 
-/** How far from the sentence a word still counts as said. */
+/** How far from the sentence, under the same heading, a word still counts as said. */
 const FAR = 350;
 /** What the card shows on each side of the sentence, when nothing further out counts. */
 const BESIDE = 110;
@@ -18,7 +18,7 @@ export interface TextAround {
   /** The sentence as its reader sees it. A table row: its cells with « · » between. */
   sentence: string;
   after: string;
-  /** Whether the page goes on past the cut on that side. */
+  /** Whether the text under the same heading goes on past the cut on that side. */
   moreBefore: boolean;
   moreAfter: boolean;
 }
@@ -39,8 +39,8 @@ const wordEnd = (text: string, at: number, stop: number): number => {
 
 /**
  * `named` are the words that call 2 says the piece lacks. Those that stand in
- * the piece, its heading or its column names, or close to it on the page, are
- * thrown away; the rest are `missing`.
+ * the piece, its heading or its column names, or close to it under that heading,
+ * are thrown away; the rest are `missing`.
  */
 export function wordsAndText(page: CutPage, piece: Piece, named: readonly string[]): { missing: string[]; around: TextAround } {
   const own = page.runs[piece.run]!;
@@ -56,11 +56,15 @@ export function wordsAndText(page: CutPage, piece: Piece, named: readonly string
     };
   }
 
+  // Only what stands under the piece's own heading: the next one opens another subject.
+  const first = page.runs.findLastIndex((run, i) => i < piece.run && run.heading) + 1;
+  const next = page.runs.findIndex((run, i) => i > piece.run && run.heading);
+  const section = page.runs.slice(first, next < 0 ? undefined : next);
   let text = "";
   let start = 0;
-  page.runs.forEach((run, i) => {
-    if (i > 0) text += page.runs[i - 1]!.line === run.line ? " " : "\n";
-    if (i === piece.run) start = text.length;
+  section.forEach((run, i) => {
+    if (i > 0) text += section[i - 1]!.line === run.line ? " " : "\n";
+    if (first + i === piece.run) start = text.length;
     text += run.text;
   });
   const end = start + own.text.length;

@@ -74,6 +74,42 @@ describe("wordsAndText", () => {
     });
   });
 
+  // The place is «A book is lent.», and «saffron» stands under another heading.
+  const PLACE = "A book is lent.";
+  test.each([
+    ["the next heading", `## Loans\n${PLACE}\n## Films\nSaffron.`, "", ""],
+    ["the heading before", `## Films\nSaffron.\n## Loans\n${PLACE}`, "", ""],
+    ["text before the page's first heading", `Saffron.\n\n# Loans\n${PLACE}`, "", ""],
+    ["a place before the first heading", `Read this.\n${PLACE}\n# Saffron\nA film.`, "Read this.\n", ""],
+    ["two headings after each other", `# Saffron\n## Loans\n${PLACE}\n## Films\n### Saffron\nA film.`, "", ""],
+    ["a smaller heading inside the section", `## Loans\n${PLACE}\n### Films\nSaffron.`, "", ""],
+    ["a heading that repeats", `## Loans\nSaffron.\n## Loans\n${PLACE}\n## Loans\nSaffron.`, "", ""],
+    ["headings inside components", `<Callout title="x">\n## Films\nSaffron.\n</Callout>\n<Fold title="y">\n## Loans\n${PLACE}\n</Fold>\nAsk us.\n<Fold title="z">\n## Films\nSaffron.\n</Fold>`, "", "\nAsk us."],
+    ["the last section, with more in it", `## Films\nSaffron.\n## Loans\nRead this.\n${PLACE}\nAsk us.`, "Read this.\n", "\nAsk us."],
+  ])("the text around stays under the sentence's own heading: %s", (_, body, before, after) => {
+    const p = cutPage(body);
+    expect(wordsAndText(p, p.pieces.find((x) => x.text === PLACE)!, ["saffron"])).toEqual({
+      missing: ["saffron"],
+      around: { before, sentence: PLACE, after, moreBefore: false, moreAfter: false },
+    });
+  });
+
+  test("a line in a quote that looks like a heading is text to the reader, and ends no section", () => {
+    const p = cutPage(`${PLACE}\n\n> ## Films\n> Saffron.`);
+    expect(wordsAndText(p, p.pieces[0]!, ["saffron"])).toMatchObject({ missing: [], around: { after: "\n## Films\nSaffron." } });
+  });
+
+  test("the text goes on when there is more under the same heading, and only then", () => {
+    const long = `Then ${filler(200)}.`;
+    const more = (body: string) => {
+      const p = cutPage(body);
+      const { moreBefore, moreAfter } = wordsAndText(p, p.pieces.find((x) => x.text === PLACE)!, []).around;
+      return [moreBefore, moreAfter];
+    };
+    expect(more(`## Films\n${long}\n## Loans\n${PLACE}\n${long}`)).toEqual([false, true]);
+    expect(more(`## Loans\n${long}\n\n${PLACE}\n## Films\n${long}`)).toEqual([true, false]);
+  });
+
   // One row under one heading: the named word is said, or it is missing.
   const inRow = (cell: string, word: string, heading = "Fees") => {
     const p = cutPage(`## ${heading}\n| Loaf | Fee |\n|---|---|\n| Rye | ${cell} |`);
@@ -105,7 +141,7 @@ describe("wordsAndText", () => {
     expect(wordsAndText(p, p.pieces[0]!, words).missing).toEqual(["1 500 kr", "5 kr"]);
   });
 
-  test.each([["## 7.5 Late fees\nA book has a fee.\n"], ["## Fees\nA book has a fee.\n## 7.5 Films\n"], ["## Fees\nA book has a fee.\nA film has 7,5 of them.\n"]])(
+  test.each([["## 7.5 Late fees\nA book has a fee.\n"], ["## Fees\nA book has a fee.\n7.5 Films\n"], ["## Fees\nA book has a fee.\nA film has 7,5 of them.\n"]])(
     "a decimal without its sign near a sentence is no share: %j",
     (body) => {
       const p = cutPage(body);
