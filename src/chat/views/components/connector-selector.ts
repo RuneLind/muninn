@@ -163,7 +163,7 @@ export function connectorSelectorScript(): string {
   // (already stamped on the thread) survives the sidebar's preferred-connector
   // default. The dropdown-change path passes onlyIfEmpty=false to allow the
   // user's explicit pick to override.
-  async function stampConnectorOnThread(threadId, connectorId, onlyIfEmpty, preferenceRefused) {
+  async function stampConnectorOnThread(threadId, connectorId, onlyIfEmpty) {
     if (!threadId || isWikiThread(threadId)) return;
     // Suppression applies to the preference-stamping paths only (both pass
     // onlyIfEmpty) and only to the threads that registered it. An explicit
@@ -182,7 +182,6 @@ export function connectorSelectorScript(): string {
     var userId = selectedUserId, botName = selectedBot, pick = threadPicks[threadId];
     // A pick made in this thread since then is the one to tell of.
     function overtaken() { return !!threadPicks[threadId] && threadPicks[threadId] !== pick; }
-    function label() { return (findThread(threadId) || {}).connectorId; }
     // A thread the page does not list (\`slack:\`) takes the page's model: the
     // page could not show one the server kept.
     var listed = !!findThread(threadId);
@@ -199,17 +198,15 @@ export function connectorSelectorScript(): string {
       if (answer.status === 400 && !overtaken()) setModelNotice(threadId, listed ? STAMP_REFUSED : PICK_REFUSED, effectiveId);
       return;  // not known: the next message tries again
     } else {
-      var before = label();
+      var read = {};
+      if (!answer.status) (findThread(threadId) || {}).rowRead = read;
       var row = answer.status ? null : await readOneThread(threadId);
-      // Older than the label when a later pick was accepted during the read.
-      if (row && row !== 'gone' && (!overtaken() || label() === before)) labelThread(threadId, row.connectorId, row.connectorName);
-      // A thread with no model runs on the remembered one: a choice kept there
-      // stands. Not after a 400: that model is gone (forgetModel).
-      var stands = answer.status > 400 && !before && !(await preferenceRefused) && !label();
+      // Not over a label named since the read was sent, by an answer or a new list.
+      if (row && row !== 'gone' && (findThread(threadId) || {}).rowRead === read) labelThread(threadId, row.connectorId, row.connectorName);
       if (overtaken()) return;
       if (!row || (row.connectorId || null) !== effectiveId) {
         delete threadPicks[threadId];
-        if (!stands) setModelNotice(threadId, answer.status ? PICK_REFUSED : PICK_UNKNOWN, effectiveId);
+        setModelNotice(threadId, answer.status ? PICK_REFUSED : PICK_UNKNOWN, effectiveId);
       }
     }
     if (threadId !== activeThreadId || overtaken()) return;
@@ -222,6 +219,7 @@ export function connectorSelectorScript(): string {
     var thread = findThread(threadId);
     if (!thread) return;
     var connector = connectors.find(function(c) { return c.id === connectorId; });
+    thread.rowRead = null;  // one still out is older
     thread.connectorId = connectorId || null;
     thread.connectorName = connector ? connector.name : name || null;
     renderThreadList();
@@ -235,8 +233,7 @@ export function connectorSelectorScript(): string {
     selectedConnectorId = connectorDropdown.value;
     try { localStorage.setItem(connectorStorageKey(selectedBot), selectedConnectorId); } catch {}
     var connectorId = selectedConnectorId;
-    var preferenceRefused = syncPreferredConnector(userId, botName, connectorId);
-    preferenceRefused.then(function(refused) {
+    syncPreferredConnector(userId, botName, connectorId).then(function(refused) {
       // With no thread to write, only this tells of it. The bot's default is ''
       // here, which no thread «has»: the refusal stands where the thread is empty.
       if (!refused || pick.threadId || lastPick !== pick || selectedUserId !== userId || selectedBot !== botName) return;
@@ -244,7 +241,7 @@ export function connectorSelectorScript(): string {
     });
     // Stamp the new connector on the active thread (or clear it if "Bot default")
     if (activeThreadId) {
-      stampConnectorOnThread(activeThreadId, connectorId, false, preferenceRefused);
+      stampConnectorOnThread(activeThreadId, connectorId, false);
     }
     updateInspector();
   });

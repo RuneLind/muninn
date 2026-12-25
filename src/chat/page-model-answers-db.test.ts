@@ -1,8 +1,8 @@
 /**
  * The model selector of the served /chat page (`src/test/chat-page.ts`): a
  * refused remembered model, which answers are a refusal, no clear answer, where
- * and how long the notice stands, and the routes. A refused pick, but for one
- * whose preference is still out: `page-models-db.test.ts`.
+ * and how long the notice stands, and the routes. A refused pick:
+ * `page-models-db.test.ts`.
  *
  * Its own process: it mocks the embedding module.
  */
@@ -90,7 +90,7 @@ describe("a linked thread the list leaves out has its own model, and another one
     const m = await setUp({ remembered: "Beta" });
     const threadId = await getOrCreateSlackThread(USER, BOT, "C1", "1.1");
     await m.setRow("Alpha", threadId);
-    const page = await openPage({ url: `http://localhost/chat?bot=${BOT}&thread=${threadId}`, answer: (c) => (isPatch(c) ? beforeWrite?.(m).then(() => undefined) : undefined) });
+    const page = await openPage({ url: `http://localhost/chat?bot=${BOT}&thread=${threadId}`, answer: (c) => (isPatch(c) ? beforeWrite?.(m).then((own) => (own instanceof Response ? own : undefined)) : undefined) });
     await until("it is open", () => !page.box().disabled);
     await page.quiet();
     expect(page.$(".thread-item.active")).toBe(null);
@@ -109,6 +109,13 @@ describe("a linked thread the list leaves out has its own model, and another one
   test("and that one is deleted: it does not say that the bot's default answers", async () => {
     const m = await linked((m) => m.remove("Beta"));
     expect([await m.turn(), await m.row(), m.notice()]).toEqual(["alpha", m.id.Alpha, REFUSED]);
+  });
+
+  test("and a pick is refused by the thread's write alone: it says so", async () => {
+    const m = await linked(async () => Response.json({ error: "no" }, { status: 403 }));
+    m.pick("Gamma");
+    await m.page.quiet();
+    expect([await m.row(), m.notice(), await m.remembered()]).toEqual([m.id.Alpha, REFUSED, ["Gamma", "Gamma"]]);
   });
 });
 
@@ -136,56 +143,6 @@ describe("what counts as a refusal", () => {
       expect([what, m.chip(), m.dropdown(), m.notice(), m.page.calls.filter(isRowRead).length - reads]).toEqual([what, "Alpha", "Alpha", says, says === UNKNOWN ? 1 : 0]);
     }
   });
-});
-
-describe("a pick refused in an empty thread, and the write of the preference is still out", () => {
-  /** The thread's write of Gamma is refused; an earlier one of Beta is held first when asked for. */
-  async function out(opts: { refusePut?: boolean; earlier?: boolean }) {
-    const refused = (c: Call) => c.body!.connectorId === m.id.Gamma && (isPatch(c) || opts.refusePut);
-    const m: Awaited<ReturnType<typeof setUp>> = await setUp({ remembered: "Alpha", page: { answer: (c) => ((isPatch(c) || isPut(c)) && refused(c) ? Response.json({ error: "no" }, { status: 403 }) : undefined) } });
-    m.page.holdAnswer = (c) => (isPatch(c) && c.body!.connectorId === m.id.Beta) || (isPut(c) && c.body!.connectorId === m.id.Gamma);
-    if (opts.earlier) {
-      m.pick("Beta");
-      await until("the earlier one is held", () => m.page.heldAnswers.length === 1);
-    }
-    m.pick("Gamma");
-    await until("the preference is held", () => m.page.heldAnswers.length === (opts.earlier ? 2 : 1));
-    await m.settled();
-    expect([m.dropdown(), m.notice()]).toEqual(["Gamma", ""]);
-    return m;
-  }
-
-  test("and refused too: it says so then", async () => {
-    const m = await out({ refusePut: true });
-    await m.deliver();
-    await m.ends({ row: "", shows: "Alpha", notice: REFUSED, remembered: ["", "Alpha"] });
-  });
-
-  test("but in a thread with its own model it is said at once", async () => {
-    const m = await setUp({ own: "Alpha", page: { answer: (c) => (isPatch(c) ? Response.json({ error: "no" }, { status: 403 }) : undefined) } });
-    m.page.holdAnswer = isPut;
-    m.pick("Beta");
-    await until("the preference is held", () => m.page.heldAnswers.length === 1);
-    await m.settled();
-    expect([m.dropdown(), m.notice()]).toEqual(["Alpha", REFUSED]);
-  });
-
-  test("and a later pick is accepted meanwhile: nothing is said", async () => {
-    const m = await out({ refusePut: true });
-    m.pick("Alpha");
-    await m.settled();
-    await m.deliver();
-    await m.ends({ row: "Alpha", remembered: ["Alpha", "Alpha"] });
-  });
-
-  for (const [when, notice] of [["before", REFUSED], ["after", ""]] as const) {
-    test(`and an earlier pick is accepted ${when} it: the thread has that one`, async () => {
-      const m = await out({ earlier: true });
-      await m.deliver(when === "before" ? 0 : 1);
-      await m.deliver();
-      await m.ends({ row: "Beta", notice, remembered: ["Gamma", "Gamma"] });
-    });
-  }
 });
 
 describe("no clear answer", () => {
@@ -231,7 +188,76 @@ describe("no clear answer", () => {
     await m.ends({ row: "Gamma", remembered: ["Gamma", "Gamma"] });
   });
 
-  test("an earlier pick is answered while the row is read: the thread shows what the row has", async () => {
+  /** Beta is picked and made, its answer lost, and the read that answers Beta is held. */
+  async function reading() {
+    const m: Awaited<ReturnType<typeof setUp>> = await setUp({ own: "Alpha" });
+    m.page.loseAnswer = (c) => isPatch(c) && c.body!.connectorId === m.id.Beta;
+    m.page.holdAnswer = isRowRead;
+    m.pick("Beta");
+    await until("the read is held", () => m.page.heldAnswers.length === 1);
+    return m;
+  }
+
+  test("two later picks are accepted while the row is read, the last one the thread's old model: it shows that one", async () => {
+    const m = await reading();
+    for (const n of ["Gamma", "Alpha"] as const) {
+      m.pick(n);
+      await m.settled();
+      expect(m.chip()).toBe(n);
+    }
+    await m.deliver();
+    m.page.pickThread(m.other.id);
+    await m.page.quiet();
+    m.page.pickThread(m.thread.id);
+    await m.ends({ row: "Alpha", remembered: ["Alpha", "Alpha"] });
+  });
+
+  test("a later pick is accepted while the row is read, and one after it refused: it shows the accepted one", async () => {
+    const m = await reading();
+    m.pick("Gamma");
+    await m.settled();
+    await m.remove("Alpha");
+    m.pick("Alpha");
+    await m.settled();
+    expect([m.chip(), m.notice()]).toEqual(["Gamma", REFUSED]);
+    await m.deliver();
+    await m.ends({ row: "Gamma", notice: REFUSED, remembered: ["", "Gamma"] });
+  });
+
+  test("a later pick is refused while the row is read: it still shows what the row has", async () => {
+    const m = await reading();
+    await m.remove("Gamma");
+    m.pick("Gamma");
+    await m.settled();
+    expect([m.chip(), m.notice()]).toEqual(["Alpha", REFUSED]);
+    await m.deliver();
+    await m.ends({ row: "Beta", notice: REFUSED, remembered: ["", "Beta"] });
+  });
+
+  test("the list of threads is read again while the row is read: the list's label stays", async () => {
+    const m = await reading();
+    await m.setRow("Gamma");
+    await m.toBot(BOT);
+    m.page.pickThread(m.thread.id);
+    await m.settled();
+    expect(m.chip()).toBe("Gamma");
+    await m.deliver();
+    await m.ends({ row: "Gamma", remembered: ["Beta", "Beta"] });
+  });
+
+  for (const first of [0, 1]) {
+    test(`to two picks the server has made, read ${first + 1} answered first: the thread shows the later one`, async () => {
+      const m = await reading();
+      m.page.loseAnswer = isPatch;
+      m.pick("Gamma");
+      await until("both reads are held", () => m.page.heldAnswers.length === 2);
+      await m.deliver(first);
+      await m.deliver();
+      await m.ends({ row: "Gamma", remembered: ["Gamma", "Gamma"] });
+    });
+  }
+
+  test("an earlier pick is answered while the row is read: as after any two answers out of order, that one shows until the list is read again", async () => {
     const m = await setUp({ own: "Alpha" });
     m.page.loseAnswer = (c) => isPatch(c) && c.body!.connectorId === m.id.Beta;
     m.page.holdAnswer = (c) => isRowRead(c) || c === m.patches()[0];
@@ -240,8 +266,10 @@ describe("no clear answer", () => {
     m.pick("Beta");
     await until("the read is held", () => m.page.heldAnswers.length === 2);
     await m.deliver(0);
-    expect(m.chip()).toBe("Gamma");
     await m.deliver();
+    expect([m.chip(), m.dropdown()]).toEqual(["Gamma", "Gamma"]);
+    await m.toBot(BOT);
+    m.page.pickThread(m.thread.id);
     await m.ends({ row: "Beta", remembered: ["Beta", "Beta"] });
   });
 

@@ -135,24 +135,46 @@ describe("a refused pick", () => {
     expect([m.chip(), m.dropdown(), m.notice(), await m.remembered()]).toEqual(["Alpha", "Alpha", REFUSED, ["Beta", "Beta"]]);
   });
 
-  test("in an empty thread, by the thread's write alone: the choice stands, and nothing is said", async () => {
-    let status = 403;
-    const m = await setUp({ remembered: "Alpha", page: { answer: (c) => (isPatch(c) && status ? Response.json({ error: "no" }, { status }) : undefined) } });
-    for (const [refusal, n] of [[403, "Beta"], [409, "Gamma"], [404, "Beta"]] as const) {
-      status = refusal;
-      m.pick(n);
-      await m.page.quiet();
-      expect([refusal, m.dropdown(), m.notice()]).toEqual([refusal, n, ""]);
-    }
-    status = 0;
-    await m.ends({ row: "", shows: "Beta", remembered: ["Beta", "Beta"] });
-    await m.toBot(BOT);
-    m.page.pickThread(m.other.id);
-    await getDb()`DELETE FROM threads WHERE id = ${m.other.id}`;
-    m.pick("Gamma");
+  for (const preference of ["is stored", "fails", "never answers"]) {
+    test(`in an empty thread, by the thread's write, and the preference's ${preference}: each refusal is told at once`, async () => {
+      let status = 0;
+      const put = () => (preference === "fails" ? Response.json({ error: "no" }, { status: 500 }) : preference === "is stored" ? undefined : "hang" as const);
+      const m = await setUp({ remembered: "Alpha", page: { answer: (c) => (isPut(c) ? put() : isPatch(c) ? Response.json({ error: "no" }, { status }) : undefined) } });
+      for (const [refusal, n] of [[403, "Beta"], [409, "Gamma"], [404, "Beta"]] as const) {
+        status = refusal;
+        m.pick(n);
+        expect(m.notice()).toBe("");
+        await until(`the ${refusal} is told`, () => m.notice() === REFUSED);
+        expect([refusal, m.chip(), m.dropdown()]).toEqual([refusal, "", n]);
+      }
+    });
+  }
+
+  test("in an empty thread, and each write of the thread after it: the sentence stays until one is accepted", async () => {
+    let refuse = true;
+    const m = await setUp({ page: { answer: (c) => (isPatch(c) && refuse ? Response.json({ error: "no" }, { status: 403 }) : undefined) } });
+    m.pick("Beta");
     await m.page.quiet();
-    expect([m.dropdown(), m.notice()]).toEqual(["Gamma", ""]);
+    expect([await m.turn(), m.notice()]).toEqual(["m", REFUSED]);
+    refuse = false;
+    expect([await m.turn(), m.chip(), m.notice()]).toEqual(["beta", "Beta", ""]);
   });
+
+  for (const own of ["", "Alpha"] as const) {
+    test(`by the thread's write alone, ${own ? "with a model of its own" : "in an empty thread"}, and another bot is open by then: it says so back there`, async () => {
+      const m = await setUp({ own: own || undefined, page: { answer: (c) => (isPatch(c) ? Response.json({ error: "no" }, { status: 403 }) : undefined) } });
+      m.page.holdAnswer = isPatch;
+      m.pick("Beta");
+      await until("the refusal is held", () => m.page.heldAnswers.length === 1);
+      await m.toBot(BOT2);
+      await m.deliver();
+      expect(m.notice()).toBe("");
+      await m.toBot(BOT);
+      m.page.pickThread(m.thread.id);
+      await m.page.quiet();
+      expect([m.chip(), m.dropdown(), m.notice(), await m.remembered()]).toEqual([own, own || "Beta", REFUSED, ["Beta", "Beta"]]);
+    });
+  }
 
   test("the read of the stored preference does not blank the choice, and a pick made meanwhile wins", async () => {
     const m = await setUp({ remembered: "Beta" });
