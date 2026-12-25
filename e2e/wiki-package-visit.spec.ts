@@ -188,9 +188,11 @@ test("the ticks fill the steps, the button ticks what a row needs, and the answe
   const c = await open(page);
   await shows(c, "1 2 3 7");
   await expect(c.locator(".qv-lane")).toHaveCount(3);
+  await expect(c.locator('[data-qv-list="on"]:visible .qv-cause')).toHaveText(Array(4).fill("(changed by 1 Order form)"));
   await tick(c, 4).click();
   await shows(c, "1 2 3 6 7");
   await expect(c.locator(".qp-needs p")).toHaveText(["«5 Van» needs «4 Bigger oven», which is not ticked. Tick it too"]);
+  await expect(c.getByRole("button", { name: "Tick it too: 4 Bigger oven", exact: true })).toHaveCount(1);
   await expect(c.locator(".q-save")).toBeEnabled();
   await c.locator("[data-qp-need]").click();
   await expect(tick(c, 3)).toBeFocused();
@@ -553,13 +555,17 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(c.locator(".qp-needs p")).toHaveCount(2);
         await step(c, 6).evaluate((e) => (e as HTMLElement).focus());
         await shot(c, `${at}-some`);
-        for (const sel of [".qv-title", ".qv-h", ".qv-now", ".qv-was", ".qp-needs p", ".qp-add", ".qv-step.qv-on .qv-name", ".qv-step:not(.qv-on) .qv-name", ".qv-who"]) {
+        for (const sel of [".qv-title", ".qv-h", ".qv-now", ".qv-was", ".qv-cause", ".qp-needs p", ".qp-add", ".qv-step.qv-on .qv-name", ".qv-step:not(.qv-on) .qv-name", ".qv-who"]) {
           const el = c.locator(`${sel}:visible`).first();
           if (width === 390 && (sel.startsWith(".qv-step") || sel === ".qv-who")) continue;
           await expect.poll(() => paintedContrast(el), `${sel} ${at}`).toBeGreaterThanOrEqual(4.5);
         }
         for (const i of [0, 1, 2, 3]) await tick(c, i).click();
         await shows(c, "0 1 2 3 5 6 7");
+        // Seen: the rows' numbers. Read out: their names too, and nothing is wider for it.
+        const bakes = c.locator('[data-qv-item="3"][data-qv-list="on"] .qv-cause');
+        await expect(bakes).toHaveText("(changed by 1 Order form, 4 Bigger oven)");
+        expect(await bakes.locator(".qv-unseen").evaluateAll((all) => all.map((e) => [e.getBoundingClientRect().width, getComputedStyle(e).clipPath])), at).toEqual([[1, "inset(50%)"], [1, "inset(50%)"]]);
         await shot(c, `${at}-all`);
         expect(await sideways(page), at).toBe(0);
         const wide = await c.locator("section.qp").evaluate((q) => [...q.querySelectorAll("*")].filter((x) => x.scrollWidth > x.clientWidth + 1 && getComputedStyle(x).display !== "inline" && getComputedStyle(x).position !== "absolute" && !x.closest(".vc-table")).map((x) => x.getAttribute("class")));

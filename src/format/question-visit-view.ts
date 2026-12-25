@@ -4,12 +4,13 @@
  * two lists under it, what changes and what stays as today.
  *
  * Every step stands in both lists from the start and one of the two is hidden, so
- * a tick only moves `hidden` and a class (`paintPackage`, `wiki-package-picture.ts`):
+ * a tick only moves `hidden` and a class, and writes which rows change a step
+ * (`paintPackage`, `wiki-package-picture.ts`):
  * the cells keep their links, and focus and the strip's own scroll stay.
  */
 
 import { escapeHtml } from "./markdown-core.ts";
-import { changedSteps, type QuestionPackage } from "./question-package.ts";
+import { changedByHtml, changedSteps, type QuestionPackage } from "./question-package.ts";
 import { questionLabels, type QuestionLanguage } from "./question-labels.ts";
 import { countsSteps, sharesSteps, type QuestionVisit, type VisitFault } from "./question-visit.ts";
 import { READER_ONLY_ATTR } from "./reader-lens.ts";
@@ -50,7 +51,7 @@ export function visitHtml(visit: QuestionVisit, pkg: QuestionPackage, ticked: re
 
   const list = (on: boolean, heading: string) => {
     const items = visit.steps.map((s, i) => {
-      const texts = [`<span class="qv-was">${inline(s.today)}</span>`, ...(on ? [`<span class="qv-now">${inline(s.after)}</span>`] : [])];
+      const texts = [`<span class="qv-was">${inline(s.today)}</span>`, ...(on ? [`<span class="qv-now">${inline(s.after)}</span> <span class="qv-cause">${changedByHtml(pkg, i, ticked, language)}</span>`] : [])];
       return (
         `<li data-qv-item="${i}" data-qv-list="${on ? "on" : "off"}"${rowsOf(i)}${off(changed[i] !== on)}>` +
         `<span class="qv-name">${inline(s.name)}</span> <span class="qv-by">${escapeHtml(visit.who[s.lane]!)}</span> <span class="qv-text">${texts.join(' <span class="qv-to">→</span> ')}</span></li>`

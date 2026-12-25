@@ -1554,6 +1554,8 @@ export function questionTableCss(scope: string): string {
     ${scope} .qv-by { font-size: 0.85em; color: var(--text-soft); }
     ${scope} .qv-text { display: block; font-size: 0.92em; }
     ${scope} [data-qv-list="on"] .qv-was, ${scope} .qv-to { color: var(--text-soft); }
+    ${scope} .qv-cause { color: var(--text-soft); }
+    ${scope} .qv-unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: pre; }
     ${scope} .qv-list .qv-none { padding: 0.3rem 0.45rem; color: var(--text-soft); }
     ${scope} :is(.qp-row, .qv-list li).qv-lit { background: var(--tint-neutral); box-shadow: inset 3px 0 0 var(--accent); }
     ${scope} .qv-step.qv-lit { box-shadow: 0 0 0 2px var(--bg-surface), 0 0 0 4px var(--accent-light); }

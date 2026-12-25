@@ -5,7 +5,7 @@
  * the saved answer with it, and the page export draws no answer at all. What to
  * draw is `packageView`'s (`src/format/question-package.ts`), as on the server.
  */
-import { changedSteps, packageNeedsHtml, packageSumHtml, packageView, type AnswerDraft, type QuestionPackage } from "../../../format/question-package.ts";
+import { changedByHtml, changedSteps, packageNeedsHtml, packageSumHtml, packageView, type AnswerDraft, type QuestionPackage } from "../../../format/question-package.ts";
 import { questionLabels, type QuestionLanguage } from "../../../format/question-labels.ts";
 
 /** `PACKAGE_ATTR` in `question-table-view.ts`, which the bundle must not carry
@@ -59,7 +59,7 @@ export function paintPackage(picture: Element, pkg: QuestionPackage, draft: Answ
   });
   say(picture.querySelector(".qp-sum"), packageSumHtml(pkg, view, language));
   say(picture.querySelector(".qp-needs"), packageNeedsHtml(pkg, view, live, language));
-  if (pkg.visit) paintVisit(picture, changedSteps(pkg, view.ticked), language);
+  if (pkg.visit) paintVisit(picture, pkg, view.ticked, language);
   return view.choice;
 }
 
@@ -88,7 +88,6 @@ export function pictureFocus(active: Element, picture: Element): (drawn: Element
   const [name, number] = [nameOf(place), numberOf(place)];
   const links = (p: Element) => [...p.querySelectorAll<HTMLElement>("a[href]")].filter((a) => a.getAttribute("href") === active.getAttribute("href"));
   const nth = place && active.matches("a[href]") ? links(place).indexOf(active as HTMLElement) : -1;
-  const said = active.parentElement?.textContent;
   const mode = active.getAttribute("data-vc-mode");
   const groups = [".qp-rows", ".qv", "section.qp"].filter((g) => active.closest(g));
   const all = (p: Element, sel: string) => [...p.querySelectorAll<HTMLElement>(sel)];
@@ -98,7 +97,7 @@ export function pictureFocus(active: Element, picture: Element): (drawn: Element
     const places = kind ? order(all(drawn, kind).filter((p) => !p.hidden && nameOf(p) === name), (p) => numberOf(p) === number) : [];
     const same =
       need !== null
-        ? order(all(drawn, "[data-qp-need]").filter((b) => places.some((p) => p.getAttribute("data-qp-row") === b.getAttribute("data-qp-need"))), (b) => b.parentElement!.textContent === said)
+        ? all(drawn, "[data-qp-need]").filter((b) => places.some((p) => p.getAttribute("data-qp-row") === b.getAttribute("data-qp-need")))
         : nth >= 0
           ? places.flatMap((p) => links(p).slice(0, nth + 1).slice(-1))
           : active.matches("button")
@@ -116,8 +115,9 @@ function say(box: Element | null, html: string): void {
   if (next.innerHTML !== box.innerHTML) box.innerHTML = next.innerHTML;
 }
 
-/** The visit under the package (`question-visit-view.ts`): each step's look and the list it stands in. */
-function paintVisit(picture: Element, changed: readonly boolean[], language: QuestionLanguage): void {
+/** The visit under the package (`question-visit-view.ts`): each step's look, the list it stands in, and the rows that change it. */
+function paintVisit(picture: Element, pkg: QuestionPackage, ticked: readonly boolean[], language: QuestionLanguage): void {
+  const changed = changedSteps(pkg, ticked);
   const L = questionLabels(language).visit;
   picture.querySelectorAll("[data-qv-step]").forEach((step) => {
     const on = changed[Number(step.getAttribute("data-qv-step"))]!;
@@ -125,7 +125,9 @@ function paintVisit(picture: Element, changed: readonly boolean[], language: Que
     step.querySelector(".qv-changed")?.toggleAttribute("hidden", !on);
   });
   picture.querySelectorAll("[data-qv-item]").forEach((item) => {
-    const on = changed[Number(item.getAttribute("data-qv-item"))]!;
+    const i = Number(item.getAttribute("data-qv-item"));
+    const on = changed[i]!;
+    say(item.querySelector(".qv-cause"), changedByHtml(pkg, i, ticked, language));
     item.toggleAttribute("hidden", on !== (item.getAttribute("data-qv-list") === "on"));
   });
   const n = changed.filter(Boolean).length;

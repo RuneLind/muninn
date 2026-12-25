@@ -52,7 +52,7 @@ describe("the picture", () => {
   });
   test("two lists: today's text and the new one, and what stays", () => {
     expect(lists(d)).toEqual([
-      ["1 of 4", "Reserves a book The reader Calls the library → Presses a button"],
+      ["1 of 4", "Reserves a book The reader Calls the library → Presses a button (changed by 1 Button)"],
       ["3 of 4", "Hears that it is ready The reader Nothing", "Finds the book The librarian Walks to the shelf", "Fetches it The reader Asks at the desk"],
     ]);
   });
@@ -68,6 +68,53 @@ describe("the picture", () => {
     expect(state("My own mix: 2 Message, by post", false).at(-1)).toBe("«2 Message, by post» needs «1 Button», which is not ticked.");
     expect(state("My own mix: 1 Button · 2 Message, by post · 3 Lamp")).toEqual(["3 of 4", "1 of 4", 3, 0]);
     expect(state("")).toEqual(["1 of 4", "3 of 4", 1, 0]);
+  });
+  test("each change names the ticked rows that make it, by number when every row has its own, else by name", () => {
+    /** What the lines of one list end with: as read out, and as seen. */
+    const causes = (rows: string[], cell: string, body: string, language?: "no") => {
+      const steps = [STEPS[0]!.replace("| 1 |", `| ${cell} |`), ...STEPS.slice(2, 3)];
+      const head = language ? HEAD.replace("With it | Row", "Med det | Rad") : HEAD;
+      const d2 = doc(render(card(PACK(rows.map((r) => r.replace(/ \| [12] \| /, " | | ")), "Note").replace("Moments changed", "Faults").replace("| $9 | 3 |", "| $9 | |"), VISIT(steps, head), LIST), language));
+      const picture = d2.querySelector("section.qp")!;
+      paintPackage(picture, readPackage(picture)!, { choice: null, body: `My own mix: ${body}` }, true, language ?? "en");
+      return ["on", "off"].map((l) => {
+        const text = d2.querySelector(`[data-qv-item="0"][data-qv-list="${l}"] .qv-text`)!;
+        const heard = /\([^)]*\)$/.exec(text.textContent!)?.[0] ?? "";
+        text.querySelectorAll(".qv-unseen").forEach((e) => e.remove());
+        return [heard, /\([^)]*\)$/.exec(text.textContent!)?.[0] ?? ""];
+      });
+    };
+    const NONE = ["", ""];
+    expect(causes(ROWS, "1, 3", "1 Button · 3 Lamp")).toEqual([["(changed by 1 Button, 3 Lamp)", "(changed by 1, 3)"], NONE]);
+    expect(causes(ROWS, "1, 3", "2 Message, by post · 3 Lamp")).toEqual([["(changed by 3 Lamp)", "(changed by 3)"], NONE]);
+    expect(causes(ROWS, "1, 3", "nothing")).toEqual([NONE, NONE]);
+    expect(causes(ROWS, "1, 3", "1 Button", "no")[0]).toEqual(["(endret av 1 Button)", "(endret av 1)"]);
+    // One row with no number, or two with the same: a number alone would not say which.
+    const named = (third: string) => [ROWS[0]!, ROWS[1]!, ROWS[2]!.replace("3 Lamp", third)];
+    expect(causes(named("Lamp"), "1, Lamp", "1 Button · Lamp")[0]).toEqual(["(changed by 1 Button, Lamp)", "(changed by 1 Button, Lamp)"]);
+    expect(causes(named("1 Lamp"), "1 Button, 1 Lamp", "1 Lamp")[0]).toEqual(["(changed by 1 Lamp)", "(changed by 1 Lamp)"]);
+    expect(causes(named("2b: Lamp & co"), "2b", "2b: Lamp & co")[0]).toEqual(["(changed by 2b: Lamp & co)", "(changed by 2b)"]);
+  });
+  test("one button for each row that is missing, and its name says which", () => {
+    const rows = ["| 1 Button | $2 | 1 | | ✓ | ✓ |", "| 2 Message, by post | $3 | 2 | 1, 4 | | ✓ |", "| 3 Lamp | $2 | 0 | 1 | | |", "| 4 Shelf | $1 | 0 | 1 | | |", "| 5 Rug | $1 | 0 | 1 | | |"];
+    const said = (body: string, language?: "no") => {
+      const d2 = doc(render(card(PACK(rows, language ? "Trenger" : "Needs"), LIST), language));
+      const picture = d2.querySelector("section.qp")!;
+      paintPackage(picture, readPackage(picture)!, { choice: null, body }, true, language ?? "en");
+      const buttons = [...d2.querySelectorAll("[data-qp-need]")];
+      return [texts(d2, ".qp-needs p"), buttons.map((b) => [b.getAttribute("data-qp-need"), b.textContent, b.getAttribute("aria-label")])];
+    };
+    const one = ["0", "Tick it too", "Tick it too: 1 Button"];
+    expect(said("My own mix: 2 Message, by post")).toEqual([
+      ["«2 Message, by post» needs «1 Button», which is not ticked. Tick it too", "«2 Message, by post» needs «4 Shelf», which is not ticked. Tick it too"],
+      [one, ["3", "Tick it too", "Tick it too: 4 Shelf"]],
+    ]);
+    expect(said("My own mix: 2 Message, by post · 3 Lamp")).toEqual([
+      ["«2 Message, by post» and «3 Lamp» need «1 Button», which is not ticked. Tick it too", "«2 Message, by post» needs «4 Shelf», which is not ticked. Tick it too"],
+      [one, ["3", "Tick it too", "Tick it too: 4 Shelf"]],
+    ]);
+    expect(said("My own mix: 3 Lamp · 4 Shelf · 5 Rug")).toEqual([["«3 Lamp», «4 Shelf» and «5 Rug» need «1 Button», which is not ticked. Tick it too"], [one]]);
+    expect(said("Mitt eget utvalg: 3 Lamp · 4 Shelf", "no")).toEqual([["«3 Lamp» og «4 Shelf» trenger «1 Button», som ikke er krysset av. Kryss av den også"], [["0", "Kryss av den også", "Kryss av den også: 1 Button"]]]);
   });
   test("both tables stand under the picture, once", () => {
     expect(d.querySelectorAll("table")).toHaveLength(2);

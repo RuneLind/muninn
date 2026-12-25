@@ -168,8 +168,8 @@ export interface QuestionLabels {
      *  in both languages, so a new wording must keep reading the old one. */
     mixLead: string;
     mixNothing: string;
-    /** A ticked row that needs one that is not, and the button that ticks it. */
-    needs: (row: string, need: string) => string;
+    /** The ticked rows that need one that is not, and the button that ticks it. */
+    needs: (rows: readonly string[], need: string) => string;
     tickToo: string;
   };
   /** One visit under the package (`question-visit-view.ts`). */
@@ -179,6 +179,8 @@ export interface QuestionLabels {
     asToday: string;
     byTicked: string;
     changed: string;
+    /** Before the ticked rows that change a step, in the list of changes. */
+    changedBy: string;
     /** The two lists: the heading, how many of all, and an empty list. */
     changes: string;
     stays: string;
@@ -192,6 +194,10 @@ export interface QuestionLabels {
   earlier: (n: number) => string;
   version: (n: number) => string;
 }
+
+/** «a», «b» and «c». */
+const listed = (names: readonly string[], and: string): string =>
+  names.map((n, i) => `${i === 0 ? "" : i === names.length - 1 ? ` ${and} ` : ", "}«${n}»`).join("");
 
 export const QUESTION_LABELS: Record<QuestionLanguage, QuestionLabels> = {
   en: {
@@ -295,7 +301,7 @@ export const QUESTION_LABELS: Record<QuestionLanguage, QuestionLabels> = {
       boardHint: "Click the box in front of a row to tick it or leave it out, or click an answer's name. It counts when you press «Answer» further down.",
       mixLead: "My own mix",
       mixNothing: "nothing",
-      needs: (row, need) => `«${row}» needs «${need}», which is not ticked.`,
+      needs: (rows, need) => `${listed(rows, "and")} ${rows.length > 1 ? "need" : "needs"} «${need}», which is not ticked.`,
       tickToo: "Tick it too",
     },
     visit: {
@@ -303,6 +309,7 @@ export const QUESTION_LABELS: Record<QuestionLanguage, QuestionLabels> = {
       asToday: "as today",
       byTicked: "changed by a ticked row",
       changed: "changed",
+      changedBy: "changed by",
       changes: "Changes",
       stays: "Stays as today",
       of: (n, all) => `${n} of ${all}`,
@@ -414,7 +421,7 @@ export const QUESTION_LABELS: Record<QuestionLanguage, QuestionLabels> = {
       boardHint: "Klikk i ruten foran en rad for å ta den med eller la den være, eller klikk på navnet på et svar. Det teller når du trykker «Answer» lenger ned.",
       mixLead: "Mitt eget utvalg",
       mixNothing: "ingenting",
-      needs: (row, need) => `«${row}» trenger «${need}», som ikke er krysset av.`,
+      needs: (rows, need) => `${listed(rows, "og")} trenger «${need}», som ikke er krysset av.`,
       tickToo: "Kryss av den også",
     },
     visit: {
@@ -422,6 +429,7 @@ export const QUESTION_LABELS: Record<QuestionLanguage, QuestionLabels> = {
       asToday: "som i dag",
       byTicked: "endret av en rad som er krysset av",
       changed: "endret",
+      changedBy: "endret av",
       changes: "Endres",
       stays: "Blir som i dag",
       of: (n, all) => `${n} av ${all}`,

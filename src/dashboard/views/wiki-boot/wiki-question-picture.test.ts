@@ -1225,17 +1225,22 @@ describe("a visit under the package", () => {
   const lit = () => [...document.querySelectorAll(".qv-lit")].map((e) => e.querySelector(".qp-name, .qv-name")!.textContent);
 
   test("what a card sends is the same with and without it, however the answer was made", async () => {
-    const ways: ((c: Awaited<ReturnType<typeof mount>>) => void)[] = [
-      (c) => c.pick("B").click(),
-      (c) => { tick(c, 0).click(); tick(c, 2).click(); },
-      (c) => { tick(c, 1).click(); },
-      (c) => { c.pick("B").click(); tick(c, 0).click(); tick(c, 1).click(); },
-      (c) => { const t = c.$<HTMLTextAreaElement>("textarea.q-text"); t.value = "In May."; t.dispatchEvent(new Event("input", { bubbles: true })); tick(c, 2).click(); },
+    type Card = Awaited<ReturnType<typeof mount>>;
+    const write = (c: Card, text: string) => { const t = c.$<HTMLTextAreaElement>("textarea.q-text"); t.value = text; t.dispatchEvent(new Event("input", { bubbles: true })); };
+    // The board's own ways are in wiki-inbox-note-boot.test.ts.
+    const ways: [string, (c: Card) => void, { choice: string | null; body: string }?][] = [
+      ["an answer's box", (c) => c.pick("B").click()],
+      ["two ticks", (c) => { tick(c, 0).click(); tick(c, 2).click(); }],
+      ["one tick", (c) => tick(c, 1).click()],
+      ["a box and two ticks", (c) => { c.pick("B").click(); tick(c, 0).click(); tick(c, 1).click(); }],
+      ["words and a tick", (c) => { write(c, "In May."); tick(c, 2).click(); }],
+      ["own words alone", (c) => write(c, "In May."), { choice: null, body: "In May." }],
+      ["the recommended answer", (c) => c.pick("A").click(), { choice: "A", body: "" }],
     ];
-    for (const way of ways) {
+    for (const end of ["", "**Recommendation: A.** why\n\n"]) for (const [name, way, want] of ways) {
       const sent = [];
       for (const visit of [false, true]) {
-        const c = await mount({ gets: [[]], post: () => Response.json(savedAs()) }, { md: md(visit) });
+        const c = await mount({ gets: [[]], post: () => Response.json(savedAs()) }, { md: md(visit).replace("</Question>", `${end}</Question>`) });
         await settle();
         expect(!!c.$(".qv")).toBe(visit);
         way(c);
@@ -1245,7 +1250,8 @@ describe("a visit under the package", () => {
         expect(questionHash).toBeString();
         sent.push(rest);
       }
-      expect(sent[1]).toEqual(sent[0]!);
+      expect(sent[1], name).toEqual(sent[0]!);
+      if (want) expect(sent[1], name).toMatchObject(want);
     }
   });
 

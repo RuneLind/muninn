@@ -10,6 +10,7 @@
  */
 
 import type { Block, TableBlock } from "./markdown-ast.ts";
+import { ROW_NUMBER_RE } from "./question-package.ts";
 import { readCount } from "./question-price.ts";
 import { answerListAt, cardTables, plain, type CellText, type QuestionTable } from "./question-table.ts";
 
@@ -66,9 +67,7 @@ function visitColumns(table: TableBlock, text: CellText): Record<keyof typeof HE
   return heads.length === at.length && at.every(([, c]) => c >= 0) ? (Object.fromEntries(at) as Record<keyof typeof HEADS, number>) : null;
 }
 
-/** The number a row begins with, all of it: `1`, `2b`, `1.1`. The sign after it
- *  is no part of it, and `1` is not the number of «1.1 Button» or «1.5kg». */
-const NUMBER_RE = /^(\d+\p{L}?(?:\.\d+\p{L}?)*)(?=\s|$|[.:)](?!\d))/u;
+/** A cell that is a row's number alone, as {@link ROW_NUMBER_RE} reads it. */
 const NUMBER_ONLY_RE = /^(\d+\p{L}?(?:\.\d+\p{L}?)*)[.:)]?$/u;
 
 /** The names that begin with the same parts between commas, one part a level. */
@@ -102,7 +101,7 @@ export function rowReader(names: readonly string[]): (cell: string) => RowsNamed
       node = node.next.get(key)!;
     }
     node.rows.push(row);
-    const number = NUMBER_RE.exec(name)?.[1]!.toLowerCase();
+    const number = ROW_NUMBER_RE.exec(name)?.[1]!.toLowerCase();
     if (number === undefined) return;
     if (!numbers.has(number)) numbers.set(number, []);
     numbers.get(number)!.push(row);

@@ -533,6 +533,39 @@ describe("a package with a visit on the board", () => {
     expect(pic().querySelectorAll('.qp-tick[aria-pressed="true"]')).toHaveLength(1);
   });
 
+  const ticks = (id: string, i: number) => row(id)!.querySelector<HTMLButtonElement>(`[data-qp-row="${i}"] .qp-tick`)!.click();
+  const WAYS: [string, (id: string) => void, { choice: string | null; body: string }][] = [
+    ["the recommendation taken", (id) => act(id, "take").click(), { choice: "A", body: "" }],
+    ["the recommendation taken after a tick, with a note", (id) => { ticks(id, 0); type(id, `${note(id).value}In May.`); act(id, "take").click(); }, { choice: "A", body: "In May." }],
+    ["own words alone", (id) => { type(id, "In May."); act(id, "answer").click(); }, { choice: null, body: "In May." }],
+    ["a letter", (id) => { pick(id, "B").click(); act(id, "answer").click(); }, { choice: "B", body: "" }],
+    ["a mix", (id) => { ticks(id, 1); ticks(id, 0); act(id, "answer").click(); }, { choice: null, body: "My own mix: Wheelbarrow" }],
+  ];
+  for (const [name, way, want] of WAYS)
+    test(`what is sent is the same as for the same card without a visit: ${name}`, async () => {
+      const real = globalThis.fetch;
+      const sent: Record<string, unknown>[] = [];
+      globalThis.fetch = ((url: string, init?: RequestInit) => {
+        if (init?.method === "POST" && String(url).startsWith("/api/wiki/answers")) sent.push(JSON.parse(String(init.body)));
+        return real(url, init);
+      }) as typeof fetch;
+      try {
+        for (const id of ["V1", "V3"]) {
+          await open(id);
+          expect(row(id)!.querySelectorAll(".qv").length).toBe(id === "V1" ? 1 : 0);
+          way(id);
+          await until(`${id} is answered`, () => row(id)?.closest("[data-wi-lane]")?.getAttribute("data-wi-lane") === "close");
+        }
+      } finally {
+        globalThis.fetch = real;
+      }
+      // Two cards, so each has its own id and hash; the rest is the answer.
+      expect(sent.map((s) => [s.questionId, typeof s.questionHash])).toEqual([["V1", "string"], ["V3", "string"]]);
+      const [visit, none] = sent.map(({ questionId: _, questionHash: __, ...rest }) => rest);
+      expect(visit).toEqual(none!);
+      expect(visit).toMatchObject(want);
+    });
+
   test("the card's own refresh keeps the ticks, the table view and focus on a tick", async () => {
     await open("V1");
     tick(1).click();
@@ -616,7 +649,7 @@ describe("a package with a visit on the board", () => {
     inV6(".qp-tick")[1]!.click();
     inV6(".qp-tick")[2]!.click();
     inV6(".qp-tick")[0]!.click();
-    expect(inV6("[data-qp-need]").map((b) => b.getAttribute("data-qp-need"))).toEqual(["0", "0"]);
+    expect(inV6("[data-qp-need]").map((b) => b.getAttribute("data-qp-need"))).toEqual(["0"]);
     const all = [
       ...inV6(".qp-tick, .qt-pick, [data-qp-need], [data-vc-mode], .qv-step"),
       ...inV6("a[href]").filter((a) => !a.closest("[hidden]")),
