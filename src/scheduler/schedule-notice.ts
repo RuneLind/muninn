@@ -124,8 +124,6 @@ export function changedNotice(before: NoticeRow, row: NoticeRow, opts: { shared:
   ];
 }
 
-/** For one asked to repeat monthly, yearly or on a date. */
-export const NO_DATES = "No schedule was saved or changed: one cannot repeat every month or year, or on a date.";
 export const NOT_FOUND = "No schedule was changed: it was not clear which of your stored schedules you meant.";
 /** The model only says that there was more in the message, never what. */
 export const MORE_ASKED = " Another schedule in the same message was not saved or changed: only one is handled per message.";

@@ -309,12 +309,12 @@ describe("what was said before a short message", () => {
   }
 
   test.each([
-    [{ schedule: true }, {}, true], [{ schedule: false }, {}, false], [{ schedule: false }, { action: "impossible" }, false],
+    [{ schedule: true }, true], [{ schedule: false }, false],
     // No clear yes is none.
-    [{ schedule: "true" }, {}, false], [{}, {}, false], ["I think so", {}, false],
-  ])("one that only the reply speaks of is not stored and not told of: %j with %j stores it: %p", async (answer, over, stores) => {
+    [{ schedule: "true" }, false], [{}, false], ["I think so", false],
+  ])("one that only the reply speaks of is not stored and not told of: %j stores it: %p", async (answer, stores) => {
     talk = answer;
-    details = { ...DAILY, more: true, ...over, sets: "I will send it every day at 7" };
+    details = { ...DAILY, more: true, sets: "I will send it every day at 7" };
     const { rows, said } = await added();
     expect(rows).toHaveLength(stores ? 1 : 0);
     expect(said).toHaveLength(stores ? 2 : 1);
@@ -368,18 +368,6 @@ describe("a new schedule nobody named a time for", () => {
     details = { action: "change", number: 1, days: [1], question: QUESTION };
     expect((await turn("telegram")).rows).toMatchObject([{ scheduleDays: [1], scheduleHour: 7 }]);
   });
-});
-
-test("a schedule that cannot exist stores nothing and gets one line, when it was asked for", async () => {
-  await stored();
-  const [before] = await getScheduledTasksForUser("u-turn", "testbot");
-  details = { action: "impossible" };
-  const { rows, said } = await turn("telegram", "remind me on the 1st of every month");
-  expect(rows).toEqual([before!]);
-  expect(said.slice(1)).toEqual(["No schedule was saved or changed: one cannot repeat every month or year, or on a date."]);
-  gate = { request: "accept" };
-  details = { action: "impossible", sets: null };
-  expect((await turn("telegram", "yes")).said).toHaveLength(1);
 });
 
 describe("two messages of one user close together", () => {

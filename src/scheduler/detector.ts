@@ -9,7 +9,7 @@ import { getLog } from "../logging.ts";
 import { fillTemplate } from "../utils/fill-template.ts";
 import { neutralizePromptFence } from "../utils/prompt-fence.ts";
 import { remindersReach, type ChatNotice, type Notify } from "../utils/chat-notice.ts";
-import { changedNotice, goneNotice, MORE_ASKED, NO_DATES, NOT_FOUND, notSavedNotice, savedNotice } from "./schedule-notice.ts";
+import { changedNotice, goneNotice, MORE_ASKED, NOT_FOUND, notSavedNotice, savedNotice } from "./schedule-notice.ts";
 import { listSchedules, planChange, planNew, readTaskType, readText, readWish, type RawSchedule, type ScheduleChange, type ScheduleWish } from "./schedule-target.ts";
 
 const log = getLog("scheduler", "detector");
@@ -64,12 +64,11 @@ const DETECTION_PROMPT = `You are a schedule detection system. A user talks with
 Pick one action:
 - "none": the user did not ask for a recurring schedule or a change to one. Also for a reminder or a change on one date only ("tomorrow at 9", "this Sunday only"), for stopping or renaming a schedule, and when the user only accepted or picked something that is not a recurring schedule. What comes once a week or at weekends is recurring.
 - "change": the user wants a schedule in the list below to be different, even if they use other words or another language for it. Never add a second copy of a listed schedule: when what they want has the same purpose as a listed one, answer with its number.
-- "impossible": the user asked for one that repeats by the month or the year, such as on the 1st or every March, or for a listed one to do so. Every other day or week is possible.
 - "new": the user asked for a recurring schedule that is not in the list. One more beside a listed one ("also", "too", an evening one next to a morning one) is new, and leaves the listed one as it is. Give it a title that no listed schedule has.
 
 The assistant's reply can fill in what the user left open, such as the time. It cannot ask for a schedule on the user's behalf.
 
-A schedule can repeat every day or on fixed weekdays at one time, or at a fixed interval of minutes, hours, days or weeks, such as every 14 days, but not monthly, yearly or on dates. Pass on a time or an interval nobody could use, such as 25:00 (hour 25) or every 400 days, as it was said: it is checked later.
+A schedule can repeat every day or on fixed weekdays at one time, or at a fixed interval of minutes, hours, days or weeks, such as every 14 days. It cannot repeat monthly, yearly, or on dates such as the 1st: use "none" for those. Pass on a time or an interval nobody could use, such as 25:00 (hour 25) or every 400 days, as it was said: it is checked later.
 
 Fields of a schedule:
 - hour, minute: 24h format. The time the reply gives counts, not the number the user wrote: "9" with "21:00" in the reply is hour 21. For an interval, the time of the first run. When only a part of the day is named, such as "in the evening", choose a time in it. When neither the user nor the assistant's reply names any time, hour is null.
@@ -152,7 +151,7 @@ The user answered: """
 const TASKS = { new: ASKED, change: ASKED, accept: POINTED_AT, refers: POINTED_AT, none: "" } as const;
 type Verdict = keyof typeof TASKS;
 type Details = RawSchedule & { action: (typeof ACTIONS)[number]; number?: unknown; question?: unknown; sets?: unknown; more?: unknown };
-const ACTIONS = ["none", "new", "change", "impossible"] as const;
+const ACTIONS = ["none", "new", "change"] as const;
 /** Characters of what the bot said before that the details call sees: its end, where an offer or a question stands. */
 const BEFORE_MAX = 2000;
 
@@ -274,7 +273,7 @@ async function extract(input: DetectionInput, before: Promise<void> | undefined,
         || (result.action === "new" && result.hour == null && !!readText(result.question)
           // The model often puts the question in other words, and now and then asks one the answer does not.
           && (input.assistantResponse.includes("?") || isQuoted(result.question, input.assistantResponse)));
-      if (!open && saidBefore && pointedAt && (result.action === "new" || result.action === "impossible")) {
+      if (!open && saidBefore && pointedAt && result.action === "new") {
         const talk = await callHaikuWithFallback(fillTemplate(TALK_PROMPT, { BEFORE: saidBefore, USER_MESSAGE: userMessage }), { ...shared, tracer });
         open = !readReply<{ schedule: boolean }>(talk.result, "schedule", [true, false]).schedule;
       }
@@ -296,7 +295,6 @@ async function storeSchedule(input: DetectionInput, rows: ScheduledTask[], resul
     const seen = typeof result.number === "number" ? rows[result.number - 1] : undefined;
     return seen ? changeStored(seen, readWish(result, seen)) : { notice: [NOT_FOUND], span: { hasSchedule: false, unknownNumber: true } };
   }
-  if (result.action === "impossible") return { notice: [NO_DATES], span: { hasSchedule: false, impossible: true } };
   if (result.action !== "new") return null;
   const title = readText(result.title)!.replace(/\s+/g, " ");
 
