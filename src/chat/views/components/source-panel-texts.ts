@@ -50,6 +50,7 @@ const nb = {
   },
   unchecked: (max: number) => `Bare de ${max} første påstandene er sjekket. Resten er ikke sjekket.`,
   comes: "Her kommer stedene i wikien som svarene bygger på.",
+  notSoFar: "Svarene så langt er ikke sjekket mot wikien. Kildene til nye svar kommer her.",
   neverHere: "Svarene i denne samtalen blir ikke sjekket mot wikien.",
   // The page beside the answer.
   allSources: "Alle kilder",
@@ -99,6 +100,7 @@ const en: typeof nb = {
   },
   unchecked: (max) => `Only the first ${max} claims are checked. The rest are not checked.`,
   comes: "The places in the wiki that the answers rest on will be shown here.",
+  notSoFar: "The answers so far are not checked against the wiki. The sources for new answers will be shown here.",
   neverHere: "The answers in this thread are not checked against the wiki.",
   allSources: "All sources",
   backToAnswer: "Back to the answer",

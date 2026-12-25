@@ -1668,6 +1668,7 @@ const CHAT_SCRIPT = `
       });
       // A live answer that the read was sent too early to hold.
       lives.forEach(function(l) { drawSourceCheck(l.id); });
+      sourcePanel.renew();  // an answer without a state changes what it says too
       // Cross-platform banner for non-web conversations
       if (convType !== 'web' && !chatMessages.querySelector('.cross-platform-banner')) {
         var banner = document.createElement('div');

@@ -5,9 +5,10 @@
  * Its own process: it mocks the embedding module.
  */
 import { afterAll, beforeAll, beforeEach, expect, mock, test } from "bun:test";
-import { rmSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { Window } from "happy-dom";
 import { Hono } from "hono";
 import { disconnectAll } from "../../ai/mcp-tool-caller.ts";
 import { __resetAuditDedupForTest } from "../../auth/audit.ts";
@@ -229,4 +230,115 @@ test.each([["not set", undefined, false], ["off", "off", false], ["local", "loca
     else process.env.MUNINN_PROFILE = profile;
     __setAuthPolicyForTest({ mode: "entra", authenticating: true });
   }
+});
+
+/** The page an admin gets, with its script run against the real routes. `config` is the bot's config.json, `second` that of another bot. */
+async function openedPage(config: object, second?: object) {
+  const { bots, botDir } = writeLibrary(root, BOT);
+  writeFileSync(path.join(botDir, "config.json"), JSON.stringify(config));
+  const secondDir = path.join(bots, "second");
+  if (second) {
+    mkdirSync(secondDir);
+    writeFileSync(path.join(secondDir, "CLAUDE.md"), "You are another bot.\n");
+    writeFileSync(path.join(secondDir, "config.json"), JSON.stringify(second));
+  }
+  const before = process.env.MUNINN_BOTS_DIR;
+  process.env.MUNINN_BOTS_DIR = bots;
+  const boss = as(BOSS, "admin");
+  let html = "";
+  try {
+    html = await (await boss.request("/answer-checks")).text();
+  } finally {
+    if (before === undefined) delete process.env.MUNINN_BOTS_DIR;
+    else process.env.MUNINN_BOTS_DIR = before;
+    rmSync(secondDir, { recursive: true, force: true });
+  }
+  const { document } = new Window({ settings: { disableJavaScriptEvaluation: true } });
+  document.write(html.replace(/<style>[\s\S]*?<\/style>|<script(?! type="application\/json")[^>]*>[\s\S]*?<\/script>/g, ""));
+  let landed = 0;
+  let broken = false;
+  let held: Promise<void> | null = null;
+  const get = async (url: string) => {
+    const wait = held;
+    held = null;
+    await wait;
+    return broken ? new Response("{}", { status: 500 }) : await boss.request(url);
+  };
+  const script = /<script type="application\/json" id="acTexts">[\s\S]*?<\/script>\s*<script>([\s\S]*?)<\/script>/.exec(html)![1]!;
+  const shown = async (act: () => unknown) => {
+    const want = landed + 1;
+    act();
+    await until("the numbers are there", () => landed === want);
+    await Bun.sleep(5);
+    const intro = document.querySelector(".ac-intro")!.cloneNode(true);
+    intro.querySelectorAll("[hidden]").forEach((n) => n.remove());
+    return intro.textContent;
+  };
+  const press = (n: number) => (document.querySelector(`[data-days="${n}"]`) as unknown as HTMLButtonElement).click();
+  return {
+    first: await shown(() => new Function("document", "fetch", script)(document, (url: string) => get(url).finally(() => void landed++))),
+    days: (n: number) => shown(() => press(n)),
+    /** Asks for a period whose read stays out until the returned function lets it land, or fail. */
+    slow(n: number) {
+      const { promise, resolve, reject } = Promise.withResolvers<void>();
+      held = promise;
+      press(n);
+      return (fails: boolean) => shown(() => (fails ? reject(new TypeError("fetch failed")) : resolve()));
+    },
+    numbers: () => document.querySelector("#acBody")!.textContent,
+    breakReads: () => void (broken = true),
+  };
+}
+const CHECKED = { connector: "openai-compat", answerSources: { tools: [LIBRARY_TOOL] } };
+const LOGGED = " Reading another person's answer is logged.";
+const OFF = "The check is off now: no bot checks its answers against the wiki.";
+const WAS_ON = `${OFF} The numbers below are from when it was on. “No wiki text to check against” usually means`;
+
+test("no bot has the check: the page says that it is off, and speaks of numbers from before only while it shows some", async () => {
+  await store(10, { marks: ["full"], ms: 1 });
+  const page = await openedPage({ connector: "openai-compat" });
+  expect(page.first).toBe(OFF + LOGGED);
+  const month = await page.days(30);
+  expect(month).toStartWith(WAS_ON);
+  expect(month).toEndWith(LOGGED);
+  expect(await page.days(7)).toBe(OFF + LOGGED);
+  expect(await page.days(14)).toStartWith(WAS_ON);
+  page.breakReads();
+  expect(await page.days(30)).toBe(OFF + LOGGED);
+});
+
+test("a setting that is refused is no check, and on the pod the page says it in Norwegian", async () => {
+  await store(1, { leftOut: "no_wiki_text", ms: 1 });
+  const before = process.env.MUNINN_PROFILE;
+  process.env.MUNINN_PROFILE = "nais";
+  try {
+    const { first } = await openedPage({ ...CHECKED, answerSources: { tools: [] } });
+    expect(first).toStartWith("Sjekken er av nå: ingen bot sjekker svarene sine mot wikien. Tallene under er fra da den var på. «Ingen wikitekst å sjekke mot» betyr som regel");
+  } finally {
+    if (before === undefined) delete process.env.MUNINN_PROFILE;
+    else process.env.MUNINN_PROFILE = before;
+  }
+});
+
+test("a bot with the check and no Telegram or Slack token: the check is on, as the chat has that bot too", async () => {
+  const { first } = await openedPage(CHECKED);
+  expect(first).toStartWith("Chat answers are checked against the wiki after they are shown. This page says how that goes. “No wiki text to check against” usually means");
+});
+
+test("one bot with the check beside one without it: the check is on", async () => {
+  expect((await openedPage(CHECKED, { connector: "openai-compat" })).first).toStartWith("Chat answers are checked against the wiki");
+});
+
+test.each([
+  ["answers, and has numbers where the newer has none", 30, 7, false],
+  ["fails, and the newer has numbers", 7, 30, true],
+])("the read of an older choice of period comes after the newer one's and %s: the page stays with the newer", async (_what, older, newer, fails) => {
+  await store(10, { marks: ["full"], ms: 1 });
+  const page = await openedPage({ connector: "openai-compat" });
+  const land = page.slow(older);
+  const says = await page.days(newer);
+  const numbers = page.numbers();
+  if (newer === 30) expect(says).toStartWith(WAS_ON);
+  else expect(says).toBe(OFF + LOGGED);
+  expect([await land(fails), page.numbers()]).toEqual([says, numbers]);
 });

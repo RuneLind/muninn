@@ -217,6 +217,18 @@ export function makeSourcePanel(host: Host) {
 
   const contentOf = (check: Check): PanelAnswer | null => (check.shown === "done" ? panelAnswer(check.marks ?? [], check.claims ?? []) : null);
 
+  /**
+   * What the panel says when no answer has a check to show. An answer with room
+   * for marks and no state may still get a check, or its check could not be
+   * read: it is not called unchecked. One without room never gets a mark.
+   */
+  function nothingYet(): string {
+    if (!host.checksAnswers()) return t.neverHere;
+    const all = answers();
+    const unchecked = all.length > 0 && all.every((n) => checkOf(n)?.shown === "none" || !n.querySelector(".src-slot"));
+    return unchecked ? t.notSoFar : t.comes;
+  }
+
   function questionOf(node: HTMLElement): string {
     for (let n = node.previousElementSibling; n; n = n.previousElementSibling) {
       if (n.classList.contains("msg-user")) return n.querySelector(".msg-body")?.textContent?.trim() ?? "";
@@ -232,14 +244,15 @@ export function makeSourcePanel(host: Host) {
     const question = node && several ? questionOf(node) : "";
     const content = check ? contentOf(check) : null;
     const notes = content && [...content.reds, ...content.sources].map(cardHost.note);
-    const now = JSON.stringify([node?.dataset.msgId, check?.shown, check?.reason, question, content, notes, refused, host.checksAnswers()]);
+    const nothing = check ? "" : nothingYet();
+    const now = JSON.stringify([node?.dataset.msgId, check?.shown, check?.reason, question, content, notes, refused, nothing]);
     if (now === drawn) return light();
     const held = holds(list) ? document.activeElement!.closest<HTMLElement>(".src-card, .src-without") : null;
     const part = partIn(held);
     const was = drawnFor;
     drawn = now;
     drawnFor = node?.dataset.msgId ?? "";
-    fillList(node, check, question, content);
+    fillList(check, question, content, nothing);
     light();
     if (!held) return;
     const same = was === drawnFor ? sameCard(held) : null;
@@ -254,11 +267,11 @@ export function makeSourcePanel(host: Host) {
     return now.find((n) => n.className === old.className) ?? now[0] ?? null;
   }
 
-  function fillList(node: HTMLElement | undefined, check: Check | undefined, question: string, content: PanelAnswer | null): void {
+  function fillList(check: Check | undefined, question: string, content: PanelAnswer | null, nothing: string): void {
     const top = el("div", "src-head", el("h3", "", t.sources));
     list.replaceChildren(top);
-    if (!node || !check) {
-      top.append(el("p", "src-line", host.checksAnswers() ? t.comes : t.neverHere));
+    if (!check) {
+      top.append(el("p", "src-line", nothing));
       return;
     }
     if (question) top.append(el("p", "src-for", t.answerTo(question)));
