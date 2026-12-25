@@ -281,11 +281,12 @@ describe("the wiki read slice in the user zone", () => {
     expect(asUser("/api/wiki/quiz/verdict", "POST").allowed).toBe(false);
     expect(asSliceUser("/api/wiki/quiz/export").allowed).toBe(false);
     // The search box of a wiki's first page: a POST only, and nothing under it.
-    expect(asUser("/chat/questions", "POST")).toMatchObject({ allowed: true, zone: "user" });
     expect(asSliceUser("/api/wiki/start-search", "POST").allowed).toBe(true);
     expect(asSliceUser("/api/wiki/start-search").allowed).toBe(false);
     expect(asSliceUser("/api/wiki/start-search/x", "POST").allowed).toBe(false);
     expect(asUser("/api/wiki/start-search", "POST").allowed).toBe(false);
+    // The question that box sends goes to the chat, in the user zone on every profile.
+    expect(asUser("/chat/questions", "POST")).toMatchObject({ allowed: true, zone: "user" });
     expect(asSliceUser("/api/wiki/quiz/export/confirm", "POST").allowed).toBe(false);
     // P8: the overview GET is in the slice (the handler gates the answer groups); default stays admin.
     expect(wikiRouteTable("read", "nais").some((r) => r.method === "GET" && r.path === "/api/wiki/quiz/overview")).toBe(true);

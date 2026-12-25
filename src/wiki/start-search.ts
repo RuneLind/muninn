@@ -261,13 +261,11 @@ function* passagesOf(raw: string): Generator<Passage> {
   const path: string[] = [];
   let titled = false;
   let buffer: string[] = [];
-  let quoted = false;
   let inCode = false;
   let inTable = false;
   const take = (): Passage[] => {
     const text = plainText(buffer.join("\n"));
     buffer = [];
-    quoted = false;
     return text.length > 12 ? [{ headings: path.filter(Boolean), text }] : [];
   };
   for (const line of withoutFrontmatter(raw).split("\n")) {
@@ -316,7 +314,6 @@ function* passagesOf(raw: string): Generator<Passage> {
       const opensCallout = /^>\s*\[!/.test(line);
       if (opensCallout) yield* take();
       buffer.push(line.replace(/^>\s?/, "").replace(/^\[!\w+\][+-]?\s*/, ""));
-      quoted = true;
       // A callout's own title is a passage of its own.
       if (opensCallout) yield* take();
       continue;
@@ -344,7 +341,8 @@ const LEFT_OUT = new Set([
   "implementation history", "version history", "changelog", "change log", "related", "related pages",
 ]);
 const leftOut = (heading: string) => LEFT_OUT.has(heading.toLowerCase().replace(/:$/, ""));
-/** The same kind of heading further in, or with more words, only pushes the passage down. */
+/** These, further in or with more words, only push the passage down. «Kilder», «Code», «History» and the other
+ *  short ones are not here: further in, or in «Changelog (2025)», they are searched at full weight. */
 const PUSHED_DOWN = /Kilder i koden|For utviklere|Se også|Implementasjonshistorikk|Sources in the code|For developers|Implementation history/;
 const PUSH_DOWN = 0.06;
 

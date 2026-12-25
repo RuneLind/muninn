@@ -21,11 +21,11 @@ import { getUsersSummary } from "../db/stats.ts";
 import * as threadsDb from "../db/threads.ts";
 import { ensureUser } from "../db/users.ts";
 import { agentStatus } from "../observability/agent-status.ts";
-import { BOT, USER, bot, holdInserts, modelTurns, openPage, openThread, plainThread, setupChatPage, sleep, until, type PageOptions } from "../test/chat-page.ts";
+import { BOT, USER, bot, holdInserts, modelTurns, openPage, openThread, plainThread, setupChatPage, sleep, until, wikiThread, type PageOptions } from "../test/chat-page.ts";
 import { SCANNED_NUMBER, SCANNER_FIXTURE } from "../test/input-scanner-fixture.ts";
 import { createChatRoutes } from "./routes.ts";
 import { chatState } from "./state.ts";
-import { startThreadName } from "./views/components/start-question.ts";
+import { startExamplesScript, startThreadName } from "./views/components/start-question.ts";
 
 mock.module("../ai/embeddings.ts", () => ({ generateEmbedding: async () => null, warmupEmbeddings: async () => {}, loadEmbeddingModel: async () => {} }));
 
@@ -338,10 +338,15 @@ test("an empty chat shows the examples under the welcome; a press fills the box 
   const [first, second] = page.all(".chat-welcome .chat-examples button") as [HTMLElement, HTMLElement];
   expect([first.textContent, second.textContent]).toEqual(EXAMPLES);
   expect(page.$(".chat-welcome")!.textContent).toStartWith("Hello from the library.");
+  let told = 0;
+  page.box().addEventListener("input", () => told++);
   const press = (button: HTMLElement, text: string) => {
     page.box().value = text;
     page.$("#chatSend")!.focus();
+    told = 0;
     button.click();
+    // The page's own work on a typed text (its draft, the box's height) hangs on this event.
+    expect(told).toBe(page.box().value === text ? 0 : 1);
     expect(page.$("#chatInput:focus") !== null).toBe(true);
     return page.box().value;
   };
@@ -356,9 +361,27 @@ test("an empty chat shows the examples under the welcome; a press fills the box 
 });
 
 test("examples without a welcome show, and neither shows nothing", async () => {
-  expect((await settled()).all(".chat-welcome button")).toHaveLength(2);
+  const page = await settled();
+  expect(page.all(".chat-welcome button")).toHaveLength(2);
+  expect(page.$(".chat-examples span")!.textContent).toBe("Try:");
   bot.startPage = undefined;
   expect((await settled()).all(".chat-welcome")).toHaveLength(0);
+});
+
+test.each<["nb" | "en", string]>([["nb", "Prøv:"], ["en", "Try:"]])("the word before the examples on a page in %s is «%s»", (lang, word) => {
+  expect(startExamplesScript(lang)).toContain(`label.textContent = "${word}"`);
+});
+
+test("an empty wiki or peer conversation has no welcome and no examples; an ordinary one beside it has", async () => {
+  bot.welcome = "Hello from the library.";
+  const wiki = await wikiThread();
+  const peer = await plainThread("peer:olga");
+  const plain = await plainThread("fees");
+  for (const [id, shown] of [[plain.id, 1], [wiki.id, 0], [peer.id, 0]] as const) {
+    const page = await openThread(id);
+    expect([id, page.all(".chat-welcome").length, page.all(".chat-examples").length]).toEqual([id, shown, shown]);
+    page.close();
+  }
 });
 
 test("the name in both languages, and the whole of it on hover in the list", async () => {
