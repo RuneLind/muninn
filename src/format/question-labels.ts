@@ -166,6 +166,24 @@ export interface QuestionLabels {
      *  in both languages, so a new wording must keep reading the old one. */
     mixLead: string;
     mixNothing: string;
+    /** A ticked row that needs one that is not, and the button that ticks it. */
+    needs: (row: string, need: string) => string;
+    tickToo: string;
+  };
+  /** One visit under the package (`question-visit-view.ts`). */
+  visit: {
+    title: string;
+    /** The two looks of a step, and the word on a changed one. */
+    asToday: string;
+    byTicked: string;
+    changed: string;
+    /** The two lists: the heading, how many of all, and an empty list. */
+    changes: string;
+    stays: string;
+    of: (n: number, all: number) => string;
+    none: string;
+    /** Before the reason why the table is shown as written; a full stop follows it. */
+    notDrawn: string;
   };
   redacted: string;
   /** The log fold: an answer's earlier versions. */
@@ -274,6 +292,19 @@ export const QUESTION_LABELS: Record<QuestionLanguage, QuestionLabels> = {
       hint: "Click a row to tick it or leave it out, or click an answer. It counts when you press save further down.",
       mixLead: "My own mix",
       mixNothing: "nothing",
+      needs: (row, need) => `«${row}» needs «${need}», which is not ticked.`,
+      tickToo: "Tick it too",
+    },
+    visit: {
+      title: "One visit, step by step",
+      asToday: "as today",
+      byTicked: "changed by a ticked row",
+      changed: "changed",
+      changes: "Changes",
+      stays: "Stays as today",
+      of: (n, all) => `${n} of ${all}`,
+      none: "Nothing.",
+      notDrawn: "Shown as a table and not as a picture:",
     },
     redacted: "redacted",
     earlier: (n) => `Earlier versions (${n})`,
@@ -379,6 +410,19 @@ export const QUESTION_LABELS: Record<QuestionLanguage, QuestionLabels> = {
       hint: "Klikk på en rad for å ta den med eller la den være, eller klikk på et svar. Det teller når du lagrer lenger ned.",
       mixLead: "Mitt eget utvalg",
       mixNothing: "ingenting",
+      needs: (row, need) => `«${row}» trenger «${need}», som ikke er krysset av.`,
+      tickToo: "Kryss av den også",
+    },
+    visit: {
+      title: "Ett besøk, steg for steg",
+      asToday: "som i dag",
+      byTicked: "endret av en rad som er krysset av",
+      changed: "endret",
+      changes: "Endres",
+      stays: "Blir som i dag",
+      of: (n, all) => `${n} av ${all}`,
+      none: "Ingenting.",
+      notDrawn: "Vist som tabell og ikke som tegning:",
     },
     redacted: "fjernet",
     earlier: (n) => `Tidligere versjoner (${n})`,

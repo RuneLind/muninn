@@ -49,9 +49,9 @@ Read-only, two independent switches, neither implying the other:
 - Neither switch gates git: `commitWikiChange` and the `wiki-committer` stay open, or the repo-sync loop stops on the read-only instance.
 - Enforcement never reads `WikiRegistryEntry.readonly`: that flag is for the `/models` card, and a stale memo must not be able to open the guard.
 - A write guard lives in the environment, never in `.wiki-reader.json`: that file degrades to `null`, which for a guard means writable.
-- Compare roots through `sameWikiRoot`, never a re-spelling. Matching is root-exact, never a prefix: a wiki at a subdirectory of a listed root is NOT covered, so list each root you mean.
+- Compare roots through `sameWikiRoot`, never a re-spelling. Matching is root-exact: a wiki at a subdirectory of a listed root is NOT covered, so list each root.
 - A root muninn should only READ must ALSO be listed in `WIKI_READONLY_ROOTS`: registration alone makes it writable and model-reachable over HTTP.
-- A refusal's copy never names a filesystem path: it lands verbatim in a 403 body on a reader-facing API.
+- A refusal's copy never names a filesystem path: a reader sees it verbatim.
 - In the client, a write control joins `WIKI_READONLY_BLOCKED_SELECTOR` (not a panel's `cancel`: that strands it) and an egress control `WIKI_READONLY_EGRESS_SELECTOR`, by the attributes its delegated handler keys on. Egress ids in the shared list would dim Share and Fact check on a read-only instance, which serves both. An egress control activated from `mousedown` or the keyboard also joins `WIKI_READONLY_MOUSEDOWN_SELECTOR` or `WIKI_READONLY_KEYDOWN_SELECTOR` (read-only wiki only: a write control activates on click): a mousedown delegate fires BEFORE `click` and spends the call.
 - State the refusal with the body class, not a per-render `disabled` sweep: the gardener strip and the answer pane replace their innerHTML on every poll or SSE event, so state written into a button is gone by the next paint.
 
@@ -66,7 +66,7 @@ Pages and routes:
 - Every consumer that ranks or targets pages reads `culled`. The series census deliberately includes culled pages: a culled member can be the series head and name the fold.
 - Fold keys are one flat namespace: a bare relPath is that page's attachment group, a card is `thread:<key>`, and each spelling means one thing.
 - `link` and `mention` are demoted: a new count reads `relationsCount`, `DEMOTED_RELATIONS` or `facetJiraKeys`, never `meta.issues` directly, which still holds demoted keys.
-- An unknown cost never renders as `$0`: an unpriced key shows as unknown, since `$0.00` says it was free.
+- An unknown cost shows as unknown, never as `$0`, which says it was free.
 - Never have the browser fetch huginn or claude-usage (tailnet viewers, mixed content under `tailscale serve`): the server computes the field and ships it. The one exception is a link for the viewer to follow (`CLAUDE_USAGE_PUBLIC_URL`).
 - A `fetch`-read route answers every request-shape check as JSON with its status BEFORE `streamSSE`: after its 200, the only report is an `app_error` nothing can tell from a model failure; a lookup may use `preflightError`. An `EventSource` route reports preflight checks in the stream (`preflightError`): a non-200 tells it nothing.
 - On the pod's read slice, a background fetch from the index build gates on `wikiToolsRegistered`: the service it would dial is on another machine's loopback. An owner-derived listing field is never served there (`includeWaits`: a count would tell a reader which group the owner is in), and a personal one is hidden (`movesYou`: every colleague would read it as waiting on them).
@@ -130,6 +130,7 @@ Pages and routes:
 - Lint check 26 — genre and its picture (`lint-genre.ts`)
 - Lint check 27 — log kinds (`log-kind`, `lint-log-kind.ts`)
 - Lint check 33 — `<Story>` (`lint-story.ts`)
+- Lint check 35 — a card's visit (`question-visit`, `lint-visit.ts`)
 - `plan-not-folded`
 - `lint-cross-ref.ts`
 - Decision chain route and dry run

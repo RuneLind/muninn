@@ -46,7 +46,11 @@ const NEEDS = [
 export const CHECKS = { at: 1, checked: 1, compared: 0, unchecked: 0, unlinked: 0, skipped: 0, contradictions: [], prs: {}, needs: [{ kind: "decision", title: "Merge tools #4", pr: 4, state: "MERGED", mergedAt: "2026-12-01T10:00:00Z", asksForIt: true, repo: "o/r" }], uncheckedRows: [], unlinkedRows: [] };
 
 /** What a test sets on the way between the card and the app. */
+/** A package with a visit, its rows links. Only a file that sets `h.tail` has it: others count the cards. */
+export const VISIT_CARD = q("V1", `**Which tools for one day?**\n\nSee [[plans/open-plan|the plan]].\n\n| Part | Price | Needs | A | B |\n|---|---|---|---|---|\n| Spade | $20 | | ✓ | ✓ |\n| [[plans/open-plan\\|Wheelbarrow]] | $60 | Spade | | ✓ |\n| **Total** | $80 | | | |\n\n| Step | Who | Today | With it | Row |\n|---|---|---|---|---|\n| Digs | You | By hand | Fast | Spade |\n| Carries | A friend | In a bag | In one go | Wheelbarrow |\n| Rests | You | At noon | — | |\n\n- **A — Few:** cheap\n- **B — More:** faster\n\n**Recommendation: A.** It is enough.`);
 export const h = {
+  /** Set at the top of a test file: more cards on the page. */
+  tail: "",
   map: {} as Record<string, unknown>,
   /** The GitHub check's reply, held until a test gives it. */
   giveChecks: null as ((r: Response) => void) | null,
@@ -141,7 +145,7 @@ export const stored = async (id: string) => (await listWikiAnswerHistory(WIKI)).
 beforeAll(async () => {
   root = path.resolve(await testTempDir(path.join(tmpdir(), "muninn-inbox-note-")));
   await mkdir(path.join(root, "plans"), { recursive: true });
-  await Bun.write(path.join(root, REL), PAGE);
+  await Bun.write(path.join(root, REL), PAGE + h.tail);
   await Bun.write(path.join(root, PLAN), PLAN_PAGE);
   execFileSync("git", ["-C", root, "init", "-q", "-b", "main"]);
   __setWikiRegistryForTest([{ name: WIKI, root, source: "extra" }]);

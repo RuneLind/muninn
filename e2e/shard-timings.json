@@ -89,6 +89,7 @@
     "wiki-new-since.spec.ts": 0.9,
     "wiki-next-moves.spec.ts": 2,
     "wiki-oppfolging-roles.spec.ts": 2.6,
+    "wiki-package-visit.spec.ts": 14.6,
     "wiki-page-chain.spec.ts": 3.8,
     "wiki-pane-room.spec.ts": 3.3,
     "wiki-pane-toggles.spec.ts": 0.4,

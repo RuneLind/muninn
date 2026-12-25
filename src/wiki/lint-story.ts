@@ -10,7 +10,7 @@
  * and no finding.
  */
 
-import { componentBlocks, parseBlocks } from "../format/markdown-ast.ts";
+import { componentBlocks, parseBlocks, type ComponentName } from "../format/markdown-ast.ts";
 import { readStory } from "../format/story.ts";
 import { readerCellText } from "../web/web-format.ts";
 import { WIKILINK_WITH_LABEL_RE, wikiLinkText } from "./decision-text.ts";
@@ -28,14 +28,24 @@ export function linkedReaderText(raw: string): string {
   return readerCellText(parked).replace(/\x00WIKIPAGELINK(\d+)\x00/g, (_m, i: string) => texts[Number(i)] ?? "").trim();
 }
 
-export function checkStories(page: Pick<WikiPageMeta, "relPath">, rawContent: string): LintFinding[] {
-  if (!rawContent.includes("<Story")) return [];
+/** The `name` blocks of a page as the reader parses it, a cell's printed text,
+ *  and the file's line for a block's own. */
+export function componentsAsRead(rawContent: string, name: ComponentName) {
   const body = stripFrontmatter(rawContent);
   const bodyAt = rawContent.slice(0, rawContent.length - body.length).split("\n").length - 1;
   // The reader parks each wikilink before it parses, so a `|` in one splits no cell.
   const { text: parked, links } = parkLinksThenCodeSpans(body, (i) => `\x00WIKIPAGELINK${i}\x00`, null);
-  const text = (raw: string) => linkedReaderText(raw.replace(/\x00WIKIPAGELINK(\d+)\x00/g, (m, i: string) => links[Number(i)] ?? m));
-  return componentBlocks(parseBlocks(parked), "Story").flatMap((block) => {
+  return {
+    blocks: componentBlocks(parseBlocks(parked), name),
+    text: (raw: string) => linkedReaderText(raw.replace(/\x00WIKIPAGELINK(\d+)\x00/g, (m, i: string) => links[Number(i)] ?? m)),
+    lineOf: (line: number) => bodyAt + line + 1,
+  };
+}
+
+export function checkStories(page: Pick<WikiPageMeta, "relPath">, rawContent: string): LintFinding[] {
+  if (!rawContent.includes("<Story")) return [];
+  const { blocks, text, lineOf } = componentsAsRead(rawContent, "Story");
+  return blocks.flatMap((block) => {
     const read = readStory(block.children, text);
     if (!("faults" in read)) return [];
     const title = text(block.attrs.title ?? "");
@@ -47,7 +57,7 @@ export function checkStories(page: Pick<WikiPageMeta, "relPath">, rawContent: st
         check: "story",
         relPath: page.relPath,
         message: `<Story${title ? ` title="${title}"` : ""}> ${message}${instead}`,
-        ...(at === undefined ? {} : { line: bodyAt + at + 1 }),
+        ...(at === undefined ? {} : { line: lineOf(at) }),
       };
     });
   });

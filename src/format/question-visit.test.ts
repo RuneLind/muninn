@@ -1,0 +1,165 @@
+import { describe, expect, test } from "bun:test";
+import { Window } from "happy-dom";
+import { formatTelegramHtml } from "../bot/telegram-format.ts";
+import { paintPackage, readPackage } from "../dashboard/views/components/wiki-package-picture.ts";
+import { formatSlackMrkdwn } from "../slack/slack-format.ts";
+import { formatWebHtml } from "../web/web-format.ts";
+import { questionRenderOptionsFor, renderWikiHtml } from "../wiki/render.ts";
+import { formatEmailHtml } from "./email-format.ts";
+import { parseBlocks } from "./markdown-ast.ts";
+import { parseQuestions } from "./question.ts";
+
+// An invented library only.
+
+const PACK = (rows: string[] = ROWS, extra = "Needs") => [`| Part | Price | Moments changed | ${extra} | A | B |`, "|---|---|---|---|---|---|", ...rows, "| **All** | $9 | 3 | | | |"].join("\n");
+const ROWS = ["| 1 Button | $2 | 1 | | ✓ | ✓ |", "| 2 Message, by post | $3 | 2 | 1 | | ✓ |", "| 3 Lamp | $4 | 0 | | | |"];
+const HEAD = "| Step | Who | Today | With it | Row |\n|---|---|---|---|---|";
+const STEPS = ["| Reserves a book | The reader | Calls the library | Presses a button | 1 |", "| Hears that it is ready | The reader | Nothing | Gets a message | 2 |", "| Finds the book | The librarian | Walks to the shelf | — | |", "| Fetches it | The reader | Asks at the desk | Shows the message | 2 Message, by post |"];
+const VISIT = (steps: string[] = STEPS, head = HEAD) => [head, ...steps].join("\n");
+const LIST = "- **A — The button:** why\n- **B — Both:** why";
+const card = (...parts: string[]) => `<Question id="O1" choices="A|B">\n\n**What do we buy?**\n\n${parts.join("\n\n")}\n\n**Recommendation: A.** why\n\n</Question>\n`;
+
+const render = (md: string, language?: "no") =>
+  renderWikiHtml(md, () => undefined, { wiki: "fixture", question: questionRenderOptionsFor(md, language ? ({ language } as never) : null, true, null), views: true });
+const doc = (html: string) => {
+  const d = new Window().document;
+  d.body.innerHTML = `<div class="wiki-article">${html}</div>`;
+  return d as unknown as Document;
+};
+const texts = (d: ParentNode, sel: string) => [...d.querySelectorAll(sel)].map((e) => e.textContent!.replace(/\s+/g, " ").trim());
+const why = (md: string, language?: "no") => {
+  const d = doc(render(md, language));
+  expect(d.querySelector(".qv")).toBeNull();
+  return d.querySelector(".qv-why")?.textContent ?? null;
+};
+const lists = (d: ParentNode) => ["on", "off"].map((l) => [d.querySelector(`[data-qv-count="${l}"]`)!.textContent, ...texts(d, `[data-qv-list="${l}"]:not([hidden])`)]);
+
+describe("the picture", () => {
+  const d = doc(render(card(PACK(), VISIT(), LIST)));
+  test("a lane for each who, the steps in the table's order, the recommended row's steps filled", () => {
+    expect([...d.querySelectorAll(".qv-lane")].map((l) => [l.getAttribute("aria-label"), ...texts(l, ".qv-name")])).toEqual([
+      ["The reader", "Reserves a book", "Hears that it is ready", "Fetches it"],
+      ["The librarian", "Finds the book"],
+    ]);
+    expect([...d.querySelectorAll<HTMLElement>("[data-qv-step]")].map((s) => s.getAttribute("style"))).toEqual(["grid-column:2", "grid-column:3", "grid-column:5", "grid-column:4"]);
+    expect(texts(d, ".qv-step.qv-on")).toEqual(["Reserves a book changed"]);
+  });
+  test("two lists: today's text and the new one, and what stays", () => {
+    expect(lists(d)).toEqual([
+      ["1 of 4", "Reserves a book The reader Calls the library → Presses a button"],
+      ["3 of 4", "Hears that it is ready The reader Nothing", "Finds the book The librarian Walks to the shelf", "Fetches it The reader Asks at the desk"],
+    ]);
+  });
+  test("it follows the ticks: none, one, all, and back", () => {
+    const picture = d.querySelector("section.qp")!;
+    const pkg = readPackage(picture)!;
+    const state = (body: string, live = true) => {
+      paintPackage(picture, pkg, { choice: null, body }, live, "en");
+      return [...lists(d).map((l) => l[0]), texts(d, ".qv-on.qv-step").length, texts(d, "[data-qv-none]:not([hidden])").length, ...texts(d, ".qp-needs p")];
+    };
+    expect(state("My own mix: nothing")).toEqual(["0 of 4", "4 of 4", 0, 1]);
+    expect(state("My own mix: 2 Message, by post")).toEqual(["2 of 4", "2 of 4", 2, 0, "«2 Message, by post» needs «1 Button», which is not ticked. Tick it too"]);
+    expect(state("My own mix: 2 Message, by post", false).at(-1)).toBe("«2 Message, by post» needs «1 Button», which is not ticked.");
+    expect(state("My own mix: 1 Button · 2 Message, by post · 3 Lamp")).toEqual(["3 of 4", "1 of 4", 3, 0]);
+    expect(state("")).toEqual(["1 of 4", "3 of 4", 1, 0]);
+  });
+  test("both tables stand under the picture, once", () => {
+    expect(d.querySelectorAll("table")).toHaveLength(2);
+    expect(d.querySelectorAll(".qp .vc-table table")).toHaveLength(2);
+    expect(d.querySelectorAll(".qv-why")).toHaveLength(0);
+  });
+  test("links and markup work in a step, and text is escaped", () => {
+    const html = render(card(PACK(), VISIT([STEPS[0]!.replace("Presses a button", "[Presses](https://example.com) <b>"), ...STEPS.slice(1)]), LIST));
+    const now = doc(html).querySelector('[data-qv-item="0"] .qv-now')!;
+    expect([now.querySelector("a")!.textContent, now.querySelector("b"), now.textContent]).toEqual(["Presses", null, "Presses <b>"]);
+  });
+  test("the visit first, words between, and Norwegian", () => {
+    const no = PACK(ROWS, "Trenger").replace("Price", "Pris").replace("Moments changed", "Øyeblikk endret");
+    const d2 = doc(render(card(VISIT(STEPS, HEAD.replace("Step | Who | Today | With it | Row", "Steg | Hvem | I dag | Med det | Rad")), "Between them.", no, LIST), "no"));
+    expect([d2.querySelector(".qv-title")!.textContent, texts(d2, ".qv-h")]).toEqual(["Ett besøk, steg for steg", ["Endres 1 av 4", "Blir som i dag 3 av 4"]]);
+    expect(d2.querySelectorAll("table")).toHaveLength(2);
+    const said = d2.querySelector(".q-body")!.textContent!;
+    expect(said.indexOf("Between them.")).toBeLessThan(said.indexOf("Velg en pakke"));
+  });
+  test("a step two rows change is one step: the box then says no sum of the rows' own counts", () => {
+    const rows = [ROWS[0]!, ROWS[1]!.replace("| 2 | 1 |", "| 2 | |"), ROWS[2]!];
+    const one = doc(render(card(PACK(rows), VISIT(), LIST)));
+    expect(texts(one, ".qp-count")).toEqual(["1 of 3 moments changed"]);
+    const shared = [ROWS[0]!, ROWS[1]!.replace("| 2 | 1 |", "| 3 | |"), ROWS[2]!];
+    const steps = [STEPS[0]!.replace("| 1 |", "| 1, 2 |"), ...STEPS.slice(1)];
+    const two = doc(render(card(PACK(shared).replace("| $9 | 3 |", "| $9 | 4 |"), VISIT(steps), LIST)));
+    expect([texts(two, ".qp-count"), texts(two, ".qv-n")]).toEqual([[], ["1 of 4", "3 of 4"]]);
+  });
+});
+
+describe("a table with no picture says why", () => {
+  const NOT = "Shown as a table and not as a picture: ";
+  const step = (i: number, from: string, to: string) => VISIT(STEPS.map((s, k) => (k === i ? s.replace(from, to) : s)));
+  const row = (i: number, from: string, to: string) => PACK(ROWS.map((s, k) => (k === i ? s.replace(from, to) : s)));
+  const CASES: [string, string, string][] = [
+    ["a name that is no row", card(PACK(), step(0, "| 1 |", "| 7 |"), LIST), "the step «Reserves a book» names «7», which is no row of the package"],
+    ["the total is no row", card(PACK(), step(0, "| 1 |", "| All |"), LIST), "the step «Reserves a book» names «All», which is no row of the package"],
+    ["a number two rows begin with", card(PACK([ROWS[0]!, ROWS[1]!, ROWS[2]!.replace("3 Lamp", "1 Lamp")], "Note"), VISIT(), LIST), "the step «Reserves a book» names «1», which is the number of more than one row"],
+    ["a count that is more", card(row(0, "| $2 | 1 |", "| $2 | 2 |"), VISIT(), LIST), "the row «1 Button» says 2 under «Moments changed», and the steps give 1"],
+    ["a count that is empty", card(row(0, "| $2 | 1 |", "| $2 | |"), VISIT(), LIST), "the row «1 Button» says 0 under «Moments changed», and the steps give 1"],
+    ["a dash changes nothing, so it does not count", card(PACK(), step(0, "Presses a button", "—"), LIST), "the row «1 Button» says 1 under «Moments changed», and the steps give 0"],
+    ["one step", card(PACK(), VISIT(STEPS.slice(0, 1)), LIST), "it has fewer than two steps"],
+    ["31 steps", card(PACK(), VISIT(Array(31).fill(STEPS[2]!)), LIST), "it has 31 steps, and 30 is the most"],
+    ["no who", card(PACK(), step(2, "The librarian", ""), LIST), "the step «Finds the book» does not say who does it"],
+    ["no name", card(PACK(), step(2, "Finds the book", ""), LIST), "step 3 has no name"],
+    ["a need that is no row", card(row(1, "| 2 | 1 |", "| 2 | a ladder |"), VISIT(), LIST), "the row «2 Message, by post» needs «a ladder», which is no row of the package"],
+    ["a need of itself", card(row(1, "| 2 | 1 |", "| 2 | 2 |"), VISIT(), LIST), "the row «2 Message, by post» needs itself"],
+    ["a cell too many", card(PACK(), step(2, "| — | |", "| — | | x |"), LIST), "a row has more cells than there are headings"],
+    ["no package", card("| Part | A | B |\n|---|---|---|\n| Lamp | red | blue |", VISIT(), LIST), "the card has no package to tick: a table with ✓ under the answers, one price for each row and a total"],
+    ["no answer table at all", card(VISIT(), LIST), "the card has no package to tick: a table with ✓ under the answers, one price for each row and a total"],
+  ];
+  for (const [name, md, reason] of CASES) {
+    test(name, () => {
+      expect(why(md)).toBe(`${NOT}${reason}.`);
+      const d = doc(render(md));
+      // The table stands on the page, right above the reason, and the package keeps its picture.
+      expect(d.querySelector(".qv-why")!.previousElementSibling!.querySelector("table") ?? d.querySelector(".qv-why")!.previousElementSibling!.matches("table")).toBeTruthy();
+      expect(d.querySelectorAll(".qp")).toHaveLength(name.startsWith("no package") || name.startsWith("no answer") ? 0 : 1);
+    });
+  }
+  test("in Norwegian", () => {
+    expect(why(card(PACK(), step(0, "| 1 |", "| 7 |"), LIST), "no")).toBe("Vist som tabell og ikke som tegning: steget «Reserves a book» viser til «7», som ikke er en rad i pakken.");
+  });
+  test("30 steps are drawn", () => {
+    expect(doc(render(card(PACK(ROWS, "Note").replace("Moments changed", "Faults"), VISIT(Array(30).fill(STEPS[2]!)), LIST))).querySelectorAll(".qv-step")).toHaveLength(30);
+  });
+});
+
+describe("what is left as it was", () => {
+  test("another table, and one after the answers, is no visit", () => {
+    for (const parts of [[PACK(), VISIT(STEPS, HEAD.replace("Row", "Note")), LIST], [PACK(), VISIT(STEPS.map((s) => `${s} x |`), "| Step | Who | Today | With it | Row | Note |\n|---|---|---|---|---|---|"), LIST], [PACK(), LIST, VISIT()]]) {
+      const d = doc(render(card(...parts)));
+      expect([d.querySelectorAll(".qv, .qv-why").length, d.querySelectorAll(".qp").length, d.querySelectorAll("table").length]).toEqual([0, 1, 2]);
+    }
+  });
+  test("a column Needs that holds words is only text, and with rows it works without a visit", () => {
+    expect(doc(render(card(PACK([ROWS[0]!, ROWS[1]!.replace("| 2 | 1 |", "| 2 | a ladder |"), ROWS[2]!]), LIST))).querySelector(".qp-needs")).toBeNull();
+    expect(doc(render(card(PACK(), LIST))).querySelector(".qp-needs")).not.toBeNull();
+  });
+  test("the visit adds nothing to the card's other parts", () => {
+    const body = (md: string) => {
+      const d = doc(render(md));
+      d.querySelectorAll(".qv, .vc-table table:nth-of-type(2)").forEach((e) => e.remove());
+      return [d.querySelector(".qt-boxes")!.outerHTML, d.querySelector(".qp-rows")!.outerHTML, d.querySelector(".qp-sum")!.outerHTML, d.querySelector(".q-body ul:last-of-type")!.outerHTML];
+    };
+    expect(body(card(PACK(), VISIT(), LIST))).toEqual(body(card(PACK(), LIST)));
+  });
+  test("chat, Telegram, Slack and email show the tables as tables", () => {
+    const md = card(PACK(), VISIT(), LIST);
+    expect(formatWebHtml(md).match(/<table/g)).toHaveLength(2);
+    expect(formatWebHtml(md)).not.toContain("qv");
+    for (const out of [formatTelegramHtml(md), formatSlackMrkdwn(md), formatEmailHtml(md)]) {
+      expect(out).toContain("Walks to the shelf");
+      expect(out).not.toContain("qv");
+    }
+  });
+  test("the hashed text holds the table, so a card that gets one is a new wording", () => {
+    const hash = (md: string) => parseQuestions(parseBlocks(md))[0]!.hashInput;
+    expect(hash(card(PACK(), VISIT(), LIST))).toContain("Walks to the shelf");
+  });
+});

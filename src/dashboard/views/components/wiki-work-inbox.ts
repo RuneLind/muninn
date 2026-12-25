@@ -17,8 +17,10 @@ import type { DecisionInboxBody, InboxCard } from "../../routes/wiki-decision-in
 import type { TriageStatusBody } from "../../routes/wiki-decision-triage-status.ts";
 import { inboxBornMs, settlingAnswers, type InboxLane } from "../../../wiki/decision-triage/inbox.ts";
 import { QUESTION_NOT_SURE } from "../../../format/question.ts";
-import { mixRows, openDraft, savedText, withoutMix, type MixTable } from "../../../format/question-package.ts";
+import { mixRows, NO_ANSWER, openDraft, savedText, toggleRow, withoutMix, type AnswerDraft, type MixTable } from "../../../format/question-package.ts";
 import { uncommittedNote, type CommitFields } from "../../../wiki/core/write-answer.ts";
+import { questionLabels } from "../../../format/question-labels.ts";
+import { markAnswer, paintPackage, readPackage } from "./wiki-package-picture.ts";
 import { escHtml as esc, escTextarea } from "./escape.ts";
 import { answerOutcome, isStored, lostText, postInboxAnswer, readLost, type BatchResult, type LostWrite, type SentAnswer } from "./wiki-inbox-answer.ts";
 import { LostReplyReads, readWriteReply, REPLY_TIMEOUT_MS } from "./write-reply.ts";
@@ -40,6 +42,8 @@ interface InboxState {
   laneOpen: Partial<Record<InboxLane, boolean>>;
   picked: Record<string, string>;
   notes: Record<string, string>;
+  /** Cards whose picture shows its tables: a paint draws the picture anew. */
+  asTable: Record<string, boolean>;
   /** Cards whose POST is out, one entry each: a reply clears only its own. */
   sending: Record<string, true>;
   /** Cards with a write that got no reply of muninn's own: the next good read says what the page holds. */
@@ -126,23 +130,81 @@ export function initInbox(paint: (focusSel?: string, passive?: boolean, leftOn?:
     // As on the page (`wiki-answer-cards.ts`): a mix picks no letter.
     const card = st.body?.cards.find((c) => keyOf(c) === k);
     const pkg = card && packageOf(card);
-    if (pkg && st.picked[k] && mixRows(pkg, st.notes[k]!) !== null) {
-      st.picked[k] = "";
-      for (const el of document.querySelectorAll(`${sel(k)} [data-wi-act="pick"]`)) {
-        el.setAttribute("aria-pressed", "false");
-        el.classList.remove("on");
-        el.closest(".wiki-wi-choice")?.classList.remove("on");
-      }
-    }
-    const btn = document.querySelector<HTMLButtonElement>(`${sel(k)} [data-wi-act="answer"]`);
-    if (btn) btn.disabled = !canAnswer(k);
+    if (pkg && st.picked[k] && mixRows(pkg, st.notes[k]!) !== null) st.picked[k] = "";
+    showForm(k);
+    if (st.open === k) paintInboxPicture();
   });
+  // The toggle itself is the reader's (`wiki-visuals.ts`), on any chart.
+  document.addEventListener("click", (e) => {
+    const btn = (e.target as Element | null)?.closest?.("[data-wi-key] section.qp [data-vc-mode]");
+    if (st && btn) st.asTable[btn.closest("[data-wi-key]")!.getAttribute("data-wi-key")!] = btn.getAttribute("data-vc-mode") === "table";
+  }, true);
+}
+
+/** The pick and Answer buttons of a card on screen say what its form holds. */
+function showForm(k: string): void {
+  for (const el of document.querySelectorAll(`${sel(k)} [data-wi-act="pick"]`)) {
+    const on = !!st!.picked[k] && el.getAttribute("data-wi-choice") === st!.picked[k];
+    el.setAttribute("aria-pressed", String(on));
+    (el.closest(".wiki-wi-choice") ?? el).classList.toggle("on", on);
+  }
+  const btn = document.querySelector<HTMLButtonElement>(`${sel(k)} [data-wi-act="answer"]`);
+  if (btn) btn.disabled = !canAnswer(k);
+}
+
+/** What the picture of an opened card shows: its form, else the reader's saved answer. */
+function pictureDraft(c: InboxCard): AnswerDraft & { live: boolean } {
+  const k = keyOf(c);
+  if (answerable(c)) return { choice: st!.picked[k] || null, body: st!.notes[k] ?? "", live: !st!.sending[k] };
+  return { ...(c.viewerAnswer ?? NO_ANSWER), live: false };
+}
+
+const pictureOf = (k: string) => document.querySelector(`${sel(k)} .wiki-wi-detail section.qp`);
+
+/** Draw the opened card's package and visit for its form, after each paint of the card. */
+export function paintInboxPicture(): void {
+  const c = st?.open ? st.body?.cards.find((x) => keyOf(x) === st!.open) : undefined;
+  if (!c?.pictureLanguage) return;
+  const k = keyOf(c);
+  const picture = pictureOf(k);
+  const pkg = readPackage(picture);
+  if (!picture || !pkg) return;
+  const { live, ...draft } = pictureDraft(c);
+  const L = questionLabels(c.pictureLanguage).compare;
+  markAnswer(picture, paintPackage(picture, pkg, draft, live, c.pictureLanguage), live, answerable(c) ? L.yourChoice : L.yourAnswer);
+  picture.classList.toggle("vc-mode-table", !!st!.asTable[k]);
+  picture.querySelectorAll("[data-vc-mode]").forEach((b) => b.setAttribute("aria-pressed", String((b.getAttribute("data-vc-mode") === "table") === !!st!.asTable[k])));
+}
+
+/** A press in the picture: a row's tick, an answer's name or «Tick it too». As on the
+ *  page (`wiki-answer-cards.ts`) it only fills the form, and here it changes it in
+ *  place: a paint would put the strip back to its start. */
+function pressPicture(c: InboxCard, control: Element): void {
+  const s = st!;
+  const k = keyOf(c);
+  const { live, ...draft } = pictureDraft(c);
+  const pkg = readPackage(pictureOf(k));
+  if (!live || !pkg) return;
+  const need = control.getAttribute("data-qp-need");
+  const row = need ?? control.closest("[data-qp-row]")?.getAttribute("data-qp-row") ?? null;
+  const next =
+    row !== null
+      ? toggleRow(pkg, draft, Number(row), c.pictureLanguage!)
+      : { choice: control.closest("[data-qt-choice]")?.getAttribute("data-qt-choice") ?? null, body: withoutMix(pkg, draft.body) };
+  s.picked[k] = next.choice ?? "";
+  s.notes[k] = next.body;
+  const note = document.querySelector<HTMLTextAreaElement>(`${sel(k)} [data-wi-note]`);
+  if (note) note.value = next.body;
+  showForm(k);
+  paintInboxPicture();
+  // «Tick it too» is gone with its line: focus goes to the row it ticked.
+  if (need !== null) document.querySelector<HTMLElement>(`${sel(k)} [data-qp-row="${need}"] .qp-tick`)?.focus({ preventScroll: true });
 }
 
 /** Fetch the inbox (`url` carries the wiki). A wiki outside the triage scope answers 404: no section. */
 export function loadInbox(url: string): void {
   const seq = ++loadSeq;
-  if (!st || st.url !== url) st = { url, body: null, open: null, laneOpen: {}, picked: {}, notes: {}, sending: {}, lost: {}, lostReads: new LostReplyReads(), failed: null, msg: {}, preview: {}, showKept: false, closed: null, status: null, statusOpen: false, running: false, runMsg: null, loaded: false };
+  if (!st || st.url !== url) st = { url, body: null, open: null, laneOpen: {}, picked: {}, notes: {}, asTable: {}, sending: {}, lost: {}, lostReads: new LostReplyReads(), failed: null, msg: {}, preview: {}, showKept: false, closed: null, status: null, statusOpen: false, running: false, runMsg: null, loaded: false };
   loadStatus(url, seq);
   // Unbounded, a read that never answers would say «reading» for good.
   fetch(url, { signal: AbortSignal.timeout(REPLY_TIMEOUT_MS) })
@@ -638,6 +700,11 @@ export function handleInboxClick(target: Element, hrefFor: (rel: string) => stri
   }
   const k = target.closest("[data-wi-key]")?.getAttribute("data-wi-key");
   const c = k ? s.body.cards.find((x) => keyOf(x) === k) : undefined;
+  const press = c?.pictureLanguage ? target.closest("section.qp :is(.qp-tick, .qt-pick, [data-qp-need])") : null;
+  if (c && press) {
+    pressPicture(c, press);
+    return true;
+  }
   if (!act || !k || !c) return false;
   switch (act.getAttribute("data-wi-act")) {
     case "row":

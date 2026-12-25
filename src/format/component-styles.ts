@@ -1516,7 +1516,51 @@ export function questionTableCss(scope: string): string {
     ${scope} .qp-out ul { display: inline; margin: 0; padding: 0; list-style: none; }
     ${scope} .qp-out li { display: inline; margin: 0; }
     ${scope} .qp-out li:not(:last-child)::after { content: " · "; color: var(--text-soft); }
+    ${scope} .qp-needs { color: var(--text-primary); overflow-wrap: anywhere; }
+    ${scope} .qp-needs p { margin: 0 0 0.5rem; padding: 0.35rem 0.7rem; border-left: 3px solid var(--status-warning); border-radius: 0 6px 6px 0; background: var(--tint-warning); }
+    ${scope} .qp-add { font: inherit; font-size: 0.9em; padding: 0.1rem 0.6rem; border-radius: 6px; cursor: pointer; color: var(--text-primary); background: var(--bg-surface); border: 1px solid var(--text-muted); }
+    ${scope} .qp-add:focus-visible, ${scope} .qv-step:focus-visible { outline: 2px solid var(--accent-light); outline-offset: 2px; }
+    ${scope} .qv { margin-top: 1rem; padding-top: 0.7rem; border-top: 1px solid var(--border-secondary); color: var(--text-primary); }
+    ${scope} .qv p { margin: 0; }
+    ${scope} .qv [hidden] { display: none; }
+    ${scope} .qv-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.2rem 1rem; }
+    ${scope} .qv-title, ${scope} .qv-h { font-weight: 600; }
+    ${scope} .qv-keys { display: flex; flex-wrap: wrap; gap: 0.1rem 0.9rem; font-size: 0.85em; color: var(--text-soft); }
+    ${scope} .qv-dot { display: inline-block; width: 0.75rem; height: 0.75rem; box-sizing: border-box; border-radius: 3px; border: 2px solid var(--text-muted); vertical-align: -0.05rem; }
+    /* Its own box scrolls sideways when the steps do not fit, never the page. The
+       padding keeps a step's focus ring inside it. */
+    ${scope} .qv-strip {
+      display: grid; grid-template-columns: minmax(4.5rem, max-content) repeat(var(--qv-n), minmax(6.2rem, 1fr));
+      column-gap: 0.35rem; margin: 0.5rem 0 0.7rem; padding: 0.3rem 0.3rem 0.5rem 0; overflow-x: auto; scroll-padding-left: 9rem; border-radius: 8px;
+      background: var(--bg-surface); border: 1px solid var(--border-secondary);
+    }
+    ${scope} .qv-lane { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: stretch; padding: 0.35rem 0; }
+    ${scope} .qv-lane + .qv-lane { border-top: 1px dashed var(--border-secondary); }
+    /* The names stay while the steps scroll under them. */
+    ${scope} .qv-who { position: sticky; left: 0; z-index: 1; grid-column: 1; grid-row: 1; display: flex; align-items: center; box-sizing: border-box; max-width: 8.5rem; margin: -0.3rem 0; padding: 0 0.4rem 0 0.6rem; background: var(--bg-surface); font-size: 0.85em; font-weight: 600; overflow-wrap: anywhere; }
+    ${scope} .qv-step {
+      grid-row: 1; min-width: 0; box-sizing: border-box; padding: 0.3rem 0.45rem; border-radius: 6px; font-size: 0.85em; line-height: 1.3;
+      overflow-wrap: break-word; border: 2px solid var(--text-muted); background: var(--bg-panel);
+    }
+    ${scope} .qv-on { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--on-accent); }
+    ${scope} .qv-on :is(a, code) { color: inherit; background: none; }
+    ${scope} .qv-changed { display: block; font-size: 0.85em; }
+    ${scope} .qv-lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr)); gap: 0.7rem 1.2rem; }
+    ${scope} .qv-n { font-weight: 400; color: var(--text-soft); font-variant-numeric: tabular-nums; }
+    ${scope} .qv-list ul { margin: 0.2rem 0 0; padding: 0; list-style: none; }
+    ${scope} .qv-list li { margin: 0; padding: 0.3rem 0.45rem; border-radius: 6px; line-height: 1.4; overflow-wrap: anywhere; }
+    ${scope} .qv-list li .qv-name { font-weight: 600; }
+    ${scope} .qv-by { font-size: 0.85em; color: var(--text-soft); }
+    ${scope} .qv-text { display: block; font-size: 0.92em; }
+    ${scope} [data-qv-list="on"] .qv-was, ${scope} .qv-to { color: var(--text-soft); }
+    ${scope} .qv-list .qv-none { padding: 0.3rem 0.45rem; color: var(--text-soft); }
+    ${scope} :is(.qp-row, .qv-list li).qv-lit { background: var(--tint-neutral); box-shadow: inset 3px 0 0 var(--accent); }
+    ${scope} .qv-step.qv-lit { box-shadow: 0 0 0 2px var(--bg-surface), 0 0 0 4px var(--accent-light); }
+    /* On a phone the two lists say it all. */
+    @media (max-width: 480px) { ${scope} .qv-strip, ${scope} .qv-keys { display: none; } }
     @media (forced-colors: active) {
+      ${scope} .qv-on { forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: Highlight; }
+      ${scope} .qv-lit { outline: 2px solid Highlight; }
       ${scope} .qt-chosen { border-color: Highlight; }
       ${scope} .qp-tick[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: Highlight; }
     }

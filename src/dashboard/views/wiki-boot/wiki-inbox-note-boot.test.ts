@@ -9,7 +9,9 @@
  * so this runs in a `bun test` link of its own.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { act, answerElsewhere, calls, card, cards, CHECKS, h, inbox, json, msg, note, open, pick, posts, REL, row, RUN, settle, stored, type, until, WIKI } from "./inbox-card-harness.ts";
+import { act, answerElsewhere, calls, card, cards, CHECKS, h, inbox, json, msg, note, open, pick, posts, REL, row, RUN, settle, stored, type, until, VISIT_CARD, WIKI } from "./inbox-card-harness.ts";
+
+h.tail = `\n${VISIT_CARD}`;
 
 describe("the note goes with the recommendation", () => {
   test("a note is typed, «Take A (the recommendation)» is pressed: the stored answer holds the note", async () => {
@@ -434,5 +436,70 @@ describe("a step the GitHub check found done", () => {
     h.giveChecks!(json(CHECKS));
     await until("Overview strikes it again", () => !!card().querySelector(".wiki-wm-need.gh-done"));
     expect(h.struckMoved).toBe(told + 1);
+  });
+});
+
+describe("a package with a visit on the board", () => {
+  const pic = () => row("V1")!.querySelector<HTMLElement>("section.qp")!;
+  const tick = (i: number) => pic().querySelector<HTMLButtonElement>(`[data-qp-row="${i}"] .qp-tick`)!;
+  /** Ticks, filled steps, the marked answer, the picked letter and the note. */
+  const state = () => [
+    [...pic().querySelectorAll(".qp-tick")].map((t) => Number(t.getAttribute("aria-pressed") === "true")).join(""),
+    [...pic().querySelectorAll(".qv-step.qv-on .qv-name")].map((e) => e.textContent).join(" "),
+    pic().querySelector(".qt-chosen")?.getAttribute("data-qt-choice") ?? null,
+    ["A", "B"].filter((l) => pick("V1", l).getAttribute("aria-pressed") === "true").join(""),
+    note("V1").value,
+  ];
+
+  test("the page's picture stands for its tables, once, with the text before it and the answers as rows", async () => {
+    await open("V1");
+    const detail = row("V1")!.querySelector(".wiki-wi-detail")!;
+    expect([detail.querySelectorAll("section.qp").length, detail.querySelectorAll("table").length, detail.querySelectorAll(".wiki-wi-choice").length]).toEqual([1, 2, 2]);
+    expect(detail.querySelector(".wiki-wi-context")!.textContent!.trim()).toStartWith("See the plan.");
+    expect(detail.textContent!.match(/cheap/g)).toHaveLength(1);
+    expect(state()).toEqual(["10", "Digs", null, "", ""]);
+    // A package without a visit is as before.
+    await open("P1");
+    expect(row("P1")!.querySelectorAll("section, .qp")).toHaveLength(0);
+  });
+
+  test("a tick, a letter, an answer's box and a typed line all lead to the same picture, form and saved text", async () => {
+    await open("V1");
+    tick(1).click();
+    expect(state()).toEqual(["11", "Digs Carries", "B", "B", ""]);
+    tick(0).click();
+    expect(state()).toEqual(["01", "Carries", null, "", "My own mix: Wheelbarrow\n"]);
+    expect(act("V1", "answer").disabled).toBe(false);
+    expect(pic().querySelector(".qp-needs")!.textContent).toContain("«Wheelbarrow» needs «Spade»");
+    pic().querySelector<HTMLButtonElement>("[data-qp-need]")!.click();
+    expect(state()).toEqual(["11", "Digs Carries", "B", "B", ""]);
+    expect(document.activeElement === tick(0)).toBe(true);
+    pick("V1", "A").click();
+    expect(state()).toEqual(["10", "Digs", "A", "A", ""]);
+    pic().querySelector<HTMLButtonElement>('[data-qt-choice="B"] .qt-pick')!.click();
+    expect(state()).toEqual(["11", "Digs Carries", "B", "B", ""]);
+    type("V1", "My own mix: Wheelbarrow\nIn May.");
+    expect(state()).toEqual(["01", "Carries", null, "", "My own mix: Wheelbarrow\nIn May."]);
+    act("V1", "answer").click();
+    await until("V1 is answered", () => row("V1")?.closest("[data-wi-lane]")?.getAttribute("data-wi-lane") === "close");
+    expect(await stored("V1")).toEqual([[null, "My own mix: Wheelbarrow\nIn May."]]);
+    await until("its picture shows the saved answer", () => pic()?.querySelectorAll(".qv-step.qv-on").length === 1);
+    expect(tick(0).getAttribute("aria-disabled")).toBe("true");
+    tick(0).click();
+    expect(pic().querySelectorAll('.qp-tick[aria-pressed="true"]')).toHaveLength(1);
+  });
+
+  test("the card's own refresh keeps the ticks, the table view and focus on a tick", async () => {
+    await open("V1");
+    tick(1).click();
+    // The toggle is the reader's own listener, which this harness does not install.
+    pic().querySelector<HTMLButtonElement>('[data-vc-mode="table"]')!.click();
+    tick(1).focus();
+    const old = pic();
+    h.waits = !h.waits;
+    cards.refreshWorkCardFromListing();
+    expect(pic() === old).toBe(false);
+    expect(state()).toEqual(["11", "Digs Carries", "B", "B", ""]);
+    expect([pic().classList.contains("vc-mode-table"), document.activeElement === tick(1)]).toEqual([true, true]);
   });
 });

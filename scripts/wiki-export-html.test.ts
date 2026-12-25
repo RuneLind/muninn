@@ -750,3 +750,29 @@ describe("a story in the file", () => {
     expect([css.includes("red"), css.includes("blue"), css.includes("pink")]).toEqual([true, true, false]);
   });
 });
+
+describe("a visit under a package in the file", () => {
+  const md =
+    '<Question id="O1" choices="A|B">\n\n**What do we buy?**\n\n| Part | Price | Needs | A | B |\n|---|---|---|---|---|\n| Spade | $20 | | ✓ | ✓ |\n| Rake | $5 | Spade | | ✓ |\n| **Total** | $25 | | | |\n\n| Step | Who | Today | With it | Row |\n|---|---|---|---|---|\n| Digs | You | By hand | Fast | Spade |\n| Rakes | A friend | By hand | Neat | Rake |\n\n- **A — One:** x\n- **B — Two:** y\n\n**Recommendation: A.** why\n\n</Question>\n';
+  const html = renderWikiHtml(md, () => undefined, { wiki: "f", question: questionRenderOptionsFor(md, null, true, null), views: true });
+
+  test("the recommended rows' steps, whatever the exporter had ticked, and its own script lights a step's row", () => {
+    const live = docOf(html);
+    const section = live.querySelector("section.qp") as unknown as Element;
+    paintPackage(section, readPackage(section)!, { choice: null, body: "My own mix: Rake" }, true, "en");
+    expect(live.querySelector("[data-qp-need]")).not.toBeNull();
+    const taken = live.querySelector("section.question")!.outerHTML;
+    const cleaned = cleanExport({ ...captured(), articleHtml: `<div class="wiki-article lens-all">${taken}</div>`, darkSvgs: [] });
+    const w = new Window();
+    const d = w.document;
+    const file = buildStandaloneHtml({ title: "t", description: "", css: "", ...cleaned, source: "w/p", date: "d", lang: "en" });
+    d.documentElement.innerHTML = file.replace(/^<!DOCTYPE html>\s*<html[^>]*>|<\/html>\s*$/gi, "");
+    const script = [...file.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).join("\n");
+    new Function("document", "window", script)(d, w);
+    expect([...d.querySelectorAll(".qv-step.qv-on .qv-name")].map((e) => e.textContent)).toEqual(["Digs"]);
+    expect(d.querySelector("[data-qp-need]")).toBeNull();
+    d.querySelector('[data-qv-step="1"]')!.dispatchEvent(new w.Event("pointerover", { bubbles: true }));
+    expect([...d.querySelectorAll(".qp-row.qv-lit .qp-name")].map((e) => e.textContent)).toEqual(["Rake"]);
+    expect(prunedCss(".qv-step.qv-lit{color:red} .qp-row.qv-lit{color:blue}", cleaned)).toMatch(/red[^]*blue/);
+  });
+});

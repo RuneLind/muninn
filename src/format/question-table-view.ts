@@ -16,15 +16,18 @@
  * A table with ticks, and prices that add up to its total, is «Choose a package»
  * instead: the answers, then a list of rows to tick, then their sum. The numbers
  * behind it are on the picture as data (`PACKAGE_ATTR`), and `question-package.ts`
- * calculates from them here, in the client and in an exported page.
+ * calculates from them here, in the client and in an exported page. A card's visit
+ * (`question-visit.ts`) stands under it, in the same picture and the same toggle.
  */
 
 import { escapeHtml } from "./markdown-core.ts";
 import type { Block } from "./markdown-ast.ts";
 import { parseRecommendation, questionBodyText } from "./question.ts";
 import { questionLabels, type QuestionLanguage } from "./question-labels.ts";
-import { NO_ANSWER, packageSumHtml, packageView } from "./question-package.ts";
+import { NO_ANSWER, packageNeedsHtml, packageSumHtml, packageView } from "./question-package.ts";
 import { answerLabels, isTick, plain, questionPackage, readQuestionTable, type CellText, type QuestionTable } from "./question-table.ts";
+import { packageNeeds, readVisit, type QuestionVisit } from "./question-visit.ts";
+import { visitHtml, visitWhyHtml, withVisit } from "./question-visit-view.ts";
 import { READER_ONLY_ATTR } from "./reader-lens.ts";
 
 /** The chrome a peek drops (`PEEK_QUESTION_TABLE_CHROME` in wiki-ref-links.ts,
@@ -33,6 +36,8 @@ export const QUESTION_TABLE_CHROME_CLASSES = ["qt-head", "qt-plot"] as const;
 
 export interface QuestionTableViewInput {
   children: readonly Block[];
+  /** The block to stop before; the Your work board shows the answers itself. */
+  until?: number;
   choices: readonly string[];
   language: QuestionLanguage;
   /** Markdown with each parked wikilink back as its text. */
@@ -55,9 +60,17 @@ const RO = `${READER_ONLY_ATTR}=""`;
 export const PACKAGE_ATTR = "data-qp";
 
 export function questionTableViewHtml(input: QuestionTableViewInput): string | null {
-  const { text } = input;
-  const read = readQuestionTable(input.children, input.choices, text);
-  if (!read) return null;
+  const { text, children } = input;
+  const read = readQuestionTable(children, input.choices, text);
+  const found = readVisit(children, input.choices, read, text);
+  /** Blocks as the card renders them, the reason under a visit's table that is not drawn. */
+  const around = (from: number, to = input.until ?? children.length): string[] => {
+    const at = found?.visit ? -1 : (found?.at ?? -1);
+    if (at >= from && at < to) return [...around(from, at), input.blocks([children[at]!]), visitWhyHtml(found!.faults, input.language), ...around(at + 1, to)];
+    const blocks = children.slice(from, to).filter((_, i) => from + i !== found?.at);
+    return blocks.length > 0 ? [input.blocks(blocks)] : [];
+  };
+  if (!read) return found ? around(0).join("\n") : null;
   const labels = questionLabels(input.language);
   const isPackage = read.kind === "package";
   const L = isPackage ? { ...labels.compare, ...labels.package, boxes: labels.package.picture } : labels.compare;
@@ -68,23 +81,26 @@ export function questionTableViewHtml(input: QuestionTableViewInput): string | n
     `<div class="vc-head qt-head" ${RO}><span class="vc-caption">${escapeHtml(L.title)}</span>` +
     `<span class="vc-ctl"><span class="vc-group vc-modes" role="group" aria-label="${escapeHtml(L.view)}">` +
     `${button("chart", L.boxes, true)}${button("table", L.table, false)}</span></span></div>` +
-    (isPackage ? packagePlotHtml(read, input) : `<div class="vc-plot qt-plot" ${RO} data-vc-plot="compare">${boxesHtml(read, input, text)}`) +
-    `<p class="qt-hint" hidden>${escapeHtml(L.hint)}</p></div>` +
-    `<div class="vc-table tablewrap">${input.blocks([read.table])}</div>` +
+    (isPackage ? packagePlotHtml(read, found?.visit ?? null, input) : `<div class="vc-plot qt-plot" ${RO} data-vc-plot="compare">${boxesHtml(read, input, text)}${hintHtml(L.hint)}`) +
+    `</div>` +
+    `<div class="vc-table tablewrap">${input.blocks(found?.visit ? [read.table, found.table] : [read.table])}</div>` +
     `</section>`;
-  const around = (blocks: readonly Block[]) => (blocks.length ? [input.blocks(blocks)] : []);
-  return [...around(input.children.slice(0, read.at)), picture, ...around(input.children.slice(read.at + 1))].join("\n");
+  return [...around(0, read.at), picture, ...around(read.at + 1)].join("\n");
 }
+
+const hintHtml = (hint: string): string => `<p class="qt-hint" hidden>${escapeHtml(hint)}</p>`;
 
 const recommendedChoice = (input: QuestionTableViewInput): string | null => {
   const said = parseRecommendation(input.resolve(questionBodyText([...input.children])), input.choices.map(input.resolve));
   return said === null ? null : (input.choices.find((c) => input.resolve(c) === said) ?? null);
 };
 
-/** The picture's opening tag and all of it but the hint. */
-function packagePlotHtml(read: QuestionTable, input: QuestionTableViewInput): string {
+/** The picture's opening tag and all that is in it. */
+function packagePlotHtml(read: QuestionTable, visit: QuestionVisit | null, input: QuestionTableViewInput): string {
   const { text } = input;
-  const pkg = questionPackage(read, recommendedChoice(input), text);
+  const needs = packageNeeds(read, text);
+  const plainPkg = { ...questionPackage(read, recommendedChoice(input), text), ...(needs ? { needs } : {}) };
+  const pkg = visit ? withVisit(plainPkg, visit) : plainPkg;
   const L = questionLabels(input.language);
   const view = packageView(pkg, NO_ANSWER, input.language);
   const names = answerLabels(input.children, input.choices, text);
@@ -113,7 +129,10 @@ function packagePlotHtml(read: QuestionTable, input: QuestionTableViewInput): st
     `<div class="vc-plot qt-plot" ${RO} data-vc-plot="package" ${PACKAGE_ATTR}="${escapeHtml(JSON.stringify(data))}">` +
     `<div class="qt-boxes" style="--qt-rows:1">${answers}</div>` +
     `<div class="qp-rows" role="group" aria-label="${escapeHtml(L.package.rows)}">${rows.join("")}</div>` +
-    `<div class="qp-sum" role="status" aria-atomic="true">${packageSumHtml(pkg, view, input.language)}</div>`
+    (needs ? `<div class="qp-needs" role="status">${packageNeedsHtml(pkg, view, false, input.language)}</div>` : "") +
+    `<div class="qp-sum" role="status" aria-atomic="true">${packageSumHtml(pkg, view, input.language)}</div>` +
+    hintHtml(L.package.hint) +
+    (visit ? visitHtml(visit, pkg, view.ticked, input.inline, input.language) : "")
   );
 }
 

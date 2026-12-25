@@ -2956,8 +2956,8 @@ function buildWikiPageCss(): string {
     /* Reader-only: StatusRows view="tiles" (statusRowsHtml, views: true). */
     ${statusTilesCss(".wiki-article")}
     /* Reader-only: the <Chart> view (chart-view.ts, views: true). */
-    ${chartViewCss(".wiki-article")}
-    ${questionTableCss(".wiki-article")}
+    ${chartViewCss(":is(.wiki-article, .wiki-wi-rendered)")}
+    ${questionTableCss(":is(.wiki-article, .wiki-wi-rendered)")}
     /* Reader-only: the <Story> view (story-view.ts, views: true). */
     ${storyCss(".wiki-article")}
     /* Reader-only: the <Diagram> view (diagram-block.ts, views: true). */
@@ -3312,6 +3312,8 @@ function buildWikiPageCss(): string {
       background: var(--bg-inset); border: 1px solid var(--border-secondary); border-radius: 8px; color: var(--text-secondary);
     }
     .wiki-wi-rendered { white-space: pre-line; }
+    /* A package with a visit is the page's own picture. */
+    .wiki-wi-rendered .vc { white-space: normal; }
     .wiki-wi-rendered :is(ul, ol) { margin: 4px 0; padding-left: 20px; white-space: normal; }
     .wiki-wi-rendered table { border-collapse: collapse; white-space: normal; display: block; max-width: 100%; overflow-x: auto; }
     /* break-word: under the inherited anywhere a heading breaks mid-word to make its column narrow. */

@@ -156,7 +156,7 @@ const ticks = async () => { for (let i = 0; i < 20; i++) await Promise.resolve()
 function typeNote(key: string, value: string): void {
   const g = globalThis as unknown as { document?: unknown };
   let input!: (e: unknown) => void;
-  g.document = { addEventListener: (_: string, fn: typeof input) => (input = fn), querySelector: () => null, querySelectorAll: () => [] };
+  g.document = { addEventListener: (type: string, fn: typeof input) => void (type === "input" && (input = fn)), querySelector: () => null, querySelectorAll: () => [] };
   try {
     initInbox(() => {});
     input({ target: { value, getAttribute: () => key } });

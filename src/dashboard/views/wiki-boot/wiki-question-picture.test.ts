@@ -15,7 +15,7 @@ import { PACKAGE_ATTR } from "../../../format/question-table-view.ts";
 import type { AnswerWire } from "../components/wiki-answer-card-model.ts";
 import { questionLabels } from "../../../format/question-labels.ts";
 import { enhanceAnswerCards } from "../components/wiki-answer-cards.ts";
-import { PACKAGE_DATA_ATTR } from "../components/wiki-package-picture.ts";
+import { PACKAGE_DATA_ATTR, wireVisits } from "../components/wiki-package-picture.ts";
 
 const g = globalThis as unknown as Record<string, unknown>;
 const IGNORE = new Set(["constructor", "undefined", "NaN", "global", "globalThis", "console"]);
@@ -1212,5 +1212,109 @@ describe("a package, answered", () => {
     c.$(".q-edit").click();
     c.tick(0);
     expect(c.text().value).toBe("Mitt eget utvalg: Spade · Small tractor\n");
+  });
+});
+
+describe("a visit under the package", () => {
+  const PART = "| Part | Price | Needs | A | B |\n|---|---|---|---|---|\n| Spade | $5 | | ✓ | ✓ |\n| Rake | $7 | Spade | | ✓ |\n| Hose | $9 | | | |\n| **Total** | $21 | | | |";
+  const STEPS = "| Step | Who | Today | With it | Row |\n|---|---|---|---|---|\n| Digs | You | By hand | Fast | Spade |\n| Rakes | A friend | By hand | Neat | Rake |\n| Waits | You | For rain | — | |\n| Plants | You | In lumps | In rows | Spade, Rake |";
+  const md = (visit: boolean) => `<Question id="O1" choices="A|B">\n\n**Which tools?**\n\n${PART}\n\n${visit ? `${STEPS}\n\n` : ""}- **A — One:** why\n- **B — Two:** why\n\n</Question>\n`;
+  const row = (c: Awaited<ReturnType<typeof mount>>, i: number) => c.$(`[data-qp-row="${i}"]`);
+  const tick = (c: Awaited<ReturnType<typeof mount>>, i: number) => row(c, i).querySelector<HTMLButtonElement>(".qp-tick")!;
+  const filled = (c: Awaited<ReturnType<typeof mount>>) => [...c.$(".qp").querySelectorAll(".qv-step.qv-on .qv-name")].map((e) => e.textContent);
+  const lit = () => [...document.querySelectorAll(".qv-lit")].map((e) => e.querySelector(".qp-name, .qv-name")!.textContent);
+
+  test("what a card sends is the same with and without it, however the answer was made", async () => {
+    const ways: ((c: Awaited<ReturnType<typeof mount>>) => void)[] = [
+      (c) => c.pick("B").click(),
+      (c) => { tick(c, 0).click(); tick(c, 2).click(); },
+      (c) => { tick(c, 1).click(); },
+      (c) => { c.pick("B").click(); tick(c, 0).click(); tick(c, 1).click(); },
+      (c) => { const t = c.$<HTMLTextAreaElement>("textarea.q-text"); t.value = "In May."; t.dispatchEvent(new Event("input", { bubbles: true })); tick(c, 2).click(); },
+    ];
+    for (const way of ways) {
+      const sent = [];
+      for (const visit of [false, true]) {
+        const c = await mount({ gets: [[]], post: () => Response.json(savedAs()) }, { md: md(visit) });
+        await settle();
+        expect(!!c.$(".qv")).toBe(visit);
+        way(c);
+        submit(c);
+        await settle();
+        const { questionHash, ...rest } = c.posts[0]!;
+        expect(questionHash).toBeString();
+        sent.push(rest);
+      }
+      expect(sent[1]).toEqual(sent[0]!);
+    }
+  });
+
+  test("the steps follow every way to change the answer, and a load that fails leaves them as drawn", async () => {
+    const c = await mount({ gets: [[]] }, { md: md(true) });
+    await settle();
+    expect(filled(c)).toEqual([]);
+    tick(c, 1).click();
+    expect(filled(c)).toEqual(["Plants", "Rakes"]);
+    change(c.radio("A"));
+    expect(filled(c)).toEqual(["Digs", "Plants"]);
+    c.$(".q-clear-choice").click();
+    expect(filled(c)).toEqual([]);
+  });
+
+  test("a need is said and never ticked by itself; its button ticks it, focus goes to that row, and save was never held", async () => {
+    const c = await mount({ gets: [[]] }, { md: md(true) });
+    await settle();
+    tick(c, 1).click();
+    expect(c.$(".qp-needs").textContent).toBe("«Rake» needs «Spade», which is not ticked. Tick it too");
+    expect(tick(c, 0).getAttribute("aria-pressed")).toBe("false");
+    expect(c.$<HTMLButtonElement>(".q-save").disabled).toBe(false);
+    c.$<HTMLButtonElement>("[data-qp-need]").click();
+    expect([tick(c, 0).getAttribute("aria-pressed"), c.$(".qp-needs").textContent, document.activeElement === tick(c, 0)]).toEqual(["true", "", true]);
+    expect(c.radio("B").checked).toBe(true);
+  });
+
+  test("a saved answer that lacks a need says so with no button", async () => {
+    const c = await mount({ gets: [[answer({ choice: null, body: "My own mix: Rake" })]] }, { md: md(true) });
+    await settle();
+    expect(c.$(".qp-needs").textContent).toBe("«Rake» needs «Spade», which is not ticked.");
+    expect(filled(c)).toEqual(["Plants", "Rakes"]);
+  });
+
+  test("pointing at a step lights its rows and a row its steps; focus counts when the pointer is elsewhere; the arrows move", async () => {
+    wireVisits(document);
+    const c = await mount({ gets: [[]] }, { md: md(true) });
+    await settle();
+    const step = (i: number) => c.$(`[data-qv-step="${i}"]`);
+    const over = (el: Element) => el.dispatchEvent(new Event("pointerover", { bubbles: true }));
+    over(step(3).firstElementChild!);
+    expect(lit()).toEqual(["Spade", "Rake", "Plants"]);
+    over(row(c, 1).querySelector(".qp-price")!);
+    // The steps, and their places in the lists.
+    expect(lit()).toEqual(["Rake", "Plants", "Rakes", "Rakes", "Plants", "Rakes", "Plants"]);
+    over(step(2));
+    expect(lit()).toEqual([]);
+    step(0).focus();
+    expect(lit()).toEqual(["Spade", "Digs"]);
+    over(c.$(".q-head"));
+    expect(lit()).toEqual(["Spade", "Digs"]);
+    const key = (k: string) => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
+    const at = () => [document.activeElement!.getAttribute("data-qv-step"), c.$(".qv-strip").querySelectorAll('[tabindex="0"]').length];
+    key("ArrowRight");
+    expect(at()).toEqual(["1", 1]);
+    expect(lit()).toEqual(["Rake", "Rakes"]);
+    key("End");
+    key("ArrowRight");
+    expect(at()).toEqual(["3", 1]);
+    key("Home");
+    key("ArrowLeft");
+    expect(at()).toEqual(["0", 1]);
+  });
+
+  test("a wiki that takes no answers: the recommended rows' steps, and nothing to press", async () => {
+    const c = await mount({ gets: ["off"] }, { md: md(true).replace("</Question>", "**Recommendation: A.** why\n\n</Question>"), answerable: false });
+    await settle();
+    expect(filled(c)).toEqual(["Digs", "Plants"]);
+    tick(c, 1).click();
+    expect(filled(c)).toEqual(["Digs", "Plants"]);
   });
 });

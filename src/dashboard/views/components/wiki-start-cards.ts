@@ -47,7 +47,7 @@ import {
 import type { WorkMapChecksBody } from "../../../wiki/work-map/gh-check.ts";
 import type { AnyWorkMap } from "../../../wiki/work-map/join.ts";
 import { declarationKey, isThemeMap } from "../../../wiki/work-map/join.ts";
-import { handleInboxClick, inboxCardKept, inboxForRespond, inboxHtml, inboxNotes, batchReplies, initInbox, loadInbox, reloadInbox, type LostAnswer } from "./wiki-work-inbox.ts";
+import { handleInboxClick, inboxCardKept, inboxForRespond, inboxHtml, inboxNotes, batchReplies, initInbox, paintInboxPicture, loadInbox, reloadInbox, type LostAnswer } from "./wiki-work-inbox.ts";
 import type { InboxCard } from "../../routes/wiki-decision-inbox.ts";
 import { joinWorkMap, type JoinedWorkMap } from "../../../wiki/work-map/join.ts";
 import type { WorkMap } from "../../../wiki/work-map/schema.ts";
@@ -1107,6 +1107,12 @@ function focusedCardControl(el: HTMLElement): FocusKey | null {
     const choice = active.getAttribute("data-wi-choice");
     return { sel: `${wiKey != null ? `[data-wi-key="${CSS.escape(wiKey)}"] ` : ""}[data-wi-act="${wiAct}"]${choice !== null ? `[data-wi-choice="${CSS.escape(choice)}"]` : ""}` };
   }
+  if (wiKey != null && active.closest(".wiki-wi-detail section.qp")) {
+    const at = active.closest("[data-qp-row], [data-qt-choice]");
+    const by = at?.hasAttribute("data-qp-row") ? "data-qp-row" : "data-qt-choice";
+    const part = at ? `[${by}="${CSS.escape(at.getAttribute(by)!)}"] button` : active.hasAttribute("data-vc-mode") ? `[data-vc-mode="${active.getAttribute("data-vc-mode")}"]` : active.hasAttribute("data-qv-step") ? `[data-qv-step="${active.getAttribute("data-qv-step")}"]` : null;
+    if (part) return { sel: `[data-wi-key="${CSS.escape(wiKey)}"] ${part}` };
+  }
   const wiLane = active.tagName === "SUMMARY" ? active.parentElement?.getAttribute("data-wi-lane") : null;
   if (wiLane) return { sel: `[data-wi-lane="${wiLane}"] > summary` };
   const noteKey = active.getAttribute("data-wi-note");
@@ -1296,6 +1302,7 @@ function paintWorkCard(override?: FocusKey, onlyIfChanged = false): void {
   const caret = caretIn(el);
   el.innerHTML = html;
   paintedCardHtml = html;
+  paintInboxPicture();
   // Outside `html`: the line's own landing places it, so it never repaints the card under a press or a selection.
   placeBootLine(el);
   bootLineWaiting = false;

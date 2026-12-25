@@ -50,6 +50,11 @@ export interface QuestionPackage {
   /** The columns of whole numbers: the heading, and what stands between
    *  thousands, "" for nothing ({@link price} has its own `group`). */
   counts: { label: string; group: string }[];
+  /** Per row the rows it needs; absent when none needs another. */
+  needs?: number[][];
+  /** Per step of the card's visit (`question-visit.ts`) the rows that change it;
+   *  absent when the card draws none. */
+  visit?: number[][];
 }
 
 /** How a column writes its prices. */
@@ -229,4 +234,25 @@ export function packageSumHtml(pkg: QuestionPackage, view: PackageView, language
       ? `<div class="qp-out">${key(L.leftOut)} <ul>${view.leftOut.map((n) => `<li>${escapeHtml(n)}</li>`).join("")}</ul></div>`
       : `<p class="qp-out">${escapeHtml(L.nothingLeftOut)}</p>`)
   );
+}
+
+/** The ticked rows that need one that is not, a line each: `[row, the row it needs]`. */
+export function missingNeeds(pkg: QuestionPackage, ticked: readonly boolean[]): [number, number][] {
+  return (pkg.needs ?? []).flatMap((needs, row) => (ticked[row] ? needs.filter((n) => !ticked[n]).map((n): [number, number] => [row, n]) : []));
+}
+
+/** {@link missingNeeds} in words. `live`: with a button that ticks the row it needs. */
+export function packageNeedsHtml(pkg: QuestionPackage, view: PackageView, live: boolean, language: QuestionLanguage): string {
+  const L = questionLabels(language).package;
+  return missingNeeds(pkg, view.ticked)
+    .map(([row, need]) => {
+      const button = live ? ` <button type="button" class="qp-add" data-qp-need="${need}">${escapeHtml(L.tickToo)}</button>` : "";
+      return `<p>${escapeHtml(L.needs(pkg.rows[row]!.name, pkg.rows[need]!.name))}${button}</p>`;
+    })
+    .join("");
+}
+
+/** Per step of the visit, if a ticked row changes it. */
+export function changedSteps(pkg: QuestionPackage, ticked: readonly boolean[]): boolean[] {
+  return (pkg.visit ?? []).map((rows) => rows.some((i) => ticked[i]));
 }
