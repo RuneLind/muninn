@@ -1,5 +1,6 @@
 import { getDb } from "./client.ts";
 import { getLog } from "../logging.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("db", "role-overrides");
 
@@ -53,7 +54,7 @@ export async function loadRoleOverrides(): Promise<void> {
     log.info("Loaded {count} role override(s)", { count: snapshot.size });
   } catch (err) {
     log.warn("Failed to load role overrides — falling back to env/default: {error}", {
-      error: err instanceof Error ? err.message : String(err),
+      error: loggedError(err),
     });
   }
 }

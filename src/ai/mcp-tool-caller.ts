@@ -5,7 +5,7 @@ import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { join } from "node:path";
 import { resolveBotCwd } from "./mcp-config-utils.ts";
-import { loggedError } from "./failure.ts";
+import { loggedError } from "../observability/logged-error.ts";
 import { getLog } from "../logging.ts";
 
 const log = getLog("ai", "mcp");
@@ -89,7 +89,7 @@ export async function loadMcpConfig(botDir: string): Promise<McpConfig | null> {
   } catch (e) {
     log.error("Failed to parse .mcp.json at {path}: {error}", {
       path: configPath,
-      error: String(e),
+      error: loggedError(e, String(e)),
     });
     return null;
   }
@@ -334,7 +334,7 @@ export async function disconnectServer(botName: string, serverName: string): Pro
   } catch (e) {
     log.warn("Error closing MCP client for {server}: {error}", {
       server: serverName,
-      error: String(e),
+      error: loggedError(e, String(e)),
     });
   }
 }

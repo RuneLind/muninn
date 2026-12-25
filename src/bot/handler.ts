@@ -8,6 +8,7 @@ import { stripHtml } from "./telegram-format.ts";
 import { getActiveThreadId } from "../db/threads.ts";
 import { setTelegramMessageId } from "../db/messages.ts";
 import { getLog } from "../logging.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("bot", "handler");
 
@@ -96,14 +97,14 @@ export function createMessageHandler(config: Config, botConfig: BotConfig) {
         await setTelegramMessageId(result.messageId, chatId, lastReplyMessageId).catch((err) => {
           log.warn("Failed to stamp Telegram message id: {error}", {
             botName: botConfig.name,
-            error: err instanceof Error ? err.message : String(err),
+            error: loggedError(err),
           });
         });
       }
     } catch (error) {
       // processMessage handles its own errors and calls say() with the error message,
       // but if say() itself fails (e.g. Telegram API down), we need a last-resort fallback
-      log.error("Message handling failed: {error}", { botName: botConfig.name, error: error instanceof Error ? error.message : String(error) });
+      log.error("Message handling failed: {error}", { botName: botConfig.name, error: loggedError(error) });
       await ctx.reply(failureSentence("other", config.profile)).catch(() => {});
     } finally {
       clearInterval(typingInterval);

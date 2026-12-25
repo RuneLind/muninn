@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { getLog } from "../logging.ts";
-import { loggedError } from "./failure.ts";
+import { loggedError } from "../observability/logged-error.ts";
 import { parseHuginnTracePointer } from "./huginn-trace-pointer.ts";
 
 const log = getLog("ai", "huginn-trace");
@@ -237,7 +237,7 @@ export function recoverOversizedClaudeCliToolResult(
   } catch (e) {
     log.warn("Could not read CLI-diverted tool result at {path}: {error}", {
       path: filePath,
-      error: e instanceof Error ? e.message : String(e),
+      error: loggedError(e),
     });
     return { filePath, trace: null, tracePointer: null, rewritten: false, text: null };
   }
@@ -269,7 +269,7 @@ export function recoverOversizedClaudeCliToolResult(
       } catch (e) {
         log.warn("Could not strip pointer line from {path}: {error}", {
           path: filePath,
-          error: e instanceof Error ? e.message : String(e),
+          error: loggedError(e),
         });
       }
     }
@@ -286,7 +286,7 @@ export function recoverOversizedClaudeCliToolResult(
     } catch (e) {
       log.warn("Could not strip trace from {path}: {error}", {
         path: filePath,
-        error: e instanceof Error ? e.message : String(e),
+        error: loggedError(e),
       });
     }
   }

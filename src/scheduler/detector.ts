@@ -10,6 +10,7 @@ import { fillTemplate } from "../utils/fill-template.ts";
 import { neutralizePromptFence } from "../utils/prompt-fence.ts";
 import type { Notify } from "../utils/chat-notice.ts";
 import { changedNotice, savedNotice } from "./schedule-notice.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("scheduler", "detector");
 
@@ -136,7 +137,7 @@ async function tellUser(input: DetectionInput, config: Config, taskId: string, b
     const notice = before ? changedNotice(before, row, shared, schedulerOn) : savedNotice(row, shared, schedulerOn);
     if (notice) input.notify(notice);
   } catch (err) {
-    log.warn("No line about a stored schedule: {error}", { botName: input.botName, taskId, error: err instanceof Error ? err.message : String(err) });
+    log.warn("No line about a stored schedule: {error}", { botName: input.botName, taskId, error: loggedError(err) });
   }
 }
 

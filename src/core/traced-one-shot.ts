@@ -41,6 +41,7 @@ import type { ToolSurface } from "../ai/tool-surface.ts";
 import type { Tracer } from "../tracing/tracer.ts";
 import { attachToolSpans } from "./tool-spans.ts";
 import { getLog } from "../logging.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("core", "traced-one-shot");
 
@@ -137,7 +138,7 @@ export async function tracedOneShot(
     } catch (err) {
       log.warn("attachToolSpans failed for {label} (span already ended, ignoring): {error}", {
         label: spanLabel,
-        error: err instanceof Error ? err.message : String(err),
+        error: loggedError(err),
       });
     }
 

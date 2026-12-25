@@ -7,6 +7,7 @@ import type { CheckedClaim, ClaimMark } from "./check.ts";
 import type { TextAround } from "./nearby.ts";
 import type { TableCells } from "./pieces.ts";
 import type { WhichPlace } from "./same-words.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("answer-sources", "shown");
 
@@ -96,7 +97,7 @@ export async function shownChecks(
   const running = new Map(answers.map((a) => [a.id, runningSince(a.id)]));
   // A thread must open also when its marks cannot be read.
   const stored = await getAnswerSourceMarks(userId, answers.map((a) => a.id)).catch((err) => {
-    log.error("Source checks not read: {error}", { userId, error: err instanceof Error ? err.message : String(err) });
+    log.error("Source checks not read: {error}", { userId, error: loggedError(err) });
     return null;
   });
   if (!stored) return null;

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { USAGE_LIMIT_ERROR_PREFIXES } from "@anthropic-ai/claude-agent-sdk";
-import { classifyFailure, describeFailure, httpFailure, loggedError, loggedText, withoutProviderText } from "./failure.ts";
+import { classifyFailure, describeFailure, httpFailure, withoutProviderText } from "./failure.ts";
+import { loggedError, loggedText } from "../observability/logged-error.ts";
 import { endsWithFailureSentence, failureSentence, FAILURE_SENTENCES, type FailureKind } from "./failure-text.ts";
 import { AnswerInterruptedError, ModelCallError, ModelConnectionError, ModelTimeoutError, OpenAiCompatHttpError } from "./connectors/openai-compat-errors.ts";
 import { join } from "node:path";
@@ -313,6 +314,17 @@ describe("what a log line says of an error", () => {
   ])("on nais: %s", (_, error, line) => {
     process.env.MUNINN_PROFILE = "nais";
     expect(loggedError(error).replace(HERE, "")).toBe(line);
+  });
+
+  test.each<[string, string, boolean]>([
+    ["an identity number after a word", "sak-01017012345", false],
+    ["six digits in a row", "010170", false],
+    ["five digits in a row", "42P01-12345", true],
+    ["65 characters", "e".repeat(65), false],
+    ["64 characters", "e".repeat(64), true],
+  ])("on nais, a code with %s", (_, code, written) => {
+    process.env.MUNINN_PROFILE = "nais";
+    expect(loggedError(Object.assign(new Error(quoted), { code })).replace(HERE, "")).toBe(written ? `Error ${code}` : "Error");
   });
 
   describe("on nais, the place it was thrown", () => {

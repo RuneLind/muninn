@@ -1,5 +1,6 @@
 import { pipeline, type FeatureExtractionPipeline } from "@huggingface/transformers";
 import { getLog } from "../logging.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("ai", "embeddings");
 
@@ -30,7 +31,7 @@ export async function generateEmbedding(text: string): Promise<number[] | null> 
     const output = await pipe(text, { pooling: "mean", normalize: true });
     return Array.from(output.data as Float32Array);
   } catch (err) {
-    log.error("Embedding generation failed: {error}", { error: err instanceof Error ? err.message : String(err) });
+    log.error("Embedding generation failed: {error}", { error: loggedError(err) });
     return null;
   }
 }
@@ -57,6 +58,6 @@ export async function warmupEmbeddings(): Promise<void> {
     await getExtractor();
     log.info("Embedding model ready");
   } catch (err) {
-    log.error("Failed to load embedding model: {error}", { error: err instanceof Error ? err.message : String(err) });
+    log.error("Failed to load embedding model: {error}", { error: loggedError(err) });
   }
 }

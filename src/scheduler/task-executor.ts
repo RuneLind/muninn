@@ -15,6 +15,7 @@ import { attachToolSpans } from "../core/tool-spans.ts";
 import { Tracer, type TraceContext } from "../tracing/index.ts";
 import { finishAgentRunTrace } from "../tracing/agent-run-trace.ts";
 import { getLog } from "../logging.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("scheduler", "task-executor");
 
@@ -77,13 +78,13 @@ export async function runScheduledTasksFromList(api: Api, config: Config, botCon
       agentStatus.set("idle");
       // Settle the task span on failure so it never leaks unfinished.
       if (tt) finishAgentRunTrace(tt, run, "error", { ...spent, error: err instanceof Error ? err.message : String(err) });
-      log.error("Failed to execute scheduled task {taskId}: {error}", { botName: tag, taskId: task.id, error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to execute scheduled task {taskId}: {error}", { botName: tag, taskId: task.id, error: loggedError(err) });
 
       // Still advance schedule to prevent infinite retry storms (same pattern as watchers)
       try {
         await updateTaskLastRun(task);
       } catch (updateErr) {
-        log.error("Failed to update task last_run_at after error: {error}", { botName: tag, taskId: task.id, error: updateErr instanceof Error ? updateErr.message : String(updateErr) });
+        log.error("Failed to update task last_run_at after error: {error}", { botName: tag, taskId: task.id, error: loggedError(updateErr) });
       }
     }
   }
@@ -240,7 +241,7 @@ async function generateBriefing(task: ScheduledTask, config: Config, botConfig: 
     };
   } catch (err) {
     if (claudeStarted) tracer?.end("claude", { error: err instanceof Error ? err.message : String(err) }, "error");
-    log.error("Briefing generation failed, using fallback: {error}", { botName: botConfig.name, error: err instanceof Error ? err.message : String(err) });
+    log.error("Briefing generation failed, using fallback: {error}", { botName: botConfig.name, error: loggedError(err) });
     const timeOfDay = task.scheduleHour < 12 ? "morning" : task.scheduleHour < 17 ? "afternoon" : "evening";
     return {
       markdown: `**Good ${timeOfDay}!**\nI wasn't able to generate your full briefing this time. Check back later!`,

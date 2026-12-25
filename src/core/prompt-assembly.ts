@@ -7,6 +7,7 @@ import { savePromptSnapshot } from "../db/prompt-snapshots.ts";
 import { getLog } from "../logging.ts";
 import { slackPostCapability } from "./response-handler.ts";
 import type { LogProps } from "./message-processor.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("core", "prompt-assembly");
 
@@ -68,7 +69,7 @@ export async function assemblePrompt(params: AssemblePromptParams): Promise<Asse
   }
 
   savePromptSnapshot({ traceId: tracer.traceId, systemPrompt: fullSystemPrompt, userPrompt }).catch((e) =>
-    log.debug("Failed to save prompt snapshot: {error}", { traceId: tracer.traceId, error: String(e) }),
+    log.debug("Failed to save prompt snapshot: {error}", { traceId: tracer.traceId, error: loggedError(e, String(e)) }),
   );
   log.info("Prompt built in {ms}ms ({msgCount} msgs, {memCount} memories)", {
     ...logProps,

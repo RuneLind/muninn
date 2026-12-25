@@ -1,7 +1,5 @@
 /** Which kind of failure an error from a model call is. The user reads the
  *  kind's sentence (`failure-text.ts`); the error itself goes to log and trace. */
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 import { GcpCredentialError } from "../gcp/access-token.ts";
 import {
   AnswerInterruptedError,
@@ -11,8 +9,8 @@ import {
   OpenAiCompatHttpError,
   WithheldCallError,
   parsedErrorBody,
-  shortCode,
 } from "./connectors/openai-compat-errors.ts";
+import { inOwnWords, loggedError, shortCode } from "../observability/logged-error.ts";
 import { resolveServingProfile } from "../config.ts";
 import type { Failure, FailureKind, ResetTime } from "./failure-text.ts";
 
@@ -126,10 +124,6 @@ export function describeFailure(error: unknown): Failure {
 
 export const classifyFailure = (error: unknown): FailureKind => describeFailure(error).kind;
 
-/** Errors whose whole text is muninn's own, with no part of the turn in it. */
-const inOwnWords = (error: unknown): boolean =>
-  error instanceof ModelTimeoutError || error instanceof GcpCredentialError || error instanceof WithheldCallError;
-
 /** On the shared instance: the error as `loggedError` says it, for the trace too, since the
  *  text a CLI, an SDK or a provider reports can quote the prompt. Its kind is read first. */
 export function withoutProviderText(error: unknown, connector: string): unknown {
@@ -138,47 +132,4 @@ export function withoutProviderText(error: unknown, connector: string): unknown 
   const status = typeof said === "number" ? said : undefined;
   const reason = error instanceof ModelCallError ? shortCode(error.reason) : "";
   return new WithheldCallError(`${connector} call failed: ${loggedError(error)}`, status, reason || undefined, describeFailure(error));
-}
-
-const ROOT = `${join(import.meta.dir, "../..")}/`;
-
-/** Where in muninn's source an error was thrown, as `src/ai/failure.ts:12`, or nothing. The stack
- *  begins with the name and the message, which can hold lines that look like frames: only what
- *  comes after them is read, and only a file that exists is named. */
-function placeOf({ stack, message }: Error): string {
-  if (typeof stack !== "string" || typeof message !== "string") return "";
-  const at = stack.indexOf(message);
-  // Not found where it belongs: the text was changed after the stack was made.
-  if (at < 0 || !/^[\w.]*(?:: )?$/.test(stack.slice(0, at))) return "";
-  for (const line of stack.slice(at + message.length).split("\n").slice(1)) {
-    const root = line.indexOf(ROOT);
-    const place = root < 0 ? undefined : line.slice(root + ROOT.length).match(/^(src\/(?:[\w-]+\/)*[\w.-]+\.ts):(\d{1,5}):\d+\)?$/);
-    if (place && existsSync(ROOT + place[1])) return `${place[1]}:${place[2]}`;
-  }
-  return "";
-}
-
-/** An error's class, status, codes and place: what it says without a word of its text. */
-function errorFacts(error: Error): string {
-  if (inOwnWords(error)) return error.message;
-  const { status, statusCode, upstreamStatus, code } = error as { status?: unknown; statusCode?: unknown; upstreamStatus?: unknown; code?: unknown };
-  const statuses = [status, statusCode, upstreamStatus].filter((s) => typeof s === "number");
-  const codes = error instanceof OpenAiCompatHttpError ? error.codes.split(" ") : error instanceof ModelCallError ? [error.reason] : [];
-  const facts = [error.name === "Error" ? error.constructor.name : error.name, ...statuses, code, ...codes].map(shortCode);
-  return [...new Set(facts), placeOf(error)].filter(Boolean).join(" ") || "Error";
-}
-
-/** What a log line says of an error: elsewhere `text`, its message. Others than the asker
- *  read the shared instance's log, and an error's text can quote the question, a page or the
- *  answer, so there it is the facts of the error and of what caused it. */
-export function loggedError(error: unknown, text = error instanceof Error ? error.message : String(error)): string {
-  if (resolveServingProfile() !== "nais") return text;
-  const facts: string[] = [];
-  for (let e = error; e instanceof Error && facts.length < 4; e = e.cause) facts.push(errorFacts(e));
-  return facts.join(", caused by ") || `a thrown ${typeof error}`;
-}
-
-/** What a log line says of a text from a turn: elsewhere its start, on the shared instance how long it is. */
-export function loggedText(text: string, max = text.length): string {
-  return resolveServingProfile() === "nais" ? `(${text.length} characters)` : text.slice(0, max);
 }

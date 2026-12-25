@@ -1,6 +1,7 @@
 import type { ActivityEvent, ActivityEventType } from "../types.ts";
 import { saveActivity, getRecentActivity } from "../db/activity.ts";
 import { getLog } from "../logging.ts";
+import { loggedError } from "./logged-error.ts";
 
 const log = getLog("observability", "activity");
 
@@ -46,7 +47,7 @@ class ActivityLog {
       this.events = persisted;
       this.dbReady = true;
     } catch (err) {
-      log.error("Failed to load activity from DB: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("Failed to load activity from DB: {error}", { error: loggedError(err) });
       this.dbReady = true; // still allow writes
     }
   }
@@ -81,7 +82,7 @@ class ActivityLog {
         costUsd: event.costUsd,
         metadata: event.metadata,
       }).catch((err) => {
-        log.error("Failed to persist activity event: {error}", { error: err instanceof Error ? err.message : String(err) });
+        log.error("Failed to persist activity event: {error}", { error: loggedError(err) });
       });
     }
 

@@ -1,6 +1,7 @@
 import type { Api } from "grammy";
 import { formatTelegramHtmlChunks, stripHtml } from "./telegram-format.ts";
 import { getLog } from "../logging.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("bot", "telegram-send");
 
@@ -42,7 +43,7 @@ export async function sendTelegramMarkdown(
     } catch (err) {
       if (i === 0) throw err;
       log.error("Telegram message \"{name}\" cut short: message {part} of {parts} failed, the rest not sent: {error}", {
-        ...ctx, part: i + 1, parts: chunks.length, error: err instanceof Error ? err.message : String(err),
+        ...ctx, part: i + 1, parts: chunks.length, error: loggedError(err),
       });
       break;
     }

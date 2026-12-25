@@ -1,6 +1,6 @@
 import { backendConnector, callHaikuWithFallback, type HaikuBackend } from "./haiku-direct.ts";
 import { extractJson } from "../utils/json-extract.ts";
-import { loggedError, loggedText } from "./failure.ts";
+import { loggedError, loggedText } from "../observability/logged-error.ts";
 import { runTrackedExtraction } from "./extraction-tracker.ts";
 import { agentStatus } from "../observability/agent-status.ts";
 import { Tracer, type TraceContext } from "../tracing/index.ts";

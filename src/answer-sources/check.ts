@@ -29,6 +29,7 @@ import { PLACES_SYSTEM, WORDS_SYSTEM, placesPrompt, wordsPrompt } from "./prompt
 import type { WhichPlace } from "./same-words.ts";
 import { whichPlace } from "./which-place.ts";
 import { wordsIn } from "./words.ts";
+import { OWN_WORDS, loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("answer-sources");
 
@@ -220,6 +221,9 @@ export function listIn(reply: string): Record<string, unknown>[] | null {
  *  connector's own warning is another matter: see «No text in logs» in `CLAUDE.md`. */
 class CheckCallError extends Error {
   override name = "CheckCallError";
+  get [OWN_WORDS](): true {
+    return true;
+  }
 }
 
 /** A connector stops at whole milliseconds, so a little before the deadline, and
@@ -370,7 +374,7 @@ export async function checkAnswerSources(input: AnswerSourcesInput): Promise<Ans
     log.warn("Source check failed: {reason} ({error})", {
       botName: input.bot.name,
       reason,
-      error: err instanceof CheckCallError ? err.message : err instanceof Error ? err.name : "unknown",
+      error: loggedError(err, err instanceof CheckCallError ? err.message : err instanceof Error ? err.name : "unknown"),
     });
     return { status: "failed", reason, ...facts() };
   }

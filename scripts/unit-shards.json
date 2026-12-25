@@ -56,6 +56,7 @@
       "src/core/tool-spans.test.ts",
       "src/core/fenced-one-shot.test.ts",
       "src/core/process-error.test.ts",
+      "src/core/source-check-log.test.ts",
       "src/core/response-handler.test.ts",
       "src/core/traced-one-shot.test.ts",
       "src/chat/state.test.ts",
@@ -203,6 +204,7 @@
       "src/test/textarea-guard.test.ts",
       "src/test/temp-dir.test.ts",
       "src/test/wiki-write-guard.test.ts",
+      "src/test/error-text-log-guard.test.ts",
       "src/test/logtape-reset-guard.test.ts"
     ],
     "unit-3": [
@@ -344,7 +346,8 @@
       "src/chat/source-check-page-db.test.ts",
       "src/chat/source-check-queue-db.test.ts",
       "src/chat/source-check-turns-db.test.ts",
-      "src/chat/page-start-db.test.ts"
+      "src/chat/page-start-db.test.ts",
+      "src/memory/extractor-log.test.ts"
     ],
     [
       "unit-3",

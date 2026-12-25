@@ -1,0 +1,85 @@
+/**
+ * No log line in the code of a chat turn writes an error's text by hand: the shared instance's log
+ * is read by others than the person asking. The scan and what it does not see: `error-text-log-scan.ts`.
+ */
+import { describe, expect, test } from "bun:test";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { parseExceptions, scanSource, scanTurn, TURN_PATHS } from "./error-text-log-scan.ts";
+
+const ROOT = path.join(import.meta.dir, "..", "..");
+const ALLOWLIST = "scripts/error-text-log-allowlist.txt";
+const caught = (body: string) => `const log = getLog("a");\ntry { f(); } catch (err) { ${body} }`;
+
+const WRITES: [string, string][] = [
+  ["the message", caught(`log.error("x: {error}", { error: err.message });`)],
+  ["the message or the value as text", caught(`log.warn("x: {error}", { error: err instanceof Error ? err.message : String(err) });`)],
+  ["String() of the error", caught(`log.debug("x", { error: String(err) });`)],
+  ["the stack", caught(`log.error("x", { error: (err as Error).stack ?? "" });`)],
+  ["the error inside the message", caught("log.info(`x: ${err}`);")],
+  ["the error itself, by shorthand and by spread", caught(`log.error("x", { err });\nlog.error("x", { ...err });`)],
+  ["any other field of the error", caught(`log.error("x", { body: err.bodyHead });`)],
+  ["through a const", caught(`const said = err instanceof Error ? err.message : String(err);\nconst short = said.slice(0, 80);\nlog.error("x", { short });`)],
+  ["through a variable set earlier", `let said = "";\ntry { f(); } catch (err) { said = err.message; }\nlog.error("x", { said });`],
+  ["through a variable it is added to", `let said = "";\ntry { f(); } catch (err) { said += err.message; }\nlog.error("x", { said });`],
+  ["through a function", caught(`log.error("x", { error: errText(err) });`)],
+  ["a promise's error", `f().catch((x) => log.warn("x", { x }));\nf().then(g, (x) => { log.warn("x", { why: String(x) }); });`],
+  ["what a callback makes of it", `const got = await f().catch((x) => x.message);\nlog.warn("x", { got });\nconst other = await f().catch((x) => { return String(x); });\nlog.warn("x", { other });`],
+  ["what nothing caught", `process.on("unhandledRejection", (why) => { log.error("x", { why: String(why) }); });`],
+  ["an error given to a function", `function tell(error: unknown) { log.error("x", { error }); }\nconst say = (reason: string) => log.error("x", { reason });`],
+  ["a field of a result", `log.warn("x", { error: result.error });\nconst { error } = result;\nlog.warn("x", { error });\nlog.warn("x", { at: job.stack });\nconst { message: said } = result;\nlog.warn("x", { said });`],
+  ["what a child process wrote", `log.warn("x", { out: done.stderr.slice(0, 300) });`],
+  ["other loggers", caught(`getLog("b").error("x", { m: err.message });\nopts.log.error("x", { m: err.message });\nconsole.error(err);\nlog[level]("x", { m: err.message });\nconst own = getLog("c");\nown.warn("x", { m: err.message });`)],
+  ["a text in only one branch", caught(`log.error("x", { error: known ? "known" : err.message });`)],
+  ["one raw property beside a clean one", caught(`log.error("x", { error: loggedError(err), stack: err.stack });`)],
+];
+
+const CLEAN: [string, string][] = [
+  ["the helpers", caught(`log.error("x", { error: loggedError(err) });\nlog.error("x", { error: loggedError(err, String(err)), raw: loggedText(err.message, 80), stack: loggedThrow(err) });`)],
+  ["a const from a helper", caught(`const said = loggedError(err);\nlog.error("x: {said}", { said });`)],
+  ["the error's class, code and status", caught(`log.error("x", { name: err.name, code: err.code, status: err.status, size: err.message.length });`)],
+  ["a test on the error", caught(`log.error("x", { busy: err instanceof BusyError, kind: err instanceof BusyError ? "busy" : "other", said: err.message !== "" });`)],
+  ["a function that returns a number", `const rows = (err: unknown): number => 0;\nfunction late(err: unknown): boolean { return false; }\n${caught(`log.error("x", { n: rows(err), late: late(err) });`)}`],
+  ["the user's message object", `bot.on("text", ({ message }) => log.info("x", { user: message.user }));\nconst { voice } = ctx.message;\nlog.info("x", { s: voice.duration, chat: ctx.message.chat });`],
+  ["a value from a call whose error is caught apart", `const got = await f().catch((err) => { log.warn("x", { error: loggedError(err) }); return null; });\nlog.info("x", { got });`],
+  ["another object's method of the same name", caught(`activity.push("error", err.message);\ntracer.error(err);\nMath.log(err.count);`)],
+  ["a name that shadows the error", caught(`{ const err = 1; log.info("x", { err }); }`)],
+];
+
+const count = (source: string) => scanSource("src/ai/x.ts", source).length;
+
+describe("the scan", () => {
+  test.each(WRITES)("sees %s", (_, source) => {
+    expect(count(source)).toBe(source.split("\n").filter((l) => /\blog\b[.[]|console\.|getLog\("b"\)|own\.warn/.test(l)).length);
+  });
+
+  test.each(CLEAN)("leaves %s", (_, source) => {
+    expect(scanSource("src/ai/x.ts", source)).toEqual([]);
+  });
+
+  test("names the line of the call and what it writes", () => {
+    expect(scanSource("src/ai/x.ts", `\n${caught(`\nlog.error(\n  "x",\n  { error: err.message });`)}`)).toEqual([{ line: 4, text: "err.message" }]);
+  });
+
+  test("an exception without a reason, or a second line for a file, is refused", () => {
+    expect(() => parseExceptions("src/a.ts 1")).toThrow("reason");
+    expect(() => parseExceptions("src/a.ts 1 x\nsrc/a.ts 2 y")).toThrow("second line");
+  });
+});
+
+describe("the code a chat turn goes through", () => {
+  test("every path of the scan is there", () => {
+    expect(TURN_PATHS.filter((p) => !existsSync(path.join(ROOT, p)))).toEqual([]);
+  });
+
+  test(`writes no error's text by hand, but for the calls in ${ALLOWLIST}`, () => {
+    const allowed = parseExceptions(readFileSync(path.join(ROOT, ALLOWLIST), "utf8"));
+    const found = scanTurn(ROOT);
+    const wrong = [...new Set([...found.keys(), ...allowed.keys()])].sort().flatMap((file) => {
+      const sites = found.get(file) ?? [];
+      const may = allowed.get(file)?.count ?? 0;
+      return sites.length === may ? [] : [`${file}: ${sites.length} found, ${may} allowed. ${sites.map((s) => `:${s.line} ${s.text}`).join(", ")}`];
+    });
+    expect(wrong, "take the text from loggedError, loggedText or loggedThrow (src/observability/logged-error.ts)").toEqual([]);
+  });
+});

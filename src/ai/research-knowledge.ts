@@ -1,5 +1,5 @@
 import { getLog } from "../logging.ts";
-import { loggedError, loggedText } from "./failure.ts";
+import { loggedError, loggedText } from "../observability/logged-error.ts";
 import { decomposeQuestion, type DecomposeResult } from "./knowledge-decomposer.ts";
 import { fetchKnowledgeApi, KnowledgeApiError } from "./knowledge-api-client.ts";
 import { fetchHuginnTrace } from "./huginn-trace-pointer.ts";

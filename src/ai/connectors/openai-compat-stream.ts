@@ -11,6 +11,7 @@ import {
   OpenAiCompatHttpError,
   parseRetryAfter,
 } from "./openai-compat-errors.ts";
+import { loggedError } from "../../observability/logged-error.ts";
 
 const log = getLog("ai", "openai-compat");
 
@@ -243,7 +244,7 @@ export async function doStreamRequest(
     if (!ended && (lost || [...pendingToolCalls.values()].some((tc) => isCutOff(tc.arguments)))) {
       throw lost ?? new Error("the stream ended inside a tool call");
     }
-    if (lost) log.warn("The connection broke after the answer had ended: {error}", { botName: botConfig.name, error: String(lost) });
+    if (lost) log.warn("The connection broke after the answer had ended: {error}", { botName: botConfig.name, error: loggedError(lost, String(lost)) });
   } catch (error) {
     const broken = brokenBy(error);
     if (!hasText) throw broken;

@@ -65,6 +65,50 @@ describe("uncaught-exception backstop", () => {
   });
 });
 
+describe("on the shared instance, what nothing caught", () => {
+  const LOGGED_ERROR = path.resolve(import.meta.dir, "../observability/logged-error.ts");
+
+  /** A child with both handlers, the rejection one as `src/index.ts` has it, writing whole records. */
+  async function runShared(name: string, profile: string, body: string) {
+    const sf = await parseIndex();
+    const rejection = sf.statements.find((s) => s.getText(sf).startsWith('process.on("unhandledRejection"'))!.getText(sf);
+    const file = path.join(dir, `${name}.ts`);
+    writeFileSync(
+      file,
+      `import { configure, getLogger } from ${JSON.stringify(LOGTAPE)};
+import * as logged from ${JSON.stringify(LOGGED_ERROR)};
+import { installUncaughtBackstop } from ${JSON.stringify(MODULE)};
+import { throwsInside } from ${JSON.stringify(path.resolve(import.meta.dir, "../test/throws-inside.ts"))};
+process.env.MUNINN_PROFILE = ${JSON.stringify(profile)};
+const { loggedThrow } = logged;
+await configure({
+  sinks: { out: (r) => process.stdout.write("LOG " + r.message.join("") + " " + JSON.stringify(r.properties) + "\\n") },
+  loggers: [{ category: ["muninn"], sinks: ["out"], lowestLevel: "debug" }, { category: ["logtape", "meta"], sinks: [], lowestLevel: "fatal" }],
+});
+const log = getLogger(["muninn", "core"]);
+installUncaughtBackstop(log).markBooted();
+${rejection}
+${body}
+setTimeout(() => process.stdout.write("LATER\\n"), 80);
+`,
+    );
+    return runProc([process.execPath, "--no-env-file", file], 10_000, "backstop-child", { processGroup: true, cwd: dir });
+  }
+
+  const PLACES = /src\/test\/throws-inside\.ts:\d+, src\/test\/throws-inside\.ts:\d+/;
+  test.each([
+    ["a throw", `setTimeout(() => throwsInside("Nordmann"), 5);`, "Uncaught exception"],
+    ["a rejection", `void (async () => throwsInside("Nordmann"))();`, "Unhandled promise rejection"],
+  ])("%s says its class, code and places, and no word of its text", async (name, body, line) => {
+    const nais = await runShared(name.replace(" ", "-"), "nais", body);
+    expect(nais.stdout).toMatch(new RegExp(`LOG ${line}: TypeError ERR_X ${PLACES.source} `));
+    expect(nais.stdout).not.toContain("Nordmann");
+    expect(nais.stdout).toContain("LATER");
+    const elsewhere = await runShared(`${name.replace(" ", "-")}-elsewhere`, "default", body);
+    expect(elsewhere.stdout).toMatch(new RegExp(`LOG ${line}: TypeError: no code for Nordmann\\n`));
+  });
+});
+
 // --- src/index.ts, read from its parsed source (never by starting muninn) ---
 
 const INDEX = path.resolve(import.meta.dir, "../index.ts");

@@ -14,6 +14,7 @@
  * installed would leave a half-started process running.
  */
 import type { Logger } from "@logtape/logtape";
+import { loggedThrow } from "../observability/logged-error.ts";
 
 export const UNCAUGHT_EXCEPTION_MESSAGE = "Uncaught exception: {error}";
 
@@ -29,8 +30,7 @@ export function installUncaughtBackstop(
 ): UncaughtBackstop {
   let booted = false;
   process.on("uncaughtException", (err) => {
-    const error = err instanceof Error ? (err.stack ?? err.message) : String(err);
-    log.error(UNCAUGHT_EXCEPTION_MESSAGE, { error, phase: booted ? "running" : "boot" });
+    log.error(UNCAUGHT_EXCEPTION_MESSAGE, { error: loggedThrow(err), phase: booted ? "running" : "boot" });
     if (!booted) exit(1);
   });
   return {

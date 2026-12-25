@@ -36,3 +36,12 @@ describe("reading a page takes time in step with its length", () => {
 test("emphasis signs go at the edge of a word and stay inside it", () => {
   expect(flattenLinks("*en* _to_ a_b_c x*_*_y slutt*_* *_")).toBe("en to a_b_c x*_*_y slutt ");
 });
+
+test("a link's place says whether it is an image", () => {
+  expect(markdownLinkSpans("[a](b.md) ![c](d.png)")).toEqual([{ start: 0, end: 9, image: false }, { start: 10, end: 21, image: true }]);
+});
+
+test("a label loses the spaces around it, and one of only spaces gives way to the target", () => {
+  expect(flattenWikiLinks("x[[ Side A | en side ]]x[[ Side B |  ]]x[ tekst ](side.md)x")).toBe("xen sidexSide Bxtekstx");
+  expect(flattenLinks("x[ tekst ](side.md)x![ bilde ](b.png)x[[Side A| en side ]]x")).toBe("xtekstxbildexen sidex");
+});

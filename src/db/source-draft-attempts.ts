@@ -1,6 +1,7 @@
 import type { Sql } from "postgres";
 import { getDb } from "./client.ts";
 import { getLog } from "../logging.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("db", "source-draft-attempts");
 
@@ -67,7 +68,7 @@ export async function recordSourceDraftAttempt(
     log.warn("Failed to record source-draft attempt for {collection}/{id}: {error}", {
       collection: params.collection,
       id: params.docId,
-      error: err instanceof Error ? err.message : String(err),
+      error: loggedError(err),
     });
   }
 }
@@ -124,7 +125,7 @@ export async function deleteSourceDraftAttemptForProposal(proposalId: string): P
   } catch (err) {
     log.warn("Failed to delete source-draft attempt for proposal {id}: {error}", {
       id: proposalId,
-      error: err instanceof Error ? err.message : String(err),
+      error: loggedError(err),
     });
   }
 }
@@ -148,7 +149,7 @@ export async function deleteSourceDraftAttempt(
     log.warn("Failed to delete source-draft attempt for {collection}/{id}: {error}", {
       collection,
       id: docId,
-      error: err instanceof Error ? err.message : String(err),
+      error: loggedError(err),
     });
   }
 }
@@ -190,7 +191,7 @@ export async function getSourceDraftAttempts(
   } catch (err) {
     log.warn("Failed to read source-draft attempts for {bot}: {error}", {
       bot: botName,
-      error: err instanceof Error ? err.message : String(err),
+      error: loggedError(err),
     });
   }
   return byKey;

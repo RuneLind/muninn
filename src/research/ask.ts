@@ -35,6 +35,7 @@ import {
   type Citation,
   type ResearchTurn,
 } from "./answer.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("research", "ask");
 
@@ -285,7 +286,7 @@ export async function streamResearchAnswer(
     });
     log.error("Research answer failed botName={botName} error={error}", {
       botName: botConfig.name,
-      error: message,
+      error: loggedError(err),
     });
     await emit({ type: "error", message: failureSentence(inModelCall ? describeFailure(err) : "other", config.profile), ...(noAnswer ? { noAnswer } : {}) });
   } finally {

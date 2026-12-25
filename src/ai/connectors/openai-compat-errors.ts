@@ -1,6 +1,7 @@
 /** The ways a model call fails, as types: the retry, the authorizer and the
  *  user's sentence decide on the class and the status before any text. */
 import { resolveServingProfile } from "../../config.ts";
+import { LOG_CODES, OWN_WORDS, shortCode } from "../../observability/logged-error.ts";
 import type { Failure } from "../failure-text.ts";
 
 /**
@@ -27,6 +28,9 @@ export class OpenAiCompatHttpError extends Error {
     super(`OpenAI-compat API error ${status}: ${bodyHead}`);
     this.name = "OpenAiCompatHttpError";
   }
+  get [LOG_CODES](): unknown[] {
+    return this.codes.split(" ");
+  }
 }
 
 /** An error the Claude CLI or an SDK reported, with what it said beside the text. */
@@ -43,11 +47,18 @@ export class ModelCallError extends Error {
     super(message);
     this.name = "ModelCallError";
   }
+  get [LOG_CODES](): unknown[] {
+    return [this.reason];
+  }
 }
 
 /** A call that failed on the shared instance, as muninn's own words: what is known of the
  *  error without its text (`withoutProviderText`). */
-export class WithheldCallError extends ModelCallError {}
+export class WithheldCallError extends ModelCallError {
+  get [OWN_WORDS](): true {
+    return true;
+  }
+}
 
 /** No answer arrived: the connection was refused, reset or closed. */
 export class ModelConnectionError extends Error {
@@ -61,6 +72,9 @@ export class ModelTimeoutError extends Error {
   constructor(timeoutMs: number, who = "OpenAI-compat request") {
     super(`${who} timed out after ${timeoutMs}ms`);
     this.name = "ModelTimeoutError";
+  }
+  get [OWN_WORDS](): true {
+    return true;
   }
 }
 
@@ -77,12 +91,6 @@ export class AnswerInterruptedError extends Error {
 export function parseRetryAfter(value: string | null, now: number = Date.now()): number {
   const seconds = Number(value);
   return Math.max(0, (Number.isNaN(seconds) ? Date.parse(value!) - now : seconds * 1000) || 0);
-}
-
-/** A provider's code as one short word, or nothing. No code we know has six digits in
- *  a row, and an identity number has. */
-export function shortCode(value: unknown): string {
-  return /^(?!.*\d{6})[\w.-]{1,64}$/.test(typeof value === "number" ? String(value) : typeof value === "string" ? value : "") ? String(value) : "";
 }
 
 /** The `error` of a JSON error body, or undefined when it is not JSON. */

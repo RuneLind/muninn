@@ -17,7 +17,7 @@ import {
   refuseMcpToolsSurface,
 } from "./tool-surface.ts";
 import { ModelTimeoutError } from "./connectors/openai-compat-errors.ts";
-import { loggedText } from "./failure.ts";
+import { loggedError, loggedText } from "../observability/logged-error.ts";
 import { getLog } from "../logging.ts";
 
 const log = getLog("ai", "executor");
@@ -239,7 +239,7 @@ async function readAndParseIncrementally(
                 throw e;
               }
               parseError = e instanceof Error ? e : new Error(String(e));
-              log.warn("Stream parser failed, will use legacy fallback: {error}", { botName, error: String(e) });
+              log.warn("Stream parser failed, will use legacy fallback: {error}", { botName, error: loggedError(e, String(e)) });
             }
           }
         }
@@ -281,6 +281,6 @@ function captureStreamIfEnabled(botName: string, rawLines: string[]): void {
     writeFileSync(path, rawLines.join("\n") + "\n", "utf8");
     log.info("Captured {n} stream-json lines to {path}", { botName, n: rawLines.length, path });
   } catch (e) {
-    log.warn("Failed to capture stream-json: {error}", { botName, error: String(e) });
+    log.warn("Failed to capture stream-json: {error}", { botName, error: loggedError(e, String(e)) });
   }
 }

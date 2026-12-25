@@ -1,6 +1,6 @@
 import { callHaikuWithFallback, type HaikuBackend } from "./haiku-direct.ts";
 import { extractJson } from "../utils/json-extract.ts";
-import { loggedText } from "./failure.ts";
+import { loggedError, loggedText } from "../observability/logged-error.ts";
 import { getLog } from "../logging.ts";
 import type { ConnectorType } from "../bots/config.ts";
 import type { Tracer } from "../tracing/index.ts";
@@ -121,8 +121,7 @@ export async function decomposeQuestion(opts: DecomposeOptions): Promise<Decompo
     raw = haiku.result;
     backend = haiku.backend;
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    log.warn("decompose_haiku_failed botName={botName} error={error} — falling back to passthrough", { botName, error: message });
+    log.warn("decompose_haiku_failed botName={botName} error={error} — falling back to passthrough", { botName, error: loggedError(err) });
     return passthrough(question, "haiku call failed", performance.now() - t0, "call-failed");
   }
   const haikuMs = performance.now() - t0;

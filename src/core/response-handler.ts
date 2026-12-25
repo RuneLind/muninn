@@ -7,6 +7,7 @@ import { escapeHtml } from "../format/markdown-core.ts";
 import type { ChatNotice } from "../utils/chat-notice.ts";
 import { activityLog } from "../observability/activity-log.ts";
 import { getLog } from "../logging.ts";
+import { loggedError, loggedText } from "../observability/logged-error.ts";
 
 const log = getLog("core", "response-handler");
 
@@ -99,7 +100,7 @@ export async function handleChannelPosts(
   const failedPosts: string[] = [];
   for (const post of posts) {
     try {
-      log.info("Posting to channel {channel}: \"{preview}\"", { ...props, channel: post.channel, preview: post.message.slice(0, 80) });
+      log.info("Posting to channel {channel}: \"{preview}\"", { ...props, channel: post.channel, preview: loggedText(post.message, 80) });
       await ctx.postToChannel(post.channel, formatSlackMrkdwn(post.message));
       activityLog.push("slack_channel_post", post.message, {
         userId: ctx.userId, username: ctx.username, botName: ctx.botName,
@@ -107,7 +108,7 @@ export async function handleChannelPosts(
       });
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
-      log.error("Failed to post to {channel}: {error}", { ...props, channel: post.channel, error: errMsg });
+      log.error("Failed to post to {channel}: {error}", { ...props, channel: post.channel, error: loggedError(err) });
       failedPosts.push(`${post.channel}: ${errMsg}`);
     }
   }

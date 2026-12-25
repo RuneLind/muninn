@@ -1,6 +1,7 @@
 import { $ } from "bun";
 import { getLog } from "../logging.ts";
 import { pgrep } from "./process-utils.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("startup", "adapter-audit");
 
@@ -118,7 +119,7 @@ export async function auditMcpAdapters(): Promise<void> {
     }
   } catch (e) {
     log.warn("MCP adapter audit failed: {error}", {
-      error: e instanceof Error ? e.message : String(e),
+      error: loggedError(e),
     });
   }
 }

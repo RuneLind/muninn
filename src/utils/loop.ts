@@ -10,6 +10,7 @@
  * in flight, so a restart never overlaps a stopped run that has not settled.
  */
 import type { Logger } from "@logtape/logtape";
+import { loggedError } from "../observability/logged-error.ts";
 
 /** The four timer functions, injectable so a test drives ticks without sleeping. */
 export interface LoopTimers {
@@ -169,7 +170,7 @@ function loop(opts: Omit<LoopOptions, "after">, box: { after: LoopHandle | null 
           record.ok = false;
           record.error = errText(err);
           try {
-            opts.log.error("{loop} failed: {error}", { loop: opts.name, error: record.error });
+            opts.log.error("{loop} failed: {error}", { loop: opts.name, error: loggedError(err, record.error) });
           } catch {
             // a broken sink: the failure is still recorded in `lastRun`
           }

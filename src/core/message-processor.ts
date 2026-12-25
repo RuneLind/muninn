@@ -22,6 +22,7 @@ import { startSourceCheck, tellSourceCheck, type SourceCheckHook } from "./sourc
 import { ShownText } from "./shown-text.ts";
 import { isSharedChat, type Notify } from "../utils/chat-notice.ts";
 import { pushActiveTurn, popActiveTurn, runInActiveTurn } from "../hivemind/active-turn.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 // Re-export extractChannelPosts so existing consumers don't break
 export { extractChannelPosts } from "./response-handler.ts";
@@ -172,7 +173,7 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
     // established user (defends the hivemind-peer-name clobber). Telegram/Slack
     // leave it off so the authoritative platform display name keeps syncing.
     ensureUser({ id: userId, username: username || userId, displayName, platform, lockUsername: platform === "web" }).catch((err) => {
-      log.warn("Failed to ensure user: {error}", { ...props, error: err instanceof Error ? err.message : String(err) });
+      log.warn("Failed to ensure user: {error}", { ...props, error: loggedError(err) });
     });
   }
 
@@ -210,7 +211,7 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
   const turnOver = Promise.withResolvers<void>();
   const notify: Notify | undefined = sendNotice && ((notice) => {
     turnOver.promise.then(() => sendNotice(formatNotice(notice, platform))).catch((err) => {
-      log.warn("Failed to send a notice: {error}", { ...props, error: err instanceof Error ? err.message : String(err) });
+      log.warn("Failed to send a notice: {error}", { ...props, error: loggedError(err) });
     });
   });
   const shownText = new ShownText();

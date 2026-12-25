@@ -1,5 +1,6 @@
 import { test, expect, describe } from "bun:test";
-import { extractChannelPosts, formatAndSend } from "./response-handler.ts";
+import { extractChannelPosts, formatAndSend, handleChannelPosts } from "./response-handler.ts";
+import { loggedOn } from "../test/logged.ts";
 import type { Tracer } from "../tracing/index.ts";
 
 describe("extractChannelPosts", () => {
@@ -69,5 +70,29 @@ describe("formatAndSend on Telegram", () => {
   test("a short reply is one message with the footer", async () => {
     const sent = await send("**hi** there");
     expect(sent).toEqual(["<b>hi</b> there\n\n<i>\u23F1 1.2s · 100 tokens</i>"]);
+  });
+});
+
+describe("a channel post that fails", () => {
+  const post = (profile: "nais" | "default") => {
+    let reply = "";
+    const postToChannel = async (_channel: string, text: string) => { throw Object.assign(new Error(`no channel for: ${text}`), { code: "slack_webapi_platform_error" }); };
+    return loggedOn(profile, async () => {
+      reply = await handleChannelPosts('Ferdig.\n<slack-post channel="#team">Hei Nordmann</slack-post>', { postToChannel, botName: "b", userId: "u", username: "n" } as Parameters<typeof handleChannelPosts>[1]);
+    }).then((log) => ({ log, reply }));
+  };
+
+  test("on nais the log says what kind of error it was, with no word of the post", async () => {
+    const { log, reply } = await post("nais");
+    expect(log).toMatch(/Failed to post to #team: Error slack_webapi_platform_error src\/core\/response-handler\.test\.ts:\d+ /);
+    expect(log).toContain('Posting to channel #team: "(12 characters)"');
+    expect(log).not.toContain("Nordmann");
+    expect(reply).toContain("no channel for: Hei Nordmann");
+  });
+
+  test("elsewhere the lines are as they were", async () => {
+    const { log } = await post("default");
+    expect(log).toContain('Posting to channel #team: "Hei Nordmann"');
+    expect(log).toContain("Failed to post to #team: no channel for: Hei Nordmann ");
   });
 });

@@ -18,6 +18,7 @@ import { getLog } from "../logging.ts";
 import { Tracer, type TraceContext } from "../tracing/index.ts";
 import { answerClaims } from "../web/answer-html.ts";
 import { plainSums } from "../web/plain-sums.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("core", "source-check");
 
@@ -67,7 +68,7 @@ export function tellSourceCheck(hook: SourceCheckHook, update: SourceCheckUpdate
   try {
     hook.onUpdate(update);
   } catch (err) {
-    log.error("Source check update failed: {error}", { botName: hook.bot.name, messageId: update.messageId, error: err instanceof Error ? err.message : String(err) });
+    log.error("Source check update failed: {error}", { botName: hook.bot.name, messageId: update.messageId, error: loggedError(err) });
   }
 }
 

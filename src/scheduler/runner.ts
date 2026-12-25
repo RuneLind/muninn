@@ -15,6 +15,7 @@ import { runGoalRemindersFromList, runGoalCheckinsFromList, forgetChangedGoals, 
 import { maybeRefreshInterestProfile } from "./profile-refresh.ts";
 import { getLog } from "../logging.ts";
 import { watchSleep } from "../utils/slept.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("scheduler");
 
@@ -61,7 +62,7 @@ export function startScheduler(api: Api, config: Config, botConfig: BotConfig): 
 
     tickWithTimeout
       .catch((err) => {
-        log.error("Scheduler tick failed: {error}", { botName: tag, error: err instanceof Error ? err.message : String(err) });
+        log.error("Scheduler tick failed: {error}", { botName: tag, error: loggedError(err) });
       })
       .finally(() => {
         tickRunning.set(tag, false);

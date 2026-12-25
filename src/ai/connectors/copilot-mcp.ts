@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { resolveBotCwd } from "../mcp-config-utils.ts";
 import { logTraceFlagsOnce } from "../huginn-trace.ts";
 import { getLog } from "../../logging.ts";
+import { loggedError } from "../../observability/logged-error.ts";
 
 const log = getLog("ai", "copilot-mcp");
 
@@ -87,7 +88,7 @@ export function parseMcpConfig(botDir: string): Record<string, CopilotMcpServer>
     }
     return result;
   } catch (e) {
-    log.warn("Failed to parse {path}: {error}", { path: mcpPath, error: String(e) });
+    log.warn("Failed to parse {path}: {error}", { path: mcpPath, error: loggedError(e, String(e)) });
     return {};
   }
 }

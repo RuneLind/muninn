@@ -121,6 +121,7 @@ import { discussToolLine } from "./discuss-tool-line.ts";
 import { statusSweepDepsFor } from "./status-sweep/loop.ts";
 import { statusSweepRunnable } from "./status-sweep/run.ts";
 import { statusFactsFor } from "./status-sweep/status-facts.ts";
+import { loggedError, loggedText } from "../observability/logged-error.ts";
 
 /** The Copilot surface (D2): the knowledge server's search for other pages,
  *  and yggdrasil's listing and graph tools. Never `read_source`,
@@ -216,7 +217,7 @@ export function startDiscussTurnSweep(close: typeof closeAbandonedDiscussTurns =
       .then((ids) => {
         if (ids.length > 0) log.info("closed {n} abandoned discuss turn(s)", { n: ids.length, turnIds: ids });
       })
-      .catch((err) => log.warn("discuss turn sweep failed: {error}", { error: err instanceof Error ? err.message : String(err) }));
+      .catch((err) => log.warn("discuss turn sweep failed: {error}", { error: loggedError(err) }));
   };
   tick();
   sweepTimer = setInterval(tick, DISCUSS_SWEEP_MS);
@@ -902,7 +903,7 @@ export function createDiscussEngine(config: Config, deps: DiscussEngineDeps = {}
     try {
       prepared = await prepare(req);
     } catch (err) {
-      log.error("discuss preflight failed: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("discuss preflight failed: {error}", { error: loggedError(err) });
       return refuse(500, { error: "could not start the turn" });
     }
     if ("refused" in prepared) return prepared;
@@ -959,7 +960,7 @@ export function createDiscussEngine(config: Config, deps: DiscussEngineDeps = {}
     } catch (err) {
       release();
       if (err instanceof DiscussTurnConflict) return refuse(409, { error: err.message, reason: "busy" }, p.thread?.id);
-      log.error("discuss turn insert failed: {error}", { error: err instanceof Error ? err.message : String(err) });
+      log.error("discuss turn insert failed: {error}", { error: loggedError(err) });
       return refuse(500, { error: "could not store the turn" });
     }
 
@@ -968,7 +969,7 @@ export function createDiscussEngine(config: Config, deps: DiscussEngineDeps = {}
       try {
         mirror = await req.mirror({ userId: p.userId, botName: p.bot.name, threadId });
       } catch (err) {
-        log.warn("discuss chat mirror failed: {error}", { error: String(err) });
+        log.warn("discuss chat mirror failed: {error}", { error: loggedError(err, String(err)) });
       }
     }
     const mirrored = (f: (m: DiscussMirror) => void) => {
@@ -976,7 +977,7 @@ export function createDiscussEngine(config: Config, deps: DiscussEngineDeps = {}
       try {
         f(mirror);
       } catch (err) {
-        log.warn("discuss chat mirror failed: {error}", { error: String(err) });
+        log.warn("discuss chat mirror failed: {error}", { error: loggedError(err, String(err)) });
       }
     };
     if (turn.userMessageId) {
@@ -998,7 +999,7 @@ export function createDiscussEngine(config: Config, deps: DiscussEngineDeps = {}
       readerLeft: () => {
         if (leftMarked) return;
         leftMarked = true;
-        store.readerLeft(turn.id).catch((err) => log.warn("discuss reader-left mark failed: {error}", { error: String(err) }));
+        store.readerLeft(turn.id).catch((err) => log.warn("discuss reader-left mark failed: {error}", { error: loggedError(err, String(err)) }));
       },
       run: async (emit) => {
         if (ran) throw new Error("a discuss turn runs once");
@@ -1006,7 +1007,7 @@ export function createDiscussEngine(config: Config, deps: DiscussEngineDeps = {}
         // The row's heartbeat, from here to the end of the turn: what keeps a
         // live turn from being read as abandoned.
         const beat = setInterval(() => {
-          store.heartbeat(turn.id).catch((err) => log.warn("discuss turn heartbeat failed: {error}", { error: String(err) }));
+          store.heartbeat(turn.id).catch((err) => log.warn("discuss turn heartbeat failed: {error}", { error: loggedError(err, String(err)) }));
         }, heartbeatMs);
         beat.unref?.();
         try {
@@ -1036,7 +1037,7 @@ export function createDiscussEngine(config: Config, deps: DiscussEngineDeps = {}
     const outcome = await (deps.planCard ?? runPlanCard)({ bin: cfg.bin, abs: path.join(root, p.relPath), port: config.dashboardPort });
     const card = planCardFromOutcome(outcome);
     if (!card.ok) return { card: null, note: `The card could not be built (${card.error}); read the page instead.`, built: false };
-    await store.setCard(turnId, card.text).catch((err) => log.warn("discuss card store failed: {error}", { error: String(err) }));
+    await store.setCard(turnId, card.text).catch((err) => log.warn("discuss card store failed: {error}", { error: loggedError(err, String(err)) }));
     return { card: card.text, note: null, built: true };
   }
 
@@ -1063,7 +1064,7 @@ export function createDiscussEngine(config: Config, deps: DiscussEngineDeps = {}
       try {
         id = await storeAssistant(turn.id, content, meta);
       } catch (err) {
-        log.error("discuss answer message failed: {error}", { error: err instanceof Error ? err.message : String(err), turnId: turn.id });
+        log.error("discuss answer message failed: {error}", { error: loggedError(err), turnId: turn.id });
       }
       mirrored((m) => m.answer({ id, text: content, model: meta.model ?? null, endState }));
       return id;
@@ -1150,7 +1151,7 @@ export function createDiscussEngine(config: Config, deps: DiscussEngineDeps = {}
           emit("status", { phase: "mentions" });
           const m = await (deps.mentions ?? defaultMentions)({ wiki: p.wiki, root: p.wikiRoot, key, index: p.index });
           if (m.ok && m.body.totalLines > 0) keyMentions = { key, ...keyMentionsSection(p.wiki, m.body) };
-          else if (!m.ok) log.warn("discuss turn on {wiki}: the mentions of {key} could not be read ({error}); the turn runs without them", { wiki: p.wiki, key, error: m.error });
+          else if (!m.ok) log.warn("discuss turn on {wiki}: the mentions of {key} could not be read ({error}); the turn runs without them", { wiki: p.wiki, key, error: loggedText(m.error) });
         }
         prompt = renderAgentTurnPrompt({ pack, reach, card: cardText, cardNote: c.note, earlier: history, question: p.body.question, mode: p.mode, rules: p.rules, keyMentions });
       }
@@ -1220,9 +1221,9 @@ export function createDiscussEngine(config: Config, deps: DiscussEngineDeps = {}
       const durationMs = Math.round(performance.now() - t0);
       await store
         .finish(turn.id, { endState, answer: streamed, error: why, card, toolCalls: streamedTools.slice(), durationMs })
-        .catch((e) => log.error("discuss turn finish failed: {error}", { error: String(e) }));
+        .catch((e) => log.error("discuss turn finish failed: {error}", { error: loggedError(e, String(e)) }));
       await storeAnswer(unfinishedMessage(p.traceKey !== null ? streamed : stripProposedEdit(streamed), why), endState, { model: plannedModel(p), durationMs });
-      log.warn("discuss turn on {wiki} {relPath}: {endState}", { wiki: p.wiki, relPath: p.traceKey ?? p.relPath, traceKey: p.traceKey, turnId: turn.id, threadId, endState, error: message, ms: durationMs });
+      log.warn("discuss turn on {wiki} {relPath}: {endState}", { wiki: p.wiki, relPath: p.traceKey ?? p.relPath, traceKey: p.traceKey, turnId: turn.id, threadId, endState, error: loggedError(err, message), ms: durationMs });
       emit("app_error", { type: "error", turnId: turn.id, endState, message: endState === "timeout" ? why : `The turn failed. ${why}` });
     } finally {
       for (const release of releases) release();

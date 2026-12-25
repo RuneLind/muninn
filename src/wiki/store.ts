@@ -77,6 +77,7 @@ import { computeWorkFocus, type IndexWork, type PageWork, type WorkPageInput } f
 import { buildWorkEvidence } from "./work-evidence.ts";
 import { parseWorkMapReaderConfig, type WorkMapKind } from "./work-map/kind.ts";
 import { parseWhatsNewReaderConfig, type WhatsNewMode } from "./whats-new-config.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("wiki", "store");
 
@@ -2225,7 +2226,7 @@ export async function readWikiReaderConfig(root: string): Promise<WikiReaderConf
     log.warn("{file} at {root} is not valid JSON — ignoring: {error}", {
       file: WIKI_READER_CONFIG_FILE,
       root,
-      error: err instanceof Error ? err.message : String(err),
+      error: loggedError(err),
     });
     return null;
   }
@@ -2435,7 +2436,7 @@ async function readWikiTrails(root: string): Promise<WikiTrail[]> {
     log.warn("{file} at {root} is not valid JSON — ignoring: {error}", {
       file: WIKI_TRAILS_FILE,
       root,
-      error: err instanceof Error ? err.message : String(err),
+      error: loggedError(err),
     });
     return [];
   }
@@ -4657,7 +4658,7 @@ async function buildAndCache(root: string): Promise<WikiIndex | null> {
     if (!warnedRoots.has(root)) {
       log.warn("Wiki directory not readable at {path} — /wiki disabled: {error}", {
         path: root,
-        error: err instanceof Error ? err.message : String(err),
+        error: loggedError(err),
       });
       warnedRoots.add(root);
     }

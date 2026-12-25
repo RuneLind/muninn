@@ -1,5 +1,6 @@
 import type { Context } from "hono";
 import { getLog } from "../logging.ts";
+import { loggedError } from "../observability/logged-error.ts";
 
 const log = getLog("ai", "knowledge-api");
 
@@ -155,10 +156,10 @@ export async function knowledgeApiHandler(
     // The caller left: not an upstream failure, so no warn.
     if (signal?.aborted) return c.json({ error: "Request cancelled" }, 503);
     if (err instanceof KnowledgeApiError) {
-      log.warn("Knowledge API error on {path}: {error}", { path, error: err.message });
+      log.warn("Knowledge API error on {path}: {error}", { path, error: loggedError(err) });
       return c.json({ error: err.message }, err.statusCode as 502 | 503);
     }
-    log.warn("Knowledge API unexpected error on {path}: {error}", { path, error: err instanceof Error ? err.message : String(err) });
+    log.warn("Knowledge API unexpected error on {path}: {error}", { path, error: loggedError(err) });
     return c.json({ error: "Knowledge API unreachable" }, 503);
   }
 }
