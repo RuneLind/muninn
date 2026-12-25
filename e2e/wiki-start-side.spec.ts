@@ -61,6 +61,8 @@ test.beforeAll(async () => {
   await put(`wiki/${QUIZ_FIXTURE_PAGE_REL}`, QUIZ_FIXTURE_PAGE);
   await put("wiki/concepts/Rugbrød.md", page$(day(1), day(1), "Rugbrød", `Rug, vann og salt. Se [[Surdeig]].${note("Hvor lenge rugbrødet hever")}${note("Salt i deigen")}`));
   await put("wiki/concepts/Surdeig.md", page$("2025-03-01", day(3), "Surdeig", `Mel og vann som gjærer. Brukes i [[Rugbrød]].${note("Temperaturen i kjelleren når surdeigen får stå over natten før en helligdag")}`));
+  // An .html page has only its file's date, today: no news.
+  await put("wiki/concepts/Bakekurs.html", "<!doctype html><title>Bakekurs</title><p>Slik baker du.</p>");
   // A day that has not come, and more notes and more pages on one day than the panel shows.
   await put("wiki/concepts/Julekake.md", page$("2025-03-01", day(-3), "Julekake", "Kommer senere."));
   for (const n of [1, 2, 3, 4, 5, 6]) await put(`wiki/concepts/Kake ${n}.md`, page$("2025-03-01", day(5), `Kake ${n}`, `En kake.${note(`Glasur på kake ${n}`)}`));
@@ -151,11 +153,12 @@ test.describe("somebody in the group fag", () => {
     await expect(top.locator("details")).toHaveAttribute("open", "");
 
     const days = side.locator('[data-side="news"] li');
-    await expect(days).toHaveCount(3);
+    await expect(days).toHaveCount(4);
     await expect(days.nth(0)).toContainText("Ny side: Rugbrød");
     await expect(days.nth(1)).toContainText("Oppdatert: Surdeig");
     await expect(days.nth(2)).toContainText("Oppdatert: Kake 1, Kake 2, Kake 3 og 3 til");
-    await expect(side).not.toContainText("Julekake");
+    await expect(days.nth(3)).toContainText("1. mars 2025Ny side: Julekake");
+    await expect(side).not.toContainText("Bakekurs");
     await expect(side).toContainText("2 svar venter på at fag bekrefter dem.");
     await expect(side).toContainText("1 spørsmål trenger at fag velger svaret.");
   });

@@ -24,7 +24,22 @@ describe("what is new", () => {
   });
 
   test("left out: no date, no real date, a day that has not come, a retired page", () => {
-    expect(names([page("A"), page("B", "soon", ""), page("C", "2026-12-26", "2026-12-26"), page("D", "2026-12-01", "2027-01-01"), page("E", TODAY, TODAY, { culled: true }), page("F", TODAY, TODAY)])).toEqual([[TODAY, ["F"], []]]);
+    expect(names([page("A"), page("B", "soon", ""), page("C", "2026-12-26", "2026-12-26"), page("E", TODAY, TODAY, { culled: true }), page("F", TODAY, TODAY)])).toEqual([[TODAY, ["F"], []]]);
+  });
+
+  test("an .html page is left out: both its dates are its file's; a page of its type with its own dates stands", () => {
+    expect(names([page("Rye", TODAY, TODAY, { type: "explainer", relPath: "blogs/Rye.html" }), page("Oat", TODAY, TODAY, { type: "explainer" })])).toEqual([[TODAY, ["Oat"], []]]);
+  });
+
+  test("a day that has not come counts as not there: the page stands on its other date", () => {
+    expect(names([page("Rye", "2026-12-20", "2027-01-01"), page("Oat", "2026-12-26", "2026-12-19")])).toEqual([["2026-12-20", ["Rye"], []], ["2026-12-19", [], ["Oat"]]]);
+  });
+
+  test("a day the calendar does not have counts as not there: no line of its own, and the page stands on its other date", () => {
+    expect(names([page("A", "2026-11-31"), page("B", "2025-99-99", "2025-99-99"), page("C", "2026-12-01", "2026-12-32"), page("D", "2026-11-31", "2026-12-02")])).toEqual([
+      ["2026-12-02", [], ["D"]],
+      ["2026-12-01", ["C"], []],
+    ]);
   });
 
   test("the page list on its way, or not to be had, is said in the wiki's language", () => {

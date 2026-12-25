@@ -1,4 +1,5 @@
 /** The words, the markup and the CSS of the side panel on a wiki's first page. The behaviour is `wiki-start-side.ts`. */
+import { isCalendarDay } from "../../../format/calendar-day.ts";
 import type { QuestionLanguage } from "../../../format/question-labels.ts";
 import type { OpenNotes } from "../../../wiki/open-notes.ts";
 import type { QuizOverviewNext } from "../../../wiki/quiz/overview.ts";
@@ -80,15 +81,21 @@ export interface NewsDay {
   changed: WikiListing[];
 }
 
-const dayOf = (stamp: string | undefined) => /^\d{4}-\d{2}-\d{2}(?!\d)/.exec(stamp ?? "")?.[0];
+/** The stamp's day; a day the calendar does not have, or after today, counts as not there. */
+const dayOf = (stamp: string | undefined, today: string): string | undefined => {
+  const day = /^\d{4}-\d{2}-\d{2}(?!\d)/.exec(stamp ?? "")?.[0];
+  return day && isCalendarDay(day) && day <= today ? day : undefined;
+};
 
 /** The last days something happened, newest first; on each, the pages most linked to first. */
 export function newsDays(pages: readonly WikiListing[], today: string): NewsDay[] {
   const days = new Map<string, NewsDay>();
   for (const page of pages) {
-    const created = dayOf(page.created);
-    const day = dayOf(page.updated) ?? created;
-    if (!day || day > today || page.culled) continue;
+    // The index gives an `.html` page its file's time as both dates: a copied file would be called new.
+    if (page.culled || page.relPath.endsWith(".html")) continue;
+    const created = dayOf(page.created, today);
+    const day = dayOf(page.updated, today) ?? created;
+    if (!day) continue;
     const at = days.get(day) ?? { day, added: [], changed: [] };
     days.set(day, at);
     (created === day ? at.added : at.changed).push(page);
@@ -106,7 +113,6 @@ export function newsDays(pages: readonly WikiListing[], today: string): NewsDay[
 function dayText(day: string, lang: QuestionLanguage, today: string): string {
   const year = day.slice(0, 4) === today.slice(0, 4) ? undefined : ("numeric" as const);
   const date = new Date(`${day}T12:00:00Z`);
-  if (Number.isNaN(date.getTime())) return day;
   return new Intl.DateTimeFormat(lang === "no" ? "nb-NO" : "en-GB", { day: "numeric", month: "long", year, timeZone: "UTC" }).format(date);
 }
 
