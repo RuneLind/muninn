@@ -283,6 +283,7 @@ test("Escape clears the results, keeps the text, and drops an answer on its way"
   expect([titles(), input().value, $(".wiki-ask-examples").hidden, reached]).toEqual([[], "late fees", false, false]);
 });
 
+/** False when the box took the key. */
 const escape = () => input().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
 
 test("Escape before anything shows: the question is not sent", async () => {
@@ -365,12 +366,17 @@ test.each<[string, typeof taken, Line]>([
   ["202 with null", fail(202, null), UNSURE],
   ["202 that cannot be read", fail(202, ""), UNSURE],
   ["200 with a login page", fail(200, PAGE), UNSURE],
+  // A code is a «no» only in an answer that is one.
+  ["200 with a code", fail(200, { code: "not_sent" }), UNSURE],
+  ["202 with a code", fail(202, { code: "not_sent" }), UNSURE],
   ["200 with a conversation", fail(200, { threadId: "t-1" }), UNSURE],
   ["401", fail(401), LOGGED_OUT],
   ["401 with a login page", fail(401, PAGE), LOGGED_OUT],
   ["422, the scanner stopped it", fail(422, { code: "scanner_refused", error: STOPPED }), SCANNER],
   ["413, the scanner says it is too long", fail(413, { code: "text_too_long", error: STOPPED }), SCANNER],
   ["503, the scanner cannot run", fail(503, { code: "scanner_unavailable", error: STOPPED }), SCANNER],
+  ["422, the scanner stopped it and gives no text", fail(422, { code: "scanner_refused" }), NOT_SENT],
+  ["503, the scanner cannot run and gives an empty text", fail(503, { code: "scanner_unavailable", error: "" }), NOT_SENT],
   ["404, the bot is not here", fail(404, { code: "no_bot", error: "Bot not found" }), ["Spørsmålet ble ikke sendt: boten er ikke her.", "The question was not sent: the bot is not here."]],
   ["409, the bot has no user", fail(409, { code: "no_user" }), ["Spørsmålet ble ikke sendt: boten har ingen bruker her.", "The question was not sent: the bot has no user here."]],
   ["503, it could not be stored", fail(503, { code: "not_sent", error: "The question was not sent." }), NOT_SENT],
@@ -417,6 +423,80 @@ test("sent, and the chat does not open: the box works, a second press sends noth
   expect([notice(), closed(), input().value]).toEqual(["The question is sent. Open the chat", [false, false], ""]);
   await ask(() => made, "And a longer one?");
   expect([sent.length, went.length]).toEqual([2, 2]);
+});
+
+test.each<[string, typeof taken, string]>([
+  ["sent", () => made, `${SENT[1]} Open the chat`],
+  ["not sent", fail(503, { code: "not_sent" }), NOT_SENT[1]],
+  ["perhaps sent", fail(504, PAGE), `${UNSURE[1]} Open the chat`],
+  ["logged out", fail(401), LOGGED_OUT[1]],
+  ["stopped by the scanner", fail(422, { code: "scanner_refused", error: STOPPED }), STOPPED],
+])("Escape never takes the line that says how the sending went: %s", async (_, answer, line) => {
+  await ask(answer, "due date");
+  const [kept, links] = [input().value, $(".wiki-ask-notice").children.length];
+  /** Searches with no pause. */
+  const example = async () => {
+    $("[data-example]").click();
+    await sleep(10);
+  };
+  const state = () => [notice(), $(".wiki-ask-notice").children.length, input().value, titles().length];
+  // Nothing of the search shows: the key is the browser's, which can stop the way to the chat with it.
+  expect([escape(), escape(), state()]).toEqual([true, true, [line, links, kept, 0]]);
+  // Pages found before it was sent, with the line over them.
+  await example();
+  expect([notice(), titles()]).toEqual(["", ["Late fee"]]);
+  submit();
+  await sleep(2);
+  expect(state()).toEqual([line, links, kept, kept ? 1 : 0]);
+  expect([escape(), state()]).toEqual([!kept, [line, links, kept, 0]]);
+  expect([escape(), state(), $("[data-found]").textContent]).toEqual([true, [line, links, kept, 0], ""]);
+  // Typing ends it, and what the search says is taken as before, also in the same words.
+  reply = () => ({ status: 401, body: {} });
+  type("");
+  expect(notice()).toBe("");
+  await example();
+  expect(notice()).toBe(LOGGED_OUT[1]);
+  expect([escape(), notice(), input().value]).toEqual([false, "", "due date"]);
+});
+
+test.each<[string, Reply, string]>([
+  ["sent", made, `${SENT[1]} Open the chat`],
+  ["not sent", { status: 503, body: { code: "not_sent" } }, NOT_SENT[1]],
+  ["perhaps sent", { status: 504, body: PAGE }, `${UNSURE[1]} Open the chat`],
+])("the browser is on its way to another page when the answer comes: the box says it and does not go to the chat, %s", async (_, answer, line) => {
+  let come!: (r: Reply) => void;
+  const slow = () => new Promise<Reply>((r) => (come = r));
+  const leave = () => window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+  // One that began before the question was sent is not the reader's last word.
+  leave();
+  await ask(slow);
+  expect(leave()).toBe(true); // no «Leave the page?»
+  come(answer);
+  await sleep(10);
+  expect([went, notice(), closed(), note()?.childNodes.length]).toEqual([[], line, [false, false], 0]);
+  // The other page never came, and the next question goes to the chat as before.
+  await ask(() => made, "And a longer one?");
+  expect([went, sent.length]).toEqual([["/chat?bot=ola&thread=t-1"], 2]);
+});
+
+test("the box listens for the way out only while it sends", async () => {
+  const [add, remove] = [window.addEventListener, window.removeEventListener];
+  const on = new Set<unknown>();
+  window.addEventListener = ((type: string, fn: never) => (type === "beforeunload" && on.add(fn), add.call(window, type, fn))) as typeof add;
+  window.removeEventListener = ((type: string, fn: never) => (type === "beforeunload" && on.delete(fn), remove.call(window, type, fn))) as typeof remove;
+  try {
+    const seen: number[] = [];
+    for (const answer of [() => made, fail(503, { code: "not_sent" }), () => { throw new TypeError("fetch failed"); }]) {
+      type(QUESTION);
+      seen.push(on.size);
+      await ask(() => (seen.push(on.size), answer()));
+      seen.push(on.size);
+    }
+    expect(seen).toEqual([0, 1, 0, 0, 1, 0, 0, 1, 0]);
+  } finally {
+    window.addEventListener = add;
+    window.removeEventListener = remove;
+  }
 });
 
 const note = () => document.querySelector("#articleWrap + [role=status]");

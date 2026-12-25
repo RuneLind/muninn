@@ -400,11 +400,75 @@ test("the way to the chat is stopped: the box is open and empty, says the questi
   await expect(field(page)).toHaveValue("");
   await expect(field(page)).toBeFocused();
   if (process.env.E2E_SHOTS) await page.screenshot({ path: path.join(process.env.E2E_SHOTS, "stopped.png") });
+  await page.keyboard.press("Escape");
+  await expect(line).toHaveText("Spørsmålet er sendt. Åpne chatten");
   await page.keyboard.press("Enter");
   await page.waitForTimeout(300);
   expect(posts).toBe(1);
   await page.unroute("**/chat?*");
   await line.getByRole("link", { name: "Åpne chatten" }).click();
+  await answered(page, question);
+  expect(await asked(question)).toHaveLength(1);
+});
+
+/** Holds the question's answer until `come`, and notes each start of the chat. */
+const held = async (page: Page) => {
+  const it = { come: () => {}, chats: 0 };
+  const waits = new Promise<void>((done) => (it.come = done));
+  await page.route("**/chat/questions", async (r) => {
+    const response = await r.fetch();
+    await waits;
+    await r.fulfill({ response }).catch(() => {}); // the page can be gone
+  });
+  page.on("request", (r) => void (r.isNavigationRequest() && r.url().includes("/chat?") && it.chats++));
+  return it;
+};
+
+const AWAY: [name: string, press: (page: Page) => Promise<unknown>][] = [
+  ["the list of wikis", (page) => page.locator("#wikiSelect").selectOption("havna")],
+  // The header's links are such links. Not awaited: a click waits for its page.
+  ["a link", (page) => page.evaluate(() => { const a = document.body.appendChild(document.createElement("a")); a.href = "/wiki?wiki=havna"; a.click(); })],
+];
+for (const [name, press] of AWAY) {
+  test(`${name} pressed while the question is sent: that page opens, not the chat`, async ({ page }) => {
+    const question = `Hvem forlater zeppelineren med ${name}?`;
+    const it = await held(page);
+    let open = () => {};
+    const asked4other = new Promise<void>((seen) => void page.route("**/wiki?wiki=havna", async (r) => {
+      seen();
+      await new Promise<void>((done) => (open = done));
+      await r.continue();
+    }));
+    await askBot(page, question);
+    await expect(field(page)).toBeDisabled();
+    await expect.poll(() => asked(question)).toHaveLength(1);
+    // The browser answers no question about a page while the next is on its way, so the box's line is written out.
+    const said: string[] = [];
+    page.on("console", (m) => void (m.text().startsWith("BOX ") && said.push(m.text())));
+    await box(page).locator(".wiki-ask-notice").evaluate((el) => void new MutationObserver(() => console.log(`BOX ${el.innerHTML}`)).observe(el, { childList: true }));
+    await press(page);
+    await asked4other;
+    it.come();
+    await expect.poll(() => said.at(-1)).toMatch(/^BOX Spørsmålet er sendt\. <a href="\/chat\?[^"]*thread=[^"]*">Åpne chatten<\/a>$/);
+    await page.waitForTimeout(300);
+    open();
+    await expect(page).toHaveURL(`${BASE}/wiki?wiki=havna`);
+    await expect(page.locator("#wikiList")).toContainText("index");
+    expect([it.chats, await asked(question)]).toEqual([0, [expect.any(String)]]);
+  });
+}
+
+test("a new tab and a download do not leave the page: the chat opens as before", async ({ page, context }) => {
+  const question = "Hvem blir i zeppelineren?";
+  const it = await held(page);
+  await askBot(page, question);
+  await expect.poll(() => asked(question)).toHaveLength(1);
+  const tab = context.waitForEvent("page");
+  await page.evaluate(() => {
+    for (const how of [{ target: "_blank" }, { download: "side.html" }]) Object.assign(document.body.appendChild(document.createElement("a") as HTMLElement), { href: "/wiki?wiki=havna", ...how }).click();
+  });
+  await (await tab).close();
+  it.come();
   await answered(page, question);
   expect(await asked(question)).toHaveLength(1);
 });
