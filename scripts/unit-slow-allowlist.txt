@@ -3,6 +3,7 @@
 # Seeded from the CI test job log of run 42371904107 (in-process seconds in brackets).
 db/provision.test.ts  # CREATE/DROP DATABASE and ROLE on scratch databases, a full provision per case and the spawned entrypoint [9.4–15.1 s on CI runs 49158768495–49164303276]
 scripts/wiki-stale-handoff.test.ts  # real git at 12 sites and spawned drivers [34.2 s]
+src/ai/mcp-tool-caller.test.ts  # three tests wait out the MCP SDK's real 2 s kill timers on a child that does not stop [10.7 s, CI run 51847890414]
 src/dashboard/views/components/wiki-rail-work-cap.test.ts  # pure CPU property loops [20.8 s]
 src/dashboard/views/wiki-boot/wiki-discuss-cases.test.ts  # the bounded synthetic locate sweep plus 38 label-pair pages through the reader chain in happy-dom [10.6 s, CI run 44578525642]
 src/dashboard/views/wiki-boot/wiki-discuss-who.test.ts  # the who table enumerated: 144 class-check rows plus the R1–R6 rows, each a fresh reader boot in happy-dom with held reads [27.1 s, CI run 46168785834]
