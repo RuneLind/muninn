@@ -58,7 +58,7 @@ export function makeSourcePanel(host: Host) {
   /** How far down the side column was when the page came over it. */
   let sideAt = 0;
   /** What was learnt of a place when its page was opened. A load that failed says nothing of it. */
-  const learnt = new Map<string, "shown" | "changed" | "gone">();
+  const learnt = new Map<string, "shown" | "changed" | "unsure" | "gone">();
   const placeOf = (card: SourceCard) => placeKey(card.place);
 
   // ── The page beside the answer ──
@@ -78,7 +78,7 @@ export function makeSourcePanel(host: Host) {
   });
 
   const said = (outcome: PageOutcome | undefined) =>
-    outcome === "changed" ? t.changed : outcome === "gone" ? t.gone : outcome === "failed" ? t.notNow : "";
+    outcome === "changed" ? t.changed : outcome === "unsure" ? t.unsure : outcome === "gone" ? t.gone : outcome === "failed" ? t.notNow : "";
 
   const cardHost: CardHost = {
     t,

@@ -24,8 +24,8 @@ export interface PanelAnswer {
 /** One place of a page, as `shownMarks` tells them apart. */
 export const placeKey = ({ wiki, relPath, heading, around, nth }: ShownPlace): string => JSON.stringify([wiki, relPath, heading, around.sentence, nth ?? 0]);
 
-/** The place's heading, after its chapter's when it needs one; "" when it only says the title again. */
-export const headingOf = ({ title, heading, chapter }: ShownPlace): string => (chapter ? `${chapter} › ${heading}` : heading === title ? "" : heading);
+/** The place's heading; "" when it only says the title again. */
+export const headingOf = ({ title, heading }: ShownPlace): string => (heading === title ? "" : heading);
 
 /** A claim's text around the sentence reaches out to the words it was found to say. The shared card shows them all. */
 function wider(a: ShownPlace["around"], b: ShownPlace["around"]): ShownPlace["around"] {

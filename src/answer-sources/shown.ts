@@ -38,6 +38,8 @@ export interface ShownPlace extends WhichPlace {
   around: TextAround;
   row?: TableCells;
   missing: string[];
+  /** The page's fingerprint when the answer was checked. */
+  hash?: string;
 }
 
 /** What stands on a claim's card. */
@@ -50,11 +52,11 @@ export interface ShownClaim {
 export function shownClaims(claims: readonly Pick<CheckedClaim, "text" | "place">[]): ShownClaim[] {
   return claims.map(({ text, place }) => {
     if (!place) return { text };
-    const { wiki, relPath, title, heading, around, row, missing, nth, chapter } = place;
+    const { wiki, relPath, title, heading, around, row, missing, nth, of, hash } = place;
     const plain = (cells: readonly string[]) => cells.map((c) => plainText(c));
     return {
       text,
-      place: { wiki, relPath, title, heading: plainText(heading), around, ...(row ? { row: { columns: plain(row.columns), cells: plain(row.cells) } } : {}), missing, ...(nth ? { nth } : {}), ...(chapter ? { chapter } : {}) },
+      place: { wiki, relPath, title, heading: plainText(heading), around, ...(row ? { row: { columns: plain(row.columns), cells: plain(row.cells) } } : {}), missing, ...(of ? { nth, of } : {}), ...(hash ? { hash } : {}) },
     };
   });
 }

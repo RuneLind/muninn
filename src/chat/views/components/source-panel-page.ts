@@ -3,7 +3,7 @@
 import type { ShownPlace } from "../../../answer-sources/shown.ts";
 import { WIKI_LOAD_ERROR_ATTR, WIKI_PANEL_CLASS } from "../../../dashboard/views/components/wiki-panel-mode.ts";
 import { pageUrl } from "./source-panel-model.ts";
-import { clearPlaceMarks, markPlace, scrollToPlace, uncoverPlace } from "./source-place.ts";
+import { clearPlaceMarks, isPageOf, markPlace, scrollToPlace, uncoverPlace } from "./source-place.ts";
 
 /** So long the page has to appear in the frame. */
 const PAGE_MS = 15_000;
@@ -12,11 +12,11 @@ const SETTLE_MS = 2_500;
 const STEP_MS = 80;
 
 /**
- * What came of opening a page: `changed` is a page without the sentence, `gone`
- * a page the wiki no longer has, `failed` a load that may work the next time,
+ * What came of opening a page: `changed` and `unsure` show it without a mark,
+ * the second when it is as it was. `gone` is a page the wiki no longer has, `failed` a load that may work the next time,
  * `refused` a frame whose document the browser keeps from us.
  */
-export type PageOutcome = "shown" | "changed" | "gone" | "failed" | "refused";
+export type PageOutcome = "shown" | "changed" | "unsure" | "gone" | "failed" | "refused";
 
 export interface PageFrame {
   show: (place: ShownPlace, title: string, done: (outcome: PageOutcome) => void) => void;
@@ -134,7 +134,7 @@ export function pageFrame(holder: HTMLElement, escape: () => void): PageFrame {
         article = shown;
         marks = markPlace(shown, place);
         if (marks.length) uncoverPlace(marks[0]!);
-        done(marks.length ? "shown" : "changed");
+        done(marks.length ? "shown" : isPageOf(shown, place) ? "unsure" : "changed");
       }
       if (marks.length && !touched) scrollToPlace(marks[0]!);
       if (now - found < SETTLE_MS) setTimeout(step, STEP_MS);

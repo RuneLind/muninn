@@ -184,6 +184,7 @@ test("every number, card by card and place by place, is that claim's own sentenc
   await openAnswered(page);
   let pressed = 0;
   let places = 0;
+  const stood: string[][] = [];
   for (const a of answers) {
     for (const [i, c] of a.claims.entries()) {
       if (c.mark === "opens") {
@@ -201,8 +202,7 @@ test("every number, card by card and place by place, is that claim's own sentenc
       await expect(card).toHaveCount(1);
       await expect(card).toBeFocused();
       await expect(card.locator(".src-where b")).toHaveText(p.title);
-      if (p.chapter) await expect(card.locator(".src-where small")).toHaveText(`${p.chapter} › ${p.heading}`);
-      else if (p.heading && p.heading !== p.title) await expect(card.locator(".src-where small")).toHaveText(p.heading);
+      if (p.heading && p.heading !== p.title) await expect(card.locator(".src-where small")).toHaveText(p.heading);
       const quoted = (await card.locator("mark").allTextContents()).join("");
       expect(letters(quoted)).toBe(letters(p.row ? p.row.cells.map((t) => plainText(t)).join("") : p.around.sentence));
       expect(letters(plainText(p.sentence))).toContain(letters(quoted).slice(0, 30));
@@ -214,7 +214,7 @@ test("every number, card by card and place by place, is that claim's own sentenc
       expect([a.question, i, letters(place.text)]).toEqual([a.question, i, letters(quoted)]);
       // The title's own part comes first of the sections with its name.
       expect(place.under).toBe(p.heading === p.title && !p.nth ? "" : p.heading);
-      if (p.chapter) expect(place.chapter).toBe(p.chapter);
+      if (/borrow a (?:van|bike)/.test(a.question)) stood.push([p.of ? `${p.nth! + 1} of ${p.of}` : "alone", place.chapter, place.under]);
       expect(place.seen).toBe(true);
       await expect(page.locator(".src-over iframe")).toHaveAttribute("src", `/wiki?wiki=${LIBRARY}&relPath=${encodeURIComponent(p.relPath)}&panel=1`);
       places++;
@@ -223,7 +223,10 @@ test("every number, card by card and place by place, is that claim's own sentenc
   }
   // The same sentence, row or line in two chapters: each is a source of its own.
   const vans = answers.find((a) => /borrow a van/.test(a.question))!;
-  expect(vans.claims.map((c) => [c.place!.chapter ?? "", c.place!.nth ?? 0])).toEqual([["Small vans", 0], ["Large vans", 1], ["Small vans", 0], ["Large vans", 1], ["Small vans", 0], ["", 0], ["", 1]]);
+  expect(stood).toEqual([
+    ["1 of 2", "Small vans", "Rules"], ["2 of 2", "Large vans", "Rules"], ["1 of 2", "Small vans", "Rules"], ["2 of 2", "Large vans", "Rules"], ["alone", "Small vans", "Rules"], ["1 of 2", "", ""], ["2 of 2", "", "Vans"],
+    ["3 of 3", "", "Old bikes"], ["alone", "", "Lights"], ["2 of 3", "", "Blue bikes"],
+  ]);
   await expect(bubble(page, vans.id).locator(".src-slot button")).toHaveCount(7);
   expect(await bubble(page, vans.id).locator(".src-slot button").evaluateAll((all) => new Set(all.map((b) => b.getAttribute("aria-label"))).size)).toBe(7);
   expect(answers.length).toBeGreaterThanOrEqual(7);
@@ -588,7 +591,7 @@ test.describe("out of the frame", () => {
     ["a heading, by the frame's own address", `${RULES}&panel=1#towns`, "#towns"],
     ["the page itself", `${RULES}&panel=1`, ""],
   ] as const) {
-    for (const [how, press] of [["a middle click on", { button: "middle" }], ["Ctrl or Cmd and a click on", { modifiers: ["ControlOrMeta"] }]] as const) {
+    for (const [how, press] of [["a middle click on", { button: "middle" }], ["Ctrl or Cmd and a click on", { modifiers: ["ControlOrMeta"] }], ["Shift and a click on", { modifiers: ["Shift"] }]] as const) {
       test(`${how} ${what} gives the whole reader in a new tab, and the frame stays`, async ({ page, context }) => {
         await openRules(page);
         const [was, marked] = [await frameUrl(page), await markedPlace(page)];
@@ -637,6 +640,51 @@ test.describe("out of the frame", () => {
   test.afterEach(() => writeFileSync(path.join(wiki, "concepts/Rules.mdx"), PARCEL_PAGES["concepts/Rules.mdx"]!));
 });
 
+const CHANGED = "The page may have changed since the answer was checked, so the sentence is not marked.";
+const UNSURE = "Could not tell for certain where on the page the sentence stands, so it is not marked.";
+test.describe("a sentence that stands three times on its page", () => {
+  const FILE = "concepts/Bikes.md";
+  const bikes = () => answers.at(-1)!;
+  test.beforeEach(({ page }) => openAnswered(page));
+  test.afterEach(() => writeFileSync(path.join(wiki, FILE), PARCEL_PAGES[FILE]!));
+  const under = async (page: Page) => (await markedPlace(page)).under;
+
+  test("the third one's number marks the third, the second one's the second, also when the page is drawn again", async ({ page }) => {
+    await showPage(page, bikes(), 0);
+    // At once: the panel looks after its mark for a short while only.
+    await marks(page).first().evaluate((n) => { const wrap = n.closest("#articleWrap")!; wrap.innerHTML = wrap.innerHTML.replace(/<\/?mark[^>]*>/g, ""); });
+    expect(await under(page)).toBe("Old bikes");
+    await mark(page, bikes(), 2).click();
+    await expect.poll(() => under(page)).toBe("Blue bikes");
+    await expect(marks(page)).toHaveCount(1);
+    await expect(page.locator(".src-over-line")).toBeEmpty();
+  });
+
+  test("the page got another text: no mark and a line, but the sentence that stands alone is marked", async ({ page }) => {
+    writeFileSync(path.join(wiki, FILE), PARCEL_PAGES[FILE]!.replace("for a day", "for a week"));
+    await showPage(page, bikes(), 0);
+    await expect(page.locator(".src-over-line")).toHaveText(CHANGED);
+    await expect(inFrame(page).locator(".wiki-article")).toContainText("for a week");
+    await expect(marks(page)).toHaveCount(0);
+    await mark(page, bikes(), 1).click();
+    expect(await under(page)).toBe("Lights");
+    await expect(page.locator(".src-over-line")).toBeEmpty();
+  });
+
+  test("the page is as it was, and the reader shows one place more: no mark, and the line does not say it changed", async ({ page }) => {
+    await page.route("**/api/wiki/page?*", async (r) => {
+      const res = await r.fetch();
+      const data = (await res.json()) as { html: string };
+      await r.fulfill({ response: res, json: { ...data, html: `${data.html}<p>You fetch it at the desk.</p>` } });
+    });
+    await showPage(page, bikes(), 0);
+    await expect(page.locator(".src-over-line")).toHaveText(UNSURE);
+    await expect(marks(page)).toHaveCount(0);
+    await page.getByRole("button", { name: "All sources" }).click();
+    await expect(lit(page).locator(".src-note")).toHaveText(UNSURE);
+  });
+});
+
 test("a page that was changed: the card stays, and one line says so", async ({ page }) => {
   await openAnswered(page);
   const file = path.join(wiki, "concepts/Changes.md");
@@ -645,7 +693,7 @@ test("a page that was changed: the card stays, and one line says so", async ({ p
     const a = answers[4]!;
     await mark(page, a, 0).click();
     await lit(page).getByRole("button", { name: /Show the place/ }).click();
-    await expect(page.locator(".src-over-line")).toHaveText("The sentence was not found here. The page has probably changed since the answer was checked.");
+    await expect(page.locator(".src-over-line")).toHaveText(CHANGED);
     await expect(marks(page)).toHaveCount(0);
     await expect(inFrame(page).locator(".wiki-article")).toContainText("The blue van is sold.");
     await mark(page, a, 1).click();
@@ -653,7 +701,7 @@ test("a page that was changed: the card stays, and one line says so", async ({ p
     await page.getByRole("button", { name: "All sources" }).click();
     await mark(page, a, 0).click();
     await expect(lit(page).locator("mark")).toHaveText("The blue van drives on Fridays.");
-    await expect(lit(page).locator(".src-note")).toHaveText(/The page has probably changed/);
+    await expect(lit(page).locator(".src-note")).toHaveText(CHANGED);
   } finally {
     writeFileSync(file, PARCEL_PAGES["concepts/Changes.md"]!);
   }
@@ -787,7 +835,7 @@ test("a page that is closed is taken away, and opened again it is a fresh one", 
   writeFileSync(file, PARCEL_PAGES["concepts/Changes.md"]!.replace("The green van is out of use.", "The green van is back."));
   try {
     await lit(page).getByRole("button", { name: /Show the place/ }).click();
-    await expect(page.locator(".src-over-line")).toHaveText(/^The sentence was not found here/);
+    await expect(page.locator(".src-over-line")).toHaveText(CHANGED);
     await expect(inFrame(page).locator(".wiki-article")).toContainText("The green van is back.");
   } finally {
     writeFileSync(file, PARCEL_PAGES["concepts/Changes.md"]!);

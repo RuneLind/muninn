@@ -22,9 +22,9 @@ describe("shownMarks", () => {
     const nth = (n: number) => ({ ...at("Three weeks.")!, nth: n });
     expect(marksOf([claim(1, "a", "full", at("Three weeks.")), claim(2, "b", "full", nth(1)), claim(3, "c", "full", nth(0)), claim(4, "d", "half", nth(1))]).map((m) => m.no)).toEqual([1, 2, 1, 2]);
   });
-  test("the place that is sent says which one it is, and its chapter", () => {
-    const place = { ...at("Three weeks.")!, nth: 1, chapter: "Films" };
-    expect(shownClaims([claim(1, "a", "full", place)] as unknown as Parameters<typeof shownClaims>[0])[0]!.place).toMatchObject({ nth: 1, chapter: "Films" });
+  test("the place that is sent says which one it is, of how many, and on which text of the page", () => {
+    const place = { ...at("Three weeks.")!, nth: 0, of: 2, hash: "f1" };
+    expect(shownClaims([claim(1, "a", "full", place)] as unknown as Parameters<typeof shownClaims>[0])[0]!.place).toMatchObject({ nth: 0, of: 2, hash: "f1" });
   });
 
   test("a red one takes no number, and leaves no gap in the row", () => {

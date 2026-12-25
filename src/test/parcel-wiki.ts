@@ -109,6 +109,26 @@ ${Array.from({ length: 60 }, (_, i) => `| Town ${i + 1} | ${i + 2} days |`).join
 The list is made new every spring.
 `,
   "concepts/Changes.md": "# Changes\n\nThe blue van drives on Fridays.\n\nThe green van is out of use.\n",
+  "concepts/Bikes.md": `# Bikes
+
+A bike is lent for a day.
+
+## Red bikes
+
+You fetch it at the desk.
+
+## Blue bikes
+
+You fetch it at the desk.
+
+## Old bikes
+
+You fetch it at the desk.
+
+## Lights
+
+The desk lends out lights as well.
+`,
   "concepts/Vans.md": `# Vans
 
 You may borrow a van for a day.
@@ -284,6 +304,20 @@ The last part says one day as well.`,
       claim("before noon", "before noon", "same"),
       claim("have a van for one day", "for a day", "same"),
       claim("says one day as well", "for a day", "same", { nth: 1 }),
+    ],
+  },
+  {
+    question: "May I borrow a bike?",
+    read: ["concepts/Bikes.md"],
+    answer: `An old bike is fetched at the desk.
+
+You can borrow lights too, says ${link("Bikes")}.
+
+A blue bike waits at the desk.`,
+    claims: [
+      claim("old bike is fetched", "You fetch it", "same", { nth: 2 }),
+      claim("borrow lights", "lends out lights", "same"),
+      claim("blue bike waits", "You fetch it", "same", { nth: 1 }),
     ],
   },
 ];

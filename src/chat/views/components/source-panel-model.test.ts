@@ -50,9 +50,3 @@ test("the name of a mark's button, in both languages", () => {
     ["Source 3: the page Loans, section Late fees", "Source 3: the page Loans", "Source 3: the page Loans, section Late fees, says only a part of this", "Does not match the page Loans, section Late fees", "No source for this", ""],
   ]);
 });
-
-test("a heading that stands more than once is named with its chapter", () => {
-  const name = (more: Partial<ShownPlace>) => markName(PANEL_TEXTS.en, { mark: "red" }, { text: "a", place: at("One.", more) });
-  expect(name({ chapter: "Films" })).toBe("Does not match the page Loans, section Films › Late fees");
-  expect(name({ heading: "Loans", chapter: "Films" })).toBe("Does not match the page Loans, section Films › Loans");
-});

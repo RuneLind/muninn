@@ -13,6 +13,8 @@ import { SEL_BAR_ID, SEL_MENU_ID } from "./wiki-selection-menu-model.ts";
 export const WIKI_PANEL_CLASS = "wiki-panel";
 /** On the reader's line in place of a page it could not show: `gone` when the wiki has no such page, else `failed`. */
 export const WIKI_LOAD_ERROR_ATTR = "data-load-error";
+/** On the article: the fingerprint of the page's text it is drawn from, so the panel knows whether the page is as it was. */
+export const WIKI_PAGE_HASH_ATTR = "data-page-hash";
 /** On a link to the page itself that must open a new tab all the same. */
 export const WIKI_PANEL_OUT_ATTR = "data-panel-out";
 
