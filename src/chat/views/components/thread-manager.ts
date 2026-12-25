@@ -218,6 +218,7 @@ export function threadManagerScript(): string {
   async function loadThreads(linkedThreadId) {
     if (!selectedUserId || !selectedBot) {
       threadListGen = -1;
+      threadListLink = linkedThreadId;
       threadList.innerHTML = '<div class="empty-state">Select a bot</div>';
       return;
     }
@@ -269,6 +270,7 @@ export function threadManagerScript(): string {
     setLinkNotice([linkNote, threadListFailed ? 'The list of threads could not be read, so some may be missing.' : ''].filter(Boolean).join(' '));
   }
 
+  // Also for a bot clicked again whose users could not be read: neither opened the link.
   async function retryThreadList() {
     var link = threadListLink;
     await selectBot(selectedBot, link);

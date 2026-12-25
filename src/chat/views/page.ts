@@ -97,6 +97,7 @@ export async function renderChatPage(opts?: { role?: AuthRole | null; authProvid
       </div>
       <div class="chat-wiki-bar" id="chatWikiBar" hidden></div>
       <div class="chat-link-notice" id="chatLinkNotice" role="status" hidden></div>
+      <div class="chat-link-notice" id="chatStartNotice" role="alert" hidden><span></span> <button type="button" class="chat-wiki-btn">Try again</button></div>
       <div class="chat-body">
         ${requestProgressHtml()}
         <div class="chat-messages" id="chatMessages">
@@ -442,43 +443,78 @@ const CHAT_SCRIPT = `
    * Non-null means the server decides who this page is, and the page must NOT
    * run loadUsersForBot() at all — not merely skip its /api/users fetch. That
    * function issues GET /api/users?bot= AND
-   * GET /chat/bot-preferences/:botName/default-user in one allSettled, both of
+   * GET /chat/bot-preferences/:botName/default-user side by side, both of
    * which §4 puts in the admin zone, and it is also what assigns
    * selectedUserId/selectedUsername that every later fetch depends on.
    */
   var sessionUser = null;
-  // Set when /chat/me could not be reached at all. Distinct from "auth is off":
-  // a failed fetch used to land in the same null branch as a valid
-  // mode:"local", so ONE flaky request made the page fall back to the picker
-  // and issue both admin-zone fetches on an authenticating instance - failing
-  // OPEN on the client. Unknown identity now fails closed: no picker, no admin
+  // Set when /chat/me or /chat/bots could not be read, and only a reload ends
+  // it. Distinct from "auth is off": a failed fetch used to land in the same
+  // null branch as a valid mode:"local", so ONE flaky request made the page fall
+  // back to the picker and issue both admin-zone fetches on an authenticating
+  // instance - failing OPEN on the client. It fails closed: no picker, no admin
   // fetches, and a visible reason rather than a silently wrong user.
-  var identityUnknown = false;
+  var startFailed = false;
+  var READ_LIMIT_MS = 10000;
+  // Each start read answers '' when it was read, else what to tell the reader.
+  var NOT_SIGNED_IN = 'you are not signed in';
   async function loadSessionUser() {
     for (var attempt = 0; attempt < 2; attempt++) {
       try {
-        var res = await authedFetch('/chat/me');
-        if (res.ok) {
-          var me = await res.json();
-          sessionUser = me && me.mode === 'session' ? me : null;
-          identityUnknown = false;
+        var res = await authedFetch('/chat/me', { signal: AbortSignal.timeout(READ_LIMIT_MS) });
+        var me = res.ok ? await res.json() : null;
+        if (me && (me.mode === 'session' || me.mode === 'local')) {
+          sessionUser = me.mode === 'session' ? me : null;
           // The provider is what the WebSocket and EventSource expiry rules key
           // on, since neither channel can read a body. The page render seeded it;
           // this answer replaces that, before anything opens either.
-          window.__muninnSetAuthProvider(me && me.provider);
+          window.__muninnSetAuthProvider(me.provider);
           // A working session is the evidence that a previous automatic reload
           // succeeded. Window-guarded inside — see authed-fetch.ts.
           window.__muninnClearAuthReloadStamp();
-          return;
+          return '';
         }
-      } catch {}
+        if (res.status === 401) return NOT_SIGNED_IN;
+      } catch (e) {
+        if (e && e.name === 'TimeoutError') break;
+      }
       // One retry: /chat/me is the same server that served this page, so a
       // failure is either a restart mid-load or a real outage.
       if (attempt === 0) await new Promise(function(r) { setTimeout(r, 300); });
     }
-    sessionUser = null;
-    identityUnknown = true;
+    return 'the server did not say who you are';
   }
+
+  /** Both start reads; what could not be read, or ''. */
+  async function readStart() {
+    var failures = (await Promise.all([loadSessionUser(), loadBotList()])).filter(Boolean);
+    return failures.indexOf(NOT_SIGNED_IN) !== -1 ? NOT_SIGNED_IN : failures.join(', and ');
+  }
+
+  // The page could not start, the list of users could not be read, or it opened
+  // as a user nobody chose. Only the first has the button.
+  function setStartNotice(text) {
+    var el = document.getElementById('chatStartNotice');
+    el.querySelector('span').textContent = text;
+    el.querySelector('button').hidden = !startFailed;
+    el.hidden = !text;
+  }
+
+  function showStartFailure(why) {
+    startFailed = true;
+    setViewer(null);
+    setStartNotice('The chat could not start: ' + why + '.');
+  }
+
+  // Loads the page again once both can be read, so one page never starts twice.
+  document.querySelector('#chatStartNotice button').addEventListener('click', async function() {
+    if (this.hasAttribute('aria-disabled')) return;
+    this.setAttribute('aria-disabled', 'true');  // not \`disabled\`, which takes the focus away
+    var why = await readStart();
+    if (!why) { location.reload(); return; }
+    showStartFailure(why);
+    this.removeAttribute('aria-disabled');
+  });
 
   /** Publish the selected user to the SSE script and re-scope its stream. The
    *  waterfall and phase pill are filtered server-side on this id, so a page
@@ -535,28 +571,35 @@ const CHAT_SCRIPT = `
 
   async function loadBotList() {
     try {
-      var res = await authedFetch('/chat/bots').then(function(r) { return r.json(); });
-      bots = res.bots || [];
+      var answer = await authedFetch('/chat/bots', { signal: AbortSignal.timeout(READ_LIMIT_MS) });
+      if (answer.status === 401) return NOT_SIGNED_IN;
+      var res = await answer.json();
+      if (!answer.ok || !Array.isArray(res.bots)) throw new Error('bots ' + answer.status);
+      bots = res.bots;
       connectors = res.connectors || [];
       // The Jira composer's bot, resolved server-side. Null on an install where
       // JIRA_BOT names no discovered bot — the control then never renders.
       jiraBotName = typeof res.jiraBot === 'string' ? res.jiraBot : null;
+      return '';
+    } catch { return 'the list of bots could not be read'; }
+  }
 
-      var container = document.getElementById('botSelector');
-      var botNames = bots.map(function(b) { return b.name; });
-
-      // No "All Bots" pill — a bot must always be selected
-      container.innerHTML = bots.map(function(b) {
-        var tip = b.connector || 'claude-cli';
-        if (b.model) tip += ' · ' + b.model;
-        return '<button class="bot-pill' + (selectedBot === b.name ? ' active' : '') + '" data-bot="' + escapeAttr(b.name) + '" title="' + escapeAttr(tip) + '">' + escapeHtml(b.name.charAt(0).toUpperCase() + b.name.slice(1)) + '</button>';
-      }).join('');
-
-      return botNames;
-    } catch { return []; }
+  function renderBotPills() {
+    // No "All Bots" pill — a bot must always be selected
+    document.getElementById('botSelector').innerHTML = bots.map(function(b) {
+      var tip = b.connector || 'claude-cli';
+      if (b.model) tip += ' · ' + b.model;
+      return '<button class="bot-pill' + (selectedBot === b.name ? ' active' : '') + '" data-bot="' + escapeAttr(b.name) + '" title="' + escapeAttr(tip) + '">' + escapeHtml(b.name.charAt(0).toUpperCase() + b.name.slice(1)) + '</button>';
+    }).join('');
   }
 
   async function selectBot(name, autoSelectThreadId) {
+    // Fail CLOSED: guessing a user is wrong in both modes - on an authenticating
+    // instance every later /chat/* call 403s, and either way the page would be
+    // acting as somebody nobody chose.
+    if (startFailed) return;
+    setStartNotice('');
+    if (name !== selectedBot) threadListLink = undefined;  // it is the other bot's
     selectedBot = name;
     leaveThreads();
     var gen = threadPickGen;
@@ -601,39 +644,22 @@ const CHAT_SCRIPT = `
       return;
     }
 
-    // Identity unknown: fail CLOSED. Guessing a user from the dropdown here is
-    // the one outcome that is wrong in both modes - on an authenticating
-    // instance every later /chat/* call 403s, and either way the page would be
-    // acting as somebody nobody chose.
-    if (identityUnknown) {
-      container.style.display = 'none';
-      selectedUserId = null;
-      selectedUsername = null;
-      setViewer(null);
-      return;
-    }
-
-    // Fetch users and default user from DB in parallel (allSettled so one failure doesn't kill both)
+    // Fetch users and default user from DB in parallel; null is one that could not be read
     var gen = threadPickGen;
-    var merged = [];
-    var dbDefaultUserId = null;
-    try {
-      var results = await Promise.allSettled([
-        authedFetch('/api/users?bot=' + encodeURIComponent(botName)).then(function(r) { return r.json(); }),
-        authedFetch('/chat/bot-preferences/' + encodeURIComponent(botName) + '/default-user').then(function(r) { return r.json(); }),
-      ]);
-      if (results[0].status === 'fulfilled') {
-        (results[0].value.users || []).forEach(function(u) {
-          merged.push({ id: u.userId, name: u.username || u.userId });
-        });
-      }
-      if (results[1].status === 'fulfilled') {
-        dbDefaultUserId = results[1].value.userId || null;
-      }
-    } catch {}
+    function read(url) {
+      return authedFetch(url, { signal: AbortSignal.timeout(READ_LIMIT_MS) })
+        .then(function(r) { return r.ok ? r.json() : null; }).catch(function() { return null; });
+    }
+    var results = await Promise.all([
+      read('/api/users?bot=' + encodeURIComponent(botName)),
+      read('/chat/bot-preferences/' + encodeURIComponent(botName) + '/default-user'),
+    ]);
     if (gen !== threadPickGen) return;
+    var listed = results[0] && Array.isArray(results[0].users) ? results[0].users : null;
+    var merged = (listed || []).map(function(u) { return { id: u.userId, name: u.username || u.userId }; });
 
     if (merged.length === 0) {
+      if (!listed) setStartNotice('The list of users could not be read. Click the bot to try again.');
       container.style.display = 'none';
       selectedUserId = null;
       selectedUsername = null;
@@ -643,25 +669,28 @@ const CHAT_SCRIPT = `
 
     container.style.display = 'flex';
 
-    // Priority: URL deep-link user (set in localStorage by handleDeepLink) > DB default > first user
+    // Priority: URL deep-link user (set in localStorage by handleDeepLink) > DB default > first user,
+    // each only when it is in the list
     var urlUserId = null;
     try { urlUserId = localStorage.getItem('muninn-chat-user-' + botName); } catch {}
-    var preferredId = urlUserId || dbDefaultUserId;
+    function inList(id) { return merged.find(function(u) { return u.id === id; }); }
+    var active = inList(urlUserId);
+    var defaultMissing = !active && !results[1];
+    active = active || inList(results[1] && results[1].userId) || merged[0];
 
     selector.innerHTML = merged.map(function(u) {
-      return '<option value="' + escapeAttr(u.id) + '"' +
-        (u.id === preferredId ? ' selected' : '') +
-        '>' + escapeHtml(u.name) + '</option>';
+      return '<option value="' + escapeAttr(u.id) + '">' + escapeHtml(u.name) + '</option>';
     }).join('');
-
-    // Select preferred or first
-    var match = preferredId && merged.find(function(u) { return u.id === preferredId; });
-    var active = match || merged[0];
     selector.value = active.id;
     selectedUserId = active.id;
     selectedUsername = active.name;
     setViewer(active.id);
 
+    // A stand-in for a default that could not be read is not stored: it would stick as if it had been chosen.
+    if (defaultMissing) {
+      setStartNotice('The default user could not be read, so the chat opened as ' + active.name + '.');
+      return;
+    }
     // Cache in localStorage for deep-link handoff within same page load
     try { localStorage.setItem('muninn-chat-user-' + botName, active.id); } catch {}
   }
@@ -733,13 +762,16 @@ const CHAT_SCRIPT = `
 
   document.getElementById('botSelector').addEventListener('click', function(e) {
     var pill = e.target.closest('.bot-pill');
-    if (pill) selectBot(pill.dataset.bot);
+    if (!pill) return;
+    if (pill.dataset.bot === selectedBot && !selectedUserId) retryThreadList();
+    else selectBot(pill.dataset.bot);
   });
 
   // User selector change
   document.getElementById('userSelector').addEventListener('change', async function(e) {
     var userId = e.target.value;
     var opt = e.target.selectedOptions[0];
+    setStartNotice('');
     leaveThreads();
     selectedUserId = userId;
     selectedUsername = opt ? opt.textContent : userId;
@@ -2103,10 +2135,13 @@ const CHAT_SCRIPT = `
   // Init
   async function init() {
     // Before anything that could issue a user-scoped fetch: loadUsersForBot()
-    // branches on this, and a late answer would let the admin-zone fetches fire
-    // once on load.
-    await loadSessionUser();
-    var botNames = await loadBotList();
+    // branches on who the user is, and a late answer would let the admin-zone
+    // fetches fire once on load. So no bot can be picked before it either.
+    var why = await readStart();
+    if (why) showStartFailure(why);
+    renderBotPills();
+    if (why) return;
+    var botNames = bots.map(function(b) { return b.name; });
     connectWs();
     loadKnowledgeUrlMaps();
 

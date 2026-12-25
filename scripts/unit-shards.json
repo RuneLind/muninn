@@ -340,7 +340,8 @@
       "src/chat/source-check-left-out-db.test.ts",
       "src/chat/source-check-page-db.test.ts",
       "src/chat/source-check-queue-db.test.ts",
-      "src/chat/source-check-turns-db.test.ts"
+      "src/chat/source-check-turns-db.test.ts",
+      "src/chat/page-start-db.test.ts"
     ],
     [
       "unit-3",
