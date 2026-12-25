@@ -182,12 +182,28 @@ test("a request that fails is said; a quiz with nothing for fag, or none, is not
   await sleep(5);
   expect(part("notes").textContent).toContain("could not be fetched");
   expect(part("quiz").textContent).toContain("could not be fetched");
+  // The route answers 200 also when the quiz could not be read.
+  answers = { "/api/wiki/open-notes": () => 500, "/api/wiki/quiz/overview": () => ({ state: "error" }) };
+  openPage();
+  mod.__forgetStartSideForTest();
+  draw();
+  await sleep(5);
+  expect(part("quiz").textContent).toContain("could not be fetched");
   for (const body of [{ state: "ok", questions: [{ next: "ready" }] }, { state: "none" }, { state: "loading" }]) {
     answers = { "/api/wiki/open-notes": () => 500, "/api/wiki/quiz/overview": () => body };
     openPage();
     draw();
     await sleep(5);
     expect(part("quiz").innerHTML).toBe("");
+  }
+});
+
+test("a screen reader hears the panel by name, in the wiki's language", () => {
+  for (const [language, name] of [["no", "Nytt og ventende"], ["en", "New and waiting"]] as const) {
+    mod.__forgetStartSideForTest();
+    g.__WIKI_START_SIDE__ = { ...FAG, language };
+    draw();
+    expect([panel()!.getAttribute("role"), panel()!.getAttribute("aria-label")]).toEqual(["region", name]);
   }
 });
 

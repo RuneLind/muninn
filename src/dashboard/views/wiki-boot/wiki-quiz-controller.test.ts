@@ -1630,6 +1630,24 @@ test("D14: opening the quiz enters the reader's focus mode; Esc leaves it, and n
   expect(layout.classList.contains("focus-mode")).toBe(true);
 });
 
+test("the first page ends the quiz's full page: the Focus button is up again, and the width is told of once", async () => {
+  const panes = await import("../components/wiki-pane-toggle.ts");
+  document.body.innerHTML = '<div class="wiki-layout"><button data-pane-toggle="focus" aria-pressed="false"></button><div id="wikiList"></div><div id="articleWrap"></div><div id="connBody"></div></div>';
+  panes.initPaneToggles();
+  const now = () => [document.querySelector(".wiki-layout")!.classList.contains("focus-mode"), document.querySelector("button")!.getAttribute("aria-pressed")];
+  groups = ["fag"];
+  await openQuiz();
+  expect(now()).toEqual([true, "true"]);
+  let resized = 0;
+  const count = () => void resized++;
+  window.addEventListener("resize", count);
+  panes.endViewFocusMode();
+  // Nothing left to end.
+  panes.endViewFocusMode();
+  window.removeEventListener("resize", count);
+  expect([...now(), resized]).toEqual([false, "false", 1]);
+});
+
 // Fix round 1 (#992 review).
 test("D14 fix 1: Neste in Øv onto a draft of a group opened by hand in Kontroll leaves that group open", async () => {
   groups = ["fag"];
@@ -1983,7 +2001,9 @@ test("P8: a row opens its comments; «Åpne spørsmålet» goes to that question
   press('[data-quiz-ov-toggle="bank/demo.md#q2"]');
   expect(el('[data-quiz-ov-detail="bank/demo.md#q2"]').textContent).toContain("«Not so»");
   expect(focused()).toBe("BUTTON class=t data-quiz-ov-toggle=bank/demo.md#q2");
+  expect(quizParam()).toBe("overview");
   click(el('[data-quiz-ov-detail="bank/demo.md#q2"] [data-quiz-open-q]'));
+  expect([quizParam(), overviewShown()]).toEqual(["1", "no"]);
   expect(el('[data-quiz-mode="kontroll"]').getAttribute("aria-pressed")).toBe("true");
   expect(el("[data-quiz-key]").getAttribute("data-quiz-key")).toBe(keyOf(QS[1]!));
   expect(el('[data-quiz-filter="alle"]').getAttribute("aria-pressed")).toBe("true");

@@ -15,13 +15,15 @@ export interface StartPageConfig {
   note?: string;
   /** Example questions, also shown in the bot's empty chat. */
   examples: string[];
-  /** The words of a note that waits for the experts («Not settled»): the `fag` group sees the pages that have one. */
+  /** The plain words of a note that waits for the experts («Not settled»): the `fag` group sees the pages that have one. */
   openNote?: string;
 }
 
 export const START_EXAMPLES_MAX = 4;
 /** The most characters the box, the search and an example take. */
 export const START_QUESTION_MAX = 300;
+const OPEN_NOTE_MIN = 3;
+const OPEN_NOTE_MAX = 100;
 
 /** Where the box leaves the question for the chat: session storage, never the address. */
 export const START_QUESTION_KEY = "muninn.startQuestion";
@@ -34,6 +36,7 @@ export interface StartQuestion {
 
 const REFUSED = Symbol("refused");
 type Read = (value: unknown) => unknown;
+type Shown = (text: string) => string;
 
 const text: Read = (v) => (typeof v === "string" && v.trim() ? v.trim() : REFUSED);
 const list = (item: Read, min: number, max = Infinity): Read => (v) => {
@@ -50,8 +53,14 @@ const example: Read = (v) => {
   const read = text(v);
   return typeof read === "string" && [...read].length > START_QUESTION_MAX ? REFUSED : read;
 };
+/** Markup is taken away before a note is searched, so words that have any would never be found. */
+const plainWords = (v: unknown, shown: Shown): unknown => {
+  const read = typeof v === "string" ? v.normalize("NFC").trim().replace(/\s+/g, " ") : "";
+  const { length } = [...read];
+  return length >= OPEN_NOTE_MIN && length <= OPEN_NOTE_MAX && /[\p{L}\p{N}]/u.test(read) && shown(read) === read ? read : REFUSED;
+};
 
-const FIELDS: { [K in keyof Required<StartPageConfig>]: { read: Read; must: string; absent?: StartPageConfig[K] | null } } = {
+const FIELDS: { [K in keyof Required<StartPageConfig>]: { read: (value: unknown, shown: Shown) => unknown; must: string; absent?: StartPageConfig[K] | null } } = {
   wiki: { read: text, must: "be the name of a wiki" },
   folders: { read: list(folder, 1), must: "be a list of folders inside the wiki" },
   heading: { read: text, must: "be a text" },
@@ -61,11 +70,12 @@ const FIELDS: { [K in keyof Required<StartPageConfig>]: { read: Read; must: stri
     must: `be a list of at most ${START_EXAMPLES_MAX} questions of at most ${START_QUESTION_MAX} characters`,
     absent: [],
   },
-  openNote: { read: text, must: "be a text", absent: null },
+  openNote: { read: plainWords, must: `be plain words, ${OPEN_NOTE_MIN} to ${OPEN_NOTE_MAX} characters`, absent: null },
 };
 
-/** The block, or what is wrong with it: one wrong field refuses all of it. */
-export function parseStartPage(raw: unknown): { startPage?: StartPageConfig; problems: string[]; unknown: string[] } {
+/** The block, or what is wrong with it: one wrong field refuses all of it. `shown` is a line without
+ *  its markup (`shownLine` in `src/wiki/open-notes.ts`), handed in because the browser loads this file. */
+export function parseStartPage(raw: unknown, shown: Shown): { startPage?: StartPageConfig; problems: string[]; unknown: string[] } {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return { problems: ['"startPage" must be an object'], unknown: [] };
   const block = raw as Record<string, unknown>;
   const problems: string[] = [];
@@ -75,7 +85,7 @@ export function parseStartPage(raw: unknown): { startPage?: StartPageConfig; pro
       if (field.absent !== null) out[name] = field.absent;
       continue;
     }
-    const value = field.read(block[name]);
+    const value = field.read(block[name], shown);
     if (value === REFUSED) problems.push(`"startPage.${name}" must ${field.must}`);
     else out[name] = value;
   }

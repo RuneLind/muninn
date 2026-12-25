@@ -4,10 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { testTempDirSync } from "../test/temp-dir.ts";
 import { discoverAllBots } from "./config.ts";
+import { openNoteTopics, shownLine } from "../wiki/open-notes.ts";
 import { startPageFor, startPagesOf } from "./start-page-lookup.ts";
-import { parseStartPage, type StartPageConfig } from "./start-page.ts";
+import { parseStartPage as parse, type StartPageConfig } from "./start-page.ts";
 
 const GOOD = { wiki: "library", folders: ["concepts"], heading: "What do you want to know?" };
+
+const parseStartPage = (raw: unknown) => parse(raw, shownLine);
 
 describe("parseStartPage", () => {
   test("the smallest block, and a full one tidied", () => {
@@ -28,6 +31,19 @@ describe("parseStartPage", () => {
     expect(startPage).toBeUndefined();
     expect(problems).toHaveLength(1);
     expect(problems[0]).toStartWith(`"startPage.${field}" must `);
+  });
+
+  test.each([
+    ["one letter", "a"], ["two", "ab"], ["over 100", "x".repeat(101)], ["no word", "..."], ["5,000 characters", "not settled ".repeat(400)],
+    ["bold", "**Not settled**"], ["code", "`Not settled`"], ["struck out", "~~Not settled~~"], ["a link", "[Not settled](#a)"], ["a wikilink", "[[Not settled]]"],
+    ["a heading", "# Not settled"], ["a bullet", "- Not settled"],
+  ])("openNote takes plain words only, 3 to 100 characters: %s is refused", (_what, openNote) => {
+    expect(parseStartPage({ ...GOOD, openNote })).toEqual({ problems: ['"startPage.openNote" must be plain words, 3 to 100 characters'], unknown: [] });
+  });
+
+  test.each([["abc", "abc"], ["x".repeat(100), "x".repeat(100)], ["Ikke avklart — spør (fag)?", "Ikke avklart — spør (fag)?"], ["R&D: price < 3", "R&D: price < 3"], [" Not  settled\n", "Not settled"], ["Pa\u030a vent", "På vent"]])("openNote %j is taken as %j, and finds its notes", (openNote, kept) => {
+    expect(parseStartPage({ ...GOOD, openNote })).toMatchObject({ startPage: { openNote: kept }, problems: [] });
+    expect(openNoteTopics(`> [!note] Rye\n> ${openNote.trim()}`, kept)).toEqual(["Rye"]);
   });
 
   test.each([[null], [true], ["library"], [[GOOD]]])("%j is no block", (raw) => {
@@ -59,6 +75,8 @@ describe("the bots' blocks", () => {
     process.env.MUNINN_BOTS_DIR = root;
     write(root, "ola", { ...GOOD, folders: "concepts" });
     expect(discoverAllBots().map((b) => [b.name, b.model, b.startPage])).toEqual([["ola", "kept", undefined]]);
+    expect(startPageFor("library")).toBeUndefined();
+    write(root, "ola", { ...GOOD, openNote: "**Not settled**" });
     expect(startPageFor("library")).toBeUndefined();
     write(root, "ola", GOOD);
     expect(startPageFor("Library")).toEqual({ bot: "ola", page: { ...GOOD, examples: [] } });

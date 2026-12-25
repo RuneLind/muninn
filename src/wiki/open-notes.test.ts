@@ -24,6 +24,7 @@ describe("which notes count", () => {
     expect(topics("Not settled yet\n\n# Not settled yet")).toEqual([]);
     expect(topics("```md\n> [!warning] Yeast — not settled yet\n```\n")).toEqual([]);
     expect(topics("---\nnote: |\n  > [!warning] Yeast — not settled yet\n---\nBread")).toEqual([]);
+    expect(topics("---\n> [!warning] Yeast — not settled yet\n---\n\nBread")).toEqual([]);
     // The words belong to the next paragraph, not to the note.
     expect(topics("> [!warning] Yeast\n> Two spoons.\n\nNot settled yet.")).toEqual([]);
   });
@@ -35,6 +36,12 @@ describe("which notes count", () => {
   test("the words are text, not a pattern", () => {
     expect(openNoteTopics("> [!warning] Price (open?)\n> x", "(open?)")).toEqual(["Price"]);
     expect(openNoteTopics("> [!warning] Price ope\n> x", "(open?)")).toEqual([]);
+  });
+
+  test("a letter written in two parts is that letter, on the page and in the words", () => {
+    for (const [on, words] of [["pa\u030a vent", "på vent"], ["på vent", "pa\u030a vent"]]) {
+      expect(openNoteTopics(`> [!warning] Yeast — ${on}\n> x`, words!)).toEqual(["Yeast"]);
+    }
   });
 
   test("the words are whole words: no letter or digit right before or after them", () => {
@@ -50,7 +57,10 @@ describe("which notes count", () => {
     ["a line that begins with Tags:", "> Tags: not settled yet"],
     ["a code block", "> ```\n> Not settled yet\n> ```"],
     ["braces", "> {not settled yet}"],
-    ["a list and a table", "> - Not settled\n> - yet\n>\n> | a | Not settled yet |"],
+    ["the two items of a list", "> - Not settled\n> - yet"],
+    ["a table", "> | a | Not settled yet |"],
+    ["the lines around a code fence", "> Not settled\n> ```md\n> yet\n> ```"],
+    ["struck-out text over two lines", "> It is ~~not\n> settled~~ yet"],
   ])("the words in %s inside the note count", (_where, lines) => {
     expect(topics(`> [!warning] Yeast\n${lines}`)).toEqual(["Yeast"]);
   });
@@ -115,6 +125,12 @@ describe("odd text takes no time", () => {
       expect(topics(raw)).toHaveLength(1);
       expect(performance.now() - start).toBeLessThan(2000);
     }
+  }, 60_000);
+
+  test.each([". ", "! ", "? "])("200 KB of «%s» before the first word of what a note is about", (unit) => {
+    const start = performance.now();
+    expect(topics(`> [!note]\n> Not settled yet. ${long(unit)}${long(unit)}Bread is hot. x`)).toEqual(["Bread is hot"]);
+    expect(performance.now() - start).toBeLessThan(2000);
   }, 60_000);
 });
 
@@ -184,5 +200,13 @@ describe("a wiki's notes", () => {
     await utimes(path.join(root, "b.md"), 1, 1);
     expect(await about(2)).toEqual(["Three", "Two"]);
     expect(await about(2, "settled yet")).toEqual(["Three — not", "Four — not"]);
+  });
+
+  test("a page whose time is not known is read again each time", async () => {
+    const about = async () => (await openNotesOf({ root, pages: [page("a.md", 1, { mtimeMs: undefined })] }, "not settled yet")).pages.map((p) => p.topics);
+    await put("a.md", note("One"));
+    expect(await about()).toEqual([["One"]]);
+    await put("a.md", note("Two"));
+    expect(await about()).toEqual([["Two"]]);
   });
 });

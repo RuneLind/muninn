@@ -29,6 +29,7 @@ describe("what is new", () => {
 
   test("an .html page is left out: both its dates are its file's; a page of its type with its own dates stands", () => {
     expect(names([page("Rye", TODAY, TODAY, { type: "explainer", relPath: "blogs/Rye.html" }), page("Oat", TODAY, TODAY, { type: "explainer" })])).toEqual([[TODAY, ["Oat"], []]]);
+    expect(names([page("Bun", TODAY, TODAY, { relPath: "about.html/Bun.md" })])).toEqual([[TODAY, ["Bun"], []]]);
   });
 
   test("a day that has not come counts as not there: the page stands on its other date", () => {

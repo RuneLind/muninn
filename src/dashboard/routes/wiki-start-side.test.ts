@@ -99,9 +99,19 @@ describe("who sees the notes", () => {
     expect([status, body.code]).toEqual([403, "not_in_group"]);
     expect(JSON.stringify(body)).not.toContain("Shelf");
   });
+
+  test.each([["the notes", "F000001", 200], ["the refusal", "U000002", 403]] as const)("the browser never stores %s", async (_what, ident, status) => {
+    const res = await appAs(ident).request("/api/wiki/open-notes?wiki=library");
+    expect([res.status, res.headers.get("Cache-Control")]).toEqual([status, "no-store"]);
+  });
 });
 
 describe("the wikis", () => {
+  test("one without a quiz: somebody in fag gets the notes, and the page does not ask for quiz numbers", async () => {
+    await setBot({ ...START, wiki: "harbour" });
+    expect(await side(appAs("F000001"), "harbour")).toEqual({ language: "en", openNote: "Not settled", quiz: false });
+  });
+
   test("one no bot names has no panel and no notes; one that is not served is not found", async () => {
     const app = appAs("F000001");
     expect(await side(app, "harbour")).toBeNull();

@@ -10,7 +10,7 @@
  *
  * The wiki is invented. No model is called; no quiz answer is written.
  */
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Route } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -304,11 +304,11 @@ test.describe("somebody in the group fag", () => {
     });
   }
 
-  test("an address to a page or the quiz has no panel, also when the page list fails", async ({ page }) => {
+  test("an address to anything but the first page has no panel, also when the page list fails", async ({ page }) => {
     const asked: string[] = [];
     page.on("request", (r) => void (r.url().includes("open-notes") && asked.push(r.url())));
     await page.route("**/api/wiki/pages?*", (route) => route.fulfill({ status: 500, json: { error: "no" } }));
-    for (const more of ["&relPath=concepts%2FSurdeig.md", "&quiz=1"]) {
+    for (const more of ["&relPath=concepts%2FSurdeig.md", "&page=Surdeig", "&quiz=1", "&effort=ovn", "&area=broed", "&display=graph&issue=jira%3ABAK-1"]) {
       await page.goto(first(PORT) + more);
       await expect(page.locator("#articleWrap .wiki-empty-state")).toContainText("No wiki named");
       await expect(page.locator("#wikiStartSide")).toHaveCount(0);
@@ -346,6 +346,28 @@ test.describe("somebody in the group fag", () => {
     await expect(page.locator("#wikiStartSide")).toHaveCount(0);
     await page.goBack();
     await expect(panel(page)).toContainText("Det som er nytt kunne ikke hentes nå.");
+  });
+
+  test("the page list fails while a page is on its way: no error in between, and the page comes", async ({ page }) => {
+    const hold = async (url: string, answer: (route: Route) => Promise<void>) => {
+      let go!: () => void;
+      const held = new Promise<void>((r) => (go = r));
+      await page.route(url, async (route) => (await held, answer(route)));
+      return go;
+    };
+    const failList = await hold("**/api/wiki/pages?*", (route) => route.fulfill({ status: 500, json: { error: "no" } }));
+    const sendPage = await hold("**/api/wiki/page?*", (route) => route.continue());
+    await page.goto(first(PORT));
+    const asked = page.waitForRequest(/api\/wiki\/page\?/);
+    await panel(page).getByRole("link", { name: "Rugbrød" }).click();
+    await asked;
+    const answered = page.waitForResponse(/api\/wiki\/pages/);
+    failList();
+    await answered;
+    await page.waitForTimeout(200);
+    await expect(page.locator("#articleWrap .wiki-empty-state")).toHaveText("Loading wiki…");
+    sendPage();
+    await expect(page.locator("#articleWrap h1")).toHaveText("Rugbrød");
   });
 
   test("the overview opened from the panel before the page list fails stays open", async ({ page }) => {

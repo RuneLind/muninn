@@ -3,7 +3,8 @@
  * The side panel of a wiki's first page: what is new, and for the group `fag`
  * the notes and quiz answers that wait for them. It stands in the reader's side
  * pane, and in the first page itself where the window has no room for the pane.
- * Nothing here runs at import; `renderStart` calls {@link holdStartSide}.
+ * Nothing here runs at import; the shell calls {@link holdStartSide} at boot, before the
+ * page list has come, when that list fails, and on each `renderStart`.
  */
 import type { OpenNotes } from "../../../wiki/open-notes.ts";
 import type { WikiListing } from "./wiki-filter.ts";

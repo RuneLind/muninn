@@ -94,7 +94,8 @@ export function leaveFocusMode(): void {
 let focusByView = false;
 
 /** Enter focus mode — for a view that opens full page (the fag quiz, D14). The
- *  same state `F` toggles, and `Esc` or the exit pill leave it; not persisted. */
+ *  same state `F` toggles; `Esc`, the exit pill and the first page
+ *  ({@link endViewFocusMode}) leave it. Not persisted. */
 export function enterFocusMode(): void {
   if (!layoutEl || layoutEl.classList.contains(FOCUS)) return;
   focusByView = true;

@@ -54,9 +54,12 @@ function* calloutsIn(blocks: readonly Block[]): Generator<{ heading: string; bod
  *  bold text that runs over two lines. */
 const shownText = (md: string) => readerCellText(wikiLinksAsText(md)).replace(/\*\*|~~/g, "").normalize("NFC");
 
+/** One line of a note as the words the reader shows: no list sign, no markup. */
+export const shownLine = (line: string) => shownText(flattenBlockLine(line));
+
 const FENCE_LINE = /^\s*(?:`{3,}|~{3,})[\w-]*\s*$/;
 const bodyText = (lines: string[]) =>
-  lines.map((l) => (FENCE_LINE.test(l) ? "" : shownText(flattenBlockLine(l)))).filter(Boolean).join(" ");
+  lines.map((l) => (FENCE_LINE.test(l) ? "" : shownLine(l))).filter(Boolean).join(" ");
 
 /** The words as whole words, in any case, over any white space. */
 const wordsLookedFor = (text: string) =>
