@@ -1,9 +1,10 @@
 /**
  * One {@link StartIndex} per wiki for the box on its first page. Built on
  * demand, one at a time, and again only when a page in the searched folders
- * changed; the old one answers meanwhile.
+ * or the wiki's language changed; the old one answers meanwhile.
  */
 import { join } from "node:path";
+import { DEFAULT_QUESTION_LANGUAGE } from "../format/question-labels.ts";
 import { getLog } from "../logging.ts";
 import { displayTitleOf } from "./core/wiki-filter.ts";
 import { buildStartIndex, type StartHit, type StartIndex, type StartPage } from "./start-search.ts";
@@ -54,6 +55,8 @@ function startPageOf(root: string, p: WikiPageMeta): StartPage {
   };
 }
 
+const languageOf = (index: WikiIndex) => index.readerConfig?.language ?? DEFAULT_QUESTION_LANGUAGE;
+
 /** The index to answer from now, or null while the first is built. Starts a build when one is due. */
 export function startIndexFor(index: WikiIndex, folders: readonly string[]): StartIndex | "failed" | null {
   let held = byRoot.get(index.root);
@@ -61,7 +64,7 @@ export function startIndexFor(index: WikiIndex, folders: readonly string[]): Sta
   const inFolders = folders.join("\0");
   if (held.seen !== index || !held.wanted.startsWith(`${inFolders}\n`)) {
     const pages = pagesIn(index, folders).map((p) => `${p.relPath}\0${p.mtimeMs}\0${namesOf(p).join("\0")}`);
-    held.wanted = `${inFolders}\n${pages.join("\n")}`;
+    held.wanted = `${inFolders}\n${languageOf(index)}\n${pages.join("\n")}`;
     held.seen = index;
   }
   const recentlyFailed = held.failedAt !== undefined && Date.now() - held.failedAt < RETRY_MS;
@@ -77,7 +80,7 @@ function startBuild(held: Held, index: WikiIndex, folders: readonly string[]): v
   queue = queue.then(async () => {
     const started = performance.now();
     try {
-      const built = await buildStartIndex(pagesIn(index, folders).map((p) => startPageOf(index.root, p)));
+      const built = await buildStartIndex(pagesIn(index, folders).map((p) => startPageOf(index.root, p)), undefined, languageOf(index));
       if (built.missed > 0 && built.pages === 0) throw new Error(`none of ${built.missed} pages is there`);
       // The one with the fewest pages missing answers. Built with one missing, it is not the last
       // word: the folder can be back in a moment with the same times.

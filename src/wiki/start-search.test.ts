@@ -56,6 +56,69 @@ describe("the search", () => {
     expect(ix.search("balloon")[0]!.html).toContain("&lt;!-- <mark>balloon</mark> --&gt;");
   });
 
+  test("only the page's first # heading is its title: any other heading is shown, and can leave its chapter out", async () => {
+    const lines = "The zeppelin lands at nine.";
+    const dev = "The balloon job runs here.";
+    const ix = await buildStartIndex([
+      pageOf("concepts/None.md", `## Opening hours\n\n${lines}\n\n## For developers\n\n${dev}\n`),
+      pageOf("concepts/Sections.md", `# Sections\n\nThe lead of it.\n\n# Opening hours\n\n${lines}\n\n# For developers\n\n${dev}\n`),
+      pageOf("concepts/Late.md", `## Opening hours\n\n${lines}\n\n# Late\n\n## For developers\n\n${dev}\n`),
+    ]);
+    const shown = ix.search("zeppelin nine").map((p) => [p.relPath, p.heading]);
+    expect(shown.sort()).toEqual([["concepts/Late.md", "Opening hours"], ["concepts/None.md", "Opening hours"], ["concepts/Sections.md", "Opening hours"]]);
+    expect(ix.search("balloon")).toEqual([]);
+  });
+
+  const underHeading = async (heading: string) =>
+    (await buildStartIndex([pageOf("concepts/A.md", `# A\n\nThe lead of it.\n\n## ${heading}\n\nThe zeppelin was built here.\n`)])).search("zeppelin").length;
+  test.each(["History", "HISTORY:", "Change log", "Changelog", "Implementation", "Code", "Sources", "Related pages", "For developers", "Historikk", "Implementasjon", "Kilder i koden", "For utviklere", "Se også"])(
+    "a chapter with only a known heading is left out: %s", async (heading) => expect(await underHeading(heading)).toBe(0),
+  );
+  test.each(["History of the hall", "Implementation of the agreement", "Code of conduct", "Related families", "Sources of income", "Historikk for hallen", "Andre kilder", "Kodeord ved skranken"])(
+    "a chapter whose heading says more is searched: %s", async (heading) => expect(await underHeading(heading)).toBe(1),
+  );
+
+  const found = (ix: StartIndex, q: string) => ix.search(q).map((p) => p.relPath);
+  const IT = pageOf("entities/IT.md", "# IT\n\nThe desk mends a broken screen.\n");
+  test("a page named by a small word is found by it, and is not in the way of other questions", async () => {
+    const without = await buildStartIndex(libraryPages());
+    const ix = await buildStartIndex([...libraryPages(), IT]);
+    for (const q of ["IT", "it", "what is IT", "what is it"]) expect([q, found(ix, q)]).toEqual([q, ["entities/IT.md"]]);
+    const written = await buildStartIndex([pageOf("entities/It.md", "# It\n\nThe desk mends a broken screen.\n", ["It"])]);
+    expect(found(written, "it")).toEqual(["entities/It.md"]);
+    expect(found(ix, "can IT mend my screen")[0]).toBe("entities/IT.md");
+    for (const q of ["what is it when a book is lost", "WHAT IS IT WHEN A BOOK IS LOST"]) {
+      expect(found(without, q)).toContain("concepts/Lost book.md");
+      expect([q, found(ix, q)]).toEqual([q, found(without, q)]);
+    }
+  });
+
+  test("a small word in capitals finds the text that writes it so, and never hides a page", async () => {
+    const many = pageOf("concepts/Many.md", `# Many\n\n${"Somebody asks if it is open.\n\n".repeat(80)}`);
+    const ix = await buildStartIndex([many, ...libraryPages(), pageOf("concepts/Screens.md", "# Screens\n\nAsk the IT people. Do NOT mend it alone.\n")]);
+    expect(ix.search("IT").map((p) => [p.relPath, p.html])).toEqual([["concepts/Screens.md", "Ask the <mark>IT</mark> people. Do NOT mend it alone."]]);
+    expect(found(ix, "THE")).toEqual([]);
+    for (const q of ["is a loan NOT renewed", "NOT renewed"]) expect([q, found(ix, q)[0]]).toEqual([q, "concepts/Loan period.md"]);
+    // Asked for by name, so its first lines, also with a word in capitals beside the name.
+    const named = await buildStartIndex([pageOf("concepts/Airship.md", "# Airship\n\nIt flies slowly over the town.\n\nThe airship lands at nine.\n")]);
+    expect(named.search("THE airship")[0]!.html).toBe("It flies slowly over the town.");
+    // Two pages alike but for the capitals stay in the order they came in.
+    const [loud, calm] = ["Do NOT land, it IS the zeppelin.", "Do not land, it is the zeppelin."];
+    expect(found(await buildStartIndex([pageOf("concepts/Loud.md", loud), pageOf("concepts/Calm.md", calm)]), "zeppelin")).toEqual(["concepts/Loud.md", "concepts/Calm.md"]);
+    expect(found(ix, "is THE loan renewed")).toEqual(found(ix, "is the loan renewed"));
+  });
+
+  test("a question with its letters in two parts gives the same pages", async () => {
+    const ix = await buildStartIndex([
+      pageOf("concepts/Many.md", `# Many\n\n${"Somebody asks if it is open.\n\n".repeat(80)}`),
+      pageOf("concepts/Harbour.md", "# Harbour\n\nEn båt koster mye.\n"),
+    ]);
+    const q = "båt";
+    expect(q.normalize("NFD")).not.toBe(q);
+    expect(found(ix, q)).toEqual(["concepts/Harbour.md"]);
+    expect(ix.search(q.normalize("NFD"))).toEqual(ix.search(q));
+  });
+
   test("a page's text is escaped before the words are marked in it", async () => {
     const ix = await buildStartIndex([pageOf("concepts/Trap.md", '# Trap\n\nA zeppelin & its "crew" < 3 people, 5 > 4 <img src=x onerror=alert(1)> on board.\n')]);
     const html = ix.search("zeppelin crew people")[0]!.html;
@@ -157,6 +220,31 @@ describe("one index per wiki", () => {
     const answer = startSearch(index, LIBRARY_FOLDERS, "late fee");
     expect(answer.state === "ready" && answer.pages.map((p) => p.relPath)).toContain("concepts/Late fee.md");
     expect(JSON.stringify(answer)).not.toContain("notes/");
+  });
+
+  test("the small words are those of the wiki's language, also when it is changed", async () => {
+    const { root } = await library();
+    put(root, "concepts/Copies.md", "# Copies\n\nLever to kopier til skranken.\n\nThe man at the door helps.\n");
+    put(root, "concepts/Paper.md", "# Paper\n\nAlle kopier er gratis.\n");
+    let last: StartIndex | null = null;
+    const inLanguage = async (language?: string) => {
+      put(root, ".wiki-reader.json", JSON.stringify({ language }));
+      const index = (await getWikiIndex({ root, refresh: true }))!;
+      await until("built for the language", () => ![last, null].includes(startIndexFor(index, LIBRARY_FOLDERS) as StartIndex | null));
+      last = await ready(index);
+      return (q: string) => found(index, q);
+    };
+    const english = (en: (q: string) => string | string[]) => {
+      for (const q of ["how to renew", "to renew or not", "renew by when", "if renew"]) expect([q, en(q)[0]]).toEqual([q, "concepts/Loan period.md"]);
+      expect(en("on books")).toEqual(en("books"));
+      expect(en("to kopier")).toHaveLength(2);
+      expect(en("man")).toEqual(["concepts/Copies.md"]);
+    };
+    english(await inLanguage());
+    const no = await inLanguage("no");
+    expect(no("to kopier")).toEqual(["concepts/Copies.md"]);
+    expect(no("man")).toEqual([]);
+    english(await inLanguage("en"));
   });
 
   test("built again only when a page changed, and the old one answers meanwhile", async () => {
