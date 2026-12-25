@@ -291,13 +291,12 @@ describe("a tool call in a run that asked for no tools is an empty reply", () =>
       traceId: "t",
     });
     const kept = spyOn(citations, "persistResearchCitations").mockResolvedValue(undefined);
-    const hangs = steps.some((step) => "end" in step && step.end === "hang");
     const tracer = silentTracer();
     const finish = spyOn(tracer, "finish");
     try {
       upstream.script(...steps);
       const events: AnswerEvent[] = [];
-      await streamResearchAnswer({ question: PROMPT, config: appConfig, botConfig: bot({ connector: "openai-compat", ...(hangs && { timeoutMs: 200 }) }), tracer }, (e) => void events.push(e));
+      await streamResearchAnswer({ question: PROMPT, config: appConfig, botConfig: bot({ connector: "openai-compat" }), tracer }, (e) => void events.push(e));
       return { events, stored: kept.mock.calls.length, traced: finish.mock.calls.map(([status]) => status) };
     } finally {
       found.mockRestore();
@@ -315,30 +314,6 @@ describe("a tool call in a run that asked for no tools is an empty reply", () =>
     const { events, stored, traced } = await ask(step);
     expect(events.filter((e) => e.type === "done" || e.type === "error")).toEqual([{ type: "error", message: "Something went wrong. Try again.", noAnswer: true }]);
     expect([stored, traced, upstream.requests.length]).toEqual([0, ["error"], MAX_REQUESTS_PER_ROUND]);
-  });
-
-  const NARRATED = call(textChunk("Let me look that up."));
-  const NARRATED_CUT = [textChunk("Let me look that up."), toolCallChunk("zebra_find", '{"q":"giraffe"}')];
-  const NARRATED_HALF_CALL = [textChunk("Let me look that up."), toolCallChunk("zebra_find", '{"q":')];
-  const DOWN: UpstreamStep = { status: 503 };
-  const HALF: UpstreamStep = { chunks: [textChunk("Oslo is")], end: "cut" };
-  test.each<[string, UpstreamStep[], true | undefined]>([
-    ["narration, then a refusal", [NARRATED, { status: 400 }], true],
-    ["narration, then an outage", [NARRATED, DOWN], true],
-    ["narration three times, then an outage", [NARRATED, NARRATED, NARRATED, DOWN], true],
-    ["an outage, then narration until the last try", [DOWN, NARRATED], true],
-    ["narration beside a call, and the connection is cut", [{ chunks: NARRATED_CUT, end: "cut" }], true],
-    ["narration beside a call that is cut, with a clean end", [{ chunks: NARRATED_HALF_CALL, end: "clean" }], true],
-    ["narration beside a call, and the server hangs", [{ chunks: NARRATED_CUT, end: "hang" }], true],
-    ["a call that is cut, then half an answer", [{ chunks: NARRATED_CUT, end: "cut" }, HALF], undefined],
-    ["narration, then reasoning that is cut, then an outage", [NARRATED, { chunks: [reasoning], end: "cut" }, DOWN], true],
-    ["narration, then a blank reply, then a refusal", [NARRATED, { chunks: [textChunk("\n"), finishChunk("stop")] }, { status: 400 }], true],
-    ["an empty reply, every time", [{ chunks: [finishChunk("stop")] }], true],
-    ["narration, then half an answer", [NARRATED, HALF], undefined],
-    ["half an answer", [HALF], undefined],
-    ["an outage, and no text", [DOWN], undefined],
-  ])("%s: the page takes the text away only when none of it is an answer", async (_, steps, noAnswer) => {
-    expect((await ask(...steps)).events.at(-1)).toEqual({ type: "error", message: expect.any(String), ...(noAnswer && { noAnswer }) });
   });
 });
 

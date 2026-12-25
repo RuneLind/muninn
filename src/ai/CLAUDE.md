@@ -63,13 +63,13 @@ All three streaming connectors converge on the same completion work once a tool 
 
 ## Stream Parser (stream-parser.ts)
 
-Parses Claude CLI NDJSON output line by line, live:
+Parses Claude CLI NDJSON output line-by-line for real-time progress:
 
-- `StreamProgressEvent`: `tool_start`, `tool_end`, `text`, `text_delta`, `text_restart`, `text_whole`, `intent`. Both tool variants carry a **required `id`**: the connector's own tool-call id, as on `ToolCall.id`. It pairs a start with its end, which `displayName` cannot when two same-named tools are in flight. A new connector must forward it.
-- A failed turn keeps these events' text (`src/core/shown-text.ts`). A connector that asks again sends `text_restart` first. Without tools, openai-compat also sends one with `noAnswer: true` when a reply that called a tool ends or breaks: its text is no answer. `tool_start` or `text_whole` finishes the text before it.
-- Tool timing: from line arrival timestamps, so feed lines as they arrive
+- `StreamProgressEvent`: `tool_start`, `tool_end`, `text`, `text_delta`, `text_restart`, `text_whole`, `intent`. The two tool variants carry a **required `id`** — the connector's own tool-call id, the same value that lands on `ToolCall.id`. It pairs a start with its end for a consumer that only sees these events; pairing by `displayName` fails when two same-named tools are in flight. A new connector must forward it.
+- A failed turn keeps the text of these events (`src/core/shown-text.ts`). A connector that asks again sends `text_restart` before the new request; `tool_start` or `text_whole` finishes the text before it.
+- Tool timing: computed from line arrival timestamps (feed lines as they arrive, not all at once)
 - `formatToolDisplayName()`: converts `mcp__server__tool` to `tool (server)`
-- Falls back to `result-parser.ts` if no result event came (known CLI bug)
+- Falls back to `result-parser.ts` if no result event received (known CLI bug)
 
 ## Prompt Builder (prompt-builder.ts)
 

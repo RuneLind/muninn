@@ -40,7 +40,7 @@ export type StreamProgressEvent =
   /** `reasoning`: the model's thinking, shown live and no part of the answer. */
   | { type: "text_delta"; text: string; reasoning?: true; subagent?: true }
   /** A new message: text that no `text_whole` or `tool_start` has finished is replaced by what comes. */
-  | { type: "text_restart"; /** The text it replaces was no part of an answer. */ noAnswer?: true }
+  | { type: "text_restart" }
   /** This text is finished, and stands for the deltas since the last finished one. */
   | { type: "text_whole"; text: string }
   | { type: "intent"; text: string }
