@@ -20,6 +20,7 @@ import { paintPageChains } from "../src/dashboard/views/components/wiki-page-cha
 import { lensCss } from "../src/dashboard/views/components/wiki-lens.ts";
 import { componentBlockCss, decisionViewsCss, pageChainCss } from "../src/format/component-styles.ts";
 import { questionLabels } from "../src/format/question-labels.ts";
+import { tryRuleCss } from "../src/format/try-rule-view.ts";
 import { testTempDir } from "../src/test/temp-dir.ts";
 import { formatWebHtml } from "../src/web/web-format.ts";
 import { questionRenderOptionsFor, renderWikiHtml } from "../src/wiki/render.ts";
@@ -751,6 +752,48 @@ describe("a story in the file", () => {
   });
 });
 
+describe("a rule to try in the file", () => {
+  const md = `<TryRule title="Post">\n\n| N | R |\n|---|---|\n| Weight | 0–20 kg |\n| Price | $3 |\n| Most | $40 |\n| **Postage** | the lower of Price × Weight and Most |\n\n| E | Weight | Price | Postage |\n|---|---|---|---|\n| Small | 5 kg | | $15 |\n| Last year | 5 kg | $4 | $20 |\n| Heavy | 18 kg | | $40 |\n\n</TryRule>\n`;
+  const html = renderWikiHtml(md, () => undefined, { wiki: "f", views: true });
+  const cleaned = cleanExport({ ...captured(), articleHtml: `<div class="wiki-article lens-all">${html}${html}</div>`, darkSvgs: [] });
+
+  test("its own script answers the slider, the examples and the way back, in that rule only", () => {
+    const w = new Window();
+    const d = w.document;
+    const file = buildStandaloneHtml({ title: "t", description: "", css: "", ...cleaned, source: "w/p", date: "d", lang: "en" });
+    d.documentElement.innerHTML = file.replace(/^<!DOCTYPE html>\s*<html[^>]*>|<\/html>\s*$/gi, "");
+    const script = [...file.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).join("\n");
+    new Function("document", "window", script)(d, w);
+    expect(d.documentElement.classList.contains("try-js")).toBe(true);
+    const [first, second] = [...d.querySelectorAll("section.try")];
+    const says = (s: typeof first) => [...s!.querySelectorAll(".try-big b")].map((b) => b.textContent!.replaceAll("\u00a0", " "));
+    const controls = [...first!.querySelectorAll(".try-plot :is(button, input)")] as unknown as HTMLButtonElement[];
+    expect(controls.map((b) => b.disabled)).toEqual([false, false, false, false, false]);
+    controls.find((b) => b.textContent === "Last year")!.click();
+    expect([says(first), says(second)]).toEqual([["5 kg", "$20"], ["5 kg", "$15"]]);
+    const slider = first!.querySelector("input.try-slider")! as unknown as HTMLInputElement;
+    slider.value = "9";
+    slider.dispatchEvent(new w.Event("input", { bubbles: true }) as unknown as Event);
+    expect(says(first)).toEqual(["9 kg", "$36"]);
+    controls.find((b) => b.hasAttribute("data-try-own"))!.click();
+    expect(says(first)).toEqual(["9 kg", "$27"]);
+  });
+
+  test("the rule that shows the tables when no script runs survives the CSS pruning", () => {
+    // The capture is of a page whose script has run, so the rule matches nothing there.
+    const tree = lib.parseCss(tryRuleCss(".wiki-article"));
+    const page = docOf(cleaned.articleHtml);
+    page.documentElement.classList.add("try-js");
+    const css = lib.assembleCss(tree, new Set(lib.selectorCandidates(tree).filter((sel) => page.querySelectorAll(sel).length > 0)));
+    expect(css).toContain(":root:not(.try-js) .wiki-article .try > .vc-table");
+  });
+
+  test("the rules for every set's picture and the line for changed numbers survive the CSS pruning", () => {
+    const css = prunedCss('.try-draw:not([hidden])[data-try-set="1"] .try-hair{color:red} .try-note:not([hidden]){color:blue} .try-draw[data-try-set="2"]{color:pink}', cleaned);
+    expect([css.includes("red"), css.includes("blue"), css.includes("pink")]).toEqual([true, true, false]);
+  });
+});
+
 describe("a visit under a package in the file", () => {
   const md =
     '<Question id="O1" choices="A|B">\n\n**What do we buy?**\n\n| Part | Price | Needs | A | B |\n|---|---|---|---|---|\n| Spade | $20 | | ✓ | ✓ |\n| Rake | $5 | Spade | | ✓ |\n| **Total** | $25 | | | |\n\n| Step | Who | Today | With it | Row |\n|---|---|---|---|---|\n| Digs | You | By hand | Fast | Spade |\n| Rakes | A friend | By hand | Neat | Rake |\n\n- **A — One:** x\n- **B — Two:** y\n\n**Recommendation: A.** why\n\n</Question>\n';
@@ -774,5 +817,45 @@ describe("a visit under a package in the file", () => {
     d.querySelector('[data-qv-step="1"]')!.dispatchEvent(new w.Event("pointerover", { bubbles: true }));
     expect([...d.querySelectorAll(".qp-row.qv-lit .qp-name")].map((e) => e.textContent)).toEqual(["Rake"]);
     expect(prunedCss(".qv-step.qv-lit{color:red} .qp-row.qv-lit{color:blue}", cleaned)).toMatch(/red[^]*blue/);
+  });
+});
+
+describe("a case board's limit view in the file", () => {
+  const yaml = Array.from({ length: 14 }, (_, i) => `- {id: LIB-${i + 1}, status: ${i % 2 ? "ok" : "wrong"}, days: ${i + 1}}`).join("\n");
+  const md = '<CaseBoard src="loans.yaml" view="limit" number="days" limit="12" unit="days" />\n';
+  const board = renderWikiHtml(md, () => undefined, { wiki: "f", views: true, files: new Map([["loans.yaml", { ok: true, text: yaml }]]) });
+  const cleaned = cleanExport({ ...captured(), articleHtml: `<div class="wiki-article lens-all">${board}</div>`, darkSvgs: [] });
+
+  test("the file's own script moves the line, lists the cases over it and opens one", () => {
+    const w = new Window();
+    const d = w.document;
+    const file = buildStandaloneHtml({ title: "t", description: "", css: "", ...cleaned, source: "w/p", date: "d", lang: "en" });
+    d.documentElement.innerHTML = file.replace(/^<!DOCTYPE html>\s*<html[^>]*>|<\/html>\s*$/gi, "");
+    const script = [...file.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).join("\n");
+    new Function("document", "window", script)(d, w);
+    expect(d.documentElement.classList.contains("cbl-js")).toBe(true);
+    expect([...d.querySelectorAll(".cbl :is(button, input)")].filter((b) => b.hasAttribute("disabled"))).toEqual([]);
+    const side = (s: string) => d.querySelector(`[data-cbl-side=${s}] strong`)!.textContent;
+    const listed = () => [...d.querySelectorAll(".cbl-list > li:not([hidden]) .cbl-ref")].map((a) => a.textContent);
+    expect([side("under"), side("over"), listed()]).toEqual(["12 days or less: 12 cases", "Over 12 days: 2 cases", ["LIB-14", "LIB-13"]]);
+    const range = d.querySelector("input.cbl-range") as unknown as HTMLInputElement;
+    range.value = "2";
+    range.dispatchEvent(new w.Event("input", { bubbles: true }) as unknown as Event);
+    expect([side("under"), side("over"), listed().length, listed().at(-1)]).toEqual(["2 days or less: 2 cases", "Over 2 days: 12 cases", 10, "LIB-5"]);
+    expect(range.getAttribute("aria-valuetext")).toBe("2 days. Over: 12 cases, 6 wrong, 6 ok");
+    const press = (key: string) => (range.dispatchEvent(new w.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }) as unknown as Event), side("under"));
+    expect(["ArrowRight", "End", "Home", "ArrowRight", "ArrowRight"].map(press).at(-1)).toBe("2 days or less: 2 cases");
+    expect(press("End")).toBe("14 days or less: 14 cases");
+    expect(["Home", "ArrowUp", "PageUp", "ArrowDown", "PageUp"].map(press).at(-1)).toBe("2 days or less: 2 cases");
+    const more = d.querySelector(".cbl-more") as unknown as HTMLButtonElement;
+    expect([more.hidden, more.textContent]).toEqual([false, "Show all 12"]);
+    more.click();
+    expect([listed().length, more.textContent]).toEqual([12, "Show the first 10"]);
+    (d.querySelector(".cbl-mark") as unknown as HTMLButtonElement).click();
+    expect(d.querySelector(".cbl .cb-dots-say")!.innerHTML).toBe("LIB-1 — wrong, 1 days");
+  });
+
+  test("the rule for a pressed mark survives the CSS pruning", () => {
+    expect(prunedCss('.cb-dot[aria-pressed="true"] { color: red } .cb-dot[aria-pressed="mixed"] { color: blue }', cleaned)).toMatch(/red(?!.*blue)/s);
   });
 });

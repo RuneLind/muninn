@@ -4,7 +4,7 @@ Detail lives in `src/wiki/reference/notes.md`, which Claude Code does not auto-l
 
 How to reach it (measured 2026-11-03):
 
-- **Search it this way, never plain:** `rg -n -o '.{0,120}<term>.{0,120}' src/wiki/reference/notes.md`. With the Grep tool: `output_mode: content`, `-o`, the same pattern and that path. Lines are long: plain `rg` prints each whole line and plain Grep returns "Omitted long matching line". Do not use `grep -o` here: in a Claude Code shell it returns nothing for this pattern and exits 1, which reads as no note. Keep the window at 120 chars or less.
+- **Search it this way, never plain:** `rg -n -o '.{0,120}<term>.{0,120}' src/wiki/reference/notes.md`. Grep tool: `output_mode: content`, `-o`, same pattern and path. Lines are long: plain `rg` prints each whole line and plain Grep returns "Omitted long matching line". No `grep -o` here: in a Claude Code shell it finds nothing and exits 1, which reads as no note. Keep the window at 120 or less.
 - **Before editing a file:** search its basename and the exported functions you are changing. **To look up a topic:** find its heading in the index and search a few plain words of it, never the whole heading: parens and brackets are regex metacharacters.
 - **No hit:** zero hits on a basename means no note under that name, not no rule: the main write seam `page-write.ts` has none, while `writeWikiPage` hits 14 lines. Search the exported function names, then the index, then the neighbouring module's `notes.md`, or its `CLAUDE.md` where it has none; `rg -l <term> src -g '{CLAUDE,notes}.md'` finds which.
 - **Read a hit:** `Read` about 30 lines from the hit, not the whole section. If `Read` cuts a long line, fold it to a scratch file; `Read` that path or windowed `rg` it: a later Bash call has lost `$t`. Write the full path: a bare `notes.md` from the repo root prints an empty file's path and exits 0.
@@ -38,21 +38,21 @@ Writing to a wiki:
 - A lint check writes nothing: `lintWiki(index, deps)` only reads and a `fix` is a payload. Rows and Accept: `src/gardener/CLAUDE.md`.
 - The queue's full rationale is in `src/gardener/CLAUDE.md`, and the sync loop's locking and deferral contract in `src/sync/CLAUDE.md`.
 
-Read-only, two independent switches, neither implying the other:
+Read-only, two switches, neither implying the other:
 
-- `MUNINN_WIKI_READONLY` is the instance (`isWikiReadonly()`), and forbids page content writes and Felles publishing. `WIKI_READONLY_ROOTS` is one root (`isReadonlyWikiRoot(root)`), and forbids those plus any model call, web reach or chat seed on that wiki: find and provenance still answer. `SCHEDULER_ENABLED=false` is no substitute: every route stays registered.
+- `MUNINN_WIKI_READONLY` is the instance (`isWikiReadonly()`), and forbids page content writes and Felles publishing. `WIKI_READONLY_ROOTS` is one root (`isReadonlyWikiRoot(root)`), and forbids those plus any model call, web reach or chat seed on it; find and provenance still answer. Exception: `src/answer-sources/`, on a root also in `WIKI_MODEL_ROOTS`. `SCHEDULER_ENABLED=false` is no substitute: routes stay registered.
 - A content-write seam takes injectable `isReadonly ?? isWikiReadonly` and `isReadonlyRoot ?? isReadonlyWikiRoot` and returns `forbidden` before it opens anything, so a later call site is guarded.
 - A new refusal is 403 with `{error, readonly: true}`, never the generic `error`: a refusal is not a failure.
 - A new mutation route refuses before any DB, model or CAS work (`readonlyRefusal`, instance only, plus a root check above any status CAS: a later 403 strands the row) and `log.info`s it. Existing routes vary: copy `proposals/:id/approve`, not a seam-only one.
 - A `?wiki=`-steerable route that spends a model call on page content or ships it off-machine carries the per-wiki prologue (`egressRefusal`) right after the entry resolves, BEFORE bot resolution, the index read, the DB thread, the `/agents` run registration and the one-shot. It keys on the ROOT: `WIKI_DIR` is guarded, an unknown name is not.
-- Non-HTTP surfaces carry the same check, since a scheduled run spends exactly what a route would. A wiki-drafting watcher type joins `WIKI_DRAFTING_WATCHER_TYPES`, which both guards read.
+- Non-HTTP surfaces carry the same check (and exception). A wiki-drafting watcher type joins `WIKI_DRAFTING_WATCHER_TYPES`, which both guards read.
 - Neither switch gates git: `commitWikiChange` and the `wiki-committer` stay open, or the repo-sync loop stops on the read-only instance.
 - Enforcement never reads `WikiRegistryEntry.readonly`: that flag is for the `/models` card, and a stale memo must not be able to open the guard.
 - A write guard lives in the environment, never in `.wiki-reader.json`: that file degrades to `null`, which for a guard means writable.
 - Compare roots through `sameWikiRoot`, never a re-spelling. Root-exact, never a prefix: a subdirectory of a listed root is NOT covered; list each root.
 - A root muninn should only READ must ALSO be listed in `WIKI_READONLY_ROOTS`: registration alone makes it writable and model-reachable over HTTP.
 - A refusal's copy never names a filesystem path: it lands verbatim in a 403 body on a reader-facing API.
-- In the client, a write control joins `WIKI_READONLY_BLOCKED_SELECTOR` (not a panel's `cancel`: that strands it) and an egress control `WIKI_READONLY_EGRESS_SELECTOR`, by the attributes its delegated handler keys on. Egress ids in the shared list would dim Share and Fact check on a read-only instance, which serves both. An egress control activated from `mousedown` or the keyboard also joins `WIKI_READONLY_MOUSEDOWN_SELECTOR` or `WIKI_READONLY_KEYDOWN_SELECTOR` (read-only wiki only: a write control activates on click): a mousedown delegate fires BEFORE `click` and spends the call.
+- In the client, a write control joins `WIKI_READONLY_BLOCKED_SELECTOR` (not a panel's `cancel`: that strands it) and an egress control `WIKI_READONLY_EGRESS_SELECTOR`, by the attributes its delegated handler keys on. Egress ids in the shared list would dim Share and Fact check on a read-only instance, which serves both. An egress control activated from `mousedown` or the keyboard also joins `WIKI_READONLY_MOUSEDOWN_SELECTOR` or `WIKI_READONLY_KEYDOWN_SELECTOR`: both fire BEFORE `click` and spend the call.
 - State the refusal with the body class, not a per-render `disabled` sweep: the gardener strip and the answer pane replace their innerHTML on every poll or SSE event, so state written into a button is gone by the next paint.
 
 Pages and routes:
@@ -71,7 +71,7 @@ Pages and routes:
 - A `fetch`-read route answers every request-shape check as JSON with its status BEFORE `streamSSE`: after its 200, the only report is an `app_error` nothing can tell from a model failure; a lookup may use `preflightError`. An `EventSource` route reports preflight checks in the stream (`preflightError`): a non-200 tells it nothing.
 - On the pod's read slice, a background fetch from the index build gates on `wikiToolsRegistered`: the service it would dial is on another machine's loopback. An owner-derived listing field is never served there (`includeWaits`: a count would tell a reader which group the owner is in), and a personal one is hidden (`movesYou`: every colleague would read it as waiting on them).
 - A field left on `toListing`'s rest spread goes to every caller unless stripped and opted in. A new reader control that calls a tool-half route joins `WIKI_READ_SLICE_HIDDEN_SELECTOR`: on the pod that route has no handler.
-- Run the suite from the repo root on a host whose `.env` carries `MUNINN_WIKI_READONLY`: the bunfig preload that clears it resolves against the CWD and is ignored silently when it cannot. From a subdirectory, pass `bun test --preload ../test/preload.ts`.
+- Run the suite from the repo root: from a subdirectory the preload that clears `MUNINN_WIKI_READONLY` is skipped without a word (notes, «Client half»).
 
 ## Traps
 
@@ -130,6 +130,7 @@ Pages and routes:
 - Lint check 26 — genre and its picture (`lint-genre.ts`)
 - Lint check 27 — log kinds (`log-kind`, `lint-log-kind.ts`)
 - Lint check 33 — `<Story>` (`lint-story.ts`)
+- Lint check 34 — `<TryRule>` (`lint-try-rule.ts`)
 - Lint check 35 — a card's visit (`question-visit`, `lint-visit.ts`)
 - `plan-not-folded`
 - `lint-cross-ref.ts`

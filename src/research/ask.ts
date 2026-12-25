@@ -69,7 +69,9 @@ export type AnswerEvent =
       declineReason?: DeclineReason;
       cited: number[];
     }
-  | { type: "error"; message: string };
+  /** `noAnswer`: the model gave none, so the text streamed so far is no part of
+   *  one either, and the pages take it away. */
+  | { type: "error"; message: string; noAnswer?: true };
 
 export interface ResearchAnswerOptions {
   question: string;
@@ -143,6 +145,7 @@ export async function streamResearchAnswer(
   let model: string | undefined;
   let status: "ok" | "error" = "ok";
   let inModelCall = false;
+  let noAnswer = false;
 
   try {
     await emit({ type: "phase", phase: "searching" });
@@ -244,6 +247,10 @@ export async function streamResearchAnswer(
     }
 
     const answer = (claude.result ?? "").trim();
+    if (!answer) {
+      noAnswer = true;
+      throw new Error("the model returned an empty answer");
+    }
     log.info("Research answer synthesized botName={botName} sources={sources} tokens={tokens}", {
       botName: botConfig.name,
       sources: citations.length,
@@ -280,7 +287,7 @@ export async function streamResearchAnswer(
       botName: botConfig.name,
       error: message,
     });
-    await emit({ type: "error", message: failureSentence(inModelCall ? describeFailure(err) : "other", config.profile) });
+    await emit({ type: "error", message: failureSentence(inModelCall ? describeFailure(err) : "other", config.profile), ...(noAnswer ? { noAnswer } : {}) });
   } finally {
     // The declined-coverage path returns early without synthesizing, so `usage`
     // is empty there and the trace records retrieval only — which is exactly what

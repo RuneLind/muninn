@@ -39,7 +39,7 @@ import {
 } from "./markdown-ast.ts";
 import type { Block, ChecklistRow, FactVerdict } from "./markdown-ast.ts";
 import { tldrFallbackLabel } from "./genre-lists.ts";
-import { statusRows } from "./report-top.ts";
+import { statusRows, visibleText } from "./report-top.ts";
 import { questionLeadText } from "./question.ts";
 import { nestedChildren, ordinals, renderBlocks, type BlockRenderer, type RenderedChild } from "./block-renderer.ts";
 import { parseEmbedAttrs } from "./embed.ts";
@@ -351,7 +351,11 @@ const emailRenderer: BlockRenderer = {
       // Nothing to collapse in mail: the «Mer om saken» part in full.
       case "More":
         return children;
-      // One plain line per row, other blocks in place.
+      // The two tables as written, under the title: only the wiki reader draws a rule.
+      case "TryRule": {
+        const title = visibleText(attrs.title ?? "");
+        return title ? `<div style="margin:0 0 6px;color:${TEXT};"><strong>${escapeHtml(title)}</strong></div>${children}` : children;
+      }
       // The edge table as written: only the wiki reader draws the map.
       case "SystemMap":
       // The two tables as written: only the wiki reader draws a story.
@@ -368,6 +372,7 @@ const emailRenderer: BlockRenderer = {
       // The list as written: only the wiki reader marks the terms.
       case "Glossary":
         return children;
+      // One plain line per row, other blocks in place.
       case "StatusRows":
         return rawChildren
           .map((b) =>

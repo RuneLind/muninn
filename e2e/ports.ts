@@ -237,6 +237,7 @@ export const E2E_PORTS = {
   "wiki-rule-tree": 3160,
   // Glossary marks, CaseBoard dots and timeline lanes: ONE muninn over a synthetic plan wiki.
   "wiki-polish": 3161,
+  "wiki-case-limit": 3482,
   // <Diagram> views: ONE muninn over a synthetic wiki with two archify-shaped files.
   "wiki-diagram": 3162,
   // <Steps> controls: ONE muninn over a synthetic wiki with two archify-shaped lifecycles.
@@ -367,6 +368,7 @@ export const E2E_PORTS = {
   "wiki-question-package": 3459,
   "wiki-package-visit": 3481,
   "wiki-story": 3460,
+  "wiki-try-rule": 3480,
   // The answer export button (answer cards PR 4): auth off, and nais at role `user`.
   "wiki-answer-export": 3134,
   "wiki-answer-export/user": 3135,
