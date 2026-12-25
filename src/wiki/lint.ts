@@ -257,7 +257,7 @@ import { normalizeRoleKey } from "../format/lane-roles.ts";
 import { CASE_STATUSES, parseCaseBoard, parseCaseLabels } from "../format/case-board.ts";
 import { caseLimitAttrFault, readCaseLimit } from "../format/case-limit.ts";
 import { readCaseBoardView } from "../format/component-spec.ts";
-import { CASE_LIMIT_NO_SRC, lookupPageFile } from "../format/query-block.ts";
+import { CASE_LIMIT_NO_SRC, lookupPageFile, pageFileFailureText, pageFileName } from "../format/query-block.ts";
 import type { Block } from "../format/markdown-ast.ts";
 import { cardsOutsideWaitingLanes, formatWebHtml, type LaneCardSite } from "../web/web-format.ts";
 
@@ -1307,7 +1307,7 @@ function checkCaseBoards(page: PageTextRef, rawContent: string, files?: LoadedPa
               `<CaseBoard labels=> entry "${entry}" is not status:label with a status of ${CASE_STATUSES.join(", ")}; the board shows the status unlabelled`,
           ),
           ...duplicates.map((d) => `<CaseBoard labels=> key "${d.key}" is given more than once; the last label, "${d.label}", applies`),
-          ...caseLimitFaults(b.attrs, files),
+          ...caseLimitFaults(b.attrs, page.culled ? undefined : files),
           ...unreadLimitAttrs(page, b.attrs),
         ];
         for (const message of messages) {
@@ -1321,16 +1321,25 @@ function checkCaseBoards(page: PageTextRef, rawContent: string, files?: LoadedPa
   return findings;
 }
 
-/** Why the reader draws no `view="limit"` picture for a board, as a finding's
- *  message; empty when it does. */
+/** Why the reader draws no `view="limit"` picture for a board, and what it
+ *  shows instead, as a finding's message; empty when it draws one. With no
+ *  `files` (a culled page's are not read), only what holds for any file. */
 function caseLimitFaults(attrs: Record<string, string>, files: LoadedPageFiles | undefined): string[] {
   if (readCaseBoardView(attrs.view).value !== "limit") return [];
   const src = (attrs.src ?? "").trim();
   if (!src) return [`<CaseBoard view="limit">: ${CASE_LIMIT_NO_SRC.en}; the reader shows no rows`];
+  if (!files) {
+    const fault = caseLimitAttrFault(attrs);
+    return fault ? [`<CaseBoard view="limit">: ${fault.en}; the reader draws no picture`] : [];
+  }
   const file = lookupPageFile(files, src, "yaml");
   const board = file.ok ? parseCaseBoard(file.text) : null;
-  const read = board?.ok ? readCaseLimit(board, attrs, "en") : { fault: caseLimitAttrFault(attrs) };
-  return "fault" in read && read.fault ? [`<CaseBoard view="limit">: ${read.fault.en}; the reader shows the rows alone`] : [];
+  if (!board?.ok) {
+    const why = file.ok ? `${board!.reason}: ${pageFileName(src)}` : pageFileFailureText(file.reason, src, "Cases");
+    return [`<CaseBoard view="limit">: ${why}; the reader shows no rows`];
+  }
+  const read = readCaseLimit(board, attrs, "en");
+  return "fault" in read ? [`<CaseBoard view="limit">: ${read.fault.en}; the reader shows the rows alone`] : [];
 }
 
 /** The limit view's attributes on a board with another view, in one message.

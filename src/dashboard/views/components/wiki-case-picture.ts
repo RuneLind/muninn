@@ -62,8 +62,27 @@ export function installCasePictures(doc: Document, stateOf: typeof caseLimitStat
   const lines = new WeakMap<HTMLElement, number>();
   const lineOf = (box: HTMLElement) => lines.get(box) ?? Number(rangeOf(box).getAttribute("value"));
 
+  /** Run `draw`, and leave every scroll position as it was. A page scrolled to its end and made shorter would move the
+   *  picture under the pointer: the board then gets the missing height as margin, for as long as it is missing. */
+  const inPlace = (box: HTMLElement, draw: () => void) => {
+    const scrolled: { el: Element; top: number }[] = [];
+    for (let el: Element | null = box; el; el = el.parentElement) if (el.scrollTop > 0) scrolled.push({ el, top: el.scrollTop });
+    const board = box.closest<HTMLElement>(".caseboard");
+    if (board) board.style.marginBlockEnd = "";
+    draw();
+    if (!board || !scrolled.length) return;
+    const own = parseFloat(doc.defaultView!.getComputedStyle(board).marginBlockEnd) || 0;
+    const missing = () => Math.ceil(Math.max(...scrolled.map(({ el, top }) => top - el.scrollTop)));
+    // Again when that is too little: a page now shorter than its window, or a larger margin below the board, takes some of it.
+    for (let i = 0, room = 0, more = missing(); more > 0 && i < 4; i++, more = missing()) {
+      room += more;
+      board.style.marginBlockEnd = `${own + room}px`;
+      for (const { el, top } of scrolled) el.scrollTo({ top, behavior: "instant" });
+    }
+  };
+
   /** Draw the picture with the line where it stands. */
-  const paint = (box: HTMLElement) => {
+  const paint = (box: HTMLElement) => inPlace(box, () => {
     const range = rangeOf(box);
     const limit = lineOf(box);
     const rows = Array.from(box.querySelectorAll<HTMLElement>(".cbl-list > li"), (li) => ({ li, v: Number(li.dataset.cblV), status: li.dataset.cblS ?? "" }));
@@ -98,7 +117,7 @@ export function installCasePictures(doc: Document, stateOf: typeof caseLimitStat
     const cut = box.querySelector<HTMLElement>("[data-cbl-cut]")!;
     cut.textContent = over > most && !all ? cut.dataset.cblCut!.replace("987654321", String(over)) : "";
     more.textContent = (all ? more.dataset.cblFewer : more.dataset.cblMore?.replace("987654321", String(over))) ?? "";
-  };
+  });
 
   /** Put the line on the stop nearest `to`; with `way`, at least one stop that way (1 up, -1 down). */
   const setLine = (box: HTMLElement, to: number, way = 0) => {

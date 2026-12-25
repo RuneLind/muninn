@@ -238,6 +238,52 @@ describe("numbers of any size", () => {
   });
 });
 
+describe("the numbers under the axis", () => {
+  /** A number's width in px in the axis's 12 px type, rounded up from what Chromium draws. */
+  const width = (t: string) => [...t].reduce((n, c) => n + (/\d/.test(c) ? 7.7 : c === "-" ? 5.7 : 4.4), 0);
+  /** Each number's two ends on an axis 260 px wide, moved in where it would pass the board's edge (`.cbl-axis span`). */
+  const spans = (config: CaseLimit["config"]) => {
+    const [axis, margin] = [260, 22.4];
+    return caseLimitTicks(config).map((v) => {
+      const w = width(caseLimitState(config, [], v).value);
+      const left = Math.max(-margin, Math.min((caseLimitX(config, v) / 100) * axis - w / 2, axis + margin - w));
+      return { v, left, right: left + w };
+    });
+  };
+  /** 3,000 sets from a fixed seed: 0 to 6 decimals, up to nine digits, some under 0, some close together far from 0. */
+  function longSets(): CaseLimit[] {
+    let seed = 7;
+    const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+    return Array.from({ length: 3000 }, (_, n) => {
+      const [dec, size] = [n % 7, 10 ** Math.floor(random() * 9.99)];
+      const far = n % 11 ? 0 : -random() * 9e8;
+      const number = () => (far + (random() < 0.15 ? -1 : 1) * random() * (far ? 10 ** -(n % 6) : size)).toFixed(dec);
+      return read(Array.from({ length: 3 + Math.floor(random() * 9) }, number), number());
+    });
+  }
+  test("3,000 sets: two or more, each on the axis, lowest first, and none touches the next or passes the board's edge", () => {
+    const wrong = { few: 0, order: 0, outside: 0, touching: 0 };
+    for (const { config } of longSets()) {
+      const at = spans(config);
+      const pairs = at.slice(1).map((b, i) => [at[i]!, b] as const);
+      if (at.length < 2) wrong.few++;
+      if (pairs.some(([a, b]) => a.v >= b.v)) wrong.order++;
+      if (at.some(({ v, left, right }) => v < config.lo || v > config.hi || left < -22.5 || right > 282.5)) wrong.outside++;
+      if (pairs.some(([a, b]) => b.left - a.right < 2)) wrong.touching++;
+    }
+    expect(wrong).toEqual({ few: 0, order: 0, outside: 0, touching: 0 });
+  });
+  test.each<[string, (number | string)[], string, number[]]>([
+    ["six decimals", [3.2, 12.5, 20.1, 41.234567], "14", [0, 41.234567]],
+    ["nine digits", [120, 90_000_000, 450_000_000], "1000", [0, 450_000_000]],
+    ["all under 0, where round numbers fit", [-41.234567, -41.2, -40.5], "-41", [-41, -40.5]],
+    ["round numbers that fit stay", [3.2, 12.5, 41.2], "14", [0, 20, 40]],
+    ["two round numbers that fit stay", [1, 2, 123_456_789], "2", [0, 100_000_000]],
+  ])("%s", (_n, vs, limit, want) => {
+    expect(caseLimitTicks(read(vs, limit).config)).toEqual(want);
+  });
+});
+
 describe("the marks", () => {
   const overlaps = (xs: number[], width: number) => {
     const s = stackMarks(xs, width);
@@ -395,6 +441,46 @@ describe("no picture: the reader and the lint give one reason", () => {
     expect(lint(LIMIT, files())).toEqual([]);
     expect(lint(LIMIT)).toEqual([]);
     expect(lint(tag('number="days"'))).toHaveLength(1);
+  });
+  /** Every way a board's file reads, does not read or is not named, beside attributes that are right or wrong. */
+  const FILES: [string, string, PageFileResult | null][] = [
+    ["a file that reads", 'src="loans.yaml"', { ok: true, text: YAML }],
+    ["a file with two cases", 'src="loans.yaml"', { ok: true, text: "- {id: a, days: 1}\n- {id: b, days: 2}\n" }],
+    ["no src=", "", null],
+    ["an empty src=", 'src=" "', null],
+    ["a wrong path", 'src="data/gone.yaml"', null],
+    ["bad YAML", 'src="loans.yaml"', { ok: true, text: "- {id: a, days: 1\n- {id: [" }],
+    ["a file that is no list", 'src="loans.yaml"', { ok: true, text: "id: a\n" }],
+    ["two YAML documents", 'src="loans.yaml"', { ok: true, text: "- {id: a}\n---\n- {id: b}\n" }],
+    ["a .csv", 'src="loans.csv"', { ok: true, text: "id,days\na,1\n" }],
+    ["a path outside the wiki", 'src="../loans.yaml"', { ok: false, reason: "invalid" }],
+    ["a file too large", 'src="loans.yaml"', { ok: false, reason: "too-large" }],
+  ];
+  const ATTRS = [
+    'number="days" limit="14"', 'number="days" limit="14" unit="days"', 'limit="14"', 'number="days"', "", 'number="days" limit="x"',
+    'number="note" limit="4"', 'number="note"', 'number="weeks" limit="4"', 'number="days" limit="1000000001"',
+  ];
+  test.each(FILES)("%s: the lint says what the reader shows, with every set of attributes, on .mdx and .md", (_n, src, file) => {
+    const ref = /src="([^"]*)"/.exec(src)?.[1] ?? "";
+    const loaded = new Map<string, PageFileResult>(file ? [[ref, file]] : []);
+    const read = ATTRS.map((attrs) => {
+      const md = `<CaseBoard ${src} view="limit" ${attrs} />`;
+      const html = renderWikiHtml(md, () => undefined, { views: true, files: loaded });
+      const drawn = html.includes('class="cbl"');
+      const rows = html.includes('class="cb-row"');
+      const why = drawn ? "" : text(html, rows ? ".cb-warning" : ".caseboard").replace("No picture, only the rows: ", "");
+      const want = drawn ? [] : [`<CaseBoard view="limit">: ${why}; the reader shows ${rows ? "the rows alone" : "no rows"}`];
+      const lint = (relPath: string) => checkPageText({ relPath }, md, [], loaded).filter((f) => f.check === "case-board-labels").map((f) => f.message);
+      return { attrs, reader: [want, want], lint: [lint("c.mdx"), lint("c.md")] };
+    });
+    expect(read.map((r) => [r.attrs, r.lint])).toEqual(read.map((r) => [r.attrs, r.reader]));
+  });
+  test("with no file read, as on a page the lint skips, it says only what holds with any file", () => {
+    const said = (md: string, page: { relPath: string; culled?: boolean }, f?: ReturnType<typeof files>) => checkPageText(page, md, [], f).filter((x) => x.check === "case-board-labels").map((x) => x.message);
+    const want = ['<CaseBoard view="limit">: limit= is missing: where the line stands at first; the reader draws no picture'];
+    expect(said(tag('number="days"'), { relPath: "c.mdx" })).toEqual(want);
+    expect(said(tag('number="days"'), { relPath: "c.mdx", culled: true }, new Map())).toEqual(want);
+    expect(said(LIMIT, { relPath: "c.mdx", culled: true }, new Map())).toEqual([]);
   });
   test.each(["id", "status", "owner", "note", "kort", "refs"])("%s is one of the board's own fields, in Norwegian too, and the lint needs no file to say it", (field) => {
     const md = tag(`number="${field}" limit="4"`);

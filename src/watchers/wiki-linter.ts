@@ -47,7 +47,7 @@ const CHECK_SUMMARY: Record<LintCheck, { one: string; many: string }> = {
   "question-no-recommendation": { one: "card with no recommendation", many: "cards with no recommendation" },
   "question-no-card": { one: "open question with no card", many: "open questions with no card" },
   "role-key": { one: "unknown role key", many: "unknown role keys" },
-  "case-board-labels": { one: "unusable CaseBoard label or limit view", many: "unusable CaseBoard labels or limit views" },
+  "case-board-labels": { one: "unusable CaseBoard attribute", many: "unusable CaseBoard attributes" },
   "effort-unknown": { one: "unknown declared effort", many: "unknown declared efforts" },
   "effort-label": { one: "misplaced effort label", many: "misplaced effort labels" },
   "log-kind": { one: "log entry with an unlisted kind", many: "log entries with an unlisted kind" },

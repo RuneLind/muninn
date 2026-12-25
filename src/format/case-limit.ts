@@ -175,7 +175,23 @@ export function caseLimitX(cfg: CaseLimitConfig, v: number): number {
   return Math.round(((v + cfg.half - cfg.lo) / (cfg.hi - cfg.lo + 2 * cfg.half)) * 1e5) / 1e3;
 }
 
-/** The axis's numbers: round ones, as many as fit 260 px in their own width. */
+/** Whether numbers on an axis 260 px wide touch, drawn as `.cbl-axis span` draws them: 12 px type, each
+ *  over its place and moved in where it would pass the board's edge, 22 px outside the axis. */
+function ticksTouch(cfg: CaseLimitConfig, ticks: readonly number[]): boolean {
+  let end = -Infinity;
+  return ticks.some((v) => {
+    const text = caseLimitState(cfg, [], v).value;
+    const digits = text.replace(/\D/g, "").length;
+    const width = digits * 7.7 + (text.length - digits) * 5;
+    const left = Math.max(-22, Math.min(caseLimitX(cfg, v) * 2.6 - width / 2, 282 - width));
+    const touches = left < end + 2;
+    end = left + width;
+    return touches;
+  });
+}
+
+/** The axis's numbers: round ones, as many as fit 260 px in their own width;
+ *  the axis's two ends when fewer than two of those fit. */
 export function caseLimitTicks(cfg: CaseLimitConfig): number[] {
   const longest = Math.max(String(cfg.lo).length, String(cfg.hi).length) + 1;
   const most = Math.max(2, Math.min(6, Math.floor(260 / (longest * 8 + 14))));
@@ -183,7 +199,7 @@ export function caseLimitTicks(cfg: CaseLimitConfig): number[] {
   const step = Math.max(m * 10 ** e, cfg.half ? 1 : FINEST);
   const out: number[] = [];
   for (let k = Math.ceil(cfg.lo / step - 1e-9); k * step <= cfg.hi + 1e-9; k++) out.push(six(k * step));
-  return out;
+  return out.length < 2 || ticksTouch(cfg, out) ? [cfg.lo, cfg.hi] : out;
 }
 
 export interface CaseLimitStack {

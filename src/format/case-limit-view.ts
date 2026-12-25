@@ -114,7 +114,7 @@ export const caseLimitViewHtml: CaseLimitViewRenderer = (board, labels, attrs, a
       );
     })
     .join("");
-  const ticks = caseLimitTicks(config).map((v) => `<span style="--x:${caseLimitX(config, v)}%">${withoutUnit(v)}</span>`).join("");
+  const ticks = caseLimitTicks(config).map((v) => `<span style="--x:${caseLimitX(config, v)}">${withoutUnit(v)}</span>`).join("");
   const first = caseLimitX(config, config.lo + config.half);
   const last = caseLimitX(config, config.hi + config.half);
   const ended = statuses.filter((s) => now.over.by[s]).map((s) => `${now.over.by[s]} ${said(s)}`);
@@ -213,7 +213,11 @@ export function caseLimitCss(scope: string): string {
     ${s} .cb-dot.cbl-mark[data-cbl-past][aria-pressed="true"] { box-shadow: 0 0 0 2px var(--ring), 0 0 0 4px var(--text-primary); }
     ${s} .cb-dot.cbl-mark[data-cbl-past][aria-pressed="true"]:focus-visible { outline-offset: 6px; }
     ${s} .cbl-axis { position: relative; block-size: 1.3rem; font-size: 0.75rem; color: var(--text-soft); font-variant-numeric: tabular-nums; }
-    ${s} .cbl-axis span { position: absolute; left: var(--x); transform: translateX(-50%); white-space: nowrap; }
+    /* Over its place, and moved in where it would pass the board's edge: the axis is 100cqi less the plot's two margins. */
+    ${s} .cbl-axis span {
+      --at: calc((100cqi - 2.8rem) * var(--x) / 100); position: absolute; left: var(--at); white-space: nowrap;
+      transform: translateX(max(-1.4rem - var(--at), min(-50%, 100cqi - 1.4rem - var(--at) - 100%)));
+    }
     /* The thumb is 16px, and its middle stands under the line. */
     ${s} .cbl-range {
       display: none; box-sizing: border-box; inline-size: calc(var(--to) - var(--from) + 16px); margin: 0 0 0 calc(var(--from) - 8px); padding: 0;
@@ -238,6 +242,8 @@ export function caseLimitCss(scope: string): string {
       ${s} .cb-dot.cbl-mark { --l: var(--n); }
     }
     @media print {
+      /* The script's room under a board (\`inPlace\`) is for the window. */
+      ${s} .caseboard:has(> .cbl) { margin-block-end: 1.4rem !important; }
       ${s} .cbl { break-inside: avoid; }
       ${s} .cbl :is(.cbl-zone, .cbl-line, .cbl-grip, .cb-dot, .cbl-key) { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
       ${s} .cbl .cb-dots-say { display: none; }

@@ -5,7 +5,8 @@
  *
  * What a unit test cannot show: the line follows a real drag and the slider's
  * arrow keys, and each mark over it has a ring; the picture keeps its place at
- * every stop, and long labels and units break inside it; a mark opens its
+ * every stop, also in a page scrolled to its end, and long labels, units and
+ * axis numbers stay inside it; a mark opens its
  * case and never moves the line; no mark covers another; nothing runs past the
  * page at 1440, 1280 and 390 px in either theme, and the words read at 4.5:1;
  * print keeps the picture; and the exported file works opened from disk.
@@ -27,6 +28,7 @@ const PORT = e2ePort("wiki-case-limit");
 const BASE = `http://127.0.0.1:${PORT}`;
 const REPO_ROOT = path.resolve(new URL(".", import.meta.url).pathname, "..");
 const WIKI = "e2e-case-limit";
+const WIKI_NO = "e2e-case-limit-no";
 
 const LABELS = 'labels="ok:came back in time,wrong:came back late,wait:still out"';
 const DAYS: [number, string][] = [
@@ -68,6 +70,12 @@ const FILES: Record<string, string> = {
   "tower.mdx": page("Tower", `<CaseBoard src="tower.yaml" view="limit" number="days" limit="19" unit="days" ${LABELS} />`),
   "long.mdx": page("Long", `<CaseBoard src="loans.yaml" view="limit" number="days" limit="14" unit="${LONG_UNIT}" labels="ok:${LONG_LABEL},wrong:${LONG_WORD},wait:still out" />`),
   "word.mdx": page("Word", `<CaseBoard src="loans.yaml" view="limit" number="days" limit="14" unit="${LONG_WORD}${LONG_WORD}" ${LABELS} />`),
+  // The highest number has many digits: few numbers fit under the axis.
+  "decimals.yaml": [3.2, 12.5, 20.1, 41.234567].map((h, i) => `- {id: LIB-${i + 1}, status: ok, hours: ${h}}`).join("\n"),
+  "nine.yaml": [120, 90_000_000, 450_000_000].map((h, i) => `- {id: LIB-${i + 1}, status: ok, hours: ${h}}`).join("\n"),
+  "widest.yaml": [-999_999_999.123456, -999_999_999.123455, -999_999_998.654321].map((h, i) => `- {id: LIB-${i + 1}, status: ok, hours: ${h}}`).join("\n"),
+  "axis.mdx": page("Axis", [["decimals", 14], ["nine", 14], ["widest", -999_999_999]].map(([f, limit]) => `<CaseBoard src="${f}.yaml" view="limit" number="hours" limit="${limit}" />`).concat('<CaseBoard src="loans.yaml" view="limit" number="days" limit="14" />').join("\n\n")),
+  "below.mdx": page("Below", `<CaseBoard src="loans.yaml" view="limit" number="days" limit="14" unit="days" ${LABELS} />\n\n${"The shelf is counted again every spring.\n\n".repeat(60)}`),
   "rtl.yaml": "- {id: مرحبا بالعالم, status: wrong, days: 22}\n- {id: LIB-1, status: ok, days: 3}\n- {id: LIB-2, status: ok, days: 5}\n",
   "rtl.mdx": page("Right to left", `<CaseBoard src="rtl.yaml" view="limit" number="days" limit="14" unit="days" labels="wrong:22 or later" />`),
   "refused.mdx": page("Refused", `<CaseBoard src="loans.yaml" view="limit" number="weeks" limit="2" />`),
@@ -75,14 +83,17 @@ const FILES: Record<string, string> = {
 
 let server: ChildProcess | undefined;
 let root = "";
+let rootNo = "";
 
 test.beforeAll(async ({}, info) => {
   info.setTimeout(90_000);
   root = await mkdtemp(path.join(tmpdir(), "muninn-e2e-case-limit-"));
-  for (const [rel, text] of Object.entries(FILES)) await writeFile(path.join(root, rel), text, "utf8");
+  rootNo = await mkdtemp(path.join(tmpdir(), "muninn-e2e-case-limit-no-"));
+  for (const [rel, text] of Object.entries(FILES)) for (const dir of [root, rootNo]) await writeFile(path.join(dir, rel), text, "utf8");
+  await writeFile(path.join(rootNo, ".wiki-reader.json"), '{"language": "no"}', "utf8");
   server = spawn("bun", ["run", "src/index.ts"], {
     cwd: REPO_ROOT,
-    env: { ...process.env, ...e2eEnv(), DASHBOARD_PORT: String(PORT), DASHBOARD_HOST: "127.0.0.1", SCHEDULER_ENABLED: "false", WIKI_EXTRA: `${WIKI}=${root}` },
+    env: { ...process.env, ...e2eEnv(), DASHBOARD_PORT: String(PORT), DASHBOARD_HOST: "127.0.0.1", SCHEDULER_ENABLED: "false", WIKI_EXTRA: `${WIKI}=${root},${WIKI_NO}=${rootNo}` },
     stdio: "ignore",
   });
   const deadline = Date.now() + 30_000;
@@ -99,14 +110,14 @@ test.beforeAll(async ({}, info) => {
 
 test.afterAll(async () => {
   server?.kill("SIGTERM");
-  if (root) await rm(root, { recursive: true, force: true });
+  for (const dir of [root, rootNo]) if (dir) await rm(dir, { recursive: true, force: true });
 });
 
 const picture = (p: Page) => p.locator(".wiki-article .cbl");
-async function open(p: Page, rel: string, width = 1440, focus = false): Promise<Locator> {
-  await p.setViewportSize({ width, height: 1000 });
-  await p.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(rel)}`);
-  await expect(p.locator(".wiki-article .caseboard")).toBeVisible();
+async function open(p: Page, rel: string, width = 1440, focus = false, { wiki = WIKI, height = 1000 } = {}): Promise<Locator> {
+  await p.setViewportSize({ width, height });
+  await p.goto(`${BASE}/wiki?wiki=${wiki}&relPath=${encodeURIComponent(rel)}`);
+  await expect(p.locator(".wiki-article .caseboard").first()).toBeVisible();
   if (focus) {
     await p.locator("body").press("f");
     await expect(p.locator("#wikiFocusExit")).toBeVisible();
@@ -412,6 +423,104 @@ for (const width of [360, 430, 900, 1440]) {
   });
 }
 
+/** Where the page is scrolled in the reader and in an exported file, and where the picture stands in the window. */
+const placeOf = (el: Element) => {
+  const pane = document.querySelector("#articleWrap") ?? document.scrollingElement!;
+  return { top: Math.round(el.querySelector(".cbl-marks")!.getBoundingClientRect().top * 10) / 10, scrolled: pane.scrollTop, left: Math.round(pane.scrollHeight - pane.clientHeight - pane.scrollTop) };
+};
+/** With the page scrolled to its end: every stop by key, and the handle dragged from one end to the other. */
+async function staysAtTheEnd(p: Page, b: Locator, name: string): Promise<void> {
+  const toEnd = () => b.evaluate(() => (document.querySelector("#articleWrap") ?? document.scrollingElement!).scrollTo({ top: 1e6, behavior: "instant" }));
+  const margin = () => b.evaluate((el) => getComputedStyle(el.closest(".caseboard")!).marginBottom);
+  const range = b.locator(".cbl-range");
+  await range.press("Home");
+  const before = await margin();
+  await toEnd();
+  const start = await b.evaluate(placeOf);
+  expect(start.left, name).toBeLessThanOrEqual(1);
+  expect(start.scrolled, name).toBeGreaterThan(200);
+  expect(start.top, `${name}: the picture is in the window`).toBeGreaterThan(0);
+  const tops = (await sweep(b, placeOf)).map((at) => at.top);
+  expect(tops.length, name).toBeGreaterThan(20);
+  expect([...new Set(tops)], `${name}, by key`).toEqual([start.top]);
+  // The room is for the window only: paper has none.
+  expect(await margin(), name).not.toBe(before);
+  await p.emulateMedia({ media: "print" });
+  expect(await margin(), `${name}, in print`).toBe(before);
+  await p.emulateMedia({ media: "screen" });
+  // The list grows into its room again.
+  await range.press("Home");
+  expect(await margin(), name).toBe(before);
+
+  await toEnd();
+  const plot = (await b.locator(".cbl-marks").boundingBox())!;
+  const from = { x: plot.x + 6, y: (await middle(b.locator(".cbl-grip"))).y };
+  const seen = [(await b.evaluate(placeOf)).top];
+  await p.mouse.move(from.x, from.y);
+  await p.mouse.down();
+  for (let i = 1; i <= 20; i++) {
+    await p.mouse.move(from.x + ((plot.x + plot.width - from.x) * i) / 20, from.y);
+    seen.push((await b.evaluate(placeOf)).top);
+  }
+  await p.mouse.up();
+  await expect(b.locator(".cbl-over"), name).toBeHidden();
+  expect([...new Set(seen)], `${name}, by the handle`).toEqual([start.top]);
+}
+for (const width of [390, 1440]) {
+  test(`${width} px: in a page scrolled to its end the picture stands still in the window`, async ({ page: p }) => {
+    const b = await open(p, "loans.mdx", width, width === 390, { height: width === 390 ? 1750 : 1150 });
+    await staysAtTheEnd(p, b, "reader");
+  });
+}
+test("with a screenful of text under the board, the board keeps its distance to it at every stop", async ({ page: p }) => {
+  const b = await open(p, "below.mdx");
+  const gap = (el: Element) => {
+    const board = el.closest(".caseboard")!;
+    const shown = (sel: string) => [...board.querySelectorAll(sel)].filter((n) => n.getClientRects().length > 0);
+    const ends = [el, shown(".cb-row").at(-1)!, board].map((n) => n.getBoundingClientRect().bottom);
+    const next = board.nextElementSibling!.getBoundingClientRect().top;
+    return [shown(".cb-row")[0]!.getBoundingClientRect().top - ends[0]!, next - ends[1]!, next - ends[2]!].map(Math.round).join();
+  };
+  const before = await b.evaluate(gap);
+  for (const block of ["start", "center", "end"] as const) {
+    await b.evaluate((el, block) => el.scrollIntoView({ block }), block);
+    expect([...new Set(await sweep(b, gap))], block).toEqual([before]);
+  }
+});
+
+for (const width of [390, 768, 1440]) {
+  test(`${width} px: two numbers or more stand under every axis, apart and inside the board, in both languages`, async ({ page: p }) => {
+    const read: Record<string, string[][]> = {};
+    for (const wiki of [WIKI, WIKI_NO]) {
+      await open(p, "axis.mdx", width, width === 390, { wiki });
+      const boards = p.locator(".wiki-article .cbl");
+      await expect(boards).toHaveCount(4);
+      const drawn = await boards.evaluateAll((els) =>
+        els.map((el) => {
+          const box = el.getBoundingClientRect();
+          const plot = el.querySelector(".cbl-marks")!.getBoundingClientRect();
+          return [...el.querySelectorAll(".cbl-axis span")].map((s, i, all) => {
+            const r = s.getBoundingClientRect();
+            const next = all[i + 1]?.getBoundingClientRect().left ?? Infinity;
+            // A number with room for it stands over its own place.
+            const place = plot.left + (plot.width * parseFloat(getComputedStyle(s).getPropertyValue("--x"))) / 100;
+            const off = Math.abs((r.left + r.right) / 2 - place) > 1 && r.left > box.left + 1 && r.right < box.right - 1;
+            return { text: s.textContent!, bad: [r.left < box.left - 0.5 && "left", r.right > box.right + 0.5 && "right", next - r.right < 4 && "touches", off && "off its place"].filter(Boolean) };
+          });
+        }),
+      );
+      for (const i of [0, 1, 2, 3]) await boards.nth(i).screenshot({ path: test.info().outputPath(`axis-${wiki}-${i}-${width}.png`) });
+      expect(drawn.flat().filter((d) => d.bad.length)).toEqual([]);
+      read[wiki] = drawn.map((d) => d.map((s) => s.text.replace(/\u00a0/g, " ")));
+    }
+    const days = ["0", "10", "20", "30", "40"];
+    expect(read).toEqual({
+      [WIKI]: [["0", "41.234567"], ["0", "450,000,000"], ["-999,999,999.123456", "-999,999,998.654321"], days],
+      [WIKI_NO]: [["0", "41,234567"], ["0", "450 000 000"], ["-999 999 999,123456", "-999 999 998,654321"], days],
+    });
+  });
+}
+
 /** Which marks are drawn with a ring in the line's own colour, beside the marks whose number is over the line. */
 const rings = (box: Element) => {
   const line = getComputedStyle(box.querySelector(".cbl-line")!).backgroundColor;
@@ -614,6 +723,8 @@ test("the exported file works opened from disk", async ({ browser }) => {
   for (const way of Object.keys(LOST)) await letGo(p, b, way);
   await b.locator(".cbl-range").press("Home");
   await ctrlClick(p, b);
+  await p.setViewportSize({ width: 1280, height: 1600 });
+  await staysAtTheEnd(p, b, "exported file");
   expect(errors).toEqual([]);
   await p.close();
 });
