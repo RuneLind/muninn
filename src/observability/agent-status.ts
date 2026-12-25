@@ -562,8 +562,9 @@ class AgentStatusTracker {
    *  Only the kinds that populated the waterfall before the AgentRun registry
    *  existed are eligible — background kinds (extractor/research/gardener_drain/
    *  capture/profile) live only in getAll()/subscribeAll(). Without this filter
-   *  the post-turn extractors would hijack the primary slot on every chat turn,
-   *  masking the completed chat card and cancelling its auto-dismiss. */
+   *  the post-turn extractors would take the finished chat run's place on the
+   *  main dashboard, where it stays with its tokens and its trace. On /chat the
+   *  viewer filter alone keeps them out: an extractor's run has no owner. */
   private primaryRequest(viewer?: string): RequestProgress | null {
     let primary: RequestProgress | null = null;
     for (const req of this.requests.values()) {

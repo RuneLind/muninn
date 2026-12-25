@@ -578,8 +578,7 @@ const CHAT_SCRIPT = `
     // Set global waterfall suppression flag for this bot
     var bot = bots.find(function(b) { return b.name === name; });
     window._suppressWaterfall = bot && bot.showWaterfall === false;
-    // Dismiss any visible waterfall when switching to a no-waterfall bot
-    if (window._suppressWaterfall) closeStrip();
+    drawStrip();
     document.querySelectorAll('.bot-pill').forEach(function(p) {
       p.classList.toggle('active', p.dataset.bot === name);
     });
@@ -940,6 +939,9 @@ const CHAT_SCRIPT = `
         var conv = event.conversations[i];
         conversations[conv.id] = conv;
         socketCopies.add(conv);
+        Object.values(conv.threadStatus || {}).forEach(function(turns) {
+          Object.keys(turns).forEach(function(turn) { stripTurn(turn, false); });
+        });
       }
       // After snapshot, resolve conversation if bot is selected
       if (selectedBot) await resolveConversation();
@@ -967,7 +969,7 @@ const CHAT_SCRIPT = `
         noteLiveMessage(conv, event.message);
         if (event.message.sender === 'bot') {
           setTurnText(conv, event.message.threadId, event.message.turnId, '');
-          endStrip(event.message.turnId);
+          stripTurn(event.message.turnId, true);
         }
         // A thread read can have drawn it already.
         var fromRead = messageNode(event.message.id);
@@ -978,7 +980,9 @@ const CHAT_SCRIPT = `
           // Only append if the message belongs to the active thread
           var msgThread = event.message.threadId || null;
           if (!activeThreadId || msgThread === activeThreadId) {
-            if (event.message.sender === 'bot') endTurnView(event.message.turnId || '');
+            if (event.message.sender === 'bot') {
+              endTurnView(event.message.turnId || '');
+            }
             if (!fromRead) appendMessage(event.message, conv.type, true);
             // A wiki answer: Continue's turn and any chip come from the read.
             if (event.message.sender === 'bot' && isWikiThread(activeThreadId)) refreshWikiTurns(activeThreadId);
@@ -1015,10 +1019,10 @@ const CHAT_SCRIPT = `
     if (event.type === 'text_delta') {
       var written = conversations[event.conversationId];
       if (written) setTurnText(written, event.threadId, event.turnId, (turnTexts(event.conversationId, event.threadId)[event.turnId || ''] || '') + event.delta);
+      stripTurn(event.turnId, false);
       if (event.conversationId !== activeConvId) return;
       var deltaThread = event.threadId || null;
       if (activeThreadId && deltaThread !== activeThreadId) return;
-      closeStripForText(event.turnId);
       showStreamingText(turnTexts(activeConvId, deltaThread)[event.turnId || ''], event.turnId, true);
       return;
     }
@@ -1152,10 +1156,8 @@ const CHAT_SCRIPT = `
         var question = event.questionUnstored && conv.messages.find(function(m) { return m.id === event.turnId; });
         if (question) question.unstored = true;
         setTurnStatus(conv, statusThread, event.turnId, event.status);
-        if (!event.status) {
-          setTurnText(conv, statusThread, event.turnId, '');
-          endStrip(event.turnId);
-        }
+        if (!event.status) setTurnText(conv, statusThread, event.turnId, '');
+        stripTurn(event.turnId, !event.status);
         if (event.conversationId === activeConvId && (!activeThreadId || statusThread === activeThreadId)) {
           if (!event.status) endTurnView(event.turnId || '');
           showThreadStatus(threadStatusOf(activeConvId, statusThread));
@@ -1700,7 +1702,7 @@ const CHAT_SCRIPT = `
     if (!opening) {
       // A turn can have ended while the connection was down: a question in the read whose turn does not run.
       var now = runningTurns(activeConvId, threadId);
-      msgs.forEach(function(m) { if (m.sender === 'user' && !(m.id in now)) endStrip(m.id); });
+      msgs.forEach(function(m) { if (m.sender === 'user' && !(m.id in now)) stripTurn(m.id, true); });
       keepPlace(draw);
       followCatchUp(threadId, missed.length, turns);
       return;
@@ -2069,13 +2071,10 @@ const CHAT_SCRIPT = `
   }
 
   function scrollToBottom() {
-    chatMessages.style.paddingBottom = '';  // fitRoom's room
     chatMessages.scrollTop = chatMessages.scrollHeight;
   }
 
   function listAtEnd() {
-    // In fitRoom's room is one who has scrolled up, until they scroll on down in it.
-    if (chatMessages.style.paddingBottom && chatMessages.scrollTop < roomAt + 1) return false;
     return chatMessages.scrollHeight - chatMessages.scrollTop - chatMessages.clientHeight < 40;
   }
 
@@ -2087,17 +2086,13 @@ const CHAT_SCRIPT = `
     var was = chatMessages.scrollTop;
     var height = chatMessages.scrollHeight;
     var atEnd = listAtEnd();
-    var room = chatMessages.style.paddingBottom;
     var top = chatMessages.getBoundingClientRect().top;
     var line = Array.from(chatMessages.children).find(function(n) { return n.dataset.msgId && n.getBoundingClientRect().bottom > top; });
     var lineAt = line && line.getBoundingClientRect().top;
     change();
     if (atEnd && calm !== 'still' && !(calm && chatMessages.scrollHeight === height)) scrollToBottom();
-    else {
-      var to = line ? chatMessages.scrollTop + line.getBoundingClientRect().top - lineAt : was;
-      if (room) fitRoom(atEnd ? to - 2 : to);  // one at the end stays below roomAt
-      chatMessages.scrollTop = to;
-    }
+    else if (line) chatMessages.scrollTop += line.getBoundingClientRect().top - lineAt;
+    else chatMessages.scrollTop = was;
   }
 
   // ── Knowledge link functions (from knowledge-links.ts) ──

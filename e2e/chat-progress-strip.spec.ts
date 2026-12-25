@@ -18,7 +18,7 @@ const OTHER = "thread-2";
 const T0 = 1_700_000_000_000;
 const WORDS = "Some words to fill a line. ".repeat(12);
 
-type Row = { id: string; sender: string; text: string; timestamp: number; threadId: string; turnId?: string };
+type Row = { id: string; sender: string; text: string; timestamp: number; threadId: string; turnId?: string; sourceCheck?: object };
 const row = (id: string, sender: string, text: string, timestamp: number, turnId?: string, threadId = THREAD): Row => ({ id, sender, text, timestamp, threadId, turnId });
 const history = (n: number) => Array.from({ length: n }, (_, i) => row(`row-${i}`, i % 2 ? "bot" : "user", `Row ${i}. ${WORDS}`, T0 - 1000 * (n - i)));
 
@@ -31,9 +31,15 @@ interface Chat {
   event: (e: object) => void;
   ask: (id: string, at: number) => Promise<void>;
   answer: (turnId: string, at: number, text?: string) => void;
+  /** What the server says on the socket when a turn's tool begins. */
+  tool: (turnId: string, more?: object) => void;
   cut: () => Promise<void>;
-  /** The thread's running turns, as the server tells them after a gap. */
+  /** The thread's running turns and what they have written, as the server tells them after a gap. */
   running: Record<string, string>;
+  texts: Record<string, string>;
+  /** Until this, a read of messages waits. */
+  read: Promise<void>;
+  reads: number;
 }
 
 /** Run `n` answers question `qn`. */
@@ -63,11 +69,11 @@ async function fakeSteps(page: Page): Promise<Steps> {
   };
 }
 
-async function openChat(page: Page, rows: Row[], showWaterfall = true): Promise<Chat> {
+async function openChat(page: Page, rows: Row[], bot: object = {}): Promise<Chat> {
   const steps = await fakeSteps(page);
   let socket: WebSocketRoute | undefined;
   const chat: Chat = {
-    rows, steps, running: {},
+    rows, steps, running: {}, texts: {}, read: Promise.resolve(), reads: 0,
     event: (e) => socket!.send(JSON.stringify({ conversationId: CONV, threadId: THREAD, ...e })),
     ask: async (id, at) => {
       const text = `Question ${id}`;
@@ -81,16 +87,25 @@ async function openChat(page: Page, rows: Row[], showWaterfall = true): Promise<
       rows.push(said);
       chat.event({ type: "message", message: said });
     },
+    tool: (turnId, more = {}) => {
+      chat.event({ type: "stream_clear", turnId, ...more });
+      chat.event({ type: "tool_status", text: "Searching", turnId, ...more });
+      chat.event({ type: "status", status: "Searching", turnId, ...more });
+    },
     cut: () => socket!.close({ code: 1012 }),
   };
-  await page.route("**/chat/bots", (r) => r.fulfill({ json: { bots: [{ name: BOT, showWaterfall }, { name: "stripless", showWaterfall: false }], connectors: [] } }));
+  await page.route("**/chat/bots", (r) => r.fulfill({ json: { bots: [{ name: BOT, showWaterfall: true, ...bot }, { name: "stripless", showWaterfall: false }], connectors: [] } }));
   await page.route("**/api/users*", (r) => r.fulfill({ json: { users: [USER] } }));
   await page.route("**/chat/bot-preferences/**", (r) => r.fulfill({ json: { userId: null } }));
   await page.route(`**/chat/threads/${USER.userId}/${BOT}`, (r) => r.fulfill({ json: { threads: [{ id: THREAD, name: "main", kind: "chat", messageCount: rows.length }, { id: OTHER, name: "other", kind: "chat", messageCount: 0 }] } }));
-  await page.route(`**/chat/conversations/${CONV}/messages*`, (r) => r.fulfill({ json: { messages: rows.filter((m) => m.threadId === new URL(r.request().url()).searchParams.get("thread")) } }));
+  await page.route(`**/chat/conversations/${CONV}/messages*`, async (r) => {
+    chat.reads++;
+    await chat.read;
+    await r.fulfill({ json: { messages: rows.filter((m) => m.threadId === new URL(r.request().url()).searchParams.get("thread")) } });
+  });
   await page.routeWebSocket("**/chat/ws", (ws) => {
     socket = ws;
-    ws.send(JSON.stringify({ type: "snapshot", conversations: [{ id: CONV, type: "web", botName: BOT, userId: USER.userId, username: USER.username, messages: [], threadStatus: { [THREAD]: chat.running }, turnText: {} }] }));
+    ws.send(JSON.stringify({ type: "snapshot", conversations: [{ id: CONV, type: "web", botName: BOT, userId: USER.userId, username: USER.username, messages: [], threadStatus: { [THREAD]: chat.running }, turnText: { [THREAD]: chat.texts } }] }));
   });
   await page.addInitScript((bot) => localStorage.setItem("muninn-selected-bot", bot), BOT);
   await page.goto("/chat");
@@ -113,15 +128,8 @@ const fromEnd = (page: Page) => page.locator("#chatMessages").evaluate((el) => e
 /** In the list: the site's header can take one row more while a run goes on, and the list starts lower then. */
 const topOf = (page: Page, text: string) => page.locator("#chatMessages .msg", { hasText: text }).evaluate((el) => el.getBoundingClientRect().top - el.parentElement!.getBoundingClientRect().top);
 const stripHeight = (page: Page) => strip(page).evaluate((el) => el.getBoundingClientRect().height);
-/** The empty room under the last message. */
-const room = (page: Page) => page.locator("#chatMessages").evaluate((el) => parseFloat(getComputedStyle(el).paddingBottom));
-/** A line comes under an answer far up in the list. */
-async function noteAbove(chat: Chat, page: Page): Promise<void> {
-  const height = () => page.locator("#chatMessages .msg", { hasText: "Row 1." }).evaluate((el) => el.getBoundingClientRect().height);
-  const before = await height();
-  chat.event({ type: "source_check", messageId: "row-1", state: "failed" });
-  await expect.poll(height).toBeGreaterThan(before);
-}
+/** What the list holds under its last message. */
+const under = (page: Page) => page.locator("#chatMessages").evaluate((el) => el.scrollHeight - el.scrollTop - (el.lastElementChild!.getBoundingClientRect().bottom - el.getBoundingClientRect().top));
 const scrollUp = (page: Page, px: number) => page.locator("#chatMessages").evaluate((el, d) => { el.scrollTop = el.scrollHeight - el.clientHeight - d; }, px);
 /** Two painted frames, and what a transition of the old kind would still have to move. */
 const settle = (page: Page) => page.waitForTimeout(450);
@@ -189,11 +197,10 @@ for (const [size, use] of Object.entries({
     expect(await fromEnd(page)).toBeLessThan(1);
   });
 
-  // 45 px from the end the strip's room is more than what is left below.
-  for (const up of [900, 45]) test(`a reader who has scrolled ${up} px up keeps their line when the strip comes, grows and goes`, async ({ page }) => {
+  test("a reader who has scrolled up keeps their line when the strip comes, grows and goes", async ({ page }) => {
     const chat = await openChat(page, history(20));
     await chat.steps(run(1, 1));
-    await page.locator("#chatMessages").evaluate((el, d) => { el.scrollTop = el.scrollHeight - el.clientHeight - d; }, up);
+    await scrollUp(page, 900);
     const before = await topOf(page, "Row 17.");
     for (const step of [run(1, 5), done(1, 5), run(2, 0)]) {
       await chat.steps(step);
@@ -201,20 +208,26 @@ for (const [size, use] of Object.entries({
       expect(Math.abs(await topOf(page, "Row 17.") - before)).toBeLessThan(1);
       expect(await covered(page)).toEqual([]);
     }
-    // The room that kept the line is not there longer than the line needs it.
-    const room = () => page.locator("#chatMessages").evaluate((el) => el.scrollHeight - el.scrollTop - (el.lastElementChild!.getBoundingClientRect().bottom - el.getBoundingClientRect().top));
-    expect(await room()).toBeLessThan(20);
   });
 
-  test("the empty room that kept a reader's line goes when the next message comes", async ({ page }) => {
+  test("a reader nearer the end than the strip is high comes to the end when it goes: the text slides once, and nothing is hidden", async ({ page }) => {
     const chat = await openChat(page, history(20));
+    const plain = await under(page);
     await chat.steps(run(1, 5));
-    await page.locator("#chatMessages").evaluate((el) => { el.scrollTop = el.scrollHeight - el.clientHeight - 45; });
+    await scrollUp(page, 45);
+    const [before, height] = [await topOf(page, "Row 17."), await stripHeight(page)];
     await chat.steps(done(1, 5));
-    const padding = () => page.locator("#chatMessages").evaluate((el) => parseFloat(getComputedStyle(el).paddingBottom));
-    expect(await padding()).toBeGreaterThan(20);
-    await chat.ask("q2", T0 + 200_000);
-    expect(await padding()).toBe(0);
+    const slid = await topOf(page, "Row 17.") - before;
+    expect(slid).toBeGreaterThan(20);
+    // The site's header can give back a row too.
+    expect(slid).toBeLessThan(height + 25);
+    // Now they are at the end, and stay there.
+    for (const step of [run(2, 0), run(2, 5), done(2, 5)]) {
+      expect(await fromEnd(page)).toBeLessThan(1);
+      expect(Math.abs(await under(page) - plain)).toBeLessThan(1);
+      await chat.steps(step);
+    }
+    expect(await topOf(page, "Row 17.") - before).toBe(slid);
   });
 
   test("a frame that leaves the strip as high as it was does not move the list", async ({ page }) => {
@@ -373,124 +386,75 @@ test("the strip goes with its run, the same finished run never brings it back, a
 });
 
 /** The site's header has a row more while a run goes on, from the second one after a page load. */
-test("a scrolled-up reader keeps their line through run after run, also where the site's header changes height with them", async ({ page }) => {
+test("three runs one after another, the reader far up: their line stays put to the pixel, also where the site's header changes height", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const chat = await openChat(page, history(20));
   const header = () => page.locator("header").first().evaluate((el) => el.getBoundingClientRect().height);
   await chat.steps(done(1, 1));
   const low = await header();
-  await chat.steps(run(2, 9));
-  await scrollUp(page, 45);
-  const before = await topOf(page, "Row 17.");
+  await scrollUp(page, 900);
+  const before = await topOf(page, "Row 13.");
   for (const n of [2, 3, 4]) {
     for (const step of [run(n, 0), run(n, 9), done(n, 9)]) {
       await chat.steps(step);
       if (!("completed" in step)) expect(await header()).toBeGreaterThan(low + 5);
-      expect(Math.abs(await topOf(page, "Row 17.") - before)).toBeLessThan(1);
+      expect(await topOf(page, "Row 13.")).toBe(before);
     }
     expect(await header()).toBe(low);
   }
 });
 
-for (const [name, frame, type] of [
-  ["the end of a run", done(2, 9), "request_progress"],
-  ["the phase alone", { phase: "idle" }, "agent_status"],
+for (const [name, frame, back, type] of [
+  ["the end of a run", done(2, 9), run(2, 9), "request_progress"],
+  ["the phase alone", { phase: "idle" }, { phase: "a phase with a name so long that the header needs one more row" }, "agent_status"],
 ] as const) test(`${name} changes the header's height with the strip closed: the reader's line, and the end, stay`, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const chat = await openChat(page, history(20));
-  const list = page.locator("#chatMessages");
-  const height = () => list.evaluate((el) => el.clientHeight);
+  const height = () => page.locator("#chatMessages").evaluate((el) => el.clientHeight);
   await chat.steps(done(1, 1));
   await chat.steps(run(2, 9));
-  await scrollUp(page, 45);
-  const before = await topOf(page, "Row 17.");
+  await scrollUp(page, 900);
+  const before = await topOf(page, "Row 13.");
   await page.locator(".rp-dismiss").click();
   const small = await height();
   await chat.steps(frame, type);
   expect(await height()).toBeGreaterThan(small + 5);
-  expect(Math.abs(await topOf(page, "Row 17.") - before)).toBeLessThan(1);
+  expect(await topOf(page, "Row 13.")).toBe(before);
   // One at the end, when the header grows again.
-  await list.evaluate((el) => { el.style.paddingBottom = ""; el.scrollTop = el.scrollHeight; });
-  await chat.steps(run(2, 9));
+  await scrollUp(page, 0);
+  await chat.steps(back, type);
   expect(await height()).toBe(small);
   expect(await fromEnd(page)).toBeLessThan(1);
 });
 
-test("the empty room goes out of sight with the reader's own scrolling, and never comes back: the end is the last message", async ({ page }) => {
-  const chat = await openChat(page, history(20));
-  const list = page.locator("#chatMessages");
+test("a reader 45 px from the end closes the strip with ×, opens a source page beside the answer and closes it: at the end or on their line each time, and no blank under the last message", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const rows = history(20);
+  const around = { before: "", sentence: "The words.", after: "" };
+  Object.assign(rows[19]!, {
+    text: `<p>Row 19. ${WORDS}<span class="src-slot"></span></p>`,
+    sourceCheck: { state: "done", marks: [{ mark: "full", no: 1 }], claims: [{ text: "A claim.", place: { wiki: "w", relPath: "a.md", title: "A page", heading: "", around, missing: [] } }] },
+  });
+  await page.route("**/wiki?*", (r) => r.fulfill({ contentType: "text/html", body: "<p>The words.</p>" }));
+  const chat = await openChat(page, rows, { answerSources: true });
+  const mark = page.locator("#chatMessages .src-slot[data-sign]");
+  await expect(mark).toHaveCount(1);
+  const plain = await under(page);
   await chat.steps(run(1, 5));
   await scrollUp(page, 45);
-  await chat.steps(done(1, 5));
-  expect(await room(page)).toBeGreaterThan(80);
-  const before = await topOf(page, "Row 17.");
-  // Up a little: the text moves as far as the wheel, and the room no further than the last message needs.
-  await list.hover();
-  await page.mouse.wheel(0, -30);
-  await expect.poll(async () => Math.round(await topOf(page, "Row 17.") - before)).toBe(30);
-  await page.mouse.wheel(0, -400);
-  await expect.poll(() => room(page)).toBe(0);
-  await page.mouse.wheel(0, 2000);
-  await expect.poll(() => fromEnd(page)).toBeLessThan(1);
-  expect(await room(page)).toBe(0);
-  await chat.steps(run(2, 3));
-  expect(await fromEnd(page)).toBeLessThan(1);
-  expect(await room(page)).toBe(0);
-});
-
-test("one who sees the empty room and scrolls down is at the end: no line jumps, and the next strip stands under the last message", async ({ page }) => {
-  const chat = await openChat(page, history(20));
-  const list = page.locator("#chatMessages");
-  await chat.steps(run(1, 5));
-  await scrollUp(page, 45);
-  await chat.steps(done(1, 5));
-  const before = await topOf(page, "Row 17.");
-  await list.hover();
-  await page.mouse.wheel(0, 300);
-  await settle(page);
-  expect(Math.abs(await topOf(page, "Row 17.") - before)).toBeLessThan(2.5);  // what the list has left to scroll
-  // Also after a change higher up, which keeps the lines that are read where they are.
-  await noteAbove(chat, page);
-  await chat.steps(run(2, 3));
-  expect(await room(page)).toBe(0);
-  expect(await fromEnd(page)).toBeLessThan(1);
-});
-
-test("a change above a reader who sees the empty room does not make them one at the end", async ({ page }) => {
-  const chat = await openChat(page, history(20));
-  await chat.steps(run(1, 5));
-  await scrollUp(page, 45);
-  await chat.steps(done(1, 5));
-  const before = await topOf(page, "Row 17.");
-  await noteAbove(chat, page);
-  for (const step of [run(2, 6), done(2, 6)]) {
-    await chat.steps(step);
-    expect(Math.abs(await topOf(page, "Row 17.") - before)).toBeLessThan(1);
+  const presses: [string, () => Promise<void>][] = [
+    ["×", () => page.locator(".rp-dismiss").click()],
+    ["the page", async () => { await mark.click(); await page.getByRole("button", { name: "Show the place on the page" }).click(); await expect(page.locator(".src-over")).toBeVisible(); }],
+    ["back", async () => { await page.getByRole("button", { name: "All sources" }).click(); await expect(page.locator(".src-over")).toBeHidden(); }],
+  ];
+  for (const [name, press] of presses) {
+    const before = (await mark.boundingBox())!.y;
+    await press();
+    await settle(page);
+    const held = Math.abs((await mark.boundingBox())!.y - before) < 1, atEnd = await fromEnd(page) < 1;
+    expect([name, held || atEnd, Math.abs(await under(page) - plain) < 1]).toEqual([name, true, true]);
   }
-});
-
-test("a message missed in a gap comes into the empty room, and the reader keeps their line", async ({ page }) => {
-  const chat = await openChat(page, history(20));
-  await chat.steps(run(1, 5));
-  await scrollUp(page, 45);
-  await chat.steps(done(1, 5));
-  const [before, had] = [await topOf(page, "Row 17."), await room(page)];
-  chat.rows.push(row("late", "bot", "A late one.", T0 + 90_000));
-  await chat.cut();
-  await expect(page.locator(".msg-bot", { hasText: "A late one." })).toBeVisible({ timeout: 15_000 });
-  expect(Math.abs(await topOf(page, "Row 17.") - before)).toBeLessThan(1);
-  expect(await room(page)).toBeLessThan(had - 20);
-});
-
-test("the empty room does not go along to an empty thread", async ({ page }) => {
-  const chat = await openChat(page, history(20));
-  await chat.steps(run(1, 5));
-  await scrollUp(page, 45);
-  await chat.steps(done(1, 5));
-  expect(await room(page)).toBeGreaterThan(80);
-  await page.locator(".thread-item", { hasText: "other" }).click();
-  await expect(page.locator("#chatMessages .msg")).toHaveCount(0);
-  expect(await room(page)).toBe(0);
+  await expect(strip(page)).not.toHaveClass(/visible/);
 });
 
 test("an answer in one thread ends the strip of its own run, whichever thread is open", async ({ page }) => {
@@ -529,6 +493,8 @@ test("an answer that came while the connection was down leaves the strip of a ru
 test("a run of no question here (Telegram, Slack) ends with its own last frame, and no answer ends it", async ({ page }) => {
   const chat = await openChat(page, history(2));
   await chat.ask("q1", T0 + 59_000);
+  chat.event({ type: "message", message: row("reminder", "bot", "A reminder.", T0 + 60_000) });
+  await expect(page.locator(".msg-bot", { hasText: "A reminder." })).toBeVisible();
   await chat.steps(run(2, 1, { turnId: undefined }));
   chat.answer("q1", T0 + 130_000);
   await expect(page.locator(".msg-bot", { hasText: "Answer to q1" })).toBeVisible();
@@ -593,7 +559,7 @@ test("a gap in a thread where nothing runs leaves the strip of a run elsewhere",
   await expect(strip(page)).toBeVisible();
 });
 
-test("another user, or a bot without a strip: the one that is up goes", async ({ page }) => {
+test("another user: the strip that is up goes, and the next run has one", async ({ page }) => {
   const chat = await openChat(page, history(2));
   await chat.steps(run(1, 1));
   await page.evaluate(() => {
@@ -604,11 +570,59 @@ test("another user, or a bot without a strip: the one that is up goes", async ({
   await expect(strip(page)).not.toHaveClass(/visible/);
   await chat.steps(run(2, 1));
   await expect(strip(page)).toBeVisible();
-  await page.locator('.bot-pill[data-bot="stripless"]').click();
-  await expect(strip(page)).not.toHaveClass(/visible/);
 });
 
-test("text hides the strip until the run's next tool", async ({ page }) => {
+test("a bot without a strip: the one that is up goes, and is back with the bot that shows it", async ({ page }) => {
+  const chat = await openChat(page, history(2));
+  await chat.steps(run(1, 1));
+  await expect(strip(page)).toBeVisible();
+  await page.locator('.bot-pill[data-bot="stripless"]').click();
+  await expect(strip(page)).not.toHaveClass(/visible/);
+  await page.locator(`.bot-pill[data-bot="${BOT}"]`).click();
+  await expect(strip(page)).toBeVisible();
+  await chat.steps(run(1, 2));
+  await expect(strip(page)).toBeVisible();
+});
+
+test("a turn that ends without an answer leaves the strip of a run in another thread, also for its next frames", async ({ page }) => {
+  const chat = await openChat(page, history(2));
+  await chat.ask("q1", T0 + 59_000);
+  await chat.steps(run(2, 1));
+  chat.event({ type: "status", status: "", turnId: "q1" });
+  await expect(page.locator(".typing-indicator")).toHaveCount(0);
+  await expect(strip(page)).toBeVisible();
+  await chat.steps(run(2, 2));
+  await expect(strip(page)).toBeVisible();
+});
+
+for (const by of ["snapshot", "status"] as const) test(`a question that a late read told of as over: the next ${by} that says it runs brings its strip back`, async ({ page }) => {
+  const chat = await openChat(page, history(2));
+  let release!: () => void;
+  chat.read = new Promise((done) => { release = done; });
+  const reads = chat.reads;
+  await chat.cut();
+  await expect.poll(() => chat.reads, { timeout: 15_000 }).toBeGreaterThan(reads);
+  // The connection goes again, and question 1 is asked: the read holds it, and nothing has said that it runs.
+  if (by === "snapshot") chat.running = { q1: "Searching" };
+  await chat.cut();
+  chat.rows.push(row("q1", "user", "Question q1", T0 + 59_000));
+  await chat.steps(run(1, 1));
+  release();
+  await expect(page.locator(".msg-user", { hasText: "Question q1" })).toBeVisible();
+  await expect(strip(page)).not.toHaveClass(/visible/);
+  if (by === "status") {
+    // The connection is back, and so is what it missed.
+    chat.rows.push(row("late", "bot", "A late one.", T0 + 60_000));
+    await expect(page.locator(".msg-bot", { hasText: "A late one." })).toBeVisible({ timeout: 15_000 });
+    await expect(strip(page)).not.toHaveClass(/visible/);
+    chat.event({ type: "status", status: "Searching", turnId: "q1" });
+  }
+  await expect(strip(page)).toBeVisible({ timeout: 15_000 });
+  await chat.steps(run(1, 2));
+  await expect(strip(page)).toBeVisible();
+});
+
+for (const first of ["the socket", "the steps"]) test(`text hides the strip until the run's next tool, with ${first} first`, async ({ page }) => {
   const chat = await openChat(page, history(2));
   await chat.ask("q1", T0 + 59_000);
   await chat.steps(run(1, 1));
@@ -616,12 +630,68 @@ test("text hides the strip until the run's next tool", async ({ page }) => {
   await expect(strip(page)).not.toHaveClass(/visible/);
   await chat.steps(run(1, 1, { inputTokens: 10 }));
   await expect(strip(page)).not.toHaveClass(/visible/);
-  await chat.steps(run(1, 2));
-  await expect(strip(page)).toBeVisible();
-  chat.event({ type: "text_delta", delta: " Here it is.", turnId: "q1" });
+  if (first === "the steps") await chat.steps(run(1, 2));
+  chat.tool("q1");
+  if (first === "the socket") await chat.steps(run(1, 2));
+  await expect(strip(page).locator('[data-rp-tool="1"]')).toBeVisible();
+  chat.event({ type: "text_delta", delta: "Here it is.", turnId: "q1" });
   await expect(strip(page)).not.toHaveClass(/visible/);
   await chat.steps(run(2, 0));
   await expect(strip(page)).toBeVisible();
+});
+
+test("two questions run and the older begins to write: its next frames do not open the strip over its text", async ({ page }) => {
+  const chat = await openChat(page, history(2));
+  await chat.ask("q1", T0 + 59_000);
+  await chat.steps(run(1, 1));
+  await chat.ask("q2", T0 + 119_000);
+  await chat.steps(run(2, 1));
+  chat.event({ type: "text_delta", delta: "Let me look.", turnId: "q1" });
+  await expect(page.locator(".msg-streaming")).toBeVisible();
+  await expect(strip(page)).toBeVisible();
+  await chat.steps(run(1, 1));
+  await expect(strip(page)).not.toHaveClass(/visible/);
+  chat.tool("q1");
+  await chat.steps(run(1, 2));
+  await expect(strip(page)).toBeVisible();
+});
+
+test("text that comes before the page has heard of its run: the first frame does not open the strip", async ({ page }) => {
+  const chat = await openChat(page, history(2));
+  await chat.ask("q1", T0 + 59_000);
+  chat.event({ type: "text_delta", delta: "Let me look.", turnId: "q1" });
+  await expect(page.locator(".msg-streaming")).toBeVisible();
+  await chat.steps(run(1, 0));
+  await expect(strip(page)).not.toHaveClass(/visible/);
+  chat.tool("q1");
+  await chat.steps(run(1, 1));
+  await expect(strip(page)).toBeVisible();
+});
+
+test("a run that writes in another thread has no strip either, until its next tool", async ({ page }) => {
+  const chat = await openChat(page, history(2));
+  await chat.steps(run(2, 1));
+  chat.event({ type: "text_delta", delta: "Let me look.", turnId: "q2", threadId: OTHER });
+  await expect(strip(page)).not.toHaveClass(/visible/);
+  chat.tool("q2", { threadId: OTHER });
+  await chat.steps(run(2, 2));
+  await expect(strip(page)).toBeVisible();
+});
+
+test("text that began, and a tool that followed it, while the connection was down", async ({ page }) => {
+  const chat = await openChat(page, history(2));
+  await chat.ask("q1", T0 + 59_000);
+  await chat.steps(run(1, 1));
+  chat.running = { q1: "Writing response..." };
+  chat.texts = { q1: "Let me look." };
+  await chat.cut();
+  await expect(page.locator(".msg-streaming")).toBeVisible({ timeout: 15_000 });
+  await expect(strip(page)).not.toHaveClass(/visible/);
+  chat.running = { q1: "Searching" };
+  chat.texts = {};
+  await chat.cut();
+  await chat.steps(run(1, 2));
+  await expect(strip(page)).toBeVisible({ timeout: 15_000 });
 });
 
 test("the strip's × holds for the run, and the next run shows it", async ({ page }) => {
@@ -643,7 +713,7 @@ test("the strip's × holds for the run, and the next run shows it", async ({ pag
 });
 
 test("a bot with showWaterfall false has no strip", async ({ page }) => {
-  const chat = await openChat(page, history(2), false);
+  const chat = await openChat(page, history(2), { showWaterfall: false });
   await chat.steps(run(1, 3));
   await expect(page.locator("#agentPhase")).toContainText("canary-model-9");
   await expect(strip(page)).not.toHaveClass(/visible/);
