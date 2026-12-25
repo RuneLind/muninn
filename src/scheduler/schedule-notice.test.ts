@@ -42,12 +42,13 @@ describe("a new schedule", () => {
   });
 
   test("says that it will not run where the scheduler does not read", () => {
-    expect(saved({ platform: "web", timezone: "Asia/Tokyo" })).toBe("Schedule saved: «Ferns», every day at 08:00. It will not run: only schedules made on Telegram do, and asking for the same one there does not move it. Instruction: «Two cups».");
+    expect(saved({ platform: "web", timezone: "Asia/Tokyo" })).toBe("Schedule saved: «Ferns», every day at 08:00. It will not run: only schedules made on Telegram do. Instruction: «Two cups».");
   });
 
-  test("says that schedules are switched off where no scheduler runs, whatever the platform", () => {
-    for (const platform of ["telegram", "web", "slack_dm"] as const) {
-      expect(saved({ platform, prompt: null }, false, false)).toBe("Schedule saved: «Ferns», every day at 08:00. It will not run: schedules are switched off here.");
+  test("where no scheduler runs, says so of a row another process can run, and no more than that", () => {
+    expect(saved({ prompt: null }, false, false)).toBe("Schedule saved: «Ferns», every day at 08:00. Schedules are switched off here.");
+    for (const platform of ["web", "slack_dm"] as const) {
+      expect(saved({ platform, prompt: null }, false, false)).toBe("Schedule saved: «Ferns», every day at 08:00. It will not run: only schedules made on Telegram do.");
     }
   });
 
@@ -75,7 +76,7 @@ describe("a changed schedule", () => {
   test("a changed instruction alone gives the schedule as it is", () => {
     expect(changed({}, { prompt: "One cup" })).toBe("Schedule changed: «Ferns», still every day at 08:00. Next run: Sat 26 Dec at 08:00. New instruction: «One cup».");
     expect(changed({}, { prompt: null })).toBe("Schedule changed: «Ferns», still every day at 08:00. Next run: Sat 26 Dec at 08:00. Its instruction was removed.");
-    expect(changed({ platform: "slack_dm" }, { platform: "slack_dm", prompt: "One cup" })).toBe("Schedule changed: «Ferns», still every day at 08:00. It will not run: only schedules made on Telegram do, and asking for the same one there does not move it. New instruction: «One cup».");
+    expect(changed({ platform: "slack_dm" }, { platform: "slack_dm", prompt: "One cup" })).toBe("Schedule changed: «Ferns», still every day at 08:00. It will not run: only schedules made on Telegram do. New instruction: «One cup».");
   });
 
   test("is no change when the schedule, the run and the instruction are as they were", () => {
@@ -85,15 +86,15 @@ describe("a changed schedule", () => {
     expect(changed({}, {}, true)).toBeNull();
   });
 
-  test("an interval that starts over from now has a new next run, which matters only where it runs", () => {
+  test("an interval that starts over from now has a new next run, on a row that is read", () => {
     const every = { scheduleIntervalMs: 120 * MIN };
     expect(changed(every, { ...every, nextRunAt: SAT + 60 * MIN })).toBe("Schedule changed: «Ferns», still every 2 hours. Next run: Sat 26 Dec at 09:00.");
     expect(changed({ ...every, platform: "web" }, { ...every, platform: "web", nextRunAt: SAT + 60 * MIN })).toBeNull();
-    expect(changed(every, { ...every, nextRunAt: SAT + 60 * MIN }, false, false)).toBeNull();
+    expect(changed(every, { ...every, nextRunAt: SAT + 60 * MIN }, false, false)).toBe("Schedule changed: «Ferns», still every 2 hours. Schedules are switched off here.");
   });
 
   test("where no scheduler runs, says so instead of the next run", () => {
-    expect(changed({}, nine, false, false)).toBe("Schedule changed: «Ferns», now Mon, Fri at 09:00 instead of every day at 08:00. It will not run: schedules are switched off here.");
+    expect(changed({}, nine, false, false)).toBe("Schedule changed: «Ferns», now Mon, Fri at 09:00 instead of every day at 08:00. Schedules are switched off here.");
   });
 
   test("where others read, says no more than that", () => {
@@ -107,9 +108,9 @@ describe("a Slack message is known as such a line", () => {
   test("whatever the row holds", () => {
     const cadences: Partial<NoticeRow>[] = [
       {}, { scheduleDays: [1, 5], scheduleHour: 23, scheduleMinute: 59 }, { scheduleDays: [0] }, { scheduleDays: [7] },
-      ...[1, 1500, MIN, 80 * MIN, 60 * MIN, 1440 * MIN, 14 * 1440 * MIN].map((scheduleIntervalMs) => ({ scheduleIntervalMs })),
+      ...[-120 * MIN, 1, 1500, MIN, 80 * MIN, 60 * MIN, 1440 * MIN, 14 * 1440 * MIN].map((scheduleIntervalMs) => ({ scheduleIntervalMs })),
     ];
-    const zones = ["Europe/Oslo", "UTC", "Asia/Tokyo", "America/Argentina/Buenos_Aires", "Etc/GMT+5", "+05:30"];
+    const zones = ["Europe/Oslo", "UTC", "Asia/Tokyo", "America/Argentina/Buenos_Aires", "America/Port-au-Prince", "Etc/GMT+5", "+05:30"];
     const titles = ["Ferns", " ", "a `b` (c), every day.", "a\n\nb\u2028c", "<!here> & ".repeat(40)];
     const prompts = [null, "Two cups", "Read `x`.\nThen: <y> & z.", "🌿 ".repeat(301)];
     const missed: string[] = [];
@@ -144,6 +145,8 @@ describe("a Slack message is known as such a line", () => {
     "Schedule saved: `Ferns`, every two or three hours.",
     "Schedule saved: `Ferns`, every day at 08:00. It will not run: the shed is locked.",
     "Schedule saved: `Ferns` and `Moss`, every day at 08:00.",
+    "Schedule saved: `a\nb`, every day at 08:00.",
+    "Schedule saved: `Ferns`, every day at 08:00. First run: Sat 26 12. at 08:00.",
     "Schedule saved, I think.",
     "Schedule saved: `Ferns`.\n\nAnd here is the plan.",
     "Schedule saved: `Ferns`, every day at 08:00.\nAnd here is the plan.",

@@ -40,7 +40,7 @@ Goals, commitments, and deadlines are detected from conversations. Active goals 
 
 ### Scheduled Tasks
 
-Recurring task requests are detected from conversation (e.g. "remind me every morning at 8 to review my goals"). One line after the answer tells the user what was saved or changed; in a group or channel it leaves the instruction out and does not name a schedule that was stored before. The line is not stored in the history. Only tasks made on Telegram run, and none where the scheduler is switched off (`SCHEDULER_ENABLED`); the line says so instead of the next run. Asking on Telegram for a task that was made elsewhere does not move it. Three task types:
+Recurring task requests are detected from conversation (e.g. "remind me every morning at 8 to review my goals"). One line after the answer tells the user what was saved or changed; in a group or channel it leaves the instruction out and does not name a schedule that was stored before. The line is not stored in the history. Only tasks made on Telegram run, and a process with the scheduler switched off (`SCHEDULER_ENABLED`) runs none; the line says so instead of the next run, except for a changed schedule in a group or channel, where it says neither. Three task types:
 - **reminder** — Simple recurring messages
 - **briefing** — AI-generated summaries with goals and context
 - **custom** — Arbitrary prompts run through Claude Haiku

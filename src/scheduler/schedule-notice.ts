@@ -12,8 +12,8 @@ const MINUTE = 60_000;
 const UNITS = [[1000, "second"], [MINUTE, "minute"], [60 * MINUTE, "hour"], [1440 * MINUTE, "day"]] as const;
 
 const SHARED_CHANGE = "A stored schedule of yours was changed.";
-const SWITCHED_OFF = " It will not run: schedules are switched off here.";
-const NOT_READ = " It will not run: only schedules made on Telegram do, and asking for the same one there does not move it.";
+const SWITCHED_OFF = " Schedules are switched off here.";
+const NOT_READ = " It will not run: only schedules made on Telegram do.";
 const REMOVED = " Its instruction was removed.";
 const UNKNOWN_DAYS = "on an unknown weekday";
 
@@ -53,8 +53,9 @@ export function describeSchedule(t: NoticeRow): string {
 
 /** " First run: Sat 26 Dec at 08:00.", from the stored next run in the row's own zone. */
 function run(word: "First" | "Next", row: NoticeRow, schedulerOn: boolean): string {
-  if (!schedulerOn) return SWITCHED_OFF;
   if (!schedulesRunOn(row.platform)) return NOT_READ;
+  // Another process on the same database can still run the row.
+  if (!schedulerOn) return SWITCHED_OFF;
   if (row.nextRunAt == null) return "";
   const parts = new Intl.DateTimeFormat("en-GB", {
     timeZone: row.timezone, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
@@ -89,7 +90,7 @@ export function changedNotice(before: NoticeRow, row: NoticeRow, shared: boolean
   const text = instructionOf(row);
   const reworded = text !== instructionOf(before);
   // An interval that is restated with another hour starts over from now.
-  const moved = schedulerOn && schedulesRunOn(row.platform) && row.nextRunAt !== before.nextRunAt;
+  const moved = schedulesRunOn(row.platform) && row.nextRunAt !== before.nextRunAt;
   if (was === now && !reworded && !moved) return null;
   // The stored row can come from a private chat.
   if (shared) return [SHARED_CHANGE];

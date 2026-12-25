@@ -124,7 +124,7 @@ describe("what is stored for a model answer", () => {
 });
 
 describe("the line in chat", () => {
-  const NOT_RUN = "It will not run: only schedules made on Telegram do, and asking for the same one there does not move it.";
+  const NOT_RUN = "It will not run: only schedules made on Telegram do.";
   test.each<[Platform, boolean, string]>([
     ["telegram", false, "Schedule saved: <code>Water the ferns</code>, every day at 07:30. RUN Instruction: <code>Two cups each</code>."],
     ["telegram", true, "Schedule saved: <code>Water the ferns</code>, every day at 07:30. RUN"],
@@ -160,12 +160,25 @@ describe("the line in chat", () => {
     expect((await turn("telegram")).lines[0]).toEndWith(NOT_RUN);
   });
 
-  test.each<Platform>(["telegram", "web"])("%s: an instance without a scheduler says so, for a new and a changed schedule", async (platform) => {
+  test.each<[Platform, string]>([["telegram", "Schedules are switched off here."], ["web", NOT_RUN]])("%s, on an instance without a scheduler: %s", async (platform, OFF) => {
     const config = { ...cfg, schedulerEnabled: false };
-    const OFF = "It will not run: schedules are switched off here.";
     expect((await turn(platform, { config })).lines).toEqual([`Schedule saved: <code>Water the ferns</code>, every day at 07:30. ${OFF} Instruction: <code>Two cups each</code>.`]);
     detected = { ...NEW, hour: 9 };
     expect((await turn(platform, { config })).lines).toEqual([`Schedule changed: <code>Water the ferns</code>, now every day at 09:30 instead of every day at 07:30. ${OFF}`]);
+  });
+
+  test("an interval that starts over is told where no scheduler runs, too", async () => {
+    await stored({ scheduleIntervalMs: 2 * HOUR });
+    detected = { ...NEW, interval_ms: 2 * HOUR, hour: 9 };
+    expect((await turn("telegram", { config: { ...cfg, schedulerEnabled: false } })).lines).toEqual(["Schedule changed: <code>Water the ferns</code>, still every 2 hours. Schedules are switched off here."]);
+  });
+
+  test("the request made on Slack, made again on Telegram under another id, is a schedule that runs", async () => {
+    const slack = await turn("slack_dm", { userId: "U-line" });
+    expect(slack.lines).toEqual([`Schedule saved: \`Water the ferns\`, every day at 07:30. ${NOT_RUN} Instruction: \`Two cups each\`.`]);
+    const { lines, rows } = await turn("telegram", { userId: "77" });
+    expect(rows.map((r) => [r.userId, r.platform]).sort()).toEqual([["77", "telegram"], ["U-line", "slack_dm"]]);
+    expect(lines[0]).toContain(`First run: ${at(rows.find((r) => r.userId === "77")!.nextRunAt!)}.`);
   });
 
   test("an instance with a scheduler gives the run", async () => {
