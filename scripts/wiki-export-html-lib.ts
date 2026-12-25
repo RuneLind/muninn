@@ -14,6 +14,7 @@ import { NO_ANSWER } from "../src/format/question-package.ts";
 import { parseQuestionLanguage } from "../src/format/question-labels.ts";
 import { paintPackage, readPackage } from "../src/dashboard/views/components/wiki-package-picture.ts";
 import { COMPACT_WORDS, DL_COMPACT_SHOWN, LENS_LABELS, MORE_WORDS } from "../src/format/reader-lens.ts";
+import { formatNumber, tryRuleReader, wireTryRules } from "../src/format/try-rule-paint.ts";
 import { unDropHeadDates } from "../src/dashboard/views/components/wiki-head-dates.ts";
 
 /** A stylesheet rule as the browser half serializes it. */
@@ -60,6 +61,8 @@ export const WIRED_CONTROLS = [
   ".wiki-count-pill-decisions",
   "section.vc button[data-vc-mode]",
   "section.st button[data-st-pick]",
+  "section.try input.try-slider",
+  "section.try :is(button[data-try-example], button[data-try-own])",
   "button.dl-more",
   "section.decision-log > button.dl-all",
   "section.status-rows > button.sr-all",
@@ -532,7 +535,7 @@ export function cleanExport(c: Captured): { headHtml: string; articleHtml: strin
 /**
  * Copies of the article in each state the exported page's script can switch to, so
  * the CSS for those states survives pruning: charts in table mode, decisions
- * expanded, every decision shown, folds flipped, every case of a story, and the Overview and All lenses.
+ * expanded, every decision shown, folds flipped, every case of a story, every set of numbers of a rule to try, and the Overview and All lenses.
  */
 export function stateVariants(articleHtml: string): string[] {
   const stashed = stashMermaid(articleHtml);
@@ -555,6 +558,8 @@ export function stateVariants(articleHtml: string): string[] {
     b.querySelectorAll("section.st").forEach((s) => s.setAttribute("data-st-case", String(i + 1)));
     return b.innerHTML;
   });
+  // A rule to try with every set's picture shown, and the line for changed numbers.
+  states.querySelectorAll("section.try [hidden]").forEach((e) => e.removeAttribute("hidden"));
   // Both lenses: a capture from Overview needs All's hide rules (D7's view) too.
   return [states.innerHTML, ...cases, lens("overview"), lens("all")].map((h) => restoreMermaid(h, stashed.svgs));
 }
@@ -679,7 +684,7 @@ ${script}
 
 
 
-/** The exported page's script: theme cycle, lens switch and «Om siden», chart mode, a story's case, decision expand and show-all, in-page links, diagram full-window. */
+/** The exported page's script: theme cycle, lens switch and «Om siden», chart mode, a story's case, a rule to try, decision expand and show-all, in-page links, diagram full-window. */
 export function exportScript(labels: ExportLabels): string {
   return `(() => {
   const root = document.documentElement;
@@ -721,6 +726,8 @@ export function exportScript(labels: ExportLabels): string {
     story.dataset.stCase = b.dataset.stPick;
     story.querySelectorAll("button[data-st-pick]").forEach((o) => o.setAttribute("aria-pressed", String(o === b)));
   }));
+  // The reader's own code for a rule to try, by its source: it needs nothing around it.
+  (${wireTryRules.toString()})(document, ${tryRuleReader.toString()}, ${formatNumber.toString()});
   const labels = ${JSON.stringify(labels)};
   // The reader's setExpanded and setAllShown (wiki-lens.ts), both labels from its word tables.
   const setExpanded = (item, on) => {

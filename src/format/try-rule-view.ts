@@ -1,0 +1,474 @@
+/**
+ * The reader's `<TryRule>` view: the sentence with the number and the answer,
+ * the picture of what decides where, the slider under it and a button per
+ * example, over the two tables as written. `renderWikiHtml` passes it to
+ * `formatWebHtml` as `tryRuleView`, so the chat bundle never carries it.
+ *
+ * It stands in a chart's frame (`section.vc`), as a story does, so the chart's
+ * own code swaps in the tables, prints them, and leaves the picture out of a
+ * peek and of Discuss. Everything the source does not hold carries
+ * `READER_ONLY_ATTR`.
+ *
+ * There is one picture per set of numbers, drawn here; `hidden` picks one. All
+ * that moves along the slider is in `data-try-rule` ({@link TryRuleData}),
+ * worked out for every stop, and `try-rule-paint.ts` shows it.
+ */
+
+import type { Block } from "./markdown-ast.ts";
+import { escapeHtml } from "./markdown-core.ts";
+import type { QuestionLanguage } from "./question-labels.ts";
+import { READER_ONLY_ATTR, READER_ONLY_OFF_CLASS } from "./reader-lens.ts";
+import { textWidthPx } from "./system-map-view.ts";
+import { formatNumber, tryRuleReader, type NumberFormat, type TryRuleData } from "./try-rule-paint.ts";
+import { workOutRule, type Field, type WorkedRule, type WorkedSet } from "./try-rule-stops.ts";
+import { type Part, type Sum } from "./try-rule-sum.ts";
+import { showValue, type TryRule } from "./try-rule.ts";
+
+interface TryRuleViewInput {
+  children: readonly Block[];
+  /** `title=` as visible text. */
+  title: string;
+  language: QuestionLanguage;
+  /** A cell as the text the reader prints. */
+  text: (raw: string) => string;
+  blocks: (blocks: readonly Block[]) => string;
+}
+export type TryRuleViewRenderer = (input: TryRuleViewInput) => string;
+
+const WORDS = {
+  en: {
+    title: "Try the rule",
+    view: "View",
+    picture: "Drawing",
+    table: "Table",
+    examples: "Examples",
+    own: "Use the rule's own numbers",
+    decides: (part: string, how: string) => `${part} decides: ${how}.`,
+    worked: (how: string) => `Worked out as ${how}.`,
+    others: " would have given ",
+    changed: (what: string, example: string) => `with ${what}, as in “${example}”`,
+    stretch: (from: string, to: string) => `${from} to ${to}`,
+    fault: (why: string) => `Not drawn: this rule ${why}.`,
+    faultRow: (why: string) => `Not drawn: ${why}.`,
+  },
+  no: {
+    title: "Prøv regelen",
+    view: "Visning",
+    picture: "Tegning",
+    table: "Tabell",
+    examples: "Eksempler",
+    own: "Bruk regelens egne tall",
+    decides: (part: string, how: string) => `${part} bestemmer: ${how}.`,
+    worked: (how: string) => `Regnet ut slik: ${how}.`,
+    others: " ville gitt ",
+    changed: (what: string, example: string) => `med ${what}, som i «${example}»`,
+    stretch: (from: string, to: string) => `${from} til ${to}`,
+    fault: (why: string) => `Tegnes ikke: denne regelen ${why}.`,
+    faultRow: (why: string) => `Tegnes ikke: ${why}.`,
+  },
+} satisfies Record<QuestionLanguage, unknown>;
+type Labels = (typeof WORDS)["en"];
+
+const RO = `${READER_ONLY_ATTR}=""`;
+/** The picture's area as the server guesses it, to place text: in a wide column and on a phone. */
+const AREA = { height: 190, wide: 440, narrow: 270 };
+/** The area's own coordinates: a stretched SVG, so the lines fit any width. */
+const BOX = 1000;
+const AXIS_PX = 11;
+const FIELD_PX = 12;
+const END = { px: 12, swatch: 24, line: 15, max: 150 };
+/** Dash patterns, in turn, for the lines of the rule's parts. */
+const PATTERNS = 4;
+
+export function tryRuleViewHtml(input: TryRuleViewInput): string {
+  const L: Labels = WORDS[input.language];
+  const worked = workOutRule(input.children, input.text, input.language);
+  if ("faults" in worked) {
+    const f = worked.faults[0]!;
+    const title = input.title ? `<p class="try-title" ${RO}><strong>${escapeHtml(input.title)}</strong></p>` : "";
+    return `<section class="try-off">${title}${input.blocks(input.children)}<p class="try-fault" ${RO}>${escapeHtml((f.row === undefined ? L.fault : L.faultRow)(f[input.language]))}</p></section>`;
+  }
+  const title = escapeHtml(input.title || L.title);
+  const { rule } = worked;
+  const { data, borders } = dataOf(worked, L);
+  const read = tryRuleReader(data, formatNumber);
+  const [stop, set, changed] = data.e[0]!;
+  const answer = data.s[set]!.a;
+  const name = escapeHtml(rule.rows[rule.input]!.name);
+  const mode = (id: string, label: string, pressed: boolean) => `<button type="button" class="vc-btn" data-vc-mode="${id}" aria-pressed="${pressed}">${escapeHtml(label)}</button>`;
+  const pictures = worked.sets.map((s, i) => pictureOf(worked, s, data, i, borders[i]!, { stop, set, value: read.value(answer, stop), field: read.field(set, stop) }, L));
+  const [left, right, narrow] = [0, 1, 2].map((k) => Math.ceil(Math.max(...pictures.map((p) => p.gutters[k]!))));
+  const examples = rule.examples
+    .map((e, i) => {
+      const [at, its] = data.e[i]!;
+      return `<button type="button" class="try-example" data-try-example="${i}" aria-pressed="${at === stop && its === set && (set === 0 || i === 0)}">${escapeHtml(e.name)}</button>`;
+    })
+    .join("");
+  const numbers = rule.range.map((v) => Number(v.toPrecision(12)));
+  const picture =
+    `<section class="vc try" role="group" aria-label="${title}">` +
+    `<div class="vc-head" ${RO}><span class="vc-caption">${title}</span><span class="vc-ctl"><span class="vc-group vc-modes" role="group" aria-label="${escapeHtml(L.view)}">` +
+    `${mode("chart", L.picture, true)}${mode("table", L.table, false)}</span></span></div>` +
+    `<div class="vc-plot try-plot" ${RO} data-vc-plot="try-rule" data-try-example="0" data-try-rule="${escapeHtml(JSON.stringify(data))}" style="--try-l:${left}px;--try-r:${right}px;--try-n:${narrow}px">` +
+    `<div class="try-say" aria-live="off" aria-atomic="true"><p class="try-big"><span>${name} <b data-try-x>${escapeHtml(read.show(0, stop))}</b></span> <i aria-hidden="true">→</i> <span>${escapeHtml(data.n)} <b data-try-answer>${escapeHtml(read.show(answer, stop))}</b></span></p>` +
+    `<p class="try-note"${set === 0 ? " hidden" : ""}><span data-try-changed>${escapeHtml(changed)}</span> <button type="button" class="try-own" data-try-own>${escapeHtml(L.own)}</button></p>` +
+    `<p class="try-why">${escapeHtml(read.sentence(set, stop))}</p></div>` +
+    pictures.map((p) => p.html).join("") +
+    `<label class="try-range"><input type="range" class="try-slider" min="${numbers[0]}" max="${numbers[1]}" step="any" value="${read.stops[stop]}" aria-valuetext="${escapeHtml(`${read.show(0, stop)}, ${data.n} ${read.show(answer, stop)}`)}"><span>${name}</span></label>` +
+    pictures.map((p) => p.foot).join("") +
+    `<div class="try-examples" role="group" aria-label="${escapeHtml(L.examples)}"><span aria-hidden="true">${escapeHtml(L.examples)}:</span> ${examples}</div></div>` +
+    `<div class="vc-table tablewrap">${input.blocks(rule.tables)}</div></section>`;
+  const around = (blocks: readonly Block[]) => (blocks.length ? [input.blocks(blocks)] : []);
+  return [...around(input.children.slice(0, rule.at[0])), picture, ...around(input.children.slice(rule.at[1] + 1))].join("\n");
+}
+
+/** `values` as «first step*times step …», which `tryRuleReader` unpacks. */
+export function packSeries(values: readonly number[]): string {
+  const out = [String(values[0]!)];
+  for (let i = 1; i < values.length; ) {
+    const by = values[i]! - values[i - 1]!;
+    let times = 1;
+    while (i + times < values.length && values[i + times]! - values[i + times - 1]! === by) times++;
+    out.push(times === 1 ? String(by) : `${by}*${times}`);
+    i += times;
+  }
+  return out.join(" ");
+}
+
+/** The place of `item` in `list`, added when it is new. */
+function placeOf<T>(list: T[], item: T, key = JSON.stringify(item)): number {
+  const at = list.findIndex((o) => JSON.stringify(o) === key);
+  return at >= 0 ? at : list.push(item) - 1;
+}
+
+const noBreak = (s: string) => s.replace(/ /g, "\u00a0");
+
+/** What the browser needs, and the ends of each set's fields as a reader sees them. */
+function dataOf({ rule, stops, parts, hasChoice, sets, examples }: WorkedRule, L: Labels): { data: TryRuleData; borders: string[][] } {
+  const data: TryRuleData = { v: [], f: [], s: [], t: [], e: [], n: rule.rows[rule.answer]!.name };
+  const slider = rule.rows[rule.input]!;
+  const shown = (v: number, unit: string) => (unit === "%" ? v * 100 : v);
+  const add = (values: readonly number[], unit: string, f: NumberFormat = rule.format(values, unit)) =>
+    placeOf(data.v, [placeOf(data.f, f), packSeries(values.map((v) => Math.round(shown(v, unit) * 10 ** f.d)))]);
+  const inputFormat = rule.format(stops, slider.unit);
+  const exact = [0, 1, 2, 3, 4, 5].find((d) => stops.every((x) => Math.abs(shown(x, slider.unit) * 10 ** d - Math.round(shown(x, slider.unit) * 10 ** d)) < 1e-6)) ?? 6;
+  add(stops, slider.unit, { ...inputFormat, d: exact });
+  const answerUnit = rule.rows[rule.answer]!.unit;
+  for (const set of sets) {
+    const row = (i: number) => add(set.stops.map((s) => s.rows[i]!), rule.rows[i]!.unit);
+    const own = (i: number) => noBreak(set.own.find((o) => o.row === i)?.text ?? rule.rows[i]!.text);
+    const lines = parts.map((_, k) => add(set.stops.map((s) => s.parts[k]!), answerUnit));
+    const z = set.fields.map((f): [number, number] => {
+      const how = howOf(rule, parts[f.part]!, hasChoice, own, row);
+      const others = parts.flatMap((p, k) => (k === f.part ? [] : [" ", labelOf(rule, p), L.others, lines[k]!, "."]));
+      const [before, after] = (hasChoice ? L.decides(labelOf(rule, parts[f.part]!), "\0") : L.worked("\0")).split("\0") as [string, string];
+      return [f.first, placeOf(data.t, joined([before, ...how, after, ...others]))];
+    });
+    data.s.push({ y: axisOf(set, parts.length).ends, a: add(set.stops.map((s) => s.answer), answerUnit), z });
+  }
+  data.e = rule.examples.map((e, i) => {
+    const { stop, set } = examples[i]!;
+    const what = sets[set]!.own.map((o) => `${rule.rows[o.row]!.name} ${noBreak(e.own.find((x) => x.row === o.row)!.text)}`).join(", ");
+    return [stop, set, what && L.changed(what, e.name)];
+  });
+  // A border is found between two stops: three digits of it are read, no more.
+  const span = shown(rule.range[1] - rule.range[0], slider.unit);
+  const near: NumberFormat = { ...inputFormat, trim: true, d: Math.min(6, Math.max(0, 2 - Math.floor(Math.log10(span)))) };
+  const ends = [rule.range[0], rule.range[1]].map((x) => formatNumber(Math.round(shown(x, slider.unit) * 10 ** exact), { ...inputFormat, d: exact }));
+  const borders = sets.map((set) => [ends[0]!, ...set.fields.slice(1).map((f) => formatNumber(Math.round(shown(f.from, slider.unit) * 10 ** near.d), near)), ends[1]!]);
+  return { data, borders };
+}
+
+/** Text next to text as one piece. */
+const joined = (bits: (string | number)[]): (string | number)[] =>
+  bits.reduce<(string | number)[]>((out, b) => {
+    if (typeof b === "string" && typeof out.at(-1) === "string") out[out.length - 1] += b;
+    else out.push(b);
+    return out;
+  }, []);
+
+const labelOf = (rule: TryRule, p: Part): string => (p.kind === "row" ? rule.rows[p.row]!.name : p.text);
+
+/** How `part` is worked out, its rows as their values: `$3 × 5 kg`. */
+function howOf(rule: TryRule, part: Part, open: boolean, own: (row: number) => string, series: (row: number) => number): (string | number)[] {
+  const bits = (p: Part): (string | number)[] => {
+    switch (p.kind) {
+      case "number":
+        return [noBreak(p.text)];
+      case "row":
+        return [rule.rows[p.row]!.number ? own(p.row) : series(p.row)];
+      case "brackets":
+        return ["(", ...bits(p.inner), ")"];
+      case "pick":
+        return [`${p.words} `, ...bits(p.a), ` ${p.joint} `, ...bits(p.b)];
+      case "sum":
+        return [...bits(p.a), ` ${p.sign} `, ...bits(p.b)];
+    }
+  };
+  const all = (s: Sum) => [...bits(s.part), ...s.endings.flatMap((e) => (e.least ? [`, ${e.words} `, ...bits(e.least)] : [`, ${e.words}`]))];
+  // A part that is a row's name is told by what that row does, not by its value.
+  let sum: Sum = open ? { part, endings: [] } : rule.rows[rule.answer]!.sum!;
+  while (sum.part.kind === "row" && sum.endings.length === 0 && rule.rows[sum.part.row]!.sum) sum = rule.rows[sum.part.row]!.sum!;
+  return all(sum);
+}
+
+/** The axis up the side: its ends, and a round step between its lines. */
+function axisOf(set: WorkedSet, parts: number): { ends: [number, number]; step: number } {
+  const answers = set.stops.map((s) => s.answer);
+  const [low, high] = [Math.min(0, ...answers), Math.max(...answers)];
+  // A part far above the answer is cut, so the answer keeps its room.
+  const top = Math.max(high, parts > 1 ? Math.min(Math.max(...set.stops.flatMap((s) => s.parts)), high + 0.35 * (high - low)) : high);
+  const span = top - low || 1;
+  const power = 10 ** Math.floor(Math.log10(span / 4));
+  const step = [1, 2, 5, 10].map((d) => d * power).find((s) => span / s <= 5)!;
+  const tidy = (x: number) => Number((x * step).toPrecision(12));
+  return { ends: [tidy(Math.floor(low / step + 1e-9)), tidy(Math.ceil((low + span) / step - 1e-9))], step };
+}
+
+interface Shown {
+  stop: number;
+  set: number;
+  value: number;
+  field: number;
+}
+const pct = (x: number) => `${Math.round(x * 1000) / 10}%`;
+
+/** One set's picture and the words under it; `gutters` is the room beside it: left, right, and right on a phone. */
+function pictureOf({ rule, stops, parts, hasChoice }: WorkedRule, set: WorkedSet, data: TryRuleData, index: number, borders: string[], shown: Shown, L: Labels): { html: string; foot: string; gutters: number[] } {
+  const [from, to] = [stops[0]!, stops.at(-1)!];
+  const { ends: [bottom, top], step } = axisOf(set, parts.length);
+  const X = (x: number) => (x - from) / (to - from);
+  const Y = (y: number) => (top - y) / (top - bottom);
+  const on = shown.set === index;
+  const hidden = on ? "" : " hidden";
+  const answer = rule.rows[rule.answer]!;
+
+  // The lines: at every stop, and where one part takes over.
+  const xs = [...new Set([...stops, ...set.fields.slice(1).map((f) => f.from)])].sort((a, b) => a - b);
+  const byStop = new Map(stops.map((x, i) => [x, set.stops[i]!]));
+  const at = xs.map((x) => byStop.get(x)?.parts ?? set.partsAt(x));
+  const lines = parts.map((_, k) => xs.map((x, i): Point => [X(x), Y(at[i]![k]!)]));
+  const answerLine = xs.map((x, i): Point => [X(x), Y(byStop.get(x)?.answer ?? at[i]![set.fields.findLast((f) => f.from <= x)!.part]!)]);
+  const svg =
+    `<svg viewBox="0 0 ${BOX} ${BOX}" preserveAspectRatio="none" aria-hidden="true">` +
+    (hasChoice ? lines.map((p, k) => `<path class="try-part try-p${k % PATTERNS}" d="${pathOf(p)}"/>`).join("") : "") +
+    `<path class="try-line" d="${pathOf(answerLine)}"/></svg>`;
+
+  const ticks: number[] = [];
+  for (let y = bottom; y <= top + step / 2; y += step) ticks.push(Number(y.toPrecision(12)));
+  const tickText = ticks.map((y) => showValue(rule, y, answer.unit));
+  const grid = ticks.map((y) => `<i class="try-grid" style="top:${pct(Y(y))}"></i>`).join("");
+  const side = ticks.map((y, i) => `<span style="top:${pct(Y(y))}">${escapeHtml(tickText[i]!)}</span>`).join("");
+
+  // The fields, each with the name of what decides there, if it has room for it.
+  const names = set.fields.map((f) => fieldName(rule, parts, hasChoice, f));
+  const fits = (f: Field, name: string) => {
+    const room = (X(f.to) - X(f.from)) * AREA.wide - 6;
+    const width = (s: string) => textWidthPx(s, FIELD_PX);
+    return width(name) <= room * 1.7 && name.split(" ").every((w) => width(w) <= room);
+  };
+  const place = (f: Field) => `left:${pct(X(f.from))};width:${pct(X(f.to) - X(f.from))}`;
+  const allFit = set.fields.every((f, i) => fits(f, names[i]!));
+  const now = (i: number) => (on && i === shown.field ? " try-now" : "");
+  const band = set.fields.map((f, i) => `<span class="try-name${now(i)}" data-try-field="${i}" style="${place(f)}">${fits(f, names[i]!) ? escapeHtml(names[i]!) : ""}</span>`).join("");
+  const fields = set.fields.map((f, i) => `<i class="try-field${now(i)}" data-try-field="${i}" style="${place(f)}"></i>`).join("");
+
+  // Under the axis: the borders first, then the ends and the middle where they have room.
+  const labels: { x: number; text: string; border: boolean }[] = [];
+  const middle = stops[Math.floor((stops.length - 1) / 2)]!;
+  const candidates = [
+    { x: from, text: borders[0]!, border: false },
+    { x: to, text: borders.at(-1)!, border: false },
+    ...set.fields.slice(1).map((f, i) => ({ x: f.from, text: borders[i + 1]!, border: true })),
+    { x: middle, text: showValue(rule, middle, rule.rows[rule.input]!.unit), border: false },
+  ];
+  const axisWidth = (s: string) => textWidthPx(s, AXIS_PX);
+  for (const c of candidates) {
+    if (labels.every((l) => Math.abs(X(l.x) - X(c.x)) * AREA.narrow > (axisWidth(l.text) + axisWidth(c.text)) / 2 + 8)) labels.push(c);
+  }
+  const under = labels.map((l) => `<span${l.border ? ' class="try-border"' : ""} style="left:${pct(X(l.x))}">${escapeHtml(l.text)}</span>`).join("");
+
+  // At the right end, each line's name, pushed apart where two lines end close.
+  const swatch = (k: number) => `<svg class="try-swatch" viewBox="0 0 18 6" aria-hidden="true"><path class="try-part try-p${k % PATTERNS}" d="M0 3H18"/></svg>`;
+  const partNames = parts.map((p) => labelOf(rule, p));
+  const longest = Math.max(...partNames.map((n) => textWidthPx(n, END.px)));
+  const right = hasChoice ? Math.min(END.max, longest + END.swatch) + 8 : Math.max(8, axisWidth(borders.at(-1)!) / 2 + 2);
+  const ends = parts.map((_, k) => {
+    const last = clipped(lines[k]!).at(-1)?.at(-1);
+    const rowsOf = Math.ceil((textWidthPx(partNames[k]!, END.px) * 1.1) / (END.max - END.swatch));
+    return { k, y: (last ? last[1] : lines[k]!.at(-1)![1] < 0 ? 0 : 1) * AREA.height, h: rowsOf * END.line };
+  }).sort((a, b) => a.y - b.y);
+  let least = -Infinity;
+  for (const e of ends) least = (e.y = Math.max(e.y, least + e.h / 2)) + e.h / 2 + 2;
+  let most = AREA.height + END.line / 2;
+  for (const e of [...ends].reverse()) most = (e.y = Math.min(e.y, most - e.h / 2)) - e.h / 2 - 2;
+  const lineNames = ends.map((e) => `<span style="top:${Math.round(e.y)}px">${swatch(e.k)}${escapeHtml(partNames[e.k]!)}</span>`).join("");
+
+  const x = on ? X(stops[shown.stop]!) : 0;
+  const html =
+    `<div class="try-draw" data-try-set="${index}"${hidden}><div class="try-band" aria-hidden="true">${band}</div>` +
+    `<div class="try-side" aria-hidden="true">${side}</div>` +
+    `<div class="try-area">${fields}${grid}${svg}<i class="try-hair" style="left:${pct(x)}"></i><i class="try-dot" style="left:${pct(x)};top:${on ? pct(Y(shown.value)) : "0"}"></i></div>` +
+    (hasChoice ? `<div class="try-ends" aria-hidden="true">${lineNames}</div>` : "") +
+    `<div class="try-under" aria-hidden="true">${under}</div></div>`;
+  const foot = hasChoice
+    ? `<div class="try-foot" data-try-set="${index}"${hidden}><p class="try-key" aria-hidden="true">${partNames.map((n, k) => `<span>${swatch(k)}${escapeHtml(n)}</span>`).join("")}</p>` +
+      `<ol class="try-list${allFit ? " try-all" : ""}">${set.fields.map((_, i) => `<li${now(i) ? ' class="try-now"' : ""} data-try-field="${i}">${escapeHtml(L.stretch(borders[i]!, borders[i + 1]!))}: ${escapeHtml(names[i]!)}</li>`).join("")}</ol></div>`
+    : "";
+  const left = Math.max(...tickText.map(axisWidth), axisWidth(borders[0]!) / 2) + 8;
+  return { html, foot, gutters: [left, right, Math.max(8, axisWidth(borders.at(-1)!) / 2)] };
+}
+
+function fieldName(rule: TryRule, parts: readonly Part[], hasChoice: boolean, f: Field): string {
+  const answer = rule.rows[rule.answer]!;
+  if (!hasChoice) return answer.name;
+  return f.nothing ? `${answer.name} ${showValue(rule, 0, answer.unit)}` : labelOf(rule, parts[f.part]!);
+}
+
+type Point = [x: number, y: number];
+
+/** The runs of `line` inside the area, cut where it crosses the top or the bottom. */
+function clipped(line: readonly Point[]): Point[][] {
+  const runs: Point[][] = [];
+  let run: Point[] = [];
+  const close = () => {
+    if (run.length > 1) runs.push(run);
+    run = [];
+  };
+  for (let i = 1; i < line.length; i++) {
+    const [[ax, ay], [bx, by]] = [line[i - 1]!, line[i]!];
+    const when = (y: number) => (y - ay) / (by - ay);
+    const [enter, leave] = ay === by ? [ay >= 0 && ay <= 1 ? 0 : 2, 1] : [Math.max(0, Math.min(when(0), when(1))), Math.min(1, Math.max(when(0), when(1)))];
+    if (enter > leave) {
+      close();
+      continue;
+    }
+    const point = (t: number): Point => [ax + t * (bx - ax), ay + t * (by - ay)];
+    if (run.length === 0 || enter > 0) {
+      close();
+      run.push(point(enter));
+    }
+    run.push(point(leave));
+    if (leave < 1) close();
+  }
+  close();
+  return runs;
+}
+
+/** A line as an SVG path, without the points a reader could not see are missing. */
+function pathOf(line: readonly Point[]): string {
+  const n = (v: number) => String(Math.round(v * BOX));
+  return clipped(line).map((run) => `M${thinned(run).map(([x, y]) => `${n(x)} ${n(y)}`).join("L")}`).join("");
+}
+
+/** `run` with every point dropped that lies less than a thousandth of the height from the line without it. */
+function thinned(run: readonly Point[]): Point[] {
+  const keep = new Set([0, run.length - 1]);
+  const work: [number, number][] = [[0, run.length - 1]];
+  for (let span = work.pop(); span; span = work.pop()) {
+    const [a, b] = span;
+    const [[ax, ay], [bx, by]] = [run[a]!, run[b]!];
+    let [worst, far] = [0.001, -1];
+    for (let i = a + 1; i < b; i++) {
+      const [x, y] = run[i]!;
+      const off = Math.abs(ay + ((x - ax) / (bx - ax || 1)) * (by - ay) - y);
+      if (off > worst) [worst, far] = [off, i];
+    }
+    if (far < 0) continue;
+    keep.add(far);
+    work.push([a, far], [far, b]);
+  }
+  return run.filter((_, i) => keep.has(i));
+}
+
+/** The view's rules. The frame, the toggle and the hidden tables are `chartViewCss`'s. */
+export function tryRuleCss(scope: string): string {
+  const s = scope;
+  return `
+    ${s} .try-plot p { margin: 0; }
+    ${s} .try-big { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.6rem; font-size: 1.1em; color: var(--text-primary); }
+    ${s} .try-big b { font-variant-numeric: tabular-nums; }
+    ${s} .try-big i { font-style: normal; color: var(--text-soft); }
+    ${s} .try-note, ${s} .try-why { font-size: 0.9em; color: var(--text-soft); }
+    ${s} .try-why { min-height: 3em; line-height: 1.5; }
+    ${s} .try-draw, ${s} .try-range { display: grid; grid-template-columns: var(--try-l) minmax(0, 1fr) var(--try-r); }
+    ${s} .try-draw[hidden], ${s} .try-foot[hidden], ${s} .try-note[hidden] { display: none; }
+    ${s} .try-band { grid-column: 2; position: relative; height: 2.6em; font-size: ${FIELD_PX}px; line-height: 1.25; color: var(--text-soft); }
+    ${s} .try-name { position: absolute; bottom: 3px; padding: 0 3px; box-sizing: border-box; text-align: center; }
+    ${s} .try-name.try-now { color: var(--text-primary); font-weight: 600; }
+    ${s} .try-side { grid-column: 1; grid-row: 2; position: relative; font-size: ${AXIS_PX}px; color: var(--text-soft); font-variant-numeric: tabular-nums; }
+    ${s} .try-side span { position: absolute; right: 6px; transform: translateY(-50%); white-space: nowrap; }
+    ${s} .try-area { grid-column: 2; grid-row: 2; position: relative; height: ${AREA.height}px; touch-action: pan-y; user-select: none; }
+    .try-js ${s} .try-area { cursor: ew-resize; }
+    ${s} .try-area > * { position: absolute; pointer-events: none; }
+    ${s} .try-field { top: 0; bottom: 0; background: var(--bg-surface); border-inline-start: 1px solid var(--text-muted); }
+    ${s} .try-field.try-now { background: color-mix(in srgb, var(--accent) 16%, var(--bg-surface)); }
+    ${s} .try-grid { left: 0; right: 0; border-top: 1px solid color-mix(in srgb, var(--text-muted) 45%, transparent); }
+    ${s} .try-area svg { inset: 0; width: 100%; height: 100%; overflow: visible; }
+    ${s} .try-plot path { fill: none; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+    ${s} .try-part { stroke: var(--text-soft); stroke-width: 1.5px; }
+    ${s} .try-p1 { stroke-dasharray: 6 4; }
+    ${s} .try-p2 { stroke-dasharray: 1.5 3; }
+    ${s} .try-p3 { stroke-dasharray: 9 3 2 3; }
+    ${s} .try-line { stroke: var(--accent); stroke-width: 3.5px; }
+    ${s} .try-hair { top: 0; bottom: 0; border-inline-start: 1px solid var(--text-primary); }
+    ${s} .try-dot { width: 12px; height: 12px; margin: -6px 0 0 -6px; box-sizing: border-box; border-radius: 50%; background: var(--accent-hover); border: 2px solid var(--bg-panel); }
+    ${s} .try-ends { grid-column: 3; grid-row: 2; position: relative; font-size: ${END.px}px; line-height: ${END.line}px; color: var(--text-primary); }
+    ${s} .try-ends span { position: absolute; left: ${END.swatch + 2}px; right: 0; transform: translateY(-50%); overflow-wrap: anywhere; }
+    ${s} .try-swatch { width: 18px; height: 6px; }
+    ${s} .try-ends .try-swatch { position: absolute; left: -${END.swatch - 4}px; top: calc(50% - 3px); }
+    ${s} .try-under { grid-column: 2; grid-row: 3; position: relative; height: 1.7em; font-size: ${AXIS_PX}px; color: var(--text-soft); font-variant-numeric: tabular-nums; }
+    ${s} .try-under span { position: absolute; top: 3px; transform: translateX(-50%); white-space: nowrap; }
+    ${s} .try-under .try-border { color: var(--text-primary); font-weight: 600; }
+    ${s} .try-range, ${s} .try-examples, ${s} .try-own, ${s} .try .vc-ctl { display: none; }
+    ${s} .try-range > * { grid-column: 2; }
+    ${s} .try-range > span { text-align: center; font-size: 0.85em; color: var(--text-soft); }
+    /* The thumb's middle stands on the value: its half goes past each end. */
+    ${s} .try-slider { appearance: none; box-sizing: border-box; width: calc(100% + 18px); height: 24px; margin: 0 -9px; padding: 0; background: transparent; cursor: pointer; }
+    ${s} .try-slider::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: var(--text-muted); }
+    ${s} .try-slider::-moz-range-track { height: 4px; border-radius: 2px; background: var(--text-muted); }
+    ${s} .try-slider::-webkit-slider-thumb { appearance: none; width: 18px; height: 18px; margin-top: -7px; border-radius: 50%; background: var(--accent-hover); border: 2px solid var(--bg-panel); box-sizing: border-box; }
+    ${s} .try-slider::-moz-range-thumb { width: 18px; height: 18px; border-radius: 50%; background: var(--accent-hover); border: 2px solid var(--bg-panel); box-sizing: border-box; }
+    ${s} .try-slider:focus-visible { outline: 2px solid var(--accent-light); outline-offset: 1px; border-radius: 6px; }
+    ${s} .try-key { display: none; flex-wrap: wrap; gap: 0 1rem; font-size: ${END.px}px; color: var(--text-primary); }
+    ${s} .try-key .try-swatch { margin-inline-end: 6px; vertical-align: middle; }
+    ${s} .try-list { margin: 0.3rem 0 0; padding: 0; list-style: none; font-size: 0.85em; color: var(--text-soft); }
+    ${s} .try-list .try-now { color: var(--text-primary); font-weight: 600; }
+    ${s} .try-examples { flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 0.6rem; font-size: 0.85em; color: var(--text-soft); }
+    ${s} .try-example, ${s} .try-own {
+      margin: 0; padding: 2px 9px; font: inherit; color: var(--text-primary); text-align: start; background: var(--bg-surface);
+      border: 1px solid var(--text-muted); border-radius: 6px; cursor: pointer;
+    }
+    ${s} .try-example[aria-pressed="true"] { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--on-accent); }
+    ${s} :is(.try-example, .try-own):focus-visible { outline: 2px solid var(--accent-light); outline-offset: 1px; }
+    ${s} .try-fault { margin: 0.2rem 0 1rem; font-size: 0.9em; color: var(--text-soft); }
+    ${s} .try-title { margin: 0.8rem 0 0.2rem; }
+    @media screen {
+      /* The names fit over the fields: the list is for a screen reader. */
+      ${s} .try-all { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+      /* Without its script the picture stands at the first example, over the tables. */
+      :root:not(.try-js) ${s} .try > .vc-table { position: static !important; width: auto !important; height: auto !important; margin: 0 !important; clip-path: none !important; white-space: normal !important; overflow: auto !important; }
+      .try-js ${s} .try-range { display: grid; }
+      .try-js ${s} .try-examples, .try-js ${s} .try .vc-ctl { display: flex; }
+      .try-js ${s} .try-own { display: inline-block; }
+      /* The tables under a picture are no tab stop, as a story's are not. */
+      .try-js:not(.${READER_ONLY_OFF_CLASS}) ${s} .try:not(.vc-mode-table) > .vc-table { visibility: hidden; }
+    }
+    /* On a phone the names leave the picture and stand under it. */
+    @container vc (max-width: 34rem) {
+      ${s} .try-draw, ${s} .try-range { grid-template-columns: var(--try-l) minmax(0, 1fr) var(--try-n); }
+      ${s} .try-band, ${s} .try-ends { display: none; }
+      ${s} .try-draw { padding-top: 0.6rem; }
+      ${s} .try-key { display: flex; }
+      ${s} .try-list { position: static; width: auto; height: auto; clip-path: none; white-space: normal; }
+      ${s} .try-why { min-height: 4.5em; }
+    }
+    @media (forced-colors: active) {
+      ${s} .try-part { stroke: CanvasText; }
+      ${s} .try-line { stroke: Highlight; }
+      ${s} .try-dot, ${s} .try-slider::-webkit-slider-thumb { forced-color-adjust: none; background: Highlight; border-color: Canvas; }
+      ${s} .try-slider::-webkit-slider-runnable-track { background: CanvasText; }
+      ${s} .try-example[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: Highlight; }
+    }
+  `;
+}

@@ -1,0 +1,441 @@
+/**
+ * `<TryRule>` read from its two tables: the rule (a name and a number, a range
+ * or a sum per row, the answer in bold), then examples of it. {@link readTryRule}
+ * gives the rule, or every reason the reader shows the two tables and no
+ * picture. The reader's picture (`try-rule-view.ts`) and the lint
+ * (`lint-try-rule.ts`) both read a rule through it.
+ *
+ * A rule is only drawn when it gives every example, and when every number in
+ * it matters to one: the number is moved by 2 %, and an example must notice.
+ */
+
+import { isBlankOrCommentBlock } from "./decision-views.ts";
+import type { Block, TableBlock } from "./markdown-ast.ts";
+import type { QuestionLanguage } from "./question-labels.ts";
+import { printedLength } from "./system-map-view.ts";
+import { decimalSign, isMoney, scanNumber, settleNumber, thousandsSign, type DecimalSign, type Unit, type WrittenNumber } from "./try-rule-number.ts";
+import { formatNumber, type NumberFormat } from "./try-rule-paint.ts";
+import { numbersIn, parseSum, sumValue, SumFault, type Part, type Sum, type Words } from "./try-rule-sum.ts";
+
+export const TRY_RULE_MAX = { rows: 30, examples: 12, stops: 401, letters: 200 };
+/** Past this a value is not drawn, and a whole number is no longer exact. */
+const VALUE_MAX = 1e12;
+const NUDGE = 0.02;
+/** Room between an example and the rule: half a cent, or half a hundredth of a per cent. */
+const ROOM = 0.005 + 1e-9;
+
+/** What a row's value is measured in. `any`: one of several, until something settles it. */
+type Kind = { units: readonly string[]; percent: boolean };
+const PLAIN: Kind = { units: [], percent: false };
+
+export interface TryRuleRow {
+  name: string;
+  /** The rule cell as printed. */
+  text: string;
+  /** Null for the range. */
+  number: WrittenNumber | null;
+  sum: Sum | null;
+  /** The unit the row's values are shown in, `""` for none. */
+  unit: string;
+}
+
+export interface TryRuleExample {
+  name: string;
+  /** Its value for the range. */
+  at: number;
+  /** Its own value for a number in the rule, by row, as written and as a value. */
+  own: { row: number; text: string; value: number }[];
+}
+
+export interface TryRule {
+  rows: TryRuleRow[];
+  /** The rows of the range and of the answer. */
+  input: number;
+  answer: number;
+  range: [from: number, to: number];
+  /** Whether the range and the examples write their values with decimals: how many. */
+  decimals: number;
+  examples: TryRuleExample[];
+  /** How this rule writes a number of `unit`, for these values. */
+  format: (values: readonly number[], unit: string) => NumberFormat;
+  /** Where the two tables stand among the block's children. */
+  at: [first: number, last: number];
+  tables: [TableBlock, TableBlock];
+}
+
+/** Why a rule is not drawn, in the wiki's two languages, and the row it is about. */
+export interface TryRuleFault extends Words {
+  table?: TableBlock;
+  /** 0-based under the header. */
+  row?: number;
+}
+
+/** Every row's value, with `at` for the range and `own` numbers in place of the
+ *  rule's. `divisors` gets, per row, what the row divides by. */
+export function rowValues(rule: Pick<TryRule, "rows" | "input">, at: number, own: TryRuleExample["own"], divisors?: number[][]): number[] {
+  const values: number[] = [];
+  rule.rows.forEach((r, i) => {
+    const by: number[] | undefined = divisors ? [] : undefined;
+    values.push(i === rule.input ? at : r.sum ? sumValue(r.sum, values, by) : (own.find((o) => o.row === i)?.value ?? r.number!.value));
+    if (by) divisors!.push(by);
+  });
+  return values;
+}
+
+const UNSEEN = /[\u00AD\u200B\u2060\uFEFF]/g;
+const isBold = (raw: string) => /^(\*\*|__)(?=\S)[^]*\S\1$/.test(raw.trim());
+const shorter = (s: string) => (s.length > 60 ? `${s.slice(0, 60).trimEnd()}…` : s);
+
+/** One value written as a table does, for a fault's sentence. */
+export function showValue(rule: Pick<TryRule, "format">, value: number, unit: string): string {
+  const f = rule.format([value], unit);
+  return formatNumber(Math.round((unit === "%" ? value * 100 : value) * 10 ** f.d), f);
+}
+
+/**
+ * The rule in a `<TryRule>` body, or everything that keeps it from being drawn.
+ * `text` is a cell as the text the reader prints. `language` picks the decimal
+ * sign when the tables write none.
+ */
+export function readTryRule(children: readonly Block[], text: (raw: string) => string, language: QuestionLanguage): TryRule | { faults: TryRuleFault[] } {
+  const print = (raw: string) => text(raw).replace(UNSEEN, "").replace(/\s+/g, " ").normalize("NFC").trim();
+  const placed = tablesOf(children, print);
+  if ("faults" in placed) return placed;
+  const [ruleTable, exampleTable] = placed.tables;
+  const faults: TryRuleFault[] = [];
+  const inRule = (row: number, en: string, no: string) => faults.push({ en: `the row «${names[row]}» ${en}`, no: `raden «${names[row]}» ${no}`, table: ruleTable, row });
+  const inExample = (row: number, en: string, no: string) => faults.push({ en: `the example «${cells[row]![0]}» ${en}`, no: `eksempelet «${cells[row]![0]}» ${no}`, table: exampleTable, row });
+
+  const names = ruleTable.rows.map((r) => print(r[0]!));
+  const rules = ruleTable.rows.map((r) => print(r[1]!));
+  const heads = exampleTable.headers.map(print);
+  const cells = exampleTable.rows.map((r) => r.map(print));
+
+  // The rows, one by one.
+  names.forEach((name, row) => {
+    if (names.findIndex((o) => o.toLowerCase() === name.toLowerCase()) !== row) inRule(row, "has the name of another row: give each its own", "har samme navn som en annen rad: gi hver sitt navn");
+    if (wholeNumber(name)) inRule(row, "has a number for a name: write it in words", "har et tall som navn: skriv det med ord");
+  });
+  const bold = ruleTable.rows.flatMap((r, i) => (isBold(r[0]!) ? [i] : []));
+  const answer = bold[0] ?? -1;
+  if (bold.length === 0) faults.push({ en: "has no row in bold in its first table: the name of the answer is written in bold", no: "har ingen rad med fet skrift i den første tabellen: navnet på svaret skrives med fet skrift", table: ruleTable });
+  if (bold.length > 1) inRule(bold[1]!, `is in bold, and so is «${names[answer]}»: only the answer is`, `står med fet skrift, og det gjør «${names[answer]}» også: bare svaret skal gjøre det`);
+  if (faults.length) return { faults };
+
+  const written: WrittenNumber[] = [];
+  let range: { row: number; from: WrittenNumber; to: WrittenNumber } | null = null;
+  const rows = names.map((name, i): TryRuleRow => {
+    const cell = rules[i]!;
+    const row: TryRuleRow = { name, text: cell, number: null, sum: null, unit: "" };
+    const ends = readRange(cell);
+    if (ends) {
+      if (range) inRule(i, `is a range, and so is «${names[range.row]}»: only one number can be dragged`, `er et område, og det er «${names[range.row]}» også: bare ett tall kan dras`);
+      else range = { row: i, ...ends };
+      written.push(ends.from, ends.to);
+      return row;
+    }
+    row.number = wholeNumber(cell);
+    if (row.number) {
+      written.push(row.number);
+      return row;
+    }
+    try {
+      row.sum = parseSum(cell, names, i);
+      written.push(...numbersIn(row.sum));
+    } catch (e) {
+      if (!(e instanceof SumFault)) throw e;
+      inRule(i, e.words.en, e.words.no);
+    }
+    return row;
+  });
+  const slider = range as { row: number; from: WrittenNumber; to: WrittenNumber } | null;
+  if (!slider) faults.push({ en: "has no row with a range, such as 0–20 kg, for the number to drag", no: "har ingen rad med et område, for eksempel 0–20 kg, til tallet som skal dras", table: ruleTable });
+  if (!rows[answer]!.sum && !faults.some((f) => f.row === answer)) inRule(answer, "is the answer, and it has to be a sum over the other rows", "er svaret, og må være et regnestykke over de andre radene");
+  if (faults.length || !slider) return { faults };
+
+  // The examples' columns, then their cells.
+  const columns = heads.map((h) => names.findIndex((n) => n.toLowerCase() === h.toLowerCase()));
+  columns.forEach((c, i) => {
+    if (i === 0) return;
+    if (c < 0) faults.push({ en: `has a column «${heads[i]}» in its examples, which is no row in the rule`, no: `har en kolonne «${heads[i]}» i eksemplene, og den er ingen rad i regelen`, table: exampleTable });
+    else if (columns.indexOf(c, 1) !== i) faults.push({ en: `has two columns for «${names[c]}» in its examples`, no: `har to kolonner for «${names[c]}» i eksemplene`, table: exampleTable });
+  });
+  for (const need of [slider.row, answer]) {
+    if (!columns.includes(need, 1)) faults.push({ en: `has no column «${names[need]}» in its examples`, no: `har ingen kolonne «${names[need]}» i eksemplene`, table: exampleTable });
+  }
+  if (faults.length) return { faults };
+  const exampleNumbers = cells.map((r, row) => {
+    if (cells.findIndex((o) => o[0]!.toLowerCase() === r[0]!.toLowerCase()) !== row) inExample(row, "has the name of another example: give each its own", "har samme navn som et annet eksempel: gi hvert sitt navn");
+    return r.map((cell, i) => {
+      if (i === 0) return null;
+      const c = columns[i]!;
+      if (cell === "") {
+        if (c === slider.row || c === answer) inExample(row, `has no value for «${names[c]}»`, `har ingen verdi for «${names[c]}»`);
+        return null;
+      }
+      const n = wholeNumber(cell);
+      if (!n) inExample(row, `has «${shorter(cell)}» for «${names[c]}», which is no number`, `har «${shorter(cell)}» for «${names[c]}», og det er ikke et tall`);
+      else written.push(n);
+      return n;
+    });
+  });
+  if (faults.length) return { faults };
+
+  // One decimal sign for the whole block.
+  const signs = decimalSign(written);
+  if ("fault" in signs) return { faults: [signFault(signs.fault)] };
+  for (const n of written) settleNumber(n, signs.sign);
+
+  // Units: a number's own, a sum's worked out from its parts.
+  const kinds = kindsOf(rows, slider, inRule);
+  if (faults.length) return { faults };
+  exampleNumbers.forEach((r, row) => {
+    r.forEach((n, i) => {
+      if (!n) return;
+      const c = columns[i]!;
+      const unit = n.unit?.text ?? "";
+      if (kinds.accepts(c, unit)) return kinds.settle(c, unit);
+      const want = kinds.of(c);
+      const name = want.units[0] ?? (want.percent ? "%" : "");
+      inExample(row, `has «${cells[row]![i]}» for «${names[c]}», ${name ? `and the rule gives it in ${name}` : "and the rule gives it with no unit"}`, `har «${cells[row]![i]}» for «${names[c]}», ${name ? `og regelen gir det i ${name}` : "og regelen gir det uten enhet"}`);
+    });
+  });
+  if (faults.length) return { faults };
+  kinds.finish(answer, slider.row);
+
+  const from = slider.from.value;
+  const to = slider.to.value;
+  if (!(from < to)) {
+    inRule(slider.row, `goes from ${slider.from.text} to ${slider.to.text}: the first number has to be the smaller`, `går fra ${slider.from.text} til ${slider.to.text}: det første tallet må være det minste`);
+    return { faults };
+  }
+  const examples = exampleNumbers.map((r, row): TryRuleExample => {
+    const own = r.flatMap((n, i) => (n && rows[columns[i]!]!.number ? [{ row: columns[i]!, text: cells[row]![i]!, value: n.value }] : []));
+    const at = r[columns.indexOf(slider.row, 1)]!.value;
+    if (at < from || at > to) inExample(row, `has ${cells[row]![columns.indexOf(slider.row, 1)]} for «${names[slider.row]}», outside the range ${rules[slider.row]}`, `har ${cells[row]![columns.indexOf(slider.row, 1)]} for «${names[slider.row]}», utenfor området ${rules[slider.row]}`);
+    return { name: cells[row]![0]!, at, own };
+  });
+  if (faults.length) return { faults };
+
+  const sign: DecimalSign | null = signs.sign;
+  const looks = new Map<string, Unit>();
+  for (const n of written) if (n.unit && !looks.has(n.unit.text)) looks.set(n.unit.text, n.unit);
+  const decimalsOf = (n: WrittenNumber) => (sign !== null && n.seps.at(-1) === sign ? n.digits.at(-1)!.length : 0);
+  const inputNumbers = [slider.from, slider.to, ...exampleNumbers.map((r) => r[columns.indexOf(slider.row, 1)]!)];
+  const dec = sign ?? (language === "no" ? "," : ".");
+  const rule: TryRule = {
+    rows,
+    input: slider.row,
+    answer,
+    range: [from, to],
+    decimals: Math.max(...inputNumbers.map(decimalsOf)),
+    examples,
+    format: (values, unit) => {
+      const look = looks.get(unit);
+      const small = Math.max(...values.map((v) => Math.abs(unit === "%" ? v * 100 : v))) < 1;
+      return {
+        d: isMoney(unit) || !small ? 2 : 4,
+        pre: look?.pre ? look.text + look.gap : "",
+        post: look && !look.pre ? look.gap + look.text : "",
+        dec,
+        grp: thousandsSign(written, dec),
+        trim: !isMoney(unit),
+      };
+    },
+    at: placed.at,
+    tables: placed.tables,
+  };
+
+  // The rule against its examples.
+  const scale = (row: number) => (rows[row]!.unit === "%" ? 100 : 1);
+  const wants = exampleNumbers.map((r) => r.flatMap((n, i) => (n && rows[columns[i]!]!.sum ? [{ row: columns[i]!, column: i, value: n.value }] : [])));
+  const misses = (e: number) => {
+    const got = rowValues(rule, examples[e]!.at, examples[e]!.own);
+    return wants[e]!.filter((w) => !(Math.abs(got[w.row]! - w.value) * scale(w.row) <= ROOM)).map((w) => ({ ...w, got: got[w.row]! }));
+  };
+  examples.forEach((e, row) => {
+    if (undrawable(rule, e.at, e.own)) return;
+    const miss = misses(row)[0];
+    if (!miss) return;
+    const [said, got] = [cells[row]![miss.column]!, showValue(rule, miss.got, rows[miss.row]!.unit)];
+    inExample(row, `says «${names[miss.row]}» is ${said}, and the rule gives ${got}`, `sier at «${names[miss.row]}» er ${said}, og regelen gir ${got}`);
+  });
+  // A row that cannot be worked out is told for the whole slider (`workOutRule`).
+  if (faults.length || examples.some((e) => undrawable(rule, e.at, e.own))) return faults.length ? { faults } : rule;
+
+  // Move each number a little: an example that writes its own value proves nothing about the rule's.
+  const noticed = (n: WrittenNumber): boolean => {
+    const value = n.value;
+    const step = value === 0 ? NUDGE * Math.max(1, ...wants.flat().map((w) => Math.abs(w.value))) : NUDGE * value;
+    const seen = [value + step, value - step].some((v) => {
+      n.value = v;
+      return examples.some((_, e) => misses(e).length > 0);
+    });
+    n.value = value;
+    return seen;
+  };
+  rows.forEach((r, row) => {
+    for (const n of r.number ? [r.number] : r.sum ? numbersIn(r.sum) : []) {
+      if (!noticed(n)) inRule(row, `has the number ${n.text}, and no example tries it: write one where it changes the answer`, `har tallet ${n.text}, og ingen av eksemplene prøver det: skriv et der tallet endrer svaret`);
+    }
+  });
+  return faults.length ? { faults } : rule;
+}
+
+/** Why a row has no value to draw at `at`, or null. */
+export function undrawable(rule: Pick<TryRule, "rows" | "input">, at: number, own: TryRuleExample["own"]): { row: number; why: "zero" | "large" } | null {
+  const divisors: number[][] = [];
+  const values = rowValues(rule, at, own, divisors);
+  const zero = divisors.findIndex((by) => by.includes(0));
+  if (zero >= 0) return { row: zero, why: "zero" };
+  const large = values.findIndex((v) => !(Math.abs(v) <= VALUE_MAX));
+  return large >= 0 ? { row: large, why: "large" } : null;
+}
+
+/** `cell` as one number and nothing else. */
+function wholeNumber(cell: string): WrittenNumber | null {
+  const n = scanNumber(cell, 0);
+  return n && cell.slice(n.end).trim() === "" ? n.number : null;
+}
+
+/** `cell` as two numbers with a dash between them. A unit on one end counts for both. */
+function readRange(cell: string): { from: WrittenNumber; to: WrittenNumber } | null {
+  const first = scanNumber(cell, 0);
+  const dash = first && /^\s*[-–—]\s*/.exec(cell.slice(first.end, first.end + 8));
+  if (!first || !dash) return null;
+  const to = wholeNumber(cell.slice(first.end + dash[0].length));
+  if (!to) return null;
+  const unit = first.number.unit ?? to.unit;
+  first.number.unit ??= unit;
+  to.unit ??= unit;
+  return { from: first.number, to };
+}
+
+function signFault(f: Exclude<ReturnType<typeof decimalSign>, { sign: unknown }>["fault"]): Words {
+  const n = f.number.text;
+  if (f.kind === "both") return { en: `has a decimal comma and a decimal point, in ${n} and ${f.other.text}: use one of them`, no: `har både desimalkomma og desimalpunktum, i ${n} og ${f.other.text}: bruk bare ett av dem` };
+  if (f.kind === "broken") return { en: `has the number ${n}, whose commas and points give no number`, no: `har tallet ${n}, der komma og punktum ikke gir noe tall` };
+  const [a, b] = [f.number.digits.join(""), f.number.digits[0]!];
+  return {
+    en: `has the number ${n}, which can be read as ${a} or as ${b} and a decimal part: write ${a}, or ${b} ${f.number.digits[1]} for thousands`,
+    no: `har tallet ${n}, som kan leses som ${a} eller som ${b} med desimaler: skriv ${a}, eller ${b} ${f.number.digits[1]} for tusen`,
+  };
+}
+
+/** The two tables, or what is wrong with them as tables. */
+function tablesOf(children: readonly Block[], print: (raw: string) => string): Placed | { faults: TryRuleFault[] } {
+  const half = children.find((b) => b.type === "text" && b.lines.some((l) => l.trim().startsWith("|")));
+  if (half && half.type === "text") {
+    const line = shorter(half.lines.find((l) => l.trim().startsWith("|"))!.trim());
+    return { faults: [{ en: `has a line outside its tables, ${line}: a table with an empty line in it is cut in half, and one needs a heading and at least one row`, no: `har en linje utenfor tabellene, ${line}: en tabell med en tom linje i er delt i to, og en tabell trenger en overskrift og minst én rad` }] };
+  }
+  const tables = children.filter((b): b is TableBlock => b.type === "table");
+  const [rule, examples] = tables;
+  if (!rule || !examples || tables.length > 2) return { faults: [{ en: `needs two tables, first the rule and then its examples, and it has ${tables.length || "none"}`, no: `trenger to tabeller, først regelen og så eksemplene, og har ${tables.length || "ingen"}` }] };
+  if (rule.headers.length !== 2 && examples.headers.length === 2) return { faults: [{ en: "has its two tables in the wrong order: the rule comes first, then its examples", no: "har de to tabellene i feil rekkefølge: regelen kommer først, så eksemplene", table: rule }] };
+  const at: Placed["at"] = [children.indexOf(rule), children.indexOf(examples)];
+  const faults: TryRuleFault[] = [];
+  if (!children.slice(at[0] + 1, at[1]).every(isBlankOrCommentBlock)) faults.push({ en: "has text between its two tables: put it before the first or after the second", no: "har tekst mellom de to tabellene: skriv den før den første eller etter den andre", table: examples });
+  if (rule.headers.length !== 2) faults.push({ en: `has ${rule.headers.length} columns in its first table, and the rule needs two: a name, and a number or a sum`, no: `har ${rule.headers.length} kolonner i den første tabellen, og regelen trenger to: et navn, og et tall eller et regnestykke`, table: rule });
+  if (examples.headers.length < 3) faults.push({ en: "needs at least three columns in its examples: a name, the number to drag, and the answer", no: "trenger minst tre kolonner i eksemplene: et navn, tallet som dras, og svaret", table: examples });
+  if (rule.rows.length > TRY_RULE_MAX.rows) faults.push({ en: `has ${rule.rows.length} rows in its rule, and at most ${TRY_RULE_MAX.rows} are drawn`, no: `har ${rule.rows.length} rader i regelen, og høyst ${TRY_RULE_MAX.rows} blir tegnet`, table: rule });
+  if (examples.rows.length > TRY_RULE_MAX.examples) faults.push({ en: `has ${examples.rows.length} examples, and at most ${TRY_RULE_MAX.examples} are drawn`, no: `har ${examples.rows.length} eksempler, og høyst ${TRY_RULE_MAX.examples} blir tegnet`, table: examples });
+  if (faults.length) return { faults };
+  for (const [table, en, no] of [[rule, "the first table", "den første tabellen"], [examples, "the second table", "den andre tabellen"]] as const) {
+    table.rows.forEach((r, row) => {
+      const where = { table, row };
+      const long = r.reduce((sum, c) => sum + printedLength(print(c)), 0);
+      if (r.length !== table.headers.length) faults.push({ en: `row ${row + 1} of ${en} has ${r.length === 1 ? "1 cell" : `${r.length} cells`}, and its heading has ${table.headers.length} (a | inside a cell starts a new one)`, no: `rad ${row + 1} i ${no} har ${r.length === 1 ? "1 celle" : `${r.length} celler`}, og overskriften har ${table.headers.length} (en | inne i en celle starter en ny)`, ...where });
+      else if (long > TRY_RULE_MAX.letters) faults.push({ en: `row ${row + 1} of ${en} has ${long} characters, and at most ${TRY_RULE_MAX.letters} are read`, no: `rad ${row + 1} i ${no} har ${long} tegn, og høyst ${TRY_RULE_MAX.letters} blir lest`, ...where });
+      else if (print(r[0]!) === "") faults.push({ en: `row ${row + 1} of ${en} has no name`, no: `rad ${row + 1} i ${no} har ikke noe navn`, ...where });
+      else if (table === rule && print(r[1]!) === "") faults.push({ en: `the row «${print(r[0]!)}» has no number and no sum`, no: `raden «${print(r[0]!)}» har verken tall eller regnestykke`, ...where });
+    });
+  }
+  return faults.length ? { faults } : { tables: [rule, examples], at };
+}
+type Placed = Pick<TryRule, "tables" | "at">;
+
+/**
+ * What each row is measured in. A sum adds and compares like with like, so `$`
+ * with `kr` is a fault; `$3 × 5 kg` can be either, until an example, a
+ * comparison or the answer settles it.
+ */
+function kindsOf(rows: TryRuleRow[], slider: { row: number; from: WrittenNumber; to: WrittenNumber }, fault: (row: number, en: string, no: string) => void) {
+  const ofNumber = (n: WrittenNumber): Kind => (!n.unit ? PLAIN : n.unit.text === "%" ? { units: [], percent: true } : { units: [n.unit.text], percent: false });
+  const kinds: Kind[] = [];
+  /** Tells `part` that it is in `unit`. */
+  const tell = (part: Part, unit: string): void => {
+    if (part.kind === "row") settle(part.row, unit);
+    else if (part.kind === "brackets") tell(part.inner, unit);
+    else if (part.kind === "pick" || (part.kind === "sum" && (part.sign === "+" || part.sign === "−"))) {
+      tell(part.a, unit);
+      tell(part.b, unit);
+    }
+  };
+  const settle = (row: number, unit: string): void => {
+    const kind = kinds[row]!;
+    if (unit === "%" && kind.units.length === 0) kinds[row] = { units: [], percent: true };
+    if (kind.units.length < 2 || !kind.units.includes(unit)) return;
+    kinds[row] = { units: [unit], percent: false };
+    if (rows[row]!.sum) tell(rows[row]!.sum!.part, unit);
+  };
+  const like = (row: number, a: Kind, b: Kind, both: readonly Part[]): Kind => {
+    if (a.units.length === 0 && b.units.length === 0) return { units: [], percent: a.percent || b.percent };
+    if (a.units.length === 0 || b.units.length === 0) {
+      if (a.percent || b.percent) {
+        const u = (a.units.length ? a : b).units[0]!;
+        fault(row, `puts % and ${u} together: 7 % of a sum is written 7 % × the sum`, `legger sammen % og ${u}: 7 % av en sum skrives 7 % × summen`);
+      }
+      return a.units.length ? a : b;
+    }
+    const shared = a.units.filter((u) => b.units.includes(u));
+    if (shared.length === 0) {
+      fault(row, `puts ${a.units[0]} and ${b.units[0]} together`, `legger sammen ${a.units[0]} og ${b.units[0]}`);
+      return a;
+    }
+    if (shared.length === 1) both.forEach((p) => tell(p, shared[0]!));
+    return { units: shared, percent: false };
+  };
+  const ofPart = (row: number, p: Part): Kind => {
+    if (p.kind === "number") return ofNumber(p.number);
+    if (p.kind === "row") return kinds[p.row]!;
+    if (p.kind === "brackets") return ofPart(row, p.inner);
+    const [a, b] = [ofPart(row, p.a), ofPart(row, p.b)];
+    if (p.kind === "pick" || p.sign === "+" || p.sign === "−") return like(row, a, b, [p.a, p.b]);
+    if (p.sign === "/" && a.units.length === 1 && b.units[0] === a.units[0] && b.units.length === 1) return PLAIN;
+    if (a.units.length === 0 && b.units.length === 0) return { units: [], percent: a.percent && b.percent };
+    return { units: [...new Set([...a.units, ...b.units])], percent: false };
+  };
+  rows.forEach((r, i) => {
+    if (i === slider.row) {
+      const [from, to] = [ofNumber(slider.from), ofNumber(slider.to)];
+      if (from.units[0] !== to.units[0] || from.percent !== to.percent) fault(i, "has two units in its range", "har to enheter i området");
+      kinds.push(from);
+    } else if (r.number) kinds.push(ofNumber(r.number));
+    else {
+      let kind = ofPart(i, r.sum!.part);
+      for (const e of r.sum!.endings) if (e.least) kind = like(i, kind, ofPart(i, e.least), [r.sum!.part, e.least]);
+      kinds.push(kind);
+    }
+  });
+  return {
+    of: (row: number) => kinds[row]!,
+    /** Whether a value of `row` can be written with `unit`. A share can be written with a % or without. */
+    accepts: (row: number, unit: string): boolean => {
+      const kind = kinds[row]!;
+      if (kind.units.length > 0) return kind.units.includes(unit);
+      const percent = unit === "%";
+      return (unit === "" || percent) && (!rows[row]!.sum ? kind.percent === percent : true);
+    },
+    settle,
+    /** Settles what is still open: the answer's unit, else the one the slider does not have. */
+    finish: (answer: number, input: number) => {
+      const [wanted, dragged] = [kinds[answer]!.units, kinds[input]!.units];
+      rows.forEach((r, i) => {
+        const { units, percent } = kinds[i]!;
+        const left = units.length > 1 && wanted.length === 1 && units.includes(wanted[0]!) ? wanted : units.length > 1 ? units.filter((u) => u !== dragged[0]) : units;
+        r.unit = percent ? "%" : left.length === 1 ? left[0]! : "";
+      });
+    },
+  };
+}

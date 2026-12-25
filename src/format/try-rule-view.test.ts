@@ -1,0 +1,284 @@
+/**
+ * `<TryRule>` as drawn: the picture against the rule, what the browser's part
+ * shows for each stop, the page's size, and every other surface, which has the
+ * tables. `e2e/wiki-try-rule.spec.ts` drives it with a real mouse and keys.
+ */
+
+import { describe, expect, test } from "bun:test";
+import { Window } from "happy-dom";
+import { formatTelegramHtml } from "../bot/telegram-format.ts";
+import { DISCUSS_TEXT_SKIP } from "../dashboard/views/components/wiki-discuss-text.ts";
+import { peekParts } from "../dashboard/views/components/wiki-ref-links.ts";
+import { formatSlackMrkdwn } from "../slack/slack-format.ts";
+import { formatWebHtml } from "../web/web-format.ts";
+import { questionRenderOptionsFor, renderWikiHtml } from "../wiki/render.ts";
+import { formatEmailHtml } from "./email-format.ts";
+import { READER_ONLY_ATTR } from "./reader-lens.ts";
+import { formatNumber, tryRuleReader, wireTryRules, type NumberFormat, type TryRuleData } from "./try-rule-paint.ts";
+import { packSeries } from "./try-rule-view.ts";
+
+// Invented rules only: a parcel service and a library.
+
+const table = (head: string, rows: string[]) => [`| ${head} |`, `|${"---|".repeat(head.split("|").length)}`, ...rows.map((r) => `| ${r} |`)].join("\n");
+const block = (title: string, rule: string[], head: string, examples: string[]) => `<TryRule${title && ` title="${title}"`}>\n\n${table("Name | Rule", rule)}\n\n${table(head, examples)}\n\n</TryRule>\n`;
+const PARCEL_RULE = ["Weight | 0–20 kg", "Price per kg | $3", "Ceiling | $40", "By weight | Price per kg × Weight", "**Postage** | the lower of By weight and Ceiling"];
+const PARCEL_EXAMPLES = ["A small box | 5 kg | | $15", "Last year | 5 kg | $4 | $20", "A heavy box | 18 kg | | $40"];
+const PARCEL = block("What does the parcel cost?", PARCEL_RULE, "Example | Weight | Price per kg | Postage", PARCEL_EXAMPLES);
+const LATE = block(
+  "Hva koster en sen bok?",
+  ["Dager | 0–60 dager", "Gebyr per dag | 1,50 kr", "Fridager | 2 dager", "Tak | 50 kr", "**Gebyr** | det laveste av Gebyr per dag × (Dager − Fridager) og Tak, minst 0"],
+  "Eksempel | Dager | Gebyr",
+  ["Åtte dager for sent | 10 dager | 12 kr", "Innen fristen | 1 dager | 0 kr", "To måneder | 60 dager | 50 kr"],
+);
+const BAD = PARCEL.replace("| $20 |", "| $21 |");
+
+const resolve = (() => undefined) as Parameters<typeof renderWikiHtml>[1];
+const reader = (md: string, opts: Partial<Parameters<typeof renderWikiHtml>[2] & object> = {}) => renderWikiHtml(md, resolve, { wiki: "fixture", views: true, readerShapes: true, ...opts });
+const open = (html: string) => {
+  const d = new Window().document;
+  d.body.innerHTML = `<div class="wiki-article">${html}</div>`;
+  return d as unknown as Document;
+};
+const all = (root: ParentNode, sel: string) => [...root.querySelectorAll<HTMLElement>(sel)];
+const words = (root: ParentNode, sel: string) => all(root, sel).map((e) => e.textContent!.replaceAll("\u00a0", " "));
+const dataOf = (root: ParentNode) => JSON.parse(root.querySelector<HTMLElement>("[data-try-rule]")!.dataset.tryRule!) as TryRuleData;
+
+describe("numbers as they are read", () => {
+  const f = (o: Partial<NumberFormat>): NumberFormat => ({ d: 2, pre: "", post: "", dec: ".", grp: ",", trim: false, ...o });
+  test.each([
+    [1500, f({ pre: "$" }), "$15"],
+    [1650, f({ pre: "$" }), "$16.50"],
+    [123456789, f({ pre: "$" }), "$1,234,567.89"],
+    [-5, f({ pre: "$" }), "−$0.05"],
+    [550, f({ post: " kg", trim: true }), "5.5 kg"],
+    [1000, f({ d: 0, grp: "" }), "1000"],
+    [0, f({}), "0"],
+  ] as const)("%d", (n, format, want) => {
+    expect(formatNumber(n, format)).toBe(want);
+  });
+  test("a series comes back as it was packed", () => {
+    for (const values of [[0, 3, 6, 9, 9, 9, 2], [7], [-4, 4, 12, 11], [5, 5, 5]]) {
+      const data: TryRuleData = { v: [[0, packSeries(values)]], f: [f({ d: 0 })], s: [], t: [], e: [], n: "" };
+      expect(tryRuleReader(data, formatNumber).stops).toEqual(values);
+    }
+    expect(packSeries([0, 3, 6, 9, 9, 9, 2])).toBe("0 3*3 0*2 -7");
+  });
+});
+
+describe("the picture", () => {
+  test("opens on the first example: the sentence, the fields, the lines and the slider say the same", () => {
+    const s = open(reader(PARCEL)).querySelector("section.vc.try")!;
+    expect(s.getAttribute("aria-label")).toBe("What does the parcel cost?");
+    expect(words(s, ".try-big > span")).toEqual(["Weight 5 kg", "Postage $15"]);
+    expect(words(s, ".try-why")).toEqual(["By weight decides: $3 × 5 kg. Ceiling would have given $40."]);
+    const now = s.querySelector('.try-draw[data-try-set="0"]')!;
+    expect(words(now, ".try-name")).toEqual(["By weight", "Ceiling"]);
+    expect(words(now, ".try-name.try-now")).toEqual(["By weight"]);
+    expect(all(now, ".try-field").map((e) => e.getAttribute("style"))).toEqual(["left:0%;width:66.7%", "left:66.7%;width:33.3%"]);
+    expect(all(now, ".try-part").filter((p) => p.closest(".try-area"))).toHaveLength(2);
+    // Up to $40 along the weight, then level: 40 of 60 on an axis of 1000.
+    expect(now.querySelector(".try-line")!.getAttribute("d")).toBe("M0 1000L667 333L1000 333");
+    expect([now.querySelector(".try-hair")!, now.querySelector(".try-dot")!].map((e) => e.getAttribute("style"))).toEqual(["left:25%", "left:25%;top:75%"]);
+    expect(words(now, ".try-under span")).toEqual(["0 kg", "20 kg", "13.3 kg"]);
+    expect(words(s, '.try-foot[data-try-set="0"] li')).toEqual(["0 kg to 13.3 kg: By weight", "13.3 kg to 20 kg: Ceiling"]);
+    const slider = s.querySelector<HTMLInputElement>("label input[type=range]")!;
+    expect(["min", "max", "value", "aria-valuetext"].map((a) => slider.getAttribute(a)!.replaceAll("\u00a0", " "))).toEqual(["0", "20", "5", "5 kg, Postage $15"]);
+    expect(slider.closest("label")!.textContent).toBe("Weight");
+    expect(all(s, ".try-example").map((b) => [b.textContent, b.getAttribute("aria-pressed")])).toEqual([["A small box", "true"], ["Last year", "false"], ["A heavy box", "false"]]);
+  });
+
+  test("each set of numbers has a picture of its own, and one shows", () => {
+    const s = open(reader(PARCEL)).querySelector("section.try")!;
+    expect(all(s, ".try-draw").map((e) => e.hidden)).toEqual([false, true]);
+    // $4 for a kilo: the ceiling is reached at 10 kg.
+    expect(all(s, '.try-draw[data-try-set="1"] .try-field').map((e) => e.getAttribute("style"))).toEqual(["left:0%;width:50%", "left:50%;width:50%"]);
+  });
+
+  test("in Norwegian, with a field where the rule gives nothing", () => {
+    const s = open(reader(LATE, { language: "no" })).querySelector("section.try")!;
+    expect(words(s, ".try-big > span")).toEqual(["Dager 10 dager", "Gebyr 12 kr"]);
+    expect(words(s, ".try-why")).toEqual(["Gebyr per dag × (Dager − Fridager) bestemmer: 1,50 kr × (10 dager − 2 dager). Tak ville gitt 50 kr."]);
+    expect(words(s, ".try-list li")).toEqual(["0 dager til 2 dager: Gebyr 0 kr", "2 dager til 35,3 dager: Gebyr per dag × (Dager − Fridager)", "35,3 dager til 60 dager: Tak"]);
+    // A name with no room over its field is left out there, and the list shows on every screen.
+    expect(words(s, ".try-name")[0]).toBe("");
+    expect(s.querySelector(".try-list")!.className).toBe("try-list");
+    expect([...words(s, ".vc-btn"), ...words(s, ".try-examples > span")]).toEqual(["Tegning", "Tabell", "Eksempler:"]);
+  });
+
+  test("a rule with no «lower of» has one field, one line and no names of lines", () => {
+    const s = open(reader(block("", ["Books | 0–12", "Each | $4", "**To pay** | Each × Books"], "Example | Books | To pay", ["Two | 2 | $8"]))).querySelector("section.try")!;
+    expect(s.getAttribute("aria-label")).toBe("Try the rule");
+    expect(words(s, ".try-why")).toEqual(["Worked out as $4 × 2."]);
+    expect([all(s, ".try-field").length, all(s, ".try-area path").length, all(s, ".try-ends, .try-foot").length]).toEqual([1, 1, 0]);
+  });
+
+  test("a line far above the answer is cut at the top, and the answer keeps its room", () => {
+    const s = open(reader(block("", ["Books | 0–100", "Each | $400", "Most | $100", "By book | Each × Books / 100", "**To pay** | the lower of By book and Most"], "Example | Books | To pay", ["Two | 2 | $8", "All | 100 | $100"]))).querySelector("section.try")!;
+    expect(words(s, ".try-side span").at(-1)).toBe("$150");
+    expect(all(s, ".try-area .try-part").map((p) => p.getAttribute("d"))).toEqual(["M0 1000L375 0", "M0 333L1000 333"]);
+  });
+
+  test("a hostile name is text wherever it is written", () => {
+    const raw = `"><img src=x onerror=a()> & 'q'`;
+    const s = open(reader(block(raw.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;"), [`${raw} W | 0–20 kg`, `${raw} P | $3`, `**${raw} A** | ${raw} P × ${raw} W`], `E | ${raw} W | ${raw} A`, [`${raw} E | 5 kg | $15`]))).querySelector("section.try")!;
+    all(s, ".vc-table").forEach((e) => e.remove());
+    expect(all(s, "img, [onerror]").map((e) => e.tagName)).toEqual([]);
+    expect(s.querySelector(".vc-caption")!.textContent).toBe(raw);
+    expect(s.querySelector(".try-example")!.textContent).toBe(`${raw} E`);
+    expect(dataOf(s).n).toBe(`${raw} A`);
+  });
+
+  test("two rules on a page share no id, and a glossary leaves them alone", () => {
+    const d = open(reader(`# Post\n\n${PARCEL}\n${LATE}\nThe postage.\n\n<Glossary>\n\n- **Postage:** what it costs\n\n</Glossary>\n`));
+    expect(all(d, "section.try")).toHaveLength(2);
+    expect(all(d, "section.try [id], section.try [for], section.try .gl-mark")).toEqual([]);
+  });
+
+  test("everything the reader adds is marked, and the rest is the two tables as written", () => {
+    for (const md of [PARCEL, BAD]) {
+      const d = open(reader(md));
+      all(d, `[${READER_ONLY_ATTR}]`).forEach((e) => e.remove());
+      expect(d.body.textContent!.replace(/\s+/g, "")).toBe(open(reader(md, { views: false })).body.textContent!.replace(/\s+/g, ""));
+    }
+  });
+
+  test("right after the status it is the page's picture: decided cards go under it", () => {
+    const md = `<StatusRows>\n\n- **Status:** in-flight\n\n</StatusRows>\n\n${PARCEL}\nMore.\n\n<Question id="O1" choices="A|B">\n\n**Box or bag?**\n\n</Question>\n\n<DecisionLog>\n\n- **O1** — Box or bag? Closed 2026-10-03 (D1).\n- **D1** — Box.\n\n</DecisionLog>\n`;
+    const html = reader(md, { question: questionRenderOptionsFor(md, null, true, null) });
+    expect(html.indexOf("next-moves")).toBeGreaterThan(html.indexOf('<section class="vc try"'));
+    expect(html.indexOf("next-moves")).toBeLessThan(html.indexOf("More."));
+  });
+
+  test("a rule on one page does not reach into the next render", () => {
+    reader(PARCEL);
+    expect(formatWebHtml(PARCEL, { views: true })).not.toContain("vc try");
+  });
+
+  test("twelve examples that each change a number keep the page small", () => {
+    const examples = Array.from({ length: 12 }, (_, i) => {
+      const [x, rate] = [9000 + i * 3100, i === 11 ? 7.5 : 6 + i / 10];
+      return `Example ${i + 1} of 12 | ${x} kr | ${i === 11 ? "" : `${rate.toFixed(1)} %`} | ${Math.floor(Math.min((x * rate) / 100, 0.4 * Math.max(0, x - 11000)) + 1e-9)} kr`;
+    });
+    const html = reader(block("A loan", ["Loan | 0–80 000 kr", "Free | 11 000 kr", "Rate | 7.5 %", "Interest | Rate × Loan", "Roof | 40 % × (Loan − Free), at least 0", "**To pay** | the lower of Interest and Roof, rounded down"], "Example | Loan | Rate | To pay", examples));
+    expect(all(open(html), ".try-draw")).toHaveLength(12);
+    expect(html.length).toBeLessThan(60_000);
+    expect(Bun.gzipSync(html).length).toBeLessThan(6_000);
+  });
+});
+
+describe("a rule with a fault", () => {
+  test("the reader has the title, the two tables and why, in the wiki's language", () => {
+    const d = open(reader(BAD));
+    expect(all(d, "section.vc")).toEqual([]);
+    expect(all(d, "table")).toHaveLength(2);
+    expect(words(d, ".try-title")).toEqual(["What does the parcel cost?"]);
+    expect(words(d, ".try-fault")).toEqual(["Not drawn: the example «Last year» says «Postage» is $21, and the rule gives $20."]);
+    expect(words(open(reader(BAD, { language: "no" })), ".try-fault")).toEqual(["Tegnes ikke: eksempelet «Last year» sier at «Postage» er $21, og regelen gir $20."]);
+    expect(words(open(reader(PARCEL.replace("**Postage**", "Postage"))), ".try-fault")[0]).toStartWith("Not drawn: this rule has no row in bold");
+  });
+});
+
+describe("the browser's part", () => {
+  /** A page with its listeners, as the reader and an exported file set them. */
+  const wired = (md: string, language: "en" | "no" = "en") => {
+    const d = open(reader(md, { language }));
+    wireTryRules(d, tryRuleReader, formatNumber);
+    const w = d.defaultView as unknown as { Event: typeof Event; KeyboardEvent: typeof KeyboardEvent };
+    const at = (s: Element) => ({ says: words(s, ".try-big b"), why: words(s, ".try-why")[0], note: s.querySelector<HTMLElement>(".try-note")!.hidden ? null : words(s, "[data-try-changed]")[0], on: words(s, '.try-example[aria-pressed="true"]') });
+    return {
+      d,
+      at,
+      drag: (s: Element, value: string) => {
+        const slider = s.querySelector<HTMLInputElement>("input.try-slider")!;
+        slider.value = value;
+        slider.dispatchEvent(new w.Event("input", { bubbles: true }));
+      },
+      key: (s: Element, key: string) => s.querySelector("input.try-slider")!.dispatchEvent(new w.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })),
+      press: (s: Element, name: string) => all(s, "button").find((b) => b.textContent === name)!.click(),
+    };
+  };
+
+  test("the slider shows the nearest stop, in that rule only", () => {
+    const { d, at, drag } = wired(`${PARCEL}\n${LATE}`);
+    const [parcel, late] = all(d, "section.try") as [HTMLElement, HTMLElement];
+    const before = at(late);
+    drag(parcel, "13.7");
+    expect(at(parcel)).toEqual({ says: ["14 kg", "$40"], why: "Ceiling decides: $40. By weight would have given $42.", note: null, on: [] });
+    expect(parcel.querySelector<HTMLInputElement>("input.try-slider")!.value).toBe("14");
+    expect(words(parcel, ".try-draw:not([hidden]) .try-now")).toEqual(["Ceiling", ""]);
+    expect(at(late)).toEqual(before);
+  });
+
+  test("an example with a number of its own says so until another example or the button ends it", () => {
+    const { d, at, drag, press } = wired(PARCEL);
+    const s = d.querySelector("section.try")!;
+    press(s, "Last year");
+    expect(at(s)).toEqual({ says: ["5 kg", "$20"], why: "By weight decides: $4 × 5 kg. Ceiling would have given $40.", note: "with Price per kg $4, as in “Last year”", on: ["Last year"] });
+    expect(all(s, ".try-draw").map((e) => e.hidden)).toEqual([true, false]);
+    expect(s.querySelector(".try-say")!.getAttribute("aria-live")).toBe("polite");
+    // Dragging keeps it.
+    drag(s, "6");
+    expect(at(s)).toMatchObject({ says: ["6 kg", "$24"], note: "with Price per kg $4, as in “Last year”", on: [] });
+    press(s, "Use the rule's own numbers");
+    expect(at(s)).toEqual({ says: ["6 kg", "$18"], why: "By weight decides: $3 × 6 kg. Ceiling would have given $40.", note: null, on: [] });
+    press(s, "Last year");
+    press(s, "A heavy box");
+    expect(at(s)).toMatchObject({ says: ["18 kg", "$40"], note: null, on: ["A heavy box"] });
+  });
+
+  test("the keys go one stop, a tenth of the way, and to the ends", () => {
+    const { d, at, key } = wired(PARCEL);
+    const s = d.querySelector("section.try")!;
+    const go = (...keys: string[]) => {
+      keys.forEach((k) => key(s, k));
+      return at(s).says[0];
+    };
+    expect([go("ArrowRight"), go("ArrowLeft", "ArrowLeft"), go("PageUp"), go("End"), go("ArrowUp"), go("Home"), go("ArrowDown")]).toEqual(["6 kg", "4 kg", "6 kg", "20 kg", "20 kg", "0 kg", "0 kg"]);
+    expect(s.querySelector("input.try-slider")!.getAttribute("aria-valuetext")!.replaceAll("\u00a0", " ")).toBe("0 kg, Postage $0");
+  });
+
+  test("at every example it says what the server drew, and what the table says", () => {
+    for (const [md, language, says] of [[PARCEL, "en", ["$15", "$20", "$40"]], [LATE, "no", ["12 kr", "0 kr", "50 kr"]]] as const) {
+      const { d, at, press } = wired(md, language);
+      const s = d.querySelector("section.try")!;
+      const dot = () => s.querySelector(".try-dot")!.getAttribute("style")!.match(/[\d.]+(?=%)/g)!.map((n) => Number(n).toFixed(1));
+      const drawn = [at(s), dot()];
+      expect(all(s, ".try-example").map((b) => (press(s, b.textContent!), at(s).says[1]!))).toEqual([...says]);
+      press(s, all(s, ".try-example")[0]!.textContent!);
+      expect([at(s), dot()]).toEqual(drawn);
+    }
+  });
+});
+
+describe("every other surface has the two tables", () => {
+  test("a peek and Discuss leave the picture out and show the tables", () => {
+    const d = open(reader(`## The post\n\n${PARCEL}`));
+    const body = d.createElement("div");
+    body.append(...peekParts(d.querySelector("h3")!).body);
+    expect(all(body, "svg, button, input, .try, .try-plot, .vc-table")).toEqual([]);
+    expect(all(body, "table")).toHaveLength(2);
+    all(d, DISCUSS_TEXT_SKIP).forEach((e) => e.remove());
+    expect(all(d, ".vc-table table")).toHaveLength(2);
+    expect(d.body.textContent).not.toContain("would have given");
+  });
+  test("chat and email have tables, Telegram and Slack text; the last three have the title above", () => {
+    const tables = (html: string) => html.split("<table").length - 1;
+    expect([tables(formatWebHtml(PARCEL)), tables(formatEmailHtml(PARCEL))]).toEqual([2, 2]);
+    expect(formatWebHtml(PARCEL)).not.toMatch(/try-|vc-/);
+    for (const text of [formatTelegramHtml(PARCEL), formatSlackMrkdwn(PARCEL), formatEmailHtml(PARCEL)]) {
+      expect(text.indexOf("What does the parcel cost?")).toBeGreaterThanOrEqual(0);
+      expect(text.indexOf("What does the parcel cost?")).toBeLessThan(text.indexOf("Price per kg"));
+      expect(text).toContain("the lower of By weight and Ceiling");
+      expect(text).not.toMatch(/TryRule|try-/);
+    }
+    expect(formatTelegramHtml(PARCEL)).toStartWith("<b>What does the parcel cost?</b>\n");
+    expect(formatSlackMrkdwn(PARCEL)).toStartWith("*What does the parcel cost?*\n");
+    for (const out of [formatTelegramHtml(PARCEL.replace(/ title="[^"]*"/, "")), formatSlackMrkdwn(PARCEL.replace(/ title="[^"]*"/, ""))]) expect(out).not.toMatch(/undefined|<b><\/b>|\*\*/);
+  });
+  test("the chat's bundle carries none of the view", async () => {
+    const built = await Bun.build({ entrypoints: [new URL("../chat/views/components/web-format-browser.ts", import.meta.url).pathname], target: "browser" });
+    const js = await built.outputs[0]!.text();
+    expect(js).toContain("tryRuleView");
+    expect(js).not.toMatch(/try-slider|Try the rule|the lower of/);
+  });
+});

@@ -750,3 +750,36 @@ describe("a story in the file", () => {
     expect([css.includes("red"), css.includes("blue"), css.includes("pink")]).toEqual([true, true, false]);
   });
 });
+
+describe("a rule to try in the file", () => {
+  const md = `<TryRule title="Post">\n\n| N | R |\n|---|---|\n| Weight | 0–20 kg |\n| Price | $3 |\n| Most | $40 |\n| **Postage** | the lower of Price × Weight and Most |\n\n| E | Weight | Price | Postage |\n|---|---|---|---|\n| Small | 5 kg | | $15 |\n| Last year | 5 kg | $4 | $20 |\n| Heavy | 18 kg | | $40 |\n\n</TryRule>\n`;
+  const html = renderWikiHtml(md, () => undefined, { wiki: "f", views: true });
+  const cleaned = cleanExport({ ...captured(), articleHtml: `<div class="wiki-article lens-all">${html}${html}</div>`, darkSvgs: [] });
+
+  test("its own script answers the slider, the examples and the way back, in that rule only", () => {
+    const w = new Window();
+    const d = w.document;
+    const file = buildStandaloneHtml({ title: "t", description: "", css: "", ...cleaned, source: "w/p", date: "d", lang: "en" });
+    d.documentElement.innerHTML = file.replace(/^<!DOCTYPE html>\s*<html[^>]*>|<\/html>\s*$/gi, "");
+    const script = [...file.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).join("\n");
+    new Function("document", "window", script)(d, w);
+    expect(d.documentElement.classList.contains("try-js")).toBe(true);
+    const [first, second] = [...d.querySelectorAll("section.try")];
+    const says = (s: typeof first) => [...s!.querySelectorAll(".try-big b")].map((b) => b.textContent!.replaceAll("\u00a0", " "));
+    const controls = [...first!.querySelectorAll(".try-plot :is(button, input)")] as unknown as HTMLButtonElement[];
+    expect(controls.map((b) => b.disabled)).toEqual([false, false, false, false, false]);
+    controls.find((b) => b.textContent === "Last year")!.click();
+    expect([says(first), says(second)]).toEqual([["5 kg", "$20"], ["5 kg", "$15"]]);
+    const slider = first!.querySelector("input.try-slider")! as unknown as HTMLInputElement;
+    slider.value = "9";
+    slider.dispatchEvent(new w.Event("input", { bubbles: true }) as unknown as Event);
+    expect(says(first)).toEqual(["9 kg", "$36"]);
+    controls.find((b) => b.hasAttribute("data-try-own"))!.click();
+    expect(says(first)).toEqual(["9 kg", "$27"]);
+  });
+
+  test("the rules for every set's picture and the line for changed numbers survive the CSS pruning", () => {
+    const css = prunedCss('.try-draw:not([hidden])[data-try-set="1"] .try-hair{color:red} .try-note:not([hidden]){color:blue} .try-draw[data-try-set="2"]{color:pink}', cleaned);
+    expect([css.includes("red"), css.includes("blue"), css.includes("pink")]).toEqual([true, true, false]);
+  });
+});

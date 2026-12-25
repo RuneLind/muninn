@@ -3,6 +3,7 @@ import { questionTableCss, caseDotsCss, timelineLanesCss, chartViewCss, glossary
 import { diagramCss } from "../../format/diagram-block.ts";
 import { stepsCss } from "../../format/steps-block.ts";
 import { storyCss } from "../../format/story-view.ts";
+import { tryRuleCss } from "../../format/try-rule-view.ts";
 import { systemMapCss } from "../../format/system-map-view.ts";
 import { wikiClientScript } from "./components/wiki-client.ts";
 import { escHtml, escAttr, escJsonScript } from "./components/escape.ts";
@@ -2960,6 +2961,8 @@ function buildWikiPageCss(): string {
     ${questionTableCss(".wiki-article")}
     /* Reader-only: the <Story> view (story-view.ts, views: true). */
     ${storyCss(".wiki-article")}
+    /* Reader-only: the <TryRule> view (try-rule-view.ts, views: true). */
+    ${tryRuleCss(".wiki-article")}
     /* Reader-only: the <Diagram> view (diagram-block.ts, views: true). */
     ${diagramCss(".wiki-article")}
     /* Reader-only: the <Steps> view (steps-block.ts, views: true). */

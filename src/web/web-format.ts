@@ -104,6 +104,7 @@ import { readSystemMapBlock, type SystemMapViewInput, type SystemMapViewRenderer
 import { readRuleTree, type RuleTreeViewRenderer } from "../format/rule-tree.ts";
 import type { QuestionTableViewRenderer } from "../format/question-table-view.ts";
 import type { StoryViewRenderer } from "../format/story-view.ts";
+import type { TryRuleViewRenderer } from "../format/try-rule-view.ts";
 import type { DiagramViewRenderer } from "../format/diagram-block.ts";
 import type { StepsViewRenderer } from "../format/steps-block.ts";
 import { stepItemCaption, stepItemFocus, stepItemOpen } from "../format/steps-focus.ts";
@@ -327,6 +328,10 @@ export function formatWebHtml(
      *  `storyViewHtml`), passed in like `chartView`. Absent ⇒ a story prints
      *  its two tables as written. */
     storyView?: StoryViewRenderer;
+    /** With `views`: the `<TryRule>` view (`renderWikiHtml` passes
+     *  `tryRuleViewHtml`), passed in like `chartView`. Absent ⇒ a rule prints
+     *  its two tables as written. */
+    tryRuleView?: TryRuleViewRenderer;
     /** With `views`: the `<Diagram>` view (`renderWikiHtml` passes
      *  `diagramViewHtml`), passed in like `chartView`. Absent ⇒ a diagram is
      *  its not-loaded line. */
@@ -371,6 +376,7 @@ export function formatWebHtml(
   const prevRuleTreeView = currentRuleTreeView;
   const prevQuestionTableView = currentQuestionTableView;
   const prevStoryView = currentStoryView;
+  const prevTryRuleView = currentTryRuleView;
   const prevDiagramView = currentDiagramView;
   const prevDiagramCount = currentDiagramCount;
   const prevStepsView = currentStepsView;
@@ -386,6 +392,7 @@ export function formatWebHtml(
   currentRuleTreeView = currentViews && text.includes("<RuleTree") ? (opts?.ruleTreeView ?? null) : null;
   currentQuestionTableView = currentViews && text.includes("<Question") ? (opts?.questionTableView ?? null) : null;
   currentStoryView = currentViews && text.includes("<Story") ? (opts?.storyView ?? null) : null;
+  currentTryRuleView = currentViews && text.includes("<TryRule") ? (opts?.tryRuleView ?? null) : null;
   currentDiagramView = currentViews && text.includes("<Diagram") ? (opts?.diagramView ?? null) : null;
   currentDiagramCount = 0;
   currentStepsView = currentViews && text.includes("<Steps") ? (opts?.stepsView ?? null) : null;
@@ -549,6 +556,7 @@ export function formatWebHtml(
     currentRuleTreeView = prevRuleTreeView;
     currentQuestionTableView = prevQuestionTableView;
     currentStoryView = prevStoryView;
+    currentTryRuleView = prevTryRuleView;
     currentSystemMapView = prevSystemMapView;
     currentSystemMapCount = prevSystemMapCount;
     currentDiagramView = prevDiagramView;
@@ -697,6 +705,9 @@ let currentQuestionTableView: QuestionTableViewRenderer | null = null;
 
 /** `opts.storyView` for the call in progress; null ⇒ a `<Story>` is its two tables. */
 let currentStoryView: StoryViewRenderer | null = null;
+
+/** `opts.tryRuleView` for the call in progress; null ⇒ a `<TryRule>` is its two tables. */
+let currentTryRuleView: TryRuleViewRenderer | null = null;
 
 /** `opts.caseDotsView` for the call in progress; null ⇒ a `<CaseBoard>` is its rows. */
 let currentCaseDotsView: CaseDotsViewRenderer | null = null;
@@ -1296,6 +1307,20 @@ function storyBlockHtml(attrs: Record<string, string>, rawChildren: Block[], chi
   );
 }
 
+/** A `<TryRule>`: on the reader's page render with its view, the picture over
+ *  the two tables, or the tables and why there is none; else the body as written. */
+function tryRuleBlockHtml(attrs: Record<string, string>, rawChildren: Block[], children: string): string {
+  return (
+    currentTryRuleView?.({
+      children: rawChildren,
+      title: visibleText(peekText(attrs.title ?? "")).trim(),
+      language: currentLanguage,
+      text: linkedCellText,
+      blocks: (blocks) => renderBlocks([...blocks], webRenderer),
+    }) ?? children
+  );
+}
+
 /** Every case id the page's CaseBoards hold, first board first, with its
  *  `kort:` (`caseKort`, the row's compact line); a board whose file does not
  *  load adds nothing. */
@@ -1848,7 +1873,7 @@ const isPictureBlock = (b: Block): boolean =>
   b.type === "table" ||
   (b.type === "code_block" && b.lang === "mermaid") ||
   (b.type === "component" && PICTURE_COMPONENTS.has(b.name));
-const PICTURE_COMPONENTS: ReadonlySet<string> = new Set(["Chart", "ComparisonTable", "DeltaTable", "Diagram", "Figure", "RuleTree", "CaseBoard", "Steps", "Story", "SystemMap"]);
+const PICTURE_COMPONENTS: ReadonlySet<string> = new Set(["Chart", "ComparisonTable", "DeltaTable", "Diagram", "Figure", "RuleTree", "CaseBoard", "Steps", "Story", "SystemMap", "TryRule"]);
 
 /** Splices an empty `<NextMoves>` into a page that has none to hold its decided
  *  cards: at the top level, so no fold can hide it. It goes where a written one
@@ -2951,6 +2976,8 @@ const webRenderer: BlockRenderer = {
         return systemMapBlockHtml(attrs, rawChildren, children);
       case "Story":
         return storyBlockHtml(attrs, rawChildren, children);
+      case "TryRule":
+        return tryRuleBlockHtml(attrs, rawChildren, children);
       case "Diagram":
         return diagramBlockHtml(attrs);
       case "Steps":

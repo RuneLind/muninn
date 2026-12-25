@@ -185,6 +185,9 @@ const slackRenderer: BlockRenderer = {
       case "More":
         return children;
       // One plain line per row, other blocks in place.
+      // The two tables as written, under the title: only the wiki reader draws a rule.
+      case "TryRule":
+        return attrs.title ? `*${renderInline(attrs.title)}*\n${children}` : children;
       // The edge table as written: only the wiki reader draws the map.
       case "SystemMap":
       // The two tables as written: only the wiki reader draws a story.
