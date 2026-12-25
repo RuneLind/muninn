@@ -62,8 +62,8 @@ User said: """
 const DETECTION_PROMPT = `You are a schedule detection system. A user talks with their assistant. {TASK}
 
 Pick one action:
-- "none": the user did not ask for a recurring schedule or a change to one. Also for a reminder or a change on one date only ("tomorrow at 9", "this Sunday only"), for stopping or renaming a schedule, and when the user only accepted or picked something that is not a recurring schedule. What comes once a week or at weekends is recurring.
-- "change": the user wants a schedule in the list below to be different, even if they use other words or another language for it. Never add a second copy of a listed schedule: when what they want has the same purpose as a listed one, answer with its number.
+- "none": the user did not ask for a recurring schedule or a change to one. Also for stopping or renaming a schedule, for "tomorrow at 9", and when the user only accepted or picked something that is not a recurring schedule.
+- "change": the user wants a schedule in the list below to be different, even if they use other words or another language for it. Never add a second copy of a listed schedule: when what they want has the same purpose as a listed one, answer with its number. Wanting it different on one day only ("this Sunday only") is no change but "none".
 - "new": the user asked for a recurring schedule that is not in the list. One more beside a listed one ("also", "too", an evening one next to a morning one) is new, and leaves the listed one as it is. Give it a title that no listed schedule has.
 
 The assistant's reply can fill in what the user left open, such as the time. It cannot ask for a schedule on the user's behalf.
