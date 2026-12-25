@@ -191,10 +191,18 @@ test("somebody whose login has no name is called by their id", async () => {
 });
 
 test("the conversation is named by the server's own clock when the question comes, whatever the request says", async () => {
-  // Not today's date, and one digit in each place that has two.
-  setSystemTime(new Date(2027, 4, 7, 8, 9, 30));
-  const threadId = await WAYS["the question from a wiki's first page"](app("entra"), { name: Q, at: "2020-01-01T00:00:00Z", time: 0 });
-  setSystemTime();
+  const { TZ } = process.env;
+  // `bun test` runs in UTC, where the server's own clock and the world's are one.
+  process.env.TZ = "Europe/Oslo";
+  let threadId: string;
+  try {
+    // Not today's date, and one digit in each place that has two.
+    setSystemTime(new Date(2027, 4, 7, 8, 9, 30));
+    threadId = await WAYS["the question from a wiki's first page"](app("entra"), { name: Q, at: "2020-01-01T00:00:00Z", time: 0 });
+  } finally {
+    setSystemTime();
+    process.env.TZ = TZ ?? "UTC";
+  }
   const [row] = await getDb()`SELECT name FROM threads WHERE id = ${threadId}`;
   expect(row!.name).toMatch(/^08:09, 7 may · from the wiki [a-z]{5}$/);
   await answerFromBot(threadId);

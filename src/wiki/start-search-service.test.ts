@@ -53,8 +53,8 @@ test("a page taken out of the reader is not found, and is again when it is back"
   await until("it is back", () => found(back, "zebra").includes("concepts/Zebra.md"));
 });
 
-test("a folder in other capitals or with its letters in two parts is the same folder; one that only begins alike is not", async () => {
-  const index = await read(wiki({ "Concepts/Zebra.md": ZEBRA, "Bøker å låne/Tulip.md": "# Tulip\n", "concepts-old/Drum.md": "# Drum\n", "Concepts/data.html": "<title>x</title>" }));
+test.each(["NFC", "NFD"])("a folder in other capitals or with its letters in two parts is the same folder; one that only begins alike is not (%s on disk)", async (form) => {
+  const index = await read(wiki({ "Concepts/Zebra.md": ZEBRA, ["Bøker å låne/Tulip.md".normalize(form)]: "# Tulip\n", "concepts-old/Drum.md": "# Drum\n", "Concepts/data.html": "<title>x</title>" }));
   const pages = (folder: string) => pagesIn(index, [folder]).map((p) => p.name);
   for (const folder of ["Concepts", "concepts", "CONCEPTS"]) expect([folder, pages(folder)]).toEqual([folder, ["Zebra"]]);
   for (const folder of ["Bøker å låne", "bøker Å låne".normalize("NFD")]) expect([folder, pages(folder)]).toEqual([folder, ["Tulip"]]);

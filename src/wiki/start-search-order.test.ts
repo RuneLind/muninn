@@ -9,7 +9,7 @@ const found = async (pages: Page[], q: string) => (await build(pages)).search(q)
 /** Pages alike in every other way come in the order they were read in, so the one that must win is read last. */
 const inOrder = (...raws: string[]): Page[] => raws.map((raw, i) => [`P${i + 1}`, raw]);
 
-/** Each word that is asked for stands on one page, but «harbour» and «chapel», which stand on two and so weigh less. */
+/** «harbour», «chapel» and «over» stand on two pages and so weigh less; every other word that is asked for stands on one. */
 const ISLAND: Page[] = [
   ["Zoo", "# Zoo\n\nThe zebra sleeps beside the tulip.\n\nA harbour with a chapel.\n"],
   ["Fort", "# Fort\n\nThe castle has a drum.\n\nA chapel over the harbour.\n"],
@@ -23,6 +23,8 @@ describe("which pages show, and which lines of them", () => {
     ["zebra tulip castle drum", ["Fort", "Zoo"], ""],
     ["zebra tulip castle", ["Zoo"], ""],
     ["harbour chapel purple", ["Zoo", "Fort"], ""],
+    // Zoo and Fort have two of the four words, but the two that weigh less.
+    ["harbour chapel purple summer", ["Rules"], ""],
     ["zebra castle", [], ""],
     ["zebra pumpkin lantern", [], ""],
     // A small word in capitals is not one of the words that must be there, so it lowers no limit.
