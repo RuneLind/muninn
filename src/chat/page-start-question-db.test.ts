@@ -76,6 +76,8 @@ const ask = async (a: Hono, body: object = {}) => {
   expect(res.status).toBe(202);
   return (await res.json()) as { threadId: string; userId?: string };
 };
+/** Waits for the turns of a test: one that asks the model later lands among the next test's. */
+const reached = (n: number) => until(`${n} turns have asked the model`, () => modelTurns.length === n);
 const asked = async () => [...(await getDb()`SELECT user_id, thread_id, content FROM messages WHERE role = 'user' ORDER BY created_at`)].map((r) => ({ ...r }));
 const threadRows = () => getDb()`SELECT id, user_id, name, description, connector_id FROM threads ORDER BY created_at`;
 /** A person the chat lists for the bot; `minutes` ago is when they were last here. */
@@ -125,6 +127,7 @@ test.each<[AuthRole]>([["user"], ["admin"]])("with a login as %s, another person
   expect(rows[0]!.name).toMatch(/^\d\d[.:]\d\d, \d{1,2}\.? [a-z]{3} · (from the wiki|fra wikien) [a-z]{5}$/);
   expect(chatState.getConversations().map((c) => [c.userId, c.username])).toEqual([[USER, "Kari Nes"]]);
   expect(logged).not.toMatch(/zeppelin|land\?/);
+  await reached(1);
 });
 
 /** Kari was here last, so she is the first in the chat's list; Ola is another bot's. */
@@ -149,6 +152,7 @@ test.each<[string, choice: unknown, standard: string | null, listed: readonly (t
   expect([userId, (page.$("#userSelector") as HTMLSelectElement).value]).toEqual([who, who]);
   expect(await asked()).toEqual([{ user_id: who, thread_id: threadId, content: Q }]);
   expect(chatState.getConversations().find((c) => c.userId === who)?.username).toBe(who === USER ? "Kari" : "Per");
+  await reached(1);
 });
 
 test("the answer waits for the question's row; the ordinary send does not", async () => {
@@ -165,6 +169,7 @@ test("the answer waits for the question's row; the ordinary send does not", asyn
   const res = await sent;
   const { threadId } = (await res.json()) as { threadId: string };
   expect([res.status, (await asked()).filter((r) => r.thread_id === threadId).map((r) => r.content)]).toEqual([202, [Q]]);
+  await reached(2);
 });
 
 const boom = () => { throw new Error("broken"); };
@@ -225,7 +230,7 @@ test("a model choice that cannot be read: the question goes to the bot's own mod
   } finally {
     read.mockRestore();
   }
-  await until("the model is asked", () => modelTurns.length === 1);
+  await reached(1);
   expect(await threadRows()).toMatchObject([{ connector_id: null }]);
   expect(logged).toContain("no such table");
   expect(logged).not.toContain("zeppelin");
@@ -273,12 +278,13 @@ test.each(["authenticating", "off"] as const)("a page on another site cannot ask
   }
   expect(await kept()).toEqual(before);
   expect((await post(a, { bot: BOT, text: Q }, { origin: `http://localhost:${PORT}` })).status).toBe(202);
+  await reached(1);
 });
 
 test("the chat opened in the middle of the answer shows the question and the rest of it; a reload sends nothing", async () => {
   await plainThread("main");
   const { threadId } = await ask(app());
-  await until("the model is asked", () => modelTurns.length === 1);
+  await reached(1);
   modelTurns[0]!.say("It lands ");
   const page = await openThread(threadId);
   expect(page.bubbles()[0]).toBe(Q);

@@ -34,6 +34,10 @@ const PICKABLE = { standard: "e2e-ask-box-anna", mine: "e2e-ask-box-bo" };
 const BOT = "e2e-biblioteket";
 /** It comes in two parts, so the chat opens in the middle of it. */
 const ANSWER = ["Svar fra ", "testmodellen."] as const;
+/** While set, the answer stops after its first part until the test calls `goOn`. */
+let holdAnswer = false;
+let firstPartOut = false;
+let goOn = () => {};
 const EXAMPLES = ["Hvor lenge kan jeg låne en bok?", "Hva koster det å levere for sent?", "Hvor lenge ligger en reservert bok på hyllen?"];
 
 let base = "";
@@ -101,7 +105,10 @@ test.beforeAll(async ({}, info) => {
       res.writeHead(200, { "content-type": "text/event-stream" });
       const say = (content: string) => res.write(`data: ${JSON.stringify({ model: "stub", choices: [{ delta: { content } }] })}\n\n`);
       say(ANSWER[0]);
-      setTimeout(() => (say(ANSWER[1]), res.end("data: [DONE]\n\n")), 1200);
+      const rest = () => void (say(ANSWER[1]), res.end("data: [DONE]\n\n"));
+      if (holdAnswer) goOn = rest;
+      else setTimeout(rest, 1200);
+      firstPartOut = true;
     });
   });
   await new Promise<void>((r) => model!.listen(MODEL_PORT, "127.0.0.1", () => r()));
@@ -255,6 +262,56 @@ const askBot = async (page: Page, question: string) => {
   await field(page).fill(question);
   await field(page).press("Enter");
 };
+
+test("the chat that opens in the middle of the answer shows it from its first word; a reload does too", async ({ page }) => {
+  const question = "Hvem tegner zeppelineren?";
+  holdAnswer = true;
+  firstPartOut = false;
+  try {
+    await page.route("**/chat/questions", async (r) => {
+      const response = await r.fetch();
+      await expect.poll(() => firstPartOut).toBe(true);
+      await page.waitForTimeout(500);
+      await r.fulfill({ response });
+    });
+    await askBot(page, question);
+    const written = page.locator(".msg-streaming");
+    await expect(page.locator(".msg-user .msg-body")).toHaveText(question);
+    await expect(written).toHaveText(ANSWER[0].trim());
+    await page.reload();
+    await expect(page.locator(".msg-user .msg-body")).toHaveText(question);
+    await expect(written).toHaveText(ANSWER[0].trim());
+    if (process.env.E2E_SHOTS) await page.screenshot({ path: path.join(process.env.E2E_SHOTS, "middle.png") });
+  } finally {
+    holdAnswer = false;
+    goOn();
+  }
+  await answered(page, question);
+  await expect(page.locator(".msg-streaming")).toHaveCount(0);
+});
+
+for (const width of [1440, 390]) {
+  test(`the line that says how it goes is on the page before it has a text, and takes no room, ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`${BASE}/wiki?wiki=biblioteket`);
+    const line = box(page).locator(".wiki-ask-notice");
+    await expect(line).toHaveText("");
+    // By its role: a reader of the screen has it too.
+    await expect(box(page).getByRole("status")).toHaveCount(1);
+    expect(await line.evaluate((el) => [getComputedStyle(el).display !== "none", el.getClientRects().length])).toEqual([true, 1]);
+    // Every place on the page as it is with the line taken out, with and without the note and the examples.
+    const places = () => page.evaluate(() => [...document.querySelectorAll("#articleWrap *")].filter((el) => !el.matches(".wiki-ask-notice")).map((el) => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }));
+    const [note, examples] = [box(page).locator(".wiki-ask-note"), box(page).locator(".wiki-ask-examples")];
+    for (const [withNote, withExamples] of [[true, true], [true, false], [false, true], [false, false]]) {
+      await note.evaluate((el, on) => { el.style.display = on ? "" : "none"; }, withNote);
+      await examples.evaluate((el, on) => { el.style.display = on ? "" : "none"; }, withExamples);
+      const seen = await places();
+      await line.evaluate((el) => { el.style.display = "none"; });
+      expect(seen).toEqual(await places());
+      await line.evaluate((el) => { el.style.display = ""; });
+    }
+  });
+}
 
 test("a slow server: the box waits, closed, and the chat opens on the question; Back, and a second one", async ({ page }) => {
   const questions = ["Hvor <b>sover</b> zeppelineren?", "Hvem vasker zeppelineren?"];

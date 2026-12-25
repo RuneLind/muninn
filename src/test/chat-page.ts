@@ -139,6 +139,8 @@ export async function openPage(opts: PageOptions = {}) {
     all: (s: string) => [...win.document.querySelectorAll(s)] as unknown as HTMLElement[],
     /** What the page keeps of a conversation's messages. */
     kept: () => Object.values((sandbox.conversationsForTest ?? {}) as Record<string, { messages: { text: string }[] }>).flatMap((c) => c.messages.map((m) => m.text)),
+    /** The running text the page keeps, of every thread and turn. */
+    keptText: () => Object.values((sandbox.conversationsForTest ?? {}) as Record<string, { turnText?: Record<string, Record<string, string>> }>).flatMap((c) => Object.values(c.turnText ?? {}).flatMap(Object.values)),
     bubbles: () => [...win.document.querySelectorAll("#chatMessages .msg .msg-body")].map((e) => e.textContent.trim()),
     thinking: () => !!win.document.querySelector(".typing-indicator") || win.document.querySelector("#chatStatus")!.textContent !== "",
     box: () => win.document.querySelector("#chatInput") as unknown as HTMLTextAreaElement,

@@ -107,7 +107,8 @@ export function startBoxStyles(): string {
     .wiki-ask-box :is(input, button, a):focus-visible { outline: 2px solid var(--accent-light); outline-offset: 2px; }
     .wiki-ask-note { margin: 8px 2px 0; font-size: 12.5px; color: var(--text-muted); }
     .wiki-ask-notice { margin: 10px 2px 0; font-size: 13.5px; color: var(--text-primary); }
-    .wiki-ask-notice:empty { display: none; }
+    /* Empty it stays on the page, or a screen reader may not say the text that comes into it. */
+    .wiki-ask-notice:empty { margin: 0; }
     .wiki-ask-notice a { color: var(--accent-light); }
     .wiki-ask-examples { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; margin-top: 12px; font-size: 13px; color: var(--text-muted); }
     .wiki-ask-examples[hidden], .wiki-ask-hits[hidden] { display: none; }

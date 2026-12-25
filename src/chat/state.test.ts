@@ -257,6 +257,58 @@ describe("ChatState", () => {
     expect(running()).toEqual({ "": { "": "Thinking..." } });
   });
 
+  describe("the text of a running turn", () => {
+    const make = () => {
+      const conv = state.createConversation({ type: "web", botName: "b", userId: "u", username: "n" });
+      return { conv, kept: () => conv.turnText ?? {}, say: (text: string, thread: string | null, turn?: string) => state.publishTextDelta(conv.id, text, thread, turn) };
+    };
+
+    test("is all of it since the last tool call, by thread and turn", () => {
+      const { conv, kept, say } = make();
+      say("One ", "t1", "q1");
+      say("Else ", "t1", "q2");
+      say("two", "t1", "q1");
+      say("Other", "t2", "q3");
+      say("None", null);
+      expect(kept()).toEqual({ t1: { q1: "One two", q2: "Else " }, t2: { q3: "Other" }, "": { "": "None" } });
+      state.publishStreamClear(conv.id, "t1", "q1");
+      expect(kept().t1).toEqual({ q2: "Else " });
+      say("Three", "t1", "q1");
+      expect(kept().t1).toEqual({ q2: "Else ", q1: "Three" });
+    });
+
+    const ENDS: [string, (id: string) => void][] = [
+      ["its answer", (id) => state.appendBotMessage(id, "a", "t1", { turnId: "q1" })],
+      ["its failure", (id) => state.appendBotMessage(id, "a", "t1", { turnId: "q1", failure: true })],
+      ["its status, with no answer", (id) => state.setStatus(id, "", "t1", "q1")],
+    ];
+    test.each(ENDS)("goes with %s, and another turn's stays", (_, end) => {
+      const { conv, kept, say } = make();
+      say("One", "t1", "q1");
+      say("Two", "t1", "q2");
+      state.addMessage(conv.id, { id: "m", timestamp: 1, sender: "user", text: "?", threadId: "t1", turnId: "q1" });
+      state.setStatus(conv.id, "Writing", "t1", "q1");
+      expect(kept()).toEqual({ t1: { q1: "One", q2: "Two" } });
+      end(conv.id);
+      expect(kept()).toEqual({ t1: { q2: "Two" } });
+      state.setStatus(conv.id, "", "t1", "q2");
+      expect(kept()).toEqual({});
+    });
+
+    test("goes with its thread, and a turn that writes on in a deleted thread leaves none", () => {
+      const { kept, say } = make();
+      say("One", "AA-1", "q1");
+      say("Two", "bb-2", "q2");
+      state.forgetThread("aa-1");
+      const events: string[] = [];
+      state.subscribe((e) => events.push(e.type));
+      for (const id of ["AA-1", "aa-1"]) say("more", id, "q1");
+      expect(kept()).toEqual({ "bb-2": { q2: "Two" } });
+      // An open page still gets the part, and its end takes it away there.
+      expect(events).toEqual(["text_delta", "text_delta"]);
+    });
+  });
+
   test("the end of a turn whose question was never stored says so", () => {
     const conv = state.createConversation({ type: "web", botName: "b", userId: "u", username: "n" });
     const events: unknown[] = [];

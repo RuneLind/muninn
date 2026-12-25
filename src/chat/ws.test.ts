@@ -209,6 +209,18 @@ describe("the open handler", () => {
     chatWebSocket.close(ws);
   });
 
+  test("the text of a running turn is in its owner's snapshot, and in no other's", () => {
+    const { mine, theirs } = seed();
+    chatState.publishTextDelta(mine.id, "A's half", "t", "q1");
+    chatState.publishTextDelta(theirs.id, "B's half", "t", "q2");
+    const { ws, sent } = fakeSocket({ userId: A, role: "user" });
+    chatWebSocket.open(ws);
+    const own = snapshotOf(sent).find((c) => c.id === mine.id) as { turnText?: unknown };
+    expect(own.turnText).toEqual({ t: { q1: "A's half" } });
+    expect(sent.join("")).not.toContain("B's half");
+    chatWebSocket.close(ws);
+  });
+
   test("A's own turn still reaches A's socket", () => {
     // The other half, and the one that catches a filter that simply drops
     // everything — which would pass every cross-user assertion above.
