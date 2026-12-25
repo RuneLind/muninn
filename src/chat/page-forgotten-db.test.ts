@@ -12,6 +12,11 @@ mock.module("../ai/embeddings.ts", () => ({ generateEmbedding: async () => null,
 
 setupChatPage();
 
+test("a turn that ends here asks no real model: the `claude` its memory readings start only fails", () => {
+  const run = Bun.spawnSync(["claude", "--version"], { env: { ...process.env } });
+  expect([run.exitCode, run.stdout.toString(), run.stderr.toString()]).toEqual([1, "", ""]);
+});
+
 const sends = (page: Page) => page.calls.filter((c) => c.method === "POST" && c.url.endsWith("/messages")).length;
 const remakes = (page: Page) => page.calls.filter((c) => c.method === "POST" && c.url === "/chat/conversations").length;
 

@@ -20,6 +20,7 @@ import { createChatRoutes } from "../chat/routes.ts";
 import { chatWebSocket, wsDataFor, type ChatWsData } from "../chat/ws.ts";
 import { chatWikiMirror } from "../chat/wiki-mirror.ts";
 import { renderChatPage } from "../chat/views/page.ts";
+import { pathWithoutClaude } from "./no-claude.ts";
 import type { BotConfig } from "../bots/config.ts";
 import type { Config } from "../config.ts";
 
@@ -49,7 +50,9 @@ let html = "";
 export function setupChatPage(): void {
   setupTestDb();
 
+  const path = process.env.PATH;
   beforeAll(async () => {
+    process.env.PATH = pathWithoutClaude();
     model = Bun.serve({
       port: 0,
       hostname: "127.0.0.1",
@@ -72,7 +75,10 @@ export function setupChatPage(): void {
     bots = [bot];
     html = await renderChatPage();
   });
-  afterAll(() => void model.stop(true));
+  afterAll(() => {
+    process.env.PATH = path;
+    void model.stop(true);
+  });
   beforeEach(() => {
     chatState.clear();
     modelTurns.length = 0;

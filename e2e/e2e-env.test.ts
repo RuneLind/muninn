@@ -24,7 +24,7 @@ test("a spawned e2e muninn asks no real model: the `claude` it finds is a stand-
   const PATH = e2eEnv().PATH ?? "";
   const found = execFileSync("/bin/sh", ["-c", "command -v claude"], { env: { PATH }, encoding: "utf8" }).trim();
   expect(PATH.split(path.delimiter)[0]).toBe(path.dirname(found));
-  const run = spawnSync(found, ["-p", "hello"], { env: { PATH }, encoding: "utf8" });
+  const run = spawnSync(found, ["--version"], { env: { PATH }, encoding: "utf8" });
   expect([run.status, run.stdout, run.stderr]).toEqual([1, "", ""]);
   expect(PATH.split(path.delimiter).slice(1).join(path.delimiter)).toBe(process.env.PATH ?? "");
 });
