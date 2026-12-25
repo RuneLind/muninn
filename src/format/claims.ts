@@ -7,15 +7,12 @@ import { normalizeVerdictValue } from "./component-spec.ts";
 import { replaceAngleLinks, replaceAnglePipeLinks, replaceMarkdownLinks } from "./linear-scan.ts";
 import {
   headingLine,
-  isSeparatorRow,
   listItemLines,
   paragraphLines,
   parseBlocks,
   quoteLines,
   scanInlineComponents,
-  type Block,
   type ListBlock,
-  type ListChild,
 } from "./markdown-ast.ts";
 
 /** Raised when the same answer would give other claims, so that a stored check
@@ -41,7 +38,12 @@ const LEAD_IN = 90;
 const URL_RE = /https?:\/\/(?:[^\s()<>"\u0000]|\([^\s()<>"\u0000]*\))+/g;
 /** An address found in text, without what comes after it there: the end of a
  *  sentence, a quote, a table cell, or bold or italic text. */
-export const bareAddress = (found: string): string => found.replace(/[|«»].*$/s, "").replace(/[.,:;!?*_~"'’”…\\]+$/, "");
+export function bareAddress(found: string): string {
+  let end = found.search(/[|«»]|$/);
+  // By hand: a pattern tied to the end starts over at every sign of a long run.
+  while (end > 0 && ".,:;!?*_~\"'’”…\\".includes(found[end - 1]!)) end--;
+  return found.slice(0, end);
+}
 /** A link's address with a pair of brackets inside it. */
 const BRACKETED_ADDRESS_RE = /\]\((?:[^()\s]|\([^()\s]*\))+\)/g;
 
@@ -111,26 +113,79 @@ function plainLine(line: string, links?: string[]): string {
   );
 }
 
-const LINK_SIGN = "\u0001";
-/** A line with one sign for each link. */
-const withLinkSigns = (line: string) =>
-  line.replace(
-    /!?\[\[[^[\]]*\]\]|!?\[[^[\]]*\]\((?:[^()]|\([^()]*\))*\)|<https?:[^<>]*>|https?:\/\/[^\s<>]+/g,
-    LINK_SIGN,
-  );
-/** Nothing but links, with «og», signs and a short bracket («(oppdatert 2025)») around them. */
-const saysNothing = (signed: string) =>
-  !/[\p{L}\p{N}]/u.test(signed.replace(/\([^()]{0,24}\)/g, "").replace(/(?<![\p{L}\p{N}])(?:og|and)(?![\p{L}\p{N}])/giu, ""));
+const endsSentence = (text: string) => /[.!?…]["”»)]?$/.test(text);
+const LINK_RE = /!?\[\[[^[\]]*\]\]|!?\[[^[\]]*\]\((?:[^()]|\([^()]*\))*\)|<https?:[^<>]*>|https?:\/\/[^\s<>]+/g;
+/** Under a label, a link with at most this much text beside it names a source. */
+const DESCRIPTION = 40;
+/** A link's own text that is longer than this, or ends as a sentence, says something. */
+const TITLE = 60;
 
-/** «Kilder» or «Sources» on a line of its own, or with only links after it. */
-function opensSourceList(line: string): boolean {
-  const label = /^(?:\p{Extended_Pictographic}|[^\p{L}\p{Extended_Pictographic}\u0001])*(?:Kilder?|Sources?)(?![\p{L}\p{N}])(?:\s+(?:i|in)\s+(?:the\s+)?wiki(?:en)?(?!\p{L}))?(.*)$/iu.exec(withLinkSigns(line));
-  return !!label && saysNothing(label[1]!);
+/** «Kilder», «Sources» and the like at the start of a line, with what comes after the word. */
+const LABEL_RE = /^(?:\p{Extended_Pictographic}|\d+[.)]|(?!\p{Extended_Pictographic})[^\p{L}\p{N}\u0001])*(?:Kilder?|Kildene|Kildeliste|Sources?)(?![\p{L}\p{N}]|[-‑][\p{L}\p{N}])(.*)$/iu;
+/** A few words that go on with the label («i fagwikien», «used»), and then a sign,
+ *  a link or the end. A line that ends as a sentence is one. */
+const LABEL_REST_RE = /^(?:\s+(?:og|and|i|in|fra|from|på|on|brukt|used|som|jeg|we)(?: [\p{L}\p{N}]+){0,4})?(?=[^\p{L}\p{N}.!?]*(?:\u0001|$)|\s*[:–—(|-])/iu;
+
+interface Said {
+  hasLink: boolean;
+  /** A link whose own text is a sentence. */
+  inLink: boolean;
+  /** Begins with the label, with little more than links after it. */
+  label: boolean;
+  /** The label has its sources beside it, as links or by name («Kilde: lånereglene»). */
+  named: boolean;
+  /** How much stands beside the links, without signs, «og» and «se». */
+  length: number;
+  /** A link, and a sign after it: «[Loans] – how long you may keep a book». */
+  describes: boolean;
+}
+
+function said(line: string): Said {
+  let inLink = false;
+  const signed = line.replace(LINK_RE, (link) => {
+    const title = /^!?\[([^[\]]*)\]/.exec(link)?.[1] ?? "";
+    inLink ||= title.length > TITLE || endsSentence(title);
+    return "\u0001";
+  });
+  const hasLink = signed.includes("\u0001");
+  const words = signed
+    .replace(/\([^()]{0,24}\)/g, " ")
+    .replace(/(?<![\p{L}\p{N}])(?:og|and|se|see)(?![\p{L}\p{N}])/giu, " ")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+  const rest = LABEL_RE.exec(signed)?.[1];
+  const more = rest === undefined ? null : LABEL_REST_RE.exec(rest);
+  const after = more ? rest!.slice(more[0].length) : "";
+  return {
+    hasLink,
+    inLink,
+    label: !!more && words.length < DESCRIPTION,
+    named: hasLink || (/[\p{L}\p{N}]/u.test(after) && !after.trimStart().startsWith("(")),
+    length: words.length,
+    describes: /^(?:\d+[.)]|[^\p{L}\p{N}\u0001])*\u0001[^\p{L}\p{N}\u0001]*[:–—(,-]/u.test(signed),
+  };
+}
+
+/** What the lines above say about the next: `sources` under a label alone,
+ *  `links` under one with its sources beside it. */
+type Under = false | "links" | "sources";
+
+/** Whether a line with no label only names sources: links and nothing else, or
+ *  under a label alone a link with a few words about it. An item that is only a link
+ *  is a claim («You can borrow:», «- [Films]»), except in a list under a label. */
+function isSource(s: Said, under: Under, isItem: boolean, inList: boolean): boolean {
+  if (!s.hasLink || (!under && s.inLink)) return false;
+  if (s.length === 0) return !isItem || !!under || inList;
+  return under === "sources" && s.length < (isItem || s.describes ? DESCRIPTION : SHORT);
 }
 
 const opensList = (text: string) => text.endsWith(":") && text.length < LEAD_IN && !/\d/.test(text);
+/** «Nei, du får ikke gebyr så lenge …:» is the answer, also with a list under it. */
+const ANSWER_RE = /^(?:Ja|Nei|Yes|No)(?![\p{L}\p{N}])/u;
+/** A statement with a question at its end: «…, right?», «…, ikke sant?». */
+const TAG_RE = /,\s*(?!(?:hv|wh|how|når))\p{L}+(?:['’]\p{L}+)?(?: \p{L}+)?\?$/iu;
 /** One question and nothing before it. */
-const isQuestion = (text: string) => text.endsWith("?") && !/[.!?]\s+\p{Lu}/u.test(text);
+const isQuestion = (text: string) => text.endsWith("?") && !/[.!?]\s+[^\p{L}\p{N}]{0,8}\p{Lu}/u.test(text) && !TAG_RE.test(text);
 /** «25 + 9 = 34» is a claim, however short. */
 const isSum = (text: string) => /[=≈]/.test(text) && /\d/.test(text);
 const isShort = (text: string) => text.length < SHORT && !isSum(text);
@@ -139,101 +194,105 @@ const isShort = (text: string) => text.length < SHORT && !isSum(text);
 interface Line {
   text: string;
   at: number;
+  /** How many characters of code were taken from its end. */
+  taken?: number;
 }
 const toLines = (texts: readonly string[], from: readonly number[] | undefined): Line[] =>
   texts.flatMap((text, k) => (from?.[k] === undefined ? [] : [{ text, at: from[k] }]));
 
-/** Whether a line can stand in a list of sources: it is a link with anything
- *  after it, or has only a few words around one. */
-function isSource(line: Line): boolean {
-  const signed = withLinkSigns(line.text);
-  if (!signed.includes(LINK_SIGN)) return false;
-  return /^(?:\d+\.|[^\p{L}\p{N}\u0001])*\u0001/u.test(signed) || signed.replace(/[^\p{L}\p{N} ]/gu, "").trim().length < SHORT;
-}
-/** The same for the lines of one paragraph, where a short line may go with a link. */
-const areSources = (lines: Line[]) => lines.some(isSource) && lines.every((l) => isSource(l) || isShort(plainText(l.text)));
+/** A fence's first line, with what stands before it in a list item («Run: ```sh»).
+ *  «```card --new``` makes a card» is no fence. */
+const FENCE_RE = /^(?:\s*`{3,}(?!`)(?!.*`{3})(.*)|(.*[^\s`])\s*`{3,}[\w+#.-]*\s*)$/;
+const isBareFence = (line: string) => /^\s*`{3,}\s*$/.test(line);
 
-function listIsSources(list: ListBlock): boolean {
-  return list.items.every((item, k) => {
-    const under = (list.nested?.[k] ?? []).filter((c) => c.type !== "code_block");
-    const own = item.split("\n").map((text): Line => ({ text, at: 0 }));
-    const name = under.length > 0 && isShort(plainText(item));
-    return (areSources(own) || name) && under.every((c) => (c.type === "paragraph" ? areSources([{ text: c.text, at: 0 }]) : listIsSources(c)));
-  });
-}
-
-/** Whether the lines being read stand under a label for sources. */
-interface Sources {
-  open: boolean;
-}
-
-/** `lines` without the list of sources in them, as the parts before and after it. */
-function withoutSources(lines: Line[], sources: Sources): Line[][] {
-  const label = lines.findIndex((l) => opensSourceList(l.text));
-  const rest = (part: Line[]): Line[] => {
-    if (!sources.open || !part.length) return part;
-    if (areSources(part)) return [];
-    sources.open = false;
-    const first = part.findIndex((l) => !saysNothing(withLinkSigns(l.text)));
-    return first < 0 ? [] : part.slice(first);
+/**
+ * The parts of one block or list item with the code left out that the parser took
+ * for text: a fence in a quote, after an item's marker, or cut off. A fence never
+ * reaches into the next block or item, so no line there is lost by it. `cut`: one
+ * that names its language is not closed here.
+ */
+function withoutCode(parts: Line[][]): { parts: Line[][]; cut: boolean } {
+  const all = parts.flatMap((lines, part) => lines.map((line) => ({ ...line, part })));
+  let left = all.filter((l) => FENCE_RE.test(l.text)).length;
+  if (!left) return { parts, cut: false };
+  const lastBare = all.findLastIndex((l) => isBareFence(l.text));
+  let from = -1;
+  const blank = (to: number) => {
+    const first = all[from]!;
+    const before = FENCE_RE.exec(first.text)![2] ?? "";
+    first.taken = first.text.trimEnd().length - before.length;
+    first.text = before;
+    for (let k = from + 1; k <= to; k++) all[k]!.text = "";
+    from = -1;
   };
-  if (label < 0) return [rest(lines)];
-  const before = rest(lines.slice(0, label));
-  sources.open = true;
-  return [before, rest(lines.slice(label + 1))];
-}
-
-const FENCE_RE = /^\s*(`{3,})([^`]*)$/;
-/** The delimiter row of a table that need not have a bar at its ends. */
-const isDelimiterRow = (line: string) => line.includes("|") && (isSeparatorRow(line) || /^\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/.test(line));
-
-/** The runs of ordinary text in `lines`: without blank lines, and without the
- *  tables and the code that the parser leaves as text (a table or a fence that
- *  was stopped, one in a quote). `openFence` is a fence still open at the end. */
-function textRuns(lines: Line[]): { runs: Line[][]; openFence?: Line } {
-  const runs: Line[][] = [[]];
-  let fence = 0;
-  let openFence: Line | undefined;
-  let table = false;
-  lines.forEach((line, k) => {
-    const mark = FENCE_RE.exec(line.text);
-    const wasOpen = fence > 0;
-    if (mark && !wasOpen) [fence, openFence] = [mark[1]!.length, line];
-    else if (mark && mark[1]!.length >= fence && !mark[2]!.trim()) [fence, openFence] = [0, undefined];
-    table = line.text.includes("|") && (table || isDelimiterRow(lines[k + 1]?.text ?? ""));
-    if (mark || wasOpen || table || line.text.trim() === "" || line.text.trim().startsWith("|")) runs.push([]);
-    else runs.at(-1)!.push(line);
+  all.forEach(({ text }, k) => {
+    const fence = FENCE_RE.exec(text);
+    if (!fence) return;
+    left--;
+    if (from >= 0) {
+      if (isBareFence(text)) blank(k);
+    } else if (isBareFence(text) ? left % 2 === 1 : !fence[2] || lastBare > k) from = k;
+    // One bare fence too many: the end of code that began in another block.
+    else if (isBareFence(text)) all[k]!.text = "";
   });
-  return { runs: runs.filter((r) => r.length), openFence };
+  const cut = from >= 0;
+  if (cut) blank(all.findLastIndex((l) => l.part === all[from]!.part));
+  const out: Line[][] = parts.map(() => []);
+  for (const line of all) out[line.part]!.push(line);
+  return { parts: out, cut };
 }
 
-/** The badge at the start of a line. */
+/** The delimiter row of a table that need not have a bar at its ends. */
+const isDelimiterRow = (line: string) => line.includes("|") && /^\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?$/.test(line.trim());
+
+/** The paragraphs in one part, without the rows of a table that was cut off or stands in a quote. */
+function paragraphs(lines: Line[], afterTable = false): Line[][] {
+  const out: Line[][] = [[]];
+  let inTable = afterTable && !!lines[0]?.text.trim().startsWith("|");
+  lines.forEach((line, k) => {
+    const row = line.text.trim();
+    inTable = row.includes("|") && (inTable || isDelimiterRow(lines[k + 1]?.text ?? "") || /^\|\s.*\|$/.test(row));
+    if (inTable || !row) out.push([]);
+    else out.at(-1)!.push(line);
+  });
+  return out.filter((p) => p.length);
+}
+
 const BADGE_RE = /^(\s*)<Verdict(?:\s+[A-Za-z][\w-]*="[^"]*")*\s*(?:\/>|>.*?<\/Verdict>)\s*/;
 
 /**
- * The claims of an answer, in reading order. Left out: headings, a badge that
- * starts a line and every other component, tables, code, the list of sources,
- * short lines that say nothing or only open a list, and a question with its
- * answer under it. A list item counts however short it is, and a short answer
- * takes its question along.
+ * The claims of an answer, in reading order. When in doubt a line is a claim: one
+ * that is lost is never checked, and nobody is told. Left out: headings, a badge that
+ * starts a claim and every other component, tables, code, lines that only name
+ * sources, short lines that say nothing or only open a list, and a question
+ * with its answer under it. A list item counts however short it is, and a short
+ * answer takes its question along.
  */
 export function claimsOf(markdown: string): Claim[] {
-  const lines = markdown.split("\n");
   const starts: number[] = [];
   let offset = 0;
-  for (const line of lines) {
+  const lines = markdown.split("\n").map((line) => {
     starts.push(offset);
     offset += line.length + 1;
-  }
+    return line.trimEnd();
+  });
   const claims: Claim[] = [];
 
-  const sourceOf = (part: Line[]) => part.map((l) => l.text.replace(BADGE_RE, "$1")).join("\n");
-  const add = (part: Line[], isItem: boolean) => {
+  const read = (part: Line[]) => {
+    const source = part.map((l) => l.text).join("\n");
     const links: string[] = [];
-    const text = plainText(sourceOf(part), links);
-    if (!text || opensList(text) || (!isItem && isShort(text))) return;
-    const last = part.at(-1)!.at;
-    claims.push({ n: claims.length + 1, text, end: starts[last]! + lines[last]!.trimEnd().length, links });
+    const text = plainText(source.replace(BADGE_RE, "$1"), links);
+    // The badge still counts here: it can be the «Nei».
+    const answers = !isShort(text) && ANSWER_RE.test(plainText(source));
+    return { text, links, opens: opensList(text) && !answers, asks: isQuestion(text) && !answers };
+  };
+  /** Returns whether it made a claim. */
+  const add = (part: Line[], isItem: boolean): boolean => {
+    const { text, links, opens } = read(part);
+    if (!text || opens || (!isItem && isShort(text))) return false;
+    const last = part.at(-1)!;
+    claims.push({ n: claims.length + 1, text, end: starts[last.at]! + lines[last.at]!.length - (last.taken ?? 0), links });
+    return true;
   };
 
   // A question or a line that ends in «:», until we know what stands under it.
@@ -243,80 +302,105 @@ export function claimsOf(markdown: string): Claim[] {
     if (label && !answered) add(label.part, label.isItem);
     label = undefined;
   };
-  const addText = (part: Line[], isItem: boolean) => {
-    if (!part.length) return;
-    const text = plainText(sourceOf(part));
-    if (!text) return;
-    if (isQuestion(text) || opensList(text)) {
+
+  /** One paragraph, without its lines that only name sources. Returns what
+   *  the lines after it stand under. */
+  const addParagraph = (part: Line[], isItem: boolean, above: Under, inList = false): Under => {
+    const each = part.map((l) => said(l.text));
+    // Outside a list of sources, links over several lines are judged as one.
+    if (!above && isSource(said(part.map((l) => l.text).join(" ")), above, isItem, inList)) return above;
+    let under = above;
+    let rest: Line[] = [];
+    const flush = () => {
+      if (rest.length && addText(rest, isItem)) under = false;
+      rest = [];
+    };
+    part.forEach((line, k) => {
+      const s = each[k]!;
+      if (s.label) {
+        flush();
+        under = s.named ? "links" : "sources";
+        return;
+      }
+      const before = rest.length ? plainText(rest.at(-1)!.text) : undefined;
+      // «…, and you can read more in» goes on with the link on its next line.
+      const goesOn = before === undefined ? !under : under !== "sources" && !endsSentence(before);
+      if (!goesOn && isSource(s, under, isItem, inList)) return;
+      rest.push(line);
+      if (under !== "sources") return;
+      const text = plainText(line.text);
+      if (!isShort(text) && !opensList(text)) under = "links";
+    });
+    flush();
+    return under;
+  };
+
+  const addText = (part: Line[], isItem: boolean): boolean => {
+    const { text, opens, asks } = read(part);
+    if (!text) return false;
+    if (asks || opens) {
       closeLabel(false);
       label = { part, isItem };
-    } else if (label && isShort(text)) {
-      add([...label.part, ...part], true);
-      label = undefined;
-    } else {
-      closeLabel(true);
-      add(part, isItem);
+      return false;
     }
+    if (label && isShort(text)) {
+      const both = [...label.part, ...part];
+      label = undefined;
+      return add(both, true);
+    }
+    closeLabel(true);
+    return add(part, isItem);
   };
 
-  /** From a fence that never closes, all is code. */
-  let inCode = false;
-  const runsOf = (block: Line[]): Line[][] => {
-    const { runs, openFence } = textRuns(block);
-    if (openFence && /^ {0,3}`/.test(lines[openFence.at]!)) inCode = true;
-    return runs;
-  };
-
-  const addList = (list: ListBlock, sources: Sources) => {
+  const addList = (list: ListBlock, above: Under): Under => {
     const from = listItemLines(list);
-    if (sources.open && listIsSources(list)) return;
-    // Under a label, items that are only links say nothing, whatever follows them.
-    let onlyLinks = sources.open;
-    sources.open = false;
+    let under = above;
     list.items.forEach((item, k) => {
-      const under: ListChild[] = list.nested?.[k] ?? [];
-      const own = toLines(item.split("\n"), from?.[k]);
-      onlyLinks &&= under.length === 0 && saysNothing(withLinkSigns(item));
-      if (inCode || onlyLinks) return;
-      const inItem: Sources = { open: false };
-      for (const part of withoutSources(runsOf(own).flat(), inItem)) addText(part, true);
-      if (own[0] && opensSourceList(own[0].text)) onlyLinks = true;
-      for (const child of under) {
-        if (inCode) break;
-        if (child.type === "paragraph") {
-          for (const run of runsOf(toLines(child.text.split("\n"), paragraphLines(child)))) {
-            for (const part of withoutSources(run, inItem)) addText(part, true);
-          }
-        } else {
+      const children = list.nested?.[k] ?? [];
+      const own = [toLines(item.split("\n"), from?.[k]), ...children.map((c) => (c.type === "paragraph" ? toLines(c.text.split("\n"), paragraphLines(c)) : []))];
+      const [first, ...rest] = withoutCode(own).parts;
+      const addPart = (part: Line[], start: Under) => paragraphs(part).reduce((u, lines) => addParagraph(lines, true, u, !!above), start);
+      const after = addPart(first!, under);
+      let inItem = after;
+      children.forEach((child, c) => {
+        if (child.type === "paragraph") inItem = addPart(rest[c]!, inItem);
+        else {
           closeLabel(true);
-          if (child.type !== "code_block") addList(child, inItem);
+          if (child.type !== "code_block") inItem = addList(child, inItem);
         }
-      }
+      });
       closeLabel(false);
+      if (!after || !inItem) under = false;
+      // What a label opens in an item with more under it ends with that item.
+      else if (!children.length) under = after;
     });
+    return under;
   };
 
-  const sources: Sources = { open: false };
-  const addBlock = (block: Block) => {
-    if (inCode) return;
+  const lastFence = lines.findLastIndex((l) => FENCE_RE.test(l));
+  let under: Under = false;
+  let afterTable = false;
+  for (const block of parseBlocks(markdown)) {
     if (block.type === "heading") {
       closeLabel(false);
-      sources.open = opensSourceList(lines[headingLine(block) ?? -1] ?? "");
+      const s = said(lines[headingLine(block) ?? -1] ?? "");
+      under = s.label && !s.named ? "sources" : false;
     } else if (block.type === "ul" || block.type === "ol") {
       closeLabel(true);
-      addList(block, sources);
+      under = addList(block, under);
     } else if (block.type === "blockquote") {
-      closeLabel(true);
-      const quoted = runsOf(toLines(block.lines, quoteLines(block))).flat();
-      for (const part of withoutSources(quoted, sources)) if (part.length) add(part, false);
+      const quoted = paragraphs(withoutCode([toLines(block.lines, quoteLines(block))]).parts[0]!).flat();
+      if (quoted.length) under = addParagraph(quoted, false, under);
+      else closeLabel(true);
     } else if (block.type === "text") {
       const all = toLines(block.lines, paragraphLines(block));
-      for (const run of runsOf(all)) {
-        for (const part of withoutSources(run, sources)) addText(part, false);
-      }
+      const { parts, cut } = withoutCode([all]);
+      for (const part of paragraphs(parts[0]!, afterTable)) under = addParagraph(part, false, under);
+      // The answer was cut off inside its last code block: all after it is code.
+      if (cut && lastFence <= (all.at(-1)?.at ?? -1)) break;
     } else closeLabel(block.type === "table" || block.type === "code_block");
-  };
-  parseBlocks(markdown).forEach(addBlock);
+    afterTable = block.type === "table";
+  }
   closeLabel(false);
   return claims;
 }
