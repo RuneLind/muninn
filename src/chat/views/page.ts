@@ -19,6 +19,8 @@ import { threadManagerScript } from "./components/thread-manager.ts";
 import { wikiThreadBarScript } from "./components/wiki-thread-bar.ts";
 import { knowledgeLinksScript } from "./components/knowledge-links.ts";
 import { authedFetchScript, EXPIRED_BANNER_ID } from "./components/authed-fetch.ts";
+import { sourcePanelClientScript } from "./components/source-panel-client.ts";
+import { sourcePanelStyles } from "./components/source-panel-styles.ts";
 import { sourceChecksScript, sourceCheckStyles, sourceCheckTextScript } from "./components/source-checks.ts";
 import { threadReadMergeScript } from "./components/thread-read-merge.ts";
 import { resolveServingProfile } from "../../config.ts";
@@ -31,13 +33,14 @@ import { wsRetryScript, WS_STALLED_NOTICE_ID, WS_STALLED_NOTICE_TEXT } from "./c
 export const CHAT_PRIVACY_NOTE = "Ikke lim inn fødselsnummer eller andre personopplysninger.";
 
 export async function renderChatPage(opts?: { role?: AuthRole | null; authProvider?: IdentityProvider | null; quizHref?: string | null }): Promise<string> {
-  const [webFormatScript, helpersScript, inspectorScript, jiraEntryBundle, jiraCardBundle] =
+  const [webFormatScript, helpersScript, inspectorScript, jiraEntryBundle, jiraCardBundle, sourcePanelBundle] =
     await Promise.all([
       webFormatClientScript(),
       helpersClientScript(),
       inspectorPanelClientScript(),
       jiraEntryClientScript(),
       jiraCardClientScript(),
+      sourcePanelClientScript(),
     ]);
   return `<!DOCTYPE html>
 <html lang="en">
@@ -53,13 +56,14 @@ export async function renderChatPage(opts?: { role?: AuthRole | null; authProvid
     ${botSelectorStyles()}
     ${chatStyles()}
     ${sourceCheckStyles()}
+    ${sourcePanelStyles()}
     ${docPanelStyles("docSlideIn")}
   </style>
 </head>
 <body>
   ${renderNav("chat", { headerLeftExtra: agentStatusHtml() + botSelectorHtml(), role: opts?.role, quizHref: opts?.quizHref })}
 
-  <div class="sim-layout">
+  <div class="sim-layout${opts?.role === "user" ? " sources-only" : ""}">
     <!-- Left: Threads sidebar -->
     <div class="sim-sidebar">
       <div class="sidebar-user-selector" id="userSelectorContainer" style="display:none">
@@ -82,12 +86,14 @@ export async function renderChatPage(opts?: { role?: AuthRole | null; authProvid
     <!-- Center: Chat view -->
     <div class="sim-chat">
       <div class="chat-header" id="chatHeader">
+        <button type="button" class="drawer-btn" id="threadsBtn"></button>
         <div class="chat-header-left">
           <span class="chat-title">Select a thread</span>
           <div class="chat-description" id="chatDescription"></div>
         </div>
         <button class="chat-header-pill auto-respond-pill" id="autoRespondPill" hidden></button>
         <span class="chat-status" id="chatStatus"></span>
+        <button type="button" class="drawer-btn" id="sideBtn"></button>
       </div>
       <div class="chat-wiki-bar" id="chatWikiBar" hidden></div>
       <div class="chat-link-notice" id="chatLinkNotice" role="status" hidden></div>
@@ -107,7 +113,7 @@ export async function renderChatPage(opts?: { role?: AuthRole | null; authProvid
       </div>
     </div>
 
-    <!-- Right: Inspector (Details / Agents tabs) -->
+    <!-- Right: Inspector (Details / Agents / Sources tabs) -->
     <div class="sim-inspector">
       <div class="ins-tabs" id="inspectorTabs"></div>
       <div class="ins-body">
@@ -120,6 +126,7 @@ export async function renderChatPage(opts?: { role?: AuthRole | null; authProvid
           <div id="inspectorContext"></div>
         </div>
         <div id="inspectorAgents" style="display:none"></div>
+        <div id="inspectorSources"${opts?.role === "user" ? "" : ` style="display:none"`}></div>
       </div>
     </div>
   </div>
@@ -173,6 +180,7 @@ export async function renderChatPage(opts?: { role?: AuthRole | null; authProvid
     ${inspectorScript}
     ${jiraEntryBundle}
     ${jiraCardBundle}
+    ${sourcePanelBundle}
     ${CHAT_SSE_SCRIPT}
     ${sourceCheckTextScript()}
     ${CHAT_SCRIPT}
@@ -378,7 +386,7 @@ const CHAT_SCRIPT = `
   var reportExists = false;     // Whether a saved report file exists for current issue
   var devRun = null;            // Last-fetched dev_run state ({ run, handoffs }) — drives the live run card + phase affordances (replaces the positional reply counter)
   var devRunEvents = {};        // Phase C: per-run discovery notes, keyed by runId → [event] (deduped by id). KEPT SEPARATE from devRun — a dev_run roll-up replaces devRun with {run,handoffs} and would drop a merged events field.
-  var inspectorTab = 'details'; // Active inspector tab: 'details' | 'agents'
+  var inspectorTab = 'details'; // Active inspector tab: 'details' | 'agents' | 'sources'
   var inspectorUserPickedTab = false;    // True once the user clicks a tab / the View agents handle (suppresses auto-focus)
   var inspectorAgentsAutoFocused = false; // Latch: the Agents tab auto-focuses once, the first time it appears on a thread
   var inspectorAgentsHasNew = false;      // True when a note arrived while the Agents tab was inactive (drives the "new" dot)
@@ -785,6 +793,7 @@ const CHAT_SCRIPT = `
 
   function clearChat() {
     chatMessages.innerHTML = '<div class="empty-state">Select a thread from the sidebar</div>';
+    sourcePanel.left();
     chatInput.disabled = true;
     chatSend.disabled = true;
     chatHeader.querySelector('.chat-title').textContent = 'Select a thread';
@@ -812,6 +821,16 @@ const CHAT_SCRIPT = `
 
   // ── The check of an answer against the wiki (from source-checks.ts) ──
   ${sourceChecksScript()}
+
+  // ── The places an answer rests on (from source-panel-browser.ts) ──
+  var sourcePanel = makeSourcePanel({
+    language: SOURCE_LANGUAGE,
+    alone: !!document.querySelector('.sources-only'),
+    chat: chatMessages,
+    checks: sourceChecks,
+    checksAnswers: function() { return botChecksAnswers() && !isWikiThread(activeThreadId); },
+    showTab: function() { if (inspectorTab !== 'sources') switchInspectorTab('sources'); },
+  });
 
   // ── A thread read merged with its live messages ──
   ${threadReadMergeScript()}
@@ -1112,7 +1131,8 @@ const CHAT_SCRIPT = `
 
     if (event.type === 'source_check') {
       // Kept also for a thread that is not open, or whose read is on its way.
-      keepPlace(function() { noteSourceCheck(event.messageId, event); }, true);
+      // Its marks come into text that is being read: the answer stays where it is.
+      keepPlace(function() { noteSourceCheck(event.messageId, event); }, event.state === 'running' || 'still');
       return;
     }
 
@@ -1565,6 +1585,7 @@ const CHAT_SCRIPT = `
     // What is on screen stays until the read lands; what arrives from here on
     // belongs to the new thread and stays after it.
     for (var n = chatMessages.firstElementChild; n; n = n.nextElementSibling) n.dataset.stale = '1';
+    sourcePanel.left();
     chatMessages.querySelectorAll(TURN_BLOCKS + ', .typing-indicator').forEach(function(el) { el.remove(); });
     threadDrawn = false;
     setChatStatusText(threadStatusOf(activeConvId, activeThreadId));
@@ -2078,7 +2099,8 @@ const CHAT_SCRIPT = `
 
   // Changes the message list under a reader who did not ask for it: one at the
   // end follows it, one who has scrolled up keeps the line they are on.
-  // \`calm\`: a change that adds no height does not take the reader the last bit down.
+  // \`calm\`: a change that adds no height does not take the reader the last bit down,
+  // and with 'still' none does.
   function keepPlace(change, calm) {
     var was = chatMessages.scrollTop;
     var height = chatMessages.scrollHeight;
@@ -2087,7 +2109,7 @@ const CHAT_SCRIPT = `
     var line = Array.from(chatMessages.children).find(function(n) { return n.dataset.msgId && n.getBoundingClientRect().bottom > top; });
     var lineAt = line && line.getBoundingClientRect().top;
     change();
-    if (atEnd && !(calm && chatMessages.scrollHeight === height)) scrollToBottom();
+    if (atEnd && calm !== 'still' && !(calm && chatMessages.scrollHeight === height)) scrollToBottom();
     else if (line) chatMessages.scrollTop += line.getBoundingClientRect().top - lineAt;
     else chatMessages.scrollTop = was;
   }

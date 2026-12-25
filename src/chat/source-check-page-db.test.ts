@@ -9,7 +9,7 @@ import * as checksDb from "../db/answer-source-checks.ts";
 import { getDb } from "../db/client.ts";
 import { BOT, conversation, cutOff, openPage, openThread, plainThread, sleep, until, type Page } from "../test/chat-page.ts";
 import { answerRows, ask, checks, ended, hold, LOANS_SIGNS, model, notes, read, rows, setupCheckedChat, shows, signs, states } from "../test/checked-chat.ts";
-import { LOANS, LOANS_MARKS } from "../test/library-wiki.ts";
+import { LIBRARY, LOANS, LOANS_MARKS } from "../test/library-wiki.ts";
 import { chatState } from "./state.ts";
 
 mock.module("../ai/embeddings.ts", () => ({ generateEmbedding: async () => null, warmupEmbeddings: async () => {}, loadEmbeddingModel: async () => {} }));
@@ -139,7 +139,9 @@ test("a read taken before the check began does not undo what the event said", as
   await getDb()`DELETE FROM answer_source_checks`;
   const page = await pageWithHeldRead(thread.id);
   const [message] = await answerRows(thread.id);
-  chatState.publishSourceCheck(await conversation(), { messageId: message!.id as string, state: "done", marks: LOANS_MARKS }, thread.id);
+  const place = { wiki: LIBRARY, relPath: "x.md", title: "Loans", heading: "", missing: [], around: { before: "", sentence: "A sentence.", after: "", moreBefore: false, moreAfter: false } };
+  const claims = LOANS_MARKS.map(() => ({ text: "A claim.", place }));
+  chatState.publishSourceCheck(await conversation(), { messageId: message!.id as string, state: "done", marks: LOANS_MARKS, claims }, thread.id);
   page.heldReads.shift()!();
   await shows(page, "done");
   expect(signs(page)).toEqual(LOANS_SIGNS);

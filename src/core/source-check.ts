@@ -10,7 +10,7 @@ import { isToolNamed } from "../ai/stream-parser.ts";
 import { checkAnswerSources, isNoSource, type AnswerSourcesResult } from "../answer-sources/check.ts";
 import { SOURCE_CHECK_LIMIT_MS } from "../answer-sources/limits.ts";
 import { onlyGaveError } from "../answer-sources/pieces.ts";
-import { shownMarks, type ShownMark } from "../answer-sources/shown.ts";
+import { shownClaims, shownMarks, type ShownClaim, type ShownMark } from "../answer-sources/shown.ts";
 import { insertAnswerSourceCheck } from "../db/answer-source-checks.ts";
 import { getMessageById } from "../db/messages.ts";
 import { CLAIMS_VERSION } from "../format/claims.ts";
@@ -34,6 +34,8 @@ export interface SourceCheckUpdate {
   reason?: string;
   /** One per claim, in the answer's order; only when done. */
   marks?: ShownMark[];
+  /** What stands on each claim's card, beside `marks`. */
+  claims?: ShownClaim[];
 }
 
 export interface SourceCheckHook {
@@ -121,7 +123,7 @@ export function startSourceCheck(turn: CheckedTurn): void {
     }
     // As a later read says, unless the row was written and only the reply was lost: that read has the marks.
     if (!stored) return tell({ state: "none" });
-    if (outcome.status === "done") return tell({ state: "done", marks: shownMarks(outcome.claims) });
+    if (outcome.status === "done") return tell({ state: "done", marks: shownMarks(outcome.claims), claims: shownClaims(outcome.claims) });
     tell({ state: outcome.status === "failed" ? "failed" : "left-out", reason: outcome.reason });
   };
 

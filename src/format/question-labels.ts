@@ -66,6 +66,8 @@ export interface QuestionLabels {
     choices: string;
     answer: string;
     placeholder: string;
+    /** In place of the form, in the chat's source panel. */
+    elsewhere: string;
     save: string;
     saveEdit: string;
     saving: string;
@@ -236,6 +238,7 @@ export const QUESTION_LABELS: Record<QuestionLanguage, QuestionLabels> = {
       choices: "Choice",
       answer: "Your answer",
       placeholder: "Your answer …",
+      elsewhere: "Open the page in a new tab to answer.",
       save: "Save answer",
       saveEdit: "Save change",
       saving: "Saving …",
@@ -356,6 +359,7 @@ export const QUESTION_LABELS: Record<QuestionLanguage, QuestionLabels> = {
       choices: "Valg",
       answer: "Svaret ditt",
       placeholder: "Svaret ditt …",
+      elsewhere: "Åpne siden i en ny fane for å svare.",
       save: "Lagre svar",
       saveEdit: "Lagre endring",
       saving: "Lagrer …",

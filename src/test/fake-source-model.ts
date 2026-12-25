@@ -13,6 +13,8 @@ export interface ClaimRule {
   claim: string;
   /** Words of the piece it rests on; absent for `none` and `opens`. */
   piece?: string;
+  /** Which of the pieces that say it, from 0. */
+  nth?: number;
   fit: "same" | "part" | "other" | "none" | "opens";
   /** Words that call 2 says the place lacks. */
   not?: string[];
@@ -64,7 +66,7 @@ function answerTo(kind: RequestKind, prompt: string, rules: readonly AnswerRule[
   const pieces = [...pages.matchAll(/^\[(\d+-\d+)\] (.*)$/gm)];
   return JSON.stringify([...head.split("CLAIMS:\n")[1]!.matchAll(/^(\d+)\. (.*)$/gm)].map((m) => {
     const rule = ruleOf(m[2]!);
-    const at = rule?.piece ? pieces.find((p) => p[2]!.includes(rule.piece!))?.[1] ?? null : null;
+    const at = rule?.piece ? pieces.filter((p) => p[2]!.includes(rule.piece!))[rule.nth ?? 0]?.[1] ?? null : null;
     return { c: +m[1]!, at, fit: rule?.fit ?? "none" };
   }));
 }
