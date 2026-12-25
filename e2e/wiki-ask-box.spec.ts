@@ -169,11 +169,60 @@ test("a number of six digits never leaves the browser, by typing or by the butto
   page.on("request", (r) => void (r.method() === "POST" && sent.push(r.url())));
   await page.goto(`${BASE}/wiki?wiki=biblioteket`);
   await field(page).fill("kort 000000 12345");
-  await expect(box(page).getByRole("status")).toContainText("seks sifre");
+  await expect(box(page).getByRole("status")).toContainText("kan være et fødselsnummer");
   await field(page).press("Enter");
   await page.waitForTimeout(400);
   expect([sent, new URL(page.url()).pathname]).toEqual([[], "/wiki"]);
 });
+
+test("a long pasted text stays whole in the box, and is sent when it is short enough", async ({ page }) => {
+  const question = "Hvem maler zeppelineren?";
+  const long = `${"ord ".repeat(80)}${question}`;
+  await page.goto(`${BASE}/wiki?wiki=biblioteket`);
+  await field(page).focus();
+  // Put in as a paste is: `fill` sets the value past the field's own limits.
+  await page.keyboard.insertText(long);
+  await expect(field(page)).toHaveValue(long);
+  await expect(box(page).getByRole("status")).toContainText(`${long.length} tegn`);
+  await field(page).press("Enter");
+  await page.waitForTimeout(400);
+  expect(new URL(page.url()).pathname).toBe("/wiki");
+  await field(page).fill(question);
+  await expect(box(page).locator(".wiki-ask-notice")).toBeHidden();
+  await field(page).press("Enter");
+  await expect(page.locator(".msg-user .msg-body")).toHaveText(question);
+});
+
+/** What the box says in each state, by a word of it in each language. */
+const LINES: [name: string, says: RegExp, q: string, answer?: { status: number; json: unknown }][] = [
+  ["nothing", /passer|fits/, "the", { status: 200, json: { state: "ready", pages: [] } }],
+  ["logged-out", /logget ut|logged out/, "late fee", { status: 401, json: {} }],
+  ["number", /fødselsnummer|identity number/, "Gjelder fristen 01.12.2026?"],
+  ["long", /grensen|limit/, "ord ".repeat(100)],
+];
+
+for (const [lang, width] of [["no", 1440], ["no", 390], ["en", 1440], ["en", 390]] as const) {
+  test(`what the box says, ${lang}, ${width} px: a short line, inside the box`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.route("**/api/wiki/pages?*", async (r) => {
+      const response = await r.fetch();
+      await r.fulfill({ response, json: { ...(await response.json()), language: lang } });
+    });
+    await page.goto(`${BASE}/wiki?wiki=biblioteket`);
+    await expect(box(page).getByRole("button", { name: lang === "no" ? "Spør boten" : "Ask the bot" })).toBeVisible();
+    for (const [name, says, q, answer] of LINES) {
+      await page.unroute("**/api/wiki/start-search");
+      await page.route("**/api/wiki/start-search", (r) => (answer ? r.fulfill(answer) : r.abort()));
+      await field(page).fill(q);
+      const line = box(page).locator(".wiki-ask-notice:not(:empty), .wiki-ask-none");
+      await expect(line).toHaveText(says);
+      // Two lines where it was written; other fonts may need a third.
+      expect(await line.evaluate((el) => { const r = document.createRange(); r.selectNodeContents(el); return new Set([...r.getClientRects()].map((b) => b.top)).size; })).toBeLessThanOrEqual(3);
+      if (process.env.E2E_SHOTS) await page.screenshot({ path: path.join(process.env.E2E_SHOTS, `${name}-${lang}-${width}.png`) });
+      expect(await box(page).evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    }
+  });
+}
 
 test("the chat finds no bot: the question is in a notice, as text that can be marked", async ({ page }) => {
   const question = "Hvor lander <b>zeppelineren</b>?";

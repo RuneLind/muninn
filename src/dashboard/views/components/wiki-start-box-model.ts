@@ -1,5 +1,4 @@
 /** The words, the markup and the CSS of the box on a wiki's first page. The behaviour is `wiki-start-box.ts`. */
-import { START_QUESTION_MAX } from "../../../bots/start-page.ts";
 import type { QuestionLanguage } from "../../../format/question-labels.ts";
 import type { StartHit } from "../../../wiki/start-search.ts";
 import { escHtml as esc } from "./escape.ts";
@@ -19,12 +18,15 @@ const NO = {
   search: "Søk",
   examples: "Prøv:",
   found: "Her står det noe om dette",
-  nothing: "Ingen side har disse ordene. Prøv et annet ord.",
-  nothingAsk: "Ingen side har disse ordene. Spør boten, eller prøv et annet ord.",
+  // Also shown when every word is too common, or when a page has only some of them.
+  nothing: "Fant ingen side som passer. Skriv flere ord.",
+  nothingAsk: "Fant ingen side som passer. Skriv flere ord, eller spør boten.",
   count: (n: number, first: string) => (n === 1 ? `1 side funnet: ${first}` : `${n} sider funnet. Den første er ${first}`),
   building: "Søket gjøres klart. Treffene kommer om et øyeblikk.",
-  number: "Teksten har seks sifre eller flere på rad, så den blir ikke sendt. Ta ut tallet.",
+  number: "Ikke sendt: tallet kan være et fødselsnummer. Ta det bort, eller skriv dato slik: 1. desember.",
+  tooLong: (n: number, max: number) => `Teksten er på ${n} tegn, og grensen er ${max}. Derfor blir den ikke sendt. Gjør den kortere.`,
   refused: "Teksten ser ut til å ha et fødselsnummer, så den ble stoppet. Ta ut tallet.",
+  loggedOut: "Du er logget ut. Last siden på nytt for å logge inn.",
   failed: "Søket virker ikke akkurat nå. Prøv igjen om litt.",
   noStorage: "Nettleseren lot ikke spørsmålet bli med til chatten. Åpne chatten og skriv det der.",
 };
@@ -35,24 +37,30 @@ const EN: StartBoxWords = {
   search: "Search",
   examples: "Try:",
   found: "These pages say something about it",
-  nothing: "No page has these words. Try another word.",
-  nothingAsk: "No page has these words. Ask the bot, or try another word.",
+  nothing: "No page fits. Write more words.",
+  nothingAsk: "No page fits. Write more words, or ask the bot.",
   count: (n, first) => (n === 1 ? `1 page found: ${first}` : `${n} pages found. The first is ${first}`),
   building: "The search is getting ready. The pages will show in a moment.",
-  number: "The text has six digits or more in a row, so it is not sent. Take the number out.",
+  number: "Not sent: this could be an identity number. Take it out, or write the date as 1 December.",
+  tooLong: (n, max) => `The text is ${n} characters long, and the limit is ${max}. So it is not sent. Make it shorter.`,
   refused: "The text looks like it holds a national identity number, so it was stopped. Take the number out.",
+  loggedOut: "You are logged out. Load the page again to log in.",
   failed: "The search does not work right now. Try again in a while.",
   noStorage: "The browser did not let the question come along to the chat. Open the chat and write it there.",
 };
 export const startBoxWords = (lang: QuestionLanguage): StartBoxWords => (lang === "no" ? NO : EN);
 
-/** Six digits or more, also with spaces, dots or dashes between («010190 12345»): such a text stays in the browser. */
-export const hasLongNumber = (text: string) => /\p{Nd}(?:[\s.\p{Pd}\p{Cf}\u2212]*\p{Nd}){5,}/u.test(text);
+/**
+ * Such a text stays in the browser: six digits with only spaces, dots or dashes between («010190 12345»), or
+ * eleven with no letter between («01/01/90/12345»). Other signs do not count for six: «§§ 2-1, 2-5, 2-8» is a question.
+ */
+export const hasLongNumber = (text: string) =>
+  /\p{Nd}(?:[\s.\p{Pd}\p{Cf}\u2212]*\p{Nd}){5}/u.test(text) || /\p{Nd}(?:[^\p{L}\p{Nd}]*\p{Nd}){10}/u.test(text);
 
 export function startBoxHtml(box: WikiStartBox, w: StartBoxWords): string {
   return (
     `<h2><label for="startBoxInput">${esc(box.heading)}</label></h2>` +
-    `<form class="wiki-ask-row" autocomplete="off"><input type="text" id="startBoxInput" maxlength="${START_QUESTION_MAX}" placeholder="${esc(w.placeholder)}"` +
+    `<form class="wiki-ask-row" autocomplete="off"><input type="text" id="startBoxInput" placeholder="${esc(w.placeholder)}"` +
     `${box.note ? ' aria-describedby="startBoxNote"' : ""}><button type="submit">${esc(box.bot === null ? w.search : w.ask)}</button></form>` +
     (box.note ? `<p class="wiki-ask-note" id="startBoxNote">${esc(box.note)}</p>` : "") +
     '<p class="wiki-ask-notice" role="status"></p>' +

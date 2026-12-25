@@ -5,7 +5,8 @@
  * at import; `renderStart` calls {@link holdStartBox} before it redraws the
  * page and puts the same element back after.
  */
-import { START_QUESTION_KEY, type StartQuestion } from "../../../bots/start-page.ts";
+import { START_QUESTION_KEY, START_QUESTION_MAX, type StartQuestion } from "../../../bots/start-page.ts";
+import { codePointLength } from "../../../format/question.ts";
 import type { StartAnswer } from "../../../wiki/start-search-service.ts";
 import { railLanguage } from "./wiki-rail-lens.ts";
 import { hasLongNumber, startBoxHtml, startBoxWords, startHitsHtml, type WikiStartBox } from "./wiki-start-box-model.ts";
@@ -74,30 +75,37 @@ function buildBox(box: WikiStartBox, deps: StartBoxDeps, typed: string): HTMLEle
     say(why);
   };
 
+  /** Why this text is neither searched nor sent, or "". Too long is said here: `maxlength` would cut a pasted text unseen. */
+  const stopped = (q: string) => {
+    const length = codePointLength(q);
+    return hasLongNumber(q) ? w.number : length > START_QUESTION_MAX ? w.tooLong(length, START_QUESTION_MAX) : "";
+  };
+
   const look = (pause = TYPING_PAUSE_MS) => {
     clearTimeout(wait);
     const mine = ++turn;
     const q = input.value.trim();
-    if (hasLongNumber(q)) return clear(w.number);
+    const why = stopped(q);
+    if (why) return clear(why);
     if (q.length < 2) return clear();
     say("");
     wait = setTimeout(() => void search(q, mine), pause);
   };
 
   const search = async (q: string, mine: number) => {
-    let answer: StartAnswer | "refused";
+    let answer: StartAnswer | "refused" | "loggedOut";
     try {
       const res = await fetch("/api/wiki/start-search", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ wiki: deps.wiki, q }),
       });
-      answer = res.status === 422 ? "refused" : res.ok ? ((await res.json()) as StartAnswer) : { state: "failed" };
+      answer = res.status === 422 ? "refused" : res.status === 401 ? "loggedOut" : res.ok ? ((await res.json()) as StartAnswer) : { state: "failed" };
     } catch {
       answer = { state: "failed" };
     }
     if (mine !== turn) return;
-    if (answer === "refused") return clear(w.refused);
+    if (answer === "refused" || answer === "loggedOut") return clear(w[answer]);
     if (answer.state === "building") {
       say(w.building);
       wait = setTimeout(() => void search(q, mine), BUILDING_RETRY_MS);
@@ -112,7 +120,7 @@ function buildBox(box: WikiStartBox, deps: StartBoxDeps, typed: string): HTMLEle
   const ask = (bot: string) => {
     const q = input.value.trim();
     if (!q) return input.focus();
-    if (hasLongNumber(q)) return look();
+    if (stopped(q)) return look();
     const question: StartQuestion = { bot, q, at: Date.now() };
     try {
       sessionStorage.setItem(START_QUESTION_KEY, JSON.stringify(question));

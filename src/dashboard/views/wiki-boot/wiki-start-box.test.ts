@@ -6,7 +6,7 @@
  */
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { GlobalWindow } from "happy-dom";
-import { START_QUESTION_KEY } from "../../../bots/start-page.ts";
+import { START_QUESTION_KEY, START_QUESTION_MAX } from "../../../bots/start-page.ts";
 import type { WikiStartBox } from "../components/wiki-start-box-model.ts";
 
 let mod: typeof import("../components/wiki-start-box.ts");
@@ -134,7 +134,7 @@ test("while the search is being built the box says so, and asks again", async ()
   expect([titles(), notice()]).toEqual([["Late fee"], ""]);
 });
 
-test.each(["010190 12345", "call 12.34.56", "1 2 3 4 5 6", "123-456", "123\u2013456", "1\u00a02\u202f3456", "١٢٣٤٥٦"])("«%s» never leaves the browser", async (text) => {
+test.each(["010190 12345", "call 12.34.56", "1 2 3 4 5 6", "123-456", "123\u2013456", "1\u00a02\u202f3456", "١٢٣٤٥٦", "01/01/90/12345"])("«%s» never leaves the browser", async (text) => {
   type("late fee");
   await sleep(PAUSE);
   type(text);
@@ -142,11 +142,94 @@ test.each(["010190 12345", "call 12.34.56", "1 2 3 4 5 6", "123-456", "123\u2013
   submit();
   await sleep(PAUSE);
   expect([asked.length, went, sessionStorage.length, titles()]).toEqual([1, [], 0, []]);
-  expect(notice()).toContain("six digits");
+  expect(notice()).toContain("Not sent: this could be");
 });
 
-test("five digits, or two years, are asked", () => {
-  for (const text of ["12 345 books", "from 2023 to 2024", "§ 12-3 and 45"]) expect(model.hasLongNumber(text)).toBe(false);
+test.each<[text: string, held: boolean]>([
+  // Six digits, with only spaces, dots or dashes between.
+  ["01.12.2026", true],
+  ["120 000 kr", true],
+  ["010190/12345", true],
+  // Eleven digits with no letter between, whatever else is there.
+  ["01/01/90/12345", true],
+  ["01,01,90,12345", true],
+  ["0101_90_123_45", true],
+  ["01019|0123|45", true],
+  ["01019·0123·45", true],
+  ["01019(012)345", true],
+  ["born 01/01/90, no. 12345?", false],
+  ["01/01/90/1234", false],
+  ["§§ 2-1, 2-5, 2-8", false],
+  ["fra 2023 til 2024", false],
+  ["2023/2024", false],
+  ["1. desember 2026", false],
+  ["12 345 books", false],
+  ["§ 12-3 and 45", false],
+])("the number rules on «%s»: held back %p", (text, held) => {
+  expect(model.hasLongNumber(text)).toBe(held);
+});
+
+/** The box again, in one language, with or without a bot. */
+function redraw(lang: "no" | "en", bot: string | null): void {
+  mod.__forgetStartBoxForTest();
+  g.__WIKI_START__ = { ...BOX, bot };
+  lens.adoptRailListing(undefined, lang, null);
+  draw();
+}
+
+test.each<["no" | "en", string | null, string]>([
+  ["no", "ola", "Fant ingen side som passer. Skriv flere ord, eller spør boten."],
+  ["no", null, "Fant ingen side som passer. Skriv flere ord."],
+  ["en", "ola", "No page fits. Write more words, or ask the bot."],
+  ["en", null, "No page fits. Write more words."],
+])("no pages (%s, bot %p): the text claims nothing about which words the pages have", async (lang, bot, text) => {
+  redraw(lang, bot);
+  reply = () => ready();
+  type("the");
+  await sleep(PAUSE);
+  expect([$(".wiki-ask-none").textContent, $("[data-found]").textContent]).toEqual([text, text]);
+});
+
+test.each<["no" | "en", string]>([
+  ["no", "Du er logget ut. Last siden på nytt for å logge inn."],
+  ["en", "You are logged out. Load the page again to log in."],
+])("logged out (%s): the box says so, and «Ask the bot» still takes the question along", async (lang, text) => {
+  redraw(lang, "ola");
+  reply = () => ({ status: 401, body: {} });
+  type("late fee");
+  await sleep(PAUSE);
+  expect([notice(), titles(), input().value]).toEqual([text, [], "late fee"]);
+  submit();
+  expect([went, JSON.parse(sessionStorage.getItem(START_QUESTION_KEY)!).q]).toEqual([["/chat"], "late fee"]);
+});
+
+test.each<["no" | "en", string]>([
+  ["no", "Ikke sendt: tallet kan være et fødselsnummer. Ta det bort, eller skriv dato slik: 1. desember."],
+  ["en", "Not sent: this could be an identity number. Take it out, or write the date as 1 December."],
+])("a long number (%s): the notice says why, and a way out", (lang, text) => {
+  redraw(lang, "ola");
+  type("frist 01.12.2026");
+  expect(notice()).toBe(text);
+});
+
+test.each<["no" | "en", string]>([
+  ["no", "Teksten er på 301 tegn, og grensen er 300. Derfor blir den ikke sendt. Gjør den kortere."],
+  ["en", "The text is 301 characters long, and the limit is 300. So it is not sent. Make it shorter."],
+])("a text over the limit (%s) is kept whole and not sent, and the notice goes when it fits", async (lang, text) => {
+  redraw(lang, "ola");
+  // Counted as the server counts: an emoji is one character.
+  const fits = "😀" + "a".repeat(START_QUESTION_MAX - 1);
+  type(fits + "?");
+  await sleep(PAUSE);
+  submit();
+  await sleep(PAUSE);
+  expect([asked, went, sessionStorage.length, input().value, notice()]).toEqual([[], [], 0, fits + "?", text]);
+  type(`  ${fits}  `);
+  expect(notice()).toBe("");
+  await sleep(PAUSE);
+  expect(asked.map((a) => a.q)).toEqual([fits]);
+  submit();
+  expect(went).toEqual(["/chat"]);
 });
 
 test("a refused text and a search that fails each get their own line, and no old pages", async () => {
