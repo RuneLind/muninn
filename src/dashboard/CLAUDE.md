@@ -66,3 +66,4 @@ t=$(mktemp); sed -n '<N>p' src/dashboard/reference/notes.md | fold -s -w 2000 > 
 - Discuss turns and the page card (`wiki-discuss-tab.ts`, `wiki-discuss-state.ts`, `wiki-discuss-tab-view.ts`) [trap]
 - Selection menu (`wiki-selection-menu.ts`, `wiki-selection-menu-model.ts`) [trap]
 - Quiet header (`wiki-quiet-header.ts`, `src/format/quiet-header.ts`)
+- The search box on a wiki's first page (`wiki-start-box.ts`, `src/wiki/start-search.ts`) [trap]

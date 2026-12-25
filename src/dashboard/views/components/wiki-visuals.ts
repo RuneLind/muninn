@@ -1,5 +1,5 @@
 /**
- * The reader's `<Chart>` toggles, `<Diagram>` view buttons and scroll stops, `<Steps>` controls, `<RuleTree>` case picker, `<Story>` case buttons and `<Glossary>`
+ * The reader's `<Chart>` toggles, `<Diagram>` view buttons and scroll stops, `<Steps>` controls, `<RuleTree>` case picker, `<Story>` case buttons, `<TryRule>` sliders (`try-rule-paint.ts`) and `<Glossary>`
  * term definitions; `wiki-case-picture.ts` has a `<CaseBoard>`'s pictures. The server
  * draws every chart variant (`src/format/chart-view.ts`); this file only shows
  * one: Chart or Table, and the variant (points or % of target, the bar as
@@ -12,6 +12,7 @@
  * one document-level listener serves every render without re-wiring.
  */
 import { STEPS_ALL_CAPTION, stepsPosText } from "../../../format/steps-focus.ts";
+import { formatNumber, tryRuleReader, wireTryRules } from "../../../format/try-rule-paint.ts";
 import { caseLimitState } from "../../../format/case-limit.ts";
 import { installCasePictures } from "./wiki-case-picture.ts";
 import { wireVisits } from "./wiki-package-picture.ts";
@@ -52,10 +53,10 @@ function applyStoryCase(target: Element | null): boolean {
   return true;
 }
 
-/** Something in the tables under a story's drawing is about to be revealed (a
+/** Something in the tables under a story's or a rule's picture is about to be revealed (a
  *  `#id`, a passage of a discussion): show the tables, as their button does. */
 function showStoryTables(target: Element | null): void {
-  const story = target?.closest(".vc-table")?.closest("section.st");
+  const story = target?.closest(".vc-table")?.closest("section.st, section.try");
   applyChartToggle(story?.querySelector('button[data-vc-mode="table"]') ?? null);
 }
 
@@ -584,6 +585,7 @@ export function initWikiVisuals(doc: Document = document): void {
     applyRuleTreePick(e.target instanceof Element ? e.target : null);
   });
   wireGlossary(doc);
+  wireTryRules(doc, tryRuleReader, formatNumber);
   installCasePictures(doc, caseLimitState);
   wireVisits(doc);
   // The rule tree picker, a story's buttons and the CaseBoard squares show only once their listeners are in place.

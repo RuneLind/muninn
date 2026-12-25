@@ -124,7 +124,7 @@ const DOTS: [turns: string, dots: boolean][] = [
   ["", false],
   ["over", false], ["~over", false],
   ["thinking", true], ["~thinking", false],
-  ["tool", true], ["~tool", false], // known limit when the tool started in the gap: the header alone says so
+  ["tool", true], ["~tool", false], // a tool's status alone: the text goes with the clear a tool call sends
   ["=tool", true], ["~thinking =tool", true],
   ["over over", false], ["over ~over", false], ["~over ~over", false],
   ["over thinking", true], ["over ~thinking", false], ["over tool", true], ["over ~tool", false],
@@ -238,7 +238,7 @@ describe("opening a thread", () => {
     await turn.end(".");
   });
 
-  test("again while its turn writes: the text that comes before the read lands is there after it", async () => {
+  test("again while its turn writes: all of its text is there, also what came before and while the read was out", async () => {
     const t = await plainThread();
     const page = await openThread(t.id);
     const turn = await startTurn("chat", t.id, "One?");
@@ -249,7 +249,7 @@ describe("opening a thread", () => {
     await turn.delta("After.");
     page.heldReads[0]!();
     await sleep(30);
-    expect(order(page)).toEqual(["One?", "~After."]);
+    expect(order(page)).toEqual(["One?", "~Before. After."]);
     await turn.end(".");
   });
 

@@ -933,6 +933,11 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     .chat-privacy-note + .chat-input { border-top: none; padding-top: 0; }
     /* Text as in .msg-body: formatWebHtml separates paragraphs by newlines alone. */
     .chat-welcome { padding: 24px; font-size: 14px; line-height: 1.6; max-width: 720px; white-space: pre-wrap; word-wrap: break-word; color: var(--chat-assistant-text); }
+    .chat-examples { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; font-size: 13px; color: var(--text-muted); }
+    .chat-examples:not(:first-child) { margin-top: 16px; }
+    .chat-examples button { font: inherit; text-align: left; padding: 5px 12px; border-radius: 14px; border: 1px solid var(--border-secondary); background: var(--bg-surface); color: var(--text-secondary); cursor: pointer; }
+    .chat-examples button:hover { border-color: var(--accent); color: var(--text-primary); }
+    .chat-examples button:focus-visible { outline: 2px solid var(--accent-light); outline-offset: 2px; }
     .chat-input textarea {
       flex: 1;
       background: var(--bg-surface);

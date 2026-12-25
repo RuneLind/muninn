@@ -139,6 +139,8 @@ export async function openPage(opts: PageOptions = {}) {
     all: (s: string) => [...win.document.querySelectorAll(s)] as unknown as HTMLElement[],
     /** What the page keeps of a conversation's messages. */
     kept: () => Object.values((sandbox.conversationsForTest ?? {}) as Record<string, { messages: { text: string }[] }>).flatMap((c) => c.messages.map((m) => m.text)),
+    /** The running text the page keeps, of every thread and turn. */
+    keptText: () => Object.values((sandbox.conversationsForTest ?? {}) as Record<string, { turnText?: Record<string, Record<string, string>> }>).flatMap((c) => Object.values(c.turnText ?? {}).flatMap(Object.values)),
     bubbles: () => [...win.document.querySelectorAll("#chatMessages .msg .msg-body")].map((e) => e.textContent.trim()),
     thinking: () => !!win.document.querySelector(".typing-indicator") || win.document.querySelector("#chatStatus")!.textContent !== "",
     box: () => win.document.querySelector("#chatInput") as unknown as HTMLTextAreaElement,
@@ -274,7 +276,14 @@ export async function startTurn(kind: "chat" | "wiki", threadId: string, questio
     const m = modelTurns[n]!;
     const started = chatState.getConversation(conv)!.messages.findLast((x) => x.sender === "user" && x.threadId === threadId)!;
     return {
-      delta: async (t) => { m.say(t); await sleep(30); },
+      delta: async (t) => {
+        // What the server holds of the turn's text is on its way to the page in the same step.
+        const text = () => chatState.getConversation(conv)!.turnText?.[threadId]?.[started.id] ?? "";
+        const before = text();
+        m.say(t);
+        await until("the text is told", () => text() !== before);
+        await sleep(0);
+      },
       end: async (answer) => {
         const before = await stored(threadId, "assistant");
         m.say(answer);
@@ -291,7 +300,7 @@ export async function startTurn(kind: "chat" | "wiki", threadId: string, questio
   }, { staleRunningMs: 60_000 });
   mirror.userMessage({ id: started.userMessageId!, text: question, createdAt: Date.now() });
   return {
-    delta: async (t) => { mirror.delta(t); await sleep(30); },
+    delta: async (t) => { mirror.delta(t); await sleep(0); },
     end: async (answer) => {
       await finishDiscussTurn(started.id, { endState: "done", answer });
       const id = await storeDiscussAssistantMessage(started.id, answer);

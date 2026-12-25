@@ -28,6 +28,8 @@ export interface ChatTurnOptions {
    * been talking to, with the whole conversation as its context.
    */
   turnInstruction?: string;
+  /** Called once the question has its row. Not called: the turn ended before that. */
+  onQuestionStored?: () => void;
 }
 
 /**
@@ -186,7 +188,10 @@ export async function processChatMessage(
     const result = await processMessage({
       text,
       userMessageId: turnId,
-      onUserMessageStored: () => { questionStored = true; },
+      onUserMessageStored: () => {
+        questionStored = true;
+        opts?.onQuestionStored?.();
+      },
       userId: conversation.userId,
       username: conversation.username,
       platform,

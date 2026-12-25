@@ -368,6 +368,7 @@ export const E2E_PORTS = {
   "wiki-question-package": 3459,
   "wiki-package-visit": 3481,
   "wiki-story": 3460,
+  "wiki-try-rule": 3480,
   // The answer export button (answer cards PR 4): auth off, and nais at role `user`.
   "wiki-answer-export": 3134,
   "wiki-answer-export/user": 3135,
@@ -504,6 +505,11 @@ export const E2E_PORTS = {
   // Not bound: approve's reindex points here so it fails fast on a refused connect.
   "gardener-batch/dead-huginn": 8800,
   "chat-catch-up": 3462,
+  // The search box of a wiki's first page, on the pod's profile, and its stand-in model.
+  "wiki-ask-box": 3476,
+  "wiki-ask-box/fake": 3477,
+  // The same with nobody logging in.
+  "wiki-ask-box/off": 3488,
   "chat-answer-text": 3471,
   "gardener-shelf": 3454,
   "gardener-shelf/fake": 8801,

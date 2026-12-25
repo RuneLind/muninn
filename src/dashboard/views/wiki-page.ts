@@ -4,6 +4,7 @@ import { diagramCss } from "../../format/diagram-block.ts";
 import { stepsCss } from "../../format/steps-block.ts";
 import { caseLimitCss } from "../../format/case-limit-view.ts";
 import { storyCss } from "../../format/story-view.ts";
+import { tryRuleCss } from "../../format/try-rule-view.ts";
 import { systemMapCss } from "../../format/system-map-view.ts";
 import { wikiClientScript } from "./components/wiki-client.ts";
 import { escHtml, escAttr, escJsonScript } from "./components/escape.ts";
@@ -79,6 +80,7 @@ import { STALE_TAB_TITLE, wikiStaleTabStyles } from "./components/wiki-stale-tab
 import { wikiStaleSummaryStyles } from "./components/wiki-stale-summary.ts";
 import { wikiStaleMarkStyles } from "./components/wiki-stale-marks.ts";
 import { quizStyles } from "./components/wiki-quiz.ts";
+import { startBoxStyles, type WikiStartBox } from "./components/wiki-start-box-model.ts";
 import { ISSUE_STATUS_STYLES } from "./components/wiki-issue-rows.ts";
 import { FACTCHECK_CONF_CHIP_CSS } from "./components/factcheck-conf-chip-styles.ts";
 import type { AuthRole } from "../../auth/role.ts";
@@ -174,6 +176,8 @@ export async function renderWikiPage(opts?: {
   role?: AuthRole | null;
   /** The nav's Quiz link for role `user` (`quizNavHref`). */
   quizHref?: string | null;
+  /** The box on this wiki's first page (a bot's `startPage`); null without one. */
+  startBox?: WikiStartBox | null;
 }): Promise<string> {
   const assets = await getWikiAssets();
   const wikis = opts?.wikis ?? [];
@@ -403,6 +407,7 @@ export async function renderWikiPage(opts?: {
 
   <script>
     window.__WIKI_NAME__ = ${escJsonScript(selected)};
+    window.__WIKI_START__ = ${escJsonScript(opts?.startBox ?? null)};
     // Wiki-readonly instance: the client dims + blocks the write actions so the
     // 403 is visible before the click (the server is still the authority).
     window.__WIKI_READONLY__ = ${isWikiReadonly() ? "true" : "false"};
@@ -2969,6 +2974,8 @@ function buildWikiPageCss(): string {
     ${questionTableCss(":is(.wiki-article, .wiki-wi-rendered)")}
     /* Reader-only: the <Story> view (story-view.ts, views: true). */
     ${storyCss(".wiki-article")}
+    /* Reader-only: the <TryRule> view (try-rule-view.ts, views: true). */
+    ${tryRuleCss(".wiki-article")}
     /* Reader-only: the <Diagram> view (diagram-block.ts, views: true). */
     ${diagramCss(".wiki-article")}
     /* Reader-only: the <Steps> view (steps-block.ts, views: true). */
@@ -4396,6 +4403,7 @@ ${FACTCHECK_CONF_CHIP_CSS}    /* Compact per-claim fact-check tool log — a scr
     ${wikiStaleSummaryStyles()}
     ${wikiStaleMarkStyles()}
     ${quizStyles()}
+    ${startBoxStyles()}
 `;
 }
 
