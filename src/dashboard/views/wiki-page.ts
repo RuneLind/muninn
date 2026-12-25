@@ -2883,7 +2883,7 @@ function buildWikiPageCss(): string {
     .wiki-article ul, .wiki-article ol { margin: 8px 0 8px 22px; }
     .wiki-article li { margin: 3px 0; }
     .wiki-article blockquote { border-left: 3px solid var(--border-secondary); padding: 6px 12px; margin: 10px 0; color: var(--text-muted); background: var(--bg-surface); border-radius: 0 6px 6px 0; }
-    .wiki-article code { background: var(--bg-inset); padding: 1px 5px; border-radius: 4px; font-size: 12.5px; overflow-wrap: anywhere; }
+    .wiki-article code { background: var(--bg-inset); padding: 1px 5px; border-radius: 4px; font-size: 12.5px; }
     .wiki-article code:not(pre > code) {
       background: var(--bg-code-inline); box-shadow: inset 0 0 0 1px var(--code-inline-border);
     }
@@ -2892,8 +2892,6 @@ function buildWikiPageCss(): string {
     .wiki-article table { border-collapse: collapse; margin: 12px 0; width: 100%; font-size: 13px; }
     .wiki-article th, .wiki-article td { border: 1px solid var(--border-secondary); padding: 6px 10px; text-align: left; }
     .wiki-article th { background: var(--bg-surface); color: var(--text-primary); }
-    /* A path can break anywhere, so without a floor a narrow table squeezes it to one letter a line. */
-    .wiki-article td:has(code) { min-width: 8em; }
     .wiki-article hr { border: none; border-top: 1px solid var(--border-primary); margin: 16px 0; }
     .wiki-article a[target="_blank"] { color: var(--status-info); }
     ${componentBlockCss(".wiki-article")}
@@ -2905,7 +2903,7 @@ function buildWikiPageCss(): string {
        body, both schemes. The toggle hides only pure ref groups. */
     .wiki-article code.${CODE_REF_CLASS} {
       font-size: 11px; padding: 0 5px; border-radius: 999px;
-      border: 1px solid var(--border-secondary); color: var(--text-soft);
+      border: 1px solid var(--border-secondary); color: var(--text-soft); white-space: nowrap;
       background: var(--bg-inset); box-shadow: none;
     }
     .wiki-article a.${CODE_REF_LINK_CLASS} { text-decoration: none; }

@@ -2,8 +2,7 @@
  * Where a heading stands, measured in a browser: in the chat it is nearer its
  * own text than the text above, and on a wiki page with the same text it keeps
  * the page's own margins. Only a browser shows it: the chat shows line breaks
- * as they are, so the space comes from the HTML and the CSS together. The wiki
- * page also has long file paths, which must stay inside their column.
+ * as they are, so the space comes from the HTML and the CSS together.
  *
  * Boots its own muninn with a throwaway bot (no model is called) and one
  * invented wiki.
@@ -41,20 +40,6 @@ const ANSWERS = [
   "- The rule says:\n  > Keep it for three weeks.\n\n#### After that\n```\nreturn book\n```",
 ];
 
-const LONG_PATH = "services/library-catalogue/src/main/kotlin/org/example/library/catalogue/loans/LateReturnFeeCalculationService.kt";
-const PATHS = [
-  "# Paths",
-  "",
-  `The fee is set in \`${LONG_PATH}\` and nowhere else (\`${LONG_PATH}:112-140\`).`,
-  "",
-  `- See \`${LONG_PATH}:12\`.`,
-  "",
-  "| File | What | When | Who | Where |",
-  "|---|---|---|---|---|",
-  `| \`${LONG_PATH}\` | The fee for overdue books | Every weekday afternoon | Librarians and volunteers | Main building |`,
-  "",
-].join("\n");
-
 let muninn: ChildProcess | undefined;
 let root = "";
 let sql: ReturnType<typeof postgres> | undefined;
@@ -74,7 +59,6 @@ test.beforeAll(async () => {
   writeFileSync(path.join(bots, BOT, "config.json"), JSON.stringify({ connector: "openai-compat", model: "m", baseUrl: "http://127.0.0.1:1/v1" }));
   mkdirSync(wiki);
   writeFileSync(path.join(wiki, "answers.md"), `# Answers\n\n${ANSWERS.join("\n\n")}\n`);
-  writeFileSync(path.join(wiki, "paths.md"), PATHS);
 
   sql = postgres(TEST_DB, { max: 2 });
   await clean();
@@ -168,20 +152,4 @@ test("on a wiki page the same text has the page's own margins and line breaks", 
       breakAfter: h.nextSibling?.nodeType === 3 && h.nextSibling.textContent!.startsWith("\n"),
     })));
   expect(seen).toEqual(seen.map(() => ({ margins: ["20px", "8px"], breakAfter: true })));
-});
-
-test("a long file path on a wiki page stays inside its column", async ({ page }) => {
-  for (const width of [1440, 1280, 390]) {
-    await page.setViewportSize({ width, height: 900 });
-    await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=paths.md`);
-    await expect(page.locator(".wiki-article code")).toHaveCount(4);
-    const over = await page.locator(".wiki-article code").evaluateAll((els) =>
-      els.map((el) => {
-        const column = el.closest("td, li, .wiki-article")!.getBoundingClientRect();
-        return Math.max(...[...el.getClientRects()].map((r) => r.right)) - column.right;
-      }));
-    for (const o of over) expect(o, `at ${width}`).toBeLessThanOrEqual(0.5);
-    const cell = await page.locator(".wiki-article td code").evaluate((el) => el.closest("td")!.clientWidth);
-    expect(cell, `a path's column at ${width}`).toBeGreaterThanOrEqual(100);
-  }
 });
