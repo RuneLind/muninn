@@ -1252,6 +1252,33 @@ test.describe("somebody in the group fag", () => {
     });
   }
 
+  for (const by of ["keyboard", "mouse"] as const) {
+    test(`late answers under the reader's hand, ${by}: the link to the overview still opens it`, async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height: 900 });
+      const notes = await holdBack(page, ANSWERS.open);
+      const quiz = await holdBack(page, ANSWERS.quiz);
+      await page.goto(first(PORT));
+      await drawnInFull(page);
+      const side = page.locator("#wikiStartSide");
+      await expect(side).toContainText("Henter tallene …");
+      const link = side.getByRole("link", { name: "Åpne oversikten" });
+      if (by === "keyboard") await link.focus();
+      else {
+        await link.hover();
+        await page.mouse.down();
+      }
+      notes("comes");
+      quiz("comes");
+      await expect(side).toContainText("9 merknader på 8 sider.");
+      await expect(side).toContainText("2 svar venter på at fag bekrefter dem.");
+      if (by === "keyboard") {
+        expect(await link.evaluate((el) => document.activeElement === el)).toBe(true);
+        await page.keyboard.press("Enter");
+      } else await page.mouse.up();
+      await expect(page.locator('[data-quiz-ov-state="ok"]')).toBeVisible({ timeout: 10_000 });
+    });
+  }
+
   test("a new page list, read while the first page stands, changes what is new there", async ({ page }) => {
     let title = "";
     await page.route("**/api/wiki/pages?*", async (route) => {

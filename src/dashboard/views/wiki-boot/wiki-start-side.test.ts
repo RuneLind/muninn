@@ -243,6 +243,104 @@ test("a later visit whose answers are late: the old ones stand, and the new ones
   expect(part("quiz").innerHTML).toBe(before[1]!);
 });
 
+test("a late answer changes the line that was kept for it, and nothing else in its part", async () => {
+  const [notes, quiz] = [heldBack(), heldBack()];
+  answers = { "/api/wiki/open-notes": notes.answer, "/api/wiki/quiz/overview": quiz.answer };
+  draw();
+  await sleep(SIDE_WAIT_MS + 30);
+  const rest = () => ["notes", "quiz"].flatMap((name) => [...part(name).children].filter((el) => !el.hasAttribute("data-side-room")));
+  const before = rest();
+  expect(before.map((el) => el.textContent)).toEqual(["Not settled", "Quiz", "Open the overview"]);
+  notes.give({ notes: 7, pages: pagesOf(7) });
+  quiz.give({ state: "ok", questions: [{ next: "waiting" }] });
+  await sleep(5);
+  expect([part("notes").textContent, part("quiz").textContent].join()).toMatch(/7 notes on 7 pages.*1 answer waits/);
+  expect(rest().map((el, i) => el === before[i])).toEqual([true, true, true]);
+});
+
+test("a server that is still loading the quiz: the numbers could not be fetched, in time and late, and the next visit asks again", async () => {
+  const failed = "QuizThe numbers could not be fetched right now.Open the overview";
+  answers["/api/wiki/quiz/overview"] = () => ({ state: "loading" });
+  draw();
+  await sleep(5);
+  expect(part("quiz").textContent).toBe(failed);
+  openPage();
+  const quiz = heldBack();
+  answers["/api/wiki/quiz/overview"] = quiz.answer;
+  draw();
+  await sleep(SIDE_WAIT_MS + 30);
+  expect(part("quiz").textContent).toContain("Fetching the numbers");
+  quiz.give({ state: "loading" });
+  await sleep(5);
+  expect(part("quiz").textContent).toBe(failed);
+});
+
+/** A visit that ends before its answer about the notes comes; the test gives the answer later. */
+const shortVisit = async () => {
+  const held = heldBack();
+  answers["/api/wiki/open-notes"] = held.answer;
+  draw();
+  await sleep(5);
+  openPage();
+  return (n: number) => (held.give({ notes: n, pages: pagesOf(n) }), sleep(5));
+};
+const noteLine = () => part("notes").querySelector(":scope > p")!.textContent;
+
+test("short visits with a slow server: an answer that comes after its visit is there on the next one, and changes nothing by itself", async () => {
+  draw();
+  await sleep(5);
+  openPage();
+  const give = [await shortVisit(), await shortVisit(), await shortVisit(), await shortVisit()];
+  await give[0]!(4);
+  await give[1]!(3);
+  const last = await shortVisit();
+  // An earlier visit's answer comes while a later visit stands, first unseen and then shown.
+  answers["/api/wiki/open-notes"] = () => new Promise(() => {});
+  draw();
+  expect(noteLine()).toBe("3 notes on 3 pages.");
+  await give[2]!(2);
+  expect([waiting(), noteLine()]).toEqual([true, "3 notes on 3 pages."]);
+  await sleep(SIDE_WAIT_MS + 30);
+  await last(1);
+  expect([waiting(), noteLine()]).toEqual([false, "3 notes on 3 pages."]);
+  openPage();
+  draw();
+  expect(noteLine()).toBe("1 note on 1 page.");
+});
+
+test("an answer from an earlier visit leaves the line that says the notes are on their way", async () => {
+  const give = await shortVisit();
+  await shortVisit();
+  draw();
+  await sleep(SIDE_WAIT_MS + 30);
+  await give(2);
+  expect(noteLine()).toBe("Fetching the notes …");
+  openPage();
+  draw();
+  expect(noteLine()).toBe("2 notes on 2 pages.");
+});
+
+test("answers in the wrong order: the one that was asked for last wins, also over one that came late to its own visit", async () => {
+  draw();
+  await sleep(5);
+  openPage();
+  const [first, second, third] = [await shortVisit(), await shortVisit(), await shortVisit()];
+  await second(2);
+  await first(1);
+  const own = heldBack();
+  answers["/api/wiki/open-notes"] = own.answer;
+  draw();
+  expect(noteLine()).toBe("2 notes on 2 pages.");
+  await sleep(SIDE_WAIT_MS + 30);
+  own.give({ notes: 4, pages: pagesOf(4) });
+  await sleep(5);
+  await third(3);
+  openPage();
+  answers["/api/wiki/open-notes"] = () => new Promise(() => {});
+  draw();
+  expect(noteLine()).toBe("4 notes on 4 pages.");
+});
+
 test("a request that fails is said; a quiz with nothing for fag, or none, is not there", async () => {
   answers = { "/api/wiki/open-notes": () => 500, "/api/wiki/quiz/overview": () => 500 };
   draw();
@@ -256,7 +354,7 @@ test("a request that fails is said; a quiz with nothing for fag, or none, is not
   draw();
   await sleep(5);
   expect(part("quiz").textContent).toContain("could not be fetched");
-  for (const body of [{ state: "ok", questions: [{ next: "ready" }] }, { state: "none" }, { state: "loading" }]) {
+  for (const body of [{ state: "ok", questions: [{ next: "ready" }] }, { state: "none" }]) {
     answers = { "/api/wiki/open-notes": () => 500, "/api/wiki/quiz/overview": () => body };
     openPage();
     draw();

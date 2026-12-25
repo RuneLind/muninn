@@ -26,14 +26,15 @@ export interface StartSideDeps {
 /** The one panel, kept over every redraw. A late answer paints here, never in what stands in the pane now. */
 let held: HTMLElement | null = null;
 let deps: StartSideDeps;
-/** An answer: what stands; `late` when it came after the panel was shown; `next`, for the next visit, when it came late and something stood. */
-interface Waited<T> { now: Fetched<T>; late: boolean; next?: T }
-const nothingYet = () => ({ now: "loading" as const, late: false });
+/** An answer: what stands; `late` when it came after the panel was shown; `next`, for the next visit, the newest
+ *  that has come, which `asked` says the visit of. A failed one is never kept there. */
+interface Waited<T> { now: Fetched<T>; late: boolean; next?: T; asked: number }
+const nothingYet = () => ({ now: "loading" as const, late: false, asked: 0 });
 let notes: Waited<OpenNotes> = nothingYet();
 let quiz: Waited<{ waiting: number; picks: number }> = nothingYet();
 let allNotePages = false;
 let waitTimer: ReturnType<typeof setTimeout> | undefined;
-/** Counts the visits: an answer to an earlier one is dropped. */
+/** Counts the visits: an answer to an earlier one changes nothing on this one. */
 let visit = 0;
 
 const configured = () => (window as unknown as { __WIKI_START_SIDE__?: WikiStartSide | null }).__WIKI_START_SIDE__ ?? null;
@@ -124,7 +125,12 @@ function paint(side: WikiStartSide): void {
     const el = held!.querySelector<HTMLElement>(`[data-side="${part}"]`)!;
     if (written.get(el) === html) return;
     const open = [...el.querySelectorAll("details[open]")].map((d) => d.getAttribute("data-note-page"));
-    el.innerHTML = html;
+    const now = document.createElement("template");
+    now.innerHTML = html;
+    // A late answer: only its line changes, so a link beside it keeps the focus, and a press that has begun.
+    const [from, to] = [el, now.content].map((of) => of.querySelector("[data-side-room]"));
+    if (from && to) from.replaceWith(to);
+    else el.replaceChildren(now.content);
     written.set(el, html);
     for (const d of el.querySelectorAll("details")) if (open.includes(d.getAttribute("data-note-page"))) d.open = true;
   };
@@ -143,18 +149,22 @@ function fetchWaiting(side: WikiStartSide): void {
     clearTimeout(waitTimer);
     held?.classList.remove("waiting");
   };
-  const ask = async <T>(path: string, part: Waited<T>, read: (body: Record<string, unknown>) => Fetched<T>) => {
+  const ask = async <T>(path: string, part: Waited<T>, read: (body: Record<string, unknown>) => T | "failed") => {
     if (part.next !== undefined) part.now = part.next;
     else if (part.now === "failed") part.now = "loading";
     part.late = false;
     part.next = undefined;
     missing++;
-    let got: Fetched<T> = "failed";
+    let got: T | "failed" = "failed";
     try {
       const res = await fetch(deps.withWiki(path));
       if (res.ok) got = read((await res.json()) as Record<string, unknown>);
     } catch {
       /* said in the panel */
+    }
+    if (got !== "failed" && mine > part.asked) {
+      part.next = got;
+      part.asked = mine;
     }
     if (mine !== visit) return;
     const shown = !held!.classList.contains("waiting");
@@ -162,7 +172,7 @@ function fetchWaiting(side: WikiStartSide): void {
       part.now = got;
       part.late = shown;
       paint(side);
-    } else if (got !== "failed" && got !== "loading") part.next = got;
+    }
     if (--missing === 0) show();
   };
   if (side.openNote) void ask<OpenNotes>("/api/wiki/open-notes", notes, (b) => (Array.isArray(b.pages) ? (b as unknown as OpenNotes) : "failed"));
@@ -170,8 +180,8 @@ function fetchWaiting(side: WikiStartSide): void {
     void ask<{ waiting: number; picks: number }>(
       "/api/wiki/quiz/overview",
       quiz,
-      // `loading` and `none`: no quiz to say anything about yet.
-      (b) => (b.state === "ok" && Array.isArray(b.questions) ? quizCounts(b.questions) : b.state === "error" ? "failed" : { waiting: 0, picks: 0 }),
+      // `none`: there is no quiz. `loading` is a failure: nobody has counted yet.
+      (b) => (b.state === "ok" && Array.isArray(b.questions) ? quizCounts(b.questions) : b.state === "none" ? { waiting: 0, picks: 0 } : "failed"),
     );
   }
   if (!missing) return;
