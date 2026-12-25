@@ -1,7 +1,7 @@
 /** The chat page's side column is a drawer below this width. */
 export const SOURCE_PANEL_NARROW = "(max-width: 1099.98px)";
 /** And its list of threads below this one. */
-const THREADS_NARROW = "(max-width: 799.98px)";
+export const THREADS_NARROW = "(max-width: 799.98px)";
 
 /** The mark in the answer, on a card and in the key: one look for one meaning. */
 export function sourceSignStyles(): string {

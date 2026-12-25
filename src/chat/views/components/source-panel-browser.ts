@@ -14,7 +14,7 @@ import { MODAL_SELECTOR } from "../../../dashboard/views/components/wiki-panes.t
 import { button, cardOf, el, keyOf, misfits, newTabLink, putUnder, sign, withoutOf, type CardHost } from "./source-panel-cards.ts";
 import { cardOfClaim, headingOf, markName, panelAnswer, placeKey, type PanelAnswer, type SourceCard } from "./source-panel-model.ts";
 import { FIELDS, pageFrame, type PageOutcome } from "./source-panel-page.ts";
-import { SOURCE_PANEL_NARROW } from "./source-panel-styles.ts";
+import { SOURCE_PANEL_NARROW, THREADS_NARROW } from "./source-panel-styles.ts";
 import { PANEL_TEXTS, type PanelLanguage } from "./source-panel-texts.ts";
 
 /** One answer's check, as `source-checks.ts` keeps it. */
@@ -45,7 +45,8 @@ export function makeSourcePanel(host: Host) {
   const layout = document.querySelector<HTMLElement>(".sim-layout")!;
   const list = document.getElementById("inspectorSources")!;
   const side = list.closest<HTMLElement>(".sim-inspector")!;
-  const narrow = typeof matchMedia === "function" ? matchMedia(SOURCE_PANEL_NARROW) : null;
+  const media = (query: string) => (typeof matchMedia === "function" ? matchMedia(query) : null);
+  const narrow = media(SOURCE_PANEL_NARROW);
   const isNarrow = () => !!narrow?.matches;
 
   /** The answer the reader chose, by pressing one of its marks. */
@@ -126,19 +127,26 @@ export function makeSourcePanel(host: Host) {
     });
   }
 
-  /** The layout, and what cannot be reached while the page covers the chat. */
+  /**
+   * The layout, and what cannot be reached: all but the one layer that has the
+   * keyboard, the page over the chat or a drawer. Asked anew at each change, so
+   * nothing stays inert when a layer goes.
+   */
   function coverPage(): void {
-    const covers = !!open && isNarrow();
+    const top = open ? (isNarrow() ? over : null) : keyboardIn;
     layout.classList.toggle("page-in", !!open);
-    if (covers) {
-      over.setAttribute("role", "dialog");
-      over.setAttribute("aria-modal", "true");
-    } else {
-      over.removeAttribute("role");
-      over.removeAttribute("aria-modal");
+    for (const layer of [over, ...drawers.map((d) => d.column)]) {
+      if (layer === top) {
+        layer.setAttribute("role", "dialog");
+        layer.setAttribute("aria-modal", "true");
+      } else {
+        layer.removeAttribute("role");
+        layer.removeAttribute("aria-modal");
+      }
     }
-    const outside = [...document.body.children, ...layout.children, ...side.children].filter((n) => n !== layout && n !== side && n !== over);
-    for (const node of outside) if (!/^(?:SCRIPT|STYLE)$/.test(node.tagName)) (node as HTMLElement).inert = covers;
+    // The site's own windows lie over a drawer too: «New Thread» opens one from it.
+    const outside = [...document.body.children, ...layout.children, ...side.children].filter((n) => !n.matches("script, style, #docOverlay, .thread-modal-backdrop"));
+    for (const node of outside) (node as HTMLElement).inert = !!top && !node.contains(top) && !top.contains(node);
     if (open) back.textContent = `← ${isNarrow() ? t.backToAnswer : t.allSources}`;
   }
 
@@ -341,7 +349,7 @@ export function makeSourcePanel(host: Host) {
   const SITES_OWN = `${MODAL_SELECTOR}, details.nav-dropdown[open], [data-wiki-earlier-list][open], #docOverlay.visible, .thread-modal-backdrop.visible`;
   let sitesOwn = false;
   window.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") sitesOwn = [...document.querySelectorAll(SITES_OWN)].some((n) => n !== over && n.getClientRects().length > 0);
+    if (e.key === "Escape") sitesOwn = [...document.querySelectorAll(SITES_OWN)].some((n) => n !== over && n !== keyboardIn && n.getClientRects().length > 0);
   }, true);
 
   document.addEventListener("keydown", (e) => {
@@ -374,33 +382,59 @@ export function makeSourcePanel(host: Host) {
 
   // ── The two columns as drawers ──
   const drawers = [
-    { name: "threads-open", column: layout.querySelector(".sim-sidebar"), button: document.getElementById("threadsBtn"), text: t.threads },
+    { name: "threads-open", column: layout.querySelector<HTMLElement>(".sim-sidebar")!, button: document.getElementById("threadsBtn"), text: t.threads },
     { name: "side-open", column: side, button: document.getElementById("sideBtn"), text: host.alone ? t.sources : "Details" },
   ];
-  for (const { name, button: toggle, text } of drawers) {
+  /** The column of a drawer opened with the keyboard: it has the keyboard to itself until it closes. */
+  let keyboardIn: HTMLElement | null = null;
+  for (const { name, column, button: toggle, text } of drawers) {
     if (!toggle) continue;
     toggle.textContent = text;
     toggle.setAttribute("aria-expanded", "false");
-    toggle.addEventListener("click", () => {
+    toggle.addEventListener("click", (e) => {
       const opens = !layout.classList.contains(name);
       shutDrawers();
-      layout.classList.toggle(name, opens);
-      toggle.setAttribute("aria-expanded", String(opens));
+      if (!opens) return;
+      layout.classList.add(name);
+      toggle.setAttribute("aria-expanded", "true");
+      // A click of a key, or of a screen reader, counts no presses.
+      if (e.detail) return;
+      keyboardIn = column;
+      column.setAttribute("aria-label", text);
+      coverPage();
+      const first = [...column.querySelectorAll<HTMLElement>("h3, button:enabled, select:enabled, input:enabled, a[href]")].find((n) => n.getClientRects().length > 0) ?? column;
+      if (first === column || first.matches("h3")) first.tabIndex = -1;
+      first.focus();
     });
   }
   function shutDrawers(): void {
     for (const { name, column, button: toggle } of drawers) {
       if (!layout.classList.contains(name)) continue;
-      const held = holds(column);
+      // With the keyboard in it, no other place had the focus: what did may be drawn again or hidden since.
+      const held = keyboardIn === column || holds(column);
       layout.classList.remove(name);
       toggle?.setAttribute("aria-expanded", "false");
+      if (keyboardIn === column) {
+        keyboardIn = null;
+        column.removeAttribute("aria-label");
+        coverPage();
+      }
       if (held) toggle?.focus();
     }
   }
+  // The list of threads stands beside the chat again, also on a window that is still narrow.
+  media(THREADS_NARROW)?.addEventListener("change", () => {
+    if (layout.classList.contains("threads-open")) shutDrawers();
+  });
+
   // A drawer is over the chat: a press beside it, or a thread that was picked, shuts it.
+  // Asked of the path, kept from where the press went down: what is pressed may be drawn again before this runs.
+  let wentDown: EventTarget[] = [];
+  document.addEventListener("pointerdown", (e) => { wentDown = e.composedPath(); }, true);
   document.addEventListener("click", (e) => {
-    const at = e.target as Element;
-    if (!at.closest?.(".sim-sidebar, .sim-inspector, #threadsBtn, #sideBtn") || at.closest(".thread-item")) shutDrawers();
+    const on = (path: EventTarget[], what: string) => path.some((n) => n instanceof Element && n.matches(what));
+    const path = e.composedPath();
+    if (!on(e.detail ? wentDown : path, ".sim-sidebar, .sim-inspector, #threadsBtn, #sideBtn") || on(path, ".thread-item")) shutDrawers();
   });
 
   // ── What the page's script calls ──
