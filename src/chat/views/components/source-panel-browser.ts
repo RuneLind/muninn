@@ -11,7 +11,7 @@
 import type { ShownClaim, ShownMark } from "../../../answer-sources/shown.ts";
 import { MAX_CHECKED_CLAIMS } from "../../../answer-sources/limits.ts";
 import { button, cardOf, el, keyOf, misfits, newTabLink, putUnder, sign, withoutOf, type CardHost } from "./source-panel-cards.ts";
-import { cardOfClaim, markName, pageUrl, panelAnswer, type PanelAnswer, type SourceCard } from "./source-panel-model.ts";
+import { cardOfClaim, headingOf, markName, panelAnswer, placeKey, type PanelAnswer, type SourceCard } from "./source-panel-model.ts";
 import { pageFrame, type PageOutcome } from "./source-panel-page.ts";
 import { SOURCE_PANEL_NARROW } from "./source-panel-styles.ts";
 import { PANEL_TEXTS, type PanelLanguage } from "./source-panel-texts.ts";
@@ -59,7 +59,7 @@ export function makeSourcePanel(host: Host) {
   let sideAt = 0;
   /** What was learnt of a place when its page was opened. A load that failed says nothing of it. */
   const learnt = new Map<string, "shown" | "changed" | "gone">();
-  const placeOf = (card: SourceCard) => JSON.stringify([pageUrl(card.place, false), card.place.heading, card.place.around.sentence]);
+  const placeOf = (card: SourceCard) => placeKey(card.place);
 
   // ── The page beside the answer ──
   const back = button("src-back", "", () => closePage());
@@ -89,12 +89,13 @@ export function makeSourcePanel(host: Host) {
 
   function openPage(card: SourceCard): void {
     if (refused) return;
-    const { title, heading } = card.place;
+    const { title } = card.place;
+    const heading = headingOf(card.place);
     if (!open) sideAt = side.scrollTop;
     keepMark(() => {
       open = card;
       back.textContent = `← ${isNarrow() ? t.backToAnswer : t.allSources}`;
-      head.replaceChildren(sign(card.kind, card.no), el("b", "", title), heading !== title ? el("small", "", heading) : "");
+      head.replaceChildren(sign(card.kind, card.no), el("b", "", title), heading ? el("small", "", heading) : "");
       strip.replaceChildren(...misfits(card, t));
       tab.replaceChildren(newTabLink(card, t, "src-tab"));
       line.textContent = t.opening;

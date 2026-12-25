@@ -23,6 +23,13 @@ describe("panelAnswer", () => {
   test("a shared card shows as much of the page as any of its claims needs", () => {
     expect(got.sources[0]!.place.around).toEqual(wide);
   });
+  test("the same words in two places are two cards, red ones too", () => {
+    const twice = (mark: "red" | "full") => panelAnswer([{ mark, ...(mark === "full" ? { no: 1 } : {}) }, { mark, ...(mark === "full" ? { no: 2 } : {}) }, { mark, ...(mark === "full" ? { no: 1 } : {}) }], [
+      { text: "a", place: at("One.") }, { text: "b", place: at("One.", { nth: 1 }) }, { text: "c", place: at("One.", { nth: 0 }) },
+    ]);
+    expect(twice("red").reds.map((c) => c.claims.map((x) => x.text))).toEqual([["a", "c"], ["b"]]);
+    expect(twice("full").sources.map((c) => c.claims.map((x) => x.text))).toEqual([["a", "c"], ["b"]]);
+  });
   test("a mark opens the card of its own claim", () => {
     expect(marks.map((_, i) => cardOfClaim(got, i)?.place.around.sentence ?? "")).toEqual(["", "Red.", "One.", "Two.", "Red.", "One.", "", ""]);
   });
@@ -42,4 +49,10 @@ test("the name of a mark's button, in both languages", () => {
     ["Kilde 3: siden Loans, avsnittet Late fees", "Kilde 3: siden Loans", "Kilde 3: siden Loans, avsnittet Late fees, sier bare en del av dette", "Passer ikke med siden Loans, avsnittet Late fees", "Ingen kilde til dette", ""],
     ["Source 3: the page Loans, section Late fees", "Source 3: the page Loans", "Source 3: the page Loans, section Late fees, says only a part of this", "Does not match the page Loans, section Late fees", "No source for this", ""],
   ]);
+});
+
+test("a heading that stands more than once is named with its chapter", () => {
+  const name = (more: Partial<ShownPlace>) => markName(PANEL_TEXTS.en, { mark: "red" }, { text: "a", place: at("One.", more) });
+  expect(name({ chapter: "Films" })).toBe("Does not match the page Loans, section Films › Late fees");
+  expect(name({ heading: "Loans", chapter: "Films" })).toBe("Does not match the page Loans, section Films › Loans");
 });

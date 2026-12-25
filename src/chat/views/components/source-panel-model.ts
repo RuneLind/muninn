@@ -21,7 +21,11 @@ export interface PanelAnswer {
   unchecked: boolean;
 }
 
-const placeKey = ({ wiki, relPath, heading, around }: ShownPlace) => JSON.stringify([wiki, relPath, heading, around.sentence]);
+/** One place of a page, as `shownMarks` tells them apart. */
+export const placeKey = ({ wiki, relPath, heading, around, nth }: ShownPlace): string => JSON.stringify([wiki, relPath, heading, around.sentence, nth ?? 0]);
+
+/** The place's heading, after its chapter's when it needs one; "" when it only says the title again. */
+export const headingOf = ({ title, heading, chapter }: ShownPlace): string => (chapter ? `${chapter} › ${heading}` : heading === title ? "" : heading);
 
 /** A claim's text around the sentence reaches out to the words it was found to say. The shared card shows them all. */
 function wider(a: ShownPlace["around"], b: ShownPlace["around"]): ShownPlace["around"] {
@@ -65,7 +69,7 @@ export function markName(t: PanelTexts, mark: ShownMark, claim: ShownClaim | und
   if (mark.mark === "none") return t.noneName;
   const place = claim?.place;
   if (!place) return "";
-  const where = t.where(place.title, place.heading === place.title ? "" : place.heading);
+  const where = t.where(place.title, headingOf(place));
   if (mark.mark === "red") return t.redName(where);
   if (mark.mark === "full") return t.numbered(mark.no!, where);
   return mark.mark === "half" ? `${t.numbered(mark.no!, where)}, ${t.halfName}` : "";

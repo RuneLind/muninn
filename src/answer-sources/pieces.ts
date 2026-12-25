@@ -32,6 +32,10 @@ export interface Piece {
 export interface Run {
   text: string;
   line: number;
+  /** Set on a heading: 1 to 6. */
+  level?: number;
+  /** Set on a table line: its cells, as the page has them. */
+  cells?: string[];
 }
 
 export interface CutPage {
@@ -143,16 +147,16 @@ export function cutPage(body: string): CutPage {
     if (!isRow) columns = null;
     if (code[line] || !text || isSeparatorRow(text) || TAG_LINE.test(text)) return;
 
-    const title = /^#{1,6}\s+(.*)/.exec(text);
+    const title = /^(#{1,6})\s+(.*)/.exec(text);
     if (title) {
-      heading = title[1]!;
+      heading = title[2]!;
       headingLine = line;
-      runs.push({ text: plainText(heading).normalize("NFC"), line });
+      runs.push({ text: plainText(heading).normalize("NFC"), line, level: title[1]!.length });
       return;
     }
     if (isRow) {
       const cells = cellsOf(text);
-      runs.push({ text: cells.map((c) => plainText(c)).join(" · ").normalize("NFC"), line });
+      runs.push({ text: cells.map((c) => plainText(c)).join(" · ").normalize("NFC"), line, cells });
       if (columns) pieces.push({ text, heading, row: { columns, cells }, run: runs.length - 1, line, headingLine, columnsLine });
       else {
         columns = cells;

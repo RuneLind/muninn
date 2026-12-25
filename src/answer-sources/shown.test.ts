@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { StoredMarks, StoredSourceClaim } from "../db/answer-source-checks.ts";
-import { shownCheck, shownMarks } from "./shown.ts";
+import { shownCheck, shownClaims, shownMarks } from "./shown.ts";
 
 const at = (sentence: string, heading = "Loans", relPath = "concepts/Loans.md"): StoredSourceClaim["place"] =>
   ({ wiki: "library", relPath, title: "Loans", heading, sentence, missing: [], around: {} });
@@ -16,6 +16,15 @@ describe("shownMarks", () => {
       claim(4, "d", "full", at("Three weeks.", "Fees")),
       claim(5, "e", "full", at("Three weeks.", "Loans", "concepts/Rooms.md")),
     ])).toEqual([{ mark: "full", no: 1 }, { mark: "full", no: 2 }, { mark: "half", no: 1 }, { mark: "full", no: 3 }, { mark: "full", no: 4 }]);
+  });
+
+  test("the same words in two places of a page are two sources; a check stored without the count means the first", () => {
+    const nth = (n: number) => ({ ...at("Three weeks.")!, nth: n });
+    expect(marksOf([claim(1, "a", "full", at("Three weeks.")), claim(2, "b", "full", nth(1)), claim(3, "c", "full", nth(0)), claim(4, "d", "half", nth(1))]).map((m) => m.no)).toEqual([1, 2, 1, 2]);
+  });
+  test("the place that is sent says which one it is, and its chapter", () => {
+    const place = { ...at("Three weeks.")!, nth: 1, chapter: "Films" };
+    expect(shownClaims([claim(1, "a", "full", place)] as unknown as Parameters<typeof shownClaims>[0])[0]!.place).toMatchObject({ nth: 1, chapter: "Films" });
   });
 
   test("a red one takes no number, and leaves no gap in the row", () => {

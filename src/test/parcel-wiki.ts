@@ -2,7 +2,8 @@
  * An invented parcel service's wiki, and answers whose claims rest on every
  * shape of place a page has: a sentence in a long paragraph, a table row, one
  * row under two headings, a sentence that stands twice, a bullet, a quote, a
- * `<Story>` row, a closed fold, a long table.
+ * `<Story>` row, a closed fold, a long table, and two chapters with the same
+ * subheading, sentence and row.
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -108,6 +109,38 @@ ${Array.from({ length: 60 }, (_, i) => `| Town ${i + 1} | ${i + 2} days |`).join
 The list is made new every spring.
 `,
   "concepts/Changes.md": "# Changes\n\nThe blue van drives on Fridays.\n\nThe green van is out of use.\n",
+  "concepts/Vans.md": `# Vans
+
+You may borrow a van for a day.
+
+## Small vans
+
+### Rules
+
+You wait 13 days for a van.
+
+You wait 1–3 days for a van.
+
+| When | Price |
+|---|---|
+| Weekend<br>or holiday | 300 kr |
+
+Bring the key back<br>before noon.
+
+## Large vans
+
+### Rules
+
+You wait 1–3 days for a van.
+
+| When | Price |
+|---|---|
+| Weekend<br>or holiday | 300 kr |
+
+## Vans
+
+You may borrow a van for a day.
+`,
 };
 
 const claim = (words: string, piece: string | undefined, fit: ClaimRule["fit"], more: Partial<ClaimRule> = {}): ClaimRule => ({ claim: words, ...(piece ? { piece } : {}), fit, ...more });
@@ -227,6 +260,30 @@ You pay at the desk when you come.`,
       claim("closed on Sundays", "Sunday", "same"),
       claim("Two weeks too late", "Two weeks late", "same"),
       claim("when you come", "when you fetch", "same"),
+    ],
+  },
+  {
+    question: "How do I borrow a van?",
+    read: ["concepts/Vans.md"],
+    answer: `The wait for a small van is from one to three days.
+
+The wait for a large van is from one to three days.
+
+- A small van in the weekend: 300 kr.
+- A large van in the weekend: 300 kr.
+- The key must be back before noon.
+
+You can have a van for one day, says ${link("Vans")}.
+
+The last part says one day as well.`,
+    claims: [
+      claim("wait for a small van", "1–3 days", "same"),
+      claim("wait for a large van", "1–3 days", "same", { nth: 1 }),
+      claim("small van in the weekend", "Weekend", "same"),
+      claim("large van in the weekend", "Weekend", "same", { nth: 1 }),
+      claim("before noon", "before noon", "same"),
+      claim("have a van for one day", "for a day", "same"),
+      claim("says one day as well", "for a day", "same", { nth: 1 }),
     ],
   },
 ];

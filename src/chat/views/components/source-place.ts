@@ -4,12 +4,14 @@
  * frame, marks it and brings it into view.
  *
  * The sentence is the page's text without markdown; the frame holds HTML. So
- * the two are compared letter by letter, without spaces, emphasis signs and
- * table bars. A wrong mark is worse than none: only the stored heading's own
- * section counts while the page still has that heading.
+ * the two are compared sign by sign, without spaces, and only when that finds
+ * nothing without emphasis signs and table bars too. A wrong mark is worse than
+ * none: only the sections with the stored heading's name count while the page
+ * still has one, and among equal places only the claim's own.
  */
+import { LOOSE_SIGN, headingKey, inWord, isTitle, isWhole, looseSignsOf, placesIn, signsOf, type Searched } from "../../../answer-sources/same-words.ts";
 import type { ShownPlace } from "../../../answer-sources/shown.ts";
-import { READER_ONLY_ATTR } from "../../../format/reader-lens.ts";
+import { NM_MOVED_ATTR, READER_ONLY_ATTR } from "../../../format/reader-lens.ts";
 import { REVEAL_EVENT } from "../../../dashboard/views/components/wiki-hash-target.ts";
 
 export const PLACE_MARK_CLASS = "src-place";
@@ -17,10 +19,11 @@ export const PLACE_MARK_CLASS = "src-place";
 /** Not page text: controls, code for the browser, and what the reader adds. */
 const NOT_TEXT = `button, script, style, svg, [${READER_ONLY_ATTR}]`;
 const BLOCK = /^(?:ADDRESS|ARTICLE|ASIDE|BLOCKQUOTE|BR|DD|DETAILS|DIV|DL|DT|FIGCAPTION|FIGURE|H[1-6]|HR|LI|OL|P|PRE|SECTION|SUMMARY|TABLE|TBODY|TD|TH|THEAD|TR|UL)$/;
-/** Not compared: spaces, emphasis signs and table bars are written in several ways, and the
- *  reader leaves out the dash after the id of a decision. */
-const IGNORED = /[\s|·*`_~\\–—]/;
-const LETTER = /[\p{L}\p{N}]/u;
+/** The id, the date or the label that opens an item, and the sign after it: the
+ *  reader prints the first in a box of its own and leaves the sign out. A dash
+ *  is left out only after an id or a date, and right before a digit it is a
+ *  range, as in `src/format/genre-lists.ts`. */
+const LEAD = /^(?:([a-z]{1,3}\d{1,4}|\d{4}-\d\d-\d\d(?: \d\d:\d\dZ?)?|\d{1,2}\.\d{1,2}(?:\.\d{4})?)\s*(?::|[—–-](?!\d))|((?=[^:]*\p{L})[^:]{1,40}):(?=\s))/iu;
 
 /** One compared letter, and where it stands. `end` takes its accents along. */
 interface Letter {
@@ -30,16 +33,12 @@ interface Letter {
   end: number;
 }
 
-interface PageText {
+interface PageText extends Searched {
   letters: Letter[];
-  /** Indexes of letters that open a line, a cell or a block. */
-  opens: Set<number>;
 }
 
 /** From one letter up to another. */
 type Span = [number, number];
-
-const compared = (text: string): string => [...text.normalize("NFC")].filter((c) => !IGNORED.test(c)).join("");
 
 function readText(root: Element): PageText {
   const letters: Letter[] = [];
@@ -47,10 +46,13 @@ function readText(root: Element): PageText {
   const visit = (node: Node): void => {
     if (node.nodeType === 3) {
       const data = (node as Text).data;
+      // The reader prints a `<br>` as its letters; the sentence has a space there. In code both have the letters.
+      const breaks = /<br/i.test(data) && !node.parentElement?.closest("code, pre") ? [...data.matchAll(/<br\s*\/?>/gi)] : [];
       for (const m of data.matchAll(/\P{M}\p{M}*/gu)) {
         if (m[0] === "\n") opens.add(letters.length);
-        for (const char of m[0].normalize("NFC")) {
-          if (!IGNORED.test(char)) letters.push({ char, node: node as Text, start: m.index, end: m.index + m[0].length });
+        if (breaks.length && breaks.some((b) => m.index >= b.index && m.index < b.index + b[0].length)) continue;
+        for (const char of m[0].length === 1 && m[0] <= "~" ? m[0] : m[0].normalize("NFC")) {
+          if (!/\s/.test(char)) letters.push({ char, node: node as Text, start: m.index, end: m.index + m[0].length });
         }
       }
       return;
@@ -62,10 +64,29 @@ function readText(root: Element): PageText {
     if (block) opens.add(letters.length);
   };
   visit(root);
-  return { letters, opens };
+  return pageText(letters, (at) => opens.has(at));
 }
 
-const textOf = (el: Element): string => readText(el).letters.map((l) => l.char).join("");
+function pageText(letters: Letter[], opens: (at: number) => boolean): PageText {
+  const joined = (at: number): boolean => {
+    const [a, b] = [letters[at - 1], letters[at]];
+    return !!a && !!b && a.node === b.node && a.end === b.start && !opens(at) && inWord(a.char, b.char);
+  };
+  return { letters, signs: letters.map((l) => l.char), opens, joined };
+}
+
+/** The page without the signs that count only at first, and where each letter stood. */
+function loose(page: PageText): { page: PageText; from: number[] } {
+  const from: number[] = [];
+  const opens = new Set<number>();
+  page.letters.forEach((l, i) => {
+    if (page.opens(i)) opens.add(from.length);
+    if (!LOOSE_SIGN.test(l.char)) from.push(i);
+  });
+  return { page: pageText(from.map((i) => page.letters[i]!), (at) => at === from.length || opens.has(at)), from };
+}
+
+const textOf = (el: Element): string => readText(el).signs.join("");
 
 /** The letters after `from` and before `to`; null is the page's own start or end. */
 function between(page: PageText, from: Element | null, to: Element | null): Span {
@@ -79,96 +100,65 @@ function between(page: PageText, from: Element | null, to: Element | null): Span
   return [from ? first((n) => after(from, n)) : 0, to ? first((n) => to.contains(n) || after(to, n)) : page.letters.length];
 }
 
-/** Every place that says `want`, whole words only. */
-function hits(page: PageText, want: string): number[] {
-  const found: number[] = [];
-  const chars = [...want];
-  outer: for (let i = 0; i + chars.length <= page.letters.length; i++) {
-    for (let k = 0; k < chars.length; k++) if (page.letters[i + k]!.char !== chars[k]) continue outer;
-    const touches = (a: Letter | undefined, b: Letter | undefined, at: number) =>
-      !!a && !!b && a.node === b.node && a.end === b.start && !page.opens.has(at) && LETTER.test(a.char) && LETTER.test(b.char);
-    if (touches(page.letters[i - 1], page.letters[i], i)) continue;
-    const z = i + chars.length;
-    if (touches(page.letters[z - 1], page.letters[z], z)) continue;
-    found.push(i);
+/** Every place on the page that says what `place` says, in the order of the page. Without `exact`, the loose signs do not count. */
+function placesOf(page: PageText, place: ShownPlace, exact: boolean): { span: Span; whole: boolean; row: boolean }[] {
+  const { page: text, from } = exact ? { page, from: null } : loose(page);
+  const signs = exact ? signsOf : looseSignsOf;
+  const { sentence } = place.around;
+  const cells = place.row?.cells.map((c) => signs(c).join(""));
+  const want = cells ? [...cells.join("")] : signs(sentence);
+  if (!want.length) return [];
+  const found = placesIn(text, want).map((at) => ({ at, length: want.length }));
+  const lead = cells ? null : LEAD.exec(sentence);
+  if (lead) {
+    const start = signs(lead[1] ?? lead[2]!);
+    const without = [...start, ...signs(sentence.slice(lead[0].length))];
+    const node = (at: number) => text.letters[at]?.node;
+    const boxed = placesIn(text, without).filter((at) => text.opens(at) && node(at + start.length - 1) !== node(at + start.length));
+    found.push(...boxed.map((at) => ({ at, length: without.length })));
+    found.sort((a, b) => a.at - b.at);
   }
-  return found;
-}
-
-/** The first place, one that is a whole line or sentence before one inside a longer sentence. */
-function best(page: PageText, found: readonly number[], length: number): number | undefined {
-  const whole = (i: number) => {
-    const z = i + length;
-    const before = page.opens.has(i) || /[.!?:»"”)]/.test(page.letters[i - 1]?.char ?? "");
-    const after = z >= page.letters.length || page.opens.has(z) || /[.!?:»"”)]/.test(page.letters[z - 1]!.char);
-    return before && after;
+  /** Outside a table there are no cells to compare: a row can be drawn as something else. */
+  const isRow = (at: number): boolean => {
+    const own = cells && text.letters[at]!.node.parentElement?.closest("tr");
+    if (!own) return true;
+    const its = [...own.children].filter((c) => /^T[DH]$/.test(c.tagName)).map((c) => signs(textOf(c)).join(""));
+    return its.length === cells.length && its.every((c, i) => c === cells[i]);
   };
-  return found.find(whole) ?? found[0];
+  return found.map(({ at, length }) => ({
+    span: from ? [from[at]!, from[at + length - 1]! + 1] : [at, at + length],
+    whole: isWhole(text, at, length),
+    row: isRow(at),
+  }));
 }
 
-/** A table row, by its cells: the rows beside it can hold the same words. */
-function rowSpans(root: Element, page: PageText, place: ShownPlace, [from, to]: Span): Span[] | null {
-  const cells = place.row!.cells.map(compared);
-  for (const tr of root.querySelectorAll("tr")) {
-    const own = [...tr.children].filter((c) => /^T[DH]$/.test(c.tagName));
-    if (own.length !== cells.length || !own.every((c, i) => textOf(c) === cells[i])) continue;
-    const spans = own.map((cell): Span => {
-      const start = page.letters.findIndex((l) => cell.contains(l.node));
-      if (start < 0) return [0, 0];
-      let end = start;
-      while (end < page.letters.length && cell.contains(page.letters[end]!.node)) end++;
-      return [start, end];
-    });
-    const filled = spans.filter(([a, z]) => z > a);
-    if (filled.length && filled[0]![0] >= from && filled.at(-1)![1] <= to) return filled;
-  }
-  return null;
-}
-
-/**
- * The stretches of text to mark, or null when the page no longer has them
- * there.
- */
-function placeOn(root: Element, page: PageText, place: ShownPlace): Span[] | null {
-  const want = compared(place.around.sentence);
-  if (!want) return null;
-  const search = (range: Span): Span[] | null => {
-    if (place.row) {
-      const row = rowSpans(root, page, place, range);
-      if (row) return row;
-    }
-    const length = [...want].length;
-    const at = best(page, hits(page, want).filter((i) => i >= range[0] && i + length <= range[1]), length);
-    return at === undefined ? null : [[at, at + length]];
-  };
-
+/** The stretch of text to mark, or null when the page no longer has it there. */
+function placeOn(root: Element, page: PageText, place: ShownPlace): Span | null {
   const headings = [...root.querySelectorAll("h1, h2, h3, h4, h5, h6")].filter((h) => !h.closest(NOT_TEXT));
-  const own = compared(place.heading);
-  const sections: Span[] = headings.flatMap((h, i) => (own && textOf(h) === own ? [between(page, h, headings[i + 1] ?? null)] : []));
-  // The page's title is printed above the article, so its section opens without a heading.
-  if (!sections.length && (!own || own === compared(place.title))) {
-    const first = search(between(page, null, headings[0] ?? null));
-    if (first) return first;
-  }
-  for (const section of sections) {
-    const found = search(section);
-    if (found) return found;
-  }
-  // A block that the reader draws in another place than the page has it.
-  const moved = [...root.querySelectorAll("[data-nm-moved]")].map((el): Span => {
+  const own = headingKey(place.heading);
+  const sections = headings.flatMap((h, i) => (own && headingKey(textOf(h)) === own ? [between(page, h, headings[i + 1] ?? null)] : []));
+  // The page's title is printed above the article, so its own part opens without a heading.
+  const parts = !own || isTitle(place.heading, place.title) ? [between(page, null, headings[0] ?? null), ...sections] : sections;
+  // Blocks that the reader draws in another place than the page has them: further up, so their words come last.
+  const moved = [...root.querySelectorAll(`[${NM_MOVED_ATTR}]`)].map((el): Span => {
     const a = page.letters.findIndex((l) => el.contains(l.node));
     let z = a;
     while (z >= 0 && z < page.letters.length && el.contains(page.letters[z]!.node)) z++;
     return a < 0 ? [0, 0] : [a, z];
   });
-  for (const block of moved) {
-    const found = search(block);
-    if (found) return found;
+  const isIn = (spans: readonly Span[]) => ({ span: [a, z] }: { span: Span }) => spans.some(([from, to]) => a >= from && z <= to);
+
+  for (const exact of [true, false]) {
+    const all = placesOf(page, place, exact);
+    const here = [...all.filter((p) => isIn(parts)(p) && !isIn(moved)(p)), ...all.filter(isIn(moved))];
+    // The heading has got another name. The words still count when they stand in one place only.
+    if (!here.length && !sections.length && all.length) return all.length === 1 ? all[0]!.span : null;
+    const whole = here.filter((p) => p.whole);
+    const equal = [whole.filter((p) => p.row), whole, here].find((some) => some.length);
+    // Fewer than there were: only the last one left can be the claim's.
+    if (equal) return (equal[place.nth ?? 0] ?? (equal.length === 1 ? equal[0]! : null))?.span ?? null;
   }
-  if (sections.length) return null;
-  // The heading has got another name. The words still count when they stand in one place only.
-  const all = hits(page, want);
-  return all.length === 1 ? search([0, page.letters.length]) : null;
+  return null;
 }
 
 /** Takes the marks away again, and joins the text they had cut. */
@@ -184,15 +174,13 @@ export function clearPlaceMarks(root: Element): void {
 export function markPlace(root: Element, place: ShownPlace): HTMLElement[] {
   clearPlaceMarks(root);
   const page = readText(root);
-  const spans = placeOn(root, page, place);
-  if (!spans) return [];
+  const span = placeOn(root, page, place);
+  if (!span) return [];
   const pieces = new Map<Text, [number, number]>();
-  for (const [a, z] of spans) {
-    for (const { node, start, end } of page.letters.slice(a, z)) {
-      const piece = pieces.get(node);
-      if (piece) piece[1] = end;
-      else pieces.set(node, [start, end]);
-    }
+  for (const { node, start, end } of page.letters.slice(...span)) {
+    const piece = pieces.get(node);
+    if (piece) piece[1] = end;
+    else pieces.set(node, [start, end]);
   }
   const doc = root.ownerDocument;
   return [...pieces].map(([node, [start, end]]) => {

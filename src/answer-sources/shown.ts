@@ -6,6 +6,7 @@ import { getLog } from "../logging.ts";
 import type { CheckedClaim, ClaimMark } from "./check.ts";
 import type { TextAround } from "./nearby.ts";
 import type { TableCells } from "./pieces.ts";
+import type { WhichPlace } from "./same-words.ts";
 
 const log = getLog("answer-sources", "shown");
 
@@ -20,7 +21,7 @@ export function shownMarks(claims: readonly Pick<CheckedClaim, "mark" | "place">
   const numbers = new Map<string, number>();
   return claims.map(({ mark, place }) => {
     if ((mark !== "full" && mark !== "half") || !place) return { mark };
-    const key = JSON.stringify([place.wiki, place.relPath, place.heading, place.sentence]);
+    const key = JSON.stringify([place.wiki, place.relPath, place.heading, place.sentence, place.nth ?? 0]);
     const no = numbers.get(key) ?? numbers.size + 1;
     numbers.set(key, no);
     return { mark, no };
@@ -28,7 +29,7 @@ export function shownMarks(claims: readonly Pick<CheckedClaim, "mark" | "place">
 }
 
 /** The place a claim rests on, as its card shows it: no markdown in any text. */
-export interface ShownPlace {
+export interface ShownPlace extends WhichPlace {
   wiki: string;
   relPath: string;
   title: string;
@@ -49,11 +50,11 @@ export interface ShownClaim {
 export function shownClaims(claims: readonly Pick<CheckedClaim, "text" | "place">[]): ShownClaim[] {
   return claims.map(({ text, place }) => {
     if (!place) return { text };
-    const { wiki, relPath, title, heading, around, row, missing } = place;
+    const { wiki, relPath, title, heading, around, row, missing, nth, chapter } = place;
     const plain = (cells: readonly string[]) => cells.map((c) => plainText(c));
     return {
       text,
-      place: { wiki, relPath, title, heading: plainText(heading), around, ...(row ? { row: { columns: plain(row.columns), cells: plain(row.cells) } } : {}), missing },
+      place: { wiki, relPath, title, heading: plainText(heading), around, ...(row ? { row: { columns: plain(row.columns), cells: plain(row.cells) } } : {}), missing, ...(nth ? { nth } : {}), ...(chapter ? { chapter } : {}) },
     };
   });
 }

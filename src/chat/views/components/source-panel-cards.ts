@@ -3,7 +3,7 @@
  * The source panel's elements. A sentence, a claim and the missing words come
  * from a page or a model: each is set as text, never as HTML.
  */
-import { pageUrl, type PanelAnswer, type SourceCard } from "./source-panel-model.ts";
+import { headingOf, pageUrl, type PanelAnswer, type SourceCard } from "./source-panel-model.ts";
 import type { PanelTexts } from "./source-panel-texts.ts";
 
 type Child = Node | string | null | undefined | false;
@@ -79,12 +79,13 @@ export interface CardHost {
 
 /** `inline`: under the paragraph, on a narrow window. */
 export function cardOf(card: SourceCard, { t, note, refused, open }: CardHost): HTMLElement {
-  const { title, heading } = card.place;
+  const { title } = card.place;
+  const heading = headingOf(card.place);
   const node = el("article", `src-card${card.kind === "red" ? " is-red" : ""}`);
   node.tabIndex = -1;
   const no = card.no ? t.numbered(card.no, title) : t.redName(t.where(title, heading));
   node.setAttribute("aria-label", no);
-  node.append(el("div", "src-h", sign(card.kind, card.no), el("div", "src-where", el("b", "", title), heading !== title && el("small", "", heading))));
+  node.append(el("div", "src-h", sign(card.kind, card.no), el("div", "src-where", el("b", "", title), heading && el("small", "", heading))));
   const said = misfits(card, t);
   if (card.kind === "red") node.append(...said, el("p", "src-says", el("b", "", t.pageSays)));
   node.append(quote(card));

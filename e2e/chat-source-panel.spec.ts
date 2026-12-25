@@ -147,7 +147,8 @@ async function ask(page: Page, question: string): Promise<void> {
   await page.locator("#chatInput").press("Enter");
 }
 
-const letters = (t: string) => t.replace(/[\s·|…]/g, "");
+/** The reader prints a `<br>` as its letters. */
+const letters = (t: string) => t.replace(/<br>|[\s·|…]/g, "");
 const bubble = (page: Page, id: string) => page.locator(`.msg-bot[data-msg-id="${id}"]`);
 const mark = (page: Page, a: Answer, index: number) => bubble(page, a.id).locator(".src-slot").nth(index).locator("button");
 const lit = (page: Page) => page.locator("#inspectorSources .src-card.is-on");
@@ -167,11 +168,12 @@ async function markedPlace(page: Page) {
   await expect(marks(page).first()).toBeInViewport();
   return marks(page).evaluateAll((found) => {
     const wrap = document.getElementById("articleWrap")!;
-    const heads = [...document.querySelectorAll(".wiki-article :is(h1, h2, h3)")].filter((h) => h.compareDocumentPosition(found[0]!) & 4);
+    const heads = [...document.querySelectorAll(".wiki-article :is(h1, h2, h3, h4, h5, h6)")].filter((h) => h.compareDocumentPosition(found[0]!) & 4);
     const box = wrap.getBoundingClientRect();
     return {
       text: found.map((m) => m.textContent).join(""),
       under: heads.at(-1)?.textContent?.trim() ?? "",
+      chapter: heads.findLast((h) => h.tagName < (heads.at(-1)?.tagName ?? ""))?.textContent?.trim() ?? "",
       seen: found.every((m) => { const r = m.getBoundingClientRect(); return r.height > 0 && r.top >= box.top && r.bottom <= box.bottom; }),
     };
   });
@@ -199,7 +201,8 @@ test("every number, card by card and place by place, is that claim's own sentenc
       await expect(card).toHaveCount(1);
       await expect(card).toBeFocused();
       await expect(card.locator(".src-where b")).toHaveText(p.title);
-      if (p.heading && p.heading !== p.title) await expect(card.locator(".src-where small")).toHaveText(p.heading);
+      if (p.chapter) await expect(card.locator(".src-where small")).toHaveText(`${p.chapter} › ${p.heading}`);
+      else if (p.heading && p.heading !== p.title) await expect(card.locator(".src-where small")).toHaveText(p.heading);
       const quoted = (await card.locator("mark").allTextContents()).join("");
       expect(letters(quoted)).toBe(letters(p.row ? p.row.cells.map((t) => plainText(t)).join("") : p.around.sentence));
       expect(letters(plainText(p.sentence))).toContain(letters(quoted).slice(0, 30));
@@ -209,14 +212,21 @@ test("every number, card by card and place by place, is that claim's own sentenc
       await card.getByRole("button", { name: "Show the place on the page" }).click();
       const place = await markedPlace(page);
       expect([a.question, i, letters(place.text)]).toEqual([a.question, i, letters(quoted)]);
-      expect(place.under).toBe(p.heading === p.title ? "" : p.heading);
+      // The title's own part comes first of the sections with its name.
+      expect(place.under).toBe(p.heading === p.title && !p.nth ? "" : p.heading);
+      if (p.chapter) expect(place.chapter).toBe(p.chapter);
       expect(place.seen).toBe(true);
       await expect(page.locator(".src-over iframe")).toHaveAttribute("src", `/wiki?wiki=${LIBRARY}&relPath=${encodeURIComponent(p.relPath)}&panel=1`);
       places++;
       await page.getByRole("button", { name: "All sources" }).click();
     }
   }
-  expect(answers.length).toBeGreaterThanOrEqual(6);
+  // The same sentence, row or line in two chapters: each is a source of its own.
+  const vans = answers.find((a) => /borrow a van/.test(a.question))!;
+  expect(vans.claims.map((c) => [c.place!.chapter ?? "", c.place!.nth ?? 0])).toEqual([["Small vans", 0], ["Large vans", 1], ["Small vans", 0], ["Large vans", 1], ["Small vans", 0], ["", 0], ["", 1]]);
+  await expect(bubble(page, vans.id).locator(".src-slot button")).toHaveCount(7);
+  expect(await bubble(page, vans.id).locator(".src-slot button").evaluateAll((all) => new Set(all.map((b) => b.getAttribute("aria-label"))).size)).toBe(7);
+  expect(answers.length).toBeGreaterThanOrEqual(7);
   expect(answers.flatMap((a) => a.claims).length).toBeGreaterThanOrEqual(30);
   console.log(`${pressed} marks pressed in ${answers.length} answers, ${places} places compared on their pages`);
 });

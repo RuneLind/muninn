@@ -12,8 +12,10 @@ import { driveBot, driveConfig, silentTracer } from "../test/one-shot-drive.ts";
 import { testTempDir } from "../test/temp-dir.ts";
 import { __resetWikiRegistryForTest, __setWikiRegistryForTest } from "../wiki/registry-memo.ts";
 import { __setModelWikiRootsForTest, __setReadonlyWikiRootsForTest } from "../wiki/readonly.ts";
-import { __resetWikiCacheForTest } from "../wiki/store.ts";
+import { __resetWikiCacheForTest, stripFrontmatter } from "../wiki/store.ts";
 import { checkAnswerSources, listIn, type AnswerSourcesInput, type AnswerSourcesResult } from "./check.ts";
+import { cutPage } from "./pieces.ts";
+import { shownMarks } from "./shown.ts";
 import { MAX_CHECKED_CLAIMS, SOURCE_CHECK_LIMIT_MS } from "./limits.ts";
 
 const LOANS = `---
@@ -407,6 +409,48 @@ describe("checkAnswerSources", () => {
       const { result, calls } = await run(over, FIRST, SECOND);
       expect(result).toMatchObject({ status: "left_out", reason: "no_wiki_text", model: "set-model", claimsVersion: 1 });
       expect(calls).toHaveLength(0);
+    });
+  });
+
+  describe("the same words in several places of a page", () => {
+    /** The places of the pieces that hold `words`, in the page's order. */
+    async function places(name: string, page: string, words: string) {
+      await writeFile(path.join(library, `concepts/${name}.md`), page);
+      __resetWikiCacheForTest();
+      const { pieces } = cutPage(stripFrontmatter(page));
+      const at = pieces.flatMap((p, i) => (p.text.includes(words) ? [`1-${i + 1}`] : []));
+      const answer = `See ${link(name)} for this.\n\n${at.map((_, i) => `- Claim number ${i + 1} is here.`).join("\n")}`;
+      const { result } = await run(
+        { answer, toolCalls: [{ name: "library_read", output: page }] },
+        at.map((a, i) => ({ c: i + 1, at: a, fit: "same" })),
+        at.map((_, i) => ({ n: i + 1, not: [] })),
+      );
+      const claims = claimsIn(result);
+      expect(claims.map((c) => c.mark)).toEqual(at.map(() => "full"));
+      return { nth: claims.map((c) => c.place!.nth ?? 0), chapter: claims.map((c) => c.place!.chapter ?? ""), numbers: shownMarks(claims).map((m) => m.no), first: claims[0]!.place! };
+    }
+
+    test("two chapters with the same subheading: each place says which it is, and its chapter", async () => {
+      const got = await places("Halls", "# Halls\n\n## Small\n\n### Price\n\nIt costs **40** kr.\n\n## Large\n\n### Price\n\n- It costs 40 kr.\n- It costs 40 kr.\n\n### Use\n\nIt costs 40 kr.\n", "It costs");
+      expect(got).toMatchObject({ nth: [0, 1, 2, 0], chapter: ["Small", "Large", "Large", ""], numbers: [1, 2, 3, 4] });
+      expect("nth" in got.first).toBe(false);
+    });
+    test("equal rows, and a cell that says the same as a line", async () => {
+      const table = "| Hall | Price |\n|---|---|\n| Red | Free. |\n| Red | Free. |\n| Blue | Free. |\n";
+      expect(await places("Rows", `## Price\n\n${table}\n## Price\n\n${table}`, "Red")).toMatchObject({ nth: [0, 1, 2, 3], numbers: [1, 2, 3, 4] });
+      expect((await places("Cells", `## Price\n\n| Hall | Price |\n|---|---|\n| Red | Free. |\n\nFree.\n`, "Free.")).nth).toEqual([0, 1]);
+    });
+    test("a sentence that also stands inside an earlier line counts that one", async () => {
+      expect((await places("Lines", "## Price\n\nAsk first. It is free. It is free.\n\nIt is freezing.\n\nIt is free.\n", "It is free.")).nth).toEqual([0, 2]);
+      expect((await places("Parts", "## Price\n\nFor us, it is free.\n\nit is free.\n", "it is free.")).nth).toEqual([0, 0]);
+    });
+    test("the title's own part counts with a later section of that name", async () => {
+      const page = (title: string) => `---\ntitle: ${title}\n---\nIt is free.\n\n## Barns\n\nIt is free.\n`;
+      expect(await places("Barns", page("Barns"), "It is free.")).toMatchObject({ nth: [0, 1], chapter: ["", ""] });
+      expect((await places("Barns2", page("Red barns"), "It is free.")).nth).toEqual([0, 0]);
+    });
+    test("a chapter that only says the page's title again is left out", async () => {
+      expect((await places("Sheds", "---\ntitle: Sheds\n---\n# Sheds\n\n## Price\n\nIt is free.\n\n## Price\n\nIt is free.\n", "It is free.")).chapter).toEqual(["", ""]);
     });
   });
 

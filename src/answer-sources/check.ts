@@ -23,6 +23,8 @@ import { MAX_CHECKED_CLAIMS, SOURCE_CHECK_LIMIT_MS } from "./limits.ts";
 import { wordsAndText, type TextAround } from "./nearby.ts";
 import { cutPage, fetchedPieces, onlyGaveError, returnedText, type CutPage, type FetchedPiece, type TableCells } from "./pieces.ts";
 import { PLACES_SYSTEM, WORDS_SYSTEM, placesPrompt, wordsPrompt } from "./prompts.ts";
+import type { WhichPlace } from "./same-words.ts";
+import { whichPlace } from "./which-place.ts";
 
 const log = getLog("answer-sources");
 
@@ -48,7 +50,7 @@ export interface AnswerSourcesInput {
  *  says something else. `none`: no place. `opens`: the claim only opens a list. */
 export type ClaimMark = "full" | "half" | "red" | "none" | "opens" | "unchecked";
 
-export interface ClaimPlace {
+export interface ClaimPlace extends WhichPlace {
   wiki: string;
   relPath: string;
   title: string;
@@ -305,6 +307,7 @@ async function check(input: AnswerSourcesInput, deadline: number, setModel: (mod
           heading: piece.piece.heading,
           sentence: piece.piece.text,
           ...(piece.piece.row ? { row: piece.piece.row } : {}),
+          ...whichPlace(page.cut, piece.piece, page.title),
           missing,
           around,
         },
