@@ -7,6 +7,7 @@ import type { Config } from "../config.ts";
 import type { ToolCall } from "../types.ts";
 import { runTrackedExtraction } from "../ai/extraction-tracker.ts";
 import { checkAnswerSources, type AnswerSourcesResult } from "../answer-sources/check.ts";
+import { SOURCE_CHECK_LIMIT_MS } from "../answer-sources/limits.ts";
 import { shownClaims, shownMarks, type ShownClaim, type ShownMark } from "../answer-sources/shown.ts";
 import { insertAnswerSourceCheck } from "../db/answer-source-checks.ts";
 import { CLAIMS_VERSION } from "../format/claims.ts";
@@ -50,10 +51,11 @@ export interface CheckedTurn {
   toolCalls: readonly Pick<ToolCall, "name" | "output">[];
 }
 
-type Outcome = AnswerSourcesResult | (Pick<AnswerSourcesResult, "model" | "ms" | "claimsVersion"> & { status: "failed"; reason: "queue" });
+type Outcome = AnswerSourcesResult | (Pick<AnswerSourcesResult, "model" | "ms" | "claimsVersion"> & { status: "failed"; reason: "queue" | "time_up" });
 
 /** Returns at once; the check runs in the background queue. */
 export function startSourceCheck(turn: CheckedTurn): void {
+  const answeredAt = performance.now();
   const { hook, config, userId, messageId } = turn;
   const setting = hook.bot.answerSources;
   if (!setting) return;
@@ -92,8 +94,14 @@ export function startSourceCheck(turn: CheckedTurn): void {
     tell({ state: outcome.status === "failed" ? "failed" : "left-out", reason: outcome.reason });
   };
 
+  const notMade = (reason: "queue" | "time_up"): Outcome =>
+    ({ status: "failed", reason, model: bot.model ?? config.claudeModel, ms: 0, claimsVersion: CLAIMS_VERSION });
+
   tell({ state: "running" });
   const taken = runTrackedExtraction(async () => {
+    // The page counts from the answer, so the wait for a place is part of the time.
+    const limitMs = SOURCE_CHECK_LIMIT_MS - (performance.now() - answeredAt);
+    if (limitMs <= 0) return finish(notMade("time_up"));
     const tracer = new Tracer("source_check", { botName: bot.name, userId, ...turn.trace });
     const outcome = await checkAnswerSources({
       config,
@@ -104,6 +112,7 @@ export function startSourceCheck(turn: CheckedTurn): void {
       earlier: turn.earlier?.text ?? null,
       answer: plainSums(turn.answer),
       toolCalls: turn.toolCalls,
+      limitMs,
     });
     await finish(outcome);
     tracer.finish(outcome.status === "failed" ? "error" : "ok", {
@@ -112,6 +121,6 @@ export function startSourceCheck(turn: CheckedTurn): void {
     });
   });
   if (!taken) {
-    void finish({ status: "failed", reason: "queue", model: bot.model ?? config.claudeModel, ms: 0, claimsVersion: CLAIMS_VERSION });
+    void finish(notMade("queue"));
   }
 }

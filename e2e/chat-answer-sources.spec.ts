@@ -1,6 +1,7 @@
 /**
  * The marks behind an answer's claims, in a browser: they come after the
- * answer and move no line of it, at a wide and a narrow window; a reload in the
+ * answer and move no line of it, at a wide and a narrow window; the room for a
+ * mark stays on the line of its claim's last word; a reload in the
  * middle of the check and after it shows the same; a copied answer has no marks
  * in it. And the admins' page over the checks. Layout and copying are what a
  * unit test cannot see.
@@ -19,14 +20,47 @@ import postgres from "postgres";
 import { e2eEnv } from "./e2e-env.ts";
 import { assertPortFree, waitForOwnServer } from "./own-server.ts";
 import { e2ePort } from "./ports.ts";
-import { startSourceModel, type SourceModel } from "../src/test/fake-source-model.ts";
-import { LIBRARY, LIBRARY_TOOL, LOANS, ROOMS, writeLibrary } from "../src/test/library-wiki.ts";
+import { startSourceModel, type AnswerRule, type SourceModel } from "../src/test/fake-source-model.ts";
+import { LIBRARY, LIBRARY_TOOL, LOANS, pageLink, ROOMS, writeLibrary } from "../src/test/library-wiki.ts";
 import { TEST_DATABASE_URL as TEST_DB } from "../src/test/test-db-url.ts";
 
 const PORT = e2ePort("chat-answer-sources");
 const BASE = `http://127.0.0.1:${PORT}`;
 const BOT = "e2esources";
 const USER = "e2e-sources";
+
+/** More claims than a check reads, so its line is the long one. They end in every way a claim can. */
+const RULES: AnswerRule = {
+  question: "What are all the rules?",
+  read: ["concepts/Loans.md"],
+  answer: `Bring your card with you when you come to the library
+
+The desk is open until eight in the evening on weekdays.
+
+Please bring everything back before you go on a holiday!
+
+A child gets a card when a parent signs (a guardian counts as one)
+
+A wet or a torn book is a thing that you **must tell us about**
+
+The machine by the door knows a loan by the word \`renew-my-loan\`
+
+All of it stands on the page about ${pageLink("Loans")}
+
+- Claim one about seats: you may sit there all day.
+- Claim two about sound: talk only in the hall.
+- Claim three about food: eat it in the café!
+
+> A quiet room is kept for those who read for an exam.
+
+1. Ask one of us for a key to the room
+2. Hand in the key before you leave the house.
+
+The lift goes to all the floors but the one at the top.
+
+The map of the house hangs on the wall by the stairs.`,
+  claims: [{ claim: "", piece: "three weeks", fit: "same" }],
+};
 
 let muninn: ChildProcess | undefined;
 let model: SourceModel | undefined;
@@ -44,7 +78,7 @@ test.beforeAll(async () => {
   const { wiki, bots, botDir } = writeLibrary(root, BOT);
   await assertPortFree(e2ePort("chat-answer-sources/fake"));
   model = await startSourceModel(e2ePort("chat-answer-sources/fake"));
-  model.rules = [LOANS, ROOMS];
+  model.rules = [LOANS, ROOMS, RULES];
   writeFileSync(path.join(botDir, "config.json"), JSON.stringify({ connector: "openai-compat", model: "m", baseUrl: model.baseUrl, answerSources: { tools: [LIBRARY_TOOL] } }));
 
   sql = postgres(TEST_DB, { max: 2 });
@@ -117,28 +151,111 @@ const note = (page: Page) => page.locator(".msg-source-note").last();
 const LOANS_SIGNS = ["", "1", "1", "2", "!", "?", "3"];
 const noSidewaysScroll = (page: Page, box = "html") => expect(page.locator(box).evaluate((el) => el.scrollWidth - el.clientWidth)).resolves.toBeLessThanOrEqual(0);
 
-for (const width of [1440, 390]) {
-  test(`the marks move nothing, at ${width} px`, async ({ page }) => {
+/** Where everything stands once the turn has drawn its last: what it used, and the model's name. */
+async function settled(page: Page): Promise<number[]> {
+  let before: number[] = [];
+  await expect.poll(async () => {
+    const [was, now] = [before, await places(page)];
+    before = now;
+    return now.join() === was.join();
+  }, { intervals: [300] }).toBe(true);
+  expect(before.length).toBeGreaterThan(40);
+  return before;
+}
+
+for (const [width, rule] of [[1440, LOANS], [390, LOANS], [1440, RULES], [1024, RULES], [960, RULES], [390, RULES]] as const) {
+  test(`the marks move nothing, at ${width} px, for «${rule.question}»`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     const release = holdCheck();
-    await open(page, await newThread(`still ${width}`));
-    await ask(page, LOANS.question);
+    await open(page, await newThread(`still ${width} ${rule === LOANS}`));
+    await ask(page, rule.question);
     await expect(note(page)).toHaveAttribute("data-state", "running");
-    // The turn itself still draws a little after its answer: what it used, and the model's name.
-    let before: number[] = [];
-    await expect.poll(async () => {
-      const [was, now] = [before, await places(page)];
-      before = now;
-      return now.join() === was.join();
-    }, { intervals: [300] }).toBe(true);
-    expect(before.length).toBeGreaterThan(40);
+    const before = await settled(page);
     release();
     await expect(note(page)).toHaveAttribute("data-state", "done");
-    expect(await signs(page)).toEqual(LOANS_SIGNS);
+    if (rule === LOANS) expect(await signs(page)).toEqual(LOANS_SIGNS);
+    else await expect(note(page)).toHaveText("Checked against the wiki. Sentences without a mark are not checked.");
     expect(await places(page)).toEqual(before);
     await noSidewaysScroll(page, "#chatMessages");
   });
 }
+
+test("the marks of an earlier answer that come last move nothing", async ({ page }) => {
+  await page.setViewportSize({ width: 960, height: 900 });
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  let first = true;
+  model!.gate = (r) => {
+    if (r.kind !== "places" || !first) return;
+    first = false;
+    return held;
+  };
+  await open(page, await newThread("two"));
+  await ask(page, RULES.question);
+  await expect(note(page)).toHaveAttribute("data-state", "running");
+  await ask(page, ROOMS.question);
+  const notes = page.locator(".msg-source-note");
+  await expect(notes).toHaveCount(2);
+  await expect(notes.nth(1)).toHaveAttribute("data-state", "done");
+  await expect(notes.nth(0)).toHaveAttribute("data-state", "running");
+  const before = await settled(page);
+  release();
+  await expect(notes.nth(0)).toHaveAttribute("data-state", "done");
+  expect(await places(page)).toEqual(before);
+});
+
+test("the room for a mark stays on the line of its claim's last word at every width, empty and drawn", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const release = holdCheck();
+  await open(page, await newThread("rooms"));
+  await ask(page, RULES.question);
+  await expect(note(page)).toHaveAttribute("data-state", "running");
+  await settled(page);
+  // Per width: the answer's height, its height with no rooms and each last word 25 px longer, and the rooms on another line.
+  const sweep = () => page.locator(".msg-bot .msg-body").evaluate((body: HTMLElement) => {
+    const longer = body.cloneNode(true) as HTMLElement;
+    const lastText = (slot: Element) => {
+      const walk = document.createTreeWalker(slot.closest(".msg-body")!, NodeFilter.SHOW_TEXT);
+      let last: Text | null = null;
+      while (walk.nextNode() && walk.currentNode.compareDocumentPosition(slot) & Node.DOCUMENT_POSITION_FOLLOWING) last = walk.currentNode as Text;
+      return last!;
+    };
+    for (const slot of longer.querySelectorAll(".src-slot")) {
+      const text = lastText(slot);
+      const word = document.createElement("span");
+      word.style.cssText = "white-space: nowrap; padding-right: 25px";
+      const range = document.createRange();
+      range.setStart(text, text.data.trimEnd().search(/\S+$/));
+      range.setEnd(text, text.data.trimEnd().length);
+      range.surroundContents(word);
+      slot.remove();
+    }
+    body.after(longer);
+    const out: { width: number; height: number; longer: number; away: number[] }[] = [];
+    for (let width = 300; width <= 700; width += 5) {
+      for (const el of [body, longer]) Object.assign(el.style, { width: `${width}px`, flex: "none" });
+      const away = [...body.querySelectorAll(".src-slot")].flatMap((slot, i) => {
+        const range = document.createRange();
+        const text = lastText(slot);
+        range.setStart(text, text.data.trimEnd().length - 1);
+        range.setEnd(text, text.data.trimEnd().length);
+        const [a, b] = [range.getBoundingClientRect(), slot.getBoundingClientRect()];
+        return Math.abs((a.top + a.bottom) / 2 - (b.top + b.bottom) / 2) < 8 && b.left >= a.right - 1 && b.width === 20 ? [] : [i];
+      });
+      out.push({ width, height: body.offsetHeight, longer: longer.offsetHeight, away });
+    }
+    longer.remove();
+    body.removeAttribute("style");
+    return out;
+  });
+  const empty = await sweep();
+  expect(empty).toHaveLength(81);
+  expect(empty.filter((w) => w.away.length || w.height !== w.longer)).toEqual([]);
+  release();
+  await expect(note(page)).toHaveAttribute("data-state", "done");
+  expect((await signs(page)).filter(Boolean)).toHaveLength(13);
+  expect(await sweep()).toEqual(empty);
+});
 
 test("a reload during the check and after it shows the same marks, and a copied answer has none", async ({ page }) => {
   const release = holdCheck();

@@ -5,14 +5,14 @@ const THREADS_NARROW = "(max-width: 799.98px)";
 
 /** The mark in the answer, on a card and in the key: one look for one meaning. */
 export function sourceSignStyles(): string {
-  const both = (kind: string) => `:is(.src-slot, .src-sign).src-${kind}`;
+  const both = (kind: string) => `.src-sign.src-${kind}, .src-slot.src-${kind}::after`;
   return `
     .src-sign {
       display: inline-flex; flex: none; align-items: center; justify-content: center; box-sizing: border-box;
       min-width: 20px; height: 18px; border: 1px solid transparent; border-radius: 9px;
       font: 600 11px/1 -apple-system, BlinkMacSystemFont, sans-serif;
     }
-    :is(.src-slot, .src-sign)[data-sign]::before { content: attr(data-sign); }
+    .src-sign[data-sign]::before { content: attr(data-sign); }
     ${both("full")} { background: var(--accent-hover, var(--accent)); border-color: var(--accent-hover, var(--accent)); color: var(--on-accent, #fff); }
     ${both("half")} {
       background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 34%, var(--bg-panel)) 50%, var(--bg-panel) 50%);
@@ -27,10 +27,11 @@ export function sourcePanelStyles(): string {
   return `
     /* The button lies over the sign, and a little outside it: 18 px is a small place to hit. */
     .src-slot > button {
-      position: absolute; inset: -4px; padding: 0; border: 0; border-radius: 12px;
+      position: absolute; left: -4px; top: calc(50% - 13px); width: 28px; height: 26px; z-index: 1;
+      padding: 0; border: 0; border-radius: 12px;
       background: none; cursor: pointer;
     }
-    .src-slot.is-on { box-shadow: 0 0 0 1px var(--bg-page), 0 0 0 3px var(--accent-light); }
+    .src-slot.is-on::after { box-shadow: 0 0 0 1px var(--bg-page), 0 0 0 3px var(--accent-light); }
     :is(.src-card, .src-over, .src-without) :is(button, a):focus-visible,
     .src-slot > button:focus-visible,
     .src-card:focus-visible, .src-without:focus-visible, .drawer-btn:focus-visible, .src-misfit:focus-visible {

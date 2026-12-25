@@ -22,7 +22,7 @@ import { createConnector } from "../db/connectors.ts";
 import { createThread, updateThreadConnector } from "../db/threads.ts";
 import { ensureUser } from "../db/users.ts";
 import { ANSWERS } from "../test/bot-answers.ts";
-import { BOT, bot, conversation, cutOff, openPage, openThread, plainThread, setupChatPage, until, USER, type Page } from "../test/chat-page.ts";
+import { BOT, bot, conversation, cutOff, openPage, openThread, plainThread, setupChatPage, sleep, until, USER, type Page } from "../test/chat-page.ts";
 import { startSourceModel, type ModelRequest, type SourceModel } from "../test/fake-source-model.ts";
 import { LIBRARY, LIBRARY_TOOL, LOANS, LOANS_MARKS, ROOMS, ROOMS_MARKS, writeLibrary } from "../test/library-wiki.ts";
 import { testTempDirSync } from "../test/temp-dir.ts";
@@ -58,8 +58,13 @@ beforeEach(() => {
   bot.answerSources = SETTING;
   events = [];
 });
+/** Ends what `hold` holds. */
+let letGo = () => {};
 // A check of one test must not write into the tables of the next.
-afterEach(() => waitForPendingExtractions(10_000));
+afterEach(() => {
+  letGo();
+  return waitForPendingExtractions(10_000);
+});
 afterAll(async () => {
   unsubscribe();
   await disconnectAll();
@@ -101,7 +106,7 @@ const read = async (threadId: string, query = ""): Promise<ReadRow[]> =>
 function hold(...kinds: ModelRequest["kind"][]): () => void {
   const { promise, resolve } = Promise.withResolvers<void>();
   model.gate = (r) => (kinds.includes(r.kind) ? promise : undefined);
-  return resolve;
+  return (letGo = resolve);
 }
 
 const LOANS_SIGNS = ["", "1", "1", "2", "!", "?", "3"];
@@ -326,16 +331,86 @@ test("a read taken while the check ran does not undo its end", async () => {
   expect(signs(page)).toEqual(LOANS_SIGNS);
 });
 
-test("the page stops waiting 120 seconds after the check began, and draws a result that comes later", async () => {
+test.each([
+  ["a little left: that is all it gets", 119_500, 1],
+  ["nothing left: the model is not asked", 120_000, 0],
+])("a check that waited for its turn, with %s", async (_what, waited, asked) => {
+  const thread = await plainThread();
+  const others = Promise.withResolvers<void>();
+  while (extractionTrackerStats().active < 4) runTrackedExtraction(() => others.promise);
+  hold("places");
+  await ask(LOANS.question, thread.id);
+  await until("the check waits", () => states().length === 1 && extractionTrackerStats().queued === 1);
+  const now = performance.now.bind(performance);
+  const clock = spyOn(performance, "now").mockImplementation(() => now() + waited);
+  try {
+    others.resolve();
+    await ended();
+    expect(await rows()).toMatchObject([{ state: "failed", reason: "time_up", claims: null }]);
+    expect(model.requests.filter((r) => r.kind !== "answer")).toHaveLength(asked);
+    // The admins' median leaves a check with 0 ms out.
+    if (!asked) expect((await rows())[0]!.ms).toBe(0);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+/** The states the first note goes through from now on, and how often its text is written. */
+function watchNote(page: Page): { states: () => string[]; writes: () => number } {
+  const note = page.$(".msg-source-note")!;
+  const seen: MutationRecord[] = [];
+  const { MutationObserver } = note.ownerDocument.defaultView as unknown as typeof globalThis;
+  new MutationObserver((records) => void seen.push(...records)).observe(note, { attributes: true, attributeOldValue: true, childList: true, characterData: true, subtree: true });
+  return {
+    states: () => seen.filter((r) => r.attributeName === "data-state").map((r) => r.oldValue!),
+    writes: () => seen.filter((r) => r.type !== "attributes").length,
+  };
+}
+
+test("the page stops waiting a little after the check's own limit, stays with that on later reads, and draws a result that comes later", async () => {
   const thread = await plainThread();
   const page = await openThread(thread.id);
   const release = hold("places");
+  let began = 0;
+  const off = chatState.subscribe((e) => void (e.type === "source_check" && e.state === "running" && (began = performance.now())));
   await ask(LOANS.question, thread.id);
   await shows(page, "running");
-  await shows(page, "failed"); // 1.2 s here
+  await shows(page, "failed");
+  off();
+  // The check may use 1200 ms of this clock, and its result has to get here too.
+  expect(performance.now() - began).toBeGreaterThanOrEqual(1230);
+
+  const note = watchNote(page);
+  for (const socket of [2, 3]) {
+    const landed = page.landed;
+    await cutOff(page, async () => {});
+    await page.reconnected(socket);
+    await until("the read has landed", () => page.landed > landed);
+    await sleep(30);
+  }
+  expect(notes(page)).toEqual(["failed"]);
+  expect(note.states()).not.toContain("running");
+  expect(note.writes()).toBe(0);
+
   release();
   await shows(page, "done");
   expect(signs(page)).toEqual(LOANS_SIGNS);
+});
+
+test("a page opened when the check's time is over says so at once", async () => {
+  const thread = await plainThread();
+  hold("places");
+  await ask(LOANS.question, thread.id);
+  await until("the check runs", () => states().length === 1);
+  const since = spyOn(chatState, "sourceCheckSince").mockImplementation(() => Date.now() - 130_000);
+  try {
+    const page = await openThread(thread.id);
+    expect(notes(page)).toEqual(["failed"]);
+    // A note gets the role only while it says «running».
+    expect(page.$(".msg-source-note")!.getAttribute("role")).toBeNull();
+  } finally {
+    since.mockRestore();
+  }
 });
 
 test("the answer is deleted while it is checked: nothing is stored, and a stored check goes with its answer", async () => {

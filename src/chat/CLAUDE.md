@@ -63,7 +63,7 @@ For a bot with `answerSources` (`src/bots/CLAUDE.md`), in a `web` conversation:
 
 - **The slots.** `formatAnswerHtml(text, { sourceSlots: true })` puts an empty `<span class="src-slot">` at the end of each claim, in the order of `answerClaims(text)`: slot n is claim n. Without the option the HTML is byte for byte what it was. Only a stored answer gets them, never a failure text or a `raw=true` read.
 - **The state.** `answer_source_checks` holds what a check found; `chatState` holds which checks run now, so a restart in the middle of one leaves "not checked". Live it comes as `source_check` events, on a read as `sourceCheck` on the message (`src/answer-sources/shown.ts`). The two can cross in either order, so the page keeps the newest per message (`noteSourceCheck`) and draws from that when the bubble comes.
-- **The page.** `views/components/source-checks.ts` fills the slots and writes the one line under the answer. The signs are drawn by CSS, and the button over each has a name and no text, so a copied answer has no numbers in it. The slots have a fixed width from the start: nothing moves when the marks land.
+- **The page.** `views/components/source-checks.ts` fills the slots and writes the one line under the answer. The signs are drawn by CSS, and the button over each has a name and no text, so a copied answer has no numbers in it. Nothing moves when the marks land: a slot has its width from the start and cannot leave its claim's last word (a word joiner, no box of its own), and the line has room for its longest text. The page gives up 5 seconds after the check's own limit; both count from when the answer came.
 - **A bot without the setting** makes no query, sends no event and gets no slots.
 
 ### The source panel

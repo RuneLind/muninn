@@ -99,7 +99,7 @@ export interface SourceCheckReport {
   outcomes: { state: StoredCheckState; reason: string | null; count: number }[];
   /** Answers with more claims than a check reads. */
   longAnswers: number;
-  /** Over the checks that asked a model; null when none did. */
+  /** Over the checks that asked a model; null when none did. One whose turn never came, or came too late, has 0 ms. */
   medianMs: number | null;
   slowestMs: number | null;
   marks: Record<string, number>;
@@ -120,8 +120,8 @@ export async function getSourceCheckReport(days: number, maxClaims: number): Pro
     sql`
       SELECT count(*) FILTER (WHERE jsonb_array_length(claims) > ${maxClaims})::int AS long,
         count(*) FILTER (WHERE claims @> '[{"mark": "red"}]')::int AS with_red,
-        percentile_cont(0.5) WITHIN GROUP (ORDER BY ms) FILTER (WHERE state <> 'left_out' AND reason IS DISTINCT FROM 'queue') AS median,
-        max(ms) FILTER (WHERE state <> 'left_out' AND reason IS DISTINCT FROM 'queue') AS slowest
+        percentile_cont(0.5) WITHIN GROUP (ORDER BY ms) FILTER (WHERE state <> 'left_out' AND ms > 0) AS median,
+        max(ms) FILTER (WHERE state <> 'left_out' AND ms > 0) AS slowest
       FROM answer_source_checks c WHERE ${since}`,
     sql`SELECT e->>'mark' AS mark, count(*)::int AS count FROM answer_source_checks c, jsonb_array_elements(c.claims) e WHERE ${since} GROUP BY 1`,
     sql`
