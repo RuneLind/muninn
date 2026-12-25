@@ -5,16 +5,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { testTempDirSync } from "../test/temp-dir.ts";
 import { discoverAllBots } from "./config.ts";
+import { openNoteTopics, shownLine } from "../wiki/open-notes.ts";
 import { startPageFor, startPagesOf } from "./start-page-lookup.ts";
-import { parseStartPage, type StartPageConfig } from "./start-page.ts";
+import { parseStartPage as parse, type StartPageConfig } from "./start-page.ts";
 
 const GOOD = { wiki: "library", folders: ["concepts"], heading: "What do you want to know?" };
+
+const parseStartPage = (raw: unknown) => parse(raw, shownLine);
 
 describe("parseStartPage", () => {
   test("the smallest block, and a full one tidied", () => {
     expect(parseStartPage(GOOD)).toEqual({ startPage: { ...GOOD, examples: [] }, problems: [], unknown: [] });
-    const full = { ...GOOD, folders: ["concepts/", "./entities", "concepts"], note: " No names ", examples: ["Due date?", " Late fee? "] };
-    expect(parseStartPage(full).startPage).toEqual({ ...GOOD, folders: ["concepts", "entities"], note: "No names", examples: ["Due date?", "Late fee?"] });
+    const full = { ...GOOD, folders: ["concepts/", "./entities", "concepts"], note: " No names ", openNote: " Not settled ", examples: ["Due date?", " Late fee? "] };
+    expect(parseStartPage(full).startPage).toEqual({ ...GOOD, folders: ["concepts", "entities"], note: "No names", openNote: "Not settled", examples: ["Due date?", "Late fee?"] });
   });
 
   test.each([
@@ -22,12 +25,26 @@ describe("parseStartPage", () => {
     ["folders", "concepts"], ["folders", []], ["folders", ["../other"]], ["folders", ["/etc"]], ["folders", ["."]], ["folders", [1]],
     ["heading", undefined], ["heading", ["x"]],
     ["note", 1], ["note", null],
+    ["openNote", ""], ["openNote", ["Not settled"]],
     ["examples", ["a", "b", "c", "d", "e"]], ["examples", "a"], ["examples", ["x".repeat(301)]], ["examples", [""]],
   ])("a wrong %s (%j) refuses the block and is named", (field, value) => {
     const { startPage, problems } = parseStartPage({ ...GOOD, [field]: value });
     expect(startPage).toBeUndefined();
     expect(problems).toHaveLength(1);
     expect(problems[0]).toStartWith(`"startPage.${field}" must `);
+  });
+
+  test.each([
+    ["one letter", "a"], ["two", "ab"], ["two, one an emoji", "🙂a"], ["over 100", "x".repeat(101)], ["no word", "..."], ["5,000 characters", "not settled ".repeat(400)],
+    ["bold", "**Not settled**"], ["code", "`Not settled`"], ["struck out", "~~Not settled~~"], ["a link", "[Not settled](#a)"], ["a wikilink", "[[Not settled]]"],
+    ["a heading", "# Not settled"], ["a bullet", "- Not settled"],
+  ])("openNote takes plain words only, 3 to 100 characters: %s is refused", (_what, openNote) => {
+    expect(parseStartPage({ ...GOOD, openNote })).toEqual({ problems: ['"startPage.openNote" must be plain words, 3 to 100 characters'], unknown: [] });
+  });
+
+  test.each([["abc", "abc"], ["x".repeat(100), "x".repeat(100)], ["🙂ab", "🙂ab"], [`🙂${"x".repeat(99)}`, `🙂${"x".repeat(99)}`], ["2026", "2026"], ["Ikke avklart — spør (fag)?", "Ikke avklart — spør (fag)?"], ["R&D: price < 3", "R&D: price < 3"], [" Not  settled\n", "Not settled"], ["Pa\u030a vent", "På vent"]])("openNote %j is taken as %j, and finds its notes", (openNote, kept) => {
+    expect(parseStartPage({ ...GOOD, openNote })).toMatchObject({ startPage: { openNote: kept }, problems: [] });
+    expect(openNoteTopics(`> [!note] Rye\n> ${openNote.trim()}`, kept)).toEqual(["Rye"]);
   });
 
   test.each([[null], [true], ["library"], [[GOOD]]])("%j is no block", (raw) => {
@@ -89,6 +106,8 @@ describe("the bots' blocks", () => {
     process.env.MUNINN_BOTS_DIR = root;
     write(root, "ola", { ...GOOD, folders: "concepts" });
     expect(discoverAllBots().map((b) => [b.name, b.model, b.startPage])).toEqual([["ola", "kept", undefined]]);
+    expect(startPageFor("library")).toBeUndefined();
+    write(root, "ola", { ...GOOD, openNote: "**Not settled**" });
     expect(startPageFor("library")).toBeUndefined();
     write(root, "ola", GOOD);
     expect(startPageFor("Library")).toEqual({ bot: "ola", page: { ...GOOD, examples: [] } });

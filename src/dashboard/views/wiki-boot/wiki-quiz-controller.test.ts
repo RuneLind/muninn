@@ -138,7 +138,10 @@ afterAll(() => {
   }
 });
 
+/** The wiki's first page has the side panel, which links to «Oversikt» and can open the quiz before the page list. */
+const withPanel = () => void (g.__WIKI_START_SIDE__ = { openNote: null, quiz: true });
 beforeEach(() => {
+  g.__WIKI_START_SIDE__ = null;
   lensMod.resetRailLensForTest();
   ctl.resetQuizForTest();
   ctl.initQuiz(deps);
@@ -156,6 +159,8 @@ beforeEach(() => {
   localStorage.clear();
   document.body.innerHTML = '<div id="wikiList"></div><div id="articleWrap"></div><div id="connBody"></div>';
   ctl.setQuizListing(true);
+  // The address decides the tab: each test starts at the quiz's own.
+  history.replaceState({}, "", ctl.quizHref());
 });
 
 /** Show q1 and answer it. P7: a q1 with a saved verdict opens the quiz at the next question,
@@ -1628,6 +1633,24 @@ test("D14: opening the quiz enters the reader's focus mode; Esc leaves it, and n
   expect(layout.classList.contains("focus-mode")).toBe(true);
 });
 
+test("the first page ends the quiz's full page: the Focus button is up again, and the width is told of once", async () => {
+  const panes = await import("../components/wiki-pane-toggle.ts");
+  document.body.innerHTML = '<div class="wiki-layout"><button data-pane-toggle="focus" aria-pressed="false"></button><div id="wikiList"></div><div id="articleWrap"></div><div id="connBody"></div></div>';
+  panes.initPaneToggles();
+  const now = () => [document.querySelector(".wiki-layout")!.classList.contains("focus-mode"), document.querySelector("button")!.getAttribute("aria-pressed")];
+  groups = ["fag"];
+  await openQuiz();
+  expect(now()).toEqual([true, "true"]);
+  let resized = 0;
+  const count = () => void resized++;
+  window.addEventListener("resize", count);
+  panes.endViewFocusMode();
+  // Nothing left to end.
+  panes.endViewFocusMode();
+  window.removeEventListener("resize", count);
+  expect([...now(), resized]).toEqual([false, "false", 1]);
+});
+
 // Fix round 1 (#992 review).
 test("D14 fix 1: Neste in Øv onto a draft of a group opened by hand in Kontroll leaves that group open", async () => {
   groups = ["fag"];
@@ -1858,6 +1881,168 @@ test("P8: a group member's third tab fetches the overview once per entry, not pe
   expect(posts).toEqual([]);
 });
 
+test("the first page's link opens the overview, a reload does too, and another tab takes it out of the address", async () => {
+  withPanel();
+  groups = ["fag"];
+  const link = document.createElement("a");
+  link.setAttribute("data-quiz-open", "overview");
+  document.body.append(link);
+  click(link);
+  await settle();
+  expect(new URLSearchParams(location.search).get("quiz")).toBe("overview");
+  expect(location.search).toBe(ctl.quizOverviewHref().slice(ctl.quizOverviewHref().indexOf("?")));
+  expect(ctl.quizFromUrl(new URLSearchParams(location.search))).toBe(true);
+  expect(wrap().querySelector('[data-quiz-ov-state="ok"]')).not.toBeNull();
+  expect(overviewGets).toBe(1);
+  press('[data-quiz-mode="kontroll"]');
+  expect(new URLSearchParams(location.search).get("quiz")).toBe("1");
+  expect(wrap().querySelector("[data-quiz-ov-state]")).toBeNull();
+  // Drawn again, as when the page list arrives: Kontroll stays.
+  ctl.renderQuiz();
+  expect(wrap().querySelector("[data-quiz-ov-state]")).toBeNull();
+  // The quiz on screen, and the overview's address: what a reload or Back gives.
+  history.pushState({}, "", ctl.quizOverviewHref());
+  ctl.renderQuiz();
+  await settle();
+  expect(wrap().querySelector('[data-quiz-ov-state="ok"]')).not.toBeNull();
+  expect(overviewGets).toBe(2);
+  link.remove();
+  history.pushState({}, "", ctl.quizHref());
+});
+
+const quizParam = () => new URLSearchParams(location.search).get("quiz");
+/** Compared as a word: a failed assertion on an element prints the whole DOM. */
+const overviewShown = () => wrap().querySelector("[data-quiz-ov-state]")?.getAttribute("data-quiz-ov-state") ?? "no";
+
+test("the tab «Oversikt» puts itself in the address, with no new step for Back", async () => {
+  withPanel();
+  groups = ["fag"];
+  history.pushState({ at: 7 }, "", ctl.quizHref());
+  await openQuiz();
+  const steps = history.length;
+  press('[data-quiz-mode="oversikt"]');
+  expect([quizParam(), history.length, history.state]).toEqual(["overview", steps, { at: 7 }]);
+  press('[data-quiz-mode="ov"]');
+  expect([quizParam(), history.length, history.state]).toEqual(["1", steps, { at: 7 }]);
+});
+
+test("the tab leaves an address that is not the quiz's alone: Back is on its way to a page", async () => {
+  withPanel();
+  groups = ["fag"];
+  await openQuiz();
+  history.pushState({}, "", `/wiki?wiki=${WIKI}&relPath=concepts%2FOne.md`);
+  press('[data-quiz-mode="oversikt"]');
+  expect(new URLSearchParams(location.search).get("relPath")).toBe("concepts/One.md");
+  expect(quizParam()).toBeNull();
+});
+
+test("`?quiz=1` after the overview has been open shows another tab, on the quiz and from another view", async () => {
+  withPanel();
+  groups = ["fag"];
+  const view = await import("../components/wiki-pane-view.ts");
+  history.pushState({}, "", ctl.quizOverviewHref());
+  ctl.renderQuiz();
+  await settle();
+  expect(overviewShown()).toBe("ok");
+  // Back to the quiz's own address, the quiz on screen.
+  history.pushState({}, "", ctl.quizHref());
+  ctl.renderQuiz();
+  expect(overviewShown()).toBe("no");
+  // The overview, the first page, and then the «Quiz» link in the page list.
+  history.pushState({}, "", ctl.quizOverviewHref());
+  ctl.renderQuiz();
+  await settle();
+  view.enterView("start");
+  history.pushState({}, "", ctl.quizHref());
+  ctl.renderQuiz();
+  expect(overviewShown()).toBe("no");
+  expect(el('[data-quiz-mode="kontroll"]').getAttribute("aria-pressed")).toBe("true");
+  expect(overviewGets).toBe(2);
+});
+
+test("somebody in no group at the overview's address: the address says the tab they see", async () => {
+  withPanel();
+  history.pushState({}, "", ctl.quizOverviewHref());
+  await openQuiz();
+  expect(overviewShown()).toBe("no");
+  expect(quizParam()).toBe("1");
+});
+
+test("a wiki with no panel: no tab is in the address, «Oversikt» stands when the reader comes back, and the first list starts the quiz anew", async () => {
+  groups = ["fag"];
+  history.pushState({}, "", ctl.quizHref().replace("quiz=1", "quiz=overview"));
+  await openQuiz();
+  expect(overviewShown()).toBe("no");
+  press('[data-quiz-mode="oversikt"]');
+  await settle();
+  expect([quizParam(), overviewShown()]).toEqual(["overview", "ok"]);
+  press('[data-quiz-mode="kontroll"]');
+  history.pushState({}, "", ctl.quizHref());
+  press('[data-quiz-mode="oversikt"]');
+  (await import("../components/wiki-pane-view.ts")).enterView("start");
+  ctl.renderQuiz();
+  await settle();
+  expect([quizParam(), overviewShown()]).toEqual(["1", "ok"]);
+  ctl.resetQuizForTest();
+  await openQuiz();
+  const at = () => el("[data-quiz-key]").getAttribute("data-quiz-key");
+  press('[data-quiz-step="1"]');
+  expect(at()).toBe(keyOf(QS[1]!));
+  ctl.setQuizListing(true);
+  ctl.renderQuiz();
+  await settle();
+  expect(at()).toBe(keyOf(QS[0]!));
+});
+
+test("the first list comes under the open quiz: only the names of listed pages change, into the links the quiz draws", async () => {
+  await openQuiz();
+  // Each place that names a page: a question's sources, and Øv's pages to read.
+  const links = () => wrap().querySelectorAll("a[data-relpath]").length;
+  const check = () => {
+    const page = wrap().firstElementChild as HTMLElement;
+    const text = page.textContent;
+    pageHref = () => null;
+    expect([ctl.keepQuiz(), links()]).toEqual([true, 0]);
+    pageHref = (rel) => `/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(rel)}`;
+    expect(ctl.keepQuiz()).toBe(true);
+    expect([links() > 0, wrap().firstElementChild === page, page.textContent === text]).toEqual([true, true, true]);
+    const kept = wrap().innerHTML;
+    ctl.renderQuiz();
+    expect(wrap().innerHTML === kept).toBe(true);
+    pageHref = () => null;
+    ctl.renderQuiz();
+  };
+  for (let i = 0; i < QS.length; i++) {
+    const wrong = QS[i]!.options.findIndex((o) => !o.right);
+    click(el(`[data-quiz-pick="${wrong}"]`));
+    if (i === 0) check();
+    click(el('[data-quiz-step="1"]'));
+  }
+  expect(el("[data-quiz-summary]").getAttribute("data-quiz-summary")).toBe("ov");
+  check();
+  (await import("../components/wiki-pane-view.ts")).enterView("start");
+  expect(ctl.keepQuiz()).toBe(false);
+});
+
+test("the quiz opened before the first page list: the list that comes keeps what was answered and is being saved", async () => {
+  withPanel();
+  groups = ["fag"];
+  ctl.resetQuizForTest();
+  let release!: () => void;
+  postReply = () => new Promise((r) => (release = () => r({ status: 200, body: { id: "x", revision: 1 } })));
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  press('[data-quiz-verdict="stemmer"]');
+  await settle();
+  expect(posts).toHaveLength(1);
+  ctl.setQuizListing(true);
+  ctl.renderQuiz();
+  release();
+  await settle();
+  expect(el("[data-quiz-key]").getAttribute("data-quiz-key")).toBe(keyOf(QS[0]!));
+  expect(wrap().querySelector('[data-quiz-verdict="stemmer"]')?.getAttribute("aria-pressed")).toBe("true");
+});
+
 test("P8: a KPI filters the table and keeps focus; pressed again it clears", async () => {
   groups = ["fag"];
   await openQuiz();
@@ -1873,6 +2058,7 @@ test("P8: a KPI filters the table and keeps focus; pressed again it clears", asy
 });
 
 test("P8: a row opens its comments; «Åpne spørsmålet» goes to that question, the list unfiltered", async () => {
+  withPanel();
   groups = ["fag"];
   await openQuiz();
   click(el('.wiki-quiz-filters [data-quiz-filter="todo"]'));
@@ -1881,7 +2067,9 @@ test("P8: a row opens its comments; «Åpne spørsmålet» goes to that question
   press('[data-quiz-ov-toggle="bank/demo.md#q2"]');
   expect(el('[data-quiz-ov-detail="bank/demo.md#q2"]').textContent).toContain("«Not so»");
   expect(focused()).toBe("BUTTON class=t data-quiz-ov-toggle=bank/demo.md#q2");
+  expect(quizParam()).toBe("overview");
   click(el('[data-quiz-ov-detail="bank/demo.md#q2"] [data-quiz-open-q]'));
+  expect([quizParam(), overviewShown()]).toEqual(["1", "no"]);
   expect(el('[data-quiz-mode="kontroll"]').getAttribute("aria-pressed")).toBe("true");
   expect(el("[data-quiz-key]").getAttribute("data-quiz-key")).toBe(keyOf(QS[1]!));
   expect(el('[data-quiz-filter="alle"]').getAttribute("aria-pressed")).toBe("true");
@@ -1920,6 +2108,7 @@ test("P8: a reply for the wiki left behind never lands in the new one", async ()
   click(el('[data-quiz-mode="oversikt"]'));
   wikiName = "other";
   ctl.setQuizListing(true);
+  history.replaceState({}, "", ctl.quizHref());
   overviewReply = () => ({ status: 200, body: { ...overviewBody(), questions: [] } });
   await openQuiz();
   release();
@@ -1987,7 +2176,7 @@ test("P8 fix round 1 batch 3, finding 7: coming back to the quiz on Oversikt fet
   click(el('[data-quiz-mode="oversikt"]'));
   await settle();
   expect(overviewGets).toBe(1);
-  // Another view takes the pane (a page), then the rail's «Quiz» link opens the quiz again.
+  // Another view takes the pane (a page), then Back: the address still says the overview.
   (await import("../components/wiki-pane-view.ts")).enterView("page");
   ctl.renderQuiz();
   await settle();

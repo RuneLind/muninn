@@ -681,7 +681,7 @@ let currentShapes = false;
 /** Components that only wrap a section of the page: a table or list in one is
  *  still the page's own, so the reader shapes reach it. Every other component
  *  draws its own table or list, or is a card whose body stays as written. */
-const SHAPE_TRANSPARENT: ReadonlySet<ComponentName> = new Set<ComponentName>(["Fold", "More", "Historic", "ComparisonTable", "Figure"]);
+export const SHAPE_TRANSPARENT: ReadonlySet<ComponentName> = new Set<ComponentName>(["Fold", "More", "Historic", "ComparisonTable", "Figure"]);
 
 /** True when a table or list rendered now takes the reader shapes (number
  *  columns, verdict cells, the label grid): the reader's article render, outside any
@@ -1589,11 +1589,11 @@ function itemHtml(text: string): string {
  *  `- > - 5 …` and `- > * 5 …`, a bullet. */
 const MORE_THAN_RE = /^(?!\s*\*\s)(?:[\s≈*_~−]|-(?!\s)|\\?\$|[€£]|(?:ca\.?|circa|cirka|omtrent|about|approx\.?|kr\.?|NOK|USD|EUR|GBP))*\d/;
 
-/** A list item's text with its `> ` lines as quotes, by the page's own quote
- *  rule. `own` is false for a further paragraph, which has no marker line: on
- *  that line a `>` before a number is «more than», as in `- > 21 days`. */
-function itemWithQuotesHtml(text: string, own = true): string {
-  if (!text.includes(">")) return own ? itemHtml(text) : `<p>${itemHtml(text)}</p>`;
+/** A list item's text cut into its quotes (without their `>`) and the lines
+ *  between them, by the page's own quote rule. `own` is false for a further
+ *  paragraph, which has no marker line: on that line a `>` before a number is
+ *  «more than», as in `- > 21 days`. */
+export function itemQuoteParts(text: string, own = true): { quote: boolean; lines: string[] }[] {
   const parts: { quote: boolean; lines: string[] }[] = [];
   text.split("\n").forEach((line, i) => {
     const quoted = /^\s*>(?!=)\s?(.*)$/.exec(line);
@@ -1601,7 +1601,13 @@ function itemWithQuotesHtml(text: string, own = true): string {
     if (parts.at(-1)?.quote !== quote) parts.push({ quote, lines: [] });
     parts.at(-1)!.lines.push(quote ? quoted![1]! : line);
   });
-  return parts
+  return parts;
+}
+
+/** A list item's text with its `> ` lines as quotes ({@link itemQuoteParts}). */
+function itemWithQuotesHtml(text: string, own = true): string {
+  if (!text.includes(">")) return own ? itemHtml(text) : `<p>${itemHtml(text)}</p>`;
+  return itemQuoteParts(text, own)
     .map((p) => (p.quote ? webRenderer.blockquote(p.lines) : own ? itemHtml(p.lines.join("\n")) : `<p>${itemHtml(p.lines.join("\n"))}</p>`))
     .join("");
 }
