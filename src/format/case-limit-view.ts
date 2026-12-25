@@ -11,7 +11,7 @@
  * the picture stands still and its slider and button do not show (`cbl-js`).
  */
 
-import { CASE_STATUSES, caseKort, caseStatusLabel, type BoardCase, type CaseLabels, type CaseLimitViewRenderer } from "./case-board.ts";
+import { CASE_STATUSES, caseKort, caseStatusLabel, setApart, type BoardCase, type CaseLabels, type CaseLimitViewRenderer } from "./case-board.ts";
 import { CASE_GLYPH } from "./case-dots-view.ts";
 import { caseLimitRank, caseLimitState, caseLimitTicks, caseLimitX, readCaseLimit, stackMarks } from "./case-limit.ts";
 import { escapeHtml } from "./markdown-core.ts";
@@ -68,16 +68,18 @@ export const caseLimitViewHtml: CaseLimitViewRenderer = (board, labels, attrs, a
   if ("fault" in read) return { html: `<p class="cb-warning" ${READER_ONLY_ATTR}>${escapeHtml(`${L.rows}: ${read.fault[at.language]}`)}</p>`, drawn: false };
   const { config, limit, cases } = read;
   const e = escapeHtml;
-  const unit = read.unit ? ` ${read.unit}` : "";
-  // What an attribute says of the page's own texts: in words, or as printed where it keeps room for the printed text.
-  const saidUnit = at.words(unit);
-  const printedUnit = at.printed(unit);
-  const saidAxis = at.words(read.axis);
-  const said = (s: BoardCase["status"]) => at.words(caseStatusLabel(s, labels));
+  // The page's own texts, each set apart from what stands beside it: `printed` for the page, `said` in words for a name
+  // or a spoken text. `printedUnit` only keeps room, where the two signs would count as letters.
+  const printed = (raw: string) => setApart(e(raw), at.printed(raw));
+  const unit = read.unit ? ` ${printed(read.unit)}` : "";
+  const said = (raw: string) => setApart(at.words(raw));
+  const saidUnit = read.unit ? ` ${said(read.unit)}` : "";
+  const printedUnit = read.unit ? ` ${at.printed(read.unit)}` : "";
+  const saidAxis = said(read.axis);
+  const saidStatus = (s: BoardCase["status"]) => said(caseStatusLabel(s, labels));
   const items = cases.map(({ c, v }) => ({ v, status: c.status }));
   const now = caseLimitState(config, items, limit);
   const withoutUnit = (v: number) => caseLimitState(config, [], v).value;
-  const withUnit = (v: number) => `${withoutUnit(v)}${unit}`;
 
   const statuses = [...CASE_STATUSES, "unknown" as const].filter((s) => items.some((i) => i.status === s));
   const value = widest(config.stops.map(withoutUnit));
@@ -85,7 +87,7 @@ export const caseLimitViewHtml: CaseLimitViewRenderer = (board, labels, attrs, a
   // else a row of counts could break anew and move the picture under the pointer.
   const most = caseLimitState(config, items, config.hi).under.total.replace(/\d/g, "0");
   const side = (id: "under" | "over", [before, after]: [string, string]) =>
-    `<p class="cbl-side" data-cbl-side="${id}"><strong data-cbl-fit="${e(`${before}${value}${printedUnit}${after}: ${most}`)}"><span>${before}<span data-cbl-value>${now.value}</span>${e(unit)}${after}: <span data-cbl-total>${now[id].total}</span></span></strong> ` +
+    `<p class="cbl-side" data-cbl-side="${id}"><strong data-cbl-fit="${e(`${before}${value}${printedUnit}${after}: ${most}`)}"><span>${before}<span data-cbl-value>${now.value}</span>${unit}${after}: <span data-cbl-total>${now[id].total}</span></span></strong> ` +
     statuses
       .map((s, i) => {
         // The comma parts the counts for a screen reader and in copied text, where a margin says nothing.
@@ -93,8 +95,8 @@ export const caseLimitViewHtml: CaseLimitViewRenderer = (board, labels, attrs, a
         const label = caseStatusLabel(s, labels);
         const fit = widest([String(items.filter((i) => i.status === s).length)]);
         return (
-          `<span class="cbl-part" data-cbl-by="${s}" data-cbl-say="${e(said(s))}" data-cbl-fit="${fit} ${e(at.printed(label))}${comma.trim()}"><span class="cbl-key cb-dot-${s}" aria-hidden="true">${CASE_GLYPH[s]}</span>` +
-          `<span><span data-cbl-n>${now[id].by[s] ?? 0}</span> ${e(label)}${comma}</span></span>`
+          `<span class="cbl-part" data-cbl-by="${s}" data-cbl-say="${e(saidStatus(s))}" data-cbl-fit="${fit} ${e(at.printed(label))}${comma.trim()}"><span class="cbl-key cb-dot-${s}" aria-hidden="true">${CASE_GLYPH[s]}</span>` +
+          `<span><span data-cbl-n>${now[id].by[s] ?? 0}</span> ${printed(label)}${comma}</span></span>`
         );
       })
       .join("") +
@@ -104,12 +106,13 @@ export const caseLimitViewHtml: CaseLimitViewRenderer = (board, labels, attrs, a
   const [wide, narrow] = [stackMarks(xs, WIDE), stackMarks(xs, NARROW)];
   const marks = cases
     .map(({ c, v }, i) => {
-      const says = `${said(c.status)}, ${withoutUnit(v)}${saidUnit}`;
-      const kort = visibleText(caseKort(c));
+      const id = setApart(c.id);
+      const says = `${saidStatus(c.status)}, ${withoutUnit(v)}${saidUnit}`;
+      const kort = setApart(visibleText(caseKort(c)));
       const past = v > limit;
       return (
         `<button type="button" class="cb-dot cb-dot-${c.status} cbl-mark" tabindex="${i === 0 ? "0" : "-1"}" aria-pressed="false" ` +
-        `aria-label="${e(`${c.id}: ${says}${past ? `, ${L.past}` : ""}`)}" title="${e(`${c.id}: ${says}`)}" data-cbl-v="${v}"${past ? " data-cbl-past" : ""} data-cb-id="${e(c.id)}" data-cb-say="${e(`${c.id} — ${says}${kort ? `: ${kort}` : ""}`)}" ` +
+        `aria-label="${e(`${id}: ${says}${past ? `, ${L.past}` : ""}`)}" title="${e(`${id}: ${says}`)}" data-cbl-v="${v}"${past ? " data-cbl-past" : ""} data-cb-say="${e(`${id} — ${says}${kort ? `: ${kort}` : ""}`)}" ` +
         `style="--x:${xs[i]}%;--w:${wide.levels[i]};--n:${narrow.levels[i]};--z:${caseLimitRank(c)}"><span aria-hidden="true">${CASE_GLYPH[c.status]}</span></button>`
       );
     })
@@ -117,7 +120,7 @@ export const caseLimitViewHtml: CaseLimitViewRenderer = (board, labels, attrs, a
   const ticks = caseLimitTicks(config).map((v) => `<span style="--x:${caseLimitX(config, v)}">${withoutUnit(v)}</span>`).join("");
   const first = caseLimitX(config, config.lo + config.half);
   const last = caseLimitX(config, config.hi + config.half);
-  const ended = statuses.filter((s) => now.over.by[s]).map((s) => `${now.over.by[s]} ${said(s)}`);
+  const ended = statuses.filter((s) => now.over.by[s]).map((s) => `${now.over.by[s]} ${saidStatus(s)}`);
   const slider =
     `<input type="range" class="cbl-range" min="${config.lo}" max="${config.hi}" step="any" value="${limit}" autocomplete="off" ` +
     `aria-label="${e(`${L.slider}: ${saidAxis}`)}" aria-valuetext="${e(`${now.value}${saidUnit}. ${L.over.trim()}: ${[now.over.total, ...ended].join(", ")}`)}" style="--from:${first}%;--to:${last}%">`;
@@ -129,10 +132,10 @@ export const caseLimitViewHtml: CaseLimitViewRenderer = (board, labels, attrs, a
     .reverse()
     .map(({ c, v }) => {
       const shown = v > limit && listed++ < CASE_LIMIT_LISTED;
-      const kort = visibleText(caseKort(c));
+      const kort = setApart(visibleText(caseKort(c)));
       return (
-        `<li data-cbl-v="${v}" data-cbl-s="${c.status}"${shown ? "" : " hidden"}>${caseRef(c)} <span class="cbl-num">${e(withUnit(v))}</span> · ` +
-        `<span aria-hidden="true">${CASE_GLYPH[c.status]} </span>${e(caseStatusLabel(c.status, labels))}${kort ? ` — ${e(kort)}` : ""}</li>`
+        `<li data-cbl-v="${v}" data-cbl-s="${c.status}"${shown ? "" : " hidden"}>${caseRef(c)} <span class="cbl-num">${withoutUnit(v)}${unit}</span> · ` +
+        `<span aria-hidden="true">${CASE_GLYPH[c.status]} </span>${printed(caseStatusLabel(c.status, labels))}${kort ? ` — ${e(kort)}` : ""}</li>`
       );
     })
     .join("");
@@ -142,8 +145,8 @@ export const caseLimitViewHtml: CaseLimitViewRenderer = (board, labels, attrs, a
     `data-cbl="${e(JSON.stringify(config))}" data-cbl-unit="${e(saidUnit)}" data-cbl-past-word="${e(L.past)}" data-cbl-listed="${CASE_LIMIT_LISTED}" style="--cbl-x:${now.x}%">` +
     `<div class="cbl-sides">${side("under", L.under)}${side("over", [L.over, ""])}</div>` +
     `<div class="cbl-plot" dir="ltr"><div class="cbl-marks" style="--sw:${wide.size}px;--tw:${wide.step}px;--hw:${wide.height}px;--sn:${narrow.size}px;--tn:${narrow.step}px;--hn:${narrow.height}px">` +
-    `<span class="cbl-zone"></span><span class="cbl-line"></span>${marks}<span class="cbl-grip" aria-hidden="true" style="--g:${value.length + printedUnit.length}"><span data-cbl-value>${now.value}</span><span class="cbl-unit">${e(unit)}</span></span></div>` +
-    `<div class="cbl-axis" aria-hidden="true">${ticks}</div>${slider}</div><p class="cbl-name" aria-hidden="true">${e(`${L.by} ${read.axis}`)}</p>` +
+    `<span class="cbl-zone"></span><span class="cbl-line"></span>${marks}<span class="cbl-grip" aria-hidden="true" style="--g:${value.length + printedUnit.length}"><span data-cbl-value>${now.value}</span><span class="cbl-unit">${unit}</span></span></div>` +
+    `<div class="cbl-axis" aria-hidden="true">${ticks}</div>${slider}</div><p class="cbl-name" aria-hidden="true">${L.by} ${printed(read.axis)}</p>` +
     `<p class="cb-dots-say" aria-live="polite"></p>` +
     `<div class="cbl-over"${over ? "" : " hidden"}><p class="cbl-head">${L.listed}<span data-cbl-cut="${L.cut(987654321)}">${over > CASE_LIMIT_LISTED ? L.cut(over) : ""}</span></p><ul class="cbl-list">${list}</ul>` +
     `<button type="button" class="cbl-more" aria-expanded="false" data-cbl-more="${e(L.more(987654321))}" data-cbl-fewer="${e(L.fewer)}"${over > CASE_LIMIT_LISTED ? "" : " hidden"}>${e(L.more(over))}</button></div>` +
@@ -151,9 +154,9 @@ export const caseLimitViewHtml: CaseLimitViewRenderer = (board, labels, attrs, a
   return { html, drawn: true };
 };
 
-/** The case's id, linked to its row on the board; in a `<bdi>`, or an id written from right to left pulls the number after it to its other side. */
+/** The case's id, linked to its row on the board. */
 const caseRef = (c: BoardCase) => {
-  const id = `<bdi>${escapeHtml(c.id)}</bdi>`;
+  const id = escapeHtml(setApart(c.id));
   return c.anchor ? `<a class="cbl-ref" href="#${c.anchor}">${id}</a>` : `<span class="cbl-ref">${id}</span>`;
 };
 

@@ -57,6 +57,17 @@ const LONG_LABEL = "came back in time after the very first reminder was sent out
 const LONG_WORD = "interlibraryloanreturnedafterthereminder";
 const LONG_UNIT = "working days since the notice above";
 const page = (title: string, body: string) => `---\ntitle: ${title}\ntype: note\n---\n\n# ${title}\n\n[The boards](#boards)\n\n## Boards\n\n${body}\n`;
+/** The number 22 beside an id, a label, a unit and a short text, each written from left to right or from right to left. */
+const RTL = [
+  { id: "مرحبا بالعالم", late: "22 or later", unit: "days", kort: "7 shelves" },
+  { id: "LIB-9", late: "متأخر", unit: "days", kort: "7 shelves" },
+  { id: "مرحبا بالعالم", late: "متأخر", unit: "أيام", kort: "رف 7" },
+  { id: "שלום עולם", late: "22 or later", unit: "days", kort: "7 shelves" },
+  { id: "LIB-9", late: "באיחור", unit: "days", kort: "7 shelves" },
+  { id: "שלום עולם", late: "באיחור", unit: "ימים", kort: "מדף 7" },
+];
+const rtlBoard = ({ late, unit }: (typeof RTL)[number], i: number) =>
+  ["limit", "dots"].map((view) => `<CaseBoard src="rtl-${i}.yaml" view="${view}" ${view === "limit" ? `number="days" limit="14" unit="${unit}" ` : ""}labels="wrong:${late}" />`).join("\n\n");
 const FILES: Record<string, string> = {
   "loans.yaml": LOANS,
   "pile.yaml": PILE,
@@ -76,8 +87,8 @@ const FILES: Record<string, string> = {
   "widest.yaml": [-999_999_999.123456, -999_999_999.123455, -999_999_998.654321].map((h, i) => `- {id: LIB-${i + 1}, status: ok, hours: ${h}}`).join("\n"),
   "axis.mdx": page("Axis", [["decimals", 14], ["nine", 14], ["widest", -999_999_999]].map(([f, limit]) => `<CaseBoard src="${f}.yaml" view="limit" number="hours" limit="${limit}" />`).concat('<CaseBoard src="loans.yaml" view="limit" number="days" limit="14" />').join("\n\n")),
   "below.mdx": page("Below", `<CaseBoard src="loans.yaml" view="limit" number="days" limit="14" unit="days" ${LABELS} />\n\n${"The shelf is counted again every spring.\n\n".repeat(60)}`),
-  "rtl.yaml": "- {id: مرحبا بالعالم, status: wrong, days: 22}\n- {id: LIB-1, status: ok, days: 3}\n- {id: LIB-2, status: ok, days: 5}\n",
-  "rtl.mdx": page("Right to left", `<CaseBoard src="rtl.yaml" view="limit" number="days" limit="14" unit="days" labels="wrong:22 or later" />`),
+  ...Object.fromEntries(RTL.map(({ id, kort }, i) => [`rtl-${i}.yaml`, `- {id: ${id}, status: wrong, days: 22, kort: ${kort}}\n- {id: LIB-1, status: ok, days: 3}\n- {id: LIB-2, status: ok, days: 5}\n`])),
+  "rtl.mdx": page("Right to left", RTL.map(rtlBoard).join("\n\n")),
   "refused.mdx": page("Refused", `<CaseBoard src="loans.yaml" view="limit" number="weeks" limit="2" />`),
 };
 
@@ -650,30 +661,130 @@ test("the counts are parted by a comma for a screen reader, and stay so when the
   await over.screenshot({ path: test.info().outputPath("side.png") });
 });
 
-test("an id written from right to left keeps the number after it on its right side, in the list and in the line the script writes", async ({ page: p }) => {
-  const b = await open(p, "rtl.mdx");
-  await b.locator('.cbl-mark[data-cbl-v="22"]').click();
-  await expect(b.locator(".cb-dots-say")).toHaveText("مرحبا بالعالم — 22 or later, 22 days");
-  // How far right of the id the first number after it is drawn. In the line that number is the label's: a word between them would hide the fault.
-  const gaps = await b.evaluate((el) =>
-    [".cbl-list > li:not([hidden])", ".cb-dots-say"].map((sel) => {
-      const line = el.querySelector(sel)!;
-      const box = (text: string) => {
-        const walk = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
-        for (let n = walk.nextNode(); n; n = walk.nextNode()) {
-          const at = n.textContent!.indexOf(text);
-          if (at < 0) continue;
-          const r = document.createRange();
-          r.setStart(n, at);
-          r.setEnd(n, at + text.length);
-          return r.getBoundingClientRect();
-        }
-        throw new Error(`no ${text} in ${sel}`);
-      };
-      return box("22").left - box("مرحبا بالعالم").right;
-    }),
-  );
-  expect(gaps.map((g) => g > 0)).toEqual([true, true]);
+/** `parts` of a line's text, in order, that are drawn left of the part before them. */
+const pulledBack = (line: Element, parts: string[]) => {
+  const walk = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+  const nodes: { n: Node; from: number }[] = [];
+  let text = "";
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) (nodes.push({ n, from: text.length }), (text += n.textContent));
+  const place = (at: number, end: boolean) => nodes.findLast(({ from }) => (end ? from < at : from <= at))!;
+  let [cursor, right] = [0, -Infinity];
+  return parts.filter((part) => {
+    const at = text.indexOf(part, cursor);
+    if (at < 0) throw new Error(`no ${part} in ${text}`);
+    cursor = at + part.length;
+    const r = document.createRange();
+    r.setStart(place(at, false).n, at - place(at, false).from);
+    r.setEnd(place(cursor, true).n, cursor - place(cursor, true).from);
+    const box = r.getBoundingClientRect();
+    const back = box.left < right - 0.5;
+    right = box.right;
+    return back;
+  });
+};
+test("a number stands to the right of the text before it, when an id, a label, a unit or a short text is written from right to left", async ({ page: p }) => {
+  await open(p, "rtl.mdx");
+  const found: string[] = [];
+  let lines = 0;
+  const look = async (name: string, line: Locator, parts: string[]) => {
+    await line.scrollIntoViewIfNeeded();
+    const back = await line.evaluate(pulledBack as never, parts as never) as string[];
+    lines++;
+    if (back.length) found.push(`${name}: ${back.join(" | ")}`);
+  };
+  const boards = p.locator(".wiki-article .caseboard");
+  await expect(boards).toHaveCount(2 * RTL.length);
+  for (const [i, { id, late, unit, kort }] of RTL.entries()) {
+    const limit = boards.nth(2 * i).locator(".cbl");
+    await limit.locator('.cbl-mark[data-cbl-v="22"]').click();
+    await look(`${i} limit, line`, limit.locator(".cb-dots-say"), [id, late, "22", unit, kort]);
+    await look(`${i} limit, list`, limit.locator(".cbl-list > li").first(), [id, "22", unit, late, kort]);
+    await look(`${i} limit, heading`, limit.locator("[data-cbl-side=over] strong > span"), ["14", unit, "1"]);
+    await look(`${i} limit, count`, limit.locator("[data-cbl-side=over] [data-cbl-by=wrong] > :last-child"), ["1", late, ","]);
+    const dots = boards.nth(2 * i + 1).locator(".cb-dots");
+    await dots.locator(".cb-dot-wrong").click();
+    await look(`${i} dots, line`, dots.locator(".cb-dots-say"), [id, late, kort]);
+    await look(`${i} dots, group`, dots.locator('[data-status="wrong"] .cb-dots-label'), [late, "1"]);
+    for (const [view, b] of [["limit", limit], ["dots", dots]] as const) await b.screenshot({ path: test.info().outputPath(`rtl-${i}-${view}.png`) });
+  }
+  expect(lines).toBe(6 * RTL.length);
+  expect(found).toEqual([]);
+});
+
+/** Every value of the line, at each `input` the browser sends. */
+const watchLine = (b: Locator) =>
+  b.locator(".cbl-range").evaluate((el: HTMLInputElement) => {
+    const w = window as unknown as { seen: number[] };
+    w.seen = [];
+    document.addEventListener("input", () => w.seen.push(Number(el.value)));
+  });
+const seenLine = (p: Page) => p.evaluate(() => (window as unknown as { seen: number[] }).seen);
+/** The slider's thumb, on the board of loans (0 to 40 days). */
+const thumbOf = async (b: Locator) => {
+  const r = (await b.locator(".cbl-range").boundingBox())!;
+  return { x: r.x + 8 + ((r.width - 16) * (await lineAt(b))) / 40, y: r.y + r.height / 2 };
+};
+const pointer = (l: Locator, type: string, buttons: number) =>
+  l.evaluate((el, [type, buttons]) => void el.dispatchEvent(new PointerEvent(type as string, { pointerId: 77, pointerType: "pen", buttons: buttons as number, bubbles: true })), [type, buttons] as const);
+for (const [name, meanwhile] of Object.entries<(b: Locator, p: Page) => Promise<unknown>>({
+  "the window loses focus": (_b, p) => p.evaluate(() => window.dispatchEvent(new Event("blur"))),
+  "a pen hovers over the picture": (b) => pointer(b.locator(".cbl-marks"), "pointermove", 0),
+  "a second pointer goes down and up beside it": async (b) => (await pointer(b, "pointerdown", 1), await pointer(b, "pointerup", 0)),
+})) {
+  test(`the slider's thumb is dragged one way and ${name}: the line never turns back`, async ({ page: p }) => {
+    const b = await open(p, "loans.mdx");
+    await b.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await b.locator(".cbl-range").press("End");
+    await watchLine(b);
+    const from = await thumbOf(b);
+    await p.mouse.move(from.x, from.y);
+    await p.mouse.down();
+    for (let i = 1; i <= 60; i++) {
+      if (i === 30) await meanwhile(b, p);
+      await p.mouse.move(from.x - i * 4, from.y);
+    }
+    const seen = await seenLine(p);
+    expect(seen.length).toBeGreaterThan(40);
+    expect(seen).toEqual([...seen].sort((x, y) => y - x));
+    expect(Math.abs((await thumbOf(b)).x - (from.x - 240)), "the line ends on the stop nearest the thumb").toBeLessThan(((await b.locator(".cbl-range").boundingBox())!.width - 16) / 80 + 1);
+    await p.mouse.up();
+    const stood = await lineAt(b);
+    await push(b);
+    expect(await lineAt(b)).toBe(stood + 1);
+    await p.keyboard.press("ArrowLeft");
+    expect(await lineAt(b)).toBe(stood);
+  });
+}
+test("a finger drags the slider while a second finger taps and a mouse hovers: the line never turns back", async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true });
+  const p = await ctx.newPage();
+  const b = await open(p, "loans.mdx", 390, true);
+  const cdp = await ctx.newCDPSession(p);
+  const send = (type: string, touchPoints: { x: number; y: number; id: number }[]) => cdp.send("Input.dispatchTouchEvent", { type: type as "touchStart", touchPoints });
+  const plot = b.locator(".cbl-marks");
+  for (const second of ["the picture", "the slider"]) {
+    await b.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await b.locator(".cbl-range").press("End");
+    await watchLine(b);
+    const from = await thumbOf(b);
+    const box = (await plot.boundingBox())!;
+    const tap = second === "the picture" ? { x: box.x + 30, y: box.y + 45, id: 1 } : { x: from.x - 200, y: from.y, id: 1 };
+    const finger = (i: number) => ({ x: from.x - i * 3, y: from.y, id: 0 });
+    await send("touchStart", [finger(0)]);
+    for (let i = 1; i <= 50; i++) {
+      await send("touchMove", [finger(i)]);
+      if (i === 15) await p.mouse.move(box.x + 60, box.y + 45, { steps: 3 });
+      if (i === 30) (await send("touchStart", [finger(i), tap]), await send("touchEnd", [finger(i)]));
+    }
+    await send("touchEnd", []);
+    const seen = await seenLine(p);
+    expect(seen.length, second).toBeGreaterThan(20);
+    expect(seen, second).toEqual([...seen].sort((x, y) => y - x));
+    const stood = await lineAt(b);
+    await push(b);
+    expect(await lineAt(b), second).toBe(stood + 1);
+  }
+  await ctx.close();
 });
 
 test("print keeps the picture and leaves the controls out; a board that cannot be drawn says why", async ({ page: p }) => {

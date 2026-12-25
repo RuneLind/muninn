@@ -116,7 +116,7 @@ function liveHtml(html: string) {
       range.value = String(to);
       input();
     },
-    hold: (type: "pointerdown" | "pointerup") => range.dispatchEvent(new w.Event(type, { bubbles: true }) as unknown as Event),
+    hold: (type: "pointerdown" | "pointerup") => range.dispatchEvent(Object.assign(new w.Event(type, { bubbles: true }), { buttons: type === "pointerdown" ? 1 : 0 }) as unknown as Event),
   };
 }
 
@@ -385,19 +385,6 @@ describe("the picture", () => {
     expect(unit).toBe(" days *net*");
     expect(d.querySelector(".cbl-grip")!.getAttribute("style")).toBe(`--g:${"00".length + unit.length}`);
   });
-  test("an id written from right to left stands apart from its number: in the lists, and in the line the script writes", () => {
-    const id = "مرحبا بالعالم";
-    const { d } = liveHtml(reader(LIMIT, `${YAML}- {id: ${id}, status: wait, days: 22}\n- {id: ${id} ب, status: ok}\n`));
-    const alone = (sel: string) => d.querySelector(`${sel} bdi`)?.textContent ?? null;
-    expect(alone('.cbl-list > li[data-cbl-v="22"] > .cbl-ref')).toBe(id);
-    expect([...d.querySelectorAll(".cbl-none .cbl-ref")].map((a) => a.querySelector("bdi")?.textContent ?? null)).toEqual(["LIB-6", "LIB-7", `${id} ب`]);
-    const mark = d.querySelector<HTMLElement>('.cbl-mark[data-cbl-v="22"]')!;
-    const line = d.querySelector(".cb-dots-say")!;
-    mark.click();
-    expect([alone(".cb-dots-say"), line.textContent]).toEqual([id, `${id} — still out, 22 days`]);
-    mark.click();
-    expect(line.childNodes.length).toBe(0);
-  });
   test("a case without the number is counted and named; text that looks like a number is none", () => {
     expect(text(html)).toContain("2 cases have no number: LIB-6, LIB-7");
   });
@@ -411,6 +398,165 @@ describe("the picture", () => {
     expect(hrefs.filter((h) => h.startsWith("case-lib-4"))).toEqual(["case-lib-4", "case-lib-4-2"]);
     for (const h of hrefs) expect(two).toContain(`<div class="cb-row" id="${h}">`);
     expect([...two.matchAll(/class="cbl"[^>]*aria-label="([^"]*)"/g)].map((m) => m[1])).toEqual(["Cases by days: loans.yaml", "Cases by days: loans.yaml (2)"]);
+  });
+});
+
+/** Every event a pointer sends, on the slider of a board whose cases stand on each whole number from 0 to 40. */
+function pointers() {
+  const { d, range, now, press } = live(Array.from({ length: 41 }, (_, i) => i), "30");
+  const W = d.defaultView as unknown as Window;
+  const plot = d.querySelector<HTMLElement>(".cbl-marks")!;
+  // happy-dom lays nothing out: 42 px, so the line stands on the number the pointer is at.
+  plot.getBoundingClientRect = () => ({ left: 0, width: 42 }) as DOMRect;
+  const line = () => now()[0];
+  const send = (type: string, pointerId: number, buttons: number, on: Element, clientX = 0) =>
+    void on.dispatchEvent(Object.assign(new W.Event(type, { bubbles: true }), { pointerId, buttons, clientX, button: 0, pointerType: "mouse" }) as unknown as Event);
+  const input = (value: number) => {
+    range.value = String(value);
+    range.dispatchEvent(new W.Event("input", { bubbles: true }) as unknown as Event);
+    return line();
+  };
+  return {
+    d, range, plot, line, send, press,
+    blur: () => void W.dispatchEvent(new W.Event("blur")),
+    /** The browser's own drag: the pointer that pressed moves, then the slider says where its thumb is. */
+    dragTo: (value: number, id = 1) => (send("pointermove", id, 1, range), input(value)),
+    /** A screen reader's push: shorter than half a stop, with no pointer and no key. */
+    push: (way = 1) => input(line() + 0.25 * way),
+  };
+}
+type Pointers = ReturnType<typeof pointers>;
+const [OWN, OTHER] = [1, 2];
+describe("who holds the line: a drag follows its pointer, all else is a push", () => {
+  const thumbs = Array.from({ length: 25 }, (_, i) => Math.round((30 - i * 0.4) * 10) / 10);
+  const page = (p: Pointers) => p.d.body;
+  /** What does not end the slider's press, while its pointer still drags it. */
+  test.each<[string, (p: Pointers) => void]>([
+    ["nothing", () => {}],
+    ["the window loses focus", (p) => p.blur()],
+    ["another pointer hovers over the picture", (p) => p.send("pointermove", OTHER, 0, p.plot)],
+    ["another pointer hovers over the slider", (p) => p.send("pointermove", OTHER, 0, p.range)],
+    ["another pointer goes down and up on the page", (p) => (p.send("pointerdown", OTHER, 1, page(p)), p.send("pointerup", OTHER, 0, page(p)))],
+    ["another pointer goes down on the slider too, and up", (p) => (p.send("pointerdown", OTHER, 1, p.range), p.send("pointerup", OTHER, 0, p.range))],
+    ["another pointer is taken by the browser", (p) => (p.send("pointerdown", OTHER, 1, page(p)), p.send("pointercancel", OTHER, 0, page(p)))],
+    ["another pointer loses its capture", (p) => p.send("lostpointercapture", OTHER, 0, p.plot)],
+    ["another pointer drags over the page", (p) => (p.send("pointerdown", OTHER, 1, page(p)), p.send("pointermove", OTHER, 1, page(p)))],
+    ["the browser says that the capture is lost, and drags on", (p) => p.send("lostpointercapture", OWN, 1, p.range)],
+  ])("the slider is dragged, and %s: the line follows the thumb and never turns back", (_n, meanwhile) => {
+    for (const at of [1, 2, 3, 4]) {
+      const p = pointers();
+      p.send("pointerdown", OWN, 1, p.range);
+      const seen = thumbs.map((v, i) => (i === at * 5 && meanwhile(p), p.dragTo(v)));
+      expect(seen).toEqual(thumbs.map(Math.round));
+      // A key in the middle moves one stop, and the drag goes on from the thumb.
+      const from = p.line();
+      p.press("ArrowRight");
+      expect([p.line(), p.dragTo(19.8)]).toEqual([from + 1, 20]);
+      p.send("pointerup", OWN, 0, p.range);
+      expect([p.push(), p.push(-1), p.push(-1)]).toEqual([21, 20, 19]);
+    }
+  });
+  test("while the slider is only pressed, another pointer does not end its press", () => {
+    const p = pointers();
+    p.send("pointerdown", OWN, 1, p.range);
+    for (const type of ["pointermove", "pointerup", "pointercancel", "lostpointercapture"]) p.send(type, OTHER, 0, p.plot);
+    p.range.value = "29.8";
+    p.range.dispatchEvent(new (p.d.defaultView as unknown as Window).Event("input", { bubbles: true }) as unknown as Event);
+    expect(p.line()).toBe(30);
+  });
+  /** Every way a press ends. */
+  const ENDS: [string, (p: Pointers, on: Element) => void][] = [
+    ["pointerup", (p, on) => p.send("pointerup", OWN, 0, on)],
+    ["pointercancel", (p, on) => p.send("pointercancel", OWN, 0, on)],
+    ["a lost capture", (p, on) => p.send("lostpointercapture", OWN, 0, on)],
+    ["a move with no button", (p) => p.send("pointermove", OWN, 0, p.d.body)],
+    ["a move with the right button alone", (p) => p.send("pointermove", OWN, 2, p.d.body)],
+    ["blur", (p) => p.blur()],
+  ];
+  test.each(ENDS)("the slider's press is over by %s: a push and an arrow key each move one stop", (_n, over) => {
+    const p = pointers();
+    p.send("pointerdown", OWN, 1, p.range);
+    p.dragTo(20.2);
+    over(p, p.range);
+    expect([p.push(), p.push(), p.push(-1), (p.press("ArrowLeft"), p.line())]).toEqual([21, 22, 21, 20]);
+  });
+  test.each(ENDS)("the line on the picture is let go by %s, and not by another pointer", (_n, over) => {
+    const p = pointers();
+    p.send("pointerdown", OWN, 1, p.plot, 11);
+    for (const type of ["pointermove", "pointerup", "pointercancel", "lostpointercapture"]) p.send(type, OTHER, 0, p.plot);
+    p.send("pointermove", OWN, 1, p.plot, 16);
+    expect(p.line()).toBe(15);
+    over(p, p.plot);
+    p.send("pointermove", OWN, 1, p.plot, 6);
+    expect([p.line(), p.push(), (p.press("ArrowRight"), p.line())]).toEqual([15, 16, 17]);
+  });
+  test("a push with nobody at the slider moves one stop, also with a button held elsewhere on the page", () => {
+    const p = pointers();
+    expect([p.push(), p.push(-1), p.push(-1)]).toEqual([31, 30, 29]);
+    p.send("pointerdown", OWN, 1, p.d.body);
+    p.send("pointermove", OWN, 1, p.d.body);
+    expect(p.push()).toBe(30);
+    // The right button opens a menu: it drags no slider.
+    p.send("pointerdown", OTHER, 2, p.range);
+    expect(p.push()).toBe(31);
+  });
+});
+
+describe("the page's own texts in names and lines, in both views", () => {
+  const board = (view: string, attrs: string, yaml = YAML) => liveHtml(reader(`<CaseBoard src="loans.yaml" view="${view}" ${view === "limit" ? 'number="days" limit="14"' : ""} ${attrs} />`, yaml));
+  /** Every attribute of the picture. `data-cbl-fit` is left out: it is the text as the page prints it, unseen, and no name. */
+  const values = (d: Document) =>
+    [...d.querySelectorAll(".cbl, .cbl *, .cb-dots, .cb-dots *")].flatMap((el) => [...el.attributes].filter((a) => a.name !== "data-cbl-fit").map((a) => `${a.name}=${a.value}`));
+  const say = (d: Document, id: string) => {
+    [...d.querySelectorAll<HTMLElement>("button.cb-dot")].find((b) => b.title.includes(id))!.click();
+    return d.querySelector(".cb-dots-say")!.textContent;
+  };
+  test.each(["&#10;", "&#10;&#10;", "&#x0a;&#x0A;", "&#13;&#10;&#13;&#10;", "&#13;", "<br>", "<br/><br />", "&lt;br&gt;", " &#10; &#10; "])("a line break written as %j is a space, in every attribute and in each line the script writes", (br) => {
+    const attrs = `unit="full${br}days" labels="ok:came${br}back,wrong:late${br}home"`;
+    const dots = board("dots", attrs).d;
+    const { d, range, press } = board("limit", attrs);
+    expect(say(dots, "LIB-3")).toBe("LIB-3 — late home: a < b & c");
+    expect(say(d, "LIB-3")).toBe("LIB-3 — late home, 15 full days: a < b & c");
+    expect(range.getAttribute("aria-valuetext")).toBe("14 full days. Over: 3 cases, 1 wait, 2 late home");
+    press("ArrowRight");
+    expect(range.getAttribute("aria-valuetext")).toBe("15 full days. Over: 2 cases, 1 wait, 1 late home");
+    const all = [...values(dots), ...values(d)];
+    expect(all.length).toBeGreaterThan(100);
+    expect(all.filter((v) => /<br|[\r\n]/i.test(v))).toEqual([]);
+    expect([...dots.querySelectorAll("br"), ...d.querySelectorAll("br")].length).toBe(0);
+  });
+
+  const apart = (s: string) => `\u2068${s}\u2069`;
+  test.each([["Arabic", "مرحبا بالعالم", "متأخر", "أيام"], ["Hebrew", "שלום עולם", "באיחור", "ימים"]])("%s: an id, a label, a unit and a short text written from right to left each stand apart, on the page and in what the script writes", (_n, id, late, unit) => {
+    const yaml = `${YAML}- {id: ${id}, status: wrong, days: 22, kort: ${late} 7}\n- {id: ${id} 2, status: ok}\n`;
+    const attrs = `unit="${unit}" labels="wrong:${late},wait:see [[${late}]]"`;
+    const [ID, L, U, K, SEE] = [id, late, unit, `${late} 7`, `see ${late}`].map(apart);
+    const dots = board("dots", attrs, yaml).d;
+    expect(say(dots, id)).toBe(`${ID} — ${L}: ${K}`);
+    expect([...dots.querySelectorAll(".cb-dots-label")].map((el) => el.textContent)).toEqual(["‖ hold · 1", `… ${SEE} · 1`, `✕ ${L} · 3`, "✓ ok · 4"]);
+    const { d, range, press } = board("limit", attrs, yaml);
+    const get = (sel: string) => d.querySelector(sel)!;
+    const mark = get('.cbl-mark[data-cbl-v="22"]');
+    expect([mark.getAttribute("title"), mark.getAttribute("aria-label")]).toEqual([`${ID}: ${L}, 22 ${U}`, `${ID}: ${L}, 22 ${U}, over the line`]);
+    expect(say(d, id)).toBe(`${ID} — ${L}, 22 ${U}: ${K}`);
+    expect(say(d, id)).toBe("");
+    expect(get('.cbl-list > li[data-cbl-v="22"]').textContent).toBe(`${ID} 22 ${U} · ✕ ${L} — ${K}`);
+    expect(get('.cbl-list > li[data-cbl-v="40"]').textContent).toBe(`LIB-4 40 ${U} · … ${SEE}`);
+    expect(get(".cbl-none").textContent).toBe(`3 cases have no number: LIB-6, LIB-7, ${apart(`${id} 2`)}`);
+    expect(get("[data-cbl-side=over] strong").textContent).toBe(`Over 14 ${U}: 4 cases`);
+    expect([...d.querySelectorAll("[data-cbl-side=over] .cbl-part")].map((el) => el.textContent)).toEqual([`…1 ${SEE}, `, `✕3 ${L}, `, "✓0 ok"]);
+    expect([get(".cbl-name").textContent, get(".cbl").getAttribute("aria-label"), range.getAttribute("aria-label")]).toEqual([`Cases by ${U}`, `Cases by ${U}: loans.yaml`, `Move the line: ${U}`]);
+    press("ArrowRight");
+    expect(range.getAttribute("aria-valuetext")).toBe(`15 ${U}. Over: 3 cases, 1 ${SEE}, 2 ${L}`);
+    // The handle's width counts the letters it shows.
+    expect(get(".cbl-grip").getAttribute("style")).toBe(`--g:${"00".length + 1 + unit.length}`);
+  });
+  test("a board with no letter from such an alphabet has neither sign, and no mark-up in their place", () => {
+    for (const view of ["limit", "dots"]) {
+      const html = reader(`<CaseBoard src="loans.yaml" view="${view}" number="days" limit="14" unit="días" labels="ok:в срок,wrong:遅れ — ٣" />`);
+      expect(html).toContain(view === "limit" ? 'class="cbl"' : 'class="cb-dots"');
+      expect(html).not.toMatch(/[\u2066-\u2069]|<bdi|data-cb-id/);
+    }
   });
 });
 

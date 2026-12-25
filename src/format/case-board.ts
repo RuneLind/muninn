@@ -105,7 +105,7 @@ function field(name: string, v: unknown, notes: Notes): string {
 }
 
 /** A field as one inline run. */
-const oneLine = (s: string) => s.replace(/\s*[\r\n]\s*/g, " ");
+export const oneLine = (s: string) => s.replace(/\s*[\r\n]\s*/g, " ");
 
 /** The board's own fields: each is read as text, so none can hold a case's number. */
 export const TEXT_FIELDS: ReadonlySet<string> = new Set(["id", "status", "owner", "note", "kort", "refs"]);
@@ -359,6 +359,14 @@ export function parseCaseLabels(raw: string | undefined): {
   }
   return { labels, bad, duplicates: [...repeated].map((key) => ({ key, label: labels[key]! })) };
 }
+
+/** A letter of an alphabet written from right to left (Hebrew, Arabic and their neighbours). */
+const RIGHT_TO_LEFT = /(?=\p{L})[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
+
+/** An author's text beside other text, as `<bdi>` would set it apart, in an attribute too: one written from right to
+ *  left would else pull the number after it to its other side. Any other text comes back as it is. `shown` is what the
+ *  page prints for `text`, where that is HTML or a link still to be drawn. */
+export const setApart = (text: string, shown = text): string => (RIGHT_TO_LEFT.test(shown) ? `\u2068${text}\u2069` : text);
 
 /** A status as the board shows it: its label, else the status itself. */
 export function caseStatusLabel(status: CaseStatus | "unknown", labels: CaseLabels): string {

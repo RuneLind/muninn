@@ -783,7 +783,7 @@ describe("a case board's limit view in the file", () => {
     more.click();
     expect([listed().length, more.textContent]).toEqual([12, "Show the first 10"]);
     (d.querySelector(".cbl-mark") as unknown as HTMLButtonElement).click();
-    expect(d.querySelector(".cbl .cb-dots-say")!.innerHTML).toBe("<bdi>LIB-1</bdi> — wrong, 1 days");
+    expect(d.querySelector(".cbl .cb-dots-say")!.innerHTML).toBe("LIB-1 — wrong, 1 days");
   });
 
   test("the rule for a pressed mark survives the CSS pruning", () => {

@@ -133,6 +133,7 @@ import {
   caseStatusLabel,
   groupCases,
   parseCaseBoard,
+  oneLine,
   parseCaseLabels,
   type BoardCase,
   type CaseDotsViewRenderer,
@@ -808,8 +809,8 @@ export function readerCellText(raw: string): string {
 /** {@link readerCellText}, each wikilink of the call in progress as its text. */
 const linkedCellText = (raw: string): string => peekText(readerCellText(raw)).trim();
 
-/** A text of the page in words, for an attribute. White space stays, so a text without signs comes back as written. */
-const attrWords = (raw: string): string => decodeEntities(peekText(htmlText(withoutFactChrome(renderInlineWith(raw, false)))));
+/** A text of the page in words, for an attribute: on one line, or the paragraph pass would write `<br><br>` into it. Other white space stays, so a text without signs comes back as written. */
+const attrWords = (raw: string): string => oneLine(decodeEntities(peekText(htmlText(withoutFactChrome(renderInlineWith(raw, false))))).replace(/<br\b[^>]*>/gi, "\n"));
 
 /** A card's body: `plain`, the blocks as written, or on the reader's page
  *  render the same blocks with the answer table as boxes. */

@@ -29,12 +29,7 @@ export function installCasePictures(doc: Document, stateOf: typeof caseLimitStat
     });
     const say = box.querySelector<HTMLElement>(".cb-dots-say");
     if (!say) return;
-    const text = on ? (dot.dataset.cbSay ?? "") : "";
-    // The limit view gives the id by itself: one written from right to left must not move the words after it.
-    const id = on ? (dot.dataset.cbId ?? "") : "";
-    const name = doc.createElement("bdi");
-    name.textContent = id;
-    say.replaceChildren(...(id ? [name, text.slice(id.length)] : text ? [text] : []));
+    say.textContent = on ? (dot.dataset.cbSay ?? "") : "";
   });
 
   // The marks are one tab stop; the arrow keys, Home and End move between them.
@@ -144,15 +139,21 @@ export function installCasePictures(doc: Document, stateOf: typeof caseLimitStat
     const { lo, hi } = configOf(box);
     setLine(box, lineOf(box) + (key[0] * key[1] * (hi - lo)) / 10, key[0]);
   });
-  let held: Element | null = null;
-  doc.addEventListener("pointerdown", (e) => (held = at(e)?.closest?.("input.cbl-range") ?? null));
+  /** The slider a pointer holds down: what it sends is a drag, and all else is a push. The browser says each move of a
+   *  drag before its `input`, so a drag that goes on after `end` or `blur` is known again by its next move. */
+  let held: { range: Element; id: number } | null = null;
+  const hold = (e: PointerEvent) => {
+    const range = at(e)?.closest?.("input.cbl-range");
+    if (range && e.buttons & 1) held = { range, id: e.pointerId };
+  };
+  doc.addEventListener("pointerdown", hold);
   doc.addEventListener("input", (e) => {
     const range = at(e)?.closest?.<HTMLInputElement>("input.cbl-range");
     const box = pictureOf(range, ".cbl");
     if (!range || !box) return;
     const to = Number(range.value);
     // A push from a screen reader can be shorter than half a stop, and must still move the line.
-    setLine(box, to, range === held ? 0 : Math.sign(to - lineOf(box)));
+    setLine(box, to, range === held?.range ? 0 : Math.sign(to - lineOf(box)));
   });
   doc.addEventListener("click", (e) => {
     const more = at(e)?.closest?.(".cbl-more");
@@ -186,13 +187,14 @@ export function installCasePictures(doc: Document, stateOf: typeof caseLimitStat
   doc.addEventListener("pointermove", (e) => {
     // The main button is up, and the page never heard it: a menu or another window took the `pointerup`.
     if (!(e.buttons & 1)) return end(e);
+    hold(e);
     if (drag?.id !== e.pointerId) return;
     if (drag.from && Math.abs(e.clientX - drag.from.x) <= Math.max(8, Math.abs(e.clientY - drag.from.y))) return;
     drag.from = null;
     moveTo(e.clientX);
   });
   const end = (e: PointerEvent) => {
-    held = null;
+    if (held?.id === e.pointerId) held = null;
     if (drag?.id !== e.pointerId) return;
     // The arrow keys go on from where the drag ended.
     if (e.type === "pointerup") rangeOf(drag.box).focus({ preventScroll: true });

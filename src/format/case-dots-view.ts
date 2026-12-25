@@ -8,7 +8,7 @@
  * `wiki-visuals.ts`.
  */
 
-import { caseKort, caseStatusLabel, groupCases, type BoardCase, type CaseDotsBoard, type CaseLabels, type CaseStatus } from "./case-board.ts";
+import { caseKort, caseStatusLabel, groupCases, setApart, type BoardCase, type CaseDotsBoard, type CaseLabels, type CaseStatus } from "./case-board.ts";
 import { escapeHtml } from "./markdown-core.ts";
 import { READER_ONLY_ATTR } from "./reader-lens.ts";
 import { visibleText } from "./report-top.ts";
@@ -25,13 +25,14 @@ export function caseDotsViewHtml(cases: readonly BoardCase[], labels: CaseLabels
   const groups = groupCases([...cases])
     .map((g) => {
       const label = caseStatusLabel(g.status, labels);
-      const said = board.words(label);
+      const said = setApart(board.words(label));
       const glyph = CASE_GLYPH[g.status];
       const dots = g.cases
         .map((c) => {
-          const name = `${c.id}: ${said}`;
-          const kort = visibleText(caseKort(c));
-          const say = kort ? `${c.id} — ${said}: ${kort}` : `${c.id} — ${said}`;
+          const id = setApart(c.id);
+          const name = `${id}: ${said}`;
+          const kort = setApart(visibleText(caseKort(c)));
+          const say = kort ? `${id} — ${said}: ${kort}` : `${id} — ${said}`;
           const tab = first ? "0" : "-1";
           first = false;
           return (
@@ -42,7 +43,7 @@ export function caseDotsViewHtml(cases: readonly BoardCase[], labels: CaseLabels
         .join("");
       return (
         `<div class="cb-dots-group" data-status="${g.status}"><span class="cb-dots-label"><span aria-hidden="true">${glyph} </span>` +
-        `${escapeHtml(label)} · ${g.cases.length}</span><span class="cb-dots-row">${dots}</span></div>`
+        `${setApart(escapeHtml(label), board.printed(label))} · ${g.cases.length}</span><span class="cb-dots-row">${dots}</span></div>`
       );
     })
     .join("");
