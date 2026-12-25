@@ -130,6 +130,16 @@ export function sourcePanelStyles(): string {
     }
     .drawer-btn[aria-expanded="true"] { border-color: var(--accent); }
     @media ${SOURCE_PANEL_NARROW} {
+      /* The header takes more rows, never more width: a phone lays out what is fixed (the page
+         over the chat) as wide as the page. The strip over the messages says what the status does. */
+      .agent-status { display: none; }
+      .header-left { flex: 1; min-width: 0; flex-wrap: wrap; row-gap: 6px; }
+      .bot-selector { flex-wrap: wrap; min-width: 0; margin-left: 0; }
+      .bot-pill { overflow: hidden; text-overflow: ellipsis; }
+      /* «Tools» can stand anywhere in a row, so its menu keeps to the right end of the links. */
+      header nav { position: relative; }
+      .nav-dropdown { position: static; }
+      .nav-dropdown-panel { left: auto; right: 0; }
       .sim-layout { position: relative; grid-template-columns: 280px minmax(0, 1fr); }
       #sideBtn { display: block; }
       .sim-inspector { position: absolute; inset: 0 0 0 auto; z-index: 30; width: min(360px, 88vw); visibility: hidden; box-shadow: -8px 0 24px rgba(0, 0, 0, 0.25); }
