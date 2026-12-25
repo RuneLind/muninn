@@ -7,7 +7,7 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { GlobalWindow } from "happy-dom";
 import type { WikiListing } from "../components/wiki-filter.ts";
-import type { WikiStartSide } from "../components/wiki-start-side-model.ts";
+import { SIDE_WAIT_MS, type WikiStartSide } from "../components/wiki-start-side-model.ts";
 
 let mod: typeof import("../components/wiki-start-side.ts");
 let pane: typeof import("../components/wiki-pane-view.ts");
@@ -45,6 +45,7 @@ function openPage(): void {
 }
 const conn = () => document.getElementById("connBody")!;
 const panel = () => document.getElementById("wikiStartSide");
+const waiting = () => panel()!.classList.contains("waiting");
 const part = (name: string) => panel()!.querySelector<HTMLElement>(`[data-side="${name}"]`)!;
 
 beforeAll(async () => {
@@ -100,7 +101,7 @@ test("somebody outside fag: what is new, and nothing is asked for", async () => 
   expect(part("news").textContent).toContain("Rye");
   // The words follow what the server said, with no page list to tell the language.
   expect(part("news").textContent).toContain("Nytt i wikien");
-  expect([part("notes").innerHTML, part("quiz").innerHTML, asked]).toEqual(["", "", []]);
+  expect([part("notes").innerHTML, part("quiz").innerHTML, asked, waiting()]).toEqual(["", "", [], false]);
 });
 
 test("somebody in fag: the notes, what is new and the two numbers, in the pane alone", async () => {
@@ -176,6 +177,70 @@ test("an answer that comes after a page was opened paints nothing there, and an 
   answers["/api/wiki/open-notes"] = () => new Promise(() => {});
   draw();
   expect(part("notes").textContent).toContain("1 note on 1 page.");
+});
+
+/** An answer the test gives when it wants to. */
+const heldBack = () => {
+  let give!: (v: unknown) => void;
+  const answer = new Promise((r) => (give = r));
+  return { answer: () => answer, give };
+};
+
+test("the panel is held back until both answers have come, and then has them in full", async () => {
+  const notes = heldBack();
+  answers["/api/wiki/open-notes"] = notes.answer;
+  draw();
+  await sleep(5);
+  expect(waiting()).toBe(true);
+  notes.give({ notes: 7, pages: pagesOf(7) });
+  await sleep(5);
+  expect([waiting(), part("notes").querySelectorAll(":scope > ul a").length]).toEqual([false, 5]);
+});
+
+test("the wait ends without the answers: late ones are folded in the room that was kept for them, and stand in full on the next visit", async () => {
+  const [notes, quiz] = [heldBack(), heldBack()];
+  answers = { "/api/wiki/open-notes": notes.answer, "/api/wiki/quiz/overview": quiz.answer };
+  draw();
+  await sleep(SIDE_WAIT_MS + 30);
+  expect([waiting(), part("notes").querySelector("p")!.hasAttribute("data-side-room")]).toEqual([false, true]);
+  notes.give({ notes: 7, pages: pagesOf(7) });
+  quiz.give({ state: "ok", questions: [] });
+  await sleep(5);
+  const fold = part("notes").querySelector<HTMLDetailsElement>(":scope > details[data-side-room]")!;
+  expect([fold.open, fold.querySelector("summary")!.textContent]).toEqual([false, "7 notes on 7 pages."]);
+  expect(part("quiz").textContent).toBe("QuizNo answers wait for the experts.Open the overview");
+  // Opened by the reader it stays so when it is drawn again.
+  fold.open = true;
+  panel()!.querySelector<HTMLElement>("[data-note-rest]")!.click();
+  expect(part("notes").querySelector("details")!.open).toBe(true);
+  openPage();
+  answers = { "/api/wiki/open-notes": () => ({ notes: 7, pages: pagesOf(7) }), "/api/wiki/quiz/overview": () => ({ state: "none" }) };
+  draw();
+  await sleep(5);
+  expect([part("notes").querySelectorAll(":scope > ul a").length, part("quiz").innerHTML]).toEqual([7, ""]);
+});
+
+test("a later visit whose answers are late: the old ones stand, and the new ones are there on the visit after; a failure changes nothing", async () => {
+  draw();
+  await sleep(5);
+  const before = [part("notes").innerHTML, part("quiz").innerHTML];
+  const now = () => [part("notes").innerHTML, part("quiz").innerHTML];
+  const [notes, quiz] = [heldBack(), heldBack()];
+  answers = { "/api/wiki/open-notes": notes.answer, "/api/wiki/quiz/overview": quiz.answer };
+  openPage();
+  draw();
+  expect(waiting()).toBe(true);
+  await sleep(SIDE_WAIT_MS + 30);
+  expect([waiting(), now()]).toEqual([false, before]);
+  notes.give({ notes: 1, pages: pagesOf(1) });
+  quiz.give(500);
+  await sleep(5);
+  expect(now()).toEqual(before);
+  answers = { "/api/wiki/open-notes": () => new Promise(() => {}), "/api/wiki/quiz/overview": () => new Promise(() => {}) };
+  openPage();
+  draw();
+  expect(part("notes").textContent).toContain("1 note on 1 page.");
+  expect(part("quiz").innerHTML).toBe(before[1]!);
 });
 
 test("a request that fails is said; a quiz with nothing for fag, or none, is not there", async () => {
