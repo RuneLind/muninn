@@ -92,7 +92,7 @@ const REPORT = [
 const PLAIN_REL = "plans/plain.mdx";
 const PLAIN = ["---", "title: Plain page", "---", "", "# Plain page", "", "Se `src/main/Gate.kt:3` og `foo()`.", ""].join("\n");
 
-// Long paths, as plain code and as a chip: in the text, in a list and in a table.
+// Long paths, as plain code and as a chip: in the text, in a list, in a checklist and in a table.
 // The file's own name is wider than a phone, and has no place to break at.
 const PATHS_REL = "plans/paths.mdx";
 const LONG_PATH = "services/library-catalogue/src/main/kotlin/org/example/library/catalogue/loans/LateReturnFeeCalculationServiceIntegrationTest.kt";
@@ -111,6 +111,12 @@ const PATHS = [
   "|---|---|---|",
   `| \`${LONG_PATH}\` | \`late_return_fee\` | The fee for a late book |`,
   `| \`${LONG_PATH}:7-9\` | \`fee\` | The same fee |`,
+  "",
+  "<Checklist>",
+  "",
+  `- [ ] Read \`${LONG_PATH}\` once more.`,
+  "",
+  "</Checklist>",
   "",
   ...Array.from({ length: 60 }, (_, i) => `${"word ".repeat(i % 20)}\`Loan.kt:${100 + i}-${140 + i}\` and more text after it.\n`),
 ].join("\n");
@@ -285,7 +291,7 @@ test.describe("Wiki reader: report blocks", () => {
           };
         });
       }, CODE_REF_CLASS);
-      expect(codes).toHaveLength(67);
+      expect(codes).toHaveLength(68);
       for (const c of codes) {
         const at = `${c.text} at ${width}`;
         const long = c.text.length > 100;

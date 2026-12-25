@@ -2911,6 +2911,8 @@ function buildWikiPageCss(): string {
       background: var(--bg-inset); box-shadow: none;
     }
     .wiki-article :is(td, th) code.${CODE_REF_CLASS} { display: inline; white-space: nowrap; }
+    /* A flex item is never narrower than its longest word without this. */
+    .wiki-article .check-item > .check-text { min-width: 0; }
     .wiki-article a.${CODE_REF_LINK_CLASS} { text-decoration: none; }
     .wiki-article a.${CODE_REF_LINK_CLASS}:hover code.${CODE_REF_CLASS} { border-color: var(--accent); color: var(--text-primary); }
     .wiki-article.${CODE_REFS_OFF_CLASS} .${CODE_REF_GROUP_CLASS} { display: none; }
