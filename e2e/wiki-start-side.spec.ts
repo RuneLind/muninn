@@ -604,6 +604,30 @@ test.describe("somebody in the group fag", () => {
     expect(await sameAsOnTime(browser, ["late"], { click: "bok/Del 1.md", act })).toContain("Connections unavailable");
   });
 
+  for (const [what, cut] of [["is gone", false], ["cannot be fetched", true]] as const) {
+    test(`a page that ${what}, opened from a page: the dates get the room that the lens switch leaves in the bar`, async ({ page }) => {
+      await richList(page, Promise.resolve());
+      await page.goto(`${first(PORT)}&relPath=bok%2FDel%201.md`);
+      const bar = page.locator("#wikiBreadcrumb");
+      await expect(bar.locator(".wiki-lens-switch")).toBeVisible();
+      await expect(bar).toHaveAttribute("data-dates", "all");
+      // The widest pane with no room for every date beside the switch, whatever the font.
+      await bar.evaluate(async (el) => {
+        const pane = el.parentElement!;
+        for (let width = pane.clientWidth; el.dataset.dates === "all" && width > 200; width -= 10) {
+          pane.style.maxWidth = `${width}px`;
+          await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+        }
+      });
+      await expect(bar).toHaveAttribute("data-dates", "one");
+      if (cut) await page.route("**/api/wiki/page?*", (route) => route.abort());
+      await page.locator("#articleWrap .wiki-article a[data-relpath]").first().evaluate((a) => (a.setAttribute("data-relpath", "bok/Borte.md"), (a as HTMLElement).click()));
+      await expect(page.locator("#articleWrap .wiki-empty-state")).toBeVisible();
+      await expect(bar.locator(".wiki-lens-switch")).toHaveCount(0);
+      await expect(bar).toHaveAttribute("data-dates", "all");
+    });
+  }
+
   test("a wiki with no panel is as it was before there was one: what stands before the list, and what the list then does", async ({ page }) => {
     await page.route((url) => url.pathname === "/wiki", async (route) => {
       const res = await route.fetch();

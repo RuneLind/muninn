@@ -1608,8 +1608,7 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
         consumeUrlLens();
         document.getElementById("articleWrap")!.innerHTML =
           `<div class="wiki-empty-state">${esc(data.error)}</div>`;
-        // The bar's lens switch is the previous page's; it goes with that article.
-        removeLensSwitch(document.getElementById("wikiBreadcrumb"));
+        dropLensSwitch();
         setDiscussHandoffEnabled(false); // and «Ask Claude Code», which would ask about it
         // Its stale report goes with it: the tab says the page did not load (A12).
         staleForFailedPage();
@@ -1799,12 +1798,20 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
       consumeUrlLens();
       document.getElementById("articleWrap")!.innerHTML =
         `<div class="wiki-empty-state">Failed to load page: ${esc(err.message)}</div>`;
-      removeLensSwitch(document.getElementById("wikiBreadcrumb"));
+      dropLensSwitch();
       setDiscussHandoffEnabled(false);
       staleForFailedPage();
       connectionsForFailedPage();
       renderList();
     });
+}
+
+/** A failed page load leaves the previous page's bar, but its lens switch goes
+ *  with that article. Row 1 is measured again: the dates can have its room. */
+function dropLensSwitch(): void {
+  const bar = document.getElementById("wikiBreadcrumb");
+  removeLensSwitch(bar);
+  if (bar) placeBarRow1(bar);
 }
 
 /** A failed page load empties the right panel: what it held was the view left
