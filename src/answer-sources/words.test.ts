@@ -40,6 +40,8 @@ describe("placesOf", () => {
     ["a 25 %‑rule", "25 % rule"],
     ["± 5", "+- 5"],
     ["≠ 5", "!= 5"],
+    ["≠ 5", "!== 5"],
+    ["≠ 5", "=/= 5"],
     ["± 5", "+− 5"],
     ["± 5", "+/− 5"],
     ["Café", "cafe"],
@@ -90,6 +92,73 @@ describe("placesOf", () => {
     ["form ab-10 / form ab-12", "form ab-12"],
     ["for € 5 a loaf", "€ 5"],
     ["for kr 5–kr 10 now", "kr 5 – kr 10"],
+    ["the 25 %-regelen there", "25 %"],
+    ["up 5 %-poeng now", "5 %-poeng"],
+    ["up 5 %-poeng now", "5 % poeng"],
+    ["for 5 a day", "5"],
+    ["see artikkel 14 a there", "artikkel 14a"],
+    ["see artikkel 14 a there", "14 a"],
+    ["see art. 14 i loven", "art. 14"],
+    ["see § 5 å there", "§ 5"],
+    ["see art. 14 and more", "art. 14"],
+    ["see § 13 (1) prosent there", "§ 13 (1)"],
+    // Only on the line of its number: under it stands a list.
+    ["Dette følger av § 5\na) når du baker", "§ 5"],
+    ["etter artikkel 14\na) når du baker", "artikkel 14"],
+    ["see art. 14 (2)\na nr. 2", "art. 14 (2)"],
+    ["Under article 14\na person may leave", "article 14"],
+    // The letter begins something else.
+    ["se kap. 5 s. 30", "kap. 5"],
+    ["see art. 14 (2) s. 5", "art. 14 (2)"],
+    ["see section 5 p. 30", "section 5"],
+    ["se kap. 5 s.  30", "kap. 5"],
+    ["se kap. 5 S. 30", "kap. 5"],
+    ["se kap. 5 P. 30", "kap. 5"],
+    ["regel 5 f.eks. gjelder", "regel 5"],
+    ["regel 5 f. eks. gjelder", "regel 5"],
+    ["regel 5 f. eks gjelder", "regel 5"],
+    ["regel 5 f.  eks. gjelder", "regel 5"],
+    ["Regel 5 F. eks. bakere", "regel 5"],
+    ["kap. 5 o.  l. gjelder", "kap. 5"],
+    ["kap. 5 o. l. gjelder", "kap. 5"],
+    ["punkt 5 e-post", "punkt 5"],
+    ["punkt 5 e‑post", "punkt 5"],
+    ["punkt 5 e‐post", "punkt 5"],
+    ["punkt 5 e-ID", "punkt 5"],
+    ["Section 4 E-mail", "section 4"],
+    ["see art. 3 (2) e-post", "art. 3 (2)"],
+    ["see § 3 (2) e-post", "§ 3 (2)"],
+    // The article «a», or no rule at all.
+    ["Under article 14 a person may leave", "article 14"],
+    ["Under article 13 (1) a person may leave", "article 13 (1)"],
+    ["Under rule 5 a no-show is charged", "rule 5"],
+    ["Under section 5 a 12-year-old pays half", "section 5"],
+    ["Under article 9 a (small) fee applies", "article 9"],
+    ["Under article 9\u00a0a\u00a0fee applies", "article 9"],
+    ["the rule: 5 a day", "5"],
+    ["That breaks the rule. 5 b there", "5"],
+    ["Se art., 5 b there", "5"],
+    ["there are no 5 a day", "5"],
+    ["get 10 points 5 a day", "5"],
+    ["see art. 14) a nr. 2", "art. 14"],
+    ["the rule (5) b there", "5"],
+    ["(see art. 3, 14) a day", "14"],
+    ["see art. 14 a b there", "art. 14 a"],
+    // A word that only begins as «point», a place, another line, and what comes after the points.
+    ["About 5 percent pointed out errors", "5 percent"],
+    ["Rundt 5 prosent poengterte dette", "5 %"],
+    ["The 50% point is where it turns", "50%"],
+    ["a fee of 5 pst. Points are given", "5 %"],
+    ["a fee of 5 pst. (poeng teller ikke)", "5 %"],
+    ["a fee of 5 %\npoints are given", "5 %"],
+    ["a fee of 5 pst.\npoeng teller ikke", "5 %"],
+    ["a fee in %-points there", "%"],
+    ["the fee is 5 %. points there", "5 %"],
+    ["a 5 € points there", "5 €"],
+    ["a 20 ° points there", "20 °"],
+    ["up 5 %-poeng 2024 there", "2024"],
+    ["up 5 % points 10 loaves", "10 loaves"],
+    ["up 5 %-poeng, 20 % − 10 kr", "10 kr"],
   ])("«%s» says «%s»", (text, words) => expect(says(text, words)).toBe(true));
 
   test.each([
@@ -184,7 +253,80 @@ describe("placesOf", () => {
     ["week 5 2026", "2026"],
     ["for 100,- kr", "100 kr"],
     ["price 5 € 10 loaves", "5 €"],
+    // Points are another unit than the share.
+    ["up 5 %-poeng now", "5 %"],
+    ["up 5%-points now", "5 %"],
+    ["up 5 %‑point now", "5 %"],
+    ["up 5 percent-points now", "5 %"],
+    ["up 5 % points now", "5 %"],
+    ["up 5 ‰ points now", "5 ‰"],
+    ["up 5 pst. poeng now", "5 %"],
+    ["up 5 pct. points now", "5 %"],
+    // The letter names another rule.
+    ["see art. 14 a there", "art. 14"],
+    ["see artikkel 11 nr. 3 b there", "artikkel 11 nr. 3"],
+    ["see artiklene 14 a og 15", "artiklene 14"],
+    ["see article 14 a, first", "article 14"],
+    ["(article 14 a)", "article 14"],
+    ["see article 14 a", "article 14"],
+    ["see article 14 a \nnext", "article 14"],
+    ["see article 14 a. Those who", "article 14"],
+    ["is it article 14 a?", "article 14"],
+    ["see article 14 a-c", "article 14"],
+    ["see article 14 A there", "article 14"],
+    ["see article 14 b there", "article 14"],
+    ["see article 13 (1) b there", "article 13 (1)"],
+    ["see art. 14 a person", "art. 14"],
+    ["see § 2-13 a there", "§ 2-13"],
+    ["see art. 13-2 (1) a there", "art. 13-2 (1)"],
+    ["see art. 13 (1) a there", "art. 13 (1)"],
+    ["see art. 13(1)a there", "art. 13 (1)"],
+    ["see § 13 (1) a there", "§ 13 (1)"],
+    ["see art. 14–15 a there", "art. 14–15"],
+    ["see art. 14 a. Den som baker", "art. 14"],
+    ["see art. 14 a.\n10 loaves", "art. 14"],
+    ["følger av art. 14 a. 3 dager er nok", "art. 14"],
+    ["følger av § 5 a. 14 dager er nok", "§ 5"],
+    ["se art. 5 a. E. Hansen baker", "art. 5"],
+    ["regel 5 f. ekstra brød", "regel 5"],
+    ["regel 5 b. eks der", "regel 5"],
+    ["bakt etter § 5 a-ordningen", "§ 5"],
+    // After «§ 5» each letter counts.
+    ["følger av § 5 a. f. eks. for bakere", "§ 5"],
+    ["se § 5 f.eks. her", "§ 5"],
+    ["se § 5 s. 30", "§ 5"],
+    // On another line stands something else.
+    ["bakt etter kap. 5 s.\n30 loaves", "kap. 5"],
+    ["bakt etter kap. 5 f.\neks. rolls", "kap. 5"],
+    ["bakt etter kap. 5 a.\nb. rolls", "kap. 5"],
+    ["see punkt 5 a-c there", "punkt 5"],
+    ["etter art. 5\na) når du baker", "art. 5 a"],
+    // Another sign than «=».
+    ["if n !== 5 loaves", "5 loaves"],
+    ["if n =/= 5", "5"],
+    ["if n!==5", "5"],
   ])("«%s» does not say «%s»", (text, words) => expect(says(text, words)).toBe(false));
+
+  /** Those of the words, parted by spaces, for which it does not hold. */
+  const failing = (words: string, holds: (word: string) => boolean) => words.split(" ").filter((w) => !holds(w));
+
+  test("each word that has a letter after its number", () => {
+    const stops = "art arts para paras sec sect kap chap pkt nr";
+    const english = "article articles section sections rule rules chapter chapters paragraph paragraphs clause clauses point annex annexes appendix appendices";
+    const others =
+      "§ artikkel artikkelen artikler artiklene paragraf paragrafen paragrafer paragrafene kapittel kapittelet kapitlet kapitler kapitlene punkt punktet punkter punktene nummer nummeret regel regelen regler reglene vedlegg vedlegget vedleggene ledd leddet leddene avsnitt avsnittet avsnittene bilag bilaget bilagene";
+    expect(failing(`${stops} ${english} ${others}`, (w) => !says(`see ${w} 5 b there`, `${w} 5`) && says(`see ${w} 5 there`, `${w} 5`))).toEqual([]);
+    expect(failing(stops, (w) => !says(`see ${w}. 5 a there`, `${w}. 5`))).toEqual([]);
+    expect(failing(`${english} ${others}`.replace("§ ", ""), (w) => says(`the ${w}. 5 b there`, "5"))).toEqual([]);
+    expect(failing(english, (w) => says(`${w} 5 a person may`, `${w} 5`) && !says(`${w} 5 a, then`, `${w} 5`))).toEqual([]);
+    expect(failing(`${stops} ${others}`, (w) => !says(`${w} 5 a person may`, `${w} 5`))).toEqual([]);
+  });
+
+  test("each word for the points of a share", () => {
+    const words = "poeng poenget poengene poenga poengs points pp pt pts";
+    expect(failing(`${words} point`, (w) => !says(`up 5 %-${w} now`, "5 %") && says(`up 5 %-${w}x now`, "5 %"))).toEqual([]);
+    expect(failing(words, (w) => !says(`up 5 % ${w} now`, "5 %") && !says(`up 5 pst. ${w} now`, "5 %"))).toEqual([]);
+  });
 
   // The rule is a list of what is harmless, so these go over every sign there is.
   const SIGNS = Array.from({ length: 0x3000 }, (_, i) => String.fromCodePoint(i)).filter((c) => /[\p{P}\p{S}]/u.test(c));
@@ -318,6 +460,11 @@ describe("placesOf", () => {
       ["for 5 kr ± kr 1", "kr 1"],
       ["for 5 kr – 10 kr", "5"],
       ["a 7 − 5 b", "5"],
+      // After the points of a share too, the true minus is the sign of its number.
+      ["up 5 %-poeng − 10 %-poeng", "10 %-poeng"],
+      ["up 5 %-poeng − 10 kr", "10 kr"],
+      ["up 5 %-poeng\n− 10 kr", "10 kr"],
+      ["up 5 %-poeng − fra 10", "10"],
       ["a −5 kr b", "5 kr"],
       ["a − 5 kr b", "5 kr"],
       ["a 5 x 10 plate", "5"],
@@ -427,12 +574,9 @@ describe("placesOf", () => {
     const number = () => pick([digits(), `${digits()},${digits()}`, `${digits()}.${digits()}`, "5 000", "1.234.567", "12 000,50", "01.12.2026", "7:30", "7½"]);
     // A number that is a part of something longer comes with all of it, and a
     // number or a minus never stands beside another number of the text around.
-    const thing = () =>
-      pick([
-        word(), word(), word(), number(), `${number()} %`, `${number()}%`, `-${number()}%`, `§ ${number()}`, `§${number()}`, `${number()}${word()}`, `${word()}-${number()}${word()}`,
-        `${word()}/${number()}${word()}`, `${word()}_${word()}`, `${word()}_${number()}`, `${number()}–${number()}`, `${number()}/${number()}`, `${number()} ${word()}/${word()}`,
-        `${word()}-${word()}`, `€${number()}`, `${number()} €`, `${number()} promille`, `(${number()} ${word()})`, `«${word()}»`, `${number()} · ${word()}`, `${word()}'s`,
-      ]);
+    // «N» is a number and «W» a word, written only for the one that is picked.
+    const THINGS = "W|W|W|N|N %|N%|-N%|§ N|§N|NW|W-NW|W/NW|W_W|W_N|N–N|N/N|N W/W|W-W|€N|N €|N promille|(N W)|«W»|N · W|W's".split("|");
+    const thing = () => pick(THINGS).replace(/[NW]/g, (c) => (c === "N" ? number() : word()));
     // Without words of its own after it, a number would take a sign or a cell from the text around.
     const before = () => `${pick(["", "Bread ", "The baker, ", "Rye. ", "Rolls: ", "So – "])}${pick(["", "(", "«", "“"])}`;
     const after = () => pick(["", ".", ", and", ") more", "» he said", " and more", "! So", " – so", "; rye"]);
@@ -535,6 +679,14 @@ describe("100,000 characters are read at once", () => {
     ["a sign that is named alone", run("a "), "+"],
     ["a number on each line", run("5\n"), "5 5"],
     ["a word of one letter that stands in one long word", run("a"), "a"],
+    ["accents with no letter", run("\u0301"), "5"],
+    ["accents over one letter", `a${run("\u0301")}-5`, "a"],
+    ["signs for a picture", run("\ufe0f"), "5"],
+    ["hyphens before numbers", run("a\u0301-5"), "5"],
+    ["slashes and signs for equal", run("=/"), "≠ 5"],
+    ["letters after rules", run("art. 13 (1) a "), "art. 13"],
+    ["a letter and spaces after a rule", `article 5 a${run(" ")}b`, "article 5"],
+    ["a letter, a full stop and spaces after a rule", `art. 5 a.${run(" ")}b`, "art. 5"],
   ])("%s", (_, text, words) => {
     const start = performance.now();
     placesOf(text, words);
