@@ -436,7 +436,7 @@ describe("the details prompt", () => {
     const prompt = (mockCallHaiku.mock.calls[0] as any[])[0] as string;
     for (const text of [
       "a fixed interval of minutes, hours, days or weeks, such as every 14 days", '"Every other week" is 1209600000, also when a weekday is named', '"every week on Tuesday" has days',
-      "neither the user nor the assistant's reply names any time, hour is null", "such as 25:00 or every 400 days, as it was said",
+      "neither the user nor the assistant's reply names any time, hour is null", "such as 25:00 (hour 25) or every 400 days, as it was said",
       "goes here, also for a reminder: an end date, or the hours between which it runs",
     ]) expect(prompt).toContain(text);
   });
