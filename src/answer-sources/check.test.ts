@@ -226,6 +226,15 @@ describe("checkAnswerSources", () => {
       expect(result.ms).toBeLessThan(2_000);
     });
 
+    test("a connector that gives up a moment before the limit ran out of time", async () => {
+      const oneShot = (async (_p, _c, _b, opts) => {
+        const end = performance.now() + opts.timeoutMs! - 2;
+        while (performance.now() < end) await Bun.sleep(0);
+        throw new Error("429 Too many requests");
+      }) as typeof executeOneShot;
+      expect((await run({ oneShot, limitMs: 80 })).result).toMatchObject({ status: "failed", reason: "time_up" });
+    });
+
     test("the time is up in call 2: the marks of call 1 stand, none of them full", async () => {
       let n = 0;
       const oneShot = (() => (n++ ? new Promise(() => {}) : Promise.resolve(reply(JSON.stringify(FIRST))))) as unknown as typeof executeOneShot;

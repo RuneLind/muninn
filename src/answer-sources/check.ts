@@ -147,6 +147,10 @@ class CheckCallError extends Error {
   override name = "CheckCallError";
 }
 
+/** A connector stops at whole milliseconds, so a little before the deadline, and
+ *  can then report the refusal it was waiting out. That is still the time. */
+const timeIsUp = (deadline: number) => deadline - performance.now() < 5;
+
 function failsAfter(ms: number): { over: Promise<never>; clear: () => void } {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const over = new Promise<never>((_, reject) => {
@@ -175,8 +179,8 @@ async function askForList(
     }
   };
   for (let attempt = 1; ; attempt++) {
+    if (timeIsUp(deadline)) throw new CheckCallError("source check: timeout");
     const timeoutMs = Math.floor(deadline - performance.now());
-    if (timeoutMs <= 0) throw new CheckCallError("source check: timeout");
     const reply = await tracedOneShot(input.tracer, label, prompt, input.config, input.bot, {
       systemPrompt,
       timeoutMs,
@@ -271,7 +275,7 @@ export async function checkAnswerSources(input: AnswerSourcesInput): Promise<Ans
     const result = await check(input, deadline, (m) => void (model = m || model));
     return { ...result, ...facts() };
   } catch (err) {
-    const reason = performance.now() >= deadline || (err instanceof CheckCallError && err.message.endsWith("timeout")) ? "time_up" : "first_call";
+    const reason = timeIsUp(deadline) || (err instanceof CheckCallError && err.message.endsWith("timeout")) ? "time_up" : "first_call";
     log.warn("Source check failed: {reason} ({error})", {
       botName: input.bot.name,
       reason,
