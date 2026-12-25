@@ -103,18 +103,27 @@ interface SourcePage {
   pieces: FetchedPiece[];
 }
 
-/** An address in an answer, with a host or without one. */
-const ADDRESS_RE = /(?:https?:\/\/|(?<![\p{L}\p{N}_.~:%/-])\/)(?:[^\s()<>"`]|\([^\s()<>"`]*\))+/giu;
+/** An address in an answer, with a host or without one. It never reaches past `](`,
+ *  where the text of a link ends. */
+const ADDRESS_RE = /(?:https?:\/\/|(?<![\p{L}\p{N}.~:%/-]_{0,2})\/)(?:(?!\]\()[^\s()<>"`]|\([^\s()<>"`]*\))+/giu;
 /** Stands for the host of an address that has none. */
 const HERE = "http://here.invalid";
+
+/** Whether an address is a link's own (`[x](…)`, `[x](<…>)`, `<…>`), so that it is taken
+ *  whole. Any other is written in the text, and so is one in a link that was cut off. */
+function isLinkAddress(answer: string, start: number, end: number): boolean {
+  const before = answer.slice(Math.max(0, start - 3), start);
+  if (before.endsWith("](")) return /^(?:\)|\s+["'])/.test(answer.slice(end, end + 9));
+  // `<address|text>` ends at the bar.
+  return before.endsWith("<") && answer[end] === ">" && (before === "](<" || !answer.slice(start, end).includes("|"));
+}
 
 /** The wiki page that an address leads to. An instance with a login must know its
  *  own addresses (`MUNINN_ALLOWED_ORIGINS`), and no other host counts there.
  *  Without a login it may not know the address its bot was told to write, so any
  *  host with the path `/wiki` counts: a link to a wiki of the same name on
  *  another server is then read as ours. The text must still have been fetched. */
-function linkedPage(found: string): { wiki: string | undefined; relPath: string } | undefined {
-  const address = bareAddress(found).replace(/&amp;/g, "&");
+function linkedPage(address: string): { wiki: string | undefined; relPath: string } | undefined {
   if (!URL.canParse(address, HERE)) return undefined;
   const { origin, pathname, searchParams } = new URL(address, HERE);
   const relPath = searchParams.get("relPath");
@@ -124,7 +133,11 @@ function linkedPage(found: string): { wiki: string | undefined; relPath: string 
 }
 
 /** The wiki pages an answer links to, in the order it names them. */
-const linkedPages = (answer: string) => [...answer.matchAll(ADDRESS_RE)].flatMap(([found]) => linkedPage(found) ?? []);
+const linkedPages = (answer: string) =>
+  [...answer.matchAll(ADDRESS_RE)].flatMap(({ 0: found, index }) => {
+    const address = isLinkAddress(answer, index, index + found.length) ? found : bareAddress(found);
+    return linkedPage(address.replace(/&amp;/g, "&")) ?? [];
+  });
 
 async function sourcePages(answer: string, returned: readonly string[]): Promise<SourcePage[]> {
   const pages: SourcePage[] = [];

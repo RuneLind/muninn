@@ -129,6 +129,31 @@ describe("the links in an answer", () => {
     `https://evil.example/?next=${PATH}`,
   ])("another path is not ours: %s", async (text) => expect(await found(text)).toBe(false));
 
+  // Each kind of address, with what may follow it, in each place.
+  const KINDS = { link: `[Loans](${PATH})`, "link in <>": `[Loans](<${PATH}>)`, "link with a title": `[Loans](${PATH} "Loans, and more")`, "<>": `<${HERE}>`, "<> with no host": `<${PATH}>`, bare: HERE, "bare with no host": PATH, "bare with &amp;": HERE.replace("&", "&amp;") };
+  test.each(Object.entries(KINDS))("found before every sign, and in every place: %s", async (_, address) => {
+    const signs = ["", ".", ",", ";", ":", "!", "?", ")", "]", "}", "*", "_", "~", '"', "'", "’", "”", "“", "»", "›", "|", "–", "—", "…"].map((sign) => `${address}${sign} og mer`);
+    const places = [`**${address}**`, `_${address}_`, `__${address}__`, `*${address}*`, `(${address})`, `[${address}]`, `{${address}}`, `“${address}“`, `‹${address}›`, `| a |${address}|`, `> ${address}`];
+    const lost: string[] = [];
+    for (const text of [...signs, ...places]) if (!(await found(text))) lost.push(text);
+    expect(lost).toEqual([]);
+  });
+
+  test("a link's own address is taken whole, and one in the text is not", async () => {
+    for (const name of ["Lån,«nye».md", "Lån|gamle.md"]) {
+      await writeFile(path.join(library, "concepts", name), LOANS);
+      __resetWikiCacheForTest();
+      const address = `/wiki?wiki=library&relPath=concepts/${name}`;
+      const whole = [`[x](${address})`, `[x](<${address}>)`, `[x](${address} "a title")`];
+      for (const text of whole) expect([text, await found(text)]).toEqual([text, true]);
+    }
+    // A link that was cut off is text.
+    expect(await found(`[Loans](${PATH}.`)).toBe(true);
+    // A link's text that is an address: the link counts, not the two as one.
+    expect(await found(`[${PATH}](${PATH})`)).toBe(true);
+    expect(await found(`[${PATH}](https://other.example/x)`)).toBe(true);
+  });
+
   test("an instance that knows its own addresses counts no other host", async () => {
     __setAuthPolicyForTest({ authenticating: true, mode: "entra", allowedOrigins: ["https://wiki.example"], dashboardPort: 3010 });
     try {
