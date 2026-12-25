@@ -43,8 +43,9 @@ beforeEach(() => {
 });
 afterEach(() => void Object.assign(retryClock, real));
 
+/** No `toolsDisabled`: a run that says it ends with its first reply, and these need the tool loop. */
 const bot = (over: Partial<BotConfig> = {}) =>
-  ({ name: "retry-bot", dir: "/nonexistent", baseUrl: upstream.baseUrl, model: "m", toolsDisabled: true, ...over }) as BotConfig;
+  ({ name: "retry-bot", dir: "/nonexistent", baseUrl: upstream.baseUrl, model: "m", ...over }) as BotConfig;
 
 async function run(steps: UpstreamStep[], over: Partial<BotConfig> = {}, reader: Pick<StreamProgressCallback, "textUnseen"> = {}) {
   upstream.script(...steps);
