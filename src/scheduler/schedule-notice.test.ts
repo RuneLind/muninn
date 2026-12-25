@@ -16,7 +16,7 @@ describe("describeSchedule", () => {
     [null, "every day"], [[], "every day"], [[0, 1, 2, 3, 4, 5, 6], "every day"], [[6, 5, 4, 3, 2, 1, 0, 9], "every day"],
     [[0, 5, 1], "Mon, Fri, Sun"], [[1, 1], "Mon"],
     // The scheduler reads 0-6 only: 7 is no Sunday.
-    [[1, 9], "Mon"], [[0, 7], "Sun"], [[7], "no known weekday"], [[-1, 8], "no known weekday"],
+    [[1, 9], "Mon"], [[0, 7], "Sun"], [[7], "on an unknown weekday"], [[-1, 8], "on an unknown weekday"],
   ])("days %j: %s", (scheduleDays, text) => {
     expect(describeSchedule({ ...row, scheduleDays, scheduleMinute: 5 })).toBe(`${text} at 08:05`);
   });

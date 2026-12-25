@@ -15,6 +15,7 @@ const SHARED_CHANGE = "A stored schedule of yours was changed.";
 const SWITCHED_OFF = " It will not run: schedules are switched off here.";
 const NOT_READ = " It will not run: only schedules made on Telegram do, and asking for the same one there does not move it.";
 const REMOVED = " Its instruction was removed.";
+const UNKNOWN_DAYS = "on an unknown weekday";
 
 /** The platforms whose rows `getTasksDueNow` reads, none included (a test holds them equal). */
 export function schedulesRunOn(platform: Platform | undefined): boolean {
@@ -26,7 +27,7 @@ const anyOf = (words: readonly string[]) => `(?:${words.map(escapeRegExp).join("
 const DAY = anyOf(WEEK.map(([, name]) => name));
 const UNIT = anyOf(UNITS.map(([, name]) => name));
 const SPAN = /`[^`\n]*`(?: \(the first \d+ of \d+ characters\))?/.source;
-const WHEN = String.raw`(?:every (?!day)${UNIT}|every -?\d[\d.e+-]* ${UNIT}s|(?:every day|no known weekday|${DAY}(?:, ${DAY})*) at \d\d:\d\d)`;
+const WHEN = String.raw`(?:every (?!day)${UNIT}|every -?\d[\d.e+-]* ${UNIT}s|(?:every day|${UNKNOWN_DAYS}|${DAY}(?:, ${DAY})*) at \d\d:\d\d)`;
 const runShape = (word: string) => String.raw`(?: ${word} run: ${DAY} \d+ [A-Z][a-z]+ at \d\d:\d\d(?: \([\w/:+-]+\))?\.|${anyOf([SWITCHED_OFF, NOT_READ])})?`;
 const SAVED = String.raw`Schedule saved: ${SPAN}, ${WHEN}\.${runShape("First")}(?: Instruction: ${SPAN}\.)?`;
 const CHANGED = String.raw`Schedule changed: ${SPAN}, (?:still ${WHEN}|now ${WHEN} instead of ${WHEN})\.${runShape("Next")}(?: New instruction: ${SPAN}\.|${escapeRegExp(REMOVED)})?`;
@@ -46,7 +47,7 @@ export function describeSchedule(t: NoticeRow): string {
   if (t.scheduleIntervalMs) return describeInterval(t.scheduleIntervalMs);
   const days = t.scheduleDays ?? [];
   const named = WEEK.filter(([d]) => days.includes(d)).map(([, name]) => name);
-  const when = days.length === 0 || named.length === 7 ? "every day" : named.join(", ") || "no known weekday";
+  const when = days.length === 0 || named.length === 7 ? "every day" : named.join(", ") || UNKNOWN_DAYS;
   return `${when} at ${String(t.scheduleHour).padStart(2, "0")}:${String(t.scheduleMinute).padStart(2, "0")}`;
 }
 

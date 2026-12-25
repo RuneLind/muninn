@@ -31,6 +31,7 @@ const { processMessage } = await import("./message-processor.ts");
 const { extractionTrackerStats } = await import("../ai/extraction-tracker.ts");
 const { saveScheduledTask, getAllScheduledTasks, getTasksDueNow, computeNextRun } = await import("../db/scheduled-tasks.ts");
 const { getDb } = await import("../db/client.ts");
+const { endsWithFailureSentence } = await import("../ai/failure-text.ts");
 
 setupTestDb();
 
@@ -221,6 +222,20 @@ describe("the line in chat", () => {
     expect(order).toEqual(["answer", "line"]);
   });
 
+  test("an answer that could not be sent: the line still comes, after the failure sentence", async () => {
+    const order: string[] = [];
+    let sends = 0;
+    const { result, rows } = await turn("telegram", {
+      say: async (m: string) => { if (++sends === 1) throw new Error("chat gone"); order.push(m); },
+      sendNotice: async (m: string) => { order.push(m); },
+    });
+    expect(result).toBeUndefined();
+    expect(rows).toHaveLength(1);
+    expect(order).toHaveLength(2);
+    expect(endsWithFailureSentence(order[0]!)).toBe(true);
+    expect(order[1]).toStartWith("Schedule saved: <code>Water the ferns</code>");
+  });
+
   test("a chat that never takes its line, or refuses it, leaves the slot, the turn and the row alone", async () => {
     for (const sendNotice of [() => new Promise<void>(() => {}), async () => { throw new Error("chat gone"); }]) {
       await getDb()`DELETE FROM scheduled_tasks`;
@@ -323,5 +338,23 @@ describe("through the handlers", () => {
     expect(texts.filter((t) => t.includes("ANSWER"))).toHaveLength(updates);
     expect(texts.filter((t) => t.includes("Schedule"))).toEqual([]);
     expect(deleted).toBe(deletes);
+  });
+
+  test("a follow-up in a Slack channel thread gets the line in that thread", async () => {
+    const { createSlackMessageHandler } = await import("../slack/handler.ts");
+    const { handleThreadFollowUp } = await import("../slack/handlers/thread-follow-up.ts");
+    const posts: { channel: string; thread_ts?: string; text: string }[] = [];
+    const client = {
+      auth: { test: async () => ({ user_id: "UBOT" }) },
+      conversations: { info: async () => ({ channel: { name: "garden" } }), replies: async () => ({ messages: [] }) },
+      chat: { postMessage: async (m: (typeof posts)[number]) => { posts.push(m); } },
+    };
+    const app = { client: { users: { info: async () => ({ user: { name: "kari" } }) } } };
+    await handleThreadFollowUp(app as any, client as any, bot, createSlackMessageHandler(cfg, bot), () => true, "U-line", "remind me to water the ferns", "C1", "5.0");
+    await extracted();
+    expect(posts).toEqual([
+      { channel: "C1", thread_ts: "5.0", text: expect.stringContaining(ANSWER) },
+      { channel: "C1", thread_ts: "5.0", text: expect.stringMatching(/^Schedule saved: `Water the ferns`/) },
+    ]);
   });
 });
