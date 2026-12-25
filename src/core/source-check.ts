@@ -20,7 +20,8 @@ const log = getLog("core", "source-check");
 export interface SourceCheckUpdate {
   /** The answer's row. */
   messageId: string;
-  state: "running" | "done" | "failed" | "left-out";
+  /** `none`: not checked, as every later read says too. */
+  state: "running" | "done" | "failed" | "left-out" | "none";
   /** Why it failed or was left out. */
   reason?: string;
   /** One per claim, in the answer's order; only when done. */
@@ -51,6 +52,15 @@ export interface CheckedTurn {
 
 type Outcome = AnswerSourcesResult | (Pick<AnswerSourcesResult, "model" | "ms" | "claimsVersion"> & { status: "failed"; reason: "queue" | "time_up" });
 
+/** Never throws: the turn goes on whatever the listener does. */
+export function tellSourceCheck(hook: SourceCheckHook, update: SourceCheckUpdate): void {
+  try {
+    hook.onUpdate(update);
+  } catch (err) {
+    log.error("Source check update failed: {error}", { botName: hook.bot.name, messageId: update.messageId, error: err instanceof Error ? err.message : String(err) });
+  }
+}
+
 /** Returns at once; the check runs in the background queue. */
 export function startSourceCheck(turn: CheckedTurn): void {
   const answeredAt = performance.now();
@@ -60,13 +70,7 @@ export function startSourceCheck(turn: CheckedTurn): void {
   const bot: BotConfig = setting.model ? { ...hook.bot, model: setting.model } : hook.bot;
   const props = { botName: bot.name, userId, messageId };
 
-  const tell = (update: Omit<SourceCheckUpdate, "messageId">): void => {
-    try {
-      hook.onUpdate({ messageId, ...update });
-    } catch (err) {
-      log.error("Source check update failed: {error}", { ...props, error: err instanceof Error ? err.message : String(err) });
-    }
-  };
+  const tell = (update: Omit<SourceCheckUpdate, "messageId">): void => tellSourceCheck(hook, { messageId, ...update });
 
   const finish = async (outcome: Outcome): Promise<void> => {
     let stored = false;
@@ -86,8 +90,8 @@ export function startSourceCheck(turn: CheckedTurn): void {
       // The database's code only: its message can quote the row, which holds the claims.
       log.error("Source check not stored: {code}", { ...props, code: (err as { code?: string }).code ?? "unknown" });
     }
-    // What a reload cannot show is not shown now either.
-    if (!stored) return tell({ state: "failed", reason: "not_stored" });
+    // Every later read finds no row, so this is what it says.
+    if (!stored) return tell({ state: "none" });
     if (outcome.status === "done") return tell({ state: "done", marks: shownMarks(outcome.claims) });
     tell({ state: outcome.status === "failed" ? "failed" : "left-out", reason: outcome.reason });
   };

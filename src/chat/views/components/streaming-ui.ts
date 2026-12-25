@@ -308,8 +308,6 @@ export function streamingUiScript(): string {
     if (meta.messageId && target) {
       var conv = conversations[meta.conversationId];
       if (conv && conv.type === 'web') attachFeedbackControls(target, meta.messageId);
-      // A check would have begun by now: this turn, like a button's, gets none.
-      if (conv && conv.type === 'web' && botChecksAnswers() && !sourceChecks.has(meta.messageId)) noteSourceCheck(meta.messageId, { state: 'none' });
     }
 
     // A finished turn may BE a Jira draft, or may have run beside one. Either

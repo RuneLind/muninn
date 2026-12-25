@@ -73,9 +73,9 @@ export function sourceChecksScript(): string {
     var ended = SOURCE_CHECK_ENDED.indexOf(check.state) !== -1;
     if (known && !ended) {
       if (SOURCE_CHECK_ENDED.indexOf(known.state) !== -1) return drawSourceCheck(id);
-      // The read did not know yet that the check had begun. One it should have
-      // known of was cut off, as by a restart.
-      if (check.state === 'none' && sentSeq !== undefined && known.at > sentSeq) return drawSourceCheck(id);
+      // The read is older than what an event said. A check that a newer read does
+      // not know was cut off, as by a restart.
+      if (sentSeq !== undefined && known.at > sentSeq) return drawSourceCheck(id);
     }
     if (known) clearTimeout(known.timer);
     var now = { state: check.state, reason: check.reason, marks: check.marks, at: ++liveSeq };

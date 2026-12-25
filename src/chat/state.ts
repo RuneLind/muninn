@@ -2,7 +2,8 @@ import { registerChatTextHolder } from "../db/chat-text-holders.ts";
 import { getSimConversations, getSimMessages } from "../db/messages.ts";
 import { formatAnswerHtml } from "../web/answer-html.ts";
 import type { McpServerStatus } from "../ai/mcp-status.ts";
-import type { SourceCheckUpdate } from "../core/source-check.ts";
+import type { BotConfig } from "../bots/config.ts";
+import type { SourceCheckHook, SourceCheckUpdate } from "../core/source-check.ts";
 import type { DevRun, DevRunHandoff, DevRunEvent } from "../db/dev-runs.ts";
 
 export type ConversationType = "telegram_dm" | "slack_dm" | "slack_channel" | "slack_assistant" | "web";
@@ -387,6 +388,14 @@ export class ChatState {
     if (update.state === "running") this.sourceChecks.set(update.messageId, Date.now());
     else this.sourceChecks.delete(update.messageId);
     this.publish({ type: "source_check", conversationId, threadId, ...update });
+  }
+
+  /** What a turn in this conversation hands to `processMessage`, when `bot`'s answers
+   *  are checked. `bot` is the one of its own config.json. A Slack or Telegram
+   *  conversation is read back as raw text, with no room for marks. */
+  sourceCheckHook(bot: BotConfig, conversationId: string, threadId?: string | null): SourceCheckHook | undefined {
+    if (!bot.answerSources || this.conversations.get(conversationId)?.type !== "web") return undefined;
+    return { bot, onUpdate: (update) => this.publishSourceCheck(conversationId, update, threadId ?? null) };
   }
 
   /** When this answer's check began, or undefined when none runs. */

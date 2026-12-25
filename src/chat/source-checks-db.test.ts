@@ -19,8 +19,12 @@ import * as checksDb from "../db/answer-source-checks.ts";
 import { cleanupOldMessages } from "../db/chat-text-retention.ts";
 import { getDb } from "../db/client.ts";
 import { createConnector } from "../db/connectors.ts";
-import { createThread, updateThreadConnector } from "../db/threads.ts";
+import { setBotDefaultUser } from "../db/chat-preferences.ts";
+import { birthDevRun, insertHandoff, updateDevRun } from "../db/dev-runs.ts";
+import { createThread, getOrCreatePeerThread, updateThreadConnector } from "../db/threads.ts";
 import { ensureUser } from "../db/users.ts";
+import { shortRunId } from "../hivemind/mcp-server.ts";
+import { HivemindRouter } from "../hivemind/router.ts";
 import { ANSWERS } from "../test/bot-answers.ts";
 import { BOT, bot, conversation, cutOff, openPage, openThread, plainThread, setupChatPage, sleep, until, USER, type Page } from "../test/chat-page.ts";
 import { startSourceModel, type ModelRequest, type SourceModel } from "../test/fake-source-model.ts";
@@ -30,6 +34,7 @@ import { formatAnswerHtml, SOURCE_SLOT_HTML } from "../web/answer-html.ts";
 import { __setModelWikiRootsForTest, __setReadonlyWikiRootsForTest } from "../wiki/readonly.ts";
 import { __resetWikiRegistryForTest, __setWikiRegistryForTest } from "../wiki/registry-memo.ts";
 import { __resetWikiCacheForTest } from "../wiki/store.ts";
+import { processChatMessage } from "./processor.ts";
 import { ChatState, chatState, type ChatEvent } from "./state.ts";
 import { chatWebSocket, wsDataFor } from "./ws.ts";
 
@@ -56,6 +61,7 @@ beforeAll(() => void (unsubscribe = chatState.subscribe((e) => void events.push(
 beforeEach(() => {
   Object.assign(model, { requests: [], rules: [LOANS, ROOMS], gate: null, fail: null });
   bot.answerSources = SETTING;
+  bot.hivemind = undefined;
   events = [];
 });
 /** Ends what `hold` holds. */
@@ -232,15 +238,81 @@ test("the model fails the check: failed, with the reason in the row and no claim
   expect(signs(page).join("")).toBe("");
 });
 
-test("a result that could not be stored is shown as failed: a reload could not show it either", async () => {
+test("a result that could not be stored reads as not checked, on a page that was open, on one whose read was on its way, and on a new one", async () => {
   const spy = spyOn(checksDb, "insertAnswerSourceCheck").mockRejectedValue(Object.assign(new Error("Three weeks"), { code: "57P01" }));
   try {
-    await ask(LOANS.question, (await plainThread()).id);
+    const thread = await plainThread();
+    const open = await openThread(thread.id);
+    const release = hold("places");
+    await ask(LOANS.question, thread.id);
+    await shows(open, "running");
+    const late = await openPage({ url: `http://localhost/chat?bot=${BOT}&thread=${thread.id}` });
+    late.holdReads = true;
+    await until("the read is held", () => late.heldReads.length === 1 && late.sockets[0]?.open === true);
+    release();
     await ended();
-    expect(checks().at(-1)).toMatchObject({ state: "failed", reason: "not_stored" });
-    expect(checks().at(-1)!.marks).toBeUndefined();
+    const [message] = await answerRows(thread.id);
+    expect(checks().at(-1)).toEqual({ type: "source_check", conversationId: await conversation(), threadId: thread.id, messageId: message!.id, state: "none" });
+    late.heldReads.shift()!();
+    await until("the held read is drawn", () => notes(late).length === 1);
+    expect((await read(thread.id)).at(-1)!.sourceCheck).toEqual({ state: "none" });
+    for (const page of [open, late, await openThread(thread.id)]) expect(notes(page)).toEqual(["none"]);
   } finally {
     spy.mockRestore();
+  }
+});
+
+test("a new page whose read of the marks failed has the answer with its rooms and no line", async () => {
+  const thread = await plainThread();
+  await ask(LOANS.question, thread.id);
+  await ended();
+  const { sourceCheck, ...answer } = (await read(thread.id)).at(-1)!;
+  expect(sourceCheck?.state).toBe("done");
+  const marksRead = spyOn(checksDb, "getAnswerSourceMarks").mockRejectedValue(new Error("connection lost"));
+  try {
+    expect((await read(thread.id)).at(-1)!).toEqual(answer);
+    const page = await openThread(thread.id);
+    expect([notes(page), signs(page)]).toEqual([[], LOANS_SIGNS.map(() => "")]);
+  } finally {
+    marksRead.mockRestore();
+  }
+});
+
+test("an open page whose read of the marks failed keeps what it knows, also of an answer it has from reads only", async () => {
+  const other = await plainThread("other");
+  const thread = await plainThread();
+  const page = await openThread(thread.id);
+  const release = hold("places");
+  await ask(LOANS.question, thread.id);
+  await shows(page, "running");
+  const marksRead = spyOn(checksDb, "getAnswerSourceMarks");
+  const landing = async (act: () => unknown, on = page) => {
+    const landed = on.landed;
+    await act();
+    await until("the read has landed", () => on.landed > landed);
+    await sleep(30);
+  };
+  try {
+    marksRead.mockRejectedValueOnce(new Error("connection lost"));
+    await landing(() => cutOff(page, async () => {
+      release();
+      await ended();
+    }));
+    expect(marksRead).toHaveBeenCalledTimes(1);
+    expect(notes(page)).toEqual(["running"]);
+    await landing(() => cutOff(page, async () => {}));
+    expect(notes(page)).toEqual(["done"]);
+
+    // As when the server has let go of the messages of a conversation long unused.
+    chatState.getConversation(await conversation())!.messages.length = 0;
+    const later = await openThread(thread.id);
+    await landing(() => later.pickThread(other.id), later);
+    expect(notes(later)).toEqual([]);
+    marksRead.mockRejectedValueOnce(new Error("connection lost"));
+    await landing(() => later.pickThread(thread.id), later);
+    expect([notes(later), signs(later)]).toEqual([["done"], LOANS_SIGNS]);
+  } finally {
+    marksRead.mockRestore();
   }
 });
 
@@ -410,7 +482,7 @@ test("the answer is deleted while it is checked: nothing is stored, and a stored
   await getDb()`DELETE FROM messages WHERE thread_id = ${thread.id}`;
   release();
   await ended();
-  expect(checks().at(-1)).toMatchObject({ state: "failed", reason: "not_stored" });
+  expect(states()).toEqual(["running", "none"]);
   expect(await rows()).toHaveLength(0);
 
   model.gate = null;
@@ -514,6 +586,89 @@ test("a turn that failed has no room for marks, no row, no event and no note, li
   expect(await rows()).toHaveLength(0);
   const failed = (await read(thread.id)).at(-1)!;
   expect([failed.failure, failed.sourceCheck, failed.text.includes("src-slot")]).toEqual([true, undefined, false]);
+});
+
+/** Runs the turn that `peer` starts, through the router's own code and the real pipeline. */
+async function hivemindTurn(peer: string, text: string): Promise<void> {
+  bot.hivemind = { enabled: true, namespaces: ["private"], autoRespondPeers: ["harbour"], devLoop: { autoOrchestrate: true, autoReengageOnRed: true } };
+  const router = new HivemindRouter(chatState, {
+    getBotConfig: () => bot, getClient: () => null, config: { profile: "default", claudeModel: "m", claudeTimeoutMs: 20_000 } as never,
+  });
+  await router.route(BOT, { fromId: `${peer}-id`, fromSummary: peer, fromCwd: `/work/${peer}`, text, sentAt: new Date().toISOString(), namespace: "private" });
+  await router.pendingAutorespond;
+  await router.pendingHandoffInterpret;
+  await router.pendingAdvanceRun;
+}
+/** A development run on `threadId` that waits for its last peer. */
+async function devRun(threadId: string, handoffs: [peerName: string, role: "build" | "test" | "orchestrate", status: "done" | "sent"][], status?: "verifying"): Promise<string> {
+  const run = await birthDevRun({ botName: BOT, userId: USER, issueKey: "LIB-1", threadId });
+  await updateDevRun(run.id, { specPath: "specs/LIB-1.md", ...(status ? { status } : {}) });
+  for (const [peerName, role, state] of handoffs) await insertHandoff({ runId: run.id, peerName, role, status: state });
+  return shortRunId(run.id);
+}
+const HIVEMIND_TURNS: [what: string, start: (threadId: string) => Promise<void>][] = [
+  ["a reply to a peer", () => hivemindTurn("harbour", LOANS.question)],
+  ["the turn that starts the end-to-end test by itself", async (threadId) => {
+    const run = await devRun(threadId, [["builder", "build", "done"], ["tester", "test", "sent"]]);
+    await hivemindTurn("tester", `done\n<!-- status: done run:${run} -->`);
+  }],
+  ["the turn that starts the build again by itself", async (threadId) => {
+    const run = await devRun(threadId, [["builder", "build", "done"], ["tester", "test", "done"], ["runner", "orchestrate", "sent"]], "verifying");
+    await hivemindTurn("runner", `failed\n<!-- e2e: red run:${run} -->`);
+  }],
+];
+const OWN_TURNS: typeof HIVEMIND_TURNS = [
+  ["a button's prompt", (threadId) => ask(`<!-- prompt:deep -->${LOANS.question}`, threadId)],
+  ["a machine's prompt", (threadId) => ask(`<!-- research:jira -->${LOANS.question}`, threadId)],
+  ["a turn with an instruction of its own", async (threadId) => {
+    await processChatMessage(await conversation(), LOANS.question, bot, { profile: "default", claudeModel: "m", claudeTimeoutMs: 20_000 } as never,
+      threadId, undefined, undefined, true, { turnInstruction: "Write a draft." });
+  }],
+];
+/** What the page has of its one answer. */
+const drawn = (page: Page) => page.all("#chatMessages .msg-bot").map((m) => [m.querySelector(".msg-body")!.innerHTML, m.querySelector(".msg-source-note")?.outerHTML]);
+
+test.each([...HIVEMIND_TURNS, ...OWN_TURNS])("%s: the server says that it is not checked, and a reload changes nothing", async (_what, start) => {
+  model.rules = [{ ...LOANS, question: "" }];
+  await setBotDefaultUser(BOT, USER);
+  const thread = await getOrCreatePeerThread(USER, BOT, "private/harbour");
+  const page = await openThread(thread.id);
+  page.holdFrame = (e) => e.type === "source_check";
+  await start(thread.id);
+  await until("the server has said it", () => states().length > 0 && page.heldFrames.length > 0);
+  await until("the turn is over", () => Object.keys(chatState.getConversations().find((c) => c.botName === BOT)?.threadStatus ?? {}).length === 0);
+  await sleep(30);
+  // The page does not guess it.
+  expect([page.all(".msg-bot").length, notes(page).length]).toEqual([1, 0]);
+  page.heldFrames.shift()!();
+
+  expect(notes(page)).toEqual(["none"]);
+  expect(signs(page)).toHaveLength(LOANS_MARKS.length);
+  expect(drawn(page)).toEqual(drawn(await openThread(thread.id)));
+  expect(states()).toEqual(["none"]);
+  expect(events.findIndex((e) => e.type === "source_check")).toBeGreaterThan(events.findIndex((e) => e.type === "message" && e.message.sender === "bot"));
+  await waitForPendingExtractions(10_000);
+  expect(model.requests.filter((r) => r.kind !== "answer")).toEqual([]);
+  expect(await rows()).toHaveLength(0);
+});
+
+test.each([...HIVEMIND_TURNS, ...OWN_TURNS])("%s, for a bot without the setting: no event, no query and the same HTML as before", async (_what, start) => {
+  bot.answerSources = undefined;
+  model.rules = [{ ...LOANS, question: "" }];
+  await setBotDefaultUser(BOT, USER);
+  const thread = await getOrCreatePeerThread(USER, BOT, "private/harbour");
+  const marksRead = spyOn(checksDb, "getAnswerSourceMarks");
+  try {
+    const page = await openThread(thread.id);
+    await start(thread.id);
+    await until("the answer is there", () => page.all(".msg-bot").length === 1);
+    await sleep(30);
+    expect(events.flatMap((e) => (e.type === "message" && e.message.sender === "bot" ? [e.message.text] : []))).toEqual([formatAnswerHtml(LOANS.answer)]);
+    expect((await read(thread.id)).at(-1)!.text).toBe(formatAnswerHtml(LOANS.answer));
+    expect([states(), notes(page), marksRead.mock.calls]).toEqual([[], [], []]);
+  } finally {
+    marksRead.mockRestore();
+  }
 });
 
 test("an answer from before the setting is not checked, and says so; so does one whose claims are cut in another way now", async () => {

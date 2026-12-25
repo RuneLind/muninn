@@ -25,7 +25,7 @@ export function shownMarks(claims: readonly Pick<CheckedClaim, "mark" | "place">
 }
 
 export interface ShownSourceCheck {
-  /** `none`: never made, cut off by a restart, or made of other claims than the answer has now. */
+  /** `none`: never made, cut off by a restart, not stored, or made of other claims than the answer has now. */
   state: "running" | "done" | "failed" | "left-out" | "none";
   reason?: string;
   /** One per claim, in the answer's order. */
@@ -46,18 +46,20 @@ export function shownCheck(stored: StoredMarks | undefined, content: string): Sh
 /**
  * The checks of `answers`, all owned by `userId`. `runningSince` gives when a check that
  * still runs began; it is read before the table, or a check that ends in between is in neither.
+ * Null when the table could not be read: that is not the same as "no check".
  */
 export async function shownChecks(
   userId: string,
   answers: readonly { id: string; content: string }[],
   runningSince: (messageId: string) => number | undefined,
-): Promise<Map<string, ShownSourceCheck>> {
+): Promise<Map<string, ShownSourceCheck> | null> {
   const running = new Map(answers.map((a) => [a.id, runningSince(a.id)]));
   // A thread must open also when its marks cannot be read.
   const stored = await getAnswerSourceMarks(userId, answers.map((a) => a.id)).catch((err) => {
     log.error("Source checks not read: {error}", { userId, error: err instanceof Error ? err.message : String(err) });
-    return new Map<string, StoredMarks>();
+    return null;
   });
+  if (!stored) return null;
   return new Map(answers.map(({ id, content }) => {
     const since = running.get(id);
     if (since !== undefined && !stored.has(id)) return [id, { state: "running", elapsedMs: Math.max(0, Date.now() - since) }];

@@ -1610,7 +1610,9 @@ const CHAT_SCRIPT = `
         if (!node) return;
         stampModel(node, r.model);
         if (convType === 'web') attachFeedbackControls(node, r.id);
+        // Without a state the server could not read it: what the page knows stands.
         if (r.sourceCheck) noteSourceCheck(r.id, r.sourceCheck, sentSeq);
+        else drawSourceCheck(r.id);
       });
       // A live answer that the read was sent too early to hold.
       lives.forEach(function(l) { drawSourceCheck(l.id); });

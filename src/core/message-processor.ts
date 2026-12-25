@@ -18,7 +18,7 @@ import { assemblePrompt } from "./prompt-assembly.ts";
 import { attachToolSpans } from "./tool-spans.ts";
 import { logRequestTiming } from "./timing-log.ts";
 import { handleProcessError } from "./process-error.ts";
-import { startSourceCheck, type SourceCheckHook } from "./source-check.ts";
+import { startSourceCheck, tellSourceCheck, type SourceCheckHook } from "./source-check.ts";
 import { ShownText } from "./shown-text.ts";
 import { pushActiveTurn, popActiveTurn, runInActiveTurn } from "../hivemind/active-turn.ts";
 
@@ -101,8 +101,9 @@ export interface ProcessMessageParams {
    * bot's identity, memories and history are exactly what the turn is for.
    */
   turnInstruction?: string;
-  /** Check the answer against the wiki once it is sent, and tell the caller. The
-   *  web chat only, for a bot with `answerSources` in its config.json. */
+  /** Check the answer against the wiki once it is sent, and tell the caller. Every
+   *  turn in a web conversation hands it over (`ChatState.sourceCheckHook`); one
+   *  whose question is not a person's own message is told `none`. */
   sourceCheck?: SourceCheckHook;
 }
 
@@ -351,12 +352,16 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
 
     // Outside the extraction condition above: `skipExtractions` is always on for
     // an Entra user, whose answers are the ones to check.
-    if (params.sourceCheck && platform === "web" && !params.turnInstruction && !isMachinePrompt) {
+    const askedByPerson = !params.skipUserSave && !params.turnInstruction && !isMachinePrompt;
+    const checkHook = platform === "web" ? params.sourceCheck : undefined;
+    if (checkHook && !askedByPerson) {
+      tellSourceCheck(checkHook, { messageId, state: "none" });
+    } else if (checkHook) {
       const asked = recentMessages.findIndex((m) => m.id === questionId);
       // Without a thread the history spans all of them, so none is «the one before».
       const earlier = threadId && asked > 0 ? recentMessages.slice(0, asked).findLast((m) => m.role === "user") : undefined;
       startSourceCheck({
-        hook: params.sourceCheck,
+        hook: checkHook,
         config,
         trace: t.context,
         userId,

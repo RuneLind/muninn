@@ -633,14 +633,14 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       threadId || undefined,
       true,
     );
-    const checksAnswers = isWeb && botConfigs.some((b) => b.name === conversation.botName && b.answerSources);
-    const checks = checksAnswers && !raw
+    const checksAnswers = !raw && isWeb && botConfigs.some((b) => b.name === conversation.botName && b.answerSources);
+    const checks = checksAnswers
       ? await shownChecks(conversation.userId, msgs.filter((m) => m.webAnswer), (messageId) => chatState.sourceCheckSince(messageId))
       : null;
     const messages = msgs.map((m) => ({
       id: m.id,
       sender: roleToSender(m.role),
-      text: raw ? m.content : (isWeb && m.role === "assistant" ? formatAnswerHtml(m.content, { sourceSlots: checks?.has(m.id) }) : m.content),
+      text: raw ? m.content : (isWeb && m.role === "assistant" ? formatAnswerHtml(m.content, { sourceSlots: checksAnswers && m.webAnswer }) : m.content),
       timestamp: m.createdAt,
       threadId: m.threadId,
       traceId: m.traceId,
