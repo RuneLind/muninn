@@ -83,20 +83,25 @@ describe("a read of something else at the wrong moment", () => {
     });
   }
 
-  test("two bots clicked in turn, the first one's remembered model answered last: the second keeps its own", async () => {
-    const m = await setUp({ remembered: "Alpha" });
-    await threadsDb.switchThread(USER, BOT2, "main");
-    await m.remember(BOT2, "Gamma");
-    m.page.holdAnswer = isPreferenceRead;
-    m.page.$(`.bot-pill[data-bot="${BOT}"]`)!.click();
-    await until("it is read", () => m.page.heldAnswers.length === 1);
-    m.page.holdAnswer = null;
-    m.page.$(`.bot-pill[data-bot="${BOT2}"]`)!.click();
-    await until("a thread", () => !!m.page.$(".thread-item.active"));
-    await m.page.quiet(1);
-    await m.deliver();
-    expect([m.shown().dropdown, dropdown(m.page).disabled]).toEqual(["Gamma", false]);
-  });
+  for (const last of ["first", "second"]) {
+    test(`two bots clicked in turn, the ${last} one's remembered model answered last: the second keeps its own`, async () => {
+      const m = await setUp({ remembered: "Alpha" });
+      await threadsDb.switchThread(USER, BOT2, "main");
+      await m.remember(BOT2, "Gamma");
+      m.page.holdAnswer = (c) => c.method === "GET" && c.url.startsWith("/chat/preferences/");
+      for (const [n, botName] of [BOT, BOT2].entries()) {
+        m.page.$(`.bot-pill[data-bot="${botName}"]`)!.click();
+        await until("it is read", () => m.page.heldAnswers.length === n + 1);
+      }
+      if (last === "first") m.page.heldAnswers.reverse();
+      m.page.heldAnswers.shift()!();
+      await m.page.quiet(1);
+      expect(dropdown(m.page).disabled).toBe(last === "second");
+      await m.deliver();
+      await until("a thread", () => !!m.page.$(".thread-item.active"));
+      expect([m.shown().dropdown, dropdown(m.page).disabled]).toEqual(["Gamma", false]);
+    });
+  }
 
   test("a pick at another bot is accepted while this one's remembered model is read: it is not used here", async () => {
     const m = await setUp({ own: "Alpha", hold: ["Beta"] });
