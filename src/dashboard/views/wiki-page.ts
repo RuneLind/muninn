@@ -80,6 +80,7 @@ import { STALE_TAB_TITLE, wikiStaleTabStyles } from "./components/wiki-stale-tab
 import { wikiStaleSummaryStyles } from "./components/wiki-stale-summary.ts";
 import { wikiStaleMarkStyles } from "./components/wiki-stale-marks.ts";
 import { quizStyles } from "./components/wiki-quiz.ts";
+import { startBoxStyles, type WikiStartBox } from "./components/wiki-start-box-model.ts";
 import { ISSUE_STATUS_STYLES } from "./components/wiki-issue-rows.ts";
 import { FACTCHECK_CONF_CHIP_CSS } from "./components/factcheck-conf-chip-styles.ts";
 import type { AuthRole } from "../../auth/role.ts";
@@ -145,8 +146,8 @@ export async function renderWikiPage(opts?: {
    *  click-block of both the write and the egress affordances. Presentation only
    *  — every server seam re-checks the root. */
   readonlyWiki?: boolean;
-  /** Is the selected read-only wiki also in `WIKI_MODEL_ROOTS` (a bot's own
-   *  search tool may send its pages to a model)? Only changes the read-only
+  /** Is the selected read-only wiki also in `WIKI_MODEL_ROOTS` (a bot may
+   *  send its pages to a model)? Only changes the read-only
    *  texts; ignored unless `readonlyWiki`. */
   modelWiki?: boolean;
   /** Absolute filesystem root the selected wiki is SERVED from — the same value
@@ -175,6 +176,8 @@ export async function renderWikiPage(opts?: {
   role?: AuthRole | null;
   /** The nav's Quiz link for role `user` (`quizNavHref`). */
   quizHref?: string | null;
+  /** The box on this wiki's first page (a bot's `startPage`); null without one. */
+  startBox?: WikiStartBox | null;
 }): Promise<string> {
   const assets = await getWikiAssets();
   const wikis = opts?.wikis ?? [];
@@ -404,6 +407,7 @@ export async function renderWikiPage(opts?: {
 
   <script>
     window.__WIKI_NAME__ = ${escJsonScript(selected)};
+    window.__WIKI_START__ = ${escJsonScript(opts?.startBox ?? null)};
     // Wiki-readonly instance: the client dims + blocks the write actions so the
     // 403 is visible before the click (the server is still the authority).
     window.__WIKI_READONLY__ = ${isWikiReadonly() ? "true" : "false"};
@@ -416,7 +420,7 @@ export async function renderWikiPage(opts?: {
     // The picker navigates with a full page load, so the flag is always the
     // open wiki's.
     window.__WIKI_READONLY_WIKI__ = ${readonlyWiki ? "true" : "false"};
-    // …also in WIKI_MODEL_ROOTS: a bot's own search tool may send these pages to
+    // …also in WIKI_MODEL_ROOTS: a bot may send these pages to
     // a model, which picks the read-only texts that say so.
     window.__WIKI_MODEL_ALLOWED__ = ${modelWiki ? "true" : "false"};
     // The wiki's root on THIS host — what makes the breadcrumb's ⧉ Copy path
@@ -4399,6 +4403,7 @@ ${FACTCHECK_CONF_CHIP_CSS}    /* Compact per-claim fact-check tool log — a scr
     ${wikiStaleSummaryStyles()}
     ${wikiStaleMarkStyles()}
     ${quizStyles()}
+    ${startBoxStyles()}
 `;
 }
 

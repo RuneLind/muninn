@@ -41,6 +41,7 @@ src/dashboard/routes/data-routes.ts | GET /api/users/:userId/overview | admin-zo
 
 src/chat/routes.ts | body.userId in POST /conversations | own-user-guard
 src/chat/routes.ts | body.userId in POST /threads | own-user-guard
+src/chat/routes.ts | body.userId in POST /questions | own-user-guard   # read only with auth off, where it is the browser's own choice in the chat; with a login it is not read, for an admin either
 src/chat/routes.ts | body.userId in PUT /bot-preferences/:botName/default-user | admin-zone   # it sets BOT-GLOBAL state, so there is no "own" version; it sits under /chat/* and is therefore on zones.ts's DENY LIST rather than reached by default-deny
 src/dashboard/routes/data-routes.ts | body.userId in POST /api/users | admin-zone   # minting a row has no "own" version, and a guard here would only make it un-callable
 src/dashboard/routes/research-routes.ts | body.userId in POST /api/research/chat | own-user-guard   # creates a conversation AND a real thread

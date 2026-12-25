@@ -1,0 +1,143 @@
+/**
+ * The answers that are not checked: what the line under them, the row and the
+ * log say (`src/test/checked-chat.ts`).
+ *
+ * Its own process: it mocks the embedding module.
+ */
+import { expect, mock, test } from "bun:test";
+import { startSourceCheck } from "../core/source-check.ts";
+import { renderAnswerChecksPage } from "../dashboard/views/answer-checks-page.ts";
+import { BOT, bot, openThread, plainThread, until, USER } from "../test/chat-page.ts";
+import { answerRows, ask, captureLog, checksOver, ended, model, notes, noteText, read, rows, setupCheckedChat, shows, signs, states } from "../test/checked-chat.ts";
+import { LOANS, pageLink, ROOMS } from "../test/library-wiki.ts";
+import { __setModelWikiRootsForTest } from "../wiki/readonly.ts";
+import { sourceCheckTexts, sourceCheckTextScript } from "./views/components/source-checks.ts";
+
+mock.module("../ai/embeddings.ts", () => ({ generateEmbedding: async () => null, warmupEmbeddings: async () => {}, loadEmbeddingModel: async () => {} }));
+
+setupCheckedChat();
+
+const NO_TEXT = "Not checked against the wiki: found no wiki text to check against.";
+/** An answer that links to the page the bot read. */
+const linked = (page: string, link: string) => ({ ...LOANS, read: [`concepts/${page}`], answer: `You book a room at the desk, see ${link}.` });
+test.each<[string, typeof LOANS & { closed?: true }, string, string]>([
+  ["another source", { ...LOANS, tools: ["code_search"] }, "other_source", "Not checked against the wiki: the answer also uses other sources."],
+  ["no page", { ...LOANS, read: [] }, "no_wiki_text", NO_TEXT],
+  ["a page it does not link to", { ...LOANS, answer: "You may keep a book for three weeks." }, "no_wiki_text", NO_TEXT],
+  ["a page it links to that is HTML", linked("Desk.html", "[the desk](/wiki?wiki=library&relPath=concepts%2FDesk.html)"), "no_wiki_text", NO_TEXT],
+  ["a page it links to by name", linked("Rooms.md", "[the rooms](/wiki?wiki=library&page=Rooms)"), "no_wiki_text", NO_TEXT],
+  ["a page it links to with a relative link", linked("Rooms.md", "[the rooms](concepts/Rooms.md)"), "no_wiki_text", NO_TEXT],
+  ["a page it links to that is one line of over 16 KB", linked("Long.md", pageLink("Long")), "no_wiki_text", NO_TEXT],
+  ["a page it links to that may not go to the model", { ...linked("Rooms.md", pageLink("Rooms")), closed: true }, "no_wiki_text", NO_TEXT],
+])("an answer from %s is left out, with the reason in the row, the event, the read and the line", async (_what, rule, reason, line) => {
+  if (rule.closed) __setModelWikiRootsForTest([]);
+  model.rules = [rule];
+  const thread = await plainThread();
+  const page = await openThread(thread.id);
+  await ask(LOANS.question, thread.id);
+  await shows(page, "left-out");
+  expect(noteText(page)).toBe(line);
+  expect(await rows()).toMatchObject([{ state: "left_out", reason, claims: null }]);
+  expect((await read(thread.id)).at(-1)!.sourceCheck).toEqual({ state: "left-out", reason });
+  expect(model.requests.some((r) => r.kind !== "answer")).toBe(false);
+});
+
+test("every text of the line, in both languages, and the page gets those of the instance it is on", () => {
+  expect(sourceCheckTexts("nais")).toEqual({
+    running: "Sjekker svaret mot wikien …",
+    done: "Sjekket mot wikien. Det som ikke har merke, er ikke sjekket.",
+    failed: "Fikk ikke sjekket svaret mot wikien.",
+    other_source: "Ikke sjekket mot wikien: svaret bruker også andre kilder.",
+    no_wiki_text: "Ikke sjekket mot wikien: fant ingen wikitekst å sjekke mot.",
+    none: "Ikke sjekket mot wikien.",
+    source: "kilde",
+    half: "sier bare en del av dette",
+    red: "passer ikke med siden",
+    noSource: "ingen kilde",
+  });
+  expect(sourceCheckTexts("default")).toMatchObject({ running: "Checking the answer against the wiki …", failed: "Could not check the answer against the wiki.", none: "Not checked against the wiki." });
+  const before = process.env.MUNINN_PROFILE;
+  try {
+    for (const profile of ["nais", "default"] as const) {
+      process.env.MUNINN_PROFILE = profile;
+      expect(JSON.parse(sourceCheckTextScript().replace(/^var SOURCE_CHECK_TEXT = |;$/g, ""))).toEqual(sourceCheckTexts(profile));
+    }
+  } finally {
+    if (before === undefined) delete process.env.MUNINN_PROFILE;
+    else process.env.MUNINN_PROFILE = before;
+  }
+});
+
+test.each([
+  ["nais", { no_wiki_text: "Utelatt: ingen wikitekst å sjekke mot", internal: "Feilet: en feil hos oss" }, "betyr som regel at svaret ikke lenker til noen side boten har lest", ["relPath", "Markdown", "ikke kan sendes til modellen", "ikke fikk noen hel linje"]],
+  ["default", { no_wiki_text: "Left out: no wiki text to check against", internal: "Failed: a fault of our own" }, "usually means that the answer links to no page the bot read", ["relPath", "Markdown", "may not be sent to the model", "no whole line"]],
+] as const)("the admins' words on the %s instance for a reason, and what an answer with no wiki text can mean", (profile, reasons, usual, others) => {
+  const html = renderAnswerChecksPage(profile);
+  expect(JSON.parse(/id="acTexts">(.*?)<\/script>/s.exec(html)![1]!).reasons).toMatchObject(reasons);
+  const intro = /<p class="ac-intro">(.*?)<\/p>/s.exec(html)![1]!;
+  for (const words of [usual, ...others]) expect(intro).toContain(words);
+});
+
+const TABLE = "| Thing | Fee |\n|---|---|\n| Book | 500 kr |";
+const FEE = `500 kr, see ${pageLink("Rooms")}.`;
+test.each([
+  ["nothing but «Yes.»", { answer: "Yes." }],
+  ["a price and a link", { answer: FEE }],
+  ["a price and a link, after another source", { answer: FEE, tools: ["code_search"] }],
+  ["a price and a link to a page the bot did not read", { answer: FEE, read: [] }],
+  ["a table and a link", { answer: `${TABLE}\n\nSources:\n- ${pageLink("Rooms")}` }],
+  ["a box", { answer: `<Callout type="info">\nA room is free for two hours, says ${pageLink("Rooms")}, and then it costs 500 kr.\n</Callout>` }],
+  ["code", { answer: "```\na room is free for two hours, and then it costs 500 kr\n```" }],
+  ["headings", { answer: "## A room is free for two hours\n\n## Then it costs 500 kr an hour" }],
+])("an answer with no claim, %s: no check, and the line says that it is not checked, live and after a reload", async (_what, rule) => {
+  model.rules = [{ ...ROOMS, ...rule }];
+  const thread = await plainThread();
+  const live = await openThread(thread.id);
+  await ask(ROOMS.question, thread.id);
+  await until("the line is there", () => notes(live).length === 1 && notes(live)[0] !== "running");
+  await checksOver();
+  expect(states()).toEqual(["none"]);
+  expect(await rows()).toHaveLength(0);
+  expect(model.requests.filter((r) => r.kind !== "answer")).toEqual([]);
+  expect((await read(thread.id)).at(-1)!.sourceCheck).toEqual({ state: "none" });
+  for (const page of [live, await openThread(thread.id)]) {
+    expect([notes(page), noteText(page), signs(page)]).toEqual([["none"], "Not checked against the wiki.", []]);
+  }
+});
+
+test("a misspelled tool in the setting: the log names the tool that was not on the list, once, and no text of the turn", async () => {
+  bot.answerSources = { tools: ["library_reed"] };
+  const lines = await captureLog("info", "answerSources.tools");
+  const thread = await plainThread();
+  await ask(LOANS.question, thread.id);
+  await ended();
+  await ask(LOANS.question, thread.id);
+  await ended(2);
+  expect((await rows()).map((r) => r.reason)).toEqual(["other_source", "other_source"]);
+  expect(lines.map((l) => l.properties)).toEqual([{ botName: BOT, tools: "library_read" }]);
+});
+
+test("the log names a tool once for each bot, and never one that is no source", async () => {
+  const thread = await plainThread();
+  await ask(ROOMS.question, thread.id);
+  await ended();
+  const [message] = await answerRows(thread.id);
+  const lines = await captureLog("info", "answerSources.tools");
+  const run = async (name: string, ...tools: string[]) => {
+    startSourceCheck({
+      hook: { bot: { ...bot, name }, onUpdate: () => {} }, config: { claudeModel: "m" } as never, trace: { traceId: crypto.randomUUID(), parentId: null } as never,
+      userId: USER, messageId: message!.id as string, question: { id: null, text: ROOMS.question }, earlier: null, answer: ROOMS.answer,
+      toolCalls: [
+        ...["report_intent", "ToolSearch", "tool_search_tool", "mcp__shelf__library_read", ...tools].map((t) => ({ name: t, output: "text" })),
+        { name: "no_such_tool", output: '{"error":"Unknown tool"}' },
+      ],
+    });
+    await checksOver();
+  };
+  await run("first", "code_search", "code_search");
+  await run("first", "code_search");
+  await run("second", "code_search");
+  await run("first", "code_search", "web_search", "mail_search");
+  await run("third");
+  expect(lines.map((l) => [l.properties.botName, l.properties.tools])).toEqual([["first", "code_search"], ["second", "code_search"], ["first", "web_search, mail_search"]]);
+});

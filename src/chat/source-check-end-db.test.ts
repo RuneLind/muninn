@@ -1,0 +1,92 @@
+/**
+ * How the line of a running check ends when nobody told the page of the check's
+ * end (`src/test/unheard-check.ts`), on a page that has the thread open.
+ *
+ * Its own process: it mocks the embedding module.
+ */
+import { expect, mock, spyOn, test } from "bun:test";
+import { getDb } from "../db/client.ts";
+import { plainThread } from "../test/chat-page.ts";
+import { answer, atTheEnd, CHECKED, CHECKING, end, FAILED, LIMIT, lines, marksUnreadable, noNetwork, NOT, open, OTHER, refuse, secondBefore, setupUnheardCheck, wire, type End } from "../test/unheard-check.ts";
+import { chatState } from "./state.ts";
+
+mock.module("../ai/embeddings.ts", () => ({ generateEmbedding: async () => null, warmupEmbeddings: async () => {}, loadEmbeddingModel: async () => {} }));
+
+setupUnheardCheck();
+
+test.each<[string, End | "running", (() => void) | null, [string, string, string, number]]>([
+  ["done", "done", null, [CHECKED, CHECKED, CHECKED, 1]],
+  ["failed", "failed", null, [FAILED, FAILED, FAILED, 1]],
+  ["left out", "left_out", null, [OTHER, OTHER, OTHER, 1]],
+  ["still running", "running", null, [FAILED, FAILED, FAILED, 1]],
+  ["with no row", "none", null, [NOT, NOT, NOT, 1]],
+  ["done, and its marks cannot be read", "done", marksUnreadable, [CHECKING, "", "", 1]],
+  ["still running, and the marks cannot be read", "running", marksUnreadable, [CHECKING, "", "", 1]],
+  ["done, and one read is refused", "done", () => refuse(1), [CHECKING, CHECKED, CHECKED, 2]],
+  ["done, and two reads are refused", "done", () => refuse(2), [CHECKING, CHECKED, CHECKED, 3]],
+  ["done, and three reads are refused", "done", () => refuse(3), [CHECKING, "", CHECKED, 4]],
+  ["done, and every read is refused", "done", () => refuse(99), [CHECKING, "", "", 4]],
+  ["done, and there is no network", "done", () => void (wire.reads = noNetwork), [CHECKING, "", "", 4]],
+  ["done, and the reads hang", "done", () => void (wire.reads = () => "hang"), [CHECKING, "", "", 1]],
+])("the check is %s, and its event is lost", async (_what, state, reading, want) => {
+  const { page } = await secondBefore((await plainThread()).id, state);
+  reading?.();
+  expect(await atTheEnd(page)).toEqual(want);
+});
+
+test.each<[string, End | "running", string]>([["done", "done", CHECKED], ["still running", "running", FAILED]])(
+  "the last read answers after 20 seconds that the check is %s: the line is gone by then, and comes back with that", async (_what, state, says) => {
+    const { page } = await secondBefore((await plainThread()).id, state);
+    page.holdReads = true;
+    expect(await atTheEnd(page, { 20: () => page.heldReads.shift()!() })).toEqual([CHECKING, "", says, 1]);
+  });
+
+test.each([[5, CHECKED], [30, ""]])("the last read hangs, and the event comes %i seconds after the time: it is drawn", async (second, at10) => {
+  const thread = await plainThread();
+  const { page, id } = await secondBefore(thread.id, "running");
+  wire.reads = () => "hang";
+  expect(await atTheEnd(page, { [second]: () => end(page, id, thread.id, "done", false) })).toEqual([CHECKING, at10, CHECKED, 1]);
+});
+
+test("the page is told of the end in time: it reads the thread no more", async () => {
+  const thread = await plainThread();
+  const { page, id } = await secondBefore(thread.id, "running");
+  await end(page, id, thread.id, "done", false);
+  expect(await atTheEnd(page)).toEqual([CHECKED, CHECKED, CHECKED, 0]);
+});
+
+test("the server forgot the conversation: the last read makes it again and says that the answer is not checked", async () => {
+  const { page } = await secondBefore((await plainThread()).id, "none");
+  chatState.clear();
+  expect(await atTheEnd(page)).toEqual([NOT, NOT, NOT, 2]);
+});
+
+test("the answer is deleted while it is checked, and its event is lost: the line goes away", async () => {
+  const { page } = await secondBefore((await plainThread()).id, "none");
+  await getDb()`DELETE FROM messages`;
+  expect(await atTheEnd(page)).toEqual([CHECKING, "", "", 1]);
+});
+
+test("the line stands for the whole ten seconds after the last read went out", async () => {
+  const { page } = await secondBefore((await plainThread()).id);
+  wire.reads = () => "hang";
+  await page.pass(10);
+  expect(lines(page)).toEqual([CHECKING]);
+  await page.pass(1);
+  expect(lines(page)).toEqual([]);
+});
+
+test("a page that is opened while the check runs counts from when the check began", async () => {
+  const thread = await plainThread();
+  await answer(await open(thread.id), thread.id);
+  const since = spyOn(chatState, "sourceCheckSince").mockImplementation(() => Date.now() - 100_000);
+  try {
+    const page = await open(thread.id);
+    await page.pass(LIMIT - 101);
+    expect(lines(page)).toEqual([CHECKING]);
+    await page.pass(2);
+    expect(lines(page)).toEqual([FAILED]);
+  } finally {
+    since.mockRestore();
+  }
+});

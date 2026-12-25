@@ -312,13 +312,12 @@ export const WIKI_READONLY_WIKI_MESSAGE =
   "This wiki is registered read-only (WIKI_READONLY_ROOTS) — muninn only reads it: no writes, no model calls, nothing sent to the web.";
 
 /** The read-only texts on a wiki also listed in `WIKI_MODEL_ROOTS`, where a
- *  bot's own search tool may send the pages to a model: the sentences above
- *  would be false there. muninn's own Ask stays off. */
+ *  bot may send the pages to a model: the sentences above would be false there. muninn's own Ask stays off. */
 export const WIKI_MODEL_INPUT_PLACEHOLDER = "Asking here is off";
 export const WIKI_MODEL_ASK_HINT =
-  "Asking here is off; the bot's search tool may send these pages to the model";
+  "Asking here is off; the bot may send these pages to the model, to search them and to check its own answers";
 export const WIKI_MODEL_WIKI_MESSAGE =
-  "muninn never writes this wiki; the bot's search tool may send its pages to the model";
+  "muninn never writes this wiki; the bot may send its pages to the model, to search them and to check its own answers";
 
 /** Is the page running against a wiki-readonly instance? The flag is injected by
  *  the server render as `window.__WIKI_READONLY__`. */
@@ -338,6 +337,13 @@ export function wikiReadonlyWikiFlag(win: unknown = globalThis): boolean {
  *  One rule for the Discuss controls and a Status row's «Ask». */
 export function wikiDiscussRefused(win: unknown = globalThis): boolean {
   return wikiReadonlyWikiFlag(win);
+}
+
+/** What a refused Discuss send says on the open wiki. The blocked click's sentence
+ *  would not say that the question went nowhere. */
+export function wikiDiscussRefusedMessage(): string {
+  const why = wikiModelAllowedFlag() ? "Only the bot may send its pages to the model." : "No page of it goes to a model.";
+  return `Your question was not sent: Discuss is off on this read-only wiki. ${why}`;
 }
 
 /** Is the open read-only wiki also in `WIKI_MODEL_ROOTS`? Injected as

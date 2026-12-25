@@ -699,6 +699,27 @@ describe("checkAnswerSources", () => {
       expect((await run({ wikiTools: [] })).result).toMatchObject({ status: "left_out", reason: "other_source" });
     });
 
+    test.each([
+      ["the bot's own connector", "library_read"],
+      ["Claude", "mcp__library__library_read"],
+      ["Claude, with «__» in the server's name", "mcp__my__shelf__library_read"],
+      ["Copilot", "library-library_read"],
+      ["Copilot, with «-» in the server's name", "my-shelf-library_read"],
+    ])("a tool that reads the wiki is known by its own name, as called by %s", async (_, name) => {
+      expect(marks((await run({ toolCalls: [{ name, output: LOANS }] }, FIRST, SECOND)).result)).toEqual(["full", "half", "red"]);
+    });
+
+    test.each(["mcp__library__code_search", "library-code_search", "mcp__library__old-library_read", "library_read_all", "old_library_read", "mcp__library__library_read_all", "library-library_read_all",
+      "x-tool_search_tool", "tool_search_tool_regex", "myToolSearch", "ToolSearchAll"])(
+      "«%s» is another tool", async (name) => {
+        expect((await run({ toolCalls: [read, { name, output: LOANS }] }, FIRST, SECOND)).result).toMatchObject({ reason: "other_source" });
+      });
+
+    test.each([["Claude", "ToolSearch"], ["Copilot", "tool_search_tool"]])("%s's own search for a tool to load, `%s`, is no source", async (_, name) => {
+      const toolCalls = [{ name, output: "[tool_reference]" }, { name: "mcp__library__library_read", output: LOANS }];
+      expect(marks((await run({ toolCalls }, FIRST, SECOND)).result)).toEqual(["full", "half", "red"]);
+    });
+
     test("a tool name that does not exist, and a tool that says what the bot does, count for nothing", async () => {
       const toolCalls = [read, { name: "libary_read", output: '{"error":"Unknown tool: libary_read"}' }, { name: "report_intent", output: "ok" }];
       expect(marks((await run({ toolCalls }, FIRST, SECOND)).result)).toEqual(["full", "half", "red"]);

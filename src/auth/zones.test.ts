@@ -133,8 +133,8 @@ describe("the health paths", () => {
 });
 
 describe("isAuditedCollectionRead", () => {
-  test("all seven collections, eight path entries — by-user is a separate registration", () => {
-    expect(AUDITED_COLLECTION_PATHS).toHaveLength(8);
+  test("all eight collections, nine path entries — by-user is a separate registration", () => {
+    expect(AUDITED_COLLECTION_PATHS).toHaveLength(9);
     for (const path of AUDITED_COLLECTION_PATHS) {
       expect(isAuditedCollectionRead("GET", path), path).toBe(true);
       expect(isAuditedCollectionRead("HEAD", path), path).toBe(true);
@@ -204,7 +204,7 @@ describe("every `admin-zone` inventory row is CHECKED against decideZone", () =>
 describe("AUDITED_COLLECTION_PATHS name REAL registered routes", () => {
   // The list drives the admin-collection audit hook, but nothing ties it to the
   // route table. Mutation proof: renaming `/api/watchers` → `/api/watcherz`
-  // leaves the suite green (`toHaveLength(8)` cannot see a substitution), so a
+  // leaves the suite green (`toHaveLength(9)` cannot see a substitution), so a
   // typo'd or renamed route silently drops out of the audit forever. Cross-check
   // each entry against a real `app.get("<path>", …)` registration.
   async function registeredGetPaths(): Promise<Set<string>> {
@@ -280,6 +280,13 @@ describe("the wiki read slice in the user zone", () => {
     expect(asSliceUser("/api/wiki/quiz/verdict").allowed).toBe(false);
     expect(asUser("/api/wiki/quiz/verdict", "POST").allowed).toBe(false);
     expect(asSliceUser("/api/wiki/quiz/export").allowed).toBe(false);
+    // The search box of a wiki's first page: a POST only, and nothing under it.
+    expect(asSliceUser("/api/wiki/start-search", "POST").allowed).toBe(true);
+    expect(asSliceUser("/api/wiki/start-search").allowed).toBe(false);
+    expect(asSliceUser("/api/wiki/start-search/x", "POST").allowed).toBe(false);
+    expect(asUser("/api/wiki/start-search", "POST").allowed).toBe(false);
+    // The question that box sends goes to the chat, in the user zone on every profile.
+    expect(asUser("/chat/questions", "POST")).toMatchObject({ allowed: true, zone: "user" });
     expect(asSliceUser("/api/wiki/quiz/export/confirm", "POST").allowed).toBe(false);
     // P8: the overview GET is in the slice (the handler gates the answer groups); default stays admin.
     expect(wikiRouteTable("read", "nais").some((r) => r.method === "GET" && r.path === "/api/wiki/quiz/overview")).toBe(true);

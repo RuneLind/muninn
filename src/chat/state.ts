@@ -2,6 +2,8 @@ import { registerChatTextHolder } from "../db/chat-text-holders.ts";
 import { getSimConversations, getSimMessages } from "../db/messages.ts";
 import { formatAnswerHtml } from "../web/answer-html.ts";
 import type { McpServerStatus } from "../ai/mcp-status.ts";
+import type { BotConfig } from "../bots/config.ts";
+import type { SourceCheckHook, SourceCheckUpdate } from "../core/source-check.ts";
 import type { DevRun, DevRunHandoff, DevRunEvent } from "../db/dev-runs.ts";
 
 export type ConversationType = "telegram_dm" | "slack_dm" | "slack_channel" | "slack_assistant" | "web";
@@ -17,6 +19,17 @@ export interface ChatConversation {
   /** The running turns of each busy thread: thread id (`""` for none) → turn id
    *  → status, the newest status last. An idle thread has no entry. */
   threadStatus?: Record<string, Record<string, string>>;
+  /** What each running turn has written since its last tool call (a wiki
+   *  turn: since it began), keyed the same way, for a page that opens in the middle of it. */
+  turnText?: Record<string, Record<string, string>>;
+}
+
+/** Sets one turn's value as its thread's newest; an empty one leaves nothing behind. */
+function setOfTurn(threads: Record<string, Record<string, string>>, threadId: string | null | undefined, turnId: string, value: string): void {
+  const turns = (threads[threadId ?? ""] ??= {});
+  delete turns[turnId];
+  if (value) turns[turnId] = value;
+  else if (Object.keys(turns).length === 0) delete threads[threadId ?? ""];
 }
 
 export interface ChatMessage {
@@ -55,6 +68,8 @@ export type ChatEvent =
   | { type: "tool_end"; conversationId: string; threadId?: string | null; name: string; displayName: string; tokensEstimate?: number; turnId?: string }
   | { type: "usage_progress"; conversationId: string; threadId?: string | null; inputTokens: number; outputTokens: number; model?: string; turnId?: string }
   | { type: "response_meta"; conversationId: string; threadId?: string | null; turnId?: string; messageId?: string; clientMessageId?: string; inputTokens: number; outputTokens: number; contextTokens?: number; contextWindow?: number; cacheReadTokens?: number; cacheCreationTokens?: number; durationMs: number; costUsd: number; model: string; numTurns: number; toolCalls?: { name: string; displayName: string; durationMs: number; tokensEstimate?: number }[] }
+  /** The check of an answer against the wiki. Not tied to the turn: it comes after its end. */
+  | ({ type: "source_check"; conversationId: string; threadId?: string | null } & SourceCheckUpdate)
   | { type: "mcp_status"; botName: string; servers: McpServerStatus[] }
   | { type: "dev_run"; conversationId: string; run: DevRun; handoffs: DevRunHandoff[] }
   | { type: "dev_run_event"; conversationId: string; runId: string; threadId?: string; event: DevRunEvent }
@@ -101,6 +116,8 @@ export class ChatState {
   /** Ids of threads deleted since the start, lower case: a turn still running
    *  on one answers afterwards. An id is never reused. */
   private deletedThreads = new Set<string>();
+  /** When each running source check began (epoch ms), by its answer's message id. */
+  private sourceChecks = new Map<string, number>();
 
   subscribe(fn: EventSubscriber): () => void {
     this.subscribers.add(fn);
@@ -190,12 +207,17 @@ export class ChatState {
    *  (`ChatTextHolder`). A message keeps the thread id as the web client sent
    *  it, so its case can differ. */
   forgetThread(id: string): void {
+    this.deletedThreads.add(id.toLowerCase());
+    this.dropThread(id);
+  }
+
+  /** Drop what is live of a thread that is still there: it takes new messages as before. */
+  dropThread(id: string): void {
     const threadId = id.toLowerCase();
-    this.deletedThreads.add(threadId);
     this.dropMessages((m) => m.threadId?.toLowerCase() === threadId);
     for (const conv of this.conversations.values()) {
-      for (const key of Object.keys(conv.threadStatus ?? {})) {
-        if (key.toLowerCase() === threadId) delete conv.threadStatus![key];
+      for (const threads of [conv.threadStatus ?? {}, conv.turnText ?? {}]) {
+        for (const key of Object.keys(threads)) if (key.toLowerCase() === threadId) delete threads[key];
       }
     }
   }
@@ -212,6 +234,7 @@ export class ChatState {
   /** Clear all conversations and state */
   clear(): void {
     this.conversations.clear();
+    this.sourceChecks.clear();
   }
 
   getConversation(id: string): ChatConversation | undefined {
@@ -258,6 +281,7 @@ export class ChatState {
     // for. Measured before the fix: 70 conversations holding messages at a cap
     // of 50.
     const wasEmpty = conversation.messages.length === 0;
+    if (message.sender === "bot") setOfTurn((conversation.turnText ??= {}), message.threadId, message.turnId ?? "", "");
     conversation.messages.push(message);
     this.touch(conversationId); // most-recently-active → last to be trimmed
     if (wasEmpty) this.trimHydratedMessages();
@@ -300,16 +324,18 @@ export class ChatState {
     if (!conversation) return;
     // A turn still running on a deleted thread.
     if (status && threadId && this.deletedThreads.has(threadId.toLowerCase())) return;
-    const threads = (conversation.threadStatus ??= {});
-    const turns = (threads[threadId ?? ""] ??= {});
-    delete turns[turnId];
-    if (status) turns[turnId] = status;
-    else if (Object.keys(turns).length === 0) delete threads[threadId ?? ""];
+    setOfTurn((conversation.threadStatus ??= {}), threadId, turnId, status);
+    if (!status) setOfTurn((conversation.turnText ??= {}), threadId, turnId, "");
     this.publish({ type: "status", conversationId, status, threadId: threadId ?? null, ...(turnId ? { turnId } : {}), ...(questionUnstored ? { questionUnstored } : {}) });
   }
 
-  /** Broadcast a text delta to subscribers (ephemeral — no state mutation) */
+  /** Broadcast a part of a turn's text, and keep the text until a tool call or the turn's end. */
   publishTextDelta(conversationId: string, delta: string, threadId?: string | null, turnId?: string): void {
+    const conversation = this.conversations.get(conversationId);
+    if (conversation && !(threadId && this.deletedThreads.has(threadId.toLowerCase()))) {
+      const threads = (conversation.turnText ??= {});
+      setOfTurn(threads, threadId, turnId ?? "", (threads[threadId ?? ""]?.[turnId ?? ""] ?? "") + delta);
+    }
     this.publish({ type: "text_delta", conversationId, delta, threadId, turnId });
   }
 
@@ -320,6 +346,8 @@ export class ChatState {
 
   /** Signal subscribers to clear any streaming bubble (e.g. when tool calls start) */
   publishStreamClear(conversationId: string, threadId?: string | null, turnId?: string): void {
+    const conversation = this.conversations.get(conversationId);
+    if (conversation) setOfTurn((conversation.turnText ??= {}), threadId, turnId ?? "", "");
     this.publish({ type: "stream_clear", conversationId, threadId, turnId });
   }
 
@@ -374,6 +402,26 @@ export class ChatState {
       model: usage.model,
       turnId,
     });
+  }
+
+  /** Tell the page how an answer's source check goes, and remember a running one for a thread read. */
+  publishSourceCheck(conversationId: string, update: SourceCheckUpdate, threadId?: string | null): void {
+    if (update.state === "running") this.sourceChecks.set(update.messageId, Date.now());
+    else this.sourceChecks.delete(update.messageId);
+    this.publish({ type: "source_check", conversationId, threadId, ...update });
+  }
+
+  /** What a turn in this conversation hands to `processMessage`, when `bot`'s answers
+   *  are checked. `bot` is the one of its own config.json. A Slack or Telegram
+   *  conversation is read back as raw text, with no room for marks. */
+  sourceCheckHook(bot: BotConfig, conversationId: string, threadId?: string | null): SourceCheckHook | undefined {
+    if (!bot.answerSources || this.conversations.get(conversationId)?.type !== "web") return undefined;
+    return { bot, onUpdate: (update) => this.publishSourceCheck(conversationId, update, threadId ?? null) };
+  }
+
+  /** When this answer's check began, or undefined when none runs. */
+  sourceCheckSince(messageId: string): number | undefined {
+    return this.sourceChecks.get(messageId);
   }
 
   /** Broadcast MCP server status for a bot (every open chat tab updates) */
@@ -449,9 +497,10 @@ export class ChatState {
   /**
    * Hydrate conversations from database on startup.
    * Creates deterministic conversation IDs from (userId, botName, platform)
-   * so they're stable across restarts.
+   * so they're stable across restarts. `checkedBots` are the bots whose answers
+   * are checked against the wiki, and so have room for marks.
    */
-  async hydrateFromDb(): Promise<number> {
+  async hydrateFromDb(checkedBots: ReadonlySet<string> = new Set()): Promise<number> {
     // `getSimConversations` is `ORDER BY created_at DESC`, i.e. NEWEST first —
     // the opposite of this Map's ordering contract, where `touch()` re-inserts at
     // the tail so the FRONT is the least-recently-used end. Inserting newest-first
@@ -486,7 +535,7 @@ export class ChatState {
           id: m.id,
           timestamp: m.createdAt,
           sender: roleToSender(m.role),
-          text: isWebPlatform && m.role === "assistant" ? formatAnswerHtml(m.content) : m.content,
+          text: isWebPlatform && m.role === "assistant" ? formatAnswerHtml(m.content, { sourceSlots: m.webAnswer && checkedBots.has(row.botName) }) : m.content,
           threadId: m.threadId,
           fromPeerId: m.fromPeerId,
           model: m.model,

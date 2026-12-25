@@ -46,6 +46,7 @@ mock.module("../db/messages.ts", () => ({
   saveMessage: mockSaveMessage,
   getRecentMessages: mock(() => Promise.resolve([])),
   getRecentAlerts: mock(() => Promise.resolve([])),
+  getMessageById: mock(() => Promise.resolve(null)),
 }));
 
 const mockExtractMemory = mock();

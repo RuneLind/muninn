@@ -35,6 +35,7 @@ import { localStore } from "./wiki-local-store.ts";
 import { closeRailPanel } from "./wiki-pane-toggle.ts";
 import { enterView, shownView, viewIsLive } from "./wiki-pane-view.ts";
 import { railLanguage } from "./wiki-rail-lens.ts";
+import { START_BOX_ID } from "./wiki-start-box.ts";
 import type { AreasMap } from "../../../wiki/work-map/areas-schema.ts";
 
 export interface AreasDeps {
@@ -248,10 +249,10 @@ function repaintOverview(): void {
   if (!slot) {
     // A wiki that became an areas wiki after the home was drawn (its first
     // areas marker on a background listing): the home gains the slot where
-    // `renderStart` puts it, under the head. Never on another view.
+    // `renderStart` puts it, under the head and the search box. Never on another view.
     const head = shownView() === "start" ? document.querySelector("#articleWrap .wiki-start > .wiki-article-head") : null;
     if (!head || !areasWikiOn()) return;
-    head.insertAdjacentHTML("afterend", areasOverviewSlotHtml());
+    (document.getElementById(START_BOX_ID) ?? head).insertAdjacentHTML("afterend", areasOverviewSlotHtml());
     slot = document.getElementById(OVERVIEW_ID);
     if (slot && overviewShownHtml) overviewShownHtml.slot = slot;
     // The rail drew before the slot existed: mark «All areas» selected now.

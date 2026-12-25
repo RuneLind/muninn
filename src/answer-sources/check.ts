@@ -11,7 +11,7 @@ import { acceptedOrigins } from "../auth/origin.ts";
 import { isAuthenticatingInstance, policyAllowedOrigins, policyDashboardPort } from "../auth/policy.ts";
 import { classifyFailure } from "../ai/failure.ts";
 import { executeOneShot } from "../ai/one-shot.ts";
-import { isReportIntentTool } from "../ai/stream-parser.ts";
+import { isReportIntentTool, isToolNamed } from "../ai/stream-parser.ts";
 import { tracedOneShot } from "../core/traced-one-shot.ts";
 import { CLAIMS_VERSION, bareAddress, claimsOf } from "../format/claims.ts";
 import { getLog } from "../logging.ts";
@@ -33,7 +33,8 @@ export interface AnswerSourcesInput {
   config: Config;
   /** Used as it comes: connector, address, model and thinking. */
   bot: BotConfig;
-  /** The tools that read the wiki. Any other tool in the turn is another source. */
+  /** The tools that read the wiki, by their own names (`isToolNamed`). Any other
+   *  tool in the turn is another source. */
   wikiTools: readonly string[];
   tracer: Tracer;
   question: string;
@@ -42,9 +43,10 @@ export interface AnswerSourcesInput {
   /** The markdown the bot wrote, with its sums already as plain text. */
   answer: string;
   toolCalls: readonly Pick<ToolCall, "name" | "output">[];
-  /** Test seams. */
-  oneShot?: typeof executeOneShot;
+  /** The time both calls have together, from now; {@link SOURCE_CHECK_LIMIT_MS} when absent. */
   limitMs?: number;
+  /** Test seam. */
+  oneShot?: typeof executeOneShot;
 }
 
 /** `full`: the place says all of the claim. `half`: a part. `red`: the place
@@ -85,7 +87,9 @@ interface CheckFacts {
 
 type Outcome =
   | { status: "done"; claims: CheckedClaim[] }
-  | { status: "left_out"; reason: "other_source" | "no_wiki_text" };
+  | { status: "left_out"; reason: LeftOutReason };
+
+export type LeftOutReason = "other_source" | "no_wiki_text";
 
 /** `time_up`: the limit was reached. `first_call`: call 1 failed or gave no list,
  *  with time left. `internal`: a fault in our own code, and no word on the model. */
@@ -281,9 +285,13 @@ function namedWords(list: readonly Record<string, unknown>[] | null, n: number, 
   return wordsIn(claim, lists.flat().map(String));
 }
 
+/** Claude (`ToolSearch`) and Copilot call a tool of their own to load a server's
+ *  tool before the tool itself; it gives back names only. */
+export const isNoSource = (tool: string) => isReportIntentTool(tool) || tool === "ToolSearch" || tool === "tool_search_tool";
+
 async function check(input: AnswerSourcesInput, deadline: number, setModel: (model: string) => void): Promise<Outcome> {
-  const calls = input.toolCalls.filter((c) => !onlyGaveError(c) && !isReportIntentTool(c.name));
-  if (calls.some((c) => !input.wikiTools.includes(c.name))) return { status: "left_out", reason: "other_source" };
+  const calls = input.toolCalls.filter((c) => !onlyGaveError(c) && !isNoSource(c.name));
+  if (calls.some((c) => !input.wikiTools.some((own) => isToolNamed(c.name, own)))) return { status: "left_out", reason: "other_source" };
 
   const pages = await sourcePages(input.answer, calls.map((c) => returnedText(c.output ?? "")));
   if (!pages.some((p) => p.pieces.length)) return { status: "left_out", reason: "no_wiki_text" };
