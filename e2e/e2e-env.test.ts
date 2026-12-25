@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { execFileSync, spawnSync } from "node:child_process";
 import { homedir } from "node:os";
 import path from "node:path";
 import { positiveEnvInt } from "../src/config.ts";
@@ -17,6 +18,15 @@ test("a spawned e2e muninn appends no palette query to the developer's log: WIKI
   expect(dir).not.toBe("");
   expect(path.isAbsolute(dir)).toBe(true);
   expect(dir.startsWith(path.join(homedir(), ".muninn"))).toBe(false);
+});
+
+test("a spawned e2e muninn asks no real model: the `claude` it finds is a stand-in that fails, and the rest of PATH is as before", () => {
+  const PATH = e2eEnv().PATH ?? "";
+  const found = execFileSync("/bin/sh", ["-c", "command -v claude"], { env: { PATH }, encoding: "utf8" }).trim();
+  expect(PATH.split(path.delimiter)[0]).toBe(path.dirname(found));
+  const run = spawnSync(found, ["-p", "hello"], { env: { PATH }, encoding: "utf8" });
+  expect([run.status, run.stdout, run.stderr]).toEqual([1, "", ""]);
+  expect(PATH.split(path.delimiter).slice(1).join(path.delimiter)).toBe(process.env.PATH ?? "");
 });
 
 test("a scheduler-on spec server sets every configurable retention window of the hourly cleanup past any row of the shared test database", () => {

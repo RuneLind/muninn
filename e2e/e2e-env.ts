@@ -32,6 +32,7 @@
  * server. A spec that spreads only `blankBotTokens()` is the shape of the bug.
  */
 
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { AMBIENT_INSTANCE_ENV, AMBIENT_INSTANCE_ENV_PREFIXES } from "../src/test/ambient-env.ts";
@@ -60,6 +61,22 @@ export function blankInstanceProfile(): Record<string, string> {
 }
 
 /**
+ * PATH with a `claude` in front that only fails. When a chat turn finishes, the
+ * memory, goal and schedule readings start that program, so on a machine that has
+ * the real one every such turn cost three real model calls. A CI runner has none.
+ * A spec that wants its own stand-in puts its folder in front of this.
+ */
+function pathWithoutClaude(): string {
+  const dir = path.join(tmpdir(), "muninn-e2e-no-claude");
+  const file = path.join(dir, "claude");
+  if (!existsSync(file)) {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(file, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  }
+  return [dir, process.env.PATH ?? ""].join(path.delimiter);
+}
+
+/**
  * The full blank set for a spawned e2e muninn. Spread it AFTER `...process.env`
  * and BEFORE the spec's own overrides, so a spec that deliberately wants one of
  * these flags (`plans-write.spec.ts` boots a read-only instance on purpose) can
@@ -78,6 +95,7 @@ export function e2eEnv(): Record<string, string> {
   return {
     ...blankBotTokens(),
     ...blankInstanceProfile(),
+    PATH: pathWithoutClaude(),
     RESEARCH_MCP_PORT: "0",
     WORK_MAP_GH_CHECK: "off",
     DECISION_TRIAGE_DIR: path.join(tmpdir(), "muninn-e2e-no-triage-log"),
