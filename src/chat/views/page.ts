@@ -236,7 +236,7 @@ const CHAT_SSE_SCRIPT = `
       },
 
       agent_status: function(e) {
-        updateAgentStatus(JSON.parse(e.data));
+        window.showRunPhase(JSON.parse(e.data));  // progress-strip.ts
       },
 
       request_progress: function(e) {
@@ -961,7 +961,10 @@ const CHAT_SCRIPT = `
       var conv = conversations[event.conversationId];
       if (conv) {
         noteLiveMessage(conv, event.message);
-        if (event.message.sender === 'bot') setTurnText(conv, event.message.threadId, event.message.turnId, '');
+        if (event.message.sender === 'bot') {
+          setTurnText(conv, event.message.threadId, event.message.turnId, '');
+          endStrip(event.message.turnId);
+        }
         // A thread read can have drawn it already.
         var fromRead = messageNode(event.message.id);
         if (fromRead && fromRead.dataset.live) fromRead = null;  // the next part of one stored message
@@ -971,10 +974,7 @@ const CHAT_SCRIPT = `
           // Only append if the message belongs to the active thread
           var msgThread = event.message.threadId || null;
           if (!activeThreadId || msgThread === activeThreadId) {
-            if (event.message.sender === 'bot') {
-              if (event.message.turnId) endStrip(event.message.timestamp);
-              endTurnView(event.message.turnId || '');
-            }
+            if (event.message.sender === 'bot') endTurnView(event.message.turnId || '');
             if (!fromRead) appendMessage(event.message, conv.type, true);
             // A wiki answer: Continue's turn and any chip come from the read.
             if (event.message.sender === 'bot' && isWikiThread(activeThreadId)) refreshWikiTurns(activeThreadId);
@@ -1009,7 +1009,7 @@ const CHAT_SCRIPT = `
       if (event.conversationId !== activeConvId) return;
       var deltaThread = event.threadId || null;
       if (activeThreadId && deltaThread !== activeThreadId) return;
-      closeStripForText();
+      closeStripForText(event.turnId);
       showStreamingText(turnTexts(activeConvId, deltaThread)[event.turnId || ''], event.turnId, true);
       return;
     }
@@ -1143,12 +1143,13 @@ const CHAT_SCRIPT = `
         var question = event.questionUnstored && conv.messages.find(function(m) { return m.id === event.turnId; });
         if (question) question.unstored = true;
         setTurnStatus(conv, statusThread, event.turnId, event.status);
-        if (!event.status) setTurnText(conv, statusThread, event.turnId, '');
+        if (!event.status) {
+          setTurnText(conv, statusThread, event.turnId, '');
+          endStrip(event.turnId);
+        }
         if (event.conversationId === activeConvId && (!activeThreadId || statusThread === activeThreadId)) {
           if (!event.status) endTurnView(event.turnId || '');
-          var left = threadStatusOf(activeConvId, statusThread);
-          if (!left) closeStrip();
-          showThreadStatus(left);
+          showThreadStatus(threadStatusOf(activeConvId, statusThread));
         }
       }
       return;
@@ -1687,9 +1688,9 @@ const CHAT_SCRIPT = `
     }
 
     if (!opening) {
-      // The answer can have come while the connection was down.
-      var newest = msgs[msgs.length - 1];
-      if (newest && !threadStatusOf(activeConvId, threadId)) endStrip(newest.timestamp);
+      // A turn can have ended while the connection was down: a question in the read whose turn does not run.
+      var now = runningTurns(activeConvId, threadId);
+      msgs.forEach(function(m) { if (m.sender === 'user' && !(m.id in now)) endStrip(m.id); });
       keepPlace(draw);
       followCatchUp(threadId, missed.length, turns);
       return;
@@ -2058,12 +2059,13 @@ const CHAT_SCRIPT = `
   }
 
   function scrollToBottom() {
-    chatMessages.style.paddingBottom = '';  // moveStrip's room
+    chatMessages.style.paddingBottom = '';  // fitRoom's room
     chatMessages.scrollTop = chatMessages.scrollHeight;
   }
 
   function listAtEnd() {
-    if (chatMessages.style.paddingBottom) return false;  // moveStrip holds the line of one who has scrolled up
+    // In fitRoom's room is one who has scrolled up, until they scroll on down in it.
+    if (chatMessages.style.paddingBottom && chatMessages.scrollTop < roomAt + 1) return false;
     return chatMessages.scrollHeight - chatMessages.scrollTop - chatMessages.clientHeight < 40;
   }
 
@@ -2075,13 +2077,17 @@ const CHAT_SCRIPT = `
     var was = chatMessages.scrollTop;
     var height = chatMessages.scrollHeight;
     var atEnd = listAtEnd();
+    var room = chatMessages.style.paddingBottom;
     var top = chatMessages.getBoundingClientRect().top;
     var line = Array.from(chatMessages.children).find(function(n) { return n.dataset.msgId && n.getBoundingClientRect().bottom > top; });
     var lineAt = line && line.getBoundingClientRect().top;
     change();
     if (atEnd && calm !== 'still' && !(calm && chatMessages.scrollHeight === height)) scrollToBottom();
-    else if (line) chatMessages.scrollTop += line.getBoundingClientRect().top - lineAt;
-    else chatMessages.scrollTop = was;
+    else {
+      var to = line ? chatMessages.scrollTop + line.getBoundingClientRect().top - lineAt : was;
+      if (room) fitRoom(atEnd ? to - 2 : to);  // one at the end stays below roomAt
+      chatMessages.scrollTop = to;
+    }
   }
 
   // ── Knowledge link functions (from knowledge-links.ts) ──

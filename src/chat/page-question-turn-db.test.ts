@@ -23,6 +23,7 @@ import * as connectors from "../db/connectors.ts";
 import { ensureUser } from "../db/users.ts";
 import * as goals from "../goals/detector.ts";
 import * as memories from "../memory/extractor.ts";
+import { agentStatus } from "../observability/agent-status.ts";
 import * as schedules from "../scheduler/detector.ts";
 import { BOT, USER, bot, modelTurns, plainThread, setupChatPage, stored, until } from "../test/chat-page.ts";
 import { SCANNED_NUMBER, SCANNER_FIXTURE } from "../test/input-scanner-fixture.ts";
@@ -149,6 +150,16 @@ describe("which model is asked", () => {
       expect(seen).toEqual([used]);
     },
   );
+});
+
+test.each(ways)("the run of %s names the question, as the answer does", async (_way, send) => {
+  const threadId = await send(app("entra"));
+  await until("the bot's own model is asked", () => modelTurns.length === 1);
+  const [asked] = await getDb()`SELECT id FROM messages WHERE thread_id = ${threadId} AND role = 'user'`;
+  expect(agentStatus.getProgress(USER)!.turnId).toBe(asked!.id);
+  await answerFromBot(threadId);
+  const said = chatState.getConversations().flatMap((c) => c.messages).filter((m) => m.sender === "bot" && m.threadId === threadId);
+  expect(said.map((m) => m.turnId)).toEqual([asked!.id]);
 });
 
 describe("whether what was said is read for memories, goals and tasks", () => {

@@ -119,8 +119,9 @@ Active tools pulse (CSS animation), completed tools are solid. The panel updates
 ### Auto-clear behavior
 
 - On completion: `agentStatus.completeRequest()` schedules `clearRequest()` after 30s
-- On /chat a completed frame hides the strip at once, and so does the answer (`endStrip`), whichever comes first; no run that began before the answer shows it again
-- On /chat streamed text hides it until the run's next tool (`closeStripForText`), and the × button hides it for the whole run
+- On /chat a completed frame hides the strip at once, and so does the answer to the run's question (`endStrip`, by the run's `turnId`), whichever comes first; no late frame of that run shows it again, and the run of another question keeps it
+- On /chat streamed text hides it until the run's next tool (`closeStripForText`), and the × button hides it for the whole run (`requestId`)
+- A run with no `turnId` (Telegram, Slack, a message from another agent) ends with its own completed frame; no answer on the page ends it
 - On the main dashboard it stays until × or the 30s clear
 
 ## 4. showWaterfall Suppression

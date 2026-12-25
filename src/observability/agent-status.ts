@@ -115,6 +115,9 @@ export interface AgentRun {
    * `getProgress(viewer)` / `subscribeProgress(fn, viewer)`.
    */
   userId?: string;
+  /** The message id of the question a web chat turn answers: the turn's id on /chat,
+   *  so its page can tell which answer ends this run. Absent on every other run. */
+  turnId?: string;
   phase: AgentPhase;
   connectorLabel?: string;
   model?: string;
@@ -275,7 +278,7 @@ class AgentStatusTracker {
     botName: string,
     phase: AgentPhase,
     username?: string,
-    opts?: { kind?: AgentKind; name?: string; userId?: string },
+    opts?: { kind?: AgentKind; name?: string; userId?: string; turnId?: string },
   ): string {
     const requestId = `req_${nextRequestId++}`;
     this.requests.set(requestId, {
@@ -288,6 +291,7 @@ class AgentStatusTracker {
       kind: opts?.kind ?? "chat",
       ...(opts?.name ? { name: opts.name } : {}),
       ...(opts?.userId ? { userId: opts.userId } : {}),
+      ...(opts?.turnId ? { turnId: opts.turnId } : {}),
     });
     this.notifyProgress();
     return requestId;

@@ -20,7 +20,7 @@
 ### Two Event Channels
 
 1. **WebSocket** (`ws.ts`): Chat messages, streaming text deltas, status updates, response metadata. Client connects once and receives a `snapshot` of all conversations, then live `ChatEvent` updates.
-2. **SSE** (from dashboard): Waterfall/agent-status progress events for the strip with a running answer's steps (`views/components/progress-strip.ts`).
+2. **SSE** (from dashboard): Waterfall/agent-status progress events for the strip with a running answer's steps (`views/components/progress-strip.ts`). A run's `turnId` is its question's message id, as on the WebSocket's events: an answer ends the strip of that run alone.
 
 ### Chat State (state.ts)
 
