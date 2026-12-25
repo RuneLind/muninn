@@ -79,12 +79,26 @@ describe("the picture", () => {
     // Up to $40 along the weight, then level: 40 of 60 on an axis of 1000.
     expect(now.querySelector(".try-line")!.getAttribute("d")).toBe("M0 1000L667 333L1000 333");
     expect([now.querySelector(".try-hair")!, now.querySelector(".try-dot")!].map((e) => e.getAttribute("style"))).toEqual(["left:25%", "left:25%;top:75%"]);
-    expect(words(now, ".try-under span")).toEqual(["0 kg", "20 kg", "13.3 kg"]);
+    // The border comes first; the middle needs a wider area, so it does not stand at a phone's 270 px with it.
+    expect(words(now, ".try-under span")).toEqual(["13.3 kg", "0 kg", "20 kg", "10 kg"]);
     expect(words(s, '.try-foot[data-try-set="0"] li')).toEqual(["0 kg to 13.3 kg: By weight", "13.3 kg to 20 kg: Ceiling"]);
     const slider = s.querySelector<HTMLInputElement>("label input[type=range]")!;
     expect(["min", "max", "value", "aria-valuetext"].map((a) => slider.getAttribute(a)!.replaceAll("\u00a0", " "))).toEqual(["0", "20", "5", "5 kg, Postage $15"]);
     expect(slider.closest("label")!.textContent).toBe("Weight");
     expect(all(s, ".try-example").map((b) => [b.textContent, b.getAttribute("aria-pressed")])).toEqual([["A small box", "true"], ["Last year", "false"], ["A heavy box", "false"]]);
+  });
+
+  test.each([
+    ["Discount | 0–100 %", "20 %", "$16", ["0", "100", "20"]],
+    ["Discount | 2–8 %", "5 %", "$4", ["2", "8", "5"]],
+    ["Discount | 0–8.5 %", "5 %", "$4", ["0", "8.5", "5"]],
+    ["Discount | 0–50 000 kr", "20 000 kr", "$1,600,000", ["0", "50000", "20000"]],
+  ])("the slider's ends are in the numbers its stops count in: %s", (range, x, answer, want) => {
+    const s = open(reader(block("", [range, "Price | $80", "**Saved** | Price × Discount"], "Example | Discount | Saved", [`A sale | ${x} | ${answer}`]))).querySelector("section.try")!;
+    const slider = s.querySelector("input")!;
+    expect(["min", "max", "value"].map((a) => slider.getAttribute(a)!)).toEqual(want);
+    const { stops } = tryRuleReader(dataOf(s), formatNumber);
+    expect([stops[0], stops.at(-1)].map(String)).toEqual(want.slice(0, 2));
   });
 
   test("each set of numbers has a picture of its own, and one shows", () => {

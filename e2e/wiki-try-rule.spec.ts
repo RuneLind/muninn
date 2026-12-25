@@ -3,7 +3,8 @@
  * in the /wiki reader: a real muninn over a throwaway wiki.
  *
  * What a unit test cannot show: a mouse held on the slider, or in the picture,
- * keeps its hold while the picture changes under it; the slider's thumb stands
+ * keeps its hold while the picture changes under it; a finger that scrolls the
+ * page changes nothing; the slider's thumb stands
  * under the picture's own line, from end to end; the keys go through the stops;
  * the table button swaps the tables in, and paper has them; an exported file
  * opened from disk answers the same; nothing pushes the page sideways on a
@@ -15,7 +16,7 @@
  * Synthetic fixtures only: an invented parcel service and library.
  */
 
-import { test, expect, type Locator, type Page } from "@playwright/test";
+import { test, expect, type Browser, type Locator, type Page } from "@playwright/test";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -48,6 +49,26 @@ const LOAN = rule(
   ["Middels lån i år | 11 000 kr | | 825 kr | 600 kr", "Stort lån i fjor | 40 000 kr | 7,0 % | 2 800 kr | 2 800 kr", "Stort lån i år | 40 000 kr | | 3 000 kr | 3 000 kr", "Lite lån | 9 000 kr | | | 0 kr"],
 );
 const LATE = rule("What does a late book cost?", "Name | Rule", ["Days late | 0–60 days", "Fee | $0.50", "**To pay** | Fee × Days late"], "Example | Days late | To pay", ["Ten days | 10 days | $5"]);
+const SALE = rule("What does the sale save?", "Name | Rule", ["Discount | 0–100 %", "Price | $80", "**Saved** | Price × Discount"], "Example | Discount | Saved", ["A small sale | 20 % | $16"]);
+const RATE = rule("Hva koster lånet?", "Navn | Regel", ["Rente | 2–8,5 %", "Lån | 2 000 kr", "**Per år** | Lån × Rente"], "Eksempel | Rente | Per år", ["I dag | 4,5 % | 90 kr"]);
+// Its parts take over at 99 650 and 144 003 kr: too near for a phone, not for a wide screen.
+const FEE = rule(
+  "Hva er avgiften?",
+  "Navn | Regel",
+  ["Inntekt | 0–200 000 kr", "Tak | 12 182,65 kr", "Lav | 10 % × Inntekt", "Mellom | 4 982,50 kr + 5 % × Inntekt", "**Avgift** | det laveste av Lav og (det laveste av Mellom og Tak)"],
+  "Eksempel | Inntekt | Avgift",
+  ["Liten | 50 000 kr | 5 000 kr", "Middels | 120 000 kr | 10 982,50 kr", "Stor | 180 000 kr | 12 182,65 kr"],
+);
+// At 8 000 and 9 400 kg: the part between has room for its name, and not for both numbers.
+const CLOSE = rule(
+  "What does the crate cost?",
+  "Name | Rule",
+  ["Weight | 0–20 000 kg", "Most | $25 400", "Light | $3 × Weight", "Mid | $16 000 + $1 × Weight", "**Postage** | the lower of Light and (the lower of Mid and Most)"],
+  "Example | Weight | Postage",
+  ["Small | 5 000 kg | $15 000", "Middle | 9 000 kg | $25 000", "Large | 18 000 kg | $25 400"],
+);
+// Right before the end, where the number stands out past the picture.
+const EDGE = rule("Hva er gebyret?", "Navn | Regel", ["Inntekt | 0–200 000 kr", "Tak | 19 950 kr", "Lav | 10 % × Inntekt", "**Gebyr** | det laveste av Lav og Tak"], "Eksempel | Inntekt | Gebyr", ["Liten | 50 000 kr | 5 000 kr", "Stor | 200 000 kr | 19 950 kr"]);
 
 const page = (title: string, body: string) => `---\ntitle: ${title}\ntype: note\n---\n\n# ${title}\n\n<Tldr>\n\n**In short:** a number to drag.\n\n</Tldr>\n\n${body}`;
 const PAGES: Record<string, string> = {
@@ -55,8 +76,10 @@ const PAGES: Record<string, string> = {
   "notes/fault.mdx": page("Fault", PARCEL.replace("| $15 |", "| $16 |")),
   "notes/two.mdx": page("Two rules", `${PARCEL}\n## Later\n\n${LATE}`),
   "notes/fold.mdx": page("Fold", `<Fold title="The rule">\n\n${PARCEL}\n</Fold>\n`),
+  "notes/sale.mdx": page("Sale", SALE),
+  "notes/close.mdx": page("Crate", CLOSE),
 };
-const PAGES_NO: Record<string, string> = { "notes/loan.mdx": page("Lån", LOAN) };
+const PAGES_NO: Record<string, string> = { "notes/loan.mdx": page("Lån", `${LOAN}${"\nMer om lån.\n".repeat(40)}`), "notes/rate.mdx": page("Rente", RATE), "notes/fee.mdx": page("Avgift", FEE), "notes/edge.mdx": page("Gebyr", EDGE) };
 
 let server: ChildProcess | undefined;
 let base = "";
@@ -188,6 +211,185 @@ test("the slider has a name and a spoken value, and the keys move it", async ({ 
   expect(await s.evaluate((el) => el.contains(document.activeElement))).toBe(false);
 });
 
+for (const [rel, title, stops] of [
+  ["notes/sale.mdx", "What does the sale save?", { start: "20 %", half: "50 %", right: "51 %", up: "61 %", down: "51 %", home: "0 %", end: "100 %" }],
+  ["notes/rate.mdx", "Hva koster lånet?", { start: "4,5 %", half: "5,2 %", right: "5,3 %", up: "6 %", down: "5,3 %", home: "2 %", end: "8,5 %" }],
+] as const) {
+  test(`a percentage from ${stops.home} to ${stops.end} goes from end to end, by the thumb and by the keys`, async ({ page: p }) => {
+    await p.setViewportSize({ width: 1440, height: 1000 });
+    await open(p, rel);
+    const s = ruleAt(p, title);
+    const x = s.locator("[data-try-x]");
+    await expect(x).toHaveText(stops.start);
+    const thumbUnderLine = async () => {
+      const m = await places(s);
+      expect(Math.abs(m.thumb - m.hair)).toBeLessThan(1.5);
+    };
+    await thumbUnderLine();
+    await s.scrollIntoViewIfNeeded();
+    const r = await box(slider(s));
+    const m = await places(s);
+    await p.mouse.move(m.hair, r.y + r.height / 2);
+    await p.mouse.down();
+    for (const [share, want] of [[0, stops.home], [1, stops.end], [0.499, stops.half]] as const) {
+      await p.mouse.move(r.x + 9 + share * (r.width - 18), r.y + r.height / 2, { steps: 4 });
+      await expect(x).toHaveText(want);
+      await thumbUnderLine();
+    }
+    await p.mouse.up();
+    for (const [key, want] of [["ArrowRight", stops.right], ["PageUp", stops.up], ["PageDown", stops.down], ["Home", stops.home], ["End", stops.end]] as const) {
+      await p.keyboard.press(key);
+      await expect(x).toHaveText(want);
+      await thumbUnderLine();
+    }
+  });
+}
+
+/** A phone, with fingers: `[x, y]` each, in the page's px. */
+const phone = async (browser: Browser, url: string) => {
+  const context = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+  const p = await context.newPage();
+  await p.goto(url);
+  const cdp = await context.newCDPSession(p);
+  const send = (type: "touchStart" | "touchMove" | "touchEnd" | "touchCancel", ...fingers: [number, number][]) =>
+    cdp.send("Input.dispatchTouchEvent", { type, touchPoints: fingers.map(([x, y], id) => ({ x, y, id })) });
+  return { p, context, send };
+};
+
+/** Swipes, taps and drags in the loan's picture, in the reader and in an exported file. */
+async function fingersInThePicture(browser: Browser, url: string) {
+  const { p, context, send } = await phone(browser, url);
+  try {
+    const s = ruleAt(p, "Hva må låneren betale?");
+    await button(s, "Stort lån i fjor").click();
+    await says(s, "40 000 kr", "2 800 kr");
+    const area = s.locator(".try-area:visible");
+    await area.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    // Every change to the rule on the way, not only what stands at the end.
+    await s.evaluate((el) => {
+      const w = window as unknown as { seen: number };
+      w.seen = 0;
+      new MutationObserver((m) => (w.seen += m.length)).observe(el, { subtree: true, childList: true, characterData: true, attributes: true });
+    });
+    const seen = () => p.evaluate(() => (window as unknown as { seen: number }).seen);
+    const settled = async () => {
+      let last = NaN;
+      await expect.poll(async () => { const { y } = await box(area); const same = y === last; last = y; return same; }).toBe(true);
+      return box(area);
+    };
+    const path = async (r: { x: number; y: number; width: number }, points: readonly (readonly [number, number])[]) => {
+      for (const [dx, dy] of points) {
+        await send("touchMove", [r.x + r.width / 2 + dx, r.y + 150 + dy]);
+        await p.waitForTimeout(16);
+      }
+    };
+
+    // Up, down, and up with a thumb that rolls a little to the side first.
+    const up = Array.from({ length: 12 }, (_, i) => [i / 2, -12 * (i + 1)] as const);
+    for (const swipe of [up, up.map(([x, y]) => [x, -y] as const), [[4, -2], [6, -9], ...up.map(([x, y]) => [x + 6, y - 9] as const)] as const]) {
+      const r = await settled();
+      await send("touchStart", [r.x + r.width / 2, r.y + 150]);
+      await path(r, swipe);
+      await send("touchEnd");
+      expect(Math.abs((await settled()).y - r.y)).toBeGreaterThan(60);
+      expect(await seen()).toBe(0);
+    }
+    await says(s, "40 000 kr", "2 800 kr");
+
+    // Two fingers on the picture, let go without moving: no tap.
+    let r = await settled();
+    const at = (share: number, down = 80): [number, number] => [r.x + share * r.width, r.y + down];
+    await send("touchStart", at(0.3));
+    await send("touchStart", at(0.3), at(0.7));
+    await send("touchEnd");
+    expect(await seen()).toBe(0);
+
+    // A finger that is taken away by the system leaves no mark, before or in a drag.
+    await send("touchStart", at(0.3));
+    await send("touchCancel");
+    expect(await seen()).toBe(0);
+    await send("touchStart", at(0.3));
+    for (const to of [0.35, 0.4, 0.45, 0.5]) await send("touchMove", at(to));
+    await says(s, "25 000 kr", "1 750 kr");
+    await send("touchCancel");
+    await says(s, "40 000 kr", "2 800 kr");
+    await expect(button(s, "Stort lån i fjor")).toHaveAttribute("aria-pressed", "true");
+
+    // A tap.
+    await send("touchStart", at(0.6));
+    await send("touchEnd");
+    await says(s, "30 000 kr", "2 100 kr");
+
+    // A drag to the side follows the finger, also up out of the picture and past its end, and no second finger.
+    r = await settled();
+    await send("touchStart", at(0.2));
+    for (const [share, x] of [[0.3, "15 000 kr"], [0.4, "20 000 kr"], [0.5, "25 000 kr"]] as const) {
+      await send("touchMove", at(share));
+      await expect(s.locator("[data-try-x]")).toHaveText(x);
+    }
+    await send("touchStart", at(0.5), at(0.9));
+    await send("touchMove", at(0.5), at(0.8));
+    await expect(s.locator("[data-try-x]")).toHaveText("25 000 kr");
+    await send("touchMove", at(0.6, -60), at(0.8));
+    await expect(s.locator("[data-try-x]")).toHaveText("30 000 kr");
+    await send("touchMove", at(1.05, -60), at(0.8));
+    await expect(s.locator("[data-try-x]")).toHaveText("50 000 kr");
+    await send("touchEnd");
+    await says(s, "50 000 kr", "3 500 kr");
+    expect((await box(area)).y).toBeCloseTo(r.y, 0);
+  } finally {
+    await context.close();
+  }
+}
+
+test("on a phone a swipe over the picture scrolls the page and changes nothing; a tap and a drag to the side do", async ({ browser }) => {
+  await fingersInThePicture(browser, `${BASE}/wiki?wiki=e2e-try-no&relPath=notes%2Floan.mdx&lens=all`);
+});
+
+test("every number where one part takes over can be read, at every width", async ({ page: p }) => {
+  test.setTimeout(90_000);
+  const read = (s: Locator) =>
+    s.evaluate((el) => {
+      const shown = [...el.querySelectorAll<HTMLElement>(".try-draw:not([hidden]) .try-under span")].filter((t) => t.offsetWidth > 0);
+      const list = el.querySelector<HTMLElement>(".try-foot:not([hidden]) .try-list")!;
+      const r = list.getBoundingClientRect();
+      const boxes = shown.map((t) => {
+        const range = document.createRange();
+        range.selectNodeContents(t);
+        return range.getBoundingClientRect();
+      });
+      const text = (t: Element) => t.textContent!.replaceAll("\u00a0", " ");
+      return {
+        borders: shown.filter((t) => t.classList.contains("try-border")).map(text),
+        list: r.width > 100 && r.height > 20 && !getComputedStyle(list).clipPath.includes("50%"),
+        items: [...list.children].map(text).join("; "),
+        area: el.querySelector(".try-draw:not([hidden]) .try-area")!.getBoundingClientRect().width,
+        gap: Math.min(...boxes.flatMap((a, i) => boxes.slice(i + 1).map((b) => Math.max(a.left, b.left) - Math.min(a.right, b.right)))),
+        outside: shown.filter((_, i) => boxes[i]!.left < el.getBoundingClientRect().left || boxes[i]!.right > el.getBoundingClientRect().right).map(text),
+        cut: shown.filter((t) => t.scrollWidth > t.clientWidth + 1).map(text),
+      };
+    });
+  const seen: Record<string, unknown[]> = {};
+  for (const [rel, title, all] of [["notes/fee.mdx", "Hva er avgiften?", ["99 650 kr", "144 003 kr"]], ["notes/close.mdx", "What does the crate cost?", ["8 000 kg", "9 400 kg"]], ["notes/edge.mdx", "Hva er gebyret?", ["199 500 kr"]]] as const) {
+    await open(p, rel);
+    const s = ruleAt(p, title);
+    for (const width of [2560, 1440, 1280, 1100, 900, 800, 720, 640, 600, 560, 390, 340]) {
+      await p.setViewportSize({ width, height: 900 });
+      const got = await read(s);
+      (seen[rel] ??= []).push([width, Math.round(got.area), got.borders.join(" + "), got.list]);
+      expect(got.gap, `${rel} ${width}`).toBeGreaterThan(3);
+      expect([got.cut, got.outside], `${rel} ${width}`).toEqual([[], []]);
+      for (const border of all) expect(got.borders.includes(border) || (got.list && got.items.includes(border)), `${rel} ${width}: ${border}, ${JSON.stringify(got)}`).toBe(true);
+      // The names stand over the fields at 1440; from 1280 and down they are in the list.
+      if (rel === "notes/fee.mdx" && width >= 1280) expect(got.borders, `${width}`).toEqual([...all]);
+      if (rel === "notes/fee.mdx" && width === 1440) expect(got.list).toBe(false);
+      if (rel === "notes/close.mdx" && width === 1440) expect([got.borders, got.list]).toEqual([[all[0]], true]);
+      if (width === 390) expect([got.borders, got.list]).toEqual([[all[0]], true]);
+    }
+  }
+  if (SHOTS) await writeFile(path.join(SHOTS, "borders.json"), JSON.stringify(seen, null, 1));
+});
+
 test("in Norwegian, an example with its own rate is named for as long as it is in use", async ({ page: p }) => {
   await p.setViewportSize({ width: 1440, height: 1000 });
   await open(p, "notes/loan.mdx");
@@ -282,6 +484,7 @@ test("the exported file, opened from disk, has a slider and examples that work, 
   } finally {
     await still.close();
   }
+  await fingersInThePicture(browser, pathToFileURL(out).href);
   if (SHOTS) {
     await button(s, "Tegning").click();
     await p.screenshot({ path: path.join(SHOTS, "exported-1440.png"), fullPage: true });

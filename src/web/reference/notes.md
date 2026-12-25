@@ -608,6 +608,8 @@ A glossary term is not marked inside a story (as in a chart): its first use coul
 - **Names and units:** a word right after a number is its unit, also when a row has that name (`Days − 14 days`), because a name in a sum has a sign before it. A name can hold a number (`Day 1`, `B2`); only a name that is a number with or without a unit is refused. Before a number the scanner takes a currency sign, `kr` or an ISO currency code, and no other word.
 - **With scripts off** the two tables stand under the picture (`:root:not(.try-js)`), also in an exported file: `normalizeSelector` (`scripts/wiki-export-html-lib.ts`) keeps that rule, which matches nothing in the captured page.
 - The slider and its thumb are wider than the drawing by one thumb, so that the thumb's middle stands under the picture's line at both ends (`e2e/wiki-try-rule.spec.ts`).
+- **Numbers under the axis:** a border's number comes before the ends and the middle. Each number carries the width the area needs before it has room (`--try-need`), and CSS hides it below that. The list under the picture shows wherever a border's number or a field's name does not.
+- ⚠️ **A finger changes nothing on `pointerdown`.** The browser may be about to scroll, so the value moves on a tap or once the finger goes sideways, and `pointercancel` puts it back.
 
 ## `<Check>` — the facts a `you` step names, trailing its first line (Owner step checks PR 1)
 

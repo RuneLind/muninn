@@ -70,12 +70,14 @@ const WORDS = {
 type Labels = (typeof WORDS)["en"];
 
 const RO = `${READER_ONLY_ATTR}=""`;
-/** The picture's area as the server guesses it, to place text: in a wide column and on a phone. */
-const AREA = { height: 190, wide: 440, narrow: 270 };
+/** The picture's area as the server guesses it, to place text: in a wide column, and the least and most it can be. */
+const AREA = { height: 190, wide: 440, least: 200, most: 1000 };
 /** The area's own coordinates: a stretched SVG, so the lines fit any width. */
 const BOX = 1000;
 const AXIS_PX = 11;
 const FIELD_PX = 12;
+/** The borders' numbers are semibold, a little wider than `textWidthPx` says. */
+const BOLD = 1.1;
 const END = { px: 12, swatch: 24, line: 15, max: 150 };
 /** Dash patterns, in turn, for the lines of the rule's parts. */
 const PATTERNS = 4;
@@ -104,7 +106,6 @@ export function tryRuleViewHtml(input: TryRuleViewInput): string {
       return `<button type="button" class="try-example" data-try-example="${i}" aria-pressed="${at === stop && its === set && (set === 0 || i === 0)}">${escapeHtml(e.name)}</button>`;
     })
     .join("");
-  const numbers = rule.range.map((v) => Number(v.toPrecision(12)));
   const picture =
     `<section class="vc try" role="group" aria-label="${title}">` +
     `<div class="vc-head" ${RO}><span class="vc-caption">${title}</span><span class="vc-ctl"><span class="vc-group vc-modes" role="group" aria-label="${escapeHtml(L.view)}">` +
@@ -114,7 +115,7 @@ export function tryRuleViewHtml(input: TryRuleViewInput): string {
     `<p class="try-note"${set === 0 ? " hidden" : ""}><span data-try-changed>${escapeHtml(changed)}</span> <button type="button" class="try-own" data-try-own>${escapeHtml(L.own)}</button></p>` +
     `<p class="try-why">${escapeHtml(read.sentence(set, stop))}</p></div>` +
     pictures.map((p) => p.html).join("") +
-    `<label class="try-range"><input type="range" class="try-slider" min="${numbers[0]}" max="${numbers[1]}" step="any" value="${read.stops[stop]}" aria-valuetext="${escapeHtml(`${read.show(0, stop)}, ${data.n} ${read.show(answer, stop)}`)}"><span>${name}</span></label>` +
+    `<label class="try-range"><input type="range" class="try-slider" min="${read.stops[0]}" max="${read.stops.at(-1)}" step="any" value="${read.stops[stop]}" aria-valuetext="${escapeHtml(`${read.show(0, stop)}, ${data.n} ${read.show(answer, stop)}`)}"><span>${name}</span></label>` +
     pictures.map((p) => p.foot).join("") +
     `<div class="try-examples" role="group" aria-label="${escapeHtml(L.examples)}"><span aria-hidden="true">${escapeHtml(L.examples)}:</span> ${examples}</div></div>` +
     `<div class="vc-table tablewrap">${input.blocks(rule.tables)}</div></section>`;
@@ -273,26 +274,35 @@ function pictureOf({ rule, stops, parts, hasChoice }: WorkedRule, set: WorkedSet
   const band = set.fields.map((f, i) => `<span class="try-name${now(i)}" data-try-field="${i}" style="${place(f)}">${fits(f, names[i]!) ? escapeHtml(names[i]!) : ""}</span>`).join("");
   const fields = set.fields.map((f, i) => `<i class="try-field${now(i)}" data-try-field="${i}" style="${place(f)}"></i>`).join("");
 
-  // Under the axis: the borders first, then the ends and the middle where they have room.
-  const labels: { x: number; text: string; border: boolean }[] = [];
+  // Under the axis: the borders first, then the ends and the middle. Each has the
+  // width the area needs before it clears those ahead of it; CSS hides it below that.
+  const labels: { x: number; text: string; border: boolean; width: number; need: number }[] = [];
   const middle = stops[Math.floor((stops.length - 1) / 2)]!;
   const candidates = [
+    ...set.fields.slice(1).map((f, i) => ({ x: f.from, text: borders[i + 1]!, border: true })),
     { x: from, text: borders[0]!, border: false },
     { x: to, text: borders.at(-1)!, border: false },
-    ...set.fields.slice(1).map((f, i) => ({ x: f.from, text: borders[i + 1]!, border: true })),
     { x: middle, text: showValue(rule, middle, rule.rows[rule.input]!.unit), border: false },
   ];
   const axisWidth = (s: string) => textWidthPx(s, AXIS_PX);
   for (const c of candidates) {
-    if (labels.every((l) => Math.abs(X(l.x) - X(c.x)) * AREA.narrow > (axisWidth(l.text) + axisWidth(c.text)) / 2 + 8)) labels.push(c);
+    const width = axisWidth(c.text) * (c.border ? BOLD : 1);
+    const need = Math.ceil(Math.max(0, ...labels.map((l) => ((l.width + width) / 2 + 8) / Math.abs(X(l.x) - X(c.x)))));
+    if (need <= AREA.most) labels.push({ ...c, width, need });
   }
-  const under = labels.map((l) => `<span${l.border ? ' class="try-border"' : ""} style="left:${pct(X(l.x))}">${escapeHtml(l.text)}</span>`).join("");
+  const needs = (px: number) => (px > 0 ? `--try-need:${px}px` : "");
+  const under = labels.map((l) => `<span${l.border ? ' class="try-border"' : ""} style="${[`left:${pct(X(l.x))}`, needs(l.need)].filter(Boolean).join(";")}">${escapeHtml(l.text)}</span>`).join("");
+  // How far a number near an end can stand out past it.
+  const past = (end: number) => Math.max(0, ...labels.map((l) => l.width / 2 - Math.abs(end - X(l.x)) * Math.max(AREA.least, l.need)));
+  // The list may go only where the picture says all that is in it.
+  const said = labels.filter((l) => l.border);
+  const listed = allFit && said.length === set.fields.length - 1 ? { css: " try-all", need: Math.max(0, ...said.map((l) => l.need)) } : { css: "", need: 0 };
 
   // At the right end, each line's name, pushed apart where two lines end close.
   const swatch = (k: number) => `<svg class="try-swatch" viewBox="0 0 18 6" aria-hidden="true"><path class="try-part try-p${k % PATTERNS}" d="M0 3H18"/></svg>`;
   const partNames = parts.map((p) => labelOf(rule, p));
   const longest = Math.max(...partNames.map((n) => textWidthPx(n, END.px)));
-  const right = hasChoice ? Math.min(END.max, longest + END.swatch) + 8 : Math.max(8, axisWidth(borders.at(-1)!) / 2 + 2);
+  const right = hasChoice ? Math.min(END.max, longest + END.swatch) + 8 : Math.max(8, past(1) + 2);
   const ends = parts.map((_, k) => {
     const last = clipped(lines[k]!).at(-1)?.at(-1);
     const rowsOf = Math.ceil((textWidthPx(partNames[k]!, END.px) * 1.1) / (END.max - END.swatch));
@@ -313,10 +323,10 @@ function pictureOf({ rule, stops, parts, hasChoice }: WorkedRule, set: WorkedSet
     `<div class="try-under" aria-hidden="true">${under}</div></div>`;
   const foot = hasChoice
     ? `<div class="try-foot" data-try-set="${index}"${hidden}><p class="try-key" aria-hidden="true">${partNames.map((n, k) => `<span>${swatch(k)}${escapeHtml(n)}</span>`).join("")}</p>` +
-      `<ol class="try-list${allFit ? " try-all" : ""}">${set.fields.map((_, i) => `<li${now(i) ? ' class="try-now"' : ""} data-try-field="${i}">${escapeHtml(L.stretch(borders[i]!, borders[i + 1]!))}: ${escapeHtml(names[i]!)}</li>`).join("")}</ol></div>`
+      `<ol class="try-list${listed.css}"${listed.need ? ` style="${needs(listed.need)}"` : ""}>${set.fields.map((_, i) => `<li${now(i) ? ' class="try-now"' : ""} data-try-field="${i}">${escapeHtml(L.stretch(borders[i]!, borders[i + 1]!))}: ${escapeHtml(names[i]!)}</li>`).join("")}</ol></div>`
     : "";
-  const left = Math.max(...tickText.map(axisWidth), axisWidth(borders[0]!) / 2) + 8;
-  return { html, foot, gutters: [left, right, Math.max(8, axisWidth(borders.at(-1)!) / 2)] };
+  const left = Math.max(...tickText.map(axisWidth), past(0)) + 8;
+  return { html, foot, gutters: [left, right, Math.max(8, past(1))] };
 }
 
 function fieldName(rule: TryRule, parts: readonly Part[], hasChoice: boolean, f: Field): string {
@@ -385,6 +395,8 @@ function thinned(run: readonly Point[]): Point[] {
 export function tryRuleCss(scope: string): string {
   const s = scope;
   return `
+    /* The area's width: the frame's, without the room on each side. */
+    ${s} .try-plot { --try-area: calc(100cqi - var(--try-l) - var(--try-r)); }
     ${s} .try-plot p { margin: 0; }
     ${s} .try-big { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.6rem; font-size: 1.1em; color: var(--text-primary); }
     ${s} .try-big b { font-variant-numeric: tabular-nums; }
@@ -418,7 +430,7 @@ export function tryRuleCss(scope: string): string {
     ${s} .try-swatch { width: 18px; height: 6px; }
     ${s} .try-ends .try-swatch { position: absolute; left: -${END.swatch - 4}px; top: calc(50% - 3px); }
     ${s} .try-under { grid-column: 2; grid-row: 3; position: relative; height: 1.7em; font-size: ${AXIS_PX}px; color: var(--text-soft); font-variant-numeric: tabular-nums; }
-    ${s} .try-under span { position: absolute; top: 3px; transform: translateX(-50%); white-space: nowrap; }
+    ${s} .try-under span { position: absolute; top: 3px; transform: translateX(-50%); white-space: nowrap; overflow: hidden; max-width: calc((var(--try-area) - var(--try-need, 0px)) * 999); }
     ${s} .try-under .try-border { color: var(--text-primary); font-weight: 600; }
     ${s} .try-range, ${s} .try-examples, ${s} .try-own, ${s} .try .vc-ctl { display: none; }
     ${s} .try-range > * { grid-column: 2; }
@@ -444,8 +456,8 @@ export function tryRuleCss(scope: string): string {
     ${s} .try-fault { margin: 0.2rem 0 1rem; font-size: 0.9em; color: var(--text-soft); }
     ${s} .try-title { margin: 0.8rem 0 0.2rem; }
     @media screen {
-      /* The names fit over the fields: the list is for a screen reader. */
-      ${s} .try-all { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+      /* The names fit over the fields: where the borders' numbers do too, the list is for a screen reader. */
+      ${s} .try-all { margin: 0; overflow: hidden; max-height: calc((var(--try-need, 0px) - var(--try-area)) * 999); }
       /* Without its script the picture stands at the first example, over the tables. */
       :root:not(.try-js) ${s} .try > .vc-table { position: static !important; width: auto !important; height: auto !important; margin: 0 !important; clip-path: none !important; white-space: normal !important; overflow: auto !important; }
       .try-js ${s} .try-range { display: grid; }
@@ -457,10 +469,11 @@ export function tryRuleCss(scope: string): string {
     /* On a phone the names leave the picture and stand under it. */
     @container vc (max-width: 34rem) {
       ${s} .try-draw, ${s} .try-range { grid-template-columns: var(--try-l) minmax(0, 1fr) var(--try-n); }
+      ${s} .try-plot { --try-area: calc(100cqi - var(--try-l) - var(--try-n)); }
       ${s} .try-band, ${s} .try-ends { display: none; }
       ${s} .try-draw { padding-top: 0.6rem; }
       ${s} .try-key { display: flex; }
-      ${s} .try-list { position: static; width: auto; height: auto; clip-path: none; white-space: normal; }
+      ${s} .try-list { margin: 0.3rem 0 0; max-height: none; }
       ${s} .try-why { min-height: 4.5em; }
     }
     @media (forced-colors: active) {

@@ -166,18 +166,48 @@ export function wireTryRules(doc: Document, read: typeof tryRuleReader, format: 
     const at = Math.min(1, Math.max(0, (x - box.left) / box.width));
     show(plot, nearest(stops, stops[0]! + at * (stops[stops.length - 1]! - stops[0]!)), example(plot), false);
   };
+  // A finger that may be scrolling the page: nothing moves until it goes sideways
+  // or is let go where it came down. `from` is the stop to go back to.
+  let finger: { id: number; area: Element; plot: HTMLElement; x: number; y: number; from: number; drags: boolean } | null = null;
   // The picture's area stays in place while it is dragged in, and holds the pointer.
   doc.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "touch" && !e.isPrimary) {
+      // A second finger is no tap, and does not take over a drag.
+      if (!finger?.drags) finger = null;
+      return;
+    }
     const area = (e.target as Element | null)?.closest?.(".try-area");
     const plot = area ? plotOf(area) : null;
     if (!area || !plot || e.button !== 0) return;
     area.setPointerCapture(e.pointerId);
-    drag(area, plot, e.clientX);
+    if (e.pointerType === "touch") finger = { id: e.pointerId, area, plot, x: e.clientX, y: e.clientY, from: stopNow(plot), drags: false };
+    else drag(area, plot, e.clientX);
   });
   doc.addEventListener("pointermove", (e) => {
+    if (e.pointerType === "touch") {
+      if (finger?.id !== e.pointerId) return;
+      const [across, down] = [Math.abs(e.clientX - finger.x), Math.abs(e.clientY - finger.y)];
+      if (!finger.drags && Math.max(across, down) < 10) return;
+      if (finger.drags || across > down) {
+        finger.drags = true;
+        drag(finger.area, finger.plot, e.clientX);
+      } else finger = null;
+      return;
+    }
     const area = e.target as Element | null;
     const plot = area?.matches?.(".try-area") && area.hasPointerCapture(e.pointerId) ? plotOf(area) : null;
     if (plot) drag(area!, plot, e.clientX);
+  });
+  doc.addEventListener("pointerup", (e) => {
+    if (finger?.id !== e.pointerId) return;
+    if (!finger.drags) drag(finger.area, finger.plot, e.clientX);
+    finger = null;
+  });
+  // The browser took the finger, to scroll or for a gesture of its own.
+  doc.addEventListener("pointercancel", (e) => {
+    if (finger?.id !== e.pointerId) return;
+    if (finger.drags) show(finger.plot, finger.from, example(finger.plot), false);
+    finger = null;
   });
   // Shows the slider and the buttons (`tryRuleCss`).
   doc.documentElement.classList.add("try-js");
