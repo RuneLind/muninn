@@ -171,6 +171,7 @@
       "scripts/docker-entrypoint.test.ts",
       "src/summaries/",
       "src/format/",
+      "src/answer-sources/",
       "src/plans/",
       "src/scheduler/retention-cleanup.test.ts",
       "src/config-vertex.test.ts",
@@ -328,7 +329,8 @@
       "src/chat/page-model-reads-db.test.ts",
       "src/chat/page-model-rules-db.test.ts",
       "src/chat/page-model-sends-db.test.ts",
-      "src/chat/page-model-meanwhile-db.test.ts"
+      "src/chat/page-model-meanwhile-db.test.ts",
+      "src/dashboard/views/wiki-boot/wiki-inbox-picture-boot.test.ts"
     ],
     [
       "unit-3",

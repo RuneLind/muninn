@@ -550,11 +550,19 @@ describe("executePrompt — a model that never stops calling tools", () => {
     }
   }, 20_000);
 
-  test("a bot without tools that still sends calls is told nothing about tool calls left", async () => {
-    const { result } = await runWithLimit(7, bot({ dir, toolsDisabled: true }));
-    expect(result.result).toBe("(Exceeded maximum tool call turns)");
-    expect(sentEnd).toHaveLength(7);
-    expect(sentEnd.some((e) => e.content.includes("[Tool status]"))).toBe(false);
+  test("a run without tools has one round, whatever the limit of tool rounds is, and runs no call", async () => {
+    const { result } = await withoutRetryPause(() => runWithLimit(7, bot({ dir, toolsDisabled: true })));
+    expect(result).toMatchObject({ result: "", numTurns: 1 });
+    expect(result.toolCalls).toBeUndefined();
+    expect(sentTools).toEqual([false, false, false, false]);
+    expect(new Set(sentEnd.map((e) => e.content))).toEqual(new Set(["hei"]));
+  }, 20_000);
+
+  test("a chat turn whose tools did not load still gets its answer after a call", async () => {
+    mode = "call-ping";
+    const { result } = await run(bot());
+    expect(result.result).toBe("done");
+    expect(sentTools).toEqual([false, false]);
   }, 20_000);
 
   test("an empty last response is reported as the limit, not as an empty answer", async () => {

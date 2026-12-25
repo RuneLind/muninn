@@ -2,14 +2,15 @@
  * The Your work card in happy-dom, from a click to the real routes and the test
  * database: the note goes with a taken recommendation, a repaint keeps the caret in
  * a note, and focus follows the reader. Pages and cards are made up. A reply that is
- * lost has its own file, `wiki-lost-reply-boot.test.ts`.
+ * lost has its own file, `wiki-lost-reply-boot.test.ts`, and so has the picture of a
+ * package with a visit, `wiki-inbox-picture-boot.test.ts`.
  *
  * Isolation (load-bearing, pinned by `src/test/mock-isolation.test.ts`): the
  * harness installs happy-dom's globals over Bun's own for the life of the process,
  * so this runs in a `bun test` link of its own.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { act, answerElsewhere, calls, card, cards, CHECKS, h, inbox, json, msg, note, open, pick, posts, REL, row, RUN, settle, stored, type, until, WIKI } from "./inbox-card-harness.ts";
+import { act, calls, card, cards, CHECKS, fold, h, heading, inbox, json, msg, note, open, park, pick, posts, redraw, REL, row, RUN, settle, stored, type, unpark, until, WIKI } from "./inbox-card-harness.ts";
 
 describe("the note goes with the recommendation", () => {
   test("a note is typed, «Take A (the recommendation)» is pressed: the stored answer holds the note", async () => {
@@ -81,11 +82,6 @@ describe("a repaint keeps the reader in the field", () => {
     expect([t.value, t.selectionStart, t.selectionEnd, t.selectionDirection, t.scrollTop]).toEqual(["One line\nand a second one", 4, 8, "backward", 17]);
   });
 
-  /** The card's own refresh, as the five-minute tick ends in. */
-  const redraw = () => {
-    h.waits = !h.waits;
-    cards.refreshWorkCardFromListing();
-  };
   /** Before the browser dispatches a next event of the reader's. */
   const nextTask = () => Bun.sleep(1);
   const compose = (t: Element, type: string) => t.dispatchEvent(new Event(type, { bubbles: true }));
@@ -250,42 +246,8 @@ describe("the reply to a sent answer moves focus only if the reader has not gone
 });
 
 describe("focus that waits on the «Your work» heading", () => {
-  const heading = () => card().querySelector<HTMLElement>(".wiki-wn-title")!;
-  const lane = () => card().querySelector<HTMLDetailsElement>('[data-wi-lane="close"]');
-  /** A press on the «close?» lane's heading: the click, then the browser's own toggle. happy-dom's `click()` does them the other way round. */
-  const fold = () => {
-    const d = lane()!;
-    d.querySelector("summary")!.dispatchEvent(new Event("click", { bubbles: true }));
-    d.open = !d.open;
-  };
-  const redraw = () => {
-    h.waits = !h.waits;
-    cards.refreshWorkCardFromListing();
-  };
-  let real: typeof HTMLElement.prototype.checkVisibility;
-  /** O1 is answered and moves to the «close?» lane, which the reader has shut: its row cannot take focus. */
-  async function park(): Promise<void> {
-    // happy-dom calls an element in a shut fold visible; a browser does not.
-    real = HTMLElement.prototype.checkVisibility;
-    HTMLElement.prototype.checkVisibility = function (this: HTMLElement) {
-      const fold = this.closest("details:not([open])");
-      return !fold || this === fold.querySelector(":scope > summary");
-    };
-    // Another answered card, so the lane is there to shut.
-    await answerElsewhere("O3", "A", "");
-    inbox.reloadInbox();
-    await until("the lane is there", () => !!lane());
-    if (lane()!.open) fold();
-    await open("O1");
-    act("O1", "take").click();
-    await until("O1 has moved", () => row("O1")?.closest("[data-wi-lane]")?.getAttribute("data-wi-lane") === "close");
-    await settle();
-    expect(document.activeElement === heading()).toBe(true);
-  }
   afterEach(() => {
-    HTMLElement.prototype.checkVisibility = real;
-    // The lane's state outlives a test, by design.
-    if (lane()?.open === false) fold();
+    unpark();
     document.getElementById("elsewhere")?.remove();
   });
 
