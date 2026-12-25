@@ -15,7 +15,7 @@ import { runTrackedExtraction, waitForPendingExtractions } from "../ai/extractio
 import { disconnectAll } from "../ai/mcp-tool-caller.ts";
 import type { Identity } from "../auth/introspect.ts";
 import { __setAuthPolicyForTest } from "../auth/policy.ts";
-import { sourceCheckQueue, type SourceCheckUpdate } from "../core/source-check.ts";
+import { sourceCheckQueue, startSourceCheck, type SourceCheckUpdate } from "../core/source-check.ts";
 import * as checksDb from "../db/answer-source-checks.ts";
 import { cleanupOldMessages } from "../db/chat-text-retention.ts";
 import { getDb } from "../db/client.ts";
@@ -353,8 +353,6 @@ test.each([
   ["a table", `${ROOMS.answer}\n\n${TABLE}`, PARTLY],
   ["a table inside a component", `${ROOMS.answer}\n\n<Callout type="info">\n${TABLE}\n</Callout>`, PARTLY],
   ["more claims than a check reads", `${ROOMS.answer}\n\n${Array.from({ length: 13 }, (_, i) => `- Rule number ${i + 1}`).join("\n")}`, PARTLY],
-  ["a table and no claim", `${TABLE}\n\nSources:\n- ${pageLink("Rooms")}`, "Not checked against the wiki."],
-  ["no claim and no table", `See ${pageLink("Rooms")}.`, "The answer has no claims to check against the wiki."],
 ])("the line under an answer with %s, live and after a reload", async (_what, answer, line) => {
   model.rules = [{ ...ROOMS, answer }];
   const thread = await plainThread();
@@ -362,6 +360,96 @@ test.each([
   await ask(ROOMS.question, thread.id);
   await shows(live, "done");
   for (const page of [live, await openThread(thread.id)]) expect(noteText(page)).toBe(line);
+});
+
+const FEE = `500 kr, see ${pageLink("Rooms")}.`;
+test.each([
+  ["nothing but «Yes.»", { answer: "Yes." }],
+  ["a price and a link", { answer: FEE }],
+  ["a price and a link, after another source", { answer: FEE, tools: ["code_search"] }],
+  ["a price and a link to a page the bot did not read", { answer: FEE, read: [] }],
+  ["a table and a link", { answer: `${TABLE}\n\nSources:\n- ${pageLink("Rooms")}` }],
+  ["a box", { answer: `<Callout type="info">\nA room is free for two hours, says ${pageLink("Rooms")}, and then it costs 500 kr.\n</Callout>` }],
+  ["code", { answer: "```\na room is free for two hours, and then it costs 500 kr\n```" }],
+  ["headings", { answer: "## A room is free for two hours\n\n## Then it costs 500 kr an hour" }],
+])("an answer with no claim, %s: no check, and the line says that it is not checked, live and after a reload", async (_what, rule) => {
+  model.rules = [{ ...ROOMS, ...rule }];
+  const thread = await plainThread();
+  const live = await openThread(thread.id);
+  await ask(ROOMS.question, thread.id);
+  await until("the line is there", () => notes(live).length === 1 && notes(live)[0] !== "running");
+  await sourceCheckQueue.waitForPending(10_000);
+  expect(states()).toEqual(["none"]);
+  expect(await rows()).toHaveLength(0);
+  expect(model.requests.filter((r) => r.kind !== "answer")).toEqual([]);
+  expect((await read(thread.id)).at(-1)!.sourceCheck).toEqual({ state: "none" });
+  for (const page of [live, await openThread(thread.id)]) {
+    expect([notes(page), noteText(page), signs(page)]).toEqual([["none"], "Not checked against the wiki.", []]);
+  }
+});
+
+test("the claims are cut from the text the page shows: a short sum the bot wrote as a formula is checked", async () => {
+  model.rules = [{ ...ROOMS, answer: `$25 \\approx 26$ ${pageLink("Rooms")}` }];
+  await ask(ROOMS.question, (await plainThread()).id);
+  await ended();
+  expect(states()).toEqual(["running", "done"]);
+  expect((await rows())[0]!.claims).toMatchObject([{ text: "25 ≈ 26 Rooms" }]);
+});
+
+/** The lines on answers left out for another tool, from here to `reset()`. */
+async function leftOutLines(): Promise<LogRecord[]> {
+  const lines: LogRecord[] = [];
+  await configure({
+    sinks: { lines: (r) => void (String(r.rawMessage).includes("answerSources.tools") && lines.push(r)) },
+    loggers: [{ category: ["muninn"], sinks: ["lines"], lowestLevel: "info" }, { category: ["logtape", "meta"], sinks: [], lowestLevel: "fatal" }],
+    reset: true,
+  });
+  return lines;
+}
+
+test("a misspelled tool in the setting: the log names the tool that was not on the list, once, and no text of the turn", async () => {
+  bot.answerSources = { tools: ["library_reed"] };
+  const lines = await leftOutLines();
+  try {
+    const thread = await plainThread();
+    await ask(LOANS.question, thread.id);
+    await ended();
+    await ask(LOANS.question, thread.id);
+    await ended(2);
+    expect((await rows()).map((r) => r.reason)).toEqual(["other_source", "other_source"]);
+    expect(lines.map((l) => l.properties)).toEqual([{ botName: BOT, tools: "library_read" }]);
+  } finally {
+    await reset();
+  }
+});
+
+test("the log names a tool once for each bot, and never one that is no source", async () => {
+  const thread = await plainThread();
+  await ask(ROOMS.question, thread.id);
+  await ended();
+  const [message] = await answerRows(thread.id);
+  const lines = await leftOutLines();
+  const run = async (name: string, ...tools: string[]) => {
+    startSourceCheck({
+      hook: { bot: { ...bot, name }, onUpdate: () => {} }, config: { claudeModel: "m" } as never, trace: { traceId: crypto.randomUUID(), parentId: null } as never,
+      userId: USER, messageId: message!.id as string, question: { id: null, text: ROOMS.question }, earlier: null, answer: ROOMS.answer,
+      toolCalls: [
+        ...["report_intent", "ToolSearch", "mcp__shelf__library_read", ...tools].map((t) => ({ name: t, output: "text" })),
+        { name: "no_such_tool", output: '{"error":"Unknown tool"}' },
+      ],
+    });
+    await sourceCheckQueue.waitForPending(10_000);
+  };
+  try {
+    await run("first", "code_search", "code_search");
+    await run("first", "code_search");
+    await run("second", "code_search");
+    await run("first", "code_search", "web_search", "mail_search");
+    await run("third");
+    expect(lines.map((l) => [l.properties.botName, l.properties.tools])).toEqual([["first", "code_search"], ["second", "code_search"], ["first", "web_search, mail_search"]]);
+  } finally {
+    await reset();
+  }
 });
 
 test("a restart in the middle: the answer reads as not checked", async () => {

@@ -530,6 +530,7 @@ describe("bot discovery", () => {
       [{ tools }, { tools }],
       [{ tools, model: "check-model" }, { tools, model: "check-model" }],
       [{ tools: [" search_wiki ", "search_wiki"] }, { tools: ["search_wiki"] }],
+      [{ tools: ["mcp__wiki__Read-page.v2"] }, { tools: ["mcp__wiki__Read-page.v2"] }],
     ])("answerSources %j is kept", (answerSources, kept) => {
       setupTestBot("_test_sources", { config: { connector: "openai-compat", answerSources } });
       expect(discoverAllBots().find((b) => b.name === "_test_sources")!.answerSources).toEqual(kept);
@@ -541,6 +542,9 @@ describe("bot discovery", () => {
       ["openai-compat", { tools: "search_wiki" }, "answerSources.tools"],
       ["openai-compat", { tools: ["search_wiki", 3] }, "answerSources.tools"],
       ["openai-compat", { tools: ["search_wiki", " "] }, "answerSources.tools"],
+      ["openai-compat", { tools: ["search_wiki", "search wiki"] }, '"answerSources.tools" names what no tool can be called: "search wiki"'],
+      ["openai-compat", { tools: ["search_wiki,read_page"] }, '"search_wiki,read_page"'],
+      ["openai-compat", { tools: ["søk_wiki", "wiki/read"] }, '"søk_wiki", "wiki/read"'],
       ["openai-compat", { tools, model: "" }, "answerSources.model"],
       ["openai-compat", { tools, modell: "x" }, "modell"],
       ["openai-compat", ["search_wiki"], "must be an object"],

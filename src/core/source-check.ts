@@ -6,14 +6,17 @@ import type { BotConfig } from "../bots/config.ts";
 import type { Config } from "../config.ts";
 import type { ToolCall } from "../types.ts";
 import { createTaskQueue } from "../ai/extraction-tracker.ts";
+import { isReportIntentTool, isToolNamed } from "../ai/stream-parser.ts";
 import { checkAnswerSources, type AnswerSourcesResult } from "../answer-sources/check.ts";
 import { SOURCE_CHECK_LIMIT_MS } from "../answer-sources/limits.ts";
+import { onlyGaveError } from "../answer-sources/pieces.ts";
 import { shownMarks, type ShownMark } from "../answer-sources/shown.ts";
 import { insertAnswerSourceCheck } from "../db/answer-source-checks.ts";
 import { getMessageById } from "../db/messages.ts";
 import { CLAIMS_VERSION } from "../format/claims.ts";
 import { getLog } from "../logging.ts";
 import { Tracer, type TraceContext } from "../tracing/index.ts";
+import { answerClaims } from "../web/answer-html.ts";
 import { plainSums } from "../web/plain-sums.ts";
 
 const log = getLog("core", "source-check");
@@ -64,6 +67,21 @@ export function tellSourceCheck(hook: SourceCheckHook, update: SourceCheckUpdate
   } catch (err) {
     log.error("Source check update failed: {error}", { botName: hook.bot.name, messageId: update.messageId, error: err instanceof Error ? err.message : String(err) });
   }
+}
+
+/** «bot/tool» of every tool the log has named. */
+const namedInLog = new Set<string>();
+
+/** Says once which tools made the check leave answers out: a misspelled name in the
+ *  setting looks just like another source. The same calls count as in `check.ts`. */
+function logOtherTools(botName: string, wikiTools: readonly string[], calls: CheckedTurn["toolCalls"]): void {
+  const others = calls
+    .filter((c) => !onlyGaveError(c) && !isReportIntentTool(c.name) && c.name !== "ToolSearch" && !wikiTools.some((own) => isToolNamed(c.name, own)))
+    .map((c) => c.name);
+  const unnamed = [...new Set(others)].filter((tool) => !namedInLog.has(`${botName}/${tool}`));
+  if (!unnamed.length) return;
+  for (const tool of unnamed) namedInLog.add(`${botName}/${tool}`);
+  log.info('Answer not checked against the wiki: "answerSources.tools" does not name {tools}', { botName, tools: unnamed.join(", ") });
 }
 
 /** Returns at once; the check runs in {@link sourceCheckQueue}. */
@@ -118,7 +136,8 @@ export function startSourceCheck(turn: CheckedTurn): void {
     },
   );
 
-  if (sourceCheckQueue.stopped) return tell({ state: "none" });
+  // Nothing to check, whatever else the answer holds: no row, as every later read says too.
+  if (sourceCheckQueue.stopped || !answerClaims(turn.answer).length) return tell({ state: "none" });
   tell({ state: "running" });
   const taken = sourceCheckQueue.run(async () => {
     if (!(await answerIsThere())) return tell({ state: "none" });
@@ -137,6 +156,7 @@ export function startSourceCheck(turn: CheckedTurn): void {
       toolCalls: turn.toolCalls,
       limitMs,
     });
+    if (outcome.status === "left_out" && outcome.reason === "other_source") logOtherTools(bot.name, setting.tools, turn.toolCalls);
     await finish(outcome);
     tracer.finish(outcome.status === "failed" ? "error" : "ok", {
       status: outcome.status,

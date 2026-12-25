@@ -339,6 +339,11 @@ export function wikiDiscussRefused(win: unknown = globalThis): boolean {
   return wikiReadonlyWikiFlag(win);
 }
 
+/** Why a Discuss send is refused on the open wiki: the blocked click's sentence. */
+export function wikiDiscussRefusedMessage(): string {
+  return wikiBlockedMessageFor(false, true, wikiModelAllowedFlag());
+}
+
 /** Is the open read-only wiki also in `WIKI_MODEL_ROOTS`? Injected as
  *  `window.__WIKI_MODEL_ALLOWED__`; only ever true beside the per-wiki flag. */
 export function wikiModelAllowedFlag(win: unknown = globalThis): boolean {
