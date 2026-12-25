@@ -1,6 +1,6 @@
 # Answer sources
 
-Finds, for each claim in a chat answer, the place on a wiki page that says it, and marks how much of the claim that place says. `checkAnswerSources` (`check.ts`) is the one entry; nothing calls it yet. The claims are cut in `src/format/claims.ts`.
+Finds, for each claim in a chat answer, the place on a wiki page that says it, and marks how much of the claim that place says. `checkAnswerSources` (`check.ts`) is the one entry. `src/core/source-check.ts` calls it after a web answer is sent, for a bot with `answerSources` in its `config.json`, stores the result and tells the chat. The claims are cut in `src/format/claims.ts`.
 
 | File | Holds |
 |---|---|
@@ -8,6 +8,7 @@ Finds, for each claim in a chat answer, the place on a wiki page that says it, a
 | `pieces.ts` | A page cut into pieces, and which pieces a tool had returned |
 | `nearby.ts` | Which named words really are missing, and the text the card shows |
 | `prompts.ts` | Both prompts |
+| `shown.ts` | What the chat page is told: one mark per claim, and the number of its source. The live event and a thread read both use it |
 | `limits.ts` | The time limit and the number of claims; no imports, so the browser can read it |
 
 ## Rules
@@ -19,4 +20,5 @@ Finds, for each claim in a chat answer, the place on a wiki page that says it, a
 - **A mark is never stronger than its proof.** `full` needs a piece that exists and an entry for the claim in both replies. A reply we cannot read gives `unchecked`, never `none`.
 - **One function decides the missing words and the cut** (`wordsAndText`), so a card never calls a word missing that it shows. Store its cut; never work it out again.
 - **No text in logs or traces:** not the question, the answer, a claim or page text. A provider's error can quote the prompt, so `CheckCallError` carries the kind of failure only. The fixed words in front of each prompt fill the 160 characters that `src/ai/one-shot.ts` can log.
+- **A stored mark belongs to the claim it was made for.** `shownCheck` compares the claim texts with the answer's of today; when they differ, the answer reads as not checked. Never line marks up by number alone.
 - `limitMs` counts from the start of the check, and a wait for the model's quota counts inside it. Time up in call 2 keeps the marks of call 1, none of them full.

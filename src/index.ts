@@ -290,7 +290,7 @@ try {
 // Hydrate chat conversations from DB (best-effort — don't block startup)
 try {
   const { chatState } = await import("./chat/state.ts");
-  const hydratedCount = await chatState.hydrateFromDb();
+  const hydratedCount = await chatState.hydrateFromDb(new Set(allBotConfigs.filter((b) => b.answerSources).map((b) => b.name)));
   if (hydratedCount > 0) {
     log.info("Hydrated {count} conversations from DB", { count: hydratedCount });
   }

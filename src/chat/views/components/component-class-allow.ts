@@ -120,6 +120,8 @@ export const COMPONENT_CLASS_ALLOW = new Set([
   "page-chain", "pc-title", "pc-list", "pc-item",
   // `<Question>`: chat gets the plain bordered question (no wiki, no state).
   "question", "question-plain", "q-head", "q-label", "q-id", "q-body",
+  // The empty places the chat fills with source marks (`formatAnswerHtml`).
+  "src-slot",
   // Syntax highlighting. Imported from the module that EMITS them rather than
   // retyped: a `tok-*` class added there and forgotten here renders colorless
   // in chat while looking perfect in /wiki — a bug visible on one surface only.

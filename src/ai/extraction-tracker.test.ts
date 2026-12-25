@@ -98,3 +98,19 @@ test("waitForPendingExtractions resolves immediately when idle", async () => {
   await waitForPendingExtractions(5000);
   expect(Date.now() - start).toBeLessThan(200);
 });
+
+test("says whether the task was taken: false once the queue is full, and that task never runs", async () => {
+  const d = deferred();
+  let ran = 0;
+  const task = async () => {
+    await d.promise;
+    ran++;
+  };
+  const taken = Array.from({ length: 4 + 200 }, () => runTrackedExtraction(task));
+  expect(taken.every((t) => t)).toBe(true);
+  expect(runTrackedExtraction(task)).toBe(false);
+
+  d.resolve();
+  await waitForPendingExtractions(2000);
+  expect(ran).toBe(204);
+});

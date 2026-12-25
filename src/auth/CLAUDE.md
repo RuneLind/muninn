@@ -1082,8 +1082,8 @@ somebody else's data, alongside the LogTape lines that already existed:
   `requireOwnedResource`, which sits on polled routes (`GET
   /api/jira/drafts?thread=`, `GET /api/traces/:id`), so an operator watching a
   colleague's thread would otherwise write one row per poll tick.
-- **Collection read** — one of the eight unfiltered collection paths (seven
-  collections; `memories` has two, `/api/memories` and `/api/memories/by-user`).
+- **Collection read** — one of the nine unfiltered collection paths (eight
+  collections, `/api/answer-checks` the newest; `memories` has two, `/api/memories` and `/api/memories/by-user`).
   The row names reader and ROUTE, and is deduped per (reader, route) per 5
   minutes, because `/api/traces` is polled every 15 s by every open `/traces`
   tab. Hooked in ONE

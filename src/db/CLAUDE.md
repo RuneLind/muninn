@@ -90,7 +90,7 @@ A transaction that locks rows in more than one of these tables, or several rows 
 1. `threads`. The sweep never locks one: a second update of a turn in one transaction re-checks the turn's `thread_id` and would, so it clears both message links in one update.
 2. `wiki_discuss_turns`, by `id`.
 3. `messages`, by `created_at, id`.
-4. What names a message: `memories`, `goals`, `message_feedback`. Only under its message's lock, so their own order does not matter.
+4. What names a message: `memories`, `goals`, `message_feedback`, `answer_source_checks`. Only under its message's lock, so their own order does not matter.
 5. `activity_log`, by `created_at, id`.
 
 ## Chat-text retention (chat-text-retention.ts)
@@ -110,6 +110,8 @@ What a deleted message does to the rows that name it. A new reference to `messag
 | `wiki_discuss_turns.user_message_id`, `.assistant_message_id` | SET NULL; the turn keeps its own `question` and `answer` text |
 | `held_alerts.message_id` | SET NULL; the row keeps its own text |
 | `message_feedback.message_id` | CASCADE |
+| `answer_source_checks.message_id` | CASCADE; the row holds the claims of that answer word for word |
+| `answer_source_checks.question_id`, `.earlier_id` | SET NULL; `had_earlier` still says there was one |
 | `jira_drafts.message_id` (no FK) | may name a deleted message until the draft's own delete |
 
 Not deleted by the window, and able to carry chat text. The last column: can an ordinary `entra` user (role `user`, where extraction is forced off) produce it?
@@ -189,6 +191,7 @@ Test files are co-located: `messages.test.ts`, `memories.test.ts`, `threads.test
 | `goals` | user_id, bot_name, title, status, deadline | Active goal tracking |
 | `scheduled_tasks` | user_id, bot_name, schedule_hour/minute/days/interval_ms | Cron or interval scheduling |
 | `watchers` | user_id, bot_name, interval_ms, last_notified_ids | Background monitors with dedup |
+| `answer_source_checks` | message_id, question_id, earlier_id, state, reason, claims (JSONB), model, ms | The check of a chat answer against the wiki (migration 102), one row per answer, never written again. Written by `src/core/source-check.ts`; a mark names the claim by its place in the answer, so `claims_version` and the claim texts say if it still fits |
 | `held_alerts` | bot_name, user_id, watcher_id, alert_id, claimed_at, sent_at, failed_at, placement | Watcher alerts waiting for a digest (migration 099), unique on (watcher_id, alert_id). Written by `runWatchers`, sent by `src/watchers/digest-sender.ts` |
 | `traces` | id, parent_id, name, attributes (JSONB) | Span hierarchy for request tracing. `sleptMs` in `attributes`: the machine slept that long while the span was open, which `duration_ms` leaves out. `sleptBeforeMs`: it slept before the span opened, since the bot's tick before (on a `scheduler_tick`; its first tick counts from its own start) or since its run began (on a step the tracer opened). Rows from before 2026-12-23 have neither |
 | `connectors` | id, name, connector_type, model, base_url, effort | Named AI connector configurations, unique on (type, model, base_url, effort) with NULLs as `''`. The boot seed (`ensureCopilotConnector`) and `scripts/seed-connectors.ts` insert only `WHERE NOT EXISTS` a row with the same type, model and base_url at ANY effort, so a user's effort on a seeded row does not grow a NULL-effort twin; a user can still create effort variants. `effort` (migration 084) overrides the bot's on a thread pinned to the connector; `thinking_max_tokens` is ignored on adaptive-thinking models |

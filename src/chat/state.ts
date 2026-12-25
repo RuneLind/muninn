@@ -2,6 +2,7 @@ import { registerChatTextHolder } from "../db/chat-text-holders.ts";
 import { getSimConversations, getSimMessages } from "../db/messages.ts";
 import { formatAnswerHtml } from "../web/answer-html.ts";
 import type { McpServerStatus } from "../ai/mcp-status.ts";
+import type { SourceCheckUpdate } from "../core/source-check.ts";
 import type { DevRun, DevRunHandoff, DevRunEvent } from "../db/dev-runs.ts";
 
 export type ConversationType = "telegram_dm" | "slack_dm" | "slack_channel" | "slack_assistant" | "web";
@@ -55,6 +56,8 @@ export type ChatEvent =
   | { type: "tool_end"; conversationId: string; threadId?: string | null; name: string; displayName: string; tokensEstimate?: number; turnId?: string }
   | { type: "usage_progress"; conversationId: string; threadId?: string | null; inputTokens: number; outputTokens: number; model?: string; turnId?: string }
   | { type: "response_meta"; conversationId: string; threadId?: string | null; turnId?: string; messageId?: string; clientMessageId?: string; inputTokens: number; outputTokens: number; contextTokens?: number; contextWindow?: number; cacheReadTokens?: number; cacheCreationTokens?: number; durationMs: number; costUsd: number; model: string; numTurns: number; toolCalls?: { name: string; displayName: string; durationMs: number; tokensEstimate?: number }[] }
+  /** The check of an answer against the wiki. Not tied to the turn: it comes after its end. */
+  | ({ type: "source_check"; conversationId: string; threadId?: string | null } & SourceCheckUpdate)
   | { type: "mcp_status"; botName: string; servers: McpServerStatus[] }
   | { type: "dev_run"; conversationId: string; run: DevRun; handoffs: DevRunHandoff[] }
   | { type: "dev_run_event"; conversationId: string; runId: string; threadId?: string; event: DevRunEvent }
@@ -101,6 +104,8 @@ export class ChatState {
   /** Ids of threads deleted since the start, lower case: a turn still running
    *  on one answers afterwards. An id is never reused. */
   private deletedThreads = new Set<string>();
+  /** When each running source check began (epoch ms), by its answer's message id. */
+  private sourceChecks = new Map<string, number>();
 
   subscribe(fn: EventSubscriber): () => void {
     this.subscribers.add(fn);
@@ -212,6 +217,7 @@ export class ChatState {
   /** Clear all conversations and state */
   clear(): void {
     this.conversations.clear();
+    this.sourceChecks.clear();
   }
 
   getConversation(id: string): ChatConversation | undefined {
@@ -376,6 +382,18 @@ export class ChatState {
     });
   }
 
+  /** Tell the page how an answer's source check goes, and remember a running one for a thread read. */
+  publishSourceCheck(conversationId: string, update: SourceCheckUpdate, threadId?: string | null): void {
+    if (update.state === "running") this.sourceChecks.set(update.messageId, Date.now());
+    else this.sourceChecks.delete(update.messageId);
+    this.publish({ type: "source_check", conversationId, threadId, ...update });
+  }
+
+  /** When this answer's check began, or undefined when none runs. */
+  sourceCheckSince(messageId: string): number | undefined {
+    return this.sourceChecks.get(messageId);
+  }
+
   /** Broadcast MCP server status for a bot (every open chat tab updates) */
   publishMcpStatus(botName: string, servers: McpServerStatus[]): void {
     this.publish({ type: "mcp_status", botName, servers });
@@ -449,9 +467,10 @@ export class ChatState {
   /**
    * Hydrate conversations from database on startup.
    * Creates deterministic conversation IDs from (userId, botName, platform)
-   * so they're stable across restarts.
+   * so they're stable across restarts. `checkedBots` are the bots whose answers
+   * are checked against the wiki, and so have room for marks.
    */
-  async hydrateFromDb(): Promise<number> {
+  async hydrateFromDb(checkedBots: ReadonlySet<string> = new Set()): Promise<number> {
     // `getSimConversations` is `ORDER BY created_at DESC`, i.e. NEWEST first —
     // the opposite of this Map's ordering contract, where `touch()` re-inserts at
     // the tail so the FRONT is the least-recently-used end. Inserting newest-first
@@ -486,7 +505,7 @@ export class ChatState {
           id: m.id,
           timestamp: m.createdAt,
           sender: roleToSender(m.role),
-          text: isWebPlatform && m.role === "assistant" ? formatAnswerHtml(m.content) : m.content,
+          text: isWebPlatform && m.role === "assistant" ? formatAnswerHtml(m.content, { sourceSlots: m.webAnswer && checkedBots.has(row.botName) }) : m.content,
           threadId: m.threadId,
           fromPeerId: m.fromPeerId,
           model: m.model,

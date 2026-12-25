@@ -1,6 +1,6 @@
 // Streaming UI functions — exported as a JS string for browser injection via streamingUiScript().
 // Injected INSIDE the CHAT_SCRIPT IIFE — has access to IIFE-scoped variables
-// (chatMessages, chatStatus, activeConvId, conversations, scrollToBottom, formatAnswerHtml,
+// (chatMessages, chatStatus, activeConvId, conversations, scrollToBottom, writtenAnswerHtml,
 //  sanitizeHtml, escapeHtml, fmtNum, bots, selectedBot, lastResponseMeta,
 //  updateInspectorContextUsage, updateInspectorToolUsage, loadToolUsageStats,
 //  augmentIndexLinks, fmtMs, etc.).
@@ -70,7 +70,7 @@ export function streamingUiScript(): string {
         bubble._drawing = true;
         requestAnimationFrame(function() {
           bubble._drawing = false;
-          if (bubble.classList.contains('msg-streaming')) bubble.innerHTML = sanitizeHtml(formatAnswerHtml(bubble._raw), true);
+          if (bubble.classList.contains('msg-streaming')) bubble.innerHTML = sanitizeHtml(writtenAnswerHtml(bubble._raw), true);
           scrollToBottom();
         });
       }
@@ -95,7 +95,7 @@ export function streamingUiScript(): string {
     var isWeb = bubble.classList.contains('web');
     // Finalize HTML content
     if (isWeb) {
-      bubble.innerHTML = sanitizeHtml(formatAnswerHtml(bubble._raw), true);
+      bubble.innerHTML = sanitizeHtml(writtenAnswerHtml(bubble._raw), true);
       enhanceCodeTabs(bubble); enhanceCodeBlocks(bubble);
       augmentIndexLinks(bubble);
       augmentIssueLinks(bubble);
@@ -308,6 +308,8 @@ export function streamingUiScript(): string {
     if (meta.messageId && target) {
       var conv = conversations[meta.conversationId];
       if (conv && conv.type === 'web') attachFeedbackControls(target, meta.messageId);
+      // A check would have begun by now: this turn, like a button's, gets none.
+      if (conv && conv.type === 'web' && botChecksAnswers() && !sourceChecks.has(meta.messageId)) noteSourceCheck(meta.messageId, { state: 'none' });
     }
 
     // A finished turn may BE a Jira draft, or may have run beside one. Either

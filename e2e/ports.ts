@@ -503,6 +503,9 @@ export const E2E_PORTS = {
   "gardener-batch/dead-huginn": 8800,
   "chat-catch-up": 3462,
   "chat-answer-text": 3471,
+  "chat-answer-sources": 3472,
+  // The model service of that spec.
+  "chat-answer-sources/fake": 3473,
   "gardener-shelf": 3454,
   "gardener-shelf/fake": 8801,
 } as const;

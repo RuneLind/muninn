@@ -1,0 +1,195 @@
+/**
+ * The marks behind an answer's claims, in a browser: they come after the
+ * answer and move no line of it, at a wide and a narrow window; a reload in the
+ * middle of the check and after it shows the same; a copied answer has no marks
+ * in it. And the admins' page over the checks. Layout and copying are what a
+ * unit test cannot see.
+ *
+ * Boots its own muninn with one invented wiki, a bot that reads it through a
+ * real tool server, and a model service of the test's own.
+ *
+ * ENV PREREQUISITE: `bun run db:setup:test`. Ports come from `e2e/ports.ts`.
+ */
+import { test, expect, type Page } from "@playwright/test";
+import { spawn, type ChildProcess } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import postgres from "postgres";
+import { e2eEnv } from "./e2e-env.ts";
+import { assertPortFree, waitForOwnServer } from "./own-server.ts";
+import { e2ePort } from "./ports.ts";
+import { startSourceModel, type SourceModel } from "../src/test/fake-source-model.ts";
+import { LIBRARY, LIBRARY_TOOL, LOANS, ROOMS, writeLibrary } from "../src/test/library-wiki.ts";
+import { TEST_DATABASE_URL as TEST_DB } from "../src/test/test-db-url.ts";
+
+const PORT = e2ePort("chat-answer-sources");
+const BASE = `http://127.0.0.1:${PORT}`;
+const BOT = "e2esources";
+const USER = "e2e-sources";
+
+const SIDES_OFF = ".sim-layout { grid-template-columns: 0 minmax(0, 1fr) 0 !important; } .sim-sidebar, .sim-inspector { visibility: hidden; }";
+
+let muninn: ChildProcess | undefined;
+let model: SourceModel | undefined;
+let root = "";
+let sql: ReturnType<typeof postgres> | undefined;
+
+async function clean(): Promise<void> {
+  await sql!`DELETE FROM messages WHERE user_id = ${USER}`;
+  await sql!`DELETE FROM threads WHERE user_id = ${USER}`;
+  await sql!`DELETE FROM users WHERE id = ${USER}`;
+}
+
+test.beforeAll(async () => {
+  root = mkdtempSync(path.join(tmpdir(), "muninn-e2e-sources-"));
+  const { wiki, bots, botDir } = writeLibrary(root, BOT);
+  await assertPortFree(e2ePort("chat-answer-sources/fake"));
+  model = await startSourceModel(e2ePort("chat-answer-sources/fake"));
+  model.rules = [LOANS, ROOMS];
+  writeFileSync(path.join(botDir, "config.json"), JSON.stringify({ connector: "openai-compat", model: "m", baseUrl: model.baseUrl, answerSources: { tools: [LIBRARY_TOOL] } }));
+
+  sql = postgres(TEST_DB, { max: 2 });
+  await clean();
+  await sql`INSERT INTO users (id, username, display_name, platform) VALUES (${USER}, 'e2e-sources', 'E2E Sources', 'web')`;
+
+  await assertPortFree(PORT);
+  muninn = spawn("bun", ["run", "src/index.ts"], {
+    cwd: path.resolve(import.meta.dirname, ".."),
+    env: {
+      ...process.env,
+      ...e2eEnv(),
+      DATABASE_URL: TEST_DB,
+      DASHBOARD_PORT: String(PORT),
+      DASHBOARD_HOST: "127.0.0.1",
+      SCHEDULER_ENABLED: "false",
+      MUNINN_BOTS_DIR: bots,
+      WIKI_EXTRA: `${LIBRARY}=${wiki}`,
+      WIKI_READONLY_ROOTS: wiki,
+      WIKI_MODEL_ROOTS: wiki,
+    },
+    stdio: "ignore",
+  });
+  await waitForOwnServer(muninn, `${BASE}/api/live`);
+});
+
+test.afterAll(async () => {
+  muninn?.kill("SIGTERM");
+  model?.stop();
+  try {
+    if (sql) await clean();
+  } finally {
+    await sql?.end();
+    if (root) rmSync(root, { recursive: true, force: true });
+  }
+});
+
+const newThread = async (name: string) =>
+  (await sql!<{ id: string }[]>`INSERT INTO threads (user_id, bot_name, name) VALUES (${USER}, ${BOT}, ${name}) RETURNING id`)[0]!.id;
+async function open(page: Page, threadId: string): Promise<void> {
+  // «Skip extractions» is ticked: the memory readings would call the developer's own Haiku.
+  await page.addInitScript(() => localStorage.setItem("muninn-skip-extractions", "1"));
+  await page.goto(`${BASE}/chat?bot=${BOT}&user=${USER}&thread=${threadId}`);
+  await expect(page.locator("#chatInput")).toBeEnabled();
+}
+async function ask(page: Page, question: string): Promise<void> {
+  await page.locator("#chatInput").fill(question);
+  await page.locator("#chatInput").press("Enter");
+}
+function holdCheck(): () => void {
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  model!.gate = (r) => (r.kind === "answer" ? undefined : held);
+  return release;
+}
+/** Where every line and block of the answers stands, and where the answers end. */
+const places = (page: Page) => page.locator(".msg-bot").evaluateAll((bubbles) => bubbles.flatMap((b) => {
+  const range = document.createRange();
+  const walk = document.createTreeWalker(b.querySelector(".msg-body")!, NodeFilter.SHOW_TEXT);
+  const out: number[] = [];
+  while (walk.nextNode()) {
+    range.selectNodeContents(walk.currentNode);
+    for (const r of range.getClientRects()) out.push(r.top, r.left, r.width);
+  }
+  for (const el of b.querySelectorAll(".msg-body *")) out.push(el.getBoundingClientRect().top);
+  return [...out, b.getBoundingClientRect().bottom];
+}));
+const signs = (page: Page) => page.locator(".src-slot").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.sign ?? ""));
+const note = (page: Page) => page.locator(".msg-source-note").last();
+const LOANS_SIGNS = ["", "1", "1", "2", "!", "?", "3"];
+const noSidewaysScroll = (page: Page, box = "html") => expect(page.locator(box).evaluate((el) => el.scrollWidth - el.clientWidth)).resolves.toBeLessThanOrEqual(0);
+
+for (const width of [1440, 390]) {
+  test(`the marks move nothing, at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const release = holdCheck();
+    await open(page, await newThread(`still ${width}`));
+    // The chat has no layout for a phone: its side columns would leave the text no width.
+    if (width < 1000) await page.addStyleTag({ content: SIDES_OFF });
+    await ask(page, LOANS.question);
+    await expect(note(page)).toHaveAttribute("data-state", "running");
+    // The turn itself still draws a little after its answer: what it used, and the model's name.
+    let before: number[] = [];
+    await expect.poll(async () => {
+      const [was, now] = [before, await places(page)];
+      before = now;
+      return now.join() === was.join();
+    }, { intervals: [300] }).toBe(true);
+    expect(before.length).toBeGreaterThan(40);
+    release();
+    await expect(note(page)).toHaveAttribute("data-state", "done");
+    expect(await signs(page)).toEqual(LOANS_SIGNS);
+    expect(await places(page)).toEqual(before);
+    await noSidewaysScroll(page, "#chatMessages");
+  });
+}
+
+test("a reload during the check and after it shows the same marks, and a copied answer has none", async ({ page }) => {
+  const release = holdCheck();
+  await open(page, await newThread("reload"));
+  await ask(page, LOANS.question);
+  await expect(note(page)).toHaveAttribute("data-state", "running");
+  await page.reload();
+  await expect(note(page)).toHaveAttribute("data-state", "running");
+  release();
+  await expect(note(page)).toHaveAttribute("data-state", "done");
+  expect(await signs(page)).toEqual(LOANS_SIGNS);
+  await page.reload();
+  await expect(note(page)).toHaveAttribute("data-state", "done");
+  expect(await signs(page)).toEqual(LOANS_SIGNS);
+
+  const copied = await page.locator(".msg-bot .msg-body").evaluate((body) => {
+    getSelection()!.selectAllChildren(body);
+    return getSelection()!.toString();
+  });
+  expect(copied).toContain("says Loans.");
+  expect(copied).toMatch(/pay by card at the desk\.\s/);
+  expect(copied.match(/[!?]/g)).toBeNull();
+  // The only digits are the answer's own prices, and the list's number is the browser's.
+  expect(copied.match(/\d+(?= kr)|\d+(?! ?kr)/g)).toEqual(["50", "10"]);
+});
+
+test("the admins' page: the numbers, and a red mark opened by keyboard", async ({ page }) => {
+  model!.gate = null;
+  await open(page, await newThread("admin"));
+  await ask(page, LOANS.question);
+  await expect(note(page)).toHaveAttribute("data-state", "done");
+  await ask(page, ROOMS.question);
+  await expect(page.locator('.msg-source-note[data-state="done"]')).toHaveCount(2);
+
+  await page.goto(`${BASE}/answer-checks`);
+  const red = page.locator(".ac-red", { hasText: "A room is free for three hours" }).first();
+  await expect(red).toContainText("A room is free for two hours.");
+  await red.getByRole("button").focus();
+  await page.keyboard.press("Enter");
+  await expect(red.locator(".ac-open .ac-text")).toHaveText([LOANS.question, ROOMS.question, ROOMS.answer]);
+  await page.keyboard.press("Enter");
+  await expect(red.locator(".ac-open")).toHaveCount(0);
+
+  await page.getByRole("button", { name: "30 days" }).click();
+  await expect(page.locator(".ac-period [aria-pressed=true]")).toHaveText("30 days");
+  for (const width of [1440, 1280, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await noSidewaysScroll(page);
+  }
+});

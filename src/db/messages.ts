@@ -335,7 +335,7 @@ export async function getSimMessages(
   limit = 50,
   threadId?: string,
   allPlatforms?: boolean,
-): Promise<{ id: string; role: string; content: string; createdAt: number; threadId: string | null; traceId: string | null; fromPeerId: string | null; model: string | null; failure: boolean }[]> {
+): Promise<{ id: string; role: string; content: string; createdAt: number; threadId: string | null; traceId: string | null; fromPeerId: string | null; model: string | null; failure: boolean; webAnswer: boolean }[]> {
   const sql = getDb();
 
   const platformFilter = allPlatforms ? sql`` : sql`AND platform = ${platform}`;
@@ -349,7 +349,7 @@ export async function getSimMessages(
     : sql``;
 
   const rows = await sql`
-    SELECT id, role, content, created_at, thread_id, trace_id, from_peer_id, model, source
+    SELECT id, role, content, created_at, thread_id, trace_id, from_peer_id, model, source, platform
     FROM messages
     WHERE user_id = ${userId}
       AND bot_name = ${botName}
@@ -373,6 +373,8 @@ export async function getSimMessages(
         fromPeerId: (r.from_peer_id as string) ?? null,
         model: (r.model as string) ?? null,
         failure,
+        // A chat turn's own answer: not a failure, an alert, or a wiki page's Discuss turn.
+        webAnswer: r.role === "assistant" && r.source === null && r.platform === "web",
       };
     })
     .reverse();

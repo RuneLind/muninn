@@ -1,0 +1,45 @@
+import { describe, expect, test } from "bun:test";
+import type { StoredMarks, StoredSourceClaim } from "../db/answer-source-checks.ts";
+import { shownCheck, shownMarks } from "./shown.ts";
+
+const at = (sentence: string, heading = "Loans", relPath = "concepts/Loans.md"): StoredSourceClaim["place"] =>
+  ({ wiki: "library", relPath, title: "Loans", heading, sentence, missing: [], around: {} });
+const claim = (n: number, text: string, mark: string, place?: StoredSourceClaim["place"]) => ({ n, text, mark, ...(place ? { place } : {}) });
+const marksOf = (claims: unknown) => shownMarks(claims as Parameters<typeof shownMarks>[0]);
+
+describe("shownMarks", () => {
+  test("a number is a source: the same sentence gives the same number, full or half", () => {
+    expect(marksOf([
+      claim(1, "a", "full", at("Three weeks.")),
+      claim(2, "b", "full", at("One week.")),
+      claim(3, "c", "half", at("Three weeks.")),
+      claim(4, "d", "full", at("Three weeks.", "Fees")),
+      claim(5, "e", "full", at("Three weeks.", "Loans", "concepts/Rooms.md")),
+    ])).toEqual([{ mark: "full", no: 1 }, { mark: "full", no: 2 }, { mark: "half", no: 1 }, { mark: "full", no: 3 }, { mark: "full", no: 4 }]);
+  });
+
+  test("a red one takes no number, and leaves no gap in the row", () => {
+    expect(marksOf([
+      claim(1, "a", "red", at("Three weeks.")), claim(2, "b", "none"), claim(3, "c", "opens"), claim(4, "d", "unchecked"), claim(5, "e", "full", at("One week.")),
+    ])).toEqual([{ mark: "red" }, { mark: "none" }, { mark: "opens" }, { mark: "unchecked" }, { mark: "full", no: 1 }]);
+  });
+});
+
+describe("shownCheck", () => {
+  const ANSWER = "- A book: three weeks\n- A film: one week";
+  const done = (...texts: string[]): StoredMarks => ({ state: "done", reason: null, claims: texts.map((t, i) => claim(i + 1, t, "none")) });
+
+  test("no row: never made", () => expect(shownCheck(undefined, ANSWER)).toEqual({ state: "none" }));
+  test("the claims are the answer's: its marks", () => {
+    expect(shownCheck(done("A book: three weeks", "A film: one week"), ANSWER)).toEqual({ state: "done", marks: [{ mark: "none" }, { mark: "none" }] });
+  });
+  test.each([
+    ["one fewer", done("A book: three weeks")],
+    ["one more", done("A book: three weeks", "A film: one week", "A room")],
+    ["another text for one", done("A book: three weeks", "A film: two weeks")],
+  ])("the answer is cut into other claims now, %s: not checked", (_what, stored) => expect(shownCheck(stored, ANSWER)).toEqual({ state: "none" }));
+  test("failed and left out keep their reason", () => {
+    expect(shownCheck({ state: "failed", reason: "queue", claims: [] }, ANSWER)).toEqual({ state: "failed", reason: "queue" });
+    expect(shownCheck({ state: "left_out", reason: "other_source", claims: [] }, ANSWER)).toEqual({ state: "left-out", reason: "other_source" });
+  });
+});

@@ -1,0 +1,505 @@
+/**
+ * The check of a chat answer against the wiki, from the turn to the marks on
+ * the page: the real pipeline, tool server, check, routes, page and database.
+ * Only the model service is a stand-in.
+ *
+ * Its own process: it mocks the embedding module.
+ */
+import { afterAll, afterEach, beforeAll, beforeEach, expect, mock, spyOn, test } from "bun:test";
+import { rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { Hono } from "hono";
+import { extractionTrackerStats, runTrackedExtraction, waitForPendingExtractions } from "../ai/extraction-tracker.ts";
+import { disconnectAll } from "../ai/mcp-tool-caller.ts";
+import type { Identity } from "../auth/introspect.ts";
+import { __setAuthPolicyForTest } from "../auth/policy.ts";
+import type { SourceCheckUpdate } from "../core/source-check.ts";
+import * as checksDb from "../db/answer-source-checks.ts";
+import { cleanupOldMessages } from "../db/chat-text-retention.ts";
+import { getDb } from "../db/client.ts";
+import { createConnector } from "../db/connectors.ts";
+import { createThread, updateThreadConnector } from "../db/threads.ts";
+import { ensureUser } from "../db/users.ts";
+import { ANSWERS } from "../test/bot-answers.ts";
+import { BOT, bot, conversation, cutOff, openPage, openThread, plainThread, setupChatPage, until, USER, type Page } from "../test/chat-page.ts";
+import { startSourceModel, type ModelRequest, type SourceModel } from "../test/fake-source-model.ts";
+import { LIBRARY, LIBRARY_TOOL, LOANS, LOANS_MARKS, ROOMS, ROOMS_MARKS, writeLibrary } from "../test/library-wiki.ts";
+import { testTempDirSync } from "../test/temp-dir.ts";
+import { formatAnswerHtml, SOURCE_SLOT_HTML } from "../web/answer-html.ts";
+import { __setModelWikiRootsForTest, __setReadonlyWikiRootsForTest } from "../wiki/readonly.ts";
+import { __resetWikiRegistryForTest, __setWikiRegistryForTest } from "../wiki/registry-memo.ts";
+import { __resetWikiCacheForTest } from "../wiki/store.ts";
+import { ChatState, chatState, type ChatEvent } from "./state.ts";
+import { chatWebSocket, wsDataFor } from "./ws.ts";
+
+mock.module("../ai/embeddings.ts", () => ({ generateEmbedding: async () => null, warmupEmbeddings: async () => {}, loadEmbeddingModel: async () => {} }));
+
+const SETTING = { tools: [LIBRARY_TOOL] };
+let model: SourceModel;
+let root = "";
+/** Everything the chat state sends, in order. */
+let events: ChatEvent[] = [];
+let unsubscribe = () => {};
+
+setupChatPage(async () => {
+  root = testTempDirSync(path.join(tmpdir(), "muninn-source-checks-"));
+  const { wiki, botDir } = writeLibrary(root, BOT);
+  __setWikiRegistryForTest([{ name: LIBRARY, root: wiki, source: "extra" }]);
+  // As on the pod: read-only, and open to the bot's own model only.
+  __setReadonlyWikiRootsForTest([wiki]);
+  __setModelWikiRootsForTest([wiki]);
+  model = await startSourceModel();
+  return { dir: botDir, baseUrl: model.baseUrl, model: "own-model", toolsDisabled: false, answerSources: SETTING };
+});
+beforeAll(() => void (unsubscribe = chatState.subscribe((e) => void events.push(e))));
+beforeEach(() => {
+  Object.assign(model, { requests: [], rules: [LOANS, ROOMS], gate: null, fail: null });
+  bot.answerSources = SETTING;
+  events = [];
+});
+// A check of one test must not write into the tables of the next.
+afterEach(() => waitForPendingExtractions(10_000));
+afterAll(async () => {
+  unsubscribe();
+  await disconnectAll();
+  model.stop();
+  __setReadonlyWikiRootsForTest();
+  __setModelWikiRootsForTest();
+  __resetWikiRegistryForTest();
+  __resetWikiCacheForTest();
+  rmSync(root, { recursive: true, force: true });
+});
+
+const app = async (identity?: Identity) => {
+  const { createChatRoutes } = await import("./routes.ts");
+  const a = new Hono();
+  if (identity) a.use("*", async (c, next) => {
+    c.set("identity", identity);
+    c.set("role", "user");
+    await next();
+  });
+  return a.route("/chat", createChatRoutes([bot], { profile: "default", claudeModel: "m", claudeTimeoutMs: 20_000 } as never, {}));
+};
+async function ask(text: string, threadId: string, extra: object = {}): Promise<void> {
+  const conv = await chatState.findOrCreateBotConversation({ botName: BOT, userId: USER, username: "Kari" });
+  const res = await (await app()).request(`/chat/conversations/${conv.id}/messages`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, threadId, skipExtractions: true, ...extra }),
+  });
+  expect(res.status).toBe(202);
+}
+const checks = () => events.filter((e): e is ChatEvent & { type: "source_check" } => e.type === "source_check");
+const states = () => checks().map((e) => e.state);
+const ended = (n = 1) => until(`${n} checks ended`, () => states().filter((s) => s !== "running").length >= n);
+const rows = () => getDb()`SELECT * FROM answer_source_checks ORDER BY created_at`;
+const answerRows = (threadId: string) => getDb()`SELECT id, content FROM messages WHERE thread_id = ${threadId} AND role = 'assistant' ORDER BY created_at`;
+interface ReadRow { id: string; text: string; sender: string; failure?: boolean; sourceCheck?: Omit<SourceCheckUpdate, "messageId" | "state"> & { state: string; elapsedMs?: number } }
+const read = async (threadId: string, query = ""): Promise<ReadRow[]> =>
+  ((await (await (await app()).request(`/chat/conversations/${await conversation()}/messages?thread=${threadId}${query}`)).json()) as { messages: ReadRow[] }).messages;
+
+/** Holds the requests of these kinds until the returned function is called. */
+function hold(...kinds: ModelRequest["kind"][]): () => void {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  model.gate = (r) => (kinds.includes(r.kind) ? promise : undefined);
+  return resolve;
+}
+
+const LOANS_SIGNS = ["", "1", "1", "2", "!", "?", "3"];
+const signs = (page: Page) => page.all("#chatMessages .src-slot").map((s) => s.dataset.sign ?? "");
+const notes = (page: Page) => page.all("#chatMessages .msg-source-note").map((n) => n.dataset.state);
+const shows = (page: Page, ...want: string[]) => until(`the note says ${want}`, () => notes(page).join() === want.join());
+
+test("an answer comes first, and then its marks: the events, the row, the page and the spoken words", async () => {
+  const thread = await plainThread();
+  // Without the memory readings, which would call the developer's own Haiku.
+  const page = await openThread(thread.id, { storage: { "muninn-skip-extractions": "1" } });
+  const release = hold("places", "words");
+  page.send(LOANS.question);
+  await shows(page, "running");
+  // The turn is over and the answer readable while the check still waits for the model.
+  expect(page.$("#chatStatus")!.textContent).toBe("");
+  expect(signs(page)).toEqual(LOANS_SIGNS.map(() => ""));
+  release();
+  await shows(page, "done");
+
+  expect(signs(page)).toEqual(LOANS_SIGNS);
+  expect(page.all(".src-slot").map((s) => s.getAttribute("aria-label"))).toEqual([
+    null, "source 1", "source 1", "source 2, says only a part of this", "does not match the page", "no source", "source 3",
+  ]);
+  expect(page.all(".src-slot").map((s) => s.textContent).join("")).toBe("");
+  const answer = events.findIndex((e) => e.type === "message" && e.message.sender === "bot");
+  expect(events.findIndex((e) => e.type === "source_check")).toBeGreaterThan(answer);
+
+  const [row] = await rows();
+  const [message] = await answerRows(thread.id);
+  const [question] = await getDb()`SELECT id FROM messages WHERE role = 'user'`;
+  expect(row).toMatchObject({ message_id: message!.id, question_id: question!.id, earlier_id: null, had_earlier: false, state: "done", reason: null, model: "own-model", claims_version: 1 });
+  expect(row!.claims).toHaveLength(7);
+  expect(row!.claims[3]).toMatchObject({ mark: "half", place: { wiki: LIBRARY, relPath: "concepts/Loans.md", heading: "Loans", missing: ["ask for more time"] } });
+  expect(checks().at(-1)).toMatchObject({ messageId: message!.id, threadId: thread.id, state: "done", marks: LOANS_MARKS });
+  // One read afterwards gives the same.
+  expect((await read(thread.id)).at(-1)!.sourceCheck).toEqual({ state: "done", marks: LOANS_MARKS });
+});
+
+test("a reload before, during and after the check", async () => {
+  const thread = await plainThread();
+  const release = hold("answer", "places");
+  await ask(LOANS.question, thread.id);
+  const before = await openThread(thread.id);
+  await until("the model is asked", () => model.requests.length > 0);
+  release();
+  await shows(before, "done");
+  expect(signs(before)).toEqual(LOANS_SIGNS);
+
+  const releaseCheck = hold("places");
+  await ask(ROOMS.question, thread.id);
+  await until("the second check runs", () => states().length === 3);
+  const during = await openThread(thread.id);
+  expect(notes(during)).toEqual(["done", "running"]);
+  expect((await read(thread.id)).at(-1)!.sourceCheck!.elapsedMs).toBeNumber();
+  releaseCheck();
+  await shows(during, "done", "done");
+
+  const after = await openThread(thread.id);
+  for (const page of [during, after]) {
+    expect(notes(page)).toEqual(["done", "done"]);
+    expect(signs(page)).toEqual([...LOANS_SIGNS, "!", "1"]);
+  }
+});
+
+test("two answers at once: each gets its own marks, and each row its own question and the one before it", async () => {
+  const thread = await plainThread();
+  const page = await openThread(thread.id);
+  const release = hold("answer", "places");
+  await ask(LOANS.question, thread.id);
+  await until("the first question is stored", () => model.requests.length === 1);
+  await ask(ROOMS.question, thread.id);
+  await until("both are asked", () => model.requests.length === 2);
+  release();
+  await ended(2);
+  await shows(page, "done", "done");
+
+  const texts = await getDb()`
+    SELECT a.content AS answer, q.content AS question, e.content AS earlier, c.claims
+    FROM answer_source_checks c JOIN messages a ON a.id = c.message_id JOIN messages q ON q.id = c.question_id LEFT JOIN messages e ON e.id = c.earlier_id`;
+  const of = (question: string) => texts.find((t) => t.question === question)!;
+  expect(of(LOANS.question)).toMatchObject({ answer: LOANS.answer, earlier: null });
+  expect(of(ROOMS.question)).toMatchObject({ answer: ROOMS.answer, earlier: LOANS.question });
+  expect(of(ROOMS.question).claims).toHaveLength(ROOMS_MARKS.length);
+  // The model was told the earlier question of the second answer only.
+  const asked = model.requests.filter((r) => r.kind === "places").map((r) => r.prompt.includes(LOANS.question) && r.prompt.includes(ROOMS.question));
+  expect(asked.toSorted()).toEqual([false, true]);
+});
+
+test("the earlier question is never taken from another thread", async () => {
+  await ask(LOANS.question, (await plainThread("one")).id);
+  await ended();
+  await ask(ROOMS.question, (await plainThread("two")).id);
+  await ended(2);
+  expect((await rows()).map((r) => [r.earlier_id, r.had_earlier])).toEqual([[null, false], [null, false]]);
+});
+
+test("a full queue: stored and shown as failed, and the answer came as always", async () => {
+  const thread = await plainThread();
+  const page = await openThread(thread.id);
+  const { promise, resolve } = Promise.withResolvers<void>();
+  while (runTrackedExtraction(() => promise));
+  expect(extractionTrackerStats().active).toBeGreaterThan(0);
+  try {
+    await ask(LOANS.question, thread.id);
+    await shows(page, "failed");
+    expect(states()).toEqual(["running", "failed"]);
+    expect(await rows()).toMatchObject([{ state: "failed", reason: "queue", claims: null }]);
+    expect((await read(thread.id)).at(-1)!.sourceCheck).toEqual({ state: "failed", reason: "queue" });
+    expect(model.requests.map((r) => r.kind)).toEqual(["answer", "answer"]);
+  } finally {
+    resolve();
+  }
+});
+
+test("the model fails the check: failed, with the reason in the row and no claims", async () => {
+  model.fail = (r) => (r.kind === "places" ? 400 : undefined);
+  const thread = await plainThread();
+  const page = await openThread(thread.id);
+  await ask(LOANS.question, thread.id);
+  await shows(page, "failed");
+  expect(await rows()).toMatchObject([{ state: "failed", reason: "first_call", claims: null }]);
+  expect(signs(page).join("")).toBe("");
+});
+
+test("a result that could not be stored is shown as failed: a reload could not show it either", async () => {
+  const spy = spyOn(checksDb, "insertAnswerSourceCheck").mockRejectedValue(Object.assign(new Error("Three weeks"), { code: "57P01" }));
+  try {
+    await ask(LOANS.question, (await plainThread()).id);
+    await ended();
+    expect(checks().at(-1)).toMatchObject({ state: "failed", reason: "not_stored" });
+    expect(checks().at(-1)!.marks).toBeUndefined();
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+test.each([
+  ["another source", { ...LOANS, tools: ["code_search"] }, "other_source"],
+  ["no page", { ...LOANS, read: [] }, "no_wiki_text"],
+])("an answer from %s is left out, with the reason in the row, the event and the read", async (_what, rule, reason) => {
+  model.rules = [rule];
+  const thread = await plainThread();
+  const page = await openThread(thread.id);
+  await ask(LOANS.question, thread.id);
+  await shows(page, "left-out");
+  expect(await rows()).toMatchObject([{ state: "left_out", reason, claims: null }]);
+  expect((await read(thread.id)).at(-1)!.sourceCheck).toEqual({ state: "left-out", reason });
+  expect(model.requests.some((r) => r.kind !== "answer")).toBe(false);
+});
+
+test("a restart in the middle: the answer reads as not checked", async () => {
+  const thread = await plainThread();
+  const release = hold("places");
+  await ask(LOANS.question, thread.id);
+  await until("the check runs", () => states().length === 1);
+  const page = await openThread(thread.id);
+  expect(notes(page)).toEqual(["running"]);
+  // What a new process has: the rows, and no memory of the check.
+  await cutOff(page, async () => {
+    chatState.clear();
+    await chatState.hydrateFromDb(new Set([BOT]));
+  });
+  await page.reconnected(2);
+  await shows(page, "none");
+  expect((await read(thread.id)).at(-1)!.sourceCheck).toEqual({ state: "none" });
+  release();
+});
+
+test("an event that comes while the connection is down is in the read that follows", async () => {
+  const thread = await plainThread();
+  const page = await openThread(thread.id);
+  const release = hold("places");
+  await ask(LOANS.question, thread.id);
+  await shows(page, "running");
+  await cutOff(page, async () => {
+    release();
+    await ended();
+  });
+  await shows(page, "done");
+  expect(signs(page)).toEqual(LOANS_SIGNS);
+});
+
+test("a read taken before the check began does not undo what the event said", async () => {
+  const thread = await plainThread();
+  await ask(LOANS.question, thread.id);
+  await ended();
+  await getDb()`DELETE FROM answer_source_checks`;
+  const page = await openPage({ url: `http://localhost/chat?bot=${BOT}&thread=${thread.id}` });
+  page.holdReads = true;
+  await until("the read is held", () => page.heldReads.length === 1 && page.sockets[0]?.open === true);
+  const [message] = await answerRows(thread.id);
+  chatState.publishSourceCheck(await conversation(), { messageId: message!.id as string, state: "done", marks: LOANS_MARKS }, thread.id);
+  page.heldReads.shift()!();
+  await shows(page, "done");
+  expect(signs(page)).toEqual(LOANS_SIGNS);
+});
+
+test("a read taken while the check ran does not undo its end", async () => {
+  const thread = await plainThread();
+  const release = hold("places");
+  await ask(LOANS.question, thread.id);
+  await until("the check runs", () => states().length === 1);
+  const page = await openPage({ url: `http://localhost/chat?bot=${BOT}&thread=${thread.id}` });
+  page.holdReads = true;
+  await until("the read is held", () => page.heldReads.length === 1 && page.sockets[0]?.open === true);
+  release();
+  await ended();
+  page.heldReads.shift()!();
+  await shows(page, "done");
+  expect(signs(page)).toEqual(LOANS_SIGNS);
+});
+
+test("the page stops waiting 120 seconds after the check began, and draws a result that comes later", async () => {
+  const thread = await plainThread();
+  const page = await openThread(thread.id);
+  const release = hold("places");
+  await ask(LOANS.question, thread.id);
+  await shows(page, "running");
+  await shows(page, "failed"); // 1.2 s here
+  release();
+  await shows(page, "done");
+  expect(signs(page)).toEqual(LOANS_SIGNS);
+});
+
+test("the answer is deleted while it is checked: nothing is stored, and a stored check goes with its answer", async () => {
+  const thread = await plainThread();
+  const release = hold("places");
+  await ask(LOANS.question, thread.id);
+  await until("the check runs", () => states().length === 1);
+  await getDb()`DELETE FROM messages WHERE thread_id = ${thread.id}`;
+  release();
+  await ended();
+  expect(checks().at(-1)).toMatchObject({ state: "failed", reason: "not_stored" });
+  expect(await rows()).toHaveLength(0);
+
+  model.gate = null;
+  await ask(LOANS.question, thread.id);
+  await ended(2);
+  await getDb()`DELETE FROM messages WHERE role = 'user'`;
+  expect(await rows()).toMatchObject([{ question_id: null, state: "done" }]);
+  await getDb()`DELETE FROM messages WHERE role = 'assistant'`;
+  expect(await rows()).toHaveLength(0);
+});
+
+test("the 90-day delete takes the check with its answer", async () => {
+  await ask(LOANS.question, (await plainThread()).id);
+  await ended();
+  await getDb()`UPDATE messages SET created_at = now() - interval '91 days'`;
+  await cleanupOldMessages(90);
+  expect(await rows()).toHaveLength(0);
+});
+
+test("nobody gets the marks of another user's answer: not by its id, and not in the event stream", async () => {
+  const socket = (userId: string) => {
+    const got: { type: string }[] = [];
+    const identity: Identity = { userId, displayName: userId, navIdent: null, oid: null, provider: "entra", expiresAt: null };
+    const ws = { data: wsDataFor({ identity, role: "user" }), close: () => {}, send: (d: string) => void got.push(JSON.parse(d)) };
+    chatWebSocket.open(ws as never);
+    return { checks: () => got.filter((e) => e.type === "source_check").length, close: () => chatWebSocket.close(ws as never) };
+  };
+  const thread = await plainThread();
+  await ask(ROOMS.question, thread.id);
+  await ended();
+  const [mine, theirs] = [socket(USER), socket("ola")];
+  try {
+    await ask(LOANS.question, thread.id);
+    await ended(2);
+    expect([mine.checks(), theirs.checks()]).toEqual([2, 0]);
+  } finally {
+    mine.close();
+    theirs.close();
+  }
+  const ids = (await answerRows(thread.id)).map((r) => r.id as string);
+  expect((await checksDb.getAnswerSourceMarks(USER, ids)).size).toBe(2);
+  expect((await checksDb.getAnswerSourceMarks("ola", ids)).size).toBe(0);
+});
+
+test("another connector and model picked for the thread: the answer comes from that one, both check calls go to the bot's own", async () => {
+  const other = await startSourceModel();
+  other.rules = [LOANS];
+  try {
+    const thread = await plainThread();
+    const picked = await createConnector({ name: "picked", connectorType: "openai-compat", model: "picked-model", baseUrl: other.baseUrl });
+    await updateThreadConnector(thread.id, picked.id);
+    await ask(LOANS.question, thread.id);
+    await ended();
+    expect(other.requests.map((r) => [r.kind, r.model])).toEqual([["answer", "picked-model"], ["answer", "picked-model"]]);
+    expect(model.requests.map((r) => [r.kind, r.model])).toEqual([["places", "own-model"], ["words", "own-model"]]);
+    expect(await rows()).toMatchObject([{ state: "done", model: "own-model" }]);
+  } finally {
+    other.stop();
+  }
+});
+
+test("the setting's own model checks, and the bot's answers", async () => {
+  bot.answerSources = { ...SETTING, model: "check-model" };
+  await ask(LOANS.question, (await plainThread()).id);
+  await ended();
+  expect(model.requests.map((r) => r.model)).toEqual(["own-model", "own-model", "check-model", "check-model"]);
+});
+
+test("somebody signed in through Entra gets a check, although nothing may be remembered about them", async () => {
+  __setAuthPolicyForTest({ mode: "entra", authenticating: true });
+  try {
+    const kari: Identity = { userId: "entra:kari", displayName: "Kari", navIdent: "K1", oid: "o", provider: "entra", expiresAt: null };
+    await ensureUser({ id: kari.userId, username: "Kari", platform: "entra" });
+    const a = await app(kari);
+    const conv = await chatState.findOrCreateBotConversation({ botName: BOT, userId: kari.userId, username: "Kari" });
+    const thread = await createThread(kari.userId, BOT, "mine");
+    // The box is not ticked: the server turns the memory readings off by itself.
+    const sent = await a.request(`/chat/conversations/${conv.id}/messages`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: LOANS.question, threadId: thread.id, skipExtractions: false }),
+    });
+    expect(sent.status).toBe(202);
+    await ended();
+    expect(await rows()).toMatchObject([{ state: "done" }]);
+    const got = (await (await a.request(`/chat/conversations/${conv.id}/messages?thread=${thread.id}`)).json()) as { messages: ReadRow[] };
+    expect(got.messages.at(-1)!.sourceCheck).toEqual({ state: "done", marks: LOANS_MARKS });
+    expect(model.requests.map((r) => r.kind)).toEqual(["answer", "answer", "places", "words"]);
+  } finally {
+    __setAuthPolicyForTest(null);
+  }
+});
+
+test("a turn that failed has no room for marks, no row, no event and no note, live and on a read", async () => {
+  model.fail = () => 400;
+  const thread = await plainThread();
+  const page = await openThread(thread.id);
+  await ask(LOANS.question, thread.id);
+  await until("the failure is shown", () => page.all(".msg-bot").length === 1);
+  const again = await openThread(thread.id);
+  for (const p of [page, again]) expect([p.all(".src-slot").length, p.all(".msg-source-note").length]).toEqual([0, 0]);
+  expect(states()).toEqual([]);
+  expect(await rows()).toHaveLength(0);
+  const failed = (await read(thread.id)).at(-1)!;
+  expect([failed.failure, failed.sourceCheck, failed.text.includes("src-slot")]).toEqual([true, undefined, false]);
+});
+
+test("an answer from before the setting is not checked, and says so; so does one whose claims are cut in another way now", async () => {
+  const thread = await plainThread();
+  bot.answerSources = undefined;
+  await ask(LOANS.question, thread.id);
+  await until("the answer is stored", async () => (await answerRows(thread.id)).length === 1);
+  bot.answerSources = SETTING;
+  await ask(ROOMS.question, thread.id);
+  await ended();
+  await getDb()`UPDATE answer_source_checks SET claims = claims - 0`;
+  const page = await openThread(thread.id);
+  expect(notes(page)).toEqual(["none", "none"]);
+  expect(signs(page).join("")).toBe("");
+});
+
+test("a bot without the setting: the same HTML, events, rows and reads as ever, for twenty answers", async () => {
+  bot.answerSources = undefined;
+  model.rules = ANSWERS.map((answer, i) => ({ question: `Question ${i + 1}.`, answer }));
+  const marksRead = spyOn(checksDb, "getAnswerSourceMarks");
+  const stored = spyOn(checksDb, "insertAnswerSourceCheck");
+  try {
+    const thread = await plainThread();
+    const page = await openThread(thread.id);
+    for (const [i, rule] of model.rules.entries()) {
+      await ask(rule.question, thread.id);
+      await until("the answer is there", async () => (await answerRows(thread.id)).length === i + 1);
+    }
+    const plain = ANSWERS.map((answer) => formatAnswerHtml(answer));
+    const live = () => events.flatMap((e) => (e.type === "message" && e.message.sender === "bot" ? [e.message.text] : []));
+    await until("all are sent", () => live().length === ANSWERS.length);
+    expect(live()).toEqual(plain);
+    const got = (await read(thread.id)).filter((m) => m.sender === "bot");
+    expect(got.map((m) => m.text)).toEqual(plain);
+    expect(got.some((m) => "sourceCheck" in m)).toBe(false);
+    expect(states()).toEqual([]);
+    expect([marksRead.mock.calls.length, stored.mock.calls.length]).toEqual([0, 0]);
+    expect(page.all(".src-slot, .msg-source-note")).toHaveLength(0);
+    const { bots } = (await (await (await app()).request("/chat/bots")).json()) as { bots: object[] };
+    expect("answerSources" in bots[0]!).toBe(false);
+  } finally {
+    marksRead.mockRestore();
+    stored.mockRestore();
+  }
+});
+
+test("the first load from the database leaves room for marks only for the bots it is told of", async () => {
+  const thread = await plainThread();
+  await ask(ROOMS.question, thread.id);
+  await ended();
+  const texts = async (bots?: ReadonlySet<string>) => {
+    const fresh = new ChatState();
+    await fresh.hydrateFromDb(bots);
+    return fresh.getConversation(await conversation())!.messages.filter((m) => m.sender === "bot").map((m) => m.text);
+  };
+  expect(await texts()).toEqual([formatAnswerHtml(ROOMS.answer)]);
+  const slotted = formatAnswerHtml(ROOMS.answer, { sourceSlots: true });
+  expect(slotted.split(SOURCE_SLOT_HTML)).toHaveLength(3);
+  expect(await texts(new Set([BOT]))).toEqual([slotted]);
+  expect((await read(thread.id)).at(-1)!.text).toBe(slotted);
+  // `raw=true` is the text the copy button and the export take.
+  expect((await read(thread.id, "&raw=true")).at(-1)).toMatchObject({ text: ROOMS.answer });
+  expect("sourceCheck" in (await read(thread.id, "&raw=true")).at(-1)!).toBe(false);
+});

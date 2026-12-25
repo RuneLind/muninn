@@ -226,6 +226,16 @@ export interface BotConfig {
   wikiAutoCommit?: WikiAutoCommitConfig;
   /** Hold watcher alerts and send them as one digest per slot; absent sends each at once. */
   alertDigest?: AlertDigestConfig;
+  /** Check the claims of a web answer against the wiki after it is shown; absent checks nothing. */
+  answerSources?: AnswerSourcesConfig;
+}
+
+/** config.json `answerSources`. See `src/answer-sources/`. */
+export interface AnswerSourcesConfig {
+  /** The tools that read the wiki, named as in `toolCalls[].name`. */
+  tools: string[];
+  /** Checks with this model instead of the bot's own. */
+  model?: string;
 }
 
 /** Per-bot auto-commit config for programmatic wiki writes (gardener apply,
@@ -802,6 +812,32 @@ function validateAlertDigestConfig(settings: Record<string, unknown>, botName: s
   settings.alertDigest = { slots: [...new Set(slots)].sort() };
 }
 
+/** Validate the `answerSources` block. Refused whole on any fault: half a setting
+ *  would check with the wrong model, or call the wiki «another source». */
+function validateAnswerSourcesConfig(settings: Record<string, unknown>, botName: string): void {
+  const value = settings.answerSources;
+  if (value === undefined) return;
+  const refuse = (why: string) => {
+    log.warn('Bot "{name}" config.json field "answerSources" is refused and no answer is checked: {why}', { name: botName, why });
+    delete settings.answerSources;
+  };
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return refuse('it must be an object, like { "tools": ["search_wiki"] }');
+  }
+  const { tools, model, ...rest } = value as Record<string, unknown>;
+  const filled = (s: unknown): s is string => typeof s === "string" && s.trim() !== "";
+  if (!Array.isArray(tools) || tools.length === 0 || !tools.every(filled)) {
+    return refuse('"answerSources.tools" must name at least one tool that reads the wiki');
+  }
+  if (model !== undefined && !filled(model)) return refuse('"answerSources.model" must be the name of a model');
+  const unknown = Object.keys(rest);
+  if (unknown.length > 0) return refuse(`"answerSources" has unknown field(s) ${unknown.join(", ")}`);
+  if (settings.connector !== "openai-compat") {
+    return refuse('the bot\'s "connector" must be "openai-compat": only its calls are known to hold nothing but the check\'s own prompts');
+  }
+  settings.answerSources = { tools: [...new Set(tools.map((t) => t.trim()))], ...(filled(model) ? { model: model.trim() } : {}) };
+}
+
 /**
  * The directory bot discovery walks — the checkout's `bots/` unless
  * `MUNINN_BOTS_DIR` names another one.
@@ -1003,7 +1039,7 @@ function discoverBotsInternal(opts: { requireTokens: boolean }): BotConfig[] {
       try {
         botSettings = JSON.parse(readFileSync(configJsonPath, "utf-8"));
         // Warn about unknown keys to catch typos
-        const knownKeys = new Set(["connector", "haikuBackend", "model", "thinkingMaxTokens", "effort", "timeoutMs", "restrictedTools", "channelListening", "serena", "baseUrl", "showWaterfall", "componentAnswers", "contextWindow", "hivemind", "mcpStatus", "wikiDir", "wikiCollections", "wikiSynthesisBot", "gardener", "wikiAutoCommit", "alertDigest"]);
+        const knownKeys = new Set(["connector", "haikuBackend", "model", "thinkingMaxTokens", "effort", "timeoutMs", "restrictedTools", "channelListening", "serena", "baseUrl", "showWaterfall", "componentAnswers", "contextWindow", "hivemind", "mcpStatus", "wikiDir", "wikiCollections", "wikiSynthesisBot", "gardener", "wikiAutoCommit", "alertDigest", "answerSources"]);
         const unknownKeys = Object.keys(botSettings).filter((k) => !knownKeys.has(k));
         if (unknownKeys.length > 0) {
           const hint = unknownKeys.includes("prompts")
@@ -1027,6 +1063,7 @@ function discoverBotsInternal(opts: { requireTokens: boolean }): BotConfig[] {
         validateGardenerConfig(botSettings, name);
         validateWikiAutoCommitConfig(botSettings, name);
         validateAlertDigestConfig(botSettings, name);
+        validateAnswerSourcesConfig(botSettings, name);
       } catch (e) {
         log.warn("Failed to parse {path}: {error}", { path: configJsonPath, error: String(e) });
       }
@@ -1103,6 +1140,7 @@ function discoverBotsInternal(opts: { requireTokens: boolean }): BotConfig[] {
       gardener: botSettings.gardener as GardenerConfig | undefined,
       wikiAutoCommit: botSettings.wikiAutoCommit as WikiAutoCommitConfig | undefined,
       alertDigest: botSettings.alertDigest as AlertDigestConfig | undefined,
+      answerSources: botSettings.answerSources as AnswerSourcesConfig | undefined,
     });
 
     const configParts: string[] = [];

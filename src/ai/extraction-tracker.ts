@@ -33,17 +33,20 @@ const pending = new Set<Promise<void>>();
  * escapes (including a *synchronous* throw before the task's first `await`) is
  * caught and logged here, so it can never become an unhandled rejection that
  * takes down the process. Returns immediately — never blocks the caller.
+ *
+ * `false` means the queue was full and the task will never run.
  */
-export function runTrackedExtraction(task: () => Promise<void>): void {
+export function runTrackedExtraction(task: () => Promise<void>): boolean {
   if (pending.size >= MAX_CONCURRENT) {
     if (queue.length >= MAX_QUEUE) {
       log.warn("Extraction queue full ({max}) — dropping extraction under load", { max: MAX_QUEUE });
-      return;
+      return false;
     }
     queue.push(() => start(task));
-    return;
+    return true;
   }
   start(task);
+  return true;
 }
 
 function start(task: () => Promise<void>): void {

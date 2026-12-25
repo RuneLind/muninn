@@ -45,8 +45,8 @@ export let bot: BotConfig;
 let bots: BotConfig[];
 let html = "";
 
-/** Registers the hooks of a file that uses the page. */
-export function setupChatPage(): void {
+/** Registers the hooks of a file that uses the page. `own` changes the bot, and runs before the tests. */
+export function setupChatPage(own: () => Partial<BotConfig> | Promise<Partial<BotConfig>> = () => ({})): void {
   setupTestDb();
 
   beforeAll(async () => {
@@ -68,7 +68,7 @@ export function setupChatPage(): void {
         },
       }), { headers: { "content-type": "text/event-stream" } }),
     });
-    bot = { name: BOT, dir: "/nonexistent", persona: "You are Ivar.", telegramAllowedUserIds: [], slackAllowedUserIds: [], connector: "openai-compat", baseUrl: `http://127.0.0.1:${model.port}/v1`, model: "m", toolsDisabled: true, prompts: {} } as unknown as BotConfig;
+    bot = { name: BOT, dir: "/nonexistent", persona: "You are Ivar.", telegramAllowedUserIds: [], slackAllowedUserIds: [], connector: "openai-compat", baseUrl: `http://127.0.0.1:${model.port}/v1`, model: "m", toolsDisabled: true, prompts: {}, ...(await own()) } as unknown as BotConfig;
     bots = [bot];
     html = await renderChatPage();
   });

@@ -1,11 +1,28 @@
 import { test, expect, describe, beforeEach, afterEach } from "bun:test";
 import { mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { configure, reset, type LogRecord } from "@logtape/logtape";
 
 // The discovery functions resolve bots/ relative to the source file (../../bots from src/bots/).
 // We create temporary bot directories directly inside bots/ (since discovery only reads
 // direct children). All test directories use a _test_ prefix for easy cleanup.
 const botsDir = resolve(import.meta.dir, "../../bots");
+
+/** The warnings muninn logs while `run` runs, with their values filled in. */
+async function captureWarnings(run: () => void): Promise<string[]> {
+  const lines: string[] = [];
+  await configure({
+    sinks: { capture: (r: LogRecord) => { if (r.level === "warning") lines.push(r.message.join("")); } },
+    loggers: [{ category: ["muninn"], sinks: ["capture"], lowestLevel: "debug" }],
+    reset: true,
+  });
+  try {
+    run();
+  } finally {
+    await reset();
+  }
+  return lines;
+}
 
 /** Track all test directories for cleanup */
 const createdDirs: string[] = [];
@@ -506,6 +523,42 @@ describe("bot discovery", () => {
       setupTestBot("_test_alertdigest_bad", { config: { alertDigest, model: "kept" } });
       const found = discoverAllBots().find((b) => b.name === "_test_alertdigest_bad")!;
       expect([found.alertDigest, found.model]).toEqual([undefined, "kept"]);
+    });
+
+    const tools = ["search_wiki", "read_page"];
+    test.each([
+      [{ tools }, { tools }],
+      [{ tools, model: "check-model" }, { tools, model: "check-model" }],
+      [{ tools: [" search_wiki ", "search_wiki"] }, { tools: ["search_wiki"] }],
+    ])("answerSources %j is kept", (answerSources, kept) => {
+      setupTestBot("_test_sources", { config: { connector: "openai-compat", answerSources } });
+      expect(discoverAllBots().find((b) => b.name === "_test_sources")!.answerSources).toEqual(kept);
+    });
+
+    test.each([
+      ["openai-compat", { tools: [] }, "answerSources.tools"],
+      ["openai-compat", {}, "answerSources.tools"],
+      ["openai-compat", { tools: "search_wiki" }, "answerSources.tools"],
+      ["openai-compat", { tools: ["search_wiki", 3] }, "answerSources.tools"],
+      ["openai-compat", { tools: ["search_wiki", " "] }, "answerSources.tools"],
+      ["openai-compat", { tools, model: "" }, "answerSources.model"],
+      ["openai-compat", { tools, modell: "x" }, "modell"],
+      ["openai-compat", ["search_wiki"], "must be an object"],
+      ["openai-compat", null, "must be an object"],
+      ["openai-compat", true, "must be an object"],
+      ["claude-cli", { tools }, "openai-compat"],
+      ["claude-sdk", { tools }, "openai-compat"],
+      [undefined, { tools }, "openai-compat"],
+    ])("on %s, answerSources %j is refused by name and the bot stays", async (connector, answerSources, named) => {
+      setupTestBot("_test_sources_bad", { config: { ...(connector ? { connector } : {}), answerSources, model: "kept" } });
+      let found!: ReturnType<typeof discoverAllBots>[number];
+      const lines = await captureWarnings(() => {
+        found = discoverAllBots().find((b) => b.name === "_test_sources_bad")!;
+      });
+      expect([found.answerSources, found.model]).toEqual([undefined, "kept"]);
+      const said = lines.filter((l) => l.includes("answerSources"));
+      expect(said).toHaveLength(1);
+      expect(said[0]).toContain(named);
     });
 
     test("drops unknown catalogKinds element values but keeps the valid ones", () => {

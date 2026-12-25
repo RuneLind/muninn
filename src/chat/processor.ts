@@ -199,6 +199,11 @@ export async function processChatMessage(
       onToolEnd,
       onUsageProgress,
       skipExtractions,
+      // Straight to the state and not through `untilOver`: a check ends after its
+      // turn. A Slack-type conversation is read back as raw text, with no room for marks.
+      ...(botConfig.answerSources && conversation.type === "web"
+        ? { sourceCheck: { bot: botConfig, onUpdate: (update) => chatState.publishSourceCheck(conversationId, update, threadId ?? null) } }
+        : {}),
       ...(opts?.turnInstruction ? { turnInstruction: opts.turnInstruction } : {}),
     });
 
