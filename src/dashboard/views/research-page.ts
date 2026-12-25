@@ -758,7 +758,8 @@ export async function renderResearchPage(): Promise<string> {
         app_error: function(e) {
           var msg = 'Something went wrong.';
           var refused = false;
-          try { var d = JSON.parse(e.data); msg = d.message || msg; refused = !!d.code; } catch {}
+          // 'noAnswer': what was streamed is no part of an answer, so it goes.
+          try { var d = JSON.parse(e.data); msg = d.message || msg; refused = !!d.code; if (d.noAnswer) a.buffer = ''; } catch {}
           a.finalized = true;
           cancelStreamRender(a);
           setCardStatus(a, msg, 'error');

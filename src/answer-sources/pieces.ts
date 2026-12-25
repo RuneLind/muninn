@@ -4,8 +4,20 @@
  * names, also when no tool returned those.
  */
 import { plainText } from "../format/claims.ts";
-import { COMPONENT_NAMES } from "../format/component-spec.ts";
-import { isSeparatorRow } from "../format/markdown-ast.ts";
+import { lineCodeSpanRanges } from "../format/code-spans.ts";
+import { replaceMarkdownLinks } from "../format/linear-scan.ts";
+import {
+  isSeparatorRow,
+  isTaskList,
+  listItemLines,
+  paragraphLines,
+  parseBlocks,
+  parseChecklistItem,
+  quoteLines,
+  readerFencedLines,
+  type Block,
+  type ListBlock,
+} from "../format/markdown-ast.ts";
 import type { ToolCall } from "../types.ts";
 
 export interface TableCells {
@@ -32,6 +44,7 @@ export interface Piece {
 export interface Run {
   text: string;
   line: number;
+  heading?: true;
 }
 
 export interface CutPage {
@@ -52,30 +65,77 @@ export interface FetchedPiece {
 const SENTENCE_MIN = 40;
 /** A line shorter than this is one piece, however many sentences it holds. */
 const LINE_WHOLE = 160;
-const SENTENCE_END = /(?<=[.!?:]["»)*]*)\s+(?=[A-ZÆØÅ«*[0-9])/;
-/** Not the end of a sentence: «nr. 5», «art. 12», «3. mai». */
-const ABBREVIATION = /(?:\b(?:nr|art|jf|bl\.a|f\.eks|pkt|kap|ca|evt|osv|mv|dvs|d\.v\.s|fvl|ftrl)|§|\d)\.$/i;
-const TAG_LINE = /^<\/?[A-Z][\w-]*(?:\s[^>]*)?\/?>$/;
+/** Read forwards: looked back for, a long run of closing signs is read again from each of them. */
+const SENTENCE_END = /([.!?:]["»)*]*)(\s+)(?=[A-ZÆØÅ«*[0-9])/g;
+/** Not the end of a sentence, whatever comes next: «nr. A1», «dr. Berg», «**§ 2.** Ledd», «3. mai». */
+const ABBREVIATION =
+  /(?:(?<![\p{L}\p{M}\p{N}])(?:nr|jf|bl\.a|f\.eks|kap|ca|evt|osv|mv|dvs|d\.v\.s|fvl|ftrl|dr|vs|mr|mrs|prof|st)|§|\d)\.[*_~]*$/iu;
+/** Nor before a number: «kl. 20.00», «No. **5**», «jan. 2020». A word this short may
+ *  also be a real end («for alle. 3 dager»): then the piece is a sentence longer. */
+const SHORT_WORD = /(?<![\p{L}\p{M}\p{N}])\p{L}{1,4}\.[*_~]*$/u;
+const NUMBER = /^[«*[_]*\d/;
 
-function sentencesOf(line: string): string[] {
-  if (line.length < LINE_WHOLE) return [line];
-  const out: string[] = [];
-  let open = "";
-  for (const part of line.split(SENTENCE_END)) {
-    if (open.length > SENTENCE_MIN && !ABBREVIATION.test(open)) {
-      out.push(open);
-      open = part;
-    } else open = open ? `${open} ${part}` : part;
+/** Stands in a line where a sentence ends, while the whole line is made plain. */
+const CUT = "\u0002";
+/** Stands for each character that no cut may split. */
+const HELD = "\u0000";
+const held = (text: string) => HELD.repeat(text.length);
+
+/** `line` with `HELD` for its code, links and tags, and for each stretch of bold
+ *  or italic text that is no longer than a piece may be. */
+function withHeld(line: string): string {
+  let out = "";
+  let at = 0;
+  for (const { start, end } of lineCodeSpanRanges(line)) {
+    out += line.slice(at, start) + HELD.repeat(end - start);
+    at = end;
   }
-  if (open) out.push(open);
+  out = (out + line.slice(at)).replace(/!?\[\[[^[\]]*\]\]/g, held).replace(/<\/?[A-Za-z](?:"[^"]*"|[^<>"])*>/g, held);
+  out = replaceMarkdownLinks(out, held);
+  for (const run of [/(\*\*)(.+?)\*\*/g, /(?<!\w)(\*)([^*]+?)\*(?!\w)/g, /(?<!\w)(_)([^_]+?)_(?!\w)/g, /(~~)(.+?)~~/g]) {
+    out = out.replace(run, (whole: string, sign: string, inner: string) => (whole.length <= LINE_WHOLE ? held(whole) : held(sign) + inner + held(sign)));
+  }
   return out;
+}
+
+/** Where the sentences of a line end, as places in it. `from` and `to` are
+ *  where its text stands, between a list sign or a tag before and a tag after. */
+function cutsOf(line: string, from: number, to: number): number[] {
+  if (line.length < LINE_WHOLE) return [];
+  const cuts: number[] = [];
+  const holds = withHeld(line);
+  let start = 0;
+  for (const { 1: end, 2: space, index: at } of line.matchAll(SENTENCE_END)) {
+    const index = at + end!.length;
+    if (index <= from || index >= to || index - start <= SENTENCE_MIN) continue;
+    const before = line.slice(Math.max(start, index - 40), index);
+    const next = index + space!.length;
+    if (holds[index] === HELD || ABBREVIATION.test(before) || (SHORT_WORD.test(before) && NUMBER.test(line.slice(next, next + 10)))) continue;
+    cuts.push(index);
+    start = next;
+  }
+  return cuts;
+}
+
+const partsOf = (text: string, cuts: readonly number[]): string[] => [0, ...cuts].map((at, k) => text.slice(at, cuts[k]));
+
+/** A line's sentences, as the page has them and as its reader sees them. The
+ *  whole line is made plain at once, so that a cut inside a long bold text
+ *  leaves no lone sign behind. */
+function sentencesOf(line: string, text: string): { text: string; shown: string }[] {
+  const from = line.lastIndexOf(text);
+  const cuts = cutsOf(line, from, from + text.length);
+  const shown = plainText(partsOf(text, cuts.map((c) => c - from)).join(CUT)).normalize("NFC").split(CUT);
+  // A cut that the reader's text does not have is no cut: then the line stands whole.
+  if (shown.length !== cuts.length + 1) return [{ text: line, shown: shown.join("") }];
+  return partsOf(line, cuts).map((part, k) => ({ text: part.trim(), shown: shown[k]!.trim() }));
 }
 
 /** A table line's cells. `\|` is a bar inside a cell, and so is the bar of a wikilink. */
 function cellsOf(line: string): string[] {
   const parts = line
     .replace(/\\\|/g, "\u0000")
-    .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, "[[$2]]")
+    .replace(/\[\[[^[\]|]+\|([^[\]]+)\]\]/g, "[[$1]]")
     .split("|")
     .slice(1);
   if (parts.at(-1)?.trim() === "") parts.pop();
@@ -86,50 +146,72 @@ function cellsOf(line: string): string[] {
 export const rowText = ({ columns, cells }: TableCells): string =>
   cells.map((c, i) => `${columns[i] || "–"}: ${c || "–"}`).join(" · ");
 
-/** Which lines are code: a fence, its body and its end, at any indent. A fence
- *  that is never closed opens nothing, as in the reader. */
-function codeLines(lines: readonly string[]): boolean[] {
-  const code = lines.map(() => false);
-  for (let i = 0; i < lines.length; i++) {
-    const open = /^\s*(`{3,}|~{3,})([^`]*)$/.exec(lines[i]!);
-    if (!open) continue;
-    const sign = open[1]![0]!;
-    const close = lines.findIndex((l, k) => {
-      const t = l.trim();
-      return k > i && t.length >= open[1]!.length && t === sign.repeat(t.length);
-    });
-    if (close < 0) continue;
-    code.fill(true, i, close + 1);
-    i = close;
+const HTML_NAMES =
+  "a|article|aside|b|blockquote|br|center|code|col|colgroup|dd|del|details|div|dl|dt|em|figcaption|figure|font|footer|h[1-6]|header|hr|i|iframe|img|kbd|li|main|mark|nav|ol|p|picture|pre|s|section|small|source|span|strong|sub|summary|sup|svg|table|tbody|td|tfoot|th|thead|tr|u|ul|video|wbr";
+const TAG = `</?(?:[A-Z][\\w-]*|(?:${HTML_NAMES})(?![\\w-]))(?:\\s+[A-Za-z_:][\\w:.-]*(?:\\s*=\\s*(?:"[^"]*"|'[^']*'|\\{(?:[^{}]|\\{[^{}]*\\})*\\}|[^\\s"'{}<>=]+))?)*\\s*/?>`;
+/** Lines with nothing but tags. One tag may stand over several of them. */
+const TAG_LINES = new RegExp(`^[ \\t]*(?:${TAG}[ \\t]*)+$`, "gm");
+const ONLY_TAGS = new RegExp(`^(?:${TAG}\\s*)+$`);
+
+/** Which lines hold only tags. The reader prints those it does not know; they are no text all the same. */
+function tagLines(text: string): Set<number> {
+  const out = new Set<number>();
+  let line = 0;
+  let at = 0;
+  for (const { 0: whole, index } of text.matchAll(TAG_LINES)) {
+    line += text.slice(at, index).split("\n").length - 1;
+    const last = line + whole.split("\n").length - 1;
+    for (; line < last; line++) out.add(line);
+    out.add(line);
+    at = index + whole.length;
   }
-  return code;
+  return out;
 }
 
-/** The tag of a component whose text stands on the same line. */
-const COMPONENT_TAG_RE = new RegExp(`^<(?:${COMPONENT_NAMES.join("|")})(?:\\s[^<>]*)?>|</(?:${COMPONENT_NAMES.join("|")})>$`, "g");
+/** An item that begins with a month: its number is a day, «3. mai 2020». Not «2. May be lent». */
+const MONTH =
+  /^(?:jan(?:uary?)?|feb(?:ruary?)?|mar(?:s|ch)?|apr(?:il)?|mai|may(?!\s+\p{L})|june?|juni|july?|juli|aug(?:ust)?|sept?(?:ember)?|o[kc]t(?:ober)?|nov(?:ember)?|de[sc](?:ember)?)(?![\p{L}\p{M}\p{N}])/iu;
 
-const readerLine = (line: string): string =>
-  plainText(line.replace(COMPONENT_TAG_RE, "").replace(/^\s*(?:>\s?)*(?:\[![\w-]+\][+-]?\s*)?/, "").replace(/^\s*(?:[-*+]|\d+\.)\s+(?:\[[ xX]\]\s+)?/, "")).normalize("NFC");
-
-/** A sentence cut out of a line, with the bold or italic run that the cut broke
- *  made whole again, so that no lone sign is left in the reader's text. */
-function wholeRuns(sentence: string): string {
-  const bare = sentence.replace(/`[^`]*`/g, "x");
-  let out = sentence;
-  for (const [sign, any] of [["**", "\\*\\*"], ["~~", "~~"], ["*", "(?<!\\*)\\*(?!\\*)"], ["_", "_"]] as const) {
-    const count = (re: string) => bare.match(new RegExp(re, "g"))?.length ?? 0;
-    const opens = count(`(?<!\\w)${any}(?=\\S)`);
-    const closes = count(`(?<=\\S)${any}(?!\\w)`);
-    const all = sign.length === 2 ? count(any) : opens + closes;
-    if (all % 2 && opens !== closes) out = opens > closes ? out + sign : sign + out;
-  }
+/** For each line with text: that text as the reader gets it, without the sign of
+ *  its list or quote, and without the component that stands around it. */
+function textOfLines(blocks: readonly Block[], source: readonly string[]): Map<number, string> {
+  const out = new Map<number, string>();
+  const add = (texts: readonly string[], lines: readonly number[] | undefined) => texts.forEach((t, k) => lines?.[k] !== undefined && out.set(lines[k], t.trim()));
+  const addList = (list: ListBlock, boxes: boolean) =>
+    list.items.forEach((item, k) => {
+      add((boxes ? parseChecklistItem(item).text : item).split("\n"), listItemLines(list)?.[k]);
+      const line = listItemLines(list)?.[k]?.[0];
+      if (line !== undefined && MONTH.test(item)) {
+        const text = out.get(line)!;
+        const raw = source[line]!;
+        const day = /\d{1,9}\.\s+$/.exec(raw.slice(0, raw.lastIndexOf(text)));
+        out.set(line, (day?.[0] ?? "") + text);
+      }
+      for (const child of list.nested?.[k] ?? []) {
+        if (child.type === "paragraph") add(child.text.split("\n"), paragraphLines(child));
+        else if (child.type !== "code_block") addList(child, boxes);
+      }
+    });
+  const walk = (inside: readonly Block[], parent: string) => {
+    for (const block of inside) {
+      if (block.type === "text") add(block.lines, paragraphLines(block));
+      else if (block.type === "blockquote") add(block.lines.map((l, k) => (k ? l : l.replace(/^\[![a-zA-Z]+\]\s*/, ""))), quoteLines(block));
+      // «[x]» is a box here, and text in any other list.
+      else if (block.type === "ul" || block.type === "ol") addList(block, parent === "Checklist" || parent === "RunChecklist" || (parent === "Lane" && isTaskList(block)));
+      else if (block.type === "component") walk(block.children, block.name);
+    }
+  };
+  walk(blocks, "");
   return out;
 }
 
 /** `body` is the page without its frontmatter. */
 export function cutPage(body: string): CutPage {
   const lines = body.split("\n");
-  const code = codeLines(lines);
+  const text = body.replace(/[\u0000-\u0002]/g, "");
+  const code = readerFencedLines(text);
+  const tags = tagLines(text);
+  const texts = textOfLines(parseBlocks(text), text.split("\n"));
   const pieces: Piece[] = [];
   const runs: Run[] = [];
   let heading = "";
@@ -137,17 +219,17 @@ export function cutPage(body: string): CutPage {
   let columns: string[] | null = null;
   let columnsLine = -1;
 
-  lines.forEach((raw, line) => {
+  text.split("\n").forEach((raw, line) => {
     const text = raw.trim();
     const isRow = text.startsWith("|");
     if (!isRow) columns = null;
-    if (code[line] || !text || isSeparatorRow(text) || TAG_LINE.test(text)) return;
+    if (code[line] || !text || isSeparatorRow(text) || tags.has(line)) return;
 
     const title = /^#{1,6}\s+(.*)/.exec(text);
     if (title) {
       heading = title[1]!;
       headingLine = line;
-      runs.push({ text: plainText(heading).normalize("NFC"), line });
+      runs.push({ text: plainText(heading).normalize("NFC"), line, heading: true });
       return;
     }
     if (isRow) {
@@ -160,10 +242,11 @@ export function cutPage(body: string): CutPage {
       }
       return;
     }
-    const sentences = sentencesOf(text);
-    for (const sentence of sentences) {
-      runs.push({ text: readerLine(sentences.length > 1 ? wholeRuns(sentence) : sentence), line });
-      pieces.push({ text: sentence, heading, run: runs.length - 1, line, headingLine, columnsLine: -1 });
+    const own = texts.get(line);
+    if (!own || ONLY_TAGS.test(own)) return;
+    for (const sentence of sentencesOf(text, own)) {
+      runs.push({ text: sentence.shown, line });
+      pieces.push({ text: sentence.text, heading, run: runs.length - 1, line, headingLine, columnsLine: -1 });
     }
   });
   return { lines, pieces, runs };
@@ -200,12 +283,14 @@ export function onlyGaveError(call: Pick<ToolCall, "output">): boolean {
  */
 export function fetchedPieces(page: CutPage, returned: readonly string[]): FetchedPiece[] {
   const all = returned.join("\n");
+  // Most lines came back whole: those need no search through all of the text.
+  const whole = new Set(all.split("\n").map((l) => l.trim()));
   const seen = new Map<number, boolean>();
   const fetched = (line: number): boolean => {
     let hit = seen.get(line);
     if (hit === undefined) {
       const text = page.lines[line]?.trim();
-      seen.set(line, (hit = !!text && all.includes(text)));
+      seen.set(line, (hit = !!text && (whole.has(text) || all.includes(text))));
     }
     return hit;
   };

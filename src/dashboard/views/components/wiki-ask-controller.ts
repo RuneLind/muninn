@@ -1739,7 +1739,14 @@ export function runAskStream(url: string, turn: AskTurn): void {
     app_error: (e: MessageEvent) => {
       if (askConn !== conn) return;
       let msg = "Something went wrong.";
-      try { msg = JSON.parse((e as MessageEvent).data).message || msg; } catch {}
+      let noAnswer = false;
+      try { const d = JSON.parse((e as MessageEvent).data); msg = d.message || msg; noAnswer = d.noAnswer === true; } catch {}
+      if (noAnswer) {
+        // What was streamed is no part of an answer, so it goes.
+        askBuffer = "";
+        cancelAskStreamRender();
+        if (paneShows(turn)) document.getElementById("askAnswerBody")?.replaceChildren();
+      }
       setAskStatus(msg, "error");
       btn.disabled = false;
       if (paneShows(turn)) setFollowupDisabled(false);

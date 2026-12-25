@@ -953,6 +953,18 @@ describe("the placeholder namespace is unforgeable", () => {
   });
 });
 
+describe("odd lines take no time", () => {
+  test.each([
+    ["table rows with no line under the header", "| a |\n".repeat(30_000), ["text"]],
+    ["blocks opened over and over and closed once", `${"<Tab>\n".repeat(17_000)}</Tab>`, ["text", "component"]],
+  ])("%s", (_what, text, types) => {
+    const t0 = performance.now();
+    const blocks = parseBlocks(text);
+    expect(performance.now() - t0).toBeLessThan(2000);
+    expect(blocks.map((b) => b.type)).toEqual(types as typeof blocks[number]["type"][]);
+  }, 60_000);
+});
+
 describe("the closer scan is not quadratic", () => {
   // `parseBlocks` re-runs on every streaming chat delta, so an opener that
   // re-scans the whole tail is a hot-path cost, not a theoretical one. The
