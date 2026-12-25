@@ -12,6 +12,7 @@ import { localIsoDay } from "./wiki-new-since.ts";
 import { shownView } from "./wiki-pane-view.ts";
 import { quizOverviewHref } from "./wiki-quiz-controller.ts";
 import { railLanguage } from "./wiki-rail-lens.ts";
+import { holdDrawn } from "./wiki-redraw.ts";
 import { newsHtml, notesHtml, quizCounts, quizHtml, SIDE_PANE_HIDDEN_MAX, SIDE_WAIT_MS, startSideWords, type Fetched, type WikiStartSide } from "./wiki-start-side-model.ts";
 
 export const START_SIDE_ID = "wikiStartSide";
@@ -26,8 +27,8 @@ export interface StartSideDeps {
 /** The one panel, kept over every redraw. A late answer paints here, never in what stands in the pane now. */
 let held: HTMLElement | null = null;
 let deps: StartSideDeps;
-/** An answer: what stands; `late` when it came after the panel was shown; `next`, for the next visit, the newest
- *  that has come, which `asked` says the visit of. A failed one is never kept there. */
+/** An answer: what stands; `late` when it came after the panel was shown; `next`, which each later visit starts with,
+ *  the newest that has come, and `asked` the visit it was asked on. A failed one is never kept there. */
 interface Waited<T> { now: Fetched<T>; late: boolean; next?: T; asked: number }
 const nothingYet = () => ({ now: "loading" as const, late: false, asked: 0 });
 let notes: Waited<OpenNotes> = nothingYet();
@@ -127,9 +128,8 @@ function paint(side: WikiStartSide): void {
     const open = [...el.querySelectorAll("details[open]")].map((d) => d.getAttribute("data-note-page"));
     const now = document.createElement("template");
     now.innerHTML = html;
-    // A late answer: only its line changes, so a link beside it keeps the focus, and a press that has begun.
-    const [from, to] = [el, now.content].map((of) => of.querySelector("[data-side-room]"));
-    if (from && to) from.replaceWith(to);
+    // A late answer: only what differs changes, so a link beside its line keeps the focus, and a press that has begun.
+    if ([el, now.content].every((of) => of.querySelector("[data-side-room]"))) holdDrawn(el)(now.content);
     else el.replaceChildren(now.content);
     written.set(el, html);
     for (const d of el.querySelectorAll("details")) if (open.includes(d.getAttribute("data-note-page"))) d.open = true;
@@ -153,7 +153,6 @@ function fetchWaiting(side: WikiStartSide): void {
     if (part.next !== undefined) part.now = part.next;
     else if (part.now === "failed") part.now = "loading";
     part.late = false;
-    part.next = undefined;
     missing++;
     let got: T | "failed" = "failed";
     try {

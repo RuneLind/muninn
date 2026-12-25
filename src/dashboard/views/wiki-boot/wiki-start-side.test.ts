@@ -22,6 +22,8 @@ const EMPTY = '<div class="wiki-conn-empty">Select a page to see its connections
 let asked: string[] = [];
 let answers: Record<string, () => unknown> = {};
 let pages: WikiListing[] = [];
+/** What the reader has picked in the page list. */
+const filters = { project: "", jira: "" };
 let narrow = false;
 let onWidth: () => void = () => {};
 const pagesOf = (n: number) => Array.from({ length: n }, (_, i) => ({ relPath: `p${i}.md`, title: `P${i}`, topics: ["Yeast"] }));
@@ -66,7 +68,7 @@ beforeAll(async () => {
   mod = await import("../components/wiki-start-side.ts");
   pane = await import("../components/wiki-pane-view.ts");
   const quiz = await import("../components/wiki-quiz-controller.ts");
-  quiz.initQuiz({ WIKI: () => "library", filters: { project: "", jira: "" } } as never);
+  quiz.initQuiz({ WIKI: () => "library", filters } as never);
 });
 afterAll(() => {
   globalThis.fetch = realFetch;
@@ -78,6 +80,7 @@ afterAll(() => {
 beforeEach(() => {
   mod.__forgetStartSideForTest();
   asked = [];
+  filters.project = "";
   narrow = false;
   answers = { "/api/wiki/open-notes": () => ({ notes: 7, pages: pagesOf(7) }), "/api/wiki/quiz/overview": () => ({ state: "ok", questions: [{ next: "waiting" }, { next: "no-pick" }, { next: "split" }] }) };
   pages = [{ title: "Rye", relPath: "Rye.md", created: "2026-01-02", updated: "2026-01-02", backlinkCount: 0 } as WikiListing];
@@ -263,7 +266,7 @@ test("a later visit whose answers are late: the old ones stand, and the new ones
   expect(part("quiz").innerHTML).toBe(before[1]!);
 });
 
-test("a late answer changes the line that was kept for it, and nothing else in its part", async () => {
+test("a late answer changes the line that was kept for it, and the rest of its part is the same elements, with what the reader has picked meanwhile", async () => {
   const [notes, quiz] = [heldBack(), heldBack()];
   answers = { "/api/wiki/open-notes": notes.answer, "/api/wiki/quiz/overview": quiz.answer };
   draw();
@@ -271,11 +274,14 @@ test("a late answer changes the line that was kept for it, and nothing else in i
   const rest = () => ["notes", "quiz"].flatMap((name) => [...part(name).children].filter((el) => !el.hasAttribute("data-side-room")));
   const before = rest();
   expect(before.map((el) => el.textContent)).toEqual(["Not settled", "Quiz", "Open the overview"]);
+  const link = part("quiz").querySelector("a")!;
+  filters.project = "bread";
   notes.give({ notes: 7, pages: pagesOf(7) });
   quiz.give({ state: "ok", questions: [{ next: "waiting" }] });
   await sleep(5);
   expect([part("notes").textContent, part("quiz").textContent].join()).toMatch(/7 notes on 7 pages.*1 answer waits/);
   expect(rest().map((el, i) => el === before[i])).toEqual([true, true, true]);
+  expect([part("quiz").querySelector("a") === link, link.getAttribute("href")]).toEqual([true, "/wiki?wiki=library&quiz=overview&project=bread"]);
 });
 
 test("a server that is still loading the quiz: the numbers could not be fetched, in time and late, and the next visit asks again", async () => {
@@ -358,6 +364,28 @@ test("answers in the wrong order: the one that was asked for last wins, also ove
   openPage();
   answers["/api/wiki/open-notes"] = () => new Promise(() => {});
   draw();
+  expect(noteLine()).toBe("4 notes on 4 pages.");
+});
+
+test("the newest answer that has come is there on the next visit, also after a visit whose own request failed", async () => {
+  const give = await shortVisit();
+  const own = heldBack();
+  answers["/api/wiki/open-notes"] = own.answer;
+  draw();
+  // The earlier visit's answer and this one's own, both in time.
+  await give(2);
+  own.give({ notes: 4, pages: pagesOf(4) });
+  await sleep(5);
+  const next = (answer: () => unknown) => {
+    openPage();
+    answers["/api/wiki/open-notes"] = answer;
+    draw();
+  };
+  next(() => 500);
+  expect(noteLine()).toBe("4 notes on 4 pages.");
+  await sleep(5);
+  expect(noteLine()).toContain("could not be fetched");
+  next(() => new Promise(() => {}));
   expect(noteLine()).toBe("4 notes on 4 pages.");
 });
 
