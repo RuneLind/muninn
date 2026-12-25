@@ -105,6 +105,7 @@ import { readRuleTree, type RuleTreeViewRenderer } from "../format/rule-tree.ts"
 import type { QuestionTableViewRenderer } from "../format/question-table-view.ts";
 import type { StoryViewRenderer } from "../format/story-view.ts";
 import type { TryRuleViewRenderer } from "../format/try-rule-view.ts";
+import { UNSEEN } from "../format/unseen.ts";
 import type { DiagramViewRenderer } from "../format/diagram-block.ts";
 import type { StepsViewRenderer } from "../format/steps-block.ts";
 import { stepItemCaption, stepItemFocus, stepItemOpen } from "../format/steps-focus.ts";
@@ -804,11 +805,11 @@ export function readerCellText(raw: string): string {
   return htmlText(withoutFactChrome(renderInlineWith(raw, false))).replace(/\s+/g, " ").trim();
 }
 
-/** Whether the reader prints all of `raw` in bold, read off its own render. */
+/** Whether the reader prints all of `raw` that can be seen in bold, read off its own render. */
 export function readerCellBold(raw: string): boolean {
   const html = withoutFactChrome(renderInlineWith(raw, false));
   const rest = html.replace(/<strong>.*?<\/strong>/gs, "");
-  return rest !== html && htmlText(rest).trim() === "";
+  return rest !== html && htmlText(rest).replace(UNSEEN, "").trim() === "";
 }
 
 /** {@link readerCellText}, each wikilink of the call in progress as its text. */

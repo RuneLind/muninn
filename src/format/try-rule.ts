@@ -18,7 +18,8 @@ import type { QuestionLanguage } from "./question-labels.ts";
 import { printedLength } from "./system-map-view.ts";
 import { decimalSign, isMoney, scanNumber, settleNumber, thousandsSign, type DecimalSign, type SignFault, type Unit, type WrittenNumber } from "./try-rule-number.ts";
 import { formatNumber, type NumberFormat } from "./try-rule-paint.ts";
-import { isXForTimes, numbersIn, parseSum, sumValue, SumFault, takenIn, type Part, type Sum, type Words } from "./try-rule-sum.ts";
+import { alike, isXForTimes, numbersIn, parseSum, sumValue, SumFault, takenIn, type Part, type Sum, type Words } from "./try-rule-sum.ts";
+import { UNSEEN } from "./unseen.ts";
 
 export const TRY_RULE_MAX = { rows: 30, numbers: 100, examples: 12, stops: 401, letters: 200 };
 /** Past this a value is not drawn, and a whole number is no longer exact. */
@@ -101,7 +102,6 @@ export function rowValues(rule: Pick<TryRule, "rows" | "input">, at: number, own
   return values;
 }
 
-const UNSEEN = /[\u00AD\u200B\u2060\uFEFF]/g;
 const shorter = (s: string) => (s.length > 60 ? `${s.slice(0, 60).trimEnd()}…` : s);
 
 /** `value` as a whole number of its last decimal, half away from 0. A half that the noise of binary fractions took a little off is a half. */
@@ -138,7 +138,7 @@ export function readTryRule(children: readonly Block[], text: (raw: string) => s
   // The rows, one by one.
   names.forEach((name, row) => {
     if (names.findIndex((o) => o.toLowerCase() === name.toLowerCase()) !== row) inRule(row, "has the name of another row: give each its own", "har samme navn som en annen rad: gi hver sitt navn");
-    if (wholeNumber(name)) inRule(row, "has a number for a name: write it in words", "har et tall som navn: skriv det med ord");
+    if (/^[-−–\d\p{Sc}]/u.test(name) && wholeNumber(name)) inRule(row, "has a number for a name: write it in words", "har et tall som navn: skriv det med ord");
   });
   const bold = ruleTable.rows.flatMap((r, i) => (isBold(r[0]!) ? [i] : []));
   const answer = bold[0] ?? -1;
@@ -158,14 +158,14 @@ export function readTryRule(children: readonly Block[], text: (raw: string) => s
   const rows = names.map((name, i): TryRuleRow => {
     const cell = rules[i]!;
     const row: TryRuleRow = { name, text: cell, number: null, sum: null, unit: "", decimals: 0 };
-    const ends = readRange(cell);
+    const ends = readRange(cell, names);
     if (ends) {
       if (range) inRule(i, `is a range, and so is «${names[range.row]}»: only one number can be dragged`, `er et område, og det er «${names[range.row]}» også: bare ett tall kan dras`);
       else range = { row: i, ...ends };
       wroteInRule(i, ends.from, ends.to);
       return row;
     }
-    const alone = wholeNumber(cell);
+    const alone = wholeNumber(cell, names);
     // `3xWeight` is a sum that lacks its ×.
     row.number = alone?.unit && isXForTimes(cell, cell.length - alone.unit.text.length, names) ? null : alone;
     if (row.number) {
@@ -440,18 +440,18 @@ export function undrawable(rule: Pick<TryRule, "rows" | "input">, at: number, ow
   return large >= 0 ? { row: large, why: "large" } : null;
 }
 
-/** `cell` as one number and nothing else. */
-function wholeNumber(cell: string): WrittenNumber | null {
-  const n = scanNumber(cell, 0);
+/** `cell` as one number and nothing else. `names`: the rows', where a cell can hold one. */
+function wholeNumber(cell: string, names: readonly string[] = []): WrittenNumber | null {
+  const n = scanNumber(cell, 0, names);
   return n && cell.slice(n.end).trim() === "" ? n.number : null;
 }
 
 /** `cell` as two numbers with a dash between them. A unit on one end counts for both. */
-function readRange(cell: string): { from: WrittenNumber; to: WrittenNumber } | null {
-  const first = scanNumber(cell, 0);
+function readRange(cell: string, names: readonly string[]): { from: WrittenNumber; to: WrittenNumber } | null {
+  const first = scanNumber(cell, 0, names);
   const dash = first && /^\s*[-–—]\s*/.exec(cell.slice(first.end, first.end + 8));
   if (!first || !dash) return null;
-  const to = wholeNumber(cell.slice(first.end + dash[0].length));
+  const to = wholeNumber(cell.slice(first.end + dash[0].length), names);
   if (!to) return null;
   const unit = first.number.unit ?? to.unit;
   first.number.unit ??= unit;

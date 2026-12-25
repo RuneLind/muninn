@@ -4,10 +4,12 @@
  * «, at least …» and «, rounded down». Read by hand, one character after the
  * other, so a long row costs its length and no more. A name in a sum is a row
  * above it: there is no order to work out, and no circle. A sign after the
- * second part of a choice is refused: brackets say what it belongs to.
+ * second part of a choice is refused: brackets say what it belongs to
+ * (`try-rule-ways.ts`).
  */
 
-import { scanNumber, WORD_CHAR, type WrittenNumber } from "./try-rule-number.ts";
+import { LEAD_MAX, nameWith, scanNumber, unitLast, WORD_CHAR, type WrittenNumber } from "./try-rule-number.ts";
+import { newSlot, waysToRead } from "./try-rule-ways.ts";
 
 /** What is wrong, in the wiki's two languages. */
 export interface Words {
@@ -63,7 +65,7 @@ const standsIn = (text: string, words: string, at: number) =>
 export function isXForTimes(text: string, at: number, names: readonly string[]): boolean {
   const named = (i: number) => names.some((name) => standsIn(text, name.toLowerCase(), i));
   // `3x-5` is a unit and a minus.
-  return /^x$/i.test(text[at] ?? "") && !named(at) && (named(at + 1) || /^[\p{Sc}(]$/u.test(text[at + 1] ?? "") || (/^[\p{L}\p{N}]$/u.test(text[at + 1] ?? "") && scanNumber(text, at + 1) !== null));
+  return /^x$/i.test(text[at] ?? "") && !named(at) && (named(at + 1) || /^[\p{Sc}(]$/u.test(text[at + 1] ?? "") || (/^[\p{L}\p{N}]$/u.test(text[at + 1] ?? "") && scanNumber(text, at + 1, names) !== null));
 }
 
 const cut = (s: string) => (s.length > 40 ? `${s.slice(0, 40).trimEnd()}…` : s);
@@ -88,9 +90,15 @@ export function parseSum(text: string, names: readonly string[], self: number): 
   // An x can be meant for ×, unless a row is called x. After a number it was read as the unit: `afterX` is where the text goes on.
   const isX = (w: string | undefined) => w?.toLowerCase() === "x" && !byLength.some(({ name }) => name === "x");
   let afterX = -1;
+  /** A number's unit that begins with an x: from where, and where it ends. */
+  let unitX = { from: -1, to: -1 };
+  /** Goes back to the start of a name that was read as a number's unit so far as it has no space: the X of `3X factor`. */
+  const backToName = () => {
+    if (i >= unitX.to && text.slice(unitX.to, i).trim() === "" && (nameAt(unitX.from)?.name.length ?? 0) > unitX.to - unitX.from) i = unitX.from;
+  };
   /** What the letter x stands before, at the end of a part. */
   const pastX = (): string => {
-    const past = i === afterX ? text.slice(i) : (isX(text[i]) && !/^\p{L}/u.test(text.slice(i + 1))) || isXForTimes(text, i, names) ? text.slice(i + 1).trim() : "";
+    const past = i === afterX ? text.slice(i) : nameAt(i) ? "" : (isX(text[i]) && !/^\p{L}/u.test(text.slice(i + 1))) || isXForTimes(text, i, names) ? text.slice(i + 1).trim() : "";
     return /^[\p{L}\p{N}\p{Sc}(]/u.test(past) ? past : "";
   };
   const nameAt = (at: number) => byLength.find(({ name }) => stands(name, at));
@@ -100,23 +108,64 @@ export function parseSum(text: string, names: readonly string[], self: number): 
     depth--;
     return out;
   };
+  /** Whether a name, a number or a bracket stands at `i`, where a part has just ended. */
+  const lacksSign = (): boolean => {
+    skip();
+    backToName();
+    return pastX() !== "" || text[i] === "(" || nameAt(i) !== undefined || scanNumber(text, i, names) !== null;
+  };
   /** Why nothing more is read at `i`. `wantsSign`: a part has just ended there. */
   const unread = (wantsSign = false): SumFault => {
     skip();
+    const lacks = wantsSign && lacksSign();
     const rest = text.slice(i);
-    const x = wantsSign && pastX();
+    const x = lacks && pastX();
     if (x) return new SumFault({ en: `has the letter x before «${cut(x)}», where a sign belongs: write ×`, no: `har bokstaven x foran «${cut(x)}», der det skal stå et tegn: skriv ×` });
     if (!rest) return new SumFault({ en: `ends too early: «${cut(text)}»`, no: `slutter for tidlig: «${cut(text)}»` });
-    if (nameAt(i) || scanNumber(text, i)) return new SumFault({ en: `has «${cut(rest)}» with no sign before it, such as × or +`, no: `har «${cut(rest)}» uten et tegn foran, som × eller +` });
+    if (lacks) return new SumFault({ en: `has «${cut(rest)}» with no sign before it, such as × or +`, no: `har «${cut(rest)}» uten et tegn foran, som × eller +` });
+    const amount = unitLast(text, i);
+    const as = amount && nameWith(amount.word, names);
+    if (amount && (as !== undefined || amount.word.length > LEAD_MAX))
+      return new SumFault({
+        en: `has «${amount.text}», which is no row above it, and no amount because ${as !== undefined ? `the name of the row «${as}» begins with «${amount.word}»` : `a unit before a number has at most ${LEAD_MAX} letters`}: write the whole name of a row above it, or the amount as «${amount.as}»`,
+        no: `har «${amount.text}», som ikke er en rad over den, og ikke et beløp fordi ${as !== undefined ? `navnet på raden «${as}» begynner med «${amount.word}»` : `en enhet foran et tall har høyst ${LEAD_MAX} bokstaver`}: skriv hele navnet på en rad over den, eller beløpet som «${amount.as}»`,
+      });
     return new SumFault({ en: `has «${cut(rest)}», which is no row above it, no number and no sign the rule can use`, no: `har «${cut(rest)}», som verken er en rad over den, et tall eller et tegn regelen kan bruke` });
   };
 
+  // Where the parts stand, for a sum that can be read in more than one way.
+  const slots = [newSlot()];
+  let slot = slots[0]!;
+  const inSlot = <T>(read: () => T, single = false): T => {
+    const before = slot;
+    slots.push((slot = newSlot(single)));
+    const out = read();
+    slot = before;
+    return out;
+  };
   const one = (): Part => {
     skip();
     const from = i;
-    const name = nameAt(i);
+    const part = onePart(from);
+    if (part.kind !== "pick") {
+      slot.items.push({ open: slot.open, from, to: i });
+      slot.open = [];
+    }
+    return part;
+  };
+  const onePart = (from: number): Part => {
+    // `NOK 40` is an amount also beside a row called NOK: after a name a sign would have to follow.
+    const name = WORD_CHAR.test(text[i] ?? "") && scanNumber(text, i, names)?.number.unit?.pre ? undefined : nameAt(i);
     if (name) {
       const as = names[name.row]!;
+      const amount = unitLast(text, i);
+      if (amount && amount.word.length <= LEAD_MAX && amount.word.toLowerCase() === name.name) {
+        const above = name.row < self;
+        throw new SumFault({
+          en: `has «${amount.text}», where «${amount.word}» is the row of that name: write the amount as «${amount.as}»${above ? ", or a sign after the name, such as × or +" : ""}`,
+          no: `har «${amount.text}», der «${amount.word}» er raden med det navnet: skriv beløpet som «${amount.as}»${above ? ", eller et tegn etter navnet, som × eller +" : ""}`,
+        });
+      }
       if (name.row === self) throw new SumFault({ en: "uses itself", no: "bruker seg selv" });
       if (name.row > self) throw new SumFault({ en: `uses «${as}», which stands further down: a row can only use rows above it`, no: `bruker «${as}», som står lenger ned: en rad kan bare bruke rader over seg` });
       i += name.name.length;
@@ -126,33 +175,25 @@ export function parseSum(text: string, names: readonly string[], self: number): 
       const said = eat([words]);
       if (!said) continue;
       return deeper(() => {
-        const a = added();
+        slot.open.push(from);
+        const a = inSlot(added);
         const joint = eat(JOINTS);
         // A sign that lacks before the «and», and not the «and».
-        if (!joint && (pastX() || ((nameAt(i) || scanNumber(text, i)) && /\s(and|og)\s/i.test(text.slice(i))))) throw unread(true);
+        if (!joint && lacksSign() && (pastX() || /\s(and|og)\s/i.test(text.slice(i)))) throw unread(true);
         if (!joint) throw new SumFault({ en: `needs «and» and a second part after «${said} ${cut(a.text)}»`, no: `trenger «og» og en del til etter «${said} ${cut(a.text)}»` });
-        skip();
-        const second = i;
-        const b = one();
-        const end = i;
-        // `the lower of A and B + C`: the sum can stand in the choice or after it.
-        if (signed(Object.keys(SIGNS), one)) {
-          while (signed(Object.keys(SIGNS), one));
-          if (pastX() || nameAt(i) || scanNumber(text, i)) throw unread(true);
-          const ways = [`${text.slice(from, second)}(${text.slice(second, i).trimEnd()})`, `(${text.slice(from, end)})${text.slice(end, i).trimEnd()}`];
-          throw new SumFault({ en: `can be read in two ways: write «${ways[0]}» or «${ways[1]}»`, no: `kan leses på to måter: skriv «${ways[0]}» eller «${ways[1]}»` });
-        }
+        // A sign after it goes with it here, and `waysToRead` tells it once the row is read.
+        const b = added();
         return { kind: "pick", higher, words: said, joint, a, b, text: text.slice(from, i).trim() };
       });
     }
     if (eat(["("])) {
       return deeper(() => {
-        const inner = added();
+        const inner = inSlot(added);
         if (!eat([")"])) throw i < text.length ? unread(true) : new SumFault({ en: "has a bracket that is not closed", no: "har en parentes som ikke lukkes" });
         return { kind: "brackets", inner, text: text.slice(from, i) };
       });
     }
-    const n = scanNumber(text, i);
+    const n = scanNumber(text, i, names);
     if (!n) throw unread();
     // The x of `3xWeight` was read with the unit, or is what comes next.
     const { unit } = n.number;
@@ -161,6 +202,7 @@ export function parseSum(text: string, names: readonly string[], self: number): 
     const times = isXForTimes(text, x, names);
     i = times ? x : n.end;
     if (times) throw unread(true);
+    if (unit && !unit.pre && /^x/i.test(unit.text)) unitX = { from: x, to: n.end };
     if (!n.number.unit?.pre && isX(n.number.unit?.text)) afterX = text.length - text.slice(i).trimStart().length;
     return { kind: "number", number: n.number, text: n.number.text };
   };
@@ -191,10 +233,15 @@ export function parseSum(text: string, names: readonly string[], self: number): 
   const endings: Ending[] = [];
   while (eat([","])) {
     const least = eat(LEAST);
-    if (least) endings.push({ least: one(), words: least });
+    if (least) endings.push({ least: inSlot(one, true), words: least });
     else {
       const words = eat(ROUNDED);
-      if (!words) throw unread();
+      if (!words) {
+        skip();
+        const rest = cut(text.slice(i));
+        if (!rest) throw unread();
+        throw new SumFault({ en: `has «${rest}» after a comma, where only «at least …» or «rounded down» can stand`, no: `har «${rest}» etter et komma, der bare «minst …» eller «rundet ned» kan stå` });
+      }
       endings.push({ least: null, words });
     }
   }
@@ -209,6 +256,13 @@ export function parseSum(text: string, names: readonly string[], self: number): 
     });
   }
   if (rest) throw unread(true);
+  const unsure = waysToRead(text, slots);
+  if (unsure) {
+    const either = (or: string) => unsure.ways.map((way) => `«${way}»`).join(", ").replace(/», «(?!.*», «)/, `» ${or} «`);
+    if (unsure.more) throw new SumFault({ en: `can be read in more than three ways, and brackets say which: write ${either("or")}, or set them in another way`, no: `kan leses på mer enn tre måter, og parenteser sier hvilken: skriv ${either("eller")}, eller sett dem på en annen måte` });
+    const three = unsure.ways.length === 3;
+    throw new SumFault({ en: `can be read in ${three ? "three" : "two"} ways: write ${either("or")}`, no: `kan leses på ${three ? "tre" : "to"} måter: skriv ${either("eller")}` });
+  }
   return { part, endings };
 }
 
