@@ -45,6 +45,7 @@ import {
   CODE_REF_CLASS,
   CODE_REF_GROUP_CLASS,
   CODE_REF_LINK_CLASS,
+  CODE_REF_LONG_CLASS,
   CODE_REFS_OFF_CLASS,
   COUNT_PILL_CLASS,
   FOLD_COUNT_CLASS,
@@ -2901,16 +2902,15 @@ function buildWikiPageCss(): string {
        wiki-report-blocks.ts adds. Chip text is --text-soft: e2e/wiki-report-blocks
        measures it at >= 4.5:1 on the article background and inside a Historic
        body, both schemes. The toggle hides only pure ref groups. */
-    /* A box of its own, so a chip moves to the next line whole and breaks inside
-       only when it is longer than a line. In a table it keeps to one line, so the
-       columns keep their width and the table scrolls. */
     .wiki-article code.${CODE_REF_CLASS} {
-      display: inline-block; max-width: 100%; box-sizing: border-box; line-height: 1.3;
-      font-size: 11px; padding: 0 5px; border-radius: 8px;
-      border: 1px solid var(--border-secondary); color: var(--text-soft);
+      font-size: 11px; padding: 0 5px; border-radius: 999px;
+      border: 1px solid var(--border-secondary); color: var(--text-soft); white-space: nowrap;
       background: var(--bg-inset); box-shadow: none;
     }
-    .wiki-article :is(td, th) code.${CODE_REF_CLASS} { display: inline; white-space: nowrap; }
+    /* A long chip breaks where other code does, so it stays inside the text. In a
+       table it keeps to one line, so the columns keep their width and the table scrolls. */
+    .wiki-article code.${CODE_REF_LONG_CLASS} { white-space: normal; }
+    .wiki-article :is(td, th) code.${CODE_REF_CLASS} { white-space: nowrap; }
     /* A flex item is never narrower than its longest word without this. */
     .wiki-article .check-item > .check-text { min-width: 0; }
     .wiki-article a.${CODE_REF_LINK_CLASS} { text-decoration: none; }

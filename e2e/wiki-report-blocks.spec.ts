@@ -118,7 +118,19 @@ const PATHS = [
   "",
   "</Checklist>",
   "",
-  ...Array.from({ length: 60 }, (_, i) => `${"word ".repeat(i % 20)}\`Loan.kt:${100 + i}-${140 + i}\` and more text after it.\n`),
+  "- Loans",
+  "  - It is counted in `loans/LateReturnFeeService.kt:112-140` too.",
+  "",
+  "~~The fee is set in `Fee.kt:3`.~~ See [the rule in `Fee.kt:4`](https://example.com/rule).",
+  "",
+  // Too long for a phone's line, and not for the others.
+  "It is set in `services/loans/src/main/kotlin/LateReturnFeeService.kt:3`.",
+  "",
+  // Each short chip has a sign on both sides, at twenty places on the line.
+  ...Array.from({ length: 60 }, (_, i) => {
+    const [before, after] = ["()", " ,", "«»"][i % 3]!;
+    return `${"word ".repeat(i % 20)}${before}\`Loan.kt:${100 + i}-${140 + i}\`${after} and more text after it.\n`;
+  }),
 ].join("\n");
 
 // A Historic inside a CLOSED fold: the pill must open the fold to reach it.
@@ -282,23 +294,40 @@ test.describe("Wiki reader: report blocks", () => {
         return els.map((el) => {
           const words = document.createRange();
           words.selectNodeContents(el);
+          const rows = [...words.getClientRects()].filter((r) => r.width > 0);
+          // A sign that touches the code and stands on another line than its nearest end.
+          const apart = (node: Node | null, at: "last" | "first") => {
+            const said = node instanceof Text ? node.data : "";
+            const i = at === "last" ? said.length - 1 : 0;
+            if (!said[i]?.trim()) return "";
+            const sign = document.createRange();
+            sign.setStart(node!, i);
+            sign.setEnd(node!, i + 1);
+            const top = sign.getBoundingClientRect().top;
+            return Math.abs(top - rows.at(at === "last" ? 0 : -1)!.top) > 8 ? said[i] : "";
+          };
           return {
             text: el.textContent!,
             chip: el.classList.contains(chip),
+            display: getComputedStyle(el).display,
+            apart: apart(el.previousSibling, "last") + apart(el.nextSibling, "first"),
             inTable: el.closest("td") !== null,
-            lines: new Set([...words.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top))).size,
+            lines: new Set(rows.map((r) => Math.round(r.top))).size,
             past: Math.max(...[...el.getClientRects()].map((r) => r.right)) - right,
           };
         });
       }, CODE_REF_CLASS);
-      expect(codes).toHaveLength(68);
+      expect(codes).toHaveLength(72);
       for (const c of codes) {
         const at = `${c.text} at ${width}`;
         const long = c.text.length > 100;
         if (!c.inTable) expect(c.past, at).toBeLessThanOrEqual(0.5);
         // Plain code in a table breaks after a hyphen, as it always has.
-        if (!long || (c.inTable && c.chip)) expect(c.lines, at).toBe(1);
-        else if (!c.inTable) expect(c.lines, at).toBeGreaterThan(1);
+        if (c.text.length < 20 || (c.inTable && c.chip)) expect(c.lines, at).toBe(1);
+        else if (long && !c.inTable) expect(c.lines, at).toBeGreaterThan(1);
+        expect(c.apart, `next to ${at}`).toBe("");
+        // A box of its own would not carry the line through struck or linked text.
+        if (c.chip) expect(c.display, at).toBe("inline");
       }
       expectClean(seen);
     }
