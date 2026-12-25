@@ -36,7 +36,7 @@ import { formatWebHtml } from "../../web/web-format.ts";
 import { answerListAt, questionPackage, readQuestionTable, type CellText } from "../../format/question-table.ts";
 import { questionTableViewHtml } from "../../format/question-table-view.ts";
 import { DEFAULT_QUESTION_LANGUAGE, type QuestionLanguage } from "../../format/question-labels.ts";
-import { packageNeeds, readVisit } from "../../format/question-visit.ts";
+import { packageNeeds, readVisits } from "../../format/question-visit.ts";
 import { WIKILINK_WITH_LABEL_RE, wikiLinkText } from "../../wiki/decision-text.ts";
 import { writtenCards } from "../../wiki/writing-checks.ts";
 import { parseQuestionChoices, splitQuestionLine } from "../../format/question-choices.ts";
@@ -109,20 +109,20 @@ export function renderInboxBody(body: string, choices: readonly string[]): Pick<
 interface CardTables {
   /** The package's row names; null on a card with no package. */
   rows: string[] | null;
-  /** A row of the package needs another one. */
-  needs: boolean;
-  /** The first reason why its visit is not drawn, "" when it is, null with no visit. */
-  visit: string | null;
+  /** The first mistake in what its rows need, "" with none, null when no row names another. */
+  needs: string | null;
+  /** Per table that is a visit, the first reason why it is not drawn, "" when it is. */
+  visits: string[];
 }
 
 function cardTablesOf(children: readonly Block[], choices: readonly string[], text: CellText): CardTables {
   const read = readQuestionTable(children, choices, text);
   const isPackage = read?.kind === "package";
-  const visit = readVisit(children, choices, read, text);
+  const { needs, faults } = packageNeeds(read, text);
   return {
     rows: isPackage ? questionPackage(read, null, text).rows.map((r) => r.name) : null,
-    needs: isPackage && packageNeeds(read, text) !== null,
-    visit: visit && (visit.faults[0]?.en ?? ""),
+    needs: faults[0]?.en ?? (needs && ""),
+    visits: readVisits(children, choices, read, text).map((v) => v.faults[0]?.en ?? ""),
   };
 }
 
@@ -140,7 +140,7 @@ function tablesByCard(content: string): Map<string, CardTables> {
  * and when `drawBody` does not read as the same tables: it has folds laid open.
  */
 function inboxPictureHtml(drawBody: string, choices: readonly string[], tables: CardTables, toList: boolean, language: QuestionLanguage): string | null {
-  if (tables.visit === null && !tables.needs) return null;
+  if (tables.visits.length === 0 && tables.needs === null) return null;
   const text = splitQuestionLine(drawBody).rest.replace(WIKILINK_WITH_LABEL_RE, (_w, t: string, l?: string) => wikiLinkText(t, l));
   let html: string | null = null;
   formatWebHtml(`<Question choices="${choices.join("|")}">\n\n${text}\n\n</Question>`, {

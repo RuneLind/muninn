@@ -73,6 +73,13 @@ export function visitHtml(visit: QuestionVisit, pkg: QuestionPackage, ticked: re
 
 /** Under a visit's table that has no picture: the first reason, in one sentence. */
 export function visitWhyHtml(faults: readonly VisitFault[], language: QuestionLanguage): string {
-  const why = faults[0]![language];
-  return `<p class="q-note qv-why" ${READER_ONLY_ATTR}="">${escapeHtml(`${questionLabels(language).visit.notDrawn} ${why}.`)}</p>`;
+  return whyHtml(`${questionLabels(language).visit.notDrawn} ${faults[0]![language]}.`);
 }
+
+/** Under a package in a card with no visit: the first mistake in its `Needs`. */
+export function needsWhyHtml(faults: readonly VisitFault[], language: QuestionLanguage): string {
+  const why = faults[0]![language];
+  return whyHtml(`${why[0]!.toUpperCase()}${why.slice(1)}.`);
+}
+
+const whyHtml = (sentence: string): string => `<p class="q-note qv-why" ${READER_ONLY_ATTR}="">${escapeHtml(sentence)}</p>`;

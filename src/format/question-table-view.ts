@@ -26,8 +26,8 @@ import { parseRecommendation, questionBodyText } from "./question.ts";
 import { questionLabels, type QuestionLanguage } from "./question-labels.ts";
 import { NO_ANSWER, packageNeedsHtml, packageSumHtml, packageView } from "./question-package.ts";
 import { answerLabels, isTick, plain, questionPackage, readQuestionTable, type CellText, type QuestionTable } from "./question-table.ts";
-import { packageNeeds, readVisit, type QuestionVisit } from "./question-visit.ts";
-import { visitHtml, visitWhyHtml, withVisit } from "./question-visit-view.ts";
+import { packageNeeds, readVisits, type QuestionVisit } from "./question-visit.ts";
+import { needsWhyHtml, visitHtml, visitWhyHtml, withVisit } from "./question-visit-view.ts";
 import { READER_ONLY_ATTR } from "./reader-lens.ts";
 
 /** The chrome a peek drops (`PEEK_QUESTION_TABLE_CHROME` in wiki-ref-links.ts,
@@ -64,15 +64,16 @@ export const PACKAGE_ATTR = "data-qp";
 export function questionTableViewHtml(input: QuestionTableViewInput): string | null {
   const { text, children } = input;
   const read = readQuestionTable(children, input.choices, text);
-  const found = readVisit(children, input.choices, read, text);
-  /** Blocks as the card renders them, the reason under a visit's table that is not drawn. */
+  const visits = readVisits(children, input.choices, read, text);
+  const drawn = visits.find((v) => v.visit) ?? null;
+  /** Blocks as the card renders them, the reason under each visit's table that is not drawn. */
   const around = (from: number, to = input.until ?? children.length): string[] => {
-    const at = found?.visit ? -1 : (found?.at ?? -1);
-    if (at >= from && at < to) return [...around(from, at), input.blocks([children[at]!]), visitWhyHtml(found!.faults, input.language), ...around(at + 1, to)];
-    const blocks = children.slice(from, to).filter((_, i) => from + i !== found?.at);
+    const why = visits.find((v) => !v.visit && v.at >= from && v.at < to);
+    if (why) return [...around(from, why.at), input.blocks([why.table]), visitWhyHtml(why.faults, input.language), ...around(why.at + 1, to)];
+    const blocks = children.slice(from, to).filter((_, i) => from + i !== drawn?.at);
     return blocks.length > 0 ? [input.blocks(blocks)] : [];
   };
-  if (!read || (input.onlyPackage && read.kind !== "package")) return found ? around(0).join("\n") : null;
+  if (!read || (input.onlyPackage && read.kind !== "package")) return visits.length > 0 ? around(0).join("\n") : null;
   const labels = questionLabels(input.language);
   const isPackage = read.kind === "package";
   const L = isPackage ? { ...labels.compare, ...labels.package, boxes: labels.package.picture } : labels.compare;
@@ -83,11 +84,13 @@ export function questionTableViewHtml(input: QuestionTableViewInput): string | n
     `<div class="vc-head qt-head" ${RO}><span class="vc-caption">${escapeHtml(L.title)}</span>` +
     `<span class="vc-ctl"><span class="vc-group vc-modes" role="group" aria-label="${escapeHtml(L.view)}">` +
     `${button("chart", L.boxes, true)}${button("table", L.table, false)}</span></span></div>` +
-    (isPackage ? packagePlotHtml(read, found?.visit ?? null, input) : `<div class="vc-plot qt-plot" ${RO} data-vc-plot="compare">${boxesHtml(read, input, text)}${hintHtml(L.hint)}`) +
+    (isPackage ? packagePlotHtml(read, drawn?.visit ?? null, input) : `<div class="vc-plot qt-plot" ${RO} data-vc-plot="compare">${boxesHtml(read, input, text)}${hintHtml(L.hint)}`) +
     `</div>` +
-    `<div class="vc-table tablewrap">${input.blocks(found?.visit ? [read.table, found.table] : [read.table])}</div>` +
+    `<div class="vc-table tablewrap">${input.blocks(drawn ? [read.table, drawn.table] : [read.table])}</div>` +
     `</section>`;
-  return [...around(0, read.at), picture, ...around(read.at + 1)].join("\n");
+  const { faults } = packageNeeds(read, text);
+  const needsWhy = visits.length === 0 && faults.length > 0 ? [needsWhyHtml(faults, input.language)] : [];
+  return [...around(0, read.at), picture, ...needsWhy, ...around(read.at + 1)].join("\n");
 }
 
 const hintHtml = (hint: string): string => `<p class="qt-hint" hidden>${escapeHtml(hint)}</p>`;
@@ -100,7 +103,7 @@ const recommendedChoice = (input: QuestionTableViewInput): string | null => {
 /** The picture's opening tag and all that is in it. */
 function packagePlotHtml(read: QuestionTable, visit: QuestionVisit | null, input: QuestionTableViewInput): string {
   const { text } = input;
-  const needs = packageNeeds(read, text);
+  const { needs } = packageNeeds(read, text);
   const plainPkg = { ...questionPackage(read, recommendedChoice(input), text), ...(needs ? { needs } : {}) };
   const pkg = visit ? withVisit(plainPkg, visit) : plainPkg;
   const L = questionLabels(input.language);

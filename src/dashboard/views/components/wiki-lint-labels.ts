@@ -44,7 +44,7 @@ export const LINT_LABELS: Record<LintCheck, string> = {
   "steps-focus": "<Steps> steps naming a focus id the diagram does not define",
   "system-map": "<SystemMap> edge tables the map cannot read: no From/To, an unknown status, a wrong row with no evidence",
   story: "<Story> tables the reader cannot draw: a path with an unknown step, too many steps or cases, a name too long",
-  "question-visit": "Visits in <Question> cards the reader shows as a table: a step naming no row, a count that is wrong, a need that is no row",
+  "question-visit": "Visits in <Question> cards the reader shows as a table (a step naming no row, a wrong count or total, a second visit), and needs that are no row",
   "system-map-drift": "<SystemMap> rows that disagree with the repos pages' links, and names that resolve to no page",
   "same-work-no-link": "Same work, no link between the pages",
   "series-unnamed": "Linked pages that declare no series:",

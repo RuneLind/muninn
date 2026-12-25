@@ -85,6 +85,9 @@ const UNSPLIT = card("O3").replace("\n\n**Recommendation: A.**", PROSE);
 const NEEDS_ONLY = card("O4").replace(visit(), "It opens at seven.");
 /** A link in a step. */
 const LINKED = card("O6").replace("| Rings, and hopes", "| [Rings](https://example.com/bell), and hopes");
+/** No visit, and a wrong name beside a right one under Needs; and a second visit. */
+const WRONG_NEED = card("O7").replace(visit(), "It opens at seven.").replace("| 1, 4 |", "| 1, 4, 9 |");
+const SECOND = card("O8").replace(visit(), `${visit()}\n\nThe day before:\n\n${visit()}`);
 /** Long, unsplit and with no picture: it keeps its box. */
 const LONG = `<Question id="O5" choices="A|B">\n\n**Which bread goes on the shelf by the door?**\n\n${"The shelf holds twelve loaves and it is empty before nine.\n\n".repeat(12)}- **A — Rye:** it keeps.\n- **B — White:** it sells.${PROSE}\n\n</Question>\n`;
 
@@ -98,7 +101,7 @@ test.beforeAll(async ({}, info) => {
   sql = postgres(TEST_DB, { max: 2, onnotice: () => {} });
   await deleteRows();
   base = await mkdtemp(path.join(tmpdir(), "muninn-e2e-package-visit-"));
-  for (const [name, text] of [[WIKI, page(card("O1"), BROKEN, UNSPLIT, NEEDS_ONLY, LONG, LINKED)], [WIKI_RO, page(card("O1"))], [WIKI_NO, PAGE_NO]] as const) {
+  for (const [name, text] of [[WIKI, page(card("O1"), BROKEN, UNSPLIT, NEEDS_ONLY, LONG, LINKED, WRONG_NEED, SECOND)], [WIKI_RO, page(card("O1"))], [WIKI_NO, PAGE_NO]] as const) {
     const root = path.join(base, name);
     await mkdir(path.join(root, "plans"), { recursive: true });
     await writeFile(path.join(root, REL), text, "utf8");
@@ -478,6 +481,24 @@ test("on the board a line and the pointer say what can be pressed: the box, an a
   await c.locator('[data-wi-act="answer"]').click();
   await expect(c.locator(".qt-hint")).toBeHidden();
   await expect(tick(c, 1)).toHaveCSS("cursor", "default");
+});
+
+test("a wrong need and a second visit are said on the page and on the board, and the rest still works", async ({ page }) => {
+  await open(page);
+  for (const at of [(id: string) => Promise.resolve(cardOf(page, id)), (id: string) => openBoard(page, WIKI, id, ".qv-why")]) {
+    const need = await at("O7");
+    await expect(need.locator(".qv-why")).toHaveText("The row «5 Van» needs «9», which is no row of the package.");
+    await tick(need, 4).click();
+    await expect(need.locator(".qp-needs p")).toHaveText(["«5 Van» needs «4 Bigger oven», which is not ticked. Tick it too"]);
+    const second = await at("O8");
+    await expect(second.locator(".qv")).toBeVisible();
+    await expect(second.locator(".qv-why")).toHaveText("Shown as a table and not as a picture: a card has one visit, and there is one above this.");
+    await expect(async () => {
+      const [table, why] = [(await second.locator("table:visible").last().boundingBox())!, (await second.locator(".qv-why").boundingBox())!];
+      expect(why.y - (table.y + table.height), "the sentence is right under the second table").toBeLessThan(24);
+      expect(table.height, "and the table is seen").toBeGreaterThan(200);
+    }).toPass({ timeout: 5_000 });
+  }
 });
 
 for (const scheme of ["light", "dark"] as const) {

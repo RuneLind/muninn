@@ -58,6 +58,32 @@ describe("lint check 35 (question-visit)", () => {
     const both = change(16, "| 2 |", "| 2 | x |").map((l, i) => (i === 14 ? `${l} x |` : l));
     expect(lint(both).map(([line]) => line)).toEqual([15, 16]);
   });
+  test("the total under «Moments changed», on its own line", () => {
+    expect(lint(change(11, "| 2 |", "| 9 |"))).toEqual([[11, `${LEAD}the total «All» says 9 under «Moments changed», and 2 would be right`]]);
+    expect(lint(change(11, "| 2 |", "| |"))).toEqual([]);
+  });
+  test("a comma too many, once for the cell", () => {
+    expect(lint(change(15, "1 Button", ",1 Button,,"))).toEqual([[15, `${LEAD}the step «Reserves» has a comma too many under «Row»`]]);
+  });
+  test("each visit after the first, on its headings, and none after the answers", () => {
+    const VISIT = PAGE.slice(12, 17);
+    expect(lint([...PAGE.slice(0, 17), ...VISIT, ...VISIT, ...PAGE.slice(17)])).toEqual([18, 23].map((line) => [line, `${LEAD}a card has one visit, and there is one above this`]));
+    expect(lint([...PAGE.slice(0, 20), ...VISIT, ...PAGE.slice(20)])).toEqual([]);
+  });
+  test("a wrong need with no visit: each on its line, and none when no cell names a row", () => {
+    const only = (needs: string[]) => {
+      const rows = needs.map((n, i) => `| ${i + 1} Part | $2 | 1 | ${n} | | ✓ |`);
+      return lint([...PAGE.slice(0, 8), ...rows, `| **All** | $${2 * needs.length} | 7 | | | |`, "", ...PAGE.slice(17)]);
+    };
+    const lead = '<Question id="O1"> has a mistake in what its rows need: ';
+    expect(only(["2", "9, x", "3", "1,"])).toEqual([
+      [10, `${lead}the row «2 Part» needs «9», which is no row of the package`],
+      [10, `${lead}the row «2 Part» needs «x», which is no row of the package`],
+      [11, `${lead}the row «3 Part» needs itself`],
+      [12, `${lead}the row «4 Part» has a comma too many under «Needs»`],
+    ]);
+    for (const quiet of [["2", ""], ["9", "a ladder,"], ["", ""]]) expect(only(quiet)).toEqual([]);
+  });
   test("a long cell under Needs is quick, with one finding for each name", () => {
     const start = performance.now();
     expect(lint(change(10, "| 1 | 1 |", `| 1 | ${Array(3001).fill("x").join(", ")} |`))).toHaveLength(3001);

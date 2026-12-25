@@ -154,6 +154,9 @@ describe("a table with no picture says why", () => {
   const NOT = "Shown as a table and not as a picture: ";
   const step = (i: number, from: string, to: string) => VISIT(STEPS.map((s, k) => (k === i ? s.replace(from, to) : s)));
   const row = (i: number, from: string, to: string) => PACK(ROWS.map((s, k) => (k === i ? s.replace(from, to) : s)));
+  // Two rows change the first step: three steps change, and the rows added up are four.
+  const SHARED = (total: string) => PACK([ROWS[0]!, ROWS[1]!.replace("| 2 | 1 |", "| 3 | |"), ROWS[2]!]).replace("| $9 | 3 |", `| $9 | ${total} |`);
+  const SHARED_VISIT = step(0, "| 1 |", "| 1, 2 |");
   const CASES: [string, string, string][] = [
     ["a name that is no row", card(PACK(), step(0, "| 1 |", "| 7 |"), LIST), "the step «Reserves a book» names «7», which is no row of the package"],
     ["the total is no row", card(PACK(), step(0, "| 1 |", "| All |"), LIST), "the step «Reserves a book» names «All», which is no row of the package"],
@@ -164,6 +167,11 @@ describe("a table with no picture says why", () => {
     ["a row, and no new text", card(PACK(), step(0, "Presses a button", ""), LIST), "the step «Reserves a book» has a row under «Row», and no new text under «With it»"],
     ["new text, and no row", card(PACK(), step(2, "| — | |", "| Finds it lit | |"), LIST), "the step «Finds the book» has new text under «With it», and no row under «Row» that changes it"],
     ["new text, and a dash for the row", card(PACK(), step(2, "| — | |", "| Finds it lit | — |"), LIST), "the step «Finds the book» has new text under «With it», and no row under «Row» that changes it"],
+    ["a comma too many under Row", card(PACK(), step(0, "| 1 |", "| 1, |"), LIST), "the step «Reserves a book» has a comma too many under «Row»"],
+    ["a comma too many under Needs", card(row(1, "| 2 | 1 |", "| 2 | 1,, |"), VISIT(), LIST), "the row «2 Message, by post» has a comma too many under «Needs»"],
+    ["a wrong total", card(PACK().replace("| $9 | 3 |", "| $9 | 9 |"), VISIT(), LIST), "the total «All» says 9 under «Moments changed», and 3 would be right"],
+    ["a total that is no number", card(PACK().replace("| $9 | 3 |", "| $9 | many |"), VISIT(), LIST), "the total «All» says many under «Moments changed», and 3 would be right"],
+    ["a wrong total, when two rows share a step", card(SHARED("9"), SHARED_VISIT, LIST), "the total «All» says 9 under «Moments changed», and right would be 3, the steps that change, or 4, the rows added up"],
     ["one step", card(PACK(), VISIT(STEPS.slice(0, 1)), LIST), "it has fewer than two steps"],
     ["31 steps", card(PACK(), VISIT(Array(31).fill(STEPS[2]!)), LIST), "it has 31 steps, and 30 is the most"],
     ["no who", card(PACK(), step(2, "The librarian", ""), LIST), "the step «Finds the book» does not say who does it"],
@@ -194,6 +202,27 @@ describe("a table with no picture says why", () => {
     expect(said(2, "| — | |", "| Finds it lit | |")).toBe("steget «Finds the book» har ny tekst under «Med det», og ingen rad under «Rad» som endrer det.");
     expect(said(2, "| — | |", "| — | | x |")).toBe("steget «Finds the book» har flere celler enn det er overskrifter.");
   });
+  test("in Norwegian: the total, and a comma too many", () => {
+    const said = (...parts: string[]) => why(card(...parts, LIST), "no")!.replace("Vist som tabell og ikke som tegning: ", "");
+    expect(said(PACK().replace("| $9 | 3 |", "| $9 | 9 |"), VISIT())).toBe("summen «All» sier 9 under «Moments changed», og 3 ville vært riktig.");
+    expect(said(SHARED("9"), SHARED_VISIT)).toBe("summen «All» sier 9 under «Moments changed», og riktig ville vært 3, stegene som endres, eller 4, radene lagt sammen.");
+    expect(said(PACK(), step(0, "| 1 |", "| 1, |"))).toBe("steget «Reserves a book» har et komma for mye under «Row».");
+    expect(said(row(1, "| 2 | 1 |", "| 2 | 1, |"), VISIT())).toBe("raden «2 Message, by post» har et komma for mye under «Needs».");
+  });
+  test("a total may be the steps that change, the rows added up, or nothing", () => {
+    for (const total of ["3", "4", "**4**", "", "—"]) expect([total, doc(render(card(SHARED(total), SHARED_VISIT, LIST))).querySelectorAll(".qv").length]).toEqual([total, 1]);
+  });
+  test("a visit after the first says so under its own table, and the first is read as before", () => {
+    const second = `${NOT}a card has one visit, and there is one above this.`;
+    const other = VISIT(STEPS.slice(0, 2));
+    const both = doc(render(card(PACK(), VISIT(), other, "Between.", other, LIST)));
+    expect([both.querySelectorAll(".qv").length, ...texts(both, ".qv-why")]).toEqual([1, second, second]);
+    for (const p of both.querySelectorAll(".qv-why")) expect(p.previousElementSibling!.textContent).toContain("Hears that it is ready");
+    expect(both.querySelectorAll("table")).toHaveLength(4);
+    const broken = doc(render(card(PACK(), step(0, "| 1 |", "| 7 |"), VISIT(), LIST)));
+    expect([broken.querySelectorAll(".qv").length, ...texts(broken, ".qv-why")]).toEqual([0, `${NOT}the step «Reserves a book» names «7», which is no row of the package.`, second]);
+    expect(texts(doc(render(card(PACK(), VISIT(), other, LIST), "no")), ".qv-why")).toEqual(["Vist som tabell og ikke som tegning: et kort har ett besøk, og det står ett over dette."]);
+  });
   test("a step with no row and the same text in both columns is drawn", () => {
     expect(doc(render(card(PACK(), step(2, "| — | |", "| **Walks** to the shelf | |"), LIST))).querySelectorAll(".qv-step")).toHaveLength(4);
   });
@@ -212,6 +241,21 @@ describe("what is left as it was", () => {
   test("a column Needs that holds words is only text, and with rows it works without a visit", () => {
     expect(doc(render(card(PACK([ROWS[0]!, ROWS[1]!.replace("| 2 | 1 |", "| 2 | a ladder |"), ROWS[2]!]), LIST))).querySelector(".qp-needs")).toBeNull();
     expect(doc(render(card(PACK(), LIST))).querySelector(".qp-needs")).not.toBeNull();
+  });
+  test("without a visit: a wrong need beside a right one is said under the package, and the right one works", () => {
+    const needs = (a: string, b: string, c: string) => PACK([ROWS[0]!.replace("| 1 | |", `| 1 | ${a} |`), ROWS[1]!.replace("| 2 | 1 |", `| 2 | ${b} |`), ROWS[2]!.replace("| 0 | |", `| 0 | ${c} |`)]);
+    const read = (table: string, language?: "no") => {
+      const d = doc(render(card(table, LIST), language));
+      return [readPackage(d.querySelector("section.qp")!)!.needs ?? null, texts(d, ".qp + .qv-why"), d.querySelectorAll(".qv-why").length];
+    };
+    expect(read(needs("", "1", "9"))).toEqual([[[], [0], []], ["The row «3 Lamp» needs «9», which is no row of the package."], 1]);
+    expect(read(needs("", "1, 9", ""), "no")).toEqual([[[], [0], []], ["Raden «2 Message, by post» trenger «9», som ikke er en rad i pakken."], 1]);
+    expect(read(needs("", "1,", ""))).toEqual([[[], [0], []], ["The row «2 Message, by post» has a comma too many under «Needs»."], 1]);
+    expect(read(needs("", "1, 2", ""))).toEqual([[[], [0], []], ["The row «2 Message, by post» needs itself."], 1]);
+    expect(read(needs("", "2", ""))).toEqual([null, ["The row «2 Message, by post» needs itself."], 1]);
+    // No cell names a row: words, and a number that is none.
+    expect(read(needs("", "a ladder, a rope,", "9"))).toEqual([null, [], 0]);
+    expect(read(needs("", "1", "2"))).toEqual([[[], [0], [1]], [], 0]);
   });
   test("the visit adds nothing to the card's other parts", () => {
     const body = (md: string) => {

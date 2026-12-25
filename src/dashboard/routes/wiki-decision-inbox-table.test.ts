@@ -113,6 +113,21 @@ describe("a package's picture on the board", () => {
     }
   });
 
+  test("a wrong need and a second visit: the board says what the page says", async () => {
+    const second = "Shown as a table and not as a picture: a card has one visit, and there is one above this.";
+    const c = await serve({
+      wrongNeed: [pkg(["", "1, 9"]), LIST, REC],
+      needsItself: [pkg(["", "2"]), LIST, REC],
+      second: [pkg(), visit(), visit(), LIST, REC],
+    });
+    const read = Object.entries(c).map(([id, card]) => [id, why(shown(card)), count(shown(card), /<section /g), count(shown(card), /class="qv"/g), card.pictureLanguage]);
+    expect(read.sort()).toEqual([
+      ["needsItself", "The row «2 Barrow» needs itself.", 1, 0, "en"],
+      ["second", second, 1, 1, "en"],
+      ["wrongNeed", "The row «2 Barrow» needs «9», which is no row of the package.", 1, 0, "en"],
+    ]);
+  });
+
   test("every other kind of card is served as it was, byte for byte", async () => {
     const kinds: Record<string, string[]> = {
       yesNo: ["Do it?"],

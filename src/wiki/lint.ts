@@ -184,8 +184,8 @@
  *                      `<Story>` as its two tables and not as a drawing
  *                      (warning). Rules: `lint-story.ts`.
  * 35. question-visit — the same for the visit in a `<Question>` card: why the
- *                      reader shows its steps as a table (warning). Rules:
- *                      `lint-visit.ts`.
+ *                      reader shows its steps as a table, and wrong names under
+ *                      `Needs` (warning). Rules: `lint-visit.ts`.
  *
  * The store's index builder silently drops unresolved link targets
  * (`store.ts:389-399`), so broken-link recomputes resolution here from the raw
