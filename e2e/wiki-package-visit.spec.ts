@@ -540,6 +540,14 @@ test("a lane's name is broken inside a word only when the word is wider than the
       return all.map((e) => e.getBoundingClientRect().width);
     });
     expect(Math.min(...widths), where).toBeGreaterThanOrEqual(72);
+    // With room left over, short names take that and no more, and a name of many words stands on one line.
+    await c.locator(".qv-strip").evaluate((s) => { (s as HTMLElement).style.width = "3000px"; });
+    const short = await c.locator(".qv-who").evaluateAll((all) => {
+      all.forEach((e, i) => (e.textContent = ["You", "Bot", "Me"][i]!));
+      return all.map((e) => e.getBoundingClientRect().width);
+    });
+    expect(Math.max(...short), where).toBeCloseTo(72, 1);
+    expect((await drawn("One of us on duty")).lines, where).toBe(1);
   }
 });
 
