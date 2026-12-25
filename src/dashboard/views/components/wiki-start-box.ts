@@ -129,11 +129,12 @@ function buildBox(box: WikiStartBox, deps: StartBoxDeps, typed: string): HTMLEle
     else ask(box.bot);
   });
   el.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape" || (hits.hidden && !notice.textContent)) return;
-    e.preventDefault();
-    e.stopPropagation();
+    if (e.key !== "Escape") return;
     clearTimeout(wait);
     turn++;
+    if (hits.hidden && !notice.textContent) return;
+    e.preventDefault();
+    e.stopPropagation();
     clear();
     input.focus();
   });

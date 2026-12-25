@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { configure, reset, type LogRecord } from "@logtape/logtape";
 import { Hono } from "hono";
 import type { AuthRole } from "../../auth/role.ts";
 import type { Config } from "../../config.ts";
@@ -45,6 +46,7 @@ beforeEach(async () => {
   __resetWikiCacheForTest();
 });
 afterEach(async () => {
+  await reset();
   await __resetStartSearchForTest();
   KEYS.forEach((k, i) => (before[i] === undefined ? delete process.env[k] : (process.env[k] = before[i])));
   __setReadonlyWikiRootsForTest();
@@ -115,6 +117,82 @@ describe("the search route", () => {
 
   test("only JSON is taken: a page of another site cannot send it without asking first", async () => {
     expect((await post(appAs(), { wiki: "library", q: "fee" }, "text/plain")).status).toBe(415);
+  });
+});
+
+describe("a setting that is wrong", () => {
+  /** The warnings about a start block from here on. */
+  const warnings = async () => {
+    const lines: string[] = [];
+    await configure({
+      sinks: { capture: (r: LogRecord) => void (r.level === "warning" && r.message.join("").includes("startPage") && lines.push(r.message.join(""))) },
+      loggers: [{ category: ["muninn"], sinks: ["capture"], lowestLevel: "debug" }, { category: ["logtape", "meta"], sinks: [], lowestLevel: "error" }],
+      reset: true,
+    });
+    return lines;
+  };
+  const open = (app: Hono, wiki: string) => app.request(`/wiki?wiki=${wiki}`);
+
+  test("a folder the wiki has no page in: the search says it does not work, and the log says why, once", async () => {
+    // The folder is there on the disk, with nothing the wiki shows.
+    await mkdir(path.join(base, "library", "concept"));
+    await writeFile(path.join(base, "library", "concept", "plan.txt"), "late fee");
+    await setBot("ola", { ...START, folders: ["concept"] });
+    const lines = await warnings();
+    const app = appAs();
+    expect(await ready(app, "late fee")).toMatchObject({ status: 503, body: { code: "search_unavailable" } });
+    expect(lines).toHaveLength(1);
+    await open(app, "library");
+    // The wiki's pages read again: still told of once.
+    __resetWikiCacheForTest();
+    await ready(app, "reservation");
+    expect(lines).toEqual(['Bot "ola" config.json "startPage.folders": wiki "library" has no page in "concept", so the search finds nothing there']);
+
+    // Put right: getting ready, which the box waits for, and then the pages.
+    await setBot("ola", { ...START, folders: ["concepts"] });
+    expect((await post(app, { wiki: "library", q: "late fee" })).body).toEqual({ state: "building" });
+    expect((await ready(app, "late fee")).body.pages![0]!.relPath).toBe("concepts/Late fee.md");
+  });
+
+  test("one wrong folder of two is told of when the first page opens, and the rest is searched", async () => {
+    await setBot("ola", { ...START, folders: ["concepts", "entitys"] });
+    const lines = await warnings();
+    const app = appAs();
+    await open(app, "library");
+    for (let i = 0; i < 400 && lines.length === 0; i++) await Bun.sleep(5);
+    expect(lines).toEqual([expect.stringContaining('"startPage.folders": wiki "library" has no page in "entitys"')]);
+    expect((await ready(app, "late fee")).body.pages![0]!.relPath).toBe("concepts/Late fee.md");
+    expect(lines).toHaveLength(1);
+  });
+
+  test.each([["libary", "nais", "library"], ["workshop", "nais", "library"], ["libary", "default", "harbour"]] as const)(
+    "wiki «%s» is not served on %s: no box, and the log says so once",
+    async (wiki, profile, opened) => {
+      // Registered but not read-only, so the pod does not serve it.
+      process.env.WIKI_EXTRA += `,workshop=${base}/bots`;
+      __resetWikiRegistryForTest();
+      await setBot("ola", { ...START, wiki });
+      const lines = await warnings();
+      const app = appAs(null, { profile });
+      for (let i = 0; i < 2; i++) await open(app, opened);
+      expect(lines).toEqual([`Bot "ola" config.json "startPage.wiki": no wiki "${wiki}" is served here, so the box shows nowhere`]);
+    },
+  );
+
+  test("`/` alone tells of a wiki that is not served", async () => {
+    await setBot("ola", { ...START, wiki: "libary" });
+    const lines = await warnings();
+    await appAs("user").request("/");
+    expect(lines).toHaveLength(1);
+  });
+
+  test("a right block gives no warning, also with the wiki's name in other letters", async () => {
+    await setBot("ola", { ...START, wiki: "Library" });
+    const lines = await warnings();
+    const app = appAs();
+    await open(app, "library");
+    expect((await ready(app, "late fee")).status).toBe(200);
+    expect(lines).toEqual([]);
   });
 });
 

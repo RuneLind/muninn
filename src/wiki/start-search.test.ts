@@ -63,6 +63,53 @@ describe("the search", () => {
     expect(markWords("<b>amp</b> & amp", ["amp"])).toBe("&lt;b&gt;<mark>amp</mark>&lt;/b&gt; &amp; <mark>amp</mark>");
   });
 
+  // Said by the old patterns and by the walk alike: what a half-written link becomes.
+  test.each([
+    ["see [[Late fee]] and [[Late fee#Amounts|the amounts]]", "see Late fee and the amounts"],
+    ["see ![[Map|the map]] and [[Late fee#Amounts]]", "see the map and Amounts"],
+    ["one [[open [[Fee|the fee]] end", "one the fee end"],
+    ["one [[|x]] and [[x|]] and [[]] and [[a]b]] end", "one |x and x| and [[]] and [[a]b]] end"],
+    ["[[[Fee|fee]]] here", "fee] here"],
+    ["a [desk](https://x.example/a_(b)) and [door](x(y)z) end", "a desk and door end"],
+    ["a [desk](x and [door](y) end", "a [desk](x and door end"],
+    ["a [desk](x(y) and [door](z) end", "a [desk](x(y) and door end"],
+    ["a [desk](x(y and [door](z(w) end", "a [desk](x(y and [door](z(w) end"],
+    ["a [] [b] (c) [d]() end", "a [] [b] (c) d end"],
+    ["1 < 2 <b>bold</b> <i 3 > 2 <u end", "1 < 2 bold 2 <u end"],
+  ])("a link or tag, whole or half: %s", async (md, shown) => {
+    const ix = await buildStartIndex([pageOf("concepts/A.md", `# A\n\nZebra ${md}\n`)]);
+    const text = ix.search("zebra")[0]!.html.replace(/<\/?mark>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
+    expect(text).toBe(`Zebra ${shown}`);
+  });
+
+  const HUNDRED_KB = 100_000;
+  const filled = (unit: string) => unit.repeat(Math.floor(HUNDRED_KB / Buffer.byteLength(unit)));
+  const START = "<!-- factcheck:start -->";
+  const END = "<!-- factcheck:end -->";
+  test.each([
+    ["[", filled("[")],
+    ["[[", filled("[[")],
+    ["[ with one ] at the end", `${filled("[")}]`],
+    ["[[a ", filled("[[a ")],
+    ["[[a|", filled("[[a|")],
+    ["![[a", filled("![[a")],
+    ["<a ", filled("<a ")],
+    ["[x](", filled("[x](")],
+    ["[](()", filled("[](()")],
+    ["[[a in a table row", `| h |\n|---|\n|${filled("[[a")}|`],
+    ["[[a|b in a table row", `| h |\n|---|\n|${filled("[[a|b ")}|`],
+    ["a heading of spaces with a line separator", `# ${" ".repeat(HUNDRED_KB)}x\u2028`],
+    ["marks over and under one letter", `a${filled("\u0301\u0323")}`],
+    ["fact-check blocks", filled(`${START}\n${END}\n`)],
+    ["fact-check blocks and code fences", filled(`${START}\n\`\`\`\n${END}\n`)],
+    ["fact-check blocks and empty lines", filled(`${START}\n${END}\n\n\n\n\n\n\n\n\n`)],
+  ])("a page of 100 KB does not hold the server: %s", async (_, raw) => {
+    const held: number[] = [];
+    // The shorter of two: a pause of the machine is not the code's.
+    for (let i = 0; i < 2; i++) held.push((await buildStartIndex([pageOf("concepts/Odd.md", raw)])).longestStepMs);
+    expect(Math.min(...held)).toBeLessThan(200);
+  }, 60_000);
+
   test("the build pauses when it has worked for a while", async () => {
     let now = 0;
     const clock = spyOn(performance, "now").mockImplementation(() => (now += 25));

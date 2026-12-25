@@ -9,6 +9,7 @@
  * {@link StartPage}, and `start-search-service.ts` keeps one index per wiki.
  */
 import { stripSentinelLines } from "./decision-text.ts";
+import { FACTCHECK_SENTINEL_START } from "./factcheck-context.ts";
 
 /** One page, its text read only when the build reaches it. */
 export interface StartPage {
@@ -63,6 +64,9 @@ const SMALL_IN_QUESTION = new Set(
     ENGLISH_SMALL).split(" "),
 );
 
+/** `normalize("NFC")` puts a run of marks on one letter in order, in quadratic time: only the first 30 are kept. */
+const nfc = (text: string) => text.replace(/(\p{M}{30})\p{M}+/gu, "$1").normalize("NFC");
+
 /** The words of a question or a text that carry its meaning: words, codes («A12») and numbers. */
 export function contentWords(text: string): string[] {
   const all = text.toLowerCase().normalize("NFC").match(/\p{L}+\d*|\d+/gu) ?? [];
@@ -99,18 +103,100 @@ function numbersIn(text: string): Set<string> {
 
 // ── Passages ──────────────────────────────────────────────────────────
 
+// A pattern looks through the rest of the text again from every «[» that nothing closes, so a page
+// of them held the server for many seconds. These walk the text once.
+
+/** Where `sign` stands next, or Infinity. For places asked in rising order: the text is read once in all. */
+function nextOf(text: string, sign: string): (from: number) => number {
+  let at = text.indexOf(sign);
+  return (from) => {
+    if (at !== -1 && at < from) at = text.indexOf(sign, from);
+    return at === -1 ? Infinity : at;
+  };
+}
+
+/** Every `[[…]]` replaced by `shown(start, end)`, the places of its signs; null leaves it as written. */
+function wikiLinksOf(text: string, shown: (start: number, end: number) => string | null, embeds = false): string {
+  const opens = nextOf(text, "[[");
+  const closes = nextOf(text, "]");
+  let out = "";
+  let from = 0;
+  for (let i = opens(0); i !== Infinity; ) {
+    const end = closes(i + 2);
+    if (end === Infinity) break;
+    const words = text[end + 1] === "]" ? shown(i, end) : null;
+    if (words === null) {
+      i = opens(i + 1);
+      continue;
+    }
+    out += text.slice(from, embeds && i > from && text[i - 1] === "!" ? i - 1 : i) + words;
+    from = end + 2;
+    i = opens(from);
+  }
+  return out + text.slice(from);
+}
+
+/** `[[page|label]]`, and `![[…]]` with `embeds`, as the label. */
+function labelsOf(text: string, embeds: boolean): string {
+  const bar = nextOf(text, "|");
+  return wikiLinksOf(text, (start, end) => {
+    const label = bar(start + 2) + 1;
+    return label > start + 3 && label < end ? text.slice(label, end) : null;
+  }, embeds);
+}
+
+/** `[[page#heading]]` as what stands last in it. */
+const targetsOf = (text: string) =>
+  wikiLinksOf(text, (start, end) => (end > start + 2 ? (text.slice(start + 2, end).split("#").pop() ?? "") : null));
+
+/** `[text](address)` as its text; the address may hold parentheses, one deep. */
+function linkTextsOf(text: string): string {
+  const opens = nextOf(text, "[");
+  const closes = nextOf(text, "]");
+  const first = { open: nextOf(text, "("), close: nextOf(text, ")") };
+  const later = { open: nextOf(text, "("), close: nextOf(text, ")") };
+  // Once an address has no end, every «)» from there on closes a pair inside it, for a later address
+  // too: that one ends at its first parenthesis or not at all, so `later` never has to go back.
+  const addressEnd = (start: number): number => {
+    let at = first.close(start);
+    if (at < first.open(start)) return at;
+    for (;;) {
+      const inside = at + 1;
+      at = later.close(inside);
+      if (at === Infinity || at < later.open(inside)) return at;
+    }
+  };
+  let out = "";
+  let from = 0;
+  for (let i = opens(0); i !== Infinity; ) {
+    const label = closes(i + 1);
+    if (label === Infinity) break;
+    const end = text[label + 1] === "(" ? addressEnd(label + 2) : Infinity;
+    if (end !== Infinity) {
+      out += text.slice(from, i) + text.slice(i + 1, label);
+      from = end + 1;
+      i = opens(from);
+    } else i = opens(i + 1);
+  }
+  return out + text.slice(from);
+}
+
 /** Markdown as the words a reader sees. */
 function plainText(md: string): string {
-  return md
-    .replace(/<\/?[a-z][^>]*>/gi, "")
-    .replace(/!?\[\[([^\]|]+)\|([^\]]+)\]\]/g, "$2")
-    .replace(/\[\[([^\]]+)\]\]/g, (_, target: string) => target.split("#").pop() ?? "")
-    .replace(/\[([^\]]*)\]\((?:[^()]|\([^)]*\))*\)/g, "$1")
+  // After the last «>» no tag ends, and none is looked for.
+  const tagsEnd = md.lastIndexOf(">") + 1;
+  const untagged = md.slice(0, tagsEnd).replace(/<\/?[a-z][^>]*>/gi, "") + md.slice(tagsEnd);
+  return linkTextsOf(targetsOf(labelsOf(untagged, true)))
     .replace(/[*`]/g, "")
     .replace(/\\([*_|])/g, "$1")
     .replace(/\s+/g, " ")
     .trim();
 }
+
+/** `stripSentinelLines` reads the whole page again for every block. A page the reader wrote has one;
+ *  one with more than this many keeps its marker lines in the search. */
+const FACT_CHECKS_MAX = 5;
+const factCheckBlocks = (raw: string) => raw.split("\n").filter((line) => line.trim() === FACTCHECK_SENTINEL_START).length;
 
 const withoutFrontmatter = (raw: string) => raw.replace(/^---\n[\s\S]*?\n---\n/, "");
 
@@ -142,12 +228,12 @@ function* passagesOf(raw: string): Generator<Passage> {
       continue;
     }
     if (inCode) continue;
-    const heading = /^(#{1,6})\s+(.*)$/.exec(line);
+    const heading = /^(#{1,6})\s+(\S.*)?$/.exec(line);
     if (heading) {
       yield* take();
       const depth = heading[1]!.length;
       path.length = Math.min(path.length, depth - 1);
-      path[depth - 1] = plainText(heading[2]!);
+      path[depth - 1] = plainText(heading[2] ?? "");
       inTable = false;
       continue;
     }
@@ -189,9 +275,7 @@ function* passagesOf(raw: string): Generator<Passage> {
 }
 
 function tableCells(line: string): string[] {
-  return line
-    .replace(/\\\|/g, "\u0000")
-    .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, "$2")
+  return labelsOf(line.replace(/\\\|/g, "\u0000"), false)
     .split("|")
     .slice(1, -1)
     .map((cell) => cell.replace(/\u0000/g, "|").trim());
@@ -306,13 +390,14 @@ export async function buildStartIndex(
     stepStart = performance.now();
     if (text === null) continue;
     // The reader hides these comment lines and no other: any other comment it prints as written.
-    const raw = stripSentinelLines(text.replace(/\r\n/g, "\n").normalize("NFC"));
+    const written = nfc(text.replace(/\r\n/g, "\n"));
+    const raw = factCheckBlocks(written) > FACT_CHECKS_MAX ? written : stripSentinelLines(written);
     const p = kept.length;
     kept.push({
       relPath: page.relPath,
       title: page.title,
       lead: ownCopy(leadOf(raw)),
-      names: page.names.map(contentWords).filter((n) => n.length > 0),
+      names: page.names.map((n) => contentWords(nfc(n))).filter((n) => n.length > 0),
     });
     const wordsHere = new Set<string>();
     for (const passage of passagesOf(raw)) {

@@ -191,6 +191,31 @@ test("Escape clears the results, keeps the text, and drops an answer on its way"
   expect([titles(), input().value, $(".wiki-ask-examples").hidden, reached]).toEqual([[], "late fees", false, false]);
 });
 
+const escape = () => input().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+
+test("Escape before anything shows: the question is not sent", async () => {
+  type("late fee");
+  await sleep(20);
+  escape();
+  await sleep(PAUSE);
+  expect([asked, titles(), input().value]).toEqual([[], [], "late fee"]);
+});
+
+test("Escape while the first answer is on its way: the pages do not show, and the next key asks again", async () => {
+  let answer!: (r: Reply) => void;
+  reply = () => new Promise((r) => (answer = r));
+  type("late fee");
+  await sleep(PAUSE);
+  escape();
+  answer(ready("Late fee"));
+  await sleep(10);
+  expect([asked.length, titles(), notice()]).toEqual([1, [], ""]);
+  reply = () => ready("Late fee");
+  type("late fees");
+  await sleep(PAUSE);
+  expect(titles()).toEqual(["Late fee"]);
+});
+
 test("an example fills the box and searches", async () => {
   $("[data-example]").click();
   await sleep(20);
