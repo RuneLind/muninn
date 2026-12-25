@@ -85,7 +85,7 @@ describe("claimsOf", () => {
     ]);
   });
 
-  for (const label of ["### Kilder", "## Sources:", "**Kilder**", "**Sources:**", "**Kilder:** [Loans](/wiki?relPath=Loans.md)", "Kilder:"]) {
+  for (const label of ["### Kilder", "## Sources:", "**Kilder**", "**Sources:**", "Kilder:"]) {
     test(`the list of sources is left out: ${label}`, () => {
       expect(texts(`You may keep a book for three weeks.\n\n${label}\n- [Loans](/wiki?relPath=Loans.md)\n- [Fines and lost books](/wiki?relPath=Fines.md)`)).toEqual([
         "You may keep a book for three weeks.",
@@ -120,10 +120,8 @@ describe("claimsOf", () => {
     ["the other bold", `__Kilder__${LIST}`],
     ["«i wikien»", `### Kilder i wikien${LIST}`],
     ["lines without bullets", `**Kilder**\n${A}\n(oppdatert 2025)\n${B}`],
-    ["a short line between the links", `**Kilder**\n${A}\nupdated in 2025\n${B}`],
     ["one paragraph per link", `**Kilder**\n\n${A}\n\n${B}`],
     ["a link with a description", `**Kilder**\n- ${A} – how long you may keep each thing\n- Chapter 2: ${B}`],
-    ["links under a name", `**Kilder**\n- The library:\n  - ${A}\n  - ${B}`],
   ])("a list of sources is no claim: %s", (_, md) => {
     expect(texts(`You may keep a book for three weeks.\n\n${md}`)).toEqual(["You may keep a book for three weeks."]);
   });
@@ -241,9 +239,14 @@ describe("claimsOf", () => {
 
   test("a bare address ends before the sign that follows it", () => {
     const url = "https://wiki.example/wiki?relPath=Loans.md";
-    for (const written of [`${url}.`, `**${url}**`, `«${url}», and more`, `${url}|5`]) {
+    for (const written of [`${url}.`, `**${url}**`, `«${url}», and more`, `${url}|5`, `[${url}]`, `{${url}}.`, `„${url}“`, `‹${url}›`, `${url}– and more`, `${url}— and more`]) {
       expect([written, claimsOf(`A book is lent for three weeks, says ${written}`)[0]!.links]).toEqual([written, [url]]);
     }
+  });
+
+  test("a bracket that a bare address opens belongs to it", () => {
+    const url = "https://wiki.example/wiki?relPath=Loans[1]";
+    expect(claimsOf(`A book is lent for three weeks, says ${url}.`)[0]!.links).toEqual([url]);
   });
 
   test("the links of a claim are its own", () => {
@@ -306,8 +309,6 @@ rows("a line that only names sources is no claim", [
   ["«se» before the links", `${CHILD}\n\nKilder: se ${LOANS} og ${FINES}`, [CHILD]],
   ["a few words after the link", `${CHILD}\n\nKilde: ${LOANS}, avsnitt 3 og kapittel 5 i loven`, [CHILD]],
   ["in italics with a date", `${CHILD}\n\n*Kilde: ${LOANS}, sist oppdatert 3. mai 2025*`, [CHILD]],
-  ["named with no link", `${CHILD}\n\nKilde: lånereglene kapittel 3`, [CHILD]],
-  ["a line between the label and the list", `${CHILD}\n\n**Kilder:**\n\nFra fagwikien:\n${LINKS}`, [CHILD]],
   ["links with no label", `${CHILD}\n\n${LOANS}\n\nSe ${FINES}.\n\n${LOANS}\nog ${FINES}`, [CHILD]],
   ["a link on the line after a sentence", `${CHILD}\n${LOANS}`, [CHILD]],
   ["the label in brackets on the line after a sentence", `${CHILD}\n(Kilde: ${LOANS})\n\n${FILM}`, [CHILD, FILM]],
@@ -317,14 +318,65 @@ rows("a line that only names sources is no claim", [
   ["a link with a long title, under a label", `Kilder:\n- [${CHILD} And a few more words](/wiki?relPath=F.md)`, []],
   ["a longer description, with no bullet", `**Kilder**\n${LOANS} – how long you may keep each thing`, []],
   ["a longer text before the link, with a bullet", `**Kilder**\n- The rules in chapter 2, part 4: ${LOANS}`, []],
-  ["a line that opens the links, in the same paragraph", `**Kilder**\nFrom the wiki of the library itself:\n${LOANS} – how long`, []],
   ["a label right after a sentence", `${CHILD}\nKilder:\n- ${LOANS} – how long`, [CHILD]],
-  ["links around an item that says something", `Kilder:\n- ${LOANS}\n- Children pay 0 kr\n- ${FINES}`, ["Children pay 0 kr"]],
-  ["links around an item with a longer text", `Kilder:\n- ${LOANS}\n- Loven om bibliotek kapittel 4 paragraf 2, se ${FINES}\n- ${LOANS}`, ["Loven om bibliotek kapittel 4 paragraf 2, se Fines"]],
+  ["names in code after the label", `${CHILD}\n\nKilde: \`lib/loans.kt\`, \`lib/fines.kt\``, [CHILD]],
+  ["a name with no link between two links", `${CHILD}\n\nKilde: nav-wiki ${LOANS} og Confluence ${FINES}.`, [CHILD]],
+  ["«likes» after a sign", `${CHILD}\n\n*Kilde: ${LOANS} — 635 likes, 83K views*`, [CHILD]],
+  ["a nested list in the label's list", `Kilder:\n- ${LOANS}\n  - ${FINES} – om gebyr`, []],
+  ["two words before the name", `Kilder:\n- nav-wiki saken ${LOANS}`, []],
+  ["a source that begins with a small letter, on the next line", `**Kilder**\n${LOANS}\nnav-wiki ${FINES}`, []],
+  ["a description on the next line", `**Kilder**\n${LOANS} –\nhow long you may keep it`, []],
+  ["a label with a small letter, after a sentence", `${CHILD}\nkilde: ${LOANS}`, [CHILD]],
+  ["a bare address with a few words after a sign", `Kilder:\n- https://a.example/x: om lån`, []],
+  ...["Se også:", "**See also**", "Les mer:", "Read more:", "Further reading", "Relevante kilder:", "Brukte kilder:", "Kilder til svaret:", "Kilder jeg har brukt:", "Sources for this answer:", "Kildehenvisninger:", "Referanser:", "References", "Kilder/referanser:", "3️⃣ Kilder"].map((label): Row => [
+    `the label ${label}`, `${CHILD}\n\n${label}\n- ${LOANS} – om lån\n- ${FINES}`, [CHILD],
+  ]),
+]);
+
+rows("a label reaches no further than the names right after it", [
+  ...([
+    ["a bold title", "**Priser**"], ["a line that opens a list", "Priser:"], ["a ruler", "---"], ["a table", "| a | b |\n|---|---|\n| c | d |"], ["code", "```\nx\n```"],
+    ["a callout", '<Callout title="x">\ny\n</Callout>'], ["a quote", "> Priser"], ["a heading", "## Priser"],
+  ] as const).flatMap(([name, block]): Row[] => [
+    [`${name} after the list`, `Kilder:\n${LINKS}\n\n${block}\n\n- ${FINES}: 50 kr`, ["Fines: 50 kr"]],
+    [`${name} right after the label`, `Kilder:\n\n${block}\n\n- ${FINES}: 50 kr\n- ${LOANS}`, ["Fines: 50 kr", "Loans"]],
+  ]),
+  ["a list after the list", `Kilder:\n${LINKS}\n\nSee.\n\n1. ${FINES}: 50 kr`, ["Fines: 50 kr"]],
+  ["a paragraph after the list", `Kilder:\n${LINKS}\n\n${LOANS}: three weeks for a book`, ["Loans: three weeks for a book"]],
+  ["a list after paragraphs", `Kilder:\n\n${LOANS} – om lån\n\n- ${FINES}: 50 kr`, ["Fines: 50 kr"]],
+  ["a described item after a label with its names", `- Kilde: ${LOANS}\n- ${LOANS}\n- ${FINES}: 50 kr`, ["Fines: 50 kr"]],
+  ["a paragraph after the label's own lines", `**Kilder**\n${LOANS}\n\n${FINES} – a child pays 0 kr`, ["Fines – a child pays 0 kr"]],
+  ["a paragraph after a label with its names", `Kilde: ${LOANS}\n\n[A child under six pays nothing.](/x)`, ["A child under six pays nothing."]],
+  ["the next item, after a paragraph under the label", `- Kilder:\n\n  ${LOANS} – om lån\n- ${FINES}: 50 kr`, ["Fines: 50 kr"]],
+  ["a nested list, after a paragraph under the label", `- Kilder:\n\n  ${LOANS} – om lån\n\n  - ${FINES}: 50 kr`, ["Fines: 50 kr"]],
+  ["a paragraph in the item, after the list", `- Kilder:\n  - ${LOANS}\n\n  ${FINES}: 50 kr`, ["Fines: 50 kr"]],
+  ["a quote right after the label", `Kilder:\n\n> ${FINES} – a child pays 0 kr`, ["Fines – a child pays 0 kr"]],
+  ["a list after a label with its names", `**Kilder:** ${LOANS}\n${LINKS}`, ["Loans", "Fines"]],
+  ["the items after one that says something", `Kilder:\n- ${LOANS}\n- Children pay 0 kr\n- ${FINES}`, ["Children pay 0 kr", "Fines"]],
+  ["the items after one with a longer text", `Kilder:\n- Loven om bibliotek kapittel 4 paragraf 2, se ${FINES}\n- ${LOANS}`, ["Loven om bibliotek kapittel 4 paragraf 2, se Fines", "Loans"]],
+  ["a line that opens a list of links", `**Kilder:**\n\nFra fagwikien:\n${LINKS}`, ["Loans", "Fines"]],
+  ["a line that opens the links, in the same paragraph", `**Kilder**\nFrom the wiki of the library itself:\n${LOANS} – how long`, ["From the wiki of the library itself: Loans – how long"]],
+  ["an item that opens a list of links", `**Kilder**\n- The library:\n  - ${LOANS}`, ["Loans"]],
+  ["a row of a table that was cut off", `Kilder:\n\n| a | b |\n\n${FINES} – a child pays 0 kr`, ["Fines – a child pays 0 kr"]],
+  ["the second line of an item", `- A book.\n  Kilder:\n- ${FINES}: 50 kr`, ["A book.", "Fines: 50 kr"]],
 ]);
 
 rows("a line that says something is a claim, also beside sources", [
   ["words that only begin like a label", "Kilder til feil er at noen glemmer det.\n\nKilden er en brønn i skogen bak huset.\n\nKildeskatt er noe helt annet enn dette.\n\nKilde-enum er en liste med fire verdier.", ["Kilder til feil er at noen glemmer det.", "Kilden er en brønn i skogen bak huset.", "Kildeskatt er noe helt annet enn dette.", "Kilde-enum er en liste med fire verdier."]],
+  ["named with no link", "Kilde: lånereglene kapittel 3", ["Kilde: lånereglene kapittel 3"]],
+  ...[`Kilde ${LOANS} sier 50 kr per uke.`, `Kilder: ${LOANS} sier 50 kr, ${FINES} sier 70 kr.`, "Kilder i Norge – de fleste er tørre.", "Kilde: loven sier 50 kr per uke.", "Kilder: 3 av 5 er borte for alltid", "Kilder og frister: 14 dager for alle", "Kilder i fjellet er veldig tørre", "Kildene er uenige, så ingenting er bekreftet.", "Andre kilder sier at det er gratis.", "Se også at barn ikke betaler noe", `Kilde: \`fines.kt\` returnerer 50 kr`, "Kilder:\ntil feil er det mange av i år"].map((line): Row => [
+    line, line, [plainText(line)],
+  ]),
+  ["another word after the label's word, and then a link", "Kildene bekrefter begge [Fines for books](/wiki?relPath=F.md)", ["Kildene bekrefter begge Fines for books"]],
+  ["words directly after the link, under a label", `Kilder:\n- ${FINES} er 50 kr\n- **${LOANS}** er gratis`, ["Fines er 50 kr", "Loans er gratis"]],
+  ["«og» that goes on, under a label", `Kilder:\n- ${LOANS} og filmer er gratis`, ["Loans og filmer er gratis"]],
+  ["a sentence after the link, under a label", `Kilder:\n- ${LOANS}. Barn betaler 0 kr.`, ["Loans. Barn betaler 0 kr."]],
+  ["a hyphen after the link, under a label", `Kilder:\n- ${FINES}-satsen er 50 kr`, ["Fines-satsen er 50 kr"]],
+  ["words before the link, under a label", `Kilder:\n- Barn betaler 0 kr, se ${FINES}`, ["Barn betaler 0 kr, se Fines"]],
+  ["a sum under a label", `Kilder:\n- ${FINES}: 25 + 9 = 34`, ["Fines: 25 + 9 = 34"]],
+  ["a line that goes on after a link", `**Kilder**\n${LOANS}\nupdated in 2025\n${FINES}`, ["Loans updated in 2025 Fines"]],
+  ["a sentence in a wikilink", "[[Loans|A child under six pays nothing.]]", ["A child under six pays nothing."]],
+  ["the word in the middle of a sentence", `Dette står i mange andre gode\nkilder: ${LOANS}`, ["Dette står i mange andre gode kilder: Loans"]],
   ["a short sentence that begins with the word", "Kilder i skogen er små og mange.", ["Kilder i skogen er små og mange."]],
   ["a shorter one", "Kilder i skogen er mange.", ["Kilder i skogen er mange."]],
   ["a longer sentence after the label", `Kilde: ${LOANS} says that a child under six pays nothing at all.`, ["Kilde: Loans says that a child under six pays nothing at all."]],
@@ -364,6 +416,9 @@ rows("a question, and what answers it", [
   ["«right?»", `A lost book costs 500 kr to replace, right?\n\n${CHILD}`, ["A lost book costs 500 kr to replace, right?", CHILD]],
   ["«isn't it?»", `A lost book costs 500 kr, isn't it?\n\n${CHILD}`, ["A lost book costs 500 kr, isn't it?", CHILD]],
   ["«ikke sant?»", `En tapt bok koster 500 kr, ikke sant?\n\n${CHILD}`, ["En tapt bok koster 500 kr, ikke sant?", CHILD]],
+  ["a statement on the line before it", `**Barn betaler ikke gebyr for tapte ting**\nHva med voksne?\n\n${CHILD}`, ["Barn betaler ikke gebyr for tapte ting", CHILD]],
+  ["a statement before it, and a short answer", "Barn betaler ikke gebyr for tapte ting.\nHva med voksne?\n\n50 kr.", ["Barn betaler ikke gebyr for tapte ting.", "Hva med voksne? 50 kr."]],
+  ["a short statement before it", `Barn: gratis.\nHva med voksne som mister en bok?\n\n${CHILD}`, ["Barn: gratis. Hva med voksne som mister en bok?", CHILD]],
   ["a sentence, and a question with a sign before it", `A lost book costs 500 kr. «Who pays?»?\n\n${CHILD}`, ["A lost book costs 500 kr. «Who pays?»?", CHILD]],
 ]);
 
@@ -375,6 +430,17 @@ rows("a line that ends in «:»", [
   ["with a short answer in it", "Ja, men bare disse:\n- bøker", ["bøker"]],
   ["with a short answer in it, in an item", "- Ja, men bare disse:\n  - bøker", ["bøker"]],
   ["with more in it than an opening", "A child under six who has a card from a parent can borrow these things from the library at no cost:\n- books", ["A child under six who has a card from a parent can borrow these things from the library at no cost:", "books"]],
+  ["with a statement before it", "Barn betaler ikke gebyr for tapte ting.\nDette gjelder også:\n- filmer", ["Barn betaler ikke gebyr for tapte ting.", "filmer"]],
+  ["with a statement with no full stop before it", "**Barn betaler ikke gebyr for tapte ting**\nDette gjelder også:\n- filmer", ["Barn betaler ikke gebyr for tapte ting", "filmer"]],
+  ["with a statement before it, in an item", "- Barn låner gratis\n  Dette gjelder også:\n  - filmer", ["Barn låner gratis", "filmer"]],
+  ["with a statement before it on the same line", "Barn betaler ikke noe. Dette gjelder også:\n- filmer", ["Barn betaler ikke noe. Dette gjelder også:", "filmer"]],
+  ["with a title before it", "**Lån**\nDisse tingene kan du låne:\n- filmer", ["filmer"]],
+  ["over two lines", "Disse tingene kan du låne\nmed deg hjem:\n- filmer", ["filmer"]],
+  ["with another before it that says something", "Mer viktig enn hva du kan låne med hjem:\nBarn under seks betaler ikke for noe som blir borte hjemme:\n- filmer", ["Mer viktig enn hva du kan låne med hjem: Barn under seks betaler ikke for noe som blir borte hjemme:", "filmer"]],
+  ["with an answer after a sign", "✅ Ja, barn kan låne alle disse tingene:\n- filmer", ["✅ Ja, barn kan låne alle disse tingene:", "filmer"]],
+  ["with an answer in it, after a statement with no full stop", `**Barn betaler ikke gebyr**\nJa, barn kan låne alle disse tingene:\n- filmer`, ["Barn betaler ikke gebyr Ja, barn kan låne alle disse tingene:", "filmer"]],
+  ["with an answer in it, after a title", "**Priser**\nJa, barn kan låne alle disse tingene:\n- filmer", ["Priser Ja, barn kan låne alle disse tingene:", "filmer"]],
+  ["with two after a statement", "**Barn betaler ikke gebyr for tapte ting**\nDette gjelder også:\nFilmer:\n- alle", ["Barn betaler ikke gebyr for tapte ting", "alle"]],
   ["with a word that begins as one", "Neither of these can be borrowed at the desk:\n- books", ["books"]],
   ["with none", "Disse tingene kan du låne med hjem fra biblioteket:\n- bøker", ["bøker"]],
 ]);
@@ -450,29 +516,187 @@ test("random answers: each fact is in one claim, and no code, table or label is 
   expect(wrong).toEqual([]);
 });
 
-/** The parser's own time is not counted. Measured under 0.2 s each; the limit has room for a slow machine. */
-test("an odd answer of 100,000 characters is cut at once", () => {
-  const long = (sign: string, end = "") => sign.repeat(Math.ceil(100_000 / sign.length)) + end;
-  const slow: string[] = [];
-  for (const md of [
-    ...[".", ",", ".,;:!?", "(", "()", "”", "\\"].map((sign) => `See https://a.example/${long(sign, "a")}`),
-    ...["[", "[[", "![", "[a](", "[a](x ", "[a](((", "<https:", "https://", "<Verdict ", '<Verdict value="', "**a", "_a "].map((sign) => long(sign)),
-    ...["*", "- ", "1.", "📚", "ℹ️", "-|", "- | ", ". (", ". A", ", a", "a'", "(og) "].flatMap((sign) => [long(sign, "x"), long(sign, "?")]),
-    `Kilder${long(" ", "x")}`, `Kilder i ${long("a ")}`, `Kilder${long("-", "x")}`, `Kilder ${long("(")}`,
-    long("`", " a```b"), `a${long("`", " x!")}`, `a${long(" ", "```!")}`, `\`\`\`${long("a", "!")}`,
-    ...["a ```\n", "```\n", "```sh\n", "```sh\na\n```\n", "- ```sh\n  a\n\n  b\n  ```\n", "> ```\n> a\n", "| a | b\n", "a | b\n--- | ---\n"].map((lines) => long(lines)),
-    ...["Kilder\n", `Kilder: ${LOANS}\n\n`, `${CHILD}\n${LOANS}\n`, `- ${LOANS}\n`, "Who?\n\nMe.\n\n", "Nei, du får ikke gebyr for disse:\n\n"].map((lines) => long(lines)),
-    `- a\n${long(`\n  ${CHILD}\n`)}`,
-  ]) {
+describe("every line, in every place, after everything", () => {
+  /** A web address, so that the reader draws a link. */
+  const X = "[Priser](https://a.example/wiki?relPath=P.md)";
+  /** `KEY` is another word in each line. `says`: whether it is a claim, `item`: only as an item. */
+  const LINES: [name: string, line: string, says: boolean | "item"][] = [
+    ["a statement", "Regelen KEY gir barn under seks fri adgang.", true],
+    ["a statement with a link in it", `Regelen KEY gir barn i ${X} fri adgang.`, true],
+    ["one with a link at its end", `Regelen KEY gir barn fri adgang, se ${X}.`, true],
+    ["one that begins with a link", `${X} KEY koster 50 kr per uke.`, true],
+    ["one that begins with a bold link", `**${X}** KEY koster 50 kr`, true],
+    ["one that begins with a label", "Kilder KEY er det få av i år.", true],
+    ["one that begins with a label and a colon", "Kilde: KEY sier 50 kr per uke", true],
+    ["a label, a link and a verb", `Kilder: ${X} KEY sier 50 kr`, true],
+    ["a short statement", "KEY er gratis.", "item"],
+    ["a sum", "KEY 25 + 9 = 34", true],
+    ["a question", "Hvem betaler for KEY da?", false],
+    ["a question after a sentence", "Regelen KEY gjelder for barn. Hvem betaler?", true],
+    ["a line that opens a list", "Dette gjelder KEY også:", false],
+    ["one after a sentence", "Barn betaler ikke KEY. Dette gjelder også:", true],
+    ["one with a digit", "Du kan låne 5 av disse KEY:", true],
+    ["«Ja, …:»", "Ja, barn kan låne alle disse KEY med hjem:", true],
+    ["a label alone", "**Kilder**", false],
+    ["a label with names", `Kilder: ${X}, ${X}`, false],
+    ["a label with names and a few words", `Kilde: nav-wiki ${X} og Confluence ${X}.`, false],
+    ["only links", `${X} og ${X}`, false],
+    ["a few words after a sign", `${X} – regler for KEY`, false],
+    ["a few words before the link", `Fagwikien: ${X}`, false],
+    ["a link that is a sentence", "[Regelen KEY gir barn under seks fri adgang.](https://a.example/x)", false],
+    ["code", "`lib/KEY.kt`", false],
+  ];
+  const FIRST = "Regelen FØRST gjelder alle som låner her.";
+  const LAST = "Regelen SIST gjelder alle som låner her.";
+  const PLACES: [name: string, isItem: boolean, put: (line: string) => string][] = [
+    ["alone", false, (l) => l],
+    ["first in a paragraph", false, (l) => `${l}\n${LAST}`],
+    ["in the middle", false, (l) => `${FIRST}\n${l}\n${LAST}`],
+    ["last in a paragraph", false, (l) => `${FIRST}\n${l}`],
+    ["in a quote", false, (l) => `> ${l}`],
+    ["an item", true, (l) => `- ${l}\n- ${LAST}`],
+    ["the last item", true, (l) => `- ${FIRST}\n- ${l}`],
+    ["the second line of an item", true, (l) => `- ${FIRST}\n  ${l}`],
+    ["an item's second paragraph", true, (l) => `- ${FIRST}\n\n  ${l}`],
+    ["a nested item", true, (l) => `- ${FIRST}\n  - ${l}`],
+  ];
+  const SOURCES = `- ${X}\n- ${X} – om lån`;
+  const BEFORE: [name: string, block: string][] = [
+    ["nothing", ""],
+    ["a statement", "Regelen OVER gjelder alle som låner her."],
+    ["a question", "Hvem betaler for dette?"],
+    ["an opening line", "Dette gjelder også:"],
+    ["a label as a heading", "## Kilder"],
+    ["a label in bold", "**Kilder**"],
+    ["a label as a line", "Kilder i fagwikien:"],
+    ["a label as an item", "- Kilder:"],
+    ["a label with names", `Kilde: ${X}`],
+    ["the list of a label", `Kilder:\n${SOURCES}`],
+    ...["**Priser**", "---", "| a | b |\n|---|---|\n| c | d |", "```\nx\n```", '<Callout title="x">\ny\n</Callout>', "> Priser", "## Priser"].map((b): [string, string] => [`the list of a label, and ${b}`, `Kilder:\n${SOURCES}\n\n${b}`]),
+  ];
+  /** Another way to see that a line says something: by its length, or by what the
+   *  reader shows directly after its first link. */
+  const judge = (line: string): boolean => {
+    const html = formatWebHtml(line);
+    const at = html.indexOf("</a>");
+    if (at >= 0) return /^(?:<\/\w+>)?\s(?!og\b)[\wæøå]/i.test(html.slice(at + 4));
+    const text = html.replace(/<[^>]*>/g, "").trim();
+    return text.length >= 25 && !/[?:]$/.test(text);
+  };
+  const count = (claims: string[], key: string) => claims.filter((c) => c.includes(key)).length;
+
+  test("the table knows more lines that say something than the judge does", () => {
+    expect(LINES.filter(([, line, says]) => says !== true && !line.startsWith("[Regelen") && judge(line)).map(([name]) => name)).toEqual([]);
+    expect(LINES.filter(([, line]) => judge(line)).length).toBe(7);
+  });
+
+  test("each line that says something is in one claim", () => {
+    const AFTER = ["", `\n\n${SOURCES}`, `\n\n## Kilder\n${SOURCES}`, "\n\nRegelen UNDER gjelder alle som låner her."];
+    const wrong: string[] = [];
+    let seen = 0;
+    BEFORE.forEach(([before, block], b) => {
+      PLACES.forEach(([where, isItem, put], p) => {
+        LINES.forEach(([name, line, says], l) => {
+          seen++;
+          // What stands after it takes turns: each of the four after every pair of the others.
+          const md = [block, put(line.replace("KEY", "nøkkelen"))].filter(Boolean).join("\n\n") + AFTER[(b + p + l) % 4]!;
+          const claims = texts(md);
+          const keys = ["FØRST", "SIST", "OVER", "UNDER"].filter((key) => md.includes(key));
+          if (says === true || (says === "item" && isItem)) keys.push("nøkkelen");
+          for (const key of keys) if (count(claims, key) !== 1) wrong.push(`${key}: ${name}, ${where}, after ${before}`);
+        });
+      });
+    });
+    expect(seen).toBe(LINES.length * PLACES.length * BEFORE.length);
+    expect([...new Set(wrong)].slice(0, 5)).toEqual([]);
+  }, 60_000);
+
+  test("in random answers too, with paragraphs of any lines", () => {
+    let seed = 7;
+    const int = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+    const pick = <T,>(all: readonly T[]) => all[int(all.length)]!;
+    const wrong: string[] = [];
+    let seen = 0;
+    for (let i = 0; i < 1000 && wrong.length < 3; i++) {
+      const keys: string[] = [];
+      let k = 0;
+      const line = () => {
+        const [, text, says] = pick(LINES);
+        const key = `nr${String.fromCharCode(97 + (k % 26), 97 + Math.floor(k++ / 26))}k`;
+        if (says === true) keys.push(key);
+        return text.replace("KEY", key);
+      };
+      const lines = (indent = "") => Array.from({ length: 1 + int(3) }, line).join(`\n${indent}`);
+      const block = () =>
+        pick([
+          () => lines(),
+          () => lines(),
+          () => `- ${lines("  ")}\n- ${lines("  ")}`,
+          () => `- ${lines("  ")}\n\n  ${lines("  ")}\n- ${lines("  ")}`,
+          () => `- ${lines("  ")}\n  - ${lines("    ")}\n  - ${lines("    ")}\n- ${lines("  ")}`,
+          () => `> ${lines("> ")}`,
+          () => pick(BEFORE)[1].replace("OVER", "over"),
+        ])();
+      const md = Array.from({ length: 1 + int(5) }, block).join(pick(["\n\n", "\n\n", "\n"]));
+      const claims = claimsOf(md);
+      const lost = keys.filter((key) => count(claims.map((c) => c.text), key) !== 1);
+      const ends = claims.every((c, n) => c.end > (claims[n - 1]?.end ?? 0) && /\S/.test(md[c.end - 1] ?? ""));
+      seen += keys.length;
+      if (lost.length || !ends) wrong.push(`${lost}\n${md}`);
+    }
+    expect(wrong).toEqual([]);
+    expect(seen).toBeGreaterThan(1_250);
+  }, 60_000);
+
+  test("a list of sources as real answers have it gives no claim, after anything", () => {
+    const links = [X, X, "[[Lån]]"];
+    const forms = ["## Kilder", "**Kilder**", "Kilder:", "Sources:"].flatMap((label) => [
+      `${label}\n${links.join("\n")}`, `${label}\n\n${links.join("\n\n")}`, `${label}\n\n${links.map((l) => `- ${l}`).join("\n")}`, `${label}\n${links.map((l) => `- ${l} – om lån`).join("\n")}`,
+    ]);
+    forms.push(`Kilde: ${X}`, `*Sources: ${links.join(" · ")}*`, `Kilde: nav-wiki ${X} og Confluence ${X}.`, `Kilde: ${X} — 635 likes`, "Kilde: `a.kt`, `b.kt`");
+    const wrong = BEFORE.flatMap(([before, block]) =>
+      forms.filter((form) => count(texts(`${block}\n\n${form}`), "OVER") !== texts(`${block}\n\n${form}`).length).map((form) => `${before}: ${form}`),
+    );
+    expect(wrong).toEqual([]);
+  });
+});
+
+/** The answers that take more than 3 s at 100,000 characters, the parser's own time not
+ *  counted (measured: under 0.2 s each). Each is timed at a tenth of that first: one that
+ *  grows with the square of its length and takes 3 s there takes 30 ms here. */
+function tooSlow(answers: ((length: number) => string)[]): string[] {
+  const time = (md: string) => {
     const start = performance.now();
     parseBlocks(md);
     const parsed = performance.now();
     claimsOf(md);
-    const ms = performance.now() - parsed - (parsed - start);
-    if (ms > 3000) slow.push(`${Math.round(ms)} ms: ${md.slice(0, 30)}`);
-  }
-  expect(slow).toEqual([]);
-}, 120_000);
+    return performance.now() - parsed - (parsed - start);
+  };
+  return answers.filter((md) => time(md(10_000)) > 20 && time(md(100_000)) > 3000).map((md) => JSON.stringify(md(60)));
+}
+
+test("100,000 of any sign after any beginning are cut at once", () => {
+  const signs = ["a", " ", "\t", "\u00a0", "\u2003", "\u200b", "\n", "_", "-", "–", "(", ")", "«", "»", "”", "…", ".", ",", "*", "|", "+", "<", "€", "^", "`", "©", "📚", "👨‍👩‍👧", "ℹ️", "\ud83d", "a ", "og ", ". "];
+  const begins = ["Kilder ", "Kilder: ", "[a](b) ", "[", "(", "**", "|", "<", "`", "http://", "5"];
+  // With a link at the end, the text before it is read as what names it.
+  expect(tooSlow(begins.flatMap((begin) => signs.map((sign) => (length: number) => `${begin}${sign.repeat(Math.ceil(length / sign.length))}x [a](b)`)))).toEqual([]);
+}, 60_000);
+
+test("an odd answer of 100,000 characters is cut at once", () => {
+  type Of = (length: number) => string;
+  const long = (sign: string, end = ""): Of => (length) => sign.repeat(Math.ceil(length / sign.length)) + end;
+  const after = (begin: string, md: Of): Of => (length) => begin + md(length);
+  expect(tooSlow([
+    ...[".", ",", ".,;:!?", "(", "()", "”", "\\"].map((sign) => after("See https://a.example/", long(sign, "a"))),
+    ...["[", "[[", "![", "[a](", "[a](x ", "[a](((", "<https:", "https://", "<Verdict ", '<Verdict value="', "**a", "_a "].map((sign) => long(sign)),
+    ...["*", "- ", "1.", "📚", "ℹ️", "-|", "- | ", ". (", ". A", ", a", "a'", "(og) "].flatMap((sign) => [long(sign, "x"), long(sign, "?")]),
+    after("Kilder", long(" ", "x")), after("Kilder i ", long("a ")), after("Kilder", long("-", "x")), after("Kilder ", long("(")),
+    long("`", " a```b"), after("a", long("`", " x!")), after("a", long(" ", "```!")), after("```", long("a", "!")),
+    ...["a ```\n", "```\n", "```sh\n", "```sh\na\n```\n", "- ```sh\n  a\n\n  b\n  ```\n", "> ```\n> a\n", "| a | b\n", "a | b\n--- | ---\n"].map((lines) => long(lines)),
+    ...["Kilder\n", `Kilder: ${LOANS}\n\n`, `${CHILD}\n${LOANS}\n`, `- ${LOANS}\n`, "Who?\n\nMe.\n\n", "Nei, du får ikke gebyr for disse:\n\n"].map((lines) => long(lines)),
+    after("- a\n", long(`\n  ${CHILD}\n`)),
+  ])).toEqual([]);
+}, 60_000);
 
 /** What the chat shows for a paragraph, on one line. */
 const shown = (md: string) =>
