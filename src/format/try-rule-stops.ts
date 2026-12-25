@@ -7,12 +7,10 @@
 import type { Block } from "./markdown-ast.ts";
 import type { QuestionLanguage } from "./question-labels.ts";
 import { choiceIn, choices, ended, valueOf, withChoice, type Part, type Sum } from "./try-rule-sum.ts";
-import { readTryRule, rowValues, showValue, TRY_RULE_MAX, undrawable, type TryRule, type TryRuleExample, type TryRuleFault } from "./try-rule.ts";
+import { readTryRule, rowValues, showValue, sliderStops, undrawable, type TryRule, type TryRuleExample, type TryRuleFault } from "./try-rule.ts";
 
 /** More changes than this along the slider are no picture. */
 const FIELDS_MAX = 12;
-/** With whole numbers in the tables the slider goes by whole numbers, if that gives this many stops. */
-const WHOLE_MIN = 20;
 /** Two values are one when they differ by no more than this share of the largest on the slider:
  *  a share of the two themselves would take the noise of binary fractions near 0 for a difference. */
 const SAME = 1e-10;
@@ -53,26 +51,6 @@ export interface WorkedRule {
   sets: WorkedSet[];
   /** Per example: its stop and its set. */
   examples: { stop: number; set: number }[];
-}
-
-const tidy = (x: number) => Number(x.toPrecision(12));
-
-/** The slider's stops: round steps, the ends, and every example's value. */
-export function sliderStops(rule: Pick<TryRule, "range" | "examples" | "decimals" | "rows" | "input">): number[] {
-  // A percentage is counted in per cent, as it is read.
-  const scale = rule.rows[rule.input]!.unit === "%" ? 100 : 1;
-  const [from, to] = rule.range.map((v) => tidy(v * scale)) as [number, number];
-  const finest = 10 ** -rule.decimals;
-  const least = (to - from) / finest >= WHOLE_MIN ? finest : 0;
-  for (let power = Math.floor(Math.log10((to - from) / TRY_RULE_MAX.stops)); ; power++) {
-    for (const digit of [1, 2, 5]) {
-      const step = digit * 10 ** power;
-      if (step < least * 0.999 || (to - from) / step > TRY_RULE_MAX.stops) continue;
-      const stops = new Set([from, to, ...rule.examples.map((e) => tidy(e.at * scale))]);
-      for (let k = Math.ceil(from / step); k * step < to; k++) if (k * step > from) stops.add(tidy(k * step));
-      if (stops.size <= TRY_RULE_MAX.stops) return [...stops].sort((a, b) => a - b).map((x) => x / scale);
-    }
-  }
 }
 
 /** The rule in a `<TryRule>` body, worked out, or everything that keeps it from being drawn. */

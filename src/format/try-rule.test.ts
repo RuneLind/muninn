@@ -202,6 +202,21 @@ describe("sums", () => {
     ["(Price x Weight) + $1", "Weight) + $1"],
     ["the lower of Price x Weight and Ceiling", "Weight and Ceiling"],
     ["the lower of 3 x Weight and Ceiling", "Weight and Ceiling"],
+    ["3xWeight", "Weight"],
+    ["3 xWeight + $1", "Weight + $1"],
+    ["3XWeight", "Weight"],
+    ["$3xWeight", "Weight"],
+    ["Price xWeight", "Weight"],
+    ["(Price xWeight) + $1", "Weight) + $1"],
+    ["the lower of 3xWeight and Ceiling", "Weight and Ceiling"],
+    ["the lower of Price and 3xWeight", "Weight"],
+    ["Price × Weight, at least 3xWeight", "Weight"],
+    ["Price × Weight, at least $3xWeight", "Weight"],
+    ["Price × Weight, at least 3x(Weight + 2)", "(Weight + 2)"],
+    ["3xkr 40", "kr 40"],
+    ["3x$2", "$2"],
+    ["Price x(Weight + 2)", "(Weight + 2)"],
+    ["3x(Weight + 2)", "(Weight + 2)"],
   ])("the letter x for ×: %s", (text, before) => {
     expect(told(text)).toEqual([`has the letter x before «${before}», where a sign belongs: write ×`, `har bokstaven x foran «${before}», der det skal stå et tegn: skriv ×`]);
   });
@@ -213,6 +228,15 @@ describe("sums", () => {
     // Here x is a row, and what lacks is the sign beside it.
     expect(told("Price x", ["Price", "X", "Postage"])[0]).toBe("has «x» with no sign before it, such as × or +");
     expect(told("3 x Price", ["Price", "X", "Postage"])[0]).toBe("has «Price» with no sign before it, such as × or +");
+    expect(told("Price xl", ["Price", "XL", "Postage"])[0]).toBe("has «xl» with no sign before it, such as × or +");
+    // A unit that begins with x, a row whose name does, and a unit x with a minus after it.
+    for (const text of ["Price × 3 xeroxes", "Price × 3 xWeights", "Price × 3x", "3x-5 + Price"]) expect(told(text)).toEqual([]);
+    expect(told("Price × 3 xl", ["Price", "XL", "L", "Postage"])).toEqual([]);
+  });
+  test("a name with several words, or with a number in it, after a number and an x", () => {
+    const names = ["Price per kg", "B2", "Postage"];
+    expect(told("3xPrice per kg", names)[0]).toBe("has the letter x before «Price per kg», where a sign belongs: write ×");
+    expect(told("3xB2", names)[0]).toBe("has the letter x before «B2», where a sign belongs: write ×");
   });
   test("a forgotten sign inside «lower of» is not told as a forgotten «and»", () => {
     expect(told("the lower of Price Weight and Ceiling")[0]).toBe("has «Weight and Ceiling» with no sign before it, such as × or +");
@@ -556,6 +580,10 @@ describe("a rule that is drawn", () => {
   test("the room is half of the last decimal the example shows", () => {
     expect(litres("0.121 l", "0.125 l", ["Four | 4 | 0.484 l"])).toEqual(["the example «One» says «Mix» is 0.125 l, and the rule gives 0.121\u00a0l"]);
     expect(litres("0.1254 l", "0.125 l")).toEqual([]);
+    // Only a number that could be a thousand has a last 0 that says nothing.
+    expect(litres("0.1254 l", "0.1250 l").join()).toMatch(/says «Mix» is .*, and the rule gives/);
+    expect(litres("1.1254 l", "1.1250 l")).toEqual([]);
+    expect(litres("1.1254 l", "1.1260 l").join()).toMatch(/says «Mix» is .*, and the rule gives/);
     expect(litres("0.1256 l", "0.125 l").join()).toMatch(/says «Mix» is .*, and the rule gives/);
     expect(litres("0.521 l", "0.52 l")).toEqual([]);
     expect(litres("5.74 l", "5.7 l")).toEqual([]);
@@ -576,7 +604,7 @@ describe("a rule that is drawn", () => {
     expect(litres("0.5 l", "0.5 l")).toEqual([]);
     const spare = (add: string) => faults(block(["Bread | 0–12", "Water | 5.72 l", `**Mix** | Water × Bread + ${add}`], ["One | 1 | 5.7 l"], "Example | Bread | Mix")).map((f) => f.en);
     expect(spare("0.02 l")).toEqual([]);
-    expect(spare("0.002 l")).toEqual(["the row «Mix» has the number 0.002 l, and no example can tell it from a number close to it: write one with a larger answer, or with more decimals"]);
+    expect(spare("0.002 l")).toEqual(["the row «Mix» has the number 0.002 l, and no example shows it: write one where «Bread» is 6, and give «Mix» 3 decimals"]);
   });
 
   const tried = (rule: string[], examples: string[]) => faults(block(rule, examples, "Example | Days | Fee")).map((f) => [f.row, f.en, f.no]);
@@ -588,18 +616,186 @@ describe("a rule that is drawn", () => {
   test("when no example can tell a number from its neighbour the reason says so, and what helps does", () => {
     const small = (examples: string[]) => tried(["Days | 0–70", "**Fee** | $0.105 × Days"], examples);
     expect(small(["Two | 2 | $0.21"])).toEqual([
-      [1, "the row «Fee» has the number $0.105, and no example can tell it from a number close to it: write one with a larger answer, or with more decimals", "raden «Fee» har tallet $0.105, og ingen av eksemplene kan skille det fra et tall like ved: skriv et med et større svar, eller med flere desimaler"],
+      [1, "the row «Fee» has the number $0.105, and no example shows it: write one where «Days» is 37", "raden «Fee» har tallet $0.105, og ingen av eksemplene viser det: skriv et der «Days» er 37"],
     ]);
     expect(small(["Two | 2 | $0.21", "Four | 40 | $4.20"])).toEqual([]);
     expect(small(["Two | 2 | $0.210"])).toEqual([]);
     const rounded = (examples: string[]) => tried(["Days | 0–500", "**Fee** | 7.5 % × Days, rounded down"], examples);
     expect(rounded(["Low | 100 | 7", "High | 150 | 11"])).toEqual([
-      [1, "the row «Fee» has the number 7.5 %, and no example can tell it from a number close to it: write one close to where the rounding changes", "raden «Fee» har tallet 7.5 %, og ingen av eksemplene kan skille det fra et tall like ved: skriv et like ved der avrundingen skifter"],
+      [1, "the row «Fee» has the number 7.5 %, and no example shows it: write one where «Days» is 402", "raden «Fee» har tallet 7.5 %, og ingen av eksemplene viser det: skriv et der «Days» er 402"],
     ]);
     expect(rounded(["Low | 100 | 7", "High | 150 | 11", "Near | 160 | 12"])).toEqual([]);
+    expect(rounded(["Low | 100 | 7", "High | 150 | 11", "Asked | 402 | 30"])).toEqual([]);
   });
+  test("a number that makes no difference anybody can see does not keep the rule from being drawn", () => {
+    const ten = (examples: string[]) => tried(["Days | 0–60", "**Fee** | (the lower of Days and 25) / 10, rounded down"], examples);
+    expect(ten(["Ten | 10 | 1", "Twenty | 20 | 2", "Close | 24 | 2", "At | 25 | 2", "More | 30 | 2", "Most | 50 | 2"])).toEqual([]);
+    expect(tried(["Days | 0–60", "**Fee** | Days, at least 2.5, rounded down"], ["None | 0 | 2", "Two | 2 | 2", "Three | 3 | 3", "Ten | 10 | 10"])).toEqual([]);
+    expect(tried(["Days | 0–60", "**Fee** | Days, at least 2.5, rounded down"], ["Three | 3 | 3", "Ten | 10 | 10"])).toEqual([[1, expect.stringMatching(/2\.5, and no example tries it: write one where «Days» is 1$/), expect.any(String)]]);
+    // 11 / 4 is above the floor, though it rounds down to less.
+    expect(tried(["Days | 0–60", "**Fee** | Days / 4, at least 2.5, rounded down"], ["Over | 11 | 2", "Most | 20 | 5"])).toEqual([[1, expect.stringMatching(/2\.5, and no example tries it: write one where «Days» is 5$/), expect.any(String)]]);
+    // Nor does an example with a number of its own prove the rule's.
+    const own = (last: string) => faults(block(["Days | 0–60", "Most | 25", "**Fee** | (the lower of Days and Most) / 10, rounded down"], ["Own | 50 | 40 | 4", "Ten | 10 | | 1", ...(last ? [last] : [])], "Example | Days | Most | Fee")).map((f) => f.en);
+    expect(own("")).toEqual(["the row «Most» has the number 25, and no example tries it: write one where «Days» is 43, with nothing under «Most»"]);
+    expect(own("New | 43 | | 2")).toEqual([]);
+    // No example is worked out with 25: one that is lies in reach.
+    expect(ten(["Ten | 10 | 1", "Twenty | 20 | 2"])).toEqual([[1, "the row «Fee» has the number 25, and no example tries it: write one where «Days» is 43", "raden «Fee» har tallet 25, og ingen av eksemplene prøver det: skriv et der «Days» er 43"]]);
+    expect(ten(["Ten | 10 | 1", "More | 43 | 2"])).toEqual([]);
+  });
+  test("a small amount shows in a large answer, as in a small one", () => {
+    const loan = (rows: string[]) => faults(block(["Loan | 0–90000000 kr", "**Cost** | Loan × 5 % + 0,10 kr"], rows, "Example | Loan | Cost")).map((f) => f.en);
+    expect(loan(["A | 6000000 kr | 300000,10 kr", "B | 8000000 kr | 400000,10 kr"])).toEqual([]);
+    expect(loan(["A | 60000000 kr | 3000000,10 kr", "B | 80000000 kr | 4000000,10 kr"])).toEqual([]);
+  });
+  test("a number that nothing on the slider reaches is said to change no answer there", () => {
+    const most = (range: string, examples = ["Ten | 10 days | 20 days"]) => tried([`Days | ${range} days`, "**Fee** | the lower of Days × 2 and 1000 days"], examples);
+    expect(most("0–60")).toEqual([[1, "the row «Fee» has the number 1000 days, which changes no answer on the slider, from 0\u00a0days to 60\u00a0days: the range is too short, or the number is not needed", "raden «Fee» har tallet 1000 days, som ikke endrer noe svar på skyveren, fra 0\u00a0days til 60\u00a0days: området er for kort, eller tallet trengs ikke"]]);
+    // Both ways out: a longer range gives a place, and without the number there is nothing to tell.
+    expect(most("0–1200")).toEqual([[1, expect.stringMatching(/has the number 1000 days, and no example shows it: write one where «Days» is 8\d\d\u00a0days$/), expect.any(String)]]);
+    expect(tried(["Days | 0–60 days", "**Fee** | Days × 2"], ["Ten | 10 days | 20 days"])).toEqual([]);
+    // A row the answer does not use.
+    expect(tried(["Days | 0–60", "Tax | 7", "**Fee** | Days × 2"], ["Ten | 10 | 20"])).toEqual([[1, expect.stringContaining("«Tax» has the number 7, which changes no answer on the slider, from 0 to 60:"), expect.any(String)]]);
+  });
+  test("a number that only another row shows needs that row in the examples", () => {
+    const low = (head: string, examples: string[]) => faults(block(["Days | 0–70", "Low | the lower of Days and 5", "**Fee** | Low / 4, rounded down"], examples, head)).map((f) => [f.en, f.no]);
+    expect(low("Example | Days | Fee", ["Many | 20 | 1", "Few | 3 | 0"])).toEqual([[
+      "the row «Low» has the number 5, and only the row «Low» shows it: give the examples a column for «Low», and write one where «Days» is 38, with a value for «Low»",
+      "raden «Low» har tallet 5, og bare raden «Low» viser det: gi eksemplene en kolonne for «Low», og skriv et der «Days» er 38, med en verdi for «Low»",
+    ]]);
+    expect(low("Example | Days | Low | Fee", ["Many | 20 | | 1", "Few | 3 | | 0"])).toEqual([["the row «Low» has the number 5, and only the row «Low» shows it: write one where «Days» is 38, with a value for «Low»", expect.stringContaining("viser det: skriv et der «Days» er 38, med en verdi for «Low»")]]);
+    expect(low("Example | Days | Low | Fee", ["Many | 20 | | 1", "Few | 3 | | 0", "New | 38 | 5 | 1"])).toEqual([]);
+    // A row that has its column already goes first.
+    expect(faults(block(["Days | 0–70", "Low | the lower of Days and 5", "Mid | Low + Days", "**Fee** | (Mid − Days) / 4, rounded down"], ["Many | 20 | | 1", "Few | 3 | 6 | 0"], "Example | Days | Mid | Fee")).map((f) => f.en)).toEqual([expect.stringMatching(/«Low» has the number 5, and only the row «Mid» shows it: write one where «Days» is \d+, with a value for «Mid»$/)]);
+    // A row that the answer does not use: with a column an example can be worked out with it, else it is not needed.
+    const aside = (head: string, ten: string) => faults(block(["Days | 0–60", "Low | (the lower of Days and 25) / 10, rounded down", "**Fee** | Days × 2"], [ten], head)).map((f) => f.en).filter((en) => en.includes("number 25"));
+    expect(aside("Example | Days | Low | Fee", "Ten | 10 | 1 | 20")).toEqual(["the row «Low» has the number 25, and no example tries it: write one where «Days» is 43, with a value for «Low»"]);
+    expect(aside("Example | Days | Fee", "Ten | 10 | 20")).toEqual([expect.stringContaining("which changes no answer on the slider")]);
+  });
+  test("a number that shows with an example's own numbers alone, or with none of them", () => {
+    const own = (examples: string[]) => faults(block(["Days | 0–20", "Rate | $1", "**Fee** | the lower of Rate × Days and $40"], examples, "Example | Days | Rate | Fee")).map((f) => [f.en, f.no]);
+    expect(own(["Now | 5 | | $5", "Last year | 5 | $4 | $20"])).toEqual([["the row «Fee» has the number $40, and no example shows it: write one where «Days» is 15, with «Rate» $4 as in «Last year»", "raden «Fee» har tallet $40, og ingen av eksemplene viser det: skriv et der «Days» er 15, med «Rate» $4 som i «Last year»"]]);
+    expect(own(["Now | 5 | | $5", "Last year | 5 | $4 | $20", "New | 15 | $4 | $40"])).toEqual([]);
+    expect(own(["Before | 5 | $4 | $20", "Last year | 15 | $4 | $40"])).toEqual([["the row «Rate» has the number $1, and no example shows it: write one where «Days» is 11, with nothing under «Rate»", "raden «Rate» har tallet $1, og ingen av eksemplene viser det: skriv et der «Days» er 11, uten noe under «Rate»"]]);
+  });
+
+  test("a number inside a sum, where every example has its own rate, needs one that has none", () => {
+    const fee = (examples: string[]) => faults(block(["Days | 0–20", "Rate | $4", "**Fee** | the lower of Rate × Days and $40"], examples, "Example | Days | Rate | Fee")).map((f) => f.en);
+    expect(fee(["A | 5 | $1 | $5"])).toEqual([
+      "the row «Rate» has the number $4, and no example shows it: write one where «Days» is 6, with nothing under «Rate»",
+      "the row «Fee» has the number $40, and no example shows it: write one where «Days» is 15, with nothing under «Rate»",
+    ]);
+    expect(fee(["A | 5 | $1 | $5", "B | 5 | | $20", "C | 15 | | $40"])).toEqual([]);
+  });
+  test("the place is written as the slider's row is", () => {
+    const share = (examples: string[]) => faults(block(["Share | 0–100 %", "**Fee** | the lower of $2 × Share and $1"], examples, "Example | Share | Fee")).map((f) => f.en);
+    expect(share(["Few | 20 % | $0.40"])).toEqual(["the row «Fee» has the number $1, and no example shows it: write one where «Share» is 75\u00a0%"]);
+    expect(share(["Few | 20 % | $0.40", "Many | 75 % | $1"])).toEqual([]);
+    // Few whole numbers give small steps, and the place is a whole number still; with none in reach it has two decimals at most.
+    const steps = (range: string, most: string) => tried([`Days | ${range}`, `**Fee** | the lower of Days × 2 and ${most}`], ["One | 1 | 2"]);
+    expect(steps("0–5", "5")).toEqual([[1, expect.stringMatching(/write one where «Days» is 4$/), expect.any(String)]]);
+    expect(steps("0–2", "2.5")).toEqual([[1, expect.stringMatching(/write one where «Days» is 2$/), expect.any(String)]]);
+    expect(steps("0.875–1.627", "9")).toEqual([[1, expect.stringContaining("on the slider, from 0.875 to 1.627:"), expect.any(String)]]);
+    // Days 0 would divide by zero.
+    expect(tried(["Days | 0–20", "**Fee** | the lower of $40 / Days and $50"], ["Four | 4 | $10"])).toEqual([[1, expect.stringContaining("$50, which changes no answer on the slider"), expect.any(String)]]);
+    // Seen however the author rounds: 2 % of 0.0149 is less than half of a third decimal.
+    expect(tried(["Days | 0–60", "**Fee** | Days / 7 + 0.0149"], ["One | 1 | 0.16"])).toEqual([[1, expect.stringMatching(/, and give «Fee» 4 decimals$/), expect.any(String)]]);
+    expect(steps("0.875–1.627", "2.5")).toEqual([[1, expect.stringMatching(/write one where «Days» is 1\.43$/), expect.any(String)]]);
+  });
+  test("a rule with very many numbers that no example shows is told in a moment", () => {
+    const long = Array.from({ length: 78 }, (_, i) => i % 10).join("+");
+    const from = performance.now();
+    expect(tried(["Days | 0–9000", ...Array.from({ length: 10 }, (_, i) => `R${i}x | ${i ? `R${i - 1}x + ` : ""}${long}`), "**Fee** | (R9x / 1000000000 + Days / 1000000000), rounded down"], ["A | 5 | 0"]).length).toBeGreaterThan(700);
+    expect(performance.now() - from).toBeLessThan(4000);
+  });
+  test("what the reason says works, for many rules: with the example it asks for, the reason is gone", () => {
+    let seed = 11;
+    const upTo = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+    const REASON = /^the row «(.+?)» has the number (.+?)(?:, which changes no answer on the slider, .+|, and (?:no example (shows|tries) it|only the row «.+?» shows it): (?:give the examples a column for «.+?», and )?write one where «Days» is (.+?)(?:, with «Rate» .+? as in «(.+?)»)?(?:, with nothing under «.+?»)?(?:, with a value for «(.+?)»)?(?:, and give «.+?» (\d) decimals)?)$/;
+    const rules = 500;
+    const wrong: string[] = [];
+    const seen = { drawn: 0, shows: 0, tries: 0, nothing: 0, row: 0, own: 0, decimals: 0 };
+    for (let k = 0; k < rules; k++) {
+      const long = [12, 40, 60, 500, 9000][upTo(5)]!;
+      const few = () => `${upTo([long, 30, 9][upTo(3)]!) + 1}`;
+      const small = () => [`${(upTo(400) + 1) / 100}`, `0.00${upTo(9) + 1}`, few()][upTo(3)]!;
+      const line = () => [`Days × ${small()}`, "Rate × Days", "Rate × Days", `Days / ${few()}`, `Days × ${small()} + ${small()}`, few(), "Days"][upTo(7)]!;
+      const choice = () => `the ${["lower", "higher"][upTo(2)]} of ${line()} and ${few()}`;
+      const end = () => ["", "", `, at least ${few()}`, ", rounded down"][upTo(4)]!;
+      const names = ["Days", "Rate", "Low", "Fee"];
+      const texts = [small(), (upTo(2) ? choice() : line()) + end(), [`Low / ${few()}`, `the lower of Low and ${few()}`, `(the lower of Low and ${few()}) / ${few()}`, `Low + ${small()}`][upTo(4)]! + end()];
+      const sums = texts.map((t, i) => parseSum(t, names, i + 1));
+      // A reason says which number by its text.
+      if (sums.some((s) => new Set(numbersIn(s).map((n) => n.text)).size < numbersIn(s).length)) continue;
+      for (const n of sums.flatMap(numbersIn)) settleNumber(n, ".");
+      const values = (at: number, rate: number | null) => {
+        const v = [at];
+        sums.forEach((s, i) => v.push(i === 0 && rate !== null ? rate : sumValue(s, v)));
+        return v;
+      };
+      // `1.250` reads in two ways, and `1.2500` does not.
+      const written = (v: number, decimals: number) => v.toFixed(decimals).replace(/^[1-9]\d{0,2}\.\d{3}$/, "$&0");
+      type Example = { name: string; at: string; rate: string; low: number | null; fee: number };
+      const examples: Example[] = Array.from({ length: 2 }, (_, i) => ({ name: `E${i}x`, at: `${upTo(long + 1)}`, rate: upTo(2) ? "" : few(), low: upTo(3) ? null : 2, fee: 2 + upTo(2) }));
+      const draw = () => {
+        const column = examples.some((e) => e.low !== null);
+        const md = block([`Days | 0–${long}`, ...texts.map((t, i) => `${i === 2 ? "**Fee**" : names[i + 1]} | ${t}`)], examples.map((e) => {
+          const [, , low, fee] = values(Number(e.at), e.rate === "" ? null : Number(e.rate));
+          return [e.name, e.at, e.rate, ...(column ? [e.low === null ? "" : written(low!, e.low)] : []), written(fee!, e.fee)].join(" | ");
+        }), `Example | Days | Rate${column ? " | Low" : ""} | Fee`);
+        return { md, faults: faults(md).filter((f) => !/more than 12 times/.test(f.en)) };
+      };
+      // Numbers that change no answer: checked, and left in the rule.
+      const idle = new Set<string>();
+      for (;;) {
+        const { md, faults: found } = draw();
+        const fault = found.find((f) => !idle.has(`${f.row} ${REASON.exec(f.en)?.[2]}`));
+        const say = (what: string) => wrong.push(`${what}: ${fault?.en} ${md}`);
+        if (!fault) {
+          if (found.length === 0) seen.drawn++;
+          break;
+        }
+        const m = REASON.exec(fault.en);
+        if (!m) {
+          say("no such reason");
+          break;
+        }
+        const [, , , verb, at, as, low, decimals] = m;
+        if (at === undefined) {
+          // Moved, the number changes the answer at no stop, with the rule's numbers or with an example's.
+          const n = numbersIn(sums[fault.row! - 1]!).find((x) => x.text === m[2])!;
+          const step = long === 500 ? 2 : long === 9000 ? 50 : 1;
+          const rates = [null, ...examples.filter((e) => e.rate !== "").map((e) => Number(e.rate))];
+          const answers = () => rates.flatMap((r) => Array.from({ length: long / step + 1 }, (_, i) => values(step * i, r)[3]!));
+          const before = answers();
+          const value = n.value;
+          for (const by of [1.02, 0.98]) {
+            n.value = value * by;
+            if (answers().some((a, i) => Math.abs(a - before[i]!) > 0.005)) say("it does change an answer");
+          }
+          n.value = value;
+          seen.nothing++;
+          idle.add(`${fault.row} ${m[2]}`);
+          continue;
+        }
+        if (verb === "tries") seen.tries++;
+        else if (verb) seen.shows++;
+        if (low) seen.row++;
+        if (as) seen.own++;
+        if (decimals) seen.decimals++;
+        const d = decimals ? Number(decimals) : 2;
+        examples.push({ name: `N${examples.length}x`, at: at.replaceAll(",", ""), rate: as ? examples.find((e) => e.name === as)!.rate : "", low: low ? d : null, fee: low ? 2 : d });
+        if (draw().faults.some((f) => f.row === fault.row && REASON.exec(f.en)?.[2] === m[2])) {
+          say("still there");
+          break;
+        }
+        if (examples.length === 12) break;
+      }
+    }
+    expect(wrong.slice(0, 3)).toEqual([]);
+    expect(Object.entries(seen).filter(([, n]) => n === 0)).toEqual([]);
+  }, 60_000);
   test("a ceiling, a floor or a row that no example reaches is still told, however far one step in its last digit goes", () => {
-    const unused = (n: string) => [expect.any(Number), expect.stringContaining(`has the number ${n}, and no example tries it: write one where it changes the answer`), expect.stringContaining(`har tallet ${n}, og ingen av eksemplene prøver det`)];
+    const unused = (n: string) => [expect.any(Number), expect.stringMatching(new RegExp(`has the number ${n.replace("$", "\\$")}, and no example shows it: write one where «Days» is \\d+$`)), expect.stringContaining(`har tallet ${n}, og ingen av eksemplene viser det: skriv et der «Days» er `)];
     for (const most of ["$2", "$1", "$0.5"]) expect(tried(["Days | 0–70", "**Fee** | the lower of $0.10 × Days and " + most], ["Four | 4 | $0.40"])).toEqual([unused(most)]);
     expect(tried(["Days | 0–70", "**Fee** | $0.10 × Days, at least $1"], ["Twelve | 12 | $1.20"])).toEqual([unused("$1")]);
     expect(tried(["Days | 0–70", "**Fee** | the lower of Days / 7 and 3, rounded down"], ["Ten | 7 | 1"])).toEqual([unused("3")]);
@@ -607,7 +803,7 @@ describe("a rule that is drawn", () => {
     expect(tried(["Days | 0–70", "Weeks | Days / 7, rounded down", "**Fee** | the lower of Weeks and 3"], ["Two | 14 | 2", "Nearly | 20 | 2"])).toEqual([unused("3")]);
     // One example uses 5 and its answer is rounded; the other shows a step from 5 to 4 and does not use it.
     const two = faults(block(["Days | 0–70", "Low | the lower of Days and 5", "**Fee** | Low / 4, rounded down"], ["Many | 20 | | 1", "Few | 4.5 | 4.5 | 1", "None | 1 | 1 | 0", "Four | 4 | | 1"], "Example | Days | Low | Fee"));
-    expect(two.map((f) => f.en)).toEqual([expect.stringContaining("«Low» has the number 5, and no example can tell it from a number close to it")]);
+    expect(two.map((f) => f.en)).toEqual([expect.stringContaining("«Low» has the number 5, and only the row «Low» shows it")]);
   });
 });
 
@@ -669,7 +865,7 @@ describe("whether a value is written with %", () => {
     ["10 % / 5 %", "200 %", "200 %", "%"],
     ["10 % / 5 % + 3 %", "203 %", "203 %", "%"],
     ["10 % / 5 % + 3 %", "2.03", "2.03", ""],
-    ["the lower of Loaves / 2 and (10 % / 1 %)", "4", "6", ["the row «Total» has the number 10 %, and no example tries it: write one where it changes the answer", "the row «Total» has the number 1 %, and no example tries it: write one where it changes the answer"]],
+    ["the lower of Loaves / 2 and (10 % / 1 %)", "4", "6", ["10 %", "1 %"].map((n) => `the row «Total» has the number ${n}, which changes no answer on the slider, from 0 to 12: the range is too short, or the number is not needed`)],
     ["the lower of Loaves and (10 % / 1 %)", "8", "10", ""],
     // Nothing here but percentages.
     ["100 % − 3 %", "0.97", "0.97", "%"],
@@ -741,6 +937,8 @@ describe("a rule that is not drawn", () => {
     ["a number for a name", block(row(2, "40 kg | $40")), /«40 kg» has a number for a name/, /«40 kg» har et tall som navn/, 2],
     ...(["40", "40 %", "$40", "40 kr", "kr 40", "NOK 40"] as const).map((name): (typeof refused)[number] => [`the name ${name}`, block(row(2, `${name} | $40`)), /has a number for a name/, /har et tall som navn/, 2]),
     ["a forgotten sign before a name", block(row(3, "By weight | 3 Weight × 2")), /puts Weight and \$ together/, /legger sammen Weight og \$/, 4],
+    ["an x for × in a cell that reads as one number", block(row(3, "By weight | 3xWeight")), /^the row «By weight» has the letter x before «Weight», where a sign belongs: write ×$/, /^raden «By weight» har bokstaven x foran «Weight»/, 3],
+    ["an x for × in an answer that reads as one number", block(["Weight | 0–20 kg", "**Postage** | 3 xWeight"]), /^the row «Postage» has the letter x before «Weight»/, /^raden «Postage» har bokstaven x foran «Weight»/, 1],
     ["no row in bold", block(row(4, "Postage | the lower of By weight and Ceiling")), /no row in bold/, /ingen rad med fet skrift/],
     ["two rows in bold", block(row(2, "**Ceiling** | $40")), /«Postage» is in bold, and so is «Ceiling»/, /«Postage» står med fet skrift, og det gjør «Ceiling» også/, 4],
     ["the answer is a number", block(["Weight | 0–20 kg", "**Postage** | $40"]), /«Postage» is the answer, and it has to be a sum/, /«Postage» er svaret, og må være et regnestykke/, 1],
@@ -768,10 +966,10 @@ describe("a rule that is not drawn", () => {
     ["an example outside the range", block(RULE, [...EXAMPLES, "A piano | 200 kg | $40"]), /«A piano» has 200 kg for «Weight», outside the range 0–20 kg/, /«A piano» har 200 kg for «Weight», utenfor området 0–20 kg/, 2],
     ["an example the rule does not give", block(RULE, ["A small box | 5 kg | $16", EXAMPLES[1]!]), /«A small box» says «Postage» is \$16, and the rule gives \$15/, /«A small box» sier at «Postage» er \$16, og regelen gir \$15/, 0],
     ["another row's value the rule does not give", block(RULE, ["A small box | 5 kg | $15 | $16", "A heavy box | 18 kg | $40 | "], "Example | Weight | Postage | By weight"), /says «By weight» is \$16, and the rule gives \$15/, /sier at «By weight» er \$16/, 0],
-    ["a number no example tries", block(RULE, [EXAMPLES[0]!]), /«Ceiling» has the number \$40, and no example tries it/, /«Ceiling» har tallet \$40, og ingen av eksemplene prøver det/, 2],
-    ["a number each example has its own of", block(RULE, ["A | 5 kg | $4 | $20", "B | 18 kg | $4 | $40"], "Example | Weight | Price per kg | Postage"), /«Price per kg» has the number \$3, and no example tries it/, /ingen av eksemplene prøver det/, 1],
-    ["a number inside a sum that no example tries", block([...RULE.slice(0, 4), "**Postage** | the lower of By weight and Ceiling, at least $2"]), /«Postage» has the number \$2, and no example tries it/, /«Postage» har tallet \$2/, 4],
-    ["a zero that no example tries", block([...RULE.slice(0, 4), "**Postage** | the lower of By weight and Ceiling, at least 0"]), /«Postage» has the number 0, and no example tries it/, /«Postage» har tallet 0/, 4],
+    ["a number no example tries", block(RULE, [EXAMPLES[0]!]), /«Ceiling» has the number \$40, and no example shows it: write one where «Weight» is 17\u00a0kg$/, /«Ceiling» har tallet \$40, og ingen av eksemplene viser det: skriv et der «Weight» er 17\u00a0kg$/, 2],
+    ["a number each example has its own of", block(RULE, ["A | 5 kg | $4 | $20", "B | 18 kg | $4 | $40"], "Example | Weight | Price per kg | Postage"), /«Price per kg» has the number \$3, and no example shows it: write one where «Weight» is 7\u00a0kg, with nothing under «Price per kg»$/, /ingen av eksemplene viser det/, 1],
+    ["a number inside a sum that no example tries", block([...RULE.slice(0, 4), "**Postage** | the lower of By weight and Ceiling, at least $2"]), /«Postage» has the number \$2, and no example shows it: write one where «Weight» is 0\u00a0kg$/, /«Postage» har tallet \$2/, 4],
+    ["a zero that no example tries", block([...RULE.slice(0, 4), "**Postage** | the lower of By weight and Ceiling, at least 0"]), /«Postage» has the number 0, and no example shows it: write one where «Weight» is 0\u00a0kg$/, /«Postage» har tallet 0/, 4],
     ["a division by zero at a stop", block(["Weight | 0–20 kg", "**Each** | $40 / Weight"], ["A | 4 kg | $10"], "Example | Weight | Each"), /«Each» divides by zero when «Weight» is 0\u00a0kg/, /«Each» deler på null når «Weight» er 0\u00a0kg/, 1],
     ["a division by zero between two stops", block(["Weight | 0–20 kg", "**Each** | $40 / (Weight − 5 kg / 2)"], ["A | 5 kg | $16"], "Example | Weight | Each"), /«Each» divides by zero when «Weight» is between 2\u00a0kg and 3\u00a0kg/, /«Each» deler på null når «Weight» er mellom 2\u00a0kg og 3\u00a0kg/, 1],
     ["a number too large", block(["Weight | 0–20000 kg", "Many | 1000", "**Each** | Many × Weight × Many × Weight"], ["A | 1 kg | 1000000 kg"], "Example | Weight | Each"), /«Each» gives a number too large to draw/, /«Each» gir et tall som er for stort/, 2],
@@ -828,6 +1026,35 @@ describe("a rule that is not drawn", () => {
         return Number(number.value.toPrecision(12));
       });
       expect(values_).toEqual([values[0], values[0], values[1]]);
+    }
+  });
+
+  test("each way out of a number that reads in two ways gives a block that is drawn", () => {
+    // § is the number: in the first block it is right with decimals, in the second as thousands.
+    const loaves = (sum: string, ...answers: [at: number, total: string][]) => block(["Loaves | 0–12", `**Total** | ${sum}`], answers.map(([at, total]) => `At ${at} | ${at} | ${total}`), "Example | Loaves | Total");
+    for (const [n, decimal, thousands] of [
+      ["$1.500", loaves("§ × Loaves", [4, "$6"], [2, "$3"]), loaves("§ × Loaves", [4, "$6000"], [2, "$3000"])],
+      ["1.125", loaves("§ × Loaves + 1", [8, "10"], [0, "1"]), loaves("§ × Loaves + 1", [8, "9001"], [0, "1"])],
+      // Rounded, exact, money, with a unit.
+      ["1.667", loaves("Loaves / 3", [5, "§"], [3, "1"]), loaves("Loaves × 333 + 2", [5, "§"], [3, "1001"])],
+      ["1.250", loaves("Loaves / 4", [5, "§"], [4, "1"]), loaves("Loaves × 250", [5, "§"], [4, "1000"])],
+      ["$1.667", loaves("$1 × Loaves / 3", [5, "§"], [3, "$1"]), loaves("$333 × Loaves + $2", [5, "§"], [3, "$1001"])],
+      ["1.286 l", loaves("9 l / (Loaves + 2)", [5, "§"], [1, "3 l"]), loaves("257 l × Loaves + 1 l", [5, "§"], [1, "258 l"])],
+      // 1562 / 1250, so its last 0 says something, and nothing else shows the 2.
+      ["1.250", loaves("(Loaves × 312 + 2) / 1250", [5, "§"], [4, "1"]), loaves("Loaves × 250", [5, "§"], [4, "1000"])],
+    ] as const) {
+      for (const [language, sign] of [["en", "."], ["no", ","]] as const) {
+        const told = (md: string) => {
+          const r = read(md, language);
+          return "faults" in r ? r.faults.map((f) => f[language]) : [];
+        };
+        const written = n.replace(".", sign);
+        for (const [md, ways] of [[decimal, [3]], [thousands, [1, 2]]] as const) {
+          const [reason = ""] = told(md.replace("§", written));
+          const out = (language === "en" ? /: write (.+) or (.+) for thousands, or (.+) for the decimal number$/ : /: skriv (.+) eller (.+) for tusen, eller (.+) for desimaltallet$/).exec(reason);
+          for (const way of ways) expect([written, out?.[way], told(md.replace("§", out?.[way] ?? "no way out"))]).toEqual([written, out?.[way], []]);
+        }
+      }
     }
   });
 

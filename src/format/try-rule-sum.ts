@@ -52,6 +52,20 @@ export class SumFault extends Error {
     super(words.en);
   }
 }
+/** Whether `words`, in small letters, stand in `text` at `at`, whole: a letter after a letter is another word. */
+const standsIn = (text: string, words: string, at: number) =>
+  words !== "" &&
+  text.slice(at, at + words.length).toLowerCase() === words &&
+  !(WORD_CHAR.test(words.at(-1)!) && WORD_CHAR.test(text[at + words.length] ?? ""));
+
+/** Whether the x at `at` is meant for ×: a row's name, a number, a currency sign or a
+ *  bracket stands right after it, and no row's name begins with the x itself. */
+export function isXForTimes(text: string, at: number, names: readonly string[]): boolean {
+  const named = (i: number) => names.some((name) => standsIn(text, name.toLowerCase(), i));
+  // `3x-5` is a unit and a minus.
+  return /^x$/i.test(text[at] ?? "") && !named(at) && (named(at + 1) || /^[\p{Sc}(]$/u.test(text[at + 1] ?? "") || (/^[\p{L}\p{N}]$/u.test(text[at + 1] ?? "") && scanNumber(text, at + 1) !== null));
+}
+
 const cut = (s: string) => (s.length > 40 ? `${s.slice(0, 40).trimEnd()}…` : s);
 
 /** Reads `text`, the sum of row `self`, or throws a {@link SumFault}. */
@@ -63,11 +77,7 @@ export function parseSum(text: string, names: readonly string[], self: number): 
   const skip = () => {
     while (i < text.length && /^\s$/.test(text[i]!)) i++;
   };
-  /** Whether `words` stand at `at`, whole: a letter after a letter is another word. */
-  const stands = (words: string, at: number) =>
-    words !== "" &&
-    text.slice(at, at + words.length).toLowerCase() === words &&
-    !(WORD_CHAR.test(words.at(-1)!) && WORD_CHAR.test(text[at + words.length] ?? ""));
+  const stands = (words: string, at: number) => standsIn(text, words, at);
   const eat = (options: readonly string[]): string | null => {
     skip();
     const found = options.find((w) => stands(w, i));
@@ -80,7 +90,7 @@ export function parseSum(text: string, names: readonly string[], self: number): 
   let afterX = -1;
   /** What the letter x stands before, at the end of a part. */
   const pastX = (): string => {
-    const past = i === afterX ? text.slice(i) : isX(text[i]) && !/^\p{L}/u.test(text.slice(i + 1)) ? text.slice(i + 1).trim() : "";
+    const past = i === afterX ? text.slice(i) : (isX(text[i]) && !/^\p{L}/u.test(text.slice(i + 1))) || isXForTimes(text, i, names) ? text.slice(i + 1).trim() : "";
     return /^[\p{L}\p{N}\p{Sc}(]/u.test(past) ? past : "";
   };
   const nameAt = (at: number) => byLength.find(({ name }) => stands(name, at));
@@ -144,7 +154,13 @@ export function parseSum(text: string, names: readonly string[], self: number): 
     }
     const n = scanNumber(text, i);
     if (!n) throw unread();
-    i = n.end;
+    // The x of `3xWeight` was read with the unit, or is what comes next.
+    const { unit } = n.number;
+    const past = text.slice(n.end);
+    const x = unit && !unit.pre ? n.end - unit.text.length : n.end + past.length - past.trimStart().length;
+    const times = isXForTimes(text, x, names);
+    i = times ? x : n.end;
+    if (times) throw unread(true);
     if (!n.number.unit?.pre && isX(n.number.unit?.text)) afterX = text.length - text.slice(i).trimStart().length;
     return { kind: "number", number: n.number, text: n.number.text };
   };
@@ -202,6 +218,25 @@ export function numbersIn(sum: Sum): WrittenNumber[] {
   return [...of(sum.part), ...sum.endings.flatMap((e) => (e.least ? of(e.least) : []))];
 }
 
+/** The numbers and the rows that `sum` is worked out from where the rows have these values: of a choice, the part that is taken. */
+export function takenIn(sum: Sum, rows: readonly number[]): { numbers: WrittenNumber[]; rows: number[] } {
+  const of = (p: Part): Part[] => {
+    if (p.kind === "number" || p.kind === "row") return [p];
+    if (p.kind === "brackets") return of(p.inner);
+    if (p.kind === "sum") return [...of(p.a), ...of(p.b)];
+    const value = valueOf(p, rows);
+    return [p.a, p.b].flatMap((side) => (alike(valueOf(side, rows), value) ? of(side) : []));
+  };
+  let taken = of(sum.part);
+  sum.endings.forEach((e, k) => {
+    if (!e.least) return;
+    const [before, least] = [ended(valueOf(sum.part, rows), sum.endings.slice(0, k), rows), valueOf(e.least, rows)];
+    if (alike(before, least)) taken.push(...of(e.least));
+    else if (least > before) taken = of(e.least);
+  });
+  return { numbers: taken.flatMap((p) => (p.kind === "number" ? [p.number] : [])), rows: taken.flatMap((p) => (p.kind === "row" ? [p.row] : [])) };
+}
+
 /** Drops the noise of binary fractions: 0.077 × 110 000 is 8 470.000000000001. */
 const clean = (x: number) => Number(x.toPrecision(12));
 
@@ -227,24 +262,13 @@ export function valueOf(part: Part, rows: readonly number[], divisors?: number[]
 const roundDown = (x: number) => Math.floor(x + 1e-9);
 
 /** `value` after the row's «at least» and «rounded down». */
-export function ended(value: number, endings: readonly Ending[], rows: readonly number[], divisors?: number[], round = roundDown): number {
+export function ended(value: number, endings: readonly Ending[], rows: readonly number[], divisors?: number[]): number {
   let x = clean(value);
-  for (const e of endings) x = e.least ? Math.max(x, valueOf(e.least, rows, divisors)) : round(x);
+  for (const e of endings) x = e.least ? Math.max(x, valueOf(e.least, rows, divisors)) : roundDown(x);
   return x + 0;
 }
 
-export const sumValue = (sum: Sum, rows: readonly number[], divisors?: number[], round?: (x: number) => number): number => ended(valueOf(sum.part, rows, divisors), sum.endings, rows, divisors, round);
-
-/** Rounds down once, and from then on only takes away what the rounding took
- *  the first time, so a small change in a sum shows after it. */
-export function heldRounding(): { round: (x: number) => number; again: () => void } {
-  const taken: number[] = [];
-  let k = 0;
-  return {
-    round: (x) => x - (taken[k++] ??= x - roundDown(x)),
-    again: () => void (k = 0),
-  };
-}
+export const sumValue = (sum: Sum, rows: readonly number[], divisors?: number[]): number => ended(valueOf(sum.part, rows, divisors), sum.endings, rows, divisors);
 
 const bare = (p: Part): Part => (p.kind === "brackets" ? bare(p.inner) : p);
 
