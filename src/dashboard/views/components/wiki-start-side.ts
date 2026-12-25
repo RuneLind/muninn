@@ -11,6 +11,7 @@ import type { WikiListing } from "./wiki-filter.ts";
 import { localIsoDay } from "./wiki-new-since.ts";
 import { shownView } from "./wiki-pane-view.ts";
 import { quizOverviewHref } from "./wiki-quiz-controller.ts";
+import { railLanguage } from "./wiki-rail-lens.ts";
 import { newsHtml, notesHtml, quizCounts, quizHtml, SIDE_PANE_HIDDEN_MAX, startSideWords, type Fetched, type WikiStartSide } from "./wiki-start-side-model.ts";
 
 export const START_SIDE_ID = "wikiStartSide";
@@ -100,7 +101,7 @@ const written = new WeakMap<Element, string>();
 
 function paint(side: WikiStartSide): void {
   if (!held) return;
-  const lang = side.language;
+  const lang = railLanguage();
   held.setAttribute("aria-label", startSideWords(lang).region);
   const put = (part: string, html: string) => {
     const el = held!.querySelector<HTMLElement>(`[data-side="${part}"]`)!;

@@ -79,10 +79,12 @@ const notes = async (app: Hono, wiki = "library") => {
 const side = async (app: Hono, wiki = "library") =>
   JSON.parse(/window\.__WIKI_START_SIDE__ = (.*);\n/.exec(await (await app.request(`/wiki?wiki=${wiki}`)).text())![1]!);
 
+const told = async (app: Hono, wiki: string) => /window\.__WIKI_LANGUAGE__ = (.*);\n/.exec(await (await app.request(`/wiki?wiki=${wiki}`)).text())?.[1];
+
 describe("who sees the notes", () => {
   test.each(["user", "admin"] as const)("somebody in fag, as %s: the page is told to ask, and the route answers", async (role) => {
     const app = appAs("f000001", role);
-    expect(await side(app)).toEqual({ language: "en", openNote: "Not settled", quiz: true });
+    expect(await side(app)).toEqual({ openNote: "Not settled", quiz: true });
     expect(await notes(app)).toEqual({ status: 200, body: { notes: 1, pages: [{ relPath: "notes/Shelf.md", title: "Shelf", topics: ["Shelf time"] }] } });
   });
 
@@ -94,7 +96,7 @@ describe("who sees the notes", () => {
     ["an instance where nobody logs in", undefined, "user"],
   ] as const)("%s: the page asks for nothing, and the route says 403 with no page in it", async (_who, ident, role) => {
     const app = appAs(ident, role);
-    expect(await side(app)).toEqual({ language: "en", openNote: null, quiz: false });
+    expect(await side(app)).toEqual({ openNote: null, quiz: false });
     const { status, body } = await notes(app);
     expect([status, body.code]).toEqual([403, "not_in_group"]);
     expect(JSON.stringify(body)).not.toContain("Shelf");
@@ -109,7 +111,18 @@ describe("who sees the notes", () => {
 describe("the wikis", () => {
   test("one without a quiz: somebody in fag gets the notes, and the page does not ask for quiz numbers", async () => {
     await setBot({ ...START, wiki: "harbour" });
-    expect(await side(appAs("F000001"), "harbour")).toEqual({ language: "en", openNote: "Not settled", quiz: false });
+    expect(await side(appAs("F000001"), "harbour")).toEqual({ openNote: "Not settled", quiz: false });
+  });
+
+  test("the page is told the wiki's language where it has the panel, the box or a quiz, and nowhere else", async () => {
+    for (const wiki of ["library", "harbour"]) await writeFile(path.join(base, wiki, ".wiki-reader.json"), '{"language":"no"}');
+    const app = appAs("X000003");
+    expect([await told(app, "library"), await told(app, "harbour")]).toEqual(['"no"', "null"]);
+    // The panel and the box alone, and the quiz alone.
+    await setBot({ ...START, wiki: "harbour" });
+    expect([await told(app, "library"), await told(app, "harbour")]).toEqual(['"no"', '"no"']);
+    await rm(path.join(base, "library/.wiki-reader.json"));
+    expect(await told(app, "library")).toBe('"en"');
   });
 
   test("one no bot names has no panel and no notes; one that is not served is not found", async () => {
@@ -130,9 +143,7 @@ describe("the wikis", () => {
   test("a block without the words: what is new, and no notes", async () => {
     await setBot({ ...START, openNote: undefined });
     const app = appAs("F000001");
-    expect(await side(app)).toEqual({ language: "en", openNote: null, quiz: true });
-    await writeFile(path.join(base, "library/.wiki-reader.json"), '{"language":"no"}');
-    expect(await side(app)).toMatchObject({ language: "no" });
+    expect(await side(app)).toEqual({ openNote: null, quiz: true });
     expect(await notes(app)).toMatchObject({ status: 404, body: { code: "no_open_note" } });
   });
 });

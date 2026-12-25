@@ -17,7 +17,7 @@ const saved = new Map<string, PropertyDescriptor | undefined>();
 const realFetch = globalThis.fetch;
 const sleep = Bun.sleep;
 
-const FAG: WikiStartSide = { language: "en", openNote: "Not settled", quiz: true };
+const FAG: WikiStartSide = { openNote: "Not settled", quiz: true };
 const EMPTY = '<div class="wiki-conn-empty">Select a page to see its connections.</div>';
 let asked: string[] = [];
 let answers: Record<string, () => unknown> = {};
@@ -81,6 +81,7 @@ beforeEach(() => {
   answers = { "/api/wiki/open-notes": () => ({ notes: 7, pages: pagesOf(7) }), "/api/wiki/quiz/overview": () => ({ state: "ok", questions: [{ next: "waiting" }, { next: "no-pick" }, { next: "split" }] }) };
   pages = [{ title: "Rye", relPath: "Rye.md", created: "2026-01-02", updated: "2026-01-02", backlinkCount: 0 } as WikiListing];
   g.__WIKI_START_SIDE__ = FAG;
+  g.__WIKI_LANGUAGE__ = "en";
   document.body.innerHTML = `<div id="articleWrap"></div><div id="connBody">${EMPTY}</div>`;
 });
 
@@ -92,7 +93,8 @@ test("a wiki no bot names: no panel, no request, and the pane as before", async 
 });
 
 test("somebody outside fag: what is new, and nothing is asked for", async () => {
-  g.__WIKI_START_SIDE__ = { language: "no", openNote: null, quiz: false } satisfies WikiStartSide;
+  g.__WIKI_START_SIDE__ = { openNote: null, quiz: false } satisfies WikiStartSide;
+  g.__WIKI_LANGUAGE__ = "no";
   expect(draw()).toBe(true);
   await sleep(5);
   expect(part("news").textContent).toContain("Rye");
@@ -201,7 +203,7 @@ test("a request that fails is said; a quiz with nothing for fag, or none, is not
 test("a screen reader hears the panel by name, in the wiki's language", () => {
   for (const [language, name] of [["no", "Nytt og ventende"], ["en", "New and waiting"]] as const) {
     mod.__forgetStartSideForTest();
-    g.__WIKI_START_SIDE__ = { ...FAG, language };
+    g.__WIKI_LANGUAGE__ = language;
     draw();
     expect([panel()!.getAttribute("role"), panel()!.getAttribute("aria-label")]).toEqual(["region", name]);
   }

@@ -727,6 +727,23 @@ export function renderQuiz(): void {
   document.getElementById("articleWrap")?.scrollTo?.(0, 0);
 }
 
+/** The first page list came. A quiz on screen stays as the reader has it, but for
+ *  the names of pages the list has, which become links; false when none is shown. */
+export function keepQuiz(): boolean {
+  if (!shown()) return false;
+  for (const name of document.querySelectorAll<HTMLElement>("#wikiQuizPage [data-unlisted]")) {
+    const rel = name.dataset.unlisted!;
+    const href = deps.pageHrefIfListed(rel);
+    if (!href) continue;
+    const link = document.createElement("a");
+    link.setAttribute("href", href);
+    link.setAttribute("data-relpath", rel);
+    link.textContent = name.textContent;
+    name.replaceWith(link);
+  }
+  return true;
+}
+
 function list() {
   const state = currentState();
   if (state.kind !== "body" || state.body.state !== "ok") return [];

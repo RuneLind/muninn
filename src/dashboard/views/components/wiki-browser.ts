@@ -329,11 +329,12 @@ import {
 import { getWorkMap, headCardMap, retryFailedMap, workMapFetchFor } from "./wiki-work-map-cache.ts";
 import { areaFromUrl, areasOverviewSlotHtml, handleAreasClick, initAreas, pageAreasLineFor, renderArea, repaintArea, setAreasListing, type AreasDeps } from "./wiki-areas-controller.ts";
 import { AREA_PARAM } from "./wiki-areas.ts";
-import { handleQuizClick, handleQuizInput, initQuiz, quizFromUrl, renderQuiz, setQuizListing, type QuizDeps } from "./wiki-quiz-controller.ts";
+import { handleQuizClick, handleQuizInput, initQuiz, keepQuiz, quizFromUrl, renderQuiz, setQuizListing, type QuizDeps } from "./wiki-quiz-controller.ts";
 import { headCardHtml, LINE_CLASS, toggleHeadCardFold } from "./wiki-head-card.ts";
 import { headCardInput } from "./wiki-head-card-input.ts";
 import { holdStartBox } from "./wiki-start-box.ts";
 import { hasStartSide, holdStartSide, refreshStartSide, START_SIDE_ID, type StartSideDeps } from "./wiki-start-side.ts";
+import { WIKI_LOADING_TEXT } from "./wiki-start-side-model.ts";
 import {
   initMenus,
   openThreadRowMenu,
@@ -612,8 +613,8 @@ function syncDisplayFromUrl(): void {
 let allPages: WikiListing[] = [];
 /** Has any listing arrived? Before it, the find palette says "Loading". */
 let pagesLoaded = false;
-/** Did the boot request for the listing fail? The palette then says so. */
-let pagesLoadFailed = false;
+/** Why the boot request for the listing failed, as the first page says it (HTML); null while it has not. */
+let pagesError: string | null = null;
 /** The server's index-scan instant from `/api/wiki/pages`, kept solely to anchor the
  *  recency reads' `now` (see `recencyNow`). Null until the listing lands / on a
  *  degraded response. */
@@ -1178,7 +1179,7 @@ function switchStartTab(name: string | null): void {
 }
 
 function startSideDeps(): StartSideDeps {
-  return { withWiki, hrefOf: pageUrlByRelPath, pages: () => (pagesLoaded ? allPages : pagesLoadFailed ? "failed" : "loading") };
+  return { withWiki, hrefOf: pageUrlByRelPath, pages: () => (pagesLoaded ? allPages : pagesError !== null ? "failed" : "loading") };
 }
 
 /** Does the address open the wiki's first page? Read at boot, before the page list. */
@@ -1187,12 +1188,25 @@ function opensFirstPage(): boolean {
   return !p.get("relPath") && !p.get("page") && !p.get("issue") && !quizFromUrl(p) && effortFromUrl(p) === null && areaFromUrl(p) === null;
 }
 
+/** The first page while there is no page list: on its way, or why it failed. */
+function paintStartWithoutPages(): void {
+  const putSideBack = holdStartSide(startSideDeps());
+  document.getElementById("articleWrap")!.innerHTML = `<div class="wiki-empty-state">${pagesError ?? WIKI_LOADING_TEXT}</div>`;
+  putSideBack();
+}
+
 function renderStart(): void {
   // Returning to the browse view is the moment a page set stashed during reading
   // becomes safe to apply — before anything below reads `allPages`.
   applyPendingPages();
   // No article and no graph (its URL carries no `display=`; Back restores it).
   enterView("start");
+  // Back from what the panel opened, with no list yet: the first page as it stood, not an empty one.
+  if (hasStartSide() && !pagesLoaded) {
+    endViewFocusMode();
+    paintStartWithoutPages();
+    return;
+  }
   let html =
     '<div class="wiki-start"><div class="wiki-article-head"><h1>Knowledge Wiki</h1>' +
     '<div class="wiki-meta-row"><span class="wiki-dates">Browse by search and filters on the left, or start from a hub below. Click any wikilink to follow connections.</span></div></div>' +
@@ -2316,7 +2330,11 @@ function bootRender(applied: PendingPages): void {
     const area = page || effort !== null ? null : areaFromUrl(params);
     if (page) loadPage(page, false);
     // `?quiz=1`: the fag quiz (plan muninn-fag-quiz, P1).
-    else if (quizFromUrl(params)) renderQuiz();
+    // One opened before this first listing stays as the reader has it.
+    else if (quizFromUrl(params)) {
+      if (keepQuiz()) renderList();
+      else renderQuiz();
+    }
     // `?effort=<id>`: the effort page (work map P3), with no page behind it.
     else if (effort !== null) {
       renderEffort(effort);
@@ -2364,12 +2382,11 @@ function applyPendingPages(): boolean {
 function paintBootError(html: string): void {
   if (pagesRefresh.bootRendered) return;
   // An open palette is still saying "Loading pages…".
-  pagesLoadFailed = true;
+  pagesError = html;
   // The first page's panel stands before the list: a page or the quiz opened from it stays.
   if (!hasStartSide() || ((shownView() ?? "start") === "start" && currentViewState() === "start")) {
-    const putSideBack = document.getElementById(START_SIDE_ID) ? holdStartSide(startSideDeps()) : null;
-    document.getElementById("articleWrap")!.innerHTML = `<div class="wiki-empty-state">${html}</div>`;
-    putSideBack?.();
+    if (document.getElementById(START_SIDE_ID)) paintStartWithoutPages();
+    else document.getElementById("articleWrap")!.innerHTML = `<div class="wiki-empty-state">${html}</div>`;
   }
   refreshFind();
 }
@@ -3286,7 +3303,7 @@ export function boot(): { dispose(): void } {
   // listener is document-level, bubble phase. See `wiki-find-palette.ts`.
   initFindPalette({
     getPages: () => allPages,
-    listingState: () => (pagesLoaded ? "ready" : pagesLoadFailed ? "failed" : "loading"),
+    listingState: () => (pagesLoaded ? "ready" : pagesError !== null ? "failed" : "loading"),
     getNear: () => (currentNear && currentNear.relPath === currentRelPath ? currentNear.near : {}),
     getScannedAt: () => scannedAtMs,
     openPage: (relPath) => loadPageByRelPath(relPath),

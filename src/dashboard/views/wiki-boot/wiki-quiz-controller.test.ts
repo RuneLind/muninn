@@ -1960,6 +1960,36 @@ test("somebody in no group at the overview's address: the address says the tab t
   expect(quizParam()).toBe("1");
 });
 
+test("the first list comes under the open quiz: only the names of listed pages change, into the links the quiz draws", async () => {
+  await openQuiz();
+  // Each place that names a page: a question's sources, and Øv's pages to read.
+  const links = () => wrap().querySelectorAll("a[data-relpath]").length;
+  const check = () => {
+    const page = wrap().firstElementChild as HTMLElement;
+    const text = page.textContent;
+    pageHref = () => null;
+    expect([ctl.keepQuiz(), links()]).toEqual([true, 0]);
+    pageHref = (rel) => `/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(rel)}`;
+    expect(ctl.keepQuiz()).toBe(true);
+    expect([links() > 0, wrap().firstElementChild === page, page.textContent === text]).toEqual([true, true, true]);
+    const kept = wrap().innerHTML;
+    ctl.renderQuiz();
+    expect(wrap().innerHTML === kept).toBe(true);
+    pageHref = () => null;
+    ctl.renderQuiz();
+  };
+  for (let i = 0; i < QS.length; i++) {
+    const wrong = QS[i]!.options.findIndex((o) => !o.right);
+    click(el(`[data-quiz-pick="${wrong}"]`));
+    if (i === 0) check();
+    click(el('[data-quiz-step="1"]'));
+  }
+  expect(el("[data-quiz-summary]").getAttribute("data-quiz-summary")).toBe("ov");
+  check();
+  (await import("../components/wiki-pane-view.ts")).enterView("start");
+  expect(ctl.keepQuiz()).toBe(false);
+});
+
 test("the quiz opened before the first page list: the list that comes keeps what was answered and is being saved", async () => {
   groups = ["fag"];
   ctl.resetQuizForTest();

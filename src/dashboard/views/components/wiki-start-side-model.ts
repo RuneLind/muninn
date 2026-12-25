@@ -11,13 +11,14 @@ export const SIDE_PANE_HIDDEN_MAX = 1100;
 
 /** What the server gives the page (`window.__WIKI_START_SIDE__`); null and false for a viewer outside `fag`. */
 export interface WikiStartSide {
-  /** The wiki's language: the panel stands before the page list, which also tells it. */
-  language: QuestionLanguage;
   /** The words the notes are found by, also their heading. */
   openNote: string | null;
   /** The wiki has a quiz this viewer settles answers in. */
   quiz: boolean;
 }
+
+/** What stands on the page until the page list comes. */
+export const WIKI_LOADING_TEXT = "Loading wiki…";
 
 export const NEWS_DAYS = 5;
 export const NEWS_NAMES = 3;

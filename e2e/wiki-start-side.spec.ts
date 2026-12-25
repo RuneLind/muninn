@@ -385,6 +385,159 @@ test.describe("somebody in the group fag", () => {
     await expect(overview).toBeVisible();
   });
 
+  /** What the first page shows, as a reader sees it: the middle and the list beside it. */
+  const firstPageNow = (page: Page) => page.evaluate(() => ["articleWrap", "wikiList", "wikiCount"].map((id) => document.getElementById(id)!.innerText.trim()));
+  const openFromPanel = {
+    "a page": async (page: Page) => {
+      await page.locator("#wikiStartSide").getByRole("link", { name: "Rugbrød" }).click();
+      await expect(page.locator("#articleWrap h1")).toHaveText("Rugbrød");
+    },
+    "the quiz": async (page: Page) => {
+      await page.locator("#wikiStartSide").getByRole("link", { name: "Åpne oversikten" }).click();
+      await expect(page.locator('[data-quiz-ov-state="ok"]')).toBeVisible();
+    },
+  };
+  const drawnInFull = async (page: Page) => {
+    await expect(page.locator("#wikiAreasOverview")).toBeVisible();
+    await expect(page.locator("#wikiStartBox")).toBeVisible();
+    await expect(page.locator("#articleWrap .wiki-empty-state")).toHaveCount(0);
+    await expect(page.locator("#wikiStartSide")).toContainText("Ny side: Rugbrød");
+  };
+  /** The reader comes back to the window a minute later: the list is asked for again. */
+  const comeBack = (page: Page) =>
+    page.evaluate(() => {
+      const later = Date.now() + 60_000;
+      Date.now = () => later;
+      window.dispatchEvent(new Event("focus"));
+    });
+
+  for (const [what, open] of Object.entries(openFromPanel)) {
+    for (const width of [1280, 390]) {
+      test(`Back from ${what} while the page list is on its way, ${width} px: the first page as it stood, and in full when the list comes`, async ({ page }) => {
+        await page.setViewportSize({ width, height: 900 });
+        let send!: () => void;
+        const held = new Promise<void>((r) => (send = r));
+        await page.route("**/api/wiki/pages?*", async (route) => (await held, route.continue()));
+        await page.goto(first(PORT));
+        await expect(page.locator("#wikiStartSide")).toContainText("2 svar venter");
+        const before = await firstPageNow(page);
+        expect(before[0]).toContain("Loading wiki…");
+        await open(page);
+        await page.goBack();
+        await expect(page.locator("#wikiStartSide")).toContainText("2 svar venter");
+        expect(await firstPageNow(page)).toEqual(before);
+        await expect(focusMode(page)).toHaveCount(0);
+        send();
+        await drawnInFull(page);
+      });
+
+      test(`Back from ${what} after the page list failed, ${width} px: the same error, and in full when a later try works`, async ({ page }) => {
+        await page.setViewportSize({ width, height: 900 });
+        let works = false;
+        await page.route("**/api/wiki/pages?*", (route) => (works ? route.continue() : route.fulfill({ status: 500, json: { error: "no" } })));
+        await page.goto(first(PORT));
+        await expect(page.locator("#wikiStartSide")).toContainText("2 svar venter");
+        await expect(page.locator("#wikiStartSide")).toContainText("kunne ikke hentes nå");
+        const before = await firstPageNow(page);
+        expect(before[0]).toContain("No wiki named");
+        await open(page);
+        await page.goBack();
+        await expect(page.locator("#wikiStartSide")).toContainText("2 svar venter");
+        expect(await firstPageNow(page)).toEqual(before);
+        works = true;
+        await comeBack(page);
+        await drawnInFull(page);
+      });
+    }
+  }
+
+  test("the page list fails under an open page: Back is the first page with the error", async ({ page }) => {
+    let fail!: () => void;
+    const held = new Promise<void>((r) => (fail = r));
+    await page.route("**/api/wiki/pages?*", async (route) => (await held, route.fulfill({ status: 500, json: { error: "no" } })));
+    await page.goto(first(PORT));
+    await openFromPanel["a page"](page);
+    const answered = page.waitForResponse(/api\/wiki\/pages/);
+    fail();
+    await answered;
+    await page.waitForTimeout(200);
+    await page.goBack();
+    await expect(page.locator("#articleWrap .wiki-empty-state")).toContainText("No wiki named");
+    await expect(page.locator("#articleWrap .wiki-start")).toHaveCount(0);
+  });
+
+  for (const tab of ["Kontroller fasiten", "Oversikt"]) {
+    test(`the page list comes, and is read again, under the open quiz (${tab}): the place, the focus and what is typed stand`, async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height: 420 });
+      let send!: () => void;
+      const held = new Promise<void>((r) => (send = r));
+      let extra = "";
+      await page.route("**/api/wiki/pages?*", async (route) => {
+        await held;
+        const res = await route.fetch();
+        const body = (await res.json()) as { pages: { title: string }[] };
+        if (extra) body.pages[0]!.title = extra;
+        await route.fulfill({ response: res, json: body });
+      });
+      await page.goto(first(PORT));
+      await openFromPanel["the quiz"](page);
+      const quiz = page.locator("#wikiQuizPage");
+      if (tab !== "Oversikt") {
+        await quiz.locator('[data-quiz-mode="kontroll"]').click();
+        // An ordinary question: its pick stays in the browser, and nothing is saved.
+        await quiz.locator('[data-quiz-step="1"]').click();
+        await expect(quiz.locator("[data-quiz-verdict]")).toHaveCount(0);
+        await quiz.locator("[data-quiz-pick]").first().click();
+        await expect(quiz.locator("[data-quiz-verdict]").first()).toBeVisible();
+        await quiz.locator("[data-quiz-comment]").fill("Hva med ferger?");
+        await quiz.locator("[data-quiz-comment]").evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(4, 7));
+        // Its source is on a page nobody can say is in the wiki yet.
+        await expect(quiz.locator(".wiki-quiz-src a[data-relpath]")).toHaveCount(0);
+      } else await quiz.locator("[data-quiz-ov-toggle]").last().focus();
+      await page.locator("#articleWrap").evaluate((el) => el.scrollTo(0, 150));
+      const now = () =>
+        page.evaluate(() => {
+          const wrap = document.getElementById("articleWrap")!;
+          const at = document.activeElement as HTMLElement;
+          const box = wrap.querySelector<HTMLTextAreaElement>("[data-quiz-comment]");
+          return { top: wrap.scrollTop, focus: at.outerHTML.slice(0, 120), comment: box && [box.value, box.selectionStart, box.selectionEnd], text: wrap.innerText, same: (wrap.firstElementChild as HTMLElement).dataset.mark };
+        });
+      await page.locator("#articleWrap > *").first().evaluate((el) => (el.dataset.mark = "drawn before the list"));
+      const before = await now();
+      expect(before.top).toBe(150);
+      expect(before.comment).toEqual(tab === "Oversikt" ? null : ["Hva med ferger?", 4, 7]);
+      expect(before.focus).toContain(tab === "Oversikt" ? "data-quiz-ov-toggle" : "data-quiz-comment");
+      send();
+      await expect(page.locator("#wikiList .wiki-quiz-rail-link")).toHaveCount(1);
+      expect(await now()).toEqual(before);
+      if (tab !== "Oversikt") await expect(quiz.locator(".wiki-quiz-src a[data-relpath]")).toHaveCount(1);
+      extra = "Nytt navn";
+      await comeBack(page);
+      await expect(page.locator("#wikiList")).toContainText("Nytt navn");
+      expect(await now()).toEqual(before);
+      // Another question, tab or address is still read from its top.
+      const top = () => page.locator("#articleWrap").evaluate((el) => el.scrollTop);
+      if (tab !== "Oversikt") {
+        await quiz.locator('[data-quiz-step="1"]').click();
+        expect(await top()).toBe(0);
+      }
+      await page.locator("#articleWrap").evaluate((el) => el.scrollTo(0, 150));
+      await page.evaluate(() => (document.querySelector("#wikiList .wiki-quiz-rail-link") as HTMLElement).click());
+      expect(await top()).toBe(0);
+    });
+  }
+
+  for (const how of ["late", "failing"]) {
+    test(`the quiz is in the wiki's language with a ${how} page list`, async ({ page }) => {
+      await page.route("**/api/wiki/pages?*", (route) => (how === "late" ? new Promise<void>(() => {}) : route.fulfill({ status: 500, json: { error: "no" } })));
+      await page.goto(first(PORT));
+      await openFromPanel["the quiz"](page);
+      await expect(page.locator("#wikiQuizPage [data-quiz-mode]")).toHaveText(["Kontroller fasiten", /^Øv/, "Oversikt"]);
+      await page.locator('[data-quiz-mode="kontroll"]').click();
+      await expect(page.locator("#wikiQuizPage")).toContainText("Hviler på");
+    });
+  }
+
   test("the window gets narrow and wide again: the panel moves under the areas and back", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(first(PORT));

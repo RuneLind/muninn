@@ -78,10 +78,11 @@ import { wikiStaleSummaryStyles } from "./components/wiki-stale-summary.ts";
 import { wikiStaleMarkStyles } from "./components/wiki-stale-marks.ts";
 import { quizStyles } from "./components/wiki-quiz.ts";
 import { startBoxStyles, type WikiStartBox } from "./components/wiki-start-box-model.ts";
-import { SIDE_PANE_HIDDEN_MAX, startSideStyles, type WikiStartSide } from "./components/wiki-start-side-model.ts";
+import { SIDE_PANE_HIDDEN_MAX, startSideStyles, WIKI_LOADING_TEXT, type WikiStartSide } from "./components/wiki-start-side-model.ts";
 import { ISSUE_STATUS_STYLES } from "./components/wiki-issue-rows.ts";
 import { FACTCHECK_CONF_CHIP_CSS } from "./components/factcheck-conf-chip-styles.ts";
 import type { AuthRole } from "../../auth/role.ts";
+import type { QuestionLanguage } from "../../format/question-labels.ts";
 
 /* Inline stroke icons for the pane toggles — sized/coloured by .wiki-pane-btn. */
 const SVG_COLLAPSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>';
@@ -178,6 +179,8 @@ export async function renderWikiPage(opts?: {
   startBox?: WikiStartBox | null;
   /** The side panel of that first page; null on a wiki without the box. */
   startSide?: WikiStartSide | null;
+  /** The wiki's language, where the page draws words before the page list tells it: the panel, the box, the quiz. */
+  language?: QuestionLanguage | null;
 }): Promise<string> {
   const assets = await getWikiAssets();
   const wikis = opts?.wikis ?? [];
@@ -352,7 +355,7 @@ export async function renderWikiPage(opts?: {
       <div class="wiki-breadcrumb" id="wikiBreadcrumb" style="display:none"></div>
       <div class="wiki-sec" id="${SECTION_BAR_ID}" hidden></div>
       <div class="wiki-article-wrap" id="articleWrap">
-        <div class="wiki-empty-state">Loading wiki…</div>
+        <div class="wiki-empty-state">${WIKI_LOADING_TEXT}</div>
       </div>
     </div>
 
@@ -408,6 +411,7 @@ export async function renderWikiPage(opts?: {
   <script>
     window.__WIKI_NAME__ = ${escJsonScript(selected)};
     window.__WIKI_START__ = ${escJsonScript(opts?.startBox ?? null)};
+    window.__WIKI_LANGUAGE__ = ${escJsonScript(opts?.language ?? null)};
     window.__WIKI_START_SIDE__ = ${escJsonScript(opts?.startSide ?? null)};
     // Wiki-readonly instance: the client dims + blocks the write actions so the
     // 403 is visible before the click (the server is still the authority).

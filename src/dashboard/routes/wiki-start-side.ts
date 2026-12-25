@@ -10,7 +10,7 @@ import { authMode } from "../../auth/policy.ts";
 import { startPageFor } from "../../bots/start-page-lookup.ts";
 import { resolveServingProfile, resolveWikiAnswerConfig, type Config } from "../../config.ts";
 import { FAG_GROUP, viewerGroupKeys } from "../../format/question.ts";
-import { DEFAULT_QUESTION_LANGUAGE } from "../../format/question-labels.ts";
+import { DEFAULT_QUESTION_LANGUAGE, type QuestionLanguage } from "../../format/question-labels.ts";
 import { getLog } from "../../logging.ts";
 import { openNotesOf } from "../../wiki/open-notes.ts";
 import type { WikiRegistryEntry } from "../../wiki/registry.ts";
@@ -34,15 +34,20 @@ function viewerIsFag(c: Context, config: Partial<Config>): boolean {
 }
 
 /** What the page needs to draw the panel, or null for a wiki no bot names. */
-export async function startSideFor(c: Context, entry: WikiRegistryEntry | undefined, config: Partial<Config>): Promise<WikiStartSide | null> {
+export function startSideFor(c: Context, entry: WikiRegistryEntry | undefined, config: Partial<Config>): WikiStartSide | null {
   const start = startPageFor(entry?.name);
   if (!entry || !start) return null;
   const isFag = viewerIsFag(c, config);
   return {
-    language: (await readWikiReaderConfig(entry.root))?.language ?? DEFAULT_QUESTION_LANGUAGE,
     openNote: (isFag && start.page.openNote) || null,
     quiz: isFag && quizBankDirFor(entry.name, config) !== null,
   };
+}
+
+/** The wiki's language for a page with words to draw before its page list: the panel and the box, or a quiz. Null on any other wiki. */
+export async function earlyLanguageFor(entry: WikiRegistryEntry | undefined, config: Partial<Config>): Promise<QuestionLanguage | null> {
+  if (!entry || (!startPageFor(entry.name) && quizBankDirFor(entry.name, config) === null)) return null;
+  return (await readWikiReaderConfig(entry.root))?.language ?? DEFAULT_QUESTION_LANGUAGE;
 }
 
 export function registerWikiOpenNotesRoute(app: Hono, config: Config): void {
