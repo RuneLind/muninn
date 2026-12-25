@@ -13,7 +13,7 @@ import { MAX_CHECKED_CLAIMS } from "../../../answer-sources/limits.ts";
 import { MODAL_SELECTOR } from "../../../dashboard/views/components/wiki-panes.ts";
 import { button, cardOf, el, keyOf, misfits, newTabLink, putUnder, sign, withoutOf, type CardHost } from "./source-panel-cards.ts";
 import { cardOfClaim, headingOf, markName, panelAnswer, placeKey, type PanelAnswer, type SourceCard } from "./source-panel-model.ts";
-import { pageFrame, type PageOutcome } from "./source-panel-page.ts";
+import { FIELDS, pageFrame, type PageOutcome } from "./source-panel-page.ts";
 import { SOURCE_PANEL_NARROW } from "./source-panel-styles.ts";
 import { PANEL_TEXTS, type PanelLanguage } from "./source-panel-texts.ts";
 
@@ -76,7 +76,7 @@ export function makeSourcePanel(host: Host) {
   over.hidden = true;
   side.append(over);
   const lastOfHead = () => tab.querySelector("a") ?? back;
-  const frame = pageFrame(holder, { escape: () => closePage(), leave: () => lastOfHead().focus({ preventScroll: true }) });
+  const frame = pageFrame(holder, () => lastOfHead().focus({ preventScroll: true }));
   over.addEventListener("keydown", (e) => {
     const at = e.target as HTMLElement;
     if (e.key === "Tab" && !e.shiftKey && at === lastOfHead() && frame.enter(at)) e.preventDefault();
@@ -142,8 +142,19 @@ export function makeSourcePanel(host: Host) {
     if (open) back.textContent = `← ${isNarrow() ? t.backToAnswer : t.allSources}`;
   }
 
+  // ── Where the focus goes ──
+  // Only when what goes away has it: to what opened that, on the screen. Asked before the change, which drops it.
+
+  const holds = (node: Element | null | undefined) => !!node?.contains(document.activeElement);
+
+  function focusOn(node: HTMLElement | null | undefined): void {
+    node?.focus({ preventScroll: true });
+    node?.scrollIntoView({ block: "nearest" });
+  }
+
   function closePage(toCard = false): void {
     if (!open) return;
+    const held = holds(over);
     frame.close();
     keepMark(() => {
       open = null;
@@ -153,11 +164,9 @@ export function makeSourcePanel(host: Host) {
       drawInline();
       side.scrollTop = sideAt;
     });
-    if (toCard) return focusCard();
-    const opener = openedBy === "card" && cardNow()?.querySelector<HTMLElement>(".src-open");
-    if (!opener) return focusMark();
-    opener.focus({ preventScroll: true });
-    opener.scrollIntoView({ block: "nearest" });
+    if (!held) return;
+    if (toCard) focusCard();
+    else focusOn((openedBy === "card" && cardNow()?.querySelector<HTMLElement>(".src-open")) || markNow());
   }
 
   // ── The answers ──
@@ -279,37 +288,34 @@ export function makeSourcePanel(host: Host) {
   /** The pressed card where the reader sees it: in the list, also in the drawer, or under its paragraph. */
   const cardNow = () => (isNarrow() && !layout.classList.contains("side-open") ? inline : listed());
 
+  /** What a card or a page goes back to: the pressed number. */
+  const markNow = () => (pressed && slotOf(pressed)?.querySelector("button")) || document.getElementById("chatInput");
+
   function focusCard(): void {
     const node = cardNow();
     node?.closest<HTMLElement>("[tabindex]")?.focus({ preventScroll: true });
     node?.scrollIntoView({ block: "nearest" });
   }
 
-  function focusMark(): void {
-    const mark = pressed && slotOf(pressed)?.querySelector("button");
-    if (mark) mark.focus({ preventScroll: true });
-    else document.getElementById("chatInput")?.focus({ preventScroll: true });
-  }
-
-  /** Puts the card away, and goes back to the number it belongs to. */
+  /** Puts the card away. On a wide window it stays in the list, and only the focus leaves it. */
   function release(): void {
-    focusMark();
-    if (!isNarrow()) return;
-    keepMark(() => {
-      const was = pressed;
-      pressed = null;
-      drawInline();
-      light();
-      pressed = was;
-    });
-    pressed = null;
+    const mark = markNow();
+    const held = holds(document.activeElement?.closest(".src-card, .src-without"));
+    if (isNarrow()) {
+      keepMark(() => {
+        pressed = null;
+        drawInline();
+        light();
+      });
+    }
+    if (held) focusOn(mark);
   }
 
   function press(id: string, index: number): void {
     // The same number again puts its card away.
     if (isNarrow() && inline && pressed?.id === id && pressed.index === index) return release();
     const wasOpen = !!open;
-    shutDrawers(false);
+    shutDrawers();
     pressed = { id, index };
     chosen = id;
     host.showTab();
@@ -327,7 +333,11 @@ export function makeSourcePanel(host: Host) {
 
   // ── Escape: one layer at a time ──
 
-  /** What the site itself closes with Escape. Asked before its handlers run: most leave no trace. */
+  /**
+   * What the site itself closes with Escape. Asked before its handlers on
+   * `document` run, for most leave no trace. The theme menu's runs before this:
+   * it keeps the key when the menu or nothing has the focus, and else lets it go on.
+   */
   const SITES_OWN = `${MODAL_SELECTOR}, details.nav-dropdown[open], [data-wiki-earlier-list][open], #docOverlay.visible, .thread-modal-backdrop.visible`;
   let sitesOwn = false;
   window.addEventListener("keydown", (e) => {
@@ -339,13 +349,12 @@ export function makeSourcePanel(host: Host) {
     if (e.key !== "Escape" || e.defaultPrevented || sitesOwn || !at?.closest) return;
     const drawer = drawers.some((d) => layout.classList.contains(d.name));
     const inDrawer = drawer && !!at.closest(".sim-sidebar, .sim-inspector");
-    if (at.closest("header") || (!inDrawer && at.closest("textarea, select, input, [contenteditable]"))) return;
-    const inCard = !!at.closest(".src-card, .src-without");
-    const ours = inCard || at === document.body || !!at.closest(".msg-bot, .src-over, .drawer-btn");
+    if (at.closest("header") || (!inDrawer && at.closest(FIELDS))) return;
+    const ours = at === document.body || !!at.closest(".msg-bot, .src-card, .src-without, .src-over, .drawer-btn");
     if (open) {
       if (ours && !frame.closeDrawing()) closePage();
-    } else if (drawer) shutDrawers(true);
-    else if (pressed && ours && (inline || inCard)) release();
+    } else if (drawer) shutDrawers();
+    else if (pressed && ours) release();
   });
 
   // The browser takes the focus from a card as soon as its column is hidden, before «change» is heard.
@@ -355,7 +364,7 @@ export function makeSourcePanel(host: Host) {
   /** The wide window's card and the narrow one's change places. */
   narrow?.addEventListener("change", () => {
     const held = cardHadFocus;
-    shutDrawers(false);
+    shutDrawers();
     if (pressed) host.showTab();
     drawInline();
     draw(true);
@@ -365,8 +374,8 @@ export function makeSourcePanel(host: Host) {
 
   // ── The two columns as drawers ──
   const drawers = [
-    { name: "threads-open", button: document.getElementById("threadsBtn"), text: t.threads },
-    { name: "side-open", button: document.getElementById("sideBtn"), text: host.alone ? t.sources : "Details" },
+    { name: "threads-open", column: layout.querySelector(".sim-sidebar"), button: document.getElementById("threadsBtn"), text: t.threads },
+    { name: "side-open", column: side, button: document.getElementById("sideBtn"), text: host.alone ? t.sources : "Details" },
   ];
   for (const { name, button: toggle, text } of drawers) {
     if (!toggle) continue;
@@ -374,23 +383,24 @@ export function makeSourcePanel(host: Host) {
     toggle.setAttribute("aria-expanded", "false");
     toggle.addEventListener("click", () => {
       const opens = !layout.classList.contains(name);
-      shutDrawers(false);
+      shutDrawers();
       layout.classList.toggle(name, opens);
       toggle.setAttribute("aria-expanded", String(opens));
     });
   }
-  function shutDrawers(focus: boolean): void {
-    for (const { name, button: toggle } of drawers) {
+  function shutDrawers(): void {
+    for (const { name, column, button: toggle } of drawers) {
       if (!layout.classList.contains(name)) continue;
+      const held = holds(column);
       layout.classList.remove(name);
       toggle?.setAttribute("aria-expanded", "false");
-      if (focus) toggle?.focus();
+      if (held) toggle?.focus();
     }
   }
   // A drawer is over the chat: a press beside it, or a thread that was picked, shuts it.
   document.addEventListener("click", (e) => {
     const at = e.target as Element;
-    if (!at.closest?.(".sim-sidebar, .sim-inspector, #threadsBtn, #sideBtn") || at.closest(".thread-item")) shutDrawers(false);
+    if (!at.closest?.(".sim-sidebar, .sim-inspector, #threadsBtn, #sideBtn") || at.closest(".thread-item")) shutDrawers();
   });
 
   // ── What the page's script calls ──

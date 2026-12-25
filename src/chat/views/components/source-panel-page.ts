@@ -16,6 +16,8 @@ const STEP_MS = 80;
 const KEY_PEEK: typeof KEY_PEEK_ID = "wikiKeyPeek";
 /** What the reader itself closes with Escape. Only some of it says that it took the key. */
 const READERS_OWN = `${MODAL_SELECTOR}, #${KEY_PEEK}, .fc-card`;
+/** Escape in one of these is the field's own, here and in the chat page. */
+export const FIELDS = "textarea, select, input, [contenteditable]";
 /** How far a key scrolls, in screens and in pixels. */
 const SCROLLS: Record<string, [number, number]> = { PageDown: [0.9, 0], PageUp: [-0.9, 0], ArrowDown: [0, 40], ArrowUp: [0, -40] };
 
@@ -32,15 +34,20 @@ export interface PageFrame {
   close: () => void;
   /**
    * Tab from `from`, the last control before the frame: to the sentence, or to
-   * the article without one, as soon as the page is there. False without a frame.
+   * the article without one, as soon as the page is there. False when there is
+   * nothing to go to: the key is the browser's then.
    */
   enter: (from: HTMLElement) => boolean;
   /** Closes a drawing that is enlarged over the page. */
   closeDrawing: () => boolean;
 }
 
-/** `holder` gets the frame. `escape`: an Escape the page has no use for. `leave`: Shift+Tab from the sentence. */
-export function pageFrame(holder: HTMLElement, { escape, leave }: { escape: () => void; leave: () => void }): PageFrame {
+/**
+ * `holder` gets the frame, and the keys and presses in it that the chat page must
+ * hear: an Escape the page has no use for, and a click for a press. `leave`: the
+ * focus goes back to the control before the frame.
+ */
+export function pageFrame(holder: HTMLElement, leave: () => void): PageFrame {
   let frame: HTMLIFrameElement | null = null;
   let loaded = false;
   let turn = 0;
@@ -80,30 +87,29 @@ export function pageFrame(holder: HTMLElement, { escape, leave }: { escape: () =
     return at.pathname === own.pathname && ["wiki", "relPath", "panel"].every((k) => at.searchParams.get(k) === own.searchParams.get(k));
   }
 
-  /** Where Tab enters: the sentence, by its link when it opens with one. */
+  /**
+   * Where Tab enters. Never the link around the sentence: that is a stop of the
+   * browser's own, and Shift+Tab on it must reach what stands before it.
+   */
   function entry(): HTMLElement | null {
     const article = documentOf()?.querySelector<HTMLElement>("#articleWrap > .wiki-article");
-    const mark = article?.querySelector<HTMLElement>(`mark.${PLACE_MARK_CLASS}`);
-    return mark?.closest<HTMLElement>("a[href], summary") ?? mark ?? article ?? null;
+    return article?.querySelector<HTMLElement>(`mark.${PLACE_MARK_CLASS}`) ?? article ?? null;
   }
 
   function enter(from: HTMLElement): boolean {
     if (!frame) return false;
-    const to = searched && entry();
-    if (!to) {
-      waits = from;
-      return true;
-    }
-    waits = null;
-    // -1: Tab in the page finds the links before the sentence too, not only those after it.
-    if (!to.matches("a, summary")) to.tabIndex = -1;
-    const mark = to.ownerDocument.querySelector<HTMLElement>(`mark.${PLACE_MARK_CLASS}`);
-    if (mark) {
-      uncoverPlace(mark);
-      scrollToPlace(mark);
+    waits = searched ? null : from;
+    if (waits) return true;
+    const to = entry();
+    if (!to) return false;
+    to.tabIndex = -1;
+    if (to.matches("mark")) {
+      uncoverPlace(to);
+      scrollToPlace(to);
     }
     to.focus({ preventScroll: true });
-    return true;
+    // What is hidden does not take the focus.
+    return to.ownerDocument.activeElement === to;
   }
 
   function closeDrawing(): boolean {
@@ -116,6 +122,8 @@ export function pageFrame(holder: HTMLElement, { escape, leave }: { escape: () =
   function listen(view: Window): void {
     const doc = view.document;
     const shown = (n: Element) => n.getClientRects().length > 0;
+    // The site's open menus close at a click beside them. Not the click itself: the reader keeps some of them.
+    view.addEventListener("pointerdown", () => holder.click(), true);
     let layers: Element[] = [];
     // Looked up before the reader's handlers run: what is gone after them took the key. The browser closes a dialog later still.
     view.addEventListener("keydown", (e) => {
@@ -124,10 +132,13 @@ export function pageFrame(holder: HTMLElement, { escape, leave }: { escape: () =
     view.addEventListener("keydown", (e) => {
       if (e.defaultPrevented) return;
       const at = e.target as HTMLElement;
-      if (e.key === "Escape" && !layers.some((n) => n.matches("dialog[open]") || !shown(n))) escape();
-      if (e.key === "Tab" && e.shiftKey && at === entry()) {
+      if (e.key === "Escape" && !at.closest(FIELDS) && !layers.some((n) => n.matches("dialog[open]") || !shown(n))) {
+        holder.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      }
+      if (at === entry() && ((e.key === "Tab" && e.shiftKey) || (e.key === "Enter" && at.matches("mark")))) {
         e.preventDefault();
-        leave();
+        if (e.key === "Tab") leave();
+        else at.click();
       }
       const wrap = doc.getElementById("articleWrap");
       const [screens, pixels] = SCROLLS[e.key] ?? [0, 0];
@@ -164,6 +175,7 @@ export function pageFrame(holder: HTMLElement, { escape, leave }: { escape: () =
     }
     const mineFrame = frame;
     const end = (outcome: PageOutcome): void => {
+      if (document.activeElement === mineFrame) leave();
       close();
       done(outcome);
     };
