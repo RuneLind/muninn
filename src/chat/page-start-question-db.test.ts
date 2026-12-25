@@ -8,7 +8,7 @@
 import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import { START_QUESTION_KEY } from "../bots/start-page.ts";
 import { getDb } from "../db/client.ts";
-import { BOT, USER, bot, openPage, plainThread, setupChatPage, sleep, until, type PageOptions } from "../test/chat-page.ts";
+import { BOT, USER, bot, openPage, plainThread, setupChatPage, sleep, until, type Call, type Page, type PageOptions } from "../test/chat-page.ts";
 import { startQuestionScript, startThreadName, takeStartQuestion } from "./views/components/start-question.ts";
 
 mock.module("../ai/embeddings.ts", () => ({ generateEmbedding: async () => null, warmupEmbeddings: async () => {}, loadEmbeddingModel: async () => {} }));
@@ -85,6 +85,87 @@ test("when the new conversation cannot be made, the text is kept in the box", as
   expect([await asked(), page.box().value]).toEqual([[], Q]);
 });
 
+const fail = (method: string, url: string, body = "{}", status = 500) => (c: Call) => (c.method === method && c.url === url ? new Response(body, { status }) : undefined);
+/** What the notices over the messages say. */
+const told = (page: Page) => page.all(".sim-chat [role=status]").filter((e) => !e.hidden).map((e) => e.textContent).join(" ");
+const sends = (page: Page) => page.calls.filter((c) => c.method === "POST" && c.url.endsWith("/messages"));
+const HTML_Q = 'Is <b>this</b> <img src=x onerror="alert(1)">\nlost?';
+
+test.each([
+  ["the bot's conversation cannot be made", fail("POST", "/chat/conversations"), "a new conversation could not be started"],
+  ["nobody knows who the person is", fail("GET", "/chat/me"), "a new conversation could not be started"],
+  ["the bots cannot be read", fail("GET", "/chat/bots"), "found no bot"],
+  ["there is no bot", fail("GET", "/chat/bots", '{"bots":[],"connectors":[]}', 200), "found no bot"],
+])("when %s, the box cannot be used, and the notice holds the question as text", async (_, answer, why) => {
+  const session = left({ q: HTML_Q });
+  const page = await openPage({ url: "http://localhost/chat", session, answer });
+  await until("the question is on the page", () => told(page).includes(HTML_Q));
+  await sleep(60);
+  expect([page.box().disabled, page.box().value, session.size]).toEqual([true, "", 0]);
+  expect(told(page)).toContain("Your question was not sent");
+  expect(told(page)).toContain(why);
+  expect(page.all(".sim-chat b, .sim-chat img")).toHaveLength(0);
+  expect(sends(page)).toEqual([]);
+});
+
+test("a question for a bot that is not here is in the notice when no other bot's box can be used either", async () => {
+  const page = await openPage({ url: "http://localhost/chat", session: left({ bot: "nobody" }), answer: fail("POST", "/chat/conversations") });
+  await until("the question is on the page", () => told(page).includes(Q));
+  expect(told(page)).toContain("the bot it was for is not here");
+});
+
+test("the notice stays when the page works again, sends nothing, and goes when it is closed", async () => {
+  await plainThread("main");
+  let down = true;
+  const page = await openPage({ url: "http://localhost/chat", session: left(), answer: (c) => (down ? fail("POST", "/chat/conversations")(c) : undefined) });
+  await until("the question is on the page", () => told(page).includes(Q));
+  down = false;
+  page.$("#threadListRetry")!.click();
+  await until("a thread is open", () => !page.box().disabled && page.landed > 0);
+  await sleep(60);
+  expect([told(page).includes(Q), page.box().value, sends(page), await asked()]).toEqual([true, "", [], []]);
+  page.$(".sim-chat [role=status]:not([hidden]) button")!.click();
+  expect(told(page)).toBe("");
+});
+
+test("what somebody wrote meanwhile stays in the box, and the question is in the notice", async () => {
+  await plainThread("main");
+  const page: Page = await openPage({ url: "http://localhost/chat", session: left(), answer: (c) => {
+    if (c.method !== "POST" || c.url !== "/chat/threads") return undefined;
+    page.box().value = "My own words";
+    return new Response("{}", { status: 500 });
+  } });
+  await until("told", () => told(page) !== "");
+  expect(page.box().value).toBe("My own words");
+  expect(told(page)).toContain(Q);
+});
+
+test("refused while another conversation is open: the question is in the notice, not left for later", async () => {
+  const other = (await plainThread("other")).id;
+  await plainThread("main");
+  let refuse = () => {};
+  const page = await openPage({ url: "http://localhost/chat", session: left(), answer: (c) => (c.method === "POST" && c.url.endsWith("/messages")
+    ? new Promise((r) => (refuse = () => r(new Response('{"error":"no"}', { status: 500 }))))
+    : undefined) });
+  await until("it is on its way", () => sends(page).length === 1);
+  const own = page.$(".thread-item.active")!.getAttribute("data-id")!;
+  page.pickThread(other);
+  refuse();
+  await until("the question is on the page", () => told(page).includes(Q));
+  expect(told(page)).toContain("not sent: no.");
+  expect(page.box().value).toBe("");
+  page.pickThread(own);
+  await sleep(60);
+  expect([page.box().value, sends(page).length, await asked()]).toEqual(["", 1, []]);
+});
+
+test("a minute-old question stays silent when nothing can be sent either", async () => {
+  const page = await openPage({ url: "http://localhost/chat", session: left({ at: Date.now() - 60_000 }), answer: fail("GET", "/chat/bots") });
+  await until("the bots were asked for", () => page.calls.some((c) => c.url === "/chat/bots"));
+  await sleep(60);
+  expect([told(page), page.box().value]).toEqual(["", ""]);
+});
+
 test("an address alone never makes the page send", async () => {
   const words = `q=${encodeURIComponent(Q)}&question=x&text=x&at=${Date.now()}&${START_QUESTION_KEY}=${encodeURIComponent(left().get(START_QUESTION_KEY)!)}`;
   for (const url of [`http://localhost/chat?${words}`, `http://localhost/chat?bot=${BOT}&${words}`, `http://localhost/chat#${words}`]) {
@@ -94,10 +175,11 @@ test("an address alone never makes the page send", async () => {
   expect(await asked()).toEqual([]);
 });
 
-test("a link to a thread wins over a question in the tab, which is gone", async () => {
+test("a link to a thread wins over a question in the tab, which is not sent but said", async () => {
   const session = left();
-  await settled({ url: `http://localhost/chat?bot=${BOT}`, session });
-  expect([session.size, await asked()]).toEqual([0, []]);
+  const page = await settled({ url: `http://localhost/chat?bot=${BOT}`, session });
+  expect([session.size, await asked(), page.box().value]).toEqual([0, [], ""]);
+  expect(told(page)).toContain(Q);
 });
 
 test("an empty chat shows the examples under the welcome; a press fills the box and sends nothing", async () => {

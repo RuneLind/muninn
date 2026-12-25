@@ -88,6 +88,7 @@ export async function renderChatPage(opts?: { role?: AuthRole | null; authProvid
       </div>
       <div class="chat-wiki-bar" id="chatWikiBar" hidden></div>
       <div class="chat-link-notice" id="chatLinkNotice" role="status" hidden></div>
+      <div class="chat-link-notice" id="chatStartNotice" role="status" hidden></div>
       <div class="chat-body">
         ${requestProgressHtml()}
         <div class="chat-messages" id="chatMessages">
@@ -2037,8 +2038,8 @@ const CHAT_SCRIPT = `
     if (!hasDeepLink) {
       // Auto-select: use stored bot if valid, otherwise first bot
       var initialBot = selectedBot && botNames.indexOf(selectedBot) !== -1 ? selectedBot : (botNames[0] || '');
-      if (initialBot && !askStartQuestion(botNames, initialBot)) selectBot(initialBot);
-    }
+      if (!askStartQuestion(botNames, initialBot) && initialBot) selectBot(initialBot);
+    } else skipStartQuestion();
   }
   init();
 })();

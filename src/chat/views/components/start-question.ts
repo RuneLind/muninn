@@ -17,11 +17,17 @@ const TEXTS = {
   nb: {
     examples: "Prøv:",
     noBot: "Spørsmålet ditt ble ikke sendt: boten det skulle til, er ikke her.",
+    noBots: "Spørsmålet ditt ble ikke sendt: siden fant ingen bot å sende det til.",
+    linked: "Spørsmålet ditt ble ikke sendt, fordi siden ble åpnet fra en lenke til en annen samtale.",
+    close: "Lukk",
     notSent: "Spørsmålet ditt ble ikke sendt, fordi det ikke gikk å starte en ny samtale.",
   },
   en: {
     examples: "Try:",
     noBot: "Your question was not sent: the bot it was for is not here.",
+    noBots: "Your question was not sent: the page found no bot to send it to.",
+    linked: "Your question was not sent, because the page was opened from a link to another conversation.",
+    close: "Close",
     notSent: "Your question was not sent, because a new conversation could not be started.",
   },
 };
@@ -67,14 +73,22 @@ export function startQuestionScript(lang: Lang = resolveServingProfile() === "na
     try { return takeStartQuestion(sessionStorage, ${JSON.stringify(START_QUESTION_KEY)}, Date.now(), ${MAX_AGE_MS}); } catch { return null; }
   })();
 
-  /** Opens the bot the question is for and sends it. False when there is no question. */
+  /** Opens the bot the question is for and sends it. False when there is no question.
+   *  The fallback is empty when the page has no bot at all. */
   function askStartQuestion(botNames, fallbackBot) {
     var start = startQuestion;
     startQuestion = null;
     if (!start) return false;
     if (botNames.indexOf(start.bot) !== -1) sendStartQuestion(start);
+    else if (!fallbackBot) showUnsentQuestion(start, START_TEXTS.noBots);
     else selectBot(fallbackBot).then(function() { keepStartQuestion(start, START_TEXTS.noBot); });
     return true;
+  }
+
+  /** The page was opened from a link, which wins. */
+  function skipStartQuestion() {
+    if (startQuestion) showUnsentQuestion(startQuestion, START_TEXTS.linked);
+    startQuestion = null;
   }
 
   async function sendStartQuestion(start) {
@@ -102,13 +116,35 @@ export function startQuestionScript(lang: Lang = resolveServingProfile() === "na
       if (gen === threadPickGen) selectThread(thread.id);
       else renderThreadList();
     }
-    await postMessage({ text: start.q, convId: convId, threadId: thread.id, wiki: false, pending: true, seq: ++sendSeq });
+    var send = { text: start.q, convId: convId, threadId: thread.id, wiki: false, pending: true, seq: ++sendSeq };
+    await postMessage(send);
+    // Refused while another conversation is open: it would wait, unseen, for its own to be opened.
+    if (unsentMessages.indexOf(send) === -1) return;
+    unsentMessages = unsentMessages.filter(function(s) { return s !== send; });
+    showUnsentQuestion(start, send.error);
   }
 
-  /** What could not be sent goes in the message box, if nothing is written there. */
+  /** What could not be sent goes in the message box, or in the notice when the box is closed or in use. */
   function keepStartQuestion(start, why) {
+    if (chatInput.disabled || chatInput.value) { showUnsentQuestion(start, why); return; }
     setLinkNotice(why);
-    if (!chatInput.disabled && !chatInput.value) fillChatInput(start.q);
+    fillChatInput(start.q);
+  }
+
+  /** The question itself in a notice of its own: the link notice is emptied by every thread switch. */
+  function showUnsentQuestion(start, why) {
+    var el = document.getElementById('chatStartNotice');
+    el.textContent = why;
+    var question = document.createElement('div');
+    question.className = 'chat-start-question';
+    question.textContent = start.q;
+    var close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'chat-wiki-btn';
+    close.textContent = START_TEXTS.close;
+    close.onclick = function() { el.hidden = true; };
+    el.append(question, close);
+    el.hidden = false;
   }
 
   function fillChatInput(text) {

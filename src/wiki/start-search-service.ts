@@ -11,7 +11,7 @@ import type { WikiIndex, WikiPageMeta } from "./store.ts";
 
 const log = getLog("wiki", "start-search");
 
-/** After a build that failed, how long until the next try. */
+/** After a build that failed or missed a page, how long until the next try. */
 const RETRY_MS = 30_000;
 
 interface Held {
@@ -75,15 +75,20 @@ function startBuild(held: Held, index: WikiIndex, folders: readonly string[]): v
   queue = queue.then(async () => {
     const started = performance.now();
     try {
-      held.index = await buildStartIndex(pagesIn(index, folders).map((p) => startPageOf(index.root, p)));
-      held.builtFrom = from;
-      held.failedAt = undefined;
-      log.info("Search for the first page of {root} built: {pages} pages, {passages} passages, {ms} ms, longest step {step} ms", {
+      const built = await buildStartIndex(pagesIn(index, folders).map((p) => startPageOf(index.root, p)));
+      if (built.missed > 0 && built.pages === 0) throw new Error(`none of ${built.missed} pages is there`);
+      // The one with the fewest pages missing answers. Built with one missing, it is not the last
+      // word: the folder can be back in a moment with the same times.
+      if (!held.index || built.missed <= held.index.missed) held.index = built;
+      if (built.missed === 0) held.builtFrom = from;
+      held.failedAt = built.missed === 0 ? undefined : Date.now();
+      log.info("Search for the first page of {root} built: {pages} pages, {missed} missing, {passages} passages, {ms} ms, longest step {step} ms", {
         root: index.root,
-        pages: held.index.pages,
-        passages: held.index.passages,
+        pages: built.pages,
+        missed: built.missed,
+        passages: built.passages,
         ms: Math.round(performance.now() - started),
-        step: Math.round(held.index.longestStepMs),
+        step: Math.round(built.longestStepMs),
       });
     } catch (err) {
       held.failedAt = Date.now();

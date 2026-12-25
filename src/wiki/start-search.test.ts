@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { LIBRARY_FOLDERS, LIBRARY_PAGES, LIBRARY_QUESTIONS } from "../test/start-wiki.ts";
 import { testTempDirSync } from "../test/temp-dir.ts";
+import { renderWikiHtml } from "./render.ts";
 import { __resetStartSearchForTest, startIndexFor, startSearch } from "./start-search-service.ts";
 import { buildStartIndex, markWords, type StartIndex } from "./start-search.ts";
 import { getWikiIndex, type WikiIndex } from "./store.ts";
@@ -38,6 +39,21 @@ describe("the search", () => {
   test("a chapter for developers is left out, and code blocks", async () => {
     const ix = await buildStartIndex([pageOf("concepts/A.md", "# A\n\nThe lead of it.\n\n## For developers\n\nThe zeppelin job runs here.\n\n## More\n\n```\nzeppelin code in a fence\n```\n")]);
     expect(ix.search("zeppelin")).toEqual([]);
+  });
+
+  test("the reader's own fact-check marker lines are neither found nor shown; a comment it prints as written is", async () => {
+    const block = "<!-- factcheck:start -->\nThe zeppelin was checked in May.\n<!-- factcheck:end -->";
+    const raw = `# Airship\n\n${block}\n\nA hidden <!-- balloon --> note.\n\n\`<!-- factcheck:start -->\` is a marker in code.\n`;
+    const shown = renderWikiHtml(raw, () => undefined);
+    expect(shown.match(/factcheck:start/g)).toHaveLength(1);
+    expect(shown).toContain("&lt;!-- balloon --&gt;");
+
+    const ix = await buildStartIndex([pageOf("concepts/Airship.md", raw, ["Airship"])]);
+    // The page's first lines, and the passage around a word next to the marker.
+    expect(ix.search("airship")[0]!.html).toBe("The zeppelin was checked in May.");
+    expect(ix.search("zeppelin checked")[0]!.html).toBe("The <mark>zeppelin</mark> was <mark>checked</mark> in May.");
+    expect(ix.search("factcheck start")[0]!.html).toContain("is a marker in code");
+    expect(ix.search("balloon")[0]!.html).toContain("&lt;!-- <mark>balloon</mark> --&gt;");
   });
 
   test("a page's text is escaped before the words are marked in it", async () => {
@@ -114,6 +130,124 @@ describe("one index per wiki", () => {
       next = startIndexFor(changed, LIBRARY_FOLDERS);
     }
     expect((next as StartIndex).search("zeppelin").map((p) => p.relPath)).toEqual(["concepts/Lost book.md"]);
+  });
+
+  const stop: (() => void)[] = [];
+  afterEach(() => stop.splice(0).forEach((f) => f()));
+  /** A clock the test moves. */
+  const clock = () => {
+    let now = 1_800_000_000_000;
+    const spy = spyOn(Date, "now").mockImplementation(() => now);
+    stop.push(() => spy.mockRestore());
+    return (ms: number) => void (now += ms);
+  };
+  /** How many files were opened so far. */
+  const reads = () => {
+    const spy = spyOn(Bun, "file");
+    stop.push(() => spy.mockRestore());
+    return () => spy.mock.calls.length;
+  };
+  const found = (index: WikiIndex, q: string) => {
+    const answer = startSearch(index, LIBRARY_FOLDERS, q);
+    return answer.state === "ready" ? answer.pages.map((p) => p.relPath) : answer.state;
+  };
+  /** Asks until the answer is there; the build it may start is awaited. */
+  const until = async (what: string, ok: () => boolean) => {
+    for (let i = 0; i < 400; i++) {
+      if (ok()) return;
+      await Bun.sleep(5);
+    }
+    throw new Error(`never happened: ${what}`);
+  };
+  const LATE = "concepts/Late fee.md";
+  const move = (root: string, from: string, to: string) => renameSync(join(root, from), join(root, to));
+
+  test("a page away during the build does not stop the others, and is found 30 s later with no page changed", async () => {
+    const { root, index } = await library();
+    const pass = clock();
+    move(root, LATE, "away");
+    const opened = reads();
+    await until("the others answer", () => found(index, "reservation").includes("concepts/Reservation.md"));
+    expect(found(index, "late fee")).not.toContain(LATE);
+
+    move(root, "away", LATE);
+    const first = opened();
+    expect(first).toBe(8);
+    pass(29_999);
+    for (let i = 0; i < 5; i++) {
+      expect(found(index, "late fee")).not.toContain(LATE);
+      await Bun.sleep(5);
+    }
+    expect(opened()).toBe(first);
+    pass(1);
+    await until("it is found", () => found(index, "late fee")[0] === LATE);
+
+    // Whole now, so never again.
+    const whole = opened();
+    pass(60_000);
+    found(index, "late fee");
+    await Bun.sleep(30);
+    expect(opened()).toBe(whole);
+  });
+
+  test("the whole index answers on while a page is away", async () => {
+    const { root, index } = await library();
+    const pass = clock();
+    const old = await ready(index);
+    put(root, "concepts/Lost book.md", "# Lost book\n\nA zeppelin took the book away.\n", 1_700_000_500);
+    const changed = (await getWikiIndex({ root, refresh: true }))!;
+    move(root, LATE, "away");
+    const opened = reads();
+    await until("the new build read every page", () => (found(changed, "fee"), opened() === 8));
+    await Bun.sleep(30);
+    expect(startIndexFor(changed, LIBRARY_FOLDERS)).toBe(old);
+    move(root, "away", LATE);
+    pass(30_000);
+    await until("the new one answers", () => found(changed, "zeppelin")[0] === "concepts/Lost book.md");
+    expect(found(changed, "late fee")[0]).toBe(LATE);
+  });
+
+  test("a build that got no page at all has failed: it is not a search that finds nothing", async () => {
+    const { root, index } = await library();
+    const pass = clock();
+    for (const dir of LIBRARY_FOLDERS) move(root, dir, `away-${dir}`);
+    await until("the build is over", () => found(index, "late fee") !== "building");
+    expect(found(index, "late fee")).toBe("failed");
+    for (const dir of LIBRARY_FOLDERS) move(root, `away-${dir}`, dir);
+    pass(30_000);
+    await until("it is found", () => found(index, "late fee")[0] === LATE);
+  });
+
+  test("a deleted page leaves the wiki's list, so the build is whole without it and does not run for ever", async () => {
+    const { root, index } = await library();
+    const pass = clock();
+    rmSync(join(root, LATE));
+    await until("the others answer", () => Array.isArray(found(index, "fee")));
+    const listed = (await getWikiIndex({ root, refresh: true }))!;
+    pass(30_000);
+    const opened = reads();
+    await until("built from the new list", () => (found(listed, "fee"), opened() === 7));
+    for (let i = 0; i < 3; i++) {
+      await Bun.sleep(20);
+      pass(60_000);
+      found(listed, "fee");
+    }
+    expect(opened()).toBe(7);
+    expect((startIndexFor(listed, LIBRARY_FOLDERS) as StartIndex).pages).toBe(7);
+  });
+
+  test("a build that failed is tried again after 30 s, not before", async () => {
+    const { root, index } = await library();
+    const pass = clock();
+    rmSync(join(root, LATE));
+    mkdirSync(join(root, LATE));
+    await until("it failed", () => found(index, "fee") === "failed");
+    rmSync(join(root, LATE), { recursive: true });
+    put(root, LATE, LIBRARY_PAGES[LATE]!, 1_700_000_000);
+    pass(29_999);
+    expect(found(index, "fee")).toBe("failed");
+    pass(1);
+    await until("it is found", () => found(index, "late fee")[0] === LATE);
   });
 
   test("a page that cannot be read fails the build, and nothing tries again at once", async () => {

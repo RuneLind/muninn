@@ -8,6 +8,7 @@
  * in, which keeps the index small. Pure: the pages come in through
  * {@link StartPage}, and `start-search-service.ts` keeps one index per wiki.
  */
+import { stripSentinelLines } from "./decision-text.ts";
 
 /** One page, its text read only when the build reaches it. */
 export interface StartPage {
@@ -32,6 +33,8 @@ export interface StartHit {
 export interface StartIndex {
   search(query: string, limit?: number): StartHit[];
   pages: number;
+  /** Pages that were gone when the build came to them. */
+  missed: number;
   passages: number;
   /** The longest the build held the event loop, in ms. */
   longestStepMs: number;
@@ -302,7 +305,8 @@ export async function buildStartIndex(
     const text = await page.read();
     stepStart = performance.now();
     if (text === null) continue;
-    const raw = text.replace(/\r\n/g, "\n").normalize("NFC");
+    // The reader hides these comment lines and no other: any other comment it prints as written.
+    const raw = stripSentinelLines(text.replace(/\r\n/g, "\n").normalize("NFC"));
     const p = kept.length;
     kept.push({
       relPath: page.relPath,
@@ -380,7 +384,7 @@ export async function buildStartIndex(
     pages: kept, pagesWithWord, pageOf, headingOf, textOf, pushDown, passagesWithNumber,
     pieceIds, firstEntry, where, counts, lengths, averageLength,
   };
-  return { search: (query, limit) => searchIn(held, query, limit), pages: kept.length, passages, longestStepMs };
+  return { search: (query, limit) => searchIn(held, query, limit), pages: kept.length, missed: pages.length - kept.length, passages, longestStepMs };
 }
 
 /** The passages closest to the question, best first. */

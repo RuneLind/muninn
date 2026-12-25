@@ -175,6 +175,24 @@ test("a number of six digits never leaves the browser, by typing or by the butto
   expect([sent, new URL(page.url()).pathname]).toEqual([[], "/wiki"]);
 });
 
+test("the chat finds no bot: the question is in a notice, as text that can be marked", async ({ page }) => {
+  const question = "Hvor lander <b>zeppelineren</b>?";
+  await page.route("**/chat/bots", (r) => r.fulfill({ status: 500, body: "{}" }));
+  await page.goto(`${BASE}/wiki?wiki=biblioteket`);
+  await field(page).fill(question);
+  await field(page).press("Enter");
+  const notice = page.locator("#chatStartNotice");
+  await expect(notice).toContainText("ble ikke sendt");
+  const text = notice.getByText(question);
+  await text.click({ clickCount: 3 });
+  expect((await page.evaluate(() => getSelection()!.toString())).trim()).toBe(question);
+  if (process.env.E2E_SHOTS) await page.screenshot({ path: path.join(process.env.E2E_SHOTS, "not-sent.png") });
+
+  await notice.getByRole("button", { name: "Lukk" }).click();
+  await expect(notice).toBeHidden();
+  expect(await asked(question)).toEqual([]);
+});
+
 test("an empty chat has the examples as buttons; a press writes and does not send", async ({ page }) => {
   await page.addInitScript((bot) => localStorage.setItem("muninn-selected-bot", bot), BOT);
   await clearRows();

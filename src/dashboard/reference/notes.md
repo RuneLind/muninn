@@ -220,7 +220,7 @@ The reader's top bar and article head, one markup for both lenses ("A — quiet 
 A bot's `startPage` block (`src/bots/start-page.ts`) puts a box on one wiki's first page: up to four pages while you type, and «Ask the bot».
 
 - **Finding the block.** `startPageFor` (`src/bots/start-page-lookup.ts`) reads the bots again only when a bot folder or config changed. It runs for read-only wikis too, where `serveWikiPage` otherwise loads no bots.
-- **The index.** `start-search-service.ts` keeps one per wiki root, built when somebody opens the first page or searches, one build at a time, and again when a page's time or names changed. The old one answers meanwhile. After a failed build it waits 30 s.
+- **The index.** `start-search-service.ts` keeps one per wiki root, built when somebody opens the first page or searches, one build at a time, and again when a page's time or names changed. The old one answers meanwhile. After a build that failed, or found a listed page gone (the folder is swapped now and then), it tries again after 30 s; until then the index with the fewest pages missing answers.
 - **Trap: memory.** A string cut from a page keeps the whole page in memory, and so does a `for … of` over an array in an async function that has finished with it. The build copies what it keeps (`ownCopy`) and loops by number.
 - **Trap: the word lists.** «to» counts as a word because it is two in Norwegian, and «See also» is only pushed down in Norwegian. Both were measured against real questions: run such a set before changing a list or a weight.
 - **The route.** `POST /api/wiki/start-search`, scanned as chat text is, never logged. It sits in the `wiki-answers` group, since the read group is GET-only.
