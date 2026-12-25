@@ -1539,14 +1539,14 @@ export function questionTableCss(scope: string): string {
     /* Its own box scrolls sideways when the steps do not fit, never the page. The
        padding keeps a step's focus ring inside it, and the last column is the shadow's. */
     ${scope} .qv-strip {
-      display: grid; grid-template-columns: minmax(5.25rem, max-content) repeat(var(--qv-n), minmax(6.2rem, 1fr)) 0.75rem;
+      display: grid; grid-template-columns: minmax(min-content, max-content) repeat(var(--qv-n), minmax(6.2rem, 1fr)) 0.75rem;
       position: relative; isolation: isolate; column-gap: 0.35rem; margin: 0.5rem 0 0.7rem; padding: 0.3rem 0 0.5rem; overflow-x: auto; scroll-padding-left: 9rem; border-radius: 8px;
       background: var(--bg-surface); border: 1px solid var(--border-secondary);
     }
     ${scope} .qv-lane { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: stretch; padding: 0.35rem 0; }
     ${scope} .qv-lane + .qv-lane { border-top: 1px dashed var(--border-secondary); }
-    /* The names stay while the steps scroll under them. */
-    ${scope} .qv-who { position: sticky; left: 0; z-index: 3; grid-column: 1; grid-row: 1; display: flex; align-items: center; box-sizing: border-box; max-width: 8.5rem; margin: -0.3rem 0.75rem -0.3rem 0; padding: 0 0.4rem 0 0.6rem; background: var(--bg-surface); font-size: 0.85em; font-weight: 600; overflow-wrap: anywhere; }
+    /* The names stay while the steps scroll under them. Their column is never narrower than the longest word in one, up to the widest a name may be. */
+    ${scope} .qv-who { position: sticky; left: 0; z-index: 3; grid-column: 1; grid-row: 1; align-content: center; box-sizing: border-box; min-width: 4.5rem; max-width: 8.5rem; margin: -0.3rem 0.75rem -0.3rem 0; padding: 0 0.4rem 0 0.6rem; background: var(--bg-surface); font-size: 0.85em; font-weight: 600; overflow-wrap: break-word; }
     /* An edge that hides steps is shaded, over the steps. Each lane's two shadows stay at the edges, and
        a plain cover scrolls with the steps: before the first and after the last it lies on the shadow. */
     ${scope} :is(.qv-lane, .qv-strip)::before, ${scope} :is(.qv-lane, .qv-strip)::after { content: ""; box-sizing: border-box; width: 0.75rem; pointer-events: none; }
