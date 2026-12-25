@@ -78,7 +78,25 @@ A letter about it is called a bibliotekkortfornyelsesbegrunnelsen
 All of it stands at https://library.example/loans/of/books?for=children&weeks=3
 
 - The same number of days is in \`longest_loan_of_a_book_to_a_child_in_day\`
-- The page on it is ${pageLink("Loans")}, and its name is **bibliotekkortfornyelsesbegrunnelsen**`,
+- The page on it is ${pageLink("Loans")}, and its name is **bibliotekkortfornyelsesbegrunnelsen**
+- The desk has the rule for a child in <Fact v="ok">renewTheLibraryCardOfEachChildNow</Fact>
+- The rule for a child has the long name renewTheLibraryCardOfEachChildNow\u200b`,
+  claims: [{ claim: "", piece: "three weeks", fit: "same" }],
+};
+
+/** Claims whose last letter looks another way when a word goes on after it, or could. */
+const LETTERS: AnswerRule = {
+  question: "What do the signs by the door say?",
+  read: ["concepts/Loans.md"],
+  answer: `تعير المكتبة الكتب لجميع من يسكن في المدينة ولديه بيت
+
+- کتابخانه به همه کسانی که در شهر زندگی می کنند کتاب
+- لائبریری شہر میں رہنے والے تمام لوگوں کو کتابیں دیتی ہے
+- תן לספרייה לדעת כשהכתובת שלך משתנה בבקשה ושלום
+- पुस्तकालय शहर में रहने वाले सभी लोगों को किताबें देता है जगत्
+- The library has a new cafe\u0301, and the best of it is the cafe\u0301
+- All who come here to read are welcome, and so are 👩
+- All of it stands on the page about ${pageLink("Loans")}`,
   claims: [{ claim: "", piece: "three weeks", fit: "same" }],
 };
 
@@ -127,7 +145,7 @@ test.beforeAll(async () => {
   ({ wiki, bots } = library);
   await assertPortFree(e2ePort("chat-answer-sources/fake"));
   model = await startSourceModel(e2ePort("chat-answer-sources/fake"));
-  model.rules = [LOANS, ROOMS, RULES, WORDS];
+  model.rules = [LOANS, ROOMS, RULES, WORDS, LETTERS];
   writeFileSync(path.join(library.botDir, "config.json"), JSON.stringify({ connector: "openai-compat", model: "m", baseUrl: model.baseUrl, answerSources: { tools: [LIBRARY_TOOL] } }));
 
   sql = postgres(TEST_DB, { max: 2 });
@@ -305,7 +323,9 @@ test("the room stays with the last letters of a word that is wider than the colu
       const walk = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
       const range = document.createRange();
       while (walk.nextNode() && walk.currentNode.compareDocumentPosition(slot) & Node.DOCUMENT_POSITION_FOLLOWING) {
-        const end = (walk.currentNode as Text).data.trimEnd().length;
+        // What nobody sees is no last letter: a button's hidden name, a place to break.
+        if (walk.currentNode.parentElement!.matches(".fc-chip-label")) continue;
+        const end = (walk.currentNode as Text).data.replace(/[\s\u200b]+$/, "").length;
         if (end) { range.setStart(walk.currentNode, end - 1); range.setEnd(walk.currentNode, end); }
       }
       return { slot, range };
@@ -327,8 +347,80 @@ test("the room stays with the last letters of a word that is wider than the colu
   expect(empty.filter((w) => w.away.length).map((w) => `${w.width} px: ${w.away}`)).toEqual([]);
   release();
   await expect(note(page)).toHaveAttribute("data-state", "done");
-  expect((await signs(page)).filter(Boolean)).toHaveLength(6);
+  expect((await signs(page)).filter(Boolean)).toHaveLength(8);
   expect(await sweep()).toEqual(empty);
+});
+
+test("the room changes no letter before it: each stands as wide as in the same answer without rooms", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const release = holdCheck();
+  await open(page, await newThread("letters"));
+  await ask(page, LETTERS.question);
+  await expect(note(page)).toHaveAttribute("data-state", "running");
+  await settled(page);
+  // The letters whose width is not the one they have with no rooms in the answer.
+  const changed = () => page.locator(".msg-bot .msg-body").evaluate((body: HTMLElement) => {
+    const measure = (answer: HTMLElement) => {
+      Object.assign(answer.style, { width: "1200px", flex: "none" });
+      const walk = document.createTreeWalker(answer, NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      const out: { segment: string; width: number }[] = [];
+      while (walk.nextNode()) for (const { index, segment } of new Intl.Segmenter().segment((walk.currentNode as Text).data)) {
+        range.setStart(walk.currentNode, index);
+        range.setEnd(walk.currentNode, index + segment.length);
+        out.push({ segment, width: range.getBoundingClientRect().width });
+      }
+      return out;
+    };
+    // A copy, as the letters that are drawn already keep their shape when a room goes.
+    const bare = body.cloneNode(true) as HTMLElement;
+    bare.querySelectorAll(".src-slot").forEach((slot) => slot.remove());
+    body.after(bare);
+    const [marked, plain] = [measure(body), measure(bare)];
+    // A letter's width can differ by a hair with where it stands.
+    const other = marked.flatMap(({ segment, width }, i) => (Math.abs(width - plain[i]!.width) < 0.5 ? [] : [`${segment}: ${width.toFixed(1)}, not ${plain[i]!.width.toFixed(1)}`]));
+    const out = { rooms: body.querySelectorAll(".src-slot").length, letters: marked.length, other };
+    bare.remove();
+    body.removeAttribute("style");
+    return out;
+  });
+  const empty = await changed();
+  expect(empty.other).toEqual([]);
+  expect(empty.rooms).toBe(8);
+  expect(empty.letters).toBeGreaterThan(300);
+  release();
+  await expect(note(page)).toHaveAttribute("data-state", "done");
+  expect((await signs(page)).filter(Boolean)).toHaveLength(8);
+  expect(await changed()).toEqual(empty);
+});
+
+test("nobody tells the page how the checks ended: the lines go away, and the text a reader is at stays where it is", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 700 });
+  await page.clock.install();
+  holdCheck();
+  await open(page, await newThread("untold"));
+  // Not every browser holds a reader's place by itself.
+  await page.addStyleTag({ content: "#chatMessages { overflow-anchor: none; }" });
+  for (const n of [1, 2, 3]) {
+    await ask(page, RULES.question);
+    await expect(note(page)).toHaveAttribute("data-state", "running");
+    await expect(page.locator(".msg-source-note")).toHaveCount(n);
+  }
+  await settled(page);
+  await page.route("**/messages?thread=*", (route) => route.abort());
+  // In the second of the three answers: the first one's line goes above the reader, the others below.
+  const at = () => page.locator(".msg-bot li").nth(6).evaluate((el) => Math.round(el.getBoundingClientRect().top));
+  await page.locator(".msg-bot li").nth(6).evaluate((el) => {
+    const list = document.querySelector("#chatMessages")!;
+    list.scrollTop += el.getBoundingClientRect().top - list.getBoundingClientRect().top - 100;
+  });
+  const before = await at();
+  await page.clock.fastForward(126_000);
+  await expect(page.locator(".msg-source-note[data-state=running]")).toHaveCount(3);
+  expect(await at()).toBe(before);
+  await page.clock.fastForward(11_000);
+  await expect(page.locator(".msg-source-note")).toHaveCount(0);
+  expect(await at()).toBe(before);
 });
 
 test("a screen reader meets nothing at a claim without a mark, and the mark's name at one with it", async ({ page }) => {

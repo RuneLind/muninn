@@ -95,6 +95,8 @@ export interface PageOptions {
   answer?: (call: Call) => Response | Promise<Response | undefined> | "hang" | undefined;
   /** The page's first socket fails until the test says otherwise. */
   serverDown?: boolean;
+  /** The page's clock stands still, and moves by `pass` and `wake` only. */
+  stoppedClock?: boolean;
 }
 type WsEvent = { type: string; message?: { sender: string } };
 
@@ -116,8 +118,50 @@ export async function openPage(opts: PageOptions = {}) {
 
   const calls: Call[] = [];
   let closed = false;
+  // The stopped clock, in page milliseconds.
+  let now = 0;
+  let timers: { at: number; fn: () => void }[] = [];
+  const timer = (fn: () => void, ms: number) => {
+    const t = { at: now + ms, fn };
+    timers.push(t);
+    return t;
+  };
+  const takeDue = (upTo: number) => {
+    const due = timers.filter((t) => t.at <= upTo).toSorted((a, b) => a.at - b.at);
+    timers = timers.filter((t) => t.at > upTo);
+    return due;
+  };
+  /** Requests the page waits for, but for those a test holds or lets hang. */
+  let busy = 0;
+  const settled = async () => {
+    for (let quiet = 0; quiet < 3; ) {
+      await sleep(1);
+      quiet = busy ? 0 : quiet + 1;
+    }
+  };
   const page = {
     calls,
+    settled,
+    /** So many seconds go by on a stopped clock: each timer goes off at its time, and what it asks for is answered. */
+    async pass(seconds: number) {
+      const end = now + seconds * 1000;
+      await settled();
+      for (;;) {
+        const next = Math.min(end, ...timers.map((t) => t.at));
+        now = next;
+        for (const t of takeDue(next)) {
+          t.fn();
+          await settled();
+        }
+        if (next === end && !timers.some((t) => t.at <= end)) return;
+      }
+    },
+    /** The tab slept for so long: all that was due goes off at once, before anything is answered. */
+    async wake(seconds: number) {
+      now += seconds * 1000;
+      for (const t of takeDue(now)) t.fn();
+      await settled();
+    },
     /** A thread read the server has answered but the page has not got yet. */
     heldReads: [] as (() => void)[],
     holdReads: false,
@@ -155,8 +199,18 @@ export async function openPage(opts: PageOptions = {}) {
   open.push(page);
 
   const pageFetch = async (url: string, init?: RequestInit): Promise<Response> => {
+    busy++;
+    let waiting = true;
+    const held = () => { if (waiting) { waiting = false; busy--; } };
+    try {
+      return await answered(url, init, held);
+    } finally {
+      held();
+    }
+  };
+  const answered = async (url: string, init: RequestInit | undefined, held: () => void): Promise<Response> => {
     const call: Call = { method: init?.method ?? "GET", url, body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined };
-    if (closed) return new Promise(() => {});
+    if (closed) { held(); return new Promise(() => {}); }
     calls.push(call);
     const { signal, ...request } = (init ?? {}) as Omit<RequestInit, "signal"> & { signal?: { ms: number } };
     // The socket's probe fails with it, or the page gives up on a long outage. The other
@@ -164,21 +218,26 @@ export async function openPage(opts: PageOptions = {}) {
     if (!page.serverUp && page.sockets.length > 0 && url === "/chat/me") throw new TypeError("fetch failed");
     const own = opts.answer?.(call);
     if (own === "hang") {
+      held();
       if (!signal) return new Promise(() => {});
       page.limits.push(signal.ms);
-      await sleep(signal.ms / 100);
+      if (opts.stoppedClock) await new Promise<void>((r) => timer(r, signal.ms));
+      else await sleep(signal.ms / 100);
       throw new DOMException("timed out", "TimeoutError");
     }
     const res = await own ?? await app.request(url, request);
     if (page.holdReads && call.method === "GET" && url.includes("/messages?thread=")) {
       await res.clone().text(); // the read is taken now
+      held();
       await new Promise<void>((r) => page.heldReads.push(r));
     }
     if (page.holdAnswer?.(call)) {
       await res.clone().text();
+      held();
       await new Promise<void>((r) => page.heldAnswers.push(r));
     }
     if (call.method === "GET" && url.includes("/messages?thread=")) page.landed++;
+    if (closed) held();
     return closed ? new Promise(() => {}) : res;
   };
 
@@ -222,7 +281,8 @@ export async function openPage(opts: PageOptions = {}) {
     confirm: () => true,
     marked: undefined,
     // A second of the page is ten milliseconds here.
-    setTimeout: (fn: () => void, ms = 0) => setTimeout(() => { if (!closed) fn(); }, ms / 100),
+    ...(opts.stoppedClock ? { clearTimeout: (t: unknown) => { timers = timers.filter((x) => x !== t); clearTimeout(t as Timer); } } : {}),
+    setTimeout: (fn: () => void, ms = 0) => opts.stoppedClock && ms ? timer(fn, ms) : setTimeout(() => { if (!closed) fn(); }, ms / 100),
     requestAnimationFrame: (fn: () => void) => setTimeout(fn, 0),
   };
   const w = win as unknown as Record<string, unknown>;

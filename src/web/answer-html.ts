@@ -37,8 +37,10 @@ function withSourceSlots(markdown: string): string {
   let marked = "";
   let from = 0;
   for (const [n, claim] of claims.entries()) {
-    marked += clean.slice(from, claim.end) + `\x00SRCSLOT${n}\x00`;
-    from = claim.end;
+    // Not behind a place where the line may break (U+200B), or the slot could stand alone on the next.
+    const end = from + clean.slice(from, claim.end).replace(/\u200b+$/, "").length;
+    marked += clean.slice(from, end) + `\x00SRCSLOT${n}\x00`;
+    from = end;
   }
   const html = formatWebHtml(marked + clean.slice(from), { tightHeadings: true });
   return restoreParkedSentinels(html, "SRCSLOT", claims.map(() => SOURCE_SLOT_HTML), []);
