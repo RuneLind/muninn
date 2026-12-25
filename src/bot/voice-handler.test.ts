@@ -17,6 +17,9 @@ const started: string[] = [];
 let root: "ok" | "error" | null = null;
 const rootErrors: string[] = [];
 const replies: string[] = [];
+const groupChats: (boolean | undefined)[] = [];
+let withLine = false;
+const anchored: unknown[][] = [];
 const activity: { type: string; text: string }[] = [];
 const logged: { level: string; message: string; props: Record<string, unknown> }[] = [];
 
@@ -50,10 +53,17 @@ mock.module("../tracing/index.ts", () => ({ Tracer: FakeTracer }));
 mock.module("../voice/stt.ts", () => ({ transcribeVoice: () => sttImpl() }));
 mock.module("../voice/tts.ts", () => ({ synthesizeVoice: () => ttsImpl() }));
 mock.module("../core/message-processor.ts", () => ({
-  processMessage: async () => ({ responseText: "reply", inputTokens: 1, outputTokens: 1 }),
+  processMessage: async (p: { groupChat?: boolean; say: (m: string) => Promise<void>; sendNotice: (m: string) => Promise<void> }) => {
+    groupChats.push(p.groupChat);
+    if (withLine) {
+      await p.say("the answer");
+      await p.sendNotice("the line");
+    }
+    return { messageId: "m-1", responseText: "reply", inputTokens: 1, outputTokens: 1 };
+  },
 }));
 mock.module("../db/threads.ts", () => ({ getActiveThreadId: async () => null }));
-mock.module("../db/messages.ts", () => ({ setTelegramMessageId: async () => {} }));
+mock.module("../db/messages.ts", () => ({ setTelegramMessageId: async (...args: unknown[]) => { anchored.push(args); } }));
 mock.module("../observability/activity-log.ts", () => ({
   activityLog: { push: (type: string, text: string) => activity.push({ type, text }) },
 }));
@@ -163,3 +173,18 @@ for (const step of ["getFile", "fetch", "arrayBuffer"] as const) {
     expect(activity).toEqual([{ type: "error", text: `[Voice] Download failed: ${message}` }]);
   });
 }
+
+test.each([["group", true], ["private", false], [undefined, true]])("a voice message in a chat of type %s is read by others: %p", async (type, shared) => {
+  groupChats.length = 0;
+  await handler({ ...ctx(), chat: { id: 1, type } } as never);
+  expect(groupChats).toEqual([shared]);
+});
+
+test("a reaction is tied to the answer, not to a line about a schedule sent after it", async () => {
+  withLine = true;
+  anchored.length = replies.length = 0;
+  await handler({ ...ctx(), reply: async (text: string) => ({ message_id: replies.push(text) }) } as never);
+  withLine = false;
+  expect(replies).toEqual(["the answer", "the line"]);
+  expect(anchored).toEqual([["m-1", 1, 1]]);
+});

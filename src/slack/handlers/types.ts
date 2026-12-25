@@ -8,6 +8,8 @@ export interface HandleSlackMessageParams {
   /** Enriched user identity from Slack profile (name, display name, title) */
   userIdentity?: UserIdentity;
   say: (message: string) => Promise<any>;
+  /** Send a line about a stored schedule, where `say` would edit a placeholder. Default: `say`. */
+  sendNotice?: (message: string) => Promise<any>;
   setStatus: (status: string) => Promise<void>;
   /** If provided, Claude can post messages to Slack channels via <slack-post> directives */
   postToChannel?: (channel: string, message: string) => Promise<void>;

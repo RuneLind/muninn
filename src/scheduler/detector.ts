@@ -1,5 +1,5 @@
 import type { Config } from "../config.ts";
-import { saveScheduledTask, findSimilarTask, updateTaskPrompt, updateScheduledTask } from "../db/scheduled-tasks.ts";
+import { saveScheduledTask, findSimilarTask, getScheduledTaskById, updateTaskPrompt, updateScheduledTask } from "../db/scheduled-tasks.ts";
 import type { TaskType, Platform, ScheduledTask } from "../types.ts";
 import { runHaikuExtraction } from "../ai/haiku-extraction.ts";
 import type { TraceContext } from "../tracing/index.ts";
@@ -8,6 +8,8 @@ import type { HaikuBackend } from "../ai/haiku-direct.ts";
 import { getLog } from "../logging.ts";
 import { fillTemplate } from "../utils/fill-template.ts";
 import { neutralizePromptFence } from "../utils/prompt-fence.ts";
+import type { Notify } from "../utils/chat-notice.ts";
+import { changedNotice, savedNotice } from "./schedule-notice.ts";
 
 const log = getLog("scheduler", "detector");
 
@@ -19,6 +21,10 @@ interface DetectionInput {
   platform?: Platform;
   connector?: ConnectorType;
   haikuBackend?: HaikuBackend;
+  /** Others than the user read the chat. */
+  sharedChat?: boolean;
+  /** Tells the user in chat what was stored. */
+  notify?: Notify;
 }
 
 interface DetectionResult {
@@ -119,6 +125,20 @@ export function diffScheduleFields(
   return change;
 }
 
+/** Sends the line for a row that was just written, from the row itself. Never throws: the write stands. */
+async function tellUser(input: DetectionInput, taskId: string, before?: ScheduledTask): Promise<void> {
+  if (!input.notify) return;
+  try {
+    const row = await getScheduledTaskById(taskId);
+    if (!row) return;
+    const shared = input.sharedChat ?? false;
+    const notice = before ? changedNotice(before, row, shared) : savedNotice(row, shared);
+    if (notice) input.notify(notice);
+  } catch (err) {
+    log.warn("No line about a stored schedule: {error}", { botName: input.botName, taskId, error: err instanceof Error ? err.message : String(err) });
+  }
+}
+
 export function extractScheduleAsync(
   input: DetectionInput,
   _config: Config,
@@ -165,7 +185,8 @@ export function extractScheduleAsync(
         const newPrompt = result.prompt ?? null;
         const promptChanged = newPrompt !== existing.prompt;
 
-        if (Object.keys(scheduleChange).length > 0) {
+        const changed = Object.keys(scheduleChange).length > 0;
+        if (changed) {
           await updateScheduledTask(existing.id, {
             ...scheduleChange,
             ...(promptChanged ? { prompt: newPrompt } : {}),
@@ -178,6 +199,7 @@ export function extractScheduleAsync(
           log.info("Scheduled task skipped (duplicate): \"{title}\" ({taskType}, id: {taskId})", { botName: input.botName, title: result.title, taskType, taskId: existing.id });
         }
         tracer?.finish("ok", { hasSchedule: true, title: result.title, taskType, duplicate: true });
+        if (changed || promptChanged) await tellUser(input, existing.id, existing);
         return;
       }
 
@@ -198,6 +220,7 @@ export function extractScheduleAsync(
       log.info("Scheduled task detected: \"{title}\" ({taskType}, id: {taskId})", { botName: input.botName, title: result.title, taskType, taskId });
 
       tracer?.finish("ok", { hasSchedule: true, title: result.title, taskType });
+      await tellUser(input, taskId);
     },
   });
 }

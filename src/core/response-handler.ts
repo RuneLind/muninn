@@ -1,8 +1,10 @@
 import type { Platform } from "../types.ts";
 import type { Tracer } from "../tracing/index.ts";
 import { formatTelegramHtmlChunks, TELEGRAM_MAX_MESSAGE, visibleLength } from "../bot/telegram-format.ts";
-import { formatSlackMrkdwn } from "../slack/slack-format.ts";
+import { escapeSlackText, formatSlackMrkdwn, slackCodeSpan } from "../slack/slack-format.ts";
 import { formatAnswerHtml, type AnswerHtmlOptions } from "../web/answer-html.ts";
+import { escapeHtml } from "../format/markdown-core.ts";
+import type { ChatNotice } from "../utils/chat-notice.ts";
 import { activityLog } from "../observability/activity-log.ts";
 import { getLog } from "../logging.ts";
 
@@ -144,6 +146,20 @@ export function formatForPlatform(text: string, platform: Platform, opts?: Answe
   if (platform.startsWith("telegram")) return formatTelegramHtmlChunks(text);
   const formatted = platform === "web" ? formatAnswerHtml(text, opts) : formatSlackMrkdwn(text);
   return formatted.trim() ? [formatted] : [];
+}
+
+/**
+ * A notice as one platform message. Its literals sit in code spans, where no platform
+ * formats, links or mentions anything, and never pass through the markdown formatters.
+ */
+export function formatNotice(notice: ChatNotice, platform: Platform): string {
+  const slack = platform.startsWith("slack");
+  return notice
+    .map((part) => {
+      if (typeof part === "string") return slack ? escapeSlackText(part) : escapeHtml(part);
+      return slack ? slackCodeSpan(part.literal) : `<code>${escapeHtml(part.literal)}</code>`;
+    })
+    .join("");
 }
 
 /**

@@ -115,6 +115,9 @@ export function createVoiceHandler(config: Config, botConfig: BotConfig) {
         botConfig,
         config,
         say,
+        // Not through `say`: a line about a schedule is not the answer a reaction is for.
+        sendNotice: async (html) => { await ctx.reply(html, { parse_mode: "HTML" }); },
+        groupChat: ctx.chat?.type !== "private",
         threadId,
         tracer: t,
       });
