@@ -204,6 +204,8 @@ export async function processChatMessage(
       onToolEnd,
       onUsageProgress,
       skipExtractions,
+      // Not through `untilOver`: a check ends after its turn.
+      sourceCheck: chatState.sourceCheckHook(botConfig, conversationId, threadId),
       ...(opts?.turnInstruction ? { turnInstruction: opts.turnInstruction } : {}),
     });
 

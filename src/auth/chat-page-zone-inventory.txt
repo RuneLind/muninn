@@ -70,6 +70,7 @@
 ## the operator nav, rendered on every page
 
 /agents | admin-zone |
+/answer-checks | admin-zone |
 /benchmark | admin-zone |
 /graph | admin-zone |
 /indexing | admin-zone |

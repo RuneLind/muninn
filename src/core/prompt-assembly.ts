@@ -30,6 +30,7 @@ export interface AssemblePromptParams {
 export interface AssembledPrompt {
   fullSystemPrompt: string;
   userPrompt: string;
+  recentMessages: PromptBuildResult["recentMessages"];
   meta: PromptBuildResult["meta"];
 }
 
@@ -46,7 +47,7 @@ export async function assemblePrompt(params: AssemblePromptParams): Promise<Asse
   } = params;
 
   tracer.start("prompt_build");
-  const { systemPrompt, userPrompt, meta } = await buildPrompt({
+  const { systemPrompt, userPrompt, recentMessages, meta } = await buildPrompt({
     userId,
     currentMessage: text,
     persona: botConfig.persona,
@@ -76,5 +77,5 @@ export async function assemblePrompt(params: AssemblePromptParams): Promise<Asse
     memCount: meta.memoriesCount,
   });
 
-  return { fullSystemPrompt, userPrompt, meta };
+  return { fullSystemPrompt, userPrompt, recentMessages, meta };
 }

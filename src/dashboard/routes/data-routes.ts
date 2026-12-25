@@ -50,6 +50,7 @@ import {
 } from "../../watchers/wiki-drafting.ts";
 import type { WatcherType } from "../../types.ts";
 import { requireOwnUser } from "../../auth/guard.ts";
+import { registerAnswerChecksRoutes } from "./answer-checks-routes.ts";
 import { requireOwnedResource } from "../../auth/resource-guard.ts";
 
 const log = getLog("dashboard");
@@ -74,6 +75,8 @@ function watcherWikiDecision(watcher: {
 }
 
 export function registerDataRoutes(app: Hono): void {
+  registerAnswerChecksRoutes(app);
+
   app.get("/api/openapi.json", (c) => c.json(spec));
   app.get("/docs", Scalar({ url: "/api/openapi.json", pageTitle: "Muninn API" }));
 

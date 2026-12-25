@@ -18,6 +18,7 @@ import { warmupEmbeddings } from "./ai/embeddings.ts";
 import { startScheduler, stopScheduler, waitForPendingTicks } from "./scheduler/runner.ts";
 import { startSnapshotSweeper } from "./ai/snapshots.ts";
 import { waitForPendingExtractions } from "./ai/extraction-tracker.ts";
+import { sourceCheckQueue } from "./core/source-check.ts";
 import { logResolvedHaikuBackends } from "./ai/haiku-direct.ts";
 import { disconnectAll as disconnectAllMcp } from "./ai/mcp-tool-caller.ts";
 import { serenaManager } from "./serena/manager.ts";
@@ -291,7 +292,7 @@ try {
 // Hydrate chat conversations from DB (best-effort — don't block startup)
 try {
   const { chatState } = await import("./chat/state.ts");
-  const hydratedCount = await chatState.hydrateFromDb();
+  const hydratedCount = await chatState.hydrateFromDb(new Set(allBotConfigs.filter((b) => b.answerSources).map((b) => b.name)));
   if (hydratedCount > 0) {
     log.info("Hydrated {count} conversations from DB", { count: hydratedCount });
   }
@@ -674,6 +675,8 @@ async function shutdown() {
   stopScheduler();
   stopStaleHandoffSweep();
   stopDiscussTurnSweep();
+  // Not awaited: a check may need two minutes, and an answer without one reads «not checked».
+  sourceCheckQueue.stop();
   const answerRetentionStopped = stopAnswerRetentionSweep();
   const retentionCleanupStopped = stopRetentionCleanup();
   const staleConfirmStopped = stopStaleConfirmLoop();

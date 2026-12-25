@@ -24,6 +24,7 @@ import { getToolUsageStats } from "../db/traces.ts";
 import { linkSpecToDevRun, setResearchStageByThread, getDevRunByThreadId, listHandoffs, listDevRunEvents } from "../db/dev-runs.ts";
 import { getMcpStatus, invalidateMcpStatus, getCachedMcpStatus, onMcpStatusChange } from "../ai/mcp-status.ts";
 import { retryFailedServersNow } from "../ai/connectors/openai-compat-tools.ts";
+import { shownChecks } from "../answer-sources/shown.ts";
 import { formatAnswerHtml } from "../web/answer-html.ts";
 import { consumePendingMessage } from "./pending-messages.ts";
 import { isValidUuid } from "../dashboard/routes/route-utils.ts";
@@ -173,6 +174,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       // this payload never could have served it.
       prompts: stripSharePrompts(b.prompts),
       welcome: b.welcome ?? null,
+      ...(b.answerSources ? { answerSources: true } : {}),
       startExamples: b.startPage?.examples ?? [],
       hivemindNamespaceCount: b.hivemind?.enabled ? b.hivemind.namespaces.length : 0,
     }));
@@ -635,16 +637,21 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       threadId || undefined,
       true,
     );
+    const checksAnswers = !raw && isWeb && botConfigs.some((b) => b.name === conversation.botName && b.answerSources);
+    const checks = checksAnswers
+      ? await shownChecks(conversation.userId, msgs.filter((m) => m.webAnswer), (messageId) => chatState.sourceCheckSince(messageId))
+      : null;
     const messages = msgs.map((m) => ({
       id: m.id,
       sender: roleToSender(m.role),
-      text: raw ? m.content : (isWeb && m.role === "assistant" ? formatAnswerHtml(m.content) : m.content),
+      text: raw ? m.content : (isWeb && m.role === "assistant" ? formatAnswerHtml(m.content, { sourceSlots: checksAnswers && m.webAnswer }) : m.content),
       timestamp: m.createdAt,
       threadId: m.threadId,
       traceId: m.traceId,
       fromPeerId: m.fromPeerId,
       model: m.model,
       ...(m.failure ? { failure: true } : {}),
+      ...(checks?.has(m.id) ? { sourceCheck: checks.get(m.id) } : {}),
     }));
     const wiki = threadId ? await wikiThreadRead(threadId, conversation.userId, conversation.botName, msgs, discussEngine()) : null;
     if (!wiki) return c.json({ messages });

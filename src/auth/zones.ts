@@ -255,6 +255,8 @@ export const AUDITED_COLLECTION_PATHS: readonly string[] = [
   "/api/memories/by-user",
   "/api/threads",
   "/api/users",
+  // The red marks quote answers; opening one goes through its owner's guard.
+  "/api/answer-checks",
 ];
 
 /** `:name` matches one non-empty segment; everything else is compared verbatim. */
