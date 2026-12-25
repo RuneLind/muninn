@@ -50,7 +50,7 @@ All fields are optional — falls back to global `.env` values:
 | `timeoutMs` | number | `CLAUDE_TIMEOUT_MS` env | Response timeout in ms |
 | `baseUrl` | string | — | Base URL for OpenAI-compatible API (required for `openai-compat`) |
 | `contextWindow` | number | — | Context window size in tokens. Shown as usage bar in web chat |
-| `showWaterfall` | boolean | `true` | Show request progress waterfall overlay in web chat |
+| `showWaterfall` | boolean | `true` | Show the strip with a running answer's steps in web chat, under the messages |
 | `prompts` | object | — | Custom prompts: `jiraAnalysis`, `investigateCode` |
 
 ## How bots run

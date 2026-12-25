@@ -9,6 +9,7 @@ import { webFormatClientScript } from "./components/web-format-client.ts";
 import { inspectorPanelScript } from "./components/inspector-panel.ts";
 import { inspectorPanelClientScript } from "./components/inspector-panel-client.ts";
 import { streamingUiScript } from "./components/streaming-ui.ts";
+import { progressStripScript } from "./components/progress-strip.ts";
 import { jiraEntryScript } from "./components/jira-entry.ts";
 import { jiraEntryClientScript } from "./components/jira-entry-client.ts";
 import { jiraCardScript } from "./components/jira-card.ts";
@@ -99,10 +100,10 @@ export async function renderChatPage(opts?: { role?: AuthRole | null; authProvid
       <div class="chat-link-notice" id="chatLinkNotice" role="status" hidden></div>
       <div class="chat-link-notice" id="chatStartNotice" role="alert" hidden><span></span> <button type="button" class="chat-wiki-btn">Try again</button></div>
       <div class="chat-body">
-        ${requestProgressHtml()}
         <div class="chat-messages" id="chatMessages">
           <div class="empty-state">Select a thread from the sidebar</div>
         </div>
+        ${requestProgressHtml()}
       </div>
       <div class="chat-refusal" id="chatRefusal" role="alert" hidden></div>
       ${opts?.role === "user" ? `<div class="chat-privacy-note" id="chatPrivacyNote">${CHAT_PRIVACY_NOTE}</div>` : ""}
@@ -191,16 +192,6 @@ export async function renderChatPage(opts?: { role?: AuthRole | null; authProvid
 /** Minimal SSE connection — subscribes to agent_status + request_progress events */
 const CHAT_SSE_SCRIPT = `
 (function() {
-  var autoDismissTimer = null;
-  var autoDismissInner = null;
-
-  function clearAutoDismissTimers() {
-    clearTimeout(autoDismissTimer);
-    clearTimeout(autoDismissInner);
-    autoDismissTimer = null;
-    autoDismissInner = null;
-  }
-
   var conn = null;
 
   function connectSSE() {
@@ -249,26 +240,7 @@ const CHAT_SSE_SCRIPT = `
       },
 
       request_progress: function(e) {
-        var data = JSON.parse(e.data);
-        updateRequestProgress(data);
-        // Auto-dismiss completed progress after 8s
-        if (data && data.completed) {
-          clearAutoDismissTimers();
-          autoDismissTimer = setTimeout(function() {
-            var panel = document.getElementById('requestProgress');
-            if (panel && panel.classList.contains('completed')) {
-              panel.classList.add('auto-dismiss');
-              autoDismissInner = setTimeout(function() {
-                panel.classList.remove('visible', 'completed', 'auto-dismiss');
-                panel.innerHTML = '';
-              }, 350);
-            }
-          }, 8000);
-        } else if (data) {
-          clearAutoDismissTimers();
-          var panel = document.getElementById('requestProgress');
-          if (panel) panel.classList.remove('auto-dismiss');
-        }
+        window.showRunProgress(JSON.parse(e.data));  // progress-strip.ts
       },
 
       onerror: function() {
@@ -333,7 +305,7 @@ const CHAT_SSE_SCRIPT = `
     viewerResolved = true;
     lastViewer = window.__muninnViewerId;
     // A stale stream would keep pushing the previous viewer's frames.
-    updateRequestProgress(null);
+    window.showRunProgress(null);
     updateAgentStatus({ phase: 'idle' });
     if (conn) { try { conn.close(); } catch {} }
     conn = null;
@@ -344,13 +316,6 @@ const CHAT_SSE_SCRIPT = `
     // that one succeeded, and onopen is what removes it.
     window.__muninnAuthReleaseLatch('sse');
     connectSSE();   // a no-op while no viewer is known — see connectSSE
-  };
-
-  // Wrap dismissRequestProgress to also clear auto-dismiss timers
-  var _origDismiss = dismissRequestProgress;
-  dismissRequestProgress = function() {
-    clearAutoDismissTimers();
-    _origDismiss();
   };
 
   // No initial connect: there is no viewer at load, and this page does not open
@@ -556,6 +521,7 @@ const CHAT_SCRIPT = `
 
   // ── Streaming UI functions (from streaming-ui.ts) ──
   ${streamingUiScript()}
+  ${progressStripScript()}
 
   // ── «Lag Jira-sak» entry (from jira-entry.ts) ──
   ${jiraEntryScript()}
@@ -609,7 +575,7 @@ const CHAT_SCRIPT = `
     var bot = bots.find(function(b) { return b.name === name; });
     window._suppressWaterfall = bot && bot.showWaterfall === false;
     // Dismiss any visible waterfall when switching to a no-waterfall bot
-    if (window._suppressWaterfall) dismissRequestProgress();
+    if (window._suppressWaterfall) closeStrip();
     document.querySelectorAll('.bot-pill').forEach(function(p) {
       p.classList.toggle('active', p.dataset.bot === name);
     });
@@ -1006,6 +972,7 @@ const CHAT_SCRIPT = `
           var msgThread = event.message.threadId || null;
           if (!activeThreadId || msgThread === activeThreadId) {
             if (event.message.sender === 'bot') {
+              if (event.message.turnId) endStrip(event.message.timestamp);
               endTurnView(event.message.turnId || '');
             }
             if (!fromRead) appendMessage(event.message, conv.type, true);
@@ -1042,8 +1009,7 @@ const CHAT_SCRIPT = `
       if (event.conversationId !== activeConvId) return;
       var deltaThread = event.threadId || null;
       if (activeThreadId && deltaThread !== activeThreadId) return;
-      // Dismiss waterfall when text is streaming — it slides back on next tool call
-      dismissRequestProgress();
+      closeStripForText();
       showStreamingText(turnTexts(activeConvId, deltaThread)[event.turnId || ''], event.turnId, true);
       return;
     }
@@ -1181,7 +1147,7 @@ const CHAT_SCRIPT = `
         if (event.conversationId === activeConvId && (!activeThreadId || statusThread === activeThreadId)) {
           if (!event.status) endTurnView(event.turnId || '');
           var left = threadStatusOf(activeConvId, statusThread);
-          if (!left) dismissRequestProgress();
+          if (!left) closeStrip();
           showThreadStatus(left);
         }
       }
@@ -1720,6 +1686,9 @@ const CHAT_SCRIPT = `
     }
 
     if (!opening) {
+      // The answer can have come while the connection was down.
+      var newest = msgs[msgs.length - 1];
+      if (newest && !threadStatusOf(activeConvId, threadId)) endStrip(newest.timestamp);
       keepPlace(draw);
       followCatchUp(threadId, missed.length, turns);
       return;
@@ -2088,10 +2057,12 @@ const CHAT_SCRIPT = `
   }
 
   function scrollToBottom() {
+    chatMessages.style.paddingBottom = '';  // moveStrip's room
     chatMessages.scrollTop = chatMessages.scrollHeight;
   }
 
   function listAtEnd() {
+    if (chatMessages.style.paddingBottom) return false;  // moveStrip holds the line of one who has scrolled up
     return chatMessages.scrollHeight - chatMessages.scrollTop - chatMessages.clientHeight < 40;
   }
 

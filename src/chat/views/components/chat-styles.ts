@@ -211,32 +211,32 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       overflow: hidden;
     }
 
-    /* Curtain request progress — overlays chat messages, slides down from header */
+    /* The running answer's steps, between the messages and the field (progress-strip.ts).
+       There or not, with no transition: the list is scrolled by its height, which is final at once. */
     .sim-chat .request-progress {
-      position: absolute;
-      top: 0;
-      left: 0;
-      right: 0;
-      z-index: 10;
-      border-radius: 0;
+      display: none;
       border: none;
-      border-bottom: 1px solid var(--border-primary);
-      backdrop-filter: blur(12px);
-      background: color-mix(in srgb, var(--bg-panel) 82%, transparent);
-      box-shadow: 0 4px 16px rgba(0,0,0,0.3);
-      padding: 0 16px;
-      transition: max-height 0.35s ease, opacity 0.3s ease, padding 0.35s ease;
+      border-top: 1px solid var(--border-primary);
     }
     .sim-chat .request-progress.visible {
-      padding: 10px 16px;
+      display: block;
+      max-height: 35%;
+      overflow: hidden auto;
+      padding: 0 16px 8px;
     }
-    .sim-chat .request-progress.completed {
-      border-left: 3px solid var(--status-success);
+    .sim-chat .rp-header {
+      position: sticky;
+      top: 0;
+      z-index: 1;
+      margin: 0;
+      padding: 8px 0;
+      gap: 8px;
+      background: var(--bg-panel);
     }
-    .sim-chat .request-progress.auto-dismiss {
-      opacity: 0;
-      pointer-events: none;
-    }
+    /* One line at every width: the phase and the seconds change without a frame to measure on. */
+    .sim-chat .rp-header-left { min-width: 0; overflow: hidden; }
+    .sim-chat .rp-header span { white-space: nowrap; }
+    .sim-chat .rp-phase { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
     .chat-header {
       padding: 10px 16px;
       border-bottom: 1px solid var(--border-primary);
@@ -752,8 +752,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     }
     .chat-link-notice { padding: 8px 16px; border-bottom: 1px solid var(--border-primary); background: var(--bg-panel); color: var(--text-primary); font-size: 13px; }
     /* A wiki thread's page bar, Explain chip and Continue (wiki-thread-bar.ts). */
-    /* Stacked above .chat-body (its request curtain is z-index 10) so the
-       Earlier discussions popover lies over the messages. */
+    /* Stacked above .chat-body so the Earlier discussions popover lies over the messages. */
     .chat-wiki-bar { position: relative; z-index: 11; padding: 6px 16px; border-bottom: 1px solid var(--border-primary); background: var(--bg-panel); font-size: 12px; }
     .chat-wiki-bar[hidden] { display: none; }
     .chat-wiki-bar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
