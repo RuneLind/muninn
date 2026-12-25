@@ -98,6 +98,22 @@ and the next code block into one lang-less block. Everything past the lang token
 is discarded, sentinel included; that is CommonMark's rule, the same one that
 drops `title="x"`.
 
+## A bot's answer — `answer-html.ts`, `plain-sums.ts`, `tightHeadings`
+
+`formatAnswerHtml(text, { writing })` is `formatWebHtml(plainSums(text, { writing }), { tightHeadings: true })`. Who calls it: «Web Format» in `src/chat/CLAUDE.md`.
+
+**`plainSums`** turns formula code between `$…$` or `$$…$$` into markdown: `$$3 \times 4 = \mathbf{12}$$` is `3 × 4 = **12**`. What it cannot say in plain text with the same meaning stays as written:
+
+- Two dollar signs are a formula only with a sign in it (`SIGN_RE`), so prices stay. One `$` also follows Pandoc's rule: no space inside it, no digit after it. A pair is used up when it stays, so its second sign opens no other.
+- A sign it does not know (`\sqrt`, `10^{2}`), code, and a formula that would open a quote, a list or a heading on its line.
+- A formula right beside a letter, a digit or `^`, and a fraction after a digit: «2 ½» is not `2 1 / 2`.
+- A fraction gets parentheses unless both its neighbours are known to be harmless (`BEFORE_RE`, `AFTER_RE`), inside the dollar signs and outside them. ⚠️ Keep it that way round: a list of dangerous neighbours never got complete. Known and left: a word that is an operator («12 divided by 1 / 2») and a factorial sign after a fraction count as harmless.
+- A pair over several lines counts when the chat's parser has all of it in one paragraph, item or quote (`sameBlock`).
+
+⚠️ **What counts as code differs while the answer is written** (`withoutCode`). In a finished answer it is what the page shows as code, so a backtick that nothing closes is prose. With `writing`, open code holds a formula back: a fence to the end of the text, a backtick to the end of its line or cell. Only the bubble that fills passes it.
+
+**`tightHeadings`** takes the line breaks beside a heading away, outside code. It is for a surface that shows line breaks as they are (`pre-wrap`) and gives headings margins of their own (`.web-content` in `chat-styles.ts`). A wiki page does not pass it and keeps its line breaks. In a callout, a TL;DR and the other boxes the space comes from two CSS variables that only the chat sets (`--box-heading-space`, `--box-body-display` in `component-styles.ts`). `e2e/chat-answer-text.spec.ts` measures both.
+
 ## Lists and nested lists
 
 `parseList` (`src/format/markdown-ast.ts`) builds one `ul`/`ol` block per list.
@@ -145,6 +161,11 @@ item's hanging indent.
   `values[k]` (`<li value>`), which is where the old parser split the list and
   restarted. Directly consecutive items count on, as before. The chat sanitizer
   (`web-format-browser.ts`) keeps a numeric `start` and `value`.
+- **Quotes, web only.** A `> ` line in an item's text or in a further paragraph
+  of it is a `<blockquote>` in the `<li>` (`itemWithQuotesHtml`). On the item's own
+  line a `>` before a number is «more than» and stays text (`MORE_THAN_RE`:
+  `- > 21 days`, `- > ca. 21 days`); on a line under it, and in
+  `- > - 5` and `- > * 5`, it is a quote. Telegram and Slack show the `>` as text.
 - **Columns.** Tabs expand to the next multiple of 4; 5+ spaces after a marker
   put the content column one past the marker (CommonMark).
 - **Not items.** `* * *` and `- - -` are rules (at most 3 spaces of indent);

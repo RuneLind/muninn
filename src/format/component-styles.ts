@@ -60,6 +60,14 @@ export function componentBlockCss(scope: string): string {
     ${scope} .callout-resolved-date { font-variant-numeric: tabular-nums; }
     ${scope} .callout-resolved-title { font-weight: 600; }
     ${scope} .callout-resolved > .callout-body { margin-top: 0.6rem; }
+    /* A heading after plain text is its box's :first-child too, so the box's rule takes the
+       space above it. The chat sets these two variables and gets it back there; a heading that
+       is first still stands at the top, since the empty line takes the space in. Unset: as before. */
+    ${scope} :is(.callout-body, .tldr-body, .nm-body, .query-body, .dt-body, .annotated-code-notes) { display: var(--box-body-display, block); }
+    ${scope} :is(.callout-body, .tldr-body, .nm-body, .query-body, .dt-body, .annotated-code-notes)::before {
+      content: ""; display: block; margin: calc(-1 * var(--box-heading-space, 0px)) 0 var(--box-heading-space, 0px);
+    }
+    ${scope} :is(.callout-body, .tldr-body, .nm-body, .query-body, .dt-body, .annotated-code-notes) > :is(h2, h3, h4, h5, h6):first-child { margin-top: var(--box-heading-space, 0px); }
     ${scope} .verdict { font-weight: 600; }
     ${scope} .verdict-yes { color: var(--status-success); }
     ${scope} .verdict-no { color: var(--status-error); }

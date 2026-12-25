@@ -67,7 +67,7 @@ test("a deep link whose waiting message is sent while the thread is still being 
   const page = await openPage({ url: `http://localhost/chat?bot=${BOT}&thread=${t.id}` });
   page.holdReads = true;
   await until("the card", () => page.all(".msg-research-card").length === 1 && modelTurns.length === 1);
-  expect(page.heldReads.length).toBe(1);
+  await until("the read is held", () => page.heldReads.length === 1);
   page.heldReads[0]!();
   await sleep(50);
   expect(page.all(".msg-research-card").length).toBe(1);

@@ -346,6 +346,9 @@ export function formatWebHtml(
      *  empty slot: `renderWikiHtml` passes `checkSlotHtml` (`check-tag.ts`), so
      *  the bundle carries no slot. Absent ⇒ the tag prints nothing. */
     checkSlot?: (attrs: string) => string;
+    /** For a surface that shows line breaks as they are (the chat's
+     *  `pre-wrap`): none beside a heading, whose margins are its spacing. */
+    tightHeadings?: boolean;
   },
 ): string {
   // `files` is read by the `Query`, `CaseBoard` and `DeltaTable` cases, deep
@@ -519,7 +522,7 @@ export function formatWebHtml(
     // Cases first; then Fold and RunChecklist-step anchors, yielding to every
     // case and to every other id as written; then a Query card that collides
     // with a case or block anchor yields; a DecisionLog item yields to all.
-    const anchored = unlinkQueryIds(uniqueLogAnchors(uniqueAnchors(uniqueBlockAnchors(uniqueCaseAnchors(collapseBlockSpacing(rendered).trim())))));
+    const anchored = unlinkQueryIds(uniqueLogAnchors(uniqueAnchors(uniqueBlockAnchors(uniqueCaseAnchors(collapseBlockSpacing(rendered, opts?.tightHeadings === true).trim())))));
     const questionLinked = currentQuestionPage?.options ? retargetQuestionLinks(anchored) : anchored;
     const linked = slot >= 0 || charted ? retargetViewLinks(questionLinked) : questionLinked;
     // Last, after both anchor passes, whose regexes read `<li …><a class="dl-id">`
@@ -1521,6 +1524,28 @@ function itemHtml(text: string): string {
   return text.split("\n").map(renderInline).join("\n");
 }
 
+/** What can stand between a «more than» sign and its number: spaces, bold signs,
+ *  a sign, a currency, a word for «about». Lower case: `- > About 30 …` is a quote, and so are
+ *  `- > - 5 …` and `- > * 5 …`, a bullet. */
+const MORE_THAN_RE = /^(?!\s*\*\s)(?:[\s≈*_~−]|-(?!\s)|\\?\$|[€£]|(?:ca\.?|circa|cirka|omtrent|about|approx\.?|kr\.?|NOK|USD|EUR|GBP))*\d/;
+
+/** A list item's text with its `> ` lines as quotes, by the page's own quote
+ *  rule. `own` is false for a further paragraph, which has no marker line: on
+ *  that line a `>` before a number is «more than», as in `- > 21 days`. */
+function itemWithQuotesHtml(text: string, own = true): string {
+  if (!text.includes(">")) return own ? itemHtml(text) : `<p>${itemHtml(text)}</p>`;
+  const parts: { quote: boolean; lines: string[] }[] = [];
+  text.split("\n").forEach((line, i) => {
+    const quoted = /^\s*>(?!=)\s?(.*)$/.exec(line);
+    const quote = quoted !== null && !(own && i === 0 && MORE_THAN_RE.test(quoted[1]!));
+    if (parts.at(-1)?.quote !== quote) parts.push({ quote, lines: [] });
+    parts.at(-1)!.lines.push(quote ? quoted![1]! : line);
+  });
+  return parts
+    .map((p) => (p.quote ? webRenderer.blockquote(p.lines) : own ? itemHtml(p.lines.join("\n")) : `<p>${itemHtml(p.lines.join("\n"))}</p>`))
+    .join("");
+}
+
 /** Item `k`'s trailing `<Check>` (`renderList` took it off) as the reader's
  *  slot, after the item's text; nothing without `checkSlot`. */
 function checkSlot(nest: ListNest, k: number): string {
@@ -1537,7 +1562,7 @@ function liValue(values: (number | undefined)[] | undefined, k: number): string 
 /** What sits under an item: child lists and code as rendered, a further
  *  paragraph of the item as a `<p>` inside the `<li>`. */
 function childrenHtml(children: RenderedChild[] | undefined): string {
-  return children?.map((c) => (c.kind === "para" ? `<p>${itemHtml(c.text)}</p>` : c.out)).join("") ?? "";
+  return children?.map((c) => (c.kind === "para" ? itemWithQuotesHtml(c.text, false) : c.out)).join("") ?? "";
 }
 
 /** A `RunChecklist` step's id: the bold run its text opens with, `**R11 …**`. */
@@ -2641,11 +2666,11 @@ const webRenderer: BlockRenderer = {
         )
       : null;
     if (grid) return labelGridHtml(grid, nest);
-    return `<ul>${items.map((i, k) => `<li>${itemHtml(i)}${checkSlot(nest, k)}${childrenHtml(nest.children[k])}</li>`).join("")}</ul>`;
+    return `<ul>${items.map((i, k) => `<li>${itemWithQuotesHtml(i)}${checkSlot(nest, k)}${childrenHtml(nest.children[k])}</li>`).join("")}</ul>`;
   },
   ol: (items, start, nest) =>
     `<ol${start !== 1 ? ` start="${start}"` : ""}>` +
-    items.map((i, k) => `<li${liValue(nest.values, k)}>${itemHtml(i)}${checkSlot(nest, k)}${childrenHtml(nest.children[k])}</li>`).join("") +
+    items.map((i, k) => `<li${liValue(nest.values, k)}>${itemWithQuotesHtml(i)}${checkSlot(nest, k)}${childrenHtml(nest.children[k])}</li>`).join("") +
     `</ol>`,
   table(headers, rows) {
     if (readerShapesOn()) return readerTableHtml(headers, rows);
@@ -3166,11 +3191,15 @@ function renderInlineWith(text: string, chips: boolean): string {
 const BLOCK_TAG = "(?:h[2-6]|blockquote|ul|ol|hr|table|thead|tbody|tr|pre|p)";
 const NL_BEFORE_BLOCK = new RegExp(`\\n+(</?${BLOCK_TAG}[>\\s])`, "g");
 const NL_AFTER_BLOCK = new RegExp(`(</${BLOCK_TAG}>|<hr>)\\n+`, "g");
+const NL_BESIDE_HEADING = /\n+(?=<h[2-6]>)|(?<=<\/h[2-6]>)\n+/g;
 
 /** Collapse excess blank lines, especially around block-level elements,
  *  outside rendered code: a fence's blank lines are its text (F54). */
-export function collapseBlockSpacing(text: string): string {
-  const collapse = (s: string) => s.replace(/\n{3,}/g, "\n\n").replace(NL_BEFORE_BLOCK, "\n$1").replace(NL_AFTER_BLOCK, "$1\n");
+export function collapseBlockSpacing(text: string, tightHeadings = false): string {
+  const collapse = (s: string) => {
+    const spaced = s.replace(/\n{3,}/g, "\n\n").replace(NL_BEFORE_BLOCK, "\n$1").replace(NL_AFTER_BLOCK, "$1\n");
+    return tightHeadings ? spaced.replace(NL_BESIDE_HEADING, "") : spaced;
+  };
   let out = "";
   let from = 0;
   for (const r of renderedCodeRegions(text)) {

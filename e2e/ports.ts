@@ -503,6 +503,7 @@ export const E2E_PORTS = {
   // Not bound: approve's reindex points here so it fails fast on a refused connect.
   "gardener-batch/dead-huginn": 8800,
   "chat-catch-up": 3462,
+  "chat-answer-text": 3471,
   "gardener-shelf": 3454,
   "gardener-shelf/fake": 8801,
 } as const;
