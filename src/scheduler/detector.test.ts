@@ -42,7 +42,7 @@ mock.module("../db/scheduled-tasks.ts", () => ({
   computeNextRun: mock(() => new Date()),
 }));
 
-const { extractScheduleAsync, readGate } = await import("./detector.ts");
+const { extractScheduleAsync, isQuoted, readReply } = await import("./detector.ts");
 
 const config = { databaseUrl: "test" } as any;
 
@@ -309,11 +309,11 @@ describe("extractScheduleAsync", () => {
     expect(mockChange).toHaveBeenCalledTimes(1);
     const [id, data] = mockChange.mock.calls[0] as any[];
     expect(id).toBe("existing-1");
-    expect(data).toEqual({ scheduleHour: 9 });
+    expect(data).toEqual({ scheduleHour: 9, scheduleMinute: 0 });
     expect(mockSaveScheduledTask).not.toHaveBeenCalled();
   });
 
-  test("updates prompt when duplicate has different prompt", async () => {
+  test("a duplicate with another prompt leaves the stored one", async () => {
     mockRows.mockResolvedValueOnce([existingTask()]);
     mockFindSimilarTask.mockResolvedValueOnce({
       id: "existing-1",
@@ -359,7 +359,7 @@ describe("extractScheduleAsync", () => {
 
     expect(mockFindSimilarTask).toHaveBeenCalledTimes(1);
     expect(mockSaveScheduledTask).not.toHaveBeenCalled();
-    expect(mockChange).toHaveBeenCalledWith("existing-1", { prompt: "New improved prompt with news" });
+    expect(mockChange).not.toHaveBeenCalled();
   });
 });
 
@@ -396,19 +396,49 @@ test("both calls are known to the extraction tracker, with no gap between them",
   await waitForPendingExtractions(2000);
 });
 
-describe("readGate", () => {
+describe("readReply", () => {
+  const read = (reply: string) => readReply<{ request: string }>(reply, "request", ["new", "none"]).request;
+
   test.each([
-    ['{"request": "new"}', "new"], ['{"asks": "x", "request": "change"}', "change"], [' {"request":"accept"}\n', "accept"], ['{"request": "refers"}', "refers"],
-    ['```json\n{"request": "new"}\n```', "new"], ['```\n{"request": "new"}\n```', "new"], ['{"request": "none"}', "none"],
-  ] as const)("%j is %s", (reply, verdict) => {
-    expect(readGate(reply)).toBe(verdict);
+    ['{"request": "new"}', "new"], ['{"asks": "x", "request": "none"}', "none"], [' {"request":"new"}\n', "new"], ['```json\n{"request": "new"}\n```', "new"], ['```\n{"request": "new"}\n```', "new"],
+    ['The mail asks for it, so {"request": "new"}', "new"], ['{"request": "new"}\n\nThat is my verdict.', "new"], ['See [1]: {"request": "new", "days": [1, {"a": 2}]} [2]', "new"],
+  ])("%j is %s", (reply, verdict) => {
+    expect(read(reply)).toBe(verdict);
   });
 
   test.each([
-    '{"request": "NEW"}', '{"request": ["new"]}', '{"request": "toString"}', '{"asks": "x"}', "null", "", "new", '["new"]',
-    '{"request": "new"}\nNo, that was quoted: {"request": "none"}', 'The mail asks for it, so {"request": "new"}', '{"request": "new"} {"request": "new"}',
+    '{"request": "NEW"}', '{"request": "change"}', '{"request": ["new"]}', '{"request": "toString"}', '{"asks": "x"}', '{"action": "new"}', "null", "", "new", '"new"',
+    '["new"]', '[{"request": "new"}]', '```json\n[{"request": "new"}]\n```', '[{"request": "new"}, {"request": "new"}]', '["x", {"request": "new"}]',
+    '{"request": "new"}\nNo, that was quoted: {"request": "none"}', '{"request": "new"} {"request": "new"}',
+    '{"request": "new", "days": [1, 2], "prompt": "abc', '{"request": "new", "x": {"y": 1}, "prompt": "abc',
   ])("%j cannot be read, which is an error and not a verdict", (reply) => {
-    expect(() => readGate(reply)).toThrow();
+    expect(() => read(reply)).toThrow();
+  });
+});
+
+describe("isQuoted", () => {
+  test.each([
+    // Words that stand in the answer count whatever the language or the sign.
+    ["每天早上8点提醒你", "好的，我会每天早上8点提醒你给植物浇水。", true], [" 毎朝7時に ", "はい、毎朝7時にお知らせします", true], ["✅", "✅ ok", true],
+    ["每天晚上9点提醒你", "好的，我会每天早上8点提醒你给植物浇水。", false],
+    ["I'll send it every DAY", "I will send it every day.", true], ["a note was made", "I will send it every day.", false], ["", "anything", false], ["  ", "a  b", false], [null, "null", false], [["a"], "a", false],
+  ])("%j in %j is %p", (quote, text, there) => {
+    expect(isQuoted(quote, text as string)).toBe(there as boolean);
+  });
+});
+
+describe("the details prompt", () => {
+  // The model's side of it is measured with real calls; these hold the sentences those runs were made with.
+  test("speaks of days and weeks, of a time nobody named, and of what no field can hold", async () => {
+    mockCallHaiku.mockResolvedValueOnce({ result: '{"action": "none"}', inputTokens: 1, outputTokens: 1, model: "haiku" });
+    extractScheduleAsync({ userId: "u1", botName: "testbot", userMessage: "a", assistantResponse: "b" }, config);
+    await new Promise((r) => setTimeout(r, 60));
+    const prompt = (mockCallHaiku.mock.calls[0] as any[])[0] as string;
+    for (const text of [
+      "a fixed interval of minutes, hours, days or weeks, such as every 14 days", '"Every other week" is 1209600000, also when a weekday is named', '"every week on Tuesday" has days',
+      "neither the user nor the assistant's reply names any time, hour is null", "such as 25:00 or every 400 days, as it was said",
+      "goes here, also for a reminder: an end date, or the hours between which it runs",
+    ]) expect(prompt).toContain(text);
   });
 });
 
@@ -424,7 +454,7 @@ describe("a change to a listed schedule", () => {
   const target = { action: "change", hour: 9, minute: 0, prompt_action: "keep" };
 
   test("goes to the row with that number", async () => {
-    expect(await run(rows(), { ...target, number: 2 })).toEqual([["existing-2", { scheduleHour: 9 }]]);
+    expect(await run(rows(), { ...target, number: 2 })).toEqual([["existing-2", { scheduleHour: 9, scheduleMinute: 0 }]]);
     expect(mockFindSimilarTask).not.toHaveBeenCalled();
     const prompt = (mockCallHaiku.mock.calls[0] as any[])[0] as string;
     expect(prompt).toContain("1. Morning briefing (briefing), Mon, Tue, Wed, Thu, Fri at 08:00");
@@ -439,12 +469,12 @@ describe("a change to a listed schedule", () => {
   test("a number for a schedule the turn cannot reach changes nothing", async () => {
     const mixed = () => [existingTask({ platform: "web" }), existingTask({ id: "existing-2", platform: "telegram" })];
     expect(await run(mixed(), { ...target, number: 2 })).toEqual([]);
-    expect(await run(mixed(), { ...target, number: 1 })).toEqual([["existing-2", { scheduleHour: 9 }]]);
+    expect(await run(mixed(), { ...target, number: 1 })).toEqual([["existing-2", { scheduleHour: 9, scheduleMinute: 0 }]]);
     mockChange.mockClear();
     // From Slack both are listed, the one whose reminders go out first.
-    expect(await run(mixed(), { ...target, number: 1 }, { platform: "slack_dm" })).toEqual([["existing-2", { scheduleHour: 9 }]]);
+    expect(await run(mixed(), { ...target, number: 1 }, { platform: "slack_dm" })).toEqual([["existing-2", { scheduleHour: 9, scheduleMinute: 0 }]]);
     mockChange.mockClear();
-    expect(await run(mixed(), { ...target, number: 2 }, { platform: "slack_dm" })).toEqual([["existing-1", { scheduleHour: 9 }]]);
+    expect(await run(mixed(), { ...target, number: 2 }, { platform: "slack_dm" })).toEqual([["existing-1", { scheduleHour: 9, scheduleMinute: 0 }]]);
   });
 
   test.each([{ hour: 25 }, { minute: 75 }, { hour: "9" }])("an impossible time changes nothing: %j", async (over) => {
@@ -457,7 +487,7 @@ describe("a change to a listed schedule", () => {
   });
 });
 
-test.each([[{ title: "" }], [{ title: 5 }], [{ title: undefined }], [{ hour: undefined }], [{ hour: 30 }]])("a new schedule without a title or a time is not stored: %j", async (over) => {
+test.each([[{ title: "" }], [{ title: 5 }], [{ title: undefined }], [{ hour: 30 }]])("a new schedule without a title or with an impossible time is not stored: %j", async (over) => {
   mockCallHaiku.mockResolvedValueOnce({ result: JSON.stringify({ action: "new", title: "T", hour: 8, ...over }), inputTokens: 1, outputTokens: 1, model: "haiku" });
   extractScheduleAsync({ userId: "u1", botName: "testbot", userMessage: "a", assistantResponse: "b" }, config);
   await new Promise((r) => setTimeout(r, 60));

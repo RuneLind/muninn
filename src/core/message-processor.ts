@@ -2,6 +2,7 @@ import type { Config } from "../config.ts";
 import type { BotConfig } from "../bots/config.ts";
 import type { Platform } from "../types.ts";
 import { resolveConnector } from "../ai/connector.ts";
+import { trackSend } from "../ai/extraction-tracker.ts";
 import type { UserIdentity } from "../types.ts";
 import { activityLog } from "../observability/activity-log.ts";
 import { saveMessage } from "../db/messages.ts";
@@ -203,14 +204,10 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
   // A line an extractor sends once the turn is over. Like a topic command's
   // reply it is not stored, and a failed send never reaches the extractor.
   const turnOver = Promise.withResolvers<void>();
-  const notify: Notify = async (notice) => {
-    await turnOver.promise;
-    try {
-      await say(formatNotice(notice, platform), { notice: true });
-    } catch (err) {
+  const notify: Notify = (notice) =>
+    trackSend(turnOver.promise.then(() => say(formatNotice(notice, platform), { notice: true })).catch((err) => {
       log.warn("Failed to send a notice: {error}", { ...props, error: err instanceof Error ? err.message : String(err) });
-    }
-  };
+    }));
   const shownText = new ShownText();
 
   // The request is now tracked in agent-status. Everything from here — DB save,

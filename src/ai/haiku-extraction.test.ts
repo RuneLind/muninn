@@ -162,6 +162,21 @@ describe("runHaikuExtraction — trace_id join + usage stamping (obs-tail #1)", 
     });
   });
 
+  test("a reply its own reader refuses is told of by its length, in the log and on the span; any other keeps its start", async () => {
+    mockResult = "not json, but words the user wrote";
+    const logged: unknown[] = [];
+    const own = { ...log, error: (...a: unknown[]) => { logged.push(a); } } as unknown as Logger;
+    const traceContext = { traceId: "t", parentId: "p" };
+    runHaikuExtraction(baseOpts({ log: own, traceContext, parse: (raw: string) => JSON.parse(raw) }));
+    await settle();
+    expect(finishCalls[0]).toMatchObject({ status: "error", attributes: { error: "parse_failed", rawResult: "34 characters" } });
+    expect(logged).toHaveLength(1);
+    expect(JSON.stringify([logged, finishCalls])).not.toContain("words");
+    runHaikuExtraction(baseOpts({ log: own, traceContext }));
+    await settle();
+    expect(finishCalls[1]!.attributes!.rawResult).toBe(mockResult);
+  });
+
   test("(b) usage is stamped on the parse-failure finish too", async () => {
     mockResult = "not json {{{";
     runHaikuExtraction(

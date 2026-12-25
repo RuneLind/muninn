@@ -150,8 +150,8 @@ test("a readonly instance still triggers non-wiki watchers", async () => {
 
 test("PUT /api/tasks/:id refuses a time zone nothing can compute a run in, and passes a real one on", async () => {
   const put = (timezone: unknown) => app().request("/api/tasks/00000000-0000-4000-8000-000000000001", { method: "PUT", body: JSON.stringify({ timezone }) });
-  for (const zone of ["Mars/Base", "", null, 3]) expect((await put(zone)).status).toBe(400);
+  for (const zone of ["Mars/Base", "", null, 3, "+02:00", "EST"]) expect((await put(zone)).status).toBe(400);
   expect(taskUpdates).toEqual([]);
-  expect((await put("Asia/Tokyo")).status).toBe(200);
-  expect(taskUpdates).toEqual([{ timezone: "Asia/Tokyo" }]);
+  for (const zone of ["Asia/Tokyo", "asia/tokyo"]) expect((await put(zone)).status).toBe(200);
+  expect(taskUpdates).toEqual([{ timezone: "Asia/Tokyo" }, { timezone: "Asia/Tokyo" }]);
 });

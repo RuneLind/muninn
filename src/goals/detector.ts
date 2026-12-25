@@ -108,7 +108,7 @@ async function doGoalExtraction(input: DetectionInput, traceContext?: TraceConte
         tracer?.finish("ok", { action: "new", title: result.title });
         // Goals have no gate, so in a shared chat a passing remark would get a line everyone reads.
         if (!input.sharedChat && !remindersReach(input.platform)) {
-          await input.notify?.(["Goal saved: ", ...titleLiteral(result.title), ".", NO_REMINDERS]);
+          input.notify?.(["Goal saved: ", ...titleLiteral(result.title), ".", NO_REMINDERS]);
         }
         return;
       }

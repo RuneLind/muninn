@@ -10,7 +10,7 @@ import type { Platform } from "../types.ts";
 import { MORE_ASKED, NOT_FOUND } from "../scheduler/schedule-notice.ts";
 import { NO_REMINDERS } from "../utils/chat-notice.ts";
 
-const ANSWER = "ANSWER: I will send it every day at 7.";
+let ANSWER = "ANSWER: I will send it every day at 7.";
 let modelFails = false;
 mock.module("../ai/connector.ts", () => ({
   resolveConnector: () => async () => {
@@ -23,8 +23,8 @@ mock.module("../ai/prompt-builder.ts", () => ({
 }));
 mock.module("../memory/extractor.ts", () => ({ extractMemoryAsync: () => {} }));
 
-let gate: object;
-let details: object;
+let gate: object | string;
+let details: object | string;
 let goal: object;
 /** Runs before the details answer comes back, for a row that disappears meanwhile. */
 let beforeDetails: () => Promise<void>;
@@ -33,7 +33,7 @@ const prompts = { gate: [] as string[], details: [] as string[] };
 mock.module("../ai/haiku-direct.ts", () => ({
   backendConnector: (b: string) => b,
   callHaikuWithFallback: async (prompt: string) => {
-    const reply = (result: object) => ({ result: JSON.stringify(result), inputTokens: 1, outputTokens: 1, model: "stub" });
+    const reply = (result: object | string) => ({ result: typeof result === "string" ? result : JSON.stringify(result), inputTokens: 1, outputTokens: 1, model: "stub" });
     if (prompt.includes("goal detection system")) {
       goalAsked++;
       return reply(goal);
@@ -49,13 +49,14 @@ mock.module("../ai/haiku-direct.ts", () => ({
 }));
 
 const { processMessage } = await import("./message-processor.ts");
-const { extractionTrackerStats } = await import("../ai/extraction-tracker.ts");
+const { extractionTrackerStats, waitForPendingExtractions } = await import("../ai/extraction-tracker.ts");
 const { saveScheduledTask, getScheduledTasksForUser, updateScheduledTask, disableTask, deleteTask } = await import("../db/scheduled-tasks.ts");
 const { getDb } = await import("../db/client.ts");
 const { getActiveGoals } = await import("../db/goals.ts");
 const { createMessageHandler } = await import("../bot/handler.ts");
 const { processChatMessage } = await import("../chat/processor.ts");
 const { chatState } = await import("../chat/state.ts");
+const { createThread } = await import("../db/threads.ts");
 
 setupTestDb();
 
@@ -63,6 +64,7 @@ const DAILY = { action: "new", title: "Water the ferns", task_type: "reminder", 
 
 beforeEach(() => {
   modelFails = false;
+  ANSWER = "ANSWER: I will send it every day at 7.";
   gate = { request: "new" };
   details = DAILY;
   goal = { action: "none" };
@@ -76,9 +78,20 @@ async function extracted() {
   while (!modelFails && !goalAsked && Date.now() < deadline) await Bun.sleep(2);
   if (!modelFails && !goalAsked) throw new Error("the goal extractor never ran");
   // `waitForPendingExtractions` looks once every 100 ms, which every turn here would pay.
-  const running = () => extractionTrackerStats().active + extractionTrackerStats().queued;
+  const running = () => extractionTrackerStats().active + extractionTrackerStats().queued + extractionTrackerStats().sends;
   while (running() > 0 && Date.now() < deadline) await Bun.sleep(2);
   if (running() > 0) throw new Error("the extractors never finished");
+}
+
+/** The newest finished span of that name. A span is written after its turn, so its row is waited for. */
+async function span(name: string): Promise<any> {
+  const deadline = Date.now() + 3000;
+  while (Date.now() < deadline) {
+    const [row] = await getDb()`SELECT status, trace_id, parent_id, attributes FROM traces WHERE name = ${name} ORDER BY created_at DESC LIMIT 1`;
+    if (row?.attributes?.model) return row;
+    await Bun.sleep(5);
+  }
+  throw new Error(`no finished span ${name}`);
 }
 
 async function turn(platform: Platform, text = "remind me every day to water the ferns", onSay?: (m: string) => Promise<void> | void, onReturn?: () => void, over: object = {}) {
@@ -101,6 +114,10 @@ const stored = (over: object = {}) =>
 
 const HOUR = 3_600_000;
 const change = (over: object = {}) => ({ action: "change", number: 1, hour: 7, minute: 0, days: null, interval_ms: null, timezone: "Europe/Oslo", prompt_action: "keep", ...over });
+const dayIn = (zone: string, ms: number) => {
+  const part = (o: object) => new Date(ms).toLocaleDateString("en-GB", { timeZone: zone, ...o });
+  return `${part({ weekday: "short" })} ${part({ day: "numeric" })} ${part({ month: "short" })}`;
+};
 const clockIn = (zone: string, ms: number) => new Date(ms).toLocaleTimeString("en-GB", { timeZone: zone, hour: "2-digit", minute: "2-digit" });
 
 describe("a schedule starts only from the user's own message", () => {
@@ -126,13 +143,30 @@ describe("a schedule starts only from the user's own message", () => {
     expect((await turn("telegram")).rows).toEqual([]);
     expect(prompts.gate).toHaveLength(1);
     expect(prompts.details).toEqual([]);
-    // A finished span is written after its turn, so its row is waited for.
-    const deadline = Date.now() + 3000;
-    let span: any;
-    do {
-      [span] = await getDb()`SELECT status, attributes FROM traces WHERE name = 'schedule_gate' ORDER BY created_at DESC LIMIT 1`;
-    } while (!span?.attributes?.error && Date.now() < deadline && (await Bun.sleep(5), true));
-    expect(span).toMatchObject({ status: "error", attributes: { error: "parse_failed" } });
+    expect(await span("schedule_gate")).toMatchObject({ status: "error", attributes: { error: "parse_failed" } });
+  });
+
+  test.each([
+    '{"action": "new", "title": "SECRET", "hour": 8, "days": [1, 2, 3], "prompt": "abc', '[{"action": "new", "title": "SECRET", "hour": 8}]', '{"title": "SECRET", "hour": 8}', "I am not sure SECRET",
+  ])("a details reply that cannot be read stores nothing and is an error, without its text: %s", async (reply) => {
+    details = reply;
+    const { rows, said } = await turn("telegram");
+    expect(rows).toEqual([]);
+    expect(said).toHaveLength(1);
+    const row = await span("schedule_detection");
+    expect(row).toMatchObject({ status: "error", attributes: { error: "parse_failed", rawResult: `${reply.length} characters` } });
+    expect(JSON.stringify(row)).not.toContain("SECRET");
+  });
+
+  test("a details reply with text around its object is read", async () => {
+    details = `Here it is:\n${JSON.stringify(DAILY)}\nDone.`;
+    expect((await turn("telegram")).rows).toHaveLength(1);
+  });
+
+  test("both calls stand under the turn in its trace", async () => {
+    const { result } = await turn("telegram");
+    const [root] = await getDb()`SELECT id FROM traces WHERE trace_id = ${result!.traceId} AND parent_id IS NULL`;
+    for (const name of ["schedule_gate", "schedule_detection"]) expect(await span(name)).toMatchObject({ trace_id: result!.traceId, parent_id: root!.id, status: "ok" });
   });
 
   const SETS = "I will send it every day at 7";
@@ -244,6 +278,34 @@ describe("the line in chat", () => {
     expect(order).toEqual(["answer", "returned", "line"]);
   });
 
+  test("chats that never take their line hold no extraction slot, and a shutdown waits for them", async () => {
+    const hang = Promise.withResolvers<void>();
+    const send = (m: string) => (m.startsWith("Schedule saved:") || m.startsWith("Goal saved:") ? hang.promise : undefined);
+    goal = { action: "new", title: "Learn ten songs" };
+    const done = async (n: number) => {
+      const deadline = Date.now() + 3000;
+      while (extractionTrackerStats().sends < n && Date.now() < deadline) await Bun.sleep(2);
+      return extractionTrackerStats();
+    };
+    const say = (title: string) => {
+      details = { ...DAILY, title };
+      return processMessage({ text: "remind me", userId: "u-turn", username: "kari", platform: "web", botConfig: { name: "testbot", dir: "/tmp/testbot", persona: "p" } as any, config: { claudeModel: "stub", claudeTimeoutMs: 1000 } as any, say: async (m) => { await send(m); } });
+    };
+    // More lines than there are slots, half from the goal extractor.
+    for (const [i, title] of ["A", "B", "C"].entries()) {
+      await say(title);
+      expect(await done((i + 1) * 2)).toEqual({ active: 0, queued: 0, sends: (i + 1) * 2 });
+    }
+    expect(await getScheduledTasksForUser("u-turn", "testbot")).toHaveLength(3);
+    let over = false;
+    const shutdown = waitForPendingExtractions(2000).then(() => { over = true; });
+    await Bun.sleep(150);
+    expect(over).toBe(false);
+    hang.resolve();
+    await shutdown;
+    expect(extractionTrackerStats().sends).toBe(0);
+  });
+
   test("a line that cannot be sent leaves the turn and the row alone", async () => {
     const { result, rows, said } = await turn("telegram", "remind me", (m) => { if (!m.includes("ANSWER")) throw new Error("chat gone"); });
     expect(result?.responseText).toBe(ANSWER);
@@ -282,24 +344,36 @@ describe("a change to a stored schedule", () => {
     details = change({ hour: 8, interval_ms: 2 * HOUR });
     const { said, rows } = await turn("telegram", "start the stretch reminders at 8 instead of 9");
     expect(rows).toEqual([before!]);
-    expect(said.slice(1)).toEqual(["<code>Stretch</code> was not changed: a schedule that repeats every 2 hours has no fixed start time."]);
+    expect(said.slice(1)).toEqual(["<code>Stretch</code> was not changed: a schedule that repeats at an interval keeps no weekday or time of day."]);
   });
 
-  test("a schedule that becomes an interval says what it lost, each with its reason", async () => {
+  test("a schedule that becomes an interval names its next run and what it does not keep, and its weekdays do not come back", async () => {
     await stored({ scheduleDays: [1, 5] });
-    details = change({ hour: 10, days: [1, 5], timezone: "Asia/Tokyo", interval_ms: 2 * HOUR });
-    const { said, rows } = await turn("telegram", "every two hours from 10, Tokyo time");
-    expect(rows[0]).toMatchObject({ scheduleIntervalMs: 2 * HOUR, scheduleHour: 7, timezone: "Europe/Oslo" });
-    expect(said[1]).toBe("Schedule changed: <code>Water the ferns</code>, now every 2 hours instead of Mon, Fri at 07:00."
-      + " Its start time was not set: a schedule that repeats every 2 hours has no fixed start time."
-      + " Its weekdays were not set: a schedule that repeats every 2 hours runs on all days."
-      + " Its time zone was not set: a schedule that repeats every 2 hours follows no clock.");
+    details = change({ hour: 10, days: [1, 5], timezone: "Asia/Tokyo", interval_ms: 14 * 24 * HOUR });
+    const { said, rows } = await turn("telegram", "every other week from 10, Tokyo time");
+    expect(rows[0]).toMatchObject({ scheduleIntervalMs: 14 * 24 * HOUR, scheduleHour: 7, scheduleDays: null, timezone: "Asia/Tokyo" });
+    expect(Math.abs(rows[0]!.nextRunAt! - Date.now() - 14 * 24 * HOUR)).toBeLessThan(5000);
+    expect(said[1]).toBe(`Schedule changed: <code>Water the ferns</code>, now every 14 days, first ${dayIn("Asia/Tokyo", rows[0]!.nextRunAt!)} at ${clockIn("Asia/Tokyo", rows[0]!.nextRunAt!)} (Asia/Tokyo), instead of Mon, Fri at 07:00 (Europe/Oslo).`
+      + " A schedule that repeats at an interval keeps no weekday or time of day.");
+
+    details = change({ hour: 9, timezone: "Asia/Tokyo" });
+    const back = await turn("telegram", "daily at 9 again");
+    expect(prompts.details[1]).toContain('"days":null,"interval_ms":1209600000');
+    expect(back.said[1]).toBe("Schedule changed: <code>Water the ferns</code>, now every day at 09:00 (Asia/Tokyo) instead of every 14 days.");
+  });
+
+  test("an interval that cannot be used takes nothing of its answer's time and days, and says both limits", async () => {
+    await stored({ scheduleDays: [1, 5] });
+    const [before] = await getScheduledTasksForUser("u-turn", "testbot");
+    details = change({ hour: 9, days: null, interval_ms: 30_000 });
+    const { said, rows } = await turn("telegram", "every 30 seconds instead");
+    expect(rows).toEqual([before!]);
+    expect(said.slice(1)).toEqual(["<code>Water the ferns</code> was not changed: the new interval cannot be used (the shortest is one minute, the longest a year)."]);
   });
 
   test.each([
     [{ days: "weekdays" }, "Its days were not changed: the new days cannot be used."],
     [{ days: [1, "x"] }, "Its days were not changed: the new days cannot be used."],
-    [{ interval_ms: 30_000 }, "Its interval was not changed: the new interval cannot be used (the shortest is one minute)."],
     [{ timezone: "Mars/Base" }, "Its time zone was not changed: the new time zone cannot be used."],
   ])("a field that cannot be used keeps the stored value beside a change, and stores no new schedule: %j", async (over, line) => {
     await stored({ scheduleDays: [1, 5], timezone: "Asia/Tokyo" });
@@ -330,13 +404,13 @@ describe("a change to a stored schedule", () => {
     expect(said.slice(1)).toEqual(["<code>Water the ferns</code> was not changed: the instruction is too long to be rewritten from chat."]);
   });
 
-  test("a change made while the model thinks is kept, and the line starts from it", async () => {
+  test("a change made while the model thinks is kept, but the time is one value, and the line starts from it", async () => {
     const id = await stored({ scheduleMinute: 15 });
     details = change({ hour: 9, minute: 15, prompt_action: "add", prompt: "Mist the leaves" });
     beforeDetails = async () => { await updateScheduledTask(id, { scheduleHour: 6, scheduleMinute: 45, scheduleDays: [2], prompt: "Three cups", title: "Water all ferns" }); };
     const { said, rows } = await turn("telegram");
-    expect(rows[0]).toMatchObject({ scheduleHour: 9, scheduleMinute: 45, scheduleDays: [2], prompt: "Three cups\nMist the leaves" });
-    expect(said[1]).toBe("Schedule changed: <code>Water all ferns</code>, now Tue at 09:45 instead of Tue at 06:45. New instruction: <code>Three cups Mist the leaves</code>.");
+    expect(rows[0]).toMatchObject({ scheduleHour: 9, scheduleMinute: 15, scheduleDays: [2], prompt: "Three cups\nMist the leaves" });
+    expect(said[1]).toBe("Schedule changed: <code>Water all ferns</code>, now Tue at 09:15 instead of Tue at 06:45. New instruction: <code>Three cups Mist the leaves</code>.");
   });
 
   test("a new answer for a stored title that repeats what the model saw leaves a change made meanwhile alone", async () => {
@@ -345,6 +419,16 @@ describe("a change to a stored schedule", () => {
     const { rows, said } = await turn("telegram");
     expect(rows.map((t) => t.scheduleHour)).toEqual([6]);
     expect(said).toHaveLength(1);
+  });
+
+  test("another bot's schedules are neither listed nor changed", async () => {
+    await stored({ botName: "otherbot", title: "Feed the cat" });
+    details = change({ hour: 9 });
+    const { rows, said } = await turn("telegram", "move it to 9");
+    expect(prompts.details[0]).not.toContain("Feed the cat");
+    expect(rows).toEqual([]);
+    expect(said.slice(1)).toEqual([NOT_FOUND]);
+    expect(await getScheduledTasksForUser("u-turn", "otherbot")).toMatchObject([{ scheduleHour: 7 }]);
   });
 
   test("weekdays become every day", async () => {
@@ -395,7 +479,8 @@ describe("a change to a stored schedule", () => {
 
   test("a new schedule with an exact stored title changes only what is no default of the prompt", async () => {
     await stored({ scheduleDays: [1, 5], timezone: "Asia/Tokyo" });
-    details = { action: "new", title: "water the FERNS", task_type: "reminder", hour: 10, minute: 0, days: null, interval_ms: null, timezone: "Europe/Oslo" };
+    // The type is no part of what makes it the same schedule, and the stored instruction stays.
+    details = { action: "new", title: "water the FERNS", task_type: "briefing", prompt: "Mention the ferns", hour: 10, minute: 0, days: null, interval_ms: null, timezone: "Europe/Oslo" };
     const { rows, said } = await turn("telegram");
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ title: "Water the ferns", scheduleHour: 10, scheduleDays: [1, 5], timezone: "Asia/Tokyo", prompt: "Two cups each" });
@@ -410,18 +495,20 @@ describe("a change to a stored schedule", () => {
     expect(said[1]).toBe("Schedule saved: <code>Water the ferns</code>, Sun at 07:00. Instruction: <code>Two cups each Mist the leaves</code>.");
   });
 
-  test("the first run of a new interval is the one the line names, today or tomorrow, and its weekdays are told of", async () => {
-    // An hour from now and an hour ago in a zone where neither crosses midnight.
-    const hourIn = (zone: string) => Number(clockIn(zone, Date.now()).slice(0, 2));
-    const timezone = ["UTC", "Asia/Tokyo"].find((z) => hourIn(z) >= 2 && hourIn(z) <= 21)!;
-    for (const [ahead, day] of [[1, "first at"], [-1, "first tomorrow at"]] as const) {
-      const hour = hourIn(timezone) + ahead;
-      details = { ...DAILY, title: `Mist ${ahead}`, hour, minute: 5, days: [1, 2], interval_ms: 90 * 60_000, timezone, prompt: undefined };
-      const { rows, said } = await turn("telegram");
-      const at = `${String(hour).padStart(2, "0")}:05`;
-      expect(said[1]).toBe(`Schedule saved: <code>Mist ${ahead}</code>, every 90 minutes, ${day} ${at} (${timezone}). Its weekdays were not set: a schedule that repeats every 90 minutes runs on all days.`);
-      expect(clockIn(timezone, rows.find((t) => t.title === `Mist ${ahead}`)!.nextRunAt!)).toBe(at);
-    }
+  test("the first run of a new interval is the one the line names, and a weekday it was given is told of", async () => {
+    details = { ...DAILY, hour: 17, minute: 5, days: [2], interval_ms: 14 * 24 * HOUR, timezone: "Asia/Tokyo", prompt: undefined };
+    const { rows, said } = await turn("telegram");
+    expect(clockIn("Asia/Tokyo", rows[0]!.nextRunAt!)).toBe("17:05");
+    expect(said[1]).toBe(`Schedule saved: <code>Water the ferns</code>, every 14 days, first ${dayIn("Asia/Tokyo", rows[0]!.nextRunAt!)} at 17:05 (Asia/Tokyo). A schedule that repeats at an interval keeps no weekday or time of day.`);
+  });
+
+  test("a time nobody named is 09:00 for a new schedule and the stored one for a stored one", async () => {
+    details = { ...DAILY, hour: null, minute: null };
+    expect((await turn("telegram")).said[1]).toStartWith("Schedule saved: <code>Water the ferns</code>, every day at 09:00.");
+    await updateScheduledTask((await getScheduledTasksForUser("u-turn", "testbot"))[0]!.id, { scheduleHour: 6, scheduleMinute: 40 });
+    const { rows, said } = await turn("telegram");
+    expect(rows).toMatchObject([{ scheduleHour: 6, scheduleMinute: 40 }]);
+    expect(said).toHaveLength(1);
   });
 });
 
@@ -439,8 +526,8 @@ describe("who reads the line", () => {
     expect(said[1]!.includes("Two cups each")).toBe(shown);
   });
 
-  test("a stored schedule is not named where others read, unless it was saved in a channel", async () => {
-    await stored({ title: "Private thing" });
+  test("a stored schedule is not named where others read, wherever it was saved", async () => {
+    let id = await stored({ title: "Private thing" });
     details = change({ hour: 9, prompt_action: "add", prompt: "Hidden" });
     const line = "A stored schedule of yours was changed, now every day at 09:00 instead of every day at 07:00. Its instruction was changed.";
     expect((await turn("slack_channel")).said[1]).toBe(line);
@@ -451,21 +538,41 @@ describe("who reads the line", () => {
     // The model took it for a new one: still the stored row, so still not named.
     details = { ...DAILY, title: "private THING", hour: 11, prompt: undefined };
     expect((await turn("slack_channel")).said[1]).toStartWith("A stored schedule of yours was changed, now every day at 11:00");
-    for (const { id } of await getScheduledTasksForUser("u-turn", "testbot")) await deleteTask(id);
+    // Gone before the write.
+    details = change({ hour: 7 });
+    beforeDetails = () => deleteTask(id);
+    expect((await turn("slack_channel")).said[1]).toBe("A stored schedule of yours was not changed: it was deleted or switched off in the meantime.");
 
-    await stored({ title: "Team lunch", platform: "slack_channel" });
+    beforeDetails = async () => {};
+    id = await stored({ title: "Team lunch", platform: "slack_channel" });
     details = change({ hour: 12 });
-    expect((await turn("slack_channel")).said[1]).toStartWith("Schedule changed: `Team lunch`, now every day at 12:00");
+    expect((await turn("slack_channel")).said[1]).toStartWith("A stored schedule of yours was changed, now every day at 12:00");
   });
 
-  test("on web the line is a notice, not a bot message", async () => {
+  /** A turn from the web chat, with every event it sent. */
+  async function webTurn(threadId?: string) {
     const conv = await chatState.findOrCreateBotConversation({ botName: "testbot", userId: "u-turn", username: "kari" });
     const events: any[] = [];
     const stop = chatState.subscribe((e) => events.push(e));
     goalAsked = 0;
-    await processChatMessage(conv.id, "remind me every day to water the ferns", { name: "testbot", dir: "/tmp/testbot", persona: "p" } as any, { claudeModel: "stub", claudeTimeoutMs: 1000 } as any);
+    await processChatMessage(conv.id, "remind me every day to water the ferns", { name: "testbot", dir: "/tmp/testbot", persona: "p" } as any, { claudeModel: "stub", claudeTimeoutMs: 1000 } as any, threadId);
     await extracted();
     stop();
+    return { conv, events, notices: events.filter((e) => e.type === "notice") };
+  }
+
+  test("in a thread the line names it, and a turn without a bubble has it below its question", async () => {
+    const { id } = await createThread("u-turn", "testbot", "plants");
+    ANSWER = " ";
+    const { events, notices } = await webTurn(id);
+    const shown = events.filter((e) => e.type === "message").map((e) => e.message);
+    expect(shown.map((m) => m.sender)).toEqual(["user"]);
+    expect(notices).toMatchObject([{ threadId: id, after: shown[0].id }]);
+  });
+
+  test("on web the line is a notice, not a bot message", async () => {
+    chatState.clear();
+    const { conv, events } = await webTurn();
     expect(events.filter((e) => e.type === "message").map((e) => e.message.sender)).toEqual(["user", "bot"]);
     expect(events.filter((e) => e.type === "notice")).toMatchObject([{ conversationId: conv.id, threadId: null, after: events.findLast((e) => e.type === "message").message.id, text: `Schedule saved: <code>Water the ferns</code>, every day at 07:00. Instruction: <code>Two cups each</code>.${NO_REMINDERS}` }]);
     expect(conv.messages).toHaveLength(2);

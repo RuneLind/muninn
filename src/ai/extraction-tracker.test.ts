@@ -3,12 +3,13 @@ import {
   runTrackedExtraction,
   waitForPendingExtractions,
   extractionTrackerStats,
+  trackSend,
 } from "./extraction-tracker.ts";
 
 // Module state is shared across tests; drain between them so counts don't leak.
 afterEach(async () => {
   await waitForPendingExtractions(2000);
-  expect(extractionTrackerStats()).toEqual({ active: 0, queued: 0 });
+  expect(extractionTrackerStats()).toEqual({ active: 0, queued: 0, sends: 0 });
 });
 
 function deferred(): { promise: Promise<void>; resolve: () => void } {
@@ -55,7 +56,7 @@ test("caps concurrency at the default of 4 and queues the rest", async () => {
 
   await Bun.sleep(10);
   // Only MAX run; the remaining 4 wait in the queue.
-  expect(extractionTrackerStats()).toEqual({ active: MAX, queued: 8 - MAX });
+  expect(extractionTrackerStats()).toEqual({ active: MAX, queued: 8 - MAX, sends: 0 });
   expect(maxObserved).toBe(MAX);
 
   // Releasing the first batch lets the queued tasks start, never exceeding MAX.
@@ -91,6 +92,20 @@ test("a synchronous throw before the first await is caught, not propagated", asy
 
   await waitForPendingExtractions(2000);
   expect(nextRan).toBe(true);
+});
+
+test("a send takes no slot, and a shutdown waits for it until its own limit", async () => {
+  const sends = Array.from({ length: 6 }, () => deferred());
+  for (const s of sends) trackSend(s.promise);
+  let ran = false;
+  runTrackedExtraction(async () => { ran = true; });
+  await Bun.sleep(10);
+  expect(ran).toBe(true);
+  expect(extractionTrackerStats()).toEqual({ active: 0, queued: 0, sends: 6 });
+  const start = Date.now();
+  await waitForPendingExtractions(250);
+  expect(Date.now() - start).toBeGreaterThanOrEqual(250);
+  for (const s of sends) s.resolve();
 });
 
 test("waitForPendingExtractions resolves immediately when idle", async () => {

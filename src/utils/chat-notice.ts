@@ -6,8 +6,8 @@ import type { Platform } from "../types.ts";
  */
 export type ChatNotice = (string | { literal: string })[];
 
-/** Sends the user a line once the turn is over. Never throws. */
-export type Notify = (notice: ChatNotice) => Promise<void>;
+/** Sends the user a line once the turn is over. Returns at once and never throws. */
+export type Notify = (notice: ChatNotice) => void;
 
 /** The platforms whose rows `getTasksDueNow` and the goal reminder queries read (a test holds them equal). */
 export function remindersReach(platform: Platform | null | undefined): boolean {

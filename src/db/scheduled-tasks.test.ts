@@ -220,6 +220,35 @@ describe("updateScheduledTask", () => {
     expect(await updateScheduledTask(id, { timezone: "Asia/Tokyo" })).toBeNull();
   });
 
+  test("waits for a change under way, so the next run is that of the row that is written", async () => {
+    const id = await saveScheduledTask(makeScheduledTask({ scheduleHour: 8, scheduleMinute: 0 }));
+    const clockIn = (zone: string, ms: number | null) => new Date(ms!).toLocaleTimeString("en-GB", { timeZone: zone, hour: "2-digit", minute: "2-digit" });
+    const locked = Promise.withResolvers<void>();
+    const written = Promise.withResolvers<void>();
+    const chat = getDb().begin(async (tx) => {
+      await tx`SELECT 1 FROM scheduled_tasks WHERE id = ${id} FOR UPDATE`;
+      locked.resolve();
+      await written.promise;
+      await tx`UPDATE scheduled_tasks SET timezone = 'Asia/Tokyo' WHERE id = ${id}`;
+    });
+    await locked.promise;
+    const dashboard = updateScheduledTask(id, { scheduleMinute: 15 });
+    await Bun.sleep(100);
+    written.resolve();
+    await chat;
+    const row = (await dashboard)!;
+    expect(row).toMatchObject({ scheduleHour: 8, scheduleMinute: 15, timezone: "Asia/Tokyo" });
+    expect(clockIn("Asia/Tokyo", row.nextRunAt)).toBe("08:15");
+  });
+
+  test("changes a row that is switched off too, and nothing for no fields", async () => {
+    const id = await saveScheduledTask(makeScheduledTask({ scheduleHour: 8 }));
+    await disableTask(id);
+    const row = (await updateScheduledTask(id, { scheduleHour: 9, enabled: true, scheduleDays: [1, 3] }))!;
+    expect(row).toMatchObject({ scheduleHour: 9, enabled: true, scheduleDays: [1, 3] });
+    expect(await updateScheduledTask(id, {})).toEqual(row);
+  });
+
   test("a new time zone moves the next run to that zone's clock, an instruction alone does not", async () => {
     const id = await saveScheduledTask(makeScheduledTask({ scheduleHour: 8, scheduleMinute: 15 }));
     const clockIn = (zone: string, ms: number | null) => new Date(ms!).toLocaleTimeString("en-GB", { timeZone: zone, hour: "2-digit", minute: "2-digit" });
@@ -244,6 +273,16 @@ test("findSimilarTask: from Telegram only a row that sends there, from elsewhere
   await getDb()`UPDATE scheduled_tasks SET platform = NULL WHERE id = ${telegram}`;
   expect(await find("telegram")).toBe(telegram);
   expect(await find("web")).toBe(telegram);
+});
+
+test("findSimilarTask: the title decides, and the type only between two rows with it", async () => {
+  const at = { botName: "bot1", title: "Ferns", taskType: "briefing" as const };
+  const { userId } = makeScheduledTask();
+  const briefing = await saveScheduledTask(makeScheduledTask(at));
+  const find = async () => (await findSimilarTask(userId, "bot1", "ferns", "reminder", "telegram"))?.id;
+  expect(await find()).toBe(briefing);
+  const reminder = await saveScheduledTask(makeScheduledTask({ ...at, taskType: "reminder" }));
+  expect(await find()).toBe(reminder);
 });
 
 describe("changeEnabledTask", () => {

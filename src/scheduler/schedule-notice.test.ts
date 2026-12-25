@@ -13,6 +13,7 @@ describe("describeSchedule", () => {
     [[], "every day at 08:05"],
     [[0, 1, 2, 3, 4, 5, 6], "every day at 08:05"],
     [[0, 5, 1], "Mon, Fri, Sun at 08:05"],
+    [[7], "Sun at 08:05"], [[1, 9], "Mon at 08:05"], [[9], "every day at 08:05"], [[0, 7], "Sun at 08:05"],
   ])("days %j", (scheduleDays, text) => {
     expect(describeSchedule({ ...at, scheduleDays })).toBe(text);
   });
@@ -20,17 +21,12 @@ describe("describeSchedule", () => {
   test.each([
     [MIN, "every minute"], [80 * MIN, "every 80 minutes"], [90 * MIN, "every 90 minutes"], [60 * MIN, "every hour"],
     [120 * MIN, "every 2 hours"], [1440 * MIN, "every 24 hours"], [36 * 60 * MIN, "every 36 hours"],
-    [7 * 1440 * MIN, "every 7 days"], [45_000, "every minute"], [90_000, "every 2 minutes"], [1, "every minute"],
+    [14 * 1440 * MIN, "every 14 days"], [45_000, "every 45 seconds"], [90_000, "every 90 seconds"], [150_000, "every 150 seconds"], [1000, "every second"], [1500, "every 1.5 seconds"],
   ])("interval %d", (scheduleIntervalMs, text) => {
     expect(describeSchedule({ ...at, scheduleIntervalMs, scheduleDays: [1] })).toBe(text);
   });
 });
 
-/** That time of day in the zone, so many days from now. */
-const RUN = (zone: string, daysAhead: number, clock: string) => {
-  const day = new Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(new Date(Date.now() + daysAhead * 86_400_000));
-  return new Date(`${day}T${clock}:00${zone === "Asia/Tokyo" ? "+09:00" : "Z"}`).getTime();
-};
 const saved = (over: object, opts: object = {}) => plain(savedNotice({ ...row, ...over }, { shared: false, ...opts }));
 const from = (before: object, after: object, opts: object = {}) => plain(changedNotice({ ...row, ...before }, { ...row, ...after }, { shared: false, ...opts }));
 
@@ -40,15 +36,14 @@ describe("a new schedule", () => {
     expect(saved({ prompt: null, timezone: "Asia/Tokyo" })).toBe("Schedule saved: «Ferns», every day at 08:05 (Asia/Tokyo).");
   });
 
-  test("an interval names its first run, from the stored next run in the row's zone", () => {
-    const every = { prompt: null, scheduleIntervalMs: 80 * MIN };
-    expect(saved({ ...every, timezone: "Asia/Tokyo", nextRunAt: RUN("Asia/Tokyo", 0, "13:05") })).toBe("Schedule saved: «Ferns», every 80 minutes, first at 13:05 (Asia/Tokyo).");
-    expect(saved({ ...every, timezone: "Asia/Tokyo", nextRunAt: RUN("Asia/Tokyo", 1, "00:05") })).toBe("Schedule saved: «Ferns», every 80 minutes, first tomorrow at 00:05 (Asia/Tokyo).");
-    expect(saved({ ...every, timezone: "UTC", nextRunAt: RUN("UTC", 1, "23:55") })).toBe("Schedule saved: «Ferns», every 80 minutes, first tomorrow at 23:55 (UTC).");
+  test("an interval names its first run with day and date, from the stored next run in the row's zone", () => {
+    const every = { prompt: null, scheduleIntervalMs: 14 * 1440 * MIN, nextRunAt: Date.UTC(2027, 0, 8, 16, 0) };
+    expect(saved(every)).toBe("Schedule saved: «Ferns», every 14 days, first Fri 8 Jan at 17:00.");
+    expect(saved({ ...every, timezone: "Asia/Tokyo" })).toBe("Schedule saved: «Ferns», every 14 days, first Sat 9 Jan at 01:00 (Asia/Tokyo).");
   });
 
-  test("says which days an interval cannot hold", () => {
-    expect(saved({ prompt: null, scheduleIntervalMs: 120 * MIN }, { dropped: ["days"] })).toBe("Schedule saved: «Ferns», every 2 hours. Its weekdays were not set: a schedule that repeats every 2 hours runs on all days.");
+  test("says that an interval keeps no weekday", () => {
+    expect(saved({ prompt: null, scheduleIntervalMs: 120 * MIN }, { noClock: true })).toBe("Schedule saved: «Ferns», every 2 hours. A schedule that repeats at an interval keeps no weekday or time of day.");
   });
 
   test("keeps the instruction out of a shared chat", () => {
@@ -70,7 +65,7 @@ describe("a new schedule", () => {
   test("one that is not stored says why, for each field", () => {
     const not = (...fields: UnusableField[]) => plain(notSavedNotice("Ferns", fields));
     expect(not("days")).toBe("No schedule was saved for «Ferns»: its days cannot be used.");
-    expect(not("time", "interval")).toBe("No schedule was saved for «Ferns»: its time of day is missing or cannot be used, and its interval cannot be used (the shortest is one minute).");
+    expect(not("time", "interval")).toBe("No schedule was saved for «Ferns»: its time cannot be used, and its interval cannot be used (the shortest is one minute, the longest a year).");
     expect(not("zone", "instruction")).toBe("No schedule was saved for «Ferns»: its time zone cannot be used, and its instruction cannot be used.");
   });
 });
@@ -87,20 +82,24 @@ describe("a changed schedule", () => {
   test("a changed time zone is told on both sides, and an interval has none", () => {
     expect(from({}, { timezone: "Asia/Tokyo" })).toBe("Schedule changed: «Ferns», now every day at 08:05 (Asia/Tokyo) instead of every day at 08:05 (Europe/Oslo).");
     expect(from({ timezone: "Asia/Tokyo" }, { timezone: "Asia/Tokyo", scheduleHour: 9 })).toBe("Schedule changed: «Ferns», now every day at 09:05 (Asia/Tokyo) instead of every day at 08:05 (Asia/Tokyo).");
-    expect(from({ timezone: "Asia/Tokyo" }, { timezone: "Asia/Tokyo", scheduleIntervalMs: 120 * MIN })).toBe("Schedule changed: «Ferns», now every 2 hours instead of every day at 08:05 (Asia/Tokyo).");
+    expect(from({ timezone: "Asia/Tokyo" }, { timezone: "Asia/Tokyo", scheduleIntervalMs: 120 * MIN, nextRunAt: Date.UTC(2027, 0, 8, 16, 5) }))
+      .toBe("Schedule changed: «Ferns», now every 2 hours, first Sat 9 Jan at 01:05 (Asia/Tokyo), instead of every day at 08:05 (Asia/Tokyo).");
+    // One that stays an interval, whatever it was written for.
+    const every = { timezone: "Asia/Tokyo", scheduleIntervalMs: 120 * MIN, nextRunAt: 1 };
+    expect(from(every, { ...every, scheduleIntervalMs: 180 * MIN })).toBe("Schedule changed: «Ferns», now every 3 hours instead of every 2 hours.");
+    expect(from(every, { ...every, prompt: null })).toBe("Schedule changed: «Ferns», every 2 hours. Its instruction was removed.");
   });
 
   test("each thing that was not done has its own reason, after the change", () => {
-    const why = "a schedule that repeats every 2 hours";
-    expect(from({ scheduleDays: [1] }, { scheduleIntervalMs: 120 * MIN }, { dropped: ["start", "days", "zone"], unusable: ["instruction"] }))
-      .toBe(`Schedule changed: «Ferns», now every 2 hours instead of Mon at 08:05. Its start time was not set: ${why} has no fixed start time. Its weekdays were not set: ${why} runs on all days. Its time zone was not set: ${why} follows no clock. Its instruction was not changed: the new instruction cannot be used.`);
+    expect(from({ scheduleDays: [1] }, { scheduleIntervalMs: 120 * MIN }, { noClock: true, unusable: ["instruction"] }))
+      .toBe("Schedule changed: «Ferns», now every 2 hours instead of Mon at 08:05. A schedule that repeats at an interval keeps no weekday or time of day. Its instruction was not changed: the new instruction cannot be used.");
     expect(from({}, { scheduleHour: 9 }, { unusable: ["days", "interval", "zone"], tooLong: true }))
-      .toBe("Schedule changed: «Ferns», now every day at 09:05 instead of every day at 08:05. Its days were not changed: the new days cannot be used. Its interval was not changed: the new interval cannot be used (the shortest is one minute). Its time zone was not changed: the new time zone cannot be used. Its instruction was not changed: the instruction is too long to be rewritten from chat.");
+      .toBe("Schedule changed: «Ferns», now every day at 09:05 instead of every day at 08:05. Its days were not changed: the new days cannot be used. Its interval was not changed: the new interval cannot be used (the shortest is one minute, the longest a year). Its time zone was not changed: the new time zone cannot be used. Its instruction was not changed: the instruction is too long to be rewritten from chat.");
   });
 
   test("when nothing was done, the line is the reasons", () => {
     const every = { scheduleIntervalMs: 120 * MIN, platform: "web" };
-    expect(from(every, every, { dropped: ["start"] })).toBe("«Ferns» was not changed: a schedule that repeats every 2 hours has no fixed start time.");
+    expect(from(every, every, { noClock: true })).toBe("«Ferns» was not changed: a schedule that repeats at an interval keeps no weekday or time of day.");
     expect(from({}, {}, { unusable: ["time"], tooLong: true })).toBe("«Ferns» was not changed: the new time cannot be used, and the instruction is too long to be rewritten from chat.");
   });
 
@@ -109,13 +108,20 @@ describe("a changed schedule", () => {
     expect(plain(goneNotice(row, true))).toBe("A stored schedule of yours was not changed: it was deleted or switched off in the meantime.");
   });
 
-  test("in a shared chat it is named only when its platform says it was saved in one", () => {
-    for (const platform of ["telegram", "web", "slack_dm", "slack_assistant", "slack_unknown"]) {
+  test("in a shared chat it is never named, wherever it was saved", () => {
+    for (const platform of ["telegram", "web", "slack_dm", "slack_assistant", "slack_channel", "slack_unknown"]) {
       const tail = platform === "telegram" ? "" : NO_REMINDERS;
       expect(from({ platform, scheduleHour: 7 }, { platform, prompt: "One cup" }, { shared: true })).toBe(`A stored schedule of yours was changed, now every day at 08:05 instead of every day at 07:05. Its instruction was changed.${tail}`);
       expect(from({ platform }, { platform }, { shared: true, unusable: ["days"] })).toBe("A stored schedule of yours was not changed: the new days cannot be used.");
+      expect(plain(goneNotice({ ...row, platform: platform as "web" }, true))).toBe("A stored schedule of yours was not changed: it was deleted or switched off in the meantime.");
     }
-    const platform = "slack_channel";
-    expect(from({ platform, scheduleHour: 7 }, { platform, prompt: null }, { shared: true })).toBe(`Schedule changed: «Ferns», now every day at 08:05 instead of every day at 07:05. Its instruction was removed.${NO_REMINDERS}`);
+  });
+
+  test("a title is cut at 200 characters, and the line says so", () => {
+    const title = "🌿".repeat(250);
+    for (const line of [saved({ title }), from({ title }, { title, prompt: null }), plain(notSavedNotice(title, ["days"])), plain(goneNotice({ ...row, title }, false))]) {
+      expect(line).toContain(`«${"🌿".repeat(200)}…» (the first 200 of 250 characters)`);
+    }
+    expect(saved({ title: "a".repeat(200) })).toContain(`«${"a".repeat(200)}»`);
   });
 });

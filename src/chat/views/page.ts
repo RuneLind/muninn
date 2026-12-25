@@ -1999,11 +1999,13 @@ const CHAT_SCRIPT = `
     var was = chatMessages.scrollTop;
     var atEnd = chatMessages.scrollHeight - was - chatMessages.clientHeight < 40;
     var top = chatMessages.getBoundingClientRect().top;
-    var line = Array.from(chatMessages.children).find(function(n) { return n.dataset.msgId && n.getBoundingClientRect().bottom > top; });
-    var lineAt = line && line.getBoundingClientRect().top;
+    // Whatever is there: a streaming answer and a notice have no message id.
+    var seen = Array.from(chatMessages.children).filter(function(n) { return n.getBoundingClientRect().bottom > top; })
+      .map(function(n) { return { node: n, at: n.getBoundingClientRect().top }; });
     change();
+    var line = seen.find(function(s) { return s.node.isConnected; });
     if (atEnd) scrollToBottom();
-    else if (line) chatMessages.scrollTop += line.getBoundingClientRect().top - lineAt;
+    else if (line) chatMessages.scrollTop += line.node.getBoundingClientRect().top - line.at;
     else chatMessages.scrollTop = was;
   }
 

@@ -24,6 +24,16 @@ const MAX_QUEUE = positiveIntEnv("EXTRACTION_MAX_QUEUE", 200);
 // gates new starts, so no separate counter can drift out of sync with it.
 const queue: Array<() => void> = [];
 const pending = new Set<Promise<void>>();
+const sends = new Set<Promise<void>>();
+
+/**
+ * Keeps a line sent to a chat alive through a shutdown without an extraction slot: a chat that
+ * never answers would otherwise hold one of the few slots all users share. `send` never rejects.
+ */
+export function trackSend(send: Promise<void>): void {
+  sends.add(send);
+  void send.finally(() => sends.delete(send));
+}
 
 /**
  * Run a fire-and-forget extraction task under a concurrency cap, tracking it so
@@ -65,7 +75,7 @@ function start(task: () => Promise<void>): void {
 }
 
 /**
- * Block until all tracked extractions (in-flight + queued) settle, or the
+ * Block until all tracked extractions (in-flight + queued) and sends settle, or the
  * timeout elapses. Called during graceful shutdown so background memory/goal/
  * schedule writes complete before the DB pool closes. Mirrors
  * `waitForPendingTicks` in the scheduler runner.
@@ -73,18 +83,17 @@ function start(task: () => Promise<void>): void {
 export async function waitForPendingExtractions(timeoutMs: number): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (pending.size === 0 && queue.length === 0) return;
+    if (pending.size === 0 && queue.length === 0 && sends.size === 0) return;
     await Bun.sleep(100);
   }
-  if (pending.size > 0 || queue.length > 0) {
-    log.warn("Shutdown: timed out with {active} active + {queued} queued extractions", {
-      active: pending.size,
-      queued: queue.length,
+  if (pending.size > 0 || queue.length > 0 || sends.size > 0) {
+    log.warn("Shutdown: timed out with {active} active + {queued} queued extractions, {sends} unsent lines", {
+      ...extractionTrackerStats(),
     });
   }
 }
 
 /** Diagnostic snapshot of the tracker — used by tests. */
-export function extractionTrackerStats(): { active: number; queued: number } {
-  return { active: pending.size, queued: queue.length };
+export function extractionTrackerStats(): { active: number; queued: number; sends: number } {
+  return { active: pending.size, queued: queue.length, sends: sends.size };
 }

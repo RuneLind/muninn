@@ -1,7 +1,7 @@
 import type { ScheduledTask, TaskType } from "../types.ts";
 import { neutralizePromptFence, toPromptLine } from "../utils/prompt-fence.ts";
 import { remindersReach } from "../utils/chat-notice.ts";
-import { describeSchedule } from "./schedule-notice.ts";
+import { describeSchedule, weekdays } from "./schedule-notice.ts";
 
 /** A detected schedule as the model wrote it. Nothing here is checked: read it through `readWish`. */
 export interface RawSchedule {
@@ -20,13 +20,16 @@ export type ScheduleFields = Pick<ScheduledTask, "scheduleHour" | "scheduleMinut
 
 /** A field the model gave a value nobody can store. */
 export type UnusableField = "time" | "days" | "interval" | "zone" | "instruction";
-/** What was asked for and left out because the schedule repeats at an interval. */
-export type IntervalDrop = "start" | "days" | "zone";
 
 /** What the model's answer wants stored: only the fields it gave, and only values that can be stored. */
-export interface ScheduleWish extends Partial<Omit<ScheduleFields, "prompt">> {
-  /** `add` goes below the instruction the row has when it is written. */
-  prompt?: { set: string | null } | { add: string };
+export interface ScheduleWish {
+  /** Hour and minute: one value, which is compared, kept and written whole. */
+  time?: [hour: number, minute: number];
+  days?: number[] | null;
+  intervalMs?: number | null;
+  timezone?: string;
+  /** `add` goes below the instruction the row has when it is written, `fill` only where it has none. */
+  prompt?: { how: "add" | "replace" | "fill"; text: string | null };
   unusable: UnusableField[];
   /** It wanted to rewrite an instruction the model saw only the start of, which would lose the rest. */
   tooLong?: true;
@@ -38,11 +41,15 @@ const MAX_INTERVAL = 366 * 24 * 60 * MINUTE;
 /** Characters of a stored instruction the model gets to see. */
 export const SHOWN_PROMPT = 4000;
 
-/** A non-blank text, or null. An array of strings is joined; any other type is no text. */
+/** A non-blank text without NUL, which Postgres cannot store, or null. An array of strings is joined; any other type is no text. */
 export function readText(raw: unknown): string | null {
   const text = Array.isArray(raw) && raw.every((r) => typeof r === "string") ? raw.join("\n") : raw;
-  return typeof text === "string" && text.trim() ? text.trim() : null;
+  return (typeof text === "string" && text.replaceAll("\0", "").trim()) || null;
 }
+
+/** Null, blank or empty in any shape: no text was given. */
+const isBlank = (raw: unknown): boolean =>
+  raw == null || (typeof raw === "string" ? !readText(raw) : typeof raw === "object" && Object.values(raw).every(isBlank));
 
 export function readTaskType(raw: unknown): TaskType {
   return raw === "briefing" || raw === "custom" ? raw : "reminder";
@@ -50,152 +57,150 @@ export function readTaskType(raw: unknown): TaskType {
 
 const inRange = (n: unknown, max: number): n is number => Number.isInteger(n) && (n as number) >= 0 && (n as number) <= max;
 
-/** A sorted set of 0–6, null for every day (none, or all seven), undefined when it is no list of days. 7 is Sunday too. */
+/** The days as `weekdays` reads them, undefined when it is no list of days. */
 function readDays(raw: unknown): number[] | null | undefined {
   if (raw === null) return null;
-  if (!Array.isArray(raw) || !raw.every((d) => inRange(d, 7))) return undefined;
-  const days = new Set(raw.map((d) => d % 7));
-  return days.size === 0 || days.size === 7 ? null : [...days].sort();
+  return Array.isArray(raw) && raw.every((d) => inRange(d, 7)) ? weekdays(raw) : undefined;
 }
 
-const sameDays = (a: number[] | null, b: number[] | null) => String(readDays(a)) === String(readDays(b));
+/** False for a stored set with a day outside 0–6, which no run ever matches, so that writing it again repairs it. */
+const sameDays = (days: number[] | null, stored: number[] | null) =>
+  String(days) === String(weekdays(stored)) && (stored ?? []).every((d) => inRange(d, 6));
 
-export function isTimeZone(zone: unknown): zone is string {
-  if (typeof zone !== "string" || !zone) return false;
+/** An IANA zone in its canonical spelling, or null. An offset and an abbreviation have no summer time, so neither counts. */
+export function readZone(raw: unknown): string | null {
+  if (typeof raw !== "string" || !/^(utc$|[a-z]+\/)/i.test(raw)) return null;
   try {
-    new Intl.DateTimeFormat("en", { timeZone: zone });
-    return true;
+    return new Intl.DateTimeFormat("en", { timeZone: raw }).resolvedOptions().timeZone;
   } catch {
-    return false;
+    return null;
   }
 }
+
+const sameZone = (zone: string, stored: string) => zone === readZone(stored);
+const sameTime = ([hour, minute]: [number, number], row: ScheduleFields) => hour === row.scheduleHour && minute === row.scheduleMinute;
 
 /**
  * The checked fields of `raw`. A field the model left out is not in the wish; one with a value
  * that cannot be stored is named in `unusable`, never read as "none". An explicit null is every
  * day for days and no interval for interval_ms; for the others it is the same as left out.
  * What `raw` only repeats of `seen`, the row as the model saw it, is no wish either.
+ *
+ * `asNew`: the answer is for a new schedule, so where `seen` turns out to have its title, the
+ * defaults the prompt tells the model to fill in are no wish, and a stored instruction stays.
  */
-export function readWish(raw: RawSchedule, seen: ScheduleFields | null): ScheduleWish {
+export function readWish(raw: RawSchedule, seen: ScheduleFields | null, asNew = !seen): ScheduleWish {
   const wish: ScheduleWish = { unusable: [] };
-
-  const hour = raw.hour ?? undefined;
-  const minute = raw.minute ?? undefined;
-  if ((hour !== undefined && !inRange(hour, 23)) || (minute !== undefined && !inRange(minute, 59))) wish.unusable.push("time");
-  else {
-    if (hour !== seen?.scheduleHour) wish.scheduleHour = hour;
-    if (minute !== seen?.scheduleMinute) wish.scheduleMinute = minute;
-  }
-
-  if (raw.days !== undefined) {
-    const days = readDays(raw.days);
-    if (days === undefined) wish.unusable.push("days");
-    else if (!seen || !sameDays(days, seen.scheduleDays)) wish.scheduleDays = days;
-  }
+  const again = asNew && !!seen;
 
   const ms = raw.interval_ms;
-  // A row can hold an interval under a minute from elsewhere; repeating it is no wish.
-  if (ms !== undefined && !(seen && ms === (seen.scheduleIntervalMs || null))) {
-    if (ms === null) wish.scheduleIntervalMs = null;
-    else if (typeof ms === "number" && ms >= MINUTE && ms <= MAX_INTERVAL) wish.scheduleIntervalMs = Math.round(ms);
+  const stored = seen?.scheduleIntervalMs || null;
+  if (ms == null) {
+    // A time of day named for a stored interval makes it daily.
+    if (again ? typeof raw.hour === "number" : ms === null) wish.intervalMs = null;
+  } else if (ms !== stored) {
+    // A row can hold an interval under a minute from elsewhere; repeating it is no wish.
+    if (typeof ms === "number" && ms >= MINUTE && ms <= MAX_INTERVAL) wish.intervalMs = Math.round(ms);
     else wish.unusable.push("interval");
+  }
+  if (wish.intervalMs === stored) delete wish.intervalMs;
+
+  // Without its interval the rest of the cadence is not what was asked for.
+  if (wish.unusable.length === 0) {
+    // The time and days of an interval that ends say nothing the model could repeat.
+    const ends = wish.intervalMs === null;
+    const hour = raw.hour ?? undefined;
+    const minute = raw.minute ?? undefined;
+    if ((hour !== undefined && !inRange(hour, 23)) || (minute !== undefined && !inRange(minute, 59))) {
+      wish.unusable.push("time");
+      if (ends) delete wish.intervalMs; // it needs a time to end for
+    } else if (hour !== undefined) {
+      const time: [number, number] = [hour, minute ?? (hour === seen?.scheduleHour ? seen.scheduleMinute : 0)];
+      if (!seen || ends || !sameTime(time, seen)) wish.time = time;
+    }
+    const days = raw.days === undefined ? null : readDays(raw.days);
+    if (days === undefined) wish.unusable.push("days");
+    else if (raw.days !== undefined && (days || ends || !again) && (!seen || ends || !sameDays(days, seen.scheduleDays))) wish.days = days;
   }
 
   const zone = raw.timezone ?? undefined;
-  if (zone !== undefined && !isTimeZone(zone)) wish.unusable.push("zone");
-  else if (zone !== seen?.timezone) wish.timezone = zone;
+  if (zone !== undefined && zone !== seen?.timezone) {
+    const known = readZone(zone);
+    if (!known) wish.unusable.push("zone");
+    else if (!(again && known === "Europe/Oslo") && !(seen && sameZone(known, seen.timezone))) wish.timezone = known;
+  }
 
-  readInstruction(raw, seen?.prompt || null, wish);
+  readInstruction(raw, seen?.prompt ?? "", asNew, wish);
   return wish;
 }
 
-function readInstruction(raw: RawSchedule, seen: string | null, wish: ScheduleWish): void {
-  const action = raw.prompt_action ?? undefined;
-  const given = raw.prompt ?? undefined;
-  if (action === "keep" || (action === undefined && (given === undefined || given === ""))) return;
-  if (action === "clear") {
-    wish.prompt = { set: null };
+function readInstruction(raw: RawSchedule, seen: string, asNew: boolean, wish: ScheduleWish): void {
+  const how = asNew ? "fill" : raw.prompt_action || "replace";
+  if (how === "keep") return;
+  if (how === "clear") {
+    wish.prompt = { how: "replace", text: null };
     return;
   }
-  const text = readText(given);
-  if (!text || (action !== undefined && action !== "add" && action !== "replace")) {
-    wish.unusable.push("instruction");
-    return;
-  }
-  const old = seen?.trim();
-  if (text === old) return;
-  if (action === "add" && old && (text.startsWith(old) || !text.includes(old))) {
-    wish.prompt = { add: text.startsWith(old) ? text.slice(old.length).trim() : text };
-  } else if (action === "add" && !old) wish.prompt = { add: text };
-  else if (seen && seen.length > SHOWN_PROMPT) wish.tooLong = true;
-  else wish.prompt = { set: text };
-}
-
-/** A "new" answer for a title that is stored, without the defaults the prompt tells the model to fill in: they are no wish. */
-export function withoutDefaults(raw: RawSchedule): RawSchedule {
-  const own = { ...raw };
-  if (own.days !== undefined && readDays(own.days) === null) delete own.days;
-  if (own.interval_ms === null) delete own.interval_ms;
-  if (own.timezone === "Europe/Oslo") delete own.timezone;
-  return own;
+  const text = readText(raw.prompt);
+  if (!text) {
+    if (!isBlank(raw.prompt)) wish.unusable.push("instruction");
+  } else if (how !== "add" && how !== "replace" && how !== "fill") wish.unusable.push("instruction");
+  else if (how === "replace" && text === seen.trim()) return;
+  else if (how === "replace" && seen.length > SHOWN_PROMPT) wish.tooLong = true;
+  else wish.prompt = { how, text };
 }
 
 export interface ScheduleChange {
   /** The columns to write; empty when the row already is what was wished for. */
   fields: Partial<ScheduleFields>;
-  dropped: IntervalDrop[];
+  /** It repeats at an interval, and a time of day, a weekday or a zone it had or was given is not kept. */
+  noClock: boolean;
 }
 
 /**
- * What to write to `row`, as it is now, to give it `wish`. A schedule that repeats at an interval
- * has no start time, days or time zone (`computeNextRun` reads none of them), and writing one would
- * push the next reminder a full interval ahead, so they are dropped.
+ * What to write to `row`, as it is now, to give it `wish`. `computeNextRun` reads no time, days or
+ * zone of a schedule that repeats at an interval, and writing one to a schedule that stays at its
+ * interval would push the next reminder a full interval ahead.
  */
 export function planChange(row: ScheduleFields, wish: ScheduleWish): ScheduleChange {
   const fields: Partial<ScheduleFields> = {};
-  const wasInterval = row.scheduleIntervalMs || null;
-  if (wish.scheduleHour !== undefined && wish.scheduleHour !== row.scheduleHour) fields.scheduleHour = wish.scheduleHour;
-  if (wish.scheduleMinute !== undefined && wish.scheduleMinute !== row.scheduleMinute) fields.scheduleMinute = wish.scheduleMinute;
-  if (wish.scheduleDays !== undefined && !sameDays(wish.scheduleDays, row.scheduleDays)) fields.scheduleDays = wish.scheduleDays;
-  if (wish.timezone !== undefined && wish.timezone !== row.timezone) fields.timezone = wish.timezone;
-  if (wish.scheduleIntervalMs !== undefined && wish.scheduleIntervalMs !== wasInterval) fields.scheduleIntervalMs = wish.scheduleIntervalMs;
+  const was = row.scheduleIntervalMs || null;
+  const interval = wish.intervalMs === undefined ? was : wish.intervalMs;
+  const time = wish.time && !sameTime(wish.time, row) ? wish.time : null;
+  const zone = wish.timezone && !sameZone(wish.timezone, row.timezone) ? wish.timezone : null;
 
-  const dropped: IntervalDrop[] = [];
-  if (wish.scheduleIntervalMs === undefined ? wasInterval : wish.scheduleIntervalMs) {
-    // The weekdays a row had are lost too when it starts to repeat at an interval.
-    const days = fields.scheduleDays !== undefined ? fields.scheduleDays : wasInterval ? null : readDays(row.scheduleDays);
-    if (fields.scheduleHour !== undefined || fields.scheduleMinute !== undefined) dropped.push("start");
-    if (days) dropped.push("days");
-    if (fields.timezone !== undefined) dropped.push("zone");
-    for (const field of ["scheduleHour", "scheduleMinute", "scheduleDays", "timezone"] as const) delete fields[field];
-  }
+  if (interval !== was) fields.scheduleIntervalMs = interval;
+  if (!interval) {
+    if (time) [fields.scheduleHour, fields.scheduleMinute] = time;
+    if (wish.days !== undefined && !sameDays(wish.days, row.scheduleDays)) fields.scheduleDays = wish.days;
+  } else if (!was && row.scheduleDays) fields.scheduleDays = null; // or they would come back with the next change
+  if (zone && !(interval && interval === was)) fields.timezone = zone;
 
   const now = row.prompt || null;
   if (wish.prompt) {
-    const prompt = "set" in wish.prompt ? wish.prompt.set : now ? `${now}\n${wish.prompt.add}` : wish.prompt.add;
+    const { how, text } = wish.prompt;
+    const kept = now && (how === "fill" || (how === "add" && `\n${now}\n`.includes(`\n${text}\n`)));
+    const prompt = kept ? now : how === "add" && now ? `${now}\n${text}` : text;
     if (prompt !== now) fields.prompt = prompt;
   }
-  return { fields, dropped };
+  return { fields, noClock: !!interval && (!was || !!time || !!wish.days || (!!zone && !fields.timezone)) };
 }
 
-/** A new schedule from a wish read without a row, or the fields that keep it from being stored. */
-export function planNew(wish: ScheduleWish): { fields: ScheduleFields; dropped: IntervalDrop[] } | { unusable: UnusableField[] } {
-  const hour = wish.scheduleHour;
-  if (hour === undefined) return { unusable: [...new Set<UnusableField>(["time", ...wish.unusable])] };
-  if (wish.unusable.length > 0) return { unusable: wish.unusable };
-  const interval = wish.scheduleIntervalMs ?? null;
-  const days = wish.scheduleDays ?? null;
+/** A new schedule from a wish read without a row. 09:00 when nobody named a time. */
+export function planNew(wish: ScheduleWish): { fields: ScheduleFields; noClock: boolean } {
+  const [scheduleHour, scheduleMinute] = wish.time ?? [9, 0];
+  const scheduleIntervalMs = wish.intervalMs ?? null;
   return {
     fields: {
-      scheduleHour: hour,
-      scheduleMinute: wish.scheduleMinute ?? 0,
-      scheduleDays: interval ? null : days,
-      scheduleIntervalMs: interval,
+      scheduleHour,
+      scheduleMinute,
+      scheduleDays: scheduleIntervalMs ? null : (wish.days ?? null),
+      scheduleIntervalMs,
       timezone: wish.timezone ?? "Europe/Oslo",
-      prompt: !wish.prompt ? null : "set" in wish.prompt ? wish.prompt.set : wish.prompt.add,
+      prompt: wish.prompt?.text ?? null,
     },
     // A new interval starts at its time of day in its zone, so only the days are lost.
-    dropped: interval && days ? ["days"] : [],
+    noClock: !!scheduleIntervalMs && !!wish.days,
   };
 }
 
@@ -207,7 +212,7 @@ export function listSchedules(rows: ScheduledTask[]): string {
       const prompt = neutralizePromptFence(t.prompt ?? "");
       const shown = prompt.length > SHOWN_PROMPT ? `${JSON.stringify(prompt.slice(0, SHOWN_PROMPT))} (cut, there is more)` : JSON.stringify(prompt);
       return `${i + 1}. ${toPromptLine(neutralizePromptFence(t.title))} (${t.taskType}), ${describeSchedule(t)}${remindersReach(t.platform) ? "" : " (asleep)"}
-   ${JSON.stringify({ hour: t.scheduleHour, minute: t.scheduleMinute, days: readDays(t.scheduleDays) ?? null, interval_ms: t.scheduleIntervalMs, timezone: t.timezone })}
+   ${JSON.stringify({ hour: t.scheduleHour, minute: t.scheduleMinute, days: t.scheduleIntervalMs ? null : weekdays(t.scheduleDays), interval_ms: t.scheduleIntervalMs, timezone: t.timezone })}
    prompt: ${prompt ? shown : "(none)"}`;
     })
     .join("\n");

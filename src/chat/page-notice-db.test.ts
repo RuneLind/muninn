@@ -9,7 +9,7 @@ import { describe, expect, mock, test } from "bun:test";
 import { getDb } from "../db/client.ts";
 import { chatState } from "./state.ts";
 import { renderChatPage } from "./views/page.ts";
-import { BOT, USER, bot, conversation, cutOff, openThread, order, plainThread, setupChatPage, sleep, startTurn, until, type Page } from "../test/chat-page.ts";
+import { BOT, USER, bot, conversation, cutOff, modelTurns, openThread, order, plainThread, setupChatPage, sleep, startTurn, until, type Page } from "../test/chat-page.ts";
 
 mock.module("../ai/embeddings.ts", () => ({ generateEmbedding: async () => null, warmupEmbeddings: async () => {}, loadEmbeddingModel: async () => {} }));
 
@@ -58,7 +58,21 @@ describe("a line while the next answer streams", () => {
     expect(page.all(".chat-notice .msg-feedback").length).toBe(0);
   });
 
-  test("opens no gate that waits for an answer", async () => {
+  test("comes before the answer's own figures, which still land on the answer", async () => {
+    const t = await plainThread();
+    const page = await openThread(t.id);
+    page.holdFrame = (e) => e.type === "response_meta";
+    const first = await answered(t.id, "One?", "First.");
+    await until("the figures are held", () => page.heldFrames.length === 1);
+    await notice(t.id, first);
+    expect(page.all(".msg-feedback").length).toBe(0);
+    page.heldFrames[0]!();
+    expect(page.all(".msg-bot .msg-feedback").length).toBe(1);
+    expect(page.all(".chat-notice .msg-feedback").length).toBe(0);
+    expect(order(page)).toEqual(["One?", "First.", LINE]);
+  });
+
+  test("opens no gate that waits for an answer, and leaves it open for that answer", async () => {
     const t = await plainThread("research");
     await getDb()`INSERT INTO messages (user_id, bot_name, role, content, platform, thread_id, created_at) VALUES
       (${USER}, ${BOT}, 'user', ${"<!-- research:jira -->\n# TEST-1 A task"}, 'web', ${t.id}, now() - interval '2 minutes'),
@@ -72,6 +86,10 @@ describe("a line while the next answer streams", () => {
     await sleep(30);
     expect(page.all(".chat-notice").length).toBe(1);
     expect(!!button("Approve Spec")).toBe(false);
+    await until("the spec is asked for", () => modelTurns.length === 1);
+    modelTurns[0]!.say("The spec.");
+    modelTurns[0]!.end();
+    await until("the gate opens", () => !!button("Approve Spec"));
   });
 });
 
@@ -136,23 +154,50 @@ test("a thread that is opened again shows its lines in their place, and no other
 });
 
 describe("the reader's place", () => {
-  /** Gives the list a layout: every child is 100 high, in a window of 300. */
+  /** Gives the list a layout in a window of 300: every child is 100 high, a streaming answer 1000. */
   function layout(page: Page): HTMLElement {
     const list = page.$("#chatMessages")!;
     const rect = (top: number, height: number) => ({ top, height, bottom: top + height }) as DOMRect;
+    const height = (el: Element) => (el.classList.contains("msg-streaming") ? 1000 : 100);
+    const above = (el: Element) => { const all = [...list.children]; return all.slice(0, all.indexOf(el)).reduce((n, e) => n + height(e), 0); };
     let scrollTop = 0;
-    const end = () => Math.max(0, list.children.length * 100 - 300);
+    const all = () => [...list.children].reduce((n, e) => n + height(e), 0);
     Object.defineProperties(list, {
-      scrollHeight: { get: () => list.children.length * 100 }, clientHeight: { get: () => 300 },
-      scrollTop: { get: () => scrollTop, set: (v: number) => { scrollTop = Math.max(0, Math.min(v, end())); } },
+      scrollHeight: { get: all }, clientHeight: { get: () => 300 },
+      scrollTop: { get: () => scrollTop, set: (v: number) => { scrollTop = Math.max(0, Math.min(v, all() - 300)); } },
     });
     list.getBoundingClientRect = () => rect(0, 300);
-    const place = (el: Element) => { el.getBoundingClientRect = () => rect([...list.children].indexOf(el) * 100 - scrollTop, 100); };
+    // A node that left the page has an empty box, as in a browser.
+    const place = (el: Element) => { el.getBoundingClientRect = () => (el.parentElement === list ? rect(above(el) - scrollTop, height(el)) : rect(0, 0)); };
     [...list.children].forEach(place);
     const insert = list.insertBefore.bind(list);
     list.insertBefore = ((el: Element, at: Node | null) => { place(el); return insert(el, at); }) as typeof list.insertBefore;
     return list;
   }
+
+  test("one inside a streaming answer stays there when a line lands above it, and when the answer is drawn anew", async () => {
+    const t = await plainThread();
+    const page = await openThread(t.id);
+    const first = await answered(t.id, "One?", "First.");
+    const next = await startTurn("chat", t.id, "Two?");
+    await next.delta("Half an answer");
+    const list = layout(page);
+    const bubble = page.$(".msg-streaming")!;
+    const inBubble = () => -bubble.getBoundingClientRect().top;
+    list.scrollTop += bubble.getBoundingClientRect().top + 400;
+    expect(inBubble()).toBe(400);
+    await notice(t.id, first);
+    expect(order(page).slice(0, 4)).toEqual(["One?", "First.", LINE, "Two?"]);
+    expect(inBubble()).toBe(400);
+
+    // The bubble goes, and nothing the reader saw is left to hold on to.
+    list.scrollTop = 200;
+    [...list.children].forEach((el) => { if (el !== bubble) el.getBoundingClientRect = () => ({ top: -100, height: 100, bottom: 0 }) as DOMRect; });
+    await cutOff(page, () => next.end("."));
+    await until("the answer is drawn", () => !bubble.isConnected);
+    await sleep(20);
+    expect(list.scrollTop).toBe(200);
+  });
 
   test("one who has scrolled up keeps the line they are on; one at the end follows", async () => {
     const t = await plainThread();

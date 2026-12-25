@@ -7,10 +7,10 @@ import type { ConnectorType } from "../bots/config.ts";
 import type { HaikuBackend } from "../ai/haiku-direct.ts";
 import { getLog } from "../logging.ts";
 import { fillTemplate } from "../utils/fill-template.ts";
-import { neutralizePromptFence, stripWrappingFence } from "../utils/prompt-fence.ts";
+import { neutralizePromptFence } from "../utils/prompt-fence.ts";
 import { remindersReach, type ChatNotice, type Notify } from "../utils/chat-notice.ts";
 import { changedNotice, goneNotice, MORE_ASKED, NOT_FOUND, notSavedNotice, savedNotice } from "./schedule-notice.ts";
-import { listSchedules, planChange, planNew, readTaskType, readText, readWish, withoutDefaults, type RawSchedule, type ScheduleChange } from "./schedule-target.ts";
+import { listSchedules, planChange, planNew, readTaskType, readText, readWish, type RawSchedule, type ScheduleChange, type ScheduleWish } from "./schedule-target.ts";
 
 const log = getLog("scheduler", "detector");
 
@@ -27,8 +27,6 @@ interface DetectionInput {
   /** Tells the user in chat what was stored. */
   notify?: Notify;
 }
-
-type DetectionResult = RawSchedule & { action?: unknown; number?: unknown; sets?: unknown; more?: unknown };
 
 /** Reads the user's message alone, so the bot's answer cannot start a schedule nobody asked for or accepted. */
 const GATE_PROMPT = `You sort one message a user wrote to their assistant. You see only this message, not what was said before it. What does the message itself ask for?
@@ -68,18 +66,18 @@ Pick one action:
 
 The assistant's reply can fill in what the user left open, such as the time. It cannot ask for a schedule on the user's behalf.
 
-A schedule can repeat every day or on fixed weekdays at one time, or at a fixed interval of one minute or more. It cannot repeat monthly, yearly, or on dates such as the 1st: use "none" for those.
+A schedule can repeat every day or on fixed weekdays at one time, or at a fixed interval of minutes, hours, days or weeks, such as every 14 days. It cannot repeat monthly, yearly, or on dates such as the 1st: use "none" for those. Pass on a time or an interval nobody could use, such as 25:00 (hour 25) or every 400 days, as it was said: it is checked later.
 
 Fields of a schedule:
-- hour, minute: 24h format. For an interval, the time of the first run. When nobody names a time, choose one that suits the task, 9:00 if none does better.
+- hour, minute: 24h format. For an interval, the time of the first run. When only a part of the day is named, such as "in the evening", choose a time in it. When neither the user nor the assistant's reply names any time, hour is null.
 - days: an array of numbers with 0=Sunday, 1=Monday, ..., 6=Saturday, or null for every day, which is also right when nobody says how often.
-- interval_ms: a number of milliseconds, for "every N hours/minutes", otherwise null. Not for daily or weekly schedules.
+- interval_ms: a number of milliseconds, for "every N minutes/hours/days/weeks", otherwise null. "Every other week" is 1209600000, also when a weekday is named. Not for daily or weekly schedules: "every week on Tuesday" has days.
 - timezone: an IANA name. "Europe/Oslo" unless the user names another place or zone.
 
 For "new", also:
 - title: short.
 - task_type: "reminder" for a simple recurring reminder ("remind me to stretch every 2 hours"), "briefing" for a daily or weekly summary or briefing ("morning briefing at 8am"), "custom" for anything else that needs AI processing ("every Friday summarize my week").
-- prompt: what the task should contain or do. Always write it for "briefing" and "custom", since they only do what it says. Leave it out for a "reminder" whose title says it all.
+- prompt: what the task should contain or do. Always write it for "briefing" and "custom", since they only do what it says. Leave it out for a "reminder" whose title says it all. What no other field can hold goes here, also for a reminder: an end date, or the hours between which it runs.
 
 For "change", also:
 - number: the number of the schedule in the list. One marked (asleep) sends nothing: when two fit equally well, take the one without the mark.
@@ -95,7 +93,7 @@ Your answer holds ONE schedule. When the user asked in this message for two or m
 Respond with ONLY one JSON object (no markdown fences, no text around it). "why" says what the user asked for or accepted and how it stands to the list, in at most 20 words. Examples:
 {"does": "translates a letter", "sets": null, "why": "accepted a translation; the weekly plan is the assistant's own addition", "action": "none"}
 {"does": "sets up a weekday briefing", "sets": "Your briefing comes at 8 on weekdays", "why": "a weekday morning briefing, none in the list", "action": "new", "title": "Morning briefing", "task_type": "briefing", "hour": 8, "minute": 0, "days": [1,2,3,4,5], "interval_ms": null, "timezone": "Europe/Oslo", "prompt": "Include goals and calendar summary", "more": false}
-{"does": "sets up a stretch reminder", "sets": "I'll remind you to stretch every 2 hours", "why": "stretching every 2 hours, and a daily walk", "action": "new", "title": "Stretch reminder", "task_type": "reminder", "hour": 9, "minute": 0, "days": null, "interval_ms": 7200000, "timezone": "Europe/Oslo", "more": true}
+{"does": "sets up a stretch reminder", "sets": "I'll remind you to stretch every 2 hours", "why": "stretching every 2 hours, and a daily walk", "action": "new", "title": "Stretch reminder", "task_type": "reminder", "hour": null, "minute": null, "days": null, "interval_ms": 7200000, "timezone": "Europe/Oslo", "more": true}
 {"does": "moves the swim", "sets": "your swim now starts at 9", "why": "schedule 2, swimming, at 9 instead of 8", "action": "change", "number": 2, "hour": 9, "minute": 0, "days": null, "interval_ms": null, "timezone": "Europe/Oslo", "prompt_action": "keep", "more": false}
 {"does": "adds films to a briefing", "sets": "new films are in from Friday", "why": "new films added to schedule 1", "action": "change", "number": 1, "hour": 18, "minute": 30, "days": [5], "interval_ms": null, "timezone": "Europe/Oslo", "prompt_action": "add", "prompt": "Mention new films", "more": false}
 
@@ -130,21 +128,28 @@ const ASKED_PROMPT = DETECTION_PROMPT.replace(/\{"does": "[^"]*", "sets": (?:nul
 /** The gate's verdicts, with the task each gives the details call. */
 const TASKS = { new: ASKED, change: ASKED, accept: POINTED_AT, refers: POINTED_AT, none: "" } as const;
 type Verdict = keyof typeof TASKS;
+type Details = RawSchedule & { action: (typeof ACTIONS)[number]; number?: unknown; sets?: unknown; more?: unknown };
+const ACTIONS = ["none", "new", "change"] as const;
 
 /**
- * The verdict, only when the whole reply is one JSON object: a model that argues with itself has
- * not decided. Throws on anything else, so it is logged as an error and not taken for "no request".
+ * The one JSON object in a reply, also with text around it, when its `key` holds a known word.
+ * Throws on anything else (cut off, a list, two objects), so that it is logged as an error and
+ * not taken for "no request".
  */
-export function readGate(reply: string): Verdict {
-  const request = JSON.parse(stripWrappingFence(reply, new Set(["", "json"])))?.request;
-  if (typeof request !== "string" || !Object.hasOwn(TASKS, request)) throw new Error("no known verdict");
-  return request as Verdict;
+export function readReply<T>(reply: string, key: "request" | "action", known: readonly string[]): T {
+  const [, before = "", json = ""] = /^([^{]*)(\{.*\})/s.exec(reply) ?? [];
+  const object = /^\s*\[|\[\s*$/.test(before) ? null : JSON.parse(json);
+  if (!known.includes(object?.[key])) throw new Error("no known verdict");
+  return object;
 }
 
-/** Whether `quote` is taken from `text`: most of its words are there. The model often drops or swaps one. */
+/** Whether `quote` is taken from `text`: it stands there, or most of its words do. The model often drops or swaps one. */
 export function isQuoted(quote: unknown, text: string): boolean {
+  if (typeof quote !== "string" || !quote.trim()) return false;
+  // A language without spaces is one long word here.
+  if (text.includes(quote.trim())) return true;
   const words = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-  const quoted = typeof quote === "string" ? words(quote) : [];
+  const quoted = words(quote);
   const there = new Set(words(text));
   return quoted.filter((w) => there.has(w)).length * 2 > quoted.length;
 }
@@ -171,12 +176,12 @@ export function extractScheduleAsync(input: DetectionInput, _config: Config, tra
     traceContext,
   };
 
-  runHaikuExtraction<Verdict>({
+  runHaikuExtraction<{ request: Verdict }>({
     ...shared,
     spanName: "schedule_gate",
     prompt: fillTemplate(GATE_PROMPT, { USER_MESSAGE: userMessage }),
-    parse: readGate,
-    onResult: async (verdict, gateTracer) => {
+    parse: (reply) => readReply(reply, "request", Object.keys(TASKS)),
+    onResult: async ({ request: verdict }, gateTracer) => {
       gateTracer?.finish("ok", { request: verdict });
       if (verdict === "none") return;
       const pointedAt = verdict === "accept" || verdict === "refers";
@@ -187,7 +192,7 @@ export function extractScheduleAsync(input: DetectionInput, _config: Config, tra
         ...all.filter((t) => remindersReach(t.platform)),
         ...(remindersReach(input.platform) ? [] : all.filter((t) => !remindersReach(t.platform))),
       ];
-      runHaikuExtraction<DetectionResult | null>({
+      runHaikuExtraction<Details>({
         ...shared,
         spanName: "schedule_detection",
         prompt: fillTemplate(pointedAt ? DETECTION_PROMPT : ASKED_PROMPT, {
@@ -196,14 +201,15 @@ export function extractScheduleAsync(input: DetectionInput, _config: Config, tra
           USER_MESSAGE: userMessage,
           ASSISTANT_RESPONSE: neutralizePromptFence(input.assistantResponse),
         }),
+        parse: (reply) => readReply(reply, "action", ACTIONS),
         onResult: async (result, tracer) => {
           // The message alone asked for nothing, so the answer has to have settled it: what it only
           // offers or asks about waits for the user's yes.
-          const open = pointedAt && !isQuoted(result?.sets, input.assistantResponse);
+          const open = pointedAt && !isQuoted(result.sets, input.assistantResponse);
           const stored = open ? null : await storeSchedule(input, rows, result);
-          tracer?.finish("ok", stored?.span ?? { hasSchedule: false, ...(open && result?.action !== "none" ? { open: true } : {}) });
-          const notice = [...(stored?.notice ?? []), ...(stored && result?.more === true ? [stored.notice ? MORE_ASKED : MORE_ASKED.trim()] : [])];
-          if (notice.length > 0) await input.notify?.(notice);
+          tracer?.finish("ok", stored?.span ?? { hasSchedule: false, ...(open && result.action !== "none" ? { open: true } : {}) });
+          const notice = [...(stored?.notice ?? []), ...(stored && result.more === true ? [stored.notice ? MORE_ASKED : MORE_ASKED.trim()] : [])];
+          if (notice.length > 0) input.notify?.(notice);
         },
       });
     },
@@ -213,39 +219,42 @@ export function extractScheduleAsync(input: DetectionInput, _config: Config, tra
 /** What the turn led to: the line for the user, if any, and the span's attributes. Null when no schedule was asked for. */
 type Stored = { notice: ChatNotice | null; span: Record<string, unknown> } | null;
 
-async function storeSchedule(input: DetectionInput, rows: ScheduledTask[], result: DetectionResult | null): Promise<Stored> {
+async function storeSchedule(input: DetectionInput, rows: ScheduledTask[], result: Details): Promise<Stored> {
   const shared = !!input.sharedChat;
 
-  if (result?.action === "change") {
+  if (result.action === "change") {
     const seen = typeof result.number === "number" ? rows[result.number - 1] : undefined;
-    return seen ? changeStored(seen, result) : { notice: [NOT_FOUND], span: { hasSchedule: false, unknownNumber: true } };
+    return seen ? changeStored(seen, readWish(result, seen)) : { notice: [NOT_FOUND], span: { hasSchedule: false, unknownNumber: true } };
   }
-  const title = readText(result?.title)?.replace(/\s+/g, " ");
-  if (result?.action !== "new" || !title) return null;
+  const title = readText(result.title)?.replace(/\s+/g, " ");
+  if (result.action !== "new" || !title) return null;
 
   const taskType = readTaskType(result.task_type);
   // The model was told to change a listed row instead; this catches the exact title it missed.
   const same = await findSimilarTask(input.userId, input.botName, title, taskType, input.platform);
-  if (same) return changeStored(rows.find((r) => r.id === same.id) ?? same, withoutDefaults(result));
-
-  const plan = planNew(readWish(result, null));
-  if ("unusable" in plan) {
-    return { notice: notSavedNotice(title, plan.unusable), span: { hasSchedule: false, unusable: plan.unusable.join(",") } };
+  if (same) {
+    const seen = rows.find((r) => r.id === same.id) ?? same;
+    return changeStored(seen, readWish(result, seen, true));
   }
-  const taskId = await saveScheduledTask({ ...plan.fields, title, taskType, userId: input.userId, botName: input.botName, platform: input.platform ?? "telegram" });
+
+  const wish = readWish(result, null);
+  if (wish.unusable.length > 0) {
+    return { notice: notSavedNotice(title, wish.unusable), span: { hasSchedule: false, unusable: wish.unusable.join(",") } };
+  }
+  const { fields, noClock } = planNew(wish);
+  const taskId = await saveScheduledTask({ ...fields, title, taskType, userId: input.userId, botName: input.botName, platform: input.platform ?? "telegram" });
   log.info("Scheduled task detected: \"{title}\" ({taskType}, id: {taskId})", { botName: input.botName, title, taskType, taskId });
   const row = await getScheduledTaskById(taskId);
-  return { notice: row && savedNotice(row, { shared, dropped: plan.dropped }), span: { hasSchedule: true, title, taskType } };
+  return { notice: row && savedNotice(row, { shared, noClock }), span: { hasSchedule: true, title, taskType } };
 
-  async function changeStored(seen: ScheduledTask, raw: RawSchedule): Promise<Stored> {
-    const wish = readWish(raw, seen);
-    let change: ScheduleChange = { fields: {}, dropped: [] };
+  async function changeStored(seen: ScheduledTask, wish: ScheduleWish): Promise<Stored> {
+    let change: ScheduleChange = { fields: {}, noClock: false };
     const written = await changeEnabledTask(seen.id, (current) => (change = planChange(current, wish)).fields);
     const outcome = !written ? "gone before the change" : Object.keys(change.fields).length > 0 ? "changed" : "left as it was";
     log.info("Scheduled task {outcome}: \"{title}\" ({taskType}, id: {taskId})", { botName: input.botName, outcome, title: seen.title, taskType: seen.taskType, taskId: seen.id });
     return {
       notice: written
-        ? changedNotice(written.before, written.after, { shared, dropped: change.dropped, unusable: wish.unusable, tooLong: wish.tooLong })
+        ? changedNotice(written.before, written.after, { shared, noClock: change.noClock, unusable: wish.unusable, tooLong: wish.tooLong })
         : goneNotice(seen, shared),
       span: { hasSchedule: true, title: seen.title, taskType: seen.taskType, duplicate: true, outcome },
     };
