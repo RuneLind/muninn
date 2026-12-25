@@ -29,7 +29,7 @@ const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : 
 const NO = {
   region: "Nytt og ventende",
   news: "Nytt i wikien",
-  noNews: "Ingen sider har en dato ennå.",
+  noNews: "Ingenting nytt å vise.",
   newsLoading: "Henter det som er nytt …",
   newsFailed: "Det som er nytt kunne ikke hentes nå.",
   added: (n: number): string => (n === 1 ? "Ny side" : "Nye sider"),
@@ -52,7 +52,7 @@ export type StartSideWords = typeof NO;
 const EN: StartSideWords = {
   region: "New and waiting",
   news: "What's new",
-  noNews: "No page has a date yet.",
+  noNews: "Nothing new to show.",
   newsLoading: "Fetching what is new …",
   newsFailed: "What is new could not be fetched right now.",
   added: (n) => (n === 1 ? "New page" : "New pages"),

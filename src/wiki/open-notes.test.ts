@@ -5,7 +5,7 @@ import path from "node:path";
 import { COMPONENT_NAMES } from "../format/markdown-ast.ts";
 import { testTempDir } from "../test/temp-dir.ts";
 import { __forgetOpenNotesForTest, OPEN_NOTE_TOPIC_MAX, openNotesOf, openNoteTopics } from "./open-notes.ts";
-import { renderWikiHtml } from "./render.ts";
+import { questionRenderOptionsFor, renderWikiHtml } from "./render.ts";
 import type { WikiPageMeta } from "./store.ts";
 
 const topics = (raw: string) => openNoteTopics(raw, "Not settled yet");
@@ -68,7 +68,7 @@ describe("which notes count", () => {
 
 /** The titles of the notes the reader draws, without the words they all end with. */
 const drawn = (raw: string) =>
-  [...renderWikiHtml(raw, () => undefined, { views: true, readerShapes: true }).matchAll(/<div class="callout callout-\w+"><strong class="callout-title">(.*?)<\/strong>/g)].flatMap((m) => /^(.*) — not settled yet$/.exec(m[1]!)?.[1] ?? []);
+  [...renderWikiHtml(raw, () => undefined, { views: true, readerShapes: true, question: questionRenderOptionsFor(raw, null, true) }).matchAll(/<div class="callout callout-\w+"><strong class="callout-title">(.*?)<\/strong>/g)].flatMap((m) => /^(.*) — not settled yet$/.exec(m[1]!)?.[1] ?? []);
 
 describe("the notes are the ones the reader draws", () => {
   const A = "> [!warning] A — not settled yet\n> Lines.";
@@ -103,15 +103,35 @@ describe("the notes are the ones the reader draws", () => {
     ["in a checklist without", inside("Checklist"), ["A", "B"]],
     ["in a diff with its code", inside("Diff", "```diff\n+ x\n```\n"), ["B"]],
     ["in a diff without", inside("Diff"), ["A", "B"]],
+    ["beside the tabs", inside("CodeTabs", '<Tab label="a">\n\n> [!note] C — not settled yet\n\n</Tab>\n'), ["C", "B"]],
+    ["in tabs without a tab", inside("CodeTabs"), ["A", "B"]],
   ])("%s", (_shape, raw, names) => {
     expect(drawn(raw)).toEqual(names);
     expect(topics(raw)).toEqual(names);
   });
 
-  test.each(COMPONENT_NAMES.map((name) => [name]))("inside <%s>, bare and after a list, a table and code", (name) => {
-    for (const before of ["", "- [ ] Step\n- Item\n", "| a | b |\n|---|---|\n| 1 | 2 |\n", "```diff\n+ x\n```\n"]) {
-      const raw = inside(`${name} title="t" id="Q1"`, before);
-      expect(topics(raw)).toEqual(drawn(raw));
+  // What a component can hold: nothing, plain blocks, each body one of them draws in its own way, and every component.
+  const grid = (...rows: string[]) => [rows[0]!, rows[0]!.replace(/[^|]+/g, "---"), ...rows.slice(1)].join("\n");
+  const BODIES = [
+    "", "Text.", "- [ ] Step\n- Item", "1. One\n2. Two", grid("| a | b |", "| 1 | 2 |"), "```diff\n+ x\n```",
+    `${grid("| Step | Who | What happens |", "| Mix | You | You mix. |", "| Bake | Oven | It bakes. |")}\n\n${grid("| Case | Path | In short |", "| Rye | Mix → Bake | Bread. |")}`,
+    grid("| From | To | Protocol | Status | Evidence |", "| Till | Oven | REST | in use | a.ts |"),
+    `${grid("| What | A | B |", "| Flour | 1 | 2 |")}\n\n- **A — Rye:** dark\n- **B — Wheat:** light`,
+    "- Is it rye?\n  - yes: Dark\n  - no: Light", "- **D1** (answers Q1) Rye, 01.03.",
+  ];
+  const ATTRS = ' id="Q1" title="t" label="t" src="x.svg" page="x" kind="steps" x="a" choices="A|B" value="1" view="tiles" resolved="2025-03-01"';
+  const TAGS = COMPONENT_NAMES.flatMap((name) => [`<${name}>`, `<${name}${ATTRS}>`]);
+  const holding = (open: string, body: string) => `${open}\n\n${body}\n\n</${/\w+/.exec(open)![0]}>`;
+  const C = "> [!note] C — not settled yet\n> Lines.";
+  const CHILDREN = [...BODIES, ...TAGS.flatMap((tag) => [holding(tag, "Text."), holding(tag, C)])];
+
+  test.each(TAGS.map((tag) => [tag]))("%s: a note before and after anything it can hold, and one inside that", (tag) => {
+    for (const child of CHILDREN) {
+      for (const body of [`${A}\n\n${child}`, `${child}\n\n${A}`]) {
+        const raw = `${holding(tag, body)}\n\n${B}`;
+        // Sorted: the reader draws a block's text before its lanes.
+        expect({ raw, topics: topics(raw).sort() }).toEqual({ raw, topics: drawn(raw).sort() });
+      }
     }
   });
 });

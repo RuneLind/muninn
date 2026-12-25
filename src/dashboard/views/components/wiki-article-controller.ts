@@ -406,6 +406,9 @@ function provenanceUrl(relPath: string): string {
  *  flight. */
 let provLoadSeq = 0;
 
+/** The newest block taken in, and its page: what the strip on screen was drawn from. */
+let provShown: { relPath: string; provenance: ProvenancePayload } | null = null;
+
 /** The provenance load in flight. Leaving the page aborts it, which cancels
  *  the server's claude-usage fetches with it (the route passes the request
  *  signal into `pageProvenance`; its huginn reads are raced, not cancelled). */
@@ -522,6 +525,7 @@ function redrawProvStrip(provenance: ProvenancePayload): void {
  *  Connections and the mini-graph. A block with no `issues` means the page has
  *  none now, so the rows go too. */
 function adoptIssueRows(provenance: ProvenancePayload): void {
+  provShown = { relPath: deps.currentRelPath() ?? "", provenance };
   adoptLiveFactIssues(provenance.issues); // a key chip's Jira status rides these rows (PR 3b)
   const had = issueRows !== null;
   issueRows = provenance.issues ?? null;
@@ -1004,10 +1008,8 @@ function fetchRelatedHop(rel: string, key: string): void {
     });
 }
 
-export function renderConnections(data: WikiPageDetail): void {
-  // Feeds the Discuss dialog's "How it connects" starter question. Stamped here
-  // because this is the one place the page's resolved neighbours arrive.
-  currentOutgoingTitles = (data.outgoing || []).map((p) => p.title).filter((t) => !!t);
+/** The Connections pane of `data`, from the issue rows and the listing held now. */
+function connectionsHtml(data: WikiPageDetail): string {
   function section(title: string, items: WikiListing[]): string {
     let html = `<div class="wiki-conn-section"><div class="wiki-conn-title">${title} (${items.length})</div>`;
     if (!items.length) {
@@ -1029,17 +1031,7 @@ export function renderConnections(data: WikiPageDetail): void {
     });
     return html + "</div>";
   }
-  // The inline half of the issue rows; the deferred fetch replaces them. A
-  // Link lock is not cleared here — see `linkLocks`.
-  issueRows = data.issueRows ?? null;
-  issueStampable = data.issueStampable === true;
-  // The chip counts only a provenance answer's rows, adopted later.
-  deps.pageMarksIssues(data.meta?.relPath ?? deps.currentRelPath() ?? "", null);
-  issueStates.clear();
-  issueFocusKey = null;
-  connData = data;
-  resetRelatedHops();
-  document.getElementById("connBody")!.innerHTML =
+  return (
     issueSectionFor(data.meta?.relPath ?? deps.currentRelPath()) +
     miniGraphHtml(data, issueRows) +
     // `Related work` leads: it is the one section that ANSWERS a question
@@ -1051,7 +1043,39 @@ export function renderConnections(data: WikiPageDetail): void {
     // Pages committed with this one (D10); absent without git or shared commits.
     movedWithSectionHtml(data.movedWith, displayTitleOf) +
     // Placeholder the lazy "Similar" fetch fills in after the page renders.
-    '<div id="wikiSimilar"></div>';
+    '<div id="wikiSimilar"></div>'
+  );
+}
+
+export function renderConnections(data: WikiPageDetail): void {
+  // Feeds the Discuss dialog's "How it connects" starter question. Stamped here
+  // because this is the one place the page's resolved neighbours arrive.
+  currentOutgoingTitles = (data.outgoing || []).map((p) => p.title).filter((t) => !!t);
+  // The inline half of the issue rows; the deferred fetch replaces them. A
+  // Link lock is not cleared here — see `linkLocks`.
+  issueRows = data.issueRows ?? null;
+  issueStampable = data.issueStampable === true;
+  // The chip counts only a provenance answer's rows, adopted later.
+  deps.pageMarksIssues(data.meta?.relPath ?? deps.currentRelPath() ?? "", null);
+  issueStates.clear();
+  issueFocusKey = null;
+  connData = data;
+  resetRelatedHops();
+  document.getElementById("connBody")!.innerHTML = connectionsHtml(data);
+}
+
+/** The first page list came under the open page: the strip and the pane are drawn
+ *  again from what they hold, with the list's keys, labels, order and dates. */
+export function repaintFromFirstListing(): void {
+  const rel = deps.currentRelPath();
+  if (!rel) return;
+  if (provShown?.relPath === rel && document.querySelector(".wiki-prov-strip:not(.wiki-prov-pending, .wiki-prov-unavailable)")) {
+    placeProvStrip(provStripHtml(provShown.provenance, deps.jiraKeys(), {}, railLanguage()));
+  }
+  if (connData?.meta?.relPath !== rel) return;
+  document.getElementById("connBody")!.innerHTML = connectionsHtml(connData);
+  const similar = similarMemo.get(rel);
+  if (similar) renderSimilarInto(rel, similar);
 }
 
 // ── Right rail tabs (Connections | Ask) ───────────────────────────────

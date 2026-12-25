@@ -61,7 +61,14 @@ describe("what is new", () => {
     expect(text(newsHtml([...many, page("Ny", "2026-12-14")], TODAY, "no", href))).toBe("Nytt i wikien 14. desember Ny side: Ny 13. desember Oppdatert: P00 , P01 , P02 og 40 til");
     expect(text(newsHtml(many.slice(0, 4), TODAY, "en", href))).toBe("What&#39;s new 13 December Updated: P00 , P01 , P02 and 1 more");
     expect(text(newsHtml(many.slice(0, 3), "2027-01-02", "en", href))).toBe("What&#39;s new 13 December 2026 Updated: P00 , P01 , P02");
-    expect(text(newsHtml([], TODAY, "no", href))).toBe("Nytt i wikien Ingen sider har en dato ennå.");
+  });
+
+  test("nothing new: the same words on an empty wiki and on one whose only dates are a file's, a coming one and one that is none", () => {
+    const dated = [page("Kurs", TODAY, TODAY, { relPath: "concepts/Kurs.html" }), page("Jul", "2099-01-01"), page("Feil", "2026-02-30")];
+    for (const pages of [[], dated]) {
+      expect(text(newsHtml(pages, TODAY, "no", href))).toBe("Nytt i wikien Ingenting nytt å vise.");
+      expect(text(newsHtml(pages, TODAY, "en", href))).toBe("What&#39;s new Nothing new to show.");
+    }
   });
 
   test("a name is a link, and a title is text", () => {

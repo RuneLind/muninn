@@ -150,7 +150,7 @@ import { EXPLAINER_SANDBOX } from "../../../wiki/explainer-sandbox.ts";
 import { enhanceFactCheck } from "./wiki-factcheck-reader.ts";
 import { enhanceAnswerCards } from "./wiki-answer-cards.ts";
 import { mountAnswerExport, unmountAnswerExport } from "./wiki-answer-export.ts";
-import { barDatesHtml, barOneDateHtml } from "./wiki-bar-dates.ts";
+import { BAR_DATE_CLASS, BAR_DATE_ONE_CLASS, barDatesHtml, barOneDateHtml } from "./wiki-bar-dates.ts";
 import { closeKeySheet, keySheetTemplateHtml, onHeaderKey } from "./wiki-key-sheet.ts";
 import {
   aboutOpenTag,
@@ -296,6 +296,7 @@ import {
   showRetired,
   type RailDeps,
 } from "./wiki-rail-controller.ts";
+import { keepingFocus } from "./wiki-focus-key.ts";
 import { metaChipsHtml, setFolderTypeMap } from "./wiki-meta-chips.ts";
 import { adoptPageMarkIssues, mountPageMarks } from "./wiki-page-marks.ts";
 import {
@@ -382,6 +383,7 @@ import {
   loadSimilar,
   openArticleShare,
   renderConnections,
+  repaintFromFirstListing,
   repaintRelatedBlock,
   retryProvStrip,
   setRelatedOrder,
@@ -905,7 +907,10 @@ let waitsCounted = false;
 // Shows "wiki / folder / page · updated" for the open page and hosts the
 // Explain affordance (a button shown only while a selection exists — see the
 // Select-to-Explain section). Hidden on the start view and on Ask answers.
-function renderBreadcrumb(m: WikiListing, reader?: { language?: QuestionLanguage; idLabels?: IdLabels }): void {
+type BarReader = { language?: QuestionLanguage; idLabels?: IdLabels };
+/** What the bar on screen was drawn with, for {@link paintPageFromFirstList}. */
+let barReader: BarReader | undefined;
+function renderBreadcrumb(m: WikiListing, reader?: BarReader): void {
   // A page render starts over: the previous page's provenance load is not wanted.
   abortProvLoad();
   // Off until this page's payload says its wiki offers it (Discuss P1).
@@ -938,6 +943,13 @@ function renderBreadcrumb(m: WikiListing, reader?: { language?: QuestionLanguage
   // lands, and the PREVIOUS page's are wrong the moment this render runs.
   clearOutgoingTitles();
   if (!el) return;
+  barReader = reader;
+  el.innerHTML = breadcrumbHtml(m, reader);
+  wireBarMore(el);
+  el.style.display = "flex";
+}
+
+function breadcrumbHtml(m: WikiListing, reader?: BarReader): string {
   const crumbs: string[] = [];
   // The wiki crumb is the way BACK to the overview (Hubs / Timeline / Atlas):
   // before it was an anchor the only routes there were browser Back and the
@@ -976,7 +988,7 @@ function renderBreadcrumb(m: WikiListing, reader?: { language?: QuestionLanguage
   // «Mer»'s row.
   const lang = reader?.language ?? DEFAULT_QUESTION_LANGUAGE;
   const now = new Date(recencyNow());
-  el.innerHTML =
+  return (
     '<div class="wiki-bc-trail">' +
     crumbs.join('<span class="wiki-bc-sep">/</span>') +
     "</div>" +
@@ -1008,9 +1020,8 @@ function renderBreadcrumb(m: WikiListing, reader?: { language?: QuestionLanguage
     // ⇪ Felles — publish to the melosys-felles bucket, on an allowlisted wiki only.
     (fellesPublishBin ? fellesBtnHtml(m.relPath, fellesSync?.markFor(m.relPath) ?? null) : "") +
     "</div>" +
-    barMarksHtml(lang, reader?.idLabels) + keySheetTemplateHtml(lang, reader?.idLabels);
-  wireBarMore(el);
-  el.style.display = "flex";
+    barMarksHtml(lang, reader?.idLabels) + keySheetTemplateHtml(lang, reader?.idLabels)
+  );
 }
 function hideBreadcrumb(): void {
   abortProvLoad(); // no page open: its provenance load is not wanted either
@@ -1561,6 +1572,11 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
     .then((r) => r.json())
     .then((data: WikiPageDetail) => {
       if (entry.superseded()) return;
+      // With no page list yet only the answer tells that this page is an explainer.
+      if (hasStartSide() && !pagesLoaded && data.meta?.type === "explainer") {
+        loadExplainer(data.meta, push);
+        return;
+      }
       const view = data.error ? entry.fail() : entry.enter(data.meta.relPath || null);
       // Restore the 3-pane layout on every outcome — an error rendered into
       // #articleWrap has replaced the atlas, so the panes must come back too.
@@ -2296,13 +2312,50 @@ function adoptPagesDataAndFacets(applied: PendingPages): void {
   loadStaleSummary();
 }
 
+/** The first list came under a page opened from the first page's panel: the parts
+ *  of it that read the list. The article's own text is left alone, so the
+ *  reader's place, open folds and half-written answers stay. */
+function paintPageFromFirstList(): void {
+  const m = currentArticle;
+  const bar = document.getElementById("wikiBreadcrumb");
+  const row = document.querySelector("#articleWrap > .wiki-article-head .wiki-meta-row");
+  if (!m || !bar || !row) return; // no page, or one that failed to load
+  const fresh = document.createElement("template");
+  const add = (html: string, put: (el: Element) => void) => {
+    fresh.innerHTML = html;
+    if (fresh.content.firstElementChild) put(fresh.content.firstElementChild);
+  };
+  // The bar: the folder's label, the dates, ⇪ Felles.
+  fresh.innerHTML = breadcrumbHtml(m, barReader);
+  for (const sel of [".wiki-bc-folder", ".wiki-bc-cur"]) {
+    const now = bar.querySelector(sel), next = fresh.content.querySelector(sel);
+    if (now && next && now.textContent !== next.textContent) now.textContent = next.textContent;
+  }
+  const dates = `:is(.${BAR_DATE_CLASS}, .${BAR_DATE_ONE_CLASS})`;
+  bar.querySelectorAll(dates).forEach((el) => el.remove());
+  bar.querySelector(".wiki-bc-trail")?.after(...fresh.content.querySelectorAll(dates));
+  const felles = fresh.content.querySelector(`#${FELLES_BTN_ID}`);
+  if (felles) document.getElementById(SHARE_BTN_ID)?.after(felles);
+  // The head: the type badge when the folder does not say it, the retired line, the project's pages, the graph.
+  fresh.innerHTML = metaChipsHtml(m, {});
+  if (metaChipsHtml(m) !== metaChipsHtml(m, {})) {
+    for (let n = fresh.content.childElementCount; n > 0; n--) row.firstElementChild!.remove();
+    row.insertAdjacentHTML("afterbegin", metaChipsHtml(m));
+  }
+  placeRetiredBanner(m);
+  add(projectHubChipHtml(m), (chip) => row.insertBefore(chip, row.querySelector(`:scope > .${FLAG_HOME_CLASS}`)));
+  if (hasTracker()) add(graphToggleHtml(displayState().graph), (toggle) => row.append(toggle));
+  repaintHeadCard();
+  repaintFromFirstListing();
+}
+
 /** The boot-success render: facets, the coverage footer, and the one-time
  *  navigation from `location.search`. Runs on the FIRST successful adopt, which
  *  is normally the boot response — but if boot failed (error pane painted, no
  *  facets, no list) the next successful refetch must run this path too, or the
  *  list heals beside a permanent error message. */
 function bootRender(applied: PendingPages): void {
-  setPagesData(applied.data, true);
+  keepingFocus(() => setPagesData(applied.data, true)); // it may redraw Related work
   markApplied(pagesRefresh, applied);
   renderPageFacets(true);
   loadCoverageFooter();
@@ -2312,6 +2365,7 @@ function bootRender(applied: PendingPages): void {
   // re-reading `location.search` there would fight what is on screen, so just
   // paint the rows the failed boot never painted.
   if (currentViewState() !== "start") {
+    if (hasStartSide()) keepingFocus(paintPageFromFirstList);
     renderList();
     return;
   }

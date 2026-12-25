@@ -35,9 +35,13 @@ const CALLOUT = new RegExp(String.raw`^${CALLOUT_MARK_SOURCE}(?!\([^)]+\))[+-]?[
 /** The blocks inside a component that the reader draws. */
 function drawnBlocks({ name, children }: ComponentBlock): readonly Block[] {
   if (name === "Diagram" || name === "Embed") return [];
-  // Drawn from its steps or its code alone, when it has them.
+  // Drawn from its steps, its code or its tabs alone, when it has them.
   if (name === "Checklist" && parseChecklist(children).length) return [];
   if (name === "Diff" && firstCodeBlock(children)) return [];
+  if (name === "CodeTabs") {
+    const tabs = children.filter((b) => b.type === "component" && b.name === "Tab");
+    if (tabs.length) return tabs;
+  }
   return children;
 }
 
