@@ -379,13 +379,14 @@ test.describe("somebody in the group fag", () => {
   /** A session worked on Rugbrød, the day before its «updated»: on the list's row and in the page's own answer. */
   const workedMs = Date.parse(`${day(2)}T12:00:00`);
   /** The list as a wiki with a tracker, labels, projects, a session ledger and a shared copy has it. */
-  const richList = async (page: Page, held: Promise<void>, lang?: "en", over: Record<string, unknown> = {}) => {
+  const richList = async (page: Page, held: Promise<void>, lang?: "en", over: Record<string, unknown> = {}, datesOf: (relPath: string) => Record<string, unknown> = () => ({})) => {
     await page.route("**/api/wiki/pages?*", async (route) => {
       await held;
       const res = await route.fetch();
       const body = (await res.json()) as Record<string, unknown> & { pages: Record<string, unknown>[] };
       Object.assign(body.pages.find((p) => p.relPath === "concepts/Rugbrød.md")!, { workedMs });
       Object.assign(body.pages.find((p) => p.relPath === "bok/Plan.md")!, { project: "plan" });
+      for (const p of body.pages) Object.assign(p, datesOf(p.relPath as string));
       // Known to the list alone, and its reason to the page's own answer alone.
       Object.assign(body.pages.find((p) => p.relPath === "concepts/Bakekurs.html")!, { culled: true });
       Object.assign(body, {
@@ -411,6 +412,7 @@ test.describe("somebody in the group fag", () => {
       if (!body.meta) return route.fulfill({ response: res, json: body });
       if (lang) Object.assign(body.reader ?? {}, { language: lang });
       if (body.meta.relPath === "bok/Plan.md") body.meta.project = "plan";
+      Object.assign(body.meta, datesOf(body.meta.relPath as string));
       if (body.meta.relPath === "concepts/Rugbrød.md") body.meta.workedMs = workedMs;
       // An issue the page's area works on, whose key is also the name of a page.
       if (body.meta.relPath === "concepts/Rugbrød.md") Object.assign(body, { areas: { workWiki: "verkstedet", efforts: [], issues: [{ key: "SURDEIG", summary: "Mer deig", status: "Åpen" }], jiraBrowseUrl: null } });
@@ -476,9 +478,9 @@ test.describe("somebody in the group fag", () => {
 
   // The table: whatever is opened, and whenever the list comes, what stands is what a list on time gives.
   type When = "on time" | "late" | "between the click and the answer" | "after a failed try";
-  interface Case { address?: string; click?: string; width?: number; lang?: "en"; act?: (page: Page) => Promise<void>; from?: string }
+  interface Case { address?: string; click?: string; width?: number; lang?: "en"; act?: (page: Page) => Promise<void>; from?: string; datesOf?: (relPath: string) => Record<string, unknown> }
   /** One reader in a browser of their own: what stands when the list has come, and again when it has been read once more. */
-  const standsAfter = async (browser: Browser, when: When, { address, click, width = 1280, lang, act, from = "" }: Case) => {
+  const standsAfter = async (browser: Browser, when: When, { address, click, width = 1280, lang, act, from = "", datesOf }: Case) => {
     const context = await browser.newContext({ viewport: { width, height: 900 } });
     try {
       const page = await context.newPage();
@@ -516,7 +518,7 @@ test.describe("somebody in the group fag", () => {
       let sendList!: () => void, sendPage!: () => void;
       const list = new Promise<void>((r) => (sendList = r));
       const answer = new Promise<void>((r) => (sendPage = r));
-      await richList(page, list, lang);
+      await richList(page, list, lang, {}, datesOf);
       if (when === "after a failed try") await page.route("**/api/wiki/pages?*", (route) => route.fulfill({ status: 500, json: { error: "no" } }), { times: 1 });
       if (when === "between the click and the answer") await page.route("**/api/wiki/page?*", async (route) => (await answer, route.fallback()));
       if (lang) await page.route((url) => url.pathname === "/wiki", async (route) => {
@@ -615,6 +617,48 @@ test.describe("somebody in the group fag", () => {
       expect(address).toContain(narrowed);
     });
   }
+
+  /** A page changed on the day a session last worked on it, so its head leaves «upd» out, once the list says so. */
+  const datedPage = (relPath: string, workedDay: string) => (rel: string) =>
+    rel === relPath ? { created: "2025-03-01", updated: day(2), workedMs: Date.parse(`${workedDay}T12:00:00`) } : {};
+  /** What stands in a page's meta row, in its order. */
+  const metaRow = (page: Page) => page.locator(".wiki-meta-row > *").evaluateAll((els) => els.filter((el) => el.textContent).map((el) => `${el.className}: ${(el as HTMLElement).innerText}`));
+
+  for (const [click, before, after] of [
+    ["bok/Del 2.md", "ovn", 'id="wikiGraphToggle"'],
+    ["bok/Plan.md", "ovn", 'class="wiki-project-hub"'],
+    ["concepts/Bakekurs.html", 'class="wiki-badge', 'id="wikiGraphToggle"'],
+  ] as const) {
+    test(`the table: ${click}, worked on the day it was changed: the dates in its head stand where they do on time`, async ({ browser }) => {
+      const onTime = await sameAsOnTime(browser, ["late"], { click, datesOf: datedPage(click, day(2)) });
+      const row = onTime.slice(onTime.indexOf('class="wiki-meta-row"'));
+      const at = [before, "data-head-dropped", after].map((part) => row.indexOf(part));
+      expect(at).toEqual([...at].sort((a, b) => a - b));
+      expect(at).not.toContain(-1);
+    });
+  }
+
+  test("the page list after a late one is the first to know the sessions: the dates change in their place", async ({ page }) => {
+    const over: Record<string, unknown> = { workedCoverage: { matched: 0, total: 5, returned: 0, asOfMs: Date.now() } };
+    let send!: () => void;
+    await richList(page, new Promise<void>((r) => (send = r)), undefined, over, datedPage("bok/Plan.md", day(2)));
+    await page.goto(first(PORT));
+    await expect(page.locator("#wikiStartSide")).toContainText("9 merknader");
+    await openRel(page, "bok/Plan.md");
+    send();
+    await expect(page.locator(".wiki-project-hub")).toHaveCount(1);
+    const before = await metaRow(page);
+    expect(before.slice(1).map((part) => part.replace(/^([\w-]+).*?: /, "$1: "))).toEqual([`wiki-dates: 2025-03-01 · upd ${day(2)}`, "wiki-project-hub: 3 pages about plan", "wiki-graph-toggle: ◇ Graph"]);
+    // It waits until the reader goes on; the page they leave stands while the next one is on its way.
+    delete over.workedCoverage;
+    const second = page.waitForResponse((r) => r.url().includes("/api/wiki/pages?"));
+    await comeBack(page);
+    await (await second).finished();
+    await page.route("**/api/wiki/page?*relPath=bok%2FDel%201.md*", () => new Promise<void>(() => {}));
+    await page.locator("#wikiList [data-relpath='bok/Del 1.md']").first().click();
+    await expect(page.locator(".wiki-dates [data-head-dropped]")).toHaveCount(1);
+    expect(await metaRow(page)).toEqual(before.map((part) => part.replace(` · upd ${day(2)}`, "")));
+  });
 
   test("the table: a page that is gone, opened from a page, leaves that page's bar as the list has it", async ({ browser }) => {
     const act = async (page: Page) => {

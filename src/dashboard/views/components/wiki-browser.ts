@@ -2249,7 +2249,8 @@ function setPagesData(data: WikiPagesResponse, boot = false): void {
   // After the weights (it reads `workedGate`) and after `scannedAtMs` (so
   // `recencyNow()` is anchored).
   workedGate = workedGateFor(data.pages, activityWeights, recencyNow(), data.workedCoverage?.asOfMs);
-  if (currentArticle) repaintHeadDates(document.getElementById("articleWrap"), currentArticle, headerDatesOf(currentArticle).worked);
+  // A head that is drawn again whole below gets its dates there, in their place.
+  if (currentArticle && !redrawHead) repaintHeadDates(document.getElementById("articleWrap"), currentArticle, headerDatesOf(currentArticle).worked);
   // Shape-checked thread by thread in `openThreadCards` (`usableThreads`).
   workFacts = data.work && typeof data.work === "object" && Array.isArray(data.work.threads) ? data.work : null;
   // An areas map is no work map to the card, rail or effort page (`workSurfaceRunAt`),

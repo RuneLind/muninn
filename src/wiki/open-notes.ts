@@ -10,9 +10,9 @@ import { firstCodeBlock, isTaskList, parseBlocks, parseChecklist, type Block, ty
 import { withoutSentinelDelimiters } from "../format/markdown-core.ts";
 import { checkPageFileRef } from "../format/query-block.ts";
 import { labelGridItems } from "../format/reader-shapes.ts";
-import { itemQuoteParts, readerCellText, SHAPE_TRANSPARENT } from "../web/web-format.ts";
+import { gridLabelText, itemQuoteParts, laneBlocks, laneCardIds, readerCellText, SHAPE_TRANSPARENT } from "../web/web-format.ts";
 import { displayTitleOf } from "./core/wiki-filter.ts";
-import { wikiLinksAsText } from "./decision-text.ts";
+import { WIKILINK_WITH_LABEL_RE, wikiLinksAsText } from "./decision-text.ts";
 import { flattenBlockLine } from "./find-everywhere.ts";
 import { splitFrontmatter } from "./page-text.ts";
 import { CALLOUT_MARK_SOURCE } from "./render.ts";
@@ -37,9 +37,25 @@ const CALLOUT = new RegExp(String.raw`^${CALLOUT_MARK_SOURCE}(?!\([^)]+\))[+-]?[
 
 const isList = (b: Block | ListChild): b is ListBlock => b.type === "ul" || b.type === "ol";
 
+/** A page as the reader reads it: each `[[link]]` a sign, so its text is no markdown and no card's id. */
+interface ReadPage {
+  blocks: Block[];
+  /** The links as they are written, and as they show. */
+  links: string[];
+  linkTexts: string[];
+  /** The cards each waiting lane holds. */
+  laneCards: ReadonlyMap<readonly Block[], readonly string[]>;
+}
+function readPage(raw: string): ReadPage {
+  const links: string[] = [];
+  const body = splitFrontmatter(withoutSentinelDelimiters(raw)).body.replace(WIKILINK_WITH_LABEL_RE, (link) => `\x00WIKIPAGELINK${links.push(link) - 1}\x00`);
+  const blocks = parseBlocks(body);
+  return { blocks, links, linkTexts: links.map(wikiLinksAsText), laneCards: laneCardIds(blocks) };
+}
+
 /** The blocks inside a component that the reader draws, without the list items
  *  that the component draws itself, where a quote is text. */
-function drawnBlocks({ name, attrs, children }: ComponentBlock): readonly Block[] {
+function drawnBlocks({ name, attrs, children }: ComponentBlock, page: ReadPage): readonly Block[] {
   if (name === "Diagram" || name === "Embed") return [];
   // Drawn from its steps, its code or its tabs alone, when it has them.
   if (name === "Checklist" && parseChecklist(children).length) return [];
@@ -54,7 +70,7 @@ function drawnBlocks({ name, attrs, children }: ComponentBlock): readonly Block[
     return children.filter((b) => b !== tree);
   }
   if (name === "NextMoves") {
-    return children.map((b) => (b.type === "component" && b.name === "Lane" ? { ...b, children: b.children.filter((c) => !isList(c) || !isTaskList(c)) } : b));
+    return children.map((b) => (b.type === "component" && b.name === "Lane" ? { ...b, children: laneBlocks(b.children, page.laneCards.get(b.children) ?? []).filter((c) => !isList(c) || !isTaskList(c)) } : b));
   }
   // Their own items, with ordinary lists under them.
   const ownItems = name === "Timeline" || name === "DecisionLog" || name === "PageChain" || name === "StatusRows";
@@ -74,29 +90,28 @@ function* calloutOf(lines: readonly string[]): Generator<Callout> {
   if (opens) yield { heading: opens[2]!, body: lines.slice(1) };
 }
 
-/** The `> [!type]` callouts the reader draws, in the page's order; two rare ones in
- *  lists are missed (`src/dashboard/reference/notes.md`). `shapes`: a list here
+/** The `> [!type]` callouts the reader draws, in the page's order. `shapes`: a list here
  *  can be drawn as a label grid (`readerShapesOn`). */
-function* calloutsIn(blocks: readonly Block[], shapes = true): Generator<Callout> {
+function* calloutsIn(page: ReadPage, blocks: readonly Block[] = page.blocks, shapes = true): Generator<Callout> {
   for (const block of blocks) {
-    if (block.type === "component") yield* calloutsIn(drawnBlocks(block), shapes && SHAPE_TRANSPARENT.has(block.name));
+    if (block.type === "component") yield* calloutsIn(page, drawnBlocks(block, page), shapes && SHAPE_TRANSPARENT.has(block.name));
     else if (block.type === "blockquote") yield* calloutOf(block.lines);
-    else if (isList(block)) yield* calloutsInList(block, shapes, true);
+    else if (isList(block)) yield* calloutsInList(page, block, shapes, true);
   }
 }
 
 /** Those in a list: each item's text, then what is under it. */
-function* calloutsInList(list: ListBlock, shapes: boolean, top: boolean): Generator<Callout> {
+function* calloutsInList(page: ReadPage, list: ListBlock, shapes: boolean, top: boolean): Generator<Callout> {
   const marked = list.items.some((item) => item.includes("[!"));
   const texts = top && marked ? list.items.map((item) => trailingCheck(item)?.[0] ?? item) : list.items;
   // A label grid prints its items' own text as text.
   const grid =
     marked && top && shapes && list.type === "ul" &&
-    labelGridItems(texts, (k) => (list.nested?.[k] ?? []).some(isList), (label) => readerCellText(wikiLinksAsText(label))) !== null;
+    labelGridItems(texts, (k) => (list.nested?.[k] ?? []).some(isList), (label) => gridLabelText(label, page.linkTexts)) !== null;
   for (const [k, text] of texts.entries()) {
     if (marked && !grid) yield* calloutsInItem(text, true);
     for (const under of list.nested?.[k] ?? []) {
-      if (isList(under)) yield* calloutsInList(under, shapes, false);
+      if (isList(under)) yield* calloutsInList(page, under, shapes, false);
       else if (under.type === "paragraph") yield* calloutsInItem(under.text, false);
     }
   }
@@ -169,9 +184,11 @@ export function openNoteTopics(raw: string, text: string): string[] {
   const words = wordsLookedFor(text);
   const topics: string[] = [];
   if (!raw.includes("[!")) return topics;
-  for (const { heading, body } of calloutsIn(parseBlocks(splitFrontmatter(withoutSentinelDelimiters(raw)).body))) {
-    const head = shownText(heading);
-    const lines = bodyText(body);
+  const page = readPage(raw);
+  const asWritten = (md: string) => md.replace(/\x00WIKIPAGELINK(\d+)\x00/g, (_sign, i: string) => page.links[Number(i)]!);
+  for (const { heading, body } of calloutsIn(page)) {
+    const head = shownText(asWritten(heading));
+    const lines = bodyText(body.map(asWritten));
     if (`${head} ${lines}`.search(words) === -1) continue;
     topics.push(topicOf(head, lines, words, text));
   }
