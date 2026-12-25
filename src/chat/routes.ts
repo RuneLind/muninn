@@ -797,8 +797,8 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
   /** Whom the chat page opens as where nobody logs in: `loadUsersForBot` (views/page.ts), with this browser's choice. */
   async function chatPageUser(botName: string, choice: string | undefined): Promise<{ id: string; name: string } | null> {
     const users = await getUsersSummary(botName);
-    const preferred = choice || (await getBotDefaultUser(botName));
-    const user = users.find((u) => u.userId === preferred) ?? users[0];
+    const listed = (id: string | null | undefined) => users.find((u) => u.userId === id);
+    const user = listed(choice) ?? listed(await getBotDefaultUser(botName)) ?? users[0];
     return user ? { id: user.userId, name: user.username || user.userId } : null;
   }
 
