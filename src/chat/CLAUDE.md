@@ -26,8 +26,8 @@
 
 - `ChatState` class: conversations keyed by UUID, Map-based pub/sub to WebSocket subscribers.
 - A status belongs to a turn of a thread. A turn's id is its question's message id, on every event of the turn (`turnId`), its answer included, and `threadStatus` holds thread → running turn → status. Two turns can run in one thread: the first to end takes only its own text, tools and status. A wiki turn sets no status; its read's `wikiPage.turnRunning` says it.
-- A message's id is its row's id, live and on a read (`appendBotMessage`'s `messageId`, `processMessage`'s `userMessageId`). A new publisher of a stored message passes the row's id, or the page draws it twice; one in a thread that stores nothing sets `unstored`, or the page takes it for deleted when a read lacks it. A turn whose question was not stored says so when it ends (`questionUnstored`). After its end a turn publishes nothing: `processor.ts` wraps its callbacks in `untilOver`, and the wiki mirror drops text and tool lines that come after `answer`.
-- `ChatEvent` union type: `message`, `status`, `conversation_created`, `text_delta`, `stream_clear`, `intent`, `tool_status`, `tool_end`, `usage_progress`, `response_meta`, `mcp_status`, `dev_run`, `dev_run_event`, `notice` (a line about what a turn stored; `chat-notice-ui.ts` draws it below the message it names and puts it back after every thread read).
+- A message's id is its row's id, live and on a read (`appendBotMessage`'s `messageId`, `processMessage`'s `userMessageId`). A new publisher of a stored message passes the row's id, or the page draws it twice; one in a thread that stores nothing sets `unstored`, or the page takes it for deleted when a read lacks it. A turn whose question was not stored says so when it ends (`questionUnstored`). After its end a turn publishes nothing but `source_check`, which is about a stored answer and names it by `messageId`: `processor.ts` wraps the other callbacks in `untilOver`, and the wiki mirror drops text and tool lines that come after `answer`.
+- `ChatEvent` union type: `message`, `status`, `conversation_created`, `text_delta`, `stream_clear`, `intent`, `tool_status`, `tool_end`, `usage_progress`, `response_meta`, `mcp_status`, `dev_run`, `dev_run_event`, `source_check`, `notice` (a line about what a turn stored; `chat-notice-ui.ts` draws it below the message it names and puts it back after every thread read).
 - A turn's text since its last tool call (a wiki turn's: all of it since it began, no tool call empties it) is kept beside its status (`turnText`: thread → turn → text): added to by `text_delta`, gone with a `stream_clear`, the turn's answer, its empty status and its thread's delete. A turn that sends text must end in one of those. The snapshot carries it, so a page that opens or connects in the middle has it whole.
 - Ephemeral events (`intent`, `tool_status`, `tool_end`, `usage_progress`) are broadcast-only — no state mutation. A page that opens later shows neither the tool lines nor the texts from before a tool call.
 - The singleton registers itself with `src/db/chat-text-holders.ts`: a thread delete drops the thread's messages (`forgetThread`), and `addMessage` then refuses any that arrive later for it (a turn still running) and sends an open tab a `transient_error` instead; give every message its `threadId`, or it is not covered. The chat-text retention sweep drops old ones (`forgetBefore`)
@@ -59,6 +59,10 @@ Fenced code blocks are syntax-highlighted server-side (`src/format/highlight.ts`
 
 A bot's answer becomes HTML in ONE function, `formatAnswerHtml()` (`src/web/answer-html.ts`: `formatWebHtml` with the model's formula code as plain text and no line break beside a heading). The live answer (`formatForPlatform`; `wiki-mirror.ts` on a wiki page's thread), the thread read (`routes.ts`), the first load (`state.ts`) and the streaming bubble (`streaming-ui.ts`) all call it, and `answer-text-parity-db.test.ts` holds them to the same HTML. The streaming bubble passes `{ writing: true }`: a formula in code that is not closed yet stays as written there. Peer messages, the welcome text and the cards (Jira, research) are not the bot's answer: they call `formatWebHtml()` and show a formula as written. Peer messages and the welcome text pass `{ tightHeadings: true }`, so a heading has no line break beside it; the cards pass nothing. The browser imports the SAME functions via `views/components/web-format-browser.ts`, which is bundled by `Bun.build()` (see `web-format-client.ts`) and injected into the page's inline `<script>` as a self-contained IIFE that attaches `formatWebHtml`, `formatAnswerHtml`, `renderSlackMrkdwn`, and `sanitizeHtml` to `globalThis`. There is no manual port to keep in sync.
 
+### The numbers behind an answer's claims
+
+For a bot with `answerSources` (`src/bots/CLAUDE.md`) an answer in a `web` conversation is checked against the wiki after it is shown, and its claims get numbers. A new `processMessage` call for a web conversation hands over `chatState.sourceCheckHook(…)`, or its answer is never checked. How the marks come to the page and what each line under an answer means: `reference/notes.md`.
+
 ## ConversationType
 
 Five types: `telegram_dm`, `slack_dm`, `slack_channel`, `slack_assistant`, `web`. Mapped to DB platform strings via `conversationTypeToPlatform()`.
@@ -74,6 +78,12 @@ Five types: `telegram_dm`, `slack_dm`, `slack_channel`, `slack_assistant`, `web`
 | `turn-over-cli-db.test.ts` | Integration | A turn's events name it, and a `claude` that ignores the stop adds none after its end |
 | `chat-config.test.ts` | Unit | User loading, config file migration |
 | `pending-messages.test.ts` | Unit | Set/consume/expire pending messages |
+| `source-checks-db.test.ts` | Integration | The check of an answer from the turn to the marks on the page, with a real tool server and a stand-in model (`src/test/checked-chat.ts`), and what goes into it |
+| `source-check-page-db.test.ts` | Integration | As above: what the open page draws after reloads, lost connections, late reads and a restart |
+| `source-check-left-out-db.test.ts` | Integration | As above: an answer that is not checked, and the texts for it |
+| `source-check-turns-db.test.ts` | Integration | As above: turns that no person asked for, and a bot without the setting |
+| `source-check-queue-db.test.ts` | Integration | As above: a full queue, deleted answers, a database that fails, a shutdown |
+| `source-check-end-db.test.ts`, `source-check-end-elsewhere-db.test.ts` | Integration | How the line of a running check ends when nobody told the page (`src/test/unheard-check.ts`) |
 | `answer-text-parity-db.test.ts` | Integration | Twenty invented answers through the places that make an answer's HTML, on a wiki page's thread too |
 | `integration.test.ts` | Integration | Full round-trip with real Claude (slow, requires API key) |
 
@@ -177,3 +187,9 @@ A wiki page's Discuss thread (`threads.kind = 'wiki'`) shows in /chat under its 
 2. **Status clearing**: Status is cleared in `processor.ts` finally block (not in the say callback) to avoid flickering during multi-chunk responses.
 3. **Thread connector resolution**: Thread's connector overrides bot config — always check the full resolution chain when debugging unexpected model usage.
 4. **Pending messages**: One-time consumption with 5min TTL — if the chat page doesn't poll in time, the message is lost.
+
+## Index
+
+The headings of `reference/notes.md`. `[trap]` marks a section that records a failure or hazard; an unmarked section can still hold a rule, so search before you edit.
+
+- The numbers behind an answer's claims [trap]

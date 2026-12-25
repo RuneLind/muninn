@@ -50,7 +50,7 @@
 
 import { copyText } from "./copy-path.ts";
 import { makeSseFrameParser } from "./client-runtime.ts";
-import { wikiDiscussRefused } from "./wiki-readonly-client.ts";
+import { wikiDiscussRefused, wikiDiscussRefusedMessage } from "./wiki-readonly-client.ts";
 import { readActiveWikiName, readFindSelfWiki } from "./wiki-param.ts";
 import {
   applyDiscussFrame,
@@ -287,7 +287,7 @@ export interface AskPlace {
  *  still running), else null. */
 export function askInDiscuss(question: string, passage: DiscussPassage | null, place: AskPlace = { range: null, held: null }): string | null {
   if (!enabled) return "This wiki has no wiki agent here.";
-  if (discussSendBlocked()) return "This wiki is read-only: nothing on it is sent to a model.";
+  if (discussSendBlocked()) return wikiDiscussRefusedMessage();
   if (!passage && !discussPageOn()) return NO_PAGE_CARD;
   // A turn or an Apply running: refused before any card opens or is replaced.
   const d = ensureHere();
@@ -327,7 +327,7 @@ export interface InlineTurnOpts {
  */
 export function startInlineTurn(question: string, passage: DiscussPassage | null, mode: "explore" | "edit", card: InlineTurnOpts = {}): { key: string } | { refused: string; busy?: true; busyWhy?: string } {
   if (!enabled) return { refused: "This wiki has no wiki agent here." };
-  if (discussSendBlocked()) return { refused: "This wiki is read-only: nothing on it is sent to a model." };
+  if (discussSendBlocked()) return { refused: wikiDiscussRefusedMessage() };
   const d = ensureHere();
   const held = d ? heldOff(d) : null;
   if (held) return held;

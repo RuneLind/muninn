@@ -137,6 +137,7 @@ import { cullLabels, cullToggleText, railPool, RETIRED_TOGGLE_KEY, retiredReveal
 import { drawnWorkMap, effortHrefFor, getRailMapFailedAt, getWorkMapCache, railEarlierNow, railEffortsIndex, railPreviewNow } from "./wiki-work-map-cache.ts";
 import { areasRailSectionHtml, areasToggleWords, areasWikiOn, repaintArea } from "./wiki-areas-controller.ts";
 import { quizRailLinkSectionHtml } from "./wiki-quiz-controller.ts";
+import { hasStartSide } from "./wiki-start-side.ts";
 import { getCurrentName, getRevealOnRender, getWorkMapRunAt, getWorkMapSlim, setRevealOnRender, type WorkFacts } from "./wiki-shell-state.ts";
 
 /** What the rail reads and calls on the shell, read live through a function so a
@@ -898,6 +899,8 @@ let restoringRailFocus = false;
  *  threads) can land while a rail control holds focus. A handler that focuses
  *  something after its own render still wins. */
 export function renderList(cause: "storage" | "local" = "local"): void {
+  // The first page's panel opens pages before the list has come: no «0 / 0» for a list nobody has.
+  if (hasStartSide() && !deps.pagesRefresh.bootRendered) return;
   deps.resetStaleRailPainted();
   paintEffortsToggle();
   const mode = deps.sortMode();

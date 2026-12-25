@@ -60,7 +60,7 @@ const { getActiveGoals } = await import("../db/goals.ts");
 const { createMessageHandler } = await import("../bot/handler.ts");
 const { processChatMessage } = await import("../chat/processor.ts");
 const { chatState } = await import("../chat/state.ts");
-const { createThread } = await import("../db/threads.ts");
+const { createThread, getActiveThreadId } = await import("../db/threads.ts");
 const { saveMessage } = await import("../db/messages.ts");
 const { createSlackMessageHandler } = await import("../slack/handler.ts");
 const { handleDirectMessage } = await import("../slack/handlers/direct-message.ts");
@@ -110,6 +110,7 @@ async function turn(platform: Platform, text = "remind me every day to water the
     botConfig: { name: "testbot", dir: "/tmp/testbot", persona: "p", slackAllowedUserIds: [] } as any,
     config: { claudeModel: "stub", claudeTimeoutMs: 1000 } as any,
     say: async (m) => { await onSay?.(m); said.push(m); },
+    threadId: await getActiveThreadId("u-turn", "testbot"),
     ...over,
   });
   onReturn?.();
@@ -287,6 +288,9 @@ describe("what was said before a short message", () => {
     details = { ...DAILY, sets: "I will send it every day at 7" };
     expect((await turn("telegram", "yes")).rows).toHaveLength(1);
     expect(before()).toStartWith("(not known");
+    // Without a thread the history is of all of them, so what stands last in it need not be from this one.
+    await turn("telegram", "yes", undefined, undefined, { threadId: undefined });
+    expect(before(1)).toStartWith("(not known");
     expect(prompts.talk).toEqual([]);
   });
 

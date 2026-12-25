@@ -687,6 +687,10 @@ function calloutTone(type: string): "info" | "warn" | "good" | "bad" {
   }
 }
 
+/** What a blockquote's first line opens with when it is drawn as a callout. */
+export const CALLOUT_MARK_SOURCE = String.raw`\[!([a-zA-Z]+)\]`;
+const CALLOUT_QUOTE_RE = new RegExp(String.raw`<blockquote>${CALLOUT_MARK_SOURCE}\s*([\s\S]*?)</blockquote>`, "g");
+
 /**
  * Upgrades Obsidian-style callout blockquotes (`> [!warning] Title` + body
  * lines) in already-rendered HTML to the same `.callout` markup the mdx
@@ -700,7 +704,7 @@ function calloutTone(type: string): "info" | "warn" | "good" | "bad" {
  */
 function upgradeObsidianCallouts(html: string): string {
   return html.replace(
-    /<blockquote>\[!([a-zA-Z]+)\]\s*([\s\S]*?)<\/blockquote>/g,
+    CALLOUT_QUOTE_RE,
     (_m, type: string, rest: string) => {
       const tone = calloutTone(type);
       const brIdx = rest.indexOf("<br>");

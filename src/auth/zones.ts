@@ -197,6 +197,8 @@ export const WIKI_READ_SLICE_PATHS: readonly string[] = [
   "/api/wiki/quiz",
   // P8: the quiz overview; the handler refuses a viewer in no answer group.
   "/api/wiki/quiz/overview",
+  // The notes that wait for the group `fag`; the handler refuses everybody else.
+  "/api/wiki/open-notes",
 ];
 
 /**
@@ -255,6 +257,8 @@ export const AUDITED_COLLECTION_PATHS: readonly string[] = [
   "/api/memories/by-user",
   "/api/threads",
   "/api/users",
+  // The red marks quote answers; opening one goes through its owner's guard.
+  "/api/answer-checks",
 ];
 
 /** `:name` matches one non-empty segment; everything else is compared verbatim. */

@@ -20,6 +20,7 @@ import { threadManagerScript } from "./components/thread-manager.ts";
 import { wikiThreadBarScript } from "./components/wiki-thread-bar.ts";
 import { knowledgeLinksScript } from "./components/knowledge-links.ts";
 import { authedFetchScript, EXPIRED_BANNER_ID } from "./components/authed-fetch.ts";
+import { sourceChecksScript, sourceCheckStyles, sourceCheckTextScript } from "./components/source-checks.ts";
 import { threadReadMergeScript } from "./components/thread-read-merge.ts";
 import { resolveServingProfile } from "../../config.ts";
 import type { AuthRole } from "../../auth/role.ts";
@@ -52,6 +53,7 @@ export async function renderChatPage(opts?: { role?: AuthRole | null; authProvid
     ${requestProgressStyles()}
     ${botSelectorStyles()}
     ${chatStyles()}
+    ${sourceCheckStyles()}
     ${docPanelStyles("docSlideIn")}
   </style>
 </head>
@@ -171,6 +173,7 @@ export async function renderChatPage(opts?: { role?: AuthRole | null; authProvid
     ${jiraEntryBundle}
     ${jiraCardBundle}
     ${CHAT_SSE_SCRIPT}
+    ${sourceCheckTextScript()}
     ${CHAT_SCRIPT}
   </script>
 </body>
@@ -777,6 +780,9 @@ const CHAT_SCRIPT = `
   // index the backoff array itself while the tested helper sat unused.
   ${wsRetryScript()}
 
+  // ── The check of an answer against the wiki (from source-checks.ts) ──
+  ${sourceChecksScript()}
+
   // ── A thread read merged with its live messages ──
   ${threadReadMergeScript()}
 
@@ -1076,6 +1082,12 @@ const CHAT_SCRIPT = `
       // Final meta wins — drop the live snapshot so the next turn starts fresh
       delete liveSnapshot[event.turnId || ''];
       showResponseMeta(event);
+      return;
+    }
+
+    if (event.type === 'source_check') {
+      // Kept also for a thread that is not open, or whose read is on its way.
+      keepPlace(function() { noteSourceCheck(event.messageId, event); }, true);
       return;
     }
 
@@ -1641,7 +1653,12 @@ const CHAT_SCRIPT = `
         if (!node) return;
         stampModel(node, r.model);
         if (convType === 'web') attachFeedbackControls(node, r.id);
+        // Without a state the server could not read it: what the page knows stands.
+        if (r.sourceCheck) noteSourceCheck(r.id, r.sourceCheck, sentSeq);
+        else drawSourceCheck(r.id);
       });
+      // A live answer that the read was sent too early to hold.
+      lives.forEach(function(l) { drawSourceCheck(l.id); });
       // Cross-platform banner for non-web conversations
       if (convType !== 'web' && !chatMessages.querySelector('.cross-platform-banner')) {
         var banner = document.createElement('div');
@@ -2037,8 +2054,10 @@ const CHAT_SCRIPT = `
 
   // Changes the message list under a reader who did not ask for it: one at the
   // end follows it, one who has scrolled up keeps the line they are on.
-  function keepPlace(change) {
+  // \`calm\`: a change that adds no height does not take the reader the last bit down.
+  function keepPlace(change, calm) {
     var was = chatMessages.scrollTop;
+    var height = chatMessages.scrollHeight;
     var atEnd = listAtEnd();
     // The progress card lies over the top of the list, and the last 16px of a message are its padding.
     var top = Math.max(chatMessages.getBoundingClientRect().top, document.getElementById('requestProgress').getBoundingClientRect().bottom) + 16;
@@ -2047,7 +2066,7 @@ const CHAT_SCRIPT = `
       .map(function(n) { return { node: n, at: n.getBoundingClientRect().top }; });
     change();
     var line = seen.find(function(s) { return s.node.isConnected; });
-    if (atEnd) scrollToBottom();
+    if (atEnd && !(calm && chatMessages.scrollHeight === height)) scrollToBottom();
     else if (line) chatMessages.scrollTop += line.node.getBoundingClientRect().top - line.at;
     else chatMessages.scrollTop = was;
   }

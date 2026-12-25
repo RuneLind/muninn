@@ -50,18 +50,21 @@ const READ_ONLY_GETS: ReadonlyMap<string, string> = new Map([
   ["/api/wiki/quiz/export", "reads the stored verdicts and the bank: no write, outbound call, spawn or model spend"],
   // P8: the overview reads the same rows as the export, for the answer groups.
   ["/api/wiki/quiz/overview", "reads the stored verdicts, the bank and the pages it quotes: no write, outbound call, spawn or model spend"],
+  // The first page's side panel: the changed pages, read from disk for the group `fag`.
+  ["/api/wiki/open-notes", "reads the wiki's changed pages from disk: no write, outbound call, spawn or model spend"],
   ...[
     "/", "/docs", "/traces", "/memsearch", "/logs", "/search", "/search/document/:collection/*",
     "/research", "/mcp-debug", "/serena", "/summaries", "/summaries/prompts", "/summaries/discover", "/youtube",
     "/x-articles", "/tiktok", "/vimeo", "/graph", "/wiki", "/wiki/issues", "/wiki/gardener",
     "/benchmark", "/benchmark/retrieval", "/benchmark/run-live/:traceId", "/benchmark/runs/:id",
-    "/models", "/indexing", "/agents", "/plans", "/jira", "/chat",
+    "/models", "/indexing", "/agents", "/plans", "/jira", "/chat", "/answer-checks",
   ].map((p) => [p, PAGE] as const),
   ...[
     "/api/live", "/api/ready", "/favicon.svg", "/favicon.ico", "/theme-lab.js", "/wiki/assets/:file", "/api/dashboard-build-hash",
     "/api/attention", "/api/openapi.json", "/api/bots", "/api/bots/config", "/api/stats",
     "/api/memories", "/api/memories/by-user", "/api/memories/user/:userId", "/api/goals",
     "/api/goals/:userId", "/api/tasks", "/api/scheduled-tasks/:userId", "/api/threads",
+    "/api/answer-checks", "/api/answer-checks/:messageId",
     "/api/users", "/api/users/:userId/overview", "/api/user-settings/:userId",
     "/api/messages/:userId", "/api/slack-analytics", "/api/watchers", "/api/activity",
     "/api/activity/job/:id", "/api/connectors", "/api/traces", "/api/traces/:traceId",

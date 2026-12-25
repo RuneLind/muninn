@@ -1,6 +1,6 @@
 # Answer sources
 
-Finds, for each claim in a chat answer, the place on a wiki page that says it, and marks how much of the claim that place says. `checkAnswerSources` (`check.ts`) is the one entry; nothing calls it yet. The claims are cut in `src/format/claims.ts`.
+Finds, for each claim in a chat answer, the place on a wiki page that says it, and marks how much of the claim that place says. `checkAnswerSources` (`check.ts`) is the one entry. `src/core/source-check.ts` calls it after a web answer is sent, for a bot with `answerSources` in its `config.json`, stores the result and tells the chat. The claims are cut in `src/format/claims.ts`.
 
 | File | Holds |
 |---|---|
@@ -9,13 +9,14 @@ Finds, for each claim in a chat answer, the place on a wiki page that says it, a
 | `nearby.ts` | Which named words really are missing, and the text the card shows |
 | `words.ts` | Whether a text says some words, and those words as the claim has them |
 | `prompts.ts` | Both prompts |
+| `shown.ts` | What the chat page is told: one mark per claim, and the number of its source. The live event and a thread read both use it |
 | `limits.ts` | The time limit and the number of claims; no imports, so the browser can read it |
 
 ## Rules
 
 - **Only fetched text goes to the model.** A piece is sent when its line on the page stands in a text that a tool returned in the turn, also as a part of another line there. The file names of the linked pages go along in call 1, also of one that no line was fetched from. A heading or a row of column names that no tool returned stays out of both prompts; the result still has it, for the card.
 - **Which wikis.** `maySendWikiFile` decides per file: a page is used when the nearest root around it is not read-only, or `isModelWikiRoot` says yes. One file is one page, also under two names. This is muninn's only model call on a read-only root; the texts in `src/wiki/` name it as the exception.
-- **Another tool leaves the whole answer out.** `wikiTools` names the tools that read the wiki. A call that only gave an error, and `report_intent`, count for nothing.
+- **Another tool leaves the whole answer out.** `wikiTools` names the tools that read the wiki, by their own names: a thread can run on another connector, which puts the server's name in front (`isToolNamed`, `src/ai/stream-parser.ts`). A call that only gave an error, `report_intent` and the tools that only look up tools (Claude's `ToolSearch`, Copilot's `tool_search_tool`) count for nothing.
 - **The prompts passed a test on real answers.** A change to one, also a small one, or to how claims or pieces are cut, needs that test again. Raise `CLAIMS_VERSION` when the same answer gives other claims.
 - **In doubt a line is a claim** (`claims.ts`): one that is lost is never checked, and nobody is told. A line is left out as a source only when it is a label, or names one and no word or number stands directly after the name. A label («Kilder») lets a few words stand beside the names, but only in its own paragraph and in the one list, or the paragraphs, right after it. The words that make a label are listed. Its tests go through a table of lines, places and what stands before them; add a new form there first. Known to be lost: a sentence before a question that does not begin with a capital («Children pay nothing.\nwho else?», when a longer answer follows), and a few words before a source under a label («Children never pay: [Fines]»). Known to be a claim without saying anything: a line that opens a list and has an abbreviation in it («This is for many things, e.g. these:»).
 - **Where an address ends.** A link's own address (`[x](…)`, `<…>`) is taken whole. One written in the text ends before the signs that follow it (`bareAddress`). `isLinkAddress` in `check.ts` says which it is.
@@ -27,5 +28,6 @@ Finds, for each claim in a chat answer, the place on a wiki page that says it, a
 - **A long line is cut where a sentence ends, never before a number after a word of up to four letters** («kl. 20.00»). So «… for alle. 3 dager …» stays whole too: a piece that is too long costs little, a number without its words a lot.
 - **Which links are ours.** An address without a host, or one of this instance's own (`MUNINN_ALLOWED_ORIGINS`) with the path `/wiki`. With `MUNINN_AUTH=off` the server may not know its own address, so any host counts there. A link that names no wiki is one to the default wiki; with `WIKI_DIR` set it is dropped.
 - **No text in logs or traces that this folder writes:** not the question, the answer, a claim or page text. A provider's error can quote the prompt, so `CheckCallError` carries the kind of failure only. The connector logs too: on the shared instance (`MUNINN_PROFILE=nais`) without text, but on a laptop its warning «Model request failed …» holds up to 500 characters of the server's reply, and some servers quote the prompt there. With `claude-cli`, a failed run logs as much of the program's error text. That is so for every call and stays. The fixed words in front of each prompt fill the 160 characters that `src/ai/one-shot.ts` can log.
-- `limitMs` counts from the start of the check, and a wait for the model's quota counts inside it. Time up in call 2 keeps the marks of call 1, none of them full.
+- **A stored mark belongs to the claim it was made for.** `shownCheck` compares the claim texts with the answer's of today; when they differ, the answer reads as not checked. Never line marks up by number alone.
+- `limitMs` counts from the call. The chat gives what is left of `SOURCE_CHECK_LIMIT_MS` since the answer came (`src/core/source-check.ts`), so a wait for a place in the queue takes from it. A wait for the model's quota counts inside it. Time up in call 2 keeps the marks of call 1, none of them full.
 - **The reason for a failed check is counted later, so it must be true.** `time_up`: the limit was reached. `first_call`: call 1 failed or gave no list, with time left, also when the provider's own words were «timed out». `internal`: a fault in our own code, whether a call was made or not.

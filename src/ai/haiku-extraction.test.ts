@@ -37,6 +37,7 @@ class FakeTracer {
 mock.module("../tracing/index.ts", () => ({ Tracer: FakeTracer }));
 
 const { runHaikuExtraction } = await import("./haiku-extraction.ts");
+const { runTrackedExtraction } = await import("./extraction-tracker.ts");
 
 // A silent logger stub — extraction logging is fire-and-forget and irrelevant here.
 const log = {
@@ -193,4 +194,22 @@ describe("runHaikuExtraction — trace_id join + usage stamping (obs-tail #1)", 
       outputTokens: 7,
     });
   });
+});
+
+test("the promise settles when it is over, failed or was dropped, and a prompt is made first when it has its slot", async () => {
+  const held = Promise.withResolvers<void>();
+  mockResult = "{}";
+  const seen: string[] = [];
+  const add = (name: string, over = {}) => void runHaikuExtraction(baseOpts(over)).then(() => seen.push(name));
+  await runHaikuExtraction(baseOpts({ onResult: async () => { throw new Error("x"); } }));
+  await settle();
+  for (let i = 0; i < 4; i++) runTrackedExtraction(() => held.promise);
+  add("waits", { prompt: async () => { seen.push("prompt"); return "p"; }, onResult: async () => { seen.push("result"); } });
+  while (runTrackedExtraction(async () => {})) { /* until the queue is full */ }
+  add("dropped", { prompt: async () => { seen.push("never"); return "p"; } });
+  await settle();
+  expect(seen).toEqual(["dropped"]);
+  held.resolve();
+  await settle();
+  expect(seen).toEqual(["dropped", "prompt", "result", "waits"]);
 });

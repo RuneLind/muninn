@@ -786,7 +786,7 @@ export async function renderModelsPage(): Promise<string> {
         if (modelRoots.length) {
           h += machineRow('Read-only, model-allowed wikis',
             val(String(modelRoots.length)),
-            'WIKI_READONLY_ROOTS + WIKI_MODEL_ROOTS — never written; muninn\\'s own model features are off; the bot\\'s search tool may send their pages to the model: ' +
+            'WIKI_READONLY_ROOTS + WIKI_MODEL_ROOTS — never written; muninn\\'s own model features are off; the bot may send their pages to the model, to search them and to check its own answers: ' +
               codes(modelRoots));
         }
         if (roUnmatched.length) {

@@ -396,7 +396,7 @@ function stripInlineMarkup(s: string): string {
 }
 
 /** One line of block markdown reduced to its text. */
-function flattenBlockLine(line: string): string {
+export function flattenBlockLine(line: string): string {
   let l = line.replace(/^[ \t]*(?:>[ \t]?)+/, "");
   l = l.replace(/^[ \t]*\[![\w-]+\][+-]?[ \t]*/, "");
   l = l.replace(/^[ \t]*#{1,6}[ \t]+/, "");

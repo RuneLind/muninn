@@ -2,7 +2,7 @@ import type { Platform } from "../types.ts";
 import type { Tracer } from "../tracing/index.ts";
 import { formatTelegramHtmlChunks, TELEGRAM_MAX_MESSAGE, visibleLength } from "../bot/telegram-format.ts";
 import { escapeSlackText, formatSlackMrkdwn, slackCodeSpan } from "../slack/slack-format.ts";
-import { formatAnswerHtml } from "../web/answer-html.ts";
+import { formatAnswerHtml, type AnswerHtmlOptions } from "../web/answer-html.ts";
 import { escapeHtml } from "../format/markdown-core.ts";
 import type { ChatNotice } from "../utils/chat-notice.ts";
 import { activityLog } from "../observability/activity-log.ts";
@@ -125,6 +125,8 @@ export interface SendResponseParams {
   /** The stored row's id, passed on to `say`. */
   messageId?: string;
   platform: Platform;
+  /** The answer is one that gets checked: leave room for its marks. */
+  sourceSlots?: boolean;
   say: (message: string, opts?: { messageId?: string }) => Promise<void>;
   tracer: Tracer;
   /** Token stats for the Telegram footer */
@@ -140,9 +142,9 @@ export interface SendResponseParams {
 }
 
 /** A text as the messages one platform takes: no footer, none when empty. */
-export function formatForPlatform(text: string, platform: Platform): string[] {
+export function formatForPlatform(text: string, platform: Platform, opts?: AnswerHtmlOptions): string[] {
   if (platform.startsWith("telegram")) return formatTelegramHtmlChunks(text);
-  const formatted = platform === "web" ? formatAnswerHtml(text) : formatSlackMrkdwn(text);
+  const formatted = platform === "web" ? formatAnswerHtml(text, opts) : formatSlackMrkdwn(text);
   return formatted.trim() ? [formatted] : [];
 }
 
@@ -187,6 +189,6 @@ export async function formatAndSend(params: SendResponseParams): Promise<void> {
     if (chunks.length === 0) chunks = [""];
     for (const [i, chunk] of chunks.entries()) await say(i === chunks.length - 1 ? chunk + footer : chunk);
   } else {
-    for (const part of formatForPlatform(responseText, platform)) await say(part, { messageId: params.messageId });
+    for (const part of formatForPlatform(responseText, platform, { sourceSlots: params.sourceSlots })) await say(part, { messageId: params.messageId });
   }
 }

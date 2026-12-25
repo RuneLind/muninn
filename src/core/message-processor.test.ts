@@ -19,6 +19,7 @@ const mockExecuteClaudePrompt = mock(() => Promise.resolve({
 const mockBuildPrompt = mock(() => Promise.resolve({
   systemPrompt: "You are a test bot",
   userPrompt: "test message",
+  recentMessages: [],
   meta: {
     dbHistoryMs: 5,
     embeddingMs: 10,
@@ -46,6 +47,7 @@ mock.module("../db/messages.ts", () => ({
   saveMessage: mockSaveMessage,
   getRecentMessages: mock(() => Promise.resolve([])),
   getRecentAlerts: mock(() => Promise.resolve([])),
+  getMessageById: mock(() => Promise.resolve(null)),
 }));
 
 const mockExtractMemory = mock();

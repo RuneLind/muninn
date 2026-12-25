@@ -19,6 +19,7 @@ import { assemblePrompt } from "./prompt-assembly.ts";
 import { attachToolSpans } from "./tool-spans.ts";
 import { logRequestTiming } from "./timing-log.ts";
 import { handleProcessError } from "./process-error.ts";
+import { startSourceCheck, tellSourceCheck, type SourceCheckHook } from "./source-check.ts";
 import { ShownText } from "./shown-text.ts";
 import { isSharedChat, type Notify } from "../utils/chat-notice.ts";
 import { pushActiveTurn, popActiveTurn, runInActiveTurn } from "../hivemind/active-turn.ts";
@@ -106,6 +107,10 @@ export interface ProcessMessageParams {
    * bot's identity, memories and history are exactly what the turn is for.
    */
   turnInstruction?: string;
+  /** Check the answer against the wiki once it is sent, and tell the caller. Every
+   *  turn in a web conversation hands it over (`ChatState.sourceCheckHook`); one
+   *  whose question is not a person's own message is told `none`. */
+  sourceCheck?: SourceCheckHook;
 }
 
 export interface ProcessMessageResult {
@@ -216,17 +221,18 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
   // before the connector call would orphan the request's entry in the
   // agent-status Map (it is only removed on completeRequest/clearRequest).
   try {
+    let questionId: string | null = null;
     // Save user message to DB (skipped for autorespond — caller has already saved as role='peer')
     if (!params.skipUserSave) {
       t.start("db_save_user");
-      await saveMessage({ userId, botName: botConfig.name, username, role: "user", content: text, platform, threadId, id: params.userMessageId });
+      questionId = await saveMessage({ userId, botName: botConfig.name, username, role: "user", content: text, platform, threadId, id: params.userMessageId });
       params.onUserMessageStored?.();
       t.end("db_save_user");
     }
 
     agentStatus.set("building_prompt", username, undefined, { userId });
     agentStatus.updatePhase(requestId, "building_prompt");
-    const { fullSystemPrompt, userPrompt, previousResponse, meta: promptMeta } = await assemblePrompt({
+    const { fullSystemPrompt, userPrompt, recentMessages, meta: promptMeta } = await assemblePrompt({
       text, userId, username, userIdentity, threadId, botConfig,
       slackEnabled: !!postToChannel, channelContext, recentChannelMessages,
       ...(params.turnInstruction ? { turnInstruction: params.turnInstruction } : {}),
@@ -302,6 +308,11 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
     answerStored = true;
     t.end("db_save_response");
 
+    // What stood in the thread before the question. Without a thread the history spans all of them,
+    // so none is «the one before».
+    const asked = recentMessages.findIndex((m) => m.id === questionId);
+    const before = threadId ? recentMessages.slice(0, asked < 0 ? undefined : asked) : [];
+
     // Skip extractions for research/analysis flows (Jira task analysis etc.) and the
     // /chat buttons' instructions: machine-generated prompts, not the user's words.
     // A button puts its marker first; further in, `prompt:` is text the user pasted.
@@ -310,7 +321,8 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
       runExtractionPipelines(
         {
           userId, botName: botConfig.name,
-          userMessage: text, assistantResponse: result.result, previousResponse,
+          userMessage: text, assistantResponse: result.result,
+          previousResponse: before.findLast((m) => m.role === "assistant")?.text,
           sourceMessageId: messageId, platform,
           sharedChat: isSharedChat(platform, params.groupChat),
           connector: botConfig.connector,
@@ -343,6 +355,7 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
       responseText,
       messageId,
       platform,
+      sourceSlots: !!params.sourceCheck?.bot.answerSources,
       say,
       tracer: t,
       tokenStats: {
@@ -357,6 +370,27 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
     });
 
     t.end("send");
+
+    // Outside the extraction condition above: `skipExtractions` is always on for
+    // an Entra user, whose answers are the ones to check.
+    const askedByPerson = !params.skipUserSave && !params.turnInstruction && !isMachinePrompt;
+    const checkHook = platform === "web" ? params.sourceCheck : undefined;
+    if (checkHook && !askedByPerson) {
+      tellSourceCheck(checkHook, { messageId, state: "none" });
+    } else if (checkHook) {
+      const earlier = asked > 0 ? before.findLast((m) => m.role === "user") : undefined;
+      startSourceCheck({
+        hook: checkHook,
+        config,
+        trace: t.context,
+        userId,
+        messageId,
+        question: { id: questionId, text },
+        earlier: earlier ? { id: earlier.id, text: earlier.text } : null,
+        answer: responseText,
+        toolCalls: result.toolCalls ?? [],
+      });
+    }
 
     // Push activity with timing metadata
     activityLog.push("message_out", responseText, {

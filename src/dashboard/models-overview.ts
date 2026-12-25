@@ -245,7 +245,7 @@ export interface MachineInfo {
    */
   readonlyRootsUnmatched: string[];
   /** Matched `readonlyRoots` serving a wiki the reader marks model-allowed
-   *  (`isModelWikiRoot` on the served root): the bot's search tool may send
+   *  (`isModelWikiRoot` on the served root): the bot may send
    *  their pages to a model. */
   modelRoots: string[];
   /** Matched `readonlyRoots` serving a wiki the reader does NOT mark

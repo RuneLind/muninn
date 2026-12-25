@@ -20,10 +20,83 @@ const MAX_CONCURRENT = positiveIntEnv("EXTRACTION_MAX_CONCURRENT", 4);
 // detection — never a user-facing reply — so shedding is the safe failure mode.
 const MAX_QUEUE = positiveIntEnv("EXTRACTION_MAX_QUEUE", 200);
 
-// `pending` is the single source of truth for the in-flight count — its size
-// gates new starts, so no separate counter can drift out of sync with it.
-const queue: Array<() => void> = [];
-const pending = new Set<Promise<void>>();
+export interface TaskQueue {
+  /** `false`: the queue is full or stopped, and the task will never run. */
+  run(task: () => Promise<void>): boolean;
+  /** Waits until all tasks have ended, or the timeout elapses. */
+  waitForPending(timeoutMs: number): Promise<void>;
+  /** Drops the tasks that wait and takes no more. One that runs is left alone. */
+  stop(): void;
+  readonly stopped: boolean;
+  stats(): { active: number; queued: number };
+}
+
+/** A queue for background tasks. `what` names one task in the log. */
+export function createTaskQueue({ what, maxActive, maxQueued }: { what: string; maxActive: number; maxQueued: number }): TaskQueue {
+  // `pending` is the single source of truth for the in-flight count — its size
+  // gates new starts, so no separate counter can drift out of sync with it.
+  const queue: Array<() => void> = [];
+  const pending = new Set<Promise<void>>();
+  let stopped = false;
+
+  function start(task: () => Promise<void>): void {
+    // `Promise.resolve().then(task)` defers the task to a microtask and turns a
+    // synchronous throw into a rejection, so the `.catch` below always catches it.
+    const p: Promise<void> = Promise.resolve()
+      .then(task)
+      .catch((err) => {
+        log.error(`Tracked ${what} failed: {error}`, {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      })
+      .finally(() => {
+        pending.delete(p);
+        const next = queue.shift();
+        if (next) next();
+      });
+    pending.add(p);
+  }
+
+  return {
+    run(task) {
+      if (stopped) return false;
+      if (pending.size >= maxActive) {
+        if (queue.length >= maxQueued) {
+          log.warn(`${what[0]!.toUpperCase()}${what.slice(1)} queue full ({max}) — dropping ${what} under load`, { max: maxQueued });
+          return false;
+        }
+        queue.push(() => start(task));
+        return true;
+      }
+      start(task);
+      return true;
+    },
+    async waitForPending(timeoutMs) {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        if (pending.size === 0 && queue.length === 0) return;
+        await Bun.sleep(100);
+      }
+      if (pending.size > 0 || queue.length > 0) {
+        log.warn(`Shutdown: timed out with {active} active + {queued} queued ${what}s`, {
+          active: pending.size,
+          queued: queue.length,
+        });
+      }
+    },
+    stop() {
+      stopped = true;
+      queue.length = 0;
+    },
+    get stopped() {
+      return stopped;
+    },
+    stats: () => ({ active: pending.size, queued: queue.length }),
+  };
+}
+
+const extractions = createTaskQueue({ what: "extraction", maxActive: MAX_CONCURRENT, maxQueued: MAX_QUEUE });
+
 const sends = new Set<Promise<void>>();
 
 /**
@@ -42,37 +115,12 @@ export function trackSend(send: Promise<void>): void {
  * The task is expected to handle its own errors; any rejection that still
  * escapes (including a *synchronous* throw before the task's first `await`) is
  * caught and logged here, so it can never become an unhandled rejection that
- * takes down the process. Never blocks the caller: the promise is for one that wants
- * to know when the task is over, or dropped, and never rejects.
+ * takes down the process. Returns immediately — never blocks the caller.
+ *
+ * `false` means the queue was full and the task will never run.
  */
-export function runTrackedExtraction(task: () => Promise<void>): Promise<void> {
-  if (pending.size >= MAX_CONCURRENT) {
-    if (queue.length >= MAX_QUEUE) {
-      log.warn("Extraction queue full ({max}) — dropping extraction under load", { max: MAX_QUEUE });
-      return Promise.resolve();
-    }
-    return new Promise((over) => queue.push(() => void start(task).then(over)));
-  }
-  return start(task);
-}
-
-function start(task: () => Promise<void>): Promise<void> {
-  // `Promise.resolve().then(task)` defers the task to a microtask and turns a
-  // synchronous throw into a rejection, so the `.catch` below always catches it.
-  const p: Promise<void> = Promise.resolve()
-    .then(task)
-    .catch((err) => {
-      log.error("Tracked extraction failed: {error}", {
-        error: err instanceof Error ? err.message : String(err),
-      });
-    })
-    .finally(() => {
-      pending.delete(p);
-      const next = queue.shift();
-      if (next) next();
-    });
-  pending.add(p);
-  return p;
+export function runTrackedExtraction(task: () => Promise<void>): boolean {
+  return extractions.run(task);
 }
 
 /**
@@ -83,18 +131,12 @@ function start(task: () => Promise<void>): Promise<void> {
  */
 export async function waitForPendingExtractions(timeoutMs: number): Promise<void> {
   const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (pending.size === 0 && queue.length === 0 && sends.size === 0) return;
-    await Bun.sleep(100);
-  }
-  if (pending.size > 0 || queue.length > 0 || sends.size > 0) {
-    log.warn("Shutdown: timed out with {active} active + {queued} queued extractions, {sends} unsent lines", {
-      ...extractionTrackerStats(),
-    });
-  }
+  await extractions.waitForPending(timeoutMs);
+  while (sends.size > 0 && Date.now() < deadline) await Bun.sleep(100);
+  if (sends.size > 0) log.warn("Shutdown: timed out with {sends} unsent lines", { sends: sends.size });
 }
 
 /** Diagnostic snapshot of the tracker — used by tests. */
 export function extractionTrackerStats(): { active: number; queued: number; sends: number } {
-  return { active: pending.size, queued: queue.length, sends: sends.size };
+  return { ...extractions.stats(), sends: sends.size };
 }

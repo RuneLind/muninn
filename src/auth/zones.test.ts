@@ -133,8 +133,8 @@ describe("the health paths", () => {
 });
 
 describe("isAuditedCollectionRead", () => {
-  test("all seven collections, eight path entries — by-user is a separate registration", () => {
-    expect(AUDITED_COLLECTION_PATHS).toHaveLength(8);
+  test("all eight collections, nine path entries — by-user is a separate registration", () => {
+    expect(AUDITED_COLLECTION_PATHS).toHaveLength(9);
     for (const path of AUDITED_COLLECTION_PATHS) {
       expect(isAuditedCollectionRead("GET", path), path).toBe(true);
       expect(isAuditedCollectionRead("HEAD", path), path).toBe(true);
@@ -204,7 +204,7 @@ describe("every `admin-zone` inventory row is CHECKED against decideZone", () =>
 describe("AUDITED_COLLECTION_PATHS name REAL registered routes", () => {
   // The list drives the admin-collection audit hook, but nothing ties it to the
   // route table. Mutation proof: renaming `/api/watchers` → `/api/watcherz`
-  // leaves the suite green (`toHaveLength(8)` cannot see a substitution), so a
+  // leaves the suite green (`toHaveLength(9)` cannot see a substitution), so a
   // typo'd or renamed route silently drops out of the audit forever. Cross-check
   // each entry against a real `app.get("<path>", …)` registration.
   async function registeredGetPaths(): Promise<Set<string>> {
@@ -293,6 +293,11 @@ describe("the wiki read slice in the user zone", () => {
     expect(asSliceUser("/api/wiki/quiz/overview")).toEqual({ allowed: true, zone: "user", reason: "wiki read slice" });
     expect(asSliceUser("/api/wiki/quiz/overview", "POST").allowed).toBe(false);
     expect(asUser("/api/wiki/quiz/overview").allowed).toBe(false);
+    // The notes that wait for the experts: the handler gates the group; default stays admin.
+    expect(wikiRouteTable("read", "nais").some((r) => r.method === "GET" && r.path === "/api/wiki/open-notes")).toBe(true);
+    expect(asSliceUser("/api/wiki/open-notes")).toEqual({ allowed: true, zone: "user", reason: "wiki read slice" });
+    expect(asSliceUser("/api/wiki/open-notes", "POST").allowed).toBe(false);
+    expect(asUser("/api/wiki/open-notes").allowed).toBe(false);
     for (const r of wikiRouteTable("read", "nais")) {
       const d = asSliceUser(r.path, r.method);
       expect(`${r.method} ${r.path} → ${d.allowed ? d.zone : d.reason}`).toBe(`${r.method} ${r.path} → user`);

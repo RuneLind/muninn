@@ -42,17 +42,20 @@ interface HaikuExtractionOptions<T> {
  * Runs through {@link runTrackedExtraction} so the work is concurrency-bounded
  * and drained on shutdown. The per-extraction `.catch` here preserves the
  * span-specific error log; the tracker's own catch is a final safety net.
- * The promise settles when it is over, however it went.
+ * The promise settles when it is over, however it went, or was dropped.
  */
 export function runHaikuExtraction<T>(opts: HaikuExtractionOptions<T>): Promise<void> {
-  return runTrackedExtraction(() =>
-    doExtract(opts).catch((err) => {
-      opts.log.error(`${opts.spanName} failed: {error}`, {
-        botName: opts.botName,
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }),
-  );
+  return new Promise((over) => {
+    const taken = runTrackedExtraction(() =>
+      doExtract(opts).catch((err) => {
+        opts.log.error(`${opts.spanName} failed: {error}`, {
+          botName: opts.botName,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }).finally(over),
+    );
+    if (!taken) over();
+  });
 }
 
 async function doExtract<T>(opts: HaikuExtractionOptions<T>): Promise<void> {

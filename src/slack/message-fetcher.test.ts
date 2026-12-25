@@ -22,7 +22,7 @@ test("nor a line about a stored schedule or goal, whichever it is", async () => 
     goneNotice(row, shared), notSavedNotice(row.title, ["time"]), [NO_DATES], [NOT_FOUND], [MORE_ASKED.trim()], ["Goal saved: ", ...titleLiteral(row.title), ".", NO_REMINDERS],
   ])).map((notice) => formatNotice(notice, "slack_dm"));
   const own = (text: string) => ({ user: "UBOT", bot_id: "B1", text });
-  const kept = ["Schedule saved, I think.", "The schedule `Ferns` was not changed: see above.", "Your goal saved: `x`"];
+  const kept = ["Schedule saved, I think.", "The schedule `Ferns` was not changed: see above.", "`x` was not changed there.", "Your goal saved: `x`"];
   const client = {
     token: "t-notice",
     auth: { test: async () => ({ user_id: "UBOT" }) },

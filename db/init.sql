@@ -1171,6 +1171,31 @@ CREATE INDEX idx_held_alerts_listed ON held_alerts (bot_name, user_id, sent_at) 
 CREATE INDEX idx_held_alerts_message ON held_alerts (message_id) WHERE message_id IS NOT NULL;
 
 -- ============================================================================
+-- The check of a chat answer against the wiki, one row per answer (migration 102).
+-- ============================================================================
+CREATE TABLE answer_source_checks (
+  message_id     UUID PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+  question_id    UUID REFERENCES messages(id) ON DELETE SET NULL,
+  earlier_id     UUID REFERENCES messages(id) ON DELETE SET NULL,
+  -- Tells a deleted earlier question from an answer that had none.
+  had_earlier    BOOLEAN NOT NULL DEFAULT false,
+  state          TEXT NOT NULL CHECK (state IN ('done', 'failed', 'left_out')),
+  reason         TEXT,
+  claims         JSONB,
+  model          TEXT NOT NULL,
+  ms             INTEGER NOT NULL,
+  claims_version INTEGER NOT NULL,
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT answer_source_checks_claims_check CHECK ((state = 'done') = (claims IS NOT NULL)),
+  CONSTRAINT answer_source_checks_reason_check CHECK ((state = 'done') = (reason IS NULL))
+);
+
+CREATE INDEX idx_answer_source_checks_created ON answer_source_checks (created_at DESC);
+-- Deleting a message looks up the rows that name it.
+CREATE INDEX idx_answer_source_checks_question ON answer_source_checks (question_id) WHERE question_id IS NOT NULL;
+CREATE INDEX idx_answer_source_checks_earlier ON answer_source_checks (earlier_id) WHERE earlier_id IS NOT NULL;
+
+-- ============================================================================
 -- Schema migrations: tracks which migrations have been applied
 -- ============================================================================
 CREATE TABLE schema_migrations (
