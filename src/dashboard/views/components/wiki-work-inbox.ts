@@ -20,7 +20,7 @@ import { QUESTION_NOT_SURE } from "../../../format/question.ts";
 import { mixRows, NO_ANSWER, openDraft, savedText, toggleRow, withoutMix, type AnswerDraft, type MixTable } from "../../../format/question-package.ts";
 import { uncommittedNote, type CommitFields } from "../../../wiki/core/write-answer.ts";
 import { questionLabels } from "../../../format/question-labels.ts";
-import { markAnswer, paintPackage, readPackage } from "./wiki-package-picture.ts";
+import { focusTick, markAnswer, paintPackage, readPackage } from "./wiki-package-picture.ts";
 import { escHtml as esc, escTextarea } from "./escape.ts";
 import { answerOutcome, isStored, lostText, postInboxAnswer, readLost, type BatchResult, type LostWrite, type SentAnswer } from "./wiki-inbox-answer.ts";
 import { LostReplyReads, readWriteReply, REPLY_TIMEOUT_MS } from "./write-reply.ts";
@@ -44,6 +44,8 @@ interface InboxState {
   notes: Record<string, string>;
   /** Cards whose picture shows its tables: a paint draws the picture anew. */
   asTable: Record<string, boolean>;
+  /** How far the reader has scrolled a card's strip of steps: a paint draws it at its start. */
+  stripAt: Record<string, number>;
   /** Cards whose POST is out, one entry each: a reply clears only its own. */
   sending: Record<string, true>;
   /** Cards with a write that got no reply of muninn's own: the next good read says what the page holds. */
@@ -139,6 +141,10 @@ export function initInbox(paint: (focusSel?: string, passive?: boolean, leftOn?:
     const btn = (e.target as Element | null)?.closest?.("[data-wi-key] section.qp [data-vc-mode]");
     if (st && btn) st.asTable[btn.closest("[data-wi-key]")!.getAttribute("data-wi-key")!] = btn.getAttribute("data-vc-mode") === "table";
   }, true);
+  // Leaving the start view draws nothing, so a strip is read as it scrolls too.
+  document.addEventListener("scroll", (e) => {
+    if ((e.target as Element | null)?.classList?.contains("qv-strip")) keepInboxStrip();
+  }, true);
 }
 
 /** The pick and Answer buttons of a card on screen say what its form holds. */
@@ -161,8 +167,14 @@ function pictureDraft(c: InboxCard): AnswerDraft & { live: boolean } {
 
 const pictureOf = (k: string) => document.querySelector(`${sel(k)} .wiki-wi-detail section.qp`);
 
-/** Draw the opened card's package, and its visit if it has one, for its form, after each paint of the card. */
-export function paintInboxPicture(): void {
+/** Remember where the opened card's strip stands, before a paint. One that is not on screen says nothing. */
+export function keepInboxStrip(): void {
+  const strip = st?.open ? pictureOf(st.open)?.querySelector(".qv-strip") : null;
+  if (strip && strip.clientWidth > 0) st!.stripAt[st!.open!] = strip.scrollLeft;
+}
+
+/** Draw the opened card's package, and its visit if it has one, for its form, after each paint of the card. `drawn`: the card is new markup, not a press in it. */
+export function paintInboxPicture(drawn = false): void {
   const c = st?.open ? st.body?.cards.find((x) => keyOf(x) === st!.open) : undefined;
   if (!c?.pictureLanguage) return;
   const k = keyOf(c);
@@ -176,6 +188,9 @@ export function paintInboxPicture(): void {
   picture.classList.toggle("wiki-wi-live", live);
   const hint = picture.querySelector<HTMLElement>(".qt-hint");
   if (hint) [hint.hidden, hint.textContent] = [!live, L.package.boardHint];
+  // Before the tables take its place: a hidden strip cannot be scrolled.
+  const strip = drawn ? picture.querySelector(".qv-strip") : null;
+  if (strip) strip.scrollLeft = st!.stripAt[k] ?? 0;
   picture.classList.toggle("vc-mode-table", !!st!.asTable[k]);
   picture.querySelectorAll("[data-vc-mode]").forEach((b) => b.setAttribute("aria-pressed", String((b.getAttribute("data-vc-mode") === "table") === !!st!.asTable[k])));
 }
@@ -202,13 +217,13 @@ function pressPicture(c: InboxCard, control: Element): void {
   showForm(k);
   paintInboxPicture();
   // «Tick it too» is gone with its line: focus goes to the row it ticked.
-  if (need !== null) document.querySelector<HTMLElement>(`${sel(k)} [data-qp-row="${need}"] .qp-tick`)?.focus({ preventScroll: true });
+  if (need !== null) focusTick(pictureOf(k), need);
 }
 
 /** Fetch the inbox (`url` carries the wiki). A wiki outside the triage scope answers 404: no section. */
 export function loadInbox(url: string): void {
   const seq = ++loadSeq;
-  if (!st || st.url !== url) st = { url, body: null, open: null, laneOpen: {}, picked: {}, notes: {}, asTable: {}, sending: {}, lost: {}, lostReads: new LostReplyReads(), failed: null, msg: {}, preview: {}, showKept: false, closed: null, status: null, statusOpen: false, running: false, runMsg: null, loaded: false };
+  if (!st || st.url !== url) st = { url, body: null, open: null, laneOpen: {}, picked: {}, notes: {}, asTable: {}, stripAt: {}, sending: {}, lost: {}, lostReads: new LostReplyReads(), failed: null, msg: {}, preview: {}, showKept: false, closed: null, status: null, statusOpen: false, running: false, runMsg: null, loaded: false };
   loadStatus(url, seq);
   // Unbounded, a read that never answers would say «reading» for good.
   fetch(url, { signal: AbortSignal.timeout(REPLY_TIMEOUT_MS) })

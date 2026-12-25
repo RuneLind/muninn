@@ -1499,8 +1499,9 @@ export function questionTableCss(scope: string): string {
     ${scope} .qp-cell { min-width: 0; }
     ${scope} .qp-cell > .qt-what { display: inline; font-size: 1em; }
     ${scope} .qp-total { background: var(--bg-panel); }
+    /* The scroll margin holds the focus ring. */
     ${scope} .qp-tick {
-      grid-column: 1; width: 1.25rem; height: 1.25rem; margin: 0.08rem 0 0; padding: 0; box-sizing: border-box; border-radius: 4px;
+      grid-column: 1; scroll-margin: 5px; width: 1.25rem; height: 1.25rem; margin: 0.08rem 0 0; padding: 0; box-sizing: border-box; border-radius: 4px;
       font: inherit; font-size: 0.85em; line-height: 1; color: var(--on-accent); background: var(--bg-panel); border: 2px solid var(--text-muted);
     }
     ${scope} .qp-tick[aria-pressed="true"] { background: var(--accent-hover); border-color: var(--accent-hover); }

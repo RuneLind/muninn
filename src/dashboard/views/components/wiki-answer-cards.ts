@@ -78,7 +78,7 @@ import {
   type CardServerState,
 } from "./wiki-answer-card-model.ts";
 import { escHtml as esc } from "./escape.ts";
-import { markAnswer, paintPackage, readPackage } from "./wiki-package-picture.ts";
+import { focusTick, markAnswer, paintPackage, readPackage } from "./wiki-package-picture.ts";
 
 /** What `/api/wiki/page` says about answers on this wiki (absent ⇒ none). */
 export interface PageAnswersInfo {
@@ -848,7 +848,7 @@ function wireCard(ctx: CardsCtx, ui: CardUi): void {
       if (!ui.pkg || !answerPicture(ctx, ui).live) return;
       setForm(ctx, ui, toggleRow(ui.pkg, ui, Number(need), ui.lang));
       // The line and its button are gone: focus goes to the row it ticked.
-      section.querySelector<HTMLElement>(`[data-qp-row="${need}"] .qp-tick`)?.focus({ preventScroll: true });
+      focusTick(section, need);
       return;
     }
     if (t.classList.contains("q-edit") && !formBusy(ui)) {

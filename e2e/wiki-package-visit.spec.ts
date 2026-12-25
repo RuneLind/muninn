@@ -83,6 +83,8 @@ const BROKEN = card("O2").replace("| The driver | Nobody drives | Drives three r
 const PROSE = "\n\nThe bakery is closed in July.\n\n**Recommendation: A.**";
 const UNSPLIT = card("O3").replace("\n\n**Recommendation: A.**", PROSE);
 const NEEDS_ONLY = card("O4").replace(visit(), "It opens at seven.");
+/** A link in a step. */
+const LINKED = card("O6").replace("| Rings, and hopes", "| [Rings](https://example.com/bell), and hopes");
 /** Long, unsplit and with no picture: it keeps its box. */
 const LONG = `<Question id="O5" choices="A|B">\n\n**Which bread goes on the shelf by the door?**\n\n${"The shelf holds twelve loaves and it is empty before nine.\n\n".repeat(12)}- **A — Rye:** it keeps.\n- **B — White:** it sells.${PROSE}\n\n</Question>\n`;
 
@@ -96,7 +98,7 @@ test.beforeAll(async ({}, info) => {
   sql = postgres(TEST_DB, { max: 2, onnotice: () => {} });
   await deleteRows();
   base = await mkdtemp(path.join(tmpdir(), "muninn-e2e-package-visit-"));
-  for (const [name, text] of [[WIKI, page(card("O1"), BROKEN, UNSPLIT, NEEDS_ONLY, LONG)], [WIKI_RO, page(card("O1"))], [WIKI_NO, PAGE_NO]] as const) {
+  for (const [name, text] of [[WIKI, page(card("O1"), BROKEN, UNSPLIT, NEEDS_ONLY, LONG, LINKED)], [WIKI_RO, page(card("O1"))], [WIKI_NO, PAGE_NO]] as const) {
     const root = path.join(base, name);
     await mkdir(path.join(root, "plans"), { recursive: true });
     await writeFile(path.join(root, REL), text, "utf8");
@@ -217,7 +219,7 @@ test("a step lights its rows and a row its steps, by mouse and by keyboard, with
   expect(await lit()).toEqual([[4], [6]]);
   await page.keyboard.press("Tab");
   await expect(step(c, 0)).toBeFocused();
-  expect(await step(c, 0).evaluate((e) => getComputedStyle(e).outlineStyle)).not.toBe("none");
+  await expect(step(c, 0)).not.toHaveCSS("outline-style", "none");
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("ArrowRight");
@@ -289,7 +291,7 @@ test("on the Your work board: the same picture, a tick fills the form, and the s
   await expect(c.locator('[data-wi-act="pick"][data-wi-choice="B"]')).toHaveAttribute("aria-pressed", "true");
   await tick(c, 0).click();
   await expect(c.locator("[data-wi-note]")).toHaveValue("My own mix: 3 Message\n");
-  expect(await strip.evaluate((s) => s.scrollLeft)).toBe(left);
+  await expect.poll(() => strip.evaluate((s) => s.scrollLeft)).toBe(left);
   await expect(c.locator(".qp-needs p")).toHaveText(["«3 Message» needs «1 Order form», which is not ticked. Tick it too"]);
   await step(c, 5).hover();
   await expect(c.locator(".qp-row.qv-lit")).toHaveCount(1);
@@ -300,6 +302,123 @@ test("on the Your work board: the same picture, a tick fills the form, and the s
   expect(await sideways(page)).toBe(0);
   await c.locator('[data-wi-act="answer"]').click();
   await expect.poll(async () => (await sql!`SELECT choice, body FROM wiki_answers WHERE wiki = ${WIKI}`).map((r) => ({ ...r }))).toEqual([{ choice: null, body: "My own mix: 3 Message" }]);
+});
+
+test("on the board the strip stands where it was after every redraw of its card", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const c = await openBoard(page);
+  const strip = c.locator(".qv-strip");
+  const scrollTo = (x: number) => strip.evaluate((s, x) => ((s.scrollLeft = x), s.scrollLeft), x);
+  let left = await scrollTo(60);
+  expect(left).toBe(60);
+  /** `act` draws the card anew, and the strip in it has not moved. */
+  const redraws = async (what: string, act: () => Promise<unknown>) => {
+    await c.locator("section.qp").evaluate((q) => q.setAttribute("data-old", ""));
+    await act();
+    await expect(c.locator("section.qp"), what).toBeVisible();
+    await expect(c.locator("section.qp[data-old]"), what).toHaveCount(0);
+    expect(await strip.evaluate((s) => s.scrollLeft), what).toBe(left);
+  };
+  const pick = (l: string) => c.locator(`[data-wi-act="pick"][data-wi-choice="${l}"]`);
+  await redraws("a letter", () => pick("B").click());
+  await redraws("another tab and back", async () => {
+    await page.locator("#wikiWorkTab-status").click();
+    await page.locator("#wikiWorkTab-overview").click();
+  });
+  // Moved since the last draw, and leaving the start view draws nothing.
+  left = await scrollTo(90);
+  await redraws("another page and back", async () => {
+    await c.locator('a[data-relpath]').last().click();
+    await expect(cardOf(page)).toBeVisible();
+    await page.goBack();
+  });
+  await redraws("a letter while the tables are shown", async () => {
+    await c.getByRole("button", { name: "Table", exact: true }).click();
+    await pick("A").click();
+    await c.getByRole("button", { name: "Package" }).click();
+  });
+});
+
+/** Press Answer, and hold its reply back: the card draws itself anew when the returned function gives it. */
+async function answerHeld(page: Page, c: Locator, reply: { status: number; json: unknown }): Promise<() => void> {
+  let give = () => {};
+  const late = new Promise<void>((ok) => (give = ok));
+  await page.route("**/api/wiki/answers", async (route) => {
+    await late;
+    await route.fulfill(reply);
+  });
+  await c.locator('[data-wi-act="answer"]').click();
+  await expect(c.locator('[data-wi-act="answer"]')).toHaveText("Saving…");
+  return give;
+}
+
+test("on the board the step with focus is the one Tab stops at after a redraw, and the strip has not moved", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const c = await openBoard(page);
+  const strip = c.locator(".qv-strip");
+  await tick(c, 2).click();
+  const refuse = await answerHeld(page, c, { status: 500, json: { error: "try again" } });
+  await step(c, 5).click();
+  await expect(step(c, 5)).toBeFocused();
+  const at = await strip.evaluate((s) => s.scrollLeft);
+  refuse();
+  await expect(c.locator(".wiki-wi-msg")).toContainText("try again");
+  await expect(step(c, 5)).toBeFocused();
+  expect(await strip.evaluate((s) => s.scrollLeft)).toBe(at);
+  expect(await strip.evaluate((s) => [...s.querySelectorAll('[data-qv-step][tabindex="0"]')].map((e) => e.getAttribute("data-qv-step")))).toEqual(["5"]);
+  await page.keyboard.press("Shift+Tab");
+  await expect(tick(c, 4)).toBeFocused();
+});
+
+test("on the board a link in the list of changes keeps focus when the answer saved elsewhere puts its step in the other list", async ({ page }) => {
+  const c = await openBoard(page, WIKI, "O6");
+  const link = (list: string) => c.locator(`[data-qv-item="1"][data-qv-list="${list}"] a`);
+  await tick(c, 1).click();
+  const give = await answerHeld(page, c, { status: 409, json: { error: "there is an answer" } });
+  const saved = await fetch(`${BASE}/api/wiki/answers`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ wiki: WIKI, relPath: REL, questionId: "O6", choice: null, body: "My own mix: 2 Board at the bus stop" }) });
+  expect(saved.ok).toBe(true);
+  await link("on").focus();
+  give();
+  await expect(link("on")).toBeHidden();
+  await expect(link("off")).toBeFocused();
+});
+
+test("«Tick it too» leaves focus on a box that is seen, moved no more than it takes, on the page and on the board", async ({ page }) => {
+  for (const where of ["page", "board"] as const) {
+    await page.setViewportSize({ width: 390, height: 500 });
+    const c = where === "page" ? await open(page) : await openBoard(page);
+    const pane = page.locator(".wiki-article-wrap");
+    const paneAt = () => pane.evaluate((p) => p.scrollTop);
+    /** How far the box stands inside the pane, top and bottom, and if it is what the reader sees there. */
+    const seen = (i: number) =>
+      tick(c, i).evaluate((t) => {
+        const [b, p] = [t.getBoundingClientRect(), t.closest(".wiki-article-wrap")!.getBoundingClientRect()];
+        const hit = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
+        return { hit: hit === t, top: Math.round(b.top - p.top), foot: Math.round(Math.min(p.bottom, innerHeight) - b.bottom) };
+      });
+    const press = async () => {
+      await c.locator("[data-qp-need]").first().focus();
+      await page.keyboard.press("Enter");
+    };
+    await tick(c, 0).click();
+    await tick(c, 2).click();
+    await c.locator("[data-qp-need]").evaluate((b) => b.scrollIntoView({ block: "start" }));
+    expect((await seen(0)).top, where).toBeLessThan(0);
+    await press();
+    await expect(tick(c, 0)).toBeFocused();
+    const at = await seen(0);
+    expect(at, where).toMatchObject({ hit: true });
+    expect(at.top, where).toBeGreaterThanOrEqual(4);
+    expect(at.top, "no more than it takes").toBeLessThan(12);
+    // In a window that shows both, nothing moves.
+    await page.setViewportSize({ width: 390, height: 1200 });
+    await tick(c, 0).click();
+    await tick(c, 0).evaluate((t) => t.scrollIntoView({ block: "center" }));
+    const before = await paneAt();
+    await press();
+    await expect(tick(c, 0)).toBeFocused();
+    expect(await paneAt(), where).toBe(before);
+  }
 });
 
 /** A picture of a whole board card, with `VISIT_SHOTS` set. */
@@ -316,17 +435,17 @@ test("on the board a card that does not split shows its picture in full height, 
     await page.setViewportSize({ width, height });
     const c = await openBoard(page, WIKI, "O3");
     await expect(c.locator(".wiki-wi-choice")).toHaveCount(0);
-    const cut = await c.locator("section.qp").evaluate((q) => {
+    const cut = () => c.locator("section.qp").evaluate((q) => {
       const out: string[] = [];
       for (let e = q.parentElement; e && !e.classList.contains("wiki-wi-detail"); e = e.parentElement) if (e.scrollHeight > e.clientHeight + 1 || getComputedStyle(e).maxHeight !== "none") out.push(e.className);
       return out;
     });
-    expect(cut, `${width}`).toEqual([]);
+    await expect.poll(cut, `${width}`).toEqual([]);
     await tick(c, 1).click();
     await shows(c, "0 1 2 3 7");
     expect(await sideways(page), `${width}`).toBe(0);
     const long = await openBoard(page, WIKI, "O5", ".wiki-wi-body");
-    expect(await long.locator(".wiki-wi-body").evaluate((b) => [b.clientHeight <= 240, b.scrollHeight > b.clientHeight]), `${width}`).toEqual([true, true]);
+    await expect.poll(() => long.locator(".wiki-wi-body").evaluate((b) => [b.clientHeight <= 240, b.scrollHeight > b.clientHeight]), `${width}`).toEqual([true, true]);
   }
 });
 
@@ -335,22 +454,30 @@ test("on the board a line and the pointer say what can be pressed: the box, an a
   await expect(c.locator(".qt-hint")).toBeVisible();
   await expect(c.locator(".qt-hint")).toHaveText("Click the box in front of a row to tick it or leave it out, or click an answer's name. It counts when you press «Answer» further down.");
   await tick(c, 4).click();
-  /** The pointer over it, and if anything about its look changes under the pointer. */
-  const over = async (sel: string) => {
-    const el = c.locator(sel).first();
-    const look = () => el.evaluate((e) => { const s = getComputedStyle(e); return [s.borderTopColor, s.textDecorationLine, s.backgroundColor].join(); });
+  // Read again until it holds: the card can be drawn anew at any time, and an element that left it has no style.
+  const look = (el: Locator) => el.evaluate((e) => { const s = getComputedStyle(e); return e.isConnected ? [s.borderTopColor, s.textDecorationLine, s.backgroundColor].join() : null; });
+  /** Its look with the pointer elsewhere, and then the pointer over it. */
+  const over = async (el: Locator) => {
     await page.mouse.move(0, 0);
-    const before = await look();
+    await expect.poll(() => look(el)).not.toBeNull();
+    const before = await look(el);
     await el.hover();
-    return [await el.evaluate((e) => getComputedStyle(e).cursor), (await look()) !== before];
+    return before;
   };
-  for (const sel of ['[data-qp-row="1"] .qp-tick', '[data-qp-row="0"] .qp-tick', '[data-qt-choice="B"] .qt-pick', "[data-qp-need]"]) expect([sel, ...(await over(sel))]).toEqual([sel, "pointer", true]);
-  expect((await over('[data-qt-choice="B"]'))[1]).toBe(false);
+  for (const sel of ['[data-qp-row="1"] .qp-tick', '[data-qp-row="0"] .qp-tick', '[data-qt-choice="B"] .qt-pick', "[data-qp-need]"]) {
+    const el = c.locator(sel).first();
+    const before = await over(el);
+    await expect(el, sel).toHaveCSS("cursor", "pointer");
+    await expect.poll(async () => { const now = await look(el); return now !== null && now !== before; }, sel).toBe(true);
+  }
+  const box = c.locator('[data-qt-choice="B"]');
+  const before = await over(box);
+  await expect.poll(() => look(box)).toBe(before);
   await c.locator('[data-qp-row="1"] .qp-price').hover();
-  expect(await c.locator('[data-qp-row="1"]').evaluate((e) => getComputedStyle(e).cursor)).toBe("auto");
+  await expect(c.locator('[data-qp-row="1"]')).toHaveCSS("cursor", "auto");
   await c.locator('[data-wi-act="answer"]').click();
   await expect(c.locator(".qt-hint")).toBeHidden();
-  expect(await tick(c, 1).evaluate((e) => getComputedStyle(e).cursor)).toBe("default");
+  await expect(tick(c, 1)).toHaveCSS("cursor", "default");
 });
 
 for (const scheme of ["light", "dark"] as const) {
@@ -362,14 +489,16 @@ for (const scheme of ["light", "dark"] as const) {
       await expect(needs.locator(".qv")).toHaveCount(0);
       await tick(needs, 4).click();
       await expect(needs.locator(".qp-needs p")).toHaveText(["«5 Van» needs «4 Bigger oven», which is not ticked. Tick it too"]);
-      expect(await paintedContrast(needs.locator(".qt-hint"))).toBeGreaterThanOrEqual(4.5);
+      await expect.poll(() => paintedContrast(needs.locator(".qt-hint"))).toBeGreaterThanOrEqual(4.5);
       await boardShot(page, needs, `needs-${width}-${scheme}`);
       const broken = await openBoard(page, WIKI, "O2", ".qv-why");
       await expect(broken.locator(".qv-why")).toHaveText("Shown as a table and not as a picture: the step «Drives the loaves out» names «9», which is no row of the package.");
       await expect(broken.getByRole("cell", { name: "Queues at the till" })).toBeVisible();
-      expect(await paintedContrast(broken.locator(".qv-why"))).toBeGreaterThanOrEqual(4.5);
-      const [table, why] = [(await broken.locator("table:visible").last().boundingBox())!, (await broken.locator(".qv-why").boundingBox())!];
-      expect(why.y - (table.y + table.height), "the sentence is right under its table").toBeLessThan(24);
+      await expect.poll(() => paintedContrast(broken.locator(".qv-why"))).toBeGreaterThanOrEqual(4.5);
+      await expect(async () => {
+        const [table, why] = [(await broken.locator("table:visible").last().boundingBox())!, (await broken.locator(".qv-why").boundingBox())!];
+        expect(why.y - (table.y + table.height), "the sentence is right under its table").toBeLessThan(24);
+      }).toPass({ timeout: 5_000 });
       expect(await sideways(page), `${width}`).toBe(0);
       await boardShot(page, broken, `broken-${width}-${scheme}`);
       await boardShot(page, await openBoard(page, WIKI, "O3"), `unsplit-${width}-${scheme}`);
@@ -406,7 +535,7 @@ for (const scheme of ["light", "dark"] as const) {
         for (const sel of [".qv-title", ".qv-h", ".qv-now", ".qv-was", ".qp-needs p", ".qp-add", ".qv-step.qv-on .qv-name", ".qv-step:not(.qv-on) .qv-name", ".qv-who"]) {
           const el = c.locator(`${sel}:visible`).first();
           if (width === 390 && (sel.startsWith(".qv-step") || sel === ".qv-who")) continue;
-          expect(await paintedContrast(el), `${sel} ${at}`).toBeGreaterThanOrEqual(4.5);
+          await expect.poll(() => paintedContrast(el), `${sel} ${at}`).toBeGreaterThanOrEqual(4.5);
         }
         for (const i of [0, 1, 2, 3]) await tick(c, i).click();
         await shows(c, "0 1 2 3 5 6 7");

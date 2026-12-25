@@ -63,6 +63,51 @@ export function paintPackage(picture: Element, pkg: QuestionPackage, draft: Answ
   return view.choice;
 }
 
+/** Focus on a row's box, after its «Tick it too» is gone: scrolled to only when it is out of sight, and no further than it takes. */
+export function focusTick(picture: Element | null, row: string): void {
+  const tick = picture?.querySelector<HTMLElement>(`[data-qp-row="${row}"] .qp-tick`);
+  tick?.focus({ preventScroll: true });
+  tick?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+}
+
+/** The parts of a picture that hold a control or a link, each with a name of its own. */
+const PLACES = ["[data-qp-row]", ".qp-total", ".qt-answer", ".qv-step", "[data-qv-item]", ".vc-table"];
+
+/**
+ * Where focus in `picture` goes once the card is drawn anew, best first: the same
+ * control or link, else what it stood in, which does nothing when pressed. A place
+ * is known by its name, since the card may have been rewritten and its rows moved;
+ * the number only tells two of one name apart.
+ */
+export function pictureFocus(active: Element, picture: Element): (drawn: Element) => HTMLElement[] {
+  const need = active.getAttribute("data-qp-need");
+  const place = need !== null ? picture.querySelector(`[data-qp-row="${need}"]`) : active.closest(PLACES.join());
+  const kind = PLACES.find((p) => place?.matches(p));
+  const nameOf = (p: Element | null) => p?.querySelector(".qp-name, .qv-name")?.textContent ?? p?.getAttribute("aria-label") ?? "";
+  const numberOf = (p: Element | null) => ["data-qp-row", "data-qv-step", "data-qv-item"].map((a) => p?.getAttribute(a) ?? "").join();
+  const [name, number] = [nameOf(place), numberOf(place)];
+  const links = (p: Element) => [...p.querySelectorAll<HTMLElement>("a[href]")].filter((a) => a.getAttribute("href") === active.getAttribute("href"));
+  const nth = place && active.matches("a[href]") ? links(place).indexOf(active as HTMLElement) : -1;
+  const said = active.parentElement?.textContent;
+  const mode = active.getAttribute("data-vc-mode");
+  const groups = [".qp-rows", ".qv", "section.qp"].filter((g) => active.closest(g));
+  const all = (p: Element, sel: string) => [...p.querySelectorAll<HTMLElement>(sel)];
+  /** Those `first` holds for go first. */
+  const order = <T>(list: T[], first: (t: T) => boolean) => [...list.filter(first), ...list.filter((t) => !first(t))];
+  return (drawn) => {
+    const places = kind ? order(all(drawn, kind).filter((p) => !p.hidden && nameOf(p) === name), (p) => numberOf(p) === number) : [];
+    const same =
+      need !== null
+        ? order(all(drawn, "[data-qp-need]").filter((b) => places.some((p) => p.getAttribute("data-qp-row") === b.getAttribute("data-qp-need"))), (b) => b.parentElement!.textContent === said)
+        : nth >= 0
+          ? places.flatMap((p) => links(p).slice(0, nth + 1).slice(-1))
+          : active.matches("button")
+            ? mode !== null ? all(drawn, `[data-vc-mode="${mode}"]`) : places.flatMap((p) => all(p, "button"))
+            : [];
+    return [...same, ...places, ...groups.flatMap((g) => (drawn.matches(g) ? [drawn as HTMLElement] : all(drawn, g)))];
+  };
+}
+
 /** Written only when it says something else: a screen reader reads it out then. */
 function say(box: Element | null, html: string): void {
   if (!box) return;
@@ -119,7 +164,12 @@ export function wireVisits(doc: Document): void {
   const partOf = (target: EventTarget | null) => (target as Element | null)?.closest?.(PART) ?? null;
   // With the pointer on no part, the one that has focus stays lit.
   doc.addEventListener("pointerover", (e) => light(partOf(e.target) ?? partOf(doc.activeElement)));
-  doc.addEventListener("focusin", (e) => light(partOf(e.target)));
+  doc.addEventListener("focusin", (e) => {
+    light(partOf(e.target));
+    // The strip is one stop for Tab: the step that has focus, however it got it.
+    const step = (e.target as Element | null)?.closest?.("[data-qv-step]");
+    step?.closest(".qv-strip")!.querySelectorAll("[data-qv-step]").forEach((s) => s.setAttribute("tabindex", s === step ? "0" : "-1"));
+  });
   doc.addEventListener("focusout", (e) => { if (!e.relatedTarget) light(null); });
   doc.addEventListener("keydown", (e) => {
     const step = (e.target as Element | null)?.closest?.("[data-qv-step]");
@@ -129,8 +179,6 @@ export function wireVisits(doc: Document): void {
     const to = ({ ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: all.length - 1 } as Record<string, number>)[e.key];
     if (to === undefined) return;
     e.preventDefault();
-    const next = all[Math.min(all.length - 1, Math.max(0, to))]!;
-    all.forEach((s) => s.setAttribute("tabindex", s === next ? "0" : "-1"));
-    next.focus();
+    all[Math.min(all.length - 1, Math.max(0, to))]!.focus();
   });
 }

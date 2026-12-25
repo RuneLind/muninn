@@ -9,7 +9,8 @@
  * so this runs in a `bun test` link of its own.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { act, answerElsewhere, calls, card, cards, CHECKS, h, inbox, json, msg, note, open, pick, posts, REL, row, RUN, settle, stored, type, until, VISIT_CARD, WIKI } from "./inbox-card-harness.ts";
+import path from "node:path";
+import { act, answerElsewhere, calls, card, cards, CHECKS, h, inbox, json, msg, note, open, pick, posts, q, REL, root, row, RUN, settle, stored, type, until, VISIT_CARD, WIKI } from "./inbox-card-harness.ts";
 
 /** The same card in other shapes: with a sentence after its answers, with no visit, with a fault, and with no package. */
 const PROSE = "\n\nA sentence of its own.\n\n**Recommendation: A.**";
@@ -18,7 +19,28 @@ const STEPS = /\| Step \|[^]*?\n\n/;
 const NEEDS_ONLY = VISIT_CARD.replace('id="V1"', 'id="V3"').replace(STEPS, "");
 const FAULTY = VISIT_CARD.replace('id="V1"', 'id="V4"').replace("In one go | Wheelbarrow |", "In one go | Cart |");
 const PLAIN_PROSE = VISIT_CARD.replace('id="V1"', 'id="V5"').replace(STEPS, "").replace("| Spade | |", "| | |").replace("\n\n**Recommendation: A.**", PROSE);
-h.tail = `\n${[VISIT_CARD, VISIT_PROSE, NEEDS_ONLY, FAULTY, PLAIN_PROSE].join("\n")}`;
+/** Links in every kind of cell, one of them twice, two steps of one name, and two rows that need the same one. */
+const LINKED = q("V6", `**Which tools for the hedge?**
+
+| Part | Price | See | Needs | A | B |
+|---|---|---|---|---|---|
+| Spade | $20 | [shop](https://example.com/shop) | | ✓ | ✓ |
+| Rake | $10 | [shop](https://example.com/shop) and [a test](https://example.com/test) | Spade | | ✓ |
+| Shears | $30 | | Spade | | ✓ |
+| **Total** | $60 | [all](https://example.com/all) | | | |
+
+| Step | Who | Today | With it | Row |
+|---|---|---|---|---|
+| Digs [how](https://example.com/how) | You | By hand | Fast | Spade |
+| Waits | You | At noon | — | |
+| Cuts | A friend | [Slowly](https://example.com/slow) | [Slowly](https://example.com/slow), but straight | Shears |
+| Waits | A friend | In the shade | — | |
+
+- **A — Few:** cheap
+- **B — More:** faster
+
+**Recommendation: A.** It is enough.`);
+h.tail = `\n${[VISIT_CARD, VISIT_PROSE, NEEDS_ONLY, FAULTY, PLAIN_PROSE, LINKED].join("\n")}`;
 
 describe("the note goes with the recommendation", () => {
   test("a note is typed, «Take A (the recommendation)» is pressed: the stored answer holds the note", async () => {
@@ -305,6 +327,21 @@ describe("focus that waits on the «Your work» heading", () => {
     expect(document.activeElement === row("O1")!.querySelector(".wiki-wi-row")).toBe(true);
   });
 
+  test("a control in a card's picture waits too, and has focus again at the draw that shows it", async () => {
+    await park();
+    const tick = () => row("V1")!.querySelector<HTMLElement>('[data-qp-row="1"] .qp-tick')!;
+    await open("V1");
+    tick().focus();
+    await answerElsewhere("V1", "A", "");
+    inbox.reloadInbox();
+    await until("V1 has moved", () => row("V1")?.closest("[data-wi-lane]")?.getAttribute("data-wi-lane") === "close");
+    await settle();
+    expect(document.activeElement === heading()).toBe(true);
+    fold();
+    redraw();
+    expect(document.activeElement === tick()).toBe(true);
+  });
+
   test("the window lost focus and got it back: the heading still has it, and it goes on", async () => {
     await park();
     // The browser fires blur at the element and keeps it as the active one.
@@ -559,5 +596,95 @@ describe("a package with a visit on the board", () => {
     expect(context.querySelectorAll("section.qp, .qv")).toHaveLength(1);
     row("V4")!.querySelector<HTMLButtonElement>('[data-qp-row="1"] .qp-tick')!.click();
     expect(pick("V4", "B").getAttribute("aria-pressed")).toBe("true");
+  });
+
+  const inV6 = (s: string) => [...row("V6")!.querySelectorAll<HTMLElement>(`section.qp ${s}`)];
+  const redraw = () => {
+    h.waits = !h.waits;
+    cards.refreshWorkCardFromListing();
+  };
+  /** What has focus, by its place in the card: the same markup gives the same place. */
+  const focusAt = () => {
+    const at: string[] = [];
+    let e = document.activeElement!;
+    for (; e !== document.body && !e.matches("[data-wi-key]"); e = e.parentElement!) at.unshift(`${e.tagName}${[...e.parentElement!.children].indexOf(e)}`);
+    return at.join(" ");
+  };
+
+  test("whatever has focus in the picture has it after the card's own refresh", async () => {
+    await open("V6");
+    inV6(".qp-tick")[1]!.click();
+    inV6(".qp-tick")[2]!.click();
+    inV6(".qp-tick")[0]!.click();
+    expect(inV6("[data-qp-need]").map((b) => b.getAttribute("data-qp-need"))).toEqual(["0", "0"]);
+    const all = [
+      ...inV6(".qp-tick, .qt-pick, [data-qp-need], [data-vc-mode], .qv-step"),
+      ...inV6("a[href]").filter((a) => !a.closest("[hidden]")),
+    ].map((e) => {
+      e.focus();
+      return focusAt();
+    });
+    expect(new Set(all).size).toBe(all.length);
+    const again: string[] = [];
+    for (let i = 0; i < all.length; i++) {
+      const now = [...inV6(".qp-tick, .qt-pick, [data-qp-need], [data-vc-mode], .qv-step"), ...inV6("a[href]").filter((a) => !a.closest("[hidden]"))];
+      now[i]!.focus();
+      redraw();
+      expect(now[i]!.isConnected).toBe(false);
+      again.push(document.activeElement === document.body ? `lost: ${now[i]!.outerHTML.slice(0, 80)}` : focusAt());
+    }
+    expect(again).toEqual(all);
+  });
+
+  /** The page is rewritten while the card is open, and the inbox reads it again. */
+  async function rewritten(change: (text: string) => string, run: () => void): Promise<void> {
+    const file = path.join(root, REL);
+    const was = await Bun.file(file).text();
+    const text = was.replace(LINKED, change);
+    expect(text).not.toBe(was);
+    try {
+      await Bun.write(file, text);
+      const old = row("V6")!.querySelector("section.qp")!;
+      inbox.reloadInbox();
+      await until("the rewritten card", () => !old.isConnected);
+      await settle();
+      run();
+    } finally {
+      await Bun.write(file, was);
+    }
+  }
+  const saw = () => [document.activeElement!.tagName, document.activeElement!.className.split(" ")[0]];
+
+  test("focus follows a row to its new place, and never goes to another row's box or link", async () => {
+    await open("V6");
+    inV6(".qp-tick")[1]!.focus();
+    await rewritten((t) => t.replace("| Rake |", "| Gloves | $0 | | | | |\n| Rake |"), () => expect(document.activeElement!.getAttribute("aria-label")).toBe("Rake"));
+    inbox.reloadInbox();
+    await settle();
+    for (const [focus, kind] of [[() => inV6('[data-qp-row="0"] .qp-tick')[0]!, "qp-rows"], [() => inV6('[data-qp-row="0"] a')[0]!, "qp-rows"], [() => inV6(".qv-step")[0]!, "qv"]] as const) {
+      focus().focus();
+      await rewritten((t) => t.replaceAll("Spade", "Shovel").replace("| Digs [how]", "| Pulls [how]"), () => {
+        expect(saw()).toEqual(["DIV", kind]);
+        // It does nothing when pressed, and the next refresh leaves focus there.
+        redraw();
+        expect(saw()).toEqual(["DIV", kind]);
+      });
+      inbox.reloadInbox();
+      await settle();
+    }
+  });
+
+  test("a link that left its row, and «Tick it too» once the answer is saved elsewhere, leave focus on the row", async () => {
+    await open("V6");
+    inV6('[data-qp-row="1"] a')[1]!.focus();
+    await rewritten((t) => t.replace(" and [a test](https://example.com/test)", ""), () => expect([saw(), document.activeElement!.getAttribute("data-qp-row")]).toEqual([["DIV", "qp-row"], "1"]));
+    inV6(".qp-tick")[1]!.click();
+    inV6(".qp-tick")[0]!.click();
+    inV6("[data-qp-need]")[0]!.focus();
+    await answerElsewhere("V6", null, "My own mix: Rake");
+    inbox.reloadInbox();
+    await until("the saved answer", () => row("V6")!.closest('[data-wi-lane="close"]') !== null);
+    expect(inV6("[data-qp-need]")).toHaveLength(0);
+    expect([saw(), document.activeElement!.getAttribute("data-qp-row")]).toEqual([["DIV", "qp-row"], "0"]);
   });
 });
