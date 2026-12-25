@@ -63,7 +63,7 @@ All three streaming connectors converge on the same completion work once a tool 
 
 ## Stream Parser (stream-parser.ts)
 
-Parses Claude CLI NDJSON output line by line, for live progress:
+Parses Claude CLI NDJSON output line by line, live:
 
 - `StreamProgressEvent`: `tool_start`, `tool_end`, `text`, `text_delta`, `text_restart`, `text_whole`, `intent`. Both tool variants carry a **required `id`**: the connector's own tool-call id, as on `ToolCall.id`. It pairs a start with its end, which `displayName` cannot when two same-named tools are in flight. A new connector must forward it.
 - A failed turn keeps these events' text (`src/core/shown-text.ts`). A connector that asks again sends `text_restart` first. Without tools, openai-compat also sends one with `noAnswer: true` when a reply that called a tool ends or breaks: its text is no answer. `tool_start` or `text_whole` finishes the text before it.
