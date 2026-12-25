@@ -1,7 +1,8 @@
 /**
- * A `claude` that only fails, for tests that let a chat turn finish: the memory,
- * goal and schedule readings then start that program, three real model calls per
- * turn on a machine that has it. A CI runner has none.
+ * A `claude` that only fails, first on the PATH of every test (`preload.ts`) and of
+ * every muninn a browser spec starts (`e2e/e2e-env.ts`). A finished chat turn starts
+ * that program for its memory readings, and on a machine that has it each start is a
+ * real model call. A CI runner has none.
  *
  * Imports only `node:` modules: `playwright.config.ts` loads it under node.
  */
