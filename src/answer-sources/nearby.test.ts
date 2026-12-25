@@ -44,6 +44,19 @@ describe("wordsAndText", () => {
     expect(wordsAndText(p, middle(p), ["ginger"]).around.after.length).toBeLessThanOrEqual(110);
   });
 
+  test("the signs right beside a word come along in the cut", () => {
+    const before = page(`${filler(20)}(ginger) ${filler(200)}. `, "");
+    expect(wordsAndText(before, middle(before), ["ginger"]).around.before).toStartWith("(ginger) ");
+    const after = page("", `Then ${filler(200)}(ginger). ${filler(20)}`);
+    expect(wordsAndText(after, middle(after), ["ginger"]).around.after).toEndWith(" (ginger).");
+  });
+
+  test("the sentences of one line have a space between them, also under the page's second heading", () => {
+    const [one, two] = ["A card is free for everyone who lives in the town.", "A child gets one together with a parent or a teacher."];
+    const p = cutPage(`# Films\nA film.\nA map.\n## Cards\n${one} ${two} ${SENTENCE}`);
+    expect(wordsAndText(p, middle(p), []).around.before).toBe(`${one} ${two} `);
+  });
+
   test("a word cut in two at the edge is not found", () => {
     const p = page("", `Then ${filler(338)}gingerbread.`);
     expect(wordsAndText(p, middle(p), ["ginger"]).missing).toEqual(["ginger"]);
@@ -68,7 +81,7 @@ describe("wordsAndText", () => {
 
   test("a row is read with its heading and columns, and never with the rows beside it", () => {
     const p = cutPage("## Fees\n| Bread | Fee | Day |\n|---|---|---|\n| Rye | 3.5 | Monday |\n| Wheat | 4.5 | Friday |");
-    expect(wordsAndText(p, p.pieces[0]!, ["3.5", "fees", "day", "Friday", "4.5"])).toEqual({
+    expect(wordsAndText(p, p.pieces[0]!, ["3.5", "rye 3.5", "fees", "day", "Friday", "4.5"])).toEqual({
       missing: ["Friday", "4.5"],
       around: { before: "", sentence: "Rye · 3.5 · Monday", after: "", moreBefore: false, moreAfter: false },
     });

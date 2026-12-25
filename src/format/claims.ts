@@ -135,7 +135,7 @@ const LABEL_RE = new RegExp(
     String.raw`(?:(?:\s*[&/]\s*|\s+)(?:i|in|fra|from|på|on|til|to|for|om|about|og|and|som|that|jeg|vi|we|har|have|brukt|brukte|used|consulted|svaret|answer|dette|this|the|(?:fag)?wiki(?:en|-en)?|confluence|jira|nettet|web|videre|lesn?ing|further|reading|lenker|links|kilder|sources|referanser|references|her|here)(?![\p{L}\p{N}]|[-‑][\p{L}\p{N}])){0,5}`,
   "iu",
 );
-/** A name (\u0001), and a word with no sign of a new part between: «[Fines] are 50 kr». */
+/** A name (\u0001), and a word or a number with no sign of a new part between: «[Fines] are 50 kr». */
 const GOES_ON_RE = /\u0001(?:[^\p{L}\p{N}\u0001:–—,;|/(·•→+&-]|-(?=[\p{L}\p{N}]))*[\p{L}\p{N}]/u;
 
 interface Said {
@@ -203,14 +203,15 @@ type Reach = "label" | "sources" | "links" | undefined;
 const onlyNames = (s: Said, reach: Reach) =>
   s.named && (s.bare ? !!reach || !s.inLink : (reach === "label" || reach === "sources") && s.described);
 
-/** Only opens a list, with no sentence before that: «Children pay nothing. This is also for:». */
+/** Only opens a list, with no sentence before that: «Children pay nothing. This is also for:».
+ *  The dot of an abbreviation counts as the end of a sentence too. */
 const opensList = (text: string) =>
   text.endsWith(":") && text.length < LEAD_IN && !/\d/.test(text) && !/[.!?…][^\p{L}\p{N}\s]*\s+[^\p{L}\p{N}]*[\p{L}\p{N}]/u.test(text);
 /** «Nei, du får ikke gebyr så lenge …:» is the answer, also with a list under it. */
 const isAnswer = (text: string) => /^(?:Ja|Nei|Yes|No)(?![\p{L}\p{N}])/u.test(text.replace(LEADING_RE, ""));
 /** A statement with a question at its end: «…, right?», «…, ikke sant?». */
 const TAG_RE = /,\s*(?!(?:hv|wh|how|når))\p{L}+(?:['’]\p{L}+)?(?: \p{L}+)?\?$/iu;
-/** One question and nothing before it. */
+/** One question and no sentence before it. One is seen only when the question begins with a capital. */
 const isQuestion = (text: string) => text.endsWith("?") && !/[.!?]\s+[^\p{L}\p{N}]{0,8}\p{Lu}/u.test(text) && !TAG_RE.test(text);
 /** «25 + 9 = 34» is a claim, however short. */
 const isSum = (text: string) => /[=≈]/.test(text) && /\d/.test(text);

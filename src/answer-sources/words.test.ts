@@ -88,11 +88,15 @@ describe("placesOf", () => {
     ["fristene there", "fristen"],
     ["form ab-10 / form ab-12", "form ab-10"],
     ["form ab-10 / form ab-12", "form ab-12"],
+    ["for € 5 a loaf", "€ 5"],
+    ["for kr 5–kr 10 now", "kr 5 – kr 10"],
   ])("«%s» says «%s»", (text, words) => expect(says(text, words)).toBe(true));
 
   test.each([
     ["sixteen loaves", "six"],
+    ["a tonsix loaf", "six"],
     ["the bread", "breads"],
+    ["the filmene", "filmer"],
     ["13,5 and 3,55 and 3.5.1", "3,5 %"],
     ["five weeks, or 5 weeks", "5 %"],
     ["a loaf, or 5 of them", "5 %"],
