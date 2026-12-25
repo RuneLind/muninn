@@ -9,6 +9,7 @@ import type { ToolSurface } from "../ai/tool-surface.ts";
 import type { GardenerConfig } from "../gardener/types.ts";
 import { getRoleOverride } from "../db/role-overrides.ts";
 import { SUMMARY_SOURCES } from "../summaries/sources.ts";
+import { shownLine } from "../wiki/open-notes.ts";
 import type { WikiRegistryEntry } from "../wiki/registry.ts";
 import { DEFAULT_VARIANT_ID } from "./prompt-defaults.ts";
 import { parseStartPage, type StartPageConfig } from "./start-page.ts";
@@ -849,7 +850,7 @@ function validateAnswerSourcesConfig(settings: Record<string, unknown>, botName:
 /** Validate the `startPage` block: a wrong field drops the whole block, so the wiki looks as without one. */
 function validateStartPageConfig(settings: Record<string, unknown>, botName: string): void {
   if (settings.startPage === undefined) return;
-  const { startPage, problems, unknown } = parseStartPage(settings.startPage);
+  const { startPage, problems, unknown } = parseStartPage(settings.startPage, shownLine);
   if (unknown.length > 0) log.warn('Bot "{name}" config.json "startPage" has unknown keys: {keys} (possible typo?)', { name: botName, keys: unknown.join(", ") });
   if (problems.length > 0) log.warn('Bot "{name}" config.json: {problems}. The block is not used', { name: botName, problems: problems.join("; ") });
   settings.startPage = startPage;

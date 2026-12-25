@@ -139,6 +139,7 @@
     "wiki-stale-fix.spec.ts": 7.1,
     "wiki-stale-tab.spec.ts": 4.7,
     "wiki-start-cards.spec.ts": 0.3,
+    "wiki-start-side.spec.ts": 9.0,
     "wiki-status-ask.spec.ts": 8.3,
     "wiki-status-facet.spec.ts": 1.4,
     "wiki-step-anchors.spec.ts": 0.4,

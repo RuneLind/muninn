@@ -17,6 +17,7 @@ import { urlWithJira, urlWithProject, type WikiFilters } from "./wiki-filter.ts"
 import { localStore } from "./wiki-local-store.ts";
 import { closeRailPanel, enterFocusMode } from "./wiki-pane-toggle.ts";
 import { enterView, viewIsLive } from "./wiki-pane-view.ts";
+import { hasStartSide } from "./wiki-start-side.ts";
 import { railLanguage } from "./wiki-rail-lens.ts";
 import {
   kontrollOffered,
@@ -283,7 +284,8 @@ let groupOpen: Record<string, boolean> = {};
 
 /** From each listing: does this wiki have a quiz bank? */
 export function setQuizListing(on: boolean): void {
-  if (listing.wiki !== deps.WIKI()) {
+  // Not on the first listing where the first page's panel can open the quiz before it.
+  if (listing.wiki !== deps.WIKI() && (listing.wiki || !hasStartSide())) {
     fetched = null;
     mode = null;
     at = 0;
@@ -311,6 +313,23 @@ export function quizHref(): string {
   const w = deps.WIKI();
   const base = "/wiki?" + (w ? "wiki=" + encodeURIComponent(w) + "&" : "") + QUIZ_PARAM + "=1";
   return urlWithJira(urlWithProject(base, deps.filters.project), deps.filters.jira);
+}
+
+/** The quiz with its «Oversikt» tab open: the first page's side panel links to it. */
+const OVERVIEW_VALUE = "overview";
+export function quizOverviewHref(): string {
+  return quizHref().replace(`${QUIZ_PARAM}=1`, `${QUIZ_PARAM}=${OVERVIEW_VALUE}`);
+}
+const overviewInUrl = () => new URLSearchParams(location.search).get(QUIZ_PARAM) === OVERVIEW_VALUE;
+
+/** Enter or leave «Oversikt»; on a wiki whose first page links to it the address
+ *  follows, with no new step for Back. One that is not the quiz's belongs to a
+ *  page on its way, and stays. */
+function setOverview(on: boolean): void {
+  overviewOn = on;
+  if (hasStartSide() && quizFromUrl(new URLSearchParams(location.search)) && overviewInUrl() !== on) {
+    history.replaceState(history.state, "", on ? quizOverviewHref() : quizHref());
+  }
 }
 
 function shown(): boolean {
@@ -657,6 +676,8 @@ function paint(): void {
   if (!wrap || !shown()) return;
   const state = currentState();
   const m = modeFor(state);
+  // A viewer in no answer group has no overview, whatever address they came by.
+  if (overviewOn && state.kind === "body" && state.body.state === "ok" && !kontrollOffered(state.body)) setOverview(false);
   const focusMark = focusedControl(wrap);
   const { groupBy, drafts } = listPrefs();
   wrap.innerHTML = quizPaneHtml(state, {
@@ -682,13 +703,12 @@ function paint(): void {
 }
 
 /** Open the quiz from a click: push its URL (unless already there), render. */
-export function openQuiz(): void {
-  const target = quizHref();
+export function openQuiz(target = quizHref()): void {
   if (location.pathname + location.search !== target) history.pushState({}, "", target);
   renderQuiz();
 }
 
-/** `?quiz=1` fills the article pane, as `?area=` does. */
+/** The quiz fills the article pane, as `?area=` does; `?quiz=overview` shows its «Oversikt» on a wiki with the first page's panel. */
 export function renderQuiz(): void {
   closeRailPanel();
   deps.applyPendingPages();
@@ -699,12 +719,31 @@ export function renderQuiz(): void {
   open = { view: enterView("quiz") };
   if (entering) enterFocusMode();
   // P8: back on Oversikt from another view: fetched afresh, as on entering the tab.
-  if (entering && overviewOn) fetchOverview(deps.WIKI());
+  const wasOn = overviewOn;
+  if (hasStartSide()) overviewOn = overviewInUrl();
+  if (overviewOn && (entering || !wasOn)) fetchOverview(deps.WIKI());
   const conn = document.getElementById("connBody");
   if (conn) conn.innerHTML = "";
   deps.renderList();
   paint();
   document.getElementById("articleWrap")?.scrollTo?.(0, 0);
+}
+
+/** The first page list came. A quiz on screen stays as the reader has it, but for
+ *  the names of pages the list has, which become links; false when none is shown. */
+export function keepQuiz(): boolean {
+  if (!shown()) return false;
+  for (const name of document.querySelectorAll<HTMLElement>("#wikiQuizPage [data-unlisted]")) {
+    const rel = name.dataset.unlisted!;
+    const href = deps.pageHrefIfListed(rel);
+    if (!href) continue;
+    const link = document.createElement("a");
+    link.setAttribute("href", href);
+    link.setAttribute("data-relpath", rel);
+    link.textContent = name.textContent;
+    name.replaceWith(link);
+  }
+  return true;
 }
 
 function list() {
@@ -744,7 +783,7 @@ export function handleQuizClick(target: HTMLElement, e: MouseEvent): boolean {
   if (link) {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return true;
     e.preventDefault();
-    openQuiz();
+    openQuiz(link.getAttribute("data-quiz-open") === OVERVIEW_VALUE ? quizOverviewHref() : quizHref());
     return true;
   }
   if (!target.closest("#wikiQuizPage")) return false;
@@ -754,9 +793,9 @@ export function handleQuizClick(target: HTMLElement, e: MouseEvent): boolean {
     if (m === "oversikt") {
       // P8: fresh on each entry, so it shows the saves made in Kontroll since.
       if (!overviewOn) fetchOverview(deps.WIKI());
-      overviewOn = true;
+      setOverview(true);
     } else {
-      overviewOn = false;
+      setOverview(false);
       mode = m === "kontroll" ? "kontroll" : "ov";
       at = 0;
     }
@@ -791,7 +830,7 @@ export function handleQuizClick(target: HTMLElement, e: MouseEvent): boolean {
     const n = state.kind === "body" && state.body.state === "ok" ? quizList(state.body, "kontroll", listPrefs()).findIndex((q) => `${q.file}#${q.id}` === key) : -1;
     // Not in Kontroll's list (the quiz GET predates a bank edit): stay, never open another question.
     if (n < 0) return true;
-    overviewOn = false;
+    setOverview(false);
     mode = "kontroll";
     filter = "alle";
     moveTo(n);

@@ -36,6 +36,7 @@ import { closeRailPanel } from "./wiki-pane-toggle.ts";
 import { enterView, shownView, viewIsLive } from "./wiki-pane-view.ts";
 import { railLanguage } from "./wiki-rail-lens.ts";
 import { START_BOX_ID } from "./wiki-start-box.ts";
+import { keepingSidePlace } from "./wiki-start-side.ts";
 import type { AreasMap } from "../../../wiki/work-map/areas-schema.ts";
 
 export interface AreasDeps {
@@ -144,7 +145,7 @@ function fetchAreas(key: string): void {
     cache = { key, state };
     if (state.kind === "map") lastMap = { wiki: listing.wiki, state };
     deps.renderList();
-    repaintArea();
+    keepingSidePlace(repaintArea);
   };
   fetch(deps.withWiki("/api/wiki/areas"))
     .then(async (r) => {
