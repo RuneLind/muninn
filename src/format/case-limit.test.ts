@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { parseCaseBoard, CASEBOARD_MAX_CASES, setApart } from "./case-board.ts";
 import { caseLimitState, caseLimitTicks, caseLimitX, readCaseLimit, stackMarks, type CaseLimit } from "./case-limit.ts";
+import { READER_ONLY_ATTR } from "./reader-lens.ts";
 import { formatEmailHtml } from "./email-format.ts";
 import type { PageFileResult } from "./query-block.ts";
 import { formatSlackMrkdwn } from "../slack/slack-format.ts";
@@ -66,6 +67,8 @@ describe("the axis and the stops", () => {
     ["large whole numbers", [1000, 40_100, 90_000], "2000", { lo: 0, hi: 90_000 }, [40_000, 40_100, 40_200]],
     ["a limit past the highest number stays where the page put it", [1, 2, 3], "9", { lo: 0, hi: 9 }, [8, 9]],
     ["only zeros", [0, 0, 0], "0", { lo: 0, hi: 1 }, [0, 1]],
+    ["a limit under 0, with every case over 0", [1, 2, 3], "-4", { lo: -4, hi: 3 }, [-4, -3, -2]],
+    ["whole numbers and a limit that is none: the line stands on its number", [3, 14, 40], "14.5", { lo: 0, hi: 40, half: 0 } as { lo: number; hi: number }, [14, 14.5, 15]],
   ])("%s", (_n, vs, limit, want, stops) => {
     const { config } = read(vs, limit);
     expect(config).toMatchObject(want);
@@ -87,6 +90,12 @@ describe("the axis and the stops", () => {
 /** A drawn board with the reader's script, and a key pressed on its slider. */
 function live(vs: (number | string)[], limit: string) {
   return liveHtml(reader('<CaseBoard src="loans.yaml" view="limit" number="n" limit="' + limit + '" />', values(vs)));
+}
+/** The page's own DOM, with no script. */
+function liveOf(html: string): Document {
+  const d = new Window().document as unknown as Document;
+  d.body.innerHTML = html;
+  return d;
 }
 function liveHtml(html: string) {
   const w = new Window();
@@ -277,6 +286,8 @@ describe("the numbers under the axis", () => {
     ["six decimals", [3.2, 12.5, 20.1, 41.234567], "14", [0, 41.234567]],
     ["nine digits", [120, 90_000_000, 450_000_000], "1000", [0, 450_000_000]],
     ["all under 0, where round numbers fit", [-41.234567, -41.2, -40.5], "-41", [-41, -40.5]],
+    ["only zeros, in whole numbers: no fraction", [0, 0, 0], "0", [0, 1]],
+    ["at most six steps, also where more would fit", [1, 3, 7], "3", [0, 2, 4, 6]],
     ["round numbers that fit stay", [3.2, 12.5, 41.2], "14", [0, 20, 40]],
     ["two round numbers that fit stay", [1, 2, 123_456_789], "2", [0, 100_000_000]],
   ])("%s", (_n, vs, limit, want) => {
@@ -302,6 +313,28 @@ describe("the marks", () => {
 
 describe("the picture", () => {
   const html = reader(LIMIT);
+  test("among cases with one number, each status has its own place: the ones that went wrong lie on top", () => {
+    const statuses = ["wrong", "wait", "lost", "ok", "hold", "none"];
+    const { d } = liveHtml(reader('<CaseBoard src="loans.yaml" view="limit" number="n" limit="1" />', statuses.map((s) => `- {id: ${s}, status: ${s}, n: 5}`).join("\n")));
+    const marks = [...d.querySelectorAll<HTMLElement>(".cbl-mark")];
+    const upward = (name: string) => [...marks].sort((a, b) => Number(a.style.getPropertyValue(name)) - Number(b.style.getPropertyValue(name))).map((m) => m.title.split(":")[0]);
+    expect(["--w", "--n", "--z"].map(upward)).toEqual(Array(3).fill(["ok", "none", "lost", "wait", "hold", "wrong"]));
+    expect(marks.map((m) => m.style.getPropertyValue("--z"))).toEqual(["0", "1", "2", "3", "4", "5"]);
+  });
+  test("the server's own drawing lists the ten highest cases over the line and hides the rest", () => {
+    const first = liveHtml(reader('<CaseBoard src="loans.yaml" view="limit" number="n" limit="1" />', values(Array.from({ length: 13 }, (_, i) => i + 1)))).d;
+    const rows = [...first.querySelectorAll<HTMLElement>(".cbl-list > li")];
+    expect(rows.map((li) => Number(li.dataset.cblV))).toEqual([13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1]);
+    expect(rows.map((li) => li.hidden)).toEqual([...Array(10).fill(false), true, true, true]);
+    expect(first.querySelector<HTMLElement>(".cbl-more")!.hidden).toBe(false);
+  });
+  test("the picture, and the line that says why there is none, are the reader's alone", () => {
+    const only = (md: string, sel: string) => liveOf(reader(md)).querySelector(sel)!.hasAttribute(READER_ONLY_ATTR);
+    expect([only(LIMIT, ".cbl"), only(tag('limit="14"'), ".cb-warning")]).toEqual([true, true]);
+  });
+  test("500 cases, as many as a board draws, are no fault", () => {
+    expect(read(Array.from({ length: CASEBOARD_MAX_CASES }, (_, i) => i), "2").cases).toHaveLength(500);
+  });
   test("the count on each side, by status, in the page's own words", () => {
     expect(side(html, "under")).toBe("14 days or less: 2 cases …0 still out, ✕0 came back late, ✓2 came back in time");
     expect(side(html, "over")).toBe("Over 14 days: 3 cases …1 still out, ✕2 came back late, ✓0 came back in time");
@@ -388,6 +421,33 @@ describe("the picture", () => {
   test("a case without the number is counted and named; text that looks like a number is none", () => {
     expect(text(html)).toContain("2 cases have no number: LIB-6, LIB-7");
   });
+  test.each<["en" | "no", number, string]>([
+    ["en", 1, "1 case has no number"], ["en", 10, "10 cases have no number"], ["en", 11, "11 cases have no number"],
+    ["no", 1, "1 sak mangler tall"], ["no", 10, "10 saker mangler tall"], ["no", 11, "11 saker mangler tall"],
+  ])("the cases with no number are all named, and more than ten of them are folded: %s, %i", (language, n, words) => {
+    const { d } = liveHtml(reader(LIMIT, `- {id: a, days: 1}\n- {id: b, days: 2}\n- {id: c, days: 3}\n${Array.from({ length: n }, (_, i) => `- {id: N-${i}}`).join("\n")}\n`, language));
+    const none = d.querySelector(".cbl-none")!;
+    expect([none.tagName, none.hasAttribute("open")]).toEqual([n > 10 ? "DETAILS" : "P", false]);
+    expect((none.querySelector("summary") ?? none).textContent!.split(":")[0]).toBe(words);
+    expect([...none.querySelectorAll(".cbl-ref")].map((a) => a.textContent)).toEqual(Array.from({ length: n }, (_, i) => `N-${i}`));
+  });
+  test("one case on a side is «1 sak» in Norwegian and «1 case» in English", () => {
+    const sides = (language: "en" | "no") => ["under", "over"].map((s) => side(reader('<CaseBoard src="loans.yaml" view="limit" number="n" limit="1" />', values([1, 2, 3]), language), s).split(" ✓")[0]);
+    expect([sides("no"), sides("en")]).toEqual([["1 eller mindre: 1 sak", "Over 1: 2 saker"], ["1 or less: 1 case", "Over 1: 2 cases"]]);
+  });
+  test("the names of the picture, the slider and the button are Norwegian on a Norwegian wiki", () => {
+    const { d } = liveHtml(reader('<CaseBoard src="loans.yaml" view="limit" number="n" limit="1" />', values(Array.from({ length: 13 }, (_, i) => i + 1)), "no"));
+    const more = d.querySelector<HTMLElement>(".cbl-more")!;
+    const get = (sel: string) => d.querySelector(sel)!.getAttribute("aria-label");
+    expect([get(".cbl"), get(".cbl-range"), d.querySelector(".cbl-name")!.textContent]).toEqual(["Saker etter n: loans.yaml", "Flytt streken: n", "Saker etter n"]);
+    expect([more.textContent, (more.click(), more.textContent), (more.click(), more.textContent)]).toEqual(["Vis alle 12", "Vis de 10 første", "Vis alle 12"]);
+  });
+  test("a label with a fact-check in it gives its words alone, and one with an arrow stands as written", () => {
+    const { d } = liveHtml(reader('<CaseBoard src="loans.yaml" view="limit" number="days" limit="14" unit="<Fact>days</Fact>" labels="wrong:<Fact>came back **late**</Fact>,wait:3 → 5 days" />'));
+    const title = (v: number) => d.querySelector(`.cbl-mark[data-cbl-v="${v}"]`)!.getAttribute("title");
+    expect([title(15), title(40)]).toEqual(["LIB-3: came back late, 15 days", "LIB-4: 3 → 5 days, 40 days"]);
+    expect(d.querySelector(".cbl-range")!.getAttribute("aria-valuetext")).toBe("14 days. Over: 3 cases, 1 3 → 5 days, 2 came back late");
+  });
   test("Norwegian words on a Norwegian wiki", () => {
     const no = text(reader(tag('number="days" limit="14" unit="dager"'), undefined, "no"));
     for (const words of ["14 dager eller mindre: 2 saker", "Over 14 dager: 3 saker", "2 saker mangler tall"]) expect(no).toContain(words);
@@ -409,8 +469,8 @@ function pointers() {
   // happy-dom lays nothing out: 42 px, so the line stands on the number the pointer is at.
   plot.getBoundingClientRect = () => ({ left: 0, width: 42 }) as DOMRect;
   const line = () => now()[0];
-  const send = (type: string, pointerId: number, buttons: number, on: Element, clientX = 0) =>
-    void on.dispatchEvent(Object.assign(new W.Event(type, { bubbles: true }), { pointerId, buttons, clientX, button: 0, pointerType: "mouse" }) as unknown as Event);
+  const send = (type: string, pointerId: number, buttons: number, on: Element, clientX = 0, button = 0) =>
+    void on.dispatchEvent(Object.assign(new W.Event(type, { bubbles: true }), { pointerId, buttons, clientX, button, pointerType: "mouse" }) as unknown as Event);
   const input = (value: number) => {
     range.value = String(value);
     range.dispatchEvent(new W.Event("input", { bubbles: true }) as unknown as Event);
@@ -480,13 +540,16 @@ describe("who holds the line: a drag follows its pointer, all else is a push", (
     over(p, p.range);
     expect([p.push(), p.push(), p.push(-1), (p.press("ArrowLeft"), p.line())]).toEqual([21, 22, 21, 20]);
   });
-  test.each(ENDS)("the line on the picture is let go by %s, and not by another pointer", (_n, over) => {
+  test.each(ENDS)("the line on the picture is let go by %s, and not by another pointer", (name, over) => {
     const p = pointers();
     p.send("pointerdown", OWN, 1, p.plot, 11);
     for (const type of ["pointermove", "pointerup", "pointercancel", "lostpointercapture"]) p.send(type, OTHER, 0, p.plot);
     p.send("pointermove", OWN, 1, p.plot, 16);
     expect(p.line()).toBe(15);
+    p.d.body.focus();
     over(p, p.plot);
+    // Only a release that the page heard hands the arrow keys to the slider.
+    expect(p.d.activeElement === p.range).toBe(name === "pointerup");
     p.send("pointermove", OWN, 1, p.plot, 6);
     expect([p.line(), p.push(), (p.press("ArrowRight"), p.line())]).toEqual([15, 16, 17]);
   });
@@ -496,6 +559,15 @@ describe("who holds the line: a drag follows its pointer, all else is a push", (
     p.send("pointerdown", OTHER, 1, page(p));
     p.send("pointermove", OTHER, 1, p.plot, 31);
     expect(p.line()).toBe(10);
+  });
+  test("a press with the right or the middle button on the picture leaves the line, and drags nothing", () => {
+    for (const [button, buttons] of [[2, 2], [1, 4], [2, 3]] as const) {
+      const p = pointers();
+      p.send("pointerdown", OWN, buttons, p.plot, 11, button);
+      expect(p.line()).toBe(30);
+      p.send("pointermove", OWN, 1, p.plot, 16);
+      expect(p.line()).toBe(30);
+    }
   });
   test("while one board's slider is held, a push on another board's moves one stop", () => {
     const p = pointers();
@@ -515,6 +587,63 @@ describe("who holds the line: a drag follows its pointer, all else is a push", (
     // The right button opens a menu: it drags no slider.
     p.send("pointerdown", OTHER, 2, p.range);
     expect(p.push()).toBe(31);
+  });
+});
+
+describe("the marks by mouse and by keys, in both views", () => {
+  const drawn = (view: string, wrap = (html: string) => html) => {
+    const { d, now, range } = liveHtml(wrap(reader(`<CaseBoard src="loans.yaml" view="${view}" ${view === "limit" ? 'number="days" limit="14"' : ""} />`)));
+    const marks = [...d.querySelectorAll<HTMLElement>("button.cb-dot")];
+    const W = d.defaultView as unknown as Window;
+    return {
+      d, now, range, marks, W,
+      say: () => d.querySelector(".cb-dots-say")!.textContent,
+      pressed: () => marks.flatMap((m, i) => (m.getAttribute("aria-pressed") === "true" ? [i] : [])),
+      stops: () => marks.flatMap((m, i) => (m.getAttribute("tabindex") === "0" ? [i] : [])),
+      key: (key: string) => {
+        d.activeElement!.dispatchEvent(new W.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }) as unknown as Event);
+        return marks.findIndex((m) => m === d.activeElement);
+      },
+    };
+  };
+  test.each(["limit", "dots"])("a mark pressed again is let go, and its case is no longer said: %s", (view) => {
+    const { marks, say, pressed, stops } = drawn(view);
+    marks[2]!.click();
+    expect([pressed(), stops(), say()!.length > 0]).toEqual([[2], [2], true]);
+    marks[2]!.click();
+    expect([pressed(), stops(), say()]).toEqual([[], [2], ""]);
+    marks[2]!.click();
+    marks[3]!.click();
+    expect([pressed(), stops()]).toEqual([[3], [3]]);
+  });
+  test.each(["limit", "dots"])("the arrow keys, Home and End skip the marks a lens hides: %s", (view) => {
+    const { marks, key, stops } = drawn(view);
+    const last = marks.length - 1;
+    for (const i of [0, 2, last]) marks[i]!.getClientRects = () => [] as unknown as DOMRectList;
+    marks[1]!.focus();
+    expect([key("ArrowRight"), stops(), key("ArrowLeft"), key("End"), stops(), key("Home"), key("ArrowLeft")]).toEqual([3, [3], 1, last - 1, [last - 1], 1, 1]);
+  });
+  test("on a page written from right to left the left arrow is the next square, and Up, Down, Home and End do not turn", () => {
+    const { marks, key } = drawn("dots", (html) => html.replace('<button type="button"', '<button type="button" style="direction: rtl"').replace(/(<button type="button")(?! style)/g, '$1 style="direction: rtl"'));
+    marks[1]!.focus();
+    expect(["ArrowLeft", "ArrowRight", "ArrowDown", "ArrowUp", "End", "Home"].map(key)).toEqual([2, 1, 2, 1, marks.length - 1, 0]);
+  });
+  test("a copy of the picture in a page's small preview is left alone: its marks, slider, button and line", () => {
+    const { d, marks, range, W, pressed, say, now } = drawn("limit", (html) => `<div class="wiki-ref-peek">${html}</div>`);
+    const before = d.body.innerHTML;
+    marks[2]!.click();
+    d.querySelector<HTMLElement>(".cbl-more")!.click();
+    range.dispatchEvent(new W.KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true }) as unknown as Event);
+    range.value = "40";
+    range.dispatchEvent(new W.Event("input", { bubbles: true }) as unknown as Event);
+    const plot = d.querySelector<HTMLElement>(".cbl-marks")!;
+    plot.getBoundingClientRect = () => ({ left: 0, width: 41 }) as DOMRect;
+    plot.dispatchEvent(Object.assign(new W.Event("pointerdown", { bubbles: true }), { pointerId: 1, buttons: 1, button: 0, clientX: 30, pointerType: "mouse" }) as unknown as Event);
+    expect([pressed(), say(), now()[0]]).toEqual([[], "", 14]);
+    expect(d.body.innerHTML).toBe(before);
+    const dots = drawn("dots", (html) => `<div class="wiki-ref-peek">${html}</div>`);
+    dots.marks[2]!.click();
+    expect([dots.pressed(), dots.say()]).toEqual([[], ""]);
   });
 });
 
@@ -627,6 +756,46 @@ describe("no picture: the reader and the lint give one reason", () => {
     const found = checkPageText({ relPath: "plans/c.mdx" }, `# Loans\n\n${md}\n`, [], files(yaml)).filter((f) => f.check === "case-board-labels");
     expect(found.map((f) => [f.line, f.message])).toEqual([[3, `<CaseBoard view="limit">: ${why}; the reader shows the rows alone`]]);
   });
+  test("a limit board with no labels= is judged too", () => {
+    const md = '<CaseBoard src="loans.yaml" view="limit" number="weeks" limit="2" />';
+    expect(checkPageText({ relPath: "plans/c.md" }, md, [], files()).map((f) => [f.check, f.message])).toEqual([["case-board-labels", '<CaseBoard view="limit">: no case has a number in "weeks"; the reader shows the rows alone']]);
+  });
+  test("the reason is text: mark-up in an attribute or an id is printed as letters", () => {
+    const sign = "<img src=x onerror=y>";
+    const shown = (md: string, yaml?: string) => {
+      const p = liveOf(reader(md, yaml)).querySelector(".cb-warning")!;
+      return [p.childElementCount, p.textContent];
+    };
+    expect(shown(tag(`number="${sign}" limit="2"`))).toEqual([0, `No picture, only the rows: no case has a number in "${sign}"`]);
+    expect(shown(tag(`number="days" limit="${sign}"`))).toEqual([0, `No picture, only the rows: limit="${sign}" is not a number`]);
+    expect(shown(tag('number="n" limit="2"'), `- {id: "${sign}", n: 2e9}\n`)[0]).toBe(0);
+  });
+  test.each<[string, string, string, string]>([
+    ["no number=", 'limit="14"', YAML, "number= mangler: navnet på feltet som holder tallet"],
+    ["no limit=", 'number="days"', YAML, "limit= mangler: hvor streken står først"],
+    ["a limit in words", 'number="days" limit="two weeks"', YAML, 'limit="two weeks" er ikke et tall'],
+    ["a limit too large", 'number="days" limit="1000000001"', YAML, "limit= er ikke mellom -1 000 000 000 og 1 000 000 000, tallene bildet tegner"],
+    ["a case with too large a number", 'number="n" limit="5"', values([1, 5, 2e9]), "tallet til saken «L2» er ikke mellom -1 000 000 000 og 1 000 000 000, tallene bildet tegner"],
+    ["a number no case has", 'number="weeks" limit="2"', YAML, "ingen sak har et tall i «weeks»"],
+    ["one case", 'number="n" limit="2"', values([1]), "bare 1 sak har et tall i «n», og bildet trenger 3"],
+    ["two cases", 'number="n" limit="2"', values([1, 2]), "bare 2 saker har et tall i «n», og bildet trenger 3"],
+    ["too many cases", 'number="n" limit="2"', many, "filen har 501 saker, og tavla tegner høyst 500"],
+  ])("the reason in Norwegian: %s", (_n, attrs, yaml, why) => {
+    // The page writes the thousands with a plain space here.
+    expect(text(reader(tag(attrs), yaml, "no"), ".cb-warning").replace(/\u00a0/g, " ")).toBe(`Ikke noe bilde, bare radene: ${why}`);
+  });
+  test("spaces around an attribute's value count for nothing, in the reader and in the lint", () => {
+    const lint = (md: string) => checkPageText({ relPath: "c.md" }, md, [], files()).map((f) => f.message);
+    const spaced = '<CaseBoard src=" loans.yaml " view="limit" number=" days " limit=" 14 " unit=" days " />';
+    expect(side(reader(spaced), "under")).toStartWith("14 days or less: 2 cases");
+    expect(lint(spaced)).toEqual([]);
+    const own = '<CaseBoard src="loans.yaml" view="limit" number=" note " limit="4" />';
+    expect(text(reader(own), ".cb-warning")).toContain('number="note" is one of the board\'s own fields');
+    expect(lint(own)).toEqual([expect.stringContaining('number="note" is one of the board\'s own fields')]);
+    const bare = '<CaseBoard src=" " view="limit" number="days" limit="14" />';
+    expect(text(reader(bare), ".caseboard")).toBe("src= is missing: the file with the cases");
+    expect(lint(bare)).toEqual(['<CaseBoard view="limit">: src= is missing: the file with the cases; the reader shows no rows']);
+  });
   test("a board that is drawn has no finding, and a file the lint did not read is no reason", () => {
     const lint = (md: string, f?: ReturnType<typeof files>) => checkPageText({ relPath: "plans/c.mdx" }, md, [], f).filter((x) => x.check === "case-board-labels");
     expect(lint(LIMIT, files())).toEqual([]);
@@ -722,6 +891,15 @@ describe("no picture: the reader and the lint give one reason", () => {
     const page = { relPath: "c.md" };
     expect(checkPageText(page, LIMIT, [], await pageTextFiles(dir, page, LIMIT)).filter((f) => f.check === "case-board-labels")).toHaveLength(1);
   });
+  test("no file is read for a page that is taken out of the reader, and the lint says only what holds without one", async () => {
+    const dir = await testTempDir("case-limit-");
+    await writeFile(path.join(dir, "loans.yaml"), "- {id: a, days: 1}\n");
+    for (const relPath of ["c.md", "c.mdx"]) {
+      const page = { relPath, culled: true };
+      const loaded = await pageTextFiles(dir, page, LIMIT);
+      expect([relPath, loaded.size, checkPageText(page, LIMIT, [], loaded)]).toEqual([relPath, 0, []]);
+    }
+  });
   test.each<[string, string, number]>([
     ["a > in an earlier attribute", '<CaseBoard src="loans.yaml" labels="ok:>5" view="limit" number="days" limit="14" />', 1],
     ["a > in the unit", '<CaseBoard src="loans.yaml" unit="> days" view="limit" number="days" limit="14" />', 1],
@@ -733,6 +911,8 @@ describe("no picture: the reader and the lint give one reason", () => {
     ["a fenced code block", `\`\`\`mdx\n${LIMIT}\n\`\`\``, 0],
     ["a code span", `Write \`${LIMIT}\` on a page.`, 0],
     ["frontmatter", `---\ntitle: Loans\nnote: |\n  ${LIMIT}\n---\n\nText.`, 0],
+    ["frontmatter with a line of three backticks", `---\ntitle: Loans\nnote: |\n  \`\`\`\n---\n\n${LIMIT}\n\n\`\`\`\ncode\n\`\`\`\n`, 1],
+    ["frontmatter with twelve open folds", `---\ntitle: Loans\nnote: |\n${'  <Fold title="x">\n'.repeat(12)}---\n\n${LIMIT}\n\n${"</Fold>\n".repeat(12)}`, 1],
   ])("on a .md page the lint finds the tags the reader finds: %s", async (_n, md, tags) => {
     const dir = await testTempDir("case-limit-");
     const yaml = "- {id: a, days: 1}\n";
@@ -760,6 +940,7 @@ describe('number=, limit= and unit= without view="limit"', () => {
     ["the dots view", 'view="dots" number="days" limit="4"', only("number= and limit=")],
     ["the rows by name", 'view="rows" limit="4"', only("limit=", "is")],
     ["an empty view", 'view="" limit="4"', only("limit=", "is")],
+    ["an attribute with nothing in it", 'number="" unit=""', only("number= and unit=")],
   ])("%s: one finding on the tag's line, on .mdx and .md", (_n, attrs, want) => {
     expect(said(attrs)).toEqual(want);
     expect(said(attrs, "plans/c.md")).toEqual(want);

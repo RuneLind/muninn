@@ -47,8 +47,8 @@ const PILE = [
 ].join("\n");
 /** One loan far away from the rest, in hours. */
 const FAR = [0.5, 1.5, 2.5, 3.5, 4.5, 300.5].map((h, i) => `- {id: LIB-${i + 1}, status: ok, hours: ${h}}`).join("\n");
-/** 500 loans over 60 days, in five statuses: their counts go from one digit to three. */
-const MANY = Array.from({ length: 500 }, (_, i) => `- {id: M-${i}, status: ${["ok", "ok", "ok", "wrong", "wait", "hold", "none"][i % 7]}, days: ${(i * i) % 61}}`).join("\n");
+/** 150 loans over 60 days, 100 of them on time and 12 or 13 in each other status: the counts go from one digit to two and three. */
+const MANY = Array.from({ length: 150 }, (_, i) => `- {id: M-${i}, status: ${["wrong", "wait", "hold", "none"][i % 12] ?? "ok"}, days: ${(i * i) % 61}}`).join("\n");
 /** 100 loans on one value, and single ones around it. */
 const TOWER = [
   ...Array.from({ length: 100 }, (_, i) => `- {id: T-${i}, status: ${i % 5 ? "ok" : "wrong"}, days: 20}`),
@@ -425,25 +425,36 @@ const sweep = <T>(b: Locator, read: (box: Element) => T): Promise<T[]> =>
 
 for (const width of [360, 430, 900, 1440]) {
   test(`${width} px: the picture stays where it is at every stop of the line`, async ({ page: p }) => {
-    for (const rel of ["many.mdx", "loans.mdx", "far.mdx", "long.mdx", "tower.mdx"]) {
-      const b = await open(p, rel, width, width < 500);
-      const tops = await sweep(b, (box) => Math.round((box.querySelector(".cbl-plot")!.getBoundingClientRect().top - box.getBoundingClientRect().top) * 10) / 10);
-      expect(tops.length, rel).toBeGreaterThan(20);
-      expect([...new Set(tops)], rel).toHaveLength(1);
-    }
-    // Where a row breaks depends on the board's own width, so 30 widths up to this one.
-    const b = await open(p, "many.mdx", width, width < 500);
-    const full = await b.evaluate((el) => el.clientWidth);
-    const moved = await b.evaluate((el, full) => {
-      const press = (key: string) => el.querySelector(".cbl-range")!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
-      const top = () => Math.round(el.querySelector(".cbl-plot")!.getBoundingClientRect().top - el.getBoundingClientRect().top);
-      return Array.from({ length: 30 }, (_, i) => full - 4 * i).flatMap((w) => {
-        (el as HTMLElement).style.inlineSize = `${w}px`;
-        const tops = new Set(["Home", ...Array<string>(10).fill("PageUp")].map((key) => (press(key), top())));
-        return tops.size > 1 ? [`${w} px: ${[...tops].join(", ")}`] : [];
+    const narrow = width < 500;
+    const height = narrow ? 1750 : 1150;
+    /** The picture's place in the board, and in the window. */
+    const place = (box: Element) => {
+      const top = box.querySelector(".cbl-plot")!.getBoundingClientRect().top;
+      return [top - box.getBoundingClientRect().top, top].map((n) => Math.round(n * 10) / 10).join();
+    };
+    for (const rel of ["loans.mdx", "far.mdx", "long.mdx", "tower.mdx", "many.mdx"]) {
+      const b = await open(p, rel, width, narrow, { height });
+      // At its end the page gets shorter as the list under the picture does, and the window has to stay.
+      if (rel === "loans.mdx") (await b.locator(".cbl-range").press("Home"), await toEnd(p));
+      const at = await sweep(b, place);
+      expect(at.length, rel).toBeGreaterThan(20);
+      expect([...new Set(at)], rel).toHaveLength(1);
+      if (rel === "loans.mdx") expect(await b.evaluate(() => document.querySelectorAll(".cbl-room").length), "the page got shorter").toBe(1);
+      if (rel !== "many.mdx") continue;
+      // Where a row breaks depends on the board's own width too: 30 widths up to this one, each with
+      // none, few, some and all of the cases under the line.
+      const moved = await b.evaluate((el) => {
+        const press = (key: string) => el.querySelector(".cbl-range")!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+        const top = () => Math.round(el.querySelector(".cbl-plot")!.getBoundingClientRect().top - el.getBoundingClientRect().top);
+        const full = el.clientWidth;
+        return Array.from({ length: 30 }, (_, i) => full - 4 * i).flatMap((w) => {
+          (el as HTMLElement).style.inlineSize = `${w}px`;
+          const tops = new Set(["Home", "PageUp", "PageUp", "End"].map((key) => (press(key), top())));
+          return tops.size > 1 ? [`${w} px: ${[...tops].join(", ")}`] : [];
+        });
       });
-    }, full);
-    expect(moved).toEqual([]);
+      expect(moved).toEqual([]);
+    }
   });
 }
 
@@ -631,6 +642,30 @@ test("in a fold, a callout and a <Tldr> at the page's end the picture stands sti
     await p.emulateMedia({ media: "screen" });
   }
 });
+test("in a box that can scroll and stands at its top, the picture stands still when the page around the box gets shorter", async ({ page: p }) => {
+  const b = await open(p, "loans.mdx", 1440, false, { height: 1150 });
+  // Higher than the board with an empty list, and lower than the board with a full one: the box, and the page, get shorter.
+  await b.locator(".cbl-range").press("End");
+  const least = await b.evaluate((el) => {
+    const board = el.closest(".caseboard")!;
+    const box = document.createElement("div");
+    box.id = "scrolls";
+    board.replaceWith(box);
+    box.append(board);
+    box.style.overflowY = "auto";
+    box.style.maxBlockSize = `${box.clientHeight + 150}px`;
+    return box.clientHeight;
+  });
+  await b.locator(".cbl-range").press("Home");
+  await toEnd(p);
+  const box = () => p.locator("#scrolls").evaluate((el) => ({ height: el.clientHeight, more: el.scrollHeight > el.clientHeight, scrolled: el.scrollTop }));
+  expect(await box()).toEqual({ height: least + 150, more: true, scrolled: 0 });
+  const start = (await b.evaluate(placeOf)).top;
+  expect(start, "the picture is in the window").toBeGreaterThan(100);
+  await b.locator(".cbl-range").press("End");
+  expect(await box()).toEqual({ height: least, more: false, scrolled: 0 });
+  expect((await b.evaluate(placeOf)).top).toBe(start);
+});
 test("the room goes as the page is scrolled up, with a wider or a narrower window and a closed fold, and is not on the next page", async ({ page: p }) => {
   const room = () => p.evaluate(() => [...document.querySelectorAll<HTMLElement>(".cbl-room")].reduce((n, r) => n + r.offsetHeight, 0));
   const scrollBy = (by: number) => p.evaluate(`${PANE}.scrollBy({ top: ${by}, behavior: "instant" })`);
@@ -778,16 +813,40 @@ test("the ring, the focus and the pressed mark are told apart, and a tight pile 
   const focused = await look("115");
   expect(focused.outline).toBe("solid");
   expect(focused.gap).toBeGreaterThan(focused.reach);
+  // Pressed too, its two rings reach further out, and the focus stands outside both.
+  await p.keyboard.press("Enter");
+  const both = await look("115");
+  expect([both.outline, both.reach, both.gap > both.reach]).toEqual(["solid", 4, true]);
   for (const colorScheme of ["light", "dark"] as const) {
     await p.emulateMedia({ colorScheme });
     await b.screenshot({ path: test.info().outputPath(`told-apart-${colorScheme}.png`) });
   }
+  // With forced colours a pressed mark over the line has the page's own colour as its border, and the line's as its ring.
+  await p.emulateMedia({ forcedColors: "active" });
+  const [pressed, colours] = await mark(b, "115").evaluate((m) => {
+    const c = getComputedStyle(m);
+    const probe = m.appendChild(document.createElement("i"));
+    const named = ["Canvas", "Highlight"].map((name) => ((probe.style.color = name), getComputedStyle(probe).color));
+    probe.remove();
+    return [{ border: c.borderTopColor, ring: c.boxShadow }, named] as const;
+  });
+  expect(colours[0]).not.toBe(colours[1]);
+  expect(pressed).toEqual({ border: colours[0], ring: `${colours[1]} 0px 0px 0px 2px` });
+  await b.screenshot({ path: test.info().outputPath("told-apart-forced.png") });
+  await p.emulateMedia({ forcedColors: "none" });
 
   // In the pushed-together pile the ring runs along the sides only, so it hides no status's band.
   const t = await open(p, "tower.mdx");
   await t.locator(".cbl-range").press("Home");
   const spread = await t.locator('.cbl-mark[aria-label^="T-50:"]').evaluate((m) => getComputedStyle(m).boxShadow.match(/-?[\d.]+px/g)!.map(parseFloat));
   expect(spread).toEqual([0, 0, 0, 0, 2, 0, 0, 0, -2, 0, 0, 0]);
+  // There the loans that came back late lie on top: over the lowest of them, what shows is late too.
+  const shown = await t.locator('.cbl-mark.cb-dot-wrong[aria-label^="T-"]').evaluateAll((marks) => {
+    marks[0]!.scrollIntoView({ block: "center" });
+    return marks.map((m) => m.getBoundingClientRect()).map((r) => document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)!.closest(".cbl-mark")!.className);
+  });
+  expect(shown).toHaveLength(20);
+  expect(shown.filter((c) => !c.includes("cb-dot-wrong"))).toEqual([]);
 });
 
 test("a finger drags the handle, and a scroll that starts on the picture leaves the line alone", async ({ browser }) => {

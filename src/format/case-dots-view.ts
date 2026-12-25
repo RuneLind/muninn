@@ -4,8 +4,8 @@
  * passes it to `formatWebHtml` as `caseDotsView`, so the chat bundle never
  * carries it. The squares are buttons named by case id and status; one tab
  * stop for the set (the arrow keys move between squares), and pressing one
- * says its `kort:` in a polite live line. The client half is
- * `wiki-visuals.ts`.
+ * says its id, status and `kort:` in a polite live line. The client half is
+ * `installCasePictures` (`wiki-case-picture.ts`).
  */
 
 import { caseKort, caseStatusLabel, groupCases, setApart, type BoardCase, type CaseDotsBoard, type CaseLabels, type CaseStatus } from "./case-board.ts";

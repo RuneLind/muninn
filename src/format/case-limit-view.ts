@@ -7,7 +7,7 @@
  * The server draws the picture with the line at `limit=`. The script
  * (`wiki-case-picture.ts`, and an exported page's own) moves the line, changes
  * the counts and hides or shows the cases in the list; every author's word is
- * already in the page, so the script carries only numbers. Without a script
+ * already in the page, so the script gets numbers and fixed words only. Without a script
  * the picture stands still and its slider and button do not show (`cbl-js`).
  */
 
@@ -55,7 +55,7 @@ const WORDS: Record<QuestionLanguage, { by: string; under: [string, string]; ove
 function widest(texts: readonly string[]): string {
   const zeros = texts.map((t) => t.replace(/\d/g, "0"));
   const most = (c: string) => c.repeat(Math.max(...zeros.map((t) => t.split(c).length - 1)));
-  // The digits last: a line may break after a minus that no digit follows.
+  // Sorted, so after a minus comes a point or a digit: no line breaks there.
   return [...new Set(zeros.join(""))].sort().map(most).join("");
 }
 

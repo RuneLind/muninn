@@ -58,7 +58,8 @@ export function installCasePictures(doc: Document, stateOf: typeof caseLimitStat
   const lineOf = (box: HTMLElement) => lines.get(box) ?? Number(rangeOf(box).getAttribute("value"));
 
   /** The room under the page's text: a page scrolled to its end that gets shorter would else move the picture under the
-   *  pointer. It is there only while the window reaches past the text's own end and shows some of that picture. */
+   *  pointer. A move of the line makes it anew, and a scroll or a resized window cuts it to what the window still
+   *  reaches into. A page that grows by itself (a fold opened below the board) keeps it until then. */
   let room: { el: HTMLElement; box: HTMLElement; pane: Element; px: number } | null = null;
   const dropRoom = () => {
     room?.el.remove();

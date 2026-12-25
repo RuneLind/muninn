@@ -31,7 +31,7 @@ export interface CaseLimitConfig {
   hi: number;
   /** Every number the line can stand on, lowest first, from `lo` to `hi`. */
   stops: number[];
-  /** With whole numbers the line stands half a step past its number; a mark can be wider than that step. */
+  /** With whole numbers the line stands 0.5 past the middle of its number's mark; half a mark can be wider than that. */
   half: 0 | 0.5;
   language: QuestionLanguage;
 }
@@ -191,8 +191,8 @@ function ticksTouch(cfg: CaseLimitConfig, ticks: readonly number[]): boolean {
   });
 }
 
-/** The axis's numbers: round ones, as many as fit 260 px in their own width;
- *  the axis's two ends when fewer than two of those fit, or two of them would touch. */
+/** The axis's numbers: round ones, at most six steps from end to end and fewer when
+ *  they are long (260 px); the axis's two ends when there are fewer than two, or two would touch. */
 export function caseLimitTicks(cfg: CaseLimitConfig): number[] {
   const longest = Math.max(String(cfg.lo).length, String(cfg.hi).length) + 1;
   const most = Math.max(2, Math.min(6, Math.floor(260 / (longest * 8 + 14))));
