@@ -755,8 +755,8 @@ const CHAT_SCRIPT = `
   ${wikiThreadBarScript()}
 
   function clearChat() {
-    sourcePanel.left();
     chatMessages.innerHTML = '<div class="empty-state">Select a thread from the sidebar</div>';
+    sourcePanel.left();
     chatInput.disabled = true;
     chatSend.disabled = true;
     chatHeader.querySelector('.chat-title').textContent = 'Select a thread';
@@ -1510,7 +1510,6 @@ const CHAT_SCRIPT = `
     inspectorUserPickedTab = false;
     inspectorAgentsAutoFocused = false;
     inspectorAgentsHasNew = false;
-    sourcePanel.left();
     pendingHandoffRoles = [];
     pendingOrchestrate = false;
     awaitingSpecReview = false;
@@ -1519,6 +1518,7 @@ const CHAT_SCRIPT = `
     // What is on screen stays until the read lands; what arrives from here on
     // belongs to the new thread and stays after it.
     for (var n = chatMessages.firstElementChild; n; n = n.nextElementSibling) n.dataset.stale = '1';
+    sourcePanel.left();
     chatMessages.querySelectorAll(TURN_BLOCKS + ', .typing-indicator').forEach(function(el) { el.remove(); });
     threadDrawn = false;
     setChatStatusText(threadStatusOf(activeConvId, activeThreadId));

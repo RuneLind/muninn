@@ -79,3 +79,19 @@ export function markName(t: PanelTexts, mark: ShownMark, claim: ShownClaim | und
 export function pageUrl(place: Pick<ShownPlace, "wiki" | "relPath">, panel: boolean): string {
   return `/wiki?wiki=${encodeURIComponent(place.wiki)}&relPath=${encodeURIComponent(place.relPath)}${panel ? "&panel=1" : ""}`;
 }
+
+/**
+ * Whether these headers keep a page of `own` out of a frame on `own`. A list of
+ * addresses that may name us counts as one that does.
+ */
+export function forbidsFrame(headers: Headers, own: URL): boolean {
+  const lists = (headers.get("content-security-policy") ?? "").toLowerCase().split(/[;,]/).map((d) => d.trim().split(/\s+/)).filter(([name]) => name === "frame-ancestors");
+  const lets = (source: string): boolean => {
+    if (source === "'self'" || source === "*" || source === own.protocol) return true;
+    const host = source.replace(/^[a-z][a-z0-9+.-]*:\/\//, "").replace(/[:/].*$/, "");
+    return host.startsWith("*.") ? own.hostname.endsWith(host.slice(1)) : host === own.hostname;
+  };
+  // With such a list the browser does not read the older header.
+  if (lists.length) return lists.some(([, ...sources]) => !sources.some(lets));
+  return (headers.get("x-frame-options") ?? "").split(",").some((v) => v.trim().toLowerCase() === "deny");
+}

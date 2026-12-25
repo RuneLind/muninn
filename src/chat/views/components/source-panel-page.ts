@@ -4,7 +4,7 @@ import type { ShownPlace } from "../../../answer-sources/shown.ts";
 import type { KEY_PEEK_ID } from "../../../dashboard/views/components/wiki-key-trace-model.ts";
 import { MODAL_SELECTOR } from "../../../dashboard/views/components/wiki-panes.ts";
 import { WIKI_LOAD_ERROR_ATTR, WIKI_PANEL_CLASS } from "../../../dashboard/views/components/wiki-panel-mode.ts";
-import { pageUrl } from "./source-panel-model.ts";
+import { forbidsFrame, pageUrl } from "./source-panel-model.ts";
 import { PLACE_MARK_CLASS, clearPlaceMarks, markPlace, scrollToPlace, uncoverPlace } from "./source-place.ts";
 
 /** So long the page has to appear in the frame. */
@@ -24,9 +24,27 @@ const SCROLLS: Record<string, [number, number]> = { PageDown: [0.9, 0], PageUp: 
 /**
  * What came of opening a page: `changed` is a page without the sentence, `gone`
  * a page the wiki no longer has, `failed` a load that may work the next time,
- * `refused` a frame whose document the browser keeps from us.
+ * `refused` a page that the server forbids to stand in a frame.
  */
 export type PageOutcome = "shown" | "changed" | "gone" | "failed" | "refused";
+
+/** The chat page's own fetch (`authed-fetch.ts`). */
+declare const authedFetch: typeof fetch;
+
+/**
+ * Whether the server forbids the frame. The browser keeps the document from us
+ * then, but just as well when the connection was cut: only an answer for this
+ * very address tells the two apart.
+ */
+async function isForbidden(url: string): Promise<boolean> {
+  try {
+    const res = await authedFetch(url, { redirect: "error", cache: "no-store", signal: AbortSignal.timeout(PAGE_MS) });
+    void res.body?.cancel();
+    return res.ok && forbidsFrame(res.headers, new URL(location.href));
+  } catch {
+    return false;
+  }
+}
 
 export interface PageFrame {
   show: (place: ShownPlace, title: string, done: (outcome: PageOutcome) => void) => void;
@@ -185,6 +203,7 @@ export function pageFrame(holder: HTMLElement, leave: () => void): PageFrame {
     let marks: HTMLElement[] = [];
     let touched = false;
     let article: Element | null = null;
+    let why: { forbidden?: boolean } | null = null;
 
     const step = (): void => {
       if (mine !== turn) return;
@@ -192,7 +211,12 @@ export function pageFrame(holder: HTMLElement, leave: () => void): PageFrame {
       const now = Date.now();
       if (!doc) {
         if (article) return;
-        if (loaded) return end(mineFrame.contentDocument ? "failed" : "refused");
+        if (loaded && mineFrame.contentDocument) return end("failed");
+        if (loaded && !why) {
+          const answer: { forbidden?: boolean } = why = {};
+          void isForbidden(url).then((is) => { answer.forbidden = is; });
+        }
+        if (why?.forbidden !== undefined) return end(why.forbidden ? "refused" : "failed");
         if (now - began > PAGE_MS) return end("failed");
         setTimeout(step, STEP_MS);
         return;

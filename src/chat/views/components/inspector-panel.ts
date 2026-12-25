@@ -709,13 +709,16 @@ export function inspectorPanelScript(): string {
     renderInspectorTabs();
   }
 
+  // The tabs as they were drawn last: the same ones are kept, for one may have the focus.
+  var inspectorTabsDrawn = '';
+
   function renderInspectorTabs() {
     var tabsEl = document.getElementById('inspectorTabs');
     var detailsEl = document.getElementById('inspectorDetailsTab');
     var agentsEl = document.getElementById('inspectorAgents');
     var sourcesEl = document.getElementById('inspectorSources');
     if (!tabsEl || !detailsEl || !agentsEl) return;
-    sourcePanel.refresh();
+    sourcePanel.renew();
     if (sourcePanel.alone) return;  // role user: nothing but the sources
 
     var handoffs = (devRun && devRun.handoffs) || [];
@@ -729,7 +732,7 @@ export function inspectorPanelScript(): string {
     // all (the .ins-tabs:empty rule hides it), so plain chats look exactly as before.
     if (!hasAgents && !hasSources) {
       if (sourcesEl) sourcesEl.style.display = 'none';
-      tabsEl.innerHTML = '';
+      tabsEl.innerHTML = inspectorTabsDrawn = '';
       detailsEl.style.display = '';
       agentsEl.style.display = 'none';
       return;
@@ -743,14 +746,19 @@ export function inspectorPanelScript(): string {
     if (inspectorTab === 'agents') inspectorAgentsHasNew = false;
 
     var newDot = (inspectorAgentsHasNew && inspectorTab !== 'agents') ? '<span class="ins-tab-new"></span>' : '';
-    tabsEl.innerHTML =
+    var html =
       '<button type="button" class="ins-tab' + (inspectorTab === 'details' ? ' active' : '') + '" data-ins-tab="details">Details</button>'
       + (hasAgents ? '<button type="button" class="ins-tab' + (inspectorTab === 'agents' ? ' active' : '') + '" data-ins-tab="agents">'
       + 'Agents <span class="ins-tab-count">' + handoffs.length + '</span>' + newDot + '</button>' : '')
       + (hasSources ? '<button type="button" class="ins-tab' + (inspectorTab === 'sources' ? ' active' : '') + '" data-ins-tab="sources">' + escapeHtml(sourcePanel.tabName) + '</button>' : '');
-    var btns = tabsEl.querySelectorAll('[data-ins-tab]');
-    for (var i = 0; i < btns.length; i++) {
-      btns[i].addEventListener('click', function() { switchInspectorTab(this.getAttribute('data-ins-tab')); });
+    if (html !== inspectorTabsDrawn) {
+      var held = tabsEl.contains(document.activeElement) && document.activeElement.getAttribute('data-ins-tab');
+      tabsEl.innerHTML = inspectorTabsDrawn = html;
+      var btns = tabsEl.querySelectorAll('[data-ins-tab]');
+      for (var i = 0; i < btns.length; i++) {
+        btns[i].addEventListener('click', function() { switchInspectorTab(this.getAttribute('data-ins-tab')); });
+      }
+      if (held) (tabsEl.querySelector('[data-ins-tab="' + held + '"]') || tabsEl.querySelector('.active')).focus({ preventScroll: true });
     }
 
     var showAgents = inspectorTab === 'agents';

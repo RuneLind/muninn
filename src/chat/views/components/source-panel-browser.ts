@@ -53,7 +53,10 @@ export function makeSourcePanel(host: Host) {
   /** The mark whose card is open. */
   let pressed: { id: string; index: number } | null = null;
   let inline: HTMLElement | null = null;
+  /** What the card under the paragraph says, and the list, and whose list it is. */
+  let inlineSays = "";
   let drawn = "";
+  let drawnFor = "";
   let open: SourceCard | null = null;
   /** What opened the page: closing it goes back there. */
   let openedBy: "card" | "number" = "card";
@@ -100,23 +103,31 @@ export function makeSourcePanel(host: Host) {
     // The card counts as pressed: its own number is lit, also under the paragraph on a narrow window.
     if (!kept) pressed = { id, index: card.claims[0]!.index };
     chosen = id;
-    const { title } = card.place;
-    const heading = headingOf(card.place);
     if (!open) sideAt = side.scrollTop;
     keepMark(() => {
-      open = card;
-      back.textContent = `← ${isNarrow() ? t.backToAnswer : t.allSources}`;
-      head.replaceChildren(sign(card.kind, card.no), el("b", "", title), heading ? el("small", "", heading) : "");
-      strip.replaceChildren(...misfits(card, t));
-      tab.replaceChildren(newTabLink(card, t, "src-tab"));
-      line.textContent = t.opening;
-      over.setAttribute("aria-label", title);
+      drawHead(card);
       over.hidden = false;
       coverPage();
       light();
     });
     back.focus({ preventScroll: true });
-    frame.show(card.place, title, (outcome) => {
+    loadPage(card);
+  }
+
+  /** What stands over the page. */
+  function drawHead(card: SourceCard): void {
+    const { title } = card.place;
+    const heading = headingOf(card.place);
+    open = card;
+    head.replaceChildren(sign(card.kind, card.no), el("b", "", title), heading ? el("small", "", heading) : "");
+    strip.replaceChildren(...misfits(card, t));
+    tab.replaceChildren(newTabLink(card, t, "src-tab"));
+    over.setAttribute("aria-label", title);
+  }
+
+  function loadPage(card: SourceCard): void {
+    line.textContent = t.opening;
+    frame.show(card.place, card.place.title, (outcome) => {
       line.textContent = said(outcome);
       if (outcome === "failed") return;
       if (outcome !== "refused") return void learnt.set(placeOf(card), outcome);
@@ -152,18 +163,34 @@ export function makeSourcePanel(host: Host) {
     node?.scrollIntoView({ block: "nearest" });
   }
 
-  function closePage(toCard = false): void {
-    if (!open) return;
-    const held = holds(over);
+  /** Which control of a card has the focus: "" for the card itself, null for none. */
+  const partIn = (card: Element | null | undefined) =>
+    holds(card) ? [".src-open", ".src-shut"].find((s) => document.activeElement!.matches(s)) ?? "" : null;
+  const focusPart = (card: HTMLElement, part: string) => ((part && card.querySelector<HTMLElement>(part)) || card).focus({ preventScroll: true });
+
+  /** The focus was on something of this answer that is gone. Never scrolls: a check that ends moves nobody. */
+  function focusAnswer(id: string | undefined): void {
+    const node = answers().find((n) => n.dataset.msgId === id);
+    if (node) node.tabIndex = -1;
+    (node ?? document.getElementById("chatInput"))?.focus({ preventScroll: true });
+  }
+
+  function hidePage(): void {
     frame.close();
     keepMark(() => {
       open = null;
       over.hidden = true;
       coverPage();
-      draw(true);
+      draw();
       drawInline();
       side.scrollTop = sideAt;
     });
+  }
+
+  function closePage(toCard = false): void {
+    if (!open) return;
+    const held = holds(over);
+    hidePage();
     if (!held) return;
     if (toCard) focusCard();
     else focusOn((openedBy === "card" && cardNow()?.querySelector<HTMLElement>(".src-open")) || markNow());
@@ -190,22 +217,43 @@ export function makeSourcePanel(host: Host) {
   }
 
   /** Draws the list again when it would say something else, and leaves it alone otherwise. */
-  function draw(again = false): void {
+  function draw(): void {
     const node = current();
     const check = node && checkOf(node);
     const several = answers().filter((n) => (checkOf(n)?.shown ?? "none") !== "none").length > 1;
-    const now = JSON.stringify([node?.dataset.msgId, check?.at, check?.shown, several, host.checksAnswers()]);
-    if (now === drawn && !again) return;
+    const question = node && several ? questionOf(node) : "";
+    const content = check ? contentOf(check) : null;
+    const notes = content && [...content.reds, ...content.sources].map(cardHost.note);
+    const now = JSON.stringify([node?.dataset.msgId, check?.shown, check?.reason, question, content, notes, refused, host.checksAnswers()]);
+    if (now === drawn) return light();
+    const held = holds(list) ? document.activeElement!.closest<HTMLElement>(".src-card, .src-without") : null;
+    const part = partIn(held);
+    const was = drawnFor;
     drawn = now;
+    drawnFor = node?.dataset.msgId ?? "";
+    fillList(node, check, question, content);
+    light();
+    if (!held) return;
+    const same = was === drawnFor ? sameCard(held) : null;
+    if (same) focusPart(same, part!);
+    else focusAnswer(was);
+  }
+
+  /** Where the claims of a card that was drawn before stand now. */
+  function sameCard(old: HTMLElement): HTMLElement | null {
+    const indexes = old.dataset.claims ? JSON.parse(old.dataset.claims) as number[] : [...old.querySelectorAll<HTMLElement>("[data-claim]")].map((n) => Number(n.dataset.claim));
+    const now = indexes.map((i) => listed(i)?.closest<HTMLElement>("[tabindex]")).filter((n) => !!n);
+    return now.find((n) => n.className === old.className) ?? now[0] ?? null;
+  }
+
+  function fillList(node: HTMLElement | undefined, check: Check | undefined, question: string, content: PanelAnswer | null): void {
     const top = el("div", "src-head", el("h3", "", t.sources));
     list.replaceChildren(top);
     if (!node || !check) {
       top.append(el("p", "src-line", host.checksAnswers() ? t.comes : t.neverHere));
       return;
     }
-    const question = several && questionOf(node);
     if (question) top.append(el("p", "src-for", t.answerTo(question)));
-    const content = contentOf(check);
     if (!content) {
       const why = check.reason === "other_source" ? t.otherSource : check.reason === "no_wiki_text" ? t.noWikiText : "";
       const said = check.shown === "running" ? t.running : check.shown === "failed" ? t.failed : [t.notChecked, why].filter(Boolean).join(" ");
@@ -225,7 +273,6 @@ export function makeSourcePanel(host: Host) {
       list.append(item);
     }
     if (content.without.length) list.append(withoutOf(content.without, t));
-    light();
   }
 
   /** Marks the pressed number and its card. */
@@ -237,10 +284,9 @@ export function makeSourcePanel(host: Host) {
     if (current()?.dataset.msgId === pressed.id) listed()?.classList.add("is-on");
   }
 
-  /** The pressed mark's place in the list: its card, or its line among the claims with no source. */
-  function listed(): HTMLElement | null {
-    if (!pressed) return null;
-    const { index } = pressed;
+  /** A claim's place in the list, the pressed one's when none is named: its card, or its line among the claims with no source. */
+  function listed(index = pressed?.index): HTMLElement | null {
+    if (index === undefined) return null;
     return [...list.querySelectorAll<HTMLElement>("[data-claims]")].find((n) => (JSON.parse(n.dataset.claims!) as number[]).includes(index))
       ?? list.querySelector<HTMLElement>(`[data-claim="${index}"]`);
   }
@@ -263,26 +309,60 @@ export function makeSourcePanel(host: Host) {
     if (anchor && was !== undefined) chat.scrollTop += anchor.getBoundingClientRect().top - was;
   }
 
+  /** The card under the paragraph: drawn again when it would say something else, taken away when it has nothing to say. */
   function drawInline(): void {
+    const slot = pressed && isNarrow() ? slotOf(pressed) : null;
+    const content = slot && contentOf(checks.get(pressed!.id)!);
+    const card = content ? cardOfClaim(content, pressed!.index) : undefined;
+    const without = content?.without.filter((c) => c.index === pressed!.index) ?? [];
+    const says = card || without.length ? JSON.stringify([pressed, card ?? without, card && cardHost.note(card), refused]) : "";
+    if (says === inlineSays && (!inline || inline.isConnected)) return;
+    inlineSays = says;
+    const part = partIn(inline);
     if (inline) {
-      const around = inline.parentNode!;
+      const around = inline.parentNode;
       inline.remove();
-      around.normalize();
+      around?.normalize();
       inline = null;
     }
-    if (!pressed || !isNarrow()) return;
-    const slot = slotOf(pressed);
-    const content = slot && contentOf(checks.get(pressed.id)!);
-    if (!slot || !content) return;
-    const card = cardOfClaim(content, pressed.index);
-    const without = content.without.filter((c) => c.index === pressed!.index);
-    if (!card && !without.length) return;
+    if (!slot || !says) return;
     inline = card ? cardOf(card, cardHost) : withoutOf(without, t);
     inline.classList.add("is-inline", "is-on");
     const shut = button("src-shut", "×", () => release());
     shut.setAttribute("aria-label", t.close);
     inline.prepend(shut);
     putUnder(slot.closest<HTMLElement>(".msg-body")!, slot, inline);
+    if (part !== null) focusPart(inline, part);
+  }
+
+  /** Makes all that the panel shows fit the answers and checks that are there now. */
+  function renew(): void {
+    if (pressed && !slotOf(pressed)?.querySelector("button")) {
+      const { id } = pressed;
+      const held = holds(over) || holds(inline);
+      pressed = null;
+      if (open) hidePage();
+      drawInline();
+      if (held) focusAnswer(id);
+    }
+    if (open) {
+      const content = contentOf(checks.get(pressed!.id)!);
+      const card = content && cardOfClaim(content, pressed!.index);
+      if (!card) closePage(true);
+      else if (JSON.stringify(card) !== JSON.stringify(open)) renewPage(card, open);
+    }
+    drawInline();
+    draw();
+  }
+
+  /** The open page's claim rests on something else now, or lacks other words. */
+  function renewPage(card: SourceCard, was: SourceCard): void {
+    const [onLink, inPage] = [holds(tab), holds(holder)];
+    drawHead(card);
+    if (onLink) lastOfHead().focus({ preventScroll: true });
+    if (placeOf(card) === placeOf(was)) return;
+    loadPage(card);
+    if (inPage && !holds(holder)) back.focus({ preventScroll: true });
   }
 
   /** The pressed card where the reader sees it: in the list, also in the drawer, or under its paragraph. */
@@ -367,7 +447,7 @@ export function makeSourcePanel(host: Host) {
     shutDrawers();
     if (pressed) host.showTab();
     drawInline();
-    draw(true);
+    draw();
     coverPage();
     if (held && !open) focusCard();
   });
@@ -411,7 +491,9 @@ export function makeSourcePanel(host: Host) {
     const was = slot.querySelector("button");
     slot.className = `src-slot${name ? ` src-${mark!.mark}` : ""}`;
     if (!name) {
+      const held = holds(was);
       was?.remove();
+      if (held) focusAnswer(id);
       delete slot.dataset.sign;
       return;
     }
@@ -435,29 +517,14 @@ export function makeSourcePanel(host: Host) {
   return {
     drawMark,
     misfitLine,
-    /** An answer's check was drawn. */
-    drawn(id: string): void {
-      if (pressed?.id === id && !slotOf(pressed)?.querySelector("button")) pressed = null;
-      if (pressed?.id === id && isNarrow() && !inline?.isConnected) drawInline();
-      draw();
-      light();
-    },
-    refresh: () => draw(),
-    /** The thread is left: nothing of it stays open. */
+    /** An answer's check was drawn, or the thread was. */
+    renew,
+    /** The thread is left. Called when its answers are off the screen, or marked as old. */
     left(): void {
-      // A login that ran out looks like a refusal, and it passes.
+      // The server may let the next page into the frame.
       refused = false;
-      if (open) {
-        frame.close();
-        open = null;
-        over.hidden = true;
-        coverPage();
-      }
-      inline?.remove();
-      inline = null;
-      pressed = null;
       chosen = null;
-      draw();
+      renew();
     },
     /** Whether the side column has something to say of sources in this thread. */
     has: () => host.checksAnswers() || !!current(),

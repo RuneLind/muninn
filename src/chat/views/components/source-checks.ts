@@ -125,7 +125,7 @@ export function sourceChecksScript(): string {
     var says = sourcePanel.misfitLine(id, marks) || document.createTextNode(text);
     if (note.firstChild.textContent !== says.textContent) note.firstChild.replaceChildren(says);
     check.shown = state;
-    sourcePanel.drawn(id);
+    sourcePanel.renew();
     renderInspectorTabs();
   }
 `;

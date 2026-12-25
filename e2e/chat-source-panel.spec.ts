@@ -12,7 +12,7 @@
  *
  * ENV PREREQUISITE: `bun run db:setup:test`. Ports come from `e2e/ports.ts`.
  */
-import { test, expect, type FrameLocator, type Page, type Route } from "@playwright/test";
+import { test, expect, type FrameLocator, type Page, type Route, type WebSocketRoute } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,6 +22,7 @@ import { e2eEnv } from "./e2e-env.ts";
 import { assertPortFree, waitForOwnServer } from "./own-server.ts";
 import { e2ePort } from "./ports.ts";
 import type { CheckedClaim } from "../src/answer-sources/check.ts";
+import type { ShownClaim, ShownMark } from "../src/answer-sources/shown.ts";
 import { plainText } from "../src/format/claims.ts";
 import { startSourceModel, type SourceModel } from "../src/test/fake-source-model.ts";
 import { LIBRARY, LIBRARY_TOOL, writeLibrary } from "../src/test/library-wiki.ts";
@@ -834,7 +835,7 @@ test("a server that refuses the frame: the card opens the page in a new tab, and
   // The next one does not try again.
   await mark(page, a, 4).click();
   await expect(lit(page).getByRole("button", { name: /Show the place/ })).toHaveCount(0);
-  // Until a thread is opened anew: a login that ran out looks the same, and it passes.
+  // Until a thread is opened anew: the server may let it in by then.
   await context.unroute(PANEL);
   await goTo(page, "elsewhere");
   await expect(page.locator(".msg-bot")).toHaveCount(0);
@@ -846,38 +847,139 @@ test("a server that refuses the frame: the card opens the page in a new tab, and
 const NOT_NOW = "The page could not be opened now. Try again in a while.";
 const once = (page: Page, url: RegExp, answer: (route: Route) => Promise<void>) => page.route(url, answer, { times: 1 });
 
-for (const [what, url, status, body] of [
-  ["the frame got a 502", PANEL, 502, "Bad gateway"],
-  ["the frame got a sign-in page", PANEL, 200, "<p>Sign in</p>"],
-  ["the reader's own read got a 500", /\/api\/wiki\/page\?/, 500, '{"error":"database is away"}'],
-  ["the reader's own read got a 401", /\/api\/wiki\/page\?/, 401, '{"error":"unauthorized"}'],
-  ["the reader's own read was cut", /\/api\/wiki\/page\?/, 0, ""],
-  ["the reader's list of pages got a 500", /\/api\/wiki\/pages\?/, 500, '{"error":"database is away"}'],
-] as const) {
+type Reply = (r: Route) => Promise<void>;
+const say = (status: number, body: string, headers: Record<string, string> = {}): Reply => (r) => r.fulfill({ status, body, contentType: "text/html", headers });
+const cut: Reply = (r) => r.abort("connectionreset");
+const forTheFrame = (headers: Record<string, string>): Reply => async (r) => {
+  const res = await r.fetch();
+  await r.fulfill({ response: res, headers: { ...res.headers(), ...headers } });
+};
+/** What each request for the address gets, the last one for all that follow. Takes the route away. */
+async function answerWith(page: Page, url: RegExp, replies: readonly Reply[]): Promise<() => Promise<void>> {
+  let n = 0;
+  const each: Reply = (r) => replies[Math.min(n++, replies.length - 1)]!(r);
+  await page.route(url, each);
+  return () => page.unroute(url, each);
+}
+const NO_FRAMES = { "x-frame-options": "DENY" };
+const READ = /\/api\/wiki\/page\?/;
+
+for (const [what, url, ...replies] of [
+  ["the frame got a 502", PANEL, say(502, "Bad gateway")],
+  ["the frame got a 502 with nothing in it", PANEL, say(502, "")],
+  ["the frame got a 404", PANEL, say(404, "nope")],
+  ["the frame got a sign-in page", PANEL, say(200, "<p>Sign in</p>")],
+  ["the frame's request was cut, and the server is well again", PANEL, cut, (r) => r.continue()],
+  ["the frame's request was cut, and the server is still away", PANEL, cut],
+  ["the frame's request was cut, and the server lets its own pages into a frame", PANEL, cut, forTheFrame({ "x-frame-options": "SAMEORIGIN", "content-security-policy": "frame-ancestors 'self'" })],
+  ["the frame got a gateway's 502 that no frame may show", PANEL, say(502, "Bad gateway", NO_FRAMES)],
+  ["the frame was sent to a sign-in page", PANEL, say(302, "", { location: "/sign-in-page" })],
+  ["the frame was sent to another site to sign in", PANEL, say(302, "", { location: "https://login.example.invalid/x" })],
+  ["the reader's own read got a 500", READ, say(500, '{"error":"database is away"}')],
+  ["the reader's own read got a 401", READ, say(401, '{"error":"unauthorized"}')],
+  ["the reader's own read got a gateway's 404", READ, say(404, "<p>nope</p>")],
+  ["the reader's own read got a 503", READ, say(503, '{"error":"page file unreadable"}')],
+  ["the reader's own read was cut", READ, cut],
+  ["the reader's list of pages got a 500", /\/api\/wiki\/pages\?/, say(500, '{"error":"database is away"}')],
+] as [string, RegExp, ...Reply[]][]) {
   test(`a page that could not be opened, ${what}: it says so, and the next press tries again`, async ({ page }) => {
     await openAnswered(page);
     const a = answers[0]!;
-    const fail = () => once(page, url, (r) => (status ? r.fulfill({ status, body, contentType: "text/html" }) : r.abort()));
-    await fail();
+    let well = await answerWith(page, url, replies);
     await showPage(page, a, 1);
     await expect(page.locator(".src-over-line")).toHaveText(NOT_NOW);
     await expect(page.locator(".src-over iframe")).toHaveCount(0);
     await expect(page.locator(".src-over").getByRole("link", { name: "Open the page in a new tab" })).toBeVisible();
+    await well();
     // The same number, with the page view still open.
     await mark(page, a, 1).click();
     await markedPlace(page);
     await expect(page.locator(".src-over-line")).toBeEmpty();
     await page.getByRole("button", { name: "All sources" }).click();
     // And from the card, which has learnt nothing from it.
-    await fail();
+    well = await answerWith(page, url, replies);
     await showPage(page, a, 4);
     await expect(page.locator(".src-over-line")).toHaveText(NOT_NOW);
+    await well();
     await page.getByRole("button", { name: "All sources" }).click();
     await expect(lit(page).locator(".src-note")).toHaveCount(0);
     await showPage(page, a, 4);
     await markedPlace(page);
   });
 }
+
+for (const width of [1440, 390]) {
+  test(`only a server that forbids the frame turns the page view off, at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await openAnswered(page);
+    const a = answers[0]!;
+    const card = page.locator(".src-card.is-on:visible");
+    let asked = 0;
+    page.on("request", (r) => { if (PANEL.test(r.url())) asked++; });
+    // A page that opens is asked for once.
+    await mark(page, a, 1).click();
+    await showIn(card).click();
+    await markedPlace(page);
+    expect(asked).toBe(1);
+    await page.locator(".src-back").click();
+    // The connection is cut while the reader stands in the frame.
+    let request: Route | undefined;
+    await once(page, PANEL, async (r) => { request = r; });
+    await showIn(card).click();
+    await expect.poll(() => !!request).toBe(true);
+    await page.locator(".src-over iframe").focus();
+    await request!.abort("connectionreset");
+    await expect(page.locator(".src-over-line")).toHaveText(NOT_NOW);
+    await expect(headLink(page)).toBeFocused();
+    expect([asked, await page.locator(".src-over iframe").count()]).toEqual([3, 0]);
+    await page.keyboard.press("Escape");
+    await expect(showIn(card)).toBeFocused();
+    await showIn(card).click();
+    await markedPlace(page);
+    await page.locator(".src-back").click();
+    // A page that is closed while the server is asked why is not spoken of.
+    let why: Route | undefined;
+    let well = await answerWith(page, PANEL, [cut, async (r) => { why = r; }]);
+    await showIn(card).click();
+    await expect.poll(() => !!why).toBe(true);
+    await page.keyboard.press("Escape");
+    await forTheFrame(NO_FRAMES)(why!);
+    await well();
+    await page.waitForTimeout(200);
+    await expect(card.locator(".src-note")).toHaveCount(0);
+    await expect(showIn(card)).toBeFocused();
+    // And one that is forbidden.
+    well = await answerWith(page, PANEL, [forTheFrame({ "content-security-policy": "frame-ancestors 'none'" })]);
+    await showIn(card).click();
+    await expect(card.locator(".src-note")).toHaveText("The page cannot be shown here. It opens in a new tab.");
+    await expect(card).toBeFocused();
+    await expect(over(page)).toBeHidden();
+    await well();
+  });
+}
+
+test("a page has fifteen seconds, also when nothing answers", async ({ page }) => {
+  await page.clock.install();
+  await openAnswered(page);
+  const a = answers[0]!;
+  const never: Reply = async () => {};
+  for (const [what, url, replies] of [
+    ["the frame got no page", PANEL, [say(204, "")]], ["the reader's own read", READ, [never]], ["the question why", PANEL, [cut, never]],
+  ] as [string, RegExp, Reply[]][]) {
+    let asked = 0;
+    const well = await answerWith(page, url, replies.map((r) => async (route: Route) => { asked++; await r(route); }));
+    await showPage(page, a, 1);
+    await expect.poll(async () => { await page.clock.runFor(100); return asked; }).toBe(replies.length);
+    await page.clock.fastForward(9_000);
+    await page.clock.runFor(200);
+    await expect(page.locator(".src-over-line"), what).toHaveText("Opening the page …");
+    await page.clock.fastForward(6_000);
+    await page.clock.runFor(200);
+    await expect(page.locator(".src-over-line"), what).toHaveText(NOT_NOW);
+    await well();
+    await page.getByRole("button", { name: "All sources" }).click();
+  }
+});
 
 test("a slow page has fifteen seconds, and then it could not be opened", async ({ page }) => {
   await page.clock.install();
@@ -1688,6 +1790,301 @@ test("a drawer put away: the focus goes to its button only from the drawer", asy
       expect(await readingAt(page)).toEqual(reading);
     }
   }
+});
+
+// ── What the panel shows is made from the answers and checks that are there now ──
+
+type Check = { state: string; reason?: string; marks?: ShownMark[]; claims?: ShownClaim[] };
+/** The answered thread, with the live connection in the test's hands: it can say more than the server does, and cut it. */
+async function openLive(page: Page) {
+  let socket!: WebSocketRoute;
+  await page.routeWebSocket(/\/chat\/ws$/, (ws) => { socket = ws; ws.connectToServer(); });
+  const readIs = () => page.waitForResponse((r) => /\/messages\?thread=/.test(r.url()) && r.ok());
+  const first = readIs();
+  await openAnswered(page);
+  const read = await first;
+  const conversationId = /conversations\/([^/]+)/.exec(read.url())![1]!;
+  const { messages } = await read.json() as { messages: { id: string; sourceCheck?: Check }[] };
+  const say = (event: object) => socket.send(JSON.stringify(event));
+  return {
+    /** The answer's own check, a copy to change. */
+    own: (a: Answer): Check => structuredClone(messages.find((m) => m.id === a.id)!.sourceCheck!),
+    check: (id: string, check: Check) => say({ type: "source_check", conversationId, threadId: answered, messageId: id, ...check }),
+    answer: (id: string, html: string) => say({ type: "message", conversationId, message: { id, sender: "bot", text: html, threadId: answered, timestamp: Date.now() } }),
+    /** The connection breaks, and the thread is read again. */
+    async readAgain() {
+      const next = readIs();
+      await socket.close();
+      await (await next).finished();
+      // The read is drawn as soon as it is parsed.
+      await page.waitForTimeout(200);
+    },
+  };
+}
+/** What has the focus, by what it is to the reader. */
+const focusOf = (page: Page) => page.evaluate(() => {
+  const n = document.activeElement as HTMLElement;
+  if (n === document.body) return "nothing";
+  if (n.matches(".msg-bot")) return `answer ${n.dataset.msgId}`;
+  if (n.closest(".src-slot")) return "number";
+  if (n.matches(".ins-tab")) return `tab ${n.dataset.insTab}`;
+  const card = n.closest(".src-card, .src-without");
+  const name = n.matches("iframe") ? "frame" : n === card ? "card" : n.className || n.id;
+  return card && n !== card ? `${name} in ${card.querySelector("mark, li")!.textContent}` : name;
+});
+/** The panel as the reader finds it: the card under the paragraph, the page view, its frame, the lit numbers. */
+const panelNow = (page: Page) => page.evaluate(() => [
+  document.querySelectorAll(".is-inline").length, document.querySelector<HTMLElement>(".src-over")!.hidden ? 0 : 1,
+  document.querySelectorAll(".src-over iframe").length, document.querySelectorAll(".src-slot.is-on").length,
+]);
+/** Opens the card of a number, or its page, and puts the focus in it, on the number, or nowhere. */
+async function standAt(page: Page, a: Answer, open: "card" | "page", focus: "open" | "card" | "head" | "frame" | "number" | "nothing"): Promise<void> {
+  const card = page.locator(".src-card.is-on:visible");
+  await mark(page, a, 0).click();
+  await expect(card).toBeFocused();
+  if (open === "page") {
+    await showIn(card).click();
+    await markedPlace(page);
+  }
+  if (focus === "open") await showIn(card).focus();
+  if (focus === "head") await headLink(page).focus();
+  if (focus === "frame") await inFrame(page).locator(".wiki-article").click({ position: { x: 3, y: 3 } });
+  if (focus === "number") await mark(page, a, 0).evaluate((n) => n.focus({ preventScroll: true }));
+  if (focus === "nothing") await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+}
+const FAILED: Check = { state: "failed" };
+const LEFT_OUT: Check = { state: "left-out", reason: "other_source" };
+/** Marks for another number of claims than the answer has: none is shown. */
+const OTHER_COUNT: Check = { state: "done", marks: [], claims: [] };
+
+for (const [width, rows] of [
+  [1440, [
+    ["card", "open", FAILED, "answer"], ["card", "number", LEFT_OUT, "answer"], ["card", "nothing", OTHER_COUNT, "nothing"],
+    ["page", "head", LEFT_OUT, "answer"], ["page", "frame", FAILED, "answer"], ["page", "nothing", FAILED, "nothing"], ["page", "number", OTHER_COUNT, "answer"],
+  ]],
+  [390, [
+    ["card", "card", FAILED, "answer"], ["card", "open", LEFT_OUT, "answer"], ["card", "number", OTHER_COUNT, "answer"], ["card", "nothing", FAILED, "nothing"],
+    ["page", "head", FAILED, "answer"], ["page", "frame", OTHER_COUNT, "answer"], ["page", "nothing", LEFT_OUT, "nothing"],
+  ]],
+] as const) {
+  test(`an answer that loses its marks at ${width} px loses its card and its page, and gets their focus`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const live = await openLive(page);
+    const a = answers[3]!;
+    for (const [open, focus, check, to] of rows) {
+      const name = [open, focus, check.state];
+      await standAt(page, a, open, focus);
+      const slotAt = () => bubble(page, a.id).locator(".src-slot").first().evaluate((n) => Math.round(n.getBoundingClientRect().top));
+      const at = await slotAt();
+      live.check(a.id, check);
+      await expect(bubble(page, a.id).locator(".src-slot button")).toHaveCount(0);
+      expect([...name, ...await panelNow(page)]).toEqual([...name, 0, 0, 0, 0]);
+      expect([...name, await focusOf(page)]).toEqual([...name, to === "answer" ? `answer ${a.id}` : "nothing"]);
+      // The check that ends does not scroll the reader.
+      expect([...name, await slotAt()]).toEqual([...name, at]);
+      // The panel says what is true of that answer, and none of its cards is left.
+      expect([...name, await page.locator("#inspectorSources .src-card").count()]).toEqual([...name, 0]);
+      expect(await page.locator("#inspectorSources").textContent()).toMatch(check.state === "failed" ? /Could not check/ : /Not checked against the wiki/);
+      // Escape has nothing left to close.
+      await page.keyboard.press("Escape");
+      expect([...name, await focusOf(page)]).toEqual([...name, to === "answer" ? `answer ${a.id}` : "nothing"]);
+      live.check(a.id, live.own(a));
+      await expect(mark(page, a, 0)).toHaveCount(1);
+    }
+  });
+}
+
+for (const width of [1440, 390]) {
+  test(`a mark that is another one now, at ${width} px: its card and its page say so, and the focus stays`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const live = await openLive(page);
+    const a = answers[3]!;
+    let loads = 0;
+    page.on("request", (r) => { if (PANEL.test(r.url())) loads++; });
+    const card = page.locator(".src-card.is-on:visible");
+    const own = live.own(a);
+    const half = live.own(a);
+    half.marks![0] = { mark: "half", no: 1 };
+    half.claims![0]!.place!.missing = ["twenty"];
+    const elsewhere = live.own(a);
+    elsewhere.claims![0]!.place = live.own(answers[4]!).claims![0]!.place;
+    const none = live.own(a);
+    none.marks![0] = { mark: "none" };
+    delete none.claims![0]!.place;
+
+    // The card alone.
+    await standAt(page, a, "card", "open");
+    live.check(a.id, half);
+    await expect(card.locator(".src-lacks")).toHaveText("The place does not say “twenty”");
+    expect(await focusOf(page)).toMatch(/^src-open in A parcel weighs/);
+    live.check(a.id, elsewhere);
+    await expect(card.locator("mark")).toHaveText("The blue van drives on Fridays.");
+    expect(await focusOf(page)).toBe("src-open in The blue van drives on Fridays.");
+    live.check(a.id, none);
+    await expect(page.locator(".src-without:visible li").first()).toHaveText(a.claims[0]!.text);
+    expect(await focusOf(page)).toBe("card");
+    live.check(a.id, own);
+    await expect(card.locator("mark")).toHaveText("A parcel weighs at most 20 kilos.");
+    expect(loads).toBe(0);
+    if (width === 390) await page.keyboard.press("Escape");
+
+    // The page of it: the same page is not loaded again, and another one is shown in its place.
+    await standAt(page, a, "page", "head");
+    expect(loads).toBe(1);
+    live.check(a.id, half);
+    await expect(over(page).locator(".src-lacks")).toHaveText("The place does not say “twenty”");
+    await expect(headLink(page)).toBeFocused();
+    await expect(marks(page)).toHaveCount(1);
+    expect(loads).toBe(1);
+    await inFrame(page).locator(".wiki-article").click({ position: { x: 3, y: 3 } });
+    live.check(a.id, elsewhere);
+    await expect(over(page).locator(".src-over-where b")).toHaveText("Changes");
+    expect((await markedPlace(page)).text).toBe("The blue van drives on Fridays.");
+    await expect(over(page).locator(".src-lacks")).toHaveCount(0);
+    await expect(headLink(page)).toHaveAttribute("href", /Changes\.md$/);
+    expect([loads, await focusOf(page), await page.locator(".src-over iframe").count()]).toEqual([2, "src-back", 1]);
+    // A mark without a page: only its card is left.
+    live.check(a.id, none);
+    await expect(over(page)).toBeHidden();
+    expect(await focusOf(page)).toBe("card");
+    await expect(page.locator(".src-without:visible")).toBeFocused();
+    expect(await panelNow(page)).toEqual([width === 390 ? 1 : 0, 0, 0, 1]);
+  });
+}
+
+test("a thread that is deleted or left takes its cards and its page with it", async ({ page }) => {
+  await newThread("somewhere else");
+  // Answered here: the thread itself is needed by the other tests.
+  await page.route(/\/chat\/threads\/[^/]+$/, (r) => (r.request().method() === "DELETE" ? r.fulfill({ json: { ok: true } }) : r.continue()));
+  page.on("dialog", (d) => void d.accept());
+  const a = answers[3]!;
+  const cards = page.locator(".src-card");
+  const empty = async (what: string) => {
+    await expect(over(page)).toBeHidden();
+    expect([what, await cards.count(), ...await panelNow(page)]).toEqual([what, 0, 0, 0, 0, 0]);
+    await expect(page.locator("#inspectorSources")).toContainText("The places in the wiki that the answers rest on will be shown here.");
+  };
+  for (const open of ["card", "page"] as const) {
+    // The bot is chosen again, and the list of its threads does not come yet.
+    await openAnswered(page);
+    await standAt(page, a, open, "nothing");
+    let held: Route | undefined;
+    await page.route(/\/chat\/threads\/[^/]+\/[^/]+$/, async (r) => { held = r; });
+    await page.locator(".bot-pill").first().dispatchEvent("click");
+    await expect(page.locator("#chatMessages")).toHaveText("Select a thread from the sidebar");
+    await empty(`the bot, with a ${open}`);
+    await page.unroute(/\/chat\/threads\/[^/]+\/[^/]+$/);
+    void held?.continue().catch(() => {});
+
+    // Another thread is chosen, and its messages do not come yet.
+    await openAnswered(page);
+    await standAt(page, a, open, open === "page" ? "head" : "open");
+    let read: Route | undefined;
+    await page.route(/\/messages\?thread=/, async (r) => { read = r; });
+    await page.locator(".thread-item", { hasText: "somewhere else" }).dispatchEvent("click");
+    await expect.poll(() => !!read).toBe(true);
+    await empty(`another thread, with a ${open}`);
+    await expect(page.locator("#chatInput")).toBeFocused();
+    // A number of the old thread, which is still on the screen, opens nothing.
+    await page.locator(".src-slot button").first().dispatchEvent("click");
+    await empty(`an old number, with a ${open}`);
+    await page.unroute(/\/messages\?thread=/);
+    await read!.continue();
+    await expect(page.locator(".msg-bot")).toHaveCount(0);
+
+    await openAnswered(page);
+    await standAt(page, a, open, "nothing");
+    await page.locator(`.thread-item-delete[data-delete-id="${answered}"]`).dispatchEvent("click");
+    await expect(page.locator("#chatMessages")).toHaveText("Select a thread from the sidebar");
+    await empty(`a deleted thread, with a ${open}`);
+  }
+});
+
+/** The list, the tabs and the card under the paragraph: marked, to tell a kept one from one made anew. */
+const parts = (page: Page) => page.locator("#inspectorSources > *, .ins-tab, .is-inline");
+const keep = (page: Page) => parts(page).evaluateAll((all) => all.forEach((n) => { (n as unknown as { kept?: boolean }).kept = true; }));
+const allKept = (page: Page) => parts(page).evaluateAll((all) => all.length > 3 && all.every((n) => (n as unknown as { kept?: boolean }).kept === true));
+
+for (const [width, at] of [[1440, "button"], [1440, "tab"], [390, "button"]] as const) {
+  test(`the connection breaks and the thread is read again, at ${width} px: nothing is made anew, and the focus stays on the ${at}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const live = await openLive(page);
+    await mark(page, answers[0]!, 1).click();
+    const has = at === "tab" ? page.locator('.ins-tab[data-ins-tab="sources"]') : showIn(page.locator(".src-card.is-on:visible"));
+    await has.focus();
+    await keep(page);
+    await live.readAgain();
+    await expect(has).toBeFocused();
+    expect(await allKept(page)).toBe(true);
+  });
+}
+
+test("a check that says the same, or is another answer's: no card and no tab is made anew", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 800 });
+  const live = await openLive(page);
+  const [a, other] = [answers[0]!, answers[1]!];
+  await mark(page, a, 1).click();
+  const tab = page.locator('.ins-tab[data-ins-tab="sources"]');
+  for (const [what, at] of [["the card", lit(page)], ["the tab", tab]] as const) {
+    await at.focus();
+    await keep(page);
+    live.check(a.id, live.own(a));
+    live.check(other.id, FAILED);
+    await expect(bubble(page, other.id).locator('.msg-source-note[data-state="failed"]')).toHaveCount(1);
+    await expect(at, what).toBeFocused();
+    expect([what, await allKept(page)]).toEqual([what, true]);
+    live.check(other.id, live.own(other));
+    await expect(bubble(page, other.id).locator('.msg-source-note[data-state="done"]')).toHaveCount(1);
+  }
+  // Tabs that do say something else: another one is chosen.
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".ins-tab.active")).toHaveText("Details");
+  expect(await focusOf(page)).toBe("tab details");
+  // It takes a press as before.
+  await tab.click();
+  await expect(lit(page)).toBeVisible();
+});
+
+test("a list that says something else now: the focus is on the same card, or else on its answer", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 800 });
+  const live = await openLive(page);
+  const a = answers[3]!;
+  await mark(page, a, 0).click();
+  // Another card than the pressed one, and the first one's text changes.
+  await showIn(listed(page, 4)).focus();
+  const other = live.own(a);
+  other.claims![0]!.place!.around.sentence = "A parcel weighs little.";
+  live.check(a.id, other);
+  await expect(lit(page).locator("mark")).toHaveText("A parcel weighs little.");
+  await expect(showIn(listed(page, 4))).toBeFocused();
+  await listed(page, 4).focus();
+  live.check(a.id, live.own(a));
+  await expect(lit(page).locator("mark")).toHaveText("A parcel weighs at most 20 kilos.");
+  await expect(listed(page, 4)).toBeFocused();
+  // Its claim has no source any more: the claim stands in the other part of the list.
+  const none = live.own(a);
+  none.marks![4] = { mark: "none" };
+  live.check(a.id, none);
+  await expect(listed(page, 4)).toHaveCount(0);
+  await expect(page.locator(".src-without")).toBeFocused();
+  // And then it has no mark at all.
+  none.marks![4] = { mark: "unchecked" };
+  live.check(a.id, none);
+  await expect(mark(page, a, 4)).toHaveCount(0);
+  expect(await focusOf(page)).toBe(`answer ${a.id}`);
+
+  // No number is pressed, and a new answer takes the panel over, with a first card of its own.
+  await page.reload();
+  const again = answers.at(-1)!;
+  await expect(page.locator('.msg-source-note[data-state="done"]')).toHaveCount(PARCEL_ANSWERS.length);
+  await page.getByRole("button", { name: "Sources", exact: true }).click();
+  await showIn(listed(page, 0)).focus();
+  live.answer("99999999-0000-4000-8000-000000000001", 'One more answer.<span class="src-slot"></span>');
+  live.check("99999999-0000-4000-8000-000000000001", { state: "done", marks: [{ mark: "full", no: 1 }], claims: [live.own(a).claims![1]!] });
+  await expect(page.locator("#inspectorSources .src-card")).toHaveCount(1);
+  await expect(listed(page, 0).locator("mark")).toHaveText("You may not send live animals or fireworks.");
+  expect(await focusOf(page)).toBe(`answer ${again.id}`);
 });
 
 test("a chosen answer stays when a new one comes, and the answer never moves", async ({ page }) => {

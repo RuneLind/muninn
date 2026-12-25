@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ShownClaim, ShownMark, ShownPlace } from "../../../answer-sources/shown.ts";
-import { cardOfClaim, markName, panelAnswer } from "./source-panel-model.ts";
+import { cardOfClaim, forbidsFrame, markName, panelAnswer } from "./source-panel-model.ts";
 import { PANEL_TEXTS } from "./source-panel-texts.ts";
 
 const at = (sentence: string, more: Partial<ShownPlace> = {}): ShownPlace =>
@@ -55,4 +55,23 @@ test("a heading that stands more than once is named with its chapter", () => {
   const name = (more: Partial<ShownPlace>) => markName(PANEL_TEXTS.en, { mark: "red" }, { text: "a", place: at("One.", more) });
   expect(name({ chapter: "Films" })).toBe("Does not match the page Loans, section Films › Late fees");
   expect(name({ heading: "Loans", chapter: "Films" })).toBe("Does not match the page Loans, section Films › Loans");
+});
+
+test("only headers that keep our own page out of the frame forbid it", () => {
+  const own = new URL("https://chat.example.invalid/chat?bot=a");
+  const forbids = (xfo: string | null, csp: string | null) => {
+    const headers = new Headers();
+    if (xfo !== null) headers.set("X-Frame-Options", xfo);
+    if (csp !== null) headers.set("Content-Security-Policy", csp);
+    return forbidsFrame(headers, own);
+  };
+  for (const [xfo, csp, is] of [
+    [null, null, false], ["DENY", null, true], ["deny", null, true], ["SAMEORIGIN, DENY", null, true], ["SAMEORIGIN", null, false], ["ALLOW-FROM https://x.example.invalid", null, false],
+    [null, "default-src 'none'", false], [null, "frame-ancestors 'none'", true], [null, "default-src 'self'; Frame-Ancestors 'none'", true], [null, "frame-ancestors", true],
+    [null, "frame-ancestors https://portal.example.invalid", true], [null, "frame-ancestors https://*.other.invalid https:evil", true],
+    [null, "frame-ancestors 'self'", false], [null, "frame-ancestors *", false], [null, "frame-ancestors https:", false],
+    [null, "frame-ancestors https://portal.example.invalid https://chat.example.invalid:443/", false], [null, "frame-ancestors *.example.invalid", false],
+    // Every list has to let us in, and with one the older header is not read.
+    [null, "frame-ancestors 'self', frame-ancestors 'none'", true], ["DENY", "frame-ancestors 'self'", false],
+  ] as const) expect([xfo, csp, forbids(xfo, csp)]).toEqual([xfo, csp, is]);
 });
