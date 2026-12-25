@@ -16,7 +16,7 @@ import { formatEmailHtml } from "./email-format.ts";
 import { READER_ONLY_ATTR } from "./reader-lens.ts";
 import { formatNumber, tryRuleReader, wireTryRules, type NumberFormat, type TryRuleData } from "./try-rule-paint.ts";
 import { textWidthPx } from "./system-map-view.ts";
-import { packSeries } from "./try-rule-view.ts";
+import { packSeries, tryRuleViewHtml } from "./try-rule-view.ts";
 
 // Invented rules only: a parcel service and a library.
 
@@ -183,9 +183,75 @@ describe("the picture", () => {
     expect(html.indexOf("next-moves")).toBeLessThan(html.indexOf("More."));
   });
 
-  test("a rule on one page does not reach into the next render", () => {
-    reader(PARCEL);
-    expect(formatWebHtml(PARCEL, { views: true })).not.toContain("vc try");
+  test("a text rendered while a page is drawn does not take the picture from the page's next rule", () => {
+    let nested = "";
+    const html = formatWebHtml(`${PARCEL}\n${LATE}`, {
+      views: true,
+      tryRuleView: (input) => {
+        nested ||= formatWebHtml(PARCEL);
+        return tryRuleViewHtml(input);
+      },
+    });
+    expect([html.split('class="vc try"').length - 1, nested.includes("vc try")]).toEqual([2, false]);
+  });
+
+  test("text before the two tables and after them stays on the page, in its place", () => {
+    const html = reader(PARCEL.replace("| Name | Rule |", "Read this first.\n\n| Name | Rule |").replace("\n</TryRule>", "\nAnd this after.\n\n</TryRule>"));
+    const at = ["Read this first.", '<section class="vc try"', "</section>", "And this after."].map((t) => html.indexOf(t));
+    expect([at.includes(-1), at]).toEqual([false, [...at].sort((a, b) => a - b)]);
+  });
+
+  /** A rule whose texts differ in length from stop to stop, in both parts, with an example's own number and a 0 that both parts give in turn. */
+  const WIDE = [
+    block("", ["Weight | 0–100 kg", "Price per kg | $3", "Ceiling | $40", "By weight | Price per kg × Weight", "**Postage** | the lower of By weight and Ceiling"], "Example | Weight | Price per kg | Postage", ["Small | 9.5 kg | | $28.50", "Large | 18 kg | | $40", "Dear | 2 kg | $11.25 | $22.50"]),
+    block("", ["Days | 0–20", "Up | Days − 15", "Down | 5 − Days", "**Fee** | the lower of Up and Down, at least 0"], "Example | Days | Up | Down | Fee", ["Early | 2 | -13 | 3 | 0", "Late | 18 | 3 | -13 | 0"]),
+    // The dearest day is an early one, with as many signs as the last day's $1.50 and one digit more.
+    block("", ["Days | 0–200", "**Price** | the higher of ($1000 − $10 × Days) and $1.50"], "Example | Days | Price", ["Early | 5 | $950", "Late | 150 | $1.50"]),
+    LATE,
+  ];
+  test("the room over the picture is for the widest numbers and the longest sentence at any stop", () => {
+    // Numbers of equal width, as they are drawn.
+    const px = (t: string) => textWidthPx(t.replace(/\d/g, "0"), 12);
+    for (const md of WIDE) {
+      const s = open(reader(md)).querySelector("section.try")!;
+      const data = dataOf(s);
+      const r = tryRuleReader(data, formatNumber);
+      const pairs = all(s, ".try-big-room").map((p) => all(p, "b").map((b) => px(b.textContent!)));
+      const sentences = all(s, "div.try-room .try-fit:last-child p").map((p) => p.textContent!.split(" ").map(px));
+      const missing = data.s.flatMap(({ a }, set) =>
+        r.stops.flatMap((_, stop) => {
+          const [x, y] = [r.show(0, stop), r.show(a, stop)];
+          const words = r.sentence(set, stop).split(" ").map(px);
+          return [
+            ...(pairs.some((p) => p[0]! >= px(x) && p[1]! >= px(y)) ? [] : [`${x}, ${y}`]),
+            ...(sentences.some((of) => of.length === words.length && of.every((w, i) => w >= words[i]!)) ? [] : [r.sentence(set, stop)]),
+          ];
+        }),
+      );
+      expect(missing.slice(0, 3)).toEqual([]);
+      // Nor is there room for a sentence no stop has: each is one of them, but for its numbers.
+      const shape = (t: string) => t.replace(/[−\d.,]+/g, "0");
+      const real = new Set(data.s.flatMap((_, set) => r.stops.map((_, stop) => shape(r.sentence(set, stop)))));
+      expect(all(s, "div.try-room .try-fit:last-child p").map((p) => shape(p.textContent!)).filter((t) => !real.has(t))).toEqual([]);
+    }
+  });
+
+  test("names at the right end stand apart where the lines end close, at the bottom and at the top", () => {
+    const tops = (rule: string[], examples: string[]) => {
+      const s = open(reader(block("", rule, "Example | Weight | Postage", examples))).querySelector(".try-draw")!;
+      return all(s, ".try-ends span").map((e) => Number(/top:(-?\d+)px/.exec(e.getAttribute("style")!)![1]));
+    };
+    const low = tops(["Weight | 0–20 kg", "Price | $100", "A | Price × (1 − Weight / 20 kg)", "B | $1", "**Postage** | the higher of A and B"], ["Light | 5 kg | $75", "Heavy | 20 kg | $1"]);
+    const high = tops(["Weight | 0–20 kg", "Price | $5", "Cap | $99", "A | Price × Weight", "**Postage** | the lower of A and Cap"], ["Light | 5 kg | $25", "Heavy | 20 kg | $99"]);
+    // A line of names is 15 px high, and the picture 190.
+    for (const [a, b] of [low, high] as [number, number][]) expect([b - a >= 15, a >= 0, b <= 200]).toEqual([true, true, true]);
+  });
+
+  test("the list goes only where each border's number stands under the picture", () => {
+    // At 50 % and 55.5 %: the names have room, the two numbers do not.
+    const s = open(reader(block("", ["Weight | 0–200 000 kg", "A | $1 × Weight", "B | $50 000 + $0.50 × Weight", "C | $105 500", "**Postage** | the lower of A and (the lower of B and C)"], "Example | Weight | Postage", ["One | 50 000 kg | $50 000", "Two | 105 000 kg | $102 500", "Three | 180 000 kg | $105 500"]))).querySelector("section.try")!;
+    expect(words(s, ".try-name")).toEqual(["A", "B", "C"]);
+    expect([all(s, ".try-border").length, s.querySelector(".try-list")!.className]).toEqual([1, "try-list"]);
   });
 
   test("twelve examples that each change a number keep the page small", () => {
@@ -260,7 +326,7 @@ describe("the browser's part", () => {
         slider.value = value;
         slider.dispatchEvent(new w.Event("input", { bubbles: true }));
       },
-      key: (s: Element, key: string) => s.querySelector("input.try-slider")!.dispatchEvent(new w.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })),
+      key: (s: Element, key: string, held: KeyboardEventInit = {}) => s.querySelector("input.try-slider")!.dispatchEvent(new w.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...held })),
       press: (s: Element, name: string) => all(s, "button").find((b) => b.textContent === name)!.click(),
     };
   };
@@ -283,8 +349,9 @@ describe("the browser's part", () => {
     expect(at(s)).toEqual({ says: ["5 kg", "$20"], why: "By weight decides: $4 × 5 kg. Ceiling would have given $40.", note: "with Price per kg $4, as in “Last year”", on: ["Last year"] });
     expect(all(s, ".try-draw").map((e) => e.hidden)).toEqual([true, false]);
     expect(s.querySelector(".try-say")!.getAttribute("aria-live")).toBe("polite");
-    // Dragging keeps it.
+    // Dragging keeps it, and is not read out at each stop: the slider says its own value.
     drag(s, "6");
+    expect(s.querySelector(".try-say")!.getAttribute("aria-live")).toBe("off");
     expect(at(s)).toMatchObject({ says: ["6 kg", "$24"], note: "with Price per kg $4, as in “Last year”", on: [] });
     press(s, "Use the rule's own numbers");
     expect(at(s)).toEqual({ says: ["6 kg", "$18"], why: "By weight decides: $3 × 6 kg. Ceiling would have given $40.", note: null, on: [] });
@@ -302,6 +369,35 @@ describe("the browser's part", () => {
     };
     expect([go("ArrowRight"), go("ArrowLeft", "ArrowLeft"), go("PageUp"), go("End"), go("ArrowUp"), go("Home"), go("ArrowDown")]).toEqual(["6 kg", "4 kg", "6 kg", "20 kg", "20 kg", "0 kg", "0 kg"]);
     expect(s.querySelector("input.try-slider")!.getAttribute("aria-valuetext")!.replaceAll("\u00a0", " ")).toBe("0 kg, Postage $0");
+  });
+
+  test("a key with Ctrl, Cmd or Alt is the browser's", () => {
+    const { d, at, key } = wired(PARCEL);
+    const s = d.querySelector("section.try")!;
+    // `dispatchEvent` gives false for a key that was taken.
+    expect([{ ctrlKey: true }, { metaKey: true }, { altKey: true }, {}].map((held) => [key(s, "ArrowRight", held), at(s).says[0]])).toEqual([[true, "5 kg"], [true, "5 kg"], [true, "5 kg"], [false, "6 kg"]]);
+  });
+
+  test("of two examples with the same numbers only the one that was pressed is marked", () => {
+    const twins = block("", PARCEL_RULE, "Example | Weight | Price per kg | Postage", ["Last year | 5 kg | $4 | $20", "The year before | 5 kg | $4 | $20", "A small box | 5 kg | | $15", "A heavy box | 18 kg | | $40"]);
+    const { d, at, press } = wired(twins);
+    const s = d.querySelector("section.try")!;
+    expect(at(s).on).toEqual(["Last year"]);
+    press(s, "The year before");
+    expect(at(s).on).toEqual(["The year before"]);
+  });
+
+  test("a rule in the small window a link shows is left alone", () => {
+    const { d, at, press, drag } = wired(PARCEL);
+    const s = d.querySelector("section.try")!;
+    const before = at(s);
+    const peek = d.createElement("div");
+    peek.className = "wiki-ref-peek";
+    s.replaceWith(peek);
+    peek.append(s);
+    press(s, "A heavy box");
+    drag(s, "14");
+    expect(at(s)).toEqual(before);
   });
 
   test("at every example it says what the server drew, and what the table says", () => {

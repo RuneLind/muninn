@@ -12,7 +12,7 @@
  * phone; and the words read at 4.5:1 in both themes.
  *
  * With TRY_RULE_SHOTS=<folder> it also writes a screenshot of each page in
- * light and dark at 1440, 1280 and 390 px.
+ * light and dark at 1440, 1280, 390 and 320 px.
  *
  * Synthetic fixtures only: an invented parcel service and library.
  */
@@ -23,6 +23,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { REVEAL_EVENT } from "../src/dashboard/views/components/wiki-hash-target.ts";
 import { e2eEnv } from "./e2e-env.ts";
 import { e2ePort } from "./ports.ts";
 import { paintedContrast } from "./contrast.ts";
@@ -85,6 +86,22 @@ const FERRY = rule(
   "Example | Length of the vehicle | Price for each metre of deck | Highest price for one crossing | Price of the crossing",
   ["A motorcycle | 2 m | | | $75", "A van | 10 m | | | $300", "A van in the summer season | 10 m | $50 | | $400", "A bus with no ceiling in the way | 18 m | | $900 | $540"],
 );
+// Three parts, the last with the longest sentence, and an answer that goes below 0.
+const ACCOUNT = rule(
+  "What is left in the account?",
+  "Name | Rule",
+  [
+    "Months | 0–24 months",
+    "Start | $1200",
+    "Rent for each month | $150",
+    "Most | $900",
+    "Lowest amount the bank lets the account go down to before it is closed | -$1500",
+    "Paid | (Start × 2 − Start) − (Rent for each month × 2 − Rent for each month) × Months",
+    "**Left** | the higher of (the lower of Most and Paid) and Lowest amount the bank lets the account go down to before it is closed",
+  ],
+  "Example | Months | Left",
+  ["One month | 1 months | $900", "Half a year | 6 months | $300", "Nearly two years | 23 months | -$1500"],
+);
 // One part ends at 0, so its name stands at the bottom, beside the last number under the axis.
 const SALE_END = rule(
   "What is left to pay?",
@@ -126,6 +143,7 @@ const PAGES: Record<string, string> = {
   "notes/close.mdx": page("Crate", CLOSE),
   "notes/ferry.mdx": page("Ferry", FERRY),
   "notes/sale-end.mdx": page("Sale", SALE_END),
+  "notes/account.mdx": page("Account", ACCOUNT),
   "notes/season.mdx": page("Season", SEASON),
   "notes/uneven.mdx": page("Uneven", UNEVEN.map(uneven).join("\n")),
 };
@@ -178,7 +196,7 @@ const says = async (s: Locator, x: string, answer: string) => {
   await expect(s.locator("[data-try-answer]")).toHaveText(answer);
 };
 const box = async (l: Locator) => (await l.boundingBox())!;
-/** Drags through the whole picture and presses each example and «own numbers»: where the picture and each button stood, one entry per place. */
+/** Drags through the whole picture and presses each example and «own numbers»: where the picture and each button stood in the block, one entry per place. */
 async function standsStill(p: Page, s: Locator) {
   const area = s.locator(".try-area:visible");
   await area.evaluate((el) => el.scrollIntoView({ block: "center" }));
@@ -187,9 +205,9 @@ async function standsStill(p: Page, s: Locator) {
     const w = window as unknown as { places: Set<string>; look: () => void };
     w.places = new Set();
     w.look = () => {
-      const down = scrollY + (document.querySelector("#articleWrap")?.scrollTop ?? 0);
+      const top = el.getBoundingClientRect().top;
       const seen = [el.querySelector(".try-draw:not([hidden]) .try-area")!, ...el.querySelectorAll(".try-range, .try-example")];
-      w.places.add(seen.map((e) => Math.round(e.getBoundingClientRect().top + down)).join(" "));
+      w.places.add(seen.map((e) => Math.round(e.getBoundingClientRect().top - top)).join(" "));
     };
     addEventListener("pointermove", w.look);
   });
@@ -694,6 +712,11 @@ test("the table button swaps the picture and the two tables, and paper has the t
   await button(s, "Drawing").click();
   await expect(s.locator(".try-area:visible")).toHaveCount(1);
   await says(s, "5 kg", "$15");
+  // So does a link or a discussion that goes to something in the tables.
+  await s.locator("td", { hasText: "A heavy box" }).evaluate((el, name) => el.dispatchEvent(new CustomEvent(name, { bubbles: true })), REVEAL_EVENT);
+  await expect(s.locator("table:visible")).toHaveCount(2);
+  await expect(button(s, "Table")).toHaveAttribute("aria-pressed", "true");
+  await button(s, "Drawing").click();
   await p.emulateMedia({ media: "print" });
   await expect(s.locator("table:visible")).toHaveCount(2);
   await expect(s.locator("table").first()).toHaveCSS("visibility", "visible");
@@ -820,7 +843,7 @@ for (const width of [1440, 1280, 390, 320]) {
 test("at every phone's width the keys move neither the picture nor the buttons", async ({ page: p }) => {
   test.setTimeout(60_000);
   const moved: string[] = [];
-  for (const [rel, title] of [["notes/ferry.mdx", "What does the crossing cost?"], ["notes/sale-end.mdx", "What is left to pay?"]] as const) {
+  for (const [rel, title] of [["notes/ferry.mdx", "What does the crossing cost?"], ["notes/sale-end.mdx", "What is left to pay?"], ["notes/account.mdx", "What is left in the account?"]] as const) {
     await open(p, rel);
     const s = ruleAt(p, title);
     for (let width = 320; width <= 440; width += 4) {
@@ -846,6 +869,38 @@ test("only a rule with an example that has its own numbers keeps room for that l
   expect(await room(ruleAt(p, "Hva må låneren betale?"))).toBeGreaterThan(20);
   await p.evaluate(() => document.documentElement.classList.remove("try-js"));
   expect(await room(ruleAt(p, "Hva må låneren betale?"))).toBeLessThan(10);
+});
+
+test("on a phone the list is whole, also where a wide screen has all of it in the picture", async ({ page: p }) => {
+  await open(p, "notes/parcel.mdx");
+  const s = ruleAt(p, "What does the parcel cost?");
+  const list = () => s.locator(".try-foot:not([hidden]) .try-list").evaluate((el) => [el.clientHeight > 0, el.clientHeight >= el.scrollHeight]);
+  await p.setViewportSize({ width: 1440, height: 900 });
+  expect(await list()).toEqual([false, false]);
+  for (const width of [560, 480, 390, 320]) {
+    await p.setViewportSize({ width, height: 900 });
+    expect([width, ...(await list())]).toEqual([width, true, true]);
+  }
+});
+
+test("the numbers over the picture are of equal width, so a line is as long at each stop", async ({ page: p }) => {
+  await open(p, "notes/loan.mdx");
+  const s = ruleAt(p, "Hva må låneren betale?");
+  await button(s, "Stort lån i fjor").click();
+  for (const sel of ["[data-try-x]", "[data-try-answer]", ".try-why", "[data-try-changed]"]) {
+    const widths = await s.locator(sel).evaluate((el) =>
+      ["1111111", "8888888", "4444444"].map((digits) => {
+        const copy = el.cloneNode() as HTMLElement;
+        copy.textContent = digits;
+        copy.style.cssText = "position:absolute;width:max-content";
+        el.after(copy);
+        const { width } = copy.getBoundingClientRect();
+        copy.remove();
+        return width;
+      }),
+    );
+    expect([sel, new Set(widths).size, widths[0]! > 0]).toEqual([sel, 1, true]);
+  }
 });
 
 test("one long word breaks wherever a name is shown, and nothing goes sideways", async ({ page: p }) => {

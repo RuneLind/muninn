@@ -5,11 +5,11 @@
  * picture. The reader's picture (`try-rule-view.ts`) and the lint
  * (`lint-try-rule.ts`) both read a rule through it.
  *
- * A rule is only drawn when it gives every example, and when every number in
- * it matters to one: the number is moved by 2 %, or by one in its last digit
- * if that is more, and the rule's answer to an example that uses it must move.
- * All of it is compared as it is shown: each row has its decimals
- * ({@link TryRuleRow.decimals}), and the picture writes it with the same.
+ * A rule is only drawn when it gives every example, and when an example shows
+ * every number in it but the range's ends. The number is moved by 2 %, and then
+ * by one in its last digit if that is more and the example uses the number: the
+ * answer must move, at the decimals its row is shown with
+ * ({@link TryRuleRow.decimals}), also where the example itself writes fewer.
  */
 
 import { isBlankOrCommentBlock } from "./decision-views.ts";
@@ -22,7 +22,7 @@ import { alike, isXForTimes, numbersIn, parseSum, sumValue, SumFault, takenIn, t
 import { UNSEEN } from "./unseen.ts";
 
 export const TRY_RULE_MAX = { rows: 30, numbers: 100, examples: 12, stops: 401, letters: 200 };
-/** Past this a value is not drawn, and a whole number is no longer exact. */
+/** Past this a value is not drawn: `sumValue` keeps 12 digits, which is then not every whole one. */
 const VALUE_MAX = 1e12;
 /** With whole numbers in the tables the slider goes by whole numbers, if that gives this many stops. */
 const WHOLE_MIN = 20;

@@ -270,6 +270,8 @@ describe("a bold name with an unseen sign beside it", () => {
         expect([which, name.indexOf(sign), read]).toEqual([which, name.indexOf(sign), [[], []]]);
       }
     }
+    // Nor does a fact-check mark beside it, which the reader takes out.
+    expect(readerCellBold('<Fact n="1" v="ok">**Postage**</Fact>')).toBe(true);
     // A sign that is seen beside the stars is no part of the bold.
     expect(readerCellBold("**Postage**.")).toBe(false);
     expect(readerCellBold("\u200BPostage")).toBe(false);

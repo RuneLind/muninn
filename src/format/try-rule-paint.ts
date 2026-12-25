@@ -2,9 +2,10 @@
  * The part of a `<TryRule>` that runs in the browser: it shows one of the stops
  * the server worked out (`try-rule-stops.ts`), and does no sum of the rule's.
  *
- * ⚠️ Both functions are also written into an exported page by their source
- * (`Function.toString`, `scripts/wiki-export-html-lib.ts`). So each stands on
- * its own: no import, no name from this file but {@link tryRuleReader}.
+ * ⚠️ {@link wireTryRules}, {@link tryRuleReader} and {@link formatNumber} are also
+ * written into an exported page by their source (`Function.toString`,
+ * `scripts/wiki-export-html-lib.ts`). So each stands on its own: no import and no
+ * other name from this file; the first gets the other two as arguments.
  */
 
 /** How one kind of number is written: decimals, and the text around it. */
@@ -169,7 +170,7 @@ export function wireTryRules(doc: Document, read: typeof tryRuleReader, format: 
   // A finger that may be scrolling the page: nothing moves until it goes sideways
   // or is let go where it came down. `from` is the stop to go back to.
   let finger: { id: number; area: Element; plot: HTMLElement; x: number; y: number; from: number; drags: boolean; stops: boolean } | null = null;
-  // A page that coasts scrolls in every frame, at most 53 ms apart as measured. A finger
+  // A page that coasts scrolls in every frame, under 100 ms apart in every run. A finger
   // that comes down within 150 ms of that `stops` the page, and is no tap.
   const scrolled = new WeakMap<Node, number>();
   doc.addEventListener("scroll", (e) => {

@@ -73,7 +73,8 @@ const WORDS = {
 type Labels = (typeof WORDS)["en"];
 
 const RO = `${READER_ONLY_ATTR}=""`;
-/** The picture's area as the server guesses it, to place text: the least and most it can be. A name that needs more than `wide` is left to the list. */
+/** The picture's area as the server guesses it, to place text. A screen can make it narrower than `least` and wider than
+ *  `most`: they only bound the room kept beside it, and which numbers it can get. A name that needs more than `wide` is left to the list. */
 const AREA = { height: 190, wide: 500, least: 200, most: 1000 };
 /** The area's own coordinates: a stretched SVG, so the lines fit any width. */
 const BOX = 1000;
@@ -420,7 +421,7 @@ function clipped(line: readonly Point[]): Point[][] {
   return runs;
 }
 
-/** A line as an SVG path, without the points a reader could not see are missing. */
+/** A line as an SVG path, less the points whose absence nobody could see. */
 function pathOf(line: readonly Point[]): string {
   const n = (v: number) => String(Math.round(v * BOX));
   return clipped(line).map((run) => `M${thinned(run).map(([x, y]) => `${n(x)} ${n(y)}`).join("L")}`).join("");

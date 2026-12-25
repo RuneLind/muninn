@@ -351,7 +351,6 @@ const emailRenderer: BlockRenderer = {
       // Nothing to collapse in mail: the «Mer om saken» part in full.
       case "More":
         return children;
-      // One plain line per row, other blocks in place.
       // The two tables as written, under the title: only the wiki reader draws a rule.
       case "TryRule": {
         const title = visibleText(attrs.title ?? "");
@@ -373,6 +372,7 @@ const emailRenderer: BlockRenderer = {
       // The list as written: only the wiki reader marks the terms.
       case "Glossary":
         return children;
+      // One plain line per row, other blocks in place.
       case "StatusRows":
         return rawChildren
           .map((b) =>

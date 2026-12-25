@@ -216,6 +216,13 @@ test("many rules, worked out in whole numbers and written in every way a writer 
   expect(Object.entries(seen).filter(([, n]) => n < 25)).toEqual([]);
 });
 
+test("how exact the picture is, where the slider or an example's own number says it", () => {
+  // 500 % is the number 5, and is written as a percentage all the same.
+  expect(shown(block(["Discount | 0–100 000 %", "**Fee** | $2 × Discount"], "Discount | Fee", ["500 % | $10"]))).toEqual([["500 %", "$10"]]);
+  // Below 1 with the rule's own rate, and not with an example's: two decimals, not four.
+  expect(shown(block(["Days | 0–12", "Rate | 0.01", "**Fee** | Rate × Days / 3"], "Days | Rate | Fee", ["10 | | 0.03", "6 | 4 | 8"]))).toEqual([["10", "0.03"], ["6", "8"]]);
+});
+
 describe("two values on the slider are one when the noise of the sum there parts them, and no more", () => {
   const named = (md: string) => {
     const w = read(md);
@@ -231,9 +238,16 @@ describe("two values on the slider are one when the noise of the sum there parts
     ["terms that cancel, and what is left divided by little", "0–12", ["Low | Days × 0.1 − 0.3", "Up | Low / 0.000001", "**Fee** | the lower of Up and ((Days / 10 − 0.3) / 0.000001)"], ["8 | 500000"], [["Up", 0]]],
     ["what is left of two equal terms is 0", "0–20", ["**Fee** | the higher of (Days × 0.7 / 7 − Days × 0.1) and (10 − Days)"], ["4 | 6", "20 | 0"], [["10 − Days", 0], [0, 10]]],
     ["a row rounded to 12 digits beside a sum that is not", "0–12", ["Part | Days / 7", "**Fee** | the higher of Part and (Days / 14 × 2)"], ["7 | 1", "12 | 1.71"], [["Part", 0]]],
+    ["a row that is rounded down has no noise left", "10–20", ["Half | Days × 30000000000, rounded down", "**Fee** | the higher of Half and (Half + 1)"], ["10 | 300000000001"], [["Half + 1", 10]]],
   ])("%s", (_, range, rows, examples, want) => {
     expect(named(block([`Days | ${range}`, ...rows], "Days | Fee", examples))).toEqual(want as never);
   });
+});
+
+test("a part ends where it first stops deciding, also where its line meets the answer once more before the next stop", () => {
+  // The stops are 500 apart. «Days» ends at 5020, and at 5062.5, an eighth of the way, it is the answer at one point.
+  const w = read(block(["Days | 0–200000", "Cap | 55220", "Drop | 10", "**Fee** | the higher of (the lower of Days and (Cap − Drop × Days)) and (10 × Days − 45562.5)"], "Days | Cap | Drop | Fee", ["3000 | | | 3000", "5000 | | 10.1 | 4720", "5000 | 54900 | | 4900"]));
+  expect("faults" in w ? w.faults.map((f) => f.en) : w.sets[0]!.fields.map((f) => Math.round(f.from * 100) / 100)).toEqual([0, 5020]);
 });
 
 /** The number that each fault of this kind says is not told from the rule's own. */
@@ -268,6 +282,8 @@ describe("a number that no example shows", () => {
     ["a rounding that tells", ["Days | 0–500", "**Fee** | 7.5 % × Days, rounded down"], ["100 | 7", "160 | 12"], []],
     ["a cap under a rounding", ["Days | 0–60", "**Fee** | (the lower of Days and 25) / 10, rounded down"], ["10 | 1", "20 | 2", "43 | 2"], ["25: 26"]],
     ["a floor under a rounding", ["Days | 0–60", "**Fee** | Days, at least 2.5, rounded down"], ["0 | 2", "3 | 3"], ["2.5: 2.6"]],
+    ["a floor that the answer, rounded, just reaches", ["Days | 0–70", "**Fee** | Days / 10, rounded down, at least 2, rounded down"], ["29 | 2", "45 | 4"], []],
+    ["a floor that the answer is equal to before the rounding", ["Days | 0–20", "**Fee** | Days / 2, at least 5, rounded down"], ["10 | 5", "16 | 8"], []],
     ["a cap between two stops alone", BETWEEN, ["100 | $200", "1 | $4"], ["$6: $7"]],
     ["the same, with an example there", BETWEEN, ["100 | $200", "1 | $4", "2 | $6"], []],
     ["a small amount in a large answer", ["Days | 0–90000000", "**Fee** | Days × $0.05 + $0.10"], ["60000000 | $3000000.10", "80000000 | $4000000.10"], []],
@@ -292,6 +308,10 @@ describe("a number that no example shows", () => {
   });
   test("when the rule's own divisor is 0 and an example uses it, that is what is told", () => {
     expect(faults(block(SHARED, "Days | People | Fee", ["10 | 2 | 5", "12 | | 3"])).map((f) => f.en)).toEqual([expect.stringContaining("«Fee» divides by zero")]);
+  });
+  test("where no number has a decimal sign, the second is written with the language's", () => {
+    const rows = ["Days | 0–20", "**Fee** | the lower of Days / 2 and (10 % / 1 %)"];
+    expect([others(rows, ["12 | 6"], "Days | Fee", "en")[1], others(rows, ["12 | 6"], "Days | Fee", "no")[1]]).toEqual(["1 %: 1.02 %", "1 %: 1,02 %"]);
   });
   test("the second number is written as the first, and can be read where it stands", () => {
     const cap = (most: string, five = "15 kr", language: "en" | "no" = "no") => others(["Dager | 0–20", `**Gebyr** | det laveste av 3 kr × Dager og ${most}`], [`5 | ${five}`], "Dager | Gebyr", language);

@@ -315,26 +315,31 @@ describe("sums", () => {
     };
     expect([value("−5 + Price"), value("Price + (−5)"), value("Price × (-2)"), value("the higher of -5 and Weight"), value("Price - -off", ["Weight", "Price", "-off", "Postage"])]).toEqual([31, 31, -72, 12, -4]);
   });
-  test("20 brackets inside each other are read", () => {
-    expect(sum(`${"(".repeat(20)}2${")".repeat(20)}`)).toBe(2);
+  test("20 brackets inside each other are read, a «lower of» counted with them", () => {
+    const nested = (n: number) => `${"(".repeat(n)}2${")".repeat(n)}`;
+    expect([sum(nested(20)), sum(`the lower of ${nested(19)} and 5`)]).toEqual([2, 2]);
+    expect(told(`the lower of ${nested(20)} and 5`)).toEqual(["has more than 20 brackets or «lower of» inside each other", "har mer enn 20 parenteser eller «laveste av» inni hverandre"]);
   });
-  test("a long row costs its length: twice as long is not four times as slow", () => {
+  // The fastest runs of each length are compared, and tried again till they are near: a busy machine makes some slow, not all.
+  test("a long row costs its length: eight times as long is not sixty-four times as slow", () => {
     const names = Array.from({ length: 30 }, (_, i) => `Row number ${i}`);
     for (const [bit, tail] of [["1 + ", "1"], ["1 000 ", "x"], ["Row number 1", "?"], ["    ", "1"], ["1,", "1"], ["-", "1"], ["(", ""], ["aaaaaaaaaaa ", ""]] as const) {
       const cost = (n: number) => {
         const text = bit.repeat(n) + tail;
         const from = performance.now();
-        for (let k = 0; k < 20; k++) {
-          try {
-            parseSum(text, names, 29);
-          } catch (e) {
-            if (!(e instanceof SumFault)) throw e;
-          }
+        try {
+          parseSum(text, names, 29);
+        } catch (e) {
+          if (!(e instanceof SumFault)) throw e;
         }
         return performance.now() - from;
       };
-      cost(500);
-      expect({ bit, ms: cost(2000) < 400 }).toEqual({ bit, ms: true });
+      let [short, long] = [Infinity, Infinity];
+      // Under a millisecond the clock says little.
+      const slow = () => long > 1 && long > 24 * short;
+      const from = performance.now();
+      for (let k = 0; k < 3 || (slow() && performance.now() - from < 3000); k++) [short, long] = [Math.min(short, cost(250)), Math.min(long, cost(2000))];
+      expect({ bit, slow: slow() }).toEqual({ bit, slow: false });
     }
   });
 });
@@ -733,6 +738,35 @@ describe("whether a value is written with %", () => {
     // A hundred times too much is told by its answer.
     expect(own(percent, "5", "5 %", " %")).toEqual(["the example «Own» says «Total» is 5 %, and the rule gives 500\u00a0%"]);
     expect(own("Loaves − 5", "5 %", "5")).toEqual(["the example «Own» says «Total» is 5, and the rule gives 0.05"]);
+  });
+});
+
+describe("what is told of a small rule", () => {
+  const NO_UNIT = "and the rule gives it with no unit";
+  const PERCENT = "puts % and a number with no unit together";
+  // [the rows, the head after «Example», the examples, how each reason begins or ends]: none is a rule that is drawn.
+  test.each<[string, string[], string, string[], string[]]>([
+    ["a sum ends with a comma", ["W | 0–20", "**T** | W × 2,"], "W | T", ["5 | 10"], ["the row «T» ends too early: «W × 2,»"]],
+    ["a bracket too many after «at least»", ["W | 0–20", "**T** | W, at least 3)"], "W | T", ["5 | 5"], ["the row «T» has «)», which is no row above it"]],
+    ["an x that a sign follows", ["W | 0–20", "**T** | W x × 5"], "W | T", ["5 | 25"], ["the row «T» has «x × 5», which is no row above it"]],
+    ["a word that begins with x, and a number", ["W | 0–20", "**T** | W × Xbox 5"], "W | T", ["5 | 25"], ["the row «T» has «Xbox 5», which is no row above it, no number and no sign"]],
+    ["a name with a mistake after another name", ["Weight | 0–20", "Day 1 | 2", "**T** | Day 1 × Weight Day 2"], "Weight | T", ["5 | 10"], ["the row «T» has «Day 2», which is no row above it"]],
+    ["a name with a mistake at the end of a range", ["Day 1 | 2", "W | 0–Day 9", "**T** | W × Day 1"], "W | T", ["5 | 10"], ["the row «W» has «Day 9», which is no row above it", "has no row with a range"]],
+    ["the last name written twice, after a unit x", ["W | 0–20", "Fee | 2", "X + Fee | 4", "**T** | W × 3x + Fee Fee"], "W | T", ["7 | 5"], ["the row «T» has «Fee» with no sign before it"]],
+    ["an answer with a unit the rule does not have", ["Loaves | 0–12", "**Mix** | 2 × Loaves"], "Loaves | Mix", ["3 | 6 kg"], [NO_UNIT]],
+    ["an amount for a number with no unit", ["Loaves | 0–12", "**Mix** | 2 × Loaves"], "Loaves | Mix", ["$3 | 6"], [NO_UNIT]],
+    ["0 % is a percentage, and not only a 0", ["W | 0–20", "**T** | W − 5, at least 0 %"], "W | T", ["2 | 0", "9 | 4"], [PERCENT]],
+    ["also as a row", ["W | 0–20", "Floor | 0 %", "**T** | W − 5, at least Floor"], "W | T", ["2 | 0", "9 | 4"], [PERCENT]],
+    ["$0 is an amount", ["W | 0–20 kg", "**T** | W − 5 kg, at least $0"], "W | T", ["2 kg | 0 kg", "9 kg | 4 kg"], ["the row «T» puts kg and $ together"]],
+    ["kg or $, till a sum with $ settles it", ["Loaves | 0–20 kg", "Rate | $3", "Cost | Rate × Loaves", "More | Cost + 1 kg", "**T** | the lower of Cost and $40"], "Loaves | T", ["5 kg | $15", "19 kg | $40"], ["the row «T» puts kg and $ together"]],
+    ["the same through a row in between", ["Loaves | 0–20 kg", "Rate | $3", "Cost | Rate × Loaves", "More | Cost + Cost", "Yet | More + 1 kg", "**T** | the lower of Cost and $40"], "Loaves | T", ["5 kg | $15", "19 kg | $40"], ["the row «T» puts kg and $ together"]],
+    ["a share made larger is still a percentage or not", ["L | 0–12", "Got | L / 4", "**T** | Got × 2 + 10 %"], "L | T", ["8 | 410 %", "4 | 210 %"], []],
+    ["also two of them added", ["L | 0–12", "**T** | (L / 4 + L / 2) + 5 %"], "L | T", ["8 | 605 %", "12 | 905 %"], []],
+    ["a divisor after «at least»", ["W | 0–10", "**T** | W, at least (12 / W)"], "W | T", ["9 | 9", "2 | 6"], ["the row «T» divides by zero when «W» is 0"]],
+    ["an example's own number makes a divisor 0", ["W | 1–20", "K | 30", "**T** | 60 / (K − W)"], "W | K | T", ["10 | | 3", "2 | 5 | 20"], ["the row «T» divides by zero when «W» is 5"]],
+  ])("%s", (_, rows, head, examples, want) => {
+    const said = faults(block(rows, examples.map((e, i) => `E${i}x | ${e}`), `Example | ${head}`)).map((f) => f.en);
+    expect(said.map((s, i) => (want[i] !== undefined && s.includes(want[i]) ? want[i] : s))).toEqual(want);
   });
 });
 
