@@ -43,6 +43,8 @@ export const sourceCheckTextScript = (): string => `var SOURCE_CHECK_TEXT = ${JS
 
 /** The page gives up this long after the check has to: its result is stored and sent first. */
 const RESULT_ON_ITS_WAY_MS = 5_000;
+/** Then it asks once more, and says «checking» at most this long while it waits. */
+const LAST_WORD_MS = 10_000;
 
 /** Injected into the chat page's IIFE. */
 export function sourceChecksScript(): string {
@@ -72,6 +74,8 @@ export function sourceChecksScript(): string {
       // The read is older than what an event said. A check that a newer read does
       // not know was cut off, as by a restart.
       if (sentSeq !== undefined && known.at > sentSeq) return drawSourceCheck(id);
+      // An event that a sleeping tab gets late: the read that told of the check is newer.
+      if (sentSeq === undefined && check.state === 'running' && known.state === 'running') return drawSourceCheck(id);
     }
     if (known) clearTimeout(known.timer);
     var now = { state: check.state, reason: check.reason, marks: check.marks, at: ++liveSeq };
@@ -85,20 +89,15 @@ export function sourceChecksScript(): string {
         now.timeUp = true;
         now.at = ++liveSeq;
         if (threadReadOut || messageNode(id)) catchUpThread();
+        // Whatever becomes of that read: who tells of the check stops this clock.
+        now.timer = setTimeout(function() {
+          now.untold = true;
+          keepPlace(function() { drawSourceCheck(id); }, true);
+        }, ${LAST_WORD_MS});
       }, left);
     }
     sourceChecks.set(id, now);
     drawSourceCheck(id);
-  }
-
-  // After a read, or the last try at one: a check it told of has a new entry, so one
-  // whose time is up and that is still here is not known.
-  function dropUntoldSourceChecks(sentSeq) {
-    sourceChecks.forEach(function(check, id) {
-      if (!check.timeUp || check.at > sentSeq || !messageNode(id)) return;
-      check.untold = true;
-      drawSourceCheck(id);
-    });
   }
 
   function sourceMarkLabel(m) {
@@ -121,10 +120,15 @@ export function sourceChecksScript(): string {
     slot.dataset.sign = m.no || (m.mark === 'red' ? '!' : '?');
   }
 
+  // Also on an answer that is on the screen only until a thread read lands (data-stale).
   function drawSourceCheck(id) {
-    var node = messageNode(id);
+    if (!sourceChecks.has(id)) return;
+    Array.from(chatMessages.children).forEach(function(n) { if (n.dataset.msgId === id) drawSourceCheckOn(n, id); });
+  }
+
+  function drawSourceCheckOn(node, id) {
     var check = sourceChecks.get(id);
-    if (!check || !node || !node.classList.contains('msg-bot') || node.dataset.failure) return;
+    if (!node.classList.contains('msg-bot') || node.dataset.failure) return;
     var slots = Array.from(node.querySelectorAll('.msg-body .src-slot'));
     var state = check.late ? 'failed' : check.state;
     var marks = state === 'done' ? check.marks || [] : [];
@@ -160,16 +164,22 @@ export function sourceCheckStyles(): string {
   return `
     /* The room is the same empty and drawn, so no line moves when the marks come. It is
        plain inline text, as a box could go to a line of its own, and the mark lies in its
-       padding. The zero width joiner counts as a part of the letter before it, so a word
-       too wide for the column breaks inside, never between its end and the room. */
+       padding. */
     .src-slot {
       padding: 0 10px; margin: 0 1px 0 4px; border-radius: 9px; vertical-align: middle; position: relative; top: -1px;
       font: 600 11px/1 -apple-system, BlinkMacSystemFont, sans-serif; white-space: nowrap; user-select: none;
     }
-    .src-slot::before { content: "\\200D" / ""; }
-    /* WebKit alone knows this font. It breaks before any text here, and never before a
-       span with none; Chromium would let such a span out of the column. */
-    @supports (font: -apple-system-body) { .src-slot::before { content: none; } }
+    /* Chromium lets a span with no text out of the column. The zero width non-joiner counts as
+       a part of the letter before it, so a word too wide for the column breaks inside, never
+       between its end and the room. It leaves that letter the shape it has at a word's end,
+       where the joiner would draw an Arabic word as if it went on. */
+    .src-slot::before { content: "\\200C" / ""; }
+    /* WebKit (the font) and Firefox keep a span with no text beside its word, and break before
+       one with text, Firefox after Thai and Khmer. */
+    @supports (font: -apple-system-body) or (-moz-appearance: none) { .src-slot::before { content: none; } }
+    /* Every browser breaks after a button, so a <Fact>'s takes in the room behind it. */
+    .msg-body .fc-chip:has(+ .src-slot) { margin-right: 25px; }
+    .fc-chip + .src-slot { margin-left: -21px; }
     .src-slot[data-sign]::after {
       content: attr(data-sign); position: absolute; left: 0; top: calc(50% - 9px); box-sizing: border-box;
       display: flex; align-items: center; justify-content: center;
