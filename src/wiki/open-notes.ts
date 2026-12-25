@@ -5,9 +5,12 @@
  */
 import { join } from "node:path";
 import { sentenceEnd } from "../format/lead-sentence.ts";
-import { firstCodeBlock, parseBlocks, parseChecklist, type Block, type ComponentBlock } from "../format/markdown-ast.ts";
+import { trailingCheck } from "../format/check-trailing.ts";
+import { firstCodeBlock, isTaskList, parseBlocks, parseChecklist, type Block, type ComponentBlock, type ListBlock, type ListChild } from "../format/markdown-ast.ts";
 import { withoutSentinelDelimiters } from "../format/markdown-core.ts";
-import { readerCellText } from "../web/web-format.ts";
+import { checkPageFileRef } from "../format/query-block.ts";
+import { labelGridItems } from "../format/reader-shapes.ts";
+import { itemQuoteParts, readerCellText, SHAPE_TRANSPARENT } from "../web/web-format.ts";
 import { displayTitleOf } from "./core/wiki-filter.ts";
 import { wikiLinksAsText } from "./decision-text.ts";
 import { flattenBlockLine } from "./find-everywhere.ts";
@@ -32,8 +35,11 @@ export const OPEN_NOTE_TOPIC_MAX = 80;
 /** As the reader reads it: a link in the mark's place is no callout. */
 const CALLOUT = new RegExp(String.raw`^${CALLOUT_MARK_SOURCE}(?!\([^)]+\))[+-]?[ \t]*(.*)$`);
 
-/** The blocks inside a component that the reader draws. */
-function drawnBlocks({ name, children }: ComponentBlock): readonly Block[] {
+const isList = (b: Block | ListChild): b is ListBlock => b.type === "ul" || b.type === "ol";
+
+/** The blocks inside a component that the reader draws, without the list items
+ *  that the component draws itself, where a quote is text. */
+function drawnBlocks({ name, attrs, children }: ComponentBlock): readonly Block[] {
   if (name === "Diagram" || name === "Embed") return [];
   // Drawn from its steps, its code or its tabs alone, when it has them.
   if (name === "Checklist" && parseChecklist(children).length) return [];
@@ -42,16 +48,62 @@ function drawnBlocks({ name, children }: ComponentBlock): readonly Block[] {
     const tabs = children.filter((b) => b.type === "component" && b.name === "Tab");
     if (tabs.length) return tabs;
   }
+  if (name === "RunChecklist") return children.filter((b) => !isList(b));
+  if (name === "RuleTree") {
+    const tree = children.find(isList);
+    return children.filter((b) => b !== tree);
+  }
+  if (name === "NextMoves") {
+    return children.map((b) => (b.type === "component" && b.name === "Lane" ? { ...b, children: b.children.filter((c) => !isList(c) || !isTaskList(c)) } : b));
+  }
+  // Their own items, with ordinary lists under them.
+  const ownItems = name === "Timeline" || name === "DecisionLog" || name === "PageChain" || name === "StatusRows";
+  if (ownItems || (name === "Steps" && checkPageFileRef((attrs.src ?? "").trim(), ["diagram"]) === "ok")) {
+    return children.flatMap((b): Block[] => (isList(b) ? (b.nested ?? []).flatMap((under) => (under ?? []).filter(isList)) : [b]));
+  }
   return children;
 }
 
-/** The `> [!type]` callouts the reader draws, in the page's order. */
-function* calloutsIn(blocks: readonly Block[]): Generator<{ heading: string; body: string[] }> {
+interface Callout {
+  heading: string;
+  body: string[];
+}
+
+function* calloutOf(lines: readonly string[]): Generator<Callout> {
+  const opens = CALLOUT.exec(lines[0]!);
+  if (opens) yield { heading: opens[2]!, body: lines.slice(1) };
+}
+
+/** The `> [!type]` callouts the reader draws, in the page's order. `shapes`:
+ *  a list here can be drawn as a label grid (`readerShapesOn`). */
+function* calloutsIn(blocks: readonly Block[], shapes = true): Generator<Callout> {
   for (const block of blocks) {
-    if (block.type === "component") yield* calloutsIn(drawnBlocks(block));
-    const opens = block.type === "blockquote" ? CALLOUT.exec(block.lines[0]!) : null;
-    if (opens) yield { heading: opens[2]!, body: (block as { lines: string[] }).lines.slice(1) };
+    if (block.type === "component") yield* calloutsIn(drawnBlocks(block), shapes && SHAPE_TRANSPARENT.has(block.name));
+    else if (block.type === "blockquote") yield* calloutOf(block.lines);
+    else if (isList(block)) yield* calloutsInList(block, shapes, true);
   }
+}
+
+/** Those in a list: each item's text, then what is under it. */
+function* calloutsInList(list: ListBlock, shapes: boolean, top: boolean): Generator<Callout> {
+  const marked = list.items.some((item) => item.includes("[!"));
+  const texts = top && marked ? list.items.map((item) => trailingCheck(item)?.[0] ?? item) : list.items;
+  // A label grid prints its items' own text as text.
+  const grid =
+    marked && top && shapes && list.type === "ul" &&
+    labelGridItems(texts, (k) => (list.nested?.[k] ?? []).some(isList), (label) => readerCellText(wikiLinksAsText(label))) !== null;
+  for (const [k, text] of texts.entries()) {
+    if (marked && !grid) yield* calloutsInItem(text, true);
+    for (const under of list.nested?.[k] ?? []) {
+      if (isList(under)) yield* calloutsInList(under, shapes, false);
+      else if (under.type === "paragraph") yield* calloutsInItem(under.text, false);
+    }
+  }
+}
+
+function* calloutsInItem(text: string, own: boolean): Generator<Callout> {
+  if (!text.includes("[!")) return;
+  for (const part of itemQuoteParts(text, own)) if (part.quote) yield* calloutOf(part.lines);
 }
 
 /** Inline markdown as the words the reader shows, with no `**` left over from

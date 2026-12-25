@@ -3,6 +3,7 @@ import { mkdir, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { COMPONENT_NAMES } from "../format/markdown-ast.ts";
+import type { PageFiles } from "../format/query-block.ts";
 import { testTempDir } from "../test/temp-dir.ts";
 import { __forgetOpenNotesForTest, OPEN_NOTE_TOPIC_MAX, openNotesOf, openNoteTopics } from "./open-notes.ts";
 import { questionRenderOptionsFor, renderWikiHtml } from "./render.ts";
@@ -67,8 +68,8 @@ describe("which notes count", () => {
 });
 
 /** The titles of the notes the reader draws, without the words they all end with. */
-const drawn = (raw: string) =>
-  [...renderWikiHtml(raw, () => undefined, { views: true, readerShapes: true, question: questionRenderOptionsFor(raw, null, true) }).matchAll(/<div class="callout callout-\w+"><strong class="callout-title">(.*?)<\/strong>/g)].flatMap((m) => /^(.*) — not settled yet$/.exec(m[1]!)?.[1] ?? []);
+const drawn = (raw: string, files?: PageFiles) =>
+  [...renderWikiHtml(raw, () => undefined, { files, views: true, readerShapes: true, question: questionRenderOptionsFor(raw, null, true) }).matchAll(/<div class="callout callout-\w+"><strong class="callout-title">(.*?)<\/strong>/g)].flatMap((m) => /^(.*) — not settled yet$/.exec(m[1]!)?.[1] ?? []);
 
 describe("the notes are the ones the reader draws", () => {
   const A = "> [!warning] A — not settled yet\n> Lines.";
@@ -84,7 +85,7 @@ describe("the notes are the ones the reader draws", () => {
     ["in a code block", `\`\`\`md\n${A}\n\`\`\`\n\n${B}`, ["B"]],
     ["in a longer code block", `\`\`\`\`\n\`\`\`\n${A}\n\`\`\`\n\`\`\`\`\n\n${B}`, ["B"]],
     ["between tildes", `~~~\n${A}\n~~~\n\n${B}`, ["A", "B"]],
-    ["after a blank line in a list", `- one\n\n  ${A.replace("\n", "\n  ")}\n\n${B}`, ["B"]],
+    ["after a blank line in a list", `- one\n\n  ${A.replace("\n", "\n  ")}\n\n${B}`, ["A", "B"]],
     ["right under a list item", `- one\n${A}\n\n${B}`, ["A", "B"]],
     ["in an indented block", `Text\n\n    ${A.replace("\n", "\n    ")}\n\n${B}`, ["B"]],
     ["one space in front", ` ${A}\n\n${B}`, ["B"]],
@@ -110,6 +111,55 @@ describe("the notes are the ones the reader draws", () => {
     expect(topics(raw)).toEqual(names);
   });
 
+  const C = "> [!note] C — not settled yet\n> Lines.";
+  /** A note as the text of a list item, after its sign. */
+  const item = (sign: string, note = A) => `${sign} ${note.replaceAll("\n", `\n${" ".repeat(sign.length + 1)}`)}`;
+  const deeper = (md: string) => md.replaceAll(/^(?=.)/gm, "  ");
+  const labels = (note: string) => `- **Rye:** dark\n${note}\n- **Oat:** light\n- **Bran:** rough`;
+  test.each([
+    ["on the item's own line", `${item("-")}\n\n${B}`, ["A", "B"]],
+    ["on a line under it", `- one\n${deeper(A)}\n\n${B}`, ["A", "B"]],
+    ["on a line under it, further in", `- one\n    ${A.replace("\n", "\n    ")}\n\n${B}`, ["A", "B"]],
+    ["in a list in a list", `- one\n${deeper(item("-"))}\n\n${B}`, ["A", "B"]],
+    ["after a blank line in a list in a list", `- one\n  - two\n\n${deeper(deeper(A))}\n\n${B}`, ["A", "B"]],
+    ["in an ordered list", `1. one\n${item("2.")}\n\n   ${C.replace("\n", "\n   ")}\n\n${B}`, ["A", "C", "B"]],
+    ["in a list with boxes to tick", `- [ ] one\n${deeper(A)}\n- [x] two\n\n${deeper(C)}\n\n${B}`, ["A", "C", "B"]],
+    ["right after a box to tick", `- [ ] ${A.split("\n")[0]}\n\n${B}`, ["B"]],
+    ["two notes in one item", `${item("-")}\n\n${deeper(C)}\n\n${B}`, ["A", "C", "B"]],
+    ["two notes with a text line between them", `${item("-")}\n  text\n${deeper(C)}\n\n${B}`, ["A", "C", "B"]],
+    ["after text in the item's later paragraph", `- one\n\n  text\n${deeper(A)}\n\n${B}`, ["A", "B"]],
+    ["in the last item, with a paragraph after the list", `- one\n${item("-")}\n\nText\n\n${B}`, ["A", "B"]],
+    ["the item's text, then what is under it, then the next item", `${item("-")}\n${deeper(item("-", C))}\n${item("-", B)}`, ["A", "C", "B"]],
+    ["a sign that means «more than»", `- > 21 days [!warning] A — not settled yet\n\n${B}`, ["B"]],
+    ["a note under a line with that sign", `- > 21 days\n${deeper(A)}\n\n${B}`, ["A", "B"]],
+    ["a note under a line with that sign, after a blank line", `- one\n\n  > 21 days\n${deeper(A)}\n\n${B}`, ["B"]],
+    ["beside a bold label, a list under another list's item", `- one\n${deeper(labels(deeper(A)))}\n\n${B}`, ["A", "B"]],
+    ["beside a bold label in an ordered list", `${labels(deeper(A)).replaceAll(/^-/gm, "1.").replaceAll(/^  >/gm, "   >")}\n\n${B}`, ["A", "B"]],
+    ["a line of a quote in an item, not its first", `- > Text\n${deeper(A)}\n\n${B}`, ["B"]],
+    ["in a code block in an item", `- one\n\n  \`\`\`md\n${deeper(A)}\n  \`\`\`\n\n${B}`, ["B"]],
+    ["beside a check at the end of its line", `- ${A.split("\n")[0]} <Check pr="1" />\n\n${B}`, ["A", "B"]],
+    ["in the text beside a bold label", `${labels(deeper(A))}\n\n${B}`, ["B"]],
+    ["after a blank line beside a bold label", `${labels(`\n${deeper(A)}\n`)}\n\n${B}`, ["A", "B"]],
+    ["beside a bold label, with a list under one of them", `${labels(deeper(A))}\n  - x\n\n${B}`, ["A", "B"]],
+    ["beside a bold label, with only a check after one of them", `${labels(deeper(A)).replace("light", '<Check pr="1" />')}\n\n${B}`, ["A", "B"]],
+    ["beside a bold label too long for its column", `${labels(deeper(A)).replace("Rye", "Rye ".repeat(20))}\n\n${B}`, ["A", "B"]],
+    ["beside a bold label, the list in a fold", `<Fold title="F">\n\n${labels(deeper(A))}\n\n</Fold>\n\n${B}`, ["B"]],
+    ["beside a bold label, the list in a card", `<Callout>\n\n${labels(deeper(A))}\n\n</Callout>\n\n${B}`, ["A", "B"]],
+    ["in a lane", `<NextMoves>\n<Lane kind="you">\n\n- one\n${deeper(A)}\n\n</Lane>\n</NextMoves>\n\n${B}`, ["A", "B"]],
+    ["in a lane's list with boxes to tick", `<NextMoves>\n<Lane kind="you">\n\n- [ ] one\n${deeper(A)}\n\n</Lane>\n</NextMoves>\n\n${B}`, ["B"]],
+    ["in a lane on its own, its list with boxes to tick", `<Lane kind="you">\n\n- [ ] one\n${deeper(A)}\n\n</Lane>\n\n${B}`, ["A", "B"]],
+  ])("a note in a list: %s", (_shape, raw, names) => {
+    expect(drawn(raw)).toEqual(names);
+    expect(topics(raw)).toEqual(names);
+  });
+
+  test("a note in the steps beside a picture is drawn only in a list under a step", () => {
+    const raw = `<Steps src="x.architecture.json">\n\n- one\n${deeper(A)}\n- two\n${deeper(item("-", C))}\n\n</Steps>\n\n${B}`;
+    const files: PageFiles = new Map([["x.architecture.json", { ok: true, text: "{}" }]]);
+    expect(drawn(raw, files)).toEqual(["C", "B"]);
+    expect(topics(raw)).toEqual(["C", "B"]);
+  });
+
   // What a component can hold: nothing, plain blocks, each body one of them draws in its own way, and every component.
   const grid = (...rows: string[]) => [rows[0]!, rows[0]!.replace(/[^|]+/g, "---"), ...rows.slice(1)].join("\n");
   const BODIES = [
@@ -122,7 +172,6 @@ describe("the notes are the ones the reader draws", () => {
   const ATTRS = ' id="Q1" title="t" label="t" src="x.svg" page="x" kind="steps" x="a" choices="A|B" value="1" view="tiles" resolved="2025-03-01"';
   const TAGS = COMPONENT_NAMES.flatMap((name) => [`<${name}>`, `<${name}${ATTRS}>`]);
   const holding = (open: string, body: string) => `${open}\n\n${body}\n\n</${/\w+/.exec(open)![0]}>`;
-  const C = "> [!note] C — not settled yet\n> Lines.";
   const CHILDREN = [...BODIES, ...TAGS.flatMap((tag) => [holding(tag, "Text."), holding(tag, C)])];
 
   test.each(TAGS.map((tag) => [tag]))("%s: a note before and after anything it can hold, and one inside that", (tag) => {
@@ -130,6 +179,18 @@ describe("the notes are the ones the reader draws", () => {
       for (const body of [`${A}\n\n${child}`, `${child}\n\n${A}`]) {
         const raw = `${holding(tag, body)}\n\n${B}`;
         // Sorted: the reader draws a block's text before its lanes.
+        expect({ raw, topics: topics(raw).sort() }).toEqual({ raw, topics: drawn(raw).sort() });
+      }
+    }
+  });
+
+  const D = A.replace(" A ", " D ");
+  const inList = (sign: string) => `${sign} one\n${deeper(A)}\n\n   text\n   ${C.replace("\n", "\n   ")}\n   - ${D.replace("\n", "\n     ")}`;
+  const LISTS = [inList("-"), inList("1."), inList("- [ ]"), `${inList("-")}\n\nText\n\n${inList("1.")}`, labels(deeper(A)), labels(`\n${deeper(A)}\n`)];
+  test.each(TAGS.map((tag) => [tag]))("%s: a note in a list inside it", (tag) => {
+    for (const list of LISTS) {
+      for (const body of [holding(tag, list), holding(tag, `${BODIES[4]}\n\n${list}`), holding('<Fold title="F">', holding(tag, list)), holding(tag, holding('<Fold title="F">', list)), holding(tag, holding('<Lane kind="you">', list))]) {
+        const raw = `${body}\n\n${B}`;
         expect({ raw, topics: topics(raw).sort() }).toEqual({ raw, topics: drawn(raw).sort() });
       }
     }

@@ -91,6 +91,11 @@ describe("the notes", () => {
     expect(notesHtml("Not settled", notes(5), false, "en", href)).not.toContain("<button");
   });
 
+  test("the heading begins with a capital letter, and stands as it is when it begins with a sign or a number", () => {
+    const heading = (words: string) => /<h2>(.*?)<\/h2>/.exec(notesHtml(words, "loading", false, "no", href))![1];
+    expect(["ikke avklart med Bakeren", "åpent spørsmål", "Not settled", "(ikke avklart)", "2 svar mangler"].map(heading)).toEqual(["Ikke avklart med Bakeren", "Åpent spørsmål", "Not settled", "(ikke avklart)", "2 svar mangler"]);
+  });
+
   test("none, not here yet, and not to be had", () => {
     expect(text(notesHtml("H", { notes: 0, pages: [] }, false, "no", href))).toBe("H Ingen merknader venter.");
     expect(text(notesHtml("H", "loading", false, "no", href))).toBe("H Henter merknadene …");

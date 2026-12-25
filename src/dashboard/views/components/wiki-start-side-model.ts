@@ -147,7 +147,7 @@ export type Fetched<T> = "loading" | "failed" | T;
 
 export function notesHtml(heading: string, notes: Fetched<OpenNotes>, all: boolean, lang: QuestionLanguage, hrefOf: HrefOf): string {
   const w = startSideWords(lang);
-  const head = `<h2>${esc(heading)}</h2>`;
+  const head = `<h2>${esc(heading.replace(/^\p{Ll}/u, (letter) => letter.toUpperCase()))}</h2>`;
   if (notes === "loading" || notes === "failed") return `${head}<p>${esc(notes === "loading" ? w.loading : w.notesFailed)}</p>`;
   if (notes.notes === 0) return `${head}<p>${esc(w.noNotes)}</p>`;
   const rest = notes.pages.length - NOTE_PAGES;
