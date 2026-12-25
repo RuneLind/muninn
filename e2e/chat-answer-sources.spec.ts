@@ -79,7 +79,6 @@ All of it stands at https://library.example/loans/of/books?for=children&weeks=3
 
 - The same number of days is in \`longest_loan_of_a_book_to_a_child_in_day\`
 - The page on it is ${pageLink("Loans")}, and its name is **bibliotekkortfornyelsesbegrunnelsen**
-- The desk has the rule for a child in <Fact v="ok">renewTheLibraryCardOfEachChildNow</Fact>
 - The rule for a child has the long name renewTheLibraryCardOfEachChildNow\u200b`,
   claims: [{ claim: "", piece: "three weeks", fit: "same" }],
 };
@@ -323,8 +322,7 @@ test("the room stays with the last letters of a word that is wider than the colu
       const walk = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
       const range = document.createRange();
       while (walk.nextNode() && walk.currentNode.compareDocumentPosition(slot) & Node.DOCUMENT_POSITION_FOLLOWING) {
-        // What nobody sees is no last letter: a button's hidden name, a place to break.
-        if (walk.currentNode.parentElement!.matches(".fc-chip-label")) continue;
+        // A place to break that nobody sees is no last letter.
         const end = (walk.currentNode as Text).data.replace(/[\s\u200b]+$/, "").length;
         if (end) { range.setStart(walk.currentNode, end - 1); range.setEnd(walk.currentNode, end); }
       }
@@ -347,7 +345,7 @@ test("the room stays with the last letters of a word that is wider than the colu
   expect(empty.filter((w) => w.away.length).map((w) => `${w.width} px: ${w.away}`)).toEqual([]);
   release();
   await expect(note(page)).toHaveAttribute("data-state", "done");
-  expect((await signs(page)).filter(Boolean)).toHaveLength(8);
+  expect((await signs(page)).filter(Boolean)).toHaveLength(7);
   expect(await sweep()).toEqual(empty);
 });
 

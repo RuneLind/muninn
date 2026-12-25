@@ -177,9 +177,6 @@ export function sourceCheckStyles(): string {
     /* WebKit (the font) and Firefox keep a span with no text beside its word, and break before
        one with text, Firefox after Thai and Khmer. */
     @supports (font: -apple-system-body) or (-moz-appearance: none) { .src-slot::before { content: none; } }
-    /* Every browser breaks after a button, so a <Fact>'s takes in the room behind it. */
-    .msg-body .fc-chip:has(+ .src-slot) { margin-right: 25px; }
-    .fc-chip + .src-slot { margin-left: -21px; }
     .src-slot[data-sign]::after {
       content: attr(data-sign); position: absolute; left: 0; top: calc(50% - 9px); box-sizing: border-box;
       display: flex; align-items: center; justify-content: center;
