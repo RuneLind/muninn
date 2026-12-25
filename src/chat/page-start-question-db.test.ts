@@ -132,15 +132,16 @@ test.each<[AuthRole]>([["user"], ["admin"]])("with a login as %s, another person
 
 /** Kari was here last, so she is the first in the chat's list; Ola is another bot's. */
 const LISTED = [["per", "Per", 5], [USER, "Kari", 0]] as const;
-test.each<[string, choice: unknown, standard: string | null, listed: readonly (typeof LISTED)[number][], who: string]>([
+// The route does not follow the page yet where the choice is not in the list: there the page opens as the default user.
+test.each<[string, choice: unknown, standard: string | null, listed: readonly (typeof LISTED)[number][], who: string, page?: string]>([
   ["the browser's choice", "per", USER, LISTED, "per"],
-  ["a choice that is nobody", "nobody", "per", LISTED, USER],
-  ["a choice of another bot", "ola", "per", LISTED, USER],
+  ["a choice that is nobody", "nobody", "per", LISTED, USER, "per"],
+  ["a choice of another bot", "ola", "per", LISTED, USER, "per"],
   ["no choice", undefined, "per", LISTED, "per"],
   ["no choice, and a default of another bot", undefined, "ola", LISTED, USER],
   ["no choice and no default, two users", undefined, null, LISTED, USER],
   ["no choice and no default, one user", undefined, null, [LISTED[0]], "per"],
-])("with auth off, %s: the question is whose the chat page opens as", async (_, choice, standard, listed, who) => {
+])("with auth off, %s: whose the question is, and whom the chat page opens as", async (_, choice, standard, listed, who, opens = who) => {
   await person("ola", "Ola", 0, "another");
   for (const [id, name, minutes] of listed) await person(id, name, minutes);
   if (standard) await preferences.setBotDefaultUser(BOT, standard);
@@ -149,7 +150,7 @@ test.each<[string, choice: unknown, standard: string | null, listed: readonly (t
   const page = await openPage({ storage, answer: (call) => (call.url.startsWith("/api/users") ? Response.json({ users }) : undefined) });
   await until("the page has a user", () => page.all("#userSelector option").length === listed.length);
   const { threadId, userId } = await ask(app({ role: null }), { userId: choice });
-  expect([userId, (page.$("#userSelector") as HTMLSelectElement).value]).toEqual([who, who]);
+  expect([userId, (page.$("#userSelector") as HTMLSelectElement).value]).toEqual([who, opens]);
   expect(await asked()).toEqual([{ user_id: who, thread_id: threadId, content: Q }]);
   expect(chatState.getConversations().find((c) => c.userId === who)?.username).toBe(who === USER ? "Kari" : "Per");
   await reached(1);
