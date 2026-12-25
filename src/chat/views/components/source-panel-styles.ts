@@ -131,14 +131,16 @@ export function sourcePanelStyles(): string {
     .drawer-btn[aria-expanded="true"] { border-color: var(--accent); }
     @media ${SOURCE_PANEL_NARROW} {
       /* The header takes more rows, never more width: a phone lays out what is fixed (the page
-         over the chat) as wide as the page. The strip over the messages says what the status does. */
+         over the chat) as wide as the page. What goes on stands in the strip over the messages,
+         and for a bot without one (showWaterfall: false) beside the thread's name, with no model. */
       .agent-status { display: none; }
-      .header-left { flex: 1; min-width: 0; flex-wrap: wrap; row-gap: 6px; }
+      .header-left { min-width: 0; flex-wrap: wrap; row-gap: 6px; }
+      /* The links wrap in their own box beside the title, until that has less than 400 px. */
+      header nav { flex: 1 1 400px; max-width: max-content; }
       .bot-selector { flex-wrap: wrap; min-width: 0; margin-left: 0; }
       .bot-pill { overflow: hidden; text-overflow: ellipsis; }
-      /* «Tools» can stand anywhere in a row, so its menu keeps to the right end of the links. */
-      header nav { position: relative; }
-      .nav-dropdown { position: static; }
+      /* «Tools» ends its row, so its menu has room to the left at every width. */
+      .nav-dropdown { margin-left: auto; }
       .nav-dropdown-panel { left: auto; right: 0; }
       .sim-layout { position: relative; grid-template-columns: 280px minmax(0, 1fr); }
       #sideBtn { display: block; }

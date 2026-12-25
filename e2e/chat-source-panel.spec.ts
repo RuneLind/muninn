@@ -3096,7 +3096,7 @@ test.describe("on a phone", () => {
       // Letters are wider on some machines, and a tool can have any name.
       await page.addStyleTag({ content: "* { letter-spacing: 0.5px; }" });
       await page.evaluate(() => (window as unknown as { updateAgentStatus(s: object): void }).updateAgentStatus({ phase: "read_a_page_of_the_parcel_service_rules_and_tariffs" }));
-      // «Tools» ends a row at 485, 860 and 950 px.
+      // At some of these «Tools» would start a row, and its menu be cut, if it did not keep to the end.
       for (const width of [390, 360, 485, 768, 860, 950, 1024]) {
         await page.setViewportSize({ width, height: 844 });
         /** What of these is cut at an edge or lies under something else. */
@@ -3115,6 +3115,51 @@ test.describe("on a phone", () => {
       }
     });
   }
+
+  test("the header takes no more rows than it needs, and the menu of «Tools» opens at its button", async ({ page }) => {
+    await threeBots(page);
+    await open(page, answered);
+    await expect(page.locator(".bot-pill")).toHaveCount(3);
+    await page.locator("header summary").click();
+    await expect(page.locator(".nav-dropdown-item").first()).toBeVisible();
+    /** What is wrong with the header at this width. A phone's own `innerWidth` grows with a page that is too wide. */
+    const faults = (width: number) => page.evaluate((width) => {
+      const box = (what: string) => document.querySelector(what)!.getBoundingClientRect();
+      const [title, links, bots, button, menu] = ["header h1", "header nav", ".bot-selector", "header summary", ".nav-dropdown-panel"].map(box) as [DOMRect, DOMRect, DOMRect, DOMRect, DOMRect];
+      const pills = [...document.querySelectorAll<HTMLElement>(".bot-pill")];
+      const beside = (a: DOMRect, b: DOMRect) => a.top < b.bottom && b.top < a.bottom;
+      const linkRows = new Set([...document.querySelectorAll("header nav > .nav-link, header summary")].map((n) => Math.round(n.getBoundingClientRect().top / 8))).size;
+      const wide = width >= 768;
+      const found: Record<string, boolean> = {
+        "the menu is not at its button": menu.left >= button.right || menu.right <= button.left || Math.abs(menu.top - button.bottom) > 12,
+        "the menu is cut": menu.left < 0 || menu.right > width,
+        "«Tools» is not at the end of its row": Math.abs(links.right - button.right) > 1,
+        "the title has a row of its own": wide && !beside(title, links),
+        "the links have more than two rows": wide && linkRows > 2,
+        "one bot has a row of its own": wide && pills.length === 1 && !beside(links, bots),
+        "the links do not have the whole row": width <= 430 && (beside(title, links) || links.left !== title.left),
+        "the bots do not start where the title does": !beside(links, bots) && bots.left !== title.left,
+        "the rows stand far apart": !beside(links, bots) && bots.top - links.bottom > 10,
+        "a short name is cut": pills.some((p) => p.textContent!.length < 30 && p.scrollWidth > p.clientWidth),
+        "a name is cut without a sign": pills.some((p) => p.scrollWidth > p.clientWidth && getComputedStyle(p).textOverflow !== "ellipsis"),
+        "«Tools» stands away from the other links": width === 1099 && (linkRows > 1 || button.left - box("header nav > a:nth-last-of-type(1)").right > 24),
+      };
+      return Object.keys(found).filter((k) => found[k]);
+    }, width);
+    const seen: string[] = [];
+    for (const bots of [3, 1]) {
+      if (bots === 1) await page.locator(".bot-pill").evaluateAll((all) => all.slice(1).forEach((n) => n.remove()));
+      // Letters are wider on some machines.
+      for (const spacing of [0, 0.6]) {
+        await page.addStyleTag({ content: `* { letter-spacing: ${spacing}px; }` });
+        for (const width of [320, 390, 430, 700, 768, 820, 1000, 1099]) {
+          await page.setViewportSize({ width, height: 844 });
+          seen.push(...(await faults(width)).map((f) => `${bots} bots, ${width} px, letters +${spacing}: ${f}`));
+        }
+      }
+    }
+    expect(seen).toEqual([]);
+  });
 });
 
 test("a window dragged from 1440 to 390 and back keeps the card that is open", async ({ page }) => {
