@@ -1,6 +1,7 @@
 import type { Hono } from "hono";
 import { MAX_CHECKED_CLAIMS } from "../../answer-sources/limits.ts";
 import { requireOwnedResource } from "../../auth/resource-guard.ts";
+import { discoverAllBots } from "../../bots/config.ts";
 import { getCheckedAnswerTexts, getSourceCheckReport } from "../../db/answer-source-checks.ts";
 import { getLog } from "../../logging.ts";
 import { isValidUuid } from "./route-utils.ts";
@@ -14,7 +15,8 @@ const log = getLog("dashboard", "answer-checks");
  * collection (`src/auth/zones.ts`), one answer through its owner's guard.
  */
 export function registerAnswerChecksRoutes(app: Hono): void {
-  app.get("/answer-checks", (c) => c.html(renderAnswerChecksPage()));
+  // All bots, as the chat has them (`src/index.ts`): one without a platform token is checked there too.
+  app.get("/answer-checks", (c) => c.html(renderAnswerChecksPage(discoverAllBots().some((b) => b.answerSources))));
 
   app.get("/api/answer-checks", async (c) => {
     const days = ANSWER_CHECK_DAYS.find((d) => String(d) === (c.req.query("days") ?? "7"));

@@ -6,7 +6,8 @@
  */
 import { expect, mock, spyOn, test } from "bun:test";
 import { getDb } from "../db/client.ts";
-import { plainThread } from "../test/chat-page.ts";
+import { saveMessage } from "../db/messages.ts";
+import { BOT, plainThread, USER } from "../test/chat-page.ts";
 import { answer, atTheEnd, CHECKED, CHECKING, end, FAILED, LIMIT, lines, marksUnreadable, noNetwork, NOT, open, OTHER, refuse, secondBefore, setupUnheardCheck, wire, type End } from "../test/unheard-check.ts";
 import { chatState } from "./state.ts";
 
@@ -65,6 +66,20 @@ test("the answer is deleted while it is checked, and its event is lost: the line
   const { page } = await secondBefore((await plainThread()).id, "none");
   await getDb()`DELETE FROM messages`;
   expect(await atTheEnd(page)).toEqual([CHECKING, "", "", 1]);
+});
+
+test("beside an unchecked answer, one whose end nobody told: the source panel does not call it unchecked", async () => {
+  const thread = await plainThread();
+  await saveMessage({ userId: USER, botName: BOT, role: "assistant", content: "Yes.", platform: "web", threadId: thread.id });
+  const page = await open(thread.id);
+  const panel = () => page.$("#inspectorSources .src-head")!.textContent!;
+  expect(panel()).toContain("The answers so far are not checked against the wiki.");
+  await answer(page, thread.id);
+  wire.reads = noNetwork;
+  await page.pass(LIMIT);
+  await page.pass(60);
+  expect(lines(page)).toEqual([NOT]);
+  expect(panel()).toContain("The places in the wiki that the answers rest on will be shown here.");
 });
 
 test("the line stands for the whole ten seconds after the last read went out", async () => {

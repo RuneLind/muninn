@@ -4,10 +4,12 @@
  *
  * Its own process: it mocks the embedding module.
  */
-import { expect, mock, test } from "bun:test";
+import { expect, mock, spyOn, test } from "bun:test";
 import { startSourceCheck } from "../core/source-check.ts";
+import * as checksDb from "../db/answer-source-checks.ts";
+import { saveMessage, type SaveMessageParams } from "../db/messages.ts";
 import { renderAnswerChecksPage } from "../dashboard/views/answer-checks-page.ts";
-import { BOT, bot, conversation, openThread, plainThread, until, USER } from "../test/chat-page.ts";
+import { BOT, bot, conversation, openThread, plainThread, until, USER, wikiThread, type Page } from "../test/chat-page.ts";
 import { answerRows, ask, captureLog, checksOver, ended, hold, model, notes, noteText, read, rows, setupCheckedChat, shows, signs, states } from "../test/checked-chat.ts";
 import { LOANS, LOANS_MARKS, pageLink, ROOMS } from "../test/library-wiki.ts";
 import { __setModelWikiRootsForTest } from "../wiki/readonly.ts";
@@ -57,6 +59,7 @@ test("every text of the line, in both languages, and the page gets those of the 
   // The panel's own words where no page opens by itself, and before the first answer.
   expect([PANEL_TEXTS.nb.refused, PANEL_TEXTS.en.refused]).toEqual(["Siden kan ikke vises her. Åpne den i en ny fane.", "The page cannot be shown here. Open it in a new tab."]);
   expect(PANEL_TEXTS.nb.comes).toBe("Her kommer stedene i wikien som svarene bygger på.");
+  expect(PANEL_TEXTS.nb.notSoFar).toBe("Svarene så langt er ikke sjekket mot wikien. Kildene til nye svar kommer her.");
   const before = process.env.MUNINN_PROFILE;
   try {
     for (const profile of ["nais", "default"] as const) {
@@ -73,7 +76,7 @@ test.each([
   ["nais", { no_wiki_text: "Utelatt: ingen wikitekst å sjekke mot", internal: "Feilet: en feil hos oss" }, "betyr som regel at svaret ikke lenker til noen side boten har lest", ["relPath", "Markdown", "ikke kan sendes til modellen", "ikke fikk noen hel linje"]],
   ["default", { no_wiki_text: "Left out: no wiki text to check against", internal: "Failed: a fault of our own" }, "usually means that the answer links to no page the bot read", ["relPath", "Markdown", "may not be sent to the model", "no whole line"]],
 ] as const)("the admins' words on the %s instance for a reason, and what an answer with no wiki text can mean", (profile, reasons, usual, others) => {
-  const html = renderAnswerChecksPage(profile);
+  const html = renderAnswerChecksPage(true, profile);
   expect(JSON.parse(/id="acTexts">(.*?)<\/script>/s.exec(html)![1]!).reasons).toMatchObject(reasons);
   const intro = /<p class="ac-intro">(.*?)<\/p>/s.exec(html)![1]!;
   for (const words of [usual, ...others]) expect(intro).toContain(words);
@@ -143,15 +146,19 @@ test("the log names a tool once for each bot, and never one that is no source", 
   expect(lines.map((l) => [l.properties.botName, l.properties.tools])).toEqual([["first", "code_search"], ["second", "code_search"], ["first", "web_search, mail_search"]]);
 });
 
+const COMES = "The places in the wiki that the answers rest on will be shown here.";
+const NOT_SO_FAR = "The answers so far are not checked against the wiki. The sources for new answers will be shown here.";
+const CHECKING = "Checking the answer against the wiki …";
+const panelOf = (page: Page) => page.$("#inspectorSources .src-head")!.textContent!.replace(/^Sources/, "");
 test("what the source panel says of a check that has no numbers to show", async () => {
   const thread = await plainThread();
   const page = await openThread(thread.id);
-  const panel = () => page.$("#inspectorSources .src-head")!.textContent!.replace(/^Sources/, "");
-  expect(panel()).toBe("The places in the wiki that the answers rest on will be shown here.");
+  const panel = () => panelOf(page);
+  expect(panel()).toBe(COMES);
   const release = hold("places");
   await ask(LOANS.question, thread.id);
   await shows(page, "running");
-  expect(panel()).toBe("Checking the answer against the wiki …");
+  expect(panel()).toBe(CHECKING);
   release();
   await shows(page, "done");
   const messageId = (await answerRows(thread.id)).at(-1)!.id as string;
@@ -169,4 +176,93 @@ test("what the source panel says of a check that has no numbers to show", async 
   const claims = LOANS_MARKS.map(() => ({ text: "A claim." }));
   expect(await tell({ state: "done", marks: LOANS_MARKS.map((_, i) => ({ mark: i ? "unchecked" : "none" })), claims })).toStartWith("Only the first 13 claims are checked. The rest are not checked.");
   expect(page.all("#inspectorSources .src-without li").map((n) => n.textContent)).toEqual(["A claim."]);
+});
+
+/** A message from before this page: what a thread read finds, with no check. */
+const stored = (threadId: string, more: Partial<SaveMessageParams> = {}) =>
+  saveMessage({ userId: USER, botName: BOT, role: "assistant", content: LOANS.answer, platform: "web", threadId, ...more });
+const leftOut = async (threadId: string) =>
+  checksDb.insertAnswerSourceCheck({ messageId: await stored(threadId), questionId: null, earlierId: null, state: "left_out", reason: "other_source", claims: null, model: "m", ms: 1, claimsVersion: 1 });
+
+test.each<[string, string, (threadId: string) => Promise<unknown>]>([
+  ["no answer yet", COMES, async (t) => stored(t, { role: "user", content: "Hi" })],
+  ["an answer from before the check was turned on", NOT_SO_FAR, async (t) => stored(t)],
+  ["an answer with nothing to check", NOT_SO_FAR, async (t) => stored(t, { content: "Yes." })],
+  ["an answer from Telegram, which has no line", NOT_SO_FAR, async (t) => stored(t, { platform: "telegram" })],
+  ["nothing but a turn that failed", COMES, async (t) => stored(t, { source: "failure:other" })],
+  ["an unchecked answer, then a turn that failed", NOT_SO_FAR, async (t) => { await stored(t); await stored(t, { source: "failure:other" }); }],
+  ["an unchecked answer, then one that was left out", "Not checked against the wiki: the answer also uses other sources.", async (t) => { await stored(t); await leftOut(t); }],
+  ["an unchecked answer, then one whose check runs", CHECKING, async (t) => { await stored(t); chatState.publishSourceCheck(await conversation(), { messageId: await stored(t), state: "running" }, t); }],
+])("the source panel of a conversation with %s", async (_what, says, fill) => {
+  const thread = await plainThread();
+  await conversation();
+  await fill(thread.id);
+  expect(panelOf(await openThread(thread.id))).toBe(says);
+});
+
+test("the source panel says that no answer is ever checked: a bot without the check, and a wiki page's thread", async () => {
+  const NEVER = "The answers in this thread are not checked against the wiki.";
+  const wiki = await wikiThread();
+  await stored(wiki.id, { source: "wiki" });
+  expect(panelOf(await openThread(wiki.id))).toBe(NEVER);
+  bot.answerSources = undefined;
+  const thread = await plainThread();
+  await stored(thread.id);
+  expect(panelOf(await openThread(thread.id))).toBe(NEVER);
+});
+
+test("the source panel does not call an answer unchecked when its check could not be read", async () => {
+  const thread = await plainThread();
+  await stored(thread.id);
+  const marksRead = spyOn(checksDb, "getAnswerSourceMarks").mockRejectedValue(new Error("connection lost"));
+  try {
+    expect(panelOf(await openThread(thread.id))).toBe(COMES);
+  } finally {
+    marksRead.mockRestore();
+  }
+});
+
+test.each([["a new conversation", COMES], ["one with an unchecked answer", NOT_SO_FAR]])("the source panel from a question to its sources, in %s", async (_what, before) => {
+  const thread = await plainThread();
+  if (before === NOT_SO_FAR) await stored(thread.id);
+  const page = await openThread(thread.id);
+  expect(panelOf(page)).toBe(before);
+  const answers = page.all(".msg-bot").length;
+  const release = hold("answer");
+  await ask(LOANS.question, thread.id);
+  await until("the question is there", () => page.all(".msg-user").length === 1);
+  expect(panelOf(page)).toBe(before);
+  // The answer is there, and nothing is known of its check yet.
+  page.holdFrame = (e) => e.type === "source_check";
+  release();
+  await until("the answer is there", () => page.all(".msg-bot").length > answers && page.heldFrames.length > 0);
+  expect(panelOf(page)).toBe(COMES);
+  await ended();
+  page.heldFrames.shift()!();
+  expect(panelOf(page)).toBe(CHECKING);
+  page.holdFrame = null;
+  page.heldFrames.splice(0).forEach((send) => send());
+  expect(page.all("#inspectorSources .src-card").length).toBeGreaterThan(0);
+});
+
+test("the source panel says nothing of the answers of a thread that is left or deleted", async () => {
+  const [empty, old] = [await plainThread("empty"), await plainThread("old")];
+  await stored(old.id);
+  const page = await openThread(old.id);
+  expect(panelOf(page)).toBe(NOT_SO_FAR);
+  // The old answers stand on the screen until the other thread's read lands.
+  page.holdReads = true;
+  page.pickThread(empty.id);
+  await until("the read is held", () => page.heldReads.length === 1);
+  expect([page.all(".msg-bot").length, panelOf(page)]).toEqual([1, COMES]);
+  page.holdReads = false;
+  page.heldReads.shift()!();
+  await until("the empty thread is there", () => page.all(".msg-bot").length === 0);
+  expect(panelOf(page)).toBe(COMES);
+  page.pickThread(old.id);
+  await until("the old thread is there", () => notes(page).length === 1 && page.all("[data-stale]").length === 0);
+  expect(panelOf(page)).toBe(NOT_SO_FAR);
+  page.$(`[data-delete-id="${old.id}"]`)!.click();
+  await until("the thread is gone", () => page.all(".msg-bot").length === 0);
+  expect(panelOf(page)).toBe(COMES);
 });

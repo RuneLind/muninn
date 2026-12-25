@@ -13,7 +13,10 @@ type Reasons = Record<FailedReason | LeftOutReason | "queue" | "done", string>;
 
 const TEXTS = {
   nb: {
-    intro: "Svarene i chatten blir sjekket mot wikien etter at de er vist. Her ser du hvordan det går. «Ingen wikitekst å sjekke mot» betyr som regel at svaret ikke lenker til noen side boten har lest, men det kan også være at lenken mangler relPath, at siden ikke er Markdown eller ikke kan sendes til modellen, eller at boten ikke fikk noen hel linje fra siden, for eksempel fordi den er svært lang.",
+    intro: "Svarene i chatten blir sjekket mot wikien etter at de er vist. Her ser du hvordan det går.",
+    off: "Sjekken er av nå: ingen bot sjekker svarene sine mot wikien.",
+    wasOn: "Tallene under er fra da den var på.",
+    noText: "«Ingen wikitekst å sjekke mot» betyr som regel at svaret ikke lenker til noen side boten har lest, men det kan også være at lenken mangler relPath, at siden ikke er Markdown eller ikke kan sendes til modellen, eller at boten ikke fikk noen hel linje fra siden, for eksempel fordi den er svært lang.",
     period: "Periode",
     days: "dager",
     checks: "Sjekker",
@@ -54,7 +57,10 @@ const TEXTS = {
     loading: "Henter …",
   },
   en: {
-    intro: "Chat answers are checked against the wiki after they are shown. This page says how that goes. “No wiki text to check against” usually means that the answer links to no page the bot read, but it can also be that the link has no relPath, that the page is not Markdown or may not be sent to the model, or that the bot got no whole line of the page, for example because it is very long.",
+    intro: "Chat answers are checked against the wiki after they are shown. This page says how that goes.",
+    off: "The check is off now: no bot checks its answers against the wiki.",
+    wasOn: "The numbers below are from when it was on.",
+    noText: "“No wiki text to check against” usually means that the answer links to no page the bot read, but it can also be that the link has no relPath, that the page is not Markdown or may not be sent to the model, or that the bot got no whole line of the page, for example because it is very long.",
     period: "Period",
     days: "days",
     checks: "Checks",
@@ -98,11 +104,15 @@ const TEXTS = {
 
 const READS_LOGGED = { nb: "Å lese andres svar blir logget.", en: "Reading another person's answer is logged." };
 
-/** The page is a shell; its script fills it, with text only, never HTML from a row. */
-export function renderAnswerChecksPage(profile: MuninnProfile = resolveServingProfile()): string {
+/**
+ * The page is a shell; its script fills it, with text only, never HTML from a row.
+ * `checked`: some bot's answers are checked now.
+ */
+export function renderAnswerChecksPage(checked: boolean, profile: MuninnProfile = resolveServingProfile()): string {
   const lang = profile === "nais" ? "nb" : "en";
   const t = TEXTS[lang];
   const title = answerChecksLabel(profile);
+  const intro = checked ? `${t.intro} ${t.noText}` : `${t.off}<span id="acWasOn" hidden> ${t.wasOn} ${t.noText}</span>`;
   return `<!DOCTYPE html>
 <html lang="${lang}">
 <head>
@@ -142,7 +152,7 @@ export function renderAnswerChecksPage(profile: MuninnProfile = resolveServingPr
   ${renderNav("answer-checks", { profile })}
   <main class="ac-page">
     <h2>${title}</h2>
-    <p class="ac-intro">${t.intro}${auditingEnabled(authMode()) ? ` ${READS_LOGGED[lang]}` : ""}</p>
+    <p class="ac-intro">${intro}${auditingEnabled(authMode()) ? ` ${READS_LOGGED[lang]}` : ""}</p>
     <div class="ac-period" role="group" aria-label="${t.period}">
       ${ANSWER_CHECK_DAYS.map((d, i) => `<button type="button" data-days="${d}" aria-pressed="${i === 0}">${d} ${t.days}</button>`).join("\n      ")}
     </div>
@@ -157,6 +167,8 @@ export function renderAnswerChecksPage(profile: MuninnProfile = resolveServingPr
 const CLIENT = `(function() {
   var t = JSON.parse(document.getElementById('acTexts').textContent);
   var body = document.getElementById('acBody');
+  // Only when no bot is checked: what it says is true only over numbers.
+  var wasOn = document.getElementById('acWasOn');
   var newest = 0;
 
   function el(tag, cls, text) {
@@ -227,6 +239,7 @@ const CLIENT = `(function() {
   }
 
   function draw(d) {
+    if (wasOn) wasOn.hidden = !d.outcomes.length;
     var of = function(state) { return d.outcomes.filter(function(o) { return o.state === state; }).reduce(function(n, o) { return n + o.count; }, 0); };
     var done = of('done'), failed = of('failed'), leftOut = of('left_out');
     var tiles = under(el('div', 'summary-tiles'),
@@ -255,6 +268,7 @@ const CLIENT = `(function() {
       draw(res.data);
     }).catch(function() {
       if (mine !== newest) return;
+      if (wasOn) wasOn.hidden = true;
       body.textContent = '';
       body.appendChild(el('p', 'ac-note', t.failedRead));
     });
