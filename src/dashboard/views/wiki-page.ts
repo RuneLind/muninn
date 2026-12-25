@@ -81,9 +81,11 @@ import { wikiStaleSummaryStyles } from "./components/wiki-stale-summary.ts";
 import { wikiStaleMarkStyles } from "./components/wiki-stale-marks.ts";
 import { quizStyles } from "./components/wiki-quiz.ts";
 import { startBoxStyles, type WikiStartBox } from "./components/wiki-start-box-model.ts";
+import { SIDE_PANE_HIDDEN_MAX, startSideStyles, WIKI_LOADING_TEXT, type WikiStartSide } from "./components/wiki-start-side-model.ts";
 import { ISSUE_STATUS_STYLES } from "./components/wiki-issue-rows.ts";
 import { FACTCHECK_CONF_CHIP_CSS } from "./components/factcheck-conf-chip-styles.ts";
 import type { AuthRole } from "../../auth/role.ts";
+import type { QuestionLanguage } from "../../format/question-labels.ts";
 
 /* Inline stroke icons for the pane toggles — sized/coloured by .wiki-pane-btn. */
 const SVG_COLLAPSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>';
@@ -178,6 +180,10 @@ export async function renderWikiPage(opts?: {
   quizHref?: string | null;
   /** The box on this wiki's first page (a bot's `startPage`); null without one. */
   startBox?: WikiStartBox | null;
+  /** The side panel of that first page; null on a wiki without the box. */
+  startSide?: WikiStartSide | null;
+  /** The wiki's language, for what the page draws before the page list tells it; null on a wiki without the panel. */
+  language?: QuestionLanguage | null;
 }): Promise<string> {
   const assets = await getWikiAssets();
   const wikis = opts?.wikis ?? [];
@@ -352,7 +358,7 @@ export async function renderWikiPage(opts?: {
       <div class="wiki-breadcrumb" id="wikiBreadcrumb" style="display:none"></div>
       <div class="wiki-sec" id="${SECTION_BAR_ID}" hidden></div>
       <div class="wiki-article-wrap" id="articleWrap">
-        <div class="wiki-empty-state">Loading wiki…</div>
+        <div class="wiki-empty-state">${WIKI_LOADING_TEXT}</div>
       </div>
     </div>
 
@@ -377,7 +383,7 @@ export async function renderWikiPage(opts?: {
         </div>
       </div>
       <div class="wiki-conn-body" id="connBody">
-        <div class="wiki-conn-empty">Select a page to see its connections.</div>
+        ${opts?.startSide ? "" : '<div class="wiki-conn-empty">Select a page to see its connections.</div>'}
       </div>
       <div class="wiki-conn-body wiki-stale-body" id="staleBody" style="display:none">
         <div class="wiki-conn-empty">Select a page to see what may be stale.</div>
@@ -408,6 +414,8 @@ export async function renderWikiPage(opts?: {
   <script>
     window.__WIKI_NAME__ = ${escJsonScript(selected)};
     window.__WIKI_START__ = ${escJsonScript(opts?.startBox ?? null)};
+    window.__WIKI_LANGUAGE__ = ${escJsonScript(opts?.language ?? null)};
+    window.__WIKI_START_SIDE__ = ${escJsonScript(opts?.startSide ?? null)};
     // Wiki-readonly instance: the client dims + blocks the write actions so the
     // 403 is visible before the click (the server is still the authority).
     window.__WIKI_READONLY__ = ${isWikiReadonly() ? "true" : "false"};
@@ -3606,7 +3614,8 @@ function buildWikiPageCss(): string {
     .wiki-areas-ov-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
     .wiki-areas-ov-head h2 { margin: 0; font-size: 15px; font-weight: 600; color: var(--text-primary); }
     .wiki-areas-ov-head .wiki-area-controls { margin-left: 0; }
-    .wiki-areas-ov-scroll { overflow-x: auto; }
+    /* Positioned, so the table's hidden words for a screen reader scroll with it: they made the whole page wider on a phone. */
+    .wiki-areas-ov-scroll { overflow-x: auto; position: relative; }
     .wiki-areas-ov { width: 100%; border-collapse: collapse; font-size: 12.5px; color: var(--text-primary); }
     .wiki-areas-ov th, .wiki-areas-ov td { padding: 5px 8px; border-top: 1px solid var(--border-primary); text-align: left; white-space: nowrap; }
     .wiki-areas-ov thead th { border-top: 0; font-size: 11px; font-weight: 600; color: var(--text-soft); }
@@ -4346,7 +4355,7 @@ ${FACTCHECK_CONF_CHIP_CSS}    /* Compact per-claim fact-check tool log — a scr
     .wiki-empty-state { padding: 40px; text-align: center; color: var(--text-muted); font-size: 13px; }
     .wiki-empty-state code { background: var(--bg-inset); padding: 2px 6px; border-radius: 4px; }
 
-    @media (max-width: 1100px) {
+    @media (max-width: ${SIDE_PANE_HIDDEN_MAX}px) {
       /* \`.right-collapsed\` must fold into the two-column grid too (same
          specificity as the wide rule, later source), and the full-width pair
          must be re-declared AFTER it here for the same reason as above. */
@@ -4404,6 +4413,7 @@ ${FACTCHECK_CONF_CHIP_CSS}    /* Compact per-claim fact-check tool log — a scr
     ${wikiStaleMarkStyles()}
     ${quizStyles()}
     ${startBoxStyles()}
+    ${startSideStyles()}
 `;
 }
 

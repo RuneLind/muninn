@@ -953,6 +953,11 @@ describe("the placeholder namespace is unforgeable", () => {
   });
 });
 
+test("a block of the same name that opens and closes on one line, inside another, does not take the outer one's close", () => {
+  const [outer, ...rest] = parseBlocks("<Callout>\nA\n<Callout>x</Callout>\nB\n</Callout>");
+  expect([outer?.type, rest.length]).toEqual(["component", 0]);
+});
+
 describe("odd lines take no time", () => {
   test.each([
     ["table rows with no line under the header", "| a |\n".repeat(30_000), ["text"]],

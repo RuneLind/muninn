@@ -1,0 +1,309 @@
+/**
+ * The side panel of a wiki's first page over a happy-dom page: where it stands,
+ * what it asks for, and what it keeps when the page is drawn again.
+ *
+ * Own process: it installs happy-dom's globals, so it is alone in its `bun test` link.
+ */
+import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { GlobalWindow } from "happy-dom";
+import type { WikiListing } from "../components/wiki-filter.ts";
+import type { WikiStartSide } from "../components/wiki-start-side-model.ts";
+
+let mod: typeof import("../components/wiki-start-side.ts");
+let pane: typeof import("../components/wiki-pane-view.ts");
+
+const g = globalThis as unknown as Record<string, unknown>;
+const saved = new Map<string, PropertyDescriptor | undefined>();
+const realFetch = globalThis.fetch;
+const sleep = Bun.sleep;
+
+const FAG: WikiStartSide = { openNote: "Not settled", quiz: true };
+const EMPTY = '<div class="wiki-conn-empty">Select a page to see its connections.</div>';
+let asked: string[] = [];
+let answers: Record<string, () => unknown> = {};
+let pages: WikiListing[] = [];
+let narrow = false;
+let onWidth: () => void = () => {};
+const pagesOf = (n: number) => Array.from({ length: n }, (_, i) => ({ relPath: `p${i}.md`, title: `P${i}`, topics: ["Yeast"] }));
+const deps = { withWiki: (u: string) => `${u}?wiki=library`, hrefOf: (rel: string) => `/wiki?relPath=${rel}`, pages: () => pages };
+
+/** The first page as `renderStart` draws it. */
+function draw(areas = true): boolean {
+  pane.enterView("start");
+  const back = mod.holdStartSide(deps);
+  document.getElementById("articleWrap")!.innerHTML =
+    `<div class="wiki-start"><div class="wiki-article-head"></div><section id="wikiStartBox"></section>${areas ? '<section id="wikiAreasOverview"></section>' : ""}<div class="wiki-tabs"></div></div>`;
+  const placed = back();
+  if (!placed) conn().innerHTML = EMPTY;
+  return placed;
+}
+/** A page opened: both panes hold it. */
+function openPage(): void {
+  pane.enterView("page", "p.md");
+  document.getElementById("articleWrap")!.innerHTML = '<div class="wiki-article"></div>';
+  conn().innerHTML = '<div id="links">Linked from here</div>';
+}
+const conn = () => document.getElementById("connBody")!;
+const panel = () => document.getElementById("wikiStartSide");
+const part = (name: string) => panel()!.querySelector<HTMLElement>(`[data-side="${name}"]`)!;
+
+beforeAll(async () => {
+  const win = new GlobalWindow({ url: "http://localhost:3011/wiki?wiki=library" });
+  for (const [key, desc] of Object.entries(Object.getOwnPropertyDescriptors(win))) {
+    if (["constructor", "undefined", "NaN", "global", "globalThis", "console"].includes(key)) continue;
+    const cur = Object.getOwnPropertyDescriptor(globalThis, key);
+    if (cur && "value" in desc && cur.value === desc.value) continue;
+    saved.set(key, cur);
+    Object.defineProperty(globalThis, key, { ...("value" in desc && desc.value === win ? { ...desc, value: globalThis } : desc), configurable: true });
+  }
+  g.matchMedia = () => ({ get matches() { return narrow; }, addEventListener: (_: string, fn: () => void) => (onWidth = fn) });
+  globalThis.fetch = (async (url: string) => {
+    asked.push(url);
+    const body = await answers[url.split("?")[0]!]!();
+    return { ok: body !== 500, status: body === 500 ? 500 : 200, json: async () => body };
+  }) as unknown as typeof fetch;
+  mod = await import("../components/wiki-start-side.ts");
+  pane = await import("../components/wiki-pane-view.ts");
+  const quiz = await import("../components/wiki-quiz-controller.ts");
+  quiz.initQuiz({ WIKI: () => "library", filters: { project: "", jira: "" } } as never);
+});
+afterAll(() => {
+  globalThis.fetch = realFetch;
+  for (const [key, desc] of saved) {
+    if (desc) Object.defineProperty(globalThis, key, desc);
+    else delete g[key];
+  }
+});
+beforeEach(() => {
+  mod.__forgetStartSideForTest();
+  asked = [];
+  narrow = false;
+  answers = { "/api/wiki/open-notes": () => ({ notes: 7, pages: pagesOf(7) }), "/api/wiki/quiz/overview": () => ({ state: "ok", questions: [{ next: "waiting" }, { next: "no-pick" }, { next: "split" }] }) };
+  pages = [{ title: "Rye", relPath: "Rye.md", created: "2026-01-02", updated: "2026-01-02", backlinkCount: 0 } as WikiListing];
+  g.__WIKI_START_SIDE__ = FAG;
+  g.__WIKI_LANGUAGE__ = "en";
+  document.body.innerHTML = `<div id="articleWrap"></div><div id="connBody">${EMPTY}</div>`;
+});
+
+test("a wiki no bot names: no panel, no request, and the pane as before", async () => {
+  g.__WIKI_START_SIDE__ = null;
+  expect(draw()).toBe(false);
+  await sleep(5);
+  expect([conn().innerHTML, asked]).toEqual([EMPTY, []]);
+});
+
+test("somebody outside fag: what is new, and nothing is asked for", async () => {
+  g.__WIKI_START_SIDE__ = { openNote: null, quiz: false } satisfies WikiStartSide;
+  g.__WIKI_LANGUAGE__ = "no";
+  expect(draw()).toBe(true);
+  await sleep(5);
+  expect(part("news").textContent).toContain("Rye");
+  // The words follow what the server said, with no page list to tell the language.
+  expect(part("news").textContent).toContain("Nytt i wikien");
+  expect([part("notes").innerHTML, part("quiz").innerHTML, asked]).toEqual(["", "", []]);
+});
+
+test("somebody in fag: the notes, what is new and the two numbers, in the pane alone", async () => {
+  draw();
+  expect(part("notes").textContent).toContain("Fetching the notes");
+  await sleep(5);
+  expect([...conn().children].map((c) => c.id)).toEqual(["wikiStartSide"]);
+  expect(asked).toEqual(["/api/wiki/open-notes?wiki=library", "/api/wiki/quiz/overview?wiki=library"]);
+  expect(part("notes").textContent).toContain("7 notes on 7 pages.");
+  expect(part("quiz").textContent).toBe("Quiz1 answer waits for the experts to confirm it.1 question needs the experts to pick the answer.Open the overview");
+  expect(part("quiz").querySelector("a")!.getAttribute("href")).toBe("/wiki?wiki=library&quiz=overview");
+});
+
+test("drawn again (a tab switch): not asked again, and opened lists and the focus stand", async () => {
+  draw();
+  await sleep(5);
+  panel()!.querySelector<HTMLElement>("[data-note-rest]")!.click();
+  expect(part("notes").querySelectorAll("a")).toHaveLength(7);
+  expect(document.activeElement!.getAttribute("aria-expanded")).toBe("true");
+  part("notes").querySelector("details")!.open = true;
+  // Written again with fewer pages, and then with all: the opened one stays open.
+  panel()!.querySelector<HTMLElement>("[data-note-rest]")!.click();
+  expect(part("notes").querySelector("details")!.open).toBe(true);
+  panel()!.querySelector<HTMLElement>("[data-note-rest]")!.click();
+  draw();
+  await sleep(5);
+  expect(asked).toHaveLength(2);
+  expect(part("notes").querySelectorAll("a")).toHaveLength(7);
+  expect(part("notes").querySelector("details")!.open).toBe(true);
+  expect(document.activeElement!.hasAttribute("data-note-rest")).toBe(true);
+});
+
+test("in the page itself a redraw takes the panel out: a link in it gets the focus back", async () => {
+  narrow = true;
+  draw();
+  await sleep(5);
+  const link = part("notes").querySelector("a")!;
+  link.focus();
+  // happy-dom leaves the focus on an element that went out of the document; a browser does not.
+  let given = 0;
+  link.focus = () => void given++;
+  draw();
+  expect(given).toBe(1);
+});
+
+test("to a page and back: the page keeps its own links, and the notes are asked for again, the old ones standing", async () => {
+  draw();
+  await sleep(5);
+  openPage();
+  mod.refreshStartSide();
+  expect(conn().innerHTML).toBe('<div id="links">Linked from here</div>');
+  answers["/api/wiki/open-notes"] = () => ({ notes: 1, pages: pagesOf(1) });
+  draw();
+  expect(part("notes").textContent).toContain("7 notes on 7 pages.");
+  expect(document.getElementById("links")).toBeNull();
+  await sleep(5);
+  expect(part("notes").textContent).toContain("1 note on 1 page.");
+});
+
+test("an answer that comes after a page was opened paints nothing there, and an old one never wins over a new", async () => {
+  let first!: (v: unknown) => void;
+  answers["/api/wiki/open-notes"] = () => new Promise((r) => (first = r));
+  draw();
+  await sleep(5);
+  openPage();
+  answers["/api/wiki/open-notes"] = () => ({ notes: 1, pages: pagesOf(1) });
+  draw();
+  await sleep(5);
+  openPage();
+  first({ notes: 9, pages: pagesOf(9) });
+  await sleep(5);
+  expect(conn().innerHTML).toBe('<div id="links">Linked from here</div>');
+  answers["/api/wiki/open-notes"] = () => new Promise(() => {});
+  draw();
+  expect(part("notes").textContent).toContain("1 note on 1 page.");
+});
+
+test("a request that fails is said; a quiz with nothing for fag, or none, is not there", async () => {
+  answers = { "/api/wiki/open-notes": () => 500, "/api/wiki/quiz/overview": () => 500 };
+  draw();
+  await sleep(5);
+  expect(part("notes").textContent).toContain("could not be fetched");
+  expect(part("quiz").textContent).toContain("could not be fetched");
+  // The route answers 200 also when the quiz could not be read.
+  answers = { "/api/wiki/open-notes": () => 500, "/api/wiki/quiz/overview": () => ({ state: "error" }) };
+  openPage();
+  mod.__forgetStartSideForTest();
+  draw();
+  await sleep(5);
+  expect(part("quiz").textContent).toContain("could not be fetched");
+  for (const body of [{ state: "ok", questions: [{ next: "ready" }] }, { state: "none" }, { state: "loading" }]) {
+    answers = { "/api/wiki/open-notes": () => 500, "/api/wiki/quiz/overview": () => body };
+    openPage();
+    draw();
+    await sleep(5);
+    expect(part("quiz").innerHTML).toBe("");
+  }
+});
+
+test("a screen reader hears the panel by name, in the wiki's language", () => {
+  for (const [language, name] of [["no", "Nytt og ventende"], ["en", "New and waiting"]] as const) {
+    mod.__forgetStartSideForTest();
+    g.__WIKI_LANGUAGE__ = language;
+    draw();
+    expect([panel()!.getAttribute("role"), panel()!.getAttribute("aria-label")]).toEqual(["region", name]);
+  }
+});
+
+test("a new page list changes what is new", () => {
+  draw();
+  pages = [{ ...pages[0]!, title: "Oat" }];
+  mod.refreshStartSide();
+  expect(part("news").textContent).toContain("Oat");
+});
+
+test("no room for the pane: under the areas, or the box without them, and it moves when the window does", () => {
+  narrow = true;
+  draw();
+  expect(panel()!.previousElementSibling!.id).toBe("wikiAreasOverview");
+  draw(false);
+  expect(panel()!.previousElementSibling!.id).toBe("wikiStartBox");
+  narrow = false;
+  onWidth();
+  expect(panel()!.parentElement!.id).toBe("connBody");
+  // On a page the panel is not there to move.
+  openPage();
+  narrow = true;
+  onWidth();
+  expect([panel() === null, conn().textContent]).toEqual([true, "Linked from here"]);
+});
+
+/** Where something stands in the window, as a browser would lay it out. */
+const standsAt = (el: Element, top: () => number) => void (el.getBoundingClientRect = () => ({ top: top() }) as DOMRect);
+
+test("something comes above the panel in the page: the page scrolls along only for a reader who has scrolled down to it", () => {
+  narrow = true;
+  draw();
+  const wrap = document.getElementById("articleWrap")!;
+  Object.defineProperty(wrap, "clientHeight", { value: 400 });
+  standsAt(wrap, () => 50);
+  let top = 0;
+  standsAt(panel()!, () => top);
+  for (const [scrolled, at, after] of [[90, 100, 120], [0, 100, 0], [90, 300, 90]] as const) {
+    wrap.scrollTop = scrolled;
+    top = at;
+    mod.keepingSidePlace(() => void (top += 30));
+    expect({ scrolled, at, after: wrap.scrollTop }).toEqual({ scrolled, at, after });
+  }
+});
+
+test("a paint that replaces the focused control: the same one of two alike gets the focus, with nothing scrolled, whatever its id and `aria-` are now", async () => {
+  const { keepingFocus } = await import("../components/wiki-focus-key.ts");
+  const box = document.getElementById("articleWrap")!;
+  const two = (id: string, open: boolean) => `<button class="hop" id="${id}1" aria-expanded="${open}">A</button><button class="hop" id="${id}2" aria-expanded="${open}">B</button><button class="other">C</button>`;
+  box.innerHTML = two("a", true);
+  box.querySelectorAll("button")[1]!.focus();
+  const given: unknown[] = [];
+  keepingFocus(() => {
+    box.innerHTML = two("b", false);
+    for (const b of box.querySelectorAll("button")) b.focus = (how) => void given.push([b.textContent, how]);
+  });
+  expect(given).toEqual([["B", { preventScroll: true }]]);
+});
+
+const drawnFrom = (html: string) => {
+  const t = document.createElement("template");
+  t.innerHTML = html;
+  return t.content;
+};
+
+test("markup drawn again over a part in use: what was added, moved and pressed there stays, and only the difference comes", async () => {
+  const { holdDrawn } = await import("../components/wiki-redraw.ts");
+  const root = document.getElementById("articleWrap")!;
+  root.innerHTML = '<p class="row"><i class="badge">note</i><b>One</b><button id="more" aria-expanded="false">More</button></p><p class="end">End</p>';
+  const again = holdDrawn(root);
+  const button = document.getElementById("more")!;
+  button.setAttribute("aria-expanded", "true");
+  button.firstChild!.nodeValue = "Less";
+  button.insertAdjacentHTML("afterend", '<u id="pill">3</u>');
+  root.querySelector(".end")!.append(root.querySelector("b")!);
+  again(drawnFrom('<p class="row" title="t"><b>Two</b><em>new</em><button id="more" aria-expanded="false">More</button><s>last</s></p><nav>card</nav><p class="end">End</p>'));
+  expect(root.innerHTML).toBe('<p class="row" title="t"><em>new</em><button id="more" aria-expanded="true">Less</button><s>last</s><u id="pill">3</u></p><nav>card</nav><p class="end">End<b>Two</b></p>');
+  expect(document.getElementById("more") === button).toBe(true);
+});
+
+test("markup drawn again over an untouched part is that markup, whatever the two are", async () => {
+  const { holdDrawn } = await import("../components/wiki-redraw.ts");
+  let seed = 7;
+  const pick = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+  const some = (deep: number): string =>
+    Array.from({ length: pick(5) }, () => {
+      const tag = ["b", "i", "p"][pick(3)]!;
+      return `<${tag}${pick(2) ? ` class="c${pick(2)}"` : ""}${pick(3) ? "" : ` title="${pick(3)}"`}>${deep ? some(deep - 1) : ""}${pick(2) ? `t${pick(4)}` : ""}</${tag}>`;
+    }).join("");
+  const root = document.getElementById("articleWrap")!;
+  for (let i = 0; i < 400; i++) {
+    root.innerHTML = some(3);
+    const again = holdDrawn(root);
+    const now = drawnFrom(some(3));
+    const holder = document.createElement("div");
+    holder.append(now.cloneNode(true));
+    again(now);
+    expect(root.innerHTML.replace(/ (class|title)="[^"]*"/g, "")).toBe(holder.innerHTML.replace(/ (class|title)="[^"]*"/g, ""));
+    expect([...root.querySelectorAll("*")].map((el) => [el.className, el.getAttribute("title")])).toEqual([...holder.querySelectorAll("*")].map((el) => [el.className, el.getAttribute("title")]));
+  }
+});
