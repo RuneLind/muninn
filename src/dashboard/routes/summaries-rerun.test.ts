@@ -204,6 +204,11 @@ async function settle(): Promise<void> {
   await Bun.sleep(5);
 }
 
+/** Waits for what a job with real files behind it writes, which a busy machine can hold up past `settle`. */
+async function until(done: () => boolean): Promise<void> {
+  for (const end = Date.now() + 3000; Date.now() < end && !done(); ) await Bun.sleep(5);
+}
+
 const tempRoots: string[] = [];
 function tempFramesRoot(): string {
   const root = testTempDirSync(join(tmpdir(), "rerun-frames-"));
@@ -937,7 +942,7 @@ describe("the frames listing", () => {
       answer: `CATEGORY: ai/general\n\nSUMMARY:\n\nA fresh summary.\n\n${quote}\n`,
     });
     await post(appFor(deps), { source: "youtube", docId: DOC_ID });
-    await settle();
+    await until(() => rec.ingests.length > 0);
 
     // Both frames were offered to the model…
     expect(rec.prompts[0]!.user).toContain(join(dir, "30.jpg"));

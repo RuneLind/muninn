@@ -12,7 +12,8 @@ import { localIsoDay } from "./wiki-new-since.ts";
 import { shownView } from "./wiki-pane-view.ts";
 import { quizOverviewHref } from "./wiki-quiz-controller.ts";
 import { railLanguage } from "./wiki-rail-lens.ts";
-import { newsHtml, notesHtml, quizCounts, quizHtml, SIDE_PANE_HIDDEN_MAX, startSideWords, type Fetched, type WikiStartSide } from "./wiki-start-side-model.ts";
+import { holdDrawn } from "./wiki-redraw.ts";
+import { newsHtml, notesHtml, quizCounts, quizHtml, SIDE_PANE_HIDDEN_MAX, SIDE_WAIT_MS, startSideWords, type Fetched, type WikiStartSide } from "./wiki-start-side-model.ts";
 
 export const START_SIDE_ID = "wikiStartSide";
 
@@ -26,10 +27,15 @@ export interface StartSideDeps {
 /** The one panel, kept over every redraw. A late answer paints here, never in what stands in the pane now. */
 let held: HTMLElement | null = null;
 let deps: StartSideDeps;
-let notes: Fetched<OpenNotes> = "loading";
-let quiz: Fetched<{ waiting: number; picks: number }> = "loading";
+/** An answer: what stands; `late` when it came after the panel was shown; `next`, which each later visit starts with,
+ *  the newest that has come, and `asked` the visit it was asked on. A failed one is never kept there. */
+interface Waited<T> { now: Fetched<T>; late: boolean; next?: T; asked: number }
+const nothingYet = () => ({ now: "loading" as const, late: false, asked: 0 });
+let notes: Waited<OpenNotes> = nothingYet();
+let quiz: Waited<{ waiting: number; picks: number }> = nothingYet();
 let allNotePages = false;
-/** Counts the visits: an answer to an earlier one is dropped. */
+let waitTimer: ReturnType<typeof setTimeout> | undefined;
+/** Counts the visits: an answer to an earlier one changes nothing on this one. */
 let visit = 0;
 
 const configured = () => (window as unknown as { __WIKI_START_SIDE__?: WikiStartSide | null }).__WIKI_START_SIDE__ ?? null;
@@ -83,7 +89,10 @@ function build(side: WikiStartSide): HTMLElement {
     if (!(e.target as HTMLElement).closest("[data-note-rest]")) return;
     allNotePages = !allNotePages;
     paint(side);
-    el.querySelector<HTMLElement>("[data-note-rest]")?.focus({ preventScroll: true });
+    const again = el.querySelector<HTMLElement>("[data-note-rest]");
+    again?.focus({ preventScroll: true });
+    // Folded, the page can be shorter than the reader's place in it.
+    if (!allNotePages) again?.scrollIntoView({ block: "nearest" });
   });
   narrow().addEventListener("change", () => {
     // `null`: the page list has not come, and no view has been entered.
@@ -100,7 +109,7 @@ function place(): void {
   const start = narrow().matches ? (document.querySelector("#articleWrap .wiki-start") ?? document.getElementById("articleWrap")) : null;
   if (start) {
     conn.replaceChildren();
-    const above = start.querySelector(":scope > #wikiAreasOverview") ?? start.querySelector(":scope > #wikiStartBox") ?? start.querySelector(":scope > .wiki-article-head");
+    const above = start.querySelector(":scope > #wikiAreasOverview") ?? start.querySelector(":scope > #wikiStartBox");
     if (above) above.after(held);
     else start.append(held);
   } else if (held.parentElement !== conn) conn.replaceChildren(held);
@@ -117,47 +126,74 @@ function paint(side: WikiStartSide): void {
     const el = held!.querySelector<HTMLElement>(`[data-side="${part}"]`)!;
     if (written.get(el) === html) return;
     const open = [...el.querySelectorAll("details[open]")].map((d) => d.getAttribute("data-note-page"));
-    el.innerHTML = html;
+    const now = document.createElement("template");
+    now.innerHTML = html;
+    // A late answer: only what differs changes, so a link beside its line keeps the focus, and a press that has begun.
+    if ([el, now.content].every((of) => of.querySelector("[data-side-room]"))) holdDrawn(el)(now.content);
+    else el.replaceChildren(now.content);
     written.set(el, html);
     for (const d of el.querySelectorAll("details")) if (open.includes(d.getAttribute("data-note-page"))) d.open = true;
   };
-  put("notes", side.openNote ? notesHtml(side.openNote, notes, allNotePages, lang, deps.hrefOf) : "");
+  put("notes", side.openNote ? notesHtml(side.openNote, notes.now, allNotePages, lang, deps.hrefOf, notes.late) : "");
   put("news", newsHtml(deps.pages(), localIsoDay(Date.now()), lang, deps.hrefOf));
-  put("quiz", side.quiz ? quizHtml(quiz, quizOverviewHref(), lang) : "");
+  put("quiz", side.quiz ? quizHtml(quiz.now, quizOverviewHref(), lang, quiz.late) : "");
 }
 
-/** Asked again on each visit to the first page; the last answer stands meanwhile. */
+/** Asked again on each visit to the first page. The panel is shown when the notes and the numbers have come, or after a
+ *  short wait; from then on neither moves anything by itself. Who has nothing to wait for never waits. */
 function fetchWaiting(side: WikiStartSide): void {
   const mine = ++visit;
-  const ask = async <T>(path: string, read: (body: Record<string, unknown>) => Fetched<T>, keep: (got: Fetched<T>) => void) => {
-    let got: Fetched<T> = "failed";
+  clearTimeout(waitTimer);
+  let missing = 0;
+  const show = () => {
+    clearTimeout(waitTimer);
+    held?.classList.remove("waiting");
+  };
+  const ask = async <T>(path: string, part: Waited<T>, read: (body: Record<string, unknown>) => T | "failed") => {
+    if (part.next !== undefined) part.now = part.next;
+    else if (part.now === "failed") part.now = "loading";
+    part.late = false;
+    missing++;
+    let got: T | "failed" = "failed";
     try {
       const res = await fetch(deps.withWiki(path));
       if (res.ok) got = read((await res.json()) as Record<string, unknown>);
     } catch {
       /* said in the panel */
     }
+    if (got !== "failed" && mine > part.asked) {
+      part.next = got;
+      part.asked = mine;
+    }
     if (mine !== visit) return;
-    keep(got);
-    paint(side);
+    const shown = !held!.classList.contains("waiting");
+    if (!shown || part.now === "loading") {
+      part.now = got;
+      part.late = shown;
+      paint(side);
+    }
+    if (--missing === 0) show();
   };
-  if (side.openNote) {
-    void ask<OpenNotes>("/api/wiki/open-notes", (b) => (Array.isArray(b.pages) ? (b as unknown as OpenNotes) : "failed"), (got) => (notes = got));
-  }
+  if (side.openNote) void ask<OpenNotes>("/api/wiki/open-notes", notes, (b) => (Array.isArray(b.pages) ? (b as unknown as OpenNotes) : "failed"));
   if (side.quiz) {
     void ask<{ waiting: number; picks: number }>(
       "/api/wiki/quiz/overview",
-      // `loading` and `none`: no quiz to say anything about yet.
-      (b) => (b.state === "ok" && Array.isArray(b.questions) ? quizCounts(b.questions) : b.state === "error" ? "failed" : "loading"),
-      (got) => (quiz = got),
+      quiz,
+      // `none`: there is no quiz. `loading` is a failure: nobody has counted yet.
+      (b) => (b.state === "ok" && Array.isArray(b.questions) ? quizCounts(b.questions) : b.state === "none" ? { waiting: 0, picks: 0 } : "failed"),
     );
   }
+  if (!missing) return;
+  held!.classList.add("waiting");
+  waitTimer = setTimeout(show, SIDE_WAIT_MS);
 }
 
 /** Tests only: a new page has no panel yet. */
 export function __forgetStartSideForTest(): void {
   held = null;
-  notes = quiz = "loading";
+  notes = nothingYet();
+  quiz = nothingYet();
   allNotePages = false;
+  clearTimeout(waitTimer);
   visit++;
 }

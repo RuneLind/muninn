@@ -5,8 +5,8 @@ import { test, expect, type Page } from "@playwright/test";
  * `loadUsersForBot` AT ALL.
  *
  * Not "must skip the /api/users fetch". That function issues
- * `GET /api/users?bot=` AND `GET /chat/bot-preferences/:botName/default-user` in
- * one `Promise.allSettled` — both of which §4 puts in the ADMIN zone — and it is
+ * `GET /api/users?bot=` AND `GET /chat/bot-preferences/:botName/default-user`
+ * side by side — both of which §4 puts in the ADMIN zone — and it is
  * also what assigns `selectedUserId`/`selectedUsername`, which every downstream
  * fetch on the page depends on. Skipping only the first leaves an authenticated
  * client calling an admin route AND still picking its own id.

@@ -206,9 +206,9 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
    * `bot_default_user` working unchanged. `mode: "session"` means the server
    * decides, and the client must then NOT call `loadUsersForBot` at all: that
    * function issues `GET /api/users?bot=` AND
-   * `GET /chat/bot-preferences/:botName/default-user` in one `allSettled` —
-   * both admin-zone under §4 — and it is also what assigns `selectedUserId`
-   * and `selectedUsername`, which every downstream fetch depends on. Skipping
+   * `GET /chat/bot-preferences/:botName/default-user` side by side — both
+   * admin-zone under §4 — and it is also what assigns `selectedUserId` and
+   * `selectedUsername`, which every downstream fetch depends on. Skipping
    * only the first fetch would leave the authenticated client calling an admin
    * route with no id of its own.
    */
@@ -344,7 +344,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       return c.json({ userId });
     } catch (err) {
       log.error("Failed to fetch bot default user: {error}", { error: err instanceof Error ? err.message : String(err) });
-      return c.json({ userId: null });
+      return c.json({ userId: null, error: "Failed to fetch default user" }, 500);
     }
   });
 
@@ -785,8 +785,8 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
   /** Whom the chat page opens as where nobody logs in: `loadUsersForBot` (views/page.ts), with this browser's choice. */
   async function chatPageUser(botName: string, choice: string | undefined): Promise<{ id: string; name: string } | null> {
     const users = await getUsersSummary(botName);
-    const preferred = choice || (await getBotDefaultUser(botName));
-    const user = users.find((u) => u.userId === preferred) ?? users[0];
+    const listed = (id: string | null | undefined) => users.find((u) => u.userId === id);
+    const user = listed(choice) ?? listed(await getBotDefaultUser(botName)) ?? users[0];
     return user ? { id: user.userId, name: user.username || user.userId } : null;
   }
 

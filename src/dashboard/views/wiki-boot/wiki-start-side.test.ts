@@ -4,10 +4,10 @@
  *
  * Own process: it installs happy-dom's globals, so it is alone in its `bun test` link.
  */
-import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, expect, spyOn, test } from "bun:test";
 import { GlobalWindow } from "happy-dom";
 import type { WikiListing } from "../components/wiki-filter.ts";
-import type { WikiStartSide } from "../components/wiki-start-side-model.ts";
+import { SIDE_WAIT_MS, type WikiStartSide } from "../components/wiki-start-side-model.ts";
 
 let mod: typeof import("../components/wiki-start-side.ts");
 let pane: typeof import("../components/wiki-pane-view.ts");
@@ -22,6 +22,8 @@ const EMPTY = '<div class="wiki-conn-empty">Select a page to see its connections
 let asked: string[] = [];
 let answers: Record<string, () => unknown> = {};
 let pages: WikiListing[] = [];
+/** What the reader has picked in the page list. */
+const filters = { project: "", jira: "" };
 let narrow = false;
 let onWidth: () => void = () => {};
 const pagesOf = (n: number) => Array.from({ length: n }, (_, i) => ({ relPath: `p${i}.md`, title: `P${i}`, topics: ["Yeast"] }));
@@ -45,6 +47,7 @@ function openPage(): void {
 }
 const conn = () => document.getElementById("connBody")!;
 const panel = () => document.getElementById("wikiStartSide");
+const waiting = () => panel()!.classList.contains("waiting");
 const part = (name: string) => panel()!.querySelector<HTMLElement>(`[data-side="${name}"]`)!;
 
 beforeAll(async () => {
@@ -65,7 +68,7 @@ beforeAll(async () => {
   mod = await import("../components/wiki-start-side.ts");
   pane = await import("../components/wiki-pane-view.ts");
   const quiz = await import("../components/wiki-quiz-controller.ts");
-  quiz.initQuiz({ WIKI: () => "library", filters: { project: "", jira: "" } } as never);
+  quiz.initQuiz({ WIKI: () => "library", filters } as never);
 });
 afterAll(() => {
   globalThis.fetch = realFetch;
@@ -77,6 +80,7 @@ afterAll(() => {
 beforeEach(() => {
   mod.__forgetStartSideForTest();
   asked = [];
+  filters.project = "";
   narrow = false;
   answers = { "/api/wiki/open-notes": () => ({ notes: 7, pages: pagesOf(7) }), "/api/wiki/quiz/overview": () => ({ state: "ok", questions: [{ next: "waiting" }, { next: "no-pick" }, { next: "split" }] }) };
   pages = [{ title: "Rye", relPath: "Rye.md", created: "2026-01-02", updated: "2026-01-02", backlinkCount: 0 } as WikiListing];
@@ -100,7 +104,7 @@ test("somebody outside fag: what is new, and nothing is asked for", async () => 
   expect(part("news").textContent).toContain("Rye");
   // The words follow what the server said, with no page list to tell the language.
   expect(part("news").textContent).toContain("Nytt i wikien");
-  expect([part("notes").innerHTML, part("quiz").innerHTML, asked]).toEqual(["", "", []]);
+  expect([part("notes").innerHTML, part("quiz").innerHTML, asked, waiting()]).toEqual(["", "", [], false]);
 });
 
 test("somebody in fag: the notes, what is new and the two numbers, in the pane alone", async () => {
@@ -117,7 +121,10 @@ test("somebody in fag: the notes, what is new and the two numbers, in the pane a
 test("drawn again (a tab switch): not asked again, and opened lists and the focus stand", async () => {
   draw();
   await sleep(5);
+  const focus = spyOn(HTMLElement.prototype, "focus");
   panel()!.querySelector<HTMLElement>("[data-note-rest]")!.click();
+  expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
+  focus.mockRestore();
   expect(part("notes").querySelectorAll("a")).toHaveLength(7);
   expect(document.activeElement!.getAttribute("aria-expanded")).toBe("true");
   part("notes").querySelector("details")!.open = true;
@@ -140,10 +147,10 @@ test("in the page itself a redraw takes the panel out: a link in it gets the foc
   const link = part("notes").querySelector("a")!;
   link.focus();
   // happy-dom leaves the focus on an element that went out of the document; a browser does not.
-  let given = 0;
-  link.focus = () => void given++;
+  const given: unknown[] = [];
+  link.focus = (how) => void given.push(how);
   draw();
-  expect(given).toBe(1);
+  expect(given).toEqual([{ preventScroll: true }]);
 });
 
 test("to a page and back: the page keeps its own links, and the notes are asked for again, the old ones standing", async () => {
@@ -178,6 +185,210 @@ test("an answer that comes after a page was opened paints nothing there, and an 
   expect(part("notes").textContent).toContain("1 note on 1 page.");
 });
 
+/** An answer the test gives when it wants to. */
+const heldBack = () => {
+  let give!: (v: unknown) => void;
+  const answer = new Promise((r) => (give = r));
+  return { answer: () => answer, give };
+};
+
+test("the panel is held back until both answers have come, and then has them in full", async () => {
+  const notes = heldBack();
+  answers["/api/wiki/open-notes"] = notes.answer;
+  draw();
+  await sleep(5);
+  expect(waiting()).toBe(true);
+  notes.give({ notes: 7, pages: pagesOf(7) });
+  await sleep(5);
+  expect([waiting(), part("notes").querySelectorAll(":scope > ul a").length]).toEqual([false, 5]);
+});
+
+test("the wait ends without the answers: late ones are folded in the room that was kept for them, and stand in full on the next visit", async () => {
+  const [notes, quiz] = [heldBack(), heldBack()];
+  answers = { "/api/wiki/open-notes": notes.answer, "/api/wiki/quiz/overview": quiz.answer };
+  draw();
+  await sleep(SIDE_WAIT_MS + 30);
+  expect([waiting(), part("notes").querySelector("p")!.hasAttribute("data-side-room")]).toEqual([false, true]);
+  notes.give({ notes: 7, pages: pagesOf(7) });
+  quiz.give({ state: "ok", questions: [] });
+  await sleep(5);
+  const fold = part("notes").querySelector<HTMLDetailsElement>(":scope > details[data-side-room]")!;
+  expect([fold.open, fold.querySelector("summary")!.textContent]).toEqual([false, "7 notes on 7 pages."]);
+  expect(part("quiz").textContent).toBe("QuizNo answers wait for the experts.Open the overview");
+  // Opened by the reader it stays so when it is drawn again.
+  fold.open = true;
+  panel()!.querySelector<HTMLElement>("[data-note-rest]")!.click();
+  expect(part("notes").querySelector("details")!.open).toBe(true);
+  openPage();
+  answers = { "/api/wiki/open-notes": () => ({ notes: 7, pages: pagesOf(7) }), "/api/wiki/quiz/overview": () => ({ state: "none" }) };
+  draw();
+  const unfolded = () => part("notes").querySelectorAll(":scope > ul a").length;
+  // At once, so also on a visit whose own answers are late.
+  expect(unfolded()).toBe(7);
+  await sleep(5);
+  expect([unfolded(), part("quiz").innerHTML]).toEqual([7, ""]);
+});
+
+test("each visit has its own wait, under half a second, also when the last one was left while it waited", async () => {
+  expect(SIDE_WAIT_MS).toBeLessThan(500);
+  answers["/api/wiki/open-notes"] = () => new Promise(() => {});
+  draw();
+  await sleep(SIDE_WAIT_MS * 0.6);
+  openPage();
+  draw();
+  // The last visit's time is out now, and this one's is not.
+  await sleep(SIDE_WAIT_MS * 0.6);
+  expect(waiting()).toBe(true);
+  await sleep(SIDE_WAIT_MS * 0.6);
+  expect(waiting()).toBe(false);
+});
+
+test("a later visit whose answers are late: the old ones stand, and the new ones are there on the visit after; a failure changes nothing", async () => {
+  draw();
+  await sleep(5);
+  const before = [part("notes").innerHTML, part("quiz").innerHTML];
+  const now = () => [part("notes").innerHTML, part("quiz").innerHTML];
+  const [notes, quiz] = [heldBack(), heldBack()];
+  answers = { "/api/wiki/open-notes": notes.answer, "/api/wiki/quiz/overview": quiz.answer };
+  openPage();
+  draw();
+  expect(waiting()).toBe(true);
+  await sleep(SIDE_WAIT_MS + 30);
+  expect([waiting(), now()]).toEqual([false, before]);
+  notes.give({ notes: 1, pages: pagesOf(1) });
+  quiz.give(500);
+  await sleep(5);
+  expect(now()).toEqual(before);
+  answers = { "/api/wiki/open-notes": () => new Promise(() => {}), "/api/wiki/quiz/overview": () => new Promise(() => {}) };
+  openPage();
+  draw();
+  expect(part("notes").textContent).toContain("1 note on 1 page.");
+  expect(part("quiz").innerHTML).toBe(before[1]!);
+});
+
+test("a late answer changes the line that was kept for it, and the rest of its part is the same elements, with what the reader has picked meanwhile", async () => {
+  const [notes, quiz] = [heldBack(), heldBack()];
+  answers = { "/api/wiki/open-notes": notes.answer, "/api/wiki/quiz/overview": quiz.answer };
+  draw();
+  await sleep(SIDE_WAIT_MS + 30);
+  const rest = () => ["notes", "quiz"].flatMap((name) => [...part(name).children].filter((el) => !el.hasAttribute("data-side-room")));
+  const before = rest();
+  expect(before.map((el) => el.textContent)).toEqual(["Not settled", "Quiz", "Open the overview"]);
+  const link = part("quiz").querySelector("a")!;
+  filters.project = "bread";
+  notes.give({ notes: 7, pages: pagesOf(7) });
+  quiz.give({ state: "ok", questions: [{ next: "waiting" }] });
+  await sleep(5);
+  expect([part("notes").textContent, part("quiz").textContent].join()).toMatch(/7 notes on 7 pages.*1 answer waits/);
+  expect(rest().map((el, i) => el === before[i])).toEqual([true, true, true]);
+  expect([part("quiz").querySelector("a") === link, link.getAttribute("href")]).toEqual([true, "/wiki?wiki=library&quiz=overview&project=bread"]);
+});
+
+test("a server that is still loading the quiz: the numbers could not be fetched, in time and late, and the next visit asks again", async () => {
+  const failed = "QuizThe numbers could not be fetched right now.Open the overview";
+  answers["/api/wiki/quiz/overview"] = () => ({ state: "loading" });
+  draw();
+  await sleep(5);
+  expect(part("quiz").textContent).toBe(failed);
+  openPage();
+  const quiz = heldBack();
+  answers["/api/wiki/quiz/overview"] = quiz.answer;
+  draw();
+  await sleep(SIDE_WAIT_MS + 30);
+  expect(part("quiz").textContent).toContain("Fetching the numbers");
+  quiz.give({ state: "loading" });
+  await sleep(5);
+  expect(part("quiz").textContent).toBe(failed);
+});
+
+/** A visit that ends before its answer about the notes comes; the test gives the answer later. */
+const shortVisit = async () => {
+  const held = heldBack();
+  answers["/api/wiki/open-notes"] = held.answer;
+  draw();
+  await sleep(5);
+  openPage();
+  return (n: number) => (held.give({ notes: n, pages: pagesOf(n) }), sleep(5));
+};
+const noteLine = () => part("notes").querySelector(":scope > p")!.textContent;
+
+test("short visits with a slow server: an answer that comes after its visit is there on the next one, and changes nothing by itself", async () => {
+  draw();
+  await sleep(5);
+  openPage();
+  const give = [await shortVisit(), await shortVisit(), await shortVisit(), await shortVisit()];
+  await give[0]!(4);
+  await give[1]!(3);
+  const last = await shortVisit();
+  // An earlier visit's answer comes while a later visit stands, first unseen and then shown.
+  answers["/api/wiki/open-notes"] = () => new Promise(() => {});
+  draw();
+  expect(noteLine()).toBe("3 notes on 3 pages.");
+  await give[2]!(2);
+  expect([waiting(), noteLine()]).toEqual([true, "3 notes on 3 pages."]);
+  await sleep(SIDE_WAIT_MS + 30);
+  await last(1);
+  expect([waiting(), noteLine()]).toEqual([false, "3 notes on 3 pages."]);
+  openPage();
+  draw();
+  expect(noteLine()).toBe("1 note on 1 page.");
+});
+
+test("an answer from an earlier visit leaves the line that says the notes are on their way", async () => {
+  const give = await shortVisit();
+  await shortVisit();
+  draw();
+  await sleep(SIDE_WAIT_MS + 30);
+  await give(2);
+  expect(noteLine()).toBe("Fetching the notes …");
+  openPage();
+  draw();
+  expect(noteLine()).toBe("2 notes on 2 pages.");
+});
+
+test("answers in the wrong order: the one that was asked for last wins, also over one that came late to its own visit", async () => {
+  draw();
+  await sleep(5);
+  openPage();
+  const [first, second, third] = [await shortVisit(), await shortVisit(), await shortVisit()];
+  await second(2);
+  await first(1);
+  const own = heldBack();
+  answers["/api/wiki/open-notes"] = own.answer;
+  draw();
+  expect(noteLine()).toBe("2 notes on 2 pages.");
+  await sleep(SIDE_WAIT_MS + 30);
+  own.give({ notes: 4, pages: pagesOf(4) });
+  await sleep(5);
+  await third(3);
+  openPage();
+  answers["/api/wiki/open-notes"] = () => new Promise(() => {});
+  draw();
+  expect(noteLine()).toBe("4 notes on 4 pages.");
+});
+
+test("the newest answer that has come is there on the next visit, also after a visit whose own request failed", async () => {
+  const give = await shortVisit();
+  const own = heldBack();
+  answers["/api/wiki/open-notes"] = own.answer;
+  draw();
+  // The earlier visit's answer and this one's own, both in time.
+  await give(2);
+  own.give({ notes: 4, pages: pagesOf(4) });
+  await sleep(5);
+  const next = (answer: () => unknown) => {
+    openPage();
+    answers["/api/wiki/open-notes"] = answer;
+    draw();
+  };
+  next(() => 500);
+  expect(noteLine()).toBe("4 notes on 4 pages.");
+  await sleep(5);
+  expect(noteLine()).toContain("could not be fetched");
+  next(() => new Promise(() => {}));
+  expect(noteLine()).toBe("4 notes on 4 pages.");
+});
+
 test("a request that fails is said; a quiz with nothing for fag, or none, is not there", async () => {
   answers = { "/api/wiki/open-notes": () => 500, "/api/wiki/quiz/overview": () => 500 };
   draw();
@@ -191,7 +402,7 @@ test("a request that fails is said; a quiz with nothing for fag, or none, is not
   draw();
   await sleep(5);
   expect(part("quiz").textContent).toContain("could not be fetched");
-  for (const body of [{ state: "ok", questions: [{ next: "ready" }] }, { state: "none" }, { state: "loading" }]) {
+  for (const body of [{ state: "ok", questions: [{ next: "ready" }] }, { state: "none" }]) {
     answers = { "/api/wiki/open-notes": () => 500, "/api/wiki/quiz/overview": () => body };
     openPage();
     draw();

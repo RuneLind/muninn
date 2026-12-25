@@ -134,8 +134,8 @@ test.each<[AuthRole]>([["user"], ["admin"]])("with a login as %s, another person
 const LISTED = [["per", "Per", 5], [USER, "Kari", 0]] as const;
 test.each<[string, choice: unknown, standard: string | null, listed: readonly (typeof LISTED)[number][], who: string]>([
   ["the browser's choice", "per", USER, LISTED, "per"],
-  ["a choice that is nobody", "nobody", "per", LISTED, USER],
-  ["a choice of another bot", "ola", "per", LISTED, USER],
+  ["a choice that is nobody", "nobody", "per", LISTED, "per"],
+  ["a choice of another bot", "ola", "per", LISTED, "per"],
   ["no choice", undefined, "per", LISTED, "per"],
   ["no choice, and a default of another bot", undefined, "ola", LISTED, USER],
   ["no choice and no default, two users", undefined, null, LISTED, USER],
