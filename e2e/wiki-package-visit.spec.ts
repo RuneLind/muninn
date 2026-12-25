@@ -515,6 +515,28 @@ test("a step that the keyboard moves to is seen whole, and only the strip moves,
   }
 });
 
+test("a lane's name is broken inside a word only when the word is wider than the names may be", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  for (const where of ["page", "board"] as const) {
+    const c = where === "page" ? await open(page) : await openBoard(page);
+    // More steps than there is room for, so nothing is left over for the names.
+    expect(await c.locator(".qv-strip").evaluate((s) => s.scrollWidth > s.clientWidth), where).toBe(true);
+    /** The lines its name stands on, what sticks out of its box, and if it stands in the middle of the lane. */
+    const drawn = (name: string) => c.locator(".qv-who").nth(1).evaluate((e, name) => {
+      e.textContent = name;
+      const [text, box] = [document.createRange(), e.getBoundingClientRect()];
+      text.selectNodeContents(e);
+      const at = text.getBoundingClientRect();
+      return { lines: new Set([...text.getClientRects()].map((r) => Math.round(r.top))).size, out: e.scrollWidth - e.clientWidth, middle: Math.abs(at.top + at.bottom - box.top - box.bottom) < 3 };
+    }, name);
+    expect(await drawn("Teammate"), where).toEqual({ lines: 1, out: 0, middle: true });
+    expect(await drawn("Bakery's teammate"), where).toEqual({ lines: 2, out: 0, middle: true });
+    const { lines, ...long } = await drawn("Loafdeliverycoordinatorinchief");
+    expect(lines, where).toBeGreaterThan(1);
+    expect(long, where).toEqual({ out: 0, middle: true });
+  }
+});
+
 test("a step the browser itself scrolls to does not stop under its lane's name", async ({ page }) => {
   const c = await open(page);
   await c.locator(".qv-strip").evaluate((s) => { s.scrollLeft = 9999; });
