@@ -2,6 +2,7 @@
  * Finds the place on a wiki page for each claim of an answer, and says how much
  * of the claim the place says. Rules: `CLAUDE.md` in this folder.
  */
+import path from "node:path";
 import type { Config } from "../config.ts";
 import type { BotConfig } from "../bots/config.ts";
 import type { ToolCall } from "../types.ts";
@@ -13,8 +14,9 @@ import { tracedOneShot } from "../core/traced-one-shot.ts";
 import { CLAIMS_VERSION, claimsOf, plainText } from "../format/claims.ts";
 import { getLog } from "../logging.ts";
 import { isMarkdownWikiPath } from "../wiki/page-text.ts";
-import { isModelWikiRoot, isReadonlyWikiRoot } from "../wiki/readonly.ts";
+import { maySendWikiFile } from "../wiki/readonly.ts";
 import { resolveWikiRequest } from "../wiki/registry.ts";
+import { realRoot } from "../wiki/root-forms.ts";
 import { getWikiRegistry } from "../wiki/registry-memo.ts";
 import { getWikiIndex, readWikiPage, stripFrontmatter } from "../wiki/store.ts";
 import { MAX_CHECKED_CLAIMS, SOURCE_CHECK_LIMIT_MS } from "./limits.ts";
@@ -105,19 +107,21 @@ function linkedPages(answer: string): { wiki: string | undefined; relPath: strin
   });
 }
 
-/** Whether muninn may send this wiki's pages to a model. */
-const maySend = (root: string) => !isReadonlyWikiRoot(root) || isModelWikiRoot(root);
-
 async function sourcePages(answer: string, returned: readonly string[]): Promise<SourcePage[]> {
   const pages: SourcePage[] = [];
   const seen = new Set<string>();
+  const registry = getWikiRegistry();
+  const roots = registry.map((w) => w.root);
   for (const link of linkedPages(answer)) {
-    const { entry } = resolveWikiRequest(getWikiRegistry(), link.wiki, undefined, process.env.WIKI_DIR);
-    if (!entry || !maySend(entry.root)) continue;
+    const { entry } = resolveWikiRequest(registry, link.wiki, undefined, process.env.WIKI_DIR);
+    if (!entry) continue;
     const index = await getWikiIndex({ root: entry.root });
     const meta = index?.resolveRelPath(link.relPath);
-    if (!index || !meta || !isMarkdownWikiPath(meta.relPath) || seen.has(`${entry.name}/${meta.relPath}`)) continue;
-    seen.add(`${entry.name}/${meta.relPath}`);
+    if (!index || !meta || !isMarkdownWikiPath(meta.relPath)) continue;
+    // One file is one page, also when two wikis or two names reach it.
+    const file = realRoot(path.join(entry.root, meta.relPath));
+    if (!file || seen.has(file) || !maySendWikiFile(file, roots)) continue;
+    seen.add(file);
     const raw = await readWikiPage(index, meta);
     if (raw === null) continue;
     const cut = cutPage(stripFrontmatter(raw));
@@ -167,7 +171,8 @@ export function listIn(reply: string): Record<string, unknown>[] | null {
 }
 
 /** A model call failed. Its message names the kind only: an error's own text can
- *  quote the prompt, and this one reaches the trace. */
+ *  quote the prompt, and this one reaches the trace and our log line. The
+ *  connector's own warning is another matter: see «No text in logs» in `CLAUDE.md`. */
 class CheckCallError extends Error {
   override name = "CheckCallError";
 }

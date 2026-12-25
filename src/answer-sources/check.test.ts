@@ -1,12 +1,13 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { configure, reset } from "@logtape/logtape";
 import type { ClaudeExecResult } from "../ai/executor.ts";
 import type { executeOneShot } from "../ai/one-shot.ts";
 import { TOOL_OUTPUT_MAX_BYTES, truncateOutput } from "../ai/truncate-output.ts";
 import type { Tracer } from "../tracing/tracer.ts";
-import { answerStep, startFakeUpstream } from "../test/fake-openai-upstream.ts";
+import { answerStep, finishChunk, startFakeUpstream, textChunk, toolCallChunk } from "../test/fake-openai-upstream.ts";
 import { driveBot, driveConfig, silentTracer } from "../test/one-shot-drive.ts";
 import { testTempDir } from "../test/temp-dir.ts";
 import { __resetWikiRegistryForTest, __setWikiRegistryForTest } from "../wiki/registry-memo.ts";
@@ -43,12 +44,12 @@ beforeAll(async () => {
   await writeFile(path.join(library, "concepts/Loans.md"), LOANS);
   await writeFile(path.join(library, "concepts/Rooms.md"), ROOMS);
   await writeFile(path.join(archive, "concepts/Boxes.md"), "# Boxes\n\nA box is kept for ten years.\n");
+});
+beforeEach(() => {
   __setWikiRegistryForTest([
     { name: "library", root: library, source: "extra" },
     { name: "archive", root: archive, source: "extra" },
   ]);
-});
-beforeEach(() => {
   __setReadonlyWikiRootsForTest([library, archive]);
   __setModelWikiRootsForTest([library]);
 });
@@ -334,6 +335,64 @@ describe("checkAnswerSources", () => {
       expect(open.calls[0]!.prompt).toContain("# Page 1: Boxes\n[1-1] A box is kept for ten years.");
     });
 
+    describe("one wiki inside another: the nearest root around the page decides", () => {
+      const KEYS = "The key hangs behind the door.";
+      /** Whether the page `rel` in `root` is sent when it is linked through `root`. */
+      const sent = async (root: string, rel: string, roots: { closed: string[]; model?: string[]; wikis?: string[] }) => {
+        await mkdir(path.dirname(path.join(root, rel)), { recursive: true });
+        await writeFile(path.join(root, rel), `# Keys\n\n${KEYS}\n`);
+        __resetWikiCacheForTest();
+        __setWikiRegistryForTest([root, ...(roots.wikis ?? [])].map((r, i) => ({ name: i ? `w${i}` : "linked", root: r, source: "extra" as const })));
+        __setReadonlyWikiRootsForTest(roots.closed);
+        __setModelWikiRootsForTest(roots.model ?? []);
+        const answer = `The key hangs behind the door: [Keys](https://wiki.example/wiki?wiki=linked&relPath=${encodeURIComponent(rel)}).`;
+        const { result, calls } = await run({ answer, toolCalls: [{ name: "library_read", output: KEYS }] }, []);
+        if (!calls.length) expect(result).toMatchObject({ status: "left_out", reason: "no_wiki_text" });
+        return calls.some((c) => c.prompt.includes(KEYS));
+      };
+      const closed = () => path.join(library, "closed");
+      /** The same folder by another path. */
+      const alias = async (dir: string) => {
+        const other = path.join(path.dirname(library), `alias-of-${path.basename(dir)}`);
+        await symlink(dir, other).catch(() => {});
+        return other;
+      };
+
+      test("a closed one inside a wiki that may be sent is left out, by whatever path it is listed", async () => {
+        expect(await sent(library, "closed/Keys.md", { closed: [library, closed()], model: [library] })).toBe(false);
+        expect(await sent(library, "closed/Keys.md", { closed: [closed()] })).toBe(false);
+        expect(await sent(library, "closed/Keys.md", { closed: [await alias(closed())] })).toBe(false);
+        expect(await sent(await alias(library), "closed/Keys.md", { closed: [closed()] })).toBe(false);
+      });
+
+      test("a folder whose name only starts the same way is not inside it", async () => {
+        expect(await sent(library, "closed-shelf/Keys.md", { closed: [closed()] })).toBe(true);
+      });
+
+      test("one that may be sent, inside a closed one, is sent", async () => {
+        const open = path.join(archive, "open");
+        expect(await sent(archive, "open/Keys.md", { closed: [archive] })).toBe(false);
+        expect(await sent(archive, "open/Keys.md", { closed: [archive, open], model: [open] })).toBe(true);
+        expect(await sent(archive, "open/Keys.md", { closed: [archive], wikis: [open] })).toBe(true);
+        expect(await sent(open, "Keys.md", { closed: [archive] })).toBe(true);
+      });
+
+      test("an allowed root that is registered by another path stays closed", async () => {
+        expect(await sent(library, "Keys.md", { closed: [library], model: [library] })).toBe(true);
+        expect(await sent(await alias(library), "Keys.md", { closed: [library], model: [library] })).toBe(false);
+      });
+    });
+
+    test("one wiki under two names: its page is sent once", async () => {
+      __setWikiRegistryForTest([
+        { name: "library", root: library, source: "extra" },
+        { name: "shelf", root: library, source: "extra" },
+      ]);
+      const answer = `You may keep a book for three weeks: ${link("Loans")} and ${link("Loans", "shelf")}. A room is free: ${link("Rooms", "shelf")}.`;
+      const { calls } = await run({ answer, toolCalls: [read, { name: "library_read", output: ROOMS }] }, []);
+      expect(calls[0]!.prompt.match(/^# Page .*$/gm)).toEqual(["# Page 1: Loans", "# Page 2: Rooms"]);
+    });
+
     test.each([
       ["only a wiki that may not be sent", { answer: `A box is kept for ten years: ${link("Boxes", "archive")}.`, toolCalls: [{ name: "library_read", output: "A box is kept for ten years." }] }],
       ["a page that no tool returned", { answer: `A room is free for two hours: ${link("Rooms")}.` }],
@@ -432,6 +491,49 @@ describe("over the wire", () => {
         max_tokens: expect.any(Number),
       })),
     );
+  });
+
+  const strayCall = { chunks: [toolCallChunk("zebra_find", '{"query":"giraffe"}'), finishChunk("tool_calls")], afterMs: 50 };
+
+  test("a tool call that nobody offered is not answered, also not after the limit", async () => {
+    upstream.script(strayCall);
+    const { result } = await run({ bot: bot(), oneShot: undefined, limitMs: 300 });
+    const asked = upstream.requests.length;
+    await Bun.sleep(500);
+    expect(upstream.requests).toHaveLength(asked);
+    // The reply holds no list, so it is asked for once more.
+    expect(asked).toBe(2);
+    expect(result).toMatchObject({ status: "failed", reason: "first_call" });
+  });
+
+  test("no word of a tool call that nobody offered is in a span or a log line", async () => {
+    const seen: unknown[] = [];
+    await configure({
+      reset: true,
+      sinks: { memory: (r) => void seen.push(r.message, r.properties) },
+      loggers: [{ category: "muninn", sinks: ["memory"], lowestLevel: "trace" }, { category: ["logtape", "meta"], sinks: [] }],
+    });
+    const tracer = new Proxy(silentTracer(), {
+      get: (t, key) => (typeof t[key as keyof Tracer] === "function" ? (...args: unknown[]) => (seen.push(key, args), "span") : t[key as keyof Tracer]),
+    });
+    try {
+      upstream.script(strayCall, answerStep("[]"));
+      await run({ bot: bot(), oneShot: undefined, tracer });
+      const all = JSON.stringify(seen);
+      expect(all).toContain("claude:source-places");
+      expect(all).not.toMatch(/zebra|giraffe/i);
+      expect(all).toContain("called a tool");
+    } finally {
+      await reset();
+    }
+  });
+
+  test("a list beside a tool call that nobody offered is read", async () => {
+    const withCall = (list: unknown) => ({ chunks: [textChunk(JSON.stringify(list)), toolCallChunk("zebra_find"), finishChunk("tool_calls")] });
+    upstream.script(withCall(FIRST), withCall(SECOND));
+    const { result } = await run({ bot: bot(), oneShot: undefined });
+    expect(marks(result)).toEqual(["full", "half", "red"]);
+    expect(upstream.requests).toHaveLength(2);
   });
 
   test("a wait for the model's quota counts inside the limit, and the call is stopped at it", async () => {

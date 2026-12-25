@@ -303,14 +303,33 @@ export function refusedModelWikiRoots(): RefusedModelRoot[] {
 /**
  * May a bot's own tool send this read-only root's pages to a model? True only
  * when the root is absolute and `path.resolve`s to an accepted entry — the bot's
- * tool's own test — and `isReadonlyWikiRoot` holds. The source check
- * (`src/answer-sources/check.ts`) is the one caller that sends pages because of
- * it; everywhere else it is presentation only.
+ * tool's own test — and `isReadonlyWikiRoot` holds. The source check, through
+ * `maySendWikiFile`, is the one caller that sends pages because of it;
+ * everywhere else it is presentation only.
  */
 export function isModelWikiRoot(root: string | undefined | null): boolean {
   if (!root || !path.isAbsolute(root)) return false;
   const { accepted } = currentModelRoots();
   return accepted.includes(path.resolve(root)) && isReadonlyWikiRoot(root);
+}
+
+/**
+ * May the source check send this page's text to a model? The nearest root around
+ * the file decides, whichever wiki the link named, so a closed root inside an
+ * allowed one stays closed. Roots are the listed ones and `registered`; where
+ * several spell the same folder, the registered ones speak for it, because
+ * `isModelWikiRoot` compares the path as the wiki is served.
+ */
+export function maySendWikiFile(file: string, registered: readonly string[]): boolean {
+  const page = realRoot(file);
+  if (!page) return false;
+  const around = (roots: readonly string[]) =>
+    roots.map((root) => ({ root, real: realRoot(root) ?? root })).filter(({ real }) => page.startsWith(real + path.sep));
+  const [served, listed] = [around(registered), around(currentRoots().list)];
+  const nearest = Math.max(...[...served, ...listed].map(({ real }) => real.length));
+  const at = (roots: typeof served) => roots.filter(({ real }) => real.length === nearest);
+  const names = at(served).length ? at(served) : at(listed);
+  return names.some(({ root }) => !isReadonlyWikiRoot(root) || isModelWikiRoot(root));
 }
 
 /** Force the `WIKI_MODEL_ROOTS` set for a test; no argument restores env
