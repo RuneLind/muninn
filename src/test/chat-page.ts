@@ -308,7 +308,7 @@ export async function openPage(opts: PageOptions = {}) {
 export async function openThread(threadId: string, opts: PageOptions = {}) {
   const page = await openPage({ ...opts, url: `http://localhost/chat?bot=${BOT}&thread=${threadId}` });
   await until("the thread is open and read", () => page.sockets[0]?.open === true && !page.box().disabled && page.landed > 0 && page.landed === page.reads().length && page.all("[data-stale]").length === 0);
-  await sleep(20);
+  await (opts.stoppedClock ? page.settled() : sleep(20));
   return page;
 }
 

@@ -829,10 +829,10 @@ function validateAnswerSourcesConfig(settings: Record<string, unknown>, botName:
   if (!Array.isArray(tools) || tools.length === 0 || !tools.every(filled)) {
     return refuse('"answerSources.tools" must name at least one tool that reads the wiki');
   }
-  // The signs MCP allows in a tool's name; openai-compat hands the name on as it is.
-  const impossible = tools.filter((t) => !/^[A-Za-z0-9._-]+$/.test(t.trim()));
-  if (impossible.length > 0) {
-    return refuse(`"answerSources.tools" names what no tool can be called: ${impossible.map((t) => JSON.stringify(t)).join(", ")}`);
+  // Two names written as one. MCP only recommends its signs, so any other can be in a real name.
+  const several = tools.filter((t) => /[,\s]/.test(t.trim()));
+  if (several.length > 0) {
+    return refuse(`"answerSources.tools" has a comma or a space inside ${several.map((t) => JSON.stringify(t)).join(", ")}: give each tool a name of its own in the list, like ["search_wiki", "read_page"]`);
   }
   if (model !== undefined && !filled(model)) return refuse('"answerSources.model" must be the name of a model');
   const unknown = Object.keys(rest);

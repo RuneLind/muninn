@@ -1,3 +1,4 @@
+import type { FailedReason, LeftOutReason } from "../../answer-sources/check.ts";
 import { MAX_CHECKED_CLAIMS } from "../../answer-sources/limits.ts";
 import { auditingEnabled } from "../../auth/audit.ts";
 import { authMode } from "../../auth/policy.ts";
@@ -6,6 +7,9 @@ import { escJsonScript } from "../../utils/escape-html.ts";
 import { SHARED_STYLES, answerChecksLabel, renderNav } from "./shared-styles.ts";
 
 export const ANSWER_CHECK_DAYS = [7, 14, 30] as const;
+
+/** `queue`: no place in the queue. `done`: made, so it has no reason. */
+type Reasons = Record<FailedReason | LeftOutReason | "queue" | "done", string>;
 
 const TEXTS = {
   nb: {
@@ -27,9 +31,10 @@ const TEXTS = {
       queue: "Feilet: køen var full",
       first_call: "Feilet: modellen svarte ikke brukbart",
       time_up: "Feilet: tiden gikk ut",
+      internal: "Feilet: en feil hos oss",
       other_source: "Utelatt: svaret brukte en annen kilde",
       no_wiki_text: "Utelatt: ingen wikitekst å sjekke mot",
-    },
+    } satisfies Reasons,
     markNames: { full: "Siden sier alt", half: "Siden sier en del", red: "Passer ikke med siden", none: "Ingen kilde", opens: "Åpner bare en liste", unchecked: "Ikke sjekket" },
     reds: "Røde merker",
     redsNone: "Ingen røde merker i perioden.",
@@ -67,9 +72,10 @@ const TEXTS = {
       queue: "Failed: the queue was full",
       first_call: "Failed: no usable reply from the model",
       time_up: "Failed: the time ran out",
+      internal: "Failed: a fault of our own",
       other_source: "Left out: the answer used another source",
       no_wiki_text: "Left out: no wiki text to check against",
-    },
+    } satisfies Reasons,
     markNames: { full: "The page says all of it", half: "The page says a part", red: "Does not match the page", none: "No source", opens: "Only opens a list", unchecked: "Not checked" },
     reds: "Red marks",
     redsNone: "No red marks in this period.",

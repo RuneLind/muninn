@@ -61,7 +61,7 @@ A bot's answer becomes HTML in ONE function, `formatAnswerHtml()` (`src/web/answ
 
 For a bot with `answerSources` (`src/bots/CLAUDE.md`), in a `web` conversation:
 
-- **The slots.** `formatAnswerHtml(text, { sourceSlots: true })` puts an empty `<span class="src-slot">` at the end of each claim, in the order of `answerClaims(text)`: slot n is claim n. Without the option the HTML is byte for byte what it was. Only a stored answer gets them, never a failure text or a `raw=true` read.
+- **The slots.** `formatAnswerHtml(text, { sourceSlots: true })` puts an empty `<span class="src-slot">` at the end of each claim, in the order of `answerClaims(text)`: slot n is claim n. Without the option the HTML is byte for byte what it was. A stored answer has them, and so has the bubble that fills while the bot writes, unless it is on a wiki page's thread. A failure text and a `raw=true` read never do.
 - **The state.** `answer_source_checks` holds what a check found; `chatState` holds which checks run now, so a restart in the middle of one leaves "not checked". Live it comes as `source_check` events, on a read as `sourceCheck` on the message (`src/answer-sources/shown.ts`). The two can cross in either order, so the page keeps the newest per message (`noteSourceCheck`) and draws from that when the bubble comes. When `answer_source_checks` cannot be read, the message has its slots and no `sourceCheck`: the page then keeps what it knows, and writes no line when it knows nothing.
 - **Who is checked.** Every `processMessage` call for a web conversation hands over `chatState.sourceCheckHook(…)`, the hivemind router's three too. Only a person's own message starts a check; for a button, a machine's prompt, a `turnInstruction` or a `skipUserSave` turn the server sends `none`. The page never guesses a state. A result that could not be stored is `none` too, as every later read says.
 - **An answer with no claims** (`answerClaims` finds none: «Yes.», only a table, only a `<Callout>`, only code) starts no check, also when it has a link or used another tool. The server sends `none` and writes no row, so no line says that it has nothing to check, which can be untrue.
@@ -83,7 +83,12 @@ Five types: `telegram_dm`, `slack_dm`, `slack_channel`, `slack_assistant`, `web`
 | `turn-over-cli-db.test.ts` | Integration | A turn's events name it, and a `claude` that ignores the stop adds none after its end |
 | `chat-config.test.ts` | Unit | User loading, config file migration |
 | `pending-messages.test.ts` | Unit | Set/consume/expire pending messages |
-| `source-checks-db.test.ts` | Integration | The check of an answer from the turn to the marks on the page, with a real tool server and a stand-in model: restarts, reloads, lost connections, a full queue, a shutdown, deleted answers, other users |
+| `source-checks-db.test.ts` | Integration | The check of an answer from the turn to the marks on the page, with a real tool server and a stand-in model (`src/test/checked-chat.ts`), and what goes into it |
+| `source-check-page-db.test.ts` | Integration | As above: what the open page draws after reloads, lost connections, late reads and a restart |
+| `source-check-left-out-db.test.ts` | Integration | As above: an answer that is not checked, and the texts for it |
+| `source-check-turns-db.test.ts` | Integration | As above: turns that no person asked for, and a bot without the setting |
+| `source-check-queue-db.test.ts` | Integration | As above: a full queue, deleted answers, a database that fails, a shutdown |
+| `source-check-end-db.test.ts`, `source-check-end-elsewhere-db.test.ts` | Integration | How the line of a running check ends when nobody told the page (`src/test/unheard-check.ts`) |
 | `answer-text-parity-db.test.ts` | Integration | Twenty invented answers through the places that make an answer's HTML, on a wiki page's thread too |
 | `integration.test.ts` | Integration | Full round-trip with real Claude (slow, requires API key) |
 

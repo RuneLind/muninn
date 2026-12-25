@@ -709,13 +709,13 @@ describe("checkAnswerSources", () => {
       expect(marks((await run({ toolCalls: [{ name, output: LOANS }] }, FIRST, SECOND)).result)).toEqual(["full", "half", "red"]);
     });
 
-    test.each(["mcp__library__code_search", "library-code_search", "mcp__library__old-library_read", "library_read_all", "old_library_read"])(
+    test.each(["mcp__library__code_search", "library-code_search", "mcp__library__old-library_read", "library_read_all", "old_library_read", "mcp__library__library_read_all", "library-library_read_all"])(
       "«%s» is another tool", async (name) => {
         expect((await run({ toolCalls: [read, { name, output: LOANS }] }, FIRST, SECOND)).result).toMatchObject({ reason: "other_source" });
       });
 
-    test("Claude's own search for a tool to load is no source", async () => {
-      const toolCalls = [{ name: "ToolSearch", output: "[tool_reference]" }, { name: "mcp__library__library_read", output: LOANS }];
+    test.each([["Claude", "ToolSearch"], ["Copilot", "tool_search_tool"]])("%s's own search for a tool to load, `%s`, is no source", async (_, name) => {
+      const toolCalls = [{ name, output: "[tool_reference]" }, { name: "mcp__library__library_read", output: LOANS }];
       expect(marks((await run({ toolCalls }, FIRST, SECOND)).result)).toEqual(["full", "half", "red"]);
     });
 

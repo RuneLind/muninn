@@ -326,7 +326,12 @@
       "src/chat/source-checks-db.test.ts",
       "src/chat/source-check-end-db.test.ts",
       "src/dashboard/routes/answer-checks-db.test.ts",
-      "src/dashboard/views/wiki-boot/wiki-inbox-picture-boot.test.ts"
+      "src/dashboard/views/wiki-boot/wiki-inbox-picture-boot.test.ts",
+      "src/chat/source-check-end-elsewhere-db.test.ts",
+      "src/chat/source-check-left-out-db.test.ts",
+      "src/chat/source-check-page-db.test.ts",
+      "src/chat/source-check-queue-db.test.ts",
+      "src/chat/source-check-turns-db.test.ts"
     ],
     [
       "unit-3",

@@ -443,7 +443,7 @@ export function isToolNamed(called: string, own: string): boolean {
 
 /**
  * True when a tool name represents the conventional "report_intent" tool, in
- * any connector's form. Used by all three connectors to surface the model's
+ * any connector's form. The connectors use it to show the model's
  * plan as an inline intent bubble in chat.
  */
 export function isReportIntentTool(name: string): boolean {

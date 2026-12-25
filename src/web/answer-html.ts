@@ -11,7 +11,8 @@ export const SOURCE_SLOT_HTML = '<span class="src-slot"></span>';
 export interface AnswerHtmlOptions {
   /** Only for the bubble that fills while the bot writes: a formula in code that is not closed yet stays as written. */
   writing?: boolean;
-  /** Put a {@link SOURCE_SLOT_HTML} after each claim. Only for an answer that is checked. */
+  /** Put a {@link SOURCE_SLOT_HTML} after each claim, and change nothing else, but that a claim
+   *  that ends in an empty component keeps the space before it. Only for a bot whose answers are checked. */
   sourceSlots?: boolean;
 }
 

@@ -144,18 +144,19 @@ test("one answer by its id: an id that is not one, no such answer and an answer 
   }
 });
 
+const place = { wiki: LIBRARY, relPath: "concepts/Loans.md", title: "Loans", heading: "Loans", sentence: "Three weeks.", missing: [], around: {} };
+async function store(daysAgo: number, check: { marks?: string[]; failed?: string; leftOut?: string; ms: number }): Promise<void> {
+  const messageId = await saveMessage({ userId: MATE, botName: BOT, username: "m", role: "assistant", content: "x" });
+  await insertAnswerSourceCheck({
+    messageId, questionId: null, earlierId: null, model: "m", ms: check.ms, claimsVersion: 1,
+    state: check.marks ? "done" : check.failed ? "failed" : "left_out",
+    reason: check.failed ?? check.leftOut ?? null,
+    claims: check.marks?.map((mark, i) => ({ n: i + 1, text: `claim ${i + 1}`, mark, ...(mark === "red" || mark === "full" ? { place } : {}) })) ?? null,
+  });
+  await getDb()`UPDATE answer_source_checks SET created_at = now() - make_interval(days => ${daysAgo}) WHERE message_id = ${messageId}`;
+}
+
 test("the numbers of a period", async () => {
-  const place = { wiki: LIBRARY, relPath: "concepts/Loans.md", title: "Loans", heading: "Loans", sentence: "Three weeks.", missing: [], around: {} };
-  const store = async (daysAgo: number, check: { marks?: string[]; failed?: string; leftOut?: string; ms: number }) => {
-    const messageId = await saveMessage({ userId: MATE, botName: BOT, username: "m", role: "assistant", content: "x" });
-    await insertAnswerSourceCheck({
-      messageId, questionId: null, earlierId: null, model: "m", ms: check.ms, claimsVersion: 1,
-      state: check.marks ? "done" : check.failed ? "failed" : "left_out",
-      reason: check.failed ?? check.leftOut ?? null,
-      claims: check.marks?.map((mark, i) => ({ n: i + 1, text: `claim ${i + 1}`, mark, ...(mark === "red" || mark === "full" ? { place } : {}) })) ?? null,
-    });
-    await getDb()`UPDATE answer_source_checks SET created_at = now() - make_interval(days => ${daysAgo}) WHERE message_id = ${messageId}`;
-  };
   await store(1, { marks: ["full", "red", "red"], ms: 2_000 });
   await store(2, { marks: [...Array(13).fill("full"), "unchecked"], ms: 4_000 });
   await store(3, { failed: "time_up", ms: 90_000 });
@@ -182,6 +183,20 @@ test("the numbers of a period", async () => {
   expect((await report(boss, 30)).marks.half).toBe(1);
 
   for (const days of ["8", "0", "7.0", "x", ""]) expect((await boss.request(`/api/answer-checks?days=${days}`)).status).toBe(400);
+});
+
+test("no check took time: there is no median and no slowest", async () => {
+  await store(1, { failed: "queue", ms: 0 });
+  await store(1, { leftOut: "other_source", ms: 3 });
+  expect(await report(as(BOSS, "admin"), 7)).toMatchObject({ outcomes: [{ count: 1 }, { count: 1 }], medianMs: null, slowestMs: null });
+});
+
+test("more red marks than the page lists: the newest 300, and how many there are", async () => {
+  await store(2, { marks: Array(299).fill("red"), ms: 1 });
+  await store(1, { marks: ["red", "red"], ms: 1 });
+  const { reds, redCount } = await report(as(BOSS, "admin"), 7);
+  expect([reds.length, redCount]).toEqual([300, 301]);
+  expect(reds.slice(0, 3).map((r) => r.n)).toEqual([1, 2, 1]);
 });
 
 test("no checks at all: empty numbers, and no share of nothing", async () => {

@@ -45,3 +45,33 @@ test.each([
 ] as [string, Partial<SourceCheckToStore>][])("the table refuses a row that is %s", async (_what, over) => {
   await expect(insertAnswerSourceCheck({ ...check, ...over })).rejects.toThrow(/check constraint/);
 });
+
+test("the messages are locked from the oldest on, so the write holds none of them while it waits for the oldest", async () => {
+  // The oldest here is the last one by id and, once it is written again, in the table.
+  const ids = [check.earlierId!, check.questionId!, check.messageId].toSorted();
+  const oldest = ids.at(-1)!;
+  await getDb()`UPDATE messages SET created_at = created_at - interval '1 hour' WHERE id = ${oldest}`;
+  const locked = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const holder = getDb().begin(async (tx) => {
+    await tx`SELECT 1 FROM messages WHERE id = ${oldest} FOR UPDATE`;
+    locked.resolve();
+    await release.promise;
+  });
+  await locked.promise;
+  const write = insertAnswerSourceCheck(check);
+  try {
+    for (let i = 0; ; i++) {
+      const [row] = await getDb()`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+      if (row!.n > 0) break;
+      if (i > 300) throw new Error("the write never waited");
+      await Bun.sleep(10);
+    }
+    const free = await getDb()`SELECT id FROM messages FOR UPDATE SKIP LOCKED`;
+    expect(free.map((r) => r.id).toSorted()).toEqual(ids.slice(0, 2));
+  } finally {
+    release.resolve();
+    await holder;
+  }
+  expect(await write).toBe(true);
+});

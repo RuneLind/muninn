@@ -8,7 +8,7 @@
 import { expect, mock, test } from "bun:test";
 import { Window } from "happy-dom";
 import { saveMessage } from "../db/messages.ts";
-import { formatAnswerHtml } from "../web/answer-html.ts";
+import { formatAnswerHtml, SOURCE_SLOT_HTML } from "../web/answer-html.ts";
 import { ChatState, chatState } from "./state.ts";
 import { webFormatClientScript } from "./views/components/web-format-client.ts";
 import { ANSWERS } from "../test/bot-answers.ts";
@@ -65,6 +65,38 @@ test("code that is not closed holds a formula back in the bubble that fills, not
   await until("the text is kept", () => page.$(".msg-intermediate") !== null);
   expect(page.$(".msg-intermediate")!.textContent).toBe("Write `a 3 × 4");
   await turn.end("");
+}, 60_000);
+
+test("a bot whose answers are checked: the bubble that fills has the finished answer's rooms, and none on a wiki page's thread", async () => {
+  const text = "You may keep a book for three weeks.\n\n- A film is lent for one week.";
+  const html = formatAnswerHtml(text, { sourceSlots: true });
+  expect(html.split(SOURCE_SLOT_HTML)).toHaveLength(3);
+  bot.answerSources = { tools: ["library_read"] };
+  try {
+    const thread = await plainThread();
+    const page = await openThread(thread.id);
+    const turn = await startTurn("chat", thread.id, "Question");
+    await turn.delta(text);
+    const shown = async (bubble: string) => {
+      await until("the text is on the page", () => (page.$(bubble)?.innerHTML ?? "") !== "");
+      return page.$(bubble)!.innerHTML;
+    };
+    expect(await shown(".msg-streaming")).toBe(html);
+    chatState.publishStreamClear(await conversation(), thread.id, await newestTurn(thread.id));
+    expect(await shown(".msg-intermediate")).toBe(html);
+    await turn.end("");
+    expect(await shown(".msg-bot .msg-body")).toBe(html);
+
+    const wiki = await wikiThread();
+    const wikiPage = await openThread(wiki.id);
+    const discuss = await startTurn("wiki", wiki.id, "Question");
+    await discuss.delta(text);
+    await until("the text is on the page", () => (wikiPage.$(".msg-streaming")?.innerHTML ?? "") !== "");
+    expect(wikiPage.$(".msg-streaming")!.innerHTML).toBe(formatAnswerHtml(text));
+    await discuss.end(text);
+  } finally {
+    delete bot.answerSources;
+  }
 }, 60_000);
 
 test("an answer on a wiki page's thread has that HTML too, live and after a reload", async () => {

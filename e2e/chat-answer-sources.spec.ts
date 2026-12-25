@@ -222,6 +222,8 @@ for (const [width, rule] of [[1440, LOANS], [390, LOANS], [360, LOANS], [1440, R
     if (width < 900) await page.addStyleTag({ content: SIDES_OFF });
     await ask(page, rule.question);
     await expect(note(page)).toHaveAttribute("data-state", "running");
+    // The texts that keep the room are laid out, and nobody sees them.
+    expect(await note(page).locator("[data-room]").evaluateAll((els) => [els.length > 0, els.every((e) => e.getClientRects().length > 0), els.some((e) => e.checkVisibility({ visibilityProperty: true }))])).toEqual([true, true, false]);
     const before = await settled(page);
     release();
     await expect(note(page)).toHaveAttribute("data-state", "done");
@@ -496,7 +498,7 @@ test("the admins' page: the numbers, and a red mark opened by keyboard", async (
 });
 
 // Last: it stops the server that the other tests use.
-test("a shutdown in the middle of a check does not wait for it, and the answer reads as not checked afterwards", async ({ page }) => {
+test("a shutdown in the middle of a check does not wait for it; the server that starts again has room for marks from its first load, and the answer reads as not checked", async ({ page }) => {
   const release = holdCheck();
   const thread = await newThread("shutdown");
   await open(page, thread);
@@ -513,6 +515,11 @@ test("a shutdown in the middle of a check does not wait for it, and the answer r
 
   release();
   await start();
+  // Before any page reads the thread.
+  const conversations = `${BASE}/chat/conversations`;
+  const listed = (await (await fetch(conversations)).json()) as { conversations: { id: string; userId: string }[] };
+  const { conversation } = (await (await fetch(`${conversations}/${listed.conversations.find((c) => c.userId === USER)!.id}`)).json()) as { conversation: { messages: { sender: string; threadId: string; text: string }[] } };
+  expect(conversation.messages.find((m) => m.sender === "bot" && m.threadId === thread)!.text.split("src-slot")).toHaveLength(LOANS_SIGNS.length + 1);
   await open(page, thread);
   await expect(note(page)).toHaveAttribute("data-state", "none");
 });

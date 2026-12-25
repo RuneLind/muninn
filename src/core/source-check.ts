@@ -6,8 +6,8 @@ import type { BotConfig } from "../bots/config.ts";
 import type { Config } from "../config.ts";
 import type { ToolCall } from "../types.ts";
 import { createTaskQueue } from "../ai/extraction-tracker.ts";
-import { isReportIntentTool, isToolNamed } from "../ai/stream-parser.ts";
-import { checkAnswerSources, type AnswerSourcesResult } from "../answer-sources/check.ts";
+import { isToolNamed } from "../ai/stream-parser.ts";
+import { checkAnswerSources, isNoSource, type AnswerSourcesResult } from "../answer-sources/check.ts";
 import { SOURCE_CHECK_LIMIT_MS } from "../answer-sources/limits.ts";
 import { onlyGaveError } from "../answer-sources/pieces.ts";
 import { shownMarks, type ShownMark } from "../answer-sources/shown.ts";
@@ -28,7 +28,7 @@ export const sourceCheckQueue = createTaskQueue({ what: "source check", maxActiv
 export interface SourceCheckUpdate {
   /** The answer's row. */
   messageId: string;
-  /** `none`: not checked, as every later read says too. */
+  /** `none`: not checked, or we cannot tell that it was. */
   state: "running" | "done" | "failed" | "left-out" | "none";
   /** Why it failed or was left out. */
   reason?: string;
@@ -73,10 +73,11 @@ export function tellSourceCheck(hook: SourceCheckHook, update: SourceCheckUpdate
 const namedInLog = new Set<string>();
 
 /** Says once which tools made the check leave answers out: a misspelled name in the
- *  setting looks just like another source. The same calls count as in `check.ts`. */
+ *  setting looks just like another source. The same calls count as in `check.ts`,
+ *  so there are none after a check that was made. */
 function logOtherTools(botName: string, wikiTools: readonly string[], calls: CheckedTurn["toolCalls"]): void {
   const others = calls
-    .filter((c) => !onlyGaveError(c) && !isReportIntentTool(c.name) && c.name !== "ToolSearch" && !wikiTools.some((own) => isToolNamed(c.name, own)))
+    .filter((c) => !onlyGaveError(c) && !isNoSource(c.name) && !wikiTools.some((own) => isToolNamed(c.name, own)))
     .map((c) => c.name);
   const unnamed = [...new Set(others)].filter((tool) => !namedInLog.has(`${botName}/${tool}`));
   if (!unnamed.length) return;
@@ -118,7 +119,7 @@ export function startSourceCheck(turn: CheckedTurn): void {
     } catch (err) {
       logDbError("Source check not stored: {code}", err);
     }
-    // Every later read finds no row, so this is what it says.
+    // As a later read says, unless the row was written and only the reply was lost: that read has the marks.
     if (!stored) return tell({ state: "none" });
     if (outcome.status === "done") return tell({ state: "done", marks: shownMarks(outcome.claims) });
     tell({ state: outcome.status === "failed" ? "failed" : "left-out", reason: outcome.reason });
@@ -156,7 +157,7 @@ export function startSourceCheck(turn: CheckedTurn): void {
       toolCalls: turn.toolCalls,
       limitMs,
     });
-    if (outcome.status === "left_out" && outcome.reason === "other_source") logOtherTools(bot.name, setting.tools, turn.toolCalls);
+    logOtherTools(bot.name, setting.tools, turn.toolCalls);
     await finish(outcome);
     tracer.finish(outcome.status === "failed" ? "error" : "ok", {
       status: outcome.status,
