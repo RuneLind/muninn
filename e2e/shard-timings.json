@@ -5,6 +5,7 @@
     "agents-recent-durable.spec.ts": 4.1,
     "agents-refresh.spec.ts": 5.2,
     "auth-zones.spec.ts": 2.1,
+    "chat-answer-sources.spec.ts": 6.1,
     "chat-answer-text.spec.ts": 3.3,
     "chat-card-fences.spec.ts": 3.2,
     "chat-catch-up.spec.ts": 28.4,

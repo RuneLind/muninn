@@ -29,9 +29,9 @@ export const CHAT_WIKI_CLOSED_TEXT = "Closed with Start over: the page's next qu
 /** The note on a closed thread whose wiki is read-only here: its page starts
  *  no new discussion, so D14's note would be false. */
 export const CHAT_WIKI_CLOSED_READONLY_TEXT = "Closed. This wiki is read-only here: nothing on it is sent to a model.";
-/** The read-only note on a wiki also in `WIKI_MODEL_ROOTS`, where the bot's own
- *  search tool may send its pages to a model. */
-export const CHAT_WIKI_CLOSED_MODEL_TEXT = "Closed. This wiki is read-only here; only the bot's search tool may send its pages to the model.";
+/** The read-only note on a wiki also in `WIKI_MODEL_ROOTS`, where the bot may
+ *  send its pages to a model. */
+export const CHAT_WIKI_CLOSED_MODEL_TEXT = "Closed. This wiki is read-only here; only the bot may send its pages to the model, to search them and to check its own answers.";
 /** The note before any read has said which (the switch's first draw, a failed read). */
 export const CHAT_WIKI_CLOSED_NEUTRAL_TEXT = "Closed: this discussion is read-only.";
 

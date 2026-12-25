@@ -15,6 +15,8 @@ import { neutralizeChatBlockTags, toPromptLine } from "../utils/prompt-fence.ts"
 export interface PromptBuildResult {
   systemPrompt: string;
   userPrompt: string;
+  /** The rows the history was made from, the question's own among them, oldest first. */
+  recentMessages: ConversationMessage[];
   meta: {
     dbHistoryMs: number;
     embeddingMs: number;
@@ -175,6 +177,7 @@ export async function buildPrompt(opts: BuildPromptOptions): Promise<PromptBuild
   return {
     systemPrompt: systemParts.join("\n\n"),
     userPrompt: userParts.join("\n\n"),
+    recentMessages,
     meta: {
       dbHistoryMs,
       embeddingMs,

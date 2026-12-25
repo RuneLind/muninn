@@ -50,6 +50,7 @@ const { researchKnowledge } = await import("../ai/research-knowledge.ts");
 const { persistThreadCitations } = await import("../research/thread-citations.ts");
 const { persistResearchCitations } = await import("../db/research-citations.ts");
 const { createThread, getOrCreateWikiThread } = await import("../db/threads.ts");
+const { insertAnswerSourceCheck } = await import("../db/answer-source-checks.ts");
 const { holdAlerts, markHeldAlertsSent, claimHeldAlerts } = await import("../db/held-alerts.ts");
 const { saveWatcher } = await import("../db/watchers.ts");
 const { saveMemory } = await import("../db/memories.ts");
@@ -162,6 +163,10 @@ async function plant(): Promise<void> {
   connector = researchingTurn;
   const turn = await processChatMessage(conv.id, QUESTION, bot, config, thread.id, undefined, undefined, true);
   if (!turn?.messageId) throw new Error("the chat turn failed");
+  await insertAnswerSourceCheck({
+    messageId: turn.messageId, questionId: null, earlierId: null, state: "done", reason: null, model: "m", ms: 1, claimsVersion: 1,
+    claims: [{ n: 1, text: ANSWER, mark: "none" }],
+  });
   connector = async () => {
     throw new Error(`Claude error: ${ANSWER}`);
   };
@@ -195,7 +200,7 @@ async function plant(): Promise<void> {
 
 /** Where the planted text sits before the sweep, besides the `KEPT` rows. */
 const SWEPT = [
-  "activity_log.text", "held_alerts.body", "held_alerts.headline", "held_alerts.sender", "held_alerts.subject", "jira_drafts.extra", "jira_drafts.markdown", "jira_drafts.notes", "messages.content",
+  "activity_log.text", "answer_source_checks.claims", "held_alerts.body", "held_alerts.headline", "held_alerts.sender", "held_alerts.subject", "jira_drafts.extra", "jira_drafts.markdown", "jira_drafts.notes", "messages.content",
   "prompt_snapshots.user_prompt", "research_citations.question", "search_signals.query", "traces.attributes",
 ];
 

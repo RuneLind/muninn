@@ -18,6 +18,7 @@ import { DISCUSS_TEXT_HIDDEN, DISCUSS_TEXT_SKIP, discussReading } from "./wiki-d
 import { INTEGRATE_PREVIEW_CONTEXT } from "../../../wiki/core/wiki-integrate.ts";
 import { PEEK_CLASS } from "./wiki-ref-dom.ts";
 import { discussToolLine } from "../../../wiki/discuss-tool-line.ts";
+import { wikiDiscussRefusedMessage } from "./wiki-readonly-client.ts";
 
 /** How a turn stands in the tab. `sending` until the route's `turn` event;
  *  `refused` when the route answered a JSON refusal (no row was stored);
@@ -820,7 +821,8 @@ export function streamClosed(t: DiscussTurnView): void {
 export function discussRefusalMessage(status: number, body: { error?: unknown; reason?: unknown; readonly?: unknown } | null): string {
   const error = typeof body?.error === "string" ? body.error : "";
   const reason = typeof body?.reason === "string" ? body.reason : "";
-  if (body?.readonly === true) return `This wiki is read-only: nothing on it is sent to a model. ${error}`.trim();
+  // The server's own sentence: it comes when the page took the wiki for writable, so the page's flags are old.
+  if (body?.readonly === true) return error ? `The turn could not start: ${error}.` : wikiDiscussRefusedMessage();
   switch (reason) {
     case "no-agent":
       return "This wiki has no wiki agent any more (its .wiki-agent.md is gone since the page loaded). Reload the page.";
