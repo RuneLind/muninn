@@ -726,6 +726,7 @@ describe("checkAnswerSources", () => {
     test("a sentence inside an earlier line counts, a part of one does not; and then its words do not stand alone", async () => {
       expect((await places("Lines", "## Price\n\nAsk first. It is free. It is free.\n\nIt is freezing.\n\nIt is free.\n", "It is free.")).which).toEqual(["alone", "3 of 3"]);
       expect((await places("Parts", "## Price\n\nFor us, it is free.\n\nit is free.\n", "it is free.")).which).toEqual(["alone", "1 of 1"]);
+      expect((await places("Colds", "It is freezing.\n\nIt is free\n", "It is free")).which).toEqual(["alone", "alone"]);
       expect((await places("Titles", "<Callout title=\"It is free.\">\n\nAsk.\n\n</Callout>\n\nIt is free.\n", "It is free.")).which).toEqual(["1 of 1"]);
     });
     test("words that go on in the next line or the next cell are no place; with a sign more, the words do not stand alone", async () => {
