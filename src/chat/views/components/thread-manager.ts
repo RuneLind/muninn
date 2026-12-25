@@ -11,7 +11,7 @@
 //   Helpers: escapeHtml, escapeAttr, timeAgo
 //   Funcs:   loadThreadMessages, updateInspector, syncConnectorDropdown,
 //            clearChat, scrollToBottom, setChatStatusText, isInputRefusal,
-//            returnToBox, clearInputRefusal
+//            returnToBox, clearInputRefusal, sourcePanel.shutDrawers
 //
 // Defines for the other scripts (threadKindScript): findThread, isWikiThread,
 // isClosedWikiThread, wikiAnswerForThread. Uses wiki-thread-bar.ts's
@@ -149,6 +149,8 @@ export function threadManagerScript(): string {
       if (!data.thread || selectedUserId !== userId || selectedBot !== botName) return;
       threads = [data.thread].concat(threads.filter(function(t) { return t.id !== data.thread.id; }));
       renderThreadList();
+      // Made is chosen: the list it was made from closes, as when a thread in it is picked.
+      sourcePanel.shutDrawers();
       loadThreads(data.thread.id);
     }).catch(function() { alert('Failed to create thread'); });
   }

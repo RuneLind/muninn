@@ -15,7 +15,7 @@ import { button, cardOf, el, keyOf, misfits, newTabLink, putUnder, sign, without
 import { cardOfClaim, headingOf, markName, panelAnswer, placeKey, type PanelAnswer, type SourceCard } from "./source-panel-model.ts";
 import { FIELDS, pageFrame, type PageOutcome } from "./source-panel-page.ts";
 import { SOURCE_PANEL_NARROW, THREADS_NARROW } from "./source-panel-styles.ts";
-import { PANEL_TEXTS, type PanelLanguage } from "./source-panel-texts.ts";
+import { checkLine, PANEL_TEXTS, type PanelLanguage } from "./source-panel-texts.ts";
 
 /** One answer's check, as `source-checks.ts` keeps it. */
 interface Check {
@@ -263,13 +263,7 @@ export function makeSourcePanel(host: Host) {
     }
     if (question) top.append(el("p", "src-for", t.answerTo(question)));
     if (!content) {
-      const why = check.reason === "other_source" ? t.otherSource : check.reason === "no_wiki_text" ? t.noWikiText : "";
-      const said = check.shown === "running" ? t.running : check.shown === "failed" ? t.failed : [t.notChecked, why].filter(Boolean).join(" ");
-      top.append(el("p", "src-line", said));
-      return;
-    }
-    if (!check.marks!.length) {
-      top.append(el("p", "src-line", t.empty));
+      top.append(el("p", "src-line", checkLine(t, check.shown!, check.reason)));
       return;
     }
     if (content.sources.length) top.append(el("p", "src-sum", t.summary(content.sources.length, content.pages)));
@@ -477,7 +471,7 @@ export function makeSourcePanel(host: Host) {
       if (!opens) return;
       layout.classList.add(name);
       toggle.setAttribute("aria-expanded", "true");
-      // A click of a key, or of a screen reader, counts no presses.
+      // A click of a key counts no presses. A screen reader may send one that does: then it opens as by a press.
       if (e.detail) return;
       keyboardIn = column;
       column.setAttribute("aria-label", text);
@@ -490,7 +484,7 @@ export function makeSourcePanel(host: Host) {
   function shutDrawers(): void {
     for (const { name, column, button: toggle } of drawers) {
       if (!layout.classList.contains(name)) continue;
-      // With the keyboard in it, no other place had the focus: what did may be drawn again or hidden since.
+      // With the keyboard in it, the focus was there or in a window of the site's over it. What had it may be drawn again or hidden since.
       const held = keyboardIn === column || holds(column);
       layout.classList.remove(name);
       toggle?.setAttribute("aria-expanded", "false");
@@ -507,14 +501,15 @@ export function makeSourcePanel(host: Host) {
     if (layout.classList.contains("threads-open")) shutDrawers();
   });
 
-  // A drawer is over the chat: a press beside it, or a thread that was picked, shuts it.
+  // A drawer is over the chat: a press beside it, or a thread that was picked or made, shuts it.
+  // Not a press beside the window for a new thread: that puts only the window away.
   // Asked of the path, kept from where the press went down: what is pressed may be drawn again before this runs.
   let wentDown: EventTarget[] = [];
   document.addEventListener("pointerdown", (e) => { wentDown = e.composedPath(); }, true);
   document.addEventListener("click", (e) => {
     const on = (path: EventTarget[], what: string) => path.some((n) => n instanceof Element && n.matches(what));
     const path = e.composedPath();
-    if (!on(e.detail ? wentDown : path, ".sim-sidebar, .sim-inspector, #threadsBtn, #sideBtn") || on(path, ".thread-item")) shutDrawers();
+    if (!on(e.detail ? wentDown : path, ".sim-sidebar, .sim-inspector, #threadsBtn, #sideBtn, .thread-modal-backdrop") || on(path, ".thread-item")) shutDrawers();
   });
 
   // ── What the page's script calls ──
@@ -539,18 +534,48 @@ export function makeSourcePanel(host: Host) {
     if (!was) slot.append(node);
   }
 
-  /** How many claims do not fit, as a button for the line under the answer. */
-  function misfitLine(id: string, marks: readonly ShownMark[]): HTMLElement | null {
-    const reds = marks.flatMap((m, i) => (m.mark === "red" ? [i] : []));
-    if (!reds.length) return null;
-    const node = button("src-misfit", "", () => press(id, reds[0]!));
-    node.append(sign("red"), t.misfits(reds.length));
-    return node;
+  /**
+   * The line under an answer: how many claims do not fit, as a button, and how
+   * the check went. Only a change is drawn: the same text written again could be
+   * read out again. The button is kept over any other number of misfits.
+   */
+  function drawLine(line: HTMLElement, id: string, marks: readonly ShownMark[], state: string, reason?: string): void {
+    const text = checkLine(t, state, reason);
+    const reds = marks.filter((m) => m.mark === "red").length;
+    const says = reds ? t.misfits(reds) : "";
+    if (line.textContent === [says, text].filter(Boolean).join(" ")) return;
+    const was = line.querySelector<HTMLButtonElement>(".src-misfit");
+    if (!says) {
+      const held = holds(was);
+      line.replaceChildren(text);
+      if (held) focusAnswer(id);
+      return;
+    }
+    const node = was ?? button("src-misfit", "", () => {
+      const first = checks.get(id)?.marks?.findIndex((m) => m.mark === "red") ?? -1;
+      if (first >= 0) press(id, first);
+    });
+    node.replaceChildren(sign("red"), says);
+    if (!was) line.replaceChildren(node);
+    while (node.nextSibling) node.nextSibling.remove();
+    node.after(` ${text}`);
+  }
+
+  /** The line with the most misfits there can be, unseen. Its texts are in `data-room`, so they are not the answer's. */
+  function lineRoom(text: string): HTMLElement {
+    const room = (says: string) => {
+      const node = el("span", "");
+      node.dataset.room = says;
+      return node;
+    };
+    return el("span", "src-room", el("span", "src-misfit-room", sign("red"), room(t.misfits(MAX_CHECKED_CLAIMS))), room(` ${text}`));
   }
 
   return {
     drawMark,
-    misfitLine,
+    drawLine,
+    lineRoom,
+    shutDrawers,
     /** An answer's check was drawn, or the thread was. */
     renew,
     /** The thread is left. Called when its answers are off the screen, or marked as old. */

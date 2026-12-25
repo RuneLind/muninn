@@ -7,31 +7,10 @@
 import { SOURCE_CHECK_LIMIT_MS } from "../../../answer-sources/limits.ts";
 import { resolveServingProfile, type MuninnProfile } from "../../../config.ts";
 import { sourceSignStyles } from "./source-panel-styles.ts";
-import { panelLanguage } from "./source-panel-texts.ts";
-
-const TEXTS = {
-  nb: {
-    running: "Sjekker svaret mot wikien …",
-    done: "Sjekket mot wikien. Det som ikke har merke, er ikke sjekket.",
-    failed: "Fikk ikke sjekket svaret mot wikien.",
-    other_source: "Ikke sjekket mot wikien: svaret bruker også andre kilder.",
-    no_wiki_text: "Ikke sjekket mot wikien: fant ingen wikitekst å sjekke mot.",
-    none: "Ikke sjekket mot wikien.",
-  },
-  en: {
-    running: "Checking the answer against the wiki …",
-    done: "Checked against the wiki. What has no mark is not checked.",
-    failed: "Could not check the answer against the wiki.",
-    other_source: "Not checked against the wiki: the answer also uses other sources.",
-    no_wiki_text: "Not checked against the wiki: found no wiki text to check against.",
-    none: "Not checked against the wiki.",
-  },
-};
+import { PANEL_TEXTS, panelLanguage, type PanelTexts } from "./source-panel-texts.ts";
 
 /** Bokmål on the shared (`nais`) instance, English elsewhere, as `failureSentence`. */
-export function sourceCheckTexts(profile: MuninnProfile = resolveServingProfile()): (typeof TEXTS)["nb"] {
-  return profile === "nais" ? TEXTS.nb : TEXTS.en;
-}
+export const sourceCheckTexts = (profile: MuninnProfile = resolveServingProfile()): PanelTexts["check"] => PANEL_TEXTS[panelLanguage(profile)].check;
 
 /** Goes before the page's own script, which is made once for every profile. */
 export const sourceCheckTextScript = (): string => 
@@ -131,16 +110,13 @@ export function sourceChecksScript(): string {
       Object.values(t).forEach(function(text) {
         note.appendChild(document.createElement('span')).dataset.room = text;
       });
+      note.appendChild(sourcePanel.lineRoom(t.done));
       node.insertBefore(note, node.querySelector('.msg-body').nextSibling);
     }
     // Only a check that ran under the reader's eyes is read out when it ends.
     if (state === 'running') note.setAttribute('role', 'status');
     note.dataset.state = state;
-    var text = state === 'left-out' ? (t[check.reason] || t.none) : t[state];
-    // How many claims do not fit goes before how the check went. The button has a listener,
-    // and the same text written again could be read out again, so only a change is drawn.
-    var says = sourcePanel.misfitLine(id, marks) || document.createTextNode(text);
-    if (note.firstChild.textContent !== says.textContent) note.firstChild.replaceChildren(says);
+    sourcePanel.drawLine(note.firstChild, id, marks, state, check.reason);
     check.shown = state;
     sourcePanel.renew();
     renderInspectorTabs();
@@ -172,7 +148,7 @@ export function sourceCheckStyles(): string {
     }
 ${sourceSignStyles()}    .msg-source-note { display: grid; margin-top: 8px; font-size: 12px; line-height: 1.4; color: var(--text-muted); }
     .msg-source-note > * { grid-area: 1 / 1; }
-    .msg-source-note > [data-room] { visibility: hidden; }
-    .msg-source-note > [data-room]::before { content: attr(data-room); }
+    .msg-source-note > :is([data-room], .src-room) { visibility: hidden; }
+    .msg-source-note [data-room]::before { content: attr(data-room); }
 `;
 }

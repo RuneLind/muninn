@@ -1,5 +1,5 @@
 /**
- * What the source panel says, in both languages. The page's script gets the
+ * What the source panel and the line under an answer say, in both languages. The page's script gets the
  * language, not the texts, so a text can take a number or a name.
  */
 import type { MuninnProfile } from "../../../config.ts";
@@ -39,15 +39,17 @@ const nb = {
   misfits: (n: number) => (n === 1 ? "1 påstand passer ikke med siden" : `${n} påstander passer ikke med siden`),
   noSource: "Uten kilde",
   noSourceWhy: "Boten fant ikke noe sted på sidene den leste, som sier dette.",
-  // How the check went.
-  running: "Finner stedene på sidene …",
+  // How the check went, under the answer and in the panel. The last three: why there was none.
+  check: {
+    running: "Sjekker svaret mot wikien …",
+    done: "Sjekket mot wikien. Det som ikke har merke, er ikke sjekket.",
+    failed: "Fikk ikke sjekket svaret mot wikien.",
+    other_source: "Ikke sjekket mot wikien: svaret bruker også andre kilder.",
+    no_wiki_text: "Ikke sjekket mot wikien: fant ingen wikitekst å sjekke mot.",
+    none: "Ikke sjekket mot wikien.",
+  },
   unchecked: (max: number) => `Bare de ${max} første påstandene er sjekket. Resten er ikke sjekket.`,
-  empty: "Svaret har ingen påstander å sjekke mot wikien.",
-  failed: "Fikk ikke sjekket svaret mot wikien.",
-  notChecked: "Ikke sjekket mot wikien.",
-  otherSource: "Svaret bruker også andre kilder.",
-  noWikiText: "Boten hentet ingen wikiside til svaret.",
-  comes: "Her kommer stedene på wikien som svarene bygger på.",
+  comes: "Her kommer stedene i wikien som svarene bygger på.",
   neverHere: "Svarene i denne samtalen blir ikke sjekket mot wikien.",
   // The page beside the answer.
   allSources: "Alle kilder",
@@ -57,7 +59,7 @@ const nb = {
   unsure: "Fant ikke sikkert hvor på siden setningen står, så den er ikke merket.",
   gone: "Siden finnes ikke lenger i wikien.",
   notNow: "Siden kunne ikke åpnes nå. Prøv igjen om litt.",
-  refused: "Siden kan ikke vises her. Den åpnes i en ny fane.",
+  refused: "Siden kan ikke vises her. Åpne den i en ny fane.",
 };
 
 const en: typeof nb = {
@@ -87,13 +89,15 @@ const en: typeof nb = {
   misfits: (n) => (n === 1 ? "1 claim does not match the page" : `${n} claims do not match the page`),
   noSource: "Without a source",
   noSourceWhy: "The bot found no place that says this on the pages it read.",
-  running: "Finding the places on the pages …",
+  check: {
+    running: "Checking the answer against the wiki …",
+    done: "Checked against the wiki. What has no mark is not checked.",
+    failed: "Could not check the answer against the wiki.",
+    other_source: "Not checked against the wiki: the answer also uses other sources.",
+    no_wiki_text: "Not checked against the wiki: found no wiki text to check against.",
+    none: "Not checked against the wiki.",
+  },
   unchecked: (max) => `Only the first ${max} claims are checked. The rest are not checked.`,
-  empty: "The answer has no claims to check against the wiki.",
-  failed: "Could not check the answer against the wiki.",
-  notChecked: "Not checked against the wiki.",
-  otherSource: "The answer also uses other sources.",
-  noWikiText: "The bot fetched no wiki page for it.",
   comes: "The places in the wiki that the answers rest on will be shown here.",
   neverHere: "The answers in this thread are not checked against the wiki.",
   allSources: "All sources",
@@ -103,8 +107,14 @@ const en: typeof nb = {
   unsure: "Could not tell for certain where on the page the sentence stands, so it is not marked.",
   gone: "The page is not in the wiki any more.",
   notNow: "The page could not be opened now. Try again in a while.",
-  refused: "The page cannot be shown here. It opens in a new tab.",
+  refused: "The page cannot be shown here. Open it in a new tab.",
 };
 
 export type PanelTexts = typeof nb;
 export const PANEL_TEXTS: Record<PanelLanguage, PanelTexts> = { nb, en };
+
+/** What is said of a check in this state, and why there was none. */
+export function checkLine({ check }: PanelTexts, state: string, reason = ""): string {
+  const texts: Record<string, string> = check;
+  return texts[state === "left-out" ? reason : state] ?? check.none;
+}

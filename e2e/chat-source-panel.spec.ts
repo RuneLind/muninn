@@ -953,7 +953,7 @@ test("a server that refuses the frame: the card opens the page in a new tab, and
   await lit(page).getByRole("button", { name: /Show the place/ }).click();
   await expect(page.locator(".src-over")).toBeHidden();
   await expect(lit(page)).toBeFocused();
-  await expect(lit(page).locator(".src-note")).toHaveText("The page cannot be shown here. It opens in a new tab.");
+  await expect(lit(page).locator(".src-note")).toHaveText("The page cannot be shown here. Open it in a new tab.");
   const [tab] = await Promise.all([context.waitForEvent("page"), lit(page).getByRole("link", { name: "Open the page in a new tab" }).click()]);
   await expect(tab.locator(".wiki-article")).toContainText("A small parcel costs 40 kr");
   // The next one does not try again.
@@ -1075,7 +1075,7 @@ for (const width of [1440, 390]) {
     // And one that is forbidden.
     well = await answerWith(page, PANEL, [forTheFrame({ "content-security-policy": "frame-ancestors 'none'" })]);
     await showIn(card).click();
-    await expect(card.locator(".src-note")).toHaveText("The page cannot be shown here. It opens in a new tab.");
+    await expect(card.locator(".src-note")).toHaveText("The page cannot be shown here. Open it in a new tab.");
     await expect(card).toBeFocused();
     await expect(over(page)).toBeHidden();
     await well();
@@ -1311,7 +1311,7 @@ test("a page from the list that the server refuses, with no number pressed: the 
   await openAnswered(page);
   await page.getByRole("button", { name: "Sources", exact: true }).click();
   await showIn(listed(page, 2)).click();
-  await expect(listed(page, 2).locator(".src-note")).toHaveText("The page cannot be shown here. It opens in a new tab.");
+  await expect(listed(page, 2).locator(".src-note")).toHaveText("The page cannot be shown here. Open it in a new tab.");
   await expect(listed(page, 2)).toBeFocused();
 });
 
@@ -2163,6 +2163,174 @@ test("a check that says the same, or is another answer's: no card and no tab is 
   await expect(lit(page)).toBeVisible();
 });
 
+/** A page's words with no place to break. */
+const long = (what: string) => `${what}${"/of-the-parcel-that-went-on"}`.padEnd(200, "/further");
+/** Puts another text where a claim, its page and its missing words stand. */
+function withTexts(check: Check, text: (what: string, was: string) => string): Check {
+  const around = (a: NonNullable<ShownClaim["place"]>["around"]) => ({ ...a, before: text("before", a.before), sentence: text("sentence", a.sentence), after: text("after", a.after) });
+  return { ...check, claims: check.claims!.map((c) => ({
+    text: text("claim", c.text),
+    ...(c.place ? { place: {
+      ...c.place, title: text("title", c.place.title), heading: text("heading", c.place.heading), around: around(c.place.around), missing: c.place.missing.map((m) => text("missing", m)),
+      ...(c.place.row ? { row: { columns: c.place.row.columns.map((n) => text("column", n)), cells: c.place.row.cells.map((n) => text("cell", n)) } } : {}),
+    } } : {}),
+  })) };
+}
+/**
+ * What is wrong with how these boxes are drawn: text or a control outside its
+ * box or on top of another, text that is cut with no «…», a control that the
+ * mouse does not hit.
+ */
+const badlyDrawn = (page: Page, boxes: string) => page.locator(boxes).evaluateAll((all) => all.filter((b) => b.checkVisibility({ visibilityProperty: true }) && b.getClientRects().length).flatMap((box) => {
+  const wrong: string[] = [];
+  const b = box.getBoundingClientRect();
+  const drawn: { of: Element; r: DOMRect; what: string }[] = [];
+  const walk = document.createTreeWalker(box, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    const of = (n.nodeType === 3 ? n.parentElement : n) as HTMLElement;
+    if (!of.checkVisibility({ visibilityProperty: true }) || of.closest("iframe")) continue;
+    if (n.nodeType === 1) {
+      const css = getComputedStyle(of);
+      if (css.overflowX !== "visible" && css.textOverflow !== "ellipsis" && of.scrollWidth > of.clientWidth + 1) wrong.push(`${of.className} is cut`);
+      if (!of.matches("button, a, .src-sign")) continue;
+    }
+    const range = document.createRange();
+    range.selectNodeContents(n);
+    const what = `${of.className || of.tagName} «${(n.textContent ?? "").trim().slice(0, 20)}»`;
+    if (getComputedStyle(of).textOverflow === "ellipsis") continue;
+    for (const r of n.nodeType === 3 ? range.getClientRects() : [of.getBoundingClientRect()]) if (r.width && r.height) drawn.push({ of, r, what });
+  }
+  for (const { of, r, what } of drawn) {
+    if (r.left < b.left - 0.5 || r.right > b.right + 0.5 || r.top < b.top - 0.5 || r.bottom > b.bottom + 0.5) wrong.push(`${what} sticks out: ${r.left}–${r.right} of ${b.left}–${b.right}`);
+    for (const o of drawn) {
+      if (o.of === of || o.of.contains(of) || of.contains(o.of)) continue;
+      if (Math.min(r.right, o.r.right) - Math.max(r.left, o.r.left) > 1 && Math.min(r.bottom, o.r.bottom) - Math.max(r.top, o.r.top) > 3) wrong.push(`${what} lies on ${o.what}`);
+    }
+  }
+  for (const control of box.querySelectorAll<HTMLElement>("button, a")) {
+    // Not at the edge: the tabs and the line of the last turn stand over the first rows of their boxes.
+    control.scrollIntoView({ block: "center" });
+    const r = control.getClientRects()[0];
+    const hit = r && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    if (!hit || !control.contains(hit)) wrong.push(`${control.textContent} is under ${hit ? hit.className || hit.tagName : "nothing"}`);
+  }
+  return [...new Set(wrong)];
+}));
+
+for (const width of [1440, 1099, 390]) {
+  test(`words of 200 signs stay in their column at ${width} px, and every button can be pressed`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const live = await openLive(page);
+    const a = answers[0]!;
+    const own = live.own(a);
+    expect(own.marks!.map((m) => m.mark)).toEqual(["opens", "half", "full", "half", "red", "none", "full"]);
+    expect([own.claims![3]!.place!.row!.cells.length, own.claims![4]!.place!.row!.cells.length]).toEqual([2, 2]);
+    await page.locator(".msg-user .msg-body").first().evaluate((n, text) => { n.textContent = text; }, long("question"));
+    const list = async (shown: boolean) => {
+      if (width < 1100) await (shown ? page.locator("#sideBtn").click() : page.keyboard.press("Escape"));
+      await expect(page.locator(".sim-layout")).toHaveClass(shown && width < 1100 ? /side-open/ : /sim-layout$/);
+      const tab = page.locator('[data-ins-tab="sources"]');
+      if (shown && !(await tab.evaluate((n) => n.matches(".active")))) await tab.click();
+    };
+    for (const [which, texts] of [
+      ["every text", (what: string) => long(what)],
+      ["the cells", (what: string, was: string) => (what === "cell" ? long(what) : was)],
+    ] as const) {
+      live.check(a.id, withTexts(own, texts));
+      // Chosen, so the list is this answer's.
+      await mark(page, a, 4).click();
+      if (which === "every text") await expect(page.locator(".src-card.is-on:visible .src-where b")).toHaveText(long("title"));
+      else await expect(page.locator(".src-card.is-on:visible dd").first()).toHaveText(long("cell"));
+      await list(true);
+      if (which === "every text") await expect(page.locator("#inspectorSources .src-for")).toHaveText(`Answer to: ${long("question")}`);
+      await expect(page.locator("#inspectorSources .src-card")).toHaveCount(4);
+      expect([which, "list", await badlyDrawn(page, "#inspectorSources > *")]).toEqual([which, "list", []]);
+      // A column keeps its name whole beside a long cell.
+      if (which === "the cells") expect(await page.locator("#inspectorSources dt").evaluateAll((all) => all.map((n) => { const r = document.createRange(); r.selectNodeContents(n); return r.getClientRects().length; }))).toEqual([1, 1, 1, 1]);
+      await list(false);
+      expect([which, "line", await badlyDrawn(page, `.msg-bot[data-msg-id="${a.id}"] .msg-source-note`)]).toEqual([which, "line", []]);
+      for (const i of [1, 3, 4, 5]) {
+        await mark(page, a, i).click();
+        const card = page.locator(":is(.src-card, .src-without).is-on:visible, .src-without:has(.is-on):visible");
+        if (width < 1100) {
+          await expect(page.locator(".msg-body .is-inline")).toHaveCount(1);
+          expect([which, i, "card", await badlyDrawn(page, ".msg-body .is-inline")]).toEqual([which, i, "card", []]);
+        }
+        // The cells do not stand over the page, and a claim with no source has none.
+        if (i === 5 || which === "the cells") continue;
+        await showIn(card).click();
+        await expect(over(page).locator(".src-over-line")).not.toHaveText("Opening the page …");
+        expect([which, i, "page", await badlyDrawn(page, ".src-over-head, .src-over-says")]).toEqual([which, i, "page", []]);
+        // The page itself has room, whatever stands over it.
+        expect((await page.locator(".src-over iframe").boundingBox())!.height).toBeGreaterThan(250);
+        await headLink(page).click({ trial: true });
+        await page.locator(".src-back").click();
+        await expect(over(page)).toBeHidden();
+      }
+      expect(await page.evaluate(() => [".sim-layout", "#chatMessages"].map((s) => document.querySelector(s)!).map((n) => n.scrollWidth - n.clientWidth))).toEqual([0, 0]);
+    }
+  });
+}
+
+test("the line of an answer with misfits: its button keeps the focus and opens a claim that is red now", async ({ page }) => {
+  const live = await openLive(page);
+  const a = answers[0]!;
+  const DONE = "Checked against the wiki. What has no mark is not checked.";
+  const line = bubble(page, a.id).locator(".msg-source-note");
+  const misfit = line.locator(".src-misfit");
+  await expect(line).toHaveText(`1 claim does not match the page ${DONE}`);
+  /** The answer's check with these claims in red, and the place of the red one behind each. */
+  const reds = (...at: number[]): Check => {
+    const own = live.own(a);
+    const red = own.claims![4]!.place!;
+    return { ...own, marks: own.marks!.map((m, i) => (at.includes(i) ? { mark: "red" } : m.mark === "red" ? { mark: "none" } : m)), claims: own.claims!.map((c, i) => (at.includes(i) ? { ...c, place: red } : c)) };
+  };
+  await misfit.focus();
+  live.check(a.id, reds(5));
+  await expect(mark(page, a, 5)).toHaveAccessibleName(/^Does not match/);
+  await expect(misfit).toBeFocused();
+  await misfit.press("Enter");
+  await expect(lit(page)).toContainText("The answer says You can pay with a card.");
+  // Another number of them: the same button says so.
+  await misfit.focus();
+  live.check(a.id, reds(3, 5));
+  await expect(line).toHaveText(`2 claims do not match the page ${DONE}`);
+  await expect(misfit).toBeFocused();
+  await misfit.press("Enter");
+  await expect(lit(page)).toContainText("The answer says After one week you pay 10 % more.");
+  // None left: the button goes, and its focus to the answer.
+  await misfit.focus();
+  live.check(a.id, reds());
+  await expect(line).toHaveText(DONE);
+  await expect(misfit).toHaveCount(0);
+  expect(await focusOf(page)).toBe(`answer ${a.id}`);
+});
+
+test("the line has room for the highest text it can get, at every width", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const live = await openLive(page);
+  const slots = Array.from({ length: 13 }, (_, i) => `Claim ${i}.<span class="src-slot"></span>`).join("\n");
+  const place = live.own(answers[0]!).claims![4]!.place!;
+  live.answer("many", slots);
+  const line = bubble(page, "many").locator(".msg-source-note");
+  /** The line's height per width, also with wider letters and in another font. */
+  const heights = () => line.evaluate((n: HTMLElement) => ([["", "normal"], ["", "0.6px"], ["Arial", "normal"]] as const).flatMap(([fontFamily, letterSpacing]) => Array.from({ length: 401 }, (_, i) => {
+    Object.assign(n.style, { fontFamily, letterSpacing, width: `${240 + i}px` });
+    const { height } = n.getBoundingClientRect();
+    n.removeAttribute("style");
+    return height;
+  })));
+  live.check("many", { state: "running" });
+  await expect(line).toHaveAttribute("data-state", "running");
+  const before = await heights();
+  expect(new Set(before).size).toBeGreaterThan(1);
+  for (const count of [0, 1, 2, 9, 10, 13]) {
+    live.check("many", { state: "done", marks: Array.from({ length: 13 }, (_, i) => ({ mark: i < count ? "red" : "none" })), claims: Array.from({ length: 13 }, (_, i) => ({ text: `Claim ${i}.`, place })) });
+    await expect(line).toHaveText(count === 0 ? /^Checked/ : count === 1 ? /^1 claim does/ : new RegExp(`^${count} claims do`));
+    expect([count, await heights()]).toEqual([count, before]);
+  }
+});
+
 test("a list that says something else now: the focus is on the same card, or else on its answer", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 800 });
   const live = await openLive(page);
@@ -2373,6 +2541,67 @@ test("each way a drawer opened with the keyboard can close gives everything back
   expect(await drawersNow(page)).toEqual(FREE);
 });
 
+test("a thread made from the drawer closes it, as one that is picked does", async ({ page }) => {
+  await page.setViewportSize({ width: 700, height: 800 });
+  await openAnswered(page);
+  const drawer = page.locator("#threadsBtn");
+  const name = page.locator("#threadModalName");
+  const backdrop = page.locator("#threadModalBackdrop");
+  // What a pick does, opened with the key and with the mouse.
+  const picked: Record<string, string> = {};
+  for (const by of ["key", "mouse"]) {
+    if (by === "key") await byKey(page, "threadsBtn");
+    else await drawer.click();
+    await goTo(page, "answered");
+    picked[by] = await focusNow(page);
+  }
+  expect(picked.key).toBe("threadsBtn");
+  const start = async (by: string, called: string) => {
+    if (by === "key") {
+      await byKey(page, "threadsBtn");
+      await page.locator("#newThreadBtn").press("Enter");
+    } else {
+      await drawer.click();
+      await page.locator("#newThreadBtn").click();
+    }
+    await expect(name).toBeFocused();
+    await name.fill(called);
+  };
+  try {
+    for (const [by, how, made] of [
+      ["key", "enter in the name", () => name.press("Enter")],
+      ["key", "enter on create", () => page.locator("#threadModalSave").press("Enter")],
+      ["mouse", "a press on create", () => page.locator("#threadModalSave").click()],
+    ] as const) {
+      const called = `made ${by} ${how}`;
+      await start(by, called);
+      await made();
+      await expect(page.locator(".chat-title")).toContainText(called);
+      expect([how, await drawersNow(page)]).toEqual([how, FREE]);
+      // The browser takes the focus from a hidden button with its next frame.
+      await expect.poll(async () => [how, await focusNow(page)]).toEqual([how, picked[by]]);
+      expect([how, (await tabs(page, "Tab", "chatInput")).at(-1)]).toEqual([how, "chatInput"]);
+    }
+    // One that could not be made, and one that is given up, leave the drawer as it was.
+    const made = /\/chat\/threads$/;
+    page.on("dialog", (d) => void d.accept());
+    await page.route(made, (r) => r.fulfill({ json: { error: "no" } }));
+    await start("key", "never");
+    const alerted = page.waitForEvent("dialog");
+    await name.press("Enter");
+    await alerted;
+    await expect(backdrop).toBeVisible();
+    expect((await drawersNow(page)).open).toEqual(["threadsBtn"]);
+    await backdrop.click({ position: { x: 5, y: 5 } });
+    await expect(backdrop).toBeHidden();
+    expect((await drawersNow(page)).open).toEqual(["threadsBtn"]);
+    await page.keyboard.press("Escape");
+    expect([await drawersNow(page), await focusNow(page)]).toEqual([FREE, "threadsBtn"]);
+  } finally {
+    await sql!`DELETE FROM threads WHERE user_id = ${USER} AND name LIKE 'made %'`;
+  }
+});
+
 test("a window dragged wider with a drawer open gives everything back, and the focus stays in the column", async ({ page }) => {
   // The page hears of a new width with the next frame.
   const drag = async (width: number) => {
@@ -2439,20 +2668,20 @@ test("a chosen answer stays when a new one comes, and the answer never moves", a
   try {
     hold();
     await ask(page, PARCEL_ANSWERS[0]!.question);
-    await expect(page.locator("#inspectorSources")).toContainText("Finding the places on the pages …");
+    await expect(page.locator("#inspectorSources")).toContainText("Checking the answer against the wiki …");
     release();
     await expect(page.locator(".src-misfit")).toHaveText("1 claim does not match the page");
     // Not pressed yet: a new answer takes the panel over.
     hold();
     await ask(page, PARCEL_ANSWERS[4]!.question);
-    await expect(page.locator("#inspectorSources")).toContainText("Finding the places on the pages …");
+    await expect(page.locator("#inspectorSources")).toContainText("Checking the answer against the wiki …");
     release();
     await expect(page.locator("#inspectorSources .src-card")).toHaveCount(2);
     await expect(page.locator(".src-for")).toHaveText(`Answer to: ${PARCEL_ANSWERS[4]!.question}`);
 
     await page.locator(".src-misfit").click();
     await expect(page.locator("#inspectorSources .src-card").first()).toHaveClass(/is-red.*is-on/);
-    await expect(lit(page)).toContainText("The answer saysAfter two weeks you pay 50 % more.");
+    await expect(lit(page)).toContainText(/The answer says After two weeks you pay 50 % more\.\s*The page says When/);
     hold();
     await ask(page, PARCEL_ANSWERS[5]!.question);
     await expect(page.locator('.msg-source-note[data-state="running"]')).toHaveCount(1);

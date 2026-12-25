@@ -58,7 +58,7 @@ function quote(card: SourceCard): HTMLElement {
 /** What the answer says, on a red card, and the words the place lacks, on a half one. */
 export function misfits(card: SourceCard, t: PanelTexts): HTMLElement[] {
   if (card.kind === "red") {
-    return card.claims.map((c) => el("p", "src-says", el("b", "", t.answerSays), el("span", "", c.text)));
+    return card.claims.map((c) => el("p", "src-says", el("b", "", t.answerSays), " ", el("span", "", c.text)));
   }
   return card.claims.filter((c) => c.mark === "half").map((c) => {
     const words = c.missing.map(t.quote);
@@ -87,7 +87,7 @@ export function cardOf(card: SourceCard, { t, note, refused, open }: CardHost): 
   node.setAttribute("aria-label", no);
   node.append(el("div", "src-h", sign(card.kind, card.no), el("div", "src-where", el("b", "", title), heading && el("small", "", heading))));
   const said = misfits(card, t);
-  if (card.kind === "red") node.append(...said, el("p", "src-says", el("b", "", t.pageSays)));
+  if (card.kind === "red") node.append(...said, el("p", "src-says", el("b", "", t.pageSays), " "));
   node.append(quote(card));
   if (card.kind !== "red") node.append(...said);
   const line = note(card);

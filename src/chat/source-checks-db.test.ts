@@ -315,7 +315,8 @@ test("the first load from the database leaves room for marks only for the bots i
   expect("sourceCheck" in (await read(thread.id, "&raw=true")).at(-1)!).toBe(false);
 });
 
-const CHECKED = "Checked against the wiki. What has no mark is not checked.";
+// The rooms' answer has one claim that does not fit: that comes first, and then how much was checked.
+const LINE = "1 claim does not match the page Checked against the wiki. What has no mark is not checked.";
 test.each([
   ["nothing but claims", ROOMS.answer],
   ["a box", `${ROOMS.answer}\n\n<Callout type="info">\nA room is free for a whole day in the summer.\n</Callout>`],
@@ -326,5 +327,5 @@ test.each([
   const live = await openThread(thread.id);
   await ask(ROOMS.question, thread.id);
   await shows(live, "done");
-  for (const page of [live, await openThread(thread.id)]) expect(noteText(page)).toBe(CHECKED);
+  for (const page of [live, await openThread(thread.id)]) expect(noteText(page)).toBe(LINE);
 });

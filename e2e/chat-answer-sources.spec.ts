@@ -210,7 +210,7 @@ async function settled(page: Page): Promise<number[]> {
   return before;
 }
 
-// At 360 px the line of a checked answer is two rows high, and the one while it is checked is one.
+// At 360 px the line of a checked answer is two rows high or more, and the one while it is checked is one.
 for (const [width, rule] of [[1440, LOANS], [390, LOANS], [360, LOANS], [1440, RULES], [1024, RULES], [960, RULES], [390, RULES]] as const) {
   test(`the marks move nothing, at ${width} px, for «${rule.question}»`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
@@ -224,7 +224,7 @@ for (const [width, rule] of [[1440, LOANS], [390, LOANS], [360, LOANS], [1440, R
     release();
     await expect(note(page)).toHaveAttribute("data-state", "done");
     if (rule === LOANS) expect(await signs(page)).toEqual(LOANS_SIGNS);
-    await expect(note(page)).toHaveText("Checked against the wiki. What has no mark is not checked.");
+    await expect(note(page)).toHaveText(`${rule === LOANS ? "1 claim does not match the page " : ""}Checked against the wiki. What has no mark is not checked.`);
     expect(await places(page)).toEqual(before);
     await noSidewaysScroll(page, "#chatMessages");
   });

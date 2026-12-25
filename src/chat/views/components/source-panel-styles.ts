@@ -65,7 +65,7 @@ export function sourcePanelStyles(): string {
     .src-near { margin: 5px 0; font-size: 12px; white-space: pre-line; }
     .src-row { margin: 0; }
     .src-row > div { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; border-top: 1px solid var(--border-primary); }
-    .src-row dt { flex: 0 1 45%; font-size: 12px; color: var(--text-muted); }
+    .src-row dt { flex: 0 0 45%; font-size: 12px; color: var(--text-muted); }
     .src-row dd { margin: 0; text-align: right; }
     .src-says { margin: 0 0 8px; }
     .src-says b { display: block; font-size: 12px; font-weight: 600; color: var(--text-muted); }
@@ -85,11 +85,11 @@ export function sourcePanelStyles(): string {
     .src-without p { margin: 0 0 6px; font-size: 12px; color: var(--text-muted); }
     .src-without ul { margin: 0; padding-left: 18px; }
     .src-without li.is-on { color: var(--text-primary); font-weight: 600; }
-    .src-misfit {
-      display: inline-flex; gap: 7px; align-items: center; height: 1.4em; margin: 0; padding: 0; border: 0; background: none;
+    .src-misfit, .src-misfit-room {
+      display: inline-flex; gap: 7px; align-items: center; height: 1.4em; margin: 0 4px 0 0; padding: 0; border: 0; background: none;
       font: inherit; color: var(--text-primary); cursor: pointer; vertical-align: top; white-space: nowrap;
     }
-    .src-misfit > .src-sign { min-width: 17px; height: 15px; }
+    :is(.src-misfit, .src-misfit-room) > .src-sign { min-width: 17px; height: 15px; }
     .src-misfit:hover { text-decoration: underline; }
 
     /* The card under its paragraph. Not part of the answer when that is copied. */
@@ -104,7 +104,7 @@ export function sourcePanelStyles(): string {
     .sim-inspector { position: relative; }
     .page-in .sim-inspector { overflow: hidden; }
     .page-in :is(.ins-tabs, .ins-body) { display: none; }
-    .src-over { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; background: var(--bg-page); }
+    .src-over { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; background: var(--bg-page); overflow-wrap: anywhere; }
     .src-over[hidden] { display: none; }
     .src-over-head { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; padding: 8px 14px; border-bottom: 1px solid var(--border-primary); background: var(--bg-panel); font-size: 13px; }
     .src-back { padding: 5px 11px; border: 1px solid var(--border-primary); border-radius: 7px; background: var(--bg-page); color: var(--text-primary); font: inherit; cursor: pointer; }
