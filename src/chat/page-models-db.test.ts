@@ -112,38 +112,47 @@ const notice = (page: Page) => page.$("#chatModelNotice:not([hidden])")?.textCon
 const runsOn = (n: Name, text = "") => ({ dropdown: n, chip: n, inspector: n.toLowerCase(), notice: text });
 
 describe("a pick in the dropdown, on a thread that runs on Alpha", () => {
-  const status = (code: number, body: unknown = { error: "no" }) => () => Response.json(body as object, { status: code });
-  const cases: [what: string, answer: "server" | "gone" | "fails" | (() => Response | "hang"), notice: string][] = [
+  const cases = [
     ["accepted", "server", ""],
     ["of a model that is deleted", "gone", REFUSED],
     ["that fails in the database", "fails", UNKNOWN],
-    ["with no answer in time", () => "hang", UNKNOWN],
-    ["answered 403", status(403), REFUSED],
-    ["answered 404", status(404), REFUSED],
-    ["answered 409", status(409), REFUSED],
-    ["answered 401", status(401), UNKNOWN],
-    ["answered 408", status(408), UNKNOWN],
-    ["answered 429", status(429), UNKNOWN],
-    ["answered with a login page", () => new Response("<html>Log in</html>", { headers: { "content-type": "text/html" } }), UNKNOWN],
-    ["answered with a proxy's own 404 page", () => new Response("<html>Not found</html>", { status: 404 }), UNKNOWN],
-    ["answered 200 without a word on it", status(200, {}), UNKNOWN],
-  ];
+    ["with no answer in time", "hangs", UNKNOWN],
+  ] as const;
   for (const [what, answer, text] of cases) {
     test(what, async () => {
-      const m = await setUp({ own: "Alpha", answer: typeof answer === "function" ? (c) => (isPatch(c) ? answer() : undefined) : undefined });
+      const m = await setUp({ own: "Alpha", answer: (c) => (answer === "hangs" && isPatch(c) ? "hang" : undefined) });
       if (answer === "gone") await m.remove("Beta");
       if (answer === "fails") threadWriteFails();
       m.pick("Beta");
       expect(m.shown()).toEqual({ dropdown: "Beta", chip: "Alpha", inspector: "beta", notice: "" });
       expect(dropdown(m.page).disabled).toBe(true);
       await m.page.quiet();
-      expect(m.page.limits).toEqual(what === "with no answer in time" ? [10_000] : []);
+      expect(m.page.limits).toEqual(answer === "hangs" ? [10_000] : []);
       expect(await m.threadHas()).toBe(text ? "Alpha" : "Beta");
       expect(m.shown()).toEqual(runsOn(text ? "Alpha" : "Beta", text));
       expect(dropdown(m.page).disabled).toBe(false);
       expect(await m.remembered()).toEqual(text ? ["", ""] : ["Beta", "Beta"]);
     });
   }
+
+  test("only the route's own refusals are one, and only its own yes is a yes", async () => {
+    const json = (status: number, body: object = { error: "no" }) => () => Response.json(body, { status });
+    const page = (status: number) => () => new Response("<html>Log in</html>", { status, headers: { "content-type": "text/html" } });
+    const answers: [what: string, answer: () => Response, notice: string][] = [
+      ["403", json(403), REFUSED], ["404", json(404), REFUSED], ["409", json(409), REFUSED],
+      ["401", json(401), UNKNOWN], ["408", json(408), UNKNOWN], ["429", json(429), UNKNOWN],
+      ["a login page", page(200), UNKNOWN], ["a proxy's own 404 page", page(404), UNKNOWN], ["200 without a word on it", json(200, {}), UNKNOWN],
+    ];
+    let answer!: () => Response;
+    const m = await setUp({ own: "Alpha", answer: (c) => (isPatch(c) ? answer() : undefined) });
+    for (const [what, given, text] of answers) {
+      answer = given;
+      m.pick("Beta");
+      await m.page.quiet();
+      expect([what, m.shown(), dropdown(m.page).disabled, await m.remembered()]).toEqual([what, runsOn("Alpha", text), false, ["", ""]]);
+    }
+    expect(patches(m.page).length).toBe(answers.length);
+  });
 
   test("nothing is remembered before the thread has accepted it", async () => {
     const m = await setUp({ own: "Alpha", hold: ["Beta"] });

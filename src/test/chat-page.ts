@@ -159,7 +159,7 @@ export async function openPage(opts: PageOptions = {}) {
       const until = Date.now() + 4000;
       for (let calm = 0; calm < 4; calm = page.out === held ? calm + 1 : 0) {
         if (Date.now() > until) throw new Error(`never quiet: ${page.out} requests are out, not ${held}; the last ones: ${calls.slice(-5).map((c) => `${c.method} ${c.url}`).join(", ")}`);
-        await sleep(10);
+        await sleep(5);
       }
     },
     /** Times the page has asked to be loaded again. */
