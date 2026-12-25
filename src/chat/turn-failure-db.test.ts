@@ -48,7 +48,7 @@ beforeAll(async () => {
     loggers: [{ category: "muninn", sinks: ["memory"], lowestLevel: "info" }, { category: ["logtape", "meta"], sinks: [] }],
   });
   upstream = startFakeUpstream();
-  bot = { name: "ivar", dir: "/nonexistent", persona: "Du er Ivar.", telegramAllowedUserIds: [], slackAllowedUserIds: [], connector: "openai-compat", baseUrl: upstream.baseUrl, model: "m", toolsDisabled: true } as BotConfig;
+  bot = { name: "ivar", dir: "/nonexistent", persona: "Du er Ivar.", telegramAllowedUserIds: [], slackAllowedUserIds: [], connector: "openai-compat", baseUrl: upstream.baseUrl, model: "m" } as BotConfig;
 });
 afterAll(async () => {
   upstream.stop();

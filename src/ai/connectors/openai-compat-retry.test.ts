@@ -6,9 +6,16 @@ import { loggedErrorBody, OpenAiCompatHttpError, parseRetryAfter } from "./opena
 import { MAX_REQUESTS_PER_ROUND, retryClock, TURN_WAIT_MAX_MS, TurnRetry } from "./openai-compat-retry.ts";
 import { classifyFailure } from "../failure.ts";
 import { vertexTokens } from "../vertex-access.ts";
+import * as articleJobs from "../../article/state.ts";
+import { summarizeArticle } from "../../article/summarizer.ts";
 import { ShownText } from "../../core/shown-text.ts";
 import { buildProgressCallback } from "../../core/progress-callbacks.ts";
+import * as citations from "../../db/research-citations.ts";
 import { createProgressCallback } from "../../observability/agent-status.ts";
+import { streamResearchAnswer, type AnswerEvent } from "../../research/ask.ts";
+import { silentTracer } from "../../test/one-shot-drive.ts";
+import { BLANK_SUMMARY_ERROR } from "../../utils/summary-parser.ts";
+import * as research from "../research-knowledge.ts";
 import type { StreamProgressCallback, StreamProgressEvent } from "../stream-parser.ts";
 import type { BotConfig } from "../../bots/config.ts";
 import type { Config } from "../../config.ts";
@@ -43,8 +50,9 @@ beforeEach(() => {
 });
 afterEach(() => void Object.assign(retryClock, real));
 
+/** No `toolsDisabled`: most of these need the tool loop. */
 const bot = (over: Partial<BotConfig> = {}) =>
-  ({ name: "retry-bot", dir: "/nonexistent", baseUrl: upstream.baseUrl, model: "m", toolsDisabled: true, ...over }) as BotConfig;
+  ({ name: "retry-bot", dir: "/nonexistent", baseUrl: upstream.baseUrl, model: "m", ...over }) as BotConfig;
 
 async function run(steps: UpstreamStep[], over: Partial<BotConfig> = {}, reader: Pick<StreamProgressCallback, "textUnseen"> = {}) {
   upstream.script(...steps);
@@ -60,6 +68,7 @@ async function run(steps: UpstreamStep[], over: Partial<BotConfig> = {}, reader:
     shown: events.flatMap((e) => (e.type === "text_delta" ? [e.text] : [])),
     waiting: events.flatMap((e) => (e.type === "waiting" ? [e.text] : [])),
     toolStarts: events.filter((e) => e.type === "tool_start").length,
+    events,
     requests: upstream.requests.length,
     /** What the turn keeps of the answer when it fails. */
     kept: kept.text(),
@@ -190,11 +199,122 @@ describe("a model service that is busy or down", () => {
   });
 });
 
+test("a call without a name is still dropped in a run that has tools", async () => {
+  const step: UpstreamStep = { chunks: [textChunk("Oslo"), { choices: [{ delta: { tool_calls: [{ id: "c1", function: { arguments: "{}" } }] } }] }] };
+  const r = await run([step]);
+  expect([r.result?.result, r.requests, r.toolStarts]).toEqual(["Oslo", 1, 0]);
+});
+
 test("the kind is read from more of the error body than the log keeps", async () => {
   upstream.script({ status: 400, body: JSON.stringify({ error: { message: `${"x".repeat(1_000)} the prompt is too long for this model` } }) });
   const error = await executePrompt("why do I see «the prompt is too long for this model»", config, bot()).catch((e) => e);
   expect((error as Error).message).not.toContain("too long");
   expect(classifyFailure(error)).toBe("too_long");
+});
+
+describe("a tool call in a run that asked for no tools is an empty reply", () => {
+  const reasoning = { choices: [{ delta: { reasoning_content: "I should look up the page first." } }] };
+  const call = (...beside: unknown[]): UpstreamStep => ({ chunks: [...beside, toolCallChunk("zebra_find", '{"q":"giraffe"}'), finishChunk("tool_calls")] });
+  const nameless = (toolCall: unknown): UpstreamStep => ({ chunks: [textChunk("Let me look that up."), { choices: [{ delta: { tool_calls: [toolCall] } }] }, finishChunk("tool_calls")] });
+  const SHAPES: [string, UpstreamStep][] = [
+    ["alone", call()],
+    ["beside narration", call(textChunk("Let me look that up."))],
+    ["beside reasoning", call(reasoning)],
+    ["beside both", call(reasoning, textChunk("Let me look that up."))],
+    ["without a name, beside narration", nameless({ id: "c1", type: "function", function: { arguments: '{"q":"giraffe"}' } })],
+    ["with nothing but arguments, beside narration", nameless({ function: { arguments: '{"q":"giraffe"}' } })],
+  ];
+
+  let ingested: { summary: string }[] = [];
+  const huginn = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    async fetch(req) {
+      ingested.push((await req.json()) as { summary: string });
+      return Response.json({ file_path: "ai/general/Invented.md", similar: [] });
+    },
+  });
+  afterAll(() => huginn.stop(true));
+  const appConfig = { ...config, knowledgeApiUrl: `http://127.0.0.1:${huginn.port}`, tracingEnabled: false } as Config;
+
+  async function capture(...steps: UpstreamStep[]) {
+    upstream.script(...steps);
+    ingested = [];
+    const id = articleJobs.createJob("Invented", "https://example.org/invented", "");
+    await summarizeArticle(id, "Invented", "https://example.org/invented", "", "Invented body.", appConfig, bot({ connector: "openai-compat" }));
+    return articleJobs.getJob(id)!;
+  }
+
+  test.each(SHAPES)("%s, then an answer: the answer is the result, and the call is in no event and no log line", async (_, step) => {
+    const r = await run([step, answerStep("Oslo")], { toolsDisabled: true });
+    expect(r.result).toMatchObject({ result: "Oslo", numTurns: 1 });
+    expect([r.requests, waits]).toEqual([2, [1_000]]);
+    expect(r.kept).toBe("Oslo");
+    expect(logged.filter((l) => l.includes("called a tool"))).toHaveLength(1);
+    expect(JSON.stringify([logged, r.events, r.result])).not.toMatch(/zebra|giraffe/);
+  });
+
+  test.each(SHAPES)("%s, every time: an empty text after the last request", async (_, step) => {
+    const r = await run([step], { toolsDisabled: true });
+    expect(r.result).toMatchObject({ result: "", numTurns: 1 });
+    expect(r.result!.toolCalls).toBeUndefined();
+    expect([r.requests, r.toolStarts]).toEqual([MAX_REQUESTS_PER_ROUND, 0]);
+  });
+
+  test("no request is sent after the time limit", async () => {
+    retryClock.sleep = real.sleep;
+    const r = await run([call(textChunk("Let me look that up."))], { toolsDisabled: true, timeoutMs: 200 });
+    expect(classifyFailure(r.error)).toBe("timeout");
+    await Bun.sleep(1_100);
+    expect(upstream.requests).toHaveLength(1);
+  });
+
+  test.each(SHAPES)("%s, then a summary: a capture saves the summary", async (_, step) => {
+    const job = await capture(step, answerStep("CATEGORY: ai/general\n\nSUMMARY:\n- Invented point."));
+    expect(job).toMatchObject({ status: "complete", summary: "- Invented point." });
+    expect(ingested.map((i) => i.summary)).toEqual(["- Invented point."]);
+    expect(upstream.requests).toHaveLength(2);
+  });
+
+  test.each(SHAPES)("%s, every time: a capture fails and saves nothing", async (_, step) => {
+    expect(await capture(step)).toMatchObject({ status: "error", error: BLANK_SUMMARY_ERROR });
+    expect(ingested).toEqual([]);
+  });
+
+  /** The events of a research question whose model answers with `steps`, and what is stored of it. */
+  async function ask(...steps: UpstreamStep[]) {
+    const hit = { collection: "wiki", id: "Oslo.md", title: "Oslo", relevance: 0.9, matchedChunks: [{ content: "Oslo is the capital." }], viaSubQuestion: ["q"] };
+    const found = spyOn(research, "researchKnowledge").mockResolvedValue({
+      results: [hit],
+      decomposition: { subQuestions: ["q"], rationale: "", passthrough: true, haikuMs: 1 },
+      subSearches: [{ subQuestion: "q", durationMs: 1, resultCount: 1, lowConfidence: false }],
+      traceId: "t",
+    });
+    const kept = spyOn(citations, "persistResearchCitations").mockResolvedValue(undefined);
+    const tracer = silentTracer();
+    const finish = spyOn(tracer, "finish");
+    try {
+      upstream.script(...steps);
+      const events: AnswerEvent[] = [];
+      await streamResearchAnswer({ question: PROMPT, config: appConfig, botConfig: bot({ connector: "openai-compat" }), tracer }, (e) => void events.push(e));
+      return { events, stored: kept.mock.calls.length, traced: finish.mock.calls.map(([status]) => status) };
+    } finally {
+      found.mockRestore();
+      kept.mockRestore();
+    }
+  }
+
+  test.each(SHAPES)("%s, then an answer: the research answer is the answer", async (_, step) => {
+    const { events, stored, traced } = await ask(step, answerStep("Oslo [1]."));
+    expect(events.at(-1)).toMatchObject({ type: "done", answer: "Oslo [1].", cited: [1] });
+    expect([stored, traced]).toEqual([1, ["ok"]]);
+  });
+
+  test.each(SHAPES)("%s, every time: a research question ends in an error, and nothing is stored as cited", async (_, step) => {
+    const { events, stored, traced } = await ask(step);
+    expect(events.filter((e) => e.type === "done" || e.type === "error")).toEqual([{ type: "error", message: "Something went wrong. Try again.", noAnswer: true }]);
+    expect([stored, traced, upstream.requests.length]).toEqual([0, ["error"], MAX_REQUESTS_PER_ROUND]);
+  });
 });
 
 describe("a stream that breaks", () => {
