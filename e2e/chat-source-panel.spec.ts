@@ -1319,8 +1319,6 @@ test("the drawer at 1000 px: the page goes back to its card there, and Escape ta
   const drawer = page.locator("#sideBtn");
   await drawer.click();
   await page.getByRole("button", { name: "Sources", exact: true }).click();
-  // Known and not of this test: the tab's own press shuts the drawer.
-  if (await drawer.getAttribute("aria-expanded") === "false") await drawer.click();
   await showIn(listed(page, 4)).click();
   await markedPlace(page);
   await page.getByRole("button", { name: "Back to the answer" }).click();
@@ -2204,6 +2202,228 @@ test("a list that says something else now: the focus is on the same card, or els
   await expect(page.locator("#inspectorSources .src-card")).toHaveCount(1);
   await expect(listed(page, 0).locator("mark")).toHaveText("You may not send live animals or fireworks.");
   expect(await focusOf(page)).toBe(`answer ${again.id}`);
+});
+
+// ── The two columns as drawers ──
+
+const COLUMN = { threadsBtn: ".sim-sidebar", sideBtn: ".sim-inspector" } as const;
+type DrawerId = keyof typeof COLUMN;
+/** How far in the chat can be pressed beside it, in a window of 700 px. */
+const BESIDE = { threadsBtn: 650, sideBtn: 50 };
+const byKey = (page: Page, id: DrawerId) => page.locator(`#${id}`).press("Enter");
+/** The state of the drawers: which is open, what is inert outside it, and what a screen reader calls it. */
+const drawersNow = (page: Page) => page.evaluate(() => {
+  const open = [...document.querySelectorAll('.drawer-btn[aria-expanded="true"]')].map((n) => n.id);
+  const can = (n: Element | null) => !!n && !n.closest("[inert]");
+  return {
+    open,
+    inert: document.querySelectorAll("[inert]").length,
+    chat: can(document.getElementById("chatInput")),
+    header: can(document.querySelector("header a")),
+    threads: can(document.getElementById("newThreadBtn")),
+    side: can(document.querySelector(".ins-body")),
+    dialogs: [...document.querySelectorAll('[role="dialog"], [aria-modal], :is(.sim-sidebar, .sim-inspector)[aria-label]')].map((n) => n.getAttribute("aria-label")),
+  };
+});
+/** No drawer, and everything can be reached again. */
+const FREE = { open: [], inert: 0, chat: true, header: true, threads: true, side: true, dialogs: [] };
+const holdsFocus = (page: Page, column: string) => page.evaluate((c) => document.querySelector(c)!.contains(document.activeElement), column);
+
+test("a press inside a drawer never closes it, whatever becomes of the pressed node", async ({ page }) => {
+  const thread = await newThread("runs");
+  await sql!`INSERT INTO messages (user_id, bot_name, role, content, thread_id) VALUES (${USER}, ${BOT}, 'user', ${"<!-- research:jira -->\nABC-1 A parcel is lost"}, ${thread})`;
+  try {
+    await page.route("**/chat/dev-run/by-thread/*", (r) => r.fulfill({ json: { run: { id: "r1", threadId: thread, status: "running", issueKey: "ABC-1" }, handoffs: [{ id: "h1", role: "coder", peerName: "p", status: "working" }], events: [] } }));
+    await page.setViewportSize({ width: 1000, height: 800 });
+    await open(page, thread);
+    const side = page.locator("#sideBtn");
+    await side.click();
+    for (const [tab, shows] of [["sources", "#inspectorSources"], ["details", "#inspectorDetailsTab"], ["agents", "#inspectorAgents"], ["details", "#inspectorDetailsTab"]] as const) {
+      await page.locator(`[data-ins-tab="${tab}"]`).click();
+      await expect(page.locator(shows)).toBeVisible();
+      expect([tab, (await drawersNow(page)).open]).toEqual([tab, ["sideBtn"]]);
+    }
+    await page.locator('[data-ins-tab="sources"]').press("Enter");
+    await expect(page.locator("#inspectorSources")).toBeVisible();
+    expect((await drawersNow(page)).open).toEqual(["sideBtn"]);
+    // A press beside it closes it.
+    await page.locator(".chat-title").click();
+    expect(await drawersNow(page)).toEqual(FREE);
+
+    await page.setViewportSize({ width: 700, height: 800 });
+    for (const id of ["threadsBtn", "sideBtn"] as const) {
+      await page.locator(`#${id}`).click();
+      for (const event of ["click", "pointerdown", "pointerup"]) {
+        await page.locator(COLUMN[id]).evaluate((n, on) => {
+          document.getElementById("probe")?.remove();
+          n.insertAdjacentHTML("afterbegin", '<button id="probe" style="position:relative;z-index:9">Again</button>');
+          document.getElementById("probe")!.addEventListener(on, (e) => { (e.currentTarget as HTMLElement).outerHTML = '<button id="probe" class="new">Again</button>'; });
+        }, event);
+        await page.locator("#probe").click();
+        await expect(page.locator("#probe")).toHaveClass("new");
+        expect([id, event, (await drawersNow(page)).open]).toEqual([id, event, [id]]);
+      }
+      // Text that is marked from inside the drawer and out of it.
+      const from = (await page.locator("#probe").boundingBox())!;
+      await page.mouse.move(from.x + 5, from.y + 5);
+      await page.mouse.down();
+      await page.mouse.move(BESIDE[id], 500, { steps: 4 });
+      await page.mouse.up();
+      expect([id, "drag", (await drawersNow(page)).open]).toEqual([id, "drag", [id]]);
+      await page.mouse.click(BESIDE[id], 500);
+      expect([id, await drawersNow(page)]).toEqual([id, FREE]);
+    }
+    await page.locator("#threadsBtn").click();
+    await goTo(page, "answered");
+    expect(await drawersNow(page)).toEqual(FREE);
+  } finally {
+    await sql!`DELETE FROM messages WHERE thread_id = ${thread}`;
+    await sql!`DELETE FROM threads WHERE id = ${thread}`;
+  }
+});
+
+for (const [who, width, id, first, name] of [
+  ["an admin", 1000, "sideBtn", "Details", "Details"],
+  ["an admin", 390, "sideBtn", "Details", "Details"],
+  ["an admin", 390, "threadsBtn", null, "Threads"],
+  ["a teammate", 1000, "sideBtn", "Kilder", "Kilder"],
+  ["a teammate", 768, "threadsBtn", null, "Samtaler"],
+] as const) {
+  test(`a drawer opened with the keyboard, ${who} at ${width} px, #${id}: it has the focus, Tab stays in it, and Escape goes back`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await openAnswered(page, who === "a teammate" ? NAIS_BASE : BASE);
+    const toggle = page.locator(`#${id}`);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    for (const key of ["Enter", "Space"]) {
+      await toggle.press(key);
+      await expect(page.getByRole("dialog", { name, exact: true })).toBeVisible();
+      expect(await holdsFocus(page, COLUMN[id])).toBe(true);
+      if (first) expect(await page.evaluate(() => document.activeElement!.textContent!.trim())).toBe(first);
+      expect(await drawersNow(page)).toEqual({
+        open: [id], inert: expect.any(Number), chat: false, header: false, threads: id === "threadsBtn", side: id === "sideBtn", dialogs: [name],
+      });
+      for (const step of ["Tab", "Shift+Tab"]) {
+        for (let n = 0; n < 12; n++) {
+          await page.keyboard.press(step);
+          const at = await page.evaluate((c) => {
+            const a = document.activeElement!;
+            return a === document.body || document.querySelector(c)!.contains(a) ? "" : a.id || a.className;
+          }, COLUMN[id]);
+          expect([step, n, at]).toEqual([step, n, ""]);
+        }
+      }
+      await page.keyboard.press("Escape");
+      await expect(toggle).toBeFocused();
+      expect(await drawersNow(page)).toEqual(FREE);
+    }
+    expect(await page.evaluate(() => document.querySelector(".sim-layout")!.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  });
+}
+
+test("a drawer opened with a press leaves the chat within reach and the focus on its button, which closes it", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await openAnswered(page);
+  for (const id of ["threadsBtn", "sideBtn"] as const) {
+    await page.locator(`#${id}`).click();
+    expect(await drawersNow(page)).toEqual({ ...FREE, open: [id] });
+    await expect(page.locator(`#${id}`)).toBeFocused();
+    // By key: the drawer lies over its button.
+    await page.keyboard.press("Enter");
+    expect([await drawersNow(page), await focusNow(page)]).toEqual([FREE, id]);
+  }
+});
+
+test("each way a drawer opened with the keyboard can close gives everything back", async ({ page }) => {
+  await page.setViewportSize({ width: 700, height: 800 });
+  await openAnswered(page);
+  for (const id of ["threadsBtn", "sideBtn"] as const) {
+    for (const [way, shut] of [
+      ["Escape", () => page.keyboard.press("Escape")],
+      ["Escape with nothing focused", async () => { await page.evaluate(() => (document.activeElement as HTMLElement).blur()); await page.keyboard.press("Escape"); }],
+      ["a press beside it", () => page.mouse.click(BESIDE[id], 500)],
+    ] as const) {
+      await byKey(page, id);
+      expect([id, way, (await drawersNow(page)).chat]).toEqual([id, way, false]);
+      await shut();
+      expect([id, way, await drawersNow(page), await focusNow(page)]).toEqual([id, way, FREE, id]);
+    }
+  }
+
+  // A thread that is picked, and one that is made: the window for it lies over the drawer.
+  await byKey(page, "threadsBtn");
+  await goTo(page, "answered");
+  expect([await drawersNow(page), await focusNow(page)]).toEqual([FREE, "threadsBtn"]);
+  await expect(page.locator('.msg-source-note[data-state="done"]')).toHaveCount(PARCEL_ANSWERS.length);
+  await byKey(page, "threadsBtn");
+  await page.locator("#newThreadBtn").press("Enter");
+  await expect(page.locator("#threadModalName")).toBeFocused();
+  await page.locator("#threadModalName").fill("x");
+  await page.locator("#threadModalCancel").press("Enter");
+  await expect(page.locator("#threadModalBackdrop")).toBeHidden();
+  expect((await drawersNow(page)).open).toEqual(["threadsBtn"]);
+  await page.keyboard.press("Escape");
+  expect([await drawersNow(page), await focusNow(page)]).toEqual([FREE, "threadsBtn"]);
+
+  // Another user, chosen in the drawer: it stays open, and closes as before.
+  await byKey(page, "threadsBtn");
+  await page.locator("#userSelector").evaluate((n: HTMLSelectElement) => { n.append(new Option("Somebody", "e2e-panel-other")); n.value = "e2e-panel-other"; n.dispatchEvent(new Event("change")); });
+  await expect(page.locator(".msg-bot")).toHaveCount(0);
+  expect(await drawersNow(page)).toMatchObject({ open: ["threadsBtn"], chat: false, threads: true });
+  await page.keyboard.press("Escape");
+  expect(await drawersNow(page)).toEqual(FREE);
+});
+
+test("a window dragged wider with a drawer open gives everything back, and the focus stays in the column", async ({ page }) => {
+  // The page hears of a new width with the next frame.
+  const drag = async (width: number) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  };
+  await drag(700);
+  await openAnswered(page);
+  // The list of threads stands beside the chat from 800 px, the side column from 1100.
+  for (const [id, still, wide] of [["threadsBtn", 799, 800], ["threadsBtn", 700, 1200], ["sideBtn", 1099, 1100]] as const) {
+    for (const how of ["key", "press"] as const) {
+      await drag(700);
+      if (how === "key") await byKey(page, id);
+      else await page.locator(`#${id}`).click();
+      await drag(still);
+      expect([id, how, await drawersNow(page)]).toMatchObject([id, how, { open: [id], chat: how === "press" }]);
+      await drag(wide);
+      await expect(page.locator(`#${id}`)).toHaveAttribute("aria-expanded", "false");
+      expect([id, how, wide, await drawersNow(page)]).toEqual([id, how, wide, FREE]);
+      if (how === "key") expect([id, wide, await holdsFocus(page, COLUMN[id])]).toEqual([id, wide, true]);
+      await drag(700);
+      expect([id, how, "back", await drawersNow(page)]).toEqual([id, how, "back", FREE]);
+    }
+  }
+});
+
+test("the page opened over a drawer: what is inert follows the one on top", async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 800 });
+  await openAnswered(page);
+  const shown = () => page.evaluate(() => ["#chatInput", "#newThreadBtn", ".ins-body", ".src-back"].filter((q) => !document.querySelector(q)!.closest("[inert]")));
+  const card = showIn(listed(page, 2));
+  for (const last of ["Escape", "wide"] as const) {
+    await byKey(page, "sideBtn");
+    await page.locator('[data-ins-tab="sources"]').press("Enter");
+    await card.press("Enter");
+    await markedPlace(page);
+    expect(await shown()).toEqual([".src-back"]);
+    await expect(page.locator('[role="dialog"]')).toHaveCount(1);
+    if (last === "Escape") {
+      await page.getByRole("button", { name: "Back to the answer" }).press("Enter");
+      await expect(card).toBeFocused();
+      expect(await shown()).toEqual([".ins-body", ".src-back"]);
+      expect((await drawersNow(page)).dialogs).toEqual(["Details"]);
+      await page.keyboard.press("Escape");
+      await expect(page.locator("#sideBtn")).toBeFocused();
+    } else {
+      await page.setViewportSize({ width: 1200, height: 800 });
+      await expect(page.locator("#sideBtn")).toHaveAttribute("aria-expanded", "false");
+    }
+    expect(await drawersNow(page)).toEqual(FREE);
+  }
 });
 
 test("a chosen answer stays when a new one comes, and the answer never moves", async ({ page }) => {
