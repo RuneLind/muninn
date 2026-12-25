@@ -163,3 +163,50 @@ test("F22: a page response held past an Ask answer paints nothing; the answer an
   await expect(page.locator("#articleWrap")).not.toContainText("Beta body.");
   await expect(page.locator("#wikiBreadcrumb")).toBeHidden();
 });
+
+/** What a run without tools streams when the model answers with tool calls only. */
+const NARRATION = "Let me look that up. Let me look that up.";
+const NO_ANSWER = { type: "error", message: "Something went wrong. Try again.", noAnswer: true };
+const askUrl = (page: Page, i: number) => page.evaluate((i) => (window as unknown as { __askStreams: { url: string }[] }).__askStreams[i]!.url, i);
+
+test("an ask that ends with no answer: the narration goes, the error line stands, and nothing is carried on", async ({ page }) => {
+  await page.locator("#wikiAskInput").fill("Live question?");
+  await page.locator("#wikiAskBtn").click();
+  await emit(page, 0, "delta", { text: NARRATION });
+  await expect(page.locator("#askAnswerBody")).toContainText("look that up");
+  await emit(page, 0, "app_error", NO_ANSWER);
+  await nextFrame(page);
+  await expect(page.locator("#askAnswerBody")).toHaveText("");
+  await expect(page.locator("#wikiAskStatus")).toContainText("Something went wrong");
+  await page.locator("#wikiAskInput").fill("Next question?");
+  await page.locator("#wikiAskBtn").click();
+  expect(await askUrl(page, 1)).not.toMatch(/Live|look/);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.locator('.wiki-conn-tab[data-conntab="ask"]').click();
+  await expect(histItem(page, "What did we decide?")).toBeVisible();
+  await expect(histItem(page, "Live question?")).toHaveCount(0);
+});
+
+test("/research: a question that ends with no answer leaves the error line only, and an error after half an answer keeps the half", async ({ page }) => {
+  await page.goto(`${BASE}/research`, { waitUntil: "domcontentloaded" });
+  const ask = async (question: string) => {
+    await page.locator("#askInput").fill(question);
+    await page.locator("#askBtn").click();
+  };
+  const body = page.locator(".answer-body").last();
+  await ask("Live question?");
+  await emit(page, 0, "delta", { text: NARRATION });
+  await expect(body).toContainText("look that up");
+  await emit(page, 0, "app_error", NO_ANSWER);
+  await emit(page, 0, "end", {});
+  await nextFrame(page);
+  await expect(body).toHaveText("");
+  await expect(page.locator(".answer-status").last()).toContainText("Something went wrong");
+  await ask("Next question?");
+  expect(await askUrl(page, 1)).not.toMatch(/history|look/);
+  await emit(page, 1, "delta", { text: "Rye takes" });
+  await expect(body).toContainText("Rye takes");
+  await emit(page, 1, "app_error", { type: "error", message: "The answer was cut off." });
+  await nextFrame(page);
+  await expect(body).toContainText("Rye takes");
+});

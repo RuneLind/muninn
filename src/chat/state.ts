@@ -1,6 +1,6 @@
 import { registerChatTextHolder } from "../db/chat-text-holders.ts";
 import { getSimConversations, getSimMessages } from "../db/messages.ts";
-import { formatWebHtml } from "../web/web-format.ts";
+import { formatAnswerHtml } from "../web/answer-html.ts";
 import type { McpServerStatus } from "../ai/mcp-status.ts";
 import type { DevRun, DevRunHandoff, DevRunEvent } from "../db/dev-runs.ts";
 
@@ -486,7 +486,7 @@ export class ChatState {
           id: m.id,
           timestamp: m.createdAt,
           sender: roleToSender(m.role),
-          text: isWebPlatform && m.role === "assistant" ? formatWebHtml(m.content) : m.content,
+          text: isWebPlatform && m.role === "assistant" ? formatAnswerHtml(m.content) : m.content,
           threadId: m.threadId,
           fromPeerId: m.fromPeerId,
           model: m.model,

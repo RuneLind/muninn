@@ -14,7 +14,7 @@ import { caseLimitState } from "../src/format/case-limit.ts";
 import { installCasePictures } from "../src/dashboard/views/components/wiki-case-picture.ts";
 import { NO_ANSWER } from "../src/format/question-package.ts";
 import { parseQuestionLanguage } from "../src/format/question-labels.ts";
-import { paintPackage, readPackage } from "../src/dashboard/views/components/wiki-package-picture.ts";
+import { paintPackage, readPackage, wireVisits } from "../src/dashboard/views/components/wiki-package-picture.ts";
 import { COMPACT_WORDS, DL_COMPACT_SHOWN, LENS_LABELS, MORE_WORDS } from "../src/format/reader-lens.ts";
 import { unDropHeadDates } from "../src/dashboard/views/components/wiki-head-dates.ts";
 
@@ -536,7 +536,7 @@ export function cleanExport(c: Captured): { headHtml: string; articleHtml: strin
 /**
  * Copies of the article in each state the exported page's script can switch to, so
  * the CSS for those states survives pruning: charts in table mode, decisions
- * expanded, every decision shown, folds flipped, every case of a story, and the Overview and All lenses.
+ * expanded, every decision shown, folds flipped, every case of a story, a visit pointed at, and the Overview and All lenses.
  */
 export function stateVariants(articleHtml: string): string[] {
   const stashed = stashMermaid(articleHtml);
@@ -550,6 +550,7 @@ export function stateVariants(articleHtml: string): string[] {
   states.querySelectorAll(".cbl button.cb-dot").forEach((e) => e.setAttribute("aria-pressed", "true"));
   // The room its script puts under the text, which print hides.
   if (states.querySelector(".cbl")) states.querySelector(".wiki-article")?.insertAdjacentHTML("beforeend", '<div class="cbl-room"></div>');
+  states.querySelectorAll(".qp [data-qv-rows], .qp:has(.qv) .qp-row").forEach((e) => e.classList.add("qv-lit"));
   const lens = (l: string) => {
     const b = parse(articleHtml);
     const art = b.querySelector(".wiki-article");
@@ -731,6 +732,8 @@ export function exportScript(labels: ExportLabels): string {
   }));
   // A case board's limit view: the reader's own code, by its source.
   (${installCasePictures.toString()})(document, ${caseLimitState.toString()});
+  // The reader's own code for a card's visit, by its source: it needs nothing around it.
+  (${wireVisits.toString()})(document);
   const labels = ${JSON.stringify(labels)};
   // The reader's setExpanded and setAllShown (wiki-lens.ts), both labels from its word tables.
   const setExpanded = (item, on) => {
