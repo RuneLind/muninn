@@ -548,6 +548,8 @@ export function stateVariants(articleHtml: string): string[] {
   states.querySelectorAll("details").forEach((d) => (d.hasAttribute("open") ? d.removeAttribute("open") : d.setAttribute("open", "")));
   // A mark that is pressed, in a case board's limit view.
   states.querySelectorAll(".cbl button.cb-dot").forEach((e) => e.setAttribute("aria-pressed", "true"));
+  // The room its script puts under the text, which print hides.
+  if (states.querySelector(".cbl")) states.querySelector(".wiki-article")?.insertAdjacentHTML("beforeend", '<div class="cbl-room"></div>');
   const lens = (l: string) => {
     const b = parse(articleHtml);
     const art = b.querySelector(".wiki-article");

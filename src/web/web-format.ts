@@ -132,6 +132,7 @@ import {
   caseNoteHead,
   caseStatusLabel,
   groupCases,
+  CASEBOARD_NONE,
   parseCaseBoard,
   oneLine,
   parseCaseLabels,
@@ -1130,7 +1131,7 @@ function caseBoardHtml(src: string, labelsAttr: string | undefined, view: CaseBo
     ? parts
         .map(([n, s]) => `<span class="cb-count cb-count-${s}"><span class="cb-n">${formatCount(n)}</span> ${escapeHtml(caseStatusLabel(s, labels))}</span>`)
         .join(`<span class="cb-sep"> · </span>`)
-    : `<span class="cb-count">0 cases</span>`;
+    : `<span class="cb-count">${CASEBOARD_NONE}</span>`;
   const notes =
     (board.total > board.cases.length
       ? blockNote("cb-truncated", `showing ${formatCount(board.cases.length)} of ${formatCount(board.total)} cases`)
@@ -1144,7 +1145,8 @@ function caseBoardHtml(src: string, labelsAttr: string | undefined, view: CaseBo
     .join("");
   let dots = "";
   const [dotsView, limitView] = [currentCaseDotsView, currentCaseLimitView];
-  if (view === "dots" ? dotsView : view === "limit" && limitView) {
+  // With no case there is no row either, and the strip has said so.
+  if (view === "dots" ? dotsView : view === "limit" && board.total > 0 && limitView) {
     // The src as written, not its basename: `a/x.yaml` and `b/x.yaml` are two files.
     const file = src;
     const language = currentLanguage;

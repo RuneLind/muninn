@@ -239,6 +239,9 @@ export function caseCountParts(counts: CaseCounts): [number, CaseStatus | "unkno
   return ([...CASE_STATUSES, "unknown"] as const).filter((s) => counts[s] > 0).map((s) => [counts[s], s]);
 }
 
+/** The strip of a board whose file reads and holds no case. */
+export const CASEBOARD_NONE = "0 cases";
+
 /** The board's warning lines, in a fixed order, as plain text. */
 export function caseBoardWarnings(b: Extract<CaseBoardData, { ok: true }>): string[] {
   const plural = (n: number, one: string, many: string) => `${formatCount(n)} ${n === 1 ? one : many}`;
@@ -360,12 +363,14 @@ export function parseCaseLabels(raw: string | undefined): {
   return { labels, bad, duplicates: [...repeated].map((key) => ({ key, label: labels[key]! })) };
 }
 
-/** A letter of an alphabet written from right to left (Hebrew, Arabic and their neighbours). */
-const RIGHT_TO_LEFT = /(?=\p{L})[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
+/** What can pull a number to its other side: the blocks Unicode gives to writing from right to left (letters, digits,
+ *  signs, and what is not assigned yet), and the four invisible marks outside them that turn the text that way. */
+const RIGHT_TO_LEFT = /[\u200f\u202b\u202e\u2067\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
 
-/** An author's text beside other text, as `<bdi>` would set it apart, in an attribute too: one written from right to
- *  left would else pull the number after it to its other side. Any other text comes back as it is. `shown` is what the
- *  page prints for `text`, where that is HTML or a link still to be drawn. */
+/** An author's text beside other text, as `<bdi>` would set it apart, in an attribute too: one with any
+ *  {@link RIGHT_TO_LEFT} character would else pull the number after it to its other side. U+2069 also ends an override
+ *  the text leaves open. Any other text comes back as it is. `shown` is what the page prints for `text`, where that is
+ *  HTML or a link still to be drawn. */
 export const setApart = (text: string, shown = text): string => (RIGHT_TO_LEFT.test(shown) ? `\u2068${text}\u2069` : text);
 
 /** A status as the board shows it: its label, else the status itself. */

@@ -245,8 +245,7 @@ export function caseLimitCss(scope: string): string {
       ${s} .cb-dot.cbl-mark { --l: var(--n); }
     }
     @media print {
-      /* The script's room under a board (\`inPlace\`) is for the window. */
-      ${s} .caseboard:has(> .cbl) { margin-block-end: 1.4rem !important; }
+      ${s} .cbl-room { display: none; }
       ${s} .cbl { break-inside: avoid; }
       ${s} .cbl :is(.cbl-zone, .cbl-line, .cbl-grip, .cb-dot, .cbl-key) { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
       ${s} .cbl .cb-dots-say { display: none; }

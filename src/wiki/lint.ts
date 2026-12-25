@@ -254,7 +254,7 @@ import {
 import { unclosedCards, type UnclosedCard } from "../format/question-unclosed.ts";
 import { cardRecommendation, triageQuestionPage } from "./card-recommendation.ts";
 import { normalizeRoleKey } from "../format/lane-roles.ts";
-import { CASE_STATUSES, parseCaseBoard, parseCaseLabels } from "../format/case-board.ts";
+import { CASE_STATUSES, CASEBOARD_NONE, caseBoardWarnings, parseCaseBoard, parseCaseLabels } from "../format/case-board.ts";
 import { caseLimitAttrFault, readCaseLimit } from "../format/case-limit.ts";
 import { readCaseBoardView } from "../format/component-spec.ts";
 import { CASE_LIMIT_NO_SRC, lookupPageFile, pageFileFailureText, pageFileName } from "../format/query-block.ts";
@@ -1334,8 +1334,9 @@ function caseLimitFaults(attrs: Record<string, string>, files: LoadedPageFiles |
   }
   const file = lookupPageFile(files, src, "yaml");
   const board = file.ok ? parseCaseBoard(file.text) : null;
-  if (!board?.ok) {
-    const why = file.ok ? `${board!.reason}: ${pageFileName(src)}` : pageFileFailureText(file.reason, src, "Cases");
+  if (!board?.ok || board.total === 0) {
+    const said = board?.ok ? [CASEBOARD_NONE, ...caseBoardWarnings(board)].join(", ") : board?.reason;
+    const why = file.ok ? `${said}: ${pageFileName(src)}` : pageFileFailureText(file.reason, src, "Cases");
     return [`<CaseBoard view="limit">: ${why}; the reader shows no rows`];
   }
   const read = readCaseLimit(board, attrs, "en");

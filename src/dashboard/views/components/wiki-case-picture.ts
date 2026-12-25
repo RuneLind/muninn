@@ -57,27 +57,62 @@ export function installCasePictures(doc: Document, stateOf: typeof caseLimitStat
   const lines = new WeakMap<HTMLElement, number>();
   const lineOf = (box: HTMLElement) => lines.get(box) ?? Number(rangeOf(box).getAttribute("value"));
 
-  /** Run `draw`, and leave every scroll position as it was. A page scrolled to its end and made shorter would move the
-   *  picture under the pointer: the board then gets the missing height as margin, for as long as it is missing. */
-  const inPlace = (box: HTMLElement, draw: () => void) => {
-    const scrolled: { el: Element; top: number }[] = [];
-    for (let el: Element | null = box; el; el = el.parentElement) if (el.scrollTop > 0) scrolled.push({ el, top: el.scrollTop });
-    const board = box.closest<HTMLElement>(".caseboard");
-    if (board) board.style.marginBlockEnd = "";
-    draw();
-    if (!board || !scrolled.length) return;
-    const own = parseFloat(doc.defaultView!.getComputedStyle(board).marginBlockEnd) || 0;
-    const missing = () => Math.ceil(Math.max(...scrolled.map(({ el, top }) => top - el.scrollTop)));
-    // Again when that is too little: a page now shorter than its window, or a larger margin below the board, takes some of it.
-    for (let i = 0, room = 0, more = missing(); more > 0 && i < 4; i++, more = missing()) {
-      room += more;
-      board.style.marginBlockEnd = `${own + room}px`;
-      for (const { el, top } of scrolled) el.scrollTo({ top, behavior: "instant" });
-    }
+  /** The room under the page's text: a page scrolled to its end that gets shorter would else move the picture under the
+   *  pointer. It is there only while the window reaches past the text's own end and shows some of that picture. */
+  let room: { el: HTMLElement; box: HTMLElement; pane: Element; px: number } | null = null;
+  const dropRoom = () => {
+    room?.el.remove();
+    room = null;
   };
+  /** The part of the page that scrolls and holds `box`; none in a page at its top, where nothing can go missing. */
+  const paneOf = (box: HTMLElement) => {
+    let el: Element | null = box;
+    while (el && !(el.scrollTop > 0)) el = el.parentElement;
+    return el;
+  };
+  const inWindow = (box: HTMLElement, pane: Element) => {
+    const plot = box.querySelector(".cbl-plot")!;
+    // What a closed fold holds may still have a box.
+    return !box.closest("details:not([open])") && plot.getClientRects().length > 0 && plot.getBoundingClientRect().bottom > Math.max(0, pane.getBoundingClientRect().top);
+  };
+  /** How many px of the room the window reaches into, were it scrolled to `top`. */
+  const reach = (top: number) => (room ? top + room.pane.clientHeight - (room.pane.scrollHeight - room.px) : 0);
+
+  /** Run `draw` for a move of the line, and hold a picture that is in the window where it is. */
+  const inPlace = (box: HTMLElement, draw: () => void) => {
+    const pane = paneOf(box);
+    const text = box.closest(".wiki-article");
+    const held = pane && text && inWindow(box, pane);
+    const top = pane?.scrollTop ?? 0;
+    dropRoom();
+    draw();
+    if (!held) return;
+    // The browser may have kept another part of the page in place than the picture.
+    const back = () => (pane.scrollTop === top || pane.scrollTo({ top, behavior: "instant" }), pane.scrollTop >= top);
+    if (back()) return;
+    // More than enough first: a page shorter than its window does not say how much it lacks.
+    const under = (room = { el: doc.createElement("div"), box, pane, px: top + pane.clientHeight });
+    under.el.className = "cbl-room";
+    under.el.style.blockSize = `${under.px}px`;
+    text.append(under.el);
+    // The browser rounds the heights it gives, so one px more when the first is too little.
+    let px = Math.ceil(reach(top));
+    const last = px + 2;
+    do under.el.style.blockSize = `${(under.px = px)}px`;
+    while (!back() && ++px <= last);
+  };
+  /** After a scroll or with another window: no more room than the window reaches into. */
+  const trimRoom = () => {
+    if (!room) return;
+    const px = Math.min(room.px, Math.ceil(reach(room.pane.scrollTop)) + 1);
+    if (px <= 0 || !inWindow(room.box, room.pane)) dropRoom();
+    else if (px < room.px) room.el.style.blockSize = `${(room.px = px)}px`;
+  };
+  doc.addEventListener("scroll", trimRoom, true);
+  doc.defaultView?.addEventListener("resize", trimRoom);
 
   /** Draw the picture with the line where it stands. */
-  const paint = (box: HTMLElement) => inPlace(box, () => {
+  const paint = (box: HTMLElement) => {
     const range = rangeOf(box);
     const limit = lineOf(box);
     const rows = Array.from(box.querySelectorAll<HTMLElement>(".cbl-list > li"), (li) => ({ li, v: Number(li.dataset.cblV), status: li.dataset.cblS ?? "" }));
@@ -112,7 +147,7 @@ export function installCasePictures(doc: Document, stateOf: typeof caseLimitStat
     const cut = box.querySelector<HTMLElement>("[data-cbl-cut]")!;
     cut.textContent = over > most && !all ? cut.dataset.cblCut!.replace("987654321", String(over)) : "";
     more.textContent = (all ? more.dataset.cblFewer : more.dataset.cblMore?.replace("987654321", String(over))) ?? "";
-  });
+  };
 
   /** Put the line on the stop nearest `to`; with `way`, at least one stop that way (1 up, -1 down). */
   const setLine = (box: HTMLElement, to: number, way = 0) => {
@@ -124,7 +159,7 @@ export function installCasePictures(doc: Document, stateOf: typeof caseLimitStat
     rangeOf(box).value = String(stops[i]);
     if (stops[i] === was) return;
     lines.set(box, stops[i]!);
-    paint(box);
+    inPlace(box, () => paint(box));
   };
 
   // The slider has no step of its own (`step="any"`): these keys, and every move the browser makes, end on a stop.
@@ -160,6 +195,8 @@ export function installCasePictures(doc: Document, stateOf: typeof caseLimitStat
     const box = pictureOf(more, ".cbl");
     if (!more || !box) return;
     more.setAttribute("aria-expanded", String(more.getAttribute("aria-expanded") !== "true"));
+    // The list is what the reader looks at now: the page ends where its text does.
+    dropRoom();
     paint(box);
   });
 

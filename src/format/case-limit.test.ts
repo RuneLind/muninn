@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { parseCaseBoard, CASEBOARD_MAX_CASES } from "./case-board.ts";
+import { parseCaseBoard, CASEBOARD_MAX_CASES, setApart } from "./case-board.ts";
 import { caseLimitState, caseLimitTicks, caseLimitX, readCaseLimit, stackMarks, type CaseLimit } from "./case-limit.ts";
 import { formatEmailHtml } from "./email-format.ts";
 import type { PageFileResult } from "./query-block.ts";
@@ -490,6 +490,22 @@ describe("who holds the line: a drag follows its pointer, all else is a push", (
     p.send("pointermove", OWN, 1, p.plot, 6);
     expect([p.line(), p.push(), (p.press("ArrowRight"), p.line())]).toEqual([15, 16, 17]);
   });
+  test("another pointer with its button down does not move the line a pointer drags on the picture", () => {
+    const p = pointers();
+    p.send("pointerdown", OWN, 1, p.plot, 11);
+    p.send("pointerdown", OTHER, 1, page(p));
+    p.send("pointermove", OTHER, 1, p.plot, 31);
+    expect(p.line()).toBe(10);
+  });
+  test("while one board's slider is held, a push on another board's moves one stop", () => {
+    const p = pointers();
+    page(p).insertAdjacentHTML("beforeend", p.d.querySelector(".caseboard")!.outerHTML);
+    const other = [...p.d.querySelectorAll<HTMLInputElement>("input.cbl-range")][1]!;
+    p.send("pointerdown", OWN, 1, p.range);
+    other.value = "30.25";
+    other.dispatchEvent(new (p.d.defaultView as unknown as Window).Event("input", { bubbles: true }) as unknown as Event);
+    expect([other.value, p.range.value]).toEqual(["31", "30"]);
+  });
   test("a push with nobody at the slider moves one stop, also with a button held elsewhere on the page", () => {
     const p = pointers();
     expect([p.push(), p.push(-1), p.push(-1)]).toEqual([31, 30, 29]);
@@ -511,7 +527,7 @@ describe("the page's own texts in names and lines, in both views", () => {
     [...d.querySelectorAll<HTMLElement>("button.cb-dot")].find((b) => b.title.includes(id))!.click();
     return d.querySelector(".cb-dots-say")!.textContent;
   };
-  test.each(["&#10;", "&#10;&#10;", "&#x0a;&#x0A;", "&#13;&#10;&#13;&#10;", "&#13;", "<br>", "<br/><br />", "&lt;br&gt;", " &#10; &#10; "])("a line break written as %j is a space, in every attribute and in each line the script writes", (br) => {
+  test.each(["&#10;", "&#10;&#10;", "&#x0a;&#x0A;", "&#13;&#10;&#13;&#10;", "&#13;", "<br>", "<BR>", "<br/><br />", "&lt;br&gt;", " &#10; &#10; "])("a line break written as %j is a space, in every attribute and in each line the script writes", (br) => {
     const attrs = `unit="full${br}days" labels="ok:came${br}back,wrong:late${br}home"`;
     const dots = board("dots", attrs).d;
     const { d, range, press } = board("limit", attrs);
@@ -551,12 +567,42 @@ describe("the page's own texts in names and lines, in both views", () => {
     // The handle's width counts the letters it shows.
     expect(get(".cbl-grip").getAttribute("style")).toBe(`--g:${"00".length + 1 + unit.length}`);
   });
-  test("a board with no letter from such an alphabet has neither sign, and no mark-up in their place", () => {
+  /** A character of each kind written from right to left; every one pulls the number beside it, letter or not. */
+  const PULLS: [string, string][] = [
+    ["a letter", "\u05e9"], ["the mark", "\u200f"], ["an override", "\u202e"], ["an embedding", "\u202b"], ["an isolate", "\u2067"],
+    ["the rial sign", "\ufdfc"], ["the afghani sign", "\u060b"], ["an Arabic digit", "\u0663"], ["an N'Ko digit", "\u07c1"],
+    ["a Hebrew presentation form", "\ufb2a"], ["an Arabic presentation form", "\ufeb5"], ["a letter past U+FFFF", "\u{10900}"], ["a digit past U+FFFF", "\u{1e950}"],
+  ];
+  test.each(PULLS)("%s sets a Latin id, label, unit and short text apart, in both views", (_n, sign) => {
+    const [id, late, unit, kort] = ["A", "late", "d", "shelf"].map((t) => t + sign) as [string, string, string, string];
+    const yaml = `${YAML}- {id: "${id}", status: wrong, days: 22, kort: "${kort}"}\n`;
+    const attrs = `unit="${unit}" labels="wrong:${late}"`;
+    const [ID, L, U, K] = [id, late, unit, kort].map(apart);
+    expect(say(board("dots", attrs, yaml).d, id)).toBe(`${ID} — ${L}: ${K}`);
+    const { d } = board("limit", attrs, yaml);
+    expect(say(d, id)).toBe(`${ID} — ${L}, 22 ${U}: ${K}`);
+    expect(d.querySelector('.cbl-list > li[data-cbl-v="22"]')!.textContent).toBe(`${ID} 22 ${U} · ✕ ${L} — ${K}`);
+    expect(d.querySelector("[data-cbl-side=over] strong")!.textContent).toBe(`Over 14 ${U}: 4 cases`);
+  });
+  test("the blocks for right-to-left writing are set apart from end to end, and their neighbours are not", () => {
+    const wrapped = (cs: number[]) => cs.filter((c) => setApart(`A${String.fromCodePoint(c)}`) !== `A${String.fromCodePoint(c)}`);
+    const inside = [0x590, 0x8ff, 0xfb1d, 0xfdff, 0xfe70, 0xfeff, 0x10800, 0x10fff, 0x1e800, 0x1efff, 0x200f, 0x202b, 0x202e, 0x2067];
+    expect(wrapped(inside)).toEqual(inside);
+    expect(wrapped([0x41, 0xe5, 0x58f, 0x900, 0xfb1c, 0xfe00, 0xfe6f, 0xff00, 0x107ff, 0x11000, 0x1e7ff, 0x1f000, 0x200e, 0x202a, 0x202c, 0x202d, 0x2066, 0x2068, 0x2069, 0x20ac])).toEqual([]);
+  });
+  test("a board with no such character has neither sign, and no mark-up in their place", () => {
     for (const view of ["limit", "dots"]) {
-      const html = reader(`<CaseBoard src="loans.yaml" view="${view}" number="days" limit="14" unit="días" labels="ok:в срок,wrong:遅れ — ٣" />`);
+      const html = reader(`<CaseBoard src="loans.yaml" view="${view}" number="days" limit="14" unit="días" labels="ok:в срок,wrong:遅れ — 3 €" />`);
       expect(html).toContain(view === "limit" ? 'class="cbl"' : 'class="cb-dots"');
       expect(html).not.toMatch(/[\u2066-\u2069]|<bdi|data-cb-id/);
     }
+  });
+  test.each(["limit", "dots"])("a short text that is mark-up is written as letters, as the list prints it: %s", (view) => {
+    const kort = "a&lt;br&gt;b &lt;img src=x&gt; &lt;b&gt;c&lt;/b&gt;";
+    const { d } = board(view, "", `${YAML}- {id: LIB-8, status: wrong, days: 22, kort: "${kort}"}\n`);
+    expect(say(d, "LIB-8")).toEndWith("a<br>b <img src=x> <b>c</b>");
+    expect(d.querySelector(".cb-dots-say")!.childElementCount).toBe(0);
+    if (view === "limit") expect(d.querySelector('.cbl-list > li[data-cbl-v="22"]')!.textContent).toEndWith("— a<br>b <img src=x> <b>c</b>");
   });
 });
 
@@ -573,7 +619,6 @@ describe("no picture: the reader and the lint give one reason", () => {
     ["a limit just too large", tag('number="days" limit="1000000001"'), YAML, "limit= is not between -1,000,000,000 and 1,000,000,000, the numbers the picture draws"],
     ["a case with too large a number", tag('number="n" limit="5"'), values([1, 5, "1e308"]), 'the number of case "L2" is not between -1,000,000,000 and 1,000,000,000, the numbers the picture draws'],
     ["a case with too low a number", tag('number="n" limit="5"'), values(["-1e308", "1e308", 5]), 'the number of case "L0" is not between -1,000,000,000 and 1,000,000,000, the numbers the picture draws'],
-    ["an empty file", LIMIT, "[]\n", 'no case has a number in "days"'],
     ["a text field of the board's own", tag('number="note" limit="4"'), "- {id: a, note: 5}\n- {id: b, note: 7}\n- {id: c, note: 9}\n", 'number="note" is one of the board\'s own fields, and it is read as text; put the number in another field, such as "days"'],
   ])("%s", (_n, md, yaml, why) => {
     const html = reader(md, yaml);
@@ -588,6 +633,24 @@ describe("no picture: the reader and the lint give one reason", () => {
     expect(lint(LIMIT)).toEqual([]);
     expect(lint(tag('number="days"'))).toHaveLength(1);
   });
+  /** Files that read, with no case in them, and what a board says in place of its rows. */
+  const NO_CASES: [string, string, string][] = [
+    ["an empty file", "", "0 cases"],
+    ["a file with a comment alone", "# none this year\n", "0 cases"],
+    ["an empty list", "[]\n", "0 cases"],
+    ["a file of null", "~\n", "0 cases"],
+    ["a list with no id", "- {days: 1}\n- Shelf 2\n", "0 cases, 2 entries without an id skipped"],
+    ["a list with an empty id", "- {id: , days: 1}\n", "0 cases, 1 entry with an empty id skipped"],
+  ];
+  test.each(NO_CASES)("%s: the board says what it says with no view, in both languages, and the lint says the same", (_n, yaml, says) => {
+    for (const language of ["en", "no"] as const) {
+      const html = reader(LIMIT, yaml, language);
+      expect(html).toBe(reader(LIMIT.replace(' view="limit"', ""), yaml, language));
+      expect([...html.matchAll(/<p class="[^"]*">(.*?)<\/p>/g)].map((m) => text(m[1]!)).join(", ")).toBe(says);
+    }
+    const found = checkPageText({ relPath: "c.mdx" }, LIMIT, [], files(yaml)).filter((f) => f.check === "case-board-labels");
+    expect(found.map((f) => f.message)).toEqual([`<CaseBoard view="limit">: ${says}: loans.yaml; the reader shows no rows`]);
+  });
   /** Every way a board's file reads, does not read or is not named, beside attributes that are right or wrong. */
   const FILES: [string, string, PageFileResult | null][] = [
     ["a file that reads", 'src="loans.yaml"', { ok: true, text: YAML }],
@@ -601,6 +664,9 @@ describe("no picture: the reader and the lint give one reason", () => {
     ["a .csv", 'src="loans.csv"', { ok: true, text: "id,days\na,1\n" }],
     ["a path outside the wiki", 'src="../loans.yaml"', { ok: false, reason: "invalid" }],
     ["a file too large", 'src="loans.yaml"', { ok: false, reason: "too-large" }],
+    ["one case", 'src="loans.yaml"', { ok: true, text: "- {id: a, days: 1}\n" }],
+    ["three cases without the number", 'src="loans.yaml"', { ok: true, text: "- {id: a}\n- {id: b}\n- {id: c}\n" }],
+    ...NO_CASES.map(([name, text]): [string, string, PageFileResult] => [name, 'src="loans.yaml"', { ok: true, text }]),
   ];
   const ATTRS = [
     'number="days" limit="14"', 'number="days" limit="14" unit="days"', 'limit="14"', 'number="days"', "", 'number="days" limit="x"',
@@ -614,7 +680,13 @@ describe("no picture: the reader and the lint give one reason", () => {
       const html = renderWikiHtml(md, () => undefined, { views: true, files: loaded });
       const drawn = html.includes('class="cbl"');
       const rows = html.includes('class="cb-row"');
-      const why = drawn ? "" : text(html, rows ? ".cb-warning" : ".caseboard").replace("No picture, only the rows: ", "");
+      // A list of no cases says so in a line of its own, and the lint names the file beside it.
+      const none = html.includes("0 cases");
+      const lines = [...html.matchAll(/<p class="[^"]*"[^>]*>(.*?)<\/p>/g)].map((m) => text(m[1]!)).join(", ") + (none ? ": loans.yaml" : "");
+      const why = drawn ? "" : rows ? text(html, ".cb-warning").replace("No picture, only the rows: ", "") : lines;
+      // The Norwegian reader draws the picture, the rows or neither for the same files.
+      const no = renderWikiHtml(md, () => undefined, { views: true, files: loaded, language: "no" });
+      expect([no.includes('class="cbl"'), no.includes('class="cb-row"'), no.includes("Ikke noe bilde, bare radene")], attrs).toEqual([drawn, rows, rows && !drawn]);
       const want = drawn ? [] : [`<CaseBoard view="limit">: ${why}; the reader shows ${rows ? "the rows alone" : "no rows"}`];
       const lint = (relPath: string) => checkPageText({ relPath }, md, [], loaded).filter((f) => f.check === "case-board-labels").map((f) => f.message);
       return { attrs, reader: [want, want], lint: [lint("c.mdx"), lint("c.md")] };

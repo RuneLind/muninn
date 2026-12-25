@@ -5,7 +5,8 @@
  *
  * What a unit test cannot show: the line follows a real drag and the slider's
  * arrow keys, and each mark over it has a ring; the picture keeps its place at
- * every stop, also in a page scrolled to its end, and long labels, units and
+ * every stop, also in a page scrolled to its end, and leaves no room in it
+ * that nobody needs; long labels, units and
  * axis numbers stay inside it; a mark opens its
  * case and never moves the line; no mark covers another; nothing runs past the
  * page at 1440, 1280 and 390 px in either theme, and the words read at 4.5:1;
@@ -65,9 +66,14 @@ const RTL = [
   { id: "שלום עולם", late: "22 or later", unit: "days", kort: "7 shelves" },
   { id: "LIB-9", late: "באיחור", unit: "days", kort: "7 shelves" },
   { id: "שלום עולם", late: "באיחור", unit: "ימים", kort: "מדף 7" },
+  // No letter from right to left: the mark, an override and an isolate left open, signs and digits.
+  { id: "LIB-9\u200f", late: "9 late", unit: "\ufdfc", kort: "7 shelves\u200f" },
+  { id: "LIB-9\u202eb", late: "late\u202e 7", unit: "days\u202b", kort: "7\u202e shelves" },
+  { id: "LIB\u2067 9", late: "\u07c1\u07c2", unit: "\u060b", kort: "\u0663 shelves" },
 ];
 const rtlBoard = ({ late, unit }: (typeof RTL)[number], i: number) =>
   ["limit", "dots"].map((view) => `<CaseBoard src="rtl-${i}.yaml" view="${view}" ${view === "limit" ? `number="days" limit="14" unit="${unit}" ` : ""}labels="wrong:${late}" />`).join("\n\n");
+const LOANS_BOARD = `<CaseBoard src="loans.yaml" view="limit" number="days" limit="14" unit="days" ${LABELS} />`;
 const FILES: Record<string, string> = {
   "loans.yaml": LOANS,
   "pile.yaml": PILE,
@@ -89,6 +95,13 @@ const FILES: Record<string, string> = {
   "below.mdx": page("Below", `<CaseBoard src="loans.yaml" view="limit" number="days" limit="14" unit="days" ${LABELS} />\n\n${"The shelf is counted again every spring.\n\n".repeat(60)}`),
   ...Object.fromEntries(RTL.map(({ id, kort }, i) => [`rtl-${i}.yaml`, `- {id: ${id}, status: wrong, days: 22, kort: ${kort}}\n- {id: LIB-1, status: ok, days: 3}\n- {id: LIB-2, status: ok, days: 5}\n`])),
   "rtl.mdx": page("Right to left", RTL.map(rtlBoard).join("\n\n")),
+  // 4, 10, 16 and 150 loans over the line at 0, and none at 40.
+  ...Object.fromEntries([4, 10, 16, 150].map((n) => [`stand-${n}.yaml`, Array.from({ length: n }, (_, i) => `- {id: S-${i}, status: ${i % 3 ? "ok" : "wrong"}, days: ${1 + Math.round((i * 39) / (n - 1))}}`).join("\n")])),
+  "stand.mdx": page("Stand", [4, 10, 16, 150].map((n) => `<CaseBoard src="stand-${n}.yaml" view="limit" number="days" limit="14" unit="days" />`).join("\n\n")),
+  "in-fold.mdx": page("In a fold", `<Fold title="The loans" open="true">\n\n${LOANS_BOARD}\n\n</Fold>`),
+  "in-callout.mdx": page("In a callout", `<Callout type="info">\n\n${LOANS_BOARD}\n\n</Callout>`),
+  "in-tldr.mdx": page("In a summary", `<Tldr>\n\nThe loans of the spring.\n\n${LOANS_BOARD}\n\n</Tldr>`),
+  "next.mdx": page("Next", `See [[far|the other shelf]].\n\n${LOANS_BOARD}`),
   "refused.mdx": page("Refused", `<CaseBoard src="loans.yaml" view="limit" number="weeks" limit="2" />`),
 };
 
@@ -434,19 +447,130 @@ for (const width of [360, 430, 900, 1440]) {
   });
 }
 
-/** Where the page is scrolled in the reader and in an exported file, and where the picture stands in the window. */
+/** What one walk over the states of a page covers. */
+interface Walk {
+  /** What stands before and after the board: nothing, a line, or this share of the window's height. */
+  afters: ("nothing" | "line" | number)[];
+  spots: ("end" | "near" | "whole" | "part" | "above" | "below" | "top")[];
+  /** Boards by their place on the page as served; each is walked alone, or with a copy of itself above it. */
+  boards: number[];
+  twice?: boolean;
+  open: boolean[];
+}
+/** Move the line and press the button in every state of `walk`, and name each state in which the picture moved, the
+ *  window got emptier than the page's own end makes it, or the text after the board changed its distance to it. */
+const standing = (_: Element, walk: Walk) => {
+  const root = document.scrollingElement!;
+  const pane = document.querySelector("#articleWrap") ?? root;
+  const paneTop = () => (pane === root ? 0 : pane.getBoundingClientRect().top);
+  const article = document.querySelector<HTMLElement>(".wiki-article")!;
+  const served = [...article.querySelectorAll(".caseboard")].map((b) => b.outerHTML);
+  const scrollTo = (top: number) => pane.scrollTo({ top, behavior: "instant" });
+  // An exported file is taller than its window, also with no text in it.
+  article.innerHTML = "";
+  const least = Math.max(pane.scrollHeight, pane.clientHeight);
+  const faults: string[] = [];
+  const seen = { moves: 0, still: 0, roomy: 0, away: 0, buttons: 0, short: 0 };
+  for (const n of walk.boards) for (const after of walk.afters) for (const open of walk.open) for (const spot of walk.spots) {
+    const text = after === "nothing" ? "" : `<p class="after"${after === "line" ? "" : ` style="block-size: ${Math.round(after * pane.clientHeight)}px"`}>The shelf is counted again every spring.</p>`;
+    article.innerHTML = `<div style="block-size: 9000px"></div>${walk.twice ? served[n]! : ""}${served[n]!}${text}`;
+    const last = article.lastElementChild!;
+    /** The page's own end, in the pane's scrolled content. */
+    const endOf = () => last.getBoundingClientRect().bottom - paneTop() + pane.scrollTop;
+    const tail = pane.scrollHeight - endOf();
+    article.firstElementChild!.remove();
+    const box = [...article.querySelectorAll<HTMLElement>(".cbl")].at(-1)!;
+    const board = box.closest(".caseboard")!;
+    const range = box.querySelector<HTMLInputElement>(".cbl-range")!;
+    const plot = box.querySelector(".cbl-plot")!;
+    const more = box.querySelector<HTMLElement>(".cbl-more")!;
+    const press = (key: string) => void range.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    const push = (by: number) => ((range.value = String(Number(range.value) + by)), void range.dispatchEvent(new Event("input", { bubbles: true })));
+    press("Home");
+    if (open && more.getClientRects().length) more.click();
+    scrollTo(1e6);
+    const at = { r: plot.getBoundingClientRect(), t: pane.scrollTop };
+    scrollTo({
+      end: at.t, near: at.t - 60, top: 0,
+      whole: at.t + at.r.top - paneTop() - 40, part: at.t + at.r.bottom - paneTop() - 30, above: at.t + at.r.bottom - paneTop() + 30, below: at.t + at.r.top - paneTop() - pane.clientHeight - 30,
+    }[spot]);
+    const look = () => {
+      const [r, end, room] = [plot.getBoundingClientRect(), endOf() + tail, pane.scrollHeight];
+      return {
+        top: r.top, shown: r.bottom > paneTop() && r.top < paneTop() + pane.clientHeight, scrolled: pane.scrollTop, end,
+        /** What the page has under its own end, and what is left to scroll. */
+        room: Math.round(room - Math.max(end, least)), left: room - pane.clientHeight - pane.scrollTop,
+        gap: Math.round((last === board ? 0 : last.getBoundingClientRect().top - board.getBoundingClientRect().bottom) * 10) / 10,
+      };
+    };
+    const own = look().gap;
+    const moves: [string, () => void][] = [
+      ...["End", "Home", "PageUp", "PageUp", "ArrowRight", "PageDown", "ArrowLeft"].map((k): [string, () => void] => [k, () => press(k)]),
+      ["push up", () => push(0.25)], ["push down", () => push(-0.25)],
+      ["the button", () => more.click()], ["End", () => press("End")], ["Home", () => press("Home")], ["the button", () => more.click()],
+    ];
+    for (const [move, go] of moves) {
+      const button = move === "the button";
+      if (button && !more.getClientRects().length) continue;
+      const a = look();
+      go();
+      const b = look();
+      const bad: string[] = [];
+      const still = a.shown && !button;
+      seen.moves++;
+      seen[button ? "buttons" : still ? "still" : "away"]++;
+      if (b.end <= pane.clientHeight) seen.short++;
+      if (b.gap !== own) bad.push(`${b.gap - own} px between the board and its text`);
+      if (still && Math.abs(b.top - a.top) > 0.05) bad.push(`the picture moved ${b.top - a.top} px`);
+      if (still && b.room > 1) (seen.roomy++, b.left > 1 && bad.push(`${b.left} px more room than it needs`));
+      if (!still && b.room > 1) bad.push(`${b.room} px of room and nothing to hold`);
+      if (bad.length) faults.push(`board ${n}, ${after} after, ${open ? "open" : "cut"}, ${spot}, ${move}: ${bad.join("; ")}`);
+    }
+  }
+  return { faults: faults.slice(0, 12), count: faults.length, seen };
+};
+/** The states of every board: 4, 10 and 16 cases over the line, then 150. */
+const WALKS: Record<string, Walk> = {
+  "short lists": { boards: [0, 1, 2], open: [false, true], afters: ["nothing", "line", 0.5, 3], spots: ["end", "near", "whole", "part", "above", "below", "top"] },
+  "two boards": { boards: [2], twice: true, open: [false, true], afters: ["nothing", "line"], spots: ["end", "near", "whole", "part", "above", "below", "top"] },
+  "150 cases": { boards: [3], open: [false, true], afters: ["nothing", 0.5], spots: ["end", "part", "above"] },
+};
+for (const [width, height] of [[1440, 1500], [1440, 700], [390, 800]] as const) {
+  for (const [name, walk] of Object.entries(WALKS)) {
+    test(`${width} x ${height}, ${name}: the picture stands still when the line moves, and the window is never emptier for it`, async ({ page: p }) => {
+      const b = (await open(p, "stand.mdx", width, width === 390, { height })).first();
+      const found = await b.evaluate(standing, walk);
+      expect(found.faults, `${found.count} of ${found.seen.moves}`).toEqual([]);
+      // Each kind of state was there to see.
+      for (const kind of ["still", "buttons"] as const) expect(found.seen[kind], kind).toBeGreaterThan(20);
+      if (height < 1500) expect(found.seen.away, "away").toBeGreaterThan(20);
+      else if (name === "short lists") expect(found.seen.short, "a page shorter than its window").toBeGreaterThan(20);
+      // 150 rows fill the window under the picture, so nothing is ever missing there.
+      if (name !== "150 cases") expect(found.seen.roomy, "roomy").toBeGreaterThan(5);
+    });
+  }
+}
+
+const PANE = `(document.querySelector("#articleWrap") ?? document.scrollingElement)`;
+const toEnd = (p: Page) => p.evaluate(`${PANE}.scrollTo({ top: 1e6, behavior: "instant" })`);
+/** Where the picture stands in the window, and the px between the end of the page's text and the end of what scrolls. */
 const placeOf = (el: Element) => {
   const pane = document.querySelector("#articleWrap") ?? document.scrollingElement!;
-  return { top: Math.round(el.querySelector(".cbl-marks")!.getBoundingClientRect().top * 10) / 10, scrolled: pane.scrollTop, left: Math.round(pane.scrollHeight - pane.clientHeight - pane.scrollTop) };
+  const board = el.closest(".caseboard")!;
+  const paneTop = pane === document.scrollingElement ? 0 : pane.getBoundingClientRect().top;
+  return {
+    top: Math.round(el.querySelector(".cbl-marks")!.getBoundingClientRect().top * 10) / 10,
+    under: Math.round(pane.scrollHeight - (board.getBoundingClientRect().bottom - paneTop + pane.scrollTop)),
+    scrolled: pane.scrollTop,
+    left: Math.round(pane.scrollHeight - pane.clientHeight - pane.scrollTop),
+    margin: getComputedStyle(board).marginBottom,
+  };
 };
-/** With the page scrolled to its end: every stop by key, and the handle dragged from one end to the other. */
+/** With the page scrolled to its end: every stop by key, and the handle and the slider's thumb dragged from end to end and back. */
 async function staysAtTheEnd(p: Page, b: Locator, name: string): Promise<void> {
-  const toEnd = () => b.evaluate(() => (document.querySelector("#articleWrap") ?? document.scrollingElement!).scrollTo({ top: 1e6, behavior: "instant" }));
-  const margin = () => b.evaluate((el) => getComputedStyle(el.closest(".caseboard")!).marginBottom);
   const range = b.locator(".cbl-range");
   await range.press("Home");
-  const before = await margin();
-  await toEnd();
+  await toEnd(p);
   const start = await b.evaluate(placeOf);
   expect(start.left, name).toBeLessThanOrEqual(1);
   expect(start.scrolled, name).toBeGreaterThan(200);
@@ -454,28 +578,38 @@ async function staysAtTheEnd(p: Page, b: Locator, name: string): Promise<void> {
   const tops = (await sweep(b, placeOf)).map((at) => at.top);
   expect(tops.length, name).toBeGreaterThan(20);
   expect([...new Set(tops)], `${name}, by key`).toEqual([start.top]);
-  // The room is for the window only: paper has none.
-  expect(await margin(), name).not.toBe(before);
-  await p.emulateMedia({ media: "print" });
-  expect(await margin(), `${name}, in print`).toBe(before);
-  await p.emulateMedia({ media: "screen" });
+  // The room is under the text and for the window only: the board keeps its margin, and paper has no room.
+  const held = await b.evaluate(placeOf);
   // The list grows into its room again.
   await range.press("Home");
-  expect(await margin(), name).toBe(before);
+  expect(await b.evaluate(placeOf), name).toEqual(start);
+  await range.press("End");
+  expect(held.under, name).toBeGreaterThan(start.under + 50);
+  expect(held.margin, name).toBe(start.margin);
+  const shown = () => b.evaluate(() => [...document.querySelectorAll(".cbl-room")].map((r) => r.getClientRects().length));
+  expect(await shown(), name).toEqual([1]);
+  await p.emulateMedia({ media: "print" });
+  expect(await shown(), `${name}, in print`).toEqual([0]);
+  expect((await b.evaluate(placeOf)).margin, `${name}, in print`).toBe(start.margin);
+  await p.emulateMedia({ media: "screen" });
+  await range.press("Home");
+  await toEnd(p);
 
-  await toEnd();
-  const plot = (await b.locator(".cbl-marks").boundingBox())!;
-  const from = { x: plot.x + 6, y: (await middle(b.locator(".cbl-grip"))).y };
-  const seen = [(await b.evaluate(placeOf)).top];
-  await p.mouse.move(from.x, from.y);
-  await p.mouse.down();
-  for (let i = 1; i <= 20; i++) {
-    await p.mouse.move(from.x + ((plot.x + plot.width - from.x) * i) / 20, from.y);
-    seen.push((await b.evaluate(placeOf)).top);
+  for (const by of ["handle", "thumb"]) {
+    const plot = (await b.locator(".cbl-marks").boundingBox())!;
+    const from = by === "handle" ? { x: plot.x + 6, y: (await middle(b.locator(".cbl-grip"))).y } : await thumbOf(b);
+    const seen = [(await b.evaluate(placeOf)).top];
+    await p.mouse.move(from.x, from.y);
+    await p.mouse.down();
+    for (const i of [2, 5, 10, 15, 20, 20, 12, 4, 0, -1]) {
+      await p.mouse.move(from.x + ((plot.x + plot.width - from.x) * i) / 20, from.y);
+      seen.push((await b.evaluate(placeOf)).top);
+      if (i === 20) await expect(b.locator(".cbl-over"), name).toBeHidden();
+    }
+    await p.mouse.up();
+    expect(await lineAt(b), `${name}, by the ${by}`).toBe(0);
+    expect([...new Set(seen)], `${name}, by the ${by}`).toEqual([start.top]);
   }
-  await p.mouse.up();
-  await expect(b.locator(".cbl-over"), name).toBeHidden();
-  expect([...new Set(seen)], `${name}, by the handle`).toEqual([start.top]);
 }
 for (const width of [390, 1440]) {
   test(`${width} px: in a page scrolled to its end the picture stands still in the window`, async ({ page: p }) => {
@@ -483,6 +617,65 @@ for (const width of [390, 1440]) {
     await staysAtTheEnd(p, b, "reader");
   });
 }
+test("in a fold, a callout and a <Tldr> at the page's end the picture stands still, on the screen and with the box's own margin on paper", async ({ page: p }) => {
+  for (const rel of ["in-fold.mdx", "in-callout.mdx", "in-tldr.mdx"]) {
+    const b = await open(p, rel, 1440, false, { height: 1150 });
+    await b.locator(".cbl-range").press("Home");
+    await toEnd(p);
+    const start = await b.evaluate(placeOf);
+    expect(start.margin, rel).toBe("0px");
+    await b.locator(".cbl-range").press("End");
+    expect(await b.evaluate(placeOf), rel).toMatchObject({ top: start.top, margin: "0px" });
+    await p.emulateMedia({ media: "print" });
+    expect((await b.evaluate(placeOf)).margin, `${rel}, in print`).toBe("0px");
+    await p.emulateMedia({ media: "screen" });
+  }
+});
+test("the room goes as the page is scrolled up, with a wider or a narrower window and a closed fold, and is not on the next page", async ({ page: p }) => {
+  const room = () => p.evaluate(() => [...document.querySelectorAll<HTMLElement>(".cbl-room")].reduce((n, r) => n + r.offsetHeight, 0));
+  const scrollBy = (by: number) => p.evaluate(`${PANE}.scrollBy({ top: ${by}, behavior: "instant" })`);
+  const hold = async (b: Locator) => {
+    await b.locator(".cbl-range").press("Home");
+    await toEnd(p);
+    await b.locator(".cbl-range").press("End");
+    expect(await room()).toBeGreaterThan(100);
+    return room();
+  };
+  let b = await open(p, "in-fold.mdx", 1440, false, { height: 1150 });
+  // As far up as it is scrolled, to the px; and a scroll down brings none back.
+  const first = await hold(b);
+  await scrollBy(-40);
+  await expect.poll(room).toBeLessThanOrEqual(first - 39);
+  const less = await room();
+  expect(less).toBeGreaterThanOrEqual(first - 40);
+  await scrollBy(1000);
+  expect((await b.evaluate(placeOf)).left).toBe(0);
+  expect(await room()).toBe(less);
+  await scrollBy(-first);
+  await expect.poll(room).toBe(0);
+  // Narrower: the text is longer, and nothing is missing.
+  await hold(b);
+  await p.setViewportSize({ width: 700, height: 500 });
+  await expect.poll(room).toBe(0);
+  await p.setViewportSize({ width: 1440, height: 1150 });
+  // Wider: never more than there was, and the page ends with it.
+  const was = await hold(b);
+  await p.setViewportSize({ width: 1800, height: 1150 });
+  await p.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  expect(await room()).toBeLessThanOrEqual(was);
+  expect((await b.evaluate(placeOf)).left).toBe(0);
+  await p.setViewportSize({ width: 1440, height: 1150 });
+  // A fold closed around the board: nothing is left to hold.
+  await hold(b);
+  await p.locator("details.fold > summary").evaluate((el: HTMLElement) => el.click());
+  await expect.poll(room).toBe(0);
+  // Another page in the same reader.
+  b = await open(p, "next.mdx", 1440, false, { height: 1150 });
+  await hold(b);
+  await p.locator(".wiki-article").getByRole("link", { name: "the other shelf" }).click();
+  await expect(p.locator(".wiki-article h1, .wiki-article-head h1").first()).toHaveText("Far");
+  expect(await room()).toBe(0);
+});
 test("with a screenful of text under the board, the board keeps its distance to it at every stop", async ({ page: p }) => {
   const b = await open(p, "below.mdx");
   const gap = (el: Element) => {
@@ -682,7 +875,7 @@ const pulledBack = (line: Element, parts: string[]) => {
     return back;
   });
 };
-test("a number stands to the right of the text before it, when an id, a label, a unit or a short text is written from right to left", async ({ page: p }) => {
+for (const [kind, from] of [["letter", 0], ["sign or mark", RTL.length - 3]] as const) test(`a number stands to the right of the text before it, when an id, a label, a unit or a short text has a right-to-left ${kind}`, async ({ page: p }) => {
   await open(p, "rtl.mdx");
   const found: string[] = [];
   let lines = 0;
@@ -694,7 +887,8 @@ test("a number stands to the right of the text before it, when an id, a label, a
   };
   const boards = p.locator(".wiki-article .caseboard");
   await expect(boards).toHaveCount(2 * RTL.length);
-  for (const [i, { id, late, unit, kort }] of RTL.entries()) {
+  const rows = [...RTL.entries()].slice(from, from ? undefined : -3);
+  for (const [i, { id, late, unit, kort }] of rows) {
     const limit = boards.nth(2 * i).locator(".cbl");
     await limit.locator('.cbl-mark[data-cbl-v="22"]').click();
     await look(`${i} limit, line`, limit.locator(".cb-dots-say"), [id, late, "22", unit, kort]);
@@ -707,7 +901,7 @@ test("a number stands to the right of the text before it, when an id, a label, a
     await look(`${i} dots, group`, dots.locator('[data-status="wrong"] .cb-dots-label'), [late, "1"]);
     for (const [view, b] of [["limit", limit], ["dots", dots]] as const) await b.screenshot({ path: test.info().outputPath(`rtl-${i}-${view}.png`) });
   }
-  expect(lines).toBe(6 * RTL.length);
+  expect(lines).toBe(6 * rows.length);
   expect(found).toEqual([]);
 });
 
@@ -836,6 +1030,11 @@ test("the exported file works opened from disk", async ({ browser }) => {
   await ctrlClick(p, b);
   await p.setViewportSize({ width: 1280, height: 1600 });
   await staysAtTheEnd(p, b, "exported file");
+  await p.setViewportSize({ width: 1280, height: 1300 });
+  const walk: Walk = { boards: [0], open: [false, true], afters: ["nothing", 0.5], spots: ["end", "whole", "part", "above"] };
+  const found = await b.evaluate(standing, walk);
+  expect(found.faults).toEqual([]);
+  expect(found.seen.roomy).toBeGreaterThan(20);
   expect(errors).toEqual([]);
   await p.close();
 });

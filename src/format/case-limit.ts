@@ -2,8 +2,9 @@
  * What `<CaseBoard view="limit">` draws, read from the case file: which cases
  * have the number, the axis, the stops of the line, and how the marks stack.
  * The reader's view (`case-limit-view.ts`) and lint check 13 read the same
- * `readCaseLimit`, so the lint has something to say exactly when the reader
- * shows the rows alone.
+ * `readCaseLimit`, so for a file with a case in it the lint names a fault
+ * exactly when the reader shows the rows alone. With no such file there are no
+ * rows, and the lint repeats what the board says instead.
  *
  * `caseLimitState` also runs in the browser and, by its own source text, in an
  * exported file (`wiki-export-html-lib.ts`): it uses nothing outside itself.
@@ -191,7 +192,7 @@ function ticksTouch(cfg: CaseLimitConfig, ticks: readonly number[]): boolean {
 }
 
 /** The axis's numbers: round ones, as many as fit 260 px in their own width;
- *  the axis's two ends when fewer than two of those fit. */
+ *  the axis's two ends when fewer than two of those fit, or two of them would touch. */
 export function caseLimitTicks(cfg: CaseLimitConfig): number[] {
   const longest = Math.max(String(cfg.lo).length, String(cfg.hi).length) + 1;
   const most = Math.max(2, Math.min(6, Math.floor(260 / (longest * 8 + 14))));
