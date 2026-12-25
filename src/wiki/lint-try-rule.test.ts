@@ -50,6 +50,10 @@ describe("lint check 34 (try-rule)", () => {
     expect(lint(change(22, "| A small box | 5 kg | $16 |"))).toEqual([[22, `${LEAD}the example «A small box» says «Postage» is $16, and the rule gives $15${END}`]]);
     expect(lint(change(17, "| By weight | Price × Wieght |"))).toEqual([[17, `${LEAD}the row «By weight» has «Wieght», which is no row above it, no number and no sign the rule can use${END}`]]);
     expect(lint(change(20, "| Example | Weight | Cost |"))[0]![0]).toBe(20);
+    // How a number is written: in the rule, in the range, in an example.
+    expect(lint(change(16, "| Ceiling | $1,500 |"))).toEqual([[16, expect.stringContaining("the row «Ceiling» has the number $1,500, which can be read as")]]);
+    expect(lint(change(14, "| Weight | 0–1,23,4 kg |"))).toEqual([[14, expect.stringContaining("the row «Weight» has the number 1,23,4 kg, whose commas")]]);
+    expect(lint(change(22, "| A small box | 5 kg | $1,500 |"))).toEqual([[22, expect.stringContaining("the example «A small box» has the number $1,500, which can be read as")]]);
     expect(lint(change(16, ""))).toEqual([[10, expect.stringContaining("cut in half")]]);
     expect(lint(PAGE.filter((_, i) => i !== 22))).toEqual([[16, `${LEAD}the row «Ceiling» has the number $40, and no example tries it: write one where it changes the answer${END}`]]);
   });

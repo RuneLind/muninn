@@ -74,6 +74,14 @@ export function parseSum(text: string, names: readonly string[], self: number): 
     i += found.length;
     return text.slice(i - found.length, i);
   };
+  // An x can be meant for ×, unless a row is called x. After a number it was read as the unit: `afterX` is where the text goes on.
+  const isX = (w: string | undefined) => w?.toLowerCase() === "x" && !byLength.some(({ name }) => name === "x");
+  let afterX = -1;
+  /** What the letter x stands before, at the end of a part. */
+  const pastX = (): string => {
+    const past = i === afterX ? text.slice(i) : isX(text[i]) && !/^\p{L}/u.test(text.slice(i + 1)) ? text.slice(i + 1).trim() : "";
+    return /^[\p{L}\p{N}\p{Sc}(]/u.test(past) ? past : "";
+  };
   const nameAt = (at: number) => byLength.find(({ name }) => stands(name, at));
   const deeper = <T>(read: () => T): T => {
     if (++depth > DEPTH_MAX) throw new SumFault({ en: `has more than ${DEPTH_MAX} brackets or «lower of» inside each other`, no: `har mer enn ${DEPTH_MAX} parenteser eller «laveste av» inni hverandre` });
@@ -81,9 +89,12 @@ export function parseSum(text: string, names: readonly string[], self: number): 
     depth--;
     return out;
   };
-  const unread = (): SumFault => {
+  /** Why nothing more is read at `i`. `wantsSign`: a part has just ended there. */
+  const unread = (wantsSign = false): SumFault => {
     skip();
     const rest = text.slice(i);
+    const x = wantsSign && pastX();
+    if (x) return new SumFault({ en: `has the letter x before «${cut(x)}», where a sign belongs: write ×`, no: `har bokstaven x foran «${cut(x)}», der det skal stå et tegn: skriv ×` });
     if (!rest) return new SumFault({ en: `ends too early: «${cut(text)}»`, no: `slutter for tidlig: «${cut(text)}»` });
     if (nameAt(i) || scanNumber(text, i)) return new SumFault({ en: `has «${cut(rest)}» with no sign before it, such as × or +`, no: `har «${cut(rest)}» uten et tegn foran, som × eller +` });
     return new SumFault({ en: `has «${cut(rest)}», which is no row above it, no number and no sign the rule can use`, no: `har «${cut(rest)}», som verken er en rad over den, et tall eller et tegn regelen kan bruke` });
@@ -106,6 +117,8 @@ export function parseSum(text: string, names: readonly string[], self: number): 
       return deeper(() => {
         const a = added();
         const joint = eat(JOINTS);
+        // A sign that lacks before the «and», and not the «and».
+        if (!joint && (pastX() || ((nameAt(i) || scanNumber(text, i)) && /\s(and|og)\s/i.test(text.slice(i))))) throw unread(true);
         if (!joint) throw new SumFault({ en: `needs «and» and a second part after «${said} ${cut(a.text)}»`, no: `trenger «og» og en del til etter «${said} ${cut(a.text)}»` });
         const b = added();
         return { kind: "pick", higher, words: said, joint, a, b, text: text.slice(from, i).trim() };
@@ -114,13 +127,14 @@ export function parseSum(text: string, names: readonly string[], self: number): 
     if (eat(["("])) {
       return deeper(() => {
         const inner = added();
-        if (!eat([")"])) throw i < text.length ? unread() : new SumFault({ en: "has a bracket that is not closed", no: "har en parentes som ikke lukkes" });
+        if (!eat([")"])) throw i < text.length ? unread(true) : new SumFault({ en: "has a bracket that is not closed", no: "har en parentes som ikke lukkes" });
         return { kind: "brackets", inner, text: text.slice(from, i) };
       });
     }
     const n = scanNumber(text, i);
     if (!n) throw unread();
     i = n.end;
+    if (!n.number.unit?.pre && isX(n.number.unit?.text)) afterX = text.length - text.slice(i).trimStart().length;
     return { kind: "number", number: n.number, text: n.number.text };
   };
   const chain = (next: () => Part, signs: readonly string[]) => (): Part => {
@@ -148,8 +162,17 @@ export function parseSum(text: string, names: readonly string[], self: number): 
       endings.push({ least: null, words });
     }
   }
+  const last = endings.at(-1);
   skip();
-  if (i < text.length) throw unread();
+  const rest = text.slice(i);
+  if (rest && last && rest[0] !== ")") {
+    const end = last.least ? `${last.words} ${last.least.text}` : last.words;
+    throw new SumFault({
+      en: `has «${cut(rest)}» after «${cut(end)}», where the sum has ended: go on in a row of its own${last.least ? `, or put a sum after «${last.words}» in brackets` : ""}`,
+      no: `har «${cut(rest)}» etter «${cut(end)}», der regnestykket er slutt: regn videre i en egen rad${last.least ? `, eller sett et regnestykke etter «${last.words}» i parentes` : ""}`,
+    });
+  }
+  if (rest) throw unread(true);
   return { part, endings };
 }
 
@@ -181,14 +204,27 @@ export function valueOf(part: Part, rows: readonly number[], divisors?: number[]
   }
 }
 
+const roundDown = (x: number) => Math.floor(x + 1e-9);
+
 /** `value` after the row's «at least» and «rounded down». */
-export function ended(value: number, endings: readonly Ending[], rows: readonly number[], divisors?: number[]): number {
+export function ended(value: number, endings: readonly Ending[], rows: readonly number[], divisors?: number[], round = roundDown): number {
   let x = clean(value);
-  for (const e of endings) x = e.least ? Math.max(x, valueOf(e.least, rows, divisors)) : Math.floor(x + 1e-9);
+  for (const e of endings) x = e.least ? Math.max(x, valueOf(e.least, rows, divisors)) : round(x);
   return x + 0;
 }
 
-export const sumValue = (sum: Sum, rows: readonly number[], divisors?: number[]): number => ended(valueOf(sum.part, rows, divisors), sum.endings, rows, divisors);
+export const sumValue = (sum: Sum, rows: readonly number[], divisors?: number[], round?: (x: number) => number): number => ended(valueOf(sum.part, rows, divisors), sum.endings, rows, divisors, round);
+
+/** Rounds down once, and from then on only takes away what the rounding took
+ *  the first time, so a small change in a sum shows after it. */
+export function heldRounding(): { round: (x: number) => number; again: () => void } {
+  const taken: number[] = [];
+  let k = 0;
+  return {
+    round: (x) => x - (taken[k++] ??= x - roundDown(x)),
+    again: () => void (k = 0),
+  };
+}
 
 const bare = (p: Part): Part => (p.kind === "brackets" ? bare(p.inner) : p);
 

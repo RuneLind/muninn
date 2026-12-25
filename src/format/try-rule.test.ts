@@ -182,6 +182,58 @@ describe("sums", () => {
   ])("%s is refused with a true sentence", (text, says) => {
     expect(() => parseSum(text, HARD, 11)).toThrow(says);
   });
+  const BOX = ["Weight", "Price", "Ceiling", "Postage"];
+  const told = (text: string, names = BOX) => {
+    try {
+      parseSum(text, names, names.length - 1);
+    } catch (e) {
+      if (!(e instanceof SumFault)) throw e;
+      return [e.words.en, e.words.no];
+    }
+    return [];
+  };
+  test.each([
+    ["3 x Weight", "Weight"],
+    ["Price x Weight", "Weight"],
+    ["Price X Weight", "Weight"],
+    ["$3 x 5 kg", "5 kg"],
+    ["3x5", "5"],
+    ["(3 x Weight) + $1", "Weight) + $1"],
+    ["(Price x Weight) + $1", "Weight) + $1"],
+    ["the lower of Price x Weight and Ceiling", "Weight and Ceiling"],
+    ["the lower of 3 x Weight and Ceiling", "Weight and Ceiling"],
+  ])("the letter x for ×: %s", (text, before) => {
+    expect(told(text)).toEqual([`has the letter x before «${before}», where a sign belongs: write ×`, `har bokstaven x foran «${before}», der det skal stå et tegn: skriv ×`]);
+  });
+  test("an x that is no sign is not called one", () => {
+    expect(told("Price × x")[0]).toStartWith("has «x», which is no row above it");
+    expect(told("Price xl")[0]).toStartWith("has «xl», which is no row above it");
+    expect(told("Price Weight")[0]).toBe("has «Weight» with no sign before it, such as × or +");
+    expect(told("Price 3 kg x")[0]).toBe("has «3 kg x» with no sign before it, such as × or +");
+    // Here x is a row, and what lacks is the sign beside it.
+    expect(told("Price x", ["Price", "X", "Postage"])[0]).toBe("has «x» with no sign before it, such as × or +");
+    expect(told("3 x Price", ["Price", "X", "Postage"])[0]).toBe("has «Price» with no sign before it, such as × or +");
+  });
+  test("a forgotten sign inside «lower of» is not told as a forgotten «and»", () => {
+    expect(told("the lower of Price Weight and Ceiling")[0]).toBe("has «Weight and Ceiling» with no sign before it, such as × or +");
+    expect(told("the lower of Price Weight")[0]).toBe("needs «and» and a second part after «the lower of Price»");
+  });
+  test.each([
+    ["Price × Weight, at least $3 − $2", "− $2", "at least $3"],
+    ["Price × Weight, at least $3 + $2", "+ $2", "at least $3"],
+    ["Price × Weight, at least 3 x Weight", "Weight", "at least 3 x"],
+    ["Price × Weight, minst $3 / 2, rundet ned", "/ 2, rundet ned", "minst $3"],
+    ["Weight / 7, rounded down + 2", "+ 2", "rounded down"],
+    ["Weight / 7, at least 3, rounded down × 2", "× 2", "rounded down"],
+  ])("nothing goes on after the last «at least» or «rounded down»: %s", (text, rest, end) => {
+    const least = /^(at least|minst)/.exec(end)?.[0];
+    expect(told(text)).toEqual([
+      `has «${rest}» after «${end}», where the sum has ended: go on in a row of its own${least ? `, or put a sum after «${least}» in brackets` : ""}`,
+      `har «${rest}» etter «${end}», der regnestykket er slutt: regn videre i en egen rad${least ? `, eller sett et regnestykke etter «${least}» i parentes` : ""}`,
+    ]);
+    // Both ways out are read.
+    for (const way of ["Price × Weight, at least ($3 − $2)", "Postage − $2"]) expect(told(way, ["Weight", "Price", "Postage", "To pay"])).toEqual([]);
+  });
   test("20 brackets inside each other are read", () => {
     expect(sum(`${"(".repeat(20)}2${")".repeat(20)}`)).toBe(2);
   });
@@ -369,7 +421,39 @@ describe("a rule that is drawn", () => {
   test("a rounded example does not prove a number, and a small one still does", () => {
     expect(litres("0.5 l", "0.5 l")).toEqual([]);
     const spare = (add: string) => faults(block(["Bread | 0–12", "Water | 5.72 l", `**Mix** | Water × Bread + ${add}`], ["One | 1 | 5.7 l"], "Example | Bread | Mix")).map((f) => f.en);
-    expect(spare("0.02 l")).toEqual(["the row «Mix» has the number 0.02 l, and no example tries it: write one where it changes the answer"]);
+    expect(spare("0.02 l")).toEqual([]);
+    expect(spare("0.002 l")).toEqual(["the row «Mix» has the number 0.002 l, and no example can tell it from a number close to it: write one with a larger answer, or with more decimals"]);
+  });
+
+  const tried = (rule: string[], examples: string[]) => faults(block(rule, examples, "Example | Days | Fee")).map((f) => [f.row, f.en, f.no]);
+  test("a small amount and a rounded sum are tried by an example that uses their number", () => {
+    expect(tried(["Days | 0–70", "Rate | $0.10", "**Fee** | Rate × Days"], ["Two | 2 | $0.20"])).toEqual([]);
+    expect(tried(["Days | 0–70", "**Fee** | Days / 7, rounded down"], ["Ten | 10 | 1", "More | 25 | 3", "Most | 60 | 8"])).toEqual([]);
+    expect(tried(["Days | 0–70", "Weeks | Days / 7, rounded down", "**Fee** | the lower of Weeks and 3"], ["Some | 23 | 3", "Most | 60 | 3"])).toEqual([]);
+  });
+  test("when no example can tell a number from its neighbour the reason says so, and what helps does", () => {
+    const small = (examples: string[]) => tried(["Days | 0–70", "**Fee** | $0.105 × Days"], examples);
+    expect(small(["Two | 2 | $0.21"])).toEqual([
+      [1, "the row «Fee» has the number $0.105, and no example can tell it from a number close to it: write one with a larger answer, or with more decimals", "raden «Fee» har tallet $0.105, og ingen av eksemplene kan skille det fra et tall like ved: skriv et med et større svar, eller med flere desimaler"],
+    ]);
+    expect(small(["Two | 2 | $0.21", "Four | 40 | $4.20"])).toEqual([]);
+    expect(small(["Two | 2 | $0.210"])).toEqual([]);
+    const rounded = (examples: string[]) => tried(["Days | 0–500", "**Fee** | 7.5 % × Days, rounded down"], examples);
+    expect(rounded(["Low | 100 | 7", "High | 150 | 11"])).toEqual([
+      [1, "the row «Fee» has the number 7.5 %, and no example can tell it from a number close to it: write one close to where the rounding changes", "raden «Fee» har tallet 7.5 %, og ingen av eksemplene kan skille det fra et tall like ved: skriv et like ved der avrundingen skifter"],
+    ]);
+    expect(rounded(["Low | 100 | 7", "High | 150 | 11", "Near | 160 | 12"])).toEqual([]);
+  });
+  test("a ceiling, a floor or a row that no example reaches is still told, however far one step in its last digit goes", () => {
+    const unused = (n: string) => [expect.any(Number), expect.stringContaining(`has the number ${n}, and no example tries it: write one where it changes the answer`), expect.stringContaining(`har tallet ${n}, og ingen av eksemplene prøver det`)];
+    for (const most of ["$2", "$1", "$0.5"]) expect(tried(["Days | 0–70", "**Fee** | the lower of $0.10 × Days and " + most], ["Four | 4 | $0.40"])).toEqual([unused(most)]);
+    expect(tried(["Days | 0–70", "**Fee** | $0.10 × Days, at least $1"], ["Twelve | 12 | $1.20"])).toEqual([unused("$1")]);
+    expect(tried(["Days | 0–70", "**Fee** | the lower of Days / 7 and 3, rounded down"], ["Ten | 7 | 1"])).toEqual([unused("3")]);
+    // The rounding makes 2.86 into 2, and 3 is still not reached.
+    expect(tried(["Days | 0–70", "Weeks | Days / 7, rounded down", "**Fee** | the lower of Weeks and 3"], ["Two | 14 | 2", "Nearly | 20 | 2"])).toEqual([unused("3")]);
+    // One example uses 5 and its answer is rounded; the other shows a step from 5 to 4 and does not use it.
+    const two = faults(block(["Days | 0–70", "Low | the lower of Days and 5", "**Fee** | Low / 4, rounded down"], ["Many | 20 | | 1", "Few | 4.5 | 4.5 | 1", "None | 1 | 1 | 0", "Four | 4 | | 1"], "Example | Days | Low | Fee"));
+    expect(two.map((f) => f.en)).toEqual([expect.stringContaining("«Low» has the number 5, and no example can tell it from a number close to it")]);
   });
 });
 
@@ -439,9 +523,9 @@ describe("a rule that is not drawn", () => {
     ["a name used before its row", block([RULE[0]!, RULE[3]!, RULE[1]!, RULE[2]!, RULE[4]!]), /«By weight» uses «Price per kg», which stands further down/, /«By weight» bruker «Price per kg», som står lenger ned/, 1],
     ["a row that uses itself", block(row(3, "By weight | By weight × Weight")), /«By weight» uses itself/, /«By weight» bruker seg selv/, 3],
     ["21 brackets", block(row(3, `By weight | ${"(".repeat(21)}Weight${")".repeat(21)}`)), /more than 20 brackets/, /mer enn 20 parenteser/, 3],
-    ["a number that reads in two ways", block(row(2, "Ceiling | $1,500")), /the number \$1,500, which can be read as 1500 or as 1 and a decimal part/, /tallet \$1,500, som kan leses som 1500 eller som 1 med desimaler/],
-    ["a comma and a point for decimals", block([...row(2, "Ceiling | $40.5"), "Tax | 7,5 %"]), /a decimal comma and a decimal point, in \$40.5 and 7,5 %/, /både desimalkomma og desimalpunktum, i \$40.5 og 7,5 %/],
-    ["commas that give no number", block(row(2, "Ceiling | $1,23,456")), /\$1,23,456, whose commas/, /\$1,23,456, der komma/],
+    ["a number that reads in two ways", block(row(2, "Ceiling | $1,500")), /^the row «Ceiling» has the number \$1,500, which can be read as 1500 or as 1 and a decimal part/, /^raden «Ceiling» har tallet \$1,500, som kan leses som 1500 eller som 1 med desimaler/, 2],
+    ["a comma and a point for decimals", block([...row(2, "Ceiling | $40.5"), "Tax | 7,5 %"]), /^the row «Tax» has 7,5 % with a decimal comma, and the row «Ceiling» has \$40.5 with a decimal point: use one of them$/, /^raden «Tax» har 7,5 % med desimalkomma, og raden «Ceiling» har \$40.5 med desimalpunktum: bruk bare ett av dem$/, 5],
+    ["commas that give no number", block(row(2, "Ceiling | $1,23,456")), /^the row «Ceiling» has the number \$1,23,456, whose commas/, /^raden «Ceiling» har tallet \$1,23,456, der komma/, 2],
     ["two units in one sum", block(row(2, "Ceiling | 40 kr")), /«Postage» puts \$ and kr together/, /«Postage» legger sammen \$ og kr/, 4],
     ["a per cent added to money", block(row(4, "**Postage** | (the lower of By weight and Ceiling) + 7 %")), /«Postage» puts % and \$ together/, /«Postage» legger sammen % og \$/, 4],
     ["a column that is no row", block(RULE, EXAMPLES, "Example | Weight | Cost"), /a column «Cost» in its examples, which is no row/, /en kolonne «Cost» i eksemplene/],
@@ -470,6 +554,54 @@ describe("a rule that is not drawn", () => {
     expect(found.find((f) => en.test(f.en))!.row).toBe(at);
   });
 
+  // These are about no one row: a table's shape or its heading, or a row that is not there.
+  const NO_ROW = ["no table", "one table", "a rule cut in half by an empty line", "examples cut in half", "the examples first", "text between", "three columns in the rule", "two columns of examples", "31 rows", "13 examples", "no row in bold", "no range", "a column that is no row", "two columns for one row", "no column for the answer"];
+  test("every other fault has its row, and its sentence names it", () => {
+    expect(refused.filter(([, , , , at]) => at === undefined).map(([name]) => name)).toEqual(NO_ROW);
+    for (const [name, md, en, , at] of refused) {
+      if (at === undefined) continue;
+      const f = faults(md).find((x) => en.test(x.en))!;
+      const cell = readerCellText(f.table!.rows[at]![0]!);
+      expect({ name, says: f.en.includes(`«${cell.trim()}»`) || f.en.startsWith(`row ${at + 1} of the `) }).toEqual({ name, says: true });
+    }
+  });
+
+  test("a number that is written wrong is told where it stands: in the range, in a sum, in an example", () => {
+    const said = (md: string) => faults(md).map((f) => [f.row, f.table!.headers[0], f.en]);
+    const two = (n: string) => expect.stringContaining(`has the number ${n}, which can be read as`);
+    expect(said(block(row(0, "Weight | 0–1,500 kg")))).toEqual([[0, "Name", two("1,500 kg")]]);
+    expect(said(block(row(3, "By weight | Price per kg × Weight / 1.125")))).toEqual([[3, "Name", two("1.125")]]);
+    expect(said(block(RULE, [EXAMPLES[0]!, "A heavy box | 18 kg | $1,500"]))).toEqual([[1, "Example", expect.stringMatching(/^the example «A heavy box» has the number \$1,500/)]]);
+    expect(said(block(row(2, "Ceiling | $40.5"), [EXAMPLES[0]!, "A heavy box | 17,5 kg | $40.5"]))).toEqual([[1, "Example", "the example «A heavy box» has 17,5 kg with a decimal comma, and the row «Ceiling» has $40.5 with a decimal point: use one of them"]]);
+    // Both in one row; and a comma between thousands is no decimal comma, but it leaves only the point for decimals.
+    expect(said(block(row(3, "By weight | 2.5 × Weight + $7,5")))).toEqual([[3, "Name", "the row «By weight» has $7,5 with a decimal comma, and it has 2.5 with a decimal point: use one of them"]]);
+    expect(faults(block(row(3, "By weight | 2.5 × Weight + $7,5")))[0]!.no).toBe("raden «By weight» har $7,5 med desimalkomma, og har 2.5 med desimalpunktum: bruk bare ett av dem");
+    expect(said(block([...row(2, "Ceiling | $1,234,567"), "Tax | 7,5 %"]))).toEqual([[5, "Name", "the row «Tax» has 7,5 % with a decimal comma, and the row «Ceiling» has $1,234,567 with commas between the thousands: use the comma for one of them"]]);
+    expect(said(block([...row(2, "Ceiling | $1.234.567"), "Tax | 7.5 %"]))).toEqual([[5, "Name", "the row «Tax» has 7.5 % with a decimal point, and the row «Ceiling» has $1.234.567 with points between the thousands: use the point for one of them"]]);
+  });
+
+  test("a number that reads in two ways: every way out the reason gives is read as it says", () => {
+    const rule = (n: string) => block(["Loaves | 0–12", `Rate | ${n}`, "**Total** | Rate × Loaves"], ["None | 0 | 0"], "Example | Loaves | Total");
+    for (const [n, whole, spaced, decimal, values] of [
+      ["7,125 %", "7125 %", "7 125 %", "7,1250 %", [71.25, 0.07125]],
+      ["1.125", "1125", "1 125", "1.1250", [1125, 1.125]],
+      ["$1,500", "$1500", "$1 500", "$1,50", [1500, 1.5]],
+      ["−2.000 kr", "−2000 kr", "−2 000 kr", "−2.00 kr", [-2000, -2]],
+    ] as const) {
+      const f = faults(rule(n))[0]!;
+      expect(f.en).toEndWith(`: write ${whole} or ${spaced} for thousands, or ${decimal} for the decimal number`);
+      expect(f.no).toEndWith(`: skriv ${whole} eller ${spaced} for tusen, eller ${decimal} for desimaltallet`);
+      const values_ = [whole, spaced, decimal].map((cell) => {
+        const { number } = scanNumber(cell, 0)!;
+        const sign = decimalSign([number]);
+        if ("fault" in sign) return sign.fault.kind;
+        settleNumber(number, sign.sign);
+        return Number(number.value.toPrecision(12));
+      });
+      expect(values_).toEqual([values[0], values[0], values[1]]);
+    }
+  });
+
   test("the bounds are drawn at their edge", () => {
     const rows = [...RULE.slice(0, 4), ...Array.from({ length: 25 }, (_, i) => `Step ${i} up | ${i === 0 ? "By weight" : `Step ${i - 1} up`} + $0`), "**Postage** | the lower of Step 24 up and Ceiling"];
     expect(rows).toHaveLength(30);
@@ -480,7 +612,8 @@ describe("a rule that is not drawn", () => {
 
   test("a part that takes over again and again is no picture", () => {
     const found = faults(block(["Days | 0–100 days", "Weeks | Days / 7, rounded down", "**Pages** | the lower of Weeks × 7 and Days − 3"], ["Ten | 10 days | | 7 days", "Two weeks | 14 days | 2 days | 11 days"], "Example | Days | Weeks | Pages"));
-    expect(found.map((f) => f.en).join()).toMatch(/changes more than 12 times which part decides/);
+    expect(found.map((f) => [f.row, f.en])).toEqual([[2, "the row «Pages» changes more than 12 times which part decides, and that is no picture"]]);
+    expect(found[0]!.no).toStartWith("raden «Pages» skifter mer enn 12 ganger");
   });
 
   test("a page's worst rule within the bounds is worked out in a moment", () => {

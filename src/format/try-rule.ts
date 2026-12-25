@@ -6,22 +6,24 @@
  * (`lint-try-rule.ts`) both read a rule through it.
  *
  * A rule is only drawn when it gives every example, and when every number in
- * it matters to one: the number is moved by 2 %, and an example must notice.
+ * it matters to one: the number is moved by 2 %, or by one in its last digit
+ * if that is more, and the rule's answer to an example that uses it must move.
  */
 
 import { isBlankOrCommentBlock } from "./decision-views.ts";
 import type { Block, TableBlock } from "./markdown-ast.ts";
 import type { QuestionLanguage } from "./question-labels.ts";
 import { printedLength } from "./system-map-view.ts";
-import { decimalSign, isMoney, scanNumber, settleNumber, thousandsSign, type DecimalSign, type Unit, type WrittenNumber } from "./try-rule-number.ts";
+import { decimalSign, isMoney, scanNumber, settleNumber, thousandsSign, type DecimalSign, type SignFault, type Unit, type WrittenNumber } from "./try-rule-number.ts";
 import { formatNumber, type NumberFormat } from "./try-rule-paint.ts";
-import { numbersIn, parseSum, sumValue, SumFault, type Part, type Sum, type Words } from "./try-rule-sum.ts";
+import { alike, heldRounding, numbersIn, parseSum, sumValue, SumFault, type Part, type Sum, type Words } from "./try-rule-sum.ts";
 
 export const TRY_RULE_MAX = { rows: 30, examples: 12, stops: 401, letters: 200 };
 /** Past this a value is not drawn, and a whole number is no longer exact. */
 const VALUE_MAX = 1e12;
 const NUDGE = 0.02;
-/** Room between an example and the rule: half a cent, or half a hundredth of a per cent. */
+/** Room between an example and the rule: half a cent, or half a hundredth of a per cent.
+ *  A number that is moved has to move an answer by more than this, or than half its last decimal. */
 const ROOM = 0.005;
 const NOISE = 1e-9;
 
@@ -74,12 +76,12 @@ export interface TryRuleFault extends Words {
 }
 
 /** Every row's value, with `at` for the range and `own` numbers in place of the
- *  rule's. `divisors` gets, per row, what the row divides by. */
-export function rowValues(rule: Pick<TryRule, "rows" | "input">, at: number, own: TryRuleExample["own"], divisors?: number[][]): number[] {
+ *  rule's. `divisors` gets, per row, what the row divides by. `round` stands in for «rounded down». */
+export function rowValues(rule: Pick<TryRule, "rows" | "input">, at: number, own: TryRuleExample["own"], divisors?: number[][], round?: (x: number) => number): number[] {
   const values: number[] = [];
   rule.rows.forEach((r, i) => {
     const by: number[] | undefined = divisors ? [] : undefined;
-    values.push(i === rule.input ? at : r.sum ? sumValue(r.sum, values, by) : (own.find((o) => o.row === i)?.value ?? r.number!.value));
+    values.push(i === rule.input ? at : r.sum ? sumValue(r.sum, values, by, round) : (own.find((o) => o.row === i)?.value ?? r.number!.value));
     if (by) divisors!.push(by);
   });
   return values;
@@ -127,6 +129,13 @@ export function readTryRule(children: readonly Block[], text: (raw: string) => s
   if (faults.length) return { faults };
 
   const written: WrittenNumber[] = [];
+  /** Where each number stands: its table's own way to tell a fault, and its row. */
+  const places = new Map<WrittenNumber, Place>();
+  const wrote = (numbers: readonly WrittenNumber[], tell: Place["tell"], where: string[], row: number) => {
+    written.push(...numbers);
+    for (const n of numbers) places.set(n, { tell, row, en: `the ${where[0]} «${where[2]}»`, no: `${where[1]} «${where[2]}»` });
+  };
+  const wroteInRule = (row: number, ...numbers: WrittenNumber[]) => wrote(numbers, inRule, ["row", "raden", names[row]!], row);
   let range: { row: number; from: WrittenNumber; to: WrittenNumber } | null = null;
   const rows = names.map((name, i): TryRuleRow => {
     const cell = rules[i]!;
@@ -135,17 +144,17 @@ export function readTryRule(children: readonly Block[], text: (raw: string) => s
     if (ends) {
       if (range) inRule(i, `is a range, and so is «${names[range.row]}»: only one number can be dragged`, `er et område, og det er «${names[range.row]}» også: bare ett tall kan dras`);
       else range = { row: i, ...ends };
-      written.push(ends.from, ends.to);
+      wroteInRule(i, ends.from, ends.to);
       return row;
     }
     row.number = wholeNumber(cell);
     if (row.number) {
-      written.push(row.number);
+      wroteInRule(i, row.number);
       return row;
     }
     try {
       row.sum = parseSum(cell, names, i);
-      written.push(...numbersIn(row.sum));
+      wroteInRule(i, ...numbersIn(row.sum));
     } catch (e) {
       if (!(e instanceof SumFault)) throw e;
       inRule(i, e.words.en, e.words.no);
@@ -179,7 +188,7 @@ export function readTryRule(children: readonly Block[], text: (raw: string) => s
       }
       const n = wholeNumber(cell);
       if (!n) inExample(row, `has «${shorter(cell)}» for «${names[c]}», which is no number`, `har «${shorter(cell)}» for «${names[c]}», og det er ikke et tall`);
-      else written.push(n);
+      else wrote([n], inExample, ["example", "eksempelet", r[0]!], row);
       return n;
     });
   });
@@ -187,7 +196,11 @@ export function readTryRule(children: readonly Block[], text: (raw: string) => s
 
   // One decimal sign for the whole block.
   const signs = decimalSign(written);
-  if ("fault" in signs) return { faults: [signFault(signs.fault)] };
+  if ("fault" in signs) {
+    const { number, en, no } = signFault(signs.fault, places);
+    places.get(number)!.tell(places.get(number)!.row, en, no);
+    return { faults };
+  }
   for (const n of written) settleNumber(n, signs.sign);
 
   // Units: a number's own, a sum's worked out from its parts.
@@ -263,7 +276,7 @@ export function readTryRule(children: readonly Block[], text: (raw: string) => s
     }),
   );
   const near = (a: number, b: number, room: number) => Math.abs(a - b) <= room + NOISE;
-  const given = (e: number) => rowValues(rule, examples[e]!.at, examples[e]!.own);
+  const given = (e: number, round?: (x: number) => number) => rowValues(rule, examples[e]!.at, examples[e]!.own, undefined, round);
   const misses = (e: number) => {
     const got = given(e);
     return wants[e]!.filter((w) => !near(got[w.row]!, w.value, w.room)).map((w) => ({ ...w, got: got[w.row]! }));
@@ -284,22 +297,58 @@ export function readTryRule(children: readonly Block[], text: (raw: string) => s
     const got = given(e);
     return wants[e]!.map((w) => (near(got[w.row]!, w.value, w.tight) ? w.value : got[w.row]!));
   });
-  const noticed = (n: WrittenNumber): boolean => {
+  // The same answers with each rounding held where it is, so a move that it would hide shows.
+  const held = examples.map((_, e) => {
+    const { round, again } = heldRounding();
+    const values = () => {
+      again();
+      return given(e, round);
+    };
+    values();
+    return { values, before: values() };
+  });
+  const biggest = Math.max(1, ...wants.flat().map((w) => Math.abs(w.value)));
+  /** `unused`: moving it 2 % reaches no example's answer. `hidden` and `rounded`: it does, and no answer
+   *  shows it, not even a move of one in the last digit; `rounded` when a rounding on the way takes it. */
+  const tried = (n: WrittenNumber): "seen" | "unused" | "hidden" | "rounded" => {
     const value = n.value;
-    const step = value === 0 ? NUDGE * Math.max(1, ...wants.flat().map((w) => Math.abs(w.value))) : NUDGE * value;
-    const seen = [value + step, value - step].some((v) => {
-      n.value = v;
-      return examples.some((_, e) => {
-        const got = given(e);
-        return wants[e]!.some((w, k) => !near(got[w.row]!, before[e]![k]!, w.tight));
+    /** What `see` says of each example, with `n` moved `by` up or down. */
+    const moved = (by: number, see: (e: number) => boolean): boolean[] => {
+      const [up, down] = [value + by, value - by].map((v) => {
+        n.value = v;
+        return examples.map((_, e) => see(e));
       });
+      n.value = value;
+      return up!.map((u, e) => u || down![e]!);
+    };
+    const shows = (e: number) => {
+      const got = given(e);
+      return wants[e]!.some((w, k) => !near(got[w.row]!, before[e]![k]!, w.tight));
+    };
+    const little = NUDGE * (value === 0 ? biggest : Math.abs(value));
+    if (moved(little, shows).includes(true)) return "seen";
+    const uses = moved(little, (e) => {
+      const got = held[e]!.values();
+      return wants[e]!.some((w) => !alike(got[w.row]!, held[e]!.before[w.row]!));
     });
-    n.value = value;
-    return seen;
+    if (!uses.includes(true)) return "unused";
+    // Only in an example that uses the number: a step this long can reach a ceiling that the rule's own never does.
+    const digit = 1 / 10 ** decimalsOf(n) / (n.unit?.text === "%" ? 100 : 1);
+    if (digit > little && moved(digit, (e) => uses[e]! && shows(e)).includes(true)) return "seen";
+    const rounded = moved(little, (e) => {
+      const [got, kept] = [given(e), held[e]!.values()];
+      return uses[e]! && wants[e]!.some((w) => !alike(got[w.row]!, kept[w.row]!));
+    });
+    return rounded.includes(true) ? "rounded" : "hidden";
   };
   rows.forEach((r, row) => {
     for (const n of r.number ? [r.number] : r.sum ? numbersIn(r.sum) : []) {
-      if (!noticed(n)) inRule(row, `has the number ${n.text}, and no example tries it: write one where it changes the answer`, `har tallet ${n.text}, og ingen av eksemplene prøver det: skriv et der tallet endrer svaret`);
+      const how = tried(n);
+      if (how === "unused") inRule(row, `has the number ${n.text}, and no example tries it: write one where it changes the answer`, `har tallet ${n.text}, og ingen av eksemplene prøver det: skriv et der tallet endrer svaret`);
+      else if (how !== "seen") {
+        const [en, no] = how === "rounded" ? ["close to where the rounding changes", "like ved der avrundingen skifter"] : ["with a larger answer, or with more decimals", "med et større svar, eller med flere desimaler"];
+        inRule(row, `has the number ${n.text}, and no example can tell it from a number close to it: write one ${en}`, `har tallet ${n.text}, og ingen av eksemplene kan skille det fra et tall like ved: skriv et ${no}`);
+      }
     }
   });
   return faults.length ? { faults } : rule;
@@ -334,16 +383,41 @@ function readRange(cell: string): { from: WrittenNumber; to: WrittenNumber } | n
   return { from: first.number, to };
 }
 
-function signFault(f: Exclude<ReturnType<typeof decimalSign>, { sign: unknown }>["fault"]): Words {
-  const n = f.number.text;
-  if (f.kind === "both") return { en: `has a decimal comma and a decimal point, in ${n} and ${f.other.text}: use one of them`, no: `har både desimalkomma og desimalpunktum, i ${n} og ${f.other.text}: bruk bare ett av dem` };
-  if (f.kind === "broken") return { en: `has the number ${n}, whose commas and points give no number`, no: `har tallet ${n}, der komma og punktum ikke gir noe tall` };
-  const [a, b] = [f.number.digits.join(""), f.number.digits[0]!];
+/** Where a number stands, as a fault's sentence names it. */
+type Place = Words & { row: number; tell: (row: number, en: string, no: string) => void };
+
+/** What is wrong with how a number is written, and the number whose row it is told on. */
+function signFault(f: SignFault, places: ReadonlyMap<WrittenNumber, Place>): Words & { number: WrittenNumber } {
+  if (f.kind === "both") {
+    // `1,234,567` has no decimal sign, and still leaves only the point for one.
+    const mark = (n: WrittenNumber, decimal: DecimalSign): Mark => ({ n, comma: n.seps.at(-1) === ",", parts: n.seps.at(-1) !== decimal });
+    const [a, b] = [mark(f.other, f.sign === "," ? "." : ","), mark(f.number, f.sign)];
+    const en = ({ comma, parts }: Mark) => (parts ? `${comma ? "commas" : "points"} between the thousands` : `a decimal ${comma ? "comma" : "point"}`);
+    const no = ({ comma, parts }: Mark) => (parts ? `${comma ? "komma" : "punktum"} mellom tusenene` : comma ? "desimalkomma" : "desimalpunktum");
+    const [here, there] = [places.get(f.other)!, places.get(f.number)!];
+    const same = here.en === there.en;
+    const one = a.parts !== b.parts;
+    return {
+      number: f.other,
+      en: `has ${a.n.text} with ${en(a)}, and ${same ? "it" : there.en} has ${b.n.text} with ${en(b)}: use ${one ? `the ${a.comma ? "comma" : "point"} for one of them` : "one of them"}`,
+      no: `har ${a.n.text} med ${no(a)}, og ${same ? "" : `${there.no} `}har ${b.n.text} med ${no(b)}: bruk ${one ? `${a.comma ? "komma" : "punktum"} til bare ett av dem` : "bare ett av dem"}`,
+    };
+  }
+  const { number } = f;
+  const n = number.text;
+  if (f.kind === "broken") return { number, en: `has the number ${n}, whose commas and points give no number`, no: `har tallet ${n}, der komma og punktum ikke gir noe tall` };
+  // The way out as a decimal number is one 0 more or less, which changes no value: only three digits read in two ways.
+  const [whole, part, sep] = [number.digits[0]!, number.digits[1]!, number.seps[0]!];
+  const as = (written: string) => n.replace(`${whole}${sep}${part}`, () => written);
+  const [plain, spaced, decimal] = [as(whole + part), as(`${whole} ${part}`), as(whole + sep + (part.endsWith("0") ? part.slice(0, -1) : `${part}0`))];
   return {
-    en: `has the number ${n}, which can be read as ${a} or as ${b} and a decimal part: write ${a}, or ${b} ${f.number.digits[1]} for thousands`,
-    no: `har tallet ${n}, som kan leses som ${a} eller som ${b} med desimaler: skriv ${a}, eller ${b} ${f.number.digits[1]} for tusen`,
+    number,
+    en: `has the number ${n}, which can be read as ${whole}${part} or as ${whole} and a decimal part: write ${plain} or ${spaced} for thousands, or ${decimal} for the decimal number`,
+    no: `har tallet ${n}, som kan leses som ${whole}${part} eller som ${whole} med desimaler: skriv ${plain} eller ${spaced} for tusen, eller ${decimal} for desimaltallet`,
   };
 }
+/** A number's commas or points, and whether they stand between thousands. */
+type Mark = { n: WrittenNumber; comma: boolean; parts: boolean };
 
 /** The two tables, or what is wrong with them as tables. */
 function tablesOf(children: readonly Block[], print: (raw: string) => string): Placed | { faults: TryRuleFault[] } {

@@ -72,7 +72,8 @@ export function workOutRule(children: readonly Block[], text: (raw: string) => s
   const rule = readTryRule(children, text, language);
   if ("faults" in rule) return rule;
   const stops = sliderStops(rule);
-  const sum = rule.rows[rule.answer]!.sum!;
+  const { name, sum: answer } = rule.rows[rule.answer]!;
+  const sum = answer!;
   const choice = choiceIn(sum.part);
   const parts = choice ? choices(choice) : [sum.part];
 
@@ -105,7 +106,7 @@ export function workOutRule(children: readonly Block[], text: (raw: string) => s
     const at = (x: number) => deciding(x, byRounding);
     const found = stops.map(at);
     const fields = fieldsOf(stops, found, at);
-    if (!fields) return { faults: [{ en: `changes more than ${FIELDS_MAX} times which part decides, and that is no picture`, no: `skifter mer enn ${FIELDS_MAX} ganger hvilken del som bestemmer, og det blir ingen tegning`, table: rule.tables[0] }] };
+    if (!fields) return { faults: [{ en: `the row «${name}» changes more than ${FIELDS_MAX} times which part decides, and that is no picture`, no: `raden «${name}» skifter mer enn ${FIELDS_MAX} ganger hvilken del som bestemmer, og det blir ingen tegning`, table: rule.tables[0], row: rule.answer }] };
     sets.push({
       own,
       stops: found.map(({ rows, gives }) => ({ rows, answer: rows[rule.answer]!, parts: gives })),

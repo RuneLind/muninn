@@ -116,9 +116,9 @@ function says(n: WrittenNumber): DecimalSign | "none" | "either" | "broken" {
   return marks.slice(0, -1).every((x) => x !== last) && grouped(n.digits.slice(0, -1)) ? (last as DecimalSign) : "broken";
 }
 
-export type SignFault = { kind: "broken" | "either"; number: WrittenNumber } | { kind: "both"; number: WrittenNumber; other: WrittenNumber };
+export type SignFault = { kind: "broken" | "either"; number: WrittenNumber } | { kind: "both"; number: WrittenNumber; other: WrittenNumber; sign: DecimalSign };
 
-/** The decimal sign of the numbers of one block, null when none has decimals. */
+/** The decimal sign of the numbers of one block, null when none has decimals. In a fault `sign` is `number`'s. */
 export function decimalSign(numbers: readonly WrittenNumber[]): { sign: DecimalSign | null } | { fault: SignFault } {
   let proof: WrittenNumber | null = null;
   let unsure: WrittenNumber | null = null;
@@ -127,7 +127,7 @@ export function decimalSign(numbers: readonly WrittenNumber[]): { sign: DecimalS
     if (s === "broken") return { fault: { kind: "broken", number } };
     if (s === "either") unsure ??= number;
     else if (s !== "none") {
-      if (proof && says(proof) !== s) return { fault: { kind: "both", number: proof, other: number } };
+      if (proof && says(proof) !== s) return { fault: { kind: "both", number: proof, other: number, sign: other(s) } };
       proof ??= number;
     }
   }
