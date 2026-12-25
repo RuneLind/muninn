@@ -1525,8 +1525,9 @@ function itemHtml(text: string): string {
 }
 
 /** What can stand between a «more than» sign and its number: spaces, bold signs,
- *  a sign, a currency, a word for «about». Lower case: `- > About 30 …` is a quote. */
-const MORE_THAN_RE = /^(?:\s|≈|[*_~−-](?!\s)|\\?\$|[€£]|(?:ca\.?|circa|cirka|omtrent|about|approx\.?|kr\.?|NOK|USD|EUR|GBP))*\d/;
+ *  a sign, a currency, a word for «about». Lower case: `- > About 30 …` is a quote, and so are
+ *  `- > - 5 …` and `- > * 5 …`, a bullet. */
+const MORE_THAN_RE = /^(?!\s*\*\s)(?:[\s≈*_~−]|-(?!\s)|\\?\$|[€£]|(?:ca\.?|circa|cirka|omtrent|about|approx\.?|kr\.?|NOK|USD|EUR|GBP))*\d/;
 
 /** A list item's text with its `> ` lines as quotes, by the page's own quote
  *  rule. `own` is false for a further paragraph, which has no marker line: on

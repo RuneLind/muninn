@@ -1,6 +1,6 @@
 # Web Format — Markdown → HTML + Fact-Check Annotation Layer
 
-`src/web/web-format.ts` converts AI markdown to HTML for web chat. Server and browser run the same function: `src/chat/views/components/web-format-browser.ts` imports it and `web-format-client.ts` bundles that, so there is no copy to keep in sync. The fact-check annotation pair's code spans `src/web/`, `src/format/`, `src/wiki/` and `src/dashboard/`; the notes below are its one authority page.
+`src/web/web-format.ts` converts AI markdown to HTML for web chat. Server and browser run the same function: `src/chat/views/components/web-format-browser.ts` imports it and `web-format-client.ts` bundles that, so there is no copy to keep in sync. A bot's answer in the web chat goes through `formatAnswerHtml` (`answer-html.ts`), which writes the model's formula code as plain text (`plain-sums.ts`) and then calls `formatWebHtml` with `tightHeadings`. The fact-check annotation pair's code spans `src/web/`, `src/format/`, `src/wiki/` and `src/dashboard/`; the notes below are its one authority page.
 
 ## Detail: `src/web/reference/notes.md`
 
@@ -19,11 +19,12 @@ t=$(mktemp); sed -n '<N>p' src/web/reference/notes.md | fold -s -w 2000 > "$t"; 
 
 ## Rules
 
+- Every place that shows a bot's answer in the web chat calls `formatAnswerHtml`, so the answer looks the same live and reloaded, and while it is written but for code that is not closed yet (`src/chat/answer-text-parity-db.test.ts`). Text that is not the bot's own calls `formatWebHtml`: there a `$` is a price. The wiki's Discuss panel calls `formatWebHtml` for its answers too, so formula code stays as written there.
 - Read the fact-check sections of the notes (Fact-check annotation pair, Write side, Reader interaction layer) before touching any fact-check rendering, the `markdown-ast.ts` strip/count helpers, or `wiki-factcheck-reader.ts`.
 - Add a new `tok-*` class to the exported `HIGHLIGHT_TOKEN_CLASSES`, never to the CSS alone.
 - Every selector in `COMPONENT_FENCE_CHROME` must also be in `COMPONENT_CLASS_ALLOW` (`src/chat/views/components/component-class-allow.ts`), or the skip is inert in chat and the block gets a doubled bar there.
 - Build a fence's header bar and Copy button in the client enhancer `enhanceCodeBlocks`, never in `web-format.ts`.
-- A new render site that inserts finished `formatWebHtml` or `renderWikiHtml` output calls `enhanceCodeTabs(root); enhanceCodeBlocks(root);` itself: both are client enhancers and nothing walks the document for them. A streaming delta loop deliberately does not: it sets `innerHTML` on each delta, and the finished render enhances once (`promoteStreamingBubble` in `streaming-ui.ts`). Existing finished sites without the pair: `/jira`, the gardener preview, the What's-new card, the `/summaries` fact-check answer.
+- A new render site that inserts finished `formatWebHtml`, `formatAnswerHtml` or `renderWikiHtml` output calls `enhanceCodeTabs(root); enhanceCodeBlocks(root);` itself: both are client enhancers and nothing walks the document for them. A streaming delta loop deliberately does not: it sets `innerHTML` on each delta, and the finished render enhances once (`promoteStreamingBubble` in `streaming-ui.ts`). Existing finished sites without the pair: `/jira`, the gardener preview, the What's-new card, the `/summaries` fact-check answer.
 - A clone of an enhanced fence goes through `unwrapCodeBlockChrome` and is then re-enhanced: unwrap, then wrap. Stripping the marker alone makes `enhanceCodeBlocks` wrap the `pre` in a second `div.fence`: two bars, two Copy buttons, the outer inert.
 - Decide whether a parked sentinel sits in code on the RENDERED HTML (`renderedCodeRegions`, `src/format/rendered-code.ts`), never by scanning the markdown for fences: a scanner cannot see the string the renderer parses, because parking rewrites the body in between.
 - The renderer takes page files from the `files` lookup, never from IO.
@@ -45,6 +46,7 @@ Rules and traps about one function stay in their section of the notes; ` [trap]`
 ` [trap]` marks a section that records a failure or hazard; an unmarked section can still hold a rule, so search before you edit.
 
 - What counts as a fenced code block [trap]
+- A bot's answer — `answer-html.ts`, `plain-sums.ts`, `tightHeadings` [trap]
 - Lists and nested lists [trap]
 - Syntax highlighting in fenced code blocks [trap]
 - Wikilinks and `[n]` citations are parked BEFORE rendering — and restored SCOPED [trap]

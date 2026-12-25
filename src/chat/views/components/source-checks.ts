@@ -59,8 +59,8 @@ export function sourceChecksScript(): string {
   }
 
   /** The HTML of an answer as it is written, with the same room as the finished one. */
-  function writtenAnswerHtml(raw) {
-    return formatAnswerHtml(raw, { sourceSlots: botChecksAnswers() && !isWikiThread(activeThreadId) });
+  function writtenAnswerHtml(raw, writing) {
+    return formatAnswerHtml(raw, { writing: writing, sourceSlots: botChecksAnswers() && !isWikiThread(activeThreadId) });
   }
 
   // \`sentSeq\` is liveSeq from when the read was sent, and absent for a live event.

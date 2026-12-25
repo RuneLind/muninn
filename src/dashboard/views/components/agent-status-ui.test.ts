@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { renderChatPage } from "../../../chat/views/page.ts";
+import { renderAgentsPage } from "../agents-page.ts";
 import { renderDashboardPage } from "../page.ts";
 
 const before = process.env.MUNINN_PROFILE;
@@ -23,4 +24,11 @@ test.each([
   const el = { classList: { add() {}, remove() {} }, set textContent(t: string) { if (t) texts.push(t); } };
   run({ getElementById: () => el })({ phase: "sending_web" });
   expect(texts).toEqual([label]);
+});
+
+test("an answer in the web chat has a label on /agents, the one of the other services", async () => {
+  const html = await renderAgentsPage();
+  const map = /var phaseLabels = (\{[\s\S]*?\n    \});/.exec(html)![1]!;
+  const labels = new Function(`return ${map}`)() as Record<string, string>;
+  expect([labels.sending_web, labels.sending_slack, labels.sending_telegram]).toEqual(["Sending", "Sending", "Sending"]);
 });

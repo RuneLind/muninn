@@ -9,6 +9,8 @@ import { formatWebHtml } from "./web-format.ts";
 export const SOURCE_SLOT_HTML = '<span class="src-slot"></span>';
 
 export interface AnswerHtmlOptions {
+  /** Only for the bubble that fills while the bot writes: a formula in code that is not closed yet stays as written. */
+  writing?: boolean;
   /** Put a {@link SOURCE_SLOT_HTML} after each claim. Only for an answer that is checked. */
   sourceSlots?: boolean;
 }
@@ -19,9 +21,9 @@ export interface AnswerHtmlOptions {
  * bot writes all call this, so an answer never changes its look on the way.
  * Only the bot's own text belongs here: on a wiki page a `$` is a price.
  */
-export function formatAnswerHtml(text: string, opts?: AnswerHtmlOptions): string {
-  const markdown = plainSums(text);
-  if (!opts?.sourceSlots) return formatWebHtml(markdown, { tightHeadings: true });
+export function formatAnswerHtml(text: string, opts: AnswerHtmlOptions = {}): string {
+  const markdown = plainSums(text, opts);
+  if (!opts.sourceSlots) return formatWebHtml(markdown, { tightHeadings: true });
   return withSourceSlots(markdown);
 }
 
