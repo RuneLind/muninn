@@ -36,7 +36,7 @@ interface Chat {
 function run(n: number, tools: number, more: object = {}): object {
   const startedAt = T0 + n * 60_000;
   return {
-    requestId: `req_${n}`, botName: BOT, username: "alice", userId: USER.userId, kind: "chat",
+    requestId: `req_${n}`, botName: BOT, username: "a.colleague.with.a.name.that.is.longer.than.a.phone.is.wide.at.this.size", userId: USER.userId, kind: "chat",
     phase: "calling_claude", connectorLabel: "Claude Code", model: "canary-model-9", startedAt,
     tools: Array.from({ length: tools }, (_, i) => ({ name: `tool_${i}`, displayName: `Tool ${i}`, startedAt: startedAt + i * 100, endedAt: startedAt + i * 100 + 90, durationMs: 90, input: "words" })),
     ...more,
@@ -112,14 +112,14 @@ const stripHeight = (page: Page) => strip(page).evaluate((el) => el.getBoundingC
 /** Two painted frames, and what a transition of the old kind would still have to move. */
 const settle = (page: Page) => page.waitForTimeout(450);
 
-/** Notes the answer's place in every painted frame from the first one it is in. */
+/** Notes the answer's place in the list in every painted frame from the first one it is in. */
 async function watchAnswer(page: Page, text: string): Promise<() => Promise<number>> {
   await page.evaluate((t) => {
     const seen: number[] = [];
     Object.assign(window, { __seen: seen });
     const look = () => {
       const el = Array.from(document.querySelectorAll("#chatMessages .msg-bot, #chatMessages .msg-streaming")).find((m) => m.textContent!.includes(t));
-      if (el) seen.push(el.querySelector(".msg-body")?.getBoundingClientRect().top ?? el.getBoundingClientRect().top);
+      if (el) seen.push((el.querySelector(".msg-body") ?? el).getBoundingClientRect().top - document.getElementById("chatMessages")!.getBoundingClientRect().top);
       requestAnimationFrame(look);
     };
     requestAnimationFrame(look);
@@ -232,8 +232,12 @@ for (const [size, use] of Object.entries({
     expect(await inStrip('[data-rp-tool="0"]')).toBe(true);
     await chat.steps(run(1, 16));
     expect(await inStrip('[data-rp-tool="0"]')).toBe(true);
-    expect(await strip(page).evaluate((el) => getComputedStyle(el).overflowY)).toBe("auto");
-    expect(await strip(page).evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    // It scrolls up and down only, and its head is one line, on a phone too.
+    expect(await strip(page).evaluate((el) => [getComputedStyle(el).overflowX, getComputedStyle(el).overflowY])).toEqual(["hidden", "auto"]);
+    expect(await page.locator(".rp-header").evaluate((el) => el.getBoundingClientRect().height)).toBeLessThan(40);
+    expect(await strip(page).evaluate((el) => el.querySelector(".rp-dismiss")!.getBoundingClientRect().right <= el.getBoundingClientRect().right - 15)).toBe(true);
+    // Long names give way to the count of tools and the seconds.
+    expect(await page.evaluate(() => document.getElementById("rpToolCount")!.getBoundingClientRect().right <= document.getElementById("rpElapsed")!.getBoundingClientRect().left)).toBe(true);
   });
 
   const usual = async (c: Chat) => { c.answer("q1", T0 + 80_000); };
@@ -336,6 +340,15 @@ test("a gap in the middle of a turn, with a message of no turn in it, leaves the
   await expect(page.locator(".msg-bot", { hasText: "A reminder." })).toBeVisible({ timeout: 15_000 });
   await expect(strip(page)).toBeVisible();
   await chat.steps(run(1, 2));
+  await expect(strip(page)).toBeVisible();
+});
+
+test("a gap in a thread where nothing runs leaves the strip of a run elsewhere", async ({ page }) => {
+  const chat = await openChat(page, history(2));
+  await chat.steps(run(1, 1));
+  chat.rows.push(row("late", "bot", "A late one.", T0));
+  await chat.cut();
+  await expect(page.locator(".msg-bot", { hasText: "A late one." })).toBeVisible({ timeout: 15_000 });
   await expect(strip(page)).toBeVisible();
 });
 

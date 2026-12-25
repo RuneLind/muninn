@@ -234,9 +234,9 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       background: var(--bg-panel);
     }
     /* One line at every width: the phase and the seconds change without a frame to measure on. */
-    .sim-chat .rp-header-left { min-width: 0; overflow: hidden; }
+    .sim-chat .rp-header-left { min-width: 0; }
     .sim-chat .rp-header span { white-space: nowrap; }
-    .sim-chat .rp-phase { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    .sim-chat :is(.rp-phase, .rp-user) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
     .chat-header {
       padding: 10px 16px;
       border-bottom: 1px solid var(--border-primary);
