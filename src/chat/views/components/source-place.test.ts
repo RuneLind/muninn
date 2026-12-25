@@ -226,7 +226,8 @@ describe("the page has changed", () => {
     ["an equal one after it", ONE, `${ONE}It is free.\n`, "none"],
     ["the words inside a longer sentence too", ONE.replace(S, "@it is free."), `${ONE.replace(S, "@it is free.")}For us, it is free.\n`, "none"],
     ["the words with a sign more too", ONE, `${ONE}It ~is free.\n`, "none"],
-    ["it is a task", ONE.replace(S, "- [ ] @It is free."), ONE.replace(S, "- [x] @It is free."), "its own"],
+    ["it is a task", ONE.replace(S, "- [ ] @It is free."), ONE.replace(S, "- [ ] @It is free.").replace("40 kr", "50 kr"), "its own"],
+    ["it is a task that is done now", ONE.replace(S, "- [ ] @It is free."), ONE.replace(S, "- [x] @It is free."), "none"],
     ["the words over a line's end too", ONE, `${ONE}It is\nfree.\n`, "none"],
   ])("the words stood in one place, %s", (_what, was, now, wanted) => {
     expect(markOn(was, now)).toBe(wanted);

@@ -131,6 +131,7 @@ describe("the live chain", () => {
       "src/dashboard/views/wiki-boot/wiki-explained-others.test.ts",
       "src/dashboard/views/wiki-boot/wiki-gardener-browser.test.ts",
       "src/dashboard/views/wiki-boot/wiki-inbox-note-boot.test.ts",
+      "src/dashboard/views/wiki-boot/wiki-inbox-picture-boot.test.ts",
       "src/dashboard/views/wiki-boot/wiki-key-trace-poll.test.ts",
       "src/dashboard/views/wiki-boot/wiki-lost-reply-boot.test.ts",
       "src/dashboard/views/wiki-boot/wiki-page-marks.test.ts",
@@ -140,6 +141,7 @@ describe("the live chain", () => {
       "src/dashboard/views/wiki-boot/wiki-shell-boot.test.ts",
       "src/dashboard/views/wiki-boot/wiki-sources-boot-line-read.test.ts",
       "src/dashboard/views/wiki-boot/wiki-sources-refresh-boot.test.ts",
+      "src/dashboard/views/wiki-boot/wiki-start-box.test.ts",
     ];
     const t = readTree();
     expect(t.ownProcessFiles).toBeDefined();

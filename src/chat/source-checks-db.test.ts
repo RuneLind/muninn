@@ -1,118 +1,38 @@
 /**
  * The check of a chat answer against the wiki, from the turn to the marks on
- * the page: the real pipeline, tool server, check, routes, page and database.
- * Only the model service is a stand-in.
+ * the page (`src/test/checked-chat.ts`), and whose text it is given.
  *
  * Its own process: it mocks the embedding module.
  */
-import { afterAll, afterEach, beforeAll, beforeEach, expect, mock, spyOn, test } from "bun:test";
-import { rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { Hono } from "hono";
-import { extractionTrackerStats, runTrackedExtraction, waitForPendingExtractions } from "../ai/extraction-tracker.ts";
-import { disconnectAll } from "../ai/mcp-tool-caller.ts";
+import { expect, test, mock } from "bun:test";
 import type { Identity } from "../auth/introspect.ts";
 import { __setAuthPolicyForTest } from "../auth/policy.ts";
-import type { SourceCheckUpdate } from "../core/source-check.ts";
+import { processMessage, type ProcessMessageParams } from "../core/message-processor.ts";
+import type { SourceCheckHook } from "../core/source-check.ts";
 import * as checksDb from "../db/answer-source-checks.ts";
 import { cleanupOldMessages } from "../db/chat-text-retention.ts";
 import { getDb } from "../db/client.ts";
 import { createConnector } from "../db/connectors.ts";
 import { createThread, updateThreadConnector } from "../db/threads.ts";
 import { ensureUser } from "../db/users.ts";
-import { ANSWERS } from "../test/bot-answers.ts";
-import { BOT, bot, conversation, cutOff, openPage, openThread, plainThread, setupChatPage, sleep, until, USER, type Page } from "../test/chat-page.ts";
-import { startSourceModel, type ModelRequest, type SourceModel } from "../test/fake-source-model.ts";
-import { LIBRARY, LIBRARY_TOOL, LOANS, LOANS_MARKS, ROOMS, ROOMS_MARKS, writeLibrary } from "../test/library-wiki.ts";
-import { testTempDirSync } from "../test/temp-dir.ts";
+import { BOT, bot, conversation, openThread, plainThread, until, USER } from "../test/chat-page.ts";
+import { answerRows, ask, chatApp, checks, checksOver, config, ended, events, hold, LOANS_SIGNS, model, notes, noteText, read, rows, SETTING, setupCheckedChat, shows, signs, states, type ReadRow } from "../test/checked-chat.ts";
+import { startSourceModel } from "../test/fake-source-model.ts";
+import { LIBRARY, LOANS, LOANS_MARKS, pageLink, ROOMS, ROOMS_MARKS } from "../test/library-wiki.ts";
 import { formatAnswerHtml, SOURCE_SLOT_HTML } from "../web/answer-html.ts";
-import { __setModelWikiRootsForTest, __setReadonlyWikiRootsForTest } from "../wiki/readonly.ts";
-import { __resetWikiRegistryForTest, __setWikiRegistryForTest } from "../wiki/registry-memo.ts";
-import { __resetWikiCacheForTest } from "../wiki/store.ts";
-import { ChatState, chatState, type ChatEvent } from "./state.ts";
+import { ChatState, chatState } from "./state.ts";
 import { chatWebSocket, wsDataFor } from "./ws.ts";
 
 mock.module("../ai/embeddings.ts", () => ({ generateEmbedding: async () => null, warmupEmbeddings: async () => {}, loadEmbeddingModel: async () => {} }));
 
-const SETTING = { tools: [LIBRARY_TOOL] };
-let model: SourceModel;
-let root = "";
-/** Everything the chat state sends, in order. */
-let events: ChatEvent[] = [];
-let unsubscribe = () => {};
+setupCheckedChat();
 
-setupChatPage(async () => {
-  root = testTempDirSync(path.join(tmpdir(), "muninn-source-checks-"));
-  const { wiki, botDir } = writeLibrary(root, BOT);
-  __setWikiRegistryForTest([{ name: LIBRARY, root: wiki, source: "extra" }]);
-  // As on the pod: read-only, and open to the bot's own model only.
-  __setReadonlyWikiRootsForTest([wiki]);
-  __setModelWikiRootsForTest([wiki]);
-  model = await startSourceModel();
-  return { dir: botDir, baseUrl: model.baseUrl, model: "own-model", toolsDisabled: false, answerSources: SETTING };
-});
-beforeAll(() => void (unsubscribe = chatState.subscribe((e) => void events.push(e))));
-beforeEach(() => {
-  Object.assign(model, { requests: [], rules: [LOANS, ROOMS], gate: null, fail: null });
-  bot.answerSources = SETTING;
-  events = [];
-});
-/** Ends what `hold` holds. */
-let letGo = () => {};
-// A check of one test must not write into the tables of the next.
-afterEach(() => {
-  letGo();
-  return waitForPendingExtractions(10_000);
-});
-afterAll(async () => {
-  unsubscribe();
-  await disconnectAll();
-  model.stop();
-  __setReadonlyWikiRootsForTest();
-  __setModelWikiRootsForTest();
-  __resetWikiRegistryForTest();
-  __resetWikiCacheForTest();
-  rmSync(root, { recursive: true, force: true });
-});
-
-const app = async (identity?: Identity) => {
-  const { createChatRoutes } = await import("./routes.ts");
-  const a = new Hono();
-  if (identity) a.use("*", async (c, next) => {
-    c.set("identity", identity);
-    c.set("role", "user");
-    await next();
-  });
-  return a.route("/chat", createChatRoutes([bot], { profile: "default", claudeModel: "m", claudeTimeoutMs: 20_000 } as never, {}));
-};
-async function ask(text: string, threadId: string, extra: object = {}): Promise<void> {
-  const conv = await chatState.findOrCreateBotConversation({ botName: BOT, userId: USER, username: "Kari" });
-  const res = await (await app()).request(`/chat/conversations/${conv.id}/messages`, {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, threadId, skipExtractions: true, ...extra }),
-  });
-  expect(res.status).toBe(202);
+/** The check's own span in the trace, once it has ended. */
+async function checkSpan(): Promise<{ trace_id: string; status: string }> {
+  const span = async () => (await getDb()`SELECT trace_id, status FROM traces WHERE name = 'source_check' AND duration_ms IS NOT NULL`)[0];
+  await until("the check's span has ended", async () => !!(await span()));
+  return { ...(await span()) } as Awaited<ReturnType<typeof checkSpan>>;
 }
-const checks = () => events.filter((e): e is ChatEvent & { type: "source_check" } => e.type === "source_check");
-const states = () => checks().map((e) => e.state);
-const ended = (n = 1) => until(`${n} checks ended`, () => states().filter((s) => s !== "running").length >= n);
-const rows = () => getDb()`SELECT * FROM answer_source_checks ORDER BY created_at`;
-const answerRows = (threadId: string) => getDb()`SELECT id, content FROM messages WHERE thread_id = ${threadId} AND role = 'assistant' ORDER BY created_at`;
-interface ReadRow { id: string; text: string; sender: string; failure?: boolean; sourceCheck?: Omit<SourceCheckUpdate, "messageId" | "state"> & { state: string; elapsedMs?: number } }
-const read = async (threadId: string, query = ""): Promise<ReadRow[]> =>
-  ((await (await (await app()).request(`/chat/conversations/${await conversation()}/messages?thread=${threadId}${query}`)).json()) as { messages: ReadRow[] }).messages;
-
-/** Holds the requests of these kinds until the returned function is called. */
-function hold(...kinds: ModelRequest["kind"][]): () => void {
-  const { promise, resolve } = Promise.withResolvers<void>();
-  model.gate = (r) => (kinds.includes(r.kind) ? promise : undefined);
-  return (letGo = resolve);
-}
-
-const LOANS_SIGNS = ["", "1", "1", "2", "!", "?", "3"];
-const signs = (page: Page) => page.all("#chatMessages .src-slot").map((s) => s.dataset.sign ?? "");
-const notes = (page: Page) => page.all("#chatMessages .msg-source-note").map((n) => n.dataset.state);
-const shows = (page: Page, ...want: string[]) => until(`the note says ${want}`, () => notes(page).join() === want.join());
 
 test("an answer comes first, and then its marks: the events, the row, the page and the spoken words", async () => {
   const thread = await plainThread();
@@ -121,6 +41,8 @@ test("an answer comes first, and then its marks: the events, the row, the page a
   const release = hold("places", "words");
   page.send(LOANS.question);
   await shows(page, "running");
+  // What is new on a line with this role is read out to somebody who cannot see it.
+  expect(page.$(".msg-source-note")!.getAttribute("role")).toBe("status");
   // The turn is over and the answer readable while the check still waits for the model.
   expect(page.$("#chatStatus")!.textContent).toBe("");
   expect(signs(page)).toEqual(LOANS_SIGNS.map(() => ""));
@@ -149,6 +71,7 @@ test("an answer comes first, and then its marks: the events, the row, the page a
   expect(row!.claims).toHaveLength(7);
   expect(row!.claims[3]).toMatchObject({ mark: "half", place: { wiki: LIBRARY, relPath: "concepts/Loans.md", heading: "Loans", missing: ["ask for more time"] } });
   expect(checks().at(-1)).toMatchObject({ messageId: message!.id, threadId: thread.id, state: "done", marks: LOANS_MARKS });
+  expect(await checkSpan()).toEqual({ trace_id: message!.trace_id, status: "ok" });
   // One read afterwards gives the same.
   expect((await read(thread.id)).at(-1)!.sourceCheck).toMatchObject({ state: "done", marks: LOANS_MARKS, claims: checks().at(-1)!.claims });
   // A card's place and words, as the page gets them.
@@ -205,31 +128,54 @@ test("two answers at once: each gets its own marks, and each row its own questio
   expect(asked.toSorted()).toEqual([false, true]);
 });
 
-test("the earlier question is never taken from another thread", async () => {
-  await ask(LOANS.question, (await plainThread("one")).id);
+test("the earlier question is a person's last one in the same thread, not the answer to it and never one from another thread", async () => {
+  const one = await plainThread("one");
+  await ask(LOANS.question, one.id);
   await ended();
   await ask(ROOMS.question, (await plainThread("two")).id);
   await ended(2);
   expect((await rows()).map((r) => [r.earlier_id, r.had_earlier])).toEqual([[null, false], [null, false]]);
+  await ask(ROOMS.question, one.id);
+  await ended(3);
+  await ask(LOANS.question, one.id);
+  await ended(4);
+  const asked = await getDb()`SELECT id FROM messages WHERE role = 'user' AND thread_id = ${one.id} ORDER BY created_at`;
+  expect((await rows()).slice(2).map((r) => [r.earlier_id, r.had_earlier])).toEqual([[asked[0]!.id, true], [asked[1]!.id, true]]);
 });
 
-test("a full queue: stored and shown as failed, and the answer came as always", async () => {
-  const thread = await plainThread();
-  const page = await openThread(thread.id);
-  const { promise, resolve } = Promise.withResolvers<void>();
-  while (runTrackedExtraction(() => promise));
-  expect(extractionTrackerStats().active).toBeGreaterThan(0);
-  try {
-    await ask(LOANS.question, thread.id);
-    await shows(page, "failed");
-    expect(states()).toEqual(["running", "failed"]);
-    expect(await rows()).toMatchObject([{ state: "failed", reason: "queue", claims: null }]);
-    expect((await read(thread.id)).at(-1)!.sourceCheck).toEqual({ state: "failed", reason: "queue" });
-    expect(model.requests.map((r) => r.kind)).toEqual(["answer", "answer"]);
-  } finally {
-    resolve();
-  }
+/** A turn through `processMessage` itself, and what its caller is told and sent. */
+async function turn(over: Partial<ProcessMessageParams> = {}, onUpdate: SourceCheckHook["onUpdate"] = () => {}) {
+  const [said, told]: [string[], string[]] = [[], []];
+  const result = await processMessage({
+    text: LOANS.question, userId: USER, username: "Kari", platform: "web", botConfig: bot, config, skipExtractions: true,
+    say: async (text) => void said.push(text),
+    sourceCheck: { bot, onUpdate: (u) => { told.push(u.state); onUpdate(u); } },
+    ...over,
+  });
+  await checksOver();
+  return { result, said, told };
+}
+
+test("a turn in no thread: which question was the one before it is not known, so none is", async () => {
+  await turn();
+  const { told } = await turn({ text: ROOMS.question });
+  expect(told).toEqual(["running", "done"]);
+  expect((await rows()).map((r) => [r.earlier_id, r.had_earlier])).toEqual([[null, false], [null, false]]);
+  // The model does get both in the history: that is not what the check goes by.
+  expect(model.requests.filter((r) => r.kind === "answer").at(-1)!.prompt).toContain(LOANS.question);
 });
+
+test("an answer on another platform is not checked, and nobody is told of it", async () => {
+  const { said, told } = await turn({ platform: "slack_dm" });
+  expect([said.length, told]).toEqual([1, []]);
+  expect(await rows()).toHaveLength(0);
+});
+
+test.each([["a person's question", {}, ["running", "done"]], ["a turn that is not checked", { turnInstruction: "Write a draft." }, ["none"]]])(
+  "%s, and the caller fails on what it is told: the turn ends as ever, and the caller is told the rest", async (_what, over, states) => {
+    const { result, said, told } = await turn(over, () => { throw new Error("the page is gone"); });
+    expect([result?.responseText, said.length, told]).toEqual([LOANS.answer, 1, states]);
+  });
 
 test("the model fails the check: failed, with the reason in the row and no claims", async () => {
   model.fail = (r) => (r.kind === "places" ? 400 : undefined);
@@ -239,178 +185,15 @@ test("the model fails the check: failed, with the reason in the row and no claim
   await shows(page, "failed");
   expect(await rows()).toMatchObject([{ state: "failed", reason: "first_call", claims: null }]);
   expect(signs(page).join("")).toBe("");
+  expect((await checkSpan()).status).toBe("error");
 });
 
-test("a result that could not be stored is shown as failed: a reload could not show it either", async () => {
-  const spy = spyOn(checksDb, "insertAnswerSourceCheck").mockRejectedValue(Object.assign(new Error("Three weeks"), { code: "57P01" }));
-  try {
-    await ask(LOANS.question, (await plainThread()).id);
-    await ended();
-    expect(checks().at(-1)).toMatchObject({ state: "failed", reason: "not_stored" });
-    expect(checks().at(-1)!.marks).toBeUndefined();
-  } finally {
-    spy.mockRestore();
-  }
-});
-
-test.each([
-  ["another source", { ...LOANS, tools: ["code_search"] }, "other_source"],
-  ["no page", { ...LOANS, read: [] }, "no_wiki_text"],
-])("an answer from %s is left out, with the reason in the row, the event and the read", async (_what, rule, reason) => {
-  model.rules = [rule];
-  const thread = await plainThread();
-  const page = await openThread(thread.id);
-  await ask(LOANS.question, thread.id);
-  await shows(page, "left-out");
-  expect(await rows()).toMatchObject([{ state: "left_out", reason, claims: null }]);
-  expect((await read(thread.id)).at(-1)!.sourceCheck).toEqual({ state: "left-out", reason });
-  expect(model.requests.some((r) => r.kind !== "answer")).toBe(false);
-});
-
-test("a restart in the middle: the answer reads as not checked", async () => {
-  const thread = await plainThread();
-  const release = hold("places");
-  await ask(LOANS.question, thread.id);
-  await until("the check runs", () => states().length === 1);
-  const page = await openThread(thread.id);
-  expect(notes(page)).toEqual(["running"]);
-  // What a new process has: the rows, and no memory of the check.
-  await cutOff(page, async () => {
-    chatState.clear();
-    await chatState.hydrateFromDb(new Set([BOT]));
-  });
-  await page.reconnected(2);
-  await shows(page, "none");
-  expect((await read(thread.id)).at(-1)!.sourceCheck).toEqual({ state: "none" });
-  release();
-});
-
-test("an event that comes while the connection is down is in the read that follows", async () => {
-  const thread = await plainThread();
-  const page = await openThread(thread.id);
-  const release = hold("places");
-  await ask(LOANS.question, thread.id);
-  await shows(page, "running");
-  await cutOff(page, async () => {
-    release();
-    await ended();
-  });
-  await shows(page, "done");
-  expect(signs(page)).toEqual(LOANS_SIGNS);
-});
-
-test("a read taken before the check began does not undo what the event said", async () => {
-  const thread = await plainThread();
-  await ask(LOANS.question, thread.id);
+test("the claims are cut from the text the page shows: a short sum the bot wrote as a formula is checked", async () => {
+  model.rules = [{ ...ROOMS, answer: `$25 \\approx 26$ ${pageLink("Rooms")}` }];
+  await ask(ROOMS.question, (await plainThread()).id);
   await ended();
-  await getDb()`DELETE FROM answer_source_checks`;
-  const page = await openPage({ url: `http://localhost/chat?bot=${BOT}&thread=${thread.id}` });
-  page.holdReads = true;
-  await until("the read is held", () => page.heldReads.length === 1 && page.sockets[0]?.open === true);
-  const [message] = await answerRows(thread.id);
-  const place = { wiki: LIBRARY, relPath: "x.md", title: "Loans", heading: "", missing: [], around: { before: "", sentence: "A sentence.", after: "", moreBefore: false, moreAfter: false } };
-  const claims = LOANS_MARKS.map(() => ({ text: "A claim.", place }));
-  chatState.publishSourceCheck(await conversation(), { messageId: message!.id as string, state: "done", marks: LOANS_MARKS, claims }, thread.id);
-  page.heldReads.shift()!();
-  await shows(page, "done");
-  expect(signs(page)).toEqual(LOANS_SIGNS);
-});
-
-test("a read taken while the check ran does not undo its end", async () => {
-  const thread = await plainThread();
-  const release = hold("places");
-  await ask(LOANS.question, thread.id);
-  await until("the check runs", () => states().length === 1);
-  const page = await openPage({ url: `http://localhost/chat?bot=${BOT}&thread=${thread.id}` });
-  page.holdReads = true;
-  await until("the read is held", () => page.heldReads.length === 1 && page.sockets[0]?.open === true);
-  release();
-  await ended();
-  page.heldReads.shift()!();
-  await shows(page, "done");
-  expect(signs(page)).toEqual(LOANS_SIGNS);
-});
-
-test.each([
-  ["a little left: that is all it gets", 119_500, 1],
-  ["nothing left: the model is not asked", 120_000, 0],
-])("a check that waited for its turn, with %s", async (_what, waited, asked) => {
-  const thread = await plainThread();
-  const others = Promise.withResolvers<void>();
-  while (extractionTrackerStats().active < 4) runTrackedExtraction(() => others.promise);
-  hold("places");
-  await ask(LOANS.question, thread.id);
-  await until("the check waits", () => states().length === 1 && extractionTrackerStats().queued === 1);
-  const now = performance.now.bind(performance);
-  const clock = spyOn(performance, "now").mockImplementation(() => now() + waited);
-  try {
-    others.resolve();
-    await ended();
-    expect(await rows()).toMatchObject([{ state: "failed", reason: "time_up", claims: null }]);
-    expect(model.requests.filter((r) => r.kind !== "answer")).toHaveLength(asked);
-    // The admins' median leaves a check with 0 ms out.
-    if (!asked) expect((await rows())[0]!.ms).toBe(0);
-  } finally {
-    clock.mockRestore();
-  }
-});
-
-/** The states the first note goes through from now on, and how often its text is written. */
-function watchNote(page: Page): { states: () => string[]; writes: () => number } {
-  const note = page.$(".msg-source-note")!;
-  const seen: MutationRecord[] = [];
-  const { MutationObserver } = note.ownerDocument.defaultView as unknown as typeof globalThis;
-  new MutationObserver((records) => void seen.push(...records)).observe(note, { attributes: true, attributeOldValue: true, childList: true, characterData: true, subtree: true });
-  return {
-    states: () => seen.filter((r) => r.attributeName === "data-state").map((r) => r.oldValue!),
-    writes: () => seen.filter((r) => r.type !== "attributes").length,
-  };
-}
-
-test("the page stops waiting a little after the check's own limit, stays with that on later reads, and draws a result that comes later", async () => {
-  const thread = await plainThread();
-  const page = await openThread(thread.id);
-  const release = hold("places");
-  let began = 0;
-  const off = chatState.subscribe((e) => void (e.type === "source_check" && e.state === "running" && (began = performance.now())));
-  await ask(LOANS.question, thread.id);
-  await shows(page, "running");
-  await shows(page, "failed");
-  off();
-  // The check may use 1200 ms of this clock, and its result has to get here too.
-  expect(performance.now() - began).toBeGreaterThanOrEqual(1230);
-
-  const note = watchNote(page);
-  for (const socket of [2, 3]) {
-    const landed = page.landed;
-    await cutOff(page, async () => {});
-    await page.reconnected(socket);
-    await until("the read has landed", () => page.landed > landed);
-    await sleep(30);
-  }
-  expect(notes(page)).toEqual(["failed"]);
-  expect(note.states()).not.toContain("running");
-  expect(note.writes()).toBe(0);
-
-  release();
-  await shows(page, "done");
-  expect(signs(page)).toEqual(LOANS_SIGNS);
-});
-
-test("a page opened when the check's time is over says so at once", async () => {
-  const thread = await plainThread();
-  hold("places");
-  await ask(LOANS.question, thread.id);
-  await until("the check runs", () => states().length === 1);
-  const since = spyOn(chatState, "sourceCheckSince").mockImplementation(() => Date.now() - 130_000);
-  try {
-    const page = await openThread(thread.id);
-    expect(notes(page)).toEqual(["failed"]);
-    // A note gets the role only while it says «running».
-    expect(page.$(".msg-source-note")!.getAttribute("role")).toBeNull();
-  } finally {
-    since.mockRestore();
-  }
+  expect(states()).toEqual(["running", "done"]);
+  expect((await rows())[0]!.claims).toMatchObject([{ text: "25 ≈ 26 Rooms" }]);
 });
 
 test("the answer is deleted while it is checked: nothing is stored, and a stored check goes with its answer", async () => {
@@ -421,7 +204,7 @@ test("the answer is deleted while it is checked: nothing is stored, and a stored
   await getDb()`DELETE FROM messages WHERE thread_id = ${thread.id}`;
   release();
   await ended();
-  expect(checks().at(-1)).toMatchObject({ state: "failed", reason: "not_stored" });
+  expect(states()).toEqual(["running", "none"]);
   expect(await rows()).toHaveLength(0);
 
   model.gate = null;
@@ -495,7 +278,7 @@ test("somebody signed in through Entra gets a check, although nothing may be rem
   try {
     const kari: Identity = { userId: "entra:kari", displayName: "Kari", navIdent: "K1", oid: "o", provider: "entra", expiresAt: null };
     await ensureUser({ id: kari.userId, username: "Kari", platform: "entra" });
-    const a = await app(kari);
+    const a = await chatApp(kari);
     const conv = await chatState.findOrCreateBotConversation({ botName: BOT, userId: kari.userId, username: "Kari" });
     const thread = await createThread(kari.userId, BOT, "mine");
     // The box is not ticked: the server turns the memory readings off by itself.
@@ -511,90 +294,6 @@ test("somebody signed in through Entra gets a check, although nothing may be rem
   } finally {
     __setAuthPolicyForTest(null);
   }
-});
-
-test("a turn that failed has no room for marks, no row, no event and no note, live and on a read", async () => {
-  model.fail = () => 400;
-  const thread = await plainThread();
-  const page = await openThread(thread.id);
-  await ask(LOANS.question, thread.id);
-  await until("the failure is shown", () => page.all(".msg-bot").length === 1);
-  const again = await openThread(thread.id);
-  for (const p of [page, again]) expect([p.all(".src-slot").length, p.all(".msg-source-note").length]).toEqual([0, 0]);
-  expect(states()).toEqual([]);
-  expect(await rows()).toHaveLength(0);
-  const failed = (await read(thread.id)).at(-1)!;
-  expect([failed.failure, failed.sourceCheck, failed.text.includes("src-slot")]).toEqual([true, undefined, false]);
-});
-
-test("an answer from before the setting is not checked, and says so; so does one whose claims are cut in another way now", async () => {
-  const thread = await plainThread();
-  bot.answerSources = undefined;
-  await ask(LOANS.question, thread.id);
-  await until("the answer is stored", async () => (await answerRows(thread.id)).length === 1);
-  bot.answerSources = SETTING;
-  await ask(ROOMS.question, thread.id);
-  await ended();
-  await getDb()`UPDATE answer_source_checks SET claims = claims - 0`;
-  const page = await openThread(thread.id);
-  expect(notes(page)).toEqual(["none", "none"]);
-  expect(signs(page).join("")).toBe("");
-});
-
-test("a bot without the setting: the same HTML, events, rows and reads as ever, for twenty answers", async () => {
-  bot.answerSources = undefined;
-  model.rules = ANSWERS.map((answer, i) => ({ question: `Question ${i + 1}.`, answer }));
-  const marksRead = spyOn(checksDb, "getAnswerSourceMarks");
-  const stored = spyOn(checksDb, "insertAnswerSourceCheck");
-  try {
-    const thread = await plainThread();
-    const page = await openThread(thread.id);
-    for (const [i, rule] of model.rules.entries()) {
-      await ask(rule.question, thread.id);
-      await until("the answer is there", async () => (await answerRows(thread.id)).length === i + 1);
-    }
-    const plain = ANSWERS.map((answer) => formatAnswerHtml(answer));
-    const live = () => events.flatMap((e) => (e.type === "message" && e.message.sender === "bot" ? [e.message.text] : []));
-    await until("all are sent", () => live().length === ANSWERS.length);
-    expect(live()).toEqual(plain);
-    const got = (await read(thread.id)).filter((m) => m.sender === "bot");
-    expect(got.map((m) => m.text)).toEqual(plain);
-    expect(got.some((m) => "sourceCheck" in m)).toBe(false);
-    expect(states()).toEqual([]);
-    expect([marksRead.mock.calls.length, stored.mock.calls.length]).toEqual([0, 0]);
-    expect(page.all(".src-slot, .msg-source-note")).toHaveLength(0);
-    const { bots } = (await (await (await app()).request("/chat/bots")).json()) as { bots: object[] };
-    expect("answerSources" in bots[0]!).toBe(false);
-  } finally {
-    marksRead.mockRestore();
-    stored.mockRestore();
-  }
-});
-
-test("what the source panel says of a check that has no numbers to show", async () => {
-  const thread = await plainThread();
-  const page = await openThread(thread.id);
-  const panel = () => page.$("#inspectorSources .src-head")!.textContent!.replace(/^Sources/, "");
-  expect(panel()).toBe("The places in the wiki that the answers rest on will be shown here.");
-  const release = hold("places");
-  await ask(LOANS.question, thread.id);
-  await shows(page, "running");
-  expect(panel()).toBe("Finding the places on the pages …");
-  release();
-  await shows(page, "done");
-  const messageId = (await answerRows(thread.id)).at(-1)!.id as string;
-  const tell = async (check: object) => {
-    const [before, conv] = [page.$(".msg-source-note")!.textContent, await conversation()];
-    chatState.publishSourceCheck(conv, { messageId, ...check } as Parameters<typeof chatState.publishSourceCheck>[1], thread.id);
-    await until("the page heard it", () => page.$(".msg-source-note")!.textContent !== before);
-    return panel();
-  };
-  expect(await tell({ state: "failed" })).toBe("Could not check the answer against the wiki.");
-  expect(await tell({ state: "left-out", reason: "other_source" })).toBe("Not checked against the wiki. The answer also uses other sources.");
-  expect(await tell({ state: "left-out", reason: "no_wiki_text" })).toBe("Not checked against the wiki. The bot fetched no wiki page for it.");
-  const claims = LOANS_MARKS.map(() => ({ text: "A claim." }));
-  expect(await tell({ state: "done", marks: LOANS_MARKS.map((_, i) => ({ mark: i ? "unchecked" : "none" })), claims })).toStartWith("Only the first 13 claims are checked. The rest are not checked.");
-  expect(page.all("#inspectorSources .src-without li").map((n) => n.textContent)).toEqual(["A claim."]);
 });
 
 test("the first load from the database leaves room for marks only for the bots it is told of", async () => {
@@ -614,4 +313,18 @@ test("the first load from the database leaves room for marks only for the bots i
   // `raw=true` is the text the copy button and the export take.
   expect((await read(thread.id, "&raw=true")).at(-1)).toMatchObject({ text: ROOMS.answer });
   expect("sourceCheck" in (await read(thread.id, "&raw=true")).at(-1)!).toBe(false);
+});
+
+const CHECKED = "Checked against the wiki. What has no mark is not checked.";
+test.each([
+  ["nothing but claims", ROOMS.answer],
+  ["a box", `${ROOMS.answer}\n\n<Callout type="info">\nA room is free for a whole day in the summer.\n</Callout>`],
+  ["more claims than a check reads", `${ROOMS.answer}\n\n${Array.from({ length: 13 }, (_, i) => `- Rule number ${i + 1}`).join("\n")}`],
+])("the line under a checked answer with %s, live and after a reload", async (_what, answer) => {
+  model.rules = [{ ...ROOMS, answer }];
+  const thread = await plainThread();
+  const live = await openThread(thread.id);
+  await ask(ROOMS.question, thread.id);
+  await shows(live, "done");
+  for (const page of [live, await openThread(thread.id)]) expect(noteText(page)).toBe(CHECKED);
 });

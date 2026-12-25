@@ -5,22 +5,31 @@
 import type { BotConfig } from "../bots/config.ts";
 import type { Config } from "../config.ts";
 import type { ToolCall } from "../types.ts";
-import { runTrackedExtraction } from "../ai/extraction-tracker.ts";
-import { checkAnswerSources, type AnswerSourcesResult } from "../answer-sources/check.ts";
+import { createTaskQueue } from "../ai/extraction-tracker.ts";
+import { isToolNamed } from "../ai/stream-parser.ts";
+import { checkAnswerSources, isNoSource, type AnswerSourcesResult } from "../answer-sources/check.ts";
 import { SOURCE_CHECK_LIMIT_MS } from "../answer-sources/limits.ts";
+import { onlyGaveError } from "../answer-sources/pieces.ts";
 import { shownClaims, shownMarks, type ShownClaim, type ShownMark } from "../answer-sources/shown.ts";
 import { insertAnswerSourceCheck } from "../db/answer-source-checks.ts";
+import { getMessageById } from "../db/messages.ts";
 import { CLAIMS_VERSION } from "../format/claims.ts";
 import { getLog } from "../logging.ts";
 import { Tracer, type TraceContext } from "../tracing/index.ts";
+import { answerClaims } from "../web/answer-html.ts";
 import { plainSums } from "../web/plain-sums.ts";
 
 const log = getLog("core", "source-check");
 
+/** Not the memory readings' queue: a check can hold its place for the whole of its
+ *  limit. Few may wait, because the wait takes from that limit too. */
+export const sourceCheckQueue = createTaskQueue({ what: "source check", maxActive: 4, maxQueued: 20 });
+
 export interface SourceCheckUpdate {
   /** The answer's row. */
   messageId: string;
-  state: "running" | "done" | "failed" | "left-out";
+  /** `none`: not checked, or we cannot tell that it was. */
+  state: "running" | "done" | "failed" | "left-out" | "none";
   /** Why it failed or was left out. */
   reason?: string;
   /** One per claim, in the answer's order; only when done. */
@@ -53,7 +62,32 @@ export interface CheckedTurn {
 
 type Outcome = AnswerSourcesResult | (Pick<AnswerSourcesResult, "model" | "ms" | "claimsVersion"> & { status: "failed"; reason: "queue" | "time_up" });
 
-/** Returns at once; the check runs in the background queue. */
+/** Never throws: the turn goes on whatever the listener does. */
+export function tellSourceCheck(hook: SourceCheckHook, update: SourceCheckUpdate): void {
+  try {
+    hook.onUpdate(update);
+  } catch (err) {
+    log.error("Source check update failed: {error}", { botName: hook.bot.name, messageId: update.messageId, error: err instanceof Error ? err.message : String(err) });
+  }
+}
+
+/** «bot/tool» of every tool the log has named. */
+const namedInLog = new Set<string>();
+
+/** Says once which tools made the check leave answers out: a misspelled name in the
+ *  setting looks just like another source. The same calls count as in `check.ts`,
+ *  so there are none after a check that was made. */
+function logOtherTools(botName: string, wikiTools: readonly string[], calls: CheckedTurn["toolCalls"]): void {
+  const others = calls
+    .filter((c) => !onlyGaveError(c) && !isNoSource(c.name) && !wikiTools.some((own) => isToolNamed(c.name, own)))
+    .map((c) => c.name);
+  const unnamed = [...new Set(others)].filter((tool) => !namedInLog.has(`${botName}/${tool}`));
+  if (!unnamed.length) return;
+  for (const tool of unnamed) namedInLog.add(`${botName}/${tool}`);
+  log.info('Answer not checked against the wiki: "answerSources.tools" does not name {tools}', { botName, tools: unnamed.join(", ") });
+}
+
+/** Returns at once; the check runs in {@link sourceCheckQueue}. */
 export function startSourceCheck(turn: CheckedTurn): void {
   const answeredAt = performance.now();
   const { hook, config, userId, messageId } = turn;
@@ -62,12 +96,12 @@ export function startSourceCheck(turn: CheckedTurn): void {
   const bot: BotConfig = setting.model ? { ...hook.bot, model: setting.model } : hook.bot;
   const props = { botName: bot.name, userId, messageId };
 
-  const tell = (update: Omit<SourceCheckUpdate, "messageId">): void => {
-    try {
-      hook.onUpdate({ messageId, ...update });
-    } catch (err) {
-      log.error("Source check update failed: {error}", { ...props, error: err instanceof Error ? err.message : String(err) });
-    }
+  const tell = (update: Omit<SourceCheckUpdate, "messageId">): void => tellSourceCheck(hook, { messageId, ...update });
+
+  /** The database's code only: its message can quote the row, which holds the claims.
+   *  Nothing at a shutdown, which waits for no check before it closes the pool. */
+  const logDbError = (message: string, err: unknown): void => {
+    if (!sourceCheckQueue.stopped) log.error(message, { ...props, code: (err as { code?: string }).code ?? "unknown" });
   };
 
   const finish = async (outcome: Outcome): Promise<void> => {
@@ -85,11 +119,10 @@ export function startSourceCheck(turn: CheckedTurn): void {
         claimsVersion: outcome.claimsVersion,
       });
     } catch (err) {
-      // The database's code only: its message can quote the row, which holds the claims.
-      log.error("Source check not stored: {code}", { ...props, code: (err as { code?: string }).code ?? "unknown" });
+      logDbError("Source check not stored: {code}", err);
     }
-    // What a reload cannot show is not shown now either.
-    if (!stored) return tell({ state: "failed", reason: "not_stored" });
+    // As a later read says, unless the row was written and only the reply was lost: that read has the marks.
+    if (!stored) return tell({ state: "none" });
     if (outcome.status === "done") return tell({ state: "done", marks: shownMarks(outcome.claims), claims: shownClaims(outcome.claims) });
     tell({ state: outcome.status === "failed" ? "failed" : "left-out", reason: outcome.reason });
   };
@@ -97,8 +130,20 @@ export function startSourceCheck(turn: CheckedTurn): void {
   const notMade = (reason: "queue" | "time_up"): Outcome =>
     ({ status: "failed", reason, model: bot.model ?? config.claudeModel, ms: 0, claimsVersion: CLAIMS_VERSION });
 
+  /** False also when we cannot tell: a deleted text must not reach the model. */
+  const answerIsThere = (): Promise<boolean> => getMessageById(messageId).then(
+    (row) => row !== null,
+    (err) => {
+      logDbError("Source check not made, its answer could not be looked up: {code}", err);
+      return false;
+    },
+  );
+
+  // Nothing to check, whatever else the answer holds: no row, as every later read says too.
+  if (sourceCheckQueue.stopped || !answerClaims(turn.answer).length) return tell({ state: "none" });
   tell({ state: "running" });
-  const taken = runTrackedExtraction(async () => {
+  const taken = sourceCheckQueue.run(async () => {
+    if (!(await answerIsThere())) return tell({ state: "none" });
     // The page counts from the answer, so the wait for a place is part of the time.
     const limitMs = SOURCE_CHECK_LIMIT_MS - (performance.now() - answeredAt);
     if (limitMs <= 0) return finish(notMade("time_up"));
@@ -114,6 +159,7 @@ export function startSourceCheck(turn: CheckedTurn): void {
       toolCalls: turn.toolCalls,
       limitMs,
     });
+    logOtherTools(bot.name, setting.tools, turn.toolCalls);
     await finish(outcome);
     tracer.finish(outcome.status === "failed" ? "error" : "ok", {
       status: outcome.status,

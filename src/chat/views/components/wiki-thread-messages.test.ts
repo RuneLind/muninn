@@ -249,7 +249,7 @@ async function raceHarness(threads: Record<string, unknown>[], opts: { realSelec
     "var RESEARCH_MARKER = '<!-- research-card -->'; var isResearchThread = false; var devRun = null; var devRunEvents = {};" +
     "var pendingHandoffRoles = []; var pendingOrchestrate = false; var awaitingSpecReview = false;" +
     "var specGenerated = false; var specApproved = false; var researchIssueKey = null; var reportExists = false;" +
-    "var TURN_BLOCKS = '.msg-streaming'; function turnBlocks(){ return []; } function runningTurns(){ return {}; }" +
+    "var TURN_BLOCKS = '.msg-streaming'; function turnBlocks(){ return []; } function runningTurns(){ return {}; } function showRunningText(){}" +
     "var liveSnapshot = {}; var lastResponseMeta = {}; function renderLiveSnapshot(){}" +
     "var inspectorTab = 'details'; var inspectorUserPickedTab = false; var inspectorAgentsAutoFocused = false; var inspectorAgentsHasNew = false;" +
     "function sanitizeHtml(h){ return h; } function enhanceCodeTabs(){} function enhanceCodeBlocks(){}" +
@@ -259,7 +259,7 @@ async function raceHarness(threads: Record<string, unknown>[], opts: { realSelec
     "function scrollToBottom(){} function attachFeedbackControls(){} function loadToolCallsFromTrace(){}" +
     "function closeJiraEntry(){} function resetJiraCards(){} function refreshJiraCards(){} function clearInputRefusal(){}" +
     "function fetchDevRun(){} function renderRunAffordance(){} function updateInspector(){} function syncConnectorDropdown(){}" +
-    "function stampModel(){} function endTurnView(){} function setChatStatusText(){} function threadStatusOf(){ return ''; } function showThreadStatus(){}" +
+    "function stampModel(){} function drawSourceCheck(){} function endTurnView(){} function setChatStatusText(){} function threadStatusOf(){ return ''; } function showThreadStatus(){}" +
     "var sourcePanel = { left: function(){} }; function keepPlace(change){ change(); } function showChatTransientError(){} var catchUpErrorShown = false; function remakeConversation(){ return Promise.resolve(null); }" +
     threadReadMergeScript() +
     "var conversations = { c1: { type: 'web', messages: [] }, c2: { type: 'web', messages: [] } }; var activeConvId = 'c1'; var navigator = {};" +

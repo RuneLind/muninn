@@ -219,13 +219,14 @@ describe("the wiki read slice under nais", () => {
     }
   });
 
-  test("the fag quiz's verdict POST, export and confirm are registered with the answers, on nais and default (P2)", async () => {
+  test("the fag quiz's verdict POST, export and confirm, and the first page's search, are registered with the answers, on nais and default (P2)", async () => {
     for (const profile of ["nais", "default"] as const) {
       const app = build(profile);
       for (const [method, path] of [
         ["POST", "/api/wiki/quiz/verdict"],
         ["GET", "/api/wiki/quiz/export"],
         ["POST", "/api/wiki/quiz/export/confirm"],
+        ["POST", "/api/wiki/start-search"],
       ] as const) {
         expect(`${profile} ${method} ${path} → ${app.routes.some((x) => x.method === method && x.path === path)}`).toBe(`${profile} ${method} ${path} → true`);
       }

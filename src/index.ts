@@ -18,6 +18,7 @@ import { warmupEmbeddings } from "./ai/embeddings.ts";
 import { startScheduler, stopScheduler, waitForPendingTicks } from "./scheduler/runner.ts";
 import { startSnapshotSweeper } from "./ai/snapshots.ts";
 import { waitForPendingExtractions } from "./ai/extraction-tracker.ts";
+import { sourceCheckQueue } from "./core/source-check.ts";
 import { logResolvedHaikuBackends } from "./ai/haiku-direct.ts";
 import { disconnectAll as disconnectAllMcp } from "./ai/mcp-tool-caller.ts";
 import { serenaManager } from "./serena/manager.ts";
@@ -26,6 +27,7 @@ import { researchMcpServer } from "./research/mcp-server.ts";
 import { inputScanBootLine } from "./chat/input-scan.ts";
 import { startStaleHandoffSweep, stopStaleHandoffSweep } from "./chat/stale-sweep.ts";
 import { startDiscussTurnSweep, stopDiscussTurnSweep } from "./dashboard/routes/wiki-discuss.ts";
+import { warnUnservedStartPages } from "./dashboard/routes/wiki-start-search.ts";
 import { answerRetentionBootLines, startAnswerRetentionSweep, stopAnswerRetentionSweep } from "./wiki/answer-retention.ts";
 import { chatTextRetentionWarnings, retentionCleanupBootLine, startRetentionCleanup, stopRetentionCleanup } from "./scheduler/retention-cleanup.ts";
 import { startStaleConfirmLoop, stopStaleConfirmLoop } from "./wiki/stale-confirm.ts";
@@ -340,6 +342,13 @@ if (config.wikiQuizBanks.byWiki.size) {
   } catch (err) {
     log.warn("WIKI_QUIZ_BANKS placement not checked: {error}", { error: err instanceof Error ? err.message : String(err) });
   }
+}
+
+// A bot's `startPage` for a wiki that is not served: its box would show nowhere.
+try {
+  warnUnservedStartPages(servesWikiReadSliceOnly(config.profile ?? resolveServingProfile()));
+} catch (err) {
+  log.warn("startPage wikis not checked: {error}", { error: err instanceof Error ? err.message : String(err) });
 }
 
 // `MUNINN_MACHINE` set to something that is not a machine name: the parse logs nothing.
@@ -666,6 +675,8 @@ async function shutdown() {
   stopScheduler();
   stopStaleHandoffSweep();
   stopDiscussTurnSweep();
+  // Not awaited: a check may need two minutes, and an answer without one reads «not checked».
+  sourceCheckQueue.stop();
   const answerRetentionStopped = stopAnswerRetentionSweep();
   const retentionCleanupStopped = stopRetentionCleanup();
   const staleConfirmStopped = stopStaleConfirmLoop();

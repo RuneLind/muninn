@@ -10,7 +10,7 @@ const log = getLog("dashboard", "answer-checks");
 
 /**
  * How the checks of chat answers against the wiki went, for admins. Both reads
- * show other people's text, so both leave a trace: the list as an audited
+ * show other people's text, so with Entra login both leave a trace: the list as an audited
  * collection (`src/auth/zones.ts`), one answer through its owner's guard.
  */
 export function registerAnswerChecksRoutes(app: Hono): void {

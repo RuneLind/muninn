@@ -1,10 +1,11 @@
 /**
  * The marks behind an answer's claims, in a browser: they come after the
  * answer and move no line of it, at a wide and a narrow window; the room for a
- * mark stays on the line of its claim's last word; a reload in the
+ * mark stays on the line of its claim's last word, and is nothing to a screen
+ * reader until the mark is there; a reload in the
  * middle of the check and after it shows the same; a copied answer has no marks
- * in it. And the admins' page over the checks. Layout and copying are what a
- * unit test cannot see.
+ * in it. And the admins' page over the checks, and a real shutdown in the middle
+ * of a check. Layout, copying and the exit are what a unit test cannot see.
  *
  * Boots its own muninn with one invented wiki, a bot that reads it through a
  * real tool server, and a model service of the test's own.
@@ -29,7 +30,7 @@ const BASE = `http://127.0.0.1:${PORT}`;
 const BOT = "e2esources";
 const USER = "e2e-sources";
 
-/** More claims than a check reads, so its line is the long one. They end in every way a claim can. */
+/** More claims than a check reads. They end in every way a claim can. */
 const RULES: AnswerRule = {
   question: "What are all the rules?",
   read: ["concepts/Loans.md"],
@@ -62,6 +63,40 @@ The map of the house hangs on the wall by the stairs.`,
   claims: [{ claim: "", piece: "three weeks", fit: "same" }],
 };
 
+/** Claims that end in a word nearly as wide as a narrow column. */
+const WORDS: AnswerRule = {
+  question: "Where is each rule kept?",
+  read: ["concepts/Loans.md"],
+  answer: `The rule for a child is in renewTheLibraryCardOfEachChildNow
+
+The number of days is in longest_loan_of_a_book_to_a_child_in_day
+
+A letter about it is called a bibliotekkortfornyelsesbegrunnelsen
+
+All of it stands at https://library.example/loans/of/books?for=children&weeks=3
+
+- The same number of days is in \`longest_loan_of_a_book_to_a_child_in_day\`
+- The page on it is ${pageLink("Loans")}, and its name is **bibliotekkortfornyelsesbegrunnelsen**
+- The rule for a child has the long name renewTheLibraryCardOfEachChildNow\u200b`,
+  claims: [{ claim: "", piece: "three weeks", fit: "same" }],
+};
+
+/** Claims whose last letter looks another way when a word goes on after it, or could. */
+const LETTERS: AnswerRule = {
+  question: "What do the signs by the door say?",
+  read: ["concepts/Loans.md"],
+  answer: `تعير المكتبة الكتب لجميع من يسكن في المدينة ولديه بيت
+
+- کتابخانه به همه کسانی که در شهر زندگی می کنند کتاب
+- لائبریری شہر میں رہنے والے تمام لوگوں کو کتابیں دیتی ہے
+- תן לספרייה לדעת כשהכתובת שלך משתנה בבקשה ושלום
+- पुस्तकालय शहर में रहने वाले सभी लोगों को किताबें देता है जगत्
+- The library has a new cafe\u0301, and the best of it is the cafe\u0301
+- All who come here to read are welcome, and so are 👩
+- All of it stands on the page about ${pageLink("Loans")}`,
+  claims: [{ claim: "", piece: "three weeks", fit: "same" }],
+};
+
 let muninn: ChildProcess | undefined;
 let model: SourceModel | undefined;
 let root = "";
@@ -73,18 +108,12 @@ async function clean(): Promise<void> {
   await sql!`DELETE FROM users WHERE id = ${USER}`;
 }
 
-test.beforeAll(async () => {
-  root = mkdtempSync(path.join(tmpdir(), "muninn-e2e-sources-"));
-  const { wiki, bots, botDir } = writeLibrary(root, BOT);
-  await assertPortFree(e2ePort("chat-answer-sources/fake"));
-  model = await startSourceModel(e2ePort("chat-answer-sources/fake"));
-  model.rules = [LOANS, ROOMS, RULES];
-  writeFileSync(path.join(botDir, "config.json"), JSON.stringify({ connector: "openai-compat", model: "m", baseUrl: model.baseUrl, answerSources: { tools: [LIBRARY_TOOL] } }));
+let bots = "";
+let wiki = "";
+/** All that the running muninn wrote to its console. */
+let said = "";
 
-  sql = postgres(TEST_DB, { max: 2 });
-  await clean();
-  await sql`INSERT INTO users (id, username, display_name, platform) VALUES (${USER}, 'e2e-sources', 'E2E Sources', 'web')`;
-
+async function start(): Promise<void> {
   await assertPortFree(PORT);
   muninn = spawn("bun", ["run", "src/index.ts"], {
     cwd: path.resolve(import.meta.dirname, ".."),
@@ -100,9 +129,27 @@ test.beforeAll(async () => {
       WIKI_READONLY_ROOTS: wiki,
       WIKI_MODEL_ROOTS: wiki,
     },
-    stdio: "ignore",
+    stdio: ["ignore", "pipe", "pipe"],
   });
+  said = "";
+  for (const out of [muninn.stdout!, muninn.stderr!]) out.on("data", (d) => (said += d));
   await waitForOwnServer(muninn, `${BASE}/api/live`);
+}
+
+test.beforeAll(async () => {
+  root = mkdtempSync(path.join(tmpdir(), "muninn-e2e-sources-"));
+  const library = writeLibrary(root, BOT);
+  ({ wiki, bots } = library);
+  await assertPortFree(e2ePort("chat-answer-sources/fake"));
+  model = await startSourceModel(e2ePort("chat-answer-sources/fake"));
+  model.rules = [LOANS, ROOMS, RULES, WORDS, LETTERS];
+  writeFileSync(path.join(library.botDir, "config.json"), JSON.stringify({ connector: "openai-compat", model: "m", baseUrl: model.baseUrl, answerSources: { tools: [LIBRARY_TOOL] } }));
+
+  sql = postgres(TEST_DB, { max: 2 });
+  await clean();
+  await sql`INSERT INTO users (id, username, display_name, platform) VALUES (${USER}, 'e2e-sources', 'E2E Sources', 'web')`;
+
+  await start();
 });
 
 test.afterAll(async () => {
@@ -163,18 +210,21 @@ async function settled(page: Page): Promise<number[]> {
   return before;
 }
 
-for (const [width, rule] of [[1440, LOANS], [390, LOANS], [1440, RULES], [1024, RULES], [960, RULES], [390, RULES]] as const) {
+// At 360 px the line of a checked answer is two rows high, and the one while it is checked is one.
+for (const [width, rule] of [[1440, LOANS], [390, LOANS], [360, LOANS], [1440, RULES], [1024, RULES], [960, RULES], [390, RULES]] as const) {
   test(`the marks move nothing, at ${width} px, for «${rule.question}»`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     const release = holdCheck();
     await open(page, await newThread(`still ${width} ${rule === LOANS}`));
     await ask(page, rule.question);
     await expect(note(page)).toHaveAttribute("data-state", "running");
+    // The texts that keep the room are laid out, and nobody sees them.
+    expect(await note(page).locator("[data-room]").evaluateAll((els) => [els.length > 0, els.every((e) => e.getClientRects().length > 0), els.some((e) => e.checkVisibility({ visibilityProperty: true }))])).toEqual([true, true, false]);
     const before = await settled(page);
     release();
     await expect(note(page)).toHaveAttribute("data-state", "done");
     if (rule === LOANS) expect(await signs(page)).toEqual(LOANS_SIGNS);
-    else await expect(note(page)).toHaveText("Checked against the wiki. Sentences without a mark are not checked.");
+    await expect(note(page)).toHaveText("Checked against the wiki. What has no mark is not checked.");
     expect(await places(page)).toEqual(before);
     await noSidewaysScroll(page, "#chatMessages");
   });
@@ -257,6 +307,144 @@ test("the room for a mark stays on the line of its claim's last word at every wi
   expect(await sweep()).toEqual(empty);
 });
 
+test("the room stays with the last letters of a word that is wider than the column, empty and drawn", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const release = holdCheck();
+  await open(page, await newThread("words"));
+  await ask(page, WORDS.question);
+  await expect(note(page)).toHaveAttribute("data-state", "running");
+  await settled(page);
+  // Per width: the answer's height, and the rooms that do not stand right behind their word's last letter.
+  const sweep = () => page.locator(".msg-bot .msg-body").evaluate((body: HTMLElement) => {
+    const lastLetters = [...body.querySelectorAll(".src-slot")].map((slot) => {
+      const walk = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      while (walk.nextNode() && walk.currentNode.compareDocumentPosition(slot) & Node.DOCUMENT_POSITION_FOLLOWING) {
+        // A place to break that nobody sees is no last letter.
+        const end = (walk.currentNode as Text).data.replace(/[\s\u200b]+$/, "").length;
+        if (end) { range.setStart(walk.currentNode, end - 1); range.setEnd(walk.currentNode, end); }
+      }
+      return { slot, range };
+    });
+    const out: { width: number; height: number; away: number[] }[] = [];
+    for (let width = 200; width <= 560; width += 2) {
+      Object.assign(body.style, { width: `${width}px`, flex: "none" });
+      const away = lastLetters.flatMap(({ slot, range }, i) => {
+        const [a, b] = [range.getBoundingClientRect(), slot.getBoundingClientRect()];
+        return Math.abs((a.top + a.bottom) / 2 - (b.top + b.bottom) / 2) < 8 && b.left >= a.right - 1 && b.width === 20 ? [] : [i];
+      });
+      out.push({ width, height: body.offsetHeight, away });
+    }
+    body.removeAttribute("style");
+    return out;
+  });
+  const empty = await sweep();
+  expect(empty).toHaveLength(181);
+  expect(empty.filter((w) => w.away.length).map((w) => `${w.width} px: ${w.away}`)).toEqual([]);
+  release();
+  await expect(note(page)).toHaveAttribute("data-state", "done");
+  expect((await signs(page)).filter(Boolean)).toHaveLength(7);
+  expect(await sweep()).toEqual(empty);
+});
+
+test("the room changes no letter before it: each stands as wide as in the same answer without rooms", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const release = holdCheck();
+  await open(page, await newThread("letters"));
+  await ask(page, LETTERS.question);
+  await expect(note(page)).toHaveAttribute("data-state", "running");
+  await settled(page);
+  // The letters whose width is not the one they have with no rooms in the answer.
+  const changed = () => page.locator(".msg-bot .msg-body").evaluate((body: HTMLElement) => {
+    const measure = (answer: HTMLElement) => {
+      Object.assign(answer.style, { width: "1200px", flex: "none" });
+      const walk = document.createTreeWalker(answer, NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      const out: { segment: string; width: number }[] = [];
+      while (walk.nextNode()) for (const { index, segment } of new Intl.Segmenter().segment((walk.currentNode as Text).data)) {
+        range.setStart(walk.currentNode, index);
+        range.setEnd(walk.currentNode, index + segment.length);
+        out.push({ segment, width: range.getBoundingClientRect().width });
+      }
+      return out;
+    };
+    // A copy, as the letters that are drawn already keep their shape when a room goes.
+    const bare = body.cloneNode(true) as HTMLElement;
+    bare.querySelectorAll(".src-slot").forEach((slot) => slot.remove());
+    body.after(bare);
+    const [marked, plain] = [measure(body), measure(bare)];
+    // A letter's width can differ by a hair with where it stands.
+    const other = marked.flatMap(({ segment, width }, i) => (Math.abs(width - plain[i]!.width) < 0.5 ? [] : [`${segment}: ${width.toFixed(1)}, not ${plain[i]!.width.toFixed(1)}`]));
+    const out = { rooms: body.querySelectorAll(".src-slot").length, letters: marked.length, other };
+    bare.remove();
+    body.removeAttribute("style");
+    return out;
+  });
+  const empty = await changed();
+  expect(empty.other).toEqual([]);
+  expect(empty.rooms).toBe(8);
+  expect(empty.letters).toBeGreaterThan(300);
+  release();
+  await expect(note(page)).toHaveAttribute("data-state", "done");
+  expect((await signs(page)).filter(Boolean)).toHaveLength(8);
+  expect(await changed()).toEqual(empty);
+});
+
+test("nobody tells the page how the checks ended: the lines go away, and the text a reader is at stays where it is", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 700 });
+  await page.clock.install();
+  holdCheck();
+  await open(page, await newThread("untold"));
+  // Not every browser holds a reader's place by itself.
+  await page.addStyleTag({ content: "#chatMessages { overflow-anchor: none; }" });
+  for (const n of [1, 2, 3]) {
+    await ask(page, RULES.question);
+    await expect(note(page)).toHaveAttribute("data-state", "running");
+    await expect(page.locator(".msg-source-note")).toHaveCount(n);
+  }
+  await settled(page);
+  await page.route("**/messages?thread=*", (route) => route.abort());
+  // In the second of the three answers: the first one's line goes above the reader, the others below.
+  const at = () => page.locator(".msg-bot li").nth(6).evaluate((el) => Math.round(el.getBoundingClientRect().top));
+  await page.locator(".msg-bot li").nth(6).evaluate((el) => {
+    const list = document.querySelector("#chatMessages")!;
+    list.scrollTop += el.getBoundingClientRect().top - list.getBoundingClientRect().top - 100;
+  });
+  const before = await at();
+  await page.clock.fastForward(126_000);
+  await expect(page.locator(".msg-source-note[data-state=running]")).toHaveCount(3);
+  expect(await at()).toBe(before);
+  await page.clock.fastForward(11_000);
+  await expect(page.locator(".msg-source-note")).toHaveCount(0);
+  expect(await at()).toBe(before);
+});
+
+test("a screen reader meets nothing at a claim without a mark, and the mark's name at one with it", async ({ page }) => {
+  const release = holdCheck();
+  await open(page, await newThread("spoken"));
+  await ask(page, LOANS.question);
+  await expect(note(page)).toHaveAttribute("data-state", "running");
+  await settled(page);
+  const cdp = await page.context().newCDPSession(page);
+  const spoken = async () => {
+    const { nodes } = await cdp.send("Accessibility.getFullAXTree");
+    const said = nodes.filter((n) => !n.ignored).map((n) => ({ role: n.role?.value as string, name: (n.name?.value ?? "") as string }));
+    return {
+      answer: said.some((n) => n.role === "StaticText" && n.name.includes("These are the rules")),
+      unseen: said.filter((n) => /^\p{Cf}+$/u.test(n.name)).length,
+      marks: said.filter((n) => n.role === "button" && /^(Source \d|No source|Does not match)/.test(n.name)).map((n) => n.name).toSorted(),
+    };
+  };
+  expect(await spoken()).toEqual({ answer: true, unseen: 0, marks: [] });
+  release();
+  await expect(note(page)).toHaveAttribute("data-state", "done");
+  expect(await spoken()).toEqual({ answer: true, unseen: 0, marks: [
+    "Does not match the page Loans at the library, section Late fees", "No source for this",
+    "Source 1: the page Loans at the library, section Loans", "Source 1: the page Loans at the library, section Loans",
+    "Source 2: the page Loans at the library, section Loans, says only a part of this", "Source 3: the page Loans at the library, section Late fees",
+  ] });
+});
+
 test("a reload during the check and after it shows the same marks, and a copied answer has none", async ({ page }) => {
   const release = holdCheck();
   await open(page, await newThread("reload"));
@@ -305,4 +493,31 @@ test("the admins' page: the numbers, and a red mark opened by keyboard", async (
     await page.setViewportSize({ width, height: 900 });
     await noSidewaysScroll(page);
   }
+});
+
+// Last: it stops the server that the other tests use.
+test("a shutdown in the middle of a check does not wait for it; the server that starts again has room for marks from its first load, and the answer reads as not checked", async ({ page }) => {
+  const release = holdCheck();
+  const thread = await newThread("shutdown");
+  await open(page, thread);
+  await ask(page, LOANS.question);
+  await expect(note(page)).toHaveAttribute("data-state", "running");
+  const gone = new Promise((r) => muninn!.once("exit", r));
+  const from = Date.now();
+  muninn!.kill("SIGTERM");
+  await gone;
+  // Waiting for the memory readings takes up to 10 seconds.
+  expect(Date.now() - from).toBeLessThan(5_000);
+  expect(said).toContain("Shutting down");
+  expect(said).not.toMatch(/ERR|Source check|write span/);
+
+  release();
+  await start();
+  // Before any page reads the thread.
+  const conversations = `${BASE}/chat/conversations`;
+  const listed = (await (await fetch(conversations)).json()) as { conversations: { id: string; userId: string }[] };
+  const { conversation } = (await (await fetch(`${conversations}/${listed.conversations.find((c) => c.userId === USER)!.id}`)).json()) as { conversation: { messages: { sender: string; threadId: string; text: string }[] } };
+  expect(conversation.messages.find((m) => m.sender === "bot" && m.threadId === thread)!.text.split("src-slot")).toHaveLength(LOANS_SIGNS.length + 1);
+  await open(page, thread);
+  await expect(note(page)).toHaveAttribute("data-state", "none");
 });

@@ -272,11 +272,11 @@ export function readStatusRowsView(raw: string | undefined): AttrRead<StatusRows
 
 // ── CaseBoard ───────────────────────────────────────────────────────────────
 
-const CASE_BOARD_VIEWS = ["rows", "dots"] as const;
+const CASE_BOARD_VIEWS = ["rows", "dots", "limit"] as const;
 export type CaseBoardView = (typeof CASE_BOARD_VIEWS)[number];
 
-/** A `CaseBoard view=` value: `dots` adds one square per case on the wiki
- *  reader's page render; anything else reads as `rows`. */
+/** A `CaseBoard view=` value: `dots` adds one square per case, `limit` a mark per case along
+ *  an axis with a line to drag, on the wiki reader's page render; anything else reads as `rows`. */
 export function readCaseBoardView(raw: string | undefined): AttrRead<CaseBoardView> {
   return readEnum(CASE_BOARD_VIEWS, "rows", raw);
 }
@@ -396,7 +396,8 @@ export const COMPONENT_SPEC = {
   },
   // Tracked cases from a YAML list beside the page; `labels` names each status
   // in the wiki's words (`hold:holdt ute,wait:venter`). See `case-board.ts`.
-  CaseBoard: { attrs: { src: text, labels: text, view: { parse: readCaseBoardView, enum: CASE_BOARD_VIEWS, default: "rows" } }, selfClosing: true },
+  // `number`, `limit` and `unit` belong to view="limit" (`case-limit.ts`); lint check 13 judges them.
+  CaseBoard: { attrs: { src: text, labels: text, view: { parse: readCaseBoardView, enum: CASE_BOARD_VIEWS, default: "rows" }, number: text, limit: text, unit: text }, selfClosing: true },
   // Run-to-run numbers from a CSV beside the page or a pipe-table body, with a
   // computed delta column. See `src/format/delta-table.ts`; a bad value fails visibly.
   DeltaTable: { attrs: { src: text, better: text, decimal: text }, selfClosing: true },
@@ -472,6 +473,9 @@ export const COMPONENT_SPEC = {
   // «Follow one case»: a table of steps, then a table of the cases that go
   // through them (`story.ts`); lint check `story`.
   Story: { attrs: { title: text } },
+  // A rule and examples of it, two tables, drawn with a number to drag
+  // (`try-rule.ts`); lint check `try-rule`.
+  TryRule: { attrs: { title: text } },
   // The facts a `you` step names, the last thing on the step's first line
   // (`check-trailing.ts`). Each attribute but `on` is one probe; the value
   // shapes are `parseCheckAttrs` (`check-tag.ts`, server-only).

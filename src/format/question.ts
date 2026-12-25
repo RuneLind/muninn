@@ -348,6 +348,25 @@ function questionDrawText(children: Block[]): string {
   return segments.join("\n");
 }
 
+/** The blocks {@link ParsedQuestion.drawBody} is the text of: each component's
+ *  contents in its place, and one line for a paragraph or an item. A table or
+ *  code is the parser's own block, so nothing is read back from text. */
+export function laidOpenBlocks(children: readonly Block[]): Block[] {
+  const nested = (list: ListBlock): Pick<ListBlock, "items" | "nested"> => ({
+    items: list.items.map(inlineRun),
+    ...(list.nested ? { nested: list.nested.map((under) => under?.map((c) => (c.type === "code_block" ? c : c.type === "paragraph" ? { ...c, text: inlineRun(c.text) } : { ...c, ...nested(c) }))) } : {}),
+  });
+  return children.flatMap((b): Block[] => {
+    if (b.type === "component") return laidOpenBlocks(b.children);
+    if (b.type === "text" || b.type === "blockquote") {
+      const lines = paragraphs(b.lines);
+      return lines.length > 0 ? [{ ...b, lines }] : [];
+    }
+    if (b.type === "heading") return [{ ...b, content: inlineRun(b.content) }];
+    return [b.type === "ul" || b.type === "ol" ? { ...b, ...nested(b) } : b];
+  });
+}
+
 function attrId(attrs: Record<string, string>): string | null {
   const id = (attrs.id ?? "").trim();
   return id === "" ? null : id;

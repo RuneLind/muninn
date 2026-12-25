@@ -79,7 +79,7 @@ import {
 } from "./wiki-answer-card-model.ts";
 import { escHtml as esc } from "./escape.ts";
 import { WIKI_PANEL_OUT_ATTR, wikiPanelFlag } from "./wiki-panel-mode.ts";
-import { paintPackage, readPackage, setPickable } from "./wiki-package-picture.ts";
+import { focusTick, markAnswer, paintPackage, readPackage } from "./wiki-package-picture.ts";
 
 /** What `/api/wiki/page` says about answers on this wiki (absent ⇒ none). */
 export interface PageAnswersInfo {
@@ -461,18 +461,7 @@ function syncPicture(ctx: CardsCtx, ui: CardUi): void {
   const { saved, live, ...answer } = answerPicture(ctx, ui);
   const choice = ui.pkg ? paintPackage(picture, ui.pkg, answer, live, ui.lang) : answer.choice;
   picture.classList.toggle("qt-live", live);
-  picture.querySelectorAll<HTMLElement>(".qt-answer").forEach((box) => {
-    const on = choice !== null && box.getAttribute("data-qt-choice") === choice;
-    box.classList.toggle("qt-chosen", on);
-    const pick = box.querySelector<HTMLElement>(".qt-pick");
-    pick?.setAttribute("aria-pressed", String(on));
-    setPickable(pick, live);
-    const you = box.querySelector<HTMLElement>(".qt-you");
-    if (you) {
-      you.hidden = !on;
-      you.textContent = on ? (saved ? ui.L.compare.yourAnswer : ui.L.compare.yourChoice) : "";
-    }
-  });
+  markAnswer(picture, choice, live, saved ? ui.L.compare.yourAnswer : ui.L.compare.yourChoice);
   const hint = picture.querySelector<HTMLElement>(".qt-hint");
   if (!hint) return;
   hint.hidden = !live;
@@ -862,6 +851,14 @@ function wireCard(ctx: CardsCtx, ui: CardUi): void {
     }
     const t = (e.target as HTMLElement).closest<HTMLElement>("button");
     if (!t || !section.contains(t)) return;
+    const need = t.getAttribute("data-qp-need");
+    if (need !== null) {
+      if (!ui.pkg || !answerPicture(ctx, ui).live) return;
+      setForm(ctx, ui, toggleRow(ui.pkg, ui, Number(need), ui.lang));
+      // The line and its button are gone: focus goes to the row it ticked.
+      focusTick(section, need);
+      return;
+    }
     if (t.classList.contains("q-edit") && !formBusy(ui)) {
       const a = ctx.answers.find((x) => x.answerId === t.getAttribute("data-answer-id"));
       if (!a || a.redacted || redactingNow(ui, a.answerId)) return;

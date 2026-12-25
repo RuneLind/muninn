@@ -1,6 +1,7 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
+import * as checksDb from "../db/answer-source-checks.ts";
 import type { StoredMarks, StoredSourceClaim } from "../db/answer-source-checks.ts";
-import { shownCheck, shownClaims, shownMarks } from "./shown.ts";
+import { shownCheck, shownChecks, shownClaims, shownMarks } from "./shown.ts";
 
 const at = (sentence: string, heading = "Loans", relPath = "concepts/Loans.md"): StoredSourceClaim["place"] =>
   ({ wiki: "library", relPath, title: "Loans", heading, sentence, missing: [], around: {} });
@@ -53,4 +54,17 @@ describe("shownCheck", () => {
     expect(shownCheck({ state: "failed", reason: "queue", claims: [] }, ANSWER)).toEqual({ state: "failed", reason: "queue" });
     expect(shownCheck({ state: "left_out", reason: "other_source", claims: [] }, ANSWER)).toEqual({ state: "left-out", reason: "other_source" });
   });
+});
+
+test("shownChecks: a check that has its row is over, also when the memory still says that it runs", async () => {
+  const failed: StoredMarks = { state: "failed", reason: "time_up", claims: [] };
+  const stored = spyOn(checksDb, "getAnswerSourceMarks").mockResolvedValue(new Map([["over", failed], ["ended", failed]]));
+  try {
+    const answers = ["over", "ended", "runs", "never"].map((id) => ({ id, content: "" }));
+    const checks = (await shownChecks("kari", answers, (id) => (id === "over" || id === "never" ? undefined : Date.now() - 7_000)))!;
+    expect([...checks].map(([id, c]) => [id, c.state])).toEqual([["over", "failed"], ["ended", "failed"], ["runs", "running"], ["never", "none"]]);
+    expect(checks.get("runs")!.elapsedMs).toBeWithin(7_000, 9_000);
+  } finally {
+    stored.mockRestore();
+  }
 });

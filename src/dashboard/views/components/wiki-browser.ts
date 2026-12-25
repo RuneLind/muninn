@@ -332,6 +332,7 @@ import { AREA_PARAM } from "./wiki-areas.ts";
 import { handleQuizClick, handleQuizInput, initQuiz, quizFromUrl, renderQuiz, setQuizListing, type QuizDeps } from "./wiki-quiz-controller.ts";
 import { headCardHtml, LINE_CLASS, toggleHeadCardFold } from "./wiki-head-card.ts";
 import { headCardInput } from "./wiki-head-card-input.ts";
+import { holdStartBox } from "./wiki-start-box.ts";
 import {
   initMenus,
   openThreadRowMenu,
@@ -1204,7 +1205,9 @@ function renderStart(): void {
     (staleTabAvailable() ? `<button class="wiki-tab${startTab === "stale" ? " active" : ""}" data-tab="stale">Stale</button>` : "") +
     "</div>" +
     `<div id="startBody">${startBodyHtml()}</div></div>`;
+  const putBoxBack = holdStartBox({ wiki: WIKI, hrefOf: pageUrlByRelPath, go: (url) => location.assign(url), home: goToStart });
   document.getElementById("articleWrap")!.innerHTML = html;
+  putBoxBack();
   setAtlasFull(startTab === "atlas");
   // The Atlas tab lazy-loads its projection into the placeholder just inserted.
   if (startTab === "atlas") initAtlas(atlasDeps());

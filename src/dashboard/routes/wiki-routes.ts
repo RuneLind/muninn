@@ -305,6 +305,8 @@ import { getLog } from "../../logging.ts";
 import { requireOwnUser, sessionIdentity, sessionRole } from "../../auth/guard.ts";
 import { authMode } from "../../auth/policy.ts";
 import { quizBankDirFor, quizNavHref, registerWikiQuizRoutes } from "./wiki-quiz.ts";
+import { startPageFor } from "../../bots/start-page-lookup.ts";
+import { startBoxFor, warmStartSearch, warnUnservedStartPages } from "./wiki-start-search.ts";
 import { viewerGroupKeys } from "../../format/question.ts";
 
 const log = getLog("dashboard", "wiki");
@@ -1553,8 +1555,14 @@ export function registerWikiReadRoutes(
         error: err instanceof Error ? err.message : String(err),
       });
     }
+    // The memo behind this re-reads the bots only when their files change, on a read-only wiki too.
+    warnUnservedStartPages(readSliceOnly);
+    const startBox = startBoxFor(entry, sessionRole(c));
+    const start = startPageFor(entry?.name);
+    if (entry && start && Object.keys(c.req.query()).every((k) => k === "wiki" || k === "bot")) void warmStartSearch(entry, start);
     return c.html(
       await renderWikiPage({
+        startBox,
         wikis,
         wikiDates,
         selected,

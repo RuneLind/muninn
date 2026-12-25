@@ -29,6 +29,7 @@ import { registerWikiReadRoutes, registerWikiToolRoutes } from "./routes/wiki-ro
 import { registerWikiGardenerRoutes } from "./routes/wiki-gardener-routes.ts";
 import { registerWikiAnswerRoutes } from "./routes/wiki-answers.ts";
 import { registerWikiQuizVerdictRoutes } from "./routes/wiki-quiz.ts";
+import { registerWikiStartSearchRoute, startWikiHref } from "./routes/wiki-start-search.ts";
 import { registerBenchmarkRoutes } from "./routes/benchmark-routes.ts";
 import { registerModelsRoutes } from "./routes/models-routes.ts";
 import { registerIndexingRoutes } from "./routes/indexing-routes.ts";
@@ -65,10 +66,12 @@ export function createDashboardRoutes(config: Config): Hono {
   // bookmark. The branch lives here rather than in the zone middleware because
   // it is a product decision about one route, not a boundary: with auth off
   // `sessionRole` is null and this is byte-identical to what it was. Where the
-  // read slice is in the user zone (the pod), the wiki is that surface.
+  // read slice is in the user zone (the pod), the wiki is that surface: the one
+  // with a start block, by name, since a bare `/wiki` opens the wiki that
+  // browser read last.
   const userLanding = servesWikiReadSliceOnly(profile) ? "/wiki" : "/chat";
   app.get("/", async (c) => {
-    if (sessionRole(c) === "user") return c.redirect(userLanding, 302);
+    if (sessionRole(c) === "user") return c.redirect(startWikiHref(profile) ?? userLanding, 302);
     return c.html(await renderDashboardPage());
   });
 
@@ -140,7 +143,7 @@ export function createDashboardRoutes(config: Config): Hono {
     ["wiki-read", (a) => registerWikiReadRoutes(a, config)],
     ["wiki", (a) => registerWikiToolRoutes(a, config)],
     // The fag quiz's verdict POST, export and confirm write the DB, not a wiki: kept on nais with the answers.
-    ["wiki-answers", (a) => { registerWikiAnswerRoutes(a, config); registerWikiQuizVerdictRoutes(a, config); }],
+    ["wiki-answers", (a) => { registerWikiAnswerRoutes(a, config); registerWikiQuizVerdictRoutes(a, config); registerWikiStartSearchRoute(a, config); }],
     ["wiki-gardener", (a) => registerWikiGardenerRoutes(a)],
     ["benchmark", (a) => registerBenchmarkRoutes(a)],
     ["models", (a) => registerModelsRoutes(a)],

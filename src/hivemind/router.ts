@@ -421,6 +421,7 @@ export class HivemindRouter {
         skipUserSave: true,
         // The peer wrote this text, so it is no source of the owner's memories, goals or schedules.
         skipExtractions: true,
+        sourceCheck: this.chatState.sourceCheckHook(botCfg, args.conversationId, args.thread.id),
         tracer,
       });
 
@@ -546,6 +547,7 @@ export class HivemindRouter {
         // don't persist or extract from it; `text` still reaches the model (assemblePrompt uses it).
         skipUserSave: true,
         skipExtractions: true,
+        sourceCheck: this.chatState.sourceCheckHook(botCfg, conv.id, threadId),
         tracer,
       });
       tracer.finish("ok", { inputTokens: turn?.inputTokens, outputTokens: turn?.outputTokens });
@@ -750,6 +752,7 @@ export class HivemindRouter {
         // `text` still reaches the model (assemblePrompt uses it).
         skipUserSave: true,
         skipExtractions: true,
+        sourceCheck: this.chatState.sourceCheckHook(botCfg, conv.id, threadId),
         tracer,
       });
       tracer.finish("ok", { inputTokens: turn?.inputTokens, outputTokens: turn?.outputTokens });

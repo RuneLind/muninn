@@ -64,10 +64,7 @@ function readText(root: Element): ReadPage {
       const data = (node as Text).data;
       // The reader prints a `<br>` as its letters; the sentence has a space there. In code both have the letters.
       const breaks = /<br/i.test(data) && !node.parentElement?.closest("code") ? [...data.matchAll(/<br\s*\/?>/gi)] : [];
-      // The box of a task. The sentence is without it, as without the item's own sign.
-      const box = node.parentElement?.tagName === "LI" && opens.has(letters.length) ? /^\s*\[[ xX]\]\s/.exec(data)?.[0].length ?? 0 : 0;
       for (const m of data.matchAll(/\P{M}\p{M}*/gu)) {
-        if (m.index < box) continue;
         if (m[0] === "\n") opens.add(letters.length);
         if (breaks.length && breaks.some((b) => m.index >= b.index && m.index < b.index + b[0].length)) continue;
         for (const char of m[0].length === 1 && m[0] <= "~" ? m[0] : m[0].normalize("NFC")) {

@@ -163,17 +163,43 @@ export interface QuestionLabels {
     leftOut: string;
     nothingLeftOut: string;
     hint: string;
+    /** The same on the Your work board, where a press on the row itself does nothing. */
+    boardHint: string;
     /** An own mix as the first line of the answer's text: `mixLead`, a colon and
      *  the ticked rows' names, or `mixNothing`. Saved answers hold these words
      *  in both languages, so a new wording must keep reading the old one. */
     mixLead: string;
     mixNothing: string;
+    /** The ticked rows that need one that is not, and the button that ticks it. */
+    needs: (rows: readonly string[], need: string) => string;
+    tickToo: string;
+  };
+  /** One visit under the package (`question-visit-view.ts`). */
+  visit: {
+    title: string;
+    /** The two looks of a step, and the word on a changed one. */
+    asToday: string;
+    byTicked: string;
+    changed: string;
+    /** Before the ticked rows that change a step, in the list of changes. */
+    changedBy: string;
+    /** The two lists: the heading, how many of all, and an empty list. */
+    changes: string;
+    stays: string;
+    of: (n: number, all: number) => string;
+    none: string;
+    /** Before the reason why the table is shown as written; a full stop follows it. */
+    notDrawn: string;
   };
   redacted: string;
   /** The log fold: an answer's earlier versions. */
   earlier: (n: number) => string;
   version: (n: number) => string;
 }
+
+/** «a», «b» and «c». */
+const listed = (names: readonly string[], and: string): string =>
+  names.map((n, i) => `${i === 0 ? "" : i === names.length - 1 ? ` ${and} ` : ", "}«${n}»`).join("");
 
 export const QUESTION_LABELS: Record<QuestionLanguage, QuestionLabels> = {
   en: {
@@ -275,8 +301,23 @@ export const QUESTION_LABELS: Record<QuestionLanguage, QuestionLabels> = {
       leftOut: "Left out",
       nothingLeftOut: "Nothing is left out",
       hint: "Click a row to tick it or leave it out, or click an answer. It counts when you press save further down.",
+      boardHint: "Click the box in front of a row to tick it or leave it out, or click an answer's name. It counts when you press «Answer» further down.",
       mixLead: "My own mix",
       mixNothing: "nothing",
+      needs: (rows, need) => `${listed(rows, "and")} ${rows.length > 1 ? "need" : "needs"} «${need}», which is not ticked.`,
+      tickToo: "Tick it too",
+    },
+    visit: {
+      title: "One visit, step by step",
+      asToday: "as today",
+      byTicked: "changed by a ticked row",
+      changed: "changed",
+      changedBy: "changed by",
+      changes: "Changes",
+      stays: "Stays as today",
+      of: (n, all) => `${n} of ${all}`,
+      none: "Nothing.",
+      notDrawn: "Shown as a table and not as a picture:",
     },
     redacted: "redacted",
     earlier: (n) => `Earlier versions (${n})`,
@@ -381,8 +422,23 @@ export const QUESTION_LABELS: Record<QuestionLanguage, QuestionLabels> = {
       leftOut: "Ikke med",
       nothingLeftOut: "Alt er med",
       hint: "Klikk på en rad for å ta den med eller la den være, eller klikk på et svar. Det teller når du lagrer lenger ned.",
+      boardHint: "Klikk i ruten foran en rad for å ta den med eller la den være, eller klikk på navnet på et svar. Det teller når du trykker «Answer» lenger ned.",
       mixLead: "Mitt eget utvalg",
       mixNothing: "ingenting",
+      needs: (rows, need) => `${listed(rows, "og")} trenger «${need}», som ikke er krysset av.`,
+      tickToo: "Kryss av den også",
+    },
+    visit: {
+      title: "Ett besøk, steg for steg",
+      asToday: "som i dag",
+      byTicked: "endret av en rad som er krysset av",
+      changed: "endret",
+      changedBy: "endret av",
+      changes: "Endres",
+      stays: "Blir som i dag",
+      of: (n, all) => `${n} av ${all}`,
+      none: "Ingenting.",
+      notDrawn: "Vist som tabell og ikke som tegning:",
     },
     redacted: "fjernet",
     earlier: (n) => `Tidligere versjoner (${n})`,

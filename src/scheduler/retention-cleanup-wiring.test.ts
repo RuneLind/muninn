@@ -48,6 +48,14 @@ describe("src/index.ts: retention cleanup wiring", () => {
     expect(text.indexOf("await closeDb(", shutdown)).toBeGreaterThan(awaited);
   });
 
+  test("shutdown stops the checks of answers before its first wait, so none starts while it waits for the rest", async () => {
+    const text = await readFile(INDEX, "utf8");
+    const shutdown = text.slice(text.indexOf("async function shutdown()"));
+    const stop = shutdown.search(/^  sourceCheckQueue\.stop\(\);$/m);
+    expect(stop).toBeGreaterThan(-1);
+    expect(stop).toBeLessThan(shutdown.search(/\bawait /));
+  });
+
   test("shutdown closes the pool with a timeout, so a statement blocked on a lock cannot hold the exit", async () => {
     const text = await readFile(INDEX, "utf8");
     const shutdown = text.indexOf("async function shutdown()");

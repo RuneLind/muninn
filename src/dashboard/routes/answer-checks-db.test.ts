@@ -9,15 +9,15 @@ import { rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Hono } from "hono";
-import { waitForPendingExtractions } from "../../ai/extraction-tracker.ts";
 import { disconnectAll } from "../../ai/mcp-tool-caller.ts";
 import { __resetAuditDedupForTest } from "../../auth/audit.ts";
-import type { AuthConfig } from "../../auth/mode.ts";
+import { parseAuthMode, type AuthConfig, type AuthMode } from "../../auth/mode.ts";
 import { __setAuthPolicyForTest } from "../../auth/policy.ts";
 import { createZoneMiddleware } from "../../auth/zone-middleware.ts";
 import type { BotConfig } from "../../bots/config.ts";
 import { chatState } from "../../chat/state.ts";
 import type { Config } from "../../config.ts";
+import { sourceCheckQueue } from "../../core/source-check.ts";
 import { insertAnswerSourceCheck, type SourceCheckReport } from "../../db/answer-source-checks.ts";
 import { getDb } from "../../db/client.ts";
 import { saveMessage } from "../../db/messages.ts";
@@ -59,7 +59,7 @@ beforeEach(async () => {
   for (const id of [MATE, BOSS]) await ensureUser({ id, username: id, platform: "entra" });
 });
 afterAll(async () => {
-  await waitForPendingExtractions(5_000);
+  await sourceCheckQueue.waitForPending(5_000);
   await disconnectAll();
   model.stop();
   __setAuthPolicyForTest(null);
@@ -67,14 +67,15 @@ afterAll(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
-function as(userId: string, role: "user" | "admin"): Hono {
+function as(userId: string, role: "user" | "admin", mode: AuthMode = "entra"): Hono {
   const app = new Hono();
-  app.use("*", async (c, next) => {
+  // Without a login there is nobody on the request.
+  if (mode !== "off") app.use("*", async (c, next) => {
     c.set("identity", { userId, displayName: userId, navIdent: null, oid: userId, provider: "entra", expiresAt: null });
     c.set("role", role);
     await next();
   });
-  app.use("*", createZoneMiddleware({ mode: "entra" } as AuthConfig));
+  app.use("*", createZoneMiddleware({ mode } as AuthConfig));
   app.route("/chat", createChatRoutes([bot], config, {}));
   app.route("/", createDashboardRoutes(config));
   return app;
@@ -143,18 +144,19 @@ test("one answer by its id: an id that is not one, no such answer and an answer 
   }
 });
 
+const place = { wiki: LIBRARY, relPath: "concepts/Loans.md", title: "Loans", heading: "Loans", sentence: "Three weeks.", missing: [], around: {} };
+async function store(daysAgo: number, check: { marks?: string[]; failed?: string; leftOut?: string; ms: number }): Promise<void> {
+  const messageId = await saveMessage({ userId: MATE, botName: BOT, username: "m", role: "assistant", content: "x" });
+  await insertAnswerSourceCheck({
+    messageId, questionId: null, earlierId: null, model: "m", ms: check.ms, claimsVersion: 1,
+    state: check.marks ? "done" : check.failed ? "failed" : "left_out",
+    reason: check.failed ?? check.leftOut ?? null,
+    claims: check.marks?.map((mark, i) => ({ n: i + 1, text: `claim ${i + 1}`, mark, ...(mark === "red" || mark === "full" ? { place } : {}) })) ?? null,
+  });
+  await getDb()`UPDATE answer_source_checks SET created_at = now() - make_interval(days => ${daysAgo}) WHERE message_id = ${messageId}`;
+}
+
 test("the numbers of a period", async () => {
-  const place = { wiki: LIBRARY, relPath: "concepts/Loans.md", title: "Loans", heading: "Loans", sentence: "Three weeks.", missing: [], around: {} };
-  const store = async (daysAgo: number, check: { marks?: string[]; failed?: string; leftOut?: string; ms: number }) => {
-    const messageId = await saveMessage({ userId: MATE, botName: BOT, username: "m", role: "assistant", content: "x" });
-    await insertAnswerSourceCheck({
-      messageId, questionId: null, earlierId: null, model: "m", ms: check.ms, claimsVersion: 1,
-      state: check.marks ? "done" : check.failed ? "failed" : "left_out",
-      reason: check.failed ?? check.leftOut ?? null,
-      claims: check.marks?.map((mark, i) => ({ n: i + 1, text: `claim ${i + 1}`, mark, ...(mark === "red" || mark === "full" ? { place } : {}) })) ?? null,
-    });
-    await getDb()`UPDATE answer_source_checks SET created_at = now() - make_interval(days => ${daysAgo}) WHERE message_id = ${messageId}`;
-  };
   await store(1, { marks: ["full", "red", "red"], ms: 2_000 });
   await store(2, { marks: [...Array(13).fill("full"), "unchecked"], ms: 4_000 });
   await store(3, { failed: "time_up", ms: 90_000 });
@@ -183,6 +185,48 @@ test("the numbers of a period", async () => {
   for (const days of ["8", "0", "7.0", "x", ""]) expect((await boss.request(`/api/answer-checks?days=${days}`)).status).toBe(400);
 });
 
+test("no check took time: there is no median and no slowest", async () => {
+  await store(1, { failed: "queue", ms: 0 });
+  await store(1, { leftOut: "other_source", ms: 3 });
+  expect(await report(as(BOSS, "admin"), 7)).toMatchObject({ outcomes: [{ count: 1 }, { count: 1 }], medianMs: null, slowestMs: null });
+});
+
+test("more red marks than the page lists: the newest 300, and how many there are", async () => {
+  await store(2, { marks: Array(299).fill("red"), ms: 1 });
+  await store(1, { marks: ["red", "red"], ms: 1 });
+  const { reds, redCount } = await report(as(BOSS, "admin"), 7);
+  expect([reds.length, redCount]).toEqual([300, 301]);
+  expect(reds.slice(0, 3).map((r) => r.n)).toEqual([1, 2, 1]);
+});
+
 test("no checks at all: empty numbers, and no share of nothing", async () => {
   expect(await report(as(BOSS, "admin"), 7)).toEqual({ outcomes: [], longAnswers: 0, medianMs: null, slowestMs: null, marks: {}, answersWithRed: 0, redCount: 0, reds: [] });
+});
+
+test.each([["not set", undefined, false], ["off", "off", false], ["local", "local", false], ["entra", "entra", true]])("MUNINN_AUTH %s: the page says that reading is logged exactly when a row is written", async (_what, setting, logged) => {
+  const mode = parseAuthMode({ MUNINN_AUTH: setting });
+  const messageId = await saveMessage({ userId: MATE, botName: BOT, username: "m", role: "assistant", content: "Three weeks." });
+  await insertAnswerSourceCheck({ messageId, questionId: null, earlierId: null, model: "m", ms: 1, claimsVersion: 1, state: "done", reason: null, claims: [] });
+  await getDb()`TRUNCATE activity_log`;
+  __setAuthPolicyForTest({ mode, authenticating: mode !== "off" });
+  const profile = process.env.MUNINN_PROFILE;
+  try {
+    const boss = as(BOSS, "admin", mode);
+    for (const url of ["/api/answer-checks", `/api/answer-checks/${messageId}`]) expect((await boss.request(url)).status).toBe(200);
+    if (logged) await until("the trail is written", async () => (await trail()).length === 2);
+    else await Bun.sleep(50);
+    expect(await trail()).toHaveLength(logged ? 2 : 0);
+    for (const [name, sentence, intro] of [
+      ["default", "Reading another person's answer is logged.", "This page says how that goes."],
+      ["nais", "Å lese andres svar blir logget.", "Her ser du hvordan det går."],
+    ] as const) {
+      process.env.MUNINN_PROFILE = name;
+      const html = await (await boss.request("/answer-checks")).text();
+      expect([name, html.includes(sentence), html.includes(intro)]).toEqual([name, logged, true]);
+    }
+  } finally {
+    if (profile === undefined) delete process.env.MUNINN_PROFILE;
+    else process.env.MUNINN_PROFILE = profile;
+    __setAuthPolicyForTest({ mode: "entra", authenticating: true });
+  }
 });

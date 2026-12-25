@@ -9,7 +9,10 @@ import { formatWebHtml } from "./web-format.ts";
 export const SOURCE_SLOT_HTML = '<span class="src-slot"></span>';
 
 export interface AnswerHtmlOptions {
-  /** Put a {@link SOURCE_SLOT_HTML} after each claim. Only for an answer that is checked. */
+  /** Only for the bubble that fills while the bot writes: a formula in code that is not closed yet stays as written. */
+  writing?: boolean;
+  /** Put a {@link SOURCE_SLOT_HTML} after each claim, and change nothing else, but that a claim
+   *  that ends in an empty component keeps the space before it. Only for a bot whose answers are checked. */
   sourceSlots?: boolean;
 }
 
@@ -19,9 +22,9 @@ export interface AnswerHtmlOptions {
  * bot writes all call this, so an answer never changes its look on the way.
  * Only the bot's own text belongs here: on a wiki page a `$` is a price.
  */
-export function formatAnswerHtml(text: string, opts?: AnswerHtmlOptions): string {
-  const markdown = plainSums(text);
-  if (!opts?.sourceSlots) return formatWebHtml(markdown, { tightHeadings: true });
+export function formatAnswerHtml(text: string, opts: AnswerHtmlOptions = {}): string {
+  const markdown = plainSums(text, opts);
+  if (!opts.sourceSlots) return formatWebHtml(markdown, { tightHeadings: true });
   return withSourceSlots(markdown);
 }
 
@@ -35,8 +38,10 @@ function withSourceSlots(markdown: string): string {
   let marked = "";
   let from = 0;
   for (const [n, claim] of claims.entries()) {
-    marked += clean.slice(from, claim.end) + `\x00SRCSLOT${n}\x00`;
-    from = claim.end;
+    // Not behind a place where the line may break (U+200B), or the slot could stand alone on the next.
+    const end = from + clean.slice(from, claim.end).replace(/\u200b+$/, "").length;
+    marked += clean.slice(from, end) + `\x00SRCSLOT${n}\x00`;
+    from = end;
   }
   const html = formatWebHtml(marked + clean.slice(from), { tightHeadings: true });
   return restoreParkedSentinels(html, "SRCSLOT", claims.map(() => SOURCE_SLOT_HTML), []);

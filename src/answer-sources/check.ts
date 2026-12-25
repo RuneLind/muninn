@@ -7,11 +7,13 @@ import type { Config } from "../config.ts";
 import type { BotConfig } from "../bots/config.ts";
 import type { ToolCall } from "../types.ts";
 import type { Tracer } from "../tracing/tracer.ts";
+import { acceptedOrigins } from "../auth/origin.ts";
+import { isAuthenticatingInstance, policyAllowedOrigins, policyDashboardPort } from "../auth/policy.ts";
 import { classifyFailure } from "../ai/failure.ts";
 import { executeOneShot } from "../ai/one-shot.ts";
-import { isReportIntentTool } from "../ai/stream-parser.ts";
+import { isReportIntentTool, isToolNamed } from "../ai/stream-parser.ts";
 import { tracedOneShot } from "../core/traced-one-shot.ts";
-import { CLAIMS_VERSION, claimsOf, plainText } from "../format/claims.ts";
+import { CLAIMS_VERSION, bareAddress, claimsOf } from "../format/claims.ts";
 import { getLog } from "../logging.ts";
 import { sha256 } from "../utils/date-hash.ts";
 import { isMarkdownWikiPath } from "../wiki/page-text.ts";
@@ -26,6 +28,7 @@ import { cutPage, fetchedPieces, onlyGaveError, returnedText, type CutPage, type
 import { PLACES_SYSTEM, WORDS_SYSTEM, placesPrompt, wordsPrompt } from "./prompts.ts";
 import type { WhichPlace } from "./same-words.ts";
 import { whichPlace } from "./which-place.ts";
+import { wordsIn } from "./words.ts";
 
 const log = getLog("answer-sources");
 
@@ -33,7 +36,8 @@ export interface AnswerSourcesInput {
   config: Config;
   /** Used as it comes: connector, address, model and thinking. */
   bot: BotConfig;
-  /** The tools that read the wiki. Any other tool in the turn is another source. */
+  /** The tools that read the wiki, by their own names (`isToolNamed`). Any other
+   *  tool in the turn is another source. */
   wikiTools: readonly string[];
   tracer: Tracer;
   question: string;
@@ -42,9 +46,10 @@ export interface AnswerSourcesInput {
   /** The markdown the bot wrote, with its sums already as plain text. */
   answer: string;
   toolCalls: readonly Pick<ToolCall, "name" | "output">[];
-  /** Test seams. */
-  oneShot?: typeof executeOneShot;
+  /** The time both calls have together, from now; {@link SOURCE_CHECK_LIMIT_MS} when absent. */
   limitMs?: number;
+  /** Test seam. */
+  oneShot?: typeof executeOneShot;
 }
 
 /** `full`: the place says all of the claim. `half`: a part. `red`: the place
@@ -62,7 +67,7 @@ export interface ClaimPlace extends WhichPlace {
   sentence: string;
   /** Set when the place is a table row. */
   row?: TableCells;
-  /** The words of the claim that neither the place nor `around` says. */
+  /** The words of the claim that neither the place, its heading and column names, nor `around` says. */
   missing: string[];
   /** What the card shows, as its reader sees it. */
   around: TextAround;
@@ -87,9 +92,15 @@ interface CheckFacts {
 
 type Outcome =
   | { status: "done"; claims: CheckedClaim[] }
-  | { status: "left_out"; reason: "other_source" | "no_wiki_text" };
+  | { status: "left_out"; reason: LeftOutReason };
 
-export type AnswerSourcesResult = CheckFacts & (Outcome | { status: "failed"; reason: "first_call" | "time_up" });
+export type LeftOutReason = "other_source" | "no_wiki_text";
+
+/** `time_up`: the limit was reached. `first_call`: call 1 failed or gave no list,
+ *  with time left. `internal`: a fault in our own code, and no word on the model. */
+export type FailedReason = "first_call" | "time_up" | "internal";
+
+export type AnswerSourcesResult = CheckFacts & (Outcome | { status: "failed"; reason: FailedReason });
 
 interface SourcePage {
   wiki: string;
@@ -102,16 +113,41 @@ interface SourcePage {
   pieces: FetchedPiece[];
 }
 
-const WIKI_LINK_RE = /\/wiki\?((?:[^\s()<>"'`]|\([^\s()<>"'`]*\))+)/g;
+/** An address in an answer, with a host or without one. It never reaches past `](`,
+ *  where the text of a link ends. */
+const ADDRESS_RE = /(?:https?:\/\/|(?<![\p{L}\p{N}.~:%/-]_{0,2})\/)(?:(?!\]\()[^\s()<>"`]|\([^\s()<>"`]*\))+/giu;
+/** Stands for the host of an address that has none. */
+const HERE = "http://here.invalid";
+
+/** Whether an address is a link's own (`[x](…)`, `[x](<…>)`, `<…>`), so that it is taken
+ *  whole. Any other is written in the text, and so is one in a link that was cut off. */
+function isLinkAddress(answer: string, start: number, end: number): boolean {
+  const before = answer.slice(Math.max(0, start - 3), start);
+  if (before.endsWith("](")) return /^(?:\)|\s+["'])/.test(answer.slice(end, end + 9));
+  // `<address|text>` ends at the bar.
+  return before.endsWith("<") && answer[end] === ">" && (before === "](<" || !answer.slice(start, end).includes("|"));
+}
+
+/** The wiki page that an address leads to. An instance with a login must know its
+ *  own addresses (`MUNINN_ALLOWED_ORIGINS`), and no other host counts there.
+ *  Without a login it may not know the address its bot was told to write, so any
+ *  host with the path `/wiki` counts: a link to a wiki of the same name on
+ *  another server is then read as ours. The text must still have been fetched. */
+function linkedPage(address: string): { wiki: string | undefined; relPath: string } | undefined {
+  if (!URL.canParse(address, HERE)) return undefined;
+  const { origin, pathname, searchParams } = new URL(address, HERE);
+  const relPath = searchParams.get("relPath");
+  if (!relPath || !/^\/wiki\/?$/.test(pathname)) return undefined;
+  if (origin !== HERE && isAuthenticatingInstance() && !acceptedOrigins(policyAllowedOrigins(), policyDashboardPort()).includes(origin)) return undefined;
+  return { wiki: searchParams.get("wiki") ?? undefined, relPath };
+}
 
 /** The wiki pages an answer links to, in the order it names them. */
-function linkedPages(answer: string): { wiki: string | undefined; relPath: string }[] {
-  return [...answer.matchAll(WIKI_LINK_RE)].flatMap((m) => {
-    const query = new URLSearchParams(m[1]!.replace(/&amp;/g, "&").replace(/#.*$/, ""));
-    const relPath = query.get("relPath");
-    return relPath ? [{ wiki: query.get("wiki") ?? undefined, relPath }] : [];
+const linkedPages = (answer: string) =>
+  [...answer.matchAll(ADDRESS_RE)].flatMap(({ 0: found, index }) => {
+    const address = isLinkAddress(answer, index, index + found.length) ? found : bareAddress(found);
+    return linkedPage(address.replace(/&amp;/g, "&")) ?? [];
   });
-}
 
 async function sourcePages(answer: string, returned: readonly string[]): Promise<SourcePage[]> {
   const pages: SourcePage[] = [];
@@ -137,9 +173,10 @@ async function sourcePages(answer: string, returned: readonly string[]): Promise
   return pages;
 }
 
-/** The offset right after the bracket that closes the one at `open`, or -1. */
+/** The offset right after the bracket that closes the one at `open`, or -1. A
+ *  text that never closes ends the search, or each quote in it would start one. */
 function closeOf(text: string, open: number): number {
-  const token = /"(?:[^"\\]|\\.)*"|[[\]{}]/g;
+  const token = /"(?:[^"\\]|\\[^])*"?|[[\]{}]/g;
   token.lastIndex = open;
   let depth = 0;
   for (let m = token.exec(text); m; m = token.exec(text)) {
@@ -150,27 +187,29 @@ function closeOf(text: string, open: number): number {
 }
 
 /**
- * The last complete list of entries in a reply, whatever text stands around it,
- * or null. An entry has its claim's number, so a list inside an entry is not
- * taken for the reply's when that one was cut off. An empty list counts only
- * when it is the whole reply.
+ * The last list of entries in a reply, whatever text stands around it, or null
+ * when that one is broken or cut off. A brace or a loose bracket outside a list
+ * means that a part of the reply is gone, and then there is none either: the
+ * list we would find could be an inner one. An empty list counts only when it is
+ * the whole reply.
  */
 export function listIn(reply: string): Record<string, unknown>[] | null {
   if (/^\s*(?:```\w*\s*)?\[\s*\]\s*(?:```\s*)?$/.test(reply)) return [];
   let last: Record<string, unknown>[] | null = null;
-  let end = 0;
-  for (const { index } of [...reply.matchAll(/\[(?=\s*\{)/g)].slice(0, 100)) {
-    if (index < end) continue;
-    const close = closeOf(reply, index);
+  const bracket = /[[\]{}]/g;
+  for (let m = bracket.exec(reply); m; m = bracket.exec(reply)) {
+    const end = m[0] === "[" ? closeOf(reply, m.index) : -1;
+    if (end < 0) return null;
+    bracket.lastIndex = end;
+    const text = reply.slice(m.index, end);
+    // «[1-1]» and «[note]» are no lists.
+    if (!text.includes("{")) continue;
+    last = null;
     try {
-      const list = (JSON.parse(reply.slice(index, Math.max(close, index))) as unknown[]).filter(
-        (x): x is Record<string, unknown> => typeof x === "object" && x !== null,
-      );
-      if (!list.some((x) => "c" in x || "n" in x)) continue;
-      last = list;
-      end = close;
+      const list = (JSON.parse(text) as unknown[]).filter((x): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x));
+      if (list.some((x) => "c" in x || "n" in x)) last = list;
     } catch {
-      // Not a list, or one that was cut off. The next bracket may open one.
+      // Broken. One after it may be whole.
     }
   }
   return last;
@@ -243,31 +282,22 @@ const PLACED_MARKS: Record<string, ClaimMark> = { same: "full", part: "half", ot
 /** Whether an entry's number is `n`. `Number(true)` is 1, and so is `Number([1])`. */
 const isNumber = (id: unknown, n: number) => (typeof id === "number" || typeof id === "string") && Number(id) === n;
 
-const AROUND_WORDS = "[\\s\"'`«»‹›“”„‟‘’‚.…]+";
-
-/** `word` as the claim has it, or undefined. Capitals, spaces, bold signs, and
- *  quotation marks and dots around it do not count, nor how a number is written. */
-function inClaim(word: string, claim: string): string | undefined {
-  if (!/[\p{L}\p{N}]/u.test(word)) return undefined;
-  if (claim.includes(word)) return word;
-  const bare = plainText(word).replace(new RegExp(`^${AROUND_WORDS}|${AROUND_WORDS}$`, "g"), "");
-  const form = bare
-    .replace(/[\\^$*+?.()|[\]{}]/g, "\\$&")
-    .replace(/(?<=\d)(?:\\\.|,)(?=\d)/g, "[.,]")
-    .replace(/(?<=\d)(?=(?:\d{3})+(?!\d))/g, "[\\s.]?");
-  return new RegExp(form, "iu").exec(claim)?.[0] || undefined;
+/** The words call 2 named for claim `n`, those of a second entry too, or null
+ *  when it gave none that we can use, or one that we cannot. */
+function namedWords(list: readonly Record<string, unknown>[] | null, n: number, claim: string): string[] | null {
+  const lists = (list ?? []).filter((x) => isNumber(x.n, n)).map((x) => x.not);
+  const usable = (not: unknown): not is (string | number)[] => Array.isArray(not) && not.every((w) => typeof w === "string" || typeof w === "number");
+  if (!lists.length || !lists.every(usable)) return null;
+  return wordsIn(claim, lists.flat().map(String));
 }
 
-/** The words call 2 named for claim `n`, or null when it gave no usable entry. */
-function namedWords(list: Record<string, unknown>[] | null, n: number, claim: string): string[] | null {
-  const not = list?.find((x) => isNumber(x.n, n))?.not;
-  if (!Array.isArray(not) || !not.every((w) => typeof w === "string" || typeof w === "number")) return null;
-  return [...new Set(not.flatMap((w) => inClaim(String(w), claim) ?? []))];
-}
+/** Claude (`ToolSearch`) and Copilot call a tool of their own to load a server's
+ *  tool before the tool itself; it gives back names only. */
+export const isNoSource = (tool: string) => isReportIntentTool(tool) || tool === "ToolSearch" || tool === "tool_search_tool";
 
 async function check(input: AnswerSourcesInput, deadline: number, setModel: (model: string) => void): Promise<Outcome> {
-  const calls = input.toolCalls.filter((c) => !onlyGaveError(c) && !isReportIntentTool(c.name));
-  if (calls.some((c) => !input.wikiTools.includes(c.name))) return { status: "left_out", reason: "other_source" };
+  const calls = input.toolCalls.filter((c) => !onlyGaveError(c) && !isNoSource(c.name));
+  if (calls.some((c) => !input.wikiTools.some((own) => isToolNamed(c.name, own)))) return { status: "left_out", reason: "other_source" };
 
   const pages = await sourcePages(input.answer, calls.map((c) => returnedText(c.output ?? "")));
   if (!pages.some((p) => p.pieces.length)) return { status: "left_out", reason: "no_wiki_text" };
@@ -279,12 +309,17 @@ async function check(input: AnswerSourcesInput, deadline: number, setModel: (mod
   const first = await askForList(input, deadline, "claude:source-places", PLACES_SYSTEM, placesPrompt(input, sent, pages));
   setModel(first.model);
 
+  const read = (entry: Record<string, unknown>): { mark: ClaimMark; at?: ReturnType<typeof pieceAt> } => {
+    const fit = typeof entry.fit === "string" ? entry.fit : "";
+    if (fit === "none" || fit === "opens") return { mark: fit };
+    const at = Object.hasOwn(PLACED_MARKS, fit) ? pieceAt(pages, entry.at) : undefined;
+    return at ? { mark: PLACED_MARKS[fit]!, at } : { mark: "unchecked" };
+  };
   const found = claims.map(({ n, text }, i) => {
-    const entry = i < sent.length ? first.list.find((x) => isNumber(x.c, n)) : undefined;
-    const fit = typeof entry?.fit === "string" ? entry.fit : "";
-    if (fit === "none" || fit === "opens") return { n, text, mark: fit as ClaimMark };
-    const at = Object.hasOwn(PLACED_MARKS, fit) ? pieceAt(pages, entry!.at) : undefined;
-    return at ? { n, text, mark: PLACED_MARKS[fit]!, at } : { n, text, mark: "unchecked" as ClaimMark };
+    const [one, ...more] = i < sent.length ? first.list.filter((x) => isNumber(x.c, n)).map(read) : [];
+    // Two entries that say different things: nobody knows which one is meant.
+    const agree = one && more.every((other) => other.mark === one.mark && other.at?.piece === one.at?.piece);
+    return { n, text, ...(agree ? one : { mark: "unchecked" as const, at: undefined }) };
   });
 
   const placed = found.flatMap((f) => (f.at && f.mark !== "red" ? [{ n: f.n, claim: f.text, page: f.at.page.name, piece: f.at.piece }] : []));
@@ -331,7 +366,7 @@ export async function checkAnswerSources(input: AnswerSourcesInput): Promise<Ans
     const result = await check(input, deadline, (m) => void (model = m || model));
     return { ...result, ...facts() };
   } catch (err) {
-    const reason = timeIsUp(deadline) || (err instanceof CheckCallError && err.message.endsWith("timeout")) ? "time_up" : "first_call";
+    const reason: FailedReason = !(err instanceof CheckCallError) ? "internal" : timeIsUp(deadline) ? "time_up" : "first_call";
     log.warn("Source check failed: {reason} ({error})", {
       botName: input.bot.name,
       reason,

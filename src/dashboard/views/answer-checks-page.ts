@@ -1,13 +1,19 @@
+import type { FailedReason, LeftOutReason } from "../../answer-sources/check.ts";
 import { MAX_CHECKED_CLAIMS } from "../../answer-sources/limits.ts";
+import { auditingEnabled } from "../../auth/audit.ts";
+import { authMode } from "../../auth/policy.ts";
 import { resolveServingProfile, type MuninnProfile } from "../../config.ts";
 import { escJsonScript } from "../../utils/escape-html.ts";
 import { SHARED_STYLES, answerChecksLabel, renderNav } from "./shared-styles.ts";
 
 export const ANSWER_CHECK_DAYS = [7, 14, 30] as const;
 
+/** `queue`: no place in the queue. `done`: made, so it has no reason. */
+type Reasons = Record<FailedReason | LeftOutReason | "queue" | "done", string>;
+
 const TEXTS = {
   nb: {
-    intro: "Svarene i chatten blir sjekket mot wikien etter at de er vist. Her ser du hvordan det går. Å lese andres svar blir logget.",
+    intro: "Svarene i chatten blir sjekket mot wikien etter at de er vist. Her ser du hvordan det går. «Ingen wikitekst å sjekke mot» betyr som regel at svaret ikke lenker til noen side boten har lest, men det kan også være at lenken mangler relPath, at siden ikke er Markdown eller ikke kan sendes til modellen, eller at boten ikke fikk noen hel linje fra siden, for eksempel fordi den er svært lang.",
     period: "Periode",
     days: "dager",
     checks: "Sjekker",
@@ -25,9 +31,10 @@ const TEXTS = {
       queue: "Feilet: køen var full",
       first_call: "Feilet: modellen svarte ikke brukbart",
       time_up: "Feilet: tiden gikk ut",
+      internal: "Feilet: en feil hos oss",
       other_source: "Utelatt: svaret brukte en annen kilde",
-      no_wiki_text: "Utelatt: ingen wikiside ble hentet",
-    },
+      no_wiki_text: "Utelatt: ingen wikitekst å sjekke mot",
+    } satisfies Reasons,
     markNames: { full: "Siden sier alt", half: "Siden sier en del", red: "Passer ikke med siden", none: "Ingen kilde", opens: "Åpner bare en liste", unchecked: "Ikke sjekket" },
     reds: "Røde merker",
     redsNone: "Ingen røde merker i perioden.",
@@ -47,7 +54,7 @@ const TEXTS = {
     loading: "Henter …",
   },
   en: {
-    intro: "Chat answers are checked against the wiki after they are shown. This page says how that goes. Reading another person's answer is logged.",
+    intro: "Chat answers are checked against the wiki after they are shown. This page says how that goes. “No wiki text to check against” usually means that the answer links to no page the bot read, but it can also be that the link has no relPath, that the page is not Markdown or may not be sent to the model, or that the bot got no whole line of the page, for example because it is very long.",
     period: "Period",
     days: "days",
     checks: "Checks",
@@ -65,9 +72,10 @@ const TEXTS = {
       queue: "Failed: the queue was full",
       first_call: "Failed: no usable reply from the model",
       time_up: "Failed: the time ran out",
+      internal: "Failed: a fault of our own",
       other_source: "Left out: the answer used another source",
-      no_wiki_text: "Left out: no wiki page was fetched",
-    },
+      no_wiki_text: "Left out: no wiki text to check against",
+    } satisfies Reasons,
     markNames: { full: "The page says all of it", half: "The page says a part", red: "Does not match the page", none: "No source", opens: "Only opens a list", unchecked: "Not checked" },
     reds: "Red marks",
     redsNone: "No red marks in this period.",
@@ -87,6 +95,8 @@ const TEXTS = {
     loading: "Loading …",
   },
 };
+
+const READS_LOGGED = { nb: "Å lese andres svar blir logget.", en: "Reading another person's answer is logged." };
 
 /** The page is a shell; its script fills it, with text only, never HTML from a row. */
 export function renderAnswerChecksPage(profile: MuninnProfile = resolveServingProfile()): string {
@@ -132,7 +142,7 @@ export function renderAnswerChecksPage(profile: MuninnProfile = resolveServingPr
   ${renderNav("answer-checks", { profile })}
   <main class="ac-page">
     <h2>${title}</h2>
-    <p class="ac-intro">${t.intro}</p>
+    <p class="ac-intro">${t.intro}${auditingEnabled(authMode()) ? ` ${READS_LOGGED[lang]}` : ""}</p>
     <div class="ac-period" role="group" aria-label="${t.period}">
       ${ANSWER_CHECK_DAYS.map((d, i) => `<button type="button" data-days="${d}" aria-pressed="${i === 0}">${d} ${t.days}</button>`).join("\n      ")}
     </div>

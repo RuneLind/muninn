@@ -1,68 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { placesOf, wordsAndText } from "./nearby.ts";
+import { wordsAndText } from "./nearby.ts";
 import { cutPage } from "./pieces.ts";
 
-const says = (text: string, words: string, bare?: "cell") => placesOf(text, words, bare).length > 0;
 /** Words of five letters and a space, `n` characters long. */
 const filler = (n: number) => "loaf ".repeat(Math.ceil(n / 5)).slice(0, n - 1) + " ";
-
-describe("placesOf", () => {
-  test.each([
-    ["Bread is baked at SIX", "six"],
-    ["the café in the hall", "Cafe"],
-    ["six, seven and eight", "six seven"],
-    ["a **rye** loaf", "`rye`  loaf"],
-    ["the bakeries are open", "bakeriet"],
-    ["from 10 - 20 loaves", "10 - 20"],
-    ["the fee is 3.5 % of it", "3.5%"],
-    ["rye 3,5 and wheat 4,5", "3.5 %"],
-    ["the share is 3,5.", "3.5 %"],
-    ["it is 3,5 for rye", "3.5 %"],
-    ["the fee is 5% of it", "5 %"],
-    ["the fee is 5 % of it", "5%"],
-    ["the fee is 5% of it", "5"],
-    ["the fee is 5% of it", "% of it"],
-    ["see §5 there", "§ 5"],
-    ["see § 5 there", "§5"],
-    ["see §5 there", "5"],
-    ["a loaf is 5kr", "5 kr"],
-    ["a loaf is 5 kr", "5kr"],
-    ["a loaf is 5kr", "5"],
-    ["a loaf is 5kr", "kr"],
-    ["a loaf is 10-20kr", "10-20 kr"],
-    ["see §5a there", "§ 5 a"],
-    ["rolls/bread are baked", "bread"],
-    ["rolls and bread", "rolls/and"],
-    ["a three-week loaf", "three week loaf"],
-    ["a three week loaf", "three-week loaf"],
-    ["a 3-week loaf", "3 week loaf"],
-  ])("«%s» says «%s»", (text, words) => expect(says(text.replace(/\*/g, ""), words)).toBe(true));
-
-  test.each([
-    ["sixteen loaves", "six"],
-    ["the bread", "breads"],
-    ["13,5 and 3,55 and 3.5.1", "3,5 %"],
-    ["five weeks, or 5 weeks", "5 %"],
-    ["a loaf, or 5 of them", "5 %"],
-    ["7.5 kr", "7,5 %"],
-    ["7.5kr", "7,5 %"],
-    ["kr 7,5 for a loaf", "7,5 %"],
-    ["a loaf takes 7,5 hours", "7,5 %"],
-    ["see § 7.5 there", "7,5 %"],
-    ["see § 5a there", "§ 5"],
-    ["15kr", "5 kr"],
-    ["form ab12cd", "cd"],
-    ["a non-baker", "baker"],
-    ["loaf 10/20", "20"],
-    ["på", "pa"],
-    ["a loaf", "«»"],
-  ])("«%s» does not say «%s»", (text, words) => expect(says(text, words)).toBe(false));
-
-  test("a table's share may lack its sign, a whole number too", () => {
-    expect(says("5", "5 %", "cell")).toBe(true);
-    expect(says("3.5", "3,5 %", "cell")).toBe(true);
-  });
-});
 
 describe("wordsAndText", () => {
   // One paragraph, cut into three pieces. The middle one is the place.
@@ -93,9 +34,27 @@ describe("wordsAndText", () => {
     expect(grown.around.after).toBe(plain.after);
   });
 
+  test("the day of a date that begins a line is said, and the card shows it", () => {
+    const p = cutPage("## Loans\n\n3. mai 2020 the new rules came into force.");
+    expect(wordsAndText(p, p.pieces[0]!, ["3. mai 2020"])).toMatchObject({ missing: [], around: { sentence: "3. mai 2020 the new rules came into force." } });
+  });
+
   test("the nearest place of a word decides the cut", () => {
     const p = page("", `Then ginger ${filler(250)}ginger.`);
     expect(wordsAndText(p, middle(p), ["ginger"]).around.after.length).toBeLessThanOrEqual(110);
+  });
+
+  test("the signs right beside a word come along in the cut", () => {
+    const before = page(`${filler(20)}(ginger) ${filler(200)}. `, "");
+    expect(wordsAndText(before, middle(before), ["ginger"]).around.before).toStartWith("(ginger) ");
+    const after = page("", `Then ${filler(200)}(ginger). ${filler(20)}`);
+    expect(wordsAndText(after, middle(after), ["ginger"]).around.after).toEndWith(" (ginger).");
+  });
+
+  test("the sentences of one line have a space between them, also under the page's second heading", () => {
+    const [one, two] = ["A card is free for everyone who lives in the town.", "A child gets one together with a parent or a teacher."];
+    const p = cutPage(`# Films\nA film.\nA map.\n## Cards\n${one} ${two} ${SENTENCE}`);
+    expect(wordsAndText(p, middle(p), []).around.before).toBe(`${one} ${two} `);
   });
 
   test("a word cut in two at the edge is not found", () => {
@@ -122,10 +81,46 @@ describe("wordsAndText", () => {
 
   test("a row is read with its heading and columns, and never with the rows beside it", () => {
     const p = cutPage("## Fees\n| Bread | Fee | Day |\n|---|---|---|\n| Rye | 3.5 | Monday |\n| Wheat | 4.5 | Friday |");
-    expect(wordsAndText(p, p.pieces[0]!, ["3.5 %", "fees", "day", "Friday", "4.5 %"])).toEqual({
-      missing: ["Friday", "4.5 %"],
+    expect(wordsAndText(p, p.pieces[0]!, ["3.5", "rye 3.5", "fees", "day", "Friday", "4.5"])).toEqual({
+      missing: ["Friday", "4.5"],
       around: { before: "", sentence: "Rye · 3.5 · Monday", after: "", moreBefore: false, moreAfter: false },
     });
+  });
+
+  // The place is «A book is lent.», and «saffron» stands under another heading.
+  const PLACE = "A book is lent.";
+  test.each([
+    ["the next heading", `## Loans\n${PLACE}\n## Films\nSaffron.`, "", ""],
+    ["the heading before", `## Films\nSaffron.\n## Loans\n${PLACE}`, "", ""],
+    ["text before the page's first heading", `Saffron.\n\n# Loans\n${PLACE}`, "", ""],
+    ["a place before the first heading", `Read this.\n${PLACE}\n# Saffron\nA film.`, "Read this.\n", ""],
+    ["two headings after each other", `# Saffron\n## Loans\n${PLACE}\n## Films\n### Saffron\nA film.`, "", ""],
+    ["a smaller heading inside the section", `## Loans\n${PLACE}\n### Films\nSaffron.`, "", ""],
+    ["a heading that repeats", `## Loans\nSaffron.\n## Loans\n${PLACE}\n## Loans\nSaffron.`, "", ""],
+    ["headings inside components", `<Callout title="x">\n## Films\nSaffron.\n</Callout>\n<Fold title="y">\n## Loans\n${PLACE}\n</Fold>\nAsk us.\n<Fold title="z">\n## Films\nSaffron.\n</Fold>`, "", "\nAsk us."],
+    ["the last section, with more in it", `## Films\nSaffron.\n## Loans\nRead this.\n${PLACE}\nAsk us.`, "Read this.\n", "\nAsk us."],
+  ])("the text around stays under the sentence's own heading: %s", (_, body, before, after) => {
+    const p = cutPage(body);
+    expect(wordsAndText(p, p.pieces.find((x) => x.text === PLACE)!, ["saffron"])).toEqual({
+      missing: ["saffron"],
+      around: { before, sentence: PLACE, after, moreBefore: false, moreAfter: false },
+    });
+  });
+
+  test("a line in a quote that looks like a heading is text to the reader, and ends no section", () => {
+    const p = cutPage(`${PLACE}\n\n> ## Films\n> Saffron.`);
+    expect(wordsAndText(p, p.pieces[0]!, ["saffron"])).toMatchObject({ missing: [], around: { after: "\n## Films\nSaffron." } });
+  });
+
+  test("the text goes on when there is more under the same heading, and only then", () => {
+    const long = `Then ${filler(200)}.`;
+    const more = (body: string) => {
+      const p = cutPage(body);
+      const { moreBefore, moreAfter } = wordsAndText(p, p.pieces.find((x) => x.text === PLACE)!, []).around;
+      return [moreBefore, moreAfter];
+    };
+    expect(more(`## Films\n${long}\n## Loans\n${PLACE}\n${long}`)).toEqual([false, true]);
+    expect(more(`## Loans\n${long}\n\n${PLACE}\n## Films\n${long}`)).toEqual([true, false]);
   });
 
   // One row under one heading: the named word is said, or it is missing.
@@ -135,13 +130,15 @@ describe("wordsAndText", () => {
   };
 
   test.each([
-    ["5", "5 %"],
-    ["**5**", "5%"],
-    ["7.5", "7,5 %"],
     ["5%", "5 %"],
+    ["**5** %", "5 percent"],
+    ["7,5 percent", "7.5 %"],
   ])("a cell «%s» says «%s»", (cell, word) => expect(inRow(cell, word)).toBe(true));
 
   test.each([
+    ["5", "5 %"],
+    ["**5**", "5%"],
+    ["7.5", "7,5 %"],
     ["5 kr", "5 %"],
     ["5 weeks", "5 %"],
     ["7.5 kr", "7,5 %"],
@@ -150,4 +147,19 @@ describe("wordsAndText", () => {
 
   test.each([["Section 5", "5 %"], ["5", "5 %"], ["Section 7.5", "7,5 %"], ["7.5", "7,5 %"]])("a row's heading «%s» does not say «%s»", (heading, word) =>
     expect(inRow("free", word, heading)).toBe(false));
+
+  test("a column's name and the cell under it are not read as one number", () => {
+    const p = cutPage("## Fees\n| Loaf | Week 1 | Week |\n|---|---|---|\n| Rye | 500 kr | 5 | kr 10 |");
+    const words = ["1 500 kr", "5 kr", "500 kr", "week 5"];
+    expect(wordsAndText(p, p.pieces[0]!, words).missing).toEqual(["1 500 kr", "5 kr"]);
+  });
+
+  test.each([["## 7.5 Late fees\nA book has a fee.\n"], ["## Fees\nA book has a fee.\n7.5 Films\n"], ["## Fees\nA book has a fee.\nA film has 7,5 of them.\n"]])(
+    "a decimal without its sign near a sentence is no share: %j",
+    (body) => {
+      const p = cutPage(body);
+      const { missing } = wordsAndText(p, p.pieces[0]!, ["7,5 %", "7,5"]);
+      expect(missing).toEqual(["7,5 %"]);
+    },
+  );
 });

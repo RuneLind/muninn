@@ -24,6 +24,7 @@
 import { chartBody, chartTable, readChart } from "../format/chart-block.ts";
 import { parseMeterAttrs, readCaseBoardView, readChartKind } from "../format/component-spec.ts";
 import { parseCaseBoard } from "../format/case-board.ts";
+import { readCaseLimit } from "../format/case-limit.ts";
 import { headerKey } from "../format/delta-table.ts";
 import { CHAIN_VIEW_MIN, pageDecisionData, prStripHtml, viewSlot } from "../format/decision-views.ts";
 import { componentBlocks, parseBlocks, type Block, type ComponentName, type TableBlock } from "../format/markdown-ast.ts";
@@ -187,11 +188,12 @@ function screenPictures(window: Block[], files: LoadedPageFiles | undefined): Sc
       else if (b.name === "SystemMap") {
         const read = readSystemMapBlock(b.attrs, chartBody(b.children).table, (raw) => raw, () => "");
         if (read.rows.some((r) => r.status === "wrong")) p.systemMapWrong = true;
-      } else if (b.name === "CaseBoard" && readCaseBoardView(b.attrs.view).value === "dots") {
+      } else if (b.name === "CaseBoard" && readCaseBoardView(b.attrs.view).value !== "rows") {
         // D23: a file that cannot be read leaves the check silent.
         const f = b.attrs.src ? files?.get(b.attrs.src) : undefined;
         const data = f?.ok ? parseCaseBoard(f.text) : null;
-        if (!data || !data.ok || data.total >= 5) p.caseDots = true;
+        const limit = b.attrs.view === "limit";
+        if (!data || !data.ok || (data.total >= 5 && !(limit && "fault" in readCaseLimit(data, b.attrs, "en")))) p.caseDots = true;
       }
       walk(b.children);
     }
@@ -220,7 +222,7 @@ function hasCostTable(blocks: Block[]): boolean {
 /** What a genre accepts, worded for the message. */
 const ACCEPTS: Record<Exclude<Genre, "none">, string> = {
   campaign: '<Chart kind="range"> of the slice costs, a <Meter> that is not full, <Chart kind="bars">, or a PR strip or chain view the reader draws',
-  investigation: '<Chart kind="funnel"> or <Chart kind="bars">, <CaseBoard view="dots"> with 5 or more cases, or <RuleTree>',
+  investigation: '<Chart kind="funnel"> or <Chart kind="bars">, <CaseBoard view="dots"> or view="limit" with 5 or more cases, or <RuleTree>',
   runbook: '<DeltaTable> or <Chart kind="bars">',
   "run-report": '<Chart kind="bars"> or <DeltaTable>',
   bug: "<SystemMap> with a wrong row, a mermaid fence, or a <Story> the reader draws",

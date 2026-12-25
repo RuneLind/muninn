@@ -48,6 +48,7 @@ import { DISCUSS_TEXT_HIDDEN, discussContext, touchesPeek, type DiscussContext }
 import { HANDOFF_QUESTION_MAX, HANDOFF_SELECTION_MAX, HANDOFF_SELECTION_MIN } from "../../../wiki/discuss-bounds.ts";
 import { askInDiscuss, discussAgentOn, discussPageOn, discussSendBlocked, setDiscussAgentEnabled } from "./wiki-discuss-tab.ts";
 import { holdPassage, type HeldPassage } from "./wiki-discuss-state.ts";
+import { wikiDiscussRefusedMessage } from "./wiki-readonly-client.ts";
 
 export const DISCUSS_HANDOFF_PAGE_BTN_ID = "wikiDiscussHandoffPageBtn";
 export const DISCUSS_HANDOFF_PANEL_ID = "wikiDiscussHandoffPanel";
@@ -280,7 +281,7 @@ function askHere(): void {
   // ⌘/Ctrl+Enter reaches here from the question box, which no read-only
   // selector covers: check at the send, not only through the agent flag.
   if (discussSendBlocked()) {
-    status.textContent = "This wiki is read-only: nothing on it is sent to a model.";
+    status.textContent = wikiDiscussRefusedMessage();
     return;
   }
   const question = el.querySelector<HTMLTextAreaElement>(".wiki-handoff-q")!.value.trim();

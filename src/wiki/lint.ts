@@ -84,7 +84,9 @@
  * 13. case-board-labels — a `<CaseBoard labels=>` entry whose key is not a
  *                      case status (`hold`, `wait`, `wrong`, `none`, `ok`), or
  *                      that has no `key:label` shape (the board ignores it
- *                      and shows the status), and a key given twice (D42).
+ *                      and shows the status), and a key given twice (D42); and
+ *                      a `view="limit"` board the reader cannot draw, or its
+ *                      attributes on a board with another view.
  * 14. state-outside-home / state-not-owner / state-owns-unread — volatile
  *                      state (a PR's, a release's, a Jira issue's) written
  *                      outside its home on a live report page, a home stating
@@ -183,6 +185,12 @@
  * 33. story          — on any page that is not culled, why the reader shows a
  *                      `<Story>` as its two tables and not as a drawing
  *                      (warning). Rules: `lint-story.ts`.
+ * 34. try-rule       — the same for a `<TryRule>`: why the reader shows the
+ *                      rule and its examples and no picture (warning). Rules:
+ *                      `lint-try-rule.ts`.
+ * 35. question-visit — the same for the visit in a `<Question>` card: why the
+ *                      reader shows its steps as a table, and wrong names under
+ *                      `Needs` (warning). Rules: `lint-visit.ts`.
  *
  * The store's index builder silently drops unresolved link targets
  * (`store.ts:389-399`), so broken-link recomputes resolution here from the raw
@@ -228,6 +236,8 @@ import { checkTextDiagrams, TEXT_DIAGRAM_LINT_CHECKS } from "./lint-text-diagram
 import { checkDiagrams, DIAGRAM_LINT_CHECKS } from "./lint-diagram.ts";
 import { checkSteps, STEPS_LINT_CHECKS } from "./lint-steps.ts";
 import { checkStories, STORY_LINT_CHECKS } from "./lint-story.ts";
+import { checkTryRules, TRY_RULE_LINT_CHECKS } from "./lint-try-rule.ts";
+import { checkVisits, VISIT_LINT_CHECKS } from "./lint-visit.ts";
 import { checkSystemMapDrift, checkSystemMaps, SYSTEM_MAP_DRIFT_LINT_CHECKS, SYSTEM_MAP_LINT_CHECKS, type SystemMapPage } from "./lint-system-map.ts";
 import { isReservedBasename } from "./frontmatter-lists.ts";
 import { declaredEffortOf, effortHead, EFFORT_ID_RE, sameEffortName } from "./work-map/ids.ts";
@@ -236,7 +246,7 @@ import { checkCrossRefs, CROSS_REF_LINT_CHECKS, queryCardText, scanXrefPage, typ
 import { checkPlanFold, FOLD_LINT_CHECKS } from "./lint-fold.ts";
 import { CROSS_WIKI_LINT_CHECKS, crossWikiLint, type CrossWikiLintDeps } from "./lint-cross-wiki.ts";
 import { parseWorkMap } from "./work-map/schema.ts";
-import { COMPONENT_OPEN_RE, countFactWrappers, parseBlocks } from "../format/markdown-ast.ts";
+import { COMPONENT_OPEN_RE, componentBlocks, countFactWrappers, parseBlocks } from "../format/markdown-ast.ts";
 import {
   closeNearMisses,
   itemReopened,
@@ -252,7 +262,10 @@ import {
 import { unclosedCards, type UnclosedCard } from "../format/question-unclosed.ts";
 import { cardRecommendation, triageQuestionPage } from "./card-recommendation.ts";
 import { normalizeRoleKey } from "../format/lane-roles.ts";
-import { CASE_STATUSES, parseCaseLabels } from "../format/case-board.ts";
+import { CASE_STATUSES, CASEBOARD_NONE, caseBoardWarnings, parseCaseBoard, parseCaseLabels } from "../format/case-board.ts";
+import { caseLimitAttrFault, readCaseLimit } from "../format/case-limit.ts";
+import { readCaseBoardView } from "../format/component-spec.ts";
+import { CASE_LIMIT_NO_SRC, lookupPageFile, pageFileFailureText, pageFileName } from "../format/query-block.ts";
 import type { Block } from "../format/markdown-ast.ts";
 import { cardsOutsideWaitingLanes, formatWebHtml, type LaneCardSite } from "../web/web-format.ts";
 
@@ -287,6 +300,8 @@ export const LINT_CHECKS = [
   ...STEPS_LINT_CHECKS,
   ...SYSTEM_MAP_LINT_CHECKS,
   ...STORY_LINT_CHECKS,
+  ...TRY_RULE_LINT_CHECKS,
+  ...VISIT_LINT_CHECKS,
   ...SYSTEM_MAP_DRIFT_LINT_CHECKS,
   ...STALE_LINT_CHECKS,
   ...GENRE_LINT_CHECKS,
@@ -298,7 +313,7 @@ export const LINT_CHECKS = [
 export type LintCheck = (typeof LINT_CHECKS)[number];
 
 /** The checks that read a page's own text, its relPath and the reader
- *  config's `roleKeys` (checks 5, 6, 6b, 10, 10b, 11, 12, 13, 15, 16, 17, 18, 19, 20, 26 and 33),
+ *  config's `roleKeys` (checks 5, 6, 6b, 10, 10b, 11, 12, 13, 15, 16, 17, 18, 19, 20, 26, 33, 34 and 35),
  *  and for check 15 the data files the page names ({@link pageTextFiles}). Check
  *  11's Tldr half and check 10b's `question-no-card` read `plan_status`, which
  *  the index parses from the page's own frontmatter ({@link readPlanStatus}).
@@ -335,6 +350,8 @@ export const PAGE_TEXT_LINT_CHECKS = [
   ...STEPS_LINT_CHECKS,
   ...SYSTEM_MAP_LINT_CHECKS,
   ...STORY_LINT_CHECKS,
+  ...TRY_RULE_LINT_CHECKS,
+  ...VISIT_LINT_CHECKS,
   ...GENRE_LINT_CHECKS,
 ] as const satisfies readonly LintCheck[];
 
@@ -1279,16 +1296,21 @@ function checkRoleKeys(page: PageRef, rawContent: string, roleKeys: readonly str
  * that is not a case status, or an entry with no `key:label` shape. The board
  * ignores it and shows the status itself, so the finding names the entry and
  * the keys it may use. The line is the board's own tag line, off the parser.
+ *
+ * A `view="limit"` board whose picture the reader cannot draw is named here
+ * too, with the reader's own reason (`readCaseLimit`); without the file, only
+ * what the attributes say by themselves. On a board with another view, the
+ * attributes only that view reads are named once.
  */
-function checkCaseBoardLabels(page: PageRef, rawContent: string): LintFinding[] {
-  if (!rawContent.includes("<CaseBoard") || !rawContent.includes("labels=")) return [];
+function checkCaseBoards(page: PageTextRef, rawContent: string, files?: LoadedPageFiles): LintFinding[] {
+  if (!rawContent.includes("<CaseBoard")) return [];
   const body = stripFrontmatter(rawContent);
   const bodyAt = rawContent.slice(0, rawContent.length - body.length).split("\n").length - 1;
   const findings: LintFinding[] = [];
   const walk = (bs: Block[]) => {
     for (const b of bs) {
       if (b.type !== "component") continue;
-      if (b.name === "CaseBoard" && b.attrs.labels !== undefined) {
+      if (b.name === "CaseBoard") {
         const line = b.line === undefined ? undefined : bodyAt + b.line + 1;
         const { bad, duplicates } = parseCaseLabels(b.attrs.labels);
         const messages = [
@@ -1297,6 +1319,8 @@ function checkCaseBoardLabels(page: PageRef, rawContent: string): LintFinding[] 
               `<CaseBoard labels=> entry "${entry}" is not status:label with a status of ${CASE_STATUSES.join(", ")}; the board shows the status unlabelled`,
           ),
           ...duplicates.map((d) => `<CaseBoard labels=> key "${d.key}" is given more than once; the last label, "${d.label}", applies`),
+          ...caseLimitFaults(b.attrs, page.culled ? undefined : files),
+          ...unreadLimitAttrs(page, b.attrs),
         ];
         for (const message of messages) {
           findings.push({ check: "case-board-labels", relPath: page.relPath, message, ...(line ? { line } : {}) });
@@ -1309,13 +1333,46 @@ function checkCaseBoardLabels(page: PageRef, rawContent: string): LintFinding[] 
   return findings;
 }
 
+/** Why the reader draws no `view="limit"` picture for a board, and what it
+ *  shows instead, as a finding's message; empty when it draws one. With no
+ *  `files` (a culled page's are not read), only what holds for any file. */
+function caseLimitFaults(attrs: Record<string, string>, files: LoadedPageFiles | undefined): string[] {
+  if (readCaseBoardView(attrs.view).value !== "limit") return [];
+  const src = (attrs.src ?? "").trim();
+  if (!src) return [`<CaseBoard view="limit">: ${CASE_LIMIT_NO_SRC.en}; the reader shows no rows`];
+  if (!files) {
+    const fault = caseLimitAttrFault(attrs);
+    return fault ? [`<CaseBoard view="limit">: ${fault.en}; the reader draws no picture`] : [];
+  }
+  const file = lookupPageFile(files, src, "yaml");
+  const board = file.ok ? parseCaseBoard(file.text) : null;
+  if (!board?.ok || board.total === 0) {
+    const said = board?.ok ? [CASEBOARD_NONE, ...caseBoardWarnings(board)].join(", ") : board?.reason;
+    const why = file.ok ? `${said}: ${pageFileName(src)}` : pageFileFailureText(file.reason, src, "Cases");
+    return [`<CaseBoard view="limit">: ${why}; the reader shows no rows`];
+  }
+  const read = readCaseLimit(board, attrs, "en");
+  return "fault" in read ? [`<CaseBoard view="limit">: ${read.fault.en}; the reader shows the rows alone`] : [];
+}
+
+/** The limit view's attributes on a board with another view, in one message.
+ *  None beside a misspelled `view=` where check 15 runs: it names that fault. */
+function unreadLimitAttrs(page: PageTextRef, attrs: Record<string, string>): string[] {
+  const view = readCaseBoardView(attrs.view);
+  if (view.value === "limit" || (view.fellBack && judgesComponents(page))) return [];
+  const names = ["number", "limit", "unit"].filter((k) => attrs[k] !== undefined).map((k) => `${k}=`);
+  if (names.length === 0) return [];
+  const [verb, them] = names.length === 1 ? ["is", "it"] : ["are", "them"];
+  return [`<CaseBoard>: ${names.join(", ").replace(/, ([^,]*)$/, " and $1")} ${verb} read only with view="limit"; the reader leaves ${them} out`];
+}
+
 /**
  * The {@link PAGE_TEXT_LINT_CHECKS} over one page, in `lintWiki`'s order.
  * Checks 5, 6 and 6b run on every page, reserved infra included: index.md is
  * where the truncated one-liners land, and log.md and index.md carry
  * [[links]] like any page. Check 10 runs on every page (a card's state is the
  * page's own business), 12 on a page with a role lane or a role-shaped
- * question target, 13 on a page with a labelled CaseBoard, 11's first half on a
+ * question target, 13 on a page with a CaseBoard, 11's first half on a
  * page with a DecisionLog or StatusRows, 10b on a page with a `<Question>` or
  * (its `question-no-card` half) a `proposed`/`in-flight` plan with a DecisionLog, 15 on an `.mdx` page that is not
  * culled, 11's Tldr half on an `.mdx` page that is a live report page or a
@@ -1336,13 +1393,13 @@ export function checkPageText(
     ...checkQuestions(page, content),
     ...checkCardShape(page, content),
     ...checkRoleKeys(page, content, roleKeys),
-    ...checkCaseBoardLabels(page, content),
+    ...checkCaseBoards(page, content, files),
     ...checkReportTop(page, content),
     ...checkDecisionChain(page, content),
   ];
   if (judgesComponents(page)) findings.push(...checkComponents(page.relPath, content, undefined, files), ...checkPageChains(page.relPath, content), ...checkCharts(page, content), ...checkRuleTrees(page, content), ...checkGlossaries(page, content), ...checkDiagrams(page, content, files), ...checkSteps(page, content, files), ...checkGenre(page, content, files));
-  // The reader draws a `<SystemMap>` and a `<Story>` on `.md` pages too, so their checks skip only culled pages.
-  if (!page.culled) findings.push(...checkSystemMaps(page, content), ...checkStories(page, content));
+  // The reader draws a `<SystemMap>`, a `<Story>`, a `<TryRule>` and a card's visit on `.md` pages too, so their checks skip only culled pages.
+  if (!page.culled) findings.push(...checkSystemMaps(page, content), ...checkStories(page, content), ...checkTryRules(page, content), ...checkVisits(page, content));
   if (!reservedBasename(page.relPath) && !page.culled) findings.push(...checkTldr(page, content), ...checkTextDiagrams(page, content));
   return findings;
 }
@@ -1356,9 +1413,12 @@ export const judgesComponents = (page: Pick<PageTextRef, "relPath" | "culled">):
  *  check): every `<Query>` `csv=`/`sql=` and every `<CaseBoard>`/`<DeltaTable>`
  *  `src=`, not only a `<CaseBoard>`'s YAML, on every lint run. A file with no
  *  component name in it is read and not rendered. None for a page the check
- *  skips. */
+ *  skips, unless check 13 has a `view="limit"` board to judge there. */
 export async function pageTextFiles(root: string, page: Pick<PageTextRef, "relPath" | "culled">, content: string): Promise<LoadedPageFiles> {
-  return judgesComponents(page) ? loadPageFiles(root, page.relPath, content) : new Map();
+  const limitBoard = () =>
+    content.includes("<CaseBoard") && componentBlocks(parseBlocks(stripFrontmatter(content)), "CaseBoard").some((b) => readCaseBoardView(b.attrs.view).value === "limit");
+  const reads = judgesComponents(page) || (!page.culled && limitBoard());
+  return reads ? loadPageFiles(root, page.relPath, content) : new Map();
 }
 
 /** Checks 29 and 30 over the scanned pages: a page's neighbours are the pages

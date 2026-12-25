@@ -52,7 +52,10 @@ export function streamingUiScript(): string {
 
   // ── Streaming bubble helpers ─────────────────────────────────────────
 
-  function appendStreamingDelta(delta, turn) {
+  // Draws a turn's running text, all of it. A live part is followed to the end
+  // of the list; what a read brings leaves a reader who has scrolled up.
+  function showStreamingText(text, turn, live) {
+    if (!text) return;
     var bubble = turnBlocks('.msg-streaming', turn || '')[0];
     var conv = conversations[activeConvId];
     var isWeb = conv && conv.type === 'web';
@@ -64,19 +67,21 @@ export function streamingUiScript(): string {
       bubble._raw = '';
       addTurnBlock(bubble, turn);
     }
-    bubble._raw += delta;
+    if (bubble._raw === text) return;
+    bubble._raw = text;
     if (isWeb) {
       if (!bubble._drawing) {
         bubble._drawing = true;
         requestAnimationFrame(function() {
           bubble._drawing = false;
-          if (bubble.classList.contains('msg-streaming')) bubble.innerHTML = sanitizeHtml(writtenAnswerHtml(bubble._raw), true);
-          scrollToBottom();
+          var follow = live || listAtEnd();
+          if (bubble.classList.contains('msg-streaming')) bubble.innerHTML = sanitizeHtml(writtenAnswerHtml(bubble._raw, true), true);
+          if (follow) scrollToBottom();
         });
       }
     } else {
-      bubble.textContent += delta;
-      scrollToBottom();
+      bubble.textContent = text;
+      if (live) scrollToBottom();
     }
   }
 
@@ -308,8 +313,6 @@ export function streamingUiScript(): string {
     if (meta.messageId && target) {
       var conv = conversations[meta.conversationId];
       if (conv && conv.type === 'web') attachFeedbackControls(target, meta.messageId);
-      // A check would have begun by now: this turn, like a button's, gets none.
-      if (conv && conv.type === 'web' && botChecksAnswers() && !sourceChecks.has(meta.messageId)) noteSourceCheck(meta.messageId, { state: 'none' });
     }
 
     // A finished turn may BE a Jira draft, or may have run beside one. Either
