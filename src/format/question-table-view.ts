@@ -36,6 +36,9 @@ export const QUESTION_TABLE_CHROME_CLASSES = ["qt-head", "qt-plot"] as const;
 
 export interface QuestionTableViewInput {
   children: readonly Block[];
+  /** `children`, place for place, without the tables that are not the card's own:
+   *  the board lays folds open. Absent: every table in `children` may be. */
+  readFrom?: readonly Block[];
   /** The block to stop before; the Your work board shows the answers itself. */
   until?: number;
   /** Draw a package alone, and any other answer table as written: the board has no boxes for it. */
@@ -63,8 +66,9 @@ export const PACKAGE_ATTR = "data-qp";
 
 export function questionTableViewHtml(input: QuestionTableViewInput): string | null {
   const { text, children } = input;
-  const read = readQuestionTable(children, input.choices, text);
-  const visits = readVisits(children, input.choices, read, text);
+  const readFrom = input.readFrom ?? children;
+  const read = readQuestionTable(readFrom, input.choices, text);
+  const visits = readVisits(readFrom, input.choices, read, text);
   const drawn = visits.find((v) => v.visit) ?? null;
   /** Blocks as the card renders them, the reason under each visit's table that is not drawn. */
   const around = (from: number, to = input.until ?? children.length): string[] => {

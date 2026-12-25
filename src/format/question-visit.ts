@@ -3,7 +3,8 @@
  * (`question-table.ts`), with the headings Step, Who, Today, With it and Row, before
  * the list of answers. The last column names the package's rows, and a step is
  * changed when one of them is ticked. This file reads that table and the package's
- * `Needs` column, or says every reason why the reader shows the table as written.
+ * `Needs` column, or says why the reader shows the table as written. A fault in the
+ * table as a whole hides the ones in its cells, but never a mistake under `Needs`.
  *
  * The reader's picture (`question-visit-view.ts`) and lint check 35 call the same
  * {@link readVisits}, so they cannot disagree. Pure, and out of the client's bundle.
@@ -270,7 +271,7 @@ function needsOf(read: QuestionTable, text: CellText): Needs {
 
 /** {@link readNeeds} of a card's answer table, nothing for a text column or no
  *  package. The faults are the card's own to tell only when it has no visit:
- *  with one they are among the visit's. */
+ *  with one they are among the first visit's ({@link readVisits}). */
 export function packageNeeds(read: QuestionTable | null, text: CellText): PackageNeeds {
   const { needs, faults, isText } = read?.kind === "package" ? readNeeds(read, text) : { needs: null, faults: [], isText: true };
   return isText ? { needs: null, faults: [] } : { needs, faults };
@@ -278,21 +279,28 @@ export function packageNeeds(read: QuestionTable | null, text: CellText): Packag
 
 /** The tables before the card's list of answers with the five headings, and what
  *  they say. A card has one visit, the first; every later one has that as its
- *  fault. `read` is the card's answer table. */
+ *  fault. The mistakes under `Needs` are added to the first one's here, so what is
+ *  wrong with the visit itself cannot hide them. `read` is the card's answer table. */
 export function readVisits(children: readonly Block[], choices: readonly string[], read: QuestionTable | null, text: CellText): VisitRead[] {
   const list = answerListAt(children, choices, text);
   const out: VisitRead[] = [];
   for (const { table, at } of cardTables(children)) {
     const columns = visitColumns(table, text);
     if (!columns || table === read?.table || (list >= 0 && at > list)) continue;
-    const { visit, faults } = out.length === 0 ? visitOf(table, columns, read, text) : { visit: null, faults: [SECOND] };
+    if (out.length > 0) {
+      out.push({ table, at, faults: [SECOND], visit: null });
+      continue;
+    }
+    const { visit, faults: own } = visitOf(table, columns, read, text);
+    const faults = read?.kind === "package" ? [...own, ...readNeeds(read, text).faults] : own;
     out.push({ table, at, faults, visit: faults.length > 0 ? null : visit });
   }
   return out;
 }
 
-const SECOND: VisitFault = { en: "a card has one visit, and there is one above this", no: "et kort har ett besøk, og det står ett over dette" };
+const SECOND: VisitFault = { en: "this card already has a visit, so this table is not drawn", no: "kortet har alt et besøk, så denne tabellen blir ikke tegnet" };
 
+/** The steps, and what is wrong in the table itself or in the counts it gives. */
 function visitOf(table: TableBlock, columns: Record<keyof typeof HEADS, number>, read: QuestionTable | null, text: CellText): { visit: QuestionVisit; faults: VisitFault[] } {
   const visit: QuestionVisit = { who: [], steps: [] };
   const only = (en: string, no: string) => ({ visit, faults: [{ en, no }] });
@@ -349,7 +357,6 @@ function visitOf(table: TableBlock, columns: Record<keyof typeof HEADS, number>,
   });
   // With an unknown row, or a step that contradicts itself, the counts are wrong for that reason alone.
   if (!rowsInDoubt) faults.push(...countFaults(read, names, visit, text));
-  faults.push(...readNeeds(read, text).faults);
   return { visit, faults };
 }
 

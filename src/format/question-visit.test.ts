@@ -280,7 +280,7 @@ describe("a table with no picture says why", () => {
     for (const total of ["3", "4", "**4**", "", "—"]) expect([total, doc(render(card(SHARED(total), SHARED_VISIT, LIST))).querySelectorAll(".qv").length]).toEqual([total, 1]);
   });
   test("a visit after the first says so under its own table, and the first is read as before", () => {
-    const second = `${NOT}a card has one visit, and there is one above this.`;
+    const second = `${NOT}this card already has a visit, so this table is not drawn.`;
     const other = VISIT(STEPS.slice(0, 2));
     const both = doc(render(card(PACK(), VISIT(), other, "Between.", other, LIST)));
     expect([both.querySelectorAll(".qv").length, ...texts(both, ".qv-why")]).toEqual([1, second, second]);
@@ -288,7 +288,16 @@ describe("a table with no picture says why", () => {
     expect(both.querySelectorAll("table")).toHaveLength(4);
     const broken = doc(render(card(PACK(), step(0, "| 1 |", "| 7 |"), VISIT(), LIST)));
     expect([broken.querySelectorAll(".qv").length, ...texts(broken, ".qv-why")]).toEqual([0, `${NOT}the step «Reserves a book» names «7», which is no row of the package.`, second]);
-    expect(texts(doc(render(card(PACK(), VISIT(), other, LIST), "no")), ".qv-why")).toEqual(["Vist som tabell og ikke som tegning: et kort har ett besøk, og det står ett over dette."]);
+    expect(texts(doc(render(card(PACK(), VISIT(), other, LIST), "no")), ".qv-why")).toEqual(["Vist som tabell og ikke som tegning: kortet har alt et besøk, så denne tabellen blir ikke tegnet."]);
+  });
+  test("both visits before the package: the drawn one stands below the other, and the sentence points nowhere", () => {
+    const d = doc(render(card(VISIT(), VISIT(STEPS.slice(0, 2)), PACK(), LIST)));
+    const order = [...d.querySelectorAll(".qv-why, .qv")].map((e) => (e.matches(".qv") ? "drawn" : e.textContent));
+    expect(order).toEqual([`${NOT}this card already has a visit, so this table is not drawn.`, "drawn"]);
+  });
+  test("a wrong need beside a visit with a fault of its own: the visit's reason is the one that is shown", () => {
+    const d = doc(render(card(row(1, "| 2 | 1 |", "| 2 | 1, 9 |"), VISIT(STEPS.slice(0, 1)), LIST)));
+    expect(texts(d, ".qv-why")).toEqual([`${NOT}it has fewer than two steps.`]);
   });
   test("a step with no row and the same text in both columns is drawn", () => {
     expect(doc(render(card(PACK(), step(2, "| — | |", "| **Walks** to the shelf | |"), LIST))).querySelectorAll(".qv-step")).toHaveLength(4);

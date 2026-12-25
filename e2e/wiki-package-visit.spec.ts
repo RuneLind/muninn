@@ -638,7 +638,7 @@ test("a wrong need and a second visit are said on the page and on the board, and
     await expect(need.locator(".qp-needs p")).toHaveText(["«5 Van» needs «4 Bigger oven», which is not ticked. Tick it too"]);
     const second = await at("O8");
     await expect(second.locator(".qv")).toBeVisible();
-    await expect(second.locator(".qv-why")).toHaveText("Shown as a table and not as a picture: a card has one visit, and there is one above this.");
+    await expect(second.locator(".qv-why")).toHaveText("Shown as a table and not as a picture: this card already has a visit, so this table is not drawn.");
     await expect(async () => {
       const [table, why] = [(await second.locator("table:visible").last().boundingBox())!, (await second.locator(".qv-why").boundingBox())!];
       expect(why.y - (table.y + table.height), "the sentence is right under the second table").toBeLessThan(24);

@@ -113,16 +113,23 @@ interface CardTables {
   needs: string | null;
   /** Per table that is a visit, the first reason why it is not drawn, "" when it is. */
   visits: string[];
+  /** Per table in the card, folds laid open: is it the package or one of the visits? */
+  own: boolean[];
 }
+
+/** The tables of a card as `drawBody` lays them out: one row of them, folds open. */
+const laidOpen = (blocks: readonly Block[]): Block[] => blocks.flatMap((b) => (b.type === "component" ? laidOpen(b.children) : b.type === "table" ? [b] : []));
 
 function cardTablesOf(children: readonly Block[], choices: readonly string[], text: CellText): CardTables {
   const read = readQuestionTable(children, choices, text);
   const isPackage = read?.kind === "package";
   const { needs, faults } = packageNeeds(read, text);
+  const visits = readVisits(children, choices, read, text);
   return {
     rows: isPackage ? questionPackage(read, null, text).rows.map((r) => r.name) : null,
     needs: faults[0]?.en ?? (needs && ""),
-    visits: readVisits(children, choices, read, text).map((v) => v.faults[0]?.en ?? ""),
+    visits: visits.map((v) => v.faults[0]?.en ?? ""),
+    own: laidOpen(children).map((t) => t === read?.table || visits.some((v) => v.table === t)),
   };
 }
 
@@ -136,8 +143,10 @@ function tablesByCard(content: string): Map<string, CardTables> {
  * The card's text as the page draws it, when it has a visit or a package whose rows
  * need each other: the package's picture, or the tables of a card with no package,
  * and the reason under a visit that is not drawn. Up to the list of answers when the
- * inbox shows those as rows of its own, else all of it. Null for every other card,
- * and when `drawBody` does not read as the same tables: it has folds laid open.
+ * inbox shows those as rows of its own, else all of it. `drawBody` has folds laid
+ * open, so only the page's own package and visits are read, by their place among the
+ * tables. Null for every other card, when those do not read as on the page, and when
+ * a fold holds a package and the card has none: the reason would deny what is shown.
  */
 function inboxPictureHtml(drawBody: string, choices: readonly string[], tables: CardTables, toList: boolean, language: QuestionLanguage): string | null {
   if (tables.visits.length === 0 && tables.needs === null) return null;
@@ -147,9 +156,14 @@ function inboxPictureHtml(drawBody: string, choices: readonly string[], tables: 
     views: true,
     question: { questionsTo: [], language, answerable: false },
     questionTableView: (input) => {
-      if (JSON.stringify(cardTablesOf(input.children, input.choices, input.text)) !== JSON.stringify(tables)) return null;
+      const { children } = input;
+      if (tables.rows === null && readQuestionTable(children, input.choices, input.text)?.kind === "package") return null;
+      const all = laidOpen(children);
+      const readFrom = children.map((b): Block => (tables.own[all.indexOf(b)] ? b : { type: "text", lines: [] }));
+      const read = { ...cardTablesOf(readFrom, input.choices, input.text), own: all.map((t) => readFrom.includes(t)) };
+      if (JSON.stringify(read) !== JSON.stringify(tables)) return null;
       const until = toList ? answerListAt(input.children, input.choices, input.text) : undefined;
-      html = questionTableViewHtml({ ...input, until, onlyPackage: true });
+      html = questionTableViewHtml({ ...input, readFrom, until, onlyPackage: true });
       // The board shows line ends (`pre-line`): as few as in a card without a picture, and none beside the picture, whose margin is its own.
       html = html && collapseBlockSpacing(html).replace(/\n+(?=<section )|(?<=<\/section>)\n+/g, "").trim();
       return html;

@@ -68,7 +68,7 @@ describe("lint check 35 (question-visit)", () => {
   });
   test("each visit after the first, on its headings, and none after the answers", () => {
     const VISIT = PAGE.slice(12, 17);
-    expect(lint([...PAGE.slice(0, 17), ...VISIT, ...VISIT, ...PAGE.slice(17)])).toEqual([18, 23].map((line) => [line, `${LEAD}a card has one visit, and there is one above this`]));
+    expect(lint([...PAGE.slice(0, 17), ...VISIT, ...VISIT, ...PAGE.slice(17)])).toEqual([18, 23].map((line) => [line, `${LEAD}this card already has a visit, so this table is not drawn`]));
     expect(lint([...PAGE.slice(0, 20), ...VISIT, ...PAGE.slice(20)])).toEqual([]);
   });
   test("a wrong need with no visit: each on its line, and none when no cell names a row", () => {
@@ -84,6 +84,31 @@ describe("lint check 35 (question-visit)", () => {
       [12, `${lead}the row «4 Part» has a comma too many under «Needs»`],
     ]);
     for (const quiet of [["2", ""], ["9", "a ladder,"], ["", ""]]) expect(only(quiet)).toEqual([]);
+  });
+  test("a wrong need is told whatever else is wrong with the visit, once and on its own row", () => {
+    // «2 Message» needs «1» and «9»; the count and the visit's own fault vary.
+    const page = change(10, "| 1 | 1 |", "| 1 | 1, 9 |");
+    const need = [10, `${LEAD}the row «2 Message» needs «9», which is no row of the package`];
+    const steps = (...lines: string[]) => lint([...page.slice(0, 14), ...lines, ...page.slice(16)]);
+    const [first, second] = [PAGE[14]!, PAGE[15]!];
+    const own = (line: number, says: string) => [line, `${LEAD}${says}`];
+    expect({
+      none: steps(first, second),
+      oneStep: steps(first),
+      many: steps(...Array(31).fill(first)),
+      longRow: steps(first, `${second} x |`),
+      unknownRow: steps(first, second.replace("| 2 |", "| 7 |")),
+      noName: steps(first, second.replace("Hears", "")),
+      secondVisit: steps(first, second, "", ...PAGE.slice(12, 16)),
+    }).toEqual({
+      none: [need],
+      oneStep: [own(13, "it has fewer than two steps"), need],
+      many: [own(13, "it has 31 steps, and 30 is the most"), need],
+      longRow: [own(16, "the step «Hears» has more cells than there are headings"), need],
+      unknownRow: [own(16, "the step «Hears» names «7», which is no row of the package"), need],
+      noName: [own(16, "step 2 has no name"), need],
+      secondVisit: [need, own(18, "this card already has a visit, so this table is not drawn")],
+    });
   });
   test("a long name is cut in what is said of it", () => {
     const [found] = lint(change(15, "1 Button", "9").map((l) => l.replace("| Reserves", `| ${"n".repeat(121)}`)));

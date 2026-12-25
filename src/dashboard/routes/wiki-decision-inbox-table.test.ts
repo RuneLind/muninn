@@ -46,6 +46,9 @@ const pkg = (needs?: [string, string]) => {
 };
 /** A visit; `row` is what its second step says under «Row». */
 const visit = (row = "2") => `| Step | Who | Today | With it | Row |\n|---|---|---|---|---|\n| Digs | You | By hand | Fast | 1 |\n| Carries | Ann | In a bag | In one go | ${row} |`;
+/** Another visit than {@link visit}, told apart by who carries. */
+const otherVisit = () => visit().replaceAll("Ann", "Bob");
+const fold = (...parts: string[]) => `<Fold title="More">\n\n${parts.join("\n\n")}\n\n</Fold>`;
 const PROSE = "One sentence between the answers and the recommendation.";
 
 /** The cards of one page as the route serves them, by id. */
@@ -126,7 +129,7 @@ describe("a package's picture on the board", () => {
   });
 
   test("a wrong need and a second visit: the board says what the page says", async () => {
-    const second = "Shown as a table and not as a picture: a card has one visit, and there is one above this.";
+    const second = "Shown as a table and not as a picture: this card already has a visit, so this table is not drawn.";
     const c = await serve({
       wrongNeed: [pkg(["", "1, 9"]), LIST, REC],
       needsItself: [pkg(["", "2"]), LIST, REC],
@@ -138,6 +141,58 @@ describe("a package's picture on the board", () => {
       ["second", second, 1, 1, "en"],
       ["wrongNeed", "The row «2 Barrow» needs «9», which is no row of the package.", 1, 0, "en"],
     ]);
+  });
+
+  describe("the board draws the page's package and visit, whatever other tables the card or its folds hold", () => {
+    const SECOND = "this card already has a visit, so this table is not drawn";
+    const UNKNOWN = "the step «Carries» names «9», which is no row of the package";
+    /** The parts; then tables with rows to tick, visits drawn and the reasons, on both. */
+    const CASES: Record<string, [parts: string[], packages: number, visits: number, reasons: string[]]> = {
+      secondInFold: [[pkg(), visit(), fold(otherVisit()), LIST, REC], 1, 1, []],
+      secondInFoldFirst: [[fold(otherVisit()), pkg(), visit(), LIST, REC], 1, 1, []],
+      secondInFoldBetween: [[pkg(), fold(otherVisit()), visit(), LIST, REC], 1, 1, []],
+      sameVisitInFold: [[fold(visit()), pkg(), visit(), LIST, REC], 1, 1, []],
+      foldInFold: [[pkg(), fold("Words.", fold(otherVisit())), visit(), LIST, REC], 1, 1, []],
+      visitFirstAndFold: [[visit(), fold(otherVisit()), pkg(), LIST, REC], 1, 1, []],
+      foldAfterAnswers: [[pkg(), visit(), LIST, REC, fold(otherVisit())], 1, 1, []],
+      foldRightAfterAnswers: [[pkg(), visit(), LIST, fold(otherVisit()), REC], 1, 1, []],
+      ordinaryInFold: [[pkg(), fold("| Day | Rain |\n|---|---|\n| One | much |"), visit(), LIST, REC], 1, 1, []],
+      answerTableInFold: [[fold(TABLE), pkg(), visit(), LIST, REC], 1, 1, []],
+      packageInFoldFirst: [[fold(pkg(["", "9, 1"]).replace("Barrow", "Ladder")), pkg(), visit(), LIST, REC], 1, 1, []],
+      packageInFoldAfter: [[pkg(["", "1"]), visit(), fold(pkg().replace("Barrow", "Ladder")), LIST, REC], 1, 1, []],
+      answersInFold: [[pkg(), fold(LIST), visit(), LIST, REC], 1, 1, []],
+      onlyAnswersInFold: [[pkg(), fold(LIST), visit(), REC], 1, 1, []],
+      secondBesideFold: [[pkg(), visit(), otherVisit(), fold(otherVisit()), LIST, REC], 1, 1, [SECOND]],
+      bothBeforePackage: [[visit(), otherVisit(), fold(otherVisit()), pkg(), LIST, REC], 1, 1, [SECOND]],
+      brokenAndGoodInFold: [[pkg(), visit("9"), fold(otherVisit()), LIST, REC], 1, 0, [UNKNOWN]],
+      brokenAfterGoodInFold: [[fold(otherVisit()), pkg(), visit("9"), LIST, REC], 1, 0, [UNKNOWN]],
+      needsAndVisitInFold: [[pkg(["", "1"]), fold(visit()), LIST, REC], 1, 0, []],
+    };
+    test("each card, on the page and on the board", async () => {
+      const c = await serve(Object.fromEntries(Object.entries(CASES).map(([id, [parts]]) => [id, parts])));
+      const read = (html: string) => ({
+        drawn: [count(html, /<section class="vc qt qp"/g), count(html, /class="qv"/g), [...html.matchAll(/qv-why"[^>]*>Shown as a table and not as a picture: ([^<]*)\.</g)].map((m) => m[1]!)],
+        // The rows to tick, and the steps with their lists: the same, not only as many.
+        same: [/data-qp="[^"]*"/.exec(html)?.[0], /<div class="qv"[^]*?(?=<div class="vc-table)/.exec(html)?.[0]?.replace(/\s+/g, " ")],
+      });
+      const page = Object.entries(CASES).map(([id, [parts]]) => [id, read(renderWikiHtml(`<Question id="O1" choices="A|B">\n\n**Paint the shed?**\n\n${parts.join("\n\n")}\n\n</Question>`, () => undefined, { wiki: "shed", views: true, question: { questionsTo: [], language: "en", answerable: false } }))] as const);
+      const board = Object.keys(CASES).map((id) => [id, read(shown(c[id]!))] as const);
+      const want = Object.entries(CASES).map(([id, [, ...drawn]]) => [id, drawn]);
+      expect(page.map(([id, r]) => [id, r.drawn])).toEqual(want);
+      expect(board.map(([id, r]) => [id, r.drawn])).toEqual(want);
+      expect(board.map(([id, r]) => [id, ...r.same])).toEqual(page.map(([id, r]) => [id, ...r.same]));
+      expect(page.filter(([, r]) => r.same[1]?.includes("Carries")).length).toBe(want.length - 3);
+      expect(Object.values(c).filter((card) => card.pictureLanguage !== "en")).toEqual([]);
+    });
+    test("a table in a fold stands on the board as a table, with no word under it", async () => {
+      const { a } = await serve({ a: [pkg(), visit(), fold(otherVisit()), LIST, REC] });
+      const after = shown(a!).split("</section>").at(-1)!;
+      expect([count(after, /<table>/g), count(after, /Bob/g), count(after, /<p /g)]).toEqual([1, 1, 0]);
+    });
+    test("plain tables when the page has no package and the board would find one in a fold", async () => {
+      const c = await serve({ after: [visit(), fold(pkg()), LIST, REC], before: [fold(pkg(["", "1"])), visit(), LIST, REC] });
+      for (const [id, card] of Object.entries(c)) expect([id, count(shown(card), /<table>/g), count(shown(card), /<section|qv-why/g), card.pictureLanguage]).toEqual([id, 2, 0, undefined]);
+    });
   });
 
   test("every other kind of card is served as it was, byte for byte", async () => {
@@ -157,8 +212,6 @@ describe("a package's picture on the board", () => {
       otherTable: ["| Step | Who | Today |\n|---|---|---|\n| Digs | You | By hand |", pkg(), LIST, REC],
       folded: [`<Fold title="More">\n\n${pkg(["", "1"])}\n\n${visit("9")}\n\n</Fold>`, LIST, REC],
       foldedVisit: [pkg(), `<Fold title="More">\n\n${visit("9")}\n\n</Fold>`, LIST, REC],
-      // Laid open, the fold's steps would be drawn as this card's visit.
-      foldedBesideNeeds: [pkg(["", "1"]), `<Fold title="More">\n\n${visit()}\n\n</Fold>`, LIST, REC],
       foldedVisitOnly: [`<Fold title="More">\n\n${visit()}\n\n</Fold>`, LIST, REC],
     };
     const choices: Record<string, string> = { yesNo: "yes|no", text: "" };
