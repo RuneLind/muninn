@@ -64,7 +64,8 @@ const zoneOf = (row: NoticeRow) => (row.timezone === "Europe/Oslo" ? "" : ` (${r
 /** ", first Fri 8 Jan at 17:00", from the stored next run in the row's own zone. */
 function firstRun(row: NoticeRow): string {
   if (!row.scheduleIntervalMs || !row.nextRunAt) return "";
-  const inZone = (part: object) => new Date(row.nextRunAt!).toLocaleString("en-GB", { timeZone: row.timezone, ...part });
+  // The comma after the weekday is there on Linux and not on macOS.
+  const inZone = (part: object) => new Date(row.nextRunAt!).toLocaleString("en-GB", { timeZone: row.timezone, ...part }).replace(",", "");
   return `, first ${inZone({ weekday: "short", day: "numeric", month: "short" })} at ${inZone({ hour: "2-digit", minute: "2-digit" })}${zoneOf(row)}`;
 }
 
