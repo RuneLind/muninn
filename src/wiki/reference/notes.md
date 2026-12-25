@@ -2144,7 +2144,9 @@ a key given twice, where the last label applies. The check also names a
 `view="limit"` board the reader cannot draw, with the reader's own reason
 (`readCaseLimit`); with no file read, only what the attributes say by
 themselves. `pageTextFiles` therefore loads the files of a `.md` page with such
-a board too. Read through `parseBlocks` and
+a board too. `number=`, `limit=` and `unit=` on a board with another view give
+one finding, except beside a misspelled `view=` on a page check 15 judges, which
+names that fault itself. Read through `parseBlocks` and
 the renderer's own `parseCaseLabels`, so a tag in a fence counts as nothing;
 the line is the board's tag line. Acceptance: `case-board-lint.test.ts`, `src/format/case-limit.test.ts`.
 

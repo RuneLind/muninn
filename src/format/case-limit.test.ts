@@ -293,6 +293,7 @@ describe("no picture: the reader and the lint give one reason", () => {
     ["a case with too large a number", tag('number="n" limit="5"'), values([1, 5, "1e308"]), 'the number of case "L2" is not between -1,000,000,000 and 1,000,000,000, the numbers the picture draws'],
     ["a case with too low a number", tag('number="n" limit="5"'), values(["-1e308", "1e308", 5]), 'the number of case "L0" is not between -1,000,000,000 and 1,000,000,000, the numbers the picture draws'],
     ["an empty file", LIMIT, "[]\n", 'no case has a number in "days"'],
+    ["a text field of the board's own", tag('number="note" limit="4"'), "- {id: a, note: 5}\n- {id: b, note: 7}\n- {id: c, note: 9}\n", 'number="note" is one of the board\'s own fields, and it is read as text; put the number in another field, such as "days"'],
   ])("%s", (_n, md, yaml, why) => {
     const html = reader(md, yaml);
     expect(html).not.toContain('class="cbl"');
@@ -306,15 +307,79 @@ describe("no picture: the reader and the lint give one reason", () => {
     expect(lint(LIMIT)).toEqual([]);
     expect(lint(tag('number="days"'))).toHaveLength(1);
   });
+  test.each(["id", "status", "owner", "note", "kort", "refs"])("%s is one of the board's own fields, in Norwegian too, and the lint needs no file to say it", (field) => {
+    const md = tag(`number="${field}" limit="4"`);
+    expect(text(reader(md, YAML, "no"))).toContain(`Ikke noe bilde, bare radene: number="${field}" er et av tavlas egne felt, og det leses som tekst; legg tallet i et annet felt, for eksempel «days»`);
+    expect(checkPageText({ relPath: "c.md" }, md, []).map((f) => f.message)).toEqual([expect.stringContaining(`number="${field}" is one of the board's own fields`)]);
+  });
+  test("a board with no src= has no rows: the reader and the lint say that src= is missing, and nothing else", () => {
+    const bare = '<CaseBoard view="limit" number="days" />';
+    const shown = (language: "en" | "no") => text(reader(bare, YAML, language), ".caseboard");
+    expect([shown("en"), shown("no")]).toEqual(["src= is missing: the file with the cases", "src= mangler: filen med sakene"]);
+    expect(checkPageText({ relPath: "c.md" }, `# Loans\n\n${bare}\n`, [], new Map()).map((f) => [f.line, f.message])).toEqual([
+      [3, '<CaseBoard view="limit">: src= is missing: the file with the cases; the reader shows no rows'],
+    ]);
+    // Any other board, and any other surface, keeps the line it had.
+    expect(text(reader('<CaseBoard number="days" />', YAML, "no"), ".caseboard")).toBe("CaseBoard without src");
+    expect(formatWebHtml(bare, { views: true, files: files() })).toContain("CaseBoard without src");
+  });
   test("a .md page's file is read for the lint too, since the reader draws it there", async () => {
     const dir = await testTempDir("case-limit-");
     await writeFile(path.join(dir, "loans.yaml"), "- {id: a, days: 1}\n");
     const page = { relPath: "c.md" };
     expect(checkPageText(page, LIMIT, [], await pageTextFiles(dir, page, LIMIT)).filter((f) => f.check === "case-board-labels")).toHaveLength(1);
   });
+  test.each<[string, string, number]>([
+    ["a > in an earlier attribute", '<CaseBoard src="loans.yaml" labels="ok:>5" view="limit" number="days" limit="14" />', 1],
+    ["a > in the unit", '<CaseBoard src="loans.yaml" unit="> days" view="limit" number="days" limit="14" />', 1],
+    ["spaces in the value, which the reader does not take", '<CaseBoard src="loans.yaml" view=" limit " number="days" limit="14" />', 0],
+    ["inside another block", `<More label="Cases">\n\n${LIMIT}\n\n</More>`, 1],
+    ["a second board", `<CaseBoard src="loans.yaml" />\n\n${LIMIT}`, 1],
+    ["attributes on several lines, which the reader prints as text", LIMIT.replace(' view=', '\n  view='), 0],
+    ["single quotes, which the reader prints as text", LIMIT.replace('"limit"', "'limit'"), 0],
+    ["a fenced code block", `\`\`\`mdx\n${LIMIT}\n\`\`\``, 0],
+    ["a code span", `Write \`${LIMIT}\` on a page.`, 0],
+    ["frontmatter", `---\ntitle: Loans\nnote: |\n  ${LIMIT}\n---\n\nText.`, 0],
+  ])("on a .md page the lint finds the tags the reader finds: %s", async (_n, md, tags) => {
+    const dir = await testTempDir("case-limit-");
+    const yaml = "- {id: a, days: 1}\n";
+    await writeFile(path.join(dir, "loans.yaml"), yaml);
+    const page = { relPath: "c.md" };
+    const loaded = await pageTextFiles(dir, page, md);
+    expect(reader(md, yaml).split("No picture, only the rows").length - 1).toBe(tags);
+    expect(checkPageText(page, md, [], loaded).filter((f) => f.message.includes("the reader shows the rows alone"))).toHaveLength(tags);
+    expect(loaded.size).toBe(tags);
+  });
   test("a board with no picture takes no ordinal from the next one", () => {
     const html = reader(`${tag('limit="1"')}\n\n${LIMIT}\n`);
     expect(html).toContain('aria-label="Cases by days: loans.yaml"');
+  });
+});
+
+describe('number=, limit= and unit= without view="limit"', () => {
+  const said = (attrs: string, relPath = "plans/c.mdx") => checkPageText({ relPath }, `# Loans\n\n<CaseBoard src="loans.yaml" ${attrs} />\n`, [], files())
+    .filter((f) => ["case-board-labels", "component-attr", "component-value"].includes(f.check)).map((f) => [f.check, f.line, f.message]);
+  const only = (names: string, verb = "are") => [["case-board-labels", 3, `<CaseBoard>: ${names} ${verb} read only with view="limit"; the reader leaves ${verb === "is" ? "it" : "them"} out`]];
+  test.each<[string, string, ReturnType<typeof only>]>([
+    ["no view", 'number="days" limit="4" unit="days"', only("number=, limit= and unit=")],
+    ["two of them", 'number="days" limit="4"', only("number= and limit=")],
+    ["one of them", 'unit="days"', only("unit=", "is")],
+    ["the dots view", 'view="dots" number="days" limit="4"', only("number= and limit=")],
+    ["the rows by name", 'view="rows" limit="4"', only("limit=", "is")],
+    ["an empty view", 'view="" limit="4"', only("limit=", "is")],
+  ])("%s: one finding on the tag's line, on .mdx and .md", (_n, attrs, want) => {
+    expect(said(attrs)).toEqual(want);
+    expect(said(attrs, "plans/c.md")).toEqual(want);
+  });
+  test("a misspelled view is one fault: check 15 names it on .mdx, and check 13 the attributes on .md, where check 15 does not run", () => {
+    const attrs = 'view="limt" number="days" limit="4"';
+    expect(said(attrs)).toEqual([["component-value", 3, 'CaseBoard view="limt" renders as rows']]);
+    expect(said(attrs, "plans/c.md")).toEqual(only("number= and limit="));
+    const culled = checkPageText({ relPath: "plans/c.mdx", culled: true }, `<CaseBoard src="loans.yaml" ${attrs} />`, []);
+    expect(culled.map((f) => f.check)).toEqual(["case-board-labels"]);
+  });
+  test("a board without them, and a drawn limit view, have no finding", () => {
+    expect([...said(""), ...said('view="dots"'), ...said('view="limit" number="days" limit="14" unit="days"')]).toEqual([]);
   });
 });
 

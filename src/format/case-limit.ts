@@ -8,7 +8,7 @@
  * `caseLimitState` also runs in the browser and, by its own source text, in an
  * exported file (`wiki-export-html-lib.ts`): it uses nothing outside itself.
  */
-import { CASEBOARD_MAX_CASES, type BoardCase, type CaseBoardData, type CaseLimitAttrs, type CaseStatus } from "./case-board.ts";
+import { CASEBOARD_MAX_CASES, TEXT_FIELDS, type BoardCase, type CaseBoardData, type CaseLimitAttrs, type CaseStatus } from "./case-board.ts";
 import type { QuestionLanguage } from "./question-labels.ts";
 
 const CASE_LIMIT_MIN = 3;
@@ -51,8 +51,15 @@ const DECIMAL_RE = /^-?\d+(\.\d+)?$/;
 
 /** The fault the attributes hold by themselves, with no file read. */
 export function caseLimitAttrFault(attrs: CaseLimitAttrs): CaseLimitFault | null {
-  if (!attrs.number?.trim()) {
+  const number = attrs.number?.trim();
+  if (!number) {
     return { en: "number= is missing: the name of the field that holds the number", no: "number= mangler: navnet på feltet som holder tallet" };
+  }
+  if (TEXT_FIELDS.has(number)) {
+    return {
+      en: `number="${number}" is one of the board's own fields, and it is read as text; put the number in another field, such as "days"`,
+      no: `number="${number}" er et av tavlas egne felt, og det leses som tekst; legg tallet i et annet felt, for eksempel «days»`,
+    };
   }
   const limit = attrs.limit?.trim() ?? "";
   if (!limit) return { en: "limit= is missing: where the line stands at first", no: "limit= mangler: hvor streken står først" };

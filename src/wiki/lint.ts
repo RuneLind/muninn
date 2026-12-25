@@ -85,7 +85,8 @@
  *                      case status (`hold`, `wait`, `wrong`, `none`, `ok`), or
  *                      that has no `key:label` shape (the board ignores it
  *                      and shows the status), and a key given twice (D42); and
- *                      a `view="limit"` board the reader cannot draw.
+ *                      a `view="limit"` board the reader cannot draw, or its
+ *                      attributes on a board with another view.
  * 14. state-outside-home / state-not-owner / state-owns-unread — volatile
  *                      state (a PR's, a release's, a Jira issue's) written
  *                      outside its home on a live report page, a home stating
@@ -237,7 +238,7 @@ import { checkCrossRefs, CROSS_REF_LINT_CHECKS, queryCardText, scanXrefPage, typ
 import { checkPlanFold, FOLD_LINT_CHECKS } from "./lint-fold.ts";
 import { CROSS_WIKI_LINT_CHECKS, crossWikiLint, type CrossWikiLintDeps } from "./lint-cross-wiki.ts";
 import { parseWorkMap } from "./work-map/schema.ts";
-import { COMPONENT_OPEN_RE, countFactWrappers, parseBlocks } from "../format/markdown-ast.ts";
+import { COMPONENT_OPEN_RE, componentBlocks, countFactWrappers, parseBlocks } from "../format/markdown-ast.ts";
 import {
   closeNearMisses,
   itemReopened,
@@ -256,7 +257,7 @@ import { normalizeRoleKey } from "../format/lane-roles.ts";
 import { CASE_STATUSES, parseCaseBoard, parseCaseLabels } from "../format/case-board.ts";
 import { caseLimitAttrFault, readCaseLimit } from "../format/case-limit.ts";
 import { readCaseBoardView } from "../format/component-spec.ts";
-import { lookupPageFile } from "../format/query-block.ts";
+import { CASE_LIMIT_NO_SRC, lookupPageFile } from "../format/query-block.ts";
 import type { Block } from "../format/markdown-ast.ts";
 import { cardsOutsideWaitingLanes, formatWebHtml, type LaneCardSite } from "../web/web-format.ts";
 
@@ -1286,10 +1287,11 @@ function checkRoleKeys(page: PageRef, rawContent: string, roleKeys: readonly str
  *
  * A `view="limit"` board whose picture the reader cannot draw is named here
  * too, with the reader's own reason (`readCaseLimit`); without the file, only
- * what the attributes say by themselves.
+ * what the attributes say by themselves. On a board with another view, the
+ * attributes only that view reads are named once.
  */
-function checkCaseBoards(page: PageRef, rawContent: string, files?: LoadedPageFiles): LintFinding[] {
-  if (!rawContent.includes("<CaseBoard") || !/labels=|view="limit"/.test(rawContent)) return [];
+function checkCaseBoards(page: PageTextRef, rawContent: string, files?: LoadedPageFiles): LintFinding[] {
+  if (!rawContent.includes("<CaseBoard")) return [];
   const body = stripFrontmatter(rawContent);
   const bodyAt = rawContent.slice(0, rawContent.length - body.length).split("\n").length - 1;
   const findings: LintFinding[] = [];
@@ -1305,7 +1307,8 @@ function checkCaseBoards(page: PageRef, rawContent: string, files?: LoadedPageFi
               `<CaseBoard labels=> entry "${entry}" is not status:label with a status of ${CASE_STATUSES.join(", ")}; the board shows the status unlabelled`,
           ),
           ...duplicates.map((d) => `<CaseBoard labels=> key "${d.key}" is given more than once; the last label, "${d.label}", applies`),
-          ...caseLimitFaults(b.attrs, files).map((why) => `<CaseBoard view="limit">: ${why}; the reader shows the rows alone`),
+          ...caseLimitFaults(b.attrs, files),
+          ...unreadLimitAttrs(page, b.attrs),
         ];
         for (const message of messages) {
           findings.push({ check: "case-board-labels", relPath: page.relPath, message, ...(line ? { line } : {}) });
@@ -1318,13 +1321,27 @@ function checkCaseBoards(page: PageRef, rawContent: string, files?: LoadedPageFi
   return findings;
 }
 
-/** Why the reader draws no `view="limit"` picture for a board; empty when it does. */
+/** Why the reader draws no `view="limit"` picture for a board, as a finding's
+ *  message; empty when it does. */
 function caseLimitFaults(attrs: Record<string, string>, files: LoadedPageFiles | undefined): string[] {
   if (readCaseBoardView(attrs.view).value !== "limit") return [];
-  const file = lookupPageFile(files, (attrs.src ?? "").trim(), "yaml");
+  const src = (attrs.src ?? "").trim();
+  if (!src) return [`<CaseBoard view="limit">: ${CASE_LIMIT_NO_SRC.en}; the reader shows no rows`];
+  const file = lookupPageFile(files, src, "yaml");
   const board = file.ok ? parseCaseBoard(file.text) : null;
   const read = board?.ok ? readCaseLimit(board, attrs, "en") : { fault: caseLimitAttrFault(attrs) };
-  return "fault" in read && read.fault ? [read.fault.en] : [];
+  return "fault" in read && read.fault ? [`<CaseBoard view="limit">: ${read.fault.en}; the reader shows the rows alone`] : [];
+}
+
+/** The limit view's attributes on a board with another view, in one message.
+ *  None beside a misspelled `view=` where check 15 runs: it names that fault. */
+function unreadLimitAttrs(page: PageTextRef, attrs: Record<string, string>): string[] {
+  const view = readCaseBoardView(attrs.view);
+  if (view.value === "limit" || (view.fellBack && judgesComponents(page))) return [];
+  const names = ["number", "limit", "unit"].filter((k) => attrs[k] !== undefined).map((k) => `${k}=`);
+  if (names.length === 0) return [];
+  const [verb, them] = names.length === 1 ? ["is", "it"] : ["are", "them"];
+  return [`<CaseBoard>: ${names.join(", ").replace(/, ([^,]*)$/, " and $1")} ${verb} read only with view="limit"; the reader leaves ${them} out`];
 }
 
 /**
@@ -1333,7 +1350,7 @@ function caseLimitFaults(attrs: Record<string, string>, files: LoadedPageFiles |
  * where the truncated one-liners land, and log.md and index.md carry
  * [[links]] like any page. Check 10 runs on every page (a card's state is the
  * page's own business), 12 on a page with a role lane or a role-shaped
- * question target, 13 on a page with a labelled CaseBoard or a `view="limit"` one, 11's first half on a
+ * question target, 13 on a page with a CaseBoard, 11's first half on a
  * page with a DecisionLog or StatusRows, 10b on a page with a `<Question>` or
  * (its `question-no-card` half) a `proposed`/`in-flight` plan with a DecisionLog, 15 on an `.mdx` page that is not
  * culled, 11's Tldr half on an `.mdx` page that is a live report page or a
@@ -1376,7 +1393,9 @@ export const judgesComponents = (page: Pick<PageTextRef, "relPath" | "culled">):
  *  component name in it is read and not rendered. None for a page the check
  *  skips, unless check 13 has a `view="limit"` board to judge there. */
 export async function pageTextFiles(root: string, page: Pick<PageTextRef, "relPath" | "culled">, content: string): Promise<LoadedPageFiles> {
-  const reads = judgesComponents(page) || (!page.culled && /<CaseBoard\s[^>]*view="limit"/.test(content));
+  const limitBoard = () =>
+    content.includes("<CaseBoard") && componentBlocks(parseBlocks(stripFrontmatter(content)), "CaseBoard").some((b) => readCaseBoardView(b.attrs.view).value === "limit");
+  const reads = judgesComponents(page) || (!page.culled && limitBoard());
   return reads ? loadPageFiles(root, page.relPath, content) : new Map();
 }
 

@@ -40,6 +40,7 @@ import { replaceAngleLinks, replaceAnglePipeLinks, replaceMarkdownLinks } from "
 import { parseEmbedAttrs } from "../format/embed.ts";
 import { parseCsv } from "../format/csv.ts";
 import {
+  CASE_LIMIT_NO_SRC,
   CASEBOARD_NO_SRC,
   DIAGRAM_NO_SRC,
   STEPS_NO_SRC,
@@ -1113,7 +1114,7 @@ function caseLineHtml(c: BoardCase): string {
 /** A `<CaseBoard src labels>`: the count strip, then the rows grouped by status. */
 function caseBoardHtml(src: string, labelsAttr: string | undefined, view: CaseBoardView, limitAttrs: CaseLimitAttrs): string {
   const section = (inner: string) => `<section class="caseboard">${inner}</section>`;
-  if (!src) return section(blockNote("cb-unavailable", CASEBOARD_NO_SRC));
+  if (!src) return section(blockNote("cb-unavailable", view === "limit" && currentCaseLimitView ? CASE_LIMIT_NO_SRC[currentLanguage] : CASEBOARD_NO_SRC));
   const file = lookupPageFile(currentPageFiles, src, "yaml");
   if (!file.ok) return section(blockNote("cb-unavailable", pageFileFailureText(file.reason, src, "Cases")));
   const board = parseCaseBoard(file.text);

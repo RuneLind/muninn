@@ -107,7 +107,8 @@ function field(name: string, v: unknown, notes: Notes): string {
 /** A field as one inline run. */
 const oneLine = (s: string) => s.replace(/\s*[\r\n]\s*/g, " ");
 
-const TEXT_FIELDS: ReadonlySet<string> = new Set(["id", "status", "owner", "note", "kort", "refs"]);
+/** The board's own fields: each is read as text, so none can hold a case's number. */
+export const TEXT_FIELDS: ReadonlySet<string> = new Set(["id", "status", "owner", "note", "kort", "refs"]);
 
 /** One list entry as a case; `"skip"` when it is not a mapping with an `id`
  *  key, `"empty"` when that id is empty. */
