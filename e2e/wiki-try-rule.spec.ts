@@ -7,7 +7,8 @@
  * page changes nothing; the slider's thumb stands
  * under the picture's own line, from end to end; the keys go through the stops;
  * the table button swaps the tables in, and paper has them; an exported file
- * opened from disk answers the same; nothing pushes the page sideways on a
+ * opened from disk answers the same; nothing under the text moves when the
+ * text gets longer; nothing pushes the page sideways on a
  * phone; and the words read at 4.5:1 in both themes.
  *
  * With TRY_RULE_SHOTS=<folder> it also writes a screenshot of each page in
@@ -69,6 +70,47 @@ const CLOSE = rule(
 );
 // Right before the end, where the number stands out past the picture.
 const EDGE = rule("Hva er gebyret?", "Navn | Regel", ["Inntekt | 0–200 000 kr", "Tak | 19 950 kr", "Lav | 10 % × Inntekt", "**Gebyr** | det laveste av Lav og Tak"], "Eksempel | Inntekt | Gebyr", ["Liten | 50 000 kr | 5 000 kr", "Stor | 200 000 kr | 19 950 kr"]);
+// Long names: the sentence, the line of an example's own numbers and the list take 1 to 8 lines, and one example has a field less.
+const FERRY = rule(
+  "What does the crossing cost?",
+  "Name | Rule",
+  [
+    "Length of the vehicle | 0–20 m",
+    "Price for each metre of deck | $30",
+    "Highest price for one crossing | $400",
+    "Lowest price for a booked place | $75",
+    "Price by the length of the vehicle | Price for each metre of deck × Length of the vehicle",
+    "**Price of the crossing** | the lower of (the higher of Price by the length of the vehicle and Lowest price for a booked place) and Highest price for one crossing",
+  ],
+  "Example | Length of the vehicle | Price for each metre of deck | Highest price for one crossing | Price of the crossing",
+  ["A motorcycle | 2 m | | | $75", "A van | 10 m | | | $300", "A van in the summer season | 10 m | $50 | | $400", "A bus with no ceiling in the way | 18 m | | $900 | $540"],
+);
+// One part ends at 0, so its name stands at the bottom, beside the last number under the axis.
+const SALE_END = rule(
+  "What is left to pay?",
+  "Name | Rule",
+  ["Discount | 0–100 %", "Price | $80", "Floor | $10", "Reduced | Price × (100 % − Discount)", "**To pay** | the higher of Reduced and Floor"],
+  "Example | Discount | To pay",
+  ["A small sale | 20 % | $64", "Nearly free | 95 % | $10"],
+);
+// Each name has room over its field on a wide screen, and the last not right before the phone's layout.
+const SEASON = rule(
+  "What does a parcel cost this season?",
+  "Name | Rule",
+  ["Weight | 0–20 kg", "Price per kg | $3", "Highest price for one parcel in winter | $40", "By weight | Price per kg × Weight", "**Postage** | the lower of By weight and Highest price for one parcel in winter"],
+  "Example | Weight | Postage",
+  ["A small box | 5 kg | $15", "A heavy box | 18 kg | $40"],
+);
+// A word that does not fit a phone, in every place a name is shown.
+const WORD = "Lagerplassfordelingsgrunnlagsendringskontroll";
+const WORDS = (cost: string) =>
+  rule(
+    `${WORD}tittel`,
+    "Navn | Regel",
+    [`${WORD}vekt | 0–20 kg`, `${WORD}sats | 3 kr`, `${WORD}tak | 40 kr`, `${WORD}delen | ${WORD}sats × ${WORD}vekt`, `**${WORD}svar** | det laveste av ${WORD}delen og ${WORD}tak`],
+    `Eksempel | ${WORD}vekt | ${WORD}sats | ${WORD}svar`,
+    [`${WORD}en | 5 kg | | ${cost}`, `${WORD}to | 5 kg | 4 kr | 20 kr`, `${WORD}tre | 18 kg | | 40 kr`],
+  );
 
 const page = (title: string, body: string) => `---\ntitle: ${title}\ntype: note\n---\n\n# ${title}\n\n<Tldr>\n\n**In short:** a number to drag.\n\n</Tldr>\n\n${body}`;
 const PAGES: Record<string, string> = {
@@ -78,8 +120,11 @@ const PAGES: Record<string, string> = {
   "notes/fold.mdx": page("Fold", `<Fold title="The rule">\n\n${PARCEL}\n</Fold>\n`),
   "notes/sale.mdx": page("Sale", SALE),
   "notes/close.mdx": page("Crate", CLOSE),
+  "notes/ferry.mdx": page("Ferry", FERRY),
+  "notes/sale-end.mdx": page("Sale", SALE_END),
+  "notes/season.mdx": page("Season", SEASON),
 };
-const PAGES_NO: Record<string, string> = { "notes/loan.mdx": page("Lån", `${LOAN}${"\nMer om lån.\n".repeat(40)}`), "notes/rate.mdx": page("Rente", RATE), "notes/fee.mdx": page("Avgift", FEE), "notes/edge.mdx": page("Gebyr", EDGE) };
+const PAGES_NO: Record<string, string> = { "notes/loan.mdx": page("Lån", `${LOAN}${"\nMer om lån.\n".repeat(40)}`), "notes/rate.mdx": page("Rente", RATE), "notes/fee.mdx": page("Avgift", FEE), "notes/edge.mdx": page("Gebyr", EDGE), "notes/words.mdx": page("Ord", WORDS("15 kr")), "notes/words-fault.mdx": page("Ord", WORDS("16 kr").replace(WORD, WORD.repeat(3)).replace(`${WORD}en`, `${WORD.repeat(3)}en`)) };
 
 let server: ChildProcess | undefined;
 let base = "";
@@ -128,6 +173,42 @@ const says = async (s: Locator, x: string, answer: string) => {
   await expect(s.locator("[data-try-answer]")).toHaveText(answer);
 };
 const box = async (l: Locator) => (await l.boundingBox())!;
+/** Drags through the whole picture and presses each example and «own numbers»: where the picture and each button stood, one entry per place. */
+async function standsStill(p: Page, s: Locator) {
+  const area = s.locator(".try-area:visible");
+  await area.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  // Looked at after each move the page saw, not only where the drag ends.
+  await s.evaluate((el) => {
+    const w = window as unknown as { places: Set<string>; look: () => void };
+    w.places = new Set();
+    w.look = () => {
+      const down = scrollY + (document.querySelector("#articleWrap")?.scrollTop ?? 0);
+      const seen = [el.querySelector(".try-draw:not([hidden]) .try-area")!, ...el.querySelectorAll(".try-range, .try-example")];
+      w.places.add(seen.map((e) => Math.round(e.getBoundingClientRect().top + down)).join(" "));
+    };
+    addEventListener("pointermove", w.look);
+  });
+  const look = () => p.evaluate(() => (window as unknown as { look: () => void }).look());
+  await look();
+  for (const example of [undefined, ...(await s.locator(".try-example").all())]) {
+    if (example) await example.click();
+    await look();
+    await area.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    const r = await box(area);
+    await p.mouse.move(r.x + 1, r.y + 20);
+    await p.mouse.down();
+    await p.mouse.move(r.x + r.width, r.y + 20, { steps: 12 });
+    await p.mouse.up();
+  }
+  const own = s.locator("[data-try-own]:visible");
+  if (await own.count()) await own.click();
+  await look();
+  return p.evaluate(() => {
+    const w = window as unknown as { places: Set<string>; look: () => void };
+    removeEventListener("pointermove", w.look);
+    return [...w.places];
+  });
+}
 /** Where the dragged number is shown: the middle of the slider's thumb, the picture's line, and the dot. */
 const places = (s: Locator) =>
   s.evaluate((el) => {
@@ -244,6 +325,44 @@ for (const [rel, title, stops] of [
     }
   });
 }
+
+/** What decides in a field, where neither the picture nor the list says it. */
+const unnamed = (s: Locator) =>
+  s.evaluate((el) => {
+    const list = el.querySelector<HTMLElement>(".try-foot:not([hidden]) .try-list");
+    if (!list || list.offsetHeight > 0) return [];
+    return [...el.querySelectorAll<HTMLElement>(".try-draw:not([hidden]) .try-name")].flatMap((n, i) => (n.offsetWidth * n.offsetHeight > 0 && n.textContent ? [] : [list.children[i]!.textContent!.replaceAll("\u00a0", " ")]));
+  });
+/** The words in and around the picture that lie on each other, where the reader sees them now. */
+const touching = (s: Locator) =>
+  s.evaluate((el) => {
+    const boxes = [...el.querySelectorAll<HTMLElement>(".try-why, .try-draw:not([hidden]) :is(.try-name, .try-side span, .try-under span, .try-ends span)")]
+      .filter((t) => t.textContent && t.offsetWidth > 0)
+      .map((t) => {
+        const range = document.createRange();
+        range.selectNodeContents(t);
+        return { text: t.textContent!.replaceAll("\u00a0", " "), r: range.getBoundingClientRect() };
+      });
+    return boxes.flatMap((a, i) => boxes.slice(i + 1).filter((b) => a.r.left < b.r.right && b.r.left < a.r.right && a.r.top < b.r.bottom && b.r.top < a.r.bottom).map((b) => `${a.text} / ${b.text}`));
+  });
+
+test("no two texts of the picture touch, and each field has its name, from 320 to 1440 px and with each example", async ({ page: p }) => {
+  test.setTimeout(120_000);
+  const got: string[] = [];
+  for (const rel of ["notes/parcel.mdx", "notes/ferry.mdx", "notes/season.mdx", "notes/sale.mdx", "notes/sale-end.mdx", "notes/close.mdx", "notes/loan.mdx", "notes/rate.mdx", "notes/fee.mdx", "notes/edge.mdx", "notes/words.mdx"]) {
+    await open(p, rel);
+    const s = p.locator("section.try").first();
+    for (const width of [320, 360, 390, 560, 640, 680, 768, 900, 1100, 1280, 1440]) {
+      await p.setViewportSize({ width, height: 900 });
+      for (const example of await s.locator(".try-example").all()) {
+        await example.click();
+        for (const t of await touching(s)) got.push(`${rel} ${width}: ${t}`);
+        for (const t of await unnamed(s)) got.push(`${rel} ${width}: no name for ${t}`);
+      }
+    }
+  }
+  expect([...new Set(got)]).toEqual([]);
+});
 
 /** A phone, with fingers: `[x, y]` each, in the page's px. */
 const phone = async (browser: Browser, url: string) => {
@@ -469,6 +588,7 @@ test("the exported file, opened from disk, has a slider and examples that work, 
   await expect(s.locator(".try-draw:visible")).toHaveCount(1);
   const m = await places(s);
   expect(Math.abs(m.thumb - m.hair)).toBeLessThan(1.5);
+  expect(await standsStill(p, s)).toHaveLength(1);
   await button(s, "Tabell").click();
   await expect(s.locator("table:visible")).toHaveCount(2);
   const still = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 1440, height: 1000 } });
@@ -491,7 +611,7 @@ test("the exported file, opened from disk, has a slider and examples that work, 
   }
 });
 
-for (const width of [1440, 1280, 390]) {
+for (const width of [1440, 1280, 390, 320]) {
   test(`at ${width} px nothing goes sideways, no two texts of the picture touch, and a drag works`, async ({ page: p }) => {
     await p.setViewportSize({ width, height: 900 });
     for (const [rel, title] of [["notes/parcel.mdx", "What does the parcel cost?"], ["notes/loan.mdx", "Hva må låneren betale?"], ["notes/fold.mdx", "What does the parcel cost?"]] as const) {
@@ -528,6 +648,81 @@ for (const width of [1440, 1280, 390]) {
   });
 }
 
+for (const width of [1440, 1280, 390, 320]) {
+  test(`at ${width} px the picture and the buttons stand still over a drag and a press on each example`, async ({ page: p }) => {
+    test.setTimeout(60_000);
+    await p.setViewportSize({ width, height: 1000 });
+    for (const [rel, title] of [["notes/ferry.mdx", "What does the crossing cost?"], ["notes/loan.mdx", "Hva må låneren betale?"], ["notes/sale-end.mdx", "What is left to pay?"]] as const) {
+      await open(p, rel);
+      const s = ruleAt(p, title);
+      expect(await standsStill(p, s), rel).toHaveLength(1);
+      if (rel !== "notes/ferry.mdx") continue;
+      // Text made larger.
+      await s.evaluate((el) => (el.style.fontSize = "1.5em"));
+      expect(await standsStill(p, s), `${rel}, larger`).toHaveLength(1);
+    }
+  });
+}
+
+test("at every phone's width the keys move neither the picture nor the buttons", async ({ page: p }) => {
+  test.setTimeout(60_000);
+  const moved: string[] = [];
+  for (const [rel, title] of [["notes/ferry.mdx", "What does the crossing cost?"], ["notes/sale-end.mdx", "What is left to pay?"]] as const) {
+    await open(p, rel);
+    const s = ruleAt(p, title);
+    for (let width = 320; width <= 440; width += 4) {
+      await p.setViewportSize({ width, height: 900 });
+      const places = new Set<string>();
+      for (const key of ["Home", "PageUp", "PageUp", "PageUp", "End"]) {
+        await slider(s).press(key);
+        places.add(await s.evaluate((el) => [".try-draw:not([hidden]) .try-area", ".try-example"].map((sel) => Math.round(el.querySelector(sel)!.getBoundingClientRect().top - el.getBoundingClientRect().top)).join(" ")));
+      }
+      if (places.size > 1) moved.push(`${rel} ${width}`);
+    }
+  }
+  expect(moved).toEqual([]);
+});
+
+test("only a rule with an example that has its own numbers keeps room for that line, and only with its script", async ({ page: p }) => {
+  await p.setViewportSize({ width: 1440, height: 1000 });
+  // From the sentence to the picture.
+  const room = (s: Locator) => s.evaluate((el) => Math.round(el.querySelector(".try-draw:not([hidden])")!.getBoundingClientRect().top - el.querySelector(".try-why")!.getBoundingClientRect().bottom));
+  await open(p, "notes/parcel.mdx");
+  expect(await room(ruleAt(p, "What does the parcel cost?"))).toBeLessThan(10);
+  await open(p, "notes/loan.mdx");
+  expect(await room(ruleAt(p, "Hva må låneren betale?"))).toBeGreaterThan(20);
+  await p.evaluate(() => document.documentElement.classList.remove("try-js"));
+  expect(await room(ruleAt(p, "Hva må låneren betale?"))).toBeLessThan(10);
+});
+
+test("one long word breaks wherever a name is shown, and nothing goes sideways", async ({ page: p }) => {
+  for (const width of [1440, 1280, 768, 390, 320]) {
+    await p.setViewportSize({ width, height: 900 });
+    for (const rel of ["notes/words.mdx", "notes/words-fault.mdx"]) {
+      await open(p, rel);
+      const s = p.locator("section:is(.try, .try-off)");
+      if (rel === "notes/words.mdx") await s.locator(".try-example").nth(1).click();
+      const got = await s.evaluate((el) => {
+        const frame = el.getBoundingClientRect();
+        const wrap = document.querySelector("#articleWrap")!;
+        const words = [...el.querySelectorAll<HTMLElement>(".vc-caption, .try-big > span, .try-note, .try-own, .try-why, .try-name, .try-ends span, .try-range > span, .try-key > span, .try-list li, .try-example, .try-title, .try-fault")].filter((e) => e.offsetWidth > 0 && getComputedStyle(e).visibility === "visible");
+        return {
+          // The tables of a rule with a fault stand as any table on a page, which a long word can push out.
+          sideways: el.matches(".try") ? wrap.scrollWidth - wrap.clientWidth : 0,
+          count: words.length,
+          outside: words.filter((e) => {
+            const range = document.createRange();
+            range.selectNodeContents(e);
+            return [...range.getClientRects(), e.getBoundingClientRect()].some((r) => r.left < frame.left - 0.5 || r.right > frame.right + 0.5);
+          }).map((e) => e.className || e.tagName),
+        };
+      });
+      expect(got.count, `${rel} ${width}`).toBeGreaterThan(rel === "notes/words.mdx" ? 8 : 1);
+      expect({ ...got, count: 0 }, `${rel} ${width}`).toEqual({ sideways: 0, count: 0, outside: [] });
+    }
+  }
+});
+
 for (const scheme of ["light", "dark"] as const) {
   test(`words read at 4.5:1, ${scheme}`, async ({ page: p }) => {
     await p.emulateMedia({ colorScheme: scheme });
@@ -549,8 +744,8 @@ if (SHOTS) test("screenshots", async ({ page: p }) => {
   test.setTimeout(120_000);
   for (const colorScheme of ["light", "dark"] as const) {
     await p.emulateMedia({ colorScheme });
-    for (const width of [1440, 1280, 390]) {
-      await p.setViewportSize({ width, height: width === 390 ? 1300 : 900 });
+    for (const width of [1440, 1280, 390, 320]) {
+      await p.setViewportSize({ width, height: width < 400 ? 1300 : 900 });
       for (const rel of [...Object.keys(PAGES), ...Object.keys(PAGES_NO)]) {
         await open(p, rel);
         await p.evaluate(() => document.querySelectorAll(".fold").forEach((d) => d.setAttribute("open", "")));

@@ -92,7 +92,7 @@ export function tryRuleViewHtml(input: TryRuleViewInput): string {
   }
   const title = escapeHtml(input.title || L.title);
   const { rule } = worked;
-  const { data, borders } = dataOf(worked, L);
+  const { data, borders, longest } = dataOf(worked, L);
   const read = tryRuleReader(data, formatNumber);
   const [stop, set, changed] = data.e[0]!;
   const answer = data.s[set]!.a;
@@ -106,17 +106,24 @@ export function tryRuleViewHtml(input: TryRuleViewInput): string {
       return `<button type="button" class="try-example" data-try-example="${i}" aria-pressed="${at === stop && its === set && (set === 0 || i === 0)}">${escapeHtml(e.name)}</button>`;
     })
     .join("");
+  // Invisible copies of the longest texts, one on the other in the line's own place:
+  // what is under them stands still when the text gets longer or shorter.
+  const big = (x: string, y: string) => `<span>${name} ${x}</span> <i aria-hidden="true">→</i> <span>${escapeHtml(data.n)} ${y}</span>`;
+  const notes = [...new Set(data.e.map((e) => e[2]).filter(Boolean))];
   const picture =
     `<section class="vc try" role="group" aria-label="${title}">` +
     `<div class="vc-head" ${RO}><span class="vc-caption">${title}</span><span class="vc-ctl"><span class="vc-group vc-modes" role="group" aria-label="${escapeHtml(L.view)}">` +
     `${mode("chart", L.picture, true)}${mode("table", L.table, false)}</span></span></div>` +
     `<div class="vc-plot try-plot" ${RO} data-vc-plot="try-rule" data-try-example="0" data-try-rule="${escapeHtml(JSON.stringify(data))}" style="--try-l:${left}px;--try-r:${right}px;--try-n:${narrow}px">` +
-    `<div class="try-say" aria-live="off" aria-atomic="true"><p class="try-big"><span>${name} <b data-try-x>${escapeHtml(read.show(0, stop))}</b></span> <i aria-hidden="true">→</i> <span>${escapeHtml(data.n)} <b data-try-answer>${escapeHtml(read.show(answer, stop))}</b></span></p>` +
-    `<p class="try-note"${set === 0 ? " hidden" : ""}><span data-try-changed>${escapeHtml(changed)}</span> <button type="button" class="try-own" data-try-own>${escapeHtml(L.own)}</button></p>` +
+    `<div class="try-say" aria-live="off" aria-atomic="true"><div class="try-fit"><p class="try-big">${big(`<b data-try-x>${escapeHtml(read.show(0, stop))}</b>`, `<b data-try-answer>${escapeHtml(read.show(answer, stop))}</b>`)}</p>` +
+    `${longest.pairs.map(([x, y]) => `<p class="try-room try-big-room" aria-hidden="true">${big(`<b>${escapeHtml(x)}</b>`, `<b>${escapeHtml(y)}</b>`)}</p>`).join("")}</div>` +
+    `<div class="try-fit"><div><p class="try-note"${set === 0 ? " hidden" : ""}><span data-try-changed>${escapeHtml(changed)}</span> <button type="button" class="try-own" data-try-own>${escapeHtml(L.own)}</button></p>` +
     `<p class="try-why">${escapeHtml(read.sentence(set, stop))}</p></div>` +
+    // The line of an example's own numbers has its room under the sentence until it shows.
+    `<div class="try-room" aria-hidden="true">${[notes.map((n) => `${escapeHtml(n)} <span class="try-own">${escapeHtml(L.own)}</span>`), longest.sentences.map(escapeHtml)].map((texts) => `<div class="try-fit">${texts.map((t) => `<p>${t}</p>`).join("")}</div>`).join("")}</div></div></div>` +
     pictures.map((p) => p.html).join("") +
     `<label class="try-range"><input type="range" class="try-slider" min="${read.stops[0]}" max="${read.stops.at(-1)}" step="any" value="${read.stops[stop]}" aria-valuetext="${escapeHtml(`${read.show(0, stop)}, ${data.n} ${read.show(answer, stop)}`)}"><span>${name}</span></label>` +
-    pictures.map((p) => p.foot).join("") +
+    `<div class="try-fit">${pictures.map((p) => p.foot).join("")}</div>` +
     `<div class="try-examples" role="group" aria-label="${escapeHtml(L.examples)}"><span aria-hidden="true">${escapeHtml(L.examples)}:</span> ${examples}</div></div>` +
     `<div class="vc-table tablewrap">${input.blocks(rule.tables)}</div></section>`;
   const around = (blocks: readonly Block[]) => (blocks.length ? [input.blocks(blocks)] : []);
@@ -144,8 +151,39 @@ function placeOf<T>(list: T[], item: T, key = JSON.stringify(item)): number {
 
 const noBreak = (s: string) => s.replace(/ /g, "\u00a0");
 
-/** What the browser needs, and the ends of each set's fields as a reader sees them. */
-function dataOf({ rule, stops, parts, hasChoice, sets, examples }: WorkedRule, L: Labels): { data: TryRuleData; borders: string[][] } {
+/** How much room a number takes beside others written alike: a digit or a minus is about two signs wide. */
+const roomOf = (s: string) => s.replace(/[\d−]/g, "00").length;
+const widest = (texts: string[]): string => texts.reduce((a, b) => (roomOf(b) > roomOf(a) ? b : a));
+
+/** The longest each text over the picture gets, at any stop and with any example's numbers. */
+interface Longest {
+  /** The number and the answer, wherever no other stop has both as long. */
+  pairs: [x: string, answer: string][];
+  sentences: string[];
+}
+
+/** The pairs that no other pair is at least as long as, in both its numbers. */
+function longestPairs(pairs: [string, string][]): [string, string][] {
+  const keep: [string, string][] = [];
+  const covers = (a: [string, string], b: [string, string]) => roomOf(a[0]) >= roomOf(b[0]) && roomOf(a[1]) >= roomOf(b[1]);
+  for (const p of pairs) if (!keep.some((k) => covers(k, p))) keep.splice(0, keep.length, ...keep.filter((k) => !covers(p, k)), p);
+  return keep;
+}
+
+/** One sentence per part of the rule, each word the widest it is in any of the part's `sentences`: it never takes fewer lines than one of them. */
+function longestSentences(sentences: Map<number, Set<string>>): string[] {
+  return [...sentences.values()].flatMap((of) => {
+    const byLength = new Map<number, string[]>();
+    for (const words of [...of].map((t) => t.split(" "))) {
+      const wide = byLength.get(words.length) ?? words;
+      byLength.set(words.length, words.map((w, i) => (textWidthPx(w, FIELD_PX) > textWidthPx(wide[i]!, FIELD_PX) ? w : wide[i]!)));
+    }
+    return [...byLength.values()].map((words) => words.join(" "));
+  });
+}
+
+/** What the browser needs, the ends of each set's fields as a reader sees them, and the longest texts. */
+function dataOf({ rule, stops, parts, hasChoice, sets, examples }: WorkedRule, L: Labels): { data: TryRuleData; borders: string[][]; longest: Longest } {
   const data: TryRuleData = { v: [], f: [], s: [], t: [], e: [], n: rule.rows[rule.answer]!.name };
   const slider = rule.rows[rule.input]!;
   const shown = (v: number, unit: string) => (unit === "%" ? v * 100 : v);
@@ -155,6 +193,7 @@ function dataOf({ rule, stops, parts, hasChoice, sets, examples }: WorkedRule, L
   const exact = [0, 1, 2, 3, 4, 5].find((d) => stops.every((x) => Math.abs(shown(x, slider.unit) * 10 ** d - Math.round(shown(x, slider.unit) * 10 ** d)) < 1e-6)) ?? 6;
   add(stops, slider.unit, { ...inputFormat, d: exact });
   const answerUnit = rule.rows[rule.answer]!.unit;
+  const said = new Map<number, number[]>();
   for (const set of sets) {
     const row = (i: number) => add(set.stops.map((s) => s.rows[i]!), rule.rows[i]!.unit);
     const own = (i: number) => noBreak(set.own.find((o) => o.row === i)?.text ?? rule.rows[i]!.text);
@@ -163,7 +202,9 @@ function dataOf({ rule, stops, parts, hasChoice, sets, examples }: WorkedRule, L
       const how = howOf(rule, parts[f.part]!, hasChoice, own, row);
       const others = parts.flatMap((p, k) => (k === f.part ? [] : [" ", labelOf(rule, p), L.others, lines[k]!, "."]));
       const [before, after] = (hasChoice ? L.decides(labelOf(rule, parts[f.part]!), "\0") : L.worked("\0")).split("\0") as [string, string];
-      return [f.first, placeOf(data.t, joined([before, ...how, after, ...others]))];
+      const t = placeOf(data.t, joined([before, ...how, after, ...others]));
+      said.set(f.part, [...(said.get(f.part) ?? []), t]);
+      return [f.first, t];
     });
     data.s.push({ y: axisOf(set, parts.length).ends, a: add(set.stops.map((s) => s.answer), answerUnit), z });
   }
@@ -177,7 +218,13 @@ function dataOf({ rule, stops, parts, hasChoice, sets, examples }: WorkedRule, L
   const near: NumberFormat = { ...inputFormat, trim: true, d: Math.min(6, Math.max(0, 2 - Math.floor(Math.log10(span)))) };
   const ends = [rule.range[0], rule.range[1]].map((x) => formatNumber(Math.round(shown(x, slider.unit) * 10 ** exact), { ...inputFormat, d: exact }));
   const borders = sets.map((set) => [ends[0]!, ...set.fields.slice(1).map((f) => formatNumber(Math.round(shown(f.from, slider.unit) * 10 ** near.d), near)), ends[1]!]);
-  return { data, borders };
+  const read = tryRuleReader(data, formatNumber);
+  const widestOf = data.v.map((_, k) => widest(stops.map((_, i) => read.show(k, i))));
+  const longest: Longest = {
+    pairs: longestPairs(data.s.flatMap((set) => stops.map((_, i): [string, string] => [read.show(0, i), read.show(set.a, i)]))),
+    sentences: longestSentences(new Map([...said].map(([part, all]) => [part, new Set(all.map((t) => data.t[t]!.map((p) => (typeof p === "number" ? widestOf[p]! : p)).join("")))]))),
+  };
+  return { data, borders, longest };
 }
 
 /** Text next to text as one piece. */
@@ -263,15 +310,15 @@ function pictureOf({ rule, stops, parts, hasChoice }: WorkedRule, set: WorkedSet
 
   // The fields, each with the name of what decides there, if it has room for it.
   const names = set.fields.map((f) => fieldName(rule, parts, hasChoice, f));
-  const fits = (f: Field, name: string) => {
-    const room = (X(f.to) - X(f.from)) * AREA.wide - 6;
-    const width = (s: string) => textWidthPx(s, FIELD_PX);
-    return width(name) <= room * 1.7 && name.split(" ").every((w) => width(w) <= room);
-  };
+  // As for the numbers under the axis: the width the area needs before a name has its two lines.
+  const nameWidth = (s: string) => textWidthPx(s, FIELD_PX);
+  const needOf = (f: Field, name: string) => Math.ceil((Math.max(nameWidth(name) / 1.7, ...name.split(" ").map(nameWidth)) + 6) / (X(f.to) - X(f.from)));
+  const fits = (f: Field, name: string) => needOf(f, name) <= AREA.wide;
+  const needs = (px: number) => (px > 0 ? `--try-need:${px}px` : "");
   const place = (f: Field) => `left:${pct(X(f.from))};width:${pct(X(f.to) - X(f.from))}`;
   const allFit = set.fields.every((f, i) => fits(f, names[i]!));
   const now = (i: number) => (on && i === shown.field ? " try-now" : "");
-  const band = set.fields.map((f, i) => `<span class="try-name${now(i)}" data-try-field="${i}" style="${place(f)}">${fits(f, names[i]!) ? escapeHtml(names[i]!) : ""}</span>`).join("");
+  const band = set.fields.map((f, i) => `<span class="try-name${now(i)}" data-try-field="${i}" style="${place(f)};${needs(needOf(f, names[i]!))}">${fits(f, names[i]!) ? escapeHtml(names[i]!) : ""}</span>`).join("");
   const fields = set.fields.map((f, i) => `<i class="try-field${now(i)}" data-try-field="${i}" style="${place(f)}"></i>`).join("");
 
   // Under the axis: the borders first, then the ends and the middle. Each has the
@@ -290,13 +337,12 @@ function pictureOf({ rule, stops, parts, hasChoice }: WorkedRule, set: WorkedSet
     const need = Math.ceil(Math.max(0, ...labels.map((l) => ((l.width + width) / 2 + 8) / Math.abs(X(l.x) - X(c.x)))));
     if (need <= AREA.most) labels.push({ ...c, width, need });
   }
-  const needs = (px: number) => (px > 0 ? `--try-need:${px}px` : "");
   const under = labels.map((l) => `<span${l.border ? ' class="try-border"' : ""} style="${[`left:${pct(X(l.x))}`, needs(l.need)].filter(Boolean).join(";")}">${escapeHtml(l.text)}</span>`).join("");
   // How far a number near an end can stand out past it.
   const past = (end: number) => Math.max(0, ...labels.map((l) => l.width / 2 - Math.abs(end - X(l.x)) * Math.max(AREA.least, l.need)));
   // The list may go only where the picture says all that is in it.
   const said = labels.filter((l) => l.border);
-  const listed = allFit && said.length === set.fields.length - 1 ? { css: " try-all", need: Math.max(0, ...said.map((l) => l.need)) } : { css: "", need: 0 };
+  const listed = allFit && said.length === set.fields.length - 1 ? { css: " try-all", need: Math.max(...said.map((l) => l.need), ...set.fields.map((f, i) => needOf(f, names[i]!))) } : { css: "", need: 0 };
 
   // At the right end, each line's name, pushed apart where two lines end close.
   const swatch = (k: number) => `<svg class="try-swatch" viewBox="0 0 18 6" aria-hidden="true"><path class="try-part try-p${k % PATTERNS}" d="M0 3H18"/></svg>`;
@@ -398,15 +444,22 @@ export function tryRuleCss(scope: string): string {
     /* The area's width: the frame's, without the room on each side. */
     ${s} .try-plot { --try-area: calc(100cqi - var(--try-l) - var(--try-r)); }
     ${s} .try-plot p { margin: 0; }
-    ${s} .try-big { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.6rem; font-size: 1.1em; color: var(--text-primary); }
-    ${s} .try-big b { font-variant-numeric: tabular-nums; }
-    ${s} .try-big i { font-style: normal; color: var(--text-soft); }
-    ${s} .try-note, ${s} .try-why { font-size: 0.9em; color: var(--text-soft); }
-    ${s} .try-why { min-height: 3em; line-height: 1.5; }
+    ${s} .try-say { margin-bottom: 0.4rem; }
+    /* A name may be one long word. A name over a field has room for its words, or it is not there. */
+    ${s} :is(.try-plot, .try .vc-caption, .try-title, .try-fault) { min-width: 0; overflow-wrap: anywhere; }
+    /* Texts in one place, of which one is seen: the place is as high as the highest. */
+    ${s} .try-fit { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; }
+    ${s} .try-fit > * { grid-area: 1 / 1; }
+    ${s} .try-room { visibility: hidden; }
+    :root:not(.try-js) ${s} .try-room { display: none; }
+    ${s} :is(.try-big, .try-big-room) { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.6rem; font-size: 1.1em; color: var(--text-primary); }
+    ${s} :is(.try-big, .try-big-room) b { font-variant-numeric: tabular-nums; }
+    ${s} :is(.try-big, .try-big-room) i { font-style: normal; color: var(--text-soft); }
+    ${s} :is(.try-note, .try-why, div.try-room) { font-size: 0.9em; line-height: 1.5; font-variant-numeric: tabular-nums; color: var(--text-soft); }
     ${s} .try-draw, ${s} .try-range { display: grid; grid-template-columns: var(--try-l) minmax(0, 1fr) var(--try-r); }
     ${s} .try-draw[hidden], ${s} .try-foot[hidden], ${s} .try-note[hidden] { display: none; }
     ${s} .try-band { grid-column: 2; position: relative; height: 2.6em; font-size: ${FIELD_PX}px; line-height: 1.25; color: var(--text-soft); }
-    ${s} .try-name { position: absolute; bottom: 3px; padding: 0 3px; box-sizing: border-box; text-align: center; }
+    ${s} .try-name { position: absolute; bottom: 3px; padding: 0 3px; box-sizing: border-box; text-align: center; overflow: hidden; max-height: calc((var(--try-area) - var(--try-need)) * 999); }
     ${s} .try-name.try-now { color: var(--text-primary); font-weight: 600; }
     ${s} .try-side { grid-column: 1; grid-row: 2; position: relative; font-size: ${AXIS_PX}px; color: var(--text-soft); font-variant-numeric: tabular-nums; }
     ${s} .try-side span { position: absolute; right: 6px; transform: translateY(-50%); white-space: nowrap; }
@@ -429,8 +482,8 @@ export function tryRuleCss(scope: string): string {
     ${s} .try-ends span { position: absolute; left: ${END.swatch + 2}px; right: 0; transform: translateY(-50%); overflow-wrap: anywhere; }
     ${s} .try-swatch { width: 18px; height: 6px; }
     ${s} .try-ends .try-swatch { position: absolute; left: -${END.swatch - 4}px; top: calc(50% - 3px); }
-    ${s} .try-under { grid-column: 2; grid-row: 3; position: relative; height: 1.7em; font-size: ${AXIS_PX}px; color: var(--text-soft); font-variant-numeric: tabular-nums; }
-    ${s} .try-under span { position: absolute; top: 3px; transform: translateX(-50%); white-space: nowrap; overflow: hidden; max-width: calc((var(--try-area) - var(--try-need, 0px)) * 999); }
+    ${s} .try-under { grid-column: 2; grid-row: 3; position: relative; height: calc(1.7em + 4px); font-size: ${AXIS_PX}px; color: var(--text-soft); font-variant-numeric: tabular-nums; }
+    ${s} .try-under span { position: absolute; top: 7px; transform: translateX(-50%); white-space: nowrap; overflow: hidden; max-width: calc((var(--try-area) - var(--try-need, 0px)) * 999); }
     ${s} .try-under .try-border { color: var(--text-primary); font-weight: 600; }
     ${s} .try-range, ${s} .try-examples, ${s} .try-own, ${s} .try .vc-ctl { display: none; }
     ${s} .try-range > * { grid-column: 2; }
@@ -445,7 +498,8 @@ export function tryRuleCss(scope: string): string {
     ${s} .try-key { display: none; flex-wrap: wrap; gap: 0 1rem; font-size: ${END.px}px; color: var(--text-primary); }
     ${s} .try-key .try-swatch { margin-inline-end: 6px; vertical-align: middle; }
     ${s} .try-list { margin: 0.3rem 0 0; padding: 0; list-style: none; font-size: 0.85em; color: var(--text-soft); }
-    ${s} .try-list .try-now { color: var(--text-primary); font-weight: 600; }
+    /* Drawn bolder, and no wider: a line that wraps would move the buttons. */
+    ${s} .try-list .try-now { color: var(--text-primary); -webkit-text-stroke: 0.4px currentColor; }
     ${s} .try-examples { flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 0.6rem; font-size: 0.85em; color: var(--text-soft); }
     ${s} .try-example, ${s} .try-own {
       margin: 0; padding: 2px 9px; font: inherit; color: var(--text-primary); text-align: start; background: var(--bg-surface);
@@ -463,6 +517,7 @@ export function tryRuleCss(scope: string): string {
       .try-js ${s} .try-range { display: grid; }
       .try-js ${s} .try-examples, .try-js ${s} .try .vc-ctl { display: flex; }
       .try-js ${s} .try-own { display: inline-block; }
+      .try-js ${s} .try-foot[hidden] { display: block; visibility: hidden; }
       /* The tables under a picture are no tab stop, as a story's are not. */
       .try-js:not(.${READER_ONLY_OFF_CLASS}) ${s} .try:not(.vc-mode-table) > .vc-table { visibility: hidden; }
     }
@@ -474,7 +529,6 @@ export function tryRuleCss(scope: string): string {
       ${s} .try-draw { padding-top: 0.6rem; }
       ${s} .try-key { display: flex; }
       ${s} .try-list { margin: 0.3rem 0 0; max-height: none; }
-      ${s} .try-why { min-height: 4.5em; }
     }
     @media (forced-colors: active) {
       ${s} .try-part { stroke: CanvasText; }
