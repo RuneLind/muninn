@@ -350,7 +350,7 @@ export function threadManagerScript(): string {
       return '<div class="' + classes + '" data-id="' + escapeAttr(t.id || '') + '">'
         + '<div class="thread-item-top">'
           + '<span class="' + dotClass + '"></span>'
-          + '<span class="thread-item-name">' + escapeHtml(displayName) + (isPeer ? ' <span class="thread-item-tag">peer</span>' : '') + '</span>'
+          + '<span class="thread-item-name" title="' + escapeAttr(displayName) + '">' + escapeHtml(displayName) + (isPeer ? ' <span class="thread-item-tag">peer</span>' : '') + '</span>'
           + (t.updatedAt ? '<span class="thread-item-time">' + escapeHtml(timeAgo(t.updatedAt)) + '</span>' : '')
           + deleteBtn
         + '</div>'

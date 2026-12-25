@@ -5,8 +5,8 @@
  * closed laptop gives it, and reconnects by its own backoff.
  *
  * What a unit test cannot show: that the browser's own socket, scroll position
- * and running stream end up right. `src/chat/page-catch-up-db.test.ts` has every
- * order in which a read and a live message can cross.
+ * and running stream end up right. `src/chat/page-catch-up*-db.test.ts` have the
+ * orders in which a read, a gap and a turn can cross.
  *
  * Boots its own muninn with a throwaway openai-compat bot whose model service is
  * a `node:http` server in this process. No model is called.
@@ -169,6 +169,56 @@ test("the connection is cut during a turn and the turn ends: after the reconnect
   await finish(thread, await ask(page, "And when does it close?"), "It closes at ten.");
   await expect(page.locator(".msg-bot").last()).toContainText("It closes at ten.");
   await expect(page.locator(".msg")).toHaveCount(4);
+});
+
+test("the connection is cut in the middle of an answer: all that was written stands there again before the next part, and in a thread opened meanwhile", async ({ page }) => {
+  const thread = await openThread(page, "written");
+  await sql!`INSERT INTO threads (user_id, bot_name, name) VALUES (${USER}, ${BOT}, 'elsewhere')`;
+  await page.reload();
+  const turn = await ask(page, "When does the harbour open?");
+  const written = page.locator(".msg-streaming");
+  sse(turn, { delta: { content: "The harbour " } });
+  await expect(written).toHaveText("The harbour");
+  cut();
+  sse(turn, { delta: { content: "opens " } });
+  await page.waitForTimeout(300);
+  down = false;
+  await expect(written).toHaveText("The harbour opens", { timeout: 20_000 });
+  const pick = (name: string) => page.locator("#threadList .thread-item", { hasText: name }).click();
+  await pick("elsewhere");
+  await expect(written).toHaveCount(0);
+  sse(turn, { delta: { content: "at " } });
+  await page.waitForTimeout(300);
+  await pick("written");
+  await expect(written).toHaveText("The harbour opens at");
+  await finish(thread, turn, "six.");
+  await expect(page.locator(".msg-bot")).toHaveText(/The harbour opens at six\./);
+  await expect(written).toHaveCount(0);
+});
+
+test("text that a catch-up brings leaves a reader who has scrolled up, and is followed by one at the end", async ({ page }) => {
+  const thread = await openThread(page, "scrolled text", 20);
+  const list = page.locator("#chatMessages");
+  const fromEnd = () => list.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+  const written = page.locator(".msg-streaming");
+  const turn = await ask(page, "How is the harbour?");
+  sse(turn, { delta: { content: "It is old. " } });
+  await expect(written).toContainText("It is old.");
+  const missed = async (mark: string) => {
+    cut();
+    sse(turn, { delta: { content: `${"Many boats lie there. ".repeat(60)}${mark} ` } });
+    await page.waitForTimeout(300);
+    down = false;
+    await expect(written).toContainText(mark, { timeout: 20_000 });
+    await page.waitForTimeout(100);
+  };
+  await list.evaluate((el) => { el.scrollTop = 200; });
+  await missed("First mark.");
+  expect(await list.evaluate((el) => el.scrollTop)).toBe(200);
+  await list.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await missed("Second mark.");
+  expect(await fromEnd()).toBeLessThan(5);
+  await finish(thread, turn, "The end.");
 });
 
 test("a message that moves to its place keeps the reader's selection and focus", async ({ page }) => {

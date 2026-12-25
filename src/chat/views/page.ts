@@ -23,6 +23,7 @@ import { threadReadMergeScript } from "./components/thread-read-merge.ts";
 import { resolveServingProfile } from "../../config.ts";
 import type { AuthRole } from "../../auth/role.ts";
 import type { IdentityProvider } from "../../auth/introspect.ts";
+import { startExamplesScript } from "./components/start-question.ts";
 import { wsRetryScript, WS_STALLED_NOTICE_ID, WS_STALLED_NOTICE_TEXT } from "./components/ws-retry.ts";
 
 /** Above the message box for role `user`. */
@@ -740,6 +741,9 @@ const CHAT_SCRIPT = `
   // ── Thread manager functions (from thread-manager.ts) ──
   ${threadManagerScript()}
 
+  // ── The example buttons of an empty chat (from start-question.ts) ──
+  ${startExamplesScript()}
+
   // ── A wiki thread's page bar, chip and Continue (from wiki-thread-bar.ts) ──
   ${wikiThreadBarScript()}
 
@@ -934,6 +938,7 @@ const CHAT_SCRIPT = `
       var conv = conversations[event.conversationId];
       if (conv) {
         noteLiveMessage(conv, event.message);
+        if (event.message.sender === 'bot') setTurnText(conv, event.message.threadId, event.message.turnId, '');
         // A thread read can have drawn it already.
         var fromRead = messageNode(event.message.id);
         if (fromRead && fromRead.dataset.live) fromRead = null;  // the next part of one stored message
@@ -975,16 +980,19 @@ const CHAT_SCRIPT = `
     }
 
     if (event.type === 'text_delta') {
+      var written = conversations[event.conversationId];
+      if (written) setTurnText(written, event.threadId, event.turnId, (turnTexts(event.conversationId, event.threadId)[event.turnId || ''] || '') + event.delta);
       if (event.conversationId !== activeConvId) return;
       var deltaThread = event.threadId || null;
       if (activeThreadId && deltaThread !== activeThreadId) return;
       // Dismiss waterfall when text is streaming — it slides back on next tool call
       dismissRequestProgress();
-      appendStreamingDelta(event.delta, event.turnId);
+      showStreamingText(turnTexts(activeConvId, deltaThread)[event.turnId || ''], event.turnId, true);
       return;
     }
 
     if (event.type === 'stream_clear') {
+      if (conversations[event.conversationId]) setTurnText(conversations[event.conversationId], event.threadId, event.turnId, '');
       if (event.conversationId !== activeConvId) return;
       var clearThread = event.threadId || null;
       if (activeThreadId && clearThread !== activeThreadId) return;
@@ -1105,6 +1113,7 @@ const CHAT_SCRIPT = `
         var question = event.questionUnstored && conv.messages.find(function(m) { return m.id === event.turnId; });
         if (question) question.unstored = true;
         setTurnStatus(conv, statusThread, event.turnId, event.status);
+        if (!event.status) setTurnText(conv, statusThread, event.turnId, '');
         if (event.conversationId === activeConvId && (!activeThreadId || statusThread === activeThreadId)) {
           if (!event.status) endTurnView(event.turnId || '');
           var left = threadStatusOf(activeConvId, statusThread);
@@ -1128,6 +1137,30 @@ const CHAT_SCRIPT = `
   function runningTurns(convId, threadId) {
     var conv = conversations[convId];
     return (conv && conv.threadStatus && conv.threadStatus[threadId || '']) || {};
+  }
+
+  // The same for what each turn has written since its last tool call
+  // (ChatConversation.turnText), whatever thread is on screen.
+  function setTurnText(conv, threadId, turn, text) {
+    conv.turnText = conv.turnText || {};
+    var texts = conv.turnText[threadId || ''] = conv.turnText[threadId || ''] || {};
+    if (text) texts[turn || ''] = text;
+    else delete texts[turn || ''];
+  }
+
+  function turnTexts(convId, threadId) {
+    var conv = conversations[convId];
+    return (conv && conv.turnText && conv.turnText[threadId || '']) || {};
+  }
+
+  // The thread's running turns show the text the copy holds, and none it does not:
+  // one still on screen without it was followed by a tool call that was missed.
+  function showRunningText(threadId, running) {
+    var texts = turnTexts(activeConvId, threadId);
+    Object.keys(running).forEach(function(turn) {
+      if (texts[turn]) showStreamingText(texts[turn], turn);
+      else turnBlocks('.msg-streaming', turn).forEach(function(el) { el.remove(); });
+    });
   }
 
   // The newest status of the thread's turns.
@@ -1606,6 +1639,7 @@ const CHAT_SCRIPT = `
         banner.textContent = 'Conversation from ' + typePlatformLabel(convType) + ' \\u2014 replies sent via web';
         chatMessages.insertBefore(banner, chatMessages.firstChild);
       }
+      showRunningText(threadId, turns);
       // A wiki turn sets no status: the read says whether one still runs.
       if (!wiki) showReadStatus(threadId);
       else {
@@ -1727,7 +1761,10 @@ const CHAT_SCRIPT = `
       return;
     }
     // A catch-up: the thread stays as it is, with the server's status.
-    if (!isWikiThread(activeThreadId)) keepPlace(function() { showReadStatus(activeThreadId); });
+    if (!isWikiThread(activeThreadId)) keepPlace(function() {
+      showRunningText(activeThreadId, runningTurns(activeConvId, activeThreadId));
+      showReadStatus(activeThreadId);
+    });
     if (++catchUpFailures < 4) {
       setTimeout(function() { if (readGen === threadReadGen) readThread(); }, 2000 * catchUpFailures);
       return;
@@ -1743,11 +1780,12 @@ const CHAT_SCRIPT = `
   function showWelcome(threadId) {
     var bot = bots.find(function(b) { return b.name === selectedBot; });
     var thread = findThread(threadId);
-    if (!bot || !bot.welcome || !thread || thread.kind === 'wiki' || thread.name.indexOf('peer:') === 0) return;
+    if (!bot || (!bot.welcome && !bot.startExamples.length) || !thread || thread.kind === 'wiki' || thread.name.indexOf('peer:') === 0) return;
     var el = document.createElement('div');
     el.className = 'chat-welcome web-content';
-    el.innerHTML = sanitizeHtml(formatWebHtml(bot.welcome, { tightHeadings: true }), true);
+    if (bot.welcome) el.innerHTML = sanitizeHtml(formatWebHtml(bot.welcome, { tightHeadings: true }), true);
     enhanceCodeTabs(el); enhanceCodeBlocks(el);
+    appendStartExamples(el, bot.startExamples);
     chatMessages.appendChild(el);
   }
 
@@ -1983,11 +2021,15 @@ const CHAT_SCRIPT = `
     chatMessages.scrollTop = chatMessages.scrollHeight;
   }
 
+  function listAtEnd() {
+    return chatMessages.scrollHeight - chatMessages.scrollTop - chatMessages.clientHeight < 40;
+  }
+
   // Changes the message list under a reader who did not ask for it: one at the
   // end follows it, one who has scrolled up keeps the line they are on.
   function keepPlace(change) {
     var was = chatMessages.scrollTop;
-    var atEnd = chatMessages.scrollHeight - was - chatMessages.clientHeight < 40;
+    var atEnd = listAtEnd();
     var top = chatMessages.getBoundingClientRect().top;
     var line = Array.from(chatMessages.children).find(function(n) { return n.dataset.msgId && n.getBoundingClientRect().bottom > top; });
     var lineAt = line && line.getBoundingClientRect().top;
