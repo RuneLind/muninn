@@ -8,6 +8,7 @@ import { describe, expect, mock, test } from "bun:test";
 import { getDb } from "../db/client.ts";
 import { chatState } from "./state.ts";
 import { processChatMessage } from "./processor.ts";
+import { listThreads } from "../db/threads.ts";
 import type { Config } from "../config.ts";
 import { setPendingMessage } from "./pending-messages.ts";
 import { BOT, USER, bot, conversation, modelTurns, openPage, openThread, order, plainThread, setupChatPage, sleep, startTurn, until, type Page } from "../test/chat-page.ts";
@@ -346,7 +347,7 @@ for (const [way, holds, go] of LEAVE) {
   }
 }
 
-test("a thread made while the bot is switched opens before the page has a conversation: nothing is read for it", async () => {
+test("a thread made while the bot is switched, before the page has a conversation: nothing is read for it, and it is in the list once the bot is open", async () => {
   const t = await plainThread();
   const page = await openThread(t.id);
   page.holdReads = true;
@@ -360,9 +361,15 @@ test("a thread made while the bot is switched opens before the page has a conver
   page.holdAnswer = (c) => c.url.startsWith("/api/users");
   page.$(".bot-pill")!.click();
   page.$("#threadModalSave")!.click();
-  await until("the new thread is open", () => page.$(".thread-item.active")?.textContent!.includes("new") === true);
+  await until("the thread is made", async () => (await listThreads(USER, BOT)).some((x) => x.name === "new"));
+  await sleep(50);
   const sent = page.calls.length;
   page.heldReads[0]!();
   await sleep(50);
   expect(page.calls.slice(sent).map((c) => c.url).filter((u) => u.includes("/messages"))).toEqual([]);
+  expect(page.all(".thread-item").length).toBe(0);
+  page.holdReads = false;
+  page.holdAnswer = null;
+  page.heldAnswers.splice(0).forEach((go) => go());
+  await until("the bot is open, with the new thread listed", () => page.all(".thread-item-name").some((e) => e.textContent === "new") && !page.box().disabled);
 });

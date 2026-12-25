@@ -263,7 +263,7 @@ async function raceHarness(threads: Record<string, unknown>[], opts: { realSelec
     "function keepPlace(change){ change(); } function showChatTransientError(){} var catchUpErrorShown = false; function remakeConversation(){ return Promise.resolve(null); }" +
     threadReadMergeScript() +
     "var conversations = { c1: { type: 'web', messages: [] }, c2: { type: 'web', messages: [] } }; var activeConvId = 'c1'; var navigator = {};" +
-    "var authedFetch = ctx.authedFetch;" +
+    "var authedFetch = ctx.authedFetch; var READ_LIMIT_MS = 10000;" +
     (opts.realSelect
       ? threadManagerScript()
       : "function peerDisplayName(n){ return n; } function lookUpLinkedThread(){ return Promise.resolve(); } function renderThreadList(){}" +
