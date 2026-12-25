@@ -9,9 +9,11 @@ import { START_QUESTION_MAX } from "../../../bots/start-page.ts";
 import { codePointLength } from "../../../format/question.ts";
 import type { StartAnswer } from "../../../wiki/start-search-service.ts";
 import { railLanguage } from "./wiki-rail-lens.ts";
+import { viewIsLive, viewToken } from "./wiki-pane-view.ts";
 import { hasLongNumber, startBoxHtml, startBoxWords, startHitsHtml, type StartBoxWords, type WikiStartBox } from "./wiki-start-box-model.ts";
 
 export const START_BOX_ID = "wikiStartBox";
+const START_NOTE_ID = "wikiStartNote";
 const TYPING_PAUSE_MS = 140;
 const BUILDING_RETRY_MS = 500;
 const ASK_LIMIT_MS = 30_000;
@@ -21,6 +23,8 @@ export interface StartBoxDeps {
   hrefOf(relPath: string): string;
   /** Leaves for the chat. */
   go(url: string): void;
+  /** Shows the first page again, without a page load: the box keeps its question. */
+  home(): void;
 }
 
 /** The one box, kept over every redraw with its text and its results. */
@@ -40,6 +44,7 @@ export function holdStartBox(deps: StartBoxDeps): () => void {
     // A box that is sending stays, or a second, open one could send the question again.
     if (!held || (held.lang !== lang && !held.el.querySelector("input:disabled"))) held = { el: buildBox(box, deps, held?.el.querySelector("input")?.value ?? ""), lang };
     head.after(held.el);
+    awayNote().replaceChildren(); // the box says it
     if (!focused?.isConnected) return;
     focused.focus({ preventScroll: true });
     if (caret) (focused as HTMLInputElement).setSelectionRange(...caret);
@@ -55,8 +60,16 @@ function chosenUser(bot: string): string | undefined {
   }
 }
 
-/** Sends the question: the chat to open, or what to say, with a link to the chat where that helps. */
-async function sendQuestion(bot: string, text: string, w: StartBoxWords): Promise<{ go: string } | { say: string; nb?: boolean; chat?: boolean }> {
+/** How the sending went: the line that says it, and the address of a chat to look in. */
+interface Outcome {
+  sent?: true;
+  say: string;
+  nb?: true;
+  chat?: string;
+}
+
+/** Only a 202 with a conversation is «sent», and only an answer with a `code` is the route's own «no». A proxy's says neither. */
+async function sendQuestion(bot: string, text: string, w: StartBoxWords): Promise<Outcome> {
   try {
     const res = await fetch("/chat/questions", {
       method: "POST",
@@ -64,19 +77,61 @@ async function sendQuestion(bot: string, text: string, w: StartBoxWords): Promis
       body: JSON.stringify({ bot, text, userId: chosenUser(bot) }),
       signal: AbortSignal.timeout(ASK_LIMIT_MS),
     });
-    if (res.status === 202) {
-      const { threadId, userId } = (await res.json()) as { threadId: string; userId?: string };
-      return { go: `/chat?${new URLSearchParams({ bot, thread: threadId, ...(userId ? { user: userId } : {}) })}` };
-    }
     if (res.status === 401) return { say: w.loggedOut };
-    // A proxy's word that it got no answer is no «no».
-    if (res.status !== 502 && res.status !== 504) {
-      const { code = "", error = "" } = (await res.json().catch(() => ({}))) as { code?: string; error?: string };
-      if (["scanner_refused", "scanner_unavailable", "text_too_long"].includes(code)) return { say: error, nb: true };
+    const { threadId, userId, code, error } = (await res.json()) as { threadId?: unknown; userId?: string; code?: unknown; error?: string };
+    if (res.status === 202 && typeof threadId === "string" && threadId.trim()) {
+      return { sent: true, say: w.sent, chat: `/chat?${new URLSearchParams({ bot, thread: threadId, ...(userId ? { user: userId } : {}) })}` };
+    }
+    if (res.status >= 400 && typeof code === "string") {
+      if (error && ["scanner_refused", "scanner_unavailable", "text_too_long"].includes(code)) return { say: error, nb: true };
       return { say: code === "no_bot" ? w.noBot : code === "no_user" ? w.noUser : w.notSent };
     }
   } catch {}
-  return { say: w.unsure, chat: true };
+  return { say: w.unsure, chat: `/chat?${new URLSearchParams({ bot })}` };
+}
+
+function chatLink(href: string, w: StartBoxWords): HTMLElement {
+  const link = document.createElement("a");
+  link.href = href;
+  link.textContent = w.openChat;
+  return link;
+}
+
+/** The line under any page of the wiki, for a reader who left the box while it sent. Empty it stays, as the box's own line does. */
+function awayNote(): HTMLElement {
+  let note = document.getElementById(START_NOTE_ID);
+  if (!note) {
+    note = document.createElement("div");
+    note.id = START_NOTE_ID;
+    note.className = "wiki-start-note";
+    note.setAttribute("role", "status");
+    document.getElementById("articleWrap")!.after(note);
+  }
+  return note;
+}
+
+function tellAway(outcome: Outcome, deps: StartBoxDeps, w: StartBoxWords): void {
+  const note = awayNote();
+  const button = (text: string, press: () => void) => {
+    const el = document.createElement("button");
+    el.type = "button";
+    el.textContent = text;
+    el.addEventListener("click", press);
+    return el;
+  };
+  const line = document.createElement("span");
+  line.textContent = outcome.say;
+  if (outcome.nb) line.lang = "nb";
+  const back = () => {
+    deps.home();
+    held?.el.querySelector("input")?.focus();
+  };
+  note.replaceChildren(
+    line,
+    ...(outcome.chat ? [chatLink(outcome.chat, w)] : []),
+    ...(outcome.sent ? [] : [button(w.back, back)]),
+    button(w.close, () => note.replaceChildren()),
+  );
 }
 
 function buildBox(box: WikiStartBox, deps: StartBoxDeps, typed: string): HTMLElement {
@@ -167,29 +222,20 @@ function buildBox(box: WikiStartBox, deps: StartBoxDeps, typed: string): HTMLEle
     sending(true);
     say(w.sending);
     const outcome = await sendQuestion(bot, q, w);
-    if ("go" in outcome) {
-      // Back can show this very page again, as it was left.
-      const back = (e: PageTransitionEvent) => {
-        if (!e.persisted) return;
-        window.removeEventListener("pageshow", back);
-        input.value = "";
-        sending(false);
-        clear();
-      };
-      window.addEventListener("pageshow", back);
-      return deps.go(outcome.go);
-    }
+    // Open also when the chat is on its way: the browser can be stopped, or show this page again.
     sending(false);
+    if (outcome.sent) {
+      input.value = "";
+      clear();
+    }
     say(outcome.say);
     if (outcome.nb) notice.lang = "nb";
-    if (outcome.chat) {
-      const link = document.createElement("a");
-      link.href = `/chat?${new URLSearchParams({ bot })}`;
-      link.textContent = w.openChat;
-      notice.append(" ", link);
-    }
+    if (outcome.chat) notice.append(" ", chatLink(outcome.chat, w));
+    // Another view stands here, or a page the reader has pressed is on its way.
+    if (!el.isConnected || !viewIsLive(viewToken())) return tellAway(outcome, deps, w);
     const at = document.activeElement;
     if (!at || at === document.body || el.contains(at)) input.focus();
+    if (outcome.sent) deps.go(outcome.chat!);
   };
 
   input.addEventListener("input", () => look());

@@ -29,11 +29,14 @@ const NO = {
   loggedOut: "Du er logget ut. Last siden på nytt for å logge inn.",
   failed: "Søket virker ikke akkurat nå. Prøv igjen om litt.",
   sending: "Spørsmålet sendes til boten.",
+  sent: "Spørsmålet er sendt.",
   noBot: "Spørsmålet ble ikke sendt: boten er ikke her.",
   noUser: "Spørsmålet ble ikke sendt: boten har ingen bruker her.",
   notSent: "Spørsmålet ble ikke sendt. Prøv igjen.",
   unsure: "Det er ikke sikkert at spørsmålet ble sendt. Se i chatten før du sender det på nytt.",
   openChat: "Åpne chatten",
+  back: "Til spørsmålet",
+  close: "Lukk",
 };
 export type StartBoxWords = typeof NO;
 const EN: StartBoxWords = {
@@ -52,11 +55,14 @@ const EN: StartBoxWords = {
   loggedOut: "You are logged out. Load the page again to log in.",
   failed: "The search does not work right now. Try again in a while.",
   sending: "Sending the question to the bot.",
+  sent: "The question is sent.",
   noBot: "The question was not sent: the bot is not here.",
   noUser: "The question was not sent: the bot has no user here.",
   notSent: "The question was not sent. Try again.",
   unsure: "The question may not have been sent. Look in the chat before you send it again.",
   openChat: "Open the chat",
+  back: "Back to the question",
+  close: "Close",
 };
 export const startBoxWords = (lang: QuestionLanguage): StartBoxWords => (lang === "no" ? NO : EN);
 
@@ -110,6 +116,12 @@ export function startBoxStyles(): string {
     /* Empty it stays on the page, or a screen reader may not say the text that comes into it. */
     .wiki-ask-notice:empty { margin: 0; }
     .wiki-ask-notice a { color: var(--accent-light); }
+    /* The last row of the article's pane: it covers nothing of the page. */
+    .wiki-start-note { flex-shrink: 0; display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; padding: 10px 20px; border-top: 1px solid var(--border-primary); font-size: 13.5px; color: var(--text-primary); }
+    .wiki-start-note:empty { padding: 0; border: 0; }
+    .wiki-start-note a { color: var(--accent-light); }
+    .wiki-start-note button { font: inherit; font-size: 13px; padding: 3px 10px; border: 1px solid var(--border-secondary); border-radius: 7px; background: var(--bg-panel); color: var(--text-primary); cursor: pointer; }
+    .wiki-start-note :is(a, button):focus-visible { outline: 2px solid var(--accent-light); outline-offset: 2px; }
     .wiki-ask-examples { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; margin-top: 12px; font-size: 13px; color: var(--text-muted); }
     .wiki-ask-examples[hidden], .wiki-ask-hits[hidden] { display: none; }
     .wiki-ask-examples button { font: inherit; text-align: left; padding: 4px 11px; border-radius: 14px; border: 1px solid var(--border-secondary); background: var(--bg-panel); color: var(--text-secondary); cursor: pointer; }

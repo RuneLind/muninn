@@ -360,8 +360,8 @@ test("two questions a minute apart: what shows of their names in the list differ
 test("a question that was not sent, or perhaps not, stands in the box with a line that says so", async ({ page }) => {
   const question = "Hvor lander <b>zeppelineren</b>?";
   await page.setViewportSize({ width: 390, height: 900 });
-  let answer: "500" | "none" | "real" = "500";
-  await page.route("**/chat/questions", (r) => (answer === "500" ? r.fulfill({ status: 500, body: "{}" }) : answer === "none" ? r.abort() : r.continue()));
+  let answer: "no" | "none" | "real" = "no";
+  await page.route("**/chat/questions", (r) => (answer === "no" ? r.fulfill({ status: 503, json: { code: "not_sent" } }) : answer === "none" ? r.abort() : r.continue()));
   await askBot(page, question);
   const line = box(page).getByRole("status");
   const kept = async (name: string) => {
@@ -383,6 +383,86 @@ test("a question that was not sent, or perhaps not, stands in the box with a lin
   await answered(page, question);
   expect(await asked(question)).toHaveLength(1);
 });
+
+test("the way to the chat is stopped: the box is open and empty, says the question is sent, and has the way there", async ({ page }) => {
+  const question = "Hvem stopper zeppelineren?";
+  let posts = 0;
+  page.on("request", (r) => void (r.url().endsWith("/chat/questions") && posts++));
+  let asked4chat = false;
+  await page.route("**/chat?*", () => void (asked4chat = true)); // never answered, so the page stands
+  await askBot(page, question);
+  await expect.poll(() => asked4chat).toBe(true);
+  // As the browser's own Stop.
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Page.stopLoading");
+  const line = box(page).getByRole("status");
+  await expect(line).toHaveText("Spørsmålet er sendt. Åpne chatten");
+  await expect(field(page)).toHaveValue("");
+  await expect(field(page)).toBeFocused();
+  if (process.env.E2E_SHOTS) await page.screenshot({ path: path.join(process.env.E2E_SHOTS, "stopped.png") });
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(300);
+  expect(posts).toBe(1);
+  await page.unroute("**/chat?*");
+  await line.getByRole("link", { name: "Åpne chatten" }).click();
+  await answered(page, question);
+  expect(await asked(question)).toHaveLength(1);
+});
+
+for (const width of [1440, 390]) {
+  test(`a page opened while the question is sent stays open and says how it went, ${width} px`, async ({ page }) => {
+    const question = `Hvem følger zeppelineren på ${width}?`;
+    await page.setViewportSize({ width, height: 900 });
+    let goes = false;
+    let come = () => {};
+    await page.route("**/chat/questions", async (r) => {
+      await new Promise<void>((done) => (come = done));
+      await (goes ? r.continue() : r.fulfill({ status: 500, json: { code: "not_sent" } }));
+    });
+    await page.goto(`${BASE}/wiki?wiki=biblioteket`);
+    await field(page).fill("late fee");
+    const hit = box(page).locator(".wiki-ask-hit").first();
+    const told = page.locator("#articleWrap + [role=status]");
+    const leave = async () => {
+      await expect(hit).toContainText("Late fee");
+      await field(page).press("Enter");
+      await expect(field(page)).toBeDisabled();
+      await hit.click();
+      await expect(page).toHaveURL(/relPath=/);
+      await expect(page.locator("#articleWrap .wiki-article")).toBeVisible();
+      const url = page.url();
+      come();
+      await page.waitForTimeout(500);
+      expect(page.url()).toBe(url);
+      await expect(told).toContainText("Spørsmålet");
+      const place = await told.evaluate((el) => { const r = el.getBoundingClientRect(); return [r.height > 0, r.left >= 0, r.right <= innerWidth, r.bottom <= innerHeight, el.scrollWidth <= el.clientWidth, document.documentElement.scrollWidth <= innerWidth]; });
+      expect(place).toEqual(Array(6).fill(true));
+      if (process.env.E2E_SHOTS) await page.screenshot({ path: path.join(process.env.E2E_SHOTS, `told-${goes ? "sent" : "not-sent"}-${width}.png`) });
+    };
+    await leave();
+    await expect(told).toContainText("Spørsmålet ble ikke sendt. Prøv igjen.");
+    await told.getByRole("button", { name: "Til spørsmålet" }).click();
+    await expect(field(page)).toBeFocused();
+    await expect(field(page)).toHaveValue("late fee");
+    await expect(box(page).getByRole("status")).toHaveText("Spørsmålet ble ikke sendt. Prøv igjen.");
+    await expect(told).toHaveText("");
+    // Sent this time.
+    goes = true;
+    await field(page).fill(`${question} late fee`);
+    await leave();
+    await expect(told).toContainText("Spørsmålet er sendt.");
+    await page.goBack();
+    await expect(box(page).getByRole("status")).toHaveText("Spørsmålet er sendt. Åpne chatten");
+    await expect(field(page)).toHaveValue("");
+    await page.goForward();
+    await expect(page.locator("#articleWrap .wiki-article")).toBeVisible();
+    await expect(told).toHaveText("");
+    await page.goBack();
+    await box(page).getByRole("link", { name: "Åpne chatten" }).click();
+    await answered(page, `${question} late fee`);
+    expect(await asked(`${question} late fee`)).toHaveLength(1);
+  });
+}
 
 test("an empty chat has the examples as buttons; a press writes and does not send", async ({ page }) => {
   await page.addInitScript((bot) => localStorage.setItem("muninn-selected-bot", bot), BOT);

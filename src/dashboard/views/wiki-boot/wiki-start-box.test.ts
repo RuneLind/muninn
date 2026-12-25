@@ -12,13 +12,17 @@ import type { WikiStartBox } from "../components/wiki-start-box-model.ts";
 let mod: typeof import("../components/wiki-start-box.ts");
 let model: typeof import("../components/wiki-start-box-model.ts");
 let lens: typeof import("../components/wiki-rail-lens.ts");
+let view: typeof import("../components/wiki-pane-view.ts");
 
 const g = globalThis as unknown as Record<string, unknown>;
 const saved = new Map<string, PropertyDescriptor | undefined>();
 const realFetch = globalThis.fetch;
 const sleep = Bun.sleep;
+/** Bun's own, taken before happy-dom's: a body is read as in a browser. */
+const RealResponse = Response;
 
 const BOX: WikiStartBox = { heading: "What about the library?", note: "No names", examples: ["due date", "late fee"], bot: "ola" };
+/** A body that is a text is sent as it is, as HTML. */
 type Reply = { status: number; body: unknown };
 const hit = (title: string) => ({ relPath: `concepts/${title}.md`, title, heading: "Amounts", html: `a <mark>${title}</mark>` });
 const ready = (...titles: string[]): Reply => ({ status: 200, body: { state: "ready", pages: titles.map(hit) } });
@@ -29,7 +33,7 @@ let sent: unknown[] = [];
 const made: Reply = { status: 202, body: { threadId: "t-1" } };
 /** The answer to a question sent to the bot; it fails as a request does when it throws. */
 let taken: (signal: AbortSignal) => Reply | Promise<Reply> = () => made;
-const deps = { wiki: "library", hrefOf: (rel: string) => `/wiki?wiki=library&relPath=${encodeURIComponent(rel)}`, go: (url: string) => void went.push(url) };
+const deps = { wiki: "library", hrefOf: (rel: string) => `/wiki?wiki=library&relPath=${encodeURIComponent(rel)}`, go: (url: string) => void went.push(url), home: () => draw() };
 
 /** The first page as `renderStart` draws it. */
 function draw(): void {
@@ -64,11 +68,13 @@ beforeAll(async () => {
     if (!search) expect(url).toBe("/chat/questions");
     (search ? asked : sent).push(body);
     const answer = await (search ? reply(body.q) : taken(init.signal!));
-    return { status: answer.status, ok: answer.status < 300, json: async () => (answer.body === "" ? JSON.parse("") : answer.body) };
+    const html = typeof answer.body === "string";
+    return new RealResponse(html ? (answer.body as string) : JSON.stringify(answer.body), { status: answer.status, headers: { "content-type": html ? "text/html" : "application/json" } });
   }) as unknown as typeof fetch;
   mod = await import("../components/wiki-start-box.ts");
   model = await import("../components/wiki-start-box-model.ts");
   lens = await import("../components/wiki-rail-lens.ts");
+  view = await import("../components/wiki-pane-view.ts");
 });
 afterAll(() => {
   globalThis.fetch = realFetch;
@@ -315,13 +321,10 @@ const ask = async (answer: typeof taken, question = "How long is a loan?") => {
   type(question);
   input().focus();
   submit();
-  await sleep(10);
+  await sleep(2);
 };
 
-test.each([
-  [{ threadId: "t/1" }, "/chat?bot=ola&thread=t%2F1"],
-  [{ threadId: "t-1", userId: "kari nes" }, "/chat?bot=ola&thread=t-1&user=kari+nes"],
-])("«Ask the bot» sends the question once, closed while it waits, and opens its conversation: %p", async (body, url) => {
+test("«Ask the bot» sends the question once, closed while it waits, and opens its conversation", async () => {
   let answer!: (r: Reply) => void;
   await ask(() => new Promise((r) => (answer = r)), "  how long is a loan?  ");
   expect([closed(), notice(), went]).toEqual([[true, true], "Sending the question to the bot.", []]);
@@ -333,42 +336,150 @@ test.each([
   draw(); // in another language: not a second, open box
   await sleep(PAUSE);
   expect([closed(), notice(), input().value.trim()]).toEqual([[true, true], "Sending the question to the bot.", "how long is a loan?"]);
-  answer({ status: 202, body });
+  answer({ status: 202, body: { threadId: "t/1" } });
   await sleep(10);
   // Nothing was searched either: the pages would have come over the line.
-  expect([sent, asked, went]).toEqual([[{ bot: "ola", text: "how long is a loan?" }], [], [url]]);
+  expect([sent, asked, went]).toEqual([[{ bot: "ola", text: "how long is a loan?" }], [], ["/chat?bot=ola&thread=t%2F1"]]);
   expect(sessionStorage.length + localStorage.length).toBe(0);
 });
 
 const fail = (status: number, body: unknown = {}) => () => ({ status, body });
+const PAGE = "<!doctype html><title>Proxy</title>";
 const STOPPED = "Linje 1: fødselsnummer. Teksten ble stoppet, og ingenting er lagret eller sendt.";
-const UNSURE_NO = "Det er ikke sikkert at spørsmålet ble sendt. Se i chatten før du sender det på nytt.";
-const UNSURE_EN = "The question may not have been sent. Look in the chat before you send it again.";
-test.each<[string, typeof taken, no: string, en: string, chat?: boolean]>([
-  ["the scanner stopped it", fail(422, { code: "scanner_refused", error: STOPPED }), STOPPED, STOPPED],
-  ["the scanner cannot run", fail(503, { code: "scanner_unavailable", error: STOPPED }), STOPPED, STOPPED],
-  ["logged out", fail(401), "Du er logget ut. Last siden på nytt for å logge inn.", "You are logged out. Load the page again to log in."],
-  ["the bot is not here", fail(404, { code: "no_bot", error: "Bot not found" }), "Spørsmålet ble ikke sendt: boten er ikke her.", "The question was not sent: the bot is not here."],
-  ["the bot has no user", fail(409, { code: "no_user" }), "Spørsmålet ble ikke sendt: boten har ingen bruker her.", "The question was not sent: the bot has no user here."],
-  ["the server could not store it", fail(503, { code: "not_sent", error: "The question was not sent." }), "Spørsmålet ble ikke sendt. Prøv igjen.", "The question was not sent. Try again."],
-  ["the server fails", fail(500), "Spørsmålet ble ikke sendt. Prøv igjen.", "The question was not sent. Try again."],
-  ["a no that cannot be read", fail(403, ""), "Spørsmålet ble ikke sendt. Prøv igjen.", "The question was not sent. Try again."],
-  ["the network fails", () => { throw new TypeError("fetch failed"); }, UNSURE_NO, UNSURE_EN, true],
-  ["a proxy got no answer", fail(504, ""), UNSURE_NO, UNSURE_EN, true],
-  ["a yes that cannot be read", fail(202, ""), UNSURE_NO, UNSURE_EN, true],
-])("%s: the box says so, open again with the question and the focus", async (_, answer, no, en, chat = false) => {
+type Line = readonly [no: string, en: string, link?: string];
+const SENT: Line = ["Spørsmålet er sendt.", "The question is sent.", "/chat?bot=ola&thread=t-1"];
+const UNSURE: Line = ["Det er ikke sikkert at spørsmålet ble sendt. Se i chatten før du sender det på nytt.", "The question may not have been sent. Look in the chat before you send it again.", "/chat?bot=ola"];
+const NOT_SENT: Line = ["Spørsmålet ble ikke sendt. Prøv igjen.", "The question was not sent. Try again."];
+const LOGGED_OUT: Line = ["Du er logget ut. Last siden på nytt for å logge inn.", "You are logged out. Load the page again to log in."];
+const SCANNER: Line = [STOPPED, STOPPED];
+const QUESTION = "How long is a loan?";
+
+/** Each answer to the question: what the box says, and whether it sends the reader to the chat. */
+test.each<[string, typeof taken, Line]>([
+  ["202 with a conversation", () => made, SENT],
+  ["202 with a conversation and its person", fail(202, { threadId: "t-1", userId: "kari nes" }), [SENT[0], SENT[1], `${SENT[2]}&user=kari+nes`]],
+  ["202 with nothing in it", fail(202), UNSURE],
+  ["202 with an empty id", fail(202, { threadId: "" }), UNSURE],
+  ["202 with a blank id", fail(202, { threadId: " " }), UNSURE],
+  ["202 with a number for an id", fail(202, { threadId: 7 }), UNSURE],
+  ["202 with null", fail(202, null), UNSURE],
+  ["202 that cannot be read", fail(202, ""), UNSURE],
+  ["200 with a login page", fail(200, PAGE), UNSURE],
+  ["200 with a conversation", fail(200, { threadId: "t-1" }), UNSURE],
+  ["401", fail(401), LOGGED_OUT],
+  ["401 with a login page", fail(401, PAGE), LOGGED_OUT],
+  ["422, the scanner stopped it", fail(422, { code: "scanner_refused", error: STOPPED }), SCANNER],
+  ["413, the scanner says it is too long", fail(413, { code: "text_too_long", error: STOPPED }), SCANNER],
+  ["503, the scanner cannot run", fail(503, { code: "scanner_unavailable", error: STOPPED }), SCANNER],
+  ["404, the bot is not here", fail(404, { code: "no_bot", error: "Bot not found" }), ["Spørsmålet ble ikke sendt: boten er ikke her.", "The question was not sent: the bot is not here."]],
+  ["409, the bot has no user", fail(409, { code: "no_user" }), ["Spørsmålet ble ikke sendt: boten har ingen bruker her.", "The question was not sent: the bot has no user here."]],
+  ["503, it could not be stored", fail(503, { code: "not_sent", error: "The question was not sent." }), NOT_SENT],
+  ["500 without a code", fail(500), UNSURE],
+  ["500 as a page", fail(500, "Internal Server Error"), UNSURE],
+  ["502 as a page", fail(502, PAGE), UNSURE],
+  ["503 as a page", fail(503, PAGE), UNSURE],
+  ["503 with a proxy's own number", fail(503, { code: 503, message: "no healthy upstream" }), UNSURE],
+  ["504 as a page", fail(504, PAGE), UNSURE],
+  ["413 as a page", fail(413, PAGE), UNSURE],
+  ["404 as a page", fail(404, PAGE), UNSURE],
+  ["the network fails", () => { throw new TypeError("fetch failed"); }, UNSURE],
+])("%s: the box says how it went, open again, with the focus", async (_, answer, [no, en, link]) => {
+  const isSent = en === SENT[1];
   for (const [lang, text] of [["no", no], ["en", en]] as const) {
     redraw(lang, "ola");
+    went = [];
     await ask(answer);
-    const link = $<HTMLAnchorElement>(".wiki-ask-notice a");
-    expect(notice()).toBe(chat ? `${text} ${lang === "no" ? "Åpne chatten" : "Open the chat"}` : text);
-    expect(link?.getAttribute("href") ?? null).toBe(chat ? "/chat?bot=ola" : null);
+    const a = $<HTMLAnchorElement>(".wiki-ask-notice a");
+    expect(notice()).toBe(link ? `${text} ${lang === "no" ? "Åpne chatten" : "Open the chat"}` : text);
+    expect(a?.getAttribute("href") ?? undefined).toBe(link);
     expect($(".wiki-ask-notice").getAttribute("lang")).toBe(text === STOPPED ? "nb" : null);
-    expect([closed(), input().value, document.activeElement === input(), went]).toEqual([[false, false], "How long is a loan?", true, []]);
+    expect([closed(), input().value, document.activeElement === input()]).toEqual([[false, false], isSent ? "" : QUESTION, true]);
+    expect(went).toEqual(isSent ? [link!] : []);
     type("How long is a loan now?");
     expect([notice(), $(".wiki-ask-notice").getAttribute("lang")]).toEqual(["", null]);
     escape(); // or its search would come in the next test
   }
+});
+
+test("sent, and the chat does not open: the box works, a second press sends nothing, and a new question is sent", async () => {
+  type(QUESTION);
+  await sleep(PAUSE);
+  expect(titles()).toEqual(["Late fee"]);
+  await ask(() => made);
+  // The pages were for the question that is gone.
+  expect([titles(), $(".wiki-ask-examples").hidden, $("[data-found]").textContent]).toEqual([[], false, ""]);
+  submit();
+  await sleep(10);
+  expect([sent.length, went.length]).toEqual([1, 1]);
+  draw();
+  // Back, with the page from the browser's memory, changes nothing.
+  window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
+  expect([notice(), closed(), input().value]).toEqual(["The question is sent. Open the chat", [false, false], ""]);
+  await ask(() => made, "And a longer one?");
+  expect([sent.length, went.length]).toEqual([2, 2]);
+});
+
+const note = () => document.querySelector("#articleWrap + [role=status]");
+const noteButton = (text: string) => [...note()!.querySelectorAll("button")].find((b) => b.textContent === text)!;
+/** Asks, opens a page meanwhile, and lets the answer come. */
+const askAndLeave = async (answer: Reply) => {
+  let come!: (r: Reply) => void;
+  await ask(() => new Promise((r) => (come = r)));
+  document.getElementById("articleWrap")!.innerHTML = '<a href="#" id="inPage">A page</a>';
+  document.getElementById("inPage")!.focus();
+  come(answer);
+  await sleep(10);
+};
+
+test.each<[string, Reply, Line, nb: boolean]>([
+  ["sent", made, SENT, false],
+  ["not sent", { status: 503, body: { code: "not_sent" } }, NOT_SENT, false],
+  ["perhaps sent", { status: 504, body: PAGE }, UNSURE, false],
+  ["stopped by the scanner", { status: 422, body: { code: "scanner_refused", error: STOPPED } }, SCANNER, true],
+])("on a page opened meanwhile the reader stays and is told: %s", async (_, answer, [no, en, link], nb) => {
+  for (const [lang, text] of [["no", no], ["en", en]] as const) {
+    redraw(lang, "ola");
+    const before = note()?.childNodes.length;
+    await askAndLeave(answer);
+    const isSent = link === SENT[2];
+    const w = lang === "no" ? { chat: "Åpne chatten", back: "Til spørsmålet", close: "Lukk" } : { chat: "Open the chat", back: "Back to the question", close: "Close" };
+    expect(went).toEqual([]);
+    expect(document.activeElement!.id).toBe("inPage");
+    // There before it has a text, or a screen reader may not say it.
+    expect(before).toBe(0);
+    expect([...note()!.children].map((c) => c.textContent)).toEqual([text, ...(link ? [w.chat] : []), ...(isSent ? [] : [w.back]), w.close]);
+    expect(note()!.querySelector("a")?.getAttribute("href") ?? undefined).toBe(link);
+    expect(note()!.firstElementChild!.getAttribute("lang")).toBe(nb ? "nb" : null);
+    const inBox = link ? `${text} ${w.chat}` : text;
+    if (isSent) {
+      noteButton(w.close).click();
+      expect(note()!.childNodes.length).toBe(0);
+      draw();
+    } else {
+      noteButton(w.back).click();
+      expect(document.activeElement === input()).toBe(true);
+    }
+    // Back on the first page the box says it, and only the box.
+    expect([notice(), note()!.childNodes.length, input().value, closed()]).toEqual([inBox, 0, isSent ? "" : QUESTION, [false, false]]);
+  }
+});
+
+test.each<[string, Reply, string]>([
+  ["sent", made, "The question is sent."],
+  ["not sent", { status: 503, body: { code: "not_sent" } }, "The question was not sent. Try again."],
+])("a page is on its way when the answer comes: the reader is not pulled back to the box or away from it, %s", async (_, answer, text) => {
+  let come!: (r: Reply) => void;
+  await ask(() => new Promise((r) => (come = r)));
+  view.beginPageEntry("concepts/Late fee.md");
+  // The focus is nowhere, as in a browser when the focused field closes.
+  const other = document.body.appendChild(document.createElement("button"));
+  other.focus();
+  other.remove();
+  expect(document.activeElement === document.body).toBe(true);
+  come(answer);
+  await sleep(10);
+  view.enterView("start");
+  expect([went, note()?.firstElementChild?.textContent, document.activeElement === input()]).toEqual([[], text, false]);
 });
 
 test("the person this browser's chat is set to for the bot goes with the question, and with no storage it is sent all the same", async () => {
@@ -398,25 +509,12 @@ test("no answer in 30 seconds: nobody knows, and the next press sends again", as
     expect(closed()).toEqual([true, true]);
     limit.abort();
     await sleep(10);
-    expect([limits, notice()]).toEqual([[30_000], `${UNSURE_EN} Open the chat`]);
+    expect([limits, notice()]).toEqual([[30_000], `${UNSURE[1]} Open the chat`]);
     await ask(() => made);
     expect([sent.length, went.length]).toEqual([2, 1]);
   } finally {
     AbortSignal.timeout = real;
   }
-});
-
-test("Back from the chat, with the page from the browser's memory: an empty, open box that asks again", async () => {
-  const shown = (persisted: boolean) => window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted }));
-  await ask(() => made);
-  shown(false);
-  expect(closed()).toEqual([true, true]);
-  shown(true);
-  expect([closed(), notice(), input().value]).toEqual([[false, false], "", ""]);
-  // Asked again, it is closed again: one page shown from memory opens it once.
-  await ask(() => new Promise(() => {}));
-  shown(true);
-  expect([closed(), sent.length]).toEqual([[true, true], 2]);
 });
 
 test("with no chat for the viewer the box only searches", async () => {
