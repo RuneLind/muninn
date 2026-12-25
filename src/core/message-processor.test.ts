@@ -76,11 +76,13 @@ mock.module("../observability/activity-log.ts", () => ({
   activityLog: { push: mockActivityPush },
 }));
 
+const mockSetPhase = mock((_phase: string, ..._rest: unknown[]) => {});
+const mockUpdatePhase = mock((_requestId: string, _phase: string) => {});
 mock.module("../observability/agent-status.ts", () => ({
   agentStatus: {
-    set: mock(),
+    set: mockSetPhase,
     startRequest: mock(() => "req_1"),
-    updatePhase: mock(),
+    updatePhase: mockUpdatePhase,
     completeRequest: mock(),
     clearRequest: mock(),
     setConnectorLabel: mock(),
@@ -463,6 +465,19 @@ describe("processMessage", () => {
     expect(mockExtractMemory).toHaveBeenCalledTimes(runs);
     expect(mockExtractGoal).toHaveBeenCalledTimes(runs);
     expect(mockExtractSchedule).toHaveBeenCalledTimes(runs);
+  });
+
+  test.each([
+    ["web", "sending_web"],
+    ["telegram", "sending_telegram"],
+    ["slack_dm", "sending_slack"],
+  ] as const)("an answer on %s is sent in the phase %s", async (platform, phase) => {
+    mockSetPhase.mockClear();
+    mockUpdatePhase.mockClear();
+    await processMessage({ text: "hello", userId: "U123", username: "testuser", platform, botConfig, config, say: sayMock });
+    const sending = (calls: unknown[][], at: number) => calls.map((c) => String(c[at])).filter((p) => p.startsWith("sending_"));
+    expect(sending(mockSetPhase.mock.calls, 0)).toEqual([phase]);
+    expect(sending(mockUpdatePhase.mock.calls, 1)).toEqual([phase]);
   });
 
   test("recent channel messages go to buildPrompt, not into the system prompt", async () => {

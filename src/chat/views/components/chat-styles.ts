@@ -807,9 +807,11 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     .msg-bot.slack { font-family: 'Slack-Lato', -apple-system, sans-serif; }
     /* Shared web rich-content styles (used by both .msg-bot.web and .msg-streaming.web)
        Since .msg-body uses white-space:pre-wrap, \\n\\n around block elements already adds a
-       blank line. Use minimal/negative margins on blocks to avoid double-spacing. */
+       blank line. Use minimal/negative margins on blocks to avoid double-spacing.
+       A heading has no line break beside it (tightHeadings), so its margins are all its
+       space; 14px is .msg-head's own, which an answer's first heading collapses into. */
     .web-content h2, .web-content h3, .web-content h4, .web-content h5, .web-content h6 {
-      margin: -0.2em 0 0; font-weight: 600; line-height: 1.3; color: var(--text-primary);
+      margin: 14px 0 2px; font-weight: 600; line-height: 1.3; color: var(--text-primary);
     }
     .web-content h2 { font-size: 1.25em; }
     .web-content h3 { font-size: 1.15em; }
@@ -879,6 +881,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     .web-content p { margin: 0; }
     /* A list item's further paragraph: a small gap marks the paragraph break. */
     .web-content li > p { margin: 0.35em 0 0; }
+    .web-content li > blockquote { margin: 0.35em 0; }
     /* The relative colour holds var(), so a browser without it would compute
        inherit, not drop it; the guard keeps --text-primary there. */
     .web-content strong { font-weight: var(--strong-weight); color: var(--text-primary); }

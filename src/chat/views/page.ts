@@ -1745,7 +1745,7 @@ const CHAT_SCRIPT = `
     if (!bot || !bot.welcome || !thread || thread.kind === 'wiki' || thread.name.indexOf('peer:') === 0) return;
     var el = document.createElement('div');
     el.className = 'chat-welcome web-content';
-    el.innerHTML = sanitizeHtml(formatWebHtml(bot.welcome), true);
+    el.innerHTML = sanitizeHtml(formatWebHtml(bot.welcome, { tightHeadings: true }), true);
     enhanceCodeTabs(el); enhanceCodeBlocks(el);
     chatMessages.appendChild(el);
   }
@@ -1905,7 +1905,7 @@ const CHAT_SCRIPT = `
       // assistant role, so the server-side formatWebHtml pass skips it.
       // Format it here like bot messages so it renders as rich HTML.
       body.className = 'msg-body web-content';
-      body.innerHTML = sanitizeHtml(formatWebHtml(msg.text), true);
+      body.innerHTML = sanitizeHtml(formatWebHtml(msg.text, { tightHeadings: true }), true);
       enhanceCodeTabs(body); enhanceCodeBlocks(body);
       augmentIndexLinks(body);
       augmentIssueLinks(body);

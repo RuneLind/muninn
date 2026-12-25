@@ -94,7 +94,7 @@ Tracks in-flight requests in a `Map<requestId, RequestProgress>` (concurrent req
 1. `startRequest()` — creates RequestProgress keyed by a fresh requestId
 2. `toolStart(requestId, …)`/`toolEnd(requestId, …)` — records tool calls with timing
 3. `completeRequest(requestId, …)` — marks done, auto-clears that request after 30s (5s for an `extractor` run)
-4. Phases: `idle`, `receiving`, `transcribing`, `building_prompt`, `calling_claude`, `saving_response`, `sending_telegram`, `sending_slack`, `synthesizing_voice`, `running_task`, `checking_goals`, `running_watcher`
+4. Phases: `idle`, `receiving`, `transcribing`, `building_prompt`, `calling_claude`, `saving_response`, `sending_telegram`, `sending_slack`, `sending_web`, `synthesizing_voice`, `running_task`, `checking_goals`, `running_watcher`
 
 ### Activity Log (`src/observability/activity-log.ts`)
 

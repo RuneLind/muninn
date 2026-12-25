@@ -1,3 +1,5 @@
+import { resolveServingProfile } from "../../../config.ts";
+
 /** Agent status indicator — shows current processing phase */
 export function agentStatusStyles(): string {
   return `
@@ -56,6 +58,7 @@ export function agentStatusScript(): string {
       saving_response: 'Saving response',
       sending_telegram: 'Sending to Telegram',
       sending_slack: 'Sending to Slack',
+      sending_web: '${resolveServingProfile() === "nais" ? "Sender svaret" : "Sending the answer"}',
       synthesizing_voice: 'Synthesizing voice',
       running_task: 'Running scheduled task',
       checking_goals: 'Checking goals',
