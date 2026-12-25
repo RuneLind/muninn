@@ -40,6 +40,8 @@ describe("placesOf", () => {
     ["a 25 %‑rule", "25 % rule"],
     ["± 5", "+- 5"],
     ["≠ 5", "!= 5"],
+    ["≠ 5", "!== 5"],
+    ["≠ 5", "=/= 5"],
     ["± 5", "+− 5"],
     ["± 5", "+/− 5"],
     ["Café", "cafe"],
@@ -90,6 +92,18 @@ describe("placesOf", () => {
     ["form ab-10 / form ab-12", "form ab-12"],
     ["for € 5 a loaf", "€ 5"],
     ["for kr 5–kr 10 now", "kr 5 – kr 10"],
+    ["the 25 %-regelen there", "25 %"],
+    ["up 5 %-poeng now", "5 %-poeng"],
+    ["up 5 %-poeng now", "5 % poeng"],
+    ["for 5 a day", "5"],
+    ["see artikkel 14 a there", "artikkel 14a"],
+    ["see artikkel 14 a there", "14 a"],
+    ["see art. 14 i loven", "art. 14"],
+    ["see art. 14 and more", "art. 14"],
+    ["the rule: 5 a day", "5"],
+    ["for 5 weeks −10 % off", "5 weeks"],
+    ["for 20 or -5 there", "20"],
+    ["for 20 eller -5 there", "-5"],
   ])("«%s» says «%s»", (text, words) => expect(says(text, words)).toBe(true));
 
   test.each([
@@ -184,6 +198,27 @@ describe("placesOf", () => {
     ["week 5 2026", "2026"],
     ["for 100,- kr", "100 kr"],
     ["price 5 € 10 loaves", "5 €"],
+    // Points are another unit than the share.
+    ["up 5 %-poeng now", "5 %"],
+    ["up 5 %-points now", "5 %"],
+    ["up 5%-points now", "5 %"],
+    ["up 5 %‑point now", "5 %"],
+    ["up 5 percent-points now", "5 %"],
+    ["up 5 % points now", "5 %"],
+    // The letter names another rule.
+    ["see art. 14 a there", "art. 14"],
+    ["see artikkel 14 a nr. 2", "artikkel 14"],
+    ["see artiklene 14 a og 15", "artiklene 14"],
+    ["see article 14 a there", "article 14"],
+    ["see Section 14 B there", "section 14"],
+    ["see paragraf 5 a there", "paragraf 5"],
+    ["see kapittel 2 a there", "kapittel 2"],
+    ["see art. 14 nr. 2 a there", "art. 14 nr. 2"],
+    ["see art. 14–15 a there", "art. 14–15"],
+    // Another sign than «=».
+    ["if n !== 5 loaves", "5 loaves"],
+    ["if n =/= 5", "5"],
+    ["if n!==5", "5"],
   ])("«%s» does not say «%s»", (text, words) => expect(says(text, words)).toBe(false));
 
   // The rule is a list of what is harmless, so these go over every sign there is.
@@ -216,7 +251,7 @@ describe("placesOf", () => {
     const dashes = SIGNS.filter((c) => /\p{Pd}/u.test(c));
     expect(dashes.length).toBeGreaterThan(15);
     for (const c of dashes) {
-      const no = [`5${c}10 kr`, `5 ${c} 10 kr`, `5 kr ${c} 10 kr`, `kr 5 ${c} kr 10`, `5 % ${c} 10 %`, `1. ${c} 10. May`, `5. May ${c} 10. May`, `5 ${c}\n10 kr`];
+      const no = [`5${c}10 kr`, `5 ${c} 10 kr`, `5 kr ${c} 10 kr`, `kr 5 ${c} kr 10`, `5 % ${c} 10 %`, `1. ${c} 10. May`, `5. May ${c} 10. May`, `5 ${c}\n10 kr`, `5 kr ${c}10 kr`, `5. May ${c}10. May`];
       expect(no.filter((t) => ["5", "10", "10 kr", "5 kr", "kr 5", "kr 10", "5 %", "10 %", "1", "10. May"].some((w) => says(`a ${t} b`, w) && !(t.includes("May") && w === "5")))).toEqual([]);
       expect(says(`a 5${c}10 kr b`, "5 - 10 kr")).toBe(true);
       expect([says(`a ${c}5 % b`, "5 %"), says(`a ${c}5 % b`, "-5 %"), says(`Fee · ${c} 5 %`, "5 %"), says(`${c} 5 %`, "5 %")]).toEqual([false, true, false, false]);
@@ -427,12 +462,9 @@ describe("placesOf", () => {
     const number = () => pick([digits(), `${digits()},${digits()}`, `${digits()}.${digits()}`, "5 000", "1.234.567", "12 000,50", "01.12.2026", "7:30", "7½"]);
     // A number that is a part of something longer comes with all of it, and a
     // number or a minus never stands beside another number of the text around.
-    const thing = () =>
-      pick([
-        word(), word(), word(), number(), `${number()} %`, `${number()}%`, `-${number()}%`, `§ ${number()}`, `§${number()}`, `${number()}${word()}`, `${word()}-${number()}${word()}`,
-        `${word()}/${number()}${word()}`, `${word()}_${word()}`, `${word()}_${number()}`, `${number()}–${number()}`, `${number()}/${number()}`, `${number()} ${word()}/${word()}`,
-        `${word()}-${word()}`, `€${number()}`, `${number()} €`, `${number()} promille`, `(${number()} ${word()})`, `«${word()}»`, `${number()} · ${word()}`, `${word()}'s`,
-      ]);
+    // «N» is a number and «W» a word, written only for the one that is picked.
+    const THINGS = "W|W|W|N|N %|N%|-N%|§ N|§N|NW|W-NW|W/NW|W_W|W_N|N–N|N/N|N W/W|W-W|€N|N €|N promille|(N W)|«W»|N · W|W's".split("|");
+    const thing = () => pick(THINGS).replace(/[NW]/g, (c) => (c === "N" ? number() : word()));
     // Without words of its own after it, a number would take a sign or a cell from the text around.
     const before = () => `${pick(["", "Bread ", "The baker, ", "Rye. ", "Rolls: ", "So – "])}${pick(["", "(", "«", "“"])}`;
     const after = () => pick(["", ".", ", and", ") more", "» he said", " and more", "! So", " – so", "; rye"]);
@@ -535,6 +567,11 @@ describe("100,000 characters are read at once", () => {
     ["a sign that is named alone", run("a "), "+"],
     ["a number on each line", run("5\n"), "5 5"],
     ["a word of one letter that stands in one long word", run("a"), "a"],
+    ["accents with no letter", run("\u0301"), "5"],
+    ["accents over one letter", `a${run("\u0301")}-5`, "a"],
+    ["signs for a picture", run("\ufe0f"), "5"],
+    ["hyphens before numbers", run("a\u0301-5"), "5"],
+    ["slashes and signs for equal", run("=/"), "≠ 5"],
   ])("%s", (_, text, words) => {
     const start = performance.now();
     placesOf(text, words);

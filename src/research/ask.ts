@@ -218,7 +218,10 @@ export async function streamResearchAnswer(
     const rider = opts.factcheckRider?.trim();
     const userPrompt = buildSynthesisUserPrompt(question, citations, history) + (rider ? `\n\n${rider}` : "");
     const onProgress: StreamProgressCallback = (event) => {
-      if (event.type === "text_delta") {
+      // Half an answer that was shown is never asked for again, so only the last try can hold one.
+      if (event.type === "text_restart") noAnswer ||= !!event.noAnswer;
+      else if (event.type === "text_delta") {
+        if (event.text.trim()) noAnswer = false;
         void emit({ type: "delta", text: event.text });
       }
     };

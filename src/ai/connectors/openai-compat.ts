@@ -125,6 +125,7 @@ export async function executePrompt(
       // Text beside a call is narration or reasoning, not an answer, so the reply is
       // empty and `round` asks again. The call is the model's text: its name stays out of the log.
       log.warn("The model called a tool in a run without tools; the reply counts as empty", { botName: botConfig.name });
+      onProgress?.({ type: "text_restart", noAnswer: true });
       return { ...reply, resultText: "", toolCalls: [] };
     }, stop);
 

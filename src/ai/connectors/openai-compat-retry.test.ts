@@ -315,6 +315,21 @@ describe("a tool call in a run that asked for no tools is an empty reply", () =>
     expect(events.filter((e) => e.type === "done" || e.type === "error")).toEqual([{ type: "error", message: "Something went wrong. Try again.", noAnswer: true }]);
     expect([stored, traced, upstream.requests.length]).toEqual([0, ["error"], MAX_REQUESTS_PER_ROUND]);
   });
+
+  const NARRATED = call(textChunk("Let me look that up."));
+  const DOWN: UpstreamStep = { status: 503 };
+  const HALF: UpstreamStep = { chunks: [textChunk("Oslo is")], end: "cut" };
+  test.each<[string, UpstreamStep[], true | undefined]>([
+    ["narration, then a refusal", [NARRATED, { status: 400 }], true],
+    ["narration, then an outage", [NARRATED, DOWN], true],
+    ["narration three times, then an outage", [NARRATED, NARRATED, NARRATED, DOWN], true],
+    ["an outage, then narration until the last try", [DOWN, NARRATED], true],
+    ["narration, then half an answer", [NARRATED, HALF], undefined],
+    ["half an answer", [HALF], undefined],
+    ["an outage, and no text", [DOWN], undefined],
+  ])("%s: the page takes the text away only when none of it is an answer", async (_, steps, noAnswer) => {
+    expect((await ask(...steps)).events.at(-1)).toEqual({ type: "error", message: expect.any(String), ...(noAnswer && { noAnswer }) });
+  });
 });
 
 describe("a stream that breaks", () => {

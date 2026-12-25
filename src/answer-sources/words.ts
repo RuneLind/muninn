@@ -37,7 +37,7 @@ const TOKEN = new RegExp(
     "(?<plain>\\d+(?:[.,]\\d+)*|\\p{N})",
     "(?<word>\\p{L}[\\p{L}\\p{M}\\p{N}]*(?:_+[\\p{L}\\p{M}\\p{N}]+)*)",
     // Not the hyphen that joins: «three-week», «ab-10» and «25 %-rule»
-    `(?![-‐‑](?=\\p{L})(?<=[\\p{L}\\p{M}\\p{N}%‰].)|(?<=\\p{L}\\p{M}*)[-‐‑](?=\\p{N}))(?:§+|[<>!]=|\\+/?[-−]|[^\\s\\p{Cf}${PARTS}])`,
+    `(?![-‐‑](?=\\p{L})(?<=[\\p{L}\\p{M}\\p{N}%‰].)|[-‐‑](?=\\p{N})(?<=\\p{L}\\p{M}*.))(?:§+|!==|=/=|[<>!]=|\\+/?[-−]|[^\\s\\p{Cf}${PARTS}])`,
   ].join("|"),
   "gu",
 );
@@ -48,13 +48,20 @@ const APART = /[()[\]{}«»“”„‟‹›";!?¡¿|=←→↔⇐⇒⇔>]/;
 const HYPHEN = /^(?:[-‐‑]|\p{Cf}+)$/u;
 const SAME = new Map([
   ["prosent", "%"], ["percent", "%"], ["pst", "%"], ["pct", "%"], ["promille", "‰"], ["§§", "§"],
-  ["<=", "≤"], [">=", "≥"], ["!=", "≠"], ["+/-", "±"], ["+/−", "±"], ["+-", "±"], ["+−", "±"], ["⁄", "/"], ["∕", "/"],
+  ["<=", "≤"], [">=", "≥"], ["!=", "≠"], ["!==", "≠"], ["=/=", "≠"], ["+/-", "±"], ["+/−", "±"], ["+-", "±"], ["+−", "±"], ["⁄", "/"], ["∕", "/"],
 ]);
 
 /** Any dash or minus gets the key «-». */
 const DASH = /^[\p{Pd}−]$/u;
 /** Stands after its number: «5 %». */
 const SHARE = /^[%‰°]$/;
+/** «5 %-poeng» and «5 % points» are another unit than «5 %». «25 %-regelen» is not. */
+const POINTS = /^(?:poeng|point)/;
+/** After one of these a letter alone belongs to the number: «art. 14 a» is another rule than «art. 14». */
+const RULE =
+  /^(?:§|art|arts|artik(?:kel|kelen|ler|lene)|articles?|paragraf(?:en|er|ene)?|paragraphs?|paras?|sect?|sections?|kap|kapit(?:tel(?:et)?|let|ler|lene)|chap|chapters?|pkt|punkt(?:et|er|ene)?|points?|nr|no|clauses?|regel|rules?|vedlegg|annex|appendix)$/;
+/** «20 or -5» is no range, as «5 weeks -10 weeks» is. */
+const AND_OR = /^(?:and|or|og|eller)$/;
 /** Kept as a word when it stands by no number: «a share in %». */
 const NAMED = /^[%‰°§\p{Sc}]$/u;
 /** Marks a line and belongs to nothing: «✅ 5», «5 @». */
@@ -144,9 +151,12 @@ function tokensOf(text: string): Token[] {
     if (tied) {
       // Told so by the sign before it.
     } else if (kind === "word") {
+      const points = !!last && SHARE.test(last.key) && POINTS.test(key);
+      const first = tokens[start];
+      const rule = number && RULE.test((first!.kind === "number" && /^\.?$/.test(first!.gap) ? tokens[start - 1] : first)?.key ?? "");
       tied = beside
-        ? !(hyphen && SHARE.test(last.key)) && (inNumber || hyphen || (sign && last.tied))
-        : (spaced && last?.key === "/") || (inLine && number && ((tokens[start]!.key === "§" && /^[^iå]$/.test(key)) || key === "x"));
+        ? !(hyphen && SHARE.test(last.key) && !points) && (inNumber || hyphen || (sign && last.tied))
+        : (spaced && last?.key === "/") || (inLine && (points || (number && ((rule && /^[^iå]$/.test(key)) || key === "x"))));
     } else if (kind === "number") {
       tied =
         beside ||
@@ -160,7 +170,7 @@ function tokensOf(text: string): Token[] {
       if (tied && wordAhead(k) !== undefined) more = 2;
     } else if (key === "-") {
       const glued = !t.near && !!found[k + 1]?.near;
-      const range = !(t.raw === "−" && amount && !number) && (number || sign || ((amount || ordinal) && !glued)) && (gap === "" || (gap === "." && !glued));
+      const range = !(t.raw === "−" && amount && !number) && (number || sign || ((amount || ordinal) && !(glued && AND_OR.test(last!.key)))) && (gap === "" || (gap === "." && !glued));
       // «kr 5 – kr 10»
       const again = range && start > 0 && wordAhead(k) === tokens[start - 1]!.key;
       tied = range && (t.ahead || again);

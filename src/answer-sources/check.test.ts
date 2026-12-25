@@ -186,7 +186,7 @@ describe("the links in an answer", () => {
 describe("checkAnswerSources", () => {
   test("both calls answer: a full, a half-filled and a red number, each with its place", async () => {
     const { result, calls } = await run({}, FIRST, SECOND);
-    expect(result).toMatchObject({ status: "done", model: "served-model", claimsVersion: 1 });
+    expect(result).toMatchObject({ status: "done", model: "served-model", claimsVersion: 2 });
     expect(marks(result)).toEqual(["full", "half", "red"]);
     // «one week» stands in the sentence itself, so it is not missing.
     expect(missing(result)).toEqual([[], [], []]);
@@ -682,7 +682,7 @@ describe("checkAnswerSources", () => {
       ["an error that quotes the page", { toolCalls: [{ name: "library_read", output: JSON.stringify({ error: "A film is lent for one week." }) }] }],
     ])("no wiki text was fetched, and no call is made: %s", async (_, over) => {
       const { result, calls } = await run(over, FIRST, SECOND);
-      expect(result).toMatchObject({ status: "left_out", reason: "no_wiki_text", model: "set-model", claimsVersion: 1 });
+      expect(result).toMatchObject({ status: "left_out", reason: "no_wiki_text", model: "set-model", claimsVersion: 2 });
       expect(calls).toHaveLength(0);
     });
   });
