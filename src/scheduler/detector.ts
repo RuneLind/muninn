@@ -72,7 +72,7 @@ The assistant's reply can fill in what the user left open, such as the time. It 
 A schedule can repeat every day or on fixed weekdays at one time, or at a fixed interval of minutes, hours, days or weeks, such as every 14 days, but not monthly, yearly or on dates. Pass on a time or an interval nobody could use, such as 25:00 (hour 25) or every 400 days, as it was said: it is checked later.
 
 Fields of a schedule:
-- hour, minute: 24h format. When the reply names the time in it, that is the hour, also when the user wrote a bare 9. For an interval, the time of the first run. When only a part of the day is named, such as "in the evening", choose a time in it. When neither the user nor the assistant's reply names any time, hour is null.
+- hour, minute: 24h format. The time the reply gives counts, not the number the user wrote: "9" with "21:00" in the reply is hour 21. For an interval, the time of the first run. When only a part of the day is named, such as "in the evening", choose a time in it. When neither the user nor the assistant's reply names any time, hour is null.
 - days: an array of numbers with 0=Sunday, 1=Monday, ..., 6=Saturday, or null for every day, which is also right when nobody says how often.
 - interval_ms: a number of milliseconds, for "every N minutes/hours/days/weeks", otherwise null. "Every other week" is 1209600000, also when a weekday is named. Not for daily or weekly schedules.
 - timezone: an IANA name. "Europe/Oslo" unless the user names another place or zone.
