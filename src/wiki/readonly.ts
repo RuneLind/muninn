@@ -222,7 +222,7 @@ export function wikiNoEgressReason(wikiName: string, root: string | null): strin
 /** The egress refusal on a root in `WIKI_MODEL_ROOTS`: the route still refuses, but
  *  "never sent to a model" would be false there. */
 export const WIKI_MODEL_ROOT_REASON =
-  "muninn's own model features are off for this wiki; only the bot's search tool may send its pages to the model";
+  "muninn's own model features are off for this wiki; only the bot may send its pages to the model, to search them and to check its own answers";
 
 // ---------------------------------------------------------------------------
 // Model-allowed read-only roots (`WIKI_MODEL_ROOTS`)

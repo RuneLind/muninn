@@ -10,7 +10,7 @@
  * Own process: it installs happy-dom's globals (the enhancers create nodes
  * through `document`), so it is alone in its `bun test` link.
  */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { GlobalWindow } from "happy-dom";
 import { locatePassage, type LocateResult } from "../../../wiki/discuss-locate.ts";
 import { DISCUSS_TEXT_HIDDEN, discussContext, discussHeading } from "../components/wiki-discuss-text.ts";
@@ -25,7 +25,7 @@ import {
   openDiscussHandoff,
   setDiscussHandoffEnabled,
 } from "../components/wiki-discuss-handoff.ts";
-import { discussAgentOn, discussHeldOffHere, initDiscussTab, startInlineTurn } from "../components/wiki-discuss-tab.ts";
+import { askInDiscuss, discussAgentOn, discussHeldOffHere, initDiscussTab, startInlineTurn } from "../components/wiki-discuss-tab.ts";
 import { SEL_HANDOFF_BTN_ID } from "../components/wiki-selection-menu-model.ts";
 import { installWikiReadonlyGuard } from "../components/wiki-readonly-client.ts";
 
@@ -921,11 +921,20 @@ describe("the handoff panel with the wiki agent on (fix round 1)", () => {
   beforeAll(() => {
     initDiscussTab({ wiki: () => "w", relPath: () => "plans/harbour.mdx" });
   });
+  // Here, so that a case that fails leaves the next one a writable wiki.
+  afterEach(() => {
+    delete g.__WIKI_READONLY_WIKI__;
+    delete g.__WIKI_MODEL_ALLOWED__;
+    document.body.classList.remove("wiki-readonly", "wiki-readonly-wiki");
+  });
   afterAll(() => {
     globalThis.fetch = realFetch;
   });
 
-  test("⌘/Ctrl+Enter in the panel sends nothing to the agent on a read-only wiki, even with the agent flag on", async () => {
+  test.each([
+    ["a read-only wiki", false, "Your question was not sent: Discuss is off on this read-only wiki. No page of it goes to a model."],
+    ["a read-only wiki whose pages the bot may send to the model", true, "Your question was not sent: Discuss is off on this read-only wiki. Only the bot may send its pages to the model."],
+  ])("⌘/Ctrl+Enter in the panel sends nothing to the agent on %s, even with the agent flag on, and every send says that the question was not sent, and why", async (_what, modelAllowed, sentence) => {
     document.body.innerHTML = pageHtml();
     stubFetch(() => new Response(JSON.stringify({ error: "x" }), { status: 403, headers: { "Content-Type": "application/json" } }));
     // The agent flag is computed while the page reads as writable (the flag computed wrongly)...
@@ -935,6 +944,7 @@ describe("the handoff panel with the wiki agent on (fix round 1)", () => {
     expect(panelEl().hidden).toBe(false);
     // ...then the wiki is read-only and its guard is installed.
     g.__WIKI_READONLY_WIKI__ = true;
+    g.__WIKI_MODEL_ALLOWED__ = modelAllowed;
     installWikiReadonlyGuard();
     expect(document.body.classList.contains("wiki-readonly-wiki")).toBe(true);
     const q = panelEl().querySelector<HTMLTextAreaElement>(".wiki-handoff-q")!;
@@ -944,9 +954,9 @@ describe("the handoff panel with the wiki agent on (fix round 1)", () => {
     for (let i = 0; i < 5; i++) await flush();
     expect(calls.filter((c) => c.url.startsWith("/api/wiki/discuss"))).toEqual([]);
     // The panel's own check answered, not a busy note.
-    expect(panelEl().querySelector(".wiki-handoff-status")!.textContent).toContain("read-only");
-    delete g.__WIKI_READONLY_WIKI__;
-    document.body.classList.remove("wiki-readonly", "wiki-readonly-wiki");
+    expect(panelEl().querySelector(".wiki-handoff-status")!.textContent).toBe(sentence);
+    expect(askInDiscuss("Why six?", null)).toBe(sentence);
+    expect(startInlineTurn("Why six?", null, "explore")).toEqual({ refused: sentence });
     setDiscussHandoffEnabled(false);
     document.body.innerHTML = "";
   });

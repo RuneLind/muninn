@@ -148,8 +148,8 @@ export async function renderWikiPage(opts?: {
    *  click-block of both the write and the egress affordances. Presentation only
    *  — every server seam re-checks the root. */
   readonlyWiki?: boolean;
-  /** Is the selected read-only wiki also in `WIKI_MODEL_ROOTS` (a bot's own
-   *  search tool may send its pages to a model)? Only changes the read-only
+  /** Is the selected read-only wiki also in `WIKI_MODEL_ROOTS` (a bot may
+   *  send its pages to a model)? Only changes the read-only
    *  texts; ignored unless `readonlyWiki`. */
   modelWiki?: boolean;
   /** Absolute filesystem root the selected wiki is SERVED from — the same value
@@ -428,7 +428,7 @@ export async function renderWikiPage(opts?: {
     // The picker navigates with a full page load, so the flag is always the
     // open wiki's.
     window.__WIKI_READONLY_WIKI__ = ${readonlyWiki ? "true" : "false"};
-    // …also in WIKI_MODEL_ROOTS: a bot's own search tool may send these pages to
+    // …also in WIKI_MODEL_ROOTS: a bot may send these pages to
     // a model, which picks the read-only texts that say so.
     window.__WIKI_MODEL_ALLOWED__ = ${modelWiki ? "true" : "false"};
     // The wiki's root on THIS host — what makes the breadcrumb's ⧉ Copy path

@@ -1,11 +1,21 @@
 import { test, expect, describe, beforeEach } from "bun:test";
-import { ChatState, MAX_CONVERSATIONS, type ChatEvent, type ChatMessage } from "./state.ts";
+import type { BotConfig } from "../bots/config.ts";
+import { ChatState, MAX_CONVERSATIONS, type ChatEvent, type ChatMessage, type ConversationType } from "./state.ts";
 
 describe("ChatState", () => {
   let state: ChatState;
 
   beforeEach(() => {
     state = new ChatState();
+  });
+
+  test("sourceCheckHook: only a web conversation of a bot with the setting gets one", () => {
+    const bot = { name: "b", answerSources: { tools: ["library_read"] } } as BotConfig;
+    const types: ConversationType[] = ["web", "telegram_dm", "slack_dm", "slack_channel", "slack_assistant"];
+    const ids = types.map((type) => state.createConversation({ type, botName: "b", userId: "u1", username: "n" }).id);
+    expect(ids.map((id) => state.sourceCheckHook(bot, id)?.bot.name)).toEqual(["b", undefined, undefined, undefined, undefined]);
+    expect(state.sourceCheckHook(bot, "no-such-id")).toBeUndefined();
+    expect(state.sourceCheckHook({ name: "b" } as BotConfig, ids[0]!)).toBeUndefined();
   });
 
   describe("conversationOwner", () => {

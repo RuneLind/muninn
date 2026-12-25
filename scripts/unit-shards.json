@@ -30,6 +30,7 @@
       "src/web/web-format.test.ts",
       "src/web/plain-sums.test.ts",
       "src/web/answer-html.test.ts",
+      "src/web/answer-slots.test.ts",
       "src/bot/telegram-format.test.ts",
       "src/bot/topic-commands.test.ts",
       "src/slack/slack-format.test.ts",
@@ -331,7 +332,15 @@
       "src/chat/turn-over-cli-db.test.ts",
       "src/chat/page-after-gap-db.test.ts",
       "src/dashboard/views/wiki-boot/wiki-start-side.test.ts",
-      "src/dashboard/views/wiki-boot/wiki-inbox-picture-boot.test.ts"
+      "src/chat/source-checks-db.test.ts",
+      "src/chat/source-check-end-db.test.ts",
+      "src/dashboard/routes/answer-checks-db.test.ts",
+      "src/dashboard/views/wiki-boot/wiki-inbox-picture-boot.test.ts",
+      "src/chat/source-check-end-elsewhere-db.test.ts",
+      "src/chat/source-check-left-out-db.test.ts",
+      "src/chat/source-check-page-db.test.ts",
+      "src/chat/source-check-queue-db.test.ts",
+      "src/chat/source-check-turns-db.test.ts"
     ],
     [
       "unit-3",

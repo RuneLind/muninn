@@ -1,7 +1,7 @@
 import { test, expect, describe } from "bun:test";
 import { setupTestDb } from "../test/setup-db.ts";
 import { makeMessage } from "../test/fixtures.ts";
-import { saveMessage, getRecentMessages, getRecentAlerts, getSimMessages, getSimConversations } from "./messages.ts";
+import { saveMessage, getRecentMessages, getRecentAlerts, getSimMessages, getSimConversations, type SaveMessageParams } from "./messages.ts";
 import { createThread } from "./threads.ts";
 import { ensureUser } from "./users.ts";
 
@@ -175,6 +175,19 @@ describe("messages", () => {
       const all = await getSimMessages("u1", "bot1", "web", 50, thread.id, true);
       expect(all).toHaveLength(3);
       expect(all.map((m) => m.content)).toEqual(["web msg", "slack msg", "tg msg"]);
+    });
+
+    test("`webAnswer`: the bot's own answer to a web chat turn, and nothing else", async () => {
+      const say = (content: string, over: Partial<SaveMessageParams>) => saveMessage(makeMessage({ userId: "u1", botName: "bot1", platform: "web", role: "assistant", content, ...over }));
+      await say("answer", {});
+      await say("question", { role: "user" });
+      await say("alert", { source: "watcher:email" });
+      await say("wiki answer", { source: "wiki" });
+      await say("telegram answer", { platform: "telegram" });
+      await say("slack answer", { platform: "slack_dm" });
+      const all = await getSimMessages("u1", "bot1", "web", 50, undefined, true);
+      expect(all).toHaveLength(6);
+      expect(all.filter((m) => m.webAnswer).map((m) => m.content)).toEqual(["answer"]);
     });
 
     test("allPlatforms without threadId returns all messages", async () => {

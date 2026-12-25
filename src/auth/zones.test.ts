@@ -133,8 +133,8 @@ describe("the health paths", () => {
 });
 
 describe("isAuditedCollectionRead", () => {
-  test("all seven collections, eight path entries — by-user is a separate registration", () => {
-    expect(AUDITED_COLLECTION_PATHS).toHaveLength(8);
+  test("all eight collections, nine path entries — by-user is a separate registration", () => {
+    expect(AUDITED_COLLECTION_PATHS).toHaveLength(9);
     for (const path of AUDITED_COLLECTION_PATHS) {
       expect(isAuditedCollectionRead("GET", path), path).toBe(true);
       expect(isAuditedCollectionRead("HEAD", path), path).toBe(true);
@@ -204,7 +204,7 @@ describe("every `admin-zone` inventory row is CHECKED against decideZone", () =>
 describe("AUDITED_COLLECTION_PATHS name REAL registered routes", () => {
   // The list drives the admin-collection audit hook, but nothing ties it to the
   // route table. Mutation proof: renaming `/api/watchers` → `/api/watcherz`
-  // leaves the suite green (`toHaveLength(8)` cannot see a substitution), so a
+  // leaves the suite green (`toHaveLength(9)` cannot see a substitution), so a
   // typo'd or renamed route silently drops out of the audit forever. Cross-check
   // each entry against a real `app.get("<path>", …)` registration.
   async function registeredGetPaths(): Promise<Set<string>> {
