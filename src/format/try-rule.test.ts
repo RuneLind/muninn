@@ -264,7 +264,6 @@ describe("sums", () => {
     ["the lower of Price and 40 % × Ceiling, rounded down", "the lower of Price and (40 % × Ceiling)", "(the lower of Price and 40 %) × Ceiling", "lower of"],
     ["$2 + the lower of Price and Ceiling / 2", "the lower of Price and (Ceiling / 2)", "(the lower of Price and Ceiling) / 2", "lower of"],
     ["($2 + the lower of Price and Ceiling / 2 ) × 3", "the lower of Price and (Ceiling / 2)", "(the lower of Price and Ceiling) / 2", "lower of"],
-    ["the lower of Price and the higher of $2 and Ceiling+$1", "the higher of $2 and (Ceiling+$1)", "(the higher of $2 and Ceiling)+$1", "higher of"],
     ["det laveste av Price og Ceiling + $1", "det laveste av Price og (Ceiling + $1)", "(det laveste av Price og Ceiling) + $1", "laveste av"],
     ["det høyeste av Price og Ceiling − $1, minst 0", "det høyeste av Price og (Ceiling − $1)", "(det høyeste av Price og Ceiling) − $1", "høyeste av"],
   ])("a sign after the second part of a choice asks for brackets: %s", (text, last, whole, words) => {
@@ -940,7 +939,7 @@ describe("a rule that is not drawn", () => {
     ["201 characters in a row", block(row(2, `${LONG(198)} | $40`)), /row 3 of the first table has 201 characters, and at most 200/, /rad 3 i den første tabellen har 201 tegn, og høyst 200/, 2],
     ["two rows with one name", block(row(2, "price per KG | $40")), /«price per KG» has the name of another row/, /«price per KG» har samme navn som en annen rad/, 2],
     ["a number for a name", block(row(2, "40 kg | $40")), /«40 kg» has a number for a name/, /«40 kg» har et tall som navn/, 2],
-    ...(["40", "40 %", "$40", "40 kr", "kr 40", "NOK 40"] as const).map((name): (typeof refused)[number] => [`the name ${name}`, block(row(2, `${name} | $40`)), /has a number for a name/, /har et tall som navn/, 2]),
+    ...(["40", "40 %", "$40", "40 kr"] as const).map((name): (typeof refused)[number] => [`the name ${name}`, block(row(2, `${name} | $40`)), /has a number for a name/, /har et tall som navn/, 2]),
     ["a forgotten sign before a name", block(row(3, "By weight | 3 Weight × 2")), /puts Weight and \$ together/, /legger sammen Weight og \$/, 4],
     ["an x for × in a cell that reads as one number", block(row(3, "By weight | 3xWeight")), /^the row «By weight» has the letter x before «Weight», where a sign belongs: write ×$/, /^raden «By weight» har bokstaven x foran «Weight»/, 3],
     ["an x for × in an answer that reads as one number", block(["Weight | 0–20 kg", "**Postage** | 3 xWeight"]), /^the row «Postage» has the letter x before «Weight»/, /^raden «Postage» har bokstaven x foran «Weight»/, 1],

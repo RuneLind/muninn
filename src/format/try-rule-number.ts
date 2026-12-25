@@ -34,7 +34,8 @@ const LETTER = /^[\p{L}²³]$/u;
 export const WORD_CHAR = /^[\p{L}\p{N}]$/u;
 const MINUS = /^[-−–]$/;
 const UNIT_MAX = 12;
-/** Before a number only a currency's code stands: `kr 40`, `NOK 40`. `B2`, `Day 1` and `TAX 2` are names. */
+/** A currency's word before a number has at most this many letters: `kr 40`, `Rs 40`. */
+export const LEAD_MAX = 3;
 const CODES = new Set(Intl.supportedValuesOf("currency"));
 const isCode = (w: string) => w.toLowerCase() === "kr" || CODES.has(w);
 /** Between the two parts of a «lower of» a word is no unit. */
@@ -52,16 +53,37 @@ function word(s: string, i: number): string {
 }
 const isUnitWord = (w: string) => w !== "" && w.length <= UNIT_MAX && !JOINING.has(w.toLowerCase());
 
+/** The first of the rows' names that begins with the word `w` and so makes it no currency: beside `Day 1`,
+ *  `Day 2` is a name with a mistake in it. `kr` and a code give way only to a name with a number after them, as `TOP 3`. */
+export function nameWith(w: string, names: readonly string[]): string | undefined {
+  const goesOn = isCode(w) ? /^\s*\d/ : /^(?!\p{L})/u;
+  return names.find((name) => name.toLowerCase().startsWith(w.toLowerCase()) && goesOn.test(name.slice(w.length)));
+}
+/** An x before a number is meant for ×, or is a name. */
+const isCurrency = (w: string, names: readonly string[]) => isUnitWord(w) && w.length <= LEAD_MAX && !/^x$/i.test(w) && nameWith(w, names) === undefined;
+
 /** The number that starts at `i`, or null. A word right after it is its unit,
- *  also when a row has that name: a name in a sum has a sign before it. */
-export function scanNumber(s: string, i: number): { number: WrittenNumber; end: number } | null {
+ *  also when a row has that name: a name in a sum has a sign before it.
+ *  `names`: the rows', where a name can stand in the number's place. */
+export const scanNumber = (s: string, i: number, names: readonly string[] = []) => scan(s, i, (w) => isCurrency(w, names));
+
+/** The word and the number at `i` as they would be written for an amount, the unit last, or null where that is no amount either. */
+export function unitLast(s: string, i: number): { word: string; text: string; as: string } | null {
+  const found = scan(s, i, (w) => isUnitWord(w) && !/^x/i.test(w));
+  const n = found?.number;
+  if (!n?.unit?.pre || !LETTER.test(n.unit.text[0]!) || isUnitWord(word(s, spaces(s, found!.end)))) return null;
+  const at = n.text.indexOf(n.unit.text);
+  return { word: n.unit.text, text: n.text, as: `${n.text.slice(0, at)}${n.text.slice(at + n.unit.text.length).trimStart()} ${n.unit.text}` };
+}
+
+function scan(s: string, i: number, currency: (word: string) => boolean): { number: WrittenNumber; end: number } | null {
   const from = i;
   const negative = MINUS.test(s[i] ?? "");
   if (negative) i = spaces(s, i + 1);
   let unit: Unit | null = null;
   if (!DIGIT.test(s[i] ?? "")) {
     const lead = CURRENCY.test(s[i] ?? "") ? s[i]! : word(s, i);
-    if (!CURRENCY.test(lead) && !isCode(lead)) return null;
+    if (!CURRENCY.test(lead) && !currency(lead)) return null;
     const at = spaces(s, i + lead.length);
     if (!DIGIT.test(s[at] ?? "")) return null;
     unit = { text: lead, pre: true, gap: at > i + lead.length ? "\u00a0" : "" };
