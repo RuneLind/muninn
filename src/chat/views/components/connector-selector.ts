@@ -72,10 +72,8 @@ export function connectorSelectorScript(): string {
   // unless another has been picked, before or during the read.
   async function forgetModel(userId, botName, connectorId) {
     try { if (localStorage.getItem(connectorStorageKey(botName)) === connectorId) localStorage.removeItem(connectorStorageKey(botName)); } catch {}
-    function remembered() { return selectedUserId === userId && selectedBot === botName && selectedConnectorId === connectorId; }
-    if (!remembered()) return;
     var stored = await readPreferredConnector(userId, botName);
-    if (!remembered()) return;
+    if (selectedUserId !== userId || selectedBot !== botName || selectedConnectorId !== connectorId) return;
     selectedConnectorId = connectors.some(function(c) { return c.id === stored; }) ? stored : '';
     syncConnectorDropdown();
     updateInspector();
@@ -132,8 +130,8 @@ export function connectorSelectorScript(): string {
   // with whatever the sidebar remembered, silently changing which model answered.
   //
   // The registry lives HERE rather than at a call site because there are TWO
-  // stamping paths (handleDeepLink, then sendMessage right before each send);
-  // gating only the first leaves the seeded turn stamped anyway.
+  // stamping paths (sendPendingMessage for the seed, sendMessage before each send);
+  // gating only the first leaves the reader's own messages stamped.
   //
   // It is keyed by THREAD and never released. A single boolean released after the
   // seeded turn protected exactly one message: the reader's SECOND message in the
@@ -188,7 +186,7 @@ export function connectorSelectorScript(): string {
       labelThread(threadId, answer.connectorId);
       setModelNotice(threadId, '');
     } else if (onlyIfEmpty) {
-      if (answer.status === 400 && !overtaken() && !(findThread(threadId) || {}).connectorId) setModelNotice(threadId, STAMP_REFUSED);
+      if (answer.status === 400 && !overtaken()) setModelNotice(threadId, STAMP_REFUSED);
       return;  // not known: the next message tries again
     } else {
       var row = answer.status ? null : await readOneThread(threadId);

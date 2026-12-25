@@ -1,0 +1,222 @@
+/**
+ * The model selector of the served /chat page (`src/test/chat-page.ts`): a
+ * refused remembered model, which answers are a refusal, no clear answer, where
+ * the notice stands, and the routes. A refused pick: `page-models-db.test.ts`.
+ *
+ * Its own process: it mocks the embedding module.
+ */
+import { describe, expect, mock, spyOn, test } from "bun:test";
+import { Hono } from "hono";
+import type { Config } from "../config.ts";
+import * as preferencesDb from "../db/chat-preferences.ts";
+import { getDb } from "../db/client.ts";
+import { createConnector } from "../db/connectors.ts";
+import { getThreadById } from "../db/threads.ts";
+import { createChatRoutes } from "./routes.ts";
+import { BOT, USER, bot, setupChatPage, until, wikiThread } from "../test/chat-page.ts";
+import { REFUSED, STAMP_REFUSED, UNKNOWN, isPatch, isPut, isRowRead, setUp } from "../test/chat-models.ts";
+
+mock.module("../ai/embeddings.ts", () => ({ generateEmbedding: async () => null, warmupEmbeddings: async () => {}, loadEmbeddingModel: async () => {} }));
+
+setupChatPage();
+
+describe("the remembered model is deleted, then a message", () => {
+  test("the thread says so and answers with the bot's default; the next message does not try it again", async () => {
+    const m = await setUp({ remembered: "Gamma" });
+    await m.remove("Gamma");
+    expect(await m.turn()).toBe("m");
+    await m.ends({ row: "", notice: STAMP_REFUSED, remembered: ["", ""] });
+    expect(m.patches().map((c) => c.body)).toEqual([{ connectorId: m.id.Gamma, onlyIfEmpty: true }]);
+    m.pick("Alpha");
+    expect(m.notice()).toBe("");
+    await m.ends({ row: "Alpha", remembered: ["Alpha", "Alpha"] });
+  });
+
+  test("another one is stored by now: the next message sends that", async () => {
+    const m = await setUp({ remembered: "Gamma" });
+    await preferencesDb.setPreferredConnector(USER, BOT, m.id.Beta);
+    await m.remove("Gamma");
+    expect(await m.turn()).toBe("m");
+    await m.ends({ row: "", shows: "Beta", notice: STAMP_REFUSED, remembered: ["", "Beta"] });
+    expect([m.chip(), m.notice()]).toEqual(["Beta", ""]);
+  });
+
+  test("the one stored by now is not known to this page: the bot's default", async () => {
+    const m = await setUp({ remembered: "Gamma" });
+    const { id } = await createConnector({ name: "Delta", connectorType: "openai-compat", model: "delta", baseUrl: bot.baseUrl });
+    await preferencesDb.setPreferredConnector(USER, BOT, id);
+    await m.remove("Gamma");
+    expect(await m.turn()).toBe("m");
+    expect((m.page.$("#connectorDropdown") as unknown as HTMLSelectElement).selectedIndex).toBe(0);
+    await m.ends({ row: "", notice: STAMP_REFUSED, remembered: ["", ""] });
+  });
+
+  test("a pick in the thread is accepted before that refusal comes: nothing is said", async () => {
+    const m = await setUp({ remembered: "Gamma" });
+    await m.remove("Gamma");
+    m.page.holdAnswer = isPatch;
+    m.page.send("Hello");
+    await until("the refusal is held", () => m.page.heldAnswers.length === 1);
+    m.pick("Alpha");
+    await until("both are held", () => m.page.heldAnswers.length === 2);
+    await m.deliver(1);
+    await m.deliver();
+    await m.ends({ row: "Alpha", remembered: ["Alpha", "Alpha"] });
+  });
+
+  test("only a 400 is told of", async () => {
+    let status = 403;
+    const m = await setUp({ remembered: "Alpha", page: { answer: (c) => (isPatch(c) && status ? Response.json({ error: "no" }, { status }) : undefined) } });
+    for (status of [403, 404, 409]) {
+      expect(await m.turn()).toBe("m");
+      expect([m.chip(), m.dropdown(), m.notice()]).toEqual(["", "Alpha", ""]);
+    }
+    status = 0;
+    await m.ends({ row: "", shows: "Alpha", remembered: ["", "Alpha"] });
+  });
+
+  test("the thread got a model in another tab: it keeps it, and the page shows it", async () => {
+    const m = await setUp({ remembered: "Beta" });
+    await m.setRow("Alpha");
+    expect(await m.turn()).toBe("alpha");
+    await m.ends({ row: "Alpha", remembered: ["", "Beta"] });
+  });
+});
+
+const no = { error: "no" };
+const html = (status: number) => new Response("<p>no</p>", { status });
+describe("what counts as a refusal", () => {
+  const cases: [what: string, answer: () => Response, says: string][] = [
+    ...[400, 403, 404, 409].map((status) => [`${status} from the route`, () => Response.json(no, { status }), REFUSED] as [string, () => Response, string]),
+    ["403 from a proxy", () => html(403), UNKNOWN],
+    ["404 that names no error", () => Response.json({}, { status: 404 }), UNKNOWN],
+    ["422", () => Response.json(no, { status: 422 }), UNKNOWN],
+    ["500", () => Response.json(no, { status: 500 }), UNKNOWN],
+    ["200 with a page", () => html(200), UNKNOWN],
+    ["200 that does not name the model", () => Response.json({ ok: true }), UNKNOWN],
+    ["200 that is not ok", () => Response.json({ connectorId: null }), UNKNOWN],
+  ];
+  test("each answer to a pick", async () => {
+    let answer = cases[0]![1];
+    const m = await setUp({ own: "Alpha", page: { answer: (c) => (isPatch(c) ? answer() : undefined) } });
+    for (const [what, given, says] of cases) {
+      answer = given;
+      const reads = m.page.calls.filter(isRowRead).length;
+      m.pick("Beta");
+      await m.page.quiet();
+      expect([what, m.chip(), m.dropdown(), m.notice(), m.page.calls.filter(isRowRead).length - reads]).toEqual([what, "Alpha", "Alpha", says, says === UNKNOWN ? 1 : 0]);
+    }
+  });
+});
+
+describe("no clear answer", () => {
+  test("to a pick the server has made: the thread's row says so, and nothing is said", async () => {
+    const m = await setUp({ own: "Alpha" });
+    m.page.loseAnswer = isPatch;
+    m.pick("Beta");
+    await m.ends({ row: "Beta", remembered: ["Beta", "Beta"] });
+  });
+
+  test("and the row has a third model: the page shows that one, also when it was made in another tab", async () => {
+    const m = await setUp({ own: "Alpha", page: { answer: (c) => (isPatch(c) ? html(502) : undefined) } });
+    const { id } = await createConnector({ name: "Delta", connectorType: "openai-compat", model: "delta", baseUrl: bot.baseUrl });
+    await getDb()`UPDATE threads SET connector_id = ${id} WHERE id = ${m.thread.id}`;
+    m.pick("Beta");
+    await m.page.quiet();
+    expect([m.chip(), m.notice()]).toEqual(["Delta", UNKNOWN]);
+    await m.setRow("Gamma");
+    m.pick("Beta");
+    await m.ends({ row: "Gamma", notice: UNKNOWN, remembered: ["Beta", "Beta"] });
+  });
+
+  test("and the row cannot be read, or is gone: the label stays", async () => {
+    let status = 404;
+    const m = await setUp({ own: "Alpha", page: { answer: (c) => (isPatch(c) || isRowRead(c) ? html(status) : undefined) } });
+    m.pick("Beta");
+    await m.page.quiet();
+    expect([m.chip(), m.dropdown(), m.notice()]).toEqual(["Alpha", "Alpha", UNKNOWN]);
+    status = 502;
+    m.pick("Beta");
+    await m.ends({ row: "Alpha", notice: UNKNOWN, remembered: ["Beta", "Beta"] });
+  });
+
+  test("a later pick is made while the row is read: that one tells", async () => {
+    const m = await setUp({ own: "Alpha" });
+    m.page.loseAnswer = (c) => isPatch(c) && c.body!.connectorId === m.id.Beta;
+    m.page.holdAnswer = isRowRead;
+    m.pick("Beta");
+    await until("the read is held", () => m.page.heldAnswers.length === 1);
+    m.pick("Gamma");
+    await m.settled();
+    await m.deliver();
+    await m.ends({ row: "Gamma", remembered: ["Gamma", "Gamma"] });
+  });
+
+  test("to the write before a message: nothing is said, and the next message tries again", async () => {
+    let down = true;
+    const m = await setUp({ remembered: "Alpha", page: { answer: (c) => (isPatch(c) && down ? html(502) : undefined) } });
+    expect(await m.turn()).toBe("m");
+    expect([m.chip(), m.notice(), m.page.calls.some(isRowRead)]).toEqual(["", "", false]);
+    down = false;
+    await m.ends({ row: "", shows: "Alpha", remembered: ["", "Alpha"] });
+    expect(m.patches().length).toBe(2);
+  });
+});
+
+test("a stored preference that cannot be read: this browser's copy is used and not written over it", async () => {
+  const read = spyOn(preferencesDb, "getChatPreferences").mockRejectedValue(new Error("connection lost"));
+  const m = await setUp({ remembered: "Beta" });
+  m.page.storage.setItem(`muninn-connector-${BOT}`, m.id.Alpha);
+  await m.toBot(BOT);
+  m.page.pickThread(m.thread.id);
+  await m.page.quiet();
+  read.mockRestore();
+  await m.ends({ row: "", shows: "Alpha", remembered: ["Alpha", "Beta"] });
+  expect(m.page.calls.filter(isPut)).toEqual([]);
+});
+
+test("the notice stands in its own thread only, one at a time, until the thread takes a model", async () => {
+  let refuse = true;
+  const m = await setUp({ own: "Alpha", page: { answer: (c) => (isPatch(c) && refuse ? Response.json(no, { status: 400 }) : undefined) } });
+  const open = async (id: string) => { m.page.pickThread(id); await m.page.quiet(); return m.notice(); };
+  m.pick("Beta");
+  await m.page.quiet();
+  expect([m.notice(), await open(m.other.id), await open(m.thread.id)]).toEqual([REFUSED, "", REFUSED]);
+  await open(m.other.id);
+  m.pick("Gamma");
+  await m.page.quiet();
+  expect([m.notice(), await open(m.thread.id)]).toEqual([REFUSED, ""]);
+  await open(m.other.id);
+  refuse = false;
+  m.page.holdAnswer = isPatch;
+  m.pick("Beta");
+  expect(m.notice()).toBe("");
+  await m.deliver();
+  await m.ends({ row: "Beta", remembered: ["Beta", "Beta"] });
+});
+
+test("the routes: a model that is gone, a wiki thread, an `onlyIfEmpty` that is no boolean, a read that fails", async () => {
+  const m = await setUp({ own: "Alpha", remembered: "Alpha" });
+  const app = new Hono().route("/chat", createChatRoutes([bot], {} as Config, {}));
+  const write = async (method: string, url: string, body: unknown) => {
+    const res = await app.request(url, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    return [res.status, await res.json()];
+  };
+  const thread = `/chat/threads/${m.thread.id}/connector`;
+  await m.remove("Gamma");
+  for (const onlyIfEmpty of [null, "true", 1, {}]) {
+    expect(await write("PATCH", thread, { connectorId: m.id.Beta, onlyIfEmpty })).toEqual([400, { error: "onlyIfEmpty must be a boolean" }]);
+  }
+  expect((await getThreadById(m.thread.id))!.connectorId).toBe(m.id.Alpha);
+  expect(await write("PATCH", thread, { connectorId: m.id.Gamma })).toEqual([400, { error: "No such connector" }]);
+  expect(await write("PATCH", thread, { connectorId: m.id.Beta, onlyIfEmpty: true })).toEqual([200, { ok: true, connectorId: m.id.Alpha }]);
+  expect(await write("PATCH", thread, { connectorId: m.id.Beta, onlyIfEmpty: false })).toEqual([200, { ok: true, connectorId: m.id.Beta }]);
+  expect((await write("PATCH", `/chat/threads/${(await wikiThread()).id}/connector`, { connectorId: m.id.Beta }))[0]).toBe(409);
+  expect(await write("PUT", `/chat/preferences/${USER}/${BOT}/connector`, { connectorId: m.id.Gamma })).toEqual([400, { error: "No such connector" }]);
+  const read = spyOn(preferencesDb, "getChatPreferences").mockRejectedValue(new Error("connection lost"));
+  expect((await app.request(`/chat/preferences/${USER}/${BOT}`)).status).toBe(500);
+  read.mockRestore();
+  await getDb()`ALTER TABLE threads RENAME TO threads_gone`;
+  const failed = await write("PATCH", thread, { connectorId: null }).finally(() => getDb()`ALTER TABLE threads_gone RENAME TO threads`);
+  expect(failed[0]).toBe(500);
+});
