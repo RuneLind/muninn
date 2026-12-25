@@ -1,6 +1,7 @@
 /** The words, the markup and the CSS of the box on a wiki's first page. The behaviour is `wiki-start-box.ts`. */
 import type { QuestionLanguage } from "../../../format/question-labels.ts";
 import type { StartHit } from "../../../wiki/start-search.ts";
+import { isDatedIdentityNumber } from "../../../utils/identity-number.ts";
 import { escHtml as esc } from "./escape.ts";
 
 /** What the server gives the page (`window.__WIKI_START__`). */
@@ -66,12 +67,28 @@ const EN: StartBoxWords = {
 };
 export const startBoxWords = (lang: QuestionLanguage): StartBoxWords => (lang === "no" ? NO : EN);
 
+/** What a digit of any script is worth: every script has its ten in a row, zero first. */
+function worthOf(digit: string): number {
+  if (digit <= "9") return Number(digit);
+  const code = digit.codePointAt(0)!;
+  let before = 0;
+  while (/\p{Nd}/u.test(String.fromCodePoint(code - before - 1))) before++;
+  return before % 10;
+}
+
+/** An identity number with other signs than a space, a dot or a dash in it («01/01/90/12480»): any eleven digits
+ *  with no letter between that are one. */
+const holdsNumberInSigns = (text: string) =>
+  text.split(/\p{L}+/u).some((part) => {
+    const digits = (part.match(/\p{Nd}/gu) ?? []).map(worthOf);
+    return digits.some((_, i) => i + 11 <= digits.length && isDatedIdentityNumber(digits.slice(i, i + 11)));
+  });
+
 /**
- * Such a text stays in the browser: six digits with only spaces, dots or dashes between («010190 12345»), or
- * eleven with no letter between («01/01/90/12345»). Other signs do not count for six: «§§ 2-1, 2-5, 2-8» is a question.
+ * Such a text stays in the browser: six digits with only spaces, dots or dashes between («010190 12345»), or an
+ * identity number whatever signs stand in it. Six digits with other signs are a question: «883/2004, 987/2009».
  */
-export const hasLongNumber = (text: string) =>
-  /\p{Nd}(?:[\s.\p{Pd}\p{Cf}\u2212]*\p{Nd}){5}/u.test(text) || /\p{Nd}(?:[^\p{L}\p{Nd}]*\p{Nd}){10}/u.test(text);
+export const hasLongNumber = (text: string) => /\p{Nd}(?:[\s.\p{Pd}\p{Cf}\u2212]*\p{Nd}){5}/u.test(text) || holdsNumberInSigns(text);
 
 export function startBoxHtml(box: WikiStartBox, w: StartBoxWords): string {
   return (

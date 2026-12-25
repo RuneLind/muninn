@@ -56,15 +56,36 @@ interface SmallWords {
   inText: ReadonlySet<string>;
   inQuestion: ReadonlySet<string>;
 }
-const ENGLISH =
-  "the and of are was with from this that what when where which who how why does can not has have you your they their there about into only is it in be do did an my we our many much times long get should would will".split(" ");
-const NORWEGIAN_IN_TEXT =
-  "og i på av for til er en et ei som det den de at med fra om ikke skal kan har ved eller etter når denne dette disse også bare vil blir ble være var men så da der hvor hva hvilken hvilke samme egen seg sin sitt sine man må under over mot mellom uten før inn ut opp ned alle hver".split(" ");
-const NORWEGIAN_IN_QUESTION =
-  "og i på av for til er en et ei som det den de at med fra om ikke skal kan har ved eller etter når hva hvem hvor hvilke hvilken hvordan hvorfor bare gjelder får jeg man du vi min mitt sin sitt være blir vil må finnes lenge lang mye mange hver kaller".split(" ");
-/** Small in one language, a word that counts in the other: «to» is two in Norwegian, «by» a town. */
-const ONLY_ENGLISH = "to or on by if".split(" ");
-const ONLY_NORWEGIAN = new Set("bare den inn man men sin".split(" "));
+const list = (...lines: string[]) => lines.join(" ").split(" ");
+// The classes a language adds no word to, written out whole, and the few words people ask with. A word that changes
+// what is asked is left out on purpose: «without», «before», «after», «between», «against», «under», «over», «until»,
+// «since», «unless», and in Norwegian «uten», «før», «mellom», «mot», «under», «over», «siden», «andre».
+const ENGLISH = list(
+  "the a an no and nor but so as because than then while though although whether of with from into about in at only not there here",
+  "i me my mine myself you your yours yourself yourselves he him his himself she her hers herself it its itself we us our ours ourselves",
+  "they them their theirs themselves one ones this that these those what which who whom whose when where why how",
+  "someone somebody something anyone anybody anything everyone everybody everything some any all each every both either neither none",
+  "am is are was were be been being do does did doing done have has had having can cannot could may might must shall should will would ought get got",
+  "ll ve re don didn doesn isn aren wasn weren hasn hadn couldn shouldn wouldn mustn mightn needn won ain",
+  "many much times long way ways need needs want wants please know tell possible happens mean",
+);
+const NORWEGIAN_IN_TEXT = list(
+  "og i på av for til er en et ei som det den de at med fra om ikke skal kan har ved eller etter når denne dette disse også bare vil blir ble være var men så da der hvor hva hvilken hvilke samme egen seg sin sitt sine man må under over mot mellom uten før inn ut opp ned alle hver",
+);
+const NORWEGIAN_IN_QUESTION = list(
+  "en et ei og eller men for så om hvis dersom fordi når da mens som at enn både enten verken hverken i på av til med fra ved etter ikke bare også der her",
+  "jeg meg min mi mitt mine du deg din di ditt dine han ham hans hun henne hennes den det dens dets vi oss vår vårt våre dere deres de dem man seg sin si sitt sine selv",
+  "denne dette disse noen noe ingen ingenting alle alt hver hvert enhver begge slik",
+  "hva hvem hvor hvilken hvilket hvilke hvordan hvorfor",
+  "er var være vært blir ble bli blitt har ha hadde hatt kan kunne kunnet skal skulle skullet vil ville villet må måtte måttet bør burde får få fikk fått gjør gjøre gjorde gjort",
+  "gjelder finnes fins lenge lang mye mange kaller trenger trenge vet vite ønsker ønske lurer gjerne vennligst skjer betyr mulig måte nå",
+  // Nynorsk, where it is written another way.
+  "eg ein eit ikkje dei dykk dykkar me ho hennar vere vore vert vart hev viss korleis kva kven kvar kvifor nokon noko ingen treng veit",
+);
+/** Small in one language, a word that counts in the other: «to» is two in Norwegian, «by» a town, «haven» the
+ *  garden («haven't»), «like» equal. */
+const ONLY_ENGLISH = list("to or on by if haven like");
+const ONLY_NORWEGIAN = new Set(list("bare den inn man men sin alt dine fins ham mens oss vet"));
 const inEnglish = (norwegian: string[]) => new Set([...ENGLISH, ...ONLY_ENGLISH, ...norwegian.filter((w) => !ONLY_NORWEGIAN.has(w))]);
 /** Per wiki language. Both lists hold the other language's words too: a question may be asked in either. */
 const SMALL: Record<QuestionLanguage, SmallWords> = {
@@ -106,13 +127,16 @@ export function sameWord(a: string, b: string): boolean {
 }
 
 /** The four-letter pieces of a text, each with how often it stands there. A small word that `counts` is one
- *  piece, in capitals, so it meets no other word's. */
-function pieces(text: string, small: SmallWords, counts: (written: string) => boolean): Map<string, number> {
+ *  piece, in capitals, so it meets no other word's. In a question the small words that do not count give none. */
+function pieces(text: string, small: SmallWords, counts: (written: string) => boolean, isQuestion = false): Map<string, number> {
   const out = new Map<string, number>();
   const add = (piece: string) => out.set(piece, (out.get(piece) ?? 0) + 1);
   for (const written of text.match(/\p{L}+/gu) ?? []) {
     const word = written.toLowerCase();
-    if (small.inQuestion.has(word) && counts(written)) add(word.toUpperCase());
+    if (small.inQuestion.has(word)) {
+      if (counts(written)) add(word.toUpperCase());
+      else if (isQuestion) continue;
+    }
     if (word.length <= 2 || small.inText.has(word)) continue;
     const padded = ` ${word} `;
     for (let i = 0; i + 4 <= padded.length; i++) add(padded.slice(i, i + 4));
@@ -526,7 +550,7 @@ function closest(ix: Held, query: string, smallAsked: ReadonlySet<string>, limit
   const passages = ix.pageOf.length;
   const dot = new Float64Array(passages);
   let squares = 0;
-  for (const [piece, count] of pieces(query, ix.small, (written) => smallAsked.has(written.toLowerCase()))) {
+  for (const [piece, count] of pieces(query, ix.small, (written) => smallAsked.has(written.toLowerCase()), true)) {
     const id = ix.pieceIds.get(piece);
     const from = id === undefined ? 0 : firstEntry[id]!;
     const to = id === undefined ? 0 : firstEntry[id + 1]!;

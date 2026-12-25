@@ -222,6 +222,23 @@ describe("ChatState", () => {
     expect(events).toEqual(["stream_clear", "transient_error", "stream_clear", "transient_error", "message", "message"]);
   });
 
+  test("a thread that is dropped and still there loses what is live, whatever the case of the id, and takes new messages", () => {
+    const conv = state.createConversation({ type: "web", botName: "b", userId: "u", username: "n" });
+    const add = (threadId: string) => state.addMessage(conv.id, { id: "m", timestamp: 1, sender: "user", text: "t", threadId });
+    const live = () => [conv.messages.map((m) => m.threadId), Object.keys(conv.threadStatus ?? {}), Object.keys(conv.turnText ?? {})];
+    for (const id of ["AA-1", "bb-2"]) {
+      add(id);
+      state.setStatus(conv.id, "Thinking...", id, "q");
+      state.publishTextDelta(conv.id, "Hi", id, "q");
+    }
+    state.dropThread("aa-1");
+    expect(live()).toEqual([["bb-2"], ["bb-2"], ["bb-2"]]);
+    add("aa-1");
+    state.setStatus(conv.id, "Thinking...", "aa-1", "q2");
+    state.publishTextDelta(conv.id, "Hi", "aa-1", "q2");
+    expect(live()).toEqual([["bb-2", "aa-1"], ["bb-2", "aa-1"], ["bb-2", "aa-1"]]);
+  });
+
   test("a status is a turn's: the event names thread and turn, the snapshot keeps the running ones, and a deleted thread takes none", () => {
     const conv = state.createConversation({ type: "web", botName: "b", userId: "u", username: "n" });
     const events: unknown[] = [];

@@ -108,6 +108,82 @@ describe("the search", () => {
     expect(found(ix, "is THE loan renewed")).toEqual(found(ix, "is the loan renewed"));
   });
 
+  const HALL = [
+    pageOf("concepts/Fornyelse.md", "# Fornyelse\n\nEt lån på en bok kan fornyes to ganger når ingen andre venter på den.\n"),
+    pageOf("concepts/Gebyr.md", "# Gebyr\n\nGebyret begynner dagen etter fristen. Barn må ikke betale det.\n"),
+    pageOf("concepts/Tapt bok.md", "# Tapt bok\n\nHvis du ikke finner boken, må du betale for en ny. Dere trenger ikke å gjøre noe mer.\n"),
+    pageOf("concepts/Lesesal.md", "# Lesesal\n\nDet er mulig å ønske seg en plass. Hva skjer når noen vil ha den samme? Da får dere vite det.\n"),
+    pageOf("entities/Bokbuss.md", "# Bokbuss\n\nBussen har vært i bygda hver tirsdag. Vi kunne ikke komme hvis veien var stengt.\n"),
+  ];
+  const ASKED_IN_NORWEGIAN = [
+    "kan jeg …", "kan vi …", "kunne jeg …", "kunne noen …", "hadde dere …", "har dere noen …", "skulle jeg …", "burde vi …", "bør man …", "får jeg …", "fikk hun …",
+    "må jeg …", "måtte han …", "hva skjer hvis jeg …", "hva skjer hvis jeg trenger å …", "hva gjør jeg dersom de …", "hva om jeg ikke …", "jeg trenger å …", "jeg vil gjerne vite om jeg kan …",
+    "jeg ønsker å …", "jeg lurer på om vi …", "vet dere om man …", "vet du hvordan jeg …", "er det mulig å …", "er det noen måte å … på", "finnes det noe om …", "på hvilken måte …", "hvilket …",
+    "hvordan blir …", "hvordan skal vi kunne …", "hvorfor ble min …", "hvem er det som …", "når har hun …", "hvor er deres …", "hva betyr …", "hva er det dette med … er", "jeg har fått …, og hva nå",
+    "mens jeg selv …", "fordi vi …", "enten eller … eller begge", "noen av våre …", "alt om …", "hennes …", "seg selv …", "kan dere si meg om …", "vennligst …",
+    "korleis kan eg …", "kva skjer viss eg …", "kven …",
+  ];
+  const ASKED_IN_ENGLISH = [
+    "may I …", "can I …", "could you …", "could I please …", "might we …", "shall we …", "must I …", "is there any way to …", "are there some ways to …",
+    "what if I …", "what happens if I …", "what happens if they don't …", "I need to …", "I want to …", "I would like to …", "I'd like to know …", "I'll …", "I've …", "you're …", "we aren't …", "couldn't I …",
+    "do you know if I can …", "please tell me how to …", "is it possible to …", "so how do we …", "but why …", "because of all …", "how does one …", "whose …", "for whom …", "she …", "for him and her …",
+    "everyone …", "does anybody …", "has anything been …", "these and those …", "am I …", "were you being …", "why can't he …", "what does … mean", "neither … nor", "both …", "ours, not theirs …", "ought I …", "no …",
+  ];
+  test("the words people ask with change nothing: the pages are those of the words between them", async () => {
+    const no = await buildStartIndex([...HALL, ...libraryPages()], undefined, "no");
+    const en = await buildStartIndex([...HALL, ...libraryPages()], undefined, "en");
+    const other: string[] = [];
+    const ask = (ix: StartIndex, ways: string[], words: string, page: string) => {
+      const alone = found(ix, words);
+      expect([words, alone[0]]).toEqual([words, page]);
+      for (const way of ways) {
+        const q = way.replace("…", words);
+        if (String(found(ix, q)) !== String(alone)) other.push(q);
+      }
+    };
+    for (const [words, page] of [["fornye lån bok", "concepts/Fornyelse.md"], ["barn betale gebyr", "concepts/Gebyr.md"]] as const) ask(no, ASKED_IN_NORWEGIAN, words, page);
+    for (const [words, page] of [["renew loan twice", "concepts/Loan period.md"], ["adults late fee", "concepts/Late fee.md"]] as const) ask(en, ASKED_IN_ENGLISH, words, page);
+    expect(found(en, "as an adult, must I renew loan twice")[0]).toBe("concepts/Loan period.md");
+    // One word alone: every small word beside it would weigh more.
+    ask(no, ASKED_IN_NORWEGIAN, "fornye", "concepts/Fornyelse.md");
+    ask(en, ASKED_IN_ENGLISH, "renew", "concepts/Loan period.md");
+    expect(other).toEqual([]);
+  });
+
+  test("a page that repeats the small words of a question is not put before one that says the rest as well", async () => {
+    const ix = await buildStartIndex([
+      ...libraryPages(),
+      pageOf("concepts/Skranken.md", "# Skranken\n\nDere kan fornye en bok ved skranken.\n"),
+      pageOf("concepts/Hjelp.md", "# Hjelp\n\nNoen trenger hjelp, og dere trenger kanskje å vite hvis noen skulle fornye en bok.\n"),
+    ], undefined, "no");
+    expect(found(ix, "fornye bok")).toEqual(["concepts/Skranken.md", "concepts/Hjelp.md"]);
+    expect(found(ix, "trenger dere å vite hvis noen skulle fornye en bok")).toEqual(["concepts/Skranken.md", "concepts/Hjelp.md"]);
+  });
+
+  test("a word that is small in one language counts in the other", async () => {
+    const pages = [
+      ...libraryPages(), ...HALL,
+      pageOf("concepts/Garden.md", "# Garden\n\nVi møtes i haven ved siden av.\n"),
+      pageOf("concepts/Rules.md", "# Rules\n\nDet er like regler for barn.\n"),
+      pageOf("concepts/Kitchen.md", "# Kitchen\n\nThey dine on ham and fins.\n"),
+      pageOf("concepts/Pets.md", "# Pets\n\nA vet comes on Mondays.\n"),
+    ];
+    const no = await buildStartIndex(pages, undefined, "no");
+    const en = await buildStartIndex(pages, undefined, "en");
+    const first = (ix: StartIndex, words: string[]) => words.map((w) => found(ix, w)[0] ?? "none");
+    expect(first(no, ["haven", "like"])).toEqual(["concepts/Garden.md", "concepts/Rules.md"]);
+    expect(first(en, ["haven", "like"])).toEqual(["none", "none"]);
+    expect(first(en, ["ham", "dine", "fins", "vet"])).toEqual(["concepts/Kitchen.md", "concepts/Kitchen.md", "concepts/Kitchen.md", "concepts/Pets.md"]);
+    expect(first(no, ["ham", "dine", "fins", "vet"])).toEqual(["none", "none", "none", "none"]);
+  });
+
+  test("a word that changes what is asked still counts", async () => {
+    const ix = await buildStartIndex([pageOf("concepts/A.md", "# A\n\nThe hall opens before nine, between the walls, without a key.\n")]);
+    for (const q of ["before", "between", "without"]) expect([q, found(ix, q)]).toEqual([q, ["concepts/A.md"]]);
+    const no = await buildStartIndex([pageOf("concepts/A.md", "# A\n\nSalen åpner før ni, mellom veggene, uten nøkkel.\n")], undefined, "no");
+    for (const q of ["før", "mellom", "uten"]) expect([q, found(no, q)]).toEqual([q, ["concepts/A.md"]]);
+  });
+
   test("a question with its letters in two parts gives the same pages", async () => {
     const ix = await buildStartIndex([
       pageOf("concepts/Many.md", `# Many\n\n${"Somebody asks if it is open.\n\n".repeat(80)}`),

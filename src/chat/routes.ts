@@ -818,8 +818,8 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     } catch (err) {
       log.error("A question from a wiki's first page was not sent: {error}", { botName: bot.name, error: err instanceof Error ? err.message : String(err) });
       if (threadId) {
-        // Also when the delete fails, or finds the row gone already.
-        chatState.forgetThread(threadId);
+        // When the delete fails, the thread is still there and can be used. A delete that works marks it as deleted itself.
+        chatState.dropThread(threadId);
         await deleteThreadById(threadId).catch((e) => {
           log.warn("Its empty conversation could not be deleted: {error}", { botName: bot.name, threadId, error: e instanceof Error ? e.message : String(e) });
         });

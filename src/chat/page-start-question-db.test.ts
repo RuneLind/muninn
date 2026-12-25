@@ -213,6 +213,31 @@ test("a conversation that cannot be deleted again: still an answer, and nothing 
   expect(logged).toContain("no delete");
 });
 
+test("the write and the delete both fail for a while: the conversation that is left can be used afterwards", async () => {
+  const sql = getDb();
+  await sql`CREATE FUNCTION database_fault() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'database fault'; END $$`;
+  try {
+    await sql`CREATE TRIGGER fault BEFORE INSERT ON messages FOR EACH ROW EXECUTE FUNCTION database_fault()`;
+    await sql`CREATE TRIGGER fault BEFORE DELETE ON threads FOR EACH ROW EXECUTE FUNCTION database_fault()`;
+    expect((await post(app(), { bot: BOT, text: Q })).status).toBe(503);
+  } finally {
+    await sql`DROP FUNCTION database_fault() CASCADE`;
+  }
+  const conv = chatState.getConversations()[0]!;
+  expect([conv.messages, Object.keys(conv.threadStatus ?? {}), Object.keys(conv.turnText ?? {})]).toEqual([[], [], []]);
+  const [left] = (await threadRows()).filter((r) => r.name !== "main");
+  const page = await openThread(left!.id);
+  expect((await post(app(), { text: "Hello again", threadId: left!.id }, {}, `/chat/conversations/${conv.id}/messages`)).status).toBe(202);
+  await reached(1);
+  modelTurns[0]!.say("Hello to you.");
+  modelTurns[0]!.end();
+  await until("the answer is stored", async () => (await getDb()`SELECT 1 FROM messages WHERE role = 'assistant'`).length === 1);
+  await sleep(60);
+  expect(page.bubbles()).toEqual(["Hello again", "Hello to you."]);
+  expect((await openThread(left!.id)).bubbles()).toEqual(["Hello again", "Hello to you."]);
+  expect((await threadsDb.deleteThreadById(left!.id))?.id).toBe(left!.id);
+});
+
 test("the conversation is deleted before the question has its row: not sent, and nothing comes back", async () => {
   const release = await holdInserts();
   const sent = post(app(), { bot: BOT, text: Q });

@@ -201,8 +201,13 @@ export class ChatState {
    *  (`ChatTextHolder`). A message keeps the thread id as the web client sent
    *  it, so its case can differ. */
   forgetThread(id: string): void {
+    this.deletedThreads.add(id.toLowerCase());
+    this.dropThread(id);
+  }
+
+  /** Drop what is live of a thread that is still there: it takes new messages as before. */
+  dropThread(id: string): void {
     const threadId = id.toLowerCase();
-    this.deletedThreads.add(threadId);
     this.dropMessages((m) => m.threadId?.toLowerCase() === threadId);
     for (const conv of this.conversations.values()) {
       for (const threads of [conv.threadStatus ?? {}, conv.turnText ?? {}]) {
