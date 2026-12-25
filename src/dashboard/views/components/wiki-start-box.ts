@@ -16,6 +16,8 @@ export const START_BOX_ID = "wikiStartBox";
 const START_NOTE_ID = "wikiStartNote";
 const TYPING_PAUSE_MS = 140;
 const BUILDING_RETRY_MS = 500;
+/** Half a minute, as long as the server waits after a build that failed. */
+const BUILDING_TRIES = 60;
 const ASK_LIMIT_MS = 30_000;
 
 export interface StartBoxDeps {
@@ -28,7 +30,7 @@ export interface StartBoxDeps {
 }
 
 /** The one box, kept over every redraw with its text and its results. */
-let held: { el: HTMLElement; lang: string } | null = null;
+let held: { el: HTMLElement; back(): void; lang: string } | null = null;
 
 const configured = () => (window as unknown as { __WIKI_START__?: WikiStartBox | null }).__WIKI_START__ ?? null;
 
@@ -42,8 +44,9 @@ export function holdStartBox(deps: StartBoxDeps): () => void {
     if (!box || !head) return;
     const lang = railLanguage();
     // A box that is sending stays, or a second, open one could send the question again.
-    if (!held || (held.lang !== lang && !held.el.querySelector("input:disabled"))) held = { el: buildBox(box, deps, held?.el.querySelector("input")?.value ?? ""), lang };
+    if (!held || (held.lang !== lang && !held.el.querySelector("input:disabled"))) held = { ...buildBox(box, deps, held?.el.querySelector("input")?.value ?? ""), lang };
     head.after(held.el);
+    held.back();
     awayNote().replaceChildren(); // the box says it
     if (!focused?.isConnected) return;
     focused.focus({ preventScroll: true });
@@ -134,7 +137,7 @@ function tellAway(outcome: Outcome, deps: StartBoxDeps, w: StartBoxWords): void 
   );
 }
 
-function buildBox(box: WikiStartBox, deps: StartBoxDeps, typed: string): HTMLElement {
+function buildBox(box: WikiStartBox, deps: StartBoxDeps, typed: string): { el: HTMLElement; back(): void } {
   const w = startBoxWords(railLanguage());
   const el = document.createElement("section");
   el.id = START_BOX_ID;
@@ -150,6 +153,8 @@ function buildBox(box: WikiStartBox, deps: StartBoxDeps, typed: string): HTMLEle
   /** Counts what was typed: an answer to an older text is dropped. */
   let turn = 0;
   let wait: ReturnType<typeof setTimeout> | undefined;
+  /** Set when the box left the page before the search was ready: asks again once it is back. */
+  let again: (() => void) | undefined;
 
   /** The line says how the sending went: Escape leaves it. */
   let told = false;
@@ -188,7 +193,7 @@ function buildBox(box: WikiStartBox, deps: StartBoxDeps, typed: string): HTMLEle
     wait = setTimeout(() => void search(q, mine), pause);
   };
 
-  const search = async (q: string, mine: number) => {
+  const search = async (q: string, mine: number, tries = 0) => {
     let answer: StartAnswer | "refused" | "loggedOut";
     try {
       const res = await fetch("/api/wiki/start-search", {
@@ -202,10 +207,10 @@ function buildBox(box: WikiStartBox, deps: StartBoxDeps, typed: string): HTMLEle
     }
     if (mine !== turn) return;
     if (answer === "refused" || answer === "loggedOut") return clear(w[answer]);
-    if (answer.state === "building") {
+    if (answer.state === "building" && tries < BUILDING_TRIES) {
       say(w.building);
-      wait = setTimeout(() => void search(q, mine), BUILDING_RETRY_MS);
-    } else if (answer.state === "failed") clear(w.failed);
+      wait = setTimeout(() => (el.isConnected ? void search(q, mine, tries + 1) : (again = () => void search(q, mine))), BUILDING_RETRY_MS);
+    } else if (answer.state !== "ready") clear(w.failed);
     else {
       say("");
       const { pages } = answer;
@@ -275,7 +280,11 @@ function buildBox(box: WikiStartBox, deps: StartBoxDeps, typed: string): HTMLEle
     look(0);
   });
   if (typed) look();
-  return el;
+  const back = () => {
+    again?.();
+    again = undefined;
+  };
+  return { el, back };
 }
 
 const hitsNone = (box: WikiStartBox, w: ReturnType<typeof startBoxWords>) => (box.bot === null ? w.nothing : w.nothingAsk);

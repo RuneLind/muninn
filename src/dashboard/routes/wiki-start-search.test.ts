@@ -1,5 +1,5 @@
 /** `POST /api/wiki/start-search`, the box's data on the page, and `/` for role `user`, on an invented wiki. */
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -12,10 +12,12 @@ import { LIBRARY_FOLDERS, LIBRARY_PAGES } from "../../test/start-wiki.ts";
 import { testTempDir } from "../../test/temp-dir.ts";
 import { __setReadonlyWikiRootsForTest } from "../../wiki/readonly.ts";
 import { __resetWikiRegistryForTest } from "../../wiki/registry-memo.ts";
-import { __resetStartSearchForTest } from "../../wiki/start-search-service.ts";
+import * as service from "../../wiki/start-search-service.ts";
 import { __resetWikiCacheForTest } from "../../wiki/store.ts";
 import { createDashboardRoutes } from "../routes.ts";
+import { WIKI_ANSWER_BODY_LIMIT } from "./wiki-answers.ts";
 
+const { __resetStartSearchForTest } = service;
 const KEYS = ["WIKI_EXTRA", "WIKI_DIR", "WIKI_READONLY_ROOTS", "MUNINN_BOTS_DIR"] as const;
 let before: (string | undefined)[] = [];
 let base = "";
@@ -115,6 +117,49 @@ describe("the search route", () => {
     expect(await post(appAs(), body)).toMatchObject({ status: 400, body: { code: "bad_request" } });
   });
 
+  test("a body too big for a question is refused before it is read", async () => {
+    const big = { wiki: "library", q: "fee", pad: "x".repeat(WIKI_ANSWER_BODY_LIMIT) };
+    expect(await post(appAs(), big)).toMatchObject({ status: 413, body: { code: "too_large" } });
+  });
+
+  test("no line of the log has a word of the text, whatever becomes of it", async () => {
+    const lines: string[] = [];
+    await configure({
+      sinks: { all: (r: LogRecord) => void lines.push(JSON.stringify([r.category, r.message, r.properties])) },
+      loggers: [{ category: [], sinks: ["all"], lowestLevel: "trace" }],
+      reset: true,
+    });
+    const app = appAs(null, { scanner: SCANNER_FIXTURE });
+    const answers: (string | undefined)[] = [];
+    const ask = async (q: string, wiki = "library") => {
+      const { body } = await post(app, { wiki, q });
+      answers.push(body.state ?? body.code);
+    };
+    await ask("zeppelin fee");
+    await ready(app, "zeppelin fee");
+    await ask("zeppelin fee");
+    await ask(`zeppelin ${SCANNED_NUMBER}`);
+    await ask("zeppelin ".repeat(40));
+    await ask("zeppelin", "nowhere");
+    await ask("zeppelin", "harbour");
+    await setBot("ola", { ...START, folders: ["nothing"] });
+    // The old index answers until the new one, which has no page, is built.
+    for (let i = 0; i < 400 && (await post(app, { wiki: "library", q: "zeppelin fee" })).status !== 503; i++) await Bun.sleep(5);
+    await ask("zeppelin fee");
+    const broken = spyOn(service, "startSearch").mockImplementation(() => { throw new Error("broken"); });
+    const printed = spyOn(console, "error").mockImplementation((...args) => void lines.push(args.map(String).join(" ")));
+    try {
+      expect((await app.request("/api/wiki/start-search", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ wiki: "library", q: "zeppelin fee" }) })).status).toBe(500);
+    } finally {
+      broken.mockRestore();
+      printed.mockRestore();
+    }
+    expect(answers).toEqual(["building", "ready", "scanner_refused", "too_long", "no_wiki", "no_start_page", "search_unavailable"]);
+    // The log was on: it tells of the build and of the wrong folder.
+    expect([lines.some((l) => l.includes("passages")), lines.some((l) => l.includes("has no page in"))]).toEqual([true, true]);
+    expect(lines.filter((l) => l.includes("zeppelin"))).toEqual([]);
+  });
+
   test("only JSON is taken: a page of another site cannot send it without asking first", async () => {
     expect((await post(appAs(), { wiki: "library", q: "fee" }, "text/plain")).status).toBe(415);
   });
@@ -211,12 +256,18 @@ describe("the page and the way to it", () => {
 
   test("opening the first page builds the index before anybody types; opening an article does not", async () => {
     const app = appAs("user");
-    await app.request("/wiki?wiki=library&relPath=concepts%2FLate%20fee.md");
-    await Bun.sleep(50);
-    expect((await post(app, { wiki: "library", q: "fee" })).body.state).toBe("building");
-    await __resetStartSearchForTest();
-    await app.request("/wiki?wiki=library");
-    await Bun.sleep(100);
+    const warmed = spyOn(service, "startIndexFor");
+    try {
+      await app.request("/wiki?wiki=library&relPath=concepts%2FLate%20fee.md");
+      await app.request("/wiki?wiki=library");
+      for (let i = 0; i < 400 && warmed.mock.calls.length === 0; i++) await Bun.sleep(5);
+      // The article was opened first, so its call would have come first.
+      expect(warmed).toHaveBeenCalledTimes(1);
+      const [index, folders] = warmed.mock.calls[0]!;
+      for (let i = 0; i < 400 && warmed(index, folders) === null; i++) await Bun.sleep(5);
+    } finally {
+      warmed.mockRestore();
+    }
     expect((await post(app, { wiki: "library", q: "fee" })).body.state).toBe("ready");
   });
 

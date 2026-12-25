@@ -5,8 +5,8 @@
  * closed laptop gives it, and reconnects by its own backoff.
  *
  * What a unit test cannot show: that the browser's own socket, scroll position
- * and running stream end up right. `src/chat/page-catch-up-db.test.ts` has every
- * order in which a read and a live message can cross.
+ * and running stream end up right. `src/chat/page-catch-up*-db.test.ts` have the
+ * orders in which a read, a gap and a turn can cross.
  *
  * Boots its own muninn with a throwaway openai-compat bot whose model service is
  * a `node:http` server in this process. No model is called.

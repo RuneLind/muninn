@@ -79,6 +79,8 @@ export type RouteGroup = (typeof ROUTE_GROUPS)[number];
  * POST, export and confirm (`registerWikiQuizVerdictRoutes`) register with
  * this group for the same reason: they write a table, not a wiki. Its verdict
  * POST is in the user zone under `nais`; the export and confirm stay admin.
+ * The search of a wiki's first page (`registerWikiStartSearchRoute`) is here too:
+ * a read that writes nothing, but sent as a POST, and `wiki-read` is GET-only.
  *
  * Everything else STAYS, deliberately: `data`, `traces`, `memsearch`, `sse`,
  * `models`, `agents`, `indexing` and `jira` are DB- or huginn-bound and are the

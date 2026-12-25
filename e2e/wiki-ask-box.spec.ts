@@ -19,6 +19,7 @@ import postgres from "postgres";
 import { THEME_KEY } from "../src/dashboard/views/components/theme.ts";
 import { LIBRARY_FOLDERS, LIBRARY_PAGES } from "../src/test/start-wiki.ts";
 import { TEST_DATABASE_URL as TEST_DB } from "../src/test/test-db-url.ts";
+import { paintedContrast } from "./contrast.ts";
 import { e2eEnv } from "./e2e-env.ts";
 import { assertPortFree, waitForOwnServer } from "./own-server.ts";
 import { e2ePort } from "./ports.ts";
@@ -552,6 +553,16 @@ for (const theme of ["light", "dark"] as const) {
       await page.goto(`${BASE}/wiki?wiki=biblioteket`);
       await expect(box(page)).toBeVisible();
       await shot("first-page");
+      // A copy of the text in the page's own colours: a placeholder is no element to measure.
+      const hint = await field(page).evaluate((el) => {
+        const { color, opacity } = getComputedStyle(el, "::placeholder");
+        const copy = Object.assign(document.createElement("span"), { id: "hint", textContent: "x" });
+        Object.assign(copy.style, { color, opacity, backgroundColor: getComputedStyle(el).backgroundColor });
+        el.after(copy);
+        return `${color}, opacity ${opacity}`;
+      });
+      expect(await paintedContrast(page.locator("#hint"), { withOpacity: true }), hint).toBeGreaterThanOrEqual(4.5);
+      await page.locator("#hint").evaluate((el) => el.remove());
       expect(await over()).toBeLessThanOrEqual(0);
       await field(page).fill("book fee late loan");
       await expect(box(page).locator(".wiki-ask-hit").first()).toBeVisible();

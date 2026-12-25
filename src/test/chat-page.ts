@@ -276,7 +276,14 @@ export async function startTurn(kind: "chat" | "wiki", threadId: string, questio
     const m = modelTurns[n]!;
     const started = chatState.getConversation(conv)!.messages.findLast((x) => x.sender === "user" && x.threadId === threadId)!;
     return {
-      delta: async (t) => { m.say(t); await sleep(30); },
+      delta: async (t) => {
+        // What the server holds of the turn's text is on its way to the page in the same step.
+        const text = () => chatState.getConversation(conv)!.turnText?.[threadId]?.[started.id] ?? "";
+        const before = text();
+        m.say(t);
+        await until("the text is told", () => text() !== before);
+        await sleep(0);
+      },
       end: async (answer) => {
         const before = await stored(threadId, "assistant");
         m.say(answer);
@@ -293,7 +300,7 @@ export async function startTurn(kind: "chat" | "wiki", threadId: string, questio
   }, { staleRunningMs: 60_000 });
   mirror.userMessage({ id: started.userMessageId!, text: question, createdAt: Date.now() });
   return {
-    delta: async (t) => { mirror.delta(t); await sleep(30); },
+    delta: async (t) => { mirror.delta(t); await sleep(0); },
     end: async (answer) => {
       await finishDiscussTurn(started.id, { endState: "done", answer });
       const id = await storeDiscussAssistantMessage(started.id, answer);

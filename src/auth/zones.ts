@@ -309,8 +309,8 @@ export function decideZone(input: ZoneDecisionInput): ZoneDecision {
   );
 
   if (input.role == null) {
-    // Auth off. No middleware is mounted at all, so this is unreachable in
-    // production; answered rather than thrown so a unit test can state it.
+    // Auth off. No middleware is mounted, so no request is judged here; a caller
+    // that asks what a viewer may open (`startBoxFor`) gets the true answer.
     return { allowed: true, zone: "admin", reason: "auth off" };
   }
 

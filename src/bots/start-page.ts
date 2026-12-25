@@ -67,6 +67,6 @@ export function parseStartPage(raw: unknown): { startPage?: StartPageConfig; pro
     if (value === REFUSED) problems.push(`"startPage.${name}" must ${field.must}`);
     else out[name] = value;
   }
-  const unknown = Object.keys(block).filter((k) => !(k in FIELDS));
+  const unknown = Object.keys(block).filter((k) => !Object.hasOwn(FIELDS, k));
   return problems.length ? { problems, unknown } : { startPage: out as unknown as StartPageConfig, problems, unknown };
 }

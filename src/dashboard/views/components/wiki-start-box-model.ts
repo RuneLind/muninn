@@ -19,9 +19,9 @@ const NO = {
   search: "Søk",
   examples: "Prøv:",
   found: "Her står det noe om dette",
-  // Also shown when every word is too common, or when a page has only some of them.
-  nothing: "Fant ingen side som passer. Skriv flere ord.",
-  nothingAsk: "Fant ingen side som passer. Skriv flere ord, eller spør boten.",
+  // Also shown when every word is too common, when a page has only some of them, and under a long question.
+  nothing: "Fant ingen side som passer. Prøv andre ord.",
+  nothingAsk: "Fant ingen side som passer. Prøv andre ord, eller spør boten.",
   count: (n: number, first: string) => (n === 1 ? `1 side funnet: ${first}` : `${n} sider funnet. Den første er ${first}`),
   building: "Søket gjøres klart. Treffene kommer om et øyeblikk.",
   number: "Ikke sendt: tallet kan være et fødselsnummer. Ta det bort, eller skriv dato slik: 1. desember.",
@@ -46,8 +46,8 @@ const EN: StartBoxWords = {
   search: "Search",
   examples: "Try:",
   found: "These pages say something about it",
-  nothing: "No page fits. Write more words.",
-  nothingAsk: "No page fits. Write more words, or ask the bot.",
+  nothing: "No page fits. Try other words.",
+  nothingAsk: "No page fits. Try other words, or ask the bot.",
   count: (n, first) => (n === 1 ? `1 page found: ${first}` : `${n} pages found. The first is ${first}`),
   building: "The search is getting ready. The pages will show in a moment.",
   number: "Not sent: this could be an identity number. Take it out, or write the date as 1 December.",
@@ -152,6 +152,7 @@ export function startBoxStyles(): string {
     .wiki-start .wiki-ask-box h2 { margin: 0 0 10px; font-size: 18px; }
     .wiki-ask-row { display: flex; gap: 8px; }
     .wiki-ask-row input { flex: 1; min-width: 0; font: inherit; font-size: 16px; padding: 10px 13px; border-radius: 9px; border: 1.5px solid var(--accent); background: var(--bg-panel); color: var(--text-primary); }
+    .wiki-ask-row input::placeholder { color: var(--text-muted); opacity: 1; }
     .wiki-ask-row button { font: inherit; font-size: 14px; font-weight: 600; padding: 10px 18px; border: 0; border-radius: 9px; background: var(--accent); color: var(--on-accent, #fff); cursor: pointer; }
     .wiki-ask-row :disabled { opacity: 0.6; cursor: default; }
     .wiki-ask-box :is(input, button, a):focus-visible { outline: 2px solid var(--accent-light); outline-offset: 2px; }
