@@ -23,7 +23,7 @@ test("a timed-out connect closes the child it spawned", async () => {
 
   await expect(
     connectToServer(`caller-test-${crypto.randomUUID()}`, "mute", config, dir, { connectTimeoutMs: 500 }),
-  ).rejects.toThrow(/MCP connect timed out/);
+  ).rejects.toMatchObject({ message: "MCP connect timed out after 500ms", code: "timed_out" });
 
   const pid = Number(readFileSync(pidFile, "utf8").trim());
   expect(pid).toBeGreaterThan(0);
@@ -254,6 +254,19 @@ test("on nais, what a server says when it has forgotten the session is not logge
     const log = await loggedOn("nais", () => callTool(bot, "t", "ping", {}));
     expect(log).toContain("MCP session on t is gone (StreamableHTTPError 404)");
     expect(log).not.toContain("Nordmann");
+  } finally {
+    await disconnectServer(bot, "t");
+    await srv.server.stop(true);
+  }
+}, 15_000);
+
+test("a server's own -32001 answer is not called a timeout", async () => {
+  // The call is the client's third request, after `initialize` and `tools/list`.
+  const srv = await httpMcpServer({ unknownStatus: 404, failToolCalls: { status: 200, body: { ...sessionNotFound, id: 2 }, times: 1 } });
+  const bot = `caller-test-${crypto.randomUUID()}`;
+  try {
+    await connectToServer(bot, "t", { type: "http", url: srv.url });
+    await expect(callTool(bot, "t", "ping", {})).rejects.toMatchObject({ name: "McpError", code: -32001 });
   } finally {
     await disconnectServer(bot, "t");
     await srv.server.stop(true);

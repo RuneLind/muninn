@@ -99,9 +99,9 @@ test.each([
 });
 
 const reported = { type: "result", is_error: true, api_error_status: 400, result: `API Error: 400 {"error":{"message":"prompt is too long: Forklar"}}` };
-test.each<["nais" | "default", string, object[], string, string]>([
-  ["nais", "a reported error", [{ type: "assistant", error: "invalid_request", message: { content: [] } }, reported], "exit 1", "claude-cli call failed: 400 invalid_request"],
-  ["nais", "what it wrote before it died", [], "echo 'prompt is too long: Forklar' >&2; exit 1", "claude-cli call failed: no status"],
+test.each<["nais" | "default", string, object[], string, string | RegExp]>([
+  ["nais", "a reported error", [{ type: "assistant", error: "invalid_request", message: { content: [] } }, reported], "exit 1", /^claude-cli call failed: ModelCallError 400 invalid_request src\/ai\/stream-parser\.ts:\d+$/],
+  ["nais", "what it wrote before it died", [], "echo 'prompt is too long: Forklar' >&2; exit 1", /^claude-cli call failed: Error src\/ai\/executor\.ts:\d+$/],
   ["default", "a reported error", [reported], "exit 1", `Claude error: ${reported.result}`],
 ])("on %s, %s is logged without the prompt on nais and as it came elsewhere, and its kind is kept", async (profile, _, lines, after, error) => {
   let r!: Awaited<ReturnType<typeof cliTurn>>;
@@ -109,7 +109,22 @@ test.each<["nais" | "default", string, object[], string, string]>([
   expect(log).toContain("Request failed after");
   expect(log.includes("Forklar")).toBe(profile === "default");
   expect(r.stored).toEqual([{ source: "failure:too_long", content: FAILURE_SENTENCES.too_long.nb }]);
-  expect(activityLog.getRecent(1)[0]!.text).toBe(error);
+  expect(activityLog.getRecent(1)[0]!.text).toMatch(error);
+});
+
+test("a bug in the connector: on nais the log and the trace say its class and place, and the line leads to the trace", async () => {
+  let r!: Awaited<ReturnType<typeof cliTurn>>;
+  const log = await loggedOn("nais", async () => void (r = await cliTurn([{ said: "Forklar", modelUsage: { a: null, b: null } }], "exit 0", 10_000)));
+  const [, traceId, said] = log.match(/kind: other, trace: ([\w-]+)\)\n  Error: (.*)\n/) ?? [];
+  expect(said).toMatch(/^claude-cli call failed: TypeError src\/ai\/result-parser\.ts:\d+$/);
+  expect(log).not.toMatch(/Forklar|undefined is not/);
+  let error: string | undefined;
+  for (let i = 0; i < 100 && !error; i++) {
+    await Bun.sleep(20);
+    error = (await getDb()`SELECT attributes->>'error' AS error FROM traces WHERE trace_id = ${traceId!} AND parent_id IS NULL`)[0]?.error;
+  }
+  expect(error).toBe(said!);
+  expect(r.stored).toEqual([{ source: "failure:other", content: FAILURE_SENTENCES.other.nb }]);
 });
 
 test("a turn that hits the usage limit keeps the text, and the sentence has the reset time", async () => {

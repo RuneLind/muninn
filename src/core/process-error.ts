@@ -65,11 +65,12 @@ export async function handleProcessError(params: ProcessErrorParams): Promise<vo
 
   // The error is a property, never part of the template: the braces of a JSON
   // error body would be read as placeholders.
-  log.error("Request failed after {elapsed}ms (last completed phase: {lastPhase}, kind: {kind})\n  Error: {error}\n  Phases: {phases}", {
+  log.error("Request failed after {elapsed}ms (last completed phase: {lastPhase}, kind: {kind}, trace: {traceId})\n  Error: {error}\n  Phases: {phases}", {
     ...logProps,
     elapsed,
     lastPhase,
     kind,
+    traceId: tracer.traceId,
     error: loggedError(error),
     phases: Object.entries(s).map(([k, v]) => `${k}=${Math.round(v ?? 0)}ms`).join(", "),
   });

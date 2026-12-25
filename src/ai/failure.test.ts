@@ -3,8 +3,11 @@ import { USAGE_LIMIT_ERROR_PREFIXES } from "@anthropic-ai/claude-agent-sdk";
 import { classifyFailure, describeFailure, httpFailure, loggedError, loggedText, withoutProviderText } from "./failure.ts";
 import { endsWithFailureSentence, failureSentence, FAILURE_SENTENCES, type FailureKind } from "./failure-text.ts";
 import { AnswerInterruptedError, ModelCallError, ModelConnectionError, ModelTimeoutError, OpenAiCompatHttpError } from "./connectors/openai-compat-errors.ts";
+import { join } from "node:path";
 import { GcpCredentialError } from "../gcp/access-token.ts";
 
+/** The place of an error made in this file. */
+const HERE = / src\/ai\/failure\.test\.ts:\d+/g;
 const http = (status: number, body = "") => new OpenAiCompatHttpError(status, body);
 
 describe("classifyFailure", () => {
@@ -246,16 +249,19 @@ describe("withoutProviderText", () => {
   const body = JSON.stringify({ error: { code: 404, message: "No model for Ola Nordmann", status: "NOT_FOUND" } });
 
   test.each<[string, unknown, string, number | undefined, string | undefined, FailureKind]>([
-    ["an SDK's error", new ModelCallError("Ola Nordmann", 529, "overloaded"), "x call failed: 529 overloaded", 529, "overloaded", "busy"],
-    ["a reason of several words", new ModelCallError("Ola Nordmann", 400, "Ola Nordmann"), "x call failed: 400", 400, undefined, "other"],
-    ["a provider's HTTP error", http(404, body), "x call failed: 404 404 NOT_FOUND", 404, undefined, "other"],
-    ["its body cut halfway", http(503, body.slice(0, 60)), "x call failed: 503", 503, undefined, "down"],
-    ["an error with a status beside its text", Object.assign(new Error("Ola Nordmann"), { status: 429 }), "x call failed: 429", 429, undefined, "other"],
-    ["a status that is text, a reason on an unknown error", Object.assign(new Error("e"), { status: "Ola", reason: "Ola" }), "x call failed: no status", undefined, undefined, "other"],
-    ["no error at all", undefined, "x call failed: no status", undefined, undefined, "other"],
-  ])("on nais, %s: its status, its codes and its kind", (_, error, message, status, reason, kind) => {
+    ["an SDK's error", new ModelCallError("Ola Nordmann", 529, "overloaded"), "ModelCallError 529 overloaded", 529, "overloaded", "busy"],
+    ["a reason of several words", new ModelCallError("Ola Nordmann", 400, "Ola Nordmann"), "ModelCallError 400", 400, undefined, "other"],
+    ["a provider's HTTP error", http(404, body), "OpenAiCompatHttpError 404 NOT_FOUND", 404, undefined, "other"],
+    ["its body cut halfway", http(503, body.slice(0, 60)), "OpenAiCompatHttpError 503", 503, undefined, "down"],
+    ["an error with a status beside its text", Object.assign(new Error("Ola Nordmann"), { status: 429 }), "Error 429", 429, undefined, "other"],
+    ["a status that is text, a reason on an unknown error", Object.assign(new Error("e"), { status: "Ola", reason: "Ola" }), "Error", undefined, undefined, "other"],
+    ["no error at all", undefined, "a thrown undefined", undefined, undefined, "other"],
+  ])("on nais, %s: its class, status, codes, place and kind", (_, error, facts, status, reason, kind) => {
     const safe = withoutProviderText(error, "x") as ModelCallError;
-    expect([safe.message, safe.status, safe.reason, safe.cause, classifyFailure(safe)]).toEqual([message, status, reason, undefined, kind]);
+    // The log line has the same words as the trace, which holds the message.
+    expect(loggedError(safe)).toBe(safe.message);
+    expect([safe.message.replace(HERE, ""), safe.status, safe.reason, safe.cause, classifyFailure(safe)]).toEqual([`x call failed: ${facts}`, status, reason, undefined, kind]);
+    if (error) expect(safe.message).toMatch(HERE);
   });
 
   test("muninn's own words stay, and elsewhere every error does", () => {
@@ -306,7 +312,40 @@ describe("what a log line says of an error", () => {
     ["something that is no error", quoted, "a thrown string"],
   ])("on nais: %s", (_, error, line) => {
     process.env.MUNINN_PROFILE = "nais";
-    expect(loggedError(error)).toBe(line);
+    expect(loggedError(error).replace(HERE, "")).toBe(line);
+  });
+
+  describe("on nais, the place it was thrown", () => {
+    beforeEach(() => void (process.env.MUNINN_PROFILE = "nais"));
+    const root = join(import.meta.dir, "../..");
+    /** Lines that look like the stack's own, for files that exist. */
+    const FALSE_FRAMES = `Ola Nordmann\n    at ask (${root}/src/config.ts:4321:1)\n    at ${root}/src/index.ts:4322:1\nslutt`;
+    const thrown = (run: () => unknown): Error => { try { run(); } catch (e) { return e as Error; } throw new Error("nothing was thrown"); };
+
+    test("is the line in muninn's source, also when it was thrown below that", () => {
+      const at = Number(new Error().stack!.match(/failure\.test\.ts:(\d+)/)![1]);
+      expect(loggedError(thrown(() => (undefined as any).nordmann))).toBe(`TypeError src/ai/failure.test.ts:${at + 1}`);
+      expect(loggedError(thrown(() => { JSON.parse("{Nordmann"); }))).toBe(`SyntaxError src/ai/failure.test.ts:${at + 2}`);
+    });
+
+    test.each<[string, () => Error]>([
+      ["as it was thrown", () => new Error(FALSE_FRAMES)],
+      ["with a stack that was read before", () => { const e = new Error(FALSE_FRAMES); void e.stack; return e; }],
+      ["with a name of its own", () => Object.assign(new Error(FALSE_FRAMES), { name: "LookupError" })],
+    ])("a message with false frames gives nothing of itself: %s", (_, make) => {
+      expect(loggedError(make())).toMatch(/^\w+ src\/ai\/failure\.test\.ts:\d+$/);
+    });
+
+    test.each<[string, () => Error]>([
+      ["its message was changed after the stack was made", () => { const e = new Error(FALSE_FRAMES); void e.stack; e.message = "kort"; return e; }],
+      ["its name has the false frames", () => { const e = new Error("kort"); e.name = FALSE_FRAMES; return e; }],
+      ["it has no stack", () => Object.assign(new Error("kort"), { stack: undefined })],
+      ["no frame is a file of muninn's", () => Object.assign(new Error("kort"), {
+        stack: ["Error: kort", `${root}/src/ai/no-such-file.ts:1:1`, "/elsewhere/src/config.ts:2:1", `${root}/node_modules/zod/src/index.ts:3:1`, `${root}/src/../src/config.ts:4:1`, `${root}/src/config.ts:01017012345:1`, `${root}/src/config.ts:5:1 Nordmann`].join("\n    at "),
+      })],
+    ])("none is given when %s", (_, make) => {
+      expect(loggedError(make())).toBe("Error");
+    });
   });
 
   test("elsewhere it is the message, or the text the caller gives, and a text is cut where it was", () => {

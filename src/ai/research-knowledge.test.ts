@@ -46,15 +46,11 @@ mock.module("../scheduler/executor.ts", () => ({
   trackUsage: () => {},
 }));
 
+// Taken before the mock below replaces the module's exports.
+const realKnowledgeApi = { ...(await import("./knowledge-api-client.ts")) };
 mock.module("./knowledge-api-client.ts", () => ({
   fetchKnowledgeApi: mockFetch,
-  KnowledgeApiError: class KnowledgeApiError extends Error {
-    statusCode: number;
-    constructor(message: string, statusCode: number) {
-      super(message);
-      this.statusCode = statusCode;
-    }
-  },
+  KnowledgeApiError: realKnowledgeApi.KnowledgeApiError,
 }));
 
 // Spans are CAPTURED, not discarded — and `tracingEnabled` is true below for the
@@ -110,8 +106,22 @@ test("a failed lookup logs the question and the model's reply, on nais only thei
   expect(open).toContain("subQuestion=Hva med Ola Nordmann? error=no answer for Ola Nordmann");
   const log = await loggedOn("nais", lookup);
   expect(log).toContain("raw=(22 characters)");
-  expect(log).toContain("subQuestion=(21 characters) error=Error");
+  expect(log).toContain("subQuestion=(21 characters) error=Error src/ai/research-knowledge.test.ts:");
   expect(log).not.toContain("Nordmann");
+});
+
+test("on nais the line tells a knowledge search that answered 500 from one that cannot be reached", async () => {
+  const api = Bun.serve({ port: 0, fetch: () => Response.json({ detail: "no index for Ola Nordmann" }, { status: 500 }) });
+  const lookup = () => {
+    mockFetch.mockImplementationOnce(realKnowledgeApi.fetchKnowledgeApi as never);
+    return researchKnowledge({ question: "Hva med Ola Nordmann?", botName: "testbot", knowledgeApiUrl: `http://127.0.0.1:${api.port}` });
+  };
+  const answered = await loggedOn("nais", lookup);
+  await api.stop(true);
+  const unreachable = await loggedOn("nais", lookup);
+  expect(answered).toMatch(/error=KnowledgeApiError 502 500 src\/ai\/knowledge-api-client\.ts:\d+ /);
+  expect(unreachable).toMatch(/error=KnowledgeApiError 503 src\/ai\/knowledge-api-client\.ts:\d+ /);
+  expect(answered + unreachable).not.toContain("Nordmann");
 });
 
 describe("mergeHit", () => {

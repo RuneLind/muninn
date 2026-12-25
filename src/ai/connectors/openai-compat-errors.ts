@@ -45,6 +45,10 @@ export class ModelCallError extends Error {
   }
 }
 
+/** A call that failed on the shared instance, as muninn's own words: what is known of the
+ *  error without its text (`withoutProviderText`). */
+export class WithheldCallError extends ModelCallError {}
+
 /** No answer arrived: the connection was refused, reset or closed. */
 export class ModelConnectionError extends Error {
   constructor(cause: unknown) {

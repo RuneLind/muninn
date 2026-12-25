@@ -164,15 +164,31 @@ describe("a failed turn", () => {
       const { thread } = await webTurn(QUESTION, [{ status: 400, body }]);
       const error = `OpenAI-compat API error 400: ${codes}`;
       const w = await written(thread.id);
-      expect(w).toMatchObject({ log: [`OpenAiCompatHttpError ${codes || 400}`], activity: [["error", error]], trace: [error], stored: { source: "failure:other", content: FAILURE_SENTENCES.other.nb } });
+      expect(w).toMatchObject({ log: [expect.stringMatching(new RegExp(`^OpenAiCompatHttpError ${codes || 400} src/ai/connectors/openai-compat-stream\\.ts:\\d+$`))], activity: [["error", error]], trace: [error], stored: { source: "failure:other", content: FAILURE_SENTENCES.other.nb } });
       expect(w.all).not.toMatch(/Nordmann|lesund|\\u00|Cannot handle|bad request/);
     });
 
     test("a retry's log line too", async () => {
       const { thread } = await webTurn(QUESTION, [{ status: 503, body: inJson(QUESTION) }]);
       const w = await written(thread.id);
-      expect(w.log).toEqual([...Array(3).fill("OpenAI-compat API error 503: 400 INVALID_ARGUMENT"), "OpenAiCompatHttpError 503 400 INVALID_ARGUMENT"]);
+      expect(w.log).toEqual([...Array(3).fill("OpenAI-compat API error 503: 400 INVALID_ARGUMENT"), expect.stringMatching(/^OpenAiCompatHttpError 503 400 INVALID_ARGUMENT src\/ai\/connectors\/openai-compat-stream\.ts:\d+$/)]);
       expect(w.all).not.toMatch(/Nordmann|\\u00/);
+    });
+
+    test.each<[string, Partial<BotConfig>, RegExp]>([
+      ["a TypeError before the model call", { restrictedTools: [null] as never }, /^TypeError src\/ai\/tool-restrictions\.ts:\d+$/],
+      ["a bot without a baseUrl", { baseUrl: undefined }, /^Error src\/ai\/connectors\/openai-compat\.ts:\d+$/],
+    ])("%s: the line says its class and its place", async (_, over, line) => {
+      const whole = bot;
+      bot = { ...bot, ...over };
+      try {
+        const { thread } = await webTurn(QUESTION, []);
+        const w = await written(thread.id);
+        expect(w.log).toEqual([expect.stringMatching(line)]);
+        expect(logged.join("\n")).not.toMatch(/Nordmann|is not an object|requires/);
+      } finally {
+        bot = whole;
+      }
     });
 
     test("elsewhere the error is logged as it came, its first 500 characters", async () => {

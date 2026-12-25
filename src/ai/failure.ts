@@ -1,5 +1,7 @@
 /** Which kind of failure an error from a model call is. The user reads the
  *  kind's sentence (`failure-text.ts`); the error itself goes to log and trace. */
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { GcpCredentialError } from "../gcp/access-token.ts";
 import {
   AnswerInterruptedError,
@@ -7,7 +9,7 @@ import {
   ModelConnectionError,
   ModelTimeoutError,
   OpenAiCompatHttpError,
-  loggedErrorBody,
+  WithheldCallError,
   parsedErrorBody,
   shortCode,
 } from "./connectors/openai-compat-errors.ts";
@@ -124,25 +126,46 @@ export function describeFailure(error: unknown): Failure {
 
 export const classifyFailure = (error: unknown): FailureKind => describeFailure(error).kind;
 
-/** On the shared instance: the error as its status and codes, since the text a
- *  CLI, an SDK or a provider reports can quote the prompt. Its kind is read
- *  first. A timeout and a missing credential are muninn's own words. */
+/** Errors whose whole text is muninn's own, with no part of the turn in it. */
+const inOwnWords = (error: unknown): boolean =>
+  error instanceof ModelTimeoutError || error instanceof GcpCredentialError || error instanceof WithheldCallError;
+
+/** On the shared instance: the error as `loggedError` says it, for the trace too, since the
+ *  text a CLI, an SDK or a provider reports can quote the prompt. Its kind is read first. */
 export function withoutProviderText(error: unknown, connector: string): unknown {
-  if (resolveServingProfile() !== "nais" || error instanceof ModelTimeoutError || error instanceof GcpCredentialError) return error;
+  if (resolveServingProfile() !== "nais" || inOwnWords(error)) return error;
   const said = (error as { status?: unknown } | null | undefined)?.status;
   const status = typeof said === "number" ? said : undefined;
   const reason = error instanceof ModelCallError ? shortCode(error.reason) : "";
-  const codes = [shortCode(status), error instanceof OpenAiCompatHttpError ? loggedErrorBody(error.bodyHead) : reason].filter(Boolean).join(" ");
-  return new ModelCallError(`${connector} call failed: ${codes || "no status"}`, status, reason || undefined, describeFailure(error));
+  return new WithheldCallError(`${connector} call failed: ${loggedError(error)}`, status, reason || undefined, describeFailure(error));
 }
 
-/** An error's class, status and codes: what it says without a word of its text. */
+const ROOT = `${join(import.meta.dir, "../..")}/`;
+
+/** Where in muninn's source an error was thrown, as `src/ai/failure.ts:12`, or nothing. The stack
+ *  begins with the name and the message, which can hold lines that look like frames: only what
+ *  comes after them is read, and only a file that exists is named. */
+function placeOf({ stack, message }: Error): string {
+  if (typeof stack !== "string" || typeof message !== "string") return "";
+  const at = stack.indexOf(message);
+  // Not found where it belongs: the text was changed after the stack was made.
+  if (at < 0 || !/^[\w.]*(?:: )?$/.test(stack.slice(0, at))) return "";
+  for (const line of stack.slice(at + message.length).split("\n").slice(1)) {
+    const root = line.indexOf(ROOT);
+    const place = root < 0 ? undefined : line.slice(root + ROOT.length).match(/^(src\/(?:[\w-]+\/)*[\w.-]+\.ts):(\d{1,5}):\d+\)?$/);
+    if (place && existsSync(ROOT + place[1])) return `${place[1]}:${place[2]}`;
+  }
+  return "";
+}
+
+/** An error's class, status, codes and place: what it says without a word of its text. */
 function errorFacts(error: Error): string {
-  if (error instanceof ModelTimeoutError || error instanceof GcpCredentialError) return error.message; // muninn's own words
-  const { status, code, reason } = error as { status?: unknown; code?: unknown; reason?: unknown };
-  const codes = error instanceof OpenAiCompatHttpError ? error.codes.split(" ") : [];
-  const facts = [error.name === "Error" ? error.constructor.name : error.name, status, code, reason, ...codes].map(shortCode);
-  return [...new Set(facts)].filter(Boolean).join(" ") || "Error";
+  if (inOwnWords(error)) return error.message;
+  const { status, statusCode, upstreamStatus, code } = error as { status?: unknown; statusCode?: unknown; upstreamStatus?: unknown; code?: unknown };
+  const statuses = [status, statusCode, upstreamStatus].filter((s) => typeof s === "number");
+  const codes = error instanceof OpenAiCompatHttpError ? error.codes.split(" ") : error instanceof ModelCallError ? [error.reason] : [];
+  const facts = [error.name === "Error" ? error.constructor.name : error.name, ...statuses, code, ...codes].map(shortCode);
+  return [...new Set(facts), placeOf(error)].filter(Boolean).join(" ") || "Error";
 }
 
 /** What a log line says of an error: elsewhere `text`, its message. Others than the asker
