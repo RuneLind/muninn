@@ -32,6 +32,11 @@ describe("what is new", () => {
     expect(names([page("Bun", TODAY, TODAY, { relPath: "about.html/Bun.md" })])).toEqual([[TODAY, ["Bun"], []]]);
   });
 
+  test("the wiki's own index and log pages are left out in every folder, as under «Bookkeeping» in the page list", () => {
+    const own = ["index.md", "log.md", "bread/index.mdx", "bread/log.md"].map((relPath) => page(relPath, TODAY, TODAY, { relPath }));
+    expect(names([...own, page("Catalogue", TODAY, TODAY, { relPath: "catalogue.md" })])).toEqual([[TODAY, ["Catalogue"], []]]);
+  });
+
   test("a day that has not come counts as not there: the page stands on its other date", () => {
     expect(names([page("Rye", "2026-12-20", "2027-01-01"), page("Oat", "2026-12-26", "2026-12-19")])).toEqual([["2026-12-20", ["Rye"], []], ["2026-12-19", [], ["Oat"]]]);
   });
@@ -54,6 +59,8 @@ describe("what is new", () => {
     const week = [1, 2, 3, 4, 5, 6].map((d) => page(`P${d}`, `2026-12-0${d}`));
     expect(newsDays(week, TODAY).map((d) => d.day.slice(-1))).toEqual(["6", "5", "4", "3", "2"]);
     expect(names([page("A", TODAY), page("Z", TODAY, TODAY, { backlinkCount: 3 }), page("B", TODAY)])).toEqual([[TODAY, ["Z", "A", "B"], []]]);
+    // Equally many links: by title, whatever order the list has them in.
+    expect(names([page("C", TODAY), page("A", TODAY), page("B", TODAY)])).toEqual([[TODAY, ["A", "B", "C"], []]]);
   });
 
   test("three names and how many more, in the wiki's language, with the day and the year when it is another", () => {
@@ -89,6 +96,8 @@ describe("the notes", () => {
     expect(all.match(/data-relpath/g)).toHaveLength(7);
     expect(all).toContain('aria-expanded="true">Vis færre</button>');
     expect(notesHtml("Not settled", notes(5), false, "en", href)).not.toContain("<button");
+    // The button is before the pages it shows, so they are what Tab reaches next.
+    expect(all.split("<button")[0]!.match(/data-relpath/g)).toHaveLength(NOTE_PAGES);
   });
 
   test("the heading begins with a capital letter, and stands as it is when it begins with a sign or a number", () => {
@@ -100,6 +109,29 @@ describe("the notes", () => {
     expect(text(notesHtml("H", { notes: 0, pages: [] }, false, "no", href))).toBe("H Ingen merknader venter.");
     expect(text(notesHtml("H", "loading", false, "no", href))).toBe("H Henter merknadene …");
     expect(text(notesHtml("H", "failed", false, "en", href))).toBe("H The notes could not be fetched right now.");
+  });
+});
+
+/** What an answer that comes after the panel was shown stands in: the same room for every answer. */
+const room = (html: string) => /^<h2>[^<]*<\/h2><(p|details) data-side-room/.test(html);
+
+describe("an answer that comes late", () => {
+  const one: OpenNotes = { notes: 2, pages: [{ relPath: "p.md", title: "P", topics: ["Yeast", "Salt"] }] };
+  const none: OpenNotes = { notes: 0, pages: [] };
+
+  test("the notes stand in the loading line's room, folded under how many there are", () => {
+    for (const answer of [one, none, "failed", "loading"] as const) expect({ answer, room: room(notesHtml("H", answer, false, "en", href, true)) }).toEqual({ answer, room: true });
+    expect(notesHtml("H", one, false, "en", href, true)).toContain("<summary>2 notes on 1 page.</summary><ul");
+    expect(room(notesHtml("H", one, false, "en", href))).toBe(false);
+  });
+
+  test("the quiz stands in the loading line's room with its link, also when nothing waits", () => {
+    for (const answer of [{ waiting: 1, picks: 2 }, { waiting: 0, picks: 0 }, "failed", "loading"] as const) {
+      const html = quizHtml(answer, "/q", "no", true);
+      expect({ answer, room: room(html), link: html.endsWith('<p><a href="/q" data-quiz-open="overview">Åpne oversikten</a></p>') }).toEqual({ answer, room: true, link: true });
+    }
+    expect(text(quizHtml({ waiting: 0, picks: 0 }, "/q", "no", true))).toBe("Quiz Ingen svar venter på fag. Åpne oversikten");
+    expect(text(quizHtml("loading", "/q", "en"))).toBe("Quiz Fetching the numbers … Open the overview");
   });
 });
 
@@ -116,7 +148,7 @@ describe("the quiz", () => {
     expect(text(quizHtml({ waiting: 2, picks: 1 }, "/q", "no"))).toBe("Quiz 2 svar venter på at fag bekrefter dem. 1 spørsmål trenger at fag velger svaret. Åpne oversikten");
     expect(text(quizHtml({ waiting: 1, picks: 0 }, "/q", "en"))).toBe("Quiz 1 answer waits for the experts to confirm it. Open the overview");
     expect(quizHtml({ waiting: 0, picks: 3 }, "/q", "no")).not.toContain("venter");
-    expect([quizHtml({ waiting: 0, picks: 0 }, "/q", "no"), quizHtml("loading", "/q", "no")]).toEqual(["", ""]);
+    expect(quizHtml({ waiting: 0, picks: 0 }, "/q", "no")).toBe("");
     expect(text(quizHtml("failed", "/q", "no"))).toContain("Tallene kunne ikke hentes nå.");
   });
 });
