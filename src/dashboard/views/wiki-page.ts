@@ -2,7 +2,9 @@ import { SHARED_STYLES, renderNav } from "./shared-styles.ts";
 import { questionTableCss, caseDotsCss, timelineLanesCss, chartViewCss, glossaryCss, pageChainCss, ruleTreeCss, compactPartsHiddenCss, componentBlockCss, decisionViewsCss, factcheckReaderCss, questionReaderCss, statusTilesCss } from "../../format/component-styles.ts";
 import { diagramCss } from "../../format/diagram-block.ts";
 import { stepsCss } from "../../format/steps-block.ts";
+import { caseLimitCss } from "../../format/case-limit-view.ts";
 import { storyCss } from "../../format/story-view.ts";
+import { tryRuleCss } from "../../format/try-rule-view.ts";
 import { systemMapCss } from "../../format/system-map-view.ts";
 import { wikiClientScript } from "./components/wiki-client.ts";
 import { escHtml, escAttr, escJsonScript } from "./components/escape.ts";
@@ -2968,6 +2970,8 @@ function buildWikiPageCss(): string {
     ${questionTableCss(":is(.wiki-article, .wiki-wi-rendered)")}
     /* Reader-only: the <Story> view (story-view.ts, views: true). */
     ${storyCss(".wiki-article")}
+    /* Reader-only: the <TryRule> view (try-rule-view.ts, views: true). */
+    ${tryRuleCss(".wiki-article")}
     /* Reader-only: the <Diagram> view (diagram-block.ts, views: true). */
     ${diagramCss(".wiki-article")}
     /* Reader-only: the <Steps> view (steps-block.ts, views: true). */
@@ -2980,6 +2984,7 @@ function buildWikiPageCss(): string {
     ${pageChainCss(".wiki-article")}
     ${glossaryCss(".wiki-article")}
     ${caseDotsCss(".wiki-article")}
+    ${caseLimitCss(".wiki-article")}
     ${timelineLanesCss(".wiki-article")}
 
     /* Blog-type article chrome (native .mdx pages with type: blog):

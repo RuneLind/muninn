@@ -139,8 +139,13 @@ export const COMPONENT_DOCS: { readonly [K in ComponentName]: ComponentDoc<Compo
   },
   Query: { doc: "One prod query with its SQL, CSV result and answer.", teach: WIKI },
   CaseBoard: {
-    doc: 'Tracked cases from a YAML file beside the page; `view="dots"` adds one square per case, by status, above the rows on the wiki reader.',
+    doc: 'Tracked cases from a YAML file beside the page; `view="dots"` adds one square per case, by status, above the rows on the wiki reader; `view="limit"` marks each case along an axis, with a line to drag.',
     teach: WIKI,
+    attrs: {
+      number: { doc: 'With `view="limit"`: the field of each case that holds a number.' },
+      limit: { doc: 'With `view="limit"`: where the line stands at first, a number.' },
+      unit: { doc: 'With `view="limit"`: the word written after the numbers.' },
+    },
   },
   DeltaTable: {
     doc: "Run-to-run numbers with a computed delta column.",
@@ -227,6 +232,11 @@ export const COMPONENT_DOCS: { readonly [K in ComponentName]: ComponentDoc<Compo
     doc: "«Follow one case»: two pipe tables, read by the place of their columns: first the steps (name, who does it, one sentence on what happens), then the cases (name, path as `Boil → Steep → Pour`, in short). The wiki reader draws the steps in a row per «who», with a button per case that shows its path strong and numbered; every other surface prints the tables. At most 8 steps, 5 cases and 4 rows (two steps of one «who» at the same point take two), 90 characters in an «in short» and 75 in the case names together, and a word in a step's name at most 16 letters with up to five steps after each other, 13 with six, 10 with seven, 8 with eight; step names within that can still be too wide together, and are then refused as such; two cases never share a name; every step is in a path, no path uses a step twice, and all paths take shared steps in the same order. Outside the limits the reader shows the tables, and the lint says why.",
     teach: WIKI,
     attrs: { title: { doc: "The story's title, also its accessible name" } },
+  },
+  TryRule: {
+    doc: "A rule the reader can try: two pipe tables, first the rule, then examples of it. The rule has two columns, a name and its rule: a number (`$3`, `6,4 %`), one range (`0–20 kg`), which becomes the slider, or a sum over the rows above it, with × / + −, brackets, `the lower of A and B`, `the higher of A and B`, `, at least 0` and `, rounded down` (Norwegian: `det laveste av A og B`, `det høyeste av A og B`, `, minst 0`, `, rundet ned`). A sum as the second part of a choice stands in brackets, `the lower of A and (B + C)`. The answer's name is in bold. An example has a name, a value for the range and the answer, each under that row's name; it can also give another row's value, or its own value for a number in the rule (another year's rate). The rule must give every example, rounded to the decimals the example writes (with none it is exact), and an example must show every number in it but the range's two ends: moved a little, the number changes that example's answer. The wiki reader draws what decides where, with a slider and a button per example; every other surface prints the tables, and Telegram, Slack and email the title above them. At most 30 rows, 100 numbers, 12 examples, 200 characters in a row, 20 brackets or «lower of» inside each other. Numbers of one kind have one unit, a number with no unit may stand beside one with a unit (`Weight + $2`), and `0.05` is the same as `5 %`; `1,500` alone is refused, because it reads in two ways. When it cannot be drawn the reader shows the tables and why, and the lint says it too.",
+    teach: WIKI,
+    attrs: { title: { doc: "The question the rule answers, also the picture's accessible name" } },
   },
   Check: {
     doc: "The facts a `you` step names: one tag, the last thing on the step's first line, after its sentence (`1. **Add the key.** <Check env=\"KEY\" on=\"laptop\" />`). Give at least one probe attribute, each attribute once. `restart` always reads unknown for now. The wiki reader keeps an empty slot for it; every other surface prints nothing.",

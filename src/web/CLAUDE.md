@@ -36,7 +36,7 @@ t=$(mktemp); sed -n '<N>p' src/web/reference/notes.md | fold -s -w 2000 > "$t"; 
 - ⚠️ `/wiki` injects this HTML unsanitized, but the chat re-renders every bubble through `sanitizeHtml`, which flattens any tag outside `WEB_TAGS` to its text and removes every attribute it does not allowlist: a `class` not in `COMPONENT_CLASS_ALLOW`, and `data-*` and `id` apart from the few it names. Markup that falls outside those lists renders perfectly in the reader and wrong in chat, with every unit test green. The evidence is an e2e that drives the real bundle: `e2e/wiki-code-highlight.spec.ts`, `e2e/chat-card-fences.spec.ts`, `e2e/chat-fold.spec.ts`.
 - ⚠️ The text of a code block is data. `code.textContent` is what the Copy button hands over, what `wiki-mermaid.ts` reads to build a diagram and what the fact-check evidence card clones, so a tokenizer that drops a character is a data bug wearing a styling bug's clothes.
 - ⚠️ Prose from `formatWebHtml` is bare text at top level and in component bodies, as in `<div class="callout-body">\none\n\ntwo\n</div>`, so `.callout-body p` never matches that prose. It does match a list item's later paragraphs, which a component body can hold, and a component's own `<p>` labels and notices, the only other places `<p>` appears. An inline element can be a direct child of `.wiki-article`, so "the block containing X" can resolve to X itself.
-- ⚠️ The chat bundle carries this renderer into a browser, so what `web-format.ts` imports statically has to run there: `case-board.ts` reads `Bun.YAML` off `globalThis` for that reason. The decision chain, PR strip and question grid ARE in the bundle, imported statically and called only with `views: true`. Chart, rule tree, system map, story, case dots, diagram, steps and timeline lanes reach `formatWebHtml` as options `renderWikiHtml` passes on `GET /api/wiki/page`, so the bundle does not carry them. Glossary marks are a post-pass in `renderWikiHtml`, outside `formatWebHtml`.
+- ⚠️ The chat bundle carries this renderer into a browser, so what `web-format.ts` imports statically has to run there: `case-board.ts` reads `Bun.YAML` off `globalThis` for that reason. The decision chain, PR strip and question grid ARE in the bundle, imported statically and called only with `views: true`. Chart, rule tree, system map, story, rule to try, case dots and limit, diagram, steps and timeline lanes reach `formatWebHtml` as options `renderWikiHtml` passes on `GET /api/wiki/page`, so the bundle does not carry them. Glossary marks are a post-pass in `renderWikiHtml`, outside `formatWebHtml`.
 - ⚠️ In chat, `streaming-ui.ts` replaces `innerHTML` on every streaming delta and calls no enhancer until `promoteStreamingBubble`, so DOM state such as a `<details>` element's `open` is rebuilt by the next delta and by any history repaint.
 
 Rules and traps about one function stay in their section of the notes; ` [trap]` in the index below sends you there before you edit that code.
@@ -63,11 +63,13 @@ Rules and traps about one function stay in their section of the notes; ` [trap]`
 - `<RuleTree title outcomes>` — a rule drawn as a tree over the list it wraps (MDX visual components PR 4)
 - `<Glossary>` — terms marked where the page uses them (MDX visual components PR 5) [trap]
 - `<CaseBoard view="dots">` — one square per case (MDX visual components PR 5)
+- `<CaseBoard view="limit">` — a line to drag through the cases [trap]
 - Timeline lanes — the page's dates on one axis (MDX visual components PR 5) [trap]
 - `<Diagram src>` — an archify diagram (Wiki visuals v2 PR 2) [trap]
 - `<Steps src>` — a diagram stepped through (Wiki visuals v2 PR 3) [trap]
 - `<SystemMap>` — an edge table drawn as a map of systems (Wiki visuals v2 PR 4)
 - `<Story>` — «Follow one case» through a system's steps
+- `<TryRule>` — a rule with a number to drag [trap]
 - `<Check>` — the facts a `you` step names, trailing its first line (Owner step checks PR 1) [trap]
 - `<Query>` — one prod query as a card [trap]
 - `<CaseBoard>` and `<DeltaTable>` — tracked cases and run-to-run numbers [trap]

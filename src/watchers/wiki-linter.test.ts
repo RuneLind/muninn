@@ -78,6 +78,16 @@ describe("checkWikiLinter", () => {
     expect(await text("| Boil | You | It boils. |\n| Pour | You | You pour. |")).toMatch(/\b1 story problem\b/);
   });
 
+  test("one rule with several faults is told as problems, not as rules", async () => {
+    const text = async (examples: string) => {
+      __resetWikiCacheForTest();
+      await Bun.write(path.join(root, "concepts/A.md"), `---\ntype: concept\ntitle: A\nupdated: 2026-06-01\nsources: [x]\n---\n\n<TryRule>\n\n| Name | Rule |\n|---|---|\n| Days | 0–20 |\n| **Fee** | $3 × Days |\n\n| Example | Days | Fee |\n|---|---|---|\n${examples}\n\n</TryRule>\n`);
+      return (await checkWikiLinter(watcher, botConfig({ wikiDir: root }), { seed: seedSpy().seed, registry: noRegistry }))[0]!.summary;
+    };
+    expect(await text("| Two | 2 | $7 |\n| Five | 5 | $16 |")).toContain("2 problems in rules to try");
+    expect(await text("| Two | 2 | $7 |\n| Five | 5 | $15 |")).toMatch(/\b1 problem in a rule to try\b/);
+  });
+
   test("clean wiki → no alerts", async () => {
     // Two pages linking each other, valid updated:, sources: frontmatter — and a
     // `series:` on both, because a mutually-linked pair with no series IS a
