@@ -1,45 +1,20 @@
 /**
  * The check of an answer against the wiki, as the chat page shows it: a mark in
  * the slot after each claim, and a line under the answer that says how the
- * check went. States and marks: `src/answer-sources/shown.ts`.
+ * check went. What a mark opens: `source-panel-browser.ts`. States and marks:
+ * `src/answer-sources/shown.ts`.
  */
 import { SOURCE_CHECK_LIMIT_MS } from "../../../answer-sources/limits.ts";
 import { resolveServingProfile, type MuninnProfile } from "../../../config.ts";
-
-const TEXTS = {
-  nb: {
-    running: "Sjekker svaret mot wikien …",
-    done: "Sjekket mot wikien. Det som ikke har merke, er ikke sjekket.",
-    failed: "Fikk ikke sjekket svaret mot wikien.",
-    other_source: "Ikke sjekket mot wikien: svaret bruker også andre kilder.",
-    no_wiki_text: "Ikke sjekket mot wikien: fant ingen wikitekst å sjekke mot.",
-    none: "Ikke sjekket mot wikien.",
-    source: "kilde",
-    half: "sier bare en del av dette",
-    red: "passer ikke med siden",
-    noSource: "ingen kilde",
-  },
-  en: {
-    running: "Checking the answer against the wiki …",
-    done: "Checked against the wiki. What has no mark is not checked.",
-    failed: "Could not check the answer against the wiki.",
-    other_source: "Not checked against the wiki: the answer also uses other sources.",
-    no_wiki_text: "Not checked against the wiki: found no wiki text to check against.",
-    none: "Not checked against the wiki.",
-    source: "source",
-    half: "says only a part of this",
-    red: "does not match the page",
-    noSource: "no source",
-  },
-};
+import { sourceSignStyles } from "./source-panel-styles.ts";
+import { PANEL_TEXTS, panelLanguage, type PanelTexts } from "./source-panel-texts.ts";
 
 /** Bokmål on the shared (`nais`) instance, English elsewhere, as `failureSentence`. */
-export function sourceCheckTexts(profile: MuninnProfile = resolveServingProfile()): (typeof TEXTS)["nb"] {
-  return profile === "nais" ? TEXTS.nb : TEXTS.en;
-}
+export const sourceCheckTexts = (profile: MuninnProfile = resolveServingProfile()): PanelTexts["check"] => PANEL_TEXTS[panelLanguage(profile)].check;
 
 /** Goes before the page's own script, which is made once for every profile. */
-export const sourceCheckTextScript = (): string => `var SOURCE_CHECK_TEXT = ${JSON.stringify(sourceCheckTexts())};`;
+export const sourceCheckTextScript = (): string => 
+  `var SOURCE_CHECK_TEXT = ${JSON.stringify(sourceCheckTexts())}; var SOURCE_LANGUAGE = ${JSON.stringify(panelLanguage(resolveServingProfile()))};`;
 
 /** The page gives up this long after the check has to: its result is stored and sent first. */
 const RESULT_ON_ITS_WAY_MS = 5_000;
@@ -78,7 +53,7 @@ export function sourceChecksScript(): string {
       if (sentSeq === undefined && check.state === 'running' && known.state === 'running') return drawSourceCheck(id);
     }
     if (known) clearTimeout(known.timer);
-    var now = { state: check.state, reason: check.reason, marks: check.marks, at: ++liveSeq };
+    var now = { state: check.state, reason: check.reason, marks: check.marks, claims: check.claims, at: ++liveSeq };
     if (check.state === 'running') {
       // «failed» on the word of a read, and for good; a result that comes later is still drawn.
       var left = ${SOURCE_CHECK_LIMIT_MS + RESULT_ON_ITS_WAY_MS} - (check.elapsedMs || 0);
@@ -92,32 +67,12 @@ export function sourceChecksScript(): string {
         // Whatever becomes of that read: who tells of the check stops this clock.
         now.timer = setTimeout(function() {
           now.untold = true;
-          keepPlace(function() { drawSourceCheck(id); }, true);
+          keepPlace(function() { drawSourceCheck(id); }, 'still');
         }, ${LAST_WORD_MS});
       }, left);
     }
     sourceChecks.set(id, now);
     drawSourceCheck(id);
-  }
-
-  function sourceMarkLabel(m) {
-    var t = SOURCE_CHECK_TEXT;
-    if (m.mark === 'full') return t.source + ' ' + m.no;
-    if (m.mark === 'half') return t.source + ' ' + m.no + ', ' + t.half;
-    return m.mark === 'red' ? t.red : m.mark === 'none' ? t.noSource : '';
-  }
-
-  // The sign is drawn by the stylesheet from data-sign: as text it would come
-  // along when the answer is copied.
-  function drawSourceMark(slot, m) {
-    var label = m ? sourceMarkLabel(m) : '';
-    slot.className = 'src-slot' + (label ? ' src-' + m.mark : '');
-    ['role', 'aria-label', 'title', 'data-sign'].forEach(function(name) { slot.removeAttribute(name); });
-    if (!label) return;
-    slot.setAttribute('role', 'img');
-    slot.setAttribute('aria-label', label);
-    slot.title = label;
-    slot.dataset.sign = m.no || (m.mark === 'red' ? '!' : '?');
   }
 
   // Also on an answer that is on the screen only until a thread read lands (data-stale).
@@ -134,11 +89,18 @@ export function sourceChecksScript(): string {
     var marks = state === 'done' ? check.marks || [] : [];
     // Marks for other claims than the answer has would stand at the wrong ones.
     if (state === 'done' && marks.length !== slots.length) { state = 'none'; marks = []; }
-    slots.forEach(function(slot, i) { drawSourceMark(slot, marks[i]); });
+    // The sign is drawn by the stylesheet from data-sign: as text it would come
+    // along when the answer is copied.
+    slots.forEach(function(slot, i) { sourcePanel.drawMark(slot, id, i, marks[i], (check.claims || [])[i]); });
 
     var t = SOURCE_CHECK_TEXT;
     var note = node.querySelector('.msg-source-note');
-    if (check.untold) { if (note) note.remove(); return; }
+    if (check.untold) {
+      if (note) note.remove();
+      check.shown = undefined;
+      sourcePanel.renew();
+      return renderInspectorTabs();
+    }
     if (!note) {
       note = document.createElement('div');
       note.className = 'msg-source-note';
@@ -148,14 +110,16 @@ export function sourceChecksScript(): string {
       Object.values(t).forEach(function(text) {
         note.appendChild(document.createElement('span')).dataset.room = text;
       });
+      note.appendChild(sourcePanel.lineRoom(t.done));
       node.insertBefore(note, node.querySelector('.msg-body').nextSibling);
     }
     // Only a check that ran under the reader's eyes is read out when it ends.
     if (state === 'running') note.setAttribute('role', 'status');
     note.dataset.state = state;
-    var text = state === 'left-out' ? (t[check.reason] || t.none) : t[state];
-    // Written again, the same text could be read out again.
-    if (note.firstChild.textContent !== text) note.firstChild.textContent = text;
+    sourcePanel.drawLine(note.firstChild, id, marks, state, check.reason);
+    check.shown = state;
+    sourcePanel.renew();
+    renderInspectorTabs();
   }
 `;
 }
@@ -182,16 +146,9 @@ export function sourceCheckStyles(): string {
       display: flex; align-items: center; justify-content: center;
       width: 20px; height: 18px; border: 1px solid transparent; border-radius: 9px;
     }
-    .src-slot.src-full::after { background: var(--accent-hover, var(--accent)); border-color: var(--accent-hover, var(--accent)); color: var(--on-accent, #fff); }
-    .src-slot.src-half::after {
-      background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 34%, var(--bg-panel)) 50%, var(--bg-panel) 50%);
-      border: 1.5px solid var(--accent-light); color: var(--accent-light); font-weight: 700;
-    }
-    .src-slot.src-red::after { background: var(--status-error); border-color: var(--status-error); color: var(--bg-page); font-weight: 800; }
-    .src-slot.src-none::after { border: 1px dashed var(--text-muted); color: var(--text-muted); }
-    .msg-source-note { display: grid; margin-top: 8px; font-size: 12px; line-height: 1.4; color: var(--text-muted); }
+${sourceSignStyles()}    .msg-source-note { display: grid; margin-top: 8px; font-size: 12px; line-height: 1.4; color: var(--text-muted); }
     .msg-source-note > * { grid-area: 1 / 1; }
-    .msg-source-note > [data-room] { visibility: hidden; }
-    .msg-source-note > [data-room]::before { content: attr(data-room); }
+    .msg-source-note > :is([data-room], .src-room) { visibility: hidden; }
+    .msg-source-note [data-room]::before { content: attr(data-room); }
 `;
 }

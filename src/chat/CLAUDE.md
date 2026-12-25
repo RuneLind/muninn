@@ -63,6 +63,10 @@ A bot's answer becomes HTML in ONE function, `formatAnswerHtml()` (`src/web/answ
 
 For a bot with `answerSources` (`src/bots/CLAUDE.md`) an answer in a `web` conversation is checked against the wiki after it is shown, and its claims get numbers. A new `processMessage` call for a web conversation hands over `chatState.sourceCheckHook(…)`, or its answer is never checked. How the marks come to the page and what each line under an answer means: `reference/notes.md`.
 
+### The source panel
+
+A press on a number shows the page's own sentence, and from there the page itself in a frame beside the answer: `/wiki?…&panel=1`, in which a page is only read (`views/components/source-panel-*.ts`, `source-place.ts`, and `wiki-panel-mode.ts` in the dashboard). Everything from a page or a model is set as text: no `innerHTML` in these files. A new thing that a card says goes into the keys that `renew()` compares. Who sees what, what Escape and Tab do, and when a sentence is marked: `reference/notes.md`.
+
 ## ConversationType
 
 Five types: `telegram_dm`, `slack_dm`, `slack_channel`, `slack_assistant`, `web`. Mapped to DB platform strings via `conversationTypeToPlatform()`.
@@ -84,6 +88,7 @@ Five types: `telegram_dm`, `slack_dm`, `slack_channel`, `slack_assistant`, `web`
 | `source-check-turns-db.test.ts` | Integration | As above: turns that no person asked for, and a bot without the setting |
 | `source-check-queue-db.test.ts` | Integration | As above: a full queue, deleted answers, a database that fails, a shutdown |
 | `source-check-end-db.test.ts`, `source-check-end-elsewhere-db.test.ts` | Integration | How the line of a running check ends when nobody told the page (`src/test/unheard-check.ts`) |
+| `views/components/source-place.test.ts`, `source-panel-model.test.ts` | Unit | The search for a sentence in the reader's HTML; which cards an answer gets. `e2e/chat-source-panel.spec.ts` presses every number in a browser |
 | `answer-text-parity-db.test.ts` | Integration | Twenty invented answers through the places that make an answer's HTML, on a wiki page's thread too |
 | `integration.test.ts` | Integration | Full round-trip with real Claude (slow, requires API key) |
 
@@ -193,3 +198,4 @@ A wiki page's Discuss thread (`threads.kind = 'wiki'`) shows in /chat under its 
 The headings of `reference/notes.md`. `[trap]` marks a section that records a failure or hazard; an unmarked section can still hold a rule, so search before you edit.
 
 - The numbers behind an answer's claims [trap]
+- The source panel [trap]

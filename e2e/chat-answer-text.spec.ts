@@ -163,8 +163,7 @@ async function headingGaps(page: Page, box: string): Promise<Gap[]> {
 }
 
 test("in the chat a heading is nearer its own text than the text above, also when the text has 390 px", async ({ page }) => {
-  // The chat has no layout for a phone: its two side columns take 600 px, and a window of 390 px leaves the text none.
-  for (const [width, room] of [[1440, 840], [990, 390]] as const) {
+  for (const [width, room] of [[1440, 840], [390, 390]] as const) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto(`${BASE}/chat?bot=${BOT}&user=${USER}&thread=${threadId}`);
     await expect(page.locator(".msg-bot")).toHaveCount(ANSWERS.length);

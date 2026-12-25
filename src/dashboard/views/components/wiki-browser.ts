@@ -415,6 +415,7 @@ import { initExplained } from "./wiki-explained.ts";
 import { SEL_MAX_CHARS, SEL_MIN_CHARS, hideSelectionMenu, initSelectionMenu, inlineCardLive, placeInlineCard, selectionMenuMentionsOn, selectionMenuOpen, setSelectionMenuPage, showSelectionBarForExplainer } from "./wiki-selection-menu.ts";
 import { initKeyTrace } from "./wiki-key-trace.ts";
 import { beginPageEntry, enterView, setViewTeardown, shownView, viewIsLive, viewToken, type PaneViewKind } from "./wiki-pane-view.ts";
+import { WIKI_LOAD_ERROR_ATTR, WIKI_PAGE_HASH_ATTR, wikiPanelFlag } from "./wiki-panel-mode.ts";
 
 /** The URL parameter that opens a page in a lens (`?lens=overview`). */
 const LENS_PARAM = "lens";
@@ -600,9 +601,9 @@ let graphCardId: string | null = null;
 /** The article's scroll position when graph mode came on, restored when it goes. */
 let readingScrollTop = 0;
 
-/** Does this wiki name a tracker? Graph mode exists only there. */
+/** Does this wiki name a tracker? Graph mode exists only there, and never in the chat's source panel. */
 function hasTracker(): boolean {
-  return Object.keys(trackerLabels).length > 0;
+  return !wikiPanelFlag() && Object.keys(trackerLabels).length > 0;
 }
 function displayState(): DisplayState {
   return graphMode && hasTracker() ? { graph: true, issue: graphIssue } : { graph: false, issue: "" };
@@ -1587,8 +1588,12 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
   // A later view drops this response, failure too (R2B4). The shown view stays
   // on screen until it paints, but only an Ask answer keeps acting (`viewIsShown`).
   const entry = beginPageEntry(target);
+  let status = 0;
   fetch(url)
-    .then((r) => r.json())
+    .then((r) => {
+      status = r.status;
+      return r.json();
+    })
     .then((data: WikiPageDetail) => {
       if (entry.superseded()) return;
       // Asked for before the page list, so only the answer tells that this page is an explainer.
@@ -1607,7 +1612,7 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
         // spends it, so a later page never opens in a lens its URL did not name.
         consumeUrlLens();
         document.getElementById("articleWrap")!.innerHTML =
-          `<div class="wiki-empty-state">${esc(data.error)}</div>`;
+          `<div class="wiki-empty-state" ${WIKI_LOAD_ERROR_ATTR}="${status === 404 ? "gone" : "failed"}">${esc(data.error)}</div>`;
         dropLensSwitch();
         setDiscussHandoffEnabled(false); // and «Ask Claude Code», which would ask about it
         // Its stale report goes with it: the tab says the page did not load (A12).
@@ -1650,7 +1655,7 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
       document.getElementById("articleWrap")!.innerHTML =
         accentBlock +
         headHtml() +
-        `<div class="${articleClass}">${data.html}</div>`;
+        `<div class="${articleClass}"${currentPageHash ? ` ${WIKI_PAGE_HASH_ATTR}="${esc(currentPageHash)}"` : ""}>${data.html}</div>`;
       redrawHead = drawnAgain(articleHead(), (fresh) => fresh.firstElementChild!, headHtml);
       document.getElementById("articleWrap")!.scrollTop = 0;
       // The provenance join runs behind the placeholder, never in front of the
@@ -1797,7 +1802,7 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
       removeGraph();
       consumeUrlLens();
       document.getElementById("articleWrap")!.innerHTML =
-        `<div class="wiki-empty-state">Failed to load page: ${esc(err.message)}</div>`;
+        `<div class="wiki-empty-state" ${WIKI_LOAD_ERROR_ATTR}="failed">Failed to load page: ${esc(err.message)}</div>`;
       dropLensSwitch();
       setDiscussHandoffEnabled(false);
       staleForFailedPage();
@@ -2459,7 +2464,7 @@ function paintBootError(html: string): void {
   // The first page's panel stands before the list: a page or the quiz opened from it stays.
   if (!hasStartSide() || ((shownView() ?? "start") === "start" && currentViewState() === "start")) {
     if (document.getElementById(START_SIDE_ID)) paintStartWithoutPages();
-    else document.getElementById("articleWrap")!.innerHTML = `<div class="wiki-empty-state">${html}</div>`;
+    else document.getElementById("articleWrap")!.innerHTML = `<div class="wiki-empty-state" ${WIKI_LOAD_ERROR_ATTR}="failed">${html}</div>`;
   }
   refreshFind();
 }
@@ -3415,8 +3420,9 @@ export function boot(): { dispose(): void } {
     live: inlineCardLive,
   });
   // A selection's bar and right-click menu (Discuss v2 PR 5): its own
-  // listeners, registered here where the Explain pill's were.
-  initSelectionMenu({
+  // listeners, registered here where the Explain pill's were. Not in the chat's
+  // source panel, which hides it: Enter and the arrows would still be its keys.
+  if (!wikiPanelFlag()) initSelectionMenu({
     wiki: () => FIND_SELF_WIKI || WIKI,
     relPath: () => currentRelPath,
     currentName: () => getCurrentName(),
