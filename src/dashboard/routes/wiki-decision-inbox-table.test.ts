@@ -52,9 +52,9 @@ const fold = (...parts: string[]) => `<Fold title="More">\n\n${parts.join("\n\n"
 const PROSE = "One sentence between the answers and the recommendation.";
 
 /** The cards of one page as the route serves them, by id. */
-async function serve(bodies: Record<string, string[]>, choices: Record<string, string> = {}): Promise<Record<string, InboxCard>> {
+async function serve(bodies: Record<string, string[]>, choices: Record<string, string> = {}, question = "Paint the shed?"): Promise<Record<string, InboxCard>> {
   const root = await testTempDir(path.join(tmpdir(), "muninn-inbox-table-"));
-  const page = Object.entries(bodies).map(([id, parts]) => `<Question id="${id}" choices="${choices[id] ?? "A|B"}">\n\n**Paint the shed?**\n\n${parts.join("\n\n")}\n\n</Question>\n`);
+  const page = Object.entries(bodies).map(([id, parts]) => `<Question id="${id}" choices="${choices[id] ?? "A|B"}">\n\n**${question}**\n\n${parts.join("\n\n")}\n\n</Question>\n`);
   await Bun.write(path.join(root, "plans/shed.mdx"), `---\ntitle: Shed\n---\n\n${page.join("\n")}`);
   __resetWikiCacheForTest();
   const body = await readDecisionInbox({ name: "shed", root, source: "extra" }, {
@@ -192,6 +192,145 @@ describe("a package's picture on the board", () => {
     test("plain tables when the page has no package and the board would find one in a fold", async () => {
       const c = await serve({ after: [visit(), fold(pkg()), LIST, REC], before: [fold(pkg(["", "1"])), visit(), LIST, REC] });
       for (const [id, card] of Object.entries(c)) expect([id, count(shown(card), /<table>/g), count(shown(card), /<section|qv-why/g), card.pictureLanguage]).toEqual([id, 2, 0, undefined]);
+    });
+  });
+
+  describe("what stands beside the card's own package and visit, wherever it stands", () => {
+    const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+    const page = (parts: string[], choices = "A|B", question = "Paint the shed?") => renderWikiHtml(`<Question id="O1" choices="${choices}">\n\n**${question}**\n\n${parts.join("\n\n")}\n\n</Question>`, () => undefined, { wiki: "shed", views: true, question: { questionsTo: [], language: "en", answerable: false } });
+    /** What a person sees of the picture: the boxes in order, the recommended one, the rows with what they need and add up to, the steps, and each reason with the table over it. */
+    const picture = (html: string) => ({
+      // An answer table that is no package has boxes on the page alone.
+      boxes: !html.includes("data-qp=") ? [] : [...html.matchAll(/class="qt-pick"[^>]*>([^<]*)<[^]*?<span class="qt-tags">([^]*?)<\/span><\/div>/g)].map((m) => [m[1]!, words(m[2]!)]),
+      data: /data-qp="([^"]*)"/.exec(html)?.[1] ?? "",
+      plot: words(/<div class="qp-rows"[^]*?(?=<div class="vc-table)/.exec(html)?.[0] ?? ""),
+      steps: count(html, /data-qv-step=/g),
+      reasons: [...html.matchAll(/qv-why"[^>]*>([^<]*)</g)].map((m) => [m[1]!, words(html.slice(0, m.index).split("<table>").at(-1)!)]),
+    });
+    /** All the board shows of a card, its answer rows and the text after them included. */
+    const all = (c: InboxCard) => [shown(c), ...(c.structured?.rows.flatMap((r) => [r.label, r.why]) ?? []), c.structured?.recommendation?.why ?? ""].join("\n");
+    const tableTexts = (html: string) => [...html.matchAll(/<table>[^]*?<\/table>/g)].map((m) => words(m[0])).sort();
+    const sun = (rows = "| x | y |", heads = "| Sun | Moon |") => `${heads}\n|---|---|\n${rows}`;
+    const OTHER_WORDS = "- **A — Other:** x\n- **B — Else:** y";
+    const BESIDE: Record<string, string> = {
+      ordinary: sun(),
+      comparison: TABLE,
+      otherPackage: pkg(["", "1"]).replace("Barrow", "Ladder"),
+      samePackage: pkg(),
+      sameVisit: visit(),
+      otherVisit: otherVisit(),
+      wrongVisit: visit("9"),
+      onlyBlankRows: sun("| | |"),
+      oneBlankRow: sun("| x | y |\n| | |\n| z | w |"),
+      oneColumn: "| Sun |\n|---|\n| x |",
+      emptyHeadings: sun("| x | y |", "| | |"),
+      escapedBar: sun("| x \\| z | y |"),
+      codeBar: sun("| `x \\| z` | y |"),
+      link: sun("| [[sky|The sky]] | y |"),
+      fenceOfThree: `\`\`\`\n${sun()}\n\`\`\``,
+      fenceOfFour: `\`\`\`\`md\n\`\`\`\n${sun()}\n\`\`\`\n\`\`\`\``,
+      quote: `> Said once.\n>\n${sun().replace(/^/gm, "> ")}`,
+      listWithTable: `- one\n\n${sun().replace(/^/gm, "  ")}`,
+      answersInOtherWords: OTHER_WORDS,
+      answersInTheSameWords: LIST,
+      oneAnswer: "- **A** is what we do today.\n- Something else.",
+    };
+    const WRAP: Record<string, (x: string) => string> = { fold, foldInFold: (x) => fold("Words.", fold(x)), callout: (x) => `<Callout type="note">\n\n${x}\n\n</Callout>`, direct: (x) => x };
+    const PLACE: Record<string, (x: string, own: string[]) => string[]> = {
+      before: (x, own) => [x, "Between them.", ...own, LIST, REC],
+      between: (x, own) => [own[0]!, x, ...own.slice(1), LIST, REC],
+      after: (x, own) => [...own, x, "After it.", LIST, REC],
+      afterAnswers: (x, own) => [...own, LIST, REC, x],
+    };
+
+    /** Page against board; the parts of each card by id. */
+    async function same(cards: Record<string, string[]>, choices = "A|B", plainOnBoard: string[] = []) {
+      const c = await serve(cards, Object.fromEntries(Object.keys(cards).map((id) => [id, choices])));
+      const pages = Object.entries(cards).map(([id, parts]) => [id, page(parts, choices)] as const);
+      expect(pages.filter(([id]) => count(all(c[id]!), /<section|qv-why/g) === 0).map(([id]) => id)).toEqual(plainOnBoard);
+      const drawn = pages.filter(([id]) => !plainOnBoard.includes(id));
+      expect(drawn.map(([id]) => [id, picture(shown(c[id]!))])).toEqual(drawn.map(([id, html]) => [id, picture(html)]));
+      return { c, pages };
+    }
+
+    // The card's list of answers now stands before the visit, so the page has a package alone.
+    const ALONE = ["answersInOtherWords-before", "answersInOtherWords-between", "answersInTheSameWords-before", "answersInTheSameWords-between", "oneAnswer-before", "oneAnswer-between"];
+    for (const [where, wrap] of Object.entries(WRAP)) {
+      test(`${where}: the page's picture, and every other table once`, async () => {
+        const places = Object.entries(PLACE).filter(([place]) => where === "direct" || where === "fold" || place === "between");
+        const cards = Object.fromEntries(Object.entries(BESIDE).flatMap(([what, x]) => places.map(([place, put]) => [`${what}-${place}`, put(wrap(x), [pkg(), visit()])])));
+        const { c, pages } = await same(cards, "A|B", where === "direct" ? ALONE : []);
+        // Of a table that stands after the answers the board draws the text behind the recommendation, as on any card.
+        const before = pages.filter(([id]) => !id.endsWith("afterAnswers"));
+        expect(before.map(([id]) => [id, tableTexts(all(c[id]!))])).toEqual(before.map(([id, html]) => [id, tableTexts(html)]));
+        for (const [id] of before) for (const once of ["Between them.", "After it.", "Words.", "Said once.", "Something else.", "is what we do today."]) {
+          if (cards[id]!.join("\n").includes(once)) expect([id, once, all(c[id]!).split(once).length - 1]).toEqual([id, once, 1]);
+        }
+        // Nothing in a fold or a callout changes the card's own two.
+        if (where !== "direct") {
+          const read = pages.map(([id, html]) => [id, picture(html).steps, picture(html).boxes, picture(html).reasons]);
+          expect(read).toEqual(pages.map(([id]) => [id, 2, [["A: Keep it", "Recommended"], ["B: Change it", ""]], []]));
+        }
+      });
+    }
+
+    test("a package whose rows need each other, and own tables with links, bars, code and empty cells", async () => {
+      const { c } = await same({
+        needs: [fold(OTHER_WORDS), pkg(["", "1"]), LIST, REC],
+        needsBlank: [pkg(["", "1"]), fold(BESIDE.onlyBlankRows!), fold(BESIDE.fenceOfFour!), LIST, REC],
+        wrongNeed: [pkg(["", "1, 9"]), fold(OTHER_WORDS), fold(pkg()), LIST, PROSE, REC],
+        link: [pkg().replace("Barrow", "[[barrow|A *b* cart]]"), visit().replace("In a bag", "[[bag|Bag \\| sack]]"), LIST, REC],
+        bar: [pkg(["", "1"]).replace("Barrow", "Cart \\| sled"), visit().replace("By hand", "`a \\| b`"), LIST, REC],
+        marks: [pkg().replace("1 Spade", "**1 Spade**").replace("Barrow", "`Barrow`"), visit().replace("By hand", ""), LIST, REC],
+        firstLineNoQuestion: [visit("9"), pkg(), LIST, REC],
+      });
+      expect(shown(c.link!)).toContain("A *b* cart");
+      expect(c.link!.packageRows).toEqual(["1 Spade", "2 A *b* cart"]);
+    });
+
+    test("the recommendation is the page's own, in a fold or in the question line too", async () => {
+      const { c } = await same({ fold: [pkg(), visit(), fold("**Recommendation: B.** then"), LIST, REC], last: [pkg(), visit(), LIST, REC, fold("**Recommendation: B.** then")] });
+      expect(Object.entries(c).map(([id, card]) => [id, picture(shown(card)).boxes.map(([, tag]) => tag)]).sort()).toEqual([["fold", ["", "Recommended"]], ["last", ["Recommended", ""]]]);
+      const asked = "Recommendation: B. Do you agree?";
+      const { a } = await serve({ a: [pkg(), visit(), LIST, REC] }, {}, asked);
+      const boxes = picture(page([pkg(), visit(), LIST, REC], "A|B", asked)).boxes;
+      expect(boxes.map(([, tag]) => tag)).toEqual(["", "Recommended"]);
+      expect(picture(shown(a!)).boxes).toEqual(boxes);
+    });
+
+    test("answers that are links keep their own name in the boxes", async () => {
+      const answers = "[[red|Red]]|[[blue|Blue]]";
+      const linked = (s: string) => s.replace("| A | B |", "| [[red|Red]] | [[blue|Blue]] |");
+      const { c } = await same({ a: [linked(pkg()), fold(sun()), visit(), "Pick one.", "**Recommendation: [[red|Red]].** why"] }, answers);
+      expect([...shown(c.a!).matchAll(/data-qt-choice="([^"]*)"/g)].map((m) => m[1]!)).toEqual(c.a!.choices);
+    });
+
+    test("a list in front of the answers' own rows stays on the board", async () => {
+      const { c } = await same({
+        oneList: [pkg(), visit(), `- Note first.\n${LIST}`, REC],
+        twoLists: [pkg(), visit(), "- Note first.", fold(LIST), REC],
+        foldList: [pkg(), visit(), fold("- Note first."), LIST, REC],
+      });
+      for (const [id, card] of Object.entries(c)) expect([id, card.structured?.rows.length, all(card).split("Note first.").length - 1, all(card).split("Keep it").length - 1]).toEqual([id, 2, 1, id === "twoLists" ? 1 : 3]);
+    });
+
+    test("what stands before the picture reads as on a card without one: no line end inside a paragraph, a point or a quote", async () => {
+      const text = ["One line\nand its rest.\n\nNext one.", "## A heading", "- a point\n  goes on\n  - and under\n    it too\n- last", "> said\n> so"];
+      const c = await serve({ with: [...text, pkg(["", "1"]), LIST, REC], without: [...text, pkg(), LIST, REC] });
+      const lead = (id: string) => shown(c[id]!).split(id === "with" ? "<section " : "<table>")[0]!.trim();
+      expect(lead("with")).toBe(lead("without").replace(/<div[^>]*>$/, "").trim());
+      expect(lead("with")).toContain("One line and its rest.");
+      const { more } = await serve({ more: ["- a point\n\n  and more\n  here", pkg(["", "1"]), LIST, REC] });
+      expect(shown(more!)).toContain("<li>a point<p>and more here</p></li>");
+    });
+
+    test("a package or a visit after the answers' rows, or answers under a point in a list: plain tables", async () => {
+      const cards = { after: [LIST, REC, pkg(["", "1"])], visitFirst: [visit(), LIST, REC, pkg()], visitAfterFold: [pkg(), fold(LIST), REC, visit()], nested: [pkg(), visit(), `- Pick:\n${LIST.replace(/^/gm, "  ")}`, REC], halfNested: [pkg(), visit(), "- Pick:\n  - **A — Keep it:** why\n- **B — Change it:** why", REC] };
+      const c = await serve(cards);
+      for (const [id, parts] of Object.entries(cards)) {
+        expect([id, count(all(c[id]!), /<section|qv-why/g), c[id]!.pictureLanguage]).toEqual([id, 0, undefined]);
+        expect([id, tableTexts(all(c[id]!))]).toEqual([id, tableTexts(page(parts))]);
+      }
     });
   });
 

@@ -36,9 +36,9 @@ export const QUESTION_TABLE_CHROME_CLASSES = ["qt-head", "qt-plot"] as const;
 
 export interface QuestionTableViewInput {
   children: readonly Block[];
-  /** `children`, place for place, without the tables that are not the card's own:
-   *  the board lays folds open. Absent: every table in `children` may be. */
-  readFrom?: readonly Block[];
+  /** The page's own blocks of the card, when `children` are those with folds laid open
+   *  (the board): what is read of the card is read here, and `children` are drawn. */
+  card?: readonly Block[];
   /** The block to stop before; the Your work board shows the answers itself. */
   until?: number;
   /** Draw a package alone, and any other answer table as written: the board has no boxes for it. */
@@ -66,9 +66,9 @@ export const PACKAGE_ATTR = "data-qp";
 
 export function questionTableViewHtml(input: QuestionTableViewInput): string | null {
   const { text, children } = input;
-  const readFrom = input.readFrom ?? children;
-  const read = readQuestionTable(readFrom, input.choices, text);
-  const visits = readVisits(readFrom, input.choices, read, text);
+  const card = input.card ?? children;
+  const read = readQuestionTable(card, input.choices, text);
+  const visits = readVisits(card, input.choices, read, text).map((v) => ({ ...v, at: children.indexOf(v.table) }));
   const drawn = visits.find((v) => v.visit) ?? null;
   /** Blocks as the card renders them, the reason under each visit's table that is not drawn. */
   const around = (from: number, to = input.until ?? children.length): string[] => {
@@ -94,13 +94,14 @@ export function questionTableViewHtml(input: QuestionTableViewInput): string | n
     `</section>`;
   const { faults } = packageNeeds(read, text);
   const needsWhy = visits.length === 0 && faults.length > 0 ? [needsWhyHtml(faults, input.language)] : [];
-  return [...around(0, read.at), picture, ...needsWhy, ...around(read.at + 1)].join("\n");
+  const at = children.indexOf(read.table);
+  return [...around(0, at), picture, ...needsWhy, ...around(at + 1)].join("\n");
 }
 
 const hintHtml = (hint: string): string => `<p class="qt-hint" hidden>${escapeHtml(hint)}</p>`;
 
 const recommendedChoice = (input: QuestionTableViewInput): string | null => {
-  const said = parseRecommendation(input.resolve(questionBodyText([...input.children])), input.choices.map(input.resolve));
+  const said = parseRecommendation(input.resolve(questionBodyText([...(input.card ?? input.children)])), input.choices.map(input.resolve));
   return said === null ? null : (input.choices.find((c) => input.resolve(c) === said) ?? null);
 };
 
@@ -112,7 +113,7 @@ function packagePlotHtml(read: QuestionTable, visit: QuestionVisit | null, input
   const pkg = visit ? withVisit(plainPkg, visit) : plainPkg;
   const L = questionLabels(input.language);
   const view = packageView(pkg, NO_ANSWER, input.language);
-  const names = answerLabels(input.children, input.choices, text);
+  const names = answerLabels(input.card ?? input.children, input.choices, text);
   const answers = pkg.answers.map((a, i) => answerBoxHtml(a.choice, names.get(a.choice), i === pkg.recommended, input, "", "")).join("");
   const extra = read.table.headers.flatMap((h, c) =>
     c === read.what || c === read.price || read.answers.some((a) => a.column === c) ? [] : [{ c, name: text(h) }],

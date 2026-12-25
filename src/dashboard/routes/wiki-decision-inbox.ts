@@ -21,8 +21,10 @@ import { scopeVerdict, triageScope } from "../../wiki/decision-triage/scope.ts";
 import { getWikiRegistry } from "../../wiki/registry-memo.ts";
 import type { WikiRegistryEntry } from "../../wiki/registry.ts";
 import { getWikiIndex, stripFrontmatter } from "../../wiki/store.ts";
-import { parseBlocks, type Block } from "../../format/markdown-ast.ts";
-import { parseQuestionPage, QUESTION_NOT_SURE } from "../../format/question.ts";
+import { parseBlocks, type Block, type UlBlock } from "../../format/markdown-ast.ts";
+import { laidOpenBlocks, parseQuestionPage, questionBodyText, QUESTION_NOT_SURE } from "../../format/question.ts";
+import { escapeHtml } from "../../format/markdown-core.ts";
+import { restoreParkedSentinels } from "../../format/rendered-code.ts";
 import { unclosedCards } from "../../format/question-unclosed.ts";
 import { closeCardEdit, type CloseRuling } from "../../format/question-close.ts";
 import { defaultPageWriteIo, writeWikiPage } from "../../wiki/page-write.ts";
@@ -33,13 +35,13 @@ import { postCollectionUpdate } from "../../wiki/reindex.ts";
 import { discoverAllBots } from "../../bots/config.ts";
 import { requireJsonRequest } from "./json-request.ts";
 import { collapseBlockSpacing, formatWebHtml } from "../../web/web-format.ts";
-import { answerListAt, questionPackage, readQuestionTable, type CellText } from "../../format/question-table.ts";
+import { questionPackage, readQuestionTable } from "../../format/question-table.ts";
 import { questionTableViewHtml } from "../../format/question-table-view.ts";
 import { DEFAULT_QUESTION_LANGUAGE, type QuestionLanguage } from "../../format/question-labels.ts";
 import { packageNeeds, readVisits } from "../../format/question-visit.ts";
-import { WIKILINK_WITH_LABEL_RE, wikiLinkText } from "../../wiki/decision-text.ts";
-import { writtenCards } from "../../wiki/writing-checks.ts";
-import { parseQuestionChoices, splitQuestionLine } from "../../format/question-choices.ts";
+import { wikiLinksAsText } from "../../wiki/decision-text.ts";
+import { writtenCards, type WrittenCard } from "../../wiki/writing-checks.ts";
+import { CHOICE_ROW_RE, parseQuestionChoices, splitQuestionLine } from "../../format/question-choices.ts";
 
 const log = getLog("dashboard", "wiki-decision-inbox");
 
@@ -105,71 +107,87 @@ export function renderInboxBody(body: string, choices: readonly string[]): Pick<
   };
 }
 
-/** What the board needs to know of a card's tables. */
+/** What the board needs to know of a card's tables, read as the page reads them. */
 interface CardTables {
+  card: WrittenCard;
   /** The package's row names; null on a card with no package. */
   rows: string[] | null;
-  /** The first mistake in what its rows need, "" with none, null when no row names another. */
-  needs: string | null;
-  /** Per table that is a visit, the first reason why it is not drawn, "" when it is. */
-  visits: string[];
-  /** Per table in the card, folds laid open: is it the package or one of the visits? */
-  own: boolean[];
+  /** The card has a visit, or a package whose rows need each other. */
+  pictured: boolean;
 }
 
-/** The tables of a card as `drawBody` lays them out: one row of them, folds open. */
-const laidOpen = (blocks: readonly Block[]): Block[] => blocks.flatMap((b) => (b.type === "component" ? laidOpen(b.children) : b.type === "table" ? [b] : []));
-
-function cardTablesOf(children: readonly Block[], choices: readonly string[], text: CellText): CardTables {
-  const read = readQuestionTable(children, choices, text);
-  const isPackage = read?.kind === "package";
+function cardTablesOf(card: WrittenCard): CardTables {
+  const { children, question, text } = card;
+  const read = readQuestionTable(children, question.choices, text);
   const { needs, faults } = packageNeeds(read, text);
-  const visits = readVisits(children, choices, read, text);
   return {
-    rows: isPackage ? questionPackage(read, null, text).rows.map((r) => r.name) : null,
-    needs: faults[0]?.en ?? (needs && ""),
-    visits: visits.map((v) => v.faults[0]?.en ?? ""),
-    own: laidOpen(children).map((t) => t === read?.table || visits.some((v) => v.table === t)),
+    card,
+    rows: read?.kind === "package" ? questionPackage(read, null, text).rows.map((r) => r.name) : null,
+    pictured: needs !== null || faults.length > 0 || readVisits(children, question.choices, read, text).length > 0,
   };
 }
 
-/** Per card id, its tables read as the page reads them. */
+/** Per card id, its tables. */
 function tablesByCard(content: string): Map<string, CardTables> {
-  const cards = writtenCards(content).filter((c) => c.question.id !== null);
-  return new Map(cards.map(({ question, children, text }) => [question.id!, cardTablesOf(children, question.choices, text)]));
+  return new Map(writtenCards(content).flatMap((c) => (c.question.id === null ? [] : [[c.question.id, cardTablesOf(c)] as const])));
+}
+
+/** The card's blocks as the board shows them: folds laid open, the question line
+ *  left out (the board has it as the title), and the list the answers' rows begin
+ *  in as two, before them and from them on. `rowsAt`: the list with those rows, -1
+ *  when they are not points of a list. */
+function boardBlocks(card: readonly Block[]): { children: Block[]; rowsAt: number } {
+  const isRow = (b: Block) => questionBodyText([b]).split("\n").some((line) => CHOICE_ROW_RE.test(line));
+  const children = laidOpenBlocks(card);
+  const first = children[0];
+  if (first?.type === "text") {
+    const { rest } = splitQuestionLine(first.lines.join("\n"));
+    children.splice(0, 1, ...(rest ? [{ ...first, lines: rest.split("\n") }] : []));
+  }
+  const at = children.findIndex(isRow);
+  const list = children[at];
+  if (list?.type !== "ul") return { children, rowsAt: -1 };
+  const k = list.items.findIndex((item) => CHOICE_ROW_RE.test(`- ${item}`));
+  const part = (from: number, to?: number): UlBlock => ({ ...list, items: list.items.slice(from, to), nested: list.nested?.slice(from, to) });
+  if (k < 0 || isRow(part(0, k))) return { children, rowsAt: -1 };
+  if (k > 0) children.splice(at, 1, part(0, k), part(k));
+  return { children, rowsAt: k > 0 ? at + 1 : at };
 }
 
 /**
  * The card's text as the page draws it, when it has a visit or a package whose rows
  * need each other: the package's picture, or the tables of a card with no package,
- * and the reason under a visit that is not drawn. Up to the list of answers when the
- * inbox shows those as rows of its own, else all of it. `drawBody` has folds laid
- * open, so only the page's own package and visits are read, by their place among the
- * tables. Null for every other card, when those do not read as on the page, and when
- * a fold holds a package and the card has none: the reason would deny what is shown.
+ * and the reason under a visit that is not drawn. With `toRows` it stops where the
+ * board's own rows for the answers begin. It is drawn from the page's own blocks, and
+ * no text is read back: what stands in a fold is shown, and is never the card's
+ * package, visit or answer names. Null for every other card, and for three kinds that
+ * keep plain tables: the package or a visit stands after the answers' rows; those rows
+ * stand under another point of a list; the card has no package, and a fold has one
+ * before any other table with the answers as headings, so the reason would deny it.
  */
-function inboxPictureHtml(drawBody: string, choices: readonly string[], tables: CardTables, toList: boolean, language: QuestionLanguage): string | null {
-  if (tables.visits.length === 0 && tables.needs === null) return null;
-  const text = splitQuestionLine(drawBody).rest.replace(WIKILINK_WITH_LABEL_RE, (_w, t: string, l?: string) => wikiLinkText(t, l));
+function inboxPictureHtml({ card, rows, pictured }: CardTables, toRows: boolean, language: QuestionLanguage): string | null {
+  if (!pictured) return null;
+  const { choices, links } = card.parked;
+  const { children, rowsAt } = boardBlocks(card.children);
   let html: string | null = null;
-  formatWebHtml(`<Question choices="${choices.join("|")}">\n\n${text}\n\n</Question>`, {
+  formatWebHtml("<Question>\n\n.\n\n</Question>", {
     views: true,
     question: { questionsTo: [], language, answerable: false },
+    wikiLinkTexts: links.map(wikiLinksAsText),
     questionTableView: (input) => {
-      const { children } = input;
-      if (tables.rows === null && readQuestionTable(children, input.choices, input.text)?.kind === "package") return null;
-      const all = laidOpen(children);
-      const readFrom = children.map((b): Block => (tables.own[all.indexOf(b)] ? b : { type: "text", lines: [] }));
-      const read = { ...cardTablesOf(readFrom, input.choices, input.text), own: all.map((t) => readFrom.includes(t)) };
-      if (JSON.stringify(read) !== JSON.stringify(tables)) return null;
-      const until = toList ? answerListAt(input.children, input.choices, input.text) : undefined;
-      html = questionTableViewHtml({ ...input, readFrom, until, onlyPackage: true });
-      // The board shows line ends (`pre-line`): as few as in a card without a picture, and none beside the picture, whose margin is its own.
-      html = html && collapseBlockSpacing(html).replace(/\n+(?=<section )|(?<=<\/section>)\n+/g, "").trim();
+      const { text } = input;
+      if (rows === null && readQuestionTable(children, choices, text)?.kind === "package") return null;
+      const read = readQuestionTable(card.children, choices, text);
+      const own = [read, ...readVisits(card.children, choices, read, text)].flatMap((t) => (t ? [children.indexOf(t.table)] : []));
+      if (toRows && Math.max(...own) > rowsAt) return null;
+      html = questionTableViewHtml({ ...input, choices, children, card: card.children, until: toRows ? rowsAt : undefined, onlyPackage: true });
       return html;
     },
   });
-  return html;
+  if (html === null) return null;
+  // The board shows line ends (`pre-line`): as few as in a card without a picture, and none beside the picture, whose margin is its own.
+  const spaced = collapseBlockSpacing(html).replace(/\n+(?=<section )|(?<=<\/section>)\n+/g, "").trim();
+  return restoreParkedSentinels(spaced, "WIKIPAGELINK", links.map((l) => escapeHtml(wikiLinksAsText(l))), links);
 }
 
 export interface DecisionInboxBody {
@@ -245,7 +263,7 @@ export async function readDecisionInbox(entry: WikiRegistryEntry, deps: Decision
     const mine = viewerAnswer(ref.relPath, ref.id);
     const tables = tablesByPage.get(ref.relPath)?.get(ref.id);
     const text = renderInboxBody(question.drawBody, card.choices);
-    const picture = tables ? inboxPictureHtml(question.drawBody, card.choices, tables, text.structured !== null, language) : null;
+    const picture = tables ? inboxPictureHtml(tables, text.structured !== null, language) : null;
     if (picture !== null) {
       if (text.structured) text.structured.context = picture;
       else text.bodyHtml = picture;

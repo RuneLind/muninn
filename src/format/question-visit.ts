@@ -3,8 +3,10 @@
  * (`question-table.ts`), with the headings Step, Who, Today, With it and Row, before
  * the list of answers. The last column names the package's rows, and a step is
  * changed when one of them is ticked. This file reads that table and the package's
- * `Needs` column, or says why the reader shows the table as written. A fault in the
- * table as a whole hides the ones in its cells, but never a mistake under `Needs`.
+ * `Needs` column, or says why the reader shows the table as written. A fault in
+ * the table as a whole, or a row with a cell too many, hides the other faults in the
+ * table. An unknown row, or a step that contradicts itself, hides the ones in the counts.
+ * Nothing hides a mistake under `Needs`.
  *
  * The reader's picture (`question-visit-view.ts`) and lint check 35 call the same
  * {@link readVisits}, so they cannot disagree. Pure, and out of the client's bundle.
