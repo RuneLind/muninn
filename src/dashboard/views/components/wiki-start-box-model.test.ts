@@ -2,18 +2,18 @@
 import { describe, expect, test } from "bun:test";
 import { hasLongNumber } from "./wiki-start-box-model.ts";
 
-/** No person's: a made-up date and individual number, and the two control digits worked out from them. A day or a
- *  month past 40 is what the number's kind adds to it. */
+/** Nobody's: 31 December 2039, a made-up individual number for that century (500 or more), and the two control digits
+ *  worked out from them. A day or a month past 40 is what the number's kind adds to it. */
 const NUMBERS: [kind: string, number: string][] = [
-  ["a birth number", "01019012480"],
-  ["a D-number", "41019012393"],
-  ["an H-number", "01419012382"],
-  ["a synthetic one, month + 80", "01819012365"],
-  ["a synthetic one, month + 65", "01669012329"],
-  ["a synthetic D-number, month + 80", "41819012359"],
-  ["a synthetic D-number, month + 65", "41669012312"],
+  ["a birth number", "31123950057"],
+  ["a D-number", "71123950040"],
+  ["an H-number", "31523950110"],
+  ["a synthetic one, month + 80", "31923950012"],
+  ["a synthetic one, month + 65", "31773950086"],
+  ["a synthetic D-number, month + 80", "71923950006"],
+  ["a synthetic D-number, month + 65", "71773950150"],
 ];
-/** Where people put signs: 010190/12480, 01/01/90/124/80, and between all. */
+/** Where people put signs: ddmmyy/nnnnn, dd/mm/yy/nnnnn, dd/mm/yy/nnn/nn, and between all. */
 const GROUPS = [[6, 5], [2, 2, 2, 5], [2, 2, 2, 3, 2], Array<number>(11).fill(1)];
 const SIGNS = ["", " ", ".", "-", "\u2013", "/", ",", "_", "|", "·", ":", ";", "(", ")", "*", "+", "\u00a0", "\u200b", ", "];
 const written = (number: string, sign: string) =>
@@ -21,6 +21,10 @@ const written = (number: string, sign: string) =>
     let at = 0;
     return group.map((n) => number.slice(at, (at += n))).join(sign);
   });
+const slashed = (number: string) => written(number, "/")[1]!;
+const BIRTH = NUMBERS[0]![1];
+/** The last digit one more than it should be. */
+const wrongEnd = (number: string) => number.slice(0, -1) + ((Number(number.at(-1)) + 1) % 10);
 
 describe("an identity number is held back", () => {
   test.each(NUMBERS)("%s, with any sign between its groups and other digits around it", (_, number) => {
@@ -35,12 +39,12 @@ describe("an identity number is held back", () => {
 
   test.each([["wide", 0xff10], ["Arabic", 0x0660], ["Devanagari", 0x0966], ["mathematical, sans-serif", 0x1d7e2]])("in %s digits too", (_, zero) => {
     const other = (s: string) => s.replace(/\d/g, (d) => String.fromCodePoint(zero + Number(d)));
-    expect(hasLongNumber(other("01/01/90/12480"))).toBe(true);
-    expect(hasLongNumber(other("01/01/90/12481"))).toBe(false);
+    expect(hasLongNumber(other(slashed(BIRTH)))).toBe(true);
+    expect(hasLongNumber(other(slashed(wrongEnd(BIRTH))))).toBe(false);
   });
 
   test("the last day of a month, and 29 February", () => {
-    expect(["31/12/90/12431", "29/02/90/12405"].map(hasLongNumber)).toEqual([true, true]);
+    expect([BIRTH, "29023650078"].map((n) => hasLongNumber(slashed(n)))).toEqual([true, true]);
   });
 });
 
@@ -58,15 +62,13 @@ describe("a question with numbers goes through", () => {
   });
 
   test("one wrong digit anywhere, a first part that is no date, or a letter between", () => {
-    const number = "01019012480";
-    const slashed = (n: string) => written(n, "/")[1]!;
-    for (let i = 0; i < number.length; i++) {
-      const wrong = number.slice(0, i) + ((Number(number[i]) + 1) % 10) + number.slice(i + 1);
+    for (let i = 0; i < BIRTH.length; i++) {
+      const wrong = BIRTH.slice(0, i) + ((Number(BIRTH[i]) + 1) % 10) + BIRTH.slice(i + 1);
       expect([wrong, hasLongNumber(slashed(wrong))]).toEqual([wrong, false]);
     }
     // Right control digits, with day 00, 32, 72 and 81, 30 February, 31 April, and month 00, 13 and 99.
     for (const n of ["00019012441", "32019012432", "72019012426", "81019012468", "30029012454", "31049012473", "01009012490", "01139012409", "01999012414"]) expect([n, hasLongNumber(slashed(n))]).toEqual([n, false]);
-    expect(hasLongNumber("01/01/90 nr. 12480")).toBe(false);
+    expect(hasLongNumber(`${BIRTH.slice(0, 2)}/${BIRTH.slice(2, 4)}/${BIRTH.slice(4, 6)} nr. ${BIRTH.slice(6)}`)).toBe(false);
   });
 });
 

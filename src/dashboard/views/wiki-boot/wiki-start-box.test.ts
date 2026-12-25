@@ -147,7 +147,7 @@ test("while the search is being built the box says so, and asks again", async ()
   expect([titles(), notice()]).toEqual([["Late fee"], ""]);
 });
 
-test.each(["010190 12345", "call 12.34.56", "1 2 3 4 5 6", "123-456", "123\u2013456", "1\u00a02\u202f3456", "١٢٣٤٥٦", "01/01/90/12345"])("«%s» never leaves the browser", async (text) => {
+test.each(["010190 12345", "call 12.34.56", "1 2 3 4 5 6", "123-456", "123\u2013456", "1\u00a02\u202f3456", "١٢٣٤٥٦", "31/12/39/50057"])("«%s» never leaves the browser", async (text) => {
   type("late fee");
   await sleep(PAUSE);
   type(text);
@@ -162,15 +162,15 @@ test.each<[text: string, held: boolean]>([
   ["01.12.2026", true],
   ["120 000 kr", true],
   ["010190/12345", true],
-  // Eleven digits with no letter between, whatever else is there.
-  ["01/01/90/12345", true],
-  ["01,01,90,12345", true],
-  ["0101_90_123_45", true],
-  ["01019|0123|45", true],
-  ["01019·0123·45", true],
-  ["01019(012)345", true],
-  ["born 01/01/90, no. 12345?", false],
-  ["01/01/90/1234", false],
+  // An identity number, whatever signs stand in it.
+  ["31/12/39/50057", true],
+  ["31,12,39,50057", true],
+  ["3112_39_500_57", true],
+  ["31123|9500|57", true],
+  ["31123·9500·57", true],
+  ["31123(950)057", true],
+  ["born 31/12/39, no. 50057?", false],
+  ["31/12/39/5005", false],
   ["§§ 2-1, 2-5, 2-8", false],
   ["fra 2023 til 2024", false],
   ["2023/2024", false],

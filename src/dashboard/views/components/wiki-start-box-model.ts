@@ -76,7 +76,7 @@ function worthOf(digit: string): number {
   return before % 10;
 }
 
-/** An identity number with other signs than a space, a dot or a dash in it («01/01/90/12480»): any eleven digits
+/** An identity number with other signs than a space, a dot or a dash in it («dd/mm/yy/nnnnn»): any eleven digits
  *  with no letter between that are one. */
 const holdsNumberInSigns = (text: string) =>
   text.split(/\p{L}+/u).some((part) => {
