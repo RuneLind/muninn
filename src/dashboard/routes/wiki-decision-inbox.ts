@@ -32,7 +32,7 @@ import { sha256, todayOslo } from "../../gardener/util.ts";
 import { postCollectionUpdate } from "../../wiki/reindex.ts";
 import { discoverAllBots } from "../../bots/config.ts";
 import { requireJsonRequest } from "./json-request.ts";
-import { formatWebHtml } from "../../web/web-format.ts";
+import { collapseBlockSpacing, formatWebHtml } from "../../web/web-format.ts";
 import { answerListAt, questionPackage, readQuestionTable, type CellText } from "../../format/question-table.ts";
 import { questionTableViewHtml } from "../../format/question-table-view.ts";
 import { DEFAULT_QUESTION_LANGUAGE, type QuestionLanguage } from "../../format/question-labels.ts";
@@ -150,6 +150,8 @@ function inboxPictureHtml(drawBody: string, choices: readonly string[], tables: 
       if (JSON.stringify(cardTablesOf(input.children, input.choices, input.text)) !== JSON.stringify(tables)) return null;
       const until = toList ? answerListAt(input.children, input.choices, input.text) : undefined;
       html = questionTableViewHtml({ ...input, until, onlyPackage: true });
+      // The board shows line ends (`pre-line`): as few as in a card without a picture, and none beside the picture, whose margin is its own.
+      html = html && collapseBlockSpacing(html).replace(/\n+(?=<section )|(?<=<\/section>)\n+/g, "").trim();
       return html;
     },
   });

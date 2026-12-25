@@ -1529,16 +1529,25 @@ export function questionTableCss(scope: string): string {
     ${scope} .qv-keys { display: flex; flex-wrap: wrap; gap: 0.1rem 0.9rem; font-size: 0.85em; color: var(--text-soft); }
     ${scope} .qv-dot { display: inline-block; width: 0.75rem; height: 0.75rem; box-sizing: border-box; border-radius: 3px; border: 2px solid var(--text-muted); vertical-align: -0.05rem; }
     /* Its own box scrolls sideways when the steps do not fit, never the page. The
-       padding keeps a step's focus ring inside it. */
+       padding keeps a step's focus ring inside it, and the last column is the shadow's. */
     ${scope} .qv-strip {
-      display: grid; grid-template-columns: minmax(4.5rem, max-content) repeat(var(--qv-n), minmax(6.2rem, 1fr));
-      column-gap: 0.35rem; margin: 0.5rem 0 0.7rem; padding: 0.3rem 0.3rem 0.5rem 0; overflow-x: auto; scroll-padding-left: 9rem; border-radius: 8px;
+      display: grid; grid-template-columns: minmax(5.25rem, max-content) repeat(var(--qv-n), minmax(6.2rem, 1fr)) 0.75rem;
+      position: relative; isolation: isolate; column-gap: 0.35rem; margin: 0.5rem 0 0.7rem; padding: 0.3rem 0 0.5rem; overflow-x: auto; scroll-padding-left: 9rem; border-radius: 8px;
       background: var(--bg-surface); border: 1px solid var(--border-secondary);
     }
     ${scope} .qv-lane { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: stretch; padding: 0.35rem 0; }
     ${scope} .qv-lane + .qv-lane { border-top: 1px dashed var(--border-secondary); }
     /* The names stay while the steps scroll under them. */
-    ${scope} .qv-who { position: sticky; left: 0; z-index: 1; grid-column: 1; grid-row: 1; display: flex; align-items: center; box-sizing: border-box; max-width: 8.5rem; margin: -0.3rem 0; padding: 0 0.4rem 0 0.6rem; background: var(--bg-surface); font-size: 0.85em; font-weight: 600; overflow-wrap: anywhere; }
+    ${scope} .qv-who { position: sticky; left: 0; z-index: 3; grid-column: 1; grid-row: 1; display: flex; align-items: center; box-sizing: border-box; max-width: 8.5rem; margin: -0.3rem 0.75rem -0.3rem 0; padding: 0 0.4rem 0 0.6rem; background: var(--bg-surface); font-size: 0.85em; font-weight: 600; overflow-wrap: anywhere; }
+    /* An edge that hides steps is shaded, over the steps. Each lane's two shadows stay at the edges, and
+       a plain cover scrolls with the steps: before the first and after the last it lies on the shadow. */
+    ${scope} :is(.qv-lane, .qv-strip)::before, ${scope} :is(.qv-lane, .qv-strip)::after { content: ""; box-sizing: border-box; width: 0.75rem; pointer-events: none; }
+    ${scope} .qv-lane::before, ${scope} .qv-lane::after { position: sticky; z-index: 1; grid-row: 1; margin: -0.35rem 0; background: linear-gradient(to left, color-mix(in srgb, var(--text-primary) 30%, transparent), transparent); }
+    ${scope} .qv-lane::before { left: 0; grid-column: 1; width: auto; background: linear-gradient(to right, color-mix(in srgb, var(--text-primary) 30%, transparent), transparent) right / 0.75rem 100% no-repeat; }
+    ${scope} .qv-lane::after { right: 0; grid-column: 1 / -1; justify-self: end; }
+    ${scope} .qv-strip::before, ${scope} .qv-strip::after { position: absolute; z-index: 2; inset-block: 0; right: 0; background: var(--bg-surface); }
+    ${scope} .qv-strip::before { grid-column: 1 / 2; }
+    ${scope} .qv-strip::after { grid-column: -2 / -1; }
     ${scope} .qv-step {
       grid-row: 1; min-width: 0; box-sizing: border-box; padding: 0.3rem 0.45rem; border-radius: 6px; font-size: 0.85em; line-height: 1.3;
       overflow-wrap: break-word; border: 2px solid var(--text-muted); background: var(--bg-panel);

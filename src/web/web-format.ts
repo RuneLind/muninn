@@ -3169,7 +3169,7 @@ const NL_AFTER_BLOCK = new RegExp(`(</${BLOCK_TAG}>|<hr>)\\n+`, "g");
 
 /** Collapse excess blank lines, especially around block-level elements,
  *  outside rendered code: a fence's blank lines are its text (F54). */
-function collapseBlockSpacing(text: string): string {
+export function collapseBlockSpacing(text: string): string {
   const collapse = (s: string) => s.replace(/\n{3,}/g, "\n\n").replace(NL_BEFORE_BLOCK, "\n$1").replace(NL_AFTER_BLOCK, "$1\n");
   let out = "";
   let from = 0;

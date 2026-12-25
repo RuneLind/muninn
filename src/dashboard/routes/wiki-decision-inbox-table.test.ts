@@ -113,6 +113,17 @@ describe("a package's picture on the board", () => {
     }
   });
 
+  test("no blank lines around the picture or the lists: the board shows every line end; code keeps its own", async () => {
+    const code = "```\nfirst\n\n\nlast\n```";
+    const parts = ["Before it.", pkg(["", "1"]), "Between.", visit(), "- one\n- two", "After it.", code];
+    const c = await serve({ rows: [...parts, LIST, REC], prose: [...parts, LIST, PROSE, REC] });
+    for (const [id, card] of Object.entries(c)) {
+      const html = shown(card);
+      expect([id, count(html, /<section /g), html.includes("first\n\n\nlast")]).toEqual([id, 1, true]);
+      expect([id, html.replace(/<pre[^]*?<\/pre>/g, "code").match(/^\n|\n\n|\n<section |<\/section>\n|\n$/g) ?? []]).toEqual([id, []]);
+    }
+  });
+
   test("a wrong need and a second visit: the board says what the page says", async () => {
     const second = "Shown as a table and not as a picture: a card has one visit, and there is one above this.";
     const c = await serve({

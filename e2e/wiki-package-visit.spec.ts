@@ -88,6 +88,8 @@ const LINKED = card("O6").replace("| Rings, and hopes", "| [Rings](https://examp
 /** No visit, and a wrong name beside a right one under Needs; and a second visit. */
 const WRONG_NEED = card("O7").replace(visit(), "It opens at seven.").replace("| 1, 4 |", "| 1, 4, 9 |");
 const SECOND = card("O8").replace(visit(), `${visit()}\n\nThe day before:\n\n${visit()}`);
+/** Its rows need nothing and it has no visit: the board shows the plain table. */
+const PLAIN = card("O9").replace(visit(), "It opens at seven.").replace("| Needs |", "| Extra |");
 /** Long, unsplit and with no picture: it keeps its box. */
 const LONG = `<Question id="O5" choices="A|B">\n\n**Which bread goes on the shelf by the door?**\n\n${"The shelf holds twelve loaves and it is empty before nine.\n\n".repeat(12)}- **A — Rye:** it keeps.\n- **B — White:** it sells.${PROSE}\n\n</Question>\n`;
 
@@ -101,7 +103,7 @@ test.beforeAll(async ({}, info) => {
   sql = postgres(TEST_DB, { max: 2, onnotice: () => {} });
   await deleteRows();
   base = await mkdtemp(path.join(tmpdir(), "muninn-e2e-package-visit-"));
-  for (const [name, text] of [[WIKI, page(card("O1"), BROKEN, UNSPLIT, NEEDS_ONLY, LONG, LINKED, WRONG_NEED, SECOND)], [WIKI_RO, page(card("O1"))], [WIKI_NO, PAGE_NO]] as const) {
+  for (const [name, text] of [[WIKI, page(card("O1"), BROKEN, UNSPLIT, NEEDS_ONLY, LONG, LINKED, WRONG_NEED, SECOND, PLAIN)], [WIKI_RO, page(card("O1"))], [WIKI_NO, PAGE_NO]] as const) {
     const root = path.join(base, name);
     await mkdir(path.join(root, "plans"), { recursive: true });
     await writeFile(path.join(root, REL), text, "utf8");
@@ -424,6 +426,148 @@ test("«Tick it too» leaves focus on a box that is seen, moved no more than it 
     await expect(tick(c, 0)).toBeFocused();
     expect(await paneAt(), where).toBe(before);
   }
+});
+
+/** Where a step stands between its lane's name and the strip's right edge: how much of it is outside on each side. */
+const cutOf = (c: Locator, i: number) =>
+  step(c, i).evaluate((e) => {
+    const [b, who, s] = [e.getBoundingClientRect(), e.parentElement!.querySelector(".qv-who")!.getBoundingClientRect(), e.closest(".qv-strip")!];
+    return [Math.max(0, Math.round(who.right - b.left)), Math.max(0, Math.round(b.right - (s.getBoundingClientRect().left + s.clientLeft + s.clientWidth)))];
+  });
+
+test("a step that the keyboard moves to is seen whole, and only the strip moves, on the page and on the board", async ({ page }) => {
+  for (const where of ["page", "board"] as const) {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const c = where === "page" ? await open(page) : await openBoard(page);
+    const strip = c.locator(".qv-strip");
+    // The strip's last lane goes under the window's foot: the page could move to show more of it.
+    await strip.evaluate((s) => {
+      const pane = s.closest(".wiki-article-wrap")!;
+      pane.scrollTop += s.getBoundingClientRect().bottom - Math.min(innerHeight, pane.getBoundingClientRect().bottom) - 30;
+    });
+    const at = () => page.locator(".wiki-article-wrap").evaluate((p) => [p.scrollTop, p.scrollLeft, scrollX, scrollY]);
+    const before = await at();
+    await tick(c, 4).evaluate((t) => t.focus({ preventScroll: true }));
+    await page.keyboard.press("Tab");
+    await expect(step(c, 0)).toBeFocused();
+    const there = STEPS.map((_, i) => i);
+    const cut: string[] = [];
+    for (const [key, to] of [["ArrowRight", there.slice(1)], ["ArrowLeft", there.slice(0, -1).reverse()]] as const) {
+      for (const i of to) {
+        await page.keyboard.press(key);
+        await expect(step(c, i)).toBeFocused();
+        const by = await cutOf(c, i);
+        if (by.some((px) => px > 0)) cut.push(`${key} to ${i}: ${by.join(" and ")} px outside`);
+      }
+    }
+    expect(cut, where).toEqual([]);
+    expect(await at(), where).toEqual(before);
+    // A lane under the window's foot is another matter: there the page moves, so focus is seen.
+    await page.locator(".wiki-article-wrap").evaluate((p) => { p.scrollTop -= 60; });
+    const low = await at();
+    await step(c, 5).evaluate((e) => (e as HTMLElement).focus({ preventScroll: true }));
+    await page.keyboard.press("ArrowRight");
+    await expect(step(c, 6)).toBeInViewport({ ratio: 0.9 });
+    expect((await at())[0], where).toBeGreaterThan(low[0]!);
+    // Tab goes back to a step that was scrolled halfway out of sight since.
+    await page.keyboard.press("End");
+    await page.keyboard.press("Shift+Tab");
+    await strip.evaluate((s) => {
+      s.scrollLeft -= s.getBoundingClientRect().right - s.querySelector('[data-qv-step="8"]')!.getBoundingClientRect().right + 50;
+    });
+    expect((await cutOf(c, 8))[1], where).toBeGreaterThan(20);
+    await page.keyboard.press("Tab");
+    await expect(step(c, 8)).toBeFocused();
+    await expect.poll(() => cutOf(c, 8), where).toEqual([0, 0]);
+    // A press with the mouse moves nothing: the step would slip away from under the pointer.
+    await strip.evaluate((s) => { s.scrollLeft = 0; });
+    const half = (await Promise.all(there.map(async (i) => ({ i, by: await cutOf(c, i) })))).find(({ by }) => by[1]! > 0 && by[1]! < 80)!.i;
+    await step(c, half).click({ position: { x: 5, y: 5 } });
+    await expect(step(c, half)).toBeFocused();
+    expect(await strip.evaluate((s) => s.scrollLeft), where).toBe(0);
+    // A step wider than the room shows its start.
+    await step(c, half + 1).evaluate((e) => { (e as HTMLElement).style.minWidth = "900px"; });
+    await page.keyboard.press("ArrowRight");
+    const [left, right] = await cutOf(c, half + 1);
+    expect([left, right! > 0], where).toEqual([0, true]);
+    expect(await step(c, half + 1).evaluate((e) => e.getBoundingClientRect().left - e.parentElement!.querySelector(".qv-who")!.getBoundingClientRect().right), where).toBeLessThan(40);
+  }
+});
+
+/** On each side of the steps, if the strip's edge is shaded: its colour in the lanes' padding, where no step stands, against the plain strip's. */
+async function shaded(c: Locator): Promise<boolean[]> {
+  const strip = c.locator(".qv-strip");
+  const png = `data:image/png;base64,${(await strip.screenshot()).toString("base64")}`;
+  return strip.evaluate(async (s, png) => {
+    const img = new Image();
+    img.src = png;
+    await img.decode();
+    const cv = document.createElement("canvas");
+    [cv.width, cv.height] = [img.width, img.height];
+    const g = cv.getContext("2d")!;
+    g.drawImage(img, 0, 0);
+    const box = s.getBoundingClientRect();
+    const zoom = img.width / box.width;
+    const rgb = (x: number, y: number) => [...g.getImageData(Math.round((x - box.left) * zoom), Math.round((y - box.top) * zoom), 1, 1).data].slice(0, 3);
+    return [0, 1].map((side) =>
+      [...s.querySelectorAll(".qv-lane")].every((lane) => {
+        const [l, who] = [lane.getBoundingClientRect(), lane.querySelector(".qv-who")!.getBoundingClientRect()];
+        const y = l.bottom - 1.5;
+        const [plain, edge] = [rgb(who.left + 3, y), rgb(side === 0 ? who.right + 1.5 : box.right - 3, y)];
+        return Math.max(...plain.map((v, i) => Math.abs(v - edge[i]!))) >= 12;
+      }),
+    );
+  }, png);
+}
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`an edge of the strip that hides steps is shaded, and no other, in the ${scheme} theme`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    for (const where of ["page", "board"] as const) {
+      const c = where === "page" ? await open(page) : await openBoard(page);
+      const strip = c.locator(".qv-strip");
+      const scrollTo = (x: number) => strip.evaluate((s, x) => { s.scrollLeft = x; }, x);
+      await expect.poll(() => shaded(c), `${where}, at the start`).toEqual([false, true]);
+      await scrollTo(150);
+      await expect.poll(() => shaded(c), `${where}, between`).toEqual([true, true]);
+      await page.emulateMedia({ colorScheme: scheme, forcedColors: "active" });
+      await expect.poll(() => shaded(c), `${where}, with forced colours`).toEqual([false, false]);
+      await page.emulateMedia({ colorScheme: scheme, forcedColors: "none" });
+      await scrollTo(9999);
+      await expect.poll(() => shaded(c), `${where}, at the end`).toEqual([true, false]);
+      // Three steps fit, and hide nothing.
+      await strip.evaluate((s) => {
+        (s as HTMLElement).style.setProperty("--qv-n", "3");
+        s.querySelectorAll<HTMLElement>("[data-qv-step]").forEach((e) => { if (Number(e.dataset.qvStep) > 2) e.style.display = "none"; });
+      });
+      expect(await strip.evaluate((s) => s.scrollWidth - s.clientWidth), where).toBe(0);
+      await expect.poll(() => shaded(c), `${where}, when all of it is seen`).toEqual([false, false]);
+    }
+  });
+}
+
+test("on the board a picture stands as close to the text around it as a table on a card without one", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  /** Above the question, above and under the picture or table, and under the last text. */
+  const gaps = async (id: string, ready: string) =>
+    (await openBoard(page, WIKI, id, ready)).locator(".wiki-wi-rendered").first().evaluate((box) => {
+      const block = box.querySelector("section.qp, table")!;
+      const texts = [...box.childNodes].filter((n) => n !== block && n.textContent!.trim()).map((n) => {
+        const r = document.createRange();
+        r.selectNodeContents(n);
+        return [...r.getClientRects()].filter((x) => x.width > 1);
+      });
+      const [b, t] = [box.getBoundingClientRect(), block.getBoundingClientRect()];
+      const above = texts.filter((r) => r[0]!.top < t.top).flat();
+      const under = texts.filter((r) => r[0]!.top >= t.bottom).flat();
+      return [Math.min(...above.map((r) => r.top)) - b.top, t.top - Math.max(...above.map((r) => r.bottom)), Math.min(...under.map((r) => r.top)) - t.bottom, b.bottom - Math.max(...under.map((r) => r.bottom))];
+    });
+  const plain = await gaps("O9", ".wiki-wi-rendered table");
+  const picture = await gaps("O1", ".qv");
+  // The picture is a box with a border, and keeps the room it has on the page above it.
+  const own = [0, 13, 0, 0];
+  expect(picture.map((px, i) => Math.abs(px - plain[i]! - own[i]!) <= 2), `${picture} against ${plain}`).toEqual([true, true, true, true]);
 });
 
 /** A picture of a whole board card, with `VISIT_SHOTS` set. */

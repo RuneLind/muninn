@@ -173,6 +173,22 @@ export function wireVisits(doc: Document): void {
     step?.closest(".qv-strip")!.querySelectorAll("[data-qv-step]").forEach((s) => s.setAttribute("tabindex", s === step ? "0" : "-1"));
   });
   doc.addEventListener("focusout", (e) => { if (!e.relatedTarget) light(null); });
+  // The browser leaves a step that is partly seen where it is. Only the strip is moved, until the step
+  // is clear of both shaded edges (`.qv-lane::before` and `::after`), its focus ring too; one wider than the room shows its start.
+  const EDGE = 16;
+  const showWhole = (target: EventTarget | null) => {
+    const step = (target as Element | null)?.closest?.("[data-qv-step]");
+    const strip = step?.closest(".qv-strip");
+    const who = step?.parentElement?.querySelector(".qv-who");
+    if (!step || !strip || !who) return;
+    const at = step.getBoundingClientRect();
+    const left = who.getBoundingClientRect().right + EDGE;
+    const right = strip.getBoundingClientRect().left + strip.clientLeft + strip.clientWidth - EDGE;
+    if (at.left < left || at.width > right - left) strip.scrollLeft += at.left - left;
+    else if (at.right > right) strip.scrollLeft += at.right - right;
+  };
+  // Tab lands here on keyup. Not on focus: a press with the mouse, or a card drawn anew, must not move the strip.
+  doc.addEventListener("keyup", (e) => { if (e.key === "Tab") showWhole(e.target); });
   doc.addEventListener("keydown", (e) => {
     const step = (e.target as Element | null)?.closest?.("[data-qv-step]");
     if (!step || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
@@ -181,6 +197,10 @@ export function wireVisits(doc: Document): void {
     const to = ({ ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: all.length - 1 } as Record<string, number>)[e.key];
     if (to === undefined) return;
     e.preventDefault();
-    all[Math.min(all.length - 1, Math.max(0, to))]!.focus();
+    const next = all[Math.min(all.length - 1, Math.max(0, to))]!;
+    showWhole(next);
+    // The page stays, unless the step's lane is out of the window: focus must be seen.
+    const now = next.getBoundingClientRect();
+    next.focus({ preventScroll: next.contains(doc.elementFromPoint(now.left + 5, now.top + now.height / 2)) });
   });
 }
