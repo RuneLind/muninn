@@ -40,10 +40,8 @@ export async function until(what: string, ok: () => boolean | Promise<boolean>):
 
 // ── The model service: every request waits for the test to write its answer ──
 
-export interface ModelTurn { model: string; say: (text: string) => void; end: () => void }
+export interface ModelTurn { say: (text: string) => void; end: () => void }
 export const modelTurns: ModelTurn[] = [];
-/** Every turn is answered and ended at once, for a test about something else. */
-export const autoAnswer = { on: false };
 let model: ReturnType<typeof Bun.serve>;
 export let bot: BotConfig;
 let bots: BotConfig[];
@@ -58,21 +56,17 @@ export function setupChatPage(own: () => Partial<BotConfig> | Promise<Partial<Bo
       port: 0,
       hostname: "127.0.0.1",
       idleTimeout: 0,
-      fetch: (req) => new Response(new ReadableStream({
-        async start(c) {
-          const { model } = await req.json() as { model: string };
+      fetch: () => new Response(new ReadableStream({
+        start(c) {
           const send = (s: string) => c.enqueue(new TextEncoder().encode(`data: ${s}\n\n`));
-          const turn: ModelTurn = {
-            model,
+          modelTurns.push({
             say: (text) => send(JSON.stringify({ choices: [{ delta: { content: text } }] })),
             end: () => {
               send(JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] }));
               send("[DONE]");
               c.close();
             },
-          };
-          modelTurns.push(turn);
-          if (autoAnswer.on) { turn.say("Fine."); turn.end(); }
+          });
         },
       }), { headers: { "content-type": "text/event-stream" } }),
     });
@@ -84,7 +78,6 @@ export function setupChatPage(own: () => Partial<BotConfig> | Promise<Partial<Bo
   beforeEach(() => {
     chatState.clear();
     modelTurns.length = 0;
-    autoAnswer.on = false;
   });
   afterEach(async () => {
     await releaseInserts();
@@ -195,8 +188,6 @@ export async function openPage(opts: PageOptions = {}) {
     /** Answers kept back after the server has given them, in order. */
     holdAnswer: null as ((c: Call) => boolean) | null,
     heldAnswers: [] as (() => void)[],
-    /** The server has done what the request asks, and its answer never reaches the page. */
-    loseAnswer: null as ((c: Call) => boolean) | null,
     /** Thread reads the page has got. */
     landed: 0,
     /** Live frames kept back, in order. */
@@ -288,7 +279,6 @@ export async function openPage(opts: PageOptions = {}) {
       held();
       await new Promise<void>((r) => page.heldAnswers.push(r));
     }
-    if (page.loseAnswer?.(call)) throw new TypeError("fetch failed");
     if (call.method === "GET" && url.includes("/messages?thread=")) page.landed++;
     if (closed) held();
     return closed ? new Promise(() => {}) : res;
@@ -358,8 +348,8 @@ export async function openPage(opts: PageOptions = {}) {
 }
 
 /** The page with the given thread open and connected. */
-export async function openThread(threadId: string, opts: PageOptions = {}, search = "") {
-  const page = await openPage({ ...opts, url: `http://localhost/chat?bot=${BOT}&thread=${threadId}${search}` });
+export async function openThread(threadId: string, opts: PageOptions = {}) {
+  const page = await openPage({ ...opts, url: `http://localhost/chat?bot=${BOT}&thread=${threadId}` });
   await until("the thread is open and read", () => page.sockets[0]?.open === true && !page.box().disabled && page.landed > 0 && page.landed === page.reads().length && page.all("[data-stale]").length === 0);
   await (opts.stoppedClock ? page.settled() : sleep(20));
   return page;

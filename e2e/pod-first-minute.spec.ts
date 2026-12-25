@@ -1176,7 +1176,7 @@ async function withConnector(page: Page): Promise<void> {
     await r.fulfill({ response, json: { ...(await response.json()), connectors: [{ id: STUB_CONNECTOR, name: "Stub", connectorType: "openai-compat" }] } });
   });
   await page.route("**/chat/preferences/**", (r) => r.fulfill({ json: { connectorId: STUB_CONNECTOR } }));
-  await page.route("**/chat/threads/*/connector", (r) => r.fulfill({ json: { ok: true, connectorId: STUB_CONNECTOR } }));
+  await page.route("**/chat/threads/*/connector", (r) => r.fulfill({ json: { ok: true } }));
 }
 
 for (const during of ["stamp", "pending read"] as const) {

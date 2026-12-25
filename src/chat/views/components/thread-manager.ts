@@ -9,7 +9,7 @@
 //            sessionUser, selectedUsername, selectedConnectorId, connectors, activeConvId
 //   DOM:     threadList, chatInput, chatSend, chatHeader, chatMessages
 //   Helpers: escapeHtml, escapeAttr, timeAgo
-//   Funcs:   loadThreadMessages, updateInspector, syncConnectorDropdown, modelNotice,
+//   Funcs:   loadThreadMessages, updateInspector, syncConnectorDropdown,
 //            clearChat, scrollToBottom, setChatStatusText, isInputRefusal,
 //            returnToBox, clearInputRefusal, sourcePanel.shutDrawers
 //
@@ -201,7 +201,6 @@ export function threadManagerScript(): string {
     threads = [];
     activeThreadId = null;
     activeConvId = null;
-    if (modelNotice && !modelNotice.threadId) modelNotice = null;
     clearChat();
     renderThreadList();
   }
@@ -307,18 +306,13 @@ export function threadManagerScript(): string {
     var known = findThread(threadId);
     if (known) return known;
     var convId = activeConvId;
-    var thread = await readOneThread(threadId);
-    if (thread && thread.kind === 'wiki' && activeConvId === convId) threads.push(thread);
-    return thread;
-  }
-
-  /** The server's thread, 'gone', or null when it could not be read. */
-  async function readOneThread(threadId) {
     try {
       var res = await authedFetch('/chat/threads/' + encodeURIComponent(threadId));
       if (!res.ok) return res.status === 404 ? 'gone' : null;
       var data = await res.json();
-      return data && data.thread && data.thread.id === threadId ? data.thread : null;
+      if (!data || !data.thread || data.thread.id !== threadId) return null;
+      if (data.thread.kind === 'wiki' && activeConvId === convId) threads.push(data.thread);
+      return data.thread;
     } catch { return null; }
   }
 

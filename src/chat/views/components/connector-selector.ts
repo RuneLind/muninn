@@ -2,8 +2,7 @@
 // via connectorSelectorScript(). Injected INSIDE the CHAT_SCRIPT IIFE so it has
 // access to IIFE-scoped variables (selectedBot, bots, threads, connectors,
 // selectedUserId, activeThreadId, renderThreadList, updateInspector, escapeHtml,
-// getBotInfo, keepPlace, findThread, isWikiThread and readOneThread from
-// thread-manager.ts, etc.).
+// getBotInfo, isWikiThread from thread-manager.ts, etc.).
 
 /** Returns all connector selector functions as a browser-compatible JS string. */
 export function connectorSelectorScript(): string {
@@ -14,79 +13,18 @@ export function connectorSelectorScript(): string {
   var connectorSelector = document.getElementById('connectorSelector');
   var selectedConnectorId = '';  // '' = bot default
 
-  var PICK_REFUSED = 'The model was not changed: the server did not accept the choice.';
-  var PICK_UNKNOWN = 'The model may not have been changed: the server gave no clear answer.';
-  var STAMP_REFUSED = 'The server did not accept the remembered model, so this thread answers with the bot\u2019s default.';
-  var modelNotice = null;             // { threadId (null: none open), text, connectorId it speaks of }: one at a time
-  var lastPick = null;                // the newest pick, in any thread or none
-  var threadPicks = {};               // thread id -> its newest pick, until that fails: it answers for an earlier one
-
-  function setModelNotice(threadId, text, connectorId) {
-    if (text) modelNotice = { threadId: threadId || null, text: text, connectorId: connectorId };
-    else if (modelNotice && modelNotice.threadId === (threadId || null)) modelNotice = null;
-    showModelNotice();
+  // Sync preferred connector to DB so extensions (Jira plugin) and page reloads get the same selection
+  function syncPreferredConnector(userId, botName, connectorId) {
+    if (!userId || !botName) return;
+    authedFetch('/chat/preferences/' + encodeURIComponent(userId) + '/' + encodeURIComponent(botName) + '/connector', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ connectorId: connectorId || null }),
+    }).catch(function() {});
   }
 
-  function showModelNotice() {
-    var thread = modelNotice && findThread(modelNotice.threadId);
-    // Dropped for good once untrue: the thread has that model by now, or any
-    // model where the bot's default was to answer. One said with no thread
-    // open goes when one is.
-    if (thread ? (thread.connectorId || null) === modelNotice.connectorId || (thread.connectorId && modelNotice.text === STAMP_REFUSED)
-      : modelNotice && !modelNotice.threadId && activeThreadId) modelNotice = null;
-    var el = document.getElementById('chatModelNotice');
-    var text = modelNotice && modelNotice.threadId === (activeThreadId || null) ? modelNotice.text : '';
-    if (el.textContent !== text) keepPlace(function() {
-      el.textContent = text;
-      el.hidden = !text;
-    });
-  }
-
-  /** The route's own answer: 200, or 400, 403, 404 or 409 for a refusal. Status
-   *  0 for anything else: the server may have done it all the same. */
-  async function writeModel(method, url, body) {
-    try {
-      var res = await authedFetch(url, {
-        method: method,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-      var answer = await res.json();
-      if (res.ok ? answer.ok === true : [400, 403, 404, 409].includes(res.status) && !!answer.error) return { status: res.status, connectorId: answer.connectorId };
-    } catch {}
-    return { status: 0 };
-  }
-
-  // Sync preferred connector to DB so extensions (Jira plugin) and page reloads get the same selection.
-  // True when the server refused it.
-  async function syncPreferredConnector(userId, botName, connectorId) {
-    if (!userId || !botName) return false;
-    var answer = await writeModel('PUT', '/chat/preferences/' + encodeURIComponent(userId) + '/' + encodeURIComponent(botName) + '/connector', { connectorId: connectorId || null });
-    if (answer.status >= 400) forgetModel(userId, botName, connectorId);
-    return answer.status >= 400;
-  }
-
-  /** The stored preference, '' for none; null when it could not be read. */
-  async function readPreferredConnector(userId, botName) {
-    try {
-      var res = await authedFetch('/chat/preferences/' + encodeURIComponent(userId) + '/' + encodeURIComponent(botName));
-      return res.ok ? (await res.json()).connectorId || '' : null;
-    } catch { return null; }
-  }
-
-  // The server refused this remembered model: the stored one takes its place,
-  // unless another has been picked, before or during the read.
-  async function forgetModel(userId, botName, connectorId) {
-    try { if (localStorage.getItem(connectorStorageKey(botName)) === connectorId) localStorage.removeItem(connectorStorageKey(botName)); } catch {}
-    var stored = await readPreferredConnector(userId, botName);
-    if (selectedUserId !== userId || selectedBot !== botName || selectedConnectorId !== connectorId) return;
-    selectedConnectorId = connectors.some(function(c) { return c.id === stored; }) ? stored : '';
-    syncConnectorDropdown();
-    updateInspector();
-  }
-
-  function connectorStorageKey(botName) {
-    return 'muninn-connector-' + (botName || 'default');
+  function connectorStorageKey() {
+    return 'muninn-connector-' + (selectedBot || 'default');
   }
 
   async function populateConnectorDropdown() {
@@ -109,14 +47,22 @@ export function connectorSelectorScript(): string {
 
     // Restore from DB (single source of truth), fall back to localStorage for migration
     selectedConnectorId = '';
-    var preferred = selectedUserId && selectedBot ? await readPreferredConnector(selectedUserId, selectedBot) : '';
+    var preferred = '';
+    if (selectedUserId && selectedBot) {
+      try {
+        var prefRes = await authedFetch('/chat/preferences/' + encodeURIComponent(selectedUserId) + '/' + encodeURIComponent(selectedBot));
+        if (prefRes.ok) {
+          var prefData = await prefRes.json();
+          if (prefData.connectorId) preferred = prefData.connectorId;
+        }
+      } catch {}
+    }
     if (gen !== threadPickGen) return;  // another bot or user by now: its own call fills this in
-    selectedConnectorId = preferred || '';
+    selectedConnectorId = preferred;
     // Fall back to localStorage if DB has no preference yet, and migrate to DB
-    // (not over one that could not be read)
     if (!selectedConnectorId) {
-      try { selectedConnectorId = localStorage.getItem(connectorStorageKey(selectedBot)) || ''; } catch {}
-      if (selectedConnectorId && preferred !== null) {
+      try { selectedConnectorId = localStorage.getItem(connectorStorageKey()) || ''; } catch {}
+      if (selectedConnectorId) {
         syncPreferredConnector(selectedUserId, selectedBot, selectedConnectorId);
       }
     }
@@ -136,8 +82,8 @@ export function connectorSelectorScript(): string {
   // with whatever the sidebar remembered, silently changing which model answered.
   //
   // The registry lives HERE rather than at a call site because there are TWO
-  // stamping paths (sendPendingMessage for the seed, sendMessage before each send);
-  // gating only the first leaves the reader's own messages stamped.
+  // stamping paths (handleDeepLink, then sendMessage right before each send);
+  // gating only the first leaves the seeded turn stamped anyway.
   //
   // It is keyed by THREAD and never released. A single boolean released after the
   // seeded turn protected exactly one message: the reader's SECOND message in the
@@ -151,14 +97,15 @@ export function connectorSelectorScript(): string {
 
   // A wiki page's Discuss thread (\`kind = 'wiki'\`, Discuss v2; isWikiThread
   // in thread-manager.ts) always runs on the wiki's own bot and connector: the
-  // server ignores a connector on it and refuses a stamp, so
+  // server ignores a connector on it and refuses a stamp, but
+  // stampConnectorOnThread below updates the thread's label before it knows, so
   // the selector is hidden on one and never stamps it.
   function suppressConnectorStamp(threadId) {
     if (threadId) connectorStampSuppressedThreads[threadId] = true;
   }
 
   // Stamp a connector on a thread (connectorId '' or null clears it → bot default).
-  // When onlyIfEmpty=true, never overwrites a listed thread's connector — used by the
+  // When onlyIfEmpty=true, never overwrites an existing connector — used by the
   // deep-link and send-message paths so the Jira plugin's chosen connector
   // (already stamped on the thread) survives the sidebar's preferred-connector
   // default. The dropdown-change path passes onlyIfEmpty=false to allow the
@@ -179,75 +126,41 @@ export function connectorSelectorScript(): string {
         break;
       }
     }
-    var userId = selectedUserId, botName = selectedBot, pick = threadPicks[threadId];
-    // A pick made in this thread since then is the one to tell of.
-    function overtaken() { return !!threadPicks[threadId] && threadPicks[threadId] !== pick; }
-    // A thread the page does not list (\`slack:\`) takes the page's model: the
-    // page could not show one the server kept.
-    var listed = !!findThread(threadId);
-    var body = { connectorId: effectiveId };
-    if (onlyIfEmpty && listed) body.onlyIfEmpty = true;
-    var answer = await writeModel('PATCH', '/chat/threads/' + encodeURIComponent(threadId) + '/connector', body);
-    if (answer.status === 200 && answer.connectorId === undefined) answer.status = 0;
-    if (answer.status === 400) forgetModel(userId, botName, connectorId || '');
-
-    if (answer.status === 200) {
-      labelThread(threadId, answer.connectorId);
-      setModelNotice(threadId, '');
-    } else if (onlyIfEmpty) {
-      if (answer.status === 400 && !overtaken()) setModelNotice(threadId, listed ? STAMP_REFUSED : PICK_REFUSED, effectiveId);
-      return;  // not known: the next message tries again
-    } else {
-      var read = {};
-      if (!answer.status) (findThread(threadId) || {}).rowRead = read;
-      var row = answer.status ? null : await readOneThread(threadId);
-      // Not over a label named since the read was sent, by an answer or a new list.
-      if (row && row !== 'gone' && (findThread(threadId) || {}).rowRead === read) labelThread(threadId, row.connectorId, row.connectorName);
-      if (overtaken()) return;
-      if (!row || (row.connectorId || null) !== effectiveId) {
-        delete threadPicks[threadId];
-        setModelNotice(threadId, answer.status ? PICK_REFUSED : PICK_UNKNOWN, effectiveId);
+    try {
+      await authedFetch('/chat/threads/' + encodeURIComponent(threadId) + '/connector', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ connectorId: effectiveId }),
+      });
+      // Update local thread data
+      for (var j = 0; j < threads.length; j++) {
+        if (threads[j].id === threadId) {
+          threads[j].connectorId = effectiveId;
+          threads[j].connectorName = null;
+          if (effectiveId) {
+            for (var k = 0; k < connectors.length; k++) {
+              if (connectors[k].id === effectiveId) { threads[j].connectorName = connectors[k].name; break; }
+            }
+          }
+          break;
+        }
       }
-    }
-    if (threadId !== activeThreadId || overtaken()) return;
-    syncConnectorDropdown();
-    updateInspector();
-  }
-
-  /** What the server has said the thread has. */
-  function labelThread(threadId, connectorId, name) {
-    var thread = findThread(threadId);
-    if (!thread) return;
-    var connector = connectors.find(function(c) { return c.id === connectorId; });
-    thread.rowRead = null;  // one still out is older
-    thread.connectorId = connectorId || null;
-    thread.connectorName = connector ? connector.name : name || null;
-    renderThreadList();
+      renderThreadList();
+    } catch {}
   }
 
   connectorDropdown.addEventListener('change', function() {
-    var userId = selectedUserId, botName = selectedBot;
-    var pick = lastPick = { threadId: activeThreadId };
-    threadPicks[activeThreadId] = pick;
-    setModelNotice(activeThreadId, '');
     selectedConnectorId = connectorDropdown.value;
-    try { localStorage.setItem(connectorStorageKey(selectedBot), selectedConnectorId); } catch {}
-    var connectorId = selectedConnectorId;
-    syncPreferredConnector(userId, botName, connectorId).then(function(refused) {
-      // With no thread to write, only this tells of it. The bot's default is ''
-      // here, which no thread «has»: the refusal stands where the thread is empty.
-      if (!refused || pick.threadId || lastPick !== pick || selectedUserId !== userId || selectedBot !== botName) return;
-      setModelNotice(isWikiThread(activeThreadId) ? null : activeThreadId, PICK_REFUSED, connectorId);
-    });
+    try { localStorage.setItem(connectorStorageKey(), selectedConnectorId); } catch {}
+    syncPreferredConnector(selectedUserId, selectedBot, selectedConnectorId);
     // Stamp the new connector on the active thread (or clear it if "Bot default")
     if (activeThreadId) {
-      stampConnectorOnThread(activeThreadId, connectorId, false);
+      stampConnectorOnThread(activeThreadId, selectedConnectorId);
     }
     updateInspector();
   });
 
   function syncConnectorDropdown() {
-    showModelNotice();
     var wiki = isWikiThread(activeThreadId);
     connectorSelector.style.display = connectors.length > 0 && !wiki ? '' : 'none';
     if (!connectors.length || wiki) return;

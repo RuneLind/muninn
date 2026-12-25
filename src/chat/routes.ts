@@ -10,7 +10,7 @@ import { refuseTypedText } from "./input-scan.ts";
 import { renderChatPage } from "./views/page.ts";
 import { startThreadName } from "./views/components/start-question.ts";
 import { THREAD_READ_LIMIT } from "./views/components/thread-read-merge.ts";
-import { ensureDefaultThread, listThreads, createThread, deleteThreadById, getThreadById, updateThreadConnector, setThreadAutoRespondPaused, WikiThreadRefused } from "../db/threads.ts";
+import { ensureDefaultThread, listThreads, createThread, deleteThreadById, getThreadById, updateThreadConnector, setThreadAutoRespondPaused } from "../db/threads.ts";
 import { listConnectors, getConnector } from "../db/connectors.ts";
 import { getUsersSummary } from "../db/stats.ts";
 import { getChatPreferences, setPreferredConnector, getBotDefaultUser, setBotDefaultUser } from "../db/chat-preferences.ts";
@@ -49,9 +49,6 @@ import { readonlyCandidateRoot } from "../dashboard/routes/wiki-egress.ts";
 import { quizNavHref } from "../dashboard/routes/wiki-quiz.ts";
 
 const log = getLog("chat");
-
-/** Here: the connector it names has been deleted. */
-const isForeignKeyViolation = (err: unknown) => (err as { code?: unknown } | null)?.code === "23503";
 
 /**
  * Map an analysis-phase research prompt marker to the dev_run `research_stage` it
@@ -314,8 +311,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       return c.json({ connectorId: prefs.preferredConnectorId });
     } catch (err) {
       log.error("Failed to fetch chat preferences: {error}", { error: err instanceof Error ? err.message : String(err) });
-      // No «none is stored»: the page would write its own copy over the stored one.
-      return c.json({ connectorId: null, error: "Failed to fetch chat preferences" }, 500);
+      return c.json({ connectorId: null });
     }
   });
 
@@ -334,7 +330,6 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       await setPreferredConnector(userId, botName, connectorId);
       return c.json({ ok: true });
     } catch (err) {
-      if (isForeignKeyViolation(err)) return c.json({ error: "No such connector" }, 400);
       log.error("Failed to save chat preferences: {error}", { error: err instanceof Error ? err.message : String(err) });
       return c.json({ error: "Failed to save preferences" }, 500);
     }
@@ -553,29 +548,22 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     return c.json({ thread });
   });
 
-  // Update a thread's connector; with `onlyIfEmpty`, only when it has none. The
-  // answer is what the thread has after the write.
+  // Update a thread's connector
   app.patch("/threads/:id/connector", async (c) => {
     const id = c.req.param("id");
     if (!isValidUuid(id)) return c.json({ error: "Invalid thread ID" }, 400);
     const owned = await requireOwnedResource(c, "thread", id);
     if (!owned.ok) return c.json({ error: "Thread not found" }, 404);
-    const body = await c.req.json<{ connectorId: string | null; onlyIfEmpty?: boolean }>();
-    if (body.connectorId != null && !isValidUuid(body.connectorId)) {
+    const body = await c.req.json<{ connectorId: string | null }>();
+    if (body.connectorId && !isValidUuid(body.connectorId)) {
       return c.json({ error: "Invalid connectorId" }, 400);
     }
-    if (body.onlyIfEmpty !== undefined && typeof body.onlyIfEmpty !== "boolean") {
-      return c.json({ error: "onlyIfEmpty must be a boolean" }, 400);
-    }
     try {
-      const row = await updateThreadConnector(id, body.connectorId ?? null, body.onlyIfEmpty === true);
-      if (!row) return c.json({ error: "Thread not found" }, 404);
-      return c.json({ ok: true, connectorId: row.connectorId });
+      const updated = await updateThreadConnector(id, body.connectorId ?? null);
+      if (!updated) return c.json({ error: "Thread not found" }, 404);
+      return c.json({ ok: true });
     } catch (err) {
-      if (isForeignKeyViolation(err)) return c.json({ error: "No such connector" }, 400);
-      if (err instanceof WikiThreadRefused) return c.json({ error: err.message }, 409);
-      log.error("Failed to update a thread's connector: {error}", { error: err instanceof Error ? err.message : String(err) });
-      return c.json({ error: "Failed to update the thread's connector" }, 500);
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
     }
   });
 

@@ -97,7 +97,6 @@ export async function renderChatPage(opts?: { role?: AuthRole | null; authProvid
       </div>
       <div class="chat-wiki-bar" id="chatWikiBar" hidden></div>
       <div class="chat-link-notice" id="chatLinkNotice" role="status" hidden></div>
-      <div class="chat-link-notice" id="chatModelNotice" role="status" hidden></div>
       <div class="chat-link-notice" id="chatStartNotice" role="alert" hidden><span></span> <button type="button" class="chat-wiki-btn">Try again</button></div>
       <div class="chat-body">
         ${requestProgressHtml()}
@@ -802,7 +801,6 @@ const CHAT_SCRIPT = `
     var arPill = document.getElementById('autoRespondPill');
     if (arPill) { arPill.hidden = true; arPill.classList.remove('paused'); }
     connectorDropdown.value = selectedConnectorId;
-    showModelNotice();
     setChatStatusText('');
     setLinkNotice('');
     clearInputRefusal();

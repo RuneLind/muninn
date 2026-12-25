@@ -96,7 +96,7 @@ async function harness(opts: {
         status,
         json: async () => (url.indexOf("/chat/pending/") === 0 || url.indexOf("/chat/pending/") > -1
           ? { text: opts.pendingText || "" }
-          : { ok: true, connectorId: init?.body ? JSON.parse(init.body).connectorId : null }),
+          : {}),
       };
     },
   };
@@ -116,7 +116,7 @@ async function harness(opts: {
     "function renderThreadList(){} function updateInspector(){}" +
     "function escapeHtml(s){return s;} function getBotInfo(){return null;}" +
     "function getSkipExtractions(){return false;}" +
-    "function scrollToBottom(){} function keepPlace(f){ f(); }" +
+    "function scrollToBottom(){}" +
     "async function selectBot(_b, t){ activeConvId = 'C1'; activeThreadId = t || null; }" +
     threadKindScript() +
     connectorSelectorScript() +
@@ -342,7 +342,7 @@ async function pageHarness(opts: {
     "var sessionUser = null; var activeThreadId = null; var activeConvId = null;" +
     "function updateInspector(){} function clearChat(){} function loadThreadMessages(){}" +
     "function escapeHtml(s){return s;} function escapeAttr(s){return s;} function timeAgo(){return '';}" +
-    "function getBotInfo(){return null;} function getSkipExtractions(){return false;} function scrollToBottom(){} function keepPlace(f){ f(); }" +
+    "function getBotInfo(){return null;} function getSkipExtractions(){return false;} function scrollToBottom(){}" +
     "async function selectBot(_b, t){ activeConvId = 'C1'; activeThreadId = null; await loadThreads(t); }" +
     // The real bar (renderWikiBar, WIKI_CLOSED_TEXT, wikiThreadClosedHere); its own tests are wiki-thread-messages.test.ts's.
     wikiThreadBarScript() +

@@ -124,22 +124,16 @@ export async function getThreadById(threadId: string): Promise<Thread | null> {
   return row ? rowToThread(row) : null;
 }
 
-/** Update a thread's connector_id. Pass null to clear; with `onlyIfEmpty` a
- *  thread that has one keeps it, decided in the one statement. Returns what the
- *  row holds after the write, or null if thread not found. Throws
- *  {@link WikiThreadRefused} on a wiki thread: its bot and connector are the
- *  wiki's (`resolveWikiSynthesisBot`, D6), never a stamp. */
-export async function updateThreadConnector(threadId: string, connectorId: string | null, onlyIfEmpty = false): Promise<{ connectorId: string | null } | null> {
+/** Update a thread's connector_id. Pass null to clear. Returns false if thread
+ *  not found. Throws {@link WikiThreadRefused} on a wiki thread: its bot and
+ *  connector are the wiki's (`resolveWikiSynthesisBot`, D6), never a stamp. */
+export async function updateThreadConnector(threadId: string, connectorId: string | null): Promise<boolean> {
   const sql = getDb();
-  const [thread] = await sql`SELECT kind FROM threads WHERE id = ${threadId}`;
-  if (!thread) return null;
-  if (thread.kind === "wiki") throw new WikiThreadRefused("carry a connector");
-  const [row] = await sql`
-    UPDATE threads
-    SET connector_id = CASE WHEN ${onlyIfEmpty} AND connector_id IS NOT NULL THEN connector_id ELSE ${connectorId}::uuid END
-    WHERE id = ${threadId} AND kind <> 'wiki'
-    RETURNING connector_id`;
-  return row ? { connectorId: row.connector_id as string | null } : null;
+  const [row] = await sql`SELECT kind FROM threads WHERE id = ${threadId}`;
+  if (!row) return false;
+  if (row.kind === "wiki") throw new WikiThreadRefused("carry a connector");
+  const result = await sql`UPDATE threads SET connector_id = ${connectorId} WHERE id = ${threadId} AND kind <> 'wiki'`;
+  return result.count > 0;
 }
 
 /**
