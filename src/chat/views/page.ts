@@ -750,7 +750,9 @@ const CHAT_SCRIPT = `
 
   document.getElementById('botSelector').addEventListener('click', function(e) {
     var pill = e.target.closest('.bot-pill');
-    if (pill) selectBot(pill.dataset.bot);
+    if (!pill) return;
+    if (pill.dataset.bot === selectedBot && !selectedUserId) retryThreadList();
+    else selectBot(pill.dataset.bot);
   });
 
   // User selector change

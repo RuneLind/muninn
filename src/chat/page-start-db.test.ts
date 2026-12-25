@@ -159,6 +159,27 @@ describe("auth off: the list of users cannot be read", () => {
     });
   }
 
+  test("the page was opened by a link: the next pick of the bot opens the linked thread, not another", async () => {
+    const linked = await plainThread("linked");
+    await plainThread("main");
+    let failing = true;
+    const page = await openPage({ url: `http://localhost/chat?bot=${BOT}&thread=${linked.id}`, answer: (c) => (failing && c.url === USERS ? down() : undefined) });
+    await until("the notice", () => said(page) !== "");
+    await page.quiet();
+    failing = false;
+    pill(page)!.click();
+    await until("a thread is open", () => !page.box().disabled);
+    await page.quiet();
+    expect(page.$(".thread-item.active")!.dataset.id).toBe(linked.id);
+    // Only that once: another bot, and this one again, open as ever.
+    pill(page, BOT2)!.click();
+    await page.quiet();
+    pill(page)!.click();
+    await until("a thread is open", () => !!page.$(".thread-item.active"));
+    await page.quiet();
+    expect(page.$(".thread-item.active .thread-item-name")!.textContent).toBe("main");
+  });
+
   test("an empty list is no failure", async () => {
     const page = await openPage({ users: [] });
     await until("the users are read", () => page.$("#threadList")!.textContent!.includes("Select a bot") && count(page, USERS) === 1);

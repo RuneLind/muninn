@@ -40,8 +40,10 @@ export async function until(what: string, ok: () => boolean | Promise<boolean>):
 
 // ── The model service: every request waits for the test to write its answer ──
 
-export interface ModelTurn { say: (text: string) => void; end: () => void }
+export interface ModelTurn { model: string; say: (text: string) => void; end: () => void }
 export const modelTurns: ModelTurn[] = [];
+/** Every turn is answered and ended at once, for a test about something else. */
+export const autoAnswer = { on: false };
 let model: ReturnType<typeof Bun.serve>;
 export let bot: BotConfig;
 let bots: BotConfig[];
@@ -56,17 +58,21 @@ export function setupChatPage(): void {
       port: 0,
       hostname: "127.0.0.1",
       idleTimeout: 0,
-      fetch: () => new Response(new ReadableStream({
-        start(c) {
+      fetch: (req) => new Response(new ReadableStream({
+        async start(c) {
+          const { model } = await req.json() as { model: string };
           const send = (s: string) => c.enqueue(new TextEncoder().encode(`data: ${s}\n\n`));
-          modelTurns.push({
+          const turn: ModelTurn = {
+            model,
             say: (text) => send(JSON.stringify({ choices: [{ delta: { content: text } }] })),
             end: () => {
               send(JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] }));
               send("[DONE]");
               c.close();
             },
-          });
+          };
+          modelTurns.push(turn);
+          if (autoAnswer.on) { turn.say("Fine."); turn.end(); }
         },
       }), { headers: { "content-type": "text/event-stream" } }),
     });
@@ -78,12 +84,16 @@ export function setupChatPage(): void {
   beforeEach(() => {
     chatState.clear();
     modelTurns.length = 0;
+    autoAnswer.on = false;
   });
   afterEach(async () => {
     await releaseInserts();
     for (const p of open.splice(0)) p.close();
     // Or the next test's TRUNCATE meets their queries, which can end in a deadlock.
-    await Promise.allSettled(serving);
+    await Promise.race([Promise.allSettled(serving.keys()), sleep(3000)]);
+    const left = [...serving.values()];
+    serving.clear();  // or every later test of the file waits for them too
+    if (left.length) throw new Error(`the routes still had not answered 3 s after the test: ${left.join(", ")}`);
   });
 }
 
@@ -107,7 +117,7 @@ type WsEvent = { type: string; message?: { sender: string } };
 
 const open: { close: () => void }[] = [];
 /** Requests the routes are still working on. */
-const serving = new Set<Promise<Response>>();
+const serving = new Map<Promise<Response>, string>();
 export async function openPage(opts: PageOptions = {}) {
   const win = new Window({ url: opts.url ?? "http://localhost/chat", settings: { disableJavaScriptEvaluation: true, disableJavaScriptFileLoading: true, disableCSSFileLoading: true } });
   let script = "";
@@ -127,7 +137,7 @@ export async function openPage(opts: PageOptions = {}) {
 
   const serve = (url: string, request: RequestInit) => {
     const res = Promise.resolve(app.request(url, request));
-    serving.add(res);
+    serving.set(res, `${request.method ?? "GET"} ${url}`);
     return res.finally(() => serving.delete(res));
   };
 
@@ -141,6 +151,8 @@ export async function openPage(opts: PageOptions = {}) {
     /** Answers kept back after the server has given them, in order. */
     holdAnswer: null as ((c: Call) => boolean) | null,
     heldAnswers: [] as (() => void)[],
+    /** The server has done what the request asks, and its answer never reaches the page. */
+    loseAnswer: null as ((c: Call) => boolean) | null,
     /** Thread reads the page has got. */
     landed: 0,
     /** Live frames kept back, in order. */
@@ -218,6 +230,7 @@ export async function openPage(opts: PageOptions = {}) {
       await res.clone().text();
       await new Promise<void>((r) => page.heldAnswers.push(r));
     }
+    if (page.loseAnswer?.(call)) throw new TypeError("fetch failed");
     if (call.method === "GET" && url.includes("/messages?thread=")) page.landed++;
     return closed ? new Promise(() => {}) : res;
   };

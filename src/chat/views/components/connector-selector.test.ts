@@ -9,9 +9,9 @@ import { CHAT_WIKI_CLOSED_NEUTRAL_TEXT, CHAT_WIKI_CLOSED_TEXT, wikiThreadBarScri
  * its remembered sidebar connector onto whatever thread it just opened.
  *
  * This is deliberately not a pure-helper test: the bug it guards lives in the
- * injected browser script, and it only reproduces across TWO call sites on one
- * turn (`handleDeepLink` stamps, then `sendMessage` stamps again just before the
- * seeded message is delivered). So the harness evaluates the REAL
+ * injected browser script, and TWO senders stamp: the waiting message of a deep
+ * link (`sendPendingMessage`) and every one the reader types after it
+ * (`sendMessage`), each once per message. So the harness evaluates the REAL
  * `connectorSelectorScript()` together with the REAL deep-link/send block lifted
  * out of `views/page.ts`, and drives the actual sequence.
  *
@@ -96,7 +96,7 @@ async function harness(opts: {
         status,
         json: async () => (url.indexOf("/chat/pending/") === 0 || url.indexOf("/chat/pending/") > -1
           ? { text: opts.pendingText || "" }
-          : { ok: true }),
+          : { ok: true, connectorId: init?.body ? JSON.parse(init.body).connectorId : null }),
       };
     },
   };
@@ -116,7 +116,7 @@ async function harness(opts: {
     "function renderThreadList(){} function updateInspector(){}" +
     "function escapeHtml(s){return s;} function getBotInfo(){return null;}" +
     "function getSkipExtractions(){return false;}" +
-    "function scrollToBottom(){}" +
+    "function scrollToBottom(){} function keepPlace(f){ f(); }" +
     "async function selectBot(_b, t){ activeConvId = 'C1'; activeThreadId = t || null; }" +
     threadKindScript() +
     connectorSelectorScript() +
@@ -156,7 +156,7 @@ describe("connector stamp suppression (&src=wiki)", () => {
     });
     await h.run();
     expect(h.patches.length).toBeGreaterThan(0);
-    expect(h.patches[0]!.body).toEqual({ connectorId: "sidebar-conn" });
+    expect(h.patches[0]!.body).toEqual({ connectorId: "sidebar-conn", onlyIfEmpty: true });
   });
 
   test("BASELINE: a loaded thread with NO connector is stamped too", async () => {
@@ -172,10 +172,9 @@ describe("connector stamp suppression (&src=wiki)", () => {
   });
 
   test("a wiki deep link leaves a '(bot default)' thread alone — through the SEND path", async () => {
-    // Both stamps run on this turn: handleDeepLink's, then sendMessage's right
-    // before the seeded message is POSTed. Gating only the first would leave the
-    // seeded turn stamped anyway, which is why the suppression lives inside
-    // stampConnectorBeforeSend.
+    // The seeded message is stamped once, by sendPendingMessage. The reader's
+    // own go through sendMessage, which is why the suppression lives inside
+    // stampConnectorBeforeSend, not at one of the two.
     const h = await harness({
       threads: [{ id: "T1", connectorId: null }],
       selectedConnectorId: "sidebar-conn", search: WIKI_LINK, pendingText: "seed",
@@ -324,7 +323,7 @@ async function pageHarness(opts: {
     "var sessionUser = null; var activeThreadId = null; var activeConvId = null; var READ_LIMIT_MS = 10000;" +
     "function updateInspector(){} function clearChat(){} function loadThreadMessages(){}" +
     "function escapeHtml(s){return s;} function escapeAttr(s){return s;} function timeAgo(){return '';}" +
-    "function getBotInfo(){return null;} function getSkipExtractions(){return false;} function scrollToBottom(){}" +
+    "function getBotInfo(){return null;} function getSkipExtractions(){return false;} function scrollToBottom(){} function keepPlace(f){ f(); }" +
     "async function selectBot(_b, t){ activeConvId = 'C1'; activeThreadId = null; await loadThreads(t); }" +
     // The real bar (renderWikiBar, WIKI_CLOSED_TEXT, wikiThreadClosedHere); its own tests are wiki-thread-messages.test.ts's.
     wikiThreadBarScript() +

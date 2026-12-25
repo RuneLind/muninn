@@ -48,6 +48,7 @@
 - `processChatMessage()` is the bridge between chat and the core AI pipeline.
 - Creates `say`, `setStatus`, `onTextDelta`, `onIntent`, `onToolStatus` callbacks that write to ChatState.
 - Connector resolution priority: thread connector > inline override > bot config.json.
+- Which model a thread has is the row's to say. The page takes it only from a `PATCH /chat/threads/:id/connector` answer (the row after the write) or a read of the thread, and reads the thread again when two writes overlapped or one had no clear answer (`settleModel`, `connector-selector.ts`). The write before a message sends `onlyIfEmpty`, so it never replaces a model.
 - All web chat messages are stored with platform `"web"` regardless of original conversation type.
 - For Slack conversations, gathers last 15 messages as channel context and provides `postToChannel` callback.
 
@@ -67,7 +68,7 @@ Five types: `telegram_dm`, `slack_dm`, `slack_channel`, `slack_assistant`, `web`
 |---|---|---|
 | `state.test.ts` | Unit | ChatState pub/sub, conversation CRUD, LRU message trimming (shells survive the cap) |
 | `ws.test.ts` | Unit | The socket's owner filter — acceptance 8's channel half. A `bun test` rather than an e2e spec ON PURPOSE: `MUNINN_AUTH=local` pins ONE identity per process, so a live server cannot be made to produce a second user's turn and the assertion would be vacuous there. Also `wsDataFor` (the upgrade → socket wiring) and the expiry cap |
-| `page-catch-up-db.test.ts`, `page-live-db.test.ts`, `page-order-db.test.ts`, `page-turns-db.test.ts`, `page-forgotten-db.test.ts`, `page-after-gap-db.test.ts` | Integration | The served page in happy-dom (`src/test/chat-page.ts`) against the real chat state, socket handler, routes, turn pipeline and test database: lost connections; messages that cross a read; what belongs to a message and where it stands; what belongs to one turn of two; a conversation the server forgot; the inspector, the dots and the sidebar's count after a gap. `e2e/chat-catch-up.spec.ts` cuts a real browser's connection |
+| `page-catch-up-db.test.ts`, `page-live-db.test.ts`, `page-order-db.test.ts`, `page-turns-db.test.ts`, `page-forgotten-db.test.ts`, `page-after-gap-db.test.ts`, `page-start-db.test.ts`, `page-models-db.test.ts` and `page-model-*-db.test.ts` (`src/test/chat-models.ts`) | Integration | The served page in happy-dom (`src/test/chat-page.ts`) against the real chat state, socket handler, routes, turn pipeline and test database: lost connections; messages that cross a read; what belongs to a message and where it stands; what belongs to one turn of two; a conversation the server forgot; the inspector, the dots and the sidebar's count after a gap; a page that cannot start, and the user it opens as; the model selector, where page, thread row, stored preference and next turn must agree. `e2e/chat-catch-up.spec.ts` cuts a real browser's connection |
 | `turn-over-cli-db.test.ts` | Integration | A turn's events name it, and a `claude` that ignores the stop adds none after its end |
 | `chat-config.test.ts` | Unit | User loading, config file migration |
 | `pending-messages.test.ts` | Unit | Set/consume/expire pending messages |

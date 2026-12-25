@@ -308,7 +308,8 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       return c.json({ connectorId: prefs.preferredConnectorId });
     } catch (err) {
       log.error("Failed to fetch chat preferences: {error}", { error: err instanceof Error ? err.message : String(err) });
-      return c.json({ connectorId: null });
+      // No «none is stored»: the page would write its own copy over the stored one.
+      return c.json({ connectorId: null, error: "Failed to fetch chat preferences" }, 500);
     }
   });
 
@@ -546,20 +547,21 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     return c.json({ thread });
   });
 
-  // Update a thread's connector
+  // Update a thread's connector; with `onlyIfEmpty`, only when it has none. The
+  // answer is what the thread has after the write.
   app.patch("/threads/:id/connector", async (c) => {
     const id = c.req.param("id");
     if (!isValidUuid(id)) return c.json({ error: "Invalid thread ID" }, 400);
     const owned = await requireOwnedResource(c, "thread", id);
     if (!owned.ok) return c.json({ error: "Thread not found" }, 404);
-    const body = await c.req.json<{ connectorId: string | null }>();
+    const body = await c.req.json<{ connectorId: string | null; onlyIfEmpty?: boolean }>();
     if (body.connectorId && !isValidUuid(body.connectorId)) {
       return c.json({ error: "Invalid connectorId" }, 400);
     }
     try {
-      const updated = await updateThreadConnector(id, body.connectorId ?? null);
-      if (!updated) return c.json({ error: "Thread not found" }, 404);
-      return c.json({ ok: true });
+      const row = await updateThreadConnector(id, body.connectorId || null, body.onlyIfEmpty === true);
+      if (!row) return c.json({ error: "Thread not found" }, 404);
+      return c.json({ ok: true, connectorId: row.connectorId });
     } catch (err) {
       if (isForeignKeyViolation(err)) return c.json({ error: "No such connector" }, 400);
       if (err instanceof WikiThreadRefused) return c.json({ error: err.message }, 409);
