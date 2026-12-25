@@ -49,6 +49,7 @@ export async function handleDirectMessage(
         await say(msg);
       }
     },
+    sendNotice: say,
     setStatus: async (status: string) => {
       if (thinkingTs && status) {
         await client.chat.update({ channel, ts: thinkingTs, text: `_${status}_` }).catch(() => {});

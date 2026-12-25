@@ -786,6 +786,14 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       border: 1px solid color-mix(in srgb, var(--status-error, #e5534b) 45%, transparent);
       background: color-mix(in srgb, var(--status-error, #e5534b) 10%, transparent);
     }
+    .chat-notice {
+      margin: 8px 24px;
+      padding: 6px 12px;
+      font-size: 12.5px;
+      color: var(--text-muted);
+      border-left: 2px solid var(--border-primary);
+      overflow-wrap: anywhere;
+    }
     .thread-item-tag {
       display: inline-block;
       margin-left: 6px;

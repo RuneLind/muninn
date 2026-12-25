@@ -10,6 +10,7 @@ import { inspectorPanelScript } from "./components/inspector-panel.ts";
 import { inspectorPanelClientScript } from "./components/inspector-panel-client.ts";
 import { streamingUiScript } from "./components/streaming-ui.ts";
 import { progressStripScript } from "./components/progress-strip.ts";
+import { chatNoticeScript } from "./components/chat-notice-ui.ts";
 import { jiraEntryScript } from "./components/jira-entry.ts";
 import { jiraEntryClientScript } from "./components/jira-entry-client.ts";
 import { jiraCardScript } from "./components/jira-card.ts";
@@ -523,6 +524,9 @@ const CHAT_SCRIPT = `
   ${streamingUiScript()}
   ${progressStripScript()}
 
+  // ── Lines about a schedule a turn stored (from chat-notice-ui.ts) ──
+  ${chatNoticeScript()}
+
   // ── «Lag Jira-sak» entry (from jira-entry.ts) ──
   ${jiraEntryScript()}
 
@@ -1000,6 +1004,11 @@ const CHAT_SCRIPT = `
         }
         renderThreadList();
       }
+      return;
+    }
+
+    if (event.type === 'notice') {
+      receiveNotice(event);
       return;
     }
 
@@ -1653,6 +1662,7 @@ const CHAT_SCRIPT = `
       turns = endFinishedTurns(threadId, msgs);
       missed = drawMissing(msgs, convType);
       arrangeThread(msgs, !opening && rows.length >= THREAD_READ_LIMIT && missed.includes(rows[0]));
+      drawNotices(null);
       if (!opening) missed.forEach(function(m) {
         messageNode(m.id).dataset.counted = '1';  // by followCatchUp, so its live event does not
         if (m.sender === 'bot' && isResearchThread) showAfterResearchReply(m);

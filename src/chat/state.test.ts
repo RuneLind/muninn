@@ -230,6 +230,10 @@ describe("ChatState", () => {
     for (const id of ["aa-1", "AA-1", "bb-2", null]) add(id);
     expect(conv.messages.map((m) => m.threadId)).toEqual(["bb-2", null]);
     expect(events).toEqual(["stream_clear", "transient_error", "stream_clear", "transient_error", "message", "message"]);
+    events.length = 0;
+    for (const id of ["AA-1", "bb-2", undefined]) state.publishNotice(conv.id, "Schedule saved.", id, "m-1");
+    expect(events).toEqual(["notice", "notice"]);
+    expect(conv.messages).toHaveLength(2);
   });
 
   test("a thread that is dropped and still there loses what is live, whatever the case of the id, and takes new messages", () => {

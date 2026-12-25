@@ -48,6 +48,9 @@ export function createMessageHandler(config: Config, botConfig: BotConfig) {
       }
     };
 
+    // Not through `say`: a line about a schedule is not the answer a reaction is for.
+    const sendNotice = async (html: string) => { await ctx.reply(html, { parse_mode: "HTML" }); };
+
     // Tool status: send one message, edit it to append each new line, delete when done.
     // Serialized via promise chain to prevent race conditions (two rapid tool_start events
     // could both see statusMsgId as undefined and send two messages).
@@ -82,6 +85,8 @@ export function createMessageHandler(config: Config, botConfig: BotConfig) {
         botConfig,
         config,
         say,
+        sendNotice,
+        groupChat: ctx.chat?.type !== "private",
         threadId,
         onToolStatus,
       });

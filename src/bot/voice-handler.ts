@@ -16,6 +16,9 @@ import { getLog } from "../logging.ts";
 
 const log = getLog("bot", "voice");
 
+/** The most a line about a schedule waits for the voice reply: the synthesis has no limit of its own. */
+const VOICE_WAIT_MS = 120_000;
+
 export function createVoiceHandler(config: Config, botConfig: BotConfig) {
   return async (ctx: Context): Promise<void> => {
     const voice = ctx.message?.voice;
@@ -90,6 +93,7 @@ export function createVoiceHandler(config: Config, botConfig: BotConfig) {
     }, 4_000);
     await ctx.replyWithChatAction("typing").catch(() => {});
 
+    const voiceOver = Promise.withResolvers<void>();
     try {
       // Delegate to shared pipeline — say callback handles Telegram HTML with
       // fallback. Track the last successfully-sent reply's message_id so a
@@ -115,6 +119,12 @@ export function createVoiceHandler(config: Config, botConfig: BotConfig) {
         botConfig,
         config,
         say,
+        // Not through `say`: a line about a schedule is not the answer a reaction is for.
+        sendNotice: async (html) => {
+          await Promise.race([voiceOver.promise, Bun.sleep(VOICE_WAIT_MS)]);
+          await ctx.reply(html, { parse_mode: "HTML" });
+        },
+        groupChat: ctx.chat?.type !== "private",
         threadId,
         tracer: t,
       });
@@ -156,6 +166,7 @@ export function createVoiceHandler(config: Config, botConfig: BotConfig) {
       t.error(error instanceof Error ? error : String(error));
       // processMessage already handled sending error to user
     } finally {
+      voiceOver.resolve();
       clearInterval(typingInterval);
     }
   };

@@ -164,7 +164,7 @@ const slackRenderer: BlockRenderer = {
         const q = parseQueryAttrs(attrs);
         const { head, answer } = queryLead(q);
         const inline = (s: string) =>
-          renderCodeSpans(s, slackLiteral, (c) => `\`${c.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/`/g, "\u02CB")}\``);
+          renderCodeSpans(s, slackLiteral, slackCodeSpan);
         const result = queryResultLine(q);
         return [head ? `*${inline(head)}*` : "", inline(answer), children, result ? slackFileLine(result) : ""]
           .filter(Boolean)
@@ -330,6 +330,16 @@ const SLACK_TRIPLE_RE = new RegExp(RAW_EMPHASIS_SOURCES.triple, "gu");
 const SLACK_BOLD_THEN_ITALIC_RE = new RegExp(RAW_EMPHASIS_SOURCES.boldThenItalic, "gu");
 const SLACK_ITALIC_THEN_BOLD_RE = new RegExp(RAW_EMPHASIS_SOURCES.italicThenBold, "gu");
 
+/** `&`, `<` and `>` as the three entities Slack decodes, so `<!channel>` is text, not a mention. */
+export function escapeSlackText(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+/** `text` in a code span, where Slack formats nothing. mrkdwn has no double-backtick span, so a backtick becomes U+02CB. */
+export function slackCodeSpan(text: string): string {
+  return `\`${escapeSlackText(text).replace(/`/g, "\u02CB")}\``;
+}
+
 /**
  * Free text as LITERAL mrkdwn: `&`, `<` and `>` as the three entities Slack
  * decodes (so `<!channel>` is text, not a mention, and `Rune & <Co>` survives),
@@ -339,10 +349,7 @@ const SLACK_ITALIC_THEN_BOLD_RE = new RegExp(RAW_EMPHASIS_SOURCES.italicThenBold
  * targets apply with `escapeHtml`, for a lane label.
  */
 export function slackLiteral(text: string): string {
-  return text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
+  return escapeSlackText(text)
     .replace(/\*/g, "\u2217")
     .replace(/_/g, "\uFF3F")
     .replace(/~/g, "\u223C")
@@ -360,7 +367,7 @@ function slackFileLine(line: string): string {
   const k = line.indexOf(": ");
   const name = k === -1 ? "" : line.slice(k + 2);
   if (!name || name.includes("`")) return slackLiteral(line);
-  return `${slackLiteral(line.slice(0, k + 2))}\`${name.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}\``;
+  return `${slackLiteral(line.slice(0, k + 2))}${slackCodeSpan(name)}`;
 }
 
 function renderInline(text: string): string {

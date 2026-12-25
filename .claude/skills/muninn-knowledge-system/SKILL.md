@@ -99,7 +99,8 @@ None of the three runs on a turn another agent sent or on a `/chat` button's ins
 1. Build prompt asking for recurring tasks (NOT one-time reminders)
 2. `runHaikuExtraction({ source: "schedule", entrypoint: "jarvis-schedule-detector", … })`
 3. Haiku returns `{has_schedule, title, task_type, hour, minute, days, interval_ms, prompt, timezone}`
-4. If detected: `saveScheduledTask()` (computes `next_run_at` timezone-aware)
+4. If detected: `saveScheduledTask()` (computes `next_run_at` timezone-aware), or an update of the stored task with the same title and type
+5. A write that changed something sends the user one line, built from the stored row (`src/scheduler/schedule-notice.ts`), once the turn is over
 
 **Task types:** `"reminder"` | `"briefing"` | `"custom"`
 
