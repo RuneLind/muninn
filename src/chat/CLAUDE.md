@@ -55,7 +55,7 @@
 
 Fenced code blocks are syntax-highlighted server-side (`src/format/highlight.ts`) and reach a bubble as `<span class="tok-*">`. ⚠️ `sanitizeHtml` strips `class` off a `<span>` by default, so those names are in `COMPONENT_CLASS_ALLOW` (`views/components/component-class-allow.ts` — its own dependency-free module, so a unit test can read the set without importing the bundle ENTRYPOINT that publishes six browser globals) — spread in from `HIGHLIGHT_TOKEN_CLASSES` rather than retyped, because the failure is invisible here and absent in `/wiki`. See «Syntax highlighting in fenced code blocks» in `src/web/reference/notes.md`.
 
-A bot's answer becomes HTML in ONE function, `formatAnswerHtml()` (`src/web/answer-html.ts`: `formatWebHtml` with the model's formula code as plain text and no line break beside a heading). The live answer (`formatForPlatform`), the thread read (`routes.ts`), the first load (`state.ts`) and the streaming bubble (`streaming-ui.ts`) all call it, and `answer-text-parity-db.test.ts` holds them to the same HTML. Peer messages, cards and the welcome text are not the bot's answer and call `formatWebHtml()`. The browser imports the SAME functions via `views/components/web-format-browser.ts`, which is bundled by `Bun.build()` (see `web-format-client.ts`) and injected into the page's inline `<script>` as a self-contained IIFE that attaches `formatWebHtml`, `formatAnswerHtml`, `renderSlackMrkdwn`, and `sanitizeHtml` to `globalThis`. There is no manual port to keep in sync.
+A bot's answer becomes HTML in ONE function, `formatAnswerHtml()` (`src/web/answer-html.ts`: `formatWebHtml` with the model's formula code as plain text and no line break beside a heading). The live answer (`formatForPlatform`; `wiki-mirror.ts` on a wiki page's thread), the thread read (`routes.ts`), the first load (`state.ts`) and the streaming bubble (`streaming-ui.ts`) all call it, and `answer-text-parity-db.test.ts` holds them to the same HTML. Peer messages, cards and the welcome text are not the bot's answer and call `formatWebHtml()`. The browser imports the SAME functions via `views/components/web-format-browser.ts`, which is bundled by `Bun.build()` (see `web-format-client.ts`) and injected into the page's inline `<script>` as a self-contained IIFE that attaches `formatWebHtml`, `formatAnswerHtml`, `renderSlackMrkdwn`, and `sanitizeHtml` to `globalThis`. There is no manual port to keep in sync.
 
 ### The numbers behind an answer's claims
 
@@ -80,7 +80,7 @@ Five types: `telegram_dm`, `slack_dm`, `slack_channel`, `slack_assistant`, `web`
 | `turn-over-cli-db.test.ts` | Integration | A turn's events name it, and a `claude` that ignores the stop adds none after its end |
 | `chat-config.test.ts` | Unit | User loading, config file migration |
 | `pending-messages.test.ts` | Unit | Set/consume/expire pending messages |
-| `answer-text-parity-db.test.ts` | Integration | Twenty invented answers through the four places that make an answer's HTML |
+| `answer-text-parity-db.test.ts` | Integration | Twenty invented answers through the places that make an answer's HTML, on a wiki page's thread too |
 | `integration.test.ts` | Integration | Full round-trip with real Claude (slow, requires API key) |
 
 ## The Jira draft card

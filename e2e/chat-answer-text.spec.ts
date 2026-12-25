@@ -4,14 +4,16 @@
  * the page's own margins. Only a browser shows it: the chat shows line breaks
  * as they are, so the space comes from the HTML and the CSS together.
  *
- * Boots its own muninn with a throwaway bot (no model is called) and one
- * invented wiki.
+ * Boots its own muninn with a throwaway bot, whose model service is a
+ * `node:http` server in this process, and one invented wiki. No model is called.
  *
  * ENV PREREQUISITE: `bun run db:setup:test`. Ports come from `e2e/ports.ts`.
  */
 import { test, expect, type Page } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type Server, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import postgres from "postgres";
@@ -44,6 +46,10 @@ let muninn: ChildProcess | undefined;
 let root = "";
 let sql: ReturnType<typeof postgres> | undefined;
 let threadId = "";
+let emptyThreadId = "";
+let model: Server | undefined;
+/** The model's open answers, oldest first; the test writes and ends them. */
+const open: ServerResponse[] = [];
 
 async function clean(): Promise<void> {
   await sql!`DELETE FROM messages WHERE user_id = ${USER}`;
@@ -52,11 +58,18 @@ async function clean(): Promise<void> {
 }
 
 test.beforeAll(async () => {
+  model = createServer((req, res) => {
+    req.resume();
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    open.push(res);
+  });
+  await new Promise<void>((resolve) => model!.listen(0, "127.0.0.1", resolve));
   root = mkdtempSync(path.join(tmpdir(), "muninn-e2e-answer-text-"));
   const [bots, wiki] = [path.join(root, "bots"), path.join(root, "wiki")];
   mkdirSync(path.join(bots, BOT), { recursive: true });
   writeFileSync(path.join(bots, BOT, "CLAUDE.md"), "# e2e answer text bot\n");
-  writeFileSync(path.join(bots, BOT, "config.json"), JSON.stringify({ connector: "openai-compat", model: "m", baseUrl: "http://127.0.0.1:1/v1" }));
+  writeFileSync(path.join(bots, BOT, "config.json"), JSON.stringify({ connector: "openai-compat", model: "m", baseUrl: `http://127.0.0.1:${(model.address() as AddressInfo).port}/v1` }));
+  writeFileSync(path.join(bots, BOT, "welcome.md"), "## Welcome\nAsk about the library.\n");
   mkdirSync(wiki);
   writeFileSync(path.join(wiki, "answers.md"), `# Answers\n\n${ANSWERS.join("\n\n")}\n`);
 
@@ -65,6 +78,8 @@ test.beforeAll(async () => {
   await sql`INSERT INTO users (id, username, display_name, platform) VALUES (${USER}, 'e2e-answers', 'E2E Answer Text', 'web')`;
   const [thread] = await sql<{ id: string }[]>`INSERT INTO threads (user_id, bot_name, name) VALUES (${USER}, ${BOT}, 'answers') RETURNING id`;
   threadId = thread!.id;
+  const [empty] = await sql<{ id: string }[]>`INSERT INTO threads (user_id, bot_name, name) VALUES (${USER}, ${BOT}, 'empty') RETURNING id`;
+  emptyThreadId = empty!.id;
   for (const [i, answer] of ANSWERS.entries()) {
     await sql`INSERT INTO messages (user_id, bot_name, role, content, platform, thread_id, created_at)
       VALUES (${USER}, ${BOT}, 'assistant', ${answer}, 'web', ${threadId}, now() - interval '1 hour' + ${i} * interval '1 second')`;
@@ -89,7 +104,14 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  muninn?.kill("SIGTERM");
+  for (const res of open) res.destroy();
+  model?.close();
+  // Gone before the next worker, which a failed test starts, asks for the port.
+  if (muninn?.exitCode === null) {
+    const gone = new Promise((r) => muninn!.once("exit", r));
+    muninn.kill("SIGTERM");
+    await gone;
+  }
   try {
     if (sql) await clean();
   } finally {
@@ -139,6 +161,57 @@ test("in the chat a heading is nearer its own text than the text above", async (
     const tops = await page.locator(".msg-bot").evaluateAll((els) =>
       [0, 1].map((i) => els[i]!.querySelector(".msg-body")!.getBoundingClientRect().top - els[i]!.querySelector(".msg-head")!.getBoundingClientRect().bottom));
     expect(tops[0]).toBeCloseTo(tops[1]!, 0);
+    expect(tops[0]).toBeCloseTo(14, 0);
+  }
+});
+
+/** The pixels from the top of the room for text in `box` to its first heading. In a peer's card that room starts under the head. */
+const headingTop = (page: Page, box: string) => page.locator(box).evaluate((el) => {
+  const peerHead = el.closest(".msg-peer")?.querySelector(".msg-head");
+  const top = peerHead ? peerHead.getBoundingClientRect().bottom : el.getBoundingClientRect().top + el.clientTop + parseFloat(getComputedStyle(el).paddingTop);
+  return el.querySelector("h2, h3, h4, h5, h6")!.getBoundingClientRect().top - top;
+});
+
+test("a heading that is first in a text stands at its top while the answer is written, when it is done, and in every other text", async ({ page }) => {
+  await page.goto(`${BASE}/chat?bot=${BOT}&user=${USER}&thread=${emptyThreadId}`);
+  await expect(page.locator(".chat-welcome h3")).toHaveText("Welcome");
+  expect.soft(await headingTop(page, ".chat-welcome"), "welcome").toBeCloseTo(0, 0);
+
+  await page.locator("#chatInput").fill("When does it open?");
+  await page.locator("#chatInput").press("Enter");
+  await expect.poll(() => open.length).toBe(1);
+  const say = (choice: unknown) => open[0]!.write(`data: ${JSON.stringify({ choices: [choice] })}\n\n`);
+  say({ delta: { content: "## Opening hours\nThe library opens at nine.\n## Late returns\nOne dollar a day." } });
+  await expect(page.locator(".msg-streaming h3")).toHaveCount(2);
+  expect.soft(await headingTop(page, ".msg-streaming"), "while it is written").toBeCloseTo(0, 0);
+  const [later] = (await headingGaps(page, ".msg-streaming")).slice(1);
+  expect(later!.below).toBeLessThan(later!.above!);
+  say({ delta: {}, finish_reason: "stop" });
+  open[0]!.end("data: [DONE]\n\n");
+  await expect(page.locator(".msg-bot .msg-body h3")).toHaveCount(2);
+  await expect(page.locator(".msg-streaming")).toHaveCount(0);
+  expect.soft(await headingTop(page, ".msg-bot .msg-body"), "when it is done").toBeCloseTo(0, 0);
+
+  // The other holders, by their classes: a tool call, a Jira draft, a research task or a peer puts them there.
+  for (const [i, [outer, inner]] of [["msg msg-bot msg-intermediate web web-content", ""], ["", "jira-card-body web-content"], ["", "research-card-body web-content"], ["msg msg-peer", "msg-body web-content"]].entries()) {
+    for (const [text, first] of [["#### Boxes\nRed.", true], ["Red ones.\n#### Boxes\nRed.", false]] as const) {
+      const id = `holder-${i}-${first}`;
+      await page.evaluate(([id, outer, inner, text]) => {
+        const box = document.createElement("div");
+        box.className = outer!;
+        if (outer!.includes("msg-peer")) box.innerHTML = '<div class="msg-head">A peer</div>';
+        const body = inner ? box.appendChild(document.createElement("div")) : box;
+        if (inner) body.className = inner;
+        body.id = id!;
+        body.innerHTML = (globalThis as unknown as { formatWebHtml: (s: string, o: object) => string }).formatWebHtml(text!, { tightHeadings: true });
+        document.querySelector("#chatMessages")!.appendChild(box);
+      }, [id, outer!, inner!, text]);
+      if (first) expect.soft(await headingTop(page, `#${id}`), inner || outer).toBeCloseTo(0, 0);
+      else {
+        const [gap] = await headingGaps(page, `#${id}`);
+        expect(gap!.below, inner || outer).toBeLessThan(gap!.above!);
+      }
+    }
   }
 });
 

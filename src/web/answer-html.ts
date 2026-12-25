@@ -14,10 +14,10 @@ export interface AnswerHtmlOptions {
 }
 
 /**
- * A bot's answer as the web chat shows it. The live answer, the reload, the
- * first load and the bubble that fills while the bot writes all call this, so
- * an answer never changes its look on the way. Only the bot's own text belongs
- * here: on a wiki page a `$` is a price.
+ * A bot's answer as the web chat shows it. The live answer (on a wiki page's
+ * thread too), the reload, the first load and the bubble that fills while the
+ * bot writes all call this, so an answer never changes its look on the way.
+ * Only the bot's own text belongs here: on a wiki page a `$` is a price.
  */
 export function formatAnswerHtml(text: string, opts?: AnswerHtmlOptions): string {
   const markdown = plainSums(text);

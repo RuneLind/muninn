@@ -25,11 +25,17 @@ const AFTER_FRACTION_RE = /[-−+±*×·/÷:=<>≈≤≥≠→)\].,;]/;
 /** Text that at the start of a line is a quote, a list or a heading. */
 const BLOCK_RE = /^(?:>|(?:[*+]|\d{1,9}[.)]|#{1,6})\s)/;
 /** The part of a line before its own text: quote and list markers. */
-const LINE_START_RE = /^(?:\s|>|(?:[-*+]|\d{1,9}[.)])\s)*$/;
+const LINE_START_RE = /(?:[^\S\n]|>|(?:[-*+]|\d{1,9}[.)])[^\S\n])*/y;
+
+/** A fence's first line, as the reader reads one. */
+const FENCE_RE = /^ {0,3}`{3,}[^`]*$/;
+/** A line that starts a new paragraph: an empty one, a list item, a heading, a table row. */
+const NEW_PARAGRAPH_RE = /^[\s>]*(?:$|(?:[-*+]|\d{1,9}[.)]|#{1,6})\s|\|)/;
 
 /** One formula as markdown, or null when it holds a sign not known here. */
 function readFormula(source: string, bold: string): string | null {
-  const s = source.replace(/\s*\n\s*/g, " ");
+  // Whole runs: `\s*\n` would start again at each space of a long one.
+  const s = source.replace(/\s+/g, (run) => (run.includes("\n") ? " " : run));
   let pos = 0;
   // What stands beside a fraction, across braces: the last two characters, if
   // a space the reader sees came after them, and if a fraction did.
@@ -116,20 +122,35 @@ function readFormula(source: string, bold: string): string | null {
   return out === null || pos < s.length ? null : out.replace(/(^|\s)-(?=\s)/g, "$1−").trim();
 }
 
-/** `text` with its code blanked at the same length: a fence as empty lines, which end a paragraph. */
+/** `text` with its code blanked at the same length: a fence as empty lines, which end a paragraph.
+ *  Code not closed yet, as in an answer still being written, is code too: a fence
+ *  to the end of the text, a backtick to the end of its paragraph. */
 function withoutCode(text: string): string {
   const fenced = readerFencedLines(text);
+  let openFence = false;
+  let openTick = false;
   return text
     .split("\n")
     .map((line, i) => {
-      if (fenced[i]) return " ".repeat(line.length);
+      openFence ||= !fenced[i] && FENCE_RE.test(line);
+      if (openFence || fenced[i]) {
+        openTick = false;
+        return " ".repeat(line.length);
+      }
+      if (NEW_PARAGRAPH_RE.test(line)) openTick = false;
+      if (openTick) return "\0".repeat(line.length);
       let out = "";
       let from = 0;
       for (const r of lineCodeSpanRanges(line)) {
         out += line.slice(from, r.start) + "\0".repeat(r.end - r.start);
         from = r.end;
       }
-      return out + line.slice(from);
+      out += line.slice(from);
+      // Its closed code is gone, so a backtick still here with no backslash before it is open.
+      const tick = [...out.matchAll(/\\[\s\S]|`/g)].find((m) => m[0] === "`");
+      if (!tick) return out;
+      openTick = true;
+      return out.slice(0, tick.index) + "\0".repeat(line.length - tick.index);
     })
     .join("\n");
 }
@@ -155,6 +176,9 @@ export function plainSums(text: string): string {
   let inBold = false;
   let boldFrom = 0;
   let lineStart = 0;
+  // Where the markers of the line at `markersOf` end: read once, not for each formula on it.
+  let markersOf = -1;
+  let markersEnd = 0;
   for (let i = 0; i + 1 < marks.length; i++) {
     const size = marks[i]![0].length;
     const start = marks[i]!.index;
@@ -173,7 +197,15 @@ export function plainSums(text: string): string {
     }
     boldFrom = start;
     const plain = readFormula(inner, inBold ? "" : "**");
-    if (plain === null || (BLOCK_RE.test(plain) && LINE_START_RE.test(prose.slice(lineStart, start)))) continue;
+    if (plain === null) continue;
+    if (BLOCK_RE.test(plain)) {
+      if (markersOf !== lineStart) {
+        LINE_START_RE.lastIndex = markersOf = lineStart;
+        LINE_START_RE.test(prose);
+        markersEnd = LINE_START_RE.lastIndex;
+      }
+      if (markersEnd === start) continue;
+    }
     out += text.slice(from, start) + plain;
     from = close + size;
   }
