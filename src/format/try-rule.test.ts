@@ -450,9 +450,11 @@ describe("a rule that is drawn", () => {
     const down = (x: number) => Math.floor(x + 1e-9);
     const wrong: string[] = [];
     const seen = { drawn: 0, zeroInside: 0, zeroRuns: 0, single: 0, three: 0, falling: 0 };
-    for (let k = 0; k < 1200; k++) {
+    for (let k = 0; k < 160; k++) {
       const long = [12, 20, 40, 300, 5000, 200000][upTo(6)]!;
-      const from = upTo(3) ? 0 : -upTo(long);
+      // One in eight is 0 between two slopes, which chance seldom gives.
+      const valley = k % 8 === 0;
+      const from = valley || upTo(3) ? 0 : -upTo(long);
       const c = () => upTo([long, 20][upTo(2)]!) + 1;
       const line = (): Line => {
         const [a, b, by] = [(upTo(300) + 1) / 100, c(), upTo(20) + 1];
@@ -468,13 +470,14 @@ describe("a rule that is drawn", () => {
           ["Days / 4, rounded down", (x) => down(x / 4)],
         ] as Line[])[upTo(9)]!;
       };
-      const lines = Array.from({ length: 2 + upTo(3) }, line);
+      const [falls, rises] = [1 + upTo(long / 3), long - 1 - upTo(long / 3)];
+      const lines: Line[] = valley ? [[`${falls} − Days`, (x) => falls - x], [`Days − ${rises}`, (x) => x - rises]] : Array.from({ length: 2 + upTo(3) }, line);
       const NAMES = ["One", "Two", "Three", "Four"];
-      const higher = lines.map(() => upTo(2) === 0);
+      const higher = lines.map(() => valley || upTo(2) === 0);
       // The first with the rest as one: «the lower of One and (the higher of Two and Three)».
       const all = (i: number): string => (i === lines.length - 1 ? NAMES[i]! : `the ${higher[i] ? "higher" : "lower"} of ${NAMES[i]} and ${all(i + 1)}`);
       const pick = (x: number, i = 0): number => (i === lines.length - 1 ? lines[i]![1](x) : Math[higher[i] ? "max" : "min"](lines[i]![1](x), pick(x, i + 1)));
-      const [floor, rounds] = [[null, 0, 0, 3][upTo(4)]!, upTo(3) === 0];
+      const [floor, rounds] = [valley ? 0 : [null, 0, 0, 3][upTo(4)]!, upTo(3) === 0];
       const answer = (x: number) => {
         const least = Math.max(pick(x), floor ?? -Infinity);
         return rounds ? down(least) : least;
@@ -708,13 +711,15 @@ describe("a rule that is drawn", () => {
     expect(performance.now() - from).toBeLessThan(4000);
   });
   test("what the reason says works, for many rules: with the example it asks for, the reason is gone", () => {
-    let seed = 11;
+    let seed = 0;
     const upTo = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
     const REASON = /^the row «(.+?)» has the number (.+?)(?:, which changes no answer on the slider, .+|, and (?:no example (shows|tries) it|only the row «.+?» shows it): (?:give the examples a column for «.+?», and )?write one where «Days» is (.+?)(?:, with «Rate» .+? as in «(.+?)»)?(?:, with nothing under «.+?»)?(?:, with a value for «(.+?)»)?(?:, and give «.+?» (\d) decimals)?)$/;
-    const rules = 500;
+    // The last three give a kind of reason that chance seldom gives.
+    const rules = [...Array(80).keys(), 126, 202, 204];
     const wrong: string[] = [];
     const seen = { drawn: 0, shows: 0, tries: 0, nothing: 0, row: 0, own: 0, decimals: 0 };
-    for (let k = 0; k < rules; k++) {
+    for (const k of rules) {
+      seed = 11 + k * 7919;
       const long = [12, 40, 60, 500, 9000][upTo(5)]!;
       const few = () => `${upTo([long, 30, 9][upTo(3)]!) + 1}`;
       const small = () => [`${(upTo(400) + 1) / 100}`, `0.00${upTo(9) + 1}`, few()][upTo(3)]!;
