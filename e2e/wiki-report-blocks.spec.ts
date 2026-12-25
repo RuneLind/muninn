@@ -126,7 +126,7 @@ const PATHS = [
   // Too long for a phone's line, and not for the others.
   "It is set in `services/loans/src/main/kotlin/LateReturnFeeService.kt:3`.",
   "",
-  // Each short chip has a sign on both sides, at twenty places on the line.
+  // Each short chip has a sign right after it, and two of three also right before, at twenty places on the line.
   ...Array.from({ length: 60 }, (_, i) => {
     const [before, after] = ["()", " ,", "«»"][i % 3]!;
     return `${"word ".repeat(i % 20)}${before}\`Loan.kt:${100 + i}-${140 + i}\`${after} and more text after it.\n`;
