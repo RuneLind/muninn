@@ -115,6 +115,9 @@ export interface AgentRun {
    * `getProgress(viewer)` / `subscribeProgress(fn, viewer)`.
    */
   userId?: string;
+  /** The message id of the question a web chat turn answers: the turn's id on /chat,
+   *  so its page can tell which answer ends this run. Absent on every other run. */
+  turnId?: string;
   phase: AgentPhase;
   connectorLabel?: string;
   model?: string;
@@ -275,7 +278,7 @@ class AgentStatusTracker {
     botName: string,
     phase: AgentPhase,
     username?: string,
-    opts?: { kind?: AgentKind; name?: string; userId?: string },
+    opts?: { kind?: AgentKind; name?: string; userId?: string; turnId?: string },
   ): string {
     const requestId = `req_${nextRequestId++}`;
     this.requests.set(requestId, {
@@ -288,6 +291,7 @@ class AgentStatusTracker {
       kind: opts?.kind ?? "chat",
       ...(opts?.name ? { name: opts.name } : {}),
       ...(opts?.userId ? { userId: opts.userId } : {}),
+      ...(opts?.turnId ? { turnId: opts.turnId } : {}),
     });
     this.notifyProgress();
     return requestId;
@@ -558,8 +562,9 @@ class AgentStatusTracker {
    *  Only the kinds that populated the waterfall before the AgentRun registry
    *  existed are eligible — background kinds (extractor/research/gardener_drain/
    *  capture/profile) live only in getAll()/subscribeAll(). Without this filter
-   *  the post-turn extractors would hijack the primary slot on every chat turn,
-   *  masking the completed chat card and cancelling its auto-dismiss. */
+   *  the post-turn extractors would take the finished chat run's place on the
+   *  main dashboard, where it stays with its tokens and its trace. On /chat the
+   *  viewer filter alone keeps them out: an extractor's run has no owner. */
   private primaryRequest(viewer?: string): RequestProgress | null {
     let primary: RequestProgress | null = null;
     for (const req of this.requests.values()) {

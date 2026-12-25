@@ -131,7 +131,7 @@ export function sourcePanelStyles(): string {
     .drawer-btn[aria-expanded="true"] { border-color: var(--accent); }
     @media ${SOURCE_PANEL_NARROW} {
       /* The header takes more rows, never more width: a phone lays out what is fixed (the page
-         over the chat) as wide as the page. What goes on stands in the strip over the messages,
+         over the chat) as wide as the page. What goes on stands in the strip under the messages,
          and for a bot without one (showWaterfall: false) beside the thread's name, with no model. */
       .agent-status { display: none; }
       .header-left { min-width: 0; flex-wrap: wrap; row-gap: 6px; }
@@ -157,6 +157,6 @@ export function sourcePanelStyles(): string {
     }
 
     /* Role user: the side column is the sources'. */
-    .sources-only :is(#inspectorTabs, #inspectorDetailsTab, #inspectorAgents, .rp-trace-link, .dev-run-open) { display: none !important; }
+    .sources-only :is(#inspectorTabs, #inspectorDetailsTab, #inspectorAgents, .dev-run-open) { display: none !important; }
 `;
 }
