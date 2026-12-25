@@ -507,8 +507,9 @@ async function shaded(c: Locator): Promise<boolean[]> {
     const g = cv.getContext("2d")!;
     g.drawImage(img, 0, 0);
     const box = s.getBoundingClientRect();
-    const zoom = img.width / box.width;
-    const rgb = (x: number, y: number) => [...g.getImageData(Math.round((x - box.left) * zoom), Math.round((y - box.top) * zoom), 1, 1).data].slice(0, 3);
+    // The picture begins on a whole pixel, left of and above a strip that stands between two.
+    const [left, top] = [box.left, box.top].map((v) => Math.floor(v + 1e-3));
+    const rgb = (x: number, y: number) => [...g.getImageData(Math.floor((x - left!) * devicePixelRatio), Math.floor((y - top!) * devicePixelRatio), 1, 1).data].slice(0, 3);
     return [0, 1].map((side) =>
       [...s.querySelectorAll(".qv-lane")].every((lane) => {
         const [l, who] = [lane.getBoundingClientRect(), lane.querySelector(".qv-who")!.getBoundingClientRect()];
