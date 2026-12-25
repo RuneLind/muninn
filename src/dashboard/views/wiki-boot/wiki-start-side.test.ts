@@ -4,7 +4,7 @@
  *
  * Own process: it installs happy-dom's globals, so it is alone in its `bun test` link.
  */
-import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, expect, spyOn, test } from "bun:test";
 import { GlobalWindow } from "happy-dom";
 import type { WikiListing } from "../components/wiki-filter.ts";
 import { SIDE_WAIT_MS, type WikiStartSide } from "../components/wiki-start-side-model.ts";
@@ -118,7 +118,10 @@ test("somebody in fag: the notes, what is new and the two numbers, in the pane a
 test("drawn again (a tab switch): not asked again, and opened lists and the focus stand", async () => {
   draw();
   await sleep(5);
+  const focus = spyOn(HTMLElement.prototype, "focus");
   panel()!.querySelector<HTMLElement>("[data-note-rest]")!.click();
+  expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
+  focus.mockRestore();
   expect(part("notes").querySelectorAll("a")).toHaveLength(7);
   expect(document.activeElement!.getAttribute("aria-expanded")).toBe("true");
   part("notes").querySelector("details")!.open = true;
@@ -141,10 +144,10 @@ test("in the page itself a redraw takes the panel out: a link in it gets the foc
   const link = part("notes").querySelector("a")!;
   link.focus();
   // happy-dom leaves the focus on an element that went out of the document; a browser does not.
-  let given = 0;
-  link.focus = () => void given++;
+  const given: unknown[] = [];
+  link.focus = (how) => void given.push(how);
   draw();
-  expect(given).toBe(1);
+  expect(given).toEqual([{ preventScroll: true }]);
 });
 
 test("to a page and back: the page keeps its own links, and the notes are asked for again, the old ones standing", async () => {
@@ -216,8 +219,25 @@ test("the wait ends without the answers: late ones are folded in the room that w
   openPage();
   answers = { "/api/wiki/open-notes": () => ({ notes: 7, pages: pagesOf(7) }), "/api/wiki/quiz/overview": () => ({ state: "none" }) };
   draw();
+  const unfolded = () => part("notes").querySelectorAll(":scope > ul a").length;
+  // At once, so also on a visit whose own answers are late.
+  expect(unfolded()).toBe(7);
   await sleep(5);
-  expect([part("notes").querySelectorAll(":scope > ul a").length, part("quiz").innerHTML]).toEqual([7, ""]);
+  expect([unfolded(), part("quiz").innerHTML]).toEqual([7, ""]);
+});
+
+test("each visit has its own wait, under half a second, also when the last one was left while it waited", async () => {
+  expect(SIDE_WAIT_MS).toBeLessThan(500);
+  answers["/api/wiki/open-notes"] = () => new Promise(() => {});
+  draw();
+  await sleep(SIDE_WAIT_MS * 0.6);
+  openPage();
+  draw();
+  // The last visit's time is out now, and this one's is not.
+  await sleep(SIDE_WAIT_MS * 0.6);
+  expect(waiting()).toBe(true);
+  await sleep(SIDE_WAIT_MS * 0.6);
+  expect(waiting()).toBe(false);
 });
 
 test("a later visit whose answers are late: the old ones stand, and the new ones are there on the visit after; a failure changes nothing", async () => {

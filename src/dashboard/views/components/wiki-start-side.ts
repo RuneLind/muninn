@@ -139,8 +139,8 @@ function paint(side: WikiStartSide): void {
   put("quiz", side.quiz ? quizHtml(quiz.now, quizOverviewHref(), lang, quiz.late) : "");
 }
 
-/** Asked again on each visit to the first page. The panel is shown when the answers have come, or
- *  after a short wait; from then on no answer moves anything by itself. Who has nothing to wait for never waits. */
+/** Asked again on each visit to the first page. The panel is shown when the notes and the numbers have come, or after a
+ *  short wait; from then on neither moves anything by itself. Who has nothing to wait for never waits. */
 function fetchWaiting(side: WikiStartSide): void {
   const mine = ++visit;
   clearTimeout(waitTimer);
