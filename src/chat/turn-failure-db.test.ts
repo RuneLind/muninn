@@ -171,7 +171,7 @@ describe("a failed turn", () => {
     test("a retry's log line too", async () => {
       const { thread } = await webTurn(QUESTION, [{ status: 503, body: inJson(QUESTION) }]);
       const w = await written(thread.id);
-      expect(w.log).toEqual([...Array(3).fill("OpenAI-compat API error 503: 400 INVALID_ARGUMENT"), expect.stringMatching(/^OpenAiCompatHttpError 503 400 INVALID_ARGUMENT src\/ai\/connectors\/openai-compat-stream\.ts:\d+$/)]);
+      expect(w.log).toEqual(Array(4).fill(expect.stringMatching(/^OpenAiCompatHttpError 503 400 INVALID_ARGUMENT src\/ai\/connectors\/openai-compat-stream\.ts:\d+$/)));
       expect(w.all).not.toMatch(/Nordmann|\\u00/);
     });
 
@@ -341,7 +341,7 @@ describe("a failed turn", () => {
     };
     await createMessageHandler(config, bot)(ctx as unknown as Context);
     expect(replies).toEqual([FAILURE_SENTENCES.other.nb]);
-    expect(logged.filter((l) => l.includes("Message handling failed") && l.includes("0x00"))).toHaveLength(1);
+    expect(logged.filter((l) => l.includes("Message handling failed"))).toEqual([expect.stringMatching(/"error":"PostgresError 22021 src\/db\/threads\.ts:\d+"\}\]$/)]);
   });
 
   test("goes with its thread", async () => {
