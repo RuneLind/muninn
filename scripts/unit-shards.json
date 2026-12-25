@@ -171,6 +171,7 @@
       "scripts/docker-entrypoint.test.ts",
       "src/summaries/",
       "src/format/",
+      "src/answer-sources/",
       "src/plans/",
       "src/scheduler/retention-cleanup.test.ts",
       "src/config-vertex.test.ts",
