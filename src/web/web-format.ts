@@ -3195,7 +3195,7 @@ const NL_BESIDE_HEADING = /\n+(?=<h[2-6]>)|(?<=<\/h[2-6]>)\n+/g;
 
 /** Collapse excess blank lines, especially around block-level elements,
  *  outside rendered code: a fence's blank lines are its text (F54). */
-function collapseBlockSpacing(text: string, tightHeadings: boolean): string {
+export function collapseBlockSpacing(text: string, tightHeadings = false): string {
   const collapse = (s: string) => {
     const spaced = s.replace(/\n{3,}/g, "\n\n").replace(NL_BEFORE_BLOCK, "\n$1").replace(NL_AFTER_BLOCK, "$1\n");
     return tightHeadings ? spaced.replace(NL_BESIDE_HEADING, "") : spaced;
