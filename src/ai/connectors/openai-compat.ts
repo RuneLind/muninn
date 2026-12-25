@@ -119,8 +119,14 @@ export async function executePrompt(
     };
 
     const stop = AbortSignal.timeout(timeoutMs);
-    const streamResult = await retry.round(withTimeLimit(authorizer, stop, timeoutMs), (headers) =>
-      doStreamRequest(url, headers, body, timeoutMs, model, botConfig, onProgress, stop), stop);
+    const streamResult = await retry.round(withTimeLimit(authorizer, stop, timeoutMs), async (headers) => {
+      const reply = await doStreamRequest(url, headers, body, timeoutMs, model, botConfig, onProgress, stop);
+      if (!botConfig.toolsDisabled || reply.toolCalls.length === 0) return reply;
+      // Text beside a call is narration or reasoning, not an answer, so the reply is
+      // empty and `round` asks again. The call is the model's text: its name stays out of the log.
+      log.warn("The model called a tool in a run without tools; the reply counts as empty", { botName: botConfig.name });
+      return { ...reply, resultText: "", toolCalls: [] };
+    }, stop);
 
     lastTurnInputTokens = streamResult.inputTokens;
     totalInputTokens += lastTurnInputTokens;
@@ -136,14 +142,8 @@ export async function executePrompt(
       model: reportedModel || undefined,
     });
 
-    // A run without tools ends with its first reply. The call's name and arguments
-    // are the model's text, so they go into no span and no log line.
-    if (botConfig.toolsDisabled && streamResult.toolCalls.length > 0) {
-      log.warn("The model called a tool in a run without tools; the text beside the call is the result", { botName: botConfig.name });
-    }
-
     // No tool calls → we have the final answer
-    if (botConfig.toolsDisabled || streamResult.toolCalls.length === 0) {
+    if (streamResult.toolCalls.length === 0) {
       const wallClockMs = performance.now() - wallStart;
       log.info(
         "Completed in {durationMs}ms ({turns} turns, model: {model}, in: {inputTokens}, out: {outputTokens})",

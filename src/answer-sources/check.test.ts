@@ -8,6 +8,7 @@ import type { executeOneShot } from "../ai/one-shot.ts";
 import { TOOL_OUTPUT_MAX_BYTES, truncateOutput } from "../ai/truncate-output.ts";
 import { __setAuthPolicyForTest } from "../auth/policy.ts";
 import type { Tracer } from "../tracing/tracer.ts";
+import { retryClock } from "../ai/connectors/openai-compat-retry.ts";
 import { answerStep, finishChunk, startFakeUpstream, textChunk, toolCallChunk } from "../test/fake-openai-upstream.ts";
 import { driveBot, driveConfig, silentTracer } from "../test/one-shot-drive.ts";
 import { testTempDir } from "../test/temp-dir.ts";
@@ -533,6 +534,13 @@ describe("checkAnswerSources", () => {
       expect(open.calls[0]!.prompt).toContain("# Page 1: Boxes\n[1-1] A box is kept for ten years.");
     });
 
+    /** The same folder by another path. */
+    const alias = async (dir: string) => {
+      const other = path.join(path.dirname(library), `alias-of-${path.basename(dir)}`);
+      await symlink(dir, other).catch(() => {});
+      return other;
+    };
+
     describe("one wiki inside another: the nearest root around the page decides", () => {
       const KEYS = "The key hangs behind the door.";
       /** Whether the page `rel` in `root` is sent when it is linked through `root`. */
@@ -549,12 +557,6 @@ describe("checkAnswerSources", () => {
         return calls.some((c) => c.prompt.includes(KEYS));
       };
       const closed = () => path.join(library, "closed");
-      /** The same folder by another path. */
-      const alias = async (dir: string) => {
-        const other = path.join(path.dirname(library), `alias-of-${path.basename(dir)}`);
-        await symlink(dir, other).catch(() => {});
-        return other;
-      };
 
       test("a closed one inside a wiki that may be sent is left out, by whatever path it is listed", async () => {
         expect(await sent(library, "closed/Keys.md", { closed: [library, closed()], model: [library] })).toBe(false);
@@ -579,12 +581,18 @@ describe("checkAnswerSources", () => {
         expect(await sent(library, "Keys.md", { closed: [library], model: [library] })).toBe(true);
         expect(await sent(await alias(library), "Keys.md", { closed: [library], model: [library] })).toBe(false);
       });
+
+      test("an allowed root that is registered by both paths is sent, through either", async () => {
+        const [listed, other] = [library, await alias(library)];
+        expect(await sent(listed, "Keys.md", { closed: [listed], model: [listed], wikis: [other] })).toBe(true);
+        expect(await sent(other, "Keys.md", { closed: [listed], model: [listed], wikis: [listed] })).toBe(true);
+      });
     });
 
-    test("one wiki under two names: its page is sent once", async () => {
+    test.each([["the same path"], ["a symlink"]])("one wiki under two names, the second by %s: its page is sent once", async (by) => {
       __setWikiRegistryForTest([
         { name: "library", root: library, source: "extra" },
-        { name: "shelf", root: library, source: "extra" },
+        { name: "shelf", root: by === "a symlink" ? await alias(library) : library, source: "extra" },
       ]);
       const answer = `You may keep a book for three weeks: ${link("Loans")} and ${link("Loans", "shelf")}. A room is free: ${link("Rooms", "shelf")}.`;
       const { calls } = await run({ answer, toolCalls: [read, { name: "library_read", output: ROOMS }] }, []);
@@ -691,17 +699,23 @@ describe("over the wire", () => {
     );
   });
 
+  /** The waits between requests, left out. */
+  const withoutWaits = async <T>(body: () => Promise<T>): Promise<T> => {
+    const { sleep } = retryClock;
+    retryClock.sleep = async () => {};
+    return body().finally(() => void (retryClock.sleep = sleep));
+  };
   const strayCall = { chunks: [toolCallChunk("zebra_find", '{"query":"giraffe"}'), finishChunk("tool_calls")], afterMs: 50 };
 
-  test("a tool call that nobody offered is not answered, also not after the limit", async () => {
+  test("a tool call that nobody offered is not answered, and no request is sent after the limit", async () => {
     upstream.script(strayCall);
     const { result } = await run({ bot: bot(), oneShot: undefined, limitMs: 300 });
     const asked = upstream.requests.length;
-    await Bun.sleep(500);
+    await Bun.sleep(1_100);
     expect(upstream.requests).toHaveLength(asked);
-    // The reply holds no list, so it is asked for once more.
-    expect(asked).toBe(2);
-    expect(result).toMatchObject({ status: "failed", reason: "first_call" });
+    // The wait before the next request is longer than the time left.
+    expect(asked).toBe(1);
+    expect(result).toMatchObject({ status: "failed", reason: "time_up" });
   });
 
   test("no word of a tool call that nobody offered is in a span or a log line", async () => {
@@ -716,7 +730,8 @@ describe("over the wire", () => {
     });
     try {
       upstream.script(strayCall, answerStep("[]"));
-      await run({ bot: bot(), oneShot: undefined, tracer });
+      await withoutWaits(() => run({ bot: bot(), oneShot: undefined, tracer }));
+      expect(upstream.requests).toHaveLength(2);
       const all = JSON.stringify(seen);
       expect(all).toContain("claude:source-places");
       expect(all).not.toMatch(/zebra|giraffe/i);
@@ -726,12 +741,13 @@ describe("over the wire", () => {
     }
   });
 
-  test("a list beside a tool call that nobody offered is read", async () => {
+  test("a list beside a tool call that nobody offered is not read, but asked for again", async () => {
     const withCall = (list: unknown) => ({ chunks: [textChunk(JSON.stringify(list)), toolCallChunk("zebra_find"), finishChunk("tool_calls")] });
-    upstream.script(withCall(FIRST), withCall(SECOND));
-    const { result } = await run({ bot: bot(), oneShot: undefined });
+    const none = [{ c: 1, fit: "none" }, { c: 2, fit: "none" }, { c: 3, fit: "none" }];
+    upstream.script(withCall(none), answerStep(JSON.stringify(FIRST)), withCall([]), answerStep(JSON.stringify(SECOND)));
+    const { result } = await withoutWaits(() => run({ bot: bot(), oneShot: undefined }));
     expect(marks(result)).toEqual(["full", "half", "red"]);
-    expect(upstream.requests).toHaveLength(2);
+    expect(upstream.requests).toHaveLength(4);
   });
 
   test("a wait for the model's quota counts inside the limit, and the call is stopped at it", async () => {

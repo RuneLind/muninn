@@ -50,8 +50,6 @@ let sentSystem: (string | null)[] = [];
 let sentToolResult: (string | null)[] = [];
 /** The `function` of the `ping` call the "call-ping" mode streams. */
 let pingFunction: { name: string; arguments?: string } = { name: "ping", arguments: "{}" };
-/** The text the "always-ping" mode puts beside its call; none when undefined. */
-let pingText: string | undefined = undefined;
 /** The arguments of each request's last assistant tool call, in order (`null` when there is none). */
 let sentCallArgs: (string | null)[] = [];
 /** The `extra_content` the "call-ping" mode puts on its tool call; none when undefined. */
@@ -108,8 +106,7 @@ beforeAll(() => {
           if (none && onToolChoiceNone === "answer") return answer("svar");
           if (none && onToolChoiceNone === "empty") return sse({ choices: [{ delta: {}, finish_reason: "stop" }] });
           const text = none && onToolChoiceNone === "text-and-call" ? { content: "Jeg slår opp mer." }
-            : none && onToolChoiceNone === "reasoning-and-call" ? { reasoning_content: "I should ping once more" }
-            : pingText === undefined ? {} : { content: pingText };
+            : none && onToolChoiceNone === "reasoning-and-call" ? { reasoning_content: "I should ping once more" } : {};
           return sse({ choices: [{ delta: { ...text, ...calls }, finish_reason: "tool_calls" }] });
         }
         case "empty-then-ok":
@@ -131,7 +128,6 @@ afterEach(() => {
   sentEnd = []; seen = []; sentTools = []; sentSystem = []; sentToolResult = []; sentCallArgs = []; sentCallExtra = [];
   pingFunction = { name: "ping", arguments: "{}" };
   pingExtra = undefined;
-  pingText = undefined;
 });
 
 function alive(pid: number): boolean {
@@ -554,15 +550,12 @@ describe("executePrompt — a model that never stops calling tools", () => {
     }
   }, 20_000);
 
-  test("a run without tools ends with its first reply: a call in it is not run, and the text beside it is the result", async () => {
-    pingFunction = { name: "ping", arguments: '{"q":"giraffe"}' };
-    const empty = await runWithLimit(7, bot({ dir, toolsDisabled: true }));
-    expect(empty.result).toMatchObject({ result: "", numTurns: 1 });
-    pingText = "Oslo";
-    const text = await runWithLimit(7, bot({ dir, toolsDisabled: true }));
-    expect(text.result).toMatchObject({ result: "Oslo", numTurns: 1 });
-    expect([empty.result.toolCalls, text.result.toolCalls]).toEqual([undefined, undefined]);
-    expect(sentTools).toEqual([false, false]);
+  test("a run without tools has one round, whatever the limit of tool rounds is, and runs no call", async () => {
+    const { result } = await withoutRetryPause(() => runWithLimit(7, bot({ dir, toolsDisabled: true })));
+    expect(result).toMatchObject({ result: "", numTurns: 1 });
+    expect(result.toolCalls).toBeUndefined();
+    expect(sentTools).toEqual([false, false, false, false]);
+    expect(new Set(sentEnd.map((e) => e.content))).toEqual(new Set(["hei"]));
   }, 20_000);
 
   test("a chat turn whose tools did not load still gets its answer after a call", async () => {
