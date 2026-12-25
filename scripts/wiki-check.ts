@@ -7,7 +7,7 @@
  * decision-first-sentence, status-row-long, status-tones,
  * status-tile-long, role-key,
  * case-board-labels, missing-tldr, tldr-no-more, the component checks, ledger-row-state,
- * plan-no-ledger, chain-close-conflict, chart-table, rule-tree, glossary, text-diagram, diagram-svg, steps-focus, system-map, story,
+ * plan-no-ledger, chain-close-conflict, chart-table, rule-tree, glossary, text-diagram, diagram-svg, steps-focus, system-map, story, question-visit,
  * genre-missing and genre-picture), and the writer's seven checks
  * (`checkWriting`, `src/wiki/writing-checks.ts`: question-table-partial,
  * question-table-not-drawn, question-table-prices, question-table-late, question-table-cells,

@@ -50,6 +50,11 @@ export interface QuestionPackage {
   /** The columns of whole numbers: the heading, and what stands between
    *  thousands, "" for nothing ({@link price} has its own `group`). */
   counts: { label: string; group: string }[];
+  /** Per row the rows it needs; absent when none needs another. */
+  needs?: number[][];
+  /** Per step of the card's visit (`question-visit.ts`) the rows that change it;
+   *  absent when the card draws none. */
+  visit?: number[][];
 }
 
 /** How a column writes its prices. */
@@ -229,4 +234,50 @@ export function packageSumHtml(pkg: QuestionPackage, view: PackageView, language
       ? `<div class="qp-out">${key(L.leftOut)} <ul>${view.leftOut.map((n) => `<li>${escapeHtml(n)}</li>`).join("")}</ul></div>`
       : `<p class="qp-out">${escapeHtml(L.nothingLeftOut)}</p>`)
   );
+}
+
+/** Each row that is not ticked and that a ticked one needs, with the ticked rows that need it. */
+export function missingNeeds(pkg: QuestionPackage, ticked: readonly boolean[]): Map<number, number[]> {
+  const missing = new Map<number, number[]>();
+  pkg.needs?.forEach((needs, row) => {
+    if (ticked[row]) for (const n of needs) if (!ticked[n]) missing.set(n, [...(missing.get(n) ?? []), row]);
+  });
+  return missing;
+}
+
+/** {@link missingNeeds} in words, a line for each missing row. `live`: with a button that
+ *  ticks it, and its name says which row, since two lines give two buttons. */
+export function packageNeedsHtml(pkg: QuestionPackage, view: PackageView, live: boolean, language: QuestionLanguage): string {
+  const L = questionLabels(language).package;
+  return [...missingNeeds(pkg, view.ticked)]
+    .map(([need, rows]) => {
+      const name = pkg.rows[need]!.name;
+      const button = live ? ` <button type="button" class="qp-add" data-qp-need="${need}" aria-label="${escapeHtml(`${L.tickToo}: ${name}`)}">${escapeHtml(L.tickToo)}</button>` : "";
+      return `<p>${escapeHtml(L.needs(rows.map((r) => pkg.rows[r]!.name), name))}${button}</p>`;
+    })
+    .join("");
+}
+
+/** The number a row begins with, all of it: `1`, `2b`, `1.1`. The sign after it
+ *  is no part of it, and `1` is not the number of «1.1 Button» or «1.5kg». */
+export const ROW_NUMBER_RE = /^(\d+\p{L}?(?:\.\d+\p{L}?)*)(?=\s|$|[.:)](?!\d))/u;
+
+/** The ticked rows that change step `i` of the visit, in words, or "" for none. When every
+ *  row has a number of its own, only that is seen; the rest of the name is read out. */
+export function changedByHtml(pkg: QuestionPackage, i: number, ticked: readonly boolean[], language: QuestionLanguage): string {
+  const rows = pkg.visit![i]!.filter((r) => ticked[r]);
+  if (rows.length === 0) return "";
+  const numbers = pkg.rows.map((r) => ROW_NUMBER_RE.exec(r.name)?.[1]);
+  const numbered = !numbers.includes(undefined) && new Set(numbers.map((n) => n!.toLowerCase())).size === numbers.length;
+  const names = rows.map((r) => {
+    const name = pkg.rows[r]!.name;
+    const seen = numbered ? numbers[r]! : name;
+    return escapeHtml(seen) + (seen === name ? "" : `<span class="qv-unseen">${escapeHtml(name.slice(seen.length))}</span>`);
+  });
+  return `(${escapeHtml(questionLabels(language).visit.changedBy)} ${names.join(", ")})`;
+}
+
+/** Per step of the visit, if a ticked row changes it. */
+export function changedSteps(pkg: QuestionPackage, ticked: readonly boolean[]): boolean[] {
+  return (pkg.visit ?? []).map((rows) => rows.some((i) => ticked[i]));
 }
