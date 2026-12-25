@@ -37,8 +37,9 @@ export function describeSchedule(t: NoticeRow): string {
 }
 
 /** " First run: Sat 26 Dec at 08:00.", from the stored next run in the row's own zone. */
-function run(word: "First" | "Next", row: NoticeRow): string {
-  if (!schedulesRunOn(row.platform)) return " It will not run, because schedules only run on Telegram.";
+function run(word: "First" | "Next", row: NoticeRow, schedulerOn: boolean): string {
+  if (!schedulerOn) return " It will not run: schedules are switched off here.";
+  if (!schedulesRunOn(row.platform)) return " It will not run: only schedules made on Telegram do, and asking for the same one there does not move it.";
   if (row.nextRunAt == null) return "";
   const parts = new Intl.DateTimeFormat("en-GB", {
     timeZone: row.timezone, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
@@ -51,11 +52,14 @@ function run(word: "First" | "Next", row: NoticeRow): string {
 const instructionOf = (row: NoticeRow) => row.prompt?.trim() || null;
 const instruction = (label: string, text: string): ChatNotice => [` ${label}: `, ...literal(text, 300), "."];
 
-/** The line for a new schedule. `shared`: others read the chat, so the instruction stays out. */
-export function savedNotice(row: NoticeRow, shared: boolean): ChatNotice {
+/**
+ * The line for a new schedule. `shared`: others read the chat, so the instruction stays out.
+ * `schedulerOn`: this instance runs schedules.
+ */
+export function savedNotice(row: NoticeRow, shared: boolean, schedulerOn = true): ChatNotice {
   const text = shared ? null : instructionOf(row);
   return [
-    "Schedule saved: ", ...literal(row.title, 200), `, ${describeSchedule(row)}.${run("First", row)}`,
+    "Schedule saved: ", ...literal(row.title, 200), `, ${describeSchedule(row)}.${run("First", row, schedulerOn)}`,
     ...(text ? instruction("Instruction", text) : []),
   ];
 }
@@ -64,18 +68,18 @@ export function savedNotice(row: NoticeRow, shared: boolean): ChatNotice {
  * The line for a stored schedule, from `before` the write to `row` after it. Null when the
  * write left the schedule, the run and the instruction as they were.
  */
-export function changedNotice(before: NoticeRow, row: NoticeRow, shared: boolean): ChatNotice | null {
+export function changedNotice(before: NoticeRow, row: NoticeRow, shared: boolean, schedulerOn = true): ChatNotice | null {
   const was = describeSchedule(before);
   const now = describeSchedule(row);
   const text = instructionOf(row);
   const reworded = text !== instructionOf(before);
   // An interval that is restated with another hour starts over from now.
-  const moved = schedulesRunOn(row.platform) && row.nextRunAt !== before.nextRunAt;
+  const moved = schedulerOn && schedulesRunOn(row.platform) && row.nextRunAt !== before.nextRunAt;
   if (was === now && !reworded && !moved) return null;
   // The stored row can come from a private chat.
   if (shared) return [SHARED_CHANGE];
   return [
-    "Schedule changed: ", ...literal(row.title, 200), was === now ? `, ${now}.` : `, now ${now} instead of ${was}.`, run("Next", row),
+    "Schedule changed: ", ...literal(row.title, 200), was === now ? `, still ${now}.` : `, now ${now} instead of ${was}.`, run("Next", row, schedulerOn),
     ...(!reworded ? [] : text ? instruction("New instruction", text) : [" Its instruction was removed."]),
   ];
 }

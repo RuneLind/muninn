@@ -123,7 +123,7 @@ describe("what is stored for a model answer", () => {
 });
 
 describe("the line in chat", () => {
-  const NOT_RUN = "It will not run, because schedules only run on Telegram.";
+  const NOT_RUN = "It will not run: only schedules made on Telegram do, and asking for the same one there does not move it.";
   test.each<[Platform, boolean, string]>([
     ["telegram", false, "Schedule saved: <code>Water the ferns</code>, every day at 07:30. RUN Instruction: <code>Two cups each</code>."],
     ["telegram", true, "Schedule saved: <code>Water the ferns</code>, every day at 07:30. RUN"],
@@ -146,7 +146,7 @@ describe("the line in chat", () => {
     expect(lines).toEqual([`Schedule changed: <code>Water the ferns</code>, now Mon, Fri at 09:30 instead of every day at 07:30. Next run: ${at(rows[0]!.nextRunAt!)}.`]);
     detected = { ...detected, prompt: undefined };
     ({ lines, rows } = await turn("telegram"));
-    expect(lines).toEqual([`Schedule changed: <code>Water the ferns</code>, Mon, Fri at 09:30. Next run: ${at(rows[0]!.nextRunAt!)}. Its instruction was removed.`]);
+    expect(lines).toEqual([`Schedule changed: <code>Water the ferns</code>, still Mon, Fri at 09:30. Next run: ${at(rows[0]!.nextRunAt!)}. Its instruction was removed.`]);
   });
 
   test("the row's platform decides whether it runs, not the turn's", async () => {
@@ -157,6 +157,19 @@ describe("the line in chat", () => {
     await getDb()`UPDATE scheduled_tasks SET platform = 'web'`;
     detected = { ...NEW, hour: 10 };
     expect((await turn("telegram")).lines[0]).toEndWith(NOT_RUN);
+  });
+
+  test.each<Platform>(["telegram", "web"])("%s: an instance without a scheduler says so, for a new and a changed schedule", async (platform) => {
+    const config = { ...cfg, schedulerEnabled: false };
+    const OFF = "It will not run: schedules are switched off here.";
+    expect((await turn(platform, { config })).lines).toEqual([`Schedule saved: <code>Water the ferns</code>, every day at 07:30. ${OFF} Instruction: <code>Two cups each</code>.`]);
+    detected = { ...NEW, hour: 9 };
+    expect((await turn(platform, { config })).lines).toEqual([`Schedule changed: <code>Water the ferns</code>, now every day at 09:30 instead of every day at 07:30. ${OFF}`]);
+  });
+
+  test("an instance with a scheduler gives the run", async () => {
+    const { lines, rows } = await turn("telegram", { config: { ...cfg, schedulerEnabled: true } });
+    expect(lines[0]).toContain(`First run: ${at(rows[0]!.nextRunAt!)}.`);
   });
 
   test("the zone in the line is the row's", async () => {

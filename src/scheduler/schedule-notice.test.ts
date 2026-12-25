@@ -8,8 +8,8 @@ const MIN = 60_000;
 const SAT = Date.UTC(2026, 11, 26, 7, 0);
 const row: NoticeRow = { scheduleHour: 8, scheduleMinute: 0, scheduleDays: null, scheduleIntervalMs: null, title: "Ferns", prompt: "Two cups", timezone: "Europe/Oslo", platform: "telegram", nextRunAt: SAT };
 const plain = (n: ChatNotice | null) => n && n.map((p) => (typeof p === "string" ? p : `«${p.literal}»`)).join("");
-const saved = (over: Partial<NoticeRow> = {}, shared = false) => plain(savedNotice({ ...row, ...over }, shared));
-const changed = (before: Partial<NoticeRow>, after: Partial<NoticeRow>, shared = false) => plain(changedNotice({ ...row, ...before }, { ...row, ...after }, shared));
+const saved = (over: Partial<NoticeRow> = {}, shared = false, schedulerOn = true) => plain(savedNotice({ ...row, ...over }, shared, schedulerOn));
+const changed = (before: Partial<NoticeRow>, after: Partial<NoticeRow>, shared = false, schedulerOn = true) => plain(changedNotice({ ...row, ...before }, { ...row, ...after }, shared, schedulerOn));
 
 describe("describeSchedule", () => {
   test.each([
@@ -42,7 +42,13 @@ describe("a new schedule", () => {
   });
 
   test("says that it will not run where the scheduler does not read", () => {
-    expect(saved({ platform: "web", timezone: "Asia/Tokyo" })).toBe("Schedule saved: «Ferns», every day at 08:00. It will not run, because schedules only run on Telegram. Instruction: «Two cups».");
+    expect(saved({ platform: "web", timezone: "Asia/Tokyo" })).toBe("Schedule saved: «Ferns», every day at 08:00. It will not run: only schedules made on Telegram do, and asking for the same one there does not move it. Instruction: «Two cups».");
+  });
+
+  test("says that schedules are switched off where no scheduler runs, whatever the platform", () => {
+    for (const platform of ["telegram", "web", "slack_dm"] as const) {
+      expect(saved({ platform, prompt: null }, false, false)).toBe("Schedule saved: «Ferns», every day at 08:00. It will not run: schedules are switched off here.");
+    }
   });
 
   test("keeps the instruction out of a chat others read", () => {
@@ -67,9 +73,9 @@ describe("a changed schedule", () => {
   });
 
   test("a changed instruction alone gives the schedule as it is", () => {
-    expect(changed({}, { prompt: "One cup" })).toBe("Schedule changed: «Ferns», every day at 08:00. Next run: Sat 26 Dec at 08:00. New instruction: «One cup».");
-    expect(changed({}, { prompt: null })).toBe("Schedule changed: «Ferns», every day at 08:00. Next run: Sat 26 Dec at 08:00. Its instruction was removed.");
-    expect(changed({ platform: "slack_dm" }, { platform: "slack_dm", prompt: "One cup" })).toBe("Schedule changed: «Ferns», every day at 08:00. It will not run, because schedules only run on Telegram. New instruction: «One cup».");
+    expect(changed({}, { prompt: "One cup" })).toBe("Schedule changed: «Ferns», still every day at 08:00. Next run: Sat 26 Dec at 08:00. New instruction: «One cup».");
+    expect(changed({}, { prompt: null })).toBe("Schedule changed: «Ferns», still every day at 08:00. Next run: Sat 26 Dec at 08:00. Its instruction was removed.");
+    expect(changed({ platform: "slack_dm" }, { platform: "slack_dm", prompt: "One cup" })).toBe("Schedule changed: «Ferns», still every day at 08:00. It will not run: only schedules made on Telegram do, and asking for the same one there does not move it. New instruction: «One cup».");
   });
 
   test("is no change when the schedule, the run and the instruction are as they were", () => {
@@ -81,8 +87,13 @@ describe("a changed schedule", () => {
 
   test("an interval that starts over from now has a new next run, which matters only where it runs", () => {
     const every = { scheduleIntervalMs: 120 * MIN };
-    expect(changed(every, { ...every, nextRunAt: SAT + 60 * MIN })).toBe("Schedule changed: «Ferns», every 2 hours. Next run: Sat 26 Dec at 09:00.");
+    expect(changed(every, { ...every, nextRunAt: SAT + 60 * MIN })).toBe("Schedule changed: «Ferns», still every 2 hours. Next run: Sat 26 Dec at 09:00.");
     expect(changed({ ...every, platform: "web" }, { ...every, platform: "web", nextRunAt: SAT + 60 * MIN })).toBeNull();
+    expect(changed(every, { ...every, nextRunAt: SAT + 60 * MIN }, false, false)).toBeNull();
+  });
+
+  test("where no scheduler runs, says so instead of the next run", () => {
+    expect(changed({}, nine, false, false)).toBe("Schedule changed: «Ferns», now Mon, Fri at 09:00 instead of every day at 08:00. It will not run: schedules are switched off here.");
   });
 
   test("where others read, says no more than that", () => {
@@ -95,6 +106,7 @@ test("a Slack message is known as such a line, and no other message is", () => {
   for (const r of rows) for (const shared of [false, true]) {
     expect(isScheduleNotice(formatNotice(savedNotice(r, shared), "slack_dm"))).toBe(true);
     expect(isScheduleNotice(formatNotice(changedNotice(r, { ...r, scheduleHour: 9 }, shared)!, "slack_dm"))).toBe(true);
+    expect(isScheduleNotice(formatNotice(changedNotice(r, { ...r, prompt: "One cup" }, shared, false)!, "slack_dm"))).toBe(true);
   }
   for (const text of ["Schedule saved, I think.", "Schedule saved: `Ferns`.\n\nAnd here is the plan.", "A stored schedule of yours was changed. Shall I undo it?", "On it. Schedule changed: `Ferns`"]) {
     expect(isScheduleNotice(text)).toBe(false);

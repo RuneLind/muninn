@@ -126,13 +126,14 @@ export function diffScheduleFields(
 }
 
 /** Sends the line for a row that was just written, from the row itself. Never throws: the write stands. */
-async function tellUser(input: DetectionInput, taskId: string, before?: ScheduledTask): Promise<void> {
+async function tellUser(input: DetectionInput, config: Config, taskId: string, before?: ScheduledTask): Promise<void> {
   if (!input.notify) return;
   try {
     const row = await getScheduledTaskById(taskId);
     if (!row) return;
     const shared = input.sharedChat ?? false;
-    const notice = before ? changedNotice(before, row, shared) : savedNotice(row, shared);
+    const schedulerOn = config.schedulerEnabled !== false; // a stub without the field is a normal instance
+    const notice = before ? changedNotice(before, row, shared, schedulerOn) : savedNotice(row, shared, schedulerOn);
     if (notice) input.notify(notice);
   } catch (err) {
     log.warn("No line about a stored schedule: {error}", { botName: input.botName, taskId, error: err instanceof Error ? err.message : String(err) });
@@ -141,7 +142,7 @@ async function tellUser(input: DetectionInput, taskId: string, before?: Schedule
 
 export function extractScheduleAsync(
   input: DetectionInput,
-  _config: Config,
+  config: Config,
   traceContext?: TraceContext,
 ): void {
   const prompt = fillTemplate(DETECTION_PROMPT, {
@@ -199,7 +200,7 @@ export function extractScheduleAsync(
           log.info("Scheduled task skipped (duplicate): \"{title}\" ({taskType}, id: {taskId})", { botName: input.botName, title: result.title, taskType, taskId: existing.id });
         }
         tracer?.finish("ok", { hasSchedule: true, title: result.title, taskType, duplicate: true });
-        if (changed || promptChanged) await tellUser(input, existing.id, existing);
+        if (changed || promptChanged) await tellUser(input, config, existing.id, existing);
         return;
       }
 
@@ -220,7 +221,7 @@ export function extractScheduleAsync(
       log.info("Scheduled task detected: \"{title}\" ({taskType}, id: {taskId})", { botName: input.botName, title: result.title, taskType, taskId });
 
       tracer?.finish("ok", { hasSchedule: true, title: result.title, taskType });
-      await tellUser(input, taskId);
+      await tellUser(input, config, taskId);
     },
   });
 }
