@@ -46,6 +46,10 @@ describe("cutPage", () => {
     expect(cutPage(`${a} ${b}`).pieces.map((p) => p.text)).toEqual([a, b]);
   });
 
+  test("a bracket that opens nothing before a wikilink in a cell stays", () => {
+    expect(cutPage("| A | B |\n|---|---|\n| [[x and [[Loans|the loans]] | 5 kr |").pieces[0]!.row!.cells).toEqual(["[[x and [[the loans]]", "5 kr"]);
+  });
+
   test("a bar inside a cell or a wikilink does not split it, and a last bar may be missing", () => {
     expect(cutPage("| A | B |\n|---|---|\n| x \\| y | [[Loans|the loans]]").pieces[0]!.row).toEqual({ columns: ["A", "B"], cells: ["x | y", "[[the loans]]"] });
   });
@@ -144,10 +148,16 @@ describe("cutPage", () => {
     `<Callout title="x">A child never pays.</Callout> And more.`,
     `<Callout title="x">A child never pays.`,
     "~~~\nA line between two tildes.\n~~~",
+    `${A} We were 100 %% sure of it in May, and 50 %% sure in June. ${B}`,
+    `A book <!-- a note --> is lent %% a note %% for free.\n\n<!-- a note -->\n\n%% a note %%`,
+    `<!-- a note\n\n# A heading in it\n- a sign in it\n-->\n\n%%\na note\n%%`,
+    `<!--\n\`\`\`\ncode\n\`\`\`\n-->\n\n${B}`,
+    "Write `<!-- x -->` and `%% y %%` here, and `<!-- a\nb -->` there.",
+    `A book <!-- is lent.\n\nA film %% too.`,
     "   ```\n   code\n   ```\n\n    ```\n    text\n    ```",
   ])("the card has the words that the reader draws: %s", (body) => {
     const code = parseBlocks(body).flatMap((b) => (b.type === "code_block" ? [b.code] : []));
-    expect(shown(body).join(" ")).toBe(code.reduce((t, c) => t.replace(c, ""), drawn(body)).trim());
+    expect(shown(body).join(" ")).toBe(code.reduce((t, c) => t.replace(c, ""), drawn(body)).replace(/\s+/g, " ").trim());
   });
 
   test("a component alone on its line shows its text, and a list of steps its words", () => {
@@ -162,13 +172,8 @@ describe("cutPage", () => {
     ["a closing HTML tag", "</div>"],
     ["a line break", "<br>"],
     ["several tags", '<a id="x"></a><br/>'],
-    ["a comment", "<!-- secret note -->"],
-    ["a comment over several lines", "<!-- secret\n\n# secret note\n- secret\n-->"],
-    ["a comment around code", "<!--\n```\nsecret\n```\n-->"],
-    ["an Obsidian comment", "%% secret note %%"],
-    ["an Obsidian comment over several lines", "%%\nsecret note\n%%"],
     ["an empty quote line", ">"],
-    ["a quote of a tag and a comment", "> <br>\n> <!-- secret -->"],
+    ["a quote of a tag", "> <br>"],
     ["an empty list item", "- \n- <br>"],
     ["a rule", "---"],
   ])("%s is no piece, and not in the text around one", (_, lines) => {
@@ -179,30 +184,14 @@ describe("cutPage", () => {
     }
   });
 
-  test("a comment in a line of text is left out of it, and one in code or never closed is text", () => {
-    expect(texts("A book <!-- secret --> is lent %% secret %% for free.")).toEqual(["A book  is lent  for free."]);
-    expect(shown("A book <!-- secret --> is lent %% secret %% for free.")).toEqual(["A book is lent for free."]);
-    expect(shown("Write `<!-- x -->` and `%% y %%` here.")).toEqual(["Write <!-- x --> and %% y %% here."]);
-    expect(shown("A book <!-- is lent.\n\nA film %% too.")).toEqual(["A book <!-- is lent.", "A film %% too."]);
+  test("a name between angle brackets is text, also alone on its line", () => {
     expect(shown("At most <maks 5000 kr>\n\n<navn>")).toEqual(["At most <maks 5000 kr>", "<navn>"]);
-  });
-
-  test("a comment moves no line, and its signs inside code open none", () => {
-    const at = (body: string) => cutPage(body).pieces.map((p) => [p.text, p.line]);
-    expect(at("<!-- one `x`\ntwo -->\nA book is lent.")).toEqual([["A book is lent.", 2]]);
-    expect(at("```\n<!--\n```\nA book is lent.\n```\n-->\n```\nA film too.")).toEqual([["A book is lent.", 3], ["A film too.", 7]]);
   });
 
   test("a heading and a table inside code are code", () => {
     const page = cutPage("```\n# Not a heading\n| A | B |\n|---|---|\n| 1 | 2 |\n```\nA book is lent.");
     expect(page.pieces.map((p) => [p.text, p.heading])).toEqual([["A book is lent.", ""]]);
     expect(page.runs).toHaveLength(1);
-  });
-
-  test("a line with a comment is fetched as the page has it", () => {
-    const body = "A book <!-- secret --> is lent.";
-    expect(fetchedPieces(cutPage(body), [body]).map((p) => p.text)).toEqual(["A book  is lent."]);
-    expect(fetchedPieces(cutPage(body), ["A book  is lent."])).toEqual([]);
   });
 
   test("code is what the reader draws as code", () => {
@@ -214,6 +203,28 @@ describe("cutPage", () => {
       }
     }
   });
+
+  /** 100,000 characters take well under 200 ms; the rest is room for a slow machine. */
+  const LONG = 100_000;
+  const quick = (run: () => unknown) => {
+    const start = performance.now();
+    run();
+    expect(performance.now() - start).toBeLessThan(2_000);
+  };
+  const fill = (unit: string, length = LONG) => unit.repeat(Math.ceil(length / unit.length));
+
+  test.each([
+    ["stars", fill("*")],
+    ["quotation marks after a full stop", `Read this.${fill('"')}x`],
+    ["closing brackets in a list item", `- ${fill(")")} x`],
+    ["spaces", `A book${fill(" ")}x`],
+    ["a tag that never ends", `<a${fill(" ")}x`],
+    ["a cell of opening brackets", `| ${fill("[")} |`],
+    ["lines that begin with a comment's sign", fill("%% a\n")],
+    ["lines with a comment that never closes", fill("a <!-- b\n")],
+  ])("a page of 100,000 characters is cut at once: %s", (_, body) => quick(() => cutPage(body)), 120_000);
+
+  test("a cell of 300,000 characters with wikilinks that never close is cut at once", () => quick(() => cutPage(`| ${fill("[[a|", 3 * LONG)} |`)), 120_000);
 
   test("an unclosed fence hides nothing", () => {
     expect(cutPage("```\nThe rest is text.").pieces.map((p) => p.text)).toContain("The rest is text.");
@@ -238,6 +249,14 @@ describe("fetchedPieces", () => {
   test("a code block fetched in half gives no piece", () => {
     expect(kept("second line of code\n```\n\n## Rooms\nA room is free for two hours.")).toEqual([{ heading: "Rooms", text: "A room is free for two hours." }]);
   });
+
+  test("a page of short lines that a tool returned whole is found at once", () => {
+    const body = Array.from({ length: 60_000 }, (_, i) => `a${i}`).join("\n");
+    const page = cutPage(body);
+    const start = performance.now();
+    expect(fetchedPieces(page, [body])).toHaveLength(60_000);
+    expect(performance.now() - start).toBeLessThan(2_000);
+  }, 120_000);
 
   test("an empty text fetches nothing", () => expect(kept("")).toEqual([]));
 });

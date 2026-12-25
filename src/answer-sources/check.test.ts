@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -16,6 +16,8 @@ import { __setModelWikiRootsForTest, __setReadonlyWikiRootsForTest } from "../wi
 import { __resetWikiCacheForTest } from "../wiki/store.ts";
 import { checkAnswerSources, listIn, type AnswerSourcesInput, type AnswerSourcesResult } from "./check.ts";
 import { MAX_CHECKED_CLAIMS, SOURCE_CHECK_LIMIT_MS } from "./limits.ts";
+import * as nearby from "./nearby.ts";
+import * as pieces from "./pieces.ts";
 
 const LOANS = `---
 title: Loans at the library
@@ -225,11 +227,21 @@ describe("checkAnswerSources", () => {
       expect(marks(result)[0]).toBe("full");
     });
 
-    const SIX = { answer: `You may keep a book for 6 weeks, or 7,5 in July, or 1 000 days: ${link("Loans")}.` };
+    test.each([
+      ["quotation marks", `a${'"'.repeat(100_000)}a`],
+      ["digits", "1".repeat(100_000)],
+    ])("call 2 names a word with 100,000 %s: read at once", async (_, word) => {
+      const { result } = await run({}, FIRST, [{ n: 1, not: [word] }]);
+      expect(marks(result)[0]).toBe("full");
+      expect(result.ms).toBeLessThan(2_000);
+    }, 120_000);
+
+    const SIX = { answer: `You may keep a book for 6 weeks, or 7,5 in July, or 1 000 days, or 12.345 678 hours: ${link("Loans")}.` };
     test.each([
       ["a number", 6, "6"],
       ["a number with decimals", 7.5, "7,5"],
       ["a number of thousands", 1000, "1 000"],
+      ["a number of millions", 12345678, "12.345 678"],
       ["other capitals", "6 Weeks", "6 weeks"],
       ["dots around it", "…6 weeks...", "6 weeks"],
       ["bold signs", "**6 weeks**", "6 weeks"],
@@ -311,6 +323,88 @@ describe("checkAnswerSources", () => {
       let n = 0;
       const oneShot = (() => (n++ ? new Promise(() => {}) : Promise.resolve(reply(JSON.stringify(FIRST))))) as unknown as typeof executeOneShot;
       expect(marks((await run({ oneShot, limitMs: 150 })).result)).toEqual(["half", "half", "red"]);
+    });
+
+    /** A model whose replies take some time each. The last one never comes. */
+    const slowRun = async (limitMs: number, takesMs: number, ...replies: unknown[]) => {
+      const limits: number[] = [];
+      const oneShot = (async (_p, _c, _b, opts) => {
+        const next = replies[limits.push(opts.timeoutMs!) - 1];
+        if (next === undefined) return new Promise<never>(() => {});
+        await Bun.sleep(takesMs);
+        return reply(typeof next === "string" ? next : JSON.stringify(next));
+      }) as typeof executeOneShot;
+      return { result: (await run({ oneShot, limitMs })).result, limits };
+    };
+
+    test("each call and each second try gets only the time that is left", async () => {
+      const { result, limits } = await slowRun(10_000, 200, "No.", FIRST, "No.", SECOND);
+      expect(marks(result)).toEqual(["full", "half", "red"]);
+      expect(limits).toHaveLength(4);
+      expect(limits[0]).toBeGreaterThan(9_000);
+      limits.forEach((ms, k) => expect(ms).toBeLessThanOrEqual(10_000 - k * 190));
+    });
+
+    test.each([
+      ["call 2 has the rest of call 1's time", FIRST, { status: "done" }],
+      ["a second try has the rest of the first's", "No.", { status: "failed", reason: "time_up" }],
+    ])("the result comes at the limit: %s", async (_, first, expected) => {
+      const { result, limits } = await slowRun(1_500, 1_000, first);
+      expect(limits).toHaveLength(2);
+      expect(result).toMatchObject(expected);
+      expect(result.ms).toBeGreaterThan(1_450);
+      expect(result.ms).toBeLessThan(2_300);
+    });
+
+    test("no time is left for call 2: it is not made, and the marks of call 1 stand, none of them full", async () => {
+      let calls = 0;
+      const oneShot = (async (_p, _c, _b, opts) => {
+        calls++;
+        // Holds the process, so that the reply is there before the limit's own timer.
+        for (const end = performance.now() + opts.timeoutMs! + 5; performance.now() < end; );
+        return reply(JSON.stringify(FIRST));
+      }) as typeof executeOneShot;
+      const { result } = await run({ oneShot, limitMs: 100 });
+      expect(calls).toBe(1);
+      expect(marks(result)).toEqual(["half", "half", "red"]);
+    });
+
+    test.each([["Request timed out"], ["Claude timed out after 120000ms"]])("a call that fails at once with «%s» has failed, and the time is not up", async (said) => {
+      expect((await run({}, new Error(said))).result).toMatchObject({ status: "failed", reason: "first_call" });
+    });
+
+    test("a fault in our own code is no failed call: in the cutting, and after both calls", async () => {
+      const boom = () => {
+        throw new TypeError("boom");
+      };
+      const cut = spyOn(pieces, "cutPage").mockImplementation(boom);
+      try {
+        const { result, calls } = await run({}, FIRST, SECOND);
+        expect(result).toMatchObject({ status: "failed", reason: "internal" });
+        expect(calls).toHaveLength(0);
+      } finally {
+        cut.mockRestore();
+      }
+      const words = spyOn(nearby, "wordsAndText").mockImplementation(boom);
+      try {
+        const { result, calls } = await run({}, FIRST, SECOND);
+        expect(result).toMatchObject({ status: "failed", reason: "internal" });
+        expect(calls).toHaveLength(2);
+      } finally {
+        words.mockRestore();
+      }
+    });
+
+    test("a fault in our own code is no lack of time, also when the time is up", async () => {
+      const cut = spyOn(pieces, "cutPage").mockImplementation(() => {
+        for (const end = performance.now() + 30; performance.now() < end; );
+        throw new TypeError("boom");
+      });
+      try {
+        expect((await run({ limitMs: 20 })).result).toMatchObject({ status: "failed", reason: "internal" });
+      } finally {
+        cut.mockRestore();
+      }
     });
 
     test("each call has its own label, and no text reaches the trace", async () => {
@@ -592,6 +686,12 @@ describe("listIn", () => {
   test("a bracket or a quotation mark inside a text ends nothing", () => {
     expect(listIn('[{"n":1,"not":["a }] or \\"b\\""]}] [1-1]')).toEqual([{ n: 1, not: ['a }] or "b"'] }]);
   });
+
+  test("a reply of 100,000 characters with a text that never closes is read at once", () => {
+    const start = performance.now();
+    for (const last of ["", "\\", "\\\n"]) expect(listIn(`${"[{".repeat(100)}${'\\"'.repeat(50_000)}${last}`)).toBeNull();
+    expect(performance.now() - start).toBeLessThan(2_000);
+  }, 120_000);
 
   test("a list inside an entry is part of it", () => {
     expect(listIn('[{"n":1,"not":[{"n":2}]}]')).toEqual([{ n: 1, not: [{ n: 2 }] }]);

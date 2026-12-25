@@ -4,7 +4,7 @@
  * names, also when no tool returned those.
  */
 import { plainText } from "../format/claims.ts";
-import { lineCodeSpanRanges, maskLineCodeSpans } from "../format/code-spans.ts";
+import { lineCodeSpanRanges } from "../format/code-spans.ts";
 import { replaceMarkdownLinks } from "../format/linear-scan.ts";
 import {
   isSeparatorRow,
@@ -26,7 +26,7 @@ export interface TableCells {
 }
 
 export interface Piece {
-  /** The words as the page has them, markdown and all, without comments. */
+  /** The words as the page has them, markdown and all. */
   text: string;
   /** The nearest heading above, as the page has it, or "". */
   heading: string;
@@ -64,7 +64,8 @@ export interface FetchedPiece {
 const SENTENCE_MIN = 40;
 /** A line shorter than this is one piece, however many sentences it holds. */
 const LINE_WHOLE = 160;
-const SENTENCE_END = /(?<=[.!?:]["»)*]*)\s+(?=[A-ZÆØÅ«*[0-9])/g;
+/** Read forwards: looked back for, a long run of closing signs is read again from each of them. */
+const SENTENCE_END = /([.!?:]["»)*]*)(\s+)(?=[A-ZÆØÅ«*[0-9])/g;
 /** Not the end of a sentence: «nr. 5», «art. 12», «**§ 2.** Ledd», «3. mai», «3. jan. 2020». */
 const ABBREVIATION =
   /(?:\b(?:nr|art|jf|bl\.a|f\.eks|pkt|kap|ca|evt|osv|mv|dvs|d\.v\.s|fvl|ftrl)|§|\d|\d\.\s(?:jan|feb|mar|apr|jun|jul|aug|sept?|okt|oct|nov|des|dec))\.[*_~]*$/i;
@@ -99,11 +100,12 @@ function cutsOf(line: string, from: number, to: number): number[] {
   const cuts: number[] = [];
   const holds = withHeld(line);
   let start = 0;
-  for (const { 0: space, index } of line.matchAll(SENTENCE_END)) {
+  for (const { 1: end, 2: space, index: at } of line.matchAll(SENTENCE_END)) {
+    const index = at + end!.length;
     if (index <= from || index >= to || index - start <= SENTENCE_MIN) continue;
     if (holds[index] === HELD || ABBREVIATION.test(line.slice(Math.max(start, index - 40), index))) continue;
     cuts.push(index);
-    start = index + space.length;
+    start = index + space!.length;
   }
   return cuts;
 }
@@ -126,7 +128,7 @@ function sentencesOf(line: string, text: string): { text: string; shown: string 
 function cellsOf(line: string): string[] {
   const parts = line
     .replace(/\\\|/g, "\u0000")
-    .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, "[[$2]]")
+    .replace(/\[\[[^[\]|]+\|([^[\]]+)\]\]/g, "[[$1]]")
     .split("|")
     .slice(1);
   if (parts.at(-1)?.trim() === "") parts.pop();
@@ -143,21 +145,6 @@ const TAG = `</?(?:[A-Z][\\w-]*|(?:${HTML_NAMES})(?![\\w-]))(?:\\s+[A-Za-z_:][\\
 /** Lines with nothing but tags. One tag may stand over several of them. */
 const TAG_LINES = new RegExp(`^[ \\t]*(?:${TAG}[ \\t]*)+$`, "gm");
 const ONLY_TAGS = new RegExp(`^(?:${TAG}\\s*)+$`);
-/** `<!-- … -->` and Obsidian's `%% … %%`: on one line, or from the start of a line to the end of one. */
-const COMMENT = /<!--[\s\S]*?-->|%%[^\n]*?%%|(?<=^[ \t]*)%%[\s\S]*?%%(?=[ \t]*$)/gm;
-
-/** The page's lines without their comments. One written in code is no comment. */
-function withoutComments(body: string): string[] {
-  const code = readerFencedLines(body);
-  const masked = body.split("\n").map((l, i) => (code[i] ? CUT.repeat(l.length) : maskLineCodeSpans(l).replaceAll("\n", CUT)));
-  let out = "";
-  let at = 0;
-  for (const { 0: whole, index } of masked.join("\n").matchAll(COMMENT)) {
-    out += body.slice(at, index) + whole.replace(/[^\n]/g, "");
-    at = index + whole.length;
-  }
-  return (out + body.slice(at)).split("\n");
-}
 
 /** Which lines hold only tags. The reader prints those it does not know; they are no text all the same. */
 function tagLines(text: string): Set<number> {
@@ -203,8 +190,7 @@ function textOfLines(blocks: readonly Block[]): Map<number, string> {
 /** `body` is the page without its frontmatter. */
 export function cutPage(body: string): CutPage {
   const lines = body.split("\n");
-  const bare = withoutComments(body.replace(/[\u0000-\u0002]/g, ""));
-  const text = bare.join("\n");
+  const text = body.replace(/[\u0000-\u0002]/g, "");
   const code = readerFencedLines(text);
   const tags = tagLines(text);
   const texts = textOfLines(parseBlocks(text));
@@ -215,7 +201,7 @@ export function cutPage(body: string): CutPage {
   let columns: string[] | null = null;
   let columnsLine = -1;
 
-  bare.forEach((raw, line) => {
+  text.split("\n").forEach((raw, line) => {
     const text = raw.trim();
     const isRow = text.startsWith("|");
     if (!isRow) columns = null;
@@ -279,12 +265,14 @@ export function onlyGaveError(call: Pick<ToolCall, "output">): boolean {
  */
 export function fetchedPieces(page: CutPage, returned: readonly string[]): FetchedPiece[] {
   const all = returned.join("\n");
+  // Most lines came back whole: those need no search through all of the text.
+  const whole = new Set(all.split("\n").map((l) => l.trim()));
   const seen = new Map<number, boolean>();
   const fetched = (line: number): boolean => {
     let hit = seen.get(line);
     if (hit === undefined) {
       const text = page.lines[line]?.trim();
-      seen.set(line, (hit = !!text && all.includes(text)));
+      seen.set(line, (hit = !!text && (whole.has(text) || all.includes(text))));
     }
     return hit;
   };

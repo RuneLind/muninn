@@ -86,7 +86,11 @@ type Outcome =
   | { status: "done"; claims: CheckedClaim[] }
   | { status: "left_out"; reason: "other_source" | "no_wiki_text" };
 
-export type AnswerSourcesResult = CheckFacts & (Outcome | { status: "failed"; reason: "first_call" | "time_up" });
+/** `time_up`: the limit was reached. `first_call`: call 1 failed or gave no list,
+ *  with time left. `internal`: a fault in our own code, and no word on the model. */
+export type FailedReason = "first_call" | "time_up" | "internal";
+
+export type AnswerSourcesResult = CheckFacts & (Outcome | { status: "failed"; reason: FailedReason });
 
 interface SourcePage {
   wiki: string;
@@ -145,9 +149,10 @@ async function sourcePages(answer: string, returned: readonly string[]): Promise
   return pages;
 }
 
-/** The offset right after the bracket that closes the one at `open`, or -1. */
+/** The offset right after the bracket that closes the one at `open`, or -1. A
+ *  text that never closes ends the search, or each quote in it would start one. */
 function closeOf(text: string, open: number): number {
-  const token = /"(?:[^"\\]|\\.)*"|[[\]{}]/g;
+  const token = /"(?:[^"\\]|\\[^])*"?|[[\]{}]/g;
   token.lastIndex = open;
   let depth = 0;
   for (let m = token.exec(text); m; m = token.exec(text)) {
@@ -251,18 +256,20 @@ const PLACED_MARKS: Record<string, ClaimMark> = { same: "full", part: "half", ot
 /** Whether an entry's number is `n`. `Number(true)` is 1, and so is `Number([1])`. */
 const isNumber = (id: unknown, n: number) => (typeof id === "number" || typeof id === "string") && Number(id) === n;
 
-const AROUND_WORDS = "[\\s\"'`«»‹›“”„‟‘’‚.…]+";
+const AROUND = "[\\s\"'`«»‹›“”„‟‘’‚.…]";
+/** The run at the end is found from its first sign only, not from each. */
+const AROUND_WORDS = new RegExp(`^${AROUND}+|(?<!${AROUND})${AROUND}+$`, "g");
 
 /** `word` as the claim has it, or undefined. Capitals, spaces, bold signs, and
  *  quotation marks and dots around it do not count, nor how a number is written. */
 function inClaim(word: string, claim: string): string | undefined {
   if (!/[\p{L}\p{N}]/u.test(word)) return undefined;
   if (claim.includes(word)) return word;
-  const bare = plainText(word).replace(new RegExp(`^${AROUND_WORDS}|${AROUND_WORDS}$`, "g"), "");
+  const bare = plainText(word).replace(AROUND_WORDS, "");
   const form = bare
     .replace(/[\\^$*+?.()|[\]{}]/g, "\\$&")
     .replace(/(?<=\d)(?:\\\.|,)(?=\d)/g, "[.,]")
-    .replace(/(?<=\d)(?=(?:\d{3})+(?!\d))/g, "[\\s.]?");
+    .replace(/\d{4,}/g, (digits) => [digits.slice(0, digits.length % 3), ...digits.slice(digits.length % 3).match(/\d{3}/g)!].filter(Boolean).join("[\\s.]?"));
   return new RegExp(form, "iu").exec(claim)?.[0] || undefined;
 }
 
@@ -337,7 +344,7 @@ export async function checkAnswerSources(input: AnswerSourcesInput): Promise<Ans
     const result = await check(input, deadline, (m) => void (model = m || model));
     return { ...result, ...facts() };
   } catch (err) {
-    const reason = timeIsUp(deadline) || (err instanceof CheckCallError && err.message.endsWith("timeout")) ? "time_up" : "first_call";
+    const reason: FailedReason = !(err instanceof CheckCallError) ? "internal" : timeIsUp(deadline) ? "time_up" : "first_call";
     log.warn("Source check failed: {reason} ({error})", {
       botName: input.bot.name,
       reason,
