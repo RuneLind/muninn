@@ -151,6 +151,7 @@ describe("the notes are the ones the reader draws", () => {
     ["beside a bold label, with only a check after one of them", `${labels(deeper(A)).replace("light", '<Check pr="1" />')}\n\n${B}`, ["A", "B"]],
     ["beside a bold label too long for its column", `${labels(deeper(A)).replace("Rye", "Rye ".repeat(20))}\n\n${B}`, ["A", "B"]],
     ["beside a bold label that is long only as it is written", `${labels(deeper(A)).replace("Rye", `[Rye](https://example.com/${"rye".repeat(25)})`)}\n\n${B}`, ["B"]],
+    ["beside a bold label that is long only as its link to a page is written", `${labels(deeper(A)).replace("Rye", `[[${"rye".repeat(24)}|Rye]]`)}\n\n${B}`, ["B"]],
     ["beside a bold label, the list in a fold", `<Fold title="F">\n\n${labels(deeper(A))}\n\n</Fold>\n\n${B}`, ["B"]],
     ["beside a bold label, the list in a card", `<Callout>\n\n${labels(deeper(A))}\n\n</Callout>\n\n${B}`, ["A", "B"]],
     ["in a lane", `<NextMoves>\n<Lane kind="you">\n\n- one\n${deeper(A)}\n\n</Lane>\n</NextMoves>\n\n${B}`, ["A", "B"]],

@@ -60,20 +60,23 @@ const list = (...lines: string[]) => lines.join(" ").split(" ");
 /** Each of the words with `ending` put right after it. */
 const joined = (ending: string, words: string) => list(words).map((word) => word + ending);
 /** What stands before «n't», as the text is cut into words. */
-const BEFORE_T = "don didn doesn isn aren wasn weren hasn hadn couldn shouldn wouldn mustn mightn needn oughtn shan won ain daren";
-/** «what's» and «don't» typed without the sign. Not «ill», «id», «well», «wed», «hell», «shell» and «shed»: they are words. */
+const BEFORE_T = "don didn doesn isn aren wasn weren hasn hadn couldn shouldn wouldn mustn mightn needn oughtn shan won ain";
+/** What points or asks takes all of «'s», «'re», «'ll» and «'d». */
+const POINTS_OR_ASKS = "that there what where when why how";
+/** «what's» and «don't» typed without the sign. Not «ill», «id», «ive», «well», «wed», «hell», «shell», «shed» and
+ *  «whore»: they are words, or a name. */
 const NO_APOSTROPHE = [
   ...joined("t", `${BEFORE_T} haven can`),
-  ...joined("s", "what that who where when why how there here she"),
-  ...joined("re", "you they"),
-  ...joined("ve", "i you we they would could should might must"),
-  ...joined("ll", "you they it that there who"),
-  ...joined("d", "you they it he who"),
+  ...joined("s", `${POINTS_OR_ASKS} who here she`),
+  ...joined("re", `${POINTS_OR_ASKS} you they`),
+  ...joined("ll", `${POINTS_OR_ASKS} you they it who`),
+  ...joined("d", `${POINTS_OR_ASKS} you they it he who`),
+  ...joined("ve", "you we they who would could should might must"),
 ];
 // Small are the classes a language adds no word to (pronouns, auxiliaries, conjunctions, pointing words) and the few
 // words people ask with, in every form. The table is in the test. Beside them these count, and stay out of the lists:
 // - what says when, where or on what condition: «without», «before», «after», «until», «uten», «før», «etter», «siden»
-// - how much («more», «mindre»), and «annen», «annet», «andre», «anna», «annan»: «annet ledd» is a paragraph's part
+// - how much («more», «mindre»), and «annen», «annet», «andre», «andres», «anna», «annan»: «annet ledd» is a paragraph's part
 // «not», «no», «only», «ikke», «ingen», «bare» are small: the page that answers is the one about the thing itself.
 const ENGLISH = list(
   "the a an no not none nor only just and but so yet as because than then while whereas though although whether",
@@ -85,7 +88,7 @@ const ENGLISH = list(
   "some any all each every both either neither other others another else many much",
   "am is are was were be been being become becomes became becoming do does did doing done have has had having",
   "can cannot could may might must shall should will would ought able get gets got gotten getting",
-  "ll ve re dare dares dared", BEFORE_T, ...NO_APOSTROPHE,
+  "ll ve re", BEFORE_T, ...NO_APOSTROPHE,
   "please need needs needed want wants wanted wish wishes wished know knows knew known tell tells told wonder wonders wondered wondering",
   "happen happens happened happening mean means meant possible way ways long often times",
 );
@@ -95,21 +98,21 @@ const NORWEGIAN_IN_TEXT = list(
 /** Without the words `ENGLISH` has too («for», «at», «her», «so»): they are small in both languages already. */
 const NORWEGIAN_IN_QUESTION = list(
   "en et ei og eller men så samt om hvis dersom ifall såfremt fordi ettersom når da mens idet som enn skjønt både enten verken hverken hvorvidt",
-  "på av til med fra ved ikke bare også derfor deretter altså likevel der hit dit nå",
-  ...["fra", "med", "av", "til", "ved", "i", "på", "om"].flatMap((preposition) => joined(preposition, "der her hvor")),
+  "på av til med fra ved ikke bare også derfor dernest altså likevel der hit dit nå",
+  ...list("fra med av til ved i på om over under etter imot ifra").flatMap((preposition) => joined(preposition, "der her hvor")),
   "jeg meg min mi mitt du deg din di ditt dine han ham hans hun henne hennes den det dens dets vi oss vår vårt våre dere deres de dem",
   "man seg sin si sitt sine selv selve hverandre egen eget egne denne dette disse slik slikt slike sånn sånt sånne samme visse øvrig øvrige",
   "noen noe ingen ingenting alt alle hver hvert enhver ethvert annenhver annethvert begge mye mange",
-  "ens noens alles begges andres hverandres",
+  "ens noens alles begges hverandres",
   "hva hvem hvor hvilken hvilket hvilke hvordan hvorledes hvorfor slags",
   "er var være vært blir ble blei bli blitt har ha hadde hatt får få fikk fått gjør gjøre gjorde gjort gjøres",
-  "kan kunne kunnet skal skulle skullet vil ville villet må måtte måttet bør burde burdet tør turde torde",
+  "kan kunne kunnet skal skulle skullet vil ville villet må måtte måttet bør burde burdet tør turde torde turt",
   "trenger trenge trengte trengt trengs behøver behøve behøvde ønsker ønske ønsket gjerne vennligst vet vite visste visst lurer lure lurte",
   "fortell forteller fortelle fortalte fortalt sier sa sagt mener mene mente ment betyr bety betydde skjer skje skjedde skjedd",
   "mulig mulige måte måter måten gjelder gjelde finnes fins fantes kaller lenge lang ofte",
   // Nynorsk, where it is written another way.
-  "eg honom ho dei dykk dykkar deira hennar ein eit ikkje inkje inga berre òg difor då medan anten korkje viss såframt korvidt frå derfrå herfrå",
-  "eigen eiga eige eigne sjølv sjølve kvarandre desse nokon noko nokre noka nokor kvar kvart einkvar eitkvart einannan båe mykje",
+  "eg honom ho dei dykk dykkar deira hennar ein eit ikkje inkje inga berre òg difor då medan anten korkje viss såframt korvidt frå derfrå herfrå kvarfrå kvarav kvarmed kvarpå kvarom",
+  "eigen eiga eige eigne sjølv sjølve kvarandre kvarandres desse nokon noko nokre noka nokor kvar kvart einkvar eitkvart einannan båe mykje",
   "kva kven kor korleis kvifor korfor vere vera vore vert verte vart vorte gjer gjere gjera hev fekk kunna skulla vilja måtta",
   "treng trengst ønskjer ønskje ynskjer ynskje venlegst veit fortel fortelje seier seie meiner meine tyder mogleg moglege måtar finst",
 );
