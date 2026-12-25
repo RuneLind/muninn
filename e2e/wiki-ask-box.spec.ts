@@ -130,8 +130,8 @@ test("a teammate whose browser read another wiki: from / to pages, to the bot, a
   await expect(page).toHaveURL(`${BASE}/chat`);
   await expect(page.locator(".msg-user .msg-body")).toHaveText(question);
   await expect(page.locator(".msg-bot .msg-body")).toContainText(ANSWER, { timeout: 20_000 });
-  await expect(page.locator("#threadList .thread-item.active .thread-item-name")).toHaveText(/^fra wikien \d{1,2}\. [a-z]{3} \d\d\.\d\d [a-z]{5}$/);
-  expect(await page.evaluate(() => sessionStorage.length)).toBe(0);
+  await expect(page.locator("#threadList .thread-item.active .thread-item-name")).toHaveText(/^\d\d\.\d\d, \d{1,2}\. [a-z]{3} · fra wikien [a-z]{5}$/);
+  await expect.poll(() => page.evaluate(() => sessionStorage.length)).toBe(0);
 
   await page.reload();
   await expect(page.locator(".msg-bot .msg-body")).toContainText(ANSWER);
@@ -223,6 +223,66 @@ for (const [lang, width] of [["no", 1440], ["no", 390], ["en", 1440], ["en", 390
     }
   });
 }
+
+const askBot = async (page: Page, question: string) => {
+  await page.goto(`${BASE}/wiki?wiki=biblioteket`);
+  await field(page).fill(question);
+  await field(page).press("Enter");
+};
+
+test("a slow server: the question is on its way over an empty chat with a closed box, also after a reload, and is asked once", async ({ page }) => {
+  const question = "Hvor <b>sover</b> zeppelineren?";
+  await askBot(page, "Hvem vasker zeppelineren?");
+  await expect(page.locator(".msg-bot .msg-body")).toContainText(ANSWER, { timeout: 20_000 });
+  let slow = 0;
+  await page.route("**/chat/threads", async (r) => {
+    slow++;
+    await new Promise((done) => setTimeout(done, 2500));
+    await r.continue().catch(() => {}); // the page that asked may be gone
+  });
+  await askBot(page, question);
+  const notice = page.locator("#chatStartNotice");
+  const waits = async (n: number) => {
+    await expect.poll(() => slow).toBe(n);
+    await expect(notice).toContainText("er på vei");
+    await expect(notice).toContainText(question);
+    await expect(notice).toHaveAttribute("lang", "nb");
+    await expect(page.locator(".msg")).toHaveCount(0);
+    await expect(page.locator("#chatInput")).toBeDisabled();
+  };
+  await waits(1);
+  if (process.env.E2E_SHOTS) await page.screenshot({ path: path.join(process.env.E2E_SHOTS, "on-its-way.png") });
+  await page.reload();
+  await waits(2);
+  await expect(page.locator(".msg-user .msg-body")).toHaveText(question);
+  await expect(notice).toBeHidden();
+  await expect(page.locator("#chatInput")).toBeEnabled();
+  expect(await asked(question)).toHaveLength(1);
+});
+
+test("two questions a minute apart: what shows of their names in the list differs at 1280 px", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await clearRows();
+  // The clock's own time, so the rows also say «just now», the widest text beside a name.
+  const start = Date.now();
+  for (const minute of [0, 1]) {
+    await page.clock.setFixedTime(start + minute * 60_000);
+    await askBot(page, `Hvem eier zeppelin nummer ${minute}?`);
+    await expect(page.locator(".msg-user .msg-body")).toContainText(`nummer ${minute}`);
+  }
+  const names = page.locator("#threadList .thread-item-name", { hasText: "fra wikien" });
+  await expect(names).toHaveCount(2);
+  // The letters that end before the row's own three dots.
+  const seen = await names.evaluateAll((els) => els.map((el) => {
+    const text = el.firstChild!, r = document.createRange(), dots = el.scrollWidth > el.clientWidth ? 10 : 0;
+    let n = text.textContent!.length;
+    for (r.setStart(text, 0); n > 0; n--) { r.setEnd(text, n); if (r.getBoundingClientRect().width <= el.clientWidth - dots) break; }
+    return text.textContent!.slice(0, n);
+  }));
+  if (process.env.E2E_SHOTS) await page.screenshot({ path: path.join(process.env.E2E_SHOTS, "names.png") });
+  expect(new Set(seen).size, seen.join(" | ")).toBe(2);
+  await expect(names.first()).toHaveAttribute("title", /^\d\d\.\d\d, \d{1,2}\. [a-z]{3} · fra wikien [a-z]{5}$/);
+});
 
 test("the chat finds no bot: the question is in a notice, as text that can be marked", async ({ page }) => {
   const question = "Hvor lander <b>zeppelineren</b>?";

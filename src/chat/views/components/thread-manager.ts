@@ -204,6 +204,7 @@ export function threadManagerScript(): string {
     } catch { return null; }
   }
 
+  /** Opens the linked thread, or the last one; with \`false\` none (start-question.ts opens its own). */
   async function loadThreads(linkedThreadId) {
     if (!selectedUserId || !selectedBot) {
       threadListGen = -1;
@@ -238,7 +239,7 @@ export function threadManagerScript(): string {
 
     threadListGen = -1;
     threadListFailed = !listed;
-    threadListLink = linkNote ? undefined : linkedThreadId;
+    threadListLink = linkNote ? undefined : linkedThreadId || undefined;
     // DB sorts by COALESCE(last_activity, created_at) DESC — most recent
     // activity on top, new threads without messages sort by creation time.
     if (threadListLink && (linked || listed)) {
@@ -247,15 +248,19 @@ export function threadManagerScript(): string {
     } else if (threads.length === 0) {
       renderThreadList();
       return;
-    } else if (!activeThreadId) {
-      // Select the most recently active thread (first in the list, already sorted by
-      // activity), a chat thread before a wiki page's Discuss thread
-      var firstChat = threads.find(function(t) { return t.kind !== 'wiki'; });
-      selectThread((firstChat || threads[0]).id);
+    } else if (!activeThreadId && linkedThreadId !== false) {
+      openFirstThread();
     } else {
       renderThreadList();
     }
     setLinkNotice([linkNote, threadListFailed ? 'The list of threads could not be read, so some may be missing.' : ''].filter(Boolean).join(' '));
+  }
+
+  // The most recently active thread (first in the list, already sorted by
+  // activity), a chat thread before a wiki page's Discuss thread
+  function openFirstThread() {
+    var first = threads.find(function(t) { return t.kind !== 'wiki'; }) || threads[0];
+    if (first) selectThread(first.id);
   }
 
   async function retryThreadList() {
@@ -349,7 +354,7 @@ export function threadManagerScript(): string {
       return '<div class="' + classes + '" data-id="' + escapeAttr(t.id || '') + '">'
         + '<div class="thread-item-top">'
           + '<span class="' + dotClass + '"></span>'
-          + '<span class="thread-item-name">' + escapeHtml(displayName) + (isPeer ? ' <span class="thread-item-tag">peer</span>' : '') + '</span>'
+          + '<span class="thread-item-name" title="' + escapeAttr(displayName) + '">' + escapeHtml(displayName) + (isPeer ? ' <span class="thread-item-tag">peer</span>' : '') + '</span>'
           + (t.updatedAt ? '<span class="thread-item-time">' + escapeHtml(timeAgo(t.updatedAt)) + '</span>' : '')
           + deleteBtn
         + '</div>'

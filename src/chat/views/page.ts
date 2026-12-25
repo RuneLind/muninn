@@ -747,11 +747,16 @@ const CHAT_SCRIPT = `
   // ── A wiki thread's page bar, chip and Continue (from wiki-thread-bar.ts) ──
   ${wikiThreadBarScript()}
 
+  // While a question from a wiki's first page is on its way there is no thread to ask for.
+  function showNoThread() {
+    chatMessages.innerHTML = startQuestion ? '' : '<div class="empty-state">Select a thread from the sidebar</div>';
+    chatHeader.querySelector('.chat-title').textContent = startQuestion ? '' : 'Select a thread';
+  }
+
   function clearChat() {
-    chatMessages.innerHTML = '<div class="empty-state">Select a thread from the sidebar</div>';
+    showNoThread();
     chatInput.disabled = true;
     chatSend.disabled = true;
-    chatHeader.querySelector('.chat-title').textContent = 'Select a thread';
     document.getElementById('chatDescription').textContent = '';
     renderWikiBar(null, null, false);
     var arPill = document.getElementById('autoRespondPill');
@@ -1246,7 +1251,7 @@ const CHAT_SCRIPT = `
     if (getSkipExtractions()) {
       payload.skipExtractions = true;
     }
-    var sendRes = await postTo(send.convId, payload);
+    var sendRes = await postTo(send.convId, payload, send.limit);
     var errBody = await refusalOf(sendRes);
     // The server restarted before this conversation had a stored message, so it
     // no longer knows it: nothing was stored. Made again, and sent once more.
@@ -1254,7 +1259,7 @@ const CHAT_SCRIPT = `
       send.forgotten = true;
       var remade = await remakeConversation(send.convId);
       if (remade) {
-        sendRes = await postTo(remade, payload);
+        sendRes = await postTo(remade, payload, send.limit);
         errBody = await refusalOf(sendRes);
       } else errBody = { error: 'the server restarted, and the conversation could not be opened again' };
     }
@@ -1296,12 +1301,13 @@ const CHAT_SCRIPT = `
     }
   }
 
-  async function postTo(convId, payload) {
+  async function postTo(convId, payload, limit) {
     try {
       return await authedFetch('/chat/conversations/' + convId + '/messages', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
+        signal: limit,
       });
     } catch { return null; }
   }

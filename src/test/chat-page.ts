@@ -116,6 +116,8 @@ export async function openPage(opts: PageOptions = {}) {
     for (const [k, v] of opts.session) win.sessionStorage.setItem(k, v);
     const remove = win.sessionStorage.removeItem.bind(win.sessionStorage);
     Object.defineProperty(win.sessionStorage, "removeItem", { value: (k: string) => { remove(k); opts.session!.delete(k); } });
+    const set = win.sessionStorage.setItem.bind(win.sessionStorage);
+    Object.defineProperty(win.sessionStorage, "setItem", { value: (k: string, v: string) => { set(k, v); opts.session!.set(k, v); } });
   }
 
   const app = new Hono();
@@ -123,6 +125,7 @@ export async function openPage(opts: PageOptions = {}) {
   app.route("/chat", createChatRoutes(bots, config, {}));
 
   const calls: Call[] = [];
+  const limitEnds: (() => void)[] = [];
   let closed = false;
   const page = {
     calls,
@@ -143,6 +146,8 @@ export async function openPage(opts: PageOptions = {}) {
     serverUp: !opts.serverDown,
     /** The time limits of requests that hung, in page milliseconds. */
     limits: [] as number[],
+    /** Ends every time limit the page has set and listens to: they pass here only when the test says so. */
+    passLimits: () => { for (const end of limitEnds.splice(0)) end(); },
     $: (s: string) => win.document.querySelector(s) as unknown as HTMLElement | null,
     all: (s: string) => [...win.document.querySelectorAll(s)] as unknown as HTMLElement[],
     /** What the page keeps of a conversation's messages. */
@@ -166,7 +171,7 @@ export async function openPage(opts: PageOptions = {}) {
     const call: Call = { method: init?.method ?? "GET", url, body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined };
     if (closed) return new Promise(() => {});
     calls.push(call);
-    const { signal, ...request } = (init ?? {}) as Omit<RequestInit, "signal"> & { signal?: { ms: number } };
+    const { signal, ...request } = (init ?? {}) as Omit<RequestInit, "signal"> & { signal?: { ms: number; ends: (() => void)[] } };
     // The socket's probe fails with it, or the page gives up on a long outage. The other
     // routes answer all the same: a test that needs one to fail does it with `answer`.
     if (!page.serverUp && page.sockets.length > 0 && url === "/chat/me") throw new TypeError("fetch failed");
@@ -175,6 +180,7 @@ export async function openPage(opts: PageOptions = {}) {
       if (!signal) return new Promise(() => {});
       page.limits.push(signal.ms);
       await sleep(signal.ms / 100);
+      for (const end of signal.ends) end();
       throw new DOMException("timed out", "TimeoutError");
     }
     const res = await own ?? await app.request(url, request);
@@ -225,7 +231,10 @@ export async function openPage(opts: PageOptions = {}) {
     EventSource: class { readyState = 1; addEventListener() {} close() {} },
     SharedWorker: undefined,
     BroadcastChannel: undefined,
-    AbortSignal: { timeout: (ms: number) => ({ ms }) },
+    AbortSignal: { timeout: (ms: number) => {
+      const ends: (() => void)[] = [];
+      return { ms, ends, addEventListener: (_: string, end: () => void) => { ends.push(end); limitEnds.push(end); } };
+    } },
     alert: () => {},
     confirm: () => true,
     marked: undefined,
