@@ -1,7 +1,9 @@
 /**
- * When two places of a page say the same words. The check counts the equal ones
- * before a claim's place, and the chat page skips as many in the reader's HTML:
- * both ask here, or a number could mark another place than the claim's own.
+ * When two texts say the same words, for the check and for the chat page. They
+ * do not search the same text: the check reads the page line by line and
+ * without code, the chat page the reader's HTML. So the count of equal places
+ * is not enough to find a claim's own in the HTML: `source-place.ts` first
+ * looks at the text around each, and counts only where that is alike.
  * No imports, so the browser can read it.
  */
 

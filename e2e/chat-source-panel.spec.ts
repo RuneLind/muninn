@@ -325,6 +325,37 @@ async function openRules(page: Page, more = ""): Promise<Answer> {
 /** HTML that a page of the wiki does not write itself, but a component or a drawing may. */
 const putIn = (page: Page, html: string) => inFrame(page).locator(".wiki-article").evaluate((n, h) => n.insertAdjacentHTML("afterbegin", `<div id="probe">${h}</div>`), html);
 
+/** Two questions of a page that can be answered. */
+const CARDS = `
+## Questions
+
+<Question id="O1" choices="A|B">
+
+**Which door?**
+
+| What | Before | A | B |
+|---|---|---|---|
+| The door | red | red | blue |
+
+- **A — Keep it:** why
+- **B — Change it:** why
+
+</Question>
+
+<Question id="O2">
+
+**What do you think?**
+
+</Question>
+
+<DecisionLog>
+
+- **O1** — Which door?
+- **O2** — What do you think?
+
+</DecisionLog>
+`;
+
 test.describe("in the frame", () => {
   test.afterEach(() => writeFileSync(path.join(wiki, "concepts/Rules.mdx"), PARCEL_PAGES["concepts/Rules.mdx"]!));
 
@@ -481,35 +512,6 @@ test.describe("in the frame", () => {
     });
   }
 
-  const CARDS = `
-## Questions
-
-<Question id="O1" choices="A|B">
-
-**Which door?**
-
-| What | Before | A | B |
-|---|---|---|---|
-| The door | red | red | blue |
-
-- **A — Keep it:** why
-- **B — Change it:** why
-
-</Question>
-
-<Question id="O2">
-
-**What do you think?**
-
-</Question>
-
-<DecisionLog>
-
-- **O1** — Which door?
-- **O2** — What do you think?
-
-</DecisionLog>
-`;
   test("a question card is only read, and says where it is answered", async ({ page, context }) => {
     const sent: string[] = [];
     page.on("request", (r) => { if (r.method() !== "GET" && r.frame() !== page.mainFrame()) sent.push(r.url()); });
@@ -564,6 +566,75 @@ test.describe("in the frame", () => {
     expect(got).toEqual(["stopped", "stopped", "stopped", false, "answered 200"]);
     expect(sent).toEqual([]);
   });
+});
+
+// ── The same address in a tab of its own is the ordinary reader ──
+
+const RULES = `/wiki?wiki=${LIBRARY}&relPath=concepts%2FRules.mdx`;
+/** The whole reader: its address, its menu and page list, its keys, and the browser's memory. */
+async function isReader(tab: Page, hash: string): Promise<void> {
+  await expect(tab).toHaveURL(`${BASE}${RULES}${hash}`);
+  await expect(tab.locator(".wiki-article")).toContainText("A parcel weighs at most 20 kilos.");
+  for (const part of ["body > header", "#wikiRailPane"]) await expect(tab.locator(part)).toBeVisible();
+  expect(await tab.evaluate(() => { localStorage.setItem("e2e-panel", "1"); const got = localStorage.getItem("e2e-panel"); localStorage.removeItem("e2e-panel"); return got; })).toBe("1");
+  await tab.keyboard.press("Shift+?");
+  await expect(tab.locator("#wikiKeySheet")).toBeVisible();
+}
+
+test.describe("out of the frame", () => {
+  for (const [what, link, hash] of [
+    ["a heading", "#towns", "#towns"],
+    ["a heading, by its whole address", `${RULES}#towns`, "#towns"],
+    ["a heading, by the frame's own address", `${RULES}&panel=1#towns`, "#towns"],
+    ["the page itself", `${RULES}&panel=1`, ""],
+  ] as const) {
+    for (const [how, press] of [["a middle click on", { button: "middle" }], ["Ctrl or Cmd and a click on", { modifiers: ["ControlOrMeta"] }]] as const) {
+      test(`${how} ${what} gives the whole reader in a new tab, and the frame stays`, async ({ page, context }) => {
+        await openRules(page);
+        const [was, marked] = [await frameUrl(page), await markedPlace(page)];
+        await putIn(page, `<a href="${link}">there</a>`);
+        const [tab] = await Promise.all([context.waitForEvent("page", { timeout: 4_000 }).catch(() => null), inFrame(page).locator("#probe a").click(press as Parameters<ReturnType<Page["locator"]>["click"]>[0])]);
+        expect(tab === null).toBe(false);
+        await isReader(tab!, hash);
+        expect(await tab!.evaluate(() => history.length)).toBe(1);
+        expect(await frameUrl(page)).toBe(was);
+        expect((await markedPlace(page)).text).toBe(marked.text);
+        await expect(page.locator(".src-over-line")).toBeEmpty();
+      });
+    }
+  }
+
+  test("the frame's address opened by hand: nothing of the panel is drawn, and Back goes to the page before", async ({ page, context }) => {
+    await page.goto(`${BASE}/api/live`);
+    // What the first document holds while the second is on its way: a page that is left answers no question.
+    const seen: string[] = [];
+    page.on("console", (m) => { if (m.text().startsWith("held:")) seen.push(m.text()); });
+    await page.addInitScript(() => {
+      if (location.search.includes("panel=1")) setInterval(() => console.log(`held: ${document.body?.childElementCount ?? 0} parts, ${performance.getEntriesByType("paint").length} paints`), 50);
+    });
+    let go = () => {};
+    const held = new Promise<void>((r) => { go = r; });
+    await context.route((url) => url.pathname === "/wiki" && !url.searchParams.has("panel"), async (r) => { await held; await r.continue(); });
+    await page.goto(`${BASE}${RULES}&panel=1#towns`, { waitUntil: "commit" });
+    await page.waitForTimeout(700);
+    expect([seen.length > 3, ...new Set(seen)]).toEqual([true, "held: 0 parts, 0 paints"]);
+    go();
+    await isReader(page, "#towns");
+    await expect(page.getByRole("heading", { name: "Towns" })).toBeInViewport();
+    await page.goBack();
+    await expect(page).toHaveURL(`${BASE}/api/live`);
+  });
+
+  test("and there a question card can be answered", async ({ page }) => {
+    await openRules(page, CARDS);
+    await page.goto(`${BASE}${RULES}&panel=1#o2`);
+    const card = page.locator('section.question[data-question-id="O2"]');
+    await card.locator("textarea, button.q-edit").first().waitFor();
+    await expect(card.getByText("Open the page in a new tab to answer.")).toHaveCount(0);
+    expect(await card.locator("button.q-edit, button.q-save").count()).toBeGreaterThan(0);
+  });
+
+  test.afterEach(() => writeFileSync(path.join(wiki, "concepts/Rules.mdx"), PARCEL_PAGES["concepts/Rules.mdx"]!));
 });
 
 test("a page that was changed: the card stays, and one line says so", async ({ page }) => {

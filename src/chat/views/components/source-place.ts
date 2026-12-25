@@ -7,17 +7,23 @@
  * the two are compared sign by sign, without spaces, and only when that finds
  * nothing without emphasis signs and table bars too. A wrong mark is worse than
  * none: only the sections with the stored heading's name count while the page
- * still has one, and among equal places only the claim's own.
+ * still has one, only those in the stored chapter when there is one, and among
+ * equal places the one that stands in the text the check stored around it.
  */
 import { LOOSE_SIGN, headingKey, inWord, isTitle, isWhole, looseSignsOf, placesIn, signsOf, type Searched } from "../../../answer-sources/same-words.ts";
 import type { ShownPlace } from "../../../answer-sources/shown.ts";
-import { NM_MOVED_ATTR, READER_ONLY_ATTR } from "../../../format/reader-lens.ts";
+import { NM_HOME_MARK, NM_MOVED_ATTR, READER_ONLY_ATTR } from "../../../format/reader-lens.ts";
 import { REVEAL_EVENT } from "../../../dashboard/views/components/wiki-hash-target.ts";
 
 export const PLACE_MARK_CLASS = "src-place";
 
-/** Not page text: controls, code for the browser, and what the reader adds. */
-const NOT_TEXT = `button, script, style, svg, [${READER_ONLY_ATTR}]`;
+/** Not page text: controls, code for the browser, and what the reader adds. The
+ *  stamp prints the note of a `<Historic>` tag, which can say its first line again. */
+const NOT_TEXT = `button, script, style, svg, .historic-stamp, [${READER_ONLY_ATTR}]`;
+/** Nor is a block of code: no claim rests on one (`codeLines` in `pieces.ts`). A
+ *  checklist's command only looks like one: the page has it on an item's line. */
+const isCode = (el: Element): boolean => el.tagName === "PRE" && !el.closest(".rc-command");
+const HEADING = /^H[1-6]$/;
 const BLOCK = /^(?:ADDRESS|ARTICLE|ASIDE|BLOCKQUOTE|BR|DD|DETAILS|DIV|DL|DT|FIGCAPTION|FIGURE|H[1-6]|HR|LI|OL|P|PRE|SECTION|SUMMARY|TABLE|TBODY|TD|TH|THEAD|TR|UL)$/;
 /** The id, the date or the label that opens an item, and the sign after it: the
  *  reader prints the first in a box of its own and leaves the sign out. A dash
@@ -40,14 +46,25 @@ interface PageText extends Searched {
 /** From one letter up to another. */
 type Span = [number, number];
 
-function readText(root: Element): PageText {
+/** A whole page, read once: also where its headings and moved blocks begin and end. */
+interface ReadPage extends PageText {
+  headings: { level: number; key: string; span: Span }[];
+  /** `home` is where the page itself has the block. */
+  moved: Span[];
+  home?: number;
+}
+
+function readText(root: Element): ReadPage {
   const letters: Letter[] = [];
+  const headings: ReadPage["headings"] = [];
+  const moved: Span[] = [];
+  let home: number | undefined;
   const opens = new Set<number>([0]);
   const visit = (node: Node): void => {
     if (node.nodeType === 3) {
       const data = (node as Text).data;
       // The reader prints a `<br>` as its letters; the sentence has a space there. In code both have the letters.
-      const breaks = /<br/i.test(data) && !node.parentElement?.closest("code, pre") ? [...data.matchAll(/<br\s*\/?>/gi)] : [];
+      const breaks = /<br/i.test(data) && !node.parentElement?.closest("code") ? [...data.matchAll(/<br\s*\/?>/gi)] : [];
       for (const m of data.matchAll(/\P{M}\p{M}*/gu)) {
         if (m[0] === "\n") opens.add(letters.length);
         if (breaks.length && breaks.some((b) => m.index >= b.index && m.index < b.index + b[0].length)) continue;
@@ -57,14 +74,20 @@ function readText(root: Element): PageText {
       }
       return;
     }
-    if (node.nodeType !== 1 || (node as Element).matches(NOT_TEXT)) return;
-    const block = BLOCK.test((node as Element).tagName);
-    if (block) opens.add(letters.length);
+    if (node.nodeType === 8 && (node as Comment).data === NM_HOME_MARK) home = letters.length;
+    if (node.nodeType !== 1 || (node as Element).matches(NOT_TEXT) || isCode(node as Element)) return;
+    const { tagName } = node as Element;
+    const block = BLOCK.test(tagName);
+    const start = letters.length;
+    if (block) opens.add(start);
     node.childNodes.forEach(visit);
     if (block) opens.add(letters.length);
+    const span: Span = [start, letters.length];
+    if (HEADING.test(tagName)) headings.push({ level: Number(tagName[1]), key: headingKey(letters.slice(...span).map((l) => l.char).join("")), span });
+    if ((node as Element).hasAttribute(NM_MOVED_ATTR)) moved.push(span);
   };
   visit(root);
-  return pageText(letters, (at) => opens.has(at));
+  return { ...pageText(letters, (at) => opens.has(at)), headings, moved, ...(home === undefined ? {} : { home }) };
 }
 
 function pageText(letters: Letter[], opens: (at: number) => boolean): PageText {
@@ -88,20 +111,8 @@ function loose(page: PageText): { page: PageText; from: number[] } {
 
 const textOf = (el: Element): string => readText(el).signs.join("");
 
-/** The letters after `from` and before `to`; null is the page's own start or end. */
-function between(page: PageText, from: Element | null, to: Element | null): Span {
-  const after = (el: Element, node: Node) => !!(el.compareDocumentPosition(node) & 4) && !el.contains(node);
-  const first = (test: (node: Text) => boolean): number => {
-    // Asked once for each text node: a long page has many thousand letters.
-    let node: Text | undefined;
-    const at = page.letters.findIndex((l) => l.node !== node && test((node = l.node)));
-    return at < 0 ? page.letters.length : at;
-  };
-  return [from ? first((n) => after(from, n)) : 0, to ? first((n) => to.contains(n) || after(to, n)) : page.letters.length];
-}
-
 /** Every place on the page that says what `place` says, in the order of the page. Without `exact`, the loose signs do not count. */
-function placesOf(page: PageText, place: ShownPlace, exact: boolean): { span: Span; whole: boolean; row: boolean }[] {
+function placesOf(page: PageText, place: ShownPlace, exact: boolean): { span: Span; whole: boolean; row: boolean; oneLine: boolean }[] {
   const { page: text, from } = exact ? { page, from: null } : loose(page);
   const signs = exact ? signsOf : looseSignsOf;
   const { sentence } = place.around;
@@ -118,45 +129,117 @@ function placesOf(page: PageText, place: ShownPlace, exact: boolean): { span: Sp
     found.push(...boxed.map((at) => ({ at, length: without.length })));
     found.sort((a, b) => a.at - b.at);
   }
-  /** Outside a table there are no cells to compare: a row can be drawn as something else. */
   const isRow = (at: number): boolean => {
     const own = cells && text.letters[at]!.node.parentElement?.closest("tr");
-    if (!own) return true;
+    if (!own) return !cells;
     const its = [...own.children].filter((c) => /^T[DH]$/.test(c.tagName)).map((c) => signs(textOf(c)).join(""));
     return its.length === cells.length && its.every((c, i) => c === cells[i]);
   };
   return found.map(({ at, length }) => ({
     span: from ? [from[at]!, from[at + length - 1]! + 1] : [at, at + length],
     whole: isWhole(text, at, length),
+    oneLine: !Array.from({ length: length - 1 }, (_, k) => at + k + 1).some(text.opens),
     row: isRow(at),
   }));
 }
 
-/** The stretch of text to mark, or null when the page no longer has it there. */
-function placeOn(root: Element, page: PageText, place: ShownPlace): Span | null {
-  const headings = [...root.querySelectorAll("h1, h2, h3, h4, h5, h6")].filter((h) => !h.closest(NOT_TEXT));
-  const own = headingKey(place.heading);
-  const sections = headings.flatMap((h, i) => (own && headingKey(textOf(h)) === own ? [between(page, h, headings[i + 1] ?? null)] : []));
-  // The page's title is printed above the article, so its own part opens without a heading.
-  const parts = !own || isTitle(place.heading, place.title) ? [between(page, null, headings[0] ?? null), ...sections] : sections;
-  // Blocks that the reader draws in another place than the page has them: further up, so their words come last.
-  const moved = [...root.querySelectorAll(`[${NM_MOVED_ATTR}]`)].map((el): Span => {
-    const a = page.letters.findIndex((l) => el.contains(l.node));
-    let z = a;
-    while (z >= 0 && z < page.letters.length && el.contains(page.letters[z]!.node)) z++;
-    return a < 0 ? [0, 0] : [a, z];
+/** Whether the heading stands in that chapter: right under it, a level up. */
+function inChapter(headings: ReadPage["headings"], i: number, chapter: string): boolean {
+  const { level } = headings[i]!;
+  for (let k = i - 1; k >= 0; k--) {
+    if (headings[k]!.level < level) return headings[k]!.key === chapter;
+    // The reader draws the page's two lowest levels as one.
+    if (level === 6 && headings[k]!.level === 6 && headings[k]!.key === chapter) return true;
+  }
+  return false;
+}
+
+/**
+ * How well the text beside a place is the stored one, read outwards from it. A
+ * letter they share counts one, and a letter that only one of them has takes
+ * one away: the reader prints a tab's name in between, and leaves a sign out.
+ */
+function fitOf(want: readonly string[], has: readonly string[]): number {
+  let best = 0;
+  // `row[j]`: the best score of the letters so far against the first j of `has`. Kept flat: a page can say one thing a thousand times.
+  const row = Int32Array.from({ length: has.length + 1 }, (_, j) => -j);
+  for (let i = 0; i < want.length; i++) {
+    let corner = row[0]!;
+    row[0] = -i - 1;
+    for (let j = 1; j <= has.length; j++) {
+      const above = row[j]!;
+      let score = Math.max(above, row[j - 1]!) - 1;
+      if (has[j - 1] === want[i] && corner + 1 > score) score = corner + 1;
+      corner = above;
+      row[j] = score;
+      if (score > best) best = score;
+    }
+  }
+  return best;
+}
+
+/** How much the reader may add between a place and its neighbour. */
+const ADDED = 60;
+
+/** So many letters right beside a place are its neighbour's, and no chance. */
+const NEAR = 8;
+
+/** How well each place fits the text the check stored around the claim's own, and whether that text begins right beside it on both sides. */
+function fitsOf(page: PageText, spans: readonly Span[], { before, after }: ShownPlace["around"]): { fit: number; near: boolean }[] {
+  const side = (stored: string[], step: 1 | -1) => {
+    const want = step > 0 ? stored : stored.reverse();
+    const known = new Map<string, { fit: number; near: boolean }>();
+    return (at: number) => {
+      const has: string[] = [];
+      for (let sign = page.signs[at]; want.length && sign !== undefined && has.length < want.length + ADDED; sign = page.signs[at += step]) if (!LOOSE_SIGN.test(sign)) has.push(sign);
+      const key = has.join("");
+      const fit = known.get(key) ?? { fit: fitOf(want, has), near: want.slice(0, NEAR).every((sign, i) => sign === has[i]) };
+      known.set(key, fit);
+      return fit;
+    };
+  };
+  const [back, on] = [side(looseSignsOf(before), -1), side(looseSignsOf(after), 1)];
+  return spans.map(([from, to]) => {
+    const [b, a] = [back(from - 1), on(to)];
+    return { fit: b.fit + a.fit, near: b.near && a.near };
   });
+}
+
+/** The stretch of text to mark, or null when the page no longer has it there. */
+function placeOn(page: ReadPage, place: ShownPlace): Span | null {
+  const { headings, moved, home } = page;
+  const own = headingKey(place.heading);
+  const sectionsOf = (test: (i: number) => boolean) =>
+    headings.flatMap((h, i): Span[] => (own && h.key === own && test(i) ? [[h.span[1], headings[i + 1]?.span[0] ?? page.letters.length]] : []));
+  const sections = sectionsOf(() => true);
+  // The page's title is printed above the article, so its own part opens without a heading.
+  const parts: Span[] = !own || isTitle(place.heading, place.title) ? [[0, headings[0]?.span[0] ?? page.letters.length], ...sections] : sections;
+  const chapter = place.chapter ? sectionsOf((i) => inChapter(headings, i, headingKey(place.chapter!))) : null;
+  if (chapter && !chapter.length) return null;
   const isIn = (spans: readonly Span[]) => ({ span: [a, z] }: { span: Span }) => spans.some(([from, to]) => a >= from && z <= to);
+  // Blocks that the reader draws in another place than the page has them: further up, so their words come last.
+  const isMoved = isIn(moved);
+  const counts = (p: { span: Span }): boolean =>
+    !chapter || (isMoved(p) ? home !== undefined && isIn(chapter)({ span: [home, home] }) : isIn(chapter)(p));
 
   for (const exact of [true, false]) {
     const all = placesOf(page, place, exact);
-    const here = [...all.filter((p) => isIn(parts)(p) && !isIn(moved)(p)), ...all.filter(isIn(moved))];
+    const here = [...all.filter((p) => isIn(parts)(p) && !isMoved(p)), ...all.filter(isMoved)];
     // The heading has got another name. The words still count when they stand in one place only.
     if (!here.length && !sections.length && all.length) return all.length === 1 ? all[0]!.span : null;
     const whole = here.filter((p) => p.whole);
-    const equal = [whole.filter((p) => p.row), whole, here].find((some) => some.length);
-    // Fewer than there were: only the last one left can be the claim's.
-    if (equal) return (equal[place.nth ?? 0] ?? (equal.length === 1 ? equal[0]! : null))?.span ?? null;
+    // A row can be drawn as something else than a table's.
+    const equal = [whole.filter((p) => p.row), whole, here].find((some) => some.some(counts));
+    if (!equal) continue;
+    const mine = equal.filter(counts);
+    if (mine.length === 1) return mine[0]!.span;
+    const fits = fitsOf(page, mine.map((p) => p.span), place.around);
+    const most = fits.reduce((a, b) => Math.max(a, b.fit), 0);
+    const best = mine.filter((_, i) => fits[i]!.fit === most);
+    // Fewer than there were: the claim's own can be the one that is gone.
+    if (best.length === 1) return equal.length > (place.nth ?? 0) || fits[mine.indexOf(best[0]!)]!.near ? best[0]!.span : null;
+    // Nothing beside them tells them apart, as for a row: then the check's own count does. It counts line by line.
+    return [equal.filter((p) => p.oneLine), equal].map((some) => some[place.nth ?? 0]).find((p) => p && best.includes(p))?.span ?? null;
   }
   return null;
 }
@@ -174,7 +257,7 @@ export function clearPlaceMarks(root: Element): void {
 export function markPlace(root: Element, place: ShownPlace): HTMLElement[] {
   clearPlaceMarks(root);
   const page = readText(root);
-  const span = placeOn(root, page, place);
+  const span = placeOn(page, place);
   if (!span) return [];
   const pieces = new Map<Text, [number, number]>();
   for (const { node, start, end } of page.letters.slice(...span)) {
