@@ -469,6 +469,9 @@ export const COMPONENT_SPEC = {
   // (`PDL;Sigrun`), `groups` a node's column (`web=frontend;api=core`). See
   // `src/format/system-map.ts`; lint checks `system-map` and `system-map-drift`.
   SystemMap: { attrs: { caption: text, external: text, groups: text } },
+  // «Follow one case»: a table of steps, then a table of the cases that go
+  // through them (`story.ts`); lint check `story`.
+  Story: { attrs: { title: text } },
   // The facts a `you` step names, the last thing on the step's first line
   // (`check-trailing.ts`). Each attribute but `on` is one probe; the value
   // shapes are `parseCheckAttrs` (`check-tag.ts`, server-only).

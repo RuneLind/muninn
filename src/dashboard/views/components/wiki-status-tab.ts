@@ -29,6 +29,8 @@ export interface StatusView {
   reading?: boolean;
   /** Rows whose last write got no answer within the bound: it may have been written, so writes wait for a fresh read. */
   unsure?: ReadonlySet<string>;
+  /** Plans that left the list after a write with no answer, relPath to title. */
+  left?: ReadonlyMap<string, string>;
 }
 
 /** The longest a list read or a write waits before it counts as unanswered (the Sync tab's read bound). */
@@ -77,6 +79,13 @@ function chipsHtml(r: StatusRow, open: boolean, sweptAt: string | null): string 
   if (!r.swept) return `<span class="wiki-st-chip none">not swept yet</span>`;
   const chips = r.verdicts.map((v) => `<span class="wiki-st-chip v-${esc(v.id)}">${esc(v.label)}</span>`);
   if (r.unknown.length) chips.push(`<span class="wiki-st-chip unknown">unknown: ${esc(r.unknown.map((v) => v.label).join(", "))}</span>`);
+  const lost = (ids: readonly string[], label: string, title: string) => {
+    if (!ids.length) return;
+    const more = ids.length > 3 ? ` +${ids.length - 3} more` : "";
+    chips.push(`<span class="wiki-st-chip unknown" title="${title}">${label}: ${esc(ids.slice(0, 3).map(shortId).join(", "))}${more}</span>`);
+  };
+  lost(r.notChecked, "not checked", "GitHub did not answer when the sweep looked these up");
+  lost(r.releaseUnknown, "release not known", "The sweep read these PRs, but looking up their release failed");
   if (r.pageChanged) chips.push(`<span class="wiki-st-chip none">page changed since the sweep${hhmm(sweptAt) ? ` at ${esc(hhmm(sweptAt)!)}` : ""}</span>`);
   else if (r.noteChanged) chips.push(`<span class="wiki-st-chip none">status note changed since the sweep</span>`);
   if (nothingBehind(r)) chips.push(`<span class="wiki-st-chip none">nothing behind</span>`);
@@ -117,6 +126,15 @@ function rowHtml(r: StatusRow, view: StatusView, sweptAt: string | null, hrefFor
   );
 }
 
+/** The newest finished sweep failed: said beside «swept <date>», which is an older one's. */
+function failedSweepHtml(body: StatusListBody): string {
+  const f = body.lastFailure;
+  if (!f) return "";
+  const what = f.slept ? `did not finish: the machine slept through it` : `failed: ${f.error}${/[.!?]$/.test(f.error) ? "" : "."}`;
+  const text = `The sweep of ${f.startedAt} ${what}${f.slept ? "." : ""}${body.sweptAt ? " The rows below are from the last good sweep." : ""}`;
+  return `<div class="wiki-st-stale" role="status">${esc(text)}</div>`;
+}
+
 /** The Status tab's panel. */
 export function statusTabHtml(body: StatusListBody | null, view: StatusView, failed: boolean, hrefFor: (rel: string) => string): string {
   const head = `<div class="wiki-wn-head"><span class="wiki-wn-title">Status</span>${body?.sweptAt ? `<span class="wiki-wm-age">swept ${esc(body.sweptAt)}</span>` : ""}<button type="button" class="wiki-wn-refresh" id="wikiStatusReload" title="Read the pages again">↻</button></div>`;
@@ -125,12 +143,14 @@ export function statusTabHtml(body: StatusListBody | null, view: StatusView, fai
   if (!body) return head + `<div class="wiki-wm-empty">${stale ? "Couldn’t read the plans’ status." : "Reading the plans’ status…"}</div>`;
   // A failed re-read leaves rows the server may no longer match: writes wait for a good read.
   const notice = stale ? '<div class="wiki-st-stale" role="status">Couldn’t read the plans’ status again: the rows below are from the last read. ↻ reads them again.</div>' : "";
-  if (!body.rows.length) return head + notice + '<div class="wiki-wm-empty">No open plan on this wiki.</div>';
+  const left = [...(view.left ?? [])].map(([rel, title]) => `<div class="wiki-st-stale" role="status">The reply was lost, and <a href="${esc(hrefFor(rel))}">${esc(title)}</a> has left this list: its page shows the status it has now.</div>`).join("");
+  const top = head + notice + left + failedSweepHtml(body);
+  if (!body.rows.length) return top + '<div class="wiki-wm-empty">No open plan on this wiki.</div>';
   const intro = `<p class="wiki-src-intro">Every open plan against the last status sweep${body.jiraOn ? ", GitHub and the Jira snapshot" : " and GitHub"}. You make every change: Still right sets today's status_date, Set status the plan_status.</p>`;
-  return head + notice + intro + `<ul class="wiki-st-list">${body.rows.map((r) => rowHtml(r, view, body.sweptAt, hrefFor, failed)).join("")}</ul>`;
+  return top + intro + `<ul class="wiki-st-list">${body.rows.map((r) => rowHtml(r, view, body.sweptAt, hrefFor, failed)).join("")}</ul>`;
 }
 
-/** The words for a write's answer. */
+/** The words for muninn's own answer to a write; a lost reply never reaches it (`readWriteReply`). */
 export function statusWriteText(status: number, body: Record<string, unknown>): { text: string; tone: "info" | "warn" } {
   const err = typeof body.error === "string" ? body.error : "";
   if (status === 200) {
@@ -140,5 +160,5 @@ export function statusWriteText(status: number, body: Record<string, unknown>): 
   }
   if (status === 409) return { text: body.stale === true ? "The page changed since this row was drawn: reload (↻) and try again." : err || "Another write holds the page: try again.", tone: "warn" };
   if (status === 403) return { text: body.readonly === true ? `Read-only here: ${err}` : err || "Refused here.", tone: "warn" };
-  return { text: `Not saved${err ? `: ${err}` : ` (HTTP ${status})`}.`, tone: "warn" };
+  return { text: `Not saved: ${err}.`, tone: "warn" };
 }

@@ -89,11 +89,10 @@ import {
   appendBlockedTone,
   shouldOpenDroppedList,
   INTEGRATE_STALE_COPY_EDIT,
-  WIKI_LOCKED_COPY,
-  isLockedResponse,
   type DroppedEditRow,
   type IntegrateProposal,
 } from "./wiki-integrate.ts";
+import { lockedError, type CommitFields } from "../../../wiki/core/write-answer.ts";
 import { renderList } from "./wiki-rail-controller.ts";
 import { enterView, reloadIfLive, viewIsShown, viewToken } from "./wiki-pane-view.ts";
 
@@ -2030,9 +2029,9 @@ export async function submitFactcheckAppend(): Promise<void> {
     if (res.status === 409 || data.stale) {
       btn.disabled = false;
       btn.textContent = prevLabel;
-      // A held wiki write lock is the same status with the opposite recovery:
-      // nothing moved, so the fact check still stands and the reader retries.
-      showErr(isLockedResponse(data) ? WIKI_LOCKED_COPY : INTEGRATE_STALE_COPY);
+      // `locked` is the same status with the opposite recovery: nothing moved,
+      // so the fact check still stands and the server says what to wait for.
+      showErr(lockedError(data) ?? INTEGRATE_STALE_COPY);
       return;
     }
     if (!res.ok || !data.written) {
@@ -2311,23 +2310,19 @@ export async function acceptFactcheckIntegrate(): Promise<void> {
       applied?: number;
       calloutAdded?: boolean;
       dropped?: DroppedEditRow[];
-      committed?: boolean;
-      reason?: string;
       error?: string;
       stale?: boolean;
-    };
+    } & CommitFields;
     if (res.status === 409 || data.stale) {
       state.applying = false;
-      showErr(isLockedResponse(data) ? WIKI_LOCKED_COPY : INTEGRATE_STALE_COPY_EDIT);
+      showErr(lockedError(data) ?? INTEGRATE_STALE_COPY_EDIT);
       return;
     }
     if (!res.ok) throw new Error(data.error || "HTTP " + res.status);
     const applied = typeof data.applied === "number" ? data.applied : 0;
     const copy = integrateSuccessCopy({
+      ...data,
       applied,
-      committed: data.committed,
-      reason: data.reason,
-      calloutAdded: data.calloutAdded,
       calloutRequested,
       calloutReplaced,
       // An annotated write persists the `<FactCheck>` APPENDIX, not the `.md`

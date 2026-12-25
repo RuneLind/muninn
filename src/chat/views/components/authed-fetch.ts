@@ -227,7 +227,7 @@ export function authedFetchScript(initialProvider: IdentityProvider | null = nul
   /**
    * A FIXED page-level bar, deliberately not a child of #chatMessages.
    *
-   * clearChat() and loadThreadMessages() both assign innerHTML on that
+   * clearChat() and opening a thread both empty that
    * container, so a banner inside it vanishes on the next thread or bot switch
    * while the session it reports on is still expired. Same shape as the
    * build-hash banner in src/dashboard/views/components/helpers-browser.ts.

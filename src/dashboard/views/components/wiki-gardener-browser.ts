@@ -7,6 +7,7 @@
  * the diff, so the client just lays them out.
  */
 
+import { heldNote, uncommittedNote, type CommitFields } from "../../../wiki/core/write-answer.ts";
 import { escHtml as esc } from "./escape.ts";
 // TYPE-ONLY: a value import from the lint engine would drag `node:path` + `Bun.file`
 // into this browser bundle.
@@ -49,7 +50,6 @@ import {
   sectionLabel,
   sectionOf,
   answerCardNote,
-  uncommittedNote,
   type BatchProgress,
   type BatchSection,
   type BatchVerb,
@@ -105,7 +105,7 @@ interface ProposalView {
   /** Why Approve would be refused: the page changed since drafting. */
   drifted?: string | null;
   /** Why the draft was not added without a review. */
-  held?: string | null;
+  held?: { reason: string; at: number } | null;
   /** `stale-check` rows: the changed page the card is about. */
   staleChanged?: string | null;
   /** A superseded `stale-check` group's row: the group that replaced it. */
@@ -210,7 +210,7 @@ function cardHtml(p: ProposalView): string {
   if (p.drifted && p.status === "draft") {
     html += `<div class="gard-stale-note" data-drifted>${esc(singleDriftNote(p.drifted))}</div>`;
   }
-  if (p.held) html += `<div class="gard-fc-note info" data-held>Not added without a review: ${esc(p.held)}.</div>`;
+  if (p.held) html += `<div class="gard-fc-note info" data-held>${esc(heldNote(p.held.reason, p.held.at))}</div>`;
   html += factcheckNoteHtml(p);
   if (p.rationale) {
     html += `<div class="gard-rationale">${esc(p.rationale)}</div>`;
@@ -532,14 +532,14 @@ async function jsonOrNull(res: Response): Promise<Record<string, unknown> | null
 }
 
 /**
- * POST one card's approve/reject and fold a terminal outcome into the local
- * row. A 500 that reports `outcome: "error"` flips the row too: the server has
+ * POST one card's approve/reject, answer with the body's own fields beside the
+ * ones derived here, and fold a terminal outcome into the local row. A 500 that reports `outcome: "error"` flips the row too: the server has
  * marked it `error`, and a card still showing Approve would only 409.
  */
 async function postAction(
   id: string,
   action: "approve" | "reject",
-): Promise<{ ok: boolean; status: number; outcome: string; error: string; uncommitted: boolean }> {
+): Promise<{ ok: boolean; status: number; outcome: string; error: string; git?: unknown } & CommitFields> {
   try {
     const res = await fetch(
       withBot("/api/wiki/proposals/" + encodeURIComponent(id) + "/" + action),
@@ -554,11 +554,9 @@ async function postAction(
       // server's: null counts as later than any listed draft (`pageTargets`).
       p.resolvedAt = null;
     }
-    const uncommitted = data.uncommitted === true;
-    if (!res.ok) return { ok: false, status: res.status, outcome, error: String(data.error || "Failed (" + res.status + ")"), uncommitted };
-    return { ok: true, status: res.status, outcome, error: "", uncommitted };
+    return { ...data, ok: res.ok, status: res.status, outcome, error: res.ok ? "" : String(data.error || "Failed (" + res.status + ")") };
   } catch (err) {
-    return { ok: false, status: 0, outcome: "", error: "Network error: " + (err as Error).message, uncommitted: false };
+    return { ok: false, status: 0, outcome: "", error: "Network error: " + (err as Error).message };
   }
 }
 

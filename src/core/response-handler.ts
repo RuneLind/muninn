@@ -2,7 +2,7 @@ import type { Platform } from "../types.ts";
 import type { Tracer } from "../tracing/index.ts";
 import { formatTelegramHtmlChunks, TELEGRAM_MAX_MESSAGE, visibleLength } from "../bot/telegram-format.ts";
 import { escapeSlackText, formatSlackMrkdwn, slackCodeSpan } from "../slack/slack-format.ts";
-import { formatWebHtml } from "../web/web-format.ts";
+import { formatAnswerHtml } from "../web/answer-html.ts";
 import { escapeHtml } from "../format/markdown-core.ts";
 import type { ChatNotice } from "../utils/chat-notice.ts";
 import { activityLog } from "../observability/activity-log.ts";
@@ -122,8 +122,10 @@ export async function handleChannelPosts(
 
 export interface SendResponseParams {
   responseText: string;
+  /** The stored row's id, passed on to `say`. */
+  messageId?: string;
   platform: Platform;
-  say: (message: string) => Promise<void>;
+  say: (message: string, opts?: { messageId?: string }) => Promise<void>;
   tracer: Tracer;
   /** Token stats for the Telegram footer */
   tokenStats?: {
@@ -140,7 +142,7 @@ export interface SendResponseParams {
 /** A text as the messages one platform takes: no footer, none when empty. */
 export function formatForPlatform(text: string, platform: Platform): string[] {
   if (platform.startsWith("telegram")) return formatTelegramHtmlChunks(text);
-  const formatted = platform === "web" ? formatWebHtml(text) : formatSlackMrkdwn(text);
+  const formatted = platform === "web" ? formatAnswerHtml(text) : formatSlackMrkdwn(text);
   return formatted.trim() ? [formatted] : [];
 }
 
@@ -185,6 +187,6 @@ export async function formatAndSend(params: SendResponseParams): Promise<void> {
     if (chunks.length === 0) chunks = [""];
     for (const [i, chunk] of chunks.entries()) await say(i === chunks.length - 1 ? chunk + footer : chunk);
   } else {
-    for (const part of formatForPlatform(responseText, platform)) await say(part);
+    for (const part of formatForPlatform(responseText, platform)) await say(part, { messageId: params.messageId });
   }
 }

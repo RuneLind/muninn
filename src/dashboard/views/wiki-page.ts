@@ -2,6 +2,7 @@ import { SHARED_STYLES, renderNav } from "./shared-styles.ts";
 import { questionTableCss, caseDotsCss, timelineLanesCss, chartViewCss, glossaryCss, pageChainCss, ruleTreeCss, compactPartsHiddenCss, componentBlockCss, decisionViewsCss, factcheckReaderCss, questionReaderCss, statusTilesCss } from "../../format/component-styles.ts";
 import { diagramCss } from "../../format/diagram-block.ts";
 import { stepsCss } from "../../format/steps-block.ts";
+import { storyCss } from "../../format/story-view.ts";
 import { systemMapCss } from "../../format/system-map-view.ts";
 import { wikiClientScript } from "./components/wiki-client.ts";
 import { escHtml, escAttr, escJsonScript } from "./components/escape.ts";
@@ -44,6 +45,7 @@ import {
   CODE_REF_CLASS,
   CODE_REF_GROUP_CLASS,
   CODE_REF_LINK_CLASS,
+  CODE_REF_LONG_CLASS,
   CODE_REFS_OFF_CLASS,
   COUNT_PILL_CLASS,
   FOLD_COUNT_CLASS,
@@ -2882,7 +2884,7 @@ function buildWikiPageCss(): string {
     .wiki-article ul, .wiki-article ol { margin: 8px 0 8px 22px; }
     .wiki-article li { margin: 3px 0; }
     .wiki-article blockquote { border-left: 3px solid var(--border-secondary); padding: 6px 12px; margin: 10px 0; color: var(--text-muted); background: var(--bg-surface); border-radius: 0 6px 6px 0; }
-    .wiki-article code { background: var(--bg-inset); padding: 1px 5px; border-radius: 4px; font-size: 12.5px; }
+    .wiki-article code { background: var(--bg-inset); padding: 1px 5px; border-radius: 4px; font-size: 12.5px; overflow-wrap: break-word; }
     .wiki-article code:not(pre > code) {
       background: var(--bg-code-inline); box-shadow: inset 0 0 0 1px var(--code-inline-border);
     }
@@ -2905,6 +2907,12 @@ function buildWikiPageCss(): string {
       border: 1px solid var(--border-secondary); color: var(--text-soft); white-space: nowrap;
       background: var(--bg-inset); box-shadow: none;
     }
+    /* A long chip breaks where other code does, so it stays inside the text. In a
+       table it keeps to one line, so the columns keep their width and the table scrolls. */
+    .wiki-article code.${CODE_REF_LONG_CLASS} { white-space: normal; }
+    .wiki-article :is(td, th) code.${CODE_REF_CLASS} { white-space: nowrap; }
+    /* A flex item is never narrower than its longest word without this. */
+    .wiki-article .check-item > .check-text { min-width: 0; }
     .wiki-article a.${CODE_REF_LINK_CLASS} { text-decoration: none; }
     .wiki-article a.${CODE_REF_LINK_CLASS}:hover code.${CODE_REF_CLASS} { border-color: var(--accent); color: var(--text-primary); }
     .wiki-article.${CODE_REFS_OFF_CLASS} .${CODE_REF_GROUP_CLASS} { display: none; }
@@ -2957,6 +2965,8 @@ function buildWikiPageCss(): string {
     /* Reader-only: the <Chart> view (chart-view.ts, views: true). */
     ${chartViewCss(".wiki-article")}
     ${questionTableCss(".wiki-article")}
+    /* Reader-only: the <Story> view (story-view.ts, views: true). */
+    ${storyCss(".wiki-article")}
     /* Reader-only: the <Diagram> view (diagram-block.ts, views: true). */
     ${diagramCss(".wiki-article")}
     /* Reader-only: the <Steps> view (steps-block.ts, views: true). */

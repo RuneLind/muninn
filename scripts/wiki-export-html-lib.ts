@@ -10,6 +10,9 @@
 import type { Browser } from "@playwright/test";
 import { Window } from "happy-dom";
 import { SYSTEM_PALETTES } from "../src/dashboard/views/components/palettes.ts";
+import { NO_ANSWER } from "../src/format/question-package.ts";
+import { parseQuestionLanguage } from "../src/format/question-labels.ts";
+import { paintPackage, readPackage } from "../src/dashboard/views/components/wiki-package-picture.ts";
 import { COMPACT_WORDS, DL_COMPACT_SHOWN, LENS_LABELS, MORE_WORDS } from "../src/format/reader-lens.ts";
 import { unDropHeadDates } from "../src/dashboard/views/components/wiki-head-dates.ts";
 
@@ -56,6 +59,7 @@ export const WIRED_CONTROLS = [
   ".wiki-status-line > .wiki-about-btn",
   ".wiki-count-pill-decisions",
   "section.vc button[data-vc-mode]",
+  "section.st button[data-st-pick]",
   "button.dl-more",
   "section.decision-log > button.dl-all",
   "section.status-rows > button.sr-all",
@@ -459,6 +463,17 @@ export function cleanExport(c: Captured): { headHtml: string; articleHtml: strin
     f.replaceWith(note);
   });
 
+  // The capture shows the answer of the one who exports. In the file «Choose a
+  // package» is as the server draws it, with the recommended rows ticked.
+  box.querySelectorAll("section.qp").forEach((picture) => {
+    const pkg = readPackage(picture as unknown as Element);
+    if (!pkg) return;
+    const { language } = parseQuestionLanguage(picture.closest("section.question")?.getAttribute("data-question-lang") ?? undefined);
+    paintPackage(picture as unknown as Element, pkg, NO_ANSWER, false, language);
+    picture.querySelectorAll(".qt-answer").forEach((b) => b.classList.remove("qt-chosen"));
+    picture.querySelectorAll(".qt-pick").forEach((b) => b.setAttribute("aria-pressed", "false"));
+  });
+
   box.querySelectorAll("details[data-export-was-open]").forEach((d) => {
     if (d.getAttribute("data-export-was-open") === "1") d.setAttribute("open", "");
     else d.removeAttribute("open");
@@ -517,7 +532,7 @@ export function cleanExport(c: Captured): { headHtml: string; articleHtml: strin
 /**
  * Copies of the article in each state the exported page's script can switch to, so
  * the CSS for those states survives pruning: charts in table mode, decisions
- * expanded, every decision shown, folds flipped, and the Overview and All lenses.
+ * expanded, every decision shown, folds flipped, every case of a story, and the Overview and All lenses.
  */
 export function stateVariants(articleHtml: string): string[] {
   const stashed = stashMermaid(articleHtml);
@@ -533,8 +548,15 @@ export function stateVariants(articleHtml: string): string[] {
     if (art) art.className = `${art.className.replace(/\blens-[a-z]+\b/g, "").trim()} lens-${l}`;
     return b.innerHTML;
   };
+  // Each case of a story past the first, which the file opens on.
+  const picks = Math.max(0, ...Array.from(states.querySelectorAll("[data-st-pick]"), (b) => Number(b.getAttribute("data-st-pick"))));
+  const cases = Array.from({ length: picks }, (_, i) => {
+    const b = parse(articleHtml);
+    b.querySelectorAll("section.st").forEach((s) => s.setAttribute("data-st-case", String(i + 1)));
+    return b.innerHTML;
+  });
   // Both lenses: a capture from Overview needs All's hide rules (D7's view) too.
-  return [states.innerHTML, lens("overview"), lens("all")].map((h) => restoreMermaid(h, stashed.svgs));
+  return [states.innerHTML, ...cases, lens("overview"), lens("all")].map((h) => restoreMermaid(h, stashed.svgs));
 }
 
 /** Copies of the head in the other lens's state, so the CSS for «Om siden»
@@ -657,7 +679,7 @@ ${script}
 
 
 
-/** The exported page's script: theme cycle, lens switch and «Om siden», chart mode, decision expand and show-all, in-page links, diagram full-window. */
+/** The exported page's script: theme cycle, lens switch and «Om siden», chart mode, a story's case, decision expand and show-all, in-page links, diagram full-window. */
 export function exportScript(labels: ExportLabels): string {
   return `(() => {
   const root = document.documentElement;
@@ -691,6 +713,13 @@ export function exportScript(labels: ExportLabels): string {
   document.querySelectorAll("section.vc button[data-vc-mode]").forEach((b) => b.addEventListener("click", () => {
     b.closest("section.vc").classList.toggle("vc-mode-table", b.dataset.vcMode === "table");
     b.closest(".vc-group")?.querySelectorAll("button").forEach((o) => o.setAttribute("aria-pressed", String(o === b)));
+  }));
+  // The reader's applyStoryCase (wiki-visuals.ts); its class on the root shows the buttons.
+  root.classList.add("st-js");
+  document.querySelectorAll("section.st button[data-st-pick]").forEach((b) => b.addEventListener("click", () => {
+    const story = b.closest("section.st");
+    story.dataset.stCase = b.dataset.stPick;
+    story.querySelectorAll("button[data-st-pick]").forEach((o) => o.setAttribute("aria-pressed", String(o === b)));
   }));
   const labels = ${JSON.stringify(labels)};
   // The reader's setExpanded and setAllShown (wiki-lens.ts), both labels from its word tables.

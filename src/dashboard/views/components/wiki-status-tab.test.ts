@@ -52,6 +52,26 @@ describe("statusTabHtml", () => {
     expect(statusTabHtml(body([rowOf("two-own-keys")]), view({ open: new Set(["plans/two-own-keys.mdx"]) }), false, href)).toContain("<li><b>Jira is behind</b> TEST-102 «Under utvikling» last changed 2026-11-25, before app#11 merged 2026-12-03</li>");
   });
 
+  test("a finished sweep that failed is said beside the swept date, and so is one the machine slept through", () => {
+    const b = body([rowOf("two-own-keys")]);
+    expect(statusTabHtml(b, view(), false, href)).not.toContain("The sweep of");
+    const failed = { startedAt: "2026-12-13 05:03", error: "the sweep timed out after 900 s: <x>", slept: false };
+    const html = statusTabHtml({ ...b, lastFailure: failed }, view(), false, href);
+    expect(html).toContain("swept 2026-12-12 05:00");
+    expect(html).toContain('<div class="wiki-st-stale" role="status">The sweep of 2026-12-13 05:03 failed: the sweep timed out after 900 s: &lt;x&gt;. The rows below are from the last good sweep.</div>');
+    expect(statusTabHtml({ ...b, lastFailure: { ...failed, slept: true } }, view(), false, href)).toContain("The sweep of 2026-12-13 05:03 did not finish: the machine slept through it. The rows below");
+    // Never swept, or no open plan: the failure still shows, with no good sweep to point at.
+    const never = statusTabHtml({ ...b, rows: [], sweptAt: null, lastFailure: failed }, view(), false, href);
+    expect(never).toContain("The sweep of 2026-12-13 05:03 failed");
+    expect(never).not.toContain("last good sweep");
+  });
+
+  test("PRs whose lookup failed show as not checked, three at most, and never beside «nothing behind»", () => {
+    const html = statusTabHtml(body([rowOf("escaped-note", { notChecked: ["example/app#1", "example/app#2", "example/lib#3", "example/lib#4"] })]), view(), false, href);
+    expect(html).toContain(">not checked: app#1, app#2, lib#3 +1 more</span>");
+    expect(html).not.toContain("nothing behind");
+  });
+
   test("not swept, page changed, unknown and nothing behind say so; no Jira comment means no button", () => {
     const html = statusTabHtml(
       body([
@@ -65,7 +85,7 @@ describe("statusTabHtml", () => {
       href,
     );
     expect(html).toContain("page changed since the sweep at 05:00");
-    expect(html).toContain("unknown: Jira is behind");
+    expect(html).toContain("unknown: A line is behind, Jira is behind");
     expect(html).toContain('<span class="wiki-st-chip none">nothing behind</span>');
     expect(html).toContain('<span class="wiki-st-chip none">not swept yet</span>');
     // Only line-says has a PR merged since its own key last changed.
@@ -137,7 +157,7 @@ describe("statusWriteText", () => {
     expect(statusWriteText(200, { written: true, warning: "Saved, not committed (x)" })).toEqual({ text: "Saved, not committed (x)", tone: "warn" });
     expect(statusWriteText(409, { stale: true }).text).toBe("The page changed since this row was drawn: reload (↻) and try again.");
     expect(statusWriteText(403, { readonly: true, error: "read-only" }).text).toBe("Read-only here: read-only");
-    expect(statusWriteText(500, {}).text).toBe("Not saved (HTTP 500).");
+    expect(statusWriteText(500, { error: "internal error" }).text).toBe("Not saved: internal error.");
   });
 });
 

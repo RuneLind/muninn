@@ -418,3 +418,265 @@ describe("where they run", () => {
     expect(found.filter((f) => (WRITING_CHECKS as readonly string[]).includes(f.check))).toEqual([]);
   });
 });
+
+describe("a table with ticks and prices the reader does not add up", () => {
+  const H = "| Part | Price | A | B |\n|---|---|---|---|";
+  const found = (...lines: string[]) => run(card(lines.join("\n"), LIST));
+  const FORMS = "Write each price as `$30`, `$30–80`, `$1,200`, `1 200 kr` or `1 200–1 500 kr`, the whole amount with two decimals at most, and in a range an en dash and the low end first; `/month`, `/year` or `/week` may follow. Each price is for the whole row. `0 kr` or `$0` is fine for a row that costs nothing";
+  /** The one finding's reason, before the forms, which stand there once. */
+  const why = (...lines: string[]) => {
+    const all = found(...lines);
+    expect(all.map((f) => [f.check, f.severity])).toEqual([["question-table-prices", "info"]]);
+    const parts = all[0]!.message.split(`. ${FORMS}. If the rows are not parts with a price each, leave the table as it is. Only add or change`);
+    expect(parts).toHaveLength(2);
+    return parts[0]!.split("the reader adds nothing up. ")[1]!;
+  };
+  /** A row's fault does not depend on the total. */
+  const T = (price: string) => `| **Total** | ${price} | | |`;
+  test("the first row whose cell is no price is named, with the cell; so is the total", () => {
+    expect(why(H, "| Spade | $5 | ✓ | ✓ |", "| Rake | $30-80 | | ✓ |", "| Hoe | 10k | | ✓ |", T("10k"))).toBe("In the column «Price», row «Rake» is no price the reader can add up: $30-80");
+    expect(why(H, "| Spade | | ✓ | ✓ |", T(""))).toBe("In the column «Price», row «Spade» is no price the reader can add up: the cell is empty");
+    expect(why(H, "| Spade | $5 | ✓ | ✓ |", T(""))).toBe("In the column «Price», row «Total» is no price the reader can add up: the cell is empty");
+    expect(why(H, "| Spade | $5 | ✓ | ✓ |", T("5"))).toBe("In the column «Price», row «Total» is no price the reader can add up: 5");
+    // Plain words, and a struck price, too.
+    expect(why("| Part | **Cost** | A | B |\n|---|---|---|---|", "| [Spade](https://example.com) | five | ✓ | ✓ |", T("$5"))).toBe("In the column «Cost», row «Spade» is no price the reader can add up: five");
+    for (const cell of ["$5/stk", "5 kr/stk", "$5/each", "$5/uniter", "$5/hour", "900 kr/time"]) expect(why(H, `| Spade | ${cell} | ✓ | |`, T(cell))).toBe(`In the column «Price», row «Spade» is no price the reader can add up: ${cell}`);
+    expect(found(H, "| Spade | $5/month | ✓ | |", T("$5/month"))).toEqual([]);
+  });
+  test("a price with markup that hides something, and a range in shorthand, each in words of its own", () => {
+    for (const cell of ["~~$5~~", "[$5](https://example.com)", "[[$5]]", "[[offers|$5]]"]) {
+      expect([cell, why(H, "| Spade | $5 | ✓ | |", `| Rake | ${cell} | | ✓ |`, T("$10"))]).toEqual([cell, "In the column «Price», row «Rake» has a link, struck text or other markup in it, so write the price alone: $5"]);
+    }
+    expect(why(H, "| Spade | 10–15 000 kr | ✓ | |", T("10–15 000 kr"))).toBe("In the column «Price», row «Spade» has a low end a thousandth of the high one or less, which looks like a short way to write it, so write both ends in full: 10–15 000 kr");
+  });
+  test("a price written another way than the rows above it", () => {
+    const rake = (one: string, two: string) => why(H, `| Spade | ${one} | ✓ | ✓ |`, `| Rake | ${two} | | ✓ |`, T(one));
+    for (const two of ["€5", "5 USD"]) expect(rake("$30", two)).toBe(`In the column «Price», row «Rake» has another currency than the rows above, or writes it another way, and all rows need the same one: ${two}`);
+    expect(rake("30 kr", "5 NOK")).toContain("another currency");
+    for (const two of ["$5", "$5/week"]) expect(rake("$30/month", two)).toBe(`In the column «Price», row «Rake» has another /word after its price than the rows above, or none, and all rows need the same one: ${two}`);
+    for (const [one, two] of [["$0.25", "$0,5"], ["$1,200", "$0,5"], ["0,5 kr", "0.25 kr"], ["$3", "$0.5–0,75"]] as const) {
+      expect(rake(one, two)).toBe(`In the column «Price», row «Rake» uses a dot or a comma another way than the rest of the column: ${two}`);
+    }
+    // The total is held to the same.
+    for (const [total, words] of [["€5", "another currency"], ["$5/month", "another /word"], ["$5,0", "uses a dot or a comma"]] as const) expect(why(H, "| Spade | $4.5 | ✓ | |", "| Rake | $0.5 | | |", T(total))).toMatch(new RegExp(`row «Total» .*${words}`));
+  });
+  test("two columns with money or a price's name: keep one", () => {
+    for (const [head, cell] of [["Cost", "$6"], ["Freight", "$6"], ["Price each", "6"], ["Enhetspris", "x"], ["Left (kr)", "6"], ["Today", "$6"], ["Note", "saves $6"]] as const) {
+      expect(why(`| Part | Price | ${head} | A | B |\n|---|---|---|---|---|`, `| Spade | $5 | ${cell} | ✓ | |`)).toBe(
+        `«Price» and «${head}» each hold money or are named as a price: keep one column with money, called \`Price\` or \`Pris\`, with the whole price of the row in it`,
+      );
+    }
+    expect(why("| Part | Freight | Toll | A | B |\n|---|---|---|---|---|", "| Spade | $5 | $6 | ✓ | |")).toStartWith("«Freight» and «Toll» each hold money");
+  });
+  test("money in a column with another name: give it the name, also for the state before", () => {
+    const NAME = "The column with money is not named as the price: call it `Price` or `Pris`, that word alone, with the whole price of the row in it";
+    for (const head of ["Freight", "", "Prices left", "Today", "Price (est.)", "Price each"]) {
+      expect(why(`| Part | ${head} | A | B |\n|---|---|---|---|`, "| Spade | $5 | ✓ | |", "| Rake | from $9 up | | ✓ |")).toBe(NAME);
+    }
+    // One cell is enough, and it need not be a price that can be read.
+    expect(why("| Part | Note | A | B |\n|---|---|---|---|", "| Spade | red | ✓ | |", "| Rake | about 30-40 usd | | ✓ |")).toBe(NAME);
+    // A heading alone says it too.
+    for (const head of ["Estimated cost (NOK)", "Budget, kr", "Total price", "Totalpris"]) expect(why(`| Part | ${head} | A | B |\n|---|---|---|---|`, "| Spade | 1200 | ✓ | |")).toBe(NAME);
+  });
+  test("a first column that does not name the rows: put the names there", () => {
+    const said = (head: string) => `The first column «${head}» does not say what each row is: put the name of each thing in the first column`;
+    expect(why("| Step | What | Price | A | B |\n|---|---|---|---|---|", "| 1 | Spade | $50-60 | ✓ | |", "| **Total** | | $50 | | |")).toBe(said("Step"));
+    expect(why("| | What | Price | A | B |\n|---|---|---|---|---|", "| 1 | Spade | $50 | ✓ | |")).toStartWith("The first column does not say");
+    expect(why("| A | B | Price |\n|---|---|---|", "| ✓ | | $4 |")).toBe(said("A"));
+    expect(why("| Before | A | B | Price |\n|---|---|---|---|", "| old | ✓ | | $4 |")).toBe(said("Before"));
+  });
+  const NO_TOTAL = "No total is found: end the table with a total, its whole name in bold, the only bold name, and the whole prices added up";
+  test("no total, and no sum to copy", () => {
+    const SPADE = "| Spade | $17 | ✓ | |", RAKE = "| Rake | $24 | | ✓ |";
+    const tables = [
+      [SPADE, RAKE], [SPADE, RAKE, "| Total | $41 | | |"], [SPADE, RAKE, "| **Total** (max) | $41 | | |"], [SPADE, RAKE, "| **Total** | $41 | | |", "| Hoe | $0 | | |"],
+      ["| **Spade** | $17 | ✓ | |", "| **Rake** | $24 | | ✓ |", "| **Total** | $41 | | |"], [SPADE, "| **Rake** | $24 | | ✓ |", "| **Total** | $41 | | |"], [SPADE, "| | | | |", RAKE],
+    ];
+    for (const rows of tables) {
+      expect([rows, why(H, ...rows)]).toEqual([rows, NO_TOTAL]);
+      expect(found(H, ...rows.filter((r) => !r.includes("$41")))[0]!.message).not.toContain("41");
+    }
+    // What stands in the way of a total comes first.
+    expect(why(H, SPADE, "| Total | $17 | $17 | $0 |")).toBe("Row «Total» has «$17» under an answer: write only a ✓ there, with no link and not struck, or leave the cell empty");
+  });
+  test("a total that is not what the rows add up to: both numbers, and no advice to copy one", () => {
+    const REST = "Find out why before you change a number. If an answer builds one row or the other, no sum fits: leave the table as it is. If a price is for one piece or one hour, or a row includes another, write what the row costs alone. If tax is only in the total, give it a row. A discount or a rounded total does not add up";
+    expect(why(H, "| Spade | $17–20 | ✓ | |", "| Rake | ~$24 | | ✓ |", T("$41"))).toBe(`The total «Total» says $41, but the rows above it add up to ~$41–44. ${REST}`);
+    expect(why(H, "| Spade | 900,50 kr | ✓ | |", "| Rake | 1 200 kr | | ✓ |", "| **I alt** | 2 000 kr | | |")).toBe(`The total «I alt» says 2 000 kr, but the rows above it add up to 2 100,50 kr. ${REST}`);
+  });
+  /** Each table with the total a sensible writer gives it, and what the check
+   *  says. The plain sum of the rows is another number, or the total is nowhere
+   *  the reader looks. */
+  const NOT_ADDED: Record<string, [said: string, ...lines: string[]]> = {
+    "a price for one, and how many": ["The total «Total» says $65, but the rows above it add up to $8.", "| Part | Qty | Price | A | B |", "| Chair | 5 | $3 | ✓ | |", "| Lamp | 10 | $5 | | ✓ |", "| **Total** | 15 | $65 | | |"],
+    "the same in Norwegian": ["The total «Totalt» says 65 kr, but the rows above it add up to 8 kr.", "| Del | Antall | Pris | A | B |", "| Stol | 5 | 3 kr | ✓ | |", "| Lampe | 10 | 5 kr | | ✓ |", "| **Totalt** | 15 | 65 kr | | |"],
+    "a price per hour": ["row «Plumber» is no price the reader can add up: $100/hour", "| Part | Price | Hours | A | B |", "| Plumber | $100/hour | 3 | ✓ | |", "| Painter | $50/hour | 4 | | ✓ |", "| **Total** | $500 | 7 | | |"],
+    "a price per hour with no tail": ["says $500, but the rows above it add up to $150.", "| Part | Price | Hours | A | B |", "| Plumber | $100 | 3 | ✓ | |", "| Painter | $50 | 4 | | ✓ |", "| **Total** | $500 | 7 | | |"],
+    "a price per month, and how many": ["row «Total» has another /word after its price", "| Part | Price | Months | A | B |", "| Server | $5/month | 3 | ✓ | |", "| Backup | $2/month | 12 | | ✓ |", "| **Total** | $39 | | | |"],
+    "a price for one beside the row's price": ["«Unit price» and «Price» each hold money", "| Part | Unit price | Price | A | B |", "| Chair | $3 | $15 | ✓ | |", "| Lamp | $5 | $50 | | ✓ |", "| **Total** | | $65 | | |"],
+    "numbered rows, the total's name in the second column": ["The first column «#» does not say what each row is", "| # | What | Price | A | B |", "| 1 | Spade | $50 | | ✓ |", "| 2 | Rake | $30 | ✓ | ✓ |", "| 3 | Total | $80 | | ✓ |"],
+    "the same in bold": ["The first column «#» does not say", "| # | What | Price | A | B |", "| 1 | Spade | $50 | | ✓ |", "| 2 | Rake | $30 | ✓ | ✓ |", "| 3 | **Total** | $80 | | ✓ |"],
+    "the same with a bold number": ["The first column «#» does not say", "| # | What | Price | A | B |", "| 1 | Spade | $50 | | ✓ |", "| 2 | Rake | $30 | ✓ | ✓ |", "| **3** | **Total** | $80 | | |"],
+    "steps with a letter in one": ["No total is found", "| Step | What | Price | A | B |", "| 1 | Spade | $50 | | ✓ |", "| 2a | Rake | $30 | ✓ | ✓ |", "| 2b | Hoe | $10 | | ✓ |", "| 3 | Total | $90 | | ✓ |"],
+    "All three": ["No total is found", "| Part | Price | A | B |", "| Spade | $5 | ✓ | |", "| Rake | $6 | | |", "| Hoe | $7 | | |", "| All three | $18 | | ✓ |"],
+    "Alle tre": ["No total is found", "| Del | Pris | A | B |", "| Spade | 5 kr | ✓ | |", "| Rive | 6 kr | | |", "| Hakke | 7 kr | | |", "| Alle tre | 18 kr | | ✓ |"],
+    "Begge deler": ["No total is found", "| Del | Pris | A | B |", "| Spade | 5 kr | ✓ | |", "| Rive | 6 kr | | |", "| Begge deler | 11 kr | | ✓ |"],
+    "a plain total under the rows, and the real one": ["says $11, but the rows above it add up to $22.", "| Part | Price | A | B |", "| Spade | $5 | ✓ | |", "| Rake | $6 | | |", "| Both of them | $11 | | ✓ |", "| **Total** | $11 | | |"],
+    "a subtotal in the middle": ["says $15, but the rows above it add up to $26.", "| Part | Price | A | B |", "| Spade | $5 | ✓ | |", "| Rake | $6 | | |", "| Subtotal | $11 | | |", "| Paint | $4 | | ✓ |", "| **Total** | $15 | | |"],
+    "a bold subtotal in the middle": ["says $15, but the rows above it add up to $26.", "| Part | Price | A | B |", "| Spade | $5 | ✓ | |", "| Rake | $6 | | |", "| **Subtotal** | $11 | | |", "| Paint | $4 | | ✓ |", "| **Total** | $15 | | |"],
+    "monthly beside one-off, with tails": ["row «Setup» has another /word", "| Part | Price | A | B |", "| Server | $5/month | ✓ | |", "| Setup | $100 | | ✓ |", "| **First year** | $160 | | |"],
+    "monthly beside one-off, with no tails": ["says $160, but the rows above it add up to $105.", "| Part | Price | A | B |", "| Server, per month | $5 | ✓ | |", "| Setup, once | $100 | | ✓ |", "| **First year** | $160 | | |"],
+    "a range in shorthand": ["row «Tak» has a low end a thousandth", "| Del | Pris | A | B |", "| Tak | 10–15 000 kr | ✓ | |", "| Vegg | 2 000 kr | | ✓ |", "| **Totalt** | 12 000–17 000 kr | | |"],
+    "a discount": ["says $72, but the rows above it add up to $80.", "| Part | Price | A | B |", "| Spade | $50 | ✓ | |", "| Rake | $30 | | ✓ |", "| **Both, 10% off** | $72 | | |"],
+    "a discount as a row": ["row «Discount» is no price the reader can add up: -$5", "| Part | Price | A | B |", "| Spade | $50 | ✓ | |", "| Discount | -$5 | ✓ | |", "| **Total** | $45 | | |"],
+    "a discount as a plain number": ["says $45, but the rows above it add up to $55.", "| Part | Price | A | B |", "| Spade | $50 | ✓ | |", "| Discount | $5 | ✓ | |", "| **Total** | $45 | | |"],
+    "a row that includes another": ["says $25, but the rows above it add up to $35.", "| Part | Price | A | B |", "| Basic | $10 | ✓ | |", "| Pro, with Basic in it | $25 | | ✓ |", "| **Total** | $25 | | |"],
+  };
+  test("tables whose prices must not be added up, with their total and without it", () => {
+    for (const [what, [said, head, ...rows]] of Object.entries(NOT_ADDED)) {
+      const top = `${head}\n${head!.replace(/[^|]+/g, "---")}`;
+      expect([what, why(top, ...rows).includes(said)]).toEqual([what, true]);
+      if (rows.at(-1)!.startsWith("| **")) expect([what, found(top, ...rows.slice(0, -1)).map((f) => f.check)]).toEqual([what, ["question-table-prices"]]);
+    }
+  });
+  test("a total with a sum per answer", () => {
+    for (const cell of ["$5", "5 kr", "–", "best", "[✓](https://example.com)"]) {
+      expect(why(H, "| Spade | $5 | ✓ | |", `| **Total** | $5 | ${cell} | |`)).toBe(`The total «Total» has «${cell.replace(/^\[(.)\].*/, "$1")}» under an answer: leave those cells empty, since the reader adds up the prices`);
+    }
+  });
+  test("a mark under an answer that is no ✓", () => {
+    const MARKS = ["–", "-", "—", "x", "X", "✅", "✔", "✔️", "❌", "✗", "yes", "no", "Ja", "NEI", "✓?", "[✓](https://example.com)", "~~✓~~", "$7", "2", "7 kr"];
+    for (const mark of MARKS) {
+      const shown = mark.replace(/^(?:\[(.)\].*|~~(.)~~)$/, "$1$2");
+      expect(why(H, "| Spade | $5 | ✓ | |", `| Rake | $5 | | ${mark} |`)).toBe(`Row «Rake» has «${shown}» under an answer: write only a ✓ there, with no link and not struck, or leave the cell empty`);
+    }
+    // A heading with a price's name in it is enough, and a bold name at the end is a total whatever it says.
+    expect(why(H.replace("Price", "Price each"), "| Spade | $5 | x | |")).toStartWith("Row «Spade» has «x»");
+    expect(why(H.replace("Price", "Price each"), "| Spade | $5 | ✓ | 2 |")).toStartWith("Row «Spade» has «2»");
+    expect(why(H, "| Spade | $5 | ✓ | |", "| **Both parts** | $5 | best | |")).toStartWith("The total «Both parts» has «best»");
+    // With no ✓ at all, only when a column is named as a price and no answer has a number.
+    for (const mark of MARKS.slice(0, -3)) {
+      expect([mark, found(H, `| Spade | $5 | ${mark} | |`).map((f) => f.check)]).toEqual([mark, ["question-table-prices"]]);
+      expect([mark, found(H.replace("Price", "Freight"), `| Spade | $5 | ${mark} | |`).length]).toEqual([mark, mark.includes("✓") && mark !== "✓?" ? 1 : 0]);
+    }
+    for (const value of ["$7", "2", "7 kr"]) {
+      expect(found(H, `| Spade | $5 | ${value} | 3 |`)).toEqual([]);
+      // Numbers beside a ✓, and the money is the state before: an ordinary comparison.
+      expect(found(H.replace("Price", "Today"), `| Rent a month | $5 | ${value} | 3 |`, "| Works offline | | ✓ | |")).toEqual([]);
+    }
+  });
+  /** A part of each reason's words. */
+  const REASONS = {
+    names: "does not say what each row is", "no-total": "No total is found", sum: "but the rows above it add up to", "total-cell": "The total «Total» has «$9»", answer: "write only a ✓ there", columns: "each hold money or are named as a price", "column-name": "is not named as the price",
+    markup: "or other markup in it", form: "is no price the reader can add up", range: "a thousandth of the high one", currency: "another currency", tail: "another /word", mark: "uses a dot or a comma another way",
+  };
+  test("every table with a ✓ and a price's name or money is a package, or the check says why not", () => {
+    // Each column of choices starts with the plain one; the second value says if a
+    // package can have it. Every table with one or two that are not plain.
+    const CHOICES: (readonly [string, boolean | null])[][] = [
+      [["Part", true], ["#", true]],
+      [["Price", true], ["pris", true], ["Price each", false], ["Fee (NOK)", false], ["Freight", false]],
+      [["Note", true], ["Price before", false], ["Left, €", false], ["Today", true], ["Qty", true]],
+      [["3 days", true], ["$4", false]],
+      [["$5", true], ["$5.75", true], ["$10–15,000", false], ["[$5](https://example.com)", false], ["", false], ["$5/hour", false], ["€5", false], ["$5/month", false], ["$0,5", false]],
+      [["Rake", true], ["**Rake**", false], ["numbers", false]],
+      [["", true], ["✓", true], ["–", false], ["ja", false], ["~~✓~~", false], ["later", null]],
+      [["right", true], ["wrong", false], ["empty", false], ["plain", false], ["none", false], ["a sum for A", false]],
+    ];
+    const tables = new Map<string, (readonly [string, boolean | null])[]>();
+    const plain = CHOICES.map((c) => c[0]!);
+    CHOICES.forEach((one, i) => one.forEach((a) => CHOICES.forEach((two, j) => i < j && two.forEach((b) => {
+      const picked = plain.with(i, a).with(j, b);
+      tables.set(picked.map(([word]) => word).join("|"), picked);
+    }))));
+    let packages = 0;
+    const said = new Set<string>();
+    for (const picked of tables.values()) {
+      const [part, head, beside, note, price, name, cell, last] = picked.map(([word]) => word);
+      const right = price === "$5.75" ? "$11" : "$10.25";
+      const TOTAL = { right: `| **Total** | ${right} | | | |`, wrong: "| **Total** | $10.26 | | | |", empty: "| **Total** | | | | |", plain: `| Total | ${right} | | | |`, none: "", "a sum for A": `| **Total** | ${right} | | $9 | |` }[last!]!;
+      const rows = [`| ${part} | ${head} | ${beside} | A | B |\n|---|---|---|---|---|`, `| ${name === "numbers" ? 1 : "Spade"} | $5.25 | red | ✓ | |`, `| ${name === "numbers" ? 2 : name} | ${price} | ${note} | | ${cell} |`, ...(TOTAL ? [TOTAL] : [])];
+      const all = found(...rows);
+      const isPackage = picked.every(([, fits]) => fits === true);
+      // Words under an answer of a row to choose: an ordinary comparison, and nothing is said.
+      const silent = isPackage || cell === "later";
+      expect([rows, all.map((f) => f.check)]).toEqual([rows, silent ? [] : ["question-table-prices"]]);
+      if (isPackage) packages++;
+      if (silent) continue;
+      expect(all[0]!.message).toContain("the reader adds nothing up");
+      for (const [why, words] of Object.entries(REASONS)) if (all[0]!.message.includes(words)) said.add(why);
+    }
+    expect([tables.size, packages, [...said].sort()]).toEqual([405, 21, Object.keys(REASONS).sort()]);
+  });
+  test("each refused cell: no package, and a finding, also beside a readable row", () => {
+    // The cell, and a price in another row that can be read.
+    const REFUSED: Record<string, string[]> = {
+      $5: [
+        "$30-80", "$5-9", "$30 -80", "$30- 80", "$30 - 80", "$30-$80", "$1.50-2.50", "$30—80", "$30−80", "$30 to 80", "$30–", "–$30", "$5–9–12", "~$30-80", "$30-80 each", "$1,200-1,500",
+        "$1.200", "$1.125", "$0.125", "$1.200–1.500", "$900–1.200", "$1.200,50", "$1,200,50", "$1,20,000", "$12,00,000", "$1,2000", "$0,500", "$1,234.567", "$1.200 each", "$.5", "$5.", "$1 20", "$05",
+        "$80–30", "$30–€80", "$30–80 USD", "$20 USD", "30–$80", "$ 30", "30$", "$-5", "-$5", "−$5", "+$5", "$(5)", "$10k", "$7M", "$5/", "$5 /month", "$5/1 month", "$5 per month", "$5/month each",
+        "about $5", "under $40", "from $5", "$5 if on sale", "$5 (est.)", "$5 (D7)", "$5 ± 1", "$5 + $3", "$5!", "US$5", "$US 5", "¥500", "₹500", "≈$5", "~~$5~~", "~~$9~~ $5", "$1234567890123",
+        "6 each", "ca 6", "6 (est.)", "TBD", "?", "–", "free", "low", "0", "6", "",
+      ],
+      "5 kr": [
+        "1.200 kr", "1,500 kr", "1,200.50 kr", "1.200,50 kr", "1.200.000 kr", "0,125 kr", "900–1.200 kr", "1.200–1.500 kr", "1 200-1 500 kr", "200-300 kr", "300–200 kr", "1 20 kr", "1 2000 kr", "0 500 kr", "1 200.500 kr",
+        "kr 200", "kr. 200", "200 kr.", "200 Kr", "200 KR", "200,- kr", "200,-", "200 kroner", "5 tkr", "5 mill. kr", "5 nok", "5 usd", "200 pln", "200 PLN", "5 kr–9 kr", "ca 5 kr", "ca: 5 kr", "5 kr /mnd", "5 kr NOK", "5 kr mnd", "Ca. 5 kr", "-5 kr", "10k", "7M", "5 CHF",
+      ],
+    };
+    const top = (cell: string, good: string) => ["| Part | Price | Weight | A | B |\n|---|---|---|---|---|", `| Spade | ${good} | 3 | ✓ | |`, `| Rake | ${cell} | 3 | | ✓ |`];
+    const rows = (cell: string, good: string, total = good === "$5" ? "$10" : "10 kr") => [...top(cell, good), `| **Total** | ${total} | | | |`];
+    const form = (lines: string[], name: string) => {
+      const all = found(...lines);
+      return all.length === 1 && all[0]!.message.includes(`In the column «Price», row «${name}» `);
+    };
+    let n = 0;
+    for (const [good, cells] of Object.entries(REFUSED)) {
+      expect(found(...rows(good, good))).toEqual([]);
+      for (const cell of cells) {
+        n++;
+        expect([cell, form(rows(cell, good), "Rake")]).toEqual([cell, true]);
+        expect([cell, writtenCards(card(rows(cell, good).join("\n")))[0]!.hasTable]).toEqual([cell, true]);
+        // Alone, so that no other price is what it differs from; and as the last of three.
+        expect([cell, found(H, `| Spade | ${cell} | ✓ | |`, T(cell)).map((f) => f.check)]).toEqual([cell, ["question-table-prices"]]);
+        expect([cell, form([...top(good, good), `| Hoe | ${cell} | 3 | | |`, "| **Total** | $15 | | | |"], "Hoe")]).toEqual([cell, true]);
+        // As the total.
+        expect([cell, form(rows(good, good, cell), "Total")]).toEqual([cell, true]);
+      }
+    }
+    expect(n).toBeGreaterThanOrEqual(80);
+  });
+  test("silent for a package, plain counts, no ticks, words under the answers, prices as names, and a closed card", () => {
+    expect(found(H, "| Spade | $30–80 | ✓ | ✓ |", "| Rake | $5 | | ✓ |", T("$35–85"))).toEqual([]);
+    expect(found("| Part | Weight | A | B |\n|---|---|---|---|", "| Spade | 30-80 | ✓ | ✓ |")).toEqual([]);
+    expect(found("| Part | Price | Weight | A | B |\n|---|---|---|---|---|", "| Spade | $1,500 | 5-9 | ✓ | |", "| **Total** | $1,500 | €5 | | |")).toEqual([]);
+    expect(found(H, "| Spade | $30-80 | | |")).toEqual([]);
+    for (const words of ["later", "ok"]) expect(found(H, `| Spade | $30-80 | ✓ | ${words} |`)).toEqual([]);
+    expect(found("| What | A | B |\n|---|---|---|", "| Under $50 | ✓ | |")).toEqual([]);
+    expect(found("| Price | A | B |\n|---|---|---|", "| $50-60 | ✓ | |")).toEqual([]);
+    const log = "\n<DecisionLog>\n\n- **D1** — Done.\n- **O1** — Paint? Closed 2026-10-08 (D1).\n\n</DecisionLog>\n";
+    expect(checks(card(`${H}\n| Spade | $30-80 | ✓ | ✓ |`, LIST) + log)).toEqual([]);
+  });
+  test("a package whose total has a ✓: one finding that names it", () => {
+    const all = found(H, "| Spade | $30 | ✓ | ✓ |", "| **Roof** | $30 | ✓ | ✓ |");
+    expect(all.map((f) => [f.check, f.severity])).toEqual([["question-table-prices", "info"]]);
+    expect(all[0]!.message).toContain("«Roof» has a ✓ and no tick box. A bold row at the end is read as the total and left out of the sum: a thing to build stands above the total with a name that is not bold, and a total has no ✓. Only add or change");
+    for (const tick of ["✓", "**✓**"]) expect(found(H, "| Spade | $30 | ✓ | ✓ |", `| **Total** | $30 | | ${tick} |`)).toHaveLength(1);
+    // When it does not add up either, that is what is said.
+    expect(why(H, "| Spade | $30 | ✓ | ✓ |", "| **Roof** | $40 | | ✓ |")).toStartWith("The total «Roof» says $40, but the rows above it add up to $30.");
+  });
+  test("a total with no ✓, and a comparison whose last row is bold: nothing", () => {
+    expect(found(H, "| Spade | $30 | ✓ | ✓ |", "| **Total** | $30 | | |")).toEqual([]);
+    expect(found("| What | Weight | A | B |\n|---|---|---|---|", "| Dry | 3 | ✓ | |", "| **Warm** | 4 | | ✓ |")).toEqual([]);
+  });
+  test("rows that cannot be told apart: not drawn, and the message says which", () => {
+    const only = (...lines: string[]) => {
+      const all = found(...lines);
+      expect(all.map((f) => f.check)).toEqual(["question-table-not-drawn"]);
+      expect(writtenCards(card(lines.join("\n"), LIST))[0]!.hasTable).toBe(false);
+      return all[0]!.message;
+    };
+    expect(only(H, "| Spade | $3 | ✓ | |", "| Spade | $4 | | ✓ |", T("$7"))).toContain("two rows with a price are both called «Spade»: give each its own name");
+    expect(only(H, "| Spade | $3 | ✓ | |", "| | $4 | | ✓ |", T("$7"))).toContain("a row with a price has no name in the first column");
+    expect(only(H, "| Nothing | $3 | ✓ | |", T("$3"))).toContain("a row called «Nothing» reads as no row at all in a saved answer");
+  });
+});

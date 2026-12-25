@@ -364,6 +364,8 @@ export const E2E_PORTS = {
   // The answer card's composer, edit and log (answer cards PR 3).
   "wiki-answer-card": 3133,
   "wiki-question-table": 3458,
+  "wiki-question-package": 3459,
+  "wiki-story": 3460,
   // The answer export button (answer cards PR 4): auth off, and nais at role `user`.
   "wiki-answer-export": 3134,
   "wiki-answer-export/user": 3135,
@@ -499,6 +501,8 @@ export const E2E_PORTS = {
   "gardener-batch": 3243,
   // Not bound: approve's reindex points here so it fails fast on a refused connect.
   "gardener-batch/dead-huginn": 8800,
+  "chat-catch-up": 3462,
+  "chat-answer-text": 3471,
   "gardener-shelf": 3454,
   "gardener-shelf/fake": 8801,
 } as const;

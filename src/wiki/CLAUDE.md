@@ -5,7 +5,7 @@ Detail lives in `src/wiki/reference/notes.md`, which Claude Code does not auto-l
 How to reach it (measured 2026-11-03):
 
 - **Search it this way, never plain:** `rg -n -o '.{0,120}<term>.{0,120}' src/wiki/reference/notes.md`. With the Grep tool: `output_mode: content`, `-o`, the same pattern and that path. Lines are long: plain `rg` prints each whole line and plain Grep returns "Omitted long matching line". Do not use `grep -o` here: in a Claude Code shell it returns nothing for this pattern and exits 1, which reads as no note. Keep the window at 120 chars or less.
-- **Before editing a file:** search its basename and the exported functions you are changing. **To look up a topic:** find its heading in the index and search a few plain words of it, never the whole heading: parens and brackets are regex metacharacters, and 63 of the 73 headings match nothing verbatim.
+- **Before editing a file:** search its basename and the exported functions you are changing. **To look up a topic:** find its heading in the index and search a few plain words of it, never the whole heading: parens and brackets are regex metacharacters.
 - **No hit:** zero hits on a basename means no note under that name, not no rule: the main write seam `page-write.ts` has none, while `writeWikiPage` hits 14 lines. Search the exported function names, then the index, then the neighbouring module's `notes.md`, or its `CLAUDE.md` where it has none; `rg -l <term> src -g '{CLAUDE,notes}.md'` finds which.
 - **Read a hit:** `Read` about 30 lines from the hit, not the whole section. If `Read` cuts a long line, fold it to a scratch file; `Read` that path or windowed `rg` it: a later Bash call has lost `$t`. Write the full path: a bare `notes.md` from the repo root prints an empty file's path and exits 0.
 
@@ -26,11 +26,11 @@ Writing to a wiki:
 - A file `writeWikiPage` cannot carry (its path confinement admits `.md`/`.mdx` only) repeats the guard and the per-wiki queue rather than routing around them: `plans/queue.yaml` the sha256 CAS too, `.work-map.json` the file lock.
 - Every programmatic writer passes `refresh: true` to `getWikiIndex` after it lands.
 - A burst of metadata writes uses no-log mode (`logKind: null`): one log line each would bury `log.md`, and each reindex would re-embed a page whose prose never moved.
-- Name a new `PageWriteOutcome` variant in every route that maps it: most are `if` chains whose fall-through is success: an unnamed variant reports a write that never happened.
-- At a 409 the body's `locked` flag decides, never the status: `locked` is a retry, a stale page is a reload.
+- Name a new `PageWriteOutcome` variant in every route that maps it: most fall through to success.
+- At a 409 the body's `locked` flag decides, never the status: `locked` shows the server's sentence, a stale page is a reload.
 - muninn never writes the four provenance keys (`sessions:`, `sessions_backfilled:`, `jira:`, `prs:`). Their one line-upsert lives in claude-usage, and the Stamp route shells out to its CLI rather than growing a second writer: two writers of one frontmatter line lose each other's appends.
 - A new non-provenance frontmatter writer uses `setFrontmatterScalar` (`src/plans/frontmatter.ts`); the plan writers beside it keep their anchors.
-- A per-write commit stages exactly the touched files; its failures warn, never block the write. Sync stages what its quiet period and denylist pass (`decideStaging`), `wiki-committer` the whole dirty set; both report by card or alert. All three commit on the default branch only and never run clean, checkout, restore or reset.
+- A per-write commit stages exactly the touched files; its failures warn, never block the write. While git waits for a person (`wikiGitBlock`) a page write that commits is refused. Sync stages what its quiet period and denylist pass (`decideStaging`), `wiki-committer` the whole dirty set; both report by card or alert. All three commit on the default branch only and never run clean, checkout, restore or reset.
 - Every wiki `git status` prefixes `STATUS_READONLY_ARGS` (`--no-optional-locks`) and lists with `--porcelain -z -uall`: a plain status takes `.git/index.lock` from an unlocked read path, and the sync loop's `git add` then exits 128.
 - Only a stale-fix commit may carry a `[stale-check] ` subject (`STALE_CHECK_COMMIT_PREFIX`): the commit becomes invisible to `gitTouchedMs` and the changed-page rule, so a hand edit under it is hidden.
 - A spawned Bun child passes `--no-env-file` and an allowlisted env: without the flag Bun reloads muninn's `.env` from its working directory, and every secret the allowlist left out comes back.
@@ -129,6 +129,7 @@ Pages and routes:
 - Lint check 25 — declared efforts (`effort-unknown`, in `lint.ts`) [trap]
 - Lint check 26 — genre and its picture (`lint-genre.ts`)
 - Lint check 27 — log kinds (`log-kind`, `lint-log-kind.ts`)
+- Lint check 33 — `<Story>` (`lint-story.ts`)
 - `plan-not-folded`
 - `lint-cross-ref.ts`
 - Decision chain route and dry run

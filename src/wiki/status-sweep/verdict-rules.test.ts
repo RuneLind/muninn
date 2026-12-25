@@ -494,6 +494,7 @@ test("status_date: every cell of date × separator × time × zone × quoting an
     now: () => Date.UTC(2026, 11, 12, 12),
     index: async () => ({ pages: cells.map((c) => ({ relPath: c.rel, title: "P", plan_status: "in-flight" })), readerConfig: null }),
     sweepResult: async () => null,
+    sweepState: async () => null,
     prodClaimWikis: () => [],
     lineBehindWikis: () => [],
     readFile: async (abs: string) => files.get(abs) ?? null,

@@ -44,7 +44,10 @@ describe("planBatch", () => {
 });
 
 // Fix round 1 batch 1 (review findings 1, 5).
-import { answerCardNote, batchStopReason, UNCOMMITTED_NOTE, uncommittedNote } from "./wiki-gardener-batch.ts";
+import { uncommittedNote } from "../../../wiki/core/write-answer.ts";
+import { answerCardNote, batchStopReason } from "./wiki-gardener-batch.ts";
+
+const UNCOMMITTED_NOTE = uncommittedNote({ uncommitted: true })!;
 
 describe("planBatch — a page another row already wrote", () => {
   test("a create draft whose page an applied row wrote is left out", () => {

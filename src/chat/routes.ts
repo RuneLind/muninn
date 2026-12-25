@@ -8,6 +8,7 @@ import { processChatMessage } from "./processor.ts";
 import { failureSentence } from "../ai/failure-text.ts";
 import { refuseTypedText } from "./input-scan.ts";
 import { renderChatPage } from "./views/page.ts";
+import { THREAD_READ_LIMIT } from "./views/components/thread-read-merge.ts";
 import { ensureDefaultThread, listThreads, createThread, deleteThreadById, getThreadById, updateThreadConnector, setThreadAutoRespondPaused } from "../db/threads.ts";
 import { listConnectors, getConnector } from "../db/connectors.ts";
 import { getChatPreferences, setPreferredConnector, getBotDefaultUser, setBotDefaultUser } from "../db/chat-preferences.ts";
@@ -21,7 +22,7 @@ import { getToolUsageStats } from "../db/traces.ts";
 import { linkSpecToDevRun, setResearchStageByThread, getDevRunByThreadId, listHandoffs, listDevRunEvents } from "../db/dev-runs.ts";
 import { getMcpStatus, invalidateMcpStatus, getCachedMcpStatus, onMcpStatusChange } from "../ai/mcp-status.ts";
 import { retryFailedServersNow } from "../ai/connectors/openai-compat-tools.ts";
-import { formatWebHtml } from "../web/web-format.ts";
+import { formatAnswerHtml } from "../web/answer-html.ts";
 import { consumePendingMessage } from "./pending-messages.ts";
 import { isValidUuid } from "../dashboard/routes/route-utils.ts";
 import { resolveJiraBotLive } from "../jira/bot.ts";
@@ -446,7 +447,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       username: conv.username,
       channelName: conv.channelName,
       messageCount: conv.messages.length,
-      status: conv.status,
+      threadStatus: conv.threadStatus,
     }));
     return c.json({ conversations });
   });
@@ -626,14 +627,14 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       conversation.userId,
       conversation.botName,
       platform,
-      200,
+      THREAD_READ_LIMIT,
       threadId || undefined,
       true,
     );
     const messages = msgs.map((m) => ({
       id: m.id,
       sender: roleToSender(m.role),
-      text: raw ? m.content : (isWeb && m.role === "assistant" ? formatWebHtml(m.content) : m.content),
+      text: raw ? m.content : (isWeb && m.role === "assistant" ? formatAnswerHtml(m.content) : m.content),
       timestamp: m.createdAt,
       threadId: m.threadId,
       traceId: m.traceId,
@@ -833,9 +834,9 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
         sender: "bot",
         text: failureSentence("other", config.profile),
         failure: true,
+        unstored: true,
         threadId: body.threadId ?? null,
       });
-      chatState.setStatus(id, "");
     });
 
     return c.json({ status: "processing" }, 202);

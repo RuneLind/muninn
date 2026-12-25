@@ -67,6 +67,7 @@ import {
 import {
   applyWikiProposalGroup,
   settleWrittenGroupRows,
+  GroupGitWaitsError,
   GroupLeaseLostError,
   GroupLogWriteError,
   type GroupApplyResult,
@@ -308,7 +309,7 @@ interface ProposalView {
    *  now, not the page the draft was written on. */
   drifted: string | null;
   /** Why auto-add left this draft for a review; null on one it never looked at. */
-  held: string | null;
+  held: { reason: string; at: number } | null;
   /** Ungrouped drafts only: the review section the gate files the card under
    *  (`proposalCategory`), null for everything else. */
   category: ProposalCategory | null;
@@ -1555,7 +1556,7 @@ export function registerWikiGardenerRoutes(
           ),
           replacedBy: replacements.get(p.id) ?? null,
           drifted,
-          held: p.status === "draft" ? (p.autoHeld?.reason ?? null) : null,
+          held: p.status === "draft" && p.autoHeld ? { reason: p.autoHeld.reason, at: p.autoHeld.at } : null,
           category: p.status === "draft" && !p.groupKey ? proposalCategory(p.draft, p.targetPath) : null,
           ...(p.kind === "stale-check"
             ? { staleChanged: p.staleMeta?.changed ?? null, replacedByGroup: (p.groupKey && replacedByGroup.get(p.groupKey)) || null }
@@ -2698,7 +2699,7 @@ export function registerWikiGardenerRoutes(
           // `collision: true` is the whole marker: the blocking page's path and
           // title were also shipped as fields and nothing read them — the same file
           // dropped `outcome: "forbidden"` for exactly that reason.
-          return c.json({ error: result.reason, collision: true }, 409);
+          return c.json({ error: result.reason, collision: true, ...(result.git ? { git: true } : {}) }, 409);
         case "factcheck-unavailable":
           return c.json({ error: result.reason, factcheckUnavailable: true }, 503);
         case "factcheck-needs-redraft":
@@ -2778,7 +2779,7 @@ export function registerWikiGardenerRoutes(
       });
       // Byte-identical to the pre-CAS guard's body — a reviewer hitting the two
       // paths seconds apart must not be able to tell them apart.
-      return c.json({ error: result.reason, collision: true }, 409);
+      return c.json({ error: result.reason, collision: true, ...(result.git ? { git: true } : {}) }, 409);
     }
     if (result.outcome === "stale") {
       if (!(await finishProposal(id, markWikiProposalStale, "stale"))) {
@@ -3268,7 +3269,10 @@ export function registerWikiGardenerRoutes(
    *
    * It answers 200 `rejected` only when every live row it read reached
    * `applied` or `rejected` in this call (F35 R2); a lease lost anywhere after
-   * the claim answers 409 `conflict` naming what it settled and rejected.
+   * the claim answers 409 `conflict` naming what it settled and rejected. So
+   * does a group an Accept may have written a page of while the wiki's git waits
+   * for a person, with `git: true`, the reason, and nothing written, settled or
+   * rejected.
    *
    * It carries BOTH read-only refusals, unlike its single-row sibling
    * (`proposals/:id/reject`, a DB status flip that mutates no wiki). A dismissal
@@ -3379,6 +3383,10 @@ export function registerWikiGardenerRoutes(
         // settled or rejected.
         log.error("Lint group {group}: the Dismiss lost its lease", { group: groupKey });
         return await conflict("this Dismiss lost the group's lease; another Accept or Dismiss may hold the group", { rejected: 0 });
+      }
+      if (err instanceof GroupGitWaitsError) {
+        log.warn("Lint group {group}: the Dismiss was refused: {reason}", { group: groupKey, reason });
+        return await conflict(reason, { rejected: 0, git: true });
       }
       log.error("Lint group {group} Dismiss failed: {error}", { group: groupKey, error: reason });
       return c.json(
@@ -3751,14 +3759,18 @@ async function holdGroupLease(
 ): Promise<GroupLease | null> {
   const token = await deps.claimGroupLease(wikiName, groupKey, verb);
   if (!token) return null;
+  // A renewal still on its way at the release answers false: nothing was lost.
+  let released = false;
   const timer = setInterval(() => {
     deps.renewGroupLease(wikiName, groupKey, token).then(
       (held) => {
-        if (held) return;
+        if (held || released) return;
         clearInterval(timer);
         log.error("Lint group {group}: the {verb} lost its lease while running", { group: groupKey, verb });
       },
-      (err) => log.warn("Lint group {group}: lease renewal failed: {error}", { group: groupKey, error: err instanceof Error ? err.message : String(err) }),
+      (err) => {
+        if (!released) log.warn("Lint group {group}: lease renewal failed: {error}", { group: groupKey, error: err instanceof Error ? err.message : String(err) });
+      },
     );
   }, deps.groupLeaseRenewMs ?? GROUP_LEASE_RENEW_MS);
   timer.unref?.();
@@ -3766,6 +3778,7 @@ async function holdGroupLease(
     ref: { scope: wikiName, groupKey, token },
     held: () => deps.groupLeaseHeld(wikiName, groupKey, token),
     release: async () => {
+      released = true;
       clearInterval(timer);
       try {
         await deps.releaseGroupLease(wikiName, groupKey, token);

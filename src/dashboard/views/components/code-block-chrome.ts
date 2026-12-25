@@ -146,6 +146,8 @@ export const COMPONENT_FENCE_CHROME: Record<ComponentName, string | null> = {
   Steps: null,
   // A system map wraps an edge table; a fence in its body is an ordinary fence.
   SystemMap: null,
+  // A story wraps two tables; a fence beside them is an ordinary fence.
+  Story: null,
   // A rule tree wraps a nested list; a fence in an item is an ordinary fence.
   RuleTree: null,
   // A page chain wraps a list of links: no fence.

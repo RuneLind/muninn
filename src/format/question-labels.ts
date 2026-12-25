@@ -145,6 +145,28 @@ export interface QuestionLabels {
     /** Under the boxes while a click on one does something. */
     hint: string;
   };
+  /** The picture of a table with ticks and prices: rows to tick (`question-package.ts`).
+   *  `recommended`, `view` and `table` are {@link QuestionLabels.compare}'s. */
+  package: {
+    title: string;
+    /** The toggle's name for the picture. */
+    picture: string;
+    /** The list of rows, for a screen reader. */
+    rows: string;
+    /** What the box says about the ticks. */
+    yourAnswer: (answer: string) => string;
+    yourMix: (n: number, all: number) => string;
+    recommendedTicked: string;
+    count: (n: string, all: string, what: string) => string;
+    leftOut: string;
+    nothingLeftOut: string;
+    hint: string;
+    /** An own mix as the first line of the answer's text: `mixLead`, a colon and
+     *  the ticked rows' names, or `mixNothing`. Saved answers hold these words
+     *  in both languages, so a new wording must keep reading the old one. */
+    mixLead: string;
+    mixNothing: string;
+  };
   redacted: string;
   /** The log fold: an answer's earlier versions. */
   earlier: (n: number) => string;
@@ -239,6 +261,20 @@ export const QUESTION_LABELS: Record<QuestionLanguage, QuestionLabels> = {
       yourAnswer: "Your answer",
       hint: "Click a box to choose that answer. It counts when you press save further down.",
     },
+    package: {
+      title: "Choose a package",
+      picture: "Package",
+      rows: "What you can tick",
+      yourAnswer: (answer) => `Your answer: ${answer}`,
+      yourMix: (n, all) => `Your own mix: ${n} of ${all}`,
+      recommendedTicked: "The recommended rows are ticked",
+      count: (n, all, what) => `${n} of ${all} ${what}`,
+      leftOut: "Left out",
+      nothingLeftOut: "Nothing is left out",
+      hint: "Click a row to tick it or leave it out, or click an answer. It counts when you press save further down.",
+      mixLead: "My own mix",
+      mixNothing: "nothing",
+    },
     redacted: "redacted",
     earlier: (n) => `Earlier versions (${n})`,
     version: (n) => `version ${n}`,
@@ -329,6 +365,20 @@ export const QUESTION_LABELS: Record<QuestionLanguage, QuestionLabels> = {
       yourChoice: "Ditt valg",
       yourAnswer: "Svaret ditt",
       hint: "Klikk på en boks for å velge det svaret. Det teller når du lagrer lenger ned.",
+    },
+    package: {
+      title: "Velg en pakke",
+      picture: "Pakke",
+      rows: "Dette kan du krysse av",
+      yourAnswer: (answer) => `Svaret ditt: ${answer}`,
+      yourMix: (n, all) => `Ditt eget utvalg: ${n} av ${all}`,
+      recommendedTicked: "De anbefalte radene er krysset av",
+      count: (n, all, what) => `${n} av ${all} ${what}`,
+      leftOut: "Ikke med",
+      nothingLeftOut: "Alt er med",
+      hint: "Klikk på en rad for å ta den med eller la den være, eller klikk på et svar. Det teller når du lagrer lenger ned.",
+      mixLead: "Mitt eget utvalg",
+      mixNothing: "ingenting",
     },
     redacted: "fjernet",
     earlier: (n) => `Tidligere versjoner (${n})`,

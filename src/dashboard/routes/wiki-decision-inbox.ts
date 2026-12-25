@@ -26,13 +26,15 @@ import { parseQuestionPage, QUESTION_NOT_SURE } from "../../format/question.ts";
 import { unclosedCards } from "../../format/question-unclosed.ts";
 import { closeCardEdit, type CloseRuling } from "../../format/question-close.ts";
 import { defaultPageWriteIo, writeWikiPage } from "../../wiki/page-write.ts";
-import { commitWikiChange, pageHasUncommittedChanges } from "../../wiki/commit.ts";
+import { commitFailureFields, commitWikiChange, pageHasUncommittedChanges } from "../../wiki/commit.ts";
 import { heldBy, heldMessage, staleProposalStore } from "../../gardener/stale-proposals.ts";
 import { sha256, todayOslo } from "../../gardener/util.ts";
 import { postCollectionUpdate } from "../../wiki/reindex.ts";
 import { discoverAllBots } from "../../bots/config.ts";
 import { requireJsonRequest } from "./json-request.ts";
 import { formatWebHtml } from "../../web/web-format.ts";
+import { questionPackage, readQuestionTable } from "../../format/question-table.ts";
+import { writtenCards } from "../../wiki/writing-checks.ts";
 import { parseQuestionChoices, splitQuestionLine } from "../../format/question-choices.ts";
 
 const log = getLog("dashboard", "wiki-decision-inbox");
@@ -53,6 +55,9 @@ export interface InboxCard {
   structured: InboxStructured | null;
   choices: string[];
   recommendation: string | null;
+  /** The row names of a table with ticks and prices, as the own-mix line writes
+   *  them (`question-package.ts`); absent on any other card. */
+  packageRows?: string[];
   targets: string[];
   /** The commit that added the card, ISO; null when none holds it or the lookup failed. */
   added: string | null;
@@ -62,6 +67,8 @@ export interface InboxCard {
   /** The viewer has a live answer, by the key `POST /api/wiki/answers` holds one
    *  live answer to (`authorKeyOf`), so an inbox answer would 409. */
   viewerAnswered: boolean;
+  /** That answer as stored, uncut: a client whose reply was lost compares it with what it sent. */
+  viewerAnswer?: { choice: string | null; body: string };
   lane: InboxLane;
   /** sha256 of the card's `hashInput`, as `/api/wiki/page` renders it
    *  (`data-question-hash`): an inbox answer sends it, and the answer route
@@ -89,6 +96,16 @@ export function renderInboxBody(body: string, choices: readonly string[]): Pick<
       recommendation: parsed.recommendation && { ...parsed.recommendation, why: formatWebHtml(parsed.recommendation.why).trim() },
     },
   };
+}
+
+/** Per card id, its package's row names, read as the page reads the table. */
+export function packageRowsOf(content: string): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const { question, children, text } of writtenCards(content)) {
+    const read = question.id === null ? null : readQuestionTable(children, question.choices, text);
+    if (read?.kind === "package") out.set(question.id!, questionPackage(read, null, text).rows.map((r) => r.name));
+  }
+  return out;
 }
 
 export interface DecisionInboxBody {
@@ -129,14 +146,20 @@ export async function readDecisionInbox(entry: WikiRegistryEntry, deps: Decision
   const index = await getWikiIndex({ root: entry.root });
   if (!index) throw new Error("the wiki could not be indexed");
   const view = liveView(index, readFile);
-  const open = await collectOpenCards(index, (m) => view.readPage(m.relPath).catch(() => null));
+  const texts = new Map<string, string>();
+  const open = await collectOpenCards(index, async (m) => {
+    const text = await view.readPage(m.relPath).catch(() => null);
+    if (text?.includes("<Question")) texts.set(m.relPath, text);
+    return text;
+  });
   // As the night refuses (run.ts): an inbox read from no readable page is no inbox.
   if (open.inScope > 0 && open.readable === 0) throw new Error(`none of ${open.inScope} pages could be read`);
   const answers = await deps.answers(entry.name);
   const viewerKey = viewer ? authorKeyOf(viewer) : null;
   const redacted = new Set(answers.filter((v) => v.redactedAt !== null).map((v) => v.answerId));
-  const viewerHas = (relPath: string, id: string) =>
-    viewerKey !== null && answers.some((v) => v.relPath === relPath && v.questionId === id && !redacted.has(v.answerId) && authorKeyOf(v.author) === viewerKey);
+  // `listWikiAnswerHistory` is oldest first: the last one is the live version.
+  const viewerAnswer = (relPath: string, id: string) =>
+    answers.findLast((v) => viewerKey !== null && v.relPath === relPath && v.questionId === id && !redacted.has(v.answerId) && authorKeyOf(v.author) === viewerKey) ?? null;
   const ctx = {
     git: deps.git,
     // `repos: []` below: nothing asks for a code repo.
@@ -145,6 +168,7 @@ export async function readDecisionInbox(entry: WikiRegistryEntry, deps: Decision
     owner: answerConfig.owner,
     groups: answerConfig.groups,
   };
+  const rowsByPage = new Map(open.pages.map((p) => [p.relPath, packageRowsOf(texts.get(p.relPath) ?? "")]));
   const cards: InboxCard[] = [];
   for (const ref of open.cards) {
     const read = open.pages.find((p) => p.relPath === ref.relPath)!;
@@ -153,6 +177,8 @@ export async function readDecisionInbox(entry: WikiRegistryEntry, deps: Decision
     const hint = read.hints.find((h) => h.id === ref.id) ?? null;
     // An open card is never a duplicated id, so the first block is the one the route hashes.
     const question = read.page.questions.find((x) => x.id === ref.id)!;
+    const mine = viewerAnswer(ref.relPath, ref.id);
+    const packageRows = rowsByPage.get(ref.relPath)?.get(ref.id);
     cards.push({
       relPath: ref.relPath,
       id: ref.id,
@@ -161,12 +187,14 @@ export async function readDecisionInbox(entry: WikiRegistryEntry, deps: Decision
       ...renderInboxBody(question.drawBody, card.choices),
       choices: card.choices,
       recommendation: card.recommendation,
+      ...(packageRows ? { packageRows } : {}),
       targets: card.targets,
       added: typeof card.addedCommit === "object" ? card.addedCommit.date : null,
       laneSince: card.waitingLanes.find((l) => l.since)?.since ?? null,
       answers: card.answers,
       hint: hint ? { decision: hint.decision, decisionText: itemText(hint.decision), namedBy: hint.namedBy, word: hint.word, ownItem: itemText(ref.id) } : null,
-      viewerAnswered: viewerHas(ref.relPath, ref.id),
+      viewerAnswered: mine !== null,
+      ...(mine ? { viewerAnswer: { choice: mine.choice, body: mine.body } } : {}),
       lane: inboxLane({ wiki: entry.name, answers: card.answers, hinted: hint !== null, ownerAsked: card.ownerAsked }),
       questionHash: sha256(question.hashInput),
     });
@@ -340,7 +368,6 @@ function registerDecisionCloseRoute(app: Hono, config: Config, depsFor: () => De
     if (refusal) return c.json({ error: refusal, refused: true }, 409);
     if (result.outcome !== "written") return c.json({ error: result.outcome === "error" ? result.reason : "nothing was written" }, 500);
     const committed = result.commit?.committed ?? false;
-    const commitReason = result.commit?.reason ?? "error";
     // Rebuilt after the commit tail, as Apply does: the write's own refresh read an uncommitted page.
     await getWikiIndex({ root: entry.root, refresh: true }).catch(() => null);
     return c.json({
@@ -349,7 +376,7 @@ function registerDecisionCloseRoute(app: Hono, config: Config, depsFor: () => De
       decision,
       committed,
       // `uncommitted` (Done's shape): the commit failed, so the page carries edits no commit holds.
-      ...(committed ? {} : { commitReason, uncommitted: commitReason === "error" || commitReason === "not-default-branch" }),
+      ...commitFailureFields(result.commit ?? { committed: false }),
     });
   }
 }

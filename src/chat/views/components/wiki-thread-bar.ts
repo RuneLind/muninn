@@ -297,12 +297,15 @@ export function wikiThreadBarScript(): string {
   // «⌘ Continue in Claude Code» under the newest answer (D4), naming its turn.
   function placeWikiContinue() {
     var old = chatMessages.querySelector('.chat-wiki-continue');
+    // Under the same answer it stays, with a prompt it may be showing.
+    if (old && wikiContinueAnswer && old.dataset.answer === wikiContinueAnswer.messageId && wikiReadOnly[activeThreadId] !== true) return;
     if (old) old.remove();
     if (!wikiContinueAnswer || !isWikiThread(activeThreadId) || wikiReadOnly[activeThreadId] === true) return;
     var last = chatMessages.querySelector('.msg-bot[data-client-id="' + escapeAttr(wikiContinueAnswer.messageId) + '"]');
     if (!last) return;
     var box = document.createElement('div');
     box.className = 'chat-wiki-continue';
+    box.dataset.answer = wikiContinueAnswer.messageId;
     box.innerHTML = '<button type="button" class="chat-wiki-btn" data-chat-continue>\\u2318 Continue in Claude Code</button>'
       + '<span class="chat-wiki-cont-status" data-chat-continue-status></span>';
     var turnId = wikiContinueAnswer.turnId;

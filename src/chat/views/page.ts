@@ -20,6 +20,8 @@ import { threadManagerScript } from "./components/thread-manager.ts";
 import { wikiThreadBarScript } from "./components/wiki-thread-bar.ts";
 import { knowledgeLinksScript } from "./components/knowledge-links.ts";
 import { authedFetchScript, EXPIRED_BANNER_ID } from "./components/authed-fetch.ts";
+import { threadReadMergeScript } from "./components/thread-read-merge.ts";
+import { resolveServingProfile } from "../../config.ts";
 import type { AuthRole } from "../../auth/role.ts";
 import type { IdentityProvider } from "../../auth/introspect.ts";
 import { wsRetryScript, WS_STALLED_NOTICE_ID, WS_STALLED_NOTICE_TEXT } from "./components/ws-retry.ts";
@@ -161,7 +163,7 @@ export async function renderChatPage(opts?: { role?: AuthRole | null; authProvid
           path whose job is to degrade gracefully. */ ""}
     ${authedFetchScript(opts?.authProvider ?? null)}
     ${helpersScript}
-    ${agentStatusScript()}
+    ${agentStatusScript(resolveServingProfile() === "nais" ? "no" : "en")}
     ${requestProgressScript()}
     ${webFormatScript}
     ${inspectorScript}
@@ -384,18 +386,24 @@ const CHAT_SCRIPT = `
   var bots = [];
   // Suppress waterfall until we know the selected bot's config
   window._suppressWaterfall = true;
-  var activeToolContainer = null;  // Current tool-activity container for live tool events
-  var activeToolCount = 0;         // Tool count in the active container
   var connectors = [];  // Available connectors from DB
   var ws = null;
+  // The conversation copies the open socket gave: only those are sure to be the server's newest.
+  var socketCopies = new Set();
   var deepLinkHandled = false;
   var inspectorContextKey = null;
   var lastResponseMeta = {};    // Per-conversationId last response_meta
-  var liveSnapshot = {};        // Per-conversationId in-flight token + tool aggregation (cleared on user msg + response_meta)
+  var liveSnapshot = {};        // Per turn: in-flight token + tool aggregation (cleared on its response_meta)
 
-  function renderLiveSnapshot(convId) {
-    if (convId !== activeConvId) return;
-    var snap = liveSnapshot[convId];
+  // The turn heard of last stands last: the card shows that one.
+  function liveSnapshotOf(turn) {
+    var snap = liveSnapshot[turn || ''] || {};
+    delete liveSnapshot[turn || ''];
+    return liveSnapshot[turn || ''] = snap;
+  }
+
+  function renderLiveSnapshot(turn) {
+    var snap = liveSnapshot[turn || ''];
     if (!snap) return;
     var meta = {
       inputTokens: snap.inputTokens,
@@ -409,6 +417,9 @@ const CHAT_SCRIPT = `
       meta.toolCalls = snap.tools;
     }
     renderLastResponseCard(meta);
+    // Until the panel is drawn again, no stored numbers over it (loadContextUsage).
+    var card = document.getElementById('insLastResponse');
+    if (card) card.dataset.live = '1';
   }
   var selectedBot = '';         // From bot pills (localStorage-synced)
   var selectedUserId = null;    // Resolved from config for selected bot
@@ -690,19 +701,26 @@ const CHAT_SCRIPT = `
     activeConvId = null;
     var forBot = selectedBot;
     var forUser = selectedUserId;
+    var createdId = await createWebConversation(forBot, forUser, selectedUsername || 'user');
+    // Not by threadPickGen: the WebSocket snapshot resolves too, while the reader picks threads.
+    if (createdId && selectedBot === forBot && selectedUserId === forUser) activeConvId = createdId;
+  }
+
+  /** The new conversation's id, or null when the server did not make one. The
+   *  answer can be older than what the socket has told since: it is kept only
+   *  where the page has none, or still has the outdated copy it is to replace. */
+  async function createWebConversation(botName, userId, username, outdated) {
     try {
       var res = await authedFetch('/chat/conversations', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ type: 'web', botName: selectedBot, userId: selectedUserId, username: selectedUsername || 'user' }),
+        body: JSON.stringify({ type: 'web', botName: botName, userId: userId, username: username }),
       });
       var data = await res.json();
-      if (data.conversation) {
-        conversations[data.conversation.id] = data.conversation;
-        // Not by threadPickGen: the WebSocket snapshot resolves too, while the reader picks threads.
-        if (selectedBot === forBot && selectedUserId === forUser) activeConvId = data.conversation.id;
-      }
-    } catch {}
+      if (!data.conversation) return null;
+      if (conversations[data.conversation.id] === outdated) conversations[data.conversation.id] = data.conversation;
+      return data.conversation.id;
+    } catch { return null; }
   }
 
   document.getElementById('botSelector').addEventListener('click', function(e) {
@@ -742,9 +760,6 @@ const CHAT_SCRIPT = `
     setChatStatusText('');
     setLinkNotice('');
     clearInputRefusal();
-    // Reset streaming state so stale text doesn't leak into next thread
-    streamingRawText = '';
-    streamingRafPending = false;
     // The message list is gone, so every draft card went with it. A bot or user
     // switch comes through HERE and not through loadThreadMessages, and without
     // this the records outlived their DOM and their timers kept polling.
@@ -757,6 +772,9 @@ const CHAT_SCRIPT = `
   // Emitted from that module's own functions, not hand-ported: the page used to
   // index the backoff array itself while the tested helper sat unused.
   ${wsRetryScript()}
+
+  // ── A thread read merged with its live messages ──
+  ${threadReadMergeScript()}
 
   /**
    * What does the server say about the session behind a socket that NEVER
@@ -851,6 +869,7 @@ const CHAT_SCRIPT = `
       catch (err) { console.warn('Failed to parse WS message:', err); }
     };
     ws.onclose = function(e) {
+      socketCopies.clear();
       // 4401 = the server closed this socket because the credential behind it
       // expired (WS_CLOSE_EXPIRED, src/chat/ws.ts). The upgrade authenticates
       // ONCE, so reconnecting can only 401 — and the ordinary 2 s retry would
@@ -887,9 +906,13 @@ const CHAT_SCRIPT = `
 
   async function handleWsEvent(event) {
     if (event.type === 'snapshot') {
+      // What happened between a thread read and this moment reached the page in
+      // neither: after a gap, and also when the first socket opens late.
+      var readBefore = threadReadGen > 0;
       for (var i = 0; i < event.conversations.length; i++) {
         var conv = event.conversations[i];
         conversations[conv.id] = conv;
+        socketCopies.add(conv);
       }
       // After snapshot, resolve conversation if bot is selected
       if (selectedBot) await resolveConversation();
@@ -897,11 +920,13 @@ const CHAT_SCRIPT = `
         deepLinkHandled = true;
         await handleDeepLink();
       }
+      if (readBefore) catchUpThread();
       return;
     }
 
     if (event.type === 'conversation_created') {
       conversations[event.conversation.id] = event.conversation;
+      socketCopies.add(event.conversation);
       // If this matches our current user+bot, set as active
       if (event.conversation.userId === selectedUserId && event.conversation.botName === selectedBot) {
         activeConvId = event.conversation.id;
@@ -912,26 +937,20 @@ const CHAT_SCRIPT = `
     if (event.type === 'message') {
       var conv = conversations[event.conversationId];
       if (conv) {
-        conv.messages.push(event.message);
+        noteLiveMessage(conv, event.message);
+        // A thread read can have drawn it already.
+        var fromRead = messageNode(event.message.id);
+        if (fromRead && fromRead.dataset.live) fromRead = null;  // the next part of one stored message
         // A wiki thread's own turn starts with its user message and ends with its answer (wiki-thread-bar.ts).
         noteWikiLiveMessage(event.message.threadId || null, event.message.sender);
-        // Reset the in-flight live snapshot so tools/tokens from a prior
-        // response don't bleed into the next turn.
-        if (event.message.sender === 'user') {
-          delete liveSnapshot[event.conversationId];
-        }
         if (event.conversationId === activeConvId) {
           // Only append if the message belongs to the active thread
           var msgThread = event.message.threadId || null;
           if (!activeThreadId || msgThread === activeThreadId) {
             if (event.message.sender === 'bot') {
-              collapseToolActivity();
-              removeIntermediates();
-              removeStreamingBubble();
-              setChatStatusText('');
-              conv.status = '';
+              endTurnView(event.message.turnId || '');
             }
-            appendMessage(event.message, conv.type, true);
+            if (!fromRead) appendMessage(event.message, conv.type, true);
             // A wiki answer: Continue's turn and any chip come from the read.
             if (event.message.sender === 'bot' && isWikiThread(activeThreadId)) refreshWikiTurns(activeThreadId);
           }
@@ -946,7 +965,7 @@ const CHAT_SCRIPT = `
             if (threads[mi].name === 'main') { countTarget = threads[mi].id; break; }
           }
         }
-        if (countTarget) {
+        if (countTarget && !(fromRead && fromRead.dataset.counted)) {
           for (var ti = 0; ti < threads.length; ti++) {
             if (threads[ti].id === countTarget) {
               threads[ti].messageCount = (threads[ti].messageCount || 0) + 1;
@@ -970,7 +989,7 @@ const CHAT_SCRIPT = `
       if (activeThreadId && deltaThread !== activeThreadId) return;
       // Dismiss waterfall when text is streaming — it slides back on next tool call
       dismissRequestProgress();
-      appendStreamingDelta(event.delta);
+      appendStreamingDelta(event.delta, event.turnId);
       return;
     }
 
@@ -978,13 +997,7 @@ const CHAT_SCRIPT = `
       if (event.conversationId !== activeConvId) return;
       var clearThread = event.threadId || null;
       if (activeThreadId && clearThread !== activeThreadId) return;
-      // If there's actual streamed text being promoted to an intermediate message,
-      // collapse the tool container so the next tool batch creates a new container
-      // below the promoted text (preserving chronological order).
-      if (streamingRawText.trim() && activeToolContainer) {
-        collapseToolActivity();
-      }
-      promoteStreamingBubble();
+      promoteStreamingBubble(event.turnId);
       return;
     }
 
@@ -992,7 +1005,7 @@ const CHAT_SCRIPT = `
       if (event.conversationId !== activeConvId) return;
       var intentThread = event.threadId || null;
       if (activeThreadId && intentThread !== activeThreadId) return;
-      showIntentBubble(event.text);
+      showIntentBubble(event.text, event.turnId);
       return;
     }
 
@@ -1000,16 +1013,15 @@ const CHAT_SCRIPT = `
       if (event.conversationId !== activeConvId) return;
       var tsThread = event.threadId || null;
       if (activeThreadId && tsThread !== activeThreadId) return;
-      appendToolStatus(event.text);
+      appendToolStatus(event.text, event.turnId);
       // Append a structured tool call entry so the inspector aggregates live.
       // displayName is sent by the server (falls back to event.name or text).
       var displayName = event.displayName || event.name || event.text || 'tool';
       var name = event.name || displayName;
-      liveSnapshot[event.conversationId] = liveSnapshot[event.conversationId] || {};
-      var snap = liveSnapshot[event.conversationId];
+      var snap = liveSnapshotOf(event.turnId);
       snap.tools = snap.tools || [];
       snap.tools.push({ name: name, displayName: displayName, durationMs: 0 });
-      renderLiveSnapshot(event.conversationId);
+      renderLiveSnapshot(event.turnId);
       return;
     }
 
@@ -1020,8 +1032,9 @@ const CHAT_SCRIPT = `
       // Match the most recent unfilled entry with this displayName and stamp
       // its tokensEstimate. Tool calls are sequential per turn so the latest
       // entry without a tokensEstimate is the right target.
-      var snapEnd = liveSnapshot[event.conversationId];
-      if (snapEnd && snapEnd.tools) {
+      if (!liveSnapshot[event.turnId || '']) return;  // its start was missed
+      var snapEnd = liveSnapshotOf(event.turnId);
+      if (snapEnd.tools) {
         for (var ti = snapEnd.tools.length - 1; ti >= 0; ti--) {
           var entry = snapEnd.tools[ti];
           if (entry.displayName === event.displayName && entry.tokensEstimate == null) {
@@ -1029,7 +1042,7 @@ const CHAT_SCRIPT = `
             break;
           }
         }
-        renderLiveSnapshot(event.conversationId);
+        renderLiveSnapshot(event.turnId);
       }
       return;
     }
@@ -1040,11 +1053,11 @@ const CHAT_SCRIPT = `
       if (activeThreadId && upThread !== activeThreadId) return;
       // Merge per-turn token usage into the live snapshot — tool count
       // is tracked separately as tool_status events fire.
-      liveSnapshot[event.conversationId] = liveSnapshot[event.conversationId] || {};
-      liveSnapshot[event.conversationId].inputTokens = event.inputTokens;
-      liveSnapshot[event.conversationId].outputTokens = event.outputTokens;
-      liveSnapshot[event.conversationId].model = event.model;
-      renderLiveSnapshot(event.conversationId);
+      var snapUsage = liveSnapshotOf(event.turnId);
+      snapUsage.inputTokens = event.inputTokens;
+      snapUsage.outputTokens = event.outputTokens;
+      snapUsage.model = event.model;
+      renderLiveSnapshot(event.turnId);
       return;
     }
 
@@ -1053,7 +1066,7 @@ const CHAT_SCRIPT = `
       var rmThread = event.threadId || null;
       if (activeThreadId && rmThread !== activeThreadId) return;
       // Final meta wins — drop the live snapshot so the next turn starts fresh
-      delete liveSnapshot[event.conversationId];
+      delete liveSnapshot[event.turnId || ''];
       showResponseMeta(event);
       return;
     }
@@ -1097,20 +1110,53 @@ const CHAT_SCRIPT = `
     if (event.type === 'status') {
       var conv = conversations[event.conversationId];
       if (conv) {
-        conv.status = event.status;
-        if (event.conversationId === activeConvId) {
-          setChatStatusText(event.status || '');
-          if (!event.status) {
-            collapseToolActivity();
-            removeIntermediates();
-            removeStreamingBubble();
-            dismissRequestProgress();
-          }
-          updateTypingIndicator(event.status);
+        var statusThread = event.threadId || null;
+        var question = event.questionUnstored && conv.messages.find(function(m) { return m.id === event.turnId; });
+        if (question) question.unstored = true;
+        setTurnStatus(conv, statusThread, event.turnId, event.status);
+        if (event.conversationId === activeConvId && (!activeThreadId || statusThread === activeThreadId)) {
+          if (!event.status) endTurnView(event.turnId || '');
+          var left = threadStatusOf(activeConvId, statusThread);
+          if (!left) dismissRequestProgress();
+          showThreadStatus(left);
         }
       }
       return;
     }
+  }
+
+  // A conversation's running turns, as the server's snapshot holds them
+  // (ChatConversation.threadStatus): thread id ('' for none) → turn → status.
+  function setTurnStatus(conv, threadId, turn, status) {
+    conv.threadStatus = conv.threadStatus || {};
+    var turns = conv.threadStatus[threadId || ''] = conv.threadStatus[threadId || ''] || {};
+    delete turns[turn || ''];
+    if (status) turns[turn || ''] = status;
+  }
+
+  function runningTurns(convId, threadId) {
+    var conv = conversations[convId];
+    return (conv && conv.threadStatus && conv.threadStatus[threadId || '']) || {};
+  }
+
+  // The newest status of the thread's turns.
+  function threadStatusOf(convId, threadId) {
+    return Object.values(runningTurns(convId, threadId)).pop() || '';
+  }
+
+  // The open thread's status line, dots and inspector row; with no status no turn runs.
+  function showThreadStatus(status, noDots) {
+    setChatStatusText(status);
+    if (!status) endTurnView();
+    updateTypingIndicator(noDots ? '' : status);
+    showInspectorStatus(status);
+  }
+
+  // The same after a read: dots while some running turn has no text of its own on screen.
+  function showReadStatus(threadId) {
+    var writing = turnBlocks('.msg-streaming').map(function(el) { return el.dataset.turn; });
+    var dots = Object.keys(runningTurns(activeConvId, threadId)).some(function(turn) { return !writing.includes(turn); });
+    showThreadStatus(threadStatusOf(activeConvId, threadId), !dots);
   }
 
   // Deep-link: /chat?bot=jarvis&thread=<id>&user=<userId>
@@ -1205,21 +1251,23 @@ const CHAT_SCRIPT = `
     if (getSkipExtractions()) {
       payload.skipExtractions = true;
     }
-    var sendRes = null;
-    try {
-      sendRes = await authedFetch('/chat/conversations/' + send.convId + '/messages', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-    } catch {}
-    var errBody = null;
-    if (sendRes && !sendRes.ok) { try { errBody = await sendRes.json(); } catch {} }
+    var sendRes = await postTo(send.convId, payload);
+    var errBody = await refusalOf(sendRes);
+    // The server restarted before this conversation had a stored message, so it
+    // no longer knows it: nothing was stored. Made again, and sent once more.
+    if (sendRes && sendRes.status === 404 && errBody && errBody.error === 'Conversation not found') {
+      send.forgotten = true;
+      var remade = await remakeConversation(send.convId);
+      if (remade) {
+        sendRes = await postTo(remade, payload);
+        errBody = await refusalOf(sendRes);
+      } else errBody = { error: 'the server restarted, and the conversation could not be opened again' };
+    }
     // The scanner stopped the text (input-scan.ts), in any kind of thread:
     // nothing was stored, and the box is the only place the text still is.
     if (isInputRefusal(errBody)) {
       send.error = errBody.error;
-      if (send.pending) returnUnsent(send);
+      if (send.pending || send.forgotten) returnUnsent(send);
       else returnToBox(send);
       return;
     }
@@ -1228,12 +1276,13 @@ const CHAT_SCRIPT = `
     // text comes back to the box and the refusal shows in the thread, or at the
     // box when the thread is not the one on screen. The server also publishes it
     // as a transient_error event, which lands in the thread's slot. A pending
-    // message comes back too: it exists nowhere else.
-    if ((send.wiki || send.pending) && (!sendRes || !sendRes.ok)) {
+    // message comes back too: it exists nowhere else. So does one to a
+    // conversation the server had forgotten.
+    if ((send.wiki || send.pending || send.forgotten) && (!sendRes || !sendRes.ok)) {
       var refusal = 'The message was not sent.';
       var refusalReason = null;
       if (sendRes) {
-        if (errBody && typeof errBody.error === 'string') refusal = errBody.error;
+        if (errBody && typeof errBody.error === 'string') refusal = send.forgotten ? 'The message was not sent: ' + errBody.error + '.' : errBody.error;
         if (errBody && typeof errBody.reason === 'string') refusalReason = errBody.reason;
       } else {
         refusal = 'The message was not sent: the server did not answer.';
@@ -1243,13 +1292,35 @@ const CHAT_SCRIPT = `
         send.error = why ? 'The message was not sent: ' + why + '.' : refusal;
         send.errorLang = 'en';
       }
-      if (send.pending) returnUnsent(send);
+      if (send.pending || send.forgotten) returnUnsent(send);
       else returnToBox(send);
       // Closed elsewhere (409 \`closed\`): the view turns read-only with the D14
       // note in the bar and the box, in place of the reader pane's wording.
       if (refusalReason === 'closed') { wikiThreadClosedHere(send.threadId, null); return; }
       if (activeThreadId === send.threadId) showChatTransientError(refusal);
     }
+  }
+
+  async function postTo(convId, payload) {
+    try {
+      return await authedFetch('/chat/conversations/' + convId + '/messages', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+    } catch { return null; }
+  }
+
+  async function refusalOf(res) {
+    if (!res || res.ok) return null;
+    try { return await res.json(); } catch { return null; }
+  }
+
+  /** The same bot and user's conversation made again, or the one something else
+   *  has made since; its id, which is the same one, or null. */
+  function remakeConversation(convId) {
+    var gone = conversations[convId];
+    return createWebConversation(gone.botName, gone.userId, gone.username, socketCopies.has(gone) ? undefined : gone);
   }
 
   function isInputRefusal(body) {
@@ -1335,6 +1406,7 @@ const CHAT_SCRIPT = `
   // The one notice a refused send (or a turn that failed) leaves in the active
   // thread: a transient_error event, or the send's own refusal. Never stored;
   // the next send or a thread switch clears it.
+  var catchUpErrorShown = false;  // it speaks of a failed catch-up, so the next good one removes it
   function showChatTransientError(message) {
     var el = document.getElementById('chatTransientError');
     if (!el) {
@@ -1342,8 +1414,9 @@ const CHAT_SCRIPT = `
       el.id = 'chatTransientError';
       el.className = 'chat-transient-error';
       el.setAttribute('role', 'alert');
-    }
+    } else delete el.dataset.stale;  // a new notice: the read that is out leaves it
     el.textContent = message;
+    catchUpErrorShown = false;
     chatMessages.appendChild(el);
     scrollToBottom();
   }
@@ -1359,9 +1432,39 @@ const CHAT_SCRIPT = `
   // an older read of the same thread (clicked twice, or A→B→A) landing last
   // draws nothing, fails silently and seeds nothing (class check, round 3).
   var threadReadGen = 0;
+  // The newest read while it is out, else 0. A connection that comes back
+  // meanwhile owes one more read, sent when this one lands: a slow read is
+  // neither thrown away nor stacked on by a connection that keeps dropping.
+  var threadReadOut = 0;
+  var catchUpOwed = false;
+  var catchUpFailures = 0;
+  var threadDrawn = false;  // the open thread's history is on screen
+  var liveSeq = 0;
+  // For mergeThreadRead: the server's order by message id, kept when the message
+  // itself is not. The first number stays. A server that restarted can tell of
+  // older messages than before; theirs are higher, but a new message's higher still.
+  var places = new Map();
+  function notePlaces(messages) {
+    messages.forEach(function(m) {
+      if (!places.has(m.id)) places.set(m.id, places.size + 1);
+    });
+  }
+
+  // A conversation's messages are what a thread read is merged with: the
+  // snapshot's, and each one that has come since, numbered. Kept is only what a
+  // read can lack: while one is out all, else a running turn's question (its row
+  // may not be stored yet) and what is never stored, of those the newest.
+  function noteLiveMessage(conv, msg) {
+    notePlaces(conv.messages.concat(msg));
+    if (!threadReadOut) {
+      conv.messages = conv.messages.filter(function(m) { return m.unstored || m.id in runningTurns(conv.id, m.threadId); }).slice(-200);
+    }
+    msg.seq = ++liveSeq;
+    conv.messages.push(msg);
+  }
+
   async function loadThreadMessages(threadId) {
     if (!activeConvId) return;
-    var readGen = ++threadReadGen;
     activeThreadId = threadId || null;
     // The «Lag Jira-sak» picker belongs to ONE message in the thread being left,
     // and the message list below is about to be replaced wholesale — leaving the
@@ -1374,11 +1477,7 @@ const CHAT_SCRIPT = `
     // The nodes are about to be replaced wholesale, and a timer that outlived
     // the switch would be polling a conversation nobody is reading.
     resetJiraCards();
-    // Reset streaming, research, and tool activity state when switching threads
-    streamingRawText = '';
-    streamingRafPending = false;
-    activeToolContainer = null;
-    activeToolCount = 0;
+    // Reset research state when switching threads
     isResearchThread = false;
     researchIssueKey = null;
     reportExists = false;
@@ -1393,16 +1492,52 @@ const CHAT_SCRIPT = `
     awaitingSpecReview = false;
     specGenerated = false;
     specApproved = false;
+    // What is on screen stays until the read lands; what arrives from here on
+    // belongs to the new thread and stays after it.
+    for (var n = chatMessages.firstElementChild; n; n = n.nextElementSibling) n.dataset.stale = '1';
+    chatMessages.querySelectorAll(TURN_BLOCKS + ', .typing-indicator').forEach(function(el) { el.remove(); });
+    threadDrawn = false;
+    setChatStatusText(threadStatusOf(activeConvId, activeThreadId));
+    await readThread();
+  }
+
+  // Events were lost, so the open thread is read again and what is missing is drawn.
+  function catchUpThread() {
+    catchUpFailures = 0;
+    if (threadReadOut) { catchUpOwed = true; return; }
+    readThread();
+  }
+
+  // An owed or retried read is of the view that owes it: with no thread open,
+  // or no conversation yet, there is none, and the next opened thread reads itself.
+  async function readThread() {
+    if (!activeConvId || !activeThreadId) return;
+    var readGen = ++threadReadGen;
+    var threadId = activeThreadId;
     var readConvId = activeConvId;
-    var readThreadId = threadId || null;
+    threadReadOut = readGen;
+    catchUpOwed = false;
     function readIsCurrent() {
-      return readGen === threadReadGen && readThreadId === activeThreadId && readConvId === activeConvId;
+      return readGen === threadReadGen && threadId === activeThreadId && readConvId === activeConvId;
+    }
+    function send() {
+      // Bounded, or a request the lost connection took with it holds up every later catch-up.
+      return authedFetch('/chat/conversations/' + readConvId + '/messages?thread=' + encodeURIComponent(threadId),
+        { signal: AbortSignal.timeout(60000) });
     }
     try {
-      var url = '/chat/conversations/' + activeConvId + '/messages';
-      if (threadId) url += '?thread=' + encodeURIComponent(threadId);
       var readStamp = wikiLiveStamp(threadId);
-      var res = await authedFetch(url);
+      var sentSeq = liveSeq;
+      // A question whose turn runs now need not be in this read, also if the turn is over when it lands.
+      var running = Object.assign({}, runningTurns(readConvId, threadId));
+      var res = await send();
+      if (res.status === 404 && readIsCurrent()) {
+        var remade = await remakeConversation(readConvId);
+        if (remade && threadId === activeThreadId) {
+          readConvId = remade;
+          res = await send();
+        }
+      }
       var data = await res.json();
       // Not the view's newest read: it draws nothing. A wiki thread it names
       // closed elsewhere is still marked closed (a close is final); the thread
@@ -1410,61 +1545,207 @@ const CHAT_SCRIPT = `
       // the user is never switched back to a thread they left.
       if (!readIsCurrent()) {
         if (res.ok && data && isWikiThread(threadId) && wikiReadSaysClosed(threadId, data.wikiPage)) {
-          if (readConvId === activeConvId && readThreadId === activeThreadId) selectThread(threadId);
+          if (readConvId === activeConvId && threadId === activeThreadId) selectThread(threadId);
           else renderThreadList();
         }
         return;
       }
       // A refusal (404 conversation gone, an auth error) is a failed read, not an empty thread.
       if (!res.ok || !data) throw new Error('thread read ' + res.status);
-      var msgs = data.messages || [];
-
-      var conv = conversations[activeConvId];
-      chatMessages.innerHTML = '';
-
-      // Cross-platform banner for non-web conversations
-      if (conv && conv.type !== 'web') {
-        var banner = document.createElement('div');
-        banner.className = 'cross-platform-banner';
-        banner.textContent = 'Conversation from ' + typePlatformLabel(conv.type) + ' \\u2014 replies sent via web';
-        chatMessages.appendChild(banner);
-      }
-
       // A wiki thread this tab still has live that the read names closed (Start
       // over in another tab or the reader): drawn again, read-only.
       if (isWikiThread(threadId) && wikiReadSaysClosed(threadId, data.wikiPage)) { selectThread(threadId); return; }
-      // A wiki thread's page bar, before the replay: a chip reads the page it names.
-      if (isWikiThread(threadId)) renderWikiBar(threadId, data.wikiPage || null, true, readStamp);
-      var drawNotices = noticeReplay(threadId);
-      for (var i = 0; i < msgs.length; i++) {
-        drawNotices(msgs[i].timestamp);
-        appendMessage(msgs[i], conv ? conv.type : 'web', false);
-      }
-      drawNotices();
-      if (isWikiThread(threadId)) applyWikiTurns(threadId, msgs);
-      if (msgs.length === 0) showWelcome(threadId);
-      // Phase 5: after replaying history, render the research affordance off
-      // dev_run state (not a positional reply counter). Per-message rendering is
-      // skipped during replay (isLive=false) so this single fetch+render decides
-      // the final affordance — the live run card if handoffs exist, else the
-      // phase-appropriate research actions.
-      if (isResearchThread) {
-        fetchDevRun(function() { renderRunAffordance(); });
-      }
-      // Jira draft cards, AFTER the replay: every bubble now carries the
-      // data-message-id attachFeedbackControls stamps, which is what the card
-      // binds to. This is the reload / second-tab / switch-back path — the
-      // listing is the authority, not "this tab clicked".
-      refreshJiraCards();
-      // An empty thread holds at most the welcome text, read from its top.
-      if (msgs.length === 0) chatMessages.scrollTop = 0;
-      else scrollToBottom();
+      drawThreadRead(threadId, data, readStamp, sentSeq, running);
     } catch {
       // A failed read (rejected, a body that is not JSON, a refusal) that is
       // not the view's newest says nothing over what the view now shows.
-      if (!readIsCurrent()) return;
-      chatMessages.innerHTML = '<div class="empty-state">Failed to load messages</div>';
+      if (readIsCurrent()) threadReadFailed(readGen);
+    } finally {
+      if (threadReadOut === readGen) {
+        threadReadOut = 0;
+        if (catchUpOwed) readThread();
+      }
     }
+  }
+
+  // One draw for opening a thread and for catching up on it: the read and the
+  // live messages it does not hold are one list, and a message on screen stays
+  // where it is.
+  function drawThreadRead(threadId, data, readStamp, sentSeq, running) {
+    var opening = !threadDrawn;
+    threadDrawn = true;
+    var rows = data.messages || [];
+    var conv = conversations[activeConvId];
+    var convType = conv ? conv.type : 'web';
+    var wiki = isWikiThread(threadId);
+    var lives = conv ? conv.messages.filter(function(m) { return m.threadId === threadId; }) : [];
+    if (conv) notePlaces(conv.messages);
+    var msgs = mergeThreadRead(rows, lives, sentSeq, running, places);
+    lives.forEach(function(l) {
+      // A row does not say which turn it answers.
+      var row = rows.find(function(r) { return r.id === l.id; });
+      if (row) row.turnId = l.turnId;
+    });
+    var missed = [], turns = {};
+
+    function draw() {
+      dropStale();
+      if (catchUpErrorShown) clearChatTransientError();
+      // A wiki thread's page bar, before the replay: a chip reads the page it names.
+      if (wiki && opening) renderWikiBar(threadId, data.wikiPage || null, true, readStamp);
+      else if (wiki) seedWikiTurnState(threadId, data.wikiPage, readStamp);
+      turns = endFinishedTurns(threadId, msgs);
+      missed = drawMissing(msgs, convType);
+      arrangeThread(msgs, !opening && rows.length >= THREAD_READ_LIMIT && missed.includes(rows[0]));
+      drawNotices(false);
+      if (!opening) missed.forEach(function(m) {
+        messageNode(m.id).dataset.counted = '1';  // by followCatchUp, so its live event does not
+        if (m.sender === 'bot' && isResearchThread) showAfterResearchReply(m);
+      });
+      // A live bubble whose response_meta was lost gets its model and controls from its row.
+      rows.forEach(function(r) {
+        var node = r.sender === 'bot' ? messageNode(r.id) : null;
+        if (!node) return;
+        stampModel(node, r.model);
+        if (convType === 'web') attachFeedbackControls(node, r.id);
+      });
+      // Cross-platform banner for non-web conversations
+      if (convType !== 'web' && !chatMessages.querySelector('.cross-platform-banner')) {
+        var banner = document.createElement('div');
+        banner.className = 'cross-platform-banner';
+        banner.textContent = 'Conversation from ' + typePlatformLabel(convType) + ' \\u2014 replies sent via web';
+        chatMessages.insertBefore(banner, chatMessages.firstChild);
+      }
+      // A wiki turn sets no status: the read says whether one still runs.
+      if (!wiki) showReadStatus(threadId);
+      else {
+        applyWikiTurns(threadId, rows);
+        // A live message since the read was sent: its turn is not in these rows.
+        if (readStamp !== wikiLiveStamp(threadId)) refreshWikiTurns(threadId);
+      }
+    }
+
+    if (!opening) {
+      keepPlace(draw);
+      followCatchUp(threadId, missed.length, turns);
+      return;
+    }
+    draw();
+    if (msgs.length === 0) showWelcome(threadId);
+    // Phase 5: after replaying history, render the research affordance off
+    // dev_run state (not a positional reply counter). Per-message rendering is
+    // skipped during replay (isLive=false) so this single fetch+render decides
+    // the final affordance — the live run card if handoffs exist, else the
+    // phase-appropriate research actions.
+    if (isResearchThread) {
+      fetchDevRun(function() { renderRunAffordance(); });
+    }
+    // Jira draft cards, AFTER the replay: every bubble now carries the
+    // data-message-id attachFeedbackControls stamps, which is what the card
+    // binds to. This is the reload / second-tab / switch-back path — the
+    // listing is the authority, not "this tab clicked".
+    refreshJiraCards();
+    // An empty thread holds at most the welcome text, read from its top.
+    if (msgs.length === 0) chatMessages.scrollTop = 0;
+    else scrollToBottom();
+  }
+
+  // A turn that is no longer running leaves the screen, whatever was missed of it.
+  // Returns the running ones.
+  function endFinishedTurns(threadId, msgs) {
+    var running = runningTurns(activeConvId, threadId);
+    if (isWikiThread(threadId)) {
+      // No status there: one turn at a time, on the newest question.
+      var asked = msgs.filter(function(m) { return m.sender === 'user'; }).pop();
+      running = {};
+      if (wikiTurnLive[threadId] && asked) running[asked.id] = true;
+    }
+    turnBlocks(TURN_BLOCKS).forEach(function(el) { if (!((el.dataset.turn || '') in running)) endTurnView(el.dataset.turn || ''); });
+    return running;
+  }
+
+  // The sidebar's count and the inspector, after a gap: a running turn's tools and
+  // tokens, else the last response. That one can be of a turn whose end was missed,
+  // or of another thread (one is kept per conversation): then start afresh.
+  function followCatchUp(threadId, missed, running) {
+    var t = findThread(threadId);
+    if (t && missed) { t.messageCount = (t.messageCount || 0) + missed; renderThreadList(); }
+    var last = lastResponseMeta[activeConvId];
+    if (last && (missed || last.threadId !== threadId)) delete lastResponseMeta[activeConvId];
+    updateInspector();
+    renderLiveSnapshot(Object.keys(liveSnapshot).filter(function(turn) { return turn in running; }).pop());
+  }
+
+  // Draws the messages that are not on screen, below the others, and returns them.
+  function drawMissing(msgs, convType) {
+    return msgs.filter(function(m) {
+      if (messageNode(m.id)) return false;
+      appendMessage(m, convType, false);
+      return true;
+    });
+  }
+
+  // Puts the thread in the order of the list. A message and what stands with it
+  // move as one: what a turn shows goes with the turn's question, all else
+  // (buttons, a card, a message the list lacks) with what is above it. A node
+  // that stands right is not touched.
+  function arrangeThread(msgs, readStartsLater) {
+    var units = {}, top = [], unit = top;
+    msgs.forEach(function(m) { units[m.id] = { own: [], under: [] }; });
+    Array.from(chatMessages.children).forEach(function(el) {
+      var own = units[el.dataset.msgId], asked = units[el.dataset.turn];
+      if (own) { own.own.push(el); unit = own.under; }
+      else (asked ? asked.under : unit).push(el);
+    });
+    if (readStartsLater) {
+      var gap = document.createElement('div');
+      gap.className = 'cross-platform-banner';
+      gap.textContent = 'Messages may be missing here: many came while the connection was down.';
+      top.push(gap);
+    }
+    var focused = document.activeElement, sel = document.getSelection();
+    var marked = sel && [sel.anchorNode, sel.anchorOffset, sel.focusNode, sel.focusOffset];
+    var at = chatMessages.firstElementChild;
+    msgs.reduce(function(all, m) { return all.concat(units[m.id].own, units[m.id].under); }, top).forEach(function(el) {
+      if (el === at) at = at.nextElementSibling;
+      else chatMessages.insertBefore(el, at);
+    });
+    if (document.activeElement !== focused) focused.focus({ preventScroll: true });
+    if (marked && marked[0] && sel.anchorNode !== marked[0]) sel.setBaseAndExtent.apply(sel, marked);
+  }
+
+  function messageNode(id) {
+    if (!id) return null;
+    for (var n = chatMessages.lastElementChild; n; n = n.previousElementSibling) {
+      if (n.dataset.msgId === id && !n.dataset.stale) return n;
+    }
+    return null;
+  }
+
+  function dropStale() {
+    chatMessages.querySelectorAll('[data-stale]').forEach(function(el) { el.remove(); });
+  }
+
+  function threadReadFailed(readGen) {
+    if (!threadDrawn) {
+      dropStale();
+      var note = document.createElement('div');
+      note.className = 'empty-state';
+      note.dataset.stale = '1';  // the next read replaces it
+      note.textContent = 'Failed to load messages';
+      chatMessages.insertBefore(note, chatMessages.firstChild);
+      return;
+    }
+    // A catch-up: the thread stays as it is, with the server's status.
+    if (!isWikiThread(activeThreadId)) keepPlace(function() { showReadStatus(activeThreadId); });
+    if (++catchUpFailures < 4) {
+      setTimeout(function() { if (readGen === threadReadGen) readThread(); }, 2000 * catchUpFailures);
+      return;
+    }
+    keepPlace(function() {
+      showChatTransientError('What came while the connection was down could not be read. Select the thread again to see it.');
+      catchUpErrorShown = true;
+    });
   }
 
   // The bot's welcome.md (src/bots/CLAUDE.md), in a chat thread with no message
@@ -1475,7 +1756,7 @@ const CHAT_SCRIPT = `
     if (!bot || !bot.welcome || !thread || thread.kind === 'wiki' || thread.name.indexOf('peer:') === 0) return;
     var el = document.createElement('div');
     el.className = 'chat-welcome web-content';
-    el.innerHTML = sanitizeHtml(formatWebHtml(bot.welcome), true);
+    el.innerHTML = sanitizeHtml(formatWebHtml(bot.welcome, { tightHeadings: true }), true);
     enhanceCodeTabs(el); enhanceCodeBlocks(el);
     chatMessages.appendChild(el);
   }
@@ -1577,6 +1858,7 @@ const CHAT_SCRIPT = `
         checkReportExists(selectedBot, parsed.issueKey);
         checkSpecStatus(selectedBot, parsed.issueKey);
       }
+      rdiv.dataset.msgId = msg.id || '';
       chatMessages.appendChild(rdiv);
       scrollToBottom();
       return;
@@ -1595,6 +1877,7 @@ const CHAT_SCRIPT = `
         '</div>' +
         '<div class="research-card-body web-content">' + sanitizeHtml(formatWebHtml(pBody), true) + '</div>';
       enhanceCodeTabs(pdiv); enhanceCodeBlocks(pdiv);
+      pdiv.dataset.msgId = msg.id || '';
       chatMessages.appendChild(pdiv);
       scrollToBottom();
       return;
@@ -1609,11 +1892,8 @@ const CHAT_SCRIPT = `
 
     if (msg.sender === 'bot') {
       div.className = 'msg msg-bot';
-      // The id the bubble was rendered with, stamped so response_meta can
-      // resolve THIS node instead of "the last .msg-bot". On a live turn that is
-      // the server's throwaway client id (the DB row does not exist yet and
-      // arrives on the meta event); on replay it is the row id itself, which no
-      // meta ever names — harmless, and it keeps one rule for both paths.
+      // The row's id, stamped so response_meta can resolve THIS node instead of
+      // "the last .msg-bot" (a message that was never stored has a random one).
       if (msg.id) div.dataset.clientId = msg.id;
       if (msg.failure) div.dataset.failure = '1';
       body.className = 'msg-body' + platformClass;
@@ -1633,10 +1913,10 @@ const CHAT_SCRIPT = `
     } else if (isPeerMsg) {
       div.className = 'msg msg-peer';
       // Peer (hivemind) text arrives as raw markdown — it's never the
-      // assistant role, so the server-side formatWebHtml pass skips it.
-      // Format it here like bot messages so it renders as rich HTML.
+      // assistant role, so the server's formatAnswerHtml pass skips it.
+      // Format it here as rich HTML; its formulas stay as written.
       body.className = 'msg-body web-content';
-      body.innerHTML = sanitizeHtml(formatWebHtml(msg.text), true);
+      body.innerHTML = sanitizeHtml(formatWebHtml(msg.text, { tightHeadings: true }), true);
       enhanceCodeTabs(body); enhanceCodeBlocks(body);
       augmentIndexLinks(body);
       augmentIssueLinks(body);
@@ -1656,65 +1936,75 @@ const CHAT_SCRIPT = `
     div.appendChild(buildMsgHead({ name: headName, dotColor: dotColor, model: headModel, isPeer: isPeerMsg, timestamp: msg.timestamp }));
     div.appendChild(body);
 
+    div.dataset.msgId = msg.id || '';
+    if (isLive) div.dataset.live = '1';
     chatMessages.appendChild(div);
 
     // Load tool calls from trace for bots with showWaterfall=false
     if (msg.sender === 'bot' && msg.traceId) {
       var bot = bots.find(function(b) { return b.name === selectedBot; });
       if (bot && bot.showWaterfall === false) {
-        loadToolCallsFromTrace(div, msg.traceId);
+        loadToolCallsFromTrace(div, msg.traceId, msg.turnId);
       }
     }
 
     // Replayed web history: attach the 👍/👎 feedback control using the DB message
-    // id (msg.id is the real row id on replay). Live turns get theirs from
-    // showResponseMeta instead, because say() rendered them with a throwaway id.
+    // id. Live turns get theirs from showResponseMeta instead.
     if (msg.sender === 'bot' && isWeb && !isLive && msg.id) {
       attachFeedbackControls(div, msg.id);
     }
 
-    // Show action buttons after a LIVE bot reply in a research thread. (Replayed
-    // history skips this — loadThreadMessages does one fetch+render at the end.)
+    // Replayed history skips this: drawThreadRead does one fetch+render at the end.
+    if (isResearchThread && msg.sender === 'bot' && isLive) showAfterResearchReply(msg);
+
+    scrollToBottom();
+  }
+
+  // The action buttons after a new bot reply in a research thread, live or
+  // caught up on.
+  function showAfterResearchReply(msg) {
     // Two client-transient gates take precedence over run-state rendering:
     //  - a pending Start Building handoff: the reply is the agent recommendation,
     //    so show the role-aware Confirm Handoff row.
     //  - awaiting a domain-spec review: the reply is the spec, show the gate.
     // Otherwise re-fetch the dev_run and render off run state (live run card if
     // handoffs exist, else the phase-appropriate research actions).
-    if (isResearchThread && msg.sender === 'bot' && isLive) {
-      // A failed turn holds no recommendation and no spec, so neither gate opens.
-      if (msg.failure) { pendingHandoffRoles = []; awaitingSpecReview = false; }
-      if (pendingHandoffRoles.length) {
-        var handoffRoles = pendingHandoffRoles;
-        pendingHandoffRoles = [];
-        showHandoffConfirm(handoffRoles);
-      } else if (awaitingSpecReview) {
-        awaitingSpecReview = false;
-        specGenerated = true;
-        showSpecReview();
-      } else {
-        // A fresh bot reply settles any in-flight orchestrate request, so the
-        // verify gate re-shows if the run is still parked at ready_to_verify
-        // (e.g. the delegate didn't land); a successful delegate moves it to
-        // verifying and the gate stays hidden.
-        pendingOrchestrate = false;
-        fetchDevRun(function() { renderRunAffordance(); });
-      }
-    }
-
-    scrollToBottom();
-  }
-
-  // Remove all intermediate messages (called before final message or on status clear)
-  function removeIntermediates() {
-    var intermediates = chatMessages.querySelectorAll('.msg-intermediate');
-    for (var i = 0; i < intermediates.length; i++) {
-      intermediates[i].remove();
+    // A failed turn holds no recommendation and no spec, so neither gate opens.
+    if (msg.failure) { pendingHandoffRoles = []; awaitingSpecReview = false; }
+    if (pendingHandoffRoles.length) {
+      var handoffRoles = pendingHandoffRoles;
+      pendingHandoffRoles = [];
+      showHandoffConfirm(handoffRoles);
+    } else if (awaitingSpecReview) {
+      awaitingSpecReview = false;
+      specGenerated = true;
+      showSpecReview();
+    } else {
+      // A fresh bot reply settles any in-flight orchestrate request, so the
+      // verify gate re-shows if the run is still parked at ready_to_verify
+      // (e.g. the delegate didn't land); a successful delegate moves it to
+      // verifying and the gate stays hidden.
+      pendingOrchestrate = false;
+      fetchDevRun(function() { keepPlace(renderRunAffordance); });
     }
   }
 
   function scrollToBottom() {
     chatMessages.scrollTop = chatMessages.scrollHeight;
+  }
+
+  // Changes the message list under a reader who did not ask for it: one at the
+  // end follows it, one who has scrolled up keeps the line they are on.
+  function keepPlace(change) {
+    var was = chatMessages.scrollTop;
+    var atEnd = chatMessages.scrollHeight - was - chatMessages.clientHeight < 40;
+    var top = chatMessages.getBoundingClientRect().top;
+    var line = Array.from(chatMessages.children).find(function(n) { return n.dataset.msgId && n.getBoundingClientRect().bottom > top; });
+    var lineAt = line && line.getBoundingClientRect().top;
+    change();
+    if (atEnd) scrollToBottom();
+    else if (line) chatMessages.scrollTop += line.getBoundingClientRect().top - lineAt;
+    else chatMessages.scrollTop = was;
   }
 
   // ── Knowledge link functions (from knowledge-links.ts) ──

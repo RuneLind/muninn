@@ -860,6 +860,18 @@ describe("the shared save path", () => {
     expect(job.error).toContain("422");
   });
 
+  test("a blank model answer fails the job; the stored Links section does not make it a summary", async () => {
+    const stored = youtubeDoc().trimEnd() + "\n\n## Links\n\n- 📄 [Invented](https://example.org/paper) · from description\n";
+    const { deps, rec } = makeDeps(stored, { answer: "CATEGORY: ai/general\n\nSUMMARY:\n" });
+    const res = await post(appFor(deps), { source: "youtube", docId: DOC_ID });
+    await settle();
+    expect(rec.prompts).toHaveLength(1);
+    expect(rec.ingests).toHaveLength(0);
+    const job = getJob(String(res.json.job_id))!;
+    expect(job.status).toBe("error");
+    expect(job.error).toContain("empty summary");
+  });
+
   test("an ingest that wrote a sibling FAILS the job (forked) and names the sibling", async () => {
     const sibling = "ai/general/A Talk About Things (2).md";
     const { deps } = makeDeps(youtubeDoc(), {

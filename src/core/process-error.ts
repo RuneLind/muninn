@@ -18,7 +18,7 @@ export interface ProcessErrorParams {
   /** When true, the caller owns the tracer lifecycle — don't call `tracer.error()`. */
   externalTracer: boolean;
   platform: Platform;
-  say: (message: string, opts?: { failure?: boolean }) => Promise<void>;
+  say: (message: string, opts?: { failure?: boolean; messageId?: string }) => Promise<void>;
   userId: string;
   username: string;
   botName: string;
@@ -79,14 +79,16 @@ export async function handleProcessError(params: ProcessErrorParams): Promise<vo
   // either. A stored answer has its own row and may have been sent already.
   const partial = params.answerStored ? "" : extractChannelPosts(params.shownText).cleanText;
   const content = [partial, failureSentence(failure, profile)].filter(Boolean).join("\n\n");
+  let messageId: string | undefined;
   if (!params.answerStored) {
     // Refused when the thread was deleted during the turn (its foreign key), which is right.
-    await saveMessage({ userId, botName, username, role: "assistant", content, platform, threadId, traceId: tracer.traceId, failure: kind }).catch((err) => {
+    messageId = await saveMessage({ userId, botName, username, role: "assistant", content, platform, threadId, traceId: tracer.traceId, failure: kind }).catch((err) => {
       log.warn("Failed to store the failure message: {error}", { ...logProps, error: err instanceof Error ? err.message : String(err) });
+      return undefined;
     });
   }
   try {
-    for (const part of formatForPlatform(content, platform)) await say(part, { failure: true });
+    for (const part of formatForPlatform(content, platform)) await say(part, { failure: true, messageId });
   } catch (err) {
     log.warn("Failed to send the failure message: {error}", { ...logProps, error: err instanceof Error ? err.message : String(err) });
   }

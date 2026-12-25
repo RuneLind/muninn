@@ -1231,18 +1231,20 @@ export async function saveAutoPageHash(id: string, hash: string, addedAt?: numbe
  * `after`. When that page was added with no click and `before` is one of its
  * recorded hashes, `after` is recorded too; a page changed any other way
  * matches none and is left alone. `approved` counts: a page gets a link while its own
- * apply is still committing.
+ * apply is still committing. True when `before` was recorded: the page is as
+ * muninn left it.
  */
-export async function addAutoPageHash(scope: string, relPath: string, before: string, after: string): Promise<void> {
+export async function addAutoPageHash(scope: string, relPath: string, before: string, after: string): Promise<boolean> {
   const sql = getDb();
-  await sql`
+  const rows = await sql`
     UPDATE wiki_proposals
     SET auto_meta = jsonb_set(auto_meta, '{hashes}',
       ((auto_meta->'hashes') - ${after}::text) || to_jsonb(${after}::text))
     WHERE COALESCE(wiki_name, bot_name) = ${scope} AND target_path = ${relPath}
       AND status IN ('approved', 'applied')
       AND auto_meta ? 'addedAt' AND auto_meta->'hashes' ? ${before}
-  `;
+    RETURNING id`;
+  return rows.length > 0;
 }
 
 /** Save an undo's state. False when the row is no longer a page added with no

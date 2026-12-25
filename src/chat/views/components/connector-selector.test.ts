@@ -71,6 +71,7 @@ async function harness(opts: {
     innerHTML: "",
     value: "",
     style: {},
+    dataset: {},
     appendChild: () => {},
   });
   const ctx = {

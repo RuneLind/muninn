@@ -221,9 +221,69 @@ describe("ChatState", () => {
     expect(conv.messages.map((m) => m.threadId)).toEqual(["bb-2", null]);
     expect(events).toEqual(["stream_clear", "transient_error", "stream_clear", "transient_error", "message", "message"]);
     events.length = 0;
-    for (const id of ["AA-1", "bb-2", undefined]) state.publishNotice(conv.id, "Schedule saved.", id);
+    for (const id of ["AA-1", "bb-2", undefined]) state.publishNotice(conv.id, "Schedule saved.", id, "m-1");
     expect(events).toEqual(["notice", "notice"]);
     expect(conv.messages).toHaveLength(2);
+  });
+
+  test("a status is a turn's: the event names thread and turn, the snapshot keeps the running ones, and a deleted thread takes none", () => {
+    const conv = state.createConversation({ type: "web", botName: "b", userId: "u", username: "n" });
+    const events: unknown[] = [];
+    state.subscribe((e) => events.push(e));
+    state.setStatus(conv.id, "Thinking...", "t1", "q1");
+    state.setStatus(conv.id, "Reading", "t2", "q2");
+    state.setStatus(conv.id, "Thinking...");
+    expect(events).toEqual([
+      { type: "status", conversationId: conv.id, status: "Thinking...", threadId: "t1", turnId: "q1" },
+      { type: "status", conversationId: conv.id, status: "Reading", threadId: "t2", turnId: "q2" },
+      { type: "status", conversationId: conv.id, status: "Thinking...", threadId: null },
+    ]);
+    // The first of two turns to end leaves the other's.
+    state.setStatus(conv.id, "Thinking...", "t1", "q3");
+    state.setStatus(conv.id, "Writing", "t1", "q1");
+    const running = () => state.getConversations()[0]!.threadStatus!;
+    expect(Object.entries(running().t1!)).toEqual([["q3", "Thinking..."], ["q1", "Writing"]]);
+    state.setStatus(conv.id, "", "t1", "q1");
+    expect(running().t1).toEqual({ q3: "Thinking..." });
+    state.setStatus(conv.id, "", "t1", "q3");
+    expect(running()).toEqual({ t2: { q2: "Reading" }, "": { "": "Thinking..." } });
+
+    events.length = 0;
+    state.forgetThread("T2");
+    expect(running()).toEqual({ "": { "": "Thinking..." } });
+    // Its turn still runs.
+    state.setStatus(conv.id, "Writing", "t2", "q2");
+    expect(events).toEqual([]);
+    expect(running()).toEqual({ "": { "": "Thinking..." } });
+    // The web client's own case of an id is the key.
+    state.setStatus(conv.id, "Writing", "T3", "q4");
+    state.forgetThread("t3");
+    expect(running()).toEqual({ "": { "": "Thinking..." } });
+  });
+
+  test("the end of a turn whose question was never stored says so", () => {
+    const conv = state.createConversation({ type: "web", botName: "b", userId: "u", username: "n" });
+    const events: unknown[] = [];
+    state.subscribe((e) => events.push(e));
+    state.setStatus(conv.id, "", "t1", "q1", true);
+    expect(events).toEqual([{ type: "status", conversationId: conv.id, status: "", threadId: "t1", turnId: "q1", questionUnstored: true }]);
+  });
+
+  test("an answer to a deleted thread clears its own turn's text only", () => {
+    const conv = state.createConversation({ type: "web", botName: "b", userId: "u", username: "n" });
+    state.forgetThread("t1");
+    const events: unknown[] = [];
+    state.subscribe((e) => events.push(e));
+    state.appendBotMessage(conv.id, "a", "t1", { turnId: "q1" });
+    expect(events[0]).toEqual({ type: "stream_clear", conversationId: conv.id, threadId: "t1", turnId: "q1" });
+  });
+
+  test("a bot bubble carries the stored row's id, and an id of its own when nothing was stored", () => {
+    const conv = state.createConversation({ type: "web", botName: "b", userId: "u", username: "n" });
+    expect(state.appendBotMessage(conv.id, "a", "t1", { messageId: "row-1" })).toBe("row-1");
+    const own = state.appendBotMessage(conv.id, "b", "t1", { failure: true });
+    expect(conv.messages.map((m) => [m.id, m.failure, m.unstored])).toEqual([["row-1", undefined, undefined], [own, true, true]]);
+    expect(own).not.toBe("row-1");
   });
 
   describe("subscribe/publish", () => {

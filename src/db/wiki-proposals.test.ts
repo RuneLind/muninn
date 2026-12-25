@@ -2,6 +2,7 @@ import { test, expect, describe, beforeEach, afterEach } from "bun:test";
 import { chmod, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { openConflict } from "../test/git-conflict.ts";
 import { testTempDir } from "../test/temp-dir.ts";
 import { sendStaleFix } from "../gardener/stale-proposals.ts";
 import { seedLintProposals } from "../gardener/lint-proposals.ts";
@@ -1004,6 +1005,35 @@ describe("the lint self-heal retires a stranded group (F35)", () => {
     expect((await g("log", "-1", "--format=%s")).stdout).toBe("seed");
   });
 
+  test("while git waits for a person, a self-heal over a written page settles, retires and logs nothing; the next pass does", async () => {
+    await openConflict(root, "plans/b.mdx", "merge");
+    await Bun.write(path.join(root, "plans/a.mdx"), DRAFT_A);
+    expect(await heal()).toMatchObject({ staled: 0, settled: 0 });
+    expect(await statuses()).toEqual([["plans/a.mdx", "approved"], ["plans/b.mdx", "draft"]]);
+    expect(await Bun.file(path.join(root, "log.md")).text()).toBe("# Log\n");
+    expect((await g("merge", "--abort")).code).toBe(0);
+    expect(await heal()).toMatchObject({ staled: 1, settled: 1 });
+  });
+
+  test.each(["approved", "draft"])("S7 a paused rebase has not replayed the written page yet, its row is `%s`: a self-heal leaves the group; the next pass settles it", async (status) => {
+    await Bun.write(path.join(root, "aside.md"), "# Aside\n");
+    await g("add", "aside.md");
+    await g("commit", "-qm", "seed");
+    await openConflict(root, "aside.md", "rebase", async () => {
+      await Bun.write(path.join(root, "plans/a.mdx"), DRAFT_A);
+      await g("commit", "-qam", "landed");
+    });
+    if (status === "draft") await revertWikiProposalToDraft((await listWikiProposalsByGroup(W, G)).find((r) => r.status === "approved")!.id);
+    expect(await Bun.file(path.join(root, "plans/a.mdx")).text()).toBe(ORIG_A);
+    const out = await heal();
+    expect(await statuses()).toEqual([["plans/a.mdx", status], ["plans/b.mdx", "draft"]]);
+    expect(out).toMatchObject({ staled: 0, settled: 0 });
+    expect(await Bun.file(path.join(root, "log.md")).text()).toBe("# Log\n");
+    expect((await g("rebase", "--skip")).code).toBe(0);
+    expect(await heal()).toMatchObject({ staled: 1, settled: 1 });
+    expect(await statuses()).toEqual([["plans/a.mdx", "applied"], ["plans/b.mdx", "stale"]]);
+  });
+
   test("the stale write is fenced on the lease token: a token that no longer holds the group retires nothing", async () => {
     expect(await markLintGroupStale(W, G, crypto.randomUUID())).toBe(0);
     const old = await claimWikiProposalGroupLease(W, G, "self-heal", 1);
@@ -1281,9 +1311,9 @@ describe("page hashes of a row added with no click", () => {
   test("linked page: a new hash joins only when the page still matched a recorded one", async () => {
     for (const status of ["approved", "applied"] as const) {
       const id = await seed(status, { addedAt: 5, hashes: ["h1"] }, { topicKey: `auto-${status}`, targetPath: `sources/${status}.mdx` });
-      await addAutoPageHash("jarvis", `sources/${status}.mdx`, "edited by hand", "h3");
+      expect(await addAutoPageHash("jarvis", `sources/${status}.mdx`, "edited by hand", "h3")).toBe(false);
       expect(await hashesOf(id)).toEqual(["h1"]);
-      await addAutoPageHash("jarvis", `sources/${status}.mdx`, "h1", "h2");
+      expect(await addAutoPageHash("jarvis", `sources/${status}.mdx`, "h1", "h2")).toBe(true);
       expect(await hashesOf(id)).toEqual(["h1", "h2"]);
       await addAutoPageHash("jarvis", `sources/${status}.mdx`, "h2", "h1");
       expect(await hashesOf(id)).toEqual(["h2", "h1"]);

@@ -149,6 +149,11 @@ async function settle(): Promise<void> {
   await Bun.sleep(20);
 }
 
+/** Waits for a write that the route does in the background, which a busy machine can hold up past `settle`. */
+async function until(done: () => boolean | Promise<boolean>): Promise<void> {
+  for (const end = Date.now() + 3000; Date.now() < end && !(await done()); ) await Bun.sleep(5);
+}
+
 beforeAll(() => {
   // The fact-check row goes with a deleted document through this listener; it
   // subscribes once per registration, so once per file.
@@ -263,6 +268,7 @@ describe("summary re-run vs Delete", () => {
     releaseModel();
     await settle();
     expect(ingests).toHaveLength(0);
+    await until(async () => (await getSummaryFactcheck(COLLECTION, DOC_ID)) === null);
     expect(await getSummaryFactcheck(COLLECTION, DOC_ID)).toBeNull();
   });
 
@@ -304,6 +310,7 @@ describe("summary re-run vs Delete", () => {
     await holder;
 
     releaseModel();
+    await until(() => ingests.length > 0);
     await settle();
     expect(ingests).toHaveLength(1);
   });
@@ -316,6 +323,7 @@ describe("summary re-run vs Delete", () => {
     expect(docRaw).toBe(RAW);
 
     releaseModel();
+    await until(() => ingests.length > 0);
     await settle();
     expect(ingests).toHaveLength(1);
   });
@@ -327,6 +335,7 @@ describe("summary re-run vs Delete", () => {
     expect(refused.json.code).toBe("bad_kind");
 
     releaseModel();
+    await until(() => ingests.length > 0);
     await settle();
     expect(ingests).toHaveLength(1);
   });
@@ -350,6 +359,7 @@ describe("summary re-run vs Delete", () => {
     expect(summarySaveClaims.isHeld("youtube", DOC_ID)).toBe(false);
 
     releaseModel();
+    await until(() => ingests.length > 0);
     await settle();
     expect(ingests).toHaveLength(1);
   });

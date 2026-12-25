@@ -34,7 +34,7 @@ export type AppendOutcome =
   | { outcome: "forbidden"; reason: string }
   /** Propagated from `writeWikiPage`: another process held the wiki write
    *  lockfile. A retryable conflict the caller maps to 409, like `stale`. */
-  | { outcome: "locked"; reason: string }
+  | { outcome: "locked"; reason: string; git?: true }
   | { outcome: "error"; reason: string };
 
 export interface AppendBlockOptions

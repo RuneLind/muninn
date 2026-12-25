@@ -52,8 +52,9 @@ export function threadKindScript(): string {
   // there, so its answers say the earlier discussion cannot apply it; an open
   // thread's answer stored with an older marker (one that named the retired
   // Discuss tab) shows the current one. Every known marker matches
-  // (STORED_EDIT_MARKERS). With html set, the text is formatWebHtml output
-  // (a web conversation's assistant row); else markdown.
+  // (STORED_EDIT_MARKERS). With html set, the text is formatAnswerHtml output
+  // (a web conversation's assistant row), where a marker's own HTML is
+  // formatWebHtml's; else markdown.
   var WIKI_STORED_EDIT_MARKERS = ${JSON.stringify(STORED_EDIT_MARKERS)};
   var WIKI_EARLIER_EDIT_NOTE = ${JSON.stringify(EARLIER_EDIT_NOTE)};
   function wikiAnswerForThread(threadId, text, html) {
@@ -457,16 +458,17 @@ export function threadManagerScript(): string {
     // Update inspector
     updateInspector();
 
-    if (unsentMessage && unsentMessage.threadId === threadId) returnUnsent(unsentMessage);
+    var unsent = unsentMessages;
+    unsentMessages = [];
+    unsent.forEach(returnUnsent);
   }
 
   // A message its sender consumed but could not deliver goes back to the box of
   // its own thread: now if that thread is shown, else when it is next opened.
-  var unsentMessage = null;
+  var unsentMessages = [];
   function returnUnsent(send) {
-    if (activeThreadId !== send.threadId) { unsentMessage = send; return; }
-    unsentMessage = null;
-    returnToBox(send);
+    if (activeThreadId !== send.threadId) unsentMessages.push(send);
+    else returnToBox(send);
   }
 
   // ── Auto-respond pill (peer threads only) ───────────────────────────────

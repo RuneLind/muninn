@@ -28,8 +28,10 @@ import { headerKey } from "../format/delta-table.ts";
 import { CHAIN_VIEW_MIN, pageDecisionData, prStripHtml, viewSlot } from "../format/decision-views.ts";
 import { componentBlocks, parseBlocks, type Block, type ComponentName, type TableBlock } from "../format/markdown-ast.ts";
 import { findGlanceLedger, findLedgers } from "../format/pr-ledger.ts";
+import { readStory } from "../format/story.ts";
 import { readSystemMapBlock } from "../format/system-map.ts";
 import { visibleText } from "../format/report-top.ts";
+import { readerCellText } from "../web/web-format.ts";
 import { WIKILINK_WITH_LABEL_RE, wikiLinkText } from "./decision-text.ts";
 import { isReservedBasename } from "./frontmatter-lists.ts";
 import { isPictureScopePage } from "./lint-drift.ts";
@@ -151,6 +153,8 @@ interface ScreenPictures {
   charts: { kind: string; x: string }[];
   meter: boolean;
   mermaid: boolean;
+  /** A `<Story>` the reader draws: it counts wherever a mermaid fence does. */
+  story: boolean;
   diagram: boolean;
   ruleTree: boolean;
   deltaTable: boolean;
@@ -159,7 +163,7 @@ interface ScreenPictures {
 }
 
 function screenPictures(window: Block[], files: LoadedPageFiles | undefined): ScreenPictures {
-  const p: ScreenPictures = { charts: [], meter: false, mermaid: false, diagram: false, ruleTree: false, deltaTable: false, systemMapWrong: false, caseDots: false };
+  const p: ScreenPictures = { charts: [], meter: false, mermaid: false, story: false, diagram: false, ruleTree: false, deltaTable: false, systemMapWrong: false, caseDots: false };
   const walk = (bs: readonly Block[]) => {
     for (const b of bs) {
       if (b.type === "code_block" && b.lang.toLowerCase() === "mermaid") p.mermaid = true;
@@ -179,6 +183,7 @@ function screenPictures(window: Block[], files: LoadedPageFiles | undefined): Sc
       } else if (b.name === "Diagram") p.diagram = true;
       else if (b.name === "RuleTree") p.ruleTree = true;
       else if (b.name === "DeltaTable") p.deltaTable = true;
+      else if (b.name === "Story") p.story ||= !("faults" in readStory(b.children, readerCellText));
       else if (b.name === "SystemMap") {
         const read = readSystemMapBlock(b.attrs, chartBody(b.children).table, (raw) => raw, () => "");
         if (read.rows.some((r) => r.status === "wrong")) p.systemMapWrong = true;
@@ -218,13 +223,13 @@ const ACCEPTS: Record<Exclude<Genre, "none">, string> = {
   investigation: '<Chart kind="funnel"> or <Chart kind="bars">, <CaseBoard view="dots"> with 5 or more cases, or <RuleTree>',
   runbook: '<DeltaTable> or <Chart kind="bars">',
   "run-report": '<Chart kind="bars"> or <DeltaTable>',
-  bug: "<SystemMap> with a wrong row, or a mermaid fence",
-  design: "a mermaid fence, <Diagram> or <RuleTree>",
+  bug: "<SystemMap> with a wrong row, a mermaid fence, or a <Story> the reader draws",
+  design: "a mermaid fence, a <Story> the reader draws, <Diagram> or <RuleTree>",
   audit: '<Chart kind="steps"> with rounds as its x= column',
 };
 
-/** Plan D7, O9 and D13: on a shipped campaign a fence counts and a Meter or bars chart does not. */
-const ACCEPTS_SHIPPED_CAMPAIGN = 'a mermaid fence of how the system works, <Chart kind="range"> of the slice costs, or a PR strip or chain view the reader draws';
+/** Plan D7, O9 and D13: on a shipped campaign a fence (or a story) counts and a Meter or bars chart does not. */
+const ACCEPTS_SHIPPED_CAMPAIGN = 'a mermaid fence of how the system works, a <Story> the reader draws, <Chart kind="range"> of the slice costs, or a PR strip or chain view the reader draws';
 
 /** Does the first screen hold the genre's picture? */
 function accepts(genre: Exclude<Genre, "none">, planStatus: string | undefined, blocks: Block[], files: LoadedPageFiles | undefined): boolean {
@@ -238,15 +243,15 @@ function accepts(genre: Exclude<Genre, "none">, planStatus: string | undefined, 
     case "run-report":
       return p.deltaTable || chart("bars");
     case "bug":
-      return p.systemMapWrong || p.mermaid;
+      return p.systemMapWrong || p.mermaid || p.story;
     case "design":
-      return p.mermaid || p.diagram || p.ruleTree;
+      return p.mermaid || p.story || p.diagram || p.ruleTree;
     case "audit":
       return p.charts.some((c) => c.kind === "steps" && ROUND_HEADERS.has(headerKey(c.x)));
     case "campaign": {
       if (chart("range")) return true;
       // Plan D7: a finished plan shows how the system works.
-      if (planStatus === "shipped" && p.mermaid) return true;
+      if (planStatus === "shipped" && (p.mermaid || p.story)) return true;
       // D4: a view counts only when its slot sits before the first top-level Fold.
       const slot = viewSlot(blocks);
       const viewShown = slot >= 0 && (foldAt < 0 || slot - 1 < foldAt);

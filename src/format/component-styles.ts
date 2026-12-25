@@ -60,6 +60,14 @@ export function componentBlockCss(scope: string): string {
     ${scope} .callout-resolved-date { font-variant-numeric: tabular-nums; }
     ${scope} .callout-resolved-title { font-weight: 600; }
     ${scope} .callout-resolved > .callout-body { margin-top: 0.6rem; }
+    /* A heading after plain text is its box's :first-child too, so the box's rule takes the
+       space above it. The chat sets these two variables and gets it back there; a heading that
+       is first still stands at the top, since the empty line takes the space in. Unset: as before. */
+    ${scope} :is(.callout-body, .tldr-body, .nm-body, .query-body, .dt-body, .annotated-code-notes) { display: var(--box-body-display, block); }
+    ${scope} :is(.callout-body, .tldr-body, .nm-body, .query-body, .dt-body, .annotated-code-notes)::before {
+      content: ""; display: block; margin: calc(-1 * var(--box-heading-space, 0px)) 0 var(--box-heading-space, 0px);
+    }
+    ${scope} :is(.callout-body, .tldr-body, .nm-body, .query-body, .dt-body, .annotated-code-notes) > :is(h2, h3, h4, h5, h6):first-child { margin-top: var(--box-heading-space, 0px); }
     ${scope} .verdict { font-weight: 600; }
     ${scope} .verdict-yes { color: var(--status-success); }
     ${scope} .verdict-no { color: var(--status-error); }
@@ -1452,8 +1460,9 @@ export function chartViewCss(scope: string): string {
 
 /** The picture of a question card's answers (`question-table-view.ts`): boxes on
  *  one grid, so a row is level across the boxes of a line, at least 150 px each,
- *  wrapping to a new line when they do not fit. The frame, the toggle and the
- *  hidden table are `chartViewCss`'s. */
+ *  wrapping to a new line when they do not fit. A package (`qp`) has its answers
+ *  as such boxes, then a list of rows to tick and the box with their sum. The
+ *  frame, the toggle and the hidden table are `chartViewCss`'s. */
 export function questionTableCss(scope: string): string {
   return `
     ${scope} .qt-boxes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 0.6rem; }
@@ -1486,8 +1495,38 @@ export function questionTableCss(scope: string): string {
     ${scope} .qt-live .qt-answer:has(> .qt-top > .qt-pick:not(:disabled)), ${scope} .qt-live .qt-pick:not(:disabled) { cursor: pointer; }
     ${scope} .qt-live .qt-answer:has(> .qt-top > .qt-pick:not(:disabled)):hover { border-color: var(--accent); }
     ${scope} .qt-hint { margin: 0.6rem 0 0; font-size: 0.85em; color: var(--text-soft); }
+    ${scope} .qp-rows { margin: 0.7rem 0; border: 1px solid var(--border-secondary); border-radius: 8px; background: var(--bg-surface); overflow: hidden; }
+    ${scope} .qp-row {
+      display: grid; grid-template-columns: 1.3rem minmax(0, 1fr) auto; gap: 0.1rem 0.6rem; align-items: start;
+      padding: 0.45rem 0.7rem; line-height: 1.4; overflow-wrap: anywhere; color: var(--text-primary);
+    }
+    ${scope} .qp-row + .qp-row { border-top: 1px solid var(--border-secondary); }
+    ${scope} .qp-name { grid-column: 2; min-width: 0; }
+    ${scope} .qp-price { grid-column: 3; text-align: end; max-width: 12rem; font-variant-numeric: tabular-nums; }
+    ${scope} .qp-more { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 0.1rem 1rem; font-size: 0.9em; }
+    ${scope} .qp-cell { min-width: 0; }
+    ${scope} .qp-cell > .qt-what { display: inline; font-size: 1em; }
+    ${scope} .qp-total { background: var(--bg-panel); }
+    ${scope} .qp-tick {
+      grid-column: 1; width: 1.25rem; height: 1.25rem; margin: 0.08rem 0 0; padding: 0; box-sizing: border-box; border-radius: 4px;
+      font: inherit; font-size: 0.85em; line-height: 1; color: var(--on-accent); background: var(--bg-panel); border: 2px solid var(--text-muted);
+    }
+    ${scope} .qp-tick[aria-pressed="true"] { background: var(--accent-hover); border-color: var(--accent-hover); }
+    ${scope} .qp-tick[aria-pressed="true"]::before { content: "✓"; }
+    ${scope} .qp-tick:focus-visible { outline: 2px solid var(--accent-light); outline-offset: 2px; }
+    ${scope} .qt-live .qp-row:has(> .qp-tick:not(:disabled)), ${scope} .qt-live .qp-tick:not(:disabled) { cursor: pointer; }
+    ${scope} .qt-live .qp-row:has(> .qp-tick:not(:disabled)):hover { background: var(--tint-neutral); }
+    ${scope} .qp-sum { padding: 0.55rem 0.7rem; border-radius: 8px; border: 2px solid var(--accent); color: var(--text-primary); overflow-wrap: anywhere; }
+    ${scope} .qp-sum p { margin: 0; }
+    ${scope} .qp-said { font-weight: 600; }
+    ${scope} .qp-key { color: var(--text-soft); }
+    ${scope} .qp-amount { font-size: 1.25em; font-variant-numeric: tabular-nums; }
+    ${scope} .qp-out ul { display: inline; margin: 0; padding: 0; list-style: none; }
+    ${scope} .qp-out li { display: inline; margin: 0; }
+    ${scope} .qp-out li:not(:last-child)::after { content: " · "; color: var(--text-soft); }
     @media (forced-colors: active) {
       ${scope} .qt-chosen { border-color: Highlight; }
+      ${scope} .qp-tick[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: Highlight; }
     }
   `;
 }

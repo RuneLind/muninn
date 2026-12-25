@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import type { DecisionInboxBody, InboxCard } from "../../routes/wiki-decision-inbox.ts";
 import type { TriageStatusBody } from "../../routes/wiki-decision-triage-status.ts";
 import { TRIAGE_CHECKED_3_CARDS } from "../../../../e2e/triage-patterns.ts";
-import { handleInboxClick, inboxHtml, initInbox, loadInbox } from "./wiki-work-inbox.ts";
+import { batchReplies, handleInboxClick, inboxHtml, initInbox, loadInbox, reloadInbox } from "./wiki-work-inbox.ts";
 
 // The module's state is shared with the start-cards suites in one `bun test` process:
 // drop the repaint they wired, and give a late paint of theirs no card to write into.
@@ -116,7 +116,11 @@ test("an answer sends the card's question hash; a 409 question_changed says the 
   expect(html).not.toContain('aria-pressed="true"');
 });
 
-test("a preview's warnings show above its lines, escaped, and a close's line sits in the «close?» lane", async () => {
+const WAITS = "The change is saved but not committed. The wiki's git repository waits for a person: unmerged paths (log.md). Commit the change once that is done.";
+test.each([
+  ["", {}],
+  [` ${WAITS}`, { commitReason: "git-operation", commitDetail: "unmerged paths (log.md)", uncommitted: true }],
+])("a preview's warnings show above its lines, escaped, and a close's line sits in the «close?» lane%s", async (note, commit) => {
   const mk = (id: string) => card({ id, lane: "close", answers: [{ author: "R", choice: "A", body: "", at: "2026-11-02T10:00:00Z", questionChanged: false }] });
   await load({ wiki: "w", cards: [mk("O6"), card({ id: "O1", lane: "ask" })] });
   const tick = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
@@ -128,13 +132,155 @@ test("a preview's warnings show above its lines, escaped, and a close's line sit
   expect(html).toMatch(/<div class="wiki-wi-ev warn"><b>&lt;img src=x onerror=&quot;alert\(1\)&quot;&gt; answered B\.<\/b><\/div><pre class="wiki-wi-pre"/);
   expect(html).not.toContain(XSS);
   globalThis.fetch = (async (url: string) =>
-    url.endsWith("/close") ? { ok: true, status: 200, json: async () => ({ ok: true, decision: "D3" }) } : { ok: true, status: 200, json: async () => ({ wiki: "w", cards: [card({ id: "O1", lane: "ask" })] }) }) as unknown as typeof fetch;
+    url.endsWith("/close") ? { ok: true, status: 200, json: async () => ({ ok: true, decision: "D3", ...commit }) } : { ok: true, status: 200, json: async () => ({ wiki: "w", cards: [card({ id: "O1", lane: "ask" })] }) }) as unknown as typeof fetch;
   click("close", "plans/a.mdx#O6");
   await tick();
   const after = inboxHtml((rel) => `/wiki?relPath=${rel}`, Date.now());
   const closeLane = /<details class="wiki-wi-lane" data-wi-lane="close"[\s\S]*?<\/details>/.exec(after)![0];
-  expect(closeLane).toContain("Closed O6 (D3).");
+  expect(closeLane.replaceAll("&#39;", "'")).toContain(`Closed O6 (D3).${note}<`);
 });
+
+/** `run` with every wait between two reads held: `waits` has them, oldest first. */
+async function heldWaits(run: (waits: (() => void)[]) => Promise<void>): Promise<void> {
+  const real = globalThis.setTimeout;
+  const waits: (() => void)[] = [];
+  globalThis.setTimeout = ((fn: () => void) => waits.push(fn)) as never;
+  try {
+    await run(waits);
+  } finally {
+    globalThis.setTimeout = real;
+  }
+}
+const ticks = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+/** The reader types `value` in the note field of `key`: this file has no DOM, so the listener gets a stand-in. */
+function typeNote(key: string, value: string): void {
+  const g = globalThis as unknown as { document?: unknown };
+  let input!: (e: unknown) => void;
+  g.document = { addEventListener: (_: string, fn: typeof input) => (input = fn), querySelector: () => null, querySelectorAll: () => [] };
+  try {
+    initInbox(() => {});
+    input({ target: { value, getAttribute: () => key } });
+  } finally {
+    delete g.document;
+  }
+}
+const shown = () => inboxHtml((rel) => `/wiki?relPath=${rel}`, Date.now());
+const closeCard = (id: string) => card({ id, lane: "close", answers: [{ author: "R", choice: "A", body: "", at: "2026-11-02T10:00:00Z", questionChanged: false }] });
+/** What the inbox and the close answer from here on; `null` data is a reply that is not JSON. */
+function serve(o: { inbox?: [number, InboxCard[]]; close?: [number, unknown] }): void {
+  const reply = (status: number, data: unknown) => ({ ok: status === 200, status, json: async () => data });
+  globalThis.fetch = (async (url: string, init?: { body?: string }) => {
+    if (url.endsWith("/close")) return init?.body?.includes('"preview":true') ? reply(200, { ok: true, preview: true, lines: ["- x"], warnings: [], baseHash: "b", rulingHash: "r", decision: "D3" }) : reply(...o.close!);
+    if (url.includes("triage/status")) return reply(500, null);
+    if (url.includes("/api/wiki/answers")) return reply(502, null);
+    return reply(o.inbox![0], o.inbox![0] === 200 ? { wiki: "w", cards: o.inbox![1] } : null);
+  }) as unknown as typeof fetch;
+}
+async function close(key: string): Promise<void> {
+  click("preview", key);
+  await ticks();
+  click("close", key);
+  await ticks();
+}
+
+test("a second close: its refusal shows with what is still unknown, and its yes is the last word", () =>
+  heldWaits(async (waits) => {
+    const key = "plans/a.mdx#O6";
+    await load({ wiki: "w", cards: [closeCard("O6")] });
+    click("row", key);
+    serve({ inbox: [502, []], close: [502, null] });
+    await close(key);
+    expect(shown()).toContain("The reply was lost: O6 may or may not have been closed. Reading the inbox again…");
+    serve({ inbox: [502, []], close: [503, { error: "the wiki is busy" }] });
+    await close(key);
+    expect(shown()).toContain("Couldn’t close: the wiki is busy. The reply to an earlier try was lost: O6 may or may not have been closed.");
+    serve({ inbox: [200, [closeCard("O6")]], close: [200, { ok: true, decision: "D3" }] });
+    for (let n = 0; n < 2; n++) {
+      waits.at(-1)!();
+      await ticks();
+    }
+    expect(shown()).toContain("Couldn’t close: the wiki is busy. O6 is still open on the page: close it again.");
+    serve({ inbox: [200, []], close: [200, { ok: true, decision: "D3" }] });
+    await close(key);
+    expect(shown()).toContain("Closed O6 (D3).");
+    expect(shown()).not.toContain("has left the inbox");
+  }));
+
+test("two closes whose replies were lost each have their own words; «Still open» ends one", () =>
+  heldWaits(async (waits) => {
+    const both = [closeCard("O6"), closeCard("O7")];
+    await load({ wiki: "w", cards: both });
+    serve({ inbox: [200, both], close: [502, null] });
+    for (const id of ["O6", "O7"]) {
+      click("row", `plans/a.mdx#${id}`);
+      await close(`plans/a.mdx#${id}`);
+    }
+    waits.at(-1)!();
+    await ticks();
+    for (const id of ["O6", "O7"]) expect(shown()).toContain(`${id} is still open on the page: close it again.`);
+    click("row", "plans/a.mdx#O7");
+    click("keep", "plans/a.mdx#O7");
+    expect(shown()).toContain("O6 is still open on the page");
+    expect(shown()).not.toContain("O7 is still open on the page");
+  }));
+
+test("a card that has left the inbox: its words, its link and the text typed on it stay above the lanes", () =>
+  heldWaits(async () => {
+    const o1 = card({ id: "O1", lane: "default", choices: ["A", "B"], recommendation: "A" });
+    await load({ wiki: "w", cards: [o1] });
+    click("row", "plans/a.mdx#O1");
+    serve({ inbox: [200, []] });
+    typeNote("plans/a.mdx#O1", "Typed since.");
+    click("take", "plans/a.mdx#O1");
+    await ticks();
+    expect(shown()).toContain("This text may not have been saved. Copy it to keep it:</b><div class=\"wiki-wi-quote\">Typed since.</div>");
+    expect(shown()).toMatch(/O1 has left the inbox: its page shows whether your answer was saved\. <a class="wiki-wm-link" href="[^"]*" data-relpath="plans\/a\.mdx">/);
+    // Back on the page and in the inbox: read as any other.
+    serve({ inbox: [200, [{ ...o1, lane: "close", viewerAnswered: true, viewerAnswer: { choice: "A", body: "" } }]] });
+    reloadInbox();
+    await ticks();
+    expect(shown()).toContain("O1 holds a different answer from you (A, with another text)");
+    expect(shown()).toContain("This text has not been saved. Copy it to keep it:");
+    expect(shown()).not.toContain("has left the inbox");
+  }));
+
+test("no answer on a card that others closed for: the row has no form, so its words send the reader to the page", () =>
+  heldWaits(async (waits) => {
+    const o1 = card({ id: "O1", lane: "default", choices: ["A", "B"], recommendation: "A" });
+    await load({ wiki: "w", cards: [o1] });
+    click("row", "plans/a.mdx#O1");
+    serve({ inbox: [200, [{ ...o1, lane: "close" }]] });
+    click("take", "plans/a.mdx#O1");
+    await ticks();
+    waits.at(-1)!();
+    await ticks();
+    expect(shown()).toMatch(/The inbox shows no answer from you on O1: answer it on the page\. <a class="wiki-wm-link"/);
+  }));
+
+test("Respond's batch: the box's words are the row's, at each read", () =>
+  heldWaits(async (waits) => {
+    const o1 = card({ id: "O1", lane: "default", choices: ["A", "B"], recommendation: "A" });
+    await load({ wiki: "w", cards: [o1] });
+    const replies = batchReplies();
+    serve({ inbox: [404, []] });
+    expect(replies([{ card: o1, kind: "answered", text: "" }])).toBeNull();
+    const said = replies([{ card: o1, kind: "unknown", text: "" }])!;
+    await ticks();
+    const READING = "The reply was lost: your answer to O1 may or may not have been saved. Reading the inbox again…";
+    expect(said()).toEqual({ kind: "unknown", text: READING });
+    // The list stays through a 404 while the write is open.
+    // Once: on its row, not above the lanes too.
+    expect(shown().split(READING)).toHaveLength(2);
+    expect(shown()).toContain('data-wi-key="plans/a.mdx#O1"');
+    serve({ inbox: [200, [o1]] });
+    waits.at(-1)!();
+    await ticks();
+    expect(said().text).toBe(READING);
+    waits.at(-1)!();
+    await ticks();
+    expect(said()).toMatchObject({ kind: "failed", text: "The inbox shows no answer from you on O1: answer again." });
+    expect(shown()).toContain("The inbox shows no answer from you on O1: answer again.");
+  }));
 
 const STRUCTURED = {
   context: "Today every lane prints.",

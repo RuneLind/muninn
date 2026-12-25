@@ -230,7 +230,7 @@ export async function renderAgentsPage(): Promise<string> {
     var phaseLabels = {
       idle: 'Idle', receiving: 'Receiving', transcribing: 'Transcribing',
       building_prompt: 'Building prompt', calling_claude: 'Calling model',
-      saving_response: 'Saving', sending_telegram: 'Sending', sending_slack: 'Sending',
+      saving_response: 'Saving', sending_telegram: 'Sending', sending_slack: 'Sending', sending_web: 'Sending',
       synthesizing_voice: 'Voice', running_task: 'Running task',
       checking_goals: 'Checking goals', running_watcher: 'Running watcher',
       // Research phases + gardener drain stages (mirror the server AgentPhase union).

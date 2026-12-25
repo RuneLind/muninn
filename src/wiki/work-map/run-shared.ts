@@ -6,7 +6,9 @@
  * import no runtime value from `run.ts`.
  */
 
+import { ModelTimeoutError } from "../../ai/connectors/openai-compat-errors.ts";
 import { extractJson } from "../../utils/json-extract.ts";
+import { sleptThroughText, watchBudget } from "../../utils/slept.ts";
 import type { WikiRegistryEntry } from "../registry.ts";
 import type { ModelReply, RunOutcomes, WorkMapRunDeps, WorkMapRunResult } from "./run.ts";
 import type { WorkMap } from "./schema.ts";
@@ -14,6 +16,12 @@ import type { ThemeMap } from "./theme-schema.ts";
 import type { AreasMap } from "./areas-schema.ts";
 import type { WorkMapWriteOptions } from "./write.ts";
 import type { EffortsListingPage } from "./efforts-file.ts";
+
+/** The model call's own budget. The prototype measured 93 s on mimir's digest. */
+export const WORK_MAP_TIMEOUT_MS = 300_000;
+
+/** The call's own timeout, also when some of the answer had arrived first. */
+const timedOut = (err: unknown): boolean => err instanceof ModelTimeoutError || (err instanceof Error && err.cause instanceof ModelTimeoutError);
 
 /** What a kind's builder hands the shared write tail. */
 export interface BuiltMap {
@@ -37,7 +45,7 @@ export interface BuiltMap {
 export type Built = BuiltMap | { result: WorkMapRunResult };
 
 /** The model call and its JSON. Marks `progress.modelCalled` before the call,
- *  so a throw after it records `failed`. */
+ *  so a throw after it records `failed`; a timeout the machine slept through is marked `slept`. */
 export async function callWorkMapModel(
   entry: WikiRegistryEntry,
   deps: WorkMapRunDeps,
@@ -50,6 +58,7 @@ export async function callWorkMapModel(
   if (signal?.aborted) return { result: { outcome: "aborted" } };
   let reply: ModelReply;
   progress.modelCalled = true;
+  const budget = watchBudget(WORK_MAP_TIMEOUT_MS, deps.clocks);
   try {
     reply = await deps.model({
       wiki: entry.name,
@@ -60,7 +69,9 @@ export async function callWorkMapModel(
     });
   } catch (err) {
     if (signal?.aborted) return { result: { outcome: "aborted" } };
-    return { result: await fail(`the model call failed: ${err instanceof Error ? err.message : String(err)}`) };
+    const reason = `the model call failed: ${err instanceof Error ? err.message : String(err)}`;
+    const slept = timedOut(err) ? budget() : null;
+    return { result: slept ? await fail(`${reason} (${sleptThroughText(slept.awakeMs, WORK_MAP_TIMEOUT_MS)})`, true) : await fail(reason) };
   }
   if (signal?.aborted) return { result: { outcome: "aborted" } };
   try {

@@ -2704,6 +2704,11 @@ export function boot(): { dispose(): void } {
     waitsCounted: () => waitsCounted,
     hrefFor: pageUrlByRelPath,
     effortHref: effortHrefFor,
+    onStruckMoved: () => {
+      renderList();
+      refreshEffortFromListing();
+      repaintHeadCard();
+    },
   });
   initWikiVisuals();
   initRailResize();

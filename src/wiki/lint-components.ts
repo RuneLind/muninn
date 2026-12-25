@@ -332,6 +332,11 @@ function observe(render: PageRender, content: string, files?: PageFiles): Observ
   return seen;
 }
 
+/** The components on a page as the reader parses it: a tag in code is none. */
+export function componentsInPage(content: string): ComponentName[] {
+  return observe(readerRender, content).map((t) => t.name);
+}
+
 /** What `loadPageFiles` read for a page: each ref as written → its result. */
 export type LoadedPageFiles = ReadonlyMap<string, PageFileResult>;
 

@@ -26,6 +26,7 @@ import { localStore } from "./wiki-local-store.ts";
 import {
   needKey,
   needMarksReader,
+  struckNeedKeys,
   proseHtml,
   parseDone,
   writeDone,
@@ -46,7 +47,7 @@ import {
 import type { WorkMapChecksBody } from "../../../wiki/work-map/gh-check.ts";
 import type { AnyWorkMap } from "../../../wiki/work-map/join.ts";
 import { declarationKey, isThemeMap } from "../../../wiki/work-map/join.ts";
-import { handleInboxClick, inboxCardKept, inboxForRespond, inboxHtml, initInbox, loadInbox, reloadInbox } from "./wiki-work-inbox.ts";
+import { handleInboxClick, inboxCardKept, inboxForRespond, inboxHtml, inboxNotes, batchReplies, initInbox, loadInbox, reloadInbox, type LostAnswer } from "./wiki-work-inbox.ts";
 import type { InboxCard } from "../../routes/wiki-decision-inbox.ts";
 import { joinWorkMap, type JoinedWorkMap } from "../../../wiki/work-map/join.ts";
 import type { WorkMap } from "../../../wiki/work-map/schema.ts";
@@ -54,8 +55,9 @@ import { osloDay } from "../../../wiki/work-map/ids.ts";
 import { normalizeRelPath } from "../../../wiki/rel-path.ts";
 import { buildRespondQueue, defaultBatch, factDay, needsWithJoinedWaits, type RespondQueue } from "../../../wiki/work-map/respond-queue.ts";
 import { respondTabHtml, type BatchView, type RespondTabInput } from "./wiki-respond-tab.ts";
-import { BATCH_ANSWER_TIMEOUT_MS, postInboxAnswer, runDefaultBatch } from "./wiki-inbox-answer.ts";
+import { postInboxAnswer, runDefaultBatch } from "./wiki-inbox-answer.ts";
 import { askBootLine, bootLineChanged, bootLineKey, currentBootLine, placeBootLine } from "./wiki-boot-line.ts";
+import { LostReplyReads, readWriteReply } from "./write-reply.ts";
 import { decideSourcesRefresh, type SourcesTrigger } from "./sources-refresh.ts";
 import { INITIAL_SLOT, isCardKind, nextSlot, slotLive, slotView, type SlotEvent, type SlotState } from "./wiki-start-slot.ts";
 import type { SourcesBody } from "../../../wiki/sources/entries.ts";
@@ -102,6 +104,8 @@ export interface StartCardsDeps {
   hrefFor?(relPath: string): string;
   /** The reader URL of an effort page (P3); absent, effort names are text. */
   effortHref?(id: string): string;
+  /** The GitHub check struck other Needs you items than before: the surfaces that count them draw again. */
+  onStruckMoved?(): void;
 }
 
 /** Injected at boot by `initStartCards`.
@@ -124,13 +128,14 @@ let deps: StartCardsDeps = {
 /** Wire the cards to the shell. Called once, from `boot()` in `wiki-browser.ts`. */
 export function initStartCards(d: StartCardsDeps): void {
   deps = d;
-  initInbox((focusSel, passive) => {
+  initInbox((focusSel, passive, leftOn = focusSel) => {
     const focus = focusSel ? { sel: focusSel } : undefined;
     if (!passive) return paintWorkCard(focus);
     // After an await: a press or a selection on the card holds it until `flushWaitingPaint`.
     const el = document.getElementById("wikiWorkCard");
     if (pointerHeld || (el && selectionTouchesCard(el))) paintWaiting = true;
-    else if (focus) paintWorkCard(focus);
+    // Gone elsewhere since the press, into another card's note for one: focus stays there.
+    else if (focus && el && document.activeElement === el.querySelector(leftOn!)) paintWorkCard(focus);
     else paintWorkCardIfChanged();
   });
   // `toggle` does not bubble: capture it, so a lane the reader opens or closes
@@ -189,6 +194,9 @@ export function initStartCards(d: StartCardsDeps): void {
       if (rel !== null && t!.value) statusWrite(rel, "set-status", t!.value);
     });
     document.addEventListener("selectionchange", flushWaitingPaint);
+    // An update too: a composition can go on after the window lost focus and got it back.
+    for (const type of ["compositionstart", "compositionupdate"] as const) document.addEventListener(type, (e) => { composingIn = e.target as Element; }, true);
+    for (const type of ["compositionend", "focusout"] as const) document.addEventListener(type, onCompositionEnd, true);
     // A release can miss this document (over an iframe, into a context menu), so a
     // hover with no button down and `contextmenu` end the press too.
     document.addEventListener("pointerdown", () => { pointerHeld = true; }, true);
@@ -858,7 +866,8 @@ const whyObserved = new WeakSet<HTMLElement>();
 /** A card control to re-focus after a repaint, by what survives one. */
 type FocusKey = { sel: string } | { doneAt: number } | { why: string } | { link: string; nth: number } | { href: string; nth: number } | { heading: true };
 /** A control that could not take focus back (↻ disabled while running): focus
- *  waits on the card's heading, and the next paint tries the control again. */
+ *  waits on the card's heading, and the next paint tries the control again.
+ *  Only while the heading has it: a reader who left it is not taken back. */
 let pendingFocus: FocusKey | null = null;
 /** Marks an element focus waits on for something better. */
 const PARKED_ATTR = "data-wm-parked";
@@ -988,6 +997,28 @@ export function workMapDoneSet(runAt: number): Set<string> {
   return parseDone(readDoneRaw(), runAt);
 }
 
+/** The keys of `map`'s Needs you items the GitHub check found done, as Overview strikes them; none before the
+ *  card has an answer for that very run. It reads what the card holds and asks for nothing. */
+export function workMapStruckSet(map: AnyWorkMap): Set<string> {
+  return isThemeMap(map) ? new Set() : struckNeedKeys(map.needsYou, workChecksView(), map.runAtMs);
+}
+
+/** The Needs you keys no reader counts for `map`: marked done, or struck by the check. */
+export function workMapSettledSet(map: AnyWorkMap): Set<string> {
+  return new Set([...workMapDoneSet(map.runAtMs), ...workMapStruckSet(map)]);
+}
+
+/** {@link workMapStruckSet} as the other surfaces last heard of it; null once the answer behind it is dropped. */
+let struckTold: string | null = "";
+function tellStruck(): void {
+  const struck = workBody ? [...workMapStruckSet(workBody.map)] : [];
+  // With the run: a new map drew the surfaces with no answer yet, so the same keys are news again.
+  const now = struck.length ? JSON.stringify([workBody!.map.runAtMs, ...struck]) : "";
+  if (now === struckTold) return;
+  struckTold = now;
+  deps.onStruckMoved?.();
+}
+
 // ── Focus: one resolver, an ordered chain of visible, focusable targets ──
 function focusable(t: HTMLElement | null | undefined): t is HTMLElement {
   if (!t || !t.isConnected || t.hidden || (t as HTMLButtonElement).disabled || t.getClientRects().length === 0) return false;
@@ -1070,6 +1101,16 @@ function focusedCardControl(el: HTMLElement): FocusKey | null {
   }
   const st = ["data-st-still", "data-st-set", "data-st-copy", "data-st-why"].find((a) => active.hasAttribute(a));
   if (st) return { sel: `[${st}="${(active.getAttribute(st) ?? "").replace(/["\\]/g, "\\$&")}"]` };
+  const wiKey = active.closest("[data-wi-key]")?.getAttribute("data-wi-key");
+  const wiAct = active.getAttribute("data-wi-act");
+  if (wiAct !== null) {
+    const choice = active.getAttribute("data-wi-choice");
+    return { sel: `${wiKey != null ? `[data-wi-key="${CSS.escape(wiKey)}"] ` : ""}[data-wi-act="${wiAct}"]${choice !== null ? `[data-wi-choice="${CSS.escape(choice)}"]` : ""}` };
+  }
+  const wiLane = active.tagName === "SUMMARY" ? active.parentElement?.getAttribute("data-wi-lane") : null;
+  if (wiLane) return { sel: `[data-wi-lane="${wiLane}"] > summary` };
+  const noteKey = active.getAttribute("data-wi-note");
+  if (noteKey !== null) return { sel: `[data-wi-note="${CSS.escape(noteKey)}"]` };
   const rel = active.getAttribute("data-relpath");
   const cell = active.getAttribute("data-wm-cell");
   if (cell !== null) return { sel: `[data-wm-cell="${cell}"]` };
@@ -1101,6 +1142,10 @@ function resolveFocus(el: HTMLElement, key: FocusKey): void {
   if (t && wanted && t !== wanted && !wanted.closest(".wiki-wm-col")) {
     pendingFocus = key;
     t.setAttribute(PARKED_ATTR, "");
+    t.addEventListener("blur", () => {
+      // The window lost focus, not the heading: it is still the active element.
+      if (document.activeElement !== t) pendingFocus = null;
+    });
   }
 }
 
@@ -1134,6 +1179,20 @@ function selectionHoldsPaint(el: HTMLElement): boolean {
 
 let paintWaiting = false;
 let pointerHeld = false;
+let composingIn: Element | null = null;
+
+/** A composition (´ then e, an input method) runs in a field of the card: a paint would replace the field under it.
+ *  A field that left the page fires no end here, so the card is asked if it still holds it. */
+function composingInCard(el: HTMLElement): boolean {
+  return !!composingIn && el.contains(composingIn);
+}
+
+/** After the event: its last text may not be in the field yet. */
+function onCompositionEnd(): void {
+  if (!composingIn) return;
+  composingIn = null;
+  if (paintWaiting) setTimeout(flushWaitingPaint, 0);
+}
 
 /** Try what waited again, once the pointer is up: a drag can pass back over its start and collapse its selection,
  *  and a paint then would end the drag. `paintWorkCard` waits on if a selection still touches the card. */
@@ -1220,7 +1279,8 @@ function paintWorkCard(override?: FocusKey, onlyIfChanged = false): void {
   paintedDeclarationKey = declarationKey(pages, runAt);
   paintedStripKey = currentStripKey();
   // A held press waits too: a drag back over its start collapses the selection, and a paint ends the drag.
-  if (onlyIfChanged && (paintedCardHtml === html || pointerHeld || selectionHoldsPaint(el))) {
+  // A composition holds every paint, also one that asks for no change first.
+  if (composingInCard(el) || (onlyIfChanged && (paintedCardHtml === html || pointerHeld || selectionHoldsPaint(el)))) {
     paintWaiting = paintedCardHtml !== html;
     if (!paintWaiting) batchPaintDue = false;
     ensureWorkChecks();
@@ -1230,10 +1290,10 @@ function paintWorkCard(override?: FocusKey, onlyIfChanged = false): void {
   paintWaiting = false;
   batchPaintDue = false;
   const active = document.activeElement as HTMLElement | null;
-  const lost = !active || active === document.body;
   const parked = !!active && active.hasAttribute(PARKED_ATTR) && el.contains(active);
-  const refocus = override ?? (parked ? pendingFocus : null) ?? focusedCardControl(el) ?? (lost ? pendingFocus : null);
+  const refocus = override ?? (parked ? pendingFocus : null) ?? focusedCardControl(el);
   pendingFocus = null;
+  const caret = caretIn(el);
   el.innerHTML = html;
   paintedCardHtml = html;
   // Outside `html`: the line's own landing places it, so it never repaints the card under a press or a selection.
@@ -1255,6 +1315,23 @@ function paintWorkCard(override?: FocusKey, onlyIfChanged = false): void {
     new ResizeObserver(() => syncWhyControls(el)).observe(el);
   }
   if (refocus) resolveFocus(el, refocus);
+  caret?.();
+}
+
+/** Where the reader is in a text field of the card, as a step that puts the field drawn after it back there.
+ *  Null when no such field has focus; the step does nothing when focus went elsewhere. */
+function caretIn(el: HTMLElement): (() => void) | null {
+  const field = (t: Element | null) => (t && el.contains(t) && t.tagName === "TEXTAREA" ? (t as HTMLTextAreaElement) : null);
+  const was = field(document.activeElement);
+  if (!was) return null;
+  const { selectionStart, selectionEnd, selectionDirection, scrollTop } = was;
+  const key = was.getAttribute("data-wi-note");
+  return () => {
+    const t = field(document.activeElement);
+    if (!t || t.getAttribute("data-wi-note") !== key) return;
+    t.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+    t.scrollTop = scrollTop;
+  };
 }
 
 /** Shows a closed why's expand control only while its text is clamped; an open
@@ -1326,6 +1403,7 @@ function checksLeftUnread(c: { body: WorkMapChecksBody | null; failed: boolean }
 
 function resetWorkChecks(): void {
   workChecks = null;
+  if (struckTold) struckTold = null;
   workChecksGen = null;
   workChecksRetries = 0;
   if (workChecksTimer) clearTimeout(workChecksTimer);
@@ -1366,6 +1444,7 @@ function fetchWorkChecks(): void {
         }, WORK_CHECKS_RETRY_MS);
       }
       paintWorkCardIfChanged();
+      tellStruck();
     })
     .catch(() => {
       if (!slotLive(slot, gen)) return;
@@ -1417,6 +1496,8 @@ function setWorkTab(tab: WorkTab): void {
 /** Items whose score breakdown is open, by queue key. */
 const respondOpen = new Set<string>();
 let respondBatch: BatchView = { phase: "idle" };
+/** What became of the answer whose reply the batch lost, as the inbox knows it at each paint. */
+let batchLost: LostAnswer | null = null;
 /** Counts three of the card's changes that put another control under the pointer: the batch's steps, a Respond Done
  *  and an Overview ✓ that removes its row. Not counted yet: a «+N more» that a link replaces. `batchSeqStep` is the
  *  count at the current click sequence's first press. */
@@ -1500,10 +1581,22 @@ function respondHtml(pages: readonly CardPage[], now: number): string {
       proseHtml: (s) => proseHtml(s, byKey, pageHref),
       sweptAt: statusList.body?.sweptAt ?? null,
       missing: { ...missing, status: statusList.body ? null : statusList.failed ? "failed" : "reading" },
-      view: { open: respondOpen, batch: respondBatch },
+      view: { open: respondOpen, batch: batchView() },
     },
     wikiReadonlyFlag() || wikiReadonlyWikiFlag(),
   );
+}
+
+/** The batch as it reads at this paint. The confirm step leaves out a card with an unsent note, which can be typed
+ *  or cleared on Overview while the step is open; a lost reply reads as the inbox has settled it. */
+function batchView(): BatchView {
+  if (respondBatch.phase === "done" && batchLost) {
+    const now = batchLost();
+    return { phase: "done", results: respondBatch.results.map((r) => (r.kind === "unknown" ? { ...r, ...now } : r)) };
+  }
+  if (respondBatch.phase !== "confirm") return respondBatch;
+  const hasNote = inboxNotes();
+  return { phase: "confirm", cards: respondBatch.cards.filter((c) => !hasNote(c)), held: respondBatch.cards.filter(hasNote) };
 }
 
 /** A batch step's paint: a selection inside the batch box (a double click on its send button selects a word
@@ -1516,20 +1609,25 @@ function paintBatchProgress(focus?: FocusKey): void {
 /** «Take the default»: each listed card's recommended choice, one POST at a time; the result per card stays on the tab. */
 async function sendDefaultBatch(): Promise<void> {
   const wiki = inboxForRespond().body?.wiki;
-  if (respondBatch.phase !== "confirm" || !wiki) return;
-  const cards = respondBatch.cards;
+  const view = batchView();
+  if (view.phase !== "confirm" || !view.cards.length || !wiki) return;
+  const cards = view.cards;
   const gen = slot.gen;
+  const replies = batchReplies();
   // The box is keyed and focusable: each progress paint re-focuses it (`focusedCardControl`).
   toBatchStep({ phase: "sending", cards, results: [] });
   // The reader confirmed the whole list: a slot change stops the painting, not the sends.
-  const results = await runDefaultBatch(wiki, cards, (p) => postInboxAnswer(p, { timeoutMs: BATCH_ANSWER_TIMEOUT_MS }), (so) => {
+  const results = await runDefaultBatch(wiki, cards, postInboxAnswer, (so) => {
     if (!slotLive(slot, gen)) return;
     respondBatch = { phase: "sending", cards, results: [...so] };
     paintBatchProgress();
-  });
+  }, inboxNotes());
+  // A lost reply is the run's last send. The inbox settles it as one of its own, also when the reader has left the tab.
+  const said = replies(results);
   if (!slotLive(slot, gen)) return;
+  batchLost = said;
   toBatchStep({ phase: "done", results });
-  reloadInbox();
+  if (!said) reloadInbox();
 }
 
 function handleRespondClick(target: Element): boolean {
@@ -1574,6 +1672,11 @@ const statusOpen = new Set<string>();
 const statusPatches = new Map<string, { after: number; patch: Partial<StatusRow> }>();
 /** Rows whose write got no answer in time, with the newest read number sent before: writes wait for a later read. */
 const statusUnsure = new Map<string, number>();
+/** Rows of those whose reply was lost: the read that settles one says what the page holds. */
+const statusLost = new Set<string>();
+const statusReads = new LostReplyReads();
+/** Plans that had left the list when the read after their write came, by relPath: they have no row to say it on. */
+const statusLeft = new Map<string, string>();
 let statusReadCtl: AbortController | null = null;
 
 function resetStatus(): void {
@@ -1584,13 +1687,15 @@ function resetStatus(): void {
   statusOpen.clear();
   statusPatches.clear();
   statusUnsure.clear();
+  statusLost.clear();
+  statusLeft.clear();
   statusReadCtl?.abort();
   statusReadCtl = null;
 }
 
 /** What the tab is drawn from, and what the write guard reads: one rule for both. */
 function statusView(): StatusView {
-  return { runs: statusRuns, open: statusOpen, readonly: wikiReadonlyFlag() || wikiReadonlyWikiFlag(), askOff: wikiDiscussRefused(), reading: statusLoading, unsure: new Set(statusUnsure.keys()) };
+  return { runs: statusRuns, open: statusOpen, readonly: wikiReadonlyFlag() || wikiReadonlyWikiFlag(), askOff: wikiDiscussRefused(), reading: statusLoading, left: statusLeft, unsure: new Set(statusUnsure.keys()) };
 }
 
 /** A request the Status tab bounds at {@link STATUS_REQUEST_TIMEOUT_MS}; `done()` clears the bound once the body is read. */
@@ -1606,7 +1711,15 @@ function boundedStatusFetch(url: string, init: RequestInit = {}): { res: Promise
 
 /** A good read `seq`: a write answered after it was sent keeps its row; one sent after settles the row. */
 function settleStatusRead(body: StatusListBody, seq: number): StatusListBody {
-  for (const [rel, after] of statusUnsure) if (seq > after) statusUnsure.delete(rel);
+  for (const r of body.rows) statusLeft.delete(r.relPath);
+  for (const [rel, after] of statusUnsure) {
+    if (seq <= after) continue;
+    statusUnsure.delete(rel);
+    const lost = statusLost.delete(rel);
+    const row = body.rows.find((r) => r.relPath === rel);
+    if (!row) statusLeft.set(rel, statusList.body?.rows.find((r) => r.relPath === rel)?.title ?? rel);
+    else if (lost) statusRuns = { ...statusRuns, [rel]: { phase: "message", text: `Read again: the page says ${row.planStatus ?? "no status"}${row.statusDate ? `, status date ${row.statusDate}` : ""}.`, tone: "info" } };
+  }
   if (!statusPatches.size) return body;
   const rows = body.rows.map((r) => {
     const p = statusPatches.get(r.relPath);
@@ -1644,6 +1757,9 @@ function loadStatus(): void {
       if (!slotLive(slot, gen) || seq !== statusSeq) return;
       statusLoading = false;
       statusList = { ...statusList, failed: true };
+      if (statusLost.size) statusReads.again(() => slotLive(slot, gen) && seq === statusSeq && loadStatus());
+      if (statusReads.over)
+        for (const rel of statusLost) statusRuns = { ...statusRuns, [rel]: { phase: "message", text: "The reply was lost and the pages could not be read: whether this one was saved is not known. ↻ reads them again.", tone: "warn" } };
       paintWorkCardIfChanged();
     })
     .finally(req.done);
@@ -1664,8 +1780,10 @@ function statusWrite(rel: string, action: "still-right" | "set-status", status?:
   });
   req.res
     .then(async (r) => {
-      const body = (await r.json().catch(() => ({}))) as Record<string, unknown>;
+      const data: unknown = await r.json().catch(() => null);
       if (!slotLive(slot, gen)) return;
+      if (readWriteReply(r.status, data).kind === "unknown") return statusReplyLost(rel);
+      const body = data as Record<string, unknown>;
       const said = statusWriteText(r.status, body);
       const closed = r.ok && typeof body.planStatus === "string" && !OPEN_PLAN_STATUSES.has(body.planStatus);
       statusRuns = { ...statusRuns, [rel]: { phase: "message", ...(closed ? { ...said, text: `${said.text} The plan is ${body.planStatus} now and leaves this list at the next read (↻).` } : said) } };
@@ -1686,16 +1804,26 @@ function statusWrite(rel: string, action: "still-right" | "set-status", status?:
     })
     .catch(() => {
       if (!slotLive(slot, gen)) return;
+      if (!req.timedOut()) return statusReplyLost(rel);
       // Past the bound the server may still write (the abort does not stop it), so a ↻ can read the old state;
       // the row's hash may be old either way, so it waits for a fresh read and the next write's 409 check guards it.
-      if (req.timedOut()) statusUnsure.set(rel, statusSeq);
-      const text = req.timedOut()
-        ? `No answer within ${STATUS_REQUEST_TIMEOUT_MS / 1000} s: whether the page was saved is unknown, and the server may still be writing it. ↻ shows the page as it is when you press it.`
-        : "Not saved: the server did not answer.";
+      statusUnsure.set(rel, statusSeq);
+      const text = `No answer within ${STATUS_REQUEST_TIMEOUT_MS / 1000} s: whether the page was saved is unknown, and the server may still be writing it. ↻ shows the page as it is when you press it.`;
       statusRuns = { ...statusRuns, [rel]: { phase: "message", text, tone: "warn" } };
       paintWorkCard();
     })
     .finally(req.done);
+}
+
+/** A write whose reply was not muninn's own (`write-reply.ts`): the page may be saved, so the row waits for a read
+ *  sent after it, which is sent here. */
+function statusReplyLost(rel: string): void {
+  statusUnsure.set(rel, statusSeq);
+  statusLost.add(rel);
+  statusReads.start();
+  statusRuns = { ...statusRuns, [rel]: { phase: "message", text: "The reply was lost: the page may or may not have been saved. Reading the pages again…", tone: "warn" } };
+  paintWorkCard();
+  loadStatus();
 }
 
 /** Copy Jira comment: the row's fixed text to the clipboard. */

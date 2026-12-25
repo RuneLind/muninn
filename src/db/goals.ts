@@ -103,6 +103,8 @@ export async function getGoalsNeedingReminder(
 export async function getGoalsNeedingCheckin(
   daysSinceCheckin: number,
   botName?: string,
+  /** Goal ids to leave out: they would take up the five places. */
+  except: readonly string[] = [],
 ): Promise<Goal[]> {
   const sql = getDb();
   const rows = botName
@@ -111,6 +113,7 @@ export async function getGoalsNeedingCheckin(
       WHERE status = 'active' AND bot_name = ${botName}
         AND (platform = 'telegram' OR platform IS NULL)
         AND (last_checked_at IS NULL OR last_checked_at < now() - ${daysSinceCheckin + " days"}::interval)
+        AND NOT (id = ANY(${[...except]}))
       ORDER BY last_checked_at ASC NULLS FIRST
       LIMIT 5
     `
@@ -119,6 +122,7 @@ export async function getGoalsNeedingCheckin(
       WHERE status = 'active'
         AND (platform = 'telegram' OR platform IS NULL)
         AND (last_checked_at IS NULL OR last_checked_at < now() - ${daysSinceCheckin + " days"}::interval)
+        AND NOT (id = ANY(${[...except]}))
       ORDER BY last_checked_at ASC NULLS FIRST
       LIMIT 5
     `;

@@ -5,7 +5,7 @@
  * scope, so nothing in it can be unit-tested; the `wiki-gardener-strip.ts` /
  * `-sources.ts` / `-wiring.ts` split is the same rule. Pure and DOM-free.
  */
-import { uncommittedNote } from "./wiki-gardener-batch.ts";
+import { uncommittedNote, type CommitFields } from "../../../wiki/core/write-answer.ts";
 
 /**
  * `2 applied · 1 stale` — the chip's TEXT.
@@ -116,8 +116,7 @@ export function groupStopNote(
     applied?: string[];
     error?: string;
     notLanded?: { page: string; status: string; edits: unknown[] }[];
-    uncommitted?: boolean;
-  },
+  } & CommitFields,
   httpStatus: number,
 ): string {
   const uncommitted = uncommittedNote(data);

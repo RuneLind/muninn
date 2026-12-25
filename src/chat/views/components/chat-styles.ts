@@ -563,7 +563,6 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       color: var(--text-primary);
       margin: 12px 0 6px 0;
     }
-    .research-card-body h2:first-child, .research-card-body h3:first-child { margin-top: 0; }
     .research-card-body ol, .research-card-body ul {
       margin: 6px 0;
       padding-left: 24px;
@@ -794,6 +793,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       font-size: 12.5px;
       color: var(--text-muted);
       border-left: 2px solid var(--border-primary);
+      overflow-wrap: anywhere;
     }
     .thread-item-tag {
       display: inline-block;
@@ -814,10 +814,18 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     .msg-bot.slack { font-family: 'Slack-Lato', -apple-system, sans-serif; }
     /* Shared web rich-content styles (used by both .msg-bot.web and .msg-streaming.web)
        Since .msg-body uses white-space:pre-wrap, \\n\\n around block elements already adds a
-       blank line. Use minimal/negative margins on blocks to avoid double-spacing. */
+       blank line. Use minimal/negative margins on blocks to avoid double-spacing.
+       A heading has no line break beside it (tightHeadings), so its margins are all its
+       space; 14px is .msg-head's own, which an answer's first heading collapses into. */
     .web-content h2, .web-content h3, .web-content h4, .web-content h5, .web-content h6 {
-      margin: -0.2em 0 0; font-weight: 600; line-height: 1.3; color: var(--text-primary);
+      margin: 14px 0 2px; font-weight: 600; line-height: 1.3; color: var(--text-primary);
     }
+    /* Under no .msg-head with a margin of its own, this empty line's margins add up to
+       nothing and take in the 14px of a heading that comes first. Not :first-child: text
+       in front of a heading is no element, so a heading after it would match. */
+    .web-content:not(.msg-bot > .msg-body)::before { content: ""; display: block; margin: -14px 0 14px; }
+    /* The same inside a callout and the other boxes: componentBlockCss reads it. */
+    .web-content { --box-heading-space: 14px; --box-body-display: flow-root; }
     .web-content h2 { font-size: 1.25em; }
     .web-content h3 { font-size: 1.15em; }
     .web-content h4 { font-size: 1.05em; }
@@ -886,6 +894,7 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     .web-content p { margin: 0; }
     /* A list item's further paragraph: a small gap marks the paragraph break. */
     .web-content li > p { margin: 0.35em 0 0; }
+    .web-content li > blockquote { margin: 0.35em 0; }
     /* The relative colour holds var(), so a browser without it would compute
        inherit, not drop it; the guard keeps --text-primary there. */
     .web-content strong { font-weight: var(--strong-weight); color: var(--text-primary); }

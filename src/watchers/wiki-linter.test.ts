@@ -67,6 +67,17 @@ describe("checkWikiLinter", () => {
     expect(alerts).toEqual([]);
   });
 
+  test("one story with several faults is told as problems, not as stories", async () => {
+    const story = (rows: string) => `---\ntype: concept\ntitle: A\nupdated: 2026-06-01\nsources: [x]\n---\n\n<Story>\n\n| Step | Who | What |\n|---|---|---|\n${rows}\n\n| Case | Path | Short |\n|---|---|---|\n| Tea | Boil | You wait. |\n\n</Story>\n`;
+    const text = async (rows: string) => {
+      __resetWikiCacheForTest();
+      await Bun.write(path.join(root, "concepts/A.md"), story(rows));
+      return (await checkWikiLinter(watcher, botConfig({ wikiDir: root }), { seed: seedSpy().seed, registry: noRegistry }))[0]!.summary;
+    };
+    expect(await text("| Boil | You | It boils. |\n| Steep | You | It steeps. |\n| Pour | You | You pour. |")).toContain("2 story problems");
+    expect(await text("| Boil | You | It boils. |\n| Pour | You | You pour. |")).toMatch(/\b1 story problem\b/);
+  });
+
   test("clean wiki → no alerts", async () => {
     // Two pages linking each other, valid updated:, sources: frontmatter — and a
     // `series:` on both, because a mutually-linked pair with no series IS a

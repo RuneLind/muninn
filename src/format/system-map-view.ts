@@ -111,6 +111,8 @@ const LATIN = new Map(LATIN_EM.flatMap(([em, chars]) => Array.from(chars, (c) =>
 const WIDE = /[\u1100-\u115F\u2E80-\u303E\u3041-\u33FF\u3400-\u4DBF\u4E00-\u9FFF\uA000-\uA4CF\uA960-\uA97F\uAC00-\uD7A3\uF900-\uFAFF\uFE10-\uFE19\uFE30-\uFE6F\uFF00-\uFF60\uFFE0-\uFFE6]/;
 const EMOJI = /\p{Extended_Pictographic}|\p{Regional_Indicator}|\uFE0F|\u20E3|[\u{10000}-\u{10FFFF}]/u;
 const graphemes = new Intl.Segmenter("en", { granularity: "grapheme" });
+/** How many characters `s` has as printed: an emoji made of several is one. */
+export const printedLength = (s: string): number => [...graphemes.segment(s)].length;
 
 /** Which {@link WIDTH_EM} class, {@link INDIC_EM} block (`indic`, with its
  *  letter count) or {@link LATIN_EM} character a grapheme is measured as. */
@@ -353,7 +355,7 @@ export function layoutSystemMap(nodes: readonly SystemMapNode[], columns: readon
 }
 
 /** An orthogonal polyline with rounded corners. */
-function roundedPath(pts: readonly [number, number][]): string {
+export function roundedPath(pts: readonly [number, number][]): string {
   const f = (n: number) => String(Math.round(n * 10) / 10);
   let d = `M${f(pts[0]![0])} ${f(pts[0]![1])}`;
   for (let i = 1; i < pts.length - 1; i++) {
