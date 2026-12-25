@@ -2140,9 +2140,16 @@ the laptop and the pod. Acceptance: `role-key-lint.test.ts`.
 A `<CaseBoard labels=>` entry the board cannot use (D42): a key that is not a
 case status (`hold`, `wait`, `wrong`, `none`, `ok`), or an entry with no
 `key:label` shape — the board ignores it and shows the status unlabelled — and
-a key given twice, where the last label applies. Read through `parseBlocks` and
+a key given twice, where the last label applies. The check also names a
+`view="limit"` board the reader cannot draw, with the reader's own reason
+(`readCaseLimit`), or the line the reader shows for a file it cannot use or
+one with no case in it; with
+no file read (a culled page), only what the attributes say by themselves. `pageTextFiles` therefore loads the files of a `.md` page with such
+a board too. `number=`, `limit=` and `unit=` on a board with another view give
+one finding, except beside a misspelled `view=` on a page check 15 judges, which
+names that fault itself. Read through `parseBlocks` and
 the renderer's own `parseCaseLabels`, so a tag in a fence counts as nothing;
-the line is the board's tag line. Acceptance: `case-board-lint.test.ts`.
+the line is the board's tag line. Acceptance: `case-board-lint.test.ts`, `src/format/case-limit.test.ts`.
 
 ### Lint check 14 — state outside its home (`lint-state.ts`)
 
