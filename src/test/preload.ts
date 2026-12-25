@@ -20,6 +20,7 @@
 
 import { afterAll } from "bun:test";
 import { AMBIENT_INSTANCE_ENV, AMBIENT_INSTANCE_ENV_PREFIXES } from "./ambient-env.ts";
+import { pathWithoutClaude } from "./no-claude.ts";
 import { removeTestTempDirs } from "./temp-dir.ts";
 
 for (const name of AMBIENT_INSTANCE_ENV) {
@@ -33,6 +34,9 @@ for (const name of Object.keys(process.env)) {
     delete process.env[name];
   }
 }
+
+// No test asks a real model through the `claude` program.
+process.env.PATH = pathWithoutClaude();
 
 // Remove the temp dirs `src/test/temp-dir.ts` handed out, once the run ends.
 // An `afterAll` in a preload is scoped to the whole `bun test` run.

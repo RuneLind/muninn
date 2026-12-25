@@ -66,6 +66,8 @@ export type WritingFinding = Omit<LintFinding, "check" | "severity" | "fix"> & {
 export interface WrittenCard {
   question: ParsedQuestion;
   children: Block[];
+  /** Its choices with their links parked as in `children`, and each parked link's source. */
+  parked: { choices: string[]; links: string[] };
   open: boolean;
   /** The reader finds a table with one column per answer in it. */
   hasTable: boolean;
@@ -96,6 +98,7 @@ export function writtenCards(content: string): WrittenCard[] {
     return {
       question: { ...q, id: q.id === null ? null : unpark(q.id), choices: q.choices.map(unpark) },
       children: bodies[i]!,
+      parked: { choices: q.choices, links },
       open: q.id === null || (page.states.get(q.id)?.kind ?? "open") === "open",
       hasTable: readQuestionTable(bodies[i]!, q.choices, visible) !== null,
       text: visible,
