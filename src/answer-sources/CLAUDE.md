@@ -16,7 +16,7 @@ Finds, for each claim in a chat answer, the place on a wiki page that says it, a
 - **Which wikis.** A page is used when its root is not read-only, or `isModelWikiRoot` says yes. This is muninn's only model call on a read-only root; the texts in `src/wiki/` name it as the exception.
 - **Another tool leaves the whole answer out.** `wikiTools` names the tools that read the wiki. A call that only gave an error, and `report_intent`, count for nothing.
 - **The prompts passed a test on real answers.** A change to one, also a small one, or to how claims or pieces are cut, needs that test again. Raise `CLAIMS_VERSION` when the same answer gives other claims.
-- **A mark is never stronger than its proof.** `full` needs a piece that exists and an entry for the claim in both replies. A reply we cannot read gives `unchecked`, never `none`.
+- **A mark is never stronger than its proof.** `full` needs a piece that exists and an entry for the claim in both replies. An entry of call 2 that holds something other than text or numbers counts as no entry. A reply we cannot read gives `unchecked`, never `none`.
 - **One function decides the missing words and the cut** (`wordsAndText`), so a card never calls a word missing that it shows. Store its cut; never work it out again.
 - **No text in logs or traces:** not the question, the answer, a claim or page text. A provider's error can quote the prompt, so `CheckCallError` carries the kind of failure only. The fixed words in front of each prompt fill the 160 characters that `src/ai/one-shot.ts` can log.
 - `limitMs` counts from the start of the check, and a wait for the model's quota counts inside it. Time up in call 2 keeps the marks of call 1, none of them full.

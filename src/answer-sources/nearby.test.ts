@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { placesOf, wordsAndText } from "./nearby.ts";
 import { cutPage } from "./pieces.ts";
 
-const says = (text: string, words: string, inTable = false) => placesOf(text, words, inTable).length > 0;
+const says = (text: string, words: string, bare?: "cell") => placesOf(text, words, bare).length > 0;
 /** Words of five letters and a space, `n` characters long. */
 const filler = (n: number) => "loaf ".repeat(Math.ceil(n / 5)).slice(0, n - 1) + " ";
 
@@ -16,6 +16,26 @@ describe("placesOf", () => {
     ["from 10 - 20 loaves", "10 - 20"],
     ["the fee is 3.5 % of it", "3.5%"],
     ["rye 3,5 and wheat 4,5", "3.5 %"],
+    ["the share is 3,5.", "3.5 %"],
+    ["it is 3,5 for rye", "3.5 %"],
+    ["the fee is 5% of it", "5 %"],
+    ["the fee is 5 % of it", "5%"],
+    ["the fee is 5% of it", "5"],
+    ["the fee is 5% of it", "% of it"],
+    ["see §5 there", "§ 5"],
+    ["see § 5 there", "§5"],
+    ["see §5 there", "5"],
+    ["a loaf is 5kr", "5 kr"],
+    ["a loaf is 5 kr", "5kr"],
+    ["a loaf is 5kr", "5"],
+    ["a loaf is 5kr", "kr"],
+    ["a loaf is 10-20kr", "10-20 kr"],
+    ["see §5a there", "§ 5 a"],
+    ["rolls/bread are baked", "bread"],
+    ["rolls and bread", "rolls/and"],
+    ["a three-week loaf", "three week loaf"],
+    ["a three week loaf", "three-week loaf"],
+    ["a 3-week loaf", "3 week loaf"],
   ])("«%s» says «%s»", (text, words) => expect(says(text.replace(/\*/g, ""), words)).toBe(true));
 
   test.each([
@@ -23,13 +43,24 @@ describe("placesOf", () => {
     ["the bread", "breads"],
     ["13,5 and 3,55 and 3.5.1", "3,5 %"],
     ["five weeks, or 5 weeks", "5 %"],
+    ["a loaf, or 5 of them", "5 %"],
+    ["7.5 kr", "7,5 %"],
+    ["7.5kr", "7,5 %"],
+    ["kr 7,5 for a loaf", "7,5 %"],
+    ["a loaf takes 7,5 hours", "7,5 %"],
+    ["see § 7.5 there", "7,5 %"],
+    ["see § 5a there", "§ 5"],
+    ["15kr", "5 kr"],
+    ["form ab12cd", "cd"],
+    ["a non-baker", "baker"],
+    ["loaf 10/20", "20"],
     ["på", "pa"],
     ["a loaf", "«»"],
   ])("«%s» does not say «%s»", (text, words) => expect(says(text, words)).toBe(false));
 
   test("a table's share may lack its sign, a whole number too", () => {
-    expect(says("5", "5 %", true)).toBe(true);
-    expect(says("3.5", "3,5 %", true)).toBe(true);
+    expect(says("5", "5 %", "cell")).toBe(true);
+    expect(says("3.5", "3,5 %", "cell")).toBe(true);
   });
 });
 
@@ -96,4 +127,27 @@ describe("wordsAndText", () => {
       around: { before: "", sentence: "Rye · 3.5 · Monday", after: "", moreBefore: false, moreAfter: false },
     });
   });
+
+  // One row under one heading: the named word is said, or it is missing.
+  const inRow = (cell: string, word: string, heading = "Fees") => {
+    const p = cutPage(`## ${heading}\n| Loaf | Fee |\n|---|---|\n| Rye | ${cell} |`);
+    return wordsAndText(p, p.pieces[0]!, [word]).missing.length === 0;
+  };
+
+  test.each([
+    ["5", "5 %"],
+    ["**5**", "5%"],
+    ["7.5", "7,5 %"],
+    ["5%", "5 %"],
+  ])("a cell «%s» says «%s»", (cell, word) => expect(inRow(cell, word)).toBe(true));
+
+  test.each([
+    ["5 kr", "5 %"],
+    ["5 weeks", "5 %"],
+    ["7.5 kr", "7,5 %"],
+    ["7.5 to 9", "7,5 %"],
+  ])("a cell «%s» does not say «%s»", (cell, word) => expect(inRow(cell, word)).toBe(false));
+
+  test.each([["Section 5", "5 %"], ["5", "5 %"], ["Section 7.5", "7,5 %"], ["7.5", "7,5 %"]])("a row's heading «%s» does not say «%s»", (heading, word) =>
+    expect(inRow("free", word, heading)).toBe(false));
 });
