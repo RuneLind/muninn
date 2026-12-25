@@ -49,7 +49,7 @@ mock.module("../ai/haiku-direct.ts", () => ({
 }));
 
 const { processMessage } = await import("./message-processor.ts");
-const { waitForPendingExtractions } = await import("../ai/extraction-tracker.ts");
+const { extractionTrackerStats } = await import("../ai/extraction-tracker.ts");
 const { saveScheduledTask, getScheduledTasksForUser, updateScheduledTask, disableTask, deleteTask } = await import("../db/scheduled-tasks.ts");
 const { getDb } = await import("../db/client.ts");
 const { getActiveGoals } = await import("../db/goals.ts");
@@ -75,7 +75,10 @@ async function extracted() {
   const deadline = Date.now() + 3000;
   while (!modelFails && !goalAsked && Date.now() < deadline) await Bun.sleep(2);
   if (!modelFails && !goalAsked) throw new Error("the goal extractor never ran");
-  await waitForPendingExtractions(3000);
+  // `waitForPendingExtractions` looks once every 100 ms, which every turn here would pay.
+  const running = () => extractionTrackerStats().active + extractionTrackerStats().queued;
+  while (running() > 0 && Date.now() < deadline) await Bun.sleep(2);
+  if (running() > 0) throw new Error("the extractors never finished");
 }
 
 async function turn(platform: Platform, text = "remind me every day to water the ferns", onSay?: (m: string) => Promise<void> | void, onReturn?: () => void, over: object = {}) {
