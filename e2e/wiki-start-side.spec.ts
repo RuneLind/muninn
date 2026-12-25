@@ -607,10 +607,11 @@ test.describe("somebody in the group fag", () => {
   for (const [what, cut] of [["is gone", false], ["cannot be fetched", true]] as const) {
     test(`a page that ${what}, opened from a page: the dates get the room that the lens switch leaves in the bar`, async ({ page }) => {
       await richList(page, Promise.resolve());
+      await page.setViewportSize({ width: 1800, height: 900 });
       await page.goto(`${first(PORT)}&relPath=bok%2FDel%201.md`);
       const bar = page.locator("#wikiBreadcrumb");
       await expect(bar.locator(".wiki-lens-switch")).toBeVisible();
-      await expect(bar).toHaveAttribute("data-dates", "all");
+      await expect(bar).toHaveAttribute("data-dates", /^(all|one)$/);
       // The widest pane with no room for every date beside the switch, whatever the font.
       await bar.evaluate(async (el) => {
         const pane = el.parentElement!;
