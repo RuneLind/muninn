@@ -70,7 +70,7 @@ export function streamingUiScript(): string {
         bubble._drawing = true;
         requestAnimationFrame(function() {
           bubble._drawing = false;
-          if (bubble.classList.contains('msg-streaming')) bubble.innerHTML = sanitizeHtml(formatAnswerHtml(bubble._raw), true);
+          if (bubble.classList.contains('msg-streaming')) bubble.innerHTML = sanitizeHtml(formatAnswerHtml(bubble._raw, { writing: true }), true);
           scrollToBottom();
         });
       }

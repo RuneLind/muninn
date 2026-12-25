@@ -28,6 +28,15 @@ describe("formatAnswerHtml: sums", () => {
     expect(formatAnswerHtml("$5 and $10")).toBe("$5 and $10");
   });
 
+  test("code in a cell is as written after a cell with a backtick alone", () => {
+    expect(formatAnswerHtml("| a ` b | c |\n|---|---|\n| a ` b | `is $3 \\times 4$ now` |")).toContain("<code>is $3 \\times 4$ now</code>");
+  });
+
+  test("a backtick alone holds a formula back only while the answer is written", () => {
+    expect(formatAnswerHtml("Write `a $3 \\times 4$", { writing: true })).toBe("Write `a $3 \\times 4$");
+    expect(formatAnswerHtml("Write `a $3 \\times 4$")).toBe("Write `a 3 × 4");
+  });
+
   test("a wiki page shows the formula as written", () => {
     expect(renderWikiHtml(String.raw`$3 \times 4$`, () => undefined)).toContain(String.raw`$3 \times 4$`);
   });
@@ -48,6 +57,9 @@ describe("a quote inside a list item", () => {
     ["as the whole item, with a number later", "- > The library opens at 9.", "<blockquote>The library opens at 9.</blockquote>"],
     ["that starts with a word from the list", "- > About 30 readers came.", "<blockquote>About 30 readers came.</blockquote>"],
     ["that starts with bold text", "- > **Rule 2** is new.", "<blockquote><strong>Rule 2</strong> is new.</blockquote>"],
+    ["that starts with a minus and a space", "- > - 5 things", "<blockquote>- 5 things</blockquote>"],
+    ["that starts with a star and a space", "- > * 5 things", "<blockquote>* 5 things</blockquote>"],
+    ["that starts with a dash of two signs", "- > -- 5 things", "<blockquote>-- 5 things</blockquote>"],
     ["that starts with a longer word", "- > cat 5 is a cable.", "<blockquote>cat 5 is a cable.</blockquote>"],
   ])("%s", (_what, md, html) => {
     expect(item(md)).toBe(html);
@@ -87,6 +99,12 @@ describe("a quote inside a list item", () => {
     ["> kr 500", "&gt; kr 500"],
     ["> kr. 500", "&gt; kr. 500"],
     ["> NOK 500", "&gt; NOK 500"],
+    ["> **ca.** 21 days", "&gt; <strong>ca.</strong> 21 days"],
+    ["> *ca.* 21 days", "&gt; <em>ca.</em> 21 days"],
+    ["> _ca._ 21 days", "&gt; <em>ca.</em> 21 days"],
+    ["> **$** 5", "&gt; <strong>$</strong> 5"],
+    ["> ~ 21 days", "&gt; ~ 21 days"],
+    ["> − 5", "&gt; − 5"],
   ])("«more than» on an item's own line stays text: %s", (md, html) => {
     expect(item(`- ${md}`)).toBe(html);
     expect(/<li>([\s\S]*)<\/li>/.exec(formatAnswerHtml(`1. ${md}`))![1]).toBe(html);

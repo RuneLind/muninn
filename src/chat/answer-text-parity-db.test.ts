@@ -10,7 +10,7 @@ import { Window } from "happy-dom";
 import { formatAnswerHtml } from "../web/answer-html.ts";
 import { ChatState, chatState } from "./state.ts";
 import { webFormatClientScript } from "./views/components/web-format-client.ts";
-import { conversation, openThread, plainThread, setupChatPage, startTurn, until, wikiThread } from "../test/chat-page.ts";
+import { conversation, newestTurn, openThread, plainThread, setupChatPage, startTurn, until, wikiThread } from "../test/chat-page.ts";
 
 mock.module("../ai/embeddings.ts", () => ({ generateEmbedding: async () => null, warmupEmbeddings: async () => {}, loadEmbeddingModel: async () => {} }));
 
@@ -57,7 +57,7 @@ test("twenty answers have the same HTML live, reloaded, first loaded and while t
     await turn.end("");
   }
 
-  const expected = ANSWERS.map(formatAnswerHtml);
+  const expected = ANSWERS.map((a) => formatAnswerHtml(a));
   const live = chatState.getConversation(conv)!.messages.filter((m) => m.sender === "bot").map((m) => m.text);
   expect(live).toEqual(expected);
 
@@ -74,6 +74,20 @@ test("twenty answers have the same HTML live, reloaded, first loaded and while t
   expect(written).toEqual(expected.map((html) => browser.sanitizeHtml!(html, true)));
 }, 60_000);
 
+test("code that is not closed holds a formula back in the bubble that fills, not in the text that is kept", async () => {
+  const thread = await plainThread();
+  const page = await openThread(thread.id);
+  const conv = await conversation();
+  const turn = await startTurn("chat", thread.id, "Question");
+  await turn.delta("Write `a $3 \\times 4$");
+  await until("the text is on the page", () => (page.$(".msg-streaming")?.innerHTML ?? "") !== "");
+  expect(page.$(".msg-streaming")!.textContent).toBe("Write `a $3 \\times 4$");
+  chatState.publishStreamClear(conv, thread.id, await newestTurn(thread.id));
+  await until("the text is kept", () => page.$(".msg-intermediate") !== null);
+  expect(page.$(".msg-intermediate")!.textContent).toBe("Write `a 3 × 4");
+  await turn.end("");
+}, 60_000);
+
 test("an answer on a wiki page's thread has that HTML too, live and after a reload", async () => {
   const thread = await wikiThread();
   const page = await openThread(thread.id);
@@ -82,6 +96,6 @@ test("an answer on a wiki page's thread has that HTML too, live and after a relo
   const shown = (p: typeof page) => p.all(".msg-bot .msg-body").map((e) => e.innerHTML);
   await until("the answers are on the page", () => shown(page).length === ANSWERS.length);
 
-  expect(chatState.getConversation(conv)!.messages.filter((m) => m.sender === "bot").map((m) => m.text)).toEqual(ANSWERS.map(formatAnswerHtml));
+  expect(chatState.getConversation(conv)!.messages.filter((m) => m.sender === "bot").map((m) => m.text)).toEqual(ANSWERS.map((a) => formatAnswerHtml(a)));
   expect(shown(page)).toEqual(shown(await openThread(thread.id)));
 }, 60_000);

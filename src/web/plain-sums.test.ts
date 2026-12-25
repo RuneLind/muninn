@@ -58,6 +58,19 @@ describe("plainSums", () => {
     ["a number and a letter under the line", "$\\frac{1}{2 x} \\times 3 + \\frac{1}{2x}$", "1 / (2 x) × 3 + 1 / (2x)"],
     ["a number and a unit under the line", "$\\frac{100}{2\\,\\text{kr}}$", "100 / (2\u202fkr)"],
     ["two bold numbers under the line", "$\\frac{12}{\\mathbf{2}\\,\\mathbf{3}}$", "12 / (**2**\u202f**3**)"],
+    ["a formula after code that opened on a bullet's line", "1. ```bash\n   bun test\n   ```\n2. The price is $3 \\times 4$.\n\nIn all: $$300 \\times 2 = \\mathbf{600}$$", "1. ```bash\n   bun test\n   ```\n2. The price is 3 × 4.\n\nIn all: 300 × 2 = **600**"],
+    ["a formula after code that opened after text", "Run this: ```bash\nbun test\n```\n\nThe price is $3 \\times 4$.", "Run this: ```bash\nbun test\n```\n\nThe price is 3 × 4."],
+    ["a formula after code that opened four spaces in", "    ```\n    x\n   ```\n\n$3 \\times 4$", "    ```\n    x\n   ```\n\n3 × 4"],
+    ["a formula under a bullet whose code never closes", "1. ```\n   x\n\n   $3 \\times 4$", "1. ```\n   x\n\n   3 × 4"],
+    ["a formula under a fence that never closes", "Code:\n```latex\n$$3 \\times 4$$\n\nand $3 \\times 4$", "Code:\n```latex\n3 × 4\n\nand 3 × 4"],
+    ["a formula after a backtick alone on its line", "Write `a $3 \\times 4$", "Write `a 3 × 4"],
+    ["the line after one", "Write `a\n$3 \\times 4$", "Write `a\n3 × 4"],
+    ["a formula after two backticks on two lines", "Use `a\nb` and $3 \\times 4$ here", "Use `a\nb` and 3 × 4 here"],
+    ["the line after a heading with a backtick", "## The `foo\nIt is $3 \\times 4$.", "## The `foo\nIt is 3 × 4."],
+    ["a quote after a backtick", "Stray `\n> It is $3 \\times 4$", "Stray `\n> It is 3 × 4"],
+    ["a line across after a backtick", "Stray `\n---\nIt is $3 \\times 4$", "Stray `\n---\nIt is 3 × 4"],
+    ["a row without outer lines after a backtick", "a ` | b\n---|---\nc | $3 \\times 4$", "a ` | b\n---|---\nc | 3 × 4"],
+    ["a cell between two backticks that stand alone in theirs", "| a ` b | $3 \\times 4$ | c ` d |\n|---|---|---|\n| a ` b | $3 \\times 4$ | c ` d |", "| a ` b | 3 × 4 | c ` d |\n|---|---|---|\n| a ` b | 3 × 4 | c ` d |"],
     ["a formula after a `$$` that a list item ends", "- $$3 \\times\n- $$3 \\times 4$$", "- $$3 \\times\n- 3 × 4"],
     ["a formula over several lines inside a list item", "- $$\n  3 \\times 4\n  $$", "- 3 × 4"],
     ["a plus at the start of a line in a formula on its own lines", "  $$\n3 \\times 4\n+ 2\n- 1\n$$  ", "  3 × 4 + 2 − 1  "],
@@ -121,12 +134,9 @@ describe("plainSums", () => {
     ["one that would become a numbered list", String.raw`$$2. 5 \times 3$$`],
     ["one that would become a heading", String.raw`$$# 5 \times 3$$`],
     ["one that would become a table row", String.raw`$$| 5 \times 3 |$$`],
-    ["a fence that is not closed yet", "Code:\n```latex\n$$3 \\times 4$$\n\nand $3 \\times 4$"],
-    ["an indented fence that is not closed yet, with CRLF", "Code:\r\n  ```latex\r\n\r\n$3 \\times 4$\r\n"],
-    ["a backtick that is not closed yet", "Write `$3 \\times 4$"],
-    ["the next line after one", "Write `a\n$3 \\times 4$"],
-    ["two backticks that are not closed yet, after code", "`a` and ``b $3 \\times 4$"],
-    ["a formula around a backtick that is not closed yet", "Write $3 \\times ` 4$"],
+    ["code over the edge of a cell in a row with no table", "| `a | $3 \\times 4$ b` |\n| b | c |\n| d | e |"],
+    ["the same in a row the reader takes for a table's only with one more under it", "| `a | $3 \\times 4$ b` |\n|---|---|"],
+    ["code with a `|` in it after a row of lines", "|---|\n| a |\nWrite `a | $3 \\times 4$ b`"],
     ["a formula right after a digit", "Use 2$\\frac{1}{2}$ cups"],
     ["a whole number right after a digit", "2$3 \\times 4$"],
     ["a digit, a bold sign and a formula", "2**$3 \\times 4$**"],
@@ -173,6 +183,36 @@ describe("plainSums", () => {
     expect(plainSums(md)).toBe(md);
   });
 
+  test.each([
+    ["code in a cell after one with a backtick alone", "| a ` b | `is $3 \\times 4$ now` |\n|---|---|\n| c ` d | `is $3 \\times 4$ now` |"],
+    ["code in a table after a row alone and a fence", "| a |\n```\nx\n```\n| a ` b | `is $3 \\times 4$ now` |\n|---|---|\n| c | d |"],
+    ["code in the header of a table under text", "Text\n| a ` b | `is $3 \\times 4$ now` |\n|---|---|\n| c | d |"],
+  ])("leaves %s, also while it is written", (_what, md) => {
+    expect(plainSums(md)).toBe(md);
+    expect(plainSums(md, { writing: true })).toBe(md);
+  });
+
+  test.each([
+    ["a fence", "Code:\n```latex\n$$3 \\times 4$$\n\nand $3 \\times 4$"],
+    ["an indented fence, with CRLF", "Code:\r\n  ```latex\r\n\r\n$3 \\times 4$\r\n"],
+    ["a longer fence with one inside", "````\n$3 \\times 4$\n```\n$3 \\times 4$"],
+    ["a backtick", "Write `$3 \\times 4$"],
+    ["two backticks, after code", "`a` and ``b $3 \\times 4$"],
+    ["a backtick inside a formula", "Write $3 \\times ` 4$"],
+    ["a backtick before a `|` in a sentence", "Write `a | $3 \\times 4$"],
+    ["a backtick in the row being written", "| a ` b | `is $3 \\times 4$ now"],
+  ])("while an answer is written, leaves a formula after %s that is not closed yet", (_what, md) => {
+    expect(plainSums(md, { writing: true })).toBe(md);
+  });
+
+  test.each([
+    ["the line after a backtick", "Write `a\n$3 \\times 4$", "Write `a\n3 × 4"],
+    ["an escaped backtick", "A \\` and $3 \\times 4$", "A \\` and 3 × 4"],
+    ["the cell after a backtick", "| a ` b | $3 \\times 4$ | c", "| a ` b | 3 × 4 | c"],
+  ])("while an answer is written, reads %s", (_what, md, out) => {
+    expect(plainSums(md, { writing: true })).toBe(out);
+  });
+
   test("a long text of dollar signs takes no time", () => {
     const start = performance.now();
     plainSums("$a \\times ".repeat(20_000));
@@ -193,25 +233,32 @@ describe("plainSums", () => {
     expect(performance.now() - start).toBeLessThan(1_000);
   });
 
-  test("an answer cut at any character never has its code changed", () => {
-    const sum = String.raw`$3 \times 4$`;
-    const block = String.raw`$$1{,}2 \times \mathbf{3}$$`;
-    // Every second part is a formula outside code: its source, then its plain text.
-    const parts: (string | [string, string])[] = [
-      "It is ", [sum, "3 × 4"], `. Write \`${sum}\`, or \`\`a \` ${sum}\`\`, for `, [sum, "3 × 4"],
-      `.\n\n\`\`\`latex\n${block}\n\n${sum}\n\`\`\`\n\n`, [block, "1,2 × **3**"],
-      `\n\n- One \`${sum}\` and `, [sum, "3 × 4"], `\n- Two\n\n\`\`\`\`\n\`\`\`\n${sum}\n\`\`\`\n${block}\n\`\`\`\`\n`, [sum, "3 × 4"], "\n",
-    ];
+  const SUM = String.raw`$3 \times 4$`;
+  const BLOCK = String.raw`$$1{,}2 \times \mathbf{3}$$`;
+  // Every second part is a formula outside code: its source, then its plain text.
+  test.each<[string, (string | [string, string])[]]>([
+    ["code of every kind", [
+      "It is ", [SUM, "3 × 4"], `. Write \`${SUM}\`, or \`\`a \` ${SUM}\`\`, for `, [SUM, "3 × 4"],
+      `.\n\n\`\`\`latex\n${BLOCK}\n\n${SUM}\n\`\`\`\n\n`, [BLOCK, "1,2 × **3**"],
+      `\n\n- One \`${SUM}\` and `, [SUM, "3 × 4"], `\n- Two\n\n\`\`\`\`\n\`\`\`\n${SUM}\n\`\`\`\n${BLOCK}\n\`\`\`\`\n`, [SUM, "3 × 4"], "\n",
+    ]],
+    ["backticks that stand alone, a table and a fence in a longer one", [
+      "Use `a\nb` and\n", [SUM, "3 × 4"], ` here.\n\n| a \` b | \`is ${SUM} now\` |\n|---|---|\n| c \` d | \`is ${SUM} now\` |\n| `, [SUM, "3 × 4"], " | e ` f |\n\n````\n",
+      `${SUM}\n\`\`\`\n${SUM}\n\`\`\`\`\n`, [SUM, "3 × 4"], "\n",
+    ]],
+  ])("an answer cut at any character never has its code changed: %s", (_what, parts) => {
     const whole = parts.map((p) => (typeof p === "string" ? p : p[0])).join("");
+    let shown = "";
     for (let cut = 0; cut <= whole.length; cut++) {
       let left = cut;
-      const shown = parts.map((p) => {
+      shown = parts.map((p) => {
         const source = typeof p === "string" ? p : p[0];
         const part = source.slice(0, Math.max(0, left));
         left -= source.length;
         return typeof p !== "string" && part === source ? p[1] : part;
-      });
-      expect(plainSums(whole.slice(0, cut))).toBe(shown.join(""));
+      }).join("");
+      expect(plainSums(whole.slice(0, cut), { writing: true })).toBe(shown);
     }
+    expect(plainSums(whole)).toBe(shown);
   });
 });

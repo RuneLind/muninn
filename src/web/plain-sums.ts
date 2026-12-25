@@ -3,7 +3,7 @@
  * `$$3 \times 4 = \mathbf{12}$$`, and no surface here draws formulas.
  */
 import { lineCodeSpanRanges } from "../format/code-spans.ts";
-import { readerFencedLines } from "../format/markdown-ast.ts";
+import { isSeparatorRow, isTableRow, readerFencedLines } from "../format/markdown-ast.ts";
 
 const SYMBOLS: Record<string, string> = {
   times: "×", cdot: "·", div: "÷", approx: "≈", le: "≤", leq: "≤", ge: "≥", geq: "≥", ne: "≠", pm: "±",
@@ -164,37 +164,43 @@ function standsAlone(prose: string, start: number, end: number, plain: Plain): b
   return !BINDS_RE.test(prose[signed] ?? "") && !BINDS_RE.test(prose[right] ?? "");
 }
 
-/** `text` with its code blanked at the same length: a fence as empty lines, which end a paragraph.
- *  Code not closed yet, as in an answer still being written, is code too: a fence
- *  to the end of the text, a backtick to the end of its paragraph. */
-function withoutCode(text: string): string {
+/**
+ * `text` with its code blanked at the same length: a fence as empty lines, which end a paragraph.
+ * In a finished answer, code is what the renderer shows as code: an opening line or a backtick
+ * that nothing closes is prose. While the answer is being written it can still be closed, so there
+ * it counts as code: a fence to the end of the text, a backtick to the end of its line or cell.
+ */
+function withoutCode(text: string, writing: boolean): string {
   const fenced = readerFencedLines(text);
+  const lines = text.split("\n");
   let openFence = false;
-  let openTick = false;
-  return text
-    .split("\n")
+  // Whether the rows this line stands among are a table; undefined outside rows.
+  let table: boolean | undefined;
+  return lines
     .map((line, i) => {
-      openFence ||= !fenced[i] && FENCE_RE.test(line);
-      if (openFence || fenced[i]) {
-        openTick = false;
-        return " ".repeat(line.length);
-      }
-      if (NEW_PARAGRAPH_RE.test(line)) openTick = false;
-      if (openTick) return "\0".repeat(line.length);
-      let out = "";
-      let from = 0;
-      for (const r of lineCodeSpanRanges(line)) {
-        out += line.slice(from, r.start) + "\0".repeat(r.end - r.start);
-        from = r.end;
-      }
-      out += line.slice(from);
-      // Its closed code is gone, so a backtick still here with no backslash before it is open.
-      const tick = [...out.matchAll(/\\[\s\S]|`/g)].find((m) => m[0] === "`");
-      if (!tick) return out;
-      openTick = true;
-      return out.slice(0, tick.index) + "\0".repeat(line.length - tick.index);
+      if (!isTableRow(line)) table = undefined;
+      else table ??= isSeparatorRow(lines[i + 1] ?? "") && isTableRow(lines[i + 2] ?? "");
+      openFence ||= writing && !fenced[i] && FENCE_RE.test(line);
+      if (openFence || fenced[i]) return " ".repeat(line.length);
+      // The renderer pairs backticks cell by cell in a table; a row being written has no last `|` yet.
+      const cells = (writing ? /^\s*\|/.test(line) : table) ? line.split("|") : [line];
+      return cells.map((cell) => withoutSpans(cell, writing)).join("|");
     })
     .join("\n");
+}
+
+/** A line or a table cell with its inline code blanked. */
+function withoutSpans(line: string, writing: boolean): string {
+  let out = "";
+  let from = 0;
+  for (const r of lineCodeSpanRanges(line)) {
+    out += line.slice(from, r.start) + "\0".repeat(r.end - r.start);
+    from = r.end;
+  }
+  out += line.slice(from);
+  // The closed code is gone, so a backtick still here with no backslash before it is open.
+  const tick = writing ? [...out.matchAll(/\\[\s\S]|`/g)].find((m) => m[0] === "`") : undefined;
+  return tick ? out.slice(0, tick.index) + "\0".repeat(line.length - tick.index) : out;
 }
 
 /** Whether the text from `start` to `close` goes on into another paragraph, list item, heading, quote or table row. */
@@ -213,10 +219,10 @@ function leavesBlock(prose: string, start: number, close: number): boolean {
 
 /** `text` with each formula as plain text. A formula with a sign not known
  *  here or with a sum going on outside it, a price and anything in code stay as
- *  they are written. */
-export function plainSums(text: string): string {
+ *  they are written. `writing` is for an answer that is not finished: see {@link withoutCode}. */
+export function plainSums(text: string, { writing = false } = {}): string {
   if (!text.includes("$") || !SIGN_RE.test(text)) return text;
-  const prose = withoutCode(text);
+  const prose = withoutCode(text, writing);
   // A dollar sign with a backslash before it opens and closes nothing.
   const marks = [...prose.matchAll(/\\[\s\S]|(\$+)/g)].filter((m) => m[1]);
   let out = "";
