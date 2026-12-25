@@ -325,7 +325,8 @@
       "src/chat/page-after-gap-db.test.ts",
       "src/chat/source-checks-db.test.ts",
       "src/chat/source-check-end-db.test.ts",
-      "src/dashboard/routes/answer-checks-db.test.ts"
+      "src/dashboard/routes/answer-checks-db.test.ts",
+      "src/dashboard/views/wiki-boot/wiki-inbox-picture-boot.test.ts"
     ],
     [
       "unit-3",

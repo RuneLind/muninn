@@ -65,7 +65,7 @@ describe("claimsOf", () => {
       "",
       "   The card is free for everyone who lives here.",
       "   ```",
-      "   card --new",
+      "   card --new --name of-the-child",
       "   ```",
       "2. Choose a pin code.",
     ].join("\n");
@@ -245,8 +245,9 @@ describe("claimsOf", () => {
   });
 
   test("a bracket that a bare address opens belongs to it", () => {
-    const url = "https://wiki.example/wiki?relPath=Loans[1]";
-    expect(claimsOf(`A book is lent for three weeks, says ${url}.`)[0]!.links).toEqual([url]);
+    for (const url of ["https://wiki.example/wiki?relPath=Loans[1]", "https://wiki.example/wiki?relPath=Loans{1}"]) {
+      expect(claimsOf(`A book is lent for three weeks, says ${url}.`)[0]!.links).toEqual([url]);
+    }
   });
 
   test("the links of a claim are its own", () => {
@@ -350,6 +351,8 @@ rows("a label reaches no further than the names right after it", [
   ["the next item, after a paragraph under the label", `- Kilder:\n\n  ${LOANS} – om lån\n- ${FINES}: 50 kr`, ["Fines: 50 kr"]],
   ["a nested list, after a paragraph under the label", `- Kilder:\n\n  ${LOANS} – om lån\n\n  - ${FINES}: 50 kr`, ["Fines: 50 kr"]],
   ["a paragraph in the item, after the list", `- Kilder:\n  - ${LOANS}\n\n  ${FINES}: 50 kr`, ["Fines: 50 kr"]],
+  ["a list after a quote of a label with its names", `> Kilde: ${LOANS}\n\n- ${FINES}: 50 kr`, ["Fines: 50 kr"]],
+  ["code that begins on the label's line", `- Kilder: \`\`\`sh\n  card --new\n  \`\`\`\n  ${FINES} – a child pays 0 kr`, ["Fines – a child pays 0 kr"]],
   ["a quote right after the label", `Kilder:\n\n> ${FINES} – a child pays 0 kr`, ["Fines – a child pays 0 kr"]],
   ["a list after a label with its names", `**Kilder:** ${LOANS}\n${LINKS}`, ["Loans", "Fines"]],
   ["the items after one that says something", `Kilder:\n- ${LOANS}\n- Children pay 0 kr\n- ${FINES}`, ["Children pay 0 kr", "Fines"]],
@@ -400,7 +403,40 @@ rows("a line that says something is a claim, also beside sources", [
   ["a sentence that is a link", "[A child under six pays nothing.](/wiki?relPath=Fines.md)", ["A child under six pays nothing."]],
 ]);
 
+const a = (n: number) => "a".repeat(n);
+rows("one character or one word on each side of every limit", [
+  ["a paragraph of 24 characters", a(24), []],
+  ["and of 25", a(25), [a(25)]],
+  ["a line of 89 characters that opens a list", `${a(88)}:\n- b`, ["b"]],
+  ["and of 90", `${a(89)}:\n- b`, [`${a(89)}:`, "b"]],
+  ["39 characters about a source", `Kilder:\n- ${LOANS}, ${a(39)}`, []],
+  ["and 40", `Kilder:\n- ${LOANS}, ${a(40)}`, [`Loans, ${a(40)}`]],
+  ["a link's text of 60 characters", `[${a(60)}](/x)`, []],
+  ["and of 61", `[${a(61)}](/x)`, [a(61)]],
+  ["three words before the name", `Kilder:\n- nav-wiki den saken ${LOANS}`, ["nav-wiki den saken Loans"]],
+  ["24 characters in brackets", `${LOANS} (${a(24)})`, []],
+  ["and 25", `${LOANS} (${a(25)})`, [`Loans (${a(25)})`]],
+  ["20 characters between «og» and the name", `Kilder:\n- ${LOANS} og ${a(18)} ${FINES}`, []],
+  ["and 21", `Kilder:\n- ${LOANS} og ${a(19)} ${FINES}`, [`Loans og ${a(19)} Fines`]],
+  ["five words after the label's own", "Kilder i wikien og for svaret", []],
+  ["and six", "Kilder i wikien og for svaret her", ["Kilder i wikien og for svaret her"]],
+]);
+
+rows("a sign beside a name or a label", [
+  ...["/", "·", "•", "→", "+", "&", ";", "|", "-"].map((sign): Row => [`«${sign}» after the link begins a new part`, `Kilder:\n- ${LOANS}${sign === "-" ? "" : " "}${sign} om lån`, []]),
+  ["so does a bracket with a longer text", `Kilder:\n- ${LOANS} (${a(25)})`, []],
+  ...["–", "—", "|", "-"].map((sign): Row => [`«${sign}» goes on with the label`, `Kilder ${sign} [Fines for books and films](/x)`, []]),
+  ...[".", "!", "?"].map((sign): Row => [`«${sign}» ends it`, `Kilder${sign} [Fines for books and films](/x)`, [`Kilder${sign} Fines for books and films`]]),
+  ["a label in code names no source", `\`Kilder\`:\n- ${FINES} – om gebyr`, []],
+]);
+
+rows("lines of one paragraph that begin with a small letter", [
+  ["each is a source of its own", `Kilder:\nnav-wiki ${LOANS} – hvor lenge du kan låne\nnav-wiki ${FINES} – hva et gebyr er`, []],
+  ["a sentence goes on over them, also from a source", `Kilder:\n${LOANS} – alle regler\nfor barn og voksne står i\nnav-wiki ${FINES}`, ["Loans – alle regler for barn og voksne står i nav-wiki Fines"]],
+]);
+
 rows("a question, and what answers it", [
+  ["a few words as the answer, and another question right after them", "Får barn gebyr?\n\nNei\nHva med voksne?", ["Får barn gebyr? Nei"]],
   ["a short answer in a quote", "How long can you keep a book?\n\n> Three weeks.", ["How long can you keep a book? Three weeks."]],
   ["a longer answer in a quote", `Who pays nothing in the library?\n\n> ${CHILD}`, [CHILD]],
   ["a question in a quote, and a short answer", "> How long can you keep a book?\n\nThree weeks.", ["How long can you keep a book? Three weeks."]],

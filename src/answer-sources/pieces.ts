@@ -168,7 +168,8 @@ function tagLines(text: string): Set<number> {
   return out;
 }
 
-/** An item that begins with a month: its number is a day, «3. mai 2020». Not «2. May be lent». */
+/** An item that begins with a month's name keeps its number, as that is most often a day
+ *  («3. mai 2020»). Also when it is none («3. June 12, 2026»), but not in «2. May be lent». */
 const MONTH =
   /^(?:jan(?:uary?)?|feb(?:ruary?)?|mar(?:s|ch)?|apr(?:il)?|mai|may(?!\s+\p{L})|june?|juni|july?|juli|aug(?:ust)?|sept?(?:ember)?|o[kc]t(?:ober)?|nov(?:ember)?|de[sc](?:ember)?)(?![\p{L}\p{M}\p{N}])/iu;
 
@@ -276,8 +277,8 @@ export function onlyGaveError(call: Pick<ToolCall, "output">): boolean {
 }
 
 /**
- * The pieces the model may see: those whose whole line stands in a text that a
- * tool returned in the turn. A heading or a row of column names that no tool
+ * The pieces the model may see: those whose line stands in a text that a tool
+ * returned in the turn, also as a part of another line there. A heading or a row of column names that no tool
  * returned is left out of `heading` and `text`; `piece` still has it, for the
  * card.
  */

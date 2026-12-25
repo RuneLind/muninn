@@ -63,7 +63,7 @@ export interface ClaimPlace {
   sentence: string;
   /** Set when the place is a table row. */
   row?: TableCells;
-  /** The words of the claim that neither the place nor `around` says. */
+  /** The words of the claim that neither the place, its heading and column names, nor `around` says. */
   missing: string[];
   /** What the card shows, as its reader sees it. */
   around: TextAround;

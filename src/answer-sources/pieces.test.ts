@@ -51,6 +51,15 @@ describe("cutPage", () => {
     expect(cutPage("| A | B |\n|---|---|\n| [[x and [[Loans|the loans]] | 5 kr |").pieces[0]!.row!.cells).toEqual(["[[x and [[the loans]]", "5 kr"]);
   });
 
+  test("the column names of a table end with it", () => {
+    const table = (a: string, b: string) => `| ${a} | Fee |\n|---|---|\n| ${b} | 5 kr |`;
+    expect(cutPage(`${table("Book", "Atlas")}\nThen the films.\n${table("Film", "Heidi")}`).pieces.map((p) => p.row)).toEqual([
+      { columns: ["Book", "Fee"], cells: ["Atlas", "5 kr"] },
+      undefined,
+      { columns: ["Film", "Fee"], cells: ["Heidi", "5 kr"] },
+    ]);
+  });
+
   test("a bar inside a cell or a wikilink does not split it, and a last bar may be missing", () => {
     expect(cutPage("| A | B |\n|---|---|\n| x \\| y | [[Loans|the loans]]").pieces[0]!.row).toEqual({ columns: ["A", "B"], cells: ["x | y", "[[the loans]]"] });
   });
@@ -92,7 +101,7 @@ describe("cutPage", () => {
 
   test.each([
     "kl. 20.00", "kr. 500", "avs. 2", "No. 5", "s. 12", "mill. 5", "pst. 5", "Prop. 5 L", "nr. 5", "art. 12", "pkt. 3", "sept. 2020",
-    "kl. **20.00**", "**kl.** 20.00", "avs. [2](/wiki?relPath=L.md)", "Dr. Berg", "vs. Berg", "Mr. Berg", "Mrs. Berg", "prof. Berg", "St. Olav", "_Dr. Berg_",
+    "kl. «20.00»", "kl. **20.00**", "**kl.** 20.00", "avs. [2](/wiki?relPath=L.md)", "Dr. Berg", "vs. Berg", "Mr. Berg", "Mrs. Berg", "prof. Berg", "St. Olav", "_Dr. Berg_",
   ])("a line is never cut inside «%s»", (words) => {
     const c = "The new rules of the reading room are in force from";
     expect(texts(`${A} ${c} ${words} and on. ${B}`)).toEqual([A, `${c} ${words} and on.`, B]);
@@ -113,6 +122,20 @@ describe("cutPage", () => {
     expect(c).toHaveLength(40);
     expect(texts(`${A} ${c} That is so for all. ${B}`)).toEqual([A, `${c} That is so for all.`, B]);
     expect(texts(`${A} And ${c} That is so for all. ${B}`)).toEqual([A, `And ${c}`, `That is so for all. ${B}`]);
+  });
+
+  test("a line is cut from 160 characters, and so is bold text inside one from 161", () => {
+    const two = (n: number) => [`${"loaf ".repeat(20)}ends.`, `And ${"so ".repeat(60)}`.slice(0, n - 107) + "."];
+    for (const [length, pieces] of [[159, 1], [160, 2]] as const) {
+      const line = two(length).join(" ");
+      expect(line).toHaveLength(length);
+      expect(texts(line)).toHaveLength(pieces);
+    }
+    for (const [length, pieces] of [[160, 1], [161, 2]] as const) {
+      const bold = `**${two(length - 4).join(" ")}**`;
+      expect(bold).toHaveLength(length);
+      expect(texts(`${bold} in all`)).toHaveLength(pieces);
+    }
   });
 
   test("a line stands whole when a cut would fall in text that the reader drops", () => {
@@ -136,6 +159,7 @@ describe("cutPage", () => {
     expect(shown(`3. jan. ${rest}`)).toEqual([`3. jan. ${rest}`]);
     expect(shown(`17. mai ${rest}\n3.  juni ${rest}\n\n- A list\n  1. mai ${rest}`)).toEqual([`17. mai ${rest}`, `3. juni ${rest}`, "A list", `1. mai ${rest}`]);
     expect(shown(`<Callout title="x">3. mai ${rest}</Callout>`)).toEqual([`3. mai ${rest}`]);
+    expect(shown(`<Callout title="mai ${rest}">3. mai ${rest}</Callout>`)).toEqual([`3. mai ${rest}`]);
     expect(shown(`3. mai 2020 ${A} ${B}`)).toEqual([`3. mai 2020 ${A}`, B]);
   });
 
@@ -198,6 +222,10 @@ describe("cutPage", () => {
     expect(shown(body).join(" ")).toBe(code.reduce((t, c) => t.replace(c, ""), drawn(body)).replace(/\s+/g, " ").trim());
   });
 
+  test("a component's text is cut as text, also when its title says the same", () => {
+    expect(shown(`<Callout title="${A} ${B}">${A} ${B}</Callout>`)).toEqual([A, B]);
+  });
+
   test("a component alone on its line shows its text, and a list of steps its words", () => {
     expect(shown('<Callout title="x">A child never pays.</Callout>\n<Fold title="y"><Callout>- Not on Sundays.</Callout></Fold>')).toEqual(["A child never pays.", "Not on Sundays."]);
     expect(shown("<Checklist>\n- [x] Lend the book.\n- [ ] Take it back.\n</Checklist>")).toEqual(["Lend the book.", "Take it back."]);
@@ -242,7 +270,7 @@ describe("cutPage", () => {
     }
   });
 
-  /** A page of 100,000 characters takes under 200 ms, an answer under 1 s; the rest is room for a slow machine. */
+  /** A page of 100,000 characters takes under 0.5 s, an answer under 1 s; the rest is room for a slow machine. */
   const LONG = 100_000;
   const quick = (run: () => unknown) => {
     const start = performance.now();

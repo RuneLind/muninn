@@ -62,7 +62,7 @@ export interface ToolCall {
    * Tool result captured from the connector. JSON-stringified, capped at 16 KB.
    * If the original exceeded the cap, the value is `{"_truncated":true,"_originalBytes":N,"head":"..."}`.
    * Set whatever `TRACING_CAPTURE_TOOL_OUTPUTS` says: that setting only decides what the trace stores
-   * (`recordToolSpan`). Undefined when the connector could not surface a result.
+   * (`attachToolSpans`). Undefined when the connector could not surface a result.
    */
   output?: string;
   /**

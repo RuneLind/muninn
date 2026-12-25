@@ -47,6 +47,7 @@ beforeAll(async () => {
   for (const dir of [library, archive]) await mkdir(path.join(dir, "concepts"), { recursive: true });
   await writeFile(path.join(library, "concepts/Loans.md"), LOANS);
   await writeFile(path.join(library, "concepts/Rooms.md"), ROOMS);
+  await writeFile(path.join(library, "concepts/Shelf.html"), "A film is lent for one week.\n");
   await writeFile(path.join(archive, "concepts/Boxes.md"), "# Boxes\n\nA box is kept for ten years.\n");
 });
 beforeEach(() => {
@@ -126,7 +127,7 @@ describe("the links in an answer", () => {
 
   test.each([
     HERE.replace("/wiki?", "/foo/wiki?"), HERE.replace("/wiki?", "/wikis?"), HERE.replace("/wiki?", "/wiki/x?"), `[Loans](/foo${PATH})`, `wiki.example${PATH}`,
-    `https://evil.example/?next=${PATH}`,
+    `https://evil.example/?next=${PATH}`, `docs_${PATH}`, `docs__${PATH}`,
   ])("another path is not ours: %s", async (text) => expect(await found(text)).toBe(false));
 
   // Each kind of address, with what may follow it, in each place.
@@ -149,9 +150,24 @@ describe("the links in an answer", () => {
     }
     // A link that was cut off is text.
     expect(await found(`[Loans](${PATH}.`)).toBe(true);
+    expect(await found(`<${HERE}. And more`)).toBe(true);
     // A link's text that is an address: the link counts, not the two as one.
     expect(await found(`[${PATH}](${PATH})`)).toBe(true);
     expect(await found(`[${PATH}](https://other.example/x)`)).toBe(true);
+  });
+
+  test("a link that names no wiki is one to the default wiki, but not when `WIKI_DIR` is set", async () => {
+    const before = process.env.WIKI_DIR;
+    const bare = `[Loans](${PATH.replace("wiki=library&", "")})`;
+    try {
+      delete process.env.WIKI_DIR;
+      expect(await found(bare)).toBe(true);
+      process.env.WIKI_DIR = library;
+      expect([await found(bare), await found(HERE)]).toEqual([false, true]);
+    } finally {
+      if (before === undefined) delete process.env.WIKI_DIR;
+      else process.env.WIKI_DIR = before;
+    }
   });
 
   test("an instance that knows its own addresses counts no other host", async () => {
@@ -391,7 +407,9 @@ describe("checkAnswerSources", () => {
       expect(marks(result)).toEqual(["full", "half", "red"]);
       expect(calls).toHaveLength(3);
       expect(calls[1]!.prompt).toBe(calls[0]!.prompt);
-      expect(calls[0]!.timeoutMs).toBeLessThanOrEqual(SOURCE_CHECK_LIMIT_MS);
+      expect(SOURCE_CHECK_LIMIT_MS).toBe(120_000);
+      expect(calls[0]!.timeoutMs).toBeLessThanOrEqual(120_000);
+      expect(calls[0]!.timeoutMs).toBeGreaterThan(115_000);
       expect(calls[2]!.timeoutMs).toBeLessThanOrEqual(calls[0]!.timeoutMs);
     });
 
@@ -405,6 +423,12 @@ describe("checkAnswerSources", () => {
       const { result, calls } = await run({}, FIRST, '[{"n":2,"not":[{"n":1,"not":[]}]},{"n":1,"not":["three', [{ n: 1, not: ["Loans"] }, { n: 2, not: [] }]);
       expect(calls).toHaveLength(3);
       expect(marks(result)).toEqual(["full", "half", "red"]);
+    });
+
+    test("the model that is named: the reply's, else the bot's, else the instance's", async () => {
+      const oneShot = (async () => ({ ...reply(JSON.stringify([{ c: 1, at: null, fit: "none" }])), model: "" })) as unknown as typeof executeOneShot;
+      expect((await run({ oneShot })).result.model).toBe("set-model");
+      expect((await run({ oneShot, bot: driveBot("/nowhere") })).result.model).toBe(driveConfig.claudeModel);
     });
 
     test("call 1 without a list two times has failed", async () => {
@@ -557,6 +581,11 @@ describe("checkAnswerSources", () => {
       expect((await run({ toolCalls: [{ name: "library_read", output }] })).result).toMatchObject({ reason: "no_wiki_text" });
     });
 
+    test("a linked page that no line was fetched from goes along with its name, and no more", async () => {
+      const { calls } = await run({ answer: `You may keep a book for three weeks: ${link("Loans")} and ${link("Rooms")}.` }, []);
+      expect(calls[0]!.prompt).toContain("\n\n# Page 2: Rooms\n\n\nAnswer with");
+    });
+
     test("a heading that no tool returned, after one that was, is another part of the page", async () => {
       const { calls } = await run({ toolCalls: [{ name: "library_read", output: "# Loans\n- A film is lent for one week.\n| Book | 5 kr |" }] }, [{ c: 3, at: "1-2", fit: "same" }], []);
       expect(calls[0]!.prompt).toContain("## Loans\n[1-1] - A film is lent for one week.\n## (another part of the page)\n[1-2] Book · 5 kr\n");
@@ -644,6 +673,7 @@ describe("checkAnswerSources", () => {
       ["only a wiki that may not be sent", { answer: `A box is kept for ten years: ${link("Boxes", "archive")}.`, toolCalls: [{ name: "library_read", output: "A box is kept for ten years." }] }],
       ["a page that no tool returned", { answer: `A room is free for two hours: ${link("Rooms")}.` }],
       ["a page that does not exist", { answer: `A loan is free, says the page on ${link("Nothing")}.` }],
+      ["a page that is not markdown", { answer: `A film is lent for one week, says ${link("Shelf").replace(".md", ".html")}.` }],
       ["a wiki that does not exist", { answer: `A loan is free, says the page on ${link("Loans", "nowhere")}.` }],
       ["no link at all", { answer: "You may keep a book for three weeks." }],
       ["a search that found nothing", { toolCalls: [{ name: "library_find", output: "No page says «giraffe»." }] }],
@@ -813,11 +843,22 @@ describe("over the wire", () => {
 
   test("a wait for the model's quota counts inside the limit, and the call is stopped at it", async () => {
     upstream.script({ status: 429, body: "{}" });
-    const { result } = await run({ bot: bot(), oneShot: undefined, limitMs: 200 });
-    expect(result).toMatchObject({ status: "failed", reason: "time_up" });
-    const asked = upstream.requests.length;
-    await Bun.sleep(1_300);
-    expect(upstream.requests).toHaveLength(asked);
+    // The wait is made far longer than the limit, so only the limit can end it.
+    const { sleep } = retryClock;
+    const waits: Promise<string>[] = [];
+    retryClock.sleep = (_, signal) => {
+      const wait = sleep(60_000, signal);
+      waits.push(wait.then(() => "over", () => "stopped"));
+      return wait;
+    };
+    try {
+      const { result } = await run({ bot: bot(), oneShot: undefined, limitMs: 1_000 });
+      expect(result).toMatchObject({ status: "failed", reason: "time_up" });
+      expect(await Promise.all(waits)).toEqual(["stopped"]);
+      expect(upstream.requests).toHaveLength(1);
+    } finally {
+      retryClock.sleep = sleep;
+    }
   });
 });
 

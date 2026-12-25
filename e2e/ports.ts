@@ -365,6 +365,7 @@ export const E2E_PORTS = {
   "wiki-answer-card": 3133,
   "wiki-question-table": 3458,
   "wiki-question-package": 3459,
+  "wiki-package-visit": 3481,
   "wiki-story": 3460,
   // The answer export button (answer cards PR 4): auth off, and nais at role `user`.
   "wiki-answer-export": 3134,

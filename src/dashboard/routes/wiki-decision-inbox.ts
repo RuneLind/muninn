@@ -21,8 +21,10 @@ import { scopeVerdict, triageScope } from "../../wiki/decision-triage/scope.ts";
 import { getWikiRegistry } from "../../wiki/registry-memo.ts";
 import type { WikiRegistryEntry } from "../../wiki/registry.ts";
 import { getWikiIndex, stripFrontmatter } from "../../wiki/store.ts";
-import { parseBlocks } from "../../format/markdown-ast.ts";
-import { parseQuestionPage, QUESTION_NOT_SURE } from "../../format/question.ts";
+import { parseBlocks, type Block, type UlBlock } from "../../format/markdown-ast.ts";
+import { laidOpenBlocks, parseQuestionPage, questionBodyText, QUESTION_NOT_SURE } from "../../format/question.ts";
+import { escapeHtml } from "../../format/markdown-core.ts";
+import { restoreParkedSentinels } from "../../format/rendered-code.ts";
 import { unclosedCards } from "../../format/question-unclosed.ts";
 import { closeCardEdit, type CloseRuling } from "../../format/question-close.ts";
 import { defaultPageWriteIo, writeWikiPage } from "../../wiki/page-write.ts";
@@ -32,10 +34,14 @@ import { sha256, todayOslo } from "../../gardener/util.ts";
 import { postCollectionUpdate } from "../../wiki/reindex.ts";
 import { discoverAllBots } from "../../bots/config.ts";
 import { requireJsonRequest } from "./json-request.ts";
-import { formatWebHtml } from "../../web/web-format.ts";
+import { collapseBlockSpacing, formatWebHtml } from "../../web/web-format.ts";
 import { questionPackage, readQuestionTable } from "../../format/question-table.ts";
-import { writtenCards } from "../../wiki/writing-checks.ts";
-import { parseQuestionChoices, splitQuestionLine } from "../../format/question-choices.ts";
+import { questionTableViewHtml } from "../../format/question-table-view.ts";
+import { DEFAULT_QUESTION_LANGUAGE, type QuestionLanguage } from "../../format/question-labels.ts";
+import { packageNeeds, readVisits } from "../../format/question-visit.ts";
+import { wikiLinksAsText } from "../../wiki/decision-text.ts";
+import { writtenCards, type WrittenCard } from "../../wiki/writing-checks.ts";
+import { CHOICE_ROW_RE, parseQuestionChoices, splitQuestionLine } from "../../format/question-choices.ts";
 
 const log = getLog("dashboard", "wiki-decision-inbox");
 
@@ -58,6 +64,9 @@ export interface InboxCard {
   /** The row names of a table with ticks and prices, as the own-mix line writes
    *  them (`question-package.ts`); absent on any other card. */
   packageRows?: string[];
+  /** The wiki's language, on a card whose text holds the page's own picture of its
+   *  package, with rows to tick ({@link inboxPictureHtml}). */
+  pictureLanguage?: QuestionLanguage;
   targets: string[];
   /** The commit that added the card, ISO; null when none holds it or the lookup failed. */
   added: string | null;
@@ -98,14 +107,87 @@ export function renderInboxBody(body: string, choices: readonly string[]): Pick<
   };
 }
 
-/** Per card id, its package's row names, read as the page reads the table. */
-export function packageRowsOf(content: string): Map<string, string[]> {
-  const out = new Map<string, string[]>();
-  for (const { question, children, text } of writtenCards(content)) {
-    const read = question.id === null ? null : readQuestionTable(children, question.choices, text);
-    if (read?.kind === "package") out.set(question.id!, questionPackage(read, null, text).rows.map((r) => r.name));
+/** What the board needs to know of a card's tables, read as the page reads them. */
+interface CardTables {
+  card: WrittenCard;
+  /** The package's row names; null on a card with no package. */
+  rows: string[] | null;
+  /** The card has a visit, or a package whose rows need each other. */
+  pictured: boolean;
+}
+
+function cardTablesOf(card: WrittenCard): CardTables {
+  const { children, question, text } = card;
+  const read = readQuestionTable(children, question.choices, text);
+  const { needs, faults } = packageNeeds(read, text);
+  return {
+    card,
+    rows: read?.kind === "package" ? questionPackage(read, null, text).rows.map((r) => r.name) : null,
+    pictured: needs !== null || faults.length > 0 || readVisits(children, question.choices, read, text).length > 0,
+  };
+}
+
+/** Per card id, its tables. */
+function tablesByCard(content: string): Map<string, CardTables> {
+  return new Map(writtenCards(content).flatMap((c) => (c.question.id === null ? [] : [[c.question.id, cardTablesOf(c)] as const])));
+}
+
+/** The card's blocks as the board shows them: folds laid open, the question line
+ *  left out (the board has it as the title), and the list the answers' rows begin
+ *  in as two, before them and from them on. `rowsAt`: the list with those rows, -1
+ *  when they are not points of a list. */
+function boardBlocks(card: readonly Block[]): { children: Block[]; rowsAt: number } {
+  const isRow = (b: Block) => questionBodyText([b]).split("\n").some((line) => CHOICE_ROW_RE.test(line));
+  const children = laidOpenBlocks(card);
+  const first = children[0];
+  if (first?.type === "text") {
+    const { rest } = splitQuestionLine(first.lines.join("\n"));
+    children.splice(0, 1, ...(rest ? [{ ...first, lines: rest.split("\n") }] : []));
   }
-  return out;
+  const at = children.findIndex(isRow);
+  const list = children[at];
+  if (list?.type !== "ul") return { children, rowsAt: -1 };
+  const k = list.items.findIndex((item) => CHOICE_ROW_RE.test(`- ${item}`));
+  const part = (from: number, to?: number): UlBlock => ({ ...list, items: list.items.slice(from, to), nested: list.nested?.slice(from, to) });
+  if (k < 0 || isRow(part(0, k))) return { children, rowsAt: -1 };
+  if (k > 0) children.splice(at, 1, part(0, k), part(k));
+  return { children, rowsAt: k > 0 ? at + 1 : at };
+}
+
+/**
+ * The card's text as the page draws it, when it has a visit or a package whose rows
+ * need each other: the package's picture, or the tables of a card with no package,
+ * and the reason under a visit that is not drawn. With `toRows` it stops where the
+ * board's own rows for the answers begin. It is drawn from the page's own blocks, and
+ * no text is read back: what stands in a fold is shown, and is never the card's
+ * package, visit or answer names. Null for every other card, and for three kinds that
+ * keep plain tables: the package or a visit stands after the answers' rows; those rows
+ * stand under another point of a list; the card has no package, and a fold has one
+ * before any other table with the answers as headings, so the reason would deny it.
+ */
+function inboxPictureHtml({ card, rows, pictured }: CardTables, toRows: boolean, language: QuestionLanguage): string | null {
+  if (!pictured) return null;
+  const { choices, links } = card.parked;
+  const { children, rowsAt } = boardBlocks(card.children);
+  let html: string | null = null;
+  formatWebHtml("<Question>\n\n.\n\n</Question>", {
+    views: true,
+    question: { questionsTo: [], language, answerable: false },
+    wikiLinkTexts: links.map(wikiLinksAsText),
+    questionTableView: (input) => {
+      const { text } = input;
+      if (rows === null && readQuestionTable(children, choices, text)?.kind === "package") return null;
+      const read = readQuestionTable(card.children, choices, text);
+      const own = [read, ...readVisits(card.children, choices, read, text)].flatMap((t) => (t ? [children.indexOf(t.table)] : []));
+      if (toRows && Math.max(...own) > rowsAt) return null;
+      html = questionTableViewHtml({ ...input, choices, children, card: card.children, until: toRows ? rowsAt : undefined, onlyPackage: true });
+      return html;
+    },
+  });
+  if (html === null) return null;
+  // The board shows line ends (`pre-line`): as few as in a card without a picture, and none beside the picture, whose margin is its own.
+  const spaced = collapseBlockSpacing(html).replace(/\n+(?=<section )|(?<=<\/section>)\n+/g, "").trim();
+  return restoreParkedSentinels(spaced, "WIKIPAGELINK", links.map((l) => escapeHtml(wikiLinksAsText(l))), links);
 }
 
 export interface DecisionInboxBody {
@@ -168,7 +250,8 @@ export async function readDecisionInbox(entry: WikiRegistryEntry, deps: Decision
     owner: answerConfig.owner,
     groups: answerConfig.groups,
   };
-  const rowsByPage = new Map(open.pages.map((p) => [p.relPath, packageRowsOf(texts.get(p.relPath) ?? "")]));
+  const language = index.readerConfig?.language ?? DEFAULT_QUESTION_LANGUAGE;
+  const tablesByPage = new Map(open.pages.map((p) => [p.relPath, tablesByCard(texts.get(p.relPath) ?? "")]));
   const cards: InboxCard[] = [];
   for (const ref of open.cards) {
     const read = open.pages.find((p) => p.relPath === ref.relPath)!;
@@ -178,16 +261,23 @@ export async function readDecisionInbox(entry: WikiRegistryEntry, deps: Decision
     // An open card is never a duplicated id, so the first block is the one the route hashes.
     const question = read.page.questions.find((x) => x.id === ref.id)!;
     const mine = viewerAnswer(ref.relPath, ref.id);
-    const packageRows = rowsByPage.get(ref.relPath)?.get(ref.id);
+    const tables = tablesByPage.get(ref.relPath)?.get(ref.id);
+    const text = renderInboxBody(question.drawBody, card.choices);
+    const picture = tables ? inboxPictureHtml(tables, text.structured !== null, language) : null;
+    if (picture !== null) {
+      if (text.structured) text.structured.context = picture;
+      else text.bodyHtml = picture;
+    }
     cards.push({
       relPath: ref.relPath,
       id: ref.id,
       title: index.resolveRelPath(ref.relPath)?.title ?? ref.relPath,
       body: card.body,
-      ...renderInboxBody(question.drawBody, card.choices),
+      ...text,
       choices: card.choices,
       recommendation: card.recommendation,
-      ...(packageRows ? { packageRows } : {}),
+      ...(tables?.rows ? { packageRows: tables.rows } : {}),
+      ...(tables?.rows && picture !== null ? { pictureLanguage: language } : {}),
       targets: card.targets,
       added: typeof card.addedCommit === "object" ? card.addedCommit.date : null,
       laneSince: card.waitingLanes.find((l) => l.since)?.since ?? null,

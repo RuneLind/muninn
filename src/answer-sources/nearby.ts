@@ -18,7 +18,8 @@ export interface TextAround {
   /** The sentence as its reader sees it. A table row: its cells with « · » between. */
   sentence: string;
   after: string;
-  /** Whether the text under the same heading goes on past the cut on that side. */
+  /** Whether the text under the same heading goes on past the cut on that side.
+   *  Always false for a table row, also when the page goes on. */
   moreBefore: boolean;
   moreAfter: boolean;
 }
