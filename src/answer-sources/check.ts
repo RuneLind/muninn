@@ -10,7 +10,7 @@ import { classifyFailure } from "../ai/failure.ts";
 import { executeOneShot } from "../ai/one-shot.ts";
 import { isReportIntentTool } from "../ai/stream-parser.ts";
 import { tracedOneShot } from "../core/traced-one-shot.ts";
-import { CLAIMS_VERSION, claimsOf } from "../format/claims.ts";
+import { CLAIMS_VERSION, claimsOf, plainText } from "../format/claims.ts";
 import { getLog } from "../logging.ts";
 import { isMarkdownWikiPath } from "../wiki/page-text.ts";
 import { isModelWikiRoot, isReadonlyWikiRoot } from "../wiki/readonly.ts";
@@ -127,18 +127,43 @@ async function sourcePages(answer: string, returned: readonly string[]): Promise
   return pages;
 }
 
-/** The JSON list in a reply, or null. Its text may hold other brackets first. */
+/** The offset right after the bracket that closes the one at `open`, or -1. */
+function closeOf(text: string, open: number): number {
+  const token = /"(?:[^"\\]|\\.)*"|[[\]{}]/g;
+  token.lastIndex = open;
+  let depth = 0;
+  for (let m = token.exec(text); m; m = token.exec(text)) {
+    if (m[0] === "[" || m[0] === "{") depth++;
+    else if ((m[0] === "]" || m[0] === "}") && --depth === 0) return token.lastIndex;
+  }
+  return -1;
+}
+
+/**
+ * The last complete list of entries in a reply, whatever text stands around it,
+ * or null. An entry has its claim's number, so a list inside an entry is not
+ * taken for the reply's when that one was cut off. An empty list counts only
+ * when it is the whole reply.
+ */
 export function listIn(reply: string): Record<string, unknown>[] | null {
-  const end = reply.lastIndexOf("]") + 1;
-  for (const open of [...reply.matchAll(/\[(?=\s*[{\]])/g)].slice(0, 20)) {
+  if (/^\s*(?:```\w*\s*)?\[\s*\]\s*(?:```\s*)?$/.test(reply)) return [];
+  let last: Record<string, unknown>[] | null = null;
+  let end = 0;
+  for (const { index } of [...reply.matchAll(/\[(?=\s*\{)/g)].slice(0, 100)) {
+    if (index < end) continue;
+    const close = closeOf(reply, index);
     try {
-      const list = JSON.parse(reply.slice(open.index, end)) as unknown[];
-      return list.filter((x): x is Record<string, unknown> => typeof x === "object" && x !== null);
+      const list = (JSON.parse(reply.slice(index, Math.max(close, index))) as unknown[]).filter(
+        (x): x is Record<string, unknown> => typeof x === "object" && x !== null,
+      );
+      if (!list.some((x) => "c" in x || "n" in x)) continue;
+      last = list;
+      end = close;
     } catch {
-      // The next bracket may open it.
+      // Not a list, or one that was cut off. The next bracket may open one.
     }
   }
-  return null;
+  return last;
 }
 
 /** A model call failed. Its message names the kind only: an error's own text can
@@ -204,11 +229,29 @@ function pieceAt(pages: readonly SourcePage[], at: unknown): { page: SourcePage;
 
 const PLACED_MARKS: Record<string, ClaimMark> = { same: "full", part: "half", other: "red" };
 
+/** Whether an entry's number is `n`. `Number(true)` is 1, and so is `Number([1])`. */
+const isNumber = (id: unknown, n: number) => (typeof id === "number" || typeof id === "string") && Number(id) === n;
+
+const AROUND_WORDS = "[\\s\"'`«»‹›“”„‟‘’‚.…]+";
+
+/** `word` as the claim has it, or undefined. Capitals, spaces, bold signs, and
+ *  quotation marks and dots around it do not count, nor how a number is written. */
+function inClaim(word: string, claim: string): string | undefined {
+  if (!/[\p{L}\p{N}]/u.test(word)) return undefined;
+  if (claim.includes(word)) return word;
+  const bare = plainText(word).replace(new RegExp(`^${AROUND_WORDS}|${AROUND_WORDS}$`, "g"), "");
+  const form = bare
+    .replace(/[\\^$*+?.()|[\]{}]/g, "\\$&")
+    .replace(/(?<=\d)(?:\\\.|,)(?=\d)/g, "[.,]")
+    .replace(/(?<=\d)(?=(?:\d{3})+(?!\d))/g, "[\\s.]?");
+  return new RegExp(form, "iu").exec(claim)?.[0] || undefined;
+}
+
 /** The words call 2 named for claim `n`, or null when it gave no usable entry. */
 function namedWords(list: Record<string, unknown>[] | null, n: number, claim: string): string[] | null {
-  const not = list?.find((x) => Number(x.n) === n)?.not;
-  if (!Array.isArray(not)) return null;
-  return [...new Set(not.filter((w): w is string => typeof w === "string" && /[\p{L}\p{N}]/u.test(w) && claim.includes(w)))];
+  const not = list?.find((x) => isNumber(x.n, n))?.not;
+  if (!Array.isArray(not) || !not.every((w) => typeof w === "string" || typeof w === "number")) return null;
+  return [...new Set(not.flatMap((w) => inClaim(String(w), claim) ?? []))];
 }
 
 async function check(input: AnswerSourcesInput, deadline: number, setModel: (model: string) => void): Promise<Outcome> {
@@ -226,7 +269,7 @@ async function check(input: AnswerSourcesInput, deadline: number, setModel: (mod
   setModel(first.model);
 
   const found = claims.map(({ n, text }, i) => {
-    const entry = i < sent.length ? first.list.find((x) => Number(x.c) === n) : undefined;
+    const entry = i < sent.length ? first.list.find((x) => isNumber(x.c, n)) : undefined;
     const fit = typeof entry?.fit === "string" ? entry.fit : "";
     if (fit === "none" || fit === "opens") return { n, text, mark: fit as ClaimMark };
     const at = Object.hasOwn(PLACED_MARKS, fit) ? pieceAt(pages, entry!.at) : undefined;

@@ -191,8 +191,44 @@ describe("checkAnswerSources", () => {
     });
 
     test("call 2 names only words that are not in the claim: full", async () => {
-      const { result } = await run({}, FIRST, [{ n: 1, not: ["four weeks", "", " ", ".", 7] }]);
+      const { result } = await run({}, FIRST, [{ n: 1, not: ["four weeks", "", " ", ".", "<b5>", 7] }]);
       expect(marks(result)[0]).toBe("full");
+    });
+
+    const SIX = { answer: `You may keep a book for 6 weeks, or 7,5 in July, or 1 000 days: ${link("Loans")}.` };
+    test.each([
+      ["a number", 6, "6"],
+      ["a number with decimals", 7.5, "7,5"],
+      ["a number of thousands", 1000, "1 000"],
+      ["other capitals", "6 Weeks", "6 weeks"],
+      ["dots around it", "…6 weeks...", "6 weeks"],
+      ["bold signs", "**6 weeks**", "6 weeks"],
+      ["bold signs and quotation marks", "«**6** weeks»", "6 weeks"],
+      ["two spaces", "6  weeks", "6 weeks"],
+      ["a hard space", "6\u00a0weeks", "6 weeks"],
+    ])("call 2 names a missing word with %s: half-filled, and the word as the claim has it", async (_, word, shown) => {
+      const { result } = await run(SIX, [FIRST[0]], [{ n: 1, not: [word] }]);
+      expect(marks(result)).toEqual(["half"]);
+      expect(missing(result)).toEqual([[shown]]);
+    });
+
+    test.each([
+      ["an object", { text: "6 weeks" }],
+      ["a list", ["6 weeks"]],
+      ["null", null],
+      ["true", true],
+    ])("call 2 names %s, which is no text: half-filled, with no missing words", async (_, word) => {
+      for (const not of [[word], ["July", word]]) {
+        const { result } = await run(SIX, [FIRST[0]], [{ n: 1, not }]);
+        expect(marks(result)).toEqual(["half"]);
+        expect(missing(result)).toEqual([[]]);
+      }
+    });
+
+    test.each([[true], [[1]]])("%p is not the number of claim 1, in either reply", async (one) => {
+      expect(marks((await run({}, [{ c: one, at: "1-1", fit: "same" }], SECOND)).result)[0]).toBe("unchecked");
+      expect(marks((await run({}, [FIRST[0]], [{ n: one, not: [] }])).result)[0]).toBe("half");
+      expect(marks((await run({}, [{ ...FIRST[0], c: "1" }], [{ n: "1", not: [] }])).result)[0]).toBe("full");
     });
   });
 
@@ -204,6 +240,12 @@ describe("checkAnswerSources", () => {
       expect(calls[1]!.prompt).toBe(calls[0]!.prompt);
       expect(calls[0]!.timeoutMs).toBeLessThanOrEqual(SOURCE_CHECK_LIMIT_MS);
       expect(calls[2]!.timeoutMs).toBeLessThanOrEqual(calls[0]!.timeoutMs);
+    });
+
+    test("a reply that was cut off is asked for once more", async () => {
+      const { result, calls } = await run({}, FIRST, '[{"n":1,"not":[]},{"n":2,"not":["o', SECOND);
+      expect(calls).toHaveLength(3);
+      expect(marks(result)).toEqual(["full", "half", "red"]);
     });
 
     test("call 1 without a list two times has failed", async () => {
@@ -402,9 +444,36 @@ describe("over the wire", () => {
   });
 });
 
-test("listIn finds the list behind other brackets, and says when there is none", () => {
-  expect(listIn('See [1-1] and [note]: [{"c":1}]')).toEqual([{ c: 1 }]);
-  expect(listIn("[]")).toEqual([]);
-  expect(listIn('[{"c":1}')).toBeNull();
-  expect(listIn("none")).toBeNull();
+describe("listIn", () => {
+  const LIST = '[{"c":1,"at":"1-1","fit":"same"}]';
+  const list = [{ c: 1, at: "1-1", fit: "same" }];
+
+  test.each([
+    ["other brackets before it", `See [1-1] and [note]: ${LIST}`],
+    ["a bracket after it", `${LIST}\nPiece [1-1] says it.`],
+    ["an empty list after it", `${LIST}\nNothing else: []`],
+    ["another list before it", `[{"c":1,"at":null,"fit":"none"}] No, wait: ${LIST}`],
+    ["the form of a list before it", `As [{"c":…,"at":"…"}]: ${LIST}`],
+    ["a list that was cut off after it", `${LIST}\nAgain: [{"c":1,"at`],
+    ["an object around it", `{"claims":${LIST}}`],
+  ])("finds the list with %s", (_, reply) => expect(listIn(reply)).toEqual(list));
+
+  test("a bracket or a quotation mark inside a text ends nothing", () => {
+    expect(listIn('[{"n":1,"not":["a }] or \\"b\\""]}] [1-1]')).toEqual([{ n: 1, not: ['a }] or "b"'] }]);
+  });
+
+  test("a list inside an entry is part of it", () => {
+    expect(listIn('[{"n":1,"not":[{"n":2}]}]')).toEqual([{ n: 1, not: [{ n: 2 }] }]);
+  });
+
+  test.each([["[]"], [" [ ]\n"], ["```json\n[]\n```"]])("%j is an empty list", (reply) => expect(listIn(reply)).toEqual([]));
+
+  test.each([
+    ["none"],
+    ["I found nothing: []"],
+    ['[{"c":1}'],
+    ['[{"n":1,"not":[]},{"n":2,"not":["5'],
+    ['[{"n":1,"not":[{"text":"5 weeks"}]},{"n":2,"not":["5'],
+    ['[{"n":1 "not":[{"text":"5 weeks"}]}]'],
+  ])("%j holds no list", (reply) => expect(listIn(reply)).toBeNull());
 });
