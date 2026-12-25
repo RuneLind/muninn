@@ -199,6 +199,12 @@ describe("a model service that is busy or down", () => {
   });
 });
 
+test("a call without a name is still dropped in a run that has tools", async () => {
+  const step: UpstreamStep = { chunks: [textChunk("Oslo"), { choices: [{ delta: { tool_calls: [{ id: "c1", function: { arguments: "{}" } }] } }] }] };
+  const r = await run([step]);
+  expect([r.result?.result, r.requests, r.toolStarts]).toEqual(["Oslo", 1, 0]);
+});
+
 test("the kind is read from more of the error body than the log keeps", async () => {
   upstream.script({ status: 400, body: JSON.stringify({ error: { message: `${"x".repeat(1_000)} the prompt is too long for this model` } }) });
   const error = await executePrompt("why do I see «the prompt is too long for this model»", config, bot()).catch((e) => e);
@@ -209,11 +215,14 @@ test("the kind is read from more of the error body than the log keeps", async ()
 describe("a tool call in a run that asked for no tools is an empty reply", () => {
   const reasoning = { choices: [{ delta: { reasoning_content: "I should look up the page first." } }] };
   const call = (...beside: unknown[]): UpstreamStep => ({ chunks: [...beside, toolCallChunk("zebra_find", '{"q":"giraffe"}'), finishChunk("tool_calls")] });
+  const nameless = (toolCall: unknown): UpstreamStep => ({ chunks: [textChunk("Let me look that up."), { choices: [{ delta: { tool_calls: [toolCall] } }] }, finishChunk("tool_calls")] });
   const SHAPES: [string, UpstreamStep][] = [
     ["alone", call()],
     ["beside narration", call(textChunk("Let me look that up."))],
     ["beside reasoning", call(reasoning)],
     ["beside both", call(reasoning, textChunk("Let me look that up."))],
+    ["without a name, beside narration", nameless({ id: "c1", type: "function", function: { arguments: '{"q":"giraffe"}' } })],
+    ["with nothing but arguments, beside narration", nameless({ function: { arguments: '{"q":"giraffe"}' } })],
   ];
 
   let ingested: { summary: string }[] = [];
@@ -272,7 +281,8 @@ describe("a tool call in a run that asked for no tools is an empty reply", () =>
     expect(ingested).toEqual([]);
   });
 
-  test.each(SHAPES)("%s, then an answer: the research answer is the answer", async (_, step) => {
+  /** The events of a research question whose model answers with `steps`, and what is stored of it. */
+  async function ask(...steps: UpstreamStep[]) {
     const hit = { collection: "wiki", id: "Oslo.md", title: "Oslo", relevance: 0.9, matchedChunks: [{ content: "Oslo is the capital." }], viaSubQuestion: ["q"] };
     const found = spyOn(research, "researchKnowledge").mockResolvedValue({
       results: [hit],
@@ -281,15 +291,29 @@ describe("a tool call in a run that asked for no tools is an empty reply", () =>
       traceId: "t",
     });
     const kept = spyOn(citations, "persistResearchCitations").mockResolvedValue(undefined);
+    const tracer = silentTracer();
+    const finish = spyOn(tracer, "finish");
     try {
-      upstream.script(step, answerStep("Oslo [1]."));
+      upstream.script(...steps);
       const events: AnswerEvent[] = [];
-      await streamResearchAnswer({ question: PROMPT, config: appConfig, botConfig: bot({ connector: "openai-compat" }), tracer: silentTracer() }, (e) => void events.push(e));
-      expect(events.at(-1)).toMatchObject({ type: "done", answer: "Oslo [1].", cited: [1] });
+      await streamResearchAnswer({ question: PROMPT, config: appConfig, botConfig: bot({ connector: "openai-compat" }), tracer }, (e) => void events.push(e));
+      return { events, stored: kept.mock.calls.length, traced: finish.mock.calls.map(([status]) => status) };
     } finally {
       found.mockRestore();
       kept.mockRestore();
     }
+  }
+
+  test.each(SHAPES)("%s, then an answer: the research answer is the answer", async (_, step) => {
+    const { events, stored, traced } = await ask(step, answerStep("Oslo [1]."));
+    expect(events.at(-1)).toMatchObject({ type: "done", answer: "Oslo [1].", cited: [1] });
+    expect([stored, traced]).toEqual([1, ["ok"]]);
+  });
+
+  test.each(SHAPES)("%s, every time: a research question ends in an error, and nothing is stored as cited", async (_, step) => {
+    const { events, stored, traced } = await ask(step);
+    expect(events.filter((e) => e.type === "done" || e.type === "error")).toEqual([{ type: "error", message: "Something went wrong. Try again.", noAnswer: true }]);
+    expect([stored, traced, upstream.requests.length]).toEqual([0, ["error"], MAX_REQUESTS_PER_ROUND]);
   });
 });
 

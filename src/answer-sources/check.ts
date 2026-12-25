@@ -164,27 +164,29 @@ function closeOf(text: string, open: number): number {
 }
 
 /**
- * The last complete list of entries in a reply, whatever text stands around it,
- * or null. A list inside another is never the reply's, also when the outer one
- * is broken or cut off. An empty list counts only when it is the whole reply.
+ * The last list of entries in a reply, whatever text stands around it, or null
+ * when that one is broken or cut off. A brace or a loose bracket outside a list
+ * means that a part of the reply is gone, and then there is none either: the
+ * list we would find could be an inner one. An empty list counts only when it is
+ * the whole reply.
  */
 export function listIn(reply: string): Record<string, unknown>[] | null {
   if (/^\s*(?:```\w*\s*)?\[\s*\]\s*(?:```\s*)?$/.test(reply)) return [];
   let last: Record<string, unknown>[] | null = null;
-  let end = 0;
-  for (const { index } of [...reply.matchAll(/\[(?=\s*\{)/g)].slice(0, 100)) {
-    if (index < end) continue;
-    end = closeOf(reply, index);
-    // Cut off: what follows stands inside this list.
-    if (end < 0) break;
+  const bracket = /[[\]{}]/g;
+  for (let m = bracket.exec(reply); m; m = bracket.exec(reply)) {
+    const end = m[0] === "[" ? closeOf(reply, m.index) : -1;
+    if (end < 0) return null;
+    bracket.lastIndex = end;
+    const text = reply.slice(m.index, end);
+    // «[1-1]» and «[note]» are no lists.
+    if (!text.includes("{")) continue;
+    last = null;
     try {
-      const list = (JSON.parse(reply.slice(index, end)) as unknown[]).filter(
-        (x): x is Record<string, unknown> => typeof x === "object" && x !== null,
-      );
-      if (!list.some((x) => "c" in x || "n" in x)) continue;
-      last = list;
+      const list = (JSON.parse(text) as unknown[]).filter((x): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x));
+      if (list.some((x) => "c" in x || "n" in x)) last = list;
     } catch {
-      // Not a list, or a broken one. One after it may be whole.
+      // Broken. One after it may be whole.
     }
   }
   return last;

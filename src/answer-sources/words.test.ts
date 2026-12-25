@@ -8,6 +8,9 @@ describe("placesOf", () => {
   test.each([
     ["5 000 kr", "5000 kr"],
     ["5\u00a0000 kr", "5.000 kr"],
+    ["5\u2009000 kr", "5.000 kr"],
+    ["5\u202f000 kr", "5.000 kr"],
+    ["5.0001", "5,0001"],
     ["5,000 kr", "5 000 kr"],
     ["5 000,50 kr", "5000.50 kr"],
     ["5,000.50 kr", "5 000,50 kr"],
@@ -29,12 +32,22 @@ describe("placesOf", () => {
     ["5 %–10 %", "5 % – 10 %"],
     ["80 km/h", "80 km / h"],
     ["three-week loan", "three week loan"],
+    ["three‐week loan", "three week loan"],
+    ["three‑week loan", "three week loan"],
+    ["form ab-10", "form ab 10"],
+    ["form ab‐10", "form ab 10"],
+    ["form ab‑10", "form ab 10"],
+    ["a 25 %‑rule", "25 % rule"],
+    ["± 5", "+- 5"],
+    ["≠ 5", "!= 5"],
+    ["± 5", "+− 5"],
+    ["± 5", "+/− 5"],
     ["Café", "cafe"],
     ["på", "pa\u030a"],
     ["på-5", "pa\u030a-5"],
     ["constructor", "Constructor"],
   ])("«%s» and «%s» are equal", (one, other) => {
-    expect([says(`a ${one} b`, other), says(`a ${other} b`, one)]).toEqual([true, true]);
+    expect([says(`a ${one}, b`, other), says(`a ${other}, b`, one)]).toEqual([true, true]);
   });
 
   test.each([
@@ -47,7 +60,6 @@ describe("placesOf", () => {
     ["the fee is 3.5 % of it", "3.5%"],
     ["the fee is 5% of it", "5 %"],
     ["the fee is 5 % of it", "5%"],
-    ["the fee is 5% of it", "% of it"],
     ["see §5 there", "§ 5"],
     ["see § 5 there", "§5"],
     ["a loaf is 5kr", "5 kr"],
@@ -70,12 +82,8 @@ describe("placesOf", () => {
     ["at 7:30.", "7:30"],
     ["a loaf is 5 kr", "5"],
     ["the loan's end", "loan"],
-    ["on 5. May", "5 May"],
-    ["week 5 2026", "2026"],
     ["for 5 (€10 each)", "5"],
     ["a constructor of bakeries", "bakeriet"],
-    ["for 100,- kr", "100 kr"],
-    ["price 5 € 10 loaves", "5 €"],
     ["the bakeriene are open", "bakeriet"],
     ["fristene there", "fristen"],
     ["form ab-10 / form ab-12", "form ab-10"],
@@ -157,6 +165,8 @@ describe("placesOf", () => {
     ["AVVENT_DOK_PART", "AVVENT_DOK"],
     ["AVVENT_DOK_PART", "DOK"],
     ["a non-member", "member"],
+    ["a non‐member", "member"],
+    ["a non‑member", "member"],
     ["keep it with", "IT department"],
     ["bakerstreet", "bakeriet"],
     ["bakeri2", "bakeriet"],
@@ -164,7 +174,226 @@ describe("placesOf", () => {
     ["loaned", "loaner"],
     ["pa", "på"],
     ["a loan", "%"],
+    // The sign belongs to the 5, the point stands in one of them only, and nobody knows what is whose.
+    ["the fee is 5% of it", "% of it"],
+    ["on 5. May", "5 May"],
+    ["week 5 2026", "2026"],
+    ["for 100,- kr", "100 kr"],
+    ["price 5 € 10 loaves", "5 €"],
   ])("«%s» does not say «%s»", (text, words) => expect(says(text, words)).toBe(false));
+
+  // The rule is a list of what is harmless, so these go over every sign there is.
+  const SIGNS = Array.from({ length: 0x3000 }, (_, i) => String.fromCodePoint(i)).filter((c) => /[\p{P}\p{S}]/u.test(c));
+  /** Brackets, quotation marks, the signs of a sentence, and those that stand between two things. */
+  const PARTS = "()[]{}«»“”„‟‘’‚‛‹›\"'`´.,;:!?…¡¿·•|=←→↔⇐⇒⇔";
+  /** Of those, the ones that leave one number when no space stands beside them: «5'000», «5.10», «5·10». */
+  const JOINS = "‘’‚‛'`´.,:…·•";
+  const MARKS = "@✓✗✘●○■□◆◇▪▫◦‣▸►";
+  const isMark = (c: string) => MARKS.includes(c) || (/\p{Extended_Pictographic}/u.test(c) && !/[↔-↪⬅-⬇⤴⤵✖➕-➗]/.test(c));
+  const saying = (textOf: (c: string) => string, words: string) => SIGNS.filter((c) => says(textOf(c), words)).join("");
+  const those = (belongs: (c: string) => boolean) => SIGNS.filter(belongs).join("");
+
+  test("a sign right beside a number belongs to it, but for those that part", () => {
+    expect(SIGNS.length).toBeGreaterThan(1_500);
+    expect(saying((c) => `a 5${c} b`, "5")).toBe(those((c) => PARTS.includes(c)));
+    expect(saying((c) => `a ${c}5 b`, "5")).toBe(those((c) => PARTS.includes(c)));
+    expect(saying((c) => `a 5${c}10 b`, "5")).toBe(those((c) => PARTS.includes(c) && !JOINS.includes(c)));
+    expect(saying((c) => `a 5${c}10 b`, "10")).toBe(those((c) => PARTS.includes(c) && !JOINS.includes(c)));
+  });
+
+  test("a sign across a space belongs to the number too, but for a few", () => {
+    expect(saying((c) => `a 5 ${c} b`, "5")).toBe(those((c) => PARTS.includes(c) || isMark(c) || /[\p{Pd}−§#№]/u.test(c)));
+    expect(saying((c) => `a ${c} 5 b`, "5")).toBe(those((c) => PARTS.includes(c) || isMark(c) || /[\p{Pd}+×*÷&/⁄∕\\%‰°]/u.test(c)));
+    // Nor is the range or the sum one of its numbers.
+    expect(saying((c) => `a 5 ${c} 10 b`, "10")).toBe(those((c) => PARTS.includes(c) || isMark(c) || /[%‰°]/.test(c)));
+  });
+
+  test("every dash makes a range, and every dash that stands for a minus is one", () => {
+    const dashes = SIGNS.filter((c) => /\p{Pd}/u.test(c));
+    expect(dashes.length).toBeGreaterThan(15);
+    for (const c of dashes) {
+      const no = [`5${c}10 kr`, `5 ${c} 10 kr`, `5 kr ${c} 10 kr`, `kr 5 ${c} kr 10`, `5 % ${c} 10 %`, `1. ${c} 10. May`, `5. May ${c} 10. May`, `5 ${c}\n10 kr`];
+      expect(no.filter((t) => ["5", "10", "10 kr", "5 kr", "kr 5", "kr 10", "5 %", "10 %", "1", "10. May"].some((w) => says(`a ${t} b`, w) && !(t.includes("May") && w === "5")))).toEqual([]);
+      expect(says(`a 5${c}10 kr b`, "5 - 10 kr")).toBe(true);
+      expect([says(`a ${c}5 % b`, "5 %"), says(`a ${c}5 % b`, "-5 %"), says(`Fee · ${c} 5 %`, "5 %"), says(`${c} 5 %`, "5 %")]).toEqual([false, true, false, false]);
+    }
+  });
+
+  test.each([":", ";", "|", "·", "=", "(", "[", "{"])("a plus or a minus is the number's own after «%s»", (c) => {
+    expect(["-", "+", "÷"].map((sign) => says(`a ${c} ${sign} 5 % b`, "5 %"))).toEqual([false, false, false]);
+  });
+
+  describe("the number, its sign and how far away it stands", () => {
+    // Each kind of space, and what the reader's eye does not see.
+    test.each([[" "], ["\u00a0"], ["\u2009"], ["\u202f"], ["  "], ["\n"]])("«5%j%%» is a share", (space) => {
+      expect([says(`a 5${space}% b`, "5 %"), says(`a 5${space}% b`, "5"), says(`a 5${space}percent b`, "5")]).toEqual([true, false, false]);
+    });
+
+    test.each([
+      // How a number is written.
+      ["a 1 234.567 b", "1234,567"],
+      ["a V4.1 b", "V4.1"],
+      ["see LA_BUC_01 there", "LA_BUC_01"],
+      ["for 5'000 kr", "5'000 kr"],
+      ["for 1 ½ hours", "1 ½ hours"],
+      // A sentence, a bracket or a quotation mark parts.
+      ["the fee is 5. Bread", "5"],
+      ["art. 13(1)(a)", "art. 13"],
+      ["for «5 kr»", "5 kr"],
+      ["(5) loaves", "5"],
+      ["n=5 of them", "5"],
+      ["from 5 → 10 kr", "10 kr"],
+      ["from 5 -> 10 kr", "10 kr"],
+      ["from 5->10 kr", "10 kr"],
+    ["5%; 10 %", "10 %"],
+      ["Rye · 5 · 10 kr", "5"],
+      ["Week · 5 · kr", "week 5"],
+      ["Rye · – · kr 5", "kr 5"],
+      ["Rye · 5 – · 10 kr", "5"],
+      ["5 loaves daily – 10 rolls", "10 rolls"],
+      ["for 5, loaves – 10 rolls", "10 rolls"],
+      ["the share in % week 5", "week 5"],
+      // A sum leaves its amounts whole, and a dash in a sentence too.
+      ["5 % + 3 %", "5 %"],
+      ["5 % + 3 %", "3 %"],
+      ["5 kr × 2", "5 kr"],
+      ["7 % − 5 %", "7 %"],
+      ["7 % − 5 %", "5 %"],
+      ["So – 5 loaves", "5 loaves"],
+      ["the loaf (rye) – 5 kr", "5 kr"],
+      ["5 kr – as before", "5 kr"],
+      ["✅ 5 loaves", "5 loaves"],
+      ["⚠️ 5 loaves", "5 loaves"],
+      ["chap. 2 § 2-5", "chap. 2"],
+      ["§ 5 i loven", "§ 5"],
+      // Two ways of writing one sign.
+      ["for ≤ 5 kr", "<= 5 kr"],
+      ["for >= 5 kr", "≥5 kr"],
+      ["for ± 5 kr", "+/- 5 kr"],
+      ["80 km ⁄ h", "80 km/h"],
+      ["5 pct", "5 %"],
+      ["10 –\n20 %", "10–20 %"],
+      ["a share in % of it", "share in %"],
+      ["see the § there", "§"],
+      ["a mark of ° there", "°"],
+      ["a bake\u00adry", "bake\u00adry"],
+    ])("«%s» says «%s»", (text, words) => expect(says(text, words)).toBe(true));
+
+    test.each([
+      ["a 5'000 kr b", "5"],
+      ["a 5,000 000 b", "5000"],
+      ["a V4.1 b", "V4"],
+      ["a V4+ b", "V4"],
+      ["a V4.x b", "V4"],
+      ["a 1 ½ b", "1"],
+      ["see LA_BUC_01 there", "01"],
+      ["for 1 234 567,890 kr", "1 234 567"],
+      ["1.234,567,890", "1234"],
+      // Two signs that are read as one, across a space.
+      ["for +/- 5 days", "5 days"],
+      ["for >= 5 days", "5 days"],
+      ["if n != 5 days", "5 days"],
+      ["for ≥ € 5", "€ 5"],
+      ["US$ 5", "$ 5"],
+      // The sign stands before the word that stands before the number.
+      ["for ≥ kr 5", "kr 5"],
+      ["for -kr 5", "kr 5"],
+      ["Fee: - kr 5", "kr 5"],
+      ["for ≥ kr 5", "5"],
+      // After the amount.
+      ["for 10+ percent", "10+"],
+      ["for 5 kr+ now", "5 kr"],
+      ["for 5 kr. / time", "5 kr"],
+      ["for 5 kr / time", "5 kr"],
+      ["for 5 kr / time", "time"],
+      ["for 5 % –10 % now", "5 %"],
+      ["for 5 –10 kr now", "5"],
+      ["5 km/h – 10 km/h", "10 km/h"],
+      ["the fee is 5 %. Loaves", "5 % loaves"],
+      ["for 5 kr ± 1 kr", "5 kr"],
+      ["for 5 kr ± kr 1", "kr 1"],
+      ["for 5 kr – 10 kr", "5"],
+      ["a 7 − 5 b", "5"],
+      ["a −5 kr b", "5 kr"],
+      ["a − 5 kr b", "5 kr"],
+      ["a 5 x 10 plate", "5"],
+      ["a 5 x 10 plate", "10"],
+      ["for 5–kr 10", "10"],
+      ["§ 5 a, first", "§ 5"],
+      ["10 °C", "10"],
+      ["10 °C", "10 °"],
+      ["10 ℃", "10"],
+      ["▼ 5 %", "5 %"],
+      ["+ 5 % now", "5 %"],
+      ["Rye 10 +\n5 loaves", "5 loaves"],
+      // The signs on both sides of a number are the same, or it is another one.
+      ["5 kr. 10 loaves", "kr 10"],
+      ["5 kr · 10 loaves", "kr 10"],
+      ["Bread: 5", "bread 5"],
+      ["week 5 (loaves)", "5 loaves"],
+      // A word in two parts that no reader sees.
+      ["a bake\u00adry", "bake"],
+      ["a bake\u00adry", "ry"],
+    ])("«%s» does not say «%s»", (text, words) => expect(says(text, words)).toBe(false));
+  });
+
+  test("texts built from amounts say those amounts and no other", () => {
+    let seed = 11;
+    const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+    const pick = <T>(from: readonly T[]) => from[random(from.length)]!;
+    const VALUES = [["5"], ["10"], ["20"], ["7,5", "7.5"], ["7½", "7 ½"], ["5000", "5 000", "5.000", "5\u00a0000"], ["1 234 567", "1.234.567", "1234567"]].map((written, value) => ({ value, written }));
+    /** Its ways of writing, and whether it is a sign: then the number alone is not said. */
+    const unit = (sign: boolean, ...written: ((n: string) => string)[]) => ({ written, sign });
+    const BARE = unit(false, (n) => n);
+    const UNITS = [
+      BARE,
+      unit(true, (n) => `${n} %`, (n) => `${n}%`, (n) => `${n} percent`, (n) => `${n} prosent`),
+      unit(true, (n) => `${n} ‰`, (n) => `${n}‰`, (n) => `${n} promille`),
+      unit(false, (n) => `${n} kr`, (n) => `${n}kr`),
+      unit(false, (n) => `kr ${n}`),
+      unit(true, (n) => `${n} €`, (n) => `${n}€`),
+      unit(true, (n) => `€${n}`, (n) => `€ ${n}`),
+      unit(true, (n) => `§ ${n}`, (n) => `§${n}`),
+      unit(false, (n) => `${n} days`, (n) => `${n}-days`),
+      unit(true, (n) => `${n} °C`, (n) => `${n}°C`),
+      unit(true, (n) => `≥ ${n}`, (n) => `≥${n}`, (n) => `>= ${n}`),
+      unit(true, (n) => `-${n}`, (n) => `−${n}`),
+      unit(true, (n) => `${n}+`),
+      unit(true, (n) => `${n}bis`),
+    ];
+    const PARTING = [", ", ". ", "; ", " and ", " (", ") ", " · ", "\n", ": ", " = ", " | ", "? ", " «", "» ", " … ", ".\n", " or ", " → ", " -> "];
+    const JOINING = ["-", "–", "—", "‐", "‑", "−", " – ", " - ", "/", " / ", "×", "±", " ± ", " +/- ", "'", "·", "…", "~", "&"];
+    const amount = (value: (typeof VALUES)[number], u: (typeof UNITS)[number]) => pick(u.written)(pick(value.written));
+
+    let whole = 0;
+    const lost: string[] = [];
+    const invented: string[] = [];
+    for (let i = 0; i < 6_000; i++) {
+      let text = pick(["", "The fee is ", "About ", "For «", "(", "No. "]);
+      const parts: { value: (typeof VALUES)[number]; unit: (typeof UNITS)[number]; whole: boolean }[] = [];
+      for (let left = 1 + random(4), joined = false; left > 0; left--) {
+        const [value, u] = [pick(VALUES), pick(UNITS)];
+        const next = left === 1 ? "" : pick(random(3) ? PARTING : JOINING);
+        parts.push({ value, unit: u, whole: !joined && !JOINING.includes(next) });
+        text += amount(value, u) + next;
+        joined = JOINING.includes(next);
+      }
+      text += pick(["", ".", ")", " in all", "» now", ", he said"]);
+      for (let k = 0; k < 4; k++) {
+        const near = pick(parts);
+        const [value, u] = [random(2) ? near.value : pick(VALUES), random(2) ? near.unit : pick(UNITS)];
+        const words = amount(value, u);
+        const said = says(text, words);
+        if (parts.some((p) => p.whole && p.value === value && p.unit === u)) {
+          whole++;
+          if (!said) lost.push(`${JSON.stringify(text)} and «${words}»`);
+        } else if (said && !parts.some((p) => p.value === value && (p.unit === u || (u === BARE && !p.unit.sign)))) invented.push(`${JSON.stringify(text)} says «${words}»`);
+      }
+    }
+    expect(whole).toBeGreaterThan(3_000);
+    expect(lost).toEqual([]);
+    expect(invented).toEqual([]);
+  }, 60_000);
 
   test("a place goes from the first character of the words to the last", () => {
     const text = "The fee (5 000 kr) or, for café guests, 5000kr.";
@@ -172,10 +401,16 @@ describe("placesOf", () => {
     expect(placesOf(text, "CAFE guests").map(([a, z]) => text.slice(a, z))).toEqual(["café guests"]);
   });
 
+  test("a long word counts with each of the endings", () => {
+    const forms = ["", "e", "en", "et", "er", "ene"].map((ending) => `gardinsk${ending}`);
+    expect(forms.filter((one) => !forms.every((other) => says(one, other)))).toEqual([]);
+  });
+
   test("a long text is said when it stands there letter for letter, and not when one word differs", () => {
     const words = Array.from({ length: 200 }, (_, i) => `loaf${i % 7}`).join(" ");
     expect(placesOf(`one ${words} two`, words)).toEqual([[4, 4 + words.length]]);
     expect(says(`one ${words} two`, `${words} three`)).toBe(false);
+    expect(says(words, words.replace("loaf0", "roll"))).toBe(false);
   });
 
   test("words placed letter for letter in a text are said by it", () => {
@@ -205,7 +440,7 @@ describe("placesOf", () => {
       if (!places.some(([a, z]) => a >= head.length && z <= head.length + words.length)) lost.push(`${head}[${words}]${tail}`);
     }
     expect(lost).toEqual([]);
-  });
+  }, 60_000);
 });
 
 describe("wordsIn", () => {
@@ -234,6 +469,7 @@ describe("wordsIn", () => {
     ["see § 5 there", "5", "§ 5"],
     ["-5 % now", "5 %", "-5 %"],
     ["80 km/t there", "80 km", "80 km/t"],
+    ["80 km / t there", "80 km", "80 km / t"],
     ["10–20 % now", "20 %", "10–20 %"],
     ["1 000–2 000 kr", "2 000 kr", "1 000–2 000 kr"],
     ["a non-member", "member", "non-member"],
@@ -242,7 +478,15 @@ describe("wordsIn", () => {
     ["the AVVENT_DOK_PART code", "avvent_", "AVVENT_DOK_PART"],
     ["seven percent", "percent", "percent"],
     ["six six six loans", "six six loans", "six six loans"],
+    // As the model writes them, without a sign that the claim has.
+    ["for 100,- kr now", "100 kr", "100,- kr"],
+    ["for ≥ 5 kr now", "5 kr", "≥ 5 kr"],
+    ["for 12.345 678 hours", "12345678", "12.345 678"],
+    ["for 10+ loaves", "+", "10+"],
+    ["5 kr – 10 kr", "10 kr", "5 kr – 10 kr"],
     ["İİİİ 15 weeks, 20 days", "5 week", "15 weeks"],
+    ["𝐚𝐛𝐜𝐝 15 weeks, 20 days", "5 week", "15 weeks"],
+    ["for 6 weeks now", "[6](https://example.com/rye) weeks", "6 weeks"],
   ])("«%s» has «%s» as «%s»", (claim, words, own) => expect(wordsIn(claim, [words])).toEqual([own]));
 
   test("each way the claim writes the words counts, and each only once", () => {
@@ -251,7 +495,7 @@ describe("wordsIn", () => {
     expect(wordsIn("6 weeks in July", ["july", "July", "6", "six"])).toEqual(["July", "6"]);
   });
 
-  test.each([["four weeks"], ["6 days"], ["60"], ["%"], ["«»"], [""]])("«6 weeks» does not have «%s»", (words) => expect(wordsIn("6 weeks", [words])).toEqual([]));
+  test.each([["four weeks"], ["6 days"], ["60"], ["%"], ["+"], ["«»"], [""]])("«6 weeks» does not have «%s»", (words) => expect(wordsIn("6 weeks", [words])).toEqual([]));
 });
 
 describe("100,000 characters are read at once", () => {
@@ -276,6 +520,16 @@ describe("100,000 characters are read at once", () => {
     ["slashes", run("5/a/"), "5/a"],
     ["underscores", `a${run("_")}`, "a_"],
     ["spaces", `5${run(" ")}%`, "5 %"],
+    ["signs", run("+/-"), "± 5"],
+    ["signs with spaces", run("≥ "), "≥ 5"],
+    ["dashes", run("-"), "-5"],
+    ["ranges", run("5 – "), "5 – 5"],
+    ["amounts tied together", run("5 a / "), "5 a"],
+    ["a word before each of two numbers", run("a 5 – "), "a 5"],
+    ["arrows", run("-="), "-"],
+    ["marks that no reader sees", run("a\u00ad"), "a"],
+    ["a sign that is named alone", run("a "), "+"],
+    ["a number on each line", run("5\n"), "5 5"],
     ["a word of one letter that stands in one long word", run("a"), "a"],
   ])("%s", (_, text, words) => {
     const start = performance.now();

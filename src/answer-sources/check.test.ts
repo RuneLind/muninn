@@ -770,14 +770,13 @@ describe("listIn", () => {
     ["an empty list after it", `${LIST}\nNothing else: []`],
     ["another list before it", `[{"c":1,"at":null,"fit":"none"}] No, wait: ${LIST}`],
     ["the form of a list before it", `As [{"c":…,"at":"…"}]: ${LIST}`],
-    ["a list that was cut off after it", `${LIST}\nAgain: [{"c":1,"at`],
-    ["an object around it", `{"claims":${LIST}}`],
-    ["a broken list after it", `${LIST}\nAgain: [{"c":2 "not":[{"c":1}]}]`],
+    ["a code fence around it", `Here it is:\n\`\`\`json\n${LIST}\n\`\`\`\nThat is all.`],
     ["a broken list before it", `[{"c":2 "not":[{"c":1}]}] Again: ${LIST}`],
   ])("finds the list with %s", (_, reply) => expect(listIn(reply)).toEqual(list));
 
   test("a bracket or a quotation mark inside a text ends nothing", () => {
     expect(listIn('[{"n":1,"not":["a }] or \\"b\\""]}] [1-1]')).toEqual([{ n: 1, not: ['a }] or "b"'] }]);
+    expect(listIn('[{"n":1,"not":["the sign \\"]\\" there"]}]')).toEqual([{ n: 1, not: ['the sign "]" there'] }]);
   });
 
   test("a reply of 100,000 characters with a text that never closes is read at once", () => {
@@ -785,6 +784,10 @@ describe("listIn", () => {
     for (const last of ["", "\\", "\\\n"]) expect(listIn(`${"[{".repeat(100)}${'\\"'.repeat(50_000)}${last}`)).toBeNull();
     expect(performance.now() - start).toBeLessThan(2_000);
   }, 120_000);
+
+  test("what is no entry in the list is left out", () => {
+    expect(listIn('[{"n":2},null,5,"a",[{"n":1}]]')).toEqual([{ n: 2 }]);
+  });
 
   test("a list inside an entry is part of it", () => {
     expect(listIn('[{"n":1,"not":[{"n":2}]}]')).toEqual([{ n: 1, not: [{ n: 2 }] }]);
@@ -802,5 +805,30 @@ describe("listIn", () => {
     ['[{"n":2,"not":[{"n":1,"not":[]}]},{"n":1,"not":["6 we'],
     ['[{"n":2 "not":[{"n":1,"not":[]}]}]'],
     ['[{"n":2,"not":[{"n":1,"not":[]}],}]'],
+    // Of two lists the last one is meant, and it is not whole.
+    [`${LIST}\nAgain: [{"c":1,"at`],
+    [`${LIST}\nAgain: [{"c":2 "not":[{"c":1}]}]`],
+    [`${LIST}\nAgain: [${LIST}]`],
+    // Nor is a reply whole that has a brace or a loose bracket beside the list.
+    [`{"claims":${LIST}}`],
+    [`{"claims":${LIST}`],
+    [`${LIST}]`],
+    [`${LIST}}`],
+    [`[${LIST}`],
   ])("%j holds no list", (reply) => expect(listIn(reply)).toBeNull());
+
+  // Taking the inner list for the reply's would make a claim full that is not.
+  test("a list inside an entry is never the reply's, whatever sign is gone, too many or cut off", () => {
+    const whole = '[{"n":2,"not":["a \\"b\\"",{"n":1,"not":[]}]},{"n":3,"not":[[{"n":1,"not":[]}],"5"]}]';
+    const outer = (reply: string) => listIn(reply)?.every((x) => x.n !== 1) ?? true;
+    const broken = [...whole].flatMap((_, i) => [
+      whole.slice(0, i),
+      whole.slice(0, i) + whole.slice(i + 1),
+      ...['[', "]", "{", "}", '"', ",", ":", "\\"].map((c) => whole.slice(0, i) + c + whole.slice(i)),
+    ]);
+    expect(listIn(whole)).toHaveLength(2);
+    expect(broken.flatMap((reply) => [reply, `See [1-1]: ${reply}\nDone.`, `[{"n":4}] No: ${reply}`]).filter((reply) => !outer(reply))).toEqual([]);
+    // Cut off, nothing counts, not even the list before it.
+    for (let i = 1; i < whole.length; i++) expect([listIn(whole.slice(0, i)), listIn(`[{"n":4}] No: ${whole.slice(0, i)}`)]).toEqual([null, null]);
+  });
 });
