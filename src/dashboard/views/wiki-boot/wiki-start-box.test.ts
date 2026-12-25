@@ -145,7 +145,6 @@ test.each(["010190 12345", "call 12.34.56", "1 2 3 4 5 6", "123-456", "123\u2013
   type("late fee");
   await sleep(PAUSE);
   type(text);
-  await sleep(PAUSE);
   submit();
   await sleep(PAUSE);
   expect([asked.length, sent, titles()]).toEqual([1, [], []]);
@@ -225,7 +224,6 @@ test.each<["no" | "en", string]>([
   // Counted as the server counts: an emoji is one character.
   const fits = "😀" + "a".repeat(START_QUESTION_MAX - 1);
   type(fits + "?");
-  await sleep(PAUSE);
   submit();
   await sleep(PAUSE);
   expect([asked, sent, input().value, notice()]).toEqual([[], [], fits + "?", text]);
