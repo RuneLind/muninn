@@ -1,4 +1,5 @@
 import type { Platform, ScheduledTask } from "../types.ts";
+import { escapeRegExp } from "../utils/escape-regexp.ts";
 import { literal, type ChatNotice } from "../utils/chat-notice.ts";
 
 export type NoticeRow = Pick<
@@ -11,15 +12,28 @@ const MINUTE = 60_000;
 const UNITS = [[1000, "second"], [MINUTE, "minute"], [60 * MINUTE, "hour"], [1440 * MINUTE, "day"]] as const;
 
 const SHARED_CHANGE = "A stored schedule of yours was changed.";
+const SWITCHED_OFF = " It will not run: schedules are switched off here.";
+const NOT_READ = " It will not run: only schedules made on Telegram do, and asking for the same one there does not move it.";
+const REMOVED = " Its instruction was removed.";
 
 /** The platforms whose rows `getTasksDueNow` reads, none included (a test holds them equal). */
 export function schedulesRunOn(platform: Platform | undefined): boolean {
   return platform === undefined || platform === "telegram";
 }
 
+// The whole shape of the lines below, as Slack shows them.
+const anyOf = (words: readonly string[]) => `(?:${words.map(escapeRegExp).join("|")})`;
+const DAY = anyOf(WEEK.map(([, name]) => name));
+const UNIT = anyOf(UNITS.map(([, name]) => name));
+const SPAN = /`[^`\n]*`(?: \(the first \d+ of \d+ characters\))?/.source;
+const WHEN = String.raw`(?:every (?!day)${UNIT}|every -?\d[\d.e+-]* ${UNIT}s|(?:every day|no known weekday|${DAY}(?:, ${DAY})*) at \d\d:\d\d)`;
+const runShape = (word: string) => String.raw`(?: ${word} run: ${DAY} \d+ [A-Z][a-z]+ at \d\d:\d\d(?: \([\w/:+-]+\))?\.|${anyOf([SWITCHED_OFF, NOT_READ])})?`;
+const SAVED = String.raw`Schedule saved: ${SPAN}, ${WHEN}\.${runShape("First")}(?: Instruction: ${SPAN}\.)?`;
+const CHANGED = String.raw`Schedule changed: ${SPAN}, (?:still ${WHEN}|now ${WHEN} instead of ${WHEN})\.${runShape("Next")}(?: New instruction: ${SPAN}\.|${escapeRegExp(REMOVED)})?`;
+const LINE = new RegExp(`^(?:${escapeRegExp(SHARED_CHANGE)}|${SAVED}|${CHANGED})$`);
+
 /** Whether a Slack message is one of the lines below, which a model is not given. */
-export const isScheduleNotice = (text: string): boolean =>
-  text === SHARED_CHANGE || /^Schedule (saved|changed): `[^\n]*$/.test(text);
+export const isScheduleNotice = (text: string): boolean => LINE.test(text);
 
 function describeInterval(ms: number): string {
   // One day stays "24 hours", which is not tied to a time of day.
@@ -38,8 +52,8 @@ export function describeSchedule(t: NoticeRow): string {
 
 /** " First run: Sat 26 Dec at 08:00.", from the stored next run in the row's own zone. */
 function run(word: "First" | "Next", row: NoticeRow, schedulerOn: boolean): string {
-  if (!schedulerOn) return " It will not run: schedules are switched off here.";
-  if (!schedulesRunOn(row.platform)) return " It will not run: only schedules made on Telegram do, and asking for the same one there does not move it.";
+  if (!schedulerOn) return SWITCHED_OFF;
+  if (!schedulesRunOn(row.platform)) return NOT_READ;
   if (row.nextRunAt == null) return "";
   const parts = new Intl.DateTimeFormat("en-GB", {
     timeZone: row.timezone, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
@@ -80,6 +94,6 @@ export function changedNotice(before: NoticeRow, row: NoticeRow, shared: boolean
   if (shared) return [SHARED_CHANGE];
   return [
     "Schedule changed: ", ...literal(row.title, 200), was === now ? `, still ${now}.` : `, now ${now} instead of ${was}.`, run("Next", row, schedulerOn),
-    ...(!reworded ? [] : text ? instruction("New instruction", text) : [" Its instruction was removed."]),
+    ...(!reworded ? [] : text ? instruction("New instruction", text) : [REMOVED]),
   ];
 }

@@ -17,11 +17,12 @@ test("a thread's context keeps the bot's answers and a person's quote of a failu
 test("nor the bot's own lines about a stored schedule", async () => {
   const row = { title: "Ferns", prompt: "Two cups", scheduleHour: 7, scheduleMinute: 0, scheduleDays: null, scheduleIntervalMs: null, timezone: "Europe/Oslo", platform: "slack_channel" as const, nextRunAt: null };
   const lines = [savedNotice(row, true), changedNotice(row, { ...row, scheduleHour: 8 }, true)!, changedNotice(row, { ...row, scheduleHour: 8 }, false)!].map((n) => formatNotice(n, "slack_channel"));
+  const answers = ["Schedule saved, I think.", "Schedule changed: `deploy.sh` now runs before the tests."];
   const own = (text: string) => ({ user: "UBOT", bot_id: "B1", text });
   const client = {
     token: "t-line",
     auth: { test: async () => ({ user_id: "UBOT" }) },
-    conversations: { replies: async () => ({ messages: [...lines.map(own), own("Schedule saved, I think."), { text: lines[1] }] }) },
+    conversations: { replies: async () => ({ messages: [...lines.map(own), ...answers.map(own), { text: lines[1] }] }) },
   };
-  expect(await fetchThreadMessages({} as never, client as never, "C1", "1.0", "ivar")).toEqual(["assistant: Schedule saved, I think.", `unknown: ${lines[1]}`]);
+  expect(await fetchThreadMessages({} as never, client as never, "C1", "1.0", "ivar")).toEqual([...answers.map((a) => `assistant: ${a}`), `unknown: ${lines[1]}`]);
 });

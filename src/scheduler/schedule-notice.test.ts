@@ -101,14 +101,68 @@ describe("a changed schedule", () => {
   });
 });
 
-test("a Slack message is known as such a line, and no other message is", () => {
-  const rows = [row, { ...row, platform: "slack_dm" as const, title: `x \`y\` ${"z".repeat(300)}`, prompt: null }];
-  for (const r of rows) for (const shared of [false, true]) {
-    expect(isScheduleNotice(formatNotice(savedNotice(r, shared), "slack_dm"))).toBe(true);
-    expect(isScheduleNotice(formatNotice(changedNotice(r, { ...r, scheduleHour: 9 }, shared)!, "slack_dm"))).toBe(true);
-    expect(isScheduleNotice(formatNotice(changedNotice(r, { ...r, prompt: "One cup" }, shared, false)!, "slack_dm"))).toBe(true);
-  }
-  for (const text of ["Schedule saved, I think.", "Schedule saved: `Ferns`.\n\nAnd here is the plan.", "A stored schedule of yours was changed. Shall I undo it?", "On it. Schedule changed: `Ferns`"]) {
+describe("a Slack message is known as such a line", () => {
+  const known = (n: ChatNotice) => isScheduleNotice(formatNotice(n, "slack_dm"));
+
+  test("whatever the row holds", () => {
+    const cadences: Partial<NoticeRow>[] = [
+      {}, { scheduleDays: [1, 5], scheduleHour: 23, scheduleMinute: 59 }, { scheduleDays: [0] }, { scheduleDays: [7] },
+      ...[1, 1500, MIN, 80 * MIN, 60 * MIN, 1440 * MIN, 14 * 1440 * MIN].map((scheduleIntervalMs) => ({ scheduleIntervalMs })),
+    ];
+    const zones = ["Europe/Oslo", "UTC", "Asia/Tokyo", "America/Argentina/Buenos_Aires", "Etc/GMT+5", "+05:30"];
+    const titles = ["Ferns", " ", "a `b` (c), every day.", "a\n\nb\u2028c", "<!here> & ".repeat(40)];
+    const prompts = [null, "Two cups", "Read `x`.\nThen: <y> & z.", "🌿 ".repeat(301)];
+    const missed: string[] = [];
+    let lines = 0;
+    const check = (n: ChatNotice | null) => {
+      if (!n) return;
+      lines++;
+      if (!known(n)) missed.push(formatNotice(n, "slack_dm"));
+    };
+    for (const cadence of cadences) for (const timezone of zones) for (const title of titles) for (const prompt of prompts) for (const platform of ["telegram", "slack_dm"] as const) for (const nextRunAt of [null, SAT]) {
+      const r: NoticeRow = { ...row, ...cadence, timezone, title, prompt, platform, nextRunAt };
+      for (const [shared, on] of [[false, true], [true, true], [false, false]] as const) {
+        check(savedNotice(r, shared, on));
+        check(changedNotice({ ...row, title, scheduleHour: 5 }, r, shared, on));
+        check(changedNotice({ ...r, prompt: "One cup" }, r, shared, on));
+      }
+    }
+    // Every month: some versions of the locale data shorten September to four letters.
+    for (let m = 0; m < 12; m++) check(savedNotice({ ...row, nextRunAt: Date.UTC(2026, m, 3 + m * 2, 7, 0) }, false));
+    expect(missed.slice(0, 5)).toEqual([]);
+    expect(lines).toBeGreaterThan(30_000);
+  });
+
+  test.each([
+    "Schedule changed: `deploy.sh` now runs before the tests.",
+    "Schedule saved: `Ferns`, every day at 08:00. Kari, water the big one twice; the code for the shed is on the board.",
+    "Schedule changed: `Ferns`, now Mon, Fri at 09:00 instead of every day at 08:00. Tell me if that is too early.",
+    "Schedule changed: `Ferns`, still every day at 08:00. Next run: Sat 26 Dec at 08:00. I will use `one cup`.",
+    "Schedule saved: `Ferns`, every day at 08:00. First run: Sat 26 Dec at 08:00. Instruction: `Two cups`. Shall I add the cactus?",
+    "Schedule saved: `Ferns`, every other day at 08:00.",
+    "Schedule saved: `Ferns`, every day.",
+    "Schedule saved: `Ferns`, every two or three hours.",
+    "Schedule saved: `Ferns`, every day at 08:00. It will not run: the shed is locked.",
+    "Schedule saved: `Ferns` and `Moss`, every day at 08:00.",
+    "Schedule saved, I think.",
+    "Schedule saved: `Ferns`.\n\nAnd here is the plan.",
+    "Schedule saved: `Ferns`, every day at 08:00.\nAnd here is the plan.",
+    "A stored schedule of yours was changed. Shall I undo it?",
+    "On it. Schedule saved: `Ferns`, every day at 08:00.",
+  ])("and an answer is not: %j", (text) => {
     expect(isScheduleNotice(text)).toBe(false);
+  });
+});
+
+test("a direction character in a title or instruction is dropped, and what scripts and emoji need is kept", () => {
+  const marks = "\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069\u200E\u200F\u061C";
+  for (const mark of marks) {
+    const notice = savedNotice({ ...row, title: `Fe${mark}rns`, prompt: `Two ${mark} cups` }, false);
+    for (const platform of ["web", "telegram", "slack_dm"] as const) expect(formatNotice(notice, platform)).toBe(formatNotice(savedNotice(row, false), platform));
   }
+  // Not counted, so they never cause a cut.
+  expect(saved({ title: `${"t".repeat(200)}${marks}`, prompt: null })).toStartWith(`Schedule saved: «${"t".repeat(200)}», every day`);
+  // Joined emoji, Persian with a zero-width non-joiner, Hebrew, a Devanagari joiner.
+  const kept = "👩‍🌾 می‌خواهم שלום क्‍ष ❤️";
+  expect(saved({ title: kept, prompt: null })).toContain(`«${kept}»`);
 });

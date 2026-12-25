@@ -19,6 +19,8 @@ const rootErrors: string[] = [];
 const replies: string[] = [];
 const groupChats: (boolean | undefined)[] = [];
 let withLine = false;
+let turnFails: "no result" | "throws" | null = null;
+const lineErrors: string[] = [];
 const anchored: unknown[][] = [];
 const activity: { type: string; text: string }[] = [];
 const logged: { level: string; message: string; props: Record<string, unknown> }[] = [];
@@ -57,8 +59,11 @@ mock.module("../core/message-processor.ts", () => ({
     groupChats.push(p.groupChat);
     if (withLine) {
       await p.say("the answer");
-      await p.sendNotice("the line");
+      // As in the real one: once the turn is over, not waited for, a failure only logged.
+      void Promise.resolve().then(() => p.sendNotice("the line")).catch((err) => lineErrors.push(String(err)));
     }
+    if (turnFails === "throws") throw new Error("turn broke");
+    if (turnFails) return undefined;
     return { messageId: "m-1", responseText: "reply", inputTokens: 1, outputTokens: 1 };
   },
 }));
@@ -75,7 +80,7 @@ mock.module("../logging.ts", () => ({
 
 const { createVoiceHandler } = await import("./voice-handler.ts");
 const { agentStatus } = await import("../observability/agent-status.ts");
-const statusSpy = spyOn(agentStatus, "set");
+let statusSpy = spyOn(agentStatus, "set");
 
 const realFetch = globalThis.fetch;
 let downloadOk = true;
@@ -94,6 +99,9 @@ beforeEach(() => {
   downloadThrows = null;
   downloadOk = true;
   sendVoiceFails = false;
+  withLine = false;
+  turnFails = null;
+  lineErrors.length = 0;
   sttImpl = async () => "hello";
   ttsImpl = async () => new Uint8Array([1]);
   globalThis.fetch = (async () => {
@@ -180,11 +188,65 @@ test.each([["group", true], ["private", false], [undefined, true]])("a voice mes
   expect(groupChats).toEqual([shared]);
 });
 
-test("a reaction is tied to the answer, not to a line about a schedule sent after it", async () => {
+/** What the user gets, in order. The synthesis takes a while, so a line that does not wait comes first. */
+async function turnWithLine(replyFails = false) {
   withLine = true;
-  anchored.length = replies.length = 0;
-  await handler({ ...ctx(), reply: async (text: string) => ({ message_id: replies.push(text) }) } as never);
-  withLine = false;
-  expect(replies).toEqual(["the answer", "the line"]);
+  const tts = ttsImpl;
+  ttsImpl = async () => { await Bun.sleep(20); return tts(); };
+  const sent: string[] = [];
+  const base = ctx();
+  await handler({
+    ...base,
+    reply: async (text: string) => {
+      if (replyFails && text === "the line") throw new Error("refused");
+      return { message_id: sent.push(text) };
+    },
+    replyWithVoice: async () => {
+      await base.replyWithVoice();
+      sent.push("the voice");
+    },
+  } as never);
+  await Bun.sleep(5);
+  return sent;
+}
+
+test("a line about a schedule comes after the voice reply, and a reaction is tied to the answer", async () => {
+  anchored.length = 0;
+  expect(await turnWithLine()).toEqual(["the answer", "the voice", "the line"]);
   expect(anchored).toEqual([["m-1", 1, 1]]);
+});
+
+test.each<[string, () => void]>([
+  ["the synthesis fails", () => { ttsImpl = async () => { throw new Error("no voice"); }; }],
+  ["the voice is not sent", () => { sendVoiceFails = true; }],
+  ["the turn has no result", () => { turnFails = "no result"; }],
+  ["the turn throws", () => { turnFails = "throws"; }],
+  ["a step before the synthesis throws", () => { statusSpy.mockImplementation((phase) => { if (phase === "synthesizing_voice") throw new Error("status broke"); }); }],
+])("the line is still sent, once, when %s", async (_name, breakIt) => {
+  breakIt();
+  try {
+    expect(await turnWithLine()).toEqual(["the answer", "the line"]);
+  } finally {
+    statusSpy.mockRestore();
+    statusSpy = spyOn(agentStatus, "set");
+  }
+});
+
+test("the line does not wait for a synthesis that never ends", async () => {
+  const waits: number[] = [];
+  const sleep = Bun.sleep;
+  const spy = spyOn(Bun, "sleep").mockImplementation((ms) => { waits.push(Number(ms)); return sleep(5); });
+  withLine = true;
+  ttsImpl = () => new Promise(() => {});
+  void run();
+  await sleep(40);
+  spy.mockRestore();
+  expect(replies).toEqual(["the answer", "the line"]);
+  expect(waits).toEqual([120_000]);
+});
+
+test("a line that is refused leaves the voice reply alone", async () => {
+  expect(await turnWithLine(true)).toEqual(["the answer", "the voice"]);
+  expect(lineErrors).toEqual(["Error: refused"]);
+  expect(root).toBe("ok");
 });
