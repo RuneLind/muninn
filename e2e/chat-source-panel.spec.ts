@@ -1291,11 +1291,13 @@ const litNow = (page: Page) => page.evaluate(() => ({
 const listed = (page: Page, index: number) => page.locator(`#inspectorSources .src-card[data-claims="[${index}]"]`);
 const showIn = (card: ReturnType<typeof lit>) => card.getByRole("button", { name: /Show the place/ });
 const over = (page: Page) => page.locator(".src-over");
+/** The same place on the screen, to less than a pixel (10^0.3 / 2): the chat scrolls by whole pixels, and lines that break anew are not whole pixels high. */
+const same = (y: number) => expect.closeTo(y, -0.3);
 /** The text at the top of the chat that the reader sees, and how high it stands. */
 const readingAt = (page: Page) => page.evaluate(() => {
   const chat = document.getElementById("chatMessages")!.getBoundingClientRect();
   const slot = [...document.querySelectorAll(".src-slot")].find((n) => n.getBoundingClientRect().top > chat.top && n.getBoundingClientRect().bottom < chat.bottom)!;
-  return [[...document.querySelectorAll(".src-slot")].indexOf(slot), Math.round(slot.getBoundingClientRect().top)];
+  return [[...document.querySelectorAll(".src-slot")].indexOf(slot), slot.getBoundingClientRect().top] as const;
 });
 
 test("a page opened from a card in the list: its number is lit, and closing goes back to that card", async ({ page }) => {
@@ -1345,11 +1347,11 @@ test("a page from the list: what the reader has on the screen stays there, and s
   await showIn(listed(page, 2)).click();
   await markedPlace(page);
   expect((await litNow(page)).numbers).toEqual([`${answers[1]!.id} 2`]);
-  expect(await readingAt(page)).toEqual(before);
+  expect(await readingAt(page)).toEqual([before[0], same(before[1])]);
   expect(await above()).not.toBe(height);
   await page.keyboard.press("Escape");
   await expect(over(page)).toBeHidden();
-  expect(await readingAt(page)).toEqual(before);
+  expect(await readingAt(page)).toEqual([before[0], same(before[1])]);
 
   // A number that is on the screen stays there, below lines that break anew.
   const number = mark(page, answers[3]!, 4);
@@ -1894,7 +1896,7 @@ test("a card that several claims share keeps the pressed number when its page is
 const chatAt = (page: Page, number: ReturnType<typeof mark>) => number.evaluate((n) => {
   const chat = document.getElementById("chatMessages")!.getBoundingClientRect();
   const at = n.getBoundingClientRect();
-  return { y: Math.round(at.top), seen: at.top >= chat.top - 1 && at.bottom <= chat.bottom + 1 };
+  return { y: at.top, seen: at.top >= chat.top - 1 && at.bottom <= chat.bottom + 1 };
 });
 const scrollChat = (page: Page, where: "near" | "far", number: ReturnType<typeof mark>) =>
   where === "near" ? number.evaluate((n) => n.scrollIntoView({ block: "center" })) : page.locator("#chatMessages").evaluate((n) => { n.scrollTop = n.scrollHeight; });
@@ -1933,15 +1935,15 @@ for (const width of [390, 1000]) {
       else await card.getByRole("button", { name: "Close" }).dispatchEvent("click");
       const after = await chatAt(page, number);
       if (focus === "chatInput") {
-        expect([...name, await focusNow(page), await card.count(), after.y]).toEqual([...name, "chatInput", 1, before.y]);
+        expect([...name, await focusNow(page), await card.count(), after.y]).toEqual([...name, "chatInput", 1, same(before.y)]);
         await number.focus();
         await page.keyboard.press("Escape");
         continue;
       }
       expect([...name, await card.count(), await focusNow(page)]).toEqual([...name, 0, focus === "nothing" ? "nothing" : "number 2"]);
       if (focus === "card") expect([...name, after.seen]).toEqual([...name, true]);
-      if (where === "near") expect([...name, after.y]).toEqual([...name, before.y]);
-      if (where === "far" && focus !== "card") expect([...name, ...await readingAt(page)]).toEqual([...name, ...reading]);
+      if (where === "near") expect([...name, after.y]).toEqual([...name, same(before.y)]);
+      if (where === "far" && focus !== "card") expect([...name, ...await readingAt(page)]).toEqual([...name, reading[0], same(reading[1])]);
     }
   });
 }
@@ -1974,8 +1976,8 @@ test("a page put away at 1440 px: the focus follows only from the page", async (
     const after = await chatAt(page, number);
     expect([...name, await focusNow(page)]).toEqual([...name, focus === "nothing" ? "nothing" : "number 2"]);
     if (focus === "frame" || focus === "head") expect([...name, after.seen]).toEqual([...name, true]);
-    else expect([...name, ...await readingAt(page)]).toEqual([...name, ...reading]);
-    if (where === "near") expect([...name, after.y]).toEqual([...name, before.y]);
+    else expect([...name, ...await readingAt(page)]).toEqual([...name, reading[0], same(reading[1])]);
+    if (where === "near") expect([...name, after.y]).toEqual([...name, same(before.y)]);
   }
 });
 
@@ -1994,7 +1996,7 @@ test("a drawer put away: the focus goes to its button only from the drawer", asy
       await page.keyboard.press("Escape");
       await expect(toggle).toHaveAttribute("aria-expanded", "false");
       expect([id, focus, await focusNow(page)]).toEqual([id, focus, focus === "drawer" ? id : focus === "number" ? "number 2" : "nothing"]);
-      expect(await readingAt(page)).toEqual(reading);
+      expect(await readingAt(page)).toEqual([reading[0], same(reading[1])]);
     }
   }
 });
@@ -2081,14 +2083,14 @@ for (const [width, rows] of [
     for (const [open, focus, check, to] of rows) {
       const name = [open, focus, check.state];
       await standAt(page, a, open, focus);
-      const slotAt = () => bubble(page, a.id).locator(".src-slot").first().evaluate((n) => Math.round(n.getBoundingClientRect().top));
+      const slotAt = () => bubble(page, a.id).locator(".src-slot").first().evaluate((n) => n.getBoundingClientRect().top);
       const at = await slotAt();
       live.check(a.id, check);
       await expect(bubble(page, a.id).locator(".src-slot button")).toHaveCount(0);
       expect([...name, ...await panelNow(page)]).toEqual([...name, 0, 0, 0, 0]);
       expect([...name, await focusOf(page)]).toEqual([...name, to === "answer" ? `answer ${a.id}` : "nothing"]);
       // The check that ends does not scroll the reader.
-      expect([...name, await slotAt()]).toEqual([...name, at]);
+      expect([...name, await slotAt()]).toEqual([...name, same(at)]);
       // The panel says what is true of that answer, and none of its cards is left.
       expect([...name, await page.locator("#inspectorSources .src-card").count()]).toEqual([...name, 0]);
       expect(await page.locator("#inspectorSources").textContent()).toMatch(check.state === "failed" ? /Could not check/ : /Not checked against the wiki/);
