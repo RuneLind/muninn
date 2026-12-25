@@ -244,7 +244,10 @@ export async function doStreamRequest(
     if (lost) log.warn("The connection broke after the answer had ended: {error}", { botName: botConfig.name, error: String(lost) });
   } catch (error) {
     const broken = brokenBy(error);
-    if (!hasText) throw broken;
+    // As in a whole reply: text beside a call that may not be made is no part of an answer.
+    const forbidden = calledTool && !!botConfig.toolsDisabled;
+    if (forbidden) onProgress({ type: "text_restart", noAnswer: true });
+    if (!hasText || forbidden) throw broken;
     throw new AnswerInterruptedError(rawText.length + reasoningText.length, broken);
   } finally {
     clearTimeout(timeoutTimer);

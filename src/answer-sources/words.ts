@@ -56,12 +56,21 @@ const DASH = /^[\p{Pd}−]$/u;
 /** Stands after its number: «5 %». */
 const SHARE = /^[%‰°]$/;
 /** «5 %-poeng» and «5 % points» are another unit than «5 %». «25 %-regelen» is not. */
-const POINTS = /^(?:poeng|point)/;
+const POINTS = /^(?:poeng(?:et)?|points?|pp|pts?)$/;
 /** After one of these a letter alone belongs to the number: «art. 14 a» is another rule than «art. 14». */
 const RULE =
-  /^(?:§|art|arts|artik(?:kel|kelen|ler|lene)|articles?|paragraf(?:en|er|ene)?|paragraphs?|paras?|sect?|sections?|kap|kapit(?:tel(?:et)?|let|ler|lene)|chap|chapters?|pkt|punkt(?:et|er|ene)?|points?|nr|no|clauses?|regel|rules?|vedlegg|annex|appendix)$/;
-/** «20 or -5» is no range, as «5 weeks -10 weeks» is. */
-const AND_OR = /^(?:and|or|og|eller)$/;
+  /^(?:§|arts?|artik(?:kel|kelen|ler|lene)|articles?|paragraf(?:en|er|ene)?|paragraphs?|paras?|sect?|sections?|kap|kapit(?:tel(?:et)?|let|ler|lene)|chap|chapters?|pkt|punkt(?:et|er|ene)?|point|nr|nummer(?:et)?|clauses?|regel(?:en)?|regler|reglene|rules?|vedlegg(?:et|ene)?|annex(?:es)?|appendix|appendices|ledd(?:et|ene)?|avsnitt(?:et|ene)?|bilag(?:et|ene)?)$/;
+/** Those with a full stop of their own. After another word it ends a sentence: «That breaks the rule. 5 a day». */
+const RULE_WITH_STOP = /^(?:arts?|paras?|sect?|kap|chap|pkt|nr)$/;
+/** After one of these «a» can be the article: «Under article 14 a person may leave». */
+const ENGLISH_RULE = /^(?:articles?|sections?|rules?|chapters?|paragraphs?|clauses?|point|annex(?:es)?|appendix|appendices)$/;
+/** No article stands before one of these, so in «article 14 a applies» the «a» is the letter. */
+const AFTER_LETTER =
+  /^(?:nr|nos?|og|eller|and|or|to|of|in|is|are|was|has|may|must|shall|the|that|which|if|when|applies|says)$/;
+const MONTH =
+  /^(?:jan(?:uary?)?|feb(?:ruary?)?|mar(?:s|ch)?|apr(?:il)?|mai|may|june?|juni|july?|juli|aug(?:ust)?|sept?(?:ember)?|o[kc]t(?:ober)?|nov(?:ember)?|de[sc](?:ember)?)$/;
+/** «20 or -5 or 3» is no range, as «5 weeks -10 weeks» is. */
+const JOINS_WORDS = /^(?:and|or|to|og|eller|til)$/;
 /** Kept as a word when it stands by no number: «a share in %». */
 const NAMED = /^[%‰°§\p{Sc}]$/u;
 /** Marks a line and belongs to nothing: «✅ 5», «5 @». */
@@ -127,6 +136,32 @@ function tokensOf(text: string): Token[] {
   let amount = false;
   /** Or it is the word after a number with a point: «5. May». */
   let ordinal = false;
+  /** Or it is the points of a share: «5 %-poeng». */
+  let points = false;
+  /** Where the last number stands. */
+  let lastNumber = -1;
+  /** The word that says what the last number counts: «art» in «art. 14», «art. 14–15» and «art. 13 (1)». */
+  const wordBefore = (inBrackets: boolean): string => {
+    let at = start;
+    if (inBrackets) {
+      if (tokens[at]?.gap !== "(" || tokens[at - 1]?.kind !== "number") return "";
+      for (at--; tokens[at]!.tied; at--);
+    }
+    const first = tokens[at];
+    if (first?.kind !== "number") return first?.key ?? "";
+    const before = tokens[at - 1]?.key ?? "";
+    return first.gap === "" || (first.gap === "." && RULE_WITH_STOP.test(before)) ? before : "";
+  };
+  /** The dash `k` stands right before a number, and both sides are alike: «5 weeks -10 weeks», «5. mai -10. juni».
+   *  Only before a number: before a word it would read a long text again at each dash. */
+  const alike = (k: number): boolean => {
+    if (found[k - 1]?.kind !== "word" || found[k + 1]?.kind !== "number") return false;
+    const one = tokens.slice(lastNumber + 1);
+    const other = found.slice(k + 2, k + 2 + one.length);
+    if (!/^\.?\s*$/.test(other[0]?.before ?? "-")) return false;
+    const months = MONTH.test(one[0]!.key) && MONTH.test(other[0]!.key);
+    return months || (!JOINS_WORDS.test(one[0]!.key) && one.every((t, i) => t.key === other[i]?.key));
+  };
   /** So many of the next tokens are tied: the word and the number after «≥» in «≥ kr 5». */
   let more = 0;
   found.forEach((t, k) => {
@@ -147,30 +182,41 @@ function tokensOf(text: string): Token[] {
     const open = number || (sign && last.tied && !NAMED.test(last.key));
     if (kind === "word" && SHARE.test(key) && spaced) kind = "sign";
 
+    const next = found[k + 1];
+    const afterPoints = points;
+    points = false;
+
     let tied = more-- > 0;
     if (tied) {
       // Told so by the sign before it.
     } else if (kind === "word") {
-      const points = !!last && SHARE.test(last.key) && POINTS.test(key);
-      const first = tokens[start];
-      const rule = number && RULE.test((first!.kind === "number" && /^\.?$/.test(first!.gap) ? tokens[start - 1] : first)?.key ?? "");
+      // A line that begins with a capital does not go on from the one above.
+      const goesOn = gap === "" || (/^\n+$/.test(gap) && /^\p{Ll}/u.test(t.raw));
+      points =
+        sign && /[%‰]/.test(last.key) && POINTS.test(key) &&
+        (hyphen || goesOn || (gap === "." && /^p[sc]t$/.test(found[k - 1]!.raw) && /^\p{Ll}/u.test(t.raw)));
+      const rule = number && /^(?![iå])\p{L}$/u.test(key) && (goesOn || gap === ")") ? wordBefore(gap === ")") : "";
+      const article = t.raw === "a" && ENGLISH_RULE.test(rule) && next?.kind === "word" && /^\s+$/.test(next.before) && next.key.length > 1 && !AFTER_LETTER.test(next.key);
       tied = beside
         ? !(hyphen && SHARE.test(last.key) && !points) && (inNumber || hyphen || (sign && last.tied))
-        : (spaced && last?.key === "/") || (inLine && (points || (number && ((rule && /^[^iå]$/.test(key)) || key === "x"))));
+        : (spaced && last?.key === "/") || points || (RULE.test(rule) && !article) || (inLine && number && key === "x");
     } else if (kind === "number") {
       tied =
         beside ||
         (sign && (inLine ? !SHARE.test(last.key) : spaced && !closed)) ||
         // «5 000 000», «5 x 10» and the 10 of «5–kr 10»
-        (inLine && (number || (last!.tied && (last!.key === "x" || tokens.at(-2)?.kind === "sign"))));
+        (inLine && (number || (last!.tied && !afterPoints && (last!.key === "x" || tokens.at(-2)?.kind === "sign"))));
     } else if (beside && (inNumber || amount)) tied = true;
     else if (key === "/") tied = amount && /^\.?$/.test(gap);
     else if (key === "±") {
       tied = amount && gap === "";
       if (tied && wordAhead(k) !== undefined) more = 2;
     } else if (key === "-") {
-      const glued = !t.near && !!found[k + 1]?.near;
-      const range = !(t.raw === "−" && amount && !number) && (number || sign || ((amount || ordinal) && !(glued && AND_OR.test(last!.key)))) && (gap === "" || (gap === "." && !glued));
+      const glued = !t.near && !!next?.near;
+      const both = !glued || alike(k);
+      // The true minus is the sign of the number it joins, and «7 % − 5 %» is a sum. «5 kr − 10 kr» can be a range.
+      const minus = t.raw === "−" && (sign ? amount : glued && !number);
+      const range = !minus && (number || sign || ((amount || ordinal) && both)) && (gap === "" || (gap === "." && both));
       // «kr 5 – kr 10»
       const again = range && start > 0 && wordAhead(k) === tokens[start - 1]!.key;
       tied = range && (t.ahead || again);
@@ -178,10 +224,10 @@ function tokensOf(text: string): Token[] {
     } else tied = spaced && open && (inLine || SHARE.test(key)) && !HARMLESS_AFTER.test(key);
 
     if (kind === "sign" && !tied) {
-      const lone = (PLUS_MINUS.test(key) && (last ? NOTHING_BEFORE.test(gap) : true)) || (key === "-" && ((t.raw === "−" && !amount) || found[k + 1]?.before === ""));
+      const lone = (PLUS_MINUS.test(key) && (last ? NOTHING_BEFORE.test(gap) : true)) || (key === "-" && ((t.raw === "−" && (!amount || afterPoints)) || next?.before === ""));
       const belongs = lone || !HARMLESS_BEFORE.test(key);
       const withWord = belongs && !NAMED.test(key) && wordAhead(k) !== undefined;
-      if (!(inNumber && found[k + 1]?.near) && !(belongs && t.ahead) && !withWord) {
+      if (!(inNumber && next?.near) && !(belongs && t.ahead) && !withWord) {
         // It belongs to no number, so it parts what stands on its two sides.
         if (!NAMED.test(key)) return void (gap += key);
         kind = "word";
@@ -200,6 +246,7 @@ function tokensOf(text: string): Token[] {
     const nothing = hyphen || (kind === "word" ? !number && !sign : kind === "number" && last?.kind === "word" && !amount && gap === "·");
     tokens.push({ kind, key, from, to, tied, gap: nothing ? "" : tied ? gap.replaceAll("\n", "") : gap });
     if (!tied) start = tokens.length - 1;
+    if (kind === "number") lastNumber = tokens.length - 1;
     ordinal = kind === "word" && number && gap === ".";
     amount = tokens[start]!.kind !== "word" || (amount && (tied || (kind === "word" && gap === "" && last!.kind !== "word")));
     gap = "";

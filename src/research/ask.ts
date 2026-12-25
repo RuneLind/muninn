@@ -218,10 +218,11 @@ export async function streamResearchAnswer(
     const rider = opts.factcheckRider?.trim();
     const userPrompt = buildSynthesisUserPrompt(question, citations, history) + (rider ? `\n\n${rider}` : "");
     const onProgress: StreamProgressCallback = (event) => {
-      // Half an answer that was shown is never asked for again, so only the last try can hold one.
+      // Only the openai-compat connector sends `noAnswer`. It never asks again after half an
+      // answer that was shown, so text that comes after `noAnswer` is the last try's.
       if (event.type === "text_restart") noAnswer ||= !!event.noAnswer;
       else if (event.type === "text_delta") {
-        if (event.text.trim()) noAnswer = false;
+        if (!event.reasoning && event.text.trim()) noAnswer = false;
         void emit({ type: "delta", text: event.text });
       }
     };
