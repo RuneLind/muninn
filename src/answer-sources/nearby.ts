@@ -58,8 +58,8 @@ export function wordsAndText(page: CutPage, piece: Piece, named: readonly string
   }
 
   // Only what stands under the piece's own heading: the next one opens another subject.
-  const first = page.runs.findLastIndex((run, i) => i < piece.run && run.heading) + 1;
-  const next = page.runs.findIndex((run, i) => i > piece.run && run.heading);
+  const first = page.runs.findLastIndex((run, i) => i < piece.run && run.level !== undefined) + 1;
+  const next = page.runs.findIndex((run, i) => i > piece.run && run.level !== undefined);
   const section = page.runs.slice(first, next < 0 ? undefined : next);
   let text = "";
   let start = 0;

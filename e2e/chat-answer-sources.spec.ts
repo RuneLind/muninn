@@ -30,8 +30,6 @@ const BASE = `http://127.0.0.1:${PORT}`;
 const BOT = "e2esources";
 const USER = "e2e-sources";
 
-const SIDES_OFF = ".sim-layout { grid-template-columns: 0 minmax(0, 1fr) 0 !important; } .sim-sidebar, .sim-inspector { visibility: hidden; }";
-
 /** More claims than a check reads. They end in every way a claim can. */
 const RULES: AnswerRule = {
   question: "What are all the rules?",
@@ -192,7 +190,7 @@ const places = (page: Page) => page.locator(".msg-bot").evaluateAll((bubbles) =>
     range.selectNodeContents(walk.currentNode);
     for (const r of range.getClientRects()) out.push(r.top, r.left, r.width);
   }
-  for (const el of b.querySelectorAll(".msg-body *")) out.push(el.getBoundingClientRect().top);
+  for (const el of b.querySelectorAll(".msg-body :not(.src-slot *)")) out.push(el.getBoundingClientRect().top);
   return [...out, b.getBoundingClientRect().bottom];
 }));
 const signs = (page: Page) => page.locator(".src-slot").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.sign ?? ""));
@@ -212,14 +210,12 @@ async function settled(page: Page): Promise<number[]> {
   return before;
 }
 
-// At 360 px the line of a checked answer is two rows high, and the one while it is checked is one.
+// At 360 px the line of a checked answer is two rows high or more, and the one while it is checked is one.
 for (const [width, rule] of [[1440, LOANS], [390, LOANS], [360, LOANS], [1440, RULES], [1024, RULES], [960, RULES], [390, RULES]] as const) {
   test(`the marks move nothing, at ${width} px, for «${rule.question}»`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     const release = holdCheck();
     await open(page, await newThread(`still ${width} ${rule === LOANS}`));
-    // The chat has no layout for a phone: its side columns would leave the text no width.
-    if (width < 900) await page.addStyleTag({ content: SIDES_OFF });
     await ask(page, rule.question);
     await expect(note(page)).toHaveAttribute("data-state", "running");
     // The texts that keep the room are laid out, and nobody sees them.
@@ -228,7 +224,7 @@ for (const [width, rule] of [[1440, LOANS], [390, LOANS], [360, LOANS], [1440, R
     release();
     await expect(note(page)).toHaveAttribute("data-state", "done");
     if (rule === LOANS) expect(await signs(page)).toEqual(LOANS_SIGNS);
-    await expect(note(page)).toHaveText("Checked against the wiki. What has no mark is not checked.");
+    await expect(note(page)).toHaveText(`${rule === LOANS ? "1 claim does not match the page " : ""}Checked against the wiki. What has no mark is not checked.`);
     expect(await places(page)).toEqual(before);
     await noSidewaysScroll(page, "#chatMessages");
   });
@@ -436,14 +432,16 @@ test("a screen reader meets nothing at a claim without a mark, and the mark's na
     return {
       answer: said.some((n) => n.role === "StaticText" && n.name.includes("These are the rules")),
       unseen: said.filter((n) => /^\p{Cf}+$/u.test(n.name)).length,
-      marks: said.filter((n) => n.role === "image" && /source|page/.test(n.name)).map((n) => n.name).toSorted(),
+      marks: said.filter((n) => n.role === "button" && /^(Source \d|No source|Does not match)/.test(n.name)).map((n) => n.name).toSorted(),
     };
   };
   expect(await spoken()).toEqual({ answer: true, unseen: 0, marks: [] });
   release();
   await expect(note(page)).toHaveAttribute("data-state", "done");
   expect(await spoken()).toEqual({ answer: true, unseen: 0, marks: [
-    "does not match the page", "no source", "source 1", "source 1", "source 2, says only a part of this", "source 3",
+    "Does not match the page Loans at the library, section Late fees", "No source for this",
+    "Source 1: the page Loans at the library, section Loans", "Source 1: the page Loans at the library, section Loans",
+    "Source 2: the page Loans at the library, section Loans, says only a part of this", "Source 3: the page Loans at the library, section Late fees",
   ] });
 });
 
