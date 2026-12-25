@@ -327,7 +327,8 @@
       "src/chat/page-model-overlaps-picks-db.test.ts",
       "src/chat/page-model-reads-db.test.ts",
       "src/chat/page-model-rules-db.test.ts",
-      "src/chat/page-model-sends-db.test.ts"
+      "src/chat/page-model-sends-db.test.ts",
+      "src/chat/page-model-meanwhile-db.test.ts"
     ],
     [
       "unit-3",

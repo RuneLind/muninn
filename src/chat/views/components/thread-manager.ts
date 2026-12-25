@@ -228,7 +228,6 @@ export function threadManagerScript(): string {
     if (listed) {
       threads = listed;
       listed.forEach(function(t) { checkModelNotice(t.id); });
-      showConnector();
     }
 
     var linked = linkedThreadId && activeConvId ? await lookUpLinkedThread(linkedThreadId) : null;

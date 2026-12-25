@@ -9,8 +9,9 @@
 import { describe, expect, mock, test } from "bun:test";
 import { getDb } from "../db/client.ts";
 import * as threadsDb from "../db/threads.ts";
-import { BOT, BOT2, USER, autoAnswer, openPage, setupChatPage, until, wikiThread, type Call } from "../test/chat-page.ts";
-import { OVERTAKEN, REFUSED, REFUSED_SENT, STAMP_REFUSED, STAMP_UNKNOWN, UNKNOWN, dropdown, isListRead, isPatch, isPut, isRowRead, makeModels, newThread, notice, pageModels, patches, runsOn, setUp, setupChatModels, threadWriteFails } from "../test/chat-models.ts";
+import { createConnector } from "../db/connectors.ts";
+import { BOT, BOT2, USER, openPage, setupChatPage, until, wikiThread, type Call } from "../test/chat-page.ts";
+import { OVERTAKEN, REFUSED, STAMP_REFUSED, STAMP_UNKNOWN, UNKNOWN, dropdown, isListRead, isPatch, isPut, isRowRead, makeModels, newThread, notice, patches, runsOn, setUp, setupChatModels, threadWriteFails } from "../test/chat-models.ts";
 
 mock.module("../ai/embeddings.ts", () => ({ generateEmbedding: async () => null, warmupEmbeddings: async () => {}, loadEmbeddingModel: async () => {} }));
 
@@ -86,6 +87,47 @@ describe("the row decides", () => {
     await m.ends({ row: "Beta", remembered: ["Beta", "Beta"] });
   });
 
+  test("once the row was read, the next pick needs no read of its own", async () => {
+    const m = await setUp({ own: "Alpha" });
+    m.page.loseAnswer = isPatch;
+    m.pick("Beta");
+    await m.page.quiet();
+    m.page.loseAnswer = null;
+    m.pick("Gamma");
+    await m.page.quiet();
+    expect(m.page.calls.filter(isRowRead).length).toBe(1);
+    await m.ends({ row: "Gamma", remembered: ["Gamma", "Gamma"] });
+  });
+
+  test("the answer was lost and the reader is at another bot: the pick counts there and then", async () => {
+    const m = await setUp({ own: "Alpha", hold: ["Beta"] });
+    await threadsDb.switchThread(USER, BOT2, "main");
+    m.page.loseAnswer = isPatch;
+    m.pick("Beta");
+    await m.toBot(BOT2);
+    await m.release("Beta");
+    expect(await m.remembered()).toEqual(["Beta", "Beta"]);
+  });
+
+  test("the thread turns out to be deleted: that is no default, and the pick of it is not remembered", async () => {
+    const m = await setUp({ own: "Alpha", remembered: "Alpha", answer: (c) => (isPatch(c) ? failed() : undefined) });
+    await getDb()`DELETE FROM threads WHERE id = ${m.thread.id}`;
+    m.pick("");
+    await m.page.quiet();
+    expect(m.shown()).toEqual(runsOn("Alpha", UNKNOWN));
+    expect(await m.remembered()).toEqual(["", "Alpha"]);
+  });
+
+  test("the row holds a model made after the page was loaded: the thread shows its name", async () => {
+    const m = await setUp({ own: "Alpha" });
+    const late = await createConnector({ name: "Late", connectorType: "openai-compat", model: "late" });
+    await getDb()`UPDATE threads SET connector_id = ${late.id} WHERE id = ${m.thread.id}`;
+    threadWriteFails();
+    m.pick("Beta");
+    await m.page.quiet();
+    expect(m.shown()).toMatchObject({ chip: "Late", notice: UNKNOWN });
+  });
+
   test("two messages at once fill a thread whose earlier pick of the default was accepted: nothing is said of that pick", async () => {
     const m = await setUp({ own: "Beta" });
     m.pick("");
@@ -150,69 +192,6 @@ describe("a pick is remembered once, whichever answer says it stands", () => {
   });
 });
 
-/** A page with no thread open, and then one made with «+ New Thread» while a pick is out. */
-async function pickThenThread(opts: { deleted?: boolean; lost?: boolean } = {}) {
-  autoAnswer.on = true;
-  const id = await makeModels();
-  const go: (() => void)[] = [];
-  const page = await openPage({ storage: { "muninn-skip-extractions": "1" }, answer: (c) => (go.length < 1 && isPut(c) ? new Promise<undefined>((r) => go.push(() => r(undefined))) : undefined) });
-  await until("the empty list", () => page.$("#threadList")!.textContent === "No threads");
-  if (opts.deleted) await getDb()`DELETE FROM connectors WHERE id = ${id.Beta}`;
-  if (opts.lost) page.loseAnswer = isPut;
-  page.choose("#connectorDropdown", id.Beta);
-  await until("the pick is out", () => go.length === 1);
-  newThread(page, "fresh");
-  await until("the thread is open", () => !!page.$(".thread-item.active"));
-  await page.quiet(1);
-  return { ...pageModels(page, id), page, go: () => go[0]!() };
-}
-
-describe("a message sent while a pick is out", () => {
-  test("made with no thread open: the message runs on the pick", async () => {
-    const m = await pickThenThread();
-    expect(m.shown().dropdown).toBe("Beta");
-    expect(await m.turn("Hello")).toBe("beta");
-    m.go();
-    await m.ends({ row: "Beta", remembered: ["Beta", "Beta"] });
-  });
-
-  test("made with no thread open, and only the message's write is answered: the pick counts as accepted", async () => {
-    const m = await pickThenThread({ lost: true });
-    expect(await m.turn("Hello")).toBe("beta");
-    m.go();
-    await m.ends({ row: "Beta", remembered: ["Beta", "Beta"] });
-  });
-
-  test("made with no thread open and refused: that thread says the message ran on the default", async () => {
-    const m = await pickThenThread({ deleted: true });
-    expect(await m.turn("Hello")).toBe("m");
-    m.go();
-    await m.ends({ row: "", notice: REFUSED_SENT, remembered: ["", ""] });
-  });
-
-  test("made with no thread open and accepted, but the message's write failed: the next one tries again", async () => {
-    const m = await pickThenThread();
-    threadWriteFails();
-    expect(await m.turn("Hello")).toBe("m");
-    await m.page.quiet(1);
-    expect(m.shown().notice).toBe("");
-    m.go();
-    await m.ends({ row: "", shows: "Beta", notice: STAMP_UNKNOWN, remembered: ["Beta", "Beta"] });
-  });
-
-  test("refused after the pick itself was: the notice then says that the message ran on the default", async () => {
-    const m = await setUp({ hold: ["Beta"] });
-    await m.remove("Beta");
-    m.pick("Beta");
-    m.page.send("Hello");
-    await m.out("Beta", 2);
-    await m.release("Beta");
-    expect(m.shown().notice).toBe(REFUSED);
-    await m.release("Beta");
-    await m.ends({ row: "", notice: REFUSED_SENT, remembered: ["", ""] });
-  });
-});
-
 describe("a notice says what is true now", () => {
   const away = async (m: Awaited<ReturnType<typeof setUp>>) => {
     await threadsDb.switchThread(USER, BOT2, "main");
@@ -263,6 +242,28 @@ describe("a notice says what is true now", () => {
     await m.ends({ row: "Beta", remembered: ["Beta", "Beta"] });
   });
 
+  test("a pick may not have been changed, and the write of the remembered model is not answered either: still that of the pick", async () => {
+    const m = await setUp({ remembered: "Alpha", answer: (c) => (isPatch(c) || isRowRead(c) ? failed() : undefined) });
+    m.pick("Beta");
+    await m.page.quiet();
+    await m.send("Hello");
+    expect(patches(m.page).length).toBe(2);
+    expect(m.shown().notice).toBe(UNKNOWN);
+  });
+
+  test("the thread did not keep the pick, and another tab gives it that very model", async () => {
+    const m = await setUp({ remembered: "Alpha", hold: ["Alpha"] });
+    m.page.send("Hello");
+    await m.out("Alpha");
+    m.pick("");
+    await m.page.quiet(1);
+    await m.release("Alpha");
+    expect(m.shown().notice).toBe(OVERTAKEN);
+    await m.setRow("");
+    await away(m);
+    await m.ends({ row: "", remembered: ["", ""] });
+  });
+
   test("a pick may not have been changed and cannot be read, and the next is refused: still «may»", async () => {
     let failing = true;
     const m = await setUp({ own: "Alpha", answer: (c) => (failing && isRowRead(c) ? failed() : undefined) });
@@ -297,6 +298,43 @@ describe("a notice says what is true now", () => {
     page.choose("#connectorDropdown", id.Gamma);
     await page.quiet();
     expect(notice(page)).toBe(REFUSED);
+  });
+
+  test("a pick with no thread open was refused, and one in a thread is accepted: with no thread open again, nothing is said", async () => {
+    const id = await makeModels();
+    const page = await openPage();
+    await until("the empty list", () => page.$("#threadList")!.textContent === "No threads");
+    await getDb()`DELETE FROM connectors WHERE id = ${id.Gamma}`;
+    page.choose("#connectorDropdown", id.Gamma);
+    await page.quiet();
+    expect(notice(page)).toBe(REFUSED);
+    newThread(page, "fresh");
+    await until("the thread is open", () => !!page.$(".thread-item.active"));
+    await page.quiet();
+    page.loseAnswer = isPatch;
+    page.choose("#connectorDropdown", id.Beta);
+    await page.quiet();
+    page.$(".thread-item-delete")!.click();
+    await until("it is gone", () => !page.$(".thread-item"));
+    expect([notice(page), dropdown(page).value]).toEqual(["", id.Beta]);
+  });
+
+  test("the remembered model was refused, and the default is picked: nothing is said when another is remembered later", async () => {
+    const m = await setUp({ remembered: "Alpha", hold: ["Alpha"] });
+    await m.remove("Alpha");
+    m.page.send("Hello");
+    await m.out("Alpha");
+    m.page.holdAnswer = (c) => isPatch(c) && !c.body!.connectorId;
+    m.pick("");
+    await until("the pick is answered", () => m.page.heldAnswers.length === 1);
+    await m.release("Alpha");
+    expect(m.shown().notice).toBe(STAMP_REFUSED);
+    await m.deliver();
+    m.page.pickThread(m.other.id);
+    m.pick("Beta");
+    await m.page.quiet();
+    m.page.pickThread(m.thread.id);
+    expect(m.shown().notice).toBe("");
   });
 
   test("a wiki page's thread gets none, also not of a pick made before it opened", async () => {

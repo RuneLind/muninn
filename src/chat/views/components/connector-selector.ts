@@ -138,7 +138,7 @@ export function connectorSelectorScript(): string {
     if (!m.notice) return;
     var pick = m.notice.pick;
     if (!pick && ownModel(threadId)) delete m.notice;
-    else if (pick && pick.threadId && m.notice.text === PICK_UNKNOWN && pick.connectorId === ownModel(threadId)) acceptPick(pick);
+    else if (pick && pick.connectorId === ownModel(threadId)) acceptPick(pick);
   }
 
   function isHere(pick) { return pick.botName === selectedBot && pick.userId === selectedUserId; }
@@ -169,7 +169,7 @@ export function connectorSelectorScript(): string {
     if (!pick.threadId && !pick.sentIn && !isHere(pick)) return;
     var id = pick.threadId || pick.sentIn || (isWikiThread(activeThreadId) ? '' : activeThreadId);
     // An earlier one may still have changed it.
-    var unknown = pick.outcome === 'unknown' || modelOf(pick.threadId).picks.some(function(p) { return p !== pick && p.outcome === 'unknown'; });
+    var unknown = pick.outcome === 'unknown' || modelOf(pick.threadId).picks.some(function(p) { return p.outcome === 'unknown'; });
     pick.saidIn = id;
     modelOf(id).notice = { pick: pick, text: text || (unknown ? PICK_UNKNOWN
       : pick.outcome === 'ok' ? PICK_OVERTAKEN
@@ -282,10 +282,8 @@ export function connectorSelectorScript(): string {
     var connectorId = pick ? pick.connectorId : m.unstamped ? '' : selectedConnectorId;
     if (!connectorId || ownModel(threadId)) return;
     if (pick && !pick.threadId) m.picks.push(pick);
-    var notice = m.notice;
     var answer = await writeThreadModel(threadId, { connectorId: connectorId, onlyIfEmpty: true });
     if (answer.outcome === 'ok') {
-      if (m.notice === notice) delete m.notice;
       if (pick && pick.connectorId === answer.connectorId) acceptPick(pick);
     } else if (answer.gone) {
       return;  // no thread, so nothing to say of its model

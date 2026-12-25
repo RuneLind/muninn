@@ -8,6 +8,7 @@
 import { describe, expect, mock, test } from "bun:test";
 import { getDb } from "../db/client.ts";
 import * as preferencesDb from "../db/chat-preferences.ts";
+import { createConnector } from "../db/connectors.ts";
 import * as threadsDb from "../db/threads.ts";
 import { BOT, BOT2, USER, autoAnswer, openPage, plainThread, setupChatPage, until, type Call } from "../test/chat-page.ts";
 import { REFUSED, dropdown, isListRead, isPreferenceRead, isPut, makeModels, newThread, notice, pageModels, setUp, setupChatModels } from "../test/chat-models.ts";
@@ -82,6 +83,37 @@ describe("a read of something else at the wrong moment", () => {
     });
   }
 
+  test("two bots clicked in turn, the first one's remembered model answered last: the second keeps its own", async () => {
+    const m = await setUp({ remembered: "Alpha" });
+    await threadsDb.switchThread(USER, BOT2, "main");
+    await m.remember(BOT2, "Gamma");
+    m.page.holdAnswer = isPreferenceRead;
+    m.page.$(`.bot-pill[data-bot="${BOT}"]`)!.click();
+    await until("it is read", () => m.page.heldAnswers.length === 1);
+    m.page.holdAnswer = null;
+    m.page.$(`.bot-pill[data-bot="${BOT2}"]`)!.click();
+    await until("a thread", () => !!m.page.$(".thread-item.active"));
+    await m.page.quiet(1);
+    await m.deliver();
+    expect([m.shown().dropdown, dropdown(m.page).disabled]).toEqual(["Gamma", false]);
+  });
+
+  test("a pick at another bot is accepted while this one's remembered model is read: it is not used here", async () => {
+    const m = await setUp({ own: "Alpha", hold: ["Beta"] });
+    await threadsDb.switchThread(USER, BOT2, "main");
+    await m.remember(BOT2, "Gamma");
+    m.pick("Beta");
+    await m.out("Beta");
+    m.page.holdAnswer = (c) => c.url === `/chat/preferences/${USER}/${BOT2}`;
+    m.page.$(`.bot-pill[data-bot="${BOT2}"]`)!.click();
+    await until("it is read", () => m.page.heldAnswers.length === 1);
+    await m.release("Beta");
+    await m.deliver();
+    await until("a thread", () => !!m.page.$(".thread-item.active"));
+    expect(m.shown().dropdown).toBe("Gamma");
+    expect([await m.remembered(), await m.remembered(BOT2)]).toEqual([["Beta", "Beta"], ["", "Gamma"]]);
+  });
+
   test("a list of threads read before a pick was accepted, and answered after: the thread keeps the pick", async () => {
     const m = await setUp({ own: "Alpha", hold: ["Beta"] });
     m.pick("Beta");
@@ -143,6 +175,18 @@ describe("the remembered model", () => {
     await page.quiet();
     expect([dropdown(page).value, page.calls.filter(isPut)]).toEqual(["", []]);
     expect(Object.values(id)).not.toContain(gone);
+  });
+
+  test("the server names a model made after the page was loaded: the bot's default, in the dropdown and for a message", async () => {
+    const m = await setUp();
+    const late = await createConnector({ name: "Late", connectorType: "openai-compat", model: "late" });
+    await preferencesDb.setPreferredConnector(USER, BOT, late.id);
+    await m.toBot(BOT);
+    m.page.pickThread(m.thread.id);
+    await m.page.quiet();
+    expect(m.shown().inspector).toBe("m");
+    expect(dropdown(m.page).selectedIndex).toBe(0);
+    expect(await m.turn()).toBe("m");
   });
 
   test("the server has none: this browser's copy is used and stored there", async () => {

@@ -171,13 +171,15 @@ describe("auth off: the list of users cannot be read", () => {
     await until("a thread is open", () => !page.box().disabled);
     await page.quiet();
     expect(page.$(".thread-item.active")!.dataset.id).toBe(linked.id);
-    // Only that once: another bot, and this one again, open as ever.
-    pill(page, BOT2)!.click();
-    await page.quiet();
-    pill(page)!.click();
-    await until("a thread is open", () => !!page.$(".thread-item.active"));
-    await page.quiet();
-    expect(page.$(".thread-item.active .thread-item-name")!.textContent).toBe("main");
+    // Only that once: the bot clicked again, also after another one, opens as ever.
+    for (const by of [[BOT], [BOT2, BOT]]) {
+      for (const name of by) {
+        pill(page, name)!.click();
+        await page.quiet();
+      }
+      await until("a thread is open", () => !!page.$(".thread-item.active"));
+      expect(page.$(".thread-item.active .thread-item-name")!.textContent).toBe("main");
+    }
   });
 
   test("an empty list is no failure", async () => {
