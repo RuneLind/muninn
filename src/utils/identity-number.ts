@@ -25,6 +25,8 @@ const DAYS = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
  * Are these eleven digits such a number, its date judged too? For a caller that joins digits whatever signs stand between.
  * The weights are Skatteetaten's (skatteetaten.github.io/folkeregisteret-api-dokumentasjon/nytt-fodselsnummer-fra-2032/),
  * and so is a test number's month + 80 (…/test-for-konsumenter/). A D-number has 40 more on the day.
+ * That page also tells of numbers given out from 2032, whose first control digit may follow a wider rule: no function
+ * here knows them yet.
  */
 export function isDatedIdentityNumber(d: readonly number[]): boolean {
   const day = (d[0]! * 10 + d[1]!) % 40;

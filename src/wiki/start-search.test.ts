@@ -177,11 +177,122 @@ describe("the search", () => {
     expect(first(no, ["ham", "dine", "fins", "vet"])).toEqual(["none", "none", "none", "none"]);
   });
 
-  test("a word that changes what is asked still counts", async () => {
-    const ix = await buildStartIndex([pageOf("concepts/A.md", "# A\n\nThe hall opens before nine, between the walls, without a key.\n")]);
-    for (const q of ["before", "between", "without"]) expect([q, found(ix, q)]).toEqual([q, ["concepts/A.md"]]);
-    const no = await buildStartIndex([pageOf("concepts/A.md", "# A\n\nSalen åpner før ni, mellom veggene, uten nøkkel.\n")], undefined, "no");
-    for (const q of ["før", "mellom", "uten"]) expect([q, found(no, q)]).toEqual([q, ["concepts/A.md"]]);
+  /** The classes a language adds no word to, and the few words people ask with, by class. Written from the grammar. */
+  const LEFT_OUT: Record<string, Record<string, string>> = {
+    English: {
+      "articles and what denies": "a an the no not none nor only just",
+      personal: "i me you he him she her it we us they them",
+      possessive: "my mine your yours his hers its our ours their theirs own",
+      reflexive: "myself yourself yourselves himself herself itself oneself ourselves themselves themself",
+      demonstrative: "this that these those such same",
+      "relative and interrogative": "what which who whom whose when where why how whether whatever whichever whoever whomever whenever wherever however",
+      indefinite: "one ones some any every each all both either neither other others another else someone somebody something somewhere anyone anybody anything anywhere everyone everybody everything everywhere nobody nothing nowhere many much",
+      "be, become": "am is are was were be been being become becomes became becoming",
+      "do, have, get": "do does did doing done have has had having get gets got gotten getting",
+      modal: "can cannot could may might must shall should will would ought able",
+      contracted: "ll ve re don doesn didn isn aren wasn weren hasn haven hadn couldn shouldn wouldn mustn mightn needn oughtn shan won ain",
+      "contracted, no apostrophe": "dont doesnt didnt isnt arent wasnt werent hasnt havent hadnt cant couldnt shouldnt wouldnt mustnt neednt wont",
+      "conjunctions and subjunctions": "and or but so yet if as because than while whereas though although lest",
+      pointing: "here there now then thus hence therefore also too",
+      prepositions: "of with from into about in at to on by for",
+      asking: "need needs needed want wants wanted wish wishes wished like know knows knew known tell tells told wonder wonders wondered wondering please happen happens happened happening mean means meant possible way ways long often times",
+    },
+    bokmål: {
+      "articles and what denies": "en ei et den det de ikke ingen ingenting bare",
+      personal: "jeg meg du deg han ham hun henne vi oss dere dem man seg",
+      possessive: "min mi mitt mine din di ditt dine sin si sitt sine hans hennes dens dets vår vårt våre deres egen eget egne",
+      "reflexive and reciprocal": "selv selve hverandre",
+      demonstrative: "denne dette disse slik slikt slike sånn sånt sånne samme",
+      "relative and interrogative": "som hva hvem hvor hvilken hvilket hvilke hvordan hvorledes hvorfor hvorvidt slags",
+      indefinite: "noen noe all alt alle hver hvert enhver ethvert begge mye mange",
+      "være, bli": "er var være vært blir ble blei bli blitt",
+      "gjøre, ha, få": "gjør gjøre gjorde gjort gjøres har ha hadde hatt får få fikk fått",
+      modal: "kan kunne kunnet skal skulle skullet vil ville villet må måtte måttet bør burde burdet",
+      "conjunctions and subjunctions": "og eller men for så samt både enten verken hverken at om hvis dersom ifall såfremt fordi ettersom når da mens idet enn skjønt",
+      pointing: "her der hit dit nå også derfor altså likevel",
+      prepositions: "i på av til med fra ved",
+      asking: "trenger trenge trengte trengt trengs behøver behøve behøvde ønsker ønske ønsket gjerne vet vite visste visst lurer lure lurte fortell forteller fortelle fortalte fortalt sier sa sagt vennligst skjer skje skjedde skjedd betyr bety betydde mener mene mente ment mulig mulige måte måter måten gjelder gjelde finnes fins fantes kaller lenge lang ofte",
+    },
+    nynorsk: {
+      "articles and what denies": "ein ei eit den det dei ikkje inkje ingen inga ingenting berre",
+      personal: "eg meg du deg han honom ho henne vi me oss de dykk seg",
+      possessive: "min mi mitt mine din di ditt dine sin si sitt sine hans hennar vår vårt våre dykkar deira eigen eiga eige eigne",
+      "reflexive and reciprocal": "sjølv sjølve kvarandre",
+      demonstrative: "denne dette desse slik slikt slike",
+      "relative and interrogative": "som kva kven kvar kor korleis kvifor korfor korvidt slags",
+      indefinite: "nokon noko nokre noka nokor all alt alle kvar kvart einkvar eitkvart begge båe mykje mange",
+      "vere, bli, verte": "er var vere vera vore vert verte vart vorte blir bli blei blitt",
+      "gjere, ha, få": "gjer gjere gjera gjorde gjort har hev ha hadde hatt får få fekk fått",
+      modal: "kan kunne kunna skal skulle skulla vil ville vilja må måtte måtta bør burde",
+      "conjunctions and subjunctions": "og eller men for så samt både anten korkje at om viss dersom såframt fordi ettersom når då medan enn",
+      pointing: "her der hit dit no også òg difor altså likevel",
+      prepositions: "i på av til med frå ved",
+      asking: "treng trenge trengst ønskjer ønskje ynskjer ynskje gjerne veit vite visste lurer fortel fortelje seier seie sa sagt venlegst skjer skje betyr bety tyder meiner meine mogleg moglege måte måtar finst lenge lang ofte",
+    },
+  };
+  /** Near those, and still what a question asks about. */
+  const COUNTS: Record<string, Record<string, string>> = {
+    English: {
+      "says when, where or on what condition": "without before after between against under over until since unless within during through outside except once",
+      "says how much": "more most less least few several enough",
+      "says that a thing goes on or comes back": "still already again always never",
+      "names a thing in rules": "allowed kind used let",
+    },
+    bokmål: {
+      "says when, where or on what condition": "uten før etter mellom mot imot under over inntil siden innen innenfor utenfor gjennom hos blant unntatt",
+      "a paragraph's second part": "annen annet andre",
+      "says how much": "mer mest mindre flere færre nok",
+      "says that a thing goes on or comes back": "fortsatt allerede igjen alltid aldri",
+      "names a thing in rules (gjeld is a debt)": "lov gjeld",
+    },
+    nynorsk: {
+      "says when, where or on what condition": "utan før etter mellom mot imot under over inntil sidan innan innanfor utanfor gjennom hos blant",
+      "a paragraph's second part": "annan anna andre",
+      "says how much": "meir mest mindre fleire færre nok",
+      "a Sami, and debt": "same gjeld",
+    },
+  };
+  /** Small in its own language only: the other one has a word written the same. */
+  const COUNTS_IN_THE_OTHER = ["to or on by if haven like same", "bare den hit inn lure man men sin alt dine fins ham mens oss vet"].map((words) => words.split(" "));
+  const wordsOf = (table: Record<string, Record<string, string>>) =>
+    Object.entries(table).flatMap(([tongue, classes]) => Object.values(classes).flatMap((words) => words.split(" ").map((word) => ({ tongue, word }))));
+  /** Its page alone says «zeppelin»; the others say nothing a question here asks. */
+  const AIRFIELD = [pageOf("c/Fee.md", "# Fee\n\nTwelve kroner daily.\n"), pageOf("c/Airfield.md", "# Airfield\n\nZeppelin landings daily.\n"), pageOf("c/Mooring.md", "# Mooring\n\nZeppelin landings, zeppelin repairs, zeppelin hangars.\n")];
+  const both = async (pages: Parameters<typeof buildStartIndex>[0]) => ({ en: await buildStartIndex(pages, undefined, "en"), no: await buildStartIndex(pages, undefined, "no") });
+
+  test("a word that only asks changes nothing beside one word of substance", async () => {
+    const ix = await both(AIRFIELD);
+    const alone = found(ix.no, "zeppelin");
+    expect(alone).toHaveLength(2);
+    expect(found(ix.en, "zeppelin")).toEqual(alone);
+    const changed: string[] = [];
+    for (const { tongue, word } of wordsOf(LEFT_OUT)) {
+      const english = tongue === "English";
+      const languages = COUNTS_IN_THE_OTHER[english ? 0 : 1]!.includes(word) ? [english ? "en" : "no"] as const : ["en", "no"] as const;
+      // One letter never counts beside others, so such a word is in the list for the page that has it as a name.
+      const named = word.length === 1 ? await both([...AIRFIELD, pageOf(`c/${word}.md`, "Twelve daily.\n", [word])]) : null;
+      for (const l of languages) {
+        const same = String(found(ix[l], `${word} zeppelin`)) === String(alone) && found(ix[l], word).length === 0;
+        if (!same || (named && found(named[l], word)[0] !== `c/${word}.md`)) changed.push(`${tongue} ${word} (${l})`);
+      }
+    }
+    expect(changed).toEqual([]);
+  });
+
+  test("a word that says what is asked about finds the text that has it", async () => {
+    const missed: string[] = [];
+    const look = async (word: string, l: "en" | "no") => {
+      const ix = await buildStartIndex([...AIRFIELD, pageOf("c/With.md", `# With\n\nZeppelin landings ${word} noon, twelve kroner daily at the desk.\n`)], undefined, l);
+      if (String(found(ix, `zeppelin ${word}`)) !== "c/With.md") missed.push(`${word} (${l})`);
+    };
+    for (const { tongue, word } of wordsOf(COUNTS)) await look(word, tongue === "English" ? "en" : "no");
+    for (const word of COUNTS_IN_THE_OTHER[0]!) await look(word, "no");
+    for (const word of COUNTS_IN_THE_OTHER[1]!) await look(word, "en");
+    // The same, asked alone and behind more passages than the search reads closely.
+    const many = pageOf("c/Many.md", `# Many\n\n${"Twelve kroner daily.\n\n".repeat(80)}`);
+    const en = await buildStartIndex([many, ...COUNTS_IN_THE_OTHER[1]!.map((word) => pageOf(`c/P${word}.md`, `Twelve ${word} daily.\n`, ["Twelve"]))], undefined, "en");
+    for (const word of COUNTS_IN_THE_OTHER[1]!) if (found(en, word)[0] !== `c/P${word}.md`) missed.push(`${word} alone (en)`);
+    expect(missed).toEqual([]);
   });
 
   test("a question with its letters in two parts gives the same pages", async () => {

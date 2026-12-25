@@ -1,7 +1,7 @@
 /** The words, the markup and the CSS of the box on a wiki's first page. The behaviour is `wiki-start-box.ts`. */
 import type { QuestionLanguage } from "../../../format/question-labels.ts";
 import type { StartHit } from "../../../wiki/start-search.ts";
-import { isDatedIdentityNumber } from "../../../utils/identity-number.ts";
+import { holdsIdentityNumber, isDatedIdentityNumber } from "../../../utils/identity-number.ts";
 import { escHtml as esc } from "./escape.ts";
 
 /** What the server gives the page (`window.__WIKI_START__`). */
@@ -76,19 +76,46 @@ function worthOf(digit: string): number {
   return before % 10;
 }
 
-/** An identity number with other signs than a space, a dot or a dash in it («dd/mm/yy/nnnnn»): any eleven digits
- *  with no letter between that are one. */
+/** How the digits of a birth date stand: day, month, year, and `c` for its century. */
+const DATES = ["ddmmyy", "ddmmccyy", "ccyymmdd"];
+/** Fewer digits, or an order few use: read only when the last five stand together, which a list of small numbers has not. */
+const LOOSE_DATES = ["dmmyy", "ddmyy", "dmyy", "dmmccyy", "ddmccyy", "dmccyy", "ccyymmd", "ccyymdd", "ccyymd", "yymmdd"];
+
+/**
+ * A birth date and the five digits after it, whatever signs but letters stand between. It starts where a group of
+ * digits starts and ends where one ends, or a list of years or dates would now and then hold one by chance.
+ */
 const holdsNumberInSigns = (text: string) =>
   text.split(/\p{L}+/u).some((part) => {
-    const digits = (part.match(/\p{Nd}/gu) ?? []).map(worthOf);
-    return digits.some((_, i) => i + 11 <= digits.length && isDatedIdentityNumber(digits.slice(i, i + 11)));
+    const groups = (part.match(/\p{Nd}+/gu) ?? []).map((group) => Array.from(group, worthOf).join(""));
+    const digits = groups.join("");
+    /** True where a group starts, and where the last one ends. */
+    const edge: boolean[] = [];
+    let end = 0;
+    for (const group of ["", ...groups]) edge[(end += group.length)] = true;
+
+    const isNumber = (start: number, date: string) => {
+      const five = start + date.length;
+      if (!edge[five + 5]) return false;
+      const read = (letter: string) => digits.slice(start + date.indexOf(letter), start + date.lastIndexOf(letter) + 1);
+      if (date.includes("c") && !["18", "19", "20"].includes(read("c"))) return false;
+      return isDatedIdentityNumber([...read("d").padStart(2, "0"), ...read("m").padStart(2, "0"), ...read("y"), ...digits.slice(five, five + 5)].map(Number));
+    };
+    const fiveTogether = (at: number) => ![1, 2, 3, 4].some((n) => edge[at + n]);
+    /** One digit is a day or a month only when it stands alone. */
+    const alone = (at: number) => edge[at] && edge[at + 1];
+    const isLoose = (start: number, date: string) =>
+      fiveTogether(start + date.length) && ["d", "m"].every((letter) => date.includes(letter + letter) || alone(start + date.indexOf(letter)));
+    return edge.some((_, start) => DATES.some((date) => isNumber(start, date)) || LOOSE_DATES.some((date) => isLoose(start, date) && isNumber(start, date)));
   });
 
 /**
- * Such a text stays in the browser: six digits with only spaces, dots or dashes between («010190 12345»), or an
- * identity number whatever signs stand in it. Six digits with other signs are a question: «883/2004, 987/2009».
+ * Such a text stays in the browser: six digits with only spaces, dots or dashes between («010190 12345»), a birth
+ * date and five digits that are an identity number, or what the server's own check finds. Six digits with other
+ * signs are a question: «883/2004, 987/2009».
  */
-export const hasLongNumber = (text: string) => /\p{Nd}(?:[\s.\p{Pd}\p{Cf}\u2212]*\p{Nd}){5}/u.test(text) || holdsNumberInSigns(text);
+export const hasLongNumber = (text: string) =>
+  /\p{Nd}(?:[\s.\p{Pd}\p{Cf}\u2212]*\p{Nd}){5}/u.test(text) || holdsNumberInSigns(text) || holdsIdentityNumber(text);
 
 export function startBoxHtml(box: WikiStartBox, w: StartBoxWords): string {
   return (
