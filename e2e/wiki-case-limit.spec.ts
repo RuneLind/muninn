@@ -142,8 +142,8 @@ async function dragAndKeys(p: Page, b: Locator): Promise<void> {
 
   await dragBy(p, b, (await middle(mark(b, "104"))).x + 4 - line);
   await expect(head(b, "over")).toHaveText("Over 5 days: 11 cases");
-  await expect(parts(b, "under")).toHaveText(["…0 still out", "✕1 came back late", "✓4 came back in time"]);
-  await expect(parts(b, "over")).toHaveText(["…2 still out", "✕2 came back late", "✓7 came back in time"]);
+  await expect(parts(b, "under")).toHaveText(["…0 still out,", "✕1 came back late,", "✓4 came back in time"]);
+  await expect(parts(b, "over")).toHaveText(["…2 still out,", "✕2 came back late,", "✓7 came back in time"]);
   await expect(b.locator(".cbl-grip")).toHaveText("5 days");
   await expect(listed(b)).toHaveCount(10);
   await b.getByRole("button", { name: "Show all 11" }).click();
@@ -157,6 +157,86 @@ async function dragAndKeys(p: Page, b: Locator): Promise<void> {
   await expect(head(b, "over")).toHaveText("Over 40 days: 0 cases");
   await expect(b.locator(".cbl-over")).toBeHidden();
 }
+
+/** The ways a press ends without the page hearing `pointerup`. Each runs with the mouse's button held on `el`. */
+const LOST: Record<string, (p: Page, el: Locator) => Promise<unknown>> = {
+  "let go unheard": async (p) => {
+    await p.evaluate(() => window.addEventListener("pointerup", (e) => e.stopImmediatePropagation(), { capture: true, once: true }));
+    await p.mouse.up();
+  },
+  "let go unheard with the right button down": async (p) => {
+    await p.mouse.down({ button: "right" });
+    await p.mouse.up();
+  },
+  "the window loses focus": (p) => p.evaluate(() => window.dispatchEvent(new Event("blur"))),
+  "the browser takes the pointer": (_p, el) => el.evaluate((n) => n.dispatchEvent(new PointerEvent("pointercancel", { pointerId: 1, bubbles: true }))),
+  "the capture is lost": async (p, el) => {
+    const lost = await el.evaluateHandle((n) => {
+      const done = new Promise<void>((ok) => n.addEventListener("lostpointercapture", () => ok(), { once: true }));
+      n.addEventListener("gotpointercapture", () => n.releasePointerCapture(1), { once: true });
+      n.setPointerCapture(1);
+      return { done };
+    });
+    // The browser says both at the next moves of the mouse.
+    for (const x of [700, 701, 702]) await p.mouse.move(x, 500);
+    await lost.evaluate((l) => l.done);
+  },
+};
+const lineAt = async (b: Locator) => Number(await b.locator(".cbl-range").inputValue());
+/** What a screen reader does with the slider: a push of its own size, here a quarter of a day. */
+const push = (b: Locator) =>
+  b.locator(".cbl-range").evaluate((r: HTMLInputElement) => {
+    r.value = String(Number(r.value) + 0.25);
+    r.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+
+/** After `way`, the mouse moves the line no more, and the slider takes a small push again. */
+async function letGo(p: Page, b: Locator, way: string): Promise<void> {
+  await b.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  const plot = (await b.locator(".cbl-marks").boundingBox())!;
+  const y = plot.y + 45;
+  await p.mouse.move(plot.x + plot.width * 0.7, y);
+  await p.mouse.down();
+  await p.mouse.move(plot.x + plot.width * 0.6, y, { steps: 3 });
+  await LOST[way]!(p, b.locator(".cbl-marks"));
+  const stood = await lineAt(b);
+  await p.mouse.move(plot.x + plot.width * 0.2, y, { steps: 3 });
+  expect(await lineAt(b), `${way}: the line follows the mouse`).toBe(stood);
+  await p.mouse.up();
+  await p.mouse.up({ button: "right" });
+
+  await b.locator(".cbl-range").press("Home");
+  const r = (await b.locator(".cbl-range").boundingBox())!;
+  await p.mouse.move(r.x + 8, r.y + r.height / 2);
+  await p.mouse.down();
+  await LOST[way]!(p, b.locator(".cbl-range"));
+  if (way.startsWith("let go")) await p.mouse.move(r.x + 8, r.y + r.height + 40);
+  const before = await lineAt(b);
+  await push(b);
+  expect(await lineAt(b), `${way}: the slider takes a small push`).toBe(before + 1);
+  await p.mouse.up();
+  await p.mouse.up({ button: "right" });
+}
+
+for (const way of Object.keys(LOST)) {
+  test(`the line does not stay stuck to the pointer: ${way}`, async ({ page: p }) => {
+    await letGo(p, await open(p, "loans.mdx"), way);
+  });
+}
+
+/** A ctrl-click, which opens a menu on a Mac, leaves the line; a plain click moves it. */
+async function ctrlClick(p: Page, b: Locator): Promise<void> {
+  await b.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  const plot = (await b.locator(".cbl-marks").boundingBox())!;
+  const before = await lineAt(b);
+  await p.keyboard.down("Control");
+  await p.mouse.click(plot.x + plot.width * 0.8, plot.y + 45);
+  await p.keyboard.up("Control");
+  expect(await lineAt(b)).toBe(before);
+  await p.mouse.click(plot.x + plot.width * 0.8, plot.y + 45);
+  expect(await lineAt(b)).toBeGreaterThan(before);
+}
+test("a ctrl-click does not move the line", async ({ page: p }) => ctrlClick(p, await open(p, "loans.mdx")));
 
 test("the line follows a drag and the arrow keys, and the counts follow the line", async ({ page: p }) => {
   const b = await open(p, "loans.mdx");
@@ -413,7 +493,50 @@ test("a finger drags the handle, and a scroll that starts on the picture leaves 
   const plot = (await b.locator(".cbl-marks").boundingBox())!;
   await swipe({ x: plot.x + plot.width * 0.7, y: plot.y + 45 }, 0, -120);
   await expect(head(b, "over")).toHaveText("Over 24 days: 1 case");
+
+  // A finger on the slider's thumb: the line goes one way, stop by stop, and never back.
+  const range = b.locator(".cbl-range");
+  const thumb = async () => {
+    const r = (await range.boundingBox())!;
+    return { x: r.x + 8 + ((r.width - 16) * (await lineAt(b))) / 40, y: r.y + r.height / 2 };
+  };
+  // The page still glides after the swipe above, and a finger put down then only stops it.
+  await range.evaluate(async (el) => {
+    for (let still = 0, top = NaN; still < 20; ) {
+      await new Promise(requestAnimationFrame);
+      const now = el.getBoundingClientRect().top;
+      still = now === top ? still + 1 : 0;
+      top = now;
+    }
+    el.scrollIntoView({ block: "center" });
+  });
+  await range.evaluate((el: HTMLInputElement) => {
+    const w = window as unknown as { seen: number[] };
+    w.seen = [];
+    document.addEventListener("input", () => w.seen.push(Number(el.value)));
+  });
+  await swipe(await thumb(), -60, 0);
+  const seen = await p.evaluate(() => (window as unknown as { seen: number[] }).seen);
+  expect(seen.length).toBeGreaterThan(2);
+  expect(seen).toEqual([...seen].sort((x, y) => y - x));
+  // A scroll that starts on the thumb: the browser takes the pointer, and a small push still moves the line after it.
+  const cancelled = p.evaluate(() => new Promise((done) => document.addEventListener("pointercancel", () => done(true), { once: true })));
+  await swipe(await thumb(), 0, -120);
+  expect(await cancelled).toBe(true);
+  const before = await lineAt(b);
+  await push(b);
+  expect(await lineAt(b)).toBe(before + 1);
   await ctx.close();
+});
+
+test("the counts are parted by a comma for a screen reader, and stay so when the line moves", async ({ page: p }) => {
+  const b = await open(p, "loans.mdx");
+  const over = b.locator("[data-cbl-side=over]");
+  const heard = async () => (await over.ariaSnapshot()).replace(/\s+/g, " ");
+  expect(await heard()).toMatch(/2 still out, 2 came back late, 0 came back in time/);
+  await b.locator(".cbl-range").press("ArrowRight");
+  expect(await heard()).toMatch(/2 still out, 1 came back late, 0 came back in time/);
+  await over.screenshot({ path: test.info().outputPath("side.png") });
 });
 
 test("print keeps the picture and leaves the controls out; a board that cannot be drawn says why", async ({ page: p }) => {
@@ -424,6 +547,16 @@ test("print keeps the picture and leaves the controls out; a board that cannot b
   await expect(b.locator(".cbl-range, .cbl-more")).toHaveCount(2);
   for (const c of await b.locator(".cbl-range, .cbl-more").all()) await expect(c).toBeHidden();
   await b.screenshot({ path: test.info().outputPath("print.png") });
+  await p.emulateMedia({ media: "screen" });
+
+  // A list cut at ten says so on paper, where its button does not show.
+  const cut = await open(p, "many.mdx");
+  await p.emulateMedia({ media: "print" });
+  await expect(listed(cut)).toHaveCount(10);
+  await expect(cut.locator(".cbl-more")).toBeHidden();
+  const [, all] = /: (\d+) cases$/.exec(await head(cut, "over").innerText())!;
+  await expect(cut.locator(".cbl-head")).toHaveText(`The cases over the line, highest first: 10 of ${all}`);
+  await cut.locator(".cbl-over").screenshot({ path: test.info().outputPath("print-cut.png") });
   await p.emulateMedia({ media: "screen" });
 
   await open(p, "refused.mdx");
@@ -450,6 +583,9 @@ test("the exported file works opened from disk", async ({ browser }) => {
   await expect(b.locator(".cb-dots-say")).toHaveText("LIB-114 — came back late, 21 days: Shelf 15");
   await b.locator(".cbl-none").getByRole("link", { name: "LIB-200" }).click();
   await expect(p.locator("#case-lib-200")).toBeInViewport();
+  for (const way of Object.keys(LOST)) await letGo(p, b, way);
+  await b.locator(".cbl-range").press("Home");
+  await ctrlClick(p, b);
   expect(errors).toEqual([]);
   await p.close();
 });

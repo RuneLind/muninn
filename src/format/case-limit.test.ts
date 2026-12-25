@@ -86,14 +86,18 @@ describe("the axis and the stops", () => {
 
 /** A drawn board with the reader's script, and a key pressed on its slider. */
 function live(vs: (number | string)[], limit: string) {
+  return liveHtml(reader('<CaseBoard src="loans.yaml" view="limit" number="n" limit="' + limit + '" />', values(vs)));
+}
+function liveHtml(html: string) {
   const w = new Window();
   const d = w.document as unknown as Document;
-  d.body.innerHTML = reader('<CaseBoard src="loans.yaml" view="limit" number="n" limit="' + limit + '" />', values(vs));
+  d.body.innerHTML = html;
   installCasePictures(d, caseLimitState);
   const range = d.querySelector<HTMLInputElement>("input.cbl-range")!;
   const input = () => range.dispatchEvent(new w.Event("input", { bubbles: true }) as unknown as Event);
   const num = (sel: string) => Number(d.querySelector(sel)!.textContent.split(" ")[0]!.replace(/,/g, ""));
   return {
+    d,
     range,
     /** What the page says: the line's number and the cases on each side. */
     now: () => [num("[data-cbl-value]"), num("[data-cbl-side=under] [data-cbl-total]"), num("[data-cbl-side=over] [data-cbl-total]")] as const,
@@ -253,8 +257,8 @@ describe("the marks", () => {
 describe("the picture", () => {
   const html = reader(LIMIT);
   test("the count on each side, by status, in the page's own words", () => {
-    expect(side(html, "under")).toBe("14 days or less: 2 cases…0 still out✕0 came back late✓2 came back in time");
-    expect(side(html, "over")).toBe("Over 14 days: 3 cases…1 still out✕2 came back late✓0 came back in time");
+    expect(side(html, "under")).toBe("14 days or less: 2 cases …0 still out, ✕0 came back late, ✓2 came back in time");
+    expect(side(html, "over")).toBe("Over 14 days: 3 cases …1 still out, ✕2 came back late, ✓0 came back in time");
   });
   test("a mark per case with the number, lowest first, and the rows stay", () => {
     expect([...html.matchAll(/cbl-mark"[^>]*aria-label="([^"]*)"/g)].map((m) => m[1])).toEqual([
@@ -272,12 +276,38 @@ describe("the picture", () => {
   test("each count and heading keeps room for its longest text", () => {
     const fits = (h: string) => [...h.matchAll(/data-cbl-fit="([^"]*)"/g)].map((m) => m[1]);
     expect(fits(html)).toEqual([
-      "00 days or less: 0 cases", "0 still out", "0 came back late", "0 came back in time",
-      "Over 00 days: 0 cases", "0 still out", "0 came back late", "0 came back in time",
+      "00 days or less: 0 cases", "0 still out,", "0 came back late,", "0 came back in time",
+      "Over 00 days: 0 cases", "0 still out,", "0 came back late,", "0 came back in time",
     ].map((t) => expect.stringContaining(t)));
     // The most digits, and the most of each sign, that any stop is written with.
     const mixed = fits(reader(tag('number="n" limit="0.25"'), values([-3, 1200, 0.25, ...Array.from({ length: 9 }, () => 7)])));
     expect(mixed[0]).toBe(",-.0000 or less: 00 cases");
+  });
+  test.each<["en" | "no", string, string, string[]]>([
+    ["en", "days", "14 days. Over: 3 cases, 1 still out, 2 came back late", ["15 days. Over: 2 cases, 1 still out, 1 came back late", "21 days. Over: 1 case, 1 still out", "40 days. Over: 0 cases"]],
+    ["no", "dager", "14 dager. Over: 3 saker, 1 still out, 2 came back late", ["15 dager. Over: 2 saker, 1 still out, 1 came back late", "21 dager. Over: 1 sak, 1 still out", "40 dager. Over: 0 saker"]],
+  ])("the slider says how the cases over the line ended, from the server and at each stop: %s", (language, unit, first, after) => {
+    const { range, press } = liveHtml(reader(tag(`number="days" limit="14" unit="${unit}"`), undefined, language));
+    const said = () => range.getAttribute("aria-valuetext")!;
+    expect(said()).toBe(first);
+    const heard = [first];
+    for (let i = 0; i < 26; i++) (press("ArrowRight"), heard.push(said()));
+    expect([heard[1], heard[7], heard[26]]).toEqual(after);
+    for (let i = 0; i < 26; i++) press("ArrowLeft");
+    expect(said()).toBe(first);
+  });
+  test.each<["en" | "no", string, string]>([
+    ["en", "The cases over the line, highest first", "of"],
+    ["no", "Sakene over streken, høyeste først", "av"],
+  ])("a list cut at ten says so in its heading, with no script too, and follows the line and the button: %s", (language, words, of) => {
+    const drawn = (n: number) => reader('<CaseBoard src="loans.yaml" view="limit" number="n" limit="1" />', values(Array.from({ length: n + 1 }, (_, i) => i + 1)), language);
+    expect([12, 11, 10].map((n) => text(drawn(n), ".cbl-head"))).toEqual([`${words}: 10 ${of} 12`, `${words}: 10 ${of} 11`, words]);
+    const { d, press } = liveHtml(drawn(12));
+    const heading = () => text(d.body.innerHTML, ".cbl-head");
+    const after = (key: string) => (press(key), heading());
+    expect(["ArrowRight", "ArrowRight", "ArrowLeft"].map(after)).toEqual([`${words}: 10 ${of} 11`, words, `${words}: 10 ${of} 11`]);
+    const more = d.querySelector<HTMLElement>(".cbl-more")!;
+    expect([0, 1].map(() => (more.click(), heading()))).toEqual([words, `${words}: 10 ${of} 11`]);
   });
   test("a case without the number is counted and named; text that looks like a number is none", () => {
     expect(text(html)).toContain("2 cases have no number: LIB-6, LIB-7");

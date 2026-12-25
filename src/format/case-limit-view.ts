@@ -22,12 +22,13 @@ import { visibleText } from "./report-top.ts";
 /** Cases listed before the button that shows the rest. */
 export const CASE_LIMIT_LISTED = 10;
 
-const WORDS: Record<QuestionLanguage, { by: string; under: [string, string]; over: string; listed: string; more: (n: number) => string; fewer: string; none: (n: number) => string; slider: string; past: string; rows: string }> = {
+const WORDS: Record<QuestionLanguage, { by: string; under: [string, string]; over: string; listed: string; cut: (n: number) => string; more: (n: number) => string; fewer: string; none: (n: number) => string; slider: string; past: string; rows: string }> = {
   en: {
     by: "Cases by",
     under: ["", " or less"],
     over: "Over ",
     listed: "The cases over the line, highest first",
+    cut: (n) => `: ${CASE_LIMIT_LISTED} of ${n}`,
     more: (n) => `Show all ${n}`,
     fewer: `Show the first ${CASE_LIMIT_LISTED}`,
     none: (n) => (n === 1 ? "1 case has no number" : `${n} cases have no number`),
@@ -40,6 +41,7 @@ const WORDS: Record<QuestionLanguage, { by: string; under: [string, string]; ove
     under: ["", " eller mindre"],
     over: "Over ",
     listed: "Sakene over streken, høyeste først",
+    cut: (n) => `: ${CASE_LIMIT_LISTED} av ${n}`,
     more: (n) => `Vis alle ${n}`,
     fewer: `Vis de ${CASE_LIMIT_LISTED} første`,
     none: (n) => (n === 1 ? "1 sak mangler tall" : `${n} saker mangler tall`),
@@ -78,14 +80,16 @@ export const caseLimitViewHtml: CaseLimitViewRenderer = (board, labels, attrs, a
   // else a row of counts could break anew and move the picture under the pointer.
   const most = caseLimitState(config, items, config.hi).under.total.replace(/\d/g, "0");
   const side = (id: "under" | "over", [before, after]: [string, string]) =>
-    `<p class="cbl-side" data-cbl-side="${id}"><strong data-cbl-fit="${e(`${before}${value}${unit}${after}: ${most}`)}"><span>${before}<span data-cbl-value>${now.value}</span>${e(unit)}${after}: <span data-cbl-total>${now[id].total}</span></span></strong>` +
+    `<p class="cbl-side" data-cbl-side="${id}"><strong data-cbl-fit="${e(`${before}${value}${unit}${after}: ${most}`)}"><span>${before}<span data-cbl-value>${now.value}</span>${e(unit)}${after}: <span data-cbl-total>${now[id].total}</span></span></strong> ` +
     statuses
-      .map((s) => {
+      .map((s, i) => {
+        // The comma parts the counts for a screen reader and in copied text, where a margin says nothing.
+        const comma = i < statuses.length - 1 ? ", " : "";
         const label = e(caseStatusLabel(s, labels));
         const fit = widest([String(items.filter((i) => i.status === s).length)]);
         return (
-          `<span class="cbl-part" data-cbl-by="${s}" data-cbl-fit="${fit} ${label}"><span class="cbl-key cb-dot-${s}" aria-hidden="true">${CASE_GLYPH[s]}</span>` +
-          `<span><span data-cbl-n>${now[id].by[s] ?? 0}</span> ${label}</span></span>`
+          `<span class="cbl-part" data-cbl-by="${s}" data-cbl-fit="${fit} ${label}${comma.trim()}"><span class="cbl-key cb-dot-${s}" aria-hidden="true">${CASE_GLYPH[s]}</span>` +
+          `<span><span data-cbl-n>${now[id].by[s] ?? 0}</span> ${label}${comma}</span></span>`
         );
       })
       .join("") +
@@ -108,9 +112,10 @@ export const caseLimitViewHtml: CaseLimitViewRenderer = (board, labels, attrs, a
   const ticks = caseLimitTicks(config).map((v) => `<span style="--x:${caseLimitX(config, v)}%">${withoutUnit(v)}</span>`).join("");
   const first = caseLimitX(config, config.lo + config.half);
   const last = caseLimitX(config, config.hi + config.half);
+  const ended = statuses.filter((s) => now.over.by[s]).map((s) => `${now.over.by[s]} ${caseStatusLabel(s, labels)}`);
   const slider =
     `<input type="range" class="cbl-range" min="${config.lo}" max="${config.hi}" step="any" value="${limit}" autocomplete="off" ` +
-    `aria-label="${e(`${L.slider}: ${read.axis}`)}" aria-valuetext="${e(`${now.value}${unit}. ${L.over.trim()}: ${now.over.total}`)}" style="--from:${first}%;--to:${last}%">`;
+    `aria-label="${e(`${L.slider}: ${read.axis}`)}" aria-valuetext="${e(`${now.value}${unit}. ${L.over.trim()}: ${[now.over.total, ...ended].join(", ")}`)}" style="--from:${first}%;--to:${last}%">`;
 
   // Highest first; the script shows and hides, so the server writes every case once.
   let listed = 0;
@@ -135,7 +140,7 @@ export const caseLimitViewHtml: CaseLimitViewRenderer = (board, labels, attrs, a
     `<span class="cbl-zone"></span><span class="cbl-line"></span>${marks}<span class="cbl-grip" aria-hidden="true" style="--g:${value.length + unit.length}"><span data-cbl-value>${now.value}</span><span class="cbl-unit">${e(unit)}</span></span></div>` +
     `<div class="cbl-axis" aria-hidden="true">${ticks}</div>${slider}</div><p class="cbl-name" aria-hidden="true">${e(`${L.by} ${read.axis}`)}</p>` +
     `<p class="cb-dots-say" aria-live="polite"></p>` +
-    `<div class="cbl-over"${over ? "" : " hidden"}><p class="cbl-head">${L.listed}</p><ul class="cbl-list">${list}</ul>` +
+    `<div class="cbl-over"${over ? "" : " hidden"}><p class="cbl-head">${L.listed}<span data-cbl-cut="${L.cut(987654321)}">${over > CASE_LIMIT_LISTED ? L.cut(over) : ""}</span></p><ul class="cbl-list">${list}</ul>` +
     `<button type="button" class="cbl-more" aria-expanded="false" data-cbl-more="${e(L.more(987654321))}" data-cbl-fewer="${e(L.fewer)}"${over > CASE_LIMIT_LISTED ? "" : " hidden"}>${e(L.more(over))}</button></div>` +
     `${withoutHtml(read.without, L.none(read.without.length))}</div>`;
   return { html, drawn: true };

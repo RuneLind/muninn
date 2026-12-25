@@ -78,7 +78,10 @@ export function installCasePictures(doc: Document, stateOf: typeof caseLimitStat
       m.toggleAttribute("data-cbl-past", past);
       m.setAttribute("aria-label", past ? `${m.title}, ${box.dataset.cblPastWord}` : m.title);
     });
-    range.setAttribute("aria-valuetext", `${now.value}${box.dataset.cblUnit ?? ""}. Over: ${now.over.total}`);
+    const ended = Array.from(box.querySelectorAll<HTMLElement>("[data-cbl-side=over] [data-cbl-by]"))
+      .filter((part) => now.over.by[part.dataset.cblBy ?? ""])
+      .map((part) => part.lastElementChild!.textContent!.replace(/, $/, ""));
+    range.setAttribute("aria-valuetext", `${now.value}${box.dataset.cblUnit ?? ""}. Over: ${[now.over.total, ...ended].join(", ")}`);
     const more = box.querySelector<HTMLElement>(".cbl-more")!;
     const all = more.getAttribute("aria-expanded") === "true";
     const most = Number(box.dataset.cblListed);
@@ -86,6 +89,8 @@ export function installCasePictures(doc: Document, stateOf: typeof caseLimitStat
     for (const { li, v } of rows) li.hidden = !(v > limit && (over++ < most || all));
     box.querySelector<HTMLElement>(".cbl-over")!.hidden = over === 0;
     more.hidden = over <= most;
+    const cut = box.querySelector<HTMLElement>("[data-cbl-cut]")!;
+    cut.textContent = over > most && !all ? cut.dataset.cblCut!.replace("987654321", String(over)) : "";
     more.textContent = (all ? more.dataset.cblFewer : more.dataset.cblMore?.replace("987654321", String(over))) ?? "";
   };
 
@@ -116,7 +121,6 @@ export function installCasePictures(doc: Document, stateOf: typeof caseLimitStat
   });
   let held: Element | null = null;
   doc.addEventListener("pointerdown", (e) => (held = at(e)?.closest?.("input.cbl-range") ?? null));
-  doc.addEventListener("pointerup", () => (held = null));
   doc.addEventListener("input", (e) => {
     const range = at(e)?.closest?.<HTMLInputElement>("input.cbl-range");
     const box = pictureOf(range, ".cbl");
@@ -146,7 +150,7 @@ export function installCasePictures(doc: Document, stateOf: typeof caseLimitStat
   doc.addEventListener("pointerdown", (e) => {
     const plot = at(e)?.closest?.(".cbl-marks");
     const box = pictureOf(plot, ".cbl");
-    if (!plot || !box || e.button !== 0 || at(e)!.closest("button.cb-dot") || !doc.documentElement.classList.contains("cbl-js")) return;
+    if (!plot || !box || e.button !== 0 || e.ctrlKey || at(e)!.closest("button.cb-dot") || !doc.documentElement.classList.contains("cbl-js")) return;
     // A handle held off its middle keeps that distance, so the line does not jump.
     const line = at(e)!.closest(".cbl-grip") && plot.querySelector(".cbl-line")!.getBoundingClientRect();
     // A finger beside the handle may be the start of a scroll: the line waits for a move sideways.
@@ -155,19 +159,22 @@ export function installCasePictures(doc: Document, stateOf: typeof caseLimitStat
     if (!from) moveTo(e.clientX);
   });
   doc.addEventListener("pointermove", (e) => {
+    // The main button is up, and the page never heard it: a menu or another window took the `pointerup`.
+    if (!(e.buttons & 1)) return end(e);
     if (drag?.id !== e.pointerId) return;
     if (drag.from && Math.abs(e.clientX - drag.from.x) <= Math.max(8, Math.abs(e.clientY - drag.from.y))) return;
     drag.from = null;
     moveTo(e.clientX);
   });
   const end = (e: PointerEvent) => {
+    held = null;
     if (drag?.id !== e.pointerId) return;
     // The arrow keys go on from where the drag ended.
     if (e.type === "pointerup") rangeOf(drag.box).focus({ preventScroll: true });
     drag = null;
   };
-  doc.addEventListener("pointerup", end);
-  doc.addEventListener("pointercancel", end);
+  for (const type of ["pointerup", "pointercancel", "lostpointercapture"] as const) doc.addEventListener(type, end);
+  doc.defaultView?.addEventListener("blur", () => (held = drag = null));
   // The slider and the buttons show only where this runs.
   doc.documentElement.classList.add("cbl-js");
 }
