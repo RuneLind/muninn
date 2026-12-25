@@ -161,6 +161,8 @@ export interface QuestionLabels {
     leftOut: string;
     nothingLeftOut: string;
     hint: string;
+    /** The same on the Your work board, where a press on the row itself does nothing. */
+    boardHint: string;
     /** An own mix as the first line of the answer's text: `mixLead`, a colon and
      *  the ticked rows' names, or `mixNothing`. Saved answers hold these words
      *  in both languages, so a new wording must keep reading the old one. */
@@ -290,6 +292,7 @@ export const QUESTION_LABELS: Record<QuestionLanguage, QuestionLabels> = {
       leftOut: "Left out",
       nothingLeftOut: "Nothing is left out",
       hint: "Click a row to tick it or leave it out, or click an answer. It counts when you press save further down.",
+      boardHint: "Click the box in front of a row to tick it or leave it out, or click an answer's name. It counts when you press «Answer» further down.",
       mixLead: "My own mix",
       mixNothing: "nothing",
       needs: (row, need) => `«${row}» needs «${need}», which is not ticked.`,
@@ -408,6 +411,7 @@ export const QUESTION_LABELS: Record<QuestionLanguage, QuestionLabels> = {
       leftOut: "Ikke med",
       nothingLeftOut: "Alt er med",
       hint: "Klikk på en rad for å ta den med eller la den være, eller klikk på et svar. Det teller når du lagrer lenger ned.",
+      boardHint: "Klikk i ruten foran en rad for å ta den med eller la den være, eller klikk på navnet på et svar. Det teller når du trykker «Answer» lenger ned.",
       mixLead: "Mitt eget utvalg",
       mixNothing: "ingenting",
       needs: (row, need) => `«${row}» trenger «${need}», som ikke er krysset av.`,

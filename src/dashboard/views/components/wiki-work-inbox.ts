@@ -161,7 +161,7 @@ function pictureDraft(c: InboxCard): AnswerDraft & { live: boolean } {
 
 const pictureOf = (k: string) => document.querySelector(`${sel(k)} .wiki-wi-detail section.qp`);
 
-/** Draw the opened card's package and visit for its form, after each paint of the card. */
+/** Draw the opened card's package, and its visit if it has one, for its form, after each paint of the card. */
 export function paintInboxPicture(): void {
   const c = st?.open ? st.body?.cards.find((x) => keyOf(x) === st!.open) : undefined;
   if (!c?.pictureLanguage) return;
@@ -170,8 +170,12 @@ export function paintInboxPicture(): void {
   const pkg = readPackage(picture);
   if (!picture || !pkg) return;
   const { live, ...draft } = pictureDraft(c);
-  const L = questionLabels(c.pictureLanguage).compare;
-  markAnswer(picture, paintPackage(picture, pkg, draft, live, c.pictureLanguage), live, answerable(c) ? L.yourChoice : L.yourAnswer);
+  const L = questionLabels(c.pictureLanguage);
+  markAnswer(picture, paintPackage(picture, pkg, draft, live, c.pictureLanguage), live, answerable(c) ? L.compare.yourChoice : L.compare.yourAnswer);
+  // Not the page's `qt-live`: its pointer is over the whole row, and a press there does nothing here.
+  picture.classList.toggle("wiki-wi-live", live);
+  const hint = picture.querySelector<HTMLElement>(".qt-hint");
+  if (hint) [hint.hidden, hint.textContent] = [!live, L.package.boardHint];
   picture.classList.toggle("vc-mode-table", !!st!.asTable[k]);
   picture.querySelectorAll("[data-vc-mode]").forEach((b) => b.setAttribute("aria-pressed", String((b.getAttribute("data-vc-mode") === "table") === !!st!.asTable[k])));
 }
@@ -426,7 +430,8 @@ function bodyHtml(c: InboxCard): string {
   const s = st!;
   const k = keyOf(c);
   const sd = c.structured;
-  if (!sd) return c.bodyHtml ? `<div class="wiki-wi-body wiki-wi-rendered">${c.bodyHtml}</div>` : "";
+  // A picture stands in full height: in the box that scrolls, a tick would change what is out of sight.
+  if (!sd) return c.bodyHtml ? `<div class="${c.pictureLanguage ? "wiki-wi-context" : "wiki-wi-body"} wiki-wi-rendered">${c.bodyHtml}</div>` : "";
   const pick = pickable(c);
   const busy = s.sending[k] ? " disabled" : "";
   const recLetter = sd.recommendation?.letter ?? null;

@@ -11,7 +11,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { act, answerElsewhere, calls, card, cards, CHECKS, h, inbox, json, msg, note, open, pick, posts, REL, row, RUN, settle, stored, type, until, VISIT_CARD, WIKI } from "./inbox-card-harness.ts";
 
-h.tail = `\n${VISIT_CARD}`;
+/** The same card in other shapes: with a sentence after its answers, with no visit, with a fault, and with no package. */
+const PROSE = "\n\nA sentence of its own.\n\n**Recommendation: A.**";
+const VISIT_PROSE = VISIT_CARD.replace('id="V1"', 'id="V2"').replace("\n\n**Recommendation: A.**", PROSE);
+const STEPS = /\| Step \|[^]*?\n\n/;
+const NEEDS_ONLY = VISIT_CARD.replace('id="V1"', 'id="V3"').replace(STEPS, "");
+const FAULTY = VISIT_CARD.replace('id="V1"', 'id="V4"').replace("In one go | Wheelbarrow |", "In one go | Cart |");
+const PLAIN_PROSE = VISIT_CARD.replace('id="V1"', 'id="V5"').replace(STEPS, "").replace("| Spade | |", "| | |").replace("\n\n**Recommendation: A.**", PROSE);
+h.tail = `\n${[VISIT_CARD, VISIT_PROSE, NEEDS_ONLY, FAULTY, PLAIN_PROSE].join("\n")}`;
 
 describe("the note goes with the recommendation", () => {
   test("a note is typed, «Take A (the recommendation)» is pressed: the stored answer holds the note", async () => {
@@ -501,5 +508,56 @@ describe("a package with a visit on the board", () => {
     expect(pic() === old).toBe(false);
     expect(state()).toEqual(["11", "Digs Carries", "B", "B", ""]);
     expect([pic().classList.contains("vc-mode-table"), document.activeElement === tick(1)]).toEqual([true, true]);
+  });
+
+  test("on a card that does not split into answer rows the picture is outside the box that scrolls; long text keeps it", async () => {
+    const detail = (id: string) => row(id)!.querySelector(".wiki-wi-detail")!;
+    await open("V2");
+    expect([detail("V2").querySelectorAll(".wiki-wi-choice").length, detail("V2").querySelectorAll("section.qp").length]).toEqual([0, 1]);
+    const inside = (cls: string) => detail("V2").querySelector("section.qp")!.closest(cls) !== null;
+    expect([inside(".wiki-wi-body"), inside(".wiki-wi-rendered")]).toEqual([false, true]);
+    await open("V5");
+    expect([detail("V5").querySelectorAll("section").length, detail("V5").querySelectorAll(".wiki-wi-body table").length]).toEqual([0, 1]);
+  });
+
+  test("a line says what can be pressed, only while a press does something", async () => {
+    const hint = () => { const p = pic().querySelector<HTMLElement>(".qt-hint")!; return [p.hidden, p.textContent]; };
+    const live = () => pic().classList.contains("wiki-wi-live");
+    const words = "Click the box in front of a row to tick it or leave it out, or click an answer's name. It counts when you press «Answer» further down.";
+    await open("V1");
+    expect([hint(), live()]).toEqual([[false, words], true]);
+    // The whole row is pressed on the page alone, so the page's class stays off.
+    expect(pic().classList.contains("qt-live")).toBe(false);
+    tick(1).click();
+    expect([hint()[0], live()]).toEqual([false, true]);
+    // While the answer is out, and once it is saved.
+    let give = () => {};
+    h.onReply = (_url, method, res) => (method === "POST" ? new Promise((ok) => (give = () => ok(res))) : res);
+    act("V1", "answer").click();
+    await until("it is being sent", () => act("V1", "answer").textContent === "Saving…");
+    expect([hint()[0], live()]).toEqual([true, false]);
+    await until("the app has answered", () => (give(), row("V1")?.closest("[data-wi-lane]")?.getAttribute("data-wi-lane") === "close"));
+    expect([hint()[0], live()]).toEqual([true, false]);
+  });
+
+  test("what a row needs is said on a card with no visit, and its button ticks it", async () => {
+    await open("V3");
+    const at = (s: string) => row("V3")!.querySelector<HTMLButtonElement>(`section.qp ${s}`);
+    expect(at(".qv") === null).toBe(true);
+    at('[data-qp-row="1"] .qp-tick')!.click();
+    at('[data-qp-row="0"] .qp-tick')!.click();
+    expect(at(".qp-needs")!.textContent).toBe("«Wheelbarrow» needs «Spade», which is not ticked. Tick it too");
+    expect(note("V3").value).toBe("My own mix: Wheelbarrow\n");
+    at("[data-qp-need]")!.click();
+    expect([at(".qp-needs")!.textContent, note("V3").value, pick("V3", "B").getAttribute("aria-pressed")]).toEqual(["", "", "true"]);
+  });
+
+  test("a visit that is not drawn stands as a table with the reason under it, below a picture that can be pressed", async () => {
+    await open("V4");
+    const context = row("V4")!.querySelector(".wiki-wi-context")!;
+    expect(context.querySelector(".qv-why")!.textContent).toBe("Shown as a table and not as a picture: the step «Carries» names «Cart», which is no row of the package.");
+    expect(context.querySelectorAll("section.qp, .qv")).toHaveLength(1);
+    row("V4")!.querySelector<HTMLButtonElement>('[data-qp-row="1"] .qp-tick')!.click();
+    expect(pick("V4", "B").getAttribute("aria-pressed")).toBe("true");
   });
 });

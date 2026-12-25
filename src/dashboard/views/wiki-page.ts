@@ -3312,8 +3312,12 @@ function buildWikiPageCss(): string {
       background: var(--bg-inset); border: 1px solid var(--border-secondary); border-radius: 8px; color: var(--text-secondary);
     }
     .wiki-wi-rendered { white-space: pre-line; }
-    /* A package with a visit is the page's own picture. */
+    /* The page's own picture of a package. Here only the box, an answer's name and «Tick it too» can be pressed. */
     .wiki-wi-rendered .vc { white-space: normal; }
+    .wiki-wi-live :is(.qp-tick, .qt-pick) { cursor: pointer; }
+    .wiki-wi-live .qp-tick:hover { border-color: var(--text-primary); }
+    .wiki-wi-live .qt-pick:hover { text-decoration: underline; text-underline-offset: 2px; }
+    .wiki-wi-live .qp-add:hover { border-color: var(--text-primary); }
     .wiki-wi-rendered :is(ul, ol) { margin: 4px 0; padding-left: 20px; white-space: normal; }
     .wiki-wi-rendered table { border-collapse: collapse; white-space: normal; display: block; max-width: 100%; overflow-x: auto; }
     /* break-word: under the inherited anywhere a heading breaks mid-word to make its column narrow. */

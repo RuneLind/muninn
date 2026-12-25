@@ -38,6 +38,8 @@ export interface QuestionTableViewInput {
   children: readonly Block[];
   /** The block to stop before; the Your work board shows the answers itself. */
   until?: number;
+  /** Draw a package alone, and any other answer table as written: the board has no boxes for it. */
+  onlyPackage?: boolean;
   choices: readonly string[];
   language: QuestionLanguage;
   /** Markdown with each parked wikilink back as its text. */
@@ -70,7 +72,7 @@ export function questionTableViewHtml(input: QuestionTableViewInput): string | n
     const blocks = children.slice(from, to).filter((_, i) => from + i !== found?.at);
     return blocks.length > 0 ? [input.blocks(blocks)] : [];
   };
-  if (!read) return found ? around(0).join("\n") : null;
+  if (!read || (input.onlyPackage && read.kind !== "package")) return found ? around(0).join("\n") : null;
   const labels = questionLabels(input.language);
   const isPackage = read.kind === "package";
   const L = isPackage ? { ...labels.compare, ...labels.package, boxes: labels.package.picture } : labels.compare;

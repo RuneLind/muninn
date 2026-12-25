@@ -21,7 +21,7 @@ import { scopeVerdict, triageScope } from "../../wiki/decision-triage/scope.ts";
 import { getWikiRegistry } from "../../wiki/registry-memo.ts";
 import type { WikiRegistryEntry } from "../../wiki/registry.ts";
 import { getWikiIndex, stripFrontmatter } from "../../wiki/store.ts";
-import { parseBlocks } from "../../format/markdown-ast.ts";
+import { parseBlocks, type Block } from "../../format/markdown-ast.ts";
 import { parseQuestionPage, QUESTION_NOT_SURE } from "../../format/question.ts";
 import { unclosedCards } from "../../format/question-unclosed.ts";
 import { closeCardEdit, type CloseRuling } from "../../format/question-close.ts";
@@ -33,10 +33,10 @@ import { postCollectionUpdate } from "../../wiki/reindex.ts";
 import { discoverAllBots } from "../../bots/config.ts";
 import { requireJsonRequest } from "./json-request.ts";
 import { formatWebHtml } from "../../web/web-format.ts";
-import { answerListAt, questionPackage, readQuestionTable } from "../../format/question-table.ts";
+import { answerListAt, questionPackage, readQuestionTable, type CellText } from "../../format/question-table.ts";
 import { questionTableViewHtml } from "../../format/question-table-view.ts";
 import { DEFAULT_QUESTION_LANGUAGE, type QuestionLanguage } from "../../format/question-labels.ts";
-import { readCardVisit } from "../../format/question-visit.ts";
+import { packageNeeds, readVisit } from "../../format/question-visit.ts";
 import { WIKILINK_WITH_LABEL_RE, wikiLinkText } from "../../wiki/decision-text.ts";
 import { writtenCards } from "../../wiki/writing-checks.ts";
 import { parseQuestionChoices, splitQuestionLine } from "../../format/question-choices.ts";
@@ -62,8 +62,8 @@ export interface InboxCard {
   /** The row names of a table with ticks and prices, as the own-mix line writes
    *  them (`question-package.ts`); absent on any other card. */
   packageRows?: string[];
-  /** The wiki's language, on a card whose package has a visit (`question-visit.ts`):
-   *  its text then holds the page's own picture, with rows to tick, and no table. */
+  /** The wiki's language, on a card whose text holds the page's own picture of its
+   *  package, with rows to tick ({@link inboxPictureHtml}). */
   pictureLanguage?: QuestionLanguage;
   targets: string[];
   /** The commit that added the card, ISO; null when none holds it or the lookup failed. */
@@ -105,35 +105,51 @@ export function renderInboxBody(body: string, choices: readonly string[]): Pick<
   };
 }
 
-/** Per card id, its package's row names, read as the page reads the table, and if
- *  the page draws a visit under it. */
-export function packagesOf(content: string): Map<string, { rows: string[]; visit: boolean }> {
-  const out = new Map<string, { rows: string[]; visit: boolean }>();
-  for (const { question, children, text } of writtenCards(content)) {
-    const read = question.id === null ? null : readQuestionTable(children, question.choices, text);
-    if (read?.kind !== "package") continue;
-    out.set(question.id!, { rows: questionPackage(read, null, text).rows.map((r) => r.name), visit: !!readCardVisit(children, question.choices, text)?.visit });
-  }
-  return out;
+/** What the board needs to know of a card's tables. */
+interface CardTables {
+  /** The package's row names; null on a card with no package. */
+  rows: string[] | null;
+  /** A row of the package needs another one. */
+  needs: boolean;
+  /** The first reason why its visit is not drawn, "" when it is, null with no visit. */
+  visit: string | null;
+}
+
+function cardTablesOf(children: readonly Block[], choices: readonly string[], text: CellText): CardTables {
+  const read = readQuestionTable(children, choices, text);
+  const isPackage = read?.kind === "package";
+  const visit = readVisit(children, choices, read, text);
+  return {
+    rows: isPackage ? questionPackage(read, null, text).rows.map((r) => r.name) : null,
+    needs: isPackage && packageNeeds(read, text) !== null,
+    visit: visit && (visit.faults[0]?.en ?? ""),
+  };
+}
+
+/** Per card id, its tables read as the page reads them. */
+function tablesByCard(content: string): Map<string, CardTables> {
+  const cards = writtenCards(content).filter((c) => c.question.id !== null);
+  return new Map(cards.map(({ question, children, text }) => [question.id!, cardTablesOf(children, question.choices, text)]));
 }
 
 /**
- * The card's text with its package and visit drawn as on the page: up to the list
- * of answers when the inbox shows those as rows of its own, else all of it. Null
- * when `drawBody` does not read as the same package: it has folds laid open.
+ * The card's text as the page draws it, when it has a visit or a package whose rows
+ * need each other: the package's picture, or the tables of a card with no package,
+ * and the reason under a visit that is not drawn. Up to the list of answers when the
+ * inbox shows those as rows of its own, else all of it. Null for every other card,
+ * and when `drawBody` does not read as the same tables: it has folds laid open.
  */
-export function inboxPictureHtml(drawBody: string, choices: readonly string[], rows: readonly string[], toList: boolean, language: QuestionLanguage): string | null {
+function inboxPictureHtml(drawBody: string, choices: readonly string[], tables: CardTables, toList: boolean, language: QuestionLanguage): string | null {
+  if (tables.visit === null && !tables.needs) return null;
   const text = splitQuestionLine(drawBody).rest.replace(WIKILINK_WITH_LABEL_RE, (_w, t: string, l?: string) => wikiLinkText(t, l));
   let html: string | null = null;
   formatWebHtml(`<Question choices="${choices.join("|")}">\n\n${text}\n\n</Question>`, {
     views: true,
     question: { questionsTo: [], language, answerable: false },
     questionTableView: (input) => {
-      const read = readQuestionTable(input.children, input.choices, input.text);
-      if (read?.kind !== "package" || !readCardVisit(input.children, input.choices, input.text)?.visit) return null;
-      const names = questionPackage(read, null, input.text).rows.map((r) => r.name);
-      if (names.join("\n") !== rows.join("\n")) return null;
-      html = questionTableViewHtml({ ...input, ...(toList ? { until: answerListAt(input.children, input.choices, input.text) } : {}) });
+      if (JSON.stringify(cardTablesOf(input.children, input.choices, input.text)) !== JSON.stringify(tables)) return null;
+      const until = toList ? answerListAt(input.children, input.choices, input.text) : undefined;
+      html = questionTableViewHtml({ ...input, until, onlyPackage: true });
       return html;
     },
   });
@@ -201,7 +217,7 @@ export async function readDecisionInbox(entry: WikiRegistryEntry, deps: Decision
     groups: answerConfig.groups,
   };
   const language = index.readerConfig?.language ?? DEFAULT_QUESTION_LANGUAGE;
-  const packagesByPage = new Map(open.pages.map((p) => [p.relPath, packagesOf(texts.get(p.relPath) ?? "")]));
+  const tablesByPage = new Map(open.pages.map((p) => [p.relPath, tablesByCard(texts.get(p.relPath) ?? "")]));
   const cards: InboxCard[] = [];
   for (const ref of open.cards) {
     const read = open.pages.find((p) => p.relPath === ref.relPath)!;
@@ -211,9 +227,9 @@ export async function readDecisionInbox(entry: WikiRegistryEntry, deps: Decision
     // An open card is never a duplicated id, so the first block is the one the route hashes.
     const question = read.page.questions.find((x) => x.id === ref.id)!;
     const mine = viewerAnswer(ref.relPath, ref.id);
-    const pkg = packagesByPage.get(ref.relPath)?.get(ref.id);
+    const tables = tablesByPage.get(ref.relPath)?.get(ref.id);
     const text = renderInboxBody(question.drawBody, card.choices);
-    const picture = pkg?.visit ? inboxPictureHtml(question.drawBody, card.choices, pkg.rows, text.structured !== null, language) : null;
+    const picture = tables ? inboxPictureHtml(question.drawBody, card.choices, tables, text.structured !== null, language) : null;
     if (picture !== null) {
       if (text.structured) text.structured.context = picture;
       else text.bodyHtml = picture;
@@ -226,8 +242,8 @@ export async function readDecisionInbox(entry: WikiRegistryEntry, deps: Decision
       ...text,
       choices: card.choices,
       recommendation: card.recommendation,
-      ...(pkg ? { packageRows: pkg.rows } : {}),
-      ...(picture !== null ? { pictureLanguage: language } : {}),
+      ...(tables?.rows ? { packageRows: tables.rows } : {}),
+      ...(tables?.rows && picture !== null ? { pictureLanguage: language } : {}),
       targets: card.targets,
       added: typeof card.addedCommit === "object" ? card.addedCommit.date : null,
       laneSince: card.waitingLanes.find((l) => l.since)?.since ?? null,
