@@ -14,8 +14,11 @@ import { driveBot, driveConfig, silentTracer } from "../test/one-shot-drive.ts";
 import { testTempDir } from "../test/temp-dir.ts";
 import { __resetWikiRegistryForTest, __setWikiRegistryForTest } from "../wiki/registry-memo.ts";
 import { __setModelWikiRootsForTest, __setReadonlyWikiRootsForTest } from "../wiki/readonly.ts";
-import { __resetWikiCacheForTest } from "../wiki/store.ts";
+import { sha256 } from "../utils/date-hash.ts";
+import { __resetWikiCacheForTest, stripFrontmatter } from "../wiki/store.ts";
 import { checkAnswerSources, listIn, type AnswerSourcesInput, type AnswerSourcesResult } from "./check.ts";
+import { cutPage } from "./pieces.ts";
+import { shownMarks } from "./shown.ts";
 import { MAX_CHECKED_CLAIMS, SOURCE_CHECK_LIMIT_MS } from "./limits.ts";
 import * as nearby from "./nearby.ts";
 import * as pieces from "./pieces.ts";
@@ -202,6 +205,7 @@ describe("checkAnswerSources", () => {
         sentence: "You may keep a book for **three weeks**.",
         missing: [],
         around: { before: "", sentence: "You may keep a book for three weeks.", after: "\nA film is lent for one week.", moreBefore: false, moreAfter: false },
+        hash: expect.stringMatching(/^[0-9a-f]{64}$/),
       },
     });
     expect(claimsIn(result)[2]!.place).toMatchObject({ sentence: "| Book | 5 kr |", row: { columns: ["Thing", "Fee"], cells: ["Book", "5 kr"] }, around: { before: "", after: "" } });
@@ -684,6 +688,59 @@ describe("checkAnswerSources", () => {
       const { result, calls } = await run(over, FIRST, SECOND);
       expect(result).toMatchObject({ status: "left_out", reason: "no_wiki_text", model: "set-model", claimsVersion: 1 });
       expect(calls).toHaveLength(0);
+    });
+  });
+
+  describe("the same words in several places of a page", () => {
+    /** The places of the pieces that hold `words`, in the page's order. */
+    async function places(name: string, page: string, words: string) {
+      await writeFile(path.join(library, `concepts/${name}.md`), page);
+      __resetWikiCacheForTest();
+      const { pieces } = cutPage(stripFrontmatter(page));
+      const at = pieces.flatMap((p, i) => (p.text.includes(words) ? [`1-${i + 1}`] : []));
+      const answer = `See ${link(name)} for this.\n\n${at.map((_, i) => `- Claim number ${i + 1} is here.`).join("\n")}`;
+      const { result } = await run(
+        { answer, toolCalls: [{ name: "library_read", output: page }] },
+        at.map((a, i) => ({ c: i + 1, at: a, fit: "same" })),
+        at.map((_, i) => ({ n: i + 1, not: [] })),
+      );
+      const claims = claimsIn(result);
+      expect(claims.map((c) => c.mark)).toEqual(at.map(() => "full"));
+      return { which: claims.map(({ place }) => (place!.of ? `${place!.nth! + 1} of ${place!.of}` : "alone")), numbers: shownMarks(claims).map((m) => m.no), first: claims[0]!.place! };
+    }
+
+    test("each says which one it is on the whole page, and of how many", async () => {
+      const got = await places("Halls", "# Halls\n\n## Small\n\n### Price\n\nIt costs **40** kr.\n\n## Large\n\n### Price\n\n- It costs 40 kr.\n- It costs 40 kr.\n\n### Use\n\nIt costs 40 kr.\n", "It costs");
+      expect(got).toMatchObject({ which: ["1 of 4", "2 of 4", "3 of 4", "4 of 4"], numbers: [1, 2, 3, 4] });
+    });
+    test("a place that stands alone says nothing of it, and has the page's fingerprint", async () => {
+      const page = "---\ntitle: Doors\n---\n# Doors\n\nIt is red.\n";
+      const { first } = await places("Doors", page, "It is red.");
+      expect(["nth" in first, "of" in first, first.hash]).toEqual([false, false, sha256(page)]);
+    });
+    test("equal rows, and a cell that says the same as a line", async () => {
+      const table = "| Hall | Price |\n|---|---|\n| Red | Free. |\n| Red | Free. |\n| Blue | Free. |\n";
+      expect(await places("Rows", `## Price\n\n${table}\n## Price\n\n${table}`, "Red")).toMatchObject({ which: ["1 of 4", "2 of 4", "3 of 4", "4 of 4"], numbers: [1, 2, 3, 4] });
+      expect((await places("Cells", `## Price\n\n| Hall | Price |\n|---|---|\n| Red | Free. |\n\nFree.\n`, "Free.")).which).toEqual(["alone", "2 of 2"]);
+    });
+    test("a sentence inside an earlier line counts, a part of one does not; and then its words do not stand alone", async () => {
+      expect((await places("Lines", "## Price\n\nAsk first. It is free. It is free.\n\nIt is freezing.\n\nIt is free.\n", "It is free.")).which).toEqual(["alone", "3 of 3"]);
+      expect((await places("Parts", "## Price\n\nFor us, it is free.\n\nit is free.\n", "it is free.")).which).toEqual(["alone", "1 of 1"]);
+      expect((await places("Colds", "It is freezing.\n\nIt is free\n", "It is free")).which).toEqual(["alone", "alone"]);
+      expect((await places("Titles", "<Callout title=\"It is free.\">\n\nAsk.\n\n</Callout>\n\nIt is free.\n", "It is free.")).which).toEqual(["1 of 1"]);
+    });
+    test("words that go on in the next line or the next cell are no place; with a sign more, the words do not stand alone", async () => {
+      expect((await places("Items", "- It is\n- free.\n\nIt is free.\n", "It is free.")).which).toEqual(["1 of 1"]);
+      expect((await places("Apart", "| Hall | Price |\n|---|---|\n| It is | free. |\n\nIt is free.\n", "It is free.")).which).toEqual(["1 of 1"]);
+      expect((await places("Signs", "It ~is free.\n\nIt is free.\n", "It ")).which).toEqual(["1 of 1", "1 of 1"]);
+    });
+    test("a sentence of a long line, which the check cuts up, counts too", async () => {
+      const long = "The hall stands by the river, and whoever wants to use it for an evening asks at the desk in good time before the day, as all others do.";
+      expect((await places("Long", `${long} Price: free.\n\nPrice: free.\n`, "ree.")).which.at(-1)).toBe("2 of 2");
+    });
+    test("a first heading that only says the title is not on the reader's page", async () => {
+      expect((await places("Barns", "# Barns\n\nBarns\n\n## Barns\n\nAsk.\n", "Barns")).which).toEqual(["1 of 2"]);
+      expect((await places("Lofts", "```\nx\n```\n\n# Lofts\n\nLofts\n", "Lofts")).which).toEqual(["2 of 2"]);
     });
   });
 
