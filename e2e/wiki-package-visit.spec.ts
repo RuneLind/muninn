@@ -515,7 +515,7 @@ test("a step that the keyboard moves to is seen whole, and only the strip moves,
   }
 });
 
-test("a lane's name is broken inside a word only when the word is wider than the names may be", async ({ page }) => {
+test("a lane's name is broken inside a word only when the word is wider than the names may be, and short words get the room they had", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   for (const where of ["page", "board"] as const) {
     const c = where === "page" ? await open(page) : await openBoard(page);
@@ -534,6 +534,12 @@ test("a lane's name is broken inside a word only when the word is wider than the
     const { lines, ...long } = await drawn("Loafdeliverycoordinatorinchief");
     expect(lines, where).toBeGreaterThan(1);
     expect(long, where).toEqual({ out: 0, middle: true });
+    // Short words do not squeeze a name of many of them.
+    const widths = await c.locator(".qv-who").evaluateAll((all) => {
+      all.forEach((e, i) => (e.textContent = ["You", "The bot", "One of us on duty"][i]!));
+      return all.map((e) => e.getBoundingClientRect().width);
+    });
+    expect(Math.min(...widths), where).toBeGreaterThanOrEqual(72);
   }
 });
 
