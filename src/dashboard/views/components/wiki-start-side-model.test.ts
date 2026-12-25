@@ -27,6 +27,13 @@ describe("what is new", () => {
     expect(names([page("A"), page("B", "soon", ""), page("C", "2026-12-26", "2026-12-26"), page("D", "2026-12-01", "2027-01-01"), page("E", TODAY, TODAY, { culled: true }), page("F", TODAY, TODAY)])).toEqual([[TODAY, ["F"], []]]);
   });
 
+  test("the page list on its way, or not to be had, is said in the wiki's language", () => {
+    expect(text(newsHtml("loading", TODAY, "no", href))).toBe("Nytt i wikien Henter det som er nytt …");
+    expect(text(newsHtml("failed", TODAY, "no", href))).toBe("Nytt i wikien Det som er nytt kunne ikke hentes nå.");
+    expect(text(newsHtml("loading", TODAY, "en", href))).toBe("What&#39;s new Fetching what is new …");
+    expect(text(newsHtml("failed", TODAY, "en", href))).toBe("What&#39;s new What is new could not be fetched right now.");
+  });
+
   test("five days at most, and the pages most linked to first", () => {
     const week = [1, 2, 3, 4, 5, 6].map((d) => page(`P${d}`, `2026-12-0${d}`));
     expect(newsDays(week, TODAY).map((d) => d.day.slice(-1))).toEqual(["6", "5", "4", "3", "2"]);

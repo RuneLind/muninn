@@ -79,6 +79,9 @@ test.afterAll(async () => {
 
 const first = (port: number) => `http://127.0.0.1:${port}/wiki?wiki=${WIKI}`;
 const panel = (page: Page) => page.locator("#connBody > #wikiStartSide");
+const focusMode = (page: Page) => page.locator(".wiki-layout.focus-mode");
+/** What the pane says on a wiki with no panel. */
+const OLD_LINE = "Select a page to see its connections.";
 const heads = (page: Page) => page.locator("#wikiStartSide h2").allTextContents();
 /** The person opens the first page: its requests, and what the route says when it is asked directly. */
 const visit = async (page: Page, port: number) => {
@@ -200,8 +203,161 @@ test.describe("somebody in the group fag", () => {
     await expect(overview).toBeVisible();
     await page.reload();
     await expect(overview).toBeVisible();
+    await expect(focusMode(page)).toHaveCount(1);
     await page.goBack();
-    await expect(page.locator("#wikiStartSide")).toContainText("2 svar venter");
+    await expect(panel(page)).toBeVisible();
+    await expect(panel(page)).toContainText("2 svar venter");
+    await expect(page.locator("#wikiList")).toBeVisible();
+  });
+
+  test("on a phone, Back from the quiz is the first page, not the page list", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 900 });
+    await page.goto(first(PORT));
+    await page.locator("#wikiStartSide").getByRole("link", { name: "Åpne oversikten" }).click();
+    await expect(page.locator('[data-quiz-ov-state="ok"]')).toBeVisible();
+    await page.goBack();
+    await expect(page.locator("#wikiAreasOverview + #wikiStartSide")).toBeVisible();
+    await expect(focusMode(page)).toHaveCount(0);
+  });
+
+  test("the full page the reader turned on stays, with the quiz in between and when they chose it there", async ({ page }) => {
+    await page.goto(first(PORT));
+    await panel(page).getByRole("link", { name: "Åpne oversikten" }).click();
+    const overview = page.locator('[data-quiz-ov-state="ok"]');
+    await expect(overview).toBeVisible();
+    await page.goBack();
+    await expect(page.locator(".wiki-start")).toBeVisible();
+    await expect(focusMode(page)).toHaveCount(0);
+    await page.locator("body").press("f");
+    await expect(focusMode(page)).toHaveCount(1);
+    await page.goForward();
+    await expect(overview).toBeVisible();
+    await page.goBack();
+    await expect(page.locator(".wiki-start")).toBeVisible();
+    await expect(focusMode(page)).toHaveCount(1);
+    await page.locator("body").press("Escape");
+    // The quiz's own full page, taken off and put on again by the reader.
+    await page.goForward();
+    await expect(overview).toBeVisible();
+    await page.locator("body").press("Escape");
+    await page.locator("body").press("f");
+    await page.goBack();
+    await expect(page.locator(".wiki-start")).toBeVisible();
+    await expect(focusMode(page)).toHaveCount(1);
+  });
+
+  test("from the quiz to a page the full page stands, and it ends at the first page", async ({ page }) => {
+    await page.goto(first(PORT));
+    await panel(page).getByRole("link", { name: "Surdeig" }).first().click();
+    await expect(page.locator("#articleWrap h1")).toHaveText("Surdeig");
+    await page.locator("#wikiList .wiki-quiz-rail-link").click();
+    await expect(page.locator("#wikiQuizPage")).toBeVisible();
+    await page.goBack();
+    await expect(page.locator("#articleWrap h1")).toHaveText("Surdeig");
+    await expect(focusMode(page)).toHaveCount(1);
+    await page.goBack();
+    await expect(panel(page)).toBeVisible();
+  });
+
+  for (const width of [1280, 390]) {
+    const place = width === 390 ? "#articleWrap #wikiStartSide" : "#connBody > #wikiStartSide";
+
+    test(`the page list is late, ${width} px: the panel stands meanwhile, and asks once`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      let send!: () => void;
+      const held = new Promise<void>((r) => (send = r));
+      await page.route("**/api/wiki/pages?*", async (route) => (await held, route.continue()));
+      const asked: string[] = [];
+      page.on("request", (r) => void (/open-notes|quiz\/overview/.test(r.url()) && asked.push(r.url())));
+      await page.goto(first(PORT));
+      const side = page.locator(place);
+      await expect(side).toBeVisible();
+      await expect(side).toContainText("9 merknader på 8 sider.");
+      await expect(side).toContainText("2 svar venter");
+      await expect(side).toContainText("Henter det som er nytt …");
+      await expect(page.locator("body")).not.toContainText(OLD_LINE);
+      send();
+      await expect(page.locator("#wikiStartSide")).toContainText("Ny side: Rugbrød");
+      await expect(page.locator("#wikiStartSide")).toBeVisible();
+      await expect(page.locator("#wikiStartSide")).not.toContainText("Henter");
+      expect(asked).toHaveLength(2);
+    });
+
+    test(`the page list fails, ${width} px: the notes and the numbers stand, and what is new says so`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.route("**/api/wiki/pages?*", (route) => route.fulfill({ status: 500, json: { error: "no" } }));
+      await page.goto(first(PORT));
+      const side = page.locator(place);
+      await expect(side).toBeVisible();
+      await expect(side).toContainText("9 merknader på 8 sider.");
+      await expect(side).toContainText("2 svar venter");
+      await expect(side).toContainText("Det som er nytt kunne ikke hentes nå.");
+      await expect(page.locator("#articleWrap .wiki-empty-state")).toBeVisible();
+      await expect(page.locator("body")).not.toContainText(OLD_LINE);
+      if (process.env.E2E_SHOTS) await page.screenshot({ path: path.join(process.env.E2E_SHOTS, `list-fails-${width}.png`) });
+      // The window crosses the width where the pane is hidden: the panel goes along.
+      await page.setViewportSize({ width: width === 390 ? 1280 : 1000, height: 900 });
+      await expect(page.locator(width === 390 ? "#connBody > #wikiStartSide" : "#articleWrap #wikiStartSide")).toBeVisible();
+    });
+  }
+
+  test("an address to a page or the quiz has no panel, also when the page list fails", async ({ page }) => {
+    const asked: string[] = [];
+    page.on("request", (r) => void (r.url().includes("open-notes") && asked.push(r.url())));
+    await page.route("**/api/wiki/pages?*", (route) => route.fulfill({ status: 500, json: { error: "no" } }));
+    for (const more of ["&relPath=concepts%2FSurdeig.md", "&quiz=1"]) {
+      await page.goto(first(PORT) + more);
+      await expect(page.locator("#articleWrap .wiki-empty-state")).toContainText("No wiki named");
+      await expect(page.locator("#wikiStartSide")).toHaveCount(0);
+    }
+    expect(asked).toEqual([]);
+  });
+
+  test("a page opened from the panel before the page list has come stays, and the list fills beside it", async ({ page }) => {
+    let send!: () => void;
+    const held = new Promise<void>((r) => (send = r));
+    await page.route("**/api/wiki/pages?*", async (route) => (await held, route.continue()));
+    await page.goto(first(PORT));
+    await panel(page).getByRole("link", { name: "Rugbrød" }).click();
+    await expect(page.locator("#articleWrap h1")).toHaveText("Rugbrød");
+    send();
+    await expect(page.locator("#wikiList .wiki-quiz-rail-link")).toBeVisible();
+    await expect(page.locator("#articleWrap h1")).toHaveText("Rugbrød");
+    await expect(page.locator("#connBody .wiki-conn-section").first()).toBeVisible();
+    await page.goBack();
+    await expect(panel(page)).toContainText("Ny side: Rugbrød");
+  });
+
+  test("a page opened from the panel before the page list fails stays open", async ({ page }) => {
+    let fail!: () => void;
+    const held = new Promise<void>((r) => (fail = r));
+    await page.route("**/api/wiki/pages?*", async (route) => (await held, route.fulfill({ status: 500, json: { error: "no" } })));
+    await page.goto(first(PORT));
+    await panel(page).getByRole("link", { name: "Rugbrød" }).click();
+    await expect(page.locator("#articleWrap h1")).toHaveText("Rugbrød");
+    const answered = page.waitForResponse(/api\/wiki\/pages/);
+    fail();
+    await answered;
+    await page.waitForTimeout(200);
+    await expect(page.locator("#articleWrap h1")).toHaveText("Rugbrød");
+    await expect(page.locator("#wikiStartSide")).toHaveCount(0);
+    await page.goBack();
+    await expect(panel(page)).toContainText("Det som er nytt kunne ikke hentes nå.");
+  });
+
+  test("the overview opened from the panel before the page list fails stays open", async ({ page }) => {
+    let fail!: () => void;
+    const held = new Promise<void>((r) => (fail = r));
+    await page.route("**/api/wiki/pages?*", async (route) => (await held, route.fulfill({ status: 500, json: { error: "no" } })));
+    await page.goto(first(PORT));
+    await panel(page).getByRole("link", { name: "Åpne oversikten" }).click();
+    const overview = page.locator('[data-quiz-ov-state="ok"]');
+    await expect(overview).toBeVisible();
+    const answered = page.waitForResponse(/api\/wiki\/pages/);
+    fail();
+    await answered;
+    await page.waitForTimeout(200);
+    await expect(overview).toBeVisible();
   });
 
   test("the window gets narrow and wide again: the panel moves under the areas and back", async ({ page }) => {

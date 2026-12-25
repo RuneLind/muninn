@@ -90,11 +90,24 @@ export function leaveFocusMode(): void {
   if (focus) window.dispatchEvent(new Event("resize"));
 }
 
+/** Focus mode is on because a view opened full page, not because the reader chose it. */
+let focusByView = false;
+
 /** Enter focus mode — for a view that opens full page (the fag quiz, D14). The
  *  same state `F` toggles, and `Esc` or the exit pill leave it; not persisted. */
 export function enterFocusMode(): void {
   if (!layoutEl || layoutEl.classList.contains(FOCUS)) return;
+  focusByView = true;
   layoutEl.classList.add(FOCUS);
+  syncButtons();
+  window.dispatchEvent(new Event("resize"));
+}
+
+/** The first page is shown again: end the focus mode a view turned on, and leave
+ *  the reader's own. Not {@link leaveFocusMode}, which opens the rail on a phone. */
+export function endViewFocusMode(): void {
+  if (!focusByView || !layoutEl?.classList.contains(FOCUS)) return;
+  layoutEl.classList.remove(FOCUS);
   syncButtons();
   window.dispatchEvent(new Event("resize"));
 }
@@ -161,6 +174,7 @@ export function initPaneToggles(): void {
     window.dispatchEvent(new Event("resize"));
   };
   const setFocus = (on: boolean): void => {
+    focusByView = false;
     layout.classList.toggle(FOCUS, on);
     syncButtons();
     window.dispatchEvent(new Event("resize"));

@@ -1563,7 +1563,7 @@ export function registerWikiReadRoutes(
     return c.html(
       await renderWikiPage({
         startBox,
-        startSide: startSideFor(c, entry, config),
+        startSide: await startSideFor(c, entry, config),
         wikis,
         wikiDates,
         selected,

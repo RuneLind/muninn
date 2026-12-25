@@ -17,7 +17,7 @@ const saved = new Map<string, PropertyDescriptor | undefined>();
 const realFetch = globalThis.fetch;
 const sleep = Bun.sleep;
 
-const FAG: WikiStartSide = { openNote: "Not settled", quiz: true };
+const FAG: WikiStartSide = { language: "en", openNote: "Not settled", quiz: true };
 const EMPTY = '<div class="wiki-conn-empty">Select a page to see its connections.</div>';
 let asked: string[] = [];
 let answers: Record<string, () => unknown> = {};
@@ -92,10 +92,12 @@ test("a wiki no bot names: no panel, no request, and the pane as before", async 
 });
 
 test("somebody outside fag: what is new, and nothing is asked for", async () => {
-  g.__WIKI_START_SIDE__ = { openNote: null, quiz: false } satisfies WikiStartSide;
+  g.__WIKI_START_SIDE__ = { language: "no", openNote: null, quiz: false } satisfies WikiStartSide;
   expect(draw()).toBe(true);
   await sleep(5);
   expect(part("news").textContent).toContain("Rye");
+  // The words follow what the server said, with no page list to tell the language.
+  expect(part("news").textContent).toContain("Nytt i wikien");
   expect([part("notes").innerHTML, part("quiz").innerHTML, asked]).toEqual(["", "", []]);
 });
 

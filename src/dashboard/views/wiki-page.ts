@@ -377,7 +377,7 @@ export async function renderWikiPage(opts?: {
         </div>
       </div>
       <div class="wiki-conn-body" id="connBody">
-        <div class="wiki-conn-empty">Select a page to see its connections.</div>
+        ${opts?.startSide ? "" : '<div class="wiki-conn-empty">Select a page to see its connections.</div>'}
       </div>
       <div class="wiki-conn-body wiki-stale-body" id="staleBody" style="display:none">
         <div class="wiki-conn-empty">Select a page to see what may be stale.</div>

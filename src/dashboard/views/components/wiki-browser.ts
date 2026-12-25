@@ -97,7 +97,7 @@ import {
 import { enhanceMermaid } from "./wiki-mermaid.ts";
 import { initRailResize } from "./wiki-rail-resize.ts";
 import { initPaneResize } from "./wiki-pane-resize.ts";
-import { closeRailPanel, initPaneToggles, revealRightPane } from "./wiki-pane-toggle.ts";
+import { closeRailPanel, endViewFocusMode, initPaneToggles, revealRightPane } from "./wiki-pane-toggle.ts";
 import {
   parseRelatedOrder,
 } from "./wiki-recents.ts";
@@ -333,7 +333,7 @@ import { handleQuizClick, handleQuizInput, initQuiz, quizFromUrl, renderQuiz, se
 import { headCardHtml, LINE_CLASS, toggleHeadCardFold } from "./wiki-head-card.ts";
 import { headCardInput } from "./wiki-head-card-input.ts";
 import { holdStartBox } from "./wiki-start-box.ts";
-import { holdStartSide, refreshStartSide } from "./wiki-start-side.ts";
+import { hasStartSide, holdStartSide, refreshStartSide, START_SIDE_ID, type StartSideDeps } from "./wiki-start-side.ts";
 import {
   initMenus,
   openThreadRowMenu,
@@ -410,7 +410,7 @@ import { initDiscussTab } from "./wiki-discuss-tab.ts";
 import { initExplained } from "./wiki-explained.ts";
 import { SEL_MAX_CHARS, SEL_MIN_CHARS, hideSelectionMenu, initSelectionMenu, inlineCardLive, placeInlineCard, selectionMenuMentionsOn, selectionMenuOpen, setSelectionMenuPage, showSelectionBarForExplainer } from "./wiki-selection-menu.ts";
 import { initKeyTrace } from "./wiki-key-trace.ts";
-import { beginPageEntry, enterView, setViewTeardown, viewIsLive, viewToken, type PaneViewKind } from "./wiki-pane-view.ts";
+import { beginPageEntry, enterView, setViewTeardown, shownView, viewIsLive, viewToken, type PaneViewKind } from "./wiki-pane-view.ts";
 
 /** The URL parameter that opens a page in a lens (`?lens=overview`). */
 const LENS_PARAM = "lens";
@@ -1177,6 +1177,16 @@ function switchStartTab(name: string | null): void {
   renderStart();
 }
 
+function startSideDeps(): StartSideDeps {
+  return { withWiki, hrefOf: pageUrlByRelPath, pages: () => (pagesLoaded ? allPages : pagesLoadFailed ? "failed" : "loading") };
+}
+
+/** Does the address open the wiki's first page? Read at boot, before the page list. */
+function opensFirstPage(): boolean {
+  const p = new URLSearchParams(location.search);
+  return !p.get("relPath") && !p.get("page") && !p.get("issue") && !quizFromUrl(p) && effortFromUrl(p) === null && areaFromUrl(p) === null;
+}
+
 function renderStart(): void {
   // Returning to the browse view is the moment a page set stashed during reading
   // becomes safe to apply — before anything below reads `allPages`.
@@ -1206,10 +1216,11 @@ function renderStart(): void {
     "</div>" +
     `<div id="startBody">${startBodyHtml()}</div></div>`;
   const putBoxBack = holdStartBox({ wiki: WIKI, hrefOf: pageUrlByRelPath, go: (url) => location.assign(url) });
-  const putSideBack = holdStartSide({ withWiki, hrefOf: pageUrlByRelPath, pages: () => allPages });
+  const putSideBack = holdStartSide(startSideDeps());
   document.getElementById("articleWrap")!.innerHTML = html;
   putBoxBack();
   setAtlasFull(startTab === "atlas");
+  endViewFocusMode();
   // The Atlas tab lazy-loads its projection into the placeholder just inserted.
   if (startTab === "atlas") initAtlas(atlasDeps());
   if (!putSideBack()) {
@@ -2352,9 +2363,14 @@ function applyPendingPages(): boolean {
  *  rendered successfully — a slow boot response must not bury a healed page. */
 function paintBootError(html: string): void {
   if (pagesRefresh.bootRendered) return;
-  document.getElementById("articleWrap")!.innerHTML = `<div class="wiki-empty-state">${html}</div>`;
   // An open palette is still saying "Loading pages…".
   pagesLoadFailed = true;
+  // The first page's panel stands before the list: a page or the quiz opened from it stays.
+  if (!hasStartSide() || ((shownView() ?? "start") === "start" && currentViewState() === "start")) {
+    const putSideBack = document.getElementById(START_SIDE_ID) ? holdStartSide(startSideDeps()) : null;
+    document.getElementById("articleWrap")!.innerHTML = `<div class="wiki-empty-state">${html}</div>`;
+    putSideBack?.();
+  }
   refreshFind();
 }
 
@@ -2406,7 +2422,9 @@ function handlePagesResponse(
     // unchanged fingerprint — still runs. It is for a refetch the reader's own
     // write asked for (the series editor), where deferring the listing would
     // leave the fold and the header showing the state before the click.
-    view: force ? "start" : currentViewState(),
+    // So does the first listing under a page opened from the first page's panel:
+    // the rail has nothing to keep, and `bootRender` leaves the page alone.
+    view: force || (hasStartSide() && !pagesRefresh.bootRendered) ? "start" : currentViewState(),
     seq,
     fingerprint,
     // The mirror line paints from every fresh response, not only an adopted one:
@@ -3376,7 +3394,10 @@ export function boot(): { dispose(): void } {
   // `bootRender`'s early return with the reader possibly elsewhere — a sync
   // inside that function was skipped on exactly that path.
   syncStartTabFromUrl();
-  if (!rememberOrRedirectWiki()) requestPages({ refresh: false, boot: true });
+  if (!rememberOrRedirectWiki()) {
+    requestPages({ refresh: false, boot: true });
+    if (hasStartSide() && opensFirstPage()) holdStartSide(startSideDeps())();
+  }
 
   return {
     dispose() {

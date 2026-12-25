@@ -283,7 +283,8 @@ let groupOpen: Record<string, boolean> = {};
 
 /** From each listing: does this wiki have a quiz bank? */
 export function setQuizListing(on: boolean): void {
-  if (listing.wiki !== deps.WIKI()) {
+  // Not on the first listing: the first page's panel can open the quiz before it.
+  if (listing.wiki && listing.wiki !== deps.WIKI()) {
     fetched = null;
     mode = null;
     at = 0;
@@ -320,10 +321,13 @@ export function quizOverviewHref(): string {
 }
 const overviewInUrl = () => new URLSearchParams(location.search).get(QUIZ_PARAM) === OVERVIEW_VALUE;
 
-/** Another tab than «Oversikt»: a reload must not open the overview again. */
-function leaveOverview(): void {
-  overviewOn = false;
-  if (overviewInUrl()) history.replaceState(history.state, "", quizHref());
+/** Enter or leave «Oversikt»; the address follows with no new step for Back. One
+ *  that is not the quiz's belongs to a page on its way, and stays. */
+function setOverview(on: boolean): void {
+  overviewOn = on;
+  if (quizFromUrl(new URLSearchParams(location.search)) && overviewInUrl() !== on) {
+    history.replaceState(history.state, "", on ? quizOverviewHref() : quizHref());
+  }
 }
 
 function shown(): boolean {
@@ -670,6 +674,8 @@ function paint(): void {
   if (!wrap || !shown()) return;
   const state = currentState();
   const m = modeFor(state);
+  // A viewer in no answer group has no overview, whatever address they came by.
+  if (overviewOn && state.kind === "body" && state.body.state === "ok" && !kontrollOffered(state.body)) setOverview(false);
   const focusMark = focusedControl(wrap);
   const { groupBy, drafts } = listPrefs();
   wrap.innerHTML = quizPaneHtml(state, {
@@ -712,7 +718,7 @@ export function renderQuiz(): void {
   if (entering) enterFocusMode();
   // P8: back on Oversikt from another view: fetched afresh, as on entering the tab.
   const wasOn = overviewOn;
-  if (overviewInUrl()) overviewOn = true;
+  overviewOn = overviewInUrl();
   if (overviewOn && (entering || !wasOn)) fetchOverview(deps.WIKI());
   const conn = document.getElementById("connBody");
   if (conn) conn.innerHTML = "";
@@ -768,9 +774,9 @@ export function handleQuizClick(target: HTMLElement, e: MouseEvent): boolean {
     if (m === "oversikt") {
       // P8: fresh on each entry, so it shows the saves made in Kontroll since.
       if (!overviewOn) fetchOverview(deps.WIKI());
-      overviewOn = true;
+      setOverview(true);
     } else {
-      leaveOverview();
+      setOverview(false);
       mode = m === "kontroll" ? "kontroll" : "ov";
       at = 0;
     }
@@ -805,7 +811,7 @@ export function handleQuizClick(target: HTMLElement, e: MouseEvent): boolean {
     const n = state.kind === "body" && state.body.state === "ok" ? quizList(state.body, "kontroll", listPrefs()).findIndex((q) => `${q.file}#${q.id}` === key) : -1;
     // Not in Kontroll's list (the quiz GET predates a bank edit): stay, never open another question.
     if (n < 0) return true;
-    leaveOverview();
+    setOverview(false);
     mode = "kontroll";
     filter = "alle";
     moveTo(n);

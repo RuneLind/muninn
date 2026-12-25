@@ -10,6 +10,8 @@ export const SIDE_PANE_HIDDEN_MAX = 1100;
 
 /** What the server gives the page (`window.__WIKI_START_SIDE__`); null and false for a viewer outside `fag`. */
 export interface WikiStartSide {
+  /** The wiki's language: the panel stands before the page list, which also tells it. */
+  language: QuestionLanguage;
   /** The words the notes are found by, also their heading. */
   openNote: string | null;
   /** The wiki has a quiz this viewer settles answers in. */
@@ -26,6 +28,8 @@ const NO = {
   region: "Nytt og ventende",
   news: "Nytt i wikien",
   noNews: "Ingen sider har en dato ennå.",
+  newsLoading: "Henter det som er nytt …",
+  newsFailed: "Det som er nytt kunne ikke hentes nå.",
   added: (n: number): string => (n === 1 ? "Ny side" : "Nye sider"),
   changed: "Oppdatert",
   more: (n: number) => `og ${n} til`,
@@ -47,6 +51,8 @@ const EN: StartSideWords = {
   region: "New and waiting",
   news: "What's new",
   noNews: "No page has a date yet.",
+  newsLoading: "Fetching what is new …",
+  newsFailed: "What is new could not be fetched right now.",
   added: (n) => (n === 1 ? "New page" : "New pages"),
   changed: "Updated",
   more: (n) => `and ${n} more`,
@@ -108,8 +114,9 @@ type HrefOf = (relPath: string) => string;
 const pageLink = (relPath: string, title: string, hrefOf: HrefOf) =>
   `<a href="${esc(hrefOf(relPath))}" data-relpath="${esc(relPath)}">${esc(title)}</a>`;
 
-export function newsHtml(pages: readonly WikiListing[], today: string, lang: QuestionLanguage, hrefOf: HrefOf): string {
+export function newsHtml(pages: Fetched<readonly WikiListing[]>, today: string, lang: QuestionLanguage, hrefOf: HrefOf): string {
   const w = startSideWords(lang);
+  if (pages === "loading" || pages === "failed") return `<h2>${esc(w.news)}</h2><p>${esc(pages === "loading" ? w.newsLoading : w.newsFailed)}</p>`;
   const names = (label: string, list: WikiListing[]) =>
     list.length === 0
       ? ""

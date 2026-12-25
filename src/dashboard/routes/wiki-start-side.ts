@@ -10,10 +10,11 @@ import { authMode } from "../../auth/policy.ts";
 import { startPageFor } from "../../bots/start-page-lookup.ts";
 import { resolveServingProfile, resolveWikiAnswerConfig, type Config } from "../../config.ts";
 import { FAG_GROUP, viewerGroupKeys } from "../../format/question.ts";
+import { DEFAULT_QUESTION_LANGUAGE } from "../../format/question-labels.ts";
 import { getLog } from "../../logging.ts";
 import { openNotesOf } from "../../wiki/open-notes.ts";
 import type { WikiRegistryEntry } from "../../wiki/registry.ts";
-import { getWikiIndex } from "../../wiki/store.ts";
+import { getWikiIndex, readWikiReaderConfig } from "../../wiki/store.ts";
 import { servesWikiReadSliceOnly } from "../route-groups.ts";
 import type { WikiStartSide } from "../views/components/wiki-start-side-model.ts";
 import { quizBankDirFor } from "./wiki-quiz.ts";
@@ -33,11 +34,15 @@ function viewerIsFag(c: Context, config: Partial<Config>): boolean {
 }
 
 /** What the page needs to draw the panel, or null for a wiki no bot names. */
-export function startSideFor(c: Context, entry: WikiRegistryEntry | undefined, config: Partial<Config>): WikiStartSide | null {
+export async function startSideFor(c: Context, entry: WikiRegistryEntry | undefined, config: Partial<Config>): Promise<WikiStartSide | null> {
   const start = startPageFor(entry?.name);
-  if (!start) return null;
+  if (!entry || !start) return null;
   const isFag = viewerIsFag(c, config);
-  return { openNote: (isFag && start.page.openNote) || null, quiz: isFag && quizBankDirFor(entry?.name, config) !== null };
+  return {
+    language: (await readWikiReaderConfig(entry.root))?.language ?? DEFAULT_QUESTION_LANGUAGE,
+    openNote: (isFag && start.page.openNote) || null,
+    quiz: isFag && quizBankDirFor(entry.name, config) !== null,
+  };
 }
 
 export function registerWikiOpenNotesRoute(app: Hono, config: Config): void {

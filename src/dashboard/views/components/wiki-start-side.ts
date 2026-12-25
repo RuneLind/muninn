@@ -10,7 +10,6 @@ import type { WikiListing } from "./wiki-filter.ts";
 import { localIsoDay } from "./wiki-new-since.ts";
 import { shownView } from "./wiki-pane-view.ts";
 import { quizOverviewHref } from "./wiki-quiz-controller.ts";
-import { railLanguage } from "./wiki-rail-lens.ts";
 import { newsHtml, notesHtml, quizCounts, quizHtml, SIDE_PANE_HIDDEN_MAX, startSideWords, type Fetched, type WikiStartSide } from "./wiki-start-side-model.ts";
 
 export const START_SIDE_ID = "wikiStartSide";
@@ -18,7 +17,8 @@ export const START_SIDE_ID = "wikiStartSide";
 export interface StartSideDeps {
   withWiki(url: string): string;
   hrefOf(relPath: string): string;
-  pages(): WikiListing[];
+  /** The page list: the first page is shown before it has come, and when it fails. */
+  pages(): Fetched<WikiListing[]>;
 }
 
 /** The one panel, kept over every redraw. A late answer paints here, never in what stands in the pane now. */
@@ -32,6 +32,9 @@ let visit = 0;
 
 const configured = () => (window as unknown as { __WIKI_START_SIDE__?: WikiStartSide | null }).__WIKI_START_SIDE__ ?? null;
 const narrow = () => matchMedia(`(max-width: ${SIDE_PANE_HIDDEN_MAX}px)`);
+
+/** Does this wiki's first page have the panel? */
+export const hasStartSide = (): boolean => configured() !== null;
 
 /** Call before the first page is redrawn; the answer puts the panel in its
  *  place, with its focus, and says false on a wiki that has none. */
@@ -71,16 +74,18 @@ function build(side: WikiStartSide): HTMLElement {
     el.querySelector<HTMLElement>("[data-note-rest]")?.focus({ preventScroll: true });
   });
   narrow().addEventListener("change", () => {
-    if (shownView() === "start" && el.isConnected) place();
+    // `null`: the page list has not come, and no view has been entered.
+    if ((shownView() ?? "start") === "start" && el.isConnected) place();
   });
   return el;
 }
 
-/** In the side pane, or under the areas on the page where the pane is hidden. */
+/** In the side pane; where the pane is hidden, under the areas on the page, or
+ *  under what stands there while there is no page list. */
 function place(): void {
   const conn = document.getElementById("connBody");
   if (!held || !conn) return;
-  const start = narrow().matches ? document.querySelector("#articleWrap .wiki-start") : null;
+  const start = narrow().matches ? (document.querySelector("#articleWrap .wiki-start") ?? document.getElementById("articleWrap")) : null;
   if (start) {
     conn.replaceChildren();
     const above = start.querySelector(":scope > #wikiAreasOverview") ?? start.querySelector(":scope > #wikiStartBox") ?? start.querySelector(":scope > .wiki-article-head");
@@ -94,7 +99,7 @@ const written = new WeakMap<Element, string>();
 
 function paint(side: WikiStartSide): void {
   if (!held) return;
-  const lang = railLanguage();
+  const lang = side.language;
   held.setAttribute("aria-label", startSideWords(lang).region);
   const put = (part: string, html: string) => {
     const el = held!.querySelector<HTMLElement>(`[data-side="${part}"]`)!;
