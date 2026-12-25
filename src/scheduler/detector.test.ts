@@ -444,7 +444,8 @@ describe("isQuoted", () => {
     ["每天晚上9点提醒你", "好的，我会每天早上8点提醒你给植物浇水。", false],
     ["I'll send it every DAY", "I will send it every day.", true], ["a note was made", "I will send it every day.", false], ["", "anything", false], ["  ", "a  b", false], [null, "null", false], [["a"], "a", false], ["!", "Done!", false],
     // A question is no statement with a word less, unless it was copied as it stands.
-    ["I am adding it on Mondays at 9", "Mondays are good! Shall I add it on Mondays at 9? Or not.", false], ["added on Mondays, 9:00", "Shall I?\n- added on Mondays at 9:00", true],
+    ["I am adding it on Mondays at 9", "Mondays are good! Shall I add it on Mondays at 9? Or not.", false], ["a reminder every Monday at 9", "Mondays are good! Shall I add a reminder every Monday at 9?", false], ["WILL COME AT 7", "it will come at 7.", true],
+    ["added on Mondays, 9:00", "Shall I?\n- added on Mondays at 9:00", true],
     ["I'll add it on Mondays.", "I'll add it on Mondays, ok?", true], ["Added on Mondays, 9 am", "Fine. Added on Mondays from 9 am. Is that ok?", true],
   ])("%j in %j is %p", (quote, text, there) => {
     expect(isQuoted(quote, text as string)).toBe(there as boolean);

@@ -64,7 +64,7 @@ const DETECTION_PROMPT = `You are a schedule detection system. A user talks with
 Pick one action:
 - "none": the user did not ask for a recurring schedule or a change to one. Also for stopping or renaming a schedule, for "tomorrow at 9", and when the user only accepted or picked something that is not a recurring schedule.
 - "change": the user wants a schedule in the list below to be different, even if they use other words or another language for it. Never add a second copy of a listed schedule: when what they want has the same purpose as a listed one, answer with its number. Wanting it different on one day only ("this Sunday only") is no change but "none".
-- "new": the user asked for a recurring schedule that is not in the list. One more beside a listed one ("also", "too", an evening one next to a morning one) is new, and leaves the listed one as it is. Give it a title that no listed schedule has.
+- "new": the user asked for a recurring schedule that is not in the list, such as every day, once a week or at weekends. One more beside a listed one ("also", "too", an evening one next to a morning one) is new, and leaves the listed one as it is. Give it a title that no listed schedule has.
 
 The assistant's reply can fill in what the user left open, such as the time. It cannot ask for a schedule on the user's behalf.
 
@@ -169,17 +169,19 @@ export function readReply<T>(reply: string, key: "request" | "action" | "schedul
 
 /**
  * Whether `quote` is taken from `text`: it stands there, or most of its words do. The model often drops or
- * swaps one. Not of a question: "Skal jeg minne deg?" has most of "Jeg minner deg".
+ * swaps one. Not of a question, unless it opens it ("I'll add it, ok?"): "Skal jeg minne deg?" has most of "Jeg minner deg".
  */
 export function isQuoted(quote: unknown, text: string): boolean {
-  const plain = typeof quote === "string" ? quote.trim().replace(/[.!]+$/, "").toLowerCase() : "";
+  const flat = (s: string) => s.trim().toLowerCase();
+  const plain = typeof quote === "string" ? flat(quote).replace(/[.!]+$/, "") : "";
   if (!plain) return false;
+  const sentences = text.split(/(?<=[.!?])\s+(?=\p{Lu})|\n/u).map(flat);
+  const told = sentences.filter((sentence) => !sentence.includes("?")).join(" ");
   // A language without spaces is one long word here.
-  if (text.toLowerCase().includes(plain)) return true;
-  const words = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  if (told.includes(plain) || sentences.some((sentence) => sentence.startsWith(plain))) return true;
+  const words = (s: string) => s.match(/[\p{L}\p{N}]+/gu) ?? [];
   const quoted = words(plain);
-  const told = text.split(/(?<=[.!?])\s+(?=\p{Lu})|\n/u).filter((sentence) => !sentence.includes("?"));
-  const there = new Set(words(told.join(" ")));
+  const there = new Set(words(told));
   return quoted.filter((w) => there.has(w)).length * 2 > quoted.length;
 }
 
