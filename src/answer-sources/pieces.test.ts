@@ -89,6 +89,24 @@ describe("cutPage", () => {
     }
   });
 
+  test.each([
+    "kl. 20.00", "kr. 500", "avs. 2", "No. 5", "s. 12", "mill. 5", "pst. 5", "Prop. 5 L", "nr. 5", "art. 12", "pkt. 3", "sept. 2020",
+    "kl. **20.00**", "**kl.** 20.00", "avs. [2](/wiki?relPath=L.md)", "Dr. Berg", "vs. Berg", "Mr. Berg", "Mrs. Berg", "prof. Berg", "St. Olav", "_Dr. Berg_",
+  ])("a line is never cut inside «%s»", (words) => {
+    const c = "The new rules of the reading room are in force from";
+    expect(texts(`${A} ${c} ${words} and on. ${B}`)).toEqual([A, `${c} ${words} and on.`, B]);
+  });
+
+  test.each([
+    ["a number after a longer word", "The book is always brought back within the time limit.", "3 days later the fee for it begins to run again."],
+    ["a number after a short word and another sign", "Is the reading room really open for all of you?", "3 days a week it is, says the board on the wall."],
+    ["a capital after a short word", "The reading room is always open for one and all.", "Most of them have had a card of their own for long."],
+    ["a word that only ends as an abbreviation", "The rules are the same through all of next høst.", "Berg reads them out loud to all who come here."],
+    ["a short month before a capital", "The new rules of the room are in force from 3. jan.", "The old ones hold until the end of that very day."],
+  ])("a sentence still ends before %s", (_, one, two) => {
+    expect(texts(`${A} ${one} ${two} ${B}`)).toEqual([A, one, two, B]);
+  });
+
   test("a sentence stands alone from 41 characters, also after another cut", () => {
     const c = "A film is lent for one week, not longer:";
     expect(c).toHaveLength(40);
@@ -104,8 +122,27 @@ describe("cutPage", () => {
 
   test("only the first sentence of a list item loses the list's sign", () => {
     const date = "3. mai 2020 is the first day of the new rules, and the second is a Monday.";
-    expect(shown(`${A} ${date} ${B}`)).toEqual([A, date, B]);
-    expect(shown(`1. ${A} ${date} ${B}`)).toEqual([A, date, B]);
+    const first = "The reading room is open from nine in the morning, for everyone with a ticket.";
+    expect(shown(`${first} ${date} ${B}`)).toEqual([first, date, B]);
+    expect(shown(`1. ${first} ${date} ${B}`)).toEqual([first, date, B]);
+  });
+
+  test("a line that begins with a date keeps its day", () => {
+    const rest = "2020 the new rules came into force.";
+    const months = "januar februar mars april mai juni juli august september oktober november desember january february march may june july october december jan feb mar apr jun jul aug sep sept okt oct nov des dec MAI Mai";
+    const dates = months.split(" ").map((month) => `3. ${month} ${rest}`);
+    expect(dates.flatMap(shown)).toEqual(dates);
+    expect(shown(`3. jan. ${rest}`)).toEqual([`3. jan. ${rest}`]);
+    expect(shown(`17. mai ${rest}\n3.  juni ${rest}\n\n- A list\n  1. mai ${rest}`)).toEqual([`17. mai ${rest}`, `3. juni ${rest}`, "A list", `1. mai ${rest}`]);
+    expect(shown(`<Callout title="x">3. mai ${rest}</Callout>`)).toEqual([`3. mai ${rest}`]);
+    expect(shown(`3. mai 2020 ${A} ${B}`)).toEqual([`3. mai 2020 ${A}`, B]);
+  });
+
+  test("the number of any other list item is no text", () => {
+    for (const item of ["Lend the book.", "Margins are wide.", "Marsvin er ute på lån.", "Desks are free.", "5 books in mai.", "Junior readers.", "May be lent twice.", "may be lent twice."]) {
+      expect(shown(`3. ${item}`)).toEqual([item]);
+    }
+    expect(shown("- mai 2020 was warm.")).toEqual(["mai 2020 was warm."]);
   });
 
   test("bold text longer than a piece may be is cut at a full stop, and the card has no sign that the page does not show", () => {
@@ -221,6 +258,7 @@ describe("cutPage", () => {
     ["a tag that never ends", `<a${fill(" ")}x`],
     ["a cell of opening brackets", `| ${fill("[")} |`],
     ["lines that begin with a comment's sign", fill("%% a\n")],
+    ["a date after a long run of digits in a tag", `<Callout title="${fill("1")}">3. mai 2020</Callout>`],
     ["lines with a comment that never closes", fill("a <!-- b\n")],
   ])("a page of 100,000 characters is cut at once: %s", (_, body) => quick(() => cutPage(body)), 120_000);
 

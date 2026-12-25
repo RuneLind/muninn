@@ -66,9 +66,13 @@ const SENTENCE_MIN = 40;
 const LINE_WHOLE = 160;
 /** Read forwards: looked back for, a long run of closing signs is read again from each of them. */
 const SENTENCE_END = /([.!?:]["»)*]*)(\s+)(?=[A-ZÆØÅ«*[0-9])/g;
-/** Not the end of a sentence: «nr. 5», «art. 12», «**§ 2.** Ledd», «3. mai», «3. jan. 2020». */
+/** Not the end of a sentence, whatever comes next: «nr. A1», «dr. Berg», «**§ 2.** Ledd», «3. mai». */
 const ABBREVIATION =
-  /(?:\b(?:nr|art|jf|bl\.a|f\.eks|pkt|kap|ca|evt|osv|mv|dvs|d\.v\.s|fvl|ftrl)|§|\d|\d\.\s(?:jan|feb|mar|apr|jun|jul|aug|sept?|okt|oct|nov|des|dec))\.[*_~]*$/i;
+  /(?:(?<![\p{L}\p{M}\p{N}])(?:nr|jf|bl\.a|f\.eks|kap|ca|evt|osv|mv|dvs|d\.v\.s|fvl|ftrl|dr|vs|mr|mrs|prof|st)|§|\d)\.[*_~]*$/iu;
+/** Nor before a number: «kl. 20.00», «No. **5**», «jan. 2020». A word this short may
+ *  also be a real end («for alle. 3 dager»): then the piece is a sentence longer. */
+const SHORT_WORD = /(?<![\p{L}\p{M}\p{N}])\p{L}{1,4}\.[*_~]*$/u;
+const NUMBER = /^[«*[_]*\d/;
 
 /** Stands in a line where a sentence ends, while the whole line is made plain. */
 const CUT = "\u0002";
@@ -103,9 +107,11 @@ function cutsOf(line: string, from: number, to: number): number[] {
   for (const { 1: end, 2: space, index: at } of line.matchAll(SENTENCE_END)) {
     const index = at + end!.length;
     if (index <= from || index >= to || index - start <= SENTENCE_MIN) continue;
-    if (holds[index] === HELD || ABBREVIATION.test(line.slice(Math.max(start, index - 40), index))) continue;
+    const before = line.slice(Math.max(start, index - 40), index);
+    const next = index + space!.length;
+    if (holds[index] === HELD || ABBREVIATION.test(before) || (SHORT_WORD.test(before) && NUMBER.test(line.slice(next, next + 10)))) continue;
     cuts.push(index);
-    start = index + space!.length;
+    start = next;
   }
   return cuts;
 }
@@ -161,14 +167,25 @@ function tagLines(text: string): Set<number> {
   return out;
 }
 
+/** An item that begins with a month: its number is a day, «3. mai 2020». Not «2. May be lent». */
+const MONTH =
+  /^(?:jan(?:uary?)?|feb(?:ruary?)?|mar(?:s|ch)?|apr(?:il)?|mai|may(?!\s+\p{L})|june?|juni|july?|juli|aug(?:ust)?|sept?(?:ember)?|o[kc]t(?:ober)?|nov(?:ember)?|de[sc](?:ember)?)(?![\p{L}\p{M}\p{N}])/iu;
+
 /** For each line with text: that text as the reader gets it, without the sign of
  *  its list or quote, and without the component that stands around it. */
-function textOfLines(blocks: readonly Block[]): Map<number, string> {
+function textOfLines(blocks: readonly Block[], source: readonly string[]): Map<number, string> {
   const out = new Map<number, string>();
   const add = (texts: readonly string[], lines: readonly number[] | undefined) => texts.forEach((t, k) => lines?.[k] !== undefined && out.set(lines[k], t.trim()));
   const addList = (list: ListBlock, boxes: boolean) =>
     list.items.forEach((item, k) => {
       add((boxes ? parseChecklistItem(item).text : item).split("\n"), listItemLines(list)?.[k]);
+      const line = listItemLines(list)?.[k]?.[0];
+      if (line !== undefined && MONTH.test(item)) {
+        const text = out.get(line)!;
+        const raw = source[line]!;
+        const day = /\d{1,9}\.\s+$/.exec(raw.slice(0, raw.lastIndexOf(text)));
+        out.set(line, (day?.[0] ?? "") + text);
+      }
       for (const child of list.nested?.[k] ?? []) {
         if (child.type === "paragraph") add(child.text.split("\n"), paragraphLines(child));
         else if (child.type !== "code_block") addList(child, boxes);
@@ -193,7 +210,7 @@ export function cutPage(body: string): CutPage {
   const text = body.replace(/[\u0000-\u0002]/g, "");
   const code = readerFencedLines(text);
   const tags = tagLines(text);
-  const texts = textOfLines(parseBlocks(text));
+  const texts = textOfLines(parseBlocks(text), text.split("\n"));
   const pieces: Piece[] = [];
   const runs: Run[] = [];
   let heading = "";

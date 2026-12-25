@@ -34,6 +34,11 @@ describe("wordsAndText", () => {
     expect(grown.around.after).toBe(plain.after);
   });
 
+  test("the day of a date that begins a line is said, and the card shows it", () => {
+    const p = cutPage("## Loans\n\n3. mai 2020 the new rules came into force.");
+    expect(wordsAndText(p, p.pieces[0]!, ["3. mai 2020"])).toMatchObject({ missing: [], around: { sentence: "3. mai 2020 the new rules came into force." } });
+  });
+
   test("the nearest place of a word decides the cut", () => {
     const p = page("", `Then ginger ${filler(250)}ginger.`);
     expect(wordsAndText(p, middle(p), ["ginger"]).around.after.length).toBeLessThanOrEqual(110);
