@@ -110,6 +110,14 @@ export function threadManagerScript(): string {
     threadModal.classList.remove('visible');
   }
 
+  // No thread was chosen: the focus goes back to what opened the window, unless something else has it.
+  function leaveThreadModal() {
+    if (!threadModal.classList.contains('visible')) return;
+    var held = document.activeElement === document.body || threadModal.contains(document.activeElement);
+    closeThreadModal();
+    if (held) document.getElementById('newThreadBtn').focus();
+  }
+
   threadModalConnector.addEventListener('change', function() {
     var id = threadModalConnector.value;
     if (!id) { threadConnectorHint.textContent = ''; return; }
@@ -144,9 +152,9 @@ export function threadManagerScript(): string {
         alert(isInputRefusal(data) ? data.error : 'Failed to create thread: ' + data.error);
         return;
       }
-      closeThreadModal();
       // Created for another bot or user than the page now shows: listed there.
-      if (!data.thread || selectedUserId !== userId || selectedBot !== botName) return;
+      if (!data.thread || selectedUserId !== userId || selectedBot !== botName) return leaveThreadModal();
+      closeThreadModal();
       threads = [data.thread].concat(threads.filter(function(t) { return t.id !== data.thread.id; }));
       renderThreadList();
       // Made is chosen: the list it was made from closes, as when a thread in it is picked.
@@ -156,10 +164,10 @@ export function threadManagerScript(): string {
   }
 
   document.getElementById('newThreadBtn').onclick = openThreadModal;
-  document.getElementById('threadModalClose').onclick = closeThreadModal;
-  document.getElementById('threadModalCancel').onclick = closeThreadModal;
+  document.getElementById('threadModalClose').onclick = leaveThreadModal;
+  document.getElementById('threadModalCancel').onclick = leaveThreadModal;
   document.getElementById('threadModalSave').onclick = submitThreadModal;
-  threadModal.onclick = function(e) { if (e.target === threadModal) closeThreadModal(); };
+  threadModal.onclick = function(e) { if (e.target === threadModal) leaveThreadModal(); };
   threadModalName.addEventListener('keydown', function(e) { if (e.key === 'Enter') submitThreadModal(); });
 
   // ── Peer thread label helper ────────────────────────────────────────────

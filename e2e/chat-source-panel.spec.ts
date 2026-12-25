@@ -2279,11 +2279,11 @@ test("the line of an answer with misfits: its button keeps the focus and opens a
   const line = bubble(page, a.id).locator(".msg-source-note");
   const misfit = line.locator(".src-misfit");
   await expect(line).toHaveText(`1 claim does not match the page ${DONE}`);
-  /** The answer's check with these claims in red, and the place of the red one behind each. */
+  /** The answer's check with these claims in red. One without a place gets that of the red one, so two of them have two cards. */
   const reds = (...at: number[]): Check => {
     const own = live.own(a);
     const red = own.claims![4]!.place!;
-    return { ...own, marks: own.marks!.map((m, i) => (at.includes(i) ? { mark: "red" } : m.mark === "red" ? { mark: "none" } : m)), claims: own.claims!.map((c, i) => (at.includes(i) ? { ...c, place: red } : c)) };
+    return { ...own, marks: own.marks!.map((m, i) => (at.includes(i) ? { mark: "red" } : m.mark === "red" ? { mark: "none" } : m)), claims: own.claims!.map((c, i) => (at.includes(i) ? { ...c, place: c.place ?? red } : c)) };
   };
   await misfit.focus();
   live.check(a.id, reds(5));
@@ -2298,12 +2298,46 @@ test("the line of an answer with misfits: its button keeps the focus and opens a
   await expect(misfit).toBeFocused();
   await misfit.press("Enter");
   await expect(lit(page)).toContainText("The answer says After one week you pay 10 % more.");
+  await expect(lit(page)).not.toContainText("You can pay with a card.");
   // None left: the button goes, and its focus to the answer.
   await misfit.focus();
   live.check(a.id, reds());
   await expect(line).toHaveText(DONE);
   await expect(misfit).toHaveCount(0);
   expect(await focusOf(page)).toBe(`answer ${a.id}`);
+});
+
+test("the line of an answer with a misfit is written only when it says something else", async ({ page }) => {
+  const live = await openLive(page);
+  const [a, other] = [answers[0]!, answers[1]!];
+  const line = bubble(page, a.id).locator(".msg-source-note > :first-child");
+  const misfit = line.locator(".src-misfit");
+  await expect(misfit).toHaveText("1 claim does not match the page");
+  await line.evaluate((n) => {
+    const w = window as unknown as { writes: number; button: Element | null };
+    w.writes = 0;
+    w.button = n.querySelector(".src-misfit");
+    new MutationObserver((all) => { w.writes += all.length; }).observe(n, { childList: true, characterData: true, subtree: true });
+  });
+  /** How often the line was written, and whether its button is the one it had. */
+  const written = () => line.evaluate((n) => {
+    const w = window as unknown as { writes: number; button: Element | null };
+    return [w.writes, n.querySelector(".src-misfit") === w.button];
+  });
+  live.check(a.id, live.own(a));
+  // Said after it, so the one before was drawn.
+  live.check(other.id, FAILED);
+  await expect(bubble(page, other.id).locator('.msg-source-note[data-state="failed"]')).toHaveCount(1);
+  expect(await written()).toEqual([0, true]);
+  await live.readAgain();
+  expect(await written()).toEqual([0, true]);
+  const two = live.own(a);
+  two.marks![3] = { mark: "red" };
+  live.check(a.id, two);
+  await expect(misfit).toHaveText("2 claims do not match the page");
+  const [writes, kept] = await written();
+  expect(writes).toBeGreaterThan(0);
+  expect(kept).toBe(true);
 });
 
 test("the line has room for the highest text it can get, at every width", async ({ page }) => {
@@ -2597,6 +2631,92 @@ test("a thread made from the drawer closes it, as one that is picked does", asyn
     expect((await drawersNow(page)).open).toEqual(["threadsBtn"]);
     await page.keyboard.press("Escape");
     expect([await drawersNow(page), await focusNow(page)]).toEqual([FREE, "threadsBtn"]);
+  } finally {
+    await sql!`DELETE FROM threads WHERE user_id = ${USER} AND name LIKE 'made %'`;
+  }
+});
+
+for (const [width, by] of [[700, "key"], [700, "mouse"], [1440, "key"], [1440, "mouse"]] as const) {
+  test(`the window for a new thread given up, at ${width} px by ${by}: the focus goes back to the button that opened it`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await openAnswered(page);
+    const opener = page.locator("#newThreadBtn");
+    const backdrop = page.locator("#threadModalBackdrop");
+    if (width === 700) await (by === "key" ? byKey(page, "threadsBtn") : page.locator("#threadsBtn").click());
+    const before = await drawersNow(page);
+    for (const [way, shut] of [
+      ["a press beside it", () => backdrop.click({ position: { x: 5, y: 5 } })],
+      ["Cancel", () => (by === "key" ? page.locator("#threadModalCancel").press("Enter") : page.locator("#threadModalCancel").click())],
+      ["the cross", () => (by === "key" ? page.locator("#threadModalClose").press("Enter") : page.locator("#threadModalClose").click())],
+    ] as const) {
+      await (by === "key" ? opener.press("Enter") : opener.click());
+      await expect(page.locator("#threadModalName")).toBeFocused();
+      await shut();
+      await expect(backdrop).toBeHidden();
+      // The browser takes the focus from a hidden control with its next frame.
+      await page.waitForTimeout(50);
+      expect([way, await focusNow(page), await drawersNow(page)]).toEqual([way, "newThreadBtn", before]);
+    }
+    // The keyboard goes on from there. Its next stop is before it: the names of the threads take no focus.
+    await page.keyboard.press("Shift+Tab");
+    expect(await holdsFocus(page, COLUMN.threadsBtn)).toBe(true);
+  });
+}
+
+test("the window for a new thread takes the focus from nothing that has it since", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await openAnswered(page);
+  const opener = page.locator("#newThreadBtn");
+  const backdrop = page.locator("#threadModalBackdrop");
+  const cross = page.locator("#threadModalClose");
+  const box = page.locator("#chatInput");
+  // The answer to «Create», when the test lets it come.
+  let held: Route | undefined;
+  await page.route(/\/chat\/threads$/, (r) => { held = r; });
+  const create = async (name: string) => {
+    held = undefined;
+    await opener.click();
+    await page.locator("#threadModalName").fill(name);
+    await page.locator("#threadModalSave").click();
+    await expect.poll(() => !!held).toBe(true);
+  };
+  const comes = async () => {
+    const answer = page.waitForResponse(/\/chat\/threads$/);
+    await held!.continue();
+    await (await answer).finished();
+    // It is drawn as soon as it is parsed.
+    await page.waitForTimeout(100);
+  };
+  try {
+    await opener.click();
+    await box.focus();
+    await cross.dispatchEvent("click");
+    await expect(backdrop).toBeHidden();
+    expect(await focusNow(page)).toBe("chatInput");
+
+    // Given up, and the reader writes when the thread is there after all.
+    await create("made late");
+    await cross.click();
+    await box.click();
+    await comes();
+    await expect(page.locator(".chat-title")).toContainText("made late");
+    expect(await focusNow(page)).toBe("chatInput");
+
+    // Another user is chosen meanwhile, so the thread is not: the window goes, and gives back only what it had.
+    const user = (id: string) => page.locator("#userSelector").evaluate((n: HTMLSelectElement, to) => { n.append(new Option(to, to)); n.value = to; n.dispatchEvent(new Event("change")); }, id);
+    await create("made for one user");
+    await user("e2e-panel-other");
+    await comes();
+    await expect(backdrop).toBeHidden();
+    expect(await focusNow(page)).toBe("newThreadBtn");
+    await user(USER);
+    await expect(page.locator(".thread-item").first()).toBeVisible();
+    await create("made for another user");
+    await cross.click();
+    await user("e2e-panel-other");
+    await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+    await comes();
+    expect(await focusNow(page)).toBe("nothing");
   } finally {
     await sql!`DELETE FROM threads WHERE user_id = ${USER} AND name LIKE 'made %'`;
   }

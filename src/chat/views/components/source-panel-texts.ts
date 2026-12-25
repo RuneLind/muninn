@@ -1,6 +1,6 @@
 /**
- * What the source panel and the line under an answer say, in both languages. The page's script gets the
- * language, not the texts, so a text can take a number or a name.
+ * What the source panel and the line under an answer say, in both languages. The panel's script has them
+ * all and is told the language, so a text can take a number or a name. The page's script gets only `check`.
  */
 import type { MuninnProfile } from "../../../config.ts";
 
