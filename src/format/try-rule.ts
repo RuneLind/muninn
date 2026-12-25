@@ -10,36 +10,38 @@
  * by one in its last digit if that is more and the example uses the number: the
  * answer must move, at the decimals its row is shown with
  * ({@link TryRuleRow.decimals}), also where the example itself writes fewer. Only
- * a percentage written plain (`0.41`) has to be wrong as it is written.
+ * where a number with % takes part, and the answer is written plain (`0.41`),
+ * has the answer to be wrong as it is written.
  */
 
 import { isBlankOrCommentBlock } from "./decision-views.ts";
+import { compare, decimal, decimalsOf, floorOf, isSame, isZero, minus, most, plus, powerOf, roundTo, sizeOf, tenTo, times, ZERO, type Exact } from "./exact.ts";
 import type { Block, TableBlock } from "./markdown-ast.ts";
 import type { QuestionLanguage } from "./question-labels.ts";
 import { printedLength } from "./system-map-view.ts";
-import { decimalSign, isMoney, scanNumber, settleNumber, thousandsSign, type DecimalSign, type SignFault, type Unit, type WrittenNumber } from "./try-rule-number.ts";
+import { decimalSign, decimalsWritten, isMoney, scanNumber, settleNumber, thousandsSign, type DecimalSign, type SignFault, type Unit, type WrittenNumber } from "./try-rule-number.ts";
 import { formatNumber, type NumberFormat } from "./try-rule-paint.ts";
-import { alike, isXForTimes, numbersIn, parseSum, sumWorth, SumFault, takenIn, type Part, type Rows, type Sum, type Words } from "./try-rule-sum.ts";
-import { UNSEEN } from "./unseen.ts";
+import { alike, isXForTimes, numbersIn, parseSum, sumOf, SumFault, rowsIn, takenIn, type Part, type Rows, type Sum, type Value, type Words } from "./try-rule-sum.ts";
+import { asSeen } from "./unseen.ts";
 
 export const TRY_RULE_MAX = { rows: 30, numbers: 100, examples: 12, stops: 401, letters: 200 };
 /** Past this a value is not drawn. */
-const VALUE_MAX = 1e12;
+const VALUE_MAX = tenTo(12);
 /** With whole numbers in the tables the slider goes by whole numbers, if that gives this many stops. */
-const WHOLE_MIN = 20;
-const NUDGE = 0.02;
-/** At most so many digits of a value are shown, and compared with an example. */
-const DIGITS = 12;
+const WHOLE_MIN = 20n;
+const NUDGE = decimal(2n, 2);
+/** An example is asked for no more decimals than this. */
+const DECIMALS_MAX = 12;
 
 /** What a row's value is measured in: one of `units`, until something settles it.
  *  `open`: with no unit it can be a percentage or not, such as a share; `percent` is
  *  then the guess until an example writes it. `share`: it is a percentage, and its
- *  examples write no %. `zero`: a 0, which takes no side: {@link ZERO} itself is
+ *  examples write no %. `zero`: a 0, which takes no side: {@link NOTHING} itself is
  *  written in a sum, and a copy of it is a row, which an example can have its own number for. */
 type Kind = { units: readonly string[]; percent: boolean; open?: boolean; share?: boolean; zero?: boolean };
 const PLAIN: Kind = { units: [], percent: false };
 const OPEN: Kind = { ...PLAIN, open: true };
-const ZERO: Kind = { ...PLAIN, zero: true };
+const NOTHING: Kind = { ...PLAIN, zero: true };
 
 export interface TryRuleRow {
   name: string;
@@ -57,9 +59,9 @@ export interface TryRuleRow {
 export interface TryRuleExample {
   name: string;
   /** Its value for the range. */
-  at: number;
+  at: Exact;
   /** Its own value for a number in the rule, by row, as written and as a value. */
-  own: { row: number; text: string; value: number }[];
+  own: { row: number; text: string; value: Exact }[];
   /** Its numbers, by their place in {@link TryRule.sets}. */
   set: number;
 }
@@ -69,12 +71,14 @@ export interface TryRule {
   /** The rows of the range and of the answer. */
   input: number;
   answer: number;
-  range: [from: number, to: number];
+  range: [from: Exact, to: Exact];
   examples: TryRuleExample[];
   /** The numbers that take the place of the rule's: none, then each other set an example has. */
   sets: TryRuleExample["own"][];
   /** The slider's stops. */
-  stops: number[];
+  stops: Exact[];
+  /** Every row's value at each stop, with the numbers of one set. */
+  along: (set: number) => readonly Spot[];
   /** How the values of `row` are written. */
   format: (row: number) => NumberFormat;
   /** Where the two tables stand among the block's children. */
@@ -89,35 +93,32 @@ export interface TryRuleFault extends Words {
   row?: number;
 }
 
+/** Every row's value at one place on the slider, and what each row divides by there. */
+export interface Spot {
+  values: Value[];
+  divisors: Value[][];
+}
+
 /** Every row's value, with `at` for the range and `own` numbers in place of the
- *  rule's. `divisors` gets, per row, what the row divides by. `values` can hold
- *  the first rows' values, which are then not worked out again. */
-export function rowValues(rule: Pick<TryRule, "rows" | "input">, at: number, own: TryRuleExample["own"], divisors?: number[][], first?: Rows): Rows {
-  const [values, off] = [[...(first?.values ?? [])], [...(first?.off ?? [])]];
-  const known = values.length;
-  rule.rows.forEach((r, i) => {
-    if (i < known) return;
-    const by: number[] | undefined = divisors ? [] : undefined;
-    const [value, noise] = r.sum ? sumWorth(r.sum, { values, off }, by) : [i === rule.input ? at : (own.find((o) => o.row === i)?.value ?? r.number!.value)];
-    values.push(value);
-    off.push(noise);
-    if (by) divisors!.push(by);
-  });
-  return { values, off };
+ *  rule's. `first`: the first rows' values, which are not worked out again. */
+export function rowValues(rule: Pick<TryRule, "rows" | "input">, at: Exact, own: TryRuleExample["own"], first: Rows = []): Spot {
+  const spot: Spot = { values: [...first], divisors: first.map(() => []) };
+  const { values, divisors } = spot;
+  for (let i = first.length; i < rule.rows.length; i++) {
+    const { sum, number } = rule.rows[i]!;
+    const by: Value[] = [];
+    values.push(sum ? sumOf(sum, values, by) : i === rule.input ? at : (own.find((o) => o.row === i)?.value ?? number!.value));
+    divisors.push(by);
+  }
+  return spot;
 }
 
 const shorter = (s: string) => (s.length > 60 ? `${s.slice(0, 60).trimEnd()}…` : s);
 
-/** `value` as a whole number of its last decimal, half away from 0. The point is moved in the text: multiplied, 1.005 would be a little less than its half. */
-export function wholeOf(value: number, decimals: number): number {
-  const [digits, power = "0"] = String(Math.abs(value)).split("e");
-  return Math.sign(value) * Math.round(Number(`${digits}e${Number(power) + decimals}`));
-}
-
 /** A value of `row` written as the picture does, or with more `decimals`. */
-export function showValue(rule: Pick<TryRule, "format" | "rows">, value: number, row: number, decimals = rule.rows[row]!.decimals): string {
+export function showValue(rule: Pick<TryRule, "format" | "rows">, value: Exact, row: number, decimals = rule.rows[row]!.decimals): string {
   const f = rule.format(row);
-  return formatNumber(wholeOf(value, decimals), { ...f, d: f.d + decimals - rule.rows[row]!.decimals });
+  return formatNumber(roundTo(value, decimals), { ...f, d: f.d + decimals - rule.rows[row]!.decimals });
 }
 
 /**
@@ -126,7 +127,7 @@ export function showValue(rule: Pick<TryRule, "format" | "rows">, value: number,
  * of the cell in bold. `language` picks the decimal sign when the tables write none.
  */
 export function readTryRule(children: readonly Block[], text: (raw: string) => string, isBold: (raw: string) => boolean, language: QuestionLanguage): TryRule | { faults: TryRuleFault[] } {
-  const print = (raw: string) => text(raw).replace(UNSEEN, "").replace(/\s+/g, " ").normalize("NFC").trim();
+  const print = (raw: string) => asSeen(raw, text);
   const placed = tablesOf(children, print);
   if ("faults" in placed) return placed;
   const [ruleTable, exampleTable] = placed.tables;
@@ -227,7 +228,9 @@ export function readTryRule(children: readonly Block[], text: (raw: string) => s
     places.get(number)!.tell(places.get(number)!.row, en, no);
     return { faults };
   }
-  for (const n of written) settleNumber(n, signs.sign);
+  const { sign } = signs;
+  const dec = sign ?? (language === "no" ? "," : ".");
+  for (const n of written) settleNumber(n, sign);
 
   // Units: a number's own, a sum's worked out from its parts.
   const kinds = kindsOf(rows, slider, inRule);
@@ -237,7 +240,13 @@ export function readTryRule(children: readonly Block[], text: (raw: string) => s
       if (!n) return;
       const c = columns[i]!;
       const unit = n.unit?.text ?? "";
-      if (kinds.accepts(c, unit)) return kinds.write(c, unit);
+      if (kinds.accepts(c, unit, isZero(n.value))) return kinds.write(c, unit);
+      if (rows[c]!.number && kinds.of(c).units.length === 0 && (unit === "" || unit === "%")) {
+        const [has, har] = [`has «${cells[row]![i]}» for «${names[c]}»`, `har «${cells[row]![i]}» for «${names[c]}»`];
+        if (unit === "") return inExample(row, `${has}: write it with %, as the rule does`, `${har}: skriv det med %, slik regelen gjør`);
+        const as = writtenAs({ ...n, unit: null }, n.value, dec);
+        return inExample(row, `${has}: write it without %, as the rule does: ${as}`, `${har}: skriv det uten %, slik regelen gjør: ${as}`);
+      }
       const name = kinds.of(c).units[0] ?? (rows[c]!.number && kinds.of(c).percent ? "%" : "");
       inExample(row, `has «${cells[row]![i]}» for «${names[c]}», ${name ? `and the rule gives it in ${name}` : "and the rule gives it with no unit"}`, `har «${cells[row]![i]}» for «${names[c]}», ${name ? `og regelen gir det i ${name}` : "og regelen gir det uten enhet"}`);
     });
@@ -247,7 +256,7 @@ export function readTryRule(children: readonly Block[], text: (raw: string) => s
 
   const from = slider.from.value;
   const to = slider.to.value;
-  if (!(from < to)) {
+  if (compare(from, to) >= 0) {
     inRule(slider.row, `goes from ${slider.from.text} to ${slider.to.text}: the first number has to be the smaller`, `går fra ${slider.from.text} til ${slider.to.text}: det første tallet må være det minste`);
     return { faults };
   }
@@ -255,23 +264,21 @@ export function readTryRule(children: readonly Block[], text: (raw: string) => s
   const examples = exampleNumbers.map((r, row): TryRuleExample => {
     const own = r.flatMap((n, i) => (n && rows[columns[i]!]!.number ? [{ row: columns[i]!, text: cells[row]![i]!, value: n.value }] : []));
     const at = r[columns.indexOf(slider.row, 1)]!.value;
-    if (at < from || at > to) inExample(row, `has ${cells[row]![columns.indexOf(slider.row, 1)]} for «${names[slider.row]}», outside the range ${rules[slider.row]}`, `har ${cells[row]![columns.indexOf(slider.row, 1)]} for «${names[slider.row]}», utenfor området ${rules[slider.row]}`);
-    const changed = own.filter((o) => o.value !== rows[o.row]!.number!.value).sort((a, b) => a.row - b.row);
-    const key = (set: TryRuleExample["own"]) => set.map((o) => `${o.row}=${o.value}`).join();
-    const known = sets.findIndex((s) => key(s) === key(changed));
+    if (compare(at, from) < 0 || compare(at, to) > 0) inExample(row, `has ${cells[row]![columns.indexOf(slider.row, 1)]} for «${names[slider.row]}», outside the range ${rules[slider.row]}`, `har ${cells[row]![columns.indexOf(slider.row, 1)]} for «${names[slider.row]}», utenfor området ${rules[slider.row]}`);
+    const changed = own.filter((o) => !isSame(o.value, rows[o.row]!.number!.value)).sort((a, b) => a.row - b.row);
+    const known = sets.findIndex((s) => s.length === changed.length && s.every((o, k) => o.row === changed[k]!.row && isSame(o.value, changed[k]!.value)));
     return { name: cells[row]![0]!, at, own, set: known >= 0 ? known : sets.push(changed) - 1 };
   });
   if (faults.length) return { faults };
 
-  const sign: DecimalSign | null = signs.sign;
   const looks = new Map<string, Unit>();
   for (const n of written) if (n.unit && !looks.has(n.unit.text)) looks.set(n.unit.text, n.unit);
-  const decimalsOf = (n: WrittenNumber) => (sign !== null && n.seps.at(-1) === sign ? exactDecimals(n.digits.slice(0, -1).join(""), n.digits.at(-1)!) : 0);
   /** The decimals of a number's value: a % is two of them. */
-  const placesOf = (n: WrittenNumber) => decimalsOf(n) + (n.unit?.text === "%" ? 2 : 0);
+  const placesOf = (n: WrittenNumber) => saidDecimals(n, sign) + (n.unit?.text === "%" ? 2 : 0);
   const inputNumbers = [slider.from, slider.to, ...exampleNumbers.map((r) => r[columns.indexOf(slider.row, 1)]!)];
   const percent = rows[slider.row]!.unit === "%";
-  const dec = sign ?? (language === "no" ? "," : ".");
+  const stops = sliderStops(from, to, examples.map((e) => e.at), Math.max(percent ? 2 : 0, ...inputNumbers.map(placesOf)));
+  const worked = new Map<number, readonly Spot[]>();
   const rule: TryRule = {
     rows,
     input: slider.row,
@@ -279,7 +286,12 @@ export function readTryRule(children: readonly Block[], text: (raw: string) => s
     range: [from, to],
     examples,
     sets,
-    stops: sliderStops([from, to], examples.map((e) => e.at), percent ? 100 : 1, Math.max(0, ...inputNumbers.map((n) => placesOf(n) - (percent ? 2 : 0)))),
+    stops,
+    along: (set) => {
+      const known = worked.get(set) ?? stops.map((x) => rowValues(rule, x, sets[set]!));
+      worked.set(set, known);
+      return known;
+    },
     format: (row) => {
       const { unit, decimals } = rows[row]!;
       const look = looks.get(unit);
@@ -297,79 +309,129 @@ export function readTryRule(children: readonly Block[], text: (raw: string) => s
   };
 
   // How exact each row is, once and for all: what follows, and the picture, ask only `decimals`.
-  const small = smallRows(rule, (row) => (rows[row]!.unit === "%" || shares.has(row) ? 0.01 : 1));
+  /** The least a row is shown with: two decimals, and four where no value reaches 1, or 1 %. */
+  const leastDecimals = (row: number, percent: boolean) => (percent ? 2 : 0) + (isSmall(rule, row, percent ? tenTo(-2) : tenTo(0)) ? 4 : 2);
   rows.forEach((r, i) => {
     if (i === slider.row) {
-      const needed = Math.max(...rule.stops.map(decimalsIn));
-      r.decimals = Math.max(needed, r.unit === "%" || isMoney(r.unit) ? 2 : 0);
+      r.decimals = Math.max(...stops.map(decimalsOf), r.unit === "%" || isMoney(r.unit) ? 2 : 0);
       return;
     }
     // A share has the same whether its examples write 5 % or 0.05.
-    const percent = r.unit === "%" || shares.has(i);
-    const least = (percent ? 2 : 0) + (small.has(i) ? 4 : 2);
-    const asked = exampleNumbers.flatMap((e) => e.flatMap((n, k) => (n && columns[k] === i ? [Math.min(placesOf(n), DIGITS - Math.floor(Math.abs(n.value)).toFixed(0).length)] : [])));
-    r.decimals = Math.max(least, ...asked);
+    r.decimals = Math.max(leastDecimals(i, r.unit === "%" || shares.has(i)), ...exampleNumbers.flatMap((e) => e.flatMap((n, k) => (n && columns[k] === i ? [placesOf(n)] : []))));
   });
-  const same = (a: number, b: number, decimals: number) => wholeOf(a, decimals) === wholeOf(b, decimals);
+  const same = (a: Exact, b: Exact, decimals: number) => roundTo(a, decimals) === roundTo(b, decimals);
+  /** The rows that a number written with % takes part in. */
+  const percents = new Set<number>();
+  rows.forEach((r, i) => {
+    const numbers = i === slider.row ? [slider.from] : r.number ? [r.number] : numbersIn(r.sum!);
+    if (numbers.some((n) => n.unit?.text === "%") || (r.sum && rowsIn(r.sum).some((above) => percents.has(above)))) percents.add(i);
+  });
 
   // The rule against its examples. One that writes decimals is rounded to them, but no amount of money to less than a cent.
   const wants = exampleNumbers.map((r) =>
-    r.flatMap((n, i) => {
-      const row = rows[columns[i]!];
-      if (!n || !row?.sum) return [];
-      const decimals = decimalsOf(n) === 0 ? row.decimals : Math.min(row.decimals, Math.max(placesOf(n), isMoney(row.unit) ? 2 : 0));
+    r.flatMap((n, i): Want[] => {
+      const row = columns[i]!;
+      const { sum, decimals: shown = 0, unit = "" } = rows[row] ?? {};
+      if (!n || !sum) return [];
+      const decimals = saidDecimals(n, sign) === 0 ? shown : Math.max(placesOf(n), isMoney(unit) ? 2 : 0);
       // `0.41` for 40.8 % still reads as right when the rate is a fifth off: such an example notices only what makes it wrong as written.
-      const plain = n.unit === null && (row.unit === "%" || shares.has(columns[i]!));
-      return [{ row: columns[i]!, column: i, value: n.value, decimals, notices: plain ? decimals : row.decimals }];
+      const plain = n.unit === null && percents.has(row);
+      return [{ row, column: i, number: n, decimals, plain, notices: plain ? decimals : shown }];
     }),
   );
+  const spots = examples.map((e) => rule.along(e.set)[stops.findIndex((x) => isSame(x, e.at))]!);
   // A row that cannot be worked out is told for the whole slider (`workOutRule`).
-  const bare = examples.map((e) => undrawable(rule, e.at, e.own) !== null);
-  const worked = examples.map((e) => rowValues(rule, e.at, e.own));
-  const values = worked.map((w) => w.values);
+  const bare = spots.map((p) => undrawable(p) !== null);
   examples.forEach((_, row) => {
-    const miss = bare[row] ? undefined : wants[row]!.find((w) => !same(values[row]![w.row]!, w.value, w.decimals));
+    const { values } = spots[row]!;
+    const miss = bare[row] ? undefined : wants[row]!.find((w) => !same(values[w.row]!, w.number.value, w.decimals));
     if (!miss) return;
     // More decimals than the picture has, where it rounds to what the example says.
-    const got = values[row]![miss.row]!;
+    const got = values[miss.row]!;
     let { decimals } = rows[miss.row]!;
-    while (decimals < DIGITS && same(wholeOf(got, decimals) / 10 ** decimals, miss.value, miss.decimals)) decimals++;
+    while (same(decimal(roundTo(got, decimals), decimals), miss.number.value, miss.decimals)) decimals++;
     const [said, gives] = [cells[row]![miss.column]!, showValue(rule, got, miss.row, decimals)];
     inExample(row, `says «${names[miss.row]}» is ${said}, and the rule gives ${gives}`, `sier at «${names[miss.row]}» er ${said}, og regelen gir ${gives}`);
   });
   if (faults.length || bare.includes(true)) return faults.length ? { faults } : rule;
 
   // Move each number a little: an example that writes its own value proves nothing about the rule's.
-  const uses = examples.map((e, i) => usedAt(rows, worked[i]!, e.own, wants[i]!.map((w) => w.row)));
-  const biggest = Math.max(1, ...wants.flat().map((w) => Math.abs(w.value)));
+  const uses = examples.map((e, i) => usedAt(rows, spots[i]!.values, e.own, wants[i]!.map((w) => w.row)));
+  const biggest = most(tenTo(0), ...wants.flat().map((w) => sizeOf(w.number.value)));
   for (const { n, row } of inRows) {
     const { value } = n;
-    /** Whether an example's answer changes with `v` in the number's place. */
-    const shows = (v: number, among: (example: number) => boolean = () => true) => {
-      n.value = tidy(v);
-      const shown = examples.some((e, i) => {
-        if (!among(i)) return false;
-        const { sum } = rows[row]!;
-        const by: number[][] = [[]];
-        const [here, off] = sum ? sumWorth(sum, worked[i]!, by[0]) : [e.own.find((o) => o.row === row)?.value ?? n.value];
-        const { values: before, off: noise } = worked[i]!;
-        const got = here === before[row] ? before : rowValues(rule, e.at, e.own, by, { values: [...before.slice(0, row), here], off: [...noise.slice(0, row), off] }).values;
-        // A division by zero is another answer, also where another part of the rule decides.
-        return by.some((d) => d.includes(0)) || wants[i]!.some((w) => !same(got[w.row]!, values[i]![w.row]!, w.notices));
-      });
+    /** Example `i`'s rows with `v` in the number's place. */
+    const moved = (i: number, v: Exact): Spot => {
+      const { values } = spots[i]!;
+      const { own, at } = examples[i]!;
+      n.value = v;
+      // Only the rows from this one on can change.
+      const here = rowValues({ rows: rows.slice(0, row + 1), input: slider.row }, at, own, values.slice(0, row));
+      const got = alike(here.values[row]!, values[row]!) ? { ...here, values } : rowValues(rule, at, own, here.values);
       n.value = value;
-      return shown;
+      return { ...got, divisors: [...here.divisors, ...got.divisors] };
     };
-    const little = NUDGE * (value === 0 ? biggest : Math.abs(value));
-    const digit = 10 ** -placesOf(n);
-    if (shows(value + little) || shows(value - little)) continue;
+    /** Whether the example's own answer is another one there, at so many decimals. A division by zero is one too, also where another part of the rule decides. */
+    const differs = (i: number, got: Spot, w: Want, decimals: number) => got.divisors.some((by) => by.some((d) => d && isZero(d))) || got.values[w.row] === null || !same(got.values[w.row]!, spots[i]!.values[w.row]!, decimals);
+    const shows = (v: Exact, among: (example: number) => boolean = () => true) =>
+      examples.some((_, i) => {
+        if (!among(i)) return false;
+        const got = moved(i, v);
+        return wants[i]!.some((w) => differs(i, got, w, w.notices));
+      });
+    const little = times(NUDGE, isZero(value) ? biggest : sizeOf(value));
+    const digit = tenTo(-placesOf(n));
+    const [near, far] = [[plus(value, little), minus(value, little)], [plus(value, digit), minus(value, digit)]] as const;
+    if (near.some((v) => shows(v))) continue;
     // The longer step only in an example that uses the number: it can reach a ceiling that the rule's own never does.
     const user = (i: number) => uses[i]!.has(n);
-    if (digit > little && (shows(value + digit, user) || shows(value - digit, user))) continue;
-    const other = writtenAs(n, tidy([value + digit, value - digit].find((v) => !shows(v)) ?? value + little), dec);
-    inRule(row, `has the number ${n.text}, and no example shows that it is not ${other}: write one where that changes the answer`, `har tallet ${n.text}, og ingen av eksemplene viser at det ikke er ${other}: skriv et der det endrer svaret`);
+    const long = compare(digit, little) > 0;
+    if (long && far.some((v) => shows(v, user))) continue;
+    const other = far.find((v) => !shows(v)) ?? near[0]!;
+    const named = writtenAs(n, other, dec);
+    const [en, no] = [`has the number ${n.text}, and no example shows that it is not ${named}`, `har tallet ${n.text}, og ingen av eksemplene viser at det ikke er ${named}`];
+
+    // An answer that would change, and is written too short to show it: the one that needs the fewest decimals more.
+    const short = examples.flatMap((e, i) => {
+      const plain = wants[i]!.filter((w) => w.plain);
+      if (plain.length === 0) return [];
+      const others = moved(i, other);
+      const tries = [...near, ...(long && user(i) ? far : [])].map((v) => moved(i, v));
+      return plain.flatMap((w) => {
+        const gives = spots[i]!.values[w.row]!;
+        /** The answer with so many decimals that it tells, from `least` on. */
+        const longer = (least: number, unit: Unit | null) => {
+          for (let d = least; d <= DECIMALS_MAX; d++) {
+            const text = writtenAs({ ...w.number, unit }, gives, dec, d);
+            const read = scanNumber(text, 0)!.number;
+            const says = Math.max(saidDecimals(read, dec) + (unit ? 2 : 0), unit ? least : 0);
+            if (differs(i, others, w, says) && tries.some((got) => differs(i, got, w, says))) return { d, text };
+          }
+          return null;
+        };
+        const answer = longer(placesOf(w.number), null);
+        const percent = answer && longer(leastDecimals(w.row, true), PERCENT);
+        return answer ? [{ d: answer.d, name: e.name, row: names[w.row]!, as: [answer.text, ...(percent ? [percent.text] : [])] }] : [];
+      });
+    });
+    const best = short.sort((a, b) => a.d - b.d)[0];
+    if (best) inRule(row, `${en}: in «${best.name}», «${best.row}» is written too short to show it, so write ${best.as.join(", or ")}`, `${no}: i «${best.name}» er «${best.row}» skrevet for kort til å vise det, så skriv ${best.as.join(", eller ")}`);
+    else inRule(row, `${en}: write one where that changes the answer`, `${no}: skriv et der det endrer svaret`);
   }
   return faults.length ? { faults } : rule;
+}
+
+/** What an example says of a row that is worked out. */
+interface Want {
+  row: number;
+  column: number;
+  number: WrittenNumber;
+  /** The decimals it is right at. */
+  decimals: number;
+  /** A number with % takes part in it, and it is written with none. */
+  plain: boolean;
+  /** The decimals at which it has to be another number, for the example to show one of the rule's. */
+  notices: number;
 }
 
 /** The numbers that the rows `from` are worked out with where the rows have these values. */
@@ -386,67 +448,58 @@ function usedAt(rows: readonly TryRuleRow[], worked: Rows, own: TryRuleExample["
   return used;
 }
 
-/** The sums whose values, below 0 or above, are all less than `most` on the slider, with the rule's numbers and with each example's. */
-function smallRows(rule: TryRule, most: (row: number) => number): Set<number> {
-  const small = new Map(rule.rows.flatMap((r, i) => (r.sum && !isMoney(r.unit) ? [[i, most(i)] as const] : [])));
-  for (const own of rule.sets) {
-    // From the far end, where most rules give the most.
-    for (let i = rule.stops.length - 1; i >= 0 && small.size > 0; i--) {
-      const { values } = rowValues(rule, rule.stops[i]!, own);
-      for (const [row, less] of small) if (Math.abs(values[row]!) >= less && Number.isFinite(values[row])) small.delete(row);
-    }
-  }
-  return new Set(small.keys());
+/** Whether the values of a sum, below 0 or above, are all less than `less` on the slider, with the rule's numbers and with each example's. */
+function isSmall(rule: TryRule, row: number, less: Exact): boolean {
+  const { sum, unit } = rule.rows[row]!;
+  return sum !== null && !isMoney(unit) && rule.sets.every((_, set) => rule.along(set).every(({ values: { [row]: v } }) => !v || compare(sizeOf(v), less) < 0));
 }
 
-/** `value` written as `n` is. */
-function writtenAs(n: WrittenNumber, value: number, dec: DecimalSign): string {
+/** `value`, a decimal, written as `n` is: with all its decimals, or rounded to `decimals` of the value's. */
+function writtenAs(n: WrittenNumber, value: Exact, dec: DecimalSign, decimals?: number): string {
   const unit = n.unit ?? { text: "", pre: false, gap: "" };
-  const shown = unit.text === "%" ? tidy(value * 100) : value;
-  let d = decimalsIn(shown);
+  const percent = unit.text === "%" ? 2 : 0;
+  let d = decimals === undefined ? Math.max(0, decimalsOf(value) - percent) : decimals - percent;
   if (isMoney(unit.text) && d > 0) d = Math.max(2, d);
   // Three decimals after a small number read as thousands: a 0 more does not.
-  if (d === 3 && Math.abs(shown) >= 1 && Math.abs(shown) < 1000) d = 4;
+  if (d === 3 && compare(sizeOf(value), tenTo(-percent)) >= 0 && compare(sizeOf(value), tenTo(3 - percent)) < 0) d = 4;
   const [pre, post] = unit.pre ? [unit.text + unit.gap, ""] : ["", unit.gap + unit.text];
   const thousands = n.seps.find((sep) => sep !== dec) ?? "";
-  return formatNumber(wholeOf(shown, d), { d, pre, post, dec, grp: thousands === " " ? "\u00a0" : thousands, trim: false });
+  return formatNumber(roundTo(value, d + percent), { d, pre, post, dec, grp: thousands === " " ? "\u00a0" : thousands, trim: false });
 }
-
-const tidy = (x: number) => Number(x.toPrecision(DIGITS));
-
-/** How many decimals `x` needs to be written as it is. */
-function decimalsIn(x: number): number {
-  let d = 0;
-  while (d < DIGITS && Number(x.toFixed(d)) !== x) d++;
-  return d;
-}
+const PERCENT: Unit = { text: "%", pre: false, gap: "\u00a0" };
 
 /** How many decimals a number says: in `1.6670` the last 0 only says that it is no thousand. */
-const exactDecimals = (whole: string, decimals: string): number => (/^[1-9]\d{0,2}$/.test(whole) && /^\d{3}0$/.test(decimals) ? 3 : decimals.length);
+function saidDecimals(n: WrittenNumber, sign: DecimalSign | null): number {
+  const d = decimalsWritten(n, sign);
+  return d === 4 && n.digits.at(-1)!.endsWith("0") && /^[1-9]\d{0,2}$/.test(n.digits.slice(0, -1).join("")) ? 3 : d;
+}
 
-/** The slider's stops: round steps, the ends, and every example's value. A percentage is counted in per cent, as it is read: `scale` is then 100. */
-function sliderStops(range: readonly number[], at: readonly number[], scale: number, decimals: number): number[] {
-  const [from, to] = range.map((v) => tidy(v * scale)) as [number, number];
-  const finest = 10 ** -decimals;
-  const least = (to - from) / finest >= WHOLE_MIN ? finest : 0;
-  for (let power = Math.floor(Math.log10((to - from) / TRY_RULE_MAX.stops)); ; power++) {
-    for (const digit of [1, 2, 5]) {
-      const step = digit * 10 ** power;
-      if (step < least * 0.999 || (to - from) / step > TRY_RULE_MAX.stops) continue;
-      const stops = new Set([from, to, ...at.map((x) => tidy(x * scale))]);
-      for (let k = Math.ceil(from / step); k * step < to; k++) if (k * step > from) stops.add(tidy(k * step));
-      if (stops.size <= TRY_RULE_MAX.stops) return [...stops].sort((a, b) => a - b).map((x) => tidy(x / scale));
+/** The slider's stops: round steps, the ends, and every example's value. */
+function sliderStops(from: Exact, to: Exact, at: readonly Exact[], decimals: number): Exact[] {
+  const span = minus(to, from);
+  const finest = tenTo(-decimals);
+  const least = compare(span, times(decimal(WHOLE_MIN), finest)) >= 0 ? finest : ZERO;
+  for (let power = powerOf(span) - 3; ; power++) {
+    for (const digit of [1n, 2n, 5n]) {
+      const step = times(decimal(digit), tenTo(power));
+      if (compare(step, least) < 0 || compare(span, times(step, decimal(BigInt(TRY_RULE_MAX.stops)))) > 0) continue;
+      const fixed = [from, to, ...at];
+      const tens = Math.max(step.tens, ...fixed.map((x) => x.tens));
+      const [by, last] = [roundTo(step, tens), roundTo(to, tens)];
+      const stops = new Set(fixed.map((x) => roundTo(x, tens)));
+      // The first round step above the start.
+      for (let x = (floorOf(times(from, tenTo(-power))) / digit) * digit * roundTo(tenTo(power), tens); x < last; x += by) if (x > roundTo(from, tens)) stops.add(x);
+      if (stops.size <= TRY_RULE_MAX.stops) return [...stops].sort((a, b) => (a < b ? -1 : 1)).map((x) => decimal(x, tens));
     }
   }
 }
 
-/** Why a row has no value to draw at `at`, or null. `divisors` as in {@link rowValues}. */
-export function undrawable(rule: Pick<TryRule, "rows" | "input">, at: number, own: TryRuleExample["own"], divisors: number[][] = []): { row: number; why: "zero" | "large" } | null {
-  const { values } = rowValues(rule, at, own, divisors);
-  const zero = divisors.findIndex((by) => by.includes(0));
+/** Why a row has no value to draw at a place, or null. */
+export function undrawable({ values, divisors }: Spot): { row: number; why: "zero" | "large" } | null {
+  const zero = divisors.findIndex((by) => by.some((d) => d && isZero(d)));
   if (zero >= 0) return { row: zero, why: "zero" };
-  const large = values.findIndex((v) => !(Math.abs(v) <= VALUE_MAX));
-  return large >= 0 ? { row: large, why: "large" } : null;
+  const row = values.findIndex((v) => compare(sizeOf(v!), VALUE_MAX) > 0);
+  return row >= 0 ? { row, why: "large" } : null;
 }
 
 /** `cell` as one number and nothing else. `names`: the rows', where a cell can hold one. */
@@ -564,7 +617,7 @@ function kindsOf(rows: TryRuleRow[], slider: { row: number; from: WrittenNumber;
   };
   const like = (row: number, a: Kind, b: Kind, both: readonly Part[]): Kind => {
     if (a.units.length === 0 && b.units.length === 0) {
-      if (a.zero || b.zero) return a.zero && b !== ZERO ? b : a;
+      if (a.zero || b.zero) return a.zero && b !== NOTHING ? b : a;
       if (a.percent !== b.percent && !(a.percent ? b : a).open) fault(row, "puts % and a number with no unit together: 7 % of a sum is written 7 % × the sum, and 1 is written 100 %", "legger sammen % og et tall uten enhet: 7 % av en sum skrives 7 % × summen, og 1 skrives 100 %");
       const percent = a.percent || b.percent;
       return { units: [], percent, open: percent ? a.open || b.open : a.open && b.open };
@@ -585,14 +638,14 @@ function kindsOf(rows: TryRuleRow[], slider: { row: number; from: WrittenNumber;
     return { units: shared, percent: false };
   };
   const ofPart = (row: number, p: Part): Kind => {
-    if (p.kind === "number") return p.number.value === 0 && !p.number.unit ? ZERO : ofNumber(p.number);
+    if (p.kind === "number") return isZero(p.number.value) && !p.number.unit ? NOTHING : ofNumber(p.number);
     if (p.kind === "row") return kinds[p.row]!;
     if (p.kind === "brackets") return ofPart(row, p.inner);
     const [a, b] = [ofPart(row, p.a), ofPart(row, p.b)];
     if (p.kind === "pick" || p.sign === "+" || p.sign === "−") return like(row, a, b, [p.a, p.b]);
     if (p.sign === "/" && a.units.length === 1 && b.units[0] === a.units[0] && b.units.length === 1) return OPEN;
     // `2 × 7 %` is a percentage and `7 % × Loaves` is not: only plain numbers multiplied are surely plain.
-    if (a.units.length === 0 && b.units.length === 0) return { units: [], percent: p.sign === "×" && a.percent && b.percent, open: p.sign === "/" || [a, b].some((k) => k.percent || k.open || k === ZERO) };
+    if (a.units.length === 0 && b.units.length === 0) return { units: [], percent: p.sign === "×" && a.percent && b.percent, open: p.sign === "/" || [a, b].some((k) => k.percent || k.open || k === NOTHING) };
     return { units: [...new Set([...a.units, ...b.units])], percent: false };
   };
   rows.forEach((r, i) => {
@@ -600,7 +653,7 @@ function kindsOf(rows: TryRuleRow[], slider: { row: number; from: WrittenNumber;
       const [from, to] = [ofNumber(slider.from), ofNumber(slider.to)];
       if (from.units[0] !== to.units[0] || from.percent !== to.percent) fault(i, "has two units in its range", "har to enheter i området");
       kinds.push(from);
-    } else if (r.number) kinds.push(r.number.value === 0 && !r.number.unit ? { ...ZERO } : ofNumber(r.number));
+    } else if (r.number) kinds.push(isZero(r.number.value) && !r.number.unit ? { ...NOTHING } : ofNumber(r.number));
     else {
       let kind = ofPart(i, r.sum!.part);
       for (const e of r.sum!.endings) if (e.least) kind = like(i, kind, ofPart(i, e.least), [r.sum!.part, e.least]);
@@ -610,10 +663,11 @@ function kindsOf(rows: TryRuleRow[], slider: { row: number; from: WrittenNumber;
   return {
     of: (row: number): Kind => kinds[row]!,
     /** Whether a value of `row` can be written with `unit`. For a sum with no unit of its own, 5 % and 0.05 are the same number, as the rule's
-     *  answer tells a wrong one. No answer need tell an example's own number, so its % is written or left out as in the rule. */
-    accepts: (row: number, unit: string): boolean => {
+     *  answer tells a wrong one. No answer need tell an example's own number, so its % is written or left out as in the rule, but for a 0: `zero`, or the rule's. */
+    accepts: (row: number, unit: string, zero: boolean): boolean => {
       const { units, percent } = kinds[row]!;
-      if (rows[row]!.number && units.length === 0) return unit === (percent ? "%" : "");
+      const { number } = rows[row]!;
+      if (number && units.length === 0 && !zero && !isZero(number.value)) return unit === (percent ? "%" : "");
       return units.length > 0 ? units.includes(unit) : unit === "" || unit === "%";
     },
     /** An example writes a value of `row` with `unit`: where it can be either, one % makes it a percentage. */

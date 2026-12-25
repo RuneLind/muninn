@@ -8,6 +8,7 @@
  * (`try-rule-ways.ts`).
  */
 
+import { compare, decimal, floorOf, isSame, minus, over, plus, times, type Exact } from "./exact.ts";
 import { LEAD_MAX, nameWith, scanNumber, WORD_CHAR, wordBefore, type WrittenNumber } from "./try-rule-number.ts";
 import { newSlot, waysToRead } from "./try-rule-ways.ts";
 
@@ -47,6 +48,8 @@ const PICKS: [words: string, higher: boolean][] = [
 const JOINTS = ["and", "og"];
 const LEAST = ["at least", "minst"];
 const ROUNDED = ["rounded down", "rundet ned"];
+/** Words that are written for a sign. Right after a number they were read as its unit. */
+const SIGN_WORDS = ["plus", "pluss", "minus", "times", "ganger", "gange", "over", "by", "divided", "delt"];
 const SIGNS: Record<string, "+" | "−" | "×" | "/"> = { "+": "+", "-": "−", "−": "−", "–": "−", "×": "×", "*": "×", "/": "/" };
 
 export class SumFault extends Error {
@@ -101,6 +104,8 @@ export function parseSum(text: string, names: readonly string[], self: number): 
     const past = i === afterX ? text.slice(i) : nameAt(i) ? "" : (isX(text[i]) && !/^\p{L}/u.test(text.slice(i + 1))) || isXForTimes(text, i, names) ? text.slice(i + 1).trim() : "";
     return /^[\p{L}\p{N}\p{Sc}(]/u.test(past) ? past : "";
   };
+  /** The last number's unit where it is no unit: a word for a sign, or «at least». */
+  let word = { from: -1, to: -1 };
   const nameAt = (at: number) => byLength.find(({ name }) => stands(name, at));
   const deeper = <T>(read: () => T): T => {
     if (++depth > DEPTH_MAX) throw new SumFault({ en: `has more than ${DEPTH_MAX} brackets or «lower of» inside each other`, no: `har mer enn ${DEPTH_MAX} parenteser eller «laveste av» inni hverandre` });
@@ -118,13 +123,22 @@ export function parseSum(text: string, names: readonly string[], self: number): 
   const unread = (wantsSign = false): SumFault => {
     skip();
     const lacks = wantsSign && lacksSign();
+    const amount = wordBefore(text, i);
+    // `plus 5` after a part: the word is meant for the sign.
+    const signLacks = lacks || (wantsSign && amount !== null);
+    if (signLacks && word.to >= 0 && text.slice(word.to, i).trim() === "") i = word.from;
+    if (wantsSign && depth === 0 && !nameAt(i) && LEAST.some((w) => stands(w, i))) return new SumFault({ en: `lacks a comma before «${cut(text.slice(i))}»`, no: `mangler et komma foran «${cut(text.slice(i))}»` });
     const rest = text.slice(i);
     const x = lacks && pastX();
     if (x) return new SumFault({ en: `has the letter x before «${cut(x)}», where a sign belongs: write ×`, no: `har bokstaven x foran «${cut(x)}», der det skal stå et tegn: skriv ×` });
     if (!rest) return new SumFault({ en: `ends too early: «${cut(text)}»`, no: `slutter for tidlig: «${cut(text)}»` });
-    const amount = wordBefore(text, i);
-    // `plus 5` after a part: the word is meant for the sign.
-    if (lacks || (wantsSign && amount)) return new SumFault({ en: `has «${cut(rest)}» with no sign before it, such as × or +`, no: `har «${cut(rest)}» uten et tegn foran, som × eller +` });
+    const above = /^[-−–]\s*/.exec(rest);
+    const named = above && nameAt(i + above[0].length);
+    if (named && named.row < self) {
+      const as = names[named.row]!;
+      return new SumFault({ en: `has a minus before the name «${as}», and it can only stand before a number: write 0 − ${as}`, no: `har et minus foran navnet «${as}», og det kan bare stå foran et tall: skriv 0 − ${as}` });
+    }
+    if (signLacks) return new SumFault({ en: `has «${cut(rest)}» with no sign before it, such as × or +`, no: `har «${cut(rest)}» uten et tegn foran, som × eller +` });
     // A word of at most three letters that begins no name was read as a currency.
     const as = amount && nameWith(amount.word, names);
     if (amount)
@@ -181,7 +195,7 @@ export function parseSum(text: string, names: readonly string[], self: number): 
         const a = inSlot(added);
         const joint = eat(JOINTS);
         // A sign that lacks before the «and», and not the «and».
-        if (!joint && lacksSign() && (pastX() || /\s(and|og)\s/i.test(text.slice(i)))) throw unread(true);
+        if (!joint && (lacksSign() || wordBefore(text, i)) && (pastX() || /\s(and|og)\s/i.test(text.slice(i)))) throw unread(true);
         if (!joint) throw new SumFault({ en: `needs «and» and a second part after «${said} ${cut(a.text)}»`, no: `trenger «og» og en del til etter «${said} ${cut(a.text)}»` });
         // A sign after it goes with it here, and `waysToRead` tells it once the row is read.
         const b = added();
@@ -204,7 +218,10 @@ export function parseSum(text: string, names: readonly string[], self: number): 
     const times = isXForTimes(text, x, names);
     i = times ? x : n.end;
     if (times) throw unread(true);
-    if (unit && !unit.pre && /^x/i.test(unit.text)) unitX = { from: x, to: n.end };
+    if (unit && !unit.pre) {
+      if (/^x/i.test(unit.text)) unitX = { from: x, to: n.end };
+      if (SIGN_WORDS.includes(unit.text.toLowerCase()) || LEAST.some((w) => stands(w, x))) word = { from: x, to: n.end };
+    }
     if (!n.number.unit?.pre && isX(n.number.unit?.text)) afterX = text.length - text.slice(i).trimStart().length;
     return { kind: "number", number: n.number, text: n.number.text };
   };
@@ -268,21 +285,16 @@ export function parseSum(text: string, names: readonly string[], self: number): 
   return { part, endings };
 }
 
-/** Every number written in `sum`. */
-export function numbersIn(sum: Sum): WrittenNumber[] {
-  const of = (p: Part): WrittenNumber[] => (p.kind === "number" ? [p.number] : p.kind === "row" ? [] : p.kind === "brackets" ? of(p.inner) : [...of(p.a), ...of(p.b)]);
-  return [...of(sum.part), ...sum.endings.flatMap((e) => (e.least ? of(e.least) : []))];
-}
+/** Every number and row in `part`, in turn. */
+const leaves = (p: Part): Part[] => (p.kind === "number" || p.kind === "row" ? [p] : p.kind === "brackets" ? leaves(p.inner) : [...leaves(p.a), ...leaves(p.b)]);
+const leavesOf = (sum: Sum) => [sum.part, ...sum.endings.flatMap((e) => e.least ?? [])].flatMap(leaves);
+/** Every number written in `sum`, and every row it uses. */
+export const numbersIn = (sum: Sum): WrittenNumber[] => leavesOf(sum).flatMap((p) => (p.kind === "number" ? [p.number] : []));
+export const rowsIn = (sum: Sum): number[] => leavesOf(sum).flatMap((p) => (p.kind === "row" ? [p.row] : []));
 
-/** A value, and how far off the noise of binary fractions can have brought it. */
-export type Worth = readonly [value: number, off: number];
-/** The rows' values. `off`: how far off a sum's can be; any other is a number as it was written. */
-export interface Rows {
-  values: readonly number[];
-  off: readonly (number | undefined)[];
-}
-/** How far off one number, or one step of a sum, can be: a share of its value. */
-const NOISE = 2 ** -53;
+/** A value, or null where something is divided by 0. */
+export type Value = Exact | null;
+export type Rows = readonly Value[];
 
 /** The numbers and the rows that `sum` is worked out from where the rows have these values: of a choice, the part that is taken. */
 export function takenIn(sum: Sum, rows: Rows): { numbers: WrittenNumber[]; rows: number[] } {
@@ -290,56 +302,47 @@ export function takenIn(sum: Sum, rows: Rows): { numbers: WrittenNumber[]; rows:
     if (p.kind === "number" || p.kind === "row") return [p];
     if (p.kind === "brackets") return of(p.inner);
     if (p.kind === "sum") return [...of(p.a), ...of(p.b)];
-    const [value] = worthOf(p, rows);
-    return [p.a, p.b].flatMap((side) => (alike(worthOf(side, rows)[0], value) ? of(side) : []));
+    const value = valueOf(p, rows);
+    return [p.a, p.b].flatMap((side) => (alike(valueOf(side, rows), value) ? of(side) : []));
   };
   let taken = of(sum.part);
   sum.endings.forEach((e, k) => {
     if (!e.least) return;
-    const [[before], [least]] = [ended(worthOf(sum.part, rows), sum.endings.slice(0, k), rows), worthOf(e.least, rows)];
+    const [before, least] = [ended(valueOf(sum.part, rows), sum.endings.slice(0, k), rows), valueOf(e.least, rows)];
     if (alike(before, least)) taken.push(...of(e.least));
-    else if (least > before) taken = of(e.least);
+    else if (before && least && compare(least, before) > 0) taken = of(e.least);
   });
   return { numbers: taken.flatMap((p) => (p.kind === "number" ? [p.number] : [])), rows: taken.flatMap((p) => (p.kind === "row" ? [p.row] : [])) };
 }
 
-const pickOf = (higher: boolean, a: Worth, b: Worth): Worth => (a[0] > b[0] === higher ? a : b);
+/** Whether both have a value, and the same. */
+export const alike = (a: Value, b: Value): boolean => a !== null && b !== null && isSame(a, b);
+const pickOf = (higher: boolean, a: Value, b: Value): Value => (a === null || b === null ? null : compare(a, b) > 0 === higher ? a : b);
 
-/** `part` where the rows have these values. `divisors` collects what is divided by. `swap`: a choice in it, and the part that stands in its place. */
-export function worthOf(part: Part, rows: Rows, divisors?: number[], swap?: { pick: Pick; by: Part }): Worth {
-  if (part === swap?.pick) return worthOf(swap.by, rows, divisors);
-  if (part.kind === "brackets") return worthOf(part.inner, rows, divisors, swap);
-  if (part.kind === "number" || part.kind === "row") {
-    const value = part.kind === "row" ? rows.values[part.row]! : part.number.value;
-    return [value, (part.kind === "row" ? rows.off[part.row] : undefined) ?? NOISE * Math.abs(value)];
-  }
-  const [one, other] = [worthOf(part.a, rows, divisors, swap), worthOf(part.b, rows, divisors, swap)];
-  if (part.kind === "pick") return pickOf(part.higher, one, other);
-  const [[a, da], [b, db]] = [one, other];
+/** A choice, and the part that stands in its place. */
+export type Swap = { pick: Pick; by: Part };
+/** `part` where the rows have these values. `divisors` collects what is divided by. */
+export function valueOf(part: Part, rows: Rows, divisors?: Value[], swap?: Swap): Value {
+  if (part.kind === "number") return part.number.value;
+  if (part.kind === "row") return rows[part.row]!;
+  if (part.kind === "brackets") return valueOf(part.inner, rows, divisors, swap);
+  if (part === swap?.pick) return valueOf(swap.by, rows);
+  const a = valueOf(part.a, rows, divisors, swap);
+  const b = valueOf(part.b, rows, divisors, swap);
+  if (part.kind === "pick") return pickOf(part.higher, a, b);
   if (part.sign === "/") divisors?.push(b);
-  const value = part.sign === "×" ? a * b : part.sign === "/" ? a / b : part.sign === "+" ? a + b : a - b;
-  const taken = part.sign === "×" ? Math.abs(a) * db + Math.abs(b) * da : part.sign === "/" ? (da + Math.abs(value) * db) / Math.abs(b) : da + db;
-  return [value, taken + NOISE * Math.abs(value)];
+  if (a === null || b === null) return null;
+  if (part.sign === "/") return b.top === 0n ? null : over(a, b);
+  return part.sign === "×" ? times(a, b) : part.sign === "+" ? plus(a, b) : minus(a, b);
 }
 
-/** Takes the noise off a value: 0.077 × 110 000 is 8 470.000000000001. The value becomes the
- *  decimal beside it only when its noise reaches that far, so it passes no half cent but one it can be. */
-function settled([value, off]: Worth): Worth {
-  // No noise, or none to work out: something was divided by zero.
-  if (!(off > 0)) return [value, off];
-  if (Math.abs(value) <= off) return [0, off];
-  const short = Number(value.toPrecision(Math.max(1, Math.floor(Math.log10(Math.abs(value) / off)) - 1)));
-  const moved = Math.abs(short - value);
-  return moved <= off ? [short, off + moved] : [value, off];
+/** A value after the row's «at least» and «rounded down». */
+export function ended(value: Value, endings: readonly Ending[], rows: Rows, divisors?: Value[]): Value {
+  for (const e of endings) value = e.least ? pickOf(true, value, valueOf(e.least, rows, divisors)) : value && decimal(floorOf(value));
+  return value;
 }
 
-/** A value after the row's «at least» and «rounded down»: rounded, it is whole, and has no noise. */
-export function ended(worth: Worth, endings: readonly Ending[], rows: Rows, divisors?: number[]): Worth {
-  for (const e of endings) worth = e.least ? pickOf(true, worth, worthOf(e.least, rows, divisors)) : [Math.floor(worth[0] + worth[1]), 0];
-  return settled(worth);
-}
-
-export const sumWorth = (sum: Sum, rows: Rows, divisors?: number[]): Worth => ended(worthOf(sum.part, rows, divisors), sum.endings, rows, divisors);
+export const sumOf = (sum: Sum, rows: Rows, divisors?: Value[]): Value => ended(valueOf(sum.part, rows, divisors), sum.endings, rows, divisors);
 
 const bare = (p: Part): Part => (p.kind === "brackets" ? bare(p.inner) : p);
 
@@ -347,9 +350,6 @@ const bare = (p: Part): Part => (p.kind === "brackets" ? bare(p.inner) : p);
 export function choices(pick: Pick): Part[] {
   return [pick.a, pick.b].map(bare).flatMap((p) => (p.kind === "pick" ? choices(p) : [p]));
 }
-
-/** One number, but for the noise of binary fractions. */
-export const alike = (a: number, b: number): boolean => Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(a), Math.abs(b));
 
 /** The one choice in a sum, or null when it has none, or two apart from each other. */
 export function choiceIn(part: Part): Pick | null {

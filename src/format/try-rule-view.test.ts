@@ -47,26 +47,35 @@ const dataOf = (root: ParentNode) => JSON.parse(root.querySelector<HTMLElement>(
 describe("numbers as they are read", () => {
   const f = (o: Partial<NumberFormat>): NumberFormat => ({ d: 2, pre: "", post: "", dec: ".", grp: ",", trim: false, ...o });
   test.each([
-    [1500, f({ pre: "$" }), "$15"],
-    [1650, f({ pre: "$" }), "$16.50"],
-    [123456789, f({ pre: "$" }), "$1,234,567.89"],
-    [-5, f({ pre: "$" }), "−$0.05"],
-    [550, f({ post: " kg", trim: true }), "5.5 kg"],
-    [1000, f({ d: 0, grp: "" }), "1000"],
-    [0, f({}), "0"],
+    [1500n, f({ pre: "$" }), "$15"],
+    [1650n, f({ pre: "$" }), "$16.50"],
+    [123456789n, f({ pre: "$" }), "$1,234,567.89"],
+    [-5n, f({ pre: "$" }), "−$0.05"],
+    [550n, f({ post: " kg", trim: true }), "5.5 kg"],
+    [1000n, f({ d: 0, grp: "" }), "1000"],
+    [0n, f({}), "0"],
   ] as const)("%d", (n, format, want) => {
     expect(formatNumber(n, format)).toBe(want);
   });
   test("a series comes back as it was packed", () => {
-    for (const values of [[0, 3, 6, 9, 9, 9, 2], [7], [-4, 4, 12, 11], [5, 5, 5]]) {
-      const data: TryRuleData = { v: [[0, packSeries(values)]], f: [f({ d: 0 })], s: [], t: [], e: [], n: "" };
+    for (const values of [[0, 3, 6, 9, 9, 9, 2], [7], [-4, 4, 12, 11], [5, 5, 5], [9007199254740993, 1]]) {
+      const data: TryRuleData = { v: [[0, packSeries(values.map(BigInt))]], f: [f({ d: 0 })], s: [], t: [], e: [], n: "" };
       expect(tryRuleReader(data, formatNumber).stops).toEqual(values);
     }
-    expect(packSeries([0, 3, 6, 9, 9, 9, 2])).toBe("0 3*3 0*2 -7");
+    expect(packSeries([0n, 3n, 6n, 9n, 9n, 9n, 2n])).toBe("0 3*3 0*2 -7");
+    expect(packSeries([null, null, 4n, 6n, null, 8n, 10n])).toBe("? ? 4 2 ? 2*2");
   });
 });
 
 describe("the picture", () => {
+  test("a part that would divide by 0 has no value there, and no point in its line", () => {
+    const s = open(reader(`<TryRule>\n\n| Name | Rule |\n|---|---|\n| Days | 0–20 |\n| **Fee** | 10 / (the higher of Days and 5) |\n\n| Example | Days | Fee |\n|---|---|---|\n| None | 0 | 2 |\n| Ten | 10 | 1 |\n\n</TryRule>\n`)).querySelector("section.vc.try")!;
+    expect(words(s, ".try-why")).toEqual(["5 decides: 5. Days would have given –."]);
+    expect(s.innerHTML).not.toContain("NaN");
+    const { show } = tryRuleReader(dataOf(s), formatNumber);
+    const days = dataOf(s).v.findIndex((_, k) => show(k, 0) === "–");
+    expect(show(days, dataOf(s).e[1]![0])).toBe("1");
+  });
   test("opens on the first example: the sentence, the fields, the lines and the slider say the same", () => {
     const s = open(reader(PARCEL)).querySelector("section.vc.try")!;
     expect(s.getAttribute("aria-label")).toBe("What does the parcel cost?");

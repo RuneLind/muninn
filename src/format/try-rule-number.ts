@@ -7,6 +7,8 @@
  * only says which sign is the decimal one, and with none a `1,500` is refused.
  */
 
+import { decimal, ZERO, type Exact } from "./exact.ts";
+
 /** A unit: its text, before or after the number, and what stands between. */
 export interface Unit {
   text: string;
@@ -23,7 +25,7 @@ export interface WrittenNumber {
   seps: string[];
   negative: boolean;
   unit: Unit | null;
-  value: number;
+  value: Exact;
 }
 
 const DIGIT = /^\d$/;
@@ -67,8 +69,8 @@ const isCurrency = (w: string, names: readonly string[]) => isUnitWord(w) && w.l
  *  `names`: the rows', where a name can stand in the number's place. */
 export const scanNumber = (s: string, i: number, names: readonly string[] = []) => scan(s, i, (w) => isCurrency(w, names));
 
-/** The word before a number at `i`, currency or not, and the two as written. Null for an x, which can be
- *  meant for ×, and where a unit follows the number too: the word before it was then meant for something else. */
+/** The word before a number at `i`, currency or not, and the two as written. Null for a word that begins with x, whose
+ *  x can be meant for ×, and where a unit follows the number too: the word before it was then meant for something else. */
 export function wordBefore(s: string, i: number): { word: string; text: string } | null {
   const found = scan(s, i, (w) => isUnitWord(w) && !/^x/i.test(w));
   const unit = found?.number.unit;
@@ -113,7 +115,7 @@ function scan(s: string, i: number, currency: (word: string) => boolean): { numb
     }
     if (unit) i = at + unit.text.length;
   }
-  return { number: { text: s.slice(from, i), digits, seps, negative, unit, value: NaN }, end: i };
+  return { number: { text: s.slice(from, i), digits, seps, negative, unit, value: ZERO }, end: i };
 }
 
 export type DecimalSign = "," | ".";
@@ -157,12 +159,12 @@ export function decimalSign(numbers: readonly WrittenNumber[]): { sign: DecimalS
   return { sign: proof ? (says(proof) as DecimalSign) : null };
 }
 
+/** How many decimals `n` is written with. */
+export const decimalsWritten = (n: WrittenNumber, sign: DecimalSign | null): number => (sign !== null && n.seps.at(-1) === sign ? n.digits.at(-1)!.length : 0);
+
 /** Sets `value`, once the block's decimal sign is known. */
 export function settleNumber(n: WrittenNumber, sign: DecimalSign | null): void {
-  const decimal = sign !== null && n.seps.at(-1) === sign;
-  const whole = (decimal ? n.digits.slice(0, -1) : n.digits).join("");
-  // Read in one step: divided by 100 it would be rounded twice.
-  n.value = Number(`${n.negative ? "-" : ""}${whole}.${decimal ? n.digits.at(-1)! : "0"}e${n.unit?.text === "%" ? -2 : 0}`);
+  n.value = decimal(BigInt(`${n.negative ? "-" : ""}${n.digits.join("")}`), decimalsWritten(n, sign) + (n.unit?.text === "%" ? 2 : 0));
 }
 
 /** How the block writes thousands: the sign it uses, none when it writes four

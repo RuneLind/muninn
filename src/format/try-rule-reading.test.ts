@@ -6,10 +6,11 @@
 
 import { describe, expect, test } from "bun:test";
 import { readerCellBold, readerCellText } from "../web/web-format.ts";
+import { decimal, toNumber } from "./exact.ts";
 import { componentBlocks, parseBlocks } from "./markdown-ast.ts";
 import { settleNumber } from "./try-rule-number.ts";
 import { workOutRule } from "./try-rule-stops.ts";
-import { numbersIn, parseSum, sumWorth, SumFault } from "./try-rule-sum.ts";
+import { numbersIn, parseSum, sumOf, SumFault } from "./try-rule-sum.ts";
 
 type Language = "en" | "no";
 const LANGUAGES: Language[] = ["en", "no"];
@@ -108,7 +109,7 @@ describe("the word in front of a number", () => {
     expect(told("Weight × Abcdefghijklm 3", names)).toBe("has «Abcdefghijklm 3», which is no row above it, no number and no sign the rule can use");
   });
   // What stands right after a part of a sum is meant for a sign, or comes after one that was forgotten.
-  const WORDS = ["plus", "pluss", "times", "ganger", "minst", "over", "max", "by", "Day", "Discount"];
+  const WORDS = ["plus", "pluss", "times", "ganger", "over", "max", "by", "Day", "Discount"];
   test.each(LANGUAGES)("a word and a number after a finished part lack a sign, and are offered as no amount (%s)", (language) => {
     const names = ["Price", "Weight", "Day 1", "Postage"];
     for (const w of WORDS) {
@@ -128,6 +129,47 @@ describe("the word in front of a number", () => {
         }
       }
     }
+  });
+  // The number before the word took it for its unit, and a choice asks for its «and» first.
+  const SIGN_WORDS = ["plus", "pluss", "minus", "times", "ganger", "gange", "over", "by", "divided", "delt"];
+  test.each(LANGUAGES)("a word for a sign is told with its number, also after a number and inside a choice (%s)", (language) => {
+    const names = ["Price", "Weight", "Day 1", "Postage"];
+    const [pick, and] = language === "en" ? ["the lower of", "and"] : ["det laveste av", "og"];
+    const lacks = (what: string) => (language === "en" ? `has «${what}» with no sign before it, such as × or +` : `har «${what}» uten et tegn foran, som × eller +`);
+    for (const w of SIGN_WORDS) {
+      for (const [before, after] of [["Price × 2 ", ""], ["Price × 2.5", ""], ["Price × Weight + 5 ", " + 1"], ["(3 ", ") × Weight"], [`${pick} Price `, ` ${and} Weight`], [`${pick} Price × 2 `, ` ${and} Weight`], [`${pick} Weight ${and} 2 `, ""]] as const) {
+        const text = `${before}${w} 5${after}`;
+        expect([text, told(text, names, language)]).toEqual([text, lacks(text.slice(before.length))]);
+      }
+      // A bracket after the word, and a unit that is no such word.
+      expect(told(`Price × 2 ${w} (Weight + 1)`, names, language)).toBe(lacks(`${w} (Weight + 1)`));
+    }
+    expect(told("Price × 2 kg 5", names, language)).toBe(lacks("5"));
+    // A row of that name takes its sign as any other.
+    expect(told("Price × 2 over", [...names.slice(0, 2), "over", "Postage"], language)).toBe(null);
+  });
+  test.each(LANGUAGES)("a comma that lacks before «at least» is told as a comma (%s)", (language) => {
+    const names = ["Price", "Weight", "Postage"];
+    for (const least of ["minst", "at least"]) {
+      for (const [before, amount] of [["Price × Weight ", "20"], ["Price × Weight ", "20 kg"], ["Price × 2 ", "20"], ["Price ", "Weight"], ["(Price + 1) ", "(2 + 3)"]] as const) {
+        const text = `${before}${least} ${amount}`;
+        expect([text, told(text, names, language)]).toEqual([text, language === "en" ? `lacks a comma before «${least} ${amount}»` : `mangler et komma foran «${least} ${amount}»`]);
+        expect(told(text.replace(` ${least}`, `, ${least}`), names, language)).toBe(null);
+      }
+      // In brackets a comma is no way out.
+      expect(told(`(Price ${least} 20) × Weight`, names, language)).not.toContain(language === "en" ? "comma" : "komma");
+    }
+  });
+  test.each(LANGUAGES)("a minus before the name of a row above it (%s)", (language) => {
+    const names = ["Price", "Day 1", "Postage", "Later"];
+    const say = (minus: string, name: string) => (language === "en" ? `has a minus before the name «${name}», and it can only stand before a number: write 0 − ${name}` : `har et minus foran navnet «${name}», og det kan bare stå foran et tall: skriv 0 − ${name}`);
+    for (const minus of ["−", "-", "– "]) {
+      for (const name of ["Day 1", "Price"]) {
+        for (const [before, after] of [["", " + Price"], ["Price × (", ")"], ["the lower of ", " and 5"]] as const) expect([minus, name, told(`${before}${minus}${name}${after}`, names, language)]).toEqual([minus, name, say(minus, name)]);
+        expect(told(`0 ${minus} ${name}`, names, language)).toBe(null);
+      }
+    }
+    expect(told("−Later + Price", names, language)).toBe(language === "en" ? "has «−Later + Price», which is no row above it, no number and no sign the rule can use" : "har «−Later + Price», som verken er en rad over den, et tall eller et tegn regelen kan bruke");
   });
   test("in an example a name cannot stand, so there the word is always a currency", () => {
     for (const language of LANGUAGES) {
@@ -187,7 +229,7 @@ function putIn(row: string, way: string): string {
 const valueOf = (text: string, values: number[]) => {
   const s = parseSum(text, NAMES, 5);
   for (const n of numbersIn(s)) settleNumber(n, ".");
-  return sumWorth(s, { values: values, off: [] })[0];
+  return toNumber(sumOf(s, values.map((v) => decimal(BigInt(v * 10), 1)))!);
 };
 const VALUES = [[2, 3, 5, 7, 11, 0], [11, 7, 5, 3, 2, 0], [3, 40, 2, 9, 5, 0], [50, 2, 30, 1, 8, 0], [6, 6.5, 1, 20, 90, 0], [9, 1, 2, 3, 100, 0]];
 
@@ -291,7 +333,7 @@ function madeUpSum(random: () => number, language: Language, depth: number): str
 
 describe("a bold name with an unseen sign beside it", () => {
   test("is bold, whatever side of the stars the sign is on", () => {
-    for (const [which, sign] of [["soft hyphen", "\u00AD"], ["zero-width space", "\u200B"], ["word joiner", "\u2060"], ["byte order mark", "\uFEFF"], ["non-joiner", "\u200C"], ["joiner", "\u200D"], ["left-to-right mark", "\u200E"]] as const) {
+    for (const [which, sign] of [["soft hyphen", "\u00AD"], ["zero-width space", "\u200B"], ["word joiner", "\u2060"], ["byte order mark", "\uFEFF"], ["non-joiner", "\u200C"], ["joiner", "\u200D"], ["left-to-right mark", "\u200E"], ["right-to-left mark", "\u200F"]] as const) {
       for (const name of [`${sign}**Postage**`, `**Postage**${sign}`, `${sign}**Postage**${sign} `, `**${sign}Postage**`, `**Postage${sign}**`, `${sign}\u200B${sign}**Postage**${sign}${sign}`]) {
         const read = LANGUAGES.map((l) => reasons(["Weight | 0–20 kg", `${name} | $3 × Weight`], ["A box | 5 kg | $15"], "Example | Weight | Postage", l));
         expect([which, name.indexOf(sign), read]).toEqual([which, name.indexOf(sign), [[], []]]);
@@ -301,6 +343,10 @@ describe("a bold name with an unseen sign beside it", () => {
     for (const [name, other] of [["👨\u200D👩", "👨👩"], ["Mi\u200Cx", "Mix"]]) {
       expect(reasons(["Weight | 0–20 kg", `**${name}** | $3 × Weight`], ["A box | 5 kg | $15"], `Example | Weight | ${name}`)).toEqual([]);
       expect(reasons(["Weight | 0–20 kg", `**${name}** | $3 × Weight`], ["A box | 5 kg | $15"], `Example | Weight | ${other}`)[0]).toContain(`has a column «${other}»`);
+    }
+    // Also with another unseen sign beside it, or a second joiner: the name in the examples has the one.
+    for (const joiner of ["\u200C", "\u200D"]) for (const beside of ["\u00AD", "\u200B", "\uFEFF", "\u2060", "\u200E", "\u200F", "\u200C", "\u200D"]) for (const signs of [joiner + beside, joiner + beside + beside, ...(/[\u200C\u200D]/.test(beside) ? [] : [beside + joiner])]) {
+      expect(reasons(["Weight | 0–20 kg", `**Mi${signs}x** | $3 × Weight`], ["A box | 5 kg | $15"], `Example | Weight | Mi${joiner}x`)).toEqual([]);
     }
     // Nor does a fact-check mark beside it, which the reader takes out.
     expect(readerCellBold('<Fact n="1" v="ok">**Postage**</Fact>')).toBe(true);

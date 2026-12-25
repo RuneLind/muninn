@@ -14,7 +14,7 @@ import { isBlankOrCommentBlock } from "./decision-views.ts";
 import { scanInlineComponents, type Block, type TableBlock } from "./markdown-ast.ts";
 import { layoutStory, STORY_MAX, STORY_SMALL_PX, STORY_WIDTH, storyWordMax, type StoryCase, type StoryLayout, type StoryProblem, type StoryStep } from "./story-layout.ts";
 import { HEAD_SEMIBOLD as BOLD, printedLength, textWidthPx } from "./system-map-view.ts";
-import { UNSEEN } from "./unseen.ts";
+import { asSeen, withoutUnseen } from "./unseen.ts";
 
 /** Most letters in a case's «In short», and in all the cases' names together. */
 const STORY_SHORT_MAX = 90;
@@ -54,8 +54,6 @@ interface StoryFault {
 }
 
 const COLUMNS = { steps: ["step", "who", "what happens"], cases: ["case", "path", "in short"] } as const;
-/** `s` without the signs that nobody sees, so that two names that differ only in these read alike, and the spaces they stood between as one. */
-const withoutUnseen = (s: string) => s.replace(UNSEEN, "").replace(/\s+/g, " ").normalize("NFC");
 /** The steps a path's text names. */
 const pathSteps = (cell: string) => cell.split("→").map((s) => s.trim());
 
@@ -64,8 +62,7 @@ const pathSteps = (cell: string) => cell.split("→").map((s) => s.trim());
  * `text` is a cell as the text the reader prints, its wikilinks as their text.
  */
 export function readStory(children: readonly Block[], text: (raw: string) => string): Story | { faults: StoryFault[] } {
-  // U+FEFF counts as a space in JavaScript, and `text` makes one of it.
-  const print = (raw: string) => withoutUnseen(text(raw.replaceAll("\uFEFF", "\u2060"))).trim();
+  const print = (raw: string) => asSeen(raw, text);
   const tables = children.filter((b): b is TableBlock => b.type === "table");
   const [steps, cases] = tables;
   if (!steps || !cases || tables.length > 2) return { faults: [{ message: `needs two tables, first the steps and then the cases, and it has ${tables.length || "none"}${tables.length === 1 ? ": part the two with a blank line, and give each at least one row under its heading" : ""}` }] };

@@ -75,7 +75,6 @@ export function waysToRead(text: string, slots: readonly Slot[]): { ways: string
   const cut = (soon: boolean) =>
     function piece(from: number, to: number): string {
       const inside = unsure.filter((u) => u.from >= from && u.to <= to);
-      // Of two that begin at one place the outer comes first: `parseSum` opened it first.
       const [next] = inside.sort((a, b) => a.from - b.from);
       if (!next) return text.slice(from, to);
       return text.slice(from, next.from) + waysOf(next.slot, next.first, piece, soon).next().value! + piece(next.to, to);
