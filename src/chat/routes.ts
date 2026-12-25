@@ -22,7 +22,7 @@ import { getToolUsageStats } from "../db/traces.ts";
 import { linkSpecToDevRun, setResearchStageByThread, getDevRunByThreadId, listHandoffs, listDevRunEvents } from "../db/dev-runs.ts";
 import { getMcpStatus, invalidateMcpStatus, getCachedMcpStatus, onMcpStatusChange } from "../ai/mcp-status.ts";
 import { retryFailedServersNow } from "../ai/connectors/openai-compat-tools.ts";
-import { formatWebHtml } from "../web/web-format.ts";
+import { formatAnswerHtml } from "../web/answer-html.ts";
 import { consumePendingMessage } from "./pending-messages.ts";
 import { isValidUuid } from "../dashboard/routes/route-utils.ts";
 import { resolveJiraBotLive } from "../jira/bot.ts";
@@ -634,7 +634,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     const messages = msgs.map((m) => ({
       id: m.id,
       sender: roleToSender(m.role),
-      text: raw ? m.content : (isWeb && m.role === "assistant" ? formatWebHtml(m.content) : m.content),
+      text: raw ? m.content : (isWeb && m.role === "assistant" ? formatAnswerHtml(m.content) : m.content),
       timestamp: m.createdAt,
       threadId: m.threadId,
       traceId: m.traceId,

@@ -245,6 +245,7 @@ describe("opening a thread", () => {
     await turn.delta("Before. ");
     page.holdReads = true;
     page.pickThread(t.id);
+    await until("the read is held", () => page.heldReads.length === 1);
     await turn.delta("After.");
     page.heldReads[0]!();
     await sleep(30);
