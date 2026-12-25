@@ -60,6 +60,7 @@ export const LAYER_MAP: readonly (readonly [prefix: string, layer: Layer])[] = [
   ["src/wiki/status-sweep/", "features"], // spawns the sweep script and reads the work map's due rule
 
   ["src/ai/", "features"],
+  ["src/answer-sources/", "features"],
   ["src/anthropic/", "features"],
   ["src/article/", "features"],
   ["src/benchmarks/", "features"],

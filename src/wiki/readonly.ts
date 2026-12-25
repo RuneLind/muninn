@@ -64,7 +64,9 @@ export function __setWikiReadonlyForTest(value?: boolean): void {
 //
 // `MUNINN_WIKI_READONLY` above is an INSTANCE switch. This is the second
 // mechanism: a comma-separated list of wiki ROOTS this instance must never write
-// or spend a model call on, however many other wikis it owns. It exists for
+// or spend a model call on, however many other wikis it owns. One exception to
+// the model call: the source check of a chat answer (`src/answer-sources/`) also
+// sends the pages of a root in `WIKI_MODEL_ROOTS`. The list exists for
 // roots muninn only ever READS — the `~/.claude/projects` Claude Code memory
 // corpus, whose files are loaded into a session's context at start, so an HTTP
 // write there edits the developer's own instructions.
@@ -217,7 +219,7 @@ export function wikiNoEgressReason(wikiName: string, root: string | null): strin
   return `${subject} registered read-only (${WIKI_READONLY_ROOTS_ENV}) — its pages are never sent to a model or to the web`;
 }
 
-/** The egress refusal on a root in `WIKI_MODEL_ROOTS`: muninn still refuses, but
+/** The egress refusal on a root in `WIKI_MODEL_ROOTS`: the route still refuses, but
  *  "never sent to a model" would be false there. */
 export const WIKI_MODEL_ROOT_REASON =
   "muninn's own model features are off for this wiki; only the bot's search tool may send its pages to the model";
@@ -227,8 +229,10 @@ export const WIKI_MODEL_ROOT_REASON =
 // ---------------------------------------------------------------------------
 //
 // A read-only root whose pages a bot's OWN tool (an external MCP server the bot
-// runs, not muninn) may send to a model. It changes what users are told, never
-// what muninn does: every guard above still holds, so muninn's own model
+// runs, not muninn) may send to a model. It opens one thing in muninn: the
+// source check of a chat answer (`src/answer-sources/`) sends the pages that
+// tool returned to the bot's own model once more. Otherwise it changes only what
+// users are told: every guard above still holds, so muninn's other model
 // features stay refused on such a root.
 //
 // Matching: the bot's tool (muninn-nais `build/wiki-sok-kjerne.ts`, `rotGodkjent`)
@@ -299,8 +303,9 @@ export function refusedModelWikiRoots(): RefusedModelRoot[] {
 /**
  * May a bot's own tool send this read-only root's pages to a model? True only
  * when the root is absolute and `path.resolve`s to an accepted entry — the bot's
- * tool's own test — and `isReadonlyWikiRoot` holds. Presentation only: no
- * muninn guard reads it to allow anything.
+ * tool's own test — and `isReadonlyWikiRoot` holds. The source check
+ * (`src/answer-sources/check.ts`) is the one caller that sends pages because of
+ * it; everywhere else it is presentation only.
  */
 export function isModelWikiRoot(root: string | undefined | null): boolean {
   if (!root || !path.isAbsolute(root)) return false;

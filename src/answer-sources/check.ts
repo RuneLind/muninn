@@ -1,0 +1,282 @@
+/**
+ * Finds the place on a wiki page for each claim of an answer, and says how much
+ * of the claim the place says. Rules: `CLAUDE.md` in this folder.
+ */
+import type { Config } from "../config.ts";
+import type { BotConfig } from "../bots/config.ts";
+import type { ToolCall } from "../types.ts";
+import type { Tracer } from "../tracing/tracer.ts";
+import { classifyFailure } from "../ai/failure.ts";
+import { executeOneShot } from "../ai/one-shot.ts";
+import { isReportIntentTool } from "../ai/stream-parser.ts";
+import { tracedOneShot } from "../core/traced-one-shot.ts";
+import { CLAIMS_VERSION, claimsOf } from "../format/claims.ts";
+import { getLog } from "../logging.ts";
+import { isMarkdownWikiPath } from "../wiki/page-text.ts";
+import { isModelWikiRoot, isReadonlyWikiRoot } from "../wiki/readonly.ts";
+import { resolveWikiRequest } from "../wiki/registry.ts";
+import { getWikiRegistry } from "../wiki/registry-memo.ts";
+import { getWikiIndex, readWikiPage, stripFrontmatter } from "../wiki/store.ts";
+import { MAX_CHECKED_CLAIMS, SOURCE_CHECK_LIMIT_MS } from "./limits.ts";
+import { wordsAndText, type TextAround } from "./nearby.ts";
+import { cutPage, fetchedPieces, onlyGaveError, returnedText, type CutPage, type FetchedPiece, type TableCells } from "./pieces.ts";
+import { PLACES_SYSTEM, WORDS_SYSTEM, placesPrompt, wordsPrompt } from "./prompts.ts";
+
+const log = getLog("answer-sources");
+
+export interface AnswerSourcesInput {
+  config: Config;
+  /** Used as it comes: connector, address, model and thinking. */
+  bot: BotConfig;
+  /** The tools that read the wiki. Any other tool in the turn is another source. */
+  wikiTools: readonly string[];
+  tracer: Tracer;
+  question: string;
+  /** The reader's message before the question, when there is one. */
+  earlier?: string | null;
+  /** The markdown the bot wrote, with its sums already as plain text. */
+  answer: string;
+  toolCalls: readonly Pick<ToolCall, "name" | "output">[];
+  /** Test seams. */
+  oneShot?: typeof executeOneShot;
+  limitMs?: number;
+}
+
+/** `full`: the place says all of the claim. `half`: a part. `red`: the place
+ *  says something else. `none`: no place. `opens`: the claim only opens a list. */
+export type ClaimMark = "full" | "half" | "red" | "none" | "opens" | "unchecked";
+
+export interface ClaimPlace {
+  wiki: string;
+  relPath: string;
+  title: string;
+  /** The nearest heading above, as the page has it, or "". */
+  heading: string;
+  /** The words as the page has them, markdown and all: a sentence, a list item
+   *  or a whole table row. */
+  sentence: string;
+  /** Set when the place is a table row. */
+  row?: TableCells;
+  /** The words of the claim that neither the place nor `around` says. */
+  missing: string[];
+  /** What the card shows, as its reader sees it. */
+  around: TextAround;
+}
+
+export interface CheckedClaim {
+  /** Counts from 1, as `claimsOf` does. */
+  n: number;
+  text: string;
+  mark: ClaimMark;
+  /** Always set on `full`, `half` and `red`, never on the others. */
+  place?: ClaimPlace;
+}
+
+interface CheckFacts {
+  model: string;
+  ms: number;
+  claimsVersion: number;
+}
+
+type Outcome =
+  | { status: "done"; claims: CheckedClaim[] }
+  | { status: "left_out"; reason: "other_source" | "no_wiki_text" };
+
+export type AnswerSourcesResult = CheckFacts & (Outcome | { status: "failed"; reason: "first_call" | "time_up" });
+
+interface SourcePage {
+  wiki: string;
+  relPath: string;
+  title: string;
+  /** The file's name without its ending, as the prompts name the page. */
+  name: string;
+  cut: CutPage;
+  pieces: FetchedPiece[];
+}
+
+const WIKI_LINK_RE = /\/wiki\?((?:[^\s()<>"'`]|\([^\s()<>"'`]*\))+)/g;
+
+/** The wiki pages an answer links to, in the order it names them. */
+function linkedPages(answer: string): { wiki: string | undefined; relPath: string }[] {
+  return [...answer.matchAll(WIKI_LINK_RE)].flatMap((m) => {
+    const query = new URLSearchParams(m[1]!.replace(/&amp;/g, "&").replace(/#.*$/, ""));
+    const relPath = query.get("relPath");
+    return relPath ? [{ wiki: query.get("wiki") ?? undefined, relPath }] : [];
+  });
+}
+
+/** Whether muninn may send this wiki's pages to a model. */
+const maySend = (root: string) => !isReadonlyWikiRoot(root) || isModelWikiRoot(root);
+
+async function sourcePages(answer: string, returned: readonly string[]): Promise<SourcePage[]> {
+  const pages: SourcePage[] = [];
+  const seen = new Set<string>();
+  for (const link of linkedPages(answer)) {
+    const { entry } = resolveWikiRequest(getWikiRegistry(), link.wiki, undefined, process.env.WIKI_DIR);
+    if (!entry || !maySend(entry.root)) continue;
+    const index = await getWikiIndex({ root: entry.root });
+    const meta = index?.resolveRelPath(link.relPath);
+    if (!index || !meta || !isMarkdownWikiPath(meta.relPath) || seen.has(`${entry.name}/${meta.relPath}`)) continue;
+    seen.add(`${entry.name}/${meta.relPath}`);
+    const raw = await readWikiPage(index, meta);
+    if (raw === null) continue;
+    const cut = cutPage(stripFrontmatter(raw));
+    const name = meta.relPath.split("/").pop()!.replace(/\.mdx?$/i, "");
+    pages.push({ wiki: entry.name, relPath: meta.relPath, title: meta.title, name, cut, pieces: fetchedPieces(cut, returned) });
+  }
+  return pages;
+}
+
+/** The JSON list in a reply, or null. Its text may hold other brackets first. */
+export function listIn(reply: string): Record<string, unknown>[] | null {
+  const end = reply.lastIndexOf("]") + 1;
+  for (const open of [...reply.matchAll(/\[(?=\s*[{\]])/g)].slice(0, 20)) {
+    try {
+      const list = JSON.parse(reply.slice(open.index, end)) as unknown[];
+      return list.filter((x): x is Record<string, unknown> => typeof x === "object" && x !== null);
+    } catch {
+      // The next bracket may open it.
+    }
+  }
+  return null;
+}
+
+/** A model call failed. Its message names the kind only: an error's own text can
+ *  quote the prompt, and this one reaches the trace. */
+class CheckCallError extends Error {
+  override name = "CheckCallError";
+}
+
+function failsAfter(ms: number): { over: Promise<never>; clear: () => void } {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const over = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new CheckCallError("source check: timeout")), ms);
+  });
+  return { over, clear: () => clearTimeout(timer) };
+}
+
+/** One call that must answer with a list, asked once more when it holds none. */
+async function askForList(
+  input: AnswerSourcesInput,
+  deadline: number,
+  label: string,
+  systemPrompt: string,
+  prompt: string,
+): Promise<{ list: Record<string, unknown>[]; model: string }> {
+  const oneShot: typeof executeOneShot = async (...args) => {
+    // The connector stops its request at `timeoutMs`; this ends the wait for one that does not.
+    const { over, clear } = failsAfter(args[3].timeoutMs!);
+    try {
+      return await Promise.race([(input.oneShot ?? executeOneShot)(...args), over]);
+    } catch (err) {
+      throw err instanceof CheckCallError ? err : new CheckCallError(`source check: ${classifyFailure(err)}`);
+    } finally {
+      clear();
+    }
+  };
+  for (let attempt = 1; ; attempt++) {
+    const timeoutMs = Math.floor(deadline - performance.now());
+    if (timeoutMs <= 0) throw new CheckCallError("source check: timeout");
+    const reply = await tracedOneShot(input.tracer, label, prompt, input.config, input.bot, {
+      systemPrompt,
+      timeoutMs,
+      toolSurface: "none",
+      captureToolOutputs: false,
+      oneShot,
+    });
+    const list = listIn(reply.result);
+    if (list) return { list, model: reply.model };
+    if (attempt === 2) throw new CheckCallError("source check: no list in the reply");
+  }
+}
+
+/** The page and the piece that «2-17» names, or undefined. */
+function pieceAt(pages: readonly SourcePage[], at: unknown): { page: SourcePage; piece: FetchedPiece } | undefined {
+  const m = typeof at === "string" ? /^\s*\[?(\d+)-(\d+)\]?\s*$/.exec(at) : null;
+  const page = m ? pages[+m[1]! - 1] : undefined;
+  const piece = m ? page?.pieces[+m[2]! - 1] : undefined;
+  return page && piece ? { page, piece } : undefined;
+}
+
+const PLACED_MARKS: Record<string, ClaimMark> = { same: "full", part: "half", other: "red" };
+
+/** The words call 2 named for claim `n`, or null when it gave no usable entry. */
+function namedWords(list: Record<string, unknown>[] | null, n: number, claim: string): string[] | null {
+  const not = list?.find((x) => Number(x.n) === n)?.not;
+  if (!Array.isArray(not)) return null;
+  return [...new Set(not.filter((w): w is string => typeof w === "string" && /[\p{L}\p{N}]/u.test(w) && claim.includes(w)))];
+}
+
+async function check(input: AnswerSourcesInput, deadline: number, setModel: (model: string) => void): Promise<Outcome> {
+  const calls = input.toolCalls.filter((c) => !onlyGaveError(c) && !isReportIntentTool(c.name));
+  if (calls.some((c) => !input.wikiTools.includes(c.name))) return { status: "left_out", reason: "other_source" };
+
+  const pages = await sourcePages(input.answer, calls.map((c) => returnedText(c.output ?? "")));
+  if (!pages.some((p) => p.pieces.length)) return { status: "left_out", reason: "no_wiki_text" };
+
+  const claims = claimsOf(input.answer);
+  const sent = claims.slice(0, MAX_CHECKED_CLAIMS).map((c) => c.text);
+  if (!sent.length) return { status: "done", claims: [] };
+
+  const first = await askForList(input, deadline, "claude:source-places", PLACES_SYSTEM, placesPrompt(input, sent, pages));
+  setModel(first.model);
+
+  const found = claims.map(({ n, text }, i) => {
+    const entry = i < sent.length ? first.list.find((x) => Number(x.c) === n) : undefined;
+    const fit = typeof entry?.fit === "string" ? entry.fit : "";
+    if (fit === "none" || fit === "opens") return { n, text, mark: fit as ClaimMark };
+    const at = Object.hasOwn(PLACED_MARKS, fit) ? pieceAt(pages, entry!.at) : undefined;
+    return at ? { n, text, mark: PLACED_MARKS[fit]!, at } : { n, text, mark: "unchecked" as ClaimMark };
+  });
+
+  const placed = found.flatMap((f) => (f.at && f.mark !== "red" ? [{ n: f.n, claim: f.text, page: f.at.page.name, piece: f.at.piece }] : []));
+  // Without this answer no mark is full, and the check still stands.
+  const second = placed.length
+    ? await askForList(input, deadline, "claude:source-words", WORDS_SYSTEM, wordsPrompt(input, placed)).then((r) => r.list, () => null)
+    : null;
+
+  return {
+    status: "done",
+    claims: found.map(({ n, text, mark, at }): CheckedClaim => {
+      if (!at) return { n, text, mark };
+      const { page, piece } = at;
+      const named = mark === "red" ? [] : namedWords(second, placed.findIndex((p) => p.n === n) + 1, text);
+      const { missing, around } = wordsAndText(page.cut, piece.piece, named ?? []);
+      return {
+        n,
+        text,
+        mark: mark === "full" && (named === null || missing.length) ? "half" : mark,
+        place: {
+          wiki: page.wiki,
+          relPath: page.relPath,
+          title: page.title,
+          heading: piece.piece.heading,
+          sentence: piece.piece.text,
+          ...(piece.piece.row ? { row: piece.piece.row } : {}),
+          missing,
+          around,
+        },
+      };
+    }),
+  };
+}
+
+/** Checks one answer against the wiki text its turn fetched. Never throws. */
+export async function checkAnswerSources(input: AnswerSourcesInput): Promise<AnswerSourcesResult> {
+  const startedAt = performance.now();
+  const deadline = startedAt + (input.limitMs ?? SOURCE_CHECK_LIMIT_MS);
+  let model = input.bot.model ?? input.config.claudeModel;
+  const facts = (): CheckFacts => ({ model, ms: Math.round(performance.now() - startedAt), claimsVersion: CLAIMS_VERSION });
+  try {
+    const result = await check(input, deadline, (m) => void (model = m || model));
+    return { ...result, ...facts() };
+  } catch (err) {
+    const reason = performance.now() >= deadline || (err instanceof CheckCallError && err.message.endsWith("timeout")) ? "time_up" : "first_call";
+    log.warn("Source check failed: {reason} ({error})", {
+      botName: input.bot.name,
+      reason,
+      error: err instanceof CheckCallError ? err.message : err instanceof Error ? err.name : "unknown",
+    });
+    return { status: "failed", reason, ...facts() };
+  }
+}

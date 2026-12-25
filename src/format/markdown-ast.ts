@@ -173,6 +173,15 @@ export function headingLine(block: Block): number | undefined {
   return HEADING_LINES.get(block);
 }
 
+/** The 0-based source lines of each quote `parseBlocks` made, one per
+ *  entry of its `lines`, by the same side-table convention. */
+const QUOTE_LINES = new WeakMap<Block, number[]>();
+
+/** The source lines of a quote block `parseBlocks` made, or undefined. */
+export function quoteLines(block: Block): readonly number[] | undefined {
+  return QUOTE_LINES.get(block);
+}
+
 function noteParagraphLine(block: TextBlock | ListParagraph, line: number | undefined): void {
   if (line === undefined) return;
   const all = PARAGRAPH_LINES.get(block) ?? [];
@@ -1740,14 +1749,19 @@ function parseBlocksInner(
 
     if (BLOCKQUOTE_RE.test(line)) {
       flushText();
-      const quoteLines: string[] = [];
+      const quoted: string[] = [];
+      const src: number[] = [];
       while (i < lines.length) {
         const m = lines[i]!.match(BLOCKQUOTE_RE);
         if (!m) break;
-        quoteLines.push(m[1]!);
+        quoted.push(m[1]!);
+        const at = store.srcLine[base + i];
+        if (at !== undefined) src.push(at);
         i++;
       }
-      blocks.push({ type: "blockquote", lines: quoteLines });
+      const quote: Block = { type: "blockquote", lines: quoted };
+      QUOTE_LINES.set(quote, src);
+      blocks.push(quote);
       continue;
     }
 
