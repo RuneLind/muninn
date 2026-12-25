@@ -51,12 +51,6 @@ test("the name of a mark's button, in both languages", () => {
   ]);
 });
 
-test("a heading that stands more than once is named with its chapter", () => {
-  const name = (more: Partial<ShownPlace>) => markName(PANEL_TEXTS.en, { mark: "red" }, { text: "a", place: at("One.", more) });
-  expect(name({ chapter: "Films" })).toBe("Does not match the page Loans, section Films › Late fees");
-  expect(name({ heading: "Loans", chapter: "Films" })).toBe("Does not match the page Loans, section Films › Loans");
-});
-
 test("only headers that keep our own page out of the frame forbid it", () => {
   const own = new URL("https://chat.example.invalid/chat?bot=a");
   const forbids = (xfo: string | null, csp: string | null) => {

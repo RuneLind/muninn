@@ -13,6 +13,7 @@ import { isReportIntentTool } from "../ai/stream-parser.ts";
 import { tracedOneShot } from "../core/traced-one-shot.ts";
 import { CLAIMS_VERSION, claimsOf, plainText } from "../format/claims.ts";
 import { getLog } from "../logging.ts";
+import { sha256 } from "../utils/date-hash.ts";
 import { isMarkdownWikiPath } from "../wiki/page-text.ts";
 import { maySendWikiFile } from "../wiki/readonly.ts";
 import { resolveWikiRequest } from "../wiki/registry.ts";
@@ -65,6 +66,8 @@ export interface ClaimPlace extends WhichPlace {
   missing: string[];
   /** What the card shows, as its reader sees it. */
   around: TextAround;
+  /** The page's fingerprint when it was read, as `GET /api/wiki/page` sends it. */
+  hash: string;
 }
 
 export interface CheckedClaim {
@@ -94,6 +97,7 @@ interface SourcePage {
   title: string;
   /** The file's name without its ending, as the prompts name the page. */
   name: string;
+  hash: string;
   cut: CutPage;
   pieces: FetchedPiece[];
 }
@@ -128,7 +132,7 @@ async function sourcePages(answer: string, returned: readonly string[]): Promise
     if (raw === null) continue;
     const cut = cutPage(stripFrontmatter(raw));
     const name = meta.relPath.split("/").pop()!.replace(/\.mdx?$/i, "");
-    pages.push({ wiki: entry.name, relPath: meta.relPath, title: meta.title, name, cut, pieces: fetchedPieces(cut, returned) });
+    pages.push({ wiki: entry.name, relPath: meta.relPath, title: meta.title, name, hash: sha256(raw), cut, pieces: fetchedPieces(cut, returned) });
   }
   return pages;
 }
@@ -310,6 +314,7 @@ async function check(input: AnswerSourcesInput, deadline: number, setModel: (mod
           ...whichPlace(page.cut, piece.piece, page.title),
           missing,
           around,
+          hash: page.hash,
         },
       };
     }),

@@ -1,16 +1,15 @@
 /**
- * When two places of a page say the same words. The check counts the equal ones
- * before a claim's place, and the chat page skips as many in the reader's HTML:
- * both ask here, or a number could mark another place than the claim's own.
- * No imports, so the browser can read it.
+ * When two texts say the same words, for the check and for the chat page. The
+ * check counts the equal places in the page's text, the chat page finds them in
+ * the reader's HTML (`source-place.ts`). No imports, so the browser can read it.
  */
 
-/** Which of a page's equal places a claim rests on. */
+/** Which of a page's equal places a claim rests on. Both are left out when its words stand nowhere else on the page. */
 export interface WhichPlace {
-  /** How many places before it say the same under a heading with the same text. Left out when none does. */
+  /** Counts from 0, in the page's order. */
   nth?: number;
-  /** The heading of the next level up, when the place's own stands more than once. */
-  chapter?: string;
+  /** How many there are. It is 1 when the words stand elsewhere too, but not as a line or a sentence. */
+  of?: number;
 }
 
 /** The signs of a text that are compared: all but spaces. */
@@ -19,11 +18,6 @@ export const signsOf = (text: string): string[] => [...text.normalize("NFC").rep
 /** Signs that the reader's HTML has in a few other places than the plain text, as the bar of a table cell. */
 export const LOOSE_SIGN = /[|·*`_~\\]/;
 export const looseSignsOf = (text: string): string[] => signsOf(text).filter((c) => !LOOSE_SIGN.test(c));
-
-/** What a heading is compared by. */
-export const headingKey = (text: string): string => looseSignsOf(text).join("");
-/** The reader leaves out a first heading that only differs from the title in its capitals. */
-export const isTitle = (heading: string, title: string): boolean => !!heading && headingKey(heading).toLowerCase() === headingKey(title).toLowerCase();
 
 const LETTER = /[\p{L}\p{N}]/u;
 /** Two signs that touch in the text are inside one word. */

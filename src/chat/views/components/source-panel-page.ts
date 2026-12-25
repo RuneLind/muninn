@@ -5,7 +5,7 @@ import type { KEY_PEEK_ID } from "../../../dashboard/views/components/wiki-key-t
 import { MODAL_SELECTOR } from "../../../dashboard/views/components/wiki-panes.ts";
 import { WIKI_LOAD_ERROR_ATTR, WIKI_PANEL_CLASS } from "../../../dashboard/views/components/wiki-panel-mode.ts";
 import { forbidsFrame, pageUrl } from "./source-panel-model.ts";
-import { PLACE_MARK_CLASS, clearPlaceMarks, markPlace, scrollToPlace, uncoverPlace } from "./source-place.ts";
+import { PLACE_MARK_CLASS, clearPlaceMarks, isPageOf, markPlace, scrollToPlace, uncoverPlace } from "./source-place.ts";
 
 /** So long the page has to appear in the frame. */
 const PAGE_MS = 15_000;
@@ -22,11 +22,11 @@ export const FIELDS = "textarea, select, input, [contenteditable]";
 const SCROLLS: Record<string, [number, number]> = { PageDown: [0.9, 0], PageUp: [-0.9, 0], ArrowDown: [0, 40], ArrowUp: [0, -40] };
 
 /**
- * What came of opening a page: `changed` is a page without the sentence, `gone`
- * a page the wiki no longer has, `failed` a load that may work the next time,
- * `refused` a page that the server forbids to stand in a frame.
+ * What came of opening a page: `changed` and `unsure` show it without a mark, the
+ * second when it is as it was. `gone` is a page the wiki no longer has, `failed` a load
+ * that may work the next time, `refused` a page that the server forbids to stand in a frame.
  */
-export type PageOutcome = "shown" | "changed" | "gone" | "failed" | "refused";
+export type PageOutcome = "shown" | "changed" | "unsure" | "gone" | "failed" | "refused";
 
 /** The chat page's own fetch (`authed-fetch.ts`). */
 declare const authedFetch: typeof fetch;
@@ -246,7 +246,7 @@ export function pageFrame(holder: HTMLElement, leave: () => void): PageFrame {
         article = shown;
         marks = markPlace(shown, place);
         if (marks.length) uncoverPlace(marks[0]!);
-        done(marks.length ? "shown" : "changed");
+        done(marks.length ? "shown" : isPageOf(shown, place) ? "unsure" : "changed");
         searched = true;
         if (waits && document.activeElement === waits) enter(waits);
       }

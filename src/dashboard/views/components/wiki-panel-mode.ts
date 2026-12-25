@@ -3,7 +3,8 @@
  * (`src/chat/views/components/source-panel-browser.ts`). Only the page is
  * shown, and it is a guest there: it shares the browser's storage with the
  * reader's own tab, so it may write nothing. It never leaves its page, and in
- * it a page is only read.
+ * it a page is only read. All of that only inside a frame: in a window of its
+ * own the same address becomes the ordinary reader's.
  */
 import { CULL_GO_ATTR } from "./wiki-cull-view.ts";
 import { WIKI_READ_SLICE_HIDDEN_SELECTOR } from "./wiki-read-slice.ts";
@@ -12,6 +13,8 @@ import { SEL_BAR_ID, SEL_MENU_ID } from "./wiki-selection-menu-model.ts";
 export const WIKI_PANEL_CLASS = "wiki-panel";
 /** On the reader's line in place of a page it could not show: `gone` when the wiki has no such page, else `failed`. */
 export const WIKI_LOAD_ERROR_ATTR = "data-load-error";
+/** On the article: the fingerprint of the page's text it is drawn from, so the panel knows whether the page is as it was. */
+export const WIKI_PAGE_HASH_ATTR = "data-page-hash";
 /** On a link to the page itself that must open a new tab all the same. */
 export const WIKI_PANEL_OUT_ATTR = "data-panel-out";
 
@@ -63,6 +66,13 @@ export function wikiPanelStyles(): string {
  */
 export function wikiPanelScript(): string {
   return `(function () {
+    // First of all: the browser draws nothing of a page that is replaced from here.
+    if (window.top === window) {
+      var plain = new URL(location.href);
+      plain.searchParams.delete('panel');
+      location.replace(plain.href);
+      return;
+    }
     ['setItem', 'removeItem', 'clear'].forEach(function (name) { Storage.prototype[name] = function () {}; });
     var ask = window.fetch;
     window.fetch = function (to, how) {
@@ -82,6 +92,8 @@ export function wikiPanelScript(): string {
     function linkAt(from) { return from && from.closest ? from.closest(':is(a, area)[*|href]') : null; }
     function addressOf(link) { return link.getAttribute('href') === null ? link.getAttribute('xlink:href') : link.getAttribute('href'); }
     function urlOf(address) { try { return new URL(address, document.baseURI); } catch (e) { return null; } }
+    // The browser's own way to ask for a new tab or window.
+    function asksForTab(e) { return e.button === 1 || e.ctrlKey || e.metaKey || e.shiftKey; }
     function openTab(url) { if (url && /^(https?|mailto):$/.test(url.protocol)) window.open(url.href, '_blank', 'noopener'); }
 
     window.addEventListener('click', function (e) {
@@ -101,12 +113,12 @@ export function wikiPanelScript(): string {
       if (!link || addressOf(link).charAt(0) === '#') return;
       e.preventDefault(); e.stopImmediatePropagation();
       var url = urlOf(addressOf(link));
-      if (url && samePage(url) && url.hash && !link.hasAttribute('${WIKI_PANEL_OUT_ATTR}')) scrollTo(url.hash);
+      if (url && samePage(url) && url.hash && !asksForTab(e) && !link.hasAttribute('${WIKI_PANEL_OUT_ATTR}')) scrollTo(url.hash);
       else openTab(url);
     }
     // A bare '#' link that no reader handler took.
     window.addEventListener('click', function (e) {
-      var link = !e.defaultPrevented && linkAt(e.target), url = link && urlOf(addressOf(link));
+      var link = !e.defaultPrevented && !asksForTab(e) && linkAt(e.target), url = link && urlOf(addressOf(link));
       if (url && addressOf(link).charAt(0) === '#' && url.hash) { e.preventDefault(); scrollTo(url.hash); }
     });
     // A form that the reader does not answer itself.

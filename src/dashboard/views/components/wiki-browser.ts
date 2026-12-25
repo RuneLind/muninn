@@ -409,7 +409,7 @@ import { initExplained } from "./wiki-explained.ts";
 import { SEL_MAX_CHARS, SEL_MIN_CHARS, hideSelectionMenu, initSelectionMenu, inlineCardLive, placeInlineCard, selectionMenuMentionsOn, selectionMenuOpen, setSelectionMenuPage, showSelectionBarForExplainer } from "./wiki-selection-menu.ts";
 import { initKeyTrace } from "./wiki-key-trace.ts";
 import { beginPageEntry, enterView, setViewTeardown, viewIsLive, viewToken, type PaneViewKind } from "./wiki-pane-view.ts";
-import { WIKI_LOAD_ERROR_ATTR, wikiPanelFlag } from "./wiki-panel-mode.ts";
+import { WIKI_LOAD_ERROR_ATTR, WIKI_PAGE_HASH_ATTR, wikiPanelFlag } from "./wiki-panel-mode.ts";
 
 /** The URL parameter that opens a page in a lens (`?lens=overview`). */
 const LENS_PARAM = "lens";
@@ -1588,7 +1588,7 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
       document.getElementById("articleWrap")!.innerHTML =
         accentBlock +
         articleHeadHtml(data.meta, data.provenancePending, data.reader?.language ?? DEFAULT_QUESTION_LANGUAGE, data.twins, data.areas) +
-        `<div class="${articleClass}">${data.html}</div>`;
+        `<div class="${articleClass}"${currentPageHash ? ` ${WIKI_PAGE_HASH_ATTR}="${esc(currentPageHash)}"` : ""}>${data.html}</div>`;
       document.getElementById("articleWrap")!.scrollTop = 0;
       // The provenance join runs behind the placeholder, never in front of the
       // article: `/api/wiki/page` no longer waits on claude-usage and huginn.

@@ -3,22 +3,28 @@
  * Finds a claim's sentence on the page that the wiki reader shows in the
  * frame, marks it and brings it into view.
  *
- * The sentence is the page's text without markdown; the frame holds HTML. So
- * the two are compared sign by sign, without spaces, and only when that finds
- * nothing without emphasis signs and table bars too. A wrong mark is worse than
- * none: only the sections with the stored heading's name count while the page
- * still has one, and among equal places only the claim's own.
+ * A wrong mark is worse than none. So nothing here weighs one place against
+ * another: the check stored which of the page's equal places the claim rests
+ * on and out of how many, and a mark is set only where as many are found.
  */
-import { LOOSE_SIGN, headingKey, inWord, isTitle, isWhole, looseSignsOf, placesIn, signsOf, type Searched } from "../../../answer-sources/same-words.ts";
+import { LOOSE_SIGN, inWord, isWhole, looseSignsOf, placesIn, signsOf, type Searched } from "../../../answer-sources/same-words.ts";
 import type { ShownPlace } from "../../../answer-sources/shown.ts";
-import { NM_MOVED_ATTR, READER_ONLY_ATTR } from "../../../format/reader-lens.ts";
+import { childrenInOrder, DISCUSS_TEXT_HIDDEN, movedBlock } from "../../../dashboard/views/components/wiki-discuss-text.ts";
 import { REVEAL_EVENT } from "../../../dashboard/views/components/wiki-hash-target.ts";
+import { WIKI_PAGE_HASH_ATTR } from "../../../dashboard/views/components/wiki-panel-mode.ts";
+import { PEEK_CLASS } from "../../../dashboard/views/components/wiki-ref-dom.ts";
 
 export const PLACE_MARK_CLASS = "src-place";
 
-/** Not page text: controls, code for the browser, and what the reader adds. */
-const NOT_TEXT = `button, script, style, svg, [${READER_ONLY_ATTR}]`;
+/** Not page text: controls, code for the browser, what the reader adds, and what
+ *  it prints from a tag (a title, a label, a caption): no claim rests on a tag. */
+const NOT_TEXT = `button, script, style, svg, summary, figcaption, .code-tab-label, .historic-stamp, .${PEEK_CLASS}, ${DISCUSS_TEXT_HIDDEN}`;
+/** Nor is a block of code: no claim rests on one (`codeLines` in `pieces.ts`). A
+ *  checklist's command only looks like one: the page has it on an item's line. */
+const isCode = (el: Element): boolean => el.tagName === "PRE" && !el.closest(".rc-command");
 const BLOCK = /^(?:ADDRESS|ARTICLE|ASIDE|BLOCKQUOTE|BR|DD|DETAILS|DIV|DL|DT|FIGCAPTION|FIGURE|H[1-6]|HR|LI|OL|P|PRE|SECTION|SUMMARY|TABLE|TBODY|TD|TH|THEAD|TR|UL)$/;
+/** What the reader draws in another place than the page has it, and does not say where that was. */
+const OUT_OF_ORDER = ".nm-blocked, .nm-qcard, .nm-settled";
 /** The id, the date or the label that opens an item, and the sign after it: the
  *  reader prints the first in a box of its own and leaves the sign out. A dash
  *  is left out only after an id or a date, and right before a digit it is a
@@ -40,15 +46,28 @@ interface PageText extends Searched {
 /** From one letter up to another. */
 type Span = [number, number];
 
-function readText(root: Element): PageText {
+/** A whole page, read once. */
+interface ReadPage extends PageText {
+  /** Each table row, and its cells. */
+  rows: { span: Span; cells: Span[] }[];
+}
+
+/** The page's text, in the order the page itself has it: the reader draws one block further up and may turn a list around. */
+function readText(root: Element): ReadPage {
   const letters: Letter[] = [];
+  const rows: ReadPage["rows"] = [];
+  const cells: Span[] = [];
   const opens = new Set<number>([0]);
-  const visit = (node: Node): void => {
+  const moved = movedBlock(root);
+  const visit = (node: Node, atHome = false): void => {
     if (node.nodeType === 3) {
       const data = (node as Text).data;
       // The reader prints a `<br>` as its letters; the sentence has a space there. In code both have the letters.
-      const breaks = /<br/i.test(data) && !node.parentElement?.closest("code, pre") ? [...data.matchAll(/<br\s*\/?>/gi)] : [];
+      const breaks = /<br/i.test(data) && !node.parentElement?.closest("code") ? [...data.matchAll(/<br\s*\/?>/gi)] : [];
+      // The box of a task. The sentence is without it, as without the item's own sign.
+      const box = node.parentElement?.tagName === "LI" && opens.has(letters.length) ? /^\s*\[[ xX]\]\s/.exec(data)?.[0].length ?? 0 : 0;
       for (const m of data.matchAll(/\P{M}\p{M}*/gu)) {
+        if (m.index < box) continue;
         if (m[0] === "\n") opens.add(letters.length);
         if (breaks.length && breaks.some((b) => m.index >= b.index && m.index < b.index + b[0].length)) continue;
         for (const char of m[0].length === 1 && m[0] <= "~" ? m[0] : m[0].normalize("NFC")) {
@@ -57,14 +76,24 @@ function readText(root: Element): PageText {
       }
       return;
     }
-    if (node.nodeType !== 1 || (node as Element).matches(NOT_TEXT)) return;
-    const block = BLOCK.test((node as Element).tagName);
+    if (moved && node === moved.home) return visit(moved.block, true);
+    if (node.nodeType !== 1 || (node === moved?.block && !atHome)) return;
+    if ((node as Element).matches(NOT_TEXT) || isCode(node as Element)) {
+      if (moved && node.contains(moved.home)) visit(moved.block, true);
+      return;
+    }
+    const { tagName } = node as Element;
+    const block = BLOCK.test(tagName);
+    const [start, firstCell] = [letters.length, cells.length];
+    if (block) opens.add(start);
+    childrenInOrder(node as Element).forEach((child) => visit(child));
     if (block) opens.add(letters.length);
-    node.childNodes.forEach(visit);
-    if (block) opens.add(letters.length);
+    const span: Span = [start, letters.length];
+    if (/^T[DH]$/.test(tagName)) cells.push(span);
+    if (tagName === "TR") rows.push({ span, cells: cells.splice(firstCell) });
   };
   visit(root);
-  return pageText(letters, (at) => opens.has(at));
+  return { ...pageText(letters, (at) => opens.has(at)), rows };
 }
 
 function pageText(letters: Letter[], opens: (at: number) => boolean): PageText {
@@ -86,28 +115,14 @@ function loose(page: PageText): { page: PageText; from: number[] } {
   return { page: pageText(from.map((i) => page.letters[i]!), (at) => at === from.length || opens.has(at)), from };
 }
 
-const textOf = (el: Element): string => readText(el).signs.join("");
-
-/** The letters after `from` and before `to`; null is the page's own start or end. */
-function between(page: PageText, from: Element | null, to: Element | null): Span {
-  const after = (el: Element, node: Node) => !!(el.compareDocumentPosition(node) & 4) && !el.contains(node);
-  const first = (test: (node: Text) => boolean): number => {
-    // Asked once for each text node: a long page has many thousand letters.
-    let node: Text | undefined;
-    const at = page.letters.findIndex((l) => l.node !== node && test((node = l.node)));
-    return at < 0 ? page.letters.length : at;
-  };
-  return [from ? first((n) => after(from, n)) : 0, to ? first((n) => to.contains(n) || after(to, n)) : page.letters.length];
-}
-
 /** Every place on the page that says what `place` says, in the order of the page. Without `exact`, the loose signs do not count. */
-function placesOf(page: PageText, place: ShownPlace, exact: boolean): { span: Span; whole: boolean; row: boolean }[] {
+function placesOf(page: ReadPage, place: ShownPlace, exact: boolean): { rows: Span[]; places: { span: Span; whole: boolean; oneLine: boolean }[] } {
   const { page: text, from } = exact ? { page, from: null } : loose(page);
   const signs = exact ? signsOf : looseSignsOf;
   const { sentence } = place.around;
   const cells = place.row?.cells.map((c) => signs(c).join(""));
   const want = cells ? [...cells.join("")] : signs(sentence);
-  if (!want.length) return [];
+  if (!want.length) return { rows: [], places: [] };
   const found = placesIn(text, want).map((at) => ({ at, length: want.length }));
   const lead = cells ? null : LEAD.exec(sentence);
   if (lead) {
@@ -118,45 +133,37 @@ function placesOf(page: PageText, place: ShownPlace, exact: boolean): { span: Sp
     found.push(...boxed.map((at) => ({ at, length: without.length })));
     found.sort((a, b) => a.at - b.at);
   }
-  /** Outside a table there are no cells to compare: a row can be drawn as something else. */
-  const isRow = (at: number): boolean => {
-    const own = cells && text.letters[at]!.node.parentElement?.closest("tr");
-    if (!own) return true;
-    const its = [...own.children].filter((c) => /^T[DH]$/.test(c.tagName)).map((c) => signs(textOf(c)).join(""));
-    return its.length === cells.length && its.every((c, i) => c === cells[i]);
+  const textOf = (span: Span) => signs(page.signs.slice(...span).join("")).join("");
+  return {
+    rows: cells ? page.rows.filter((r) => r.cells.length === cells.length && r.cells.every((c, i) => textOf(c) === cells[i])).map((r) => r.span) : [],
+    places: found.map(({ at, length }) => ({
+      span: from ? [from[at]!, from[at + length - 1]! + 1] : [at, at + length],
+      whole: isWhole(text, at, length),
+      oneLine: !Array.from({ length: length - 1 }, (_, k) => at + k + 1).some(text.opens),
+    })),
   };
-  return found.map(({ at, length }) => ({
-    span: from ? [from[at]!, from[at + length - 1]! + 1] : [at, at + length],
-    whole: isWhole(text, at, length),
-    row: isRow(at),
-  }));
 }
 
-/** The stretch of text to mark, or null when the page no longer has it there. */
-function placeOn(root: Element, page: PageText, place: ShownPlace): Span | null {
-  const headings = [...root.querySelectorAll("h1, h2, h3, h4, h5, h6")].filter((h) => !h.closest(NOT_TEXT));
-  const own = headingKey(place.heading);
-  const sections = headings.flatMap((h, i) => (own && headingKey(textOf(h)) === own ? [between(page, h, headings[i + 1] ?? null)] : []));
-  // The page's title is printed above the article, so its own part opens without a heading.
-  const parts = !own || isTitle(place.heading, place.title) ? [between(page, null, headings[0] ?? null), ...sections] : sections;
-  // Blocks that the reader draws in another place than the page has them: further up, so their words come last.
-  const moved = [...root.querySelectorAll(`[${NM_MOVED_ATTR}]`)].map((el): Span => {
-    const a = page.letters.findIndex((l) => el.contains(l.node));
-    let z = a;
-    while (z >= 0 && z < page.letters.length && el.contains(page.letters[z]!.node)) z++;
-    return a < 0 ? [0, 0] : [a, z];
-  });
-  const isIn = (spans: readonly Span[]) => ({ span: [a, z] }: { span: Span }) => spans.some(([from, to]) => a >= from && z <= to);
+/** Whether `root` shows the page's text as it was when the answer was checked. */
+export const isPageOf = (root: Element, place: ShownPlace): boolean => root.getAttribute(WIKI_PAGE_HASH_ATTR) === place.hash;
 
+/** The stretch of text to mark, or null when it is not certain which it is. */
+function placeOn(page: ReadPage, place: ShownPlace, asItWas: boolean): Span | null {
+  if (!asItWas) {
+    // The words stood in one place then, and stand in one now: also as a part of a line, or without the loose signs.
+    if (place.of) return null;
+    const { rows, places } = placesOf(page, place, false);
+    const [only, ...more] = place.row ? rows : places.map((p) => (p.whole ? p.span : null));
+    return more.length ? null : only ?? null;
+  }
   for (const exact of [true, false]) {
-    const all = placesOf(page, place, exact);
-    const here = [...all.filter((p) => isIn(parts)(p) && !isIn(moved)(p)), ...all.filter(isIn(moved))];
-    // The heading has got another name. The words still count when they stand in one place only.
-    if (!here.length && !sections.length && all.length) return all.length === 1 ? all[0]!.span : null;
-    const whole = here.filter((p) => p.whole);
-    const equal = [whole.filter((p) => p.row), whole, here].find((some) => some.length);
-    // Fewer than there were: only the last one left can be the claim's.
-    if (equal) return (equal[place.nth ?? 0] ?? (equal.length === 1 ? equal[0]! : null))?.span ?? null;
+    const { rows, places } = placesOf(page, place, exact);
+    const whole = places.filter((p) => p.whole);
+    const readings = [rows, ...[whole.filter((p) => p.oneLine), whole, places].map((some) => some.map((p) => p.span))];
+    const found = readings.find((some) => some.length === (place.of ?? 1));
+    if (!found) continue;
+    if (found.length > 1 && found.some(([at]) => page.letters[at]!.node.parentElement?.closest(OUT_OF_ORDER))) return null;
+    return found[place.nth ?? 0]!;
   }
   return null;
 }
@@ -170,11 +177,11 @@ export function clearPlaceMarks(root: Element): void {
   }
 }
 
-/** Marks the place inside `root`, the reader's article, and gives its marks: none when the page has changed. */
+/** Marks the place inside `root`, the reader's article, and gives its marks: none when it is not certain where it stands. */
 export function markPlace(root: Element, place: ShownPlace): HTMLElement[] {
   clearPlaceMarks(root);
   const page = readText(root);
-  const span = placeOn(root, page, place);
+  const span = placeOn(page, place, isPageOf(root, place));
   if (!span) return [];
   const pieces = new Map<Text, [number, number]>();
   for (const { node, start, end } of page.letters.slice(...span)) {

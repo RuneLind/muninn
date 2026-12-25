@@ -1,53 +1,67 @@
-/** Which one of a page's equal places a claim rests on. */
+/** Which one of a page's equal places a claim rests on, and out of how many. */
 import { plainText } from "../format/claims.ts";
 import type { CutPage, Piece, Run } from "./pieces.ts";
-import { headingKey, inWord, isTitle, isWhole, placesIn, signsOf, type Searched, type WhichPlace } from "./same-words.ts";
+import { inWord, isWhole, looseSignsOf, LOOSE_SIGN, placesIn, signsOf, type Searched, type WhichPlace } from "./same-words.ts";
 
-function searched(text: string): Searched {
-  const signs: string[] = [];
-  const joins = new Set<number>();
-  let before = "";
-  for (const c of text.normalize("NFC")) {
-    if (/\s/.test(c)) before = "";
-    else {
-      if (before && inWord(before, c)) joins.add(signs.length);
-      signs.push(before = c);
-    }
-  }
-  return { signs, opens: (at) => at === 0 || at === signs.length, joined: (at) => joins.has(at) };
+interface CheckedText extends Searched {
+  /** Whether a line or a cell opens at this sign: `opens` has the sentences of a long line too. */
+  breaks: ReadonlySet<number>;
+  /** Where each run begins. */
+  starts: number[];
 }
 
-const squeezed = (run: Run): string => signsOf(run.text).join("");
+function searched(runs: readonly Run[], exact: boolean): CheckedText {
+  const signs: string[] = [];
+  const [joins, opens, breaks] = [new Set<number>(), new Set<number>(), new Set<number>()];
+  const starts = runs.map((run, i) => {
+    const start = signs.length;
+    opens.add(start);
+    if (run.line !== runs[i - 1]?.line) breaks.add(start);
+    for (const text of run.cells?.map((c) => plainText(c)) ?? [run.text]) {
+      if (run.cells) {
+        opens.add(signs.length);
+        breaks.add(signs.length);
+      }
+      let before = "";
+      for (const c of text.normalize("NFC")) {
+        if (/\s/.test(c)) before = "";
+        else if (exact || !LOOSE_SIGN.test(c)) {
+          if (before && inWord(before, c)) joins.add(signs.length);
+          signs.push(before = c);
+        }
+      }
+    }
+    return start;
+  });
+  opens.add(signs.length);
+  return { signs, opens: (at) => opens.has(at), joined: (at) => joins.has(at), breaks, starts };
+}
 
-/** Which one of the page's equal places `piece` is, and the chapter it stands in. */
+const TAG = /<[A-Z][^>]*>/g;
+
+/** Counts whole lines and sentences, each in one line or cell, or rows with the same cells. */
 export function whichPlace(page: CutPage, piece: Piece, title: string): WhichPlace {
-  const heading = plainText(piece.heading);
-  const own = headingKey(heading);
-  const headings = page.runs.filter((r) => r.level);
+  const own = page.runs[piece.run]!;
+  const [first] = page.runs;
+  // The reader leaves out a heading that opens the page and only says its title (`readerBodyLines`).
+  const isTitle = first?.level === 1 && !page.lines.slice(0, first.line).join("").trim() && page.lines[first.line]!.trim().slice(1).trim().toLowerCase() === title.trim().toLowerCase();
+  const runs = isTitle ? page.runs.slice(1) : page.runs;
 
-  let under = "";
-  let nth = 0;
-  const words = squeezed(page.runs[piece.run]!);
-  const want = [...words];
-  const count = (run: Run): number => {
-    const text = squeezed(run);
-    // A row's text has a sign between its cells.
-    if (piece.row) return text === words && run.cells?.length === piece.row.cells.length ? 1 : 0;
-    if (!text.includes(words)) return 0;
-    return (run.cells?.map((c) => plainText(c)) ?? [run.text])
-      .map(searched)
-      .reduce((sum, part) => sum + placesIn(part, want).filter((at) => isWhole(part, at, want.length)).length, 0);
+  const find = (exact: boolean): { nth: number; of: number } => {
+    const signs = exact ? signsOf : looseSignsOf;
+    if (piece.row) {
+      const key = (run: Run) => JSON.stringify(run.cells?.map((c) => signs(plainText(c)).join("")));
+      const same = runs.filter((run) => key(run) === key(own));
+      return { nth: same.indexOf(own), of: same.length };
+    }
+    // The loose count is of the words in any form, also in what a tag says: a page that has changed is searched as widely.
+    const tags = exact ? [] : page.lines.flatMap((l, line) => (l.match(TAG) ?? []).map((text): Run => ({ text, line: -line - 1 })));
+    const text = searched([...runs, ...tags], exact);
+    const want = signs(own.text);
+    const oneLine = (at: number) => want.every((_, k) => k === 0 || !text.breaks.has(at + k));
+    const found = want.length ? placesIn(text, want).filter((at) => !exact || (isWhole(text, at, want.length) && oneLine(at))) : [];
+    return { nth: found.indexOf(text.starts[runs.indexOf(own)]!), of: found.length };
   };
-  for (const run of page.runs.slice(0, piece.run)) {
-    if (run.level) under = headingKey(run.text);
-    // What stands above the first heading is the title's own part.
-    else if (want.length && (under === own || (!under && isTitle(heading, title)))) nth += count(run);
-  }
-
-  let chapter = "";
-  if (own && headings.filter((h) => headingKey(h.text) === own).length > 1) {
-    const at = headings.findIndex((h) => h.line === piece.headingLine);
-    chapter = headings.slice(0, at).findLast((h) => h.level! < headings[at]!.level!)?.text ?? "";
-  }
-  return { ...(nth ? { nth } : {}), ...(chapter && !isTitle(chapter, title) ? { chapter } : {}) };
+  const place = find(true);
+  return place.of <= 1 && find(false).of <= 1 ? {} : place;
 }
