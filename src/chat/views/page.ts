@@ -20,6 +20,7 @@ import { wikiThreadBarScript } from "./components/wiki-thread-bar.ts";
 import { knowledgeLinksScript } from "./components/knowledge-links.ts";
 import { authedFetchScript, EXPIRED_BANNER_ID } from "./components/authed-fetch.ts";
 import { threadReadMergeScript } from "./components/thread-read-merge.ts";
+import { resolveServingProfile } from "../../config.ts";
 import type { AuthRole } from "../../auth/role.ts";
 import type { IdentityProvider } from "../../auth/introspect.ts";
 import { wsRetryScript, WS_STALLED_NOTICE_ID, WS_STALLED_NOTICE_TEXT } from "./components/ws-retry.ts";
@@ -161,7 +162,7 @@ export async function renderChatPage(opts?: { role?: AuthRole | null; authProvid
           path whose job is to degrade gracefully. */ ""}
     ${authedFetchScript(opts?.authProvider ?? null)}
     ${helpersScript}
-    ${agentStatusScript()}
+    ${agentStatusScript(resolveServingProfile() === "nais" ? "no" : "en")}
     ${requestProgressScript()}
     ${webFormatScript}
     ${inspectorScript}
