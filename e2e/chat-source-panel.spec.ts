@@ -528,15 +528,18 @@ test.describe("in the frame", () => {
     await openRules(page);
     const was = await frameUrl(page);
     const sent: string[] = [];
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
     context.on("request", (r) => { if (r.method() !== "GET") sent.push(r.url()); });
-    await putIn(page, `<a id="js" href="javascript:void(top.ran = 1)">a</a> <a id="ftp" href="ftp://map.example.invalid/x">b</a> <a id="mail" href="mailto:desk@example.invalid">c</a>
+    await putIn(page, `<a id="js" href="javascript:void(top.ran = 1)">a</a> <a id="ftp" href="ftp://map.example.invalid/x">b</a> <a id="mail" href="mailto:desk@example.invalid">c</a> <a id="broken" href="https://[">d</a>
       <form method="post" action="${OUT}"><button>Go</button></form>`);
     await inFrame(page).locator("body").evaluate(() => { const w = window as unknown as { asked: unknown[] }; w.asked = []; window.open = (...a) => { w.asked.push(a); return null; }; });
-    for (const sel of ["#js", "#ftp", "#mail", "button"]) await press(page, sel);
+    for (const sel of ["#js", "#ftp", "#mail", "#broken", "button"]) await press(page, sel);
     await page.waitForTimeout(500);
     expect(await inFrame(page).locator("body").evaluate(() => (window as unknown as { asked: unknown[] }).asked)).toEqual([["mailto:desk@example.invalid", "_blank", "noopener"]]);
     expect([await frameUrl(page), context.pages().length, sent.length]).toEqual([was, 1, 0]);
     expect(await page.evaluate(() => "ran" in window)).toBe(false);
+    expect(errors).toEqual([]);
   });
 
   test("another site that got into the frame cannot take the tab, and the next number loads the page again", async ({ page }) => {
@@ -586,22 +589,21 @@ test.describe("in the frame", () => {
     expect(got).toBe("each key once");
   });
 
-  for (const key of ["PageDown", "Meta", "Control"]) {
-    test(`${key} just after the page came: it is not scrolled back to the sentence`, async ({ page }) => {
-      const a = await openRules(page);
+  test("a key, the wheel or a press just after the page came: it is not scrolled back to the sentence", async ({ page }) => {
+    const a = await openRules(page);
+    for (const by of ["PageDown", "Meta", "Control", "wheel", "pointerdown", "touchstart"]) {
       await mark(page, a, 4).click();
       expect((await markedPlace(page)).text).toBe("Town 4849 days");
-      const [before, after] = await inFrame(page).locator("#articleWrap").evaluate(async (n, k) => {
+      const [before, after] = await inFrame(page).locator("#articleWrap").evaluate(async (n, what) => {
         const was = n.scrollTop;
-        n.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
+        n.dispatchEvent(/^[A-Z]/.test(what) ? new KeyboardEvent("keydown", { key: what, bubbles: true }) : new Event(what, { bubbles: true }));
         n.scrollTop = 0;
         await new Promise((r) => setTimeout(r, 400));
         return [was, n.scrollTop];
-      }, key);
-      expect(before).toBeGreaterThan(300);
-      expect(after).toBe(0);
-    });
-  }
+      }, by);
+      expect([by, before > 300, after]).toEqual([by, true, 0]);
+    }
+  });
 
   test("a key on marked text is the browser's too", async ({ page }) => {
     await openRules(page);
@@ -707,6 +709,28 @@ test.describe("in the frame", () => {
       expect(Math.abs(at.box.bottom - at.high)).toBeLessThan(2);
       expect(at.wide[0]).toBe(at.wide[1]);
       await expect(inFrame(page).locator("#wikiSearch, #wikiList, .wiki-bc-trail, #wikiMoreBtn, #wikiShareBtn").filter({ visible: true })).toHaveCount(0);
+    }
+  });
+
+  test("a retired page says so above its text, with what it is about, and on a narrow window with one date", async ({ page }) => {
+    const file = path.join(wiki, ".wiki-reader.json");
+    // Only a page of this kind says what it is about, and the wiki has to know the kind.
+    writeFileSync(file, JSON.stringify({ typeMap: { blogs: "blog" } }));
+    try {
+      await openRules(page, "", "---\ntype: blog\nplan_status: in-flight\ndescription: What a parcel may hold.\nsignal: none\nsignal-reason: the rules have moved\ncreated: 2026-01-03\n---\n");
+      const f = inFrame(page);
+      await expect(f.locator(".wiki-cull-banner")).toContainText("the rules have moved");
+      // As the reader puts it there when a merge came after the page's state.
+      await f.locator(".wiki-sl-flags").evaluate((n) => n.insertAdjacentHTML("beforeend", '<span data-status-date="late">older than a merge</span>'));
+      const above = f.locator(".wiki-cull-banner, .wiki-subtitle, .wiki-sl-flags, .wiki-bc-date, .wiki-bc-date-one").filter({ visible: true });
+      for (const [width, date] of [[1440, "created 3 Jan · updated today"], [320, "updated today"]] as const) {
+        await page.setViewportSize({ width, height: 800 });
+        await expect(above).toHaveText([date, /the rules have moved/, "What a parcel may hold.", "older than a merge"]);
+      }
+    } finally {
+      unlinkSync(file);
+      writeFileSync(path.join(wiki, "concepts/Rules.mdx"), PARCEL_PAGES["concepts/Rules.mdx"]!);
+      await rescan(page);
     }
   });
 
@@ -1178,6 +1202,10 @@ test("a page that is closed is taken away, and opened again it is a fresh one", 
   // A new choice of theme reaches the page that is open now.
   await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
   await expect(inFrame(page).locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.evaluate(() => document.documentElement.setAttribute("data-palette", "sand"));
+  await expect(inFrame(page).locator("html")).toHaveAttribute("data-palette", "sand");
+  await page.evaluate(() => document.documentElement.removeAttribute("data-theme"));
+  await expect(inFrame(page).locator("html")).not.toHaveAttribute("data-theme");
   await page.keyboard.press("Escape");
   await expect(frames).toHaveCount(0);
 
@@ -1193,6 +1221,25 @@ test("a page that is closed is taken away, and opened again it is a fresh one", 
   await showPage(page, a, 0);
   await markedPlace(page);
   expect(await page.evaluate(() => history.length)).toBe(steps);
+  await page.getByRole("button", { name: "All sources" }).click();
+  // And when the reader is there, but not its page: nobody asks the server why.
+  const reads: Route[] = [];
+  await page.route(READ, async (r) => { reads.push(r); }, { times: 2 });
+  await showPage(page, a, 0);
+  await expect.poll(() => reads.length).toBe(1);
+  await page.getByRole("button", { name: "All sources" }).click();
+  const before = loads;
+  await page.waitForTimeout(300);
+  expect(loads).toBe(before);
+  // Another number is pressed by then: its own page comes, and nothing is said of the first one.
+  await showPage(page, answers[5]!, 1);
+  await expect.poll(() => reads.length).toBe(2);
+  await mark(page, answers[5]!, 2).click();
+  for (const read of reads) void read.continue().catch(() => {});
+  expect((await markedPlace(page)).text).toBe("Two weeks late25");
+  await page.waitForTimeout(300);
+  await expect(marks(page)).toHaveText(["Two weeks late", "25"]);
+  await expect(page.locator(".src-over-line")).toBeEmpty();
 
   // The thread is left with the page open. The list of threads is hidden then, so the press is sent by hand.
   await page.locator(".thread-item", { hasText: "elsewhere too" }).dispatchEvent("click");
@@ -1210,6 +1257,8 @@ test("by keyboard: Enter goes to the card, Escape back to the card and to the nu
   await expect(lit(page)).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(number).toBeFocused();
+  // Beside the chat the card is still the pressed one.
+  await expect(lit(page)).toHaveCount(1);
   await page.keyboard.press("Enter");
   await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
@@ -1283,7 +1332,7 @@ test("a page opened from a card in the list: its number is lit, and closing goes
   await expect(mark(page, a, 1)).toBeFocused();
 });
 
-test("a page from the list whose number is out of sight: what the reader has on the screen stays there", async ({ page }) => {
+test("a page from the list: what the reader has on the screen stays there, and so does its number when it is there", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 500 });
   await openAnswered(page);
   // Large letters: the lines break in other places when the page takes its room.
@@ -1301,6 +1350,18 @@ test("a page from the list whose number is out of sight: what the reader has on 
   await page.keyboard.press("Escape");
   await expect(over(page)).toBeHidden();
   expect(await readingAt(page)).toEqual(before);
+
+  // A number that is on the screen stays there, below lines that break anew.
+  const number = mark(page, answers[3]!, 4);
+  await number.click();
+  await scrollChat(page, "near", number);
+  const at = (await chatAt(page, number)).y;
+  await showIn(listed(page, 4)).click();
+  await markedPlace(page);
+  expect(Math.abs((await chatAt(page, number)).y - at)).toBeLessThan(3);
+  await page.keyboard.press("Escape");
+  await expect(over(page)).toBeHidden();
+  expect(Math.abs((await chatAt(page, number)).y - at)).toBeLessThan(3);
 });
 
 test("a page from the list that the server refuses, with no number pressed: the focus goes to its card", async ({ page }) => {
@@ -1366,7 +1427,7 @@ test("a page opened in the list and closed in a narrow window goes back to the c
   await page.keyboard.press("Enter");
   await markedPlace(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.locator('[role="dialog"], [aria-modal]')).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(showIn(lit(page))).toBeFocused();
 });
@@ -1387,7 +1448,10 @@ test("Tab goes from the head to the sentence and on from there, and the keys scr
   try {
     await showPage(page, answers[3]!, 4);
     expect((await markedPlace(page)).text).toContain("Town 48");
-    const at = await frameAt(page);
+    // The page stands still before it is measured: its drawing has come, and the panel has moved it to the sentence again.
+    await expect(inFrame(page).locator("svg .node").first()).toBeVisible();
+    let at = -1;
+    await expect.poll(async () => { const was = at; at = await frameAt(page); return was === at; }, { intervals: [300] }).toBe(true);
     expect(at).toBeGreaterThan(500);
     await expect(page.getByRole("button", { name: "All sources" })).toBeFocused();
     await page.keyboard.press("Tab");
@@ -1590,6 +1654,8 @@ for (const { what, index, from = SPRING, to, own, link, answer = 3, file = "conc
   { what: "with a link in the middle", index: 5, to: `The list is [made new](${href}) every spring.`, own: "made new" },
   { what: "that is a table row of links", index: 4, from: "| Town 48 | 49 days |", to: `| [Town 48](${href}) | [49 days](${href}) |`, own: "Town 48", link: true },
   { what: "in a closed fold", index: 1, from: "", to: "" },
+  { what: "in the table behind a chart", index: 4, from: "| Town 48 | 49 days |", to: '\n<Chart kind="bars" value="Days" caption="Days">\n\n| Town | Days |\n|---|---|\n| Town 48 | 49 days |\n| Town 0 | 1 days |\n\n</Chart>\n\n| Town | Days |\n|---|---|' },
+  { what: "in the folded rest of a decision", index: 5, to: `\n<DecisionLog>\n\n- **D1** — The price stays. (2026-02-04)\n\n  ${SPRING}\n\n</DecisionLog>\n` },
   { what: "in a tab that is not shown", index: 1, from: "", to: "", answer: 2, file: "concepts/Journey.mdx" },
 ] as { what: string; index: number; from?: string; to: string; own?: string; link?: true; answer?: number; file?: string }[]) {
   test(`Tab and Shift+Tab reach everything on the page, with a sentence ${what}`, async ({ page, context }) => {
@@ -1622,6 +1688,7 @@ for (const { what, index, from = SPRING, to, own, link, answer = 3, file = "conc
       await page.keyboard.press("Enter");
       const tab = await opened;
       expect(tab?.url()).toBe(link ? href : undefined);
+      expect(context.pages().length).toBe(link ? 2 : 1);
       await page.bringToFront();
       expect(await focusNow(page)).toBe("sentence");
     } finally {
@@ -1641,6 +1708,14 @@ test("Tab from the head: back to the sentence after a scroll, and the browser's 
   await page.keyboard.press("Tab");
   expect(await focusNow(page)).toBe("sentence");
   await expect(marks(page).first()).toBeInViewport();
+  // In a fold that was closed since.
+  await mark(page, answers[3]!, 1).click();
+  await expect(marks(page)).toHaveText("You may not send live animals or fireworks.");
+  await marks(page).evaluate((n) => { n.closest("details")!.open = false; });
+  await headLink(page).focus();
+  await page.keyboard.press("Tab");
+  expect(await focusNow(page)).toBe("sentence");
+  await expect(marks(page)).toBeInViewport();
   // A place that stays hidden cannot take the focus.
   await headLink(page).focus();
   await inFrame(page).locator(".wiki-article").evaluate((n) => { n.style.display = "none"; });
@@ -1717,6 +1792,21 @@ test("Escape with something of the site's open takes that first, wherever the fo
       expect([where, what, await over(page).isVisible()]).toEqual([where, what, false]);
     }
   }
+  // The earlier discussions of a wiki page's thread: a list that Escape closes and that keeps no trace of it.
+  await showPage(page, a, 1);
+  await markedPlace(page);
+  const earlier = page.locator("[data-wiki-earlier-list]");
+  await page.locator("#chatWikiBar").evaluate((n) => {
+    (n as HTMLElement).hidden = false;
+    n.innerHTML = "<details data-wiki-earlier-list open><summary>Earlier discussions (1)</summary><ul><li>One</li></ul></details>";
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") n.querySelector("details")!.open = false; });
+  });
+  await expect(earlier).toBeVisible();
+  await mark(page, a, 1).focus();
+  await page.keyboard.press("Escape");
+  expect([await earlier.getAttribute("open"), await over(page).isVisible()]).toEqual([null, true]);
+  await page.keyboard.press("Escape");
+  await expect(over(page)).toBeHidden();
   // A press in the page is a press beside the menus.
   await showPage(page, a, 1);
   await markedPlace(page);
@@ -2393,6 +2483,16 @@ test("a list that says something else now: the focus is on the same card, or els
   await expect(mark(page, a, 4)).toHaveCount(0);
   expect(await focusOf(page)).toBe(`answer ${a.id}`);
 
+  // Two claims share a card, and one of them has no source now: the focus stays on what is left of the card.
+  const two = answers[0]!;
+  await mark(page, two, 2).click();
+  await expect(page.locator('#inspectorSources .src-card[data-claims="[1,2]"]')).toBeFocused();
+  const half = live.own(two);
+  half.marks![1] = { mark: "none" };
+  live.check(two.id, half);
+  await expect(page.locator(".src-without li")).toHaveCount(2);
+  await expect(listed(page, 2)).toBeFocused();
+
   // No number is pressed, and a new answer takes the panel over, with a first card of its own.
   await page.reload();
   const again = answers.at(-1)!;
@@ -2420,6 +2520,7 @@ const drawersNow = (page: Page) => page.evaluate(() => {
   return {
     open,
     inert: document.querySelectorAll("[inert]").length,
+    modal: document.querySelectorAll('[role="dialog"][aria-modal="true"]').length,
     chat: can(document.getElementById("chatInput")),
     header: can(document.querySelector("header a")),
     threads: can(document.getElementById("newThreadBtn")),
@@ -2428,14 +2529,19 @@ const drawersNow = (page: Page) => page.evaluate(() => {
   };
 });
 /** No drawer, and everything can be reached again. */
-const FREE = { open: [], inert: 0, chat: true, header: true, threads: true, side: true, dialogs: [] };
+const FREE = { open: [], inert: 0, modal: 0, chat: true, header: true, threads: true, side: true, dialogs: [] };
 const holdsFocus = (page: Page, column: string) => page.evaluate((c) => document.querySelector(c)!.contains(document.activeElement), column);
+
+const ISSUE = "<!-- research:jira -->\nABC-1 A parcel is lost";
+/** A thread about an issue has agents at work on it. */
+const withAgents = (page: Page, threadId: string) =>
+  page.route("**/chat/dev-run/by-thread/*", (r) => r.fulfill({ json: { run: { id: "r1", threadId, status: "running", issueKey: "ABC-1" }, handoffs: [{ id: "h1", role: "coder", peerName: "p", status: "working" }], events: [] } }));
 
 test("a press inside a drawer never closes it, whatever becomes of the pressed node", async ({ page }) => {
   const thread = await newThread("runs");
-  await sql!`INSERT INTO messages (user_id, bot_name, role, content, thread_id) VALUES (${USER}, ${BOT}, 'user', ${"<!-- research:jira -->\nABC-1 A parcel is lost"}, ${thread})`;
+  await sql!`INSERT INTO messages (user_id, bot_name, role, content, thread_id) VALUES (${USER}, ${BOT}, 'user', ${ISSUE}, ${thread})`;
   try {
-    await page.route("**/chat/dev-run/by-thread/*", (r) => r.fulfill({ json: { run: { id: "r1", threadId: thread, status: "running", issueKey: "ABC-1" }, handoffs: [{ id: "h1", role: "coder", peerName: "p", status: "working" }], events: [] } }));
+    await withAgents(page, thread);
     await page.setViewportSize({ width: 1000, height: 800 });
     await open(page, thread);
     const side = page.locator("#sideBtn");
@@ -2502,7 +2608,7 @@ for (const [who, width, id, first, name] of [
       expect(await holdsFocus(page, COLUMN[id])).toBe(true);
       if (first) expect(await page.evaluate(() => document.activeElement!.textContent!.trim())).toBe(first);
       expect(await drawersNow(page)).toEqual({
-        open: [id], inert: expect.any(Number), chat: false, header: false, threads: id === "threadsBtn", side: id === "sideBtn", dialogs: [name],
+        open: [id], inert: expect.any(Number), modal: 1, chat: false, header: false, threads: id === "threadsBtn", side: id === "sideBtn", dialogs: [name],
       });
       for (const step of ["Tab", "Shift+Tab"]) {
         for (let n = 0; n < 12; n++) {
@@ -2759,7 +2865,7 @@ test("the page opened over a drawer: what is inert follows the one on top", asyn
     await card.press("Enter");
     await markedPlace(page);
     expect(await shown()).toEqual([".src-back"]);
-    await expect(page.locator('[role="dialog"]')).toHaveCount(1);
+    await expect(page.locator('[role="dialog"][aria-modal="true"]')).toHaveCount(1);
     if (last === "Escape") {
       await page.getByRole("button", { name: "Back to the answer" }).press("Enter");
       await expect(card).toBeFocused();
@@ -2791,6 +2897,7 @@ test("a chosen answer stays when a new one comes, and the answer never moves", a
     await expect(page.locator("#inspectorSources")).toContainText("Checking the answer against the wiki …");
     release();
     await expect(page.locator(".src-misfit")).toHaveText("1 claim does not match the page");
+    await expect(page.locator(".rp-trace-link")).toBeVisible();
     // Not pressed yet: a new answer takes the panel over.
     hold();
     await ask(page, PARCEL_ANSWERS[4]!.question);
@@ -2858,6 +2965,19 @@ test("a narrow window: the card under its paragraph, the page over the chat, and
   }
   expect(await body(answers[1]!).evaluate((n) => n.innerHTML)).toBe(html);
 
+  // A number pressed while a card is open above it stays under the finger.
+  await page.setViewportSize({ width: 390, height: 1100 });
+  const lower = mark(page, answers[2]!, 2);
+  await mark(page, answers[2]!, 0).click();
+  await scrollChat(page, "near", lower);
+  const stood = (await chatAt(page, lower)).y;
+  await lower.click();
+  await expect(page.locator(".is-inline")).toContainText("rings the bell twice");
+  // The browser scrolls by whole pixels, and the lines are parts of one high.
+  expect(Math.abs((await chatAt(page, lower)).y - stood)).toBeLessThan(3);
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 390, height: 800 });
+
   const a = answers[3]!;
   await mark(page, a, 1).click();
   await page.locator(".is-inline").getByRole("button", { name: /Show the place/ }).click();
@@ -2887,6 +3007,17 @@ test("a teammate on the shared instance: the sources alone beside the chat, in N
   await page.getByRole("button", { name: "Alle kilder" }).click();
   await expect(lit(page)).toBeVisible();
 
+  // An answer that comes now: the way to its run, and to the agents of a thread with an issue, is there but not shown.
+  const thread = await newThread("new here");
+  await sql!`INSERT INTO messages (user_id, bot_name, role, content, thread_id) VALUES (${USER}, ${BOT}, 'user', ${ISSUE}, ${thread})`;
+  await withAgents(page, thread);
+  await open(page, thread, NAIS_BASE);
+  await ask(page, PARCEL_ANSWERS[4]!.question);
+  await expect(page.locator('.msg-source-note[data-state="done"]')).toHaveCount(1);
+  for (const way of [".rp-trace-link", ".dev-run-open"]) await expect(page.locator(way)).toHaveCount(1);
+  await expect(page.locator(".rp-trace-link, .dev-run-open").filter({ visible: true })).toHaveCount(0);
+
+  await openAnswered(page, NAIS_BASE);
   await page.setViewportSize({ width: 390, height: 800 });
   await page.getByRole("button", { name: "Kilder", exact: true }).click();
   await expect(page.locator("#inspectorSources .src-head")).toBeInViewport();

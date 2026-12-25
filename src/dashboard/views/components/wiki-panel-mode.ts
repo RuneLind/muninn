@@ -28,7 +28,8 @@ export function wikiPanelStyles(): string {
   // The controls that write a page, ask a model or start a chat; the last one asks from a key's card.
   const sends = [...WIKI_READ_SLICE_HIDDEN_SELECTOR.split(","), "[data-key-trace]"].map((s) => `${b} ${s.trim()}`).join(", ");
   // Around the page only these stand: the line about an old copy, the dates, and in the head the title, the state
-  // and the mark on a retired page. Named by what stays, so that a new control of the reader is not shown.
+  // and the mark on a retired page. The panes, the page list, the dates and the head are named by what stays. What is
+  // new under `body`, between the dates and the article, beside the article or inside the state is shown until it is named here.
   const hidden = [
     "> header", ".wiki-focus-bar", `#${SEL_BAR_ID}`, `#${SEL_MENU_ID}`, ".wiki-sec",
     ".wiki-layout > :not(#wikiRailPane, .wiki-pane:nth-child(2))",

@@ -12,14 +12,14 @@ import { whichPlace } from "../../../answer-sources/which-place.ts";
 import { plainText } from "../../../format/claims.ts";
 import { PARCEL_PAGES } from "../../../test/parcel-wiki.ts";
 import { sha256 } from "../../../utils/date-hash.ts";
-import { renderWikiHtml, stripFrontmatter } from "../../../wiki/render.ts";
+import { questionRenderOptionsFor, renderWikiHtml, stripFrontmatter } from "../../../wiki/render.ts";
 import { PEEK_CLASS } from "../../../dashboard/views/components/wiki-ref-dom.ts";
 import { clearPlaceMarks, markPlace } from "./source-place.ts";
 
 function reader(markdown: string, title: string): Element {
   const win = new Window({ settings: { disableJavaScriptEvaluation: true } });
   const root = win.document.createElement("div");
-  root.innerHTML = renderWikiHtml(markdown, () => undefined, { stripTitle: title, views: true, readerShapes: true });
+  root.innerHTML = renderWikiHtml(markdown, () => undefined, { stripTitle: title, views: true, readerShapes: true, question: questionRenderOptionsFor(markdown, null, false) });
   return root as unknown as Element;
 }
 function placeOf(markdown: string, title: string, piece: Piece): ShownPlace {
@@ -52,11 +52,16 @@ function textBefore(root: Element, node: Node): number {
   return length;
 }
 
+function textNodes(node: Node): number {
+  return node.nodeType === 3 ? 1 : [...node.childNodes].reduce((sum, n) => sum + textNodes(n), 0);
+}
+
 test.each(Object.entries(PARCEL_PAGES))("%s: every piece is found under its own heading", (relPath, markdown) => {
   const title = /^title: (.*)$/m.exec(markdown)?.[1] ?? /^# (.*)$/m.exec(markdown)![1]!;
   const root = reader(markdown, title);
   root.setAttribute("data-page-hash", sha256(markdown));
   const html = root.innerHTML;
+  const texts = textNodes(root);
   const { pieces } = cutPage(stripFrontmatter(markdown));
   expect(pieces.length).toBeGreaterThan(1);
   const got = pieces.map((piece) => [piece.line, piece.text, marked(root, placeOf(markdown, title, piece))]);
@@ -67,6 +72,8 @@ test.each(Object.entries(PARCEL_PAGES))("%s: every piece is found under its own 
   }));
   clearPlaceMarks(root);
   expect(root.innerHTML).toBe(html);
+  // A word that stays cut in two would count as two words the next time.
+  expect(textNodes(root)).toBe(texts);
   // No two pieces share a place, and none stands before an earlier one.
   const at = pieces.map((piece) => {
     const mark = markPlace(root, placeOf(markdown, title, piece))[0];
@@ -120,6 +127,7 @@ describe("the page is as it was: the server's place and the frame's mark are one
     ["tasks", "- [ ] It is free.\n- [x] It is free.\n\nIt is free.\n"],
     ["a list of decisions, and one of dates", "<DecisionLog>\n\n- **D1** — It is free.\n- **D2** — Ask.\n\n</DecisionLog>\n\nIt is free.\n\nIt is free.\n"],
     ["a block that is moved from before a block of code", "<Tldr>\n\nAsk.\n\n</Tldr>\n\nIt is free.\n\n<NextMoves>\n\n<Lane kind=\"you\">\n\n- It is free.\n\n</Lane>\n\n</NextMoves>\n\n```\nx\n```\n\nIt is free.\n"],
+    ["an item whose id has a box of its own, and a line that only says the same", "<DecisionLog>\n\n- **D1**: It is free.\n\n</DecisionLog>\n\nD1: It is free.\n"],
     ["forty in a row", "It is free.\n\n".repeat(40)],
   ])("%s: each of the equal ones", (_what, page) => {
     const got = marksOf(page);
@@ -164,6 +172,18 @@ describe("the page is as it was: the server's place and the frame's mark are one
 
   test("the title that opens a page is no place, and a later heading of that name is", () => {
     expect([markOn("# vans\n\n@Vans\n\n## Vans\n\nVans\n"), markOn("# vans\n\nVans\n\n## Vans\n\n@Vans\n")]).toEqual(["its own", "its own"]);
+    // The reader leaves it out in whatever letters it stands, and keeps a heading of a lower level.
+    expect([markOn("# vans\n\n@vans\n"), markOn("## Vans\n\n@Vans\n")]).toEqual(["its own", "its own"]);
+  });
+  test("a line break that the page writes as a tag, in each of its forms, and one in code, which is its letters", () => {
+    const pages = ["<br>", "<br/>", "<br />", "<BR>"].map((br) => `Ask.\n\n@Bring the key${br}before noon.\n`);
+    expect([...pages, "Ask.\n\n@Write `<br>` between two lines.\n"].map((page) => markOn(page))).toEqual(Array(5).fill("its own"));
+  });
+  test("a line that the reader draws with a sign of its own in front", () => {
+    expect([markOn("> - @Ask first.\n"), markOn("> [!warning]- @Ask first.\n> It is free.\n"), markOn("<Diff>\n\n+ @Ask first.\n\n</Diff>\n")]).toEqual(["its own", "its own", "its own"]);
+  });
+  test("words that the reader glues to a number of its own", () => {
+    expect(markOn('<Meter value="1" max="3">@Desks booked</Meter>\n')).toBe("its own");
   });
 
   test("what the reader prints from a tag is no place", () => {
@@ -174,6 +194,13 @@ describe("the page is as it was: the server's place and the frame's mark are one
   test("what the reader draws in another order than the page: no mark, and its own when it says which order that was", () => {
     const lanes = "<NextMoves>\n\n<Lane kind=\"blocked\">\n\n- It is free.\n\n</Lane>\n\n<Lane kind=\"you\">\n\n- It is free.\n\n</Lane>\n\n</NextMoves>\n";
     expect(marksOf(lanes)).toEqual(["none", "none"]);
+    // Alone there it is certain which it is.
+    expect(marksOf(lanes.replace("free.\n\n</Lane>\n\n</NextMoves>", "red.\n\n</Lane>\n\n</NextMoves>"))).toEqual(["its own"]);
+    // A question's card is drawn in the lane that waits for its answer, or among those that are settled.
+    const card = "<Question id=\"O1\">\n\nIt is free.\n\n</Question>\n";
+    const waits = "<NextMoves>\n\n<Lane kind=\"waiting\">\n\n- Answer O1.\n\n</Lane>\n\n</NextMoves>\n\nIt is free.\n\n";
+    expect(marksOf(waits + card)).toEqual(["none", "none"]);
+    expect(marksOf(`${waits}${card}\n<DecisionLog>\n\n- **D1**: Red it is.\n- **O1**: Which? Closed 2027-02-04 (D1).\n\n</DecisionLog>\n`)).toEqual(["none", "none"]);
     const page = "<DecisionLog>\n\n- D1: It is free.\n- D1: It is free.\n\n</DecisionLog>\n";
     const root = reader(page, "Vans");
     const items = [...root.querySelectorAll("li")];
@@ -225,6 +252,7 @@ describe("the page has changed", () => {
     ["an equal one before it", ONE, `It is free.\n\n${ONE}`, "none"],
     ["an equal one after it", ONE, `${ONE}It is free.\n`, "none"],
     ["the words inside a longer sentence too", ONE.replace(S, "@it is free."), `${ONE.replace(S, "@it is free.")}For us, it is free.\n`, "none"],
+    ["the words at the start of a longer word too", ONE.replace(S, "@It is free"), `${ONE.replace(S, "@It is free")}It is freezing.\n`, "its own"],
     ["the words with a sign more too", ONE, `${ONE}It ~is free.\n`, "none"],
     ["it is a task", ONE.replace(S, "- [ ] @It is free."), ONE.replace(S, "- [ ] @It is free.").replace("40 kr", "50 kr"), "its own"],
     ["it is a task that is done now", ONE.replace(S, "- [ ] @It is free."), ONE.replace(S, "- [x] @It is free."), "none"],

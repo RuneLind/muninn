@@ -16,7 +16,7 @@ const STEP_MS = 80;
 const KEY_PEEK: typeof KEY_PEEK_ID = "wikiKeyPeek";
 /** What the reader itself closes with Escape. Only some of it says that it took the key. */
 const READERS_OWN = `${MODAL_SELECTOR}, #${KEY_PEEK}, .fc-card`;
-/** Escape in one of these is the field's own, here and in the chat page. */
+/** Escape in one of these is the field's own, here and in the chat page. Not in an open drawer: there it closes the drawer. */
 export const FIELDS = "textarea, select, input, [contenteditable]";
 /** How far a key scrolls, in screens and in pixels. */
 const SCROLLS: Record<string, [number, number]> = { PageDown: [0.9, 0], PageUp: [-0.9, 0], ArrowDown: [0, 40], ArrowUp: [0, -40] };

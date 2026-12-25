@@ -4,7 +4,8 @@
  * the reader's HTML (`source-place.ts`). No imports, so the browser can read it.
  */
 
-/** Which of a page's equal places a claim rests on. Both are left out when its words stand nowhere else on the page. */
+/** Which of a page's equal places a claim rests on. Both are left out when no other is found: for a row among the
+ *  rows, for other words in the page file, so not in a csv file that the page draws. */
 export interface WhichPlace {
   /** Counts from 0, in the page's order. */
   nth?: number;
