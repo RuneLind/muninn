@@ -1,7 +1,8 @@
 /**
  * The marks behind an answer's claims, in a browser: they come after the
  * answer and move no line of it, at a wide and a narrow window; the room for a
- * mark stays on the line of its claim's last word; a reload in the
+ * mark stays on the line of its claim's last word, and is nothing to a screen
+ * reader until the mark is there; a reload in the
  * middle of the check and after it shows the same; a copied answer has no marks
  * in it. And the admins' page over the checks, and a real shutdown in the middle
  * of a check. Layout, copying and the exit are what a unit test cannot see.
@@ -64,6 +65,23 @@ The map of the house hangs on the wall by the stairs.`,
   claims: [{ claim: "", piece: "three weeks", fit: "same" }],
 };
 
+/** Claims that end in a word nearly as wide as a narrow column. */
+const WORDS: AnswerRule = {
+  question: "Where is each rule kept?",
+  read: ["concepts/Loans.md"],
+  answer: `The rule for a child is in renewTheLibraryCardOfEachChildNow
+
+The number of days is in longest_loan_of_a_book_to_a_child_in_day
+
+A letter about it is called a bibliotekkortfornyelsesbegrunnelsen
+
+All of it stands at https://library.example/loans/of/books?for=children&weeks=3
+
+- The same number of days is in \`longest_loan_of_a_book_to_a_child_in_day\`
+- The page on it is ${pageLink("Loans")}, and its name is **bibliotekkortfornyelsesbegrunnelsen**`,
+  claims: [{ claim: "", piece: "three weeks", fit: "same" }],
+};
+
 let muninn: ChildProcess | undefined;
 let model: SourceModel | undefined;
 let root = "";
@@ -109,7 +127,7 @@ test.beforeAll(async () => {
   ({ wiki, bots } = library);
   await assertPortFree(e2ePort("chat-answer-sources/fake"));
   model = await startSourceModel(e2ePort("chat-answer-sources/fake"));
-  model.rules = [LOANS, ROOMS, RULES];
+  model.rules = [LOANS, ROOMS, RULES, WORDS];
   writeFileSync(path.join(library.botDir, "config.json"), JSON.stringify({ connector: "openai-compat", model: "m", baseUrl: model.baseUrl, answerSources: { tools: [LIBRARY_TOOL] } }));
 
   sql = postgres(TEST_DB, { max: 2 });
@@ -272,6 +290,69 @@ test("the room for a mark stays on the line of its claim's last word at every wi
   await expect(note(page)).toHaveAttribute("data-state", "done");
   expect((await signs(page)).filter(Boolean)).toHaveLength(13);
   expect(await sweep()).toEqual(empty);
+});
+
+test("the room stays with the last letters of a word that is wider than the column, empty and drawn", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const release = holdCheck();
+  await open(page, await newThread("words"));
+  await ask(page, WORDS.question);
+  await expect(note(page)).toHaveAttribute("data-state", "running");
+  await settled(page);
+  // Per width: the answer's height, and the rooms that do not stand right behind their word's last letter.
+  const sweep = () => page.locator(".msg-bot .msg-body").evaluate((body: HTMLElement) => {
+    const lastLetters = [...body.querySelectorAll(".src-slot")].map((slot) => {
+      const walk = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      while (walk.nextNode() && walk.currentNode.compareDocumentPosition(slot) & Node.DOCUMENT_POSITION_FOLLOWING) {
+        const end = (walk.currentNode as Text).data.trimEnd().length;
+        if (end) { range.setStart(walk.currentNode, end - 1); range.setEnd(walk.currentNode, end); }
+      }
+      return { slot, range };
+    });
+    const out: { width: number; height: number; away: number[] }[] = [];
+    for (let width = 200; width <= 560; width += 2) {
+      Object.assign(body.style, { width: `${width}px`, flex: "none" });
+      const away = lastLetters.flatMap(({ slot, range }, i) => {
+        const [a, b] = [range.getBoundingClientRect(), slot.getBoundingClientRect()];
+        return Math.abs((a.top + a.bottom) / 2 - (b.top + b.bottom) / 2) < 8 && b.left >= a.right - 1 && b.width === 20 ? [] : [i];
+      });
+      out.push({ width, height: body.offsetHeight, away });
+    }
+    body.removeAttribute("style");
+    return out;
+  });
+  const empty = await sweep();
+  expect(empty).toHaveLength(181);
+  expect(empty.filter((w) => w.away.length).map((w) => `${w.width} px: ${w.away}`)).toEqual([]);
+  release();
+  await expect(note(page)).toHaveAttribute("data-state", "done");
+  expect((await signs(page)).filter(Boolean)).toHaveLength(6);
+  expect(await sweep()).toEqual(empty);
+});
+
+test("a screen reader meets nothing at a claim without a mark, and the mark's name at one with it", async ({ page }) => {
+  const release = holdCheck();
+  await open(page, await newThread("spoken"));
+  await ask(page, LOANS.question);
+  await expect(note(page)).toHaveAttribute("data-state", "running");
+  await settled(page);
+  const cdp = await page.context().newCDPSession(page);
+  const spoken = async () => {
+    const { nodes } = await cdp.send("Accessibility.getFullAXTree");
+    const said = nodes.filter((n) => !n.ignored).map((n) => ({ role: n.role?.value as string, name: (n.name?.value ?? "") as string }));
+    return {
+      answer: said.some((n) => n.role === "StaticText" && n.name.includes("These are the rules")),
+      unseen: said.filter((n) => /^\p{Cf}+$/u.test(n.name)).length,
+      marks: said.filter((n) => n.role === "image" && /source|page/.test(n.name)).map((n) => n.name).toSorted(),
+    };
+  };
+  expect(await spoken()).toEqual({ answer: true, unseen: 0, marks: [] });
+  release();
+  await expect(note(page)).toHaveAttribute("data-state", "done");
+  expect(await spoken()).toEqual({ answer: true, unseen: 0, marks: [
+    "does not match the page", "no source", "source 1", "source 1", "source 2, says only a part of this", "source 3",
+  ] });
 });
 
 test("a reload during the check and after it shows the same marks, and a copied answer has none", async ({ page }) => {

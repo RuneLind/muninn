@@ -78,16 +78,29 @@ export function sourceChecksScript(): string {
     if (known) clearTimeout(known.timer);
     var now = { state: check.state, reason: check.reason, marks: check.marks, at: ++liveSeq };
     if (check.state === 'running') {
-      // The page stops waiting, for good; a result that comes later is still drawn.
+      // «failed» on the word of a read, and for good; a result that comes later is still drawn.
       var left = ${SOURCE_CHECK_LIMIT_MS + RESULT_ON_ITS_WAY_MS} - (check.elapsedMs || 0);
-      now.late = left <= 0 || !!(known && known.late);
+      now.late = left <= 0 || !!(known && (known.late || known.timeUp));
       if (!now.late) now.timer = setTimeout(function() {
-        now.late = true;
-        keepPlace(function() { drawSourceCheck(id); }, true);
+        // The end can have been lost, so the thread is read once more. A read sent
+        // before this does not decide. A thread that is not open is read when it is.
+        now.timeUp = true;
+        now.at = ++liveSeq;
+        if (threadReadOut || messageNode(id)) catchUpThread();
       }, left);
     }
     sourceChecks.set(id, now);
     drawSourceCheck(id);
+  }
+
+  // After a read, or the last try at one: a check it told of has a new entry, so one
+  // whose time is up and that is still here is not known.
+  function dropUntoldSourceChecks(sentSeq) {
+    sourceChecks.forEach(function(check, id) {
+      if (!check.timeUp || check.at > sentSeq || !messageNode(id)) return;
+      check.untold = true;
+      drawSourceCheck(id);
+    });
   }
 
   function sourceMarkLabel(m) {
@@ -123,6 +136,7 @@ export function sourceChecksScript(): string {
 
     var t = SOURCE_CHECK_TEXT;
     var note = node.querySelector('.msg-source-note');
+    if (check.untold) { if (note) note.remove(); return; }
     if (!note) {
       note = document.createElement('div');
       note.className = 'msg-source-note';
@@ -151,13 +165,17 @@ export function sourceChecksScript(): string {
 export function sourceCheckStyles(): string {
   return `
     /* The room is the same empty and drawn, so no line moves when the marks come. It is
-       plain inline text that begins with a word joiner: a box could go to a line of its
-       own, and this stays with the claim's last word. The mark lies in its padding. */
+       plain inline text, as a box could go to a line of its own, and the mark lies in its
+       padding. The zero width joiner counts as a part of the letter before it, so a word
+       too wide for the column breaks inside, never between its end and the room. */
     .src-slot {
       padding: 0 10px; margin: 0 1px 0 4px; border-radius: 9px; vertical-align: middle; position: relative; top: -1px;
       font: 600 11px/1 -apple-system, BlinkMacSystemFont, sans-serif; white-space: nowrap; user-select: none;
     }
-    .src-slot::before { content: "\\2060"; }
+    .src-slot::before { content: "\\200D" / ""; }
+    /* WebKit alone knows this font. It breaks before any text here, and never before a
+       span with none; Chromium would let such a span out of the column. */
+    @supports (font: -apple-system-body) { .src-slot::before { content: none; } }
     .src-slot[data-sign]::after {
       content: attr(data-sign); position: absolute; left: 0; top: calc(50% - 9px); box-sizing: border-box;
       display: flex; align-items: center; justify-content: center;

@@ -1616,6 +1616,7 @@ const CHAT_SCRIPT = `
       });
       // A live answer that the read was sent too early to hold.
       lives.forEach(function(l) { drawSourceCheck(l.id); });
+      dropUntoldSourceChecks(sentSeq);
       // Cross-platform banner for non-web conversations
       if (convType !== 'web' && !chatMessages.querySelector('.cross-platform-banner')) {
         var banner = document.createElement('div');
@@ -1750,6 +1751,7 @@ const CHAT_SCRIPT = `
       return;
     }
     keepPlace(function() {
+      dropUntoldSourceChecks(liveSeq);
       showChatTransientError('What came while the connection was down could not be read. Select the thread again to see it.');
       catchUpErrorShown = true;
     });
