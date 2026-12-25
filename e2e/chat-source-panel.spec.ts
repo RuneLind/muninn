@@ -278,7 +278,7 @@ test("the page beside the answer changes nothing in the browser's memory, and is
     await markedPlace(page);
   }
   const f = inFrame(page);
-  for (const gone of ["body > header", "#wikiRailPane", ".wiki-conn-pane", "#wikiBreadcrumb"]) await expect(f.locator(gone)).toBeHidden();
+  for (const gone of ["body > header", "#wikiRailPane", ".wiki-conn-pane", ".wiki-bc-trail"]) await expect(f.locator(gone)).toBeHidden();
   // The reader's own keys: a page list, a side pane, a theme.
   await f.locator("#articleWrap").click({ position: { x: 5, y: 5 } });
   for (const key of ["t", "f", "[", "]", "/"]) await page.keyboard.press(key);
@@ -313,15 +313,134 @@ test("a link on the page opens a new tab, and one inside the page scrolls", asyn
 const OUT = "https://map.example.invalid/x";
 const OUT_PAGE = `<button onclick="top.location = 'https://map.example.invalid/top'">Log in</button>`;
 const frameUrl = async (page: Page) => (await (await page.locator(".src-over iframe").elementHandle())!.contentFrame())!.url();
+const rescan = (page: Page) => page.request.get(`${BASE}/api/wiki/pages?wiki=${LIBRARY}&refresh=1`);
 /** The page of the answer «What may I send?» with more text at its end, opened at the first number. */
-async function openRules(page: Page, more = ""): Promise<Answer> {
+async function openRules(page: Page, more = "", head = ""): Promise<Answer> {
   await page.context().route("https://map.example.invalid/**", (r) => r.fulfill({ body: OUT_PAGE, contentType: "text/html" }));
   await openAnswered(page);
-  writeFileSync(path.join(wiki, "concepts/Rules.mdx"), PARCEL_PAGES["concepts/Rules.mdx"]! + more);
+  writeFileSync(path.join(wiki, "concepts/Rules.mdx"), head + PARCEL_PAGES["concepts/Rules.mdx"]! + more);
+  if (head) await rescan(page);
   await showPage(page, answers[3]!, 0);
   await markedPlace(page);
   return answers[3]!;
 }
+/** With an issue tracker the reader has its graph, and marks issue keys. */
+async function withTracker(page: Page, run: () => Promise<void>): Promise<void> {
+  const file = path.join(wiki, ".wiki-reader.json");
+  const next = path.join(wiki, "concepts/Sending.md");
+  writeFileSync(next, "---\ntype: plan\nseries: Sending\nseries_order: 2\nissue: PARCEL-1\n---\n# Sending\n\nThe next page.\n");
+  writeFileSync(file, JSON.stringify({ trackers: [{ id: "jira", projects: ["PARCEL"], hosts: ["issues.example.invalid"], frontmatterKeys: ["issue"] }] }));
+  try {
+    await run();
+  } finally {
+    unlinkSync(file);
+    unlinkSync(next);
+    await rescan(page);
+  }
+}
+/** A plan in a series, with a status, an issue, a source and tags. */
+const EVERYTHING_HEAD = `---
+type: plan
+plan_status: in-flight
+status_date: 2026-02-04
+created: 2026-01-03
+updated: 2026-02-04
+url: https://map.example.invalid/source
+tags: [parcels, desks]
+series: Sending
+series_order: 1
+issue: PARCEL-1
+jira: [PARCEL-1]
+prs: [example/desk#4]
+sessions: [11111111-2222-3333-4444-555555555555]
+---
+`;
+const EVERYTHING = `
+## Everything
+
+See PARCEL-1, O1, [the towns](#towns) and the [[concepts/Prices|price list]].
+
+<Historic>
+
+An older text.
+
+</Historic>
+
+<CodeTabs>
+
+<Tab label="Desk">
+
+\`\`\`text
+one
+\`\`\`
+
+</Tab>
+
+<Tab label="Hall">
+
+\`\`\`text
+two
+\`\`\`
+
+</Tab>
+
+</CodeTabs>
+
+<Chart kind="bars" value="Parcels" caption="Parcels a day">
+
+| Desk | Parcels |
+|---|---|
+| Red | 40 |
+| Blue | 20 |
+
+</Chart>
+
+<Question id="O1" choices="A|B">
+
+**Which door?**
+
+| What | Before | A | B |
+|---|---|---|---|
+| The door | red | red | blue |
+
+- **A — Keep it:** why
+- **B — Change it:** why
+
+</Question>
+
+<DecisionLog>
+
+- **D1** — Keep the door. (2026-02-04)
+
+  The paint is new.
+
+</DecisionLog>
+
+<NextMoves>
+
+<Lane who="you" label="You">
+
+- Paint the door.
+
+</Lane>
+
+</NextMoves>
+`;
+/** A new one is put here, or into the list of what is hidden in wiki-panel-mode.ts. */
+const CONTROLS = [
+  "a",
+  "a.dl-id",
+  "a.wiki-link",
+  "a.wiki-ref",
+  "button.code-tabs-tab",
+  "button.diagram-expand",
+  "button.dl-more",
+  "button.fence-copy",
+  "button.qt-pick",
+  "button.vc-btn",
+  "summary",
+  "summary.nm-head",
+];
 /** HTML that a page of the wiki does not write itself, but a component or a drawing may. */
 const putIn = (page: Page, html: string) => inFrame(page).locator(".wiki-article").evaluate((n, h) => n.insertAdjacentHTML("afterbegin", `<div id="probe">${h}</div>`), html);
 
@@ -544,6 +663,115 @@ test.describe("in the frame", () => {
     await expect(cards.last()).toContainText("Larger doors.");
     expect(await usable()).toEqual([]);
     expect(sent).toEqual([]);
+  });
+
+  test("the line about an old copy stands above the page, and the page's date with it", async ({ page }) => {
+    const slot = inFrame(page).locator("#wikiMirrorStatus");
+    // Nothing is wrong with the copy: no line, and no room for one.
+    await openRules(page, "", "---\ncreated: 2026-01-03\n---\n");
+    await expect(slot).toBeHidden();
+    const bare = await inFrame(page).locator("#articleWrap").evaluate((n) => n.getBoundingClientRect().top);
+    const dates = inFrame(page).locator("#wikiBreadcrumb");
+    // Its own text only: the row's tools are not there.
+    expect((await dates.innerText()).trim()).toBe("created 3 Jan · updated today");
+    await expect(dates).toBeInViewport();
+    await page.getByRole("button", { name: "All sources" }).click();
+
+    await page.route(/\/api\/wiki\/pages\?/, async (r) => {
+      const res = await r.fetch();
+      await r.fulfill({ response: res, json: { ...(await res.json()), mirror: { health: "failing", lastSuccessAt: Date.now() - 3 * 3_600_000, consecutiveFailures: 4, failedObjects: 0 } } });
+    });
+    await lit(page).getByRole("button", { name: /Show the place/ }).click();
+    await markedPlace(page);
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expect(slot).toBeInViewport({ ratio: 0.98 });
+      await expect(slot).toHaveText(/Copy may be out of date: the bucket does not answer; last complete update 3 h ago\./);
+      await expect(dates).toHaveText(/today/);
+      await expect(dates).toBeInViewport({ ratio: 0.98 });
+      const at = await inFrame(page).locator("#articleWrap").evaluate((n) => ({ box: n.getBoundingClientRect().toJSON() as DOMRect, line: document.getElementById("wikiMirrorStatus")!.getBoundingClientRect().bottom, high: innerHeight, wide: [document.documentElement.scrollWidth, innerWidth] }));
+      // The line takes its own room: the page begins under it and still ends at the frame's foot.
+      expect(at.box.top).toBeGreaterThan(at.line);
+      expect(at.box.top).toBeGreaterThan(bare);
+      expect(Math.abs(at.box.bottom - at.high)).toBeLessThan(2);
+      expect(at.wide[0]).toBe(at.wide[1]);
+      await expect(inFrame(page).locator("#wikiSearch, #wikiList, .wiki-bc-trail, #wikiMoreBtn, #wikiShareBtn").filter({ visible: true })).toHaveCount(0);
+    }
+  });
+
+  test("a right click and a selection are the browser's own", async ({ page }) => {
+    await openRules(page);
+    const f = inFrame(page);
+    const text = marks(page).first();
+    const look = () => f.locator("body").evaluate((b) => [b.childElementCount, [...b.querySelectorAll("[id^=wikiSel], .wiki-sel-card")].filter((n) => n.checkVisibility()).length]);
+    const was = await look();
+    await f.locator("body").evaluate(() => {
+      const w = window as unknown as { held: string[] };
+      w.held = [];
+      for (const type of ["pointerdown", "mousedown", "mouseup", "click", "dblclick", "contextmenu", "selectstart", "copy", "touchstart", "touchend"]) window.addEventListener(type, (e) => { if (e.defaultPrevented) w.held.push(type); });
+    });
+    await text.click({ clickCount: 3 });
+    await text.click({ button: "right" });
+    // The gestures that open the menu by key, and a long press.
+    for (const [key, shift] of [["ContextMenu", false], ["F10", true]] as const) {
+      expect(await text.evaluate((n, [k, s]) => n.dispatchEvent(new KeyboardEvent("keydown", { key: k, shiftKey: s, bubbles: true, cancelable: true })), [key, shift] as const)).toBe(true);
+    }
+    await text.evaluate((n) => n.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "touch", bubbles: true })));
+    await text.evaluate((n) => getSelection()!.selectAllChildren(n));
+    await page.waitForTimeout(600);
+    expect(await f.locator("body").evaluate(() => [(window as unknown as { held: string[] }).held, getSelection()!.toString()])).toEqual([[], "A parcel weighs at most 20 kilos."]);
+    expect(await look()).toEqual(was);
+  });
+
+  test("the frame shows the page and nothing else: every control that can be seen, by name", async ({ page }) => {
+    await withTracker(page, async () => {
+      await openRules(page, EVERYTHING, EVERYTHING_HEAD);
+      const f = inFrame(page);
+      await expect(f.locator("section.question[data-answer-state]")).toHaveCount(1);
+      await expect(f.locator("svg .node").first()).toBeVisible();
+      // The mark of a passage somebody had explained: it opens in the side pane.
+      await f.locator(".wiki-article").evaluate((n) => n.insertAdjacentHTML("afterbegin", '<button type="button" class="wiki-explained-mark" data-explained-mark="1" data-turns="1"></button>'));
+      // What the reader puts around such a page is there; the list below says what of it can be seen.
+      for (const part of [".wiki-about-btn", ".wiki-count-pill", ".wiki-prov-jira-key", ".wiki-series-head", ".wiki-source-url", ".wiki-sec-btn", ".wiki-explained-mark"]) await expect(f.locator(part)).not.toHaveCount(0);
+      // Every fold open, so nothing hides behind one.
+      await f.locator(".wiki-article details").evaluateAll((all) => all.forEach((d) => { (d as HTMLDetailsElement).open = true; }));
+      const seen = () => f.locator("body").evaluate((b) => {
+        const names = [...b.querySelectorAll<HTMLElement>("button, a, summary, input, select, textarea, [role=button], [role=tab], [tabindex='0']")]
+          .filter((n) => n.checkVisibility({ visibilityProperty: true }) && n.getClientRects().length > 0)
+          .map((n) => (n.closest(".wiki-article") ? "" : "outside the text: ") + [n.localName, ...[...n.classList].filter((c) => !/^(on|active|is-active)$/.test(c))].join("."));
+        return [...new Set(names)].sort();
+      });
+      expect(await seen()).toEqual(CONTROLS);
+      // What stands above the text: the title and the state.
+      expect((await f.locator(".wiki-article-head").innerText()).replace(/\s+/g, " ").trim()).toMatch(/^Rules In flight for \d+ days$/);
+    });
+  });
+
+  test("nothing turns the reader's graph on: no button, key, address or stored choice", async ({ page }) => {
+    await withTracker(page, async () => {
+      // The address is there before the reader's first script.
+      await page.route(PANEL, async (r) => {
+        const res = await r.fetch();
+        const address = "<script>history.replaceState(null, '', location.href + '&display=graph&issue=jira:PARCEL-1')</script>";
+        await r.fulfill({ response: res, body: (await res.text()).replace("<head>", `<head>${address}`) });
+      });
+      await openRules(page, EVERYTHING, EVERYTHING_HEAD);
+      const f = inFrame(page);
+      const off = async () => {
+        await expect(f.locator("#wikiGraphToggle")).toHaveCount(0);
+        await expect(f.locator("#wikiGraph")).toHaveCount(0);
+        await expect(f.locator(".wiki-article")).toBeVisible();
+      };
+      expect(await frameUrl(page)).toContain("display=graph");
+      await off();
+      await f.locator(".wiki-article").click({ position: { x: 3, y: 3 } });
+      await page.keyboard.press("g");
+      await f.locator("body").evaluate(() => { history.pushState({}, "", `${location.href}&x=1`); dispatchEvent(new PopStateEvent("popstate", { state: {} })); });
+      await page.waitForTimeout(400);
+      await off();
+      await mark(page, answers[3]!, 2).click();
+      expect((await markedPlace(page)).text).toBe("Glass needs a box of wood.");
+    });
   });
 
   test("whatever the reader would send is stopped", async ({ page }) => {
@@ -959,8 +1187,9 @@ test("Tab goes from the head to the sentence and on from there, and the keys scr
     }
     await page.keyboard.press("Tab");
     expect((await frameFocus(page)).is).toBe("the plan");
-    // The reader's own bar stands outside the part that scrolls.
-    const bar = inFrame(page).locator(".wiki-sec-btn");
+    // A control outside the part that scrolls, of which the panel shows none of the reader's own.
+    await inFrame(page).locator("#articleWrap").evaluate((n) => n.insertAdjacentHTML("beforebegin", '<button id="outside">x</button>'));
+    const bar = inFrame(page).locator("#outside");
     await bar.focus();
     await expect(bar).toBeFocused();
     const was = await frameAt(page);

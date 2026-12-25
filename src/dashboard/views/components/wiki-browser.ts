@@ -595,9 +595,9 @@ let graphCardId: string | null = null;
 /** The article's scroll position when graph mode came on, restored when it goes. */
 let readingScrollTop = 0;
 
-/** Does this wiki name a tracker? Graph mode exists only there. */
+/** Does this wiki name a tracker? Graph mode exists only there, and never in the chat's source panel. */
 function hasTracker(): boolean {
-  return Object.keys(trackerLabels).length > 0;
+  return !wikiPanelFlag() && Object.keys(trackerLabels).length > 0;
 }
 function displayState(): DisplayState {
   return graphMode && hasTracker() ? { graph: true, issue: graphIssue } : { graph: false, issue: "" };

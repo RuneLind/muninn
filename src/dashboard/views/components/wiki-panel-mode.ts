@@ -24,13 +24,28 @@ export function wikiPanelStyles(): string {
   const b = `body.${WIKI_PANEL_CLASS}`;
   // The controls that write a page, ask a model or start a chat; the last one asks from a key's card.
   const sends = [...WIKI_READ_SLICE_HIDDEN_SELECTOR.split(","), "[data-key-trace]"].map((s) => `${b} ${s.trim()}`).join(", ");
+  // Around the page only these stand: the line about an old copy, the dates, and in the head the title, the state
+  // and the mark on a retired page. Named by what stays, so that a new control of the reader is not shown.
+  const hidden = [
+    "> header", ".wiki-focus-bar", `#${SEL_BAR_ID}`, `#${SEL_MENU_ID}`, ".wiki-sec",
+    ".wiki-layout > :not(#wikiRailPane, .wiki-pane:nth-child(2))",
+    "#wikiRailPane > :not(.wiki-browse-head)", ".wiki-browse-head > :not(#wikiMirrorStatus)",
+    "#wikiBreadcrumb > :not(.wiki-bc-date, .wiki-bc-date-one)",
+    ".wiki-article-head > :not(h1, .wiki-subtitle, .wiki-cull-banner, .wiki-status-line)",
+    ".wiki-status-line > :not(.wiki-sl-state, .wiki-sl-flags)",
+    // In the text: it opens in the side pane.
+    "[data-explained-mark]",
+  ].map((s) => `${b} ${s}`).join(", ");
   return `
     :root { --header-h: 0px !important; }
-    ${b} > header, ${b} #wikiBreadcrumb, ${b} .wiki-focus-bar, ${b} #${SEL_BAR_ID}, ${b} #${SEL_MENU_ID},
-    ${b} .wiki-layout > :not(.wiki-pane:nth-child(2)) { display: none !important; }
+    ${hidden} { display: none !important; }
     ${sends} { display: none !important; }
-    ${b} .wiki-layout { display: block; height: 100vh; padding: 0; }
-    ${b} .wiki-layout > .wiki-pane { height: 100%; border: 0; border-radius: 0; visibility: visible !important; }
+    /* The line about an old copy stands in the page list's pane, which gives it no box of its own. */
+    ${b} #wikiRailPane, ${b} .wiki-browse-head { display: contents !important; }
+    ${b} #wikiMirrorStatus { flex: none; margin: 8px 20px; }
+    ${b} .wiki-layout { display: flex; flex-direction: column; gap: 0; height: 100vh; padding: 0; }
+    ${b} .wiki-layout > .wiki-pane { flex: 1; min-height: 0; border: 0; border-radius: 0; visibility: visible !important; }
+    ${b} #wikiBreadcrumb { padding: 6px 20px; }
     ${b} .wiki-article-wrap { padding: 16px 20px 40vh; }
     /* The sentence the chat's card quotes, in the card's own colour. */
     ${b} mark.src-place { background: color-mix(in srgb, var(--status-warning) 30%, transparent); color: inherit; border-radius: 2px; box-shadow: 0 0 0 2px color-mix(in srgb, var(--status-warning) 30%, transparent); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
