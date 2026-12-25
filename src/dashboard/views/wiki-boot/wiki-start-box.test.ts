@@ -17,7 +17,20 @@ let view: typeof import("../components/wiki-pane-view.ts");
 const g = globalThis as unknown as Record<string, unknown>;
 const saved = new Map<string, PropertyDescriptor | undefined>();
 const realFetch = globalThis.fetch;
-const sleep = Bun.sleep;
+/** The box's own clock: only {@link sleep} moves it, so a pause takes no time here. */
+let now = 0;
+const timers = new Map<number, { at: number; run: () => void }>();
+/** Moves the clock, and lets each thing that falls due finish before the next. */
+const sleep = async (ms: number) => {
+  for (const end = now + ms; ; ) {
+    await Bun.sleep(1);
+    const [id, next] = [...timers].sort((a, b) => a[1].at - b[1].at)[0] ?? [];
+    if (!next || next.at > end) return void (now = end);
+    timers.delete(id!);
+    now = next.at;
+    next.run();
+  }
+};
 /** Bun's own, taken before happy-dom's: a body is read as in a browser. */
 const RealResponse = Response;
 
@@ -61,6 +74,12 @@ beforeAll(async () => {
     saved.set(key, cur);
     Object.defineProperty(globalThis, key, { ...("value" in desc && desc.value === win ? { ...desc, value: globalThis } : desc), configurable: true });
   }
+  let id = 0;
+  const own = { setTimeout: (run: () => void, ms = 0) => (timers.set(++id, { at: now + ms, run }), id), clearTimeout: (n: number) => void timers.delete(n) };
+  for (const [key, value] of Object.entries(own)) {
+    if (!saved.has(key)) saved.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+    Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+  }
   globalThis.fetch = (async (url: string, init: RequestInit) => {
     expect([init.method, new Headers(init.headers).get("content-type")]).toEqual(["POST", "application/json"]);
     const body = JSON.parse(String(init.body));
@@ -84,6 +103,7 @@ afterAll(() => {
   }
 });
 beforeEach(() => {
+  timers.clear();
   mod.__forgetStartBoxForTest();
   lens.resetRailLensForTest();
   asked = [];
@@ -147,6 +167,52 @@ test("while the search is being built the box says so, and asks again", async ()
   expect([titles(), notice()]).toEqual([["Late fee"], ""]);
 });
 
+test("a box that has left the page asks no more, and asks again when it is back", async () => {
+  reply = () => ({ status: 200, body: { state: "building" } });
+  type("late fee");
+  await sleep(PAUSE);
+  document.getElementById("articleWrap")!.innerHTML = "another page";
+  await sleep(5000);
+  expect(asked.length).toBe(1);
+  // Back again, while the search still is not ready and then when it is.
+  draw();
+  expect(notice()).toContain("getting ready");
+  await sleep(1100);
+  expect(asked.length).toBe(4);
+  document.getElementById("articleWrap")!.innerHTML = "another page";
+  await sleep(5000);
+  reply = () => ready("Late fee");
+  draw();
+  await sleep(10);
+  draw();
+  await sleep(5000);
+  expect([asked.length, titles(), notice()]).toEqual([5, ["Late fee"], ""]);
+  // The box in the wiki's language takes over: the old one asks no more.
+  reply = () => ({ status: 200, body: { state: "building" } });
+  type("late fees");
+  await sleep(PAUSE);
+  lens.adoptRailListing(undefined, "no", null);
+  draw();
+  const before = asked.length;
+  await sleep(5 * 500 + PAUSE);
+  expect(asked.length - before).toBe(6);
+});
+
+test("a search that never gets ready: after half a minute the box says that it does not work, and a new text starts over", async () => {
+  reply = () => ({ status: 200, body: { state: "building" } });
+  type("late fee");
+  await sleep(PAUSE + 29_000);
+  expect(notice()).toContain("getting ready");
+  await sleep(2000);
+  expect(notice()).toBe("The search does not work right now. Try again in a while.");
+  const before = asked.length;
+  await sleep(60_000);
+  expect(asked.length).toBe(before);
+  type("late fees");
+  await sleep(PAUSE);
+  expect(notice()).toContain("getting ready");
+});
+
 test.each(["010190 12345", "call 12.34.56", "1 2 3 4 5 6", "123-456", "123\u2013456", "1\u00a02\u202f3456", "١٢٣٤٥٦", "31/12/39/50057"])("«%s» never leaves the browser", async (text) => {
   type("late fee");
   await sleep(PAUSE);
@@ -190,11 +256,11 @@ function redraw(lang: "no" | "en", bot: string | null): void {
 }
 
 test.each<["no" | "en", string | null, string]>([
-  ["no", "ola", "Fant ingen side som passer. Skriv flere ord, eller spør boten."],
-  ["no", null, "Fant ingen side som passer. Skriv flere ord."],
-  ["en", "ola", "No page fits. Write more words, or ask the bot."],
-  ["en", null, "No page fits. Write more words."],
-])("no pages (%s, bot %p): the text claims nothing about which words the pages have", async (lang, bot, text) => {
+  ["no", "ola", "Fant ingen side som passer. Prøv andre ord, eller spør boten."],
+  ["no", null, "Fant ingen side som passer. Prøv andre ord."],
+  ["en", "ola", "No page fits. Try other words, or ask the bot."],
+  ["en", null, "No page fits. Try other words."],
+])("no pages (%s, bot %p): the text claims nothing about the pages' words or how many were typed", async (lang, bot, text) => {
   redraw(lang, bot);
   reply = () => ready();
   type("the");
@@ -248,10 +314,13 @@ test("a refused text and a search that fails each get their own line, and no old
   type("something else");
   await sleep(PAUSE);
   expect([titles(), notice()]).toEqual([[], expect.stringContaining("identity number")]);
+  reply = () => ready("Late fee");
+  type("late fee");
+  await sleep(PAUSE);
   reply = () => ({ status: 503, body: {} });
   type("something more");
   await sleep(PAUSE);
-  expect(notice()).toContain("does not work");
+  expect([titles(), notice()]).toEqual([[], expect.stringContaining("does not work")]);
 });
 
 test("drawn again: the text, the pages, the caret and the focus stay, and nothing is asked again", async () => {
@@ -344,7 +413,91 @@ test("«Ask the bot» sends the question once, closed while it waits, and opens 
   expect(sessionStorage.length + localStorage.length).toBe(0);
 });
 
+test("a search that answers while the question is sent does not take the line's place", async () => {
+  let pages!: (r: Reply) => void;
+  let answer!: (r: Reply) => void;
+  reply = () => new Promise((r) => (pages = r));
+  type("How long is a loan?");
+  await sleep(PAUSE);
+  taken = () => new Promise((r) => (answer = r));
+  submit();
+  pages(ready("Late fee"));
+  await sleep(10);
+  expect([asked.length, notice(), titles()]).toEqual([1, "Sending the question to the bot.", []]);
+  answer(made);
+  await sleep(10);
+  expect([notice(), titles()]).toEqual(["The question is sent. Open the chat", []]);
+});
+
+test.each(["", "   "])("nothing is typed («%s»): the button puts the reader in the field and sends nothing", async (text) => {
+  type(text);
+  $<HTMLButtonElement>("form button").focus();
+  submit();
+  await sleep(PAUSE);
+  expect([sent, asked, notice(), closed()]).toEqual([[], [], "", [false, false]]);
+  expect(document.activeElement === input()).toBe(true);
+});
+
+test("a text that is both too long and has a long number: the number is what the box tells of", async () => {
+  type(`${"a ".repeat(START_QUESTION_MAX)}01.12.2026`);
+  submit();
+  await sleep(PAUSE);
+  expect([notice(), sent, asked]).toEqual([expect.stringContaining("identity number"), [], []]);
+});
+
+test("Escape takes the notice about a number, and Enter brings it back", async () => {
+  type("due 01.12.2026");
+  const line = notice();
+  expect(line).toContain("identity number");
+  expect([escape(), notice()]).toEqual([false, ""]);
+  submit();
+  await sleep(PAUSE);
+  expect([notice(), sent, asked]).toEqual([line, [], []]);
+});
+
+test("Escape with nothing to take goes on to the page; from a page that was found it comes back to the field", async () => {
+  let reached = 0;
+  const onKey = () => void reached++;
+  document.addEventListener("keydown", onKey);
+  try {
+    expect([escape(), reached]).toEqual([true, 1]);
+    type("late fee");
+    await sleep(PAUSE);
+    const link = $<HTMLAnchorElement>(".wiki-ask-hit");
+    link.focus();
+    expect(link.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))).toBe(false);
+    expect([reached, titles(), document.activeElement === input()]).toEqual([1, [], true]);
+  } finally {
+    document.removeEventListener("keydown", onKey);
+  }
+});
+
 const fail = (status: number, body: unknown = {}) => () => ({ status, body });
+/** As a browser does when the control that has the focus closes; happy-dom keeps it there. */
+const focusNowhere = () => {
+  const other = document.body.appendChild(document.createElement("button"));
+  other.focus();
+  other.remove();
+  expect(document.activeElement === document.body).toBe(true);
+};
+test.each<[where: string, focus: () => HTMLElement, back: boolean]>([
+  ["in the field", input, true],
+  ["on the button", () => $("form button"), true],
+  ["on another thing on the page", () => document.getElementById("areas")!.appendChild(document.createElement("button")), false],
+])("the focus was %s when a question fails", async (_, find, back) => {
+  let answer!: (r: Reply) => void;
+  taken = () => new Promise((r) => (answer = r));
+  type("How long is a loan?");
+  const at = find();
+  at.focus();
+  submit();
+  if (at.matches(":disabled")) focusNowhere();
+  expect(document.activeElement === at).toBe(!back);
+  answer({ status: 503, body: { code: "not_sent" } });
+  await sleep(10);
+  expect([document.activeElement === input(), document.activeElement === at && at !== input()]).toEqual([back, !back]);
+});
+
 const PAGE = "<!doctype html><title>Proxy</title>";
 const STOPPED = "Linje 1: fødselsnummer. Teksten ble stoppet, og ingenting er lagret eller sendt.";
 type Line = readonly [no: string, en: string, link?: string];
@@ -551,11 +704,7 @@ test.each<[string, Reply, string]>([
   let come!: (r: Reply) => void;
   await ask(() => new Promise((r) => (come = r)));
   view.beginPageEntry("concepts/Late fee.md");
-  // The focus is nowhere, as in a browser when the focused field closes.
-  const other = document.body.appendChild(document.createElement("button"));
-  other.focus();
-  other.remove();
-  expect(document.activeElement === document.body).toBe(true);
+  focusNowhere();
   come(answer);
   await sleep(10);
   view.enterView("start");

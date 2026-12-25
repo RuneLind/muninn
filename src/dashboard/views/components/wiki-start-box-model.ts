@@ -1,7 +1,7 @@
 /** The words, the markup and the CSS of the box on a wiki's first page. The behaviour is `wiki-start-box.ts`. */
 import type { QuestionLanguage } from "../../../format/question-labels.ts";
 import type { StartHit } from "../../../wiki/start-search.ts";
-import { isDatedIdentityNumber } from "../../../utils/identity-number.ts";
+import { holdsIdentityNumber, isDatedIdentityNumber } from "../../../utils/identity-number.ts";
 import { escHtml as esc } from "./escape.ts";
 
 /** What the server gives the page (`window.__WIKI_START__`). */
@@ -19,9 +19,9 @@ const NO = {
   search: "Søk",
   examples: "Prøv:",
   found: "Her står det noe om dette",
-  // Also shown when every word is too common, or when a page has only some of them.
-  nothing: "Fant ingen side som passer. Skriv flere ord.",
-  nothingAsk: "Fant ingen side som passer. Skriv flere ord, eller spør boten.",
+  // Also shown when every word is too common, when a page has only some of them, and under a long question.
+  nothing: "Fant ingen side som passer. Prøv andre ord.",
+  nothingAsk: "Fant ingen side som passer. Prøv andre ord, eller spør boten.",
   count: (n: number, first: string) => (n === 1 ? `1 side funnet: ${first}` : `${n} sider funnet. Den første er ${first}`),
   building: "Søket gjøres klart. Treffene kommer om et øyeblikk.",
   number: "Ikke sendt: tallet kan være et fødselsnummer. Ta det bort, eller skriv dato slik: 1. desember.",
@@ -46,8 +46,8 @@ const EN: StartBoxWords = {
   search: "Search",
   examples: "Try:",
   found: "These pages say something about it",
-  nothing: "No page fits. Write more words.",
-  nothingAsk: "No page fits. Write more words, or ask the bot.",
+  nothing: "No page fits. Try other words.",
+  nothingAsk: "No page fits. Try other words, or ask the bot.",
   count: (n, first) => (n === 1 ? `1 page found: ${first}` : `${n} pages found. The first is ${first}`),
   building: "The search is getting ready. The pages will show in a moment.",
   number: "Not sent: this could be an identity number. Take it out, or write the date as 1 December.",
@@ -76,19 +76,46 @@ function worthOf(digit: string): number {
   return before % 10;
 }
 
-/** An identity number with other signs than a space, a dot or a dash in it («dd/mm/yy/nnnnn»): any eleven digits
- *  with no letter between that are one. */
+/** How the digits of a birth date stand: day, month, year, and `c` for its century. */
+const DATES = ["ddmmyy", "ddmmccyy", "ccyymmdd"];
+/** Fewer digits, or an order few use: read only when the last five stand together, which a list of small numbers has not. */
+const LOOSE_DATES = ["dmmyy", "ddmyy", "dmyy", "dmmccyy", "ddmccyy", "dmccyy", "ccyymmd", "ccyymdd", "ccyymd", "yymmdd"];
+
+/**
+ * A birth date and the five digits after it, whatever signs but letters stand between. It starts where a group of
+ * digits starts and ends where one ends, or a list of years or dates would now and then hold one by chance.
+ */
 const holdsNumberInSigns = (text: string) =>
   text.split(/\p{L}+/u).some((part) => {
-    const digits = (part.match(/\p{Nd}/gu) ?? []).map(worthOf);
-    return digits.some((_, i) => i + 11 <= digits.length && isDatedIdentityNumber(digits.slice(i, i + 11)));
+    const groups = (part.match(/\p{Nd}+/gu) ?? []).map((group) => Array.from(group, worthOf).join(""));
+    const digits = groups.join("");
+    /** True where a group starts, and where the last one ends. */
+    const edge: boolean[] = [];
+    let end = 0;
+    for (const group of ["", ...groups]) edge[(end += group.length)] = true;
+
+    const isNumber = (start: number, date: string) => {
+      const five = start + date.length;
+      if (!edge[five + 5]) return false;
+      const read = (letter: string) => digits.slice(start + date.indexOf(letter), start + date.lastIndexOf(letter) + 1);
+      if (date.includes("c") && !["18", "19", "20"].includes(read("c"))) return false;
+      return isDatedIdentityNumber([...read("d").padStart(2, "0"), ...read("m").padStart(2, "0"), ...read("y"), ...digits.slice(five, five + 5)].map(Number));
+    };
+    const fiveTogether = (at: number) => ![1, 2, 3, 4].some((n) => edge[at + n]);
+    /** One digit is a day or a month only when it stands alone. */
+    const alone = (at: number) => edge[at] && edge[at + 1];
+    const isLoose = (start: number, date: string) =>
+      fiveTogether(start + date.length) && ["d", "m"].every((letter) => date.includes(letter + letter) || alone(start + date.indexOf(letter)));
+    return edge.some((_, start) => DATES.some((date) => isNumber(start, date)) || LOOSE_DATES.some((date) => isLoose(start, date) && isNumber(start, date)));
   });
 
 /**
- * Such a text stays in the browser: six digits with only spaces, dots or dashes between («010190 12345»), or an
- * identity number whatever signs stand in it. Six digits with other signs are a question: «883/2004, 987/2009».
+ * Such a text stays in the browser: six digits with only spaces, dots or dashes between («010190 12345»), a birth
+ * date and five digits that are an identity number, or what the server's own check finds. Six digits with other
+ * signs are a question: «883/2004, 987/2009».
  */
-export const hasLongNumber = (text: string) => /\p{Nd}(?:[\s.\p{Pd}\p{Cf}\u2212]*\p{Nd}){5}/u.test(text) || holdsNumberInSigns(text);
+export const hasLongNumber = (text: string) =>
+  /\p{Nd}(?:[\s.\p{Pd}\p{Cf}\u2212]*\p{Nd}){5}/u.test(text) || holdsNumberInSigns(text) || holdsIdentityNumber(text);
 
 export function startBoxHtml(box: WikiStartBox, w: StartBoxWords): string {
   return (
@@ -125,6 +152,7 @@ export function startBoxStyles(): string {
     .wiki-start .wiki-ask-box h2 { margin: 0 0 10px; font-size: 18px; }
     .wiki-ask-row { display: flex; gap: 8px; }
     .wiki-ask-row input { flex: 1; min-width: 0; font: inherit; font-size: 16px; padding: 10px 13px; border-radius: 9px; border: 1.5px solid var(--accent); background: var(--bg-panel); color: var(--text-primary); }
+    .wiki-ask-row input::placeholder { color: var(--text-muted); opacity: 1; }
     .wiki-ask-row button { font: inherit; font-size: 14px; font-weight: 600; padding: 10px 18px; border: 0; border-radius: 9px; background: var(--accent); color: var(--on-accent, #fff); cursor: pointer; }
     .wiki-ask-row :disabled { opacity: 0.6; cursor: default; }
     .wiki-ask-box :is(input, button, a):focus-visible { outline: 2px solid var(--accent-light); outline-offset: 2px; }

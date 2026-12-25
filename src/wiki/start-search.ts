@@ -57,35 +57,52 @@ interface SmallWords {
   inQuestion: ReadonlySet<string>;
 }
 const list = (...lines: string[]) => lines.join(" ").split(" ");
-// The classes a language adds no word to, written out whole, and the few words people ask with. A word that changes
-// what is asked is left out on purpose: «without», «before», «after», «between», «against», «under», «over», «until»,
-// «since», «unless», and in Norwegian «uten», «før», «mellom», «mot», «under», «over», «siden», «andre».
+// Small are the classes a language adds no word to (pronouns, auxiliaries, conjunctions, pointing words) and the few
+// words people ask with, in every form. The table is in the test. Beside them these count, and stay out of the lists:
+// - what says when, where or on what condition: «without», «before», «after», «until», «uten», «før», «etter», «siden»
+// - how much («more», «mindre»), and «annen», «annet», «andre», «anna», «annan»: «annet ledd» is a paragraph's part
+// «not», «no», «only», «ikke», «ingen», «bare» are small: the page that answers is the one about the thing itself.
 const ENGLISH = list(
-  "the a an no and nor but so as because than then while though although whether of with from into about in at only not there here",
-  "i me my mine myself you your yours yourself yourselves he him his himself she her hers herself it its itself we us our ours ourselves",
-  "they them their theirs themselves one ones this that these those what which who whom whose when where why how",
-  "someone somebody something anyone anybody anything everyone everybody everything some any all each every both either neither none",
-  "am is are was were be been being do does did doing done have has had having can cannot could may might must shall should will would ought get got",
-  "ll ve re don didn doesn isn aren wasn weren hasn hadn couldn shouldn wouldn mustn mightn needn won ain",
-  "many much times long way ways need needs want wants please know tell possible happens mean",
+  "the a an no not none nor only just and but so yet as because than then while whereas though although whether",
+  "of with from into about in at for there here now thus hence therefore also too",
+  "i me my mine myself you your yours yourself yourselves he him his himself she her hers herself it its itself oneself",
+  "we us our ours ourselves they them their theirs themselves themself one ones own this that these those such",
+  "what which who whom whose when where why how whatever whichever whoever whomever whenever wherever however",
+  "someone somebody something somewhere anyone anybody anything anywhere everyone everybody everything everywhere nobody nothing nowhere",
+  "some any all each every both either neither other others another else many much",
+  "am is are was were be been being become becomes became becoming do does did doing done have has had having",
+  "can cannot could may might must shall should will would ought able get gets got gotten getting",
+  "ll ve re don didn doesn isn aren wasn weren hasn hadn couldn shouldn wouldn mustn mightn needn oughtn shan won ain",
+  "dont doesnt didnt isnt arent wasnt werent hasnt havent hadnt cant couldnt shouldnt wouldnt mustnt neednt wont",
+  "please need needs needed want wants wanted wish wishes wished know knows knew known tell tells told wonder wonders wondered wondering",
+  "happen happens happened happening mean means meant possible way ways long often times",
 );
 const NORWEGIAN_IN_TEXT = list(
   "og i på av for til er en et ei som det den de at med fra om ikke skal kan har ved eller etter når denne dette disse også bare vil blir ble være var men så da der hvor hva hvilken hvilke samme egen seg sin sitt sine man må under over mot mellom uten før inn ut opp ned alle hver",
 );
+/** Without the words `ENGLISH` has too («for», «at», «her», «so»): they are small in both languages already. */
 const NORWEGIAN_IN_QUESTION = list(
-  "en et ei og eller men for så om hvis dersom fordi når da mens som at enn både enten verken hverken i på av til med fra ved etter ikke bare også der her",
-  "jeg meg min mi mitt mine du deg din di ditt dine han ham hans hun henne hennes den det dens dets vi oss vår vårt våre dere deres de dem man seg sin si sitt sine selv",
-  "denne dette disse noen noe ingen ingenting alle alt hver hvert enhver begge slik",
-  "hva hvem hvor hvilken hvilket hvilke hvordan hvorfor",
-  "er var være vært blir ble bli blitt har ha hadde hatt kan kunne kunnet skal skulle skullet vil ville villet må måtte måttet bør burde får få fikk fått gjør gjøre gjorde gjort",
-  "gjelder finnes fins lenge lang mye mange kaller trenger trenge vet vite ønsker ønske lurer gjerne vennligst skjer betyr mulig måte nå",
+  "en et ei og eller men så samt om hvis dersom ifall såfremt fordi ettersom når da mens idet som enn skjønt både enten verken hverken hvorvidt",
+  "på av til med fra ved ikke bare også derfor altså likevel der hit dit nå",
+  "jeg meg min mi mitt du deg din di ditt dine han ham hans hun henne hennes den det dens dets vi oss vår vårt våre dere deres de dem",
+  "man seg sin si sitt sine selv selve hverandre egen eget egne denne dette disse slik slikt slike sånn sånt sånne samme",
+  "noen noe ingen ingenting alt alle hver hvert enhver ethvert begge mye mange",
+  "hva hvem hvor hvilken hvilket hvilke hvordan hvorledes hvorfor slags",
+  "er var være vært blir ble blei bli blitt har ha hadde hatt får få fikk fått gjør gjøre gjorde gjort gjøres",
+  "kan kunne kunnet skal skulle skullet vil ville villet må måtte måttet bør burde burdet",
+  "trenger trenge trengte trengt trengs behøver behøve behøvde ønsker ønske ønsket gjerne vennligst vet vite visste visst lurer lure lurte",
+  "fortell forteller fortelle fortalte fortalt sier sa sagt mener mene mente ment betyr bety betydde skjer skje skjedde skjedd",
+  "mulig mulige måte måter måten gjelder gjelde finnes fins fantes kaller lenge lang ofte",
   // Nynorsk, where it is written another way.
-  "eg ein eit ikkje dei dykk dykkar me ho hennar vere vore vert vart hev viss korleis kva kven kvar kvifor nokon noko ingen treng veit",
+  "eg honom ho dei dykk dykkar deira hennar ein eit ikkje inkje inga berre òg difor då medan anten korkje viss såframt korvidt frå",
+  "eigen eiga eige eigne sjølv sjølve kvarandre desse nokon noko nokre noka nokor kvar kvart einkvar eitkvart båe mykje",
+  "kva kven kor korleis kvifor korfor vere vera vore vert verte vart vorte gjer gjere gjera hev fekk kunna skulla vilja måtta",
+  "treng trengst ønskjer ønskje ynskjer ynskje venlegst veit fortel fortelje seier seie meiner meine tyder mogleg moglege måtar finst",
 );
 /** Small in one language, a word that counts in the other: «to» is two in Norwegian, «by» a town, «haven» the
- *  garden («haven't»), «like» equal. */
-const ONLY_ENGLISH = list("to or on by if haven like");
-const ONLY_NORWEGIAN = new Set(list("bare den inn man men sin alt dine fins ham mens oss vet"));
+ *  garden («haven't»), «like» equal, «same» a Sami; «hit» and «lure» are English words. */
+const ONLY_ENGLISH = list("to or on by if haven like same");
+const ONLY_NORWEGIAN = new Set(list("bare den hit inn lure man men sin alt dine fins ham mens oss vet"));
 const inEnglish = (norwegian: string[]) => new Set([...ENGLISH, ...ONLY_ENGLISH, ...norwegian.filter((w) => !ONLY_NORWEGIAN.has(w))]);
 /** Per wiki language. Both lists hold the other language's words too: a question may be asked in either. */
 const SMALL: Record<QuestionLanguage, SmallWords> = {
@@ -261,13 +278,11 @@ function* passagesOf(raw: string): Generator<Passage> {
   const path: string[] = [];
   let titled = false;
   let buffer: string[] = [];
-  let quoted = false;
   let inCode = false;
   let inTable = false;
   const take = (): Passage[] => {
     const text = plainText(buffer.join("\n"));
     buffer = [];
-    quoted = false;
     return text.length > 12 ? [{ headings: path.filter(Boolean), text }] : [];
   };
   for (const line of withoutFrontmatter(raw).split("\n")) {
@@ -316,7 +331,6 @@ function* passagesOf(raw: string): Generator<Passage> {
       const opensCallout = /^>\s*\[!/.test(line);
       if (opensCallout) yield* take();
       buffer.push(line.replace(/^>\s?/, "").replace(/^\[!\w+\][+-]?\s*/, ""));
-      quoted = true;
       // A callout's own title is a passage of its own.
       if (opensCallout) yield* take();
       continue;
@@ -344,7 +358,8 @@ const LEFT_OUT = new Set([
   "implementation history", "version history", "changelog", "change log", "related", "related pages",
 ]);
 const leftOut = (heading: string) => LEFT_OUT.has(heading.toLowerCase().replace(/:$/, ""));
-/** The same kind of heading further in, or with more words, only pushes the passage down. */
+/** These, further in or with more words, only push the passage down. «Kilder», «Code», «History» and the other
+ *  short ones are not here: further in, or in «Changelog (2025)», they are searched at full weight. */
 const PUSHED_DOWN = /Kilder i koden|For utviklere|Se også|Implementasjonshistorikk|Sources in the code|For developers|Implementation history/;
 const PUSH_DOWN = 0.06;
 

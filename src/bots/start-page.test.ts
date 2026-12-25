@@ -53,6 +53,8 @@ describe("parseStartPage", () => {
 
   test("a field nobody knows is told of, and the rest stands", () => {
     expect(parseStartPage({ ...GOOD, exmaples: ["a"] })).toMatchObject({ startPage: GOOD, unknown: ["exmaples"] });
+    // A name every object has is no field of the block.
+    expect(parseStartPage({ ...GOOD, toString: "x" })).toMatchObject({ startPage: GOOD, unknown: ["toString"] });
   });
 });
 

@@ -17,8 +17,8 @@ export interface ChatConversation {
   /** The running turns of each busy thread: thread id (`""` for none) → turn id
    *  → status, the newest status last. An idle thread has no entry. */
   threadStatus?: Record<string, Record<string, string>>;
-  /** What each running turn has written since its last tool call, keyed the
-   *  same way, for a page that opens in the middle of it. */
+  /** What each running turn has written since its last tool call (a wiki
+   *  turn: since it began), keyed the same way, for a page that opens in the middle of it. */
   turnText?: Record<string, Record<string, string>>;
 }
 

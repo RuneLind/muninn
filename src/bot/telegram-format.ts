@@ -17,7 +17,7 @@ import {
 import type { ChecklistChild, ChecklistRow } from "../format/markdown-ast.ts";
 import { tldrFallbackLabel } from "../format/genre-lists.ts";
 import { replaceMarkdownLinks, replaceTagShapes } from "../format/linear-scan.ts";
-import { statusRows } from "../format/report-top.ts";
+import { statusRows, visibleText } from "../format/report-top.ts";
 import { questionLeadText } from "../format/question.ts";
 import { nestedChildren, ordinals, renderBlocks, textListItems, type BlockRenderer } from "../format/block-renderer.ts";
 import { parseEmbedAttrs } from "../format/embed.ts";
@@ -331,7 +331,11 @@ const telegramRenderer: BlockRenderer = {
       // Nothing to collapse here: the «Mer om saken» part in full.
       case "More":
         return children;
-      // One plain line per row, other blocks in place.
+      // The two tables as written, under the title: only the wiki reader draws a rule.
+      case "TryRule": {
+        const title = visibleText(attrs.title ?? "");
+        return title ? `<b>${escapeHtml(title)}</b>\n${children}` : children;
+      }
       // The edge table as written: only the wiki reader draws the map.
       case "SystemMap":
       // The two tables as written: only the wiki reader draws a story.
@@ -348,6 +352,7 @@ const telegramRenderer: BlockRenderer = {
       // The list as written: only the wiki reader marks the terms.
       case "Glossary":
         return children;
+      // One plain line per row, other blocks in place.
       case "StatusRows":
         return rawChildren
           .map((b) =>

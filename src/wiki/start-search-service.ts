@@ -70,7 +70,7 @@ export function startIndexFor(index: WikiIndex, folders: readonly string[]): Sta
   const recentlyFailed = held.failedAt !== undefined && Date.now() - held.failedAt < RETRY_MS;
   if (held.builtFrom !== held.wanted && held.building === undefined && !recentlyFailed) startBuild(held, index, folders);
   if (held.index?.pages) return held.index;
-  // An index with no page is a wrong setting: «no page has these words» would send the reader off to try others.
+  // An index with no page is a wrong setting: «no page fits» would send the reader off to try other words.
   return recentlyFailed || (held.index && held.building === undefined) ? "failed" : null;
 }
 
