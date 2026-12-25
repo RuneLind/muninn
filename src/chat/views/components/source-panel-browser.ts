@@ -10,6 +10,7 @@
  */
 import type { ShownClaim, ShownMark } from "../../../answer-sources/shown.ts";
 import { MAX_CHECKED_CLAIMS } from "../../../answer-sources/limits.ts";
+import { MODAL_SELECTOR } from "../../../dashboard/views/components/wiki-panes.ts";
 import { button, cardOf, el, keyOf, misfits, newTabLink, putUnder, sign, withoutOf, type CardHost } from "./source-panel-cards.ts";
 import { cardOfClaim, headingOf, markName, panelAnswer, placeKey, type PanelAnswer, type SourceCard } from "./source-panel-model.ts";
 import { pageFrame, type PageOutcome } from "./source-panel-page.ts";
@@ -54,6 +55,8 @@ export function makeSourcePanel(host: Host) {
   let inline: HTMLElement | null = null;
   let drawn = "";
   let open: SourceCard | null = null;
+  /** What opened the page: closing it goes back there. */
+  let openedBy: "card" | "number" = "card";
   let refused = false;
   /** How far down the side column was when the page came over it. */
   let sideAt = 0;
@@ -72,9 +75,11 @@ export function makeSourcePanel(host: Host) {
   const over = el("section", "src-over", el("div", "src-over-head", back, head, tab), strip, line, holder);
   over.hidden = true;
   side.append(over);
-  const frame = pageFrame(holder, () => closePage());
+  const lastOfHead = () => tab.querySelector("a") ?? back;
+  const frame = pageFrame(holder, { escape: () => closePage(), leave: () => lastOfHead().focus({ preventScroll: true }) });
   over.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") { e.stopPropagation(); closePage(); }
+    const at = e.target as HTMLElement;
+    if (e.key === "Tab" && !e.shiftKey && at === lastOfHead() && frame.enter(at)) e.preventDefault();
   });
 
   const said = (outcome: PageOutcome | undefined) =>
@@ -84,11 +89,17 @@ export function makeSourcePanel(host: Host) {
     t,
     note: (card) => (refused ? t.refused : said(learnt.get(placeOf(card)))),
     refused: () => refused,
-    open: openPage,
+    open: (card) => openPage(card, "card"),
   };
 
-  function openPage(card: SourceCard): void {
-    if (refused) return;
+  function openPage(card: SourceCard, by: typeof openedBy): void {
+    const id = current()?.dataset.msgId ?? pressed?.id;
+    if (refused || !id) return;
+    openedBy = by;
+    const kept = pressed?.id === id && card.claims.some((c) => c.index === pressed!.index);
+    // The card counts as pressed: its own number is lit, also under the paragraph on a narrow window.
+    if (!kept) pressed = { id, index: card.claims[0]!.index };
+    chosen = id;
     const { title } = card.place;
     const heading = headingOf(card.place);
     if (!open) sideAt = side.scrollTop;
@@ -102,6 +113,7 @@ export function makeSourcePanel(host: Host) {
       over.setAttribute("aria-label", title);
       over.hidden = false;
       coverPage();
+      light();
     });
     back.focus({ preventScroll: true });
     frame.show(card.place, title, (outcome) => {
@@ -141,8 +153,11 @@ export function makeSourcePanel(host: Host) {
       drawInline();
       side.scrollTop = sideAt;
     });
-    if (toCard) focusCard();
-    else focusMark();
+    if (toCard) return focusCard();
+    const opener = openedBy === "card" && cardNow()?.querySelector<HTMLElement>(".src-open");
+    if (!opener) return focusMark();
+    opener.focus({ preventScroll: true });
+    opener.scrollIntoView({ block: "nearest" });
   }
 
   // ── The answers ──
@@ -228,9 +243,12 @@ export function makeSourcePanel(host: Host) {
 
   // ── Pressing a mark ──
 
-  /** Runs a change that moves the text, and scrolls so that the pressed mark stays where it was. */
+  /** Runs a change that moves the text, and scrolls so that the pressed mark, or else what is on the screen, stays where it was. */
   function keepMark(change: () => void): void {
-    const anchor = (pressed && slotOf(pressed)) ?? answers().find((n) => n.getBoundingClientRect().bottom > chat.getBoundingClientRect().top);
+    const box = chat.getBoundingClientRect();
+    const seen = (n: Element) => n.getBoundingClientRect().bottom > box.top && n.getBoundingClientRect().top < box.bottom;
+    const slot = pressed && slotOf(pressed);
+    const anchor = slot && seen(slot) ? slot : [...chat.querySelectorAll(".src-slot")].find(seen) ?? answers().find(seen);
     const was = anchor?.getBoundingClientRect().top;
     change();
     if (anchor && was !== undefined) chat.scrollTop += anchor.getBoundingClientRect().top - was;
@@ -258,10 +276,13 @@ export function makeSourcePanel(host: Host) {
     putUnder(slot.closest<HTMLElement>(".msg-body")!, slot, inline);
   }
 
+  /** The pressed card where the reader sees it: in the list, also in the drawer, or under its paragraph. */
+  const cardNow = () => (isNarrow() && !layout.classList.contains("side-open") ? inline : listed());
+
   function focusCard(): void {
-    const node = isNarrow() ? inline : listed()?.closest<HTMLElement>("[tabindex]");
-    node?.focus({ preventScroll: true });
-    (isNarrow() ? inline : listed())?.scrollIntoView({ block: "nearest" });
+    const node = cardNow();
+    node?.closest<HTMLElement>("[tabindex]")?.focus({ preventScroll: true });
+    node?.scrollIntoView({ block: "nearest" });
   }
 
   function focusMark(): void {
@@ -288,6 +309,7 @@ export function makeSourcePanel(host: Host) {
     // The same number again puts its card away.
     if (isNarrow() && inline && pressed?.id === id && pressed.index === index) return release();
     const wasOpen = !!open;
+    shutDrawers(false);
     pressed = { id, index };
     chosen = id;
     host.showTab();
@@ -298,17 +320,32 @@ export function makeSourcePanel(host: Host) {
     });
     const content = contentOf(checks.get(id)!);
     const card = content && cardOfClaim(content, index);
-    if (wasOpen && card) return openPage(card);
+    if (wasOpen && card) return openPage(card, "number");
     if (wasOpen) closePage(true);
     focusCard();
   }
 
-  // Escape from a card goes back to its number.
+  // ── Escape: one layer at a time ──
+
+  /** What the site itself closes with Escape. Asked before its handlers run: most leave no trace. */
+  const SITES_OWN = `${MODAL_SELECTOR}, details.nav-dropdown[open], [data-wiki-earlier-list][open], #docOverlay.visible, .thread-modal-backdrop.visible`;
+  let sitesOwn = false;
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") sitesOwn = [...document.querySelectorAll(SITES_OWN)].some((n) => n !== over && n.getClientRects().length > 0);
+  }, true);
+
   document.addEventListener("keydown", (e) => {
     const at = e.target as Element | null;
-    if (e.key !== "Escape" || e.defaultPrevented || !at?.closest) return;
-    if (at.closest(".src-card, .src-without") && pressed) release();
-    else if (layout.classList.contains("side-open") || layout.classList.contains("threads-open")) shutDrawers(true);
+    if (e.key !== "Escape" || e.defaultPrevented || sitesOwn || !at?.closest) return;
+    const drawer = drawers.some((d) => layout.classList.contains(d.name));
+    const inDrawer = drawer && !!at.closest(".sim-sidebar, .sim-inspector");
+    if (at.closest("header") || (!inDrawer && at.closest("textarea, select, input, [contenteditable]"))) return;
+    const inCard = !!at.closest(".src-card, .src-without");
+    const ours = inCard || at === document.body || !!at.closest(".msg-bot, .src-over, .drawer-btn");
+    if (open) {
+      if (ours && !frame.closeDrawing()) closePage();
+    } else if (drawer) shutDrawers(true);
+    else if (pressed && ours && (inline || inCard)) release();
   });
 
   // The browser takes the focus from a card as soon as its column is hidden, before «change» is heard.

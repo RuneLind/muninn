@@ -746,7 +746,7 @@ test("a page that is closed is taken away, and opened again it is a fresh one", 
   await expect(frames).toHaveCount(0);
 });
 
-test("by keyboard: Enter goes to the card, Escape back to the number, also from inside the page", async ({ page }) => {
+test("by keyboard: Enter goes to the card, Escape back to the card and to the number, also from inside the page", async ({ page }) => {
   await openAnswered(page);
   const a = answers[0]!;
   const number = mark(page, a, 1);
@@ -763,13 +763,347 @@ test("by keyboard: Enter goes to the card, Escape back to the number, also from 
   await expect(page.getByRole("button", { name: "All sources" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(page.locator(".src-over")).toBeHidden();
+  // One step at a time: to the card's button that opened the page, and then to the number.
+  await expect(lit(page).getByRole("button", { name: /Show the place/ })).toBeFocused();
+  await page.keyboard.press("Escape");
   await expect(number).toBeFocused();
   await number.click();
   await lit(page).getByRole("button", { name: /Show the place/ }).click();
   await markedPlace(page);
   await inFrame(page).locator(".wiki-article").click({ position: { x: 3, y: 3 } });
   await page.keyboard.press("Escape");
-  await expect(number).toBeFocused();
+  await expect(lit(page).getByRole("button", { name: /Show the place/ })).toBeFocused();
+});
+
+// ── Where the focus goes ──
+
+/** The numbers and cards that are lit: the answer's id and the claim's index, and the claims on the lit card. */
+const litNow = (page: Page) => page.evaluate(() => ({
+  numbers: [...document.querySelectorAll(".src-slot.is-on")].map((n) => {
+    const body = n.closest(".msg-body")!;
+    return `${n.closest<HTMLElement>(".msg-bot")!.dataset.msgId} ${[...body.querySelectorAll(".src-slot")].indexOf(n)}`;
+  }),
+  cards: [...document.querySelectorAll<HTMLElement>("#inspectorSources .src-card.is-on")].map((n) => n.dataset.claims),
+}));
+const listed = (page: Page, index: number) => page.locator(`#inspectorSources .src-card[data-claims="[${index}]"]`);
+const showIn = (card: ReturnType<typeof lit>) => card.getByRole("button", { name: /Show the place/ });
+const over = (page: Page) => page.locator(".src-over");
+/** The text at the top of the chat that the reader sees, and how high it stands. */
+const readingAt = (page: Page) => page.evaluate(() => {
+  const chat = document.getElementById("chatMessages")!.getBoundingClientRect();
+  const slot = [...document.querySelectorAll(".src-slot")].find((n) => n.getBoundingClientRect().top > chat.top && n.getBoundingClientRect().bottom < chat.bottom)!;
+  return [[...document.querySelectorAll(".src-slot")].indexOf(slot), Math.round(slot.getBoundingClientRect().top)];
+});
+
+test("a page opened from a card in the list: its number is lit, and closing goes back to that card", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openAnswered(page);
+  const vans = answers.at(-1)!;
+  // No number is pressed yet: the list shows the newest answer.
+  await page.getByRole("button", { name: "Sources", exact: true }).click();
+  for (const [index, close] of [[2, "Escape"], [4, "Back"]] as const) {
+    await showIn(listed(page, index)).click();
+    await markedPlace(page);
+    expect(await litNow(page)).toEqual({ numbers: [`${vans.id} ${index}`], cards: [`[${index}]`] });
+    if (close === "Escape") await page.keyboard.press("Escape");
+    else await page.getByRole("button", { name: "All sources" }).click();
+    await expect(over(page)).toBeHidden();
+    await expect(showIn(listed(page, index))).toBeFocused();
+    expect((await litNow(page)).cards).toEqual([`[${index}]`]);
+  }
+  // Another answer's number is pressed, and then another card of that answer.
+  const a = answers[3]!;
+  await mark(page, a, 0).click();
+  await showIn(listed(page, 4)).click();
+  expect((await markedPlace(page)).text).toContain("Town 48");
+  expect(await litNow(page)).toEqual({ numbers: [`${a.id} 4`], cards: ["[4]"] });
+  await page.keyboard.press("Escape");
+  await expect(showIn(listed(page, 4))).toBeFocused();
+  // A number pressed beside the open page: closing goes to that number.
+  await page.keyboard.press("Enter");
+  await markedPlace(page);
+  await mark(page, a, 1).click();
+  expect((await markedPlace(page)).text).toContain("live animals");
+  expect(await litNow(page)).toEqual({ numbers: [`${a.id} 1`], cards: ["[1]"] });
+  await page.keyboard.press("Escape");
+  await expect(mark(page, a, 1)).toBeFocused();
+});
+
+test("a page from the list whose number is out of sight: what the reader has on the screen stays there", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 500 });
+  await openAnswered(page);
+  // Large letters: the lines break in other places when the page takes its room.
+  await page.addStyleTag({ content: ".msg-body { font-size: 34px !important; line-height: 1.4 !important; }" });
+  await mark(page, answers[1]!, 0).click();
+  await mark(page, answers[3]!, 0).evaluate((n) => n.scrollIntoView({ block: "start" }));
+  const before = await readingAt(page);
+  const above = () => bubble(page, answers[2]!.id).evaluate((n) => n.getBoundingClientRect().height);
+  const height = await above();
+  await showIn(listed(page, 2)).click();
+  await markedPlace(page);
+  expect((await litNow(page)).numbers).toEqual([`${answers[1]!.id} 2`]);
+  expect(await readingAt(page)).toEqual(before);
+  expect(await above()).not.toBe(height);
+  await page.keyboard.press("Escape");
+  await expect(over(page)).toBeHidden();
+  expect(await readingAt(page)).toEqual(before);
+});
+
+test("a page from the list that the server refuses, with no number pressed: the focus goes to its card", async ({ page }) => {
+  await page.route(PANEL, async (route) => {
+    const res = await route.fetch();
+    await route.fulfill({ response: res, headers: { ...res.headers(), "x-frame-options": "DENY" } });
+  });
+  await openAnswered(page);
+  await page.getByRole("button", { name: "Sources", exact: true }).click();
+  await showIn(listed(page, 2)).click();
+  await expect(listed(page, 2).locator(".src-note")).toHaveText("The page cannot be shown here. It opens in a new tab.");
+  await expect(listed(page, 2)).toBeFocused();
+});
+
+test("the drawer at 1000 px: the page goes back to its card there, and Escape takes one layer at a time", async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 800 });
+  await openAnswered(page);
+  const a = answers[3]!;
+  await mark(page, a, 0).click();
+  await expect(page.locator(".is-inline")).toBeFocused();
+  const drawer = page.locator("#sideBtn");
+  await drawer.click();
+  await page.getByRole("button", { name: "Sources", exact: true }).click();
+  // Known and not of this test: the tab's own press shuts the drawer.
+  if (await drawer.getAttribute("aria-expanded") === "false") await drawer.click();
+  await showIn(listed(page, 4)).click();
+  await markedPlace(page);
+  await page.getByRole("button", { name: "Back to the answer" }).click();
+  await expect(showIn(listed(page, 4))).toBeFocused();
+  await expect(drawer).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("Enter");
+  await markedPlace(page);
+  const layers = async () => [await over(page).isVisible(), await drawer.getAttribute("aria-expanded"), await page.locator(".is-inline").count()];
+  expect(await layers()).toEqual([true, "true", 1]);
+  await page.keyboard.press("Escape");
+  await expect(showIn(listed(page, 4))).toBeFocused();
+  expect(await layers()).toEqual([false, "true", 1]);
+  await page.keyboard.press("Escape");
+  await expect(drawer).toBeFocused();
+  expect(await layers()).toEqual([false, "false", 1]);
+  // The card under the paragraph is the one whose page was open.
+  await expect(page.locator(".is-inline")).toContainText("Town 48");
+  expect((await litNow(page)).numbers).toEqual([`${a.id} 4`]);
+  await page.keyboard.press("Escape");
+  expect(await layers()).toEqual([false, "false", 0]);
+  await expect(mark(page, a, 4)).toBeFocused();
+  // A number pressed beside the open drawer: its card is the one under the paragraph.
+  await drawer.click();
+  await mark(page, a, 1).click();
+  await expect(page.locator(".is-inline")).toBeFocused();
+  await expect(drawer).toHaveAttribute("aria-expanded", "false");
+});
+
+test("a page opened in the list and closed in a narrow window goes back to the card under the paragraph, and the other way", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openAnswered(page);
+  await showPage(page, answers[3]!, 1);
+  await markedPlace(page);
+  await page.setViewportSize({ width: 390, height: 800 });
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(showIn(page.locator(".is-inline"))).toBeFocused();
+  await expect(showIn(page.locator(".is-inline"))).toBeInViewport();
+  await page.keyboard.press("Enter");
+  await markedPlace(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(showIn(lit(page))).toBeFocused();
+});
+
+/** What has the focus in the frame, and how far down the page stands. */
+const frameFocus = (page: Page) => inFrame(page).locator("body").evaluate(() => {
+  const at = document.activeElement as HTMLElement;
+  return { is: at.matches("mark.src-place") ? "sentence" : at.matches(".wiki-article") ? "article" : at === document.body ? "nothing" : at.textContent!.trim(), ring: getComputedStyle(at).outlineStyle };
+});
+const frameAt = (page: Page) => inFrame(page).locator("#articleWrap").evaluate((n) => n.scrollTop);
+
+test("Tab goes from the head to the sentence and on from there, and the keys scroll the page", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 420 });
+  await openAnswered(page);
+  const file = path.join(wiki, "concepts/Rules.mdx");
+  writeFileSync(file, PARCEL_PAGES["concepts/Rules.mdx"]!.replace("# Rules\n", "# Rules\n\nFirst [the map](https://map.example.invalid/).\n").replace("The list is made", "See [the plan](https://map.example.invalid/plan).\n\nThe list is made")
+    + Array.from({ length: 12 }, (_, i) => `\n## Part ${i + 1}\n\nA line.\n`).join(""));
+  try {
+    await showPage(page, answers[3]!, 4);
+    expect((await markedPlace(page)).text).toContain("Town 48");
+    const at = await frameAt(page);
+    expect(at).toBeGreaterThan(500);
+    await expect(page.getByRole("button", { name: "All sources" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    const last = over(page).getByRole("link", { name: "Open the page in a new tab" });
+    await expect(last).toBeFocused();
+    await page.keyboard.press("Tab");
+    expect(await frameFocus(page)).toEqual({ is: "sentence", ring: "solid" });
+    expect(await frameAt(page)).toBe(at);
+    await expect(marks(page).first()).toBeInViewport();
+    await page.keyboard.press("Shift+Tab");
+    await expect(last).toBeFocused();
+    await page.keyboard.press("Tab");
+    expect((await frameFocus(page)).is).toBe("sentence");
+    for (const [key, down] of [["PageDown", true], ["PageUp", false], ["ArrowDown", true], ["ArrowUp", false], ["Space", true]] as const) {
+      const was = await frameAt(page);
+      await page.keyboard.press(key);
+      if (down) await expect.poll(() => frameAt(page)).toBeGreaterThan(was);
+      else await expect.poll(() => frameAt(page)).toBeLessThan(was);
+      // A smooth scroll is over before the next key.
+      let before = -1;
+      await expect.poll(async () => { const same = before === await frameAt(page); before = await frameAt(page); return same; }).toBe(true);
+    }
+    await page.keyboard.press("Tab");
+    expect((await frameFocus(page)).is).toBe("the plan");
+    // The reader's own bar stands outside the part that scrolls.
+    const bar = inFrame(page).locator(".wiki-sec-btn");
+    await bar.focus();
+    await expect(bar).toBeFocused();
+    const was = await frameAt(page);
+    await page.keyboard.press("PageUp");
+    await expect.poll(() => frameAt(page)).toBeLessThan(was);
+  } finally {
+    writeFileSync(file, PARCEL_PAGES["concepts/Rules.mdx"]!);
+  }
+});
+
+test("Tab while the page is on its way waits for the sentence, and a page without it gets the focus on its article", async ({ page }) => {
+  await openAnswered(page);
+  const file = path.join(wiki, "concepts/Changes.md");
+  writeFileSync(file, PARCEL_PAGES["concepts/Changes.md"]!.replace("The blue van drives on Fridays.", "The blue van is [sold](https://map.example.invalid/)."));
+  try {
+    let held: Route | undefined;
+    await once(page, PANEL, async (r) => { held = r; });
+    await showPage(page, answers[4]!, 1);
+    await expect.poll(() => !!held).toBe(true);
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab");
+    await expect(over(page).getByRole("link", { name: "Open the page in a new tab" })).toBeFocused();
+    await held!.continue();
+    await markedPlace(page);
+    await expect.poll(async () => (await frameFocus(page)).is).toBe("sentence");
+    await page.keyboard.press("Escape");
+    await expect(over(page)).toBeHidden();
+
+    await showPage(page, answers[4]!, 0);
+    await expect(page.locator(".src-over-line")).toHaveText(/^The sentence was not found here/);
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab");
+    expect(await frameFocus(page)).toEqual({ is: "article", ring: "solid" });
+    await page.keyboard.press("Tab");
+    expect((await frameFocus(page)).is).toBe("sold");
+  } finally {
+    writeFileSync(file, PARCEL_PAGES["concepts/Changes.md"]!);
+  }
+});
+
+test("Escape at 390 px: the page, then the card, from the frame, the head, the number, the answer or nothing", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await openAnswered(page);
+  const a = answers[3]!;
+  const card = page.locator(".is-inline");
+  const layers = async () => [await over(page).isVisible(), await card.count()];
+  for (const from of ["frame", "head", "nothing"]) {
+    await mark(page, a, 1).click();
+    await showIn(card).click();
+    await markedPlace(page);
+    if (from === "frame") await inFrame(page).locator("#articleWrap").click({ position: { x: 4, y: 4 } });
+    if (from === "nothing") await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+    await page.keyboard.press("Escape");
+    expect([from, ...await layers()]).toEqual([from, false, 1]);
+    await expect(showIn(card)).toBeFocused();
+    if (from === "head") await mark(page, a, 1).focus();
+    if (from === "nothing") await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+    await page.keyboard.press("Escape");
+    expect([from, ...await layers()]).toEqual([from, false, 0]);
+    await expect(mark(page, a, 1)).toBeFocused();
+    expect((await litNow(page)).numbers).toEqual([]);
+  }
+  // Another control of the answer.
+  await mark(page, a, 1).click();
+  const other = bubble(page, a.id).locator("button:visible:not(.src-slot > button):not(.is-inline button)").first();
+  await other.focus();
+  await expect(other).toBeFocused();
+  await page.keyboard.press("Escape");
+  expect(await layers()).toEqual([false, 0]);
+});
+
+test("Escape in a field, in the site's menu and with a dialog open leaves the card and the page alone", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await openAnswered(page);
+  const a = answers[3]!;
+  const card = page.locator(".is-inline");
+  await mark(page, a, 1).click();
+  await page.locator("#chatInput").focus();
+  await page.keyboard.press("Escape");
+  await expect(card).toHaveCount(1);
+  await page.locator("header a").first().focus();
+  await page.keyboard.press("Escape");
+  await expect(card).toHaveCount(1);
+  // An open drawer too: the menu's own Escape is not the drawer's.
+  await page.locator("#threadsBtn").click();
+  await page.locator("header a").first().focus();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#threadsBtn")).toHaveAttribute("aria-expanded", "true");
+  await page.locator("#chatInput").focus();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#threadsBtn")).toHaveAttribute("aria-expanded", "true");
+  await page.locator("#threadsBtn").focus();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#threadsBtn")).toHaveAttribute("aria-expanded", "false");
+  await expect(card).toHaveCount(1);
+
+  // The list of threads beside the chat is neither the answer nor the card.
+  await page.setViewportSize({ width: 1000, height: 800 });
+  await page.locator("#newThreadBtn").focus();
+  await page.keyboard.press("Escape");
+  await expect(card).toHaveCount(1);
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await showIn(lit(page)).click();
+  await markedPlace(page);
+  // The site's menu, which stays open when the focus leaves it, then the panel with a document.
+  const menu = page.locator("details.nav-dropdown").first();
+  await menu.locator("summary").click();
+  await expect(menu).toHaveAttribute("open");
+  await mark(page, a, 1).focus();
+  await page.keyboard.press("Escape");
+  await expect(menu).not.toHaveAttribute("open");
+  await expect(over(page)).toBeVisible();
+  await page.evaluate(() => document.getElementById("docOverlay")!.classList.add("visible"));
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#docOverlay")).toBeHidden();
+  await expect(over(page)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(over(page)).toBeHidden();
+});
+
+test("a drawing enlarged over the page: Escape closes the drawing, and the next one the page", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openAnswered(page);
+  await showPage(page, answers[3]!, 0);
+  await markedPlace(page);
+  const drawing = inFrame(page).locator("dialog[open]");
+  await inFrame(page).locator(".diagram-expand, .diagram button").first().click();
+  await expect(drawing).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(drawing).toHaveCount(0);
+  await expect(over(page)).toBeVisible();
+  // From the head too, with the drawing still open.
+  await page.keyboard.press("Enter");
+  await expect(drawing).toHaveCount(1);
+  await page.getByRole("button", { name: "All sources" }).focus();
+  await page.keyboard.press("Escape");
+  await expect(drawing).toHaveCount(0);
+  await expect(over(page)).toBeVisible();
+  // A card of the reader's that does not close with this Escape does not hold the page open.
+  await putIn(page, '<div class="fc-card">Evidence</div>');
+  await page.keyboard.press("Escape");
+  await expect(over(page)).toBeHidden();
 });
 
 test("a chosen answer stays when a new one comes, and the answer never moves", async ({ page }) => {
@@ -867,7 +1201,7 @@ test("a narrow window: the card under its paragraph, the page over the chat, and
   expect(await page.evaluate(() => { document.getElementById("chatInput")!.focus(); return document.activeElement!.id; })).not.toBe("chatInput");
   await back.click();
   await expect(over).toHaveCount(0);
-  await expect(mark(page, a, 1)).toBeFocused();
+  await expect(page.locator(".is-inline").getByRole("button", { name: /Show the place/ })).toBeFocused();
 });
 
 test("a teammate on the shared instance: the sources alone beside the chat, in Norwegian", async ({ page }) => {
