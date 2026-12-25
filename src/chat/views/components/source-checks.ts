@@ -10,11 +10,11 @@ const TEXTS = {
   nb: {
     running: "Sjekker svaret mot wikien …",
     done: "Sjekket mot wikien.",
-    partly: "Sjekket mot wikien. Setninger uten merke er ikke sjekket.",
+    partly: "Sjekket mot wikien. Det som ikke har merke, er ikke sjekket.",
     empty: "Svaret har ingen påstander å sjekke mot wikien.",
     failed: "Fikk ikke sjekket svaret mot wikien.",
     other_source: "Ikke sjekket mot wikien: svaret bruker også andre kilder.",
-    no_wiki_text: "Ikke sjekket mot wikien: boten hentet ingen wikiside til svaret.",
+    no_wiki_text: "Ikke sjekket mot wikien: svaret lenker ikke til noen side boten har lest.",
     none: "Ikke sjekket mot wikien.",
     source: "kilde",
     half: "sier bare en del av dette",
@@ -24,11 +24,11 @@ const TEXTS = {
   en: {
     running: "Checking the answer against the wiki …",
     done: "Checked against the wiki.",
-    partly: "Checked against the wiki. Sentences without a mark are not checked.",
+    partly: "Checked against the wiki. What has no mark is not checked.",
     empty: "The answer has no claims to check against the wiki.",
     failed: "Could not check the answer against the wiki.",
     other_source: "Not checked against the wiki: the answer also uses other sources.",
-    no_wiki_text: "Not checked against the wiki: the bot fetched no wiki page for it.",
+    no_wiki_text: "Not checked against the wiki: the answer links to no page that the bot read.",
     none: "Not checked against the wiki.",
     source: "source",
     half: "says only a part of this",
@@ -139,8 +139,11 @@ export function sourceChecksScript(): string {
     // Only a check that ran under the reader's eyes is read out when it ends.
     if (state === 'running') note.setAttribute('role', 'status');
     note.dataset.state = state;
+    // A table is never cut into claims, so nobody checked what stands in it.
+    var table = !!node.querySelector('.msg-body table');
     var text = state === 'done'
-      ? (!marks.length ? t.empty : marks.some(function(m) { return m.mark === 'unchecked'; }) ? t.partly : t.done)
+      ? (!marks.length ? (table ? t.none : t.empty)
+        : table || marks.some(function(m) { return m.mark === 'unchecked'; }) ? t.partly : t.done)
       : state === 'left-out' ? (t[check.reason] || t.none) : t[state];
     // Written again, the same text could be read out again.
     if (note.firstChild.textContent !== text) note.firstChild.textContent = text;

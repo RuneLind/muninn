@@ -9,7 +9,7 @@ import type { ToolCall } from "../types.ts";
 import type { Tracer } from "../tracing/tracer.ts";
 import { classifyFailure } from "../ai/failure.ts";
 import { executeOneShot } from "../ai/one-shot.ts";
-import { isReportIntentTool } from "../ai/stream-parser.ts";
+import { isReportIntentTool, isToolNamed } from "../ai/stream-parser.ts";
 import { tracedOneShot } from "../core/traced-one-shot.ts";
 import { CLAIMS_VERSION, claimsOf, plainText } from "../format/claims.ts";
 import { getLog } from "../logging.ts";
@@ -30,7 +30,8 @@ export interface AnswerSourcesInput {
   config: Config;
   /** Used as it comes: connector, address, model and thinking. */
   bot: BotConfig;
-  /** The tools that read the wiki. Any other tool in the turn is another source. */
+  /** The tools that read the wiki, by their own names (`isToolNamed`). Any other
+   *  tool in the turn is another source. */
   wikiTools: readonly string[];
   tracer: Tracer;
   question: string;
@@ -259,9 +260,13 @@ function namedWords(list: Record<string, unknown>[] | null, n: number, claim: st
   return [...new Set(not.flatMap((w) => inClaim(String(w), claim) ?? []))];
 }
 
+/** Claude calls `ToolSearch` to load a tool of a server before the tool itself;
+ *  it gives back names only. */
+const isNoSource = (tool: string) => isReportIntentTool(tool) || tool === "ToolSearch";
+
 async function check(input: AnswerSourcesInput, deadline: number, setModel: (model: string) => void): Promise<Outcome> {
-  const calls = input.toolCalls.filter((c) => !onlyGaveError(c) && !isReportIntentTool(c.name));
-  if (calls.some((c) => !input.wikiTools.includes(c.name))) return { status: "left_out", reason: "other_source" };
+  const calls = input.toolCalls.filter((c) => !onlyGaveError(c) && !isNoSource(c.name));
+  if (calls.some((c) => !input.wikiTools.some((own) => isToolNamed(c.name, own)))) return { status: "left_out", reason: "other_source" };
 
   const pages = await sourcePages(input.answer, calls.map((c) => returnedText(c.output ?? "")));
   if (!pages.some((p) => p.pieces.length)) return { status: "left_out", reason: "no_wiki_text" };

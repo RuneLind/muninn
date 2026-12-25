@@ -23,12 +23,13 @@ import { setBotDefaultUser } from "../db/chat-preferences.ts";
 import { birthDevRun, insertHandoff, updateDevRun } from "../db/dev-runs.ts";
 import { createThread, getOrCreatePeerThread, updateThreadConnector } from "../db/threads.ts";
 import { ensureUser } from "../db/users.ts";
+import { renderAnswerChecksPage } from "../dashboard/views/answer-checks-page.ts";
 import { shortRunId } from "../hivemind/mcp-server.ts";
 import { HivemindRouter } from "../hivemind/router.ts";
 import { ANSWERS } from "../test/bot-answers.ts";
 import { BOT, bot, conversation, cutOff, openPage, openThread, plainThread, setupChatPage, sleep, until, USER, type Page } from "../test/chat-page.ts";
 import { startSourceModel, type ModelRequest, type SourceModel } from "../test/fake-source-model.ts";
-import { LIBRARY, LIBRARY_TOOL, LOANS, LOANS_MARKS, ROOMS, ROOMS_MARKS, writeLibrary } from "../test/library-wiki.ts";
+import { LIBRARY, LIBRARY_TOOL, LOANS, LOANS_MARKS, pageLink, ROOMS, ROOMS_MARKS, writeLibrary } from "../test/library-wiki.ts";
 import { testTempDirSync } from "../test/temp-dir.ts";
 import { formatAnswerHtml, SOURCE_SLOT_HTML } from "../web/answer-html.ts";
 import { __setModelWikiRootsForTest, __setReadonlyWikiRootsForTest } from "../wiki/readonly.ts";
@@ -36,6 +37,7 @@ import { __resetWikiRegistryForTest, __setWikiRegistryForTest } from "../wiki/re
 import { __resetWikiCacheForTest } from "../wiki/store.ts";
 import { processChatMessage } from "./processor.ts";
 import { ChatState, chatState, type ChatEvent } from "./state.ts";
+import { sourceCheckTexts } from "./views/components/source-checks.ts";
 import { chatWebSocket, wsDataFor } from "./ws.ts";
 
 mock.module("../ai/embeddings.ts", () => ({ generateEmbedding: async () => null, warmupEmbeddings: async () => {}, loadEmbeddingModel: async () => {} }));
@@ -118,6 +120,7 @@ function hold(...kinds: ModelRequest["kind"][]): () => void {
 const LOANS_SIGNS = ["", "1", "1", "2", "!", "?", "3"];
 const signs = (page: Page) => page.all("#chatMessages .src-slot").map((s) => s.dataset.sign ?? "");
 const notes = (page: Page) => page.all("#chatMessages .msg-source-note").map((n) => n.dataset.state);
+const noteText = (page: Page) => page.$("#chatMessages .msg-source-note")!.firstChild!.textContent;
 const shows = (page: Page, ...want: string[]) => until(`the note says ${want}`, () => notes(page).join() === want.join());
 
 test("an answer comes first, and then its marks: the events, the row, the page and the spoken words", async () => {
@@ -316,18 +319,47 @@ test("an open page whose read of the marks failed keeps what it knows, also of a
   }
 });
 
+const NO_PAGE = "Not checked against the wiki: the answer links to no page that the bot read.";
 test.each([
-  ["another source", { ...LOANS, tools: ["code_search"] }, "other_source"],
-  ["no page", { ...LOANS, read: [] }, "no_wiki_text"],
-])("an answer from %s is left out, with the reason in the row, the event and the read", async (_what, rule, reason) => {
+  ["another source", { ...LOANS, tools: ["code_search"] }, "other_source", "Not checked against the wiki: the answer also uses other sources."],
+  ["no page", { ...LOANS, read: [] }, "no_wiki_text", NO_PAGE],
+  ["a page it does not link to", { ...LOANS, answer: "You may keep a book for three weeks." }, "no_wiki_text", NO_PAGE],
+])("an answer from %s is left out, with the reason in the row, the event, the read and the line", async (_what, rule, reason, line) => {
   model.rules = [rule];
   const thread = await plainThread();
   const page = await openThread(thread.id);
   await ask(LOANS.question, thread.id);
   await shows(page, "left-out");
+  expect(noteText(page)).toBe(line);
   expect(await rows()).toMatchObject([{ state: "left_out", reason, claims: null }]);
   expect((await read(thread.id)).at(-1)!.sourceCheck).toEqual({ state: "left-out", reason });
   expect(model.requests.some((r) => r.kind !== "answer")).toBe(false);
+});
+
+test("the texts of the line in Norwegian, and the admins' words for a missing link", () => {
+  const line = sourceCheckTexts("nais");
+  expect(line.partly).toBe("Sjekket mot wikien. Det som ikke har merke, er ikke sjekket.");
+  expect(line.no_wiki_text).toBe("Ikke sjekket mot wikien: svaret lenker ikke til noen side boten har lest.");
+  expect(renderAnswerChecksPage("nais")).toContain("Utelatt: ingen lenke til en side boten har lest");
+  expect(renderAnswerChecksPage("default")).toContain("Left out: no link to a page the bot read");
+});
+
+const TABLE = "| Thing | Fee |\n|---|---|\n| Book | 500 kr |";
+const PARTLY = "Checked against the wiki. What has no mark is not checked.";
+test.each([
+  ["every claim checked", ROOMS.answer, "Checked against the wiki."],
+  ["a table", `${ROOMS.answer}\n\n${TABLE}`, PARTLY],
+  ["a table inside a component", `${ROOMS.answer}\n\n<Callout type="info">\n${TABLE}\n</Callout>`, PARTLY],
+  ["more claims than a check reads", `${ROOMS.answer}\n\n${Array.from({ length: 13 }, (_, i) => `- Rule number ${i + 1}`).join("\n")}`, PARTLY],
+  ["a table and no claim", `${TABLE}\n\nSources:\n- ${pageLink("Rooms")}`, "Not checked against the wiki."],
+  ["no claim and no table", `See ${pageLink("Rooms")}.`, "The answer has no claims to check against the wiki."],
+])("the line under an answer with %s, live and after a reload", async (_what, answer, line) => {
+  model.rules = [{ ...ROOMS, answer }];
+  const thread = await plainThread();
+  const live = await openThread(thread.id);
+  await ask(ROOMS.question, thread.id);
+  await shows(live, "done");
+  for (const page of [live, await openThread(thread.id)]) expect(noteText(page)).toBe(line);
 });
 
 test("a restart in the middle: the answer reads as not checked", async () => {

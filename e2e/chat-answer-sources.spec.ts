@@ -178,7 +178,8 @@ for (const [width, rule] of [[1440, LOANS], [390, LOANS], [1440, RULES], [1024, 
     release();
     await expect(note(page)).toHaveAttribute("data-state", "done");
     if (rule === LOANS) expect(await signs(page)).toEqual(LOANS_SIGNS);
-    else await expect(note(page)).toHaveText("Checked against the wiki. Sentences without a mark are not checked.");
+    // One answer has a table, the other more claims than a check reads.
+    await expect(note(page)).toHaveText("Checked against the wiki. What has no mark is not checked.");
     expect(await places(page)).toEqual(before);
     await noSidewaysScroll(page, "#chatMessages");
   });

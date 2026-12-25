@@ -15,7 +15,7 @@ Finds, for each claim in a chat answer, the place on a wiki page that says it, a
 
 - **Only fetched text goes to the model.** A piece is sent when its whole line stands in a text that a tool returned in the turn. A heading or a row of column names that no tool returned stays out of both prompts; the result still has it, for the card.
 - **Which wikis.** `maySendWikiFile` decides per file: a page is used when the nearest root around it is not read-only, or `isModelWikiRoot` says yes. One file is one page, also under two names. This is muninn's only model call on a read-only root; the texts in `src/wiki/` name it as the exception.
-- **Another tool leaves the whole answer out.** `wikiTools` names the tools that read the wiki. A call that only gave an error, and `report_intent`, count for nothing.
+- **Another tool leaves the whole answer out.** `wikiTools` names the tools that read the wiki, by their own names: a thread can run on another connector, which puts the server's name in front (`isToolNamed`, `src/ai/stream-parser.ts`). A call that only gave an error, `report_intent` and Claude's `ToolSearch` count for nothing.
 - **The prompts passed a test on real answers.** A change to one, also a small one, or to how claims or pieces are cut, needs that test again. Raise `CLAIMS_VERSION` when the same answer gives other claims.
 - **A mark is never stronger than its proof.** `full` needs a piece that exists and an entry for the claim in both replies. An entry of call 2 that holds something other than text or numbers counts as no entry. A reply we cannot read gives `unchecked`, never `none`.
 - **One function decides the missing words and the cut** (`wordsAndText`), so a card never calls a word missing that it shows. Store its cut; never work it out again.

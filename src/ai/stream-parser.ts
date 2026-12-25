@@ -431,20 +431,23 @@ export function formatToolDisplayName(name: string): string {
 }
 
 /**
- * True when a tool name represents the conventional "report_intent" tool —
- * either bare (Copilot SDK) or wrapped through MCP (`mcp__<server>__report_intent`,
- * `<server>-report_intent`). Used by all three connectors to surface the
- * model's plan as an inline intent bubble in chat.
+ * Whether `called`, a tool's name as a connector reports it, is the tool `own`
+ * on some server: `own` (openai-compat), `mcp__<server>__own` (both Claude
+ * connectors) or `<server>-own` (Copilot). A server's name can hold «-» and
+ * «__» itself, so it is `own` that is looked for, at the end.
+ */
+export function isToolNamed(called: string, own: string): boolean {
+  if (called === own || called.endsWith(`__${own}`)) return true;
+  return !called.startsWith("mcp__") && called.endsWith(`-${own}`);
+}
+
+/**
+ * True when a tool name represents the conventional "report_intent" tool, in
+ * any connector's form. Used by all three connectors to surface the model's
+ * plan as an inline intent bubble in chat.
  */
 export function isReportIntentTool(name: string): boolean {
-  if (name === "report_intent") return true;
-  // mcp__<server>__report_intent
-  if (name.startsWith("mcp__") && name.endsWith("__report_intent")) return true;
-  // <server>__report_intent  (no mcp__ prefix)
-  if (name.endsWith("__report_intent")) return true;
-  // <server>-report_intent  (Copilot SDK / dash-style)
-  if (name.endsWith("-report_intent")) return true;
-  return false;
+  return isToolNamed(name, "report_intent");
 }
 
 /**

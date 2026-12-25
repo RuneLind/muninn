@@ -232,7 +232,7 @@ export interface BotConfig {
 
 /** config.json `answerSources`. See `src/answer-sources/`. */
 export interface AnswerSourcesConfig {
-  /** The tools that read the wiki, named as in `toolCalls[].name`. */
+  /** The tools that read the wiki, each by its own name, without its server's. */
   tools: string[];
   /** Checks with this model instead of the bot's own. */
   model?: string;
