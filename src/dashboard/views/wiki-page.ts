@@ -2883,7 +2883,7 @@ function buildWikiPageCss(): string {
     .wiki-article ul, .wiki-article ol { margin: 8px 0 8px 22px; }
     .wiki-article li { margin: 3px 0; }
     .wiki-article blockquote { border-left: 3px solid var(--border-secondary); padding: 6px 12px; margin: 10px 0; color: var(--text-muted); background: var(--bg-surface); border-radius: 0 6px 6px 0; }
-    .wiki-article code { background: var(--bg-inset); padding: 1px 5px; border-radius: 4px; font-size: 12.5px; }
+    .wiki-article code { background: var(--bg-inset); padding: 1px 5px; border-radius: 4px; font-size: 12.5px; overflow-wrap: break-word; }
     .wiki-article code:not(pre > code) {
       background: var(--bg-code-inline); box-shadow: inset 0 0 0 1px var(--code-inline-border);
     }
@@ -2901,11 +2901,16 @@ function buildWikiPageCss(): string {
        wiki-report-blocks.ts adds. Chip text is --text-soft: e2e/wiki-report-blocks
        measures it at >= 4.5:1 on the article background and inside a Historic
        body, both schemes. The toggle hides only pure ref groups. */
+    /* A box of its own, so a chip moves to the next line whole and breaks inside
+       only when it is longer than a line. In a table it keeps to one line, so the
+       columns keep their width and the table scrolls. */
     .wiki-article code.${CODE_REF_CLASS} {
-      font-size: 11px; padding: 0 5px; border-radius: 999px;
-      border: 1px solid var(--border-secondary); color: var(--text-soft); white-space: nowrap;
+      display: inline-block; max-width: 100%; box-sizing: border-box; line-height: 1.3;
+      font-size: 11px; padding: 0 5px; border-radius: 8px;
+      border: 1px solid var(--border-secondary); color: var(--text-soft);
       background: var(--bg-inset); box-shadow: none;
     }
+    .wiki-article :is(td, th) code.${CODE_REF_CLASS} { display: inline; white-space: nowrap; }
     .wiki-article a.${CODE_REF_LINK_CLASS} { text-decoration: none; }
     .wiki-article a.${CODE_REF_LINK_CLASS}:hover code.${CODE_REF_CLASS} { border-color: var(--accent); color: var(--text-primary); }
     .wiki-article.${CODE_REFS_OFF_CLASS} .${CODE_REF_GROUP_CLASS} { display: none; }

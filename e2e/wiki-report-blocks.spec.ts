@@ -92,6 +92,29 @@ const REPORT = [
 const PLAIN_REL = "plans/plain.mdx";
 const PLAIN = ["---", "title: Plain page", "---", "", "# Plain page", "", "Se `src/main/Gate.kt:3` og `foo()`.", ""].join("\n");
 
+// Long paths, as plain code and as a chip: in the text, in a list and in a table.
+// The file's own name is wider than a phone, and has no place to break at.
+const PATHS_REL = "plans/paths.mdx";
+const LONG_PATH = "services/library-catalogue/src/main/kotlin/org/example/library/catalogue/loans/LateReturnFeeCalculationServiceIntegrationTest.kt";
+const PATHS = [
+  "---",
+  "title: Long paths",
+  "---",
+  "",
+  "# Long paths",
+  "",
+  `The fee for a late book is set in \`${LONG_PATH}\` and nowhere else.`,
+  "",
+  `- It is read in \`${LONG_PATH}:112-140\`, and \`Fee.kt:12-14\` prints it.`,
+  "",
+  "| File | Name | What |",
+  "|---|---|---|",
+  `| \`${LONG_PATH}\` | \`late_return_fee\` | The fee for a late book |`,
+  `| \`${LONG_PATH}:7-9\` | \`fee\` | The same fee |`,
+  "",
+  ...Array.from({ length: 60 }, (_, i) => `${"word ".repeat(i % 20)}\`Loan.kt:${100 + i}-${140 + i}\` and more text after it.\n`),
+].join("\n");
+
 // A Historic inside a CLOSED fold: the pill must open the fold to reach it.
 const FOLDED_REL = "plans/folded.mdx";
 const FOLDED = [
@@ -157,6 +180,7 @@ test.beforeAll(async () => {
   await writeFile(path.join(root, REPORT_REL), REPORT, "utf8");
   await writeFile(path.join(root, PLAIN_REL), PLAIN, "utf8");
   await writeFile(path.join(root, FOLDED_REL), FOLDED, "utf8");
+  await writeFile(path.join(root, PATHS_REL), PATHS, "utf8");
 
   server = spawn("bun", ["run", "src/index.ts"], {
     cwd: REPO_ROOT,
@@ -241,5 +265,36 @@ test.describe("Wiki reader: report blocks", () => {
     await expect(groups.first()).toBeVisible();
     expect(await page.evaluate((k) => localStorage.getItem(k), LINE_REFS_KEY)).toBe("on");
     expectClean(seen);
+  });
+
+  test("a long path breaks inside the text, and a short one or a chip in a table never does", async ({ page }) => {
+    for (const width of [1440, 1280, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      const seen = await open_(page, PATHS_REL);
+      const codes = await page.locator(".wiki-article code").evaluateAll((els, chip) => {
+        const right = document.querySelector(".wiki-article")!.getBoundingClientRect().right;
+        return els.map((el) => {
+          const words = document.createRange();
+          words.selectNodeContents(el);
+          return {
+            text: el.textContent!,
+            chip: el.classList.contains(chip),
+            inTable: el.closest("td") !== null,
+            lines: new Set([...words.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top))).size,
+            past: Math.max(...[...el.getClientRects()].map((r) => r.right)) - right,
+          };
+        });
+      }, CODE_REF_CLASS);
+      expect(codes).toHaveLength(67);
+      for (const c of codes) {
+        const at = `${c.text} at ${width}`;
+        const long = c.text.length > 100;
+        if (!c.inTable) expect(c.past, at).toBeLessThanOrEqual(0.5);
+        // Plain code in a table breaks after a hyphen, as it always has.
+        if (!long || (c.inTable && c.chip)) expect(c.lines, at).toBe(1);
+        else if (!c.inTable) expect(c.lines, at).toBeGreaterThan(1);
+      }
+      expectClean(seen);
+    }
   });
 });
