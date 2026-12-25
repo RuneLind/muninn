@@ -2899,7 +2899,6 @@ test("a chosen answer stays when a new one comes, and the answer never moves", a
     await expect(page.locator("#inspectorSources")).toContainText("Checking the answer against the wiki …");
     release();
     await expect(page.locator(".src-misfit")).toHaveText("1 claim does not match the page");
-    await expect(page.locator(".rp-trace-link")).toBeVisible();
     // Not pressed yet: a new answer takes the panel over.
     hold();
     await ask(page, PARCEL_ANSWERS[4]!.question);
@@ -2999,7 +2998,7 @@ test("a teammate on the shared instance: the sources alone beside the chat, in N
   await page.setViewportSize({ width: 1440, height: 900 });
   await openAnswered(page, NAIS_BASE);
   await expect(page.locator("#inspectorSources h3")).toHaveText("Kilder");
-  await expect(page.locator(":is(.ins-tab, #inspectorDetailsTab, #inspectorAgents, .rp-trace-link):visible")).toHaveCount(0);
+  await expect(page.locator(":is(.ins-tab, #inspectorDetailsTab, #inspectorAgents):visible")).toHaveCount(0);
   const a = answers[1]!;
   const country = a.claims.findIndex((c) => c.text.startsWith("A desk in the country"));
   await expect(mark(page, a, country)).toHaveAccessibleName(/^Kilde \d: siden Where the desks are, avsnittet In the country$/);
@@ -3009,15 +3008,15 @@ test("a teammate on the shared instance: the sources alone beside the chat, in N
   await page.getByRole("button", { name: "Alle kilder" }).click();
   await expect(lit(page)).toBeVisible();
 
-  // An answer that comes now: the way to its run, and to the agents of a thread with an issue, is there but not shown.
+  // An answer that comes now: the way to the agents of a thread with an issue is there but not shown.
   const thread = await newThread("new here");
   await sql!`INSERT INTO messages (user_id, bot_name, role, content, thread_id) VALUES (${USER}, ${BOT}, 'user', ${ISSUE}, ${thread})`;
   await withAgents(page, thread);
   await open(page, thread, NAIS_BASE);
   await ask(page, PARCEL_ANSWERS[4]!.question);
   await expect(page.locator('.msg-source-note[data-state="done"]')).toHaveCount(1);
-  for (const way of [".rp-trace-link", ".dev-run-open"]) await expect(page.locator(way)).toHaveCount(1);
-  await expect(page.locator(".rp-trace-link, .dev-run-open").filter({ visible: true })).toHaveCount(0);
+  await expect(page.locator(".dev-run-open")).toHaveCount(1);
+  await expect(page.locator(".dev-run-open").filter({ visible: true })).toHaveCount(0);
 
   await openAnswered(page, NAIS_BASE);
   await page.setViewportSize({ width: 390, height: 800 });

@@ -183,7 +183,7 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
   agentStatus.set("receiving", username, undefined, { userId });
   // `userId` is what scopes both the waterfall and the phase indicator to this
   // turn's owner — a run without it is visible only on the operator surfaces.
-  const requestId = agentStatus.startRequest(botConfig.name, "receiving", username, { userId });
+  const requestId = agentStatus.startRequest(botConfig.name, "receiving", username, { userId, turnId: params.userMessageId });
   // THIS PIPELINE's one log line carrying message CONTENT — an 80-char preview
   // plus the username. (The Slack handlers, `voice-handler.ts` and
   // `response-handler.ts` log previews of their own; they are not reached from

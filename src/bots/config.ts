@@ -155,7 +155,7 @@ export interface BotConfig {
   restrictedTools?: RestrictedTools;
   /** Channel listening config — passive relevance-based responses in active channels */
   channelListening?: ChannelListeningConfig;
-  /** Show the request progress waterfall overlay in the web chat (default true) */
+  /** Show the strip with a running answer's steps under the web chat's messages (default true) */
   showWaterfall?: boolean;
   /** Opt in to teaching the bot the presentational block-component vocabulary
    *  (Callout/Verdict/Pill/Figure/FileRef/ComparisonTable) in its chat system

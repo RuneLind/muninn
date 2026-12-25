@@ -59,6 +59,14 @@ describe("AgentStatusTracker", () => {
   });
 });
 
+test("a run carries the question it answers, and one of no question has none", () => {
+  resetTracker();
+  agentStatus.startRequest("jarvis", "receiving", "alice", { userId: "a", turnId: "question-1" });
+  expect(agentStatus.getProgress("a")!.turnId).toBe("question-1");
+  agentStatus.startRequest("jarvis", "receiving", "alice", { userId: "a" });
+  expect("turnId" in agentStatus.getProgress("a")!).toBe(false);
+});
+
 /**
  * PR A acceptance 1 + 2 — the single-pane waterfall and the phase pill are
  * per-viewer, and the operator surfaces are NOT.
