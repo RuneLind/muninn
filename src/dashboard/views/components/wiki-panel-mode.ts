@@ -2,21 +2,33 @@
  * `GET /wiki?…&panel=1`: the reader inside the chat's source panel
  * (`src/chat/views/components/source-panel-browser.ts`). Only the page is
  * shown, and it is a guest there: it shares the browser's storage with the
- * reader's own tab, so it may write nothing.
+ * reader's own tab, so it may write nothing. It never leaves its page, and in
+ * it a page is only read.
  */
 import { CULL_GO_ATTR } from "./wiki-cull-view.ts";
+import { WIKI_READ_SLICE_HIDDEN_SELECTOR } from "./wiki-read-slice.ts";
 import { SEL_BAR_ID, SEL_MENU_ID } from "./wiki-selection-menu-model.ts";
 
 export const WIKI_PANEL_CLASS = "wiki-panel";
 /** On the reader's line in place of a page it could not show: `gone` when the wiki has no such page, else `failed`. */
 export const WIKI_LOAD_ERROR_ATTR = "data-load-error";
+/** On a link to the page itself that must open a new tab all the same. */
+export const WIKI_PANEL_OUT_ATTR = "data-panel-out";
+
+/** Is the reader open in the chat's source panel? */
+export function wikiPanelFlag(): boolean {
+  return typeof document !== "undefined" && !!document.body?.classList?.contains(WIKI_PANEL_CLASS);
+}
 
 export function wikiPanelStyles(): string {
   const b = `body.${WIKI_PANEL_CLASS}`;
+  // The controls that write a page, ask a model or start a chat; the last one asks from a key's card.
+  const sends = [...WIKI_READ_SLICE_HIDDEN_SELECTOR.split(","), "[data-key-trace]"].map((s) => `${b} ${s.trim()}`).join(", ");
   return `
     :root { --header-h: 0px !important; }
     ${b} > header, ${b} #wikiBreadcrumb, ${b} .wiki-focus-bar, ${b} #${SEL_BAR_ID}, ${b} #${SEL_MENU_ID},
     ${b} .wiki-layout > :not(.wiki-pane:nth-child(2)) { display: none !important; }
+    ${sends} { display: none !important; }
     ${b} .wiki-layout { display: block; height: 100vh; padding: 0; }
     ${b} .wiki-layout > .wiki-pane { height: 100%; border: 0; border-radius: 0; visibility: visible !important; }
     ${b} .wiki-article-wrap { padding: 16px 20px 40vh; }
@@ -26,13 +38,19 @@ export function wikiPanelStyles(): string {
 }
 
 /**
- * Runs before every other script on the page. One switch turns all writes off:
- * the reader writes from many files, and a new one would be forgotten. Then
- * the links: a link inside the page scrolls, every other one opens a new tab.
+ * Runs before every other script on the page. What the panel may not do is
+ * turned off here, once for the whole reader, because it writes, sends, listens
+ * for keys and follows links in many files, and a new one would be forgotten.
  */
 export function wikiPanelScript(): string {
   return `(function () {
     ['setItem', 'removeItem', 'clear'].forEach(function (name) { Storage.prototype[name] = function () {}; });
+    var ask = window.fetch;
+    window.fetch = function (to, how) {
+      var method = (how && how.method) || (to && to.method) || 'GET';
+      return /^(GET|HEAD)$/i.test(method) ? ask.apply(window, arguments) : Promise.reject(new TypeError('The panel only reads'));
+    };
+    navigator.sendBeacon = function () { return false; };
 
     function samePage(url) {
       return url.origin === location.origin && url.pathname === location.pathname
@@ -41,35 +59,53 @@ export function wikiPanelScript(): string {
     }
     // replace(): a step inside the frame must not become a step of the chat page's Back.
     function scrollTo(hash) { location.replace(hash === location.hash ? '#' : hash); if (location.hash !== hash) location.replace(hash); }
+    // A drawing's link has its address in xlink:href, and its .href is no string.
+    function linkAt(from) { return from && from.closest ? from.closest(':is(a, area)[*|href]') : null; }
+    function addressOf(link) { return link.getAttribute('href') === null ? link.getAttribute('xlink:href') : link.getAttribute('href'); }
+    function urlOf(address) { try { return new URL(address, document.baseURI); } catch (e) { return null; } }
+    function openTab(url) { if (url && /^(https?|mailto):$/.test(url.protocol)) window.open(url.href, '_blank', 'noopener'); }
 
     window.addEventListener('click', function (e) {
       var from = e.target && e.target.closest ? e.target : null;
-      var link = from && from.closest('a[href]');
-      var go = from && !link && from.closest('[data-series-go], [${CULL_GO_ATTR}], [data-relpath]');
-      if (go && !from.closest('button:not([data-series-go]):not([data-relpath])')) {
-        e.preventDefault(); e.stopImmediatePropagation();
-        var to = new URL('/wiki', location.origin), wiki = new URLSearchParams(location.search).get('wiki');
-        if (wiki) to.searchParams.set('wiki', wiki);
-        to.searchParams.set('relPath', go.getAttribute('data-series-go') || go.getAttribute('${CULL_GO_ATTR}') || go.getAttribute('data-relpath'));
-        window.open(to.href, '_blank', 'noopener');
-        return;
-      }
-      if (!link || link.getAttribute('href').charAt(0) === '#') return;
-      var url = new URL(link.href, location.href);
-      e.stopImmediatePropagation();
-      if (samePage(url) && url.hash) { e.preventDefault(); scrollTo(url.hash); return; }
-      link.target = '_blank';
-      link.rel = 'noopener';
+      var go = from && !linkAt(from) && from.closest('[data-series-go], [${CULL_GO_ATTR}], [data-relpath]');
+      if (!go || from.closest('button:not([data-series-go]):not([data-relpath])')) return follow(e);
+      e.preventDefault(); e.stopImmediatePropagation();
+      var to = new URL('/wiki', location.origin), wiki = new URLSearchParams(location.search).get('wiki');
+      if (wiki) to.searchParams.set('wiki', wiki);
+      to.searchParams.set('relPath', go.getAttribute('data-series-go') || go.getAttribute('${CULL_GO_ATTR}') || go.getAttribute('data-relpath'));
+      openTab(to);
     }, true);
+    window.addEventListener('auxclick', function (e) { if (e.button === 1) follow(e); }, true);
+    // A link inside the page scrolls, every other one opens a new tab.
+    function follow(e) {
+      var link = linkAt(e.target);
+      if (!link || addressOf(link).charAt(0) === '#') return;
+      e.preventDefault(); e.stopImmediatePropagation();
+      var url = urlOf(addressOf(link));
+      if (url && samePage(url) && url.hash && !link.hasAttribute('${WIKI_PANEL_OUT_ATTR}')) scrollTo(url.hash);
+      else openTab(url);
+    }
     // A bare '#' link that no reader handler took.
     window.addEventListener('click', function (e) {
-      var link = !e.defaultPrevented && e.target.closest && e.target.closest('a[href^="#"]');
-      if (link && link.hash) { e.preventDefault(); scrollTo(link.hash); }
+      var link = !e.defaultPrevented && linkAt(e.target), url = link && urlOf(addressOf(link));
+      if (url && addressOf(link).charAt(0) === '#' && url.hash) { e.preventDefault(); scrollTo(url.hash); }
     });
-    // The reader's one-letter keys drive its page list, side pane and theme.
+    // A form that the reader does not answer itself.
+    window.addEventListener('submit', function (e) {
+      var by = e.submitter, form = e.target;
+      var method = ((by && by.getAttribute('formmethod')) || form.getAttribute('method') || 'get').toLowerCase();
+      if (e.defaultPrevented || method === 'dialog') return;
+      e.preventDefault();
+      var url = method === 'get' && urlOf((by && by.getAttribute('formaction')) || form.getAttribute('action') || '');
+      if (url) url.search = new URLSearchParams(new FormData(form, by));
+      openTab(url);
+    });
+    // Only the keys that move in a page, press what has the focus or close what is open reach the reader.
+    // The others are its shortcuts, or the browser's, which nothing here holds back.
+    // A modifier alone passes: it tells the chat that the reader has touched the page, before a copy or a find.
     window.addEventListener('keydown', function (e) {
-      if (e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.metaKey && !e.altKey
-        && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName || '') && !e.target.isContentEditable) e.stopImmediatePropagation();
+      if (/^(Shift|Control|Alt|Meta)$/.test(e.key)) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || !/^(Escape|Tab|Enter| |Arrow(Up|Down|Left|Right)|Home|End|Page(Up|Down))$/.test(e.key)) e.stopImmediatePropagation();
     }, true);
   })();`;
 }

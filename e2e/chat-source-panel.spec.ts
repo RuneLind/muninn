@@ -45,6 +45,7 @@ async function clean(): Promise<void> {
   await sql!`DELETE FROM messages WHERE user_id = ${USER}`;
   await sql!`DELETE FROM threads WHERE user_id = ${USER}`;
   await sql!`DELETE FROM users WHERE id = ${USER}`;
+  await sql!`DELETE FROM wiki_answers WHERE wiki = ${LIBRARY}`;
 }
 
 /** The answers with all their claims, asked once: every test but two only reads them. */
@@ -90,7 +91,7 @@ test.beforeAll(async ({ browser }) => {
     await waitForOwnServer(server, `http://127.0.0.1:${port}/api/live`);
   };
   await Promise.all([
-    boot(PORT, {}),
+    boot(PORT, { WIKI_ANSWER_WIKIS: LIBRARY, WIKI_ANSWER_OWNER: "Desk Owner" }),
     boot(NAIS_PORT, {
       MUNINN_PROFILE: "nais",
       MUNINN_AUTH: "local",
@@ -295,6 +296,264 @@ test("a link on the page opens a new tab, and one inside the page scrolls", asyn
   await expect(f.getByRole("heading", { name: "In town" })).toBeInViewport();
   await expect(marks(page)).toHaveCount(1);
   expect(await page.evaluate(() => [location.pathname, scrollY, document.querySelector(".sim-layout")!.scrollTop])).toEqual(["/chat", 0, 0]);
+});
+
+// ── The frame never leaves its page, and in it a page is only read ──
+
+const OUT = "https://map.example.invalid/x";
+const OUT_PAGE = `<button onclick="top.location = 'https://map.example.invalid/top'">Log in</button>`;
+const frameUrl = async (page: Page) => (await (await page.locator(".src-over iframe").elementHandle())!.contentFrame())!.url();
+/** The page of the answer «What may I send?» with more text at its end, opened at the first number. */
+async function openRules(page: Page, more = ""): Promise<Answer> {
+  await page.context().route("https://map.example.invalid/**", (r) => r.fulfill({ body: OUT_PAGE, contentType: "text/html" }));
+  await openAnswered(page);
+  writeFileSync(path.join(wiki, "concepts/Rules.mdx"), PARCEL_PAGES["concepts/Rules.mdx"]! + more);
+  await showPage(page, answers[3]!, 0);
+  await markedPlace(page);
+  return answers[3]!;
+}
+/** HTML that a page of the wiki does not write itself, but a component or a drawing may. */
+const putIn = (page: Page, html: string) => inFrame(page).locator(".wiki-article").evaluate((n, h) => n.insertAdjacentHTML("afterbegin", `<div id="probe">${h}</div>`), html);
+
+test.describe("in the frame", () => {
+  test.afterEach(() => writeFileSync(path.join(wiki, "concepts/Rules.mdx"), PARCEL_PAGES["concepts/Rules.mdx"]!));
+
+  const box = '<rect width="90" height="30"></rect>';
+  const press = (page: Page, sel: string, how?: Parameters<ReturnType<Page["locator"]>["click"]>[0]) => inFrame(page).locator(`#probe ${sel}`).click(how);
+  for (const [what, html, act, url] of [
+    ["an SVG link with href", `<svg width="90" height="30"><a href="${OUT}">${box}</a></svg>`, (p) => press(p, "rect"), OUT],
+    ["an SVG link with xlink:href", `<svg width="90" height="30"><a xlink:href="${OUT}">${box}</a></svg>`, (p) => press(p, "rect"), OUT],
+    ["a middle click on it", `<svg width="90" height="30"><a xlink:href="${OUT}">${box}</a></svg>`, (p) => press(p, "rect", { button: "middle" }), OUT],
+    ["Ctrl or Cmd with a click", `<svg width="90" height="30"><a xlink:href="${OUT}">${box}</a></svg>`, (p) => press(p, "rect", { modifiers: ["ControlOrMeta"] }), OUT],
+    ["Enter on it", `<svg width="90" height="30"><a xlink:href="${OUT}" tabindex="0">${box}</a></svg>`, async (p) => { await inFrame(p).locator("#probe a").focus(); await p.keyboard.press("Enter"); }, OUT],
+    ["an area of a picture", `<img usemap="#m" width="90" height="30" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="><map name="m"><area shape="rect" coords="0,0,90,30" href="${OUT}"></map>`, (p) => press(p, "img", { force: true }), OUT],
+    ["a link that asks for the whole tab", `<a href="${OUT}" target="_top">out</a>`, (p) => press(p, "a"), OUT],
+    ["a form that sends", `<form action="${OUT}"><input name="q" value="a b"><button>Go</button></form>`, (p) => press(p, "button"), `${OUT}?q=a+b`],
+    ["a button with an address of its own", `<form action="/wiki"><button formaction="${OUT}" name="b" value="1">Go</button></form>`, (p) => press(p, "button"), `${OUT}?b=1`],
+  ] satisfies [string, string, (page: Page) => Promise<void>, string][]) {
+    test(`${what} opens a new tab, and the page stays`, async ({ page, context }) => {
+      await openRules(page);
+      const was = await frameUrl(page);
+      await putIn(page, html);
+      const [tab] = await Promise.all([context.waitForEvent("page", { timeout: 4_000 }).catch(() => null), act(page)]);
+      expect([await frameUrl(page), tab?.url()]).toEqual([was, url]);
+      expect(await tab!.evaluate(() => window.opener === null)).toBe(true);
+      expect(new URL(page.url()).pathname).toBe("/chat");
+    });
+  }
+
+  test("a link in a drawing opens a new tab, and one to a heading scrolls", async ({ page, context }) => {
+    await openRules(page, `\n## Map\n\n\`\`\`mermaid\nflowchart LR\n  P[Letters] --> Q[Upwards]\n  click P "${OUT}"\n  click Q "#towns"\n\`\`\`\n`);
+    const was = await frameUrl(page);
+    const steps = await page.evaluate(() => history.length);
+    const node = (name: string) => inFrame(page).locator("svg .node", { hasText: name }).first();
+    const [tab] = await Promise.all([context.waitForEvent("page", { timeout: 4_000 }).catch(() => null), node("Letters").click()]);
+    expect([await frameUrl(page), tab?.url()]).toEqual([was, OUT]);
+    await node("Upwards").click();
+    await expect(inFrame(page).getByRole("heading", { name: "Towns" })).toBeInViewport();
+    expect([await frameUrl(page), context.pages().length]).toEqual([`${was}#towns`, 2]);
+    expect(await page.evaluate(() => history.length)).toBe(steps);
+  });
+
+  test("an address of another kind is not opened, and a form sends nothing", async ({ page, context }) => {
+    await openRules(page);
+    const was = await frameUrl(page);
+    const sent: string[] = [];
+    context.on("request", (r) => { if (r.method() !== "GET") sent.push(r.url()); });
+    await putIn(page, `<a id="js" href="javascript:void(top.ran = 1)">a</a> <a id="ftp" href="ftp://map.example.invalid/x">b</a> <a id="mail" href="mailto:desk@example.invalid">c</a>
+      <form method="post" action="${OUT}"><button>Go</button></form>`);
+    await inFrame(page).locator("body").evaluate(() => { const w = window as unknown as { asked: unknown[] }; w.asked = []; window.open = (...a) => { w.asked.push(a); return null; }; });
+    for (const sel of ["#js", "#ftp", "#mail", "button"]) await press(page, sel);
+    await page.waitForTimeout(500);
+    expect(await inFrame(page).locator("body").evaluate(() => (window as unknown as { asked: unknown[] }).asked)).toEqual([["mailto:desk@example.invalid", "_blank", "noopener"]]);
+    expect([await frameUrl(page), context.pages().length, sent.length]).toEqual([was, 1, 0]);
+    expect(await page.evaluate(() => "ran" in window)).toBe(false);
+  });
+
+  test("another site that got into the frame cannot take the tab, and the next number loads the page again", async ({ page }) => {
+    const a = await openRules(page);
+    await inFrame(page).locator("body").evaluate((_, to) => location.replace(to), OUT);
+    await inFrame(page).getByRole("button", { name: "Log in" }).click();
+    await page.waitForTimeout(1_000);
+    expect(new URL(page.url()).pathname).toBe("/chat");
+    await mark(page, a, 4).click();
+    expect((await markedPlace(page)).text).toBe("Town 4849 days");
+    await expect(page.locator(".src-over-line")).toBeEmpty();
+  });
+
+  test("none of the reader's own keys work, and all of the browser's do", async ({ page }) => {
+    await openRules(page);
+    const f = inFrame(page);
+    await f.locator(".wiki-article").click({ position: { x: 3, y: 3 } });
+    const look = () => f.locator("html").evaluate((n) => [n.className, document.body.className, document.querySelector(".wiki-layout")!.className, document.body.childElementCount, document.querySelectorAll('[role="dialog"], [aria-modal="true"]').length, location.href, !!document.fullscreenElement].join("|"));
+    const was = await look();
+    for (const key of ["ControlOrMeta+k", "Control+k", "Meta+k", "Shift+M", "?", "/", "h", "g", "m", "v", "t", "f", "]"]) {
+      await page.keyboard.press(key);
+      expect([key, await look()]).toEqual([key, was]);
+    }
+    // Each key with each modifier: nobody in the page takes it from the browser.
+    const taken = await f.locator(".wiki-article p").first().evaluate((n) => {
+      const names = [...Array.from({ length: 94 }, (_, i) => String.fromCharCode(33 + i)), "æ", "F3", "F5", "F10", "ContextMenu", "PageDown", "PageUp", "End", "Home", "ArrowDown", "ArrowUp", " "];
+      const out: string[] = [];
+      for (const key of names) for (const mod of ["", "ctrlKey", "metaKey", "altKey", "shiftKey"]) {
+        if (!n.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...(mod ? { [mod]: true } : {}) }))) out.push(`${mod} ${key}`);
+      }
+      return out;
+    });
+    expect(taken).toEqual([]);
+    expect(await look()).toBe(was);
+  });
+
+  test("the keys that move, press and close reach a control of the page, and none of them with Ctrl, Cmd or Alt", async ({ page }) => {
+    await openRules(page);
+    await putIn(page, "<button>one</button>");
+    const got = await inFrame(page).locator("#probe button").evaluate((n) => {
+      const keys = ["Escape", "Tab", "Enter", " ", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"];
+      const came: string[] = [];
+      n.addEventListener("keydown", (e) => { came.push((e as KeyboardEvent).key); e.stopPropagation(); });
+      for (const mod of ["", "ctrlKey", "metaKey", "altKey"]) for (const key of keys) n.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, ...(mod ? { [mod]: true } : {}) }));
+      return came.join() === keys.join() ? "each key once" : came;
+    });
+    expect(got).toBe("each key once");
+  });
+
+  for (const key of ["PageDown", "Meta", "Control"]) {
+    test(`${key} just after the page came: it is not scrolled back to the sentence`, async ({ page }) => {
+      const a = await openRules(page);
+      await mark(page, a, 4).click();
+      expect((await markedPlace(page)).text).toBe("Town 4849 days");
+      const [before, after] = await inFrame(page).locator("#articleWrap").evaluate(async (n, k) => {
+        const was = n.scrollTop;
+        n.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
+        n.scrollTop = 0;
+        await new Promise((r) => setTimeout(r, 400));
+        return [was, n.scrollTop];
+      }, key);
+      expect(before).toBeGreaterThan(300);
+      expect(after).toBe(0);
+    });
+  }
+
+  test("a key on marked text is the browser's too", async ({ page }) => {
+    await openRules(page);
+    const f = inFrame(page);
+    await marks(page).first().click({ clickCount: 3 });
+    await page.waitForTimeout(200);
+    const taken = await f.locator("body").evaluate((n) => ["Enter", "ArrowDown", "ArrowUp", "Home", "End"].filter((key) => !n.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }))));
+    expect(taken).toEqual([]);
+    await expect(f.locator(".wiki-sel-card")).toHaveCount(0);
+  });
+
+  for (const [what, to] of [
+    ["another page, by the reader's own step", { relPath: "concepts/Prices.md", panel: "1" }],
+    ["the same page without panel=1", { relPath: "concepts/Rules.mdx" }],
+    ["the reader's front page", {}],
+  ] satisfies [string, Record<string, string>][]) {
+    test(`the frame moved to ${what}: the next number loads its own page, and nothing is said of a change`, async ({ page }) => {
+      const a = await openRules(page);
+      const own = await frameUrl(page);
+      const lines = await page.locator(".src-over-line").evaluateHandle((n) => {
+        const all: string[] = [];
+        new MutationObserver(() => all.push(n.textContent!)).observe(n, { childList: true, characterData: true, subtree: true });
+        return all;
+      });
+      // As the reader does it: a step in the history, and the page drawn anew.
+      await inFrame(page).locator("body").evaluate((_, q) => {
+        history.pushState({}, "", `/wiki?${new URLSearchParams({ wiki: new URLSearchParams(location.search).get("wiki")!, ...q })}`);
+        dispatchEvent(new PopStateEvent("popstate", { state: {} }));
+      }, to as Record<string, string>);
+      await page.waitForTimeout(700);
+      await mark(page, a, 2).click();
+      expect((await markedPlace(page)).text).toBe("Glass needs a box of wood.");
+      expect(await frameUrl(page)).toBe(own);
+      expect((await lines.jsonValue()).filter((l) => /changed/.test(l))).toEqual([]);
+      await expect(page.locator(".src-over-line")).toBeEmpty();
+    });
+  }
+
+  const CARDS = `
+## Questions
+
+<Question id="O1" choices="A|B">
+
+**Which door?**
+
+| What | Before | A | B |
+|---|---|---|---|
+| The door | red | red | blue |
+
+- **A — Keep it:** why
+- **B — Change it:** why
+
+</Question>
+
+<Question id="O2">
+
+**What do you think?**
+
+</Question>
+
+<DecisionLog>
+
+- **O1** — Which door?
+- **O2** — What do you think?
+
+</DecisionLog>
+`;
+  test("a question card is only read, and says where it is answered", async ({ page, context }) => {
+    const sent: string[] = [];
+    page.on("request", (r) => { if (r.method() !== "GET" && r.frame() !== page.mainFrame()) sent.push(r.url()); });
+    const a = await openRules(page, CARDS);
+    const f = inFrame(page);
+    const cards = f.locator("section.question");
+    await expect(cards).toHaveCount(2);
+    const how = cards.getByText("Open the page in a new tab to answer.");
+    await expect(how).toHaveCount(2);
+    // Not the browser's own blue, which cannot be read on the dark theme.
+    await expect(how.first()).not.toHaveCSS("color", "rgb(0, 0, 238)");
+    // The answers have come, which is when a card draws its form.
+    const usable = async () => {
+      await expect(f.locator("section.question[data-answer-state]")).toHaveCount(2);
+      // Not the button that shows the picture as a table.
+      return cards.locator("input, textarea, select, form, button:not(.vc-btn):visible").evaluateAll((all) => all.filter((b) => b.getAttribute("aria-disabled") !== "true").map((b) => b.className));
+    };
+    expect(await usable()).toEqual([]);
+    await f.locator("section.question .qt-answer").first().click();
+    await expect(f.locator(".qt-chosen")).toHaveCount(0);
+
+    const [tab] = await Promise.all([context.waitForEvent("page", { timeout: 4_000 }), how.last().click()]);
+    expect(new URL(tab.url()).searchParams.get("panel")).toBeNull();
+    await expect(tab.locator('section.question[data-question-id="O2"]')).toBeInViewport();
+    await expect(tab.locator("section.question").getByText("Open the page in a new tab to answer.")).toHaveCount(0);
+    // An answer given there stands on the card here, and nobody can change it here.
+    await tab.locator('section.question[data-question-id="O2"] textarea').fill("Larger doors.");
+    await tab.locator('section.question[data-question-id="O2"] .q-save').click();
+    await expect(tab.locator("button.q-edit")).toBeVisible();
+    await page.getByRole("button", { name: "All sources" }).click();
+    await showPage(page, a, 0);
+    await expect(cards.last()).toContainText("Larger doors.");
+    expect(await usable()).toEqual([]);
+    expect(sent).toEqual([]);
+  });
+
+  test("whatever the reader would send is stopped", async ({ page }) => {
+    await openRules(page);
+    const sent: string[] = [];
+    page.on("request", (r) => { if (r.method() !== "GET") sent.push(r.url()); });
+    const got = await inFrame(page).locator("body").evaluate(async () => {
+      const say = (p: Promise<Response>) => p.then((r) => `answered ${r.status}`, () => "stopped");
+      const to = "/api/wiki/find-log";
+      return [
+        await say(fetch(to, { method: "POST", body: "{}" })),
+        await say(fetch(to, { method: "delete" })),
+        await say(fetch(new Request(to, { method: "PUT", body: "{}" }))),
+        navigator.sendBeacon(to, "{}"),
+        await say(fetch("/api/live")),
+      ];
+    });
+    expect(got).toEqual(["stopped", "stopped", "stopped", false, "answered 200"]);
+    expect(sent).toEqual([]);
+  });
 });
 
 test("a page that was changed: the card stays, and one line says so", async ({ page }) => {

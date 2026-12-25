@@ -78,6 +78,7 @@ import {
   type CardServerState,
 } from "./wiki-answer-card-model.ts";
 import { escHtml as esc } from "./escape.ts";
+import { WIKI_PANEL_OUT_ATTR, wikiPanelFlag } from "./wiki-panel-mode.ts";
 import { paintPackage, readPackage, setPickable } from "./wiki-package-picture.ts";
 
 /** What `/api/wiki/page` says about answers on this wiki (absent ⇒ none). */
@@ -140,6 +141,8 @@ interface CardUi {
   carriedFrom: string | null;
   /** Answer ids whose log fold the reader has open. */
   openLogs: Set<string>;
+  /** In the chat's source panel: the card and its answers are shown, and nothing can be answered. */
+  readOnly: boolean;
   /** The viewer may redact (an admin: the page's `canExport`). */
   canRedact: boolean;
   /** The answer whose Redact confirm is open, and whether its request is out. */
@@ -244,7 +247,8 @@ export function enhanceAnswerCards(
       carried: false,
       carriedFrom: null,
       openLogs: new Set(),
-      canRedact: info.canExport === true,
+      readOnly: wikiPanelFlag(),
+      canRedact: info.canExport === true && !wikiPanelFlag(),
       redact: null,
       paintedKey: null,
       arrived: false,
@@ -253,6 +257,10 @@ export function enhanceAnswerCards(
     ctx.cards.push(ui);
     handles.set(section, handle);
     wireCard(ctx, ui);
+    if (ui.readOnly && ui.server === "open") {
+      const href = `/wiki?wiki=${encodeURIComponent(ctx.wiki)}&relPath=${encodeURIComponent(ctx.relPath)}${section.id ? `#${encodeURIComponent(section.id)}` : ""}`;
+      section.insertAdjacentHTML("beforeend", `<p class="q-elsewhere"><a href="${esc(href)}" target="_blank" ${WIKI_PANEL_OUT_ATTR}>${esc(ui.L.composer.elsewhere)}</a></p>`);
+    }
   }
   void handle.refresh();
   return handle;
@@ -430,7 +438,7 @@ const holdsDraft = (ui: CardUi) => ui.editing !== null || ui.carried || ui.adopt
 /** The card shows its form: a draft it holds, or a viewer with no answer yet,
  *  on an open card. */
 const formShown = (ui: CardUi, answers: readonly AnswerWire[]) =>
-  ui.server === "open" && (holdsDraft(ui) || !answers.some((a) => a.mine));
+  ui.server === "open" && !ui.readOnly && (holdsDraft(ui) || !answers.some((a) => a.mine));
 
 /** The picture of a card's answer table, or null. */
 const pictureOf = (section: HTMLElement) => section.querySelector<HTMLElement>(":scope > .q-body section.qt");
@@ -608,7 +616,7 @@ function renderCard(ui: CardUi, answers: AnswerWire[]): void {
   const items = answers
     .map(
       (a) =>
-        answerItemHtml(a, L, ui.lang, open && a.mine && !a.redacted && !holdsDraft(ui) && !redactingNow(ui, a.answerId), ui.openLogs.has(a.answerId), {
+        answerItemHtml(a, L, ui.lang, open && !ui.readOnly && a.mine && !a.redacted && !holdsDraft(ui) && !redactingNow(ui, a.answerId), ui.openLogs.has(a.answerId), {
           // Not beside its own open editor: one control per answer at a time.
           can: ui.canRedact && ui.editing?.answerId !== a.answerId,
           confirming: ui.redact?.answerId === a.answerId,

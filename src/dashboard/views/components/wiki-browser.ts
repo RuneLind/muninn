@@ -409,7 +409,7 @@ import { initExplained } from "./wiki-explained.ts";
 import { SEL_MAX_CHARS, SEL_MIN_CHARS, hideSelectionMenu, initSelectionMenu, inlineCardLive, placeInlineCard, selectionMenuMentionsOn, selectionMenuOpen, setSelectionMenuPage, showSelectionBarForExplainer } from "./wiki-selection-menu.ts";
 import { initKeyTrace } from "./wiki-key-trace.ts";
 import { beginPageEntry, enterView, setViewTeardown, viewIsLive, viewToken, type PaneViewKind } from "./wiki-pane-view.ts";
-import { WIKI_LOAD_ERROR_ATTR } from "./wiki-panel-mode.ts";
+import { WIKI_LOAD_ERROR_ATTR, wikiPanelFlag } from "./wiki-panel-mode.ts";
 
 /** The URL parameter that opens a page in a lens (`?lens=overview`). */
 const LENS_PARAM = "lens";
@@ -3305,8 +3305,9 @@ export function boot(): { dispose(): void } {
     live: inlineCardLive,
   });
   // A selection's bar and right-click menu (Discuss v2 PR 5): its own
-  // listeners, registered here where the Explain pill's were.
-  initSelectionMenu({
+  // listeners, registered here where the Explain pill's were. Not in the chat's
+  // source panel, which hides it: Enter and the arrows would still be its keys.
+  if (!wikiPanelFlag()) initSelectionMenu({
     wiki: () => FIND_SELF_WIKI || WIKI,
     relPath: () => currentRelPath,
     currentName: () => getCurrentName(),

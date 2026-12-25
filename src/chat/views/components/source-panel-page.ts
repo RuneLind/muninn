@@ -53,6 +53,14 @@ export function pageFrame(holder: HTMLElement, escape: () => void): PageFrame {
     }
   }
 
+  /** Whether the reader still shows the page the frame was opened for. It can step to another without a load. */
+  function atHome(): boolean {
+    const doc = documentOf();
+    if (!doc) return false;
+    const [at, own] = [new URL(doc.URL), new URL(frame!.src)];
+    return at.pathname === own.pathname && ["wiki", "relPath", "panel"].every((k) => at.searchParams.get(k) === own.searchParams.get(k));
+  }
+
   // A frame that is only hidden goes on asking the server.
   function close(): void {
     turn++;
@@ -63,12 +71,15 @@ export function pageFrame(holder: HTMLElement, escape: () => void): PageFrame {
   function show(place: ShownPlace, title: string, done: (outcome: PageOutcome) => void): void {
     const mine = ++turn;
     const url = pageUrl(place, true);
-    if (!frame || frame.getAttribute("src") !== url || (loaded && !documentOf())) {
+    if (!frame || frame.getAttribute("src") !== url || (loaded && !atHome())) {
       // A new element: another address in the old one is a step of the browser's Back.
       frame?.remove();
       loaded = false;
       const next = frame = document.createElement("iframe");
       next.title = title;
+      // Without allow-top-navigation: another site that gets into the frame cannot take the whole tab.
+      // It is no wall against the reader, which has our own origin and scripts.
+      next.setAttribute("sandbox", "allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-forms allow-modals allow-downloads");
       next.src = url;
       next.addEventListener("load", () => { if (next === frame) loaded = true; });
       holder.append(next);
@@ -103,6 +114,8 @@ export function pageFrame(holder: HTMLElement, escape: () => void): PageFrame {
           if (e.key === "Escape" && !e.defaultPrevented) escape();
         });
       }
+      // On another page there is nothing to say of this one; the next card loads it again.
+      if (!atHome()) return article ? undefined : end("failed");
       const shown = doc.querySelector("#articleWrap > .wiki-article");
       if (!shown) {
         const error = doc.querySelector(`#articleWrap > [${WIKI_LOAD_ERROR_ATTR}]`)?.getAttribute(WIKI_LOAD_ERROR_ATTR);
