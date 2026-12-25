@@ -46,13 +46,22 @@ export function holdStartBox(deps: StartBoxDeps): () => void {
   };
 }
 
+/** Whom this browser's chat is set to for the bot (`loadUsersForBot`, the chat page). The server reads it only where nobody logs in. */
+function chosenUser(bot: string): string | undefined {
+  try {
+    return localStorage.getItem(`muninn-chat-user-${bot}`) ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Sends the question: the chat to open, or what to say, with a link to the chat where that helps. */
 async function sendQuestion(bot: string, text: string, w: StartBoxWords): Promise<{ go: string } | { say: string; nb?: boolean; chat?: boolean }> {
   try {
     const res = await fetch("/chat/questions", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ bot, text }),
+      body: JSON.stringify({ bot, text, userId: chosenUser(bot) }),
       signal: AbortSignal.timeout(ASK_LIMIT_MS),
     });
     if (res.status === 202) {
@@ -64,8 +73,7 @@ async function sendQuestion(bot: string, text: string, w: StartBoxWords): Promis
     if (res.status !== 502 && res.status !== 504) {
       const { code = "", error = "" } = (await res.json().catch(() => ({}))) as { code?: string; error?: string };
       if (["scanner_refused", "scanner_unavailable", "text_too_long"].includes(code)) return { say: error, nb: true };
-      if (code === "no_user") return { say: w.noUser, chat: true };
-      return { say: code === "no_bot" ? w.noBot : w.notSent };
+      return { say: code === "no_bot" ? w.noBot : code === "no_user" ? w.noUser : w.notSent };
     }
   } catch {}
   return { say: w.unsure, chat: true };

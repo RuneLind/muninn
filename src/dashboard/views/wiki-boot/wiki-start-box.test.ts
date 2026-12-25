@@ -349,7 +349,8 @@ test.each<[string, typeof taken, no: string, en: string, chat?: boolean]>([
   ["the scanner cannot run", fail(503, { code: "scanner_unavailable", error: STOPPED }), STOPPED, STOPPED],
   ["logged out", fail(401), "Du er logget ut. Last siden på nytt for å logge inn.", "You are logged out. Load the page again to log in."],
   ["the bot is not here", fail(404, { code: "no_bot", error: "Bot not found" }), "Spørsmålet ble ikke sendt: boten er ikke her.", "The question was not sent: the bot is not here."],
-  ["no user is chosen", fail(409, { code: "no_user" }), "Spørsmålet ble ikke sendt: ingen bruker er valgt for boten. Velg en i chatten, eller spør der.", "The question was not sent: no user is chosen for the bot. Choose one in the chat, or ask there.", true],
+  ["the bot has no user", fail(409, { code: "no_user" }), "Spørsmålet ble ikke sendt: boten har ingen bruker her.", "The question was not sent: the bot has no user here."],
+  ["the server could not store it", fail(503, { code: "not_sent", error: "The question was not sent." }), "Spørsmålet ble ikke sendt. Prøv igjen.", "The question was not sent. Try again."],
   ["the server fails", fail(500), "Spørsmålet ble ikke sendt. Prøv igjen.", "The question was not sent. Try again."],
   ["a no that cannot be read", fail(403, ""), "Spørsmålet ble ikke sendt. Prøv igjen.", "The question was not sent. Try again."],
   ["the network fails", () => { throw new TypeError("fetch failed"); }, UNSURE_NO, UNSURE_EN, true],
@@ -368,6 +369,23 @@ test.each<[string, typeof taken, no: string, en: string, chat?: boolean]>([
     expect([notice(), $(".wiki-ask-notice").getAttribute("lang")]).toEqual(["", null]);
     escape(); // or its search would come in the next test
   }
+});
+
+test("the person this browser's chat is set to for the bot goes with the question, and with no storage it is sent all the same", async () => {
+  localStorage.setItem("muninn-chat-user-ola", "per");
+  localStorage.setItem("muninn-chat-user-other", "kari");
+  await ask(() => made);
+  localStorage.clear();
+  const storage = Object.getOwnPropertyDescriptor(globalThis, "localStorage")!;
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, get: () => { throw new Error("refused"); } });
+  try {
+    mod.__forgetStartBoxForTest();
+    draw();
+    await ask(() => made);
+  } finally {
+    Object.defineProperty(globalThis, "localStorage", storage);
+  }
+  expect(sent).toEqual([{ bot: "ola", text: "How long is a loan?", userId: "per" }, { bot: "ola", text: "How long is a loan?" }]);
 });
 
 test("no answer in 30 seconds: nobody knows, and the next press sends again", async () => {

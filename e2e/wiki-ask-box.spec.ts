@@ -4,14 +4,15 @@
  *
  * What a unit test cannot see: the landing on the named wiki in a browser that
  * read another one last, the box on the real page over tab switches, and the
- * question that is sent from there and answered in the chat that opens.
+ * question that is sent from there and answered in the chat that opens. The last
+ * test starts a second server, where nobody logs in.
  *
  * The wikis are invented. The model is an in-process stub.
  */
 import { expect, test, type Page } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createServer, type Server } from "node:http";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import postgres from "postgres";
@@ -24,26 +25,55 @@ import { e2ePort } from "./ports.ts";
 
 const PORT = e2ePort("wiki-ask-box");
 const MODEL_PORT = e2ePort("wiki-ask-box/fake");
+const OFF_PORT = e2ePort("wiki-ask-box/off");
 const BASE = `http://127.0.0.1:${PORT}`;
 const REPO_ROOT = path.resolve(new URL(".", import.meta.url).pathname, "..");
 const USER = "e2e-ask-box-reader";
+/** On the server where nobody logs in: the bot's stored default, and the one the browser is set to. */
+const PICKABLE = { standard: "e2e-ask-box-anna", mine: "e2e-ask-box-bo" };
 const BOT = "e2e-biblioteket";
 /** It comes in two parts, so the chat opens in the middle of it. */
 const ANSWER = ["Svar fra ", "testmodellen."] as const;
 const EXAMPLES = ["Hvor lenge kan jeg låne en bok?", "Hva koster det å levere for sent?", "Hvor lenge ligger en reservert bok på hyllen?"];
 
 let base = "";
-let muninn: ChildProcess | undefined;
+const servers: ChildProcess[] = [];
 let model: Server | undefined;
 let sql: postgres.Sql | undefined;
 
 const clearRows = async () => {
-  for (const table of ["messages", "threads"]) await sql!`DELETE FROM ${sql!(table)} WHERE user_id = ${USER}`;
+  for (const table of ["messages", "threads"]) await sql!`DELETE FROM ${sql!(table)} WHERE user_id IN ${sql!([USER, ...Object.values(PICKABLE)])}`;
 };
+
+async function serve(port: number, auth: Record<string, string>): Promise<void> {
+  const roots = ["havna", "biblioteket"].map((w) => path.join(base, w));
+  const server = spawn("bun", ["run", "src/index.ts"], {
+    cwd: REPO_ROOT,
+    env: {
+      ...process.env,
+      ...e2eEnv(),
+      // The extractions after a turn run `claude`: a stand-in, so no model is asked.
+      PATH: `${path.join(base, "bin")}:${process.env.PATH}`,
+      DATABASE_URL: TEST_DB,
+      DASHBOARD_PORT: String(port),
+      DASHBOARD_HOST: "127.0.0.1",
+      KNOWLEDGE_API_URL: "http://127.0.0.1:1",
+      SCHEDULER_ENABLED: "false",
+      MUNINN_PROFILE: "nais",
+      WIKI_EXTRA: `havna=${roots[0]},biblioteket=${roots[1]}`,
+      WIKI_READONLY_ROOTS: roots.join(","),
+      MUNINN_BOTS_DIR: path.join(base, "bots"),
+      ...auth,
+    },
+    stdio: "ignore",
+  });
+  servers.push(server);
+  await waitForOwnServer(server, `http://127.0.0.1:${port}/api/live`, 40_000);
+}
 
 test.beforeAll(async ({}, info) => {
   info.setTimeout(90_000);
-  for (const p of [PORT, MODEL_PORT]) await assertPortFree(p);
+  for (const p of [PORT, MODEL_PORT, OFF_PORT]) await assertPortFree(p);
   sql = postgres(TEST_DB, { max: 2, onnotice: () => {} });
   await clearRows();
   base = await mkdtemp(path.join(tmpdir(), "muninn-e2e-ask-box-"));
@@ -51,6 +81,8 @@ test.beforeAll(async ({}, info) => {
     await mkdir(path.dirname(path.join(base, rel)), { recursive: true });
     await writeFile(path.join(base, rel), text, "utf8");
   };
+  await put("bin/claude", "#!/bin/sh\nexit 1\n");
+  await chmod(path.join(base, "bin/claude"), 0o755);
   await put("havna/index.md", "# Havna\n\nEn annen wiki.\n");
   await put("biblioteket/.wiki-reader.json", JSON.stringify({ language: "no" }));
   for (const [rel, text] of Object.entries(LIBRARY_PAGES)) await put(`biblioteket/${rel}`, text);
@@ -73,39 +105,26 @@ test.beforeAll(async ({}, info) => {
     });
   });
   await new Promise<void>((r) => model!.listen(MODEL_PORT, "127.0.0.1", () => r()));
-  const roots = ["havna", "biblioteket"].map((w) => path.join(base, w));
-  muninn = spawn("bun", ["run", "src/index.ts"], {
-    cwd: REPO_ROOT,
-    env: {
-      ...process.env,
-      ...e2eEnv(),
-      DATABASE_URL: TEST_DB,
-      DASHBOARD_PORT: String(PORT),
-      DASHBOARD_HOST: "127.0.0.1",
-      KNOWLEDGE_API_URL: "http://127.0.0.1:1",
-      SCHEDULER_ENABLED: "false",
-      MUNINN_PROFILE: "nais",
-      MUNINN_AUTH: "local",
-      MUNINN_LOCAL_TOKEN: "e2e-ask-box-secret-not-real",
-      MUNINN_LOCAL_USER: USER,
-      MUNINN_LOCAL_NAME: "Test Leser",
-      MUNINN_LOCAL_ROLE: "user",
-      MUNINN_ADMIN_IDENTS: "A123456",
-      MUNINN_ALLOWED_ORIGINS: BASE,
-      WIKI_EXTRA: `havna=${roots[0]},biblioteket=${roots[1]}`,
-      WIKI_READONLY_ROOTS: roots.join(","),
-      MUNINN_BOTS_DIR: path.join(base, "bots"),
-    },
-    stdio: "ignore",
+  await serve(PORT, {
+    MUNINN_AUTH: "local",
+    MUNINN_LOCAL_TOKEN: "e2e-ask-box-secret-not-real",
+    MUNINN_LOCAL_USER: USER,
+    MUNINN_LOCAL_NAME: "Test Leser",
+    MUNINN_LOCAL_ROLE: "user",
+    MUNINN_ADMIN_IDENTS: "A123456",
+    MUNINN_ALLOWED_ORIGINS: BASE,
   });
-  await waitForOwnServer(muninn, `${BASE}/api/live`, 40_000);
 });
 
 test.afterAll(async () => {
-  muninn?.kill("SIGTERM");
+  for (const server of servers) server.kill("SIGTERM");
   model?.closeAllConnections();
   model?.close();
-  if (sql) await clearRows();
+  if (sql) {
+    await clearRows();
+    await sql`DELETE FROM bot_default_user WHERE bot_name = ${BOT}`;
+    await sql`DELETE FROM users WHERE id IN ${sql(Object.values(PICKABLE))}`;
+  }
   await sql?.end();
   if (base) await rm(base, { recursive: true, force: true });
 });
@@ -349,3 +368,34 @@ for (const theme of ["light", "dark"] as const) {
     });
   }
 }
+
+test("nobody logs in, and the browser's chat is set to another than the default user: the chat opens on that one's question", async ({ page }) => {
+  test.setTimeout(90_000);
+  const question = "Hvem låner zeppelineren?";
+  const { standard, mine } = PICKABLE;
+  const key = `muninn-chat-user-${BOT}`;
+  for (const id of [mine, standard]) {
+    await sql!`INSERT INTO users (id, username, platform, last_seen_at) VALUES (${id}, ${id}, 'web', now()) ON CONFLICT (id) DO NOTHING`;
+    await sql!`INSERT INTO threads (user_id, bot_name, name, is_active) VALUES (${id}, ${BOT}, 'main', true) ON CONFLICT DO NOTHING`;
+  }
+  await sql!`INSERT INTO bot_default_user (bot_name, user_id) VALUES (${BOT}, ${standard}) ON CONFLICT (bot_name) DO UPDATE SET user_id = EXCLUDED.user_id`;
+  const off = `http://127.0.0.1:${OFF_PORT}`;
+  await serve(OFF_PORT, { MUNINN_AUTH: "off" });
+  await page.goto(`${off}/wiki?wiki=biblioteket`);
+  await page.evaluate(([k, v]) => localStorage.setItem(k!, v!), [key, mine]);
+  await field(page).fill(question);
+  await field(page).press("Enter");
+  await expect(page).toHaveURL(new RegExp(`/chat\\?bot=${BOT}&thread=[0-9a-f-]{36}&user=${mine}$`));
+  // The link of «ikke sikkert» names nobody, and opens the same person's conversations.
+  for (const again of [false, true]) {
+    if (again) {
+      await page.goto(`${off}/chat?bot=${BOT}`);
+      await page.locator("#threadList .thread-item", { hasText: "fra wikien" }).click();
+    }
+    await expect(page.locator(".msg-user .msg-body")).toHaveText(question);
+    await expect(page.locator(".msg-bot .msg-body")).toHaveText(ANSWER.join(""), { timeout: 20_000 });
+    await expect(page.locator("#userSelector")).toHaveValue(mine);
+    expect(await page.evaluate((k) => localStorage.getItem(k), key)).toBe(mine);
+  }
+  expect((await sql!`SELECT user_id FROM messages WHERE role = 'user' AND content = ${question}`).map((r) => r.user_id)).toEqual([mine]);
+});

@@ -16,8 +16,12 @@ import { retryClock } from "../ai/connectors/openai-compat-retry.ts";
 import { failureSentence } from "../ai/failure-text.ts";
 import { getDb } from "../db/client.ts";
 import * as preferences from "../db/chat-preferences.ts";
+import * as messagesDb from "../db/messages.ts";
+import { getUsersSummary } from "../db/stats.ts";
+import * as threadsDb from "../db/threads.ts";
 import { ensureUser } from "../db/users.ts";
-import { BOT, USER, bot, modelTurns, openPage, openThread, plainThread, setupChatPage, sleep, until, type PageOptions } from "../test/chat-page.ts";
+import { agentStatus } from "../observability/agent-status.ts";
+import { BOT, USER, bot, holdInserts, modelTurns, openPage, openThread, plainThread, setupChatPage, sleep, until, type PageOptions } from "../test/chat-page.ts";
 import { SCANNED_NUMBER, SCANNER_FIXTURE } from "../test/input-scanner-fixture.ts";
 import { createChatRoutes } from "./routes.ts";
 import { chatState } from "./state.ts";
@@ -74,6 +78,12 @@ const ask = async (a: Hono, body: object = {}) => {
 };
 const asked = async () => [...(await getDb()`SELECT user_id, thread_id, content FROM messages WHERE role = 'user' ORDER BY created_at`)].map((r) => ({ ...r }));
 const threadRows = () => getDb()`SELECT id, user_id, name, description, connector_id FROM threads ORDER BY created_at`;
+/** A person the chat lists for the bot; `minutes` ago is when they were last here. */
+const person = async (id: string, username: string, minutes = 0, botName = BOT) => {
+  await ensureUser({ id, username, platform: "web" });
+  await threadsDb.ensureDefaultThread(id, botName);
+  await getDb()`UPDATE users SET last_seen_at = now() - ${minutes} * interval '1 minute' WHERE id = ${id}`;
+};
 /** Every table with a row in it, and what the process holds. */
 const kept = async () => {
   const tables = await getDb()<{ t: string }[]>`SELECT table_name AS t FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY 1`;
@@ -88,7 +98,7 @@ test.each<[string, number, string | undefined, unknown, Who]>([
   ["a text that is none", 400, undefined, { bot: BOT, text: { a: 1 } }, {}],
   ["a body that is no JSON", 400, undefined, `{"bot": "${BOT}", ${Q}`, {}],
   ["a number the scanner stops", 422, "scanner_refused", { bot: BOT, text: `${Q} ${SCANNED_NUMBER}` }, {}],
-  ["no login and no default user", 409, "no_user", { bot: BOT, text: Q, userId: USER }, { role: null }],
+  ["no login, and a bot with no user", 409, "no_user", { bot: BOT, text: Q, userId: USER }, { role: null }],
 ])("%s: %d, and nothing is written", async (_, status, code, body, who) => {
   const before = await kept();
   const res = await post(app(who), body);
@@ -106,9 +116,9 @@ test("the server's own refusal is its Norwegian sentence", async () => {
 test.each<[AuthRole]>([["user"], ["admin"]])("with a login as %s, another person in the body changes nothing; a new conversation, whose row holds no word of the question", async (role) => {
   const [connector] = await getDb()`INSERT INTO connectors (name, connector_type) VALUES ('picked', 'openai-compat') RETURNING id`;
   await preferences.setPreferredConnector(USER, BOT, connector!.id);
+  await person("per", "Per");
   const made = await ask(app({ role }), { userId: "per", username: "Per", name: "x", description: Q });
-  await until("the question is stored", async () => (await asked()).length === 1);
-  const rows = await threadRows();
+  const rows = (await threadRows()).filter((r) => r.name !== "main");
   expect(await asked()).toEqual([{ user_id: USER, thread_id: made.threadId, content: Q }]);
   expect(made).toEqual({ threadId: rows[0]!.id });
   expect(rows).toMatchObject([{ user_id: USER, description: null, connector_id: connector!.id }]);
@@ -117,12 +127,95 @@ test.each<[AuthRole]>([["user"], ["admin"]])("with a login as %s, another person
   expect(logged).not.toMatch(/zeppelin|land\?/);
 });
 
-test("with auth off it is the bot's default user's, by name, whoever the page says", async () => {
-  await ensureUser({ id: USER, username: "Kari", platform: "web" });
-  await preferences.setBotDefaultUser(BOT, USER);
-  expect(await ask(app({ role: null }), { userId: "per" })).toMatchObject({ userId: USER });
-  await until("the question is stored", async () => (await asked()).length === 1);
-  expect(chatState.getConversations().map((c) => [c.userId, c.username])).toEqual([[USER, "Kari"]]);
+/** Kari was here last, so she is the first in the chat's list; Ola is another bot's. */
+const LISTED = [["per", "Per", 5], [USER, "Kari", 0]] as const;
+test.each<[string, choice: unknown, standard: string | null, listed: readonly (typeof LISTED)[number][], who: string]>([
+  ["the browser's choice", "per", USER, LISTED, "per"],
+  ["a choice that is nobody", "nobody", "per", LISTED, USER],
+  ["a choice of another bot", "ola", "per", LISTED, USER],
+  ["no choice", undefined, "per", LISTED, "per"],
+  ["no choice, and a default of another bot", undefined, "ola", LISTED, USER],
+  ["no choice and no default, two users", undefined, null, LISTED, USER],
+  ["no choice and no default, one user", undefined, null, [LISTED[0]], "per"],
+])("with auth off, %s: the question is whose the chat page opens as", async (_, choice, standard, listed, who) => {
+  await person("ola", "Ola", 0, "another");
+  for (const [id, name, minutes] of listed) await person(id, name, minutes);
+  if (standard) await preferences.setBotDefaultUser(BOT, standard);
+  const storage: Record<string, string> = typeof choice === "string" ? { [`muninn-chat-user-${BOT}`]: choice } : {};
+  const users = await getUsersSummary(BOT);
+  const page = await openPage({ storage, answer: (call) => (call.url.startsWith("/api/users") ? Response.json({ users }) : undefined) });
+  await until("the page has a user", () => page.all("#userSelector option").length === listed.length);
+  const { threadId, userId } = await ask(app({ role: null }), { userId: choice });
+  expect([userId, (page.$("#userSelector") as HTMLSelectElement).value]).toEqual([who, who]);
+  expect(await asked()).toEqual([{ user_id: who, thread_id: threadId, content: Q }]);
+  expect(chatState.getConversations().find((c) => c.userId === who)?.username).toBe(who === USER ? "Kari" : "Per");
+});
+
+test("the answer waits for the question's row; the ordinary send does not", async () => {
+  const { id: mine } = await plainThread();
+  const release = await holdInserts();
+  let answered = false;
+  const sent = Promise.resolve(post(app(), { bot: BOT, text: Q })).finally(() => (answered = true));
+  await until("the turn is started", () => chatState.getConversations()[0]?.messages.length === 1);
+  const conv = chatState.getConversations()[0]!;
+  expect((await post(app(), { text: "Hello", threadId: mine }, {}, `/chat/conversations/${conv.id}/messages`)).status).toBe(202);
+  await sleep(50);
+  expect([answered, await asked()]).toEqual([false, []]);
+  await release();
+  const res = await sent;
+  const { threadId } = (await res.json()) as { threadId: string };
+  expect([res.status, (await asked()).filter((r) => r.thread_id === threadId).map((r) => r.content)]).toEqual([202, [Q]]);
+});
+
+const boom = () => { throw new Error("broken"); };
+test.each<[string, stop: () => { mockRestore(): void }, off: boolean]>([
+  ["the row cannot be written", () => {
+    const save = messagesDb.saveMessage;
+    return spyOn(messagesDb, "saveMessage").mockImplementation(async (m) => (m.role === "user" ? boom() : save(m)));
+  }, false],
+  ["the turn throws before the write", () => spyOn(agentStatus, "startRequest").mockImplementation(boom), false],
+  ["the conversation cannot be made", () => spyOn(threadsDb, "createThread").mockImplementation(async () => boom()), false],
+  ["the live conversation cannot be made", () => spyOn(chatState, "findOrCreateBotConversation").mockImplementation(async () => boom()), false],
+  ["the person cannot be read", () => spyOn(preferences, "getBotDefaultUser").mockImplementation(async () => boom()), true],
+])("%s: the answer is that it was not sent, the log says why, and no conversation is left", async (_, stop, off) => {
+  await person(USER, "Kari Nes");
+  const before = await threadRows();
+  const stopped = stop();
+  let res: Response | undefined;
+  try {
+    res = await Promise.race([post(app({ role: off ? null : "user" }), { bot: BOT, text: Q }), sleep(3000).then(() => undefined)]);
+    await sleep(50);
+  } finally {
+    stopped.mockRestore();
+  }
+  expect([res?.status, await res?.json()]).toEqual([503, { error: "The question was not sent.", code: "not_sent" }]);
+  expect(await threadRows()).toEqual(before);
+  expect((await getDb()`SELECT count(*)::int AS n FROM messages`)[0]!.n).toBe(0);
+  expect(chatState.getConversations().flatMap((c) => [...c.messages, ...Object.keys(c.threadStatus ?? {})])).toEqual([]);
+  expect([modelTurns.length, logged.includes("broken"), logged.includes("was not sent"), /zeppelin|land\?/.test(logged)]).toEqual([0, true, true, false]);
+});
+
+test("a conversation that cannot be deleted again: still an answer, and nothing of it is live", async () => {
+  const save = spyOn(messagesDb, "saveMessage").mockImplementation(async () => boom());
+  const remove = spyOn(threadsDb, "deleteThreadById").mockImplementation(async () => { throw new Error("no delete"); });
+  try {
+    expect((await post(app(), { bot: BOT, text: Q })).status).toBe(503);
+  } finally {
+    save.mockRestore();
+    remove.mockRestore();
+  }
+  expect(chatState.getConversations().flatMap((c) => c.messages)).toEqual([]);
+  expect(logged).toContain("no delete");
+});
+
+test("the conversation is deleted before the question has its row: not sent, and nothing comes back", async () => {
+  const release = await holdInserts();
+  const sent = post(app(), { bot: BOT, text: Q });
+  await until("the turn is started", () => chatState.getConversations()[0]?.messages.length === 1);
+  await threadsDb.deleteThreadById((await threadRows())[0]!.id);
+  await release();
+  expect((await sent).status).toBe(503);
+  expect([await threadRows(), await asked(), chatState.getConversations()[0]!.messages]).toEqual([[], [], []]);
 });
 
 test("a model choice that cannot be read: the question goes to the bot's own model, and the log says so", async () => {
@@ -138,13 +231,13 @@ test("a model choice that cannot be read: the question goes to the bot's own mod
   expect(logged).not.toContain("zeppelin");
 });
 
-test("the same question twice at once: two conversations and two turns", async () => {
+test("the same question ten times at once: ten conversations and ten turns", async () => {
   const a = app();
-  const made = await Promise.all([ask(a), ask(a)]);
-  await until("both are stored and asked", async () => (await asked()).length === 2 && modelTurns.length === 2);
-  expect(new Set(made.map((m) => m.threadId)).size).toBe(2);
+  const made = await Promise.all(Array.from({ length: 10 }, () => ask(a)));
+  await until("all are stored and asked", async () => (await asked()).length === 10 && modelTurns.length === 10);
+  expect(new Set(made.map((m) => m.threadId)).size).toBe(10);
   expect((await asked()).map((r) => r.thread_id).sort()).toEqual(made.map((m) => m.threadId).sort());
-  expect(await threadRows()).toHaveLength(2);
+  expect(await threadRows()).toHaveLength(10);
 });
 
 test("a model that is down: the conversation says so, and the log has no word of the question", async () => {
@@ -155,22 +248,23 @@ test("a model that is down: the conversation says so, and the log has no word of
   expect(logged).not.toContain("zeppelin");
 });
 
-test("a turn that cannot start says so in its thread, as an ordinary message does", async () => {
+test("a turn that cannot start: an ordinary message's thread says so, and a question was not sent", async () => {
   // Read by the processor before it takes the question.
-  const broken = Object.defineProperty({ ...bot }, "excludedTools", { get: () => { throw new Error("broken"); } });
+  const broken = Object.defineProperty({ ...bot }, "excludedTools", { get: boom });
   const a = app({ bots: [broken] });
   const text = "<!-- research:jira --> zeppelin";
-  const { threadId } = await ask(a, { text });
+  expect((await post(a, { bot: BOT, text })).status).toBe(503);
   const conv = chatState.getConversations()[0]!;
+  expect([await threadRows(), conv.messages]).toEqual([[], []]);
+  const { id: threadId } = await plainThread();
   expect((await post(a, { text, threadId }, {}, `/chat/conversations/${conv.id}/messages`)).status).toBe(202);
-  await until("both are told", () => conv.messages.length === 2);
-  const told = { sender: "bot", text: failureSentence("other", "nais"), failure: true, unstored: true, threadId };
-  expect(conv.messages).toMatchObject([told, told]);
+  await until("it is told", () => conv.messages.length === 1);
+  expect(conv.messages).toMatchObject([{ sender: "bot", text: failureSentence("other", "nais"), failure: true, unstored: true, threadId }]);
   expect(logged).not.toContain("zeppelin");
 });
 
 test.each(["authenticating", "off"] as const)("a page on another site cannot ask (%s)", async (origin) => {
-  await preferences.setBotDefaultUser(BOT, USER);
+  await person(USER, "Kari");
   const a = app({ origin, role: origin === "off" ? null : "user" });
   const before = await kept();
   const evil: Record<string, string>[] = [{ origin: "https://evil.example" }, { origin: "https://evil.example", "content-type": "text/plain" }, { "sec-fetch-site": "cross-site" }];
