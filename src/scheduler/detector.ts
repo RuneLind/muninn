@@ -40,7 +40,7 @@ const GATE_PROMPT = `You sort one message a user wrote to their assistant. You s
   - It names a thing, a day or a time but no wish to be reminded or sent something, or it leans on something before it with a word like "also", "same", "too" or "instead" ("and the cat on Fridays", "samme for blomstene, men klokka 7", "ti minutter før"). This holds also when it says how often. A named thing that is to be a bit earlier or later is moved, not a one-time reminder.
   - It asks to include, leave out or adjust something without saying in what ("ta med kaloriene", "a bit shorter"). That is no request for the thing now.
   - It picks something the assistant listed or offered, by its place, number or name ("the second one", "nummer 3", "den med kaffen").
-- "none": anything else. That includes one-time reminders ("remind me in 10 minutes", "remind me on Friday"), questions, also about schedules or about what the assistant can do, complaints or comments about a reminder or briefing, telling about one's own habits, worries or what one tends to forget without asking for anything, telling about something they had or did before ("we got a digest every Friday there"), stopping, deleting or renaming a reminder, adding a calendar event, asking for code, a cron expression or a timer line that runs on a schedule, thanks, and requests for an answer now.
+- "none": anything else. That includes one-time reminders ("remind me in 10 minutes", "remind me on Friday"), questions, also about schedules or about what the assistant can do, complaints or comments about a reminder or briefing, telling about one's own habits, plans ("the match starts at 3 on Sunday"), worries or what one tends to forget without asking for anything, telling about something they had or did before ("we got a digest every Friday there"), stopping, deleting or renaming a reminder, adding a calendar event, asking for code, a cron expression or a timer line that runs on a schedule, thanks, and requests for an answer now.
 
 A complaint, a worry or a habit told in a full sentence, also with days and a time ("we play chess every Sunday at 4"), is "none" and never "refers", also when the assistant could offer help with it: the user has not asked for anything yet. But when a message is short and you cannot tell what it is about, or whether it is meant once or every time, choose "refers" and not "none": what was said before it is looked at next.
 
@@ -62,7 +62,7 @@ User said: """
 const DETECTION_PROMPT = `You are a schedule detection system. A user talks with their assistant. {TASK}
 
 Pick one action:
-- "none": the user did not ask for a recurring schedule or a change to one. Also for one-time reminders, for a change to a single day ("this Sunday only"), for stopping or renaming a schedule, and when the user only accepted or picked something that is not a recurring schedule.
+- "none": the user did not ask for a recurring schedule or a change to one. Also for a reminder or a change on one date only ("tomorrow at 9", "this Sunday only"), for stopping or renaming a schedule, and when the user only accepted or picked something that is not a recurring schedule. What comes once a week or at weekends is recurring.
 - "change": the user wants a schedule in the list below to be different, even if they use other words or another language for it. Never add a second copy of a listed schedule: when what they want has the same purpose as a listed one, answer with its number.
 - "impossible": the user asked for one that repeats by the month or the year, such as on the 1st or every March, or for a listed one to do so. Every other day or week is possible.
 - "new": the user asked for a recurring schedule that is not in the list. One more beside a listed one ("also", "too", an evening one next to a morning one) is new, and leaves the listed one as it is. Give it a title that no listed schedule has.
@@ -168,14 +168,19 @@ export function readReply<T>(reply: string, key: "request" | "action" | "schedul
   return object;
 }
 
-/** Whether `quote` is taken from `text`: it stands there, or most of its words do. The model often drops or swaps one. */
+/**
+ * Whether `quote` is taken from `text`: it stands there, or most of its words do. The model often drops or
+ * swaps one. Not of a question: "Skal jeg minne deg?" has most of "Jeg minner deg".
+ */
 export function isQuoted(quote: unknown, text: string): boolean {
-  if (typeof quote !== "string" || !quote.trim()) return false;
+  const plain = typeof quote === "string" ? quote.trim().replace(/[.!]+$/, "").toLowerCase() : "";
+  if (!plain) return false;
   // A language without spaces is one long word here.
-  if (text.includes(quote.trim())) return true;
+  if (text.toLowerCase().includes(plain)) return true;
   const words = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-  const quoted = words(quote);
-  const there = new Set(words(text));
+  const quoted = words(plain);
+  const told = text.split(/(?<=[.!?])\s+(?=\p{Lu})|\n/u).filter((sentence) => !sentence.includes("?"));
+  const there = new Set(words(told.join(" ")));
   return quoted.filter((w) => there.has(w)).length * 2 > quoted.length;
 }
 
@@ -266,7 +271,9 @@ async function extract(input: DetectionInput, before: Promise<void> | undefined,
       // offers or asks about waits for the user's yes. So does a new one nobody named a time for
       // while the answer asks when it should come. And one the answer came up with is nobody's.
       let open = (pointedAt && !isQuoted(result.sets, input.assistantResponse))
-        || (result.action === "new" && result.hour == null && isQuoted(result.question, input.assistantResponse));
+        || (result.action === "new" && result.hour == null && !!readText(result.question)
+          // The model often puts the question in other words, and now and then asks one the answer does not.
+          && (input.assistantResponse.includes("?") || isQuoted(result.question, input.assistantResponse)));
       if (!open && saidBefore && pointedAt && (result.action === "new" || result.action === "impossible")) {
         const talk = await callHaikuWithFallback(fillTemplate(TALK_PROMPT, { BEFORE: saidBefore, USER_MESSAGE: userMessage }), { ...shared, tracer });
         open = !readReply<{ schedule: boolean }>(talk.result, "schedule", [true, false]).schedule;

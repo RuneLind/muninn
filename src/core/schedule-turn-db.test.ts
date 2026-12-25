@@ -244,12 +244,16 @@ describe("what was said before a short message", () => {
     gate = { request: "none" };
     ANSWER = OFFER;
     goalAsked = 0;
+    await saveMessage({ ...row, threadId: thread, content: "EARLIER" });
     await send[platform]("I forget the ferns", thread);
     await extracted();
     await saveMessage({ ...row, threadId: other, content: "OTHER THREAD" });
     for (const source of ["watcher:email", "task:reminder", "goal:deadline"]) await saveMessage({ ...row, threadId: thread, content: "PROACTIVE", source });
     const gone = await saveMessage({ ...row, threadId: thread, content: "DELETED" });
     await getDb()`DELETE FROM messages WHERE id = ${gone}`;
+    await saveMessage({ ...row, role: "user", threadId: thread, content: "UNANSWERED" });
+    const later = await saveMessage({ ...row, threadId: thread, content: "ANOTHER TURN'S, AFTER THIS QUESTION" });
+    await getDb()`UPDATE messages SET created_at = now() + interval '1 minute' WHERE id = ${later}`;
 
     gate = { request: "accept" };
     ANSWER = "I will send it every day at 7.";
@@ -334,11 +338,13 @@ describe("what was said before a short message", () => {
 
 describe("a new schedule nobody named a time for", () => {
   const QUESTION = "Which day, and at what time?";
+  const ASKS = `Sure. ${QUESTION}`;
   test.each([
-    [{ hour: null }, QUESTION, false], [{ hour: undefined, interval_ms: 7 * 24 * 3_600_000 }, QUESTION, false], [{ hour: null }, "which day and at what time", false],
-    [{ hour: 7 }, QUESTION, true], [{ hour: null }, null, true], [{ hour: null }, undefined, true], [{ hour: null }, "Shall I add a quote?", true],
-  ])("waits while the answer asks for one: %j with the question %j is stored: %p", async (over, question, stores) => {
-    ANSWER = `Sure. ${QUESTION}`;
+    [{ hour: null }, QUESTION, false, ASKS], [{ hour: undefined, interval_ms: 7 * 24 * 3_600_000 }, QUESTION, false, ASKS], [{ hour: null }, "which day and at what time", false, ASKS],
+    [{ hour: 7 }, QUESTION, true, ASKS], [{ hour: null }, null, true, ASKS], [{ hour: null }, undefined, true, ASKS], [{ hour: null }, "When does it suit you?", false, ASKS],
+    [{ hour: null }, QUESTION, true, "I will send it every day."], [{ hour: null }, "let me know the time", false, "Sure, let me know the time."],
+  ])("waits while the answer asks for one: %j with the question %j is stored: %p", async (over, question, stores, answer) => {
+    ANSWER = answer;
     details = { ...DAILY, ...over, question, more: true };
     const { rows, said } = await turn("telegram");
     expect(rows).toHaveLength(stores ? 1 : 0);
@@ -347,7 +353,7 @@ describe("a new schedule nobody named a time for", () => {
   });
 
   test("the next message settles it, and the weekday wins over every seven days", async () => {
-    ANSWER = `Sure. ${QUESTION}`;
+    ANSWER = ASKS;
     details = { ...DAILY, hour: null, minute: null, interval_ms: 7 * 24 * 3_600_000, question: QUESTION };
     expect((await turn("telegram", "remind me weekly")).rows).toEqual([]);
     gate = { request: "refers" };
@@ -358,7 +364,7 @@ describe("a new schedule nobody named a time for", () => {
 
   test("a change is not held back by a question", async () => {
     await stored();
-    ANSWER = `Sure. ${QUESTION}`;
+    ANSWER = ASKS;
     details = { action: "change", number: 1, days: [1], question: QUESTION };
     expect((await turn("telegram")).rows).toMatchObject([{ scheduleDays: [1], scheduleHour: 7 }]);
   });

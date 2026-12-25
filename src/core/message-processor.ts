@@ -309,9 +309,9 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
     t.end("db_save_response");
 
     // What stood in the thread before the question. Without a thread the history spans all of them,
-    // so none is «the one before».
+    // so none is «the one before». A question the caller stored is not found, and is the last row.
     const asked = recentMessages.findIndex((m) => m.id === questionId);
-    const before = threadId ? recentMessages.slice(0, asked < 0 ? undefined : asked) : [];
+    const before = threadId ? recentMessages.slice(0, asked) : [];
 
     // Skip extractions for research/analysis flows (Jira task analysis etc.) and the
     // /chat buttons' instructions: machine-generated prompts, not the user's words.
