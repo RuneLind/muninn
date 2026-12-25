@@ -22,7 +22,7 @@ import { visibleText } from "./report-top.ts";
 /** Cases listed before the button that shows the rest. */
 export const CASE_LIMIT_LISTED = 10;
 
-const WORDS: Record<QuestionLanguage, { by: string; under: [string, string]; over: string; listed: string; more: (n: number) => string; fewer: string; none: (n: number) => string; slider: string; rows: string }> = {
+const WORDS: Record<QuestionLanguage, { by: string; under: [string, string]; over: string; listed: string; more: (n: number) => string; fewer: string; none: (n: number) => string; slider: string; past: string; rows: string }> = {
   en: {
     by: "Cases by",
     under: ["", " or less"],
@@ -32,6 +32,7 @@ const WORDS: Record<QuestionLanguage, { by: string; under: [string, string]; ove
     fewer: `Show the first ${CASE_LIMIT_LISTED}`,
     none: (n) => (n === 1 ? "1 case has no number" : `${n} cases have no number`),
     slider: "Move the line",
+    past: "over the line",
     rows: "No picture, only the rows",
   },
   no: {
@@ -43,9 +44,18 @@ const WORDS: Record<QuestionLanguage, { by: string; under: [string, string]; ove
     fewer: `Vis de ${CASE_LIMIT_LISTED} første`,
     none: (n) => (n === 1 ? "1 sak mangler tall" : `${n} saker mangler tall`),
     slider: "Flytt streken",
+    past: "over streken",
     rows: "Ikke noe bilde, bare radene",
   },
 };
+
+/** A text at least as wide as each of the numbers `texts`: the most of each sign, and the most digits. */
+function widest(texts: readonly string[]): string {
+  const zeros = texts.map((t) => t.replace(/\d/g, "0"));
+  const most = (c: string) => c.repeat(Math.max(...zeros.map((t) => t.split(c).length - 1)));
+  // The digits last: a line may break after a minus that no digit follows.
+  return [...new Set(zeros.join(""))].sort().map(most).join("");
+}
 
 const WIDE = 520;
 const NARROW = 240;
@@ -59,16 +69,24 @@ export const caseLimitViewHtml: CaseLimitViewRenderer = (board, labels, attrs, a
   const unit = read.unit ? ` ${read.unit}` : "";
   const items = cases.map(({ c, v }) => ({ v, status: c.status }));
   const now = caseLimitState(config, items, limit);
-  const withUnit = (v: number) => `${caseLimitState(config, [], v).value}${unit}`;
+  const withoutUnit = (v: number) => caseLimitState(config, [], v).value;
+  const withUnit = (v: number) => `${withoutUnit(v)}${unit}`;
 
   const statuses = [...CASE_STATUSES, "unknown" as const].filter((s) => items.some((i) => i.status === s));
-  // A status with no case on a side says 0: a part that came and went would move the picture under the pointer.
+  const value = widest(config.stops.map(withoutUnit));
+  // A status with no case on a side says 0, and each text keeps room for its longest (`data-cbl-fit`):
+  // else a row of counts could break anew and move the picture under the pointer.
+  const most = caseLimitState(config, items, config.hi).under.total.replace(/\d/g, "0");
   const side = (id: "under" | "over", [before, after]: [string, string]) =>
-    `<p class="cbl-side" data-cbl-side="${id}"><strong>${before}<span data-cbl-value>${now.value}</span>${e(unit)}${after}: <span data-cbl-total>${now[id].total}</span></strong>` +
+    `<p class="cbl-side" data-cbl-side="${id}"><strong data-cbl-fit="${e(`${before}${value}${unit}${after}: ${most}`)}"><span>${before}<span data-cbl-value>${now.value}</span>${e(unit)}${after}: <span data-cbl-total>${now[id].total}</span></span></strong>` +
     statuses
       .map((s) => {
-        const n = now[id].by[s] ?? 0;
-        return `<span class="cbl-part" data-cbl-by="${s}"><span class="cbl-key cb-dot-${s}" aria-hidden="true">${CASE_GLYPH[s]}</span><span data-cbl-n>${n}</span> ${e(caseStatusLabel(s, labels))}</span>`;
+        const label = e(caseStatusLabel(s, labels));
+        const fit = widest([String(items.filter((i) => i.status === s).length)]);
+        return (
+          `<span class="cbl-part" data-cbl-by="${s}" data-cbl-fit="${fit} ${label}"><span class="cbl-key cb-dot-${s}" aria-hidden="true">${CASE_GLYPH[s]}</span>` +
+          `<span><span data-cbl-n>${now[id].by[s] ?? 0}</span> ${label}</span></span>`
+        );
       })
       .join("") +
     `</p>`;
@@ -79,14 +97,15 @@ export const caseLimitViewHtml: CaseLimitViewRenderer = (board, labels, attrs, a
     .map(({ c, v }, i) => {
       const says = `${caseStatusLabel(c.status, labels)}, ${withUnit(v)}`;
       const kort = visibleText(caseKort(c));
+      const past = v > limit;
       return (
         `<button type="button" class="cb-dot cb-dot-${c.status} cbl-mark" tabindex="${i === 0 ? "0" : "-1"}" aria-pressed="false" ` +
-        `aria-label="${e(`${c.id}: ${says}`)}" title="${e(`${c.id}: ${says}`)}" data-cb-say="${e(`${c.id} — ${says}${kort ? `: ${kort}` : ""}`)}" ` +
+        `aria-label="${e(`${c.id}: ${says}${past ? `, ${L.past}` : ""}`)}" title="${e(`${c.id}: ${says}`)}" data-cbl-v="${v}"${past ? " data-cbl-past" : ""} data-cb-say="${e(`${c.id} — ${says}${kort ? `: ${kort}` : ""}`)}" ` +
         `style="--x:${xs[i]}%;--w:${wide.levels[i]};--n:${narrow.levels[i]};--z:${caseLimitRank(c)}"><span aria-hidden="true">${CASE_GLYPH[c.status]}</span></button>`
       );
     })
     .join("");
-  const ticks = caseLimitTicks(config).map((v) => `<span style="--x:${caseLimitX(config, v)}%">${caseLimitState(config, [], v).value}</span>`).join("");
+  const ticks = caseLimitTicks(config).map((v) => `<span style="--x:${caseLimitX(config, v)}%">${withoutUnit(v)}</span>`).join("");
   const first = caseLimitX(config, config.lo + config.half);
   const last = caseLimitX(config, config.hi + config.half);
   const slider =
@@ -110,10 +129,10 @@ export const caseLimitViewHtml: CaseLimitViewRenderer = (board, labels, attrs, a
 
   const html =
     `<div class="cbl" ${READER_ONLY_ATTR} role="group" aria-label="${e(`${L.by} ${read.axis}: ${at.file}${at.nth > 1 ? ` (${at.nth})` : ""}`)}" ` +
-    `data-cbl="${e(JSON.stringify(config))}" data-cbl-unit="${e(unit)}" data-cbl-listed="${CASE_LIMIT_LISTED}" style="--cbl-x:${now.x}%">` +
+    `data-cbl="${e(JSON.stringify(config))}" data-cbl-unit="${e(unit)}" data-cbl-past-word="${e(L.past)}" data-cbl-listed="${CASE_LIMIT_LISTED}" style="--cbl-x:${now.x}%">` +
     `<div class="cbl-sides">${side("under", L.under)}${side("over", [L.over, ""])}</div>` +
     `<div class="cbl-plot" dir="ltr"><div class="cbl-marks" style="--sw:${wide.size}px;--tw:${wide.step}px;--hw:${wide.height}px;--sn:${narrow.size}px;--tn:${narrow.step}px;--hn:${narrow.height}px">` +
-    `<span class="cbl-zone"></span><span class="cbl-line"></span>${marks}<span class="cbl-grip" aria-hidden="true"><span data-cbl-value>${now.value}</span>${e(unit)}</span></div>` +
+    `<span class="cbl-zone"></span><span class="cbl-line"></span>${marks}<span class="cbl-grip" aria-hidden="true" style="--g:${value.length + unit.length}"><span data-cbl-value>${now.value}</span><span class="cbl-unit">${e(unit)}</span></span></div>` +
     `<div class="cbl-axis" aria-hidden="true">${ticks}</div>${slider}</div><p class="cbl-name" aria-hidden="true">${e(`${L.by} ${read.axis}`)}</p>` +
     `<p class="cb-dots-say" aria-live="polite"></p>` +
     `<div class="cbl-over"${over ? "" : " hidden"}><p class="cbl-head">${L.listed}</p><ul class="cbl-list">${list}</ul>` +
@@ -140,12 +159,15 @@ function withoutHtml(cases: readonly BoardCase[], head: string): string {
 export function caseLimitCss(scope: string): string {
   const s = scope;
   return `
-    ${s} .cbl { margin-block: 0.5rem 0.9rem; container: cbl / inline-size; font-size: 0.9rem; }
+    ${s} .cbl { margin-block: 0.5rem 0.9rem; container: cbl / inline-size; font-size: 0.9rem; overflow-wrap: anywhere; --ring: var(--accent); }
     ${s} .cbl [hidden] { display: none; }
     ${s} .cbl-sides { display: grid; grid-template-columns: 1fr 1fr; gap: 0.2rem 1.2rem; font-variant-numeric: tabular-nums; }
-    ${s} .cbl-side { margin: 0; line-height: 1.6; }
-    ${s} .cbl-side strong { display: block; color: var(--text-primary); }
-    ${s} .cbl-part { margin-inline-end: 0.8rem; white-space: nowrap; }
+    ${s} .cbl-side { display: flex; flex-wrap: wrap; align-content: start; column-gap: 0.8rem; margin: 0; line-height: 1.6; }
+    ${s} .cbl-side strong { display: grid; grid-template-columns: minmax(0, 1fr); flex: 0 0 100%; color: var(--text-primary); }
+    ${s} .cbl-part { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; min-inline-size: 0; }
+    /* The longest text, unseen, in the same cell as the text it keeps room for. */
+    ${s} [data-cbl-fit]::before { content: attr(data-cbl-fit); visibility: hidden; }
+    ${s} [data-cbl-fit]::before, ${s} [data-cbl-fit] > :last-child { grid-area: 1 / -2; }
     ${s} .cbl-key {
       display: inline-flex; align-items: center; justify-content: center; inline-size: 1.1rem; block-size: 1.1rem;
       margin-inline-end: 0.3rem; border: 1px solid currentColor; border-radius: 4px; font-size: 0.72rem; line-height: 1;
@@ -158,14 +180,25 @@ export function caseLimitCss(scope: string): string {
     ${s} .cbl-zone { position: absolute; inset: 1.5rem -0.7rem 0 var(--cbl-x); background: var(--tint-purple); }
     ${s} .cbl-line { position: absolute; inset-block: 1rem 0; left: var(--cbl-x); inline-size: 2px; margin-inline-start: -1px; background: var(--accent); }
     ${s} .cbl-grip {
-      position: absolute; inset-block-start: 0; left: var(--cbl-x); transform: translateX(calc(-1 * var(--cbl-x))); z-index: 8; touch-action: none; white-space: nowrap;
+      position: absolute; inset-block-start: 0; left: var(--cbl-x); transform: translateX(calc(-1 * var(--cbl-x))); z-index: 8; touch-action: none; display: flex; white-space: pre;
       padding: 0 0.6rem; border-radius: 999px; background: var(--accent-hover); color: var(--on-accent); font-size: 0.8rem; font-weight: 600; line-height: 1.5rem;
     }
+    /* A unit that would make the handle (--g characters) wider than 60 % of the board is left out: the heading has it. */
+    ${s} .cbl-unit { overflow: hidden; max-inline-size: calc((60cqi - 1.2rem - var(--g) * 1ch) * 999); }
     ${s} .cb-dot.cbl-mark {
       --l: var(--w); position: absolute; left: var(--x); inset-block-end: calc(var(--l) * var(--t) + 2px); z-index: var(--z);
       inline-size: var(--s); block-size: var(--s); margin-inline-start: calc(var(--s) / -2); font-size: calc(var(--s) * 0.7); font-weight: 700; border-radius: 3px;
     }
     ${s} .cb-dot.cbl-mark:is(:focus-visible, :hover, [aria-pressed="true"]) { z-index: 7; }
+    /* Over the line: a ring in the line's colour. In a pile pushed together (--t under --s) it keeps to the sides,
+       or it would cover the band that shows of the mark below. */
+    ${s} .cb-dot.cbl-mark[data-cbl-past] {
+      --r: clamp(0px, calc(var(--t) - var(--s)), 2px);
+      box-shadow: 0 0 0 var(--r) var(--ring), 2px 0 0 0 var(--ring), -2px 0 0 0 var(--ring);
+    }
+    ${s} .cb-dot.cbl-mark[data-cbl-past]:focus-visible { outline-offset: 4px; }
+    ${s} .cb-dot.cbl-mark[data-cbl-past][aria-pressed="true"] { box-shadow: 0 0 0 2px var(--ring), 0 0 0 4px var(--text-primary); }
+    ${s} .cb-dot.cbl-mark[data-cbl-past][aria-pressed="true"]:focus-visible { outline-offset: 6px; }
     ${s} .cbl-axis { position: relative; block-size: 1.3rem; font-size: 0.75rem; color: var(--text-soft); font-variant-numeric: tabular-nums; }
     ${s} .cbl-axis span { position: absolute; left: var(--x); transform: translateX(-50%); white-space: nowrap; }
     /* The thumb is 16px, and its middle stands under the line. */
@@ -197,7 +230,10 @@ export function caseLimitCss(scope: string): string {
       ${s} .cbl .cb-dots-say { display: none; }
     }
     @media (forced-colors: active) {
+      ${s} .cbl { --ring: Highlight; }
       ${s} .cbl-line { background: Highlight; forced-color-adjust: none; }
+      ${s} .cb-dot.cbl-mark[data-cbl-past] { forced-color-adjust: none; }
+      ${s} .cb-dot.cbl-mark[data-cbl-past][aria-pressed="true"] { border-color: Canvas; box-shadow: 0 0 0 2px var(--ring); }
       ${s} .cbl-grip { border: 1px solid ButtonText; }
       ${s} .cbl-zone { border-inline-start: 1px solid GrayText; }
     }

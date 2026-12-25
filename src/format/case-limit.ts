@@ -30,7 +30,7 @@ export interface CaseLimitConfig {
   hi: number;
   /** Every number the line can stand on, lowest first, from `lo` to `hi`. */
   stops: number[];
-  /** Whole numbers have room between them, so the line stands half a step past its number. */
+  /** With whole numbers the line stands half a step past its number; a mark can be wider than that step. */
   half: 0 | 0.5;
   language: QuestionLanguage;
 }

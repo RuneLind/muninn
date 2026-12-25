@@ -4,7 +4,8 @@
  * throwaway wiki.
  *
  * What a unit test cannot show: the line follows a real drag and the slider's
- * arrow keys, and stands between the marks its counts divide; a mark opens its
+ * arrow keys, and each mark over it has a ring; the picture keeps its place at
+ * every stop, and long labels and units break inside it; a mark opens its
  * case and never moves the line; no mark covers another; nothing runs past the
  * page at 1440, 1280 and 390 px in either theme, and the words read at 4.5:1;
  * print keeps the picture; and the exported file works opened from disk.
@@ -43,6 +44,16 @@ const PILE = [
 ].join("\n");
 /** One loan far away from the rest, in hours. */
 const FAR = [0.5, 1.5, 2.5, 3.5, 4.5, 300.5].map((h, i) => `- {id: LIB-${i + 1}, status: ok, hours: ${h}}`).join("\n");
+/** 500 loans over 60 days, in five statuses: their counts go from one digit to three. */
+const MANY = Array.from({ length: 500 }, (_, i) => `- {id: M-${i}, status: ${["ok", "ok", "ok", "wrong", "wait", "hold", "none"][i % 7]}, days: ${(i * i) % 61}}`).join("\n");
+/** 100 loans on one value, and single ones around it. */
+const TOWER = [
+  ...Array.from({ length: 100 }, (_, i) => `- {id: T-${i}, status: ${i % 5 ? "ok" : "wrong"}, days: 20}`),
+  ...[2, 9, 19, 21, 22, 30, 40].map((d, i) => `- {id: S-${i}, status: ${i % 2 ? "wait" : "wrong"}, days: ${d}}`),
+].join("\n");
+const LONG_LABEL = "came back in time after the very first reminder was sent out";
+const LONG_WORD = "interlibraryloanreturnedafterthereminder";
+const LONG_UNIT = "working days since the notice above";
 const page = (title: string, body: string) => `---\ntitle: ${title}\ntype: note\n---\n\n# ${title}\n\n[The boards](#boards)\n\n## Boards\n\n${body}\n`;
 const FILES: Record<string, string> = {
   "loans.yaml": LOANS,
@@ -51,6 +62,12 @@ const FILES: Record<string, string> = {
   "far.mdx": page("Far", `<CaseBoard src="far.yaml" view="limit" number="hours" limit="5" unit="hours" ${LABELS} />`),
   "loans.mdx": page("Loans", `<CaseBoard src="loans.yaml" view="limit" number="days" limit="14" unit="days" ${LABELS} />`),
   "pile.mdx": page("Pile", `<CaseBoard src="pile.yaml" view="limit" number="hours" limit="2.5" unit="hours" ${LABELS} />`),
+  "many.yaml": MANY,
+  "many.mdx": page("Many", `<CaseBoard src="many.yaml" view="limit" number="days" limit="14" unit="days" labels="ok:came back in time,wrong:came back late,wait:still out,hold:on hold,none:lost" />`),
+  "tower.yaml": TOWER,
+  "tower.mdx": page("Tower", `<CaseBoard src="tower.yaml" view="limit" number="days" limit="19" unit="days" ${LABELS} />`),
+  "long.mdx": page("Long", `<CaseBoard src="loans.yaml" view="limit" number="days" limit="14" unit="${LONG_UNIT}" labels="ok:${LONG_LABEL},wrong:${LONG_WORD},wait:still out" />`),
+  "word.mdx": page("Word", `<CaseBoard src="loans.yaml" view="limit" number="days" limit="14" unit="${LONG_WORD}${LONG_WORD}" ${LABELS} />`),
   "refused.mdx": page("Refused", `<CaseBoard src="loans.yaml" view="limit" number="weeks" limit="2" />`),
 };
 
@@ -240,6 +257,143 @@ for (const scheme of ["light", "dark"] as const) {
     });
   }
 }
+
+for (const width of [1440, 1280, 720, 390]) {
+  test(`${width} px: a long label breaks inside its side, and with a long unit the handle stays in the picture with its number`, async ({ page: p }) => {
+    expect([LONG_LABEL.length, LONG_WORD.length, LONG_UNIT.length]).toEqual([60, 40, 35]);
+    for (const rel of ["long.mdx", "word.mdx"]) {
+      const b = await open(p, rel, width, width === 390);
+      await b.screenshot({ path: test.info().outputPath(`${rel}-${width}.png`) });
+      const wide = () => p.evaluate(() => ["html", "#articleWrap", ".wiki-article"].map((q) => document.querySelector(q)!).map((el) => el.scrollWidth - el.clientWidth));
+      expect(await wide(), rel).toEqual([0, 0, 0]);
+      const outside = await b.locator(".cbl-side").evaluateAll((sides) =>
+        sides.flatMap((s) => [...s.querySelectorAll("*")].filter((n) => n.getBoundingClientRect().right > s.getBoundingClientRect().right + 0.5).map((n) => n.textContent)));
+      expect(outside, rel).toEqual([]);
+      for (const key of ["Home", "PageUp", "PageUp", "PageUp", "PageUp", "PageUp", "End"]) {
+        await b.locator(".cbl-range").press(key);
+        const at = await b.evaluate((el) => {
+          const box = (q: string) => el.querySelector(q)!.getBoundingClientRect();
+          const [plot, grip, value] = [box(".cbl-marks"), box(".cbl-grip"), box(".cbl-grip [data-cbl-value]")];
+          const inside = (a: DOMRect, o: DOMRect) => a.left >= o.left - 0.5 && a.right <= o.right + 0.5 && a.top >= o.top - 0.5 && a.bottom <= o.bottom + 0.5;
+          return { grip: inside(grip, plot), number: value.width > 5 && inside(value, grip), handle: grip.width < plot.width * 0.7 };
+        });
+        expect(at, `${rel} ${key}`).toEqual({ grip: true, number: true, handle: true });
+      }
+      expect(await wide(), rel).toEqual([0, 0, 0]);
+    }
+    // The unit goes only where there is no room for it.
+    await open(p, "loans.mdx", width, width === 390);
+    expect((await picture(p).locator(".cbl-grip").evaluate((el) => {
+      const r = document.createRange();
+      r.selectNodeContents(el);
+      return r.getBoundingClientRect().right <= el.getBoundingClientRect().right;
+    }))).toBe(true);
+  });
+}
+
+/** Take the line through every stop, lowest first, and read the picture at each. */
+const sweep = <T>(b: Locator, read: (box: Element) => T): Promise<T[]> =>
+  b.evaluate((el, src) => {
+    const range = el.querySelector<HTMLInputElement>(".cbl-range")!;
+    const press = (key: string) => range.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+    const { stops } = JSON.parse((el as HTMLElement).dataset.cbl!) as { stops: number[] };
+    const at = new Function(`return (${src})`)() as (box: Element) => T;
+    press("Home");
+    return stops.map((stop, i) => {
+      if (i) press("ArrowRight");
+      if (Number(range.value) !== stop) throw new Error(`the line is at ${range.value}, not ${stop}`);
+      return at(el);
+    });
+  }, read.toString());
+
+for (const width of [360, 430, 900, 1440]) {
+  test(`${width} px: the picture stays where it is at every stop of the line`, async ({ page: p }) => {
+    for (const rel of ["many.mdx", "loans.mdx", "far.mdx", "long.mdx", "tower.mdx"]) {
+      const b = await open(p, rel, width, width < 500);
+      const tops = await sweep(b, (box) => Math.round((box.querySelector(".cbl-plot")!.getBoundingClientRect().top - box.getBoundingClientRect().top) * 10) / 10);
+      expect(tops.length, rel).toBeGreaterThan(20);
+      expect([...new Set(tops)], rel).toHaveLength(1);
+    }
+    // Where a row breaks depends on the board's own width, so 30 widths up to this one.
+    const b = await open(p, "many.mdx", width, width < 500);
+    const full = await b.evaluate((el) => el.clientWidth);
+    const moved = await b.evaluate((el, full) => {
+      const press = (key: string) => el.querySelector(".cbl-range")!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+      const top = () => Math.round(el.querySelector(".cbl-plot")!.getBoundingClientRect().top - el.getBoundingClientRect().top);
+      return Array.from({ length: 30 }, (_, i) => full - 4 * i).flatMap((w) => {
+        (el as HTMLElement).style.inlineSize = `${w}px`;
+        const tops = new Set(["Home", ...Array<string>(10).fill("PageUp")].map((key) => (press(key), top())));
+        return tops.size > 1 ? [`${w} px: ${[...tops].join(", ")}`] : [];
+      });
+    }, full);
+    expect(moved).toEqual([]);
+  });
+}
+
+/** Which marks are drawn with a ring in the line's own colour, beside the marks whose number is over the line. */
+const rings = (box: Element) => {
+  const line = getComputedStyle(box.querySelector(".cbl-line")!).backgroundColor;
+  const limit = Number(box.querySelector<HTMLInputElement>(".cbl-range")!.value);
+  const marks = [...box.querySelectorAll<HTMLElement>(".cbl-mark")];
+  return {
+    ringed: marks.filter((m) => getComputedStyle(m).boxShadow.includes(line)).map((m) => m.title),
+    over: marks.filter((m) => Number(/(\d+) days$/.exec(m.title)![1]) > limit).map((m) => m.title),
+    said: marks.filter((m) => m.ariaLabel === `${m.title}, over the line`).map((m) => m.title),
+    places: marks.map((m) => m.getBoundingClientRect()).map((r) => [r.x, r.y - box.getBoundingClientRect().y, r.width, r.height].join()).join(" "),
+  };
+};
+for (const media of [{ colorScheme: "light" }, { colorScheme: "dark" }, { forcedColors: "active" }, { media: "print" }] as const) {
+  test(`${Object.values(media)[0]}: a mark has a ring in the line's colour exactly when it counts as over, and its name says so`, async ({ page: p }) => {
+    for (const [rel, width] of [["loans.mdx", 1440], ["tower.mdx", 1440], ["loans.mdx", 390], ["tower.mdx", 390]] as const) {
+      const b = await open(p, rel, width, width === 390);
+      await b.locator(".cbl-mark").last().click();
+      await p.emulateMedia(media);
+      await b.screenshot({ path: test.info().outputPath(`${rel}-${width}.png`) });
+      const first = await b.evaluate(rings);
+      expect(first.over.length).toBeGreaterThan(3);
+      const all = [first, ...(await sweep(b, rings))];
+      for (const at of all) {
+        expect(at.ringed).toEqual(at.over);
+        expect(at.said).toEqual(at.over);
+      }
+      expect(all.at(-1)!.over).toEqual([]);
+      expect(new Set(all.map((a) => a.places)).size).toBe(1);
+      await p.emulateMedia({ media: "screen", colorScheme: "light", forcedColors: "none" });
+    }
+  });
+}
+
+test("the ring, the focus and the pressed mark are told apart, and a tight pile keeps its colours", async ({ page: p }) => {
+  const b = await open(p, "loans.mdx");
+  const look = (id: string) => mark(b, id).evaluate((m) => {
+    const c = getComputedStyle(m);
+    return { shadow: c.boxShadow, outline: c.outlineStyle, gap: parseFloat(c.outlineOffset), reach: Math.max(0, ...[...c.boxShadow.matchAll(/0px 0px 0px (\d+)px/g)].map((x) => Number(x[1]))) };
+  });
+  const [under, over] = [await look("111"), await look("114")];
+  expect(under.shadow).toBe("none");
+  expect(over.reach).toBe(2);
+  await mark(b, "111").click();
+  const pressedUnder = await look("111");
+  await mark(b, "114").click();
+  const pressedOver = await look("114");
+  expect(new Set([under, over, pressedUnder, pressedOver].map((l) => l.shadow)).size).toBe(4);
+  // The pressed mark keeps the ring of its side.
+  expect(pressedOver.shadow).toContain(over.shadow.split(")")[0]!);
+  await p.keyboard.press("ArrowRight");
+  const focused = await look("115");
+  expect(focused.outline).toBe("solid");
+  expect(focused.gap).toBeGreaterThan(focused.reach);
+  for (const colorScheme of ["light", "dark"] as const) {
+    await p.emulateMedia({ colorScheme });
+    await b.screenshot({ path: test.info().outputPath(`told-apart-${colorScheme}.png`) });
+  }
+
+  // In the pushed-together pile the ring runs along the sides only, so it hides no status's band.
+  const t = await open(p, "tower.mdx");
+  await t.locator(".cbl-range").press("Home");
+  const spread = await t.locator('.cbl-mark[aria-label^="T-50:"]').evaluate((m) => getComputedStyle(m).boxShadow.match(/-?[\d.]+px/g)!.map(parseFloat));
+  expect(spread).toEqual([0, 0, 0, 0, 2, 0, 0, 0, -2, 0, 0, 0]);
+});
 
 test("a finger drags the handle, and a scroll that starts on the picture leaves the line alone", async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true });

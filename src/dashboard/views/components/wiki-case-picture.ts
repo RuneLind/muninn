@@ -71,6 +71,13 @@ export function installCasePictures(doc: Document, stateOf: typeof caseLimitStat
         part.querySelector("[data-cbl-n]")!.textContent = String(side.by[part.dataset.cblBy ?? ""] ?? 0);
       });
     });
+    // Only the marks the line passed: their names are not in a live region, so nothing is read out.
+    box.querySelectorAll<HTMLElement>(".cbl-mark").forEach((m) => {
+      const past = Number(m.dataset.cblV) > limit;
+      if (past === m.hasAttribute("data-cbl-past")) return;
+      m.toggleAttribute("data-cbl-past", past);
+      m.setAttribute("aria-label", past ? `${m.title}, ${box.dataset.cblPastWord}` : m.title);
+    });
     range.setAttribute("aria-valuetext", `${now.value}${box.dataset.cblUnit ?? ""}. Over: ${now.over.total}`);
     const more = box.querySelector<HTMLElement>(".cbl-more")!;
     const all = more.getAttribute("aria-expanded") === "true";

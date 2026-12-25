@@ -258,10 +258,26 @@ describe("the picture", () => {
   });
   test("a mark per case with the number, lowest first, and the rows stay", () => {
     expect([...html.matchAll(/cbl-mark"[^>]*aria-label="([^"]*)"/g)].map((m) => m[1])).toEqual([
-      "LIB-1: came back in time, 3 days", "LIB-2: came back in time, 14 days", "LIB-3: came back late, 15 days", "LIB-5: came back late, 21 days", "LIB-4: still out, 40 days",
+      "LIB-1: came back in time, 3 days", "LIB-2: came back in time, 14 days", "LIB-3: came back late, 15 days, over the line", "LIB-5: came back late, 21 days, over the line", "LIB-4: still out, 40 days, over the line",
     ]);
     expect(html).toContain('data-cb-say="LIB-3 — came back late, 15 days: a &lt; b &amp; c"');
     expect(html.match(/class="cb-row"/g)).toHaveLength(7);
+  });
+  test("the marks over the line are marked so from the server, and a case on the limit is not", () => {
+    const over = (h: string) => [...h.matchAll(/title="([^":]*):[^"]*"[^>]* data-cbl-past/g)].map((m) => m[1]);
+    expect(over(html)).toEqual(["LIB-3", "LIB-5", "LIB-4"]);
+    expect(over(reader(tag('number="days" limit="40" unit="days"')))).toEqual([]);
+    expect(reader(LIMIT, undefined, "no")).toContain('aria-label="LIB-3: came back late, 15 days, over streken"');
+  });
+  test("each count and heading keeps room for its longest text", () => {
+    const fits = (h: string) => [...h.matchAll(/data-cbl-fit="([^"]*)"/g)].map((m) => m[1]);
+    expect(fits(html)).toEqual([
+      "00 days or less: 0 cases", "0 still out", "0 came back late", "0 came back in time",
+      "Over 00 days: 0 cases", "0 still out", "0 came back late", "0 came back in time",
+    ].map((t) => expect.stringContaining(t)));
+    // The most digits, and the most of each sign, that any stop is written with.
+    const mixed = fits(reader(tag('number="n" limit="0.25"'), values([-3, 1200, 0.25, ...Array.from({ length: 9 }, () => 7)])));
+    expect(mixed[0]).toBe(",-.0000 or less: 00 cases");
   });
   test("a case without the number is counted and named; text that looks like a number is none", () => {
     expect(text(html)).toContain("2 cases have no number: LIB-6, LIB-7");
