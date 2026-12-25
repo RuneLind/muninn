@@ -9,7 +9,9 @@ const mockCallHaiku = mock(() => Promise.resolve({
 
 const mockSaveScheduledTask = mock(() => Promise.resolve("task-1"));
 const mockFindSimilarTask = mock(() => Promise.resolve(null as any));
-const mockUpdateScheduledTask = mock(() => Promise.resolve(null as any));
+/** Gets what the detector's plan writes to the row, which here is the one the model saw. */
+const mockChange = mock((_id: string, _fields: object) => {});
+let lastRows: any[] = [];
 const mockRows = mock(async () => [] as any[]);
 
 // The gate reads the user's message alone; `mockCallHaiku` answers the call that has the reply too.
@@ -23,8 +25,14 @@ mock.module("../ai/haiku-direct.ts", () => ({
 mock.module("../db/scheduled-tasks.ts", () => ({
   saveScheduledTask: mockSaveScheduledTask,
   findSimilarTask: mockFindSimilarTask,
-  updateScheduledTask: mockUpdateScheduledTask,
-  getScheduledTasksForUser: mockRows,
+  changeEnabledTask: async (id: string, plan: (row: any) => object) => {
+    const row = lastRows.find((t) => t.id === id);
+    const fields = plan(row);
+    if (Object.keys(fields).length > 0) mockChange(id, fields);
+    return { before: row, after: { ...row, ...fields } };
+  },
+  getScheduledTaskById: async () => null,
+  getScheduledTasksForUser: async () => (lastRows = await mockRows()),
   getTasksDueNow: mock(() => Promise.resolve([])),
   updateTaskLastRun: mock(() => Promise.resolve()),
   getAllScheduledTasks: mock(() => Promise.resolve([])),
@@ -43,7 +51,8 @@ beforeEach(() => {
   mockCallHaiku.mockClear();
   mockSaveScheduledTask.mockClear();
   mockFindSimilarTask.mockClear();
-  mockUpdateScheduledTask.mockClear();
+  mockChange.mockClear();
+  lastRows = [];
 });
 
 const existingTask = (over: Record<string, any> = {}) => ({
@@ -221,6 +230,7 @@ describe("extractScheduleAsync", () => {
   });
 
   test("skips duplicate task with same prompt", async () => {
+    mockRows.mockResolvedValueOnce([existingTask()]);
     mockFindSimilarTask.mockResolvedValueOnce({
       id: "existing-1",
       userId: "u1",
@@ -265,10 +275,11 @@ describe("extractScheduleAsync", () => {
 
     expect(mockFindSimilarTask).toHaveBeenCalledTimes(1);
     expect(mockSaveScheduledTask).not.toHaveBeenCalled();
-    expect(mockUpdateScheduledTask).not.toHaveBeenCalled();
+    expect(mockChange).not.toHaveBeenCalled();
   });
 
-  test("reschedules via updateScheduledTask when duplicate schedule changed", async () => {
+  test("reschedules the stored row when duplicate schedule changed", async () => {
+    mockRows.mockResolvedValueOnce([existingTask()]);
     mockFindSimilarTask.mockResolvedValueOnce(existingTask() as any);
 
     mockCallHaiku.mockResolvedValueOnce({
@@ -295,21 +306,22 @@ describe("extractScheduleAsync", () => {
 
     await new Promise((r) => setTimeout(r, 100));
 
-    expect(mockUpdateScheduledTask).toHaveBeenCalledTimes(1);
-    const [id, data] = mockUpdateScheduledTask.mock.calls[0] as any[];
+    expect(mockChange).toHaveBeenCalledTimes(1);
+    const [id, data] = mockChange.mock.calls[0] as any[];
     expect(id).toBe("existing-1");
     expect(data).toEqual({ scheduleHour: 9 });
     expect(mockSaveScheduledTask).not.toHaveBeenCalled();
   });
 
   test("updates prompt when duplicate has different prompt", async () => {
+    mockRows.mockResolvedValueOnce([existingTask()]);
     mockFindSimilarTask.mockResolvedValueOnce({
       id: "existing-1",
       userId: "u1",
       botName: "testbot",
       title: "Morning briefing",
       taskType: "briefing",
-      prompt: "Old prompt",
+      prompt: "Summarize goals",
       scheduleHour: 8,
       scheduleMinute: 0,
       scheduleDays: [1, 2, 3, 4, 5],
@@ -347,7 +359,7 @@ describe("extractScheduleAsync", () => {
 
     expect(mockFindSimilarTask).toHaveBeenCalledTimes(1);
     expect(mockSaveScheduledTask).not.toHaveBeenCalled();
-    expect(mockUpdateScheduledTask).toHaveBeenCalledWith("existing-1", { prompt: "New improved prompt with news" });
+    expect(mockChange).toHaveBeenCalledWith("existing-1", { prompt: "New improved prompt with news" });
   });
 });
 
@@ -386,14 +398,17 @@ test("both calls are known to the extraction tracker, with no gap between them",
 
 describe("readGate", () => {
   test.each([
-    ['{"request": "new"}', "new"], ['{"asks": "x", "request": "change"}', "change"], [' {"request":"accept"}\n', "accept"],
-    ['```json\n{"request": "new"}\n```', "new"], ['```\n{"request": "new"}\n```', "new"],
-    ['{"request": "none"}', "none"], ['{"request": "NEW"}', "none"], ['{"request": ["new"]}', "none"], ["null", "none"], ["", "none"], ["new", "none"], ['["new"]', "none"],
-    ['{"request": "new"}\nNo, that was quoted: {"request": "none"}', "none"],
-    ['The mail asks for it, so {"request": "new"}', "none"],
-    ['{"request": "new"} {"request": "new"}', "none"],
-  ])("%j is %s", (reply, verdict) => {
+    ['{"request": "new"}', "new"], ['{"asks": "x", "request": "change"}', "change"], [' {"request":"accept"}\n', "accept"], ['{"request": "refers"}', "refers"],
+    ['```json\n{"request": "new"}\n```', "new"], ['```\n{"request": "new"}\n```', "new"], ['{"request": "none"}', "none"],
+  ] as const)("%j is %s", (reply, verdict) => {
     expect(readGate(reply)).toBe(verdict);
+  });
+
+  test.each([
+    '{"request": "NEW"}', '{"request": ["new"]}', '{"request": "toString"}', '{"asks": "x"}', "null", "", "new", '["new"]',
+    '{"request": "new"}\nNo, that was quoted: {"request": "none"}', 'The mail asks for it, so {"request": "new"}', '{"request": "new"} {"request": "new"}',
+  ])("%j cannot be read, which is an error and not a verdict", (reply) => {
+    expect(() => readGate(reply)).toThrow();
   });
 });
 
@@ -403,7 +418,7 @@ describe("a change to a listed schedule", () => {
     mockCallHaiku.mockResolvedValueOnce({ result: JSON.stringify(result), inputTokens: 1, outputTokens: 1, model: "haiku" });
     extractScheduleAsync({ userId: "u1", botName: "testbot", userMessage: "a", assistantResponse: "b", platform: "telegram", ...over }, config);
     await new Promise((r) => setTimeout(r, 60));
-    return mockUpdateScheduledTask.mock.calls as any[];
+    return mockChange.mock.calls as any[];
   };
   const rows = () => [existingTask(), existingTask({ id: "existing-2", title: "Ferns", scheduleDays: null })];
   const target = { action: "change", hour: 9, minute: 0, prompt_action: "keep" };
@@ -425,8 +440,11 @@ describe("a change to a listed schedule", () => {
     const mixed = () => [existingTask({ platform: "web" }), existingTask({ id: "existing-2", platform: "telegram" })];
     expect(await run(mixed(), { ...target, number: 2 })).toEqual([]);
     expect(await run(mixed(), { ...target, number: 1 })).toEqual([["existing-2", { scheduleHour: 9 }]]);
-    mockUpdateScheduledTask.mockClear();
-    expect(await run(mixed(), { ...target, number: 1 }, { platform: "slack_dm" })).toEqual([["existing-1", { scheduleHour: 9 }]]);
+    mockChange.mockClear();
+    // From Slack both are listed, the one whose reminders go out first.
+    expect(await run(mixed(), { ...target, number: 1 }, { platform: "slack_dm" })).toEqual([["existing-2", { scheduleHour: 9 }]]);
+    mockChange.mockClear();
+    expect(await run(mixed(), { ...target, number: 2 }, { platform: "slack_dm" })).toEqual([["existing-1", { scheduleHour: 9 }]]);
   });
 
   test.each([{ hour: 25 }, { minute: 75 }, { hour: "9" }])("an impossible time changes nothing: %j", async (over) => {

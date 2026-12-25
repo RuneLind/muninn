@@ -21,7 +21,7 @@ export function chatNoticeScript(): string {
   function drawNotices(live) {
     chatNotices.forEach(function(n) {
       if (n.event.conversationId !== activeConvId || (activeThreadId && n.event.threadId !== activeThreadId)) return;
-      var shown = !!n.el && n.el.isConnected && !n.el.dataset.stale;
+      var shown = !!n.el && n.el.isConnected;
       var at = messageNode(n.event.after);
       if (!at && (shown || !live)) return;
       if (!shown) {

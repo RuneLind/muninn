@@ -13,6 +13,7 @@ import {
   computeNextRun,
   updateScheduledTask,
   findSimilarTask,
+  changeEnabledTask,
 } from "./scheduled-tasks.ts";
 import { remindersReach } from "../utils/chat-notice.ts";
 import { getDb } from "./client.ts";
@@ -231,16 +232,60 @@ describe("updateScheduledTask", () => {
   });
 });
 
-test("findSimilarTask sees only rows with the same reminder reach", async () => {
+test("findSimilarTask: from Telegram only a row that sends there, from elsewhere any, and that one first", async () => {
   const at = { botName: "bot1", title: "Ferns", taskType: "reminder" as const };
-  const find = (platform?: "telegram" | "web" | "slack_dm") => findSimilarTask(makeScheduledTask().userId, "bot1", "ferns", "reminder", platform);
+  const find = async (platform?: "telegram" | "web" | "slack_dm") => (await findSimilarTask(makeScheduledTask().userId, "bot1", "ferns", "reminder", platform))?.id;
   const web = await saveScheduledTask({ ...makeScheduledTask(at), platform: "web" });
-  expect(await find("telegram")).toBeNull();
-  expect(await find()).toBeNull();
-  expect((await find("slack_dm"))!.id).toBe(web);
+  expect(await find("telegram")).toBeUndefined();
+  expect(await find()).toBeUndefined();
+  expect(await find("slack_dm")).toBe(web);
   const telegram = await saveScheduledTask({ ...makeScheduledTask(at), platform: "telegram" });
-  expect((await find("telegram"))!.id).toBe(telegram);
-  expect((await find("web"))!.id).toBe(web);
+  for (const platform of ["telegram", "web", "slack_dm"] as const) expect(await find(platform)).toBe(telegram);
   await getDb()`UPDATE scheduled_tasks SET platform = NULL WHERE id = ${telegram}`;
-  expect((await find("telegram"))!.id).toBe(telegram);
+  expect(await find("telegram")).toBe(telegram);
+  expect(await find("web")).toBe(telegram);
+});
+
+describe("changeEnabledTask", () => {
+  test("waits for a write under way, plans on what it left, and gives both states", async () => {
+    const id = await saveScheduledTask(makeScheduledTask({ scheduleHour: 8 }));
+    const writing = Promise.withResolvers<void>();
+    const locked = Promise.withResolvers<void>();
+    const other = getDb().begin(async (tx) => {
+      await tx`UPDATE scheduled_tasks SET schedule_hour = 6 WHERE id = ${id}`;
+      locked.resolve();
+      await writing.promise;
+    });
+    await locked.promise;
+    const seen: number[] = [];
+    const change = changeEnabledTask(id, (row) => { seen.push(row.scheduleHour); return { scheduleMinute: 40 }; });
+    await Bun.sleep(100);
+    expect(seen).toEqual([]);
+    writing.resolve();
+    await other;
+    expect(await change).toMatchObject({ before: { scheduleHour: 6, scheduleMinute: 0 }, after: { scheduleHour: 6, scheduleMinute: 40 } });
+    expect(seen).toEqual([6]);
+    expect((await getScheduledTasksForUser(makeScheduledTask().userId))[0]).toMatchObject({ scheduleHour: 6, scheduleMinute: 40 });
+  });
+
+  test("holds the row until its own write is in", async () => {
+    const id = await saveScheduledTask(makeScheduledTask({ scheduleHour: 8 }));
+    let late: Promise<unknown> = Promise.resolve();
+    await changeEnabledTask(id, () => { late = updateScheduledTask(id, { prompt: "late" }); Bun.sleepSync(50); return { prompt: "first" }; });
+    await late;
+    expect((await getScheduledTasksForUser(makeScheduledTask().userId))[0]!.prompt).toBe("late");
+  });
+
+  test("writes nothing for an empty plan, a row that is gone or one switched off", async () => {
+    const id = await saveScheduledTask(makeScheduledTask());
+    const kept = (await changeEnabledTask(id, () => ({})))!;
+    expect(kept.after).toEqual(kept.before);
+    await disableTask(id);
+    let asked = 0;
+    const plan = () => { asked++; return { scheduleHour: 3 }; };
+    expect(await changeEnabledTask(id, plan)).toBeNull();
+    await deleteTask(id);
+    expect(await changeEnabledTask(id, plan)).toBeNull();
+    expect(asked).toBe(0);
+  });
 });

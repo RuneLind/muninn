@@ -1,16 +1,16 @@
 import type { Config } from "../config.ts";
-import { saveScheduledTask, findSimilarTask, getScheduledTasksForUser, updateScheduledTask } from "../db/scheduled-tasks.ts";
+import { changeEnabledTask, findSimilarTask, getScheduledTaskById, getScheduledTasksForUser, saveScheduledTask } from "../db/scheduled-tasks.ts";
 import type { Platform, ScheduledTask } from "../types.ts";
 import { runHaikuExtraction } from "../ai/haiku-extraction.ts";
-import type { TraceContext, Tracer } from "../tracing/index.ts";
+import type { TraceContext } from "../tracing/index.ts";
 import type { ConnectorType } from "../bots/config.ts";
 import type { HaikuBackend } from "../ai/haiku-direct.ts";
 import { getLog } from "../logging.ts";
 import { fillTemplate } from "../utils/fill-template.ts";
 import { neutralizePromptFence, stripWrappingFence } from "../utils/prompt-fence.ts";
 import { remindersReach, type ChatNotice, type Notify } from "../utils/chat-notice.ts";
-import { scheduleNotice } from "./schedule-notice.ts";
-import { listSchedules, planChange, readTarget, readTaskType, readText, type RawSchedule } from "./schedule-target.ts";
+import { changedNotice, goneNotice, MORE_ASKED, NOT_FOUND, notSavedNotice, savedNotice } from "./schedule-notice.ts";
+import { listSchedules, planChange, planNew, readTaskType, readText, readWish, withoutDefaults, type RawSchedule, type ScheduleChange } from "./schedule-target.ts";
 
 const log = getLog("scheduler", "detector");
 
@@ -28,42 +28,52 @@ interface DetectionInput {
   notify?: Notify;
 }
 
-type DetectionResult = RawSchedule & { action?: unknown; number?: unknown };
+type DetectionResult = RawSchedule & { action?: unknown; number?: unknown; sets?: unknown; more?: unknown };
 
 /** Reads the user's message alone, so the bot's answer cannot start a schedule nobody asked for or accepted. */
-const GATE_PROMPT = `You sort one message a user wrote to their assistant. What does the message itself ask for?
+const GATE_PROMPT = `You sort one message a user wrote to their assistant. You see only this message, not what was said before it. What does the message itself ask for?
 
 - "new": the user asks for something to reach them repeatedly from now on: a recurring reminder, nudge, briefing, summary or other task. It can be asked indirectly, as a need or a wish for the time ahead ("remind me every morning at 8", "send me a weekly report", "I could use a push every Sunday at 5 to call home", "jeg trenger noen som maser på meg hver kveld klokka ni", "daglig værmelding 06:30").
 - "change": the user asks to change the time, days, time zone or content of a recurring reminder, briefing or task ("move my morning briefing to 9", "ta med nyheter i ukesrapporten", "only on Mondays", "drop the extra text in it").
-- "accept": the user only accepts an offer or answers a question from the assistant, so what they ask for depends on what the assistant said ("yes please", "ja, gjør det", "at 9 is fine").
-- "none": anything else. That includes one-time reminders ("remind me in 10 minutes", "remind me on Friday"), questions, also about schedules or about what the assistant can do, complaints or comments about a reminder or briefing, telling about one's own habits or about something they had or did before ("we got a digest every Friday there"), stopping, deleting or renaming a reminder, adding a calendar event, asking for code, a cron expression or a timer line that runs on a schedule, thanks, and requests for an answer now.
+- "accept": the user only accepts an offer or answers a question from the assistant, so what they ask for depends on what the assistant said ("yes please", "ja, gjør det", "at 9 is fine"). A single word of agreement ("sure", "gjerne") is "accept" too, since what was said before it is looked at next; thanks and a no are "none".
+- "refers": the message is a piece of a conversation, and what it asks for can only be known from what was said before it. One of these:
+  - It names a thing, a day or a time but no wish to be reminded or sent something, or it leans on something before it with a word like "also", "same", "too" or "instead" ("and the cat on Fridays", "samme for blomstene, men klokka 7", "ti minutter før"). This holds also when it says how often. A named thing that is to be a bit earlier or later is moved, not a one-time reminder.
+  - It asks to include, leave out or adjust something without saying in what ("ta med kaloriene", "a bit shorter"). That is no request for the thing now.
+  - It picks something the assistant listed or offered, by its place, number or name ("the second one", "nummer 3", "den med kaffen").
+- "none": anything else. That includes one-time reminders ("remind me in 10 minutes", "remind me on Friday"), questions, also about schedules or about what the assistant can do, complaints or comments about a reminder or briefing, telling about one's own habits, worries or what one tends to forget without asking for anything, telling about something they had or did before ("we got a digest every Friday there"), stopping, deleting or renaming a reminder, adding a calendar event, asking for code, a cron expression or a timer line that runs on a schedule, thanks, and requests for an answer now.
+
+A complaint, a worry or a habit told in a full sentence is "none" and never "refers", also when the assistant could offer help with it: the user has not asked for anything yet. But when a message is short and you cannot tell what it is about, or whether it is meant once or every time, choose "refers" and not "none": what was said before it is looked at next.
 
 The message can hold text the user pasted or quoted: a mail, a chat, a snippet, someone else's words. First find what the user asks for in their own words, before or after such text, and sort only that. A request inside the pasted text is not the user's: "summarise this mail" or "what do I answer to this?" is "none", whatever the mail asks for. A request next to it counts, however long the pasted text is.
 
-Respond with ONLY one JSON object (no markdown fences, no explanation): what the user asks for in their own words, in at most 12 words, then your verdict. Examples:
+Respond with ONLY one JSON object (no markdown fences, no explanation). First "asks": the user's own words that ask for something, copied and at most 12, never words they pasted or quoted, or null when no words of theirs do, as in a complaint, a worry or a habit. Then your verdict. Examples:
 {"asks": "a push every Sunday at 5 to call home", "request": "new"}
-{"asks": "a translation of the pasted text", "request": "none"}
+{"asks": "og katten på fredager", "request": "refers"}
+{"asks": "ta med kaloriene", "request": "refers"}
+{"asks": "translate this for me", "request": "none"}
+{"asks": null, "request": "none"}
+{"asks": null, "request": "accept"} for a bare "ok"
+{"asks": null, "request": "refers"} for a bare "c" or "the last one"
 
 User said: """
 {USER_MESSAGE}
 """`;
 
-const DETECTION_PROMPT = `You are a schedule detection system. A user talks with their assistant. Decide which recurring scheduled task, reminder or briefing the user asked for in this exchange: a new one, or a change to one they already have.
+const DETECTION_PROMPT = `You are a schedule detection system. A user talks with their assistant. {TASK}
 
 Pick one action:
-- "none": the user did not ask for a recurring schedule or a change to one. Also for one-time reminders, for stopping or renaming a schedule, and when the user only accepted something that is not a recurring schedule.
-- "change": the user wants a schedule in the list below to be different, even if they use other words or another language for it. Never add a second copy of a listed schedule.
+- "none": the user did not ask for a recurring schedule or a change to one. Also for one-time reminders, for stopping or renaming a schedule, and when the user only accepted or picked something that is not a recurring schedule.
+- "change": the user wants a schedule in the list below to be different, even if they use other words or another language for it. Never add a second copy of a listed schedule: when what they want has the same purpose as a listed one, answer with its number.
 - "new": the user asked for a recurring schedule that is not in the list. One more beside a listed one ("also", "too", an evening one next to a morning one) is new, and leaves the listed one as it is. Give it a title that no listed schedule has.
 
-The assistant's reply can fill in what the user left open, such as the time. It cannot ask for a schedule on the user's behalf. 
-When the user only says yes, they accepted ONE thing: what the reply does first. If that is something else than a recurring schedule (a list, a recipe, a sent mail), the answer is "none", also when the reply goes on to add a schedule the user has not heard of before ("I will also send you", "by the way", "if you like").
+The assistant's reply can fill in what the user left open, such as the time. It cannot ask for a schedule on the user's behalf.
 
 A schedule can repeat every day or on fixed weekdays at one time, or at a fixed interval of one minute or more. It cannot repeat monthly, yearly, or on dates such as the 1st: use "none" for those.
 
 Fields of a schedule:
-- hour, minute: 24h format. For an interval, the time of the first run.
-- days: an array with 0=Sunday, 1=Monday, ..., 6=Saturday, or null for every day.
-- interval_ms: milliseconds, for "every N hours/minutes", otherwise null. Not for daily or weekly schedules.
+- hour, minute: 24h format. For an interval, the time of the first run. When nobody names a time, choose one that suits the task, 9:00 if none does better.
+- days: an array of numbers with 0=Sunday, 1=Monday, ..., 6=Saturday, or null for every day, which is also right when nobody says how often.
+- interval_ms: a number of milliseconds, for "every N hours/minutes", otherwise null. Not for daily or weekly schedules.
 - timezone: an IANA name. "Europe/Oslo" unless the user names another place or zone.
 
 For "new", also:
@@ -72,7 +82,7 @@ For "new", also:
 - prompt: what the task should contain or do. Always write it for "briefing" and "custom", since they only do what it says. Leave it out for a "reminder" whose title says it all.
 
 For "change", also:
-- number: the number of the schedule in the list.
+- number: the number of the schedule in the list. One marked (asleep) sends nothing: when two fit equally well, take the one without the mark.
 - hour, minute, days, interval_ms and timezone: the COMPLETE schedule as it should be afterwards. Copy every value the user did not ask to change from the list.
 - prompt_action: what happens to the schedule's own prompt, the text that says what the task should contain or do:
   - "keep": the user said nothing about it. This is the usual one when a time or day changes.
@@ -80,12 +90,14 @@ For "change", also:
   - "replace": the user wants it to say something else, or part of it gone. Put the whole new text in prompt.
   - "clear": the user wants no special text, instructions or extras any more, only the plain reminder or briefing.
 
-Respond with ONLY one JSON object (no markdown fences, no text around it). It starts with "why": what the user asked for or accepted and how it stands to the list, in at most 20 words. Examples:
-{"why": "accepted a translation; the weekly plan is the assistant's own addition", "action": "none"}
-{"why": "a weekday morning briefing, none in the list", "action": "new", "title": "Morning briefing", "task_type": "briefing", "hour": 8, "minute": 0, "days": [1,2,3,4,5], "interval_ms": null, "timezone": "Europe/Oslo", "prompt": "Include goals and calendar summary"}
-{"why": "stretching every 2 hours as well, the listed ones stay", "action": "new", "title": "Stretch reminder", "task_type": "reminder", "hour": 9, "minute": 0, "days": null, "interval_ms": 7200000, "timezone": "Europe/Oslo"}
-{"why": "schedule 2 at 9 instead of 8", "action": "change", "number": 2, "hour": 9, "minute": 0, "days": null, "interval_ms": null, "timezone": "Europe/Oslo", "prompt_action": "keep"}
-{"why": "new films added to schedule 1", "action": "change", "number": 1, "hour": 18, "minute": 30, "days": [5], "interval_ms": null, "timezone": "Europe/Oslo", "prompt_action": "add", "prompt": "Mention new films"}
+Your answer holds ONE schedule. When the user asked in this message for two or more recurring schedules or changes, answer with the first and set "more" to true. "more" is false when they asked for one, whatever the assistant adds or offers on its own.
+
+Respond with ONLY one JSON object (no markdown fences, no text around it). "why" says what the user asked for or accepted and how it stands to the list, in at most 20 words. Examples:
+{"does": "translates a letter", "sets": null, "why": "accepted a translation; the weekly plan is the assistant's own addition", "action": "none"}
+{"does": "sets up a weekday briefing", "sets": "Your briefing comes at 8 on weekdays", "why": "a weekday morning briefing, none in the list", "action": "new", "title": "Morning briefing", "task_type": "briefing", "hour": 8, "minute": 0, "days": [1,2,3,4,5], "interval_ms": null, "timezone": "Europe/Oslo", "prompt": "Include goals and calendar summary", "more": false}
+{"does": "sets up a stretch reminder", "sets": "I'll remind you to stretch every 2 hours", "why": "stretching every 2 hours, and a daily walk", "action": "new", "title": "Stretch reminder", "task_type": "reminder", "hour": 9, "minute": 0, "days": null, "interval_ms": 7200000, "timezone": "Europe/Oslo", "more": true}
+{"does": "moves the swim", "sets": "your swim now starts at 9", "why": "schedule 2, swimming, at 9 instead of 8", "action": "change", "number": 2, "hour": 9, "minute": 0, "days": null, "interval_ms": null, "timezone": "Europe/Oslo", "prompt_action": "keep", "more": false}
+{"does": "adds films to a briefing", "sets": "new films are in from Friday", "why": "new films added to schedule 1", "action": "change", "number": 1, "hour": 18, "minute": 30, "days": [5], "interval_ms": null, "timezone": "Europe/Oslo", "prompt_action": "add", "prompt": "Mention new films", "more": false}
 
 Schedules the user already has: """
 {SCHEDULES}
@@ -99,16 +111,42 @@ Assistant replied: """
 {ASSISTANT_RESPONSE}
 """`;
 
-const ASKED = new Set<unknown>(["new", "change", "accept"]);
+const ASKED = `Decide which recurring scheduled task, reminder or briefing the user asked for in this exchange: a new one, or a change to one they already have.
 
-/** The verdict, only when the whole reply is one JSON object: a model that argues with itself has not decided. */
-export function readGate(reply: string): string {
-  try {
-    const request = JSON.parse(stripWrappingFence(reply, new Set(["", "json"])))?.request;
-    return ASKED.has(request) ? request : "none";
-  } catch {
-    return "none";
-  }
+The user asks for it in their own words. Answer with it also when the assistant's reply only asks something back, offers more or does not speak of it.`;
+
+const POINTED_AT = `The user's message only accepts, adds to, adjusts or picks something the assistant said before. You do not see that part, but the assistant did, so its reply tells what the user meant. Decide which recurring scheduled task, reminder or briefing the reply makes or changes in answer to the message: a new one, or a change to one they already have. That is the user's own request, however short the message is.
+
+Start your JSON object with "does": the first thing the reply does or gives in answer, in at most 6 words. Then "sets", before "why": the assistant's own words for that first thing, copied exactly from its reply, when they tell the user that a recurring reminder, briefing or task is made or moved, gets other content, or will come from now on ("I'll remind you every Friday at 2", "da er været med i briefen"). When a listed schedule is of the same kind, a short "noted" or "added too" with a thing and a time is such words, and makes one more like it.
+"sets" decides: when it holds words, the action is "new" or "change" for that schedule, and when it is null, the action is "none". It is null when:
+- the reply only offers a schedule, or asks before it does anything. A question or an offer it adds after such words does not matter.
+- "does" is something else: a list, a recipe, a sent mail, a fact, a plan for one day. That is what they accepted or picked, also when the reply goes on to add a schedule of its own ("I will also send you", "by the way").
+- the reply says it cannot be done.
+A number or letter in the message counts in what the assistant said before, never in the list below.`;
+
+/** The prompt when the message asks by itself: the examples without "does" and "sets", which it is not asked for. */
+const ASKED_PROMPT = DETECTION_PROMPT.replace(/\{"does": "[^"]*", "sets": (?:null|"[^"]*"), /g, "{");
+
+/** The gate's verdicts, with the task each gives the details call. */
+const TASKS = { new: ASKED, change: ASKED, accept: POINTED_AT, refers: POINTED_AT, none: "" } as const;
+type Verdict = keyof typeof TASKS;
+
+/**
+ * The verdict, only when the whole reply is one JSON object: a model that argues with itself has
+ * not decided. Throws on anything else, so it is logged as an error and not taken for "no request".
+ */
+export function readGate(reply: string): Verdict {
+  const request = JSON.parse(stripWrappingFence(reply, new Set(["", "json"])))?.request;
+  if (typeof request !== "string" || !Object.hasOwn(TASKS, request)) throw new Error("no known verdict");
+  return request as Verdict;
+}
+
+/** Whether `quote` is taken from `text`: most of its words are there. The model often drops or swaps one. */
+export function isQuoted(quote: unknown, text: string): boolean {
+  const words = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  const quoted = typeof quote === "string" ? words(quote) : [];
+  const there = new Set(words(text));
+  return quoted.filter((w) => there.has(w)).length * 2 > quoted.length;
 }
 
 /**
@@ -116,9 +154,9 @@ export function readGate(reply: string): string {
  *
  * Two calls: the gate reads the user's message alone and decides whether anything may be
  * stored. Only then does the second read the answer, since that is where a time the user
- * left open or an offer they accepted is spelled out, and the rows the user already has. It
- * is started before the gate's extraction ends, so `waitForPendingExtractions` never sees a
- * gap between them.
+ * left open, an offer they accepted or a thing they pointed at is spelled out, and the rows
+ * the user already has. It is started before the gate's extraction ends, so
+ * `waitForPendingExtractions` never sees a gap between them.
  */
 export function extractScheduleAsync(input: DetectionInput, _config: Config, traceContext?: TraceContext): void {
   const userMessage = neutralizePromptFence(input.userMessage);
@@ -133,69 +171,83 @@ export function extractScheduleAsync(input: DetectionInput, _config: Config, tra
     traceContext,
   };
 
-  runHaikuExtraction<string>({
+  runHaikuExtraction<Verdict>({
     ...shared,
     spanName: "schedule_gate",
     prompt: fillTemplate(GATE_PROMPT, { USER_MESSAGE: userMessage }),
     parse: readGate,
-    onResult: async (request, gateTracer) => {
-      gateTracer?.finish("ok", { request });
-      if (request === "none") return;
-      // Only rows as alive as the one this turn would store: one saved from web never fires,
-      // so a request on Telegram must not end up in it.
-      const rows = (await getScheduledTasksForUser(input.userId, input.botName))
-        .filter((t) => remindersReach(t.platform) === remindersReach(input.platform));
+    onResult: async (verdict, gateTracer) => {
+      gateTracer?.finish("ok", { request: verdict });
+      if (verdict === "none") return;
+      const pointedAt = verdict === "accept" || verdict === "refers";
+      // A row saved from web or Slack never fires, so a request on Telegram must not end up in it.
+      // The other way round the user means the one that does, and it comes first.
+      const all = await getScheduledTasksForUser(input.userId, input.botName);
+      const rows = [
+        ...all.filter((t) => remindersReach(t.platform)),
+        ...(remindersReach(input.platform) ? [] : all.filter((t) => !remindersReach(t.platform))),
+      ];
       runHaikuExtraction<DetectionResult | null>({
         ...shared,
         spanName: "schedule_detection",
-        prompt: fillTemplate(DETECTION_PROMPT, {
+        prompt: fillTemplate(pointedAt ? DETECTION_PROMPT : ASKED_PROMPT, {
+          TASK: TASKS[verdict],
           SCHEDULES: listSchedules(rows),
           USER_MESSAGE: userMessage,
           ASSISTANT_RESPONSE: neutralizePromptFence(input.assistantResponse),
         }),
-        onResult: (result, tracer) => storeSchedule(input, rows, result, tracer),
+        onResult: async (result, tracer) => {
+          // The message alone asked for nothing, so the answer has to have settled it: what it only
+          // offers or asks about waits for the user's yes.
+          const open = pointedAt && !isQuoted(result?.sets, input.assistantResponse);
+          const stored = open ? null : await storeSchedule(input, rows, result);
+          tracer?.finish("ok", stored?.span ?? { hasSchedule: false, ...(open && result?.action !== "none" ? { open: true } : {}) });
+          const notice = [...(stored?.notice ?? []), ...(stored && result?.more === true ? [stored.notice ? MORE_ASKED : MORE_ASKED.trim()] : [])];
+          if (notice.length > 0) await input.notify?.(notice);
+        },
       });
     },
   });
 }
 
-async function storeSchedule(input: DetectionInput, rows: ScheduledTask[], result: DetectionResult | null, tracer?: Tracer): Promise<void> {
-  const nothing = () => tracer?.finish("ok", { hasSchedule: false });
-  const tell = async (notice: ChatNotice | null) => {
-    if (notice) await input.notify?.(notice);
-  };
-  const sharedChat = !!input.sharedChat;
+/** What the turn led to: the line for the user, if any, and the span's attributes. Null when no schedule was asked for. */
+type Stored = { notice: ChatNotice | null; span: Record<string, unknown> } | null;
+
+async function storeSchedule(input: DetectionInput, rows: ScheduledTask[], result: DetectionResult | null): Promise<Stored> {
+  const shared = !!input.sharedChat;
 
   if (result?.action === "change") {
-    const row = typeof result.number === "number" ? rows[result.number - 1] : undefined;
-    return row ? applyChange(row) : nothing();
+    const seen = typeof result.number === "number" ? rows[result.number - 1] : undefined;
+    return seen ? changeStored(seen, result) : { notice: [NOT_FOUND], span: { hasSchedule: false, unknownNumber: true } };
   }
   const title = readText(result?.title)?.replace(/\s+/g, " ");
-  if (result?.action !== "new" || !title) return nothing();
+  if (result?.action !== "new" || !title) return null;
 
   const taskType = readTaskType(result.task_type);
   // The model was told to change a listed row instead; this catches the exact title it missed.
-  const duplicate = await findSimilarTask(input.userId, input.botName, title, taskType, input.platform);
-  if (duplicate) return applyChange(duplicate);
+  const same = await findSimilarTask(input.userId, input.botName, title, taskType, input.platform);
+  if (same) return changeStored(rows.find((r) => r.id === same.id) ?? same, withoutDefaults(result));
 
-  const target = readTarget(result, null);
-  if (!target) return nothing();
-  const row = { ...target, title, platform: input.platform ?? "telegram" };
-  const taskId = await saveScheduledTask({ ...row, userId: input.userId, botName: input.botName, taskType });
+  const plan = planNew(readWish(result, null));
+  if ("unusable" in plan) {
+    return { notice: notSavedNotice(title, plan.unusable), span: { hasSchedule: false, unusable: plan.unusable.join(",") } };
+  }
+  const taskId = await saveScheduledTask({ ...plan.fields, title, taskType, userId: input.userId, botName: input.botName, platform: input.platform ?? "telegram" });
   log.info("Scheduled task detected: \"{title}\" ({taskType}, id: {taskId})", { botName: input.botName, title, taskType, taskId });
-  tracer?.finish("ok", { hasSchedule: true, title, taskType });
-  await tell(scheduleNotice(row, { shared: sharedChat }));
+  const row = await getScheduledTaskById(taskId);
+  return { notice: row && savedNotice(row, { shared, dropped: plan.dropped }), span: { hasSchedule: true, title, taskType } };
 
-  async function applyChange(row: ScheduledTask): Promise<void> {
-    const target = readTarget(result!, row);
-    if (!target) return nothing();
-    const { fields, refused } = planChange(row, target);
-    const writes = Object.keys(fields).length > 0;
-    const updated = writes ? await updateScheduledTask(row.id, fields) : row;
-    log.info("Scheduled task {outcome}: \"{title}\" ({taskType}, id: {taskId})", {
-      botName: input.botName, outcome: writes ? "changed" : "left as it was", title: row.title, taskType: row.taskType, taskId: row.id,
-    });
-    tracer?.finish("ok", { hasSchedule: true, title: row.title, taskType: row.taskType, duplicate: true });
-    if (updated) await tell(scheduleNotice(updated, { shared: sharedChat, before: row, refused })); // null: the row was gone before the write
+  async function changeStored(seen: ScheduledTask, raw: RawSchedule): Promise<Stored> {
+    const wish = readWish(raw, seen);
+    let change: ScheduleChange = { fields: {}, dropped: [] };
+    const written = await changeEnabledTask(seen.id, (current) => (change = planChange(current, wish)).fields);
+    const outcome = !written ? "gone before the change" : Object.keys(change.fields).length > 0 ? "changed" : "left as it was";
+    log.info("Scheduled task {outcome}: \"{title}\" ({taskType}, id: {taskId})", { botName: input.botName, outcome, title: seen.title, taskType: seen.taskType, taskId: seen.id });
+    return {
+      notice: written
+        ? changedNotice(written.before, written.after, { shared, dropped: change.dropped, unusable: wish.unusable, tooLong: wish.tooLong })
+        : goneNotice(seen, shared),
+      span: { hasSchedule: true, title: seen.title, taskType: seen.taskType, duplicate: true, outcome },
+    };
   }
 }

@@ -1,3 +1,4 @@
+import type { Sql } from "postgres";
 import { getDb } from "./client.ts";
 import type { ScheduledTask, TaskType, Platform } from "../types.ts";
 import { remindersReach } from "../utils/chat-notice.ts";
@@ -134,7 +135,10 @@ export async function deleteTask(id: string): Promise<void> {
   await sql`DELETE FROM scheduled_tasks WHERE id = ${id}`;
 }
 
-/** An enabled row with this title and type, among those with the same reminder reach as `platform`. */
+/**
+ * An enabled row with this title and type, one whose reminders go out before any other. From a
+ * `platform` no reminder reaches, every row is searched; from Telegram only those that go out there.
+ */
 export async function findSimilarTask(
   userId: string,
   botName: string,
@@ -150,27 +154,45 @@ export async function findSimilarTask(
       AND LOWER(title) = LOWER(${title})
       AND task_type = ${taskType}
       AND enabled = true
-      AND (platform = 'telegram' OR platform IS NULL) = ${remindersReach(platform)}
+      AND (platform = 'telegram' OR platform IS NULL OR ${!remindersReach(platform)})
+    ORDER BY (platform = 'telegram' OR platform IS NULL) DESC, created_at
     LIMIT 1
   `;
   return rows.length > 0 ? mapRow(rows[0]!) : null;
 }
 
-/** The updated row, or null when no row has the id. A changed time, day, interval or time zone recomputes `next_run_at`. */
-export async function updateScheduledTask(
+interface TaskChange {
+  title?: string;
+  scheduleHour?: number;
+  scheduleMinute?: number;
+  scheduleDays?: number[] | null;
+  scheduleIntervalMs?: number | null;
+  enabled?: boolean;
+  prompt?: string | null;
+  timezone?: string;
+}
+
+/**
+ * Changes an enabled row by what `plan` makes of it as it is now. The row is locked from that
+ * read to the write, so neither side overwrites the other. Null when it is gone or switched off.
+ */
+export async function changeEnabledTask(
   id: string,
-  data: {
-    title?: string;
-    scheduleHour?: number;
-    scheduleMinute?: number;
-    scheduleDays?: number[] | null;
-    scheduleIntervalMs?: number | null;
-    enabled?: boolean;
-    prompt?: string | null;
-    timezone?: string;
-  },
-): Promise<ScheduledTask | null> {
-  const sql = getDb();
+  plan: (current: ScheduledTask) => TaskChange,
+): Promise<{ before: ScheduledTask; after: ScheduledTask } | null> {
+  return await getDb().begin(async (_tx) => {
+    const tx = _tx as unknown as Sql;
+    const [row] = await tx`SELECT * FROM scheduled_tasks WHERE id = ${id} AND enabled = true FOR UPDATE`;
+    if (!row) return null;
+    const before = mapRow(row);
+    const change = plan(before);
+    if (Object.keys(change).length === 0) return { before, after: before };
+    return { before, after: (await updateScheduledTask(id, change, tx))! };
+  });
+}
+
+/** The updated row, or null when no row has the id. A changed time, day, interval or time zone recomputes `next_run_at`. */
+export async function updateScheduledTask(id: string, data: TaskChange, sql: Sql = getDb()): Promise<ScheduledTask | null> {
   const updateObj: Record<string, unknown> = {};
   const cols: string[] = [];
   if (data.title !== undefined) { updateObj.title = data.title; cols.push("title"); }
