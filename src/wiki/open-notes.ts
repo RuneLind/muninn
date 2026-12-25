@@ -5,9 +5,14 @@
  */
 import { join } from "node:path";
 import { sentenceEnd } from "../format/lead-sentence.ts";
+import { firstCodeBlock, parseBlocks, parseChecklist, type Block, type ComponentBlock } from "../format/markdown-ast.ts";
+import { withoutSentinelDelimiters } from "../format/markdown-core.ts";
+import { readerCellText } from "../web/web-format.ts";
 import { displayTitleOf } from "./core/wiki-filter.ts";
-import { plainSnippet } from "./find-everywhere.ts";
+import { wikiLinksAsText } from "./decision-text.ts";
+import { flattenBlockLine } from "./find-everywhere.ts";
 import { splitFrontmatter } from "./page-text.ts";
+import { CALLOUT_MARK_SOURCE } from "./render.ts";
 import type { WikiIndex } from "./store.ts";
 
 /** One page, and what each of its notes is about. */
@@ -24,47 +29,73 @@ export interface OpenNotes {
 
 export const OPEN_NOTE_TOPIC_MAX = 80;
 
-const FENCE = /^\s*(?:>\s?)*(`{3,}|~{3,})/;
-const CALLOUT = /^\s*>\s*\[![\w-]+\][+-]?[ \t]*(.*)$/;
-const QUOTED = /^\s*>[ \t]?/;
+/** As the reader reads it: a link in the mark's place is no callout. */
+const CALLOUT = new RegExp(String.raw`^${CALLOUT_MARK_SOURCE}(?!\([^)]+\))[+-]?[ \t]*(.*)$`);
 
-/** The callouts of a page, outside its code blocks. */
-function* calloutsOf(raw: string): Generator<{ heading: string; body: string }> {
-  const lines = splitFrontmatter(raw.replace(/\r\n?/g, "\n")).body.split("\n");
-  let fence = "";
-  for (let i = 0; i < lines.length; i++) {
-    const mark = FENCE.exec(lines[i]!)?.[1];
-    if (mark && (!fence || (mark.startsWith(fence) && /^[\s>`~]*$/.test(lines[i]!)))) fence = fence ? "" : mark;
-    const opens = fence ? null : CALLOUT.exec(lines[i]!);
-    if (!opens) continue;
-    const body: string[] = [];
-    while (i + 1 < lines.length && QUOTED.test(lines[i + 1]!)) body.push(lines[++i]!.replace(QUOTED, ""));
-    yield { heading: opens[1]!, body: body.join("\n") };
+/** The blocks inside a component that the reader draws. */
+function drawnBlocks({ name, children }: ComponentBlock): readonly Block[] {
+  if (name === "Diagram" || name === "Embed") return [];
+  // Drawn from its steps or its code alone, when it has them.
+  if (name === "Checklist" && parseChecklist(children).length) return [];
+  if (name === "Diff" && firstCodeBlock(children)) return [];
+  return children;
+}
+
+/** The `> [!type]` callouts the reader draws, in the page's order. */
+function* calloutsIn(blocks: readonly Block[]): Generator<{ heading: string; body: string[] }> {
+  for (const block of blocks) {
+    if (block.type === "component") yield* calloutsIn(drawnBlocks(block));
+    const opens = block.type === "blockquote" ? CALLOUT.exec(block.lines[0]!) : null;
+    if (opens) yield { heading: opens[2]!, body: (block as { lines: string[] }).lines.slice(1) };
   }
 }
 
+/** Inline markdown as the words the reader shows, with no `**` left over from
+ *  bold text that runs over two lines. */
+const shownText = (md: string) => readerCellText(wikiLinksAsText(md)).replace(/\*\*|~~/g, "").normalize("NFC");
+
+const FENCE_LINE = /^\s*(?:`{3,}|~{3,})[\w-]*\s*$/;
+const bodyText = (lines: string[]) =>
+  lines.map((l) => (FENCE_LINE.test(l) ? "" : shownText(flattenBlockLine(l)))).filter(Boolean).join(" ");
+
+/** The words as whole words, in any case, over any white space. */
 const wordsLookedFor = (text: string) =>
-  new RegExp(text.normalize("NFC").trim().split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+"), "giu");
+  new RegExp(
+    `(?<![\\p{L}\\p{N}])${text.normalize("NFC").trim().split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+")}(?![\\p{L}\\p{N}])`,
+    "giu",
+  );
 
 /** A text without the words looked for, and without what then hangs at its ends. */
 function without(words: RegExp, text: string): string {
   const cut = text.replace(words, " ");
   if (cut === text) return text;
-  return cut
+  const left = cut
     .replace(/[(«"]\s*[)»"]/g, " ")
     .replace(/\s+/g, " ")
-    .replace(/^[\s—–:;,.\-)]+/, "")
-    .replace(/[\s—–:;,.\-(]+$/, "")
-    .replace(/\s+(?:er|is|are)$/i, "");
+    .replace(/^[\s—–:;,.\-)]+/, "");
+  // By hand: a pattern tied to the end starts over at every sign of a long run.
+  let end = left.length;
+  while (end > 0 && " —–:;,.-(".includes(left[end - 1]!)) end--;
+  return left.slice(0, end).replace(/ (?:er|is|are)$/i, "");
 }
-const saysSomething = (text: string) => /[\p{L}\p{N}]/u.test(text);
+const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
+const saysSomething = (text: string) => LETTER_OR_DIGIT.test(text);
+
+/** `text` without the sentences in front that hold signs only («. . . Bread»),
+ *  so a long run of them is read once. */
+function fromFirstWord(text: string): string {
+  const first = text.search(LETTER_OR_DIGIT);
+  if (first === -1) return "";
+  const signs = text.slice(0, first);
+  return text.slice(Math.max(...[". ", "! ", "? "].map((end) => signs.lastIndexOf(end))) + 1).trim();
+}
 
 function topicOf(heading: string, body: string, words: RegExp, text: string): string {
   let topic = without(words, heading);
-  for (let rest = body.trim(); !saysSomething(topic) && rest; ) {
+  for (let rest = fromFirstWord(body); !saysSomething(topic) && rest; ) {
     const end = sentenceEnd(rest);
     topic = without(words, end === -1 ? rest : rest.slice(0, end)).replace(/\.$/, "");
-    rest = end === -1 ? "" : rest.slice(end).trim();
+    rest = end === -1 ? "" : fromFirstWord(rest.slice(end));
   }
   if (!saysSomething(topic)) topic = text;
   // A heading shown as it was written may open with a code name («feeId»).
@@ -77,10 +108,10 @@ function topicOf(heading: string, body: string, words: RegExp, text: string): st
 export function openNoteTopics(raw: string, text: string): string[] {
   const words = wordsLookedFor(text);
   const topics: string[] = [];
-  for (const { heading, body } of calloutsOf(raw)) {
-    // Something in front, so a heading that opens with «14. » keeps its number.
-    const head = plainSnippet(`x ${heading}`, Infinity).slice(2).normalize("NFC");
-    const lines = plainSnippet(body, Infinity).normalize("NFC");
+  if (!raw.includes("[!")) return topics;
+  for (const { heading, body } of calloutsIn(parseBlocks(splitFrontmatter(withoutSentinelDelimiters(raw)).body))) {
+    const head = shownText(heading);
+    const lines = bodyText(body);
     if (`${head} ${lines}`.search(words) === -1) continue;
     topics.push(topicOf(head, lines, words, text));
   }

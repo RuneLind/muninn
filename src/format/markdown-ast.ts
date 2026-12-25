@@ -1560,8 +1560,7 @@ function extractFences(text: string, store: FenceStore): string {
   const out: string[] = [];
   let i = 0;
 
-  // Memo of scan futility, the same idiom `parseBlocksInner` uses for component
-  // opens and for the same reason: this parser re-runs on every streaming chat
+  // Memo of scan futility, needed because this parser re-runs on every streaming chat
   // delta, so an opener that re-scans the tail is a hot-path cost. Once a scan
   // for a closer of run length >= r finds nothing, no LATER opener whose run is
   // >= r can find one either — the search range only shrinks, and a closer long
@@ -1667,14 +1666,12 @@ function parseBlocksInner(
   let textSrc: (number | undefined)[] = [];
   let i = 0;
 
-  // Per-parse memo of scan futility: once a multi-line scan for `<Name>` runs to
-  // EOF without seeing a single `</Name>` line, no close can exist at or after
-  // that point, so every later open of the same name skips the (identical,
-  // futile) EOF scan. Without this, a page of thousands of bare open tags is
-  // O(n²) — each open re-scans the whole tail — which this parser can't afford
-  // since it re-runs on every streaming chat/wiki-Ask delta. Keyed to THIS
-  // `lines` array; recursion into component bodies gets its own memo.
-  const noCloseFrom = new Map<string, number>();
+  // Which line closes which open, per component name, found in one pass the
+  // first time the name opens a block here: a scan of the tail from every open
+  // was O(n²) on a page of opens with no close, or with one, and this parser
+  // re-runs on every streaming chat/wiki-Ask delta. Keyed to THIS `lines` array;
+  // recursion into component bodies gets its own.
+  const closes = new Map<string, Map<number, number>>();
 
   function flushText() {
     if (textBuffer.length > 0) {
@@ -1690,7 +1687,7 @@ function parseBlocksInner(
     const line = lines[i]!;
 
     if (depth < MAX_COMPONENT_DEPTH) {
-      const comp = tryParseComponent(lines, i, store, depth, noCloseFrom, nm, base);
+      const comp = tryParseComponent(lines, i, store, depth, closes, nm, base);
       if (comp) {
         flushText();
         blocks.push(comp.block);
@@ -1764,14 +1761,16 @@ function parseBlocksInner(
       continue;
     }
 
-    if (isTableRow(line)) {
+    // The separator is asked for first: collecting the rows from every row of a
+    // long run that has none was O(n²).
+    if (isTableRow(line) && isSeparatorRow(lines[i + 1] ?? "")) {
       const tableLines: string[] = [];
       let j = i;
       while (j < lines.length && isTableRow(lines[j]!)) {
         tableLines.push(lines[j]!);
         j++;
       }
-      if (tableLines.length >= 3 && isSeparatorRow(tableLines[1]!)) {
+      if (tableLines.length >= 3) {
         flushText();
         const headers = parsePipeCells(tableLines[0]!).map((c) => c.trim());
         const rows = tableLines
@@ -1811,7 +1810,7 @@ function tryParseComponent(
   i: number,
   store: FenceStore,
   depth: number,
-  noCloseFrom: Map<string, number>,
+  closes: Map<string, Map<number, number>>,
   nm: NextMovesNesting,
   base: number,
 ): { block: Block; next: number } | null {
@@ -1851,42 +1850,16 @@ function tryParseComponent(
     return { block: { type: "component", name: cname, attrs, children, line }, next: i + 1 };
   }
 
-  // Multi-line form: the open tag must own its line, then scan for the matching
+  // Multi-line form: the open tag must own its line, then find the matching
   // close, honoring same-name nesting so an inner `<Callout>` doesn't close the
   // outer one early.
   if (rest.trim() !== "") return null;
 
-  // Known-futile: a prior scan already proved no `</name>` line exists at or
-  // after `known`, so this open (at index >= known - 1) can never close. Skip
-  // the identical EOF scan — same null result, but O(1) instead of O(tail).
-  const known = noCloseFrom.get(name);
-  if (known !== undefined && i + 1 >= known) return null;
-
-  let nesting = 1;
-  let j = i + 1;
-  let sawClose = false;
-  const body: string[] = [];
-  while (j < lines.length) {
-    const trimmed = lines[j]!.trim();
-    if (trimmed === closeTag) {
-      sawClose = true;
-      nesting--;
-      if (nesting === 0) break;
-      body.push(lines[j]!);
-    } else {
-      if (isUnclosedComponentOpenOf(trimmed, name)) nesting++;
-      body.push(lines[j]!);
-    }
-    j++;
-  }
-  if (nesting !== 0) {
-    // Reached EOF unclosed. If we never saw a single `</name>` line, then no
-    // close exists anywhere in [i+1, EOF) — record it so later same-name opens
-    // (all at a >= index) skip this scan. Only safe when sawClose is false: a
-    // seen-but-unbalanced close means a later open could still match it.
-    if (!sawClose) noCloseFrom.set(name, i + 1);
-    return null; // unclosed → fall through as text
-  }
+  let ofName = closes.get(name);
+  if (!ofName) closes.set(name, (ofName = closingLines(lines, name)));
+  const j = ofName.get(i);
+  if (j === undefined) return null; // unclosed → fall through as text
+  const body = lines.slice(i + 1, j);
 
   if (observingComponentTags()) reportComponentTag(observedBlockTag(cname, m[2]!, nm));
   const inner = childNesting(cname, depth, nm);
@@ -1985,6 +1958,22 @@ export function parseAttrs(attrStr: string, name: ComponentName): Record<string,
     const key = m[1]!;
     if (allowed.includes(key)) out[key] = m[2]!;
   }
+  return out;
+}
+
+/** For each line of `lines` that opens a multi-line `name` block, the line that
+ *  closes it; an open that nothing closes is not in the map. */
+function closingLines(lines: string[], name: string): Map<number, number> {
+  const closeTag = `</${name}>`;
+  const open: number[] = [];
+  const out = new Map<number, number>();
+  lines.forEach((line, k) => {
+    const trimmed = line.trim();
+    if (trimmed === closeTag) {
+      const at = open.pop();
+      if (at !== undefined) out.set(at, k);
+    } else if (isUnclosedComponentOpenOf(trimmed, name)) open.push(k);
+  });
   return out;
 }
 

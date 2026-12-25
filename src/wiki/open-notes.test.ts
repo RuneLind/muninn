@@ -2,8 +2,10 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { COMPONENT_NAMES } from "../format/markdown-ast.ts";
 import { testTempDir } from "../test/temp-dir.ts";
 import { __forgetOpenNotesForTest, OPEN_NOTE_TOPIC_MAX, openNotesOf, openNoteTopics } from "./open-notes.ts";
+import { renderWikiHtml } from "./render.ts";
 import type { WikiPageMeta } from "./store.ts";
 
 const topics = (raw: string) => openNoteTopics(raw, "Not settled yet");
@@ -13,7 +15,7 @@ describe("which notes count", () => {
     expect(topics("> [!warning] Yeast — NOT SETTLED YET\n> The recipe says two.")).toEqual(["Yeast"]);
     expect(topics("> [!note] Oven heat\n> The two books differ. This is not\n> settled yet.")).toEqual(["Oven heat"]);
     expect(topics("> [!info]- Salt\n> It is not **settled** yet.")).toEqual(["Salt"]);
-    expect(topics("Text\n\n  > [!warning] Flour\r\n  > Not settled\r\n  >  yet.\r\n")).toEqual(["Flour"]);
+    expect(topics("Text\r\n\r\n> [!warning] Flour\r\n> Not settled\r\n>  yet.\r\n")).toEqual(["Flour"]);
   });
 
   test("another note, a plain quote, plain text and a code block do not", () => {
@@ -34,6 +36,86 @@ describe("which notes count", () => {
     expect(openNoteTopics("> [!warning] Price (open?)\n> x", "(open?)")).toEqual(["Price"]);
     expect(openNoteTopics("> [!warning] Price ope\n> x", "(open?)")).toEqual([]);
   });
+
+  test("the words are whole words: no letter or digit right before or after them", () => {
+    for (const part of ["Yeast not settled yetis", "Yeast knot settled yet", "Yeast not settled yet2", "Yeast 2not settled yet", "Yeast not settled yetø"]) {
+      expect(topics(`> [!warning] ${part}\n> x`)).toEqual([]);
+      expect(topics(`> [!warning] Yeast\n> ${part}`)).toEqual([]);
+    }
+    expect(topics("> [!warning] Yeast (not settled yet) and knot settled yet")).toEqual(["Yeast and knot settled yet"]);
+  });
+
+  test.each([
+    ["a heading", "> ### Not settled yet"],
+    ["a line that begins with Tags:", "> Tags: not settled yet"],
+    ["a code block", "> ```\n> Not settled yet\n> ```"],
+    ["braces", "> {not settled yet}"],
+    ["a list and a table", "> - Not settled\n> - yet\n>\n> | a | Not settled yet |"],
+  ])("the words in %s inside the note count", (_where, lines) => {
+    expect(topics(`> [!warning] Yeast\n${lines}`)).toEqual(["Yeast"]);
+  });
+});
+
+/** The titles of the notes the reader draws, without the words they all end with. */
+const drawn = (raw: string) =>
+  [...renderWikiHtml(raw, () => undefined, { views: true, readerShapes: true }).matchAll(/<div class="callout callout-\w+"><strong class="callout-title">(.*?)<\/strong>/g)].flatMap((m) => /^(.*) — not settled yet$/.exec(m[1]!)?.[1] ?? []);
+
+describe("the notes are the ones the reader draws", () => {
+  const A = "> [!warning] A — not settled yet\n> Lines.";
+  const B = "> [!note] B — not settled yet\n> Lines.";
+  const inside = (tag: string, before = "") => `<${tag}>\n${before}\n${A}\n\n</${tag.split(" ")[0]}>\n\n${B}`;
+  test.each([
+    ["two notes", `${A}\n\n${B}`, ["A", "B"]],
+    ["no blank line between them", `${A}\n${B}`, ["A"]],
+    ["a code block in a quote, never closed", `> \`\`\`\n> x\n\n${A}\n\n${B}`, ["A", "B"]],
+    ["a code block in a note, never closed", `${A}\n> \`\`\`\n> x\n\n${B}`, ["A", "B"]],
+    ["a code block on the page, never closed", `\`\`\`\nx\n\n${A}\n\n${B}`, ["A", "B"]],
+    ["a line that only looks like a fence", `\`\`\` not a fence \`\n\n${A}`, ["A"]],
+    ["in a code block", `\`\`\`md\n${A}\n\`\`\`\n\n${B}`, ["B"]],
+    ["in a longer code block", `\`\`\`\`\n\`\`\`\n${A}\n\`\`\`\n\`\`\`\`\n\n${B}`, ["B"]],
+    ["between tildes", `~~~\n${A}\n~~~\n\n${B}`, ["A", "B"]],
+    ["after a blank line in a list", `- one\n\n  ${A.replace("\n", "\n  ")}\n\n${B}`, ["B"]],
+    ["right under a list item", `- one\n${A}\n\n${B}`, ["A", "B"]],
+    ["in an indented block", `Text\n\n    ${A.replace("\n", "\n    ")}\n\n${B}`, ["B"]],
+    ["one space in front", ` ${A}\n\n${B}`, ["B"]],
+    ["two spaces after the sign", `>  [!warning] A — not settled yet\n\n${B}`, ["B"]],
+    ["no space after the sign", `>[!warning] A — not settled yet\n\n${B}`, ["A", "B"]],
+    ["an empty line first", `>\n${A}\n\n${B}`, ["B"]],
+    ["a text line first", `> Text\n${A}`, []],
+    ["a quote in a quote", `> ${A.replace("\n", "\n> ")}`, []],
+    ["a type with a sign or a digit in it", `> [!to-do] A — not settled yet\n\n> [!h2] A — not settled yet\n\n${B}`, ["B"]],
+    ["a link that looks like one", `> [!warning](#here) A — not settled yet\n\n${B}`, ["B"]],
+    ["in a fold", inside('Fold title="F"'), ["A", "B"]],
+    ["in a fold in a fold", `<Fold title="F">\n${inside('Fold title="G"')}\n</Fold>`, ["A", "B"]],
+    ["in a block that draws only its own picture", inside('Diagram src="x.svg"'), ["B"]],
+    ["in a page set into this one", inside('Embed page="x"'), ["B"]],
+    ["in a checklist with steps", inside("Checklist", "- [ ] Step\n"), ["B"]],
+    ["in a checklist without", inside("Checklist"), ["A", "B"]],
+    ["in a diff with its code", inside("Diff", "```diff\n+ x\n```\n"), ["B"]],
+    ["in a diff without", inside("Diff"), ["A", "B"]],
+  ])("%s", (_shape, raw, names) => {
+    expect(drawn(raw)).toEqual(names);
+    expect(topics(raw)).toEqual(names);
+  });
+
+  test.each(COMPONENT_NAMES.map((name) => [name]))("inside <%s>, bare and after a list, a table and code", (name) => {
+    for (const before of ["", "- [ ] Step\n- Item\n", "| a | b |\n|---|---|\n| 1 | 2 |\n", "```diff\n+ x\n```\n"]) {
+      const raw = inside(`${name} title="t" id="Q1"`, before);
+      expect(topics(raw)).toEqual(drawn(raw));
+    }
+  });
+});
+
+describe("odd text takes no time", () => {
+  const long = (unit: string) => unit.repeat(Math.ceil(100_000 / unit.length));
+  test.each(["- ", "[", "[[a|", "![", "<a ", "</", "<http://", "{", "`` ` ", "(", ". "])("100 KB of «%s»", (unit) => {
+    const odd = long(unit);
+    for (const raw of [`> [!note] Yeast ${odd} x\n> Not settled yet.`, `> [!note] Yeast ${odd} x, not settled yet`, `> [!note] Not settled yet\n> ${odd}`, `${odd}\n\n> [!note] Yeast\n> Not settled yet.`]) {
+      const start = performance.now();
+      expect(topics(raw)).toHaveLength(1);
+      expect(performance.now() - start).toBeLessThan(2000);
+    }
+  }, 60_000);
 });
 
 describe("what a note is about", () => {
@@ -54,6 +136,7 @@ describe("what a note is about", () => {
     expect(topics("> [!warning] Not settled yet\n> The bakery opens at six. The sign says seven.")).toEqual(["The bakery opens at six"]);
     expect(topics("> [!warning]\n> Not settled yet. the sign says seven.")).toEqual(["The sign says seven"]);
     expect(topics("> [!warning] Not settled yet")).toEqual(["Not settled yet"]);
+    expect(topics("> [!warning]\n> The **heat is not\n> settled yet**. It is hot.")).toEqual(["The heat"]);
   });
 
   test("80 characters at most, cut between two words", () => {
