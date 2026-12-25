@@ -1,7 +1,8 @@
 /**
  * The model selector of the served /chat page (`src/test/chat-page.ts`): a
  * refused remembered model, which answers are a refusal, no clear answer, where
- * the notice stands, and the routes. A refused pick: `page-models-db.test.ts`.
+ * and how long the notice stands, and the routes. A refused pick, but for one
+ * whose preference is still out: `page-models-db.test.ts`.
  *
  * Its own process: it mocks the embedding module.
  */
@@ -13,7 +14,7 @@ import { getDb } from "../db/client.ts";
 import { createConnector } from "../db/connectors.ts";
 import { getOrCreateSlackThread, getThreadById } from "../db/threads.ts";
 import { createChatRoutes } from "./routes.ts";
-import { BOT, USER, autoAnswer, bot, modelTurns, openPage, setupChatPage, until, wikiThread, type Call } from "../test/chat-page.ts";
+import { BOT, USER, bot, openPage, setupChatPage, until, wikiThread, type Call } from "../test/chat-page.ts";
 import { REFUSED, STAMP_REFUSED, UNKNOWN, isPatch, isPut, isRowRead, models, setUp } from "../test/chat-models.ts";
 
 mock.module("../ai/embeddings.ts", () => ({ generateEmbedding: async () => null, warmupEmbeddings: async () => {}, loadEmbeddingModel: async () => {} }));
@@ -137,6 +138,56 @@ describe("what counts as a refusal", () => {
   });
 });
 
+describe("a pick refused in an empty thread, and the write of the preference is still out", () => {
+  /** The thread's write of Gamma is refused; an earlier one of Beta is held first when asked for. */
+  async function out(opts: { refusePut?: boolean; earlier?: boolean }) {
+    const refused = (c: Call) => c.body!.connectorId === m.id.Gamma && (isPatch(c) || opts.refusePut);
+    const m: Awaited<ReturnType<typeof setUp>> = await setUp({ remembered: "Alpha", page: { answer: (c) => ((isPatch(c) || isPut(c)) && refused(c) ? Response.json({ error: "no" }, { status: 403 }) : undefined) } });
+    m.page.holdAnswer = (c) => (isPatch(c) && c.body!.connectorId === m.id.Beta) || (isPut(c) && c.body!.connectorId === m.id.Gamma);
+    if (opts.earlier) {
+      m.pick("Beta");
+      await until("the earlier one is held", () => m.page.heldAnswers.length === 1);
+    }
+    m.pick("Gamma");
+    await until("the preference is held", () => m.page.heldAnswers.length === (opts.earlier ? 2 : 1));
+    await m.settled();
+    expect([m.dropdown(), m.notice()]).toEqual(["Gamma", ""]);
+    return m;
+  }
+
+  test("and refused too: it says so then", async () => {
+    const m = await out({ refusePut: true });
+    await m.deliver();
+    await m.ends({ row: "", shows: "Alpha", notice: REFUSED, remembered: ["", "Alpha"] });
+  });
+
+  test("but in a thread with its own model it is said at once", async () => {
+    const m = await setUp({ own: "Alpha", page: { answer: (c) => (isPatch(c) ? Response.json({ error: "no" }, { status: 403 }) : undefined) } });
+    m.page.holdAnswer = isPut;
+    m.pick("Beta");
+    await until("the preference is held", () => m.page.heldAnswers.length === 1);
+    await m.settled();
+    expect([m.dropdown(), m.notice()]).toEqual(["Alpha", REFUSED]);
+  });
+
+  test("and a later pick is accepted meanwhile: nothing is said", async () => {
+    const m = await out({ refusePut: true });
+    m.pick("Alpha");
+    await m.settled();
+    await m.deliver();
+    await m.ends({ row: "Alpha", remembered: ["Alpha", "Alpha"] });
+  });
+
+  for (const [when, notice] of [["before", REFUSED], ["after", ""]] as const) {
+    test(`and an earlier pick is accepted ${when} it: the thread has that one`, async () => {
+      const m = await out({ earlier: true });
+      await m.deliver(when === "before" ? 0 : 1);
+      await m.deliver();
+      await m.ends({ row: "Beta", notice, remembered: ["Gamma", "Gamma"] });
+    });
+  }
+});
+
 describe("no clear answer", () => {
   test("to a pick the server has made: the thread's row says so, and nothing is said", async () => {
     const m = await setUp({ own: "Alpha" });
@@ -257,6 +308,59 @@ test("the notice stands in its own thread only, one at a time, until the thread 
   expect(m.notice()).toBe("");
   await m.deliver();
   await m.ends({ row: "Beta", remembered: ["Beta", "Beta"] });
+});
+
+describe("the list of threads is read again", () => {
+  /** The bot is clicked again, and the thread opened. */
+  const readAgain = async (m: Awaited<ReturnType<typeof setUp>>) => { await m.toBot(BOT); m.page.pickThread(m.thread.id); await m.page.quiet(); };
+
+  for (const n of ["Beta", ""] as const) {
+    test(`and the thread has ${n || "the bot's default"} after no clear answer to that pick: nothing is said`, async () => {
+      const m = await setUp({ own: "Alpha", page: { answer: (c) => (isRowRead(c) ? html(502) : undefined) } });
+      m.page.loseAnswer = isPatch;
+      m.pick(n);
+      await m.page.quiet();
+      expect([m.chip(), m.notice()]).toEqual(["Alpha", UNKNOWN]);
+      m.page.loseAnswer = null;
+      await readAgain(m);
+      await m.ends({ row: n, remembered: [n, n] });
+    });
+  }
+
+  test("and the thread got a model elsewhere: it does not say that the bot's default answers", async () => {
+    const m = await setUp({ remembered: "Gamma" });
+    await m.remove("Gamma");
+    await m.turn();
+    await readAgain(m);
+    expect(m.notice()).toBe(STAMP_REFUSED);
+    await m.setRow("Alpha");
+    await readAgain(m);
+    await m.ends({ row: "Alpha", remembered: ["", ""] });
+  });
+
+  test("and the thread got the refused model elsewhere: nothing is said; another one: it still is", async () => {
+    const m = await setUp({ own: "Alpha", page: { answer: (c) => (isPatch(c) ? Response.json(no, { status: 403 }) : undefined) } });
+    m.pick("Beta");
+    await m.page.quiet();
+    await m.setRow("Gamma");
+    await readAgain(m);
+    expect([m.chip(), m.notice()]).toEqual(["Gamma", REFUSED]);
+    await m.setRow("Beta");
+    await readAgain(m);
+    await m.ends({ row: "Beta", remembered: ["Beta", "Beta"] });
+  });
+});
+
+test("the thread route: `null` clears the model, an empty value of another kind is a 400 that changes nothing", async () => {
+  const m = await setUp({ own: "Alpha" });
+  const app = new Hono().route("/chat", createChatRoutes([bot], {} as Config, {}));
+  const write = async (connectorId: unknown) => {
+    const res = await app.request(`/chat/threads/${m.thread.id}/connector`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ connectorId }) });
+    return [connectorId, res.status, (await getThreadById(m.thread.id))!.connectorId ?? null];
+  };
+  const got = [await write(""), await write(0), await write(false)];
+  expect(got).toEqual([["", 400, m.id.Alpha], [0, 400, m.id.Alpha], [false, 400, m.id.Alpha]]);
+  expect(await write(null)).toEqual([null, 200, null]);
 });
 
 test("the routes: a model that is gone, a wiki thread, an `onlyIfEmpty` that is no boolean, a read that fails", async () => {

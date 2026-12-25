@@ -135,6 +135,25 @@ describe("a refused pick", () => {
     expect([m.chip(), m.dropdown(), m.notice(), await m.remembered()]).toEqual(["Alpha", "Alpha", REFUSED, ["Beta", "Beta"]]);
   });
 
+  test("in an empty thread, by the thread's write alone: the choice stands, and nothing is said", async () => {
+    let status = 403;
+    const m = await setUp({ remembered: "Alpha", page: { answer: (c) => (isPatch(c) && status ? Response.json({ error: "no" }, { status }) : undefined) } });
+    for (const [refusal, n] of [[403, "Beta"], [409, "Gamma"], [404, "Beta"]] as const) {
+      status = refusal;
+      m.pick(n);
+      await m.page.quiet();
+      expect([refusal, m.dropdown(), m.notice()]).toEqual([refusal, n, ""]);
+    }
+    status = 0;
+    await m.ends({ row: "", shows: "Beta", remembered: ["Beta", "Beta"] });
+    await m.toBot(BOT);
+    m.page.pickThread(m.other.id);
+    await getDb()`DELETE FROM threads WHERE id = ${m.other.id}`;
+    m.pick("Gamma");
+    await m.page.quiet();
+    expect([m.dropdown(), m.notice()]).toEqual(["Gamma", ""]);
+  });
+
   test("the read of the stored preference does not blank the choice, and a pick made meanwhile wins", async () => {
     const m = await setUp({ remembered: "Beta" });
     await m.remove("Gamma");
@@ -244,14 +263,14 @@ describe("a refused pick", () => {
 
 describe("a refused pick made with no thread open", () => {
   /** Its bot is opened again, and the list of threads is still out. */
-  async function picked() {
-    const m = await setUp({ remembered: "Beta", page: { users: [{ userId: USER, username: "Kari" }, { userId: "anna", username: "Anna" }] } });
+  async function picked(n: "Gamma" | "" = "Gamma") {
+    const m = await setUp({ remembered: "Beta", page: { users: [{ userId: USER, username: "Kari" }, { userId: "anna", username: "Anna" }], answer: (c) => (isPut(c) && !c.body!.connectorId ? Response.json({ error: "no" }, { status: 403 }) : undefined) } });
     await m.remove("Gamma");
     const wiki = await wikiThread();
     m.page.holdAnswer = (c) => isListRead(c) || isPut(c);
     m.page.$(`.bot-pill[data-bot="${BOT}"]`)!.click();
     await until("the list is held", () => m.page.heldAnswers.length === 1);
-    m.pick("Gamma");
+    m.pick(n);
     await until("the write is held", () => m.page.heldAnswers.length === 2);
     return { ...m, wiki };
   }
@@ -262,6 +281,23 @@ describe("a refused pick made with no thread open", () => {
     expect([!!m.page.$(".thread-item.active"), m.notice()]).toEqual([true, ""]);
     await m.deliver();
     await m.ends({ row: "", shows: "Beta", notice: REFUSED, remembered: ["", "Beta"] });
+  });
+
+  test("also when it was the bot's default, in a thread without a model", async () => {
+    const m = await picked("");
+    await m.deliver(0);
+    await m.deliver();
+    await m.ends({ row: "", shows: "Beta", notice: REFUSED, remembered: ["", "Beta"] });
+  });
+
+  test("said with none open, then a thread is opened and deleted: it does not come back", async () => {
+    const m = await picked();
+    await m.deliver(1);
+    expect(m.notice()).toBe(REFUSED);
+    await m.deliver();
+    m.page.$(".thread-item.active .thread-item-delete")!.click();
+    await m.page.quiet();
+    expect([!!m.page.$(".thread-item.active"), m.notice()]).toEqual([false, ""]);
   });
 
   for (const next of ["a thread", "the bot"]) {

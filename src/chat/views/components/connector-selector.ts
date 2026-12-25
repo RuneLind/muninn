@@ -17,17 +17,23 @@ export function connectorSelectorScript(): string {
   var PICK_REFUSED = 'The model was not changed: the server did not accept the choice.';
   var PICK_UNKNOWN = 'The model may not have been changed: the server gave no clear answer.';
   var STAMP_REFUSED = 'The server did not accept the remembered model, so this thread answers with the bot\u2019s default.';
-  var modelNotice = null;             // { threadId, text }, null for no thread open: one at a time
+  var modelNotice = null;             // { threadId (null: none open), text, connectorId it speaks of }: one at a time
   var lastPick = null;                // the newest pick, in any thread or none
   var threadPicks = {};               // thread id -> its newest pick, until that fails: it answers for an earlier one
 
-  function setModelNotice(threadId, text) {
-    if (text) modelNotice = { threadId: threadId || null, text: text };
+  function setModelNotice(threadId, text, connectorId) {
+    if (text) modelNotice = { threadId: threadId || null, text: text, connectorId: connectorId };
     else if (modelNotice && modelNotice.threadId === (threadId || null)) modelNotice = null;
     showModelNotice();
   }
 
   function showModelNotice() {
+    var thread = modelNotice && findThread(modelNotice.threadId);
+    // Dropped for good once untrue: the thread has that model by now, or any
+    // model where the bot's default was to answer. One said with no thread
+    // open goes when one is.
+    if (thread ? (thread.connectorId || null) === modelNotice.connectorId || (thread.connectorId && modelNotice.text === STAMP_REFUSED)
+      : modelNotice && !modelNotice.threadId && activeThreadId) modelNotice = null;
     var el = document.getElementById('chatModelNotice');
     var text = modelNotice && modelNotice.threadId === (activeThreadId || null) ? modelNotice.text : '';
     if (el.textContent !== text) keepPlace(function() {
@@ -157,7 +163,7 @@ export function connectorSelectorScript(): string {
   // (already stamped on the thread) survives the sidebar's preferred-connector
   // default. The dropdown-change path passes onlyIfEmpty=false to allow the
   // user's explicit pick to override.
-  async function stampConnectorOnThread(threadId, connectorId, onlyIfEmpty) {
+  async function stampConnectorOnThread(threadId, connectorId, onlyIfEmpty, preferenceRefused) {
     if (!threadId || isWikiThread(threadId)) return;
     // Suppression applies to the preference-stamping paths only (both pass
     // onlyIfEmpty) and only to the threads that registered it. An explicit
@@ -190,17 +196,20 @@ export function connectorSelectorScript(): string {
       labelThread(threadId, answer.connectorId);
       setModelNotice(threadId, '');
     } else if (onlyIfEmpty) {
-      if (answer.status === 400 && !overtaken()) setModelNotice(threadId, listed ? STAMP_REFUSED : PICK_REFUSED);
+      if (answer.status === 400 && !overtaken()) setModelNotice(threadId, listed ? STAMP_REFUSED : PICK_REFUSED, effectiveId);
       return;  // not known: the next message tries again
     } else {
       var before = label();
       var row = answer.status ? null : await readOneThread(threadId);
       // Older than the label when a later pick was accepted during the read.
       if (row && row !== 'gone' && (!overtaken() || label() === before)) labelThread(threadId, row.connectorId, row.connectorName);
+      // A thread with no model runs on the remembered one: a choice kept there
+      // stands. Not after a 400: that model is gone (forgetModel).
+      var stands = answer.status > 400 && !before && !(await preferenceRefused) && !label();
       if (overtaken()) return;
       if (!row || (row.connectorId || null) !== effectiveId) {
         delete threadPicks[threadId];
-        setModelNotice(threadId, answer.status ? PICK_REFUSED : PICK_UNKNOWN);
+        if (!stands) setModelNotice(threadId, answer.status ? PICK_REFUSED : PICK_UNKNOWN, effectiveId);
       }
     }
     if (threadId !== activeThreadId || overtaken()) return;
@@ -221,18 +230,21 @@ export function connectorSelectorScript(): string {
   connectorDropdown.addEventListener('change', function() {
     var userId = selectedUserId, botName = selectedBot;
     var pick = lastPick = { threadId: activeThreadId };
-    if (activeThreadId) threadPicks[activeThreadId] = pick;
+    threadPicks[activeThreadId] = pick;
     setModelNotice(activeThreadId, '');
     selectedConnectorId = connectorDropdown.value;
     try { localStorage.setItem(connectorStorageKey(selectedBot), selectedConnectorId); } catch {}
-    syncPreferredConnector(userId, botName, selectedConnectorId).then(function(refused) {
-      // With no thread to write, only this tells of it.
+    var connectorId = selectedConnectorId;
+    var preferenceRefused = syncPreferredConnector(userId, botName, connectorId);
+    preferenceRefused.then(function(refused) {
+      // With no thread to write, only this tells of it. The bot's default is ''
+      // here, which no thread «has»: the refusal stands where the thread is empty.
       if (!refused || pick.threadId || lastPick !== pick || selectedUserId !== userId || selectedBot !== botName) return;
-      setModelNotice(isWikiThread(activeThreadId) ? null : activeThreadId, PICK_REFUSED);
+      setModelNotice(isWikiThread(activeThreadId) ? null : activeThreadId, PICK_REFUSED, connectorId);
     });
     // Stamp the new connector on the active thread (or clear it if "Bot default")
     if (activeThreadId) {
-      stampConnectorOnThread(activeThreadId, selectedConnectorId);
+      stampConnectorOnThread(activeThreadId, connectorId, false, preferenceRefused);
     }
     updateInspector();
   });

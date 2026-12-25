@@ -561,14 +561,14 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     const owned = await requireOwnedResource(c, "thread", id);
     if (!owned.ok) return c.json({ error: "Thread not found" }, 404);
     const body = await c.req.json<{ connectorId: string | null; onlyIfEmpty?: boolean }>();
-    if (body.connectorId && !isValidUuid(body.connectorId)) {
+    if (body.connectorId != null && !isValidUuid(body.connectorId)) {
       return c.json({ error: "Invalid connectorId" }, 400);
     }
     if (body.onlyIfEmpty !== undefined && typeof body.onlyIfEmpty !== "boolean") {
       return c.json({ error: "onlyIfEmpty must be a boolean" }, 400);
     }
     try {
-      const row = await updateThreadConnector(id, body.connectorId || null, body.onlyIfEmpty === true);
+      const row = await updateThreadConnector(id, body.connectorId ?? null, body.onlyIfEmpty === true);
       if (!row) return c.json({ error: "Thread not found" }, 404);
       return c.json({ ok: true, connectorId: row.connectorId });
     } catch (err) {
