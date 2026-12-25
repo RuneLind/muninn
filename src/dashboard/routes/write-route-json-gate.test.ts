@@ -86,6 +86,7 @@ const UNGATED: ReadonlyMap<string, string> = new Map([
   ["DELETE /chat/threads/:id", NON_SIMPLE],
   ["POST /chat/conversations", CHAT],
   ["POST /chat/threads", CHAT],
+  ["POST /chat/questions", CHAT],
   ["POST /chat/feedback", CHAT],
   ["POST /chat/conversations/:id/messages", CHAT],
   ["POST /chat/mcp-status/:botName/refresh", CHAT],

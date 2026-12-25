@@ -21,15 +21,6 @@ export const START_EXAMPLES_MAX = 4;
 /** The most characters the box, the search and an example take. */
 export const START_QUESTION_MAX = 300;
 
-/** Where the box leaves the question for the chat: session storage, never the address. */
-export const START_QUESTION_KEY = "muninn.startQuestion";
-export interface StartQuestion {
-  bot: string;
-  q: string;
-  /** When it was asked: the chat sends no old one. */
-  at: number;
-}
-
 const REFUSED = Symbol("refused");
 type Read = (value: unknown) => unknown;
 

@@ -281,6 +281,7 @@ describe("the wiki read slice in the user zone", () => {
     expect(asUser("/api/wiki/quiz/verdict", "POST").allowed).toBe(false);
     expect(asSliceUser("/api/wiki/quiz/export").allowed).toBe(false);
     // The search box of a wiki's first page: a POST only, and nothing under it.
+    expect(asUser("/chat/questions", "POST")).toMatchObject({ allowed: true, zone: "user" });
     expect(asSliceUser("/api/wiki/start-search", "POST").allowed).toBe(true);
     expect(asSliceUser("/api/wiki/start-search").allowed).toBe(false);
     expect(asSliceUser("/api/wiki/start-search/x", "POST").allowed).toBe(false);

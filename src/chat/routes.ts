@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { resolve, dirname } from "node:path";
 import { mkdir } from "node:fs/promises";
 import type { Config } from "../config.ts";
@@ -8,9 +8,11 @@ import { processChatMessage } from "./processor.ts";
 import { failureSentence } from "../ai/failure-text.ts";
 import { refuseTypedText } from "./input-scan.ts";
 import { renderChatPage } from "./views/page.ts";
+import { startThreadName } from "./views/components/start-question.ts";
 import { THREAD_READ_LIMIT } from "./views/components/thread-read-merge.ts";
 import { ensureDefaultThread, listThreads, createThread, deleteThreadById, getThreadById, updateThreadConnector, setThreadAutoRespondPaused } from "../db/threads.ts";
 import { listConnectors, getConnector } from "../db/connectors.ts";
+import { getUser } from "../db/users.ts";
 import { getChatPreferences, setPreferredConnector, getBotDefaultUser, setBotDefaultUser } from "../db/chat-preferences.ts";
 import { getSimMessages, getLastResponseMeta, getMostRecentPeerIdForThread, saveMessage, getMessageById } from "../db/messages.ts";
 import { upsertFeedback, deleteFeedback } from "../db/message-feedback.ts";
@@ -722,6 +724,79 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     return c.json({ text: pending.text, jiraContent: pending.jiraContent, title: pending.title });
   });
 
+  /** Starts a turn and returns: the answer comes via WebSocket, and so does the word that it failed. */
+  async function startTurn(
+    c: Context,
+    bot: BotConfig,
+    conversationId: string,
+    body: { text: string; threadId?: string; skipExtractions?: boolean },
+    connectorOverride?: "copilot-sdk" | "claude-cli",
+  ): Promise<void> {
+    // Look up thread's connector override (if any)
+    let threadConnector: Awaited<ReturnType<typeof getConnector>> = null;
+    if (body.threadId) {
+      try {
+        const thread = await getThreadById(body.threadId);
+        if (thread?.connectorId) {
+          threadConnector = await getConnector(thread.connectorId);
+        }
+      } catch (err) {
+        log.warn("Failed to resolve thread connector: {error}", { error: err instanceof Error ? err.message : String(err) });
+      }
+    }
+
+    // Server-side FORCE, not a default: `skipExtractions` is a checkbox in the
+    // inspector panel, so a rule that only read the body could be cleared by
+    // the client. §8's ROS decision is that memory/goal/schedule extraction is
+    // off for `platform = 'entra'` accounts — a turn a colleague types must not
+    // write distilled facts about them as a side effect of ordinary use. Inert
+    // for a `local` identity and with auth off.
+    const skipExtractions = skipExtractionsFor(c, body.skipExtractions);
+    processChatMessage(conversationId, body.text, bot, config, body.threadId, connectorOverride, threadConnector ?? undefined, skipExtractions).catch((err) => {
+      log.error("Error processing message: {error}", { error: err instanceof Error ? err.message : String(err) });
+      // Add error message to conversation
+      chatState.addMessage(conversationId, {
+        id: crypto.randomUUID(),
+        timestamp: Date.now(),
+        sender: "bot",
+        text: failureSentence("other", config.profile),
+        failure: true,
+        unstored: true,
+        threadId: body.threadId ?? null,
+      });
+    });
+  }
+
+  // A question from a wiki's first page, in a new conversation. It is the
+  // session's own person's, or the bot's default user's when nobody logs in:
+  // no id in the body is read. Every refusal comes before the first write.
+  app.post("/questions", async (c) => {
+    const body = await c.req.json<{ bot?: unknown; text?: unknown }>().catch(() => null);
+    const text = body?.text;
+    if (typeof text !== "string" || !text.trim()) return c.json({ error: "text is required" }, 400);
+    const bot = botConfigs.find((b) => b.name === body!.bot);
+    if (!bot) return c.json({ error: "Bot not found", code: "no_bot" }, 404);
+    const refused = await refuseTypedText(c, config, { text });
+    if (refused) return refused;
+    const own = requireOwnUser(c, undefined);
+    if (!own.ok) return own.response;
+    const userId = own.userId ?? (await getBotDefaultUser(bot.name));
+    if (!userId) return c.json({ error: "No user is chosen for the bot", code: "no_user" }, 409);
+
+    const session = sessionIdentity(c);
+    const username = (session ? session.displayName : (await getUser(userId))?.username) || userId;
+    // The model picked in the chat's sidebar, or the thread's next question would go to another than this one.
+    const picked = await getChatPreferences(userId, bot.name).catch((err) => {
+      log.warn("The picked model could not be read, so the bot's own answers: {error}", { botName: bot.name, error: err instanceof Error ? err.message : String(err) });
+      return null;
+    });
+    const thread = await createThread(userId, bot.name, startThreadName(), undefined, picked?.preferredConnectorId ?? undefined);
+    const { id } = await chatState.findOrCreateBotConversation({ botName: bot.name, userId, username });
+    await startTurn(c, bot, id, { text, threadId: thread.id });
+    // The page names the person in its link only where nobody logs in.
+    return c.json({ threadId: thread.id, ...(session ? {} : { userId }) }, 202);
+  });
+
   // Send a message in a conversation (triggers Claude processing)
   app.post("/conversations/:id/messages", async (c) => {
     const id = c.req.param("id");
@@ -786,19 +861,6 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       ? body.connector as "copilot-sdk" | "claude-cli"
       : undefined;
 
-    // Look up thread's connector override (if any)
-    let threadConnector: Awaited<ReturnType<typeof getConnector>> = null;
-    if (body.threadId) {
-      try {
-        const thread = await getThreadById(body.threadId);
-        if (thread?.connectorId) {
-          threadConnector = await getConnector(thread.connectorId);
-        }
-      } catch (err) {
-        log.warn("Failed to resolve thread connector: {error}", { error: err instanceof Error ? err.message : String(err) });
-      }
-    }
-
     // Phase 5: advance the dev_run's research_stage from the analysis-phase
     // prompt markers so the chat can drive affordance visibility off run state
     // (not a positional reply counter). Awaited (it's a single fast UPDATE) so the
@@ -818,28 +880,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       }
     }
 
-    // Process asynchronously — response comes via WebSocket
-    // Server-side FORCE, not a default: `skipExtractions` is a checkbox in the
-    // inspector panel, so a rule that only read the body could be cleared by
-    // the client. §8's ROS decision is that memory/goal/schedule extraction is
-    // off for `platform = 'entra'` accounts — a turn a colleague types must not
-    // write distilled facts about them as a side effect of ordinary use. Inert
-    // for a `local` identity and with auth off.
-    const skipExtractions = skipExtractionsFor(c, body.skipExtractions);
-    processChatMessage(id, body.text, bot, config, body.threadId, connectorOverride, threadConnector ?? undefined, skipExtractions).catch((err) => {
-      log.error("Error processing message: {error}", { error: err instanceof Error ? err.message : String(err) });
-      // Add error message to conversation
-      chatState.addMessage(id, {
-        id: crypto.randomUUID(),
-        timestamp: Date.now(),
-        sender: "bot",
-        text: failureSentence("other", config.profile),
-        failure: true,
-        unstored: true,
-        threadId: body.threadId ?? null,
-      });
-    });
-
+    await startTurn(c, bot, id, body, connectorOverride);
     return c.json({ status: "processing" }, 202);
   });
 

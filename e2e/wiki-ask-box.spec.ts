@@ -4,7 +4,7 @@
  *
  * What a unit test cannot see: the landing on the named wiki in a browser that
  * read another one last, the box on the real page over tab switches, and the
- * question that crosses two pages in session storage and is asked once.
+ * question that is sent from there and answered in the chat that opens.
  *
  * The wikis are invented. The model is an in-process stub.
  */
@@ -28,7 +28,8 @@ const BASE = `http://127.0.0.1:${PORT}`;
 const REPO_ROOT = path.resolve(new URL(".", import.meta.url).pathname, "..");
 const USER = "e2e-ask-box-reader";
 const BOT = "e2e-biblioteket";
-const ANSWER = "Svar fra testmodellen.";
+/** It comes in two parts, so the chat opens in the middle of it. */
+const ANSWER = ["Svar fra ", "testmodellen."] as const;
 const EXAMPLES = ["Hvor lenge kan jeg låne en bok?", "Hva koster det å levere for sent?", "Hvor lenge ligger en reservert bok på hyllen?"];
 
 let base = "";
@@ -66,8 +67,9 @@ test.beforeAll(async ({}, info) => {
   model = createServer((req, res) => {
     req.resume().on("end", () => {
       res.writeHead(200, { "content-type": "text/event-stream" });
-      res.write(`data: ${JSON.stringify({ model: "stub", choices: [{ delta: { content: ANSWER } }] })}\n\n`);
-      res.end("data: [DONE]\n\n");
+      const say = (content: string) => res.write(`data: ${JSON.stringify({ model: "stub", choices: [{ delta: { content } }] })}\n\n`);
+      say(ANSWER[0]);
+      setTimeout(() => (say(ANSWER[1]), res.end("data: [DONE]\n\n")), 1200);
     });
   });
   await new Promise<void>((r) => model!.listen(MODEL_PORT, "127.0.0.1", () => r()));
@@ -112,6 +114,13 @@ const box = (page: Page) => page.locator("#wikiStartBox");
 const field = (page: Page) => page.getByLabel("Hva lurer du på om biblioteket?");
 const asked = async (q: string) => (await sql!`SELECT thread_id FROM messages WHERE user_id = ${USER} AND role = 'user' AND content = ${q}`).map((r) => r.thread_id as string);
 
+/** The chat has opened on the question's own conversation, and its answer has come. */
+const answered = async (page: Page, question: string) => {
+  await expect(page).toHaveURL(new RegExp(`/chat\\?bot=${BOT}&thread=[0-9a-f-]{36}$`));
+  await expect(page.locator(".msg-user .msg-body")).toHaveText(question);
+  await expect(page.locator(".msg-bot .msg-body")).toHaveText(ANSWER.join(""), { timeout: 20_000 });
+};
+
 test("a teammate whose browser read another wiki: from / to pages, to the bot, and a reload sends nothing", async ({ page }) => {
   const question = "Hvem kjører zeppelineren til øya?";
   await page.goto(`${BASE}/wiki?wiki=havna`);
@@ -127,14 +136,12 @@ test("a teammate whose browser read another wiki: from / to pages, to the bot, a
 
   await field(page).fill(question);
   await box(page).getByRole("button", { name: "Spør boten" }).click();
-  await expect(page).toHaveURL(`${BASE}/chat`);
-  await expect(page.locator(".msg-user .msg-body")).toHaveText(question);
-  await expect(page.locator(".msg-bot .msg-body")).toContainText(ANSWER, { timeout: 20_000 });
+  await answered(page, question);
   await expect(page.locator("#threadList .thread-item.active .thread-item-name")).toHaveText(/^\d\d\.\d\d, \d{1,2}\. [a-z]{3} · fra wikien [a-z]{5}$/);
-  await expect.poll(() => page.evaluate(() => sessionStorage.length)).toBe(0);
+  expect(await page.evaluate(() => location.href + JSON.stringify([{ ...sessionStorage }, { ...localStorage }]))).not.toContain("eppelin");
 
   await page.reload();
-  await expect(page.locator(".msg-bot .msg-body")).toContainText(ANSWER);
+  await answered(page, question);
   await page.waitForTimeout(500);
   expect(await asked(question)).toHaveLength(1);
   const rows = JSON.stringify(await sql!`SELECT name, description FROM threads WHERE user_id = ${USER}`).toLowerCase();
@@ -230,45 +237,35 @@ const askBot = async (page: Page, question: string) => {
   await field(page).press("Enter");
 };
 
-test("a slow server: the question is on its way over an empty chat with a closed box, also after a reload, and is asked once", async ({ page }) => {
-  const question = "Hvor <b>sover</b> zeppelineren?";
-  await askBot(page, "Hvem vasker zeppelineren?");
-  await expect(page.locator(".msg-bot .msg-body")).toContainText(ANSWER, { timeout: 20_000 });
-  let slow = 0;
-  await page.route("**/chat/threads", async (r) => {
-    slow++;
+test("a slow server: the box waits, closed, and the chat opens on the question; Back, and a second one", async ({ page }) => {
+  const questions = ["Hvor <b>sover</b> zeppelineren?", "Hvem vasker zeppelineren?"];
+  await page.route("**/chat/questions", async (r) => {
     await new Promise((done) => setTimeout(done, 2500));
-    await r.continue().catch(() => {}); // the page that asked may be gone
+    await r.continue();
   });
-  await askBot(page, question);
-  const notice = page.locator("#chatStartNotice");
-  const waits = async (n: number) => {
-    await expect.poll(() => slow).toBe(n);
-    await expect(notice).toContainText("er på vei");
-    await expect(notice).toContainText(question);
-    await expect(notice).toHaveAttribute("lang", "nb");
-    await expect(page.locator(".msg")).toHaveCount(0);
-    await expect(page.locator("#chatInput")).toBeDisabled();
-  };
-  await waits(1);
-  if (process.env.E2E_SHOTS) await page.screenshot({ path: path.join(process.env.E2E_SHOTS, "on-its-way.png") });
-  await page.reload();
-  await waits(2);
-  await expect(page.locator(".msg-user .msg-body")).toHaveText(question);
-  await expect(notice).toBeHidden();
-  await expect(page.locator("#chatInput")).toBeEnabled();
-  expect(await asked(question)).toHaveLength(1);
+  await askBot(page, questions[0]!);
+  await expect(box(page).getByRole("status")).toHaveText("Spørsmålet sendes til boten.");
+  await expect(field(page)).toBeDisabled();
+  await expect(field(page)).toHaveValue(questions[0]!);
+  await expect(box(page).getByRole("button", { name: "Spør boten" })).toBeDisabled();
+  if (process.env.E2E_SHOTS) await page.screenshot({ path: path.join(process.env.E2E_SHOTS, "sending.png") });
+  await answered(page, questions[0]!);
+  await page.goBack();
+  await field(page).fill(questions[1]!);
+  await field(page).press("Enter");
+  await answered(page, questions[1]!);
+  const threads = await Promise.all(questions.map(asked));
+  expect([threads.map((t) => t.length), new Set(threads.flat()).size]).toEqual([[1, 1], 2]);
 });
 
 test("two questions a minute apart: what shows of their names in the list differs at 1280 px", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await clearRows();
-  // The clock's own time, so the rows also say «just now», the widest text beside a name.
-  const start = Date.now();
   for (const minute of [0, 1]) {
-    await page.clock.setFixedTime(start + minute * 60_000);
     await askBot(page, `Hvem eier zeppelin nummer ${minute}?`);
-    await expect(page.locator(".msg-user .msg-body")).toContainText(`nummer ${minute}`);
+    await answered(page, `Hvem eier zeppelin nummer ${minute}?`);
+    // The server names it by its own clock: the first is made a minute older by hand.
+    if (minute === 0) await sql!`UPDATE threads SET name = regexp_replace(name, '^(..)...', ${"\\1." + String((new Date().getMinutes() + 59) % 60).padStart(2, "0")}) WHERE user_id = ${USER}`;
   }
   const names = page.locator("#threadList .thread-item-name", { hasText: "fra wikien" });
   await expect(names).toHaveCount(2);
@@ -284,22 +281,31 @@ test("two questions a minute apart: what shows of their names in the list differ
   await expect(names.first()).toHaveAttribute("title", /^\d\d\.\d\d, \d{1,2}\. [a-z]{3} · fra wikien [a-z]{5}$/);
 });
 
-test("the chat finds no bot: the question is in a notice, as text that can be marked", async ({ page }) => {
+test("a question that was not sent, or perhaps not, stands in the box with a line that says so", async ({ page }) => {
   const question = "Hvor lander <b>zeppelineren</b>?";
-  await page.route("**/chat/bots", (r) => r.fulfill({ status: 500, body: "{}" }));
-  await page.goto(`${BASE}/wiki?wiki=biblioteket`);
-  await field(page).fill(question);
-  await field(page).press("Enter");
-  const notice = page.locator("#chatStartNotice");
-  await expect(notice).toContainText("ble ikke sendt");
-  const text = notice.getByText(question);
-  await text.click({ clickCount: 3 });
-  expect((await page.evaluate(() => getSelection()!.toString())).trim()).toBe(question);
-  if (process.env.E2E_SHOTS) await page.screenshot({ path: path.join(process.env.E2E_SHOTS, "not-sent.png") });
-
-  await notice.getByRole("button", { name: "Lukk" }).click();
-  await expect(notice).toBeHidden();
+  await page.setViewportSize({ width: 390, height: 900 });
+  let answer: "500" | "none" | "real" = "500";
+  await page.route("**/chat/questions", (r) => (answer === "500" ? r.fulfill({ status: 500, body: "{}" }) : answer === "none" ? r.abort() : r.continue()));
+  await askBot(page, question);
+  const line = box(page).getByRole("status");
+  const kept = async (name: string) => {
+    await expect(field(page)).toHaveValue(question);
+    await expect(field(page)).toBeFocused();
+    expect(await box(page).evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    if (process.env.E2E_SHOTS) await page.screenshot({ path: path.join(process.env.E2E_SHOTS, `${name}.png`) });
+  };
+  await expect(line).toHaveText("Spørsmålet ble ikke sendt. Prøv igjen.");
+  await kept("not-sent");
+  answer = "none";
+  await box(page).getByRole("button", { name: "Spør boten" }).click();
+  await expect(line).toContainText("Det er ikke sikkert at spørsmålet ble sendt.");
+  await expect(line.getByRole("link", { name: "Åpne chatten" })).toHaveAttribute("href", `/chat?bot=${BOT}`);
+  await kept("unsure");
   expect(await asked(question)).toEqual([]);
+  answer = "real";
+  await field(page).press("Enter");
+  await answered(page, question);
+  expect(await asked(question)).toHaveLength(1);
 });
 
 test("an empty chat has the examples as buttons; a press writes and does not send", async ({ page }) => {

@@ -28,7 +28,12 @@ const NO = {
   refused: "Teksten ser ut til å ha et fødselsnummer, så den ble stoppet. Ta ut tallet.",
   loggedOut: "Du er logget ut. Last siden på nytt for å logge inn.",
   failed: "Søket virker ikke akkurat nå. Prøv igjen om litt.",
-  noStorage: "Nettleseren lot ikke spørsmålet bli med til chatten. Åpne chatten og skriv det der.",
+  sending: "Spørsmålet sendes til boten.",
+  noBot: "Spørsmålet ble ikke sendt: boten er ikke her.",
+  noUser: "Spørsmålet ble ikke sendt: ingen bruker er valgt for boten. Velg en i chatten, eller spør der.",
+  notSent: "Spørsmålet ble ikke sendt. Prøv igjen.",
+  unsure: "Det er ikke sikkert at spørsmålet ble sendt. Se i chatten før du sender det på nytt.",
+  openChat: "Åpne chatten",
 };
 export type StartBoxWords = typeof NO;
 const EN: StartBoxWords = {
@@ -46,7 +51,12 @@ const EN: StartBoxWords = {
   refused: "The text looks like it holds a national identity number, so it was stopped. Take the number out.",
   loggedOut: "You are logged out. Load the page again to log in.",
   failed: "The search does not work right now. Try again in a while.",
-  noStorage: "The browser did not let the question come along to the chat. Open the chat and write it there.",
+  sending: "Sending the question to the bot.",
+  noBot: "The question was not sent: the bot is not here.",
+  noUser: "The question was not sent: no user is chosen for the bot. Choose one in the chat, or ask there.",
+  notSent: "The question was not sent. Try again.",
+  unsure: "The question may not have been sent. Look in the chat before you send it again.",
+  openChat: "Open the chat",
 };
 export const startBoxWords = (lang: QuestionLanguage): StartBoxWords => (lang === "no" ? NO : EN);
 
@@ -93,10 +103,12 @@ export function startBoxStyles(): string {
     .wiki-ask-row { display: flex; gap: 8px; }
     .wiki-ask-row input { flex: 1; min-width: 0; font: inherit; font-size: 16px; padding: 10px 13px; border-radius: 9px; border: 1.5px solid var(--accent); background: var(--bg-panel); color: var(--text-primary); }
     .wiki-ask-row button { font: inherit; font-size: 14px; font-weight: 600; padding: 10px 18px; border: 0; border-radius: 9px; background: var(--accent); color: var(--on-accent, #fff); cursor: pointer; }
+    .wiki-ask-row :disabled { opacity: 0.6; cursor: default; }
     .wiki-ask-box :is(input, button, a):focus-visible { outline: 2px solid var(--accent-light); outline-offset: 2px; }
     .wiki-ask-note { margin: 8px 2px 0; font-size: 12.5px; color: var(--text-muted); }
     .wiki-ask-notice { margin: 10px 2px 0; font-size: 13.5px; color: var(--text-primary); }
     .wiki-ask-notice:empty { display: none; }
+    .wiki-ask-notice a { color: var(--accent-light); }
     .wiki-ask-examples { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; margin-top: 12px; font-size: 13px; color: var(--text-muted); }
     .wiki-ask-examples[hidden], .wiki-ask-hits[hidden] { display: none; }
     .wiki-ask-examples button { font: inherit; text-align: left; padding: 4px 11px; border-radius: 14px; border: 1px solid var(--border-secondary); background: var(--bg-panel); color: var(--text-secondary); cursor: pointer; }

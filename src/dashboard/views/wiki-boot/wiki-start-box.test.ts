@@ -1,12 +1,12 @@
 /**
  * The box on a wiki's first page over a happy-dom page: what it sends, what it
- * keeps when the page is drawn again, and what it hands to the chat.
+ * keeps when the page is drawn again, and how it asks the bot.
  *
  * Own process: it installs happy-dom's globals, so it is alone in its `bun test` link.
  */
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { GlobalWindow } from "happy-dom";
-import { START_QUESTION_KEY, START_QUESTION_MAX } from "../../../bots/start-page.ts";
+import { START_QUESTION_MAX } from "../../../bots/start-page.ts";
 import type { WikiStartBox } from "../components/wiki-start-box-model.ts";
 
 let mod: typeof import("../components/wiki-start-box.ts");
@@ -25,6 +25,10 @@ const ready = (...titles: string[]): Reply => ({ status: 200, body: { state: "re
 let asked: { wiki: string; q: string }[] = [];
 let reply: (q: string) => Reply | Promise<Reply> = () => ready("Late fee");
 let went: string[] = [];
+let sent: unknown[] = [];
+const made: Reply = { status: 202, body: { threadId: "t-1" } };
+/** The answer to a question sent to the bot; it fails as a request does when it throws. */
+let taken: (signal: AbortSignal) => Reply | Promise<Reply> = () => made;
 const deps = { wiki: "library", hrefOf: (rel: string) => `/wiki?wiki=library&relPath=${encodeURIComponent(rel)}`, go: (url: string) => void went.push(url) };
 
 /** The first page as `renderStart` draws it. */
@@ -54,11 +58,13 @@ beforeAll(async () => {
     Object.defineProperty(globalThis, key, { ...("value" in desc && desc.value === win ? { ...desc, value: globalThis } : desc), configurable: true });
   }
   globalThis.fetch = (async (url: string, init: RequestInit) => {
-    expect([url, init.method]).toEqual(["/api/wiki/start-search", "POST"]);
-    const sent = JSON.parse(String(init.body));
-    asked.push(sent);
-    const { status, body } = await reply(sent.q);
-    return { status, ok: status === 200, json: async () => body };
+    expect([init.method, new Headers(init.headers).get("content-type")]).toEqual(["POST", "application/json"]);
+    const body = JSON.parse(String(init.body));
+    const search = url === "/api/wiki/start-search";
+    if (!search) expect(url).toBe("/chat/questions");
+    (search ? asked : sent).push(body);
+    const answer = await (search ? reply(body.q) : taken(init.signal!));
+    return { status: answer.status, ok: answer.status < 300, json: async () => (answer.body === "" ? JSON.parse("") : answer.body) };
   }) as unknown as typeof fetch;
   mod = await import("../components/wiki-start-box.ts");
   model = await import("../components/wiki-start-box-model.ts");
@@ -76,8 +82,9 @@ beforeEach(() => {
   lens.resetRailLensForTest();
   asked = [];
   went = [];
+  sent = [];
   reply = () => ready("Late fee");
-  sessionStorage.clear();
+  taken = () => made;
   g.__WIKI_START__ = BOX;
   document.body.innerHTML = '<div id="articleWrap"></div>';
   draw();
@@ -141,7 +148,7 @@ test.each(["010190 12345", "call 12.34.56", "1 2 3 4 5 6", "123-456", "123\u2013
   await sleep(PAUSE);
   submit();
   await sleep(PAUSE);
-  expect([asked.length, went, sessionStorage.length, titles()]).toEqual([1, [], 0, []]);
+  expect([asked.length, sent, titles()]).toEqual([1, [], []]);
   expect(notice()).toContain("Not sent: this could be");
 });
 
@@ -193,14 +200,12 @@ test.each<["no" | "en", string | null, string]>([
 test.each<["no" | "en", string]>([
   ["no", "Du er logget ut. Last siden på nytt for å logge inn."],
   ["en", "You are logged out. Load the page again to log in."],
-])("logged out (%s): the box says so, and «Ask the bot» still takes the question along", async (lang, text) => {
+])("logged out (%s): the search says so, and keeps the text", async (lang, text) => {
   redraw(lang, "ola");
   reply = () => ({ status: 401, body: {} });
   type("late fee");
   await sleep(PAUSE);
   expect([notice(), titles(), input().value]).toEqual([text, [], "late fee"]);
-  submit();
-  expect([went, JSON.parse(sessionStorage.getItem(START_QUESTION_KEY)!).q]).toEqual([["/chat"], "late fee"]);
 });
 
 test.each<["no" | "en", string]>([
@@ -223,13 +228,13 @@ test.each<["no" | "en", string]>([
   await sleep(PAUSE);
   submit();
   await sleep(PAUSE);
-  expect([asked, went, sessionStorage.length, input().value, notice()]).toEqual([[], [], 0, fits + "?", text]);
+  expect([asked, sent, input().value, notice()]).toEqual([[], [], fits + "?", text]);
   type(`  ${fits}  `);
   expect(notice()).toBe("");
   await sleep(PAUSE);
   expect(asked.map((a) => a.q)).toEqual([fits]);
   submit();
-  expect(went).toEqual(["/chat"]);
+  expect(sent).toEqual([{ bot: "ola", text: fits }]);
 });
 
 test("a refused text and a search that fails each get their own line, and no old pages", async () => {
@@ -305,12 +310,97 @@ test("an example fills the box and searches", async () => {
   expect([input().value, asked]).toEqual(["due date", [{ wiki: "library", q: "due date" }]]);
 });
 
-test("«Ask the bot» leaves the question for the chat and never in the address", () => {
-  type("  how long is a loan?  ");
+const closed = () => [input().disabled, $<HTMLButtonElement>("form button").disabled];
+/** Types a question, asks the bot, and lets the answer come. */
+const ask = async (answer: typeof taken, question = "How long is a loan?") => {
+  taken = answer;
+  type(question);
+  input().focus();
   submit();
-  expect(went).toEqual(["/chat"]);
-  const left = JSON.parse(sessionStorage.getItem(START_QUESTION_KEY)!);
-  expect([left.bot, left.q, Math.abs(Date.now() - left.at) < 2000]).toEqual(["ola", "how long is a loan?", true]);
+  await sleep(10);
+};
+
+test.each([
+  [{ threadId: "t/1" }, "/chat?bot=ola&thread=t%2F1"],
+  [{ threadId: "t-1", userId: "kari nes" }, "/chat?bot=ola&thread=t-1&user=kari+nes"],
+])("«Ask the bot» sends the question once, closed while it waits, and opens its conversation: %p", async (body, url) => {
+  let answer!: (r: Reply) => void;
+  await ask(() => new Promise((r) => (answer = r)), "  how long is a loan?  ");
+  expect([closed(), notice(), went]).toEqual([[true, true], "Sending the question to the bot.", []]);
+  expect($(".wiki-ask-notice").getAttribute("role")).toBe("status");
+  submit();
+  $("[data-example]").click();
+  escape();
+  lens.adoptRailListing(undefined, "no", null);
+  draw(); // in another language: not a second, open box
+  await sleep(PAUSE);
+  expect([closed(), notice(), input().value.trim()]).toEqual([[true, true], "Sending the question to the bot.", "how long is a loan?"]);
+  answer({ status: 202, body });
+  await sleep(10);
+  // Nothing was searched either: the pages would have come over the line.
+  expect([sent, asked, went]).toEqual([[{ bot: "ola", text: "how long is a loan?" }], [], [url]]);
+  expect(sessionStorage.length + localStorage.length).toBe(0);
+});
+
+const fail = (status: number, body: unknown = {}) => () => ({ status, body });
+const STOPPED = "Linje 1: fødselsnummer. Teksten ble stoppet, og ingenting er lagret eller sendt.";
+const UNSURE_NO = "Det er ikke sikkert at spørsmålet ble sendt. Se i chatten før du sender det på nytt.";
+const UNSURE_EN = "The question may not have been sent. Look in the chat before you send it again.";
+test.each<[string, typeof taken, no: string, en: string, chat?: boolean]>([
+  ["the scanner stopped it", fail(422, { code: "scanner_refused", error: STOPPED }), STOPPED, STOPPED],
+  ["the scanner cannot run", fail(503, { code: "scanner_unavailable", error: STOPPED }), STOPPED, STOPPED],
+  ["logged out", fail(401), "Du er logget ut. Last siden på nytt for å logge inn.", "You are logged out. Load the page again to log in."],
+  ["the bot is not here", fail(404, { code: "no_bot", error: "Bot not found" }), "Spørsmålet ble ikke sendt: boten er ikke her.", "The question was not sent: the bot is not here."],
+  ["no user is chosen", fail(409, { code: "no_user" }), "Spørsmålet ble ikke sendt: ingen bruker er valgt for boten. Velg en i chatten, eller spør der.", "The question was not sent: no user is chosen for the bot. Choose one in the chat, or ask there.", true],
+  ["the server fails", fail(500), "Spørsmålet ble ikke sendt. Prøv igjen.", "The question was not sent. Try again."],
+  ["a no that cannot be read", fail(403, ""), "Spørsmålet ble ikke sendt. Prøv igjen.", "The question was not sent. Try again."],
+  ["the network fails", () => { throw new TypeError("fetch failed"); }, UNSURE_NO, UNSURE_EN, true],
+  ["a proxy got no answer", fail(504, ""), UNSURE_NO, UNSURE_EN, true],
+  ["a yes that cannot be read", fail(202, ""), UNSURE_NO, UNSURE_EN, true],
+])("%s: the box says so, open again with the question and the focus", async (_, answer, no, en, chat = false) => {
+  for (const [lang, text] of [["no", no], ["en", en]] as const) {
+    redraw(lang, "ola");
+    await ask(answer);
+    const link = $<HTMLAnchorElement>(".wiki-ask-notice a");
+    expect(notice()).toBe(chat ? `${text} ${lang === "no" ? "Åpne chatten" : "Open the chat"}` : text);
+    expect(link?.getAttribute("href") ?? null).toBe(chat ? "/chat?bot=ola" : null);
+    expect($(".wiki-ask-notice").getAttribute("lang")).toBe(text === STOPPED ? "nb" : null);
+    expect([closed(), input().value, document.activeElement === input(), went]).toEqual([[false, false], "How long is a loan?", true, []]);
+    type("How long is a loan now?");
+    expect([notice(), $(".wiki-ask-notice").getAttribute("lang")]).toEqual(["", null]);
+    escape(); // or its search would come in the next test
+  }
+});
+
+test("no answer in 30 seconds: nobody knows, and the next press sends again", async () => {
+  const limit = new AbortController();
+  const real = AbortSignal.timeout;
+  const limits: number[] = [];
+  AbortSignal.timeout = (ms) => (limits.push(ms), limit.signal);
+  try {
+    await ask((signal) => new Promise((_, no) => signal.addEventListener("abort", () => no(signal.reason))));
+    expect(closed()).toEqual([true, true]);
+    limit.abort();
+    await sleep(10);
+    expect([limits, notice()]).toEqual([[30_000], `${UNSURE_EN} Open the chat`]);
+    await ask(() => made);
+    expect([sent.length, went.length]).toEqual([2, 1]);
+  } finally {
+    AbortSignal.timeout = real;
+  }
+});
+
+test("Back from the chat, with the page from the browser's memory: an empty, open box that asks again", async () => {
+  const shown = (persisted: boolean) => window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted }));
+  await ask(() => made);
+  shown(false);
+  expect(closed()).toEqual([true, true]);
+  shown(true);
+  expect([closed(), notice(), input().value]).toEqual([[false, false], "", ""]);
+  // Asked again, it is closed again: one page shown from memory opens it once.
+  await ask(() => new Promise(() => {}));
+  shown(true);
+  expect([closed(), sent.length]).toEqual([[true, true], 2]);
 });
 
 test("with no chat for the viewer the box only searches", async () => {
@@ -321,7 +411,7 @@ test("with no chat for the viewer the box only searches", async () => {
   type("late fee");
   submit();
   await sleep(20);
-  expect([went, sessionStorage.length, asked.length, titles()]).toEqual([[], 0, 1, ["Late fee"]]);
+  expect([sent, asked.length, titles()]).toEqual([[], 1, ["Late fee"]]);
 });
 
 test("the words follow the wiki's language, and a change of it keeps what is typed", () => {

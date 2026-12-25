@@ -1,19 +1,20 @@
 /// <reference lib="dom" />
 /**
  * The box on a wiki's first page: pages while you type, and «Ask the bot»,
- * which hands the question to the chat in session storage. Nothing here runs
- * at import; `renderStart` calls {@link holdStartBox} before it redraws the
+ * which sends the question and then opens the chat on its conversation.
+ * Nothing here runs at import; `renderStart` calls {@link holdStartBox} before it redraws the
  * page and puts the same element back after.
  */
-import { START_QUESTION_KEY, START_QUESTION_MAX, type StartQuestion } from "../../../bots/start-page.ts";
+import { START_QUESTION_MAX } from "../../../bots/start-page.ts";
 import { codePointLength } from "../../../format/question.ts";
 import type { StartAnswer } from "../../../wiki/start-search-service.ts";
 import { railLanguage } from "./wiki-rail-lens.ts";
-import { hasLongNumber, startBoxHtml, startBoxWords, startHitsHtml, type WikiStartBox } from "./wiki-start-box-model.ts";
+import { hasLongNumber, startBoxHtml, startBoxWords, startHitsHtml, type StartBoxWords, type WikiStartBox } from "./wiki-start-box-model.ts";
 
 export const START_BOX_ID = "wikiStartBox";
 const TYPING_PAUSE_MS = 140;
 const BUILDING_RETRY_MS = 500;
+const ASK_LIMIT_MS = 30_000;
 
 export interface StartBoxDeps {
   wiki: string;
@@ -36,12 +37,38 @@ export function holdStartBox(deps: StartBoxDeps): () => void {
     const head = document.querySelector("#articleWrap .wiki-start > .wiki-article-head");
     if (!box || !head) return;
     const lang = railLanguage();
-    if (held?.lang !== lang) held = { el: buildBox(box, deps, held?.el.querySelector("input")?.value ?? ""), lang };
+    // A box that is sending stays, or a second, open one could send the question again.
+    if (!held || (held.lang !== lang && !held.el.querySelector("input:disabled"))) held = { el: buildBox(box, deps, held?.el.querySelector("input")?.value ?? ""), lang };
     head.after(held.el);
     if (!focused?.isConnected) return;
     focused.focus({ preventScroll: true });
     if (caret) (focused as HTMLInputElement).setSelectionRange(...caret);
   };
+}
+
+/** Sends the question: the chat to open, or what to say, with a link to the chat where that helps. */
+async function sendQuestion(bot: string, text: string, w: StartBoxWords): Promise<{ go: string } | { say: string; nb?: boolean; chat?: boolean }> {
+  try {
+    const res = await fetch("/chat/questions", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ bot, text }),
+      signal: AbortSignal.timeout(ASK_LIMIT_MS),
+    });
+    if (res.status === 202) {
+      const { threadId, userId } = (await res.json()) as { threadId: string; userId?: string };
+      return { go: `/chat?${new URLSearchParams({ bot, thread: threadId, ...(userId ? { user: userId } : {}) })}` };
+    }
+    if (res.status === 401) return { say: w.loggedOut };
+    // A proxy's word that it got no answer is no «no».
+    if (res.status !== 502 && res.status !== 504) {
+      const { code = "", error = "" } = (await res.json().catch(() => ({}))) as { code?: string; error?: string };
+      if (["scanner_refused", "scanner_unavailable", "text_too_long"].includes(code)) return { say: error, nb: true };
+      if (code === "no_user") return { say: w.noUser, chat: true };
+      return { say: code === "no_bot" ? w.noBot : w.notSent };
+    }
+  } catch {}
+  return { say: w.unsure, chat: true };
 }
 
 function buildBox(box: WikiStartBox, deps: StartBoxDeps, typed: string): HTMLElement {
@@ -62,7 +89,9 @@ function buildBox(box: WikiStartBox, deps: StartBoxDeps, typed: string): HTMLEle
   let wait: ReturnType<typeof setTimeout> | undefined;
 
   const say = (text: string) => {
-    if (notice.textContent !== text) notice.textContent = text;
+    if (notice.textContent === text) return;
+    notice.textContent = text;
+    notice.removeAttribute("lang");
   };
   const show = (html: string, summary: string) => {
     hits.innerHTML = html;
@@ -117,27 +146,53 @@ function buildBox(box: WikiStartBox, deps: StartBoxDeps, typed: string): HTMLEle
     }
   };
 
-  const ask = (bot: string) => {
+  const sending = (on: boolean) => {
+    input.disabled = el.querySelector<HTMLButtonElement>("form button")!.disabled = on;
+  };
+
+  const ask = async (bot: string) => {
     const q = input.value.trim();
     if (!q) return input.focus();
     if (stopped(q)) return look();
-    const question: StartQuestion = { bot, q, at: Date.now() };
-    try {
-      sessionStorage.setItem(START_QUESTION_KEY, JSON.stringify(question));
-    } catch {
-      return say(w.noStorage);
+    clearTimeout(wait);
+    turn++;
+    sending(true);
+    say(w.sending);
+    const outcome = await sendQuestion(bot, q, w);
+    if ("go" in outcome) {
+      // Back can show this very page again, as it was left.
+      const back = (e: PageTransitionEvent) => {
+        if (!e.persisted) return;
+        window.removeEventListener("pageshow", back);
+        input.value = "";
+        sending(false);
+        clear();
+      };
+      window.addEventListener("pageshow", back);
+      return deps.go(outcome.go);
     }
-    deps.go("/chat");
+    sending(false);
+    say(outcome.say);
+    if (outcome.nb) notice.lang = "nb";
+    if (outcome.chat) {
+      const link = document.createElement("a");
+      link.href = `/chat?${new URLSearchParams({ bot })}`;
+      link.textContent = w.openChat;
+      notice.append(" ", link);
+    }
+    const at = document.activeElement;
+    if (!at || at === document.body || el.contains(at)) input.focus();
   };
 
   input.addEventListener("input", () => look());
   el.querySelector("form")!.addEventListener("submit", (e) => {
     e.preventDefault();
+    if (input.disabled) return;
     if (box.bot === null) look(0);
-    else ask(box.bot);
+    else void ask(box.bot);
   });
   el.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape") return;
+    if (e.key !== "Escape" || input.disabled) return;
     clearTimeout(wait);
     turn++;
     if (hits.hidden && !notice.textContent) return;
@@ -148,7 +203,7 @@ function buildBox(box: WikiStartBox, deps: StartBoxDeps, typed: string): HTMLEle
   });
   examples?.addEventListener("click", (e) => {
     const picked = (e.target as HTMLElement).closest("[data-example]");
-    if (!picked) return;
+    if (!picked || input.disabled) return;
     input.value = picked.textContent ?? "";
     input.focus();
     look(0);

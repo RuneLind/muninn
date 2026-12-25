@@ -22,7 +22,7 @@ import { authedFetchScript, EXPIRED_BANNER_ID } from "./components/authed-fetch.
 import { threadReadMergeScript } from "./components/thread-read-merge.ts";
 import type { AuthRole } from "../../auth/role.ts";
 import type { IdentityProvider } from "../../auth/introspect.ts";
-import { startQuestionScript } from "./components/start-question.ts";
+import { startExamplesScript } from "./components/start-question.ts";
 import { wsRetryScript, WS_STALLED_NOTICE_ID, WS_STALLED_NOTICE_TEXT } from "./components/ws-retry.ts";
 
 /** Above the message box for role `user`. */
@@ -88,7 +88,6 @@ export async function renderChatPage(opts?: { role?: AuthRole | null; authProvid
       </div>
       <div class="chat-wiki-bar" id="chatWikiBar" hidden></div>
       <div class="chat-link-notice" id="chatLinkNotice" role="status" hidden></div>
-      <div class="chat-link-notice" id="chatStartNotice" role="status" hidden></div>
       <div class="chat-body">
         ${requestProgressHtml()}
         <div class="chat-messages" id="chatMessages">
@@ -741,22 +740,17 @@ const CHAT_SCRIPT = `
   // ── Thread manager functions (from thread-manager.ts) ──
   ${threadManagerScript()}
 
-  // ── The question from a wiki's first page, and the example buttons (from start-question.ts) ──
-  ${startQuestionScript()}
+  // ── The example buttons of an empty chat (from start-question.ts) ──
+  ${startExamplesScript()}
 
   // ── A wiki thread's page bar, chip and Continue (from wiki-thread-bar.ts) ──
   ${wikiThreadBarScript()}
 
-  // While a question from a wiki's first page is on its way there is no thread to ask for.
-  function showNoThread() {
-    chatMessages.innerHTML = startQuestion ? '' : '<div class="empty-state">Select a thread from the sidebar</div>';
-    chatHeader.querySelector('.chat-title').textContent = startQuestion ? '' : 'Select a thread';
-  }
-
   function clearChat() {
-    showNoThread();
+    chatMessages.innerHTML = '<div class="empty-state">Select a thread from the sidebar</div>';
     chatInput.disabled = true;
     chatSend.disabled = true;
+    chatHeader.querySelector('.chat-title').textContent = 'Select a thread';
     document.getElementById('chatDescription').textContent = '';
     renderWikiBar(null, null, false);
     var arPill = document.getElementById('autoRespondPill');
@@ -1251,7 +1245,7 @@ const CHAT_SCRIPT = `
     if (getSkipExtractions()) {
       payload.skipExtractions = true;
     }
-    var sendRes = await postTo(send.convId, payload, send.limit);
+    var sendRes = await postTo(send.convId, payload);
     var errBody = await refusalOf(sendRes);
     // The server restarted before this conversation had a stored message, so it
     // no longer knows it: nothing was stored. Made again, and sent once more.
@@ -1259,7 +1253,7 @@ const CHAT_SCRIPT = `
       send.forgotten = true;
       var remade = await remakeConversation(send.convId);
       if (remade) {
-        sendRes = await postTo(remade, payload, send.limit);
+        sendRes = await postTo(remade, payload);
         errBody = await refusalOf(sendRes);
       } else errBody = { error: 'the server restarted, and the conversation could not be opened again' };
     }
@@ -1301,13 +1295,12 @@ const CHAT_SCRIPT = `
     }
   }
 
-  async function postTo(convId, payload, limit) {
+  async function postTo(convId, payload) {
     try {
       return await authedFetch('/chat/conversations/' + convId + '/messages', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
-        signal: limit,
       });
     } catch { return null; }
   }
@@ -2044,8 +2037,8 @@ const CHAT_SCRIPT = `
     if (!hasDeepLink) {
       // Auto-select: use stored bot if valid, otherwise first bot
       var initialBot = selectedBot && botNames.indexOf(selectedBot) !== -1 ? selectedBot : (botNames[0] || '');
-      if (!askStartQuestion(botNames, initialBot) && initialBot) selectBot(initialBot);
-    } else skipStartQuestion();
+      if (initialBot) selectBot(initialBot);
+    }
   }
   init();
 })();

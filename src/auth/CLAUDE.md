@@ -1034,7 +1034,7 @@ is the one surface the user zone is written around.
    path}`, the deny list's shape read the other way; answer cards PR 5), and
    POST on `/api/wiki/quiz/verdict` (fag quiz P2; the handler refuses a viewer
    in no answer group) and `/api/wiki/start-search` (the first page's search box;
-   it writes nothing). The exports, their confirms and the redact under
+   it writes nothing; its «Ask the bot» posts to `/chat/questions`, in the zone by `/chat/`, which reads no id from the body). The exports, their confirms and the redact under
    `/api/wiki/answers/*` and `/api/wiki/quiz/export*` are exact-path misses, so
    they stay default-deny, and PUT/DELETE/OPTIONS on those paths too. The zone middleware is told at mount (`createZoneMiddleware(auth, { wikiReadSlice
    })`, from `servesWikiReadSliceOnly`); on a default-profile instance those
