@@ -309,11 +309,18 @@ test("on a wiki page the same text stands where the page's own margins and line 
     })));
   expect(seen).toEqual(seen.map(() => ({ margins: ["20px", "8px"], breakAfter: true })));
   // The heading's own margin above and under it, or the larger one of the table, quote or heading under it.
-  const space = await spaceBeside(page, ".wiki-article :is(h3, h4)");
-  expect(space.map((s) => [s.text, s.above === null ? null : Math.round(s.above), Math.round(s.below!)])).toEqual([
+  const want: [string, number | null, number][] = [
     ["Opening hours", null, 8], ["Late returns", 20, 8], ["Where", 20, 8], ["Baking days", 20, 8], ["Pickup", 20, 8],
     ["Boxes", 20, 12], ["What it does", 20, 8], ["Why", 20, 10], ["Rules", 20, 20], ["For children", 20, 8],
-  ]);
+  ];
+  const space = await spaceBeside(page, ".wiki-article :is(h3, h4)");
+  expect(space.map((s) => s.text)).toEqual(want.map(([text]) => text));
+  // A letter's box is up to a pixel off the middle of its line, by the system's font.
+  for (const [i, [text, above, below]] of want.entries()) {
+    if (above === null) expect(space[i]!.above, text).toBeNull();
+    else expect(Math.abs(space[i]!.above! - above), `above ${text}`).toBeLessThan(1.5);
+    expect(Math.abs(space[i]!.below! - below), `under ${text}`).toBeLessThan(1.5);
+  }
 });
 
 test("a heading in a box on a wiki page has no space above, first or after plain text", async ({ page }) => {
