@@ -86,6 +86,7 @@ import { questionLabels, type QuestionLanguage } from "../format/question-labels
 import { laneCountText, laneSumPhrase, laneUnit, laneWords, type LaneCount } from "../format/lane-roles.ts";
 import { leadSentence } from "../format/lead-sentence.ts";
 import {
+  decodeEntities,
   isMoreBlock,
   markStatePhrases,
   MORE_LABELS,
@@ -807,6 +808,9 @@ export function readerCellText(raw: string): string {
 /** {@link readerCellText}, each wikilink of the call in progress as its text. */
 const linkedCellText = (raw: string): string => peekText(readerCellText(raw)).trim();
 
+/** A text of the page in words, for an attribute. White space stays, so a text without signs comes back as written. */
+const attrWords = (raw: string): string => decodeEntities(peekText(htmlText(withoutFactChrome(renderInlineWith(raw, false)))));
+
 /** A card's body: `plain`, the blocks as written, or on the reader's page
  *  render the same blocks with the answer table as boxes. */
 function questionBodyHtml(q: { attrs: Record<string, string>; children: Block[] }, plain: string): string {
@@ -1145,7 +1149,7 @@ function caseBoardHtml(src: string, labelsAttr: string | undefined, view: CaseBo
     const language = currentLanguage;
     dots = `\x00CASEDOTS${currentCaseDotsPending.length}\x00`;
     currentCaseDotsPending.push((nth) => {
-      const at = { language, file, nth };
+      const at = { language, file, nth, printed: peekText, words: attrWords };
       return { file, ...(view === "dots" ? { html: dotsView!(board.cases, labels, at) } : limitView!(board, labels, limitAttrs, at)) };
     });
   }

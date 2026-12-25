@@ -55,6 +55,26 @@ describe("the squares", () => {
   });
 });
 
+describe("a label's links and signs", () => {
+  const labelled = (label: string) => dotsOf(reader(`<CaseBoard src="cases.yaml" view="dots" labels="hold:${label}" />`))[1];
+
+  test("a name, a title and the spoken line hold their words", () => {
+    const html = reader('<CaseBoard src="cases.yaml" view="dots" labels="hold:**on hold** &amp; `kept` by [[Renewals|the rules]],ok:see [[Returns]]" />');
+    expect(dotsOf(html)).toEqual([
+      ["hold", "LIB-101: on hold &amp; kept by the rules", "LIB-101 — on hold &amp; kept by the rules: Waits for a Renewal"],
+      ["hold", "LIB-103: on hold &amp; kept by the rules", "LIB-103 — on hold &amp; kept by the rules"],
+      ["none", "LIB-105: none", "LIB-105 — none"],
+      ["ok", "LIB-102: see Returns", "LIB-102 — see Returns: back on the shelf"],
+      ["unknown", "LIB-104: unknown", "LIB-104 — unknown"],
+    ]);
+    expect([...html.matchAll(/title="(LIB-101[^"]*)"/g)].map((m) => m[1])).toEqual(["LIB-101: on hold &amp; kept by the rules"]);
+  });
+  test.each(["held  back", "2*3 or user_id", "<14 and >3", "R & D", "50% (max.)", "D7 – «på vent»", "ventet > 14 dager", "a/b.ts", "#4"])("a label without them stands as written: %s", (label) => {
+    const said = label.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    expect(labelled(label)).toEqual(["hold", `LIB-103: ${said}`, `LIB-103 — ${said}`]);
+  });
+});
+
 describe("edge cases", () => {
   test("an empty board, a missing src and a broken file draw no squares", () => {
     expect(reader(DOTS, "[]\n")).not.toContain("cb-dots");

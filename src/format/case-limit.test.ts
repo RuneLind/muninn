@@ -309,6 +309,49 @@ describe("the picture", () => {
     const more = d.querySelector<HTMLElement>(".cbl-more")!;
     expect([0, 1].map(() => (more.click(), heading()))).toEqual([words, `${words}: 10 ${of} 11`]);
   });
+  /** The words of a page that writes links and signs in its unit and labels, as every name of the picture says them. */
+  const SIGNED = '<CaseBoard src="loans.yaml" view="limit" number="days" limit="14" unit="[[Open days|days]] *net*" labels="ok:see [[Returns]],wrong:**late** &amp; `lost` [fee](https://example.org/fee),wait:<14 and >3" />';
+  test("a name, a title and a spoken text hold the words of a link, bold, code and an entity, not their signs", () => {
+    const { d, press } = liveHtml(reader(SIGNED, `${YAML}- {id: "LIB-8 **b**", status: wait, days: 50}\n`));
+    const get = (sel: string, name: string) => d.querySelector(sel)!.getAttribute(name);
+    const mark = '.cbl-mark[data-cbl-v="15"]';
+    expect(get(mark, "title")).toBe("LIB-3: late & lost fee, 15 days net");
+    expect(get(mark, "aria-label")).toBe("LIB-3: late & lost fee, 15 days net, over the line");
+    expect(get(mark, "data-cb-say")).toBe("LIB-3 — late & lost fee, 15 days net: a < b & c");
+    expect(get(".cbl", "aria-label")).toBe("Cases by days net: loans.yaml");
+    expect(get(".cbl-range", "aria-label")).toBe("Move the line: days net");
+    const said = "14 days net. Over: 4 cases, 2 <14 and >3, 2 late & lost fee";
+    expect(get(".cbl-range", "aria-valuetext")).toBe(said);
+    press("ArrowRight");
+    expect(get(".cbl-range", "aria-valuetext")).toBe("15 days net. Over: 3 cases, 2 <14 and >3, 1 late & lost fee");
+    press("ArrowLeft");
+    expect(get(".cbl-range", "aria-valuetext")).toBe(said);
+    // A case's own id is no text of the page: it is said as the row prints it.
+    expect(get('.cbl-mark[data-cbl-v="50"]', "title")).toBe("LIB-8 **b**: <14 and >3, 50 days net");
+  });
+  test("the room kept for a text is the text as printed: a link's words, and the signs the page shows", () => {
+    const { d } = liveHtml(reader(SIGNED));
+    const flat = (s: string) => s.replace(/\d+/g, "#").replace(/#[^#]*$/, (m) => m.replace(/ cases?$/, ""));
+    const kept = [...d.querySelectorAll<HTMLElement>("[data-cbl-fit]")].map((el) => [flat(el.dataset.cblFit!), flat(el.lastElementChild!.textContent!.trim())]);
+    expect(kept).toHaveLength(8);
+    for (const [room, printed] of kept) expect(room).toBe(printed!);
+    const unit = d.querySelector(".cbl-unit")!.textContent!;
+    expect(unit).toBe(" days *net*");
+    expect(d.querySelector(".cbl-grip")!.getAttribute("style")).toBe(`--g:${"00".length + unit.length}`);
+  });
+  test("an id written from right to left stands apart from its number: in the lists, and in the line the script writes", () => {
+    const id = "مرحبا بالعالم";
+    const { d } = liveHtml(reader(LIMIT, `${YAML}- {id: ${id}, status: wait, days: 22}\n- {id: ${id} ب, status: ok}\n`));
+    const alone = (sel: string) => d.querySelector(`${sel} bdi`)?.textContent ?? null;
+    expect(alone('.cbl-list > li[data-cbl-v="22"] > .cbl-ref')).toBe(id);
+    expect([...d.querySelectorAll(".cbl-none .cbl-ref")].map((a) => a.querySelector("bdi")?.textContent ?? null)).toEqual(["LIB-6", "LIB-7", `${id} ب`]);
+    const mark = d.querySelector<HTMLElement>('.cbl-mark[data-cbl-v="22"]')!;
+    const line = d.querySelector(".cb-dots-say")!;
+    mark.click();
+    expect([alone(".cb-dots-say"), line.textContent]).toEqual([id, `${id} — still out, 22 days`]);
+    mark.click();
+    expect(line.childNodes.length).toBe(0);
+  });
   test("a case without the number is counted and named; text that looks like a number is none", () => {
     expect(text(html)).toContain("2 cases have no number: LIB-6, LIB-7");
   });

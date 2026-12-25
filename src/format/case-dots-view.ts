@@ -25,12 +25,13 @@ export function caseDotsViewHtml(cases: readonly BoardCase[], labels: CaseLabels
   const groups = groupCases([...cases])
     .map((g) => {
       const label = caseStatusLabel(g.status, labels);
+      const said = board.words(label);
       const glyph = CASE_GLYPH[g.status];
       const dots = g.cases
         .map((c) => {
-          const name = `${c.id}: ${label}`;
+          const name = `${c.id}: ${said}`;
           const kort = visibleText(caseKort(c));
-          const say = kort ? `${c.id} — ${label}: ${kort}` : `${c.id} — ${label}`;
+          const say = kort ? `${c.id} — ${said}: ${kort}` : `${c.id} — ${said}`;
           const tab = first ? "0" : "-1";
           first = false;
           return (

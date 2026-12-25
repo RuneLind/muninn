@@ -303,6 +303,10 @@ export interface CaseDotsBoard {
   language: QuestionLanguage;
   file: string;
   nth: number;
+  /** A text of the page as it is printed: a wikilink as its words, other signs as written. */
+  printed: (raw: string) => string;
+  /** The same text in words alone, for a name, a title or a spoken text: no signs of links, bold or code, and an entity as its character. */
+  words: (raw: string) => string;
 }
 
 /** The reader's dots view (`case-dots-view.ts`), passed to `formatWebHtml`. */

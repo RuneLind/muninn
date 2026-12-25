@@ -575,7 +575,7 @@ D5 in the same plan. The body is a list of page links in reading order (`[[path|
 
 **A drag ends without `pointerup` too:** at the first move with the main button up, and on `pointercancel`, `lostpointercapture` and the window's `blur`. A menu or another program can take the `pointerup`, and the line then followed a mouse with no button held. The same places clear `held`, the slider's own press.
 
-**In words:** a comma parts the counts on a side, and the slider's `aria-valuetext` says how the cases over the line ended, without the statuses that have none.
+**In words:** a comma parts the counts on a side, and the slider's `aria-valuetext` says how the cases over the line ended, without the statuses that have none. Each name, title and spoken text of this view and of the dots view gives the unit and the labels in words (`CaseDotsBoard.words`: a link as its words, no signs, an entity as its character); `data-cbl-fit` and the handle's width use them as printed (`printed`), since they keep room for the printed text. A case's id stands in a `<bdi>` in the lists and in the line the script writes (`data-cb-id`), so one written from right to left keeps its number beside it.
 
 The rows stay under the picture, as under the dots. Every other surface renders the board byte for byte as without `view=`. CSS is `caseLimitCss`, in the view's file. Pinned by `case-limit.test.ts`, `wiki-export-html.test.ts` and `e2e/wiki-case-limit.spec.ts`.
 

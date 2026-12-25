@@ -28,7 +28,13 @@ export function installCasePictures(doc: Document, stateOf: typeof caseLimitStat
       b.setAttribute("tabindex", b === dot ? "0" : "-1");
     });
     const say = box.querySelector<HTMLElement>(".cb-dots-say");
-    if (say) say.textContent = on ? (dot.dataset.cbSay ?? "") : "";
+    if (!say) return;
+    const text = on ? (dot.dataset.cbSay ?? "") : "";
+    // The limit view gives the id by itself: one written from right to left must not move the words after it.
+    const id = on ? (dot.dataset.cbId ?? "") : "";
+    const name = doc.createElement("bdi");
+    name.textContent = id;
+    say.replaceChildren(...(id ? [name, text.slice(id.length)] : text ? [text] : []));
   });
 
   // The marks are one tab stop; the arrow keys, Home and End move between them.
@@ -80,7 +86,7 @@ export function installCasePictures(doc: Document, stateOf: typeof caseLimitStat
     });
     const ended = Array.from(box.querySelectorAll<HTMLElement>("[data-cbl-side=over] [data-cbl-by]"))
       .filter((part) => now.over.by[part.dataset.cblBy ?? ""])
-      .map((part) => part.lastElementChild!.textContent!.replace(/, $/, ""));
+      .map((part) => `${now.over.by[part.dataset.cblBy!]} ${part.dataset.cblSay}`);
     range.setAttribute("aria-valuetext", `${now.value}${box.dataset.cblUnit ?? ""}. Over: ${[now.over.total, ...ended].join(", ")}`);
     const more = box.querySelector<HTMLElement>(".cbl-more")!;
     const all = more.getAttribute("aria-expanded") === "true";

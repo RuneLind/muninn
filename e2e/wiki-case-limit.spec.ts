@@ -68,6 +68,8 @@ const FILES: Record<string, string> = {
   "tower.mdx": page("Tower", `<CaseBoard src="tower.yaml" view="limit" number="days" limit="19" unit="days" ${LABELS} />`),
   "long.mdx": page("Long", `<CaseBoard src="loans.yaml" view="limit" number="days" limit="14" unit="${LONG_UNIT}" labels="ok:${LONG_LABEL},wrong:${LONG_WORD},wait:still out" />`),
   "word.mdx": page("Word", `<CaseBoard src="loans.yaml" view="limit" number="days" limit="14" unit="${LONG_WORD}${LONG_WORD}" ${LABELS} />`),
+  "rtl.yaml": "- {id: مرحبا بالعالم, status: wrong, days: 22}\n- {id: LIB-1, status: ok, days: 3}\n- {id: LIB-2, status: ok, days: 5}\n",
+  "rtl.mdx": page("Right to left", `<CaseBoard src="rtl.yaml" view="limit" number="days" limit="14" unit="days" labels="wrong:22 or later" />`),
   "refused.mdx": page("Refused", `<CaseBoard src="loans.yaml" view="limit" number="weeks" limit="2" />`),
 };
 
@@ -537,6 +539,32 @@ test("the counts are parted by a comma for a screen reader, and stay so when the
   await b.locator(".cbl-range").press("ArrowRight");
   expect(await heard()).toMatch(/2 still out, 1 came back late, 0 came back in time/);
   await over.screenshot({ path: test.info().outputPath("side.png") });
+});
+
+test("an id written from right to left keeps the number after it on its right side, in the list and in the line the script writes", async ({ page: p }) => {
+  const b = await open(p, "rtl.mdx");
+  await b.locator('.cbl-mark[data-cbl-v="22"]').click();
+  await expect(b.locator(".cb-dots-say")).toHaveText("مرحبا بالعالم — 22 or later, 22 days");
+  // How far right of the id the first number after it is drawn. In the line that number is the label's: a word between them would hide the fault.
+  const gaps = await b.evaluate((el) =>
+    [".cbl-list > li:not([hidden])", ".cb-dots-say"].map((sel) => {
+      const line = el.querySelector(sel)!;
+      const box = (text: string) => {
+        const walk = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+        for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+          const at = n.textContent!.indexOf(text);
+          if (at < 0) continue;
+          const r = document.createRange();
+          r.setStart(n, at);
+          r.setEnd(n, at + text.length);
+          return r.getBoundingClientRect();
+        }
+        throw new Error(`no ${text} in ${sel}`);
+      };
+      return box("22").left - box("مرحبا بالعالم").right;
+    }),
+  );
+  expect(gaps.map((g) => g > 0)).toEqual([true, true]);
 });
 
 test("print keeps the picture and leaves the controls out; a board that cannot be drawn says why", async ({ page: p }) => {
