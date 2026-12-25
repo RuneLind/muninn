@@ -30,7 +30,7 @@ const doc = (html: string) => {
 const texts = (d: ParentNode, sel: string) => [...d.querySelectorAll(sel)].map((e) => e.textContent!.replace(/\s+/g, " ").trim());
 const why = (md: string, language?: "no") => {
   const d = doc(render(md, language));
-  expect(d.querySelector(".qv")).toBeNull();
+  expect(d.querySelectorAll(".qv").length).toBe(0);
   return d.querySelector(".qv-why")?.textContent ?? null;
 };
 const lists = (d: ParentNode) => ["on", "off"].map((l) => [d.querySelector(`[data-qv-count="${l}"]`)!.textContent, ...texts(d, `[data-qv-list="${l}"]:not([hidden])`)]);
@@ -147,6 +147,7 @@ describe("the picture", () => {
 
 describe("which rows a cell names", () => {
   const PARTS = ["1 Button", "2. Message", "2b: Lamp", "Shelf"];
+  const TRIO = ["Message", "Email", "message, email", "3 Lamp"];
   const DOTS = ["1.1 Button", "1.2 Message", "1.2.3) Lamp"];
   // What the cell names, in its order: a row, or «?» with what was said for none, «??» for several.
   const CASES: [string, string[], string, string[]][] = [
@@ -173,6 +174,16 @@ describe("which rows a cell names", () => {
     ["the start of a longer name is no row", ["Button", "Button, big, red"], "Button, big", ["Button", "?big"]],
     ["several, for a name with a comma", ["Button, big", "button, big"], "BUTTON, big, 7", ["??BUTTON, big", "?7"]],
     ["the start of a name does not take the row after it", ["a, a, b", "a"], "a, a, a, b", ["a", "a, a, b"]],
+    ["two rows written exactly so win over a longer one", TRIO, "Message, Email", ["Message", "Email"]],
+    ["and the longer one when that is written exactly so", TRIO, "message, email", ["message, email"]],
+    ["two ways in other capitals is several", TRIO, "MESSAGE, EMAIL", ["??MESSAGE, EMAIL"]],
+    ["two ways, and only half of it written exactly so", TRIO, "Message, email", ["??Message, email"]],
+    ["a doubt leaves the names beside it", TRIO, "3, MESSAGE, EMAIL, 3 lamp", ["3 Lamp", "??MESSAGE, EMAIL"]],
+    ["a number does not take the exact names beside it", TRIO, "Message, Email, 3", ["Message", "Email", "3 Lamp"]],
+    ["a name in other capitals that is also a number", ["2b", "2B Lamp"], "2B", ["??2B"]],
+    ["two rows with one name", ["Lamp", "Lamp"], "Lamp", ["??Lamp"]],
+    ["the longest name does not leave the rest unread", ["a", "a, b", "b, c"], "a, b, c", ["a", "b, c"]],
+    ["a space before the comma", PARTS, "1 , 2", ["1 Button", "2. Message"]],
   ];
   for (const [name, names, cell, expected] of CASES) {
     test(name, () => {
@@ -182,19 +193,21 @@ describe("which rows a cell names", () => {
       expect(rows.map((r) => names[r]!)).toEqual(expected.filter((e) => !e.startsWith("?")));
     });
   }
-  // The smaller size first, so that a slow reading fails there and does not go on for minutes.
-  for (const commas of [800, 3000]) {
-    test(`a cell with ${commas} commas is quick`, () => {
-      const many = Array.from({ length: 300 }, (_, i) => `Part ${i}, size ${i}, red`);
-      const same = [`${"a, ".repeat(commas / 2)}b`, "a"];
-      const start = performance.now();
-      expect(rowReader(["Button"])(Array(commas + 1).fill("x").join(", ")).unknown).toHaveLength(commas + 1);
-      expect(performance.now() - start).toBeLessThan(1000);
-      expect(rowReader(many)(Array.from({ length: commas + 1 }, (_, i) => many[i % 300]).join(", ")).rows).toHaveLength(300);
-      expect(rowReader(same)(Array(commas + 1).fill("a").join(", "))).toEqual({ rows: [1], unknown: [] });
-      expect(performance.now() - start).toBeLessThan(1000);
-    });
-  }
+  test("20 commas are read, and 21 are too many for any names", () => {
+    const cell = (commas: number) => Array(commas + 1).fill("a").join(", ");
+    for (const names of [["a"], ["a", `${"a, ".repeat(15)}b`]]) {
+      expect(rowReader(names)(cell(20))).toEqual({ rows: [0], unknown: [] });
+      expect(rowReader(names)(cell(21))).toEqual({ rows: [], unknown: [{ said: "21", why: "long" }] });
+    }
+  });
+  test("a name that nearly fits from every comma is quick", () => {
+    const names = [`${"a, ".repeat(1500)}b`, ...Array.from({ length: 99 }, (_, i) => `Part ${i}`)];
+    const read = rowReader(names);
+    const cell = Array(1501).fill("a").join(", ");
+    const start = performance.now();
+    for (const _ of names) read(cell);
+    expect(performance.now() - start).toBeLessThan(100);
+  });
 });
 
 describe("a table with no picture says why", () => {
@@ -207,11 +220,15 @@ describe("a table with no picture says why", () => {
   const CASES: [string, string, string][] = [
     ["a name that is no row", card(PACK(), step(0, "| 1 |", "| 7 |"), LIST), "the step «Reserves a book» names «7», which is no row of the package"],
     ["the total is no row", card(PACK(), step(0, "| 1 |", "| All |"), LIST), "the step «Reserves a book» names «All», which is no row of the package"],
-    ["a number two rows begin with", card(PACK([ROWS[0]!, ROWS[1]!, ROWS[2]!.replace("3 Lamp", "1 Lamp")], "Note"), VISIT(), LIST), "the step «Reserves a book» names «1», which fits more than one row"],
+    ["a number two rows begin with", card(PACK([ROWS[0]!, ROWS[1]!, ROWS[2]!.replace("3 Lamp", "1 Lamp")], "Note"), VISIT(), LIST), "the step «Reserves a book» names «1», which fits more than one row: «1 Button» or «1 Lamp»"],
     ["a count that is more", card(row(0, "| $2 | 1 |", "| $2 | 2 |"), VISIT(), LIST), "the row «1 Button» says 2 under «Moments changed», and the steps give 1"],
     ["a count that is empty", card(row(0, "| $2 | 1 |", "| $2 | |"), VISIT(), LIST), "the row «1 Button» says 0 under «Moments changed», and the steps give 1"],
     ["a row, and a dash for the new text", card(PACK(), step(0, "Presses a button", "—"), LIST), "the step «Reserves a book» has a row under «Row», and no new text under «With it»"],
     ["a row, and no new text", card(PACK(), step(0, "Presses a button", ""), LIST), "the step «Reserves a book» has a row under «Row», and no new text under «With it»"],
+    ["a row, and today's text again", card(PACK(), step(0, "Presses a button", "**Calls**  the [library](https://example.com)"), LIST), "the step «Reserves a book» has a row under «Row», and the same text under «Today» and «With it»"],
+    ["a name that can be read in two ways", card(PACK([ROWS[0]!, ROWS[1]!, ROWS[2]!.replace("3 Lamp", "message, by"), ROWS[2]!.replace("3 Lamp", "Message"), ROWS[2]!.replace("3 Lamp", "By")], "Note").replace("$9", "$17"), step(0, "| 1 |", "| MESSAGE, BY |"), LIST), "the step «Reserves a book» names «MESSAGE, BY», which fits more than one row: «message, by» or «Message» + «By»"],
+    ["too many commas under Row", card(PACK(), step(0, "| 1 |", `| 1${", 1".repeat(21)} |`), LIST), "the step «Reserves a book» has 21 commas under «Row», and 20 is the most"],
+    ["too many commas under Needs", card(row(1, "| 2 | 1 |", `| 2 | 1${", 1".repeat(21)} |`), VISIT(), LIST), "the row «2 Message, by post» has 21 commas under «Needs», and 20 is the most"],
     ["new text, and no row", card(PACK(), step(2, "| — | |", "| Finds it lit | |"), LIST), "the step «Finds the book» has new text under «With it», and no row under «Row» that changes it"],
     ["new text, and a dash for the row", card(PACK(), step(2, "| — | |", "| Finds it lit | — |"), LIST), "the step «Finds the book» has new text under «With it», and no row under «Row» that changes it"],
     ["a comma too many under Row", card(PACK(), step(0, "| 1 |", "| 1, |"), LIST), "the step «Reserves a book» has a comma too many under «Row»"],
@@ -246,6 +263,7 @@ describe("a table with no picture says why", () => {
     const head = HEAD.replace("With it | Row", "Med det | Rad");
     const said = (i: number, from: string, to: string) => why(card(PACK(), step(i, from, to).replace(HEAD, head), LIST), "no")!.replace("Vist som tabell og ikke som tegning: ", "");
     expect(said(0, "Presses a button", "—")).toBe("steget «Reserves a book» har en rad under «Rad», og ingen ny tekst under «Med det».");
+    expect(said(0, "Presses a button", "Calls the library")).toBe("steget «Reserves a book» har en rad under «Rad», og samme tekst under «Today» og «Med det».");
     expect(said(2, "| — | |", "| Finds it lit | |")).toBe("steget «Finds the book» har ny tekst under «Med det», og ingen rad under «Rad» som endrer det.");
     expect(said(2, "| — | |", "| — | | x |")).toBe("steget «Finds the book» har flere celler enn det er overskrifter.");
   });
@@ -255,6 +273,8 @@ describe("a table with no picture says why", () => {
     expect(said(SHARED("9"), SHARED_VISIT)).toBe("summen «All» sier 9 under «Moments changed», og riktig ville vært 3, stegene som endres, eller 4, radene lagt sammen.");
     expect(said(PACK(), step(0, "| 1 |", "| 1, |"))).toBe("steget «Reserves a book» har et komma for mye under «Row».");
     expect(said(row(1, "| 2 | 1 |", "| 2 | 1, |"), VISIT())).toBe("raden «2 Message, by post» har et komma for mye under «Needs».");
+    expect(said(PACK(), step(0, "| 1 |", `| 1${", 1".repeat(21)} |`))).toBe("steget «Reserves a book» har 21 komma under «Row», og 20 er det meste.");
+    expect(said(PACK([ROWS[0]!, ROWS[1]!, ROWS[2]!.replace("3 Lamp", "1 Lamp")], "Note"), VISIT())).toBe("steget «Reserves a book» viser til «1», som passer på flere rader: «1 Button» eller «1 Lamp».");
   });
   test("a total may be the steps that change, the rows added up, or nothing", () => {
     for (const total of ["3", "4", "**4**", "", "—"]) expect([total, doc(render(card(SHARED(total), SHARED_VISIT, LIST))).querySelectorAll(".qv").length]).toEqual([total, 1]);
@@ -300,6 +320,13 @@ describe("what is left as it was", () => {
     expect(read(needs("", "1,", ""))).toEqual([[[], [0], []], ["The row «2 Message, by post» has a comma too many under «Needs»."], 1]);
     expect(read(needs("", "1, 2", ""))).toEqual([[[], [0], []], ["The row «2 Message, by post» needs itself."], 1]);
     expect(read(needs("", "2", ""))).toEqual([null, ["The row «2 Message, by post» needs itself."], 1]);
+    // A cell too long to read is no words when it names a row, and is needed for nothing.
+    const long = (name: string) => Array(22).fill(name).join(", ");
+    expect(read(needs("", long("1"), ""))).toEqual([null, ["The row «2 Message, by post» has 21 commas under «Needs», and 20 is the most."], 1]);
+    expect(read(needs("", long("a rope"), ""))).toEqual([null, [], 0]);
+    // A name that fits several rows is no words either.
+    const twice = PACK([ROWS[0]!, ROWS[1]!.replace("| 2 | 1 |", "| 2 | LAMP |"), ROWS[2]!.replace("3 Lamp", "Lamp"), "| lamp | $0 | 0 | | | |"]);
+    expect(read(twice)).toEqual([null, ["The row «2 Message, by post» needs «LAMP», which fits more than one row: «Lamp» or «lamp»."], 1]);
     // No cell names a row: words, and a number that is none.
     expect(read(needs("", "a ladder, a rope,", "9"))).toEqual([null, [], 0]);
     expect(read(needs("", "1", "2"))).toEqual([[[], [0], [1]], [], 0]);

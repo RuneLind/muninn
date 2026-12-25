@@ -90,6 +90,7 @@ describe("a package's picture on the board", () => {
       pack: [pkg(), visit("9"), "Then this.", LIST, REC],
       packNeeds: [pkg(["", "1"]), visit("9"), LIST, REC],
       packProse: [pkg(), visit("9"), LIST, PROSE, REC],
+      packSameText: [pkg(), visit().replace("In a bag", "**In one go**"), LIST, REC],
       badNeeds: [pkg(["", "7"]), visit(), LIST, REC],
       noPackage: ["First this.", visit(), "Then this.", LIST, REC],
       noPackageProse: [visit(), LIST, PROSE, REC],

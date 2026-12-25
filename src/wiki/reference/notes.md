@@ -2238,7 +2238,7 @@ Two info findings, page text only (`checkPageText`, so `wiki-check` reports them
 
 ### Lint check 35 — a card's visit (`question-visit`, `lint-visit.ts`)
 
-A warning for each reason the reader shows the visit in a `<Question>` card as a table, on the line of the row it is about, else of the table's headings. The reasons are `readVisits`' own (`src/format/question-visit.ts`), so the reader says something exactly when the check does. A card has one visit: each later table of steps before the answers is reported on its headings. In a card with no visit, each entry under `Needs` that names no other row is reported on its row, but only when some cell in the column names a row; else the column is text. The card is parsed with its wikilinks as they print (`componentsAsRead`). What the picture is: `src/web/reference/notes.md`, «A visit under a package».
+A warning for each reason the reader shows the visit in a `<Question>` card as a table, on the line of the row it is about, else of the table's headings. The reasons are `readVisits`' own (`src/format/question-visit.ts`), so the reader says something exactly when the check does. A card has one visit: each later table of steps before the answers is reported on its headings. In a card with no visit, each entry under `Needs` that names no other row is reported on its row, but only when some cell in the column names a row, or fits several; else the column is text. The first 100 are told, then how many more. The card is parsed with its wikilinks as they print (`componentsAsRead`). What the picture is: `src/web/reference/notes.md`, «A visit under a package».
 
 ### `plan-not-folded`
 

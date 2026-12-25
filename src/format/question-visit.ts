@@ -21,6 +21,10 @@ const COUNT_HEADS = ["moments changed", "øyeblikk endret"];
 
 export const VISIT_MIN_STEPS = 2;
 export const VISIT_MAX_STEPS = 30;
+/** The most commas in a cell that names rows: one with more is not read. */
+export const VISIT_MAX_COMMAS = 20;
+/** The most mistakes told one by one under `Needs`. */
+const MAX_NEEDS_FAULTS = 100;
 
 /** One step; the cells as written, `lane` its place in {@link QuestionVisit.who}. */
 export interface VisitStep {
@@ -80,15 +84,42 @@ interface NameNode {
 export interface RowsNamed {
   /** Each row once, in the cell's order. */
   rows: number[];
-  /** What names no one row; `comma` is an empty place beside a comma, told once. */
-  unknown: { said: string; why: "none" | "several" | "comma" }[];
+  /** What names no one row; `comma` is an empty place beside a comma, told once.
+   *  `long` is a cell with too many commas, and `said` is how many. */
+  unknown: ({ said: string; why: "none" | "comma" | "long" } | { said: string; why: "several"; ways: [string[], string[]] })[];
+}
+
+/** One place in a cell that names a row: the parts up to `end`, and every row they
+ *  can mean. `exact`: written as one row's name is, which leaves no doubt. */
+interface Run {
+  end: number;
+  rows: number[];
+  exact: boolean;
+}
+
+function follow(from: number, end: number, pick: (at: number) => Run | undefined): Run[] {
+  const out: Run[] = [];
+  for (let at = from; at < end; at = out.at(-1)!.end) out.push(pick(at)!);
+  return out;
+}
+
+/** The parts from `from` to `end` as names written exactly so, the longest first, or null. */
+function exactly(ways: ReadonlyMap<number, Run[]>, from: number, end: number): Run[] | null {
+  const next = new Map<number, Run>();
+  for (let at = end - 1; at >= from; at--) {
+    const run = ways.get(at)?.findLast((r) => r.exact && (r.end === end || next.has(r.end)));
+    if (run) next.set(at, run);
+  }
+  return next.has(from) ? follow(from, end, (at) => next.get(at)) : null;
 }
 
 /**
  * Reads the cells that name rows of `names` with commas between them: by a whole
- * name, capitals or not (the one written exactly so first), else by a row's
- * number. A name may hold commas itself, and the longest one counts. The names are
- * a tree of their parts, so a cell is walked once and not compared run by run.
+ * name, or by a row's number. A name may hold commas itself, so a cell can often be
+ * read in several ways. Each stretch that no way divides is read on its own: as names
+ * written exactly so when all of it can be, the longest first, else in the only way
+ * there is. With two ways or more it names no row, and the fault shows two of them.
+ * Names and cells are as {@link plain} gives them.
  */
 export function rowReader(names: readonly string[]): (cell: string) => RowsNamed {
   const tree: NameNode = { next: new Map(), rows: [] };
@@ -108,42 +139,86 @@ export function rowReader(names: readonly string[]): (cell: string) => RowsNamed
   });
 
   return (cell) => {
+    const parts = isNothing(cell) ? [] : cell.split(",");
+    if (parts.length - 1 > VISIT_MAX_COMMAS) return { rows: [], unknown: [{ said: String(parts.length - 1), why: "long" }] };
+    const keys = keysOf(cell);
+    // Where each part begins and ends in the cell, without the spaces beside its commas.
+    let place = 0;
+    const from = parts.map((part) => (place += part.length + 1) - part.trimStart().length - 1);
+    const to = parts.map((part, i) => from[i]! + part.trim().length);
+    const said = (i: number, end: number) => cell.slice(from[i]!, Math.max(from[i]!, to[end - 1]!));
+    const isExact = (row: number, i: number, end: number) => names[row]!.length === to[end - 1]! - from[i]! && cell.startsWith(names[row]!, from[i]!);
+    const runs = parts.map((_, i): Run[] => {
+      const found: Run[] = [];
+      const add = (end: number, rows: number[]) => {
+        const exact = rows.length > 1 ? rows.filter((row) => isExact(row, i, end)) : rows;
+        found.push({ end, rows: exact.length > 0 ? exact : rows, exact: exact.length === 1 && isExact(exact[0]!, i, end) });
+      };
+      const numbered = numbers.get(NUMBER_ONLY_RE.exec(keys[i]!.trimStart())?.[1] ?? "") ?? [];
+      let node = tree.next.get(keys[i]!.trimStart());
+      const alone = [...new Set([...(node?.rows ?? []), ...numbered])];
+      if (alone.length > 0) add(i + 1, alone);
+      for (let k = i + 1; (node = node?.next.get(keys[k]!)); k++) if (node.rows.length > 0) add(k + 1, node.rows);
+      return found;
+    });
+
     const rows = new Set<number>();
     const unknown: RowsNamed["unknown"] = [];
-    const parts = isNothing(cell) ? [] : cell.split(",");
-    const keys = keysOf(cell);
     let comma = false;
     for (let i = 0; i < parts.length; ) {
-      let end = i + 1;
-      let found: readonly number[] = [];
-      let node = tree.next.get(keys[i]!.trimStart());
-      for (let k = i + 1; node; node = node.next.get(keys[k++]!)) if (node.rows.length > 0) [found, end] = [node.rows, k];
-      if (found.length === 0) found = numbers.get(NUMBER_ONLY_RE.exec(keys[i]!.trimStart())?.[1] ?? "") ?? [];
-      const said = plain(parts.slice(i, end).join(","));
-      const row = found.length > 1 ? found.find((r) => names[r] === said) : found[0];
-      if (row !== undefined) rows.add(row);
-      else if (said !== "") unknown.push({ said, why: found.length === 0 ? "none" : "several" });
-      else if (!comma) {
-        comma = true;
-        unknown.push({ said, why: "comma" });
+      // As far as names reach from here, and of them the ones on a way all the way there.
+      const reached = new Set([i]);
+      for (const at of reached) for (const { end } of runs[at] ?? []) reached.add(end);
+      const far = Math.max(...reached);
+      const ways = new Map<number, Run[]>();
+      for (let at = far - 1; at >= i; at--) {
+        const on = reached.has(at) ? runs[at]!.filter((run) => run.end === far || ways.has(run.end)) : [];
+        if (on.length > 0) ways.set(at, on);
       }
-      i = end;
+      if (far === i) {
+        const none = said(i, i + 1);
+        if (none !== "") unknown.push({ said: none, why: "none" });
+        else if (!comma) {
+          comma = true;
+          unknown.push({ said: none, why: "comma" });
+        }
+        i++;
+        continue;
+      }
+      while (i < far) {
+        // The stretch from here to the first place that every way stops at.
+        let end = i + 1;
+        for (let at = i; at < end; at++) for (const run of ways.get(at) ?? []) end = Math.max(end, run.end);
+        const first = ways.get(i)!;
+        const exact = exactly(ways, i, end);
+        if (exact) for (const run of exact) rows.add(run.rows[0]!);
+        else if (first.length === 1 && first[0]!.rows.length === 1) rows.add(first[0]!.rows[0]!);
+        else {
+          const named = (pick: 0 | -1) => follow(i, end, (at) => ways.get(at)!.at(pick)).map((run) => names[run.rows[0]!]!);
+          const two: [string[], string[]] = first.length > 1 ? [named(-1), named(0)] : [[names[first[0]!.rows[0]!]!], [names[first[0]!.rows[1]!]!]];
+          unknown.push({ said: said(i, end), why: "several", ways: two });
+        }
+        i = end;
+      }
     }
     return { rows: [...rows], unknown };
   };
 }
 
-const q = (s: string): string => `«${s}»`;
-const NO_ROW = {
-  none: { en: "which is no row of the package", no: "som ikke er en rad i pakken" },
-  several: { en: "which fits more than one row", no: "som passer på flere rader" },
-};
+/** A text in quotes, cut when it is long: a name is told once for each mistake in its row. */
+const q = (s: string): string => `«${s.length > 120 ? `${s.slice(0, 119)}…` : s}»`;
 
 /** What is wrong with one entry of a cell under `heading`; `en` and `no` are who
  *  says it, and the verb before a name. */
-function unknownFault({ said, why }: RowsNamed["unknown"][number], heading: string, en: [string, string], no: [string, string]): { en: string; no: string } {
+function unknownFault(entry: RowsNamed["unknown"][number], heading: string, en: [string, string], no: [string, string]): { en: string; no: string } {
+  const { said, why } = entry;
   if (why === "comma") return { en: `${en[0]} has a comma too many under ${q(heading)}`, no: `${no[0]} har et komma for mye under ${q(heading)}` };
-  return { en: `${en.join(" ")} ${q(said)}, ${NO_ROW[why].en}`, no: `${no.join(" ")} ${q(said)}, ${NO_ROW[why].no}` };
+  if (why === "long") return { en: `${en[0]} has ${said} commas under ${q(heading)}, and ${VISIT_MAX_COMMAS} is the most`, no: `${no[0]} har ${said} komma under ${q(heading)}, og ${VISIT_MAX_COMMAS} er det meste` };
+  if (why === "several") {
+    const [one, other] = entry.ways.map((names) => names.map(q).join(" + "));
+    return { en: `${en.join(" ")} ${q(said)}, which fits more than one row: ${one} or ${other}`, no: `${no.join(" ")} ${q(said)}, som passer på flere rader: ${one} eller ${other}` };
+  }
+  return { en: `${en.join(" ")} ${q(said)}, which is no row of the package`, no: `${no.join(" ")} ${q(said)}, som ikke er en rad i pakken` };
 }
 
 const packageRows = (read: QuestionTable) => read.table.rows.slice(0, -1);
@@ -156,24 +231,40 @@ export interface PackageNeeds {
   faults: VisitFault[];
 }
 
+type Needs = PackageNeeds & { isText: boolean };
+
+/** One card asks for its needs up to three times, and a long table takes time to read. */
+const needsRead = new WeakMap<QuestionTable, Needs>();
+
 /** What a package's column `Needs` says. `isText`: no cell in it names a row, so
  *  with no visit in the card it is an ordinary column. */
-function readNeeds(read: QuestionTable, text: CellText): PackageNeeds & { isText: boolean } {
+function readNeeds(read: QuestionTable, text: CellText): Needs {
+  if (!needsRead.has(read)) needsRead.set(read, needsOf(read, text));
+  return needsRead.get(read)!;
+}
+
+function needsOf(read: QuestionTable, text: CellText): Needs {
   const column = headsOf(read.table, text).findIndex((h) => NEEDS_HEADS.includes(h));
   if (column < 0) return { needs: null, faults: [], isText: true };
   const heading = plain(text(read.table.headers[column]!));
   const names = rowNames(read, text);
   const rowsNamed = rowReader(names);
   const faults: VisitFault[] = [];
+  let untold = 0;
+  const tell = (fault: () => VisitFault) => (faults.length < MAX_NEEDS_FAULTS ? faults.push(fault()) : untold++);
   let isText = true;
   const needs = packageRows(read).map((r, row) => {
-    const { rows, unknown } = rowsNamed(plain(text(r[column] ?? "")));
+    const cell = plain(text(r[column] ?? ""));
+    const { rows, unknown } = rowsNamed(cell);
     const at = { row, of: "package" as const };
-    if (rows.length > 0) isText = false;
-    for (const u of unknown) faults.push({ ...at, ...unknownFault(u, heading, [`the row ${q(names[row]!)}`, "needs"], [`raden ${q(names[row]!)}`, "trenger"]) });
-    if (rows.includes(row)) faults.push({ ...at, en: `the row ${q(names[row]!)} needs itself`, no: `raden ${q(names[row]!)} trenger seg selv` });
+    // A cell too long to read is judged by its beginning.
+    const start = unknown[0]?.why === "long" ? rowsNamed(cell.split(",", VISIT_MAX_COMMAS).join(",")) : { rows, unknown };
+    if (start.rows.length > 0 || start.unknown.some((u) => u.why === "several")) isText = false;
+    for (const u of unknown) tell(() => ({ ...at, ...unknownFault(u, heading, [`the row ${q(names[row]!)}`, "needs"], [`raden ${q(names[row]!)}`, "trenger"]) }));
+    if (rows.includes(row)) tell(() => ({ ...at, en: `the row ${q(names[row]!)} needs itself`, no: `raden ${q(names[row]!)} trenger seg selv` }));
     return rows.filter((r) => r !== row);
   });
+  if (untold > 0) faults.push({ of: "package", en: `more mistakes under ${q(heading)}: ${untold}`, no: `flere feil under ${q(heading)}: ${untold}` });
   return { needs: needs.every((n) => n.length === 0) ? null : needs, faults, isText };
 }
 
@@ -241,7 +332,9 @@ function visitOf(table: TableBlock, columns: Record<keyof typeof HEADS, number>,
       faults.push({ row, en: `the step ${q(name)} has ${en}`, no: `steget ${q(name)} har ${no}` });
     };
     const head = (key: keyof typeof HEADS) => q(plain(text(table.headers[columns[key]]!)));
-    if (isNothing(said("after"))) {
+    if (named.rows.length > 0 && !isNothing(said("after")) && said("after") === said("today")) {
+      contradicts(`a row under ${head("row")}, and the same text under ${head("today")} and ${head("after")}`, `en rad under ${head("row")}, og samme tekst under ${head("today")} og ${head("after")}`);
+    } else if (isNothing(said("after"))) {
       if (named.rows.length > 0) contradicts(`a row under ${head("row")}, and no new text under ${head("after")}`, `en rad under ${head("row")}, og ingen ny tekst under ${head("after")}`);
     } else if (isNothing(said("row")) && said("after") !== said("today")) {
       contradicts(`new text under ${head("after")}, and no row under ${head("row")} that changes it`, `ny tekst under ${head("after")}, og ingen rad under ${head("row")} som endrer det`);

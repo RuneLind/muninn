@@ -51,6 +51,7 @@ describe("lint check 35 (question-visit)", () => {
   });
   test("a step that contradicts itself: that one reason, and not the count that follows from it", () => {
     expect(lint(change(16, "Reads", "—"))).toEqual([[16, `${LEAD}the step «Hears» has a row under «Row», and no new text under «With it»`]]);
+    expect(lint(change(16, "Reads", "**Nothing**"))).toEqual([[16, `${LEAD}the step «Hears» has a row under «Row», and the same text under «Today» and «With it»`]]);
     expect(lint(change(16, "| 2 |", "| |"))).toEqual([[16, `${LEAD}the step «Hears» has new text under «With it», and no row under «Row» that changes it`]]);
   });
   test("a cell too many, on the line of each step that has one", () => {
@@ -84,10 +85,27 @@ describe("lint check 35 (question-visit)", () => {
     ]);
     for (const quiet of [["2", ""], ["9", "a ladder,"], ["", ""]]) expect(only(quiet)).toEqual([]);
   });
-  test("a long cell under Needs is quick, with one finding for each name", () => {
-    const start = performance.now();
-    expect(lint(change(10, "| 1 | 1 |", `| 1 | ${Array(3001).fill("x").join(", ")} |`))).toHaveLength(3001);
-    expect(performance.now() - start).toBeLessThan(1000);
+  test("a long name is cut in what is said of it", () => {
+    const [found] = lint(change(15, "1 Button", "9").map((l) => l.replace("| Reserves", `| ${"n".repeat(121)}`)));
+    expect(found).toEqual([15, `${LEAD}the step «${"n".repeat(119)}…» names «9», which is no row of the package`]);
+  });
+  test("a cell of names that is too long: one finding, on its line", () => {
+    const long = Array(3001).fill("x").join(", ");
+    const needs = lint(change(10, "| 1 | 1 |", `| 1 | ${long} |`));
+    const row = lint(change(15, "1 Button", long));
+    // The counts first: a list of 3,001 findings takes minutes to print as a difference.
+    expect([needs.length, row.length]).toEqual([1, 1]);
+    expect([...needs, ...row]).toEqual([
+      [10, `${LEAD}the row «2 Message» has 3000 commas under «Needs», and 20 is the most`],
+      [15, `${LEAD}the step «Reserves» has 3000 commas under «Row», and 20 is the most`],
+    ]);
+  });
+  test("a page of a few hundred KB with a wrong name in every place: the first hundred, and how many more", () => {
+    const rows = Array.from({ length: 7000 }, (_, i) => `| Part ${i} | $1 | | ${Array(21).fill("x").join(",")} | ✓ | ✓ |`);
+    const found = lint([...PAGE.slice(0, 8), ...rows, "| **All** | $7000 | | | | |", ...PAGE.slice(11, 14), "| Reserves | The reader | Calls | Presses | Part 1 |", "| Hears | The reader | Nothing | Reads | Part 2 |", ...PAGE.slice(16)]);
+    // Two of them are the counts of the rows that the steps name.
+    expect(found.length).toBe(2 + 100 + 1);
+    expect(found.at(-1)).toEqual([7, `${LEAD}more mistakes under «Needs»: 146900`]);
   });
   test("quiet exactly when the reader draws the visit", () => {
     for (const lines of [PAGE, change(15, "1 Button", "1"), change(15, "1 Button", "9"), change(9, "$2", "two"), change(10, "| 1 | 1 |", "| 1 | x |"), change(13, "Row", "Note"), change(16, "Reads", "—"), change(16, "| 2 |", "| |"), change(16, "| 2 |", "| 2 | x |")]) {
