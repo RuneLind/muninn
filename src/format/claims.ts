@@ -39,6 +39,9 @@ const SHORT = 25;
 const LEAD_IN = 90;
 
 const URL_RE = /https?:\/\/(?:[^\s()<>"\u0000]|\([^\s()<>"\u0000]*\))+/g;
+/** An address found in text, without what comes after it there: the end of a
+ *  sentence, a quote, a table cell, or bold or italic text. */
+export const bareAddress = (found: string): string => found.replace(/[|«»].*$/s, "").replace(/[.,:;!?*_~"'’”…\\]+$/, "");
 /** A link's address with a pair of brackets inside it. */
 const BRACKETED_ADDRESS_RE = /\]\((?:[^()\s]|\([^()\s]*\))+\)/g;
 
@@ -97,7 +100,7 @@ function plainLine(line: string, links?: string[]): string {
     const tag = /^(?:https?:\/\/|#)/.test(target) ? keep("") : "";
     return tag + label + tag;
   }).replaceAll("\u0001", ")");
-  if (links) for (const [url] of text.matchAll(URL_RE)) link(url.replace(/[.,:;!?]+$/, ""));
+  if (links) for (const [url] of text.matchAll(URL_RE)) link(bareAddress(url));
 
   return restore(
     text

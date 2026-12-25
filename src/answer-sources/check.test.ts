@@ -6,6 +6,7 @@ import { configure, reset } from "@logtape/logtape";
 import type { ClaudeExecResult } from "../ai/executor.ts";
 import type { executeOneShot } from "../ai/one-shot.ts";
 import { TOOL_OUTPUT_MAX_BYTES, truncateOutput } from "../ai/truncate-output.ts";
+import { __setAuthPolicyForTest } from "../auth/policy.ts";
 import type { Tracer } from "../tracing/tracer.ts";
 import { answerStep, finishChunk, startFakeUpstream, textChunk, toolCallChunk } from "../test/fake-openai-upstream.ts";
 import { driveBot, driveConfig, silentTracer } from "../test/one-shot-drive.ts";
@@ -109,6 +110,34 @@ const SECOND = [
   { n: 1, not: [] },
   { n: 2, not: ["one week"] },
 ];
+
+describe("the links in an answer", () => {
+  const PATH = "/wiki?wiki=library&relPath=concepts%2FLoans.md";
+  const HERE = `https://wiki.example${PATH}`;
+  const found = async (text: string) => (await run({ answer: `You may keep a book for three weeks, says ${text}` }, [])).result.status === "done";
+
+  test.each([
+    `${HERE}.`, `${HERE}, and more`, `**${HERE}**`, `**${HERE}**.`, `«${HERE}»`, `«${HERE}», and more`, `"${HERE}"`, `'${HERE}'`, `<${HERE}|Loans>`,
+    `| ${HERE}|5|`, `(${HERE}).`, `${HERE}#top.`, HERE.replace("/wiki?", "/wiki/?"), `[Loans](${PATH})`, `${PATH}.`, HERE.replace("&", "&amp;"),
+  ])("found: %s", async (text) => expect(await found(text)).toBe(true));
+
+  test.each([
+    HERE.replace("/wiki?", "/foo/wiki?"), HERE.replace("/wiki?", "/wikis?"), HERE.replace("/wiki?", "/wiki/x?"), `[Loans](/foo${PATH})`, `wiki.example${PATH}`,
+    `https://evil.example/?next=${PATH}`,
+  ])("another path is not ours: %s", async (text) => expect(await found(text)).toBe(false));
+
+  test("an instance that knows its own addresses counts no other host", async () => {
+    __setAuthPolicyForTest({ authenticating: true, mode: "entra", allowedOrigins: ["https://wiki.example"], dashboardPort: 3010 });
+    try {
+      for (const ours of [HERE, HERE.replace("wiki.example", "WIKI.example"), `http://localhost:3010${PATH}`, `[Loans](${PATH})`]) expect([ours, await found(ours)]).toEqual([ours, true]);
+      for (const other of ["https://evil.example", "https://wiki.example.evil.example", "https://wiki.example@evil.example", "http://wiki.example", "http://localhost:9", "//evil.example"]) {
+        expect([other, await found(`[Loans](${other}${PATH})`)]).toEqual([other, false]);
+      }
+    } finally {
+      __setAuthPolicyForTest(null);
+    }
+  });
+});
 
 describe("checkAnswerSources", () => {
   test("both calls answer: a full, a half-filled and a red number, each with its place", async () => {

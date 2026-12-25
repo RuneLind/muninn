@@ -7,11 +7,13 @@ import type { Config } from "../config.ts";
 import type { BotConfig } from "../bots/config.ts";
 import type { ToolCall } from "../types.ts";
 import type { Tracer } from "../tracing/tracer.ts";
+import { acceptedOrigins } from "../auth/origin.ts";
+import { isAuthenticatingInstance, policyAllowedOrigins, policyDashboardPort } from "../auth/policy.ts";
 import { classifyFailure } from "../ai/failure.ts";
 import { executeOneShot } from "../ai/one-shot.ts";
 import { isReportIntentTool } from "../ai/stream-parser.ts";
 import { tracedOneShot } from "../core/traced-one-shot.ts";
-import { CLAIMS_VERSION, claimsOf, plainText } from "../format/claims.ts";
+import { CLAIMS_VERSION, bareAddress, claimsOf, plainText } from "../format/claims.ts";
 import { getLog } from "../logging.ts";
 import { isMarkdownWikiPath } from "../wiki/page-text.ts";
 import { maySendWikiFile } from "../wiki/readonly.ts";
@@ -96,16 +98,28 @@ interface SourcePage {
   pieces: FetchedPiece[];
 }
 
-const WIKI_LINK_RE = /\/wiki\?((?:[^\s()<>"'`]|\([^\s()<>"'`]*\))+)/g;
+/** An address in an answer, with a host or without one. */
+const ADDRESS_RE = /(?:https?:\/\/|(?<![\p{L}\p{N}_.~:%/-])\/)(?:[^\s()<>"`]|\([^\s()<>"`]*\))+/giu;
+/** Stands for the host of an address that has none. */
+const HERE = "http://here.invalid";
+
+/** The wiki page that an address leads to. An instance with a login must know its
+ *  own addresses (`MUNINN_ALLOWED_ORIGINS`), and no other host counts there.
+ *  Without a login it may not know the address its bot was told to write, so any
+ *  host with the path `/wiki` counts: a link to a wiki of the same name on
+ *  another server is then read as ours. The text must still have been fetched. */
+function linkedPage(found: string): { wiki: string | undefined; relPath: string } | undefined {
+  const address = bareAddress(found).replace(/&amp;/g, "&");
+  if (!URL.canParse(address, HERE)) return undefined;
+  const { origin, pathname, searchParams } = new URL(address, HERE);
+  const relPath = searchParams.get("relPath");
+  if (!relPath || !/^\/wiki\/?$/.test(pathname)) return undefined;
+  if (origin !== HERE && isAuthenticatingInstance() && !acceptedOrigins(policyAllowedOrigins(), policyDashboardPort()).includes(origin)) return undefined;
+  return { wiki: searchParams.get("wiki") ?? undefined, relPath };
+}
 
 /** The wiki pages an answer links to, in the order it names them. */
-function linkedPages(answer: string): { wiki: string | undefined; relPath: string }[] {
-  return [...answer.matchAll(WIKI_LINK_RE)].flatMap((m) => {
-    const query = new URLSearchParams(m[1]!.replace(/&amp;/g, "&").replace(/#.*$/, ""));
-    const relPath = query.get("relPath");
-    return relPath ? [{ wiki: query.get("wiki") ?? undefined, relPath }] : [];
-  });
-}
+const linkedPages = (answer: string) => [...answer.matchAll(ADDRESS_RE)].flatMap(([found]) => linkedPage(found) ?? []);
 
 async function sourcePages(answer: string, returned: readonly string[]): Promise<SourcePage[]> {
   const pages: SourcePage[] = [];

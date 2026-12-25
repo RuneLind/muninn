@@ -237,6 +237,13 @@ describe("claimsOf", () => {
     }
   });
 
+  test("a bare address ends before the sign that follows it", () => {
+    const url = "https://wiki.example/wiki?relPath=Loans.md";
+    for (const written of [`${url}.`, `**${url}**`, `«${url}», and more`, `${url}|5`]) {
+      expect([written, claimsOf(`A book is lent for three weeks, says ${written}`)[0]!.links]).toEqual([written, [url]]);
+    }
+  });
+
   test("the links of a claim are its own", () => {
     const [a, b] = claimsOf("See [Loans](https://wiki.example/wiki?relPath=Loans_(new).md) and <https://a.example/x>, or https://b.example/y.\n\n- [Fines](/wiki?relPath=Fines.md)");
     expect(a!.links).toEqual(["https://wiki.example/wiki?relPath=Loans_(new).md", "https://a.example/x", "https://b.example/y"]);

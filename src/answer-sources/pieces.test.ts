@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { truncateOutput } from "../ai/truncate-output.ts";
+import { parseBlocks } from "../format/markdown-ast.ts";
+import { renderWikiHtml } from "../wiki/render.ts";
 import { cutPage, fetchedPieces, onlyGaveError, returnedText } from "./pieces.ts";
 
 const PAGE = `# Loans
@@ -55,15 +57,162 @@ describe("cutPage", () => {
     expect(runs("- At most <maks 5000 kr> a year")).toEqual(["At most <maks 5000 kr> a year"]);
   });
 
-  test("a sentence cut out of bold or italic text has no lone sign, and a sign the page shows stays", () => {
-    const a = "The reading room is open every day of the week from nine in the morning, for everyone with a card.";
-    const b = "It closes at eight in the evening, and the lights go out ten minutes later.";
-    for (const sign of ["**", "*", "_", "~~"]) {
-      expect(cutPage(`${sign}${a} ${b}${sign}`).runs.map((r) => r.text)).toEqual([a, b]);
+  const A = "The reading room is open every day of the week from nine in the morning, for everyone with a card.";
+  const B = "It closes at eight in the evening, and the lights go out ten minutes later.";
+  const texts = (body: string) => cutPage(body).pieces.map((p) => p.text);
+  const shown = (body: string) => cutPage(body).runs.map((r) => r.text);
+
+  test("a line is never cut inside a link, a wikilink, code or a short bold text", () => {
+    for (const whole of [
+      "[See the rules of the house here. The next part of them](/wiki?relPath=L.md)",
+      "[[Loans|See the rules of the house here. The next part of them]]",
+      "`See the rules of the house here. The next part of them`",
+      "**See the rules of the house here. The next part of them**",
+      "**See the *rules* of the house here. The next part of them**",
+      "*See the rules of the house here. The next part of them*",
+      "_See the rules of the house here. The next part of them_",
+      "~~See the rules of the house here. The next part of them~~",
+      '<Fact verdict="ok" note="See the rules of the house here. The next part of them">this</Fact>',
+    ]) {
+      expect(texts(`${A} Everybody reads ${whole} and then the rest. ${B}`)).toEqual([A, `Everybody reads ${whole} and then the rest.`, B]);
     }
-    expect(cutPage(`${a} See \`**names\` and ${b}`).runs[1]!.text).toBe(`See **names and ${b}`);
-    expect(cutPage(`${a} The **3**rd floor is closed, but ${b}`).runs[1]!.text).toBe(`The 3rd floor is closed, but ${b}`);
-    expect(cutPage("At most 7,8 %* a year").runs[0]!.text).toBe("At most 7,8 %* a year");
+  });
+
+  test("a line is never cut after the number of a date or a paragraph", () => {
+    const c = "The new rules of the reading room are in force from";
+    for (const number of ["3. Mai 2020", "3. jan. 2020", "**§ 2.** Ledd", "**3.** Mai", "§ 2. Ledd"]) {
+      expect(texts(`${A} ${c} ${number} and on. ${B}`)).toEqual([A, `${c} ${number} and on.`, B]);
+    }
+  });
+
+  test("a sentence stands alone from 41 characters, also after another cut", () => {
+    const c = "A film is lent for one week, not longer:";
+    expect(c).toHaveLength(40);
+    expect(texts(`${A} ${c} That is so for all. ${B}`)).toEqual([A, `${c} That is so for all.`, B]);
+    expect(texts(`${A} And ${c} That is so for all. ${B}`)).toEqual([A, `And ${c}`, `That is so for all. ${B}`]);
+  });
+
+  test("a line stands whole when a cut would fall in text that the reader drops", () => {
+    const line = `${A} See this list of all the rules <https://a.example/x" y. Zed|the rules> on the board. ${B}`;
+    expect(texts(line)).toEqual([line]);
+    expect(shown(line)).toEqual([`${A} See this list of all the rules the rules on the board. ${B}`]);
+  });
+
+  test("only the first sentence of a list item loses the list's sign", () => {
+    const date = "3. mai 2020 is the first day of the new rules, and the second is a Monday.";
+    expect(shown(`${A} ${date} ${B}`)).toEqual([A, date, B]);
+    expect(shown(`1. ${A} ${date} ${B}`)).toEqual([A, date, B]);
+  });
+
+  test("bold text longer than a piece may be is cut at a full stop, and the card has no sign that the page does not show", () => {
+    for (const sign of ["**", "*", "_", "~~"]) {
+      expect(texts(`${sign}${A} ${B}${sign}`)).toEqual([`${sign}${A}`, `${B}${sign}`]);
+      expect(shown(`${sign}${A} ${B}${sign}`)).toEqual([A, B]);
+    }
+  });
+
+  /** The text of the wiki reader's page, on one line, without the button on a checked fact. */
+  const drawn = (body: string) =>
+    renderWikiHtml(body, () => undefined)
+      .replace(/<button.*?<\/button>/g, "")
+      .replace(/<br>|<\/(?:li|strong(?=><div)|div|blockquote|h\d)>|<(?:ul|ol|blockquote|p)[^>]*>/g, " ")
+      .replace(/<[^>]*>/g, "")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/&amp;/g, "&")
+      .replace(/\s+/g, " ")
+      .trim();
+
+  test.each([
+    `${A} The code LÅN_ÅPENT stands for an open loan, and LOAN_* means every loan in here. ${B}`,
+    `${A} The share is 7,8 %* of the price of the book, and 5 * 3 of them are free. ${B}`,
+    `${A} See \`**names\` and \`a_b\` here, on the **3**rd floor. ${B}`,
+    `**${A} ${B}** ${A} *${B}*`,
+    `${A} **Read this first. *And this. Too.* Then go on.** ${B}`,
+    `${A} [The rules. All of them](/wiki?relPath=L.md) and [[Loans|the loans. All]] say so. ${B}`,
+    `${A} <Fact verdict="ok">The room is warm. It has a stove</Fact> says the board. ${B}`,
+    `- ${A} 3. mai 2020 is the first day of it. ${B}\n- [x] a book is lent\n  1. a film too`,
+    `> ${A} ${B}\n>\n> - a sign in a quote\n> > a quote in a quote`,
+    `1. ${A}\n\n   ${B}\n   - 3. mai`,
+    `> [!note] The title\n> ${A} ${B}`,
+    `2024. ${B}\n\nThe year is\n   2024. ${B}`,
+    `${A}\n\n---\n\n${B}`,
+    `- <Callout title="x">A child never pays.</Callout>\n- <Callout title="x">open`,
+    `> <Callout title="x">A child never pays.</Callout>`,
+    `<Callout title="x">A child never pays.</Callout> And more.`,
+    `<Callout title="x">A child never pays.`,
+    "~~~\nA line between two tildes.\n~~~",
+    "   ```\n   code\n   ```\n\n    ```\n    text\n    ```",
+  ])("the card has the words that the reader draws: %s", (body) => {
+    const code = parseBlocks(body).flatMap((b) => (b.type === "code_block" ? [b.code] : []));
+    expect(shown(body).join(" ")).toBe(code.reduce((t, c) => t.replace(c, ""), drawn(body)).trim());
+  });
+
+  test("a component alone on its line shows its text, and a list of steps its words", () => {
+    expect(shown('<Callout title="x">A child never pays.</Callout>\n<Fold title="y"><Callout>- Not on Sundays.</Callout></Fold>')).toEqual(["A child never pays.", "Not on Sundays."]);
+    expect(shown("<Checklist>\n- [x] Lend the book.\n- [ ] Take it back.\n</Checklist>")).toEqual(["Lend the book.", "Take it back."]);
+  });
+
+  test.each([
+    ["a tag over several lines", '<Callout\n  title="secret"\n  kind="warn"\n>'],
+    ["a tag with > in a value", '<Lane title="a > b">'],
+    ["an HTML tag", '<div class="x">'],
+    ["a closing HTML tag", "</div>"],
+    ["a line break", "<br>"],
+    ["several tags", '<a id="x"></a><br/>'],
+    ["a comment", "<!-- secret note -->"],
+    ["a comment over several lines", "<!-- secret\n\n# secret note\n- secret\n-->"],
+    ["a comment around code", "<!--\n```\nsecret\n```\n-->"],
+    ["an Obsidian comment", "%% secret note %%"],
+    ["an Obsidian comment over several lines", "%%\nsecret note\n%%"],
+    ["an empty quote line", ">"],
+    ["a quote of a tag and a comment", "> <br>\n> <!-- secret -->"],
+    ["an empty list item", "- \n- <br>"],
+    ["a rule", "---"],
+  ])("%s is no piece, and not in the text around one", (_, lines) => {
+    for (const nl of ["\n", "\r\n"]) {
+      const body = `${A}\n\n${lines}\n\n${B}`.replaceAll("\n", nl);
+      expect(texts(body)).toEqual([A, B]);
+      expect(shown(body)).toEqual([A, B]);
+    }
+  });
+
+  test("a comment in a line of text is left out of it, and one in code or never closed is text", () => {
+    expect(texts("A book <!-- secret --> is lent %% secret %% for free.")).toEqual(["A book  is lent  for free."]);
+    expect(shown("A book <!-- secret --> is lent %% secret %% for free.")).toEqual(["A book is lent for free."]);
+    expect(shown("Write `<!-- x -->` and `%% y %%` here.")).toEqual(["Write <!-- x --> and %% y %% here."]);
+    expect(shown("A book <!-- is lent.\n\nA film %% too.")).toEqual(["A book <!-- is lent.", "A film %% too."]);
+    expect(shown("At most <maks 5000 kr>\n\n<navn>")).toEqual(["At most <maks 5000 kr>", "<navn>"]);
+  });
+
+  test("a comment moves no line, and its signs inside code open none", () => {
+    const at = (body: string) => cutPage(body).pieces.map((p) => [p.text, p.line]);
+    expect(at("<!-- one `x`\ntwo -->\nA book is lent.")).toEqual([["A book is lent.", 2]]);
+    expect(at("```\n<!--\n```\nA book is lent.\n```\n-->\n```\nA film too.")).toEqual([["A book is lent.", 3], ["A film too.", 7]]);
+  });
+
+  test("a heading and a table inside code are code", () => {
+    const page = cutPage("```\n# Not a heading\n| A | B |\n|---|---|\n| 1 | 2 |\n```\nA book is lent.");
+    expect(page.pieces.map((p) => [p.text, p.heading])).toEqual([["A book is lent.", ""]]);
+    expect(page.runs).toHaveLength(1);
+  });
+
+  test("a line with a comment is fetched as the page has it", () => {
+    const body = "A book <!-- secret --> is lent.";
+    expect(fetchedPieces(cutPage(body), [body]).map((p) => p.text)).toEqual(["A book  is lent."]);
+    expect(fetchedPieces(cutPage(body), ["A book  is lent."])).toEqual([]);
+  });
+
+  test("code is what the reader draws as code", () => {
+    for (const open of ["```", "```ts title=x", "````", "   ```", "    ```", "~~~", "~~~~", "> ```", "- ```", "\t```", "``` a`b"]) {
+      for (const close of ["```", "````", "   ```", "    ```", "~~~", "``` x"]) {
+        const body = `first\n\n${open}\nunique words\n${close}\n\nlast`;
+        const inCode = parseBlocks(body).some((b) => b.type === "code_block" && b.code.includes("unique words"));
+        expect([open, close, texts(body).some((t) => t.includes("unique words"))]).toEqual([open, close, !inCode]);
+      }
+    }
   });
 
   test("an unclosed fence hides nothing", () => {

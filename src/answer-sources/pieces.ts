@@ -4,8 +4,20 @@
  * names, also when no tool returned those.
  */
 import { plainText } from "../format/claims.ts";
-import { COMPONENT_NAMES } from "../format/component-spec.ts";
-import { isSeparatorRow } from "../format/markdown-ast.ts";
+import { lineCodeSpanRanges, maskLineCodeSpans } from "../format/code-spans.ts";
+import { replaceMarkdownLinks } from "../format/linear-scan.ts";
+import {
+  isSeparatorRow,
+  isTaskList,
+  listItemLines,
+  paragraphLines,
+  parseBlocks,
+  parseChecklistItem,
+  quoteLines,
+  readerFencedLines,
+  type Block,
+  type ListBlock,
+} from "../format/markdown-ast.ts";
 import type { ToolCall } from "../types.ts";
 
 export interface TableCells {
@@ -14,7 +26,7 @@ export interface TableCells {
 }
 
 export interface Piece {
-  /** The words as the page has them, markdown and all. */
+  /** The words as the page has them, markdown and all, without comments. */
   text: string;
   /** The nearest heading above, as the page has it, or "". */
   heading: string;
@@ -52,23 +64,62 @@ export interface FetchedPiece {
 const SENTENCE_MIN = 40;
 /** A line shorter than this is one piece, however many sentences it holds. */
 const LINE_WHOLE = 160;
-const SENTENCE_END = /(?<=[.!?:]["»)*]*)\s+(?=[A-ZÆØÅ«*[0-9])/;
-/** Not the end of a sentence: «nr. 5», «art. 12», «3. mai». */
-const ABBREVIATION = /(?:\b(?:nr|art|jf|bl\.a|f\.eks|pkt|kap|ca|evt|osv|mv|dvs|d\.v\.s|fvl|ftrl)|§|\d)\.$/i;
-const TAG_LINE = /^<\/?[A-Z][\w-]*(?:\s[^>]*)?\/?>$/;
+const SENTENCE_END = /(?<=[.!?:]["»)*]*)\s+(?=[A-ZÆØÅ«*[0-9])/g;
+/** Not the end of a sentence: «nr. 5», «art. 12», «**§ 2.** Ledd», «3. mai», «3. jan. 2020». */
+const ABBREVIATION =
+  /(?:\b(?:nr|art|jf|bl\.a|f\.eks|pkt|kap|ca|evt|osv|mv|dvs|d\.v\.s|fvl|ftrl)|§|\d|\d\.\s(?:jan|feb|mar|apr|jun|jul|aug|sept?|okt|oct|nov|des|dec))\.[*_~]*$/i;
 
-function sentencesOf(line: string): string[] {
-  if (line.length < LINE_WHOLE) return [line];
-  const out: string[] = [];
-  let open = "";
-  for (const part of line.split(SENTENCE_END)) {
-    if (open.length > SENTENCE_MIN && !ABBREVIATION.test(open)) {
-      out.push(open);
-      open = part;
-    } else open = open ? `${open} ${part}` : part;
+/** Stands in a line where a sentence ends, while the whole line is made plain. */
+const CUT = "\u0002";
+/** Stands for each character that no cut may split. */
+const HELD = "\u0000";
+const held = (text: string) => HELD.repeat(text.length);
+
+/** `line` with `HELD` for its code, links and tags, and for each stretch of bold
+ *  or italic text that is no longer than a piece may be. */
+function withHeld(line: string): string {
+  let out = "";
+  let at = 0;
+  for (const { start, end } of lineCodeSpanRanges(line)) {
+    out += line.slice(at, start) + HELD.repeat(end - start);
+    at = end;
   }
-  if (open) out.push(open);
+  out = (out + line.slice(at)).replace(/!?\[\[[^[\]]*\]\]/g, held).replace(/<\/?[A-Za-z](?:"[^"]*"|[^<>"])*>/g, held);
+  out = replaceMarkdownLinks(out, held);
+  for (const run of [/(\*\*)(.+?)\*\*/g, /(?<!\w)(\*)([^*]+?)\*(?!\w)/g, /(?<!\w)(_)([^_]+?)_(?!\w)/g, /(~~)(.+?)~~/g]) {
+    out = out.replace(run, (whole: string, sign: string, inner: string) => (whole.length <= LINE_WHOLE ? held(whole) : held(sign) + inner + held(sign)));
+  }
   return out;
+}
+
+/** Where the sentences of a line end, as places in it. `from` and `to` are
+ *  where its text stands, between a list sign or a tag before and a tag after. */
+function cutsOf(line: string, from: number, to: number): number[] {
+  if (line.length < LINE_WHOLE) return [];
+  const cuts: number[] = [];
+  const holds = withHeld(line);
+  let start = 0;
+  for (const { 0: space, index } of line.matchAll(SENTENCE_END)) {
+    if (index <= from || index >= to || index - start <= SENTENCE_MIN) continue;
+    if (holds[index] === HELD || ABBREVIATION.test(line.slice(Math.max(start, index - 40), index))) continue;
+    cuts.push(index);
+    start = index + space.length;
+  }
+  return cuts;
+}
+
+const partsOf = (text: string, cuts: readonly number[]): string[] => [0, ...cuts].map((at, k) => text.slice(at, cuts[k]));
+
+/** A line's sentences, as the page has them and as its reader sees them. The
+ *  whole line is made plain at once, so that a cut inside a long bold text
+ *  leaves no lone sign behind. */
+function sentencesOf(line: string, text: string): { text: string; shown: string }[] {
+  const from = line.lastIndexOf(text);
+  const cuts = cutsOf(line, from, from + text.length);
+  const shown = plainText(partsOf(text, cuts.map((c) => c - from)).join(CUT)).normalize("NFC").split(CUT);
+  // A cut that the reader's text does not have is no cut: then the line stands whole.
+  if (shown.length !== cuts.length + 1) return [{ text: line, shown: shown.join("") }];
+  return partsOf(line, cuts).map((part, k) => ({ text: part.trim(), shown: shown[k]!.trim() }));
 }
 
 /** A table line's cells. `\|` is a bar inside a cell, and so is the bar of a wikilink. */
@@ -86,50 +137,77 @@ function cellsOf(line: string): string[] {
 export const rowText = ({ columns, cells }: TableCells): string =>
   cells.map((c, i) => `${columns[i] || "–"}: ${c || "–"}`).join(" · ");
 
-/** Which lines are code: a fence, its body and its end, at any indent. A fence
- *  that is never closed opens nothing, as in the reader. */
-function codeLines(lines: readonly string[]): boolean[] {
-  const code = lines.map(() => false);
-  for (let i = 0; i < lines.length; i++) {
-    const open = /^\s*(`{3,}|~{3,})([^`]*)$/.exec(lines[i]!);
-    if (!open) continue;
-    const sign = open[1]![0]!;
-    const close = lines.findIndex((l, k) => {
-      const t = l.trim();
-      return k > i && t.length >= open[1]!.length && t === sign.repeat(t.length);
-    });
-    if (close < 0) continue;
-    code.fill(true, i, close + 1);
-    i = close;
+const HTML_NAMES =
+  "a|article|aside|b|blockquote|br|center|code|col|colgroup|dd|del|details|div|dl|dt|em|figcaption|figure|font|footer|h[1-6]|header|hr|i|iframe|img|kbd|li|main|mark|nav|ol|p|picture|pre|s|section|small|source|span|strong|sub|summary|sup|svg|table|tbody|td|tfoot|th|thead|tr|u|ul|video|wbr";
+const TAG = `</?(?:[A-Z][\\w-]*|(?:${HTML_NAMES})(?![\\w-]))(?:\\s+[A-Za-z_:][\\w:.-]*(?:\\s*=\\s*(?:"[^"]*"|'[^']*'|\\{(?:[^{}]|\\{[^{}]*\\})*\\}|[^\\s"'{}<>=]+))?)*\\s*/?>`;
+/** Lines with nothing but tags. One tag may stand over several of them. */
+const TAG_LINES = new RegExp(`^[ \\t]*(?:${TAG}[ \\t]*)+$`, "gm");
+const ONLY_TAGS = new RegExp(`^(?:${TAG}\\s*)+$`);
+/** `<!-- … -->` and Obsidian's `%% … %%`: on one line, or from the start of a line to the end of one. */
+const COMMENT = /<!--[\s\S]*?-->|%%[^\n]*?%%|(?<=^[ \t]*)%%[\s\S]*?%%(?=[ \t]*$)/gm;
+
+/** The page's lines without their comments. One written in code is no comment. */
+function withoutComments(body: string): string[] {
+  const code = readerFencedLines(body);
+  const masked = body.split("\n").map((l, i) => (code[i] ? CUT.repeat(l.length) : maskLineCodeSpans(l).replaceAll("\n", CUT)));
+  let out = "";
+  let at = 0;
+  for (const { 0: whole, index } of masked.join("\n").matchAll(COMMENT)) {
+    out += body.slice(at, index) + whole.replace(/[^\n]/g, "");
+    at = index + whole.length;
   }
-  return code;
+  return (out + body.slice(at)).split("\n");
 }
 
-/** The tag of a component whose text stands on the same line. */
-const COMPONENT_TAG_RE = new RegExp(`^<(?:${COMPONENT_NAMES.join("|")})(?:\\s[^<>]*)?>|</(?:${COMPONENT_NAMES.join("|")})>$`, "g");
-
-const readerLine = (line: string): string =>
-  plainText(line.replace(COMPONENT_TAG_RE, "").replace(/^\s*(?:>\s?)*(?:\[![\w-]+\][+-]?\s*)?/, "").replace(/^\s*(?:[-*+]|\d+\.)\s+(?:\[[ xX]\]\s+)?/, "")).normalize("NFC");
-
-/** A sentence cut out of a line, with the bold or italic run that the cut broke
- *  made whole again, so that no lone sign is left in the reader's text. */
-function wholeRuns(sentence: string): string {
-  const bare = sentence.replace(/`[^`]*`/g, "x");
-  let out = sentence;
-  for (const [sign, any] of [["**", "\\*\\*"], ["~~", "~~"], ["*", "(?<!\\*)\\*(?!\\*)"], ["_", "_"]] as const) {
-    const count = (re: string) => bare.match(new RegExp(re, "g"))?.length ?? 0;
-    const opens = count(`(?<!\\w)${any}(?=\\S)`);
-    const closes = count(`(?<=\\S)${any}(?!\\w)`);
-    const all = sign.length === 2 ? count(any) : opens + closes;
-    if (all % 2 && opens !== closes) out = opens > closes ? out + sign : sign + out;
+/** Which lines hold only tags. The reader prints those it does not know; they are no text all the same. */
+function tagLines(text: string): Set<number> {
+  const out = new Set<number>();
+  let line = 0;
+  let at = 0;
+  for (const { 0: whole, index } of text.matchAll(TAG_LINES)) {
+    line += text.slice(at, index).split("\n").length - 1;
+    const last = line + whole.split("\n").length - 1;
+    for (; line < last; line++) out.add(line);
+    out.add(line);
+    at = index + whole.length;
   }
+  return out;
+}
+
+/** For each line with text: that text as the reader gets it, without the sign of
+ *  its list or quote, and without the component that stands around it. */
+function textOfLines(blocks: readonly Block[]): Map<number, string> {
+  const out = new Map<number, string>();
+  const add = (texts: readonly string[], lines: readonly number[] | undefined) => texts.forEach((t, k) => lines?.[k] !== undefined && out.set(lines[k], t.trim()));
+  const addList = (list: ListBlock, boxes: boolean) =>
+    list.items.forEach((item, k) => {
+      add((boxes ? parseChecklistItem(item).text : item).split("\n"), listItemLines(list)?.[k]);
+      for (const child of list.nested?.[k] ?? []) {
+        if (child.type === "paragraph") add(child.text.split("\n"), paragraphLines(child));
+        else if (child.type !== "code_block") addList(child, boxes);
+      }
+    });
+  const walk = (inside: readonly Block[], parent: string) => {
+    for (const block of inside) {
+      if (block.type === "text") add(block.lines, paragraphLines(block));
+      else if (block.type === "blockquote") add(block.lines.map((l, k) => (k ? l : l.replace(/^\[![a-zA-Z]+\]\s*/, ""))), quoteLines(block));
+      // «[x]» is a box here, and text in any other list.
+      else if (block.type === "ul" || block.type === "ol") addList(block, parent === "Checklist" || parent === "RunChecklist" || (parent === "Lane" && isTaskList(block)));
+      else if (block.type === "component") walk(block.children, block.name);
+    }
+  };
+  walk(blocks, "");
   return out;
 }
 
 /** `body` is the page without its frontmatter. */
 export function cutPage(body: string): CutPage {
   const lines = body.split("\n");
-  const code = codeLines(lines);
+  const bare = withoutComments(body.replace(/[\u0000-\u0002]/g, ""));
+  const text = bare.join("\n");
+  const code = readerFencedLines(text);
+  const tags = tagLines(text);
+  const texts = textOfLines(parseBlocks(text));
   const pieces: Piece[] = [];
   const runs: Run[] = [];
   let heading = "";
@@ -137,11 +215,11 @@ export function cutPage(body: string): CutPage {
   let columns: string[] | null = null;
   let columnsLine = -1;
 
-  lines.forEach((raw, line) => {
+  bare.forEach((raw, line) => {
     const text = raw.trim();
     const isRow = text.startsWith("|");
     if (!isRow) columns = null;
-    if (code[line] || !text || isSeparatorRow(text) || TAG_LINE.test(text)) return;
+    if (code[line] || !text || isSeparatorRow(text) || tags.has(line)) return;
 
     const title = /^#{1,6}\s+(.*)/.exec(text);
     if (title) {
@@ -160,10 +238,11 @@ export function cutPage(body: string): CutPage {
       }
       return;
     }
-    const sentences = sentencesOf(text);
-    for (const sentence of sentences) {
-      runs.push({ text: readerLine(sentences.length > 1 ? wholeRuns(sentence) : sentence), line });
-      pieces.push({ text: sentence, heading, run: runs.length - 1, line, headingLine, columnsLine: -1 });
+    const own = texts.get(line);
+    if (!own || ONLY_TAGS.test(own)) return;
+    for (const sentence of sentencesOf(text, own)) {
+      runs.push({ text: sentence.shown, line });
+      pieces.push({ text: sentence.text, heading, run: runs.length - 1, line, headingLine, columnsLine: -1 });
     }
   });
   return { lines, pieces, runs };
