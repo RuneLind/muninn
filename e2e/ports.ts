@@ -237,6 +237,7 @@ export const E2E_PORTS = {
   "wiki-rule-tree": 3160,
   // Glossary marks, CaseBoard dots and timeline lanes: ONE muninn over a synthetic plan wiki.
   "wiki-polish": 3161,
+  "wiki-case-limit": 3482,
   // <Diagram> views: ONE muninn over a synthetic wiki with two archify-shaped files.
   "wiki-diagram": 3162,
   // <Steps> controls: ONE muninn over a synthetic wiki with two archify-shaped lifecycles.
@@ -367,6 +368,7 @@ export const E2E_PORTS = {
   "wiki-question-package": 3459,
   "wiki-package-visit": 3481,
   "wiki-story": 3460,
+  "wiki-try-rule": 3480,
   // The answer export button (answer cards PR 4): auth off, and nais at role `user`.
   "wiki-answer-export": 3134,
   "wiki-answer-export/user": 3135,
@@ -503,6 +505,11 @@ export const E2E_PORTS = {
   // Not bound: approve's reindex points here so it fails fast on a refused connect.
   "gardener-batch/dead-huginn": 8800,
   "chat-catch-up": 3462,
+  // The search box of a wiki's first page, on the pod's profile, and its stand-in model.
+  "wiki-ask-box": 3476,
+  "wiki-ask-box/fake": 3477,
+  // The same with nobody logging in.
+  "wiki-ask-box/off": 3488,
   "chat-answer-text": 3471,
   "chat-answer-sources": 3472,
   // The model service of that spec.

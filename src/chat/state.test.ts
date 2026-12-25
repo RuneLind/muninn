@@ -232,6 +232,23 @@ describe("ChatState", () => {
     expect(events).toEqual(["stream_clear", "transient_error", "stream_clear", "transient_error", "message", "message"]);
   });
 
+  test("a thread that is dropped and still there loses what is live, whatever the case of the id, and takes new messages", () => {
+    const conv = state.createConversation({ type: "web", botName: "b", userId: "u", username: "n" });
+    const add = (threadId: string) => state.addMessage(conv.id, { id: "m", timestamp: 1, sender: "user", text: "t", threadId });
+    const live = () => [conv.messages.map((m) => m.threadId), Object.keys(conv.threadStatus ?? {}), Object.keys(conv.turnText ?? {})];
+    for (const id of ["AA-1", "bb-2"]) {
+      add(id);
+      state.setStatus(conv.id, "Thinking...", id, "q");
+      state.publishTextDelta(conv.id, "Hi", id, "q");
+    }
+    state.dropThread("aa-1");
+    expect(live()).toEqual([["bb-2"], ["bb-2"], ["bb-2"]]);
+    add("aa-1");
+    state.setStatus(conv.id, "Thinking...", "aa-1", "q2");
+    state.publishTextDelta(conv.id, "Hi", "aa-1", "q2");
+    expect(live()).toEqual([["bb-2", "aa-1"], ["bb-2", "aa-1"], ["bb-2", "aa-1"]]);
+  });
+
   test("a status is a turn's: the event names thread and turn, the snapshot keeps the running ones, and a deleted thread takes none", () => {
     const conv = state.createConversation({ type: "web", botName: "b", userId: "u", username: "n" });
     const events: unknown[] = [];
@@ -265,6 +282,58 @@ describe("ChatState", () => {
     state.setStatus(conv.id, "Writing", "T3", "q4");
     state.forgetThread("t3");
     expect(running()).toEqual({ "": { "": "Thinking..." } });
+  });
+
+  describe("the text of a running turn", () => {
+    const make = () => {
+      const conv = state.createConversation({ type: "web", botName: "b", userId: "u", username: "n" });
+      return { conv, kept: () => conv.turnText ?? {}, say: (text: string, thread: string | null, turn?: string) => state.publishTextDelta(conv.id, text, thread, turn) };
+    };
+
+    test("is all of it since the last tool call, by thread and turn", () => {
+      const { conv, kept, say } = make();
+      say("One ", "t1", "q1");
+      say("Else ", "t1", "q2");
+      say("two", "t1", "q1");
+      say("Other", "t2", "q3");
+      say("None", null);
+      expect(kept()).toEqual({ t1: { q1: "One two", q2: "Else " }, t2: { q3: "Other" }, "": { "": "None" } });
+      state.publishStreamClear(conv.id, "t1", "q1");
+      expect(kept().t1).toEqual({ q2: "Else " });
+      say("Three", "t1", "q1");
+      expect(kept().t1).toEqual({ q2: "Else ", q1: "Three" });
+    });
+
+    const ENDS: [string, (id: string) => void][] = [
+      ["its answer", (id) => state.appendBotMessage(id, "a", "t1", { turnId: "q1" })],
+      ["its failure", (id) => state.appendBotMessage(id, "a", "t1", { turnId: "q1", failure: true })],
+      ["its status, with no answer", (id) => state.setStatus(id, "", "t1", "q1")],
+    ];
+    test.each(ENDS)("goes with %s, and another turn's stays", (_, end) => {
+      const { conv, kept, say } = make();
+      say("One", "t1", "q1");
+      say("Two", "t1", "q2");
+      state.addMessage(conv.id, { id: "m", timestamp: 1, sender: "user", text: "?", threadId: "t1", turnId: "q1" });
+      state.setStatus(conv.id, "Writing", "t1", "q1");
+      expect(kept()).toEqual({ t1: { q1: "One", q2: "Two" } });
+      end(conv.id);
+      expect(kept()).toEqual({ t1: { q2: "Two" } });
+      state.setStatus(conv.id, "", "t1", "q2");
+      expect(kept()).toEqual({});
+    });
+
+    test("goes with its thread, and a turn that writes on in a deleted thread leaves none", () => {
+      const { kept, say } = make();
+      say("One", "AA-1", "q1");
+      say("Two", "bb-2", "q2");
+      state.forgetThread("aa-1");
+      const events: string[] = [];
+      state.subscribe((e) => events.push(e.type));
+      for (const id of ["AA-1", "aa-1"]) say("more", id, "q1");
+      expect(kept()).toEqual({ "bb-2": { q2: "Two" } });
+      // An open page still gets the part, and its end takes it away there.
+      expect(events).toEqual(["text_delta", "text_delta"]);
+    });
   });
 
   test("the end of a turn whose question was never stored says so", () => {

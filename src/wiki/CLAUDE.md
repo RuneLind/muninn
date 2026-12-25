@@ -4,7 +4,7 @@ Detail lives in `src/wiki/reference/notes.md`, which Claude Code does not auto-l
 
 How to reach it (measured 2026-11-03):
 
-- **Search it this way, never plain:** `rg -n -o '.{0,120}<term>.{0,120}' src/wiki/reference/notes.md`. With the Grep tool: `output_mode: content`, `-o`, the same pattern and that path. Lines are long: plain `rg` prints each whole line and plain Grep returns "Omitted long matching line". Do not use `grep -o` here: in a Claude Code shell it returns nothing for this pattern and exits 1, which reads as no note. Keep the window at 120 chars or less.
+- **Search it this way, never plain:** `rg -n -o '.{0,120}<term>.{0,120}' src/wiki/reference/notes.md`. Grep tool: `output_mode: content`, `-o`, same pattern and path. Lines are long: plain `rg` prints each whole line and plain Grep returns "Omitted long matching line". No `grep -o` here: in a Claude Code shell it finds nothing and exits 1, which reads as no note. Keep the window at 120 or less.
 - **Before editing a file:** search its basename and the exported functions you are changing. **To look up a topic:** find its heading in the index and search a few plain words of it, never the whole heading: parens and brackets are regex metacharacters.
 - **No hit:** zero hits on a basename means no note under that name, not no rule: the main write seam `page-write.ts` has none, while `writeWikiPage` hits 14 lines. Search the exported function names, then the index, then the neighbouring module's `notes.md`, or its `CLAUDE.md` where it has none; `rg -l <term> src -g '{CLAUDE,notes}.md'` finds which.
 - **Read a hit:** `Read` about 30 lines from the hit, not the whole section. If `Read` cuts a long line, fold it to a scratch file; `Read` that path or windowed `rg` it: a later Bash call has lost `$t`. Write the full path: a bare `notes.md` from the repo root prints an empty file's path and exits 0.
@@ -130,6 +130,7 @@ Pages and routes:
 - Lint check 26 — genre and its picture (`lint-genre.ts`)
 - Lint check 27 — log kinds (`log-kind`, `lint-log-kind.ts`)
 - Lint check 33 — `<Story>` (`lint-story.ts`)
+- Lint check 34 — `<TryRule>` (`lint-try-rule.ts`)
 - Lint check 35 — a card's visit (`question-visit`, `lint-visit.ts`)
 - `plan-not-folded`
 - `lint-cross-ref.ts`

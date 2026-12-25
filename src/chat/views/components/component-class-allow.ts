@@ -102,6 +102,8 @@ export const COMPONENT_CLASS_ALLOW = new Set([
   // the wiki reader's page render draws the map (`systemMapView`).
   // `<Story>`: no class. Chat prints its two tables; only the wiki reader's
   // page render draws it (`storyView`).
+  // `<TryRule>`: no class. Chat prints its two tables; only the wiki reader's
+  // page render draws it (`tryRuleView`).
   // `<Check>`: no class. Chat renders nothing for it; only the wiki reader
   // emits its empty `step-check` slot.
   "delta-table", "dt-better-lower", "dt-better-higher", "dt-body", "dt-wrap", "dt-table", "dt-run",

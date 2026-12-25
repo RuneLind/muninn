@@ -11,6 +11,7 @@ import { getRoleOverride } from "../db/role-overrides.ts";
 import { SUMMARY_SOURCES } from "../summaries/sources.ts";
 import type { WikiRegistryEntry } from "../wiki/registry.ts";
 import { DEFAULT_VARIANT_ID } from "./prompt-defaults.ts";
+import { parseStartPage, type StartPageConfig } from "./start-page.ts";
 
 const log = getLog("bots");
 
@@ -228,6 +229,8 @@ export interface BotConfig {
   alertDigest?: AlertDigestConfig;
   /** Check the claims of a web answer against the wiki after it is shown; absent checks nothing. */
   answerSources?: AnswerSourcesConfig;
+  /** The box on a wiki's first page that searches it or asks this bot. */
+  startPage?: StartPageConfig;
 }
 
 /** config.json `answerSources`. See `src/answer-sources/`. */
@@ -843,6 +846,15 @@ function validateAnswerSourcesConfig(settings: Record<string, unknown>, botName:
   settings.answerSources = { tools: [...new Set(tools.map((t) => t.trim()))], ...(filled(model) ? { model: model.trim() } : {}) };
 }
 
+/** Validate the `startPage` block: a wrong field drops the whole block, so the wiki looks as without one. */
+function validateStartPageConfig(settings: Record<string, unknown>, botName: string): void {
+  if (settings.startPage === undefined) return;
+  const { startPage, problems, unknown } = parseStartPage(settings.startPage);
+  if (unknown.length > 0) log.warn('Bot "{name}" config.json "startPage" has unknown keys: {keys} (possible typo?)', { name: botName, keys: unknown.join(", ") });
+  if (problems.length > 0) log.warn('Bot "{name}" config.json: {problems}. The block is not used', { name: botName, problems: problems.join("; ") });
+  settings.startPage = startPage;
+}
+
 /**
  * The directory bot discovery walks — the checkout's `bots/` unless
  * `MUNINN_BOTS_DIR` names another one.
@@ -1044,7 +1056,7 @@ function discoverBotsInternal(opts: { requireTokens: boolean }): BotConfig[] {
       try {
         botSettings = JSON.parse(readFileSync(configJsonPath, "utf-8"));
         // Warn about unknown keys to catch typos
-        const knownKeys = new Set(["connector", "haikuBackend", "model", "thinkingMaxTokens", "effort", "timeoutMs", "restrictedTools", "channelListening", "serena", "baseUrl", "showWaterfall", "componentAnswers", "contextWindow", "hivemind", "mcpStatus", "wikiDir", "wikiCollections", "wikiSynthesisBot", "gardener", "wikiAutoCommit", "alertDigest", "answerSources"]);
+        const knownKeys = new Set(["connector", "haikuBackend", "model", "thinkingMaxTokens", "effort", "timeoutMs", "restrictedTools", "channelListening", "serena", "baseUrl", "showWaterfall", "componentAnswers", "contextWindow", "hivemind", "mcpStatus", "wikiDir", "wikiCollections", "wikiSynthesisBot", "gardener", "wikiAutoCommit", "alertDigest", "answerSources", "startPage"]);
         const unknownKeys = Object.keys(botSettings).filter((k) => !knownKeys.has(k));
         if (unknownKeys.length > 0) {
           const hint = unknownKeys.includes("prompts")
@@ -1069,6 +1081,7 @@ function discoverBotsInternal(opts: { requireTokens: boolean }): BotConfig[] {
         validateWikiAutoCommitConfig(botSettings, name);
         validateAlertDigestConfig(botSettings, name);
         validateAnswerSourcesConfig(botSettings, name);
+        validateStartPageConfig(botSettings, name);
       } catch (e) {
         log.warn("Failed to parse {path}: {error}", { path: configJsonPath, error: String(e) });
       }
@@ -1146,6 +1159,7 @@ function discoverBotsInternal(opts: { requireTokens: boolean }): BotConfig[] {
       wikiAutoCommit: botSettings.wikiAutoCommit as WikiAutoCommitConfig | undefined,
       alertDigest: botSettings.alertDigest as AlertDigestConfig | undefined,
       answerSources: botSettings.answerSources as AnswerSourcesConfig | undefined,
+      startPage: botSettings.startPage as StartPageConfig | undefined,
     });
 
     const configParts: string[] = [];
