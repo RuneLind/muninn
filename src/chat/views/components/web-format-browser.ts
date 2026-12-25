@@ -3,14 +3,15 @@
  * Browser entrypoint for the chat page formatters. Bundled by Bun.build()
  * (see web-format-client.ts) and injected as an IIFE into the chat HTML.
  *
- * `formatWebHtml` and `renderSlackMrkdwn` are re-exported as-is from their
+ * `formatWebHtml`, `formatAnswerHtml` and `renderSlackMrkdwn` are re-exported as-is from their
  * canonical modules so the browser uses the SAME functions as the server.
  * `sanitizeHtml` is browser-only because it needs the DOM.
  *
- * All three are attached to `globalThis` so the surrounding inline script
+ * All of them are attached to `globalThis` so the surrounding inline script
  * (CHAT_SCRIPT in page.ts) can call them by bare name.
  */
 
+import { formatAnswerHtml } from "../../../web/answer-html.ts";
 import { formatWebHtml } from "../../../web/web-format.ts";
 import { renderSlackMrkdwn } from "./slack-mrkdwn.ts";
 import { enhanceCodeTabs } from "../../../dashboard/views/components/code-tabs.ts";
@@ -117,4 +118,4 @@ function sanitizeHtml(html: string, isWeb: boolean): string {
   return tmp.innerHTML;
 }
 
-Object.assign(globalThis, { formatWebHtml, renderSlackMrkdwn, sanitizeHtml, enhanceCodeTabs, enhanceCodeBlocks, unwrapCodeBlockChrome });
+Object.assign(globalThis, { formatWebHtml, formatAnswerHtml, renderSlackMrkdwn, sanitizeHtml, enhanceCodeTabs, enhanceCodeBlocks, unwrapCodeBlockChrome });

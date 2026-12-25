@@ -15,6 +15,7 @@ import { getLog } from "../logging.ts";
 import { toolLineText } from "../wiki/discuss-tool-line.ts";
 import { getThreadById, type Thread } from "../db/threads.ts";
 import { parseDiscussBody, type DiscussEngine, type DiscussMirrorFactory, type DiscussRefusal } from "../wiki/discuss-engine.ts";
+import { formatAnswerHtml } from "../web/answer-html.ts";
 import { chatState } from "./state.ts";
 import { loadChatConfig } from "./chat-config.ts";
 
@@ -49,7 +50,7 @@ export function chatWikiMirror(): DiscussMirrorFactory {
         over = true;
         chatState.publishStreamClear(conv.id, threadId, turnId);
         chatState.addMessage(conv.id, {
-          id: m.id ?? crypto.randomUUID(), timestamp: Date.now(), sender: "bot", text: m.text, threadId, model: m.model, turnId,
+          id: m.id ?? crypto.randomUUID(), timestamp: Date.now(), sender: "bot", text: formatAnswerHtml(m.text), threadId, model: m.model, turnId,
           ...(m.id ? {} : { unstored: true as const }),
         });
       },
