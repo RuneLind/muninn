@@ -2,6 +2,7 @@ import { SHARED_STYLES, renderNav } from "./shared-styles.ts";
 import { questionTableCss, caseDotsCss, timelineLanesCss, chartViewCss, glossaryCss, pageChainCss, ruleTreeCss, compactPartsHiddenCss, componentBlockCss, decisionViewsCss, factcheckReaderCss, questionReaderCss, statusTilesCss } from "../../format/component-styles.ts";
 import { diagramCss } from "../../format/diagram-block.ts";
 import { stepsCss } from "../../format/steps-block.ts";
+import { caseLimitCss } from "../../format/case-limit-view.ts";
 import { storyCss } from "../../format/story-view.ts";
 import { systemMapCss } from "../../format/system-map-view.ts";
 import { wikiClientScript } from "./components/wiki-client.ts";
@@ -409,7 +410,8 @@ export async function renderWikiPage(opts?: {
     // egress affordances (Share, fact check, Explain, Discuss, Ask, Remember).
     // Independent of the one above — this laptop owns writes and still reads one
     // wiki it must never write, and whose pages muninn itself never sends to a
-    // model (on a WIKI_MODEL_ROOTS root a bot's own search tool may; next flag).
+    // model (on a WIKI_MODEL_ROOTS root a bot's own search tool may, and so may
+    // muninn's source check of a chat answer; next flag).
     // The picker navigates with a full page load, so the flag is always the
     // open wiki's.
     window.__WIKI_READONLY_WIKI__ = ${readonlyWiki ? "true" : "false"};
@@ -2979,6 +2981,7 @@ function buildWikiPageCss(): string {
     ${pageChainCss(".wiki-article")}
     ${glossaryCss(".wiki-article")}
     ${caseDotsCss(".wiki-article")}
+    ${caseLimitCss(".wiki-article")}
     ${timelineLanesCss(".wiki-article")}
 
     /* Blog-type article chrome (native .mdx pages with type: blog):

@@ -13,8 +13,9 @@ export type UpstreamStep =
   | { status: number; body?: string; headers?: Record<string, string>; keepAlive?: boolean }
   /** A 200 event stream. `end`: `done` sends `[DONE]` and ends the body, `clean`
    *  ends it without, `cut` closes the socket with the body unfinished, `done-cut`
-   *  does so after `[DONE]`, `hang` leaves it open. */
-  | { chunks: unknown[]; end?: "done" | "clean" | "cut" | "done-cut" | "hang" }
+   *  does so after `[DONE]`, `hang` leaves it open. `afterMs`: how long the
+   *  service takes before its first byte. */
+  | { chunks: unknown[]; end?: "done" | "clean" | "cut" | "done-cut" | "hang"; afterMs?: number }
   /** The connection is closed with no byte sent. */
   | { drop: true };
 
@@ -51,6 +52,11 @@ export function startFakeUpstream(): FakeUpstream {
 
   function reply(socket: Socket<Conn>): void {
     const step = steps[Math.min(requests.length, steps.length) - 1]!;
+    if ("afterMs" in step && step.afterMs) setTimeout(() => send(socket, step), step.afterMs);
+    else send(socket, step);
+  }
+
+  function send(socket: Socket<Conn>, step: UpstreamStep): void {
     if ("drop" in step) {
       socket.terminate();
       return;

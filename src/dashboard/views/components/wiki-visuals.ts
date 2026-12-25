@@ -1,6 +1,6 @@
 /**
- * The reader's `<Chart>` toggles, `<Diagram>` view buttons and scroll stops, `<Steps>` controls, `<RuleTree>` case picker, `<Story>` case buttons, `<Glossary>`
- * term definitions and `<CaseBoard view="dots">` squares. The server
+ * The reader's `<Chart>` toggles, `<Diagram>` view buttons and scroll stops, `<Steps>` controls, `<RuleTree>` case picker, `<Story>` case buttons and `<Glossary>`
+ * term definitions; `wiki-case-picture.ts` has a `<CaseBoard>`'s pictures. The server
  * draws every chart variant (`src/format/chart-view.ts`); this file only shows
  * one: Chart or Table, and the variant (points or % of target, the bar as
  * decided or after). A picked case marks the tree's rows on its path
@@ -12,6 +12,8 @@
  * one document-level listener serves every render without re-wiring.
  */
 import { STEPS_ALL_CAPTION, stepsPosText } from "../../../format/steps-focus.ts";
+import { caseLimitState } from "../../../format/case-limit.ts";
+import { installCasePictures } from "./wiki-case-picture.ts";
 import { wireVisits } from "./wiki-package-picture.ts";
 import { syncScrollStop } from "./scroll-stop.ts";
 import { REVEAL_EVENT } from "./wiki-hash-target.ts";
@@ -566,44 +568,6 @@ function wireGlossary(doc: Document): void {
   );
 }
 
-/** Press one CaseBoard square: it alone is pressed, and the board's live line
- *  says its case (`data-cb-say`). Pressing it again releases it. False when
- *  `target` is not a square. */
-function applyCaseDot(target: Element | null): boolean {
-  const dot = target?.closest?.<HTMLElement>("button.cb-dot");
-  const dots = dot?.closest<HTMLElement>(".cb-dots");
-  if (!dot || !dots || dots.closest(".wiki-ref-peek")) return false;
-  const on = dot.getAttribute("aria-pressed") !== "true";
-  dots.querySelectorAll<HTMLElement>("button.cb-dot").forEach((b) => {
-    b.setAttribute("aria-pressed", String(on && b === dot));
-    b.setAttribute("tabindex", b === dot ? "0" : "-1");
-  });
-  const say = dots.querySelector<HTMLElement>(".cb-dots-say");
-  if (say) say.textContent = on ? (dot.dataset.cbSay ?? "") : "";
-  return true;
-}
-
-const DOT_KEYS = new Set(["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp", "Home", "End"]);
-
-/** The arrow keys, Home and End move between a board's squares; the board is
- *  one tab stop (the square focused last keeps `tabindex="0"`). */
-function moveCaseDot(e: KeyboardEvent): void {
-  if (!DOT_KEYS.has(e.key) || !(e.target instanceof Element)) return;
-  const dot = e.target.closest<HTMLElement>("button.cb-dot");
-  const dots = dot?.closest(".cb-dots");
-  if (!dot || !dots) return;
-  // A square a lens hides (Overview's none group) is skipped.
-  const all = Array.from(dots.querySelectorAll<HTMLElement>("button.cb-dot")).filter((b) => b === dot || b.getClientRects().length > 0);
-  const i = all.indexOf(dot);
-  // Right means the previous square under rtl; Up, Down, Home and End do not flip.
-  const ahead = getComputedStyle(dot).direction === "rtl" ? "ArrowLeft" : "ArrowRight";
-  const forward = e.key === ahead || e.key === "ArrowDown";
-  const next = e.key === "Home" ? 0 : e.key === "End" ? all.length - 1 : forward ? Math.min(i + 1, all.length - 1) : Math.max(i - 1, 0);
-  e.preventDefault();
-  dots.querySelectorAll<HTMLElement>("button.cb-dot").forEach((b) => b.setAttribute("tabindex", b === all[next] ? "0" : "-1"));
-  all[next]?.focus();
-}
-
 let installed = false;
 
 /** Install the delegated listeners; later calls do nothing. */
@@ -612,15 +576,15 @@ export function initWikiVisuals(doc: Document = document): void {
   installed = true;
   doc.addEventListener("click", (e) => {
     const target = e.target instanceof Element ? e.target : null;
-    if (!applyChartToggle(target) && !applyStoryCase(target) && !applyDiagramView(target) && !applyStepsControl(target)) applyCaseDot(target);
+    if (!applyChartToggle(target) && !applyStoryCase(target) && !applyDiagramView(target)) applyStepsControl(target);
   });
   doc.addEventListener(REVEAL_EVENT, (e) => showStoryTables(e.target instanceof Element ? e.target : null));
-  doc.addEventListener("keydown", moveCaseDot);
   doc.addEventListener("keydown", stepsKey);
   doc.addEventListener("change", (e) => {
     applyRuleTreePick(e.target instanceof Element ? e.target : null);
   });
   wireGlossary(doc);
+  installCasePictures(doc, caseLimitState);
   wireVisits(doc);
   // The rule tree picker, a story's buttons and the CaseBoard squares show only once their listeners are in place.
   doc.documentElement.classList.add("rt-js", "st-js");

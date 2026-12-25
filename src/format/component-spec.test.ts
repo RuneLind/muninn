@@ -55,7 +55,7 @@ const FROZEN_ATTRS: Record<string, string[]> = {
   NextMoves: [],
   Lane: ["kind", "who", "role", "since"],
   Query: ["id", "question", "answer", "csv", "sql", "run", "uses"],
-  CaseBoard: ["src", "labels", "view"],
+  CaseBoard: ["src", "labels", "view", "number", "limit", "unit"],
   DeltaTable: ["src", "better", "decimal"],
   Tldr: ["label"],
   Timeline: [],
