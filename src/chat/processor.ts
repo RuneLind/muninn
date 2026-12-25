@@ -125,6 +125,11 @@ export async function processChatMessage(
     lastClientMessageId = chatState.appendBotMessage(conversationId, message, threadId, { ...opts, turnId });
   });
 
+  // Not through `untilOver`: a notice comes once the turn is over.
+  const sendNotice = async (text: string): Promise<void> => {
+    chatState.publishNotice(conversationId, text, threadId, lastClientMessageId ?? turnId);
+  };
+
   // Create setStatus callback — updates the turn's status
   const setStatus = untilOver((status: string) => chatState.setStatus(conversationId, status, threadId, turnId));
 
@@ -193,6 +198,7 @@ export async function processChatMessage(
       botConfig: effectiveBotConfig,
       config,
       say,
+      sendNotice,
       setStatus,
       postToChannel,
       channelContext,

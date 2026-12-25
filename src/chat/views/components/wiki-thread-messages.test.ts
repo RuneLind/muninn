@@ -3,6 +3,7 @@ import path from "node:path";
 import { Window } from "happy-dom";
 import { threadKindScript, threadManagerScript } from "./thread-manager.ts";
 import { CHAT_WIKI_CLOSED_MODEL_TEXT, CHAT_WIKI_CLOSED_READONLY_TEXT, wikiThreadBarScript } from "./wiki-thread-bar.ts";
+import { chatNoticeScript } from "./chat-notice-ui.ts";
 import { threadReadMergeScript } from "./thread-read-merge.ts";
 import { formatWebHtml } from "../../../web/web-format.ts";
 import { EXPLAIN_QUESTION, STORED_EDIT_MARKER, STORED_EDIT_MARKERS } from "../../../wiki/discuss-bounds.ts";
@@ -270,6 +271,7 @@ async function raceHarness(threads: Record<string, unknown>[], opts: { realSelec
         "function selectThread(id){ ctx.selected.push(id); activeThreadId = id; }" +
         threadKindScript()) +
     wikiThreadBarScript() +
+    chatNoticeScript() +
     (await appendBlockSource()) +
     (await loadThreadSource()) +
     "return { load: loadThreadMessages, active: function(){ return activeThreadId; }, select: selectThread," +

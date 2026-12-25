@@ -13,13 +13,14 @@ import { getLog } from "../logging.ts";
 
 import { buildProgressCallback } from "./progress-callbacks.ts";
 import { runExtractionPipelines } from "./metadata-extractor.ts";
-import { handleChannelPosts, formatAndSend } from "./response-handler.ts";
+import { handleChannelPosts, formatAndSend, formatNotice } from "./response-handler.ts";
 import { assemblePrompt } from "./prompt-assembly.ts";
 import { attachToolSpans } from "./tool-spans.ts";
 import { logRequestTiming } from "./timing-log.ts";
 import { handleProcessError } from "./process-error.ts";
 import { startSourceCheck, tellSourceCheck, type SourceCheckHook } from "./source-check.ts";
 import { ShownText } from "./shown-text.ts";
+import { isSharedChat, type Notify } from "../utils/chat-notice.ts";
 import { pushActiveTurn, popActiveTurn, runInActiveTurn } from "../hivemind/active-turn.ts";
 
 // Re-export extractChannelPosts so existing consumers don't break
@@ -52,11 +53,16 @@ export interface ProcessMessageParams {
    *  failed turn, which a caller that builds model context must leave out;
    *  `messageId` is the stored row's id, absent when nothing was stored. */
   say: (message: string, opts?: { failure?: boolean; messageId?: string }) => Promise<void>;
+  /** Send a line about a schedule the turn stored, formatted for the platform.
+   *  It comes once the turn is over and is no answer. Absent: no line is sent. */
+  sendNotice?: (message: string) => Promise<void>;
   /** The raw error of a failed turn, for a caller that reports to an operator
    *  (the benchmarks). Never show it to a user. */
   onError?: (error: unknown) => void;
   /** Show typing/thinking status (Slack setStatus, etc.) */
   setStatus?: (status: string) => Promise<void>;
+  /** A Telegram group: others than the user read the chat, which `platform` does not say. */
+  groupChat?: boolean;
   /** Post a message to a named channel (Slack cross-channel posting) */
   postToChannel?: (channel: string, message: string) => Promise<void>;
   /** Channel name/context for the current conversation */
@@ -139,7 +145,7 @@ export interface ProcessMessageResult {
 export async function processMessage(params: ProcessMessageParams): Promise<ProcessMessageResult | undefined> {
   const {
     text, userId, username, userIdentity, platform, botConfig, config,
-    say, setStatus, postToChannel, channelContext, recentChannelMessages, threadId,
+    say, sendNotice, setStatus, postToChannel, channelContext, recentChannelMessages, threadId,
     onTextDelta, onIntent, onToolStatus, onToolEnd, onUsageProgress,
   } = params;
 
@@ -200,6 +206,13 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
   // answer was stored before something after it did.
   let inModelCall = false;
   let answerStored = false;
+  // Resolved when the turn has ended, so a line never comes before the answer.
+  const turnOver = Promise.withResolvers<void>();
+  const notify: Notify | undefined = sendNotice && ((notice) => {
+    turnOver.promise.then(() => sendNotice(formatNotice(notice, platform))).catch((err) => {
+      log.warn("Failed to send a notice: {error}", { ...props, error: err instanceof Error ? err.message : String(err) });
+    });
+  });
   const shownText = new ShownText();
 
   // The request is now tracked in agent-status. Everything from here — DB save,
@@ -307,6 +320,8 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
           sourceMessageId: messageId, platform,
           connector: botConfig.connector,
           haikuBackend: botConfig.haikuBackend,
+          sharedChat: isSharedChat(platform, params.groupChat),
+          notify,
         },
         config,
         t.context,
@@ -450,5 +465,6 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
     return undefined;
   } finally {
     if (threadId) popActiveTurn(botConfig.name, threadId);
+    turnOver.resolve();
   }
 }
