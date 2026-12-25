@@ -12,8 +12,8 @@ const GOOD = { wiki: "library", folders: ["concepts"], heading: "What do you wan
 describe("parseStartPage", () => {
   test("the smallest block, and a full one tidied", () => {
     expect(parseStartPage(GOOD)).toEqual({ startPage: { ...GOOD, examples: [] }, problems: [], unknown: [] });
-    const full = { ...GOOD, folders: ["concepts/", "./entities", "concepts"], note: " No names ", examples: ["Due date?", " Late fee? "] };
-    expect(parseStartPage(full).startPage).toEqual({ ...GOOD, folders: ["concepts", "entities"], note: "No names", examples: ["Due date?", "Late fee?"] });
+    const full = { ...GOOD, folders: ["concepts/", "./entities", "concepts"], note: " No names ", openNote: " Not settled ", examples: ["Due date?", " Late fee? "] };
+    expect(parseStartPage(full).startPage).toEqual({ ...GOOD, folders: ["concepts", "entities"], note: "No names", openNote: "Not settled", examples: ["Due date?", "Late fee?"] });
   });
 
   test.each([
@@ -21,6 +21,7 @@ describe("parseStartPage", () => {
     ["folders", "concepts"], ["folders", []], ["folders", ["../other"]], ["folders", ["/etc"]], ["folders", ["."]], ["folders", [1]],
     ["heading", undefined], ["heading", ["x"]],
     ["note", 1], ["note", null],
+    ["openNote", ""], ["openNote", ["Not settled"]],
     ["examples", ["a", "b", "c", "d", "e"]], ["examples", "a"], ["examples", ["x".repeat(301)]], ["examples", [""]],
   ])("a wrong %s (%j) refuses the block and is named", (field, value) => {
     const { startPage, problems } = parseStartPage({ ...GOOD, [field]: value });

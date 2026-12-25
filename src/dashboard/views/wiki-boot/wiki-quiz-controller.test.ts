@@ -1858,6 +1858,34 @@ test("P8: a group member's third tab fetches the overview once per entry, not pe
   expect(posts).toEqual([]);
 });
 
+test("the first page's link opens the overview, a reload does too, and another tab takes it out of the address", async () => {
+  groups = ["fag"];
+  const link = document.createElement("a");
+  link.setAttribute("data-quiz-open", "overview");
+  document.body.append(link);
+  click(link);
+  await settle();
+  expect(new URLSearchParams(location.search).get("quiz")).toBe("overview");
+  expect(location.search).toBe(ctl.quizOverviewHref().slice(ctl.quizOverviewHref().indexOf("?")));
+  expect(ctl.quizFromUrl(new URLSearchParams(location.search))).toBe(true);
+  expect(wrap().querySelector('[data-quiz-ov-state="ok"]')).not.toBeNull();
+  expect(overviewGets).toBe(1);
+  press('[data-quiz-mode="kontroll"]');
+  expect(new URLSearchParams(location.search).get("quiz")).toBe("1");
+  expect(wrap().querySelector("[data-quiz-ov-state]")).toBeNull();
+  // Drawn again, as when the page list arrives: Kontroll stays.
+  ctl.renderQuiz();
+  expect(wrap().querySelector("[data-quiz-ov-state]")).toBeNull();
+  // The quiz on screen, and the overview's address: what a reload or Back gives.
+  history.pushState({}, "", ctl.quizOverviewHref());
+  ctl.renderQuiz();
+  await settle();
+  expect(wrap().querySelector('[data-quiz-ov-state="ok"]')).not.toBeNull();
+  expect(overviewGets).toBe(2);
+  link.remove();
+  history.pushState({}, "", ctl.quizHref());
+});
+
 test("P8: a KPI filters the table and keeps focus; pressed again it clears", async () => {
   groups = ["fag"];
   await openQuiz();

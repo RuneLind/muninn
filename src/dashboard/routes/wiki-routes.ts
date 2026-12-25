@@ -307,6 +307,7 @@ import { authMode } from "../../auth/policy.ts";
 import { quizBankDirFor, quizNavHref, registerWikiQuizRoutes } from "./wiki-quiz.ts";
 import { startPageFor } from "../../bots/start-page-lookup.ts";
 import { startBoxFor, warmStartSearch } from "./wiki-start-search.ts";
+import { registerWikiOpenNotesRoute, startSideFor } from "./wiki-start-side.ts";
 import { viewerGroupKeys } from "../../format/question.ts";
 
 const log = getLog("dashboard", "wiki");
@@ -1562,6 +1563,7 @@ export function registerWikiReadRoutes(
     return c.html(
       await renderWikiPage({
         startBox,
+        startSide: startSideFor(c, entry, config),
         wikis,
         wikiDates,
         selected,
@@ -2219,6 +2221,7 @@ export function registerWikiReadRoutes(
   // The fag quiz's bank, filtered for the viewer (plan muninn-fag-quiz, P1):
   // a GET in the read slice, so the pod serves it at role `user`.
   registerWikiQuizRoutes(app, config);
+  registerWikiOpenNotesRoute(app, config);
 }
 
 /** Everything on the wiki surface that is not the read slice: Ask, Explain,

@@ -15,6 +15,8 @@ export interface StartPageConfig {
   note?: string;
   /** Example questions, also shown in the bot's empty chat. */
   examples: string[];
+  /** The words of a note that waits for the experts («Not settled»): the `fag` group sees the pages that have one. */
+  openNote?: string;
 }
 
 export const START_EXAMPLES_MAX = 4;
@@ -59,6 +61,7 @@ const FIELDS: { [K in keyof Required<StartPageConfig>]: { read: Read; must: stri
     must: `be a list of at most ${START_EXAMPLES_MAX} questions of at most ${START_QUESTION_MAX} characters`,
     absent: [],
   },
+  openNote: { read: text, must: "be a text", absent: null },
 };
 
 /** The block, or what is wrong with it: one wrong field refuses all of it. */

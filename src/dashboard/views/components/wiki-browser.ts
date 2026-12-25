@@ -333,6 +333,7 @@ import { handleQuizClick, handleQuizInput, initQuiz, quizFromUrl, renderQuiz, se
 import { headCardHtml, LINE_CLASS, toggleHeadCardFold } from "./wiki-head-card.ts";
 import { headCardInput } from "./wiki-head-card-input.ts";
 import { holdStartBox } from "./wiki-start-box.ts";
+import { holdStartSide, refreshStartSide } from "./wiki-start-side.ts";
 import {
   initMenus,
   openThreadRowMenu,
@@ -1205,13 +1206,16 @@ function renderStart(): void {
     "</div>" +
     `<div id="startBody">${startBodyHtml()}</div></div>`;
   const putBoxBack = holdStartBox({ wiki: WIKI, hrefOf: pageUrlByRelPath, go: (url) => location.assign(url) });
+  const putSideBack = holdStartSide({ withWiki, hrefOf: pageUrlByRelPath, pages: () => allPages });
   document.getElementById("articleWrap")!.innerHTML = html;
   putBoxBack();
   setAtlasFull(startTab === "atlas");
   // The Atlas tab lazy-loads its projection into the placeholder just inserted.
   if (startTab === "atlas") initAtlas(atlasDeps());
-  document.getElementById("connBody")!.innerHTML =
-    '<div class="wiki-conn-empty">Select a page to see its connections.</div>';
+  if (!putSideBack()) {
+    document.getElementById("connBody")!.innerHTML =
+      '<div class="wiki-conn-empty">Select a page to see its connections.</div>';
+  }
   // Re-attach the "what's new" and index-coverage cards: cached render reused on
   // a tab switch, otherwise a single lazy fetch each, so neither ever blocks the
   // page list from rendering. Both routes are outside the read slice.
@@ -2253,6 +2257,7 @@ function adoptPagesAndRender(applied: PendingPages): void {
   if (getCurrentName() === null && wikiToolsFlag()) refreshWorkCardFromListing();
   refreshEffortFromListing();
   repaintArea();
+  refreshStartSide();
 }
 
 /** Everything an adopt does EXCEPT painting the row list and the start body — the

@@ -1,0 +1,250 @@
+/**
+ * The side panel of a wiki's first page, as four people see it on the pod's
+ * shape (`previewRoleEnv`): somebody in `fag`, somebody in another group,
+ * somebody in none, and an instance where nobody logs in.
+ *
+ * What a unit test cannot see: that the login decides what the page asks for
+ * and what the route answers, that the reader's side pane holds the panel on
+ * the first page and a page's own links on that page (by link, Back and
+ * reload), and where the panel stands when the window has no room for the pane.
+ *
+ * The wiki is invented. No model is called; no quiz answer is written.
+ */
+import { expect, test, type Page } from "@playwright/test";
+import { spawn, type ChildProcess } from "node:child_process";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { previewRoleEnv } from "../scripts/preview-role.ts";
+import { THEME_KEY } from "../src/dashboard/views/components/theme.ts";
+import { QUIZ_FIXTURE_PAGE, QUIZ_FIXTURE_PAGE_REL, quizBankFile, quizBlock } from "../src/test/quiz-fixture.ts";
+import { e2eEnv } from "./e2e-env.ts";
+import { assertPortFree, waitForOwnServer } from "./own-server.ts";
+import { e2ePort } from "./ports.ts";
+
+const PORT = e2ePort("wiki-start-side");
+const OTHERS_PORT = e2ePort("wiki-start-side/others");
+const REPO_ROOT = path.resolve(new URL(".", import.meta.url).pathname, "..");
+const WIKI = "e2e-bakeriet";
+const NOTE = "Ikke avklart med bakeren";
+const DAY = 86_400_000;
+const day = (ago: number) => {
+  const d = new Date(Date.now() - ago * DAY);
+  return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+};
+const page$ = (created: string, updated: string, title: string, body: string) => `---\ntype: concept\ntitle: ${title}\ncreated: ${created}\nupdated: ${updated}\n---\n# ${title}\n\n${body}\n`;
+const note = (about: string) => `\n> [!warning] ${about} — ikke avklart med bakeren\n> De to bøkene sier ulike ting.\n`;
+
+let base = "";
+const start = async (role: string, port: number, more: Record<string, string> = {}): Promise<ChildProcess> => {
+  await assertPortFree(port);
+  const env = previewRoleEnv({ role, wiki: WIKI, root: path.join(base, "wiki"), roleKeys: ["fag", "utvikler"], port, botsDir: path.join(base, "bots"), quizBank: path.join(base, "quiz") });
+  const child = spawn("bun", ["run", "src/index.ts"], { cwd: REPO_ROOT, env: { ...process.env, ...e2eEnv(), ...env, ...more }, stdio: "ignore" });
+  await waitForOwnServer(child, `http://127.0.0.1:${port}/api/live`, 40_000);
+  return child;
+};
+const stop = async (child: ChildProcess | undefined) => {
+  if (!child || child.exitCode !== null) return;
+  const gone = new Promise((r) => child.once("exit", r));
+  child.kill("SIGTERM");
+  await gone;
+};
+
+test.beforeAll(async () => {
+  base = await mkdtemp(path.join(tmpdir(), "muninn-e2e-start-side-"));
+  const put = async (rel: string, text: string) => {
+    await mkdir(path.dirname(path.join(base, rel)), { recursive: true });
+    await writeFile(path.join(base, rel), text, "utf8");
+  };
+  await put("wiki/.wiki-reader.json", JSON.stringify({ language: "no" }));
+  await put("wiki/index.md", "# Bakeriet\n\n- [[Rugbrød]]\n");
+  await put(`wiki/${QUIZ_FIXTURE_PAGE_REL}`, QUIZ_FIXTURE_PAGE);
+  await put("wiki/concepts/Rugbrød.md", page$(day(1), day(1), "Rugbrød", `Rug, vann og salt. Se [[Surdeig]].${note("Hvor lenge rugbrødet hever")}${note("Salt i deigen")}`));
+  await put("wiki/concepts/Surdeig.md", page$("2025-03-01", day(3), "Surdeig", `Mel og vann som gjærer. Brukes i [[Rugbrød]].${note("Temperaturen i kjelleren når surdeigen får stå over natten før en helligdag")}`));
+  // A day that has not come, and more notes and more pages on one day than the panel shows.
+  await put("wiki/concepts/Julekake.md", page$("2025-03-01", day(-3), "Julekake", "Kommer senere."));
+  for (const n of [1, 2, 3, 4, 5, 6]) await put(`wiki/concepts/Kake ${n}.md`, page$("2025-03-01", day(5), `Kake ${n}`, `En kake.${note(`Glasur på kake ${n}`)}`));
+  await put("wiki/.work-map.json", JSON.stringify({
+    version: 1, kind: "areas", runAtMs: Date.now() - DAY, windows: { logDays: 45, jiraDays: 60 }, workWiki: { name: "verkstedet", runAtMs: Date.now() - DAY }, snapshotAt: null,
+    areas: [{ id: "broed", name: "Brød", pages: ["concepts/Rugbrød.md", "concepts/Surdeig.md"], efforts: [], epics: [], issues: [], people: [], log: [] }],
+    wholeWiki: [], pageJira: {}, warnings: [],
+  }));
+  await put("quiz/bread.md", quizBankFile([quizBlock({ id: "a" }), quizBlock({ id: "b", question: "Which fee does a cargo ship pay?" }), quizBlock({ id: "c", fagDecides: true, question: "Should a ferry ever pay no fee?" }), quizBlock({ id: "d", audience: "utvikler", question: "Which table holds the fee?" })]));
+  await put("bots/e2e-bakeren/CLAUDE.md", "# throwaway e2e bot\n");
+  await put("bots/e2e-bakeren/config.json", JSON.stringify({ startPage: { wiki: WIKI, folders: ["concepts"], heading: "Hva lurer du på om bakeriet?", openNote: NOTE } }));
+});
+test.afterAll(async () => {
+  if (base) await rm(base, { recursive: true, force: true });
+});
+
+const first = (port: number) => `http://127.0.0.1:${port}/wiki?wiki=${WIKI}`;
+const panel = (page: Page) => page.locator("#connBody > #wikiStartSide");
+const heads = (page: Page) => page.locator("#wikiStartSide h2").allTextContents();
+/** The person opens the first page: its requests, and what the route says when it is asked directly. */
+const visit = async (page: Page, port: number) => {
+  const asked: string[] = [];
+  page.on("request", (r) => void (/open-notes|quiz\/overview/.test(r.url()) && asked.push(new URL(r.url()).pathname)));
+  await page.goto(first(port));
+  await expect(page.locator("#wikiStartSide")).toContainText("Nytt i wikien");
+  const direct = await page.request.get(`http://127.0.0.1:${port}/api/wiki/open-notes?wiki=${WIKI}`);
+  return { asked, status: direct.status(), body: await direct.text() };
+};
+const themes = ["light", "dark"] as const;
+/** One look at the first page in each theme and width: where the panel stands, and nothing wider than the window. */
+const looks = (who: string, port: number, ready: string) => {
+  for (const theme of themes) {
+    for (const width of [1440, 1280, 390]) {
+      test(`${who}, ${theme}, ${width} px`, async ({ page }) => {
+        await page.setViewportSize({ width, height: 900 });
+        await page.addInitScript(([k, v]) => localStorage.setItem(k!, v!), [THEME_KEY, theme]);
+        await page.goto(first(port));
+        const side = page.locator("#wikiStartSide");
+        await expect(side).toContainText(ready);
+        await expect(side).toBeVisible();
+        if (width === 390) expect(await side.evaluate((el) => el.previousElementSibling?.id)).toBe("wikiAreasOverview");
+        else await expect(panel(page)).toHaveCount(1);
+        // Set by hand to look at them; CI writes none.
+        const shot = async (name: string) => void (process.env.E2E_SHOTS && (await page.screenshot({ path: path.join(process.env.E2E_SHOTS, `${name}-${theme}-${width}.png`) })));
+        await shot(who);
+        if (width === 390) {
+          await side.scrollIntoViewIfNeeded();
+          await side.evaluate((el) => el.scrollIntoView());
+          await shot(`${who}-panel`);
+        }
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+        expect(await side.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+        await page.keyboard.press("Tab");
+        const link = side.locator("a").first();
+        expect(await link.evaluate((el) => { (el as HTMLElement).focus(); const s = getComputedStyle(el); return `${s.outlineStyle} ${s.outlineWidth}`; })).toBe("solid 2px");
+      });
+    }
+  }
+};
+
+test.describe("somebody in the group fag", () => {
+  let muninn: ChildProcess | undefined;
+  test.beforeAll(async ({}, info) => {
+    info.setTimeout(90_000);
+    muninn = await start("fag", PORT);
+  });
+  test.afterAll(() => stop(muninn));
+
+  test("sees the notes, what is new and the quiz's two numbers", async ({ page }) => {
+    const { asked, status, body } = await visit(page, PORT);
+    const side = panel(page);
+    await expect(side).toContainText("9 merknader på 8 sider.");
+    expect(await heads(page)).toEqual([NOTE, "Nytt i wikien", "Quiz"]);
+    expect(asked.sort()).toEqual(["/api/wiki/open-notes", "/api/wiki/quiz/overview"]);
+    expect([status, JSON.parse(body).notes]).toEqual([200, 9]);
+    // The page with most notes first, and what they are about.
+    const top = side.locator('[data-side="notes"] > ul > li').first();
+    await expect(top.locator("a")).toHaveText("Rugbrød");
+    await top.locator("summary").click();
+    await expect(top.locator("details li")).toHaveText(["Hvor lenge rugbrødet hever", "Salt i deigen"]);
+    await expect(side.locator('[data-side="notes"] > ul > li')).toHaveCount(5);
+    await side.getByRole("button", { name: "Vis 3 sider til" }).click();
+    await expect(side.locator('[data-side="notes"] > ul > li')).toHaveCount(8);
+    await expect(side.getByRole("button", { name: "Vis færre" })).toBeFocused();
+    await expect(top.locator("details")).toHaveAttribute("open", "");
+
+    const days = side.locator('[data-side="news"] li');
+    await expect(days).toHaveCount(3);
+    await expect(days.nth(0)).toContainText("Ny side: Rugbrød");
+    await expect(days.nth(1)).toContainText("Oppdatert: Surdeig");
+    await expect(days.nth(2)).toContainText("Oppdatert: Kake 1, Kake 2, Kake 3 og 3 til");
+    await expect(side).not.toContainText("Julekake");
+    await expect(side).toContainText("2 svar venter på at fag bekrefter dem.");
+    await expect(side).toContainText("1 spørsmål trenger at fag velger svaret.");
+  });
+
+  test("to a page and back: by link, by Back and by a reload, the pane holds what belongs there", async ({ page }) => {
+    await page.goto(first(PORT));
+    await expect(panel(page)).toContainText("9 merknader");
+    const links = page.locator("#connBody .wiki-conn-section");
+    const onPage = async (name: string) => {
+      await expect(page.locator("#articleWrap h1")).toHaveText(name);
+      await expect(links.first()).toBeVisible();
+      await expect(page.locator("#wikiStartSide")).toHaveCount(0);
+    };
+    const onFirst = async () => {
+      await expect(panel(page)).toContainText("9 merknader");
+      await expect(panel(page)).toContainText("Nytt i wikien");
+      await expect(links).toHaveCount(0);
+      await expect(page.locator("#connBody > *")).toHaveCount(1);
+    };
+    await panel(page).locator('[data-side="news"]').getByRole("link", { name: "Surdeig" }).click();
+    await onPage("Surdeig");
+    await page.reload();
+    await onPage("Surdeig");
+    await page.goBack();
+    await onFirst();
+    await page.goForward();
+    await onPage("Surdeig");
+    await page.goBack();
+    await onFirst();
+    await page.reload();
+    await onFirst();
+    // A start tab redraws the page: the panel stands, with one request for each visit.
+    const asked: string[] = [];
+    page.on("request", (r) => void (r.url().includes("open-notes") && asked.push(r.url())));
+    await page.locator('.wiki-tab[data-tab="timeline"]').click();
+    await expect(page.locator('.wiki-tab[data-tab="timeline"]')).toHaveClass(/active/);
+    await onFirst();
+    expect(asked).toEqual([]);
+  });
+
+  test("the quiz link opens the overview, a reload too, and Back is the first page", async ({ page }) => {
+    await page.goto(first(PORT));
+    await panel(page).getByRole("link", { name: "Åpne oversikten" }).click();
+    const overview = page.locator('[data-quiz-ov-state="ok"]');
+    await expect(overview).toBeVisible();
+    await page.reload();
+    await expect(overview).toBeVisible();
+    await page.goBack();
+    await expect(page.locator("#wikiStartSide")).toContainText("2 svar venter");
+  });
+
+  test("the window gets narrow and wide again: the panel moves under the areas and back", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(first(PORT));
+    await expect(panel(page)).toBeVisible();
+    await page.setViewportSize({ width: 1000, height: 900 });
+    await expect(page.locator("#wikiAreasOverview + #wikiStartSide")).toBeVisible();
+    await page.locator("#wikiStartSide").getByRole("link", { name: "Surdeig" }).first().click();
+    await expect(page.locator("#articleWrap h1")).toHaveText("Surdeig");
+    await expect(page.locator("#wikiStartSide")).toHaveCount(0);
+    await page.goBack();
+    await expect(page.locator("#wikiAreasOverview + #wikiStartSide")).toBeVisible();
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await expect(panel(page)).toBeVisible();
+  });
+
+  looks("fag", PORT, "2 svar venter");
+});
+
+for (const [who, role, env] of [
+  ["somebody in another group", "utvikler", {}],
+  ["somebody in no group", "none", {}],
+  // The instance's owner is in `fag` here, and still no visitor is.
+  ["an instance where nobody logs in", "fag", { MUNINN_AUTH: "off", WIKI_ANSWER_OWNER: "Eier (X900001)" }],
+] as const) {
+  test.describe(who, () => {
+    let muninn: ChildProcess | undefined;
+    test.beforeAll(async ({}, info) => {
+      info.setTimeout(90_000);
+      muninn = await start(role, OTHERS_PORT, env);
+    });
+    test.afterAll(() => stop(muninn));
+
+    test("sees what is new and nothing else, and the route says no", async ({ page }) => {
+      const { asked, status, body } = await visit(page, OTHERS_PORT);
+      await page.waitForTimeout(300);
+      expect(await heads(page)).toEqual(["Nytt i wikien"]);
+      expect(asked).toEqual([]);
+      expect([status, JSON.parse(body).code]).toEqual([403, "not_in_group"]);
+      expect(body + (await page.content())).not.toContain(NOTE);
+    });
+
+    if (role === "utvikler") looks("developer", OTHERS_PORT, "Nytt i wikien");
+  });
+}

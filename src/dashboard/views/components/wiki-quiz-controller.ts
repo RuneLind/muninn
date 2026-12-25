@@ -313,6 +313,19 @@ export function quizHref(): string {
   return urlWithJira(urlWithProject(base, deps.filters.project), deps.filters.jira);
 }
 
+/** The quiz with its «Oversikt» tab open: the first page's side panel links to it. */
+const OVERVIEW_VALUE = "overview";
+export function quizOverviewHref(): string {
+  return quizHref().replace(`${QUIZ_PARAM}=1`, `${QUIZ_PARAM}=${OVERVIEW_VALUE}`);
+}
+const overviewInUrl = () => new URLSearchParams(location.search).get(QUIZ_PARAM) === OVERVIEW_VALUE;
+
+/** Another tab than «Oversikt»: a reload must not open the overview again. */
+function leaveOverview(): void {
+  overviewOn = false;
+  if (overviewInUrl()) history.replaceState(history.state, "", quizHref());
+}
+
 function shown(): boolean {
   return open !== null && viewIsLive(open.view);
 }
@@ -682,8 +695,7 @@ function paint(): void {
 }
 
 /** Open the quiz from a click: push its URL (unless already there), render. */
-export function openQuiz(): void {
-  const target = quizHref();
+export function openQuiz(target = quizHref()): void {
   if (location.pathname + location.search !== target) history.pushState({}, "", target);
   renderQuiz();
 }
@@ -699,7 +711,9 @@ export function renderQuiz(): void {
   open = { view: enterView("quiz") };
   if (entering) enterFocusMode();
   // P8: back on Oversikt from another view: fetched afresh, as on entering the tab.
-  if (entering && overviewOn) fetchOverview(deps.WIKI());
+  const wasOn = overviewOn;
+  if (overviewInUrl()) overviewOn = true;
+  if (overviewOn && (entering || !wasOn)) fetchOverview(deps.WIKI());
   const conn = document.getElementById("connBody");
   if (conn) conn.innerHTML = "";
   deps.renderList();
@@ -744,7 +758,7 @@ export function handleQuizClick(target: HTMLElement, e: MouseEvent): boolean {
   if (link) {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return true;
     e.preventDefault();
-    openQuiz();
+    openQuiz(link.getAttribute("data-quiz-open") === OVERVIEW_VALUE ? quizOverviewHref() : quizHref());
     return true;
   }
   if (!target.closest("#wikiQuizPage")) return false;
@@ -756,7 +770,7 @@ export function handleQuizClick(target: HTMLElement, e: MouseEvent): boolean {
       if (!overviewOn) fetchOverview(deps.WIKI());
       overviewOn = true;
     } else {
-      overviewOn = false;
+      leaveOverview();
       mode = m === "kontroll" ? "kontroll" : "ov";
       at = 0;
     }
@@ -791,7 +805,7 @@ export function handleQuizClick(target: HTMLElement, e: MouseEvent): boolean {
     const n = state.kind === "body" && state.body.state === "ok" ? quizList(state.body, "kontroll", listPrefs()).findIndex((q) => `${q.file}#${q.id}` === key) : -1;
     // Not in Kontroll's list (the quiz GET predates a bank edit): stay, never open another question.
     if (n < 0) return true;
-    overviewOn = false;
+    leaveOverview();
     mode = "kontroll";
     filter = "alle";
     moveTo(n);

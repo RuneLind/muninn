@@ -183,6 +183,9 @@ export function resolveQuestionTargets(
 
 const NO_GROUPS: AnswerGroups = new Map();
 
+/** The answer group of the people who settle what the subject's rules are. */
+export const FAG_GROUP = "fag";
+
 /** The groups holding this NAV ident, sorted. Never the ident itself. */
 export function authorGroupsOf(navIdent: string | null, groups: AnswerGroups): string[] {
   const ident = navIdent?.trim().toUpperCase();

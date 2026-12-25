@@ -226,3 +226,14 @@ A bot's `startPage` block (`src/bots/start-page.ts`) puts a box on one wiki's fi
 - **The route.** `POST /api/wiki/start-search`, scanned as chat text is, never logged. It sits in the `wiki-answers` group, since the read group is GET-only.
 - **Trap: the redraw.** `renderStart` replaces the whole first page on every tab switch and page-set refresh. The box is one element that `holdStartBox` takes out before and puts back after, with its focus; whatever is drawn late «under the heading» goes after `#wikiStartBox`.
 - **To the chat.** The question goes in session storage (`START_QUESTION_KEY`), never in the address, so a link cannot make anybody ask something. `src/chat/views/components/start-question.ts` removes it as it reads it.
+
+## The side panel on a wiki's first page (`wiki-start-side.ts`, `src/wiki/open-notes.ts`)
+
+A wiki with a `startPage` block has something in the reader's side pane on its first page: what is new, and for the group `fag` the notes and quiz answers that wait for them. A wiki no bot names keeps the empty pane.
+
+- **Who sees what.** `startSideFor` (`routes/wiki-start-side.ts`) writes `window.__WIKI_START_SIDE__`: the note words and whether there is a quiz, both empty outside `fag`, so the page then asks for nothing. `GET /api/wiki/open-notes` checks the group again and answers 403.
+- **Trap: no logins.** With auth off `viewerGroupKeys` lets `WIKI_ANSWER_OWNER` stand in for the viewer. Here nobody is in `fag` then, so every visitor sees only what is new.
+- **The notes.** `openNotesOf` reads the whole wiki, not only the folders the box searches, and keeps each page's notes until its time changes. A note is a callout with the words of `openNote` in its heading or its lines.
+- **The quiz.** The two numbers are counted in the browser from `/api/wiki/quiz/overview`: `waiting`, and `no-pick` with `one-pick`. The link is `?quiz=overview`; choosing another quiz tab changes the address to `?quiz=1`.
+- **Trap: the pane is shared.** `#connBody` belongs to whatever is shown. The panel is one element, and late answers paint in that element, never in `#connBody`, so they cannot overwrite a page's links. It asks again when it was out of the document, that is on each visit, not on a start tab's redraw.
+- **Narrow windows.** At `SIDE_PANE_HIDDEN_MAX` px and under the reader hides the pane, and the panel stands in the page under the areas (`place`).
