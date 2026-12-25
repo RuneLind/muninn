@@ -151,7 +151,11 @@ function buildBox(box: WikiStartBox, deps: StartBoxDeps, typed: string): HTMLEle
   let turn = 0;
   let wait: ReturnType<typeof setTimeout> | undefined;
 
+  /** The line says how the sending went: Escape leaves it. */
+  let told = false;
+
   const say = (text: string) => {
+    told = false;
     if (notice.textContent === text) return;
     notice.textContent = text;
     notice.removeAttribute("lang");
@@ -221,7 +225,13 @@ function buildBox(box: WikiStartBox, deps: StartBoxDeps, typed: string): HTMLEle
     turn++;
     sending(true);
     say(w.sending);
+    // An ordinary link, the list of wikis, a reload or Back: whoever asks for another page gets it, not the chat.
+    // Only while it sends: `beforeunload` can keep the page out of the browser's memory for Back.
+    let leaving = false;
+    const onLeave = () => void (leaving = true);
+    window.addEventListener("beforeunload", onLeave);
     const outcome = await sendQuestion(bot, q, w);
+    window.removeEventListener("beforeunload", onLeave);
     // Open also when the chat is on its way: the browser can be stopped, or show this page again.
     sending(false);
     if (outcome.sent) {
@@ -229,13 +239,14 @@ function buildBox(box: WikiStartBox, deps: StartBoxDeps, typed: string): HTMLEle
       clear();
     }
     say(outcome.say);
+    told = true;
     if (outcome.nb) notice.lang = "nb";
     if (outcome.chat) notice.append(" ", chatLink(outcome.chat, w));
     // Another view stands here, or a page the reader has pressed is on its way.
     if (!el.isConnected || !viewIsLive(viewToken())) return tellAway(outcome, deps, w);
     const at = document.activeElement;
     if (!at || at === document.body || el.contains(at)) input.focus();
-    if (outcome.sent) deps.go(outcome.chat!);
+    if (outcome.sent && !leaving) deps.go(outcome.chat!);
   };
 
   input.addEventListener("input", () => look());
@@ -249,10 +260,11 @@ function buildBox(box: WikiStartBox, deps: StartBoxDeps, typed: string): HTMLEle
     if (e.key !== "Escape" || input.disabled) return;
     clearTimeout(wait);
     turn++;
-    if (hits.hidden && !notice.textContent) return;
+    if (hits.hidden && (told || !notice.textContent)) return;
     e.preventDefault();
     e.stopPropagation();
-    clear();
+    show("", "");
+    if (!told) say("");
     input.focus();
   });
   examples?.addEventListener("click", (e) => {
