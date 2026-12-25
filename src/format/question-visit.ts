@@ -11,7 +11,7 @@
 
 import type { Block, TableBlock } from "./markdown-ast.ts";
 import { readCount } from "./question-price.ts";
-import { answerListAt, cardTables, hasOverlongRow, plain, readQuestionTable, type CellText, type QuestionTable } from "./question-table.ts";
+import { answerListAt, cardTables, plain, readQuestionTable, type CellText, type QuestionTable } from "./question-table.ts";
 
 /** The five headings, in lower case, in any order and in either language. */
 const HEADS = { step: ["step", "steg"], who: ["who", "hvem"], today: ["today", "i dag"], after: ["with it", "med det"], row: ["row", "rad"] } as const;
@@ -66,36 +66,72 @@ function visitColumns(table: TableBlock, text: CellText): Record<keyof typeof HE
   return heads.length === at.length && at.every(([, c]) => c >= 0) ? (Object.fromEntries(at) as Record<keyof typeof HEADS, number>) : null;
 }
 
-/** The place of the row `said` names: its whole name, else the number that it
- *  alone begins with (`2` for «2 Message»). */
-function rowNamed(names: readonly string[], said: string): number | "none" | "several" {
-  const whole = names.indexOf(said);
-  if (whole >= 0) return whole;
-  const begins = names.flatMap((n, i) => (/^\d+\p{L}?(?=[\s.:)]|$)/u.exec(n)?.[0].toLowerCase() === said.toLowerCase() ? [i] : []));
-  return begins.length === 1 ? begins[0]! : begins.length === 0 ? "none" : "several";
+/** The number a row begins with, all of it: `1`, `2b`, `1.1`. The sign after it
+ *  is no part of it, and `1` is not the number of «1.1 Button» or «1.5kg». */
+const NUMBER_RE = /^(\d+\p{L}?(?:\.\d+\p{L}?)*)(?=\s|$|[.:)](?!\d))/u;
+const NUMBER_ONLY_RE = /^(\d+\p{L}?(?:\.\d+\p{L}?)*)[.:)]?$/u;
+
+/** The names that begin with the same parts between commas, one part a level. */
+interface NameNode {
+  next: Map<string, NameNode>;
+  /** The rows whose whole name ends here: more than one when only capitals differ. */
+  rows: number[];
 }
 
-/** The rows a cell names, with commas between them. A name may hold a comma
- *  itself, so the longest run of parts that is a row counts as one. */
-function rowsNamed(names: readonly string[], cell: string): { rows: number[]; unknown: { said: string; why: "none" | "several" }[] } {
-  const rows: number[] = [];
-  const unknown: { said: string; why: "none" | "several" }[] = [];
-  const parts = isNothing(cell) ? [] : cell.split(",");
-  for (let i = 0; i < parts.length; ) {
-    let end = parts.length;
-    let found: number | "none" | "several" = "none";
-    for (; end > i; end--) if ((found = rowNamed(names, plain(parts.slice(i, end).join(",")))) !== "none") break;
-    if (typeof found !== "number") unknown.push({ said: plain(parts[i]!), why: found });
-    else if (!rows.includes(found)) rows.push(found);
-    i = Math.max(end, i + 1);
-  }
-  return { rows, unknown };
+export interface RowsNamed {
+  /** Each row once, in the cell's order. */
+  rows: number[];
+  unknown: { said: string; why: "none" | "several" }[];
+}
+
+/**
+ * Reads the cells that name rows of `names` with commas between them: by a whole
+ * name, capitals or not (the one written exactly so first), else by a row's
+ * number. A name may hold commas itself, and the longest one counts. The names are
+ * a tree of their parts, so a cell is walked once and not compared run by run.
+ */
+export function rowReader(names: readonly string[]): (cell: string) => RowsNamed {
+  const tree: NameNode = { next: new Map(), rows: [] };
+  const numbers = new Map<string, number[]>();
+  const keysOf = (s: string) => s.toLowerCase().split(",").map((part) => part.trimEnd());
+  names.forEach((name, row) => {
+    let node = tree;
+    for (const key of keysOf(name)) {
+      if (!node.next.has(key)) node.next.set(key, { next: new Map(), rows: [] });
+      node = node.next.get(key)!;
+    }
+    node.rows.push(row);
+    const number = NUMBER_RE.exec(name)?.[1]!.toLowerCase();
+    if (number === undefined) return;
+    if (!numbers.has(number)) numbers.set(number, []);
+    numbers.get(number)!.push(row);
+  });
+
+  return (cell) => {
+    const rows = new Set<number>();
+    const unknown: RowsNamed["unknown"] = [];
+    const parts = isNothing(cell) ? [] : cell.split(",");
+    const keys = keysOf(cell);
+    for (let i = 0; i < parts.length; ) {
+      let end = i + 1;
+      let found: readonly number[] = [];
+      let node = tree.next.get(keys[i]!.trimStart());
+      for (let k = i + 1; node; node = node.next.get(keys[k++]!)) if (node.rows.length > 0) [found, end] = [node.rows, k];
+      if (found.length === 0) found = numbers.get(NUMBER_ONLY_RE.exec(keys[i]!.trimStart())?.[1] ?? "") ?? [];
+      const said = plain(parts.slice(i, end).join(","));
+      const row = found.length > 1 ? found.find((r) => names[r] === said) : found[0];
+      if (row === undefined) unknown.push({ said, why: found.length === 0 ? "none" : "several" });
+      else rows.add(row);
+      i = end;
+    }
+    return { rows: [...rows], unknown };
+  };
 }
 
 const q = (s: string): string => `«${s}»`;
 const NO_ROW = {
   none: { en: "which is no row of the package", no: "som ikke er en rad i pakken" },
-  several: { en: "which is the number of more than one row", no: "som er nummeret på flere rader" },
+  several: { en: "which fits more than one row", no: "som passer på flere rader" },
 };
 
 const packageRows = (read: QuestionTable) => read.table.rows.slice(0, -1);
@@ -107,9 +143,10 @@ function readNeeds(read: QuestionTable, text: CellText): number[][] | VisitFault
   const column = headsOf(read.table, text).findIndex((h) => NEEDS_HEADS.includes(h));
   if (column < 0) return null;
   const names = rowNames(read, text);
+  const rowsNamed = rowReader(names);
   const faults: VisitFault[] = [];
   const needs = packageRows(read).map((r, row) => {
-    const { rows, unknown } = rowsNamed(names, plain(text(r[column] ?? "")));
+    const { rows, unknown } = rowsNamed(plain(text(r[column] ?? "")));
     const at = { row, of: "package" as const };
     for (const { said, why } of unknown) {
       faults.push({ ...at, en: `the row ${q(names[row]!)} needs ${q(said)}, ${NO_ROW[why].en}`, no: `raden ${q(names[row]!)} trenger ${q(said)}, ${NO_ROW[why].no}` });
@@ -152,36 +189,54 @@ function visitOf(table: TableBlock, columns: Record<keyof typeof HEADS, number>,
   if (read?.kind !== "package") {
     return only("the card has no package to tick: a table with ✓ under the answers, one price for each row and a total", "kortet har ingen pakke å krysse av i: en tabell med ✓ under svarene, én pris på hver rad og en sum");
   }
-  if (hasOverlongRow(table)) return only("a row has more cells than there are headings", "en rad har flere celler enn det er overskrifter");
+  const overlong = table.rows.flatMap((cells, row): VisitFault[] => {
+    if (cells.length <= table.headers.length) return [];
+    const name = plain(text(cells[columns.step]!));
+    const [en, no] = name === "" ? [`step ${row + 1}`, `steg ${row + 1}`] : [`the step ${q(name)}`, `steget ${q(name)}`];
+    return [{ row, en: `${en} has more cells than there are headings`, no: `${no} har flere celler enn det er overskrifter` }];
+  });
+  if (overlong.length > 0) return { visit, faults: overlong };
   const n = table.rows.length;
   if (n < VISIT_MIN_STEPS) return only("it has fewer than two steps", "den har færre enn to steg");
   if (n > VISIT_MAX_STEPS) return only(`it has ${n} steps, and ${VISIT_MAX_STEPS} is the most`, `den har ${n} steg, og ${VISIT_MAX_STEPS} er det meste`);
 
   const names = rowNames(read, text);
+  const rowsNamed = rowReader(names);
   const faults: VisitFault[] = [];
-  let unknownRow = false;
+  let rowsInDoubt = false;
   table.rows.forEach((cells, row) => {
     const said = (key: keyof typeof HEADS) => plain(text(cells[columns[key]] ?? ""));
     const name = said("step");
     const who = said("who");
     if (name === "") faults.push({ row, en: `step ${row + 1} has no name`, no: `steg ${row + 1} har ikke noe navn` });
     if (isNothing(who)) faults.push({ row, en: `the step ${q(name)} does not say who does it`, no: `steget ${q(name)} sier ikke hvem som gjør det` });
-    else if (!visit.who.includes(who)) visit.who.push(who);
-    const named = rowsNamed(names, said("row"));
+    let lane = visit.who.findIndex((w) => w.toLowerCase() === who.toLowerCase());
+    if (lane < 0 && !isNothing(who)) lane = visit.who.push(who) - 1;
+    const named = rowsNamed(said("row"));
     for (const u of named.unknown) {
-      unknownRow = true;
+      rowsInDoubt = true;
       faults.push({ row, en: `the step ${q(name)} names ${q(u.said)}, ${NO_ROW[u.why].en}`, no: `steget ${q(name)} viser til ${q(u.said)}, ${NO_ROW[u.why].no}` });
+    }
+    const contradicts = (en: string, no: string) => {
+      rowsInDoubt = true;
+      faults.push({ row, en: `the step ${q(name)} has ${en}`, no: `steget ${q(name)} har ${no}` });
+    };
+    const head = (key: keyof typeof HEADS) => q(plain(text(table.headers[columns[key]]!)));
+    if (isNothing(said("after"))) {
+      if (named.rows.length > 0) contradicts(`a row under ${head("row")}, and no new text under ${head("after")}`, `en rad under ${head("row")}, og ingen ny tekst under ${head("after")}`);
+    } else if (isNothing(said("row")) && said("after") !== said("today")) {
+      contradicts(`new text under ${head("after")}, and no row under ${head("row")} that changes it`, `ny tekst under ${head("after")}, og ingen rad under ${head("row")} som endrer det`);
     }
     visit.steps.push({
       name: cells[columns.step] ?? "",
-      lane: visit.who.indexOf(who),
+      lane,
       today: cells[columns.today] ?? "",
       after: cells[columns.after] ?? "",
-      rows: isNothing(said("after")) ? [] : named.rows,
+      rows: named.rows,
     });
   });
-  // With an unknown row the counts are wrong for that reason alone.
-  if (!unknownRow) faults.push(...countFaults(read, names, visit, text));
+  // With an unknown row, or a step that contradicts itself, the counts are wrong for that reason alone.
+  if (!rowsInDoubt) faults.push(...countFaults(read, names, visit, text));
   const needs = readNeeds(read, text);
   if (needs && areFaults(needs)) faults.push(...needs);
   return { visit, faults };

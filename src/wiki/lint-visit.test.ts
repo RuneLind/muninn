@@ -49,8 +49,22 @@ describe("lint check 35 (question-visit)", () => {
     ]);
     expect(lint(PAGE.filter((_, i) => i !== 15))).toEqual([[13, `${LEAD}it has fewer than two steps`]]);
   });
+  test("a step that contradicts itself: that one reason, and not the count that follows from it", () => {
+    expect(lint(change(16, "Reads", "—"))).toEqual([[16, `${LEAD}the step «Hears» has a row under «Row», and no new text under «With it»`]]);
+    expect(lint(change(16, "| 2 |", "| |"))).toEqual([[16, `${LEAD}the step «Hears» has new text under «With it», and no row under «Row» that changes it`]]);
+  });
+  test("a cell too many, on the line of each step that has one", () => {
+    expect(lint(change(16, "Reads", "Reads \\| hears"))).toEqual([[16, `${LEAD}the step «Hears» has more cells than there are headings`]]);
+    const both = change(16, "| 2 |", "| 2 | x |").map((l, i) => (i === 14 ? `${l} x |` : l));
+    expect(lint(both).map(([line]) => line)).toEqual([15, 16]);
+  });
+  test("a long cell under Needs is quick, with one finding for each name", () => {
+    const start = performance.now();
+    expect(lint(change(10, "| 1 | 1 |", `| 1 | ${Array(3001).fill("x").join(", ")} |`))).toHaveLength(3001);
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
   test("quiet exactly when the reader draws the visit", () => {
-    for (const lines of [PAGE, change(15, "1 Button", "1"), change(15, "1 Button", "9"), change(9, "$2", "two"), change(10, "| 1 | 1 |", "| 1 | x |"), change(13, "Row", "Note")]) {
+    for (const lines of [PAGE, change(15, "1 Button", "1"), change(15, "1 Button", "9"), change(9, "$2", "two"), change(10, "| 1 | 1 |", "| 1 | x |"), change(13, "Row", "Note"), change(16, "Reads", "—"), change(16, "| 2 |", "| |"), change(16, "| 2 |", "| 2 | x |")]) {
       const html = renderWikiHtml(lines.join("\n"), () => undefined, { wiki: "f", views: true, question: { questionsTo: [], language: "en", answerable: false } });
       const told = html.includes("qv-why");
       expect([html.includes('class="qv"') && told, lint(lines).length > 0]).toEqual([false, told]);

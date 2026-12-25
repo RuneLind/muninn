@@ -24,8 +24,9 @@ export function checkVisits(page: Pick<WikiPageMeta, "relPath">, rawContent: str
     const read = readCardVisit(block.children, choices, text);
     if (!read) return [];
     const name = id === null ? "a <Question> with no id" : `<Question id="${id}">`;
+    const pack = readQuestionTable(block.children, choices, text)?.table;
     return read.faults.map(({ en, row, of }): LintFinding => {
-      const table = of === "package" ? readQuestionTable(block.children, choices, text)!.table : read.table;
+      const table = of === "package" ? pack! : read.table;
       // A data row stands two lines under its header.
       const at = table.line === undefined ? block.line : table.line + (row === undefined ? 0 : row + 2);
       return {

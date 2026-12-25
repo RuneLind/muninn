@@ -8,6 +8,7 @@ import { questionRenderOptionsFor, renderWikiHtml } from "../wiki/render.ts";
 import { formatEmailHtml } from "./email-format.ts";
 import { parseBlocks } from "./markdown-ast.ts";
 import { parseQuestions } from "./question.ts";
+import { rowReader } from "./question-visit.ts";
 
 // An invented library only.
 
@@ -43,6 +44,11 @@ describe("the picture", () => {
     ]);
     expect([...d.querySelectorAll<HTMLElement>("[data-qv-step]")].map((s) => s.getAttribute("style"))).toEqual(["grid-column:2", "grid-column:3", "grid-column:5", "grid-column:4"]);
     expect(texts(d, ".qv-step.qv-on")).toEqual(["Reserves a book changed"]);
+  });
+  test("one lane for a who written with other capitals, named as it is first written", () => {
+    const d2 = doc(render(card(PACK(), VISIT(STEPS.map((s, i) => (i === 0 ? s : s.replace("The reader", "the Reader")))), LIST)));
+    expect([...d2.querySelectorAll(".qv-lane")].map((l) => l.getAttribute("aria-label"))).toEqual(["The reader", "The librarian"]);
+    expect(texts(d2, '[data-qv-item="1"] .qv-by')).toEqual(["The reader", "The reader"]);
   });
   test("two lists: today's text and the new one, and what stays", () => {
     expect(lists(d)).toEqual([
@@ -92,6 +98,58 @@ describe("the picture", () => {
   });
 });
 
+describe("which rows a cell names", () => {
+  const PARTS = ["1 Button", "2. Message", "2b: Lamp", "Shelf"];
+  const DOTS = ["1.1 Button", "1.2 Message", "1.2.3) Lamp"];
+  // What the cell names, in its order: a row, or «?» with what was said for none, «??» for several.
+  const CASES: [string, string[], string, string[]][] = [
+    ["nothing, or a dash", PARTS, "", []],
+    ["a dash", PARTS, "—", []],
+    ["whole names and numbers, each row once", PARTS, "Shelf, 1, 2, 1 Button", ["Shelf", "1 Button", "2. Message"]],
+    ["a number is not the start of a longer one", ["1 Button", "10 Message"], "10, 1", ["10 Message", "1 Button"]],
+    ["a number with a letter", PARTS, "2B", ["2b: Lamp"]],
+    ["a number with a capital letter in the row", ["2B Lamp"], "2b", ["2B Lamp"]],
+    ["a number with the sign after it", PARTS, "2., 1), 2b:", ["2. Message", "1 Button", "2b: Lamp"]],
+    ["a number in parts", DOTS, "1.1, 1.2, 1.2.3, 1.2.", ["1.1 Button", "1.2 Message", "1.2.3) Lamp"]],
+    ["1 is not 1.2", ["Button", "1.2 Message"], "1", ["?1"]],
+    ["1 beside 1.5", ["1 Button", "1.5 Message"], "1", ["1 Button"]],
+    ["1.2 is not 1.2.3", ["1.2.3 Lamp"], "1.2", ["?1.2"]],
+    ["1 is not 1.12kg", ["1.12kg Flour"], "1", ["?1"]],
+    ["a sign with no space after it", ["1.Button", "2)Message"], "1, 2", ["1.Button", "2)Message"]],
+    ["capitals do not matter", PARTS, "shelf, 1 BUTTON", ["Shelf", "1 Button"]],
+    ["the one written exactly so wins", ["Button", "button"], "button", ["button"]],
+    ["and with none written so it is several", ["Button", "button"], "BUTTON", ["??BUTTON"]],
+    ["a number two rows have", ["1 Button", "1) Message"], "1", ["??1"]],
+    ["a whole name before a number", ["2 Message", "2"], "2", ["2"]],
+    ["the longest name wins", ["Button", "Button, big", "big"], "Button, big, Button, Lamp", ["Button, big", "Button", "?Lamp"]],
+    ["the longest name wins, in other capitals too", ["Button", "Button, Big, red"], "1, button, big, RED, Button", ["?1", "Button, Big, red", "Button"]],
+    ["the start of a longer name is no row", ["Button", "Button, big, red"], "Button, big", ["Button", "?big"]],
+    ["several, for a name with a comma", ["Button, big", "button, big"], "BUTTON, big, 7", ["??BUTTON, big", "?7"]],
+    ["the start of a name does not take the row after it", ["a, a, b", "a"], "a, a, a, b", ["a", "a, a, b"]],
+  ];
+  for (const [name, names, cell, expected] of CASES) {
+    test(name, () => {
+      const { rows, unknown } = rowReader(names)(cell);
+      const inOrder = [...rows.map((r) => names[r]!), ...unknown.map((u) => `${u.why === "none" ? "?" : "??"}${u.said}`)];
+      expect(inOrder.sort()).toEqual([...expected].sort());
+      expect(rows.map((r) => names[r]!)).toEqual(expected.filter((e) => !e.startsWith("?")));
+    });
+  }
+  // The smaller size first, so that a slow reading fails there and does not go on for minutes.
+  for (const commas of [800, 3000]) {
+    test(`a cell with ${commas} commas is quick`, () => {
+      const many = Array.from({ length: 300 }, (_, i) => `Part ${i}, size ${i}, red`);
+      const same = [`${"a, ".repeat(commas / 2)}b`, "a"];
+      const start = performance.now();
+      expect(rowReader(["Button"])(Array(commas + 1).fill("x").join(", ")).unknown).toHaveLength(commas + 1);
+      expect(performance.now() - start).toBeLessThan(1000);
+      expect(rowReader(many)(Array.from({ length: commas + 1 }, (_, i) => many[i % 300]).join(", ")).rows).toHaveLength(300);
+      expect(rowReader(same)(Array(commas + 1).fill("a").join(", "))).toEqual({ rows: [1], unknown: [] });
+      expect(performance.now() - start).toBeLessThan(1000);
+    });
+  }
+});
+
 describe("a table with no picture says why", () => {
   const NOT = "Shown as a table and not as a picture: ";
   const step = (i: number, from: string, to: string) => VISIT(STEPS.map((s, k) => (k === i ? s.replace(from, to) : s)));
@@ -99,17 +157,21 @@ describe("a table with no picture says why", () => {
   const CASES: [string, string, string][] = [
     ["a name that is no row", card(PACK(), step(0, "| 1 |", "| 7 |"), LIST), "the step «Reserves a book» names «7», which is no row of the package"],
     ["the total is no row", card(PACK(), step(0, "| 1 |", "| All |"), LIST), "the step «Reserves a book» names «All», which is no row of the package"],
-    ["a number two rows begin with", card(PACK([ROWS[0]!, ROWS[1]!, ROWS[2]!.replace("3 Lamp", "1 Lamp")], "Note"), VISIT(), LIST), "the step «Reserves a book» names «1», which is the number of more than one row"],
+    ["a number two rows begin with", card(PACK([ROWS[0]!, ROWS[1]!, ROWS[2]!.replace("3 Lamp", "1 Lamp")], "Note"), VISIT(), LIST), "the step «Reserves a book» names «1», which fits more than one row"],
     ["a count that is more", card(row(0, "| $2 | 1 |", "| $2 | 2 |"), VISIT(), LIST), "the row «1 Button» says 2 under «Moments changed», and the steps give 1"],
     ["a count that is empty", card(row(0, "| $2 | 1 |", "| $2 | |"), VISIT(), LIST), "the row «1 Button» says 0 under «Moments changed», and the steps give 1"],
-    ["a dash changes nothing, so it does not count", card(PACK(), step(0, "Presses a button", "—"), LIST), "the row «1 Button» says 1 under «Moments changed», and the steps give 0"],
+    ["a row, and a dash for the new text", card(PACK(), step(0, "Presses a button", "—"), LIST), "the step «Reserves a book» has a row under «Row», and no new text under «With it»"],
+    ["a row, and no new text", card(PACK(), step(0, "Presses a button", ""), LIST), "the step «Reserves a book» has a row under «Row», and no new text under «With it»"],
+    ["new text, and no row", card(PACK(), step(2, "| — | |", "| Finds it lit | |"), LIST), "the step «Finds the book» has new text under «With it», and no row under «Row» that changes it"],
+    ["new text, and a dash for the row", card(PACK(), step(2, "| — | |", "| Finds it lit | — |"), LIST), "the step «Finds the book» has new text under «With it», and no row under «Row» that changes it"],
     ["one step", card(PACK(), VISIT(STEPS.slice(0, 1)), LIST), "it has fewer than two steps"],
     ["31 steps", card(PACK(), VISIT(Array(31).fill(STEPS[2]!)), LIST), "it has 31 steps, and 30 is the most"],
     ["no who", card(PACK(), step(2, "The librarian", ""), LIST), "the step «Finds the book» does not say who does it"],
     ["no name", card(PACK(), step(2, "Finds the book", ""), LIST), "step 3 has no name"],
     ["a need that is no row", card(row(1, "| 2 | 1 |", "| 2 | a ladder |"), VISIT(), LIST), "the row «2 Message, by post» needs «a ladder», which is no row of the package"],
     ["a need of itself", card(row(1, "| 2 | 1 |", "| 2 | 2 |"), VISIT(), LIST), "the row «2 Message, by post» needs itself"],
-    ["a cell too many", card(PACK(), step(2, "| — | |", "| — | | x |"), LIST), "a row has more cells than there are headings"],
+    ["a cell too many", card(PACK(), step(2, "| — | |", "| — | | x |"), LIST), "the step «Finds the book» has more cells than there are headings"],
+    ["a cell too many, and no name", card(PACK(), step(2, "Finds the book | The librarian | Walks to the shelf | — | |", " | The librarian | Walks to the shelf | — | | x |"), LIST), "step 3 has more cells than there are headings"],
     ["no package", card("| Part | A | B |\n|---|---|---|\n| Lamp | red | blue |", VISIT(), LIST), "the card has no package to tick: a table with ✓ under the answers, one price for each row and a total"],
     ["no answer table at all", card(VISIT(), LIST), "the card has no package to tick: a table with ✓ under the answers, one price for each row and a total"],
   ];
@@ -124,6 +186,16 @@ describe("a table with no picture says why", () => {
   }
   test("in Norwegian", () => {
     expect(why(card(PACK(), step(0, "| 1 |", "| 7 |"), LIST), "no")).toBe("Vist som tabell og ikke som tegning: steget «Reserves a book» viser til «7», som ikke er en rad i pakken.");
+  });
+  test("in Norwegian: a step that contradicts itself, and a cell too many", () => {
+    const head = HEAD.replace("With it | Row", "Med det | Rad");
+    const said = (i: number, from: string, to: string) => why(card(PACK(), step(i, from, to).replace(HEAD, head), LIST), "no")!.replace("Vist som tabell og ikke som tegning: ", "");
+    expect(said(0, "Presses a button", "—")).toBe("steget «Reserves a book» har en rad under «Rad», og ingen ny tekst under «Med det».");
+    expect(said(2, "| — | |", "| Finds it lit | |")).toBe("steget «Finds the book» har ny tekst under «Med det», og ingen rad under «Rad» som endrer det.");
+    expect(said(2, "| — | |", "| — | | x |")).toBe("steget «Finds the book» har flere celler enn det er overskrifter.");
+  });
+  test("a step with no row and the same text in both columns is drawn", () => {
+    expect(doc(render(card(PACK(), step(2, "| — | |", "| **Walks** to the shelf | |"), LIST))).querySelectorAll(".qv-step")).toHaveLength(4);
   });
   test("30 steps are drawn", () => {
     expect(doc(render(card(PACK(ROWS, "Note").replace("Moments changed", "Faults"), VISIT(Array(30).fill(STEPS[2]!)), LIST))).querySelectorAll(".qv-step")).toHaveLength(30);
