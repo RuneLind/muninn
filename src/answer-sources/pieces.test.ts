@@ -48,6 +48,24 @@ describe("cutPage", () => {
     expect(cutPage("| A | B |\n|---|---|\n| x \\| y | [[Loans|the loans]]").pieces[0]!.row).toEqual({ columns: ["A", "B"], cells: ["x | y", "[[the loans]]"] });
   });
 
+  test("the card's text has a space for a line break, no component tag, and every other sign the page shows", () => {
+    const runs = (body: string) => cutPage(body).runs.map((r) => r.text);
+    expect(runs("| A | B |\n|---|---|\n| x | three weeks<br>can be renewed |").at(-1)).toBe("x · three weeks can be renewed");
+    expect(runs('<Callout title="x">A child never pays.</Callout>')).toEqual(["A child never pays."]);
+    expect(runs("- At most <maks 5000 kr> a year")).toEqual(["At most <maks 5000 kr> a year"]);
+  });
+
+  test("a sentence cut out of bold or italic text has no lone sign, and a sign the page shows stays", () => {
+    const a = "The reading room is open every day of the week from nine in the morning, for everyone with a card.";
+    const b = "It closes at eight in the evening, and the lights go out ten minutes later.";
+    for (const sign of ["**", "*", "_", "~~"]) {
+      expect(cutPage(`${sign}${a} ${b}${sign}`).runs.map((r) => r.text)).toEqual([a, b]);
+    }
+    expect(cutPage(`${a} See \`**names\` and ${b}`).runs[1]!.text).toBe(`See **names and ${b}`);
+    expect(cutPage(`${a} The **3**rd floor is closed, but ${b}`).runs[1]!.text).toBe(`The 3rd floor is closed, but ${b}`);
+    expect(cutPage("At most 7,8 %* a year").runs[0]!.text).toBe("At most 7,8 %* a year");
+  });
+
   test("an unclosed fence hides nothing", () => {
     expect(cutPage("```\nThe rest is text.").pieces.map((p) => p.text)).toContain("The rest is text.");
   });

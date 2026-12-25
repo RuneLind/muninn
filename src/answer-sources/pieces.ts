@@ -4,6 +4,7 @@
  * names, also when no tool returned those.
  */
 import { plainText } from "../format/claims.ts";
+import { COMPONENT_NAMES } from "../format/component-spec.ts";
 import { isSeparatorRow } from "../format/markdown-ast.ts";
 import type { ToolCall } from "../types.ts";
 
@@ -104,8 +105,26 @@ function codeLines(lines: readonly string[]): boolean[] {
   return code;
 }
 
+/** The tag of a component whose text stands on the same line. */
+const COMPONENT_TAG_RE = new RegExp(`^<(?:${COMPONENT_NAMES.join("|")})(?:\\s[^<>]*)?>|</(?:${COMPONENT_NAMES.join("|")})>$`, "g");
+
 const readerLine = (line: string): string =>
-  plainText(line.replace(/^\s*(?:>\s?)*(?:\[![\w-]+\][+-]?\s*)?/, "").replace(/^\s*(?:[-*+]|\d+\.)\s+(?:\[[ xX]\]\s+)?/, "")).normalize("NFC");
+  plainText(line.replace(COMPONENT_TAG_RE, "").replace(/^\s*(?:>\s?)*(?:\[![\w-]+\][+-]?\s*)?/, "").replace(/^\s*(?:[-*+]|\d+\.)\s+(?:\[[ xX]\]\s+)?/, "")).normalize("NFC");
+
+/** A sentence cut out of a line, with the bold or italic run that the cut broke
+ *  made whole again, so that no lone sign is left in the reader's text. */
+function wholeRuns(sentence: string): string {
+  const bare = sentence.replace(/`[^`]*`/g, "x");
+  let out = sentence;
+  for (const [sign, any] of [["**", "\\*\\*"], ["~~", "~~"], ["*", "(?<!\\*)\\*(?!\\*)"], ["_", "_"]] as const) {
+    const count = (re: string) => bare.match(new RegExp(re, "g"))?.length ?? 0;
+    const opens = count(`(?<!\\w)${any}(?=\\S)`);
+    const closes = count(`(?<=\\S)${any}(?!\\w)`);
+    const all = sign.length === 2 ? count(any) : opens + closes;
+    if (all % 2 && opens !== closes) out = opens > closes ? out + sign : sign + out;
+  }
+  return out;
+}
 
 /** `body` is the page without its frontmatter. */
 export function cutPage(body: string): CutPage {
@@ -141,8 +160,9 @@ export function cutPage(body: string): CutPage {
       }
       return;
     }
-    for (const sentence of sentencesOf(text)) {
-      runs.push({ text: readerLine(sentence), line });
+    const sentences = sentencesOf(text);
+    for (const sentence of sentences) {
+      runs.push({ text: readerLine(sentences.length > 1 ? wholeRuns(sentence) : sentence), line });
       pieces.push({ text: sentence, heading, run: runs.length - 1, line, headingLine, columnsLine: -1 });
     }
   });
