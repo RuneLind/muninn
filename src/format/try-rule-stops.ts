@@ -6,14 +6,13 @@
 
 import type { Block } from "./markdown-ast.ts";
 import type { QuestionLanguage } from "./question-labels.ts";
-import { choiceIn, choices, ended, valueOf, withChoice, type Part, type Sum } from "./try-rule-sum.ts";
-import { readTryRule, rowValues, showValue, sliderStops, undrawable, type TryRule, type TryRuleExample, type TryRuleFault } from "./try-rule.ts";
+import { choiceIn, choices, ended, valueOf, withChoice, type Ending, type Part } from "./try-rule-sum.ts";
+import { readTryRule, rowValues, showValue, undrawable, type TryRule, type TryRuleExample, type TryRuleFault } from "./try-rule.ts";
 
 /** More changes than this along the slider are no picture. */
 const FIELDS_MAX = 12;
-/** Two values are one when they differ by no more than this share of the largest on the slider:
- *  a share of the two themselves would take the noise of binary fractions near 0 for a difference. */
-const SAME = 1e-10;
+/** How far off one step of a sum can be, and a row's value, which has 12 digits: shares of the value itself. */
+const [NOISE, KEPT] = [2 ** -52, 5e-12];
 /** Places looked at between two stops before the halving starts. */
 const STEPS = 16;
 
@@ -57,44 +56,35 @@ export interface WorkedRule {
 export function workOutRule(children: readonly Block[], text: (raw: string) => string, bold: (raw: string) => boolean, language: QuestionLanguage = "en"): WorkedRule | { faults: TryRuleFault[] } {
   const rule = readTryRule(children, text, bold, language);
   if ("faults" in rule) return rule;
-  const stops = sliderStops(rule);
+  const { stops } = rule;
   const { name, sum: answer } = rule.rows[rule.answer]!;
   const sum = answer!;
   const choice = choiceIn(sum.part);
   const parts = choice ? choices(choice) : [sum.part];
 
-  // The rule's own numbers first, then each other set the examples use.
-  const owns: TryRuleExample["own"][] = [[]];
-  const keys = [""];
-  const examples = rule.examples.map((e) => {
-    const changed = e.own.filter((o) => o.value !== rule.rows[o.row]!.number!.value).sort((a, b) => a.row - b.row);
-    const key = changed.map((o) => `${o.row}=${o.value}`).join();
-    if (!keys.includes(key)) {
-      keys.push(key);
-      owns.push(changed);
-    }
-    return { stop: nearest(stops, e.at), set: keys.indexOf(key) };
-  });
-
   const sets: WorkedSet[] = [];
-  for (const own of owns) {
+  for (const own of rule.sets) {
     const fault = faultOnSlider(rule, stops, own);
     if (fault) return { faults: [fault] };
-    const least: Sum["endings"] = sum.endings.filter((e) => e.least);
+    const least = sum.endings.filter((e) => e.least);
     const partsOf = (rows: number[]) => parts.map((p) => (choice ? ended(withChoice(sum.part, choice, valueOf(p, rows), rows), sum.endings, rows) : rows[rule.answer]!));
     const found = stops.map((x) => rowValues(rule, x, own));
-    const largest = (values: number[]) => Math.max(...values.map(Math.abs));
-    const [mostChosen, mostAnswer] = [choice ? largest(found.map((rows) => valueOf(choice, rows))) : 0, largest(found.map((rows) => rows[rule.answer]!))];
     const fields = choice
       ? fieldsOf(stops, {
           deciding: (x) => {
             const rows = rowValues(rule, x, own);
-            const value = valueOf(choice, rows);
-            return parts.flatMap((p, k) => (Math.abs(valueOf(p, rows) - value) <= SAME * mostChosen ? [k] : []));
+            const off = noiseAt(rule, rows);
+            const [value, room] = noiseOf(choice, rows, off);
+            return parts.flatMap((p, k) => {
+              const [mine, its] = noiseOf(p, rows, off);
+              return Math.abs(mine - value) <= room + its ? [k] : [];
+            });
           },
           zero: (x, rounded) => {
             const rows = rowValues(rule, x, own);
-            return Math.abs(rounded ? rows[rule.answer]! : ended(valueOf(sum.part, rows), least, rows)) <= SAME * mostAnswer;
+            const value = rounded ? rows[rule.answer]! : ended(valueOf(sum.part, rows), least, rows);
+            if (value === 0 || (rounded && least.length < sum.endings.length)) return value === 0;
+            return Math.abs(value) <= endedNoise({ part: sum.part, endings: least }, rows, noiseAt(rule, rows));
           },
         })
       : [{ from: stops[0]!, to: stops.at(-1)!, first: 0, part: 0, nothing: false, by: [{ first: 0, part: 0 }] }];
@@ -107,7 +97,7 @@ export function workOutRule(children: readonly Block[], text: (raw: string) => s
       answerAt: (x) => rowValues(rule, x, own)[rule.answer]!,
     });
   }
-  return { rule, stops, parts, hasChoice: choice !== null, sets, examples };
+  return { rule, stops, parts, hasChoice: choice !== null, sets, examples: rule.examples.map((e) => ({ stop: nearest(stops, e.at), set: e.set })) };
 }
 
 const nearest = (stops: readonly number[], x: number) => stops.reduce((best, s, i) => (Math.abs(s - x) < Math.abs(stops[best]! - x) ? i : best), 0);
@@ -115,12 +105,11 @@ const nearest = (stops: readonly number[], x: number) => stops.reduce((best, s, 
 /** Where on the slider a row has no value: at a stop, or between two where a divisor changes sign. */
 function faultOnSlider(rule: TryRule, stops: readonly number[], own: TryRuleExample["own"]): TryRuleFault | null {
   const slider = rule.rows[rule.input]!;
-  const say = (x: number) => showValue(rule, x, slider.unit);
+  const say = (x: number) => showValue(rule, x, rule.input);
   let before: number[][] = [];
   for (const [i, x] of stops.entries()) {
-    const bad = undrawable(rule, x, own);
     const divisors: number[][] = [];
-    rowValues(rule, x, own, divisors);
+    const bad = undrawable(rule, x, own, divisors);
     const turned = divisors.findIndex((by, row) => by.some((d, k) => i > 0 && d * before[row]![k]! < 0));
     if (bad?.why === "large") return { en: `the row «${rule.rows[bad.row]!.name}» gives a number too large to draw when «${slider.name}» is ${say(x)}`, no: `raden «${rule.rows[bad.row]!.name}» gir et tall som er for stort til å tegnes når «${slider.name}» er ${say(x)}`, table: rule.tables[0], row: bad.row };
     if (bad || turned >= 0) {
@@ -131,6 +120,31 @@ function faultOnSlider(rule: TryRule, stops: readonly number[], own: TryRuleExam
     before = divisors;
   }
   return null;
+}
+
+/** `part`'s value where the rows have these, and how far off it can be: each step's own noise, and what it takes on from its parts. */
+function noiseOf(part: Part, rows: readonly number[], off: readonly number[]): [value: number, off: number] {
+  if (part.kind === "brackets") return noiseOf(part.inner, rows, off);
+  if (part.kind === "row") return [rows[part.row]!, off[part.row]!];
+  if (part.kind === "number") return [part.number.value, NOISE * Math.abs(part.number.value)];
+  const [[a, da], [b, db]] = [noiseOf(part.a, rows, off), noiseOf(part.b, rows, off)];
+  if (part.kind === "pick") return [Math[part.higher ? "max" : "min"](a, b), Math.max(da, db)];
+  const value = part.sign === "×" ? a * b : part.sign === "/" ? a / b : part.sign === "+" ? a + b : a - b;
+  const taken = part.sign === "×" ? Math.abs(a) * db + Math.abs(b) * da : part.sign === "/" ? (da + Math.abs(value) * db) / Math.abs(b) : da + db;
+  return [value, taken + NOISE * Math.abs(value)];
+}
+
+/** The same for a row, after its «at least» and «rounded down»: rounded, a value is whole. */
+function endedNoise({ part, endings }: { part: Part; endings: readonly Ending[] }, rows: readonly number[], off: readonly number[]): number {
+  const [value, taken] = noiseOf(part, rows, off);
+  return endings.reduce((most, e) => (e.least ? Math.max(most, noiseOf(e.least, rows, off)[1]) : 0), taken + KEPT * Math.abs(value));
+}
+
+/** How far off each row's value can be, where the rows have these. */
+function noiseAt(rule: TryRule, rows: readonly number[]): number[] {
+  const off: number[] = [];
+  rule.rows.forEach(({ sum }, i) => off.push(sum ? endedNoise(sum, rows, off) : NOISE * Math.abs(rows[i]!)));
+  return off;
 }
 
 /** What decides at one place on the slider, from {@link workOutRule}. */

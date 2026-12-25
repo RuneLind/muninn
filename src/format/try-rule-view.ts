@@ -22,7 +22,8 @@ import { textWidthPx } from "./system-map-view.ts";
 import { formatNumber, tryRuleReader, type NumberFormat, type TryRuleData } from "./try-rule-paint.ts";
 import { workOutRule, type Field, type WorkedRule, type WorkedSet } from "./try-rule-stops.ts";
 import { type Part, type Sum } from "./try-rule-sum.ts";
-import { showValue, type TryRule } from "./try-rule.ts";
+import { showValue, wholeOf, type TryRule } from "./try-rule.ts";
+import { isMoney } from "./try-rule-number.ts";
 
 interface TryRuleViewInput {
   children: readonly Block[];
@@ -192,17 +193,13 @@ function dataOf({ rule, stops, parts, hasChoice, sets, examples }: WorkedRule, L
   const data: TryRuleData = { v: [], f: [], s: [], t: [], e: [], n: rule.rows[rule.answer]!.name };
   const slider = rule.rows[rule.input]!;
   const shown = (v: number, unit: string) => (unit === "%" ? v * 100 : v);
-  const add = (values: readonly number[], unit: string, f: NumberFormat = rule.format(values, unit)) =>
-    placeOf(data.v, [placeOf(data.f, f), packSeries(values.map((v) => Math.round(shown(v, unit) * 10 ** f.d)))]);
-  const inputFormat = rule.format(stops, slider.unit);
-  const exact = [0, 1, 2, 3, 4, 5].find((d) => stops.every((x) => Math.abs(shown(x, slider.unit) * 10 ** d - Math.round(shown(x, slider.unit) * 10 ** d)) < 1e-6)) ?? 6;
-  add(stops, slider.unit, { ...inputFormat, d: exact });
-  const answerUnit = rule.rows[rule.answer]!.unit;
+  const add = (values: readonly number[], row: number) => placeOf(data.v, [placeOf(data.f, rule.format(row)), packSeries(values.map((v) => wholeOf(v, rule.rows[row]!.decimals)))]);
+  add(stops, rule.input);
   const said = new Map<number, number[]>();
   for (const set of sets) {
-    const row = (i: number) => add(set.stops.map((s) => s.rows[i]!), rule.rows[i]!.unit);
+    const row = (i: number) => add(set.stops.map((s) => s.rows[i]!), i);
     const own = (i: number) => noBreak(set.own.find((o) => o.row === i)?.text ?? rule.rows[i]!.text);
-    const lines = parts.map((_, k) => add(set.stops.map((s) => s.parts[k]!), answerUnit));
+    const lines = parts.map((_, k) => add(set.stops.map((s) => s.parts[k]!), rule.answer));
     const z = set.fields.flatMap((f, i) => f.by.map(({ first, part }): [number, number, number] => {
       const how = howOf(rule, parts[part]!, hasChoice, own, row);
       const others = parts.flatMap((p, k) => (k === part ? [] : [" ", labelOf(rule, p), L.others, lines[k]!, "."]));
@@ -211,7 +208,7 @@ function dataOf({ rule, stops, parts, hasChoice, sets, examples }: WorkedRule, L
       said.set(part, [...(said.get(part) ?? []), t]);
       return [first, t, i];
     }));
-    data.s.push({ y: axisOf(set, parts.length).ends, a: add(set.stops.map((s) => s.answer), answerUnit), z });
+    data.s.push({ y: axisOf(set, parts.length).ends, a: add(set.stops.map((s) => s.answer), rule.answer), z });
   }
   data.e = rule.examples.map((e, i) => {
     const { stop, set } = examples[i]!;
@@ -220,8 +217,9 @@ function dataOf({ rule, stops, parts, hasChoice, sets, examples }: WorkedRule, L
   });
   // A border is found between two stops: three digits of it are read, no more.
   const span = shown(rule.range[1] - rule.range[0], slider.unit);
-  const near: NumberFormat = { ...inputFormat, trim: true, d: Math.min(6, Math.max(0, 2 - Math.floor(Math.log10(span)))) };
-  const ends = [rule.range[0], rule.range[1]].map((x) => formatNumber(Math.round(shown(x, slider.unit) * 10 ** exact), { ...inputFormat, d: exact }));
+  const digits = Math.min(6, Math.max(0, 2 - Math.floor(Math.log10(span))));
+  const near: NumberFormat = { ...rule.format(rule.input), d: isMoney(slider.unit) && digits > 0 ? Math.max(2, digits) : digits };
+  const ends = rule.range.map((x) => showValue(rule, x, rule.input));
   const borders = sets.map((set) => [ends[0]!, ...set.fields.slice(1).map((f) => formatNumber(Math.round(shown(f.from, slider.unit) * 10 ** near.d), near)), ends[1]!]);
   const read = tryRuleReader(data, formatNumber);
   const widestOf = data.v.map((_, k) => widest(stops.map((_, i) => read.show(k, i))));
@@ -309,7 +307,7 @@ function pictureOf({ rule, stops, parts, hasChoice }: WorkedRule, set: WorkedSet
 
   const ticks: number[] = [];
   for (let y = bottom; y <= top + step / 2; y += step) ticks.push(Number(y.toPrecision(12)));
-  const tickText = ticks.map((y) => showValue(rule, y, answer.unit));
+  const tickText = ticks.map((y) => showValue(rule, y, rule.answer));
   const grid = ticks.map((y) => `<i class="try-grid" style="top:${pct(Y(y))}"></i>`).join("");
   const side = ticks.map((y, i) => `<span style="top:${pct(Y(y))}">${escapeHtml(tickText[i]!)}</span>`).join("");
 
@@ -333,7 +331,7 @@ function pictureOf({ rule, stops, parts, hasChoice }: WorkedRule, set: WorkedSet
     ...set.fields.slice(1).map((f, i) => ({ x: f.from, text: borders[i + 1]!, border: true })),
     { x: from, text: borders[0]!, border: false },
     { x: to, text: borders.at(-1)!, border: false },
-    { x: middle, text: showValue(rule, middle, rule.rows[rule.input]!.unit), border: false },
+    { x: middle, text: showValue(rule, middle, rule.input), border: false },
   ];
   const axisWidth = (s: string) => textWidthPx(s, AXIS_PX);
   for (const c of candidates) {
@@ -389,7 +387,7 @@ function twoLinesPx(name: string): number {
 function fieldName(rule: TryRule, parts: readonly Part[], hasChoice: boolean, f: Field): string {
   const answer = rule.rows[rule.answer]!;
   if (!hasChoice) return answer.name;
-  return f.nothing ? `${answer.name} ${showValue(rule, 0, answer.unit)}` : labelOf(rule, parts[f.part]!);
+  return f.nothing ? `${answer.name} ${showValue(rule, 0, rule.answer)}` : labelOf(rule, parts[f.part]!);
 }
 
 type Point = [x: number, y: number];
