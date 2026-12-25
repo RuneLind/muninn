@@ -2,7 +2,7 @@ import type { Platform } from "../types.ts";
 import type { Tracer } from "../tracing/index.ts";
 import { formatTelegramHtmlChunks, TELEGRAM_MAX_MESSAGE, visibleLength } from "../bot/telegram-format.ts";
 import { formatSlackMrkdwn } from "../slack/slack-format.ts";
-import { formatWebHtml } from "../web/web-format.ts";
+import { formatAnswerHtml } from "../web/answer-html.ts";
 import { activityLog } from "../observability/activity-log.ts";
 import { getLog } from "../logging.ts";
 
@@ -140,7 +140,7 @@ export interface SendResponseParams {
 /** A text as the messages one platform takes: no footer, none when empty. */
 export function formatForPlatform(text: string, platform: Platform): string[] {
   if (platform.startsWith("telegram")) return formatTelegramHtmlChunks(text);
-  const formatted = platform === "web" ? formatWebHtml(text) : formatSlackMrkdwn(text);
+  const formatted = platform === "web" ? formatAnswerHtml(text) : formatSlackMrkdwn(text);
   return formatted.trim() ? [formatted] : [];
 }
 

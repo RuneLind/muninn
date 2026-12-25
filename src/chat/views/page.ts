@@ -20,6 +20,7 @@ import { wikiThreadBarScript } from "./components/wiki-thread-bar.ts";
 import { knowledgeLinksScript } from "./components/knowledge-links.ts";
 import { authedFetchScript, EXPIRED_BANNER_ID } from "./components/authed-fetch.ts";
 import { threadReadMergeScript } from "./components/thread-read-merge.ts";
+import { resolveServingProfile } from "../../config.ts";
 import type { AuthRole } from "../../auth/role.ts";
 import type { IdentityProvider } from "../../auth/introspect.ts";
 import { startExamplesScript } from "./components/start-question.ts";
@@ -162,7 +163,7 @@ export async function renderChatPage(opts?: { role?: AuthRole | null; authProvid
           path whose job is to degrade gracefully. */ ""}
     ${authedFetchScript(opts?.authProvider ?? null)}
     ${helpersScript}
-    ${agentStatusScript()}
+    ${agentStatusScript(resolveServingProfile() === "nais" ? "no" : "en")}
     ${requestProgressScript()}
     ${webFormatScript}
     ${inspectorScript}
@@ -1749,7 +1750,7 @@ const CHAT_SCRIPT = `
     if (!bot || (!bot.welcome && !bot.startExamples.length) || !thread || thread.kind === 'wiki' || thread.name.indexOf('peer:') === 0) return;
     var el = document.createElement('div');
     el.className = 'chat-welcome web-content';
-    if (bot.welcome) el.innerHTML = sanitizeHtml(formatWebHtml(bot.welcome), true);
+    if (bot.welcome) el.innerHTML = sanitizeHtml(formatWebHtml(bot.welcome, { tightHeadings: true }), true);
     enhanceCodeTabs(el); enhanceCodeBlocks(el);
     appendStartExamples(el, bot.startExamples);
     chatMessages.appendChild(el);
@@ -1907,10 +1908,10 @@ const CHAT_SCRIPT = `
     } else if (isPeerMsg) {
       div.className = 'msg msg-peer';
       // Peer (hivemind) text arrives as raw markdown — it's never the
-      // assistant role, so the server-side formatWebHtml pass skips it.
-      // Format it here like bot messages so it renders as rich HTML.
+      // assistant role, so the server's formatAnswerHtml pass skips it.
+      // Format it here as rich HTML; its formulas stay as written.
       body.className = 'msg-body web-content';
-      body.innerHTML = sanitizeHtml(formatWebHtml(msg.text), true);
+      body.innerHTML = sanitizeHtml(formatWebHtml(msg.text, { tightHeadings: true }), true);
       enhanceCodeTabs(body); enhanceCodeBlocks(body);
       augmentIndexLinks(body);
       augmentIssueLinks(body);

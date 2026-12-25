@@ -17,6 +17,13 @@ setupChatPage();
 const row = (threadId: string, role: string, content: string, minutesAgo: number, source: string | null = null) =>
   getDb()`INSERT INTO messages (user_id, bot_name, role, content, platform, thread_id, source, created_at)
     VALUES (${USER}, ${BOT}, ${role}, ${content}, 'web', ${threadId}, ${source}, now() - make_interval(mins => ${minutesAgo})) RETURNING id`;
+/** Opens another thread. A read of it still on its way would be counted as the catch-up's. */
+const read = async (page: Page, threadId: string) => {
+  const n = page.reads().length;
+  page.pickThread(threadId);
+  await until("read", () => page.reads().length === n + 1 && page.landed === n + 1);
+  await sleep(20);
+};
 const caughtUp = async (page: Page, gap: () => Promise<unknown>) => {
   const n = page.landed;
   await cutOff(page, gap);
@@ -66,12 +73,11 @@ describe("the inspector's card after a catch-up", () => {
     const turn = await startTurn("chat", busy.id, "One?");
     await toolOf(busy.id, "read_tide");
     await until("live", () => card(page).includes("read_tide"));
-    page.pickThread(idle.id);
+    await read(page, idle.id);
     await until("the idle thread's", () => card(page).includes("4.3"));
     const own = card(page);
     expect(await cards(page)).toEqual(["", own]);
-    page.pickThread(busy.id);
-    await sleep(20);
+    await read(page, busy.id);
     await turn.end(".");
     await getDb()`UPDATE messages SET input_tokens = 5, output_tokens = 999 WHERE thread_id = ${busy.id} AND role = 'assistant'`;
     chatState.publishResponseMeta(await conversation(), { threadId: busy.id, inputTokens: 5, outputTokens: 999, durationMs: 1, costUsd: 0, model: "m", numTurns: 1, toolCalls: [{ name: "read_tide", displayName: "read_tide", durationMs: 1 }] });
@@ -79,8 +85,7 @@ describe("the inspector's card after a catch-up", () => {
     const response = card(page);
     expect(response).toContain("read_tide"); // no row holds it
     expect(await cards(page)).toEqual([response, response]);
-    page.pickThread(idle.id);
-    await sleep(20);
+    await read(page, idle.id);
     expect(await cards(page)).toEqual(["", own]);
   });
 

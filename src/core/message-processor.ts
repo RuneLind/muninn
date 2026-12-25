@@ -319,7 +319,7 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
     }
 
     // Format and send based on platform
-    const sendPhase = isTelegram ? "sending_telegram" : "sending_slack";
+    const sendPhase = isTelegram ? "sending_telegram" : platform === "web" ? "sending_web" : "sending_slack";
     agentStatus.set(sendPhase, username, undefined, { userId });
     agentStatus.updatePhase(requestId, sendPhase);
     t.start("send");

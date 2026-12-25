@@ -505,6 +505,7 @@ export const E2E_PORTS = {
   // The search box of a wiki's first page, on the pod's profile, and its stand-in model.
   "wiki-ask-box": 3476,
   "wiki-ask-box/fake": 3477,
+  "chat-answer-text": 3471,
   "gardener-shelf": 3454,
   "gardener-shelf/fake": 8801,
 } as const;

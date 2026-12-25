@@ -52,8 +52,9 @@ export function threadKindScript(): string {
   // there, so its answers say the earlier discussion cannot apply it; an open
   // thread's answer stored with an older marker (one that named the retired
   // Discuss tab) shows the current one. Every known marker matches
-  // (STORED_EDIT_MARKERS). With html set, the text is formatWebHtml output
-  // (a web conversation's assistant row); else markdown.
+  // (STORED_EDIT_MARKERS). With html set, the text is formatAnswerHtml output
+  // (a web conversation's assistant row), where a marker's own HTML is
+  // formatWebHtml's; else markdown.
   var WIKI_STORED_EDIT_MARKERS = ${JSON.stringify(STORED_EDIT_MARKERS)};
   var WIKI_EARLIER_EDIT_NOTE = ${JSON.stringify(EARLIER_EDIT_NOTE)};
   function wikiAnswerForThread(threadId, text, html) {
