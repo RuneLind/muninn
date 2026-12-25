@@ -2,7 +2,6 @@
  * An answer cut into claims: a paragraph, a list item, a quote or a sum each.
  * Built on `parseBlocks`, so a claim is a block the reader sees as one.
  */
-import { isAbbreviation } from "./abbreviations.ts";
 import { codeSpanContent, lineCodeSpanRanges } from "./code-spans.ts";
 import { normalizeVerdictValue } from "./component-spec.ts";
 import { replaceAngleLinks, replaceAnglePipeLinks, replaceMarkdownLinks } from "./linear-scan.ts";
@@ -18,7 +17,7 @@ import {
 
 /** Raised when the same answer would give other claims, so that a stored check
  *  says which cut its numbers belong to. */
-export const CLAIMS_VERSION = 2;
+export const CLAIMS_VERSION = 1;
 
 export interface Claim {
   /** Counts from 1. */
@@ -204,27 +203,16 @@ type Reach = "label" | "sources" | "links" | undefined;
 const onlyNames = (s: Said, reach: Reach) =>
   s.named && (s.bare ? !!reach || !s.inLink : (reach === "label" || reach === "sources") && s.described);
 
-/** A sign that can end a sentence, signs that close, and the next word. */
-const NEXT_RE = /([.!?…])([^\p{L}\p{N}\s]{0,20})\s+[^\p{L}\p{N}]{0,20}([\p{L}\p{N}]+)/gu;
-/** After one of these a dot can also end the sentence: «filmer osv.», «50.». */
-const MAY_END_RE = /(?:^|\P{L})(?:etc|osv|mv|m\.m|o\.l|\p{N}+)$/iu;
-/** Whether a sentence ends before the last one. Where nobody can say, `inDoubt` decides by the next word. */
-const hasSentence = (text: string, inDoubt: (next: string, sign: string) => boolean): boolean =>
-  [...text.matchAll(NEXT_RE)].some(({ 1: sign, 2: closing, 3: next, index }) => {
-    const word = /[\p{L}\p{N}.]*$/u.exec(text.slice(Math.max(text.lastIndexOf(" ", index), index - 40), index))![0];
-    if (sign !== "." || closing || MAY_END_RE.test(word)) return inDoubt(next!, sign!);
-    return !isAbbreviation(word, next!);
-  });
-/** Only opens a list, with no sentence before that: «Children pay nothing. This is also for:». */
-const opensList = (text: string) => text.endsWith(":") && text.length < LEAD_IN && !/\d/.test(text) && !hasSentence(text, () => true);
+/** Only opens a list, with no sentence before that: «Children pay nothing. This is also for:».
+ *  The dot of an abbreviation counts as the end of a sentence too. */
+const opensList = (text: string) =>
+  text.endsWith(":") && text.length < LEAD_IN && !/\d/.test(text) && !/[.!?…][^\p{L}\p{N}\s]*\s+[^\p{L}\p{N}]*[\p{L}\p{N}]/u.test(text);
 /** «Nei, du får ikke gebyr så lenge …:» is the answer, also with a list under it. */
 const isAnswer = (text: string) => /^(?:Ja|Nei|Yes|No)(?![\p{L}\p{N}])/u.test(text.replace(LEADING_RE, ""));
 /** A statement with a question at its end: «…, right?», «…, ikke sant?». */
 const TAG_RE = /,\s*(?!(?:hv|wh|how|når))\p{L}+(?:['’]\p{L}+)?(?: \p{L}+)?\?$/iu;
-/** One question and no sentence before it. In doubt a small letter begins one only with a word that asks. */
-const isQuestion = (text: string) =>
-  text.endsWith("?") && !/[.!?]\s+[^\p{L}\p{N}]{0,8}\p{Lu}/u.test(text) && !TAG_RE.test(text) &&
-  !hasSentence(text, (next, sign) => sign === "!" || (sign !== "?" && /^(?:hv|wh|how|når)/i.test(next)));
+/** One question and no sentence before it. One is seen only when the question begins with a capital. */
+const isQuestion = (text: string) => text.endsWith("?") && !/[.!?]\s+[^\p{L}\p{N}]{0,8}\p{Lu}/u.test(text) && !TAG_RE.test(text);
 /** «25 + 9 = 34» is a claim, however short. */
 const isSum = (text: string) => /[=≈]/.test(text) && /\d/.test(text);
 const isShort = (text: string) => text.length < SHORT && !isSum(text);
@@ -297,7 +285,7 @@ function paragraphs(lines: Line[], afterTable = false): Line[][] {
     if (text && goesOn) out.at(-1)!.push(line);
     else if (text) out.push([line]);
     if (inTable || line.taken) out.push([]);
-    goesOn = text;
+    goesOn = text && !line.taken;
   });
   return out;
 }
