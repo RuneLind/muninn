@@ -563,7 +563,6 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
       color: var(--text-primary);
       margin: 12px 0 6px 0;
     }
-    .research-card-body h2:first-child, .research-card-body h3:first-child { margin-top: 0; }
     .research-card-body ol, .research-card-body ul {
       margin: 6px 0;
       padding-left: 24px;
@@ -813,10 +812,12 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     .web-content h2, .web-content h3, .web-content h4, .web-content h5, .web-content h6 {
       margin: 14px 0 2px; font-weight: 600; line-height: 1.3; color: var(--text-primary);
     }
-    /* Under no .msg-head, this empty line's margins add up to nothing and take in the
-       14px of a heading that comes first. Not :first-child: text in front of a heading
-       is no element, so a heading after it would match. */
+    /* Under no .msg-head with a margin of its own, this empty line's margins add up to
+       nothing and take in the 14px of a heading that comes first. Not :first-child: text
+       in front of a heading is no element, so a heading after it would match. */
     .web-content:not(.msg-bot > .msg-body)::before { content: ""; display: block; margin: -14px 0 14px; }
+    /* The same inside a callout and the other boxes: componentBlockCss reads it. */
+    .web-content { --box-heading-space: 14px; --box-body-display: flow-root; }
     .web-content h2 { font-size: 1.25em; }
     .web-content h3 { font-size: 1.15em; }
     .web-content h4 { font-size: 1.05em; }

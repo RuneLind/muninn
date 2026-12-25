@@ -165,17 +165,32 @@ test("in the chat a heading is nearer its own text than the text above", async (
   }
 });
 
-/** The pixels from the top of the room for text in `box` to its first heading. In a peer's card that room starts under the head. */
-const headingTop = (page: Page, box: string) => page.locator(box).evaluate((el) => {
+/** The pixels from the top of the room for text in `box` to its first heading, or to its first line of text. In a peer's card that room starts under the head. */
+const topOf = (page: Page, box: string, what: "heading" | "text") => page.locator(box).evaluate((el, what) => {
   const peerHead = el.closest(".msg-peer")?.querySelector(".msg-head");
   const top = peerHead ? peerHead.getBoundingClientRect().bottom : el.getBoundingClientRect().top + el.clientTop + parseFloat(getComputedStyle(el).paddingTop);
-  return el.querySelector("h2, h3, h4, h5, h6")!.getBoundingClientRect().top - top;
-});
+  if (what === "heading") return el.querySelector("h2, h3, h4, h5, h6")!.getBoundingClientRect().top - top;
+  const line = document.createRange();
+  line.selectNodeContents(document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode()!);
+  return line.getBoundingClientRect().top - top;
+}, what);
+
+/** Puts `text` in the open thread by hand, in a box with the classes `outer`, or in one with the classes `inner` in it. */
+const put = (page: Page, id: string, outer: string, inner: string, text: string) => page.evaluate(([id, outer, inner, text]) => {
+  const box = document.createElement("div");
+  box.className = outer!;
+  if (outer!.includes("msg-peer")) box.innerHTML = '<div class="msg-head">A peer</div>';
+  const body = inner ? box.appendChild(document.createElement("div")) : box;
+  if (inner) body.className = inner;
+  body.id = id!;
+  body.innerHTML = (globalThis as unknown as { formatWebHtml: (s: string, o: object) => string }).formatWebHtml(text!, { tightHeadings: true });
+  document.querySelector("#chatMessages")!.appendChild(box);
+}, [id, outer, inner, text]);
 
 test("a heading that is first in a text stands at its top while the answer is written, when it is done, and in every other text", async ({ page }) => {
   await page.goto(`${BASE}/chat?bot=${BOT}&user=${USER}&thread=${emptyThreadId}`);
   await expect(page.locator(".chat-welcome h3")).toHaveText("Welcome");
-  expect.soft(await headingTop(page, ".chat-welcome"), "welcome").toBeCloseTo(0, 0);
+  expect.soft(await topOf(page, ".chat-welcome", "heading"), "welcome").toBeCloseTo(0, 0);
 
   await page.locator("#chatInput").fill("When does it open?");
   await page.locator("#chatInput").press("Enter");
@@ -183,35 +198,60 @@ test("a heading that is first in a text stands at its top while the answer is wr
   const say = (choice: unknown) => open[0]!.write(`data: ${JSON.stringify({ choices: [choice] })}\n\n`);
   say({ delta: { content: "## Opening hours\nThe library opens at nine.\n## Late returns\nOne dollar a day." } });
   await expect(page.locator(".msg-streaming h3")).toHaveCount(2);
-  expect.soft(await headingTop(page, ".msg-streaming"), "while it is written").toBeCloseTo(0, 0);
+  expect.soft(await topOf(page, ".msg-streaming", "heading"), "while it is written").toBeCloseTo(0, 0);
   const [later] = (await headingGaps(page, ".msg-streaming")).slice(1);
   expect(later!.below).toBeLessThan(later!.above!);
   say({ delta: {}, finish_reason: "stop" });
   open[0]!.end("data: [DONE]\n\n");
   await expect(page.locator(".msg-bot .msg-body h3")).toHaveCount(2);
   await expect(page.locator(".msg-streaming")).toHaveCount(0);
-  expect.soft(await headingTop(page, ".msg-bot .msg-body"), "when it is done").toBeCloseTo(0, 0);
+  expect.soft(await topOf(page, ".msg-bot .msg-body", "heading"), "when it is done").toBeCloseTo(0, 0);
 
-  // The other holders, by their classes: a tool call, a Jira draft, a research task or a peer puts them there.
-  for (const [i, [outer, inner]] of [["msg msg-bot msg-intermediate web web-content", ""], ["", "jira-card-body web-content"], ["", "research-card-body web-content"], ["msg msg-peer", "msg-body web-content"]].entries()) {
-    for (const [text, first] of [["#### Boxes\nRed.", true], ["Red ones.\n#### Boxes\nRed.", false]] as const) {
-      const id = `holder-${i}-${first}`;
-      await page.evaluate(([id, outer, inner, text]) => {
-        const box = document.createElement("div");
-        box.className = outer!;
-        if (outer!.includes("msg-peer")) box.innerHTML = '<div class="msg-head">A peer</div>';
-        const body = inner ? box.appendChild(document.createElement("div")) : box;
-        if (inner) body.className = inner;
-        body.id = id!;
-        body.innerHTML = (globalThis as unknown as { formatWebHtml: (s: string, o: object) => string }).formatWebHtml(text!, { tightHeadings: true });
-        document.querySelector("#chatMessages")!.appendChild(box);
-      }, [id, outer!, inner!, text]);
-      if (first) expect.soft(await headingTop(page, `#${id}`), inner || outer).toBeCloseTo(0, 0);
-      else {
-        const [gap] = await headingGaps(page, `#${id}`);
-        expect(gap!.below, inner || outer).toBeLessThan(gap!.above!);
-      }
+  // The turn's last event empties the status line, and takes every open text of the turn off the page: also one put there by hand.
+  await expect(page.locator("#chatStatus")).toBeEmpty();
+  // The other holders, by their classes: a turn, a tool call, a Jira draft, a research task or a peer puts them there.
+  for (const [i, [outer, inner]] of [["msg-streaming web web-content", ""], ["msg msg-bot msg-intermediate web web-content", ""], ["", "jira-card-body web-content"], ["", "research-card-body web-content"], ["msg msg-peer", "msg-body web-content"]].entries()) {
+    for (const mark of ["##", "####"]) {
+      const [id, name] = [`holder-${i}-${mark.length}`, `${inner || outer} ${mark}`];
+      await put(page, `${id}-first`, outer!, inner!, `${mark} Boxes\nRed.`);
+      expect.soft(await topOf(page, `#${id}-first`, "heading"), name).toBeCloseTo(0, 0);
+      await put(page, `${id}-later`, outer!, inner!, `Red ones.\n${mark} Boxes\nRed.`);
+      const [gap] = await headingGaps(page, `#${id}-later`);
+      expect.soft(gap!.below, name).toBeLessThan(gap!.above!);
+      // Plain text starts at the top too: its letters stand a little down in their line, never above it.
+      const text = await topOf(page, `#${id}-later`, "text");
+      expect.soft(text, `text in ${name}`).toBeGreaterThanOrEqual(0);
+      expect.soft(text, `text in ${name}`).toBeLessThan(4);
     }
+  }
+});
+
+test("a heading in a box in an answer has its space above, also right after plain text", async ({ page }) => {
+  await page.goto(`${BASE}/chat?bot=${BOT}&user=${USER}&thread=${threadId}`);
+  await expect(page.locator(".msg-bot")).toHaveCount(ANSWERS.length);
+  const boxes: [string, (text: string) => string][] = [
+    ["callout-body", (t) => `<Callout title="Note">\n${t}\n</Callout>`],
+    ["tldr-body", (t) => `<Tldr>\n${t}\n</Tldr>`],
+    ["nm-body", (t) => `<NextMoves>\n<Lane who="Ann">\n${t}\n</Lane>\n</NextMoves>`],
+    ["query-body", (t) => `<Query id="Q-1" question="How many?">\n${t}\n</Query>`],
+    ["dt-body", (t) => `<DeltaTable>\n${t}\n\n| Box | May | June |\n|---|---|---|\n| Red | 1 | 2 |\n\n</DeltaTable>`],
+    ["annotated-code-notes", (t) => `<AnnotatedCode file="box.ts" lang="ts">\n\`\`\`ts\nconst box = 1;\n\`\`\`\n\n${t}\n</AnnotatedCode>`],
+  ];
+  for (const [body, box] of boxes) {
+    await put(page, `${body}-first`, "msg msg-bot web web-content", "", box("## Boxes\nRed."));
+    await put(page, `${body}-later`, "msg msg-bot web web-content", "", box("Red ones.\n## Boxes\nRed."));
+    const [gap] = await headingGaps(page, `#${body}-later .${body}`);
+    expect.soft(gap!.below, body).toBeLessThan(gap!.above! / 2);
+    expect.soft(await topOf(page, `#${body}-first .${body}`, "heading"), body).toBeCloseTo(0, 0);
+    const text = await topOf(page, `#${body}-later .${body}`, "text");
+    expect.soft(text, `text in ${body}`).toBeGreaterThanOrEqual(0);
+    expect.soft(text, `text in ${body}`).toBeLessThan(4);
+    // The box's label keeps the space under it.
+    const [space, margin] = await page.locator(`#${body}-first .${body}`).evaluate((el) => {
+      const label = el.previousElementSibling;
+      return label ? [el.getBoundingClientRect().top - label.getBoundingClientRect().bottom, parseFloat(getComputedStyle(label).marginBottom)] : [0, 0];
+    });
+    expect.soft(space, `under the label of ${body}`).toBeGreaterThanOrEqual(margin! - 0.5);
   }
 });
 
