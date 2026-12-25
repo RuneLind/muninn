@@ -47,6 +47,7 @@
     "wiki-answers-nais.spec.ts": 2.2,
     "wiki-answers.spec.ts": 1.7,
     "wiki-areas.spec.ts": 10,
+    "wiki-ask-box.spec.ts": 9.1,
     "wiki-ask-pane-view.spec.ts": 2.7,
     "wiki-bucket-mirror.spec.ts": 7.6,
     "wiki-caseboard.spec.ts": 0.4,

@@ -468,6 +468,15 @@ test("a background repaint that changes nothing keeps the overview's table eleme
   expect(wrap().querySelector("#wikiAreasOverview table") === drawn).toBe(true);
 });
 
+test("the overview that arrives late stands under the search box, not between the heading and the box", async () => {
+  adopt(false, undefined);
+  (await import("../components/wiki-pane-view.ts")).enterView("start");
+  wrap().innerHTML = homeHtml();
+  wrap().querySelector(".wiki-article-head")!.insertAdjacentHTML("afterend", '<section id="wikiStartBox"></section>');
+  adopt(false, { runAt: RUN + 3_600_000, kind: "areas" });
+  expect([...wrap().querySelector(".wiki-start")!.children].slice(1, 3).map((el) => el.id)).toEqual(["wikiStartBox", "wikiAreasOverview"]);
+});
+
 test("a wiki that becomes an areas wiki on a background listing gains the overview on the home, under the head", async () => {
   adopt(false, undefined);
   (await import("../components/wiki-pane-view.ts")).enterView("start");

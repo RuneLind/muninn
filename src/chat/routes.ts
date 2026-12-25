@@ -170,6 +170,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       // this payload never could have served it.
       prompts: stripSharePrompts(b.prompts),
       welcome: b.welcome ?? null,
+      startExamples: b.startPage?.examples ?? [],
       hivemindNamespaceCount: b.hivemind?.enabled ? b.hivemind.namespaces.length : 0,
     }));
     let connectors: Awaited<ReturnType<typeof listConnectors>> = [];

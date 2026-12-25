@@ -1,0 +1,73 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { testTempDirSync } from "../test/temp-dir.ts";
+import { discoverAllBots } from "./config.ts";
+import { startPageFor, startPagesOf } from "./start-page-lookup.ts";
+import { parseStartPage, type StartPageConfig } from "./start-page.ts";
+
+const GOOD = { wiki: "library", folders: ["concepts"], heading: "What do you want to know?" };
+
+describe("parseStartPage", () => {
+  test("the smallest block, and a full one tidied", () => {
+    expect(parseStartPage(GOOD)).toEqual({ startPage: { ...GOOD, examples: [] }, problems: [], unknown: [] });
+    const full = { ...GOOD, folders: ["concepts/", "./entities", "concepts"], note: " No names ", examples: ["Due date?", " Late fee? "] };
+    expect(parseStartPage(full).startPage).toEqual({ ...GOOD, folders: ["concepts", "entities"], note: "No names", examples: ["Due date?", "Late fee?"] });
+  });
+
+  test.each([
+    ["wiki", 3], ["wiki", " "], ["wiki", undefined],
+    ["folders", "concepts"], ["folders", []], ["folders", ["../other"]], ["folders", ["/etc"]], ["folders", ["."]], ["folders", [1]],
+    ["heading", undefined], ["heading", ["x"]],
+    ["note", 1], ["note", null],
+    ["examples", ["a", "b", "c", "d", "e"]], ["examples", "a"], ["examples", ["x".repeat(301)]], ["examples", [""]],
+  ])("a wrong %s (%j) refuses the block and is named", (field, value) => {
+    const { startPage, problems } = parseStartPage({ ...GOOD, [field]: value });
+    expect(startPage).toBeUndefined();
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toStartWith(`"startPage.${field}" must `);
+  });
+
+  test.each([[null], [true], ["library"], [[GOOD]]])("%j is no block", (raw) => {
+    expect(parseStartPage(raw)).toEqual({ problems: ['"startPage" must be an object'], unknown: [] });
+  });
+
+  test("a field nobody knows is told of, and the rest stands", () => {
+    expect(parseStartPage({ ...GOOD, exmaples: ["a"] })).toMatchObject({ startPage: GOOD, unknown: ["exmaples"] });
+  });
+});
+
+describe("the bots' blocks", () => {
+  const dirs: string[] = [];
+  const before = process.env.MUNINN_BOTS_DIR;
+  afterEach(() => {
+    if (before === undefined) delete process.env.MUNINN_BOTS_DIR;
+    else process.env.MUNINN_BOTS_DIR = before;
+    for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  });
+  const write = (root: string, name: string, startPage: unknown) => {
+    mkdirSync(join(root, name), { recursive: true });
+    writeFileSync(join(root, name, "CLAUDE.md"), "x");
+    writeFileSync(join(root, name, "config.json"), JSON.stringify({ model: "kept", startPage }));
+  };
+
+  test("a wrong block never stops the bot, and an edit shows on the next look", () => {
+    const root = testTempDirSync(join(tmpdir(), "start-page-"));
+    dirs.push(root);
+    process.env.MUNINN_BOTS_DIR = root;
+    write(root, "ola", { ...GOOD, folders: "concepts" });
+    expect(discoverAllBots().map((b) => [b.name, b.model, b.startPage])).toEqual([["ola", "kept", undefined]]);
+    expect(startPageFor("library")).toBeUndefined();
+    write(root, "ola", GOOD);
+    expect(startPageFor("Library")).toEqual({ bot: "ola", page: { ...GOOD, examples: [] } });
+    expect(startPageFor("harbour")).toBeUndefined();
+    expect(startPageFor(undefined)).toBeUndefined();
+  });
+
+  test("of two bots that name one wiki the first wins", () => {
+    const page = { ...GOOD, examples: [] } as StartPageConfig;
+    const bots = [{ name: "none" }, { name: "first", startPage: page }, { name: "second", startPage: { ...page, wiki: "LIBRARY" } }];
+    expect([...startPagesOf(bots)].map(([wiki, hit]) => [wiki, hit.bot])).toEqual([["library", "first"]]);
+  });
+});

@@ -1,0 +1,476 @@
+/**
+ * The search behind the box on a wiki's first page: up to four pages, and the
+ * place on each where the typed words stand. Code only, no model.
+ *
+ * A page whose title or alias is typed comes first; after that, pages whose
+ * text says it. Text is compared by four-letter pieces of words, so a compound
+ * word meets its parts. Each piece is kept once, with the passages it stands
+ * in, which keeps the index small. Pure: the pages come in through
+ * {@link StartPage}, and `start-search-service.ts` keeps one index per wiki.
+ */
+
+/** One page, its text read only when the build reaches it. */
+export interface StartPage {
+  relPath: string;
+  /** What a hit shows. */
+  title: string;
+  /** The title and every other name the page goes by. */
+  names: readonly string[];
+  /** The page's markdown, or null when it is gone. */
+  read(): Promise<string | null>;
+}
+
+export interface StartHit {
+  relPath: string;
+  title: string;
+  /** The heading the words stand under, or "" when `html` is the page's first lines. */
+  heading: string;
+  /** Escaped text, with the typed words in `<mark>`. */
+  html: string;
+}
+
+export interface StartIndex {
+  search(query: string, limit?: number): StartHit[];
+  pages: number;
+  passages: number;
+  /** The longest the build held the event loop, in ms. */
+  longestStepMs: number;
+}
+
+export const START_HITS = 4;
+
+/** How long the build works before it lets the server answer others. */
+const STEP_MS = 40;
+/** How many index entries go between two looks at the clock. */
+const ENTRIES_PER_LOOK = 16_384;
+
+// ── Words ─────────────────────────────────────────────────────────────
+
+// «to» is left out: it is two in Norwegian, a word that counts.
+const ENGLISH_SMALL =
+  "the and of are was with from that this what when where which who how why does can not has have you your they their there about into only is it in be do did an my we our many much times long get should would will";
+/** Too common to tell two passages apart. */
+const SMALL_IN_TEXT = new Set(
+  ("og i på av for til er en et ei som det den de at med fra om ikke skal kan har ved eller etter når denne dette disse også bare vil blir ble være var men så da der hvor hva hvilken hvilke samme egen seg sin sitt sine man må under over mot mellom uten før inn ut opp ned alle hver " +
+    ENGLISH_SMALL).split(" "),
+);
+/** Too common in a question to be what it asks about. */
+const SMALL_IN_QUESTION = new Set(
+  ("og i på av for til er en et ei som det den de at med fra om ikke skal kan har ved eller etter når hva hvem hvor hvilke hvilken hvordan hvorfor bare gjelder får jeg man du vi min mitt sin sitt være blir vil må finnes lenge lang mye mange hver kaller " +
+    ENGLISH_SMALL).split(" "),
+);
+
+/** The words of a question or a text that carry its meaning: words, codes («A12») and numbers. */
+export function contentWords(text: string): string[] {
+  const all = text.toLowerCase().normalize("NFC").match(/\p{L}+\d*|\d+/gu) ?? [];
+  return all.filter((w) => (w.length > 1 || /\d/.test(w)) && !SMALL_IN_QUESTION.has(w));
+}
+
+/** The same word: equal, or one begins the other, or two long words that differ
+ *  only at the end. A word with a digit is a code and must be equal. */
+export function sameWord(a: string, b: string): boolean {
+  if (a === b) return true;
+  const shorter = Math.min(a.length, b.length);
+  if (shorter < 4 || a.charCodeAt(0) !== b.charCodeAt(0) || /\d/.test(a) || /\d/.test(b)) return false;
+  if (a.startsWith(b) || b.startsWith(a)) return true;
+  return shorter > 6 && a.slice(0, shorter - 2) === b.slice(0, shorter - 2);
+}
+
+/** The four-letter pieces of a text, each with how often it stands there. */
+function pieces(text: string): Map<string, number> {
+  const out = new Map<string, number>();
+  const add = (piece: string) => out.set(piece, (out.get(piece) ?? 0) + 1);
+  for (const word of text.toLowerCase().match(/\p{L}+/gu) ?? []) {
+    if (word.length <= 2 || SMALL_IN_TEXT.has(word)) continue;
+    const padded = ` ${word} `;
+    for (let i = 0; i + 4 <= padded.length; i++) add(padded.slice(i, i + 4));
+  }
+  return out;
+}
+
+/** The numbers in a text, spelled one way: «1 200» is 1200 and «7.7» is 7,7. */
+function numbersIn(text: string): Set<string> {
+  const joined = text.replace(/(\d)[ \u00a0\u202f](?=\d{3}\b)/g, "$1");
+  return new Set((joined.match(/\d+(?:[.,]\d+)?/g) ?? []).map((n) => n.replace(".", ",")));
+}
+
+// ── Passages ──────────────────────────────────────────────────────────
+
+/** Markdown as the words a reader sees. */
+function plainText(md: string): string {
+  return md
+    .replace(/<\/?[a-z][^>]*>/gi, "")
+    .replace(/!?\[\[([^\]|]+)\|([^\]]+)\]\]/g, "$2")
+    .replace(/\[\[([^\]]+)\]\]/g, (_, target: string) => target.split("#").pop() ?? "")
+    .replace(/\[([^\]]*)\]\((?:[^()]|\([^)]*\))*\)/g, "$1")
+    .replace(/[*`]/g, "")
+    .replace(/\\([*_|])/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const withoutFrontmatter = (raw: string) => raw.replace(/^---\n[\s\S]*?\n---\n/, "");
+
+interface Passage {
+  /** The headings above it, outermost first, without the page's title: its first
+   *  heading, of whatever level. */
+  headings: string[];
+  text: string;
+}
+
+/** The page piece by piece: a paragraph, a list item, a table row or one
+ *  paragraph of a callout. Code blocks and a table's header row are left out. */
+function* passagesOf(raw: string): Generator<Passage> {
+  const path: string[] = [];
+  let buffer: string[] = [];
+  let quoted = false;
+  let inCode = false;
+  let inTable = false;
+  const take = (): Passage[] => {
+    const text = plainText(buffer.join("\n"));
+    buffer = [];
+    quoted = false;
+    return text.length > 12 ? [{ headings: path.filter(Boolean).slice(1), text }] : [];
+  };
+  for (const line of withoutFrontmatter(raw).split("\n")) {
+    if (line.startsWith("```")) {
+      yield* take();
+      inCode = !inCode;
+      continue;
+    }
+    if (inCode) continue;
+    const heading = /^(#{1,6})\s+(.*)$/.exec(line);
+    if (heading) {
+      yield* take();
+      const depth = heading[1]!.length;
+      path.length = Math.min(path.length, depth - 1);
+      path[depth - 1] = plainText(heading[2]!);
+      inTable = false;
+      continue;
+    }
+    if (/^\s*$/.test(line) || /^>\s*$/.test(line)) {
+      yield* take();
+      continue;
+    }
+    if (line.startsWith("|")) {
+      yield* take();
+      const cells = tableCells(line);
+      if (cells.every((c) => /^:?-+:?$/.test(c))) continue;
+      if (!inTable) {
+        inTable = true;
+        continue;
+      }
+      buffer = [cells.join(" · ")];
+      yield* take();
+      continue;
+    }
+    inTable = false;
+    const item = /^\s*(?:[-*]|\d+\.)\s+/.exec(line);
+    if (item) {
+      yield* take();
+      buffer = [line.slice(item[0].length)];
+      continue;
+    }
+    if (line.startsWith(">")) {
+      const opensCallout = /^>\s*\[!/.test(line);
+      if (opensCallout) yield* take();
+      buffer.push(line.replace(/^>\s?/, "").replace(/^\[!\w+\][+-]?\s*/, ""));
+      quoted = true;
+      // A callout's own title is a passage of its own.
+      if (opensCallout) yield* take();
+      continue;
+    }
+    buffer.push(line);
+  }
+  yield* take();
+}
+
+function tableCells(line: string): string[] {
+  return line
+    .replace(/\\\|/g, "\u0000")
+    .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, "$2")
+    .split("|")
+    .slice(1, -1)
+    .map((cell) => cell.replace(/\u0000/g, "|").trim());
+}
+
+/** Under these a developer or a list of links would look, not somebody with a
+ *  question: a whole chapter by its first heading is left out of the search.
+ *  «See also» is not here: leaving it out changed the measured answers. */
+const LEFT_OUT = /Kilder|For utviklere|^Kode|Kode-|Se også|Implementasjon|historikk|Relaterte|^Sources|For developers|^Code\b|Implementation|^History|Changelog|^Related/i;
+/** The same kind of heading further in only pushes the passage down. */
+const PUSHED_DOWN = /Kilder i koden|For utviklere|^Kode|Se også|^Kilder|Implementasjonshistorikk|Sources in the code|For developers|^Code\b|^Sources|Implementation history/;
+const PUSH_DOWN = 0.06;
+
+/** The page's first ordinary paragraph. */
+function leadOf(raw: string): string {
+  const blocks = withoutFrontmatter(raw).replace(/^#.*$/m, "").split(/\n\s*\n/);
+  return plainText(blocks.find((b) => b.trim() && !/^[>#|]/.test(b.trim())) ?? "");
+}
+
+// ── What a hit shows ──────────────────────────────────────────────────
+
+const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
+const escapeHtml = (s: string) => s.replace(/[&<>"]/g, (c) => ESCAPES[c]!);
+
+const SHOWN_CHARS = 170;
+
+/** A stretch of the text around the first typed word, escaped, with every typed word marked. */
+export function markWords(text: string, typed: readonly string[]): string {
+  const found = [...text.matchAll(/\p{L}+\d*|\d+/gu)]
+    .filter((m) => typed.some((w) => sameWord(m[0].toLowerCase(), w)))
+    .map((m) => ({ start: m.index, end: m.index + m[0].length }));
+  const first = found[0]?.start ?? 0;
+  const from = first > 60 ? text.indexOf(" ", first - 45) + 1 : 0;
+  const to = Math.min(text.length, from + SHOWN_CHARS);
+  let html = "";
+  let at = from;
+  for (const { start, end } of found) {
+    if (start < at || end > to) continue;
+    html += `${escapeHtml(text.slice(at, start))}<mark>${escapeHtml(text.slice(start, end))}</mark>`;
+    at = end;
+  }
+  const end = to < text.length ? Math.max(at, text.lastIndexOf(" ", to)) : to;
+  return `${from ? "… " : ""}${html}${escapeHtml(text.slice(at, end))}${end < text.length ? " …" : ""}`;
+}
+
+// ── The index ─────────────────────────────────────────────────────────
+
+const HEADING_SEP = " › ";
+/** A piece cut from a string keeps the whole string in memory; a copy does not. */
+const ownCopy = (s: string) => Buffer.from(s).toString();
+const sum = (values: Iterable<number>) => {
+  let total = 0;
+  for (const v of values) total += v;
+  return total;
+};
+
+interface Held {
+  pages: { relPath: string; title: string; lead: string; names: string[][] }[];
+  /** On how many pages a word stands. */
+  pagesWithWord: Map<string, number>;
+  // Per passage, by its number.
+  pageOf: number[];
+  headingOf: string[];
+  textOf: string[];
+  pushDown: number[];
+  lengths: Float64Array;
+  averageLength: number;
+  passagesWithNumber: Map<string, number[]>;
+  /** The entries of the piece with number `g` stand at firstEntry[g] … firstEntry[g + 1]. */
+  pieceIds: Map<string, number>;
+  firstEntry: Int32Array;
+  /** Per entry: the passage, and how often the piece stands in it. */
+  where: Int32Array;
+  counts: Uint8Array;
+}
+
+/** A piece few passages have weighs more than one that many have. */
+const rarity = (passages: number, withPiece: number) => Math.log(1 + (passages || 1) / (withPiece || 0.5));
+
+export async function buildStartIndex(
+  pages: readonly StartPage[],
+  pause: () => Promise<void> = () => Bun.sleep(0),
+): Promise<StartIndex> {
+  let stepStart = performance.now();
+  let longestStepMs = 0;
+  const endStep = () => {
+    longestStepMs = Math.max(longestStepMs, performance.now() - stepStart);
+  };
+  const due = () => performance.now() - stepStart > STEP_MS;
+  const rest = async () => {
+    endStep();
+    await pause();
+    stepStart = performance.now();
+  };
+
+  const kept: Held["pages"] = [];
+  const pagesWithWord = new Map<string, number>();
+  const pageOf: number[] = [];
+  const headingOf: string[] = [];
+  const textOf: string[] = [];
+  const pushDown: number[] = [];
+  const passagesWithNumber = new Map<string, number[]>();
+  // One entry per piece per passage, sorted by piece below.
+  const pieceIds = new Map<string, number>();
+  let entryPiece: number[] = [];
+  let entryPassage: number[] = [];
+  let entryCount: number[] = [];
+
+  for (const page of pages) {
+    endStep();
+    const text = await page.read();
+    stepStart = performance.now();
+    if (text === null) continue;
+    const raw = text.replace(/\r\n/g, "\n").normalize("NFC");
+    const p = kept.length;
+    kept.push({
+      relPath: page.relPath,
+      title: page.title,
+      lead: ownCopy(leadOf(raw)),
+      names: page.names.map(contentWords).filter((n) => n.length > 0),
+    });
+    const wordsHere = new Set<string>();
+    for (const passage of passagesOf(raw)) {
+      if (LEFT_OUT.test(passage.headings[0] ?? "")) continue;
+      const i = pageOf.length;
+      const headingPath = passage.headings.join(HEADING_SEP);
+      pageOf.push(p);
+      headingOf.push(ownCopy(headingPath));
+      textOf.push(ownCopy(passage.text));
+      pushDown.push(PUSHED_DOWN.test(headingPath) ? PUSH_DOWN : 0);
+      for (const w of contentWords(`${headingPath} ${passage.text}`)) wordsHere.add(w);
+      for (const n of numbersIn(passage.text)) {
+        const list = passagesWithNumber.get(n);
+        if (list) list.push(i);
+        else passagesWithNumber.set(ownCopy(n), [i]);
+      }
+      for (const [piece, count] of pieces(`${passage.headings.at(-1) ?? ""} ${passage.text}`)) {
+        let id = pieceIds.get(piece);
+        if (id === undefined) pieceIds.set(ownCopy(piece), (id = pieceIds.size));
+        entryPiece.push(id);
+        entryPassage.push(i);
+        entryCount.push(Math.min(count, 255));
+      }
+      if (due()) await rest();
+    }
+    for (const w of wordsHere) {
+      const n = pagesWithWord.get(w);
+      pagesWithWord.set(n ? w : ownCopy(w), (n ?? 0) + 1);
+    }
+    if (due()) await rest();
+  }
+
+  const entries = entryPiece.length;
+  const passages = pageOf.length;
+  const firstEntry = new Int32Array(pieceIds.size + 1);
+  // By number: a finished `for … of` in an async function still holds its array.
+  for (let e = 0; e < entries; e++) firstEntry[entryPiece[e]! + 1]!++;
+  for (let g = 0; g < pieceIds.size; g++) firstEntry[g + 1]! += firstEntry[g]!;
+  await rest();
+  const next = firstEntry.slice();
+  const where = new Int32Array(entries);
+  const counts = new Uint8Array(entries);
+  for (let e = 0; e < entries; e++) {
+    const to = next[entryPiece[e]!]!++;
+    where[to] = entryPassage[e]!;
+    counts[to] = entryCount[e]!;
+    if (e % ENTRIES_PER_LOOK === 0 && due()) await rest();
+  }
+  entryPiece = entryPassage = entryCount = [];
+
+  const lengths = new Float64Array(passages);
+  for (let g = 0, seen = 0; g < pieceIds.size; g++) {
+    const weight = rarity(passages, firstEntry[g + 1]! - firstEntry[g]!);
+    for (let e = firstEntry[g]!; e < firstEntry[g + 1]!; e++) lengths[where[e]!]! += ((1 + Math.log(counts[e]!)) * weight) ** 2;
+    seen += firstEntry[g + 1]! - firstEntry[g]!;
+    if (seen > ENTRIES_PER_LOOK) {
+      seen = 0;
+      if (due()) await rest();
+    }
+  }
+  let averageLength = 0;
+  for (let i = 0; i < passages; i++) {
+    lengths[i] = Math.sqrt(lengths[i]!) || 1;
+    averageLength += lengths[i]! / passages;
+  }
+  endStep();
+
+  const held: Held = {
+    pages: kept, pagesWithWord, pageOf, headingOf, textOf, pushDown, passagesWithNumber,
+    pieceIds, firstEntry, where, counts, lengths, averageLength,
+  };
+  return { search: (query, limit) => searchIn(held, query, limit), pages: kept.length, passages, longestStepMs };
+}
+
+/** The passages closest to the question, best first. */
+function closest(ix: Held, query: string, limit: number): { i: number; score: number }[] {
+  const { firstEntry, where, counts, lengths, averageLength, pushDown } = ix;
+  const passages = ix.pageOf.length;
+  const dot = new Float64Array(passages);
+  let squares = 0;
+  for (const [piece, count] of pieces(query)) {
+    const id = ix.pieceIds.get(piece);
+    const from = id === undefined ? 0 : firstEntry[id]!;
+    const to = id === undefined ? 0 : firstEntry[id + 1]!;
+    const weight = rarity(passages, to - from);
+    const mine = (1 + Math.log(count)) * weight;
+    squares += mine * mine;
+    for (let e = from; e < to; e++) dot[where[e]!]! += mine * (1 + Math.log(counts[e]!)) * weight;
+  }
+  const queryLength = Math.sqrt(squares) || 1;
+  const sharedNumbers = new Float64Array(passages);
+  for (const n of numbersIn(query)) {
+    const list = ix.passagesWithNumber.get(n) ?? [];
+    for (const i of list) sharedNumbers[i]! += Math.log(1 + passages / list.length) / Math.log(1 + passages);
+  }
+  return Array.from(dot, (d, i) => {
+    // Between cosine and plain overlap, so a one-line row does not beat the paragraph that says it.
+    const closeness = d / (queryLength * (0.55 * lengths[i]! + 0.45 * averageLength));
+    return { i, score: closeness + 0.12 * Math.min(sharedNumbers[i]!, 3) - pushDown[i]! };
+  })
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit);
+}
+
+function searchIn(ix: Held, query: string, limit = START_HITS): StartHit[] {
+  const { pages, pageOf, headingOf, textOf } = ix;
+  const typed = [...new Set(contentWords(query))];
+  if (typed.length === 0) return [];
+  const weights = new Map<string, number>(typed.map((w) => [w, 0]));
+  for (const [word, n] of ix.pagesWithWord) {
+    for (const w of typed) if (sameWord(word, w)) weights.set(w, Math.max(weights.get(w)!, n));
+  }
+  for (const [w, n] of weights) weights.set(w, Math.log(1 + pages.length / (n || 0.5)));
+  const total = sum(weights.values());
+  /** The share of the question that these of its words make up. */
+  const share = (words: string[]) => sum(words.map((w) => weights.get(w)!)) / total;
+
+  const inName = pages.map(({ names }) =>
+    Math.max(
+      0,
+      ...names.map((name) => {
+        const hit = typed.filter((w) => name.some((x) => sameWord(x, w)));
+        if (hit.length === 0) return 0;
+        const ofName = name.filter((x) => hit.some((w) => sameWord(x, w))).length / name.length;
+        return share(hit) * (0.6 + 0.4 * ofName);
+      }),
+    ),
+  );
+
+  const best = new Map<number, { i: number; score: number; cover: number }>();
+  const passagesHit = new Map<number, number>();
+  for (const { i, score: closeness } of closest(ix, query, 60)) {
+    const p = pageOf[i]!;
+    const words = [...new Set(contentWords(`${headingOf[i]} ${textOf[i]}`))];
+    const cover = share(typed.filter((w) => words.some((x) => sameWord(x, w))));
+    const score = closeness * (0.35 + 0.65 * cover);
+    passagesHit.set(p, (passagesHit.get(p) ?? 0) + 1);
+    if (score > (best.get(p)?.score ?? -Infinity)) best.set(p, { i, score, cover });
+  }
+
+  // A page shows only when its name or one passage holds most of the question.
+  const enough = typed.length > 2 ? 0.5 : 0.6;
+  return pages
+    .map((_, p) => ({
+      p,
+      passage: best.get(p),
+      cover: Math.max(inName[p]!, best.get(p)?.cover ?? 0),
+      score: 1.1 * inName[p]! + 1.5 * (best.get(p)?.score ?? 0) + 0.03 * Math.min(6, passagesHit.get(p) ?? 0),
+    }))
+    .filter((row) => row.cover >= enough)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit)
+    .map(({ p, passage }) => {
+      const page = pages[p]!;
+      // The name says it all: the page's first lines tell more than a passage that happens to hold the word.
+      const named = page.names.some((name) => typed.every((w) => name.some((x) => sameWord(x, w) && Math.abs(x.length - w.length) < 4)));
+      const shown = !named && passage && passage.cover >= 0.5 ? passage.i : null;
+      return {
+        relPath: page.relPath,
+        title: page.title,
+        heading: shown === null ? "" : headingOf[shown]!.split(HEADING_SEP).pop()!,
+        html: markWords(shown === null ? page.lead : textOf[shown]!, typed),
+      };
+    });
+}

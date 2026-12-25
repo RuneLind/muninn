@@ -215,8 +215,8 @@ export interface ZoneMethodEntry {
  * The read slice's write rows: in the user zone ONLY when
  * `ZoneDecisionInput.wikiReadSlice` is true, like {@link WIKI_READ_SLICE_PATHS}.
  * The answer card's GET and POST (answer cards PR 5), the first non-GET route
- * the slice opened, and the fag quiz's verdict POST (plan muninn-fag-quiz,
- * P2). The exports, their confirms and the redact under `/api/wiki/answers/*`
+ * the slice opened, the fag quiz's verdict POST (plan muninn-fag-quiz,
+ * P2), and the search of a wiki's first page. The exports, their confirms and the redact under `/api/wiki/answers/*`
  * and `/api/wiki/quiz/export*` are not here and stay admin.
  */
 export const WIKI_READ_SLICE_METHOD_ENTRIES: readonly ZoneMethodEntry[] = [
@@ -229,6 +229,11 @@ export const WIKI_READ_SLICE_METHOD_ENTRIES: readonly ZoneMethodEntry[] = [
     methods: ["POST"],
     path: "/api/wiki/quiz/verdict",
     note: "a member of an answer group gives a verdict on a quiz question; the handler owns the group gate, authorship, the rate and the scanner",
+  },
+  {
+    methods: ["POST"],
+    path: "/api/wiki/start-search",
+    note: "the search box on a wiki's first page; a read, sent as a POST so no proxy logs the text; the handler scans it",
   },
 ];
 

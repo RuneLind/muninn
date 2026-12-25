@@ -22,6 +22,7 @@ import { authedFetchScript, EXPIRED_BANNER_ID } from "./components/authed-fetch.
 import { threadReadMergeScript } from "./components/thread-read-merge.ts";
 import type { AuthRole } from "../../auth/role.ts";
 import type { IdentityProvider } from "../../auth/introspect.ts";
+import { startQuestionScript } from "./components/start-question.ts";
 import { wsRetryScript, WS_STALLED_NOTICE_ID, WS_STALLED_NOTICE_TEXT } from "./components/ws-retry.ts";
 
 /** Above the message box for role `user`. */
@@ -738,6 +739,9 @@ const CHAT_SCRIPT = `
 
   // ── Thread manager functions (from thread-manager.ts) ──
   ${threadManagerScript()}
+
+  // ── The question from a wiki's first page, and the example buttons (from start-question.ts) ──
+  ${startQuestionScript()}
 
   // ── A wiki thread's page bar, chip and Continue (from wiki-thread-bar.ts) ──
   ${wikiThreadBarScript()}
@@ -1742,11 +1746,12 @@ const CHAT_SCRIPT = `
   function showWelcome(threadId) {
     var bot = bots.find(function(b) { return b.name === selectedBot; });
     var thread = findThread(threadId);
-    if (!bot || !bot.welcome || !thread || thread.kind === 'wiki' || thread.name.indexOf('peer:') === 0) return;
+    if (!bot || (!bot.welcome && !bot.startExamples.length) || !thread || thread.kind === 'wiki' || thread.name.indexOf('peer:') === 0) return;
     var el = document.createElement('div');
     el.className = 'chat-welcome web-content';
-    el.innerHTML = sanitizeHtml(formatWebHtml(bot.welcome), true);
+    if (bot.welcome) el.innerHTML = sanitizeHtml(formatWebHtml(bot.welcome), true);
     enhanceCodeTabs(el); enhanceCodeBlocks(el);
+    appendStartExamples(el, bot.startExamples);
     chatMessages.appendChild(el);
   }
 
@@ -2032,7 +2037,7 @@ const CHAT_SCRIPT = `
     if (!hasDeepLink) {
       // Auto-select: use stored bot if valid, otherwise first bot
       var initialBot = selectedBot && botNames.indexOf(selectedBot) !== -1 ? selectedBot : (botNames[0] || '');
-      if (initialBot) selectBot(initialBot);
+      if (initialBot && !askStartQuestion(botNames, initialBot)) selectBot(initialBot);
     }
   }
   init();

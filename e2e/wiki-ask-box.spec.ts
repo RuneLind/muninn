@@ -1,0 +1,218 @@
+/**
+ * From `/` to an answer through the box on a wiki's first page, as a teammate
+ * sees it: `MUNINN_PROFILE=nais`, a local login with role `user`, read-only wikis.
+ *
+ * What a unit test cannot see: the landing on the named wiki in a browser that
+ * read another one last, the box on the real page over tab switches, and the
+ * question that crosses two pages in session storage and is asked once.
+ *
+ * The wikis are invented. The model is an in-process stub.
+ */
+import { expect, test, type Page } from "@playwright/test";
+import { spawn, type ChildProcess } from "node:child_process";
+import { createServer, type Server } from "node:http";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import postgres from "postgres";
+import { THEME_KEY } from "../src/dashboard/views/components/theme.ts";
+import { LIBRARY_FOLDERS, LIBRARY_PAGES } from "../src/test/start-wiki.ts";
+import { TEST_DATABASE_URL as TEST_DB } from "../src/test/test-db-url.ts";
+import { e2eEnv } from "./e2e-env.ts";
+import { assertPortFree, waitForOwnServer } from "./own-server.ts";
+import { e2ePort } from "./ports.ts";
+
+const PORT = e2ePort("wiki-ask-box");
+const MODEL_PORT = e2ePort("wiki-ask-box/fake");
+const BASE = `http://127.0.0.1:${PORT}`;
+const REPO_ROOT = path.resolve(new URL(".", import.meta.url).pathname, "..");
+const USER = "e2e-ask-box-reader";
+const BOT = "e2e-biblioteket";
+const ANSWER = "Svar fra testmodellen.";
+const EXAMPLES = ["Hvor lenge kan jeg låne en bok?", "Hva koster det å levere for sent?", "Hvor lenge ligger en reservert bok på hyllen?"];
+
+let base = "";
+let muninn: ChildProcess | undefined;
+let model: Server | undefined;
+let sql: postgres.Sql | undefined;
+
+const clearRows = async () => {
+  for (const table of ["messages", "threads"]) await sql!`DELETE FROM ${sql!(table)} WHERE user_id = ${USER}`;
+};
+
+test.beforeAll(async ({}, info) => {
+  info.setTimeout(90_000);
+  for (const p of [PORT, MODEL_PORT]) await assertPortFree(p);
+  sql = postgres(TEST_DB, { max: 2, onnotice: () => {} });
+  await clearRows();
+  base = await mkdtemp(path.join(tmpdir(), "muninn-e2e-ask-box-"));
+  const put = async (rel: string, text: string) => {
+    await mkdir(path.dirname(path.join(base, rel)), { recursive: true });
+    await writeFile(path.join(base, rel), text, "utf8");
+  };
+  await put("havna/index.md", "# Havna\n\nEn annen wiki.\n");
+  await put("biblioteket/.wiki-reader.json", JSON.stringify({ language: "no" }));
+  for (const [rel, text] of Object.entries(LIBRARY_PAGES)) await put(`biblioteket/${rel}`, text);
+  // Discovery order is the file system's: the bot with the block must be found whichever comes first.
+  await put("bots/e2e-annen-bot/CLAUDE.md", "# throwaway e2e bot\n");
+  await put(`bots/${BOT}/CLAUDE.md`, "# throwaway e2e bot\n");
+  await put(`bots/${BOT}/welcome.md`, "## Hei!\n\nJeg svarer på spørsmål om **biblioteket**.\n");
+  for (const bot of ["e2e-annen-bot", BOT]) {
+    await put(`bots/${bot}/config.json`, JSON.stringify({
+      connector: "openai-compat", model: "stub", baseUrl: `http://127.0.0.1:${MODEL_PORT}/v1`,
+      ...(bot === BOT ? { startPage: { wiki: "biblioteket", folders: LIBRARY_FOLDERS, heading: "Hva lurer du på om biblioteket?", note: "Ikke skriv navn eller fødselsnummer.", examples: EXAMPLES } } : {}),
+    }));
+  }
+  model = createServer((req, res) => {
+    req.resume().on("end", () => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write(`data: ${JSON.stringify({ model: "stub", choices: [{ delta: { content: ANSWER } }] })}\n\n`);
+      res.end("data: [DONE]\n\n");
+    });
+  });
+  await new Promise<void>((r) => model!.listen(MODEL_PORT, "127.0.0.1", () => r()));
+  const roots = ["havna", "biblioteket"].map((w) => path.join(base, w));
+  muninn = spawn("bun", ["run", "src/index.ts"], {
+    cwd: REPO_ROOT,
+    env: {
+      ...process.env,
+      ...e2eEnv(),
+      DATABASE_URL: TEST_DB,
+      DASHBOARD_PORT: String(PORT),
+      DASHBOARD_HOST: "127.0.0.1",
+      KNOWLEDGE_API_URL: "http://127.0.0.1:1",
+      SCHEDULER_ENABLED: "false",
+      MUNINN_PROFILE: "nais",
+      MUNINN_AUTH: "local",
+      MUNINN_LOCAL_TOKEN: "e2e-ask-box-secret-not-real",
+      MUNINN_LOCAL_USER: USER,
+      MUNINN_LOCAL_NAME: "Test Leser",
+      MUNINN_LOCAL_ROLE: "user",
+      MUNINN_ADMIN_IDENTS: "A123456",
+      MUNINN_ALLOWED_ORIGINS: BASE,
+      WIKI_EXTRA: `havna=${roots[0]},biblioteket=${roots[1]}`,
+      WIKI_READONLY_ROOTS: roots.join(","),
+      MUNINN_BOTS_DIR: path.join(base, "bots"),
+    },
+    stdio: "ignore",
+  });
+  await waitForOwnServer(muninn, `${BASE}/api/live`, 40_000);
+});
+
+test.afterAll(async () => {
+  muninn?.kill("SIGTERM");
+  model?.closeAllConnections();
+  model?.close();
+  if (sql) await clearRows();
+  await sql?.end();
+  if (base) await rm(base, { recursive: true, force: true });
+});
+
+const box = (page: Page) => page.locator("#wikiStartBox");
+const field = (page: Page) => page.getByLabel("Hva lurer du på om biblioteket?");
+const asked = async (q: string) => (await sql!`SELECT thread_id FROM messages WHERE user_id = ${USER} AND role = 'user' AND content = ${q}`).map((r) => r.thread_id as string);
+
+test("a teammate whose browser read another wiki: from / to pages, to the bot, and a reload sends nothing", async ({ page }) => {
+  const question = "Hvem kjører zeppelineren til øya?";
+  await page.goto(`${BASE}/wiki?wiki=havna`);
+  await expect(page.locator("#wikiList")).toContainText("index");
+  await expect(box(page)).toHaveCount(0);
+
+  await page.goto(`${BASE}/`);
+  await expect(page).toHaveURL(`${BASE}/wiki?wiki=biblioteket`);
+  await field(page).fill("late fee");
+  const first = box(page).locator(".wiki-ask-hit").first();
+  await expect(first).toContainText("Late fee");
+  await expect(first.locator("mark").first()).toBeVisible();
+
+  await field(page).fill(question);
+  await box(page).getByRole("button", { name: "Spør boten" }).click();
+  await expect(page).toHaveURL(`${BASE}/chat`);
+  await expect(page.locator(".msg-user .msg-body")).toHaveText(question);
+  await expect(page.locator(".msg-bot .msg-body")).toContainText(ANSWER, { timeout: 20_000 });
+  await expect(page.locator("#threadList .thread-item.active .thread-item-name")).toHaveText(/^fra wikien \d{1,2}\. [a-z]{3} \d\d\.\d\d [a-z]{5}$/);
+  expect(await page.evaluate(() => sessionStorage.length)).toBe(0);
+
+  await page.reload();
+  await expect(page.locator(".msg-bot .msg-body")).toContainText(ANSWER);
+  await page.waitForTimeout(500);
+  expect(await asked(question)).toHaveLength(1);
+  const rows = JSON.stringify(await sql!`SELECT name, description FROM threads WHERE user_id = ${USER}`).toLowerCase();
+  for (const word of ["kjører", "zeppelineren", "øya"]) expect(rows).not.toContain(word);
+});
+
+test("the box keeps its text, its pages and the focus over tab switches; a page opened from it is the reader's own", async ({ page }) => {
+  await page.goto(`${BASE}/wiki?wiki=biblioteket`);
+  await field(page).fill("reserved book shelf");
+  const hit = box(page).locator(".wiki-ask-hit").first();
+  await expect(hit).toContainText("Reservation");
+  await page.locator('.wiki-tab[data-tab="timeline"]').click();
+  await expect(page.locator('.wiki-tab[data-tab="timeline"]')).toHaveClass(/active/);
+  await expect(field(page)).toHaveValue("reserved book shelf");
+  await expect(hit).toContainText("Reservation");
+  // Drawn again while somebody types: the click is made without moving the focus.
+  await field(page).focus();
+  await page.evaluate(() => (document.querySelector('.wiki-tab[data-tab="hubs"]') as HTMLElement).click());
+  await expect(field(page)).toBeFocused();
+  await page.keyboard.type(" please");
+  await expect(field(page)).toHaveValue("reserved book shelf please");
+
+  await hit.click();
+  await expect(page).toHaveURL(/relPath=concepts%2FReservation\.md/);
+  await expect(page.locator("#articleWrap")).toContainText("Pick-up shelf");
+  await page.goBack();
+  await expect(field(page)).toHaveValue("reserved book shelf please");
+});
+
+test("a number of six digits never leaves the browser, by typing or by the button", async ({ page }) => {
+  const sent: string[] = [];
+  page.on("request", (r) => void (r.method() === "POST" && sent.push(r.url())));
+  await page.goto(`${BASE}/wiki?wiki=biblioteket`);
+  await field(page).fill("kort 000000 12345");
+  await expect(box(page).getByRole("status")).toContainText("seks sifre");
+  await field(page).press("Enter");
+  await page.waitForTimeout(400);
+  expect([sent, new URL(page.url()).pathname]).toEqual([[], "/wiki"]);
+});
+
+test("an empty chat has the examples as buttons; a press writes and does not send", async ({ page }) => {
+  await page.addInitScript((bot) => localStorage.setItem("muninn-selected-bot", bot), BOT);
+  await clearRows();
+  await page.goto(`${BASE}/chat`);
+  await expect(page.locator(".chat-welcome")).toContainText("Jeg svarer på spørsmål om biblioteket.");
+  await page.getByRole("button", { name: EXAMPLES[1]! }).click();
+  await expect(page.locator("#chatInput")).toHaveValue(EXAMPLES[1]!);
+  await expect(page.locator("#chatInput")).toBeFocused();
+  expect(await sql!`SELECT 1 FROM messages WHERE user_id = ${USER}`).toHaveLength(0);
+});
+
+for (const theme of ["light", "dark"] as const) {
+  for (const width of [1440, 1280, 390]) {
+    test(`first page and empty chat, ${theme}, ${width} px: no sideways scroll, and the field's focus is seen`, async ({ page }) => {
+      const over = () => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+      const shot = async (name: string) => {
+        // Set by hand to look at them; CI writes none.
+        if (process.env.E2E_SHOTS) await page.screenshot({ path: path.join(process.env.E2E_SHOTS, `${name}-${theme}-${width}.png`) });
+      };
+      await page.setViewportSize({ width, height: 900 });
+      await page.addInitScript(([k, v, bot]) => { localStorage.setItem(k!, v!); localStorage.setItem("muninn-selected-bot", bot!); }, [THEME_KEY, theme, BOT]);
+      await page.goto(`${BASE}/wiki?wiki=biblioteket`);
+      await expect(box(page)).toBeVisible();
+      await shot("first-page");
+      expect(await over()).toBeLessThanOrEqual(0);
+      await field(page).fill("book fee late loan");
+      await expect(box(page).locator(".wiki-ask-hit").first()).toBeVisible();
+      expect(await field(page).evaluate((el) => { el.focus(); const s = getComputedStyle(el); return `${s.outlineStyle} ${s.outlineWidth}`; })).toBe("solid 2px");
+      expect(await box(page).evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+      await shot("first-page-hits");
+      expect(await over()).toBeLessThanOrEqual(0);
+      await page.goto(`${BASE}/chat`);
+      await expect(page.locator(".chat-examples button").first()).toBeVisible();
+      await shot("empty-chat");
+      // The chat page has no phone layout: at 390 px its columns are wider than the window, buttons or not.
+      const wide = await over();
+      await page.evaluate(() => document.querySelector(".chat-welcome")!.remove());
+      expect(wide).toBe(width === 390 ? await over() : 0);
+    });
+  }
+}
