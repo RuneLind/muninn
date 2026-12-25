@@ -1,5 +1,6 @@
 import { backendConnector, callHaikuWithFallback, type HaikuBackend } from "./haiku-direct.ts";
 import { extractJson } from "../utils/json-extract.ts";
+import { loggedError, loggedText } from "./failure.ts";
 import { runTrackedExtraction } from "./extraction-tracker.ts";
 import { agentStatus } from "../observability/agent-status.ts";
 import { Tracer, type TraceContext } from "../tracing/index.ts";
@@ -45,7 +46,7 @@ export function runHaikuExtraction<T>(opts: HaikuExtractionOptions<T>): void {
     doExtract(opts).catch((err) => {
       opts.log.error(`${opts.spanName} failed: {error}`, {
         botName: opts.botName,
-        error: err instanceof Error ? err.message : String(err),
+        error: loggedError(err),
       });
     }),
   );
@@ -131,7 +132,7 @@ async function doExtract<T>(opts: HaikuExtractionOptions<T>): Promise<void> {
     } catch {
       opts.log.error(`${opts.spanName}: failed to parse result: {raw}`, {
         botName: opts.botName,
-        raw: haiku.result.slice(0, 300),
+        raw: loggedText(haiku.result, 300),
       });
       tracer?.finish("error", {
         error: "parse_failed",

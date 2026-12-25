@@ -79,6 +79,7 @@ mock.module("../config.ts", () => ({
   loadConfig: () => ({ tracingEnabled: true }),
 }));
 
+const { loggedOn } = await import("../test/logged.ts");
 const { researchKnowledge, mergeHit, decomposeSpanAttributes, formatResearchResultText } = await import("./research-knowledge.ts");
 
 interface RawHit {
@@ -96,6 +97,21 @@ function hit(collection: string, id: string, relevance: number, extra: Partial<R
 beforeEach(() => {
   mockSpawnHaiku.mockClear();
   mockFetch.mockClear();
+});
+
+test("a failed lookup logs the question and the model's reply, on nais only their length", async () => {
+  const lookup = async () => {
+    mockSpawnHaiku.mockResolvedValueOnce({ result: "Ola Nordmann, not JSON", inputTokens: 1, outputTokens: 1, model: "m" });
+    mockFetch.mockRejectedValueOnce(new Error("no answer for Ola Nordmann"));
+    await researchKnowledge({ question: "Hva med Ola Nordmann?", botName: "testbot", knowledgeApiUrl: "http://huginn" });
+  };
+  const open = await loggedOn("default", lookup);
+  expect(open).toContain("raw=Ola Nordmann, not JSON");
+  expect(open).toContain("subQuestion=Hva med Ola Nordmann? error=no answer for Ola Nordmann");
+  const log = await loggedOn("nais", lookup);
+  expect(log).toContain("raw=(22 characters)");
+  expect(log).toContain("subQuestion=(21 characters) error=Error");
+  expect(log).not.toContain("Nordmann");
 });
 
 describe("mergeHit", () => {

@@ -18,6 +18,7 @@ import { parseMcpConfig } from "./copilot-mcp.ts";
 import { resolveCopilotModelId } from "./copilot-model-id.ts";
 import { preflightMcpForRequest } from "../mcp-status.ts";
 import { ModelCallError, ModelTimeoutError } from "./openai-compat-errors.ts";
+import { loggedText } from "../failure.ts";
 import { getLog } from "../../logging.ts";
 import { resolve } from "node:path";
 import { discoverSerenaConfigs } from "../../serena/config.ts";
@@ -285,7 +286,7 @@ export async function executePrompt(
         log.error("Subagent failed: {agent} — {error}", {
           botName: botConfig.name,
           agent: event.data.agentDisplayName,
-          error: event.data.error,
+          error: loggedText(event.data.error),
         });
         pendingTools.delete(event.data.toolCallId);
         break;

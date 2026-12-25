@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { callTool, connectToServer, disconnectAll, disconnectServer, isConnected } from "./mcp-tool-caller.ts";
 import { testTempDirSync } from "../test/temp-dir.ts";
+import { loggedOn } from "../test/logged.ts";
 
 function alive(pid: number): boolean {
   try {
@@ -242,6 +243,20 @@ test("yggdrasil's 400 'Server not initialized' body counts as a dead session", a
   } finally {
     await disconnectServer(bot, "t");
     await second.server.stop(true);
+  }
+}, 15_000);
+
+test("on nais, what a server says when it has forgotten the session is not logged", async () => {
+  const srv = await httpMcpServer({ unknownStatus: 404, failToolCalls: { status: 404, body: { detail: "Ola Nordmann" }, times: 1 } });
+  const bot = `caller-test-${crypto.randomUUID()}`;
+  try {
+    await connectToServer(bot, "t", { type: "http", url: srv.url });
+    const log = await loggedOn("nais", () => callTool(bot, "t", "ping", {}));
+    expect(log).toContain("MCP session on t is gone (StreamableHTTPError 404)");
+    expect(log).not.toContain("Nordmann");
+  } finally {
+    await disconnectServer(bot, "t");
+    await srv.server.stop(true);
   }
 }, 15_000);
 

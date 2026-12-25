@@ -5,6 +5,7 @@ import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { join } from "node:path";
 import { resolveBotCwd } from "./mcp-config-utils.ts";
+import { loggedError } from "./failure.ts";
 import { getLog } from "../logging.ts";
 
 const log = getLog("ai", "mcp");
@@ -223,7 +224,7 @@ export async function callTool(
     log.warn("MCP session on {server} is gone ({error}), retrying once on a new session", {
       botName,
       server: serverName,
-      error: String(e),
+      error: loggedError(e, String(e)),
     });
     const fresh = await reconnect(key, conn);
     return await call(fresh.client);

@@ -3,7 +3,7 @@ import type { Platform } from "../types.ts";
 import { activityLog } from "../observability/activity-log.ts";
 import { agentStatus } from "../observability/agent-status.ts";
 import { saveMessage } from "../db/messages.ts";
-import { describeFailure } from "../ai/failure.ts";
+import { describeFailure, loggedError } from "../ai/failure.ts";
 import { failureSentence, type Failure } from "../ai/failure-text.ts";
 import type { MuninnProfile } from "../config.ts";
 import { getLog } from "../logging.ts";
@@ -70,7 +70,7 @@ export async function handleProcessError(params: ProcessErrorParams): Promise<vo
     elapsed,
     lastPhase,
     kind,
-    error: errorMessage,
+    error: loggedError(error),
     phases: Object.entries(s).map(([k, v]) => `${k}=${Math.round(v ?? 0)}ms`).join(", "),
   });
   activityLog.push("error", errorMessage, { userId, username, botName });
@@ -83,14 +83,14 @@ export async function handleProcessError(params: ProcessErrorParams): Promise<vo
   if (!params.answerStored) {
     // Refused when the thread was deleted during the turn (its foreign key), which is right.
     messageId = await saveMessage({ userId, botName, username, role: "assistant", content, platform, threadId, traceId: tracer.traceId, failure: kind }).catch((err) => {
-      log.warn("Failed to store the failure message: {error}", { ...logProps, error: err instanceof Error ? err.message : String(err) });
+      log.warn("Failed to store the failure message: {error}", { ...logProps, error: loggedError(err) });
       return undefined;
     });
   }
   try {
     for (const part of formatForPlatform(content, platform)) await say(part, { failure: true, messageId });
   } catch (err) {
-    log.warn("Failed to send the failure message: {error}", { ...logProps, error: err instanceof Error ? err.message : String(err) });
+    log.warn("Failed to send the failure message: {error}", { ...logProps, error: loggedError(err) });
   }
 }
 

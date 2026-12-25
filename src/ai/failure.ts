@@ -135,3 +135,27 @@ export function withoutProviderText(error: unknown, connector: string): unknown 
   const codes = [shortCode(status), error instanceof OpenAiCompatHttpError ? loggedErrorBody(error.bodyHead) : reason].filter(Boolean).join(" ");
   return new ModelCallError(`${connector} call failed: ${codes || "no status"}`, status, reason || undefined, describeFailure(error));
 }
+
+/** An error's class, status and codes: what it says without a word of its text. */
+function errorFacts(error: Error): string {
+  if (error instanceof ModelTimeoutError || error instanceof GcpCredentialError) return error.message; // muninn's own words
+  const { status, code, reason } = error as { status?: unknown; code?: unknown; reason?: unknown };
+  const codes = error instanceof OpenAiCompatHttpError ? error.codes.split(" ") : [];
+  const facts = [error.name === "Error" ? error.constructor.name : error.name, status, code, reason, ...codes].map(shortCode);
+  return [...new Set(facts)].filter(Boolean).join(" ") || "Error";
+}
+
+/** What a log line says of an error: elsewhere `text`, its message. Others than the asker
+ *  read the shared instance's log, and an error's text can quote the question, a page or the
+ *  answer, so there it is the facts of the error and of what caused it. */
+export function loggedError(error: unknown, text = error instanceof Error ? error.message : String(error)): string {
+  if (resolveServingProfile() !== "nais") return text;
+  const facts: string[] = [];
+  for (let e = error; e instanceof Error && facts.length < 4; e = e.cause) facts.push(errorFacts(e));
+  return facts.join(", caused by ") || `a thrown ${typeof error}`;
+}
+
+/** What a log line says of a text from a turn: elsewhere its start, on the shared instance how long it is. */
+export function loggedText(text: string, max = text.length): string {
+  return resolveServingProfile() === "nais" ? `(${text.length} characters)` : text.slice(0, max);
+}

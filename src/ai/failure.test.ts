@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { USAGE_LIMIT_ERROR_PREFIXES } from "@anthropic-ai/claude-agent-sdk";
-import { classifyFailure, describeFailure, httpFailure, withoutProviderText } from "./failure.ts";
+import { classifyFailure, describeFailure, httpFailure, loggedError, loggedText, withoutProviderText } from "./failure.ts";
 import { endsWithFailureSentence, failureSentence, FAILURE_SENTENCES, type FailureKind } from "./failure-text.ts";
 import { AnswerInterruptedError, ModelCallError, ModelConnectionError, ModelTimeoutError, OpenAiCompatHttpError } from "./connectors/openai-compat-errors.ts";
 import { GcpCredentialError } from "../gcp/access-token.ts";
@@ -280,5 +280,38 @@ describe("failureSentence", () => {
       expect(endsWithFailureSentence(failureSentence({ kind: "limit", resets: { hour: 15, minute: 0, utc: false } }, profile))).toBe(true);
     }
     expect(endsWithFailureSentence(`${FAILURE_SENTENCES.down.en} That is what it said.`)).toBe(false);
+  });
+});
+
+describe("what a log line says of an error", () => {
+  const before = process.env.MUNINN_PROFILE;
+  afterEach(() => {
+    if (before === undefined) delete process.env.MUNINN_PROFILE;
+    else process.env.MUNINN_PROFILE = before;
+  });
+  const quoted = "bad input: 01017012345 Ola Nordmann";
+  class LookupError extends Error {}
+  const loop = new Error(quoted);
+  loop.cause = loop;
+
+  test.each<[string, unknown, string]>([
+    ["a class that sets no name", new LookupError(quoted), "LookupError"],
+    ["status, code and reason", new ModelCallError(quoted, 400, "invalid_request"), "ModelCallError 400 invalid_request"],
+    ["a code that is a sentence or an identity number", Object.assign(new Error(quoted), { status: quoted, code: "01017012345" }), "Error"],
+    ["the codes read before the body was cut", new OpenAiCompatHttpError(400, "", undefined, undefined, "400 INVALID_ARGUMENT"), "OpenAiCompatHttpError 400 INVALID_ARGUMENT"],
+    ["its causes", new Error(quoted, { cause: Object.assign(new TypeError(quoted), { code: "ECONNRESET" }) }), "Error, caused by TypeError ECONNRESET"],
+    ["causes that go in a ring", loop, "Error, caused by Error, caused by Error, caused by Error"],
+    ["muninn's own words on a timeout", new ModelTimeoutError(1000), new ModelTimeoutError(1000).message],
+    ["muninn's own words on the login", new GcpCredentialError("no credential"), "no credential"],
+    ["something that is no error", quoted, "a thrown string"],
+  ])("on nais: %s", (_, error, line) => {
+    process.env.MUNINN_PROFILE = "nais";
+    expect(loggedError(error)).toBe(line);
+  });
+
+  test("elsewhere it is the message, or the text the caller gives, and a text is cut where it was", () => {
+    process.env.MUNINN_PROFILE = "default";
+    expect([loggedError(new Error("m")), loggedError("s"), loggedError(new Error("m"), "Error: m")]).toEqual(["m", "s", "Error: m"]);
+    expect([loggedText("abc", 2), loggedText("abc")]).toEqual(["ab", "abc"]);
   });
 });

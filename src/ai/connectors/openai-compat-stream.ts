@@ -4,6 +4,7 @@ import { getLog } from "../../logging.ts";
 import { httpFailure } from "../failure.ts";
 import {
   AnswerInterruptedError,
+  errorCodes,
   loggedErrorBody,
   ModelConnectionError,
   ModelTimeoutError,
@@ -96,6 +97,7 @@ export async function doStreamRequest(
       loggedErrorBody(errorBody),
       parseRetryAfter(response.headers.get("retry-after")),
       httpFailure(response.status, errorBody),
+      errorCodes(errorBody),
     );
   }
 

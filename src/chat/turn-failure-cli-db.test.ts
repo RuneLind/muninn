@@ -8,6 +8,7 @@ import { rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { testTempDirSync } from "../test/temp-dir.ts";
+import { loggedOn } from "../test/logged.ts";
 import { setupTestDb } from "../test/setup-db.ts";
 import { getDb } from "../db/client.ts";
 import { switchThread } from "../db/threads.ts";
@@ -98,13 +99,15 @@ test.each([
 });
 
 const reported = { type: "result", is_error: true, api_error_status: 400, result: `API Error: 400 {"error":{"message":"prompt is too long: Forklar"}}` };
-test.each([
+test.each<["nais" | "default", string, object[], string, string]>([
   ["nais", "a reported error", [{ type: "assistant", error: "invalid_request", message: { content: [] } }, reported], "exit 1", "claude-cli call failed: 400 invalid_request"],
   ["nais", "what it wrote before it died", [], "echo 'prompt is too long: Forklar' >&2; exit 1", "claude-cli call failed: no status"],
   ["default", "a reported error", [reported], "exit 1", `Claude error: ${reported.result}`],
 ])("on %s, %s is logged without the prompt on nais and as it came elsewhere, and its kind is kept", async (profile, _, lines, after, error) => {
-  process.env.MUNINN_PROFILE = profile;
-  const r = await cliTurn(lines, after, 10_000);
+  let r!: Awaited<ReturnType<typeof cliTurn>>;
+  const log = await loggedOn(profile, async () => void (r = await cliTurn(lines, after, 10_000)));
+  expect(log).toContain("Request failed after");
+  expect(log.includes("Forklar")).toBe(profile === "default");
   expect(r.stored).toEqual([{ source: "failure:too_long", content: FAILURE_SENTENCES.too_long.nb }]);
   expect(activityLog.getRecent(1)[0]!.text).toBe(error);
 });

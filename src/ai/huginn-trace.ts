@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { getLog } from "../logging.ts";
+import { loggedError } from "./failure.ts";
 import { parseHuginnTracePointer } from "./huginn-trace-pointer.ts";
 
 const log = getLog("ai", "huginn-trace");
@@ -83,7 +84,7 @@ export function parseHuginnTrace(output: string): HuginnTraceExtraction {
           return { text, trace };
         } catch (e) {
           log.warn("Failed to parse huginn-trace fence body: {error}", {
-            error: e instanceof Error ? e.message : String(e),
+            error: loggedError(e),
           });
           return { text: output, trace: null };
         }

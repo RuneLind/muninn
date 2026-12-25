@@ -4,6 +4,7 @@ import { writeFileSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { testTempDirSync } from "../test/temp-dir.ts";
+import { loggedOn } from "../test/logged.ts";
 
 describe("parseHuginnTrace — text-mode", () => {
   test("extracts trailing ```huginn-trace fence", () => {
@@ -21,6 +22,12 @@ describe("parseHuginnTrace — text-mode", () => {
     const { text, trace } = parseHuginnTrace(input);
     expect(text).toBe(input);
     expect(trace).toBeNull();
+  });
+
+  test("on nais, the log does not quote the result that could not be read", async () => {
+    const log = await loggedOn("nais", () => parseHuginnTrace("Result.\n\n```huginn-trace\n{\"q\": Nordmann}\n```"));
+    expect(log).toContain("Failed to parse huginn-trace fence body: SyntaxError");
+    expect(log).not.toContain("Nordmann");
   });
 });
 

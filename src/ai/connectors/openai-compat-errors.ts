@@ -21,6 +21,8 @@ export class OpenAiCompatHttpError extends Error {
     readonly retryAfterMs = 0,
     /** Read from the body itself, of which `bodyHead` is only a part. */
     readonly failure?: Failure,
+    /** Read from the body itself too. */
+    readonly codes = errorCodes(bodyHead),
   ) {
     super(`OpenAI-compat API error ${status}: ${bodyHead}`);
     this.name = "OpenAiCompatHttpError";
@@ -73,9 +75,10 @@ export function parseRetryAfter(value: string | null, now: number = Date.now()):
   return Math.max(0, (Number.isNaN(seconds) ? Date.parse(value!) - now : seconds * 1000) || 0);
 }
 
-/** A provider's code as one short word, or nothing. */
+/** A provider's code as one short word, or nothing. No code we know has six digits in
+ *  a row, and an identity number has. */
 export function shortCode(value: unknown): string {
-  return /^[\w.-]{1,64}$/.test(typeof value === "number" ? String(value) : typeof value === "string" ? value : "") ? String(value) : "";
+  return /^(?!.*\d{6})[\w.-]{1,64}$/.test(typeof value === "number" ? String(value) : typeof value === "string" ? value : "") ? String(value) : "";
 }
 
 /** The `error` of a JSON error body, or undefined when it is not JSON. */
@@ -89,10 +92,14 @@ export function parsedErrorBody(body: string): any {
   }
 }
 
+/** The code, status and type of a JSON error body. */
+export function errorCodes(body: string): string {
+  const error = parsedErrorBody(body);
+  return [error?.code, error?.status, error?.type].map(shortCode).filter(Boolean).join(" ");
+}
+
 /** What may be logged of an error body. Its text can quote the prompt, so the
  *  shared instance logs its code, status and type only. */
 export function loggedErrorBody(body: string): string {
-  if (resolveServingProfile() !== "nais") return body.slice(0, 500);
-  const error = parsedErrorBody(body);
-  return [error?.code, error?.status, error?.type].map(shortCode).filter(Boolean).join(" ");
+  return resolveServingProfile() === "nais" ? errorCodes(body) : body.slice(0, 500);
 }

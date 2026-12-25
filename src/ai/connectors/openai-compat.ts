@@ -8,6 +8,7 @@ import { recordToolSpan } from "./tool-span.ts";
 import { callTool } from "../mcp-tool-caller.ts";
 import { preflightMcpForRequest } from "../mcp-status.ts";
 import { getLog } from "../../logging.ts";
+import { loggedError } from "../failure.ts";
 import { doStreamRequest } from "./openai-compat-stream.ts";
 import { loadToolsForBot, failedServersNotice, type OpenAITool } from "./openai-compat-tools.ts";
 import { TurnRetry } from "./openai-compat-retry.ts";
@@ -225,7 +226,7 @@ export async function executePrompt(
         log.warn("Tool call {tool} failed: {error}", {
           botName: botConfig.name,
           tool: tc.name,
-          error: e instanceof Error ? e.message : String(e),
+          error: loggedError(e),
         });
       }
 

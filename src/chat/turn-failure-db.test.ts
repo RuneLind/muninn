@@ -164,14 +164,14 @@ describe("a failed turn", () => {
       const { thread } = await webTurn(QUESTION, [{ status: 400, body }]);
       const error = `OpenAI-compat API error 400: ${codes}`;
       const w = await written(thread.id);
-      expect(w).toMatchObject({ log: [error], activity: [["error", error]], trace: [error], stored: { source: "failure:other", content: FAILURE_SENTENCES.other.nb } });
+      expect(w).toMatchObject({ log: [`OpenAiCompatHttpError ${codes || 400}`], activity: [["error", error]], trace: [error], stored: { source: "failure:other", content: FAILURE_SENTENCES.other.nb } });
       expect(w.all).not.toMatch(/Nordmann|lesund|\\u00|Cannot handle|bad request/);
     });
 
     test("a retry's log line too", async () => {
       const { thread } = await webTurn(QUESTION, [{ status: 503, body: inJson(QUESTION) }]);
       const w = await written(thread.id);
-      expect(w.log).toEqual(Array(4).fill("OpenAI-compat API error 503: 400 INVALID_ARGUMENT"));
+      expect(w.log).toEqual([...Array(3).fill("OpenAI-compat API error 503: 400 INVALID_ARGUMENT"), "OpenAiCompatHttpError 503 400 INVALID_ARGUMENT"]);
       expect(w.all).not.toMatch(/Nordmann|\\u00/);
     });
 

@@ -17,6 +17,7 @@ import {
   refuseMcpToolsSurface,
 } from "./tool-surface.ts";
 import { ModelTimeoutError } from "./connectors/openai-compat-errors.ts";
+import { loggedText } from "./failure.ts";
 import { getLog } from "../logging.ts";
 
 const log = getLog("ai", "executor");
@@ -165,7 +166,7 @@ export async function executeClaudePrompt(
 
     if (exitCode !== 0) {
       const stderr = await new Response(proc.stderr).text();
-      log.error("Claude process exited with code {exitCode} (PID {pid})\n  stderr: {stderr}", { botName: botConfig.name, exitCode, pid: proc.pid, stderr: stderr.slice(0, 500) });
+      log.error("Claude process exited with code {exitCode} (PID {pid})\n  stderr: {stderr}", { botName: botConfig.name, exitCode, pid: proc.pid, stderr: loggedText(stderr, 500) });
       throw new Error(`Claude exited with code ${exitCode}: ${stderr}`);
     }
 

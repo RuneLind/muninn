@@ -9,6 +9,7 @@ import { disconnectAll } from "../mcp-tool-caller.ts";
 import type { Config } from "../../config.ts";
 import type { BotConfig } from "../../bots/config.ts";
 import { testTempDirSync } from "../../test/temp-dir.ts";
+import { loggedOn } from "../../test/logged.ts";
 
 /**
  * The WIRING, driven end to end: a real `executePrompt` against a real HTTP
@@ -452,6 +453,12 @@ describe("executePrompt — a tool call that streams no arguments", () => {
         expect(sentToolResult.slice(n)).toEqual([null, expect.stringContaining("pong")]);
         expect(sentCallArgs.slice(n)).toEqual([null, "{}"]);
       }
+      // Arguments that are not JSON: the parser's error quotes them.
+      pingFunction = { name: "ping", arguments: '{"sak": Nordmann}' };
+      expect(await loggedOn("default", () => run(b))).toContain("Nordmann");
+      const log = await loggedOn("nais", () => run(b));
+      expect(log).toContain("Tool call ping failed: SyntaxError");
+      expect(log).not.toContain("Nordmann");
     } finally {
       if (prevDb === undefined) delete process.env.DATABASE_URL;
     }

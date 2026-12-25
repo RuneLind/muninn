@@ -1,5 +1,6 @@
 import { callHaikuWithFallback, type HaikuBackend } from "./haiku-direct.ts";
 import { extractJson } from "../utils/json-extract.ts";
+import { loggedText } from "./failure.ts";
 import { getLog } from "../logging.ts";
 import type { ConnectorType } from "../bots/config.ts";
 import type { Tracer } from "../tracing/index.ts";
@@ -130,7 +131,7 @@ export async function decomposeQuestion(opts: DecomposeOptions): Promise<Decompo
   try {
     parsed = extractJson<RawResult>(raw);
   } catch {
-    log.warn("decompose_parse_failed botName={botName} raw={raw} — falling back to passthrough", { botName, raw: raw.slice(0, 200) });
+    log.warn("decompose_parse_failed botName={botName} raw={raw} — falling back to passthrough", { botName, raw: loggedText(raw, 200) });
     return { ...passthrough(question, "could not parse decomposer response", haikuMs, "unparseable"), backend };
   }
 
