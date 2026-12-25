@@ -65,10 +65,9 @@ const RULE_WITH_STOP = /^(?:arts?|paras?|sect?|kap|chap|pkt|nr)$/;
 /** After one of these «a» is the article when more stands on the line: «Under article 14 a person may leave». */
 const ENGLISH_RULE = /^(?:articles?|sections?|rules?|chapters?|paragraphs?|clauses?|point|annex(?:es)?|appendix|appendices)$/;
 const MORE_ON_LINE = /[^\S\n]+\S/y;
-/** Behind a letter that begins something else: «f.eks.», «f. eks.», «o. l.» and «s. 30». */
-const GOES_ON = /\.\p{L}|\.[^\S\n]+(?:eks(?!\p{L})|\p{Ll}\.)|(?<=[spSP])\.[^\S\n]+\d/uy;
-/** «punkt 5 e-post». But «§ 5 a-ordningen» is about § 5 a. */
-const HYPHENED = /[-‐‑]\p{L}{2}/uy;
+/** Behind a letter that begins something else: «punkt 5 e-post», «f.eks.», «f. eks.», «o. l.» and «s. 30».
+ *  Not read after «§ 5»: «§ 5 a-ordningen» is about § 5 a. */
+const GOES_ON = /[-‐‑]\p{L}{2}|\.\p{L}|\.[^\S\n]+\p{Ll}\.|(?<=[fF])\.[^\S\n]+eks(?!\p{L})|(?<=[spSP])\.[^\S\n]+\d/uy;
 /** Kept as a word when it stands by no number: «a share in %». */
 const NAMED = /^[%‰°§\p{Sc}]$/u;
 /** Marks a line and belongs to nothing: «✅ 5», «5 @». */
@@ -179,8 +178,8 @@ function tokensOf(text: string): Token[] {
       const abbreviated = gap === "." && /^p[sc]t$/.test(found[k - 1]!.raw) && /^\p{Ll}/u.test(t.raw);
       // «The 50% point is where …» is a place.
       points = sign && /[%‰]/.test(last.key) && POINTS.test(key) && (hyphen || (key !== "point" && (gap === "" || abbreviated)));
-      const named = number && /^(?![iå])\p{L}$/u.test(key) && (gap === "" || gap === ")") && !follows(GOES_ON) ? wordBefore(gap === ")") : "";
-      const rule = named !== "§" && follows(HYPHENED) ? "" : named;
+      const named = number && /^(?![iå])\p{L}$/u.test(key) && (gap === "" || gap === ")") ? wordBefore(gap === ")") : "";
+      const rule = (named === "§" && gap === "") || !follows(GOES_ON) ? named : "";
       const article = t.raw === "a" && ENGLISH_RULE.test(rule) && follows(MORE_ON_LINE);
       tied = beside
         ? !(hyphen && SHARE.test(last.key) && !points) && (inNumber || hyphen || (sign && last.tied))
