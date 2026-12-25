@@ -55,7 +55,7 @@ describe("lint check 34 (try-rule)", () => {
     expect(lint(change(14, "| Weight | 0–1,23,4 kg |"))).toEqual([[14, expect.stringContaining("the row «Weight» has the number 1,23,4 kg, whose commas")]]);
     expect(lint(change(22, "| A small box | 5 kg | $1,500 |"))).toEqual([[22, expect.stringContaining("the example «A small box» has the number $1,500, which can be read as")]]);
     expect(lint(change(16, ""))).toEqual([[10, expect.stringContaining("cut in half")]]);
-    expect(lint(PAGE.filter((_, i) => i !== 22))).toEqual([[16, `${LEAD}the row «Ceiling» has the number $40, and no example shows it: write one where «Weight» is 17\u00a0kg${END}`]]);
+    expect(lint(PAGE.filter((_, i) => i !== 22))).toEqual([[16, `${LEAD}the row «Ceiling» has the number $40, and no example shows that it is not $41: write one where that changes the answer${END}`]]);
   });
   test("the reader draws a closed rule exactly when the check is silent, on .md and .mdx, and a culled page is not read", () => {
     const resolve = (() => undefined) as Parameters<typeof renderWikiHtml>[1];
