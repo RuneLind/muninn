@@ -505,6 +505,11 @@ export const E2E_PORTS = {
   // Not bound: approve's reindex points here so it fails fast on a refused connect.
   "gardener-batch/dead-huginn": 8800,
   "chat-catch-up": 3462,
+  // The search box of a wiki's first page, on the pod's profile, and its stand-in model.
+  "wiki-ask-box": 3476,
+  "wiki-ask-box/fake": 3477,
+  // The same with nobody logging in.
+  "wiki-ask-box/off": 3488,
   "chat-answer-text": 3471,
   "gardener-shelf": 3454,
   "gardener-shelf/fake": 8801,
