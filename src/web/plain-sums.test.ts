@@ -36,6 +36,14 @@ describe("plainSums", () => {
     ["a more-than sign inside a sentence", String.raw`It is $> 5 \%$ now.`, "It is > 5 % now."],
     ["a formula after one that is left as it is", String.raw`$x$ is $3 \times 4$`, "$x$ is 3 × 4"],
     ["a formula after a fence that follows an open one", "$$3 \\times\n```\nx\n```\n$$3 \\times 4$$", "$$3 \\times\n```\nx\n```\n3 × 4"],
+    ["a paragraph after an open backtick", "Write `$3 \\times 4$\n\n$3 \\times 4$", "Write `$3 \\times 4$\n\n3 × 4"],
+    ["a quoted paragraph after an open backtick", "> Write `a\n>\n> $3 \\times 4$", "> Write `a\n>\n> 3 × 4"],
+    ["the next bullet after an open backtick", "- Write `a\n- $3 \\times 4$", "- Write `a\n- 3 × 4"],
+    ["the next numbered item after an open backtick", "1. Write `a\n2. $3 \\times 4$", "1. Write `a\n2. 3 × 4"],
+    ["a heading after an open backtick", "Write `a\n## $3 \\times 4$", "Write `a\n## 3 × 4"],
+    ["the next table row after an open backtick", "| Write `a |\n| $3 \\times 4$ |", "| Write `a |\n| 3 × 4 |"],
+    ["an escaped backtick", "A \\` and $3 \\times 4$", "A \\` and 3 × 4"],
+    ["a line that only looks like a fence", "```x``` is code.\n\n$3 \\times 4$", "```x``` is code.\n\n3 × 4"],
     ["a table row after one that opens a formula", "| $$3 \\times |\n| $$3 \\times 4$$ |", "| $$3 \\times |\n| 3 × 4 |"],
   ])("%s", (_what, md, out) => {
     expect(plainSums(md)).toBe(out);
@@ -97,6 +105,12 @@ describe("plainSums", () => {
     ["one that would become a numbered list", String.raw`$$2. 5 \times 3$$`],
     ["one that would become a heading", String.raw`$$# 5 \times 3$$`],
     ["one that would become a table row", String.raw`$$| 5 \times 3 |$$`],
+    ["a fence that is not closed yet", "Code:\n```latex\n$$3 \\times 4$$\n\nand $3 \\times 4$"],
+    ["an indented fence that is not closed yet, with CRLF", "Code:\r\n  ```latex\r\n\r\n$3 \\times 4$\r\n"],
+    ["a backtick that is not closed yet", "Write `$3 \\times 4$"],
+    ["the next line after one", "Write `a\n$3 \\times 4$"],
+    ["two backticks that are not closed yet, after code", "`a` and ``b $3 \\times 4$"],
+    ["a formula around a backtick that is not closed yet", "Write $3 \\times ` 4$"],
   ])("leaves %s", (_what, md) => {
     expect(plainSums(md)).toBe(md);
   });
@@ -109,5 +123,36 @@ describe("plainSums", () => {
     plainSums(`$$${"\\frac{1}{2} + ".repeat(20_000)}$$`);
     plainSums("$> 5 \\%$ ".repeat(20_000));
     expect(performance.now() - start).toBeLessThan(1_000);
+  });
+
+  test.each([
+    ["a formula with a long run of spaces", `$$3 \\times${" ".repeat(100_000)}4$$`],
+    ["many formulas after a long start of the line", " ".repeat(100_000) + "$> 5 \\%$ ".repeat(20_000)],
+  ])("%s takes no time", (_what, md) => {
+    const start = performance.now();
+    plainSums(md);
+    expect(performance.now() - start).toBeLessThan(1_000);
+  });
+
+  test("an answer cut at any character never has its code changed", () => {
+    const sum = String.raw`$3 \times 4$`;
+    const block = String.raw`$$1{,}2 \times \mathbf{3}$$`;
+    // Every second part is a formula outside code: its source, then its plain text.
+    const parts: (string | [string, string])[] = [
+      "It is ", [sum, "3 × 4"], `. Write \`${sum}\`, or \`\`a \` ${sum}\`\`, for `, [sum, "3 × 4"],
+      `.\n\n\`\`\`latex\n${block}\n\n${sum}\n\`\`\`\n\n`, [block, "1,2 × **3**"],
+      `\n\n- One \`${sum}\` and `, [sum, "3 × 4"], `\n- Two\n\n\`\`\`\`\n\`\`\`\n${sum}\n\`\`\`\n${block}\n\`\`\`\`\n`, [sum, "3 × 4"], "\n",
+    ];
+    const whole = parts.map((p) => (typeof p === "string" ? p : p[0])).join("");
+    for (let cut = 0; cut <= whole.length; cut++) {
+      let left = cut;
+      const shown = parts.map((p) => {
+        const source = typeof p === "string" ? p : p[0];
+        const part = source.slice(0, Math.max(0, left));
+        left -= source.length;
+        return typeof p !== "string" && part === source ? p[1] : part;
+      });
+      expect(plainSums(whole.slice(0, cut))).toBe(shown.join(""));
+    }
   });
 });

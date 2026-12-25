@@ -42,6 +42,13 @@ describe("a quote inside a list item", () => {
     ["after an empty line, with text after", "- The rule says:\n\n  > Keep it.\n  So do that.", "The rule says:<blockquote>Keep it.</blockquote><p>So do that.</p>"],
     ["as the whole item", "- > Keep it.", "<blockquote>Keep it.</blockquote>"],
     ["that starts with a number", "- The rule says:\n  > 21 days, then a fee.", "The rule says:<blockquote>21 days, then a fee.</blockquote>"],
+    ["that starts with a number, after an empty line", "- The rule says:\n\n  > 21 days, then a fee.", "The rule says:<blockquote>21 days, then a fee.</blockquote>"],
+    ["under a «more than»", "- > 21 days\n  > 30 days, says the rule.", "&gt; 21 days<blockquote>30 days, says the rule.</blockquote>"],
+    ["with a «>» in the text after it", "- The rule says:\n\n  > Keep it.\n  So 3 > 2.", "The rule says:<blockquote>Keep it.</blockquote><p>So 3 &gt; 2.</p>"],
+    ["as the whole item, with a number later", "- > The library opens at 9.", "<blockquote>The library opens at 9.</blockquote>"],
+    ["that starts with a word from the list", "- > About 30 readers came.", "<blockquote>About 30 readers came.</blockquote>"],
+    ["that starts with bold text", "- > **Rule 2** is new.", "<blockquote><strong>Rule 2</strong> is new.</blockquote>"],
+    ["that starts with a longer word", "- > cat 5 is a cable.", "<blockquote>cat 5 is a cable.</blockquote>"],
   ])("%s", (_what, md, html) => {
     expect(item(md)).toBe(html);
   });
@@ -52,6 +59,48 @@ describe("a quote inside a list item", () => {
     ["code", "- A fee\n  `> x`", "A fee<code>&gt; x</code>"],
   ])("«>» as %s stays text", (_what, md, html) => {
     expect(item(md)).toBe(html);
+  });
+
+  test.each([
+    ["> 21 %", "&gt; 21 %"],
+    [">21", "&gt;21"],
+    ["> ca. 21 days", "&gt; ca. 21 days"],
+    ["> ca 21 days", "&gt; ca 21 days"],
+    ["> cirka 21 dager", "&gt; cirka 21 dager"],
+    ["> circa 21 days", "&gt; circa 21 days"],
+    ["> omtrent 21 dager", "&gt; omtrent 21 dager"],
+    ["> about 21 days", "&gt; about 21 days"],
+    ["> approx. 21 days", "&gt; approx. 21 days"],
+    ["> ~21 days", "&gt; ~21 days"],
+    ["> ≈ 21 days", "&gt; ≈ 21 days"],
+    ["> −5 degrees", "&gt; −5 degrees"],
+    ["> -5 degrees", "&gt; -5 degrees"],
+    ["> **21** days", "&gt; <strong>21</strong> days"],
+    ["> **ca. 21 days**", "&gt; <strong>ca. 21 days</strong>"],
+    ["> $5", "&gt; $5"],
+    ["> \\$5", "&gt; \\$5"],
+    ["> USD 5", "&gt; USD 5"],
+    ["> EUR 5", "&gt; EUR 5"],
+    ["> GBP 5", "&gt; GBP 5"],
+    ["> € 5", "&gt; € 5"],
+    ["> £5", "&gt; £5"],
+    ["> kr 500", "&gt; kr 500"],
+    ["> kr. 500", "&gt; kr. 500"],
+    ["> NOK 500", "&gt; NOK 500"],
+  ])("«more than» on an item's own line stays text: %s", (md, html) => {
+    expect(item(`- ${md}`)).toBe(html);
+    expect(/<li>([\s\S]*)<\/li>/.exec(formatAnswerHtml(`1. ${md}`))![1]).toBe(html);
+  });
+
+  test("a long run of signs before no number takes no time", () => {
+    const start = performance.now();
+    formatAnswerHtml(`- > ${"*".repeat(50_000)} x`);
+    formatAnswerHtml(`- > ${"ca. ".repeat(25_000)} x`);
+    expect(performance.now() - start).toBeLessThan(1_000);
+  });
+
+  test("a further paragraph with no «>» is still a paragraph", () => {
+    expect(item("- The rule says:\n\n  Keep it.")).toBe("The rule says:<p>Keep it.</p>");
   });
 
   test("a wiki page has it too", () => {

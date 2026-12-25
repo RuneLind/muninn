@@ -1524,6 +1524,10 @@ function itemHtml(text: string): string {
   return text.split("\n").map(renderInline).join("\n");
 }
 
+/** What can stand between a «more than» sign and its number: spaces, bold signs,
+ *  a sign, a currency, a word for «about». Lower case: `- > About 30 …` is a quote. */
+const MORE_THAN_RE = /^(?:\s|≈|[*_~−-](?!\s)|\\?\$|[€£]|(?:ca\.?|circa|cirka|omtrent|about|approx\.?|kr\.?|NOK|USD|EUR|GBP))*\d/;
+
 /** A list item's text with its `> ` lines as quotes, by the page's own quote
  *  rule. `own` is false for a further paragraph, which has no marker line: on
  *  that line a `>` before a number is «more than», as in `- > 21 days`. */
@@ -1532,7 +1536,7 @@ function itemWithQuotesHtml(text: string, own = true): string {
   const parts: { quote: boolean; lines: string[] }[] = [];
   text.split("\n").forEach((line, i) => {
     const quoted = /^\s*>(?!=)\s?(.*)$/.exec(line);
-    const quote = quoted !== null && !(own && i === 0 && /^\s*\d/.test(quoted[1]!));
+    const quote = quoted !== null && !(own && i === 0 && MORE_THAN_RE.test(quoted[1]!));
     if (parts.at(-1)?.quote !== quote) parts.push({ quote, lines: [] });
     parts.at(-1)!.lines.push(quote ? quoted![1]! : line);
   });
