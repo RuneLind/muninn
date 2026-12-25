@@ -3027,6 +3027,94 @@ test("a teammate on the shared instance: the sources alone beside the chat, in N
   await expect(page.locator(".thread-item.active")).toBeInViewport();
 });
 
+// A phone lays out what is fixed as wide as the page, so a page that is too wide cuts the one over the chat. Only `isMobile` shows it.
+test.describe("on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const LONG_BOTS = ["customs-and-import-helper-for-parcels-that-come-from-abroad-by-sea-or-by-air", "delivery-route-planner"];
+  /** Two more bots, one with a name longer than a row. */
+  const threeBots = (page: Page) => page.route(/\/chat\/bots$/, async (route) => {
+    const response = await route.fetch();
+    const list = await response.json() as { bots: { name: string }[] };
+    await route.fulfill({ response, json: { ...list, bots: [...list.bots, ...LONG_BOTS.map((name) => ({ ...list.bots[0]!, name }))] } });
+  });
+  /** How wide the page is, and what is fixed over it. */
+  const widths = (page: Page) => page.evaluate(() => {
+    const cover = document.body.appendChild(document.createElement("div"));
+    cover.style.cssText = "position: fixed; inset: 0; visibility: hidden";
+    const fixed = cover.getBoundingClientRect().width;
+    cover.remove();
+    return [innerWidth, document.documentElement.scrollWidth, fixed];
+  });
+
+  for (const [who, base, width] of [["a teammate", NAIS_BASE, 390], ["an instance with no roles and three bots", BASE, 360]] as const) {
+    test(`the chat and the page over it are as wide as the screen at every moment, for ${who}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 844 });
+      if (base === BASE) await threeBots(page);
+      await open(page, await newThread(`phone ${width}`), base);
+      const fits = [width, width, width];
+      const seen: Record<string, number[]> = { idle: await widths(page) };
+      const status = page.locator("#agentStatus");
+      const done = page.locator('.msg-source-note[data-state="done"]');
+      await ask(page, PARCEL_ANSWERS[4]!.question);
+      await expect(done).toHaveCount(1, { timeout: 20_000 });
+      let release!: () => void;
+      const held = new Promise<void>((r) => (release = r));
+      try {
+        model!.gate = () => held;
+        await ask(page, PARCEL_ANSWERS[5]!.question);
+        await expect(status).toHaveClass(/working/);
+        await expect(status).toContainText("Calling");
+        seen.working = await widths(page);
+        await page.locator(".msg-bot .src-slot button").first().click();
+        await page.locator(".is-inline .src-open").click();
+        await expect(marks(page).first()).toBeInViewport();
+        const place = async () => [await over(page).boundingBox(), await page.locator(".src-over iframe").evaluate((n) => n.clientWidth)];
+        expect(await place()).toEqual([{ x: 0, y: 0, width, height: 844 }, width]);
+        release();
+        await expect(done).toHaveCount(2);
+        await expect(status).not.toHaveClass(/working/);
+        // The status still names the model.
+        await expect(status).toContainText("(m)");
+        seen.done = await widths(page);
+        expect(await place()).toEqual([{ x: 0, y: 0, width, height: 844 }, width]);
+      } finally {
+        model!.gate = null;
+        release();
+      }
+      expect(seen).toEqual({ idle: fits, working: fits, done: fits });
+    });
+  }
+
+  for (const [who, base, links] of [["a teammate", NAIS_BASE, 2], ["an instance with no roles", BASE, 10]] as const) {
+    test(`everything in the header can be reached, and its menus are whole, for ${who}`, async ({ page }) => {
+      await threeBots(page);
+      await open(page, answered, base);
+      await expect(page.locator(".bot-pill")).toHaveCount(3);
+      expect(await page.locator("header a.nav-link").count()).toBeGreaterThanOrEqual(links);
+      // Letters are wider on some machines, and a tool can have any name.
+      await page.addStyleTag({ content: "* { letter-spacing: 0.5px; }" });
+      await page.evaluate(() => (window as unknown as { updateAgentStatus(s: object): void }).updateAgentStatus({ phase: "read_a_page_of_the_parcel_service_rules_and_tariffs" }));
+      // «Tools» ends a row at 485, 860 and 950 px.
+      for (const width of [390, 360, 485, 768, 860, 950, 1024]) {
+        await page.setViewportSize({ width, height: 844 });
+        /** What of these is cut at an edge or lies under something else. */
+        const outOfReach = (what: string) => page.locator(what).evaluateAll((all, w) => all.filter((n) => n.checkVisibility()).filter((n) => {
+          const r = n.getBoundingClientRect();
+          return r.left < 0 || r.right > w || r.bottom > innerHeight || !n.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+        }).map((n) => n.textContent), width);
+        expect([await widths(page), await outOfReach("header :is(a, button, summary)")]).toEqual([[width, width, width], []]);
+        for (const [opener, items] of [["#themeToggle", ".theme-menu-item"], ["header summary", ".nav-dropdown-item"]] as const) {
+          if (!(await page.locator(opener).count())) continue;
+          await page.locator(opener).click();
+          await expect(page.locator(items).first()).toBeVisible();
+          expect([width, opener, await outOfReach(items)]).toEqual([width, opener, []]);
+          await page.locator(opener).click();
+        }
+      }
+    });
+  }
+});
+
 test("a window dragged from 1440 to 390 and back keeps the card that is open", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await openAnswered(page);
