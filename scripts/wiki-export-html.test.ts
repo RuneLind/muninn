@@ -774,6 +774,10 @@ describe("a case board's limit view in the file", () => {
     range.dispatchEvent(new w.Event("input", { bubbles: true }) as unknown as Event);
     expect([side("under"), side("over"), listed().length, listed().at(-1)]).toEqual(["2 days or less: 2 cases", "Over 2 days: 12 cases", 10, "LIB-5"]);
     expect(range.getAttribute("aria-valuetext")).toBe("2 days. Over: 12 cases");
+    const press = (key: string) => (range.dispatchEvent(new w.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }) as unknown as Event), side("under"));
+    expect(["ArrowRight", "End", "Home", "ArrowRight", "ArrowRight"].map(press).at(-1)).toBe("2 days or less: 2 cases");
+    expect(press("End")).toBe("14 days or less: 14 cases");
+    expect(["Home", "ArrowUp", "PageUp", "ArrowDown", "PageUp"].map(press).at(-1)).toBe("2 days or less: 2 cases");
     const more = d.querySelector(".cbl-more") as unknown as HTMLButtonElement;
     expect([more.hidden, more.textContent]).toEqual([false, "Show all 12"]);
     more.click();

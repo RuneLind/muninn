@@ -1,6 +1,6 @@
 /**
  * What `<CaseBoard view="limit">` draws, read from the case file: which cases
- * have the number, the axis, the step of the line, and how the marks stack.
+ * have the number, the axis, the stops of the line, and how the marks stack.
  * The reader's view (`case-limit-view.ts`) and lint check 13 read the same
  * `readCaseLimit`, so the lint has something to say exactly when the reader
  * shows the rows alone.
@@ -12,18 +12,24 @@ import { CASEBOARD_MAX_CASES, type BoardCase, type CaseBoardData, type CaseLimit
 import type { QuestionLanguage } from "./question-labels.ts";
 
 const CASE_LIMIT_MIN = 3;
+/** Within this, a number keeps six decimals exactly and every place on the axis is finite. */
+const LARGEST = 1_000_000_000;
+/** The smallest difference the picture reads. No step is finer: beside a large
+ *  number, a count of finer steps would pass 2^53 and never end. */
+const FINEST = 1e-6;
+/** A number as the picture reads it: to six decimals, and never -0. */
+const six = (v: number): number => Math.round(v * 1e6) / 1e6 + 0;
 
 /** Why there is no picture, in the wiki's two languages. */
 export type CaseLimitFault = Record<QuestionLanguage, string>;
 
 /** What the browser needs to move the line; numbers and fixed words only. */
 export interface CaseLimitConfig {
-  /** The slider's ends and step. */
+  /** The slider's ends. */
   lo: number;
   hi: number;
-  step: number;
-  /** Decimals of the step. */
-  dec: number;
+  /** Every number the line can stand on, lowest first, from `lo` to `hi`. */
+  stops: number[];
   /** Whole numbers have room between them, so the line stands half a step past its number. */
   half: 0 | 0.5;
   language: QuestionLanguage;
@@ -51,7 +57,15 @@ export function caseLimitAttrFault(attrs: CaseLimitAttrs): CaseLimitFault | null
   const limit = attrs.limit?.trim() ?? "";
   if (!limit) return { en: "limit= is missing: where the line stands at first", no: "limit= mangler: hvor streken står først" };
   if (!DECIMAL_RE.test(limit)) return { en: `limit="${limit}" is not a number`, no: `limit="${limit}" er ikke et tall` };
-  return null;
+  return sizeFault(Number(limit), "limit=", "limit=");
+}
+
+function sizeFault(v: number, en: string, no: string): CaseLimitFault | null {
+  if (Math.abs(v) <= LARGEST) return null;
+  return {
+    en: `${en} is not between -1,000,000,000 and 1,000,000,000, the numbers the picture draws`,
+    no: `${no} er ikke mellom -1 000 000 000 og 1 000 000 000, tallene bildet tegner`,
+  };
 }
 
 /** 1, 2 or 5 times a power of ten: the first at or above `raw`. */
@@ -63,15 +77,15 @@ function roundStep(raw: number): { m: number; e: number } {
   return m <= 5 ? { m: 5, e } : { m: 1, e: e + 1 };
 }
 
-/** A step the author's own limit lies on: a round one, made finer until it does. */
-function lineStep(span: number, whole: boolean, limit: number): { step: number; dec: number } {
-  let { m, e } = roundStep(span / (whole ? 500 : 100));
-  if (whole && e < 0) ({ m, e } = { m: 1, e: 0 });
-  const floor = whole ? 0 : -(String(limit).split(".")[1]?.length ?? 0);
-  const on = () => Math.abs(limit / (m * 10 ** e) - Math.round(limit / (m * 10 ** e))) < 1e-6;
-  while (!on() && (e > floor || m > 1)) ({ m, e } = m === 5 ? { m: 2, e } : m === 2 ? { m: 1, e } : { m: 5, e: e - 1 });
-  const dec = Math.max(0, -e);
-  return { step: Number((m * 10 ** e).toFixed(dec)), dec };
+/** Where the line can stand: round steps from end to end, and each of `own`
+ *  (the page's limit and the cases' numbers), so no border between two cases
+ *  is out of reach when one lies far away. */
+function lineStops(lo: number, hi: number, whole: boolean, own: readonly number[]): number[] {
+  const { m, e } = roundStep((hi - lo) / (whole ? 500 : 100));
+  const step = Math.max(m * 10 ** e, whole ? 1 : FINEST);
+  const stops = new Set([lo, hi, ...own]);
+  for (let k = Math.ceil(lo / step); k * step < hi; k++) stops.add(six(k * step));
+  return [...stops].sort((a, b) => a - b);
 }
 
 const RANK: readonly (CaseStatus | "unknown")[] = ["ok", "none", "unknown", "wait", "hold", "wrong"];
@@ -85,8 +99,12 @@ export function readCaseLimit(board: Extract<CaseBoardData, { ok: true }>, attrs
   if (board.total > CASEBOARD_MAX_CASES) {
     return { fault: { en: `the file has ${board.total} cases, and the board draws at most ${CASEBOARD_MAX_CASES}`, no: `filen har ${board.total} saker, og tavla tegner høyst ${CASEBOARD_MAX_CASES}` } };
   }
+  for (const c of board.cases) {
+    const large = sizeFault(c.numbers.get(field) ?? 0, `the number of case "${c.id}"`, `tallet til saken «${c.id}»`);
+    if (large) return { fault: large };
+  }
   const cases = board.cases
-    .flatMap((c) => (c.numbers.has(field) ? [{ c, v: c.numbers.get(field)! + 0 }] : []))
+    .flatMap((c) => (c.numbers.has(field) ? [{ c, v: six(c.numbers.get(field)!) }] : []))
     .sort((a, b) => a.v - b.v || caseLimitRank(a.c) - caseLimitRank(b.c));
   if (cases.length === 0) return { fault: { en: `no case has a number in "${field}"`, no: `ingen sak har et tall i «${field}»` } };
   if (cases.length < CASE_LIMIT_MIN) {
@@ -97,16 +115,14 @@ export function readCaseLimit(board: Extract<CaseBoardData, { ok: true }>, attrs
       },
     };
   }
-  const limit = Number(attrs.limit!.trim()) + 0;
+  const limit = six(Number(attrs.limit!.trim()));
   const whole = Number.isInteger(limit) && cases.every(({ v }) => Number.isInteger(v));
-  const lowest = Math.min(0, cases[0]!.v, limit);
+  const lo = Math.min(0, cases[0]!.v, limit);
   const highest = Math.max(cases.at(-1)!.v, limit);
-  const { step, dec } = lineStep(highest - lowest || 1, whole, limit);
-  const lo = Number((Math.floor(lowest / step + 1e-9) * step).toFixed(dec));
-  const hi = Math.max(Number((Math.ceil(highest / step - 1e-9) * step).toFixed(dec)), lo + step);
+  const hi = highest > lo ? highest : lo + 1;
   const unit = attrs.unit?.trim() ?? "";
   return {
-    config: { lo, hi, step, dec, half: whole ? 0.5 : 0, language },
+    config: { lo, hi, stops: lineStops(lo, hi, whole, [limit, ...cases.map(({ v }) => v)]), half: whole ? 0.5 : 0, language },
     limit,
     unit,
     axis: unit || field,
@@ -140,7 +156,7 @@ export function caseLimitState(
     return { total: `${written(n, 0)} ${no ? (n === 1 ? "sak" : "saker") : n === 1 ? "case" : "cases"}`, by };
   };
   return {
-    value: written(limit, 10),
+    value: written(limit, 6),
     x: Math.round(((limit + 2 * cfg.half - cfg.lo) / (cfg.hi - cfg.lo + 2 * cfg.half)) * 1e5) / 1e3,
     under: side(items.filter((i) => i.v <= limit)),
     over: side(items.filter((i) => i.v > limit)),
@@ -157,9 +173,9 @@ export function caseLimitTicks(cfg: CaseLimitConfig): number[] {
   const longest = Math.max(String(cfg.lo).length, String(cfg.hi).length) + 1;
   const most = Math.max(2, Math.min(6, Math.floor(260 / (longest * 8 + 14))));
   const { m, e } = roundStep((cfg.hi - cfg.lo) / most);
-  const step = cfg.half ? Math.max(1, m * 10 ** e) : m * 10 ** e;
+  const step = Math.max(m * 10 ** e, cfg.half ? 1 : FINEST);
   const out: number[] = [];
-  for (let k = Math.ceil(cfg.lo / step - 1e-9); k * step <= cfg.hi + 1e-9; k++) out.push(Number((k * step).toFixed(Math.max(0, -e))) + 0);
+  for (let k = Math.ceil(cfg.lo / step - 1e-9); k * step <= cfg.hi + 1e-9; k++) out.push(six(k * step));
   return out;
 }
 

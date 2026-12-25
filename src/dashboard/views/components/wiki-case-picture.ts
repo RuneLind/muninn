@@ -52,10 +52,14 @@ export function installCasePictures(doc: Document, stateOf: typeof caseLimitStat
   const configOf = (box: HTMLElement) => JSON.parse(box.dataset.cbl ?? "{}") as CaseLimitConfig;
   const rangeOf = (box: HTMLElement) => box.querySelector<HTMLInputElement>("input.cbl-range")!;
 
-  /** Draw the picture with the line where the slider stands. */
+  /** Where each picture's line stands: the slider's own value is ahead of it while it is moved. */
+  const lines = new WeakMap<HTMLElement, number>();
+  const lineOf = (box: HTMLElement) => lines.get(box) ?? Number(rangeOf(box).getAttribute("value"));
+
+  /** Draw the picture with the line where it stands. */
   const paint = (box: HTMLElement) => {
     const range = rangeOf(box);
-    const limit = Number(range.value);
+    const limit = lineOf(box);
     const rows = Array.from(box.querySelectorAll<HTMLElement>(".cbl-list > li"), (li) => ({ li, v: Number(li.dataset.cblV), status: li.dataset.cblS ?? "" }));
     const now = stateOf(configOf(box), rows, limit);
     box.style.setProperty("--cbl-x", `${now.x}%`);
@@ -78,9 +82,41 @@ export function installCasePictures(doc: Document, stateOf: typeof caseLimitStat
     more.textContent = (all ? more.dataset.cblFewer : more.dataset.cblMore?.replace("987654321", String(over))) ?? "";
   };
 
-  doc.addEventListener("input", (e) => {
+  /** Put the line on the stop nearest `to`; with `way`, at least one stop that way (1 up, -1 down). */
+  const setLine = (box: HTMLElement, to: number, way = 0) => {
+    const { stops } = configOf(box);
+    const was = lineOf(box);
+    const now = stops.indexOf(was);
+    let i = stops.reduce((best, s, j) => (Math.abs(s - to) < Math.abs(stops[best]! - to) ? j : best), 0);
+    if ((i - now) * way <= 0 && way) i = Math.min(stops.length - 1, Math.max(0, now + way));
+    rangeOf(box).value = String(stops[i]);
+    if (stops[i] === was) return;
+    lines.set(box, stops[i]!);
+    paint(box);
+  };
+
+  // The slider has no step of its own (`step="any"`): these keys, and every move the browser makes, end on a stop.
+  const KEYS: Record<string, [way: number, tenths: number]> = {
+    ArrowRight: [1, 0], ArrowUp: [1, 0], ArrowLeft: [-1, 0], ArrowDown: [-1, 0], PageUp: [1, 1], PageDown: [-1, 1], Home: [-1, 10], End: [1, 10],
+  };
+  doc.addEventListener("keydown", (e) => {
     const box = pictureOf(at(e)?.closest?.("input.cbl-range"), ".cbl");
-    if (box) paint(box);
+    const key = KEYS[e.key];
+    if (!box || !key || e.altKey || e.ctrlKey || e.metaKey) return;
+    e.preventDefault();
+    const { lo, hi } = configOf(box);
+    setLine(box, lineOf(box) + (key[0] * key[1] * (hi - lo)) / 10, key[0]);
+  });
+  let held: Element | null = null;
+  doc.addEventListener("pointerdown", (e) => (held = at(e)?.closest?.("input.cbl-range") ?? null));
+  doc.addEventListener("pointerup", () => (held = null));
+  doc.addEventListener("input", (e) => {
+    const range = at(e)?.closest?.<HTMLInputElement>("input.cbl-range");
+    const box = pictureOf(range, ".cbl");
+    if (!range || !box) return;
+    const to = Number(range.value);
+    // A push from a screen reader can be shorter than half a stop, and must still move the line.
+    setLine(box, to, range === held ? 0 : Math.sign(to - lineOf(box)));
   });
   doc.addEventListener("click", (e) => {
     const more = at(e)?.closest?.(".cbl-more");
@@ -96,13 +132,9 @@ export function installCasePictures(doc: Document, stateOf: typeof caseLimitStat
     if (!drag) return;
     const { box, plot, dx } = drag;
     const cfg = configOf(box);
-    const range = rangeOf(box);
     const r = plot.getBoundingClientRect();
     const v = cfg.lo + ((clientX - dx - r.left) / r.width) * (cfg.hi - cfg.lo + 2 * cfg.half) - 2 * cfg.half;
-    const to = Math.min(cfg.hi, Math.max(cfg.lo, cfg.lo + Math.round((v - cfg.lo) / cfg.step) * cfg.step)).toFixed(cfg.dec);
-    if (Number(to) === Number(range.value)) return;
-    range.value = to;
-    paint(box);
+    setLine(box, v);
   };
   doc.addEventListener("pointerdown", (e) => {
     const plot = at(e)?.closest?.(".cbl-marks");

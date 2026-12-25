@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { parseCaseBoard, CASEBOARD_MAX_CASES } from "./case-board.ts";
-import { caseLimitState, caseLimitTicks, readCaseLimit, stackMarks, type CaseLimit } from "./case-limit.ts";
+import { caseLimitState, caseLimitTicks, caseLimitX, readCaseLimit, stackMarks, type CaseLimit } from "./case-limit.ts";
 import { formatEmailHtml } from "./email-format.ts";
 import type { PageFileResult } from "./query-block.ts";
 import { formatSlackMrkdwn } from "../slack/slack-format.ts";
@@ -12,6 +12,7 @@ import { writeFile } from "node:fs/promises";
 import { testTempDir } from "../test/temp-dir.ts";
 import path from "node:path";
 import { Window } from "happy-dom";
+import { installCasePictures } from "../dashboard/views/components/wiki-case-picture.ts";
 
 // Invented cases only: a lending library.
 const YAML = [
@@ -52,24 +53,24 @@ describe("a case's numbers", () => {
   });
 });
 
-describe("the axis and the step", () => {
-  test("whole numbers move by whole steps, and the axis starts at 0", () => {
+describe("the axis and the stops", () => {
+  test("whole numbers move one by one, and the axis starts at 0", () => {
     const { config } = read([3, 14, 40], "14");
-    expect(config).toEqual({ lo: 0, hi: 40, step: 1, dec: 0, half: 0.5, language: "en" });
+    expect(config).toEqual({ lo: 0, hi: 40, stops: Array.from({ length: 41 }, (_, i) => i), half: 0.5, language: "en" });
     expect(caseLimitTicks(config)).toEqual([0, 10, 20, 30, 40]);
   });
-  test.each([
-    ["below zero", [-7, 2, 5], "0", { lo: -7, hi: 5, step: 1 }],
-    ["decimals", [0.4, 1.2, 3.7], "2", { lo: 0, hi: 3.7, step: 0.05 }],
-    ["a limit between the round steps", [0.4, 1.2, 37], "2.35", { lo: 0, hi: 37, step: 0.05 }],
-    ["large whole numbers", [1000, 40_000, 90_000], "2000", { lo: 0, hi: 90_000, step: 200 }],
-    ["a limit past the highest number stays where the page put it", [1, 2, 3], "9", { lo: 0, hi: 9, step: 1 }],
-    ["only zeros", [0, 0, 0], "0", { lo: 0, hi: 1, step: 1 }],
-  ])("%s", (_n, vs, limit, want) => {
+  test.each<[string, number[], string, { lo: number; hi: number }, number[]]>([
+    ["below zero", [-7, 2, 5], "0", { lo: -7, hi: 5 }, [-7, -6, -5]],
+    ["decimals", [0.4, 1.22, 3.7], "2", { lo: 0, hi: 3.7 }, [1.15, 1.2, 1.22, 1.25]],
+    ["a limit between the round steps", [0.4, 1.2, 37], "2.35", { lo: 0, hi: 37 }, [2, 2.35, 2.5]],
+    ["large whole numbers", [1000, 40_100, 90_000], "2000", { lo: 0, hi: 90_000 }, [40_000, 40_100, 40_200]],
+    ["a limit past the highest number stays where the page put it", [1, 2, 3], "9", { lo: 0, hi: 9 }, [8, 9]],
+    ["only zeros", [0, 0, 0], "0", { lo: 0, hi: 1 }, [0, 1]],
+  ])("%s", (_n, vs, limit, want, stops) => {
     const { config } = read(vs, limit);
     expect(config).toMatchObject(want);
-    // The slider can stand on the page's own limit.
-    expect(Math.abs((Number(limit) - config.lo) / config.step - Math.round((Number(limit) - config.lo) / config.step))).toBeLessThan(1e-6);
+    const at = config.stops.indexOf(stops[0]!);
+    expect(config.stops.slice(at, at + stops.length)).toEqual(stops);
   });
   test("a case on the limit is not over it, and its mark stands left of the line", () => {
     const { config } = read([13, 14, 15], "14");
@@ -80,6 +81,156 @@ describe("the axis and the step", () => {
   test("Norwegian writes a decimal comma and a space for thousands", () => {
     const { config } = read([0.5, 1200, 3], "1");
     expect(caseLimitState({ ...config, language: "no" }, [], 1200.5).value).toBe("1\u00a0200,5");
+  });
+});
+
+/** A drawn board with the reader's script, and a key pressed on its slider. */
+function live(vs: (number | string)[], limit: string) {
+  const w = new Window();
+  const d = w.document as unknown as Document;
+  d.body.innerHTML = reader('<CaseBoard src="loans.yaml" view="limit" number="n" limit="' + limit + '" />', values(vs));
+  installCasePictures(d, caseLimitState);
+  const range = d.querySelector<HTMLInputElement>("input.cbl-range")!;
+  const input = () => range.dispatchEvent(new w.Event("input", { bubbles: true }) as unknown as Event);
+  const num = (sel: string) => Number(d.querySelector(sel)!.textContent.split(" ")[0]!.replace(/,/g, ""));
+  return {
+    range,
+    /** What the page says: the line's number and the cases on each side. */
+    now: () => [num("[data-cbl-value]"), num("[data-cbl-side=under] [data-cbl-total]"), num("[data-cbl-side=over] [data-cbl-total]")] as const,
+    press(key: string) {
+      const left = range.dispatchEvent(new w.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }) as unknown as Event);
+      if (!left) return;
+      // The script left the key alone: a browser moves the slider by its own step.
+      const [lo, hi, step] = [Number(range.min), Number(range.max), Number(range.step)];
+      const at = Number(range.value);
+      const to = { ArrowRight: at + step, ArrowLeft: at - step, Home: lo, End: hi }[key] ?? at;
+      range.value = String(Number(Math.min(hi, Math.max(lo, to)).toFixed(6)));
+      input();
+    },
+    /** The browser moves the slider itself, as a drag of its thumb or a screen reader does. */
+    slide(to: number) {
+      range.value = String(to);
+      input();
+    },
+    hold: (type: "pointerdown" | "pointerup") => range.dispatchEvent(new w.Event(type, { bubbles: true }) as unknown as Event),
+  };
+}
+
+describe("the line's stops", () => {
+  test.each<[string, number[], string]>([
+    ["one far value", [0.5, 1.5, 2.5, 3.5, 4.5, 300.5], "5"],
+    ["one far value, whole numbers", [1, 2, 3, 4, 5, 100_000], "1000"],
+    ["whole numbers to 1,000", [1, 14, 15, 16, 701, 702, 1000], "14"],
+    ["60 close values", Array.from({ length: 60 }, (_, i) => Number((i * 0.37).toFixed(2))), "5"],
+    ["a limit between two round steps of a long axis", [1, 500_000_000, 1_000_000_000], "100000001"],
+    ["under 0", [-300.25, -2.5, -1.5, 0.000001, 0.000002], "-2"],
+  ])("the arrow keys reach every border between two cases, and the counts are right: %s", (_n, vs, limit) => {
+    const { press, now } = live(vs, limit);
+    const sorted = [...new Set(vs)].sort((a, b) => a - b);
+    const walk = (key: string) => {
+      const seen = [now()];
+      for (let i = 0; i < 1200; i++) {
+        press(key);
+        if (now()[0] === seen.at(-1)![0]) break;
+        seen.push(now());
+      }
+      return seen;
+    };
+    press("Home");
+    const up = walk("ArrowRight");
+    const down = walk("ArrowLeft");
+    for (const seen of [up, down]) {
+      for (const [at, under, over] of seen) expect([at, under, over]).toEqual([at, vs.filter((v) => v <= at).length, vs.filter((v) => v > at).length]);
+      const between = (a: number, b: number) => seen.some(([at]) => at >= a && at < b);
+      expect(sorted.slice(1).flatMap((b, i) => (between(sorted[i]!, b) ? [] : [`${sorted[i]} | ${b}`]))).toEqual([]);
+      expect(seen.map(([at]) => at)).toContain(Number(limit));
+    }
+    expect(down.map(([at]) => at)).toEqual(up.map(([at]) => at).reverse());
+  });
+  test("on a short axis of whole numbers one press is one whole number, and a page a tenth of the axis", () => {
+    const { press, now, range } = live([3, 14, 40], "14");
+    const after = (key: string) => (press(key), now()[0]);
+    expect(["ArrowRight", "ArrowUp", "ArrowLeft", "ArrowDown", "PageUp", "PageDown", "Home", "End"].map(after)).toEqual([15, 16, 15, 14, 18, 14, 0, 40]);
+    expect(range.getAttribute("aria-valuetext")).toBe("40. Over: 0 cases");
+  });
+  test("an arrow key held with Alt, Ctrl or Cmd is left to the browser", () => {
+    const { range, now } = live([3, 14, 40], "14");
+    for (const mod of ["altKey", "ctrlKey", "metaKey"]) {
+      const e = new range.ownerDocument.defaultView!.KeyboardEvent("keydown", { key: "ArrowLeft", [mod]: true, bubbles: true, cancelable: true });
+      expect([range.dispatchEvent(e), now()[0]]).toEqual([true, 14]);
+    }
+  });
+  test("a page moves at least one stop, and never past an end", () => {
+    const { press, now } = live([0, 1, 2], "1");
+    const after = (key: string) => (press(key), now()[0]);
+    expect(["PageUp", "PageUp", "PageDown", "PageDown", "PageDown"].map(after)).toEqual([2, 2, 1, 0, 0]);
+  });
+  test("a drag of the slider's own thumb takes the nearest stop; a screen reader's small push takes the next one", () => {
+    const { slide, hold, now, range } = live([0.5, 1.5, 300.5], "5");
+    hold("pointerdown");
+    const drag = (to: number) => (slide(to), [now()[0], Number(range.value)]);
+    expect([1.4, 1.1, 0.9, 5.2, 103].map(drag)).toEqual([[1.5, 1.5], [1.5, 1.5], [0.5, 0.5], [5, 5], [105, 105]]);
+    hold("pointerup");
+    expect([106, 104, 102].map(drag)).toEqual([[110, 110], [105, 105], [100, 100]]);
+  });
+});
+
+describe("numbers of any size", () => {
+  test("numbers closer than six decimals are one number, and the axis under them holds different ones", () => {
+    for (const vs of [["1e-200", "2e-200", "3e-200"], ["1e-11", "2e-11", "3e-11"]]) {
+      const html = reader('<CaseBoard src="loans.yaml" view="limit" number="n" limit="0" />', values(vs));
+      expect(side(html, "under")).toStartWith("0 or less: 3 cases");
+      const ticks = [...html.matchAll(/<span style="--x:[^"]*">([^<]*)<\/span>/g)].map((m) => m[1]);
+      expect(ticks.length).toBeGreaterThan(1);
+      expect(new Set(ticks).size).toBe(ticks.length);
+    }
+    expect(read([0.1234564, 2, 3], "0.1234561").cases[0]!.v).toBe(0.123456);
+    expect(read([0.1234564, 2, 3], "0.1234561").limit).toBe(0.123456);
+  });
+  test("the largest numbers allowed are drawn", () => {
+    expect(read([-1_000_000_000, 5, 1_000_000_000], "1000000000").config).toMatchObject({ lo: -1_000_000_000, hi: 1_000_000_000 });
+  });
+  test("a short axis far from 0 has its few stops", () => {
+    expect(read([-999_999_999.999999, -999_999_999.999998, -999_999_999.999997], "-999999999.999999").config.stops).toEqual([-999_999_999.999999, -999_999_999.999998, -999_999_999.999997]);
+  });
+  /** 2,000 sets from a fixed seed: small, large, negative, equal, whole, and one case far away. */
+  function sets(): { vs: number[]; limit: string }[] {
+    let seed = 11;
+    const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+    const number = () => (random() < 0.3 ? -1 : 1) * random();
+    const power = () => 10 ** (Math.floor(random() * 24) - 12);
+    return Array.from({ length: 2000 }, (_, n) => {
+      const size = power();
+      let vs = Array.from({ length: 3 + Math.floor(random() * 12) }, () => number() * size);
+      if (n % 5 === 0) vs = vs.map(() => vs[0]!);
+      if (n % 3 === 0) vs.push(number() * power());
+      if (n % 2 === 0) vs = vs.map(Math.round);
+      return { vs, limit: (n % 4 ? vs[0]! : number() * size).toFixed(n % 7) };
+    });
+  }
+  const tooLarge = ({ vs, limit }: { vs: number[]; limit: string }) => [...vs, Number(limit)].some((v) => Math.abs(v) > 1_000_000_000);
+  const drawn = sets().filter((s) => !tooLarge(s));
+
+  test("2,000 sets: a picture unless a number is too large, every place on the axis is one, and no axis number is written twice", () => {
+    for (const s of sets()) expect("fault" in read(s.vs, s.limit), JSON.stringify(s)).toBe(tooLarge(s));
+    expect(drawn.length).toBeGreaterThan(1200);
+    for (const s of drawn) {
+      const { config, cases, limit } = read(s.vs, s.limit);
+      const ticks = caseLimitTicks(config).map((v) => caseLimitState(config, [], v));
+      const written = ticks.map((t) => t.value);
+      expect(new Set(written).size, JSON.stringify([s, written])).toBe(written.length);
+      const xs = [...ticks.map((t) => t.x), ...[config.lo, config.hi, limit].map((v) => caseLimitState(config, [], v).x), ...cases.map(({ v }) => caseLimitX(config, v))];
+      expect(xs.filter((x) => !(x >= 0 && x <= 100)), JSON.stringify(s)).toEqual([]);
+    }
+  });
+  test("the same sets: the stops go up from one end to the other, are few, and hold the limit and every case's number", () => {
+    for (const s of drawn) {
+      const { config, cases, limit } = read(s.vs, s.limit);
+      const { lo, hi, stops } = config;
+      expect([stops[0], stops.at(-1), lo < hi, stops.length <= 520 + s.vs.length], JSON.stringify(s)).toEqual([lo, hi, true, true]);
+      expect(stops.every((v, i) => Number.isFinite(v) && (i === 0 || v > stops[i - 1]!)), JSON.stringify(s)).toBe(true);
+      expect([limit, ...cases.map(({ v }) => v)].filter((v) => !stops.includes(v)), JSON.stringify(s)).toEqual([]);
+    }
   });
 });
 
@@ -137,6 +288,10 @@ describe("no picture: the reader and the lint give one reason", () => {
     ["a number no case has", tag('number="weeks" limit="2"'), YAML, 'no case has a number in "weeks"'],
     ["two cases", LIMIT, "- {id: a, days: 1}\n- {id: b, days: 2}\n", 'only 2 cases have a number in "days", and the picture needs 3'],
     ["too many cases", tag('number="n" limit="2"'), many, "the file has 501 cases, and the board draws at most 500"],
+    ["a limit of 309 digits", tag(`number="days" limit="${"9".repeat(309)}"`), YAML, "limit= is not between -1,000,000,000 and 1,000,000,000, the numbers the picture draws"],
+    ["a limit just too large", tag('number="days" limit="1000000001"'), YAML, "limit= is not between -1,000,000,000 and 1,000,000,000, the numbers the picture draws"],
+    ["a case with too large a number", tag('number="n" limit="5"'), values([1, 5, "1e308"]), 'the number of case "L2" is not between -1,000,000,000 and 1,000,000,000, the numbers the picture draws'],
+    ["a case with too low a number", tag('number="n" limit="5"'), values(["-1e308", "1e308", 5]), 'the number of case "L0" is not between -1,000,000,000 and 1,000,000,000, the numbers the picture draws'],
     ["an empty file", LIMIT, "[]\n", 'no case has a number in "days"'],
   ])("%s", (_n, md, yaml, why) => {
     const html = reader(md, yaml);

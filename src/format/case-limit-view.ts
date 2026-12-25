@@ -90,7 +90,7 @@ export const caseLimitViewHtml: CaseLimitViewRenderer = (board, labels, attrs, a
   const first = caseLimitX(config, config.lo + config.half);
   const last = caseLimitX(config, config.hi + config.half);
   const slider =
-    `<input type="range" class="cbl-range" min="${config.lo}" max="${config.hi}" step="${config.step}" value="${limit}" autocomplete="off" ` +
+    `<input type="range" class="cbl-range" min="${config.lo}" max="${config.hi}" step="any" value="${limit}" autocomplete="off" ` +
     `aria-label="${e(`${L.slider}: ${read.axis}`)}" aria-valuetext="${e(`${now.value}${unit}. ${L.over.trim()}: ${now.over.total}`)}" style="--from:${first}%;--to:${last}%">`;
 
   // Highest first; the script shows and hides, so the server writes every case once.

@@ -41,10 +41,14 @@ const PILE = [
   ...Array.from({ length: 120 }, (_, i) => `- {id: P-${i}, status: ${i % 9 ? "ok" : "wrong"}, hours: ${(i % 24) / 24}}`),
   ...Array.from({ length: 30 }, (_, i) => `- {id: Q-${i}, status: ${i % 4 ? "ok" : "wrong"}, hours: ${(1 + i * 1.27).toFixed(2)}}`),
 ].join("\n");
+/** One loan far away from the rest, in hours. */
+const FAR = [0.5, 1.5, 2.5, 3.5, 4.5, 300.5].map((h, i) => `- {id: LIB-${i + 1}, status: ok, hours: ${h}}`).join("\n");
 const page = (title: string, body: string) => `---\ntitle: ${title}\ntype: note\n---\n\n# ${title}\n\n[The boards](#boards)\n\n## Boards\n\n${body}\n`;
 const FILES: Record<string, string> = {
   "loans.yaml": LOANS,
   "pile.yaml": PILE,
+  "far.yaml": FAR,
+  "far.mdx": page("Far", `<CaseBoard src="far.yaml" view="limit" number="hours" limit="5" unit="hours" ${LABELS} />`),
   "loans.mdx": page("Loans", `<CaseBoard src="loans.yaml" view="limit" number="days" limit="14" unit="days" ${LABELS} />`),
   "pile.mdx": page("Pile", `<CaseBoard src="pile.yaml" view="limit" number="hours" limit="2.5" unit="hours" ${LABELS} />`),
   "refused.mdx": page("Refused", `<CaseBoard src="loans.yaml" view="limit" number="weeks" limit="2" />`),
@@ -153,6 +157,39 @@ test("the line follows a drag and the arrow keys, and the counts follow the line
     const r = (await b.locator(".cbl-range").boundingBox())!;
     expect(Math.abs(line - (key === "Home" ? r.x + 8 : r.x + r.width - 8))).toBeLessThan(1.5);
   }
+});
+
+test("with one case far away, the keys, the handle and the slider's thumb reach the borders between the rest", async ({ page: p }) => {
+  const b = await open(p, "far.mdx");
+  const range = b.locator(".cbl-range");
+  await range.focus();
+  for (const [at, n] of [["4.5", 5], ["3.5", 4], ["2.5", 3], ["1.5", 2], ["0.5", 1], ["0", 0]] as const) {
+    await p.keyboard.press("ArrowLeft");
+    await expect(head(b, "under")).toHaveText(`${at} hours or less: ${n} ${n === 1 ? "case" : "cases"}`);
+    await expect(range).toHaveJSProperty("value", at);
+  }
+  await p.keyboard.press("PageUp");
+  await expect(head(b, "over")).toHaveText("Over 30 hours: 1 case");
+
+  // By the handle, onto the third mark.
+  await dragBy(p, b, (await middle(mark(b, "3"))).x - (await middle(b.locator(".cbl-line"))).x);
+  await expect(head(b, "under")).toHaveText("2.5 hours or less: 3 cases");
+  // By the thumb: it is let go on a stop, under the line.
+  const thumb = async () => {
+    const r = (await range.boundingBox())!;
+    return { x: r.x + 8 + ((r.width - 16) * Number(await range.inputValue())) / 300.5, y: r.y + r.height / 2 };
+  };
+  const from = await thumb();
+  const right = (await middle(mark(b, "6"))).x;
+  await p.mouse.move(from.x, from.y);
+  await p.mouse.down();
+  await p.mouse.move(from.x + (right - from.x) * 0.503, from.y, { steps: 7 });
+  await p.mouse.up();
+  expect(Number(await range.inputValue()) % 5).toBe(0);
+  await expect(head(b, "over")).toHaveText(`Over ${await range.inputValue()} hours: 1 case`);
+  expect(Math.abs((await thumb()).x - (await middle(b.locator(".cbl-line"))).x)).toBeLessThan(1.5);
+  await p.keyboard.press("End");
+  await expect(head(b, "over")).toHaveText("Over 300.5 hours: 0 cases");
 });
 
 test("a mark opens its case, by mouse and by keys, and leaves the line where it is", async ({ page: p }) => {
