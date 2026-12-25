@@ -8,7 +8,9 @@ import { questionRenderOptionsFor, renderWikiHtml } from "../wiki/render.ts";
 import { formatEmailHtml } from "./email-format.ts";
 import { parseBlocks } from "./markdown-ast.ts";
 import { parseQuestions } from "./question.ts";
-import { rowReader } from "./question-visit.ts";
+import { readQuestionTable } from "./question-table.ts";
+import { packageNeeds, rowReader } from "./question-visit.ts";
+import { READER_ONLY_ATTR } from "./reader-lens.ts";
 
 // An invented library only.
 
@@ -94,6 +96,23 @@ describe("the picture", () => {
     expect(causes(named("Lamp"), "1, Lamp", "1 Button · Lamp")[0]).toEqual(["(changed by 1 Button, Lamp)", "(changed by 1 Button, Lamp)"]);
     expect(causes(named("1 Lamp"), "1 Button, 1 Lamp", "1 Lamp")[0]).toEqual(["(changed by 1 Lamp)", "(changed by 1 Lamp)"]);
     expect(causes(named("2b: Lamp & co"), "2b", "2b: Lamp & co")[0]).toEqual(["(changed by 2b: Lamp & co)", "(changed by 2b)"]);
+    // «2a» and «2A» are one number.
+    const letters = [ROWS[0]!, ROWS[1]!.replace("2 Message, by post", "2a Message"), ROWS[2]!.replace("3 Lamp", "2A Lamp")];
+    expect(causes(letters, "1", "1 Button")[0]).toEqual(["(changed by 1 Button)", "(changed by 1 Button)"]);
+    // Markup that a name prints is text, in the part that is seen and in the rest.
+    const TAG = "<img src=x>";
+    expect(causes(named(`3 \`${TAG}\``), "3", `3 ${TAG}`)[0]).toEqual([`(changed by 3 ${TAG})`, "(changed by 3)"]);
+    expect(causes(named(`\`${TAG}\``), TAG, TAG)[0]).toEqual([`(changed by ${TAG})`, `(changed by ${TAG})`]);
+  });
+  test("what a row needs is read out, the reason is the reader's own, and no word in either or in the steps is marked as a term", () => {
+    // The recommended answer has row 2 and not row 1, which it needs.
+    const lacking = PACK([ROWS[0]!.replace("✓ | ✓", " | ✓"), ROWS[1]!.replace(" | ✓ |", "✓ | ✓ |"), ROWS[2]!]);
+    const terms = ["ticked", "stays", "picture", "Lamp"];
+    const d2 = doc(render(`${card(lacking, VISIT(), VISIT(), LIST)}\n<Glossary>\n\n${terms.map((t) => `- **${t}:** a word`).join("\n")}\n\n</Glossary>\n`));
+    expect([texts(d2, ".qp-needs"), texts(d2, ".qv").join().includes("Stays"), texts(d2, ".qv-why").join().includes("picture")]).toEqual([["«2 Message, by post» needs «1 Button», which is not ticked."], true, true]);
+    expect(texts(d2, ".gl-mark .gl-term")).toEqual(["Lamp"]);
+    expect(d2.querySelector(".qp-needs")!.getAttribute("role")).toBe("status");
+    expect(d2.querySelector(".qv-why")!.hasAttribute(READER_ONLY_ATTR)).toBe(true);
   });
   test("one button for each row that is missing, and its name says which", () => {
     const rows = ["| 1 Button | $2 | 1 | | ✓ | ✓ |", "| 2 Message, by post | $3 | 2 | 1, 4 | | ✓ |", "| 3 Lamp | $2 | 0 | 1 | | |", "| 4 Shelf | $1 | 0 | 1 | | |", "| 5 Rug | $1 | 0 | 1 | | |"];
@@ -163,6 +182,9 @@ describe("which rows a cell names", () => {
     ["1 beside 1.5", ["1 Button", "1.5 Message"], "1", ["1 Button"]],
     ["1.2 is not 1.2.3", ["1.2.3 Lamp"], "1.2", ["?1.2"]],
     ["1 is not 1.12kg", ["1.12kg Flour"], "1", ["?1"]],
+    ["1 is not 1.1, 1.5kg, 1:30, 1-2 or 1/2", ["1.1 Button", "1.5kg Flour", "1:30 Slot", "1-2 Lamp", "1/2 Rug"], "1", ["?1"]],
+    ["1 is not 1:30", ["1:30 Slot"], "1", ["?1"]],
+    ["1 is not 1/2", ["1/2 Rug"], "1", ["?1"]],
     ["a sign with no space after it", ["1.Button", "2)Message"], "1, 2", ["1.Button", "2)Message"]],
     ["capitals do not matter", PARTS, "shelf, 1 BUTTON", ["Shelf", "1 Button"]],
     ["the one written exactly so wins", ["Button", "button"], "button", ["button"]],
@@ -184,6 +206,9 @@ describe("which rows a cell names", () => {
     ["two rows with one name", ["Lamp", "Lamp"], "Lamp", ["??Lamp"]],
     ["the longest name does not leave the rest unread", ["a", "a, b", "b, c"], "a, b, c", ["a", "b, c"]],
     ["a space before the comma", PARTS, "1 , 2", ["1 Button", "2. Message"]],
+    ["a space before the comma in the row's own name", ["Button , big", "Lamp"], "Button, big, Lamp", ["Button , big", "Lamp"]],
+    ["a name that begins inside another is no way of its own", ["a, b", "c", "b, c"], "A, b, c", ["a, b", "c"]],
+    ["a number with a sign is not the row that is the number alone", ["1", "1 Button"], "1.", ["??1."]],
   ];
   for (const [name, names, cell, expected] of CASES) {
     test(name, () => {
@@ -225,6 +250,7 @@ describe("a table with no picture says why", () => {
     ["a count that is empty", card(row(0, "| $2 | 1 |", "| $2 | |"), VISIT(), LIST), "the row «1 Button» says 0 under «Moments changed», and the steps give 1"],
     ["a row, and a dash for the new text", card(PACK(), step(0, "Presses a button", "—"), LIST), "the step «Reserves a book» has a row under «Row», and no new text under «With it»"],
     ["a row, and no new text", card(PACK(), step(0, "Presses a button", ""), LIST), "the step «Reserves a book» has a row under «Row», and no new text under «With it»"],
+    ["a row, and a dash in both columns", card(PACK(), step(0, "Calls the library | Presses a button", "— | —"), LIST), "the step «Reserves a book» has a row under «Row», and no new text under «With it»"],
     ["a row, and today's text again", card(PACK(), step(0, "Presses a button", "**Calls**  the [library](https://example.com)"), LIST), "the step «Reserves a book» has a row under «Row», and the same text under «Today» and «With it»"],
     ["a name that can be read in two ways", card(PACK([ROWS[0]!, ROWS[1]!, ROWS[2]!.replace("3 Lamp", "message, by"), ROWS[2]!.replace("3 Lamp", "Message"), ROWS[2]!.replace("3 Lamp", "By")], "Note").replace("$9", "$17"), step(0, "| 1 |", "| MESSAGE, BY |"), LIST), "the step «Reserves a book» names «MESSAGE, BY», which fits more than one row: «message, by» or «Message» + «By»"],
     ["too many commas under Row", card(PACK(), step(0, "| 1 |", `| 1${", 1".repeat(21)} |`), LIST), "the step «Reserves a book» has 21 commas under «Row», and 20 is the most"],
@@ -315,8 +341,8 @@ describe("what is left as it was", () => {
     }
   });
   test("a column Needs that holds words is only text, and with rows it works without a visit", () => {
-    expect(doc(render(card(PACK([ROWS[0]!, ROWS[1]!.replace("| 2 | 1 |", "| 2 | a ladder |"), ROWS[2]!]), LIST))).querySelector(".qp-needs")).toBeNull();
-    expect(doc(render(card(PACK(), LIST))).querySelector(".qp-needs")).not.toBeNull();
+    expect(doc(render(card(PACK([ROWS[0]!, ROWS[1]!.replace("| 2 | 1 |", "| 2 | a ladder |"), ROWS[2]!]), LIST))).querySelectorAll(".qp-needs").length).toBe(0);
+    expect(doc(render(card(PACK(), LIST))).querySelectorAll(".qp-needs").length).toBe(1);
   });
   test("without a visit: a wrong need beside a right one is said under the package, and the right one works", () => {
     const needs = (a: string, b: string, c: string) => PACK([ROWS[0]!.replace("| 1 | |", `| 1 | ${a} |`), ROWS[1]!.replace("| 2 | 1 |", `| 2 | ${b} |`), ROWS[2]!.replace("| 0 | |", `| 0 | ${c} |`)]);
@@ -339,6 +365,12 @@ describe("what is left as it was", () => {
     // No cell names a row: words, and a number that is none.
     expect(read(needs("", "a ladder, a rope,", "9"))).toEqual([null, [], 0]);
     expect(read(needs("", "1", "2"))).toEqual([[[], [0], [1]], [], 0]);
+  });
+  test("120 rows that need themselves: a hundred are told, and how many more, in both languages", () => {
+    const rows = Array.from({ length: 120 }, (_, i) => `| ${i + 1} Part | $1 | 0 | ${i + 1} | ✓ | ✓ |`);
+    const { faults } = packageNeeds(readQuestionTable(parseBlocks(PACK(rows).replace("$9 | 3", "$120 | ")), ["A", "B"], (raw) => raw), (raw) => raw);
+    expect([faults.length, faults[99]!.en]).toEqual([101, "the row «100 Part» needs itself"]);
+    expect([faults[100]!.en, faults[100]!.no]).toEqual(["more mistakes under «Needs»: 20", "flere feil under «Needs»: 20"]);
   });
   test("the visit adds nothing to the card's other parts", () => {
     const body = (md: string) => {

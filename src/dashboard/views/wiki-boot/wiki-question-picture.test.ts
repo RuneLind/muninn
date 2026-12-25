@@ -1227,7 +1227,7 @@ describe("a visit under the package", () => {
   test("what a card sends is the same with and without it, however the answer was made", async () => {
     type Card = Awaited<ReturnType<typeof mount>>;
     const write = (c: Card, text: string) => { const t = c.$<HTMLTextAreaElement>("textarea.q-text"); t.value = text; t.dispatchEvent(new Event("input", { bubbles: true })); };
-    // The board's own ways are in wiki-inbox-note-boot.test.ts.
+    // The board's own ways are in wiki-inbox-picture-boot.test.ts.
     const ways: [string, (c: Card) => void, { choice: string | null; body: string }?][] = [
       ["an answer's box", (c) => c.pick("B").click()],
       ["two ticks", (c) => { tick(c, 0).click(); tick(c, 2).click(); }],
@@ -1265,6 +1265,13 @@ describe("a visit under the package", () => {
     expect(filled(c)).toEqual(["Digs", "Plants"]);
     c.$(".q-clear-choice").click();
     expect(filled(c)).toEqual([]);
+    const recommended = md(true).replace("</Question>", "**Recommendation: A.** why\n\n</Question>");
+    const failed = await mount({ gets: [500] }, { md: recommended });
+    const was = failed.$(".qv").outerHTML;
+    await settle();
+    tick(failed, 1).click();
+    expect(filled(failed)).toEqual(["Digs", "Plants"]);
+    expect(failed.$(".qv").outerHTML).toBe(was);
   });
 
   test("a need is said and never ticked by itself; its button ticks it, focus goes to that row, and save was never held", async () => {
@@ -1303,17 +1310,24 @@ describe("a visit under the package", () => {
     expect(lit()).toEqual(["Spade", "Digs"]);
     over(c.$(".q-head"));
     expect(lit()).toEqual(["Spade", "Digs"]);
-    const key = (k: string) => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
-    const at = () => [document.activeElement!.getAttribute("data-qv-step"), c.$(".qv-strip").querySelectorAll('[tabindex="0"]').length];
-    key("ArrowRight");
-    expect(at()).toEqual(["1", 1]);
+    // Focus leaves the picture for nothing on the page, and then comes back.
+    step(0).blur();
+    expect(lit()).toEqual([]);
+    step(0).focus();
+    /** True when the picture took the key, so the browser does nothing with it. */
+    const key = (k: string, held: KeyboardEventInit = {}) => !document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...held }));
+    /** The step with focus, and the steps Tab stops at. */
+    const at = () => [document.activeElement!.getAttribute("data-qv-step"), ...[...c.$(".qv-strip").querySelectorAll('[tabindex="0"]')].map((s) => s.getAttribute("data-qv-step"))];
+    for (const held of ["altKey", "ctrlKey", "metaKey", "shiftKey"]) expect([held, key("ArrowRight", { [held]: true }), at()]).toEqual([held, false, ["0", "0"]]);
+    expect(key("ArrowRight")).toBe(true);
+    expect(at()).toEqual(["1", "1"]);
     expect(lit()).toEqual(["Rake", "Rakes"]);
     key("End");
     key("ArrowRight");
-    expect(at()).toEqual(["3", 1]);
+    expect(at()).toEqual(["3", "3"]);
     key("Home");
     key("ArrowLeft");
-    expect(at()).toEqual(["0", 1]);
+    expect(at()).toEqual(["0", "0"]);
   });
 
   test("a wiki that takes no answers: the recommended rows' steps, and nothing to press", async () => {

@@ -760,7 +760,7 @@ describe("a visit under a package in the file", () => {
     const live = docOf(html);
     const section = live.querySelector("section.qp") as unknown as Element;
     paintPackage(section, readPackage(section)!, { choice: null, body: "My own mix: Rake" }, true, "en");
-    expect(live.querySelector("[data-qp-need]")).not.toBeNull();
+    expect(live.querySelectorAll("[data-qp-need]").length).toBe(1);
     const taken = live.querySelector("section.question")!.outerHTML;
     const cleaned = cleanExport({ ...captured(), articleHtml: `<div class="wiki-article lens-all">${taken}</div>`, darkSvgs: [] });
     const w = new Window();
@@ -770,7 +770,7 @@ describe("a visit under a package in the file", () => {
     const script = [...file.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).join("\n");
     new Function("document", "window", script)(d, w);
     expect([...d.querySelectorAll(".qv-step.qv-on .qv-name")].map((e) => e.textContent)).toEqual(["Digs"]);
-    expect(d.querySelector("[data-qp-need]")).toBeNull();
+    expect(d.querySelectorAll("[data-qp-need]").length).toBe(0);
     d.querySelector('[data-qv-step="1"]')!.dispatchEvent(new w.Event("pointerover", { bubbles: true }));
     expect([...d.querySelectorAll(".qp-row.qv-lit .qp-name")].map((e) => e.textContent)).toEqual(["Rake"]);
     expect(prunedCss(".qv-step.qv-lit{color:red} .qp-row.qv-lit{color:blue}", cleaned)).toMatch(/red[^]*blue/);

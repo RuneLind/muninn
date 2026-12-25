@@ -196,8 +196,8 @@ export function paintInboxPicture(drawn = false): void {
 }
 
 /** A press in the picture: a row's tick, an answer's name or «Tick it too». As on the
- *  page (`wiki-answer-cards.ts`) it only fills the form, and here it changes it in
- *  place: a paint would put the strip back to its start. */
+ *  page (`wiki-answer-cards.ts`) it only fills the form, and the picture is changed
+ *  in place. */
 function pressPicture(c: InboxCard, control: Element): void {
   const s = st!;
   const k = keyOf(c);

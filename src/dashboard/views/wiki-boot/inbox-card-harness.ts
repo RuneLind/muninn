@@ -1,11 +1,11 @@
 /**
  * The Your work card in happy-dom against the real routes and the test database,
- * for `wiki-inbox-note-boot.test.ts` and `wiki-lost-reply-boot.test.ts`: the pages,
- * the network between card and routes ({@link h}), and what a test clicks and reads.
+ * for `wiki-inbox-note-boot.test.ts`, `wiki-inbox-picture-boot.test.ts` and
+ * `wiki-lost-reply-boot.test.ts`: the pages, the network between card and routes ({@link h}), and what a test clicks and reads.
  * Importing it registers the hooks. It installs happy-dom's globals over Bun's own
  * for the life of the process, so each importer runs in a `bun test` link of its own.
  */
-import { afterAll, afterEach, beforeAll, beforeEach } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, expect } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -45,9 +45,9 @@ const NEEDS = [
 /** GitHub says the first one is merged. */
 export const CHECKS = { at: 1, checked: 1, compared: 0, unchecked: 0, unlinked: 0, skipped: 0, contradictions: [], prs: {}, needs: [{ kind: "decision", title: "Merge tools #4", pr: 4, state: "MERGED", mergedAt: "2026-12-01T10:00:00Z", asksForIt: true, repo: "o/r" }], uncheckedRows: [], unlinkedRows: [] };
 
-/** What a test sets on the way between the card and the app. */
 /** A package with a visit, its rows links. Only a file that sets `h.tail` has it: others count the cards. */
 export const VISIT_CARD = q("V1", `**Which tools for one day?**\n\nSee [[plans/open-plan|the plan]].\n\n| Part | Price | Needs | A | B |\n|---|---|---|---|---|\n| Spade | $20 | | ✓ | ✓ |\n| [[plans/open-plan\\|Wheelbarrow]] | $60 | Spade | | ✓ |\n| **Total** | $80 | | | |\n\n| Step | Who | Today | With it | Row |\n|---|---|---|---|---|\n| Digs | You | By hand | Fast | Spade |\n| Carries | A friend | In a bag | In one go | Wheelbarrow |\n| Rests | You | At noon | — | |\n\n- **A — Few:** cheap\n- **B — More:** faster\n\n**Recommendation: A.** It is enough.`);
+/** What a test sets on the way between the card and the app. */
 export const h = {
   /** Set at the top of a test file: more cards on the page. */
   tail: "",
@@ -141,6 +141,47 @@ export const answerElsewhere = (questionId: string, choice: string | null, body:
   app.request("/api/wiki/answers", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ wiki: WIKI, relPath, questionId, choice, body }) });
 /** The live answers the route stored for a card. */
 export const stored = async (id: string) => (await listWikiAnswerHistory(WIKI)).filter((v) => v.questionId === id).map((v) => [v.choice, v.body]);
+
+/** The card's own refresh, as the five-minute tick ends in: it draws itself again. */
+export const redraw = () => {
+  h.waits = !h.waits;
+  cards.refreshWorkCardFromListing();
+};
+export const heading = () => card().querySelector<HTMLElement>(".wiki-wn-title")!;
+const lane = () => card().querySelector<HTMLDetailsElement>('[data-wi-lane="close"]');
+/** A press on the «close?» lane's heading: the click, then the browser's own toggle. happy-dom's `click()` does them the other way round. */
+export const fold = () => {
+  const d = lane()!;
+  d.querySelector("summary")!.dispatchEvent(new Event("click", { bubbles: true }));
+  d.open = !d.open;
+};
+let realVisibility: typeof HTMLElement.prototype.checkVisibility | null = null;
+/** O1 is answered and moves to the «close?» lane, which the reader has shut: its row cannot take focus, and the heading has it. {@link unpark} after it. */
+export async function park(): Promise<void> {
+  // happy-dom calls an element in a shut fold visible; a browser does not.
+  realVisibility = HTMLElement.prototype.checkVisibility;
+  HTMLElement.prototype.checkVisibility = function (this: HTMLElement) {
+    const fold = this.closest("details:not([open])");
+    return !fold || this === fold.querySelector(":scope > summary");
+  };
+  // Another answered card, so the lane is there to shut.
+  await answerElsewhere("O3", "A", "");
+  inbox.reloadInbox();
+  await until("the lane is there", () => !!lane());
+  if (lane()!.open) fold();
+  await open("O1");
+  act("O1", "take").click();
+  await until("O1 has moved", () => row("O1")?.closest("[data-wi-lane]")?.getAttribute("data-wi-lane") === "close");
+  await settle();
+  expect(document.activeElement === heading()).toBe(true);
+}
+export function unpark(): void {
+  if (!realVisibility) return;
+  HTMLElement.prototype.checkVisibility = realVisibility;
+  realVisibility = null;
+  // The lane's state outlives a test, by design.
+  if (lane()?.open === false) fold();
+}
 
 beforeAll(async () => {
   root = path.resolve(await testTempDir(path.join(tmpdir(), "muninn-inbox-note-")));

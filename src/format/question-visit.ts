@@ -119,9 +119,9 @@ function exactly(ways: ReadonlyMap<number, Run[]>, from: number, end: number): R
 /**
  * Reads the cells that name rows of `names` with commas between them: by a whole
  * name, or by a row's number. A name may hold commas itself, so a cell can often be
- * read in several ways. Each stretch that no way divides is read on its own: as names
- * written exactly so when all of it can be, the longest first, else in the only way
- * there is. With two ways or more it names no row, and the fault shows two of them.
+ * read in several ways. Each stretch that not every way divides is read on its own:
+ * as names written exactly so when all of it can be, the longest first, else in the
+ * only way there is. With two ways or more it names no row, and the fault shows two of them.
  * Names and cells are as {@link plain} gives them.
  */
 export function rowReader(names: readonly string[]): (cell: string) => RowsNamed {
@@ -357,7 +357,7 @@ function visitOf(table: TableBlock, columns: Record<keyof typeof HEADS, number>,
       rows: named.rows,
     });
   });
-  // With an unknown row, or a step that contradicts itself, the counts are wrong for that reason alone.
+  // With an unknown row, or a step that contradicts itself, a count can be wrong for that reason alone, so none is told until it is mended.
   if (!rowsInDoubt) faults.push(...countFaults(read, names, visit, text));
   return { visit, faults };
 }

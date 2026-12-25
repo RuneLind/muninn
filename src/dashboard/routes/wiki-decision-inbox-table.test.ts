@@ -52,10 +52,11 @@ const fold = (...parts: string[]) => `<Fold title="More">\n\n${parts.join("\n\n"
 const PROSE = "One sentence between the answers and the recommendation.";
 
 /** The cards of one page as the route serves them, by id. */
-async function serve(bodies: Record<string, string[]>, choices: Record<string, string> = {}, question = "Paint the shed?"): Promise<Record<string, InboxCard>> {
+async function serve(bodies: Record<string, string[]>, choices: Record<string, string> = {}, question = "Paint the shed?", language?: "no"): Promise<Record<string, InboxCard>> {
   const root = await testTempDir(path.join(tmpdir(), "muninn-inbox-table-"));
   const page = Object.entries(bodies).map(([id, parts]) => `<Question id="${id}" choices="${choices[id] ?? "A|B"}">\n\n**${question}**\n\n${parts.join("\n\n")}\n\n</Question>\n`);
   await Bun.write(path.join(root, "plans/shed.mdx"), `---\ntitle: Shed\n---\n\n${page.join("\n")}`);
+  if (language) await Bun.write(path.join(root, ".wiki-reader.json"), JSON.stringify({ language }));
   __resetWikiCacheForTest();
   const body = await readDecisionInbox({ name: "shed", root, source: "extra" }, {
     registry: () => [],
@@ -120,11 +121,13 @@ describe("a package's picture on the board", () => {
   test("no blank lines around the picture or the lists: the board shows every line end; code keeps its own", async () => {
     const code = "```\nfirst\n\n\nlast\n```";
     const parts = ["Before it.", pkg(["", "1"]), "Between.", visit(), "- one\n- two", "After it.", code];
-    const c = await serve({ rows: [...parts, LIST, REC], prose: [...parts, LIST, PROSE, REC] });
+    // An empty quote is no box either.
+    const c = await serve({ rows: [...parts, LIST, REC], prose: [...parts, LIST, PROSE, REC], quote: [">", ...parts, ">", LIST, REC] });
     for (const [id, card] of Object.entries(c)) {
       const html = shown(card);
       expect([id, count(html, /<section /g), html.includes("first\n\n\nlast")]).toEqual([id, 1, true]);
       expect([id, html.replace(/<pre[^]*?<\/pre>/g, "code").match(/^\n|\n\n|\n<section |<\/section>\n|\n$/g) ?? []]).toEqual([id, []]);
+      expect([id, count(html, /<blockquote/g)]).toEqual([id, 0]);
     }
   });
 
@@ -141,6 +144,14 @@ describe("a package's picture on the board", () => {
       ["second", second, 1, 1, "en"],
       ["wrongNeed", "The row «2 Barrow» needs «9», which is no row of the package.", 1, 0, "en"],
     ]);
+  });
+
+  test("on a Norwegian wiki the picture and the reason are in Norwegian, and the card says so", async () => {
+    const c = await serve({ drawn: [pkg(), visit(), LIST, REC], fault: [pkg(), visit("9"), LIST, REC], need: [pkg(["", "1, 9"]), LIST, REC] }, {}, undefined, "no");
+    expect(Object.values(c).map((card) => card.pictureLanguage)).toEqual(["no", "no", "no"]);
+    expect([shown(c.drawn!).includes("Ett besøk, steg for steg"), shown(c.drawn!).includes("One visit")]).toEqual([true, false]);
+    expect(why(shown(c.fault!))).toBe("Vist som tabell og ikke som tegning: steget «Carries» viser til «9», som ikke er en rad i pakken.");
+    expect(why(shown(c.need!))).toBe("Raden «2 Barrow» trenger «9», som ikke er en rad i pakken.");
   });
 
   describe("the board draws the page's package and visit, whatever other tables the card or its folds hold", () => {
@@ -305,6 +316,20 @@ describe("a package's picture on the board", () => {
       expect([...shown(c.a!).matchAll(/data-qt-choice="([^"]*)"/g)].map((m) => m[1]!)).toEqual(c.a!.choices);
     });
 
+    test("a link before the picture is its text, and markup in that text is no markup", async () => {
+      const link = "[[x|<b onclick=1>Bold</b> & co]]";
+      const { a } = await serve({ a: [`See ${link}.`, pkg(["", "1"]).replace("1 Spade", `1 ${link}`), LIST, REC] });
+      const html = shown(a!);
+      expect([count(html, /<section /g), count(html, /<b\b/g), html.includes("See &lt;b onclick=1&gt;Bold&lt;/b&gt; &amp; co.")]).toEqual([1, 0, true]);
+    });
+
+    test("what stands under a point before the answers stays there, on a card with no rows for them", async () => {
+      const { a } = await serve({ a: [pkg(["", "1"]), `- Note first.\n  - Under it.\n${LIST}`, PROSE, REC] });
+      expect([count(shown(a!), /<section /g), a!.structured]).toEqual([1, null]);
+      expect(words(shown(a!).split("</section>")[1]!)).toStartWith("Note first. Under it. A — Keep it: why B — Change it: why");
+      expect(count(shown(a!), /Under it\./g)).toBe(1);
+    });
+
     test("a list in front of the answers' own rows stays on the board", async () => {
       const { c } = await same({
         oneList: [pkg(), visit(), `- Note first.\n${LIST}`, REC],
@@ -315,7 +340,7 @@ describe("a package's picture on the board", () => {
     });
 
     test("what stands before the picture reads as on a card without one: no line end inside a paragraph, a point or a quote", async () => {
-      const text = ["One line\nand its rest.\n\nNext one.", "## A heading", "- a point\n  goes on\n  - and under\n    it too\n- last", "> said\n> so"];
+      const text = ["One line\nand its rest.\n\nNext one.", "## A  heading", "- a point\n  goes on\n  - and under\n    it too\n- last", "> said\n> so"];
       const c = await serve({ with: [...text, pkg(["", "1"]), LIST, REC], without: [...text, pkg(), LIST, REC] });
       const lead = (id: string) => shown(c[id]!).split(id === "with" ? "<section " : "<table>")[0]!.trim();
       expect(lead("with")).toBe(lead("without").replace(/<div[^>]*>$/, "").trim());
@@ -325,11 +350,12 @@ describe("a package's picture on the board", () => {
     });
 
     test("a package or a visit after the answers' rows, or answers under a point in a list: plain tables", async () => {
-      const cards = { after: [LIST, REC, pkg(["", "1"])], visitFirst: [visit(), LIST, REC, pkg()], visitAfterFold: [pkg(), fold(LIST), REC, visit()], nested: [pkg(), visit(), `- Pick:\n${LIST.replace(/^/gm, "  ")}`, REC], halfNested: [pkg(), visit(), "- Pick:\n  - **A — Keep it:** why\n- **B — Change it:** why", REC] };
+      const cards = { after: [LIST, REC, pkg(["", "1"])], visitFirst: [visit(), LIST, REC, pkg()], visitAfterFold: [pkg(), fold(LIST), REC, visit()], nested: [pkg(), visit(), `- Pick:\n${LIST.replace(/^/gm, "  ")}`, REC], halfNested: [pkg(), visit(), "- Pick:\n  - **A — Keep it:** why\n- **B — Change it:** why", REC], numbered: [pkg(), visit(), `1. **A — Any day:** so\n${LIST.replace(/^/gm, "   ")}`, REC] };
       const c = await serve(cards);
       for (const [id, parts] of Object.entries(cards)) {
         expect([id, count(all(c[id]!), /<section|qv-why/g), c[id]!.pictureLanguage]).toEqual([id, 0, undefined]);
         expect([id, tableTexts(all(c[id]!))]).toEqual([id, tableTexts(page(parts))]);
+        if (id === "numbered") expect(words(all(c[id]!))).toContain("A — Any day: so");
       }
     });
   });

@@ -171,7 +171,7 @@ async function openBoard(page: Page, wiki = WIKI, id = "O1", ready = ".qv"): Pro
 /** The steps that are filled, by number, after checking that both lists and both counts say the same. */
 async function changed(c: Locator): Promise<string> {
   const seen = await c.evaluate((el) => {
-    const shown = (l: string) => [...el.querySelectorAll<HTMLElement>(`[data-qv-list="${l}"]`)].filter((e) => !e.hidden).map((e) => Number(e.getAttribute("data-qv-item")));
+    const shown = (l: string) => [...el.querySelectorAll<HTMLElement>(`[data-qv-list="${l}"]`)].filter((e) => e.checkVisibility()).map((e) => Number(e.getAttribute("data-qv-item")));
     const count = (l: string) => el.querySelector(`[data-qv-count="${l}"]`)!.textContent;
     const strip = [...el.querySelectorAll("[data-qv-step].qv-on")].map((e) => Number(e.getAttribute("data-qv-step"))).sort((a, b) => a - b);
     return { strip, on: shown("on"), off: shown("off"), counts: [count("on"), count("off")] };
@@ -190,6 +190,8 @@ test("the ticks fill the steps, the button ticks what a row needs, and the answe
   const c = await open(page);
   await shows(c, "1 2 3 7");
   await expect(c.locator(".qv-lane")).toHaveCount(3);
+  // The word stands on the steps that change, and is seen on no other.
+  for (const i of STEPS.keys()) await (i === 0 || (i > 3 && i !== 7) ? expect(step(c, i).locator(".qv-changed")).toBeHidden() : expect(step(c, i).locator(".qv-changed")).toBeVisible());
   await expect(c.locator('[data-qv-list="on"]:visible .qv-cause')).toHaveText(Array(4).fill("(changed by 1 Order form)"));
   await tick(c, 4).click();
   await shows(c, "1 2 3 6 7");
@@ -216,8 +218,16 @@ test("the ticks fill the steps, the button ticks what a row needs, and the answe
 test("a step lights its rows and a row its steps, by mouse and by keyboard, with focus seen", async ({ page }) => {
   const c = await open(page);
   const lit = () => c.evaluate((el) => [[...el.querySelectorAll(".qp-row.qv-lit")].map((e) => Number(e.getAttribute("data-qp-row"))), [...el.querySelectorAll("[data-qv-step].qv-lit")].map((e) => Number(e.getAttribute("data-qv-step"))).sort((a, b) => a - b)]);
+  /** Its look, and the two colours as this theme has them. */
+  const look = (el: Locator) => el.evaluate((e) => { const s = getComputedStyle(e); return { outline: `${s.outlineStyle} ${s.outlineWidth} ${s.outlineColor}`, shadow: s.boxShadow }; });
+  const accent = await page.evaluate(() => { const p = document.body.appendChild(document.createElement("i")); p.style.color = "var(--accent-light)"; const v = getComputedStyle(p).color; p.remove(); return v; });
+  await page.mouse.move(0, 0);
+  const [plainStep, plainRow] = [await look(step(c, 3)), await look(c.locator('[data-qp-row="3"]'))];
+  expect([plainStep.shadow, plainRow.shadow]).toEqual(["none", "none"]);
   await step(c, 3).hover();
   expect(await lit()).toEqual([[0, 3], [3]]);
+  expect((await look(step(c, 3))).shadow).toContain(accent);
+  expect((await look(c.locator('[data-qp-row="3"]'))).shadow).not.toBe("none");
   await c.locator('[data-qp-row="0"] .qp-name').hover();
   expect(await lit()).toEqual([[0], [1, 2, 3, 7]]);
   await page.mouse.move(0, 0);
@@ -226,7 +236,7 @@ test("a step lights its rows and a row its steps, by mouse and by keyboard, with
   expect(await lit()).toEqual([[4], [6]]);
   await page.keyboard.press("Tab");
   await expect(step(c, 0)).toBeFocused();
-  await expect(step(c, 0)).not.toHaveCSS("outline-style", "none");
+  expect((await look(step(c, 0))).outline).toBe(`solid 2px ${accent}`);
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("ArrowRight");
@@ -285,6 +295,11 @@ test("Norwegian", async ({ page }) => {
   await tick(c, 4).click();
   await expect(c.locator(".qp-needs p").first()).toHaveText("«5 Van» trenger «4 Bigger oven», som ikke er krysset av. Kryss av den også");
   await expect(c.locator(".qv")).toContainText("Blir som i dag");
+  const b = await openBoard(page, WIKI_NO);
+  await expect(b.locator(".qv-title")).toHaveText("Ett besøk, steg for steg");
+  await expect(b.locator(".qt-hint")).toHaveText("Klikk i ruten foran en rad for å ta den med eller la den være, eller klikk på navnet på et svar. Det teller når du trykker «Answer» lenger ned.");
+  await tick(b, 4).click();
+  await expect(b.locator(".qp-needs p").first()).toHaveText("«5 Van» trenger «4 Bigger oven», som ikke er krysset av. Kryss av den også");
 });
 
 test("on the Your work board: the same picture, a tick fills the form, and the strip stays where it is", async ({ page }) => {
@@ -328,6 +343,12 @@ test("on the board the strip stands where it was after every redraw of its card"
   };
   const pick = (l: string) => c.locator(`[data-wi-act="pick"][data-wi-choice="${l}"]`);
   await redraws("a letter", () => pick("B").click());
+  // Scrolled and pressed before the browser has said that it scrolled.
+  left = 75;
+  await redraws("a letter right after a scroll", () => c.evaluate((el) => {
+    el.querySelector(".qv-strip")!.scrollLeft = 75;
+    el.querySelector<HTMLElement>('[data-wi-act="pick"][data-wi-choice="A"]')!.click();
+  }));
   await redraws("another tab and back", async () => {
     await page.locator("#wikiWorkTab-status").click();
     await page.locator("#wikiWorkTab-overview").click();
@@ -494,11 +515,19 @@ test("a step that the keyboard moves to is seen whole, and only the strip moves,
   }
 });
 
-/** On each side of the steps, if the strip's edge is shaded: its colour in the lanes' padding, where no step stands, against the plain strip's. */
-async function shaded(c: Locator): Promise<boolean[]> {
-  const strip = c.locator(".qv-strip");
+test("a step the browser itself scrolls to does not stop under its lane's name", async ({ page }) => {
+  const c = await open(page);
+  await c.locator(".qv-strip").evaluate((s) => { s.scrollLeft = 9999; });
+  // As a search in the page does.
+  await step(c, 1).evaluate((e) => e.scrollIntoView({ block: "nearest", inline: "nearest" }));
+  expect(await cutOf(c, 1)).toEqual([0, 0]);
+});
+
+type Point = [x: number, y: number];
+/** The strip's colours at points of the window, as painted. */
+async function painted(strip: Locator, points: Point[]): Promise<number[][]> {
   const png = `data:image/png;base64,${(await strip.screenshot()).toString("base64")}`;
-  return strip.evaluate(async (s, png) => {
+  return strip.evaluate(async (s, { png, points }) => {
     const img = new Image();
     img.src = png;
     await img.decode();
@@ -509,16 +538,42 @@ async function shaded(c: Locator): Promise<boolean[]> {
     const box = s.getBoundingClientRect();
     // The picture begins on a whole pixel, left of and above a strip that stands between two.
     const [left, top] = [box.left, box.top].map((v) => Math.floor(v + 1e-3));
-    const rgb = (x: number, y: number) => [...g.getImageData(Math.floor((x - left!) * devicePixelRatio), Math.floor((y - top!) * devicePixelRatio), 1, 1).data].slice(0, 3);
-    return [0, 1].map((side) =>
-      [...s.querySelectorAll(".qv-lane")].every((lane) => {
-        const [l, who] = [lane.getBoundingClientRect(), lane.querySelector(".qv-who")!.getBoundingClientRect()];
-        const y = l.bottom - 1.5;
-        const [plain, edge] = [rgb(who.left + 3, y), rgb(side === 0 ? who.right + 1.5 : box.right - 3, y)];
-        return Math.max(...plain.map((v, i) => Math.abs(v - edge[i]!))) >= 12;
-      }),
-    );
-  }, png);
+    return points.map(([x, y]) => [...g.getImageData(Math.floor((x - left!) * devicePixelRatio), Math.floor((y - top!) * devicePixelRatio), 1, 1).data].slice(0, 3));
+  }, { png, points });
+}
+const apart = (a: number[], b: number[]) => Math.max(...a.map((v, i) => Math.abs(v - b[i]!)));
+
+/** On each side of the steps, if the strip's edge is shaded: any of its colours across the shadow's 12 px, in the lanes' padding where no step stands, against the plain strip's. */
+async function shaded(c: Locator): Promise<boolean[]> {
+  const strip = c.locator(".qv-strip");
+  const lanes = await strip.evaluate((s) => {
+    const right = s.getBoundingClientRect().left + s.clientLeft + s.clientWidth;
+    return [...s.querySelectorAll(".qv-lane")].map((lane) => ({ y: lane.getBoundingClientRect().bottom - 1.5, who: lane.querySelector(".qv-who")!.getBoundingClientRect().toJSON() as DOMRect, right }));
+  });
+  const across = [1.5, 3.5, 5.5, 7.5, 9.5];
+  const points = lanes.flatMap(({ y, who, right }) => [[who.left + 3, y], ...across.map((x) => [who.right + x, y]), ...across.map((x) => [right - x, y])] as Point[]);
+  const at = await painted(strip, points);
+  const each = 1 + 2 * across.length;
+  return [0, 1].map((side) => lanes.every((_, l) => across.some((_, k) => apart(at[l * each]!, at[l * each + 1 + side * across.length + k]!) >= 12)));
+}
+
+/** With a step under the shadow at one edge: how much darker or lighter the step is there than beside it, and which step a press there reaches. */
+async function underShadow(c: Locator, i: number, side: "left" | "right"): Promise<{ apart: number; hit: string | null }> {
+  const strip = c.locator(".qv-strip");
+  const { x, beside, y } = await strip.evaluate((s, { i, side }) => {
+    const step = s.querySelector(`[data-qv-step="${i}"]`)!;
+    const who = step.parentElement!.querySelector(".qv-who")!;
+    const right = () => s.getBoundingClientRect().left + s.clientLeft + s.clientWidth;
+    // Half of the step stands inside the edge.
+    const [b, edge] = [step.getBoundingClientRect(), side === "left" ? who.getBoundingClientRect().right : right()];
+    s.scrollLeft += (b.left + b.right) / 2 - edge;
+    // Between the step's border and its text.
+    const [now, inward] = [step.getBoundingClientRect(), side === "left" ? 1 : -1];
+    return { x: edge + 3 * inward, beside: edge + 22 * inward, y: now.top + 4 };
+  }, { i, side });
+  const [under, plain] = await painted(strip, [[x, y], [beside, y]]);
+  const hit = await c.page().evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.closest("[data-qv-step]")?.getAttribute("data-qv-step") ?? null, [x, y]);
+  return { apart: apart(under!, plain!), hit };
 }
 
 for (const scheme of ["light", "dark"] as const) {
@@ -532,6 +587,13 @@ for (const scheme of ["light", "dark"] as const) {
       await expect.poll(() => shaded(c), `${where}, at the start`).toEqual([false, true]);
       await scrollTo(150);
       await expect.poll(() => shaded(c), `${where}, between`).toEqual([true, true]);
+      // It lies over the steps, and a press goes through it.
+      for (const [i, side] of [[6, "right"], [2, "left"]] as const) {
+        const under = await underShadow(c, i, side);
+        expect(under.apart, `${where}, over step ${i}`).toBeGreaterThanOrEqual(12);
+        expect(under.hit, `${where}, a press at the ${side} edge`).toBe(String(i));
+      }
+      await scrollTo(150);
       await page.emulateMedia({ colorScheme: scheme, forcedColors: "active" });
       await expect.poll(() => shaded(c), `${where}, with forced colours`).toEqual([false, false]);
       await page.emulateMedia({ colorScheme: scheme, forcedColors: "none" });

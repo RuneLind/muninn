@@ -49,9 +49,16 @@ describe("lint check 35 (question-visit)", () => {
     ]);
     expect(lint(PAGE.filter((_, i) => i !== 15))).toEqual([[13, `${LEAD}it has fewer than two steps`]]);
   });
+  test("cells are compared as they are printed: a name in markup is the row, and a bold dash is nothing", () => {
+    expect(lint(change(15, "1 Button", "**1  Button**"))).toEqual([]);
+    expect(lint(change(10, "| 1 | 1 |", "| 1 | *1* |"))).toEqual([]);
+    expect(lint(change(16, "| 2 |", "| **—** |"))).toEqual([[16, `${LEAD}the step «Hears» has new text under «With it», and no row under «Row» that changes it`]]);
+  });
   test("a step that contradicts itself: that one reason, and not the count that follows from it", () => {
     expect(lint(change(16, "Reads", "—"))).toEqual([[16, `${LEAD}the step «Hears» has a row under «Row», and no new text under «With it»`]]);
     expect(lint(change(16, "Reads", "**Nothing**"))).toEqual([[16, `${LEAD}the step «Hears» has a row under «Row», and the same text under «Today» and «With it»`]]);
+    // Of an unknown row with no new text, only that it is unknown.
+    expect(lint(change(16, "Reads | 2", "— | 9"))).toEqual([[16, `${LEAD}the step «Hears» names «9», which is no row of the package`]]);
     expect(lint(change(16, "| 2 |", "| |"))).toEqual([[16, `${LEAD}the step «Hears» has new text under «With it», and no row under «Row» that changes it`]]);
   });
   test("a cell too many, on the line of each step that has one", () => {
