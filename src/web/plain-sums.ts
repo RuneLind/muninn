@@ -22,6 +22,15 @@ const BEFORE_FRACTION_RE = /(?:^|[([=<>*×·≈≤≥≠→]|(?:^|[^\^_])[-−+�
 /** What can stand right after one. */
 const AFTER_FRACTION_RE = /[-−+±*×·/÷:=<>≈≤≥≠→)\].,;]/;
 
+/** What needs no parentheses under a fraction's line: one number or one word, bold or not. */
+const ONE_PART_RE = /^(\*\*)?(?:\d+(?:[.,]\d+|\u202f\d{3})*\s?%?|\p{L}+)\1$/u;
+
+/** What can stand right outside a formula, past bold and italic signs. */
+const LEFT_RE = /[\s([{"'“”„‘’«»]/;
+const RIGHT_RE = /[*_]*(?:$|[\s)\]}"'“”„‘’«»]|[.,;!?]+[*_)\]}"'“”„‘’«»]*(?:\s|$))/y;
+/** Signs that would take only the nearest part of a formula beside them. */
+const BINDS_RE = /[/÷×·^]/;
+
 /** Text that at the start of a line is a quote, a list or a heading. */
 const BLOCK_RE = /^(?:>|(?:[*+]|\d{1,9}[.)]|#{1,6})\s)/;
 /** The part of a line before its own text: quote and list markers. */
@@ -29,11 +38,14 @@ const LINE_START_RE = /(?:[^\S\n]|>|(?:[-*+]|\d{1,9}[.)])[^\S\n])*/y;
 
 /** A fence's first line, as the reader reads one. */
 const FENCE_RE = /^ {0,3}`{3,}[^`]*$/;
-/** A line that starts a new paragraph: an empty one, a list item, a heading, a table row. */
-const NEW_PARAGRAPH_RE = /^[\s>]*(?:$|(?:[-*+]|\d{1,9}[.)]|#{1,6})\s|\|)/;
+/** A line that starts a new paragraph: an empty one, a list item, a heading, a table row, a line across. */
+const NEW_PARAGRAPH_RE = /^[\s>]*(?:$|-{3,}\s*$|(?:[-*+]|\d{1,9}[.)]|#{1,6})\s|\|)/;
+
+/** A formula as markdown, and whether a fraction is the first and the last thing in it. */
+type Plain = { text: string; begins: boolean; ends: boolean };
 
 /** One formula as markdown, or null when it holds a sign not known here. */
-function readFormula(source: string, bold: string): string | null {
+function readFormula(source: string, bold: string): Plain | null {
   // Whole runs: `\s*\n` would start again at each space of a long one.
   const s = source.replace(/\s+/g, (run) => (run.includes("\n") ? " " : run));
   let pos = 0;
@@ -42,13 +54,20 @@ function readFormula(source: string, bold: string): string | null {
   let before = "";
   let gap = false;
   let afterFraction = false;
+  let afterText = false;
+  let empty = true;
+  let begins = false;
 
   /** Notes that `c` is written next. False when it cannot stand after a fraction. */
-  const follows = (c: string): boolean => {
+  const follows = (c: string, inText = false): boolean => {
     if (afterFraction) {
       const decimal = (c === "." || c === ",") && /\d/.test(s[pos] ?? "");
-      if (decimal || !(AFTER_FRACTION_RE.test(c) || (gap && /[\p{L}%€£]/u.test(c)))) return false;
+      // Any other letter is a factor, which would seem to stand under the line.
+      const unit = /[%€£]/.test(c) || (inText ? /\p{L}/u.test(c) : c === "k" && /^r(?!\p{L})/u.test(s.slice(pos, pos + 2)));
+      if (decimal || !(AFTER_FRACTION_RE.test(c) || (gap && unit))) return false;
     }
+    afterText = inText;
+    empty = false;
     before = (before + c).slice(-2);
     gap = afterFraction = false;
     return true;
@@ -78,7 +97,7 @@ function readFormula(source: string, bold: string): string | null {
         const c = s[pos++]!;
         // Outside \text a space in the source is not shown.
         if (/\s/.test(c)) gap ||= inText;
-        else if (!follows(c)) return null;
+        else if (!follows(c, inText)) return null;
         out += c;
         continue;
       }
@@ -99,8 +118,10 @@ function readFormula(source: string, bold: string): string | null {
         out += inner.trim() ? mark + inner + mark : inner;
       } else if (name === "frac") {
         const divides = DIVIDES_RE.test(before);
-        const fits = divides || BEFORE_FRACTION_RE.test(before) || (gap && /\p{L}$/u.test(before));
+        const fits = divides || BEFORE_FRACTION_RE.test(before) || (gap && afterText && /\p{L}$/u.test(before));
         if (afterFraction || !fits) return null;
+        begins ||= empty;
+        empty = false;
         before = "";
         const top = group(depth + 1, mark, false);
         before = "";
@@ -110,8 +131,8 @@ function readFormula(source: string, bold: string): string | null {
         gap = false;
         afterFraction = true;
         // Without its line a fraction of sums needs parentheses to mean the same.
-        const part = (p: string, operators: RegExp) => (operators.test(p.trim()) ? `(${p.trim()})` : p.trim());
-        const fraction = `${part(top, /.[-−+±]/)} / ${part(under, /.[-−+±*×·/÷:]/)}`;
+        const part = (p: string, bare: boolean) => (bare ? p : `(${p})`);
+        const fraction = `${part(top.trim(), !/.[-−+±]/.test(top.trim()))} / ${part(under.trim(), ONE_PART_RE.test(under.trim()))}`;
         out += divides ? `(${fraction})` : fraction;
       } else return null;
     }
@@ -119,7 +140,28 @@ function readFormula(source: string, bold: string): string | null {
   };
 
   const out = sequence(0, bold, false);
-  return out === null || pos < s.length ? null : out.replace(/(^|\s)-(?=\s)/g, "$1−").trim();
+  if (out === null || pos < s.length) return null;
+  return { text: out.replace(/(^|\s)-(?=\s)/g, "$1−").trim(), begins, ends: afterFraction };
+}
+
+/** The first place from `at`, going `step` at a time, with a character that is not in `skip`. */
+function past(prose: string, at: number, step: 1 | -1, skip: RegExp): number {
+  while (at >= 0 && at < prose.length && skip.test(prose[at]!)) at += step;
+  return at;
+}
+
+/** Whether the formula from `start` to `end` means the same without its dollar signs, beside what stands around it. */
+function standsAlone(prose: string, start: number, end: number, plain: Plain): boolean {
+  RIGHT_RE.lastIndex = end;
+  if (!LEFT_RE.test(prose[past(prose, start - 1, -1, /[*_]/)] ?? "\n") || !RIGHT_RE.test(prose)) return false;
+  const left = past(prose, start - 1, -1, /[\s*]/);
+  const right = past(prose, end, 1, /[\s*]/);
+  // A digit or a colon on another line is not beside the fraction.
+  const touches = (at: number, between: string) => /[\d:_$]/.test(prose[at] ?? "") && !between.includes("\n");
+  if (plain.begins && touches(left, prose.slice(left + 1, start))) return false;
+  if (plain.ends && touches(right, prose.slice(end, right))) return false;
+  const signed = /[-−+±]/.test(prose[left] ?? "") ? past(prose, left - 1, -1, /[\s*]/) : left;
+  return !BINDS_RE.test(prose[signed] ?? "") && !BINDS_RE.test(prose[right] ?? "");
 }
 
 /** `text` with its code blanked at the same length: a fence as empty lines, which end a paragraph.
@@ -155,17 +197,23 @@ function withoutCode(text: string): string {
     .join("\n");
 }
 
-/** Whether the text from `start` to `close` goes on into another paragraph, quote or table row. */
+/** Whether the text from `start` to `close` goes on into another paragraph, list item, heading, quote or table row. */
 function leavesBlock(prose: string, start: number, close: number): boolean {
-  const inner = prose.slice(start, close);
-  if (!inner.includes("\n")) return false;
-  if (/\n\s*(?:\n|>)/.test(inner)) return true;
+  if (!prose.slice(start, close).includes("\n")) return false;
   const end = prose.indexOf("\n", close);
-  return prose.slice(prose.lastIndexOf("\n", start) + 1, end < 0 ? prose.length : end).includes("|");
+  const lines = prose.slice(prose.lastIndexOf("\n", start) + 1, end < 0 ? prose.length : end).split("\n");
+  // Between dollar signs on lines of their own, a line starts with a minus and not with a bullet.
+  const ownLines = lines[0]!.trim() === "$$" && lines.at(-1)!.trim() === "$$";
+  return lines.some((line, i) => {
+    if (line.includes("|")) return true;
+    const rest = ownLines ? line.replace(/^\s*[-+]\s/, "") : line;
+    return i > 0 && (/^\s*>/.test(rest) || NEW_PARAGRAPH_RE.test(rest));
+  });
 }
 
 /** `text` with each formula as plain text. A formula with a sign not known
- *  here, a price and anything in code stay as they are written. */
+ *  here or with a sum going on outside it, a price and anything in code stay as
+ *  they are written. */
 export function plainSums(text: string): string {
   if (!text.includes("$") || !SIGN_RE.test(text)) return text;
   const prose = withoutCode(text);
@@ -197,8 +245,8 @@ export function plainSums(text: string): string {
     }
     boldFrom = start;
     const plain = readFormula(inner, inBold ? "" : "**");
-    if (plain === null) continue;
-    if (BLOCK_RE.test(plain)) {
+    if (plain === null || !standsAlone(prose, start, close + size, plain)) continue;
+    if (BLOCK_RE.test(plain.text)) {
       if (markersOf !== lineStart) {
         LINE_START_RE.lastIndex = markersOf = lineStart;
         LINE_START_RE.test(prose);
@@ -206,7 +254,7 @@ export function plainSums(text: string): string {
       }
       if (markersEnd === start) continue;
     }
-    out += text.slice(from, start) + plain;
+    out += text.slice(from, start) + plain.text;
     from = close + size;
   }
   return out + text.slice(from);
