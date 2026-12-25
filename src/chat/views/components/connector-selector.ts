@@ -2,7 +2,8 @@
 // via connectorSelectorScript(). Injected INSIDE the CHAT_SCRIPT IIFE so it has
 // access to IIFE-scoped variables (selectedBot, bots, threads, connectors,
 // selectedUserId, activeThreadId, renderThreadList, updateInspector, escapeHtml,
-// getBotInfo, isWikiThread from thread-manager.ts, etc.).
+// getBotInfo, keepPlace, findThread, isWikiThread and readOneThread from
+// thread-manager.ts, etc.).
 
 /** Returns all connector selector functions as a browser-compatible JS string. */
 export function connectorSelectorScript(): string {
@@ -13,18 +14,75 @@ export function connectorSelectorScript(): string {
   var connectorSelector = document.getElementById('connectorSelector');
   var selectedConnectorId = '';  // '' = bot default
 
-  // Sync preferred connector to DB so extensions (Jira plugin) and page reloads get the same selection
-  function syncPreferredConnector(userId, botName, connectorId) {
-    if (!userId || !botName) return;
-    authedFetch('/chat/preferences/' + encodeURIComponent(userId) + '/' + encodeURIComponent(botName) + '/connector', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ connectorId: connectorId || null }),
-    }).catch(function() {});
+  var PICK_REFUSED = 'The model was not changed: the server did not accept the choice.';
+  var PICK_UNKNOWN = 'The model may not have been changed: the server gave no clear answer.';
+  var STAMP_REFUSED = 'The server did not accept the remembered model, so this thread answers with the bot\u2019s default.';
+  var modelNotice = null;             // { threadId, text }, null for no thread open: one at a time
+  var NO_PICK = { threadId: null };
+  var lastPick = NO_PICK;             // the newest pick, until it fails: it answers for an earlier one in its thread
+
+  function setModelNotice(threadId, text) {
+    if (text) modelNotice = { threadId: threadId || null, text: text };
+    else if (modelNotice && modelNotice.threadId === (threadId || null)) modelNotice = null;
+    showModelNotice();
   }
 
-  function connectorStorageKey() {
-    return 'muninn-connector-' + (selectedBot || 'default');
+  function showModelNotice() {
+    var el = document.getElementById('chatModelNotice');
+    var text = modelNotice && modelNotice.threadId === (activeThreadId || null) ? modelNotice.text : '';
+    if (el.textContent !== text) keepPlace(function() {
+      el.textContent = text;
+      el.hidden = !text;
+    });
+  }
+
+  /** The route's own answer: 200, or 400, 403, 404 or 409 for a refusal. Status
+   *  0 for anything else: the server may have done it all the same. */
+  async function writeModel(method, url, body) {
+    try {
+      var res = await authedFetch(url, {
+        method: method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      var answer = await res.json();
+      if (res.ok ? answer.ok === true : [400, 403, 404, 409].includes(res.status) && !!answer.error) return { status: res.status, connectorId: answer.connectorId };
+    } catch {}
+    return { status: 0 };
+  }
+
+  // Sync preferred connector to DB so extensions (Jira plugin) and page reloads get the same selection.
+  // True when the server refused it.
+  async function syncPreferredConnector(userId, botName, connectorId) {
+    if (!userId || !botName) return false;
+    var answer = await writeModel('PUT', '/chat/preferences/' + encodeURIComponent(userId) + '/' + encodeURIComponent(botName) + '/connector', { connectorId: connectorId || null });
+    if (answer.status >= 400) forgetModel(userId, botName, connectorId);
+    return answer.status >= 400;
+  }
+
+  /** The stored preference, '' for none; null when it could not be read. */
+  async function readPreferredConnector(userId, botName) {
+    try {
+      var res = await authedFetch('/chat/preferences/' + encodeURIComponent(userId) + '/' + encodeURIComponent(botName));
+      return res.ok ? (await res.json()).connectorId || '' : null;
+    } catch { return null; }
+  }
+
+  // The server refused this remembered model: the stored one takes its place,
+  // unless another has been picked, before or during the read.
+  async function forgetModel(userId, botName, connectorId) {
+    try { if (localStorage.getItem(connectorStorageKey(botName)) === connectorId) localStorage.removeItem(connectorStorageKey(botName)); } catch {}
+    function remembered() { return selectedUserId === userId && selectedBot === botName && selectedConnectorId === connectorId; }
+    if (!remembered()) return;
+    var stored = await readPreferredConnector(userId, botName);
+    if (!remembered()) return;
+    selectedConnectorId = connectors.some(function(c) { return c.id === stored; }) ? stored : '';
+    syncConnectorDropdown();
+    updateInspector();
+  }
+
+  function connectorStorageKey(botName) {
+    return 'muninn-connector-' + (botName || 'default');
   }
 
   async function populateConnectorDropdown() {
@@ -47,22 +105,14 @@ export function connectorSelectorScript(): string {
 
     // Restore from DB (single source of truth), fall back to localStorage for migration
     selectedConnectorId = '';
-    var preferred = '';
-    if (selectedUserId && selectedBot) {
-      try {
-        var prefRes = await authedFetch('/chat/preferences/' + encodeURIComponent(selectedUserId) + '/' + encodeURIComponent(selectedBot));
-        if (prefRes.ok) {
-          var prefData = await prefRes.json();
-          if (prefData.connectorId) preferred = prefData.connectorId;
-        }
-      } catch {}
-    }
+    var preferred = selectedUserId && selectedBot ? await readPreferredConnector(selectedUserId, selectedBot) : '';
     if (gen !== threadPickGen) return;  // another bot or user by now: its own call fills this in
-    selectedConnectorId = preferred;
+    selectedConnectorId = preferred || '';
     // Fall back to localStorage if DB has no preference yet, and migrate to DB
+    // (not over one that could not be read)
     if (!selectedConnectorId) {
-      try { selectedConnectorId = localStorage.getItem(connectorStorageKey()) || ''; } catch {}
-      if (selectedConnectorId) {
+      try { selectedConnectorId = localStorage.getItem(connectorStorageKey(selectedBot)) || ''; } catch {}
+      if (selectedConnectorId && preferred !== null) {
         syncPreferredConnector(selectedUserId, selectedBot, selectedConnectorId);
       }
     }
@@ -97,8 +147,7 @@ export function connectorSelectorScript(): string {
 
   // A wiki page's Discuss thread (\`kind = 'wiki'\`, Discuss v2; isWikiThread
   // in thread-manager.ts) always runs on the wiki's own bot and connector: the
-  // server ignores a connector on it and refuses a stamp, but
-  // stampConnectorOnThread below updates the thread's label before it knows, so
+  // server ignores a connector on it and refuses a stamp, so
   // the selector is hidden on one and never stamps it.
   function suppressConnectorStamp(threadId) {
     if (threadId) connectorStampSuppressedThreads[threadId] = true;
@@ -126,33 +175,56 @@ export function connectorSelectorScript(): string {
         break;
       }
     }
-    try {
-      await authedFetch('/chat/threads/' + encodeURIComponent(threadId) + '/connector', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ connectorId: effectiveId }),
-      });
-      // Update local thread data
-      for (var j = 0; j < threads.length; j++) {
-        if (threads[j].id === threadId) {
-          threads[j].connectorId = effectiveId;
-          threads[j].connectorName = null;
-          if (effectiveId) {
-            for (var k = 0; k < connectors.length; k++) {
-              if (connectors[k].id === effectiveId) { threads[j].connectorName = connectors[k].name; break; }
-            }
-          }
-          break;
-        }
+    var userId = selectedUserId, botName = selectedBot, pick = lastPick;
+    // A pick made in this thread since then is the one to tell of.
+    function overtaken() { return lastPick !== pick && lastPick.threadId === threadId; }
+    var body = { connectorId: effectiveId };
+    if (onlyIfEmpty) body.onlyIfEmpty = true;  // also one the page does not know of
+    var answer = await writeModel('PATCH', '/chat/threads/' + encodeURIComponent(threadId) + '/connector', body);
+    if (answer.status === 200 && answer.connectorId === undefined) answer.status = 0;
+    if (answer.status === 400) forgetModel(userId, botName, connectorId || '');
+
+    if (answer.status === 200) {
+      labelThread(threadId, answer.connectorId);
+      setModelNotice(threadId, '');
+    } else if (onlyIfEmpty) {
+      if (answer.status === 400 && !overtaken() && !(findThread(threadId) || {}).connectorId) setModelNotice(threadId, STAMP_REFUSED);
+      return;  // not known: the next message tries again
+    } else {
+      var row = answer.status ? null : await readOneThread(threadId);
+      if (overtaken()) return;
+      if (row && row !== 'gone') labelThread(threadId, row.connectorId, row.connectorName);
+      if (!row || (row.connectorId || null) !== effectiveId) {
+        if (lastPick === pick) lastPick = NO_PICK;
+        setModelNotice(threadId, answer.status ? PICK_REFUSED : PICK_UNKNOWN);
       }
-      renderThreadList();
-    } catch {}
+    }
+    if (threadId !== activeThreadId || overtaken()) return;
+    syncConnectorDropdown();
+    updateInspector();
+  }
+
+  /** What the server has said the thread has. */
+  function labelThread(threadId, connectorId, name) {
+    var thread = findThread(threadId);
+    if (!thread) return;
+    var connector = connectors.find(function(c) { return c.id === connectorId; });
+    thread.connectorId = connectorId || null;
+    thread.connectorName = connector ? connector.name : name || null;
+    renderThreadList();
   }
 
   connectorDropdown.addEventListener('change', function() {
+    var userId = selectedUserId, botName = selectedBot;
+    var pick = lastPick = { threadId: activeThreadId };
+    setModelNotice(activeThreadId, '');
     selectedConnectorId = connectorDropdown.value;
-    try { localStorage.setItem(connectorStorageKey(), selectedConnectorId); } catch {}
-    syncPreferredConnector(selectedUserId, selectedBot, selectedConnectorId);
+    try { localStorage.setItem(connectorStorageKey(selectedBot), selectedConnectorId); } catch {}
+    syncPreferredConnector(userId, botName, selectedConnectorId).then(function(refused) {
+      // With no thread to write, only this tells of it.
+      if (!refused || pick.threadId || lastPick !== pick || selectedUserId !== userId || selectedBot !== botName) return;
+      setModelNotice(isWikiThread(activeThreadId) ? null : activeThreadId, PICK_REFUSED);
+    });
     // Stamp the new connector on the active thread (or clear it if "Bot default")
     if (activeThreadId) {
       stampConnectorOnThread(activeThreadId, selectedConnectorId);
@@ -161,6 +233,7 @@ export function connectorSelectorScript(): string {
   });
 
   function syncConnectorDropdown() {
+    showModelNotice();
     var wiki = isWikiThread(activeThreadId);
     connectorSelector.style.display = connectors.length > 0 && !wiki ? '' : 'none';
     if (!connectors.length || wiki) return;

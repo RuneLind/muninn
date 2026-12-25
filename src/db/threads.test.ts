@@ -20,9 +20,11 @@ import {
   listClosedWikiThreads,
   createThread,
   updateThreadConnector,
+  getThreadById,
   WikiThreadRefused,
 } from "./threads.ts";
 import { getDb } from "./client.ts";
+import { createConnector } from "./connectors.ts";
 import { startDiscussTurn } from "./wiki-discuss-turns.ts";
 import { traceThreadName, wikiThreadName } from "../wiki/discuss-agent.ts";
 import { saveMemory, getMemoriesForUser } from "./memories.ts";
@@ -529,6 +531,21 @@ describe("wiki threads (kind 'wiki', migration 094)", () => {
     const again = await getOrCreateWikiTraceThread("u1", "bot1", "kode", "MEL-77", (s) => traceThreadName("MEL-77", s));
     expect(again.id).not.toBe(t.id);
     expect(traceThreadName("K".repeat(80), " #abcd")).toHaveLength(50);
+  });
+
+  test("updateThreadConnector answers what the row holds; with onlyIfEmpty two at once cannot overwrite each other", async () => {
+    const t = await switchThread("u1", "bot1", "models");
+    const made = await Promise.all(["one", "two"].map((name) => createConnector({ name, connectorType: "claude-cli", model: name })));
+    const [one, two] = made.map((c) => c.id) as [string, string];
+    const row = async () => (await getThreadById(t.id))!.connectorId ?? null;
+    const both = await Promise.all([updateThreadConnector(t.id, one, true), updateThreadConnector(t.id, two, true)]);
+    expect(both).toEqual([{ connectorId: await row() }, { connectorId: await row() }]);
+    expect([one, two]).toContain((await row())!);
+    expect(await updateThreadConnector(t.id, two)).toEqual({ connectorId: two });
+    expect(await updateThreadConnector(t.id, null, true)).toEqual({ connectorId: two });
+    expect(await updateThreadConnector(t.id, null)).toEqual({ connectorId: null });
+    expect(await row()).toBeNull();
+    expect(await updateThreadConnector("00000000-0000-4000-8000-000000000000", one)).toBeNull();
   });
 
   test("switchThread, updateThreadConnector and createThread refuse a wiki thread; listThreads returns it with its kind", async () => {

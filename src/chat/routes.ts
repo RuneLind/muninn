@@ -10,7 +10,7 @@ import { refuseTypedText } from "./input-scan.ts";
 import { renderChatPage } from "./views/page.ts";
 import { startThreadName } from "./views/components/start-question.ts";
 import { THREAD_READ_LIMIT } from "./views/components/thread-read-merge.ts";
-import { ensureDefaultThread, listThreads, createThread, deleteThreadById, getThreadById, updateThreadConnector, setThreadAutoRespondPaused } from "../db/threads.ts";
+import { ensureDefaultThread, listThreads, createThread, deleteThreadById, getThreadById, updateThreadConnector, setThreadAutoRespondPaused, WikiThreadRefused } from "../db/threads.ts";
 import { listConnectors, getConnector } from "../db/connectors.ts";
 import { getUsersSummary } from "../db/stats.ts";
 import { getChatPreferences, setPreferredConnector, getBotDefaultUser, setBotDefaultUser } from "../db/chat-preferences.ts";
@@ -49,6 +49,9 @@ import { readonlyCandidateRoot } from "../dashboard/routes/wiki-egress.ts";
 import { quizNavHref } from "../dashboard/routes/wiki-quiz.ts";
 
 const log = getLog("chat");
+
+/** Here: the connector it names has been deleted. */
+const isForeignKeyViolation = (err: unknown) => (err as { code?: unknown } | null)?.code === "23503";
 
 /**
  * Map an analysis-phase research prompt marker to the dev_run `research_stage` it
@@ -206,9 +209,9 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
    * `bot_default_user` working unchanged. `mode: "session"` means the server
    * decides, and the client must then NOT call `loadUsersForBot` at all: that
    * function issues `GET /api/users?bot=` AND
-   * `GET /chat/bot-preferences/:botName/default-user` in one `allSettled` —
-   * both admin-zone under §4 — and it is also what assigns `selectedUserId`
-   * and `selectedUsername`, which every downstream fetch depends on. Skipping
+   * `GET /chat/bot-preferences/:botName/default-user` side by side — both
+   * admin-zone under §4 — and it is also what assigns `selectedUserId` and
+   * `selectedUsername`, which every downstream fetch depends on. Skipping
    * only the first fetch would leave the authenticated client calling an admin
    * route with no id of its own.
    */
@@ -311,7 +314,8 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       return c.json({ connectorId: prefs.preferredConnectorId });
     } catch (err) {
       log.error("Failed to fetch chat preferences: {error}", { error: err instanceof Error ? err.message : String(err) });
-      return c.json({ connectorId: null });
+      // No «none is stored»: the page would write its own copy over the stored one.
+      return c.json({ connectorId: null, error: "Failed to fetch chat preferences" }, 500);
     }
   });
 
@@ -330,6 +334,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       await setPreferredConnector(userId, botName, connectorId);
       return c.json({ ok: true });
     } catch (err) {
+      if (isForeignKeyViolation(err)) return c.json({ error: "No such connector" }, 400);
       log.error("Failed to save chat preferences: {error}", { error: err instanceof Error ? err.message : String(err) });
       return c.json({ error: "Failed to save preferences" }, 500);
     }
@@ -344,7 +349,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       return c.json({ userId });
     } catch (err) {
       log.error("Failed to fetch bot default user: {error}", { error: err instanceof Error ? err.message : String(err) });
-      return c.json({ userId: null });
+      return c.json({ userId: null, error: "Failed to fetch default user" }, 500);
     }
   });
 
@@ -548,22 +553,29 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     return c.json({ thread });
   });
 
-  // Update a thread's connector
+  // Update a thread's connector; with `onlyIfEmpty`, only when it has none. The
+  // answer is what the thread has after the write.
   app.patch("/threads/:id/connector", async (c) => {
     const id = c.req.param("id");
     if (!isValidUuid(id)) return c.json({ error: "Invalid thread ID" }, 400);
     const owned = await requireOwnedResource(c, "thread", id);
     if (!owned.ok) return c.json({ error: "Thread not found" }, 404);
-    const body = await c.req.json<{ connectorId: string | null }>();
+    const body = await c.req.json<{ connectorId: string | null; onlyIfEmpty?: boolean }>();
     if (body.connectorId && !isValidUuid(body.connectorId)) {
       return c.json({ error: "Invalid connectorId" }, 400);
     }
+    if (body.onlyIfEmpty !== undefined && typeof body.onlyIfEmpty !== "boolean") {
+      return c.json({ error: "onlyIfEmpty must be a boolean" }, 400);
+    }
     try {
-      const updated = await updateThreadConnector(id, body.connectorId ?? null);
-      if (!updated) return c.json({ error: "Thread not found" }, 404);
-      return c.json({ ok: true });
+      const row = await updateThreadConnector(id, body.connectorId || null, body.onlyIfEmpty === true);
+      if (!row) return c.json({ error: "Thread not found" }, 404);
+      return c.json({ ok: true, connectorId: row.connectorId });
     } catch (err) {
-      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+      if (isForeignKeyViolation(err)) return c.json({ error: "No such connector" }, 400);
+      if (err instanceof WikiThreadRefused) return c.json({ error: err.message }, 409);
+      log.error("Failed to update a thread's connector: {error}", { error: err instanceof Error ? err.message : String(err) });
+      return c.json({ error: "Failed to update the thread's connector" }, 500);
     }
   });
 

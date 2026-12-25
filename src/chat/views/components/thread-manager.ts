@@ -9,7 +9,7 @@
 //            sessionUser, selectedUsername, selectedConnectorId, connectors, activeConvId
 //   DOM:     threadList, chatInput, chatSend, chatHeader, chatMessages
 //   Helpers: escapeHtml, escapeAttr, timeAgo
-//   Funcs:   loadThreadMessages, updateInspector, syncConnectorDropdown,
+//   Funcs:   loadThreadMessages, updateInspector, syncConnectorDropdown, modelNotice,
 //            clearChat, scrollToBottom, setChatStatusText, isInputRefusal,
 //            returnToBox, clearInputRefusal
 //
@@ -191,6 +191,7 @@ export function threadManagerScript(): string {
     threads = [];
     activeThreadId = null;
     activeConvId = null;
+    if (modelNotice && !modelNotice.threadId) modelNotice = null;
     clearChat();
     renderThreadList();
   }
@@ -208,6 +209,7 @@ export function threadManagerScript(): string {
   async function loadThreads(linkedThreadId) {
     if (!selectedUserId || !selectedBot) {
       threadListGen = -1;
+      threadListLink = linkedThreadId;
       threadList.innerHTML = '<div class="empty-state">Select a bot</div>';
       return;
     }
@@ -259,6 +261,7 @@ export function threadManagerScript(): string {
     setLinkNotice([linkNote, threadListFailed ? 'The list of threads could not be read, so some may be missing.' : ''].filter(Boolean).join(' '));
   }
 
+  // Also for a bot clicked again whose users could not be read: neither opened the link.
   async function retryThreadList() {
     var link = threadListLink;
     await selectBot(selectedBot, link);
@@ -294,13 +297,18 @@ export function threadManagerScript(): string {
     var known = findThread(threadId);
     if (known) return known;
     var convId = activeConvId;
+    var thread = await readOneThread(threadId);
+    if (thread && thread.kind === 'wiki' && activeConvId === convId) threads.push(thread);
+    return thread;
+  }
+
+  /** The server's thread, 'gone', or null when it could not be read. */
+  async function readOneThread(threadId) {
     try {
       var res = await authedFetch('/chat/threads/' + encodeURIComponent(threadId));
       if (!res.ok) return res.status === 404 ? 'gone' : null;
       var data = await res.json();
-      if (!data || !data.thread || data.thread.id !== threadId) return null;
-      if (data.thread.kind === 'wiki' && activeConvId === convId) threads.push(data.thread);
-      return data.thread;
+      return data && data.thread && data.thread.id === threadId ? data.thread : null;
     } catch { return null; }
   }
 

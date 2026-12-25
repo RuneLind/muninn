@@ -604,7 +604,7 @@ export interface AskChatDeps {
   } | null>;
   /** Stamp a connector on an EXISTING thread — only ever called when that thread
    *  carries none, so an established thread keeps the model it has been using. */
-  updateThreadConnector: (threadId: string, connectorId: string | null) => Promise<boolean>;
+  updateThreadConnector: (threadId: string, connectorId: string | null) => Promise<unknown>;
   /** The web-conversation shell for this user+bot, by its DETERMINISTIC id
    *  (`deterministicId("<user>:<bot>:web")`) — the same shell `hydrateFromDb` and
    *  every other web-conversation creator address. A randomly-id'd shell would

@@ -25,6 +25,8 @@ import type { Config } from "../config.ts";
 
 export const USER = "kari";
 export const BOT = "ivar";
+/** A second bot of the same server. */
+export const BOT2 = "liv";
 const config = { profile: "default", claudeModel: "m", claudeTimeoutMs: 20_000, knowledgeApiUrl: "http://127.0.0.1:1" } as unknown as Config;
 export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -38,8 +40,10 @@ export async function until(what: string, ok: () => boolean | Promise<boolean>):
 
 // ── The model service: every request waits for the test to write its answer ──
 
-export interface ModelTurn { say: (text: string) => void; end: () => void }
+export interface ModelTurn { model: string; say: (text: string) => void; end: () => void }
 export const modelTurns: ModelTurn[] = [];
+/** Every turn is answered and ended at once, for a test about something else. */
+export const autoAnswer = { on: false };
 let model: ReturnType<typeof Bun.serve>;
 export let bot: BotConfig;
 let bots: BotConfig[];
@@ -54,32 +58,42 @@ export function setupChatPage(own: () => Partial<BotConfig> | Promise<Partial<Bo
       port: 0,
       hostname: "127.0.0.1",
       idleTimeout: 0,
-      fetch: () => new Response(new ReadableStream({
-        start(c) {
+      fetch: (req) => new Response(new ReadableStream({
+        async start(c) {
+          const { model } = await req.json() as { model: string };
           const send = (s: string) => c.enqueue(new TextEncoder().encode(`data: ${s}\n\n`));
-          modelTurns.push({
+          const turn: ModelTurn = {
+            model,
             say: (text) => send(JSON.stringify({ choices: [{ delta: { content: text } }] })),
             end: () => {
               send(JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] }));
               send("[DONE]");
               c.close();
             },
-          });
+          };
+          modelTurns.push(turn);
+          if (autoAnswer.on) { turn.say("Fine."); turn.end(); }
         },
       }), { headers: { "content-type": "text/event-stream" } }),
     });
     bot = { name: BOT, dir: "/nonexistent", persona: "You are Ivar.", telegramAllowedUserIds: [], slackAllowedUserIds: [], connector: "openai-compat", baseUrl: `http://127.0.0.1:${model.port}/v1`, model: "m", toolsDisabled: true, prompts: {}, ...(await own()) } as unknown as BotConfig;
-    bots = [bot];
+    bots = [bot, { ...bot, name: BOT2 }];
     html = await renderChatPage();
   });
   afterAll(() => void model.stop(true));
   beforeEach(() => {
     chatState.clear();
     modelTurns.length = 0;
+    autoAnswer.on = false;
   });
   afterEach(async () => {
     await releaseInserts();
     for (const p of open.splice(0)) p.close();
+    // Or the next test's TRUNCATE meets their queries, which can end in a deadlock.
+    await Promise.race([Promise.allSettled(serving.keys()), sleep(3000)]);
+    const left = [...serving.values()];
+    serving.clear();  // or every later test of the file waits for them too
+    if (left.length) throw new Error(`the routes still had not answered 3 s after the test: ${left.join(", ")}`);
   });
 }
 
@@ -89,6 +103,9 @@ export interface Call { method: string; url: string; body: Record<string, unknow
 export interface PageOptions {
   url?: string;
   storage?: Record<string, string>;
+  session?: Record<string, string>;
+  /** What `/api/users` lists. */
+  users?: { userId: string; username: string }[];
   /** An answer of the test's own in place of the server's; "hang" never answers,
    *  until the page's own time limit ends it; a promise of nothing holds the
    *  request back, and then the server answers. */
@@ -101,6 +118,8 @@ export interface PageOptions {
 type WsEvent = { type: string; message?: { sender: string } };
 
 const open: { close: () => void }[] = [];
+/** Requests the routes are still working on. */
+const serving = new Map<Promise<Response>, string>();
 export async function openPage(opts: PageOptions = {}) {
   const win = new Window({ url: opts.url ?? "http://localhost/chat", settings: { disableJavaScriptEvaluation: true, disableJavaScriptFileLoading: true, disableCSSFileLoading: true } });
   let script = "";
@@ -111,10 +130,18 @@ export async function openPage(opts: PageOptions = {}) {
   const opened = script.replace("var conversations = {};", "var conversations = window.conversationsForTest = {};");
   if (opened === script) throw new Error("the page's conversations are declared in another way: fix this hook");
   for (const [k, v] of Object.entries(opts.storage ?? {})) win.localStorage.setItem(k, v);
+  for (const [k, v] of Object.entries(opts.session ?? {})) win.sessionStorage.setItem(k, v);
+  Object.defineProperty(win.location, "reload", { value: () => void page.reloads++ });
 
   const app = new Hono();
-  app.get("/api/users", (c) => c.json({ users: [{ userId: USER, username: "Kari" }] }));
+  app.get("/api/users", (c) => c.json({ users: opts.users ?? [{ userId: USER, username: "Kari" }] }));
   app.route("/chat", createChatRoutes(bots, config, {}));
+
+  const serve = (url: string, request: RequestInit) => {
+    const res = Promise.resolve(app.request(url, request));
+    serving.set(res, `${request.method ?? "GET"} ${url}`);
+    return res.finally(() => serving.delete(res));
+  };
 
   const calls: Call[] = [];
   let closed = false;
@@ -168,6 +195,8 @@ export async function openPage(opts: PageOptions = {}) {
     /** Answers kept back after the server has given them, in order. */
     holdAnswer: null as ((c: Call) => boolean) | null,
     heldAnswers: [] as (() => void)[],
+    /** The server has done what the request asks, and its answer never reaches the page. */
+    loseAnswer: null as ((c: Call) => boolean) | null,
     /** Thread reads the page has got. */
     landed: 0,
     /** Live frames kept back, in order. */
@@ -179,6 +208,19 @@ export async function openPage(opts: PageOptions = {}) {
     serverUp: !opts.serverDown,
     /** The time limits of requests that hung, in page milliseconds. */
     limits: [] as number[],
+    /** Requests the page has no answer to yet. */
+    out: 0,
+    /** Every request but `held` is answered, and what the page does with the answers is done. */
+    async quiet(held = 0) {
+      const until = Date.now() + 4000;
+      for (let calm = 0; calm < 4; calm = page.out === held ? calm + 1 : 0) {
+        if (Date.now() > until) throw new Error(`never quiet: ${page.out} requests are out, not ${held}; the last ones: ${calls.slice(-5).map((c) => `${c.method} ${c.url}`).join(", ")}`);
+        await sleep(5);
+      }
+    },
+    /** Times the page has asked to be loaded again. */
+    reloads: 0,
+    storage: win.localStorage,
     $: (s: string) => win.document.querySelector(s) as unknown as HTMLElement | null,
     all: (s: string) => [...win.document.querySelectorAll(s)] as unknown as HTMLElement[],
     /** What the page keeps of a conversation's messages. */
@@ -193,6 +235,12 @@ export async function openPage(opts: PageOptions = {}) {
       (page.$("#chatSend") as unknown as { onclick: () => void }).onclick();
     },
     pickThread: (id: string) => (page.$(`.thread-item[data-id="${id}"]`) as unknown as { onclick: () => void }).onclick(),
+    /** Picks a value in one of the page's selectors. */
+    choose(selector: string, value: string) {
+      const el = page.$(selector) as unknown as HTMLSelectElement;
+      el.value = value;
+      el.dispatchEvent(new win.Event("change", { bubbles: true }) as unknown as Event);
+    },
     reads: () => calls.filter((c) => c.method === "GET" && c.url.includes("/messages?thread=")),
     drop: () => page.sockets.at(-1)!.drop(),
     reconnected: (n: number) => until(`socket ${n}`, () => page.sockets.length === n && page.sockets[n - 1]!.open),
@@ -202,12 +250,14 @@ export async function openPage(opts: PageOptions = {}) {
 
   const pageFetch = async (url: string, init?: RequestInit): Promise<Response> => {
     busy++;
+    page.out++;
     let waiting = true;
     const held = () => { if (waiting) { waiting = false; busy--; } };
     try {
       return await answered(url, init, held);
     } finally {
       held();
+      page.out--;
     }
   };
   const answered = async (url: string, init: RequestInit | undefined, held: () => void): Promise<Response> => {
@@ -227,7 +277,7 @@ export async function openPage(opts: PageOptions = {}) {
       else await sleep(signal.ms / 100);
       throw new DOMException("timed out", "TimeoutError");
     }
-    const res = await own ?? await app.request(url, request);
+    const res = await own ?? await serve(url, request);
     if (page.holdReads && call.method === "GET" && url.includes("/messages?thread=")) {
       await res.clone().text(); // the read is taken now
       held();
@@ -238,6 +288,7 @@ export async function openPage(opts: PageOptions = {}) {
       held();
       await new Promise<void>((r) => page.heldAnswers.push(r));
     }
+    if (page.loseAnswer?.(call)) throw new TypeError("fetch failed");
     if (call.method === "GET" && url.includes("/messages?thread=")) page.landed++;
     if (closed) held();
     return closed ? new Promise(() => {}) : res;
@@ -307,8 +358,8 @@ export async function openPage(opts: PageOptions = {}) {
 }
 
 /** The page with the given thread open and connected. */
-export async function openThread(threadId: string, opts: PageOptions = {}) {
-  const page = await openPage({ ...opts, url: `http://localhost/chat?bot=${BOT}&thread=${threadId}` });
+export async function openThread(threadId: string, opts: PageOptions = {}, search = "") {
+  const page = await openPage({ ...opts, url: `http://localhost/chat?bot=${BOT}&thread=${threadId}${search}` });
   await until("the thread is open and read", () => page.sockets[0]?.open === true && !page.box().disabled && page.landed > 0 && page.landed === page.reads().length && page.all("[data-stale]").length === 0);
   await (opts.stoppedClock ? page.settled() : sleep(20));
   return page;

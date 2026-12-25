@@ -762,8 +762,8 @@ ${paletteTokenStyles(CHAT_PALETTE_TOKENS)}
     .chat-wiki-back { color: var(--accent-light, var(--accent, #58a6ff)); text-decoration: none; }
     .chat-wiki-back:hover { text-decoration: underline; }
     .chat-wiki-btn { font-size: 11px; padding: 3px 8px; border: 1px solid var(--border-primary); border-radius: 6px; background: var(--bg-surface); color: var(--text-secondary, var(--text-primary)); cursor: pointer; }
-    .chat-wiki-btn:hover:not([disabled]) { color: var(--text-primary); border-color: var(--accent, #58a6ff); }
-    .chat-wiki-btn[disabled] { opacity: 0.5; cursor: progress; }
+    .chat-wiki-btn:hover:not([disabled]):not([aria-disabled]) { color: var(--text-primary); border-color: var(--accent, #58a6ff); }
+    .chat-wiki-btn[disabled], .chat-wiki-btn[aria-disabled] { opacity: 0.5; cursor: progress; }
     /* The opened list is a popover anchored under its summary: the bar keeps its height. */
     .chat-wiki-earlier { position: relative; }
     .chat-wiki-earlier summary { cursor: pointer; color: var(--text-muted); }
