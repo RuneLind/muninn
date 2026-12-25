@@ -18,8 +18,8 @@ export function connectorSelectorScript(): string {
   var PICK_UNKNOWN = 'The model may not have been changed: the server gave no clear answer.';
   var STAMP_REFUSED = 'The server did not accept the remembered model, so this thread answers with the bot\u2019s default.';
   var modelNotice = null;             // { threadId, text }, null for no thread open: one at a time
-  var NO_PICK = { threadId: null };
-  var lastPick = NO_PICK;             // the newest pick, until it fails: it answers for an earlier one in its thread
+  var lastPick = null;                // the newest pick, in any thread or none
+  var threadPicks = {};               // thread id -> its newest pick, until that fails: it answers for an earlier one
 
   function setModelNotice(threadId, text) {
     if (text) modelNotice = { threadId: threadId || null, text: text };
@@ -152,7 +152,7 @@ export function connectorSelectorScript(): string {
   }
 
   // Stamp a connector on a thread (connectorId '' or null clears it → bot default).
-  // When onlyIfEmpty=true, never overwrites an existing connector — used by the
+  // When onlyIfEmpty=true, never overwrites a listed thread's connector — used by the
   // deep-link and send-message paths so the Jira plugin's chosen connector
   // (already stamped on the thread) survives the sidebar's preferred-connector
   // default. The dropdown-change path passes onlyIfEmpty=false to allow the
@@ -173,11 +173,15 @@ export function connectorSelectorScript(): string {
         break;
       }
     }
-    var userId = selectedUserId, botName = selectedBot, pick = lastPick;
+    var userId = selectedUserId, botName = selectedBot, pick = threadPicks[threadId];
     // A pick made in this thread since then is the one to tell of.
-    function overtaken() { return lastPick !== pick && lastPick.threadId === threadId; }
+    function overtaken() { return !!threadPicks[threadId] && threadPicks[threadId] !== pick; }
+    function label() { return (findThread(threadId) || {}).connectorId; }
+    // A thread the page does not list (\`slack:\`) takes the page's model: the
+    // page could not show one the server kept.
+    var listed = !!findThread(threadId);
     var body = { connectorId: effectiveId };
-    if (onlyIfEmpty) body.onlyIfEmpty = true;  // also one the page does not know of
+    if (onlyIfEmpty && listed) body.onlyIfEmpty = true;
     var answer = await writeModel('PATCH', '/chat/threads/' + encodeURIComponent(threadId) + '/connector', body);
     if (answer.status === 200 && answer.connectorId === undefined) answer.status = 0;
     if (answer.status === 400) forgetModel(userId, botName, connectorId || '');
@@ -186,14 +190,16 @@ export function connectorSelectorScript(): string {
       labelThread(threadId, answer.connectorId);
       setModelNotice(threadId, '');
     } else if (onlyIfEmpty) {
-      if (answer.status === 400 && !overtaken()) setModelNotice(threadId, STAMP_REFUSED);
+      if (answer.status === 400 && !overtaken()) setModelNotice(threadId, listed ? STAMP_REFUSED : PICK_REFUSED);
       return;  // not known: the next message tries again
     } else {
+      var before = label();
       var row = answer.status ? null : await readOneThread(threadId);
+      // Older than the label when a later pick was accepted during the read.
+      if (row && row !== 'gone' && (!overtaken() || label() === before)) labelThread(threadId, row.connectorId, row.connectorName);
       if (overtaken()) return;
-      if (row && row !== 'gone') labelThread(threadId, row.connectorId, row.connectorName);
       if (!row || (row.connectorId || null) !== effectiveId) {
-        if (lastPick === pick) lastPick = NO_PICK;
+        delete threadPicks[threadId];
         setModelNotice(threadId, answer.status ? PICK_REFUSED : PICK_UNKNOWN);
       }
     }
@@ -215,6 +221,7 @@ export function connectorSelectorScript(): string {
   connectorDropdown.addEventListener('change', function() {
     var userId = selectedUserId, botName = selectedBot;
     var pick = lastPick = { threadId: activeThreadId };
+    if (activeThreadId) threadPicks[activeThreadId] = pick;
     setModelNotice(activeThreadId, '');
     selectedConnectorId = connectorDropdown.value;
     try { localStorage.setItem(connectorStorageKey(selectedBot), selectedConnectorId); } catch {}

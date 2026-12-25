@@ -197,6 +197,24 @@ describe("a refused pick", () => {
     });
   }
 
+  test("a later pick in the thread was accepted, and one was made in another thread since: nothing is said", async () => {
+    const m = await setUp({ own: "Alpha" });
+    await m.remove("Gamma");
+    m.page.holdAnswer = (c) => isPatch(c) && c.body!.connectorId === m.id.Gamma;
+    m.pick("Gamma");
+    await until("the first is held", () => m.page.heldAnswers.length === 1);
+    await m.settled();
+    m.pick("Beta");
+    await m.settled();
+    m.page.pickThread(m.other.id);
+    m.pick("Alpha");
+    await m.settled();
+    await m.deliver();
+    expect([m.chip(), m.notice()]).toEqual(["Alpha", ""]);
+    m.page.pickThread(m.thread.id);
+    await m.ends({ row: "Beta", remembered: ["Alpha", "Alpha"] });
+  });
+
   test("a refusal in another thread meanwhile does not bring an earlier pick back", async () => {
     const m = await setUp();
     await m.remove("Gamma");

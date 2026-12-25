@@ -592,6 +592,7 @@ const CHAT_SCRIPT = `
     // acting as somebody nobody chose.
     if (startFailed) return;
     setStartNotice('');
+    if (name !== selectedBot) threadListLink = undefined;  // it is the other bot's
     selectedBot = name;
     leaveThreads();
     var gen = threadPickGen;

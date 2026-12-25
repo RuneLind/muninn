@@ -11,10 +11,10 @@ import type { Config } from "../config.ts";
 import * as preferencesDb from "../db/chat-preferences.ts";
 import { getDb } from "../db/client.ts";
 import { createConnector } from "../db/connectors.ts";
-import { getThreadById } from "../db/threads.ts";
+import { getOrCreateSlackThread, getThreadById } from "../db/threads.ts";
 import { createChatRoutes } from "./routes.ts";
-import { BOT, USER, bot, setupChatPage, until, wikiThread } from "../test/chat-page.ts";
-import { REFUSED, STAMP_REFUSED, UNKNOWN, isPatch, isPut, isRowRead, setUp } from "../test/chat-models.ts";
+import { BOT, USER, autoAnswer, bot, modelTurns, openPage, setupChatPage, until, wikiThread, type Call } from "../test/chat-page.ts";
+import { REFUSED, STAMP_REFUSED, UNKNOWN, isPatch, isPut, isRowRead, models, setUp } from "../test/chat-models.ts";
 
 mock.module("../ai/embeddings.ts", () => ({ generateEmbedding: async () => null, warmupEmbeddings: async () => {}, loadEmbeddingModel: async () => {} }));
 
@@ -80,6 +80,34 @@ describe("the remembered model is deleted, then a message", () => {
     await m.setRow("Alpha");
     expect(await m.turn()).toBe("alpha");
     await m.ends({ row: "Alpha", remembered: ["", "Beta"] });
+  });
+});
+
+describe("a linked thread the list leaves out has its own model, and another one is remembered", () => {
+  /** Opened by its link, which writes the model. */
+  async function linked(beforeWrite?: (m: Awaited<ReturnType<typeof setUp>>) => Promise<unknown>) {
+    const m = await setUp({ remembered: "Beta" });
+    const threadId = await getOrCreateSlackThread(USER, BOT, "C1", "1.1");
+    await m.setRow("Alpha", threadId);
+    const page = await openPage({ url: `http://localhost/chat?bot=${BOT}&thread=${threadId}`, answer: (c) => (isPatch(c) ? beforeWrite?.(m).then(() => undefined) : undefined) });
+    await until("it is open", () => !page.box().disabled);
+    await page.quiet();
+    expect(page.$(".thread-item.active")).toBe(null);
+    return { ...m, ...models(page, m.id), page, row: async () => (await getThreadById(threadId))!.connectorId };
+  }
+  const inspector = (m: { page: Awaited<ReturnType<typeof openPage>> }) => m.page.$("#inspectorContent .ins-info-value-mono")!.textContent;
+
+  test("a message takes the remembered one, and the page shows what answers", async () => {
+    const m = await linked();
+    for (let i = 0; i < 2; i++) {
+      const turn = await m.turn();
+      expect([turn, inspector(m), m.dropdown(), await m.row(), m.notice()]).toEqual(["beta", "beta", "Beta", m.id.Beta, ""]);
+    }
+  });
+
+  test("and that one is deleted: it does not say that the bot's default answers", async () => {
+    const m = await linked((m) => m.remove("Beta"));
+    expect([await m.turn(), await m.row(), m.notice()]).toEqual(["alpha", m.id.Alpha, REFUSED]);
   });
 });
 
@@ -151,6 +179,42 @@ describe("no clear answer", () => {
     await m.deliver();
     await m.ends({ row: "Gamma", remembered: ["Gamma", "Gamma"] });
   });
+
+  test("an earlier pick is answered while the row is read: the thread shows what the row has", async () => {
+    const m = await setUp({ own: "Alpha" });
+    m.page.loseAnswer = (c) => isPatch(c) && c.body!.connectorId === m.id.Beta;
+    m.page.holdAnswer = (c) => isRowRead(c) || c === m.patches()[0];
+    m.pick("Gamma");
+    await until("the first is held", () => m.page.heldAnswers.length === 1);
+    m.pick("Beta");
+    await until("the read is held", () => m.page.heldAnswers.length === 2);
+    await m.deliver(0);
+    expect(m.chip()).toBe("Gamma");
+    await m.deliver();
+    await m.ends({ row: "Beta", remembered: ["Beta", "Beta"] });
+  });
+
+  for (const then of ["is refused", "is the thread's old model"]) {
+    test(`to a pick the server has made, and a later pick ${then}: the thread shows the one it has`, async () => {
+      const lost = async (c: Call) => {
+        await getDb()`UPDATE threads SET connector_id = ${c.body!.connectorId as string} WHERE id = ${m.thread.id}`;
+        return html(502);
+      };
+      const m: Awaited<ReturnType<typeof setUp>> = await setUp({ own: "Alpha", page: { answer: (c) => (isPatch(c) && c.body!.connectorId === m.id.Beta ? lost(c) as Promise<undefined | Response> : undefined) } });
+      await m.remove("Gamma");
+      m.page.holdAnswer = isPatch;
+      m.pick("Beta");
+      await until("the first is held", () => m.page.heldAnswers.length === 1);
+      m.pick(then === "is refused" ? "Gamma" : "Alpha");
+      if (then === "is refused") await until("both are held", () => m.page.heldAnswers.length === 2);
+      await m.settled();
+      await m.deliver(0);
+      expect(m.chip()).toBe("Beta");
+      await m.deliver();
+      if (then === "is refused") await m.ends({ row: "Beta", notice: REFUSED, remembered: ["", "Beta"] });
+      else expect([m.chip(), m.notice(), await m.turn()]).toEqual(["Beta", "", "beta"]);
+    });
+  }
 
   test("to the write before a message: nothing is said, and the next message tries again", async () => {
     let down = true;

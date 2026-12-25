@@ -6,6 +6,7 @@
  */
 import { describe, expect, mock, spyOn, test } from "bun:test";
 import * as preferencesDb from "../db/chat-preferences.ts";
+import { switchThread } from "../db/threads.ts";
 import { LOGIN_URL_HINT } from "../auth/zones.ts";
 import { RELOAD_STAMP_KEY } from "./views/components/authed-fetch.ts";
 import { BOT, BOT2, USER, openPage, plainThread, setupChatPage, until, type Call, type Page } from "../test/chat-page.ts";
@@ -180,6 +181,30 @@ describe("auth off: the list of users cannot be read", () => {
       await until("a thread is open", () => !!page.$(".thread-item.active"));
       expect(page.$(".thread-item.active .thread-item-name")!.textContent).toBe("main");
     }
+  });
+
+  test("the page was opened by a link: another bot clicked twice opens that bot", async () => {
+    const linked = await plainThread("linked");
+    await switchThread(USER, BOT2, "main");
+    const page = await openPage({ url: `http://localhost/chat?bot=${BOT}&thread=${linked.id}`, answer: (c) => (c.url === USERS && count(page, USERS) === 1 ? down() : undefined) });
+    await until("the notice", () => said(page) !== "");
+    await page.quiet();
+    pill(page, BOT2)!.click();
+    pill(page, BOT2)!.click();
+    await page.quiet();
+    expect([page.$(".bot-pill.active")!.dataset.bot, page.$(".thread-item.active .thread-item-name")?.textContent]).toEqual([BOT2, "main"]);
+  });
+
+  test("the page was opened by a link: its own bot clicked twice still opens the linked thread", async () => {
+    const linked = await plainThread("linked");
+    await plainThread("main");
+    const page = await openPage({ url: `http://localhost/chat?bot=${BOT}&thread=${linked.id}`, answer: (c) => (c.url === USERS && count(page, USERS) === 1 ? down() : undefined) });
+    await until("the notice", () => said(page) !== "");
+    await page.quiet();
+    pill(page)!.click();
+    pill(page)!.click();
+    await page.quiet();
+    expect(page.$(".thread-item.active")?.dataset.id).toBe(linked.id);
   });
 
   test("an empty list is no failure", async () => {

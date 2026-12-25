@@ -157,7 +157,7 @@ describe("connector stamp suppression (&src=wiki)", () => {
     });
     await h.run();
     expect(h.patches.length).toBeGreaterThan(0);
-    expect(h.patches[0]!.body).toEqual({ connectorId: "sidebar-conn", onlyIfEmpty: true });
+    expect(h.patches[0]!.body).toEqual({ connectorId: "sidebar-conn" });
   });
 
   test("BASELINE: a loaded thread with NO connector is stamped too", async () => {
