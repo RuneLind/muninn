@@ -159,6 +159,7 @@ test("the numbers of a period", async () => {
   await store(2, { marks: [...Array(13).fill("full"), "unchecked"], ms: 4_000 });
   await store(3, { failed: "time_up", ms: 90_000 });
   await store(3, { failed: "queue", ms: 0 });
+  await store(3, { failed: "time_up", ms: 0 }); // its time went by in the queue
   await store(3, { leftOut: "other_source", ms: 1 });
   await store(3, { leftOut: "other_source", ms: 1 });
   await store(10, { marks: ["red"], ms: 1_000 });
@@ -171,7 +172,7 @@ test("the numbers of a period", async () => {
     { state: "done", reason: null, count: 2 },
     { state: "left_out", reason: "other_source", count: 2 },
     { state: "failed", reason: "queue", count: 1 },
-    { state: "failed", reason: "time_up", count: 1 },
+    { state: "failed", reason: "time_up", count: 2 },
   ]);
   // The time is of the checks that asked a model.
   expect(week).toMatchObject({ longAnswers: 1, medianMs: 4_000, slowestMs: 90_000, marks: { full: 14, red: 2, unchecked: 1 }, answersWithRed: 1, redCount: 2 });

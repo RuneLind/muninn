@@ -45,6 +45,9 @@ export function sourceCheckTexts(profile: MuninnProfile = resolveServingProfile(
 /** Goes before the page's own script, which is made once for every profile. */
 export const sourceCheckTextScript = (): string => `var SOURCE_CHECK_TEXT = ${JSON.stringify(sourceCheckTexts())};`;
 
+/** The page gives up this long after the check has to: its result is stored and sent first. */
+const RESULT_ON_ITS_WAY_MS = 5_000;
+
 /** Injected into the chat page's IIFE. */
 export function sourceChecksScript(): string {
   return `
@@ -77,11 +80,13 @@ export function sourceChecksScript(): string {
     if (known) clearTimeout(known.timer);
     var now = { state: check.state, reason: check.reason, marks: check.marks, at: ++liveSeq };
     if (check.state === 'running') {
-      // The page stops waiting; a result that comes later is still drawn.
-      now.timer = setTimeout(function() {
+      // The page stops waiting, for good; a result that comes later is still drawn.
+      var left = ${SOURCE_CHECK_LIMIT_MS + RESULT_ON_ITS_WAY_MS} - (check.elapsedMs || 0);
+      now.late = left <= 0 || !!(known && known.late);
+      if (!now.late) now.timer = setTimeout(function() {
         now.late = true;
         keepPlace(function() { drawSourceCheck(id); }, true);
-      }, Math.max(0, ${SOURCE_CHECK_LIMIT_MS} - (check.elapsedMs || 0)));
+      }, left);
     }
     sourceChecks.set(id, now);
     drawSourceCheck(id);
@@ -118,41 +123,56 @@ export function sourceChecksScript(): string {
     if (state === 'done' && marks.length !== slots.length) { state = 'none'; marks = []; }
     slots.forEach(function(slot, i) { drawSourceMark(slot, marks[i]); });
 
+    var t = SOURCE_CHECK_TEXT;
     var note = node.querySelector('.msg-source-note');
     if (!note) {
       note = document.createElement('div');
       note.className = 'msg-source-note';
+      note.appendChild(document.createElement('span'));
+      // Every text the line can get, unseen in the same place: it has the height of
+      // the highest from the start, and the answer above it stands still.
+      Object.values(t).forEach(function(text) {
+        note.appendChild(document.createElement('span')).dataset.room = text;
+      });
       node.insertBefore(note, node.querySelector('.msg-body').nextSibling);
     }
     // Only a check that ran under the reader's eyes is read out when it ends.
     if (state === 'running') note.setAttribute('role', 'status');
     note.dataset.state = state;
-    var t = SOURCE_CHECK_TEXT;
-    note.textContent = state === 'done'
+    var text = state === 'done'
       ? (!marks.length ? t.empty : marks.some(function(m) { return m.mark === 'unchecked'; }) ? t.partly : t.done)
       : state === 'left-out' ? (t[check.reason] || t.none) : t[state];
+    // Written again, the same text could be read out again.
+    if (note.firstChild.textContent !== text) note.firstChild.textContent = text;
   }
 `;
 }
 
 export function sourceCheckStyles(): string {
   return `
-    /* Its box is the same empty and drawn, so no line moves when the marks come.
-       Placed by its middle: a baseline would move with the sign in it. */
+    /* The room is the same empty and drawn, so no line moves when the marks come. It is
+       plain inline text that begins with a word joiner: a box could go to a line of its
+       own, and this stays with the claim's last word. The mark lies in its padding. */
     .src-slot {
-      display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
-      width: 20px; height: 18px; margin: 0 1px 0 4px; border: 1px solid transparent; border-radius: 9px;
-      vertical-align: middle; position: relative; top: -1px;
+      padding: 0 10px; margin: 0 1px 0 4px; border-radius: 9px; vertical-align: middle; position: relative; top: -1px;
       font: 600 11px/1 -apple-system, BlinkMacSystemFont, sans-serif; white-space: nowrap; user-select: none;
     }
-    .src-slot[data-sign]::before { content: attr(data-sign); }
-    .src-slot.src-full { background: var(--accent-hover, var(--accent)); border-color: var(--accent-hover, var(--accent)); color: var(--on-accent, #fff); }
-    .src-slot.src-half {
+    .src-slot::before { content: "\\2060"; }
+    .src-slot[data-sign]::after {
+      content: attr(data-sign); position: absolute; left: 0; top: calc(50% - 9px); box-sizing: border-box;
+      display: flex; align-items: center; justify-content: center;
+      width: 20px; height: 18px; border: 1px solid transparent; border-radius: 9px;
+    }
+    .src-slot.src-full::after { background: var(--accent-hover, var(--accent)); border-color: var(--accent-hover, var(--accent)); color: var(--on-accent, #fff); }
+    .src-slot.src-half::after {
       background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 34%, var(--bg-panel)) 50%, var(--bg-panel) 50%);
       border: 1.5px solid var(--accent-light); color: var(--accent-light); font-weight: 700;
     }
-    .src-slot.src-red { background: var(--status-error); border-color: var(--status-error); color: var(--bg-page); font-weight: 800; }
-    .src-slot.src-none { border: 1px dashed var(--text-muted); color: var(--text-muted); }
-    .msg-source-note { margin-top: 8px; font-size: 12px; line-height: 1.4; color: var(--text-muted); }
+    .src-slot.src-red::after { background: var(--status-error); border-color: var(--status-error); color: var(--bg-page); font-weight: 800; }
+    .src-slot.src-none::after { border: 1px dashed var(--text-muted); color: var(--text-muted); }
+    .msg-source-note { display: grid; margin-top: 8px; font-size: 12px; line-height: 1.4; color: var(--text-muted); }
+    .msg-source-note > * { grid-area: 1 / 1; }
+    .msg-source-note > [data-room] { visibility: hidden; }
+    .msg-source-note > [data-room]::before { content: attr(data-room); }
 `;
 }
