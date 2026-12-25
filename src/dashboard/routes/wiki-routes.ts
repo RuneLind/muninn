@@ -4752,7 +4752,7 @@ export function registerWikiToolRoutes(
       const pendingMeta = { title: question.slice(0, 80) };
       // `&src=wiki` tells the chat page this thread's connector was decided HERE,
       // so its sidebar preference must not stamp over it (see
-      // `stampConnectorOnThread`). It is appended ONLY when the request actually
+      // `stampConnectorBeforeSend`). It is appended ONLY when the request actually
       // expressed a connector decision — direct mode, or any POST from the options
       // popover (which always sends `connectorId`, "" meaning "(bot default)").
       // The plain one-click "Continue in chat →" offers no such choice, and

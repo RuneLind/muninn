@@ -15,11 +15,11 @@ import { CHAT_WIKI_CLOSED_NEUTRAL_TEXT, CHAT_WIKI_CLOSED_TEXT, wikiThreadBarScri
  * `connectorSelectorScript()` together with the REAL deep-link/send block lifted
  * out of `views/page.ts`, and drives the actual sequence.
  *
- * The `onlyIfEmpty` guard cannot cover this case by construction: it only
+ * The stamp's own check cannot cover this case by construction: it only
  * protects threads that ALREADY carry a connector. A thread created with
  * "(bot default)" carries none — that is what "(bot default)" means — and a
- * thread the client hasn't loaded into `threads` at all doesn't even reach the
- * guard's loop, so it falls through to an unconditional PATCH.
+ * thread the client hasn't loaded into `threads` at all has no
+ * connector that it knows of either, so both get a PATCH.
  */
 
 /** The deep-link + sendMessage block, verbatim from the chat page source. Lifted
@@ -42,7 +42,7 @@ interface Harness {
   fetchCalls: FetchCall[];
   patches: FetchCall[];
   run: () => Promise<void>;
-  stamp: (threadId: string, connectorId: string, onlyIfEmpty?: boolean) => Promise<void>;
+  stamp: (threadId: string) => Promise<void>;
   /** A LATER message in the same thread — the reader's own follow-up, which goes
    *  through `sendMessage`'s stamp exactly as the seeded turn did. */
   send: (text: string) => Promise<void>;
@@ -96,7 +96,7 @@ async function harness(opts: {
         status,
         json: async () => (url.indexOf("/chat/pending/") === 0 || url.indexOf("/chat/pending/") > -1
           ? { text: opts.pendingText || "" }
-          : {}),
+          : { ok: true }),
       };
     },
   };
@@ -112,7 +112,7 @@ async function harness(opts: {
     // it branches on has to exist here too — null is the auth-off case these
     // cases are written against.
     "var sessionUser = null;" +
-    "var activeThreadId = null; var activeConvId = null;" +
+    "var activeThreadId = null; var activeConvId = null; var READ_LIMIT_MS = 10000;" +
     "function renderThreadList(){} function updateInspector(){}" +
     "function escapeHtml(s){return s;} function getBotInfo(){return null;}" +
     "function getSkipExtractions(){return false;}" +
@@ -122,12 +122,12 @@ async function harness(opts: {
     connectorSelectorScript() +
     (await deepLinkBlockSource()) +
     "selectedConnectorId = " + JSON.stringify(opts.selectedConnectorId) + ";" +
-    "return { handleDeepLink: handleDeepLink, stampConnectorOnThread: stampConnectorOnThread," +
+    "return { handleDeepLink: handleDeepLink, stampConnectorBeforeSend: stampConnectorBeforeSend," +
     " sendMessage: sendMessage };";
 
   const made = new Function("ctx", body)(ctx) as {
     handleDeepLink: () => Promise<void>;
-    stampConnectorOnThread: (id: string, cid: string, only?: boolean) => Promise<void>;
+    stampConnectorBeforeSend: (id: string) => Promise<void>;
     sendMessage: () => Promise<void>;
   };
   return {
@@ -136,7 +136,7 @@ async function harness(opts: {
     input: () => ctx.chatInput.value,
     get patches() { return fetchCalls.filter((f) => f.method === "PATCH"); },
     run: () => made.handleDeepLink(),
-    stamp: (id, cid, only) => made.stampConnectorOnThread(id, cid, only),
+    stamp: (id) => made.stampConnectorBeforeSend(id),
     send: async (text) => {
       ctx.chatInput.value = text;
       await made.sendMessage();
@@ -149,9 +149,8 @@ const PLAIN_LINK = "?bot=jarvis&thread=T1&user=u1";
 
 describe("connector stamp suppression (&src=wiki)", () => {
   test("BASELINE: a thread missing from the client's list is stamped unconditionally", async () => {
-    // `onlyIfEmpty` never even reaches its guard here — the loop that reads the
-    // thread's current connector doesn't find the thread. This is the condition
-    // that makes a call-site-only fix insufficient.
+    // The check of the thread's own connector doesn't find the thread. This is
+    // the condition that makes a call-site-only fix insufficient.
     const h = await harness({
       threads: [], selectedConnectorId: "sidebar-conn", search: PLAIN_LINK, pendingText: "seed",
     });
@@ -161,7 +160,7 @@ describe("connector stamp suppression (&src=wiki)", () => {
   });
 
   test("BASELINE: a loaded thread with NO connector is stamped too", async () => {
-    // The second condition: `onlyIfEmpty` only protects a thread that already has
+    // The second condition: that check only protects a thread that already has
     // a connector, so "(bot default)" — which is the absence of one — is exactly
     // what it fails to protect.
     const h = await harness({
@@ -176,7 +175,7 @@ describe("connector stamp suppression (&src=wiki)", () => {
     // Both stamps run on this turn: handleDeepLink's, then sendMessage's right
     // before the seeded message is POSTed. Gating only the first would leave the
     // seeded turn stamped anyway, which is why the suppression lives inside
-    // stampConnectorOnThread.
+    // stampConnectorBeforeSend.
     const h = await harness({
       threads: [{ id: "T1", connectorId: null }],
       selectedConnectorId: "sidebar-conn", search: WIKI_LINK, pendingText: "seed",
@@ -225,23 +224,9 @@ describe("connector stamp suppression (&src=wiki)", () => {
     await h.run();
     expect(h.patches).toEqual([]);
     // Another thread the user opens in the same page stamps normally.
-    await h.stamp("T2", "sidebar-conn", true);
+    await h.stamp("T2");
     expect(h.patches.length).toBe(1);
     expect(h.patches[0]!.url).toContain("T2");
-  });
-
-  test("an explicit dropdown pick still wins while suppressed", async () => {
-    // Suppression is about a REMEMBERED default filling an empty slot, not about
-    // freezing the thread: the dropdown-change path passes no `onlyIfEmpty`.
-    const h = await harness({
-      threads: [{ id: "T1", connectorId: null }],
-      selectedConnectorId: "sidebar-conn", search: WIKI_LINK, pendingText: "seed",
-    });
-    await h.run();
-    expect(h.patches).toEqual([]);
-    await h.stamp("T1", "chosen-conn");
-    expect(h.patches.length).toBe(1);
-    expect(h.patches[0]!.body).toEqual({ connectorId: "chosen-conn" });
   });
 });
 
@@ -253,9 +238,6 @@ describe("a wiki page's Discuss thread in /chat (Discuss v2 PR 4)", () => {
     });
     await h.run();
     await h.send("a follow-up");
-    expect(h.patches).toEqual([]);
-    // An explicit pick is refused on a wiki thread too: the server ignores it, and the label must not lie.
-    await h.stamp("T1", "sidebar-conn", false);
     expect(h.patches).toEqual([]);
     expect(h.fetchCalls.filter((f) => f.method === "POST" && f.url.indexOf("/messages") > -1)).toHaveLength(2);
   });
@@ -339,7 +321,7 @@ async function pageHarness(opts: {
     "var chatInput = ctx.chatInput; var chatMessages = ctx.chatMessages; var chatHeader = ctx.chatHeader;" +
     "var chatSend = ctx.chatSend; var threadList = ctx.threadList;" +
     "var selectedBot = 'jarvis'; var selectedUserId = 'u1'; var selectedUsername = 'Kari';" +
-    "var sessionUser = null; var activeThreadId = null; var activeConvId = null;" +
+    "var sessionUser = null; var activeThreadId = null; var activeConvId = null; var READ_LIMIT_MS = 10000;" +
     "function updateInspector(){} function clearChat(){} function loadThreadMessages(){}" +
     "function escapeHtml(s){return s;} function escapeAttr(s){return s;} function timeAgo(){return '';}" +
     "function getBotInfo(){return null;} function getSkipExtractions(){return false;} function scrollToBottom(){}" +

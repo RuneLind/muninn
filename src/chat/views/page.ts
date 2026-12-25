@@ -88,6 +88,7 @@ export async function renderChatPage(opts?: { role?: AuthRole | null; authProvid
       </div>
       <div class="chat-wiki-bar" id="chatWikiBar" hidden></div>
       <div class="chat-link-notice" id="chatLinkNotice" role="status" hidden></div>
+      <div class="chat-link-notice" id="chatModelNotice" role="status" hidden></div>
       <div class="chat-link-notice" id="chatStartNotice" role="alert" hidden><span></span> <button type="button" class="chat-wiki-btn">Try again</button></div>
       <div class="chat-body">
         ${requestProgressHtml()}
@@ -431,7 +432,7 @@ const CHAT_SCRIPT = `
    * Non-null means the server decides who this page is, and the page must NOT
    * run loadUsersForBot() at all — not merely skip its /api/users fetch. That
    * function issues GET /api/users?bot= AND
-   * GET /chat/bot-preferences/:botName/default-user in one allSettled, both of
+   * GET /chat/bot-preferences/:botName/default-user side by side, both of
    * which §4 puts in the admin zone, and it is also what assigns
    * selectedUserId/selectedUsername that every later fetch depends on.
    */
@@ -450,13 +451,13 @@ const CHAT_SCRIPT = `
     for (var attempt = 0; attempt < 2; attempt++) {
       try {
         var res = await authedFetch('/chat/me', { signal: AbortSignal.timeout(READ_LIMIT_MS) });
-        if (res.ok) {
-          var me = await res.json();
-          sessionUser = me && me.mode === 'session' ? me : null;
+        var me = res.ok ? await res.json() : null;
+        if (me && (me.mode === 'session' || me.mode === 'local')) {
+          sessionUser = me.mode === 'session' ? me : null;
           // The provider is what the WebSocket and EventSource expiry rules key
           // on, since neither channel can read a body. The page render seeded it;
           // this answer replaces that, before anything opens either.
-          window.__muninnSetAuthProvider(me && me.provider);
+          window.__muninnSetAuthProvider(me.provider);
           // A working session is the evidence that a previous automatic reload
           // succeeded. Window-guarded inside — see authed-fetch.ts.
           window.__muninnClearAuthReloadStamp();
@@ -479,8 +480,8 @@ const CHAT_SCRIPT = `
     return failures.indexOf(NOT_SIGNED_IN) !== -1 ? NOT_SIGNED_IN : failures.join(', and ');
   }
 
-  // A page that could not start, a list of users that could not be read, or a
-  // user nobody chose. The button is the first one's.
+  // The page could not start, the list of users could not be read, or it opened
+  // as a user nobody chose. Only the first has the button.
   function setStartNotice(text) {
     var el = document.getElementById('chatStartNotice');
     el.querySelector('span').textContent = text;
@@ -495,16 +496,13 @@ const CHAT_SCRIPT = `
   }
 
   // Loads the page again once both can be read, so one page never starts twice.
-  var startRetryOut = false;
   document.querySelector('#chatStartNotice button').addEventListener('click', async function() {
-    if (startRetryOut) return;
-    startRetryOut = true;
+    if (this.hasAttribute('aria-disabled')) return;
     this.setAttribute('aria-disabled', 'true');  // not \`disabled\`, which takes the focus away
     var why = await readStart();
     if (!why) { location.reload(); return; }
     showStartFailure(why);
     this.removeAttribute('aria-disabled');
-    startRetryOut = false;
   });
 
   /** Publish the selected user to the SSE script and re-scope its stream. The
@@ -669,9 +667,7 @@ const CHAT_SCRIPT = `
     active = active || inList(results[1] && results[1].userId) || merged[0];
 
     selector.innerHTML = merged.map(function(u) {
-      return '<option value="' + escapeAttr(u.id) + '"' +
-        (u.id === active.id ? ' selected' : '') +
-        '>' + escapeHtml(u.name) + '</option>';
+      return '<option value="' + escapeAttr(u.id) + '">' + escapeHtml(u.name) + '</option>';
     }).join('');
     selector.value = active.id;
     selectedUserId = active.id;
@@ -786,7 +782,7 @@ const CHAT_SCRIPT = `
     renderWikiBar(null, null, false);
     var arPill = document.getElementById('autoRespondPill');
     if (arPill) { arPill.hidden = true; arPill.classList.remove('paused'); }
-    connectorDropdown.value = selectedConnectorId;
+    syncConnectorDropdown();
     setChatStatusText('');
     setLinkNotice('');
     clearInputRefusal();
@@ -1224,9 +1220,7 @@ const CHAT_SCRIPT = `
     // Stamp connector from sidebar selection only if the thread has none.
     // Threads created via the Jira plugin already carry the user's chosen
     // connector — overwriting here would silently swap the model.
-    if (selectedConnectorId) {
-      await stampConnectorOnThread(threadId, selectedConnectorId, true);
-    }
+    await stampConnectorBeforeSend(threadId);
     try {
       var pendingRes = await authedFetch('/chat/pending/' + encodeURIComponent(threadId));
       // As a text box gives line endings back, or the text never matches the box.
@@ -1261,9 +1255,7 @@ const CHAT_SCRIPT = `
     // Stamp connector from sidebar selection only if the thread has none.
     // The thread's own connector wins over the sidebar default — explicit
     // overrides go through the dropdown change handler instead.
-    if (selectedConnectorId) {
-      await stampConnectorOnThread(send.threadId, selectedConnectorId, true);
-    }
+    await stampConnectorBeforeSend(send.threadId);
     await postMessage(send);
   }
 

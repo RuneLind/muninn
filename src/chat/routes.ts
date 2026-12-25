@@ -9,7 +9,7 @@ import { failureSentence } from "../ai/failure-text.ts";
 import { refuseTypedText } from "./input-scan.ts";
 import { renderChatPage } from "./views/page.ts";
 import { THREAD_READ_LIMIT } from "./views/components/thread-read-merge.ts";
-import { ensureDefaultThread, listThreads, createThread, deleteThreadById, getThreadById, updateThreadConnector, setThreadAutoRespondPaused } from "../db/threads.ts";
+import { ensureDefaultThread, listThreads, createThread, deleteThreadById, getThreadById, updateThreadConnector, setThreadAutoRespondPaused, WikiThreadRefused } from "../db/threads.ts";
 import { listConnectors, getConnector } from "../db/connectors.ts";
 import { getChatPreferences, setPreferredConnector, getBotDefaultUser, setBotDefaultUser } from "../db/chat-preferences.ts";
 import { getSimMessages, getLastResponseMeta, getMostRecentPeerIdForThread, saveMessage, getMessageById } from "../db/messages.ts";
@@ -45,6 +45,9 @@ import { readonlyCandidateRoot } from "../dashboard/routes/wiki-egress.ts";
 import { quizNavHref } from "../dashboard/routes/wiki-quiz.ts";
 
 const log = getLog("chat");
+
+/** Here: the connector it names has been deleted. */
+const isForeignKeyViolation = (err: unknown) => (err as { code?: unknown } | null)?.code === "23503";
 
 /**
  * Map an analysis-phase research prompt marker to the dev_run `research_stage` it
@@ -200,9 +203,9 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
    * `bot_default_user` working unchanged. `mode: "session"` means the server
    * decides, and the client must then NOT call `loadUsersForBot` at all: that
    * function issues `GET /api/users?bot=` AND
-   * `GET /chat/bot-preferences/:botName/default-user` in one `allSettled` —
-   * both admin-zone under §4 — and it is also what assigns `selectedUserId`
-   * and `selectedUsername`, which every downstream fetch depends on. Skipping
+   * `GET /chat/bot-preferences/:botName/default-user` side by side — both
+   * admin-zone under §4 — and it is also what assigns `selectedUserId` and
+   * `selectedUsername`, which every downstream fetch depends on. Skipping
    * only the first fetch would leave the authenticated client calling an admin
    * route with no id of its own.
    */
@@ -324,6 +327,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       await setPreferredConnector(userId, botName, connectorId);
       return c.json({ ok: true });
     } catch (err) {
+      if (isForeignKeyViolation(err)) return c.json({ error: "No such connector" }, 400);
       log.error("Failed to save chat preferences: {error}", { error: err instanceof Error ? err.message : String(err) });
       return c.json({ error: "Failed to save preferences" }, 500);
     }
@@ -338,7 +342,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       return c.json({ userId });
     } catch (err) {
       log.error("Failed to fetch bot default user: {error}", { error: err instanceof Error ? err.message : String(err) });
-      return c.json({ userId: null });
+      return c.json({ userId: null, error: "Failed to fetch default user" }, 500);
     }
   });
 
@@ -557,7 +561,10 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       if (!updated) return c.json({ error: "Thread not found" }, 404);
       return c.json({ ok: true });
     } catch (err) {
-      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+      if (isForeignKeyViolation(err)) return c.json({ error: "No such connector" }, 400);
+      if (err instanceof WikiThreadRefused) return c.json({ error: err.message }, 409);
+      log.error("Failed to update a thread's connector: {error}", { error: err instanceof Error ? err.message : String(err) });
+      return c.json({ error: "Failed to update the thread's connector" }, 500);
     }
   });
 

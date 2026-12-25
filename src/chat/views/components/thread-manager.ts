@@ -191,6 +191,8 @@ export function threadManagerScript(): string {
     threads = [];
     activeThreadId = null;
     activeConvId = null;
+    readingPreference = true;  // populateConnectorDropdown ends it
+    delete modelNotices[''];
     clearChat();
     renderThreadList();
   }

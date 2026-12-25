@@ -4,7 +4,8 @@
  *
  * Its own process: it mocks the embedding module.
  */
-import { describe, expect, mock, test } from "bun:test";
+import { describe, expect, mock, spyOn, test } from "bun:test";
+import * as preferencesDb from "../db/chat-preferences.ts";
 import { LOGIN_URL_HINT } from "../auth/zones.ts";
 import { RELOAD_STAMP_KEY } from "./views/components/authed-fetch.ts";
 import { BOT, BOT2, USER, openPage, plainThread, setupChatPage, until, type Call, type Page } from "../test/chat-page.ts";
@@ -39,6 +40,8 @@ describe("a page that cannot start", () => {
   const cases: [what: string, url: string, answer: () => Response | "hang", reads: number, text: string][] = [
     ["who the user is, an error", ME, down, 2, "The chat could not start: the server did not say who you are."],
     ["who the user is, no answer in time", ME, hang, 1, "The chat could not start: the server did not say who you are."],
+    ["who the user is, an answer that does not say", ME, () => Response.json({}), 2, "The chat could not start: the server did not say who you are."],
+    ["who the user is, an error with status 200", ME, () => Response.json({ error: "down" }), 2, "The chat could not start: the server did not say who you are."],
     ["the bots, an error", BOTS, () => Response.json({ bots: [] }, { status: 503 }), 1, "The chat could not start: the list of bots could not be read."],
     ["the bots, no answer in time", BOTS, hang, 1, "The chat could not start: the list of bots could not be read."],
     ["the bots, no list", BOTS, () => Response.json({}), 1, "The chat could not start: the list of bots could not be read."],
@@ -61,8 +64,10 @@ describe("a page that cannot start", () => {
       expect(page.storage.length).toBe(0);
 
       again(page).click();
+      expect(again(page).getAttribute("aria-disabled")).toBe("true");
       await until("it has asked again", () => count(page, url) === 2 * reads);
       await page.quiet();
+      expect(again(page).hasAttribute("aria-disabled")).toBe(false);
       expect(page.reloads).toBe(0);
       expect(said(page)).toBe(text);
 
@@ -200,14 +205,16 @@ describe("auth off: the user the page opens as", () => {
     expect(shownUser(page)).toBe(USER);
   });
 
-  for (const [what, answer] of [["an error", down], ["no answer in time", hang]] as const) {
+  for (const what of ["a database error", "no answer in time"] as const) {
     test(`the default cannot be read, ${what}: the page opens as the first and says so, and nothing is stored`, async () => {
-      const page = await openPage({ users: three, answer: (c) => (c.url === DEFAULT && c.method === "GET" ? answer() : undefined) });
+      const read = what === "a database error" ? spyOn(preferencesDb, "getBotDefaultUser").mockRejectedValue(new Error("connection lost")) : undefined;
+      const page = await openPage({ users: three, answer: (c) => (c.url === DEFAULT && c.method === "GET" && what === "no answer in time" ? "hang" : undefined) });
       await userIsSet(page);
       await page.quiet();
+      read?.mockRestore();
       expect(said(page)).toBe("The default user could not be read, so the chat opened as Anna.");
       expect(again(page).hidden).toBe(true);
-      expect(page.limits).toEqual(answer === hang ? [10_000] : []);
+      expect(page.limits).toEqual(read ? [] : [10_000]);
       expect(shownUser(page)).toBe("anna");
       expect(page.storage.getItem(STORED_USER)).toBe(null);
       page.choose("#userSelector", "olav");
