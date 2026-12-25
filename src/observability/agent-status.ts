@@ -9,6 +9,7 @@ export type AgentPhase =
   | "saving_response"
   | "sending_telegram"
   | "sending_slack"
+  | "sending_web"
   | "synthesizing_voice"
   | "running_task"
   | "checking_goals"
