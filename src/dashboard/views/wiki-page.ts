@@ -46,6 +46,7 @@ import {
   CODE_REF_CLASS,
   CODE_REF_GROUP_CLASS,
   CODE_REF_LINK_CLASS,
+  CODE_REF_LONG_CLASS,
   CODE_REFS_OFF_CLASS,
   COUNT_PILL_CLASS,
   FOLD_COUNT_CLASS,
@@ -2884,7 +2885,7 @@ function buildWikiPageCss(): string {
     .wiki-article ul, .wiki-article ol { margin: 8px 0 8px 22px; }
     .wiki-article li { margin: 3px 0; }
     .wiki-article blockquote { border-left: 3px solid var(--border-secondary); padding: 6px 12px; margin: 10px 0; color: var(--text-muted); background: var(--bg-surface); border-radius: 0 6px 6px 0; }
-    .wiki-article code { background: var(--bg-inset); padding: 1px 5px; border-radius: 4px; font-size: 12.5px; }
+    .wiki-article code { background: var(--bg-inset); padding: 1px 5px; border-radius: 4px; font-size: 12.5px; overflow-wrap: break-word; }
     .wiki-article code:not(pre > code) {
       background: var(--bg-code-inline); box-shadow: inset 0 0 0 1px var(--code-inline-border);
     }
@@ -2907,6 +2908,12 @@ function buildWikiPageCss(): string {
       border: 1px solid var(--border-secondary); color: var(--text-soft); white-space: nowrap;
       background: var(--bg-inset); box-shadow: none;
     }
+    /* A long chip breaks where other code does, so it stays inside the text. In a
+       table it keeps to one line, so the columns keep their width and the table scrolls. */
+    .wiki-article code.${CODE_REF_LONG_CLASS} { white-space: normal; }
+    .wiki-article :is(td, th) code.${CODE_REF_CLASS} { white-space: nowrap; }
+    /* A flex item is never narrower than its longest word without this. */
+    .wiki-article .check-item > .check-text { min-width: 0; }
     .wiki-article a.${CODE_REF_LINK_CLASS} { text-decoration: none; }
     .wiki-article a.${CODE_REF_LINK_CLASS}:hover code.${CODE_REF_CLASS} { border-color: var(--accent); color: var(--text-primary); }
     .wiki-article.${CODE_REFS_OFF_CLASS} .${CODE_REF_GROUP_CLASS} { display: none; }
@@ -2957,8 +2964,8 @@ function buildWikiPageCss(): string {
     /* Reader-only: StatusRows view="tiles" (statusRowsHtml, views: true). */
     ${statusTilesCss(".wiki-article")}
     /* Reader-only: the <Chart> view (chart-view.ts, views: true). */
-    ${chartViewCss(".wiki-article")}
-    ${questionTableCss(".wiki-article")}
+    ${chartViewCss(":is(.wiki-article, .wiki-wi-rendered)")}
+    ${questionTableCss(":is(.wiki-article, .wiki-wi-rendered)")}
     /* Reader-only: the <Story> view (story-view.ts, views: true). */
     ${storyCss(".wiki-article")}
     /* Reader-only: the <TryRule> view (try-rule-view.ts, views: true). */
@@ -3315,6 +3322,12 @@ function buildWikiPageCss(): string {
       background: var(--bg-inset); border: 1px solid var(--border-secondary); border-radius: 8px; color: var(--text-secondary);
     }
     .wiki-wi-rendered { white-space: pre-line; }
+    /* The page's own picture of a package. Here only the box, an answer's name and «Tick it too» can be pressed. */
+    .wiki-wi-rendered .vc { white-space: normal; }
+    .wiki-wi-live :is(.qp-tick, .qt-pick) { cursor: pointer; }
+    .wiki-wi-live .qp-tick:hover { border-color: var(--text-primary); }
+    .wiki-wi-live .qt-pick:hover { text-decoration: underline; text-underline-offset: 2px; }
+    .wiki-wi-live .qp-add:hover { border-color: var(--text-primary); }
     .wiki-wi-rendered :is(ul, ol) { margin: 4px 0; padding-left: 20px; white-space: normal; }
     .wiki-wi-rendered table { border-collapse: collapse; white-space: normal; display: block; max-width: 100%; overflow-x: auto; }
     /* break-word: under the inherited anywhere a heading breaks mid-word to make its column narrow. */

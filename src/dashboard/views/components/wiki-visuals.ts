@@ -13,6 +13,7 @@
  */
 import { STEPS_ALL_CAPTION, stepsPosText } from "../../../format/steps-focus.ts";
 import { formatNumber, tryRuleReader, wireTryRules } from "../../../format/try-rule-paint.ts";
+import { wireVisits } from "./wiki-package-picture.ts";
 import { syncScrollStop } from "./scroll-stop.ts";
 import { REVEAL_EVENT } from "./wiki-hash-target.ts";
 
@@ -622,6 +623,7 @@ export function initWikiVisuals(doc: Document = document): void {
   });
   wireGlossary(doc);
   wireTryRules(doc, tryRuleReader, formatNumber);
+  wireVisits(doc);
   // The rule tree picker, a story's buttons and the CaseBoard squares show only once their listeners are in place.
   doc.documentElement.classList.add("rt-js", "st-js");
 }

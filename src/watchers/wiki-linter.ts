@@ -68,6 +68,7 @@ const CHECK_SUMMARY: Record<LintCheck, { one: string; many: string }> = {
   "system-map": { one: "system map table problem", many: "system map table problems" },
   story: { one: "story problem", many: "story problems" },
   "try-rule": { one: "problem in a rule to try", many: "problems in rules to try" },
+  "question-visit": { one: "problem in a card's visit", many: "problems in cards' visits" },
   "system-map-drift": { one: "system map drift", many: "system map drifts" },
   "same-work-no-link": { one: "unlinked pair", many: "unlinked pairs" },
   "series-unnamed": { one: "unnamed series", many: "unnamed series" },
