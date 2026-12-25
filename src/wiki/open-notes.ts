@@ -74,8 +74,9 @@ function* calloutOf(lines: readonly string[]): Generator<Callout> {
   if (opens) yield { heading: opens[2]!, body: lines.slice(1) };
 }
 
-/** The `> [!type]` callouts the reader draws, in the page's order. `shapes`:
- *  a list here can be drawn as a label grid (`readerShapesOn`). */
+/** The `> [!type]` callouts the reader draws, in the page's order; two rare ones in
+ *  lists are missed (`src/dashboard/reference/notes.md`). `shapes`: a list here
+ *  can be drawn as a label grid (`readerShapesOn`). */
 function* calloutsIn(blocks: readonly Block[], shapes = true): Generator<Callout> {
   for (const block of blocks) {
     if (block.type === "component") yield* calloutsIn(drawnBlocks(block), shapes && SHAPE_TRANSPARENT.has(block.name));

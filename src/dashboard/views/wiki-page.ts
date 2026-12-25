@@ -180,7 +180,7 @@ export async function renderWikiPage(opts?: {
   startBox?: WikiStartBox | null;
   /** The side panel of that first page; null on a wiki without the box. */
   startSide?: WikiStartSide | null;
-  /** The wiki's language, where the page draws words before the page list tells it: the panel, the box, the quiz. */
+  /** The wiki's language, for what the page draws before the page list tells it; null on a wiki without the panel. */
   language?: QuestionLanguage | null;
 }): Promise<string> {
   const assets = await getWikiAssets();

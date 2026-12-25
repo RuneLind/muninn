@@ -618,7 +618,7 @@ let allPages: WikiListing[] = [];
 let pagesLoaded = false;
 /** Why the boot request for the listing failed, as the first page says it (HTML); null while it has not. */
 let pagesError: string | null = null;
-/** The first page's panel opens views before the listing has come; on any other wiki nothing does. */
+/** The listing has not come, on a wiki with the first page's panel. False on any other wiki, also while its listing is late. */
 const waitsForPages = (): boolean => hasStartSide() && !pagesLoaded;
 /** The server's index-scan instant from `/api/wiki/pages`, kept solely to anchor the
  *  recency reads' `now` (see `recencyNow`). Null until the listing lands / on a
@@ -2505,7 +2505,7 @@ function handlePagesResponse(
     // write asked for (the series editor), where deferring the listing would
     // leave the fold and the header showing the state before the click.
     // So does the first listing under a page opened from the first page's panel:
-    // the rail has nothing to keep, and `bootRender` leaves the page alone.
+    // the rail has nothing to keep, and `bootRender` draws again only what reads the listing.
     view: force || (hasStartSide() && !pagesRefresh.bootRendered) ? "start" : currentViewState(),
     seq,
     fingerprint,

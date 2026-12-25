@@ -308,6 +308,9 @@ test.describe("somebody in the group fag", () => {
       await expect(page.locator("#articleWrap .wiki-empty-state")).toBeVisible();
       await expect(page.locator("body")).not.toContainText(OLD_LINE);
       if (process.env.E2E_SHOTS) await page.screenshot({ path: path.join(process.env.E2E_SHOTS, `list-fails-${width}.png`) });
+      await page.locator("body").press("/");
+      await expect(page.locator(".wiki-find-empty").first()).toHaveText("Couldn't load pages.");
+      await page.keyboard.press("Escape");
       // The window crosses the width where the pane is hidden: the panel goes along.
       await page.setViewportSize({ width: width === 390 ? 1280 : 1000, height: 900 });
       await expect(page.locator(width === 390 ? "#connBody > #wikiStartSide" : "#articleWrap #wikiStartSide")).toBeVisible();
@@ -358,17 +361,18 @@ test.describe("somebody in the group fag", () => {
     await expect(panel(page)).toContainText("Det som er nytt kunne ikke hentes nå.");
   });
 
+  /** A session worked on Rugbrød, the day before its «updated»: on the list's row and in the page's own answer. */
+  const workedMs = Date.parse(`${day(2)}T12:00:00`);
   /** The list as a wiki with a tracker, labels, projects, a session ledger and a shared copy has it. */
   const richList = async (page: Page, held: Promise<void>, lang?: "en", over: Record<string, unknown> = {}) => {
     await page.route("**/api/wiki/pages?*", async (route) => {
       await held;
       const res = await route.fetch();
       const body = (await res.json()) as Record<string, unknown> & { pages: Record<string, unknown>[] };
-      const on = day(2);
-      for (const p of body.pages) if (String(p.relPath).startsWith("bok/")) Object.assign(p, { worked: on, workedIds: ["s1"] });
+      Object.assign(body.pages.find((p) => p.relPath === "concepts/Rugbrød.md")!, { workedMs });
       Object.assign(body.pages.find((p) => p.relPath === "bok/Plan.md")!, { project: "plan" });
       // Known to the list alone, and its reason to the page's own answer alone.
-      Object.assign(body.pages.find((p) => p.relPath === "concepts/Bakekurs.html")!, { worked: on, workedIds: ["s1"], culled: true });
+      Object.assign(body.pages.find((p) => p.relPath === "concepts/Bakekurs.html")!, { culled: true });
       Object.assign(body, {
         folderLabels: { bok: "Kokebok", concepts: "Begreper" },
         typeMap: { bok: "note", concepts: "idea" },
@@ -390,6 +394,7 @@ test.describe("somebody in the group fag", () => {
       if (!body.meta) return route.fulfill({ response: res, json: body });
       if (lang) Object.assign(body.reader ?? {}, { language: lang });
       if (body.meta.relPath === "bok/Plan.md") body.meta.project = "plan";
+      if (body.meta.relPath === "concepts/Rugbrød.md") body.meta.workedMs = workedMs;
       // An issue the page's area works on, whose key is also the name of a page.
       if (body.meta.relPath === "concepts/Rugbrød.md") Object.assign(body, { areas: { workWiki: "verkstedet", efforts: [], issues: [{ key: "SURDEIG", summary: "Mer deig", status: "Åpen" }], jiraBrowseUrl: null } });
       if (body.meta.relPath === "concepts/Bakekurs.html") Object.assign(body.meta, { culled: true, cullReason: "Kurset er slutt", supersededBy: "bok/Plan.md" });
@@ -551,6 +556,7 @@ test.describe("somebody in the group fag", () => {
       const onTime = await sameAsOnTime(browser, whens, { click, width, lang });
       if (click.endsWith(".html")) expect(onTime.split("wiki-explainer-frame").length).toBe(2);
       if (click.endsWith(".html")) expect(onTime).toContain("Kurset er slutt");
+      if (click.includes("Rugbrød")) expect(onTime).toContain("wiki-bc-worked");
       if (click.includes("Rugbrød")) expect(onTime).toMatch(/data-area-issue="SURDEIG">\n?<span>\n?<a /);
       if (click.includes("Borte")) expect(onTime).toContain("wiki-empty-state");
     });
@@ -582,9 +588,12 @@ test.describe("somebody in the group fag", () => {
     });
   }
 
-  test("the table: a page from a first page that is narrowed to a project keeps the project in its address", async ({ browser }) => {
-    expect(await sameAsOnTime(browser, ["late"], { from: "&project=plan&lens=overview", click: "bok/Plan.md" })).toContain("project=plan");
-  });
+  for (const narrowed of ["project=plan", "jira=BAK-1"]) {
+    test(`the table: a page from a first page that is narrowed by ${narrowed} keeps that in its address`, async ({ browser }) => {
+      const [address] = (await sameAsOnTime(browser, ["late"], { from: `&${narrowed}&lens=overview`, click: "bok/Plan.md" })).split("\n");
+      expect(address).toContain(narrowed);
+    });
+  }
 
   test("the table: a page that is gone, opened from a page, leaves that page's bar as the list has it", async ({ browser }) => {
     const act = async (page: Page) => {
@@ -631,7 +640,7 @@ test.describe("somebody in the group fag", () => {
     await expect(focusMode(page)).toHaveCount(1);
   });
 
-  test("a wiki with no panel: a page opened by Forward before the list gets the list beside it, and nothing in it is drawn again", async ({ page }) => {
+  test("a wiki with no panel: the first page is drawn before the list, and the list waits until the reader leaves the page they opened", async ({ page }) => {
     await page.route((url) => url.pathname === "/wiki", async (route) => {
       const res = await route.fetch();
       await route.fulfill({ response: res, body: (await res.text()).replace(/(__WIKI_(?:START|LANGUAGE|START_SIDE)__ = ).*;/g, "$1null;") });
@@ -643,20 +652,30 @@ test.describe("somebody in the group fag", () => {
     let send!: () => void;
     await page.route("**/api/wiki/pages?*", async (route) => (await new Promise<void>((r) => (send = r)), route.continue()));
     await page.reload();
-    await page.goForward();
-    await expect(page.locator("#wikiSimilar")).toHaveCount(1);
-    const now = () => page.evaluate(() => [document.getElementById("wikiBreadcrumb")!.outerHTML, document.querySelector(".wiki-article-head")!.outerHTML]);
+    const opened = async () => {
+      await page.goForward();
+      await expect(page.locator("#wikiSimilar")).toHaveCount(1);
+    };
+    await opened();
+    const count = page.locator("#wikiCount");
+    await expect(count).toHaveText("0 / 0");
+    await page.goBack();
+    await expect(page.locator("#articleWrap .wiki-start")).toHaveCount(1);
+    await opened();
+    const now = () => page.evaluate(() => ["#wikiBreadcrumb", ".wiki-article-head", "#wikiCount"].map((el) => document.querySelector(el)!.outerHTML));
     const before = await now();
+    const answered = page.waitForResponse(/api\/wiki\/pages/);
     send();
-    // As main has it: the listing waits until the reader leaves the page.
-    await page.waitForTimeout(400);
+    await answered;
+    await page.waitForTimeout(300);
     expect(await now()).toEqual(before);
     await page.goBack();
     await expect(page.locator("#wikiList .wiki-quiz-rail-link")).toHaveCount(1);
+    await expect(count).not.toHaveText("0 / 0");
   });
 
-  for (const [width, box] of [[1280, "#connBody"], [390, "#articleWrap"]] as const) {
-    test(`the table: the reader has scrolled down in the panel, ${width} px: what they read and the focus stay when the list comes`, async ({ page }) => {
+  for (const [width, box, leaving] of [[1280, "#connBody", false], [390, "#articleWrap", false], [390, "#articleWrap", true]] as const) {
+    test(`the table: the reader has scrolled down in the panel, ${width} px${leaving ? ", and a page is on its way" : ""}: what they read and the focus stay when the list comes`, async ({ page }) => {
       await page.setViewportSize({ width, height: 420 });
       let send!: () => void;
       await richList(page, new Promise<void>((r) => (send = r)));
@@ -664,13 +683,19 @@ test.describe("somebody in the group fag", () => {
       const topic = page.locator('#wikiStartSide [data-side="notes"] details').first();
       await topic.locator("summary").click();
       await topic.locator("summary").focus();
+      if (leaving) {
+        await page.route("**/api/wiki/page?*", () => {});
+        await clickRel(page, "bok/Plan.md");
+      }
       await page.locator(box).evaluate((el) => (el.scrollTop = 90));
       const now = () => topic.evaluate((el, sel) => ({ at: Math.round(el.getBoundingClientRect().top), open: (el as HTMLDetailsElement).open, focus: el.contains(document.activeElement), scrolled: document.querySelector(sel)!.scrollTop > 0 }), box);
       const before = await now();
       expect(before).toMatchObject({ open: true, focus: true, scrolled: true });
       send();
       await drawnInFull(page);
-      await page.waitForLoadState("networkidle");
+      // The page that is held back keeps the network busy.
+      if (leaving) await page.waitForTimeout(300);
+      else await page.waitForLoadState("networkidle");
       const { at, ...rest } = await now();
       expect(rest).toMatchObject({ open: true, focus: true, scrolled: true });
       // The first page's own style is a few pixels off the loading line's.

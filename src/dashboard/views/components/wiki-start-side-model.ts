@@ -166,7 +166,7 @@ export function notesHtml(heading: string, notes: Fetched<OpenNotes>, all: boole
   );
 }
 
-/** What fag has to do in the quiz; the overview's other words need nothing from them. */
+/** What waits for fag in the quiz. One with an objection or split picks is in neither number: the overview shows it. */
 export function quizCounts(questions: readonly { next: QuizOverviewNext }[]): { waiting: number; picks: number } {
   return {
     waiting: questions.filter((q) => q.next === "waiting").length,

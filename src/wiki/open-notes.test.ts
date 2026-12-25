@@ -62,6 +62,7 @@ describe("which notes count", () => {
     ["a table", "> | a | Not settled yet |"],
     ["the lines around a code fence", "> Not settled\n> ```md\n> yet\n> ```"],
     ["struck-out text over two lines", "> It is ~~not\n> settled~~ yet"],
+    ["a word with a control sign the reader takes away", "> Not sett\x01led yet"],
   ])("the words in %s inside the note count", (_where, lines) => {
     expect(topics(`> [!warning] Yeast\n${lines}`)).toEqual(["Yeast"]);
   });
@@ -112,6 +113,7 @@ describe("the notes are the ones the reader draws", () => {
   });
 
   const C = "> [!note] C — not settled yet\n> Lines.";
+  const D = A.replace(" A ", " D ");
   /** A note as the text of a list item, after its sign. */
   const item = (sign: string, note = A) => `${sign} ${note.replaceAll("\n", `\n${" ".repeat(sign.length + 1)}`)}`;
   const deeper = (md: string) => md.replaceAll(/^(?=.)/gm, "  ");
@@ -130,6 +132,7 @@ describe("the notes are the ones the reader draws", () => {
     ["after text in the item's later paragraph", `- one\n\n  text\n${deeper(A)}\n\n${B}`, ["A", "B"]],
     ["in the last item, with a paragraph after the list", `- one\n${item("-")}\n\nText\n\n${B}`, ["A", "B"]],
     ["the item's text, then what is under it, then the next item", `${item("-")}\n${deeper(item("-", C))}\n${item("-", B)}`, ["A", "C", "B"]],
+    ["without its quote sign", `- ${A.split("\n")[0]!.slice(2)}\n\n${B}`, ["B"]],
     ["a sign that means «more than»", `- > 21 days [!warning] A — not settled yet\n\n${B}`, ["B"]],
     ["a note under a line with that sign", `- > 21 days\n${deeper(A)}\n\n${B}`, ["A", "B"]],
     ["a note under a line with that sign, after a blank line", `- one\n\n  > 21 days\n${deeper(A)}\n\n${B}`, ["B"]],
@@ -143,10 +146,12 @@ describe("the notes are the ones the reader draws", () => {
     ["beside a bold label, with a list under one of them", `${labels(deeper(A))}\n  - x\n\n${B}`, ["A", "B"]],
     ["beside a bold label, with only a check after one of them", `${labels(deeper(A)).replace("light", '<Check pr="1" />')}\n\n${B}`, ["A", "B"]],
     ["beside a bold label too long for its column", `${labels(deeper(A)).replace("Rye", "Rye ".repeat(20))}\n\n${B}`, ["A", "B"]],
+    ["beside a bold label that is long only as it is written", `${labels(deeper(A)).replace("Rye", `[Rye](https://example.com/${"rye".repeat(25)})`)}\n\n${B}`, ["B"]],
     ["beside a bold label, the list in a fold", `<Fold title="F">\n\n${labels(deeper(A))}\n\n</Fold>\n\n${B}`, ["B"]],
     ["beside a bold label, the list in a card", `<Callout>\n\n${labels(deeper(A))}\n\n</Callout>\n\n${B}`, ["A", "B"]],
     ["in a lane", `<NextMoves>\n<Lane kind="you">\n\n- one\n${deeper(A)}\n\n</Lane>\n</NextMoves>\n\n${B}`, ["A", "B"]],
     ["in a lane's list with boxes to tick", `<NextMoves>\n<Lane kind="you">\n\n- [ ] one\n${deeper(A)}\n\n</Lane>\n</NextMoves>\n\n${B}`, ["B"]],
+    ["in the second list of a rule tree, whose first is the tree", `<RuleTree>\n\n- Is it rye?\n${deeper(A)}\n\nText\n\n${item("-", C)}\n\n</RuleTree>\n\n${B}`, ["C", "B"]],
     ["in a lane on its own, its list with boxes to tick", `<Lane kind="you">\n\n- [ ] one\n${deeper(A)}\n\n</Lane>\n\n${B}`, ["A", "B"]],
   ])("a note in a list: %s", (_shape, raw, names) => {
     expect(drawn(raw)).toEqual(names);
@@ -176,15 +181,12 @@ describe("the notes are the ones the reader draws", () => {
 
   test.each(TAGS.map((tag) => [tag]))("%s: a note before and after anything it can hold, and one inside that", (tag) => {
     for (const child of CHILDREN) {
-      for (const body of [`${A}\n\n${child}`, `${child}\n\n${A}`]) {
-        const raw = `${holding(tag, body)}\n\n${B}`;
-        // Sorted: the reader draws a block's text before its lanes.
-        expect({ raw, topics: topics(raw).sort() }).toEqual({ raw, topics: drawn(raw).sort() });
-      }
+      const raw = `${holding(tag, `${A}\n\n${child}\n\n${D}`)}\n\n${B}`;
+      // Sorted: the reader draws a block's text before its lanes.
+      expect({ raw, topics: topics(raw).sort() }).toEqual({ raw, topics: drawn(raw).sort() });
     }
   });
 
-  const D = A.replace(" A ", " D ");
   const inList = (sign: string) => `${sign} one\n${deeper(A)}\n\n   text\n   ${C.replace("\n", "\n   ")}\n   - ${D.replace("\n", "\n     ")}`;
   const LISTS = [inList("-"), inList("1."), inList("- [ ]"), `${inList("-")}\n\nText\n\n${inList("1.")}`, labels(deeper(A)), labels(`\n${deeper(A)}\n`)];
   test.each(TAGS.map((tag) => [tag]))("%s: a note in a list inside it", (tag) => {

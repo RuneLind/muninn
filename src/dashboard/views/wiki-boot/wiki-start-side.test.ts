@@ -232,6 +232,39 @@ test("no room for the pane: under the areas, or the box without them, and it mov
   expect([panel() === null, conn().textContent]).toEqual([true, "Linked from here"]);
 });
 
+/** Where something stands in the window, as a browser would lay it out. */
+const standsAt = (el: Element, top: () => number) => void (el.getBoundingClientRect = () => ({ top: top() }) as DOMRect);
+
+test("something comes above the panel in the page: the page scrolls along only for a reader who has scrolled down to it", () => {
+  narrow = true;
+  draw();
+  const wrap = document.getElementById("articleWrap")!;
+  Object.defineProperty(wrap, "clientHeight", { value: 400 });
+  standsAt(wrap, () => 50);
+  let top = 0;
+  standsAt(panel()!, () => top);
+  for (const [scrolled, at, after] of [[90, 100, 120], [0, 100, 0], [90, 300, 90]] as const) {
+    wrap.scrollTop = scrolled;
+    top = at;
+    mod.keepingSidePlace(() => void (top += 30));
+    expect({ scrolled, at, after: wrap.scrollTop }).toEqual({ scrolled, at, after });
+  }
+});
+
+test("a paint that replaces the focused control: the same one of two alike gets the focus, with nothing scrolled, whatever its id and `aria-` are now", async () => {
+  const { keepingFocus } = await import("../components/wiki-focus-key.ts");
+  const box = document.getElementById("articleWrap")!;
+  const two = (id: string, open: boolean) => `<button class="hop" id="${id}1" aria-expanded="${open}">A</button><button class="hop" id="${id}2" aria-expanded="${open}">B</button><button class="other">C</button>`;
+  box.innerHTML = two("a", true);
+  box.querySelectorAll("button")[1]!.focus();
+  const given: unknown[] = [];
+  keepingFocus(() => {
+    box.innerHTML = two("b", false);
+    for (const b of box.querySelectorAll("button")) b.focus = (how) => void given.push([b.textContent, how]);
+  });
+  expect(given).toEqual([["B", { preventScroll: true }]]);
+});
+
 const drawnFrom = (html: string) => {
   const t = document.createElement("template");
   t.innerHTML = html;
@@ -241,14 +274,15 @@ const drawnFrom = (html: string) => {
 test("markup drawn again over a part in use: what was added, moved and pressed there stays, and only the difference comes", async () => {
   const { holdDrawn } = await import("../components/wiki-redraw.ts");
   const root = document.getElementById("articleWrap")!;
-  root.innerHTML = '<p class="row"><i class="badge">note</i><b>One</b><button id="more">More</button></p><p class="end">End</p>';
+  root.innerHTML = '<p class="row"><i class="badge">note</i><b>One</b><button id="more" aria-expanded="false">More</button></p><p class="end">End</p>';
   const again = holdDrawn(root);
   const button = document.getElementById("more")!;
   button.setAttribute("aria-expanded", "true");
+  button.firstChild!.nodeValue = "Less";
   button.insertAdjacentHTML("afterend", '<u id="pill">3</u>');
   root.querySelector(".end")!.append(root.querySelector("b")!);
-  again(drawnFrom('<p class="row" title="t"><b>Two</b><em>new</em><button id="more">More</button><s>last</s></p><nav>card</nav><p class="end">End</p>'));
-  expect(root.innerHTML).toBe('<p class="row" title="t"><em>new</em><button id="more" aria-expanded="true">More</button><s>last</s><u id="pill">3</u></p><nav>card</nav><p class="end">End<b>Two</b></p>');
+  again(drawnFrom('<p class="row" title="t"><b>Two</b><em>new</em><button id="more" aria-expanded="false">More</button><s>last</s></p><nav>card</nav><p class="end">End</p>'));
+  expect(root.innerHTML).toBe('<p class="row" title="t"><em>new</em><button id="more" aria-expanded="true">Less</button><s>last</s><u id="pill">3</u></p><nav>card</nav><p class="end">End<b>Two</b></p>');
   expect(document.getElementById("more") === button).toBe(true);
 });
 

@@ -1677,7 +1677,7 @@ function parseBlocksInner(
 
   // Which line closes which open, per component name, found in one pass the
   // first time the name opens a block here: a scan of the tail from every open
-  // was O(n²) on a page of opens with no close, or with one, and this parser
+  // was O(n²) on a page of many opens with one close, and this parser
   // re-runs on every streaming chat/wiki-Ask delta. Keyed to THIS `lines` array;
   // recursion into component bodies gets its own.
   const closes = new Map<string, Map<number, number>>();

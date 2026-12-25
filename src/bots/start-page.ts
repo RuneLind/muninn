@@ -44,7 +44,8 @@ const example: Read = (v) => {
   const read = text(v);
   return typeof read === "string" && [...read].length > START_QUESTION_MAX ? REFUSED : read;
 };
-/** Markup is taken away before a note is searched, so words that have any would never be found. */
+/** Markup is taken away before a note is searched, so bold, code or a link in the words would never be found.
+ *  A sign that is markup only at the start of a line («- », «# ») is refused too. */
 const plainWords = (v: unknown, shown: Shown): unknown => {
   const read = typeof v === "string" ? v.normalize("NFC").trim().replace(/\s+/g, " ") : "";
   const { length } = [...read];

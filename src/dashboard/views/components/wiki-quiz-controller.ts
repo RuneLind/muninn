@@ -708,7 +708,7 @@ export function openQuiz(target = quizHref()): void {
   renderQuiz();
 }
 
-/** The quiz fills the article pane, as `?area=` does; `?quiz=overview` shows its «Oversikt». */
+/** The quiz fills the article pane, as `?area=` does; `?quiz=overview` shows its «Oversikt» on a wiki with the first page's panel. */
 export function renderQuiz(): void {
   closeRailPanel();
   deps.applyPendingPages();
