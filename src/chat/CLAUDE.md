@@ -61,15 +61,7 @@ A bot's answer becomes HTML in ONE function, `formatAnswerHtml()` (`src/web/answ
 
 ### The numbers behind an answer's claims
 
-For a bot with `answerSources` (`src/bots/CLAUDE.md`), in a `web` conversation:
-
-- **The slots.** `formatAnswerHtml(text, { sourceSlots: true })` puts an empty `<span class="src-slot">` at the end of each claim, in the order of `answerClaims(text)`: slot n is claim n. Without the option the HTML is byte for byte what it was. A stored answer has them, and so has the bubble that fills while the bot writes, unless it is on a wiki page's thread. A failure text and a `raw=true` read never do.
-- **The state.** `answer_source_checks` holds what a check found; `chatState` holds which checks run now, so a restart in the middle of one leaves "not checked". Live it comes as `source_check` events, on a read as `sourceCheck` on the message (`src/answer-sources/shown.ts`). The two can cross in either order, so the page keeps the newest per message (`noteSourceCheck`) and draws from that when the bubble comes. When `answer_source_checks` cannot be read, the message has its slots and no `sourceCheck`: the page then keeps what it knows, and writes no line when it knows nothing.
-- **Who is checked.** Every `processMessage` call for a web conversation hands over `chatState.sourceCheckHook(…)`, the hivemind router's three too. Only a person's own message starts a check; for a button, a machine's prompt, a `turnInstruction` or a `skipUserSave` turn the server sends `none`. The page never guesses a state. A result that could not be stored is `none` too, as every later read says.
-- **An answer with no claims** (`answerClaims` finds none: «Yes.», only a table, only a `<Callout>`, only code) starts no check, also when it has a link or used another tool. The server sends `none` and writes no row, so no line says that it has nothing to check, which can be untrue.
-- **Its own queue** (`sourceCheckQueue`, `src/core/source-check.ts`), so the memory readings keep their places. When a check's turn comes and the answer is deleted, the model is not asked. A shutdown stops the queue and waits for no check: that answer reads "not checked".
-- **The page.** `views/components/source-checks.ts` fills the slots and writes the one line under the answer. The signs are drawn by CSS, so a copied answer has no numbers in it. Nothing moves when the marks land: a slot has its width from the start and stays with the last letters of its claim, which keep their shape and their line breaks (a zero width non-joiner in Chromium, no text elsewhere, never a box of its own), and the line has room for its longest text. The line under every checked answer says that what has no mark is not checked: a table, a box, code, a heading and a very short paragraph are never cut into claims. 5 seconds after the check's own limit, counted from when the answer came, the page reads the thread once more, and 10 seconds later the line goes away if nobody has told of the check, whatever became of that read. «Could not check» needs the server's word, or a read that found the check unfinished by then. What comes later is still drawn.
-- **A bot without the setting** makes no query, sends no event and gets no slots.
+For a bot with `answerSources` (`src/bots/CLAUDE.md`) an answer in a `web` conversation is checked against the wiki after it is shown, and its claims get numbers. A new `processMessage` call for a web conversation hands over `chatState.sourceCheckHook(…)`, or its answer is never checked. How the marks come to the page and what each line under an answer means: `reference/notes.md`.
 
 ## ConversationType
 
@@ -195,3 +187,9 @@ A wiki page's Discuss thread (`threads.kind = 'wiki'`) shows in /chat under its 
 2. **Status clearing**: Status is cleared in `processor.ts` finally block (not in the say callback) to avoid flickering during multi-chunk responses.
 3. **Thread connector resolution**: Thread's connector overrides bot config — always check the full resolution chain when debugging unexpected model usage.
 4. **Pending messages**: One-time consumption with 5min TTL — if the chat page doesn't poll in time, the message is lost.
+
+## Index
+
+The headings of `reference/notes.md`. `[trap]` marks a section that records a failure or hazard; an unmarked section can still hold a rule, so search before you edit.
+
+- The numbers behind an answer's claims [trap]

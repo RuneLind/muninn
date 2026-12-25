@@ -248,6 +248,17 @@ test("a read taken before the check began does not undo that it runs", async () 
   expect(notes(page)).toEqual(["running"]);
 });
 
+test("an event that the check runs, which comes after a read said how it ended, changes nothing", async () => {
+  const thread = await plainThread();
+  await ask(LOANS.question, thread.id);
+  await ended();
+  const page = await openThread(thread.id);
+  const [message] = await answerRows(thread.id);
+  chatState.publishSourceCheck(await conversation(), { messageId: message!.id as string, state: "running" }, thread.id);
+  await sleep(30);
+  expect([notes(page), signs(page)]).toEqual([["done"], LOANS_SIGNS]);
+});
+
 test.each([["one fewer", LOANS_MARKS.slice(1)], ["one more", [...LOANS_MARKS, { mark: "red" as const }]], ["none", undefined]])(
   "marks that are not as many as the answer's rooms, %s: none is drawn, and the answer reads as not checked", async (_what, marks) => {
     const thread = await plainThread();
@@ -267,6 +278,7 @@ test.each([["20 px from the end", 480, 480], ["at the end", 500, 500], ["far fro
     await ask(LOANS.question, thread.id);
     await shows(page, "running");
     await until("the turn is over", () => !page.thinking());
+    await sleep(5); // the frame the last words asked for, which goes to the end of the list
     const list = page.$("#chatMessages")!;
     // happy-dom lays nothing out: a list of 900 px in a window of 400 px.
     Object.defineProperties(list, { scrollHeight: { value: 900 }, clientHeight: { value: 400 } });

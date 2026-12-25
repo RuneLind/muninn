@@ -709,7 +709,8 @@ describe("checkAnswerSources", () => {
       expect(marks((await run({ toolCalls: [{ name, output: LOANS }] }, FIRST, SECOND)).result)).toEqual(["full", "half", "red"]);
     });
 
-    test.each(["mcp__library__code_search", "library-code_search", "mcp__library__old-library_read", "library_read_all", "old_library_read", "mcp__library__library_read_all", "library-library_read_all"])(
+    test.each(["mcp__library__code_search", "library-code_search", "mcp__library__old-library_read", "library_read_all", "old_library_read", "mcp__library__library_read_all", "library-library_read_all",
+      "x-tool_search_tool", "tool_search_tool_regex", "myToolSearch", "ToolSearchAll"])(
       "«%s» is another tool", async (name) => {
         expect((await run({ toolCalls: [read, { name, output: LOANS }] }, FIRST, SECOND)).result).toMatchObject({ reason: "other_source" });
       });

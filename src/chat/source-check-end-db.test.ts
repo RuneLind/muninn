@@ -48,6 +48,13 @@ test.each([[5, CHECKED], [30, ""]])("the last read hangs, and the event comes %i
   expect(await atTheEnd(page, { [second]: () => end(page, id, thread.id, "done", false) })).toEqual([CHECKING, at10, CHECKED, 1]);
 });
 
+test("the page is told of the end in time: it reads the thread no more", async () => {
+  const thread = await plainThread();
+  const { page, id } = await secondBefore(thread.id, "running");
+  await end(page, id, thread.id, "done", false);
+  expect(await atTheEnd(page)).toEqual([CHECKED, CHECKED, CHECKED, 0]);
+});
+
 test("the server forgot the conversation: the last read makes it again and says that the answer is not checked", async () => {
   const { page } = await secondBefore((await plainThread()).id, "none");
   chatState.clear();

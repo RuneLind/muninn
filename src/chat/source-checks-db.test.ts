@@ -128,8 +128,10 @@ test("the earlier question is a person's last one in the same thread, not the an
   expect((await rows()).map((r) => [r.earlier_id, r.had_earlier])).toEqual([[null, false], [null, false]]);
   await ask(ROOMS.question, one.id);
   await ended(3);
-  const [first] = await getDb()`SELECT id FROM messages WHERE role = 'user' AND thread_id = ${one.id} ORDER BY created_at`;
-  expect((await rows()).at(-1)).toMatchObject({ earlier_id: first!.id, had_earlier: true });
+  await ask(LOANS.question, one.id);
+  await ended(4);
+  const asked = await getDb()`SELECT id FROM messages WHERE role = 'user' AND thread_id = ${one.id} ORDER BY created_at`;
+  expect((await rows()).slice(2).map((r) => [r.earlier_id, r.had_earlier])).toEqual([[asked[0]!.id, true], [asked[1]!.id, true]]);
 });
 
 /** A turn through `processMessage` itself, and what its caller is told and sent. */
