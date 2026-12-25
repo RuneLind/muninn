@@ -750,3 +750,39 @@ describe("a story in the file", () => {
     expect([css.includes("red"), css.includes("blue"), css.includes("pink")]).toEqual([true, true, false]);
   });
 });
+
+describe("a case board's limit view in the file", () => {
+  const yaml = Array.from({ length: 14 }, (_, i) => `- {id: LIB-${i + 1}, status: ${i % 2 ? "ok" : "wrong"}, days: ${i + 1}}`).join("\n");
+  const md = '<CaseBoard src="loans.yaml" view="limit" number="days" limit="12" unit="days" />\n';
+  const board = renderWikiHtml(md, () => undefined, { wiki: "f", views: true, files: new Map([["loans.yaml", { ok: true, text: yaml }]]) });
+  const cleaned = cleanExport({ ...captured(), articleHtml: `<div class="wiki-article lens-all">${board}</div>`, darkSvgs: [] });
+
+  test("the file's own script moves the line, lists the cases over it and opens one", () => {
+    const w = new Window();
+    const d = w.document;
+    const file = buildStandaloneHtml({ title: "t", description: "", css: "", ...cleaned, source: "w/p", date: "d", lang: "en" });
+    d.documentElement.innerHTML = file.replace(/^<!DOCTYPE html>\s*<html[^>]*>|<\/html>\s*$/gi, "");
+    const script = [...file.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).join("\n");
+    new Function("document", "window", script)(d, w);
+    expect(d.documentElement.classList.contains("cbl-js")).toBe(true);
+    expect([...d.querySelectorAll(".cbl :is(button, input)")].filter((b) => b.hasAttribute("disabled"))).toEqual([]);
+    const side = (s: string) => d.querySelector(`[data-cbl-side=${s}] strong`)!.textContent;
+    const listed = () => [...d.querySelectorAll(".cbl-list > li:not([hidden]) .cbl-ref")].map((a) => a.textContent);
+    expect([side("under"), side("over"), listed()]).toEqual(["12 days or less: 12 cases", "Over 12 days: 2 cases", ["LIB-14", "LIB-13"]]);
+    const range = d.querySelector("input.cbl-range") as unknown as HTMLInputElement;
+    range.value = "2";
+    range.dispatchEvent(new w.Event("input", { bubbles: true }) as unknown as Event);
+    expect([side("under"), side("over"), listed().length, listed().at(-1)]).toEqual(["2 days or less: 2 cases", "Over 2 days: 12 cases", 10, "LIB-5"]);
+    expect(range.getAttribute("aria-valuetext")).toBe("2 days. Over: 12 cases");
+    const more = d.querySelector(".cbl-more") as unknown as HTMLButtonElement;
+    expect([more.hidden, more.textContent]).toEqual([false, "Show all 12"]);
+    more.click();
+    expect([listed().length, more.textContent]).toEqual([12, "Show the first 10"]);
+    (d.querySelector(".cbl-mark") as unknown as HTMLButtonElement).click();
+    expect(d.querySelector(".cbl .cb-dots-say")!.textContent).toBe("LIB-1 — wrong, 1 days");
+  });
+
+  test("the rule for a pressed mark survives the CSS pruning", () => {
+    expect(prunedCss('.cb-dot[aria-pressed="true"] { color: red } .cb-dot[aria-pressed="mixed"] { color: blue }', cleaned)).toMatch(/red(?!.*blue)/s);
+  });
+});

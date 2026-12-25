@@ -14,7 +14,7 @@ import { READER_ONLY_ATTR } from "./reader-lens.ts";
 import { visibleText } from "./report-top.ts";
 
 /** A glyph per status, so a square never rests on its colour alone. */
-const GLYPH: Record<CaseStatus | "unknown", string> = { hold: "‖", wait: "…", wrong: "✕", none: "–", ok: "✓", unknown: "?" };
+export const CASE_GLYPH: Record<CaseStatus | "unknown", string> = { hold: "‖", wait: "…", wrong: "✕", none: "–", ok: "✓", unknown: "?" };
 
 /** The group's name, in the wiki's language; the board's `src` and an ordinal tell two boards apart. */
 const GROUP_NAME: Record<CaseDotsBoard["language"], string> = { en: "Cases by status", no: "Saker etter status" };
@@ -25,7 +25,7 @@ export function caseDotsViewHtml(cases: readonly BoardCase[], labels: CaseLabels
   const groups = groupCases([...cases])
     .map((g) => {
       const label = caseStatusLabel(g.status, labels);
-      const glyph = GLYPH[g.status];
+      const glyph = CASE_GLYPH[g.status];
       const dots = g.cases
         .map((c) => {
           const name = `${c.id}: ${label}`;

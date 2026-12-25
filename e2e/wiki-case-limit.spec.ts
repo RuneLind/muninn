@@ -1,0 +1,264 @@
+/**
+ * `<CaseBoard view="limit">` in the /wiki reader (`src/format/case-limit-view.ts`,
+ * the client in `views/components/wiki-case-picture.ts`): a real muninn over a
+ * throwaway wiki.
+ *
+ * What a unit test cannot show: the line follows a real drag and the slider's
+ * arrow keys, and stands between the marks its counts divide; a mark opens its
+ * case and never moves the line; no mark covers another; nothing runs past the
+ * page at 1440, 1280 and 390 px in either theme, and the words read at 4.5:1;
+ * print keeps the picture; and the exported file works opened from disk.
+ *
+ * Synthetic fixtures only: an invented library.
+ */
+
+import { test, expect, type Locator, type Page } from "@playwright/test";
+import { spawn, type ChildProcess } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { e2eEnv } from "./e2e-env.ts";
+import { e2ePort } from "./ports.ts";
+import { paintedContrast } from "./contrast.ts";
+
+const PORT = e2ePort("wiki-case-limit");
+const BASE = `http://127.0.0.1:${PORT}`;
+const REPO_ROOT = path.resolve(new URL(".", import.meta.url).pathname, "..");
+const WIKI = "e2e-case-limit";
+
+const LABELS = 'labels="ok:came back in time,wrong:came back late,wait:still out"';
+const DAYS: [number, string][] = [
+  [2, "ok"], [3, "ok"], [5, "ok"], [5, "ok"], [5, "wrong"], [8, "ok"], [9, "ok"], [9, "ok"], [12, "ok"], [13, "ok"], [14, "ok"], [14, "ok"],
+  [15, "wrong"], [18, "wait"], [21, "wrong"], [40, "wait"],
+];
+const LOANS = [
+  ...DAYS.map(([d, s], i) => `- {id: LIB-${100 + i}, status: ${s}, days: ${d}, kort: Shelf ${i + 1}}`),
+  "- {id: LIB-200, status: ok, kort: Nobody wrote the day down}",
+  '- {id: LIB-201, status: hold, days: "7"}',
+].join("\n");
+const PILE = [
+  ...Array.from({ length: 120 }, (_, i) => `- {id: P-${i}, status: ${i % 9 ? "ok" : "wrong"}, hours: ${(i % 24) / 24}}`),
+  ...Array.from({ length: 30 }, (_, i) => `- {id: Q-${i}, status: ${i % 4 ? "ok" : "wrong"}, hours: ${(1 + i * 1.27).toFixed(2)}}`),
+].join("\n");
+const page = (title: string, body: string) => `---\ntitle: ${title}\ntype: note\n---\n\n# ${title}\n\n[The boards](#boards)\n\n## Boards\n\n${body}\n`;
+const FILES: Record<string, string> = {
+  "loans.yaml": LOANS,
+  "pile.yaml": PILE,
+  "loans.mdx": page("Loans", `<CaseBoard src="loans.yaml" view="limit" number="days" limit="14" unit="days" ${LABELS} />`),
+  "pile.mdx": page("Pile", `<CaseBoard src="pile.yaml" view="limit" number="hours" limit="2.5" unit="hours" ${LABELS} />`),
+  "refused.mdx": page("Refused", `<CaseBoard src="loans.yaml" view="limit" number="weeks" limit="2" />`),
+};
+
+let server: ChildProcess | undefined;
+let root = "";
+
+test.beforeAll(async ({}, info) => {
+  info.setTimeout(90_000);
+  root = await mkdtemp(path.join(tmpdir(), "muninn-e2e-case-limit-"));
+  for (const [rel, text] of Object.entries(FILES)) await writeFile(path.join(root, rel), text, "utf8");
+  server = spawn("bun", ["run", "src/index.ts"], {
+    cwd: REPO_ROOT,
+    env: { ...process.env, ...e2eEnv(), DASHBOARD_PORT: String(PORT), DASHBOARD_HOST: "127.0.0.1", SCHEDULER_ENABLED: "false", WIKI_EXTRA: `${WIKI}=${root}` },
+    stdio: "ignore",
+  });
+  const deadline = Date.now() + 30_000;
+  for (;;) {
+    try {
+      if ((await fetch(`${BASE}/api/wiki/pages?wiki=${WIKI}`)).ok) break;
+    } catch {
+      /* not up yet */
+    }
+    if (Date.now() > deadline) throw new Error("dedicated muninn did not start on port " + PORT);
+    await new Promise((r) => setTimeout(r, 400));
+  }
+});
+
+test.afterAll(async () => {
+  server?.kill("SIGTERM");
+  if (root) await rm(root, { recursive: true, force: true });
+});
+
+const picture = (p: Page) => p.locator(".wiki-article .cbl");
+async function open(p: Page, rel: string, width = 1440, focus = false): Promise<Locator> {
+  await p.setViewportSize({ width, height: 1000 });
+  await p.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(rel)}`);
+  await expect(p.locator(".wiki-article .caseboard")).toBeVisible();
+  if (focus) {
+    await p.locator("body").press("f");
+    await expect(p.locator("#wikiFocusExit")).toBeVisible();
+  }
+  return picture(p);
+}
+const head = (b: Locator, side: "under" | "over") => b.locator(`[data-cbl-side=${side}] strong`);
+const parts = (b: Locator, side: "under" | "over") => b.locator(`[data-cbl-side=${side}] .cbl-part`);
+const listed = (b: Locator) => b.locator(".cbl-list > li:visible .cbl-ref");
+const mark = (b: Locator, id: string) => b.locator(`.cbl-mark[aria-label^="LIB-${id}:"]`);
+const middle = async (l: Locator) => {
+  const r = (await l.boundingBox())!;
+  return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+};
+
+/** Drag the handle until the line is `dx` px from where it stood. */
+async function dragBy(p: Page, b: Locator, dx: number): Promise<void> {
+  // Not scrollIntoViewIfNeeded: the reader's bar covers the top of the pane.
+  await b.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  const from = await middle(b.locator(".cbl-grip"));
+  await p.mouse.move(from.x, from.y);
+  await p.mouse.down();
+  await p.mouse.move(from.x + dx / 2, from.y + 30, { steps: 5 });
+  await p.mouse.move(from.x + dx, from.y + 60, { steps: 5 });
+  await p.mouse.up();
+}
+
+/** Drag the line to the right of `id`'s mark, read the counts, and go on with the arrow keys. */
+async function dragAndKeys(p: Page, b: Locator): Promise<void> {
+  await expect(head(b, "under")).toHaveText("14 days or less: 12 cases");
+  await expect(head(b, "over")).toHaveText("Over 14 days: 4 cases");
+  const line = (await middle(b.locator(".cbl-line"))).x;
+  expect(line).toBeGreaterThan((await middle(mark(b, "111"))).x);
+  expect(line).toBeLessThan((await middle(mark(b, "112"))).x);
+
+  await dragBy(p, b, (await middle(mark(b, "104"))).x + 4 - line);
+  await expect(head(b, "over")).toHaveText("Over 5 days: 11 cases");
+  await expect(parts(b, "under")).toHaveText(["…0 still out", "✕1 came back late", "✓4 came back in time"]);
+  await expect(parts(b, "over")).toHaveText(["…2 still out", "✕2 came back late", "✓7 came back in time"]);
+  await expect(b.locator(".cbl-grip")).toHaveText("5 days");
+  await expect(listed(b)).toHaveCount(10);
+  await b.getByRole("button", { name: "Show all 11" }).click();
+  await expect(listed(b)).toHaveCount(11);
+
+  // The slider takes over where the drag ended.
+  await b.locator(".cbl-range").focus();
+  await p.keyboard.press("ArrowLeft");
+  await expect(head(b, "over")).toHaveText("Over 4 days: 14 cases");
+  await p.keyboard.press("End");
+  await expect(head(b, "over")).toHaveText("Over 40 days: 0 cases");
+  await expect(b.locator(".cbl-over")).toBeHidden();
+}
+
+test("the line follows a drag and the arrow keys, and the counts follow the line", async ({ page: p }) => {
+  const b = await open(p, "loans.mdx");
+  await dragAndKeys(p, b);
+  await p.keyboard.press("Home");
+  await expect(head(b, "under")).toHaveText("0 days or less: 0 cases");
+  await dragBy(p, b, 40);
+  // After a drag the slider has the focus.
+  await expect(b.locator(".cbl-range")).toBeFocused();
+  // The thumb stands under the line, at both ends.
+  for (const key of ["Home", "End"]) {
+    await p.keyboard.press(key);
+    await expect(b.locator(".cbl-range")).toHaveCSS("outline-style", "solid");
+    const line = (await middle(b.locator(".cbl-line"))).x;
+    const r = (await b.locator(".cbl-range").boundingBox())!;
+    expect(Math.abs(line - (key === "Home" ? r.x + 8 : r.x + r.width - 8))).toBeLessThan(1.5);
+  }
+});
+
+test("a mark opens its case, by mouse and by keys, and leaves the line where it is", async ({ page: p }) => {
+  const b = await open(p, "loans.mdx");
+  const say = b.locator(".cb-dots-say");
+  await mark(b, "114").click();
+  await expect(say).toHaveText("LIB-114 — came back late, 21 days: Shelf 15");
+  await expect(head(b, "over")).toHaveText("Over 14 days: 4 cases");
+  await p.keyboard.press("ArrowRight");
+  await expect(mark(b, "115")).toBeFocused();
+  await expect(mark(b, "115")).toHaveCSS("outline-style", "solid");
+  await p.keyboard.press("Enter");
+  await expect(say).toHaveText("LIB-115 — still out, 40 days: Shelf 16");
+  await expect(b.locator('.cbl-mark[aria-pressed="true"]')).toHaveCount(1);
+  await expect(b.locator('.cbl-mark[tabindex="0"]')).toHaveCount(1);
+  await expect(b.locator(".cbl-none")).toHaveText("2 cases have no number: LIB-200, LIB-201");
+  // Its id leads to its row, also one the board has folded away.
+  await p.keyboard.press("Home");
+  await b.locator(".cbl-none").getByRole("link", { name: "LIB-200" }).click();
+  await expect(p.locator("#case-lib-200")).toBeInViewport();
+});
+
+for (const scheme of ["light", "dark"] as const) {
+  for (const width of [1440, 1280, 390]) {
+    test(`${width} px, ${scheme}: no mark covers another, nothing runs past the page, and the words can be read`, async ({ page: p }) => {
+      await p.emulateMedia({ colorScheme: scheme });
+      for (const rel of ["loans.mdx", "pile.mdx"]) {
+        const b = await open(p, rel, width, width === 390);
+        await b.scrollIntoViewIfNeeded();
+        await b.screenshot({ path: test.info().outputPath(`${rel}-${width}-${scheme}.png`) });
+        expect(await p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+        const out = await b.evaluate((el) => {
+          const board = el.closest(".caseboard")!.getBoundingClientRect();
+          return [...el.querySelectorAll("*")].filter((n) => n.getClientRects().length && (n.getBoundingClientRect().right > board.right + 0.5 || n.getBoundingClientRect().left < board.left - 0.5)).map((n) => n.className);
+        });
+        expect(out).toEqual([]);
+        if (rel === "loans.mdx") {
+          const covered = await b.locator(".cbl-mark").evaluateAll((els) => {
+            const r = els.map((e) => e.getBoundingClientRect());
+            return r.flatMap((x, i) => r.slice(i + 1).filter((y) => x.left < y.right - 0.5 && y.left < x.right - 0.5 && x.top < y.bottom - 0.5 && y.top < x.bottom - 0.5)).length;
+          });
+          expect(covered).toBe(0);
+        }
+        for (const words of [head(b, "over"), b.locator(".cbl-part").first(), b.locator(".cbl-grip"), b.locator(".cbl-axis span").first(), b.locator(".cbl-head"), listed(b).first(), b.locator(".cbl-mark.cb-dot-wrong").last(), b.locator(".cbl-mark.cb-dot-ok").last()]) {
+          expect(await paintedContrast(words), String(words)).toBeGreaterThanOrEqual(4.5);
+        }
+      }
+    });
+  }
+}
+
+test("a finger drags the handle, and a scroll that starts on the picture leaves the line alone", async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true });
+  const p = await ctx.newPage();
+  const b = await open(p, "loans.mdx", 390, true);
+  await b.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  const cdp = await ctx.newCDPSession(p);
+  const swipe = async (from: { x: number; y: number }, dx: number, dy: number) => {
+    const send = (type: string, touchPoints: { x: number; y: number }[]) => cdp.send("Input.dispatchTouchEvent", { type: type as "touchStart", touchPoints });
+    await send("touchStart", [from]);
+    for (let i = 1; i <= 8; i++) await send("touchMove", [{ x: from.x + (dx * i) / 8, y: from.y + (dy * i) / 8 }]);
+    await send("touchEnd", []);
+  };
+  await swipe(await middle(b.locator(".cbl-grip")), 60, 0);
+  await expect(head(b, "over")).toHaveText("Over 24 days: 1 case");
+  // Straight down on an empty part of the picture.
+  const plot = (await b.locator(".cbl-marks").boundingBox())!;
+  await swipe({ x: plot.x + plot.width * 0.7, y: plot.y + 45 }, 0, -120);
+  await expect(head(b, "over")).toHaveText("Over 24 days: 1 case");
+  await ctx.close();
+});
+
+test("print keeps the picture and leaves the controls out; a board that cannot be drawn says why", async ({ page: p }) => {
+  const b = await open(p, "loans.mdx");
+  await p.emulateMedia({ media: "print" });
+  await expect(b.locator(".cbl-mark").first()).toBeVisible();
+  await expect(b.locator(".cbl-line")).toBeVisible();
+  await expect(b.locator(".cbl-range, .cbl-more")).toHaveCount(2);
+  for (const c of await b.locator(".cbl-range, .cbl-more").all()) await expect(c).toBeHidden();
+  await b.screenshot({ path: test.info().outputPath("print.png") });
+  await p.emulateMedia({ media: "screen" });
+
+  await open(p, "refused.mdx");
+  await expect(picture(p)).toHaveCount(0);
+  await expect(p.locator(".caseboard .cb-warning")).toHaveText('No picture, only the rows: no case has a number in "weeks"');
+  await expect(p.locator(".caseboard .cb-row:visible").first()).toBeVisible();
+});
+
+test("the exported file works opened from disk", async ({ browser }) => {
+  test.setTimeout(90_000);
+  const out = test.info().outputPath("loans.html");
+  const code = await new Promise<number | null>((done) => {
+    spawn("bun", ["scripts/wiki-export-html.ts", WIKI, "loans.mdx", out, "--base", BASE], { cwd: REPO_ROOT, stdio: "ignore" }).on("exit", done);
+  });
+  expect(code).toBe(0);
+  const p = await browser.newPage({ viewport: { width: 1280, height: 1000 } });
+  const errors: string[] = [];
+  p.on("pageerror", (e) => errors.push(e.message));
+  await p.goto(pathToFileURL(out).href);
+  const b = picture(p);
+  await b.screenshot({ path: test.info().outputPath("export.png") });
+  await dragAndKeys(p, b);
+  await mark(b, "114").click();
+  await expect(b.locator(".cb-dots-say")).toHaveText("LIB-114 — came back late, 21 days: Shelf 15");
+  await b.locator(".cbl-none").getByRole("link", { name: "LIB-200" }).click();
+  await expect(p.locator("#case-lib-200")).toBeInViewport();
+  expect(errors).toEqual([]);
+  await p.close();
+});

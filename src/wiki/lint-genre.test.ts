@@ -321,6 +321,14 @@ describe("genre-picture: the other genres (Table A)", () => {
   ])("A53: CaseBoard dots with %s", (_n, n, fires) => {
     expect(picture(lint("plans/x.mdx", doc(g("investigation"), H1, DOTS), caseFiles(n)))).toBe(fires);
   });
+  test.each([
+    ["the reader draws", 'limit="2"', false],
+    ["the reader cannot draw", 'limit="soon"', true],
+  ])("a CaseBoard limit view %s", (_n, limit, fires) => {
+    const cases = Array.from({ length: 5 }, (_, i) => `- {id: C-${i}, status: ok, days: ${i}}`).join("\n");
+    const body = [`<CaseBoard src="cases.yaml" view="limit" number="days" ${limit} />`, ""];
+    expect(picture(lint("plans/x.mdx", doc(g("investigation"), H1, body), new Map([["cases.yaml", { ok: true, text: cases }]])))).toBe(fires);
+  });
   test("A53: CaseBoard dots with an unreadable src stays silent (D23)", () => {
     expect(picture(lint("plans/x.mdx", doc(g("investigation"), H1, DOTS), new Map([["cases.yaml", { ok: false, reason: "unavailable" }]])))).toBe(false);
   });

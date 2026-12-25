@@ -34,6 +34,9 @@ export interface BoardCase {
   /** The optional one-line summary the reader shows (D42); empty when absent. */
   kort: string;
   refs: string[];
+  /** Every other field the file writes as a real, finite number (`days: 23`);
+   *  text that looks like one (`"23"`) is not here. */
+  numbers: ReadonlyMap<string, number>;
 }
 
 export type CaseCounts = Record<CaseStatus | "unknown", number>;
@@ -104,6 +107,8 @@ function field(name: string, v: unknown, notes: Notes): string {
 /** A field as one inline run. */
 const oneLine = (s: string) => s.replace(/\s*[\r\n]\s*/g, " ");
 
+const TEXT_FIELDS: ReadonlySet<string> = new Set(["id", "status", "owner", "note", "kort", "refs"]);
+
 /** One list entry as a case; `"skip"` when it is not a mapping with an `id`
  *  key, `"empty"` when that id is empty. */
 function toCase(entry: unknown, notes: Notes): Omit<BoardCase, "anchor"> | "skip" | "empty" {
@@ -127,6 +132,7 @@ function toCase(entry: unknown, notes: Notes): Omit<BoardCase, "anchor"> | "skip
     note: oneLine(field("note", entry.note, notes)),
     kort: oneLine(field("kort", entry.kort, notes)),
     refs: refsRaw.map((r) => oneLine(field("refs", r, notes))).filter(Boolean),
+    numbers: new Map(Object.entries(entry).filter((e): e is [string, number] => !TEXT_FIELDS.has(e[0]) && Number.isFinite(e[1]))),
   };
 }
 
@@ -300,6 +306,22 @@ export interface CaseDotsBoard {
 
 /** The reader's dots view (`case-dots-view.ts`), passed to `formatWebHtml`. */
 export type CaseDotsViewRenderer = (cases: readonly BoardCase[], labels: CaseLabels, board: CaseDotsBoard) => string;
+
+/** The attributes `view="limit"` reads, as written. */
+export interface CaseLimitAttrs {
+  number?: string;
+  limit?: string;
+  unit?: string;
+}
+
+/** The reader's limit view (`case-limit-view.ts`), passed to `formatWebHtml`:
+ *  the picture, or (`drawn: false`) the line that says why there is none. */
+export type CaseLimitViewRenderer = (
+  board: Extract<CaseBoardData, { ok: true }>,
+  labels: CaseLabels,
+  attrs: CaseLimitAttrs,
+  at: CaseDotsBoard,
+) => { html: string; drawn: boolean };
 
 /** `labels="hold:holdt ute,wait:venter"` read into status → label. A key that
  *  is not a case status, or an entry with no `:` or an empty side, is kept in

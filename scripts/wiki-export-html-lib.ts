@@ -10,6 +10,8 @@
 import type { Browser } from "@playwright/test";
 import { Window } from "happy-dom";
 import { SYSTEM_PALETTES } from "../src/dashboard/views/components/palettes.ts";
+import { caseLimitState } from "../src/format/case-limit.ts";
+import { installCasePictures } from "../src/dashboard/views/components/wiki-case-picture.ts";
 import { NO_ANSWER } from "../src/format/question-package.ts";
 import { parseQuestionLanguage } from "../src/format/question-labels.ts";
 import { paintPackage, readPackage } from "../src/dashboard/views/components/wiki-package-picture.ts";
@@ -60,6 +62,8 @@ export const WIRED_CONTROLS = [
   ".wiki-count-pill-decisions",
   "section.vc button[data-vc-mode]",
   "section.st button[data-st-pick]",
+  ".cbl button",
+  "input.cbl-range",
   "button.dl-more",
   "section.decision-log > button.dl-all",
   "section.status-rows > button.sr-all",
@@ -542,6 +546,8 @@ export function stateVariants(articleHtml: string): string[] {
   states.querySelectorAll(".dl-item").forEach((e) => e.classList.add("dl-expanded"));
   states.querySelectorAll("section.decision-log").forEach((e) => e.classList.add("lens-show-all"));
   states.querySelectorAll("details").forEach((d) => (d.hasAttribute("open") ? d.removeAttribute("open") : d.setAttribute("open", "")));
+  // A mark that is pressed, in a case board's limit view.
+  states.querySelectorAll(".cbl button.cb-dot").forEach((e) => e.setAttribute("aria-pressed", "true"));
   const lens = (l: string) => {
     const b = parse(articleHtml);
     const art = b.querySelector(".wiki-article");
@@ -679,7 +685,7 @@ ${script}
 
 
 
-/** The exported page's script: theme cycle, lens switch and «Om siden», chart mode, a story's case, decision expand and show-all, in-page links, diagram full-window. */
+/** The exported page's script: theme cycle, lens switch and «Om siden», chart mode, a story's case, a case board's line, decision expand and show-all, in-page links, diagram full-window. */
 export function exportScript(labels: ExportLabels): string {
   return `(() => {
   const root = document.documentElement;
@@ -721,6 +727,8 @@ export function exportScript(labels: ExportLabels): string {
     story.dataset.stCase = b.dataset.stPick;
     story.querySelectorAll("button[data-st-pick]").forEach((o) => o.setAttribute("aria-pressed", String(o === b)));
   }));
+  // A case board's limit view: the reader's own code, by its source.
+  (${installCasePictures.toString()})(document, ${caseLimitState.toString()});
   const labels = ${JSON.stringify(labels)};
   // The reader's setExpanded and setAllShown (wiki-lens.ts), both labels from its word tables.
   const setExpanded = (item, on) => {
@@ -772,6 +780,9 @@ export function exportScript(labels: ExportLabels): string {
     if (item?.querySelector(":scope > .dl-text > .dl-more")) setExpanded(item, true);
     const section = t.closest(".dl-older")?.closest("section.decision-log");
     if (section) setAllShown(section, true);
+    // And a case row its group folds away is shown; the group's own button does nothing in the file.
+    const group = t.closest(".cb-folded")?.closest(".cb-group");
+    if (group) { group.classList.add("lens-show-all"); group.querySelectorAll(":scope > button").forEach((b) => { b.hidden = true; }); }
     // And anything past a status block's cut shows the block.
     const rows = t.closest(".sr-folded")?.closest("section.status-rows");
     if (rows) setRowsShown(rows, true);

@@ -468,6 +468,7 @@ export const PEEK_STRIP_SELECTOR = [
   ...PEEK_PAGE_CHAIN_CHROME,
   "gl-tip",
   "cb-dots",
+  "cbl",
   // The mermaid enhancer's ⤢ button: its listener does not survive a copy.
   "diagram-expand",
 ]
