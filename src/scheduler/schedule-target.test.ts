@@ -8,8 +8,8 @@ const interval: ScheduleFields = { ...cron, scheduleDays: null, scheduleInterval
 /** What a change to `row` writes, and what it leaves out. `asNew`: from a "new" answer with the row's title. */
 const change = (row: ScheduleFields, raw: RawSchedule, asNew = false): any => {
   const wish = readWish(raw, row, asNew);
-  const { fields, noClock } = planChange(row, wish);
-  return { fields, ...(noClock ? { noClock } : {}), ...(wish.unusable.length ? { unusable: wish.unusable } : {}), ...(wish.tooLong ? { tooLong: true } : {}) };
+  const { fields, noClock, kept } = planChange(row, wish);
+  return { fields, ...(noClock ? { noClock } : {}), ...(kept ? { kept } : {}), ...(wish.unusable.length ? { unusable: wish.unusable } : {}), ...(wish.tooLong ? { tooLong: true } : {}) };
 };
 const again = (row: ScheduleFields, raw: RawSchedule) => change(row, raw, true);
 const fresh = (raw: RawSchedule): any => {
@@ -20,9 +20,9 @@ const fresh = (raw: RawSchedule): any => {
 describe("a field that cannot be used", () => {
   test.each([
     [{ days: "weekdays" }, "days"], [{ days: ["1", 2] }, "days"], [{ days: [8, 4] }, "days"], [{ days: [-1] }, "days"], [{ days: [2.5] }, "days"], [{ days: [null] }, "days"], [{ days: 0 }, "days"], [{ days: {} }, "days"],
-    [{ interval_ms: 0 }, "interval"], [{ interval_ms: 59_999 }, "interval"], [{ interval_ms: -HOUR }, "interval"], [{ interval_ms: "7200000" }, "interval"], [{ interval_ms: Infinity }, "interval"], [{ interval_ms: 1e15 }, "interval"], [{ interval_ms: [HOUR] }, "interval"],
+    [{ interval_ms: 59_999 }, "interval"], [{ interval_ms: -HOUR }, "interval"], [{ interval_ms: "7200000" }, "interval"], [{ interval_ms: Infinity }, "interval"], [{ interval_ms: 1e15 }, "interval"], [{ interval_ms: [HOUR] }, "interval"],
     [{ timezone: "Mars/Base" }, "zone"], [{ timezone: "" }, "zone"], [{ timezone: 2 }, "zone"], [{ timezone: "+02:00" }, "zone"], [{ timezone: "EST" }, "zone"], [{ timezone: "CET" }, "zone"],
-    [{ hour: 24 }, "time"], [{ hour: -1 }, "time"], [{ hour: 8.5 }, "time"], [{ hour: "8" }, "time"], [{ minute: 60 }, "time"], [{ minute: "0" }, "time"], [{ hour: 25, minute: 75 }, "time"], [{ hour: 9, minute: 60 }, "time"],
+    [{ hour: 24 }, "time"], [{ hour: -1 }, "time"], [{ hour: 8.5 }, "time"], [{ hour: "8" }, "time"], [{ minute: 60 }, "time"], [{ minute: "0" }, "time"], [{ hour: 25, minute: 75 }, "time"], [{ hour: 9, minute: 60 }, "time"], [{ hour: null, minute: 45 }, "time"], [{ hour: null, minute: 60 }, "time"],
     [{ prompt: { text: "x" } }, "instruction"], [{ prompt: ["x", 1] }, "instruction"], [{ prompt: 7 }, "instruction"],
   ] as [RawSchedule, string][])("%j keeps the stored value, and stores no new schedule", (raw, field) => {
     expect(change(cron, raw)).toEqual({ fields: {}, unusable: [field] });
@@ -34,18 +34,21 @@ describe("a field that cannot be used", () => {
   });
 
   test("an unknown thing to do with an instruction changes nothing", () => {
-    expect(change(cron, { prompt_action: "append", prompt: "Mist" })).toEqual({ fields: {}, unusable: ["instruction"] });
+    // "fill" is a word of this code, not one the model was given.
+    for (const prompt_action of ["append", "fill"]) for (const row of [cron, { ...cron, prompt: null }]) expect(change(row, { prompt_action, prompt: "Mist" })).toEqual({ fields: {}, unusable: ["instruction"] });
   });
 
-  test("an interval takes the rest of the cadence with it, and nothing else", () => {
+  test("an interval or a time takes the rest of the cadence with it, the zone too, and nothing else", () => {
     expect(change(cron, { hour: 9, minute: 0, days: null, interval_ms: 30_000, timezone: "Asia/Tokyo", prompt_action: "add", prompt: "Mist" }))
-      .toEqual({ fields: { timezone: "Asia/Tokyo", prompt: "Two cups\nMist" }, unusable: ["interval"] });
+      .toEqual({ fields: { prompt: "Two cups\nMist" }, unusable: ["interval"] });
+    expect(change(cron, { hour: 25, minute: 0, days: [2], interval_ms: HOUR, timezone: "Asia/Tokyo", prompt_action: "add", prompt: "Mist" }))
+      .toEqual({ fields: { prompt: "Two cups\nMist" }, unusable: ["time"] });
     expect(change(cron, { hour: 25, days: "x", interval_ms: 1e15 })).toEqual({ fields: {}, unusable: ["interval"] });
   });
 
-  test("an interval does not end without a time to end it for", () => {
+  test("an interval does not end without a time and days to end it for", () => {
     for (const asNew of [false, true]) expect(change(interval, { hour: 25, minute: 0, interval_ms: null }, asNew)).toEqual({ fields: {}, unusable: ["time"] });
-    expect(change({ ...cron, scheduleDays: null }, { hour: 25, interval_ms: HOUR })).toEqual({ fields: { scheduleIntervalMs: HOUR }, noClock: true, unusable: ["time"] });
+    expect(change(interval, { hour: 9, minute: 0, days: "weekdays", interval_ms: null, timezone: "Asia/Tokyo" })).toEqual({ fields: {}, unusable: ["days"] });
   });
 });
 
@@ -62,9 +65,33 @@ describe("a field left out, or null", () => {
   test("a change keeps what the model left out; an explicit null, an empty and a full week are every day, and no interval", () => {
     expect(change(cron, {})).toEqual({ fields: {} });
     expect(change(cron, { hour: null, minute: null, timezone: null, prompt: null })).toEqual({ fields: {} });
-    expect(change(cron, { hour: null, minute: 0, days: [2] })).toEqual({ fields: { scheduleDays: [2] } });
+    // The minute alone: 0 is what the model writes when nobody named a time, and the stored one is only repeated.
+    for (const minute of [0, 30]) expect(change(cron, { hour: null, minute, days: [2] })).toEqual({ fields: { scheduleDays: [2] } });
     for (const days of [null, [], [0, 1, 2, 3, 4, 5, 6], [1, 2, 3, 4, 5, 6, 7]]) expect(change(cron, { days })).toEqual({ fields: { scheduleDays: null } });
-    expect(change(interval, { interval_ms: null })).toEqual({ fields: { scheduleIntervalMs: null } });
+    for (const interval_ms of [null, 0]) expect(change(interval, { interval_ms })).toEqual({ fields: { scheduleIntervalMs: null } });
+    expect(change(cron, { hour: 9, minute: 0, interval_ms: 0 })).toEqual({ fields: { scheduleHour: 9, scheduleMinute: 0 } });
+    expect(fresh({ hour: 8, interval_ms: 0 }).fields.scheduleIntervalMs).toBeNull();
+  });
+});
+
+describe("every seven days on a weekday", () => {
+  const WEEK = 7 * 24 * HOUR;
+  const weekly = { ...interval, scheduleIntervalMs: WEEK };
+
+  test("is that weekday, for a new schedule and for a stored one", () => {
+    expect(fresh({ hour: 8, minute: 30, days: [1], interval_ms: WEEK })).toMatchObject({ fields: { scheduleHour: 8, scheduleMinute: 30, scheduleDays: [1], scheduleIntervalMs: null }, noClock: false });
+    const monday = { fields: { scheduleHour: 8, scheduleMinute: 30, scheduleDays: [1], scheduleIntervalMs: null } };
+    for (const asNew of [false, true]) for (const interval_ms of [WEEK, null, undefined]) expect(change(weekly, { hour: 8, minute: 30, days: [1], interval_ms }, asNew)).toEqual(monday);
+    // Asked for again with a day and no time: it keeps the time it has.
+    for (const asNew of [false, true]) expect(change(weekly, { days: [1] }, asNew)).toEqual({ fields: { scheduleDays: [1], scheduleIntervalMs: null } });
+    expect(change(cron, { hour: 7, minute: 30, days: [2], interval_ms: WEEK })).toEqual({ fields: { scheduleDays: [2] } });
+  });
+
+  test("without a weekday it stays, and so does any other interval that is given one", () => {
+    for (const days of [null, undefined, [0, 1, 2, 3, 4, 5, 6]]) expect(fresh({ hour: 8, days, interval_ms: WEEK }).fields.scheduleIntervalMs).toBe(WEEK);
+    expect(change(weekly, { hour: 7, minute: 30, days: null, interval_ms: WEEK })).toEqual({ fields: {} });
+    expect(fresh({ hour: 8, days: [1], interval_ms: 2 * WEEK })).toMatchObject({ fields: { scheduleIntervalMs: 2 * WEEK }, noClock: true });
+    expect(change(weekly, { days: [1], interval_ms: 2 * WEEK })).toEqual({ fields: { scheduleIntervalMs: 2 * WEEK }, noClock: true });
   });
 });
 
@@ -88,10 +115,12 @@ describe("the instruction", () => {
   test.each([
     [{ prompt_action: "keep", prompt: "Other" }, undefined],
     [{ prompt_action: "add", prompt: "And a mist" }, "Two cups\nAnd a mist"],
-    // Only a line that stands there is left out: neither a start in common nor a part of a line is one.
-    [{ prompt_action: "add", prompt: "Two cups and a mist" }, "Two cups\nTwo cups and a mist"],
+    // An addition that holds the stored text already is the whole new one.
+    [{ prompt_action: "add", prompt: "Two cups and a mist" }, "Two cups and a mist"],
+    [{ prompt_action: "add", prompt: "Mist\nTwo cups" }, "Mist\nTwo cups"],
+    // Only a line that stands there is left out: a part of one is not.
     [{ prompt_action: "add", prompt: "cups" }, "Two cups\ncups"],
-    [{ prompt_action: "add", prompt: "never Two cups" }, "Two cups\nnever Two cups"],
+    [{ prompt_action: "add", prompt: "Two cup, a mist" }, "Two cups\nTwo cup, a mist"],
     [{ prompt_action: "add", prompt: " Two cups " }, undefined],
     [{ prompt_action: "replace", prompt: "One cup" }, "One cup"],
     [{ prompt_action: "replace", prompt: "Two cups" }, undefined],
@@ -107,6 +136,7 @@ describe("the instruction", () => {
   test("adding to a schedule without one makes one; clearing it there is nothing", () => {
     expect(change({ ...cron, prompt: null }, { prompt_action: "add", prompt: "Mist" })).toEqual({ fields: { prompt: "Mist" } });
     expect(change({ ...cron, prompt: "" }, { prompt_action: "clear" })).toEqual({ fields: {} });
+    expect(change({ ...cron, prompt: "Two cups\n" }, { prompt_action: "add", prompt: "Two cups, a mist" })).toEqual({ fields: { prompt: "Two cups, a mist" } });
   });
 
   test("a line in the middle of one counts as there", () => {
@@ -235,7 +265,9 @@ describe("a new answer for a stored title", () => {
   });
 
   test("the instruction fills an empty one and never replaces one, whatever is there when it is written", () => {
-    expect(again(cron, { ...defaults, prompt: "Calendar" })).toEqual({ fields: {} });
+    expect(again(cron, { ...defaults, prompt: "Calendar" })).toEqual({ fields: {}, kept: true });
+    expect(again(cron, { ...defaults, prompt: " Two cups " })).toEqual({ fields: {} });
+    expect(again({ ...cron, prompt: "Two cups\nMist" }, { ...defaults, prompt: "Mist" })).toEqual({ fields: {} });
     expect(again({ ...cron, prompt: null }, { ...defaults, prompt: "Calendar" })).toEqual({ fields: { prompt: "Calendar" } });
     expect(planChange(cron, readWish({ prompt: "Calendar" }, { ...cron, prompt: null }, true)).fields).toEqual({});
   });

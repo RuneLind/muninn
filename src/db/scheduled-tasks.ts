@@ -137,7 +137,7 @@ export async function deleteTask(id: string): Promise<void> {
 
 /**
  * An enabled row with this title: one whose reminders go out before any other, then one of this
- * type. From a `platform` no reminder reaches, every row is searched; from Telegram only those
+ * type, then the oldest. From a `platform` no reminder reaches, every row is searched; from Telegram only those
  * that go out there.
  */
 export async function findSimilarTask(

@@ -42,21 +42,21 @@ export function trackSend(send: Promise<void>): void {
  * The task is expected to handle its own errors; any rejection that still
  * escapes (including a *synchronous* throw before the task's first `await`) is
  * caught and logged here, so it can never become an unhandled rejection that
- * takes down the process. Returns immediately — never blocks the caller.
+ * takes down the process. Never blocks the caller: the promise is for one that wants
+ * to know when the task is over, or dropped, and never rejects.
  */
-export function runTrackedExtraction(task: () => Promise<void>): void {
+export function runTrackedExtraction(task: () => Promise<void>): Promise<void> {
   if (pending.size >= MAX_CONCURRENT) {
     if (queue.length >= MAX_QUEUE) {
       log.warn("Extraction queue full ({max}) — dropping extraction under load", { max: MAX_QUEUE });
-      return;
+      return Promise.resolve();
     }
-    queue.push(() => start(task));
-    return;
+    return new Promise((over) => queue.push(() => void start(task).then(over)));
   }
-  start(task);
+  return start(task);
 }
 
-function start(task: () => Promise<void>): void {
+function start(task: () => Promise<void>): Promise<void> {
   // `Promise.resolve().then(task)` defers the task to a microtask and turns a
   // synchronous throw into a rejection, so the `.catch` below always catches it.
   const p: Promise<void> = Promise.resolve()
@@ -72,6 +72,7 @@ function start(task: () => Promise<void>): void {
       if (next) next();
     });
   pending.add(p);
+  return p;
 }
 
 /**

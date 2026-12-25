@@ -36,6 +36,8 @@ export interface NotDone {
   noClock?: boolean;
   unusable?: UnusableField[];
   tooLong?: boolean;
+  /** It was asked for as a new one, and the stored instruction stays. */
+  kept?: boolean;
 }
 
 const FIELDS: Record<UnusableField, string> = {
@@ -50,9 +52,10 @@ const FIELD_WAS: Record<UnusableField, string> = { time: "time was", days: "days
 const NO_CLOCK = "a schedule that repeats at an interval keeps no weekday or time of day";
 
 /** Each thing that was not done as [the part it is about, why]. */
-const reasons = ({ unusable = [], tooLong }: NotDone): [string, string][] => [
+const reasons = ({ unusable = [], tooLong, kept }: NotDone): [string, string][] => [
   ...unusable.map((f): [string, string] => [FIELD_WAS[f], `the new ${FIELDS[f]}`]),
   ...(tooLong ? [["instruction was", "the instruction is too long to be rewritten from chat"] as [string, string]] : []),
+  ...(kept ? [["instruction was", "a schedule that is asked for again keeps the instruction it has"] as [string, string]] : []),
 ];
 const asides = (notDone: NotDone): string[] => [
   ...(notDone.noClock ? [` ${NO_CLOCK.replace("a", "A")}.`] : []),
@@ -61,12 +64,13 @@ const asides = (notDone: NotDone): string[] => [
 
 const zoneOf = (row: NoticeRow) => (row.timezone === "Europe/Oslo" ? "" : ` (${row.timezone})`);
 
-/** ", first Fri 8 Jan at 17:00", from the stored next run in the row's own zone. */
-function firstRun(row: NoticeRow): string {
+/** ", first Fri 8 Jan at 17:00", from the stored next run in the row's own zone, with the year when it is about a year away. */
+function firstRun(row: NoticeRow, word = "first"): string {
   if (!row.scheduleIntervalMs || !row.nextRunAt) return "";
   // The comma after the weekday is there on Linux and not on macOS.
   const inZone = (part: object) => new Date(row.nextRunAt!).toLocaleString("en-GB", { timeZone: row.timezone, ...part }).replace(",", "");
-  return `, first ${inZone({ weekday: "short", day: "numeric", month: "short" })} at ${inZone({ hour: "2-digit", minute: "2-digit" })}${zoneOf(row)}`;
+  const year = row.nextRunAt - Date.now() > 335 * 1440 * MINUTE ? "numeric" : undefined;
+  return `, ${word} ${inZone({ weekday: "short", day: "numeric", month: "short", year })} at ${inZone({ hour: "2-digit", minute: "2-digit" })}${zoneOf(row)}`;
 }
 
 /** The line for a new schedule. `shared`: others read the chat, so the instruction's text stays out. */
@@ -79,7 +83,9 @@ export function savedNotice(row: NoticeRow, opts: { shared: boolean } & NotDone)
   ];
 }
 
-const instruction = (label: string, text: string): ChatNotice => [` ${label}: `, ...literal(text, 1500), "."];
+/** Characters of an instruction the line shows. */
+const SHOWN = 1500;
+const instruction = (label: string, text: string): ChatNotice => [` ${label}: `, ...literal(text, SHOWN), "."];
 
 /** The line for a new schedule that was not stored. */
 export function notSavedNotice(title: string, unusable: UnusableField[]): ChatNotice {
@@ -106,16 +112,20 @@ export function changedNotice(before: NoticeRow, row: NoticeRow, opts: { shared:
     const why = [...(opts.noClock ? [NO_CLOCK] : []), ...reasons(opts).map(([, w]) => w)];
     return why.length ? [...subject(row, shared), ` was not changed: ${why.join(", and ")}.`] : null;
   }
-  const first = before.scheduleIntervalMs ? "" : firstRun(row);
+  const first = firstRun(row, before.scheduleIntervalMs ? "next" : "first");
+  // Of a long instruction only the start fits, which is the old one.
+  const added = before.prompt && (row.prompt?.length ?? 0) > SHOWN && row.prompt!.startsWith(before.prompt) ? row.prompt!.slice(before.prompt.length) : null;
   return [
     ...(shared ? ["A stored schedule of yours was changed"] : ["Schedule changed: ", ...titleLiteral(row.title)]),
     was === now ? `, ${now}.` : `, now ${now}${first && `${first},`} instead of ${was}.`,
-    ...(!reworded ? [] : !row.prompt ? [" Its instruction was removed."] : shared ? [" Its instruction was changed."] : instruction("New instruction", row.prompt)),
+    ...(!reworded ? [] : !row.prompt ? [" Its instruction was removed."] : shared ? [" Its instruction was changed."] : instruction(added ? "Added to its instruction" : "New instruction", added ?? row.prompt)),
     ...asides(opts),
     ...(remindersReach(row.platform) ? [] : [NO_REMINDERS]),
   ];
 }
 
+/** For one asked to repeat monthly, yearly or on a date. */
+export const NO_DATES = "No schedule was saved or changed: one cannot repeat every month or year, or on a date.";
 export const NOT_FOUND = "No schedule was changed: it was not clear which of your stored schedules you meant.";
 /** The model only says that there was more in the message, never what. */
 export const MORE_ASKED = " Another schedule in the same message was not saved or changed: only one is handled per message.";

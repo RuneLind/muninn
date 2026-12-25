@@ -113,3 +113,20 @@ test("waitForPendingExtractions resolves immediately when idle", async () => {
   await waitForPendingExtractions(5000);
   expect(Date.now() - start).toBeLessThan(200);
 });
+
+test("the returned promise settles when the task is over, failed or was dropped", async () => {
+  const d = deferred();
+  const seen: string[] = [];
+  void runTrackedExtraction(() => d.promise).then(() => seen.push("held"));
+  await runTrackedExtraction(async () => { throw new Error("x"); });
+  expect(seen).toEqual([]);
+  const rest = [1, 2, 3].map(() => runTrackedExtraction(() => d.promise));
+  void runTrackedExtraction(async () => { seen.push("ran"); }).then(() => seen.push("queued"));
+  for (let i = 0; i < 199; i++) void runTrackedExtraction(async () => {});
+  await runTrackedExtraction(async () => { seen.push("never"); }); // the queue is full
+  expect(seen).toEqual([]);
+  d.resolve();
+  await Promise.all(rest);
+  await waitForPendingExtractions(2000);
+  expect(seen.sort()).toEqual(["held", "queued", "ran"]);
+});

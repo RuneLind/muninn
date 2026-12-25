@@ -15,6 +15,8 @@ import { neutralizeChatBlockTags, toPromptLine } from "../utils/prompt-fence.ts"
 export interface PromptBuildResult {
   systemPrompt: string;
   userPrompt: string;
+  /** What the bot said last in this thread before the message. Not in `meta`, which is traced. */
+  previousResponse?: string;
   meta: {
     dbHistoryMs: number;
     embeddingMs: number;
@@ -175,6 +177,7 @@ export async function buildPrompt(opts: BuildPromptOptions): Promise<PromptBuild
   return {
     systemPrompt: systemParts.join("\n\n"),
     userPrompt: userParts.join("\n\n"),
+    previousResponse: history.findLast((m) => m.role === "assistant")?.text,
     meta: {
       dbHistoryMs,
       embeddingMs,

@@ -226,7 +226,7 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
 
     agentStatus.set("building_prompt", username, undefined, { userId });
     agentStatus.updatePhase(requestId, "building_prompt");
-    const { fullSystemPrompt, userPrompt, meta: promptMeta } = await assemblePrompt({
+    const { fullSystemPrompt, userPrompt, previousResponse, meta: promptMeta } = await assemblePrompt({
       text, userId, username, userIdentity, threadId, botConfig,
       slackEnabled: !!postToChannel, channelContext, recentChannelMessages,
       ...(params.turnInstruction ? { turnInstruction: params.turnInstruction } : {}),
@@ -310,7 +310,7 @@ export async function processMessage(params: ProcessMessageParams): Promise<Proc
       runExtractionPipelines(
         {
           userId, botName: botConfig.name,
-          userMessage: text, assistantResponse: result.result,
+          userMessage: text, assistantResponse: result.result, previousResponse,
           sourceMessageId: messageId, platform,
           sharedChat: isSharedChat(platform, params.groupChat),
           connector: botConfig.connector,

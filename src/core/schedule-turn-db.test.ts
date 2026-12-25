@@ -18,18 +18,18 @@ mock.module("../ai/connector.ts", () => ({
     return { result: ANSWER, costUsd: 0, durationMs: 1, durationApiMs: 1, numTurns: 1, model: "stub", inputTokens: 1, outputTokens: 1, wallClockMs: 1, startupMs: 1 };
   },
 }));
-mock.module("../ai/prompt-builder.ts", () => ({
-  buildPrompt: async () => ({ systemPrompt: "s", userPrompt: "u", meta: { dbHistoryMs: 0, embeddingMs: 0, memorySearchMs: 0, messagesCount: 0, memoriesCount: 0, goalsCount: 0, scheduledTasksCount: 0, alertsCount: 0 } }),
-}));
+mock.module("../ai/embeddings.ts", () => ({ generateEmbedding: async () => null, warmupEmbeddings: async () => {}, loadEmbeddingModel: async () => {} }));
 mock.module("../memory/extractor.ts", () => ({ extractMemoryAsync: () => {} }));
 
 let gate: object | string;
 let details: object | string;
 let goal: object;
+/** Whether the two were talking about a schedule before the answer to it. */
+let talk: object | string;
 /** Runs before the details answer comes back, for a row that disappears meanwhile. */
 let beforeDetails: () => Promise<void>;
 let goalAsked = 0;
-const prompts = { gate: [] as string[], details: [] as string[] };
+const prompts = { gate: [] as string[], details: [] as string[], talk: [] as string[] };
 mock.module("../ai/haiku-direct.ts", () => ({
   backendConnector: (b: string) => b,
   callHaikuWithFallback: async (prompt: string) => {
@@ -37,6 +37,10 @@ mock.module("../ai/haiku-direct.ts", () => ({
     if (prompt.includes("goal detection system")) {
       goalAsked++;
       return reply(goal);
+    }
+    if (prompt.includes("The user answered")) {
+      prompts.talk.push(prompt);
+      return reply(talk);
     }
     if (!prompt.includes("Assistant replied")) {
       prompts.gate.push(prompt);
@@ -57,6 +61,9 @@ const { createMessageHandler } = await import("../bot/handler.ts");
 const { processChatMessage } = await import("../chat/processor.ts");
 const { chatState } = await import("../chat/state.ts");
 const { createThread } = await import("../db/threads.ts");
+const { saveMessage } = await import("../db/messages.ts");
+const { createSlackMessageHandler } = await import("../slack/handler.ts");
+const { handleDirectMessage } = await import("../slack/handlers/direct-message.ts");
 
 setupTestDb();
 
@@ -68,8 +75,9 @@ beforeEach(() => {
   gate = { request: "new" };
   details = DAILY;
   goal = { action: "none" };
+  talk = { assistant: "offers", user: "a reminder", schedule: true };
   beforeDetails = async () => {};
-  prompts.gate.length = prompts.details.length = 0;
+  prompts.gate.length = prompts.details.length = prompts.talk.length = 0;
 });
 
 /** Until the turn's extractors are done. The goal extractor reads its rows before it registers, so its call is waited for. */
@@ -148,6 +156,7 @@ describe("a schedule starts only from the user's own message", () => {
 
   test.each([
     '{"action": "new", "title": "SECRET", "hour": 8, "days": [1, 2, 3], "prompt": "abc', '[{"action": "new", "title": "SECRET", "hour": 8}]', '{"title": "SECRET", "hour": 8}', "I am not sure SECRET",
+    '{"action": "new", "hour": 8, "prompt": "SECRET"}', '{"action": "new", "title": " ", "hour": 8, "prompt": "SECRET"}',
   ])("a details reply that cannot be read stores nothing and is an error, without its text: %s", async (reply) => {
     details = reply;
     const { rows, said } = await turn("telegram");
@@ -201,6 +210,244 @@ describe("a schedule starts only from the user's own message", () => {
     expect(prompts.details.map((p) => p.includes('Start your JSON object with "does"'))).toEqual([false, false, true, true]);
     expect(prompts.details.map((p) => p.match(/^\{"does": .*"sets": /gm)?.length ?? 0)).toEqual([0, 0, 5, 5]);
     expect(prompts.details.map((p) => p.match(/^\{"why": /gm)?.length ?? 0)).toEqual([5, 5, 0, 0]);
+  });
+});
+
+describe("what was said before a short message", () => {
+  const OFFER = "Shall I remind you to water the ferns every day at 7?";
+  const before = (n = 0) => /The assistant said before: """\n([^]*?)\n"""/.exec(prompts.details[n]!)?.[1];
+  const bot = { name: "testbot", dir: "/tmp/testbot", persona: "p", slackAllowedUserIds: [] } as any;
+  const cfg = { claudeModel: "stub", claudeTimeoutMs: 1000 } as any;
+  const USERS = { telegram: "88", slack: "U-before", web: "u-turn" };
+  /** One message from the platform's own handler, in the user's open thread. */
+  const send = {
+    telegram: (text: string) => createMessageHandler(cfg, bot)({
+      message: { text }, from: { id: 88, first_name: "Kari" }, chat: { id: 5, type: "private" },
+      reply: async () => ({ message_id: 1 }), replyWithChatAction: async () => {}, api: { deleteMessage: async () => {} },
+    } as any),
+    slack: (text: string) => handleDirectMessage(
+      { client: { users: { info: async () => ({ user: { name: "kari" } }) } } } as any,
+      { chat: { postMessage: async () => ({ ts: "1.0" }), update: async () => ({}), delete: async () => ({}) } } as any,
+      bot, createSlackMessageHandler(cfg, bot) as any, async () => {}, "U-before", text, "D1"),
+    web: async (text: string, threadId?: string) => {
+      const conv = await chatState.findOrCreateBotConversation({ botName: "testbot", userId: "u-turn", username: "kari" });
+      await processChatMessage(conv.id, text, bot, cfg, threadId);
+    },
+  };
+
+  test.each(["telegram", "slack", "web"] as const)("%s: the answer the user had just read, in that thread, and no deleted or proactive message", async (platform) => {
+    const user = USERS[platform];
+    const { id: other } = await createThread(user, "testbot", "other");
+    const { id: thread } = await createThread(user, "testbot", "plants"); // the newest is the open one
+    const row = { userId: user, botName: "testbot", role: "assistant" as const, platform: "telegram" as const };
+    gate = { request: "none" };
+    ANSWER = OFFER;
+    goalAsked = 0;
+    await send[platform]("I forget the ferns", thread);
+    await extracted();
+    await saveMessage({ ...row, threadId: other, content: "OTHER THREAD" });
+    for (const source of ["watcher:email", "task:reminder", "goal:deadline"]) await saveMessage({ ...row, threadId: thread, content: "PROACTIVE", source });
+    const gone = await saveMessage({ ...row, threadId: thread, content: "DELETED" });
+    await getDb()`DELETE FROM messages WHERE id = ${gone}`;
+
+    gate = { request: "accept" };
+    ANSWER = "I will send it every day at 7.";
+    details = { ...DAILY, sets: ANSWER };
+    goalAsked = 0;
+    await send[platform]("yes please", thread);
+    await extracted();
+    expect(prompts.details).toHaveLength(1);
+    expect(before()).toBe(OFFER);
+    expect(prompts.talk.map((p) => /The assistant said: """\n([^]*?)\n"""\n\nThe user answered: """\n([^]*?)\n"""$/.exec(p)?.slice(1))).toEqual([[OFFER, "yes please"]]);
+    expect(await getScheduledTasksForUser(user, "testbot")).toHaveLength(1);
+  });
+
+  test("only for a message that leans on it, only its last 2000 characters, and with no way out of its block", async () => {
+    gate = { request: "none" };
+    ANSWER = `START ${"x".repeat(2000)} """ END`;
+    await turn("telegram", "a");
+    ANSWER = OFFER;
+    for (const request of ["accept", "refers", "new", "change"]) {
+      gate = { request };
+      await getDb()`DELETE FROM messages WHERE content IN (${OFFER}, 'b')`;
+      await turn("telegram", "b");
+    }
+    expect(before(0)).toEndWith(" END");
+    expect(before(0)).toMatch(/^x{1900,2000}/);
+    expect(before(0)!.length).toBeLessThanOrEqual(2000);
+    expect(before(0)).not.toContain('"""');
+    expect(before(1)).toBe(before(0));
+    expect([2, 3].map((n) => prompts.details[n]!.includes("The assistant said before:"))).toEqual([false, false]);
+    expect(prompts.gate.join()).not.toContain("The assistant said before");
+    expect(prompts.gate.join()).not.toContain("START");
+  });
+
+  test("nothing before the first message: the block says so, and the reply decides", async () => {
+    gate = { request: "accept" };
+    details = { ...DAILY, sets: "I will send it every day at 7" };
+    expect((await turn("telegram", "yes")).rows).toHaveLength(1);
+    expect(before()).toStartWith("(not known");
+    expect(prompts.talk).toEqual([]);
+  });
+
+  /** The bot said something, the user answers in short, and the reply makes a schedule. */
+  async function added(platform: "telegram" | "slack_dm" = "telegram") {
+    gate = { request: "none" };
+    ANSWER = "Added milk to the list.";
+    await turn(platform, "milk");
+    gate = { request: "accept" };
+    ANSWER = "Done. I will send it every day at 7.";
+    return turn(platform, "ok");
+  }
+
+  test.each([
+    [{ schedule: true }, {}, true], [{ schedule: false }, {}, false], [{ schedule: false }, { action: "impossible" }, false],
+    // No clear yes is none.
+    [{ schedule: "true" }, {}, false], [{}, {}, false], ["I think so", {}, false],
+  ])("one that only the reply speaks of is not stored and not told of: %j with %j stores it: %p", async (answer, over, stores) => {
+    talk = answer;
+    details = { ...DAILY, more: true, ...over, sets: "I will send it every day at 7" };
+    const { rows, said } = await added();
+    expect(rows).toHaveLength(stores ? 1 : 0);
+    expect(said).toHaveLength(stores ? 2 : 1);
+    expect(prompts.talk).toHaveLength(1);
+    expect(prompts.talk[0]).not.toContain("every day at 7"); // it does not see the reply
+  });
+
+  test("is not asked about for a change, a request in the user's own words, or what is not stored anyway", async () => {
+    await stored();
+    talk = { schedule: false };
+    details = { ...change({ hour: 9 }) as object, sets: "I will send it every day at 7" };
+    expect((await added()).rows).toMatchObject([{ scheduleHour: 9 }]);
+    details = { ...DAILY, title: "Milk", sets: null };
+    expect((await added()).rows).toHaveLength(1);
+    gate = { request: "new" };
+    details = { ...DAILY, title: "Milk" };
+    expect((await turn("telegram", "remind me of the milk")).rows).toHaveLength(2);
+    expect(prompts.talk).toEqual([]);
+  });
+});
+
+describe("a new schedule nobody named a time for", () => {
+  const QUESTION = "Which day, and at what time?";
+  test.each([
+    [{ hour: null }, QUESTION, false], [{ hour: undefined, interval_ms: 7 * 24 * 3_600_000 }, QUESTION, false], [{ hour: null }, "which day and at what time", false],
+    [{ hour: 7 }, QUESTION, true], [{ hour: null }, null, true], [{ hour: null }, undefined, true], [{ hour: null }, "Shall I add a quote?", true],
+  ])("waits while the answer asks for one: %j with the question %j is stored: %p", async (over, question, stores) => {
+    ANSWER = `Sure. ${QUESTION}`;
+    details = { ...DAILY, ...over, question, more: true };
+    const { rows, said } = await turn("telegram");
+    expect(rows).toHaveLength(stores ? 1 : 0);
+    expect(said).toHaveLength(stores ? 2 : 1);
+    expect((await span("schedule_detection")).attributes.open).toBe(stores ? undefined : true);
+  });
+
+  test("the next message settles it, and the weekday wins over every seven days", async () => {
+    ANSWER = `Sure. ${QUESTION}`;
+    details = { ...DAILY, hour: null, minute: null, interval_ms: 7 * 24 * 3_600_000, question: QUESTION };
+    expect((await turn("telegram", "remind me weekly")).rows).toEqual([]);
+    gate = { request: "refers" };
+    ANSWER = "Mondays at 08:30 it is.";
+    details = { ...DAILY, hour: 8, minute: 30, days: [1], interval_ms: 7 * 24 * 3_600_000, sets: ANSWER };
+    expect((await turn("telegram", "monday half past eight")).rows).toMatchObject([{ scheduleHour: 8, scheduleMinute: 30, scheduleDays: [1], scheduleIntervalMs: null }]);
+  });
+
+  test("a change is not held back by a question", async () => {
+    await stored();
+    ANSWER = `Sure. ${QUESTION}`;
+    details = { action: "change", number: 1, days: [1], question: QUESTION };
+    expect((await turn("telegram")).rows).toMatchObject([{ scheduleDays: [1], scheduleHour: 7 }]);
+  });
+});
+
+test("a schedule that cannot exist stores nothing and gets one line, when it was asked for", async () => {
+  await stored();
+  const [before] = await getScheduledTasksForUser("u-turn", "testbot");
+  details = { action: "impossible" };
+  const { rows, said } = await turn("telegram", "remind me on the 1st of every month");
+  expect(rows).toEqual([before!]);
+  expect(said.slice(1)).toEqual(["No schedule was saved or changed: one cannot repeat every month or year, or on a date."]);
+  gate = { request: "accept" };
+  details = { action: "impossible", sets: null };
+  expect((await turn("telegram", "yes")).said).toHaveLength(1);
+});
+
+describe("two messages of one user close together", () => {
+  const until = async (ready: () => boolean) => { const end = Date.now() + 3000; while (!ready() && Date.now() < end) await Bun.sleep(2); };
+  /** Both turns are over and both gates have answered, while the first details call still thinks. */
+  async function both(first: () => object, second: () => object, secondGate: object = { request: "change" }) {
+    await stored();
+    gate = { request: "change" };
+    const held = Promise.withResolvers<void>();
+    let calls = 0;
+    beforeDetails = async () => {
+      if (calls++ > 0) return void (details = second());
+      await held.promise;
+      details = first();
+    };
+    const say = (text: string, userId = "u-turn") => processMessage({ text, userId, username: "kari", platform: "telegram", botConfig: { name: "testbot", dir: "/tmp/testbot", persona: "p" } as any, config: { claudeModel: "stub", claudeTimeoutMs: 1000 } as any, say: async () => {} });
+    goalAsked = 0;
+    await say("move it to 9");
+    await until(() => prompts.details.length === 1);
+    gate = secondGate;
+    await say("no, keep it at 8");
+    await until(() => prompts.gate.length === 2 && goalAsked === 2 && extractionTrackerStats().active === 1);
+    await Bun.sleep(30);
+    return { say, go: held.resolve, release: async () => { held.resolve(); await extracted(); return getScheduledTasksForUser("u-turn", "testbot"); } };
+  }
+
+  test("the second reads the rows and is stored after the first, and meanwhile holds no slot and nobody else up", async () => {
+    const { say, release } = await both(() => change({ hour: 9 }), () => change({ hour: 8 }));
+    expect(prompts.details).toHaveLength(1);
+    expect(extractionTrackerStats()).toMatchObject({ active: 1, queued: 0 });
+    await say("move it to 9", "u-else");
+    await until(() => prompts.details.length === 2);
+    expect(prompts.details[1]).toContain("(none)");
+    expect((await release()).map((t) => t.scheduleHour)).toEqual([8]);
+    expect(prompts.details[2]).toContain("every day at 09:00");
+  });
+
+  test("two additions of a day both hold", async () => {
+    const { release } = await both(() => change({ days: [1, 2] }), () => {
+      const days = JSON.parse(/"days":(\[[^\]]*\]|null)/.exec(prompts.details[1]!)![1]!) ?? [];
+      return change({ days: [...days, 3] });
+    });
+    expect((await release())[0]!.scheduleDays).toEqual([1, 2, 3]);
+  });
+
+  test("one that asks for nothing in between does not let the third pass the first", async () => {
+    const { say, release } = await both(() => change({ hour: 9 }), () => change({ hour: 8 }), { request: "none" });
+    gate = { request: "change" };
+    await say("no, keep it at 8");
+    await until(() => prompts.gate.length === 3 && extractionTrackerStats().active === 1);
+    await Bun.sleep(30);
+    expect(prompts.details).toHaveLength(1);
+    expect((await release()).map((t) => t.scheduleHour)).toEqual([8]);
+  });
+
+  test("a third waits for the second also when the first is done", async () => {
+    const { say, go } = await both(() => change({ hour: 9 }), () => change({ hour: 8 }));
+    const held = Promise.withResolvers<void>();
+    let calls = 0;
+    beforeDetails = async () => { const n = ++calls; if (n === 1) await held.promise; details = change({ hour: 9 - n }); };
+    go();
+    await until(() => prompts.details.length === 2);
+    await say("or no, at 7");
+    await until(() => prompts.gate.length === 3 && extractionTrackerStats().active === 1);
+    await Bun.sleep(30);
+    expect(prompts.details).toHaveLength(2);
+    held.resolve();
+    await extracted();
+    expect((await getScheduledTasksForUser("u-turn", "testbot")).map((t) => t.scheduleHour)).toEqual([7]);
+  });
+
+  test("one that failed lets the next one through, and nothing is kept of either", async () => {
+    const { running } = await import("../scheduler/detector.ts");
+    const { release } = await both(() => { throw new Error("model down"); }, () => change({ hour: 8 }));
+    expect(running.size).toBe(1);
+    expect((await release()).map((t) => t.scheduleHour)).toEqual([8]);
+    await Bun.sleep(1);
+    expect(running.size).toBe(0);
   });
 });
 
@@ -484,7 +731,7 @@ describe("a change to a stored schedule", () => {
     const { rows, said } = await turn("telegram");
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ title: "Water the ferns", scheduleHour: 10, scheduleDays: [1, 5], timezone: "Asia/Tokyo", prompt: "Two cups each" });
-    expect(said[1]).toBe("Schedule changed: <code>Water the ferns</code>, now Mon, Fri at 10:00 (Asia/Tokyo) instead of Mon, Fri at 07:00 (Asia/Tokyo).");
+    expect(said[1]).toBe("Schedule changed: <code>Water the ferns</code>, now Mon, Fri at 10:00 (Asia/Tokyo) instead of Mon, Fri at 07:00 (Asia/Tokyo). Its instruction was not changed: a schedule that is asked for again keeps the instruction it has.");
   });
 
   test("day 7 is Sunday, and an instruction given as a list is stored as text", async () => {
@@ -500,6 +747,14 @@ describe("a change to a stored schedule", () => {
     const { rows, said } = await turn("telegram");
     expect(clockIn("Asia/Tokyo", rows[0]!.nextRunAt!)).toBe("17:05");
     expect(said[1]).toBe(`Schedule saved: <code>Water the ferns</code>, every 14 days, first ${dayIn("Asia/Tokyo", rows[0]!.nextRunAt!)} at 17:05 (Asia/Tokyo). A schedule that repeats at an interval keeps no weekday or time of day.`);
+  });
+
+  test("a refused time brings no change of zone with it", async () => {
+    await stored();
+    details = change({ hour: 25, timezone: "Asia/Tokyo" });
+    const { rows, said } = await turn("telegram");
+    expect(rows[0]).toMatchObject({ scheduleHour: 7, timezone: "Europe/Oslo" });
+    expect(said.slice(1)).toEqual(["<code>Water the ferns</code> was not changed: the new time cannot be used."]);
   });
 
   test("a time nobody named is 09:00 for a new schedule and the stored one for a stored one", async () => {

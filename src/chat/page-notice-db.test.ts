@@ -219,6 +219,25 @@ describe("the reader's place", () => {
     expect(list.scrollTop + 300).toBe(list.scrollHeight);
   });
 
+  // The line lands between "First." and "2?": what counts is whether any text of "First." is still seen.
+  test.each([
+    [0, 0, "2?"], [1, 0, "2?"], [16, 0, "2?"], [17, 0, "First."], [40, 0, "First."],
+    [40, 50, "2?"], [66, 50, "2?"], [67, 50, "First."],
+  ])("with %d px of an answer left under a progress card of %d px, %s stays where it is", async (left, card, stays) => {
+    const t = await plainThread();
+    const page = await openThread(t.id);
+    const first = await answered(t.id, "One?", "First.");
+    for (const n of [2, 3]) await answered(t.id, `${n}?`, `Answer ${n}.`);
+    const list = layout(page);
+    page.$("#requestProgress")!.getBoundingClientRect = () => ({ top: 0, height: card, bottom: card }) as DOMRect;
+    const at = () => [...list.children].find((el) => el.textContent!.includes(stays))!.getBoundingClientRect().top;
+    list.scrollTop = 200 - left;
+    const before = at();
+    await notice(t.id, first);
+    expect(order(page)[2]).toBe(LINE);
+    expect(at()).toBe(before);
+  });
+
   test("a long word in a line wraps", async () => {
     expect(await renderChatPage()).toMatch(/\.chat-notice \{[^}]*overflow-wrap: anywhere;/);
   });

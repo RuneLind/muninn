@@ -2040,7 +2040,8 @@ const CHAT_SCRIPT = `
   function keepPlace(change) {
     var was = chatMessages.scrollTop;
     var atEnd = listAtEnd();
-    var top = chatMessages.getBoundingClientRect().top;
+    // The progress card lies over the top of the list, and the last 16px of a message are its padding.
+    var top = Math.max(chatMessages.getBoundingClientRect().top, document.getElementById('requestProgress').getBoundingClientRect().bottom) + 16;
     // Whatever is there: a streaming answer and a notice have no message id.
     var seen = Array.from(chatMessages.children).filter(function(n) { return n.getBoundingClientRect().bottom > top; })
       .map(function(n) { return { node: n, at: n.getBoundingClientRect().top }; });

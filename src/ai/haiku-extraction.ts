@@ -17,8 +17,8 @@ interface HaikuExtractionOptions<T> {
   botName: string;
   /** The user ID */
   userId: string;
-  /** The prompt to send to Haiku */
-  prompt: string;
+  /** The prompt to send to Haiku, or what makes it once the extraction has its slot. */
+  prompt: string | (() => Promise<string>);
   /** Bot's main connector — fed into `resolveBackend()` for the connector-derived default. */
   connector?: ConnectorType;
   /** Per-bot override from `BotConfig.haikuBackend`. */
@@ -42,9 +42,10 @@ interface HaikuExtractionOptions<T> {
  * Runs through {@link runTrackedExtraction} so the work is concurrency-bounded
  * and drained on shutdown. The per-extraction `.catch` here preserves the
  * span-specific error log; the tracker's own catch is a final safety net.
+ * The promise settles when it is over, however it went.
  */
-export function runHaikuExtraction<T>(opts: HaikuExtractionOptions<T>): void {
-  runTrackedExtraction(() =>
+export function runHaikuExtraction<T>(opts: HaikuExtractionOptions<T>): Promise<void> {
+  return runTrackedExtraction(() =>
     doExtract(opts).catch((err) => {
       opts.log.error(`${opts.spanName} failed: {error}`, {
         botName: opts.botName,
@@ -76,7 +77,7 @@ async function doExtract<T>(opts: HaikuExtractionOptions<T>): Promise<void> {
       });
     }
 
-    const haiku = await callHaikuWithFallback(opts.prompt, {
+    const haiku = await callHaikuWithFallback(typeof opts.prompt === "string" ? opts.prompt : await opts.prompt(), {
       source: opts.source,
       entrypoint: opts.entrypoint,
       // No botDir, no system: these are self-contained JSON format contracts that

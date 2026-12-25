@@ -20,6 +20,10 @@ export function isSharedChat(platform: Platform, group = false): boolean {
   return group || platform === "slack_channel" || platform === "slack_unknown";
 }
 
+/** Whether a Slack message is such a line, which the bot said to nobody and a model is not given. A test holds it to every line. */
+export const isNoticeText = (text: string): boolean =>
+  /^(Schedule (saved|changed): `|Goal saved: `|No schedule was (saved|changed)|A stored schedule of yours was |Another schedule in the same message |`[^`]*`( \(the first \d+ of \d+ characters\))? was not changed: )/.test(text);
+
 export const NO_REMINDERS = " No reminder will be sent for it, because reminders only go out on Telegram.";
 
 /** `text` on one line as a literal, cut at `max` characters with the cut told, so the line fits one message. */

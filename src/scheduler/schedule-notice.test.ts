@@ -42,6 +42,15 @@ describe("a new schedule", () => {
     expect(saved({ ...every, timezone: "Asia/Tokyo" })).toBe("Schedule saved: «Ferns», every 14 days, first Sat 9 Jan at 01:00 (Asia/Tokyo).");
   });
 
+  test("a first run about a year away has its year", () => {
+    const inDays = (days: number) => {
+      const nextRunAt = Date.now() + days * 1440 * MIN;
+      const year = new Date(nextRunAt).toLocaleDateString("en-GB", { timeZone: "Europe/Oslo", year: "numeric" });
+      return saved({ prompt: null, scheduleIntervalMs: 360 * 1440 * MIN, nextRunAt })!.match(/first \w+ \d+ \w+( \d+)? at/)![1] === ` ${year}`;
+    };
+    expect([1, 300, 334, 336, 360].map(inDays)).toEqual([false, false, false, true, true]);
+  });
+
   test("says that an interval keeps no weekday", () => {
     expect(saved({ prompt: null, scheduleIntervalMs: 120 * MIN }, { noClock: true })).toBe("Schedule saved: «Ferns», every 2 hours. A schedule that repeats at an interval keeps no weekday or time of day.");
   });
@@ -85,8 +94,8 @@ describe("a changed schedule", () => {
     expect(from({ timezone: "Asia/Tokyo" }, { timezone: "Asia/Tokyo", scheduleIntervalMs: 120 * MIN, nextRunAt: Date.UTC(2027, 0, 8, 16, 5) }))
       .toBe("Schedule changed: «Ferns», now every 2 hours, first Sat 9 Jan at 01:05 (Asia/Tokyo), instead of every day at 08:05 (Asia/Tokyo).");
     // One that stays an interval, whatever it was written for.
-    const every = { timezone: "Asia/Tokyo", scheduleIntervalMs: 120 * MIN, nextRunAt: 1 };
-    expect(from(every, { ...every, scheduleIntervalMs: 180 * MIN })).toBe("Schedule changed: «Ferns», now every 3 hours instead of every 2 hours.");
+    const every = { timezone: "Asia/Tokyo", scheduleIntervalMs: 120 * MIN, nextRunAt: Date.UTC(2027, 0, 8, 16, 5) };
+    expect(from(every, { ...every, scheduleIntervalMs: 180 * MIN })).toBe("Schedule changed: «Ferns», now every 3 hours, next Sat 9 Jan at 01:05 (Asia/Tokyo), instead of every 2 hours.");
     expect(from(every, { ...every, prompt: null })).toBe("Schedule changed: «Ferns», every 2 hours. Its instruction was removed.");
   });
 
@@ -101,6 +110,22 @@ describe("a changed schedule", () => {
     const every = { scheduleIntervalMs: 120 * MIN, platform: "web" };
     expect(from(every, every, { noClock: true })).toBe("«Ferns» was not changed: a schedule that repeats at an interval keeps no weekday or time of day.");
     expect(from({}, {}, { unusable: ["time"], tooLong: true })).toBe("«Ferns» was not changed: the new time cannot be used, and the instruction is too long to be rewritten from chat.");
+  });
+
+  test("a long instruction that got something added shows what was added", () => {
+    const old = "x".repeat(1495);
+    expect(from({ prompt: old }, { prompt: `${old}\nMist the leaves` })).toBe("Schedule changed: «Ferns», every day at 08:05. Added to its instruction: «Mist the leaves».");
+    // One that fits is shown whole, and one that was rewritten or is new from its start.
+    expect(from({ prompt: "Two cups" }, { prompt: "Two cups\nMist" })).toEndWith(" New instruction: «Two cups Mist».");
+    expect(from({ prompt: old }, { prompt: `y${old}\nMist` })).toContain(` New instruction: «y${"x".repeat(1495)} Mis…»`);
+    expect(from({ prompt: null }, { prompt: "z".repeat(1600) })).toContain(" New instruction: «zzz");
+    expect(from({ prompt: old }, { prompt: `${old}\nMist` }, { shared: true })).toEndWith(" Its instruction was changed.");
+  });
+
+  test("a stored instruction that stayed is told of, alone and beside a change", () => {
+    const why = "a schedule that is asked for again keeps the instruction it has.";
+    expect(from({}, {}, { kept: true })).toBe(`«Ferns» was not changed: ${why}`);
+    expect(from({}, { scheduleHour: 9 }, { kept: true })).toEndWith(` instead of every day at 08:05. Its instruction was not changed: ${why}`);
   });
 
   test("one that was gone before the write says so", () => {

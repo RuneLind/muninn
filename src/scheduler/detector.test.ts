@@ -372,6 +372,10 @@ test("fence marks in the message, the answer or a stored schedule leave the prom
   const prompt = (mockCallHaiku.mock.calls[0] as any[])[0] as string;
   expect(prompt.match(/User said: """/g)).toHaveLength(1);
   expect(prompt.match(/"""/g)).toHaveLength(6);
+  mockGate.mockResolvedValueOnce({ result: '{"request": "accept"}', inputTokens: 1, outputTokens: 1, model: "haiku" });
+  extractScheduleAsync({ userId: "u1", botName: "testbot", userMessage: forged, previousResponse: forged, assistantResponse: forged }, config);
+  await new Promise((r) => setTimeout(r, 100));
+  expect(((mockCallHaiku.mock.calls[1] as any[])[0] as string).match(/"""/g)).toHaveLength(8);
   const gatePrompt = mockGate.mock.calls[0]![0];
   expect(gatePrompt).toContain("after");
   expect(gatePrompt.match(/"""/g)).toHaveLength(2);
@@ -394,6 +398,23 @@ test("both calls are known to the extraction tracker, with no gap between them",
   }
   expect({ done, gaps }).toEqual({ done: true, gaps: 0 });
   await waitForPendingExtractions(2000);
+});
+
+test("nor is there a gap while the next message waits for the one before", async () => {
+  const { extractionTrackerStats, waitForPendingExtractions } = await import("../ai/extraction-tracker.ts");
+  let done = 0;
+  mockCallHaiku.mockImplementation(async () => { await Bun.sleep(30); done++; return { result: '{"action": "none"}', inputTokens: 1, outputTokens: 1, model: "haiku" }; });
+  for (const userMessage of ["a", "b", "c"]) extractScheduleAsync({ userId: "u1", botName: "testbot", userMessage, assistantResponse: "ok" }, config);
+  let gaps = 0, most = 0;
+  const deadline = Date.now() + 2000;
+  while (done < 3 && Date.now() < deadline) {
+    if (extractionTrackerStats().active === 0) gaps++;
+    if (mockGate.mock.calls.length === 3 && done > 0) most = Math.max(most, extractionTrackerStats().active);
+    await new Promise((r) => setImmediate(r));
+  }
+  expect({ done, gaps, most }).toEqual({ done: 3, gaps: 0, most: 1 });
+  await waitForPendingExtractions(2000);
+  mockCallHaiku.mockImplementation(async () => ({ result: '{"action": "none"}', inputTokens: 1, outputTokens: 1, model: "haiku" }));
 });
 
 describe("readReply", () => {
@@ -435,7 +456,7 @@ describe("the details prompt", () => {
     await new Promise((r) => setTimeout(r, 60));
     const prompt = (mockCallHaiku.mock.calls[0] as any[])[0] as string;
     for (const text of [
-      "a fixed interval of minutes, hours, days or weeks, such as every 14 days", '"Every other week" is 1209600000, also when a weekday is named', '"every week on Tuesday" has days',
+      "a fixed interval of minutes, hours, days or weeks, such as every 14 days", '"Every other week" is 1209600000, also when a weekday is named', 'Not for daily or weekly schedules',
       "neither the user nor the assistant's reply names any time, hour is null", "such as 25:00 (hour 25) or every 400 days, as it was said",
       "goes here, also for a reminder: an end date, or the hours between which it runs",
     ]) expect(prompt).toContain(text);

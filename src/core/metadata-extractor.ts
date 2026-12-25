@@ -13,6 +13,8 @@ export interface ExtractionParams {
   botName: string;
   userMessage: string;
   assistantResponse: string;
+  /** What the bot said last in the thread before `userMessage`. */
+  previousResponse?: string;
   sourceMessageId: string;
   platform: Platform;
   /** Others than the user read the chat (`isSharedChat`). */
@@ -34,7 +36,7 @@ export function runExtractionPipelines(
   config: Config,
   traceCtx: TraceContext,
 ): void {
-  const { userId, botName, userMessage, assistantResponse, sourceMessageId, platform, sharedChat, connector, haikuBackend, notify } = params;
+  const { userId, botName, userMessage, assistantResponse, previousResponse, sourceMessageId, platform, sharedChat, connector, haikuBackend, notify } = params;
 
   extractMemoryAsync(
     { userId, botName, userMessage, assistantResponse, sourceMessageId, connector, haikuBackend },
@@ -47,7 +49,7 @@ export function runExtractionPipelines(
     traceCtx,
   );
   extractScheduleAsync(
-    { userId, botName, userMessage, assistantResponse, platform, sharedChat, connector, haikuBackend, notify },
+    { userId, botName, userMessage, assistantResponse, previousResponse, platform, sharedChat, connector, haikuBackend, notify },
     config,
     traceCtx,
   );

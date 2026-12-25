@@ -28,7 +28,7 @@ export interface ScheduleWish {
   days?: number[] | null;
   intervalMs?: number | null;
   timezone?: string;
-  /** `add` goes below the instruction the row has when it is written, `fill` only where it has none. */
+  /** `add` goes below the instruction the row has when it is written, `fill` (a new answer's) only where it has none. */
   prompt?: { how: "add" | "replace" | "fill"; text: string | null };
   unusable: UnusableField[];
   /** It wanted to rewrite an instruction the model saw only the start of, which would lose the rest. */
@@ -38,6 +38,7 @@ export interface ScheduleWish {
 const MINUTE = 60_000;
 /** A longer interval is a misread number. */
 const MAX_INTERVAL = 366 * 24 * 60 * MINUTE;
+const WEEK = 7 * 24 * 60 * MINUTE;
 /** Characters of a stored instruction the model gets to see. */
 export const SHOWN_PROMPT = 4000;
 
@@ -91,51 +92,58 @@ const sameTime = ([hour, minute]: [number, number], row: ScheduleFields) => hour
  */
 export function readWish(raw: RawSchedule, seen: ScheduleFields | null, asNew = !seen): ScheduleWish {
   const wish: ScheduleWish = { unusable: [] };
-  const again = asNew && !!seen;
-
-  const ms = raw.interval_ms;
-  const stored = seen?.scheduleIntervalMs || null;
-  if (ms == null) {
-    // A time of day named for a stored interval makes it daily.
-    if (again ? typeof raw.hour === "number" : ms === null) wish.intervalMs = null;
-  } else if (ms !== stored) {
-    // A row can hold an interval under a minute from elsewhere; repeating it is no wish.
-    if (typeof ms === "number" && ms >= MINUTE && ms <= MAX_INTERVAL) wish.intervalMs = Math.round(ms);
-    else wish.unusable.push("interval");
-  }
-  if (wish.intervalMs === stored) delete wish.intervalMs;
-
-  // Without its interval the rest of the cadence is not what was asked for.
-  if (wish.unusable.length === 0) {
-    // The time and days of an interval that ends say nothing the model could repeat.
-    const ends = wish.intervalMs === null;
-    const hour = raw.hour ?? undefined;
-    const minute = raw.minute ?? undefined;
-    if ((hour !== undefined && !inRange(hour, 23)) || (minute !== undefined && !inRange(minute, 59))) {
-      wish.unusable.push("time");
-      if (ends) delete wish.intervalMs; // it needs a time to end for
-    } else if (hour !== undefined) {
-      const time: [number, number] = [hour, minute ?? (hour === seen?.scheduleHour ? seen.scheduleMinute : 0)];
-      if (!seen || ends || !sameTime(time, seen)) wish.time = time;
-    }
-    const days = raw.days === undefined ? null : readDays(raw.days);
-    if (days === undefined) wish.unusable.push("days");
-    else if (raw.days !== undefined && (days || ends || !again) && (!seen || ends || !sameDays(days, seen.scheduleDays))) wish.days = days;
-  }
-
-  const zone = raw.timezone ?? undefined;
-  if (zone !== undefined && zone !== seen?.timezone) {
-    const known = readZone(zone);
-    if (!known) wish.unusable.push("zone");
-    else if (!(again && known === "Europe/Oslo") && !(seen && sameZone(known, seen.timezone))) wish.timezone = known;
-  }
-
+  readCadence(raw, seen, asNew && !!seen, wish);
   readInstruction(raw, seen?.prompt ?? "", asNew, wish);
   return wish;
 }
 
+/** Nothing of a cadence is a wish once its interval or its time is refused: the rest is not what was asked for. */
+function readCadence(raw: RawSchedule, seen: ScheduleFields | null, again: boolean, wish: ScheduleWish): void {
+  const refuse = (field: UnusableField) => void wish.unusable.push(field);
+  const stored = seen?.scheduleIntervalMs || null;
+  const days = raw.days === undefined ? null : readDays(raw.days);
+  // Every seven days with a weekday is that weekday.
+  const weekly = !!days && (raw.interval_ms ?? stored) === WEEK;
+  const ms = weekly || raw.interval_ms === 0 ? null : raw.interval_ms;
+
+  let interval: number | null | undefined;
+  if (ms == null) {
+    // A time of day named for a stored interval makes it daily.
+    if (weekly || (again ? typeof raw.hour === "number" : ms === null)) interval = null;
+  } else if (ms !== stored) {
+    // A row can hold an interval under a minute from elsewhere; repeating it is no wish.
+    if (typeof ms !== "number" || !(ms >= MINUTE && ms <= MAX_INTERVAL)) return refuse("interval");
+    interval = Math.round(ms);
+  }
+  if (interval === stored) interval = undefined;
+  // The time and days of an interval that ends say nothing the model could repeat.
+  const ends = interval === null;
+
+  const hour = raw.hour ?? undefined;
+  const minute = raw.minute ?? undefined;
+  // The model writes minute 0 also when nobody named a time.
+  if (hour === undefined ? minute && minute !== seen?.scheduleMinute : !inRange(hour, 23)) return refuse("time");
+  if (minute !== undefined && !inRange(minute, 59)) return refuse("time");
+  if (days === undefined && ends) return refuse("days");
+
+  if (interval !== undefined) wish.intervalMs = interval;
+  if (hour !== undefined) {
+    const time: [number, number] = [hour as number, minute ?? (hour === seen?.scheduleHour ? seen.scheduleMinute : 0)];
+    if (!seen || ends || !sameTime(time, seen)) wish.time = time;
+  }
+  if (days === undefined) refuse("days");
+  else if (raw.days !== undefined && (days || ends || !again) && (!seen || ends || !sameDays(days, seen.scheduleDays))) wish.days = days;
+
+  const zone = raw.timezone ?? undefined;
+  if (zone !== undefined && zone !== seen?.timezone) {
+    const known = readZone(zone);
+    if (!known) refuse("zone");
+    else if (!(again && known === "Europe/Oslo") && !(seen && sameZone(known, seen.timezone))) wish.timezone = known;
+  }
+}
+
 function readInstruction(raw: RawSchedule, seen: string, asNew: boolean, wish: ScheduleWish): void {
-  const how = asNew ? "fill" : raw.prompt_action || "replace";
+  const how = asNew ? null : raw.prompt_action || "replace";
   if (how === "keep") return;
   if (how === "clear") {
     wish.prompt = { how: "replace", text: null };
@@ -144,9 +152,11 @@ function readInstruction(raw: RawSchedule, seen: string, asNew: boolean, wish: S
   const text = readText(raw.prompt);
   if (!text) {
     if (!isBlank(raw.prompt)) wish.unusable.push("instruction");
-  } else if (how !== "add" && how !== "replace" && how !== "fill") wish.unusable.push("instruction");
-  else if (how === "replace" && text === seen.trim()) return;
-  else if (how === "replace" && seen.length > SHOWN_PROMPT) wish.tooLong = true;
+  } else if (!how) wish.prompt = { how: "fill", text };
+  else if (how === "add") wish.prompt = { how, text };
+  else if (how !== "replace") wish.unusable.push("instruction");
+  else if (text === seen.trim()) return;
+  else if (seen.length > SHOWN_PROMPT) wish.tooLong = true;
   else wish.prompt = { how, text };
 }
 
@@ -155,6 +165,8 @@ export interface ScheduleChange {
   fields: Partial<ScheduleFields>;
   /** It repeats at an interval, and a time of day, a weekday or a zone it had or was given is not kept. */
   noClock: boolean;
+  /** A new answer's instruction differs from the stored one, which stays. */
+  kept?: true;
 }
 
 /**
@@ -177,13 +189,18 @@ export function planChange(row: ScheduleFields, wish: ScheduleWish): ScheduleCha
   if (zone && !(interval && interval === was)) fields.timezone = zone;
 
   const now = row.prompt || null;
+  let kept = false;
   if (wish.prompt) {
     const { how, text } = wish.prompt;
-    const kept = now && (how === "fill" || (how === "add" && `\n${now}\n`.includes(`\n${text}\n`)));
-    const prompt = kept ? now : how === "add" && now ? `${now}\n${text}` : text;
+    const there = !!now && `\n${now}\n`.includes(`\n${text}\n`);
+    let prompt = text;
+    if (now && how === "fill") {
+      prompt = now;
+      kept = !there;
+    } else if (now && how === "add" && (there || !text!.includes(now.trim()))) prompt = there ? now : `${now}\n${text}`; // or it holds the stored one
     if (prompt !== now) fields.prompt = prompt;
   }
-  return { fields, noClock: !!interval && (!was || !!time || !!wish.days || (!!zone && !fields.timezone)) };
+  return { fields, noClock: !!interval && (!was || !!time || !!wish.days || (!!zone && !fields.timezone)), ...(kept ? { kept } : {}) };
 }
 
 /** A new schedule from a wish read without a row. 09:00 when nobody named a time. */
