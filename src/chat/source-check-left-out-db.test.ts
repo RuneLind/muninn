@@ -7,11 +7,13 @@
 import { expect, mock, test } from "bun:test";
 import { startSourceCheck } from "../core/source-check.ts";
 import { renderAnswerChecksPage } from "../dashboard/views/answer-checks-page.ts";
-import { BOT, bot, openThread, plainThread, until, USER } from "../test/chat-page.ts";
-import { answerRows, ask, captureLog, checksOver, ended, model, notes, noteText, read, rows, setupCheckedChat, shows, signs, states } from "../test/checked-chat.ts";
-import { LOANS, pageLink, ROOMS } from "../test/library-wiki.ts";
+import { BOT, bot, conversation, openThread, plainThread, until, USER } from "../test/chat-page.ts";
+import { answerRows, ask, captureLog, checksOver, ended, hold, model, notes, noteText, read, rows, setupCheckedChat, shows, signs, states } from "../test/checked-chat.ts";
+import { LOANS, LOANS_MARKS, pageLink, ROOMS } from "../test/library-wiki.ts";
 import { __setModelWikiRootsForTest } from "../wiki/readonly.ts";
+import { chatState } from "./state.ts";
 import { sourceCheckTexts, sourceCheckTextScript } from "./views/components/source-checks.ts";
+import { PANEL_TEXTS } from "./views/components/source-panel-texts.ts";
 
 mock.module("../ai/embeddings.ts", () => ({ generateEmbedding: async () => null, warmupEmbeddings: async () => {}, loadEmbeddingModel: async () => {} }));
 
@@ -50,17 +52,16 @@ test("every text of the line, in both languages, and the page gets those of the 
     other_source: "Ikke sjekket mot wikien: svaret bruker også andre kilder.",
     no_wiki_text: "Ikke sjekket mot wikien: fant ingen wikitekst å sjekke mot.",
     none: "Ikke sjekket mot wikien.",
-    source: "kilde",
-    half: "sier bare en del av dette",
-    red: "passer ikke med siden",
-    noSource: "ingen kilde",
   });
   expect(sourceCheckTexts("default")).toMatchObject({ running: "Checking the answer against the wiki …", failed: "Could not check the answer against the wiki.", none: "Not checked against the wiki." });
+  // The panel's own words where no page opens by itself, and before the first answer.
+  expect([PANEL_TEXTS.nb.refused, PANEL_TEXTS.en.refused]).toEqual(["Siden kan ikke vises her. Åpne den i en ny fane.", "The page cannot be shown here. Open it in a new tab."]);
+  expect(PANEL_TEXTS.nb.comes).toBe("Her kommer stedene i wikien som svarene bygger på.");
   const before = process.env.MUNINN_PROFILE;
   try {
     for (const profile of ["nais", "default"] as const) {
       process.env.MUNINN_PROFILE = profile;
-      expect(JSON.parse(sourceCheckTextScript().replace(/^var SOURCE_CHECK_TEXT = |;$/g, ""))).toEqual(sourceCheckTexts(profile));
+      expect(JSON.parse(/^var SOURCE_CHECK_TEXT = (.*?); var SOURCE_LANGUAGE = /.exec(sourceCheckTextScript())![1]!)).toEqual(sourceCheckTexts(profile));
     }
   } finally {
     if (before === undefined) delete process.env.MUNINN_PROFILE;
@@ -140,4 +141,32 @@ test("the log names a tool once for each bot, and never one that is no source", 
   await run("first", "code_search", "web_search", "mail_search");
   await run("third");
   expect(lines.map((l) => [l.properties.botName, l.properties.tools])).toEqual([["first", "code_search"], ["second", "code_search"], ["first", "web_search, mail_search"]]);
+});
+
+test("what the source panel says of a check that has no numbers to show", async () => {
+  const thread = await plainThread();
+  const page = await openThread(thread.id);
+  const panel = () => page.$("#inspectorSources .src-head")!.textContent!.replace(/^Sources/, "");
+  expect(panel()).toBe("The places in the wiki that the answers rest on will be shown here.");
+  const release = hold("places");
+  await ask(LOANS.question, thread.id);
+  await shows(page, "running");
+  expect(panel()).toBe("Checking the answer against the wiki …");
+  release();
+  await shows(page, "done");
+  const messageId = (await answerRows(thread.id)).at(-1)!.id as string;
+  const tell = async (check: { state: string; reason?: string; marks?: object[]; claims?: object[] }) => {
+    const [before, conv] = [page.$(".msg-source-note")!.textContent, await conversation()];
+    chatState.publishSourceCheck(conv, { messageId, ...check } as Parameters<typeof chatState.publishSourceCheck>[1], thread.id);
+    await until("the page heard it", () => page.$(".msg-source-note")!.textContent !== before);
+    // The panel says it with the words of the line under the answer.
+    if (check.state !== "done") expect(panel()).toBe(noteText(page)!);
+    return panel();
+  };
+  expect(await tell({ state: "failed" })).toBe("Could not check the answer against the wiki.");
+  expect(await tell({ state: "left-out", reason: "other_source" })).toBe("Not checked against the wiki: the answer also uses other sources.");
+  expect(await tell({ state: "left-out", reason: "no_wiki_text" })).toBe(NO_TEXT);
+  const claims = LOANS_MARKS.map(() => ({ text: "A claim." }));
+  expect(await tell({ state: "done", marks: LOANS_MARKS.map((_, i) => ({ mark: i ? "unchecked" : "none" })), claims })).toStartWith("Only the first 13 claims are checked. The rest are not checked.");
+  expect(page.all("#inspectorSources .src-without li").map((n) => n.textContent)).toEqual(["A claim."]);
 });

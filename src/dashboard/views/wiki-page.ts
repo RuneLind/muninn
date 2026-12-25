@@ -75,15 +75,18 @@ import {
   wikiReadonlyInputPlaceholder,
 } from "./components/wiki-readonly-client.ts";
 import { isWikiReadonly } from "../../wiki/readonly.ts";
+import { WIKI_PANEL_CLASS, wikiPanelScript, wikiPanelStyles } from "./components/wiki-panel-mode.ts";
 import { WIKI_READ_SLICE_CLASS, wikiReadSliceStyles } from "./components/wiki-read-slice.ts";
 import { STALE_TAB_TITLE, wikiStaleTabStyles } from "./components/wiki-stale-tab.ts";
 import { wikiStaleSummaryStyles } from "./components/wiki-stale-summary.ts";
 import { wikiStaleMarkStyles } from "./components/wiki-stale-marks.ts";
 import { quizStyles } from "./components/wiki-quiz.ts";
 import { startBoxStyles, type WikiStartBox } from "./components/wiki-start-box-model.ts";
+import { SIDE_PANE_HIDDEN_MAX, startSideStyles, WIKI_LOADING_TEXT, type WikiStartSide } from "./components/wiki-start-side-model.ts";
 import { ISSUE_STATUS_STYLES } from "./components/wiki-issue-rows.ts";
 import { FACTCHECK_CONF_CHIP_CSS } from "./components/factcheck-conf-chip-styles.ts";
 import type { AuthRole } from "../../auth/role.ts";
+import type { QuestionLanguage } from "../../format/question-labels.ts";
 
 /* Inline stroke icons for the pane toggles — sized/coloured by .wiki-pane-btn. */
 const SVG_COLLAPSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>';
@@ -162,6 +165,8 @@ export async function renderWikiPage(opts?: {
    *  would reach a dropped route, and the client skips the fetches those
    *  controls' panels make on load. Default true. */
   tools?: boolean;
+  /** Only the page, in the chat's source panel (`?panel=1`, `wiki-panel-mode.ts`). */
+  panel?: boolean;
   /** The registry name of the wiki served at `wikiRoot` — what the answer
    *  cards, new-since and the Agent lens send as `wiki` (`__WIKI_FIND_SELF__`).
    *  Differs from `selected` under the `WIKI_DIR` override, where `selected`
@@ -178,6 +183,10 @@ export async function renderWikiPage(opts?: {
   quizHref?: string | null;
   /** The box on this wiki's first page (a bot's `startPage`); null without one. */
   startBox?: WikiStartBox | null;
+  /** The side panel of that first page; null on a wiki without the box. */
+  startSide?: WikiStartSide | null;
+  /** The wiki's language, for what the page draws before the page list tells it; null on a wiki without the panel. */
+  language?: QuestionLanguage | null;
 }): Promise<string> {
   const assets = await getWikiAssets();
   const wikis = opts?.wikis ?? [];
@@ -192,6 +201,8 @@ export async function renderWikiPage(opts?: {
   const modelWiki = readonlyWiki && (opts?.modelWiki ?? false);
   const wikiRoot = opts?.wikiRoot ?? null;
   const tools = opts?.tools ?? true;
+  const panel = opts?.panel ?? false;
+  const bodyClass = [tools ? "" : WIKI_READ_SLICE_CLASS, panel ? WIKI_PANEL_CLASS : ""].filter(Boolean).join(" ");
   // "Answered by …" line under the Ask hint — who synthesizes this wiki's
   // answers and why (wiki owner vs the shared research-bot fallback).
   const askBotLine = askBot
@@ -238,9 +249,11 @@ export async function renderWikiPage(opts?: {
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <title>Wiki — Muninn</title>
-  <link rel="stylesheet" href="${assets.css.path}">
+  <link rel="stylesheet" href="${assets.css.path}">${panel ? `
+  <style>${wikiPanelStyles()}</style>
+  <script>${wikiPanelScript()}</script>` : ""}
 </head>
-<body${tools ? "" : ` class="${WIKI_READ_SLICE_CLASS}"`}>
+<body${bodyClass ? ` class="${bodyClass}"` : ""}>
   ${renderNav("wiki", { role: opts?.role, quizHref: opts?.quizHref })}
   <div class="wiki-layout">
     <div class="wiki-pane" id="wikiRailPane">
@@ -352,7 +365,7 @@ export async function renderWikiPage(opts?: {
       <div class="wiki-breadcrumb" id="wikiBreadcrumb" style="display:none"></div>
       <div class="wiki-sec" id="${SECTION_BAR_ID}" hidden></div>
       <div class="wiki-article-wrap" id="articleWrap">
-        <div class="wiki-empty-state">Loading wiki…</div>
+        <div class="wiki-empty-state">${WIKI_LOADING_TEXT}</div>
       </div>
     </div>
 
@@ -377,7 +390,7 @@ export async function renderWikiPage(opts?: {
         </div>
       </div>
       <div class="wiki-conn-body" id="connBody">
-        <div class="wiki-conn-empty">Select a page to see its connections.</div>
+        ${opts?.startSide ? "" : '<div class="wiki-conn-empty">Select a page to see its connections.</div>'}
       </div>
       <div class="wiki-conn-body wiki-stale-body" id="staleBody" style="display:none">
         <div class="wiki-conn-empty">Select a page to see what may be stale.</div>
@@ -408,6 +421,8 @@ export async function renderWikiPage(opts?: {
   <script>
     window.__WIKI_NAME__ = ${escJsonScript(selected)};
     window.__WIKI_START__ = ${escJsonScript(opts?.startBox ?? null)};
+    window.__WIKI_LANGUAGE__ = ${escJsonScript(opts?.language ?? null)};
+    window.__WIKI_START_SIDE__ = ${escJsonScript(opts?.startSide ?? null)};
     // Wiki-readonly instance: the client dims + blocks the write actions so the
     // 403 is visible before the click (the server is still the authority).
     window.__WIKI_READONLY__ = ${isWikiReadonly() ? "true" : "false"};
@@ -3606,7 +3621,8 @@ function buildWikiPageCss(): string {
     .wiki-areas-ov-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
     .wiki-areas-ov-head h2 { margin: 0; font-size: 15px; font-weight: 600; color: var(--text-primary); }
     .wiki-areas-ov-head .wiki-area-controls { margin-left: 0; }
-    .wiki-areas-ov-scroll { overflow-x: auto; }
+    /* Positioned, so the table's hidden words for a screen reader scroll with it: they made the whole page wider on a phone. */
+    .wiki-areas-ov-scroll { overflow-x: auto; position: relative; }
     .wiki-areas-ov { width: 100%; border-collapse: collapse; font-size: 12.5px; color: var(--text-primary); }
     .wiki-areas-ov th, .wiki-areas-ov td { padding: 5px 8px; border-top: 1px solid var(--border-primary); text-align: left; white-space: nowrap; }
     .wiki-areas-ov thead th { border-top: 0; font-size: 11px; font-weight: 600; color: var(--text-soft); }
@@ -4346,7 +4362,7 @@ ${FACTCHECK_CONF_CHIP_CSS}    /* Compact per-claim fact-check tool log — a scr
     .wiki-empty-state { padding: 40px; text-align: center; color: var(--text-muted); font-size: 13px; }
     .wiki-empty-state code { background: var(--bg-inset); padding: 2px 6px; border-radius: 4px; }
 
-    @media (max-width: 1100px) {
+    @media (max-width: ${SIDE_PANE_HIDDEN_MAX}px) {
       /* \`.right-collapsed\` must fold into the two-column grid too (same
          specificity as the wide rule, later source), and the full-width pair
          must be re-declared AFTER it here for the same reason as above. */
@@ -4404,6 +4420,7 @@ ${FACTCHECK_CONF_CHIP_CSS}    /* Compact per-claim fact-check tool log — a scr
     ${wikiStaleMarkStyles()}
     ${quizStyles()}
     ${startBoxStyles()}
+    ${startSideStyles()}
 `;
 }
 

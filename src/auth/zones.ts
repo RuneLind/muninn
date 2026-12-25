@@ -197,6 +197,8 @@ export const WIKI_READ_SLICE_PATHS: readonly string[] = [
   "/api/wiki/quiz",
   // P8: the quiz overview; the handler refuses a viewer in no answer group.
   "/api/wiki/quiz/overview",
+  // The notes that wait for the group `fag`; the handler refuses everybody else.
+  "/api/wiki/open-notes",
 ];
 
 /**

@@ -238,9 +238,10 @@ const LINES: [name: string, says: RegExp, q: string, answer?: { status: number; 
 for (const [lang, width] of [["no", 1440], ["no", 390], ["en", 1440], ["en", 390]] as const) {
   test(`what the box says, ${lang}, ${width} px: a short line, inside the box`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
-    await page.route("**/api/wiki/pages?*", async (r) => {
+    // The page itself says the wiki's language, and that stands until a reload.
+    await page.route("**/wiki?wiki=biblioteket", async (r) => {
       const response = await r.fetch();
-      await r.fulfill({ response, json: { ...(await response.json()), language: lang } });
+      await r.fulfill({ response, body: (await response.text()).replace('__WIKI_LANGUAGE__ = "no"', `__WIKI_LANGUAGE__ = "${lang}"`) });
     });
     await page.goto(`${BASE}/wiki?wiki=biblioteket`);
     await expect(box(page).getByRole("button", { name: lang === "no" ? "Spør boten" : "Ask the bot" })).toBeVisible();

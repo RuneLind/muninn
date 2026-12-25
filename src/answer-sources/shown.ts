@@ -1,8 +1,12 @@
 /** What the chat page is told about the check of an answer, live and by a thread read. */
 import { getAnswerSourceMarks, type StoredMarks } from "../db/answer-source-checks.ts";
+import { plainText } from "../format/claims.ts";
 import { answerClaims } from "../web/answer-html.ts";
 import { getLog } from "../logging.ts";
 import type { CheckedClaim, ClaimMark } from "./check.ts";
+import type { TextAround } from "./nearby.ts";
+import type { TableCells } from "./pieces.ts";
+import type { WhichPlace } from "./same-words.ts";
 
 const log = getLog("answer-sources", "shown");
 
@@ -17,10 +21,43 @@ export function shownMarks(claims: readonly Pick<CheckedClaim, "mark" | "place">
   const numbers = new Map<string, number>();
   return claims.map(({ mark, place }) => {
     if ((mark !== "full" && mark !== "half") || !place) return { mark };
-    const key = JSON.stringify([place.wiki, place.relPath, place.heading, place.sentence]);
+    const key = JSON.stringify([place.wiki, place.relPath, place.heading, place.sentence, place.nth ?? 0]);
     const no = numbers.get(key) ?? numbers.size + 1;
     numbers.set(key, no);
     return { mark, no };
+  });
+}
+
+/** The place a claim rests on, as its card shows it: no markdown in any text. */
+export interface ShownPlace extends WhichPlace {
+  wiki: string;
+  relPath: string;
+  title: string;
+  /** "" when the place stands above the page's first heading. */
+  heading: string;
+  around: TextAround;
+  row?: TableCells;
+  missing: string[];
+  /** The page's fingerprint when the answer was checked. */
+  hash?: string;
+}
+
+/** What stands on a claim's card. */
+export interface ShownClaim {
+  text: string;
+  place?: ShownPlace;
+}
+
+/** One per claim, in the order of {@link shownMarks}. */
+export function shownClaims(claims: readonly Pick<CheckedClaim, "text" | "place">[]): ShownClaim[] {
+  return claims.map(({ text, place }) => {
+    if (!place) return { text };
+    const { wiki, relPath, title, heading, around, row, missing, nth, of, hash } = place;
+    const plain = (cells: readonly string[]) => cells.map((c) => plainText(c));
+    return {
+      text,
+      place: { wiki, relPath, title, heading: plainText(heading), around, ...(row ? { row: { columns: plain(row.columns), cells: plain(row.cells) } } : {}), missing, ...(of ? { nth, of } : {}), ...(hash ? { hash } : {}) },
+    };
   });
 }
 
@@ -30,6 +67,8 @@ export interface ShownSourceCheck {
   reason?: string;
   /** One per claim, in the answer's order. */
   marks?: ShownMark[];
+  /** One per claim, beside `marks`. */
+  claims?: ShownClaim[];
   /** How long ago a running check began. A length, because the page's clock can differ. */
   elapsedMs?: number;
 }
@@ -40,7 +79,8 @@ export function shownCheck(stored: StoredMarks | undefined, content: string): Sh
   if (stored.state !== "done") return { state: stored.state === "failed" ? "failed" : "left-out", ...(stored.reason ? { reason: stored.reason } : {}) };
   const claims = answerClaims(content);
   if (claims.length !== stored.claims.length || claims.some((c, i) => c.text !== stored.claims[i]!.text)) return { state: "none" };
-  return { state: "done", marks: shownMarks(stored.claims as Pick<CheckedClaim, "mark" | "place">[]) };
+  const made = stored.claims as Pick<CheckedClaim, "text" | "mark" | "place">[];
+  return { state: "done", marks: shownMarks(made), claims: shownClaims(made) };
 }
 
 /**

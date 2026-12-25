@@ -15,6 +15,7 @@ import { isReportIntentTool, isToolNamed } from "../ai/stream-parser.ts";
 import { tracedOneShot } from "../core/traced-one-shot.ts";
 import { CLAIMS_VERSION, bareAddress, claimsOf } from "../format/claims.ts";
 import { getLog } from "../logging.ts";
+import { sha256 } from "../utils/date-hash.ts";
 import { isMarkdownWikiPath } from "../wiki/page-text.ts";
 import { maySendWikiFile } from "../wiki/readonly.ts";
 import { resolveWikiRequest } from "../wiki/registry.ts";
@@ -25,6 +26,8 @@ import { MAX_CHECKED_CLAIMS, SOURCE_CHECK_LIMIT_MS } from "./limits.ts";
 import { wordsAndText, type TextAround } from "./nearby.ts";
 import { cutPage, fetchedPieces, onlyGaveError, returnedText, type CutPage, type FetchedPiece, type TableCells } from "./pieces.ts";
 import { PLACES_SYSTEM, WORDS_SYSTEM, placesPrompt, wordsPrompt } from "./prompts.ts";
+import type { WhichPlace } from "./same-words.ts";
+import { whichPlace } from "./which-place.ts";
 import { wordsIn } from "./words.ts";
 
 const log = getLog("answer-sources");
@@ -53,7 +56,7 @@ export interface AnswerSourcesInput {
  *  says something else. `none`: no place. `opens`: the claim only opens a list. */
 export type ClaimMark = "full" | "half" | "red" | "none" | "opens" | "unchecked";
 
-export interface ClaimPlace {
+export interface ClaimPlace extends WhichPlace {
   wiki: string;
   relPath: string;
   title: string;
@@ -68,6 +71,8 @@ export interface ClaimPlace {
   missing: string[];
   /** What the card shows, as its reader sees it. */
   around: TextAround;
+  /** The page's fingerprint when it was read, as `GET /api/wiki/page` sends it. */
+  hash: string;
 }
 
 export interface CheckedClaim {
@@ -103,6 +108,7 @@ interface SourcePage {
   title: string;
   /** The file's name without its ending, as the prompts name the page. */
   name: string;
+  hash: string;
   cut: CutPage;
   pieces: FetchedPiece[];
 }
@@ -162,7 +168,7 @@ async function sourcePages(answer: string, returned: readonly string[]): Promise
     if (raw === null) continue;
     const cut = cutPage(stripFrontmatter(raw));
     const name = meta.relPath.split("/").pop()!.replace(/\.mdx?$/i, "");
-    pages.push({ wiki: entry.name, relPath: meta.relPath, title: meta.title, name, cut, pieces: fetchedPieces(cut, returned) });
+    pages.push({ wiki: entry.name, relPath: meta.relPath, title: meta.title, name, hash: sha256(raw), cut, pieces: fetchedPieces(cut, returned) });
   }
   return pages;
 }
@@ -340,8 +346,10 @@ async function check(input: AnswerSourcesInput, deadline: number, setModel: (mod
           heading: piece.piece.heading,
           sentence: piece.piece.text,
           ...(piece.piece.row ? { row: piece.piece.row } : {}),
+          ...whichPlace(page.cut, piece.piece, page.title),
           missing,
           around,
+          hash: page.hash,
         },
       };
     }),

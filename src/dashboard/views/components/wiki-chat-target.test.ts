@@ -382,10 +382,13 @@ describe("wiki reader chat-dialog wiring", () => {
 
   test("the breadcrumb renders Discuss beside the whole-article fact check", async () => {
     // One row for the article-level actions: split across two, neither is findable.
-    const body = fnBody(await browserSrc(), "renderBreadcrumb");
-    expect(body).toContain("wikiFactcheckArticleBtn");
-    expect(body).toContain("discussArticleBtnHtml()");
-    // And it stamps the open page for the popover to read.
+    const src = await browserSrc();
+    const bar = fnBody(src, "breadcrumbHtml");
+    expect(bar).toContain("wikiFactcheckArticleBtn");
+    expect(bar).toContain("discussArticleBtnHtml()");
+    // And the render stamps the open page for the popover to read.
+    const body = fnBody(src, "renderBreadcrumb");
+    expect(body).toContain("breadcrumbHtml(m, reader)");
     expect(body).toContain("currentArticle = m");
   });
 

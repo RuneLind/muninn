@@ -50,8 +50,15 @@ test("an answer comes first, and then its marks: the events, the row, the page a
   await shows(page, "done");
 
   expect(signs(page)).toEqual(LOANS_SIGNS);
-  expect(page.all(".src-slot").map((s) => s.getAttribute("aria-label"))).toEqual([
-    null, "source 1", "source 1", "source 2, says only a part of this", "does not match the page", "no source", "source 3",
+  // The names stand on the buttons.
+  expect(page.all(".src-slot").map((s) => s.querySelector("button")?.getAttribute("aria-label") ?? null)).toEqual([
+    null,
+    "Source 1: the page Loans at the library, section Loans",
+    "Source 1: the page Loans at the library, section Loans",
+    "Source 2: the page Loans at the library, section Loans, says only a part of this",
+    "Does not match the page Loans at the library, section Late fees",
+    "No source for this",
+    "Source 3: the page Loans at the library, section Late fees",
   ]);
   expect(page.all(".src-slot").map((s) => s.textContent).join("")).toBe("");
   const answer = events.findIndex((e) => e.type === "message" && e.message.sender === "bot");
@@ -66,7 +73,9 @@ test("an answer comes first, and then its marks: the events, the row, the page a
   expect(checks().at(-1)).toMatchObject({ messageId: message!.id, threadId: thread.id, state: "done", marks: LOANS_MARKS });
   expect(await checkSpan()).toEqual({ trace_id: message!.trace_id, status: "ok" });
   // One read afterwards gives the same.
-  expect((await read(thread.id)).at(-1)!.sourceCheck).toEqual({ state: "done", marks: LOANS_MARKS });
+  expect((await read(thread.id)).at(-1)!.sourceCheck).toMatchObject({ state: "done", marks: LOANS_MARKS, claims: checks().at(-1)!.claims });
+  // A card's place and words, as the page gets them.
+  expect(checks().at(-1)!.claims?.[3]).toMatchObject({ place: { wiki: LIBRARY, relPath: "concepts/Loans.md", title: "Loans at the library", heading: "Loans", missing: ["ask for more time"] } });
 });
 
 test("a reload before, during and after the check", async () => {
@@ -280,7 +289,7 @@ test("somebody signed in through Entra gets a check, although nothing may be rem
     await ended();
     expect(await rows()).toMatchObject([{ state: "done" }]);
     const got = (await (await a.request(`/chat/conversations/${conv.id}/messages?thread=${thread.id}`)).json()) as { messages: ReadRow[] };
-    expect(got.messages.at(-1)!.sourceCheck).toEqual({ state: "done", marks: LOANS_MARKS });
+    expect(got.messages.at(-1)!.sourceCheck).toMatchObject({ state: "done", marks: LOANS_MARKS });
     expect(model.requests.map((r) => r.kind)).toEqual(["answer", "answer", "places", "words"]);
   } finally {
     __setAuthPolicyForTest(null);
@@ -306,7 +315,8 @@ test("the first load from the database leaves room for marks only for the bots i
   expect("sourceCheck" in (await read(thread.id, "&raw=true")).at(-1)!).toBe(false);
 });
 
-const CHECKED = "Checked against the wiki. What has no mark is not checked.";
+// The rooms' answer has one claim that does not fit: that comes first, and then how much was checked.
+const LINE = "1 claim does not match the page Checked against the wiki. What has no mark is not checked.";
 test.each([
   ["nothing but claims", ROOMS.answer],
   ["a box", `${ROOMS.answer}\n\n<Callout type="info">\nA room is free for a whole day in the summer.\n</Callout>`],
@@ -317,5 +327,5 @@ test.each([
   const live = await openThread(thread.id);
   await ask(ROOMS.question, thread.id);
   await shows(live, "done");
-  for (const page of [live, await openThread(thread.id)]) expect(noteText(page)).toBe(CHECKED);
+  for (const page of [live, await openThread(thread.id)]) expect(noteText(page)).toBe(LINE);
 });
